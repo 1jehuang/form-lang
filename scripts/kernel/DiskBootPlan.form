@@ -22,6 +22,52 @@ def DtBind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     lt size (lit 0x100000) bad (lt (lit 0x1000000000000000) size bad
       (eq (band size (lit 0xfff)) (lit 0x0) locate bad)))
 
+def SfCache (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base ctx : V) : R :=
+  let pass := ret (lit 0x1);
+  let required := lit 0x3;
+  let check := read64 ctx (lit 0x8c0) (fun (bits : V) =>
+    eq (band bits required) required pass (ret (lit 0x0)));
+  read64 base (lit 0x218) (fun (options : V) =>
+    eq (band options (lit 0x20)) (lit 0x0) pass check)
+
+# Substitute arbitrary observed words and false equality arms. Only rejection needs P.
+def SfCacheVeto : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base ctx : V) (P : R -> Prop) (mask flags : V)
+    (request : forall (k : V -> R), P (k mask) -> P (read64 base (lit 0x218) k))
+    (explicit : forall (a b : R), P b -> P (eq (band mask (lit 0x20)) (lit 0x0) a b))
+    (selected : forall (k : V -> R), P (k flags) -> P (read64 ctx (lit 0x8c0) k))
+    (missing : forall (a b : R), P b -> P (eq (band flags (lit 0x3)) (lit 0x3) a b))
+    (reject : P (ret (lit 0x0))),
+  P (SfCache V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 base ctx)
+
+theorem sfCacheVeto : SfCacheVeto :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base ctx : V) (P : R -> Prop) (mask flags : V)
+    (request : forall (k : V -> R), P (k mask) -> P (read64 base (lit 0x218) k))
+    (explicit : forall (a b : R), P b -> P (eq (band mask (lit 0x20)) (lit 0x0) a b))
+    (selected : forall (k : V -> R), P (k flags) -> P (read64 ctx (lit 0x8c0) k))
+    (missing : forall (a b : R), P b -> P (eq (band flags (lit 0x3)) (lit 0x3) a b))
+    (reject : P (ret (lit 0x0))) =>
+  let yes := ret (lit 0x1);
+  let no := ret (lit 0x0);
+  let test := fun (x : V) => eq (band x (lit 0x3)) (lit 0x3) yes no;
+  let probe := read64 ctx (lit 0x8c0) test;
+  request (fun (m : V) => eq (band m (lit 0x20)) (lit 0x0) yes probe)
+    (explicit yes probe (selected test (missing yes no reject)))
+
 def DtProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -35,6 +81,7 @@ def DtProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (tree : V -> V -> V -> (V -> R) -> R)
     (identify : V -> V -> (V -> R) -> R)
     (partition : V -> V -> (V -> R) -> R)
+    (cache : V -> V -> (V -> R) -> R)
     (boot base len ramdisk : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -43,8 +90,8 @@ def DtProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let step := fun (e : V) (next : R) (ok : V) => eq ok one next (ret e);
   let source := step (lit 0x4f);
   let disk := step (lit 0x50);
-  let load := tree base ctx len ret;
   let valid := step (lit 0x51);
+  let load := cache base ctx (valid (tree base ctx len ret));
   let guid := plus base (lit 0x200);
   let match := same guid (plus ctx (lit 0x50)) (step (lit 0x56) load);
   let fs := partition ctx one (disk (open ctx (valid match)));

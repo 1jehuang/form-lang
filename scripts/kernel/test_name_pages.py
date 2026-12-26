@@ -7,6 +7,11 @@ import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .guest_admission import admit, request_tail
+else:
+    from guest_admission import admit, request_tail
+
 SRC = Path(__file__).resolve().parent
 FORM = SRC.parents[1] / 'form'
 
@@ -18,6 +23,7 @@ HARNESS = r'''
 #include <string.h>
 typedef uintptr_t U;
 extern U nsState[], fsInit(void);
+U arena[17]; /* Inert 136-byte boot record, no converted archive. */
 extern U *fsAt(U), *nsAdd(char *, U, U, U, U), *fsNode(char *);
 extern U mntEdge(char *, U, U, U), nsExchange(U *, char *);
 char fdNullPath[]="/dev/null", fdRandomPath[]="/dev/urandom", linkScratch[4096];
@@ -60,7 +66,16 @@ U fk_1_imagePath(U i) { assert(boot == 2 && !i); boot = 3; return 0; }
 void fk_1_imageSize(void) { abort(); }
 void fk_1_imageFile(void) { abort(); }
 void fk_1_fdLookup(void) { abort(); }
-void fk_2_watchEvent(void) { abort(); }
+/* A successful exchange publishes both names before either move notice.
+   No watch queue is attached in this namespace fixture. */
+static unsigned moves;
+U fk_2_watchMove(U *entry, char *old) {
+    assert(entry && fsNode((char *)entry[0]) == entry);
+    U *peer = fsNode(old);
+    assert(peer && peer != entry);
+    ++moves;
+    return 0;
+}
 void fk_3_userOk(void) { abort(); }
 void fk_3_userText(void) { abort(); }
 U fk_0_ptyNodes(void) {
@@ -68,7 +83,9 @@ U fk_0_ptyNodes(void) {
     return 1;
 }
 int main(void) {
+    assert(!arena[9]); /* empty legacy image */
     assert(fsInit() && boot == 3 && nsState[1]==12 && slabs==1);
+    assert(nsState[5]==12);
     assert(mntEdge("/proc",5,256,0) && !mntEdge("/pro",4,256,0));
     assert(!mntEdge("/process",8,256,1) && !mntEdge("/proc",5,0,0));
     assert(mntEdge("/proc/self",10,256,1) && !mntEdge("/proc/self",10,256,0));
@@ -108,6 +125,7 @@ int main(void) {
         assert(nodes[i][5]==i+1 && !nodes[i][6] && !nodes[i][7]);
         nodes[i][6]=i+99;
     }
+    assert(nsState[5]==12);
     unsigned before=calls;
     assert(!nsAdd("/full",1,2,3,4) && !fsAt(65536) && !fsAt(UINTPTR_MAX));
     for (U i=0;i<65536;i++) {
@@ -119,7 +137,7 @@ int main(void) {
     assert(fsNode("/n12")==nodes[65535] && fsNode("/n65535")==nodes[12]);
     assert(!nsExchange(nodes[12],"/n12"));
     assert(fsNode("/n65535")==nodes[65535] && fsNode("/n12")==nodes[12]);
-    assert(calls==before);
+    assert(calls==before && moves==4);
     // Force the final descendant over the path bound, and separately fail
     // the pool allocation. Neither may detach even a single hash entry.
     static U snapshot[131072];
@@ -130,7 +148,7 @@ int main(void) {
     fail=2;
     assert(nsExchange(nodes[13],"/long")==(U)-12);
     fail=0;
-    assert(calls==before+1 && !memcmp(snapshot,(void *)nsState[2],sizeof snapshot));
+    assert(calls==before+1 && moves==4 && !memcmp(snapshot,(void *)nsState[2],sizeof snapshot));
     for (U i=13;i<=18;i++) assert(fsNode(special[i-13])==nodes[i]);
     // Identical suffixes: publishing one tree before detaching both would
     // overwrite the other half of the transposition.
@@ -138,7 +156,7 @@ int main(void) {
     assert(fsNode("/u/file")==nodes[16] && fsNode("/long/file")==nodes[15]);
     assert(!nsExchange(nodes[13],"/u"));
     for (U i=13;i<=18;i++) assert(fsNode(special[i-13])==nodes[i]);
-    assert(calls==before+3 && fsNode(deep)==nodes[34]);
+    assert(calls==before+3 && moves==8 && fsNode(deep)==nodes[34]);
 }
 '''
 
@@ -151,32 +169,45 @@ class NamePages(unittest.TestCase):
         for src in SRC.glob('*.form'):
             shutil.copyfile(src, self.root / src.name)
         self.profile = self.root / 'Architecture.form'
+        self.suffix = request_tail(self.profile.read_bytes(), (self.root / 'Build.form').read_text())
+        checks, units = admit(SRC, FORM)
+        for proc in ('fsInit', 'fsInit_fileLoop', 'acBind', 'acOwner', 'acRam'):
+            self.assertIn('checked ArchFlow_' + proc + ' by term', checks)
+        self.units = dict(units)
 
     def form(self, *args, check=True):
-        pin = hashlib.sha256(self.profile.read_bytes()).hexdigest()
-        return subprocess.run([FORM, '--architecture', pin, *args], cwd=self.root,
+        pin = "2:" + hashlib.sha256(self.profile.read_bytes()).hexdigest() + self.suffix
+        return subprocess.run([FORM, args[0], "--architecture", pin, *args[1:]], cwd=self.root,
                               text=True, capture_output=True, check=check)
 
     def test_boundaries(self):
-        sources = ['Names', 'Mount', 'ApiMount', 'Exchange', 'GroupIndex',
+        sources = ['Names', 'NewcName', 'Mount', 'ApiMount', 'Exchange', 'GroupIndex',
                    'GroupMake', 'GroupPid', 'GroupTask', 'GroupView']
         for unit in sources:
-            self.form('--assembly', unit + '.form', unit + '.s')
+            # Drop unrelated procedures, not any dependency of fsInit.
+            asm = self.root / (unit + '.s')
+            asm.write_bytes(self.units[asm.name])
+            asm.write_text(re.sub(r'(?m)^\.globl (\w+)\n(?=\.globl fk_)',
+                                  r'.section .text.\1,"ax"\n.globl \1\n', asm.read_text()))
         (self.root / 'test.c').write_text(HARNESS)
-        subprocess.run(['cc', '-no-pie', *(unit + '.s' for unit in sources), 'test.c', '-o', 'test'],
+        subprocess.run(['cc', '-no-pie', '-Wl,--gc-sections', *(unit + '.s' for unit in sources), 'test.c', '-o', 'test'],
                        cwd=self.root, check=True)
         subprocess.run([self.root / 'test'], cwd=self.root, check=True, timeout=30)
 
     def test_repinned(self):
         source = self.root / 'Names.form'
         original = source.read_text()
-        self.form('--check', 'Names.form')
         for old, new, proc in [('i = i & 63', 'i = i & 31', 'fsAt'),
                                ('offset = n & 0xffc0', 'offset = n & 0xff80', 'nsAdd'),
-                               ('kAlloc 8192', 'kAlloc 4096', 'fsInit')]:
+                               ('kAlloc 8192', 'kAlloc 4096', 'fsInit'),
+                               ('store64 s n 40', 'store64 s i 40', 'fsInit_fileLoop'),
+                               ('call acRam mode', 'call acRam kind', 'fsInit_fileLoop'),
+                               ('call acBind meta p', 'call acBind data p', 'fsInit_fileLoop')]:
             with self.subTest(proc=proc):
+                self.assertEqual(original.count(old), 1)
                 source.write_text(original.replace(old, new, 1))
                 stale = self.form('--check', 'Names.form', check=False)
+                self.assertEqual(stale.returncode, 1)
                 digest = re.fullmatch(r'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n', stale.stderr)
                 self.assertIsNotNone(digest, stale.stderr)
                 self.profile.write_text(re.sub(r'(?m)^module Names .*$', 'module Names '+digest[1],

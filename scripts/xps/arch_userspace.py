@@ -51,8 +51,10 @@ def _run(*args):
 
 
 def _dependencies(metadata):
-    for directory in re.findall(r"\((?:RUNPATH|RPATH)\).*?\[(.*?)\]", metadata):
-        if directory != PRIVATE:
+    for which, directory in re.findall(r"\((RUNPATH|RPATH)\).*?\[(.*?)\]", metadata):
+        # Some packaged tools name the same directory used below. No search
+        # list, path expansion, or additional host lookup is introduced.
+        if directory != PRIVATE and (which, directory) != ("RUNPATH", "/usr/lib"):
             raise ValueError(directory)
     for interp in re.findall(r"Requesting program interpreter: (.*?)\]", metadata):
         if interp not in (LOADER, "/usr/lib/ld-linux-x86-64.so.2"):
@@ -86,6 +88,47 @@ def _files(roots) -> dict[str, bytes]:
 
 def files() -> dict[str, bytes]:
     return _files(ROOTS)
+
+
+def sparse_files() -> dict[str, bytes]:
+    return _files(("/bin/sh", "/usr/bin/sha256sum", "/usr/bin/sleep"))
+
+
+def console_tools() -> dict[str, bytes]:
+    return _files(("/usr/bin/stty", "/usr/bin/head"))
+
+
+def editor_tools() -> dict[str, bytes]:
+    # Use only the public Linux console description, no user inputrc or terminfo.
+    name = '/usr/share/terminfo/l/linux'
+    path = Path(name)
+    info = path.lstat()
+    if (path.resolve(strict=True) != path or not stat.S_ISREG(info.st_mode) or info.st_uid
+            or info.st_mode & 0o022 or not 12 <= info.st_size <= 65536
+            or _run('/usr/bin/pacman', '-Qqo', name) != 'ncurses\n'):
+        raise ValueError('invalid Linux console description')
+    with path.open('rb') as f:
+        raw = f.read(65537)
+    if len(raw) != info.st_size or raw[:2] not in (b'\x1a\x01', b'\x1e\x02'):
+        raise ValueError('changed Linux console description')
+    return {**_files(('/usr/bin/stty',)), name: raw}
+
+
+def nano_tools() -> dict[str, bytes]:
+    return {**editor_tools(), **_files(('/usr/bin/nano',))}
+
+
+def hard_files() -> dict[str, bytes]:
+    return _files(("/bin/sh", "/usr/bin/rm", "/usr/bin/stat", "/usr/bin/sleep", "/usr/bin/cat"))
+
+
+def link_files() -> dict[str, bytes]:
+    return _files(("/bin/sh", "/usr/bin/sha256sum", "/usr/bin/stat", "/usr/bin/sleep"))
+
+
+def link_tools() -> dict[str, bytes]:
+    return _files(("/bin/sh", "/usr/bin/mount", "/usr/bin/umount", "/usr/bin/ln",
+                   "/usr/bin/stat", "/usr/bin/sleep"))
 
 
 def allocation_files() -> dict[str, bytes]:

@@ -1,6 +1,7 @@
 import BindUniverseProof
 import BindCommonProof
 import BindPanels
+import BindBoundary
 system implements LinkProfile
 
 # Every file records its own end ordinal. The same monotone sequence
@@ -30,6 +31,7 @@ string bpLabels "import InLabels"
 string bpGuide "import InFocus"
 space bpPart 524288
 space bpEnds 80000
+space bpBorder 8
 
 proc bpLine p word
 p = call bindText p word
@@ -316,6 +318,36 @@ done:
 return q
 end
 
+# During the plain pass a paid row does not emit another proof. The
+# ordinal includes it; last - priced counts just the preceding plain
+# rows. Remember the plain frontier when this is a paid panel's end.
+# This is only a hint to close earlier, never a reason to skip a row.
+proc bpBoundary s
+local index last priced plain n slot ptr off stop
+index = load64 s 72
+last = load64 s 40
+priced = load64 s 16
+if last < priced goto bad
+plain = last - priced
+if index <= plain goto bad
+n = index - plain
+if n > priced goto bad
+slot = call bphPart n
+if slot == 0 goto bad
+if slot > 320 goto bad
+ptr = addr bpEnds
+off = slot * 8
+ptr = ptr + off
+stop = load64 ptr
+if stop != n goto good
+ptr = addr bpBorder
+store64 ptr last
+good:
+return 1
+bad:
+return 0
+end
+
 proc bpRow s rec paid
 local pass last first size base out ok
 pass = load64 s 24
@@ -333,7 +365,16 @@ if size >= 143 goto flush
 if paid != 0 goto normal
 base = load64 s 8
 out = load64 s 48
-if base != out goto normal
+if base == out goto initial
+# After 100 plain rows, prefer to end at a charged boundary so the
+# two panel changes can share one physical window cut. Neither this
+# hint nor the 120 KiB target overrides any limit at publication.
+if size < 99 goto normal
+base = addr bpBorder
+out = load64 base
+if last == out goto flush
+goto normal
+initial:
 if size >= 54 goto flush
 normal:
 base = addr bpPart
@@ -345,7 +386,8 @@ size = out - base
 # against that larger closure without dropping any row or grade.
 pass = load64 s 24
 if pass == 0 goto free
-if size > 103800 goto flush
+# Keep the charged panel target at 100 KiB.
+if size > 102400 goto flush
 # Grant22 imports the first two closed panels plus entry evidence.
 # Give that pair additional headroom without fragmenting later sheets.
 out = load64 s 48
@@ -371,7 +413,12 @@ if out == 0 goto bad
 out = call bpPack base out
 store64 s last 40
 store64 s out 56
+return 1
 skip:
+if paid == 0 goto good
+ok = call bpBoundary s
+return ok
+good:
 return 1
 bad:
 return 0

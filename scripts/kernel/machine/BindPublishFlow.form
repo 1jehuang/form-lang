@@ -214,6 +214,29 @@ def Plan_bpPack_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read8 p (lit 0x0) (fun (c : V) =>
     write8 q (lit 0x0) c (loop (plus p (lit 0x1)) stop (plus q (lit 0x1))))
 
+def Plan_bpBoundary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : V -> (V -> R) -> R) (ends border s : V) : R :=
+  let bad := ret (lit 0x0);
+  let good := ret (lit 0x1);
+  read64 s (lit 0x48) (fun (i : V) =>
+  read64 s (lit 0x28) (fun (last : V) =>
+  read64 s (lit 0x10) (fun (priced : V) =>
+  let plain := sat last priced;
+  let n := sat i plain;
+  lt last priced bad
+    (lt plain i
+      (lt priced n bad
+        (owner n (fun (part : V) =>
+         eq part (lit 0x0) bad
+           (lt (lit 0x140) part bad
+             (read64 (plus ends (mul part (lit 0x8))) (lit 0x0) (fun (stop : V) =>
+              eq stop n (write64 border (lit 0x0) last good) good))))))
+      bad))))
+
 def Plan_bpRow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -223,10 +246,11 @@ def Plan_bpRow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bpStart : V -> (V -> R) -> R)
     (bwRow : V -> V -> V -> V -> (V -> R) -> R)
     (bpPack : V -> V -> (V -> R) -> R)
+    (bpBoundary : V -> (V -> R) -> R)
     (normal : V -> V -> V -> R)
     (flush : V -> V -> V -> R)
     (write : V -> V -> V -> R)
-    (bpPart s rec paid : V) : R :=
+    (bpPart bpBorder s rec paid : V) : R :=
     (read64 s (lit 0x18) (fun (pass2 : V) =>
     (eq paid pass2
     (read64 s (lit 0x28) (fun (last4 : V) =>
@@ -241,10 +265,14 @@ def Plan_bpRow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt (sat last4 first5) (lit 0x36)
     (normal s rec last4)
     (flush s rec last4))
-    (normal s rec last4))))))
+    (lt (sat last4 first5) (lit 0x63)
+    (normal s rec last4)
+    (read64 bpBorder (lit 0x0) (fun (border : V) =>
+    (eq last4 border (flush s rec last4) (normal s rec last4))))))))))
     (normal s rec last4))
     (flush s rec last4)))))))
-    (ret (lit 0x1)))))
+    (eq paid (lit 0x0) (ret (lit 0x1))
+    (bpBoundary s (fun (ok : V) => ret ok))))))
 
 def Plan_bpRow_normal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -255,17 +283,18 @@ def Plan_bpRow_normal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bpStart : V -> (V -> R) -> R)
     (bwRow : V -> V -> V -> V -> (V -> R) -> R)
     (bpPack : V -> V -> (V -> R) -> R)
+    (bpBoundary : V -> (V -> R) -> R)
     (normal : V -> V -> V -> R)
     (flush : V -> V -> V -> R)
     (write : V -> V -> V -> R)
-    (bpPart s rec last : V) : R :=
+    (bpPart bpBorder s rec last : V) : R :=
     (read64 s (lit 0x38) (fun (out16 : V) =>
     (read64 s (lit 0x18) (fun (pass18 : V) =>
     (eq pass18 (lit 0x0)
     (lt (lit 0x1e000) (sat out16 bpPart)
     (flush s rec last)
     (write s rec last))
-    (lt (lit 0x19578) (sat out16 bpPart)
+    (lt (lit 0x19000) (sat out16 bpPart)
     (flush s rec last)
     (read64 s (lit 0x30) (fun (closed : V) =>
     (lt closed (lit 0x2)
@@ -283,10 +312,11 @@ def Plan_bpRow_flush (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bpStart : V -> (V -> R) -> R)
     (bwRow : V -> V -> V -> V -> (V -> R) -> R)
     (bpPack : V -> V -> (V -> R) -> R)
+    (bpBoundary : V -> (V -> R) -> R)
     (normal : V -> V -> V -> R)
     (flush : V -> V -> V -> R)
     (write : V -> V -> V -> R)
-    (bpPart s rec last : V) : R :=
+    (bpPart bpBorder s rec last : V) : R :=
     (bpClose s (fun (ok25 : V) =>
     (eq ok25 (lit 0x0)
     (ret (lit 0x0))
@@ -302,10 +332,11 @@ def Plan_bpRow_write (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (bpStart : V -> (V -> R) -> R)
     (bwRow : V -> V -> V -> V -> (V -> R) -> R)
     (bpPack : V -> V -> (V -> R) -> R)
+    (bpBoundary : V -> (V -> R) -> R)
     (normal : V -> V -> V -> R)
     (flush : V -> V -> V -> R)
     (write : V -> V -> V -> R)
-    (bpPart s rec last : V) : R :=
+    (bpPart bpBorder s rec last : V) : R :=
     (read64 s (lit 0x38) (fun (out29 : V) =>
     (bwRow s rec (plus last (lit 0x1)) out29 (fun (out31 : V) =>
     (eq out31 (lit 0x0)

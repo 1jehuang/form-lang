@@ -10,6 +10,37 @@ class FileBindFrames(unittest.TestCase):
     _assert_repinned_rejected = test_machine.FormArchitecture._assert_repinned_rejected
     _check_flows = test_machine.FormArchitecture._check_flows
 
+    def test_writable_destination(self):
+        self._check_flows('ApiMount', (
+            (b'bvEligible', b'destination:\nif v != 0', b'destination:\nif v != 4'),
+            (b'bvEligible', b'ino > limit goto writable', b'ino >= limit goto writable'),
+            (b'bvEligible', b'writable:\nif cap == 0', b'writable:\nif cap == 1'),
+            (b'bvEligible', b'cap > 67108864 goto bad\nv = load64', b'cap > 67108865 goto bad\nv = load64'),
+            (b'bvEligible', b'acRam v', b'acRam cap'),
+            (b'bvEligible', b'acRam v\nif v != 1', b'acRam v\nif v == 1'),
+            (b'bvEligible', b'nsReserved path\nif v != 0 goto bad\ns =', b'nsReserved path\nif v == 0 goto bad\ns ='),
+            (b'bvEligible', b's = load64 entry 56', b's = load64 entry 48'),
+            (b'bvEligible', b'v = load64 s 56', b'v = load64 s 48'),
+            (b'bvEligible', b's = path + 1', b's = path + 2'),
+            (b'bvEligible', b'if v == 0 goto bad\nscan:', b'if v == 0 goto yes\nscan:'),
+            (b'bvEligible_scan', b'v == 47 goto bad', b'v == 47 goto yes'),
+            (b'bvEligible_scan', b's = s + 1', b's = s + 2'),
+            (b'bvSimple_scan', b'i < 256', b'i < 257'),
+        ))
+
+    def test_writable_veto(self):
+        # Reverse the RAM decision on both sides of flow equality.
+        baseline = self._valid_frame('ApiMount')
+        for name, old, new in (
+            ('ApiMount', b'acRam v\nif v != 1', b'acRam v\nif v == 1'),
+            ('BindViewFlow', b'eq ok one allowed no))))', b'eq ok one no allowed))))'),
+        ):
+            path = self.cwd / (name + '.form')
+            raw = path.read_bytes()
+            self.assertEqual(raw.count(old), 1, name)
+            path.write_bytes(raw.replace(old, new))
+        self._assert_repinned_rejected(baseline, b'BVVetoChecked')
+
     def test_file_bind(self):
         self._check_flows('ApiMount', (
             (b'mtMount', b'uid != 0 goto fail', b'uid == 0 goto fail'),

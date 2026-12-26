@@ -267,7 +267,7 @@ return 0
 end
 
 proc fsInit
-local s p buf v i data size n meta mode kind
+local s p buf v i data size n meta mode kind phase
 s = addr nsState
 p = call kAlloc 8192
 if p == 0 goto bad
@@ -332,6 +332,7 @@ buf = addr nsBuffers
 v = call rdBoot
 if v == 0 goto bad
 i = v - 1
+phase = 0
 fileLoop:
 meta = addr arena
 v = load64 meta 72
@@ -348,17 +349,24 @@ mode = mode & 511
 mode = mode | kind
 goto prepare
 legacy:
+meta = 0
 p = call imagePath i
 if p == 0 goto done
 mode = 0x81ed
 kind = 0x8000
 prepare:
+# Check every parent on the first pass, including implicit directories.
+# The validated name table remains fixed throughout serialized startup.
+if phase != 0 goto chooseBinding
 n = call nsLen p
 if n >= 4096 goto bad
 n = n + 1
 call kCopy buf p n
 v = call rdParents buf
 if v == 0 goto bad
+chooseBinding:
+v = call acRam mode
+if v != phase goto advance
 if kind == 0x2000 goto advance
 if kind != 0x4000 goto regular
 v = call nsDir p mode
@@ -368,14 +376,24 @@ regular:
 data = call imageFile p
 if data == 0 goto bad
 size = call imageSize p
-v = call nsAdd p mode data size 0
+v = call acBind meta p mode data size
 if v == 0 goto bad
 advance:
 i = i + 1
 goto fileLoop
 done:
+# Install the immutable boundary exactly once. Only converted archives
+# can have RAM-backed data; all names of a group agree on mode.
+if phase != 0 goto ready
 n = load64 s 8
 store64 s n 40
+meta = addr arena
+v = load64 meta 72
+if v != 1 goto ready
+i = 0
+phase = 1
+goto fileLoop
+ready:
 return 1
 bad:
 return 0
@@ -853,6 +871,10 @@ dest = call nsResolve fd2 src2 1 2
 if dest == 0 goto pathError
 ok = call apiCross path dest
 err = 18
+if ok != 0 goto bad
+ok = call nsLen dest
+ok = call bvZone dest ok 1
+err = 16
 if ok != 0 goto bad
 if flags == 2 goto exchange
 ok = call nsMove v dest flags

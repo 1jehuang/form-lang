@@ -13,9 +13,9 @@ import sys
 import tempfile
 
 if __package__:
-    from . import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_line, efi_guest, efi_kernel, guest_build, linux_control, root_media, root_probe, scanout
+    from . import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 else:
-    import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_line, efi_guest, efi_kernel, guest_build, linux_control, root_media, root_probe, scanout
+    import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 
 # The guest comparison is not an installability verdict. These limits hold
 # even if all paired workloads agree, and even if measurement fails early.
@@ -38,7 +38,7 @@ ROUTES = dict(pid=1, uid=0, flags=1, strict=1, packet=1, cred=1, short=1,
               dup=1, nest=1, edge=1, close=1, rearm=1, move=1, delete=1, mount=1, frame=0, bar=0,
               empty=1, member=1, partial=1, isdir=1,
               uedrop=1, uebad=1, uecap=1, uefull=1, uedev=1,
-              shared=1, cover=1, alias=1,
+              shared=1, cover=1, pinned=1, alias=1,
               update=1, robusy=1, rodeny=1, roflags=1, rosource=1, rwagain=1,
               hidden=1, busy=1, detach=1, reveal=1, held=1,
               ackqueue=1, ackpeek=1, ackfifo=1, ackcap=1,
@@ -360,7 +360,7 @@ printf 'FORM PID1 ROOT %s\n' "$marker" > /dev/console
     return tree
 
 
-def service(data, *, challenge=None, fsid=None):
+def service(data, *, challenge=None, fsid=None, linux_nvme_root=False):
     # Strip systemd styling for marker counts, never for receipt matching.
     clean = normalize(data)
     manager = b'running in system mode'
@@ -372,7 +372,7 @@ def service(data, *, challenge=None, fsid=None):
     if clean.count(b'FORM PID1') != (4 if challenge is None else 5):
         return False
     if challenge is None:
-        if fsid is not None:
+        if fsid is not None or linux_nvme_root:
             return False
         first = b'FORM PID1 CMD'
         prefix = rb'(?m)^'
@@ -380,7 +380,10 @@ def service(data, *, challenge=None, fsid=None):
     else:
         first = b'FORM PID1 ROOT'
         prefix = rb'(?m)^FORM PID1 ROOT ' + _challenge(challenge) + rb'\r?\n'
-        expected = boot_volume.root_options(fsid).encode()
+        if linux_nvme_root and fsid is None:
+            return False
+        expected = (linux_control.linux_nvme.cmdline(fsid) if linux_nvme_root else
+                    boot_volume.root_options(fsid)).encode('ascii')
     match = re.search(prefix + rb'FORM PID1 CMD ' + re.escape(expected) +
                       rb'\r?\nFORM PID1 BUS Id=form-check\.target\r?\nActiveState=active'
                       rb'\r?\nFORM PID1 JOB active ([1-9][0-9]{0,6}) inactive ([1-9][0-9]{0,6}) 1/3 1/3 64:64 64:64'
@@ -397,9 +400,10 @@ _LIVE = re.compile(
     rb'FORM PID1 ROOT \4\r?\n')
 
 
-def live_service(data, challenge, *, fsid=None):
+def live_service(data, challenge, *, fsid=None, linux_nvme_root=False):
     """Require a fresh second manager exchange beyond the archive tick limit."""
-    if not isinstance(data, bytes) or not service(data, challenge=challenge, fsid=fsid):
+    if not isinstance(data, bytes) or not service(
+            data, challenge=challenge, fsid=fsid, linux_nvme_root=linux_nvme_root):
         raise ValueError('inconsistent direct-root service receipt')
     if not root_probe.check(data, _challenge(challenge)):
         raise ValueError('missing or ambiguous file metadata receipt')
@@ -434,8 +438,12 @@ def check_display(work, linux, loader, flat, initrd, archive, bar=0x80000000):
         work, loader, flat, initrd, expanded=archive, keys=keys, expected_bar=bar)
     actual = routes(output)
     failures = []
-    if code or err or actual != expected:
+    if code or err or any(actual[k] != expected[k] for k in ('frame', 'bar', 'ready', 'keys')):
         failures.append('display: guest framebuffer or evdev ABI mismatch')
+    # This observer also runs the headless probes. A mount error is not a
+    # pixel error, but every field remains mandatory in both display boots.
+    failures.extend(f'display.{k}: Linux={expected[k]} Form={actual[k]}'
+                    for k in expected if actual[k] != expected[k])
     if screen != reference_screen:
         failures.append('display: input injection, VGA geometry or visible test pattern mismatch')
     result = dict(cmdline=boot_volume.DISPLAY_CMDLINE, initrd_sha256=efi_kernel.digest(initrd),
@@ -446,24 +454,36 @@ def check_display(work, linux, loader, flat, initrd, archive, bar=0x80000000):
     return result, failures
 
 
-def check_terminal(work, linux, loader, flat, files):
+def check_terminal(work, linux, loader, flat, files, *, immediate=False, editing=False, nano=False):
     # Exact same real service and root bytes on both sides. Choose the line
     # only after sealing the archive. Use the relocated aperture, not the
     # direct-map shortcut, and keep the serial channel output-only.
-    files = {**files, '/etc/form-control.sh': console_line.COMMAND}
-    initrd, archive = carrier('terminal', files, work)
+    if any(type(flag) is not bool for flag in (immediate, editing, nano)) or sum((immediate, editing, nano)) > 1:
+        raise ValueError('conflicting terminal modes')
+    control, label = console_line, 'terminal'
+    if nano:
+        control, label = console_nano, 'terminal_nano'
+        files = {**files, **arch_userspace.nano_tools()}
+    elif editing:
+        control, label = console_edit, 'terminal_edit'
+        files = {**files, **arch_userspace.editor_tools()}
+    elif immediate:
+        control, label = console_byte, 'terminal_bytes'
+        files = {**files, **arch_userspace.console_tools()}
+    files = {**files, '/etc/form-control.sh': control.COMMAND}
+    initrd, archive = carrier(label, files, work)
     bar = 0xc0000000
-    keys = console_line.Prompt()
+    keys = control.Prompt()
     reference, baseline = linux_control.boot_display(
         linux, initrd, work, expanded=archive, keys=keys, expected_bar=bar)
-    expected = keys.receipt(normalize(reference))
+    expected = keys.receipt(reference if immediate or editing or nano else normalize(reference))
     if baseline['injected'] != expected or baseline['bar'] != bar:
         raise RuntimeError('Linux terminal control failed')
     code, output, err, log, screen = efi_guest.boot_display(
         work, loader, flat, initrd, expanded=archive, keys=keys, expected_bar=bar)
     failures = []
     try:
-        actual = keys.receipt(normalize(output + err))
+        actual = keys.receipt(output + err if immediate or editing or nano else normalize(output + err))
     except ValueError as exc:
         actual = None
         failures.append(f'terminal: {exc}')
@@ -475,15 +495,18 @@ def check_terminal(work, linux, loader, flat, files):
     result = dict(cmdline=boot_volume.DISPLAY_CMDLINE, initrd_sha256=efi_kernel.digest(initrd),
                   linux=expected, linux_scanout=baseline, form=actual,
                   form_scanout=screen, form_exit=code)
+    if immediate and not failures:
+        result.update(silent_token=keys.token, literal_keys=['ctrl-d', 'ctrl-u', 'backspace'],
+                      silent_pixels=screen['pixels'])
     if failures:
         result['guest_tail'] = normalize(output + err + log)[-768:].decode(errors='replace')
     return result, failures
 
 
 def check_root(work, linux, loader, flat, files):
-    # Identical Btrfs bytes and fresh @ challenge in five private GPTs.
+    # Identical Btrfs bytes and fresh @ challenge in six private GPTs.
     # The no-initrd Linux control uses PARTUUID and built-in virtio-blk.
-    # Test FSID lookup separately on Form, not as a Linux comparison.
+    # The second Linux control adds only an early driver archive for NVMe.
     d = work / 'disk-root'
     d.mkdir(mode=0o700)
     challenge = os.urandom(16).hex()
@@ -504,6 +527,11 @@ def check_root(work, linux, loader, flat, files):
                   linux_virtio=True, linux_live=baseline, form_root='immutable disk snapshot with volatile VFS')
     failures = []
     selected = tree.by_uuid()
+    reference, early = linux_control.boot_nvme(linux, d, selected, challenge)
+    result['linux_nvme_uuid'] = dict(
+        cmdline=linux_control.linux_nvme.cmdline(selected.selector),
+        initrd_sha256=early, initrd=True,
+        live=live_service(reference, challenge, fsid=selected.selector, linux_nvme_root=True))
     for nvme, key, candidate in ((False, 'form_virtio', tree), (True, 'form_nvme', tree),
                                  (True, 'form_nvme_uuid', selected)):
         out, err, log = efi_guest.observe_root(d, loader, flat, candidate, nvme=nvme)
@@ -538,6 +566,7 @@ def _observer(work, pkg, name):
     files = {'/init': build(pkg.parents[1], stage), **dict.fromkeys(dirs)}
     if name == 'routes':
         files['/mnt-id'] = b'base'
+        files['/spare'] = b'spare'
     return files, parse
 
 
@@ -547,12 +576,14 @@ def _inputs(work, pkg):
     arch = arch_userspace.files()
     cases['arch'] = ({'/init': ARCH_INIT, **arch}, shell)
     cases['links'] = (link_files(arch), links)
+    cases['hardlinks'] = hard_init.case(arch_userspace.hard_files())
     cases['systemd'] = (init_files(arch), service)
     return loader, flat, cases
 
 
 def carrier(name, files, work):
-    archive = linux_control.newc(files)
+    archive = (linux_control.newc(files, groups=hard_init.GROUPS) if name == 'hardlinks'
+               else linux_control.newc(files))
     if name == 'arch':
         return linux_control.early_frame(work, archive)
     return linux_control.zstd(work, archive), archive
@@ -562,7 +593,8 @@ def check_entry(work, loader, flat, initrd, archive, want):
     code, out, err, _ = efi_guest.identity_control(work, loader, flat, initrd, expanded=archive)
     if code or err or records(out) != want:
         raise RuntimeError('direct EFI positive control did not match the Linux ABI results')
-    return dict(with_tcg_signature='ABI matched', without_tcg_signature='EFI_UNSUPPORTED')
+    return dict(with_tcg_signature='ABI matched', without_tcg_signature='EFI_UNSUPPORTED',
+                without_i8042='EFI_UNSUPPORTED', duplicate_madt='EFI_UNSUPPORTED')
 
 
 def check(work, pkg):
@@ -603,8 +635,8 @@ def check(work, pkg):
             got = parse(out)
             if name in PROBES:
                 failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
-            elif name == 'links':
-                failures.extend(f'links.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
+            elif name in ('links', 'hardlinks'):
+                failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
             elif (want['uid'], want['systemd']) != (got['uid'], got['systemd']):
                 failures.append('Arch init identity or systemd binary mismatch')
         result['form'] = got
@@ -616,6 +648,12 @@ def check(work, pkg):
             for label, bar in (('display', 0x80000000), ('display_high', 0xc0000000)):
                 results[label], errors = check_display(work, linux, loader, flat, initrd, archive, bar)
                 failures.extend(f'{label}: {error}' for error in errors)
+    results['terminal_edit'], errors = check_terminal(
+        work, linux, loader, flat, cases['systemd'][0], editing=True)
+    failures.extend(errors)
+    results['terminal_bytes'], errors = check_terminal(
+        work, linux, loader, flat, cases['systemd'][0], immediate=True)
+    failures.extend(errors)
     results['terminal'], errors = check_terminal(work, linux, loader, flat, cases['systemd'][0])
     failures.extend(errors)
     results['disk_root'], errors = check_root(work, linux, loader, flat, cases['systemd'][0])

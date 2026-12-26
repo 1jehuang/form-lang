@@ -1,0 +1,47 @@
+import Words
+
+def Plan_pciPlace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (w : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret (lit 0x1);
+  # Exactly the low and high Q35 windows can publish a 16 KiB aperture.
+  let window := fun (slot lo hi : V) =>
+    let bar := sat (bor (shl hi (lit 0x20)) lo) (lit 0x4);
+    let ok := write64 w (lit 0x58) bar (ret slot);
+    eq (band lo (lit 0x3fff)) (lit 0x4)
+      (lt bar (lit 0x80000000) fail
+        (lt bar (lit 0x10000000000)
+          (lt bar (lit 0xe0000000) ok (lt bar (lit 0x100000000) fail ok)) fail)) fail;
+  let header := fun (slot : V) =>
+    read32 w (lit 0x40) (fun (id : V) => eq id (lit 0x101b36)
+      (read32 w (lit 0x48) (fun (rev : V) => eq (shr rev (lit 0x8)) (lit 0x10802)
+        (read8 w (lit 0x4e) (fun (kind : V) => eq kind zero
+          (read32 w (lit 0x50) (fun (lo : V) => read32 w (lit 0x54) (window slot lo))) fail)) fail)) fail);
+  let location := fun (bus dev fn : V) =>
+    let slot := bor (bor (shl bus (lit 0x10)) (shl dev (lit 0xb))) (shl fn (lit 0x8));
+    eq slot zero fail (header slot);
+  read64 w (lit 0x20) (fun (seg : V) => eq seg zero
+    (read64 w (lit 0x28) (fun (bus : V) => lt (lit 0xff) bus fail
+      (read64 w (lit 0x30) (fun (dev : V) => lt (lit 0x1f) dev fail
+        (read64 w (lit 0x38) (fun (fn : V) => lt (lit 0x7) fn fail (location bus dev fn))))))) fail)
+
+# Project unequal segment. Only the first read and failure remain observable.
+def PciSegmentReject : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (w : V) (P : R -> Prop),
+  P (read w (lit 0x20) (fun (seg : V) => ret (lit 0x1))) ->
+  P (Plan_pciPlace V R lit ret (fun (x y : V) (yes no : R) => no) lt
+    op op op op op op op op op read read read read read read write write write write w)
+
+theorem pciSegmentReject : PciSegmentReject :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (w : V) (P : R -> Prop)
+    (h : P (read w (lit 0x20) (fun (seg : V) => ret (lit 0x1)))) => h

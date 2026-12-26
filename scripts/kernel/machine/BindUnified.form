@@ -24,6 +24,12 @@ string bcuIssue "    (blIssue entry rowProof "
 string bcuChain "    (Assembled "
 string bcuRight "(AssembledNext "
 string bcuOrder "    (Organized "
+string bcuLater " (OrganizedNext "
+string bcuBoth "    (rxOrderJoin west east "
+string bcuWest "    let west := "
+string bcuEast "; let east := "
+string bcuDone ";"
+string bcuNames " west east"
 string bcuJoined "    (blPaired entry rowProof C run "
 string bcuMove "    (Absolute1 "
 string bcuNext "    (AbsoluteNext "
@@ -87,6 +93,7 @@ end
 # keys; every entry must be consumed and every required key present.
 proc bcuHead out parts sectors n
 local kind i bound slot ptr used k
+out = call bgChar out 32
 used = 0
 kind = 1
 next:
@@ -112,11 +119,9 @@ k = load64 ptr 32
 decide:
 if k == 0 goto skip
 take:
-out = call bgChar out 32
-out = call bgChar out 32
 out = call bptGet out kind i
 if out == 0 goto bad
-out = call brLF out
+out = call bgChar out 32
 used = used + 1
 skip:
 i = i + 1
@@ -195,6 +200,87 @@ if i <= parts goto loop
 return out
 end
 
+# Only the name/type separator of a captured binder changes spelling.
+# Move left within the already-filled slice; a short suffix is copied
+# verbatim. The original export directory and BLBring stay untouched.
+proc bcuTight p stop
+local src c left
+src = p
+again:
+if src >= stop goto done
+c = load8 src
+if c != 32 goto copy
+left = stop - src
+if left < 3 goto copy
+left = load16 src 1
+if left != 0x203a goto copy
+c = 58
+src = src + 2
+copy:
+store8 p c
+p = p + 1
+src = src + 1
+goto again
+done:
+return p
+end
+
+# The very same half-open panel ranges as the consumer's script trees.
+# Each leaf is a concrete queue from the checked sector/run directory.
+proc bcuFold out tab lo endAt
+local mid s
+mid = lo + endAt
+mid = mid / 2
+if mid == lo goto leaf
+s = addr bsqCat
+out = call bindText out s
+out = call bcuFold out tab lo mid
+out = call bgChar out 32
+out = call bcuFold out tab mid endAt
+out = call bgChar out 41
+return out
+leaf:
+out = call bsqQueue out tab lo
+return out
+end
+
+proc bcuRange out tab lo hi title
+local s
+out = call bindText out title
+out = call bcuSpan out hi 0 lo
+out = call bcuQueues out tab lo hi
+s = addr bsqSorted
+out = call bcuList out s lo hi
+out = call bgChar out 41
+return out
+end
+
+# Each checked order certificate consumes a consecutive global slice.
+# Join on the named scripts, in physical queue order. No independent
+# script or queue argument is introduced at the exported boundary.
+proc bcuOrdered out tab parts
+local s left first stop
+if parts == 1 goto one
+left = parts / 2
+first = left + 1
+stop = parts + 1
+s = addr bcuBoth
+out = call bindText out s
+out = call bcuFold out tab 1 first
+out = call bgChar out 32
+out = call bcuFold out tab first stop
+s = addr bcuOrder
+out = call bcuRange out tab 1 left s
+s = addr bcuLater
+out = call bcuRange out tab first parts s
+out = call bgChar out 41
+return out
+one:
+s = addr bcuOrder
+out = call bcuRange out tab 1 parts s
+return out
+end
+
 # Reconstitute precisely the RXChain for the full indexed tree. The
 # endpoints, the shared boundary, and both queues are checked by rxConcat.
 proc bcuPhysical out parts sectors n
@@ -216,16 +302,10 @@ s = addr bcuChain
 out = call bcuUse out sectors 1 n s
 order:
 out = call brLF out
-s = addr bcuOrder
-out = call bindText out s
-out = call bcuPanels out parts 0
 s = addr bxSource
 s = s + 900000
-out = call bcuQueues out s 1 parts
-s = addr bsqSorted
-out = call bcuList out s 1 parts
-s = addr bcuClose
-out = call brHeaderLine out s
+out = call bcuOrdered out s parts
+out = call brLF out
 return out
 end
 
@@ -245,13 +325,25 @@ local s m
 if b == 2 goto single
 m = b + 1
 m = m / 2
+# Factor both script trees out of blPaired and rxOrderJoin. These
+# are local definitions, not additional hypotheses of assembledLive.
+s = addr bcuWest
+out = call bindText out s
+s = addr buSheet
+out = call bcuTree out 1 m s
+s = addr bcuEast
+out = call bindText out s
+s = addr buSheet
+out = call bcuTree out m b s
+s = addr bcuDone
+out = call brHeaderLine out s
 s = addr bcuJoined
 out = call bindText out s
 out = call bsgBranch out sectors 1 n 1
 out = call bgChar out 32
 out = call bsgPair out sectors 1 n
-s = addr buSheet
-out = call bcuSides out m b s
+s = addr bcuNames
+out = call bindText out s
 s = addr bcuFixed
 out = call bcuSides out m b s
 out = call brLF out
@@ -371,7 +463,7 @@ return 0
 end
 
 proc bindUnified out parts sectors n
-local b p size s tab panels ok
+local b p size s tab panels ok start
 if parts == 0 goto bad
 if parts > 320 goto bad
 if n == 0 goto bad
@@ -385,9 +477,10 @@ ok = call bsqIndex tab panels parts sectors n
 if ok == 0 goto bad
 b = parts + 1
 p = call bcuOpen out
-p = call brLF p
-p = call bcuHead p parts sectors n
+start = call brLF p
+p = call bcuHead start parts sectors n
 if p == 0 goto bad
+p = call bcuTight start p
 p = p - 1
 s = addr bcuBy
 p = call brHeaderLine p s

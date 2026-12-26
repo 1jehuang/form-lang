@@ -1,0 +1,131 @@
+import CowLedgerPlan
+system implements Architecture
+# Sorted pointers, not row copies. The planned generation follows the address.
+proc cxExtent g p
+local q stop r a b x n
+n = load64 g 10256
+if 16 < n goto bad
+r = g + 10272
+data:
+if n == 0 goto metadata
+a = load64 r
+x = load64 r 8
+b = call ctPut p a 168 x 53
+if b == 0 goto bad
+store64 b 1
+x = load64 r 24
+store64 b x 8
+store64 b 1 16
+store8 b 178 24
+store64 b 5 25
+x = load64 r 16
+store64 b x 33
+store64 b 0 41
+store32 b 1 49
+r = r + 32
+n = n - 1
+goto data
+metadata:
+q = g + 0x3000
+stop = g + 0x3050
+scan:
+if q == stop goto done
+r = load64 q
+a = load64 r 24
+b = call ctPut p a 169 0 33
+if b == 0 goto bad
+store64 b 1
+x = load64 r 32
+store64 b x 8
+store64 b 2 16
+store8 b 176 24
+x = load64 r
+store64 b x 25
+q = q + 8
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+# Keep the info slot live across appends. Each occupied slot consumes
+# exactly one pointer. Adjacent occupied slots produce no free key.
+proc cxGroup p q stop base size
+local info cursor count r a n b
+info = call ctPut p base 198 size 8
+if info == 0 goto bad
+cursor = base
+count = 0
+scan:
+if q == stop goto tail
+r = load64 q
+a = load64 r 24
+if cursor == a goto advance
+n = a - cursor
+b = call ctPut p cursor 199 n 0
+if b == 0 goto bad
+count = count + 1
+advance:
+cursor = a + 0x4000
+q = q + 8
+goto scan
+tail:
+a = base + size
+if cursor == a goto finish
+n = a - cursor
+b = call ctPut p cursor 199 n 0
+if b == 0 goto bad
+count = count + 1
+finish:
+store64 info count
+return 1
+bad:
+return 0
+end
+
+# Complement of the validated single run, skipping empty gaps.
+proc cxSpace g p
+local info a n cursor count b
+n = load64 g 10256
+if n > 16 goto bad
+info = call ctPut p 0xd00000 198 0x800000 8
+if info == 0 goto bad
+count = 0
+cursor = 0xd00000
+if n == 0 goto suffix
+a = load64 g 10240
+n = load64 g 10248
+cursor = a + n
+if a == 0xd00000 goto suffix
+n = a - 0xd00000
+b = call ctPut p 0xd00000 199 n 0
+if b == 0 goto bad
+count = 1
+suffix:
+if cursor == 0x1500000 goto finish
+n = 0x1500000 - cursor
+b = call ctPut p cursor 199 n 0
+if b == 0 goto bad
+count = count + 1
+finish:
+store64 info count
+return 1
+bad:
+return 0
+end
+
+proc cxFree g p
+local q s t ok
+q = g + 0x3000
+s = g + 0x3008
+t = g + 0x3050
+ok = call cxSpace g p
+if ok == 0 goto bad
+ok = call cxGroup p q s 0x1500000 0x800000
+if ok == 0 goto bad
+ok = call cxGroup p s t 0x1d00000 0x2000000
+return ok
+bad:
+return 0
+end

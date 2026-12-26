@@ -3,6 +3,7 @@ import VolumeReadFlow
 
 import PvBankPlan
 import PvMapPlan
+import PvHidePlan
 import PvLoadPlan
 
 system implements Architecture
@@ -336,6 +337,55 @@ bad:
 return 0
 end
 
+# Serialized boot after vdFrame and vdSlot. Reject the whole overlapping frame.
+proc vdHide info bar slot
+local frame x y p cr
+if bar >= 0xc0000000 goto good
+if bar < 0x80000000 goto bad
+frame = bar & 0xffe00000
+x = info & 0xffffffff
+x = x + 0xc000000
+if frame < x goto bad
+x = load32 info
+if x == 13 goto check
+if x != 4109 goto bad
+p = load64 info 88
+x = load32 info 96
+y = load32 info 104
+x = x * y
+x = p + x
+if frame >= x goto check
+y = frame + 0x200000
+if p < y goto bad
+check:
+cr = call kRoot
+if cr < 0x100000 goto bad
+if cr >= 0x2fa000 goto bad
+x = cr & 4095
+if x != 0 goto bad
+x = cr + 0xffff800000003020
+if slot != x goto bad
+p = slot - 16
+x = load64 p
+x = x & 0xffffffffffffffdf
+y = cr + 0x6003
+if x != y goto bad
+p = slot + 0x2fe0
+x = bar >> 18
+x = x & 0xff8
+p = p + x
+x = load64 p
+x = x & 0xffffffffffffff9f
+y = frame | 0x8000000000000083
+if x != y goto bad
+store64 p 0
+call kFlush
+good:
+return 1
+bad:
+return 0
+end
+
 # Retired handoff pages only. No controller access before publication.
 proc vdMap info bar
 local base t flags slot dir pt q bits
@@ -346,9 +396,9 @@ t = base & 4095
 if t != 0 goto bad
 t = base + 0xffff800000000000
 if info != t goto bad
-t = bar & 8191
+t = bar & 16383
 if t != 0 goto bad
-if bar < 0xc0000000 goto bad
+if bar < 0x80000000 goto bad
 if bar >= 0x10000000000 goto bad
 if bar < 0xe0000000 goto arena
 if bar < 0x100000000 goto bad
@@ -365,6 +415,8 @@ if t == 0 goto bad
 vacant:
 slot = call vdSlot
 if slot == 0 goto bad
+t = call vdHide info bar slot
+if t != 1 goto bad
 dir = info + 0x34000
 pt = info + 0x35000
 q = info + 0x40000
@@ -396,6 +448,9 @@ q = call vdMap info bar
 if q == 0 goto bad
 ok = call vdStart q
 if ok != 1 goto bad
+ok = load64 info 208
+if ok == 0x3230564e4d524f46 goto tree
+if ok != 0x3130564e4d524f46 goto bad
 p = q + 20480
 ok = call vdPost q 5 0
 if ok != 1 goto bad
@@ -432,6 +487,9 @@ store64 q a 64
 store64 q n 72
 store64 q data 56
 return n
+tree:
+ok = call cbOpen q
+return ok
 bad:
 ok = 0 -% 5
 return ok

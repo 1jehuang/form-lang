@@ -38,6 +38,18 @@ machine movl $0x80000000,%eax
 machine cpuid
 machine cmpl $0x80000001,%eax
 machine jb efiUnsupported
+# EAX still holds the maximum extended leaf. Cache MAXPHYADDR only in
+# the eight aligned bytes at +40 (version and padding); efiLoad consumes
+# it before efiSnapshot reuses the low half for the map version.
+# TCG only, no encryption bits. Without the leaf retain the 36-bit cap.
+machine movl $36,%r8d
+machine cmpl $0x80000008,%eax
+machine jb efiWidth
+machine movl $0x80000008,%eax
+machine cpuid
+machine movzbl %al,%r8d
+machine efiWidth:
+machine movq %r8,40(%rsp)
 machine movl $0x80000001,%eax
 machine cpuid
 machine andl $0x100800,%edx
@@ -136,13 +148,14 @@ machine movl $131072,%ecx
 machine rep stosq
 machine ret
 
-# PCI config mechanism 1. Only Q35 bus 0 slot 5 function 0, and writes
-# only to Command: memory decode, INTx disable and the requested BME bit.
+# Q35 PCI configuration mechanism 1. Use only a packed segment-0 BDF
+# and aligned byte offset. Writes target Command only (16 bits, not
+# Status): memory decode, INTx disable and the requested BME bit.
 machine .globl fk_1_nvConfig
 machine fk_1_nvConfig:
 machine movl %edi,%eax
-machine andl $0xfc,%eax
-machine orl $0x80002800,%eax
+machine andl $0xfffffc,%eax
+machine orl $0x80000000,%eax
 machine movl $0xcf8,%edx
 machine outl %eax,%dx
 machine movl $0xcfc,%edx
@@ -150,7 +163,9 @@ machine inl %dx,%eax
 machine ret
 machine .globl fk_1_nvCommand
 machine fk_1_nvCommand:
-machine movl $0x80002804,%eax
+machine movl %edi,%eax
+machine andl $0xffff00,%eax
+machine orl $0x80000004,%eax
 machine movl $0xcf8,%edx
 machine outl %eax,%dx
 machine movl %edi,%eax

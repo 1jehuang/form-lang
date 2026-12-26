@@ -1,0 +1,68 @@
+import Words
+
+# Whole tokens only. Each chunk gates the next read.
+def Plan_sfPolicy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n : V) : R :=
+  let no := ret (lit 0x0);
+  let chunk := fun (read : V -> V -> (V -> R) -> R) (offset expected : W64) (next : R) =>
+    read p (lit offset) (fun (x : V) => eq x (lit expected) next no);
+  let solid := chunk read16 0x0 0x7373 (chunk read8 0x2 0x64 (ret (lit 0x4)));
+  let trim := chunk read64 0x0 0x3d64726163736964 (chunk read32 0x8 0x6e797361
+    (chunk read8 0xc 0x63 (ret (lit 0x10))));
+  let cache := chunk read64 0x0 0x61635f6563617073 (chunk read32 0x8 0x3d656863
+    (chunk read16 0xc 0x3276 (ret (lit 0x20))));
+  let zstd := chunk read64 0x0 0x73736572706d6f63 (chunk read32 0x8 0x74737a3d
+    (chunk read16 0xc 0x3a64 (chunk read8 0xe 0x33 (ret (lit 0x8)))));
+  eq n (lit 0x3) solid (eq n (lit 0xd) trim (eq n (lit 0xe) cache (eq n (lit 0xf) zstd no)))
+
+# Exact lengths and successive little-endian slices.
+def SfTokenTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (rd byte half word wide : V -> V -> (V -> R) -> R)
+    (wr : V -> V -> V -> R -> R) (p n : V) : R :=
+  let reject := ret (lit 0x0);
+  # ssd
+  let solid :=
+    half p (lit 0x0) (fun (v0 : V) => eq v0 (lit 0x7373) (
+    byte p (lit 0x2) (fun (v2 : V) => eq v2 (lit 0x64) (
+      ret (lit 0x4)) reject)) reject);
+  # discard=async
+  let trim :=
+    wide p (lit 0x0) (fun (v0 : V) => eq v0 (lit 0x3d64726163736964) (
+    word p (lit 0x8) (fun (v8 : V) => eq v8 (lit 0x6e797361) (
+    byte p (lit 0xc) (fun (v12 : V) => eq v12 (lit 0x63) (
+      ret (lit 0x10)) reject)) reject)) reject);
+  # space_cache=v2
+  let cache :=
+    wide p (lit 0x0) (fun (v0 : V) => eq v0 (lit 0x61635f6563617073) (
+    word p (lit 0x8) (fun (v8 : V) => eq v8 (lit 0x3d656863) (
+    half p (lit 0xc) (fun (v12 : V) => eq v12 (lit 0x3276) (
+      ret (lit 0x20)) reject)) reject)) reject);
+  # compress=zstd:3
+  let zstd :=
+    wide p (lit 0x0) (fun (v0 : V) => eq v0 (lit 0x73736572706d6f63) (
+    word p (lit 0x8) (fun (v8 : V) => eq v8 (lit 0x74737a3d) (
+    half p (lit 0xc) (fun (v12 : V) => eq v12 (lit 0x3a64) (
+    byte p (lit 0xe) (fun (v14 : V) => eq v14 (lit 0x33) (
+      ret (lit 0x8)) reject)) reject)) reject)) reject);
+  eq n (lit 0x3) solid (eq n (lit 0xd) trim
+    (eq n (lit 0xe) cache (eq n (lit 0xf) zstd reject)))
+
+def SfPolicyExact : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (rd byte half word wide : V -> V -> (V -> R) -> R)
+    (wr : V -> V -> V -> R -> R) (p n : V) (P : R -> Prop),
+  P (SfTokenTree V R lit ret eq lt op rd byte half word wide wr p n) ->
+  P (Plan_sfPolicy V R lit ret eq lt op op op op op op op op op
+    rd rd byte half word wide wr wr wr wr p n)
+
+theorem sfPolicyExact : SfPolicyExact :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (rd byte half word wide : V -> V -> (V -> R) -> R)
+    (wr : V -> V -> V -> R -> R) (p n : V) (P : R -> Prop)
+    (h : P (SfTokenTree V R lit ret eq lt op rd byte half word wide wr p n)) => h

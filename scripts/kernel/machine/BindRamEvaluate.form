@@ -84,11 +84,37 @@ theorem vrDoGet (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     let branch := bxBranch V (VRHeap V) (BCIdent V);
     let split := bvBranch V (BCIdent V);
     let fork := vrForkLaw V z (BCIdent V);
-    let defer := fun (d x : V) => runGet (sat pI one) x d;
+    let i := sat pI one;
+    let defer := fun (d x : V) => runGet (sat i one) x d;
     let headR := fun (d x : V) => vrTail V z (runForce x d);
     let headW := fun (d x : V) => bvTailCall V z (runForce x d);
     let restR := fun (d x : V) => vrTail V z (defer d x);
     let restW := fun (d x : V) => bvTailCall V z (defer d x);
+    # The second payment guards the continuation but does not replace d.
+    let make := vrNew V lit plus sel less image tail pool one i z;
+    let made := BVNode V lit fields one i z;
+    let newR := bxUse V (VRHeap V) make (bxReturn V (VRHeap V));
+    let newW := bvTailCall V z made;
+    let atR := vrLoad V plus sel image;
+    let atW := bvRead V fields;
+    let findR := fun (d e : V) => branch i one
+      (atR e (lit bvEight) (headR d)) (atR e (lit bvSixteen) (restR d));
+    let findW := fun (d e : V) => split i one
+      (atW e (lit bvEight) (headW d)) (atW e (lit bvSixteen) (restW d));
+    let pairR := fun (d e : V) => vrPay V z (fun (second : V) => branch e z newR (findR d e));
+    let pairW := fun (d e : V) => bvPaid V z (fun (second : V) => split e z newW (findW d e));
+    let pairLaw := fun (d e : V) => vrPayLaw V z
+      (fun (second : V) => branch e z newR (findR d e))
+      (fun (second : V) => split e z newW (findW d e))
+      (fun (second : V) => fork e z newR (findR d e) newW (findW d e)
+        (vrUseLaw V z make made (bxReturn V (VRHeap V)) (bvRet V z)
+          (vrAllocation V lit plus sel less image tail pool one i z hit miss) (vrReturnLaw V z))
+        (fork i one (atR e (lit bvEight) (headR d)) (atR e (lit bvSixteen) (restR d))
+          (atW e (lit bvEight) (headW d)) (atW e (lit bvSixteen) (restW d))
+          (vrLoadLaw V z plus sel image e (lit bvEight) (headR d) (headW d) miss
+            (fun (x : V) => vrTailLaw V z (runForce x d)))
+          (vrLoadLaw V z plus sel image e (lit bvSixteen) (restR d) (restW d) miss
+            (fun (x : V) => vrTailLaw V z (defer d x)))));
     (fun (nextR : V -> VRCode V) (nextW : V -> BVPost V)
          (nextLaw : forall (d : V), VRMap V z (nextR d) (nextW d)) =>
       let emptyR := bxUse V (VRHeap V) node (bxReturn V (VRHeap V));
@@ -101,13 +127,13 @@ theorem vrDoGet (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
           (nextLaw d))
         (runGet pI pEnv pDepth))
       (fun (d : V) => branch pI one
-        (load (lit bvEight) (headR d)) (load (lit bvSixteen) (restR d)))
+        (load (lit bvEight) (headR d)) (load (lit bvSixteen) (pairR d)))
       (fun (d : V) => split pI one
-        (read (lit bvEight) (headW d)) (read (lit bvSixteen) (restW d)))
-      (fun (d : V) => (fork pI one (load (lit bvEight) (headR d)) (load (lit bvSixteen) (restR d))
-          (read (lit bvEight) (headW d)) (read (lit bvSixteen) (restW d))
+        (read (lit bvEight) (headW d)) (read (lit bvSixteen) (pairW d)))
+      (fun (d : V) => (fork pI one (load (lit bvEight) (headR d)) (load (lit bvSixteen) (pairR d))
+          (read (lit bvEight) (headW d)) (read (lit bvSixteen) (pairW d))
           (law (lit bvEight) (headR d) (headW d) miss (fun (x : V) => vrTailLaw V z (runForce x d)))
-          (law (lit bvSixteen) (restR d) (restW d) miss (fun (x : V) => vrTailLaw V z (defer d x)))))
+          (law (lit bvSixteen) (pairR d) (pairW d) miss (pairLaw d))))
       (step pI pEnv pDepth)
 
 theorem vrDoEnter (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel

@@ -169,14 +169,16 @@ def RenameInput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 def RenameTarget (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq : V -> V -> R -> R -> R)
     (cross : V -> V -> (V -> R) -> R)
+    (bound : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> (V -> R) -> R)
     (exchange : V -> V -> (V -> R) -> R)
     (move : V -> V -> V -> (V -> R) -> R)
-    (path node dir name flags : V) (pathError wrongDevice : R) : R :=
+    (path node dir name flags : V) (pathError wrongDevice busy : R) : R :=
   walk dir name (lit NamesOne) (lit 0x2) (fun (dest : V) => eq dest (lit NamesZero) pathError
     (cross path dest (fun (zone : V) => eq zone (lit NamesZero)
-      (eq flags (lit 0x2) (exchange node dest (fun (result : V) => ret result))
-        (move node dest flags (fun (result : V) => ret result))) wrongDevice)))
+      (bound dest (fun (minor : V) => eq minor (lit NamesZero)
+        (eq flags (lit 0x2) (exchange node dest (fun (result : V) => ret result))
+          (move node dest flags (fun (result : V) => ret result))) busy)) wrongDevice)))
 
 def RootGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
     (length : V -> (V -> R) -> R) (zone : V -> V -> V -> (V -> R) -> R)
@@ -347,7 +349,8 @@ def JFM_resolve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (release node (fun (ignored : V) => DetachNamed V R lit ret store event node)));
       let removeDir := RemoveEmpty V R lit eq read64 emptyDir node path (fail 0x14) (fail 0x27) detach;
       let unlink := read64 node (lit 0x8) (fun (data : V) => eq data z (fail 0x15) detach);
-      let rename := RenameTarget V R lit ret eq cross walk exchange move path node fd2 src2 flags pathError (fail 0x12);
+      let bound := fun (d : V) (k : V -> R) => length d (fun (n : V) => zone d n one k);
+      let rename := RenameTarget V R lit ret eq cross bound walk exchange move path node fd2 src2 flags pathError (fail 0x12) (fail 0x10);
       let mutate := read64 node (lit 0x28) (fun (ino : V) =>
         read64 s (lit 0x28) (fun (limit : V) => lt limit ino
           (eq nr (lit 0x54) removeDir (eq nr (lit 0x57) unlink rename)) (fail 0x1e)));
@@ -416,12 +419,43 @@ def JFM_nod (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq typ (lit 0x1000) fifo
     (eq typ (lit 0xc000) (fail 0x5f) (fail 0x16)))))))) (fail 0x11)
 
+# End of an image pass: never move the boundary after any writable
+# binding. The raw archive gate is re-read only on the first pass.
+def AcBoundary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (loop : V -> V -> V -> V -> R) (state buf arena phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret one;
+  eq phase z (read state (lit 0x8) (fun (endPos : V) =>
+    write state (lit 0x28) endPos
+      (RawGate V R lit eq read arena (loop state buf z one) done))) done
+
+def AcBoundaryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (loop : V -> V -> V -> V -> R) (s b a p : V) (P : R -> Prop),
+  P (eq p (lit NamesZero) (read s (lit 0x8) (fun (count : V) =>
+    write s (lit 0x28) count (read a (lit 0x48) (fun (tag : V) =>
+      eq tag (lit NamesOne) (loop s b (lit NamesZero) (lit NamesOne)) (ret (lit NamesOne))))))
+    (ret (lit NamesOne))) ->
+  P (AcBoundary V R lit ret eq read write loop s b a p)
+
+theorem AcBoundaryChecked : AcBoundaryLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (loop : V -> V -> V -> V -> R) (s b a p : V) (P : R -> Prop)
+    (ok : P (AcBoundary V R lit ret eq read write loop s b a p)) => ok
+
 # fsInit
 def PFI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bindImage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (inRam : V -> (V -> R) -> R)
     (apiBoot seed : (V -> R) -> R)
     (imageData : V -> (V -> R) -> R)
     (imageName : V -> (V -> R) -> R)
@@ -433,7 +467,7 @@ def PFI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (measure : V -> (V -> R) -> R)
     (procBoot ptyNodes rdBoot : (V -> R) -> R)
     (parents : V -> (V -> R) -> R)
-    (jfileLoop : V -> V -> V -> R)
+    (jfileLoop : V -> V -> V -> V -> R)
     (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers arena : V) : R :=
   let z := lit 0x0;
   let failure := ret z;
@@ -443,7 +477,7 @@ def PFI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let device := fun (path mode : V) (rest : R) =>
     insert path mode path z z (fun (node : V) => requireNode node rest);
   let ingest := write64 nsState (lit 0x28) (lit 0x1)
-    (rdBoot (fun (mode : V) => requireNode mode (jfileLoop nsState nsBuffers (sat mode (lit 0x1)))));
+    (rdBoot (fun (mode : V) => requireNode mode (jfileLoop nsState nsBuffers (sat mode (lit 0x1)) z)));
   let groups := seed (fun (ready : V) => requireNode ready ingest);
   let start := apiBoot (fun (mounted : V) => requireNode mounted groups);
   let registered := procBoot (fun (ok : V) => requireNode ok start);
@@ -471,6 +505,8 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bindImage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (inRam : V -> (V -> R) -> R)
     (apiBoot seed : (V -> R) -> R)
     (imageData : V -> (V -> R) -> R)
     (imageName : V -> (V -> R) -> R)
@@ -482,31 +518,32 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (measure : V -> (V -> R) -> R)
     (procBoot ptyNodes rdBoot : (V -> R) -> R)
     (parents : V -> (V -> R) -> R)
-    (jfileLoop : V -> V -> V -> R)
+    (jfileLoop : V -> V -> V -> V -> R)
     (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers arena
-     state buffer index : V) : R :=
+     state buffer index phase : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let fail := ret z;
-  let seal := read64 state (lit 0x8) (fun (count : V) =>
-    write64 state (lit 0x28) count (ret one));
-  let next := jfileLoop state buffer (plus index one);
+  let seal := AcBoundary V R lit ret eq read64 write64 jfileLoop state buffer arena phase;
+  let next := jfileLoop state buffer (plus index one) phase;
   let added := fun (node : V) => eq node z fail next;
-  let prepare := fun (path mode kind : V) =>
+  let prepare := fun (record path mode kind : V) =>
     let regular := imageData path (fun (payload : V) =>
       eq payload z fail (imageLength path (fun (size : V) =>
-        insert path mode payload size z added)));
+        bindImage record path mode payload size added)));
     let install := eq kind (lit 0x2000) next (eq kind (lit 0x4000) (directory path mode added) regular);
-    measure path (fun (length : V) => lt length (lit 0x1000)
+    let select := inRam mode (fun (stage : V) => eq stage phase install next);
+    let checked := measure path (fun (length : V) => lt length (lit 0x1000)
       (copyBytes buffer path (plus length one) (fun (ignored : V) =>
-        parents buffer (fun (ok : V) => eq ok z fail install))) fail);
-  let legacy := imageName index (fun (path : V) => eq path z seal (prepare path (lit 0x81ed) (lit 0x8000)));
+        parents buffer (fun (ok : V) => eq ok z fail select))) fail);
+    eq phase z checked select;
+  let legacy := imageName index (fun (path : V) => eq path z seal (prepare z path (lit 0x81ed) (lit 0x8000)));
   let raw := read64 arena (lit 0x50) (fun (base : V) =>
     let record := plus base (mul index (lit 0x10));
     eq base z fail (read64 record z (fun (path : V) => eq path z seal
       (read64 record (lit 0x8) (fun (mode : V) =>
         let kind := band mode (lit 0xf000);
-        prepare path (bor (band mode (lit 0x1ff)) kind) kind)))));
+        prepare record path (bor (band mode (lit 0x1ff)) kind) kind)))));
   RawGate V R lit eq read64 arena raw legacy
 
 # Observe the actual entry plan with successful allocation and device
@@ -526,6 +563,7 @@ def BootTrace (result registration api group image : W64) (dir : W64 -> W64 -> W
   PFI W64 W64 (fun (v : W64) => v) (fun (v : W64) => eq v z fail other)
     eq eq keep keep keep keep keep keep keep keep keep
     load load load load load load store store store write
+    (fun (a b c d e : W64) (k : W64 -> W64) => other) unused
     (fun (k : W64 -> W64) => mount (k api))
     (fun (k : W64 -> W64) => init (k group))
     unused unused unused (fun (n : W64) (k : W64 -> W64) => k one)
@@ -535,7 +573,7 @@ def BootTrace (result registration api group image : W64) (dir : W64 -> W64 -> W
     (fun (k : W64 -> W64) => register (k registration))
     (fun (k : W64 -> W64) => tty (k result))
     (fun (k : W64 -> W64) => k image)
-    unused (fun (a b c : W64) => loop)
+    unused (fun (a b c d : W64) => loop)
     z root tmp dev one one one one one shm procDir self descriptor one one
 
 def BootStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)
@@ -613,42 +651,50 @@ def RenameDispatchLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq : V -> V -> R -> R -> R)
     (cross : V -> V -> (V -> R) -> R)
+    (bound : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> (V -> R) -> R)
     (exchange : V -> V -> (V -> R) -> R)
     (move : V -> V -> V -> (V -> R) -> R)
-    (path node dir name flags : V) (pathError wrongDevice : R)
-    (P : R -> Prop) (dest : V) (Found Same Swap Other : Prop)
+    (path node dir name flags : V) (pathError wrongDevice busy : R)
+    (P : R -> Prop) (dest : V) (Found Same Free Swap Other : Prop)
     (resolve : forall (k : V -> R), P (k dest) -> P (walk dir name (lit NamesOne) (lit 0x2) k))
     (exists : forall (b : R), (Found -> P b) -> P (eq dest (lit NamesZero) pathError b))
     (guard : forall (a : R), Found -> (Same -> P a) -> P (cross path dest
       (fun (zone : V) => eq zone (lit NamesZero) a wrongDevice)))
+    (pin : forall (a : R), (Free -> P a) -> P busy -> P (bound dest (fun (minor : V) => eq minor (lit NamesZero) a busy)))
+    (veto : P busy)
     (choice : forall (a b : R), (Swap -> P a) -> (Other -> P b) -> P (eq flags (lit 0x2) a b))
-    (both : Found -> Same -> Swap -> P (exchange node dest (fun (x : V) => ret x)))
-    (single : Found -> Same -> Other -> P (move node dest flags (fun (x : V) => ret x))), P (RenameTarget V R lit ret eq cross walk exchange move path node dir name flags pathError wrongDevice)
+    (both : Found -> Same -> Free -> Swap -> P (exchange node dest (fun (x : V) => ret x)))
+    (single : Found -> Same -> Free -> Other -> P (move node dest flags (fun (x : V) => ret x))), P (RenameTarget V R lit ret eq cross bound walk exchange move path node dir name flags pathError wrongDevice busy)
 
 theorem RenameDispatchChecked : RenameDispatchLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq : V -> V -> R -> R -> R)
     (cross : V -> V -> (V -> R) -> R)
+    (bound : V -> (V -> R) -> R)
     (walk : V -> V -> V -> V -> (V -> R) -> R)
     (exchange : V -> V -> (V -> R) -> R)
     (move : V -> V -> V -> (V -> R) -> R)
-    (path node dir name flags : V) (pathError wrongDevice : R)
-    (P : R -> Prop) (dest : V) (Found Same Swap Other : Prop)
+    (path node dir name flags : V) (pathError wrongDevice busy : R)
+    (P : R -> Prop) (dest : V) (Found Same Free Swap Other : Prop)
     (resolve : forall (k : V -> R), P (k dest) -> P (walk dir name (lit NamesOne) (lit 0x2) k))
     (exists : forall (b : R), (Found -> P b) -> P (eq dest (lit NamesZero) pathError b))
     (guard : forall (a : R), Found -> (Same -> P a) -> P (cross path dest
       (fun (zone : V) => eq zone (lit NamesZero) a wrongDevice)))
+    (pin : forall (a : R), (Free -> P a) -> P busy -> P (bound dest (fun (minor : V) => eq minor (lit NamesZero) a busy)))
+    (veto : P busy)
     (choice : forall (a b : R), (Swap -> P a) -> (Other -> P b) -> P (eq flags (lit 0x2) a b))
-    (both : Found -> Same -> Swap -> P (exchange node dest (fun (x : V) => ret x)))
-    (single : Found -> Same -> Other -> P (move node dest flags (fun (x : V) => ret x))) =>
+    (both : Found -> Same -> Free -> Swap -> P (exchange node dest (fun (x : V) => ret x)))
+    (single : Found -> Same -> Free -> Other -> P (move node dest flags (fun (x : V) => ret x))) =>
     let publish := fun (x : V) => exchange node x (fun (v : V) => ret v);
     let replace := fun (x : V) => move node x flags (fun (v : V) => ret v);
     let select := fun (x : V) => eq flags (lit 0x2) (publish x) (replace x);
-    let admit := fun (x : V) => cross path x (fun (i : V) => eq i (lit NamesZero) (select x) wrongDevice);
+    let checked := fun (x : V) => bound x (fun (m : V) => eq m (lit NamesZero) (select x) busy);
+    let admit := fun (x : V) => cross path x (fun (i : V) => eq i (lit NamesZero) (checked x) wrongDevice);
     resolve (fun (x : V) => eq x (lit NamesZero) pathError (admit x))
-      (exists (admit dest) (fun (live : Found) => guard (select dest) live (fun (same : Same) =>
-        choice (publish dest) (replace dest) (both live same) (single live same))))
+      (exists (admit dest) (fun (live : Found) => guard (checked dest) live (fun (same : Same) =>
+        pin (select dest) (fun (free : Free) =>
+          choice (publish dest) (replace dest) (both live same free) (single live same free)) veto)))
 
 # Instantiate the real gates as branch observations, with abstract length,
 # path and branch values. All deletions and renames use the exact-root classifier.

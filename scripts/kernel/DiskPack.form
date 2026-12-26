@@ -90,25 +90,41 @@ return mode
 end
 
 proc dtRecord p room ino row src n
-local len head body total mode links q r k path
+local len head body total mode links q r k path owner first
 len = load64 row DtpRow_path
 if len == 0 goto bad
 if len > 4094 goto bad
 len = len + 1
 head = len + 113
 head = head & 0xfffffffc
+mode = load64 row DtpRow_mode
+mode = call dtMode mode src n
+if mode == 0 goto bad
+# Check the entire original payload even on an empty continuation.
+links = load64 row 80
+if links == 0 goto bad
+if links > 128 goto bad
+k = mode & 0xf000
+if links != 1 goto multiple
+if k != 0x4000 goto emit
+links = 2
+goto emit
+multiple:
+if k != 0x8000 goto bad
+owner = load64 row 88
+first = load64 owner 104
+if first == 0 goto fresh
+if first >= ino goto bad
+ino = first
+n = 0
+goto emit
+fresh:
+store64 owner ino 104
+emit:
 body = n + 3
 body = body & 0xfffffffc
 total = head + body
 if total > room goto bad
-mode = load64 row DtpRow_mode
-mode = call dtMode mode src n
-if mode == 0 goto bad
-links = 1
-k = mode & 0xf000
-if k != 0x4000 goto emit
-links = 2
-emit:
 call dtHeader p ino mode links n len
 q = p + 110
 path = row + 512
@@ -152,16 +168,33 @@ return 0
 end
 
 proc dtPack h dst cap
-local count i off p q row room n total base delta slot seen flag
+local count i off p q row room n total base delta slot seen flag prior start ord
 count = load64 h DtpCat_count
 if count == 0 goto bad
 if count > 4096 goto bad
 if cap > 0x4000000 goto bad
+prior = load64 h 104
+start = load64 h 112
+if prior > 4096 goto bad
+n = prior + count
+if n > 4096 goto bad
+if start > cap goto bad
+flag = start & 3
+if flag != 0 goto bad
+flag = cap & 3
+if flag != 0 goto bad
+if prior == 0 goto first
+if start == 0 goto bad
+goto ready
+first:
+if start != 0 goto bad
+ready:
 i = 0
-off = 0
+off = start
 loop:
 p = dst + off
 i = i + 1
+ord = prior + i
 if i > count goto finish
 q = i << 3
 q = h + q
@@ -178,8 +211,10 @@ seen = seen + slot
 flag = load8 seen
 if flag != 0 goto bad
 store8 seen 1
+flag = call dmPath h row
+if flag != 1 goto bad
 room = cap - off
-n = call dtItem h p room i row
+n = call dtItem h p room ord row
 if n == 0 goto bad
 off = off + n
 goto loop
@@ -187,13 +222,16 @@ finish:
 total = off + 635
 total = total & 0xfffffe00
 if total > cap goto bad
-call dtHeader p i 0 1 0 11
+call dtHeader p ord 0 1 0 11
 store64 p 0x2152454c49415254 110
 store16 p 0x2121 118
 q = p + 120
 n = total - off
 n = n - 120
 call dtPad q n
+n = prior + count
+store64 h n 104
+store64 h off 112
 return total
 bad:
 return 0

@@ -1,0 +1,48 @@
+import Words
+import Frame
+# UEFI 2.11 §14.4 x64. Two poll methods, Mem and Io pairs precede Pci.
+layout PickIo where pollMem : 8; pollIo : 8; memRead : 8; memWrite : 8; ioRead : 8; ioWrite : 8; read : 8; write : 8; copy : 8; map : 8; unmap : 8; alloc : 8; free : 8; flush : 8; location : 8; attrs : 8; getBar : 8; setBar : 8; romSize : 8; rom : 8
+layout Pick at 24 where slot : 8; seg : 8; bus : 8; dev : 8; func : 8; header : 8; middle : 8; bars : 8
+theorem law_PickIo_read : At PickIo_read 48 := by rfl
+theorem law_PickIo_location : At PickIo_location 112 := by rfl
+theorem law_PickIo_size : At PickIo_size 160 := by rfl
+theorem law_Pick_slot : At Pick_slot 24 := by rfl
+theorem law_Pick_seg : At Pick_seg 32 := by rfl
+theorem law_Pick_bus : At Pick_bus 40 := by rfl
+theorem law_Pick_dev : At Pick_dev 48 := by rfl
+theorem law_Pick_func : At Pick_func 56 := by rfl
+theorem law_Pick_header : At Pick_header 64 := by rfl
+theorem law_Pick_middle : At Pick_middle 72 := by rfl
+theorem law_Pick_bars : At Pick_bars 80 := by rfl
+theorem law_Pick_size : At Pick_size 88 := by rfl
+
+def Plan_pciPick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> (V -> R) -> R)
+    (place : V -> (V -> R) -> R)
+    (base w handle query : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret one;
+  let success := fun (next : R) (status : V) => eq status z next bad;
+  let valid := fun (p n mask : V) (next : R) =>
+    span base p n mask (fun (ok : V) => eq ok one next bad);
+  let addr := fun (off : W64) => plus w (lit off);
+  let missing := lit 0xffffffffffffffff;
+  let locate := fun (io f : V) => valid f one z
+    (write64 w (lit 0x20) missing (write64 w (lit 0x28) missing
+    (write64 w (lit 0x30) missing (write64 w (lit 0x38) missing
+    (invoke f io (addr 0x20) (addr 0x28) (addr 0x30) (addr 0x38)
+      (success (place w (fun (result : V) => ret result))))))));
+  let identify := fun (io : V) => read32 w (lit 0x40) (fun (id : V) =>
+    eq id (lit 0x101b36) (read64 io (lit 0x70) (locate io)) (ret z));
+  let config := fun (io f : V) => valid f one z
+    (write64 w (lit 0x40) z (write64 w (lit 0x48) z (write64 w (lit 0x50) z
+    (invoke f io (lit 0x2) z (lit 0x6) (addr 0x40) (success (identify io))))));
+  let interface := read64 w (lit 0x18) (fun (io : V) =>
+    valid io (lit 0xa0) (lit 0x7) (read64 io (lit 0x30) (config io)));
+  write64 w (lit 0x18) z (invoke query handle w (addr 0x18) z z (success interface))

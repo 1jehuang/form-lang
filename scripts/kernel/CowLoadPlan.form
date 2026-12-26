@@ -1,0 +1,269 @@
+import Words
+
+def CbAnchor (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (p : V) : R :=
+  let fail := ret (lit 0x0);
+  let word := fun (off expected : W64) (next : R) =>
+    read64 p (lit off) (fun (v : V) => eq v (lit expected) next fail);
+  word 0x0 0x3130574f43525442 (word 0x8 0x8000000 (word 0x10 0x1000 (
+    word 0x18 0x4000 (word 0x20 0x1 (zero (plus p (lit 0x28)) (lit 0xfd8) ret)))))
+
+def CbPairFlow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R)
+    (anchor seed : V -> (V -> R) -> R)
+    (backup : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (q g : V) : R :=
+  let other := plus g (lit 0x2c000);
+  let pass := fun (operation : (V -> R) -> R) (next : R) =>
+    operation (fun (ok : V) => eq ok (lit 0x1) next (ret (lit 0x0)));
+  let compare := fun (start n : W64) =>
+    same (plus g (lit start)) (plus other (lit start)) (lit n);
+  let fetch := fun (p : V) (lba : W64) => page q p (lit lba) (lit 0x8);
+  pass (fetch other 0x0) (pass (anchor other) (
+    pass (fetch g 0x10) (pass (seed g) (
+    pass (fetch other 0x4000) (pass (backup other (lit 0x4000000)) (
+    pass (compare 0x20 0x10) (compare 0x38 0xfc8 ret)))))))
+
+# Transfer exact read order and vetoes for arbitrary effect traces.
+# Compare [32,48) and [56,4096); peer validators cover checksum and self LBA.
+def CbPairTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R)
+    (anchor seed : V -> (V -> R) -> R)
+    (backup : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (q g : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let rd := lit 0x8;
+  let stop := ret z;
+  let alt := plus g (lit 0x2c000);
+  let rest := same (plus g (lit 0x38)) (plus alt (lit 0x38)) (lit 0xfc8) ret;
+  let fs := same (plus g (lit 0x20)) (plus alt (lit 0x20)) (lit 0x10)
+    (fun (v : V) => eq v one rest stop);
+  let last := page q alt (lit 0x4000) rd (fun (v : V) =>
+    eq v one (backup alt (lit 0x4000000) (fun (a : V) => eq a one fs stop)) stop);
+  let first := page q g (lit 0x10) rd (fun (v : V) =>
+    eq v one (seed g (fun (a : V) => eq a one last stop)) stop);
+  page q alt z rd (fun (v : V) =>
+    eq v one (anchor alt (fun (a : V) => eq a one first stop)) stop)
+
+def CbPairLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R)
+    (anchor seed : V -> (V -> R) -> R)
+    (backup : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (q g : V)
+    (P : R -> Prop),
+  P (CbPairTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    page anchor seed backup same q g) ->
+  P (CbPairFlow V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    page anchor seed backup same q g)
+
+theorem CbPairChecked : CbPairLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R)
+    (anchor seed : V -> (V -> R) -> R)
+    (backup : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (q g : V)
+    (P : R -> Prop) (holds : P (CbPairTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    page anchor seed backup same q g)) => holds
+
+def CdIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (valid : V -> V -> (V -> R) -> R)
+    (fetch : V -> V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> V -> R)
+    (q g kind : V) : R :=
+  read64 g (lit 0x2808) (fun (n : V) =>
+  read64 g (lit 0x2800) (fun (a : V) =>
+  valid a n (fun (ok : V) => eq ok (lit 0x1)
+    (page q kind (shr a (lit 0xc)) n (plus g (lit 0x80000))) (ret (lit 0x0)))))
+
+def CdTransfer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (valid : V -> V -> (V -> R) -> R)
+    (fetch : V -> V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> V -> R)
+    (q kind a n p : V) : R :=
+  let one := lit 0x1;
+  let size := lit 0x1000;
+  eq n (lit 0x0) (ret one) (fetch q p a kind (fun (ok : V) => eq ok one
+    (page q kind (plus a one) (sat n size) (plus p size)) (ret (lit 0x0))))
+
+# Match exactly the actual data-page checksum before considering the next tuple.
+def CdMatch (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (expected actual : V) (advance refuse : R) : R := eq expected actual advance refuse
+
+def CdMismatch : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (expected actual : V) (advance refuse : R) (P : R -> Prop)
+    (wrong : forall (x y : R), P y -> P (eq expected actual x y)) (stop : P refuse),
+    P (CdMatch V R eq expected actual advance refuse)
+
+theorem cdMismatchChecked : CdMismatch := fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (expected actual : V) (advance refuse : R) (P : R -> Prop)
+    (wrong : forall (x y : R), P y -> P (eq expected actual x y)) (stop : P refuse) =>
+    wrong advance refuse stop
+
+def CdSectors (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (item : V -> V -> (V -> R) -> R)
+    (crc : V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> R)
+    (g write : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  read64 g (lit 0x2808) (fun (n : V) =>
+    lt (lit 0x200000) n fail (eq (band n (lit 0xfff)) z
+      (item g n (fun (p : V) => eq p z fail
+        (page write n p (plus g (lit 0x80000))))) fail))
+
+def CdPage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (item : V -> V -> (V -> R) -> R)
+    (crc : V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> R)
+    (write n sums p : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let size := lit 0x1000;
+  let step := page write (sat n size) (plus sums (lit 0x4)) (plus p size);
+  eq n z (ret one) (crc p size (fun (actual : V) =>
+    eq write one (write32 sums z actual step)
+    (read32 sums z (fun (wanted : V) =>
+      CdMatch V R eq wanted actual step (ret z)))))
+
+def CdCheck (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sums : V -> V -> (V -> R) -> R)
+    (round : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (row : V -> V -> R)
+    (g : V) : R :=
+  let fail := ret (lit 0x0);
+  let rows := plus g (lit 0x42000);
+  sums g (lit 0x0) (fun (ok : V) => eq ok (lit 0x1)
+    (read64 rows (lit 0x0) (fun (left : V) => lt (lit 0x10) left fail
+      (row left (plus rows (lit 0x80))))) fail)
+
+def CdEOF (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sums : V -> V -> (V -> R) -> R)
+    (round : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (row : V -> V -> R)
+    (left r : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let step := row (sat left one) (plus r (lit 0x80));
+  eq left z (ret one) (read64 r (lit 0x38) (fun (n : V) =>
+    lt (lit 0x800) n
+      (round n (fun (span : V) => read64 r (lit 0x30) (fun (start : V) =>
+        zero (plus start n) (sat span n) (fun (ok : V) => eq ok one step (ret z)))))
+      step))
+
+def CbFetch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (read copy : V -> V -> V -> (V -> R) -> R)
+    (index graph : V -> (V -> R) -> R)
+    (io : V -> V -> V -> (V -> R) -> R)
+    (check : V -> (V -> R) -> R)
+    (again : V -> V -> V -> R)
+    (q g : V) : R :=
+  let pass := fun (op : (V -> R) -> R) (next : R) =>
+    op (fun (v : V) => eq v (lit 0x1) next (ret (lit 0x0)));
+  let chunk := plus g (lit 0x28000);
+  read64 g (lit 0x58) (fun (a : V) => pass (read q chunk a) (
+    copy (plus g (lit 0x1000)) (plus chunk (lit 0x40)) (lit 0x10) (fun (u : V) =>
+    read64 g (lit 0x50) (fun (b : V) => pass (read q (plus g (lit 0x4000)) b) (
+    pass (index g) (again q g (lit 0x1)))))))
+
+def CbLeaves (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (read copy : V -> V -> V -> (V -> R) -> R)
+    (index graph : V -> (V -> R) -> R)
+    (io : V -> V -> V -> (V -> R) -> R)
+    (check : V -> (V -> R) -> R)
+    (again : V -> V -> V -> R)
+    (q g i : V) : R :=
+  let one := lit 0x1;
+  let n := plus i one;
+  let row := plus g (plus (shl i (lit 0x6)) (lit 0x2000));
+  let fail := ret (lit 0x0);
+  let validate := io q g (lit 0x8) (fun (ok : V) => eq ok one (check g ret) fail);
+  eq i (lit 0x9) (graph g (fun (seen : V) => eq seen one validate fail)) (
+    read64 row (lit 0x8) (fun (a : V) =>
+    read q (plus g (shl n (lit 0xe))) a (fun (ok : V) =>
+    eq ok one (again q g n) (ret (lit 0x0)))))
+
+def CbOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R)
+    (mount fetch export : V -> V -> (V -> R) -> R)
+    (q : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret (wrap z (lit 0x5));
+  let publish := fun (g data n : V) =>
+    lt n (lit 0x40) fail (lt (lit 0x400000) n fail (
+    read64 g (lit 0x48) (fun (epoch : V) =>
+    write64 q (lit 0x40) epoch (write64 q (lit 0x48) n
+      (write64 q (lit 0x38) data (ret n))))));
+  let restore := fun (g : V) =>
+    alloc (lit 0x400000) (fun (p : V) => eq p z fail (
+      export (plus g (lit 0x42000)) p (publish g p)));
+  alloc (lit 0x500000) (fun (g : V) => eq g z fail (
+    write64 q (lit 0x60) g (write64 q (lit 0x68) z (
+    write64 q (lit 0x70) (plus g (lit 0x280000)) (
+    mount q g (fun (a : V) => eq a one (
+      fetch q g (fun (b : V) => eq b one (restore g) fail)) fail))))))

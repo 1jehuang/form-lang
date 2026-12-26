@@ -44,14 +44,17 @@ def Plan_efiSnapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (inventory : V -> V -> V -> (V -> R) -> R)
-    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (get work buffer : V) : R :=
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (board : V -> V -> V -> V -> (V -> R) -> R) (get work buffer system : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let cap := lit 0x10000;
   let bad := ret z;
+  let checked := fun (n stride : V) => inventory buffer n stride (fun (v : V) => eq v one
+    (board system buffer n stride (fun (ok : V) => eq ok one (ret one) (ret (lit 0x2)))) bad);
   let valid := fun (n stride : V) =>
     lt stride (lit 0x28) bad (eq (band stride (lit 0x7)) z
-      (rem n stride (fun (rest : V) => eq rest z (inventory buffer n stride ret) bad)) bad);
+      (rem n stride (fun (rest : V) => eq rest z (checked n stride) bad)) bad);
   let check := read32 work (lit 0x28) (fun (version : V) => eq version one
     (read64 work (lit 0x10) (fun (n : V) => eq n z bad
       (lt cap n bad (read64 work (lit 0x20) (valid n))))) bad);
@@ -66,20 +69,22 @@ def Plan_efiEnd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fail : V -> (V -> R) -> R) (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (jump : V -> (V -> R) -> R) (snapshot : V -> V -> V -> (V -> R) -> R)
-    (stop : (V -> R) -> R) (admit : V -> (V -> R) -> R) (handle work base get leave : V) : R :=
+    (jump : V -> (V -> R) -> R) (snapshot : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : (V -> R) -> R) (admit : V -> (V -> R) -> R) (handle work base get leave system : V) : R :=
   let z := lit 0x0;
   let before := ret z;
   let late := stop (fun (ignored : V) => before);
   let transfer := jump base (fun (ignored : V) => late);
   let enter := admit base (fun (err : V) => eq err z transfer (fail err (fun (ignored : V) => late)));
-  let acquire := snapshot get work (plus base (lit 0x1000));
+  let acquire := snapshot get work (plus base (lit 0x1000)) system;
   let close := fun (next : V -> R) => read64 work (lit 0x18) (fun (key : V) =>
     invoke leave handle key z z z next);
-  let retry := acquire (fun (ready : V) => eq ready z late
-    (close (fun (status : V) => eq status z enter late)));
-  acquire (fun (ready : V) => eq ready z before (close (fun (status : V) =>
-    eq status z enter (eq status (lit 0x8000000000000002) retry late))))
+  let allow := fun (x : V) (no yes : R) => eq x (lit 0x1) yes no;
+  let retry := acquire (fun (ready : V) => eq ready z late (allow ready late
+    (close (fun (status : V) => eq status z enter late))));
+  let first := close (fun (status : V) =>
+    eq status z enter (eq status (lit 0x8000000000000002) retry late));
+  acquire (fun (ready : V) => eq ready z before (allow ready (ret (lit 0x2)) first))
 
 def Plan_efiLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -87,12 +92,12 @@ def Plan_efiLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (probe : V -> V -> V -> V -> (V -> R) -> R)
-    (leave : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (options : V -> V -> V -> (V -> R) -> R)
     (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
     (stage table : V -> V -> V -> (V -> R) -> R)
-    (video : V -> V -> (V -> R) -> R)
+    (video route : V -> V -> (V -> R) -> R)
     (handle system bundle work : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -103,16 +108,21 @@ def Plan_efiLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let lowPages := lit 0x200;
   let pages := lit 0xc000;
   let reserve := fun (len services alloc free get exit : V) =>
-    let releaseLow := read64 work z (fun (p : V) =>
-      invoke free p lowPages z z z (fun (ignored : V) => exhausted));
+    let freeLow := fun (last : R) => read64 work z (fun (p : V) =>
+      invoke free p lowPages z z z (fun (ignored : V) => last));
+    let releaseLow := freeLow exhausted;
     let use := fun (base : V) =>
-      let release := invoke free base pages z z z (fun (ignored : V) => releaseLow);
+      let unwind := fun (next : R) => invoke free base pages z z z (fun (ignored : V) => freeLow next);
+      let release := unwind exhausted;
+      let rollback := fun (status : V) => eq status two (unwind (ret (lit 0x8000000000000003))) release;
       let fetch := ramdisk services (plus base (lit 0x11000)) (plus base (lit 0x111000)) len
           (fun (ram : V) => probe services base len ram (fun (source : V) =>
-            write64 base (lit 0xc8) source (video services base (fun (seen : V) =>
-              leave handle work base get exit (fun (ignored2 : V) => release)))));
+            write64 base (lit 0xc8) source (route services base (fun (scanned : V) =>
+              video services base (fun (seen : V) =>
+                leave handle work base get exit system rollback)))));
       let boot := stage base bundle len (fun (ignored : V) =>
-        options services handle base (fun (valid : V) => eq valid one fetch release));
+        read32 work (lit 0x28) (fun (bits : V) => write64 base (lit 0xf0) bits
+          (options services handle base (fun (valid : V) => eq valid one fetch release))));
       lt base (lit 0x400000) release (lt (lit 0xb4000000) base release
         (eq (band base (lit 0xfff)) z boot release));
     let high := write64 work (lit 0x8) (lit 0xbfffffff)
@@ -126,7 +136,7 @@ def Plan_efiLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     table boot (lit 0x56524553544f4f42) (lit 0xf0) (fun (valid : V) => eq valid z bad
       (field (lit 0x28) (fun (alloc : V) => field (lit 0x30) (fun (free : V) =>
         field (lit 0x38) (fun (get : V) => field (lit 0xe8) (reserve len boot alloc free get))))));
-  let ready := fun (len : V) => table system (lit 0x5453595320494249) (lit 0x68)
+  let ready := fun (len : V) => table system (lit 0x5453595320494249) (lit 0x78)
     (fun (valid : V) => eq valid z bad (read64 system (lit 0x60) (inspect len)));
   let bounds := fun (len extent : V) =>
     let last := plus bundle extent;

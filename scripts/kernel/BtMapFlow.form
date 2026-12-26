@@ -166,21 +166,69 @@ def Plan_btRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (btLookup : V -> V -> V -> V -> (V -> R) -> R)
-    (verify issue : V -> V -> V -> V -> (V -> R) -> R)
+    (verify btLookup issue : V -> V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R)
     (ctx off dst limit : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let page := lit 0x1000;
-  let bulk := lit 0x10000;
   let bad := ret z;
   let read := fun (size phys : V) => issue ctx phys dst size
     (fun (ok : V) => eq ok one
       (verify ctx off dst size (fun (checked : V) => eq checked one (ret size) bad)) bad);
   let small := btLookup ctx off page one (fun (phys : V) =>
     eq phys z bad (read page phys));
-  lt limit page bad (lt limit bulk small (btLookup ctx off bulk one
-    (fun (phys : V) => eq phys z small (read bulk phys))))
+  lt limit page bad (width ctx (fun (size : V) =>
+    let mapped := btLookup ctx off size one (fun (phys : V) =>
+      eq phys z small (read size phys));
+    eq size page small (eq size (lit 0x10000) (lt limit size small mapped) bad)))
+
+# Only the exact bulk grant with enough room may attempt a larger mapping.
+def BtReadGrant : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (verify btLookup issue : V -> V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R)
+    (ctx off dst limit : V)
+    (S : R -> Prop)
+    (guard : forall (small : R) (mapped : V -> R),
+      let no := ret (lit 0x0);
+      let page := lit 0x1000;
+      S (lt limit page no (width ctx (fun (n : V) =>
+        eq n page small (eq n (lit 0x10000) (lt limit n small (mapped n)) no))))),
+    S (Plan_btRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      verify btLookup issue width ctx off dst limit)
+
+theorem btReadGrantChecked : BtReadGrant :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (verify btLookup issue : V -> V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R)
+    (ctx off dst limit : V)
+    (S : R -> Prop)
+    (guard : forall (small : R) (mapped : V -> R),
+      let no := ret (lit 0x0);
+      let page := lit 0x1000;
+      S (lt limit page no (width ctx (fun (n : V) =>
+        eq n page small (eq n (lit 0x10000) (lt limit n small (mapped n)) no))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let page := lit 0x1000;
+  let bad := ret z;
+  let read := fun (size phys : V) => issue ctx phys dst size
+    (fun (ok : V) => eq ok one
+      (verify ctx off dst size (fun (checked : V) => eq checked one (ret size) bad)) bad);
+  let small := btLookup ctx off page one (fun (phys : V) =>
+    eq phys z bad (read page phys));
+  guard small (fun (size : V) => btLookup ctx off size one (fun (phys : V) =>
+    eq phys z small (read size phys)))
 
 def Plan_btPages (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -511,7 +559,8 @@ def Plan_btOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let open := read32 base (lit 0xa0) (fun (len : V) =>
       chunk ctx key (plus key (lit 0x11)) (sat len (lit 0x11)) boot
         (fun (kind : V) => eq kind (lit 0x2) system no));
-    eq base z no open;
+    eq base z no (read64 base (lit 0xb4) (fun (compat : V) =>
+      write64 ctx (lit 0x8c0) compat open));
   write64 ctx (lit 0x880) z (write64 ctx (lit 0x60) z (write64 ctx (lit 0x68) z (select ctx use)))
 
 # Record offsets within the 4 KiB map page at context + 0x10000.

@@ -1,4 +1,5 @@
 import VtPaintPlan
+import VtOutputPlan
 import Samples
 import TtyJobLaw
 
@@ -266,5 +267,77 @@ store64 grid 2000 8
 store64 grid 0 16
 return 1
 bad:
+return 0
+end
+
+# At vtSession + 320, outside the 256-byte input buffer: parser
+# state and two unsigned CSI operands, initially zero. This state
+# belongs to the visible VT, not to a file or one write syscall.
+# 0 plain, 1 ESC, 2 first operand, 3 second, 4 reject through final.
+proc vtOut c
+local s g mode a b p x
+s = addr vtSession
+s = s + 320
+g = addr vtGrid
+if c == 27 goto escape
+if c == 24 goto reset
+if c == 26 goto reset
+if c == 127 goto done
+# BS from a program moves without erasing. Canonical line-discipline
+# erase still goes to vtChar directly, never through this parser.
+if c == 8 goto left
+if c < 32 goto print
+mode = load64 s
+if mode == 0 goto print
+if mode == 1 goto start
+if c >= 64 goto final
+if mode > 3 goto done
+if c == 59 goto split
+if c < 48 goto reject
+if c > 57 goto reject
+x = c - 48
+p = s + 8
+if mode == 2 goto digit
+p = p + 8
+digit:
+a = load64 p
+if a > 999 goto reject
+a = a * 10
+a = a + x
+store64 p a
+return 0
+split:
+if mode != 2 goto reject
+store64 s 3
+return 0
+reject:
+store64 s 4
+return 0
+final:
+store64 s 0
+if mode > 3 goto done
+if c > 126 goto done
+a = load64 s 8
+b = load64 s 16
+call vtAction g c a b
+return 0
+start:
+if c != 91 goto reset
+store64 s 0 8
+store64 s 0 16
+store64 s 2
+return 0
+escape:
+store64 s 1
+return 0
+reset:
+store64 s 0
+return 0
+left:
+call vtAction g 68 1 0
+return 0
+print:
+call vtChar c
+done:
 return 0
 end

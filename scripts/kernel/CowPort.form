@@ -1,0 +1,149 @@
+import CowPortPlan
+
+system implements Architecture
+proc cqRun base size
+local bits top
+if size == 0 goto empty
+if size > 0x200000 goto bad
+if base < 0xd00000 goto bad
+if base >= 0x1500000 goto bad
+bits = base | size
+bits = bits & 4095
+if bits != 0 goto bad
+top = base + size
+if top > 0x1500000 goto bad
+return 1
+empty:
+if base != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc cqData g page phase
+local a b e c f ok
+if page < 0xd00 goto bad
+if page >= 0x1500 goto bad
+a = page << 12
+b = load64 g 9216
+e = load64 g 9224
+ok = call cqRun b e
+if ok != 1 goto bad
+e = b + e
+if phase == 0 goto retained
+if phase != 1 goto bad
+c = load64 g 10240
+f = load64 g 10248
+ok = call cqRun c f
+if ok != 1 goto bad
+f = c + f
+if a < c goto bad
+if a >= f goto bad
+if c >= e goto good
+if b < f goto bad
+good:
+return 1
+retained:
+if a < b goto bad
+if a >= e goto bad
+return 1
+bad:
+return 0
+end
+
+proc cqEncode p q kind page
+local g phase a i row old plan bits hit extra
+g = load64 q 96
+if g == 0 goto bad
+phase = load64 q 104
+if kind == 8 goto reading
+if kind != 9 goto bad
+if page == 0 goto bad
+if phase == 2 goto backup
+if phase == 3 goto primary
+if phase != 1 goto bad
+if page < 0x1500 goto datawrite
+if page < 0x2500 goto bad
+if page < 0x2600 goto body
+if page < 0x4500 goto bad
+if page >= 0x4600 goto bad
+body:
+old = load64 g 9224
+plan = load64 g 10248
+extra = old | plan
+a = page & 0xfc
+a = a << 12
+a = a + 0x1d00000
+i = 0
+hit = 0
+row = g + 8192
+scan:
+old = load64 row 8
+if old < 0x1d00000 goto bad
+if old >= 0x1e00000 goto bad
+bits = old & 0x3fff
+if bits != 0 goto bad
+if old == a goto bad
+if extra == 0 goto basic
+if i == 5 goto moved
+if i == 7 goto moved
+basic:
+if i >= 4 goto step
+moved:
+plan = load64 row 24
+if plan < 0x1d00000 goto bad
+if plan >= 0x1e00000 goto bad
+bits = plan & 0x3fff
+if bits != 0 goto bad
+if plan != a goto step
+hit = 1
+step:
+i = i + 1
+row = row + 64
+if i < 9 goto scan
+if hit != 1 goto bad
+goto writing
+datawrite:
+hit = call cqData g page phase
+if hit != 1 goto bad
+goto writing
+backup:
+if page != 0x4000 goto bad
+goto writing
+primary:
+if page != 16 goto bad
+writing:
+store64 p 1 0
+store64 p 0x40000007 48
+goto finish
+reading:
+if phase != 0 goto bad
+if page == 0 goto readok
+if page == 16 goto readok
+if page == 0x4000 goto readok
+if page < 0x1500 goto dataread
+if page < 0x2600 goto readok
+if page < 0x4500 goto bad
+if page >= 0x4600 goto bad
+goto readok
+dataread:
+hit = call cqData g page phase
+if hit != 1 goto bad
+readok:
+store64 p 2 0
+store64 p 7 48
+finish:
+a = q & 0xffffffff
+a = a + 20480
+bits = page << 3
+store32 p 2 4
+store64 p 0 8
+store64 p 0 16
+store64 p a 24
+store64 p 0 32
+store64 p bits 40
+store64 p 0 56
+return 1
+bad:
+return 0
+end

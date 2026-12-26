@@ -46,21 +46,40 @@ theorem bvIntroGet (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less
     let tail := BVETail V z P;
     let free := BVNode V lit m one i z;
     let first := Force (m env (lit bvEight));
-    let rest := Resolve (sat i one) (m env (lit bvSixteen));
+    let j := sat i one;
+    let inner := m env (lit bvSixteen);
+    let fresh := BVNode V lit m one j z;
+    let value := Force (m inner (lit bvEight));
+    let rest := Resolve (sat j one) (m inner (lit bvSixteen));
+    let vacant := BCIdent V inner z;
+    let hit := BCIdent V j one;
+    let branches := BVArms vacant (tail fresh) (BVArms hit (tail value) (tail rest));
+    let paired := forall (second : V), BVEGuard V z second P branches;
     let empty := BCIdent V env z;
     let head := BCIdent V i one;
     bveGuard V z fuel P
-      (BVArms empty (tail free) (BVArms head (tail first) (tail rest)))
+      (BVArms empty (tail free) (BVArms head (tail first) paired))
       (fun (live : Ne fuel z) =>
-        bvBoth empty (tail free) (BVArms head (tail first) (tail rest))
+        bvBoth empty (tail free) (BVArms head (tail first) paired)
           (fun (h : empty) (u : V) (call : Ne u z -> free u) (nz : Ne u z) =>
             byFreeIndex i env u h (call nz))
           (fun (n : Ne env z) =>
-            bvBoth head (tail first) (tail rest)
+            bvBoth head (tail first) paired
               (fun (h : head) (u : V) (call : Ne u z -> first u) (nz : Ne u z) =>
                 byValueHead i env u n h (call nz))
-              (fun (skip : Ne i one) (u : V) (call : Ne u z -> rest u) (nz : Ne u z) =>
-                byValueTail i env u n skip (call nz))))
+              (fun (skip : Ne i one) (second : V) =>
+                let lift := fun (u : V) => byValueTail i env u n skip;
+                bveGuard V z second P branches
+                  (fun (live2 : Ne second z) =>
+                    bvBoth vacant (tail fresh) (BVArms hit (tail value) (tail rest))
+                      (fun (h : vacant) (u : V) (call : Ne u z -> fresh u) (nz : Ne u z) =>
+                        lift u (byFreeIndex j inner u h (call nz)))
+                      (fun (present : Ne inner z) =>
+                        bvBoth hit (tail value) (tail rest)
+                          (fun (h : hit) (u : V) (call : Ne u z -> value u) (nz : Ne u z) =>
+                            lift u (byValueHead j inner u present h (call nz)))
+                          (fun (miss : Ne j one) (u : V) (call : Ne u z -> rest u) (nz : Ne u z) =>
+                            lift u (byValueTail j inner u present miss (call nz))))))))
 
 theorem bvIntroEnter (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Enter : V -> V -> V -> Prop) (Eval : V -> V -> V -> Prop)

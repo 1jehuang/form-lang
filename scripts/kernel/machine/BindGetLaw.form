@@ -1,0 +1,47 @@
+import BindEvaluateFlow
+
+# One de Bruijn cell, independent of how the caller groups stack frames.
+# Empty: rebase the residual free index. Head: force the actual value.
+# Only a nonempty tail can advance, by exactly one index and one link.
+def vgCell (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : BPCase V R) (sat : BPBin V) (load : BPStep V R)
+    (force : BPUse2 V R) (fresh : BPUse3 V R) (d i env : V)
+    (next : V -> V -> R) : R :=
+  let one := lit bvOne;
+  let z := lit bvZero;
+  eq env z (fresh one i z ret)
+    (eq i one (load env (lit bvEight) (fun (v : V) => force v d ret))
+      (load env (lit bvSixteen) (next (sat i one))))
+
+# One frame, at most two separately charged cells. Payment failure cannot
+# fall through. A descent and both force operations get the depth returned
+# by the first debit. The second debit is a guard, not a fresh budget.
+# Transfer for arbitrary observations, including effects and failed runs.
+def VGPair : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : BPCase V R)
+    (plus sat wrap mul band bor bxor shl shr : BPBin V)
+    (quot rem read8 read16 read32 read64 : BPStep V R)
+    (write8 write16 write32 write64 : BPSave V R)
+    (pay : BPUse1 V R) (recur : BPUse3 V R) (force : BPUse2 V R) (fresh : BPUse3 V R)
+    (i env depth : V) (observe : R -> Prop),
+    observe (Plan_bvGet V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      pay recur force fresh i env depth) ->
+    let z := lit bvZero;
+    let visit := vgCell V R lit ret eq sat read64 force fresh;
+    observe (pay depth (fun (d : V) => eq d z (ret z)
+      (visit d i env (fun (j tail : V) =>
+        pay d (fun (paid : V) => eq paid z (ret z)
+          (visit d j tail (fun (k rest : V) => recur k rest d ret)))))))
+
+theorem vgPair : VGPair :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : BPCase V R)
+    (plus sat wrap mul band bor bxor shl shr : BPBin V)
+    (quot rem read8 read16 read32 read64 : BPStep V R)
+    (write8 write16 write32 write64 : BPSave V R)
+    (pay : BPUse1 V R) (recur : BPUse3 V R) (force : BPUse2 V R) (fresh : BPUse3 V R)
+    (i env depth : V) (observe : R -> Prop)
+    (run : observe (Plan_bvGet V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      pay recur force fresh i env depth)) => run

@@ -1,5 +1,17 @@
 import Words
 
+# Share word encodings across cuts in the aggregate proof frame.
+def vtZero : W64 := 0x0
+def vtCommit : W64 := 0x18
+def vtSpace : W64 := 0x20
+def vtLength : W64 := 0x10
+def vtModeOffset : W64 := 0x38
+def vtOne : W64 := 0x1
+def vtDrop : W64 := 0x30
+def vtLF : W64 := 0xa
+def vtKill : W64 := 0x15
+
+
 # The key stream head is shared, not consumed. Start behind its present
 # tail, with all 25 rows scheduled for their first repaint.
 def VtNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -10,13 +22,26 @@ def VtNew (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (fill : V -> V -> V -> (V -> R) -> R)
     (collect : (V -> R) -> R)
     (s grid : V) : R :=
-  let z := lit 0x0;
+  let z := lit vtZero;
   let live := lit 0x28;
   let cells := lit 0x7d0;
   let done := ret z;
   read64 s live (fun (started : V) => eq started z (collect (fun (tail : V) =>
-    write64 s z tail (fill (plus grid (lit 0x18)) (lit 0x20) cells (fun (i : V) =>
-      write64 grid (lit 0x10) cells (write64 s live (lit 0x1) done))))) done)
+    write64 s z tail (fill (plus grid (lit vtCommit)) (lit vtSpace) cells (fun (i : V) =>
+      write64 grid (lit vtLength) cells (write64 s (lit vtModeOffset) z (write64 s live (lit vtOne) done)))))) done)
+
+# Independent guard projections for the two editable flags.
+def VtQuiet (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (m : V) : V :=
+  band m (lit 0x8)
+def VtRaw (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (m : V) : V :=
+  band m (lit 0x2)
+def VtModeLaw : Prop := forall (m : W64) (P : W64 -> W64 -> Prop),
+  P (VtQuiet W64 (fun (n : W64) => n) wAnd m)
+    (VtRaw W64 (fun (n : W64) => n) wAnd m) -> P (wAnd m 0x8) (wAnd m 0x2)
+theorem VtModeChecked : VtModeLaw :=
+  fun (m : W64) (P : W64 -> W64 -> Prop)
+      (h : P (VtQuiet W64 (fun (n : W64) => n) wAnd m)
+             (VtRaw W64 (fun (n : W64) => n) wAnd m)) => h
 
 # Overrun enters a discard state. Even an otherwise valid suffix must
 # not become the prefix of the next command.
@@ -26,30 +51,70 @@ def VtAccept (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (put : V -> (V -> R) -> R)
+    (append : V -> V -> V -> V -> V -> R)
     (erase : V -> R)
+    (discard : V -> V -> V -> R)
     (s c : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit vtZero;
+  let one := lit vtOne;
   let limit := lit 0xff;
-  let len := lit 0x10;
-  let drop := lit 0x30;
-  let lf := lit 0xa;
-  let kill := lit 0x15;
+  let len := lit vtLength;
+  let drop := lit vtDrop;
+  let lf := lit vtLF;
+  let kill := lit vtKill;
   let del := lit 0x7f;
   let no := ret z;
-  let echo := fun (ch : V) (k : R) => put ch (fun (i : V) => k);
-  let resume := write64 s drop z (echo lf no);
-  let reject := eq c lf resume (eq c kill resume no);
+  read64 s (lit vtModeOffset) (fun (mode : V) =>
+  let quiet := VtQuiet V lit band mode;
+  let raw := VtRaw V lit band mode;
+  let audible := eq quiet z;
+  let canonical := eq raw z;
+  let reject := discard s c quiet;
   let poison := write64 s len z (write64 s drop one reject);
-  let commit := write64 s (lit 0x18) one (ret one);
-  let show := eq c (lit 0x9) (echo (lit 0x20) no) (echo c (eq c lf commit no));
+  let commit := write64 s (lit vtCommit) one (ret one);
   let input := fun (n : V) =>
-    let enqueue := write8 (plus s n) (lit 0x40) c (write64 s len (plus n one) show);
-    let clear := write64 s len z (erase n);
-    let rub := eq n z no (write64 s len (sat n one) (echo del no));
-    lt limit n poison (eq c (lit 0x4) commit (eq c del rub (eq c kill clear
-      (eq c lf enqueue (eq n limit poison enqueue)))));
-  read64 s drop (fun (discard : V) => eq discard z (read64 s len input) reject)
+    let enqueue := append s c n raw quiet;
+    let clear := write64 s len z (audible (erase n) no);
+    let rub := eq n z no (write64 s len (sat n one) (audible (erase one) no));
+    let edit := eq c (lit 0x4) commit (eq c del rub (eq c kill clear
+      (eq c lf enqueue (eq n limit poison enqueue))));
+    lt limit n poison (canonical edit (write64 s (lit vtCommit) one enqueue));
+  read64 s drop (fun (discard : V) => eq discard z (read64 s len input) reject))
+
+def VtAppend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R)
+    (append : V -> V -> V -> V -> V -> R)
+    (erase : V -> R)
+    (discard : V -> V -> V -> R)
+    (s c n raw quiet : V) : R :=
+  let z := lit vtZero;
+  let one := lit vtOne;
+  let no := ret z;
+  let commit := write64 s (lit vtCommit) one (ret one);
+  let stop := eq raw z (eq c (lit vtLF) commit no) no;
+  let echo := fun (ch : V) (k : R) => put ch (fun (i : V) => k);
+  let show := eq quiet z (eq c (lit 0x9) (echo (lit vtSpace) no) (echo c stop)) stop;
+  write8 (plus s n) (lit 0x40) c (write64 s (lit vtLength) (plus n one) show)
+
+def VtDiscard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (put : V -> (V -> R) -> R)
+    (append : V -> V -> V -> V -> V -> R)
+    (erase : V -> R)
+    (discard : V -> V -> V -> R)
+    (s c quiet : V) : R :=
+  let z := lit vtZero;
+  let no := ret z;
+  let lf := lit vtLF;
+  let resume := write64 s (lit vtDrop) z (eq quiet z (put lf (fun (i : V) => no)) no);
+  eq c lf resume (eq c (lit vtKill) resume no)
 
 def VtErase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -57,10 +122,12 @@ def VtErase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (put : V -> (V -> R) -> R)
+    (append : V -> V -> V -> V -> V -> R)
     (erase : V -> R)
+    (discard : V -> V -> V -> R)
     (n : V) : R :=
-  eq n (lit 0x0) (ret (lit 0x0))
-    (put (lit 0x7f) (fun (i : V) => erase (sat n (lit 0x1))))
+  eq n (lit vtZero) (ret (lit vtZero))
+    (put (lit 0x7f) (fun (i : V) => erase (sat n (lit vtOne))))
 
 # Re-index only within the 128-record physical ring. No truncation of
 # the sequence number used for comparison or publication.
@@ -68,9 +135,9 @@ def VtSlot (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (seq : V) : V :=
   band (lit 0x7f) seq
 
 def VtSlotLaw : Prop := forall (seq : W64),
-  WSame (wAnd 0xffffffffffffff80 (VtSlot W64 (fun (n : W64) => n) wAnd seq)) 0x0
+  WSame (wAnd 0xffffffffffffff80 (VtSlot W64 (fun (n : W64) => n) wAnd seq)) vtZero
 theorem vtSmall (seq : W64) : WSame (wAnd 0xffffffffffffff80
-    (VtSlot W64 (fun (n : W64) => n) wAnd seq)) 0x0 := by rfl
+    (VtSlot W64 (fun (n : W64) => n) wAnd seq)) vtZero := by rfl
 theorem VtSlotChecked : VtSlotLaw := vtSmall
 
 def VtAcquire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -80,20 +147,38 @@ def VtAcquire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (collect : (V -> R) -> R)
     (accept : V -> V -> (V -> R) -> R)
-    (letter : V -> V -> V -> (V -> R) -> R)
+    (letter nav : V -> V -> V -> (V -> R) -> R)
     (paint : (V -> R) -> R)
     (scan : V -> V -> V -> R)
     (s events : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit vtZero;
+  let one := lit vtOne;
   let idle := ret z;
   let batch := fun (tail : V) =>
     let lose := write64 s z tail (write64 s (lit 0x8) z
-      (write64 s (lit 0x10) z (write64 s (lit 0x30) one idle)));
+      (write64 s (lit vtLength) z (write64 s (lit vtDrop) one idle)));
     read64 s z (fun (i : V) =>
       let left := sat tail i;
       lt tail i lose (lt (lit 0x80) left lose (eq left z idle (scan s tail i))));
-  read64 s (lit 0x18) (fun (ready : V) => eq ready z (collect batch) (ret one))
+  read64 s (lit vtCommit) (fun (ready : V) => eq ready z (collect batch) (ret one))
+
+# The keyboard reports both Ctrl-J and Return as 10. When either
+# Control bit is set the offered byte must not go through ICRNL.
+def vtMapLF (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (held ch : V) (offer : V -> R) (enter : R) : R :=
+  eq (band held (lit 0xc)) (lit vtZero) enter (offer ch)
+
+def VtKeepLF : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (held ch : V) (offer : V -> R) (enter : R) (P : R -> Prop),
+    (forall (a b : R), P b -> P (eq (band held (lit 0xc)) (lit vtZero) a b)) ->
+    P (offer ch) -> P (vtMapLF V R lit eq band held ch offer enter)
+
+theorem vtKeepLFChecked : VtKeepLF :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (held ch : V) (offer : V -> R) (enter : R) (P : R -> Prop)
+    (ctrl : forall (a b : R), P b -> P (eq (band held (lit 0xc)) (lit vtZero) a b))
+    (keep : P (offer ch)) => ctrl enter (offer ch) keep
 
 def VtScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -102,20 +187,27 @@ def VtScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (collect : (V -> R) -> R)
     (accept : V -> V -> (V -> R) -> R)
-    (letter : V -> V -> V -> (V -> R) -> R)
+    (letter nav : V -> V -> V -> (V -> R) -> R)
     (paint : (V -> R) -> R)
     (scan : V -> V -> V -> R)
     (session events s tail i : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit vtZero;
+  let one := lit vtOne;
   let mask := lit 0xffff;
-  let flush := paint (fun (discard : V) => read64 s (lit 0x18) ret);
+  let flush := paint (fun (discard : V) => read64 s (lit vtCommit) ret);
   let next := plus i one;
   let advance := lt next tail (scan s tail next) flush;
-  let key := fun (ch : V) => eq ch z advance
-    (accept s ch (fun (done : V) => eq done z advance flush));
-  let entry := plus events (mul (VtSlot V lit band i) (lit 0x18));
-  read64 entry (lit 0x20) (fun (e : V) =>
-    let code := band (shr e (lit 0x10)) mask;
-    let down := shr e (lit 0x20);
-    write64 s z next (eq (band e mask) one (letter s code down key) advance))
+  let offer := fun (ch : V) => accept s ch (fun (done : V) => eq done z advance flush);
+  let key := fun (ch : V) =>
+    let enter := read64 s (lit vtModeOffset) (fun (diff : V) =>
+      eq (band diff (lit 0x100)) z (offer ch) (offer (lit 0xd)));
+    eq ch z advance (eq ch (lit vtLF) (read64 s (lit 0x8) (fun (held : V) =>
+      vtMapLF V R lit eq band held ch offer enter)) (offer ch));
+  let entry := plus events (mul (VtSlot V lit band i) (lit vtCommit));
+  read64 entry (lit vtSpace) (fun (e : V) =>
+    let code := band (shr e (lit vtLength)) mask;
+    let down := shr e (lit vtSpace);
+    let dispatch := nav s code down (fun (status : V) =>
+      eq status (lit 0x2) (write64 s z (sat next one) flush)
+        (eq status z (letter s code down key) flush));
+    write64 s z next (eq (band e mask) one dispatch advance))

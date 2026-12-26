@@ -1,0 +1,227 @@
+"""Offline COW layout proof controls: python3 -B -m unittest test_cow_layout."""
+import os
+from pathlib import Path
+import tempfile
+import unittest
+
+import test_machine
+
+
+class CowLayoutProofs(unittest.TestCase):
+    _valid_frame = test_machine.FormApplications._valid_frame
+    _assert_repinned_rejected = test_machine.FormApplications._assert_repinned_rejected
+
+    @classmethod
+    def setUpClass(cls):
+        cls.healthy_outputs = {}
+        cls.addClassCleanup(cls.healthy_outputs.clear)
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name)
+
+    def _reject(self, root, cases):
+        baseline = self._valid_frame(root)
+        profile = self.cwd / 'Architecture.form'
+        for segment, old, new, *plan in cases:
+            with self.subTest(root=root, segment=segment, old=old):
+                edits = [(root, old, new)]
+                if plan:
+                    edits.append((root + 'Plan', *plan))
+                    declaration = segment
+                else:
+                    declaration = 'ArchFlow_' + segment
+                originals = {profile: profile.read_bytes()}
+                try:
+                    for module, before, after in edits:
+                        path = self.cwd / (module + '.form')
+                        raw = originals[path] = path.read_bytes()
+                        self.assertEqual(raw.count(before.encode()), 1, before)
+                        path.write_bytes(raw.replace(before.encode(), after.encode()))
+                    self._assert_repinned_rejected(baseline, declaration.encode())
+                finally:
+                    for path, raw in originals.items():
+                        path.write_bytes(raw)
+                        self.assertEqual(path.read_bytes(), raw)
+
+    def test_cow_stripe_geometry(self):
+        self._reject('CowGeometry', [
+            ('ckPhysicalVetoChecked', 'if x != physical', 'if x != 0',
+             'eq result offset (', 'eq result (lit 0x0) ('),
+            ('ckStripe', 'v = g + 267', 'v = g + 268'),
+            ('ckMap', 'if x != stripes', 'if x == stripes'),
+        ])
+
+    def test_cow_record_capacity(self):
+        self._reject('CowRecords', [
+            ('cuShape', 'if size > 0x20000', 'if size > 0x20001'),
+            ('cuDecode', 'ciHash base ok', 'ciHash name ok'),
+            ('cuDecode', 'if size == 0 goto save', 'if size == 1 goto save'),
+            ('CuDirChecked', 'if mode > 0x41ff goto bad', 'if mode > 0x4200 goto bad',
+             'lt (lit 0x41ff) mode (ret (lit 0x0)) (ret (lit 0x1)))\n\ndef CuDirLaw',
+             'lt (lit 0x4200) mode (ret (lit 0x0)) (ret (lit 0x1)))\n\ndef CuDirLaw'),
+            ('cuDecode', 'if span > left', 'if span >= left'),
+            ('cuDecode', 'name = h + 65', 'name = h + 64'),
+            ('cuParent', 'p = call cuFind b len name', 'p = call cuFind b base name'),
+            ('cuImport', 'r = g + 0x45000', 'r = g + 0x43000'),
+            ('cuImport_again', 'v = call ctZero h 56', 'v = call ctZero h 55'),
+            ('CuSizeChecked', 'span = len + 65', 'span = len + 66',
+             'ret (plus (plus len (lit 0x41)) size)', 'ret (plus (plus len (lit 0x42)) size)'),
+            ('cuShape', 'if size > 2048', 'if size > 2049'),
+            ('cuExport', 'if left > 16', 'if left > 17'),
+            ('cuDecode', 'if len > 264', 'if len > 265'),
+        ])
+
+    def test_cow_generation_ledger(self):
+        self._reject('CowLedger', [
+            ('cxExtent', 'if 16 < n', 'if 17 < n'),
+            ('cxExtent_data', 'ctPut p a 168 x 53', 'ctPut p a 168 x 52'),
+            ('cxExtent_data', 'store64 b x 33', 'store64 b x 34'),
+            ('cxExtent_data', 'store32 b 1 49', 'store32 b 2 49'),
+            ('cxExtent_scan', 'b = call ctPut p a 169 0 33', 'b = call ctPut p a 169 0 32'),
+            ('cxGroup_scan', 'cursor = a + 0x4000', 'cursor = a + 0x3fff'),
+            ('cxFree', 't = g + 0x3050', 't = g + 0x3048'),
+        ])
+
+    def test_cow_data_port(self):
+        self._reject('CowPort', [
+            ('cqOverlap', 'if b < f goto bad', 'if b < f goto good',
+             'lt c e (lt b f no yes) yes', 'lt c e (lt b f yes yes) yes'),
+            ('cqRun', 'if base != 0 goto bad', 'if base != 1 goto bad'),
+            ('cqRun', 'if top > 0x1500000', 'if top >= 0x1500000'),
+            ('cqData', 'if a >= f', 'if a > f'),
+            ('cqData', 'if a >= e', 'if a > e'),
+        ])
+
+    def test_cow_header_geometry(self):
+        self._reject('CowHeader', [
+            ('csGeometry', 'if x > 0x228000', 'if x > 0x229000'),
+            ('csGeometry', 'x = x & 4095', 'x = x & 2047'),
+            ('csSuper', 'ctCrc s 4096', 'ctCrc s 4095'),
+            ('csDevice', 'if x != 0x5800000', 'if x != 0x5801000'),
+            ('csGeometry', 'if x < 163840', 'if x < 163841'),
+        ])
+
+    def test_cow_graph_bounds(self):
+        self._reject('CowGraph', [
+            ('ccReloc', 'if x != 0x2e2e0002', 'if x != 0x2e2e0001'),
+            ('ccLedger', 'if 651 < n', 'if 652 < n'),
+            ('ccLedger', 'if off < h', 'if off <= h'),
+        ])
+
+    def test_cow_inline_validation(self):
+        self._reject('CowInline', [
+            ('ciExtent', 'addr & 4095', 'addr & 2047'),
+            ('ciExtent', 'if x < addr', 'if x <= addr'),
+            ('ciFile_shape', 'if size == 0 goto done', 'if size == 1 goto done'),
+            ('ciFile_shape', 'if 131072 < size', 'if 131073 < size'),
+            ('ciWholeChecked', 'x = load64 q 37\nif x != 0', 'x = load64 q 37\nif x != 1',
+             'eq offset (lit 0x0) next deny', 'eq offset (lit 0x1) next deny'),
+            ('ciRoomChecked', 'return 256', 'return 255',
+             'lt room width (ret (lit 0x100))',
+             'lt room width (ret (lit 0xff))'),
+            ('ciLedgerChecked', 'x = n + n', 'x = n + pairs',
+             'eq (plus rows rows) pairs publish deny',
+             'eq (plus rows pairs) pairs publish deny'),
+            ('ciRef', 'if j >= n', 'if j > n'),
+            ('ciRef', 'x = len + 10', 'x = len + 11'),
+            ('ciRef', 'ctItem p j id 12 parent n', 'ctItem p j id 13 parent n'),
+            ('ciFile', 'ctItem p j id 1 0 160', 'ctItem p j id 2 0 160'),
+            ('ciFile', 'if size == 0 goto bad', 'if size != 0 goto bad'),
+            ('ciTarget_scan', 'x = load8 text 0', 'x = load8 text 1'),
+            ('ciSize_scan', 'if x != sum', 'if x == sum'),
+            ('ciPath_scan', 'if left == 0 goto bad', 'if left == 1 goto bad'),
+            ('ciPaths', 'dst = b + 0x4100', 'dst = b + 0x4000'),
+            ('ciRead_scan', 'if n == 16 goto bad', 'if n == 17 goto bad'),
+            ('ciName', 'if x == 0x2e2e', 'if x != 0x2e2e'),
+            ('ciName_scan', 'if x == 47', 'if x == 48'),
+            ('ciFile', 'if 0x81ff < mode', 'if 0x8200 < mode'),
+            ('ciRead', 'if 82 < total', 'if 83 < total'),
+        ])
+
+    def test_cow_inline_emission(self):
+        self._reject('CowEmit', [
+            ('coBody', 'store64 q 0 37', 'store64 q 1 37'),
+            ('coBody', 'len = size + 4095', 'len = size + 4094'),
+            ('coBody', 'if size == 0 goto done', 'if size == 1 goto done'),
+            ('CoOversizeChecked', 'if 131072 < n', 'if 131073 < n',
+             'lt (lit 0x20000) size deny inspect', 'lt (lit 0x20001) size deny inspect'),
+            ('CoForeignChecked', 'if owner != parent goto payload', 'if owner == parent goto payload',
+             'eq owner parent (resume (plus total len)) (resume total)',
+             'eq owner parent (resume total) (resume (plus total len))'),
+            ('coBuild', 'coMeasure start stop 256', 'coMeasure start stop 257'),
+            ('coBuild_indexes', 'coHashes p start stop next id 84', 'coHashes p start stop next id 96'),
+            ('coBuild_scan', 'if ok == 2 goto directory', 'if ok == 1 goto directory'),
+            ('coBuild_scan', 'coMeasure start stop id', 'coMeasure start stop 256'),
+            ('coMeasure_scan', 'if 255 < n', 'if 256 < n'),
+            ('coPick_scan', 'if h < limit', 'if h <= limit'),
+            ('coHashes_scan', 'floor = h + 1', 'floor = h + 0'),
+            ('coInode', 'store64 q size 16', 'store64 q size 24'),
+            ('coBody', 'ctPut p id 12 x len', 'ctPut p id 13 x len'),
+            ('coMeasure_scan', 'if 2048 < n', 'if 2049 < n'),
+            ('coPick_scan', 'if h < floor', 'if h <= floor'),
+        ])
+
+    def test_cow_layout_helpers(self):
+        self._reject('CowItems', [('ctCrc', 'if n < 32', 'if n < 31')])
+        self._reject('CowPlace', [('caRank_scan', 'if b < a', 'if b <= a')])
+        self._reject('CowRoots', [('crKey', 'if p < 300', 'if p < 299')])
+
+    def test_cow_sector_reads(self):
+        self._reject('CowLoad', [
+            ('cdIO', 'a = a >> 12', 'a = a >> 9'),
+            ('cdIO_page', 'cpPage q p a kind', 'cpPage q p a 8'),
+            ('cdSectors_page', 'vdCrc p 4096', 'vdCrc p 4095'),
+            ('cdSectors_page', 'sums = sums + 4', 'sums = sums + 8'),
+            ('cdMismatchChecked', 'if x != crc goto bad', 'if x == crc goto bad',
+             ':= eq expected actual advance refuse', ':= eq expected actual refuse advance'),
+            ('cdCheck', 'cdSectors g 0', 'cdSectors g 1'),
+            ('cdCheck_file', 'tail = tail + n', 'tail = tail + span'),
+            ('cbFetch_leaf', 'cdIO q g 8', 'cdIO q g 9'),
+            ('cbFetch_leaf', 'ok = call cdCheck g\nreturn ok', 'ok = call cdCheck g\nreturn 1'),
+        ])
+
+    def test_cow_sector_publication(self):
+        self._reject('CowCommit', [
+            ('cvStage', 'ccRuns g spare next', 'ccRuns g g next'),
+            ('cvStage', 'cdCheck spare', 'cdCheck g'),
+            ('cvAux', 'x = bytes >> 10', 'x = bytes >> 12'),
+            ('cvAux', 'cdSectors g 1', 'cdSectors g 0'),
+            ('cvBody', 'cdIO q spare 9', 'cdIO q g 9'),
+            ('cvBeforeLeafChecked', 'cdIO q spare 9\nif ok != 1', 'cdIO q spare 9\nif ok == 1',
+             'eq ok (lit 0x1) first stop', 'eq ok (lit 0x1) stop first'),
+            ('cvBody_leaf', 'addr = load64 row 24', 'addr = load64 row 8'),
+            ('cvPublish', 'store64 q 1 40', 'store64 q 0 40'),
+            ('cvCommit', 'x = load64 q 40', 'x = load64 q 104'),
+        ])
+
+    def test_cow_sector_runs(self):
+        self._reject('CowGraph', [
+            ('ccAddress', 'a = 0x1300000', 'a = 0xd00000'),
+            ('ccAddress', 'if base >= 0xf00000', 'if base >= 0xd00000'),
+            ('ccAdjacentChecked', 'if base != a goto bad', 'if base == a goto bad',
+             ':= eq seen required advance deny', ':= eq seen required deny advance'),
+            ('ccPiece', 'gen = span - size', 'gen = span - span'),
+            ('ccPiece', 'store64 p x 16', 'store64 p a 16'),
+            ('ccPiece', 'store64 p gen 24', 'store64 p next 24'),
+            ('ccRuns_scan', 'b = len + 163840', 'b = 163840'),
+            ('ccGraph', 'ccRuns g g 0', 'ccRuns g g 1'),
+        ])
+
+    def test_cow_auxiliary_slots(self):
+        self._reject('CowPlace', [
+            ('caMore', 'n = n | m', 'n = n & m'),
+            ('caNext', 'if n == 0 goto finish', 'if n != 0 goto finish'),
+            ('caNext', 'if i == 5 goto block', 'if i == 6 goto block'),
+        ])
+        self._reject('CowRoots', [
+            ('crChange', 'crEdit g next 7 7 8512', 'crEdit g next 7 7 8640'),
+            ('crChange', 'crEdit g next 10 11 8640', 'crEdit g next 10 11 8512'),
+        ])
+        self._reject('CowGeometry', [
+            ('ckSums', 'n = bytes >> 10', 'n = bytes >> 12'),
+            ('ckSums', '0xfffffffffffffff6 128 a n', '0xfffffffffffffff6 128 0 n'),
+            ('ckAux', 'ckGroup p 0 0xd00000 0x800000 u 1', 'ckGroup p 0 0xd00000 0x800000 0 1'),
+            ('ckAux', 'ckSums g u', 'ckSums g 0'),
+        ])

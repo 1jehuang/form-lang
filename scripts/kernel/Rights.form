@@ -1,3 +1,4 @@
+import RightsWindow
 import RightsFlow
 import RightsPolicy
 system implements Architecture
@@ -23,8 +24,106 @@ bad:
 return 0
 end
 
+# Both links must be supervisor pointers. Only A/D can differ from vdMap.
+proc rightsAttached base bar top link first second
+local want got
+want = base + 0x34000
+want = want | 3
+got = top & rightsStable
+if got != want goto bad
+want = base + 0x35000
+want = want | 3
+got = link & rightsStable
+if got != want goto bad
+want = bar | 0x800000000000001b
+got = first & rightsStable
+if got != want goto bad
+want = want + 4096
+got = second & rightsStable
+if got != want goto bad
+return 1
+bad:
+return 0
+end
+
+# Read known arena addresses only, never follow untrusted table entries.
+proc rightsWindow high
+local live top info base bar x flags dir pt link first second frame p stop y
+live = addr volumeLive
+live = load64 live
+top = load64 high 32
+if live == 0 goto absent
+if live != 1 goto bad
+info = call vdSource
+if info == 0 goto absent
+if info == 0xfffffffffffffffb goto bad
+base = info & 0xffffffff
+if base < 0x400000 goto bad
+if base > 0xb4000000 goto bad
+x = base & 4095
+if x != 0 goto bad
+x = base + rightsBase
+if info != x goto bad
+bar = load64 info 216
+x = bar & 16383
+if x != 0 goto bad
+if bar < 0x80000000 goto bad
+if bar >= 0x10000000000 goto bad
+if bar < 0xe0000000 goto arenaCheck
+if bar < 0x100000000 goto bad
+arenaCheck:
+x = base + 0xbf00000
+x = x >> 10
+flags = load32 info 8
+if flags != x goto bad
+flags = load32 info
+if flags == 13 goto tables
+if flags != 4109 goto bad
+x = call vdFrame info bar
+if x == 0 goto bad
+tables:
+dir = info + 0x34000
+pt = info + 0x35000
+link = load64 dir
+first = load64 pt
+second = load64 pt 8
+x = call rightsAttached base bar top link first second
+if x != 1 goto bad
+frame = 0
+if bar >= 0xc0000000 goto scan
+frame = bar & 0xffe00000
+x = base + 0xc000000
+if frame < x goto bad
+if flags == 13 goto scan
+p = load64 info 88
+x = load32 info 96
+y = load32 info 104
+x = x * y
+x = p + x
+if frame >= x goto scan
+y = frame + 0x200000
+if p < y goto bad
+scan:
+p = dir + 8
+stop = pt + 4096
+loop:
+x = load64 p
+if x != 0 goto bad
+p = p + 8
+if p != pt goto next
+p = p + 16
+next:
+if p < stop goto loop
+return frame
+absent:
+if top != 0 goto bad
+return 0
+bad:
+return 0xffffffffffffffff
+end
+
 proc kRights
-local root low dir high map leaves entry expected ro rw phys ptr next limit
+local root low dir high map leaves entry expected ro rw phys ptr next limit skip
 ro = addr __fk_ro
 rw = addr __fk_rw
 root = call kRoot
@@ -73,6 +172,10 @@ entry = load64 map 8
 next = call rightsTable entry rightsRW 0x400000
 if next != expected goto bad
 
+# Before mounting a volume there is no extra mapping. After mounting,
+# an authenticated low NVMe BAR retires exactly one large NX alias.
+skip = call rightsWindow high
+if skip == 0xffffffffffffffff goto bad
 phys = 0
 ptr = leaves
 small:
@@ -94,10 +197,16 @@ if phys < 0x400000 goto small
 
 ptr = map + 16
 huge:
-expected = phys | 0x8000000000000083
 entry = load64 ptr
+if phys == skip goto retired
+expected = phys | 0x8000000000000083
 entry = entry & rightsStable
 if entry != expected goto bad
+goto nextLeaf
+retired:
+# Do not mask stale flags or a retained physical address on a retired leaf.
+if entry != 0 goto bad
+nextLeaf:
 ptr = ptr + 8
 phys = phys + 0x200000
 if phys < 0xc0000000 goto huge

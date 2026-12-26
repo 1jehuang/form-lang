@@ -14,7 +14,7 @@ def request_tail(profile, builder):
         raise AssertionError('expected one v2 guest contract')
     key, = re.findall(rb'^contract ([0-9a-f]{64})\n\Z', profile, re.M)
     modules = re.findall(r'^module (\w+) ', profile.decode(), re.M)
-    if modules[:2] != ['Entry', 'Supervisor'] or len(modules) != 114 or len(set(modules)) != 114:
+    if modules[:2] != ['Entry', 'Supervisor'] or len(modules) != 128 or len(set(modules)) != 128:
         raise AssertionError('unexpected kernel inventory')
     tail = ':' + key.decode() + ' ' + ' '.join(modules)
     requested, = re.findall(r'^string modules "(.*)"$', builder, re.M)

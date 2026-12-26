@@ -1,0 +1,290 @@
+import CowGraphPlan
+system implements Architecture
+
+proc ccSeed g
+local x r a t
+x = call csSuper g 65536
+if x != 1 goto bad
+r = g + 8192
+a = load64 g 80
+t = load64 g 72
+store64 r 1 0
+store64 r a 8
+store64 r t 16
+store64 r a 24
+store64 r t 32
+r = g + 8768
+a = load64 g 88
+t = load64 g 164
+store64 r 3 0
+store64 r a 8
+store64 r t 16
+store64 r a 24
+store64 r t 32
+return 1
+bad:
+return 0
+end
+
+proc ccIndex g
+local x p r
+p = g + 4096
+x = call ctZero p 16
+if x != 0 goto bad
+p = g + 0x28000
+r = g + 0x2240
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 0x4000
+r = g + 8192
+x = call ctHead g p r
+if x != 1 goto bad
+x = call ckChunk g
+if x != 1 goto bad
+x = call crRoots g
+if x != 1 goto bad
+x = call caOrder g
+return x
+bad:
+return 0
+end
+
+proc ccReloc p
+local x d
+x = load32 p 96
+if x != 2 goto bad
+d = call ctItem p 0 256 1 0 160
+if d == 0 goto bad
+x = load32 d 40
+if x != 1 goto bad
+x = load32 d 52
+if x != 0x41ed goto bad
+d = call ctItem p 1 256 12 256 12
+if d == 0 goto bad
+x = load64 d 0
+if x != 0 goto bad
+x = load32 d 8
+if x != 0x2e2e0002 goto bad
+return 1
+bad:
+return 0
+end
+
+# Both packed. Last header locates the lowest live byte.
+proc ccLedger p q
+local n x h a b last off len
+n = load32 p 96
+if n == 0 goto bad
+if 651 < n goto bad
+x = load32 q 96
+if x != n goto bad
+h = n * 25
+a = p + 101
+b = q + 101
+x = call ctEqual a b h
+if x != 1 goto bad
+last = h - 8
+last = a + last
+off = load32 last 0
+if off < h goto bad
+if 16283 < off goto bad
+len = 16283 - off
+a = a + off
+b = b + off
+x = call ctEqual a b len
+return x
+bad:
+return 0
+end
+
+proc ccHeads g
+local x p r
+p = g + 32768
+r = g + 8256
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 49152
+r = g + 8320
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 65536
+r = g + 8384
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 81920
+r = g + 8448
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 98304
+r = g + 8512
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 114688
+r = g + 8576
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 131072
+r = g + 8640
+x = call ctHead g p r
+if x != 1 goto bad
+p = g + 147456
+r = g + 8704
+x = call ctHead g p r
+if x != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# The old SINGLE data run is at most 2 MiB within an 8 MiB group.
+# A fresh run at one of the two ends never needs an old sector.
+proc ccAddress g next src used
+local base a
+if used != 0 goto follow
+if next == 0 goto observe
+base = load64 g 9216
+if base == 0 goto first
+if base >= 0xf00000 goto first
+a = 0x1300000
+goto save
+first:
+a = 0xd00000
+goto save
+observe:
+a = load64 src 21
+save:
+store64 g a 10240
+return a
+follow:
+base = load64 g 10240
+a = base + used
+if next != 0 goto done
+base = load64 src 21
+if base != a goto bad
+done:
+return a
+bad:
+return 0
+end
+
+# ciFile has checked each file extent or cuImport has bounded its source.
+# Retain full file identity and generation for the data references. The
+# read side binds the cache pointer here, before any I/O or VFS export.
+proc ccPiece g spare next r
+local size used span n endoff src a dst gen p x
+size = load64 r 56
+if size <= 2048 goto done
+if size > 131072 goto bad
+used = load64 g 10248
+if used >= 0x200000 goto bad
+span = call ciAlloc size
+endoff = used + span
+if endoff > 0x200000 goto bad
+n = load64 g 10256
+if n >= 16 goto bad
+src = load64 r 48
+if src == 0 goto bad
+a = call ccAddress g next src used
+if a == 0 goto bad
+dst = spare + 0x80000
+dst = dst + used
+if next == 0 goto observe
+call kCopy dst src size
+x = dst + size
+gen = span - size
+call kZero x gen
+store64 r a 48
+gen = next
+goto record
+observe:
+gen = load64 src
+store64 r dst 48
+record:
+p = n << 5
+p = p + 10272
+p = g + p
+store64 p a
+store64 p span 8
+x = load64 r 24
+store64 p x 16
+store64 p gen 24
+store64 g endoff 10248
+n = n + 1
+store64 g n 10256
+done:
+return 1
+bad:
+return 0
+end
+
+proc ccRuns g spare next
+local b left r x base len
+store64 g 0 10240
+store64 g 0 10248
+store64 g 0 10256
+b = g + 0x42000
+if next == 0 goto start
+b = g + 0x43000
+start:
+left = load64 b
+if left > 16 goto bad
+r = b + 128
+scan:
+if left == 0 goto finish
+x = call ccPiece g spare next r
+if x != 1 goto bad
+r = r + 128
+left = left - 1
+goto scan
+finish:
+base = load64 g 10240
+len = load64 g 10248
+x = call cqRun base len
+if x != 1 goto bad
+if next != 0 goto done
+x = load64 g 120
+b = len + 163840
+if x != b goto bad
+store64 g base 9216
+store64 g len 9224
+done:
+return 1
+bad:
+return 0
+end
+
+proc ccGraph g
+local x p b
+x = call ccSeed g
+if x != 1 goto bad
+x = call ccIndex g
+if x != 1 goto bad
+x = call ccHeads g
+if x != 1 goto bad
+p = g + 0x24000
+x = call ccReloc p
+if x != 1 goto bad
+p = g + 0xc000
+b = g + 0x42000
+x = call ciRead p b
+if x != 1 goto bad
+x = call ccRuns g g 0
+if x != 1 goto bad
+x = call ckAux g
+if x != 1 goto bad
+b = g + 0x2c000
+call kZero b 16384
+x = call cxExtent g b
+if x != 1 goto bad
+p = g + 0x8000
+x = call ccLedger p b
+if x != 1 goto bad
+call kZero b 16384
+x = call cxFree g b
+if x != 1 goto bad
+p = g + 0x10000
+x = call ccLedger p b
+return x
+bad:
+return 0
+end

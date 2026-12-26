@@ -24,8 +24,20 @@ def vault_image(payload):
 
 class VolumeProofs(unittest.TestCase):
     _valid_frame = test_machine.FormApplications._valid_frame
-    _assert_repinned_rejected = test_machine.FormApplications._assert_repinned_rejected
     _check_flows = test_machine.FormApplications._check_flows
+
+    def _assert_repinned_rejected(self, baseline, declaration):
+        try:
+            test_machine.FormApplications._assert_repinned_rejected(self, baseline, declaration)
+        finally:
+            # Reset the private profile and any source or plan before the next case.
+            for name in ('Architecture', baseline[0].decode(), 'PvQueuePlan', 'VolumeWriteFlow',
+                         'PvHidePlan', 'PvMapPlan', 'PvLoadPlan', 'PvRoutePlan', 'PvFlushPlan'):
+                path = self.cwd / (name + '.form')
+                original = Path(__file__).with_name(path.name).read_bytes()
+                if path.read_bytes() != original:
+                    path.write_bytes(original)
+                    self.assertEqual(path.read_bytes(), original)
 
     @classmethod
     def setUpClass(cls):
@@ -83,6 +95,108 @@ class VolumeProofs(unittest.TestCase):
                     path.write_bytes(raw.replace(old.encode(), new.encode()))
                 self._assert_repinned_rejected(baseline, b'PvTransfer')
 
+    def test_backend_guards(self):
+        self._check_flows('Volume', [
+            (b'vdPost', b'if kind >= 7 goto start', b'if kind > 7 goto start'),
+            (b'vdPost', b'if off != 0 goto bad', b'if off == 0 goto bad'),
+            (b'vdPost_start', b'if kind > 7 goto cow', b'if kind >= 7 goto cow'),
+            (b'vdPost_start', b'call cqEncode p q kind page', b'call cqEncode p q page kind'),
+        ])
+        self._check_flows('VolumeRead', [
+            (b'vdOpen', b'0x3230564e4d524f46 goto tree', b'0x3330564e4d524f46 goto tree'),
+            (b'vdOpen', b'0x3130564e4d524f46 goto bad', b'0x3130564e4d524f46 goto tree'),
+            (b'vdOpen', b'call cbOpen q', b'call cbOpen info'),
+        ])
+        self._check_flows('VolumeWrite', [
+            (b'vdSource', b'0x3230564e4d524f46 goto volume', b'0x3230564e4d524f46 goto legacy'),
+            (b'vdChannel', b'x = load64 q 40', b'x = load64 q 48'),
+            (b'vdChannel', b'p = load64 q 96', b'p = load64 q 88'),
+            (b'vdChannel', b'if p != 0 goto tree', b'if p == 0 goto tree'),
+            (b'vdChannel', b'call cvCommit q data off x', b'call cvCommit q data x off'),
+            (b'vdChannel', b'if room != 1 goto bad', b'if room == 1 goto bad'),
+        ])
+
+    def test_stream_separation(self):
+        self._check_flows('VolumeWrite', [
+            (b'vdSource', b'if info <= 1024', b'if info < 1024'),
+            (b'vdSource', b'flag = load64 info 200', b'flag = load64 info 208'),
+            (b'devBytes', b'if op == 2 goto select', b'if op == 3 goto select'),
+            (b'devBytes', b'if op != 4 goto bad', b'if op != 5 goto bad'),
+            (b'devBytes', b'if n > 16384 goto bad', b'if n > 16385 goto bad'),
+            (b'devBytes', b'if q == 0xfffffffffffffffb', b'if q == 0xfffffffffffffffa'),
+            (b'devBytes', b'rc = load64 q 40', b'rc = load64 q 48'),
+            (b'devBytes', b'call kCopy buf p n', b'call kCopy p buf n'),
+            (b'devBytes', b'store64 q x 88', b'store64 q x 80'),
+            (b'devVolume', b'if info == 0xfffffffffffffffb', b'if info == 0xfffffffffffffffa'),
+            (b'vdChannel', b'if n != 0 goto bad\nif buf != 0 goto bad\nif op == 5',
+             b'if n != 1 goto bad\nif buf != 0 goto bad\nif op == 5'),
+        ])
+
+    def test_backend_survives_replanning(self):
+        for root, flow, law, source, replacement, plan, changed in [
+            ('VolumeRead', 'PvLoadPlan', 'PvLoadChecked',
+             '0x3230564e4d524f46 goto tree', '0x3330564e4d524f46 goto tree',
+             'eq tag (lit 0x3230564e4d524f46) (tree q ret)', 'eq tag (lit 0x3330564e4d524f46) (tree q ret)'),
+            ('VolumeWrite', 'PvRoutePlan', 'PvDataChecked',
+             'if op != 4 goto bad', 'if op == 4 goto bad',
+             'eq op write go fail', 'eq op write fail go'),
+            ('VolumeWrite', 'PvRoutePlan', 'PvRouteChecked',
+             '0x3130564e4d524f46 goto bad', '0x3130564e4d524f46 goto legacy',
+             'eq tag auth active fail', 'eq tag auth active legacy'),
+            ('VolumeWrite', 'PvFlushPlan', 'PvFenceChecked',
+             'if ok != 1 goto bad\nb = q + 20480', 'if ok == 1 goto bad\nb = q + 20480',
+             'post q (lit 0x7) (lit 0x0) (fun (ack : V) => eq ack (lit 0x1) publish stop)',
+             'post q (lit 0x7) (lit 0x0) (fun (ack : V) => eq ack (lit 0x1) stop publish)'),
+        ]:
+            with self.subTest(law=law):
+                baseline = self._valid_frame(root)
+                for file, old, new in [(root, source, replacement), (flow, plan, changed)]:
+                    path = self.cwd / (file + '.form')
+                    raw = path.read_bytes()
+                    self.assertEqual(raw.count(old.encode()), 1)
+                    path.write_bytes(raw.replace(old.encode(), new.encode()))
+                self._assert_repinned_rejected(baseline, law.encode())
+
+    def test_alias_guards(self):
+        self._check_flows('VolumeRead', [
+            (b'vdHide', b'bar >= 0xc0000000', b'bar >= 0xb0000000'),
+            (b'vdHide', b'bar & 0xffe00000', b'bar & 0xfffff000'),
+            (b'vdHide', b'x + 0xc000000', b'x + 0xbf00000'),
+            (b'vdHide', b'if frame >= x goto check', b'if frame <= x goto check'),
+            (b'vdHide', b'frame + 0x200000', b'frame + 0x1000'),
+            (b'vdHide', b'cr + 0xffff800000003020', b'cr + 0xffff800000003028'),
+            (b'vdHide', b'slot - 16', b'slot - 8'),
+            (b'vdHide', b'cr + 0x6003', b'cr + 0x5003'),
+            (b'vdHide', b'slot + 0x2fe0', b'slot + 0x2fe8'),
+            (b'vdHide', b'bar >> 18', b'bar >> 21'),
+            (b'vdHide', b'x & 0xffffffffffffff9f', b'x & 0xffffffffffffff1f'),
+            (b'vdHide', b'frame | 0x8000000000000083', b'frame | 0x8000000000000003'),
+            (b'vdHide', b'store64 p 0\ncall kFlush', b'store64 p 1\ncall kFlush'),
+            (b'vdMap', b'if t != 1 goto bad', b'if t == 1 goto bad'),
+        ])
+
+    def test_alias_order_survives_replanning(self):
+        self._check_alias_order('PvHidePlan', 'PvHideChecked',
+             'store64 p 0\ncall kFlush', 'call kFlush\nstore64 p 0',
+             'write entry (lit 0x0) (lit 0x0) (flush (fun (v : V) => ret (lit 0x1)))',
+             'flush (fun (v : V) => write entry (lit 0x0) (lit 0x0) (ret (lit 0x1)))')
+
+    def test_hidden_order_survives_replanning(self):
+        self._check_alias_order('PvMapPlan', 'PvHiddenChecked',
+             'call vdHide info bar slot\nif t != 1 goto bad',
+             'call vdHide info bar slot\nif t == 1 goto bad',
+             'hide info bar slot (fun (x : V) => eq x (lit 0x1) install bad)',
+             'hide info bar slot (fun (x : V) => eq x (lit 0x1) bad install)')
+
+    def _check_alias_order(self, flow, law, source, replacement, plan, changed):
+        with self.subTest(law=law):
+            baseline = self._valid_frame('VolumeRead')
+            for file, old, new in [('VolumeRead', source, replacement), (flow, plan, changed)]:
+                path = self.cwd / (file + '.form')
+                raw = path.read_bytes()
+                self.assertEqual(raw.count(old.encode()), 1)
+                path.write_bytes(raw.replace(old.encode(), new.encode()))
+            self._assert_repinned_rejected(baseline, law.encode())
     def test_guards(self):
         self._check_flows('VolumeRead', [
             (b'volumeRestore_again', b'if size > left', b'if size < left'),
@@ -113,8 +227,8 @@ class VolumeProofs(unittest.TestCase):
             (b'vdCommit', b'if ok != next', b'if ok == next'),
             (b'vdCommit', b'ok = call vdPost q 7 0\nif ok != 1 goto bad\nb = q + 20480', b'ok = call vdPost q 5 0\nif ok != 1 goto bad\nb = q + 20480'),
             (b'vdCommit', b'ok = call vdPost q 7 0\nreturn ok', b'ok = call vdPost q 5 0\nreturn ok'),
-            (b'devVolume', b'if flag != 0x3130564e4d524f46 goto bad', b'if flag != 0x3130564e4d524f46 goto legacy'),
-            (b'vdChannel', b'if x != off goto bad\nroom = 4194304 - off', b'if x == off goto bad\nroom = 4194304 - off'),
+            (b'vdSource', b'if flag != 0x3130564e4d524f46 goto bad', b'if flag != 0x3130564e4d524f46 goto legacy'),
+            (b'devBytes', b'if x != off goto bad\nroom = 4194304 - off', b'if x == off goto bad\nroom = 4194304 - off'),
             (b'vdChannel', b'store64 q 0 88', b'store64 q 1 88'),
             (b'vdChannel', b'if x != off goto bad\nx = load64 q 64', b'if x == off goto bad\nx = load64 q 64'),
             (b'vdChannel', b'store64 q x 64', b'store64 q x 72'),

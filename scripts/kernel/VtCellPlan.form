@@ -1,16 +1,68 @@
 import Words
 
+# The session stores differences from the default OPOST | ONLCR.
+def VtLf (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band plus : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (session i : V) (mapped : R) (advance : V -> R) : R :=
+  read session (lit 0x38) (fun (bits : V) =>
+    eq (band bits (lit 0x500000000)) (lit 0x0) mapped (advance (plus i (lit 0x50))))
+
+# For any unrelated flags, a nonzero output difference bypasses mapping.
+def VtLfLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band plus : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (s i bits : V) (mapped : R) (advance : V -> R) (P : R -> Prop),
+    (forall (k : V -> R), P (k bits) -> P (read s (lit 0x38) k)) ->
+    (forall (a b : R), P b -> P (eq (band bits (lit 0x500000000)) (lit 0x0) a b)) ->
+    P (advance (plus i (lit 0x50))) -> P (VtLf V R lit eq band plus read s i mapped advance)
+
+theorem VtLfChecked : VtLfLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band plus : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (s i bits : V) (mapped : R) (advance : V -> R) (P : R -> Prop)
+    (load : forall (k : V -> R), P (k bits) -> P (read s (lit 0x38) k))
+    (raw : forall (a b : R), P b -> P (eq (band bits (lit 0x500000000)) (lit 0x0) a b))
+    (step : P (advance (plus i (lit 0x50)))) =>
+  let next := advance (plus i (lit 0x50));
+  load (fun (x : V) => eq (band x (lit 0x500000000)) (lit 0x0) mapped next)
+    (raw mapped next step)
+
 def VtCell (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (slide blank : V -> V -> R) (grid c : V) : R :=
+    (draw : V -> V -> V -> V -> R) (slide blank : V -> V -> V -> R) (grid session c : V) : R :=
   let z := lit 0x0;
   let endPos := lit 0x7d0;
   let done := ret z;
   let save := fun (n : V) => write64 grid z n done;
-  let advance := fun (n : V) => lt n endPos (save n) (slide grid z);
+  let advance := fun (n : V) => lt n endPos (save n) (slide grid z n);
+  let successor := fun (i : V) => plus i (lit 0x1);
+  let put := draw grid;
+  read64 grid z (fun (i : V) =>
+    let back := sat i (lit 0x1);
+    let erase := eq i z done (put back (lit 0x20) back);
+    let stop := fun (w : V) => rem i w (fun (x : V) => advance (plus (sat i x) w));
+    let width := lit 0x50;
+    lt i endPos (
+      eq c (lit 0xa) (VtLf V R lit eq band plus read64 session i (stop width) advance) (
+      eq c (lit 0xd) (rem i width (fun (x : V) => save (sat i x))) (
+      eq c (lit 0x9) (stop (lit 0x8)) (
+      eq c (lit 0x8) erase (
+      eq c (lit 0x7f) erase (
+      lt c (lit 0x20) done (lt (lit 0x7e) c done (put i c (successor i))))))))) done)
+
+def VtDraw (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (draw : V -> V -> V -> V -> R) (slide blank : V -> V -> V -> R) (base session grid pos value nextPos : V) : R :=
+  let z := lit 0x0;
+  let endPos := lit 0x7d0;
+  let done := ret z;
+  let save := fun (n : V) => write64 grid z n done;
+  let advance := fun (n : V) => lt n endPos (save n) (slide grid z n);
   let successor := fun (i : V) => plus i (lit 0x1);
   let put := fun (i byte n : V) =>
     let last := successor i;
@@ -20,43 +72,32 @@ def VtCell (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     write8 (plus grid i) (lit 0x18) byte (
       read64 grid (lit 0x8) (fun (lo : V) =>
         lt i lo (write64 grid (lit 0x8) i upper) upper));
-  read64 grid z (fun (i : V) =>
-    let back := sat i (lit 0x1);
-    let erase := eq i z done (put back (lit 0x20) back);
-    let stop := fun (w : V) => rem i w (fun (x : V) => advance (plus (sat i x) w));
-    let width := lit 0x50;
-    lt i endPos (
-      eq c (lit 0xa) (stop width) (
-      eq c (lit 0xd) (rem i width (fun (x : V) => save (sat i x))) (
-      eq c (lit 0x9) (stop (lit 0x8)) (
-      eq c (lit 0x8) erase (
-      eq c (lit 0x7f) erase (
-      lt c (lit 0x20) done (lt (lit 0x7e) c done (put i c (successor i))))))))) done)
+  put pos value nextPos
 
 def VtSlide (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (slide blank : V -> V -> R) (grid g i : V) : R :=
+    (draw : V -> V -> V -> V -> R) (slide blank : V -> V -> V -> R) (grid session g i n : V) : R :=
   let p := plus g i;
   let j := plus i (lit 0x8);
   read64 p (lit 0x68) (fun (word : V) => write64 p (lit 0x18) word (
-    lt j (lit 0x780) (slide g j) (blank g j)))
+    lt j (lit 0x780) (slide g j n) (blank g j n)))
 
 def VtBlank (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (slide blank : V -> V -> R) (grid g i : V) : R :=
+    (draw : V -> V -> V -> V -> R) (slide blank : V -> V -> V -> R) (grid session g i n : V) : R :=
   let z := lit 0x0;
   let j := plus i (lit 0x8);
   let limit := lit 0x7d0;
   let dirty := write64 g (lit 0x8) z (write64 g (lit 0x10) limit (
-    write64 g z (lit 0x780) (ret z)));
+    write64 g z (sat n (lit 0x50)) (ret z)));
   write64 (plus g i) (lit 0x18) (lit 0x2020202020202020) (
-    lt j limit (blank g j) dirty)
+    lt j limit (blank g j n) dirty)
 
 # At a slide step, the next read is requested only below the 1920-byte boundary.
 def VtSlideLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -64,14 +105,14 @@ def VtSlideLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (slide blank : V -> V -> R) (grid g i : V)
+    (draw : V -> V -> V -> V -> R) (slide blank : V -> V -> V -> R) (grid session g i n : V)
     (P : R -> Prop) (Below : V -> V -> Prop)
     (load : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 (plus g i) (lit 0x68) k))
     (store : forall (x : V) (r : R), P r -> P (write64 (plus g i) (lit 0x18) x r))
     (branch : forall (a b : V) (r s : R), (Below a b -> P r) -> P s -> P (lt a b r s))
-    (again : forall (j : V), Below j (lit 0x780) -> P (slide g j))
-    (finish : P (blank g (plus i (lit 0x8)))),
-    P (VtSlide V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 slide blank grid g i)
+    (again : forall (j : V), Below j (lit 0x780) -> P (slide g j n))
+    (finish : P (blank g (plus i (lit 0x8)) n)),
+    P (VtSlide V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 draw slide blank grid session g i n)
 
 theorem VtSlideChecked : VtSlideLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -79,14 +120,14 @@ theorem VtSlideChecked : VtSlideLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (slide blank : V -> V -> R) (grid g i : V)
+    (draw : V -> V -> V -> V -> R) (slide blank : V -> V -> V -> R) (grid session g i n : V)
     (P : R -> Prop) (Below : V -> V -> Prop)
     (load : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 (plus g i) (lit 0x68) k))
     (store : forall (x : V) (r : R), P r -> P (write64 (plus g i) (lit 0x18) x r))
     (branch : forall (a b : V) (r s : R), (Below a b -> P r) -> P s -> P (lt a b r s))
-    (again : forall (j : V), Below j (lit 0x780) -> P (slide g j))
-    (finish : P (blank g (plus i (lit 0x8)))) =>
+    (again : forall (j : V), Below j (lit 0x780) -> P (slide g j n))
+    (finish : P (blank g (plus i (lit 0x8)) n)) =>
   let j := plus i (lit 0x8);
-  let test := lt j (lit 0x780) (slide g j) (blank g j);
+  let test := lt j (lit 0x780) (slide g j n) (blank g j n);
   load (fun (x : V) => write64 (plus g i) (lit 0x18) x test)
-    (fun (x : V) => store x test (branch j (lit 0x780) (slide g j) (blank g j) (again j) finish))
+    (fun (x : V) => store x test (branch j (lit 0x780) (slide g j n) (blank g j n) (again j) finish))

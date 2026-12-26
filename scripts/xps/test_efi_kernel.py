@@ -45,7 +45,7 @@ class Loader(unittest.TestCase):
         cls.loader = efi.loader(cls.root, cls.work)
 
     def test_work(self):
-        self.assertEqual(len(efi.MODULES), 41)
+        self.assertEqual(len(efi.MODULES), 63)
         parts = [(self.work / 'checked' / (module + '.s')).read_bytes() for module in efi.MODULES]
         report = (self.work / 'boot.work').read_bytes()
         efi._work('EfiProfile', parts, report)
@@ -170,10 +170,10 @@ class Loader(unittest.TestCase):
             ('EfiVideo', 'efiVideo', 'base boot 328 7', 'base boot 328 3'),
             ('EfiVideo', 'efiVideo', 'load64 boot 320', 'load64 boot 312'),
             ('EfiVideo', 'efiVideo', 'slot 0 0\nif x != 0', 'slot 0 0\nif x == 0'),
-            ('EfiVideo', 'efiVideo', 'base mode 40 7', 'base mode 40 3'),
-            ('EfiVideo', 'efiVideo', 'x >= len', 'x > len'),
-            ('EfiVideo', 'efiVideo', 'len < 36', 'len < 35'),
-            ('EfiVideo', 'efiVideo', 'base info len 3', 'base info len 1'),
+            ('EfiVideo', 'efiPanel', 'base mode 40 7', 'base mode 40 3'),
+            ('EfiVideo', 'efiPanel', 'x >= len', 'x > len'),
+            ('EfiVideo', 'efiPanel', 'len < 36', 'len < 35'),
+            ('EfiVideo', 'efiPanel', 'base info len 3', 'base info len 1'),
             ('EfiVideo', 'efiVideoColor', 'f = load32 info 12', 'f = load32 info 16'),
             ('EfiVideo', 'efiVideoColor', 'if f == 1 goto bgr', 'if f == 1 goto rgb'),
             ('EfiVideo', 'efiVideoColor', 'if f == 0 goto rgb', 'if f == 0 goto bgr'),
@@ -189,48 +189,48 @@ class Loader(unittest.TestCase):
             ('EfiVideo', 'efiVideoColor', 'if b != 0xff goto bad', 'if b != 0xfe goto bad'),
             ('EfiVideo', 'efiVideoColor', 'if b != 0xff0000 goto bad', 'if b != 0xff0001 goto bad'),
             ('EfiVideo', 'efiVideoColor', 'return 0x0810080808000120', 'return 0x0800080808100120'),
-            ('EfiVideo', 'efiVideo', 'bar = load64 mode 24', 'bar = load32 mode 24'),
-            ('EfiVideo', 'efiVideo', 'if bar < 0x80000000 goto bad', 'if bar < 0x7ffff000 goto bad'),
-            ('EfiVideo', 'efiVideo', 'if bar >= 0x1000000000 goto bad', 'if bar > 0x1000000000 goto bad'),
-            ('EfiVideo', 'efiVideo', 'x = bar & 4095', 'x = bar & 2047'),
-            ('EfiVideo', 'efiVideo', 'x = bar & 4095\nif x != 0 goto bad', 'x = bar & 4095\nif x == 0 goto bad'),
-            ('EfiVideo', 'efiVideo', 'x = base + 0xc000000', 'x = base + 0xbfff000'),
-            ('EfiVideo', 'efiVideo', 'if bar < x goto bad', 'if bar <= x goto bad'),
-            ('EfiVideo', 'efiVideo', 'size = load64 mode 32', 'size = load64 mode 24'),
-            ('EfiVideo', 'efiVideo', 'if size > 0x4000000 goto bad', 'if size > 0x4000001 goto bad'),
-            ('EfiVideo', 'efiVideo', 'x = load32 info\nif x != 0 goto bad', 'x = load32 info\nif x == 0 goto bad'),
-            ('EfiVideo', 'efiVideo', 'color = call efiVideoColor info', 'color = call efiVideoColor mode'),
-            ('EfiVideo', 'efiVideo', 'if color == 0 goto bad', 'if color != 0 goto bad'),
-            ('EfiVideo', 'efiVideo', 'stride = load32 info 32', 'stride = load32 info 4'),
-            ('EfiVideo', 'efiVideo', 'bytes = pitch * height', 'bytes = pitch * width'),
-            ('EfiVideo', 'efiVideo', 'stop = bar + bytes', 'stop = bar + pitch'),
-            ('EfiVideo', 'efiVideo', 'if bar >= 0x100000000 goto high', 'if bar > 0x100000000 goto high'),
-            ('EfiVideo', 'efiVideo', 'if bar >= 0xc0000000 goto middle', 'if bar > 0xc0000000 goto middle'),
-            ('EfiVideo', 'efiVideo', 'if stop > 0xc0000000 goto bad', 'if stop > 0xc0001000 goto bad'),
-            ('EfiVideo', 'efiVideo', 'if stop > 0xe0000000 goto bad', 'if stop > 0xe0001000 goto bad'),
-            ('EfiVideo', 'efiVideo', 'if stop > 0x1000000000 goto bad', 'if stop > 0x1000001000 goto bad'),
-            ('EfiVideo', 'efiVideo', 'store64 base bar 88', 'store32 base bar 88'),
-            ('EfiVideo', 'efiVideo', 'store32 base pitch 96', 'store32 base width 96'),
-            ('EfiVideo', 'efiVideo', 'store32 base width 100', 'store32 base height 100'),
-            ('EfiVideo', 'efiVideo', 'store32 base height 104', 'store32 base width 104'),
-            ('EfiVideo', 'efiVideo', 'store64 base color 108', 'store64 base color 112'),
-            ('EfiVideo', 'efiVideo', 'store64 base 0x3150474b464d5246 120', 'store64 base 0x3150474b464d5247 120'),
-            ('EfiVideo', 'efiVideo', 'width < 640', 'width < 639'),
-            ('EfiVideo', 'efiVideo', 'width > 4096', 'width > 4095'),
-            ('EfiVideo', 'efiVideo', 'height < 480', 'height < 479'),
-            ('EfiVideo', 'efiVideo', 'height > 2160', 'height > 2161'),
-            ('EfiVideo', 'efiVideo', 'stride < width', 'stride < height'),
-            ('EfiVideo', 'efiVideo', 'stride > 4096', 'stride > 4097'),
-            ('EfiVideo', 'efiVideo', 'stride * 4', 'stride * 3'),
-            ('EfiVideo', 'efiVideo', 'size < bytes', 'size < pitch'),
+            ('EfiVideo', 'efiPanel', 'bar = load64 mode 24', 'bar = load32 mode 24'),
+            ('EfiVideo', 'efiPanel', 'if bar < 0x80000000 goto bad', 'if bar < 0x7ffff000 goto bad'),
+            ('EfiVideo', 'efiPanel', 'if bar >= 0x10000000000 goto bad', 'if bar > 0x10000000000 goto bad'),
+            ('EfiVideo', 'efiPanel', 'x = bar & 4095', 'x = bar & 2047'),
+            ('EfiVideo', 'efiPanel', 'x = bar & 4095\nif x != 0 goto bad', 'x = bar & 4095\nif x == 0 goto bad'),
+            ('EfiVideo', 'efiPanel', 'x = base + 0xc000000', 'x = base + 0xbfff000'),
+            ('EfiVideo', 'efiPanel', 'if bar < x goto bad', 'if bar <= x goto bad'),
+            ('EfiVideo', 'efiPanel', 'size = load64 mode 32', 'size = load64 mode 24'),
+            ('EfiVideo', 'efiPanel', 'if size > 0x4000000 goto bad', 'if size > 0x4000001 goto bad'),
+            ('EfiVideo', 'efiPanel', 'x = load32 info\nif x != 0 goto bad', 'x = load32 info\nif x == 0 goto bad'),
+            ('EfiVideo', 'efiPanel', 'color = call efiVideoColor info', 'color = call efiVideoColor mode'),
+            ('EfiVideo', 'efiPanel', 'if color == 0 goto bad', 'if color != 0 goto bad'),
+            ('EfiVideo', 'efiPanel', 'stride = load32 info 32', 'stride = load32 info 4'),
+            ('EfiVideo', 'efiPanel', 'bytes = pitch * height', 'bytes = pitch * width'),
+            ('EfiVideo', 'efiPanel', 'if x != 1 goto bad\nstop = bar + bytes', 'if x != 1 goto bad\nstop = bar + pitch'),
+            ('EfiVideo', 'efiPanel', 'if bar >= 0x100000000 goto high', 'if bar > 0x100000000 goto high'),
+            ('EfiVideo', 'efiPanel', 'if bar >= 0xc0000000 goto middle', 'if bar > 0xc0000000 goto middle'),
+            ('EfiVideo', 'efiPanel', 'if stop > 0xc0000000 goto bad', 'if stop > 0xc0001000 goto bad'),
+            ('EfiVideo', 'efiPanel', 'if stop > 0xe0000000 goto bad', 'if stop > 0xe0001000 goto bad'),
+            ('EfiVideo', 'efiPanel', 'high:\nif stop > 0x10000000000 goto bad', 'high:\nif stop > 0x10000001000 goto bad'),
+            ('EfiVideo', 'efiPanel', 'store64 base bar 88', 'store32 base bar 88'),
+            ('EfiVideo', 'efiPanel', 'store32 base pitch 96', 'store32 base width 96'),
+            ('EfiVideo', 'efiPanel', 'store32 base width 100', 'store32 base height 100'),
+            ('EfiVideo', 'efiPanel', 'store32 base height 104', 'store32 base width 104'),
+            ('EfiVideo', 'efiPanel', 'store64 base color 108', 'store64 base color 112'),
+            ('EfiVideo', 'efiPanel', 'store64 base 0x3150474b464d5246 120', 'store64 base 0x3150474b464d5247 120'),
+            ('EfiVideo', 'efiPanel', 'width < 640', 'width < 639'),
+            ('EfiVideo', 'efiPanel', 'width > 4096', 'width > 4095'),
+            ('EfiVideo', 'efiPanel', 'height < 480', 'height < 479'),
+            ('EfiVideo', 'efiPanel', 'height > 2160', 'height > 2161'),
+            ('EfiVideo', 'efiPanel', 'stride < width', 'stride < height'),
+            ('EfiVideo', 'efiPanel', 'stride > 4096', 'stride > 4097'),
+            ('EfiVideo', 'efiPanel', 'stride * 4', 'stride * 3'),
+            ('EfiVideo', 'efiPanel', 'size < bytes', 'size < pitch'),
             ('EfiVideo', 'efiVideoColor', '0x0800080808100120', '0x0810080808000120'),
-            ('EfiVideo', 'efiVideo', 'store32 base 4109', 'store32 base 13'),
+            ('EfiVideo', 'efiPanel', 'store32 base 4109', 'store32 base 13'),
             ('EfiLoad', 'efiLoad', 'call efiVideo boot base',
              'if status != 0 goto noVideo\ncall efiVideo boot base\nnoVideo:'),
             ('EfiLoad', 'efiLoad', 'call efiVideo boot base',
              'call efiVideo boot base\ncall efiVideo boot base'),
-            ('EfiLoad', 'efiLoad', 'call efiVideo boot base\ncall efiEnd handle work base get leave',
-             'call efiEnd handle work base get leave\ncall efiVideo boot base'),
+            ('EfiLoad', 'efiLoad', 'call efiVideo boot base\nok = call efiEnd handle work base get leave systemTable',
+             'ok = call efiEnd handle work base get leave systemTable\ncall efiVideo boot base'),
             ('EfiLoad', 'efiEnd', 'if ok == 0 goto before',
              'if ok == 0 goto before\ncall efiInvoke get 0 0 0 0 0'),
             ('EfiLoad', 'efiEnd', 'if ok == 0 goto stop',
@@ -244,14 +244,21 @@ class Loader(unittest.TestCase):
             ('FwDisk', 'fwRead', 'if fn != id goto bad', 'if fn == id goto bad'),
             ('FwDisk', 'fwIdentify_scan', 'store64 ctx x 16', 'store64 ctx x 8'),
             ('FwDisk', 'fwMatch', '0x7ffffffffffff', '0x8000000000000'),
-            ('FwDisk', 'fwSide', 'x != 32767 goto ordinary', 'x != 32766 goto ordinary'),
+            ('FwDisk', 'fwSide', 'last == 32767', 'last == 32766'),
+            ('FwDisk', 'fwSide', 'last != 262143', 'last != 262142'),
             ('FwDisk', 'fwSide', 'call efiInvoke fn p id 0 4096 page', 'call efiInvoke fn p id 1 4096 page'),
             ('FwDisk', 'fwSide', 'if x != m goto bad', 'if x == m goto bad'),
-            ('FwDisk', 'fwSide', 'x != 32767 goto bad', 'x != 32766 goto bad'),
+            ('FwDisk', 'fwSide', 'x != last goto bad', 'x != 32767 goto bad'),
+            ('FwDisk', 'fwSide', 'last == 32767 goto root', 'last == 262143 goto root'),
+            ('FwDisk', 'fwSide', '0x3130574f43525442', '0x3130574f43525443'),
+            ('FwDisk', 'fwSide', '0x8000000 goto ordinary', '0x1000000 goto ordinary'),
+            ('FwDisk', 'fwSide', '16384 goto ordinary', '8192 goto ordinary'),
+            ('FwDisk', 'fwSide', 'page + 40', 'page + 41'),
             ('FwDisk', 'fwSide', 'if x != id goto bad', 'if x == id goto bad'),
             ('FwDisk', 'fwSide', '0x3130544f4f525650', '0x3130544f4f525651'),
             ('FwDisk', 'fwSide', '0x1000000 goto ordinary', '0x2000000 goto ordinary'),
-            ('FwDisk', 'fwSide', '4096 goto ordinary', '8192 goto ordinary'),
+            ('FwDisk', 'fwSide', '0x8000000 goto ordinary\nx = load64 page 16\nif x != 4096', '0x8000000 goto ordinary\nx = load64 page 16\nif x != 8192'),
+            ('FwDisk', 'fwSide', '0x1000000 goto ordinary\nx = load64 page 16\nif x != 4096', '0x1000000 goto ordinary\nx = load64 page 16\nif x != 8192'),
             ('FwDisk', 'fwSide', '0x400000 goto ordinary', '0x410000 goto ordinary'),
             ('FwDisk', 'fwSide', 'x != 1 goto ordinary', 'x != 2 goto ordinary'),
             ('FwDisk', 'fwSide', 'gptZero x 4056', 'gptZero x 4055'),
@@ -387,8 +394,8 @@ class Loader(unittest.TestCase):
             ('EfiText', 'efiOptionText_loop', 'if room < 3', 'if room < 2'),
             ('EfiText', 'efiOptionText_loop', 'if c != 0 goto bad', 'if c == 0 goto bad'),
             ('EfiLoad', 'efiSnapshot', 'if stride < 40', 'if stride < 32'),
-            ('EfiLoad', 'efiSnapshot', 'call efiInventory buffer n stride\nreturn x',
-             'call efiInventory buffer n stride\nreturn 1'),
+            ('EfiLoad', 'efiSnapshot', 'call efiInventory buffer n stride\nif x != 1 goto bad',
+             'call efiInventory buffer n stride'),
             ('EfiMap', 'efiBlock', 'if kind != 2', 'if kind != 7'),
             ('EfiMap', 'efiBlock', 'mbi = base << 12', 'mbi = base << 11'),
             ('EfiMap', 'efiBlock', 'if x != 4109 goto loader', 'if x != 13 goto loader'),
@@ -438,7 +445,12 @@ class Loader(unittest.TestCase):
             ('NvQueue', 'nvDesignated', '0x2d4743544d524f46', '0x2d4743544d524f47'),
             ('NvQueue', 'nvDesignated', '0x302d454d554c4f56', '0x302d454d554c4f57'),
             ('NvQueue', 'nvDesignated', '0x31303030', '0x31303031'),
-            ('NvQueue', 'nvSecondary', 'count != 32768', 'count != 32767'),
+            ('NvQueue', 'nvSecondary', 'count == 32768', 'count == 32767'),
+            ('NvQueue', 'nvSecondary', 'count != 262144', 'count != 262143'),
+            ('NvQueue', 'nvSecondary', 'geometry = 1', 'geometry = 2'),
+            ('NvQueue', 'nvSecondary', 'geometry = 2', 'geometry = 1'),
+            ('NvQueue', 'nvSecondary', 'return geometry', 'return 1'),
+            ('NvQueue', 'nvSecondary', 'return geometry\nbad:\nreturn 0', 'return geometry\nbad:\nreturn 2'),
             ('NvQueue', 'nvSecondary', 'n != count', 'n == count'),
             ('NvQueue', 'nvSecondary', 'fmt >= 16', 'fmt > 16'),
             ('NvQueue', 'nvSecondary', 'fmt > n', 'fmt < n'),
@@ -446,13 +458,24 @@ class Loader(unittest.TestCase):
             ('NvQueue', 'nvSecondary', 'n != 9', 'n != 12'),
             ('RootBoot', 'nvPort', 'bar & 16383', 'bar & 8191'),
             ('RootBoot', 'nvPort', 'bar + 16384', 'bar + 8192'),
-            ('RootBoot', 'nvPort', 'if f < x goto bad', 'if f > x goto bad'),
+            ('RootBoot', 'nvPort', 'if f < limit goto bad', 'if f > limit goto bad'),
             ('RootBoot', 'nvAttach', 'ok < 2 goto bad', 'ok < 1 goto bad'),
             ('RootBoot', 'nvAttach', 'nvSubmit ctx 7 0', 'nvSubmit ctx 1 0'),
             ('RootBoot', 'nvAttach', 'ok == 0 goto ordinary', 'ok != 0 goto ordinary'),
             ('RootBoot', 'nvAttach', 'return 87', 'return 0'),
+            ('RootBoot', 'nvAttach', 'ok == 1 goto accepted', 'ok == 0 goto accepted'),
+            ('RootBoot', 'nvAttach', 'ok != 2 goto bad', 'ok != 3 goto bad'),
+            ('RootBoot', 'nvAttach', 'accepted:\nreturn ok', 'accepted:\nreturn 1'),
             ('RootBoot', 'nvOffer', 'x != 2 goto done', 'x != 3 goto done'),
-            ('RootBoot', 'nvOffer', 'state != 1 goto bad', 'state == 1 goto bad'),
+            ('RootBoot', 'nvOffer', 'store64 base 0 208', 'store64 base 1 208'),
+            ('RootBoot', 'nvOffer', 'store64 base 0 216', 'store64 base 1 216'),
+            ('RootBoot', 'nvOffer', 'x == 1 goto probe', 'x == 3 goto probe'),
+            ('RootBoot', 'nvOffer', 'state == 0 goto disable', 'state == 2 goto disable'),
+            ('RootBoot', 'nvOffer', 'state == 1 goto verify', 'state == 3 goto verify'),
+            ('RootBoot', 'nvOffer', 'state != 2 goto bad', 'state != 3 goto bad'),
+            ('RootBoot', 'nvOffer', 'tag = 0x3130564e4d524f46', 'tag = 0x3230564e4d524f46'),
+            ('RootBoot', 'nvOffer', 'tag = 0x3230564e4d524f46', 'tag = 0x3130564e4d524f46'),
+            ('RootBoot', 'nvOffer', 'store64 base tag 208', 'store64 base state 208'),
             ('RootBoot', 'nvOffer', '0x406 goto bad', '0x402 goto bad'),
             ('RootBoot', 'nvOffer', 'store64 base bar 216', 'store64 base ctx 216'),
             ('RootBoot', 'nvOffer', 'x = call nvOff bar', 'store64 base bar 216\nx = call nvOff bar'),
@@ -470,7 +493,7 @@ class Loader(unittest.TestCase):
             ('NvController', 'nvSize', 'if n != 9', 'if n != 12'),
             ('NvQueue', 'nvEncode', 'store32 p 127 48', 'store32 p 128 48'),
             ('NvQueue', 'nvEncode', 'ptr = q + 0x40000', 'ptr = q + 0x30000'),
-            ('NvController', 'nvSetup', 'if x < 4 goto bad', 'if x < 3 goto bad'),
+            ('NvGrant', 'nvWidth', 'tag < 5', 'tag < 4'),
             ('NvController', 'nvList', 'page = ctx + 0xbf000', 'page = ctx + 0xc0000'),
             ('NvController', 'diskWindow', 'room < bytes', 'room < 512'),
             ('NvController', 'diskWindow', 'bytes != 65536', 'bytes != 61440'),
@@ -487,7 +510,7 @@ class Loader(unittest.TestCase):
             ('BtMap', 'btOpen', 'btSelect ctx\nif s == 0 goto bad', 'btSelect ctx\nif s != 0 goto bad'),
             ('BtMap', 'btSuper', 'if x != whereAt goto bad', 'if x == whereAt goto bad'),
             ('BtMap', 'btSuper', '0xfffffffffffffc8c', '0xfffffffffffffc88'),
-            ('BtMap', 'btRead', 'btVerify ctx off dst size', 'btVerify ctx off dst limit'),
+            ('BtMap', 'btRead', 'bcVerify ctx off dst size', 'bcVerify ctx off dst limit'),
             ('BtFile', 'bfItem', '0x8dbfc2d2', '0x8dbfc2d3'),
             ('BtFile', 'bfItem', 'if id < 256 goto bad', 'if id < 255 goto bad'),
             ('BtFile', 'bfIndex', 'if id != 7 goto regular', 'if id != 5 goto regular'),
@@ -554,6 +577,55 @@ class Loader(unittest.TestCase):
         ]
         self.reject_flows(cases)
 
+    def test_sparse_flows(self):
+        self.reject_flows((
+            ('DiskGaps', 'dsZero', 'cursor > stop', 'cursor >= stop'),
+            ('DiskGaps', 'dsZero', 'stop > size', 'stop < size'),
+            ('DiskGaps', 'dsZero', 'p = p + cursor', 'p = p + stop'),
+            ('DiskGaps', 'dsZero_clear', 'store64 p 0', 'store64 p 1'),
+            ('DiskGaps', 'dsZero_clear', 'store8 p 0', 'store8 p 1'),
+            ('DiskGaps', 'dsZero_clear', 'store64 s stop 72', 'store64 s stop 64'),
+            ('DiskGaps', 'dsUntil', 'cursor & 4095', 'cursor & 2047'),
+            ('DiskGaps', 'dsUntil', 'x & 0x200', 'x & 0x100'),
+            ('DiskSparse', 'dsCharge', 'amount > left', 'amount < left'),
+            ('DiskSparse', 'dsCharge', 'left - amount', 'left + amount'),
+            ('DiskSparse', 'dsData', 'off >= x', 'off > x'),
+            ('DiskSparse', 'dsData', 'call dsUntil s off', 'call dsUntil s n'),
+            ('DiskSparse', 'dsData', 'amount = load64 p 45', 'amount = load64 p 29'),
+            ('DiskSparse', 'dsData', 'amount = load64 p 8', 'amount = load64 p 0'),
+            ('DiskSparse', 'dsData', 'call dsCharge row amount', 'call dsCharge row n'),
+            ('DiskSparse', 'dsClose', 'regular:\nx = load64 row 72', 'regular:\nx = load64 row 64'),
+            ('DiskPrealloc', 'dsPre', 'if x != ram', 'if x == ram'),
+            ('DiskPrealloc', 'dsPre', 'if x < addr', 'if x > addr'),
+            ('DiskPrealloc', 'dsPre', 'ram - delta', 'ram + delta'),
+            ('DiskPrealloc', 'dsPre', 'x >= 4096', 'x > 4096'),
+            ('DiskPrealloc', 'dsPre', 'btLookup ctx addr ram 1', 'btLookup ctx addr count 1'),
+            ('DiskPrealloc', 'dsPre', 'return count', 'return room'),
+            ('DiskNode', 'dtComplete', 'call dsClose row s', 'call dsClose h s'),
+            ('DiskNode', 'dtNode', 'stored = load64 p 24', 'stored = load64 p 16'),
+            ('DiskNode', 'dtNode', 'store64 row stored 72', 'store64 row size 72'),
+            ('DiskNode', 'dtData', 'dsData row s off p n', 'dsData row s id p n'),
+        ))
+
+    def test_sparse_certificates(self):
+        # Reverse the debit guard or fill with an outstanding balance.
+        # Source and plan agree, but the independent branch laws must veto both.
+        self.coordinated('DiskSparse', 'DiskSparsePlan', (
+            ('dsPaymentChecked', ('amount > left', 'amount < left'),
+             ('lt left amount no (store', 'lt amount left no (store')),
+            ('dsSettledChecked', ('regular:\nx = load64 row 72\nif x != 0',
+                                  'regular:\nx = load64 row 72\nif x == 0'),
+             (':= eq left z fill bad', ':= eq left z bad fill')),
+        ))
+        self.coordinated('DiskGaps', 'DiskGapsPlan', (
+            ('dsAbsentAt', ('x & 0x200', 'x & 0x100'),
+             ('dsFeature : W64 := 0x200', 'dsFeature : W64 := 0x100')),
+        ))
+        self.coordinated('DiskPrealloc', 'DiskPreallocPlan', (
+            ('dsTrimExclusiveAt', ('x >= 4096', 'x >= 4097'),
+             ('dsTrimExclusive : W64 := 0x1000', 'dsTrimExclusive : W64 := 0x1001')),
+        ))
+
     def test_catalog_flows(self):
         self.reject_flows([
             ('BtCatalog', 'bxAdd', '8191 < used', '8192 < used'),
@@ -593,6 +665,198 @@ class Loader(unittest.TestCase):
             ('BtMap', 'btOpen', 'bxIndex ctx node depth', 'bxIndex ctx node 0'),
         ])
 
+    def test_leaf_flows(self):
+        self.reject_flows((
+            ('EfiMap', 'efiDevice', 'device & 16383', 'device & 8191'),
+            ('EfiMap', 'efiDevice', 'device < 0xc0000000', 'device < 0x80000000'),
+            ('EfiMap', 'efiDevice', 'device >> 21', 'device >> 20'),
+            ('EfiMap', 'efiDevice', 'start << 9', 'start << 8'),
+            ('EfiMap', 'efiDevice', 'edge = start + 512', 'edge = start + 4'),
+            ('EfiMap', 'efiDevice', 'edge = start + 4', 'edge = start + 3'),
+            ('EfiMap', 'efiDevice', 'start >= limit', 'start > limit'),
+            ('EfiMap', 'efiDevice', 'first >= edge', 'first > edge'),
+            ('EfiMap', 'efiDevice', 'if x != 11 goto bad', 'if x != 7 goto bad'),
+            ('EfiMap', 'efiDevice', 'x >= 0x8000000000000000', 'x > 0x8000000000000000'),
+            ('PciPlace', 'pciPlace', 'bar < 0x80000000', 'bar < 0x40000000'),
+            ('PciPlace', 'pciPlace', 'bar < 0xe0000000', 'bar < 0xf0000000'),
+            ('NvController', 'nvBar', 'lo & 0x3fff', 'lo & 0x1fff'),
+            ('NvController', 'nvBar', 'bar >= 0x10000000000', 'bar > 0x10000000000'),
+            ('RootBoot', 'nvPort', 'bar & 0xffe00000', 'bar & 0xffffc000'),
+            ('RootBoot', 'nvPort', 'limit = first + 0x200000', 'limit = first + 16384'),
+            ('RootBoot', 'nvPort', 'if first < x goto bad', 'if first > x goto bad'),
+            ('RootBoot', 'nvPort', 'if first >= x goto good', 'if bar >= x goto good'),
+        ))
+
+    def test_pci_flows(self):
+        self.reject_flows((
+            ('PciPlace', 'pciPlace', 'load64 w 32', 'load64 w 40'),
+            ('PciPlace', 'pciPlace', 'bus > 255', 'bus > 256'),
+            ('PciPlace', 'pciPlace', 'dev > 31', 'dev > 32'),
+            ('PciPlace', 'pciPlace', 'fn > 7', 'fn > 8'),
+            ('PciPlace', 'pciPlace', 'dev << 11', 'dev << 12'),
+            ('PciPlace', 'pciPlace', 'fn << 8', 'fn << 9'),
+            ('PciPlace', 'pciPlace', 'slot == 0', 'slot == 1'),
+            ('PciPlace', 'pciPlace', 'load32 w 72', 'load32 w 68'),
+            ('PciPlace', 'pciPlace', 'load8 w 78', 'load8 w 79'),
+            ('PciPlace', 'pciPlace', 'lo & 0x3fff', 'lo & 0x1fff'),
+            ('PciPlace', 'pciPlace', 'store64 w bar 88', 'store64 w bar 80'),
+            ('PciProbe', 'pciPick', 'w + 24', 'w + 32'),
+            ('PciProbe', 'pciPick', 'io PickIo_read', 'io PickIo_location'),
+            ('PciProbe', 'pciPick', 'io 2 0 6 target', 'io 2 0 5 target'),
+            ('PciProbe', 'pciPick', 'io PickIo_location', 'io PickIo_read'),
+            ('PciProbe', 'pciPick', 'io seg bus dev funptr', 'io seg dev bus funptr'),
+            ('PciProbe', 'pciPick', 'funptr = w + 56', 'funptr = w + 48'),
+            ('PciProbe', 'pciPick', '0x00101b36 goto ignore', '0x00111b36 goto ignore'),
+            ('PciRoute', 'pciRoute', 'base 1 224', 'base 0 224'),
+            ('PciRoute', 'pciRoute', 'load64 boot 176', 'load64 boot 152'),
+            ('PciRoute', 'pciRoute', 'load64 boot 152', 'load64 boot 176'),
+            ('PciRoute', 'pciRoute', 'n > 1024', 'n > 1032'),
+            ('PciRoute', 'pciRoute', 'n & 7', 'n & 3'),
+            ('PciRoute', 'pciRoute', 'chosen = 0', 'chosen = 256'),
+            ('PciRoute', 'pciRoute_scan', 'slot == 0 goto next', 'slot == 0 goto bad'),
+            ('PciRoute', 'pciRoute_scan', 'slot < 256', 'slot < 1'),
+            ('PciRoute', 'pciRoute_scan', 'chosen != 0', 'chosen == 0'),
+            ('PciRoute', 'pciRoute_scan', 'bar = load64 w 88', 'bar = load64 w 80'),
+            ('PciRoute', 'pciRoute_scan', 'chosen = slot', 'chosen = h'),
+            ('PciRoute', 'pciRoute_scan', 'buf = buf + 8', 'buf = buf + 16'),
+            ('PciRoute', 'pciRoute_scan', 'base chosen 224', 'base chosen 232'),
+            ('EfiLoad', 'efiLoad', 'call pciRoute boot base', 'call pciRoute base boot'),
+            ('EfiLoad', 'efiLoad', 'call pciRoute boot base', 'call pciRoute boot base\ncall pciRoute boot base'),
+            ('NvController', 'nvBar', 'slot < 0x100', 'slot < 0x80'),
+            ('NvController', 'nvBar', 'slot & 255', 'slot & 127'),
+            ('NvController', 'nvBar', 'nvConfig slot', 'nvConfig 0x100'),
+            ('NvController', 'nvBar', 'slot | 8', 'slot | 4'),
+            ('NvController', 'nvBar', 'slot | 12', 'slot | 8'),
+            ('NvController', 'nvBar', 'slot | 16', 'slot | 20'),
+            ('NvController', 'nvBar', 'slot | 20', 'slot | 16'),
+            ('RootBoot', 'nvConfirm', 'nvBar slot', 'nvBar 0x100'),
+            ('RootBoot', 'nvConfirm', 'load64 base 232', 'load64 base 224'),
+            ('RootBoot', 'nvConfirm', 'x != bar', 'x == bar'),
+            ('RootBoot', 'nvOffer', 'slot == 0 goto done', 'slot == 0 goto invalid'),
+            ('RootBoot', 'nvOffer', 'request = slot | 4', 'request = slot | 8'),
+            ('RootBoot', 'nvOffer', 'nvConfig request', 'nvConfig slot'),
+            ('RootBoot', 'nvOffer', 'disable:\ncall nvCommand slot', 'disable:\ncall nvCommand request'),
+            ('RootBoot', 'rootLoad', 'bare:\nslot = load64 base 224', 'bare:\nslot = load64 base 232'),
+            ('RootBoot', 'rootLoad', 'request = slot | 4\ncall nvCommand request\nok = call nvEnable', 'request = slot | 8\ncall nvCommand request\nok = call nvEnable'),
+        ))
+
+    def test_pci_certificates(self):
+        # Make the same comparison vacuous in the procedure and its plan.
+        # Only the independent occupied-slot and stale-BAR laws remain.
+        self.coordinated('PciRoute', 'PciRoutePlan', (
+            ('pciUniqueChecked', ('if chosen != 0', 'if chosen != chosen'),
+             ('eq chosen zero (read', 'eq chosen chosen (read')),
+        ))
+        self.coordinated('RootBoot', 'PvOfferPlan', (
+            ('pvStaleChecked', ('if x != bar', 'if x != x'),
+             ('eq expected observed (check', 'eq expected expected (check')),
+        ))
+
+    def test_selector_flows(self):
+        self.reject_flows((
+            ('SubvolFields', 'siField', 'if n < 8 goto bad', 'if n < 7 goto bad'),
+            ('SubvolFields', 'siField', 'if n == 8 goto short', 'if n == 9 goto short'),
+            ('SubvolFields', 'siField', 'if x != 0x64696c6f76627573', 'if x != 0x64696c6f76627572'),
+            ('SubvolFields', 'siField', 'if c != 61', 'if c != 60'),
+            ('SubvolFields', 'siField', 'if n < 12', 'if n < 11'),
+            ('SubvolFields', 'siField', 'q = p + 9', 'q = p + 8'),
+            ('SubvolFields', 'siField', 'm = n - 9', 'm = n - 8'),
+            ('SubvolFields', 'siField', 'if n != 9', 'if n != 8'),
+            ('SubvolFields', 'siField', 'if c != 64', 'if c != 65'),
+            ('SubvolFields', 'siPair', 'if a == 1 goto path', 'if a == 2 goto path'),
+            ('SubvolFields', 'siPair', 'if b != 1 goto bad', 'if b != 2 goto bad'),
+            ('SubvolFields', 'siPair', 'if a < 256', 'if a < 255'),
+            ('SubvolFields', 'siPair', 'if b < 256', 'if b < 255'),
+            ('SubvolFields', 'siWidth_scan', 'if c == 44', 'if c == 45'),
+            ('SubvolFields', 'siRead_scan', 'call siWidth p n', 'call siWidth p seen'),
+            ('SubvolFields', 'siRead_scan', 'if w == 0 goto bad', 'if w == 1 goto bad'),
+            ('SubvolFields', 'siRead_scan', 'call siField p w', 'call siField p n'),
+            ('SubvolFields', 'siRead_scan', 'token = 2', 'token = 1'),
+            ('SubvolFields', 'siRead_scan', 'call siPair owner x', 'call siPair owner owner'),
+            ('SubvolFields', 'siRead_scan', 'call sfPolicy p w', 'call sfPolicy p n'),
+            ('SubvolFields', 'siRead_scan', 'if token == 0 goto bad', 'if token == 1 goto bad'),
+            ('SubvolFields', 'siRead_mark', 'x = seen & token', 'x = seen | token'),
+            ('SubvolFields', 'siRead_mark', 'seen = seen | token', 'seen = seen & token'),
+            ('SubvolFields', 'siRead_mark', 'w = w + 1', 'w = w + 2'),
+            ('SubvolFields', 'siRead_mark', 'n = n - w', 'n = n - 1'),
+            ('SubvolFields', 'siRead_mark', 'if owner == 0 goto bad', 'if owner == 1 goto bad'),
+            ('SubvolNumber', 'siNumber', 'if n < 3', 'if n < 2'),
+            ('SubvolNumber', 'siNumber', 'if 20 < n', 'if 21 < n'),
+            ('SubvolNumber', 'siNumber', 'if c == 48', 'if c == 49'),
+            ('SubvolNumber', 'siNumber_loop', 'if c < 48', 'if c < 47'),
+            ('SubvolNumber', 'siNumber_loop', 'if 57 < c', 'if 58 < c'),
+            ('SubvolNumber', 'siNumber_loop', 'if 0x199999999999997f < v', 'if 0x1999999999999980 < v'),
+            ('SubvolNumber', 'siNumber_loop', 'v = v * 10', 'v = v * 11'),
+            ('SubvolNumber', 'siNumber_loop', 'if v < 256', 'if v < 255'),
+            ('DiskKey', 'dtApply', 'if tag != 8 goto explicit', 'if tag != 4 goto explicit'),
+            ('DiskKey', 'dtApply', 'n = n - 10', 'n = n - 9'),
+            ('DiskKey', 'dtApply', 'call siRead p n base', 'call siRead p n p'),
+            ('DiskKey', 'dtApply', 'if x == 0 goto duplicate', 'if x != 0 goto duplicate'),
+            ('DiskKey', 'dtApply', 'store64 base x 528', 'store64 base x 520'),
+            ('DiskTree', 'dtTree', 'owner = load64 s 120', 'owner = load64 s 112'),
+            ('DiskTree', 'dtTree', 'x = load64 base 528', 'x = load64 base 520'),
+            ('DiskTree', 'dtTree', 'if x == 1 goto selected', 'if x == 2 goto selected'),
+            ('DiskTree', 'dtTree', 'if x != owner goto index', 'if x == owner goto index'),
+            ('EarlyFrame', 'earlySingle', 'q = p + 14', 'q = p + 15'),
+            ('EarlyFrame', 'earlySingle', 'mode = mode & 0xf000', 'mode = mode & 0xe000'),
+            ('EarlyFrame', 'earlySingle', 'if mode != 0x8000', 'if mode != 0x4000'),
+            ('EarlyFrame', 'earlySingle', 'q = p + 38', 'q = p + 39'),
+            ('EarlyFrame', 'earlySingle', 'if links != 1', 'if links != 2'),
+            ('EarlyFrame', 'earlySplit_record', 'q = call earlySingle p', 'q = call earlySingle src'),
+            ('EarlyFrame', 'earlySplit_record', 'if q == 0 goto bad', 'if q != 0 goto bad'),
+        ))
+
+    def test_mount_hint_flows(self):
+        self.reject_flows((
+            ('MountHints', 'sfPolicy', 'if n != 15', 'if n != 16'),
+            ('MountHints', 'sfPolicy', 'if x != 51', 'if x != 52'),
+            ('MountHints', 'sfPolicy', 'if x != 100', 'if x != 101'),
+            ('MountHints', 'sfPolicy', 'if x != 99', 'if x != 98'),
+            ('MountHints', 'sfPolicy', 'return 32', 'return 16'),
+            ('BtMap', 'btOpen', 'x = load64 s 180', 'x = load64 s 188'),
+            ('BtMap', 'btOpen', 'store64 ctx x 2240', 'store64 ctx x 2232'),
+            ('DiskBoot', 'sfCache', 'x = x & 32', 'x = x & 16'),
+            ('DiskBoot', 'sfCache', 'x = load64 ctx 2240', 'x = load64 ctx 2232'),
+            ('DiskBoot', 'sfCache', 'if x != 3 goto bad', 'if x != 1 goto bad'),
+            ('DiskBoot', 'dtProbe', 'call sfCache base ctx', 'call sfCache ctx base'),
+            ('DiskBoot', 'dtProbe', 'call sfCache base ctx\nif ok != 1 goto tree',
+             'call sfCache base ctx\nif ok == 1 goto tree'),
+        ))
+
+    def test_mount_hint_laws(self):
+        self.coordinated('MountHints', 'MountHintsPlan', (
+            ('sfPolicyExact', ('if x != 0x3276', 'if x != 0x3176'),
+             ('chunk read16 0xc 0x3276', 'chunk read16 0xc 0x3176')),
+        ))
+        self.coordinated('SubvolFields', 'SubvolFieldsPlan', (
+            ('siRepeatedChecked', ('if x != 0 goto bad', 'if x == 0 goto bad'),
+             ('zero fresh reject\n', 'zero reject fresh\n')),
+            ('siSelectedChecked', ('store64 base seen 536', 'store64 base seen 528'),
+             ('store base (lit 0x218) mask', 'store base (lit 0x210) mask')),
+        ))
+        self.coordinated('DiskBoot', 'DiskBootPlan', (
+            ('sfCacheVeto', ('if x != 3 goto bad', 'if x == 3 goto bad'),
+             ('required pass (ret (lit 0x0))', 'required (ret (lit 0x0)) pass')),
+        ))
+
+    def test_selector_laws(self):
+        self.coordinated('DiskTree', 'DiskTreePlan', (
+            ('dtMismatchChecked', ('if x != owner goto index', 'if x == owner goto index'),
+             ('eq asked one visit (eq asked actual visit bad', 'eq asked one visit (eq asked actual bad visit')),
+        ))
+        self.coordinated('SubvolFields', 'SubvolFieldsPlan', (
+            ('siAgreementChecked', ('if a == 1 goto path', 'if a == 2 goto path'),
+             ('eq a (lit 0x1) (idOnly b)', 'eq a (lit 0x2) (idOnly b)')),
+        ))
+        self.coordinated('SubvolNumber', 'SubvolNumberPlan', (
+            ('siDecimalStep', ('v = v * 10', 'v = v * 11'),
+             ('let value := plus (mul v (lit 0xa)', 'let value := plus (mul v (lit 0xb)')),
+        ))
+        self.coordinated('EarlyFrame', 'EarlyFramePlan', (
+            ('earlySingletonChecked', ('if links != 1', 'if links != 2'),
+             ('eq links (lit 0x1) (ret', 'eq links (lit 0x2) (ret')),
+        ))
+
     def reject_flows(self, cases):
         for name, claim, old, new in cases:
             with self.subTest(claim=claim, old=old), tempfile.TemporaryDirectory(dir=self.work) as tmp:
@@ -612,6 +876,149 @@ class Loader(unittest.TestCase):
                 self.assertNotEqual(res.returncode, 0)
                 self.assertFalse((d / 'test.s').exists())
                 self.assertIn(('ArchFlow_' + claim + ' failed').encode(), res.stderr + res.stdout)
+
+    def test_transfer_flows(self):
+        self.reject_flows((
+            ('NvController', 'nvSetup', 'load8 data 77', 'load8 data 76'),
+            ('NvController', 'nvSetup', 'tag = x + 1', 'tag = x + 0'),
+            ('NvController', 'nvSetup', 'store64 q tag 40', 'store64 q tag 32'),
+            ('NvController', 'diskWindow', 'if x < bytes goto bad', 'if x > bytes goto bad'),
+            ('NvGrant', 'nvWidth', 'protocol != 0', 'protocol == 0'),
+            ('NvGrant', 'nvWidth', 'load64 slot 40', 'load64 slot 32'),
+            ('NvGrant', 'nvWidth', 'tag == 0 goto deny', 'tag == 0 goto wide'),
+            ('NvGrant', 'nvWidth', 'tag > 256', 'tag > 257'),
+            ('NvGrant', 'nvWidth', 'tag == 1 goto wide', 'tag == 1 goto short'),
+            ('NvGrant', 'nvWidth', 'tag < 5', 'tag < 6'),
+            ('BtMap', 'btRead', 'size == 4096 goto page', 'size == 4096 goto bad'),
+            ('BtMap', 'btRead', 'size != 65536 goto bad', 'size != 65536 goto page'),
+            ('BtMap', 'btRead', 'diskWindow ctx phys dst size', 'diskWindow ctx phys dst limit'),
+            ('BtMap', 'btRead', 'diskWindow ctx phys dst size\nif ok != 1',
+             'diskWindow ctx phys dst size\nif ok == 1'),
+            ('BtMap', 'btRead', 'bcVerify ctx off dst size\nif ok != 1',
+             'bcVerify ctx off dst size\nif ok == 1'),
+        ))
+
+    def test_transfer_laws(self):
+        self.coordinated('NvController', 'NvPlan', (
+            ('nvCaptured', ('x = load8 data 77', 'x = load8 data 78'),
+             ('read8 p (lit 0x4d)', 'read8 p (lit 0x4e)')),
+            ('nvCaptured', ('tag = x + 1', 'tag = x + 2'),
+             ('(plus mdts one)', '(plus mdts (lit 0x2))')),
+            ('nvCaptured', ('store64 q tag 40', 'store64 q tag 32'),
+             ('(lit 0x28) (plus mdts one)', '(lit 0x20) (plus mdts one)')),
+            ('nvBeforeIssue', ('if x < bytes goto bad', 'if x > bytes goto bad'),
+             ('lt grant bytes bad', 'lt bytes grant bad')),
+        ))
+        self.coordinated('NvGrant', 'NvGrantPlan', (
+            ('epvNvGrant', ('tag < 5', 'tag < 4'),
+             ('lt tag (lit 0x5) page', 'lt tag (lit 0x4) page')),
+            ('epvNvGrant', ('tag == 0 goto deny', 'tag == 0 goto wide'),
+             ('eq tag zero veto', 'eq tag zero extent')),
+        ))
+        self.coordinated('BtMap', 'BtMapFlow', (
+            ('btReadGrantChecked', ('if size != 65536 goto bad\n', ''),
+             ('(eq size (lit 0x10000) (lt limit size small mapped) bad)',
+              '(lt limit size small mapped)')),
+        ))
+
+    def test_checksum_pages(self):
+        self.reject_flows((
+            ('BtPivot', 'bcChild_scan', 'if start > target', 'if start >= target'),
+            ('BtPivot', 'bcChild_scan', 'if prev > target', 'if prev >= target'),
+            ('BtPivot', 'bcChild_scan', 'store64 slot gen 8', 'store64 slot gen 16'),
+            ('BtPivot', 'bcChild_scan', 'store64 slot start 24', 'store64 slot prev 24'),
+            ('BtPivot', 'bcChild_scan', 'if gen > generation', 'if gen >= generation'),
+            ('BtPivot', 'bcChild_scan', 'gen = load64 p 25', 'gen = load64 p 17'),
+            ('BtPage', 'bcLeaf', 'floor = count * 25', 'floor = count * 24'),
+            ('BtPage', 'bcLeaf_scan', 'if off < floor', 'if off <= floor'),
+            ('BtPage', 'bcLeaf_scan', 'if x != edge', 'if x == edge'),
+            ('BtPage', 'bcLeaf', 'edge = 16283', 'edge = 16282'),
+            ('BtPage', 'bcLeaf_scan', 'payload = base + off', 'payload = base + n'),
+            ('BtWarm', 'bcPrime', 'if x == 0 goto eager', 'if x != 0 goto eager'),
+            ('BtWarm', 'bcPrime', 'x = n >> 2', 'x = n >> 3'),
+            ('BtWarm', 'bcPrime', 'if x > 65536 goto page', 'if x >= 65536 goto page'),
+            ('BtWarm', 'bcPrime', 'store64 ctx 1 2208', 'store64 ctx 0 2208'),
+            ('BtSeek', 'bcDive_visit', 'fuel = load64 ctx 2232', 'fuel = load64 ctx 2224'),
+            ('BtSeek', 'bcDive_visit', 'fuel = fuel - 1', 'fuel = fuel - 0'),
+            ('BtSeek', 'bcDive_visit', 'store64 ctx fuel 2232', 'store64 ctx level 2232'),
+            ('BtSeek', 'bcDive_visit', 'btNode ctx addr gen level 7', 'btNode ctx addr target level 7'),
+            ('BtSeek', 'bcDive_visit', 'gen = load64 slot 8', 'gen = load64 slot 16'),
+            ('BtSeek', 'bcDive_visit', 'bcChild node target lo hi gen slot', 'bcChild node target lo hi level slot'),
+            ('BtSeek', 'bcFetch', 'saved = ctx + 0x8700000', 'saved = ctx + 0x8700008'),
+            ('BtSeek', 'bcFetch', 'bfCopy saved node 16384', 'bfCopy saved node 16383'),
+            ('BtSeek', 'bcFetch', 'bfCopy node saved 16384', 'bfCopy node saved 16383'),
+            ('BtSeek', 'bcFetch', 'store64 ctx 65537 2192', 'store64 ctx 0 2192'),
+            ('BtServe', 'bcVerify', 'if bytes < 4096', 'if bytes <= 4096'),
+            ('BtServe', 'bcVerify', 'if bytes > 65536', 'if bytes >= 65536'),
+            ('BtServe', 'bcVerify', 'x = logical & 4095', 'x = logical & 4094'),
+            ('BtServe', 'bcVerify', 'if x < logical', 'if x > logical'),
+            ('BtServe', 'bcVerify', 'if x < ptr', 'if x > ptr'),
+            ('BtServe', 'bcVerify_sector', 'if logical < x goto miss', 'if logical <= x goto miss'),
+            ('BtServe', 'bcVerify_sector', 'if logical < x goto check', 'if logical <= x goto check'),
+            ('BtServe', 'bcVerify_sector', 'bcFetch ctx logical', 'bcFetch ctx ptr'),
+            ('BtServe', 'bcVerify_sector', 'btVerify ctx logical ptr 4096', 'btVerify ctx logical ptr bytes'),
+            ('BtServe', 'bcVerify_sector', 'ptr = ptr + 4096', 'ptr = ptr + 4095'),
+            ('BtFile', 'bfChecks', 'store64 ctx 0 2208', 'store64 ctx 1 2208'),
+            ('BtFile', 'bfChecks', 'store64 ctx 0 2232', 'store64 ctx 1 2232'),
+            ('BtFile', 'bfWalk_visit', 'if owner != 7 goto next', 'if owner == 7 goto next'),
+            ('BtFile', 'bfWalk_visit', 'store64 ctx fuel 2232', 'store64 ctx level 2232'),
+        ))
+
+    def test_checksum_page_laws(self):
+        self.coordinated('BtSeek', 'BtSeekPlan', (
+            ('bcRestoreChecked',
+             ('bfCopy node saved 16384',
+              'bfCopy saved node 16384'),
+             ('copy dest src n (fun', 'copy src dest n (fun')),
+        ))
+        self.coordinated('BtWarm', 'BtWarmPlan', (
+            ('bcAdmitChecked',
+             ('if x != 1 goto bad',
+              'if x == 1 goto bad'),
+             ('  eq valid success publish refuse', '  eq valid success refuse publish')),
+        ))
+        self.coordinated('BtServe', 'BtServePlan', (
+            ('bcAbortChecked',
+             ('if x != 1 goto bad\ncheck:\nx = call btVerify ctx logical ptr 4096\nif x != 1 goto bad',
+              'if x == 1 goto bad\ncheck:\nx = call btVerify ctx logical ptr 4096\nif x == 1 goto bad'),
+             ('  eq valid success step reject', '  eq valid success reject step')),
+        ))
+        self.coordinated('BtPivot', 'BtPivotPlan', (
+            ('pivotEndChecked',
+             ('0xffffffffffffbfff',
+              '0xffffffffffffbffe'),
+             ('0xffffffffffffbfff', '0xffffffffffffbffe')),
+        ))
+
+    def test_physical_width(self):
+        self.reject_flows((
+            ('EfiVideo', 'efiVideo', 'call efiPanel base mode', 'call efiPanel base gop'),
+            ('EfiVideo', 'efiPanel', 'call efiPhysical base bar bytes', 'call efiPhysical base bar pitch'),
+            ('EfiVideo', 'efiPanel', 'bar bytes\nif x != 1', 'bar bytes\nif x == 1'),
+            ('EfiVideo', 'efiPanel', 'x = call efiPhysical', 'store64 base bar 88\nx = call efiPhysical'),
+            ('EfiVideo', 'efiPhysical', 'bits = load64 base 240', 'bits = load64 base 232'),
+            ('EfiVideo', 'efiPhysical', 'bits < 36', 'bits < 35'),
+            ('EfiVideo', 'efiPhysical', 'bits > 52', 'bits > 53'),
+            ('EfiVideo', 'efiPhysical', 'bytes == 0', 'bytes == 1'),
+            ('EfiVideo', 'efiPhysical', 'stop = bar + bytes', 'stop = bar + bits'),
+            ('EfiVideo', 'efiPhysical', 'stop < bar', 'stop < bits'),
+            ('EfiVideo', 'efiPhysical', 'stop > 0x10000000000', 'stop > 0x10000001000'),
+            ('EfiVideo', 'efiPhysical', '1 << bits', '2 << bits'),
+            ('EfiVideo', 'efiPhysical', 'stop > limit', 'stop >= limit'),
+            ('EfiLoad', 'efiLoad', 'ptr = load32 work EfiWork_version', 'ptr = load32 work 36'),
+            ('EfiLoad', 'efiLoad', 'ptr = load32 work EfiWork_version', 'ptr = load64 work 40'),
+            ('EfiLoad', 'efiLoad', 'store64 base ptr 240', 'store64 base ptr 232'),
+        ))
+
+    def test_coordinated_width(self):
+        self.coordinated('EfiVideo', 'EfiVideoPlan', (
+            ('physicalChecked', ('1 << bits', '2 << bits'),
+             ('cpu := lt (shl (lit 0x1)', 'cpu := lt (shl (lit 0x2)')),
+        ))
+        self.coordinated('EfiLoad', 'EfiPlan', (
+            ('efiWindowAdmission', ('store64 base ptr 240', 'store64 base ptr 232'),
+             ('write64 base (lit 0xf0) bits', 'write64 base (lit 0xe8) bits')),
+        ))
 
     def test_approval(self):
         # A coordinated implementation, plan AND proof change can satisfy
@@ -668,6 +1075,8 @@ class Loader(unittest.TestCase):
 
     def test_coordinated_map(self):
         self.coordinated('EfiMap', 'EfiMapPlan', (
+            ('mapLeafChecked', ('edge = start + 512', 'edge = start + 4'),
+             ('lt start limit (lt first (plus start (lit 0x200)) gate', 'lt start limit (lt first (plus start (lit 0x4)) gate')),
             ('efiBalance', ('if need != 0 goto bad', 'if need != 1 goto bad'),
              ('let complete := eq need z', 'let complete := eq need (lit 0x1)')),
         ))
@@ -684,6 +1093,214 @@ class Loader(unittest.TestCase):
              ('(next chosen one) bad;', '(next chosen z) bad;')),
             ('fwUniqueChecked', ('chosen = p', 'chosen = 0'),
              ('eq chosen z (next p side) bad;', 'eq chosen z (next z side) bad;')),
+        ))
+
+    def test_board_snapshot(self):
+        self.reject_flows((
+            ('EfiLoad', 'efiSnapshot', 'call fwBoard systemTable buffer n stride',
+             'call fwBoard work buffer n stride'),
+            ('EfiLoad', 'efiSnapshot', 'call fwBoard systemTable buffer n stride',
+             'call fwBoard systemTable buffer stride n'),
+            ('EfiLoad', 'efiSnapshot', 'if x != 1 goto unsupported', 'if x == 1 goto unsupported'),
+            ('EfiLoad', 'efiEnd', 'if ok != 1 goto unsupported', 'if ok == 1 goto unsupported'),
+            ('EfiLoad', 'efiEnd', 'if ok != 1 goto stop', 'if ok == 1 goto stop'),
+            ('EfiLoad', 'efiEnd', 'if ok != 1 goto stop', 'if ok != 1 goto unsupported'),
+            ('EfiLoad', 'efiEnd', 'if status != EfiBad goto stop\nok = call efiSnapshot get work buffer systemTable',
+             'if status != EfiBad goto stop\nok = 1'),
+            ('EfiLoad', 'efiEnd', 'if ok != 1 goto stop\nkey = load64 work EfiWork_key',
+             'if ok != 1 goto stop\nkey = load64 work EfiWork_bytes'),
+            ('EfiLoad', 'efiLoad', '0x5453595320494249 EfiSystem_size', '0x5453595320494249 104'),
+            ('EfiLoad', 'efiLoad', 'if ok != 2 goto release', 'if ok == 2 goto release'),
+            ('EfiLoad', 'efiLoad', 'reason = EfiUnsupported', 'reason = EfiNoRoom'),
+        ))
+        # Keep the code and lowering in agreement. Only the independent
+        # constraints on the board walk and the two exit attempts remain.
+        self.coordinated('EfiLoad', 'EfiPlan', (
+            ('efiBoardBound', ('call fwBoard systemTable buffer n stride',
+                               'call fwBoard systemTable buffer stride n'),
+             ('board system buffer n stride (fun', 'board system buffer stride n (fun')),
+            ('efiBoardBound', ('if x != 1 goto unsupported', 'if x != 2 goto unsupported'),
+             ('eq ok one (ret one) (ret (lit 0x2))', 'eq ok (lit 0x2) (ret one) (ret (lit 0x2))')),
+            ('efiGuardKeys', ('if ok != 1 goto unsupported', 'if ok != 2 goto unsupported'),
+             ('allow ready (ret (lit 0x2)) first', 'eq ready (lit 0x2) first (ret (lit 0x2))')),
+            ('efiGuardKeys', ('if ok != 1 goto stop', 'if ok != 1 goto unsupported'),
+             ('allow ready late\n', 'allow ready (ret (lit 0x2))\n')),
+        ))
+
+    def test_board_flows(self):
+        self.reject_flows((
+            ('Board', 'fwSize', 'if n < 36', 'if n < 35'),
+            ('Board', 'fwSize', 'call fwSum p n', 'call fwSum p 36'),
+            ('Board', 'fwSelect_scan', 'if found != 0', 'if found == 0'),
+            ('Board', 'fwSeparate', 'if v <= b', 'if v < b'),
+            ('Board', 'fwDevices', 'fwSeparate root n irq isize', 'fwSeparate root n irq fsize'),
+            ('Board', 'fwBoard', 'if n < 52', 'if n < 44'),
+            ('Board', 'fwBoard', 'if n > 2084', 'if n > 2092'),
+            ('Board', 'fwBoard', 'v = v & 7', 'v = v & 3'),
+            ('BoardRange', 'fwSpan', 'if ptr < 4096', 'if ptr < 4095'),
+            ('BoardRange', 'fwSpan', 'if len > 65536', 'if len > 65537'),
+            ('BoardRange', 'fwSpan_scan', 'if seen != 0', 'if seen == 0'),
+            ('BoardRange', 'fwSpan_scan', 'if kind == 6', 'if kind == 7'),
+            ('BoardRoot', 'fwSum_loop', 'acc = acc & 255', 'acc = acc & 127'),
+            ('BoardRoot', 'fwFind_scan', 'if ptr != 0', 'if ptr == 0'),
+            ('BoardRoot', 'fwChecks', 'fwSum ptr 36', 'fwSum ptr 20'),
+            ('BoardRoot', 'fwRsdp', 'if x != 36', 'if x != 35'),
+            ('BoardRoot', 'fwRoot', 'if n >= 257', 'if n >= 258'),
+            ('BoardPorts', 'fwFixed', 'if len < 116', 'if len < 115'),
+            ('BoardPorts', 'fwFixed', 'v & 65504', 'v & 65472'),  # allow CMOS absent
+            ('BoardPorts', 'fwFixed', 'mask = v & 2', 'mask = v & 1'),
+            ('BoardPorts', 'fwIrq', 'if len < 44', 'if len < 43'),
+            ('BoardPorts', 'fwIrq_scan', 'if left < size', 'if left <= size'),
+            ('BoardPorts', 'fwIrq_scan', 'if size != 16', 'if size != 12'),
+            ('BoardPorts', 'fwIrq_scan', 'if size != 8', 'if size != 7'),
+            ('BoardPorts', 'fwIrq_scan', 'v = v & 1', 'v = v & 2'),
+        ))
+
+    def test_board_laws(self):
+        self.coordinated('Board', 'BoardPlan', (
+            ('fwPair', ('fwSeparate fixed fsize irq isize', 'fwSeparate fixed fsize irq fsize'),
+             ('apart f m i k', 'apart f m i m')),
+        ))
+        self.coordinated('BoardRange', 'BoardRangePlan', (
+            ('fwOwner', ('if seen != 0', 'if seen != 1'), ('eq seen z', 'eq seen (lit 0x1)')),
+        ))
+        self.coordinated('BoardRoot', 'BoardRootPlan', (
+            ('fwChecksumVeto', ('fwSum ptr 20', 'fwSum ptr 19'),
+             ('sum ptr (lit 0x14) (fun (a : V) => eq a (lit 0x1) full',
+              'sum ptr (lit 0x13) (fun (a : V) => eq a (lit 0x1) full')),
+        ))
+        self.coordinated('BoardPorts', 'BoardPortsPlan', (
+            ('portsKeyboard', ('mask = v & 2', 'mask = v & 1'),
+             ('band arch (lit 0x2)', 'band arch (lit 0x1)')),
+            ('portsKeyboard', ('v & 65504', 'v & 65472'),
+             ('band arch (lit 0xffe0)', 'band arch (lit 0xffc0)')),
+            ('portsDual', ('if v != 1 goto bad', 'if v != 0 goto bad'),
+             ('eq flags (lit 0x1) start', 'eq flags (lit 0x0) start')),
+        ))
+
+    def test_projection_options(self):
+        self.reject_flows((
+            ('HomeOption', 'dmPrefix', 'n < 19', 'n < 18'),
+            ('HomeOption', 'dmTarget', 'n != 90', 'n < 90'),
+            ('HomeOption', 'dmTarget', 'n != 92', 'n < 92'),
+            ('HomeOption', 'dmTarget', '0x2c6f723a73667274', '0x2c77723a73667274'),
+            ('HomeOption', 'dmTag', 'btUuid dst ctx', 'btUuid dst dst'),
+            ('HomeOption', 'dmOptions', 'seen = 0', 'seen = 1'),
+            ('HomeOption', 'dmOptions_loop', 'seen & tag', 'seen & 0'),
+        ))
+
+    def test_projection_paths(self):
+        self.reject_flows((
+            ('HomePath', 'dmMove', 'local src dst x', 'local src dst x\nn = n - 1'),
+            ('HomePath', 'dmMove_loop', 'n = n - 1', 'n = n + 1'),
+            ('HomePath', 'dmPoint', 'edge == 47', 'edge == 46'),
+            ('HomePath', 'dmPoint', 'store64 h seen 136', 'store64 h bit 136'),
+            ('HomePath', 'dmRoot', 'dmPoint h row 2', 'dmPoint h row 1'),
+            ('HomePath', 'dmPath', 'n > 4089', 'n > 4090'),
+            ('HomePath', 'dmPath', 'n > 4086', 'n > 4087'),
+            ('HomePath', 'dmPath', 'mask & zone', 'mask | zone'),
+        ))
+
+    def test_projection_pack(self):
+        self.reject_flows((
+            ('DiskPack', 'dtPack', 'n > 4096', 'n > 4097'),
+            ('DiskPack', 'dtPack', 'off = start', 'off = 0'),
+            ('DiskPack', 'dtPack_loop', 'ord = prior + i', 'ord = i'),
+            ('DiskPack', 'dtPack_loop', 'dmPath h row', 'dmPath h h'),
+            ('DiskPack', 'dtPack_loop', 'dtHeader p ord', 'dtHeader p i'),
+            ('DiskPack', 'dtPack_loop', 'store64 h n 104', 'store64 h count 104'),
+            ('DiskPack', 'dtPack_loop', 'store64 h off 112', 'store64 h total 112'),
+        ))
+
+    def test_projection_walks(self):
+        self.reject_flows((
+            ('DiskTree', 'dtRootMeta', 'dmRemember h row addr gen', 'dmRemember h row addr id'),
+            ('DiskTree', 'dtTree', 'dmOptions base ctx h', 'dmOptions ctx ctx h'),
+            ('DiskTree', 'dtTree', 'store64 h x 128', 'store64 h 0 128'),
+            ('DiskTree', 'dtTree', 'dmForest ctx h out len x', 'dmForest ctx h out len len'),
+            ('HomeView', 'dmZone', 'x != 101', 'x != 102'),
+            ('HomeView', 'dmRemember', 'store64 slot gen 16', 'store64 slot addr 16'),
+            ('HomeView', 'dmSelect', 'x != zone', 'x != x'),
+            ('HomeView', 'dmClear', 'left = 512', 'left = 511'),
+            ('HomeView', 'dmClear_again', 'p = p + 8', 'p = p + 16'),
+            ('HomeView', 'dmAppend', 'bfWalk ctx owner', 'bfWalk ctx zone'),
+            ('HomeView', 'dmAppend', '56\nx = call bfWalk ctx owner addr gen',
+             '56\nx = call bfWalk ctx owner addr owner'),
+            ('HomeView', 'dmAppend', 'dtComplete h s\nif x != 1', 'dtComplete h s\nif x != 0'),
+            ('HomeView', 'dmAppend', 'dtOrder h\nif x != 1', 'dtOrder h\nif x != 0'),
+            ('HomeView', 'dmForest', 'x != mask', 'x != x'),
+            ('HomeView', 'dmForest', 'cap size 1\nif size == 0', 'cap size 1\nif size == 1'),
+        ))
+
+    def test_projection_laws(self):
+        # Keep body and flow in agreement, without changing the independent law.
+        self.coordinated('HomeOption', 'HomeOptionPlan', (
+            ('dmHomeRO', ('0x2c6f723a73667274', '0x2c77723a73667274'),
+             (':= 0x2c6f723a73667274', ':= 0x2c77723a73667274')),
+            ('dmLogRO', ('0x6f766275732c6f72', '0x6f766275732c7772'),
+             (':= 0x6f766275732c6f72', ':= 0x6f766275732c7772')),
+            ('dmRejectOverlap', ('if n != 0 goto bad', 'if n == 0 goto bad'),
+             ('  eq overlap zero next bad\n', '  eq overlap zero bad next\n')),
+        ))
+        self.coordinated('HomePath', 'HomePathLaw', (
+            ('dmRoomLaw', ('n > 4089', 'n > 4090'),
+             ('isHome (lt (lit 0xff9)', 'isHome (lt (lit 0xffa)')),
+        ))
+        self.coordinated('HomeView', 'HomeViewPlan', (
+            ('dmRequiredChecked', ('dmAppend ctx h dst cap size 1', 'dmAppend ctx h dst cap size 2'),
+             ('let home := append size (lit 0x1)', 'let home := append size (lit 0x2)')),
+            ('dmFullChecked', ('x != 31', 'x != 15'),
+             ('eq state (lit 0x1f) (name', 'eq state (lit 0xf) (name')),
+        ))
+        self.coordinated('DiskPack', 'DiskPackPlan', (
+            ('dtCommitChecked', ('store64 h off 112', 'store64 h total 112'),
+             ('0x70) off (ret total))\n', '0x70) total (ret total))\n')),
+        ))
+
+    def test_alias_flows(self):
+        self.reject_flows((
+            ('DiskNode', 'dtNode', 'links == 0', 'links == 1'),
+            ('DiskNode', 'dtNode', 'links > 128', 'links > 129'),
+            ('DiskNode', 'dtNode', 'links != 1', 'links > 2'),
+            ('DiskNode', 'dtNode', 'root:\nif links != 1', 'root:\nif links > 2'),
+            ('DiskNode', 'dtNode', '4096 - links', '4096 - 1'),
+            ('DiskNode', 'dtReserve', 'used + size', 'used + used'),
+            ('DiskNode', 'dtReserve', 'store64 h row 32', 'store64 h dst 32'),
+            ('DiskNode', 'dtNode', 'store64 row 0 104', 'store64 row id 104'),
+            ('DiskNode', 'dtNode_aliases', 'copy + 8192', 'copy + 4096'),
+            ('DiskNode', 'dtNode_aliases', 'copy row 88', 'copy copy 88'),
+            ('DiskNode', 'dtNode_aliases', 'copy mode 32', 'copy id 32'),
+            ('DiskNode', 'dtNode_aliases', 'copy size 40', 'copy links 40'),
+            ('DiskNode', 'dtNode_aliases', 'copy dst 48', 'copy row 48'),
+            ('DiskNames', 'dtFind_scan', 'x < id goto right', 'x <= id goto right'),
+            ('DiskNames', 'dtRef', 'owner = load64 h 32', 'owner = load64 h 24'),
+            ('DiskNames', 'dtRef_scan', 'p = p + size', 'p = p + len'),
+            ('DiskNames', 'dtRef_scan', 'store64 row parent 8', 'store64 row idx 8'),
+            ('DiskNames', 'dtRef_scan', 'store64 owner seen 96', 'store64 row seen 96'),
+            ('DiskNames', 'dtMatch_scan', 'x != parent goto next', 'x == parent goto next'),
+            ('DiskNames', 'dtMatch_scan', 'dtEqual name dst len', 'dtEqual name name len'),
+            ('DiskNames', 'dtPeer', 'dtMatch row count y', 'dtMatch row count id'),
+            ('DiskNames', 'dtPeer', 'flags != 1', 'flags != 3'),
+            ('DiskNames', 'dtPeer', 'flags != 3', 'flags != 1'),
+            ('DiskPack', 'dtRecord', 'k != 0x8000', 'k != 0x4000'),
+            ('DiskPack', 'dtRecord', 'store64 owner ino 104', 'store64 owner mode 104'),
+            ('DiskPack', 'dtRecord', 'ino = first', 'ino = row'),
+            ('DiskPack', 'dtRecord', 'first >= ino', 'first > ino'),
+        ))
+
+    def test_alias_certificates(self):
+        # Change both descriptions together, leaving each independent law intact.
+        self.coordinated('DiskNode', 'DiskNodePlan', (
+            ('dtCoverageChecked', ('seen != x', 'seen != seen'),
+             ('  eq seen links finish fail', '  eq seen seen finish fail')),
+        ))
+        self.coordinated('DiskNames', 'DiskNamesPlan', (
+            ('dtReserveChecked', ('seen >= count', 'seen > count'),
+             (':= lt seen count commit reject', ':= lt count seen reject commit')),
+        ))
+        self.coordinated('DiskPack', 'DiskPackPlan', (
+            ('dtOrdinalChecked', ('n = 0\ngoto emit', 'n = n\ngoto emit'),
+             ('lt first ino (emit first (lit 0x0)) bad)\n', 'lt first ino (emit first n) bad)\n')),
         ))
 
     def test_rights_certificate(self):

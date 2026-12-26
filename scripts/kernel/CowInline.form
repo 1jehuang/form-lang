@@ -1,0 +1,517 @@
+import CowInlinePlan
+system implements Architecture
+
+proc ciName p n
+local x
+if n == 0 goto bad
+if 255 < n goto bad
+if n == 1 goto single
+if n != 2 goto scan
+x = load16 p 0
+if x == 0x2e2e goto bad
+goto scan
+single:
+x = load8 p 0
+if x == 46 goto bad
+scan:
+x = load8 p 0
+if x == 0 goto bad
+if x == 47 goto bad
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+return 1
+bad:
+return 0
+end
+
+proc ciOctet x
+local i bit
+i = 8
+step:
+bit = x & 1
+bit = bit * 0x82f63b78
+x = x >> 1
+x = x ^ bit
+i = i - 1
+if i != 0 goto step
+return x
+end
+
+proc ciHash p n
+local crc x
+crc = 0xfffffffe
+scan:
+if n == 0 goto done
+x = load8 p 0
+crc = crc ^ x
+crc = call ciOctet crc
+p = p + 1
+n = n - 1
+goto scan
+done:
+return crc
+end
+
+# Caller has a complete 160-byte inode. Directory allocation is zero.
+proc ciInode q gen bytes
+local x
+x = load64 q 0
+if gen < x goto bad
+x = load64 q 8
+if gen < x goto bad
+x = load64 q 24
+if x != bytes goto bad
+x = load64 q 32
+if x != 0 goto bad
+x = load32 q 40
+if x != 1 goto bad
+x = load64 q 44
+if x != 0 goto bad
+x = load64 q 56
+if x != 0 goto bad
+x = load64 q 64
+if x != 0 goto bad
+x = q + 80
+x = call ctZero x 32
+if x != 1 goto bad
+x = load32 q 120
+if 999999999 < x goto bad
+x = load32 q 132
+if 999999999 < x goto bad
+x = load32 q 144
+if 999999999 < x goto bad
+x = load32 q 156
+if 999999999 < x goto bad
+return 1
+bad:
+return 0
+end
+
+# Each nonroot inode has exactly one ordinary backreference. Bound j
+# and the packed extent before reading its fields. Neither the parent
+# nor its directory keys need to precede this inode in the leaf.
+proc ciRef p r j
+local h n q id parent seq len name x
+n = load32 p 96
+if j >= n goto bad
+h = j * 25
+h = h + p
+parent = load64 h 110
+if parent < 256 goto bad
+if 0x7fffffff < parent goto bad
+n = load32 h 122
+if n < 11 goto bad
+if 265 < n goto bad
+id = load64 r 24
+q = call ctItem p j id 12 parent n
+if q == 0 goto bad
+seq = load64 q 0
+if seq < 2 goto bad
+if 0x7fffffff < seq goto bad
+len = load16 q 8
+x = len + 10
+if x != n goto bad
+name = q + 10
+x = call ciName name len
+if x != 1 goto bad
+x = call ciHash name len
+store64 r name 0
+store64 r len 8
+store64 r x 16
+store64 r seq 32
+store64 r parent 104
+return 1
+bad:
+return 0
+end
+
+# A link has a nonempty, counted inline payload, not a C string.
+proc ciTarget text n
+local x
+scan:
+if n == 0 goto done
+x = load8 text 0
+if x == 0 goto bad
+text = text + 1
+n = n - 1
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+proc ciAlloc size
+if 2048 < size goto round
+return size
+round:
+size = size + 4095
+size = size & 0xfffffffffffff000
+return size
+end
+
+# Compare against the last valid start without adding to untrusted addr.
+proc ciExtent q gen bytes
+local x addr
+x = load64 q 0
+if x == 0 goto bad
+if gen < x goto bad
+x = load64 q 8
+if x != bytes goto bad
+x = load32 q 16
+if x != 0 goto bad
+x = load8 q 20
+if x != 1 goto bad
+addr = load64 q 21
+x = addr & 4095
+if x != 0 goto bad
+if addr < 0xd00000 goto bad
+x = 0x1500000 - bytes
+if x < addr goto bad
+x = load64 q 29
+if x != bytes goto bad
+x = load64 q 37
+if x != 0 goto bad
+x = load64 q 45
+if x != bytes goto bad
+return 1
+bad:
+return 0
+end
+
+# ctHead already required strictly ordered, tightly packed keys. Take
+# one inode and its reference, and exactly one extent iff data
+# is due. Directory i_size is checked separately against its children.
+proc ciFile p r j
+local id q gen size x mode span bytes
+x = j * 25
+x = x + p
+id = load64 x 101
+if id < 257 goto bad
+if 0x7fffffff < id goto bad
+gen = load64 p 80
+q = call ctItem p j id 1 0 160
+if q == 0 goto bad
+size = load64 q 16
+mode = load32 q 52
+if mode == 0xa1ff goto link
+if mode < 0x8000 goto directory
+if 0x81ff < mode goto bad
+goto shape
+link:
+if size == 0 goto bad
+if 2048 < size goto bad
+goto shape
+directory:
+if mode < 0x4000 goto bad
+if 0x41ff < mode goto bad
+size = 0
+shape:
+if 131072 < size goto bad
+bytes = call ciAlloc size
+x = call ciInode q gen bytes
+if x != 1 goto bad
+store64 r id 24
+store64 r mode 40
+store64 r 0 48
+store64 r size 56
+x = load64 q 112
+store64 r x 64
+x = load32 q 120
+store64 r x 72
+x = load64 q 136
+store64 r x 80
+x = load32 q 144
+store64 r x 88
+store64 r q 96
+j = j + 1
+x = call ciRef p r j
+if x != 1 goto bad
+j = j + 1
+if size == 0 goto done
+if 2048 < size goto regular
+span = size + 21
+q = call ctItem p j id 108 0 span
+if q == 0 goto bad
+x = load64 q 0
+if gen < x goto bad
+x = load64 q 8
+if x != size goto bad
+x = load32 q 16
+if x != 0 goto bad
+x = load8 q 20
+if x != 0 goto bad
+q = q + 21
+store64 r q 48
+if mode != 0xa1ff goto advance
+x = call ciTarget q size
+if x != 1 goto bad
+goto advance
+regular:
+q = call ctItem p j id 108 0 53
+if q == 0 goto bad
+x = call ciExtent q gen bytes
+if x != 1 goto bad
+# Keep descriptor until graph ownership and checksums pass.
+store64 r q 48
+advance:
+j = j + 1
+done:
+return j
+bad:
+return 0
+end
+
+# Exact key and span, never a prefix or a hash-only name check.
+proc ciFind p id kind key span
+local i n q
+n = load32 p 96
+i = 2
+scan:
+if i >= n goto bad
+q = call ctItem p i id kind key span
+if q != 0 goto done
+i = i + 1
+goto scan
+done:
+return q
+bad:
+return 0
+end
+
+# A hash and index must agree on all bytes. Two different inodes
+# cannot consume the same pair: the embedded object ID must match.
+proc ciPair p r
+local id len parent hash seq span q a x mode
+len = load64 r 8
+span = len + 30
+parent = load64 r 104
+hash = load64 r 16
+q = call ciFind p parent 84 hash span
+if q == 0 goto bad
+seq = load64 r 32
+a = call ciFind p parent 96 seq span
+if a == 0 goto bad
+x = call ctEqual a q span
+if x != 1 goto bad
+id = load64 r 24
+x = load64 q 0
+if x != id goto bad
+x = load8 q 8
+if x != 1 goto bad
+x = load64 q 9
+if x != 0 goto bad
+x = load64 q 17
+a = load64 p 80
+if a < x goto bad
+x = load16 q 25
+if x != 0 goto bad
+x = load16 q 27
+if x != len goto bad
+a = load64 r 0
+x = q + 30
+x = call ctEqual a x len
+if x != 1 goto bad
+mode = load64 r 40
+x = load8 q 29
+if mode == 0xa1ff goto link
+if mode < 0x8000 goto directory
+if x != 1 goto bad
+return 1
+directory:
+if x != 2 goto bad
+return 1
+link:
+if x != 7 goto bad
+return 1
+bad:
+return 0
+end
+
+# Sum exactly the bytes indexed immediately under this parent.
+proc ciSize b id inode
+local n r x sum
+sum = 0
+n = load64 b 0
+r = b + 128
+scan:
+if n == 0 goto done
+x = load64 r 104
+if x != id goto step
+x = load64 r 8
+sum = sum + x
+step:
+n = n - 1
+r = r + 128
+goto scan
+done:
+sum = sum + sum
+x = load64 inode 16
+if x != sum goto bad
+return 1
+bad:
+return 0
+end
+
+# Resolve by exact ID, never through a link.
+proc ciOwner b id
+local n r x
+n = load64 b 0
+r = b + 128
+scan:
+if n == 0 goto bad
+x = load64 r 24
+if x == id goto found
+r = r + 128
+n = n - 1
+goto scan
+found:
+x = load64 r 40
+if x >= 0x8000 goto bad
+return r
+bad:
+return 0
+end
+
+proc ciCopy dst src n
+local x
+scan:
+if n == 0 goto done
+x = load8 src 0
+store8 dst x 0
+src = src + 1
+dst = dst + 1
+n = n - 1
+goto scan
+done:
+return 1
+end
+
+# 256, outside the path domain, distinguishes refusal from exact fit.
+proc ciRoom room n
+if room < n goto bad
+room = room - n
+return room
+bad:
+return 256
+end
+
+# Build backwards in one private slot. The walk includes the child;
+# if all n rows have been visited without reaching 256, reject a cycle.
+proc ciPath b r dst
+local q left room n name id
+q = r
+left = load64 b 0
+room = 255
+scan:
+if left == 0 goto bad
+left = left - 1
+n = load64 q 8
+room = call ciRoom room n
+if room == 256 goto bad
+dst = dst - n
+name = load64 q 0
+call ciCopy dst name n
+id = load64 q 104
+if id == 256 goto done
+if room == 0 goto bad
+room = room - 1
+dst = dst - 1
+store8 dst 47 0
+q = call ciOwner b id
+if q == 0 goto bad
+goto scan
+done:
+n = 255 - room
+store64 r dst 112
+store64 r n 120
+return 1
+bad:
+return 0
+end
+
+# b = g+0x42000. Slots occupy [g+0x46000, g+0x47000), in this
+# graph's half of the arena, disjoint from rows and transaction scratch.
+proc ciPaths p b root
+local r n x dst id q
+x = call ciSize b 256 root
+if x != 1 goto bad
+n = load64 b 0
+r = b + 128
+dst = b + 0x4100
+scan:
+if n == 0 goto done
+x = call ciPair p r
+if x != 1 goto bad
+x = call ciPath b r dst
+if x != 1 goto bad
+x = load64 r 40
+if x >= 0x8000 goto step
+id = load64 r 24
+q = load64 r 96
+x = call ciSize b id q
+if x != 1 goto bad
+step:
+n = n - 1
+r = r + 128
+dst = dst + 256
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+proc ciRead p b
+local total gen root x n r j pairs
+total = load32 p 96
+if total < 2 goto bad
+if 82 < total goto bad
+gen = load64 p 80
+if gen == 0 goto bad
+root = call ctItem p 0 256 1 0 160
+if root == 0 goto bad
+x = call ciInode root gen 0
+if x != 1 goto bad
+x = load32 root 52
+if x != 0x41ed goto bad
+r = call ctItem p 1 256 12 256 12
+if r == 0 goto bad
+x = load64 r 0
+if x != 0 goto bad
+x = load32 r 8
+if x != 0x2e2e0002 goto bad
+n = 0
+j = 2
+pairs = 0
+scan:
+if j == total goto finish
+if total < j goto bad
+x = j * 25
+x = p + x
+x = load8 x 109
+if x == 84 goto entry
+if x == 96 goto entry
+if x != 1 goto bad
+if n == 16 goto bad
+n = n + 1
+r = n << 7
+r = b + r
+j = call ciFile p r j
+if j == 0 goto bad
+goto scan
+entry:
+pairs = pairs + 1
+j = j + 1
+goto scan
+finish:
+# Every inode requires two distinct rows. No unclaimed keys may remain.
+x = n + n
+if x != pairs goto bad
+store64 b n 0
+x = call ciPaths p b root
+return x
+bad:
+return 0
+end

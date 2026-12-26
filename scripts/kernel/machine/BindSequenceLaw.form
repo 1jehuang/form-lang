@@ -1,0 +1,62 @@
+import BindSequenceFlow
+
+# Transfer for the actual pair plan. An accepting section advances a
+# cursor by exactly its named slice (the relation may include text and
+# framing). No determinism, totality or successful return is required.
+# The arithmetic interpreter supplies the singleton test and half reply.
+def SQTransfer : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (section : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (main next out tab parts : V)
+    (ok : R -> Prop) (one many : Prop) (half : V -> Prop)
+    (slice : V -> V -> V -> V -> V -> Prop)
+    (branch : forall (a b : R) (P : Prop), (one -> ok a -> P) ->
+      (many -> ok b -> P) -> ok (eq parts (lit 0x1) a b) -> P)
+    (divide : forall (k : V -> R) (P : Prop),
+      (forall (l : V), half l -> ok (k l) -> P) -> ok (quot parts (lit 0x2) k) -> P)
+    (advance : forall (x i n name : V) (k : V -> R) (P : Prop),
+      (forall (y : V), slice x i n name y -> ok (k y) -> P) ->
+      ok (section x tab i n name k) -> P)
+    (P : Prop)
+    (single : one -> forall (y : V), slice out (lit 0x1) parts main y -> ok (ret y) -> P)
+    (pair : many -> forall (l : V), half l -> forall (y z : V),
+      slice out (lit 0x1) l main y ->
+      slice y (plus l (lit 0x1)) (sat parts l) next z -> ok (ret z) -> P),
+    ok (SQPair V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      section main next out tab parts) -> P
+
+theorem sqPairTransfer : SQTransfer :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (section : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (main next out tab parts : V)
+    (ok : R -> Prop) (one many : Prop) (half : V -> Prop)
+    (slice : V -> V -> V -> V -> V -> Prop)
+    (branch : forall (a b : R) (P : Prop), (one -> ok a -> P) ->
+      (many -> ok b -> P) -> ok (eq parts (lit 0x1) a b) -> P)
+    (divide : forall (k : V -> R) (P : Prop),
+      (forall (l : V), half l -> ok (k l) -> P) -> ok (quot parts (lit 0x2) k) -> P)
+    (advance : forall (x i n name : V) (k : V -> R) (P : Prop),
+      (forall (y : V), slice x i n name y -> ok (k y) -> P) ->
+      ok (section x tab i n name k) -> P)
+    (P : Prop)
+    (single : one -> forall (y : V), slice out (lit 0x1) parts main y -> ok (ret y) -> P)
+    (pair : many -> forall (l : V), half l -> forall (y z : V),
+      slice out (lit 0x1) l main y ->
+      slice y (plus l (lit 0x1)) (sat parts l) next z -> ok (ret z) -> P) =>
+  let tail := fun (l y : V) => section y tab (plus l (lit 0x1)) (sat parts l) next (fun (z : V) => ret z);
+  let both := fun (l : V) => section out tab (lit 0x1) l main (tail l);
+  branch (section out tab (lit 0x1) parts main (fun (y : V) => ret y))
+    (quot parts (lit 0x2) both) P
+    (fun (h : one) => advance out (lit 0x1) parts main (fun (y : V) => ret y) P (single h))
+    (fun (h : many) => divide both P (fun (l : V) (hl : half l) =>
+      advance out (lit 0x1) l main (tail l) P (fun (y : V) (a : slice out (lit 0x1) l main y) =>
+        advance y (plus l (lit 0x1)) (sat parts l) next (fun (z : V) => ret z) P
+          (fun (z : V) => pair h l hl y z a))))

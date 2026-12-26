@@ -7,24 +7,38 @@ system implements EfiProfile
 # Context: private aligned 1 MiB below 3 GiB. Final 512 KiB reserved for
 # boot IO/hash. Never enter the supervisor with live DMA or on any error.
 
-# Reject a different controller, class, BAR kind or aperture before any
-# PCI write. Only the designated QEMU slot is addressable by nvConfig.
-proc nvBar
+# Recheck the supplied BDF before accepting a 16 KiB BAR in either MMIO window.
+proc nvBar slot
 local value lo hi bar
-value = call nvConfig 0
+if slot < 0x100 goto bad
+if slot > 0xffff00 goto bad
+value = slot & 255
+if value != 0 goto bad
+value = call nvConfig slot
 if value != 0x00101b36 goto bad
-value = call nvConfig 8
+value = slot | 8
+value = call nvConfig value
 value = value >> 8
 if value != 0x010802 goto bad
-lo = call nvConfig 16
-hi = call nvConfig 20
-value = lo & 0x1fff
+value = slot | 12
+value = call nvConfig value
+value = value >> 16
+value = value & 255
+if value != 0 goto bad
+value = slot | 16
+lo = call nvConfig value
+value = slot | 20
+hi = call nvConfig value
+value = lo & 0x3fff
 if value != 4 goto bad
 bar = hi << 32
 bar = bar | lo
 bar = bar - 4
-if bar < 0xc0000000 goto bad
-if bar > 0x7fffffffe000 goto bad
+if bar < 0x80000000 goto bad
+if bar >= 0x10000000000 goto bad
+if bar < 0xe0000000 goto ok
+if bar < 0x100000000 goto bad
+ok:
 return bar
 bad:
 return 0
@@ -154,7 +168,7 @@ return 1
 end
 
 proc nvSetup ctx
-local ok data x bytes
+local ok data x bytes tag q
 data = ctx + 0x85000
 ok = call nvSubmit ctx 0 0
 if ok != 1 goto bad
@@ -163,12 +177,10 @@ if x != 0x1b36 goto bad
 x = load64 data 4
 x = x & 0xffffffffffffff
 if x != 0x4743544d524f46 goto bad
-# Identify Controller MDTS in units of the minimum memory page. A zero
-# field imposes no limit. Reject a device unable to issue all 16 pages.
+# Capture Identify Controller byte 77 before nvList reuses the page.
+# MDTS zero means unlimited. Store MDTS+1 so cleared state never grants IO.
 x = load8 data 77
-if x == 0 goto capable
-if x < 4 goto bad
-capable:
+tag = x + 1
 ok = call nvList ctx
 if ok != 1 goto bad
 x = load32 data 516
@@ -185,6 +197,9 @@ ok = call nvSubmit ctx 4 0
 if ok != 1 goto bad
 store64 ctx bytes
 store64 ctx bytes 16
+# End of the two queues' host state (BAR and four 8-byte counters).
+q = ctx + 0x80000
+store64 q tag 40
 return 1
 bad:
 return 0
@@ -224,6 +239,8 @@ if x == 0 goto native
 ok = call fwRead ctx lba bytes page
 goto check
 native:
+x = call nvWidth ctx
+if x < bytes goto bad
 ok = call nvSubmit ctx kind lba
 check:
 if ok != 1 goto bad

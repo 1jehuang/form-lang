@@ -174,6 +174,9 @@ class Receipts(unittest.TestCase):
 
     def test_route_bar(self):
         fields = list(compare.ROUTES)
+        mount = fields.index('cover')
+        self.assertEqual(fields[mount:mount+3], ['cover', 'pinned', 'alias'])
+        self.assertEqual(compare.ROUTES['pinned'], 1)
         i = fields.index('frame')
         self.assertEqual(fields[i:i+3], ['frame', 'bar', 'empty'])
         self.assertEqual((compare.ROUTES['frame'], compare.ROUTES['bar']), (0, 0))
@@ -204,6 +207,10 @@ class Receipts(unittest.TestCase):
                     self.assertEqual(result[side], expected)
                 for boot in (linux, form):
                     self.assertEqual(boot.call_args.kwargs['expected_bar'], bar)
+                pin = b'ROUTE pinned=0000000000000001\n'
+                denied = data.replace(pin, b'ROUTE pinned=0000000000000000\n')
+                form.return_value = 0, denied, b'', b'', screen.copy()
+                self.assertEqual(check()[1], ['display.pinned: Linux=1 Form=0'])
                 for wrong in (0x80000000, 0xc0000000):
                     stale = data.replace(row, f'ROUTE bar={wrong:016x}\n'.encode())
                     form.return_value = 0, stale, b'', b'', screen.copy()
@@ -215,31 +222,48 @@ class Receipts(unittest.TestCase):
 
     def test_frame_flow(self):
         src = Path(__file__).resolve().parent
+        self.assertIn('string barKey "ROUTE bar="', (src / 'FrameProbe.form').read_text().splitlines())
+        cases = [('p = p + 16', 'p = p + 24'), ('bar = 0', 'bar = 1'),
+                 ('bar = load64 p', 'bar = load32 p')]
+        self._route_flow('FrameProbe', 'frame', cases)
+
+    def test_bind_pinned_flow(self):
+        cwd = '18446744073709551516'
+        operations = [('82 s t 0 0 0', '82 t s 0 0 0'),
+                      (f'316 {cwd} s {cwd} t 2', f'316 {cwd} s {cwd} t 0'),
+                      ('87 t 0 0 0 0', '87 s 0 0 0 0')]
+        cases = []
+        for call, wrong in operations:
+            op = f'r = call raw {call}'
+            cases.append((op, f'r = call raw {wrong}'))
+            cases.append((op + '\nr = r + 16', op + '\nr = r + 17'))
+        self._route_flow('FileBindProbe', 'bindPinned', cases)
+
+    def _route_flow(self, module, proof, cases):
+        src = Path(__file__).resolve().parent
         modules = ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe', 'MemberProbe',
                    'FileBindProbe', 'KeyProbe', 'AckProbe', 'FsProbe')
         profile = (src / 'RouteContract.form').read_text()
         self.assertEqual(tuple(line.split()[1] for line in profile.splitlines()
                                if line.startswith('module ')), modules)
-        self.assertIn('string barKey "ROUTE bar="', (src / 'FrameProbe.form').read_text().splitlines())
-        original = closure(src, 'FrameProbe')
+        original = closure(src, module)
         self.assertEqual(profile.count(original), 1)
-        for old, new in [('p = p + 16', 'p = p + 24'), ('bar = 0', 'bar = 1'),
-                         ('bar = load64 p', 'bar = load32 p')]:
+        for old, new in cases:
             with self.subTest(old=old), tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as d:
                 stage = Path(d)
                 for name in (*modules, 'SleepLayout', 'XpsWords',
                              *(m.removesuffix('Probe') + 'Plans' for m in modules[1:])):
                     shutil.copy(src / (name + '.form'), stage)
-                item = stage / 'FrameProbe.form'
+                item = stage / f'{module}.form'
                 self.assertEqual(item.read_text().count(old), 1)
                 item.write_text(item.read_text().replace(old, new))
                 contract = stage / 'RouteContract.form'
-                contract.write_text(profile.replace(original, closure(stage, 'FrameProbe')))
+                contract.write_text(profile.replace(original, closure(stage, module)))
                 pin = '2:' + efi.digest(contract.read_bytes()) + ' ' + ' '.join(modules)
                 res = subprocess.run([src.parents[1] / 'form', '--assembly', '--architecture', pin,
                                       item.name, 'bad.s'], cwd=d, capture_output=True, timeout=30)
                 self.assertEqual(res.returncode, 1)
-                self.assertIn(b'ArchFlow_frame', res.stderr + res.stdout)
+                self.assertIn(f'ArchFlow_{proof}'.encode(), res.stderr + res.stdout)
                 self.assertFalse((stage / 'bad.s').exists())
 
     def test_observer(self):

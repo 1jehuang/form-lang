@@ -1,0 +1,196 @@
+import CowGeometryPlan
+
+system implements Architecture
+
+# Stripe UUID follows the primary device, not the chunk-tree UUID.
+proc ckStripe g p physical
+local x u v
+x = load64 p
+if x != 1 goto bad
+x = load64 p 8
+if x != physical goto bad
+u = p + 16
+v = g + 267
+x = call ctEqual u v 16
+return x
+bad:
+return 0
+end
+
+proc ckMap p size flags stripes
+local x
+x = load64 p
+if x != size goto bad
+x = load64 p 8
+if x != 2 goto bad
+x = load64 p 16
+if x != 65536 goto bad
+x = load64 p 24
+if x != flags goto bad
+x = load32 p 32
+if x != 65536 goto bad
+x = load32 p 36
+if x != 65536 goto bad
+x = load32 p 40
+if x != 4096 goto bad
+x = load16 p 44
+if x != stripes goto bad
+x = load16 p 46
+if x != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ckChunk g
+local p x q a b
+p = g + 0x28000
+x = load32 p 96
+if x != 4 goto bad
+q = call ctItem p 0 1 216 1 98
+if q == 0 goto bad
+a = g + 201
+x = call ctEqual q a 98
+if x != 1 goto bad
+q = call ctItem p 1 256 228 0xd00000 80
+if q == 0 goto bad
+x = call ckMap q 0x800000 1 1
+if x != 1 goto bad
+a = q + 48
+x = call ckStripe g a 0xd00000
+if x != 1 goto bad
+q = call ctItem p 2 256 228 0x1500000 112
+if q == 0 goto bad
+x = call ckMap q 0x800000 34 2
+if x != 1 goto bad
+a = q + 48
+x = call ckStripe g a 0x1500000
+if x != 1 goto bad
+a = q + 80
+x = call ckStripe g a 0x1d00000
+if x != 1 goto bad
+# One disk key and its complete payload, without the item span.
+x = load32 g 160
+if x != 129 goto bad
+a = g + 811
+b = p + 151
+x = call ctEqual a b 17
+if x != 1 goto bad
+a = g + 828
+x = call ctEqual a q 112
+if x != 1 goto bad
+q = call ctItem p 3 256 228 0x1d00000 112
+if q == 0 goto bad
+x = call ckMap q 0x2000000 36 2
+if x != 1 goto bad
+a = q + 48
+x = call ckStripe g a 0x2500000
+if x != 1 goto bad
+a = q + 80
+x = call ckStripe g a 0x4500000
+return x
+bad:
+return 0
+end
+
+proc ckExtent g i physical logical size
+local p q x a b
+p = g + 0x14000
+q = call ctItem p i 1 204 physical 48
+if q == 0 goto bad
+x = load64 q
+if x != 3 goto bad
+x = load64 q 8
+if x != 256 goto bad
+x = load64 q 16
+if x != logical goto bad
+x = load64 q 24
+if x != size goto bad
+a = q + 32
+b = g + 4096
+x = call ctEqual a b 16
+return x
+bad:
+return 0
+end
+
+proc ckGroup p i logical size used flags
+local q x
+q = call ctItem p i logical 192 size 24
+if q == 0 goto bad
+x = load64 q
+if x != used goto bad
+x = load64 q 8
+if x != 256 goto bad
+x = load64 q 16
+if x != flags goto bad
+return 1
+bad:
+return 0
+end
+
+# ctHead already binds each leaf to its row owner and identity.
+# Require either an empty tree or one packed tuple array for exactly the live run.
+proc ckSums g bytes
+local p n a q
+p = g + 0x18000
+n = load32 p 96
+if bytes == 0 goto empty
+if n != 1 goto bad
+a = load64 g 10240
+n = bytes >> 10
+q = call ctItem p 0 0xfffffffffffffff6 128 a n
+return q
+empty:
+if n != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ckAux g
+local p x q a b u
+p = g + 0x14000
+x = load32 p 96
+if x != 6 goto bad
+q = call ctItem p 0 0 249 1 40
+if q == 0 goto bad
+x = call ctZero q 40
+if x != 1 goto bad
+x = call ckExtent g 1 0xd00000 0xd00000 0x800000
+if x != 1 goto bad
+x = call ckExtent g 2 0x1500000 0x1500000 0x800000
+if x != 1 goto bad
+x = call ckExtent g 3 0x1d00000 0x1500000 0x800000
+if x != 1 goto bad
+x = call ckExtent g 4 0x2500000 0x1d00000 0x2000000
+if x != 1 goto bad
+x = call ckExtent g 5 0x4500000 0x1d00000 0x2000000
+if x != 1 goto bad
+p = g + 0x20000
+x = load32 p 96
+if x != 3 goto bad
+u = load64 g 10248
+x = call ckGroup p 0 0xd00000 0x800000 u 1
+if x != 1 goto bad
+x = call ckGroup p 1 0x1500000 0x800000 0x4000 34
+if x != 1 goto bad
+x = call ckGroup p 2 0x1d00000 0x2000000 0x24000 36
+if x != 1 goto bad
+x = call ckSums g u
+if x == 0 goto bad
+p = g + 0x1c000
+x = load32 p 96
+if x != 1 goto bad
+u = load64 g 8360
+if u == 0 goto bad
+a = load64 u 247
+b = load64 u 255
+q = call ctItem p 0 a 251 b 8
+if q == 0 goto bad
+x = load64 q
+if x != 5 goto bad
+return 1
+bad:
+return 0
+end

@@ -278,10 +278,13 @@ class RawFootprint(unittest.TestCase):
                            stdout=subprocess.DEVNULL)
             data = out.read_bytes()
         row = quote(EFI, data)
-        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiqiqiKiqiKiiq8iicjiSoootSwiiiASt'
+        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiqiqiKiqiiqiKiwiKiiq8iicjiSoootSwiiiASt'
                          'iiMtKHjKiiepCESpepkiKKKKiKiKiKiiJ'
-                         'KiiiQtiiiiVi3tiiViiii5tKtKtiUUj')
-        self.assertIn('efiInvoke', row['exports'])
+                         'KiiiQtiiiiVi3tiiiiViiii5tKtKtiUUj')
+        self.assertEqual(row['exports']['efiInvoke'], 51)
+        self.assertEqual(row['instructions'][28:35], [
+            'movl $36,%r8d', 'cmpl $0x80000008,%eax', 'jb efiWidth',
+            'movl $0x80000008,%eax', 'cpuid', 'movzbl %al,%r8d', 'movq %r8,40(%rsp)'])
         self.assertNotIn('efiReadMap', row['exports'])
         self.assertTrue(packed(row).endswith(b'\0efiLoad\0004\0'))
         for old, new in [(b'movq %r9,32(%rsp)', b'movq %r9,24(%rsp)'),
@@ -298,7 +301,74 @@ class RawFootprint(unittest.TestCase):
             quote(EFI, data.replace(b'movl $0xcfc,%edx', b'movl $0xcfd,%edx'))
         with self.assertRaisesRegex(ValueError, 'changed EFI assembly'):
             quote(EFI, data.replace(b'outw %ax,%dx', b'outl %eax,%dx'))
+        # Same effects, different CPUID condition, destination or PCI operands.
+        for old, new in [(b'movl $0x80000008,%eax', b'movl $0x80000001,%eax'),
+                         (b'jb efiWidth', b'jb efiUnsupported'),
+                         (b'movq %r8,40(%rsp)', b'movq %r9,32(%rsp)'),
+                         (b'andl $0xfffffc,%eax', b'andl $0xffff00,%eax'),
+                         (b'andl $0xffff00,%eax', b'andl $0xfffffc,%eax'),
+                         (b'orl $0x80000004,%eax', b'orl $0x80000000,%eax'),
+                         (b'movl $0xcf8,%edx', b'movl $0xcfc,%edx'),
+                         (b'andl $4,%eax', b'orl $0x402,%eax')]:
+            self.assertIn(old, data)
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, 'changed EFI assembly'):
+                quote(EFI, data.replace(old, new, 1))
         self.assertEqual(quote(EFI, data), row)
+
+    def test_efi_source_binding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            # EfiProfile checks sibling modules beyond the EfiEntry imports.
+            for path in (ROOT / EFI.parent).glob('*.form'):
+                shutil.copyfile(path, stage / path.name)
+            source = stage / EFI.name
+            profile = stage / 'EfiProfile.form'
+            original = source.read_bytes()
+            template = profile.read_bytes()
+
+            def pin(data):
+                h = hashlib.sha256(b'EfiEntry\0' + data + b'\0')
+                for unit in ('EfiLayout', 'Virtual', 'Frame'):
+                    h.update(unit.encode() + b'\0' + (stage / (unit + '.form')).read_bytes() + b'\0')
+                return h.hexdigest().encode()
+
+            digest = pin(original)
+            self.assertEqual(template.count(digest), 1)
+            for old, new, repin in [(b'andl $4,%eax', b'andl $0,%eax', False),
+                                    (b'andl $4,%eax', b'andl $0,%eax', True),
+                                    (b'movl $36,%r8d', b'movl $52,%r8d', True),
+                                    (b'jb efiWidth', b'jb efiUnsupported', True),
+                                    (b'cmpl $0x80000008', b'cmpl $0x80000001', True),
+                                    (b'movl $0x80000008', b'movl $0x80000001', True),
+                                    (b'movzbl %al,%r8d', b'movzbl %ah,%edx', True),
+                                    (b'movq %r8,40(%rsp)', b'movq %r9,32(%rsp)', True),
+                                    (b'outw %ax,%dx', b'outl %eax,%dx', True),
+                                    (b'andl $0xfffffc,%eax', b'andl $0xffff00,%eax', True)]:
+                with self.subTest(old=old, repin=repin):
+                    self.assertEqual(original.count(old), 1)
+                    changed = original.replace(old, new)
+                    out = stage / 'changed.s'
+                    try:
+                        source.write_bytes(changed)
+                        if repin:
+                            profile.write_bytes(template.replace(digest, pin(changed)))
+                        run = subprocess.run([SEED, '--assembly', source, out], cwd=stage, capture_output=True)
+                    finally:
+                        source.write_bytes(original)
+                        profile.write_bytes(template)
+                    error = run.stdout + run.stderr
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertFalse(out.exists())
+                    stale = b'architecture source closure differs'
+                    if repin:
+                        self.assertNotIn(stale, error)
+                        self.assertIn(b'invalid, cyclic or excessive architecture flow', error)
+                    else:
+                        self.assertIn(stale, error)
+            healthy = stage / 'healthy.s'
+            subprocess.run([SEED, '--assembly', source, healthy], cwd=stage, check=True,
+                           stdout=subprocess.DEVNULL)
+            quote(EFI, healthy.read_bytes())
 
     def test_bank_binding(self):
         with tempfile.TemporaryDirectory() as tmp:

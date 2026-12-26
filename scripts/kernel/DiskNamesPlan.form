@@ -73,6 +73,17 @@ def Plan_dtCopyName_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq vn (lit 0x0) (ret (lit 0x1)) (
   jump vdst vp vn)))
 
+# Only the strict in-group arm can commit.
+def dtReserve (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (seen count : V) (commit reject : R) : R := lt seen count commit reject
+
+def DtReserveLaw : Prop := forall (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (seen count : V) (commit reject : R) (P : R -> Prop),
+    P (lt seen count commit reject) -> P (dtReserve V R lt seen count commit reject)
+theorem dtReserveChecked : DtReserveLaw :=
+  fun (V R : Type1) (lt : V -> V -> R -> R -> R) (seen count : V)
+      (commit reject : R) (P : R -> Prop) (bound : P (lt seen count commit reject)) => bound
+
 def Plan_dtRef (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -80,42 +91,51 @@ def Plan_dtRef (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (dodtCopyName : V -> V -> V -> (V -> R) -> R)
     (dodtValid : V -> V -> (V -> R) -> R)
-    (vh vid vparent vp vn : V) : R :=
-  lt vn (lit 0xb) (ret (lit 0x0)) (
-  lt (lit 0x109) vn (ret (lit 0x0)) (
-  read16 vp (lit 0x8) (fun (vlen : V) =>
-  let vsize := plus vlen (lit 0xa);
-  eq vsize vn (read64 vp (lit 0x0) (fun (vidx : V) =>
-  read64 vh (lit 0x20) (fun (vrow : V) =>
-  eq vid (lit 0x100) (eq vrow (lit 0x0) (eq vparent (lit 0x100) (eq vidx (lit 0x0) (eq vlen (lit 0x2) (read16 vp (lit 0xa) (fun (vx : V) =>
-  eq vx (lit 0x2e2e) (read64 vh (lit 0x18) (fun (vx : V) =>
-  eq vx (lit 0x1) (write64 vh (lit 0x18) (lit 0x3) (
-  ret (lit 0x1))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0))) (
-  ret (lit 0x0))) (
-  ret (lit 0x0))) (
-  ret (lit 0x0))) (
-  lt vid (lit 0x101) (ret (lit 0x0)) (
-  lt vparent (lit 0x100) (ret (lit 0x0)) (
-  lt vidx (lit 0x2) (ret (lit 0x0)) (
-  eq vrow (lit 0x0) (ret (lit 0x0)) (
-  read64 vrow (lit 0x0) (fun (vx : V) =>
-  eq vx vid (read64 vrow (lit 0x38) (fun (vx : V) =>
-  eq vx (lit 0x0) (let vsrc := plus vp (lit 0xa);
-  dodtValid vsrc vlen (fun (vx : V) =>
-  eq vx (lit 0x1) (let vdst := plus vrow (lit 0x80);
-  dodtCopyName vdst vsrc vlen (fun (vx : V) =>
-  write64 vrow (lit 0x8) vparent (
-  write64 vrow (lit 0x10) vidx (
-  write64 vrow (lit 0x18) vlen (
-  write64 vrow (lit 0x38) (lit 0x1) (
-  ret (lit 0x1))))))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0))))))))))) (
-  ret (lit 0x0)))))
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (h id parent p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let root := lit 0x100;
+  lt n (lit 0xb) bad (read64 p z (fun (idx : V) =>
+  read64 h (lit 0x20) (fun (owner : V) =>
+  let special := eq n (lit 0xc) (read16 p (lit 0x8) (fun (len : V) =>
+    eq owner z (eq parent root (eq idx z (eq len (lit 0x2) (
+    read16 p (lit 0xa) (fun (dots : V) => eq dots (lit 0x2e2e) (
+    read64 h (lit 0x18) (fun (state : V) => eq state (lit 0x1)
+      (write64 h (lit 0x18) (lit 0x3) (ret (lit 0x1))) bad)) bad)) bad) bad) bad) bad)) bad;
+  eq id root special (lt id (lit 0x101) bad (lt parent root bad (
+  lt idx (lit 0x2) bad (eq owner z bad (read64 owner z (fun (current : V) =>
+  eq current id (read64 owner (lit 0x50) (fun (count : V) =>
+    lt (lit 0x80) count bad (jump owner count parent p n idx))) bad)))))))))
+
+def Plan_dtRef_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dodtCopyName : V -> V -> V -> (V -> R) -> R)
+    (dodtValid : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (owner count parent p n idx : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let src := plus p (lit 0xa);
+  read16 p (lit 0x8) (fun (len : V) =>
+  let size := plus len (lit 0xa);
+  let rest := sat n size;
+  let next := plus p size;
+  let resume := eq rest z (ret one) (lt rest (lit 0xb) bad (
+    read64 next z (fun (index : V) => lt index (lit 0x2) bad (
+      jump owner count parent next rest index))));
+  lt n size bad (dodtValid src len (fun (valid : V) => eq valid one (
+  read64 owner (lit 0x60) (fun (seen : V) =>
+  let row := plus owner (shl seen (lit 0xd));
+  dtReserve V R lt seen count (read64 row (lit 0x38) (fun (flag : V) =>
+    eq flag z (dodtCopyName (plus row (lit 0x80)) src len (fun (ignored : V) =>
+      write64 row (lit 0x8) parent (write64 row (lit 0x10) idx (
+      write64 row (lit 0x18) len (write64 row (lit 0x38) one (
+      write64 owner (lit 0x60) (plus seen one) resume)))))) bad)) bad)) bad)))
 
 def Plan_dtHash (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -182,6 +202,30 @@ def Plan_dtEqual_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   jump va vb vn)) (
   ret (lit 0x0))))
 
+def Plan_dtMatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (row count parent name len : V) : R :=
+  jump row count parent name len
+
+def Plan_dtMatch_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (row count parent name len : V) : R :=
+  let next := jump (plus row (lit dlStep)) (sat count (lit 0x1)) parent name len;
+  eq count (lit 0x0) (ret (lit 0x0)) (read64 row (lit 0x8) (fun (par : V) =>
+    eq par parent (read64 row (lit 0x18) (fun (size : V) =>
+      eq size len (same name (plus row (lit 0x80)) len (fun (ok : V) =>
+        eq ok (lit 0x1) (ret row) next)) next)) next))
+
 def Plan_dtPeer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -190,46 +234,32 @@ def Plan_dtPeer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (dodtEqual : V -> V -> V -> (V -> R) -> R)
     (dodtFind : V -> V -> (V -> R) -> R)
     (dodtHash : V -> V -> (V -> R) -> R)
+    (matchRow : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dodtType : V -> V -> (V -> R) -> R)
     (vh vkey vp vn : V) : R :=
-  lt vn (lit 0x1f) (ret (lit 0x0)) (
-  lt (lit 0x11d) vn (ret (lit 0x0)) (
-  read16 vp (lit 0x1b) (fun (vlen : V) =>
-  let vx := plus vlen (lit 0x1e);
-  eq vx vn (read16 vp (lit 0x19) (fun (vx : V) =>
-  eq vx (lit 0x0) (read8 vp (lit 0x8) (fun (vx : V) =>
-  eq vx (lit 0x1) (read64 vp (lit 0x9) (fun (vx : V) =>
-  eq vx (lit 0x0) (read64 vp (lit 0x0) (fun (vid : V) =>
-  dodtFind vh vid (fun (vrow : V) =>
-  eq vrow (lit 0x0) (ret (lit 0x0)) (
-  read64 vrow (lit 0x18) (fun (vx : V) =>
-  eq vx vlen (read64 vrow (lit 0x8) (fun (vx : V) =>
-  read64 vkey (lit 0x0) (fun (vy : V) =>
-  eq vx vy (read64 vrow (lit 0x20) (fun (vx : V) =>
-  read8 vp (lit 0x1d) (fun (vtag : V) =>
-  dodtType vx vtag (fun (vy : V) =>
-  eq vy (lit 0x1) (let vsrc := plus vp (lit 0x1e);
-  let vdst := plus vrow (lit 0x80);
-  dodtEqual vsrc vdst vlen (fun (vx : V) =>
-  eq vx (lit 0x1) (read8 vkey (lit 0x8) (fun (vkind : V) =>
-  read64 vkey (lit 0x9) (fun (voff : V) =>
-  read64 vrow (lit 0x38) (fun (vflags : V) =>
-  eq vkind (lit 0x60) (eq vflags (lit 0x3) (read64 vrow (lit 0x10) (fun (vx : V) =>
-  eq vx voff (write64 vrow (lit 0x38) (lit 0x7) (
-  ret (lit 0x1))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0))) (
-  eq vkind (lit 0x54) (eq vflags (lit 0x1) (dodtHash vsrc vlen (fun (vx : V) =>
-  eq vx voff (write64 vrow (lit 0x38) (lit 0x3) (
-  ret (lit 0x1))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0))) (
-  ret (lit 0x0))))))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0)))))) (
-  ret (lit 0x0))))) (
-  ret (lit 0x0))))))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0)))) (
-  ret (lit 0x0)))))
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let src := plus vp (lit 0x1e);
+  lt vn (lit 0x1f) bad (lt (lit 0x11d) vn bad (
+  read16 vp (lit 0x1b) (fun (len : V) =>
+  let confirm := fun (row : V) =>
+    read64 row (lit 0x20) (fun (mode : V) => read8 vp (lit 0x1d) (fun (tag : V) =>
+    dodtType mode tag (fun (ok : V) => eq ok one (
+    read8 vkey (lit 0x8) (fun (kind : V) => read64 vkey (lit 0x9) (fun (off : V) =>
+    read64 row (lit 0x38) (fun (flags : V) =>
+      let advance := fun (value state : V) => eq value off (write64 row (lit 0x38) state (ret one)) bad;
+      let index := eq flags (lit 0x3) (read64 row (lit 0x10) (fun (i : V) => advance i (lit 0x7))) bad;
+      let hash := eq flags one (dodtHash src len (fun (crc : V) => advance crc (lit 0x3))) bad;
+      eq kind (lit 0x60) index (eq kind (lit 0x54) hash bad))))) bad)));
+  eq (plus len (lit 0x1e)) vn (read16 vp (lit 0x19) (fun (data : V) => eq data z (
+  read8 vp (lit 0x8) (fun (keyType : V) => eq keyType one (
+  read64 vp (lit 0x9) (fun (offset : V) => eq offset z (
+  read64 vp z (fun (id : V) => dodtFind vh id (fun (first : V) => eq first z bad (
+  read64 first (lit 0x50) (fun (count : V) =>
+    let single := read64 first (lit 0x18) (fun (size : V) => eq size len (
+      read64 first (lit 0x8) (fun (par : V) => read64 vkey z (fun (parent : V) => eq par parent (
+      dodtEqual src (plus first (lit 0x80)) len (fun (ok : V) => eq ok one (confirm first) bad)) bad))) bad);
+    let group := read64 vkey z (fun (parent : V) => matchRow first count parent src len
+      (fun (row : V) => eq row z bad (confirm row)));
+    lt (lit 0x80) count bad (eq count one single group)))))) bad)) bad)) bad)) bad)))

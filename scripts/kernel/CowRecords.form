@@ -1,0 +1,424 @@
+import CowRecordsPlan
+
+system implements Architecture
+# Fixed header plus /persist/.
+proc cuSpan len size
+local span
+span = len + 65
+span = span + size
+return span
+end
+
+proc cuKind mode size
+if mode == 0xa1ff goto link
+if mode < 0x4000 goto bad
+if mode > 0x41ff goto file
+if size != 0 goto bad
+return 1
+file:
+if mode < 32768 goto bad
+if mode > 33279 goto bad
+return 1
+link:
+if size == 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Scan exactly len bytes. ciName rejects empty components including trailing slash.
+proc cuBase p len
+local i q x ok
+i = 0
+again:
+if i == len goto last
+q = p + i
+x = load8 q
+if x == 47 goto split
+i = i + 1
+goto again
+split:
+ok = call ciName p i
+if ok != 1 goto bad
+p = q + 1
+len = len - i
+len = len - 1
+i = 0
+goto again
+last:
+ok = call ciName p i
+if ok != 1 goto bad
+return i
+bad:
+return 0
+end
+
+proc cuBody mode p n
+local x
+if mode != 0xa1ff goto good
+again:
+if n == 0 goto good
+x = load8 p
+if x == 0 goto bad
+p = p + 1
+n = n - 1
+goto again
+good:
+return 1
+bad:
+return 0
+end
+
+proc cuShape mode size times
+local ns ok
+if size > 0x20000 goto bad
+if mode != 0xa1ff goto kind
+if size > 2048 goto bad
+kind:
+ok = call cuKind mode size
+if ok != 1 goto bad
+ns = load64 times 8
+if ns >= 1000000000 goto bad
+ns = load64 times 24
+if ns >= 1000000000 goto bad
+return 1
+bad:
+return 0
+end
+
+# Up to 16 * 0x20140 + 64 bytes including the trailer, below 4 MiB.
+proc cuWrite r h
+local name len mode size times ok n dst src
+name = load64 r 112
+len = load64 r 120
+if len < 1 goto bad
+if len > 255 goto bad
+ok = call cuBase name len
+if ok == 0 goto bad
+mode = load64 r 40
+size = load64 r 56
+times = r + 64
+ok = call cuShape mode size times
+if ok != 1 goto bad
+n = len + 9
+store64 h n
+store64 h mode 8
+store64 h size 16
+dst = h + 24
+call kCopy dst times 32
+store64 h 0x747369737265702f 56
+store8 h 47 64
+dst = h + 65
+call kCopy dst name len
+if size == 0 goto done
+src = load64 r 48
+if src == 0 goto bad
+ok = call cuBody mode src size
+if ok != 1 goto bad
+dst = dst + len
+call kCopy dst src size
+done:
+n = call cuSpan len size
+return n
+bad:
+return 0
+end
+
+proc cuExport b data
+local left r off h n
+left = load64 b
+if left > 16 goto bad
+store64 data 0x31564d524f46
+r = b + 128
+off = 8
+again:
+h = data + off
+if left == 0 goto finish
+n = call cuWrite r h
+if n == 0 goto bad
+off = off + n
+r = r + 128
+left = left - 1
+goto again
+finish:
+call kZero h 56
+off = off + 56
+return off
+bad:
+return 0
+end
+
+# Header in bounds. Check whole span before reading path.
+proc cuDecode h left r
+local len mode size times ok span part name hash src dst base tail
+len = load64 h
+if len < 10 goto bad
+if len > 264 goto bad
+len = len - 9
+mode = load64 h 8
+size = load64 h 16
+times = h + 24
+ok = call cuShape mode size times
+if ok != 1 goto bad
+span = call cuSpan len size
+if span > left goto bad
+part = load64 h 56
+if part != 0x747369737265702f goto bad
+part = load8 h 64
+if part != 47 goto bad
+name = h + 65
+ok = call cuBase name len
+if ok == 0 goto bad
+tail = len - ok
+base = name + tail
+hash = call ciHash base ok
+store64 r name 112
+store64 r len 120
+store64 r base
+store64 r ok 8
+store64 r hash 16
+store64 r mode 40
+store64 r size 56
+dst = r + 64
+call kCopy dst times 32
+src = 0
+if size == 0 goto save
+src = name + len
+ok = call cuBody mode src size
+if ok != 1 goto bad
+save:
+store64 r src 48
+return span
+bad:
+return 0
+end
+
+# Hash equality is insufficient for identity reuse.
+proc cuFind b len name
+local left p n old ok
+left = load64 b
+p = b + 128
+again:
+if left == 0 goto miss
+n = load64 p 120
+if n != len goto step
+old = load64 p 112
+ok = call ctEqual old name len
+if ok == 1 goto found
+step:
+p = p + 128
+left = left - 1
+goto again
+found:
+return p
+miss:
+return 0
+end
+
+# Sparse directory indexes need not increase with inode order.
+proc cuMax b field
+local count p value best
+count = load64 b
+p = b + field
+best = 1
+if field != 24 goto again
+best = 256
+again:
+if count == 0 goto done
+p = p + 128
+value = load64 p
+count = count - 1
+if value <= best goto again
+best = value
+goto again
+done:
+return best
+end
+
+proc cuReuse old r
+local len name p a v
+len = load64 r 120
+name = load64 r 112
+p = call cuFind old len name
+if p == 0 goto miss
+a = load64 p 40
+v = load64 r 40
+a = a >> 12
+v = v >> 12
+if a != v goto miss
+return p
+miss:
+return 0
+end
+
+proc cuNext old b field
+local a v
+a = call cuMax old field
+v = call cuMax b field
+if a >= v goto picked
+a = v
+picked:
+if a >= 2147483647 goto bad
+a = a + 1
+return a
+bad:
+return 0
+end
+
+proc cuIdentity old b r
+local p ino idx orig
+p = call cuReuse old r
+if p == 0 goto fresh
+ino = load64 p 24
+idx = load64 p 32
+orig = load64 p 96
+goto save
+fresh:
+ino = call cuNext old b 24
+if ino == 0 goto bad
+idx = call cuNext old b 32
+if idx == 0 goto bad
+orig = 0
+save:
+store64 r ino 24
+store64 r idx 32
+store64 r orig 96
+return 1
+bad:
+return 0
+end
+
+proc cuDir mode
+if mode < 0x4000 goto bad
+if mode > 0x41ff goto bad
+return 1
+bad:
+return 0
+end
+
+# A parent is the exact shorter path preceding the final slash.
+# Every edge decreases byte length, so checking every row forces root termination.
+proc cuParent b r
+local len base name p mode ok ino
+len = load64 r 120
+base = load64 r 8
+if len == base goto root
+len = len - base
+len = len - 1
+name = load64 r 112
+p = call cuFind b len name
+if p == 0 goto bad
+mode = load64 p 40
+ok = call cuDir mode
+if ok != 1 goto bad
+ino = load64 p 24
+return ino
+root:
+return 256
+bad:
+return 0
+end
+
+# Earlier rows already have parents. Equal paths imply same parent and hash.
+proc cuUnique b r
+local p hash idx parent v
+p = b + 128
+hash = load64 r 16
+idx = load64 r 32
+parent = load64 r 104
+again:
+if p == r goto good
+v = load64 p 104
+if v != parent goto step
+v = load64 p 16
+if v == hash goto bad
+v = load64 p 32
+if v == idx goto bad
+step:
+p = p + 128
+goto again
+good:
+return 1
+bad:
+return 0
+end
+
+proc cuLink b
+local left r v
+left = load64 b
+r = b + 128
+again:
+if left == 0 goto good
+v = call cuParent b r
+if v == 0 goto bad
+store64 r v 104
+v = call cuUnique b r
+if v != 1 goto bad
+r = r + 128
+left = left - 1
+goto again
+good:
+return 1
+bad:
+return 0
+end
+
+# Shift larger rows one whole disjoint slot right, starting at tail.
+proc cuInsert b r
+local count off dst src ino v
+count = load64 b
+count = count + 1
+store64 b count
+off = count << 7
+dst = b + off
+ino = load64 r 24
+again:
+if count == 1 goto place
+src = dst - 128
+v = load64 src 24
+if v < ino goto place
+call kCopy dst src 128
+dst = src
+count = count - 1
+goto again
+place:
+call kCopy dst r 128
+return 1
+end
+
+proc cuImport g data n
+local old b r h left v span
+if n < 64 goto bad
+if n > 4194304 goto bad
+v = load64 data
+if v != 0x31564d524f46 goto bad
+old = g + 0x42000
+v = load64 old
+if v > 16 goto bad
+b = g + 0x43000
+store64 b 0
+r = g + 0x45000
+call kZero r 128
+h = data + 8
+left = n - 8
+again:
+if left < 56 goto bad
+if left == 56 goto footer
+v = load64 b
+if v >= 16 goto bad
+span = call cuDecode h left r
+if span == 0 goto bad
+v = call cuIdentity old b r
+if v != 1 goto bad
+call cuInsert b r
+h = h + span
+left = left - span
+goto again
+footer:
+v = call ctZero h 56
+if v != 1 goto bad
+v = call cuLink b
+return v
+bad:
+return 0
+end

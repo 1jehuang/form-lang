@@ -15,12 +15,12 @@ def FBAperture (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let above := ret (lit 0xffff8000c0000000);
   let high := lt bar (lit 0x100000000)
     (lt (lit 0xe0000000) limit bad above)
-    (lt (lit 0x1000000000) limit bad above);
+    (lt (lit 0x10000000000) limit bad above);
   let low := lt boundary limit bad (ret (plus bar (lit 0xffff800000000000)));
   eq size z bad (
   lt (lit 0x21c0000) size bad (
   lt bar (lit 0x80000000) bad (
-  lt bar (lit 0x1000000000) (
+  lt bar (lit 0x10000000000) (
   eq (band bar (lit 0xfff)) z (lt bar boundary low high) bad) bad)))
 
 # Read only the direct low frame and its supervisor PDPT. Return the
@@ -195,6 +195,25 @@ theorem FBOrderChecked : FBOrder :=
     point (fun (c : V) => enable) (fun (c : V) =>
     publish r (reload (fun (d : V) => ret va) (fun (d : V) => ready)))))
 
+# Only reachable after FBAperture has bounded both addends.
+def FBWidth (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus shl : V -> V -> V) (bits bar size : V) (bad ok : R) : R :=
+  lt bits (lit 0x24) bad (
+  lt (lit 0x34) bits bad (
+  lt (shl (lit 0x1) bits) (plus bar size) bad ok))
+
+def FBWidthLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (lt : V -> V -> R -> R -> R) (plus shl : V -> V -> V)
+    (bits bar size : V) (bad ok : R) (P : R -> Prop),
+    P (lt bits (lit 0x24) bad (lt (lit 0x34) bits bad
+      (lt (shl (lit 0x1) bits) (plus bar size) bad ok))) ->
+    P (FBWidth V R lit lt plus shl bits bar size bad ok)
+
+theorem FBWidthChecked : FBWidthLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus shl : V -> V -> V) (bits bar size : V) (bad ok : R) (P : R -> Prop)
+    (h : P (FBWidth V R lit lt plus shl bits bar size bad ok)) => h
+
 # Page tables are built off-line. Only the last store makes them live.
 def FBWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -225,4 +244,6 @@ def FBWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq (band base mask) z (
     eq info (plus base (lit 0xffff800000000000)) (
     lt bar (plus base (lit 0xc000000)) bad (
-    eq va (lit 0xffff8000c0000000) high (ret va))) bad) bad))))
+    read64 info (lit 0xf0) (fun (bits : V) =>
+      FBWidth V R lit lt plus shl bits bar size bad
+        (eq va (lit 0xffff8000c0000000) high (ret va))))) bad) bad))))

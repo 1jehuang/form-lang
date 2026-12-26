@@ -1,0 +1,110 @@
+import BoardPlan
+system implements EfiProfile
+
+# ACPI 6.5a, 5.2.6-5.2.12. Headers must be readable before their
+# lengths are data. Bound the complete body before walking its checksum.
+# Firmware supplies stable memory until ExitBootServices; there is no AML
+# interpreter or access to a device register through a table pointer.
+proc fwSize map bytes stride p magic
+local n ok
+ok = call fwSpan map bytes stride p 36
+if ok != 1 goto bad
+ok = load32 p
+if ok != magic goto bad
+n = load32 p 4
+if n < 36 goto bad
+ok = call fwSpan map bytes stride p n
+if ok != 1 goto bad
+ok = call fwSum p n
+if ok != 1 goto bad
+return n
+bad:
+return 0
+end
+
+# XSDT contains packed, possibly unaligned physical addresses. The
+# caller checked (n-36) mod 8 = 0, n <= 2084, and the complete span.
+# Examine every entry; an unreadable header could be a duplicate.
+proc fwSelect map bytes stride root n magic
+local i found q p v
+i = 36
+found = 0
+scan:
+if i == n goto done
+q = root + i
+p = load64 q
+v = call fwSpan map bytes stride p 36
+if v != 1 goto bad
+v = load32 p
+if v != magic goto advance
+if found != 0 goto bad
+found = p
+advance:
+i = i + 8
+goto scan
+done:
+return found
+bad:
+return 0
+end
+
+# All ends are bounded by fwSpan, including the end of the XSDT.
+proc fwSeparate a an b bn
+local v
+v = a + an
+if v <= b goto good
+v = b + bn
+if v > a goto bad
+good:
+return 1
+bad:
+return 0
+end
+
+# Entry programs the master/slave PIC, uses the CMOS RTC and can issue
+# port reads to the 8042. A valid ACPI table is not by itself a grant:
+# all three declarations must permit the current, fixed hardware path.
+proc fwDevices map bytes stride root n
+local fixed irq fsize isize ok
+fixed = call fwSelect map bytes stride root n 0x50434146
+if fixed == 0 goto bad
+irq = call fwSelect map bytes stride root n 0x43495041
+if irq == 0 goto bad
+fsize = call fwSize map bytes stride fixed 0x50434146
+if fsize == 0 goto bad
+isize = call fwSize map bytes stride irq 0x43495041
+if isize == 0 goto bad
+ok = call fwSeparate root n fixed fsize
+if ok != 1 goto bad
+ok = call fwSeparate root n irq isize
+if ok != 1 goto bad
+ok = call fwSeparate fixed fsize irq isize
+if ok != 1 goto bad
+ok = call fwFixed fixed fsize
+if ok != 1 goto bad
+ok = call fwIrq irq isize
+if ok != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Only configuration-table ACPI 2.0 under the version-1 map being
+# presented with this key. No scan of low memory, no RSDT fallback.
+proc fwBoard systemTable map bytes stride
+local root n v
+root = call fwRoot systemTable map bytes stride
+if root == 0 goto bad
+n = call fwSize map bytes stride root 0x54445358
+if n < 52 goto bad
+if n > 2084 goto bad
+v = load8 root 8
+if v != 1 goto bad
+v = n - 36
+v = v & 7
+if v != 0 goto bad
+v = call fwDevices map bytes stride root n
+return v
+bad:
+return 0
+end

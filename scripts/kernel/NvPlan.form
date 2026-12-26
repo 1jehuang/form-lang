@@ -7,16 +7,22 @@ def Plan_nvBar (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (config : V -> (V -> R) -> R) : R :=
+    (config : V -> (V -> R) -> R) (slot : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
   let aperture := fun (lo hi : V) =>
     let base := sat (bor (shl hi (lit 0x20)) lo) (lit 0x4);
-    eq (band lo (lit 0x1fff)) (lit 0x4)
-      (lt base (lit 0xc0000000) bad (lt (lit 0x7fffffffe000) base bad (ret base))) bad;
-  let pair := config (lit 0x10) (fun (lo : V) => config (lit 0x14) (aperture lo));
-  let class := config (lit 0x8) (fun (c : V) => eq (shr c (lit 0x8)) (lit 0x10802) pair bad);
-  config z (fun (id : V) => eq id (lit 0x101b36) class bad)
+    let accept := ret base;
+    let windows := lt base (lit 0xe0000000) accept (lt base (lit 0x100000000) bad accept);
+    eq (band lo (lit 0x3fff)) (lit 0x4)
+      (lt base (lit 0x80000000) bad (lt base (lit 0x10000000000) windows bad)) bad;
+  let reg := fun (off : W64) => bor slot (lit off);
+  let pair := config (reg 0x10) (fun (lo : V) => config (reg 0x14) (aperture lo));
+  let header := config (reg 0xc) (fun (h : V) =>
+    eq (band (shr h (lit 0x10)) (lit 0xff)) z pair bad);
+  let class := config (reg 0x8) (fun (c : V) => eq (shr c (lit 0x8)) (lit 0x10802) header bad);
+  let probe := config slot (fun (id : V) => eq id (lit 0x101b36) class bad);
+  lt slot (lit 0x100) bad (lt (lit 0xffff00) slot bad (eq (band slot (lit 0xff)) z probe bad))
 
 def Plan_nvReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -132,14 +138,14 @@ def Plan_nvSetup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let p := plus ctx (lit 0x85000);
   let admin := fun (kind : V) (next : R) =>
     issue ctx kind z (fun (ok : V) => eq ok one next bad);
-  let initialize := fun (bytes : V) =>
-    let publish := write64 ctx z bytes (write64 ctx (lit 0x10) bytes (ret one));
-    eq bytes z bad (admin (lit 0x2) (admin (lit 0x3) (admin (lit 0x4) publish)));
-  let identify := admin one (size p initialize);
-  let nn := read32 p (lit 0x204) (fun (n : V) => eq n z bad identify);
-  let list := initList ctx (fun (ok : V) => eq ok one nn bad);
   let fit := read8 p (lit 0x4d) (fun (mdts : V) =>
-    eq mdts z list (lt mdts (lit 0x4) bad list));
+    let initialize := fun (bytes : V) =>
+      let grant := write64 (plus ctx (lit 0x80000)) (lit 0x28) (plus mdts one) (ret one);
+      let publish := write64 ctx z bytes (write64 ctx (lit 0x10) bytes grant);
+      eq bytes z bad (admin (lit 0x2) (admin (lit 0x3) (admin (lit 0x4) publish)));
+    let identify := admin one (size p initialize);
+    let nn := read32 p (lit 0x204) (fun (n : V) => eq n z bad identify);
+    initList ctx (fun (ok : V) => eq ok one nn bad));
   let serial := read64 p (lit 0x4) (fun (s : V) =>
     eq (band s (lit 0xffffffffffffff)) (lit 0x4743544d524f46) fit bad);
   admin z (read16 p z (fun (vid : V) => eq vid (lit 0x1b36) serial bad))
@@ -152,6 +158,7 @@ def Plan_diskWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (firmware : V -> V -> V -> V -> (V -> R) -> R)
     (issue : V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R)
     (ctx off dst bytes : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -161,7 +168,8 @@ def Plan_diskWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let done := fun (ok : V) => eq ok one deliver bad;
     let lba := shr (plus base off) (lit 0x9);
     read64 (plus ctx (lit 0x87000)) z (fun (p : V) => eq p z
-      (issue ctx kind lba done) (firmware ctx lba bytes (plus ctx page) done));
+      (width ctx (fun (grant : V) => lt grant bytes bad (issue ctx kind lba done)))
+      (firmware ctx lba bytes (plus ctx page) done));
   let read := fun (base : V) => eq bytes (lit 0x1000) (transfer base (lit 0x5) (lit 0x85000))
     (eq bytes (lit 0x10000) (transfer base (lit 0x6) (lit 0xb0000)) bad);
   let safe := fun (len base full : V) =>
@@ -190,11 +198,12 @@ def EpvNvController : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
     (copy : V -> V -> V -> (V -> R) -> R)
     (firmware : V -> V -> V -> V -> (V -> R) -> R)
     (issue : V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R)
     (ctx off dst bytes : V)
     (mark : V -> V -> R -> R) (P : R -> Prop)
     (fetch : V -> V -> V) (bad : P (ret (lit 0x0)))
     (keep : forall (r : R), P r -> P (mark (fetch ctx (lit 0x10)) (fetch ctx (lit 0x8)) r)),
-  P (Plan_diskWindow V R lit ret eq (fun (x y : V) (a b : R) => mark x y a) plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (ptr d : V) (k : V -> R) => k (fetch ptr d)) write8 write16 write32 write64 copy firmware issue ctx off dst bytes)
+  P (Plan_diskWindow V R lit ret eq (fun (x y : V) (a b : R) => mark x y a) plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (ptr d : V) (k : V -> R) => k (fetch ptr d)) write8 write16 write32 write64 copy firmware issue width ctx off dst bytes)
 
 theorem epvNvController : EpvNvController :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -205,8 +214,101 @@ theorem epvNvController : EpvNvController :=
     (copy : V -> V -> V -> (V -> R) -> R)
     (firmware : V -> V -> V -> V -> (V -> R) -> R)
     (issue : V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R)
     (ctx off dst bytes : V)
     (mark : V -> V -> R -> R) (P : R -> Prop)
     (fetch : V -> V -> V) (bad : P (ret (lit 0x0)))
     (keep : forall (r : R), P r -> P (mark (fetch ctx (lit 0x10)) (fetch ctx (lit 0x8)) r)) =>
     keep (ret (lit 0x0)) bad
+
+# Observe the ordered publication under arbitrary branch joins. The join
+# forgets comparison operands, not their pass/fail sides. The sample is
+# from byte 77 of the Identify buffer. Plan_nvSetup places that read
+# before the calls that reuse the buffer.
+def NvCaptured : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus op peek : V -> V -> V) (choose : R -> R -> R)
+    (save : V -> V -> V -> R -> R) (ctx bytes : V) (P : R -> Prop)
+    (pass : forall (out : R), P out -> P (choose out (ret (lit 0x0))))
+    (need : forall (out : R), P out -> P (choose (ret (lit 0x0)) out))
+    (stored : P (save ctx (lit 0x0) bytes (save ctx (lit 0x10) bytes
+      (save (plus ctx (lit 0x80000)) (lit 0x28)
+        (plus (peek (plus ctx (lit 0x85000)) (lit 0x4d)) (lit 0x1)) (ret (lit 0x1)))))),
+  let load := fun (p d : V) (k : V -> R) => k (peek p d);
+  let join := fun (x y : V) (yes no : R) => choose yes no;
+  P (Plan_nvSetup V R lit ret join join plus op op op op op op op op
+    load load load load load load save save save save
+    (fun (p : V) (k : V -> R) => k (lit 0x1)) (fun (p : V) (k : V -> R) => k bytes)
+    (fun (p cmd addr : V) (k : V -> R) => k (lit 0x1)) ctx)
+
+theorem nvCaptured : NvCaptured :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus op peek : V -> V -> V) (choose : R -> R -> R)
+    (save : V -> V -> V -> R -> R) (ctx bytes : V) (P : R -> Prop)
+    (pass : forall (out : R), P out -> P (choose out (ret (lit 0x0))))
+    (need : forall (out : R), P out -> P (choose (ret (lit 0x0)) out))
+    (stored : P (save ctx (lit 0x0) bytes (save ctx (lit 0x10) bytes
+      (save (plus ctx (lit 0x80000)) (lit 0x28)
+        (plus (peek (plus ctx (lit 0x85000)) (lit 0x4d)) (lit 0x1)) (ret (lit 0x1)))))) =>
+    let ok := lit 0x1;
+    let tag := plus (peek (plus ctx (lit 0x85000)) (lit 0x4d)) ok;
+    let tail := save (plus ctx (lit 0x80000)) (lit 0x28) tag (ret ok);
+    let done := save ctx (lit 0x0) bytes (save ctx (lit 0x10) bytes tail);
+    let yes := fun (r : R) => choose r (ret (lit 0x0));
+    let no := fun (r : R) => choose (ret (lit 0x0)) r;
+    let queues := yes (yes (yes done));
+    let qs := pass (yes (yes done)) (pass (yes done) (pass done stored));
+    let ns := no (yes (no queues));
+    let sized := need (yes (no queues)) (pass (no queues) (need queues qs));
+    pass (yes (yes (yes ns))) (pass (yes (yes ns)) (pass (yes ns) (pass ns sized)))
+
+# Observe submission rather than completion: short grants reject the
+# exact request before the offer. Both commands keep distinct identities;
+# the pre-exit firmware branch is opaque in this observation.
+def NvBeforeIssue : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sub shr op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R) (offer : V -> V -> V -> R)
+    (ctx off dst bytes : V) (P : R -> Prop)
+    (firm : R)
+    (gate : P (
+      let z := lit 0x0;
+      let stop := ret z;
+      read ctx z (fun (len : V) => read ctx (lit 0x8) (fun (base : V) =>
+        read ctx (lit 0x10) (fun (endp : V) =>
+          let raw := fun (cmd : V) => width ctx (fun (n : V) =>
+            lt n bytes stop (offer ctx cmd (shr (plus base off) (lit 0x9))));
+          let path := fun (cmd : V) => read (plus ctx (lit 0x87000)) z (fun (p : V) =>
+            eq p z (raw cmd) firm);
+          let legal := eq bytes (lit 0x1000) (path (lit 0x5))
+            (eq bytes (lit 0x10000) (path (lit 0x6)) stop);
+          let aligned := eq (op (op base off) (lit 0xfff)) z legal stop;
+          lt endp base stop (lt (sub endp base) len stop
+            (lt len off stop (lt (sub len off) bytes stop aligned)))))))),
+  P (Plan_diskWindow V R lit ret eq lt plus sub op op op op op op shr
+    read read read read read read write write write write copy
+    (fun (a b c d : V) (k : V -> R) => firm)
+    (fun (p kind lba : V) (k : V -> R) => offer p kind lba) width ctx off dst bytes)
+
+theorem nvBeforeIssue : NvBeforeIssue :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sub shr op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (width : V -> (V -> R) -> R) (offer : V -> V -> V -> R)
+    (ctx off dst bytes : V) (P : R -> Prop)
+    (firm : R)
+    (gate : P (
+      let z := lit 0x0;
+      let stop := ret z;
+      read ctx z (fun (len : V) => read ctx (lit 0x8) (fun (base : V) =>
+        read ctx (lit 0x10) (fun (endp : V) =>
+          let raw := fun (cmd : V) => width ctx (fun (n : V) =>
+            lt n bytes stop (offer ctx cmd (shr (plus base off) (lit 0x9))));
+          let path := fun (cmd : V) => read (plus ctx (lit 0x87000)) z (fun (p : V) =>
+            eq p z (raw cmd) firm);
+          let legal := eq bytes (lit 0x1000) (path (lit 0x5))
+            (eq bytes (lit 0x10000) (path (lit 0x6)) stop);
+          let aligned := eq (op (op base off) (lit 0xfff)) z legal stop;
+          lt endp base stop (lt (sub endp base) len stop
+            (lt len off stop (lt (sub len off) bytes stop aligned)))))))) => gate

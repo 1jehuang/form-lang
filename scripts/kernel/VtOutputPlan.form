@@ -1,0 +1,99 @@
+import Words
+
+# The decoder consumes one octet. A non-final invalid parameter taints
+# the whole sequence; only a fresh introducer can start a valid one.
+def VtOutput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (action : V -> V -> V -> V -> (V -> R) -> R)
+    (put : V -> (V -> R) -> R)
+    (digit : V -> V -> V -> R)
+    (session grid c : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let align := lit 0x8;
+  let aux := lit 0x10;
+  let done := ret z;
+  let ignore := fun (discard : V) => done;
+  let s := plus session (lit 0x140);
+  let mark := fun (mode : V) => write64 s z mode done;
+  let reject := mark (lit 0x4);
+  let reset := mark z;
+  let print := put c ignore;
+  let left := action grid (lit 0x44) one z ignore;
+  let enter := eq c (lit 0x5b) (write64 s align z (write64 s aux z (mark two))) reset;
+  let execute := read64 s align (fun (a : V) => read64 s aux (fun (b : V) =>
+    action grid c a b ignore));
+  let csi := fun (mode : V) =>
+    let x := sat c (lit 0x30);
+    let p := plus s align;
+    let update := eq mode two (digit s p x) (digit s (plus p align) x);
+    let decimal := lt c (lit 0x30) reject (lt (lit 0x39) c reject update);
+    let parameter := eq c (lit 0x3b) (eq mode two (mark three) reject) decimal;
+    let dispatch := write64 s z z (lt three mode done (lt (lit 0x7e) c done execute));
+    lt c (lit 0x40) (lt three mode done parameter) dispatch;
+  let parse := read64 s z (fun (mode : V) =>
+    eq mode z print (eq mode one enter (csi mode)));
+  eq c (lit 0x1b) (mark one) (eq c (lit 0x18) reset (eq c (lit 0x1a) reset
+    (eq c (lit 0x7f) done (eq c align left (lt c (lit 0x20) print parse)))))
+
+def VtDigit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (action : V -> V -> V -> V -> (V -> R) -> R)
+    (put : V -> (V -> R) -> R)
+    (digit : V -> V -> V -> R)
+    (session grid s p x : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  read64 p z (fun (a : V) =>
+    lt (lit 0x3e7) a (write64 s z (lit 0x4) done)
+      (write64 p z (plus (mul a (lit 0xa)) x) done))
+
+# With the decimal bound rule, the only continuation allowed to publish a
+# digit has an old operand <= 999. The other branch must invalidate the
+# escape without touching the operand or dispatching an action.
+def VtDigitBound : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (action : V -> V -> V -> V -> (V -> R) -> R)
+    (put : V -> (V -> R) -> R)
+    (digit : V -> V -> V -> R)
+    (session grid s p x : V) (S : R -> Prop) (Fits : V -> Prop)
+    (inspect : forall (k : V -> R), (forall (a : V), S (k a)) -> S (read64 p (lit 0x0) k))
+    (limit : forall (a : V) (pass : R), (Fits a -> S pass) ->
+      S (lt (lit 0x3e7) a (write64 s (lit 0x0) (lit 0x4) (ret (lit 0x0))) pass))
+    (commit : forall (a : V), Fits a -> S (write64 p (lit 0x0)
+      (plus (mul a (lit 0xa)) x) (ret (lit 0x0)))),
+  S (VtDigit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    action put digit session grid s p x)
+
+theorem VtDigitChecked : VtDigitBound :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (action : V -> V -> V -> V -> (V -> R) -> R)
+    (put : V -> (V -> R) -> R)
+    (digit : V -> V -> V -> R)
+    (session grid s p x : V) (S : R -> Prop) (Fits : V -> Prop)
+    (inspect : forall (k : V -> R), (forall (a : V), S (k a)) -> S (read64 p (lit 0x0) k))
+    (limit : forall (a : V) (pass : R), (Fits a -> S pass) ->
+      S (lt (lit 0x3e7) a (write64 s (lit 0x0) (lit 0x4) (ret (lit 0x0))) pass))
+    (commit : forall (a : V), Fits a -> S (write64 p (lit 0x0)
+      (plus (mul a (lit 0xa)) x) (ret (lit 0x0)))) =>
+  let z := lit 0x0;
+  let invalid := write64 s z (lit 0x4) (ret z);
+  let next := fun (a : V) => write64 p z (plus (mul a (lit 0xa)) x) (ret z);
+  inspect (fun (a : V) => lt (lit 0x3e7) a invalid (next a))
+    (fun (a : V) => limit a (next a) (commit a))

@@ -1,0 +1,122 @@
+import Words
+
+def Plan_fwSum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R)
+    (p len : V) : R :=
+  again p len (lit 0x0)
+
+def Plan_fwSum_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R)
+    (p len acc : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  read8 p z (fun (b : V) =>
+    let total := plus acc b;
+    let left := sat len one;
+    eq left z (eq (band total (lit 0xff)) z (ret one) (ret z))
+      (again (plus p one) left total))
+
+def Plan_fwFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R)
+    (row n : V) : R :=
+  again row n (lit 0x0)
+
+def Plan_fwFind_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R)
+    (row n ptr : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let left := sat n (lit 0x1);
+  let advance := fun (found : V) => eq left z (ret found)
+    (again (plus row (lit 0x18)) left found);
+  let hit := eq ptr z (read64 row (lit 0x10) (fun (p : V) =>
+    eq p z bad (advance p))) bad;
+  let miss := advance ptr;
+  read64 row z (fun (lo : V) => eq lo (lit 0x11d3e4f18868e871)
+    (read64 row (lit 0x8) (fun (hi : V) => eq hi (lit 0x81883cc7800022bc) hit miss)) miss)
+
+def Plan_fwChecks (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sum : V -> V -> (V -> R) -> R)
+    (ptr : V) : R :=
+  let bad := ret (lit 0x0);
+  let xsdt := read64 ptr (lit 0x18) (fun (p : V) => ret p);
+  let full := sum ptr (lit 0x24) (fun (b : V) => eq b (lit 0x1) xsdt bad);
+  sum ptr (lit 0x14) (fun (a : V) => eq a (lit 0x1) full bad)
+
+def Plan_fwRsdp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (checks : V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (map bytes stride ptr : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let size := lit 0x24;
+  let finish := checks ptr (fun (p : V) => ret p);
+  let tail := read16 ptr (lit 0x22) (fun (x : V) => eq x z finish bad);
+  let reserved := read8 ptr (lit 0x21) (fun (x : V) => eq x z tail bad);
+  let length := read32 ptr (lit 0x14) (fun (x : V) => eq x size reserved bad);
+  let revision := read8 ptr (lit 0xf) (fun (x : V) => eq x (lit 0x2) length bad);
+  let header := read64 ptr z (fun (x : V) => eq x (lit 0x2052545020445352) revision bad);
+  span map bytes stride ptr size (fun (ok : V) => eq ok (lit 0x1) header bad)
+
+def Plan_fwRoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> V -> (V -> R) -> R)
+    (rsdp : V -> V -> V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (sys map bytes stride : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let select := fun (ptr : V) => eq ptr z bad (rsdp map bytes stride ptr (fun (x : V) => ret x));
+  let array := fun (n : V) => read64 sys (lit 0x70) (fun (row : V) =>
+    let covered := span map bytes stride row (mul n (lit 0x18))
+      (fun (ok : V) => eq ok (lit 0x1) (find row n select) bad);
+    eq row z bad (eq (band row (lit 0x7)) z covered bad));
+  read64 sys (lit 0x68) (fun (n : V) => eq n z bad (lt n (lit 0x101) (array n) bad))
+
+# Preserve the complete symbolic call tree, including both failure exits.
+def FwChecksumVeto : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (sum read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (ptr : V) (P : R -> Prop),
+  P (sum ptr (lit 0x14) (fun (a : V) => eq a (lit 0x1)
+    (sum ptr (lit 0x24) (fun (b : V) => eq b (lit 0x1)
+      (read ptr (lit 0x18) (fun (x : V) => ret x)) (ret (lit 0x0)))) (ret (lit 0x0)))) ->
+  P (Plan_fwChecks V R lit ret eq eq op op op op op op op op op
+    read read read read read read write write write write sum ptr)
+
+theorem fwChecksumVeto : FwChecksumVeto :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (sum read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (ptr : V) (P : R -> Prop)
+    (h : P (sum ptr (lit 0x14) (fun (a : V) => eq a (lit 0x1)
+      (sum ptr (lit 0x24) (fun (b : V) => eq b (lit 0x1)
+        (read ptr (lit 0x18) (fun (x : V) => ret x)) (ret (lit 0x0)))) (ret (lit 0x0))))) => h

@@ -136,6 +136,7 @@ class Admission(unittest.TestCase):
                      host / 'BankService.form', host / 'BankServiceData.form', host / 'BankServicePump.form',
                      host / 'BankServiceQuantum.form', host / 'LaunchTimer.form', host / 'BankQuantum.form',
                      host / 'BankNeutral.form', host / 'LaunchCheckRun.form',
+                     host / 'HostFilter.form', host / 'HostFilterFlow.form', host / 'HostFilterLaw.form',
                      host / 'BankConfined.form', host / 'BankWords.form',
                      host / 'BankMapped.form', host / 'BankPlaced.form',
                      host / 'bank-quote.awk', host / 'launcher.sh', host / 'launcher.sha256'):
@@ -149,8 +150,62 @@ class Admission(unittest.TestCase):
                 self.assertEqual(prior.read_bytes(), b'prior')
                 path.write_bytes(original)
 
+    def test_filter_tape(self):
+        # A consistent change to the shared tape passes the installation
+        # law, but must not inherit approval for the reviewed program.
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'HostFilter.form', '0x8000000000000006 240', '0x7fff000000000006 240')
+        change(src / 'HostFilterFlow.form', '(lit 0xf0) (lit 0x8000000000000006)',
+               '(lit 0xf0) (lit 0x7fff000000000006)')
+        self.reject_rewritten_contract(src, 'HostFilter.form')
+
+    def test_filter_installation(self):
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'HostFilter.form', 'if rc != 0 goto bad\nrc = call bankDrive',
+               'if rc != 1 goto bad\nrc = call bankDrive')
+        change(src / 'HostFilterFlow.form', 'eq rc z start bad', 'eq rc one start bad')
+        run(src, self.compiler, '--check', 'HostFilterFlow.form')
+        run(src, self.compiler, '--assembly', '--architecture', repin(src), 'HostFilter.form',
+            'wrong.s', bad='declaration HostDriveChecked failed type checking')
+        self.assertFalse((src / 'wrong.s').exists())
+
+    def test_erased_volume(self):
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'BankVolume.form', 's = addr bankVolumeB\ngoto request', 's = addr bankVolumeA\ngoto request')
+        change(src / 'BankVolumeFlow.form', 'request bankVolumeB', 'request bankVolumeA')
+        run(src, self.compiler, '--check', 'BankVolumeFlow.form')
+        run(src, self.compiler, '--assembly', '--architecture', repin(src), 'BankVolume.form',
+            'wrong.s', bad='invalid, cyclic or excessive architecture flow')
+        self.assertFalse((src / 'wrong.s').exists())
+
+    def test_right_volume_ownership(self):
+        # Substituting A for B outright erases a flow parameter, so the
+        # structural check rejects it before either owner law. Keep B live
+        # (under a wrong owner), but make the two valid owners share A.
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'BankVolume.form', 'if owner != 1 goto bad\ns = addr bankVolumeB\ngoto request',
+               'if owner == 1 goto first\nif owner != 2 goto bad\ns = addr bankVolumeB\ngoto request')
+        change(src / 'BankVolumeFlow.form', 'eq owner (lit 0x1) (request bankVolumeB) bad',
+               'eq owner (lit 0x1) (request bankVolumeA) (eq owner (lit 0x2) (request bankVolumeB) bad)')
+        # Transport only the dead branch of the left proof. Neither
+        # proposition nor the right proof is changed.
+        change(src / 'BankVolumeLaw.form', 'eq (lit 0x0) (lit 0x1) (request bankVolumeB) bad',
+               'eq (lit 0x0) (lit 0x1) (request bankVolumeA) (eq (lit 0x0) (lit 0x2) (request bankVolumeB) bad)')
+        run(src, self.compiler, '--check', 'BankVolumeFlow.form')
+        run(src, self.compiler, '--assembly', '--architecture', repin(src), 'BankVolume.form',
+            'wrong.s', bad='declaration bankVolumeRight failed type checking')
+        self.assertFalse((src / 'wrong.s').exists())
+
     def test_semantics_not_only_digests(self):
         cases = [
+            ('BankVolume', 'if owner == 0 goto first\nif owner != 1 goto bad\ns = addr bankVolumeB\ngoto request',
+             'if owner == 1 goto first\nif owner != 0 goto bad\ns = addr bankVolumeB\ngoto request',
+             'BankVolumeFlow', 'eq owner (lit 0x0) (request bankVolumeA)\n    (eq owner (lit 0x1)',
+             'eq owner (lit 0x1) (request bankVolumeA)\n    (eq owner (lit 0x0)', 'bankVolumeLeft'),
             ('BankMatch', 'i = 0', 'i = 1', 'BankMatchFlow',
              'scan image reference (lit 0x0)', 'scan image reference (lit 0x1)', 'bmEnter'),
             ('BankCut', 'x = x & 0x700', 'x = x & 0x500', 'BankCutFlow',
@@ -289,7 +344,7 @@ class Admission(unittest.TestCase):
             ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
              '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
             ('BankMapFlow', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
-            ('BankMapFlow', '(lit 0x248000) (plus ram start)', '(lit 0x248000) (plus ram z)', None),
+            ('BankMapFlow', '(lit 0x23c000) (plus ram start)', '(lit 0x23c000) (plus ram z)', None),
         ]:
             with self.subTest(mutation=new):
                 src = self.fresh() / 'src'
@@ -344,7 +399,8 @@ class Admission(unittest.TestCase):
         # Every stage of the owner exchange and reset is checked in both runs.
         for module, law, edits in [
             ('BankCpuFlow.form', 'bankExchangePair', [
-                ('(check (lit 0x16f000) load)', '(fun (v : V) => load)'),
+                ('(check (lit 0x17b000) load)', '(fun (v : V) => load)'),
+                ('(check (lit 0x17b000) load)', '(check (lit 0x16f000) load)'),
                 ('(switch (lit 0x18) segA segB one)', '(switch (lit 0x18) segB segA one)'),
                 ('(switch (lit 0x10) segB segA z)', '(switch (lit 0x10) segB segA one)'),
                 ('(check z publish)', '(check one publish)'),
@@ -515,9 +571,10 @@ class Admission(unittest.TestCase):
         turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
         volume = ('(same cmd (lit 0xf1200000) -> BVCWorld V S lit plus (bxGet V S plus view) '
                   '(bxPut V S plus poke) disk same less mine other stable volA volB who '
-                  '(plus base (lit 0x2e8000))) -> ')
+                  '(plus base (lit 0x2f4000))) -> ')
         for name, source, old, new, root, law in [
-            ('record', plan, '(plus base (lit 0x2e8000))', 'base', runs, 'bhRoute'),
+            ('relocated', plan, '(lit bankDeviceOffset)', '(lit 0x2e8000)', runs, 'bhRoute'),
+            ('record', plan, '(plus base (lit bankDeviceOffset))', 'base', runs, 'bhRoute'),
             ('account', plan, '(volume owner (plus', '(volume base (plus', runs, 'bhRoute'),
             ('mailbox', plan, '(data owner base cmd', '(data owner owner cmd', runs, 'bhRoute'),
             ('route', plan, 'eq cmd (lit 0xf1200000) (volume', 'eq cmd cmd (volume', runs, 'bhRoute'),
@@ -586,8 +643,14 @@ class Admission(unittest.TestCase):
         for name, source, old, new, root, law in [
             ('word', plan, 'let ready := write64 s (lit 0x48) one (ret one)',
              'let ready := write64 s (lit 0x8) one (ret one)', state, 'bankSeedPair'),
-            ('peer', plan, 'copy blank (plus a (lit 0x16d000))',
-             'copy blank (plus b (lit 0x16d000))', state, 'bankSeedPair'),
+            ('globals', plan, 'copy blank (plus a (lit 0x179000))',
+             'copy blank (plus a (lit 0x16d000))', state, 'bankSeedPair'),
+            ('arena', plan, 'let low := lit 0x1c4000',
+             'let low := lit 0x1b8000', state, 'bankSeedPair'),
+            ('extent', plan, 'base (lit 0x23c000)',
+             'base (lit 0x248000)', state, 'bankSeedPair'),
+            ('peer', plan, 'copy blank (plus a (lit 0x179000))',
+             'copy blank (plus b (lit 0x179000))', state, 'bankSeedPair'),
             ('length', plan, '(sat endp limit) (fun (x : V) => selectors)',
              'top (fun (x : V) => selectors)', state, 'bankSeedPair'),
             ('stop', plan, 'stop cpu run regs (check one (read64 base z image))',
@@ -678,6 +741,19 @@ class Admission(unittest.TestCase):
         record = int(re.search(r'^([a-f0-9]+) B burstRecord$', table, re.M)[1], 16)
         change(q / 'BankMailbox.form', f'def bdtOffset : W64 := {record:#x}',
                f'def bdtOffset : W64 := {record + 4096:#x}')
+        run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
+
+    def test_stale_device_record(self):
+        # A stale vault address must fail even after source closure repinning.
+        src = self.fresh() / 'src'
+        shutil.copytree(self.src, src)
+        change(src / 'BankIO.form', 'base + 0x2f4000', 'base + 0x2e8000')
+        change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x2f4000',
+               'bankDeviceOffset : W64 := 0x2e8000')
+        run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form',
+            bad='declaration bankRequestRoute failed type checking')
+        q = self.quote()
+        shutil.copyfile(src / 'BankMailbox.form', q / 'BankMailbox.form')
         run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
 
     def test_storage(self):

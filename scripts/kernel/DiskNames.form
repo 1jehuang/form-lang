@@ -3,7 +3,7 @@ import DiskRightsPlan
 import DiskUtfPlan
 system implements EfiProfile
 
-# Strict order from dtNode. The insertion point stays in [lo,hi].
+# Nondecreasing IDs from dtNode. The insertion point stays in [lo,hi].
 proc dtFind h id
 local count lo hi mid row x base
 if id < 257 goto bad
@@ -123,34 +123,53 @@ return 1
 end
 
 proc dtRef h id parent p n
-local row idx len size x src dst
+local row idx len size x src dst owner count seen
 if n < 11 goto bad
-if 265 < n goto bad
-len = load16 p 8
-size = len + 10
-if size != n goto bad
 idx = load64 p 0
-row = load64 h 32
+owner = load64 h 32
 if id == 256 goto root
 if id < 257 goto bad
 if parent < 256 goto bad
 if idx < 2 goto bad
-if row == 0 goto bad
-x = load64 row 0
+if owner == 0 goto bad
+x = load64 owner 0
 if x != id goto bad
-x = load64 row 56
-if x != 0 goto bad
+count = load64 owner 80
+if 128 < count goto bad
+scan:
+len = load16 p 8
+size = len + 10
+if n < size goto bad
 src = p + 10
 x = call dtValid src len
 if x != 1 goto bad
+seen = load64 owner 96
+if seen >= count goto bad
+row = seen << 13
+row = owner + row
+x = load64 row 56
+if x != 0 goto bad
 dst = row + 128
 x = call dtCopyName dst src len
 store64 row parent 8
 store64 row idx 16
 store64 row len 24
 store64 row 1 56
+seen = seen + 1
+store64 owner seen 96
+n = n - size
+if n == 0 goto done
+if n < 11 goto bad
+p = p + size
+idx = load64 p 0
+if idx < 0x2 goto bad
+goto scan
+done:
 return 1
 root:
+if n != 12 goto bad
+len = load16 p 8
+row = owner
 if row != 0 goto bad
 if parent != 256 goto bad
 if idx != 0 goto bad
@@ -245,8 +264,30 @@ bad:
 return 0
 end
 
+# First exact match wins, even if its direction flag is already spent.
+proc dtMatch row count parent name len
+local x dst
+scan:
+if count == 0 goto bad
+x = load64 row 8
+if x != parent goto next
+x = load64 row 24
+if x != len goto next
+dst = row + 128
+x = call dtEqual name dst len
+if x == 1 goto found
+next:
+count = count - 1
+row = row + 8192
+goto scan
+found:
+return row
+bad:
+return 0
+end
+
 proc dtPeer h key p n
-local id row len x y tag src dst kind off flags
+local id row len x y tag src dst kind off flags count
 if n < 31 goto bad
 if 285 < n goto bad
 len = load16 p 27
@@ -261,19 +302,29 @@ if x != 0 goto bad
 id = load64 p 0
 row = call dtFind h id
 if row == 0 goto bad
+count = load64 row 80
+if 128 < count goto bad
+if count == 1 goto single
+src = p + 30
+y = load64 key 0
+row = call dtMatch row count y src len
+if row == 0 goto bad
+goto matched
+single:
 x = load64 row 24
 if x != len goto bad
 x = load64 row 8
 y = load64 key 0
 if x != y goto bad
-x = load64 row 32
-tag = load8 p 29
-y = call dtType x tag
-if y != 1 goto bad
 src = p + 30
 dst = row + 128
 x = call dtEqual src dst len
 if x != 1 goto bad
+matched:
+x = load64 row 32
+tag = load8 p 29
+y = call dtType x tag
+if y != 1 goto bad
 kind = load8 key 8
 off = load64 key 9
 flags = load64 row 56

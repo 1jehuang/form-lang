@@ -1,0 +1,88 @@
+import Words
+
+# First 16 KiB of the free MiB past the complete eager index; the next
+# 32 bytes hold one untrusted child descriptor, never a host pointer.
+def bcSave : W64 := 0x8700000
+def bcSpan : W64 := 0x4000
+theorem bcSaveChecked : WSame (wOr bcSave 0x3fff) 0x8703fff := wSelf 0x8703fff
+theorem bcSlotChecked : WSame (wOr (wOr bcSave bcSpan) 0x1f) 0x870401f := wSelf 0x870401f
+
+# Modal transfer over the actual post-descent continuation: regardless
+# of the descent result, restore executes before either terminal arm.
+def bcResume (V R : Type1) (copy : V -> V -> V -> (V -> R) -> R)
+    (dest src n : V) (result : R) : R :=
+  copy dest src n (fun (ignored : V) => result)
+
+def BcRestore : Prop := forall (V R : Type1) (copy : V -> V -> V -> (V -> R) -> R)
+    (dest src n : V) (result : R) (P : R -> Prop),
+  (forall (k : V -> R), P (copy dest src n k)) -> P (bcResume V R copy dest src n result)
+
+theorem bcRestoreChecked : BcRestore :=
+  fun (V R : Type1) (copy : V -> V -> V -> (V -> R) -> R)
+    (dest src n : V) (result : R) (P : R -> Prop)
+    (restored : forall (k : V -> R), P (copy dest src n k)) =>
+      restored (fun (ignored : V) => result)
+
+def BcBegin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (choose : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check fetch : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx target slot : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let s := plus ctx (lit 0x34000);
+  let start := read64 s (lit 0x88) (fun (addr : V) =>
+    read64 s (lit 0x90) (fun (gen : V) =>
+    read64 s (lit 0x98) (fun (level : V) =>
+      eq level z no (lt (lit 0x7) level no
+        (visit ctx target slot addr gen level z (lit 0xffffffffffffffff))))));
+  read64 s (lit 0xc0) (fun (h : V) => eq h z no
+    (read64 ctx (lit 0x38) (fun (size : V) => eq size (lit bcSpan) start no)))
+
+def BcVisit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (choose : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check fetch : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (visit : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx target slot addr gen level lo hi : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let publish := write64 ctx (lit 0x8a8) lo (write64 ctx (lit 0x8b0) hi (ret one));
+  let advance := read64 slot z (fun (child : V) =>
+    read64 slot (lit 0x8) (fun (birth : V) =>
+    read64 slot (lit 0x10) (fun (left : V) =>
+    read64 slot (lit 0x18) (fun (right : V) =>
+      visit ctx target slot child birth (sat level one) left right))));
+  let load := fetch ctx addr gen level (lit 0x7) (fun (node : V) =>
+    eq node z no (eq level z
+      (check ctx node target lo hi (fun (ok : V) => eq ok one publish no))
+      (choose node target lo hi gen slot (fun (ok : V) => eq ok one advance no))));
+  let debit := lit 0x8b8;
+  read64 ctx debit (fun (fuel : V) => eq fuel z no
+    (lt (lit 0x400) fuel no (write64 ctx debit (sat fuel one) load)))
+
+def BcFetch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dive copy : V -> V -> V -> (V -> R) -> R)
+    (ctx target : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let leaf := plus ctx (lit 0x30000);
+  let spare := plus ctx (lit bcSave);
+  let size := lit bcSpan;
+  let bad := write64 ctx (lit 0x890) (lit 0x10001)
+    (write64 ctx (lit 0x8a8) z (write64 ctx (lit 0x8b0) z (ret z)));
+  copy spare leaf size (fun (saved : V) =>
+    dive ctx target (plus spare size) (fun (ok : V) =>
+      bcResume V R copy leaf spare size (eq ok one (ret one) bad)))

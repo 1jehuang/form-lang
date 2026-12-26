@@ -1,0 +1,124 @@
+import WallAttachPlan
+system implements EfiProfile
+# Disposable fixed Q35 TCG only. Zero ignores other BDFs, one poisons
+# the scan. Only the expected location receives config reads.
+proc wallPick base w h query
+local x io fn slot seg bus dev func target
+slot = w + 24
+store64 w 0 24
+x = call efiInvoke query h w slot 0 0
+if x != 0 goto bad
+io = load64 w 24
+x = call efiVideoRange base io 160 7
+if x != 1 goto bad
+fn = load64 io 112
+x = call efiVideoRange base fn 1 0
+if x != 1 goto bad
+seg = w + 32
+bus = w + 40
+dev = w + 48
+func = w + 56
+store64 w 0xffffffffffffffff 32
+store64 w 0xffffffffffffffff 40
+store64 w 0xffffffffffffffff 48
+store64 w 0xffffffffffffffff 56
+x = call efiInvoke fn io seg bus dev func
+if x != 0 goto bad
+x = load64 w 32
+if x != 0 goto bad
+bus = load64 w 40
+if bus > 255 goto bad
+dev = load64 w 48
+if dev > 31 goto bad
+func = load64 w 56
+if func > 7 goto bad
+if bus != 0 goto ignore
+if dev != 9 goto ignore
+if func != 0 goto ignore
+fn = load64 io 48
+x = call efiVideoRange base fn 1 0
+if x != 1 goto bad
+target = w + 64
+store64 w 0 64
+store64 w 0 88
+x = call efiInvoke fn io 2 0 8 target
+if x != 0 goto bad
+x = load32 w 64
+if x != 0x00051b36 goto bad
+x = load32 w 88
+if x != 12 goto bad
+x = load32 w 92
+if x != 128 goto bad
+x = load16 w 68
+x = x & 4
+if x != 0 goto bad
+return io
+ignore:
+return 0
+bad:
+return 1
+end
+
+# Reuse retired route scratch. Do not publish to the handoff.
+proc wallAttach boot base
+local w locate query size buf x n chosen h io fn target
+x = load64 base 240
+if x < 40 goto bad
+if x > 52 goto bad
+x = call efiVideoRange base boot 240 7
+if x != 1 goto bad
+locate = load64 boot 176
+x = call efiVideoRange base locate 1 0
+if x != 1 goto bad
+query = load64 boot 152
+x = call efiVideoRange base query 1 0
+if x != 1 goto bad
+w = base + 0x11000
+store64 w 0x4ca568b84cf5b200
+store64 w 0x9a02503f3eb2ec9e 8
+store64 w 1024 16
+size = w + 16
+buf = w + 256
+x = call efiInvoke locate 2 w 0 size buf
+if x != 0 goto bad
+n = load64 w 16
+if n == 0 goto bad
+if n > 1024 goto bad
+x = n & 7
+if x != 0 goto bad
+chosen = 0
+# cut scan base w query buf n chosen
+scan:
+if n == 0 goto done
+h = load64 buf
+if h == 0 goto bad
+io = call wallPick base w h query
+if io == 0 goto next
+if io == 1 goto bad
+if chosen != 0 goto bad
+chosen = io
+next:
+buf = buf + 8
+n = n - 8
+goto scan
+done:
+if chosen == 0 goto bad
+fn = load64 chosen 120
+x = call efiVideoRange base fn 1 0
+if x != 1 goto bad
+x = call efiInvoke fn chosen 2 512 0 0
+if x != 0 goto bad
+fn = load64 chosen 48
+x = call efiVideoRange base fn 1 0
+if x != 1 goto bad
+target = w + 64
+store64 w 0 64
+x = call efiInvoke fn chosen 1 4 1 target
+if x != 0 goto bad
+x = load16 w 64
+x = x & 6
+if x != 2 goto bad
+return 1
+bad:
+return 0
+end

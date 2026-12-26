@@ -6,6 +6,7 @@ system implements EfiProfile
 # tables and honors the UEFI x64 service contracts. These checks are not
 # pointer authentication. We never allocate from a memory-map observation.
 const EfiBad 0x8000000000000002
+const EfiUnsupported 0x8000000000000003
 const EfiNoRoom 0x8000000000000009
 # The checked low window is [1 MiB, 3 MiB), 512 UEFI pages. It includes
 # the zero-initialized region. Neither the entry nor the high arena moves.
@@ -67,8 +68,9 @@ store32 table 0 Initial_unused
 return 0
 end
 
-# Only a complete, nonempty version-1 snapshot may supply a map key.
-proc efiSnapshot get work buffer
+# Only a complete version-1 map and the ACPI tables backed by this map
+# may authorize its key. Status 2 is unsupported board, never success.
+proc efiSnapshot get work buffer systemTable
 local status n stride x size key width version
 store64 work EfiMapCapacity EfiWork_bytes
 store64 work 0 EfiWork_key
@@ -93,24 +95,31 @@ x = n % stride
 if x != 0 goto bad
 # Both attempts must establish coverage before presenting the key.
 x = call efiInventory buffer n stride
-return x
+if x != 1 goto bad
+x = call fwBoard systemTable buffer n stride
+if x != 1 goto unsupported
+return 1
+unsupported:
+return 2
 bad:
 return 0
 end
 
 # No allocation, console operation or other firmware call between the last
 # snapshot and ExitBootServices. Retry one stale key with a fresh map.
-proc efiEnd handle work base get leave
+proc efiEnd handle work base get leave systemTable
 local buffer ok key status
 buffer = base + 4096
-ok = call efiSnapshot get work buffer
+ok = call efiSnapshot get work buffer systemTable
 if ok == 0 goto before
+if ok != 1 goto unsupported
 key = load64 work EfiWork_key
 status = call efiInvoke leave handle key 0 0 0
 if status == 0 goto enter
 if status != EfiBad goto stop
-ok = call efiSnapshot get work buffer
+ok = call efiSnapshot get work buffer systemTable
 if ok == 0 goto stop
+if ok != 1 goto stop
 key = load64 work EfiWork_key
 status = call efiInvoke leave handle key 0 0 0
 if status != 0 goto stop
@@ -125,12 +134,15 @@ stop:
 call efiStop
 before:
 return 0
+unsupported:
+return 2
 end
 
 # AllocateAddress reserves the exact supervisor window. AllocateMaxAddress
 # places a contiguous 192 MiB arena below 3 GiB. Both calls use LoaderData.
 proc efiLoad handle systemTable bundle work
-local boot ok alloc free get leave len extent src expected status ptr base
+local boot ok alloc free get leave len extent src expected status ptr base reason
+reason = EfiNoRoom
 if handle == 0 goto bad
 len = load64 bundle EfiBundle_moduleSize
 if len == 0 goto bad
@@ -169,6 +181,10 @@ if base > 0xb4000000 goto release
 ok = base & 4095
 if ok != 0 goto release
 call efiStage base bundle len
+# EfiEntry stored the zero-extended address width in this scratch slot.
+# Read before the first memory-map request; the supervisor checks it again.
+ptr = load32 work EfiWork_version
+store64 base ptr 240
 # Copy only well-formed loaded-image arguments while firmware owns them.
 ok = call efiOptions boot handle base
 if ok != 1 goto release
@@ -179,17 +195,22 @@ src = base + 0x111000
 status = call efiRamdisk boot ptr src len
 status = call dtProbe boot base len status
 store64 base status 200
+# Resolve the PCI route while the services and reusable scratch are
+# available. An incomplete scan leaves an invalid selector, not absence.
+call pciRoute boot base
 # Optional GOP discovery is the last protocol lookup. No firmware call
 # may invalidate the map key after efiEnd takes its final snapshot.
 call efiVideo boot base
-call efiEnd handle work base get leave
+ok = call efiEnd handle work base get leave systemTable
+if ok != 2 goto release
+reason = EfiUnsupported
 release:
 call efiInvoke free base EfiPageCount 0 0 0
 releaseLow:
 ptr = load64 work EfiWork_low
 call efiInvoke free ptr EfiImagePages 0 0 0
 noRoom:
-return EfiNoRoom
+return reason
 bad:
 return EfiBad
 end

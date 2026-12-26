@@ -100,6 +100,94 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_relocated_visit_stack(self):
+        # The 176-byte visit frame straddles the *byte* carry below
+        # 0x1c4000. Restore the previous page byte one operand at a time,
+        # without changing the slot, displacement, or arithmetic laws.
+        cases = []
+        for index in range(22):
+            low = (-8 * index) & 255
+            offset = 8 * (21 - index)
+            start = f'sub b{low:02x}'
+            before, after = ('b10', 'b40') if not index else ('b0f', 'b3f')
+            cases.append(('RequireVisitStorage', 'VisitPosition',
+                          f'{start} {after} b08 bf8', f'{start} {before} b08 bf8',
+                          f'qFrame{index + 1}'))
+            cases.append(('RequireVisitStorage', 'VisitPosition',
+                          f'add b50 b3f b{offset:02x}', f'add b50 b0f b{offset:02x}',
+                          f'qShifted{index + 1}'))
+        self.check_mutations(cases)
+
+    def test_relocated_branch_witnesses(self):
+        # Previous sites still encode legal words. Neither an old PC nor
+        # its old helper displacement proves the decision at the new PC.
+        self.check_mutations([
+            ('PageSolver', 'PageTargets', 'forward bba b64 b6e',
+             'forward b26 b64 b6e', 'jBranches'),
+            ('PageSolver', 'PageTargets', 'backward b08 b64 b38 ba2',
+             'backward b08 b64 bcc ba2', 'jRootTarget'),
+            ('PageLimitRun', 'PageRejects', 'forward b65 b63 b15',
+             'forward bd1 b62 b15', 'jRejects'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b4b bce',
+             'ahead bf0 b24 b10 bc3 bcc', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'back11 b48 bf3 bce',
+             'back11 bc0 bf1 bce', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b4b bce',
+             'ahead bf0 b24 b10 b0e bcf', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'back11 b48 bf3 bce',
+             'back11 b0b bf4 bce', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b29 b0c',
+             'ahead b5e b16 b10 ba2 b09 b0c', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 b52 b07',
+             'ahead b0a b1e b10 bd4 b32 b07', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b25 bf3 b11 bdb bbc b0d',
+             'ahead bcc bf2 b11 b34 b9d b0d', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b28 b0e',
+             'ahead ba0 b17 b10 b60 b08 b0e', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde b70 b17 bba b00 b00',
+             'ahead bde b50 b17 bba b00 b00', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b25 bf3 b11 bdb bbc',
+             'ahead bcc bf2 b11 b18 b9c', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b10 be6',
+             'ahead b63 b17 b10 bd3 be6', 'tRelocate'),
+            # Previous admitted image: every moved task call, RIP load and edge.
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b4b bce b01',
+             'ahead bf0 b24 b10 bf2 bcd b01', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'back11 b48 bf3 bce bff',
+             'back11 bef bf2 bce bff', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b25 bf3 b11 bdb bbc b0d',
+             'ahead bcc bf2 b11 b34 bbd b0d', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b10 be6 b01',
+             'ahead b63 b17 b10 bb7 be5 b01', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'back11 b88 bfd b8e bf5',
+             'back11 b2f bfd b8e bf5', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bcc bfd b11 b09 b00 b00',
+             'ahead b73 bfd b11 b09 b00 b00', 'tRelocate'),
+        ])
+
+    def test_typed_jump_completions(self):
+        # Swap two V arguments only in the callback used by this cut.
+        trace = (CHECK.parent / 'BindFlatTrace.form').read_text()
+        for branch, module, call in [
+            ('Move_variable', 'Reindex', 'tail pool p q j'),
+            ('Move_changed', 'Reindex', 'tail pool p q j'),
+            ('Move_right', 'Reindex', 'opMove p q j l g'),
+            ('Match_binder', 'Equality', 'opCompareFun p q j l'),
+            ('Judge_witness', 'Replay', 'opInfer p q j'),
+        ]:
+            with self.subTest(branch=branch):
+                plan = f'(Plan_bv{branch} V M)'
+                self.assertEqual(trace.count(plan), 1)
+                start = trace.index(plan)
+                end = trace.index(call, start) + len(call)
+                cut = trace[start:end]
+                self.assertNotIn('(Plan_bv', cut[len(plan):])
+                self.assertNotIn('\n\n', cut)
+                self.assertEqual(cut.count(call), 1)
+                wrong = cut.replace(call, call.replace('p q', 'q p'))
+                theorem = 'vrDo' + branch.split('_')[0]
+                self.check_mutations([('BindRam' + module, 'BindFlatTrace', cut, wrong, theorem)])
+
     def test_split_ledger(self):
         # The ledger can span two checked modules. Neither the second copy
         # nor its receipt can substitute for retaining the entire prefix.
@@ -295,6 +383,66 @@ class LinkedBytes(unittest.TestCase):
                     file.write_text(original)
 
         return challenge
+
+    def test_retained_payloads(self):
+        trial = self.admitted_binder(self.proof_order("BindRetain"), [
+            "ArchFlow_bstBorrow", "ArchFlow_bstFind_again", "ArchFlow_bstKeep",
+            "ArchFlow_bstStable", "ArchFlow_bstStable_again", "ArchLaw_bcBorrow",
+            "ArchLaw_bcSeek", "ArchLaw_bcLoan"])
+        for flow, old, new in [
+            ("bstBorrow", "if size != n goto miss", "if size != size goto miss"),
+            ("bstBorrow", "bsBytes data saved n", "bsBytes data data n"),
+            ("bstBorrow", "if ok != 1 goto miss", "if ok == 1 goto miss"),
+            ("bstFind_again", "if i == 0 goto miss", "if i == 1 goto miss"),
+            ("bstFind_again", "p = p + 24\ni = i - 1", "p = p + 16\ni = i - 1"),
+            ("bstKeep", "if i >= 4096 goto bad", "if i > 4096 goto bad"),
+            ("bstKeep", "call bstFind data n i", "call bstFind data n n"),
+            ("bstKeep", "left = i * 24", "left = i * 16"),
+            ("bstKeep", "store64 p m", "store64 p data"),
+            ("bstKeep", "next = j + t", "next = j + 1"),
+            ("bstKeep", "if old != 0 goto room", "if old == 0 goto room"),
+            ("bstKeep", "next = next + n", "next = next + 1"),
+            ("bstKeep", "store64 used next", "store64 used j"),
+            ("bstKeep", "store64 p old 8", "store64 p data 8"),
+            ("bstKeep", "store64 p old 8", "store64 p old 16"),
+            ("bstKeep", "store64 p n 16", "store64 p n 8"),
+            ("bstKeep", "store64 count i", "store64 count j"),
+            ("bstStable", "n = load64 p\nif n == 0 goto empty", "n = load64 p 8\nif n == 0 goto empty"),
+            ("bstStable_again", "name = load64 p", "name = load64 p 8"),
+            ("bstStable_again", "name = load64 p\nsaved = load64 p 8", "name = load64 p\nsaved = load64 p 16"),
+            ("bstStable_again", "size = load64 p 16\nm = size + 1", "size = load64 p 8\nm = size + 1"),
+            ("bstStable_again", "bindRead name tmp m", "bindRead saved tmp m"),
+            ("bstStable_again", "if m != size goto bad", "if m < size goto bad"),
+            ("bstStable_again", "bsBytes tmp saved size", "bsBytes tmp tmp size"),
+            ("bstStable_again", "p = p + 24\nn = n - 1", "p = p + 48\nn = n - 1"),
+            ("bstStable_again", "if n != 0 goto again", "if n == 0 goto again"),
+        ]:
+            with self.subTest(flow=flow, mutation=new):
+                trial("ArchFlow_" + flow, ("BindRetain", old, new))
+
+        # Even a matching plan cannot authorize a self-comparison or empty span.
+        for args, plan in [("data data n", "data data n"), ("data saved 0", "data saved (lit 0x0)")]:
+            with self.subTest(args=args):
+                trial("bcBorrow",
+                      ("BindRetain", "bsBytes data saved n", "bsBytes " + args),
+                      ("BindRetainFlow", "bytes data saved n", "bytes " + plan))
+
+        # Each name still consumes its own bytes and record. Neither a
+        # matching text edit nor a valid profile pin may authorize a
+        # different stride, pointer or allocation high water mark.
+        for law, old, new, plan, drift in [
+            ("bcSeek", "p = p + 24\ni = i - 1", "p = p + 16\ni = i - 1",
+             "plus p (lit 0x18)", "plus p (lit 0x10)"),
+            ("bcSeek", "return hit", "return data", "(ret hit)", "(ret data)"),
+            ("bcLoan", "next = next + n", "next = next + 1",
+             "plus after n", "plus after (lit 0x1)"),
+            ("bcLoan", "store64 p old 8", "store64 p data 8",
+             "slot (lit 0x8) source", "slot (lit 0x8) data"),
+            ("bcLoan", "next = j + t", "next = j + 1",
+             "plus j t", "plus j (lit 0x1)"),
+        ]:
+            with self.subTest(law=law, mutation=new):
+                trial(law, ("BindRetain", old, new), ("BindRetainFlow", plan, drift))
 
     def test_ledger_windows(self):
         challenge = self.admitted_binder(self.proof_order('BindGroups'), [
@@ -543,12 +691,22 @@ int main(void) {
                                             'focus:\np = 17 - i\np = p * 8'))
 
     def test_panel_order(self):
-        # Organized quantifies over a queue per panel, not arbitrary physical
-        # sector components. Check the producer and the concrete instantiation.
+        # The two order certificates keep the original global panel indices.
+        # Alter the boundary in both source and plan: the independent laws
+        # must still reject a missing or repeated panel on either side.
         tree = self.admitted_binder(self.proof_order('BindSequence'), [
-            'ArchFlow_bindSequence', 'ArchFlow_bsqHypotheses_hyps', 'ArchFlow_bsqTree_pair'])
-        tree('ArchFlow_bindSequence', ('BindSequence', 'bsqTree out tab 1 parts 2',
-                                       'bsqTree out tab 1 parts 1'))
+            'ArchFlow_bindSequence', 'ArchFlow_bsqHypotheses_hyps', 'ArchFlow_bsqTree_pair',
+            'ArchFlow_bsqSection', 'ArchFlow_bsqPair', 'ArchLaw_sqPairTransfer'])
+        tree('ArchFlow_bindSequence', ('BindSequence', 'call bsqPair out tab parts',
+                                       'call bsqPair out tab count'))
+        tree('ArchFlow_bsqSection', ('BindSequence', 'bsqTree out tab first n 2',
+                                     'bsqTree out tab first n 1'))
+        tree('ArchFlow_bsqPair', ('BindSequence', 'bsqSection out tab 1 parts title',
+                                  'bsqSection out tab 2 parts title'))
+        gap = ('BindSequence', 'first = left + 1', 'first = left + 2')
+        tree('ArchFlow_bsqPair', gap)
+        tree('sqPairTransfer', gap, ('BindSequenceFlow', 'let first := plus left (lit 0x1)',
+                                     'let first := plus left (lit 0x2)'))
         tree('ArchFlow_bsqTree_pair', ('BindSequence', 'bsqTree out tab j right m',
                                        'bsqTree out tab i right m'))
         tree('ArchFlow_bsqHypotheses_hyps',
@@ -556,12 +714,33 @@ int main(void) {
               'bsqArg\nout = call bindText out s\nout = call bindNumber out parts'))
 
         apply = self.admitted_binder(self.proof_order('BindUnified'), [
-            'ArchFlow_bindUnified', 'ArchFlow_bcuPhysical_order', 'ArchFlow_bcuQueues_loop'])
+            'ArchFlow_bindUnified', 'ArchFlow_bcuPhysical_order', 'ArchFlow_bcuQueues_loop',
+            'ArchFlow_bcuHead_take', 'ArchFlow_bcuFold', 'ArchFlow_bcuRange',
+            'ArchFlow_bcuTight_again', 'ArchFlow_bcuTight_copy', 'ArchFlow_bcuReceiver',
+            'ArchFlow_bcuOrdered', 'ArchLaw_cuOrder'])
+        apply('ArchFlow_bcuHead_take', ('BindUnified', 'out = call bptGet out kind i',
+                                       'out = call bptGet out kind bound'))
+        apply('ArchFlow_bcuHead_take', ('BindUnified', 'out = call bgChar out 32\nused = used + 1',
+                                       'out = call bgChar out 10\nused = used + 1'))
         apply('ArchFlow_bindUnified', ('BindUnified', 'tab = tab + 900000', 'tab = tab + 900008'))
         apply('ArchFlow_bindUnified', ('BindUnified', 'if ok == 0 goto bad\nb = parts + 1',
                                        'if ok == 1 goto bad\nb = parts + 1'))
         apply('ArchFlow_bcuPhysical_order', ('BindUnified', 's = s + 900000', 's = s + 900008'))
         apply('ArchFlow_bcuQueues_loop', ('BindUnified', 'bsqQueue out tab i', 'bsqQueue out tab parts'))
+        apply('ArchFlow_bcuTight_again', ('BindUnified', 'left < 3 goto copy', 'left < 2 goto copy'))
+        apply('ArchFlow_bcuTight_again', ('BindUnified', 'left != 0x203a', 'left != 0x203d'))
+        apply('ArchFlow_bcuTight_copy', ('BindUnified', 'store8 p c', 'store8 p 32'))
+        apply('ArchFlow_bcuReceiver', ('BindUnified', 'bcuTree out m b s', 'bcuTree out 1 b s'))
+        apply('ArchFlow_bcuFold', ('BindUnified', 'bcuFold out tab mid endAt',
+                                  'bcuFold out tab lo endAt'))
+        apply('ArchFlow_bcuRange', ('BindUnified', 'bcuQueues out tab lo hi',
+                                   'bcuQueues out tab 1 hi'))
+        apply('ArchFlow_bcuOrdered', ('BindUnified', 'bcuFold out tab first stop',
+                                     'bcuFold out tab first parts'))
+        overlap = ('BindUnified', 'first = left + 1', 'first = left + 0')
+        apply('ArchFlow_bcuOrdered', overlap)
+        apply('cuOrder', overlap, ('BindUnifiedFlow', 'let start := plus half one;',
+                                   'let start := plus half (lit 0x0);'))
 
     def test_sector_split(self):
         # Keep the plans in sync with deliberate off-by-one and duplicate
@@ -593,6 +772,8 @@ int main(void) {
         challenge = self.admitted_binder(self.proof_order("BindRates"), [flow])
         for old, new in [
             ("brAppend p s region", "brAppend p s pc"),
+            ("region = region - 16", "region = region - 15"),
+            ("region = region - 16\n", ""),
             ("region < 16", "region < 17"),
             ("region > 22", "region > 21"),
             ("region = pc >> 16", "region = pc >> 8"),
@@ -602,14 +783,59 @@ int main(void) {
             with self.subTest(change=new):
                 challenge(flow, ("BindRates", old, new))
 
-        # Check the spelling independently of the printer, with distinct bytes.
-        (self.work / "RegionWitness.form").write_text(
-            "import StackSpelling\n"
-            "theorem regionBytes (P : XTape -> Prop) (h : P (zL b12 b11 b10)) : "
-            "P (zr16 b12 b11) := h\n")
+        # Keep the expected bytes independent of the spelling definitions.
+        witnesses = ["import StackSpelling\n"]
+        cases = []
+        for name, high, wrong in [
+            ("R0", "b10", "b11"), ("R1", "b11", "b12"),
+            ("R2", "b12", "b13"), ("R3", "b13", "b14"),
+            ("R4", "b14", "b15"), ("R5", "b15", "b16"),
+            ("R6", "b16", "b10"),
+        ]:
+            theorem = f"regionBytes{name}"
+            witnesses.append(
+                f"theorem {theorem} (P : XTape -> Prop) "
+                f"(h : P (zL b12 b11 {high})) : P ({name} b12 b11) := h\n")
+            # Match the definition too: a wrong byte can duplicate a neighbor.
+            prefix = f"def {name} (lo mid : XByte) : XTape := zL "
+            for replacement in (f"lo mid {wrong}", f"mid lo {high}"):
+                cases.append(("RegionWitness", "StackSpelling", prefix + f"lo mid {high}",
+                              prefix + replacement, theorem))
+        (self.work / "RegionWitness.form").write_text("".join(witnesses))
+        self.check_mutations(cases)
+
+    def test_br_generated_flow(self):
+        # ZGenerated checks counts and fee, not PC or ABI identity. Catch
+        # wrong references at the source, independently of endpoint proofs.
+        receipt, code = 'ArchFlow_brReceipt', 'ArchFlow_brCode'
+        challenge = self.admitted_binder(self.proof_order('BindRates'), [receipt, code])
+        for flow, old, new in [
+            (receipt, 'addr brGen\np = call brAppend p s pc',
+             'addr brGen\np = call brAppend p s need'),
+            (receipt, 'brAppend p s frame\np = call brAppend p s need',
+             'brAppend p s need\np = call brAppend p s frame'),
+            (code, 'brReceipt pc frame n arity', 'brReceipt pc n frame arity'),
+            (code, 'brReceipt pc frame n arity', 'brReceipt hi frame n arity'),
+            (code, 'brReceipt pc frame n arity', 'brReceipt pc frame n n'),
+        ]:
+            with self.subTest(change=new):
+                challenge(flow, ('BindRates', old, new))
+
+    def test_br_generated_node(self):
+        # zg reconstructs code from projections. The grade must reduce to
+        # that of the original node, including its fee even for a port.
+        root = 'GeneratedWitness'
+        (self.work / (root + '.form')).write_text(
+            'import StackSpelling\nimport LiveView\n'
+            'def sampleCode : Zn := zC (R0 b10 b11) (R0 b12 b11) zTwo zFour xArg0\n'
+            'theorem sampleGrade : Zg sampleCode := zg sampleCode zNTwo zNFour\n'
+            'def samplePort : Zn := zPort (R0 b13 b11) zTwo xArg0\n'
+            'theorem portGrade : Zg samplePort := zg samplePort zEmpty zEmpty\n')
         self.check_mutations([
-            ("RegionWitness", "StackSpelling", "zL lo mid b10", wrong, "regionBytes")
-            for wrong in ("zL lo mid b11", "zL mid lo b10")
+            (root, root, 'zTwo zFour', 'zOne zFour', 'sampleGrade'),
+            (root, root, 'zTwo zFour', 'zTwo zOne', 'sampleGrade'),
+            (root, root, 'zNTwo zNFour', 'zNFour zNTwo', 'sampleGrade'),
+            (root, root, 'zTwo xArg0', 'zOne xArg0', 'portGrade'),
         ])
 
     def test_binder_implementation(self):
@@ -767,6 +993,30 @@ int main(void) {
         rank('dvRankLaw', wrong, ('BindEqualityFlow',
                                   '  use_bvNext in_depth (fun (v_depth1 : V) =>\n    eq v_depth1',
                                   '  use_bvNext in_t (fun (v_depth1 : V) =>\n    eq v_depth1'))
+
+    def test_lookup_visits(self):
+        # The second cell is in the same frame, not free work. Re-pin the
+        # concrete edit and then the matching quotation; the composed cell
+        # law must still enforce the charge, provenance and recursive depth.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchFlow_bvGet', 'ArchLaw_vgPair', 'bvIntroGet', 'vrDoGet', 'dvDoGet'])
+        cases = [
+            ('v = call bvNext depth', 'v = call bvNext i',
+             'use_bvNext v_depth0 (fun (second', 'use_bvNext v_i4 (fun (second'),
+            ('if v == 0 goto bad\nif env == 0', 'if depth == 0 goto bad\nif env == 0',
+             'eq second (lit bvZero)', 'eq v_depth0 (lit bvZero)'),
+            ('i = i - 1\nenv = load64 env 16\nv = call bvGet',
+             'i = i - 2\nenv = load64 env 16\nv = call bvGet',
+             'rest := sat v_i4 (lit bvOne)', 'rest := sat v_i4 (lit 0x2)'),
+            ('env = load64 env 16\nv = call bvGet', 'env = load64 env 8\nv = call bvGet',
+             'read64 v_env5 (lit bvSixteen)', 'read64 v_env5 (lit bvEight)'),
+            ('v = call bvGet i env depth', 'v = call bvGet i env v',
+             'use_bvGet rest outer v_depth0', 'use_bvGet rest outer second')]
+        for old, new, plan, changed in cases:
+            with self.subTest(edit=new):
+                mutation = ('BindEvaluate', old, new)
+                trial('ArchFlow_bvGet', mutation)
+                trial('vgPair', mutation, ('BindEvaluateFlow', plan, changed))
 
     def test_trial_lifetime(self):
         # A later missed write and a new field's address must refer
@@ -1926,13 +2176,15 @@ int main(void) {
 
     def test_panel_publication(self):
         trial = self.admitted_binder(self.proof_order('BindPublish'),
-                                     ['ArchLaw_bpBound', 'ArchFlow_bpRow_normal'])
+                                     ['ArchLaw_bpBound', 'ArchLaw_bpFrontier',
+                                      'ArchFlow_bpBoundary', 'ArchFlow_bpRow_normal'])
         # The former plain split needed 257 sectors on the PID 1 image.
         # Raising the charged limit instead overflowed a joined proof job.
         trial('ArchFlow_bpRow_normal', ('BindPublish', 'size <= 122880 goto write',
                                        'size <= 125200 goto write'))
-        trial('ArchFlow_bpRow_normal', ('BindPublish', 'size > 103800 goto flush',
-                                       'size > 108544 goto flush'))
+        for cut in (103800, 108544):
+            trial('ArchFlow_bpRow_normal', ('BindPublish', 'size > 102400 goto flush',
+                                           f'size > {cut} goto flush'))
 
         def change(old, new, plan, replacement):
             trial('bpBound', ('BindPublish', old, new), ('BindPanelFlow', plan, replacement))
@@ -1949,6 +2201,29 @@ int main(void) {
             src = 'if ok == 0 goto bad\n' + after
             plan = 'eq ' + reply + ' (lit 0x0)'
             change(src, src.replace('== 0', '== 1'), plan, plan.replace('0x0', '0x1'))
+
+        # Exercise the charged rank, the authorized panel lookup, and
+        # the advisory cut. Repinning a matching unsafe plan as well
+        # must still leave the independently imported frontier proof.
+        for old, new in (
+                ('n = index - plain', 'n = index - priced'),
+                ('if n > priced goto bad', 'if n < priced goto bad'),
+                ('slot = call bphPart n', 'slot = call bphPart last'),
+                ('if slot == 0 goto bad', 'if slot == 1 goto bad'),
+                ('off = slot * 8', 'off = slot * 4'),
+                ('if stop != n goto good', 'if stop == n goto good')):
+            trial('ArchFlow_bpBoundary', ('BindPublish', old, new))
+        trial('ArchFlow_bpRow', ('BindPublish', 'if last == out goto flush',
+                                'if last != out goto flush'))
+        for old, new, plan, replacement in (
+                ('if slot > 320 goto bad', 'if slot > 321 goto bad',
+                 'lt (lit 0x140) part bad', 'lt (lit 0x141) part bad'),
+                ('if stop != n goto good', 'if stop != last goto good',
+                 'eq stop n (write64 border', 'eq stop last (write64 border'),
+                ('store64 ptr last\ngood:', 'store64 ptr n\ngood:',
+                 'border (lit 0x0) last good', 'border (lit 0x0) n good')):
+            trial('bpFrontier', ('BindPublish', old, new),
+                  ('BindPublishFlow', plan, replacement))
 
     def test_annotation_path(self):
         # Formation must supply one starting type and a path of common

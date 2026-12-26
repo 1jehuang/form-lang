@@ -1,0 +1,91 @@
+import BindPublishFlow
+
+# The lookup consumes the ordinal after subtracting exactly the plain
+# prefix. The ends read is permitted only for slots 1..320. With stable
+# observations a hint may store only the current frontier and only on
+# equality. Safety rules interpret a failing guard as safe rejection.
+def BPFrontier : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : V -> (V -> R) -> R) (ends border s : V)
+    (m : V -> V -> V) (tab : V -> V) (Safe : R -> Prop)
+    (Le Below Same : V -> V -> Prop) (NZ : V -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let cap := lit 0x140;
+  let i := m s (lit 0x48);
+  let last := m s (lit 0x28);
+  let paid := m s (lit 0x10);
+  let plain := sat last paid;
+  let rank := sat i plain;
+  let part := tab rank;
+  let p := plus ends (mul part (lit 0x8));
+  let stop := m p z;
+  let save := write64 border z last yes;
+  forall
+    (done : Safe yes)
+    (peek : forall (off : V) (k : V -> R), Safe (k (m s off)) -> Safe (read64 s off k))
+    (guard : forall (x y : V) (r : R), (Le y x -> Safe r) -> Safe (lt x y no r))
+    (before : forall (x y : V) (r : R), (Below x y -> Safe r) -> Safe (lt x y r no))
+    (lookup : forall (k : V -> R), Le paid last -> Below plain i -> Le rank paid -> Safe (k part) -> Safe (owner rank k))
+    (check : forall (x : V) (r : R), (NZ x -> Safe r) -> Safe (eq x z no r))
+    (fetch : forall (k : V -> R), NZ part -> Le part cap -> Safe (k stop) -> Safe (read64 p z k))
+    (matchEnd : forall (x y : V) (r : R), (Same x y -> Safe r) -> Safe yes -> Safe (eq x y r yes))
+    (publish : Same stop rank -> Safe save),
+  Safe (Plan_bpBoundary V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 owner ends border s)
+
+theorem bpFrontier : BPFrontier :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : V -> (V -> R) -> R) (ends border s : V)
+    (m : V -> V -> V) (tab : V -> V) (Safe : R -> Prop)
+    (Le Below Same : V -> V -> Prop) (NZ : V -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let cap := lit 0x140;
+  let i := m s (lit 0x48);
+  let last := m s (lit 0x28);
+  let paid := m s (lit 0x10);
+  let plain := sat last paid;
+  let rank := sat i plain;
+  let part := tab rank;
+  let p := plus ends (mul part (lit 0x8));
+  let stop := m p z;
+  let save := write64 border z last yes;
+  fun
+    (done : Safe yes)
+    (peek : forall (off : V) (k : V -> R), Safe (k (m s off)) -> Safe (read64 s off k))
+    (guard : forall (x y : V) (r : R), (Le y x -> Safe r) -> Safe (lt x y no r))
+    (before : forall (x y : V) (r : R), (Below x y -> Safe r) -> Safe (lt x y r no))
+    (lookup : forall (k : V -> R), Le paid last -> Below plain i -> Le rank paid -> Safe (k part) -> Safe (owner rank k))
+    (check : forall (x : V) (r : R), (NZ x -> Safe r) -> Safe (eq x z no r))
+    (fetch : forall (k : V -> R), NZ part -> Le part cap -> Safe (k stop) -> Safe (read64 p z k))
+    (matchEnd : forall (x y : V) (r : R), (Same x y -> Safe r) -> Safe yes -> Safe (eq x y r yes))
+    (publish : Same stop rank -> Safe save) =>
+  let final := fun (v : V) => eq v rank save yes;
+  let found := fun (slot : V) =>
+    eq slot z no (lt cap slot no (read64 (plus ends (mul slot (lit 0x8))) z final));
+  let start := fun (at n total : V) =>
+    let count := sat n total;
+    let r := sat at count;
+    lt n total no (lt count at (lt total r no (owner r (fun (slot : V) =>
+      eq slot z no (lt cap slot no
+        (read64 (plus ends (mul slot (lit 0x8))) z (fun (v : V) =>
+          eq v r (write64 border z n yes) yes)))))) no);
+  let line := fun (at n : V) => read64 s (lit 0x10) (start at n);
+  let current := fun (at : V) => read64 s (lit 0x28) (line at);
+  peek (lit 0x48) current (peek (lit 0x28) (line i) (peek (lit 0x10) (start i last)
+    (guard last paid (lt plain i (lt paid rank no (owner rank found)) no) (fun (a : Le paid last) =>
+    before plain i (lt paid rank no (owner rank found)) (fun (b : Below plain i) =>
+    guard paid rank (owner rank found) (fun (c : Le rank paid) =>
+    lookup found a b c
+      (check part (lt cap part no (read64 p z final)) (fun (d : NZ part) =>
+       guard cap part (read64 p z final) (fun (e : Le part cap) =>
+       fetch final d e (matchEnd stop rank save publish done))))))))))

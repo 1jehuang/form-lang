@@ -1,0 +1,106 @@
+import SubvolFieldsPlan
+system implements EfiProfile
+# One entire field. Little-endian prefixes: subvol=@, subvol=/, subvolid.
+proc siField p n
+local x c q m r
+if n < 8 goto bad
+x = load64 p
+if n == 8 goto short
+c = load8 p 8
+if x == 0x2f3d6c6f76627573 goto slash
+if x != 0x64696c6f76627573 goto bad
+if c != 61 goto bad
+if n < 12 goto bad
+q = p + 9
+m = n - 9
+r = call siNumber q m
+return r
+slash:
+if n != 9 goto bad
+if c != 64 goto bad
+return 1
+short:
+if x != 0x403d6c6f76627573 goto bad
+return 1
+bad:
+return 0
+end
+
+proc siPair a b
+if a == 1 goto path
+if b != 1 goto bad
+if a < 256 goto bad
+return a
+path:
+if b < 256 goto bad
+return b
+bad:
+return 0
+end
+
+# Stable readable, nonwrapping p[n], n <= 2048. There is no sentinel
+# byte past this slice: stop before reading it, even on the empty suffix.
+proc siWidth p n
+local i c
+i = 0
+# cut scan p n i
+scan:
+if i == n goto done
+c = p + i
+c = load8 c
+if c == 44 goto done
+i = i + 1
+goto scan
+done:
+return i
+end
+
+# One mask across the whole token. Bits 1 (path) and 2 (numeric ID)
+# are independent of the four filesystem hints. siPair keeps the full
+# numeric ID in either order. The seen mask also bars a third selector
+# after the combined result has ceased to distinguish a pair from an ID.
+# Each advance removes one nonempty field and the following comma.
+# Only the final, selected field list may write base[536..544).
+proc siRead p n base
+local seen owner w token x
+seen = 0
+owner = 0
+# cut scan p n base seen owner
+scan:
+w = call siWidth p n
+if w == 0 goto bad
+if n < w goto bad
+x = call siField p w
+if x == 0 goto hint
+if x == 1 goto path
+token = 2
+goto merge
+path:
+token = 1
+merge:
+if owner == 0 goto accept
+x = call siPair owner x
+if x == 0 goto bad
+accept:
+owner = x
+goto mark
+hint:
+token = call sfPolicy p w
+if token == 0 goto bad
+# cut mark p n base seen owner w token
+mark:
+x = seen & token
+if x != 0 goto bad
+seen = seen | token
+if w == n goto publish
+w = w + 1
+p = p + w
+n = n - w
+goto scan
+publish:
+if owner == 0 goto bad
+store64 base seen 536
+return owner
+bad:
+return 0
+end

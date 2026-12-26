@@ -1,18 +1,18 @@
 import DiskNodePlan
 system implements EfiProfile
 
-# Current inode closes before the next one opens. bfExtent accepts
-# exactly the next offset, so equality here excludes trailing holes.
+# Delegate completion only for verified nonroot rows.
 proc dtComplete h s
-local row x size
+local row x seen
 row = load64 h 32
 if row == 0 goto root
 x = load64 row 56
 if x != 1 goto bad
-size = load64 row 40
-x = load64 s 72
-if x != size goto bad
-return 1
+seen = load64 row 96
+x = load64 row 80
+if seen != x goto bad
+x = call dsClose row s
+return x
 root:
 x = load64 h 24
 if x != 3 goto bad
@@ -58,10 +58,11 @@ return 0
 end
 
 proc dtNode h s id p n
-local mode x row size stored
+local mode x row size stored links count dst copy left
 if n != 160 goto bad
-x = load32 p 40
-if x != 1 goto bad
+links = load32 p 40
+if links == 0 goto bad
+if links > 128 goto bad
 x = load64 p 44
 if x != 0 goto bad
 x = load64 p 56
@@ -79,10 +80,12 @@ if id <= x goto bad
 ordered:
 size = 0
 x = call dtRights mode
-if x == 2 goto reserve
-if x == 7 goto link
 if x == 3 goto regular
-if x != 1 goto bad
+if x == 1 goto regular
+if links != 1 goto bad
+if x == 2 goto reserve
+if x != 7 goto bad
+goto link
 regular:
 size = load64 p 16
 goto reserve
@@ -94,9 +97,46 @@ stored = size + 1
 x = load64 p 24
 if x != stored goto bad
 reserve:
+count = load64 h
+x = 4096 - links
+if count > x goto bad
 x = call dtReserve h s id mode size
-return x
+if x != 1 goto bad
+row = load64 h 32
+stored = load64 p 24
+store64 row stored 72
+store64 row links 80
+store64 row row 88
+store64 row 0 96
+store64 row 0 104
+dst = load64 row 48
+copy = row
+left = links - 1
+count = count + links
+aliases:
+if left == 0 goto done
+copy = copy + 8192
+store64 copy id
+store64 copy 0 8
+store64 copy 0 16
+store64 copy 0 24
+store64 copy mode 32
+store64 copy size 40
+store64 copy dst 48
+store64 copy 0 56
+store64 copy 0 64
+store64 copy 0 72
+store64 copy links 80
+store64 copy row 88
+store64 copy 0 96
+store64 copy 0 104
+left = left - 1
+goto aliases
+done:
+store64 h count
+return 1
 root:
+if links != 1 goto bad
 if mode != 0x41ed goto bad
 if row != 0 goto bad
 x = load64 h
@@ -169,7 +209,7 @@ if x == 7 goto link
 if x == 3 goto regular
 if x != 1 goto bad
 regular:
-x = call bfExtent s off p n
+x = call dsData row s off p n
 return x
 link:
 x = call dtLink s off p n

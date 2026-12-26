@@ -1,0 +1,117 @@
+import Words
+
+# Match one little-endian slice before proceeding to the next.
+def dmMatch (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (p : V) (miss : R) (fetch : V -> V -> (V -> R) -> R)
+    (offset expected : W64) (next : R) : R :=
+  fetch p (lit offset) (fun (v : V) => eq v (lit expected) next miss)
+
+def dmHomeMode : W64 := 0x2c6f723a73667274
+def dmLogMode : W64 := 0x6f766275732c6f72
+theorem dmHomeRO : WSame dmHomeMode 0x2c6f723a73667274 := wSelf dmHomeMode
+theorem dmLogRO : WSame dmLogMode 0x6f766275732c6f72 := wSelf dmLogMode
+
+def Plan_dmPrefix (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n : V) : R :=
+  let skip := ret (lit 0x0);
+  let slice := dmMatch V R lit eq p skip;
+  lt n (lit 0x13) skip (read64 p (lit 0x0) (fun (head : V) =>
+    eq head (lit 0x2e646d6574737973)
+      (slice read64 0x8 0x78652d746e756f6d (slice read16 0x10 0x7274
+        (slice read8 0x12 0x61 (ret (lit 0x1)))))
+      (lt n (lit 0x16) skip (eq head (lit 0x65747379732e6472)
+        (slice read64 0x8 0x746e756f6d2e646d (slice read32 0x10 0x7478652d
+          (slice read16 0x14 0x6172 (ret (lit 0x4))))) skip))))
+
+def Plan_dmTarget (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n : V) : R :=
+  let bad := ret (lit 0x4);
+  let slice := dmMatch V R lit eq p bad;
+  # :/home:btrfs:ro,subvol=/@home
+  let home := slice read64 0x3d 0x623a656d6f682f3a (slice read64 0x45 dmHomeMode
+    (slice read64 0x4d 0x2f3d6c6f76627573 (slice read32 0x55 0x6d6f6840
+      (slice read8 0x59 0x65 (ret (lit 0x1))))));
+  # :/var/log:btrfs:ro,subvol=/@log
+  let journal := slice read64 0x3d 0x6f6c2f7261762f3a (slice read64 0x45 0x3a73667274623a67
+    (slice read64 0x4d dmLogMode (slice read32 0x55 0x402f3d6c
+      (slice read16 0x59 0x6f6c (slice read8 0x5b 0x67 (ret (lit 0x2)))))));
+  eq n (lit 0x5a) home (eq n (lit 0x5c) journal bad)
+
+def Plan_dmTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same prefix target uuid : V -> V -> (V -> R) -> R)
+    (p n ctx h : V) : R :=
+  let bad := ret (lit 0x4);
+  let one := lit 0x1;
+  let scratch := plus h (lit 0xd0);
+  let slice := dmMatch V R lit eq p bad;
+  prefix p n (fun (kind : V) => eq kind one
+    (target p n (fun (bit : V) => eq bit (lit 0x4) bad
+      (slice read32 0x13 0x4955553d (slice read16 0x17 0x3d44
+        (uuid (plus p (lit 0x19)) scratch (fun (status : V) => eq status (lit 0x21)
+          (same scratch (plus ctx (lit 0x50)) (fun (ok : V) => eq ok one (ret bit) bad)) bad))))))
+    (ret kind))
+
+# An overlap must reject regardless of the continuation or the new mask.
+def dmFresh (V R : Type1) (eq : V -> V -> R -> R -> R) (overlap zero : V) (next bad : R) : R :=
+  eq overlap zero next bad
+
+# Characterize the complete token decision, including the outer invalid tag
+# test. For either result of that test an overlapping token cannot advance.
+def dmDecision (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (tag invalid overlap zero : V) (next bad : R) : R :=
+  eq tag invalid bad (dmFresh V R eq overlap zero next bad)
+
+def DmNoOverlap : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (tag invalid overlap zero : V) (next bad : R) (P : R -> Prop)
+ ,
+    (forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b)) ->
+    (forall (a b : R), P b -> P (eq overlap zero a b)) -> P bad ->
+    P (dmDecision V R eq tag invalid overlap zero next bad)
+
+theorem dmRejectOverlap : DmNoOverlap :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (tag invalid overlap zero : V) (next bad : R) (P : R -> Prop)
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (miss : forall (a b : R), P b -> P (eq overlap zero a b)) (reject : P bad) =>
+  branch tag invalid bad (dmFresh V R eq overlap zero next bad) reject (miss next bad reject)
+
+def Plan_dmOptions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (classify : V -> V -> V -> V -> (V -> R) -> R)
+    (jumploop : V -> V -> V -> V -> V -> V -> R)
+    (base ctx h : V) : R :=
+  let first := plus base (lit 0x400);
+  jumploop base ctx h first first (lit 0x0)
+
+def Plan_dmOptions_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (classify : V -> V -> V -> V -> (V -> R) -> R)
+    (jumploop : V -> V -> V -> V -> V -> V -> R)
+    (base ctx h p start seen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0x4);
+  let advance := jumploop base ctx h (plus p (lit 0x1));
+  lt p (plus base (lit 0xc00)) (read8 p z (fun (c : V) =>
+    let token := classify start (sat p start) ctx h (fun (tag : V) =>
+      let mask := bor seen tag;
+      dmDecision V R eq tag (lit 0x4) (band seen tag) z
+        (eq c z (ret mask) (advance (plus p (lit 0x1)) mask)) bad);
+    eq c z token (eq c (lit 0x20) token (eq c (lit 0x9) token (advance start seen))))) bad

@@ -25,13 +25,16 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (25, 1024, 3510, 435988))
+                         (25, 1158, 3871, 487015))
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet', 'pinRoom', 'pinSpan', 'ptyOpen', 'bootCommand',
                          'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer', 'bvOperation',
-                         'vtStart', 'vtInfo', 'vtIO', 'vdStart', 'vdCommit', 'vdWait',
                          'bvCell', 'bvAttach', 'bvUmount', 'bvChange',
-                         'keyPump', 'keyEvent', 'keyFrame', 'keyDecode', 'keyReady', 'keyInfo', 'keyIO'} <= p.starts.keys() - linked.RAW.keys())
+                         'keyPump', 'keyEvent', 'keyFrame', 'keyDecode', 'keyReady', 'keyInfo', 'keyIO',
+                         'vtStart', 'vtInfo', 'vtIO', 'vtSet', 'vtLetter', 'vtChar',
+                         'vtNav', 'vtAction', 'vtPump', 'vdStart', 'vdCommit', 'vdWait',
+                         'vdHide', 'vdMap', 'vdSlot',
+                         'cbOpen', 'ccGraph', 'ciRead', 'cqEncode', 'cvPublish', 'cvCommit'} <= p.starts.keys() - linked.RAW.keys())
         # Scalar and vector paths must not add a call frame to ordinary I/O.
         start = p.starts['fdIO']
         end = min(pc for pc in p.starts.values() if pc > start)
@@ -48,6 +51,55 @@ class SupervisorLink(unittest.TestCase):
                          [b'Form Kernel: invalid boot data'] * 2 + [b'Form Kernel: stack unavailable'])
         self.assertEqual((linked.HERE/'linked.sha256').read_text(), p.digest + '  -\n')
         self.assertEqual(self.host_pin(self.image), 0)
+
+    def test_nvme_map_sites(self):
+        # Physical call order in the loaded program. The flow proofs check
+        # that the old leaf is retired before the UC aliases are made live.
+        p = self.program
+
+        def calls(name):
+            start = p.starts[name]
+            end = min(pc for pc in p.starts.values() if pc > start)
+            return [callee for pc, callee, _ in sorted(p.calls) if start <= pc < end]
+
+        self.assertEqual(calls('vdSlot'), ['kRoot'])
+        self.assertEqual(calls('vdHide'), ['kRoot', 'kFlush'])
+        self.assertEqual(calls('vdMap'), ['vdFrame', 'vdSlot', 'vdHide',
+                                         'kZero', 'kZero', 'kFlush'])
+
+    def test_framebuffer_width_sites(self):
+        # Pin both ends of the exclusive 1 TiB aperture and the distinct
+        # handoff-width limit. Never run the deliberately altered images.
+        p = self.program
+        def offsets(proc, code, count=1):
+            start = p.starts[proc]
+            end = min(pc for pc in p.starts.values() if pc > start)
+            text = p.text[start:end]
+            self.assertEqual(text.count(code), count)
+            pos = 0
+            for _ in range(count):
+                at = text.index(code, pos)
+                yield 4096 + start + at
+                pos = at + len(code)
+
+        cap = bytes.fromhex('48 b9') + struct.pack('<Q', 1 << 40)
+        old = bytes.fromhex('48 b9') + struct.pack('<Q', 1 << 36)
+        for proc, actual, wrong, count in (
+            ('fbAddress', cap, old, 2),
+            ('fbMap', bytes.fromhex('48 8b 80 f0 00 00 00'),
+             bytes.fromhex('48 8b 80 e8 00 00 00'), 1),
+            ('fbMap', bytes.fromhex('48 c7 c1 24 00 00 00'),
+             bytes.fromhex('48 c7 c1 23 00 00 00'), 1),
+            ('fbMap', bytes.fromhex('48 c7 c1 34 00 00 00'),
+             bytes.fromhex('48 c7 c1 35 00 00 00'), 1),
+        ):
+            for at in offsets(proc, actual, count):
+                with self.subTest(proc=proc, at=at):
+                    changed = bytearray(self.image)
+                    changed[at:at + len(actual)] = wrong
+                    with self.assertRaisesRegex(ValueError, 'wanted .*found'):
+                        linked.check(changed)
+                    self.assertNotEqual(self.host_pin(changed), 0)
 
     def test_keyboard_ports(self):
         p = self.program

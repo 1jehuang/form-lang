@@ -1,0 +1,223 @@
+import CowCommitPlan
+system implements Architecture
+
+# Never edit a live leaf. Row 0 is copied in full before changing ROOT_ITEMs.
+# Rows 1..3 start empty, with only their immutable header fields preserved.
+proc cvClone g next
+local i r src dst a off
+i = 0
+again:
+off = i << 14
+src = g + 0x4000
+src = src + off
+dst = g + 0x30000
+dst = dst + off
+r = i << 6
+r = r + 8192
+r = g + r
+a = load64 r 24
+if i == 0 goto root
+call kZero dst 16384
+call kCopy dst src 101
+store32 dst 0 96
+goto header
+root:
+call kCopy dst src 16384
+header:
+store64 dst a 48
+store64 dst next 80
+i = i + 1
+if i != 4 goto again
+return 1
+end
+
+proc cvSum p bytes
+local x n crc
+x = p + 32
+n = bytes - 32
+crc = call vdCrc x n
+store32 p crc
+return 1
+end
+
+proc cvBuild g next
+local p x
+x = call cvClone g next
+if x != 1 goto bad
+x = call crChange g next
+if x != 1 goto bad
+p = g + 0x30000
+call cvSum p 16384
+p = g + 0x34000
+x = call cxExtent g p
+if x != 1 goto bad
+call cvSum p 16384
+p = g + 0x38000
+x = call coBuild g p next
+if x != 1 goto bad
+call cvSum p 16384
+p = g + 0x3c000
+x = call cxFree g p
+if x != 1 goto bad
+call cvSum p 16384
+p = g + 0x40000
+call kCopy p g 4096
+x = call csBackup g p next
+if x != 1 goto bad
+x = call cvSum p 4096
+return x
+bad:
+return 0
+end
+
+# Re-parse the entire proposed graph in the spare arena. Its row and file
+# pointers must refer to this new arena, never to the old one or VFS bytes.
+# The spare carries the placement table and old leaves, not live disk data.
+# Rewrite summaries when allocating or freeing any regular file sectors.
+proc cvAux g next
+local x p q bytes a
+x = call caMore g
+if x == 0 goto done
+bytes = load64 g 10248
+p = g + 0x18000
+x = load64 g 8536
+store64 p x 48
+store64 p next 80
+store32 p 0 96
+q = p + 101
+call kZero q 16283
+if bytes == 0 goto seal
+a = load64 g 10240
+x = bytes >> 10
+q = call ctPut p 0xfffffffffffffff6 128 a x
+if q == 0 goto bad
+x = call cdSectors g 1
+if x != 1 goto bad
+seal:
+call cvSum p 16384
+p = g + 0x20000
+x = load64 g 8664
+store64 p x 48
+store64 p next 80
+q = call ctItem p 0 0xd00000 192 0x800000 24
+if q == 0 goto bad
+store64 q bytes
+call cvSum p 16384
+done:
+return 1
+bad:
+return 0
+end
+
+proc cvStage g spare next
+local x p t
+x = call ccRuns g spare next
+if x != 1 goto bad
+x = call caMove g next
+if x != 1 goto bad
+x = call caOrder g
+if x != 1 goto bad
+x = call cvBuild g next
+if x != 1 goto bad
+call kCopy spare g 0x2c000
+p = g + 0x40000
+call kCopy spare p 4096
+p = g + 0x30000
+t = spare + 0x4000
+call kCopy t p 65536
+x = call cvAux spare next
+if x != 1 goto bad
+x = call ccGraph spare
+if x != 1 goto bad
+x = call cdCheck spare
+if x != 1 goto bad
+p = g + 0x40000
+store64 p 0x4000000 48
+call cvSum p 4096
+x = call csSuper p 0x4000000
+return x
+bad:
+return 0
+end
+
+proc cvBody q g spare
+local i row addr p ok
+ok = call cdIO q spare 9
+if ok != 1 goto bad
+i = 0
+leaf:
+row = i << 6
+row = row + 8192
+row = g + row
+addr = load64 row 24
+p = i + 1
+p = p << 14
+p = spare + p
+ok = call cpWrite q p addr
+if ok != 1 goto bad
+i = call caNext g i
+if i != 8 goto leaf
+return 1
+bad:
+return 0
+end
+
+# Body -> flush -> second super -> flush -> first super -> flush.
+# Only the final successful completion permits the caller to acknowledge.
+# Poison after any ambiguous completion; do not retry in this incarnation.
+proc cvPublish q g spare
+local p ok
+store64 q 1 104
+ok = call cvBody q g spare
+if ok != 1 goto bad
+ok = call vdPost q 7 0
+if ok != 1 goto bad
+p = g + 0x40000
+store64 q 2 104
+ok = call cpPage q p 0x4000 9
+if ok != 1 goto bad
+ok = call vdPost q 7 0
+if ok != 1 goto bad
+store64 q 3 104
+ok = call cpPage q spare 16 9
+if ok != 1 goto bad
+ok = call vdPost q 7 0
+if ok != 1 goto bad
+store64 q 0 104
+store64 q spare 96
+store64 q g 112
+return 1
+bad:
+store64 q 1 40
+return 0
+end
+
+# Only reached from the serialization endpoint with the complete contiguous
+# memory stream. Revalidation resets the placement plan on any local retry.
+proc cvCommit q data n next
+local g other x
+x = load64 q 40
+if x != 0 goto bad
+x = load64 q 104
+if x != 0 goto bad
+g = load64 q 96
+if g == 0 goto bad
+other = load64 q 112
+if other == 0 goto bad
+if g == other goto bad
+x = load64 q 64
+x = x + 1
+if next != x goto bad
+x = call ccGraph g
+if x != 1 goto bad
+x = call cdCheck g
+if x != 1 goto bad
+x = call cuImport g data n
+if x != 1 goto bad
+x = call cvStage g other next
+if x != 1 goto bad
+x = call cvPublish q g other
+return x
+bad:
+return 0
+end

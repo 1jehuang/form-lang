@@ -2,8 +2,10 @@
 from contextlib import redirect_stdout
 import io
 import json
+from pathlib import Path
+import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 if __package__:
     from . import compare, efi_guest
@@ -41,6 +43,86 @@ class BootBoundary(unittest.TestCase):
             for arg in args:
                 self.assertNotRegex(str(arg), r'kvm|vfio|/dev/|^-net|^-fsdev|^-virtfs|^-blockdev')
 
+    def test_isolated_vectors(self):
+        normal = efi_guest._qemu()
+        self.assertNotIn('-acpitable', normal)
+        for name, options, changes, extra in [
+                ('rejected', dict(withhold_identity=True), {'max': 'max,tcg-cpuid=off'}, []),
+                ('no-keyboard', dict(board='no-keyboard'), {'q35': 'q35,i8042=off'}, []),
+                ('duplicate-madt', dict(board='duplicate-madt'), {},
+                 ['-acpitable', 'sig=APIC,rev=3,oem_id=FORM,oem_table_id=CONTROL,data=second.dat'])]:
+            changes.update({'file:serial': 'stdio', 'file:wire': 'file:' + name})
+            actual = efi_guest._qemu(**options)
+            self.assertEqual(actual, [changes.get(x, x) for x in normal] + extra)
+
+    def test_invalid_challenges(self):
+        for flag in ('virtio', 'withhold_identity'):
+            for value in (0, 1, None, 'false', [True]):
+                with self.subTest(flag=flag, value=value), self.assertRaises(ValueError):
+                    efi_guest._qemu(**{flag: value})
+        for board in ('', 'rejected', 'no-keyboard ', '../duplicate-madt', False, 1, []):
+            with self.subTest(board=board), self.assertRaises(ValueError):
+                efi_guest._qemu(board=board)
+        for board in (None, 'no-keyboard', 'duplicate-madt'):
+            for virtio in (False, True):
+                for hide in (False, True):
+                    if sum((virtio, hide, board is not None)) > 1:
+                        with self.subTest(board=board, virtio=virtio, hide=hide), self.assertRaises(ValueError):
+                            efi_guest._qemu(board=board, virtio=virtio, withhold_identity=hide)
+
+    def test_identity_sequence(self):
+        for failure in (None, 0, 1, 2, 3):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as work:
+                self.exercise_identity(Path(work), failure)
+
+    def exercise_identity(self, work, failure):
+        commands = [efi_guest._qemu(withhold_identity=True), efi_guest._qemu(board='no-keyboard'),
+                    efi_guest._qemu(board='duplicate-madt'), efi_guest._qemu()]
+        receipts = ('rejected', 'no-keyboard', 'duplicate-madt')
+        events = []
+
+        def medium(d, image, archive):
+            self.assertEqual((image, archive), (b'efi', b'initrd'))
+            self.assertEqual(events, [])
+            events.append(d)
+
+        def negative(cmd, *, cwd, **kwargs):
+            index = len(events) - 1
+            self.assertEqual(cwd, events[0])
+            self.assertEqual(cmd, commands[index])
+            if index == 2:
+                self.assertEqual((cwd / 'second.dat').read_bytes(),
+                                 bytes.fromhex('0000e0fe 01000000 00080000 01000000'))
+            events.append(index)
+            (cwd / receipts[index]).write_bytes(b'X' if failure == index else b'')
+            return MagicMock()
+
+        def positive(cmd, *, cwd, **kwargs):
+            self.assertEqual(events, [cwd, 0, 1, 2])
+            self.assertEqual(cmd, commands[3])
+            events.append(3)
+            (cwd / 'serial').write_bytes(START)
+            (cwd / 'wire').write_bytes(b'\x03\x14\x00Form Kernel: x86_64\n\x04\x01\x00\x00')
+            return Mock(stderr=b'', returncode=5 if failure == 3 else 3)
+
+        with patch.object(efi_guest, 'application', return_value=b'efi') as app, \
+                patch.object(efi_guest, 'media', side_effect=medium), \
+                patch.object(efi_guest.subprocess, 'Popen', side_effect=negative), \
+                patch.object(efi_guest.subprocess, 'run', side_effect=positive) as run, \
+                patch.object(efi_guest.selectors, 'DefaultSelector') as selector, \
+                patch.object(efi_guest.os, 'read', side_effect=[SERIAL, b''] * 3):
+            selector.return_value.__enter__.return_value.select.return_value = True
+            args = (work, 'loader', 'guest', b'initrd')
+            if failure is None:
+                result = efi_guest.identity_control(*args, expanded=b'newc')
+                self.assertEqual(result, (0, b'', b'', b'Form Kernel: x86_64\n'))
+            else:
+                with self.assertRaises(ValueError):
+                    efi_guest.identity_control(*args, expanded=b'newc')
+            self.assertEqual(events[1:], list(range(4 if failure is None else failure + 1)))
+            self.assertEqual(run.call_count, int(failure in (None, 3)))
+            app.assert_called_once_with(events[0], *args[1:], expanded=b'newc')
+
     def test_direct_control_needs_positive_abi(self):
         want = compare.PROBES['abi'][3]
         rows = b''.join(f'BOOT {key}={want[key]:016x}\n'.encode() for key in compare.KEYS)
@@ -49,7 +131,9 @@ class BootBoundary(unittest.TestCase):
             args = ('work', 'loader', 'guest', b'initrd', b'newc', want)
             boot.return_value = (0, out, b'', b'')
             self.assertEqual(compare.check_entry(*args), dict(with_tcg_signature='ABI matched',
-                                                               without_tcg_signature='EFI_UNSUPPORTED'))
+                                                               without_tcg_signature='EFI_UNSUPPORTED',
+                                                               without_i8042='EFI_UNSUPPORTED',
+                                                               duplicate_madt='EFI_UNSUPPORTED'))
             boot.assert_called_once_with(*args[:4], expanded=b'newc')
             for code, data, err in [(124, out, b''), (0, out, b'error'), (0, rows, b''),
                                     (0, out.replace(b'0001\n', b'0002\n', 1), b'')]:

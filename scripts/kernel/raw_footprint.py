@@ -628,11 +628,12 @@ cmpl $0x43544743,%ecx
 cmpl $0x47435447,%edx
 movl $131072,%ecx
 movl %edi,%eax
-andl $0xfc,%eax
-orl $0x80002800,%eax
+andl $0xfffffc,%eax
+orl $0x80000000,%eax
 movl $0xcf8,%edx
 movl $0xcfc,%edx
-movl $0x80002804,%eax
+andl $0xffff00,%eax
+orl $0x80000004,%eax
 andl $4,%eax
 orl $0x402,%eax""", EFI_EFFECTS)
 add(64, "V", "outl %eax,%dx", EFI_EFFECTS)
@@ -663,12 +664,17 @@ add(64, "S", """addq $10,%rsp
 addq $48,%rsp
 subq $48,%rsp""", EFI_EFFECTS)
 add(64, "c", """call fk_4_efiLoad""", EFI_EFFECTS)
-add(64, "w", """movq %r9,32(%rsp)""", EFI_EFFECTS)
+add(64, "w", """movq %r9,32(%rsp)
+movq %r8,40(%rsp)""", EFI_EFFECTS)
 add(64, "e", """leaq efiCompat(%rip),%rax
 leaq efiGdt(%rip),%rax""", EFI_EFFECTS)
 add(64, "i", """andl $0x100800,%edx
 cmpl $0x100800,%edx
 cmpl $0x80000001,%eax
+movl $36,%r8d
+cmpl $0x80000008,%eax
+movl $0x80000008,%eax
+movzbl %al,%r8d
 movabsq $0x8000000000000003,%rax
 movl $0x80000000,%eax
 movl $0x80000001,%eax
@@ -686,7 +692,8 @@ add(64, "j", """jmp efiReturn
 jmp efiStopped""", EFI_EFFECTS)
 add(64, "k", """lretq""", EFI_EFFECTS)
 add(64, "p", """pushq %rax""", EFI_EFFECTS)
-add(64, "q", """jb efiUnsupported
+add(64, "q", """jb efiWidth
+jb efiUnsupported
 jne efiUnsupported
 jnz efiUnsupported
 jz efiUnsupported""", EFI_EFFECTS)
@@ -748,7 +755,7 @@ def quote(path, data):
     # switches, global declarations and the non-executable inline GDT.
     if keyboard and digest != 'f41a4e4485050ff67839232396d920287082ab42b916026d2d8eb7aff5344dcd':
         raise ValueError(f'{path}: changed supervisor assembly')
-    if efi and digest != '0d5e7705142fc9a9ab6e66caec3223fab35363f83575d8bf0e11c1344e318f14':
+    if efi and digest != '544c0ac0c1cee5fc3861c40a15baeb2b3a34a27b811aa3872151cb2f4ca9daf7':
         raise ValueError(f'{path}: changed EFI assembly')
     if Path(path) == MOUNT and digest != 'e327bc8bd301e48e41ece9ee830806f331bbf9154f31f3c604c7c050b14c314c':
         raise ValueError(f'{path}: changed mount probe assembly')

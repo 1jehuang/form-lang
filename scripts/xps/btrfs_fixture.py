@@ -1,4 +1,4 @@
-"""Test-only offsets for disposable single-leaf mkfs fixtures, not a loader."""
+"""Test-only offsets for disposable mkfs fixtures, not a loader."""
 from dataclasses import dataclass
 from struct import unpack_from
 
@@ -115,7 +115,7 @@ def _metadata(partition, siblings=False):
 
     locations = {}
 
-    def leaf(addr, owner, generation=None):
+    def block(addr, owner, generation, level, label):
         copies = physical(addr, 16384, 2 if owner == 3 else 4)
         off = copies[0]
         for pos in copies:
@@ -124,15 +124,20 @@ def _metadata(partition, siblings=False):
         if siblings:
             _require(all(abs(pos-old) >= 16384 for pos in copies
                          for pair in locations.values() for old in pair), 'leaf overlap')
-        locations[owner] = (off, copies[1] if dup else 0)
+        locations[label] = (off, copies[1] if dup else 0)
         count = u(off+96, 4)
-        _require(u(off+48) == addr and u(off+88) == owner and b[off+100] == 0
-                 and count <= 651, 'leaf header')
+        _require(u(off+48) == addr and u(off+88) == owner and b[off+100] == level
+                 and count <= (493 if level else 651), 'block header')
         if siblings:
             _require(all(pos+16384 <= sb or pos >= sb+4096 for pos in copies
                          for sb in (s, 64 << 20)), "super overlap")
             _require(b[off+32:off+48] == b[s+32:s+48] and not any(b[off+4:off+32])
                      and u(off+80) == generation and 0 < generation <= u(s+72), 'stale leaf')
+        return off, count
+
+    def leaf(addr, owner, generation=None, *, pages=None):
+        label = owner if pages is None else (owner, addr)
+        off, count = block(addr, owner, generation, 0, label)
         end = 16384-101
         items = []
         for i in range(count):
@@ -142,6 +147,8 @@ def _metadata(partition, siblings=False):
                 _require(rel+size == end, 'item packing')
                 _require(not items or items[-1][:3] < (obj, kind, key), 'key order')
                 end = rel
+            if pages is not None:
+                pages[off+101+rel] = (*locations[label], off+101+i*25)
             items.append((obj, kind, key, off+101+rel, size))
         return items
 
@@ -160,13 +167,31 @@ def _metadata(partition, siblings=False):
                  and all(a[1] <= z[0] for a, z in zip(logical, logical[1:])), 'logical overlap')
     roots = leaf(u(s+80), 1, u(s+72))
 
-    def tree(owner):
+    def tree(owner, *, pages=None):
+        # Only the punched-data fixture opts into its one index level. The
+        # original mutation families still require a single metadata leaf.
+        if pages is not None:
+            _require(siblings and owner == 256 and not pages, 'page inventory')
         key, p, n = _one((key, p, n) for obj, t, key, p, n in roots
                          if obj == owner and t == 132 and n >= 239)
         if siblings:
-            _require(key == 0 and n == 439 and u(p+168) == 256 and not b[p+238]
+            _require(key == 0 and n == 439 and u(p+168) == 256
+                     and b[p+238] <= (1 if pages is not None else 0)
                      and u(p+160) == u(p+239), 'root item')
-        return leaf(u(p+176), owner, u(p+160))
+        if pages is None or not b[p+238]:
+            return leaf(u(p+176), owner, u(p+160), pages=pages)
+        off, count = block(u(p+176), owner, u(p+160), 1, owner)
+        _require(1 <= count <= 8, 'compact tree depth')
+        items = []
+        for j in range(count):
+            q = off+101+33*j
+            sep = u(q), b[q+8], u(q+9)
+            _require(u(q+25) <= u(p+160), 'future child')
+            child = leaf(u(q+17), owner, u(q+25), pages=pages)
+            _require(child and child[0][:3] == sep and (not items or items[-1][:3] < sep),
+                     'indexed leaf range')
+            items.extend(child)
+        return items
 
     return u, roots, tree, locations, physical
 
@@ -210,10 +235,7 @@ def _locate(partition, repairing):
                     *locations[3], locations[1][1], locations[7][1])
 
 
-def damage_sibling(buf: bytearray, kind: str) -> None:
-    """Flip one field in both copies of a fresh three-subvolume mkfs image."""
-    _require(type(buf) is bytearray and kind in ('back', 'name', 'index', 'sibling'),
-             'selection')
+def _siblings(buf, indexed):
     u, roots, tree, locations, _ = _metadata(buf, siblings=True)
     directory = tree(5)
 
@@ -230,14 +252,14 @@ def damage_sibling(buf: bytearray, kind: str) -> None:
     _require(sum(t in (84, 96) and n >= 30 and buf[p+8] == 132
                  for _, t, _, p, n in directory) == 6, 'directory count')
     targets = {}
-    seen = set()
+    ids = {}
     for name, hashed in names:
         size = 30+len(name)
         item = record(directory, (256, 84, hashed), size)
         child = u(item)
-        _require(256 <= child <= 258 and child not in seen, 'child id')
-        seen.add(child)
-        tree(child)
+        _require(256 <= child <= 258 and child not in ids.values(), 'child id')
+        ids[name] = child
+        tree(child, pages={} if indexed and name == b'@' else None)
         ref = record(roots, (5, 156, child), 18+len(name))
         back = record(roots, (child, 144, 5), 18+len(name))
         seq = u(ref+8)
@@ -255,6 +277,20 @@ def damage_sibling(buf: bytearray, kind: str) -> None:
         if name == b'@log':
             targets['sibling'] = (1, ref+8)
 
+    return ids, locations, targets
+
+
+def subvolume_ids(buf: bytes) -> dict[bytes, int]:
+    """Recover names, not an assumed creation order, from the punched fixture."""
+    _require(type(buf) is bytes, 'immutable image')
+    return _siblings(buf, True)[0]
+
+
+def damage_sibling(buf: bytearray, kind: str) -> None:
+    """Flip one field in both copies of a fresh three-subvolume mkfs image."""
+    _require(type(buf) is bytearray and kind in ('back', 'name', 'index', 'sibling'),
+             'selection')
+    _, locations, targets = _siblings(buf, False)
     owner, pos = targets[kind]
     first, second = locations[owner]
     buf[pos] ^= 1

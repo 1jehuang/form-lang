@@ -1,0 +1,349 @@
+import Words
+
+# The two terms of the maximum inline allocation have no common
+# set bits, so their bitwise union is the carry-free sum, 2069.
+# Bind both the reservation and the copy displacement to this prefix.
+def coInlineHeader : W64 := 0x15
+def coMaxData : W64 := 0x800
+theorem coNoCarry : WSame (wAnd coInlineHeader coMaxData) 0x0 := wSelf 0x0
+theorem coInlineBound : WSame (wOr coInlineHeader coMaxData) 0x815 := wSelf 0x815
+# Name length and row count maxima multiply to 4080. Doubling gives
+# 8160, below the failure marker. Certify bit placement of the factors
+# and disjoint marker in the two-copy directory size domain.
+def coNames : W64 := 0xff
+def coRows : W64 := 0x10
+def coFailure : W64 := 0x2000
+def coDomain : W64 := 0x1fff
+theorem coMarker : WSame (wAnd coDomain coFailure) 0x0 := wSelf 0x0
+theorem coLimits : WSame (wOr coNames coRows) 0xff := wSelf 0xff
+
+# A non-child preserves the accumulator under any continuation, including
+# validation of that row's payload. Only the unequal branch rule is needed.
+def CoCharge (V R : Type1) (eq : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (owner parent total len : V) (resume : V -> R) : R :=
+  eq owner parent (resume (plus total len)) (resume total)
+
+def CoForeignLaw : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (owner parent total len : V) (resume : V -> R)
+    (P : R -> Prop) (foreign : forall (y n : R), P n -> P (eq owner parent y n))
+    (unchanged : P (resume total)),
+  P (CoCharge V R eq plus owner parent total len resume)
+
+theorem CoForeignChecked : CoForeignLaw := fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (owner parent total len : V) (resume : V -> R)
+    (P : R -> Prop) (foreign : forall (y n : R), P n -> P (eq owner parent y n))
+    (unchanged : P (resume total)) =>
+  foreign (resume (plus total len)) (resume total) unchanged
+
+def CoRounded (V : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (size : V) : V :=
+  band (plus size (lit 0xfff)) (lit 0xfffffffffffff000)
+
+# The file ceiling vetoes even a valid ordinary mode.
+def CoCeiling (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (size : V) (deny inspect : R) : R := lt (lit 0x20000) size deny inspect
+
+def CoOversizeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (size : V) (deny inspect : R) (P : R -> Prop)
+    (over : forall (y n : R), P y -> P (lt (lit 0x20000) size y n)) (blocked : P deny),
+    P (CoCeiling V R lit lt size deny inspect)
+
+theorem CoOversizeChecked : CoOversizeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (size : V) (deny inspect : R) (P : R -> Prop)
+    (over : forall (y n : R), P y -> P (lt (lit 0x20000) size y n)) (blocked : P deny) =>
+  over deny inspect blocked
+
+def Plan_coMeasure (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (r vstop parent : V) : R :=
+  jump r vstop parent (lit 0x0)
+
+def Plan_coMeasure_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (r vstop parent vsum : V) : R :=
+  let z := lit 0x0;
+  let vreject := ret (lit coFailure);
+  eq r vstop (ret (plus vsum vsum)) (
+  read64 r (lit 0x8) (fun (len : V) =>
+  eq len z vreject (lt (lit coNames) len vreject (
+  read64 r (lit 0x68) (fun (owner : V) =>
+  CoCharge V R eq plus owner parent vsum len (fun (total : V) =>
+  read64 r (lit 0x38) (fun (size : V) =>
+  let advance := jump (plus r (lit 0x80)) vstop parent total;
+  lt (lit coMaxData) size (CoCeiling V R lit lt size vreject (
+    read64 r (lit 0x28) (fun (mode : V) => lt mode (lit 0x8000) vreject (
+    lt (lit 0x81ff) mode vreject advance)))) advance)))))))
+
+def Plan_coRoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctPut : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (g p next bytes : V) : R :=
+  let z := lit 0x0;
+  let vone := lit 0x1;
+  let vbad := ret z;
+  let vdone := ret vone;
+  let old := plus g (lit 0xff60);
+  ctPut p (lit 0x100) vone z (lit 0xa0) (fun (inode : V) =>
+  eq inode z vbad (kCopy inode old (lit 0xa0) (fun (ignored : V) =>
+  read64 old (lit 0x48) (fun (seq : V) =>
+  write64 inode (lit 0x48) (plus seq vone) (
+  write64 inode (lit 0x8) next (write64 inode (lit 0x10) bytes (
+  ctPut p (lit 0x100) (lit 0xc) (lit 0x100) (lit 0xc) (fun (vref : V) =>
+  eq vref z vbad (write64 vref z z (write16 vref (lit 0x8) (lit 0x2) (
+  write16 vref (lit 0xa) (lit 0x2e2e) vdone)))))))))))
+
+def Plan_coKey (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (r kind : V) : R :=
+  eq kind (lit 0x54) (read64 r (lit 0x10) ret) (read64 r (lit 0x20) ret)
+
+def Plan_coPick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coKey : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> V -> R)
+    (r vstop floor parent kind : V) : R :=
+  let z := lit 0x0;
+  jump r vstop floor parent kind z (lit 0x100000000)
+
+def Plan_coPick_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coKey : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> V -> R)
+    (r vstop floor parent kind best limit : V) : R :=
+  let step := jump (plus r (lit 0x80)) vstop floor parent kind;
+  let skip := step best limit;
+  eq r vstop (ret best) (read64 r (lit 0x68) (fun (owner : V) =>
+  eq owner parent (coKey r kind (fun (hash : V) =>
+  lt hash floor skip (lt hash limit (step r hash) skip))) skip))
+
+def Plan_coType (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (r : V) : R :=
+  read64 r (lit 0x28) (fun (mode : V) =>
+  lt mode (lit 0x8000) (ret (lit 0x2))
+    (eq mode (lit 0xa1ff) (ret (lit 0x7)) (ret (lit 0x1))))
+
+def Plan_coDir (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coType : V -> (V -> R) -> R)
+    (ctPut : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (p r next kind off : V) : R :=
+  let z := lit 0x0;
+  let vone := lit 0x1;
+  let vbad := ret z;
+  let vdone := ret vone;
+  read64 r (lit 0x8) (fun (len : V) =>
+  read64 r (lit 0x68) (fun (parent : V) =>
+  ctPut p parent kind off (plus len (lit 0x1e)) (fun (item : V) =>
+  eq item z vbad (read64 r (lit 0x18) (fun (ino : V) =>
+  write64 item z ino (write8 item (lit 0x8) vone (write64 item (lit 0x9) z (
+  write64 item (lit 0x11) next (write16 item (lit 0x19) z (write16 item (lit 0x1b) len (
+  coType r (fun (tag : V) =>
+  write8 item (lit 0x1d) tag (read64 r z (fun (name : V) =>
+  kCopy (plus item (lit 0x1e)) name len (fun (unused : V) => vdone)))))))))))))))
+
+def Plan_coHashes (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coDir : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coKey : V -> V -> (V -> R) -> R)
+    (coPick : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p start vstop next parent kind : V) : R :=
+  let z := lit 0x0;
+  jump p start vstop next parent kind start z
+
+def Plan_coHashes_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coDir : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coKey : V -> V -> (V -> R) -> R)
+    (coPick : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p start vstop next parent kind cursor floor : V) : R :=
+  let z := lit 0x0;
+  let vone := lit 0x1;
+  let vbad := ret z;
+  let vdone := ret vone;
+  let step := jump p start vstop next parent kind (plus cursor (lit 0x80));
+  eq cursor vstop vdone (read64 cursor (lit 0x68) (fun (owner : V) =>
+  eq owner parent (coPick start vstop floor parent kind (fun (row : V) =>
+  eq row z vbad (coKey row kind (fun (key : V) =>
+  coDir p row next kind key (fun (ok : V) =>
+  eq ok z vbad (step (plus key vone))))))) (step floor)))
+
+def Plan_coInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (q r next : V) : R :=
+  let z := lit 0x0;
+  let vone := lit 0x1;
+  let vdone := ret vone;
+  read64 r (lit 0x60) (fun (old : V) =>
+  let fresh := kZero q (lit 0xa0) (fun (unused : V) =>
+    write64 q z next (write32 q (lit 0x28) vone (write64 q (lit 0x48) vone (
+    read64 r (lit 0x50) (fun (sec : V) => write64 q (lit 0x94) sec (
+    read64 r (lit 0x58) (fun (ns : V) => write32 q (lit 0x9c) ns vdone)))))));
+  eq old z fresh (kCopy q old (lit 0xa0) (fun (unused : V) =>
+  read64 old (lit 0x48) (fun (seq : V) => write64 q (lit 0x48) (plus seq vone) vdone))))
+
+def Plan_coInode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coInit : V -> V -> V -> (V -> R) -> R)
+    (ctPut : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (p r next id size : V) : R :=
+  let z := lit 0x0;
+  let vone := lit 0x1;
+  let vbad := ret z;
+  let vdone := ret vone;
+  ctPut p id vone z (lit 0xa0) (fun (q : V) =>
+  eq q z vbad (coInit q r next (fun (unused : V) =>
+  write64 q (lit 0x8) next (write64 q (lit 0x10) size (read64 r (lit 0x38) (fun (payload : V) =>
+  let charge := fun (allocated : V) => write64 q (lit 0x18) allocated (
+  read64 r (lit 0x28) (fun (mode : V) => write32 q (lit 0x34) mode (
+  read64 r (lit 0x40) (fun (vat : V) => write64 q (lit 0x70) vat (
+  read64 r (lit 0x48) (fun (an : V) => write32 q (lit 0x78) an (
+  read64 r (lit 0x50) (fun (mt : V) => write64 q (lit 0x7c) mt (write64 q (lit 0x88) mt (
+  read64 r (lit 0x58) (fun (mn : V) => write32 q (lit 0x84) mn (write32 q (lit 0x90) mn vdone))))))))))));
+  lt (lit coMaxData) payload (charge (CoRounded V lit plus band payload)) (charge payload)))))))
+
+def Plan_coBody (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coInode : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ctPut : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (p r next ino size : V) : R :=
+  let z := lit 0x0;
+  let vone := lit 0x1;
+  let vbad := ret z;
+  let vdone := ret vone;
+  coInode p r next ino size (fun (ok : V) => eq ok z vbad (
+  read64 r (lit 0x8) (fun (len : V) =>
+  read64 r (lit 0x68) (fun (parent : V) =>
+  ctPut p ino (lit 0xc) parent (plus len (lit 0xa)) (fun (vref : V) => eq vref z vbad (
+  read64 r (lit 0x20) (fun (index : V) => write64 vref z index (write16 vref (lit 0x8) len (
+  read64 r z (fun (name : V) => kCopy (plus vref (lit 0xa)) name len (fun (unused : V) =>
+  read64 r (lit 0x38) (fun (bytes : V) =>
+  let regular := ctPut p ino (lit 0x6c) z (lit 0x35) (fun (item : V) =>
+    let rounded := CoRounded V lit plus band bytes;
+    eq item z vbad (write64 item z next (write64 item (lit 0x8) rounded (
+    write32 item (lit 0x10) z (write8 item (lit 0x14) vone (
+    read64 r (lit 0x30) (fun (logical : V) => write64 item (lit 0x15) logical (
+    write64 item (lit 0x1d) rounded (write64 item (lit 0x25) z (write64 item (lit 0x2d) rounded vdone))))))))));
+  eq bytes z vdone (lt (lit coMaxData) bytes regular (ctPut p ino (lit 0x6c) z (plus bytes (lit coInlineHeader)) (fun (extent : V) =>
+  eq extent z vbad (write64 extent z next (write64 extent (lit 0x8) bytes (
+  write32 extent (lit 0x10) z (write8 extent (lit 0x14) z (
+  read64 r (lit 0x30) (fun (data : V) => kCopy (plus extent (lit coInlineHeader)) data bytes (fun (ignored : V) => vdone))))))))))))))))))))))
+
+# Bounded loop, two local continuations. The cursor after indexing
+# is unchanged. Emitting one inode advances it on both success paths.
+def Plan_coBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coBody : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coHashes : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coMeasure : V -> V -> V -> (V -> R) -> R)
+    (coRoot : V -> V -> V -> V -> (V -> R) -> R)
+    (coType : V -> (V -> R) -> R)
+    (indexes : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (g p next : V) : R :=
+  let z := lit 0x0;
+  let deny := ret z;
+  let table := plus g (lit 0x43000);
+  let start := plus table (lit 0x80);
+  let root := lit 0x100;
+  read64 table z (fun (rows : V) => lt (lit coRows) rows deny (
+  let endRow := plus start (shl rows (lit 0x7));
+  coMeasure start endRow root (fun (size : V) => eq size (lit coFailure) deny (
+  coRoot g p next size (fun (wrote : V) => eq wrote z deny (
+  indexes p start endRow next start root))))))
+
+def Plan_coBuild_indexes (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coBody : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coHashes : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coMeasure : V -> V -> V -> (V -> R) -> R)
+    (coRoot : V -> V -> V -> V -> (V -> R) -> R)
+    (coType : V -> (V -> R) -> R)
+    (indexes : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (p r endRow next start parent : V) : R :=
+  let z := lit 0x0;
+  let deny := ret z;
+  let run := coHashes p start endRow next parent;
+  run (lit 0x54) (fun (hashed : V) => eq hashed z deny (
+  run (lit 0x60) (fun (ordered : V) => eq ordered z deny (
+  scan p r endRow next start))))
+
+def Plan_coBuild_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coBody : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coHashes : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coMeasure : V -> V -> V -> (V -> R) -> R)
+    (coRoot : V -> V -> V -> V -> (V -> R) -> R)
+    (coType : V -> (V -> R) -> R)
+    (indexes : V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (p r endRow next start : V) : R :=
+  let z := lit 0x0;
+  let deny := ret z;
+  let after := plus r (lit 0x80);
+  eq r endRow (ret (lit 0x1)) (
+  read64 r (lit 0x18) (fun (ino : V) => coType r (fun (tag : V) =>
+  let emit := fun (size : V) (resume : R) =>
+    coBody p r next ino size (fun (saved : V) => eq saved z deny resume);
+  eq tag (lit 0x2)
+    (coMeasure start endRow ino (fun (bytes : V) => eq bytes (lit coFailure) deny (
+      emit bytes (indexes p after endRow next start ino))))
+    (read64 r (lit 0x38) (fun (bytes : V) => emit bytes (scan p after endRow next start))))))

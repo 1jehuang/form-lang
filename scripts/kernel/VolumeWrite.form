@@ -189,56 +189,55 @@ bad:
 return 0
 end
 
-# The old device interface is still used for a guest without an EFI offer.
-# A nonzero offer is never retried on another backend, even on IO failure.
-# Boot is serialized, user tasks cannot edit the retired MBI or the queues.
-proc devVolume op a b n buf
-local info flag rc
+# Fail closed on a nonzero but malformed EFI offer. No device operation
+# runs before selection, and no failed device operation is retried elsewhere.
+# A retired boot block lies above zero and below the error sentinel.
+proc vdSource
+local info flag
 info = addr arena
 info = load64 info 128
 if info == 0 goto legacy
+if info <= 1024 goto bad
 info = info - 1024
 flag = load64 info 208
 if flag == 0 goto legacy
+if flag == 0x3230564e4d524f46 goto volume
 if flag != 0x3130564e4d524f46 goto bad
+volume:
 flag = load64 info 200
 if flag < 1 goto bad
 if flag > 2 goto bad
-if b != 0 goto bad
-if op != 1 goto active
-if a != 0 goto bad
-if n != 0 goto bad
-if buf != 0 goto bad
-rc = call vdOpen info
-return rc
-active:
-info = info + 0x40000
-rc = call vdChannel info op a n buf
-return rc
+return info
 legacy:
-rc = call devIO op a b n buf
-return rc
+return 0
 bad:
 return 0xfffffffffffffffb
 end
 
-# Only trusted kernel spans reach this boundary. Reads are for mount;
-# every nonempty snapshot piece extends one contiguous prefix. Begin may
-# discard an incomplete local prefix, never a poisoned controller.
-proc vdChannel q op off n buf
-local data x room p
-x = load64 q 40
-if x != 0 goto bad
+# A record transfer cannot open a device, build a tree or commit a bank.
+# Keeping the call graphs separate also keeps the checked stack bound local
+# to the real nesting: commits occur only after the last row has returned.
+proc devBytes op off b n buf
+local q data x room p rc
+if b != 0 goto bad
+if n == 0 goto bad
+if n > 16384 goto bad
+if buf == 0 goto bad
+if op == 2 goto select
+if op != 4 goto bad
+select:
+q = call vdSource
+if q == 0 goto legacy
+if q == 0xfffffffffffffffb goto bad
+q = q + 0x40000
+rc = load64 q 40
+if rc != 0 goto bad
 data = load64 q 56
 if data == 0 goto bad
 if off > 4194304 goto bad
-if n > 16384 goto bad
-if n == 0 goto control
-if buf == 0 goto bad
 p = data + off
 x = load64 q 80
 if op == 2 goto read
-if op != 4 goto bad
 if x != 1 goto bad
 x = load64 q 88
 if x != off goto bad
@@ -257,7 +256,46 @@ room = x - off
 if n > room goto bad
 call kCopy buf p n
 return n
-control:
+legacy:
+rc = call devIO op off b n buf
+return rc
+bad:
+return 0xfffffffffffffffb
+end
+
+proc devVolume op a b n buf
+local info rc
+info = call vdSource
+if info == 0 goto legacy
+if info == 0xfffffffffffffffb goto bad
+if b != 0 goto bad
+if op != 1 goto active
+if a != 0 goto bad
+if n != 0 goto bad
+if buf != 0 goto bad
+rc = call vdOpen info
+return rc
+active:
+info = info + 0x40000
+rc = call vdChannel info op a n buf
+return rc
+legacy:
+rc = call devIO op a b n buf
+return rc
+bad:
+return 0xfffffffffffffffb
+end
+
+# Only zero-byte start/finish commands. Boot is serialized; user tasks
+# cannot edit the retired MBI or either queue.
+proc vdChannel q op off n buf
+local data x room p
+x = load64 q 40
+if x != 0 goto bad
+data = load64 q 56
+if data == 0 goto bad
+if off > 4194304 goto bad
+if n != 0 goto bad
 if buf != 0 goto bad
 if op == 5 goto finish
 if op != 3 goto bad
@@ -272,7 +310,13 @@ x = load64 q 88
 if x != off goto bad
 x = load64 q 64
 x = x + 1
+p = load64 q 96
+if p != 0 goto tree
 room = call vdCommit q data off x
+goto ack
+tree:
+room = call cvCommit q data off x
+ack:
 if room != 1 goto bad
 store64 q x 64
 store64 q off 72

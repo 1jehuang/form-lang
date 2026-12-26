@@ -1,0 +1,97 @@
+import BoardRootPlan
+system implements EfiProfile
+# Caller supplies 1..65536 stable readable bytes.
+proc fwSum p len
+local acc x
+acc = 0
+# cut loop p len acc
+loop:
+x = load8 p
+acc = acc + x
+p = p + 1
+len = len - 1
+if len != 0 goto loop
+acc = acc & 255
+if acc != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Full array already covered. Reject null matches immediately so a null
+# first entry cannot disguise a duplicate as a singleton.
+proc fwFind row n
+local ptr x
+ptr = 0
+# cut scan row n ptr
+scan:
+x = load64 row
+if x != 0x11d3e4f18868e871 goto next
+x = load64 row 8
+if x != 0x81883cc7800022bc goto next
+if ptr != 0 goto bad
+ptr = load64 row 16
+if ptr == 0 goto bad
+next:
+row = row + 24
+n = n - 1
+if n != 0 goto scan
+return ptr
+bad:
+return 0
+end
+
+# Only after span and structural validation.
+proc fwChecks ptr
+local x
+x = call fwSum ptr 20
+if x != 1 goto bad
+x = call fwSum ptr 36
+if x != 1 goto bad
+x = load64 ptr 24
+return x
+bad:
+return 0
+end
+
+# ACPI 6.5A revision 2, fixed 36-byte RSDP.
+proc fwRsdp map bytes stride ptr
+local x
+x = call fwSpan map bytes stride ptr 36
+if x != 1 goto bad
+x = load64 ptr
+if x != 0x2052545020445352 goto bad
+x = load8 ptr 15
+if x != 2 goto bad
+x = load32 ptr 20
+if x != 36 goto bad
+x = load8 ptr 33
+if x != 0 goto bad
+x = load16 ptr 34
+if x != 0 goto bad
+x = call fwChecks ptr
+return x
+bad:
+return 0
+end
+
+# UEFI 2.11 x64, trusted system table of at least 120 bytes.
+proc fwRoot sys map bytes stride
+local n row x ptr
+n = load64 sys 104
+if n == 0 goto bad
+if n >= 257 goto bad
+row = load64 sys 112
+if row == 0 goto bad
+x = row & 7
+if x != 0 goto bad
+x = n * 24
+x = call fwSpan map bytes stride row x
+if x != 1 goto bad
+ptr = call fwFind row n
+if ptr == 0 goto bad
+x = call fwRsdp map bytes stride ptr
+return x
+bad:
+return 0
+end

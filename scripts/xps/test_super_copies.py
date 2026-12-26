@@ -57,6 +57,32 @@ class SuperCopies(TestCase):
                             expected = originals[b]
                         self.assertEqual(page, expected)
             write.reset_mock()
+            with self.assertRaisesRegex(AssertionError, 'valid free space tree'):
+                t._super_fault(Path.cwd(), 'A', '', cache_loss=1)
+            write.assert_not_called()
+            for pos, raw in originals.items():
+                page = bytearray(raw)
+                page[180:188] = (0x800000000000000b).to_bytes(8, 'little')
+                page[:4] = crc(page[32:])
+                originals[pos] = bytes(page)
+            for bit in (1, 2):
+                write.reset_mock()
+                t._super_fault(Path.cwd(), 'A', '', cache_loss=bit)
+                writes = [call.args[1:] for call in write.call_args_list]
+                self.assertEqual([pos for _, pos in writes], [a, b, c])
+                for page, pos in writes:
+                    expected = bytearray(originals[pos])
+                    if pos == a:
+                        expected[0] ^= 1
+                    else:
+                        expected[180] &= ~bit
+                        expected[:4] = crc(expected[32:])
+                    self.assertEqual(page, expected)
+            write.reset_mock()
+            for bad, conflict, loss in (('B', '', 1), ('A', 'metadata', 1), ('A', '', 3)):
+                with self.assertRaisesRegex(AssertionError, 'unsupported free space tree'):
+                    t._super_fault(Path.cwd(), bad, conflict, cache_loss=loss)
+            write.assert_not_called()
             originals[c] = originals[b]
             with self.assertRaisesRegex(AssertionError, 'original superblock C'):
                 t._super_fault(Path.cwd(), 'A', '')

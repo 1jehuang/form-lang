@@ -1,0 +1,51 @@
+import DiskLayout
+
+def dsFeature : W64 := 0x200
+# Even a word with every other bit set cannot authorize a gap.
+def dsAbsent : W64 := wAnd 0xfffffffffffffdff dsFeature
+theorem dsAbsentAt : WSame dsAbsent 0x0 := wSelf 0x0
+
+def Plan_dsZero (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> V -> V -> R)
+    (s stop : V) : R :=
+  let no := ret (lit 0x0);
+  read64 s (lit 0x48) (fun (start : V) =>
+    read64 s (lit 0x40) (fun (size : V) =>
+      lt stop start no (lt size stop no (lt (lit dlMaxBytes) size no
+        (read64 s (lit 0x10) (fun (base : V) =>
+          clear s stop (plus base start) (sat stop start)))))))
+
+def Plan_dsZero_clear (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> V -> V -> R)
+    (s stop p left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x8;
+  # p is the first uncleared byte, left the remaining length.
+  let advance := fun (width : V) => clear s stop (plus p width) (sat left width);
+  let commit := write64 s (lit 0x48) stop (ret one);
+  lt left word (eq left z commit (write8 p z z (advance one)))
+    (write64 p z z (advance word))
+
+def Plan_dsUntil (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (s stop : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let fill := zero s stop (fun (ok : V) => ret ok);
+  let permit := read64 (sat s (lit 0x34000)) (lit 0x888) (fun (flags : V) =>
+    eq (band flags (lit dsFeature)) z no fill);
+  read64 s (lit 0x48) (fun (start : V) =>
+    eq start stop fill (eq (band start (lit 0xfff)) z permit no))

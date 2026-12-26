@@ -1,0 +1,91 @@
+import Words
+
+# A successful debit is a checked subtraction, not a wrapping progress
+# counter. Specialize the less-than branch at any exhausted balance.
+def dsPay (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (store : V -> R -> R) (ok no : R) (left amount : V) : R :=
+  lt left amount no (store (sat left amount) ok)
+
+def DsPayment : Prop := forall (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (store : V -> R -> R) (ok no : R) (left amount : V)
+    (P : R -> Prop),
+  (forall (yes fail : R), P yes -> P (lt left amount yes fail)) -> P no ->
+  P (dsPay V R lt sat store ok no left amount)
+
+theorem dsPaymentChecked : DsPayment :=
+  fun (V R : Type1) (lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (store : V -> R -> R) (ok no : R) (left amount : V)
+    (P : R -> Prop) (over : forall (yes fail : R), P yes -> P (lt left amount yes fail))
+    (denied : P no) => over no (store (sat left amount) ok) denied
+
+# The final gap can be requested only when no allocated data is missing.
+# The property is independent of the behavior of the clearing procedure.
+def dsSeal (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (left z : V) (fill bad : R) : R := eq left z fill bad
+
+def DsSettled : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (left z : V) (fill bad : R) (P : R -> Prop),
+  (forall (yes no : R), P no -> P (eq left z yes no)) -> P bad ->
+  P (dsSeal V R eq left z fill bad)
+
+theorem dsSettledChecked : DsSettled :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (left z : V) (fill bad : R) (P : R -> Prop)
+    (due : forall (yes no : R), P no -> P (eq left z yes no)) (rejected : P bad) =>
+      due fill bad rejected
+
+def Plan_dsCharge (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row amount : V) : R :=
+  let z := lit 0x0;
+  let cell := lit 0x48;
+  let no := ret z;
+  eq amount z no (read64 row cell (fun (left : V) =>
+    dsPay V R lt sat (write64 row cell) (ret (lit 0x1)) no left amount))
+
+def Plan_dsData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (extent : V -> V -> V -> V -> (V -> R) -> R)
+    (debit : V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> (V -> R) -> R)
+    (until : V -> V -> (V -> R) -> R)
+    (row s off p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let pay := fun (charge : V) => debit row charge (fun (ok : V) => ret ok);
+  let dataItem := fun (charge : V) => extent s off p n (fun (ok : V) =>
+    eq ok one (pay charge) no);
+  let external := eq n (lit 0x35) (read64 p (lit 0x2d) dataItem) no;
+  let select := fun (kind : V) => eq kind (lit 0x2) (reserve s off p n pay)
+    (eq kind z (read64 p (lit 0x8) dataItem) (eq kind one external no));
+  let next := until s off (fun (ok : V) => eq ok one (read8 p (lit 0x14) select) no);
+  lt n (lit 0x15) no (eq (band off (lit 0xfff)) z
+    (read64 s (lit 0x40) (fun (size : V) => lt off size next no)) no)
+
+def Plan_dsClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (until : V -> V -> (V -> R) -> R)
+    (rights : V -> (V -> R) -> R)
+    (row s : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let check := fun (size : V) =>
+    let last := until s size (fun (ok : V) => ret ok);
+    let regular := read64 row (lit 0x48) (fun (due : V) => dsSeal V R eq due z last no);
+    let exact := read64 s (lit 0x48) (fun (pos : V) => eq pos size (ret one) no);
+    let dispatch := fun (kind : V) => eq kind one regular (eq kind (lit 0x3) regular
+      (eq kind (lit 0x2) exact (eq kind (lit 0x7) exact no)));
+    let classify := read64 row (lit 0x20) (fun (mode : V) => rights mode dispatch);
+    read64 s (lit 0x40) (fun (bound : V) => eq bound size classify no);
+  read64 row (lit 0x28) check

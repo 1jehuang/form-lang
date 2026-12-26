@@ -1,0 +1,96 @@
+import Words
+
+# Linux normal-mode key numbers, grouped by wire format.
+def NavKey (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (code : V) : R :=
+  let test := fun (scan byte : W64) => eq code (lit scan) (ret (lit byte));
+  let pages := test 0x68 0x35 (test 0x6d 0x36 (ret (lit 0x0)));
+  let edit := test 0x66 0x31 (test 0x6e 0x32 (test 0x6f 0x33 (test 0x6b 0x34 pages)));
+  test 0x1 0x1b (test 0x67 0x41 (test 0x6c 0x42 (test 0x6a 0x43 (test 0x69 0x44 edit))))
+
+def NavEvent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> (V -> R) -> R)
+    (append : V -> V -> V -> R)
+    (s code down : V) : R :=
+  let z := lit 0x0;
+  let skip := ret z;
+  let accepted := decode code (fun (key : V) => eq key z skip (read64 s (lit 0x10) (append s key)));
+  let clear := read64 s (lit 0x30) (fun (discard : V) => eq discard z accepted skip);
+  let mask := lit 0xa;
+  let raw := read64 s (lit 0x38) (fun (flags : V) => eq (band flags mask) mask clear skip);
+  let plain := read64 s (lit 0x8) (fun (mods : V) => eq (band mods (lit 0xf)) z raw skip);
+  eq down z skip (lt down (lit 0x3) plain skip)
+
+def NavAppend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> (V -> R) -> R)
+    (append : V -> V -> V -> R)
+    (s key n : V) : R :=
+  let one := lit 0x1;
+  let esc := lit 0x1b;
+  let retry := ret (lit 0x2);
+  let byte := write8 (plus s n);
+  let publish := fun (size : V) => write64 s (lit 0x10) (plus n size) (write64 s (lit 0x18) one (ret one));
+  let start := byte (lit 0x40) esc;
+  let csi := fun (k : R) => start (byte (lit 0x41) (lit 0x5b) (byte (lit 0x42) key k));
+  let digit := lt n (lit 0xfd) (csi (byte (lit 0x43) (lit 0x7e) (publish (lit 0x4)))) retry;
+  let arrow := lt n (lit 0xfe) (csi (publish (lit 0x3))) retry;
+  eq key esc (lt n (lit 0x100) (start (publish one)) retry) (lt key (lit 0x41) digit arrow)
+
+# A write trace is admissible only with room for its entire payload.
+# Room limit means n < limit on the taken edge. The other edge must
+# retry directly, with no write or publication even for the prefix.
+def NavRoom : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> (V -> R) -> R) (append : V -> V -> V -> R)
+    (s key n : V) (S : R -> Prop) (Room : V -> Prop)
+    (escape : forall (a b : R), S a -> S b -> S (eq key (lit 0x1b) a b))
+    (shape : forall (a b : R), S a -> S b -> S (lt key (lit 0x41) a b))
+    (guard : forall (limit : V) (k : R), (Room limit -> S k) -> S (lt n limit k (ret (lit 0x2))))
+    (single : Room (lit 0x100) -> S (write8 (plus s n) (lit 0x40) (lit 0x1b)
+      (write64 s (lit 0x10) (plus n (lit 0x1)) (write64 s (lit 0x18) (lit 0x1) (ret (lit 0x1))))))
+    (long : Room (lit 0xfd) -> S (write8 (plus s n) (lit 0x40) (lit 0x1b)
+      (write8 (plus s n) (lit 0x41) (lit 0x5b) (write8 (plus s n) (lit 0x42) key
+      (write8 (plus s n) (lit 0x43) (lit 0x7e) (write64 s (lit 0x10) (plus n (lit 0x4))
+      (write64 s (lit 0x18) (lit 0x1) (ret (lit 0x1)))))))))
+    (short : Room (lit 0xfe) -> S (write8 (plus s n) (lit 0x40) (lit 0x1b)
+      (write8 (plus s n) (lit 0x41) (lit 0x5b) (write8 (plus s n) (lit 0x42) key
+      (write64 s (lit 0x10) (plus n (lit 0x3)) (write64 s (lit 0x18) (lit 0x1) (ret (lit 0x1)))))))),
+    S (NavAppend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 decode append s key n)
+
+theorem NavRoomChecked : NavRoom :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> (V -> R) -> R) (append : V -> V -> V -> R)
+    (s key n : V) (S : R -> Prop) (Room : V -> Prop)
+    (escape : forall (a b : R), S a -> S b -> S (eq key (lit 0x1b) a b))
+    (shape : forall (a b : R), S a -> S b -> S (lt key (lit 0x41) a b))
+    (guard : forall (limit : V) (k : R), (Room limit -> S k) -> S (lt n limit k (ret (lit 0x2))))
+    (single : Room (lit 0x100) -> S (write8 (plus s n) (lit 0x40) (lit 0x1b)
+      (write64 s (lit 0x10) (plus n (lit 0x1)) (write64 s (lit 0x18) (lit 0x1) (ret (lit 0x1))))))
+    (long : Room (lit 0xfd) -> S (write8 (plus s n) (lit 0x40) (lit 0x1b)
+      (write8 (plus s n) (lit 0x41) (lit 0x5b) (write8 (plus s n) (lit 0x42) key
+      (write8 (plus s n) (lit 0x43) (lit 0x7e) (write64 s (lit 0x10) (plus n (lit 0x4))
+      (write64 s (lit 0x18) (lit 0x1) (ret (lit 0x1)))))))))
+    (short : Room (lit 0xfe) -> S (write8 (plus s n) (lit 0x40) (lit 0x1b)
+      (write8 (plus s n) (lit 0x41) (lit 0x5b) (write8 (plus s n) (lit 0x42) key
+      (write64 s (lit 0x10) (plus n (lit 0x3)) (write64 s (lit 0x18) (lit 0x1) (ret (lit 0x1)))))))) =>
+  escape _ _ (guard (lit 0x100) _ single)
+    (shape _ _ (guard (lit 0xfd) _ long) (guard (lit 0xfe) _ short))

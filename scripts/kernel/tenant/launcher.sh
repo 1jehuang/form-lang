@@ -98,7 +98,7 @@ prove BankCold bcVia bcStop bcWindow bcLedger bankColdChecked
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
-contract=c60a73df2bc296e02a5135d67fac7206c9d9fba9ec54cc9b5d4d70043e7b414c
+contract=05086dbd66f3951f541a5407836d85c54872c95cbf46bf5af5a9d852da330f8b
 profile=$(awk '$2=="src/BanksProfile.form" {print $1}' snapshot.sha256)
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
 [[ $profile =~ ^[0-9a-f]{64}$ && ${#modules[@]} == 48 ]] || fail 'bad profile'

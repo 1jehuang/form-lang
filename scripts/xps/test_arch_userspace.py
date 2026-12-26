@@ -9,8 +9,15 @@ else:
 
 
 class ArchInput(unittest.TestCase):
+    def test_standard_runpath(self):
+        self.assertEqual(list(arch._dependencies('(RUNPATH) [/usr/lib]\n(NEEDED) [libx.so]')),
+                         ['/usr/lib/libx.so'])
+
     def test_escape(self):
         for entry in ('(NEEDED) [../secret]', '(NEEDED) [/home/file]',
+                      '(RUNPATH) [/usr/lib:]', '(RUNPATH) [:/usr/lib]',
+                      '(RUNPATH) [/usr/lib:/tmp]', '(RUNPATH) [/usr/lib/../lib]',
+                      '(RUNPATH) [$ORIGIN]', '(RPATH) [/usr/lib]',
                       '(RUNPATH) [/tmp]', '(RPATH) [/usr/lib/systemd:/tmp]',
                       'Requesting program interpreter: /tmp/ld]'):
             with self.assertRaises(ValueError):

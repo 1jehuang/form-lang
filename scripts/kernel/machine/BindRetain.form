@@ -1,5 +1,7 @@
 import BindUnitLaw
 import BindStableLaw
+import BindBorrow
+import BindLoan
 system implements LinkProfile
 
 # A valid proof of a different statement must never authorize this file.
@@ -33,8 +35,42 @@ ok = call bindWrite 2 base n
 return 0
 end
 
+# A borrowed span is always a previous, immutable payload. Size alone
+# is not identity: bsBytes compares every byte, including embedded zeros.
+proc bstBorrow data n p
+local size saved ok
+size = load64 p 16
+if size != n goto miss
+saved = load64 p 8
+ok = call bsBytes data saved n
+if ok != 1 goto miss
+return saved
+miss:
+return 0
+end
+
+# The caller checks i < 4096. Walk only the already-published prefix,
+# never the entry we are about to write. A miss means copy as usual.
+proc bstFind data n i
+local p hit
+p = addr bstItems
+again:
+if i == 0 goto miss
+hit = call bstBorrow data n p
+if hit != 0 goto found
+p = p + 24
+i = i - 1
+goto again
+found:
+return hit
+miss:
+return 0
+end
+
+# Always save the path and allocate a fresh 24-byte ledger record. Only
+# the bytes may be shared. bstStable rereads every file independently.
 proc bstKeep name data n
-local count used i j t p m left next
+local count used i j t p m left next old
 if n == 0 goto bad
 if n > 8388608 goto bad
 count = addr bstCount
@@ -46,7 +82,10 @@ t = call bsLen name
 if t >= 4096 goto bad
 t = t + 1
 next = j + t
+old = call bstFind data n i
+if old != 0 goto room
 next = next + n
+room:
 if next > 100663296 goto bad
 p = addr bstItems
 left = i * 24
@@ -55,9 +94,12 @@ m = addr bstBytes
 m = m + j
 store64 p m
 m = call bgText m name t
-store64 p m 8
-store64 p n 16
+if old != 0 goto publish
+old = m
 m = call bgText m data n
+publish:
+store64 p old 8
+store64 p n 16
 store64 used next
 i = i + 1
 store64 count i

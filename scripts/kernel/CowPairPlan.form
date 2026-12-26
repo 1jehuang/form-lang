@@ -1,0 +1,110 @@
+import Words
+def Plan_cpPage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (post : V -> V -> V -> (V -> R) -> R)
+    (q buf page kind : V) : R :=
+  let b := plus q (lit 0x5000);
+  let bad := ret (lit 0x0);
+  eq kind (lit 0x8)
+    (post q kind page (fun (ok : V) => eq ok (lit 0x1)
+      (copy buf b (lit 0x1000) (fun (ignored : V) => ret (lit 0x1))) bad))
+    (eq kind (lit 0x9)
+      (copy b buf (lit 0x1000) (fun (ignored : V) => post q kind page (fun (ok : V) => ret ok))) bad)
+
+def Plan_cpNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (q buf page kind : V) : R :=
+  jump q buf page kind (lit 0x4)
+
+def Plan_cpLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (transfer : V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (q buf page kind n : V) : R :=
+  transfer q buf page kind (fun (ok : V) =>
+    eq ok (lit 0x1) (eq n (lit 0x1) (ret (lit 0x1))
+      (jump q (plus buf (lit 0x1000)) (plus page (lit 0x1)) kind (sat n (lit 0x1))))
+      (ret (lit 0x0)))
+
+def Plan_cpRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (q buf logical : V) : R :=
+  let bad := ret (lit 0x0);
+  read64 q (lit 0x60) (fun (g : V) =>
+    let tmp := plus g (lit 0x2c000);
+    let raw := shr logical (lit 0xc);
+    let meta := plus raw (lit 0x800);
+    eq g (lit 0x0) bad (
+    eq (band logical (lit 0x3fff)) (lit 0x0) (
+    lt logical (lit 0x1500000) bad (
+    lt logical (lit 0x1e00000) (
+    lt logical (lit 0x1d00000)
+      (jump q buf tmp raw (plus raw (lit 0x800)))
+      (jump q buf tmp meta (plus meta (lit 0x2000)))) bad)) bad))
+
+def Plan_cpFetch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (q buf tmp page mirror : V) : R :=
+  let bad := ret (lit 0x0);
+  node q buf page (lit 0x8) (fun (first : V) => eq first (lit 0x1) (
+    node q tmp mirror (lit 0x8) (fun (second : V) => eq second (lit 0x1) (
+      same buf tmp (lit 0x4000) (fun (ok : V) => ret ok)) bad)) bad)
+
+# The mirror completion gate is shared with the write plan.
+def cpGate (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (send : (V -> R) -> R) (one : V) (done bad : R) : R :=
+  send (fun (ack : V) => eq ack one done bad)
+
+def cpLaw : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (send : (V -> R) -> R) (one failed : V) (P : R -> Prop),
+    (forall (k : V -> R), P (k failed) -> P (send k)) ->
+    (forall (yes no : R), P no -> P (eq failed one yes no)) ->
+    forall (done bad : R), P bad -> P (cpGate V R eq send one done bad)
+
+theorem cpChecked : cpLaw :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (send : (V -> R) -> R) (one failed : V) (P : R -> Prop)
+    (io : forall (k : V -> R), P (k failed) -> P (send k))
+    (miss : forall (yes no : R), P no -> P (eq failed one yes no))
+    (done bad : R) (safe : P bad) =>
+    io (fun (ack : V) => eq ack one done bad) (miss done bad safe)
+
+def Plan_cpWrite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> V -> (V -> R) -> R)
+    (q buf logical : V) : R :=
+  let bad := ret (lit 0x0);
+  let one := lit 0x1;
+  let page := plus (shr logical (lit 0xc)) (lit 0x800);
+  eq (band logical (lit 0x3fff)) (lit 0x0) (
+  lt logical (lit 0x1d00000) bad (
+  lt logical (lit 0x1e00000) (
+    node q buf page (lit 0x9) (fun (first : V) => eq first one
+      (cpGate V R eq (node q buf (plus page (lit 0x2000)) (lit 0x9)) one (ret one) bad) bad)) bad)) bad

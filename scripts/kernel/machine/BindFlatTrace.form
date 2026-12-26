@@ -20,84 +20,83 @@ def vrClaims (V : Type1) (z : V) (J : V -> Prop) (s : VRHeap V) (x : V) (t : VRH
 theorem vrClaim (V : Type1) (z : V) (J : V -> Prop) : VRResult V z (vrClaims V z J) J :=
   fun (s : VRHeap V) (x : V) (t : VRHeap V) (result : vrClaims V z J s x t) => result
 
+# All step judgments run the actual plan against the same flat machine.
+# Only the continuation type and arguments vary. In particular a byte load
+# or partial store is still blocked, not interpreted as a whole-word access.
+def vrRunPlan (V : Type1) (lit : W64 -> V) (plus sat : BPBin V)
+    (less : V -> V -> Prop) (sel : VRSel V) (image : VRHeap V)
+    (K : Type1) (plan : BPPlan V (VRCode V) K) : K :=
+  let H := VRHeap V;
+  let off := bxOff V H;
+  let unused := bxOffStore V H;
+  plan lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (vrLoad V plus sel image)
+    unused unused unused (bxWrite V H (vrPut V plus sel))
+
 def VRStepMove (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
   (image : VRHeap V) (tail pool : V)
     (opMove : V -> V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
-  let unused := bxOffStore V H;
-  let run_variable := Plan_bvMove_variable V (VRCode V) lit (bxReturn V H) (bxBranch V H
-    (BCIdent V)) (bxBranch V H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
-    (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
-    (fun (u0 u1 u2 u3 u4 u5 u6 u7 u8 : V) => bxBlock V H)
-    (fun (u0 u1 u2 : V) => bxBlock V H)
-    (fun (u0 : V) => bxBlock V H);
-  let run_changed := Plan_bvMove_changed V (VRCode V) lit (bxReturn V H) (bxBranch V H
-    (BCIdent V)) (bxBranch V H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
-    (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
-    (fun (u0 u1 u2 u3 u4 u5 u6 u7 u8 : V) => bxBlock V H)
-    (fun (u0 u1 u2 : V) => bxBlock V H)
-    run_variable;
-  let run_right := Plan_bvMove_right V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent
-    V)) (bxBranch V H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
-    (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
-    (fun (u0 u1 u2 u3 u4 u5 u6 u7 u8 : V) => bxBlock V H)
-    run_changed
-    run_variable;
-  forall (in_t in_cut in_shift in_sub in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
-  bxRun V H (
-    Plan_bvMove V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
-    (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
-    run_right
-    run_changed
-    run_variable
-    in_t in_cut in_shift in_sub in_depth) s x t ->
-  opMove in_t in_cut in_shift in_sub in_depth s x t
+  let M := VRCode V;
+  # Use typed continuations: a branch references its checked value rather
+  # than expanding all of its descendants again in the parser.
+  (fun (run_variable : BPJump1 V M) =>
+    (fun (run_changed : BPJump3 V M) =>
+      (fun (run_right : BPJump9 V M) =>
+        forall (in_t in_cut in_shift in_sub in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
+        bxRun V H (
+          vrRunPlan V lit plus sat less sel image
+            (BPUse1 V M -> BPUse5 V M -> BPUse3 V M -> BPJump9 V M -> BPJump3 V M -> BPJump1 V M -> BPJump5 V M)
+            (Plan_bvMove V M)
+          (fun (p : V) => bxUse V H (vrAdmin V))
+          (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
+          (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
+          run_right
+          run_changed
+          run_variable
+          in_t in_cut in_shift in_sub in_depth) s x t ->
+        opMove in_t in_cut in_shift in_sub in_depth s x t)
+        (vrRunPlan V lit plus sat less sel image
+            (BPUse1 V M -> BPUse5 V M -> BPUse3 V M -> BPJump9 V M -> BPJump3 V M -> BPJump1 V M -> BPJump9 V M)
+            (Plan_bvMove_right V M)
+          (fun (p : V) => bxUse V H (vrAdmin V))
+          (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
+          (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
+          (fun (u0 u1 u2 u3 u4 u5 u6 u7 u8 : V) => bxBlock V H)
+          run_changed
+          run_variable))
+      (vrRunPlan V lit plus sat less sel image
+          (BPUse1 V M -> BPUse5 V M -> BPUse3 V M -> BPJump9 V M -> BPJump3 V M -> BPJump1 V M -> BPJump3 V M)
+          (Plan_bvMove_changed V M)
+        (fun (p : V) => bxUse V H (vrAdmin V))
+        (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
+        (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
+        (fun (u0 u1 u2 u3 u4 u5 u6 u7 u8 : V) => bxBlock V H)
+        (fun (u0 u1 u2 : V) => bxBlock V H)
+        run_variable))
+    (vrRunPlan V lit plus sat less sel image
+        (BPUse1 V M -> BPUse5 V M -> BPUse3 V M -> BPJump9 V M -> BPJump3 V M -> BPJump1 V M -> BPJump1 V M)
+        (Plan_bvMove_variable V M)
+      (fun (p : V) => bxUse V H (vrAdmin V))
+      (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
+      (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
+      (fun (u0 u1 u2 u3 u4 u5 u6 u7 u8 : V) => bxBlock V H)
+      (fun (u0 u1 u2 : V) => bxBlock V H)
+      (fun (u0 : V) => bxBlock V H))
+
 
 def VRStepLocal (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
   (image : VRHeap V) (tail pool : V)
     (opLocal : V -> V -> V -> V -> VROp V)
     (opMove : V -> V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_ctx in_i in_amount in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvLocal V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse4 V M -> BPUse5 V M -> BPJump4 V M)
+      (Plan_bvLocal V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q j l : V) => bxUse V H (opLocal p q j l))
     (fun (p q j l g : V) => bxUse V H (opMove p q j l g))
@@ -109,16 +108,12 @@ def VRStepStep (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -
     (opStep : V -> V -> VROp V)
     (opMove : V -> V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_t in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvStep V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse2 V M -> BPUse3 V M -> BPUse5 V M -> BPJump2 V M)
+      (Plan_bvStep V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q : V) => bxUse V H (opStep p q))
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
@@ -131,16 +126,12 @@ def VRStepExpose (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
     (opExpose : V -> V -> V -> VROp V)
     (opStep : V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_t in_kind in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvExpose V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse2 V M -> BPUse3 V M -> BPJump3 V M)
+      (Plan_bvExpose V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q : V) => bxUse V H (opStep p q))
     (fun (p q j : V) => bxUse V H (opExpose p q j))
@@ -151,16 +142,12 @@ def VRStepExact (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
   (image : VRHeap V) (tail pool : V)
     (opExact : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_x in_y in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvExact V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse3 V M -> BPJump3 V M)
+      (Plan_bvExact V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q j : V) => bxUse V H (opExact p q j))
     in_x in_y in_depth) s x t ->
@@ -171,16 +158,12 @@ def VRStepForce (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     (opForce : V -> V -> VROp V)
     (opEval : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_v in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvForce V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPJump2 V M)
+      (Plan_bvForce V M)
     (fun (p q j : V) => bxUse V H (opEval p q j))
     in_v in_depth) s x t ->
   opForce in_v in_depth s x t
@@ -190,16 +173,12 @@ def VRStepGet (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V ->
     (opGet : V -> V -> V -> VROp V)
     (opForce : V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_i in_env in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvGet V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse3 V M -> BPUse2 V M -> BPUse3 V M -> BPJump3 V M)
+      (Plan_bvGet V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q j : V) => bxUse V H (opGet p q j))
     (fun (p q : V) => bxUse V H (opForce p q))
@@ -212,16 +191,12 @@ def VRStepEnter (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     (opEnter : V -> V -> V -> VROp V)
     (opEval : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_f in_x in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvEnter V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPUse3 V M -> BPJump3 V M)
+      (Plan_bvEnter V M)
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
     (fun (p q j : V) => bxUse V H (opEval p q j))
     in_f in_x in_depth) s x t ->
@@ -232,16 +207,12 @@ def VRStepInvoke (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
     (opInvoke : V -> V -> V -> VROp V)
     (opEnter : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_f in_x in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvInvoke V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPUse3 V M -> BPJump3 V M)
+      (Plan_bvInvoke V M)
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
     (fun (p q j : V) => bxUse V H (opEnter p q j))
     in_f in_x in_depth) s x t ->
@@ -253,16 +224,12 @@ def VRStepEval (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -
     (opGet : V -> V -> V -> VROp V)
     (opInvoke : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_t in_env in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvEval V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse3 V M -> BPUse3 V M -> BPUse3 V M -> BPUse3 V M -> BPJump3 V M)
+      (Plan_bvEval V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
     (fun (p q j : V) => bxUse V H (opGet p q j))
@@ -276,16 +243,12 @@ def VRStepDomain (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
     (opDomain : V -> V -> VROp V)
     (opEval : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_f in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvDomain V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPJump2 V M)
+      (Plan_bvDomain V M)
     (fun (p q j : V) => bxUse V H (opEval p q j))
     in_f in_depth) s x t ->
   opDomain in_f in_depth s x t
@@ -297,16 +260,12 @@ def VRStepCompareFun (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less
     (opAgree : V -> V -> V -> V -> VROp V)
     (opEnter : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_x in_y in_level in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvCompareFun V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse2 V M -> BPUse4 V M -> BPUse3 V M -> BPUse3 V M -> BPJump4 V M)
+      (Plan_bvCompareFun V M)
     (fun (p q : V) => bxUse V H (opDomain p q))
     (fun (p q j l : V) => bxUse V H (opAgree p q j l))
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
@@ -321,16 +280,12 @@ def VRStepEta (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V ->
     (opInvoke : V -> V -> V -> VROp V)
     (opAgree : V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_f in_g in_level in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvEta V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPUse3 V M -> BPUse3 V M -> BPUse4 V M -> BPJump4 V M)
+      (Plan_bvEta V M)
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
     (fun (p q j : V) => bxUse V H (opEnter p q j))
     (fun (p q j : V) => bxUse V H (opInvoke p q j))
@@ -344,16 +299,12 @@ def VRStepUnfold (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
     (opInvoke : V -> V -> V -> VROp V)
     (opEval : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_t in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvUnfold V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse2 V M -> BPUse3 V M -> BPUse3 V M -> BPJump2 V M)
+      (Plan_bvUnfold V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q : V) => bxUse V H (opUnfold p q))
     (fun (p q j : V) => bxUse V H (opInvoke p q j))
@@ -367,36 +318,29 @@ def VRStepMatch (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     (opAgree : V -> V -> V -> V -> VROp V)
     (opCompareFun : V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
-  let unused := bxOffStore V H;
-  let run_binder := Plan_bvMatch_binder V (VRCode V) lit (bxReturn V H) (bxBranch V H
-    (BCIdent V)) (bxBranch V H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j l : V) => bxUse V H (opMatch p q j l))
-    (fun (p q j l : V) => bxUse V H (opAgree p q j l))
-    (fun (p q j l : V) => bxUse V H (opCompareFun p q j l))
-    (fun (u0 u1 u2 u3 : V) => bxBlock V H);
-  forall (in_x in_y in_level in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
-  bxRun V H (
-    Plan_bvMatch V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j l : V) => bxUse V H (opMatch p q j l))
-    (fun (p q j l : V) => bxUse V H (opAgree p q j l))
-    (fun (p q j l : V) => bxUse V H (opCompareFun p q j l))
-    run_binder
-    in_x in_y in_level in_depth) s x t ->
-  opMatch in_x in_y in_level in_depth s x t
+  let M := VRCode V;
+  (fun (run_binder : BPJump4 V M) =>
+    forall (in_x in_y in_level in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
+    bxRun V H (
+      vrRunPlan V lit plus sat less sel image
+        (BPUse1 V M -> BPUse4 V M -> BPUse4 V M -> BPUse4 V M -> BPJump4 V M -> BPJump4 V M)
+        (Plan_bvMatch V M)
+      (fun (p : V) => bxUse V H (vrAdmin V))
+      (fun (p q j l : V) => bxUse V H (opMatch p q j l))
+      (fun (p q j l : V) => bxUse V H (opAgree p q j l))
+      (fun (p q j l : V) => bxUse V H (opCompareFun p q j l))
+      run_binder
+      in_x in_y in_level in_depth) s x t ->
+    opMatch in_x in_y in_level in_depth s x t)
+    (vrRunPlan V lit plus sat less sel image
+        (BPUse1 V M -> BPUse4 V M -> BPUse4 V M -> BPUse4 V M -> BPJump4 V M -> BPJump4 V M)
+        (Plan_bvMatch_binder V M)
+      (fun (p : V) => bxUse V H (vrAdmin V))
+      (fun (p q j l : V) => bxUse V H (opMatch p q j l))
+      (fun (p q j l : V) => bxUse V H (opAgree p q j l))
+      (fun (p q j l : V) => bxUse V H (opCompareFun p q j l))
+      (fun (u0 u1 u2 u3 : V) => bxBlock V H))
+
 
 def VRStepProbe (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
   (image : VRHeap V) (tail pool : V)
@@ -429,16 +373,12 @@ def VRStepAgree (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     (opMatch : V -> V -> V -> V -> VROp V)
     (opEta : V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_x in_y in_level in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvAgree V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse2 V M -> BPUse2 V M -> BPUse4 V M -> BPUse2 V M -> BPUse4 V M -> BPUse4 V M -> BPUse4 V M -> BPJump4 V M)
+      (Plan_bvAgree V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q : V) => bxUse V H (opForce p q))
     (fun (p q : V) => bxUse V H (vrAdmin V))
@@ -457,16 +397,12 @@ def VRStepSame (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -
     (opEval : V -> V -> V -> VROp V)
     (opAgree : V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_x in_y in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvSame V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPUse3 V M -> BPUse4 V M -> BPJump3 V M)
+      (Plan_bvSame V M)
     (fun (p q j : V) => bxUse V H (opExact p q j))
     (fun (p q j : V) => bxUse V H (opEval p q j))
     (fun (p q j l : V) => bxUse V H (opAgree p q j l))
@@ -479,16 +415,12 @@ def VRStepSort (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -
     (opInfer : V -> V -> V -> VROp V)
     (opExpose : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_term in_ctx in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvSort V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPUse3 V M -> BPJump3 V M)
+      (Plan_bvSort V M)
     (fun (p q j : V) => bxUse V H (opInfer p q j))
     (fun (p q j : V) => bxUse V H (opExpose p q j))
     in_term in_ctx in_depth) s x t ->
@@ -498,16 +430,12 @@ def VRStepProduct (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : 
   V) (image : VRHeap V) (tail pool : V)
     (opProduct : V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_domain in_range : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvProduct V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPJump2 V M)
+      (Plan_bvProduct V M)
     in_domain in_range) s x t ->
   opProduct in_domain in_range s x t
 
@@ -518,16 +446,12 @@ def VRStepBinder (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
     (opInfer : V -> V -> V -> VROp V)
     (opProduct : V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_tag in_a in_b in_ctx in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvBinder V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPUse3 V M -> BPUse3 V M -> BPUse2 V M -> BPJump5 V M)
+      (Plan_bvBinder V M)
     (fun (p q j : V) => bxUse V H (opSort p q j))
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
     (fun (p q j : V) => bxUse V H (opInfer p q j))
@@ -543,16 +467,12 @@ def VRStepApply (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     (opSame : V -> V -> V -> VROp V)
     (opMove : V -> V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_f in_arg in_ctx in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvApply V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse3 V M -> BPUse3 V M -> BPUse3 V M -> BPUse5 V M -> BPJump4 V M)
+      (Plan_bvApply V M)
     (fun (p q j : V) => bxUse V H (opInfer p q j))
     (fun (p q j : V) => bxUse V H (opExpose p q j))
     (fun (p q j : V) => bxUse V H (opSame p q j))
@@ -567,16 +487,12 @@ def VRStepInfer (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     (opLocal : V -> V -> V -> V -> VROp V)
     (opApply : V -> V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
+  let M := VRCode V;
   forall (in_t in_ctx in_depth : V) (s : VRHeap V) (x : V) (t : VRHeap V),
   bxRun V H (
-    Plan_bvInfer V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    (bxOffStore V H) (bxOffStore V H) (bxOffStore V H) (bxWrite V H (vrPut
-      V plus sel))
+    vrRunPlan V lit plus sat less sel image
+      (BPUse1 V M -> BPUse5 V M -> BPUse3 V M -> BPUse4 V M -> BPUse4 V M -> BPJump3 V M)
+      (Plan_bvInfer V M)
     (fun (p : V) => bxUse V H (vrAdmin V))
     (fun (p q j l g : V) => bxUse V H (opBinder p q j l g))
     (fun (p q j : V) => bxUse V H (vrNew V lit plus sel less image tail pool p q j))
@@ -592,36 +508,29 @@ def VRStepJudge (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V 
     (opInfer : V -> V -> V -> VROp V)
     (opSame : V -> V -> V -> VROp V) : Prop :=
   let H := VRHeap V;
-  let off := bxOff V H;
-  let unused := bxOffStore V H;
-  let run_witness := Plan_bvJudge_witness V (VRCode V) lit (bxReturn V H) (bxBranch V H
-    (BCIdent V)) (bxBranch V H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j : V) => bxUse V H (opSort p q j))
-    (fun (p q j : V) => bxUse V H (opInfer p q j))
-    (fun (p q j : V) => bxUse V H (opSame p q j))
-    (fun (u0 u1 : V) => bxBlock V H);
-  forall (in_decl in_quota : V) (s : VRHeap V) (x : V) (t : VRHeap V),
-  bxRun V H (
-    Plan_bvJudge V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V
-      H less)
-    plus sat plus plus plus plus plus plus plus
-    off off off off off
-      (vrLoad V plus sel image)
-    unused unused unused (bxWrite V H (vrPut
-      V plus sel))
-    (fun (p : V) => bxUse V H (vrAdmin V))
-    (fun (p q j : V) => bxUse V H (opSort p q j))
-    (fun (p q j : V) => bxUse V H (opInfer p q j))
-    (fun (p q j : V) => bxUse V H (opSame p q j))
-    run_witness
-    in_decl in_quota) s x t ->
-  opJudge in_decl in_quota s x t
+  let M := VRCode V;
+  (fun (run_witness : BPJump2 V M) =>
+    forall (in_decl in_quota : V) (s : VRHeap V) (x : V) (t : VRHeap V),
+    bxRun V H (
+      vrRunPlan V lit plus sat less sel image
+        (BPUse1 V M -> BPUse3 V M -> BPUse3 V M -> BPUse3 V M -> BPJump2 V M -> BPJump2 V M)
+        (Plan_bvJudge V M)
+      (fun (p : V) => bxUse V H (vrAdmin V))
+      (fun (p q j : V) => bxUse V H (opSort p q j))
+      (fun (p q j : V) => bxUse V H (opInfer p q j))
+      (fun (p q j : V) => bxUse V H (opSame p q j))
+      run_witness
+      in_decl in_quota) s x t ->
+    opJudge in_decl in_quota s x t)
+    (vrRunPlan V lit plus sat less sel image
+        (BPUse1 V M -> BPUse3 V M -> BPUse3 V M -> BPUse3 V M -> BPJump2 V M -> BPJump2 V M)
+        (Plan_bvJudge_witness V M)
+      (fun (p : V) => bxUse V H (vrAdmin V))
+      (fun (p q j : V) => bxUse V H (opSort p q j))
+      (fun (p q j : V) => bxUse V H (opInfer p q j))
+      (fun (p q j : V) => bxUse V H (opSame p q j))
+      (fun (u0 u1 : V) => bxBlock V H))
+
 
 # Simultaneous induction over finite executions of the real bodies.
 # Every call carries both its initial and final RAM. Depth and total

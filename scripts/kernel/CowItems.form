@@ -1,0 +1,212 @@
+import CowItemsPlan
+system implements Architecture
+
+proc ctEqual a b n
+local x y
+sweep:
+if n == 0 goto yes
+x = load8 a 0
+y = load8 b 0
+if x != y goto bad
+a = a + 1
+b = b + 1
+n = n - 1
+goto sweep
+yes:
+return 1
+bad:
+return 0
+end
+
+proc ctZero a n
+local x
+sweep:
+if n == 0 goto yes
+x = load8 a 0
+if x != 0 goto bad
+a = a + 1
+n = n - 1
+goto sweep
+yes:
+return 1
+bad:
+return 0
+end
+
+proc ctCrc p n
+local x q y
+if n < 32 goto bad
+q = p + 4
+x = call ctZero q 28
+if x == 0 goto bad
+q = p + 32
+n = n - 32
+x = call vdCrc q n
+y = load32 p 0
+if x != y goto bad
+return 1
+bad:
+return 0
+end
+
+proc ctBefore q id kind off
+local x
+x = load64 q 0
+if x < id goto yes
+if x != id goto bad
+x = load8 q 8
+if x < kind goto yes
+if x != kind goto bad
+x = load64 q 9
+if x < off goto yes
+bad:
+return 0
+yes:
+return 1
+end
+
+# Return lowest packed offset, or sentinel beyond the data area.
+proc ctFloor p n
+local edge i q last x y id kind off
+if n > 651 goto bad
+edge = 16283
+i = 0
+q = p + 101
+last = q
+sweep:
+if i == n goto done
+x = load32 q 17
+y = load32 q 21
+y = x + y
+if y != edge goto bad
+y = n * 25
+if x < y goto bad
+edge = x
+if i == 0 goto step
+id = load64 q 0
+kind = load8 q 8
+off = load64 q 9
+x = call ctBefore last id kind off
+if x == 0 goto bad
+step:
+last = q
+q = q + 25
+i = i + 1
+goto sweep
+done:
+return edge
+bad:
+return 16384
+end
+
+proc ctHead g p r
+local x y a b
+x = call ctCrc p 16384
+if x == 0 goto bad
+x = load64 p 56
+if x != 0x100000000000001 goto bad
+x = load8 p 100
+if x != 0 goto bad
+a = p + 32
+b = g + 32
+x = call ctEqual a b 16
+if x == 0 goto bad
+a = p + 64
+b = g + 4096
+x = call ctEqual a b 16
+if x == 0 goto bad
+x = load64 p 48
+y = load64 r 8
+if x != y goto bad
+x = load64 p 80
+y = load64 r 16
+if x != y goto bad
+x = load64 p 88
+y = load64 r 0
+if x != y goto bad
+x = load32 p 96
+y = call ctFloor p x
+if y > 16283 goto bad
+return 1
+bad:
+return 0
+end
+
+# Validated leaf precondition. Still guard index and local span.
+proc ctGet p i
+local n q x y h
+n = load32 p 96
+if n > 651 goto bad
+if i < n goto found
+bad:
+return 0
+found:
+h = i * 25
+q = p + 101
+q = q + h
+x = load32 q 17
+y = load32 q 21
+h = n * 25
+if x < h goto bad
+y = x + y
+if y > 16283 goto bad
+q = p + 101
+q = q + x
+return q
+end
+
+proc ctItem p i id kind off len
+local a q x
+a = call ctGet p i
+if a == 0 goto bad
+x = i * 25
+q = p + 101
+q = q + x
+x = load64 q 0
+if x != id goto bad
+x = load8 q 8
+if x != kind goto bad
+x = load64 q 9
+if x != off goto bad
+x = load32 q 21
+if x != len goto bad
+return a
+bad:
+return 0
+end
+
+proc ctPut p id kind off len
+local n edge q x h next
+if kind > 255 goto bad
+n = load32 p 96
+if n > 650 goto bad
+edge = call ctFloor p n
+if edge > 16283 goto bad
+if edge < len goto bad
+edge = edge - len
+next = n + 1
+h = next * 25
+if edge < h goto bad
+if n == 0 goto insert
+x = n - 1
+x = x * 25
+q = p + 101
+q = q + x
+x = call ctBefore q id kind off
+if x == 0 goto bad
+insert:
+x = n * 25
+q = p + 101
+q = q + x
+store64 q id 0
+store8 q kind 8
+store64 q off 9
+store32 q edge 17
+store32 q len 21
+store32 p next 96
+q = p + 101
+q = q + edge
+return q
+bad:
+return 0
+end

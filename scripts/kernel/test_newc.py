@@ -16,9 +16,9 @@ K = Path(__file__).resolve().parent
 FORM = K.parents[1] / 'form'
 
 
-def entry(name, data=b'', mode=0o100755, links=1, major=0, minor=0):
+def entry(name, data=b'', mode=0o100755, links=1, major=0, minor=0, *, ino=1, dev=(0, 0)):
     name += b'\0'
-    fields = (1, mode, 0, 0, links, 0, len(data), 0, 0, major, minor, len(name), 0)
+    fields = (ino, mode, 0, 0, links, 0, len(data), *dev, major, minor, len(name), 0)
     head = b'070701' + b''.join(b'%08X' % i for i in fields) + name
     return head + bytes(-len(head) % 4) + data + bytes(-len(data) % 4)
 
@@ -131,6 +131,31 @@ class Newc(unittest.TestCase):
             self.translate(INIT + link + other + END, 1)
             self.translate(INIT + other + link + END, 1)
 
+    def test_inode_groups(self):
+        def member(name, data=b'', links=2, mode=0o100755, dev=(3, 4), ino=17):
+            return entry(name, data, mode, links, ino=ino, dev=dev)
+
+        for first, last in ((b'abc', b''), (b'', b'abc')):
+            image = self.translate(member(b'init', first) + member(b'x', last) + END)
+            argv, = struct.unpack_from('<Q', image, 64)
+            self.assertEqual(image[argv:argv+6], b'/init\0')
+            for i, name in enumerate((b'/init\0', b'/x\0')):
+                path, off, size, flags = struct.unpack_from('<4Q', image, 80 + 32*i)
+                self.assertEqual(image[path:path+len(name)], name)
+                self.assertEqual((image[off:off+size], flags), (b'abc', 0))
+
+        a, b = member(b'a'), member(b'b')
+        self.translate(INIT + a + b + END)
+        # Same probe index, different device. Neither group may absorb the other.
+        self.translate(INIT + a + member(b'c', dev=(4, 3)) + b
+                       + member(b'd', dev=(4, 3)) + END)
+        for bad in (a + b + member(b'c'), a + member(b'b', links=3),
+                    a + member(b'b', mode=0o100644), member(b'a', links=0),
+                    member(b'a', b'x') + member(b'b', b'x'),
+                    a + member(b'b', ino=18), a + member(b'b', dev=(3, 5)),
+                    a + member(b'b', dev=(4, 4))):
+            self.translate(INIT + bad + END, 1)
+
     def test_rejected(self):
         for extra in (entry(b'init'), entry(b'./init', mode=0o40755), entry(b'x', links=2),
                       entry(b'x', mode=0o120777), entry(b'dev/null', mode=0o20600, major=1, minor=5),
@@ -175,6 +200,58 @@ class Newc(unittest.TestCase):
         records = INIT + b''.join(entry(str(i).encode()) for i in range(8191))
         self.translate(records + END)
         self.translate(records + entry(b'overflow') + END, 1)
+
+    def test_repinned_groups(self):
+        cases = (
+            ('Archive', 'acClose f entries\nif ok != 1', 'acClose f entries\nif ok == 1', 'ArchFlow_newcBoot_record',
+             'NewcFlow', 'close f entries (fun (ok : V) => eq ok one yes no)', 'close f entries (fun (ok : V) => eq ok one no yes)', 'ncUnsealedChecked'),
+            ('NewcName', 'if seen != count goto bad', 'if seen == count goto bad', 'ArchFlow_acClose_scan',
+             'InodeGroupPlan', 'eq seen count (patch slot) (ret z)',
+             'eq seen count (ret z) (patch slot)', 'GroupIncompleteChecked'),
+            ('NewcName', 'x = x + 1\nstore64 info x 56', 'x = x + 2\nstore64 info x 56', 'ArchFlow_acBind',
+             'RamOwner', 'plus count (lit 0x1)', 'plus count (lit 0x2)', 'AcAliasChecked'),
+            ('NewcName', 'if base != 1 goto bad', 'if base != 2 goto bad', 'ArchFlow_acRam',
+             'RamOwner', 'eq source one', 'eq source (lit 0x2)', 'RamGateChecked'),
+            ('NewcName', 'if x != 0 goto bad\nx = mode', 'if x == 0 goto bad\nx = mode', 'ArchFlow_acRam',
+             'RamOwner', 'eq attached z\n          (eq (band mode (lit 0xf0c9)) (lit 0x8080) (ret one) no) no',
+             'eq attached z no (eq (band mode (lit 0xf0c9)) (lit 0x8080) (ret one) no)', 'RamGateChecked'),
+            ('NewcName', 'mode & 0xf0c9', 'mode & 0xf0c8', 'ArchFlow_acRam',
+             'RamOwner', 'eq (band mode (lit 0xf0c9))', 'eq (band mode (lit 0xf0c8))', 'RamGateChecked'),
+            ('NewcName', 'kCopy fresh data size', 'kCopy fresh data cap', 'ArchFlow_acOwner',
+             'RamOwner', 'copyBytes fresh payload size (fun', 'copyBytes fresh payload cap (fun', 'RamPublishChecked'),
+            ('Names', 'phase = 1', 'phase = 0', 'ArchFlow_fsInit_fileLoop',
+             'NamesFlow', 'loop state buf z one', 'loop state buf z z', 'AcBoundaryChecked'),
+        )
+        profile = (K / 'Architecture.form').read_text()
+        for module, old, new, flow, plan, before, after, law in cases:
+            for paired in (False, True):
+                with self.subTest(module=module, mutation=old, paired=paired):
+                    for peer in K.glob('*.form'):
+                        (self.d / peer.name).write_bytes(peer.read_bytes())
+                    path = self.d / (module + '.form')
+                    source = path.read_text()
+                    self.assertEqual(source.count(old), 1)
+                    path.write_text(source.replace(old, new))
+                    if paired:
+                        spec = self.d / (plan + '.form')
+                        text = spec.read_text()
+                        self.assertEqual(text.count(before), 1)
+                        spec.write_text(text.replace(before, after))
+                    out = self.d / 'rejected.s'
+                    for repinned in (False, True):
+                        r = subprocess.run([FORM, '--assembly', path, out], text=True, capture_output=True)
+                        msg = r.stderr + r.stdout
+                        self.assertNotEqual(r.returncode, 0, msg)
+                        self.assertFalse(out.exists())
+                        if not repinned:
+                            digest = re.search(r'architecture source closure differs; computed SHA256: ([0-9a-f]{64})', msg)
+                            self.assertIsNotNone(digest, msg)
+                            prefix = 'module ' + module + ' '
+                            (self.d / 'Architecture.form').write_text(re.sub(
+                                prefix + r'[a-f0-9]{64}', prefix + digest[1], profile))
+                        else:
+                            expected = law if paired else flow
+                            self.assertEqual(msg.strip(), f'declaration {expected} failed type checking')
 
     def test_repinned_mutants(self):
         # Refresh only the private source pin. The independent flow must reject.

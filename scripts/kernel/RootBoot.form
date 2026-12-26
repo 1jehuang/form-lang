@@ -45,17 +45,28 @@ mismatch:
 return 77
 end
 
-# Only the synthetic 00:05.0 controller may offer a separate volume, and
+# Only the unique synthetic controller may offer a separate volume, and
 # only after a verified firmware handoff. Reject partial overlap with the
-# GOP. The private aperture is 16 KiB; only the first two pages are used.
+# GOP. Protect the full PCI function. Below 3 GiB we must be able to retire
+# the entire direct leaf, not merely reserve the doorbell pages.
 proc nvPort base bar
-local x f span
+local x f span first limit
 x = bar & 16383
 if x != 0 goto bad
-if bar < 0xc0000000 goto bad
+if bar < 0x80000000 goto bad
 if bar >= 0x10000000000 goto bad
-if bar < 0xe0000000 goto memory
+if bar < 0xc0000000 goto low
+if bar < 0xe0000000 goto narrow
 if bar < 0x100000000 goto bad
+narrow:
+first = bar
+limit = bar + 16384
+goto memory
+low:
+first = bar & 0xffe00000
+limit = first + 0x200000
+x = base + 0xc000000
+if first < x goto bad
 memory:
 x = load32 base
 if x == 13 goto good
@@ -66,11 +77,26 @@ x = load32 base 104
 span = span * x
 x = f + span
 if x < f goto bad
-if bar >= x goto good
-x = bar + 16384
-if f < x goto bad
+if first >= x goto good
+if f < limit goto bad
 good:
 return 1
+bad:
+return 0
+end
+
+# Never use a stale pre-exit aperture for MMIO. Re-read identity,
+# class, header and BAR at exactly the published selector and compare
+# both sides before the first command. Exclude the entire GOP window.
+proc nvConfirm base slot
+local x bar
+bar = call nvBar slot
+if bar == 0 goto bad
+x = load64 base 232
+if x != bar goto bad
+x = call nvPort base bar
+if x != 1 goto bad
+return bar
 bad:
 return 0
 end
@@ -92,8 +118,10 @@ if ok < 2 goto bad
 ok = call nvSubmit ctx 7 0
 if ok != 1 goto bad
 ok = call nvSecondary data
-if ok != 1 goto bad
-return 1
+if ok == 1 goto accepted
+if ok != 2 goto bad
+accepted:
+return ok
 ordinary:
 return 0
 bad:
@@ -104,36 +132,41 @@ end
 # cross the ownership change. The supervisor allocates entirely new rings.
 # Failed, absent and unrequested offers cannot publish an address pair.
 proc nvOffer base ctx
-local x bar state
+local x bar state tag slot request
 store64 base 0 208
 store64 base 0 216
 x = load64 base 200
 if x == 1 goto probe
 if x != 2 goto done
 probe:
-bar = call nvBar
-if bar == 0 goto done
-x = call nvPort base bar
-if x != 1 goto invalid
+slot = load64 base 224
+if slot == 0 goto done
+bar = call nvConfirm base slot
+if bar == 0 goto invalid
 call efiQuiet ctx
-call nvCommand 4
+request = slot | 4
+call nvCommand request
 state = call nvAttach ctx bar
 x = call nvOff bar
 if x != 1 goto bad
 if state == 0 goto disable
-if state != 1 goto bad
-x = call nvConfig 4
+tag = 0x3130564e4d524f46
+if state == 1 goto verify
+if state != 2 goto bad
+tag = 0x3230564e4d524f46
+verify:
+x = call nvConfig request
 x = x & 65535
 if x != 0x406 goto bad
 store64 base bar 216
-store64 base 0x3130564e4d524f46 208
+store64 base tag 208
 return 0
 disable:
-call nvCommand 0
+call nvCommand slot
 done:
 return 0
 bad:
-call nvCommand 0
+call nvCommand slot
 invalid:
 return 87
 end
@@ -143,7 +176,7 @@ end
 # handoff. Only absent RAM disk and root options permit the NVMe lookup.
 # A failed protocol, short file or wrong digest is terminal.
 proc rootLoad base
-local ctx bar ok path module limit n size expected source
+local ctx bar ok path module limit n size expected source slot request
 ctx = base + 0x11000
 call efiQuiet ctx
 module = base + 0x111000
@@ -159,9 +192,11 @@ if source < 78 goto protocol
 if source > 86 goto protocol
 return source
 bare:
-bar = call nvBar
+slot = load64 base 224
+bar = call nvConfirm base slot
 if bar == 0 goto device
-call nvCommand 4
+request = slot | 4
+call nvCommand request
 ok = call nvEnable ctx bar
 if ok != 1 goto controller
 ok = call nvSetup ctx
@@ -176,7 +211,7 @@ size = call btFile ctx path 6 module n
 if size != n goto file
 ok = call nvOff bar
 if ok != 1 goto stop
-call nvCommand 0
+call nvCommand slot
 verify:
 expected = base + 128
 ok = call rootMatch ctx module n expected

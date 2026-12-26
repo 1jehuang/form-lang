@@ -1,3 +1,5 @@
+import RamOwner
+import InodeGroupPlan
 import NewcNameLaw
 system implements Architecture
 # Disjoint nonwrapping spans: n stable input bytes, 4096 scratch bytes.
@@ -74,5 +76,186 @@ rdLinkFinish:
 store8 dst 0
 return 1
 rdLinkBad:
+return 0
+end
+
+# Private zeroed table, decoded u32 fields, one-based published index.
+# Failure discards the archive including any earlier staged writes.
+proc acJoin f rec entries
+local dev minor ino mode links x base pair idx fuel slot count seen size off
+links = load64 f 32
+if links < 2 goto bad
+if 8192 < links goto bad
+mode = load64 f 8
+if mode < 0x8000 goto bad
+if 0x81ff < mode goto bad
+x = load64 f 16
+if x != 0 goto bad
+x = load64 f 24
+if x != 0 goto bad
+x = load64 f 72
+if x != 0 goto bad
+x = load64 f 80
+if x != 0 goto bad
+dev = load64 f 56
+minor = load64 f 64
+ino = load64 f
+idx = dev + minor
+idx = idx + ino
+dev = dev << 32
+dev = dev | minor
+base = f + 0x40080
+pair = entries << 4
+pair = pair + 0x20068
+pair = f + pair
+fuel = 16384
+probe:
+if fuel == 0 goto bad
+idx = idx & 16383
+slot = idx << 6
+slot = base + slot
+count = load64 slot
+if count == 0 goto fresh
+x = load64 slot 8
+if x != dev goto next
+x = load64 slot 16
+if x != ino goto next
+if count != links goto bad
+x = load64 slot 24
+if x != mode goto bad
+seen = load64 slot 32
+if seen >= links goto bad
+seen = seen + 1
+size = load64 rec 16
+if size == 0 goto bind
+x = load64 slot 48
+if x != 0 goto bad
+goto body
+next:
+idx = idx + 1
+fuel = fuel - 1
+goto probe
+fresh:
+store64 slot links 0
+store64 slot dev 8
+store64 slot ino 16
+store64 slot mode 24
+seen = 1
+size = load64 rec 16
+body:
+off = load64 rec 8
+store64 slot off 40
+store64 slot size 48
+bind:
+store64 slot seen 32
+store64 pair slot 0
+store64 pair rec 8
+return 1
+bad:
+return 0
+end
+
+# Every occupied slot has a pair. Skip unrelated records without reading them.
+proc acClose f entries
+local pair slot rec count seen off size
+pair = f + 0x20078
+scan:
+if entries == 0 goto done
+slot = load64 pair
+if slot == 0 goto next
+count = load64 slot
+seen = load64 slot 32
+if seen != count goto bad
+rec = load64 pair 8
+off = load64 slot 40
+size = load64 slot 48
+store64 rec off 8
+store64 rec size 16
+next:
+pair = pair + 16
+entries = entries - 1
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+# Only the validated, firmware-loaded RAM archive can supply mutable
+# data. The source archive itself remains immutable.
+proc acRam mode
+local base x
+base = addr arena
+x = load64 base 72
+if x != 1 goto bad
+x = load64 base 128
+if x == 0 goto bad
+# A disk attachment seals the full boot prefix again during volumeMount.
+# Do not install a mutable node on the protected side of that boundary.
+x = x - 824
+base = load64 x
+if base != 1 goto bad
+x = load64 x 8
+if x != 0 goto bad
+x = mode & 0xf0c9
+if x != 0x8080 goto bad
+return 1
+bad:
+return 0
+end
+
+proc acOwner path mode data size
+local fresh cap node
+node = call acRam mode
+if node != 1 goto ordinary
+if size > 67108864 goto bad
+cap = size + 4095
+cap = cap & 0xfffffffffffff000
+if cap != 0 goto reserve
+cap = 4096
+reserve:
+fresh = call kAlloc cap
+if fresh == 0 goto bad
+call kCopy fresh data size
+node = call nsAdd path mode fresh size cap
+return node
+ordinary:
+node = call nsAdd path mode data size 0
+return node
+bad:
+return 0
+end
+
+# Only validated converted records carry a parallel group pointer.
+# Serialized boot: at most 8191 successful aliases per fresh owner.
+proc acBind meta path mode data size
+local slot owner binding info x
+if meta == 0 goto ordinary
+slot = load64 meta 131088
+if slot == 0 goto ordinary
+owner = load64 slot 56
+if owner != 0 goto alias
+owner = call acOwner path mode data size
+if owner == 0 goto bad
+info = call kAlloc 64
+if info == 0 goto bad
+call kZero info 64
+store64 owner info 56
+store64 slot owner 56
+return owner
+alias:
+binding = call nsAdd path mode owner 0 0xfffffffffffffffe
+if binding == 0 goto bad
+x = load64 owner 40
+store64 binding x 40
+info = load64 owner 56
+x = load64 info 56
+x = x + 1
+store64 info x 56
+return binding
+ordinary:
+binding = call acOwner path mode data size
+return binding
+bad:
 return 0
 end

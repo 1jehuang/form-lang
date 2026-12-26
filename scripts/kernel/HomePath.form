@@ -1,0 +1,97 @@
+import HomePathPlan
+system implements EfiProfile
+
+# NUL first, then the suffix in decreasing address order.
+proc dmMove p n gap
+local src dst x
+loop:
+src = p + n
+dst = src + gap
+x = load8 src
+store8 dst x
+if n == 0 goto done
+n = n - 1
+goto loop
+done:
+return 1
+end
+
+proc dmPoint h row bit edge
+local mode seen old
+if edge == 47 goto bad
+if edge != 0 goto pass
+mode = load64 row 32
+if mode != 0x41ed goto bad
+seen = load64 h 136
+old = seen & bit
+if old != 0 goto bad
+seen = seen | bit
+store64 h seen 136
+pass:
+return 1
+bad:
+return 0
+end
+
+# Include only initialized name bytes and the already checked terminator.
+proc dmRoot h row p mask
+local x edge ok n
+n = load64 row 64
+if n < 4 goto pass
+x = mask & 1
+if x == 0 goto log
+x = load32 p
+if x != 0x656d6f68 goto log
+edge = load8 p 4
+ok = call dmPoint h row 1 edge
+return ok
+log:
+if n < 7 goto pass
+x = mask & 2
+if x == 0 goto pass
+x = load64 p
+edge = x >> 56
+x = x & 0xffffffffffffff
+if x != 0x676f6c2f726176 goto pass
+ok = call dmPoint h row 2 edge
+return ok
+pass:
+return 1
+end
+
+proc dmPath h row
+local n p x mask zone ok
+n = load64 row 64
+if n < 1 goto bad
+if n > 4094 goto bad
+p = row + 512
+x = p + n
+x = load8 x
+if x != 0 goto bad
+mask = load64 h 128
+zone = load64 h 120
+if zone == 0 goto root
+x = mask & zone
+if x == 0 goto bad
+if zone == 2 goto log
+if zone != 1 goto bad
+if n > 4089 goto bad
+ok = call dmMove p n 5
+store32 p 0x656d6f68
+store8 p 47 4
+n = n + 5
+goto finish
+log:
+if n > 4086 goto bad
+ok = call dmMove p n 8
+store64 p 0x2f676f6c2f726176
+n = n + 8
+finish:
+store64 row n 64
+return 1
+root:
+ok = call dmRoot h row p mask
+return ok
+bad:
+return 0
+end

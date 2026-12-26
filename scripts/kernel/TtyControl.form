@@ -111,6 +111,87 @@ v = 0 -% 14
 return v
 end
 
+# No queued output: W has the same publication boundary as NOW.
+proc vtPublish diff flush
+local s v boundary
+s = addr vtSession
+if flush != 0 goto discard
+v = load64 s 56
+if v == diff goto done
+# Process preexisting keys only in the old mode. A full record can
+# stall the cursor, in which case leave the settings unchanged.
+boundary = call keyPump
+call vtPump
+v = load64 s
+if v < boundary goto busy
+v = diff & 2
+if v == 0 goto publish
+# A nonempty prefix becomes readable. Empty canonical EOF goes away.
+v = load64 s 16
+if v == 0 goto empty
+store64 s 1 24
+goto publish
+empty:
+store64 s 0 24
+goto publish
+discard:
+boundary = call keyPump
+v = load64 s
+if v == boundary goto reset
+store64 s 0 8
+reset:
+store64 s boundary
+store64 s 0 16
+store64 s 0 24
+store64 s 0 32
+store64 s 0 48
+publish:
+store64 s diff 56
+done:
+return 0
+busy:
+v = 0 -% 16
+return v
+end
+
+# Only vtInfo supplies size (36 or 44). Validate every byte before
+# entering the session, including both explicit speeds for termios2.
+# ISIG is inert: VINTR, VQUIT and VSUSP remain disabled (zero).
+proc vtSet dst size flush
+local v diff input
+v = call userOk dst size 0
+if v == 0 goto fault
+v = load64 dst
+input = v ^ 0x500000100
+v = input & 0x500000100
+if v != input goto unsupported
+v = load32 dst 8
+if v != 0xbf goto unsupported
+v = load64 dst 16
+if v != 0x10004157f000000 goto unsupported
+v = load64 dst 24
+if v != 0 goto unsupported
+v = load32 dst 32
+if v != 0 goto unsupported
+if size == 36 goto flags
+v = load64 dst 36
+if v != 0x960000009600 goto unsupported
+flags:
+v = load32 dst 12
+diff = v ^ 0x81a
+v = diff & 11
+if v != diff goto unsupported
+diff = diff | input
+v = call vtPublish diff flush
+return v
+unsupported:
+v = 0 -% 95
+return v
+fault:
+v = 0 -% 14
+return v
+end
+
 proc vtInfo request dst
 local v s used consumed
 if request == 0x802c542a goto extended
@@ -120,7 +201,25 @@ if request == 0x541b goto count
 if request == 0x4b3b goto empty
 if request == 0x5411 goto empty
 if request == 0x5424 goto empty
+if request == 0x5402 goto change
+if request == 0x5403 goto change
+if request == 0x5404 goto discard
+if request == 0x402c542b goto change2
+if request == 0x402c542c goto change2
+if request == 0x402c542d goto discard2
 v = 0 -% 25
+return v
+change:
+v = call vtSet dst 36 0
+return v
+discard:
+v = call vtSet dst 36 1
+return v
+change2:
+v = call vtSet dst 44 0
+return v
+discard2:
+v = call vtSet dst 44 1
 return v
 # TCGETS2: check all 44 bytes before writing either speed or the
 # common prefix. TCGETS must not touch the last eight bytes.
@@ -134,8 +233,15 @@ settings:
 v = call userOk dst 36 1
 if v == 0 goto fault
 common:
-store64 dst 0x0000000500000100
-store64 dst 0x0000081a000000bf 8
+s = addr vtSession
+v = load64 s 56
+s = v & 0x500000100
+s = s ^ 0x0000000500000100
+store64 dst s
+store32 dst 0xbf 8
+v = v & 11
+v = v ^ 0x81a
+store32 dst v 12
 store64 dst 0x010004157f000000 16
 store64 dst 0 24
 store32 dst 0 32

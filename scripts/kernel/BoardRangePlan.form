@@ -1,0 +1,92 @@
+import Words
+
+def Plan_fwSpan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (map bytes stride ptr len : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret zero;
+  let edge := lit 0x800000000000;
+  let stop := plus ptr len;
+  let page := fun (v : V) => shr v (lit 0xc);
+  let begin := scan map bytes stride (page ptr) (page (plus stop (lit 0xfff))) zero;
+  lt ptr (lit 0x1000) fail (lt ptr edge
+    (eq len zero fail (lt (lit 0x10000) len fail (lt edge stop fail begin))) fail)
+
+def Plan_fwSpan_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (map bytes stride low high seen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let advance := scan (plus map stride) (sat bytes stride) stride low high;
+  let skip := advance seen;
+  let take := advance (lit 0x1);
+  let data := read32 map z (fun (kind : V) =>
+    eq kind (lit 0x4) take (eq kind (lit 0x6) take
+      (eq kind (lit 0x9) take (eq kind (lit 0xa) take bad))));
+  let readable := read64 map (lit 0x20) (fun (attr : V) =>
+    eq (band attr (lit 0x2000)) z data bad);
+  eq bytes z (ret seen) (read64 map (lit 0x8) (fun (start : V) =>
+    let first := shr start (lit 0xc);
+    lt first high (read64 map (lit 0x18) (fun (pages : V) =>
+      let limit := plus first pages;
+      lt low limit (eq seen z (lt low first bad (lt limit high bad readable)) bad) skip)) skip))
+
+# For arbitrary pure memory and observers, an intersecting row can
+# advance only via uniqueness, containment, RP clearance and data kind.
+def FwOwner : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat op band shr get64 get32 : V -> V -> V)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (map bytes stride low high seen : V) (P : R -> Prop),
+  P (eq bytes (lit 0x0) (ret seen)
+      (let a := shr (get64 map (lit 0x8)) (lit 0xc);
+       let b := plus a (get64 map (lit 0x18));
+       let k := get32 map (lit 0x0);
+       let reject := ret (lit 0x0);
+       let step := scan (plus map stride) (sat bytes stride) stride low high;
+       let yes := step (lit 0x1);
+       let eligible := eq k (lit 0x4) yes (eq k (lit 0x6) yes
+         (eq k (lit 0x9) yes (eq k (lit 0xa) yes reject)));
+       let rp := band (get64 map (lit 0x20)) (lit 0x2000);
+       let unique := eq seen (lit 0x0) (lt low a reject
+         (lt b high reject (eq rp (lit 0x0) eligible reject))) reject;
+       lt a high (lt low b unique (step seen)) (step seen))) ->
+  P (Plan_fwSpan_scan V R lit ret eq lt plus sat op op band op op op shr
+    (fun (p i : V) (f : V -> R) => ret p)
+    (fun (p i : V) (f : V -> R) => ret p)
+    (fun (p i : V) (f : V -> R) => ret p)
+    (fun (p i : V) (f : V -> R) => ret p)
+    (fun (p i : V) (f : V -> R) => f (get32 p i))
+    (fun (p i : V) (f : V -> R) => f (get64 p i))
+    (fun (p i x : V) (r : R) => ret p) (fun (p i x : V) (r : R) => ret p)
+    (fun (p i x : V) (r : R) => ret p) (fun (p i x : V) (r : R) => ret p)
+    scan map bytes stride low high seen)
+
+theorem fwOwner : FwOwner :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat op band shr get64 get32 : V -> V -> V)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (map bytes stride low high seen : V) (P : R -> Prop)
+    (h : P (eq bytes (lit 0x0) (ret seen)
+      (let a := shr (get64 map (lit 0x8)) (lit 0xc);
+       let b := plus a (get64 map (lit 0x18));
+       let k := get32 map (lit 0x0);
+       let reject := ret (lit 0x0);
+       let step := scan (plus map stride) (sat bytes stride) stride low high;
+       let yes := step (lit 0x1);
+       let eligible := eq k (lit 0x4) yes (eq k (lit 0x6) yes
+         (eq k (lit 0x9) yes (eq k (lit 0xa) yes reject)));
+       let rp := band (get64 map (lit 0x20)) (lit 0x2000);
+       let unique := eq seen (lit 0x0) (lt low a reject
+         (lt b high reject (eq rp (lit 0x0) eligible reject))) reject;
+       lt a high (lt low b unique (step seen)) (step seen)))) => h

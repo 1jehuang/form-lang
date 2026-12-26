@@ -1,0 +1,59 @@
+import PciRoutePlan
+system implements EfiProfile
+# Only on the guarded Q35/TCG route, before the final map. Reuse the
+# retired disk scratch, not the archive. Publish only after the last
+# handle. Slot 0 means absent, 1 poisoned; neither is a valid selector.
+proc pciRoute boot base
+local w locate query size buf x n chosen bar h slot
+store64 base 1 224
+store64 base 0 232
+x = load64 base 200
+if x > 2 goto bad
+x = call efiVideoRange base boot 240 7
+if x != 1 goto bad
+locate = load64 boot 176
+x = call efiVideoRange base locate 1 0
+if x != 1 goto bad
+query = load64 boot 152
+x = call efiVideoRange base query 1 0
+if x != 1 goto bad
+w = base + 0x11000
+store64 w 0x4ca568b84cf5b200
+store64 w 0x9a02503f3eb2ec9e 8
+store64 w 1024 16
+size = w + 16
+buf = w + 256
+x = call efiInvoke locate 2 w 0 size buf
+if x != 0 goto bad
+n = load64 w 16
+if n == 0 goto bad
+if n > 1024 goto bad
+x = n & 7
+if x != 0 goto bad
+chosen = 0
+bar = 0
+# cut scan base w query buf n chosen bar
+scan:
+if n == 0 goto done
+h = load64 buf
+if h == 0 goto bad
+slot = call pciPick base w h query
+if slot == 0 goto next
+if slot < 256 goto bad
+if slot > 0xffff00 goto bad
+x = slot & 255
+if x != 0 goto bad
+if chosen != 0 goto bad
+bar = load64 w 88
+chosen = slot
+next:
+buf = buf + 8
+n = n - 8
+goto scan
+done:
+store64 base bar 232
+store64 base chosen 224
+return 1
+bad:
+return 0
+end

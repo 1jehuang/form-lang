@@ -40,14 +40,17 @@ def Plan_vdPost (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fence : (V -> R) -> R) (encode : V -> V -> V -> V -> (V -> R) -> R)
-    (wait : V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
+    (wait : V -> V -> V -> (V -> R) -> R)
+    (tree : V -> V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
     (q kind page : V) : R :=
   let z := lit 0x0;
   let fail := write64 q (lit 0x28) (lit 0x1) (ret z);
   let route := start q kind page;
-  let choose := lt kind (lit 0x5) (route z) (route (lit 0x1));
+  let io := route (lit 0x1);
+  let legacy := read64 q (lit 0x60) (fun (g : V) => eq g z io fail);
+  let choose := lt kind (lit 0x5) (route z) (lt kind (lit 0x7) legacy io);
   read64 q (lit 0x28) (fun (poison : V) => eq poison z
-    (lt kind (lit 0x2) fail (lt (lit 0x7) kind fail choose)) fail)
+    (lt kind (lit 0x2) fail (lt (lit 0x9) kind fail choose)) fail)
 
 def Plan_vdPost_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -55,7 +58,8 @@ def Plan_vdPost_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fence : (V -> R) -> R) (encode : V -> V -> V -> V -> (V -> R) -> R)
-    (wait : V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
+    (wait : V -> V -> V -> (V -> R) -> R)
+    (tree : V -> V -> V -> V -> (V -> R) -> R) (start : V -> V -> V -> V -> R)
     (q kind page id : V) : R :=
   let z := lit 0x0;
   let fail := write64 q (lit 0x28) (lit 0x1) (ret z);
@@ -75,7 +79,8 @@ def Plan_vdPost_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let consume := sync (ring (lit 0x1004) next (sync advance));
     let poll := wait cq phase expected (fun (v : V) => eq v (lit 0x1) consume fail);
     let publish := sync (ring (lit 0x1000) next (sync poll));
-    let issue := encode sq q kind page (fun (valid : V) => eq valid (lit 0x1) publish fail);
+    let permit := fun (valid : V) => eq valid (lit 0x1) publish fail;
+    let issue := lt (lit 0x7) kind (tree sq q kind page permit) (encode sq q kind page permit);
     lt (lit 0xf) slot fail (lt (lit 0x1) phase fail
       (eq bar (lit 0xffff800100000000) issue fail)))))
 

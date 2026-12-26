@@ -1,0 +1,207 @@
+import Words
+
+# rightsAttached: two supervisor links and exactly two UC writable NX leaves.
+def PAttached (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base bar top link first second : V) : R :=
+  let bad := ret (lit 0x0);
+  let stable := fun (x : V) => band x (lit 0xffffffffffffff9f);
+  let ptr := fun (off : V) => bor (plus base off) (lit 0x3);
+  let leaf := bor bar (lit 0x800000000000001b);
+  eq (stable top) (ptr (lit 0x34000)) (
+  eq (stable link) (ptr (lit 0x35000)) (
+  eq (stable first) leaf (
+  eq (stable second) (plus leaf (lit 0x1000)) (ret (lit 0x1)) bad) bad) bad) bad
+
+# No source probe before mount. Legacy and unmounted require raw vacancy.
+def PWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (attached : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frameCheck : V -> V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (tables : V -> V -> V -> V -> V -> R) (loop : V -> V -> V -> V -> R)
+    (liveAddr high : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0xffffffffffffffff);
+  read64 liveAddr z (fun (live : V) => read64 high (lit 0x20) (fun (top : V) =>
+  let absent := eq top z (ret z) bad;
+  eq live z absent (eq live (lit 0x1) (source (fun (info : V) =>
+    let base := band info (lit 0xffffffff);
+    let inspect := read64 info (lit 0xd8) (fun (bar : V) =>
+      let upper := shr (plus base (lit 0xbf00000)) (lit 0xa);
+      let arena := read32 info (lit 0x8) (fun (u : V) => eq u upper (
+        read32 info z (fun (flags : V) =>
+          let ready := tables base bar top info flags;
+          eq flags (lit 0xd) ready (eq flags (lit 0x100d)
+            (frameCheck info bar (fun (v : V) => eq v z bad ready)) bad))) bad);
+      eq (band bar (lit 0x3fff)) z (
+      lt bar (lit 0x80000000) bad (
+      lt bar (lit 0x10000000000) (
+      lt bar (lit 0xe0000000) arena (lt bar (lit 0x100000000) bad arena)) bad)) bad);
+    eq info z absent (eq info (lit 0xfffffffffffffffb) bad (
+    lt base (lit 0x400000) bad (
+    lt (lit 0xb4000000) base bad (
+    eq (band base (lit 0xfff)) z (
+    eq info (plus base (lit 0xffff800000000000)) inspect bad) bad)))))) bad)))
+
+# A below-limit BAR retires the whole containing frame, not just 16 KiB.
+def JWT (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (attached : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frameCheck : V -> V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (tables : V -> V -> V -> V -> V -> R) (loop : V -> V -> V -> V -> R)
+    (liveAddr base bar top info flags : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0xffffffffffffffff);
+  let dir := plus info (lit 0x34000);
+  let pt := plus info (lit 0x35000);
+  let scan := fun (f : V) => loop (plus dir (lit 0x8)) pt (plus pt (lit 0x1000)) f;
+  let frame := band bar (lit 0xffe00000);
+  let ok := scan frame;
+  let graphics := read64 info (lit 0x58) (fun (p : V) =>
+    read32 info (lit 0x60) (fun (pitch : V) =>
+    read32 info (lit 0x68) (fun (height : V) =>
+      lt frame (plus p (mul pitch height)) (lt p (plus frame (lit 0x200000)) bad ok) ok)));
+  let retire := lt frame (plus base (lit 0xc000000)) bad (eq flags (lit 0xd) ok graphics);
+  read64 dir z (fun (link : V) => read64 pt z (fun (first : V) =>
+  read64 pt (lit 0x8) (fun (second : V) =>
+    attached base bar top link first second (fun (v : V) =>
+      eq v (lit 0x1) (lt bar (lit 0xc0000000) retire (scan z)) bad))))
+
+# Contiguous pages: skip exactly the two leaves checked by rightsAttached.
+def JWL (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (attached : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frameCheck : V -> V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (tables : V -> V -> V -> V -> V -> R) (loop : V -> V -> V -> V -> R)
+    (liveAddr p pt stop frame : V) : R :=
+  let advance := fun (q : V) => lt q stop (loop q pt stop frame) (ret frame);
+  let next := plus p (lit 0x8);
+  read64 p (lit 0x0) (fun (v : V) => eq v (lit 0x0)
+    (eq next pt (advance (plus next (lit 0x10))) (advance next)) (ret (lit 0xffffffffffffffff)))
+
+# Success requires all four equalities. In particular a missing mapping
+# cannot substitute an empty link or empty leaf for an attached device.
+def LAttached : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base bar top link first second : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (same : forall (x y : V) (yes no : R), (E x y -> S yes) -> S no -> S (eq x y yes no))
+    (deny : S (ret (lit 0x0)))
+    (accept : E (band top (lit 0xffffffffffffff9f)) (bor (plus base (lit 0x34000)) (lit 0x3)) ->
+      E (band link (lit 0xffffffffffffff9f)) (bor (plus base (lit 0x35000)) (lit 0x3)) ->
+      E (band first (lit 0xffffffffffffff9f)) (bor bar (lit 0x800000000000001b)) ->
+      E (band second (lit 0xffffffffffffff9f)) (plus (bor bar (lit 0x800000000000001b)) (lit 0x1000)) ->
+      S (ret (lit 0x1))),
+  S (PAttached V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+    read8 read16 read32 read64 write8 write16 write32 write64 base bar top link first second)
+
+theorem RightsAttachedChecked : LAttached := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base bar top link first second : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (same : forall (x y : V) (yes no : R), (E x y -> S yes) -> S no -> S (eq x y yes no))
+    (deny : S (ret (lit 0x0)))
+    (accept : E (band top (lit 0xffffffffffffff9f)) (bor (plus base (lit 0x34000)) (lit 0x3)) ->
+      E (band link (lit 0xffffffffffffff9f)) (bor (plus base (lit 0x35000)) (lit 0x3)) ->
+      E (band first (lit 0xffffffffffffff9f)) (bor bar (lit 0x800000000000001b)) ->
+      E (band second (lit 0xffffffffffffff9f)) (plus (bor bar (lit 0x800000000000001b)) (lit 0x1000)) ->
+      S (ret (lit 0x1))) =>
+  let stable := fun (x : V) => band x (lit 0xffffffffffffff9f);
+  let pd := bor (plus base (lit 0x34000)) (lit 0x3);
+  let pt := bor (plus base (lit 0x35000)) (lit 0x3);
+  let lo := bor bar (lit 0x800000000000001b);
+  let hi := plus lo (lit 0x1000);
+  let fail := ret (lit 0x0);
+  let pass := ret (lit 0x1);
+  let last := eq (stable second) hi pass fail;
+  let leaves := eq (stable first) lo last fail;
+  let directory := eq (stable link) pt leaves fail;
+  same (stable top) pd directory fail (fun (d : E (stable top) pd) =>
+    same (stable link) pt leaves fail (fun (t : E (stable link) pt) =>
+      same (stable first) lo last fail (fun (x : E (stable first) lo) =>
+        same (stable second) hi pass fail (fun (y : E (stable second) hi) =>
+          accept d t x y) deny) deny) deny) deny
+
+# The live table path has no absent fallback, even above the huge map.
+# Leave success abstract: no possible retirement policy may skip this gate.
+def LRequiredWindow : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (attached : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frameCheck : V -> V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (tables : V -> V -> V -> V -> V -> R) (loop : V -> V -> V -> V -> R)
+    (liveAddr base bar top info flags : V)
+    (S : R -> Prop) (D : V -> R -> Prop) (F : V -> V -> R -> Prop)
+    (A : V -> V -> V -> R -> Prop)
+    (directory : forall (k : V -> R), (forall (x : V), D x (k x)) ->
+      S (read64 (plus info (lit 0x34000)) (lit 0x0) k))
+    (low : forall (x : V) (k : V -> R), (forall (y : V), F x y (k y)) ->
+      D x (read64 (plus info (lit 0x35000)) (lit 0x0) k))
+    (high : forall (x y : V) (k : V -> R), (forall (z : V), A x y z (k z)) ->
+      F x y (read64 (plus info (lit 0x35000)) (lit 0x8) k))
+    (required : forall (x y z : V) (success : R), A x y z
+      (attached base bar top x y z (fun (v : V) =>
+        eq v (lit 0x1) success (ret (lit 0xffffffffffffffff))))),
+  S (JWT V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+    read8 read16 read32 read64 write8 write16 write32 write64 attached frameCheck
+    source tables loop liveAddr base bar top info flags)
+
+theorem RightsWindowRequired : LRequiredWindow := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (attached : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frameCheck : V -> V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (tables : V -> V -> V -> V -> V -> R) (loop : V -> V -> V -> V -> R)
+    (liveAddr base bar top info flags : V)
+    (S : R -> Prop) (D : V -> R -> Prop) (F : V -> V -> R -> Prop)
+    (A : V -> V -> V -> R -> Prop)
+    (directory : forall (k : V -> R), (forall (x : V), D x (k x)) ->
+      S (read64 (plus info (lit 0x34000)) (lit 0x0) k))
+    (low : forall (x : V) (k : V -> R), (forall (y : V), F x y (k y)) ->
+      D x (read64 (plus info (lit 0x35000)) (lit 0x0) k))
+    (high : forall (x y : V) (k : V -> R), (forall (z : V), A x y z (k z)) ->
+      F x y (read64 (plus info (lit 0x35000)) (lit 0x8) k))
+    (required : forall (x y z : V) (success : R), A x y z
+      (attached base bar top x y z (fun (v : V) =>
+        eq v (lit 0x1) success (ret (lit 0xffffffffffffffff))))) =>
+  let z := lit 0x0;
+  let bad := ret (lit 0xffffffffffffffff);
+  let dir := plus info (lit 0x34000);
+  let pt := plus info (lit 0x35000);
+  let scan := fun (f : V) => loop (plus dir (lit 0x8)) pt (plus pt (lit 0x1000)) f;
+  let frame := band bar (lit 0xffe00000);
+  let ok := scan frame;
+  let graphics := read64 info (lit 0x58) (fun (p : V) =>
+    read32 info (lit 0x60) (fun (pitch : V) =>
+    read32 info (lit 0x68) (fun (height : V) =>
+      lt frame (plus p (mul pitch height)) (lt p (plus frame (lit 0x200000)) bad ok) ok)));
+  let retire := lt frame (plus base (lit 0xc000000)) bad (eq flags (lit 0xd) ok graphics);
+  let success := lt bar (lit 0xc0000000) retire (scan z);
+  let gate := fun (v : V) => eq v (lit 0x1) success bad;
+  let check := fun (x y t : V) => attached base bar top x y t gate;
+  let second := fun (x y : V) => read64 pt (lit 0x8) (check x y);
+  let first := fun (x : V) => read64 pt z (second x);
+  directory first (fun (x : V) => low x (second x) (fun (y : V) =>
+    high x y (check x y) (fun (t : V) => required x y t success)))

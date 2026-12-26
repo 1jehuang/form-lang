@@ -108,6 +108,11 @@ class SocketMove(unittest.TestCase):
              'blocked row dest', 'blocked row old', 'SocketPreflightChecked'),
         ):
             with self.subTest(mutation=replacement):
+                # Exchange also sees Names. Do not let an earlier paired edit
+                # turn the next healthy control into a stale peer rejection.
+                for peer in ('Names', 'NamesFlow', 'Exchange', 'RenameFlow'):
+                    file = peer + '.form'
+                    shutil.copyfile(HERE / file, self.root / file)
                 profile.write_bytes(pinned)
                 module, flow = (('Names', 'NamesFlow') if law == 'SocketModeChecked'
                                 else ('Exchange', 'RenameFlow'))

@@ -901,6 +901,71 @@ class FormArchitecture(unittest.TestCase):
         self.assertIsNotNone(match, error)
         self.assertNotIn(b'contract ' + match[1], (self.cwd / 'Architecture.form').read_bytes())
 
+    def test_live_bar_rights(self):
+        # The supervisor walks twice. The only possible absent huge page
+        # belongs to the newly attached low BAR, not to an arbitrary gap.
+        baseline = self._valid_frame('Rights')
+        profile = self.cwd / 'Architecture.form'
+        cases = (
+            ('rightsAttached', 'want = base + 0x34000', 'want = base + 0x35000'),
+            ('rightsAttached', 'want = want + 4096', 'want = want + 8192'),
+            ('rightsWindow', 'top = load64 high 32', 'top = load64 high 24'),
+            ('rightsWindow', 'if live != 1 goto bad', 'if live != 2 goto bad'),
+            ('rightsWindow', 'if top != 0 goto bad', 'if top == 0 goto bad'),
+            ('rightsWindow', 'if info == 0 goto absent', 'if info != 0 goto absent'),
+            ('rightsWindow', 'bar = load64 info 216', 'bar = load64 info 208'),
+            ('rightsWindow', 'x = bar & 16383', 'x = bar & 4095'),
+            ('rightsWindow', 'if bar < 0x80000000', 'if bar < 0x40000000'),
+            ('rightsWindow', 'if bar >= 0x10000000000', 'if bar >= 0x20000000000'),
+            ('rightsWindow', 'if x == 0 goto bad\ntables:', 'if x != 0 goto bad\ntables:'),
+            ('rightsWindow_tables', 'if bar >= 0xc0000000', 'if bar >= 0xa0000000'),
+            ('rightsWindow_tables', 'frame = bar & 0xffe00000', 'frame = bar & 0xffc00000'),
+            ('rightsWindow_tables', 'if frame < x goto bad', 'if frame > x goto bad'),
+            ('rightsWindow_tables', 'if p < y goto bad', 'if p > y goto bad'),
+            ('rightsWindow_tables', 'stop = pt + 4096', 'stop = pt + 4088'),
+            ('rightsWindow_loop', 'if p != pt goto next', 'if p == pt goto next'),
+            ('rightsWindow_loop', 'p = p + 16\nnext:', 'p = p + 24\nnext:'),
+            ('rightsWindow_loop', 'if p < stop goto loop', 'if p < pt goto loop'),
+            ('kRights_walk', 'call rightsWindow high', 'call rightsWindow map'),
+            ('kRights_huge', 'if phys == skip goto retired', 'if phys != skip goto retired'),
+            ('rightsAttached', 'want = bar | 0x800000000000001b', 'want = bar | 0x800000000000001f',
+             'RightsWindow', 'let leaf := bor bar (lit 0x800000000000001b)',
+             'let leaf := bor bar (lit 0x800000000000001f)', 'RightsAttachedChecked'),
+            ('rightsWindow_tables', 'if x != 1 goto bad\nframe = 0', 'if x != 2 goto bad\nframe = 0',
+             'RightsWindow', 'eq v (lit 0x1) (lt bar', 'eq v (lit 0x2) (lt bar', 'RightsWindowRequired'),
+            ('kRights_walk', 'if skip == 0xffffffffffffffff', 'if skip == 0xfffffffffffffffe',
+             'RightsFlow', 'eq skip (lit 0xffffffffffffffff)', 'eq skip (lit 0xfffffffffffffffe)',
+             'RightsAliasChecked'),
+            ('kRights_small', 'ptr = map + 16', 'ptr = map + 24',
+             'RightsFlow', 'huge next (plus direct (lit 0x10))', 'huge next (plus direct (lit 0x18))',
+             'RightsSmallChecked'),
+            ('kRights_huge', 'if entry != 0 goto bad\nnextLeaf:', 'if entry != 32 goto bad\nnextLeaf:',
+             'RightsFlow', 'eq entry (lit 0x0) advance bad', 'eq entry (lit 0x20) advance bad',
+             'RightsHugeChecked'),
+            ('kRights_huge', 'phys = phys + 0x200000', 'phys = phys + 0x400000',
+             'RightsFlow', 'next := plus phys (lit 0x200000)', 'next := plus phys (lit 0x400000)',
+             'RightsHugeChecked'),
+        )
+        for segment, before, after, *pair in cases:
+            for paired in range(2 if pair else 1):
+                with self.subTest(guard=before, paired=bool(paired)):
+                    edits = [('Rights', before, after)]
+                    if paired:
+                        edits.append(pair[:3])
+                    original = {profile: profile.read_bytes()}
+                    try:
+                        for module, old, new in edits:
+                            path = self.cwd / (module + '.form')
+                            raw = original[path] = path.read_bytes()
+                            self.assertEqual(raw.count(old.encode()), 1, old)
+                            path.write_bytes(raw.replace(old.encode(), new.encode()))
+                        claim = pair[3] if paired else 'ArchFlow_' + segment
+                        self._assert_repinned_rejected(baseline, claim.encode())
+                    finally:
+                        for path, raw in original.items():
+                            path.write_bytes(raw)
+                            self.assertEqual(path.read_bytes(), raw)
+
     def test_architecture_behavior_laws(self):
         # Change both the procedure and its flow plan, leaving callees intact.
         cases = (

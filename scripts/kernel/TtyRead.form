@@ -1,3 +1,4 @@
+import VtNavPlan
 import VtLetterPlan
 import TtyReadLaw
 
@@ -157,6 +158,7 @@ if code == 58 goto caps
 x = m & 12
 if x != 0 goto ctrl
 if code == 96 goto enter
+lookup:
 if code > 57 goto skip
 p = addr vtPairs
 x = 63 & code
@@ -172,6 +174,8 @@ x = x << 4
 bit = load8 p 1
 bit = bit - 48
 x = x | bit
+bit = m & 12
+if bit != 0 goto chord
 bit = m & 16
 if bit == 0 goto emit
 bit = x | 32
@@ -182,7 +186,19 @@ emit:
 return x
 enter:
 return 10
+chord:
+if x < 97 goto skip
+if x > 122 goto skip
+x = 31 & x
+return x
 ctrl:
+x = load64 session 56
+x = x & 10
+if x != 10 goto strict
+# Force plain plane locally, without changing held modifiers.
+m = 4
+goto lookup
+strict:
 if code == 32 goto eof
 if code == 22 goto kill
 goto skip
@@ -203,6 +219,92 @@ if down != 1 goto skip
 m = m ^ 16
 save:
 store64 session m 8
+skip:
+return 0
+end
+
+# ESC, CSI final letter, or CSI digit (requires trailing tilde).
+proc vtNavKey code
+if code == 1 goto escape
+if code == 103 goto up
+if code == 108 goto down
+if code == 106 goto right
+if code == 105 goto left
+if code == 102 goto home
+if code == 110 goto insert
+if code == 111 goto delete
+if code == 107 goto finish
+if code == 104 goto prior
+if code == 109 goto next
+return 0
+escape:
+return 27
+up:
+return 65
+down:
+return 66
+right:
+return 67
+left:
+return 68
+home:
+return 49
+insert:
+return 50
+delete:
+return 51
+finish:
+return 52
+prior:
+return 53
+next:
+return 54
+end
+
+# Stable not-ready session. Only retry (2) asks the pump to rewind.
+proc vtNav s code down
+local key n p
+if down == 0 goto skip
+if down >= 3 goto skip
+n = load64 s 8
+n = n & 15
+if n != 0 goto skip
+n = load64 s 56
+n = n & 10
+if n != 10 goto skip
+n = load64 s 48
+if n != 0 goto skip
+key = call vtNavKey code
+if key == 0 goto skip
+n = load64 s 16
+append:
+p = s + n
+if key == 27 goto escape
+if key < 65 goto digit
+if n >= 254 goto retry
+store8 p 27 64
+store8 p 91 65
+store8 p key 66
+n = n + 3
+goto publish
+digit:
+if n >= 253 goto retry
+store8 p 27 64
+store8 p 91 65
+store8 p key 66
+store8 p 126 67
+n = n + 4
+goto publish
+escape:
+if n >= 256 goto retry
+store8 p 27 64
+n = n + 1
+publish:
+store64 s n 16
+store64 s 1 24
+return 1
+retry:
+return 2
 skip:
 return 0
 end

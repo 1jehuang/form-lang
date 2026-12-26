@@ -1,0 +1,299 @@
+import CowEmitPlan
+system implements Architecture
+
+# Validate every variable copy length before the first append.
+proc coMeasure r stop parent
+local sum n owner
+sum = 0
+scan:
+if r == stop goto done
+n = load64 r 8
+if n == 0 goto bad
+if 255 < n goto bad
+owner = load64 r 104
+if owner != parent goto payload
+sum = sum + n
+payload:
+n = load64 r 56
+if 2048 < n goto external
+goto advance
+external:
+if 131072 < n goto bad
+owner = load64 r 40
+if owner < 0x8000 goto bad
+if 0x81ff < owner goto bad
+advance:
+r = r + 128
+goto scan
+done:
+sum = sum + sum
+return sum
+bad:
+return 8192
+end
+
+# Last 160 bytes of packed old leaf are the validated root inode.
+proc coRoot g p next bytes
+local q src seq
+q = call ctPut p 256 1 0 160
+if q == 0 goto bad
+src = g + 0xff60
+call kCopy q src 160
+seq = load64 src 72
+seq = seq + 1
+store64 q seq 72
+store64 q next 8
+store64 q bytes 16
+q = call ctPut p 256 12 256 12
+if q == 0 goto bad
+store64 q 0 0
+store16 q 2 8
+store16 q 0x2e2e 10
+return 1
+bad:
+return 0
+end
+
+proc coKey r kind
+local x
+if kind == 84 goto hash
+x = load64 r 32
+return x
+hash:
+x = load64 r 16
+return x
+end
+
+# The exclusive limit exceeds both the largest CRC and the largest index.
+proc coPick r stop floor parent kind
+local best limit h owner
+best = 0
+limit = 0x100000000
+scan:
+if r == stop goto done
+owner = load64 r 104
+if owner != parent goto skip
+h = call coKey r kind
+if h < floor goto skip
+if h < limit goto take
+goto skip
+take:
+best = r
+limit = h
+skip:
+r = r + 128
+goto scan
+done:
+return best
+end
+
+# Modes have already passed record admission.
+proc coType r
+local mode
+mode = load64 r 40
+if mode < 0x8000 goto directory
+if mode == 0xa1ff goto link
+return 1
+directory:
+return 2
+link:
+return 7
+end
+
+proc coDir p r next kind off
+local q n len id dst src
+n = load64 r 8
+len = n + 30
+id = load64 r 104
+q = call ctPut p id kind off len
+if q == 0 goto bad
+id = load64 r 24
+store64 q id 0
+store8 q 1 8
+store64 q 0 9
+store64 q next 17
+store16 q 0 25
+store16 q n 27
+id = call coType r
+store8 q id 29
+dst = q + 30
+src = load64 r 0
+call kCopy dst src n
+return 1
+bad:
+return 0
+end
+
+# Charge one selection per immediate child. A duplicate cannot satisfy
+# the full count because each selection strictly advances the floor.
+proc coHashes p start stop next parent kind
+local cursor floor r h ok owner
+cursor = start
+floor = 0
+scan:
+if cursor == stop goto done
+owner = load64 cursor 104
+if owner != parent goto skip
+r = call coPick start stop floor parent kind
+if r == 0 goto bad
+h = call coKey r kind
+ok = call coDir p r next kind h
+if ok == 0 goto bad
+floor = h + 1
+skip:
+cursor = cursor + 128
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+proc coInit q r next
+local old seq x
+old = load64 r 96
+if old == 0 goto fresh
+call kCopy q old 160
+seq = load64 old 72
+seq = seq + 1
+store64 q seq 72
+return 1
+fresh:
+call kZero q 160
+store64 q next 0
+store32 q 1 40
+store64 q 1 72
+x = load64 r 80
+store64 q x 148
+x = load64 r 88
+store32 q x 156
+return 1
+end
+
+proc coInode p r next id size
+local q x
+q = call ctPut p id 1 0 160
+if q == 0 goto bad
+call coInit q r next
+store64 q next 8
+store64 q size 16
+x = load64 r 56
+if 2048 < x goto round
+goto allocated
+round:
+x = x + 4095
+x = x & 0xfffffffffffff000
+allocated:
+store64 q x 24
+x = load64 r 40
+store32 q x 52
+x = load64 r 64
+store64 q x 112
+x = load64 r 72
+store32 q x 120
+x = load64 r 80
+store64 q x 124
+store64 q x 136
+x = load64 r 88
+store32 q x 132
+store32 q x 144
+return 1
+bad:
+return 0
+end
+
+proc coBody p r next id size
+local ok n len q x dst
+ok = call coInode p r next id size
+if ok == 0 goto bad
+n = load64 r 8
+len = n + 10
+x = load64 r 104
+q = call ctPut p id 12 x len
+if q == 0 goto bad
+x = load64 r 32
+store64 q x 0
+store16 q n 8
+dst = q + 10
+x = load64 r 0
+call kCopy dst x n
+size = load64 r 56
+if size == 0 goto done
+if 2048 < size goto external
+len = size + 21
+q = call ctPut p id 108 0 len
+if q == 0 goto bad
+store64 q next 0
+store64 q size 8
+store32 q 0 16
+store8 q 0 20
+dst = q + 21
+x = load64 r 48
+call kCopy dst x size
+goto done
+external:
+# Here r+48 is the admitted logical bytenr, never a copy source.
+q = call ctPut p id 108 0 53
+if q == 0 goto bad
+len = size + 4095
+len = len & 0xfffffffffffff000
+store64 q next 0
+store64 q len 8
+store32 q 0 16
+store8 q 1 20
+x = load64 r 48
+store64 q x 21
+store64 q len 29
+store64 q 0 37
+store64 q len 45
+done:
+return 1
+bad:
+return 0
+end
+
+# Advance r before indexing a directory: the two sorted key runs
+# follow its inode and ref, and precede the next inode, even when the
+# next inode is the directory's parent. Enter the same index pass for
+# the root. These are local continuations, not stacked emitters.
+proc coBuild g p next
+local start count r stop size ok id
+start = g + 0x43000
+count = load64 start 0
+if 16 < count goto bad
+start = start + 128
+stop = count << 7
+stop = start + stop
+size = call coMeasure start stop 256
+if size == 8192 goto bad
+ok = call coRoot g p next size
+if ok == 0 goto bad
+r = start
+id = 256
+indexes:
+ok = call coHashes p start stop next id 84
+if ok == 0 goto bad
+ok = call coHashes p start stop next id 96
+if ok == 0 goto bad
+scan:
+if r == stop goto done
+id = load64 r 24
+ok = call coType r
+if ok == 2 goto directory
+size = load64 r 56
+ok = call coBody p r next id size
+if ok == 0 goto bad
+r = r + 128
+goto scan
+directory:
+size = call coMeasure start stop id
+if size == 8192 goto bad
+ok = call coBody p r next id size
+if ok == 0 goto bad
+r = r + 128
+goto indexes
+done:
+return 1
+bad:
+return 0
+end

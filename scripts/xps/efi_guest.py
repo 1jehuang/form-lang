@@ -4,18 +4,18 @@ from pathlib import Path
 import re
 import selectors
 import subprocess
-from struct import unpack_from
+from struct import pack, unpack_from
 import tempfile
 import time
 
 if __package__:
-    from . import live_console, scanout
+    from . import live_console, nvme_topology, scanout
     from .boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from .efi_kernel import application, require
     from .guest_build import run
     from .linux_control import _OVMF
 else:
-    import live_console, scanout
+    import live_console, nvme_topology, scanout
     from boot_volume import NVME, ROOT_BYTES, VIRTIO, _gpt, populate
     from efi_kernel import application, require
     from guest_build import run
@@ -118,9 +118,9 @@ def boot_display(work, loader, supervisor, initrd, *, expanded, keys, expected_b
                   expected_bar=expected_bar)
 
 
-def disk_boot(work, loader, supervisor, initrd, *, expanded=None):
+def disk_boot(work, loader, supervisor, initrd, *, expanded=None, topology=None):
     """No vendor RAM disk. Exercise the same loader on a bare Btrfs fixture."""
-    return _guest(work, loader, supervisor, initrd, media, expanded)
+    return _guest(work, loader, supervisor, initrd, media, expanded, topology=topology)
 
 
 def _root(work, loader, supervisor, tree, nvme, resident):
@@ -172,24 +172,37 @@ def require_unsupported(serial, wire):
     require(receipt, f'expected a single OVMF NVMe Unsupported return: {serial[-512:]!r}')
 
 
-def _qemu(*, virtio=False, withhold_identity=False):
+def _qemu(*, virtio=False, withhold_identity=False, board=None):
     # The rejection control is also TCG, never KVM. Its serial receipt is
     # consumed directly, separately from the ordinary positive run's files.
+    require(type(virtio) is bool and type(withhold_identity) is bool and
+            (board is None or type(board) is str and board in ('no-keyboard', 'duplicate-madt')) and
+            sum((virtio, withhold_identity, board is not None)) <= 1,
+            'expected one direct EFI challenge')
+    negative = withhold_identity or board is not None
     cpu = 'max,tcg-cpuid=off' if withhold_identity else 'max'
+    machine = 'q35,i8042=off' if board == 'no-keyboard' else 'q35'
+    extra = ()
+    if board == 'duplicate-madt':
+        extra = ('-acpitable', 'sig=APIC,rev=3,oem_id=FORM,oem_table_id=CONTROL,data=second.dat')
+    receipt = 'rejected' if withhold_identity else board
     return ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
-            '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', cpu, '-m', '512',
+            '-machine', machine, '-accel', 'tcg,thread=single', '-cpu', cpu, '-m', '512',
             '-smp', '1', '-bios', _OVMF, '-display', 'none', '-nic', 'none', '-monitor', 'none',
-            '-serial', 'stdio' if withhold_identity else 'file:serial',
-            '-debugcon', 'file:rejected' if withhold_identity else 'file:wire',
-            '-device', 'isa-debug-exit,iobase=0xf4,iosize=4', *(VIRTIO if virtio else NVME)]
+            '-serial', 'stdio' if negative else 'file:serial',
+            '-debugcon', 'file:' + receipt if negative else 'file:wire',
+            '-device', 'isa-debug-exit,iobase=0xf4,iosize=4', *(VIRTIO if virtio else NVME), *extra]
 
 
-def _reject_identity(d):
+def _reject_hardware(d, board=None):
     # OVMF waits for keyboard input after a failed boot. Wait for its
     # actual return status, not a timeout or an unsuccessful QEMU exit.
     serial = bytearray()
     deadline = time.monotonic() + 90
-    with subprocess.Popen(_qemu(withhold_identity=True), cwd=d, env={'LC_ALL': 'C', 'TMPDIR': str(d)},
+    command = _qemu(withhold_identity=board is None, board=board)
+    rejected = d / ('rejected' if board is None else board)
+    require(not rejected.exists(), 'reused EFI receipt')
+    with subprocess.Popen(command, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': str(d)},
                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as child:
         try:
             with selectors.DefaultSelector() as selector:
@@ -208,28 +221,38 @@ def _reject_identity(d):
                 child.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 child.kill()
-    with (d / 'rejected').open('rb') as stream:
+    with rejected.open('rb') as stream:
         require_unsupported(bytes(serial), stream.read(1))
 
 
 def identity_control(work, loader, supervisor, initrd, *, expanded):
-    """Only the CPUID signature changes between these two direct EFI boots."""
+    """Each negative changes one hardware property; require the positive on the same medium."""
     def direct(d, image, archive):
         media(d, image, archive)
-        _reject_identity(d)
+        _reject_hardware(d)
+        _reject_hardware(d, 'no-keyboard')
+        # QEMU supplies the header and checksum of a second APIC table.
+        # PCAT_COMPAT and one enabled local APIC: neither entry is a veto
+        # by itself, but two MADTs cannot identify one interrupt platform.
+        with (d / 'second.dat').open('xb') as table:
+            table.write(pack('<IIBBBBI', 0xfee00000, 1, 0, 8, 0, 0, 1))
+        _reject_hardware(d, 'duplicate-madt')
     return _guest(work, loader, supervisor, initrd, direct, expanded)
 
 
 def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, keys=None,
-           resident=False, expected_bar=0x80000000):
+           resident=False, expected_bar=0x80000000, topology=None):
     display = keys is not None
+    cmd = _qemu(virtio=virtio)
+    if topology is not None:
+        require(volume is media and not (display or virtio or resident), 'expected bare NVMe boot')
+        cmd = nvme_topology.reroute(cmd, topology)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
         image = application(d, loader, supervisor, initrd, expanded=expanded)
         volume(d, image, initrd)
         # A read-only namespace causes controller I/O errors during firmware
         # discovery. QEMU's upper layer is disposable, as is the GPT below it.
-        cmd = _qemu(virtio=virtio)
         # Synchronous PRP reads up to 64 KiB plus a complete file digest under
         # TCG. Bound wall time as well as the separate guest polling budget.
         size = len(initrd) + (0 if expanded is None else len(expanded))
@@ -245,7 +268,12 @@ def _guest(work, loader, supervisor, initrd, volume, expanded, *, virtio=False, 
                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=seconds)
             require(not result.stderr, f'QEMU: {result.stderr[-512:]!r}')
             code = result.returncode
-        serial = (d / 'serial').read_bytes()
+        if topology is None:
+            serial = (d / 'serial').read_bytes()
+        else:
+            with (d / 'serial').open('rb') as f:
+                serial = f.read(8193)
+            nvme_topology.verify(serial, topology)
         device = b'/Pci(0x5,0x0)' if virtio else b'/NVMe('
         require(b'BdsDxe: starting Boot' in serial and device in serial and
                 b'Exception' not in serial and b'failed to' not in serial,

@@ -10,6 +10,7 @@ def PvLoadFlow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (post : V -> V -> V -> (V -> R) -> R)
     (start : V -> (V -> R) -> R)
     (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tree : V -> (V -> R) -> R)
     (info : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -30,7 +31,10 @@ def PvLoadFlow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (write64 q (lit 0x40) epoch (write64 q (lit 0x48) n
         (write64 q (lit 0x38) data (ret n)))) fail))));
   require (start q) (
-  require (post q rd z) (
+  let choose := fun (banks : R) => read64 info (lit 0xd0) (fun (tag : V) =>
+    eq tag (lit 0x3230564e4d524f46) (tree q ret)
+      (eq tag (lit 0x3130564e4d524f46) banks fail));
+  choose (require (post q rd z) (
   require (anchor p) (
   require (post q rd one) (
   require (header p z) (
@@ -44,7 +48,7 @@ def PvLoadFlow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq choice one (restore z a count sum) (
   eq choice (lit 0x2)
     (read64 p (lit 0x10) (fun (n : V) =>
-     read64 p (lit 0x18) (fun (expected : V) => restore one b n expected))) fail))))))))))))))))
+     read64 p (lit 0x18) (fun (expected : V) => restore one b n expected))) fail)))))))))))))))))
 
 # Exact observable trace refinement for arbitrary interpretations (including
 # stateful continuations). Successful posts replace page, validators certify
@@ -60,6 +64,7 @@ def PvLoadContract (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (post : V -> V -> V -> (V -> R) -> R)
     (start : V -> (V -> R) -> R)
     (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tree : V -> (V -> R) -> R)
     (info : V) : R :=
   let no := lit 0x0;
   let yes := lit 0x1;
@@ -88,8 +93,11 @@ def PvLoadContract (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (eq winner two (fields (body q yes second)) error)))))));
   read64 info (lit 0xd8) (fun (base : V) => map info base (fun (q : V) =>
     let page := plus q (lit 0x5000);
-    eq q no error (checked (start q) (checked (post q read no)
-      (checked (anchor page) (inspect q page))))))
+    let banks := checked (post q read no) (checked (anchor page) (inspect q page));
+    let target := read64 info (lit 0xd0) (fun (key : V) =>
+      eq key (lit 0x3230564e4d524f46) (tree q ret)
+        (eq key (lit 0x3130564e4d524f46) banks error));
+    eq q no error (checked (start q) target)))
 
 def PvLoadLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -101,14 +109,15 @@ def PvLoadLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (post : V -> V -> V -> (V -> R) -> R)
     (start : V -> (V -> R) -> R)
     (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tree : V -> (V -> R) -> R)
     (info : V)
     (P : R -> Prop),
   P (PvLoadContract V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    alloc anchor crc header map newest post start transfer info) ->
+    alloc anchor crc header map newest post start transfer tree info) ->
   P (PvLoadFlow V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    alloc anchor crc header map newest post start transfer info)
+    alloc anchor crc header map newest post start transfer tree info)
 
 theorem PvLoadChecked : PvLoadLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -120,7 +129,8 @@ theorem PvLoadChecked : PvLoadLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V
     (post : V -> V -> V -> (V -> R) -> R)
     (start : V -> (V -> R) -> R)
     (transfer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tree : V -> (V -> R) -> R)
     (info : V)
     (P : R -> Prop) (holds : P (PvLoadContract V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    alloc anchor crc header map newest post start transfer info)) => holds
+    alloc anchor crc header map newest post start transfer tree info)) => holds

@@ -457,13 +457,17 @@ end
 # for the fixed environment slot, then size bytes of body. argv[0] reuses
 # the accepted path rather than a second copy. Each entry spends at most
 # namesize + filesize + 2 (slash and private link NUL), covered by the 110-byte header. Scratch
-# after the image holds 16384 initially vacant slots and 13 decoded words.
+# after the image holds 16384 vacant path slots, then f (13 words),
+# 8193 path/mode pairs including a zero terminator, 8192 group/record
+# pairs and 8 bytes of gap. Group table [f+0x40080,f+0x140080) has
+# 16384 slots of 64 bytes. All scratch is private zeroed kAlloc space.
+# No group pointer is parsed from an input image or copied to user data.
 proc newcBoot ptr size
 local total base slots f limit p ok n len name stop data next x kind links out path slot rec files entries found
 if size >= 1073741824 goto bad
 total = size + 262256
 if total > 1073741824 goto bad
-x = total + 262256
+x = total + 0x160080
 base = call kAlloc x
 if base == 0 goto bad
 slots = base + total
@@ -524,6 +528,9 @@ if found < 2 goto bad
 x = limit - next
 ok = call newcClear next x
 if ok == 0 goto bad
+# Resolve every complete group before exposing even the header magic.
+ok = call acClose f entries
+if ok != 1 goto bad
 store64 base 0x314942414d524f46
 store64 base total 8
 store64 base files 16
@@ -567,7 +574,7 @@ x = load64 slot
 if x != 0 goto bad
 entries = entries + 1
 if kind == 32768 goto file
-if kind == 40960 goto file
+if kind == 40960 goto symbolic
 if len != 0 goto bad
 if kind == 16384 goto marker
 if kind != 8192 goto bad
@@ -581,8 +588,9 @@ x = x * 32
 rec = base + 262224
 rec = rec - x
 goto publish
-file:
+symbolic:
 if links != 1 goto bad
+file:
 x = files * 32
 rec = base + 80
 rec = rec + x
@@ -638,6 +646,13 @@ x = f + x
 store64 x path 88
 kind = load64 f 8
 store64 x kind 96
+x = kind & 61440
+if x != 32768 goto advance
+x = load64 f 32
+if x == 1 goto advance
+ok = call acJoin f rec entries
+if ok != 1 goto bad
+advance:
 p = next
 goto record
 bad:

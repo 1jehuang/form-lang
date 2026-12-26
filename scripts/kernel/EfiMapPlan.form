@@ -31,12 +31,54 @@ def Plan_efiErase_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let next := sat left bytes;
   write64 marks z z (eq next z (ret z) (jump (plus marks bytes) next))
 
+# Both strict intersections force the gate even outside the BAR pages.
+def mapLeaf (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus shl shr : V -> V -> V) (addr first limit : V) (gate skip : R) : R :=
+  let start := shl (shr addr (lit 0x15)) (lit 0x9);
+  lt start limit (lt first (plus start (lit 0x200)) gate skip) skip
+
+def MapLeafLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus shl shr : V -> V -> V) (addr first limit : V) (gate skip : R) (P : R -> Prop),
+  (forall (yes no : R), P yes -> P (lt (shl (shr addr (lit 0x15)) (lit 0x9)) limit yes no)) ->
+  (forall (yes no : R), P yes -> P (lt first (plus (shl (shr addr (lit 0x15)) (lit 0x9)) (lit 0x200)) yes no)) ->
+  P gate -> P (mapLeaf V R lit lt plus shl shr addr first limit gate skip)
+
+theorem mapLeafChecked : MapLeafLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus shl shr : V -> V -> V) (addr first limit : V) (gate skip : R) (P : R -> Prop)
+    (left : forall (yes no : R), P yes -> P (lt (shl (shr addr (lit 0x15)) (lit 0x9)) limit yes no))
+    (right : forall (yes no : R), P yes -> P (lt first (plus (shl (shr addr (lit 0x15)) (lit 0x9)) (lit 0x200)) yes no))
+    (check : P gate) =>
+  let start := shl (shr addr (lit 0x15)) (lit 0x9);
+  left (lt first (plus start (lit 0x200)) gate skip) skip (right gate skip check)
+
+def Plan_efiDevice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row mbi first limit : V) : R :=
+    let z := lit 0x0;
+    let bad := ret z;
+    let ram := ret (lit 0x1);
+    let gate := read32 row z (fun (kind : V) => eq kind (lit 0xb)
+      (read64 row (lit 0x20) (fun (a : V) => lt a (lit 0x8000000000000000) ram bad)) bad);
+    read64 mbi (lit 0xe8) (fun (addr : V) =>
+      let start := shr addr (lit 0xc);
+      let narrow := lt start limit (lt first (plus start (lit 0x4)) gate ram) ram;
+      let high := lt addr (lit 0xe0000000) narrow (lt addr (lit 0x100000000) bad narrow);
+      let valid := lt addr (lit 0xc0000000)
+        (mapLeaf V R lit lt plus shl shr addr first limit gate ram) high;
+      eq addr z ram (lt addr (lit 0x80000000) bad (lt addr (lit 0x10000000000)
+        (eq (band addr (lit 0x3fff)) z valid bad) bad)))
+
 def Plan_efiBlock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (cover : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> V -> V -> (V -> R) -> R)
     (row marks base : V) : R :=
   let z := lit 0x0;
   let bad := ret (lit 0xffffffffffffffff);
@@ -52,7 +94,8 @@ def Plan_efiBlock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (read64 row (lit 0x20) (fun (a : V) =>
         lt a (lit 0x8000000000000000) (visit (lit 0x1)) (visit z))) (visit z));
   let checked := fun (first limit : V) =>
-    let proceed := eligible first limit;
+    let proceed := device row (shl base (lit 0xc)) first limit (fun (ok : V) =>
+      eq ok z bad (eligible first limit));
     let mmio := read32 row z (fun (kind : V) => eq kind (lit 0xb)
       (read64 row (lit 0x20) (fun (attr : V) => lt attr (lit 0x8000000000000000) proceed bad)) bad);
     let shift := lit 0xc;

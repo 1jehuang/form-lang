@@ -1,0 +1,37 @@
+import DiskLayout
+
+# Saturating excess must be strictly below one sector.
+def dsTrimExclusive : W64 := 0x1000
+theorem dsTrimExclusiveAt : WSame dsTrimExclusive 0x1000 := wSelf 0x1000
+
+def Plan_dsPre (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (s off p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let backing := fun (size addr ram delta count : V) =>
+    let clear := fun (stop : V) => zero s stop (fun (ok : V) => eq ok one (ret count) no);
+    let room := sat size off;
+    let logical := lt room count (clear size) (clear (plus off count));
+    let mapped := lookup (sat s (lit 0x34000)) addr ram one (fun (data : V) => eq data z no logical);
+    let aligned := bor (bor (bor (bor off addr) ram) delta) count;
+    eq count z no (lt (sat ram delta) count no
+      (eq (band aligned (lit 0xfff)) z
+        (lt (sat count room) (lit dsTrimExclusive) mapped no) no));
+  let allocation := fun (size ram addr : V) => eq addr z no (lt (plus addr ram) addr no
+    (read64 p (lit 0x25) (fun (delta : V) => lt delta ram
+      (read64 p (lit 0x2d) (backing size addr ram delta)) no)));
+  let extent := fun (size : V) => read64 p (lit 0x8) (fun (ram : V) =>
+    read64 p (lit 0x1d) (fun (disk : V) => eq disk ram
+      (read64 p (lit 0x15) (allocation size ram)) no));
+  let item := fun (size : V) => lt off size
+    (read8 p (lit 0x14) (fun (kind : V) => eq kind (lit 0x2)
+      (read32 p (lit 0x10) (fun (encoding : V) => eq encoding z (extent size) no)) no)) no;
+  eq n (lit 0x35) (read64 s (lit 0x48) (fun (cursor : V) => eq cursor off
+    (read64 s (lit 0x40) item) no)) no

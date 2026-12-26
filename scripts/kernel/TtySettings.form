@@ -217,8 +217,8 @@ end
 # One serialized, root-only text console shared by tty0 and tty1.  Never
 # copy kernel key history into a newly initialized session.  Evdev readers
 # have their own sequence numbers.  Layout: sequence, modifiers, length,
-# committed, consumed, live, resynchronizing, padding, 256 octets of data.
-space vtSession 320
+# committed, consumed, live, resynchronizing, lflag delta, 256 octets of data.
+space vtSession 344
 proc vtStart
 local s grid p v
 s = addr vtSession
@@ -230,6 +230,7 @@ grid = addr vtGrid
 p = grid + 24
 call kFill p 32 2000
 store64 grid 2000 16
+store64 s 0 56
 store64 s 1 40
 done:
 return 0
@@ -239,36 +240,49 @@ end
 # Discard *whole* overlong or interrupted records: do not accept the tail
 # after a lost key as a new command.  ^U clears, ^D commits without a byte.
 proc vtEat s c
-local n p
+local n p mode raw quiet
+mode = load64 s 56
+raw = mode & 2
+quiet = mode & 8
 n = load64 s 48
 if n != 0 goto discard
 n = load64 s 16
 if n > 255 goto lost
+if raw != 0 goto immediate
 if c == 4 goto commit
 if c == 127 goto back
 if c == 21 goto kill
 if c == 10 goto append
 if n == 255 goto lost
+goto append
+immediate:
+# Publish without ending the snapshot, even for LF.
+store64 s 1 24
 append:
 p = s + n
 store8 p c 64
 n = n + 1
 store64 s n 16
+if quiet != 0 goto boundary
 if c != 9 goto echo
 call vtChar 32
 return 0
 echo:
 call vtChar c
+boundary:
+if raw != 0 goto idle
 if c == 10 goto commit
 return 0
 back:
 if n == 0 goto idle
 n = n - 1
 store64 s n 16
-call vtChar 127
-return 0
+n = 1
+goto clear
 kill:
 store64 s 0 16
+clear:
+if quiet != 0 goto idle
 erase:
 if n == 0 goto idle
 call vtChar 127
@@ -285,6 +299,7 @@ if c == 10 goto resume
 if c != 21 goto idle
 resume:
 store64 s 0 48
+if quiet != 0 goto idle
 call vtChar 10
 idle:
 return 0
@@ -316,12 +331,31 @@ if c != 1 goto more
 value = e >> 32
 c = e >> 16
 c = c & 65535
+p = call vtNav s c value
+if p == 2 goto retry
+if p != 0 goto flush
 c = call vtLetter s c value
 if c == 0 goto more
+if c != 10 goto offer
+# Ctrl-J is a literal LF even when Return emits CR.
+p = load64 s 8
+p = p & 12
+if p != 0 goto offer
+p = load64 s 56
+p = p & 256
+if p == 0 goto offer
+c = 13
+offer:
 c = call vtEat s c
 if c != 0 goto flush
 more:
 if i < tail goto scan
+goto flush
+# Space exhausted before an entire navigation sequence would fit.
+# Preserve that event for the next pump after draining the prefix.
+retry:
+p = i - 1
+store64 s p
 flush:
 call vtPaint
 c = load64 s 24
@@ -393,7 +427,7 @@ n = 0
 emit:
 p = buf + n
 r = load8 p
-call vtChar r
+call vtOut r
 n = n + 1
 if n < count goto emit
 r = call vtPaint

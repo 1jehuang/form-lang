@@ -8,8 +8,11 @@ import tempfile
 import time
 
 if __package__:
-    from . import console_line, rgb_card, text_screen
+    from . import console_byte, console_edit, console_line, console_nano, rgb_card, text_screen
 else:
+    import console_byte
+    import console_edit
+    import console_nano
     import console_line
     import rgb_card
     import text_screen
@@ -135,12 +138,27 @@ def _send(monitor, keys):
     return code
 
 
+def _edit(monitor, keys, *, after_pair=None):
+    # A make/break pair can expand to several PS/2 bytes. Do not queue
+    # the entire edit into the virtual controller's small FIFO at once.
+    events = keys.events()
+    for at in range(0, len(events), 2):
+        if at:
+            time.sleep(min(monitor.remaining(), 0.05))
+        if monitor.command('input-send-event', events=events[at:at + 2]) != {}:
+            raise ValueError('unexpected edit injection reply')
+        if after_pair is not None:
+            after_pair(at // 2 + 1)
+    return keys.answer
+
+
 def _trigger(monitor, path, keys):
     # Merely schedules sampling. The caller still requires every guest result,
     # the correct boot path, and (for Form) the complete debug-exit frame.
     seen = bytearray()
     sent = 0
-    interactive = type(keys) is console_line.Prompt
+    interactive = type(keys) in (console_line.Prompt, console_byte.Prompt, console_edit.Prompt, console_nano.Prompt)
+    pending = type(keys) is console_byte.Prompt
     marker = console_line.ARMED if interactive else _READY
     while True:
         if path.exists():
@@ -153,8 +171,31 @@ def _trigger(monitor, path, keys):
                         b'FORM CONTROL DONE\r\n' in seen or b'FORM CONTROL DONE\n' in seen)
             if complete:
                 return sent
-            if not sent and marker in seen:
-                if interactive:
+            if pending and marker in seen:
+                raise ValueError('line prompt before byte injection')
+            if pending and console_byte.READY in seen:
+                if monitor.command('input-send-event', events=keys.initial()) != {}:
+                    raise ValueError('unexpected byte injection reply')
+                pending = False
+            armed = marker in seen
+            if armed and type(keys) in (console_edit.Prompt, console_nano.Prompt):
+                # Wait for the terminating byte too. Form prefixes the line
+                # with a binary frame; validate decoded channels after exit.
+                armed = marker + b'\n' in seen or marker + b'\r\n' in seen
+                if path.name != 'wire':
+                    armed = armed and marker in seen.replace(b'\r\n', b'\n').split(b'\n')[:-1]
+            if not sent and armed:
+                if type(keys) is console_byte.Prompt and path.name == 'wire':
+                    # Check exactly the first prompt before sending any visible keys.
+                    proof = path.with_name('prompt.ppm')
+                    if proof.exists() or proof.is_symlink():
+                        raise ValueError('stale prompt capture')
+                    monitor.command('screendump', filename=proof.name)
+                    with proof.open('rb') as capture:
+                        text_screen.prompt(capture.read(3 * 4096 * 2160 + 64))
+                if type(keys) in (console_edit.Prompt, console_nano.Prompt):
+                    sent = _edit(monitor, keys)
+                elif interactive:
                     if monitor.command('input-send-event', events=keys.events()) != {}:
                         raise ValueError('unexpected terminal injection reply')
                     sent = keys.answer
@@ -170,7 +211,7 @@ def run(directory, command, timeout, *, linux, keys, expected_bar=0x80000000):
     _profile(expected_bar)
     end = time.monotonic() + timeout
     frame = directory / 'card.ppm'
-    interactive = type(keys) is console_line.Prompt
+    interactive = type(keys) in (console_line.Prompt, console_byte.Prompt, console_edit.Prompt, console_nano.Prompt)
     challenge = keys.answer if interactive else packed(keys)
     if frame.exists() or frame.is_symlink():
         raise ValueError('stale scanout path')

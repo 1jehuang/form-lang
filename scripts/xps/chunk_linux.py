@@ -50,7 +50,7 @@ def _populate(work):
     with sp.Popen(cmd, cwd=work, env={'LC_ALL': 'C', 'TMPDIR': str(work)},
                   stdin=sp.DEVNULL, stdout=sp.PIPE) as proc:
         try:
-            _receipt(linux_control._serial(proc.stdout, 80))
+            return linux_control._serial(proc.stdout, 80)
         finally:
             proc.terminate()
             try:
@@ -104,7 +104,7 @@ def allocate(parent, files):
                 raise ValueError('allocation fixture replaced')
 
         validate(96)
-        _populate(work)
+        _receipt(_populate(work))
         validate(512)
         digest = sparse_root.stream(src, length)
         validate(512)

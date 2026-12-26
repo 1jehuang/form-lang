@@ -55,21 +55,123 @@ theorem vtWideChecked : VtWideLaw :=
     range (fun (v : V) => eq v (lit 0x0) fault reply)
       (fun (v : V) => branch v fault reply fail ok)
 
+# The publish continuation is reachable only on equality with the
+# ISIG|ICANON|ECHO projection. The rejection branch is independent of it.
+def vtSetGuard (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (diff : V) (accept reject : R) : R :=
+  eq (band diff (lit 0xb)) diff accept reject
+
+def VtSetLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (diff : V) (accept reject : R) (P : R -> Prop),
+    (forall (a b : R), P b -> P (eq (band diff (lit 0xb)) diff a b)) ->
+    P reject -> P (vtSetGuard V R lit eq band diff accept reject)
+
+theorem vtSetChecked : VtSetLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (diff : V) (accept reject : R) (P : R -> Prop)
+    (outside : forall (a b : R), P b -> P (eq (band diff (lit 0xb)) diff a b))
+    (denied : P reject) => outside accept reject denied
+
+# Only ICRNL, OPOST and ONLCR may change in the packed prefix.
+def vtIoMask : W64 := 0x500000100
+
+def vtIoDelta (V : Type1) (lit : W64 -> V) (bxor : V -> V -> V) (word : V) : V :=
+  bxor word (lit 0x500000100)
+
+def vtIoReply (V : Type1) (lit : W64 -> V) (band bxor : V -> V -> V) (diff : V) : V :=
+  vtIoDelta V lit bxor (band diff (lit vtIoMask))
+
+# Decompose the shared projection into independent wire bits.
+def VtIoLaw : Prop := WSame vtIoMask (wOr 0x100 (wOr 0x100000000 0x400000000))
+theorem vtIoChecked : VtIoLaw := wSelf vtIoMask
+
+# The editor clears ICRNL and ONLCR, retaining OPOST. Even changing
+# all three local bits in the same publication must not leak into it.
+def VtEditorLaw : Prop := WSame
+  (vtIoReply W64 (fun (x : W64) => x) wAnd wXor
+    (wOr 0xb (vtIoDelta W64 (fun (x : W64) => x) wXor 0x100000000))) 0x100000000
+theorem vtEditorChecked : VtEditorLaw := wSelf 0x100000000
+
+def vtInputGuard (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (diff : V) (accept reject : R) : R :=
+  eq (band diff (lit vtIoMask)) diff accept reject
+
+def VtInputLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (diff : V) (accept reject : R) (P : R -> Prop),
+    (forall (a b : R), P b -> P (eq (band diff (lit 0x500000100)) diff a b)) ->
+    P reject -> P (vtInputGuard V R lit eq band diff accept reject)
+
+theorem vtInputChecked : VtInputLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (diff : V) (accept reject : R) (P : R -> Prop)
+    (outside : forall (a b : R), P b -> P (eq (band diff (lit 0x500000100)) diff a b))
+    (denied : P reject) => outside accept reject denied
+
+def VtSet (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (publish : V -> V -> (V -> R) -> R) (dst size flush : V) : R :=
+  let z := lit 0x0;
+  let unsupported := ret (wrap z (lit 0x5f));
+  let prefix := read64 dst z (fun (word : V) =>
+    let input := vtIoDelta V lit bxor word;
+    let flags := read32 dst (lit 0xc) (fun (word : V) =>
+      let diff := bxor word (lit 0x81a);
+      vtSetGuard V R lit eq band diff (publish (bor diff input) flush ret) unsupported);
+    let field := fun (load : V -> V -> (V -> R) -> R) (offset value : W64) (next : R) =>
+      load dst (lit offset) (fun (x : V) => eq x (lit value) next unsupported);
+    let speeds := field read64 0x24 0x960000009600 flags;
+    vtInputGuard V R lit eq band input (
+      field read32 0x8 0xbf (
+      field read64 0x10 0x10004157f000000 (
+      field read64 0x18 0x0 (field read32 0x20 0x0 (eq size (lit 0x24) flags speeds))))) unsupported);
+  valid dst size z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) prefix)
+
+def VtPublish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect pump : (V -> R) -> R) (s diff flush : V) : R :=
+  let z := lit 0x0;
+  let mode := lit 0x38;
+  let used := lit 0x10;
+  let committed := lit 0x18;
+  let publish := write64 s mode diff (ret z);
+  let discard := collect (fun (tail : V) => read64 s z (fun (cursor : V) =>
+    let reset := write64 s z tail (write64 s used z (write64 s committed z (
+      write64 s (lit 0x20) z (write64 s (lit 0x30) z publish))));
+    eq cursor tail reset (write64 s (lit 0x8) z reset)));
+  let immediate := read64 s used (fun (n : V) => eq n z
+    (write64 s committed z publish) (write64 s committed (lit 0x1) publish));
+  let change := collect (fun (boundary : V) => pump (fun (ready : V) =>
+    read64 s z (fun (cursor : V) => lt cursor boundary (ret (wrap z (lit 0x10)))
+      (eq (band diff (lit 0x2)) z publish immediate))));
+  eq flush z (read64 s mode (fun (old : V) => eq old diff (ret z) change)) discard
+
 def VtQuery (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (valid : V -> V -> V -> (V -> R) -> R) (pump : (V -> R) -> R)
+    (set : V -> V -> V -> (V -> R) -> R)
     (session request dst : V) : R :=
   let z := lit 0x0;
   let checked := fun (size : V) (body : R) => valid dst size (lit 0x1) (fun (ok : V) =>
     eq ok z (ret (wrap z (lit 0xe))) body);
   let fixed :=
-    write64 dst z (lit 0x500000100) (
-    write64 dst (lit 0x8) (lit 0x81a000000bf) (
+    read64 session (lit 0x38) (fun (diff : V) =>
+    write64 dst z (vtIoReply V lit band bxor diff) (
+    write32 dst (lit 0x8) (lit 0xbf) (
+    write32 dst (lit 0xc) (bxor (band diff (lit 0xb)) (lit 0x81a)) (
     write64 dst (lit 0x10) (lit 0x10004157f000000) (
-    write64 dst (lit 0x18) z (write32 dst (lit 0x20) z (ret z)))));
+    write64 dst (lit 0x18) z (write32 dst (lit 0x20) z (ret z)))))));
   let settings := checked (lit 0x24) fixed;
   let wide := vtWide V R lit eq valid write32 dst (ret (wrap z (lit 0xe))) fixed;
   let window := checked (lit 0x8) (write64 dst z (lit 0x190028000500019) (ret z));
@@ -79,10 +181,19 @@ def VtQuery (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     read64 session (lit 0x10) (fun (used : V) => lt (lit vtQueryCap) used (send z) (
     read64 session (lit 0x20) (fun (taken : V) => vtQueryCount V R lt sat send z used taken))))));
   let empty := intReply (send z);
+  let change := set dst (lit 0x24);
+  let extended := set dst (lit 0x2c);
+  let one := lit 0x1;
+  let setters := eq request (lit 0x5402) (change z ret) (
+    eq request (lit 0x5403) (change z ret) (
+    eq request (lit 0x5404) (change one ret) (
+    eq request (lit 0x402c542b) (extended z ret) (
+    eq request (lit 0x402c542c) (extended z ret) (
+    eq request (lit 0x402c542d) (extended one ret) (ret (wrap z (lit 0x19))))))));
   eq request (lit 0x802c542a) wide (
   eq request (lit 0x5401) settings (
   eq request (lit 0x5413) window (
   eq request (lit 0x541b) queued (
   eq request (lit 0x4b3b) empty (
   eq request (lit 0x5411) empty (
-  eq request (lit 0x5424) empty (ret (wrap z (lit 0x19)))))))))
+  eq request (lit 0x5424) empty setters))))))

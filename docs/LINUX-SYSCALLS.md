@@ -106,11 +106,18 @@ program's output stream and can expose arguments; use public inputs only.
   symlinks resolve in the guest, without a host lookup on a miss. A separate
   explicit volume grants a bounded `/persist` subtree, not a host mount.
   On the [designated Q35 test controller](XPS-LINUX.md#persistence-on-a-disposable-second-namespace)
-  this is a separate 4 MiB snapshot in a private second namespace, not
-  a writable system root.
-  Successful sync for that volume has a separate durable publication
-  protocol. Hard links, socket nodes and user attributes are not a general
-  on-disk inode format. Synthetic `/dev` and `/proc` entries are protected;
+  this uses a private second namespace, not a writable system root.
+  The two-bank format holds a snapshot of up to 4 MiB. The distinct
+  [Btrfs format](XPS-LINUX.md#linux-readable-btrfs-volume) supports up to
+  16 regular files, directories and symbolic links in total below the root.
+  Regular files can be up to 128 KiB. Files through 2,048 bytes and
+  all link targets (1–2,048 bytes) are inline. Those bodies, names and
+  metadata must fit in one 16 KiB filesystem leaf. Larger files occupy
+  one whole, uncompressed extent each, with up to 2 MiB of sectors in
+  the entire tree. There is no general block allocator. A RAM write can succeed
+  even when the resulting tree cannot be committed. Successful sync requires
+  the volume-specific publication and flush sequence. Do not rely on hard
+  links, socket nodes or user attributes surviving a reboot. Synthetic `/dev` and `/proc` entries are protected;
   `/dev/shm` is a guest directory. Do not assume a complete procfs, sysfs,
   terminal driver, device model or mount namespace.
 * **Console.** The guest supplies `/dev/console` (character 5:1), distinct
@@ -128,7 +135,11 @@ program's output stream and can expose arguments; use public inputs only.
   row including padding and at most 2,160 rows (8,640 pages). The guest
   sees zero for the physical start address, not the PCI BAR or the
   supervisor mapping. Color order and byte pitch come from the checked
-  handoff. This is a linear framebuffer, not a modesetting interface.
+  handoff. Both the EFI reader and supervisor check the whole range
+  against the processor’s physical address width (36 to 52 bits here)
+  and the mapping window, capped at 1 TiB. A buffer starting at 512 GiB
+  therefore needs at least 40 bits. This is a linear framebuffer, not a
+  modesetting interface or an Intel graphics driver.
   Its `/dev/input/event0` reader polls at most 32 controller bytes per pump
   and keeps a separate cursor per open file description. The
   [paired checks](XPS-LINUX.md) observe the virtual display and a fresh key
@@ -140,10 +151,36 @@ program's output stream and can expose arguments; use public inputs only.
   partial consumption, poll and nonblocking operation. A line can hold 255
   bytes plus newline. Backspace edits it, Ctrl-U clears it and Ctrl-D
   finishes the input. Overflow drops the line until newline or Ctrl-U.
-  Writes accept up to 4,096 bytes per call. The terminal has fixed settings
-  with both `TCGETS` and `TCGETS2` queries, geometry queries, ASCII
-  glyphs and scrolling. It is not a VT switcher,
-  a complete termios implementation or a controlling terminal with job control.
+  Writes accept up to 4,096 bytes per call, with ASCII glyphs and scrolling.
+  Both device names share [settings](../scripts/kernel/TtyControl.form).
+  `TCGETS` (36 bytes) and `TCGETS2` (44 bytes) report the current state.
+  `TCSETS`, `TCSETSW`, `TCSETSF` and their termios2 counterparts accept
+  independent changes to `ICANON`, `ECHO`, `ICRNL`, `ISIG`, `OPOST` and `ONLCR`.
+  With `ICRNL` off, Return supplies CR instead of NL. An LF written to the
+  console starts a new line at column zero only when both `OPOST` and
+  `ONLCR` are set; otherwise it preserves the column, even on scroll.
+  `ISIG` does not generate signals:
+  `VINTR`, `VQUIT` and `VSUSP` stay disabled. Other values must match the
+  initial settings, including `VMIN=1`, `VTIME=0` and both extended speeds. A bad
+  input range fails with `EFAULT` and unsupported settings with `EOPNOTSUPP`.
+  Output has no drain queue. A non-flushing mode change processes prior
+  keys under the old mode and can return `EBUSY` if unread input prevents
+  catching up. A flushing change discards pending input. Noncanonical reads
+  can complete without Return and deliver the editing keys as data. Turning
+  off echo does not suppress program output.
+
+  With canonical input and echo both off, Ctrl-A through Ctrl-Z deliver
+  bytes 1–26, independent of Shift and Caps Lock. Ctrl-J remains LF even
+  with CR translation off. This is how the [guest editor](XPS-LINUX.md#an-edited-file-across-a-cold-boot)
+  can receive Ctrl-X. In this mode, unmodified arrows, Home, End,
+  Insert, Delete, Page Up, Page Down and Escape generate single bytes or
+  Linux console sequences. The buffer accepts the entire sequence or
+  retries the key after draining; reads can still split a sequence.
+  [Output](../scripts/kernel/TtyJob.form) keeps a bounded escape parser
+  across writes. It supports CSI cursor movement (`A B C D G d H f`) and
+  erase (`J K`, modes 0–2). Backspace on output moves the cursor without
+  deleting a character. This is not a full terminal emulator. There is no
+  VT switching, arbitrary termios or controlling terminal with job control.
 * **Proc descriptors.** A canonical `/proc/self/fd/N` can [reopen](../scripts/kernel/test_procfdopen.py)
   a supported live linked node with an independent cursor. The original
   descriptor must still resolve and normal open checks apply. A matching
@@ -159,6 +196,19 @@ program's output stream and can expose arguments; use public inputs only.
   [`RESOLVE_CACHED`](../scripts/kernel/test_cachescope.py), valid creation,
   truncation and unnamed-file requests return `EAGAIN` without mutation.
   Unknown resolve bits and combining `BENEATH` with `IN_ROOT` give `EINVAL`.
+* **Boot-time hard links.** The [archive index](../scripts/kernel/NewcName.form)
+  groups regular files with more than one link by the entire device and
+  inode tuple. It accepts an empty group or one nonempty body in any
+  member, not competing copies. Each group requires consistent permissions,
+  zero UID and GID, and exactly the declared member count (2–8,192).
+  The [boot namespace](../scripts/kernel/Names.form) shares the backing
+  inode and count. This is distinct from the direct Btrfs importer's
+  smaller, 128-name limit per regular file. On the EFI RAM-initrd path
+  **without a volume attachment**, an owner-writable, non-executable
+  regular file gets a private writable copy shared by the group. The
+  [source and mode gate](../scripts/kernel/RamOwner.form) does not
+  turn disk imports, executable files or sealed bindings into writable
+  memory. These copies are not persistent.
 * **Hard links.** In mutable RAM, `link` and `linkat` without
   `AT_SYMLINK_FOLLOW` can name a regular file or the
   [symlink itself](../scripts/kernel/test_symlinkalias.py), including a
@@ -215,8 +265,13 @@ program's output stream and can expose arguments; use public inputs only.
   this call. No host path or block device is mounted.
 
   Under the same raw-boot and UID restrictions, [file binds](../scripts/kernel/ApiMount.form)
-  cover an existing immutable image file with an eligible writable regular
-  file from `/run` (16 slots per boot, no ID reuse). No directory binds.
+  cover an existing regular file with an eligible writable file from `/run`
+  (16 slots per boot, no ID reuse). The target can be an immutable image
+  file or, on an initrd boot without a volume, an unaliased RAM file
+  directly under `/`. That RAM file must be owner-writable, non-executable,
+  non-reserved and outside the API filesystems. No directory binds.
+  Unlink, rename over and rename exchange targeting an active bind in
+  the same filesystem fail with `EBUSY`.
   A read-only bind remount requires no open writer through that view and
   does not revoke writes through the source. `umount2` (166) removes only
   these binds. Open descriptions block ordinary removal with `EBUSY`.

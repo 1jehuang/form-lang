@@ -14,6 +14,8 @@ class FramebufferFrames(unittest.TestCase):
         # Cache only the pristine export keyed by all Form inputs and checker.
         self.healthy_outputs = {}
         for law, proc, bad_proc, plan, bad_plan in (
+            (b'FBWidthChecked', b'if t > 52 goto bad', b'if t > 53 goto bad',
+             b'lt (lit 0x34) bits bad (', b'lt (lit 0x35) bits bad ('),
             (b'FBRunsChecked', b'bits = bits + 4096', b'bits = bits + 8192',
              b'plus bits (lit 0x1000)', b'plus bits (lit 0x2000)'),
             (b'FBOrderChecked', b'store64 slot table\ncall kFlush', b'call kFlush\nstore64 slot table',
@@ -34,7 +36,15 @@ class FramebufferFrames(unittest.TestCase):
             (b'fbAddress', b'bar < 0x80000000', b'bar < 0x40000000'),
             (b'fbAddress', b'stop > 0xc0000000', b'stop > 0xc0001000'),
             (b'fbAddress', b'stop > 0xe0000000', b'stop > 0xe0001000'),
-            (b'fbAddress', b'stop > 0x1000000000', b'stop > 0x1000001000'),
+            (b'fbAddress', b'bar >= 0x10000000000', b'bar >= 0x10000001000'),
+            (b'fbAddress', b'stop > 0x10000000000', b'stop > 0x10000001000'),
+            (b'fbMap', b'load64 info 240', b'load64 info 232'),
+            (b'fbMap', b't < 36', b't < 35'),
+            (b'fbMap', b't > 52', b't > 53'),
+            (b'fbMap', b'1 << t', b'1 << 52'),
+            (b'fbMap', b'count = bar + size', b'count = bar + 1'),
+            (b'fbMap', b'count > t goto bad', b'count >= t goto bad'),
+            (b'fbAdmit', b'call fbMap info bar size', b'call fbMap bar bar size'),
             (b'fbSlot', b'p = p + 24', b'p = p + 16'),
             (b'fbMap', b'size + 4095', b'size + 4094'),
             (b'fbMap', b'count + 511', b'count + 510'),

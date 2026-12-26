@@ -1,0 +1,58 @@
+import WallModePlan
+system implements EfiProfile
+# TCG experiment only: m is an external UEFI pool of 80 aligned bytes.
+# The only consumer is the standard production efiPanel.
+proc wallMode base m
+local info x
+info = m + 40
+store64 m 1
+store64 m info 8
+store64 m 36 16
+store64 m 0x8000000000 24
+store64 m 0x2000000 32
+store32 info 0
+store32 info 2880 4
+store32 info 1800 8
+store32 info 1 12
+store64 info 0 16
+store64 info 0 24
+store32 info 3072 32
+x = call efiPanel base m
+return x
+end
+
+# No device discovery fallback, no handoff writes: this is firmware for a
+# single synthetic memory-backed adapter, not a physical graphics driver.
+proc efiWall boot base
+local x alloc free out mode ok
+if base < 0x400000 goto bad
+if base > 0xb4000000 goto bad
+x = base & 4095
+if x != 0 goto bad
+x = call efiVideoRange base boot 328 7
+if x != 1 goto bad
+x = load32 boot 12
+if x < 328 goto bad
+alloc = load64 boot 64
+x = call efiVideoRange base alloc 1 0
+if x != 1 goto bad
+free = load64 boot 72
+x = call efiVideoRange base free 1 0
+if x != 1 goto bad
+x = call wallAttach boot base
+if x != 1 goto bad
+out = base + 3088
+store64 base 0 3088
+x = call efiInvoke alloc 2 80 out 0 0
+if x != 0 goto bad
+mode = load64 base 3088
+x = call efiVideoRange base mode 80 7
+if x != 1 goto bad
+ok = call wallMode base mode
+x = call efiInvoke free mode 0 0 0 0
+if x != 0 goto bad
+store64 base 0 3088
+return ok
+bad:
+return 0
+end

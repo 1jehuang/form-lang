@@ -1,5 +1,5 @@
 """A fresh Btrfs system tree, never a mounted disk or a copy of a live root."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
@@ -34,7 +34,7 @@ ALIASES = {
 }
 
 
-def expected(files):
+def expected(files, *, groups=(), projections=()):
     """Independent statement of the exact immutable tree delivered to the kernel."""
     if not isinstance(files, dict) or any(name in files for name in ('/init', '/initrd', '/not-selected')):
         raise ValueError('expected direct /sbin/init root')
@@ -50,7 +50,7 @@ def expected(files):
         init = files.get('/usr/lib/systemd/systemd')
     if type(init) is not bytes or not init.startswith((b'\x7fELF', b'#!')):
         raise ValueError('expected executable /sbin/init')
-    member = linux_control._member(files, console=False)[0]
+    member = linux_control._member(files, console=False, groups=groups, projections=projections)[0]
     names = set()
     for name in files:
         parts = name[1:].split('/')
@@ -101,6 +101,15 @@ class SystemTree:
                  reject_rw=reject_rw, length=self.length) != self.digest:
             raise ValueError('different root filesystem')
 
+    def populate_linux_nvme(self, d, kernel, initrd):
+        if initrd is None:
+            raise ValueError('missing Linux bootstrap')
+        if self.selector is not None and self.selector != self.fsid():
+            raise ValueError('stale filesystem selector')
+        if media(d, self.partition, kernel, fsid=self.selector,
+                 length=self.length, linux_initrd=initrd) != self.digest:
+            raise ValueError('different root filesystem')
+
 
 def prepare_system(work, files):
     """Build the real logical-size, sparsely populated comparison filesystem."""
@@ -111,6 +120,29 @@ def prepare(work, files):
     """Compact media for byte-level corruption tests, never the system run."""
     # Leave default at top-level (5). Only an explicit selector finds @.
     return _prepare(work, files, siblings=True)
+
+
+def projected(files, home, log, targets):
+    """Declare a flattened view without granting any path a second owner."""
+    if (type(targets) is not tuple or any(type(d) is not dict for d in (files, home, log))
+            or any(type(name) is not str for name in files)):
+        raise ValueError('invalid projection inputs')
+    combined = files.copy()
+    for point, children in (('/home', home), ('/var/log', log)):
+        if point not in targets:
+            continue
+        if any(name.startswith(point + '/') for name in files):
+            raise ValueError('projection would hide existing files')
+        for name, obj in children.items():
+            if type(name) is not str or not name.startswith('/'):
+                raise ValueError('invalid sibling name')
+            combined[point + name] = obj
+    return expected(combined, projections=targets)
+
+
+def prepare_views(work, files, home, log):
+    """Separate source directories, no copied descendants or generated archive on disk."""
+    return _prepare(work, files, siblings=True, views=(home, log))
 
 
 def prepare_default(work, files):
@@ -172,12 +204,17 @@ def _source_tree(tree, files):
             populate(root, b'', restore=True)
 
 
-def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
+def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES, views=None):
     """Build once for both controls. work is an exclusive temporary directory."""
     if length not in (volume.ROOT_BYTES, system_bytes()):
         raise ValueError('unexpected root geometry')
     work = volume._directory(work)
-    archive = expected(files)
+    if views is None:
+        archive = expected(files)
+    else:
+        if not siblings or length != volume.ROOT_BYTES or type(views) is not tuple or len(views) != 2:
+            raise ValueError('unexpected sibling fixture')
+        archive = projected(files, *views, ('/home', '/var/log'))
     source = work / 'root'
     source.mkdir()
     tree = source / '@'
@@ -192,8 +229,9 @@ def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
                                       ('@log', 'not-log', b'log sibling\n')):
             sibling = source / name
             sibling.mkdir()
-            with (sibling / marker).open('xb') as out:
-                out.write(content)
+            if views is None:
+                with (sibling / marker).open('xb') as out:
+                    out.write(content)
     image = work / 'root.btrfs'
     with image.open('xb') as out:
         out.truncate(length)
@@ -201,7 +239,11 @@ def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
             raise ValueError('expected sparse filesystem image')
     # Only the mkfs child has a private user namespace. Map its own UID and
     # GID to zero on the guest tree, with no host privileges or chown.
-    with _source_tree(tree, files):
+    with ExitStack() as stack:
+        stack.enter_context(_source_tree(tree, files))
+        if views is not None:
+            stack.enter_context(_source_tree(source / '@home', views[0]))
+            stack.enter_context(_source_tree(source / '@log', views[1]))
         run(work, 'unshare', '--user', '--map-root-user', '--', 'mkfs.btrfs', '-q', '-K', '-n', '16384', '-s', '4096',
             '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root',
             *subvols, '--compress', 'zstd:3', 'root.btrfs')
@@ -213,8 +255,13 @@ def _prepare(work, files, *, siblings, length=volume.ROOT_BYTES):
     return SystemTree(image, digest, archive, length=length)
 
 
-def media(d, partition, kernel, *, fsid=None, reject_rw=False, length=volume.ROOT_BYTES):
-    """Copy the selected synthetic partition into a new private GPT. No initrd."""
+def media(d, partition, kernel, *, fsid=None, reject_rw=False, length=volume.ROOT_BYTES,
+          linux_initrd=None):
+    """Copy the selected synthetic partition into a new private GPT."""
+    if linux_initrd is not None:
+        if reject_rw is not False:
+            raise ValueError('Linux NVMe requires read-only root')
+        volume._linux_payload(kernel, linux_initrd, fsid)
     if partition.name != 'root.btrfs':
         raise ValueError('expected fixture image')
     volume._directory(partition.parent)
@@ -230,7 +277,10 @@ def media(d, partition, kernel, *, fsid=None, reject_rw=False, length=volume.ROO
             digest = _compact(src, dst, start)
         else:
             digest = sparse_root.stream(src, length, dst=dst, start=start)
-    volume.populate_root(d, kernel, fsid=fsid, reject_rw=reject_rw)
+    if linux_initrd is None:
+        volume.populate_root(d, kernel, fsid=fsid, reject_rw=reject_rw)
+    else:
+        volume.populate_linux_nvme(d, kernel, linux_initrd, fsid=fsid)
     return digest
 
 

@@ -1,0 +1,252 @@
+import Words
+
+# No length-dependent access before the header check. The caller's
+# signature selects the full body, not just a header with a valid sum.
+def Plan_fwSize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (span : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (sum : V -> V -> (V -> R) -> R)
+    (map bytes stride p magic : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let head := lit 0x24;
+  let check := fun (n : V) => sum p n (fun (v : V) => eq v one (ret n) no);
+  let total := fun (n : V) => lt n head no
+    (span map bytes stride p n (fun (u : V) => eq u one (check n) no));
+  let header := read32 p z (fun (tag : V) => eq tag magic (read32 p (lit 0x4) total) no);
+  span map bytes stride p head (fun (v : V) => eq v one header no)
+
+def Plan_fwSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (span : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (map bytes stride root n magic : V) : R :=
+  jump map bytes stride root n magic (lit 0x24) (lit 0x0)
+
+def Plan_fwSelect_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (span : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (map bytes stride root n magic i found : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let more := jump map bytes stride root n magic (plus i (lit 0x8));
+  let probe := fun (p : V) => read32 p z (fun (s : V) =>
+    eq s magic (eq found z (more p) no) (more found));
+  let candidate := fun (p : V) => span map bytes stride p (lit 0x24)
+    (fun (v : V) => eq v (lit 0x1) (probe p) no);
+  eq i n (ret found) (read64 (plus root i) z candidate)
+
+def Plan_fwSeparate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a an b bn : V) : R :=
+  let yes := ret (lit 0x1);
+  lt b (plus a an) (lt a (plus b bn) (ret (lit 0x0)) yes) yes
+
+def Plan_fwDevices (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fixed irq : V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (separate : V -> V -> V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (map bytes stride root n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fadt := lit 0x50434146;
+  let madt := lit 0x43495041;
+  let no := ret z;
+  let require := fun (pass : R) (ok : V) => eq ok one pass no;
+  let apart := fun (a an b bn : V) (pass : R) => separate a an b bn (require pass);
+  let grants := fun (f i m k : V) => fixed f m (require (irq i k (require (ret one))));
+  let compatible := fun (f i m k : V) => apart root n f m
+    (apart root n i k (apart f m i k (grants f i m k)));
+  let measure := fun (p magic : V) (k : V -> R) => size map bytes stride p magic
+    (fun (len : V) => eq len z no (k len));
+  let both := fun (f i : V) => measure f fadt (fun (m : V) => measure i madt (compatible f i m));
+  let find := fun (want : V) (k : V -> R) => select map bytes stride root n want
+    (fun (p : V) => eq p z no (k p));
+  find fadt (fun (f : V) => find madt (both f))
+
+def Plan_fwBoard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (devices : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (root : V -> V -> V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (system map bytes stride : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let shape := fun (x n : V) => eq (band (sat n (lit 0x24)) (lit 0x7)) z
+    (devices map bytes stride x n ret) no;
+  let rev := fun (x n : V) => read8 x (lit 0x8) (fun (v : V) => eq v (lit 0x1) (shape x n) no);
+  let range := fun (x n : V) => lt n (lit 0x34) no (lt (lit 0x824) n no (rev x n));
+  root system map bytes stride (fun (x : V) => eq x z no
+    (size map bytes stride x (lit 0x54445358) (range x)))
+
+# For arbitrary results, admitting a byte count requires its signature,
+# size floor, backing and checksum. Reads themselves require coverage of
+# the header or body, respectively. These are rules for the row effects,
+# not a claim that mutable firmware is an authenticated source.
+def FwCovered : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (span : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (sum : V -> V -> (V -> R) -> R)
+    (map bytes stride p magic : V)
+    (P : R -> Prop) (Equal AtLeast Backed Checked : V -> V -> Prop)
+    (stop : P (ret (lit 0x0)))
+    (test : forall (a b : V) (s t : R), (Equal a b -> P s) -> P t -> P (eq a b s t))
+    (bound : forall (a b : V) (s t : R), P s -> (AtLeast a b -> P t) -> P (lt a b s t))
+    (cover : forall (n : V) (k : V -> R), (forall (v : V), Backed n v -> P (k v)) -> P (span map bytes stride p n k))
+    (read : forall (v off : V) (k : V -> R), Backed (lit 0x24) v -> Equal v (lit 0x1) ->
+      (forall (x : V), P (k x)) -> P (read32 p off k))
+    (check : forall (n v : V) (k : V -> R), Backed n v -> Equal v (lit 0x1) ->
+      (forall (x : V), Checked n x -> P (k x)) -> P (sum p n k))
+    (allow : forall (n tag v x : V), Equal tag magic -> AtLeast n (lit 0x24) ->
+      Backed n v -> Equal v (lit 0x1) -> Checked n x -> Equal x (lit 0x1) -> P (ret n)),
+    P (Plan_fwSize V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 span sum map bytes stride p magic)
+
+theorem fwCovered : FwCovered := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (span : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (sum : V -> V -> (V -> R) -> R)
+    (map bytes stride p magic : V)
+    (P : R -> Prop) (Equal AtLeast Backed Checked : V -> V -> Prop)
+    (stop : P (ret (lit 0x0)))
+    (test : forall (a b : V) (s t : R), (Equal a b -> P s) -> P t -> P (eq a b s t))
+    (bound : forall (a b : V) (s t : R), P s -> (AtLeast a b -> P t) -> P (lt a b s t))
+    (cover : forall (n : V) (k : V -> R), (forall (v : V), Backed n v -> P (k v)) -> P (span map bytes stride p n k))
+    (read : forall (v off : V) (k : V -> R), Backed (lit 0x24) v -> Equal v (lit 0x1) ->
+      (forall (x : V), P (k x)) -> P (read32 p off k))
+    (check : forall (n v : V) (k : V -> R), Backed n v -> Equal v (lit 0x1) ->
+      (forall (x : V), Checked n x -> P (k x)) -> P (sum p n k))
+    (allow : forall (n tag v x : V), Equal tag magic -> AtLeast n (lit 0x24) ->
+      Backed n v -> Equal v (lit 0x1) -> Checked n x -> Equal x (lit 0x1) -> P (ret n)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let head := lit 0x24;
+  let finish := fun (n x : V) => eq x one (ret n) no;
+  let admit := fun (n u : V) => eq u one (sum p n (finish n)) no;
+  let total := fun (n : V) => lt n head no (span map bytes stride p n (admit n));
+  let permit := fun (tag : V) (right : Equal tag magic) (n : V) =>
+    bound n head no (span map bytes stride p n (admit n)) stop (fun (big : AtLeast n head) =>
+      cover n (admit n) (fun (u : V) (all : Backed n u) =>
+        test u one (sum p n (finish n)) no (fun (ok : Equal u one) =>
+          check n u (finish n) all ok (fun (x : V) (seen : Checked n x) =>
+            test x one (ret n) no (allow n tag u x right big all ok seen) stop)) stop));
+  let inspect := fun (tag : V) => eq tag magic (read32 p (lit 0x4) total) no;
+  cover head (fun (v : V) => eq v one (read32 p z inspect) no)
+    (fun (v : V) (h : Backed head v) => test v one (read32 p z inspect) no
+      (fun (ok : Equal v one) => read v z inspect h ok (fun (tag : V) =>
+        test tag magic (read32 p (lit 0x4) total) no (fun (right : Equal tag magic) =>
+          read v (lit 0x4) total h ok (permit tag right)) stop)) stop)
+
+# Composition rule over an arbitrary postcondition and interpretations
+# of the guarded calls. The final grant needs the two *same* selected
+# table/size pairs in all three exclusions and in both device predicates.
+def FwPair : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fixed irq : V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (separate : V -> V -> V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (map bytes stride root n : V)
+    (P : R -> Prop) (Selected : V -> V -> Prop) (Sized : V -> V -> V -> Prop)
+    (Apart : V -> V -> V -> V -> Prop) (Ready Dual : V -> V -> Prop)
+    (choose : forall (tag : V) (k : V -> R),
+      (forall (p : V), Selected tag p -> P (k p)) ->
+      P (select map bytes stride root n tag (fun (p : V) => eq p (lit 0x0) (ret (lit 0x0)) (k p))))
+    (count : forall (p tag : V) (k : V -> R),
+      (forall (m : V), Sized p tag m -> P (k m)) ->
+      P (size map bytes stride p tag (fun (m : V) => eq m (lit 0x0) (ret (lit 0x0)) (k m))))
+    (gap : forall (a an b bn : V) (next : R), (Apart a an b bn -> P next) ->
+      P (separate a an b bn (fun (v : V) => eq v (lit 0x1) next (ret (lit 0x0)))))
+    (rtc : forall (f m : V) (next : R), (Ready f m -> P next) ->
+      P (fixed f m (fun (v : V) => eq v (lit 0x1) next (ret (lit 0x0)))))
+    (pic : forall (i k : V) (next : R), (Dual i k -> P next) ->
+      P (irq i k (fun (v : V) => eq v (lit 0x1) next (ret (lit 0x0)))))
+    (admit : forall (f i m k : V), Selected (lit 0x50434146) f -> Selected (lit 0x43495041) i ->
+      Sized f (lit 0x50434146) m -> Sized i (lit 0x43495041) k ->
+      Apart root n f m -> Apart root n i k -> Apart f m i k -> Ready f m -> Dual i k -> P (ret (lit 0x1))),
+    P (Plan_fwDevices V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 fixed irq select separate size map bytes stride root n)
+
+theorem fwPair : FwPair := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fixed irq : V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (separate : V -> V -> V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (map bytes stride root n : V)
+    (P : R -> Prop) (Selected : V -> V -> Prop) (Sized : V -> V -> V -> Prop)
+    (Apart : V -> V -> V -> V -> Prop) (Ready Dual : V -> V -> Prop)
+    (choose : forall (tag : V) (k : V -> R),
+      (forall (p : V), Selected tag p -> P (k p)) ->
+      P (select map bytes stride root n tag (fun (p : V) => eq p (lit 0x0) (ret (lit 0x0)) (k p))))
+    (count : forall (p tag : V) (k : V -> R),
+      (forall (m : V), Sized p tag m -> P (k m)) ->
+      P (size map bytes stride p tag (fun (m : V) => eq m (lit 0x0) (ret (lit 0x0)) (k m))))
+    (gap : forall (a an b bn : V) (next : R), (Apart a an b bn -> P next) ->
+      P (separate a an b bn (fun (v : V) => eq v (lit 0x1) next (ret (lit 0x0)))))
+    (rtc : forall (f m : V) (next : R), (Ready f m -> P next) ->
+      P (fixed f m (fun (v : V) => eq v (lit 0x1) next (ret (lit 0x0)))))
+    (pic : forall (i k : V) (next : R), (Dual i k -> P next) ->
+      P (irq i k (fun (v : V) => eq v (lit 0x1) next (ret (lit 0x0)))))
+    (admit : forall (f i m k : V), Selected (lit 0x50434146) f -> Selected (lit 0x43495041) i ->
+      Sized f (lit 0x50434146) m -> Sized i (lit 0x43495041) k ->
+      Apart root n f m -> Apart root n i k -> Apart f m i k -> Ready f m -> Dual i k -> P (ret (lit 0x1))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fa := lit 0x50434146;
+  let ma := lit 0x43495041;
+  let take := fun (more : R) (v : V) => eq v one more (ret z);
+  let tail := fun (i k : V) => irq i k (take (ret one));
+  let both := fun (f i m k : V) => fixed f m (take (tail i k));
+  let distinct := fun (f i m k : V) => separate f m i k (take (both f i m k));
+  let right := fun (f i m k : V) => separate root n i k (take (distinct f i m k));
+  let left := fun (f i m k : V) => separate root n f m (take (right f i m k));
+  let measure := fun (p sig : V) (next : V -> R) => size map bytes stride p sig
+    (fun (m : V) => eq m z (ret z) (next m));
+  let second := fun (f i m : V) => measure i ma (left f i m);
+  let first := fun (f i : V) => measure f fa (second f i);
+  let next := fun (f : V) => select map bytes stride root n ma (fun (i : V) => eq i z (ret z) (first f i));
+  choose fa next (fun (f : V) (s : Selected fa f) =>
+    choose ma (first f) (fun (i : V) (t : Selected ma i) =>
+      count f fa (second f i) (fun (m : V) (u : Sized f fa m) =>
+        count i ma (left f i m) (fun (k : V) (v : Sized i ma k) =>
+          gap root n f m (right f i m k) (fun (x : Apart root n f m) =>
+            gap root n i k (distinct f i m k) (fun (y : Apart root n i k) =>
+              gap f m i k (both f i m k) (fun (d : Apart f m i k) =>
+                rtc f m (tail i k) (fun (r : Ready f m) =>
+                  pic i k (ret one) (admit f i m k s t u v x y d r)))))))))

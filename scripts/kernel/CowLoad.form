@@ -1,0 +1,204 @@
+import CowLoadPlan
+system implements Architecture
+
+# Non-filesystem page in a freshly designated private second namespace.
+proc cbAnchor p
+local v
+v = load64 p
+if v != 0x3130574f43525442 goto bad
+v = load64 p 8
+if v != 0x8000000 goto bad
+v = load64 p 16
+if v != 0x1000 goto bad
+v = load64 p 24
+if v != 0x4000 goto bad
+v = load64 p 32
+if v != 1 goto bad
+v = p + 40
+v = call ctZero v 4056
+return v
+bad:
+return 0
+end
+
+# Both complete superblocks must agree except for the checksum and self LBA.
+# A torn root publication never selects one by guessing at recency.
+proc cbPair q g
+local alt ok p r
+alt = g + 0x2c000
+ok = call cpPage q alt 0 8
+if ok != 1 goto bad
+ok = call cbAnchor alt
+if ok != 1 goto bad
+ok = call cpPage q g 16 8
+if ok != 1 goto bad
+ok = call ccSeed g
+if ok != 1 goto bad
+ok = call cpPage q alt 0x4000 8
+if ok != 1 goto bad
+ok = call csSuper alt 0x4000000
+if ok != 1 goto bad
+p = g + 32
+r = alt + 32
+ok = call ctEqual p r 16
+if ok != 1 goto bad
+p = g + 56
+r = alt + 56
+ok = call ctEqual p r 4040
+return ok
+bad:
+return 0
+end
+
+# All addresses are logical; only cpRead is allowed to turn them into IO.
+# The run is contiguous, page aligned and no longer than the data cache.
+# cpPage independently fences every request through the retained I/O plan.
+proc cdIO q g kind
+local a n ok p
+n = load64 g 10248
+a = load64 g 10240
+ok = call cqRun a n
+if ok != 1 goto bad
+a = a >> 12
+p = g + 0x80000
+page:
+if n == 0 goto done
+ok = call cpPage q p a kind
+if ok != 1 goto bad
+p = p + 4096
+a = a + 1
+n = n - 4096
+goto page
+done:
+return 1
+bad:
+return 0
+end
+
+# A checksum covers all 4096 physical bytes, including any EOF suffix.
+proc cdSectors g write
+local n sums p crc x
+n = load64 g 10248
+if n > 0x200000 goto bad
+x = n & 4095
+if x != 0 goto bad
+sums = call ckSums g n
+if sums == 0 goto bad
+p = g + 0x80000
+page:
+if n == 0 goto done
+crc = call vdCrc p 4096
+if write == 1 goto emit
+x = load32 sums
+if x != crc goto bad
+goto step
+emit:
+store32 sums crc
+step:
+sums = sums + 4
+p = p + 4096
+n = n - 4096
+goto page
+done:
+return 1
+bad:
+return 0
+end
+
+# Only decoded rows are visited here, never raw on-disk addresses.
+proc cdCheck g
+local ok rows left r n span tail
+ok = call cdSectors g 0
+if ok != 1 goto bad
+rows = g + 0x42000
+left = load64 rows
+if left > 16 goto bad
+r = rows + 128
+file:
+if left == 0 goto done
+n = load64 r 56
+if n <= 2048 goto step
+span = call ciAlloc n
+span = span - n
+tail = load64 r 48
+tail = tail + n
+ok = call ctZero tail span
+if ok != 1 goto bad
+step:
+r = r + 128
+left = left - 1
+goto file
+done:
+return 1
+bad:
+return 0
+end
+
+proc cbFetch q g
+local dst a ok i row uuid src
+a = load64 g 88
+dst = g + 0x28000
+ok = call cpRead q dst a
+if ok != 1 goto bad
+uuid = g + 0x1000
+src = dst + 64
+call kCopy uuid src 16
+a = load64 g 80
+dst = g + 0x4000
+ok = call cpRead q dst a
+if ok != 1 goto bad
+ok = call ccIndex g
+if ok != 1 goto bad
+i = 1
+leaf:
+if i == 9 goto all
+row = i << 6
+row = row + 8192
+row = g + row
+a = load64 row 8
+dst = i + 1
+dst = dst << 14
+dst = g + dst
+ok = call cpRead q dst a
+if ok != 1 goto bad
+i = i + 1
+goto leaf
+all:
+ok = call ccGraph g
+if ok != 1 goto bad
+ok = call cdIO q g 8
+if ok != 1 goto bad
+ok = call cdCheck g
+return ok
+bad:
+return 0
+end
+
+# The VFS stream is a memory interface, never a file or serialized disk image.
+proc cbOpen q
+local g other b data n ok epoch
+g = call kAlloc 0x500000
+if g == 0 goto bad
+other = g + 0x280000
+store64 q g 96
+store64 q 0 104
+store64 q other 112
+ok = call cbPair q g
+if ok != 1 goto bad
+ok = call cbFetch q g
+if ok != 1 goto bad
+data = call kAlloc 0x400000
+if data == 0 goto bad
+b = g + 0x42000
+n = call cuExport b data
+if n < 64 goto bad
+if n > 0x400000 goto bad
+epoch = load64 g 72
+store64 q epoch 64
+store64 q n 72
+store64 q data 56
+return n
+bad:
+ok = 0 -% 5
+return ok
+end

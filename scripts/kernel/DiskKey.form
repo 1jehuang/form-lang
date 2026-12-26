@@ -2,7 +2,8 @@ import DiskKeyPlan
 system implements EfiProfile
 # Stable EfiText buffer, low reservation. Consume GUID only on status 1 (GPT) or 3 (filesystem).
 # Require base <= UINT64_MAX - 3072, readable [1024,3072), writable
-# [512,528). start <= p <= end, advance only below end. Each parser
+# [512,544). ID at +528 and flags at +536 are consumed only for status 1 or 3.
+# start <= p <= end, advance only below end. Each GUID parser
 # gets exactly 36 bytes: 16 pairs and four single dashes. At pair i
 # offset = 2*i + count(dash indices <= i), at most 34. Both index
 # permutations stay in 0..15. Nibbles <=15, byte and OR <=255.
@@ -155,23 +156,14 @@ end
 
 proc dtFlags p n
 local x
-# rootflags=subvol=@
-if n != 18 goto skip4
-x = load64 p 0
-if x != 0x67616c66746f6f72 goto skip4
-x = load64 p 8
-if x != 0x6c6f766275733d73 goto skip4
-x = load16 p 16
-if x != 0x403d goto skip4
-return 8
-skip4:
-# rootflags=
+# Match only the complete rootflags= prefix. The payload is mandatory
+# and decoded in dtApply, after the duplicate check.
 if n < 10 goto skip5
 x = load64 p 0
 if x != 0x67616c66746f6f72 goto skip5
 x = load16 p 8
 if x != 0x3d73 goto skip5
-return 16
+return 8
 skip5:
 x = call dtReadOnly p n
 return x
@@ -261,6 +253,14 @@ local tag x dst
 tag = call dtTag p n
 x = tag & seen
 if x != 0 goto duplicate
+if tag != 8 goto explicit
+p = p + 10
+n = n - 10
+x = call siRead p n base
+if x == 0 goto duplicate
+store64 base x 528
+goto finish
+explicit:
 if tag != 33 goto gpt
 p = p + 10
 dst = base + 512

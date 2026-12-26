@@ -1,0 +1,198 @@
+import Words
+
+# The only two names in the projection policy. The probes below read
+# within the 255-byte name field of a validated 288-byte roster row.
+def DmZone (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row : V) : R :=
+  let other := ret (lit 0x0);
+  let name := fun (want : V) (yes : R) => read32 row (lit 0x20)
+    (fun (head : V) => eq head want yes other);
+  let home := name (lit 0x6d6f6840) (read8 row (lit 0x24)
+    (fun (end : V) => eq end (lit 0x65) (ret (lit 0x1)) other));
+  let log := name (lit 0x676f6c40) (ret (lit 0x2));
+  read64 row (lit 0x10) (fun (size : V) =>
+    eq size (lit 0x4) log (eq size (lit 0x5) home other))
+
+def DmRemember (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zone : V -> (V -> R) -> R)
+    (h row addr gen level : V) : R :=
+  let zero := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := ret zero;
+  let save := fun (off : V) =>
+    let slot := plus h off;
+    let publish := read64 row zero (fun (id : V) =>
+      write64 slot zero id (write64 slot (lit 0x8) addr
+        (write64 slot (lit 0x10) gen (write64 slot (lit 0x18) level yes))));
+    read64 slot zero (fun (seen : V) => eq seen zero publish no);
+  zone row (fun (which : V) => eq which zero yes
+    (eq which (lit 0x1) (save (lit 0x90)) (eq which (lit 0x2) (save (lit 0xb0)) no)))
+
+def DmJoin (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (name : V -> (V -> R) -> R) (row state wanted : V) (yes no : R) : R :=
+  eq state (lit 0x1f) (name row (fun (actual : V) => eq actual wanted yes no)) no
+
+def DmSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (name : V -> (V -> R) -> R)
+    (find : V -> V -> (V -> R) -> R)
+    (h wanted : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let check := fun (off : V) =>
+    let slot := plus h off;
+    let require := fun (row : V) => eq row z no (read64 row (lit 0x18)
+      (fun (state : V) => DmJoin V R lit eq name row state wanted (ret slot) no));
+    read64 slot z (fun (id : V) => lt id (lit 0x100) no (find h id require));
+  eq wanted (lit 0x1) (check (lit 0x90)) (eq wanted (lit 0x2) (check (lit 0xb0)) no)
+
+# No name result can rescue an incomplete roster. Parametric in both
+# outcomes and in all effects of inspecting a name on the complete arm.
+def DmFull : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (name : V -> (V -> R) -> R) (row state wanted : V) (yes no : R) (P : R -> Prop),
+    (forall (ok bad : R), P bad -> P (eq state (lit 0x1f) ok bad)) ->
+    P no -> P (DmJoin V R lit eq name row state wanted yes no)
+
+theorem dmFullChecked : DmFull :=
+  fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (name : V -> (V -> R) -> R) (row state wanted : V) (yes no : R) (P : R -> Prop)
+    (unready : forall (ok bad : R), P bad -> P (eq state (lit 0x1f) ok bad))
+    (fail : P no) => unready (name row (fun (actual : V) => eq actual wanted yes no)) no fail
+
+# Only the record count, current root/ref state, last-owner pointer,
+# pass number and local seen bytes are cleared. Byte and record totals
+# for the preceding trees and the two accepted descriptors remain live.
+def DmClear (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (loop : V -> V -> R) (h zone : V) : R :=
+  let z := lit 0x0;
+  let clear := fun (off : V) (more : R) => write64 h off z more;
+  let again := loop (plus h (lit 0x11000)) (lit 0x200);
+  clear z (clear (lit 0x18) (clear (lit 0x20) (clear (lit 0x38)
+    (write64 h (lit 0x78) zone again))))
+
+def DmWipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (loop : V -> V -> R) (p left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let n := sat left one;
+  write64 p z z (eq n z (ret one) (loop (plus p (lit 0x8)) n))
+
+def DmAppend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (walk : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (clear choose finish : V -> V -> (V -> R) -> R)
+    (order : V -> (V -> R) -> R)
+    (pack : V -> V -> V -> (V -> R) -> R)
+    (ctx h dst cap size zone : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let s := plus ctx (lit 0x34000);
+  let pass := fun (next : R) (value : V) => eq value one next no;
+  let publish := order h (pass (pack h dst cap ret));
+  let nonempty := read64 h z (fun (count : V) => eq count z (ret size) publish);
+  let visit := fun (id address gen level : V) =>
+    let scan := walk ctx id address gen level;
+    let names := write64 h (lit 0x38) one (scan (pass nonempty));
+    let files := scan (pass (finish h s (pass names)));
+    clear h zone (pass (write64 s (lit 0x78) id files));
+  choose h zone (fun (slot : V) => eq slot z no
+    (read64 slot z (fun (id : V) => read64 slot (lit 0x8) (fun (a : V) =>
+      read64 slot (lit 0x10) (fun (gen : V) => read64 slot (lit 0x18) (visit id a gen))))))
+
+# Projection is not permission to ignore a mismatch on a requested root,
+# or to continue on an invalid first result. The two tests are explicit
+# in the handler supplied to the checked DmForest below.
+def DmRequests (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (append : V -> V -> (V -> R) -> R) (want found size : V) : R :=
+  let z := lit 0x0;
+  let log := fun (n : V) => eq (band want (lit 0x2)) z (ret n) (append n (lit 0x2) ret);
+  let home := append size (lit 0x1) (fun (n : V) => eq n z (ret z) (log n));
+  eq found want (eq (band want (lit 0x1)) z (log size) home) (ret z)
+
+def DmForest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (append : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ctx h dst cap size : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let asked := fun (want : V) => lt (lit 0x3) want no
+    (read64 h (lit 0x88) (fun (found : V) =>
+      DmRequests V R lit ret eq band (append ctx h dst cap) want found size));
+  eq size z no (lt cap size no (read64 h (lit 0x80) asked))
+
+# If the two masks disagree, no projection can repair the failure.
+def DmRequired : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (append : V -> V -> (V -> R) -> R) (want found size : V) (P : R -> Prop),
+    (forall (a b : R), P b -> P (eq found want a b)) -> P (ret (lit 0x0)) ->
+    P (DmRequests V R lit ret eq band append want found size)
+
+theorem dmRequiredChecked : DmRequired :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (append : V -> V -> (V -> R) -> R) (want found size : V) (P : R -> Prop)
+    (mismatch : forall (a b : R), P b -> P (eq found want a b)) (stop : P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let next := fun (n : V) => eq (band want (lit 0x2)) z (ret n) (append n (lit 0x2) ret);
+  mismatch (eq (band want (lit 0x1)) z (next size)
+     (append size (lit 0x1) (fun (n : V) => eq n z (ret z) (next n)))) (ret z) stop
+
+# For matched targets and both bits set, the second append receives the
+# successful first result, not the original size. Quantify over all results
+# and propagate an invariant through both steps. A zero must stop instead.
+def DmOrdered : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (append : V -> V -> (V -> R) -> R) (want found size : V) (P : R -> Prop),
+    (forall (a b : R), P a -> P (eq found want a b)) ->
+    (forall (a b : R), P b -> P (eq (band want (lit 0x1)) (lit 0x0) a b)) ->
+    (forall (a b : R), P b -> P (eq (band want (lit 0x2)) (lit 0x0) a b)) ->
+    (forall (n : V) (a b : R), P a -> P b -> P (eq n (lit 0x0) a b)) ->
+    (forall (k : V -> R), (forall (n : V), P (k n)) -> P (append size (lit 0x1) k)) ->
+    (forall (n : V), P (append n (lit 0x2) ret)) -> P (ret (lit 0x0)) ->
+    P (DmRequests V R lit ret eq band append want found size)
+
+theorem dmOrderedChecked : DmOrdered :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (append : V -> V -> (V -> R) -> R) (want found size : V) (P : R -> Prop)
+    (matched : forall (a b : R), P a -> P (eq found want a b))
+    (home : forall (a b : R), P b -> P (eq (band want (lit 0x1)) (lit 0x0) a b))
+    (log : forall (a b : R), P b -> P (eq (band want (lit 0x2)) (lit 0x0) a b))
+    (test : forall (n : V) (a b : R), P a -> P b -> P (eq n (lit 0x0) a b))
+    (first : forall (k : V -> R), (forall (n : V), P (k n)) -> P (append size (lit 0x1) k))
+    (second : forall (n : V), P (append n (lit 0x2) ret)) (stop : P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let last := fun (n : V) => append n (lit 0x2) ret;
+  let after := fun (n : V) => eq (band want (lit 0x2)) z (ret n) (last n);
+  let k := fun (n : V) => eq n z (ret z) (after n);
+  let call := append size (lit 0x1) k;
+  matched (eq (band want (lit 0x1)) z (after size) call) (ret z)
+    (home (after size) call (first k (fun (n : V) => test n (ret z) (after n)
+      stop (log (ret n) (last n) (second n)))))

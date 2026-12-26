@@ -44,6 +44,8 @@ row = call dtSibling h id
 if row == 0 goto bad
 x = load64 row 24
 if x != 3 goto bad
+x = call dmRemember h row addr gen lvl
+if x != 1 goto bad
 store64 row 19 24
 ok:
 return 1
@@ -70,7 +72,7 @@ bad:
 return 0
 end
 
-# Inode pass: one checked ref per child and exact extent coverage.
+# Inode pass: one checked ref per name, one owner per inode and exact extent coverage.
 # Directory pass: both forward indexes must agree with those refs.
 # h+56 is set only after the last inode closes, never by an input key.
 proc dtVisit h s key p n
@@ -205,6 +207,17 @@ addr = load64 s 32
 gen = load64 s 40
 level = load64 s 48
 owner = load64 s 120
+# dtLocate has joined the two @ directory keys with the root item.
+# 1 means path-only; neither numeric form may redirect this walk.
+x = load64 base 528
+if x == 1 goto selected
+if x != owner goto index
+selected:
+# Only direct, same-filesystem read-only extras may be projected. Bare
+# disk and RAM archive routes never discover or infer a second tree.
+x = call dmOptions base ctx h
+if x > 3 goto index
+store64 h x 128
 x = call bfWalk ctx owner addr gen level
 if x != 1 goto data
 x = call dtComplete h s
@@ -216,6 +229,7 @@ x = call dtOrder h
 if x != 1 goto names
 out = base + 0x111000
 x = call dtPack h out len
+x = call dmForest ctx h out len x
 if x != len goto pack
 return 2
 index:

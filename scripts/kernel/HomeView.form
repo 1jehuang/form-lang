@@ -1,0 +1,148 @@
+import HomeViewPlan
+system implements EfiProfile
+
+# The roster at h+512 already binds each name and ID in both directions.
+# A root item is usable only after the parent walk has added both forward
+# directory keys. No identity or generation is taken from the command line.
+proc dmZone row
+local x
+x = load64 row 16
+if x == 4 goto log
+if x != 5 goto other
+x = load32 row 32
+if x != 0x6d6f6840 goto other
+x = load8 row 36
+if x != 101 goto other
+return 1
+log:
+x = load32 row 32
+if x != 0x676f6c40 goto other
+return 2
+other:
+return 0
+end
+
+# h+104..143 holds cumulative packing and projection state. These two
+# 32-byte descriptors end at h+208, below the UUID scratch and roster.
+proc dmRemember h row addr gen level
+local x slot
+x = call dmZone row
+if x == 0 goto done
+slot = h + 144
+if x == 1 goto save
+if x != 2 goto bad
+slot = h + 176
+save:
+x = load64 slot
+if x != 0 goto bad
+x = load64 row
+store64 slot x
+store64 slot addr 8
+store64 slot gen 16
+store64 slot level 24
+done:
+return 1
+bad:
+return 0
+end
+
+proc dmSelect h zone
+local slot id row x
+slot = h + 144
+if zone == 1 goto chosen
+if zone != 2 goto bad
+slot = h + 176
+chosen:
+id = load64 slot
+if id < 256 goto bad
+row = call dtSibling h id
+if row == 0 goto bad
+x = load64 row 24
+if x != 31 goto bad
+x = call dmZone row
+if x != zone goto bad
+return slot
+bad:
+return 0
+end
+
+# Reuse the same rows, indexes and seen map for a disjoint inode space.
+# dtNode initializes all live rows, dtOrder rebuilds both active indexes.
+# Keep the validated roster, consumed payload length, aggregate record and
+# byte counts, target masks and checksum cursor. Clear exactly 4096 bits of
+# state stored as one byte per slot (512 eight-byte stores).
+proc dmClear h zone
+local p left
+store64 h 0
+store64 h 0 24
+store64 h 0 32
+store64 h 0 56
+store64 h zone 120
+p = h + 0x11000
+left = 512
+again:
+store64 p 0
+p = p + 8
+left = left - 1
+if left != 0 goto again
+return 1
+end
+
+# The root and its children each need the same two passes. An empty
+# sibling still requires a complete root and directory validation; it
+# contributes no records and keeps the preceding padded archive length.
+proc dmAppend ctx h dst cap size zone
+local s slot owner addr gen level x
+slot = call dmSelect h zone
+if slot == 0 goto bad
+owner = load64 slot
+addr = load64 slot 8
+gen = load64 slot 16
+level = load64 slot 24
+x = call dmClear h zone
+if x != 1 goto bad
+s = ctx + 0x34000
+store64 s owner 120
+x = call bfWalk ctx owner addr gen level
+if x != 1 goto bad
+x = call dtComplete h s
+if x != 1 goto bad
+store64 h 1 56
+x = call bfWalk ctx owner addr gen level
+if x != 1 goto bad
+x = load64 h
+if x == 0 goto empty
+x = call dtOrder h
+if x != 1 goto bad
+x = call dtPack h dst cap
+return x
+empty:
+return size
+bad:
+return 0
+end
+
+# Never infer intent from the presence of siblings. The root must first
+# supply every requested empty directory. Archive order is independent of
+# command order; a failed first append cannot be repaired by a second one.
+proc dmForest ctx h dst cap size
+local mask x
+if size == 0 goto bad
+if size > cap goto bad
+mask = load64 h 128
+if mask > 3 goto bad
+x = load64 h 136
+if x != mask goto bad
+x = mask & 1
+if x == 0 goto log
+size = call dmAppend ctx h dst cap size 1
+if size == 0 goto bad
+log:
+x = mask & 2
+if x == 0 goto done
+size = call dmAppend ctx h dst cap size 2
+done:
+return size
+bad:
+return 0
+end

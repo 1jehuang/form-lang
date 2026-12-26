@@ -43,7 +43,10 @@ host share are required. The scratch filesystem must support sparse files
 with a logical size of 4,096,805,658,624 bytes. This is not a request
 for that much free space: the test only populates small parts of the image.
 The allocation control also needs the installed `mount`, `umount`,
-`fallocate` and `stat` executables for the Linux **guest**.
+`fallocate` and `stat` executables for the Linux **guest**. The NVMe
+control reads only the matching installed `nvme-keyring`, `nvme-auth`,
+`nvme-core` and `nvme` module files for its private early archive.
+Driver loading, device lookup and switching roots happen inside QEMU.
 
 * Exit **1**: JSON lists differences from a working Linux control.
 * Exit **2**: a prerequisite, verification step or measurement failed.
@@ -52,16 +55,18 @@ The allocation control also needs the installed `mount`, `umount`,
 All three JSON outcomes keep `physical_boot` and `drop_in` false and list
 `drop_in_blockers`. The comparison does not probe the host's CPUID, flash
 or physical drives. A separate direct-boot control uses the same checked
-EFI image and the same private snapshot-backed NVMe medium twice, without
-systemd-boot. With the TCG CPUID signature suppressed, OVMF must explicitly
-report `Unsupported` for that entry with no Form output. With the signature
-present, the ABI observer must match Linux. A timeout, crash, different
-failed boot entry or missing positive control is not evidence of refusal.
-Both invocations use TCG, not KVM.
+EFI image and private snapshot-backed NVMe medium for four boots without
+systemd-boot. Three controls each change just one property: suppress the
+TCG CPUID signature, remove the 8042 keyboard controller, or supply a
+second MADT with a valid checksum. In each case OVMF must report
+`Unsupported` for that entry with no Form output. With the original
+machine configuration the ABI observer must match Linux. A timeout,
+crash, different failed entry or missing positive control is not evidence
+of refusal. All four boots use TCG, not KVM.
 
 ## What runs
 
-Each side gets new scratch files and a single-vCPU Q35 VM per boot.
+In `compare.py` each side gets fresh files and a single-vCPU Q35 VM per boot.
 The default is 512 MiB. A second display case uses 2,560 MiB to move the
 video aperture. For the paired initrd cases, OVMF starts systemd-boot
 on a disposable emulated NVMe namespace. The FAT partition contains one Boot Loader Specification Type #1
@@ -89,14 +94,38 @@ remaining frame before `RootBoot.form` copies any prefix. The expanded
 receipt covers the early records **without** their trailer or padding,
 followed by the entire late archive. This is for disjoint paths, not a
 general overlay. The early test data are ordinary files, not CPU firmware.
-The media test changes lengths, alignment, frame bounds and the expanded
-digest independently while retaining a valid carrier digest.
+Only single-link regular files are allowed in the early member: removing
+the trailer must not merge two independent sets of hard links. The media
+test changes the link count to zero and two, and separately changes
+lengths, alignment, frame bounds and the expanded digest while retaining
+a valid carrier digest.
+
+The main newc archive can contain groups of regular files with the same
+(device major, device minor, inode) tuple. The [index](../scripts/kernel/NewcName.form)
+requires matching modes and link counts, exactly the declared number of
+members and at most one nonempty body. The [namespace](../scripts/kernel/Names.form)
+resolves them to one inode, not copies with equal contents. The
+[paired shell test](../scripts/xps/hard_init.py) exercises a linked
+entry point, a pair of empty files and three writable names. It checks
+that writing through one changes the others, an equal but independent
+file stays unchanged and a descriptor survives removal of the last name.
+This write path is for a RAM initrd without an attached volume. Only
+owner-writable, non-executable regular files are copied. The disk-root
+tag and a volume offer each keep boot files on the sealed side of the
+namespace boundary.
 
 Form-built user programs compare ordered, signed syscall results. These
 include filesystem contexts and detached mounts, read-only bind remounts,
 netlink acknowledgement order, inotify events, descriptor limits and
 hierarchical task limits. The [syscall catalog](LINUX-SYSCALLS.md) lists
 routed selectors, **not** 317 fully implemented Linux system calls.
+
+The route observer covers an owner-writable, non-executable initrd file
+at `/mnt-id` with a file from `/run`. This is a private RAM mount, not a
+writable disk root. The `pinned` receipt requires three independent `EBUSY`
+results: rename over the mount, exchange with it, and unlink it. The
+observer then checks aliasing, remount and detach. This distinguishes a
+mount failure from an error in the subsequent display and input checks.
 
 The display cases repeat the headless route observer with virtual video.
 The guest checks framebuffer operations including a masked physical address.
@@ -119,14 +148,49 @@ pixels in the console rectangle with an [independent raster](../scripts/xps/text
 It does not require Linux to use the same font. Neither the input nor the
 reply uses a host terminal.
 
+The [byte-mode case](../scripts/xps/console_byte.py) uses the installed
+Arch `stty` and `head` programs inside each VM. The service saves the
+settings, disables canonical input and echo through one descriptor and
+reads seven bytes through the other, without Return. Four fresh letters
+surround literal Ctrl-D, Ctrl-U and Backspace bytes. The service restores
+the saved state and checks it before the normal edited-line challenge.
+On Form the harness checks the prompt pixels before typing the visible
+line and checks the resulting screen again afterward. This tests shared
+settings, not secure input: the test letters are random, not passwords,
+and the report records them.
+
+The [Readline case](../scripts/xps/console_edit.py) runs Bash `read -e`
+with `TERM=linux`. An observer on the other descriptor must see canonical
+input, echo and CR-to-NL translation disabled before the test sends keys.
+It starts with two letters, moves left, inserts an extra `x` and another
+letter, then uses Left, Left, Delete, Right and a shifted letter to finish
+the four-letter answer. The shell must receive the exact result and restore
+the original terminal settings. Form's screen must show the edited prompt
+and the reply, with the old text erased. This includes a clear-screen
+sequence split across writes. It tests an editable input line, not a login
+session, arbitrary commands or physical keyboard input.
+
 The [firmware handoff](../scripts/kernel/EfiVideo.form) accepts two linear
 32-bit color orders, including their matching bitmasks. It bounds the stride
 and image and rejects overlap with the boot allocations. Upper apertures
 need a vacant fourth supervisor slot and at most 17 new page tables. The
 mapping assumes stable device ownership, at least 36 physical address bits,
 four-level paging, NX, the expected cache attributes and serialized early
-boot. The tests do not exercise every format, a BAR above 4 GiB or mode
-setting on an Intel GPU.
+boot. Both loader and supervisor bound the full interval by the CPU's
+physical address width (36–52 bits here) and a 1 TiB ceiling. The XPS
+layout starts at 512 GiB, so a 39-bit address is not sufficient.
+
+Run `python3 -B scripts/xps/test_high_panel.py` to exercise that address
+without accessing a physical GPU. A separate [test-only mode
+provider](../scripts/xps/panel_efi.py) supplies the standard panel routines
+with a 2880×1800 BGRX mode at a stride of 3,072 pixels. It checks both EFI
+profiles and requires identical assembly for every ordinary peer other than `EfiLoad`.
+The test checks that QEMU actually assigned a 32 MiB memory BAR at the
+requested address and that its virtual CPU reports 40 physical bits.
+It compares the edited command with Linux on VGA and checks Form's glyphs,
+row padding and untouched bytes directly in the [synthetic
+memory](../scripts/xps/padded_panel.py). This tests writes to an emulated
+aperture, not mode setting or physical scanout on Intel graphics.
 
 The packaged shell exercises pipes and the console. A private target runs
 real systemd as PID 1 and starts and stops a second oneshot service. The
@@ -135,6 +199,48 @@ use), `LimitNOFILE=64:64` and the file-table counters. Both start and stop
 must succeed. Printing a version, a lone completion marker or reaching the
 tick limit is insufficient. An **initrd** manager may hit the deliberate
 guest limit (status 124) **after** the required receipts.
+
+## An edited file across a cold boot
+
+Run `python3 -B scripts/xps/test_station.py` to combine the direct disk
+boot, the display fixture, a keyboard and a writable second namespace in
+one VM. The default exercise uses Bash Readline. With `--nano` the test
+first compares the same packaged GNU nano, libraries, console description
+and archive on Linux and Form. It disables startup files and runs the
+editor in restricted save-on-exit mode. No real keyboard, user account,
+home directory or existing document is involved.
+
+The [editor test](../scripts/xps/console_nano.py) does not give the
+answer to the guest in advance. Only after observing noncanonical input, no echo
+and disabled CR and output newline translation does it send a fresh
+four-letter challenge via the virtual keyboard. The sequence includes a
+typo, cursor motion, Delete, Shift and Ctrl-X, not a pasted answer or
+a shell command. The service reopens the file, checks exactly four
+letters and LF, verifies the original terminal settings and exercises
+bare LF with `ONLCR` off. The paired archive test checks the resulting
+prompt and reply. On the direct boot, [two extra captures](../scripts/xps/editor_row.py)
+check the first text line **inside nano**: after the deliberate typo
+but before Delete, then after the repair but before Ctrl-X. Each compares
+all 640 × 16 text pixels and requires zero in the reserved bytes and unused
+stride. This checks the edited row, not the editor's entire UI.
+
+The [combined exercise](../scripts/xps/test_station.py) uses a fixed PCIe
+bridge, a 256 MiB synthetic BAR at 512 GiB and the same checked 32 MiB
+panel window as the smaller test. It checks the virtual CPU topology
+(16 present, 40 address bits each) and every one of the 256,000 text
+pixels, including the separate checks on pitch and unused memory. It
+uses single-threaded TCG: CPU presence is **not** parallel execution.
+
+With `--nano`, the first direct boot stages a separate random marker,
+then the editor writes `/persist/note`. No helper sync follows the editor.
+Its save must publish both files in exactly one generation; even a second
+publication of identical data fails the changed-block and generation checks.
+A fresh Linux guest checks and mounts the small Btrfs volume read-only
+and verifies the files, including exact lengths and contents. A second Form
+boot uses a new system tree and a different Readline challenge. It must
+recover the **old** marker and text without altering a single volume
+byte. Both direct boots must still pass the late systemd check. This is
+not a login session, a desktop or a writable system root.
 
 ## Direct system tree, without an initrd
 
@@ -146,6 +252,59 @@ harness copies populated extents and checks a bounded sparse digest, not
 a linear read of four terabytes. Separate corruption cases use a compact
 256 MiB filesystem. The system fixture has a top-level default and sibling
 subvolumes `@`, `@home` and `@log`.
+
+The [direct selector](../scripts/kernel/SubvolFields.form) accepts
+`subvol=@`, `subvol=/@`, a decimal `subvolid`, or one of each in either
+order in a single `rootflags` value. An ID must match the full on-disk ID
+of the verified `@` tree. This is **not** arbitrary subvolume selection.
+The same list can include four exact [Btrfs options](../scripts/kernel/MountHints.form),
+each at most once. For example, with the separate `ro` argument:
+
+```text
+rootflags=compress=zstd:3,ssd,discard=async,space_cache=v2,subvolid=256,subvol=/@
+```
+
+This does not enable writes, compression on write, SSD allocation or
+discard commands. An explicit `space_cache=v2` also requires the free
+space tree and its valid bit in the **selected** superblock. This is a
+feature check, not a walk of the free space tree. The loader never uses
+a damaged primary to supply either bit. A three-copy test clears each
+bit separately on both surviving mirrors. The same media must be readable
+without that option and refused with it.
+
+The [media test](../scripts/xps/test_root_media.py) checks eight selections
+on identical filesystem bytes with Linux and Form. Six wrong identities
+and 28 malformed or unsupported lists must fail before starting the
+supervisor. These include an ID matching only in the low word, overflow,
+repeated fields, missing selectors, `rw`, `noatime` and `nologreplay`
+inside `rootflags`. This is not a general Linux mount option parser.
+
+Additional trees are **not** mounted implicitly. On a direct read-only
+boot the [option reader](../scripts/kernel/HomeOption.form) can select
+either or both of these exact extra fields (replace `<uuid>` with the
+filesystem UUID of the same Btrfs partition):
+
+```text
+systemd.mount-extra=UUID=<uuid>:/home:btrfs:ro,subvol=/@home
+systemd.mount-extra=UUID=<uuid>:/var/log:btrfs:ro,subvol=/@log
+```
+
+Each selected target must be an empty mode 0755 directory in `@`. The
+[reader](../scripts/kernel/HomeView.form) checks the requested sibling
+root and its inode, name and reference records independently before
+projecting its contents beneath that path. It emits `@`, then any selected
+`@home` and `@log` in that order, even when the options are reversed. The
+same 4,096-entry and 64 MiB output limits cover all selected trees together.
+No extra field means the original `@` view. This is **not** a general
+mount implementation or a parser for `/etc/fstab`.
+
+In the [media test](../scripts/xps/test_root_media.py), a Linux PID 1
+script mounts both siblings read-only on a disposable disk, checks
+`/proc/self/mountinfo` and hashes the three files with the same relative
+name. Form boots the same script from its projected tree. Tests also
+cover single views, a missing requested tree in the byte commitment,
+wrong UUIDs, duplicate options, writable requests, a nonempty mount point
+and five corruptions of selected metadata with both checksums repaired.
 
 The [population step](../scripts/xps/chunk_linux.py) attaches only this
 new regular file to a separate Linux guest. The guest mounts `@log`,
@@ -164,16 +323,47 @@ entries, uses ordered inode lookup and sorts names before a stable
 directory-first pass. It rejects duplicate paths and duplicate row use.
 This does not make a full installed filesystem fit in the boot arena.
 
+The direct reader no longer needs every checksum for unrelated data to
+fit in its 65,536-sector table. It validates the prefix, including the
+leaf that crosses the limit. For larger trees it then [descends on
+demand](../scripts/kernel/BtSeek.form), using generation-checked nodes
+and ordered key intervals, and caches one checked leaf. A range hit alone
+never suffices: [each requested sector](../scripts/kernel/BtServe.form)
+still needs an exact checksum entry and matching CRC32C. The initial walk
+and all subsequent descents share the same 1,024-node budget. Compact media
+and smaller trees still get the full walk. Unvisited branches of a larger
+tree are not certified, and none of this authenticates untrusted media.
+
+The [large checksum test](../scripts/xps/paged_linux.py) makes two Linux
+guests write 132 MiB each under `@log` on a fresh test disk. One guest
+also writes the 16 MiB `/late` under `@`. A read-only Linux boot supplies
+both file hashes. An [independent reader](../scripts/xps/paged_fixture.py)
+checks that `/episode` crosses leaf boundaries and `/late` is beyond the
+old limit. The test then requires the same hashes from Form and separate
+refusals for a wrong pivot, child generation, leaf packing, key, checksum
+or data sector.
+
 The direct importer checks UTF-8 one component at a time, with a
 255-byte component limit and no Unicode normalization. It rejects malformed
 encodings, controls, embedded separators and dot components. The fixture
-uses UID and GID zero, single-link source inodes, a 0755 root and ordinary
+uses UID and GID zero, a 0755 root and ordinary
 files and directories with a restricted set of modes. Read-only data
 and owner-writable data accept 0400/0440/0444 and 0600/0640/0644;
 directories, ELF files and scripts accept 0500/0550/0555 and
 0700/0750/0755. The fixture's symlink targets remain printable ASCII.
 This does not import arbitrary file names, ownership, extended attributes,
-set-id bits or hard-link graphs.
+set-id bits or arbitrary hard-link graphs.
+
+A regular input inode may have up to 128 names within the 4,096-entry
+budget. The loader checks packed inode references, parent/name/index
+pairs and the exact count, then [packs](../scripts/kernel/DiskPack.form)
+one body per inode. The [link case](../scripts/xps/linked_files.py)
+uses Linux to make hard links within and across directories. It checks
+contents, modes and link counts on the same filesystem under Linux and
+Form. Eight [faults](../scripts/xps/link_layout.py) change the inode,
+packed reference or directory pair on **both** metadata stripes, with
+recomputed CRCs. Neither an invalid link count nor a substituted name
+may reach the supervisor.
 
 The [file probe](../scripts/xps/root_probe.py) reads fresh, distinct
 values through two spellings of the same accented name. It reads a
@@ -194,9 +384,14 @@ timeout establishes continuous availability.
 Linux and Form boot that filesystem with `root=PARTUUID=…` and virtio-blk.
 Form also repeats the test on emulated NVMe, first with the partition ID
 and then with `root=UUID=… rootflags=subvol=@` and no explicit filesystem
-type. The latter two are Form-only tests, **not** claims of a native Linux
-NVMe comparison. All three successful Form boots require `ro`. The harness
-then repeats the UUID case with only `ro` changed to `rw` in the boot entry.
+type. A separate Linux VM boots the UUID case on emulated NVMe using a
+[Linux-only early archive](../scripts/xps/linux_nvme.py). It checks the
+partition start and length, filesystem UUID, read-only mount and `@` root
+before switching to the real service manager. `linux_nvme_uuid` includes
+the live service result. This does not mean Form loads Linux modules or
+uses an initrd on this route. All three successful Form boots require `ro`.
+The harness repeats the UUID case with just `ro` changed to `rw` in the
+boot entry.
 It records `form_nvme_rw_control` only for the loader's direct-root options
 error with its matching exit status. A host error, unrelated rejection or
 timeout fails the check. This refusal is a blocker, not writable-root
@@ -211,17 +406,18 @@ python3 -B scripts/xps/test_persist_media.py
 ```
 
 This uses the normal checked build and creates its own private files.
-Namespace 1 is a snapshot. The only writable data volume is a newly
-created 16 MiB file on the synthetic Q35 controller at 00:05.0. It backs
-`/persist`, **not** the root. The direct path still rejects `rw`.
-This format is not Btrfs, and the test neither discovers nor opens a
-host block device. A controller serial, anchor or checksum is not a
+Namespace 1 is a snapshot. This test uses a newly created 16 MiB file on
+the synthetic Q35 controller for `/persist`, **not** the root. The direct
+path still rejects `rw`. This two-bank format is not Btrfs. There is a
+separate [small Btrfs test](#linux-readable-btrfs-volume) below. Neither
+test discovers or opens a host block device. A controller serial, anchor or checksum is not a
 security boundary for untrusted hardware.
 
 * Before leaving firmware, the direct reader still needs exactly one
   eligible root disk. It may exclude at most one non-GPT disk with
-  exactly 32,768 sectors and a complete `PVROOT01` page, including all
-  padding. The scan checks the media pointer, identifier and size again
+  a complete first page including padding: `PVROOT01` for exactly 32,768
+  sectors, or `BTRCOW01` for exactly 262,144 sectors. Tags and sizes are
+  not interchangeable. It checks the media pointer, identifier and size again
   after the read. The [selection law](../scripts/kernel/FwDiskPlan.form)
   checks the allowed state transitions under the equality branch rule;
   the exemption does not grant the supervisor permission to write.
@@ -254,6 +450,129 @@ security boundary for untrusted hardware.
   requires the previous data on an independent boot without the expected
   bytes in the boot files. These cuts are not a simulation of every possible
   power loss.
+* The [SQLite test](../scripts/xps/journal_guest.py) runs the packaged
+  Arch executable **inside** each VM. It uses a DELETE journal, synchronous
+  EXTRA, two commits and an intervening rollback. The writer exits 7 to
+  rule out persistence just from a successful process exit. The last two
+  published banks must contain the same database, the older with a
+  rollback journal and the newer without. A fresh Form VM reopens the
+  database without receiving the expected key. Linux checks those same
+  file bytes via a RAM disk, not a mount of the two-bank format.
+
+### Controller placement
+
+Before the final memory map the [EFI reader](../scripts/kernel/PciRoute.form)
+examines at most 1,024 PCI I/O handles. It requires a unique eligible
+segment-zero QEMU NVMe controller (`1b36:0010`) for the NVMe path. It checks
+the class, function, BAR flags, alignment and aperture, and re-reads the
+selected slot rather than always using 00:05.0. A second match is an error.
+The tests relocate the controller and also put it downstream of PCIe
+bridges with both high and low memory windows. A low BAR can fall in an
+identity-mapped 2 MiB leaf. The loader checks that whole interval against
+the firmware memory map; the supervisor retires a conflicting alias and
+flushes translations before using the uncached device mapping. The
+[post-attach check](../scripts/kernel/Rights.form) checks the actual
+parent links and both uncached 4 KiB pages, the unused entries, and
+the exact missing 2 MiB frame for a BAR below 3 GiB. It must be outside
+the arena and framebuffer. An absent attachment cannot justify a hole.
+The model requires a stable controller, the specified page tables and cache policy,
+serialized access and no competing DMA. This is not discovery or validation
+of the laptop's physical NVMe controller.
+
+### Controller transfer limits
+
+On the native EFI read path, the controller must support 4 KiB pages
+(`CAP.MPSMIN = 0`). The loader records the Maximum Data Transfer Size
+(`MDTS`, Identify Controller byte 77) **before** reusing the Identify
+buffer. The [width check](../scripts/kernel/NvGrant.form) distinguishes
+an absent or invalid record from an advertised zero. Values 1–3 use
+4 KiB reads. Values 4–255 and zero (no advertised limit) permit a 64 KiB
+read only when the mapping and remaining length allow it. Every native
+submission checks this bound. There is no retry on I/O error. The EFI
+Block I/O path does not consume this private controller state.
+
+[The media test](../scripts/xps/test_root_media.py) boots one disposable
+GPT with four QEMU controller limits (8, 16, 32 and 64 KiB). It separates
+firmware traffic from native reads and compares the ordered 4 KiB ranges,
+including GPT and Btrfs reads, and the guest result. Only the last run
+may and must use the larger commands. The zero encoding is checked by the
+Form policy, not by a live zero-limit QEMU controller. This does not
+qualify another controller, sector size or physical disk.
+
+### Linux-readable Btrfs volume
+
+Run `python3 -B scripts/xps/test_cow_media.py` as an ordinary user. The
+harness formats only an exclusively created 128 MiB regular file in a
+private directory. It needs user namespaces, `mkfs.btrfs` and a Linux guest
+with `btrfs check`, `mount`, `stat` and `sha256sum`. Both volume suites also use
+the installed `sqlite3` executable in the guest. The test never accepts a disk
+path. Do not put its identification page on any existing filesystem.
+
+* This is a second namespace with a fixed single-device layout, 4 KiB
+  sectors, 16 KiB leaves, CRC32C and duplicate metadata. The tree below
+  `/persist` holds up to 16 entries in total, counting nested directories,
+  regular files and symbolic links. Paths relative to that directory are
+  at most 255 bytes. A link needs a nonempty target of at most 2,048
+  bytes without NUL and mode 0777. Regular files through 2,048 bytes
+  are inline; larger ones through 131,072 bytes use one uncompressed,
+  sector-rounded extent per file. All these extents together form one
+  contiguous run of at most 2 MiB in inode order, with zero EOF padding.
+  Directories have no payload. All entries must belong to UID and GID 0.
+  Names, indexes, backreferences, inodes and **inline** payloads must fit
+  in one 16 KiB leaf. No hard links, extended attributes or arbitrary
+  Linux images are supported on this writable volume.
+* The [writer](../scripts/kernel/CowCommit.form) validates the old graph,
+  places four new leaves (root, extent, filesystem and free space) away
+  from live blocks and writes both stripes. Allocating, replacing or
+  dropping a run also replaces the checksum and block-group leaves. The
+  staged graph is checked again before publication. Live data is not
+  overwritten by its replacement. The writer flushes before publishing
+  the 64 MiB superblock, flushes again before the 64 KiB superblock and
+  requires a final flush before reporting success. Failure poisons the
+  queue. The tests check both required changes and unchanged regions.
+* The tests require an independent Linux VM to check the resulting image,
+  mount a snapshot read-only and verify file names, sizes, ownership, modes
+  and hashes. Fresh Form guests must recover, replace and unlink files.
+  A separate service sync must survive without a successful exit commit.
+  Nonzero exit and an oversized update must leave the image unchanged.
+* A separate [Linux exchange](../scripts/xps/cow_linux.py) writes only a
+  new temporary copy of that synthetic image. Linux computes a SHA-256
+  reply from a random 2,048-byte file, changes the marker and removes the
+  empty file. After unmount, a filesystem check and a read-only inventory,
+  a fresh Form guest must recover the reply and original bytes from disk,
+  unlink the reply and update the marker. Another Linux VM checks the
+  resulting generation read-only. Neither the payload nor the reply may
+  occur in the recovery archive.
+* The nested test starts with a Linux-created tree in which an inode sorts
+  before its parent. Two directories have children with the same name.
+  Form must write through a symbolic link, remove entries, and create a
+  directory, a file and a link. Linux checks the new tree and a cold Form
+  boot reads it without the replacement bytes in its archive. Seven more
+  cases corrupt directory, link, backreference and index fields and repair
+  the checksums on both copies. The boot must refuse them before running
+  the guest's init process and must not modify the image.
+* Through the new link, the test writes 8,251 bytes.
+  Linux writes back a 16,575-byte file using only the two files on
+  disk. Form must read the Linux result and grow it to 128 KiB alongside
+  a 2,049-byte sibling. Finally both go back inline. The test compares
+  each Form emission's changed regions, data checksums and free-space
+  entries with the [independent disk checks](../scripts/xps/cow_sectors.py).
+  Linux must check and mount each image; a fresh Form guest must read
+  both files. Seven additional cases corrupt data, padding, checksum
+  coverage, extent offset, ownership, usage or a free-space gap.
+* Here the SQLite test requires the last two Btrfs generations, including
+  the journal in the preceding one. It checks header fields, four page
+  numbers and rollback samples. Both cold readers use the Form-written
+  filesystem. Linux mounts a snapshot read-only and checks the exact file
+  digest, integrity result, fresh key, revision, payload and row count
+  before unmounting. Neither reader is given the expected key or database.
+  These are transaction tests, not a proof of all journal crash points.
+* Injected failures target a flush and each superblock write. With the old
+  superblocks intact the previous content must be readable. If valid
+  superblocks disagree, reopening must fail before `/init` rather than guess.
+  Six graph corruptions with recomputed CRCs must also be refused without
+  writes. These cases do not prove general crash recovery or Linux writable
+  root compatibility.
 
 ## Evidence and limits
 
@@ -265,6 +584,31 @@ firmware ABI, mode switch, port I/O and fixed copy routines are explicit,
 pinned machine boundaries. These checks are not a proof of firmware, QEMU,
 external packages, hardware behavior or complete Linux semantics.
 
+To fit the linked supervisor's machine evidence, the [publisher](../scripts/kernel/machine/BindPublish.form)
+packs proof rows using checked window endpoints. It still refuses more
+than 320 windows. The [input ledger](../scripts/kernel/machine/BindRetain.form)
+keeps each path separately, including paths with identical contents. It
+can reuse a retained payload only after an equal-length byte-for-byte
+comparison with an earlier entry. All paths are reread after checking;
+there is no digest-only shortcut. The limits remain 4,096 entries and a
+96 MiB byte arena. This assumes private staging, a trusted compiler and a
+stable filesystem during each check, not protection against a hostile host.
+
+The [stack receipts](../scripts/kernel/machine/StackSpelling.form) name
+each generated node once. The proof reconstructs a code node from its
+start, end, slot count, body and ABI. Form must reduce it to the original
+node and check the numeric witnesses; the rule does not declare an
+arbitrary node generated. This avoids repeating all five fields in the
+[emitted terms](../scripts/kernel/machine/BindRates.form) without raising
+the proof job size limit or dropping a proof.
+
+The [Binder review](../scripts/kernel/machine/BindReview.form) submits 21
+separate Form roots. Together their signatures and proof applications must
+cover all 327 laws in the [link profile](../scripts/kernel/machine/LinkProfile.form),
+each at its declared type. The [coverage test](../scripts/kernel/test_linked_bytes.py)
+checks both inventories, including the packing, retention and byte-sharing
+laws. Splitting the checks is not permission to omit a law.
+
 Before exiting boot services, the loader checks both allocations against
 that attempt's UEFI 2.11 x64 memory map. Every 4 KiB page in the 2 MiB
 supervisor window and the separate 192 MiB arena must appear exactly once
@@ -273,6 +617,18 @@ stale key requires a fresh map **and** a fresh coverage check. The Form
 loop rule requires no missing pages and no unconsumed map bytes on success.
 This cross-checks the firmware's account. It cannot prove firmware honesty,
 physical isolation, or that no device can still access the memory.
+
+The [board check](../scripts/kernel/Board.form) now uses each attempt's
+memory map before handing control to code that assumes legacy PC ports.
+It looks up the ACPI 2.0 configuration-table entry, checks the RSDP and
+follows a bounded XSDT. Every table read requires a backed span in an
+allowed descriptor. The XSDT, FADT and MADT must be distinct, disjoint
+and checksummed; ambiguous selections are refused. This profile requires
+an 8042, legacy CMOS RTC and PIC compatibility, and at least one enabled
+local APIC or x2APIC entry. A failed board check before the first exit
+returns `EFI_UNSUPPORTED`. After an unsuccessful exit attempt, a failure
+on retry stops the handoff. The checks do not evaluate AML, route physical
+interrupts, park extra processors or establish that a device really works.
 
 With the Linux EFI initrd vendor path present, the loader uses UEFI 2.11
 LoadFile2 before ExitBootServices. It checks the returned path, status and
@@ -304,6 +660,14 @@ A failed device command is terminal. No copy is written back to disk.
 The media test damages each copy independently and requires the same PID 1
 receipt. It then damages both, or supplies two different checksum-valid
 nodes, and requires rejection before the supervisor starts.
+
+On the direct path the [gap reader](../scripts/kernel/DiskGaps.form)
+can zero-fill omitted ranges on regular files with the NO_HOLES feature.
+[Unwritten extents](../scripts/kernel/DiskPrealloc.form) must have valid
+backing but return zeros without reading that data. The media test compares
+five Linux-created files, including leading, internal, trailing and whole
+file holes and preallocation. It also checks byte accounting, extent shape,
+overlap, backing and checksums with intentionally malformed copies.
 
 The tests also reject a changed default, a wrong final-sector checksum with
 valid metadata CRCs, and damaged inner frame length and padding with repaired

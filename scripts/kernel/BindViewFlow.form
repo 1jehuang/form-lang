@@ -319,21 +319,79 @@ def BVAsciis (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt c (lit 0x21) no (lt (lit 0x7e) c no
       (eq c (lit 0x5c) no (lt next (lit 0x100) (scan path next) no)))))
 
+def BVRootByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ram : V -> (V -> R) -> R)
+    (side : V -> (V -> R) -> R)
+    (active : V -> (V -> R) -> R)
+    (safe : V -> (V -> R) -> R)
+    (reserved : V -> (V -> R) -> R)
+    (scan : V -> R)
+    (nsState p : V) : R :=
+  let z := lit 0x0;
+  read8 p z (fun (c : V) => eq c (lit 0x2f) (ret z)
+    (eq c z (ret (lit 0x1)) (scan (plus p (lit 0x1)))))
+
+def BVWritable (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (mode : (V -> R) -> R) (ram : V -> (V -> R) -> R)
+    (z one bound cap : V) (no allowed : R) : R :=
+  eq cap z no (lt bound cap no (mode (fun (m : V) =>
+    ram m (fun (ok : V) => eq ok one allowed no))))
+
+# Denying acRam vetoes every capacity, regardless of the continuation.
+def BVVetoLaw : Prop := forall (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (mode : (V -> R) -> R) (ram : V -> (V -> R) -> R)
+    (z one bound cap : V) (no allowed : R)
+    (S : R -> Prop) (reject : S no)
+    (zero : forall (r : R), S r -> S (eq cap z no r))
+    (large : forall (r : R), S r -> S (lt bound cap no r))
+    (fetch : forall (k : V -> R), (forall (m : V), S (k m)) -> S (mode k))
+    (denied : forall (m : V) (k : V -> R), S (k z) -> S (ram m k))
+    (distinct : forall (r : R), S (eq z one r no)),
+  S (BVWritable V R eq lt mode ram z one bound cap no allowed)
+
+theorem BVVetoChecked : BVVetoLaw := fun (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (mode : (V -> R) -> R) (ram : V -> (V -> R) -> R)
+    (z one bound cap : V) (no allowed : R)
+    (S : R -> Prop) (reject : S no)
+    (zero : forall (r : R), S r -> S (eq cap z no r))
+    (large : forall (r : R), S r -> S (lt bound cap no r))
+    (fetch : forall (k : V -> R), (forall (m : V), S (k m)) -> S (mode k))
+    (denied : forall (m : V) (k : V -> R), S (k z) -> S (ram m k))
+    (distinct : forall (r : R), S (eq z one r no)) =>
+  let k := fun (ok : V) => eq ok one allowed no;
+  let get := fun (m : V) => ram m k;
+  zero (lt bound cap no (mode get)) (large (mode get)
+    (fetch get (fun (m : V) => denied m k (distinct allowed))))
+
 def BVEligible (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ram : V -> (V -> R) -> R)
     (side : V -> (V -> R) -> R)
     (active : V -> (V -> R) -> R)
     (safe : V -> (V -> R) -> R)
     (reserved : V -> (V -> R) -> R)
+    (scan : V -> R)
     (nsState entry source : V) : R :=
   let z := lit 0x0;
   let no := ret z;
   let run := lit 0x4;
   let zone := fun (path limit ino size area : V) =>
-    let dst := eq area z (eq ino z no (lt limit ino no (eq size z
+    let start := plus path (lit 0x1);
+    let child := read8 start z (fun (c : V) => eq c z no (scan start));
+    let off := lit 0x38;
+    let privateNode := read64 entry off (fun (meta : V) => eq meta z child
+      (read64 meta off (fun (count : V) => eq count z child no)));
+    let allowed := reserved path (fun (v : V) => eq v z privateNode no);
+    let writable := BVWritable V R eq lt (read64 entry (lit 0x20)) ram
+      z (lit 0x1) (lit 0x4000000) size no allowed;
+    let dst := eq area z (eq ino z no (lt limit ino writable (eq size z
       (reserved path (fun (v : V) => eq v z (ret (lit 0x1)) no)) no))) no;
     let src := eq area run (lt limit ino
       (eq size z no (lt (lit 0x4000000) size no (active run ret))) no) no;

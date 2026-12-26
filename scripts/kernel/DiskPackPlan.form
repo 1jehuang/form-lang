@@ -103,6 +103,33 @@ def Plan_dtMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq kind (lit 0x2) (eq n z (ret mode) bad)
     (eq kind (lit 0x3) file (eq kind (lit 0x1) file bad))))
 
+# Owner ordinal is initially zero. An existing ordinal must precede this row.
+def DtpOrdinal (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (store : V -> V -> V -> R -> R) (emit : V -> V -> R) (bad : R)
+    (owner first ino n : V) : R :=
+  eq first (lit 0x0) (store owner (lit 0x68) ino (emit ino n))
+    (lt first ino (emit first (lit 0x0)) bad)
+
+def DtpOrdinalLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (store : V -> V -> V -> R -> R) (emit : V -> V -> R) (bad : R)
+    (owner first ino n : V) (P : R -> Prop) (Before : V -> V -> Prop)
+    (split : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (older : forall (x y : V) (a b : R), (Before x y -> P a) -> P b -> P (lt x y a b))
+    (fresh : P (store owner (lit 0x68) ino (emit ino n)))
+    (again : Before first ino -> P (emit first (lit 0x0))) (fail : P bad),
+  P (DtpOrdinal V R lit eq lt store emit bad owner first ino n)
+
+theorem dtOrdinalChecked : DtpOrdinalLaw := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (store : V -> V -> V -> R -> R) (emit : V -> V -> R) (bad : R)
+    (owner first ino n : V) (P : R -> Prop) (Before : V -> V -> Prop)
+    (split : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (older : forall (x y : V) (a b : R), (Before x y -> P a) -> P b -> P (lt x y a b))
+    (fresh : P (store owner (lit 0x68) ino (emit ino n)))
+    (again : Before first ino -> P (emit first (lit 0x0))) (fail : P bad) =>
+  split first (lit 0x0) (store owner (lit 0x68) ino (emit ino n))
+    (lt first ino (emit first (lit 0x0)) bad) fresh
+    (older first ino (emit first (lit 0x0)) bad again fail)
+
 def Plan_dtRecord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -120,18 +147,27 @@ def Plan_dtRecord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let names := plus len one;
     let align := fun (v : V) => band v (lit 0xfffffffc);
     let head := align (plus names (lit 0x71));
-    let body := align (plus n (lit 0x3));
-    let total := plus head body;
-    let path := plus p (lit 0x6e);
-    let data := plus p head;
-    let emit := fun (mode links : V) => dtHeader p ino mode links n names (fun (a : V) =>
-      efiCopy path (plus row (lit 0x200)) names (fun (b : V) =>
-      dtPad (plus path names) (sat (sat head (lit 0x6e)) names) (fun (c : V) =>
-      efiCopy data src n (fun (d : V) =>
-      dtPad (plus data n) (sat body n) (fun (e : V) => ret total)))));
+    let emit := fun (mode links id size : V) =>
+      let body := align (plus size (lit 0x3));
+      let total := plus head body;
+      let path := plus p (lit 0x6e);
+      let data := plus p head;
+      lt room total bad (dtHeader p id mode links size names (fun (a : V) =>
+        efiCopy path (plus row (lit 0x200)) names (fun (b : V) =>
+        dtPad (plus path names) (sat (sat head (lit 0x6e)) names) (fun (c : V) =>
+        efiCopy data src size (fun (d : V) =>
+        dtPad (plus data size) (sat body size) (fun (e : V) => ret total))))));
+    let choose := fun (mode links : V) =>
+      let kind := band mode (lit 0xf000);
+      let single := eq kind (lit 0x4000) (emit mode (lit 0x2) ino n) (emit mode links ino n);
+      let group := read64 row (lit 0x58) (fun (owner : V) =>
+        read64 owner (lit 0x68) (fun (first : V) =>
+          DtpOrdinal V R lit eq lt write64 (emit mode links) bad owner first ino n));
+      eq links z bad (lt (lit 0x80) links bad
+        (eq links one single (eq kind (lit 0x8000) group bad)));
     let check := read64 row (lit 0x20) (fun (m : V) => dtMode m src n (fun (v : V) =>
-      eq v z bad (eq (band v (lit 0xf000)) (lit 0x4000) (emit v (lit 0x2)) (emit v one))));
-    eq len z bad (lt (lit 0xffe) len bad (lt room total bad check)))
+      eq v z bad (read64 row (lit 0x50) (choose v))));
+    eq len z bad (lt (lit 0xffe) len bad check))
 
 def Plan_dtItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -152,42 +188,67 @@ def Plan_dtItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read64 row (lit 0x18) (fun (len : V) => eq len z bad (lt (lit 0xff) len bad
       (read64 h (lit 0x8) (fun (base : V) => read64 h (lit 0x10) (range base)))))) bad)
 
+def DtpCommit (V R : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : V -> V -> V -> R -> R) (ret : V -> R) (h prior count off total : V) : R :=
+  put h (lit 0x68) (plus prior count) (put h (lit 0x70) off (ret total))
+
+def DtpCommitLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : V -> V -> V -> R -> R) (ret : V -> R) (h prior count off total : V)
+    (P : R -> Prop) (ok : P (put h (lit 0x68) (plus prior count) (put h (lit 0x70) off (ret total)))),
+  P (DtpCommit V R lit plus put ret h prior count off total)
+
+theorem dtCommitChecked : DtpCommitLaw := fun (V R : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : V -> V -> V -> R -> R) (ret : V -> R) (h prior count off total : V)
+    (P : R -> Prop) (ok : P (put h (lit 0x68) (plus prior count) (put h (lit 0x70) off (ret total)))) => ok
+
 def Plan_dtPack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dmPath : V -> V -> (V -> R) -> R)
     (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (dtItem : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dtPad : V -> V -> (V -> R) -> R)
-    (jump : V -> V -> V -> V -> V -> V -> R)
+    (jump : V -> V -> V -> V -> V -> V -> V -> R)
     (h dst cap : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
+  let resume := fun (count prior start : V) =>
+    let run := jump h dst cap count z start prior;
+    let paired := eq prior z (eq start z run bad) (eq start z bad run);
+    lt (lit dlSlots) prior bad (lt (lit dlSlots) (plus prior count) bad
+      (lt cap start bad (eq (band start (lit 0x3)) z
+        (eq (band cap (lit 0x3)) z paired bad) bad)));
   read64 h z (fun (count : V) => eq count z bad (lt (lit dlSlots) count bad
-    (lt (lit dlMaxBytes) cap bad (jump h dst cap count z z))))
+    (lt (lit dlMaxBytes) cap bad (read64 h (lit 0x68) (fun (prior : V) =>
+      read64 h (lit 0x70) (resume count prior))))))
 
 def Plan_dtPack_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dmPath : V -> V -> (V -> R) -> R)
     (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (dtItem : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dtPad : V -> V -> (V -> R) -> R)
-    (jump : V -> V -> V -> V -> V -> V -> R)
-    (h dst cap count i off : V) : R :=
+    (jump : V -> V -> V -> V -> V -> V -> V -> R)
+    (h dst cap count i off prior : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bad := ret z;
-  let ino := plus i one;
+  let index := plus i one;
+  let ino := plus prior index;
   let p := plus dst off;
   let total := band (plus off (lit 0x27b)) (lit 0xfffffe00);
   let finish := lt cap total bad (dtHeader p ino z one z (lit 0xb) (fun (a : V) =>
     write64 p (lit 0x6e) (lit 0x2152454c49415254) (write16 p (lit 0x76) (lit 0x2121)
-      (dtPad (plus p (lit 0x78)) (sat (sat total off) (lit 0x78)) (fun (b : V) => ret total)))));
-  let emit := fun (row : V) => dtItem h p (sat cap off) ino row (fun (n : V) =>
-    eq n z bad (jump h dst cap count ino (plus off n)));
+      (dtPad (plus p (lit 0x78)) (sat (sat total off) (lit 0x78)) (fun (b : V) =>
+        DtpCommit V R lit plus write64 ret h prior count off total)))));
+  let emit := fun (row : V) => dmPath h row (fun (approved : V) =>
+    eq approved one (dtItem h p (sat cap off) ino row (fun (n : V) =>
+      eq n z bad (jump h dst cap count index (plus off n) prior))) bad);
   let claim := fun (row slot : V) =>
     let seen := plus (plus h (lit dlBitmap)) slot;
     lt slot count (read8 seen z (fun (flag : V) =>
@@ -197,4 +258,4 @@ def Plan_dtPack_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let delta := sat row base;
     lt row base bad (eq (band delta (lit 0x1fff)) z
       (claim row (shr delta (lit 0xd))) bad);
-  lt count ino finish (read64 (plus h (shl ino (lit 0x3))) (lit 0xff8) validate)
+  lt count index finish (read64 (plus h (shl index (lit 0x3))) (lit 0xff8) validate)

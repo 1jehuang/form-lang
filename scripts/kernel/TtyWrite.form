@@ -1,5 +1,6 @@
 import VtCellPlan
 import TtyWriteLaw
+import VtCursorPlan
 
 system implements Architecture
 # Internal results: 1 accepted, 0 backpressure, 2 unsupported.
@@ -407,9 +408,14 @@ x = i % 80
 n = i - x
 goto save
 newline:
+p = addr vtSession
+x = load64 p 56
+x = x & 21474836480
+if x != 0 goto downRow
 x = i % 80
-n = i - x
-n = n + 80
+i = i - x
+downRow:
+n = i + 80
 goto advance
 tab:
 x = i % 8
@@ -431,9 +437,91 @@ i = i + 8
 if i < 2000 goto blank
 store64 g 0 8
 store64 g 2000 16
-n = 1920
+n = n - 80
 save:
 store64 g n
+done:
+return 0
+end
+
+# CSI parameters are unsigned. Saturating subtraction maps both 0 and 1
+# to the first coordinate. Cap the relative stride before adding it.
+proc vtAction g c a b
+local i x y n lo hi p
+i = load64 g
+if i >= 2000 goto done
+x = i % 80
+if c == 74 goto display
+if c == 75 goto line
+y = i / 80
+a = a - 1
+if a < 80 goto stride
+a = 79
+stride:
+n = a + 1
+if c == 65 goto up
+if c == 66 goto down
+if c == 67 goto right
+if c == 68 goto left
+if c == 71 goto column
+if c == 100 goto row
+if c == 72 goto both
+if c != 102 goto done
+both:
+x = b - 1
+row:
+y = a
+goto clamp
+column:
+x = a
+goto clamp
+up:
+y = y - n
+goto clamp
+down:
+y = y + n
+goto clamp
+right:
+x = x + n
+goto clamp
+left:
+x = x - n
+clamp:
+if x < 80 goto vertical
+x = 79
+vertical:
+if y < 25 goto place
+y = 24
+place:
+n = y * 80
+n = n + x
+if n >= 2000 goto done
+store64 g n
+return 0
+display:
+lo = 0
+hi = 2000
+goto select
+line:
+lo = i - x
+hi = lo + 80
+select:
+if a > 2 goto done
+if a == 2 goto wipe
+if a == 1 goto prefix
+lo = i
+goto wipe
+prefix:
+hi = i + 1
+wipe:
+if lo >= hi goto done
+if hi > 2000 goto done
+p = g + 24
+p = p + lo
+n = hi - lo
+call kFill p 32 n
+store64 g 0 8
+store64 g 2000 16
 done:
 return 0
 end

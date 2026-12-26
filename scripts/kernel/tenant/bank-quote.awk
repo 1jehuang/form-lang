@@ -66,7 +66,7 @@ function reference(    p,a,b,start,n,i) {
     a=address(1,"bankReferenceBytes","R"); b=address(1,"bankReferenceEnd","R")
     start=value(1,p+16,8); n=extent[2]
     if (value(1,p,4)!=1 || value(1,p+4,4)!=4 || a<start || b!=start+value(1,p+32,8) ||
-        n!=507348 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
+        n!=562456 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
     a=a-start+value(1,p+8,8)
     for (i=0;i<n;i++) if (("h" data[1,a+i])!=("h" data[2,i])) fail("different embedded guest")
     p+=56
@@ -106,7 +106,7 @@ function guest(    p,s,t,k,q,h,trap,restore,sweep,leave,frame,bp,sp) {
     endPC[2]=entry[2]+value(2,p+16,4)
     if (value(2,p,4)!=1 || value(2,p+24,4)!=5) fail("guest text")
     fields("Origins","bootSys bootTrap bootDispatch bootSnapshot bootIret fk_1_burstBytes fk_1_kSwitch fk_1_kSaveFP fk_1_kLoadFP fk_1_kernelTrap fk_1_taskSchedule fk_1_taskHandoff")
-    fields("Regions","__fk_ro __fk_rw bootUserSP bootTSS bootRoot bootStack arena burstEnabled burstRecord runContext startFrame taskMap _end")
+    fields("Regions","__fk_ro __fk_rw bootUserSP bootTSS bootRoot bootStack arena burstEnabled burstRecord runContext startFrame taskMap deviceRecord _end")
     proof("Syscall","Syscall",block(2,address(2,"bootSys"),"8 8 8 8 2"))
     t=address(2,"bootSnapshot")+24
     proof("Trap","Trap",block(2,t,"8 8 8 4")); trap=t+8

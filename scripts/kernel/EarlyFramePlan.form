@@ -74,12 +74,42 @@ def EarlyByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq c z (eq name (lit 0xb) trailer ok) bad)
     (eq c z bad (bytes q j name size total)))
 
+def EarlyRegularGate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (links : V) : R :=
+  eq links (lit 0x1) (ret (lit 0x1)) (ret (lit 0x0))
+
+def Plan_earlySingle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (hex : V -> (V -> R) -> R)
+    (p : V) : R :=
+  hex (plus p (lit 0xe)) (fun (mode : V) =>
+    eq (band mode (lit 0xf000)) (lit 0x8000)
+      (hex (plus p (lit 0x26)) (EarlyRegularGate V R lit ret eq))
+      (ret (lit 0x1)))
+
+# Success on the regular branch requires a singleton count.
+def EarlySingletonLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (links : V) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (single : E links (lit 0x1) -> P (ret (lit 0x1))) (fail : P (ret (lit 0x0))),
+  P (EarlyRegularGate V R lit ret eq links)
+
+theorem earlySingletonChecked : EarlySingletonLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (links : V) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (single : E links (lit 0x1) -> P (ret (lit 0x1))) (fail : P (ret (lit 0x0))) =>
+  branch links (lit 0x1) (ret (lit 0x1)) (ret (lit 0x0)) single fail
+
 def Plan_earlySplit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (parse : V -> V -> (V -> R) -> R)
+    (single : V -> (V -> R) -> R)
     (record : V -> V -> V -> V -> R)
     (trailer : V -> V -> V -> V -> V -> R)
     (pad : V -> V -> V -> V -> R)
@@ -95,6 +125,7 @@ def EarlyNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (parse : V -> V -> (V -> R) -> R)
+    (single : V -> (V -> R) -> R)
     (record : V -> V -> V -> V -> R)
     (trailer : V -> V -> V -> V -> V -> R)
     (pad : V -> V -> V -> V -> R)
@@ -105,7 +136,8 @@ def EarlyNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let p := plus src pos;
   lt left (lit 0x6e) bad (parse p left (fun (v : V) => eq v z bad
     (eq v (lit 0x1) (trailer src n pos count p)
-      (eq count (lit 0x2000) bad (record src n (plus pos v) (plus count (lit 0x1)))))))
+      (single p (fun (ok : V) => eq ok z bad
+        (eq count (lit 0x2000) bad (record src n (plus pos v) (plus count (lit 0x1)))))))))
 
 def EarlyTrailer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -113,6 +145,7 @@ def EarlyTrailer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (parse : V -> V -> (V -> R) -> R)
+    (single : V -> (V -> R) -> R)
     (record : V -> V -> V -> V -> R)
     (trailer : V -> V -> V -> V -> V -> R)
     (pad : V -> V -> V -> V -> R)
@@ -130,6 +163,7 @@ def EarlyPad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (parse : V -> V -> (V -> R) -> R)
+    (single : V -> (V -> R) -> R)
     (record : V -> V -> V -> V -> R)
     (trailer : V -> V -> V -> V -> V -> R)
     (pad : V -> V -> V -> V -> R)
@@ -148,6 +182,7 @@ def EarlyProbeGuard : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (parse : V -> V -> (V -> R) -> R)
+    (single : V -> (V -> R) -> R)
     (record : V -> V -> V -> V -> R)
     (trailer : V -> V -> V -> V -> V -> R)
     (pad : V -> V -> V -> V -> R)
@@ -159,7 +194,7 @@ def EarlyProbeGuard : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
     (admit : Not (L n (lit 0x4)) -> P (read32 src (lit 0x0) (fun (v : V) => eq v (lit 0xfd2fb528)
       (ret (lit 0x0)) (record src n (lit 0x0) (lit 0x0))))),
   P (Plan_earlySplit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 store parse record trailer pad src n)
+    quot rem read8 read16 read32 read64 write8 write16 write32 store parse single record trailer pad src n)
 
 theorem earlyProbeChecked : EarlyProbeGuard := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -167,6 +202,7 @@ theorem earlyProbeChecked : EarlyProbeGuard := fun (V R : Type1) (lit : W64 -> V
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (parse : V -> V -> (V -> R) -> R)
+    (single : V -> (V -> R) -> R)
     (record : V -> V -> V -> V -> R)
     (trailer : V -> V -> V -> V -> V -> R)
     (pad : V -> V -> V -> V -> R)

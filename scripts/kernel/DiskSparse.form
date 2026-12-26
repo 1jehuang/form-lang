@@ -1,0 +1,79 @@
+import DiskSparsePlan
+system implements EfiProfile
+
+# The logical cursor and the allocation charge are different. A gap
+# consumes output room, but no part of the disk inode's nbytes. A normal
+# or unwritten extent pays its untrimmed referenced length, including
+# any last partial sector. Inline data pays its uncompressed length.
+proc dsCharge row amount
+local left
+if amount == 0 goto bad
+left = load64 row 72
+if amount > left goto bad
+left = left - amount
+store64 row left 72
+return 1
+bad:
+return 0
+end
+
+# Called only for a regular inode in the verified direct tree. An error
+# on an actual extent is terminal, never a request to synthesize zeroes.
+# The archive reader still uses the original contiguous bfExtent alone.
+proc dsData row s off p n
+local kind x amount
+if n < 21 goto bad
+x = off & 4095
+if x != 0 goto bad
+x = load64 s 64
+if off >= x goto bad
+x = call dsUntil s off
+if x != 1 goto bad
+kind = load8 p 20
+if kind == 2 goto unwritten
+if kind == 0 goto inline
+if kind != 1 goto bad
+if n != 53 goto bad
+amount = load64 p 45
+goto written
+inline:
+amount = load64 p 8
+written:
+x = call bfExtent s off p n
+if x != 1 goto bad
+goto charge
+unwritten:
+amount = call dsPre s off p n
+charge:
+x = call dsCharge row amount
+return x
+bad:
+return 0
+end
+
+# Close the accounting before filling a possible final hole. A missing
+# extent, even an all-zero one, cannot silently consume its allocation.
+# Directories and links still require the exact original size match.
+proc dsClose row s
+local size mode x
+size = load64 row 40
+x = load64 s 64
+if x != size goto bad
+mode = load64 row 32
+x = call dtRights mode
+if x == 1 goto regular
+if x == 3 goto regular
+if x == 2 goto exact
+if x != 7 goto bad
+exact:
+x = load64 s 72
+if x != size goto bad
+return 1
+regular:
+x = load64 row 72
+if x != 0 goto bad
+x = call dsUntil s size
+return x
+bad:
+return 0
+end

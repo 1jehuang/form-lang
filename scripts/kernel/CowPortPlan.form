@@ -1,0 +1,122 @@
+import Words
+
+# A zero page cannot reach even an arbitrary phase-specific write continuation.
+def cqGuard (V R : Type1) (eq : V -> V -> R -> R -> R) (z page : V) (bad pass : R) : R :=
+  eq page z bad pass
+
+def cqAnchorLaw : Prop := forall (eq : W64 -> W64 -> W64 -> W64 -> W64)
+    (same : forall (x y : W64), WSame (eq 0x0 0x0 x y) x) (pass : W64),
+    WSame (cqGuard W64 W64 eq 0x0 0x0 0x0 pass) 0x0
+theorem cqAnchor : cqAnchorLaw := fun (eq : W64 -> W64 -> W64 -> W64 -> W64)
+    (same : forall (x y : W64), WSame (eq 0x0 0x0 x y) x) (pass : W64) => same 0x0 pass
+
+# Full-width writes clear reserved fields including upper half of CDW12 pair.
+def cqPacket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band shl : V -> V -> V) (put word : V -> V -> V -> R -> R)
+    (p q page op flags : V) : R :=
+  let z := lit 0x0;
+  let ptr := plus (band q (lit 0xffffffff)) (lit 0x5000);
+  let tail := word p (lit 0x38) z (ret (lit 0x1));
+  let disk := word p (lit 0x20) z (word p (lit 0x28) (shl page (lit 0x3)) tail);
+  let data := word p (lit 0x10) z (word p (lit 0x18) ptr disk);
+  word p z op (word p (lit 0x30) flags (put p (lit 0x4) (lit 0x2) (word p (lit 0x8) z data)))
+def cqEntry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p q kind page : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let packet := cqPacket V R lit ret plus band shl write32 write64 p q page;
+  let rd := packet (lit 0x2) (lit 0x7);
+  let wr := packet (lit 0x1) (lit 0x40000007);
+  let ranges := fun (lo : V) (low yes : R) => lt page lo low (lt page (lit 0x2600) yes
+    (lt page (lit 0x4500) bad (lt page (lit 0x4600) yes bad)));
+  let reads := fun (low : R) => eq page z rd (eq page (lit 0x10) rd (eq page (lit 0x4000) rd (ranges (lit 0x1500) low rd)));
+  let logical := plus (shl (band page (lit 0xfc)) (lit 0xc)) (lit 0x1d00000);
+  read64 q (lit 0x60) (fun (g : V) => eq g z bad (read64 q (lit 0x68) (fun (phase : V) =>
+    let data := fun (next : R) => access g page phase (fun (ok : V) => eq ok (lit 0x1) next bad);
+    let scan := read64 g (lit 0x2408) (fun (old : V) => read64 g (lit 0x2808) (fun (new : V) =>
+      loop p q page logical z (plus g (lit 0x2000)) z (bor old new)));
+    let body := lt page (lit 0x1500) (data wr) (ranges (lit 0x2500) bad scan);
+    let writes := eq phase (lit 0x2) (eq page (lit 0x4000) wr bad)
+      (eq phase (lit 0x3) (eq page (lit 0x10) wr bad) (eq phase (lit 0x1) body bad));
+    eq kind (lit 0x8) (eq phase z (reads (data rd)) bad)
+      (eq kind (lit 0x9) (cqGuard V R eq z page bad writes) bad))))
+
+def cqScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (access : V -> V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p q page a i row hit extra : V) : R :=
+  let bad := ret (lit 0x0);
+  let one := lit 0x1;
+  let wr := cqPacket V R lit ret plus band shl write32 write64 p q page one (lit 0x40000007);
+  let valid := fun (x : V) (next : R) => lt x (lit 0x1d00000) bad (lt x (lit 0x1e00000)
+    (eq (band x (lit 0x3fff)) (lit 0x0) next bad) bad);
+  let j := plus i one;
+  let advance := fun (found : V) => lt j (lit 0x9)
+    (loop p q page a j (plus row (lit 0x40)) found extra) (eq found one wr bad);
+  # A hit persists, but never shortcuts later old-row vetoes.
+  let keep := advance hit;
+  let planned := read64 row (lit 0x18) (fun (x : V) => valid x (eq x a (advance one) keep));
+  let basic := lt i (lit 0x4) planned keep;
+  let eligible := eq extra (lit 0x0) basic (eq i (lit 0x5) planned (eq i (lit 0x7) planned basic));
+  read64 row (lit 0x8) (fun (x : V) => valid x (eq x a bad eligible))
+
+# Empty sentinel or aligned subinterval of the sole data group.
+def cqBounds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base size : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let limit := lit 0x1500000;
+  let fits := lt limit (plus base size) no yes;
+  let aligned := eq (band (bor base size) (lit 0xfff)) z fits no;
+  eq size z (eq base z yes no) (lt (lit 0x200000) size no
+    (lt base (lit 0xd00000) no (lt base limit aligned no)))
+
+# Both strict inequalities mean overlap, even if this page alone is fresh.
+def cqSeparate (V R : Type1) (lt : V -> V -> R -> R -> R) (b e c f : V) (no yes : R) : R :=
+  lt c e (lt b f no yes) yes
+
+def cqOverlapLaw : Prop := forall (lt : W64 -> W64 -> W64 -> W64 -> W64) (b e c f pass : W64)
+    (left : forall (x y : W64), WSame (lt c e x y) x)
+    (right : forall (x y : W64), WSame (lt b f x y) x),
+    WSame (cqSeparate W64 W64 lt b e c f 0x0 pass) 0x0
+theorem cqOverlap : cqOverlapLaw := fun (lt : W64 -> W64 -> W64 -> W64 -> W64) (b e c f pass : W64)
+    (left : forall (x y : W64), WSame (lt c e x y) x)
+    (right : forall (x y : W64), WSame (lt b f x y) x) =>
+    fun (P : W64 -> Prop) (h : P (wPack (lt c e (lt b f 0x0 pass) pass))) =>
+      right 0x0 pass P (left (lt b f 0x0 pass) pass P h)
+
+def cqAccess (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (valid : V -> V -> (V -> R) -> R) (g page phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let yes := ret one;
+  let a := shl page (lit 0xc);
+  let member := fun (lo hi : V) (next : R) => lt a lo no (lt a hi next no);
+  let run := fun (addr len : V) (next : V -> V -> R) =>
+    read64 g addr (fun (base : V) => read64 g len (fun (size : V) =>
+      valid base size (fun (ok : V) => eq ok one (next base (plus base size)) no)));
+  let retained := run (lit 0x2400) (lit 0x2408) (fun (b e : V) =>
+    let fresh := run (lit 0x2800) (lit 0x2808) (fun (c f : V) =>
+      member c f (cqSeparate V R lt b e c f no yes));
+    eq phase z (member b e yes) (eq phase one fresh no));
+  lt page (lit 0xd00) no (lt page (lit 0x1500) retained no)

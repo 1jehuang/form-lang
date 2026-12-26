@@ -104,11 +104,37 @@ def Plan_newcDevice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (read64 p z (fun (name : V) => eq name (lit 0x736e6f632f766564)
         (read32 p (lit 0x8) (fun (tail : V) => eq tail (lit 0x656c6f) yes bad)) bad)) bad)) bad) bad))
 
+# Hash table prefix 0x20000, full-pair span with sentinel, then
+# f+0x40080 plus 0x100000 for the tuple table. No exported offset moves.
+def ncPrivate : W64 := 0x160080
+theorem ncPrivateChecked : WSame ncPrivate (wOr 0x120000 0x40080) := wSelf 0x160080
+
+# The only continuation that writes the converted magic is under the
+# exact successful group verdict. No assumption about that writer.
+def ncFinish (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (close : V -> V -> (V -> R) -> R) (f entries one : V) (yes no : R) : R :=
+  close f entries (fun (ok : V) => eq ok one yes no)
+
+def NcUnsealed : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (close : V -> V -> (V -> R) -> R) (f entries one zero : V) (yes no : R) (P : R -> Prop),
+    (forall (k : V -> R), P (k zero) -> P (close f entries k)) ->
+    (forall (a b : R), P b -> P (eq zero one a b)) ->
+    P no -> P (ncFinish V R eq close f entries one yes no)
+
+theorem ncUnsealedChecked : NcUnsealed :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (close : V -> V -> (V -> R) -> R) (f entries one zero : V) (yes no : R) (P : R -> Prop)
+    (failure : forall (k : V -> R), P (k zero) -> P (close f entries k))
+    (diff : forall (a b : R), P b -> P (eq zero one a b)) (stop : P no) =>
+  failure (fun (ok : V) => eq ok one yes no) (diff yes no stop)
+
 def Plan_newcBoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -128,7 +154,7 @@ def Plan_newcBoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let cap := lit 0x40000000;
   let total := plus size (lit 0x40070);
   lt size cap (lt cap total bad
-    (kAllocOp (plus total (lit 0x40070)) (fun (base : V) =>
+    (kAllocOp (plus total (lit ncPrivate)) (fun (base : V) =>
       let slots := plus base total;
       let start := fun (state : V) => jrecord ptr total base slots (plus slots (lit 0x20000))
         (plus ptr size) z z state (plus base (lit 0x40070)) ptr;
@@ -140,6 +166,8 @@ def newcWithHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -165,6 +193,7 @@ def newcWithHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (put (lit 0x40) found (put (lit 0x48) (lit 0x40058)
     (store strings (lit 0x8) (lit 0x69622f3d48544150)
     (store strings (lit 0x10) (lit 0x622f7273752f3a6e) (store strings (lit 0x18) (lit 0x6e69) (ret base)))))))))));
+  let sealed := ncFinish V R eq joinClose f entries one finish bad;
   let vacant := fun (a : V) (b : V) (good : R) => newcClearOp a (sat b a) (fun (empty : V) => eq empty z bad good);
   (newcHeaderOp p f (fun (ok : V) => eq ok z bad
     (read64 f (lit 0x58) (fun (count : V) => lt (lit 0x1000) count bad
@@ -177,7 +206,7 @@ def newcWithHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         let n := sat stop name;
         let ordinary := jordinary ptr total base slots f limit files entries found out name stop n data len next;
         let trailer := read8 name (lit 0xa) (fun (terminator : V) => eq terminator z
-          (eq len z (lt found (lit 0x2) bad (vacant next limit finish)) bad) bad);
+          (eq len z (lt found (lit 0x2) bad (vacant next limit sealed)) bad) bad);
         lt limit stop bad (lt limit next bad (vacant stop data (vacant (plus data len) next
           (eq n (lit 0xb) (read64 name z (fun (first : V) => eq first (lit 0x2152454c49415254)
             (read16 name (lit 0x8) (fun (last : V) => eq last (lit 0x2121) trailer ordinary)) ordinary)) ordinary))))))))))
@@ -187,6 +216,8 @@ def Plan_newcBoot_record (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -204,7 +235,7 @@ def Plan_newcBoot_record (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   lt (sat limit p) (lit 0x6e) (ret (lit 0x0))
     (newcWithHeader V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
-    archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
+    joinClose joinMember archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
     jrecord jordinary jindexName jpublish ptr total base slots f limit files entries found out p)
 
 def Plan_newcBoot_ordinary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -212,6 +243,8 @@ def Plan_newcBoot_ordinary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -246,6 +279,8 @@ def Plan_newcBoot_indexName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -283,10 +318,10 @@ def Plan_newcBoot_indexName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let endp := plus out len;
     let link := rdLinkOp data len out (fun (ok : V) => eq ok z bad (check (plus endp one)));
     let regular := eq len z (check out) (kCopyOp out data len (fun (ignored : V) => check endp));
-    let file := eq links one (store rec (lit 0x8) (sat out base) (store rec (lit 0x10) len
-      (eq kind (lit 0xa000) link regular))) bad;
+    let file := store rec (lit 0x8) (sat out base) (store rec (lit 0x10) len
+      (eq kind (lit 0xa000) link regular));
     eq old z (eq kind (lit 0x8000) file
-      (eq kind (lit 0xa000) file
+      (eq kind (lit 0xa000) (eq links one file bad)
         (eq len z (eq kind (lit 0x4000) marker (eq kind (lit 0x2000)
           (eq links one (newcDeviceOp name n f (fun (ok : V) => eq ok z bad marker)) bad) bad)) bad))) bad))
 
@@ -295,6 +330,8 @@ def Plan_newcBoot_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -310,10 +347,14 @@ def Plan_newcBoot_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (arena ptr total base slots f limit files entries found out path slot rec next : V) : R :=
   let z := lit 0x0;
+  let one := lit 0x1;
+  let advance := jrecord ptr total base slots f limit files entries found out next;
+  let joined := joinMember f rec entries (fun (ok : V) => eq ok one advance (ret z));
+  let regular := read64 f (lit 0x20) (fun (links : V) => eq links one advance joined);
   store rec z (sat path base) (store slot z rec
     (store (plus f (mul entries (lit 0x10))) (lit 0x58) path (read64 f (lit 0x8) (fun (mode : V) =>
     store (plus f (mul entries (lit 0x10))) (lit 0x60) mode
-    (jrecord ptr total base slots f limit files entries found out next)))))
+    (eq (band mode (lit 0xf000)) (lit 0x8000) regular advance)))))
 
 
 # If the remaining span compares short, every postcondition of returning
@@ -323,6 +364,8 @@ def NewcShortLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -341,7 +384,7 @@ def NewcShortLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (short : forall (yes no : R), Safe yes -> Safe (lt (sat limit p) (lit 0x6e) yes no)),
   Safe (Plan_newcBoot_record V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
-    archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
+    joinClose joinMember archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
     jrecord jordinary jindexName jpublish ptr ptr total base slots f limit files entries found out p)
 
 theorem NewcShort : NewcShortLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -349,6 +392,8 @@ theorem NewcShort : NewcShortLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V 
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
     (archivePathOkOp : V -> V -> (V -> R) -> R)
     (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
     (kAllocOp : V -> (V -> R) -> R)
@@ -367,7 +412,7 @@ theorem NewcShort : NewcShortLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V 
     (short : forall (yes no : R), Safe yes -> Safe (lt (sat limit p) (lit 0x6e) yes no)) =>
   short (ret (lit 0x0)) (newcWithHeader V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
-    archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
+    joinClose joinMember archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
     jrecord jordinary jindexName jpublish ptr total base slots f limit files entries found out p) reject
 
 # Both constructors converge on the same validation. Only the base passed

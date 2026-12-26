@@ -1,0 +1,47 @@
+import Words
+
+def Plan_nvWidth (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx : V) : R :=
+  let zero := lit 0x0;
+  let veto := ret zero;
+  let extent := ret (lit 0x10000);
+  let page := ret (lit 0x1000);
+  let raw := read64 (plus ctx (lit 0x80000)) (lit 0x28) (fun (tag : V) =>
+    eq tag zero veto (lt (lit 0x100) tag veto (eq tag (lit 0x1) extent
+      (lt tag (lit 0x5) page extent))));
+  read64 (plus ctx (lit 0x87000)) zero (fun (protocol : V) =>
+    eq protocol zero raw extent)
+
+# Exact branch preconditions for arbitrary observations and result predicates.
+# For MPSMIN=0 and 512-byte sectors, one page is eight sectors. MDTS 1..3
+# permits that page but not 128 sectors. MDTS zero imposes no limit.
+def EpvNvGrant : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx : V) (P : R -> Prop),
+  let wide := ret (lit 0x10000);
+  let stop := ret (lit 0x0);
+  let raw := read64 (plus ctx (lit 0x80000)) (lit 0x28) (fun (tag : V) =>
+    let limited := lt tag (lit 0x5) (ret (lit 0x1000)) wide;
+    let valid := eq tag (lit 0x1) wide limited;
+    eq tag (lit 0x0) stop (lt (lit 0x100) tag stop valid));
+  P (read64 (plus ctx (lit 0x87000)) (lit 0x0) (fun (fw : V) =>
+    eq fw (lit 0x0) raw wide)) ->
+  P (Plan_nvWidth V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 ctx)
+
+theorem epvNvGrant : EpvNvGrant :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctx : V) (P : R -> Prop) (h : P (Plan_nvWidth V R lit ret eq lt
+      plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 ctx)) => h

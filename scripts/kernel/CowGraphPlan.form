@@ -1,0 +1,250 @@
+import Words
+
+# A successful gate transfers any postcondition of its continuation.
+def ccGate (V R : Type1) (eq : V -> V -> R -> R -> R) (one : V) (fail next : R) (v : V) : R := eq v one next fail
+def ccTransfer : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R) (one : V) (fail next : R) (P : R -> Prop),
+  (forall (r : R), P r -> P (eq one one r fail)) -> P next -> P (ccGate V R eq one fail next one)
+theorem ccPasses : ccTransfer := fun (V R : Type1) (eq : V -> V -> R -> R -> R) (one : V) (fail next : R) (P : R -> Prop)
+  (h : forall (r : R), P r -> P (eq one one r fail)) => h next
+
+# Graph plans
+
+def P_ccSeed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (csSuper : V -> V -> (V -> R) -> R)
+    (g : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let pass := ccGate V R eq one fail;
+  let at := fun (offset : W64) => plus g (lit offset);
+  let row := fun (r owner addr gen : V) (next : R) =>
+    write64 r z owner (write64 r (lit 0x8) addr (write64 r (lit 0x10) gen
+      (write64 r (lit 0x18) addr (write64 r (lit 0x20) gen next))));
+  csSuper g (lit 0x10000) (pass (
+    read64 g (lit 0x50) (fun (root : V) => read64 g (lit 0x48) (fun (epoch : V) =>
+      row (at 0x2000) one root epoch (
+        read64 g (lit 0x58) (fun (chunk : V) => read64 g (lit 0xa4) (fun (stamp : V) =>
+          row (at 0x2240) (lit 0x3) chunk stamp (ret one))))))))
+
+def P_ccIndex (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctZero : V -> V -> (V -> R) -> R)
+    (ctHead : V -> V -> V -> (V -> R) -> R)
+    (ckChunk : V -> (V -> R) -> R)
+    (crRoots : V -> (V -> R) -> R)
+    (caOrder : V -> (V -> R) -> R)
+    (g : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let pass := ccGate V R eq one fail;
+  let at := fun (offset : W64) => plus g (lit offset);
+  let ordered := ckChunk g (pass (crRoots g (pass (caOrder g ret))));
+  let roots := ctHead g (at 0x4000) (at 0x2000) (pass ordered);
+  let chunks := ctHead g (at 0x28000) (at 0x2240) (pass roots);
+  ctZero (at 0x1000) (lit 0x10) (fun (empty : V) => eq empty z chunks fail)
+
+def P_ccReloc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctItem : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (p : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let dir := lit 0x100;
+  let parentRef := ctItem p one dir (lit 0xc) dir (lit 0xc) (fun (d : V) =>
+    eq d z fail (read64 d z (fun (idx : V) => eq idx z (
+      read32 d (lit 0x8) (fun (packed : V) => eq packed (lit 0x2e2e0002) (ret one) fail)) fail)));
+  let inode := ctItem p z dir one z (lit 0xa0) (fun (d : V) =>
+    eq d z fail (read32 d (lit 0x28) (fun (links : V) => eq links one (
+      read32 d (lit 0x34) (fun (perm : V) => eq perm (lit 0x41ed) parentRef fail)) fail)));
+  read32 p (lit 0x60) (fun (count : V) => eq count (lit 0x2) inode fail)
+
+def P_ccLedger (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctEqual : V -> V -> V -> (V -> R) -> R)
+    (p q : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let pass := ccGate V R eq one fail;
+  let a := plus p (lit 0x65);
+  let b := plus q (lit 0x65);
+  let cap := lit 0x3f9b;
+  let compare := fun (h : V) =>
+    let body := fun (off : V) => lt off h fail (lt cap off fail
+      (ctEqual (plus a off) (plus b off) (sat cap off) ret));
+    ctEqual a b h (pass (read32 (plus a (sat h (lit 0x8))) z body));
+  read32 p (lit 0x60) (fun (n : V) => eq n z fail (lt (lit 0x28b) n fail
+    (read32 q (lit 0x60) (fun (m : V) => eq m n (compare (mul n (lit 0x19))) fail))))
+
+def P_ccHeads (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctHead : V -> V -> V -> (V -> R) -> R)
+    (g : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let pass := ccGate V R eq one fail;
+  let at := fun (offset : W64) => plus g (lit offset);
+  let check := fun (leaf row : W64) (rest : R) => ctHead g (at leaf) (at row) (pass rest);
+  check 0x8000 0x2040 (check 0xc000 0x2080 (check 0x10000 0x20c0 (
+  check 0x14000 0x2100 (check 0x18000 0x2140 (check 0x1c000 0x2180 (
+  check 0x20000 0x21c0 (check 0x24000 0x2200 (ret one))))))))
+
+# A displaced extent cannot advance the data cursor, even if lengths match.
+def CcAdjacent (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (seen required : V) (advance deny : R) : R := eq seen required advance deny
+
+def CcAdjacentLaw : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (seen required : V) (advance deny : R) (P : R -> Prop)
+    (miss : forall (a b : R), P b -> P (eq seen required a b)) (veto : P deny),
+    P (CcAdjacent V R eq seen required advance deny)
+
+theorem ccAdjacentChecked : CcAdjacentLaw := fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (seen required : V) (advance deny : R) (P : R -> Prop)
+    (miss : forall (a b : R), P b -> P (eq seen required a b)) (veto : P deny) =>
+    miss advance deny veto
+
+def P_ccAddress (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (g next src used : V) : R :=
+  let z := lit 0x0;
+  let save := fun (a : V) => write64 g (lit 0x2800) a (ret a);
+  let first := save (lit 0xd00000);
+  let choose := read64 g (lit 0x2400) (fun (old : V) => eq old z first
+    (lt old (lit 0xf00000) (save (lit 0x1300000)) first));
+  let start := eq next z (read64 src (lit 0x15) save) choose;
+  eq used z start (read64 g (lit 0x2800) (fun (base : V) =>
+    let a := plus base used;
+    eq next z (read64 src (lit 0x15) (fun (b : V) =>
+      CcAdjacent V R eq b a (ret a) (ret z))) (ret a)))
+
+
+def P_ccPiece (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (round : V -> (V -> R) -> R)
+    (address : V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (g spare next r : V) : R :=
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := ret z;
+  let cap := lit 0x200000;
+  read64 r (lit 0x38) (fun (size : V) =>
+  lt (lit 0x800) size (
+  lt (lit 0x20000) size no (
+  read64 g (lit 0x2808) (fun (used : V) =>
+  lt used cap (
+  round size (fun (span : V) =>
+  let endoff := plus used span;
+  lt cap endoff no (
+  read64 g (lit 0x2810) (fun (count : V) =>
+  lt count (lit 0x10) (
+  read64 r (lit 0x30) (fun (src : V) => eq src z no (
+  address g next src used (fun (a : V) => eq a z no (
+  let dst := plus (plus spare (lit 0x80000)) used;
+  let p := plus g (plus (shl count (lit 0x5)) (lit 0x2820));
+  let record := fun (gen : V) =>
+    write64 p z a (write64 p (lit 0x8) span (
+    read64 r (lit 0x18) (fun (ino : V) =>
+    write64 p (lit 0x10) ino (write64 p (lit 0x18) gen (
+    write64 g (lit 0x2808) endoff (
+    write64 g (lit 0x2810) (plus count (lit 0x1)) yes))))));
+  let bind := read64 src z (fun (gen : V) => write64 r (lit 0x30) dst (record gen));
+  let write := copy dst src size (fun (ignored : V) =>
+    zero (plus dst size) (sat span size) (fun (cleared : V) =>
+    write64 r (lit 0x30) a (record next)));
+  eq next z bind write))))) no)))) no))) yes)
+
+def P_ccRuns (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (piece : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (g spare next : V) : R :=
+  let z := lit 0x0;
+  let begin := fun (b : V) => read64 b z (fun (n : V) =>
+    lt (lit 0x10) n (ret z) (scan g spare next n (plus b (lit 0x80))));
+  write64 g (lit 0x2800) z (write64 g (lit 0x2808) z (write64 g (lit 0x2810) z
+    (eq next z (begin (plus g (lit 0x42000))) (begin (plus g (lit 0x43000))))))
+
+
+def J_ccRuns (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (piece : V -> V -> V -> V -> (V -> R) -> R)
+    (valid : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (g spare next left r : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let yes := ret one;
+  let no := ret z;
+  let finish := read64 g (lit 0x2800) (fun (base : V) =>
+    read64 g (lit 0x2808) (fun (len : V) =>
+    let retain := read64 g (lit 0x78) (fun (used : V) =>
+      eq used (plus len (lit 0x28000))
+        (write64 g (lit 0x2400) base (write64 g (lit 0x2408) len yes)) no);
+    valid base len (fun (ok : V) => eq ok one (eq next z retain yes) no)));
+  eq left z finish (piece g spare next r (fun (ok : V) => eq ok one
+    (scan g spare next (sat left one) (plus r (lit 0x80))) no))
+
+def P_ccGraph (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ccSeed : V -> (V -> R) -> R)
+    (ccIndex : V -> (V -> R) -> R)
+    (ccHeads : V -> (V -> R) -> R)
+    (ckAux : V -> (V -> R) -> R)
+    (ccReloc : V -> (V -> R) -> R)
+    (ciRead : V -> V -> (V -> R) -> R)
+    (runs : V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (cxExtent : V -> V -> (V -> R) -> R)
+    (ccLedger : V -> V -> (V -> R) -> R)
+    (cxFree : V -> V -> (V -> R) -> R)
+    (g : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let pass := ccGate V R eq one fail;
+  let at := fun (offset : W64) => plus g (lit offset);
+  let tmp := at 0x2c000;
+  let reset := fun (rest : R) => kZero tmp (lit 0x4000) (fun (ignored : V) => rest);
+  let free := reset (cxFree g tmp (pass (ccLedger (at 0x10000) tmp ret)));
+  let extent := reset (cxExtent g tmp (pass (ccLedger (at 0x8000) tmp (pass free))));
+  let data := runs g g z (pass (ckAux g (pass extent)));
+  let files := ciRead (at 0xc000) (at 0x42000) (pass data);
+  let aux := ccReloc (at 0x24000) (pass files);
+  ccSeed g (pass (ccIndex g (pass (ccHeads g (pass aux)))))

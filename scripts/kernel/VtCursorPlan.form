@@ -1,0 +1,169 @@
+import Words
+
+def vc0 : W64 := 0x0
+def vc1 : W64 := 0x1
+def vc16 : W64 := 0x10
+def vc24 : W64 := 0x18
+def vc25 : W64 := 0x19
+def vc32 : W64 := 0x20
+def vc79 : W64 := 0x4f
+def vc2000 : W64 := 0x7d0
+def vc8 : W64 := 0x8
+
+def VtAction (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g c a b : V) : R :=
+  let z := lit vc0;
+  let w := lit 0x50;
+  let endPos := lit vc2000;
+  let done := ret z;
+  read64 g z (fun (i : V) => lt i endPos (rem i w (fun (x : V) =>
+    let erase := fun (lo hi : V) =>
+      let all := lit 0x2;
+      lt all a done (eq a all (wipe g lo hi)
+        (eq a (lit vc1) (wipe g lo (plus i (lit vc1))) (wipe g i hi)));
+    let start := sat i x;
+    let offset := sat a (lit vc1);
+    eq c (lit 0x4a) (erase z endPos) (
+    eq c (lit 0x4b) (erase start (plus start w)) (
+    quot i w (fun (y : V) => lt offset w (stride g c offset b x y)
+      (stride g c (lit vc79) b x y)))))) done)
+
+def VtStride (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g c a b x y : V) : R :=
+  let one := lit vc1;
+  let n := plus a one;
+  let both := clamp g (sat b one) a;
+  eq c (lit 0x41) (clamp g x (sat y n)) (
+  eq c (lit 0x42) (clamp g x (plus y n)) (
+  eq c (lit 0x43) (clamp g (plus x n) y) (
+  eq c (lit 0x44) (clamp g (sat x n) y) (
+  eq c (lit 0x47) (clamp g a y) (
+  eq c (lit 0x64) (clamp g x a) (
+  eq c (lit 0x48) both (eq c (lit 0x66) both (ret (lit vc0)))))))))
+
+def VtClamp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g x y : V) : R :=
+  let z := lit vc0;
+  let w := lit 0x50;
+  let done := ret z;
+  let place := fun (col row : V) =>
+    let n := plus (mul row w) col;
+    lt n (lit vc2000) (write64 g z n done) done;
+  let vertical := fun (col : V) => lt y (lit vc25) (place col y) (place col (lit vc24));
+  lt x w (vertical x) (vertical (lit vc79))
+
+def VtWipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g lo hi : V) : R :=
+  let z := lit vc0;
+  let limit := lit vc2000;
+  let done := ret z;
+  let dirty := write64 g (lit vc8) z (write64 g (lit vc16) limit done);
+  let clear := fill (plus (plus g (lit vc24)) lo) (lit vc32) (sat hi lo) (fun (r : V) => dirty);
+  lt lo hi (lt limit hi done clear) done
+
+def VtClampLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g x y : V)
+    (P : R -> Prop) (Below : V -> V -> Prop)
+    (stop : P (ret (lit vc0)))
+    (branch : forall (a b : V) (r s : R), (Below a b -> P r) -> P s -> P (lt a b r s))
+    (save : forall (n : V), Below n (lit vc2000) -> P (write64 g (lit vc0) n (ret (lit vc0)))),
+    P (VtClamp V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fill stride clamp wipe g x y)
+
+theorem VtClampChecked : VtClampLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g x y : V)
+    (P : R -> Prop) (Below : V -> V -> Prop)
+    (stop : P (ret (lit vc0)))
+    (branch : forall (a b : V) (r s : R), (Below a b -> P r) -> P s -> P (lt a b r s))
+    (save : forall (n : V), Below n (lit vc2000) -> P (write64 g (lit vc0) n (ret (lit vc0)))) =>
+  let z := lit vc0;
+  let w := lit 0x50;
+  let done := ret z;
+  let store := fun (n : V) => write64 g z n done;
+  let place := fun (n : V) => lt n (lit vc2000) (store n) done;
+  let safe := fun (n : V) => branch n (lit vc2000) (store n) done (save n) stop;
+  let index := fun (u v : V) => plus (mul v w) u;
+  let vertical := fun (u : V) => lt y (lit vc25) (place (index u y)) (place (index u (lit vc24)));
+  let bounded := fun (u : V) => branch y (lit vc25) (place (index u y)) (place (index u (lit vc24)))
+    (fun (h : Below y (lit vc25)) => safe (index u y)) (safe (index u (lit vc24)));
+  branch x w (vertical x) (vertical (lit vc79)) (fun (h : Below x w) => bounded x) (bounded (lit vc79))
+
+def VtWipeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g lo hi : V)
+    (P : R -> Prop) (Below : V -> V -> Prop)
+    (stop : P (ret (lit vc0)))
+    (AtMost : V -> V -> Prop)
+    (branch : forall (a b : V) (r s : R), (Below a b -> P r) -> (AtMost b a -> P s) -> P (lt a b r s))
+    (mark : forall (p x : V) (r : R), P r -> P (write64 g p x r))
+    (bounded : Below lo hi -> AtMost hi (lit vc2000) -> forall (k : V -> R),
+      (forall (r : V), P (k r)) -> P (fill (plus (plus g (lit vc24)) lo) (lit vc32) (sat hi lo) k)),
+    P (VtWipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 fill stride clamp wipe g lo hi)
+
+theorem VtWipeChecked : VtWipeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fill : V -> V -> V -> (V -> R) -> R)
+    (stride : V -> V -> V -> V -> V -> V -> R)
+    (clamp wipe : V -> V -> V -> R) (g lo hi : V)
+    (P : R -> Prop) (Below : V -> V -> Prop)
+    (stop : P (ret (lit vc0)))
+    (AtMost : V -> V -> Prop)
+    (branch : forall (a b : V) (r s : R), (Below a b -> P r) -> (AtMost b a -> P s) -> P (lt a b r s))
+    (mark : forall (p x : V) (r : R), P r -> P (write64 g p x r))
+    (bounded : Below lo hi -> AtMost hi (lit vc2000) -> forall (k : V -> R),
+      (forall (r : V), P (k r)) -> P (fill (plus (plus g (lit vc24)) lo) (lit vc32) (sat hi lo) k)) =>
+  let z := lit vc0;
+  let limit := lit vc2000;
+  let done := ret z;
+  let upper := write64 g (lit vc16) limit done;
+  let k := fun (r : V) => write64 g (lit vc8) z upper;
+  let clear := fill (plus (plus g (lit vc24)) lo) (lit vc32) (sat hi lo) k;
+  branch lo hi (lt limit hi done clear) done (fun (h : Below lo hi) =>
+    branch limit hi done clear (fun (q : Below limit hi) => stop)
+      (fun (q : AtMost hi limit) => bounded h q k (fun (r : V) =>
+        mark (lit vc8) z upper (mark (lit vc16) limit done stop)))) (fun (h : AtMost hi lo) => stop)

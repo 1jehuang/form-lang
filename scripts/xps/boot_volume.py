@@ -135,13 +135,32 @@ def populate_root(d: Path, kernel: bytes, *, fsid: str | None = None,
     _populate(d, kernel, None, fsid=fsid, reject_rw=reject_rw)
 
 
+def _linux_payload(kernel, initrd, fsid):
+    # Framing only. Caller supplies the fixed bootstrap contents.
+    if (type(kernel) is not bytes or not kernel or type(initrd) is not bytes or
+            len(initrd) > 64 << 20 or len(kernel) + len(initrd) > 90 << 20 or
+            len(initrd) % 4 or not initrd.startswith(b'070701') or
+            not initrd.rstrip(b'\0').endswith(b'TRAILER!!!')):
+        raise ValueError('invalid Linux NVMe payloads')
+    return root_options(fsid)
+
+
+def populate_linux_nvme(d: Path, kernel: bytes, initrd: bytes, *, fsid=None) -> None:
+    _populate(d, kernel, initrd, fsid=fsid, linux_nvme=True)
+
+
 def _populate(d: Path, kernel: bytes, initrd: bytes | None, *,
-              display=False, fsid=None, reject_rw=False) -> None:
+              display=False, fsid=None, reject_rw=False, linux_nvme=False) -> None:
     if initrd is not None and reject_rw is not False:
         raise ValueError('rw negative control requires direct root')
-    direct_options = root_options(fsid, reject_rw=reject_rw) if initrd is None else None
+    if linux_nvme:
+        if display is not False or reject_rw is not False:
+            raise ValueError('Linux NVMe requires normal read-only boot')
+        direct_options = _linux_payload(kernel, initrd, fsid)
+    else:
+        direct_options = root_options(fsid, reject_rw=reject_rw) if initrd is None else None
     d = _directory(d)
-    first, count, size, primary, backup = _layout(direct=initrd is None)
+    first, count, size, primary, backup = _layout(direct=direct_options is not None)
     with _regular(d / 'nvme.raw', 'r+b') as disk:
         if (disk.seek(0, 2) != size or disk.seek(0) != 0 or
                 disk.read(first * 512) != primary.ljust(first * 512, b'\0') or
@@ -161,7 +180,7 @@ def _populate(d: Path, kernel: bytes, initrd: bytes | None, *,
         if initrd is None:
             entry += f'options {direct_options}\n'
         else:
-            options = DISPLAY_CMDLINE if display else CMDLINE
+            options = direct_options or (DISPLAY_CMDLINE if display else CMDLINE)
             entry += f'initrd /initramfs-linux.img\noptions {options}\n'
         files = {
             'EFI/BOOT/BOOTX64.EFI': loader,

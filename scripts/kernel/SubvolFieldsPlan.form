@@ -1,0 +1,149 @@
+import Words
+
+# Whole-field recognizer. Read the ninth byte only in the long case.
+def Plan_siField (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (number : V -> V -> (V -> R) -> R) (p n : V) : R :=
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  let eight := lit 0x8;
+  let nine := lit 0x9;
+  lt n eight no (read64 p (lit 0x0) (fun (prefix : V) =>
+    eq n eight (eq prefix (lit 0x403d6c6f76627573) yes no)
+      (read8 p eight (fun (c : V) =>
+        let path := eq n nine (eq c (lit 0x40) yes no) no;
+        let digits := lt n (lit 0xc) no (number (plus p nine) (sat n nine) ret);
+        let byId := eq prefix (lit 0x64696c6f76627573) (eq c (lit 0x3d) digits no) no;
+        eq prefix (lit 0x2f3d6c6f76627573) path byId))))
+
+def Plan_siPair (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b : V) : R :=
+  let no := ret (lit 0x0);
+  let idOnly := fun (x : V) => lt x (lit 0x100) no (ret x);
+  eq a (lit 0x1) (idOnly b) (eq b (lit 0x1) (idOnly a) no)
+
+# For arbitrary branch and return interpretations the only nonzero leaves
+# require exactly one path tag, returning the opposite ID unchanged.
+def SiAgreement : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (a b : V) (P : R -> Prop),
+  P (eq a (lit 0x1)
+    (lt b (lit 0x100) (ret (lit 0x0)) (ret b))
+    (eq b (lit 0x1) (lt a (lit 0x100) (ret (lit 0x0)) (ret a)) (ret (lit 0x0)))) ->
+  P (Plan_siPair V R lit ret eq lt op op op op op op op op op
+    rd rd rd rd rd rd wr wr wr wr a b)
+
+theorem siAgreementChecked : SiAgreement :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (a b : V) (P : R -> Prop) (h : P (eq a (lit 0x1)
+    (lt b (lit 0x100) (ret (lit 0x0)) (ret b))
+    (eq b (lit 0x1) (lt a (lit 0x100) (ret (lit 0x0)) (ret a)) (ret (lit 0x0))))) => h
+
+def Plan_siWidth (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n : V) : R := scan p n (lit 0x0)
+
+def Plan_siWidth_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n i : V) : R :=
+  let stop := ret i;
+  eq i n stop (read8 (plus p i) (lit 0x0) (fun (c : V) =>
+    eq c (lit 0x2c) stop (scan p n (plus i (lit 0x1)))))
+
+# For any interpretation in which a nonempty intersection takes the
+# rejecting branch, neither a continuation nor a store can escape it.
+def siFirst (V R : Type1) (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (prior bit zero : V) (fresh reject : R) : R :=
+  eq (band prior bit) zero fresh reject
+
+def SiRepeated : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (prior bit zero : V) (fresh reject : R) (P : R -> Prop),
+  (forall (y n : R), P n -> P (eq (band prior bit) zero y n)) -> P reject ->
+  P (siFirst V R eq band prior bit zero fresh reject)
+
+theorem siRepeatedChecked : SiRepeated :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (prior bit zero : V) (fresh reject : R) (P : R -> Prop)
+    (overlap : forall (y n : R), P n -> P (eq (band prior bit) zero y n))
+    (stop : P reject) => overlap fresh reject stop
+
+# The supplied owner is the existing path tag or the complete 64-bit ID.
+# There is no default-subvolume fallback, even with valid policy bits.
+def siFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (store : V -> V -> V -> R -> R)
+    (base mask owner : V) : R :=
+  eq owner (lit 0x0) (ret (lit 0x0)) (store base (lit 0x218) mask (ret owner))
+
+def SiSelected : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (write : V -> V -> V -> R -> R)
+    (ctx flags pick : V) (P : R -> Prop),
+  P (eq pick (lit 0x0) (ret (lit 0x0)) (write ctx (lit 0x218) flags (ret pick))) ->
+  P (siFinish V R lit ret eq write ctx flags pick)
+
+theorem siSelectedChecked : SiSelected :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (write : V -> V -> V -> R -> R)
+    (ctx flags pick : V) (P : R -> Prop)
+    (result : P (eq pick (lit 0x0) (ret (lit 0x0)) (write ctx (lit 0x218) flags (ret pick)))) => result
+
+def Plan_siRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy field pair width : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (mark : V -> V -> V -> V -> V -> V -> V -> R)
+    (p n base : V) : R := scan p n base (lit 0x0) (lit 0x0)
+
+def Plan_siRead_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy field pair width : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (mark : V -> V -> V -> V -> V -> V -> V -> R)
+    (p n base seen owner : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  width p n (fun (w : V) =>
+    let advance := fun (selected bit : V) => mark p n base seen selected w bit;
+    let option := policy p w (fun (flag : V) => eq flag z bad (advance owner flag));
+    let choice := field p w (fun (v : V) =>
+      let combine := fun (bit : V) =>
+        eq owner z (advance v bit) (pair owner v (fun (both : V) =>
+          eq both z bad (advance both bit)));
+      eq v z option (eq v (lit 0x1) (combine (lit 0x1)) (combine (lit 0x2))));
+    eq w z bad (lt n w bad choice))
+
+def Plan_siRead_mark (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (policy field pair width : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (mark : V -> V -> V -> V -> V -> V -> V -> R)
+    (p n base seen owner w token : V) : R :=
+  let mask := bor seen token;
+  let step := plus w (lit 0x1);
+  let done := siFinish V R lit ret eq write64 base mask owner;
+  let more := scan (plus p step) (sat n step) base mask owner;
+  siFirst V R eq band seen token (lit 0x0) (eq w n done more) (ret (lit 0x0))

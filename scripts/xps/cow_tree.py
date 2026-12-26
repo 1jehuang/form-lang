@@ -1,0 +1,149 @@
+"""Linux side of a two-way private directory and symbolic link exchange."""
+from hashlib import sha256
+import re
+
+if __package__:
+    from . import cow_linux, cow_media
+else:
+    import cow_linux, cow_media
+
+
+# Only inside the installed Linux *guest*. Move the original inode into a
+# newer parent so a parser relying on inode order as traversal order fails.
+_POPULATE = br'''test "$(cat /sys/class/block/vda/size)" = 262144
+btrfs check --readonly /dev/vda
+mount -n -t btrfs -o rw,nosuid,nodev,noexec,noatime,nodiscard,space_cache=v2 /dev/vda /mnt
+umask 022
+test -f /mnt/marker
+test ! -L /mnt/marker
+mkdir /mnt/profile /mnt/run
+mkdir /mnt/profile/cache /mnt/run/empty
+mv /mnt/marker /mnt/profile/cache/value
+ln -s cache/value /mnt/profile/current
+sha256sum /mnt/profile/cache/value > /mnt/profile/answer
+printf 'sibling\n' > /mnt/run/value
+umount -n /mnt
+printf 'BTRFS EDITED\n'
+'''
+
+# No dereferencing symlinks in the inventory. Check dotfiles too, reject
+# special files and bound recursion even when the expected tree is missing.
+_LIST = br'''btrfs check --readonly /dev/vda
+printf 'BTRFS CHECK OK\n'
+mount -n -t btrfs -o ro,nosuid,nodev,noexec,nodiscard /dev/vda /mnt
+list_tree() {
+    test "$2" -le 3
+    for f in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        if test -L "$f"; then
+            stat -c '%n %f %u %g %h %s' "$f"
+            printf '%s -> ' "$f"
+            readlink "$f"
+        elif test -d "$f"; then
+            stat -c '%n %f %u %g %h' "$f"
+            list_tree "$f" "$(( $2 + 1 ))"
+        elif test -e "$f"; then
+            test -f "$f"
+            stat -c '%n %f %u %g %h %s' "$f"
+            sha256sum "$f"
+        fi
+    done
+}
+printf 'BTRFS FILES\n'
+list_tree /mnt 0
+printf 'BTRFS END\n'
+umount -n /mnt
+printf 'FORM CONTROL DONE\n'
+while :; do sleep 30; done
+'''
+
+
+def answer(token):
+    if type(token) is not bytes or not re.fullmatch(rb'[a-f0-9]{32}\n', token):
+        raise ValueError('expected a fresh marker')
+    return sha256(token).hexdigest().encode('ascii') + b'  /mnt/profile/cache/value\n'
+
+
+def _rows(content, *, initial, sibling=b'sibling\n'):
+    """Complete expected depth-first LC_ALL=C inventory. No guest-provided paths."""
+    rows = []
+
+    def directory(path):
+        rows.append(b'/mnt/' + path + b' 41ed 0 0 1')
+
+    def payload(path, data, link=False):
+        name = b'/mnt/' + path
+        meta = b' a1ff 0 0 1 ' if link else b' 81a4 0 0 1 '
+        rows.append(name + meta + str(len(data)).encode('ascii'))
+        rows.append(name + b' -> ' + data if link else
+                    sha256(data).hexdigest().encode('ascii') + b'  ' + name)
+
+    directory(b'profile')
+    if initial:
+        payload(b'profile/answer', answer(content))
+    payload_path = b'profile/cache/value'
+    directory(b'profile/cache')
+    payload(payload_path, content)
+    payload(b'profile/current', b'cache/value', link=True)
+    directory(b'run')
+    if initial:
+        directory(b'run/empty')
+    else:
+        directory(b'run/session')
+        payload(b'run/session/latest', b'../../profile/current', link=True)
+        payload(b'run/session/value', b'new child\n')
+    payload(b'run/value', sibling)
+    return rows
+
+
+def populate(work, token):
+    """Linux creates the directory graph and computes a disk-only answer."""
+    reply = answer(token)
+    data = cow_linux.initial(work, token)
+    if reply in data:
+        raise ValueError('unexpected initial answer')
+    tools = ('/usr/bin/cat', '/usr/bin/mkdir', '/usr/bin/ln', '/usr/bin/mv', '/usr/bin/readlink')
+    archive = cow_linux._control(cow_linux._START + _POPULATE + _LIST, tools)
+    if token in archive or reply in archive:
+        raise ValueError('unexpected tree challenge in Linux archive')
+    return cow_linux._check_image(work, data, archive, _rows(token, initial=True), exchange=True)
+
+
+def verify(work, data, update):
+    """Only a read-only Linux guest inspects the Form-written result."""
+    if type(update) is not bytes or len(update) != 2048:
+        raise ValueError('expected an inline update')
+    cow_media.inspect(data)
+    archive = cow_linux._control(cow_linux._START + _LIST, ('/usr/bin/readlink',))
+    if update in archive:
+        raise ValueError('unexpected update in Linux archive')
+    cow_linux._check_image(work, data, archive, _rows(update, initial=False))
+
+
+_REWRITE = br'''test "$(cat /sys/class/block/vda/size)" = 262144
+btrfs check --readonly /dev/vda
+mount -n -t btrfs -o rw,nosuid,nodev,noexec,noatime,nodiscard,space_cache=v2 /dev/vda /mnt
+test -L /mnt/profile/current
+test -L /mnt/run/session/latest
+cat /mnt/profile/current > /tmp/source
+cat /tmp/source /mnt/run/value /tmp/source > /mnt/run/session/latest
+umount -n /mnt
+printf 'BTRFS EDITED\n'
+'''
+
+
+def rewrite(work, data, payload, sibling):
+    """Linux grows a regular extent on a fresh copy without receiving its contents."""
+    if (type(data) is not bytes or len(data) != cow_media.SIZE
+            or type(payload) is not bytes or len(payload) != 8251
+            or type(sibling) is not bytes or len(sibling) != 73):
+        raise ValueError('wrong extent challenge')
+    reply = payload + sibling + payload
+    if reply in data:
+        raise ValueError('invalid Linux result challenge')
+    tools = ('/usr/bin/cat', '/usr/bin/readlink')
+    archive = cow_linux._control(cow_linux._START + _REWRITE + _LIST, tools)
+    if any(body in archive for body in (payload, sibling, reply)):
+        raise ValueError('unexpected extent in Linux reader')
+    expected = _rows(reply, initial=False, sibling=sibling)
+    return cow_linux._check_image(work, data, archive, expected, exchange=True,
+                                  prior_bytes=12288, data_bytes=20480), reply

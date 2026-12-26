@@ -1,0 +1,213 @@
+import Words
+import Logic
+
+def RamEqual (V : Type1) (a b : V) : Prop := forall (Q : V -> Prop), Q a -> Q b
+
+def RamGate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base mode : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  read64 base (lit 0x48) (fun (converted : V) => eq converted one
+    (read64 base (lit 0x80) (fun (cmd : V) => eq cmd z no
+      (read64 (sat cmd (lit 0x338)) z (fun (source : V) => eq source one
+        (read64 (sat cmd (lit 0x338)) (lit 0x8) (fun (attached : V) => eq attached z
+          (eq (band mode (lit 0xf0c9)) (lit 0x8080) (ret one) no) no)) no)))) no)
+
+def RamPublish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (eligible allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (path mode payload size : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let reserve := fun (cap : V) => allocate cap (fun (fresh : V) => eq fresh z fail
+    (copyBytes fresh payload size (fun (ignored : V) => insert path mode fresh size cap ret)));
+  let rounded := band (plus size (lit 0xfff)) (lit 0xfffffffffffff000);
+  eligible mode (fun (ok : V) => eq ok (lit 0x1)
+    (lt (lit 0x4000000) size fail (eq rounded z (reserve (lit 0x1000)) (reserve rounded)))
+    (insert path mode payload size z ret))
+
+# Every yes path needs all five witnesses. Either a wrong source or
+# wrong permission mask alone suffices to rule it out. Reads are stable.
+
+def RamGateLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base mode : V)
+    (S : R -> Prop) (converted cmd source attached : V)
+    (branch : forall (x y : V) (t f : R), (RamEqual V x y -> S t) ->
+      (Not (RamEqual V x y) -> S f) -> S (eq x y t f))
+    (flag : forall (k : V -> R), S (k converted) -> S (read64 base (lit 0x48) k))
+    (pointer : forall (k : V -> R), S (k cmd) -> S (read64 base (lit 0x80) k))
+    (tag : Not (RamEqual V cmd (lit 0x0)) -> forall (k : V -> R),
+      S (k source) -> S (read64 (sat cmd (lit 0x338)) (lit 0x0) k))
+    (volume : Not (RamEqual V cmd (lit 0x0)) -> forall (k : V -> R),
+      S (k attached) -> S (read64 (sat cmd (lit 0x338)) (lit 0x8) k))
+    (no : S (ret (lit 0x0)))
+    (yes : RamEqual V converted (lit 0x1) -> Not (RamEqual V cmd (lit 0x0)) ->
+      RamEqual V source (lit 0x1) -> RamEqual V attached (lit 0x0) ->
+      RamEqual V (band mode (lit 0xf0c9)) (lit 0x8080) ->
+      S (ret (lit 0x1))),
+  S (RamGate V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 base mode)
+
+theorem RamGateChecked : RamGateLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base mode : V)
+    (S : R -> Prop) (converted cmd source attached : V)
+    (branch : forall (x y : V) (t f : R), (RamEqual V x y -> S t) ->
+      (Not (RamEqual V x y) -> S f) -> S (eq x y t f))
+    (flag : forall (k : V -> R), S (k converted) -> S (read64 base (lit 0x48) k))
+    (pointer : forall (k : V -> R), S (k cmd) -> S (read64 base (lit 0x80) k))
+    (tag : Not (RamEqual V cmd (lit 0x0)) -> forall (k : V -> R),
+      S (k source) -> S (read64 (sat cmd (lit 0x338)) (lit 0x0) k))
+    (volume : Not (RamEqual V cmd (lit 0x0)) -> forall (k : V -> R),
+      S (k attached) -> S (read64 (sat cmd (lit 0x338)) (lit 0x8) k))
+    (no : S (ret (lit 0x0)))
+    (yes : RamEqual V converted (lit 0x1) -> Not (RamEqual V cmd (lit 0x0)) ->
+      RamEqual V source (lit 0x1) -> RamEqual V attached (lit 0x0) ->
+      RamEqual V (band mode (lit 0xf0c9)) (lit 0x8080) ->
+      S (ret (lit 0x1))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let reject := ret z;
+  let bits := band mode (lit 0xf0c9);
+  let want := lit 0x8080;
+  let checkMode := eq bits want (ret one) reject;
+  let checkVolume := fun (x : V) => eq x z checkMode reject;
+  let getVolume := fun (p : V) => read64 (sat p (lit 0x338)) (lit 0x8) checkVolume;
+  let checkTag := fun (p x : V) => eq x one (getVolume p) reject;
+  let fetch := fun (p : V) => read64 (sat p (lit 0x338)) z (checkTag p);
+  let guard := fun (p : V) => eq p z reject (fetch p);
+  let next := read64 base (lit 0x80) guard;
+  flag (fun (x : V) => eq x one next reject)
+    (branch converted one next reject (fun (hc : RamEqual V converted one) =>
+      pointer guard (branch cmd z reject (fetch cmd) (fun (null : RamEqual V cmd z) => no)
+        (fun (hp : Not (RamEqual V cmd z)) => tag hp (checkTag cmd)
+          (branch source one (getVolume cmd) reject (fun (hs : RamEqual V source one) =>
+            volume hp checkVolume
+              (branch attached z checkMode reject (fun (hv : RamEqual V attached z) =>
+                branch bits want (ret one) reject (yes hc hp hs hv)
+                  (fun (bad : Not (RamEqual V bits want)) => no))
+                (fun (bad : Not (RamEqual V attached z)) => no)))
+            (fun (bad : Not (RamEqual V source one)) => no)))))
+      (fun (bad : Not (RamEqual V converted one)) => no))
+
+# No copy or publication on failed allocation, for arbitrary capacities.
+
+def RamPublishLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (eligible allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (path mode payload size : V)
+    (S : R -> Prop)
+    (gate : forall (k : V -> R), S (k (lit 0x1)) -> S (eligible mode k))
+    (same : forall (x : V) (t f : R), S t -> S (eq x x t f))
+    (split : forall (x y : V) (t f : R), S t -> S f -> S (eq x y t f))
+    (bound : forall (t f : R), S t -> S f -> S (lt (lit 0x4000000) size t f))
+    (oom : forall (cap : V) (k : V -> R), S (k (lit 0x0)) -> S (allocate cap k))
+    (fail : S (ret (lit 0x0))),
+  S (RamPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 eligible allocate copyBytes insert path mode payload size)
+
+theorem RamPublishChecked : RamPublishLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (eligible allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (path mode payload size : V)
+    (S : R -> Prop)
+    (gate : forall (k : V -> R), S (k (lit 0x1)) -> S (eligible mode k))
+    (same : forall (x : V) (t f : R), S t -> S (eq x x t f))
+    (split : forall (x y : V) (t f : R), S t -> S f -> S (eq x y t f))
+    (bound : forall (t f : R), S t -> S f -> S (lt (lit 0x4000000) size t f))
+    (oom : forall (cap : V) (k : V -> R), S (k (lit 0x0)) -> S (allocate cap k))
+    (fail : S (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stop := ret z;
+  let publish := fun (cap fresh : V) => copyBytes fresh payload size
+    (fun (ignored : V) => insert path mode fresh size cap ret);
+  let check := fun (cap fresh : V) => eq fresh z stop (publish cap fresh);
+  let reserve := fun (cap : V) => allocate cap (check cap);
+  let failed := fun (cap : V) => oom cap (check cap) (same z stop (publish cap z) fail);
+  let page := lit 0x1000;
+  let rounded := band (plus size (lit 0xfff)) (lit 0xfffffffffffff000);
+  let choose := eq rounded z (reserve page) (reserve rounded);
+  let limited := lt (lit 0x4000000) size stop choose;
+  let ordinary := insert path mode payload size z ret;
+  gate (fun (ok : V) => eq ok one limited ordinary)
+    (same one limited ordinary (bound stop choose fail
+      (split rounded z (reserve page) (reserve rounded) (failed page) (failed rounded))))
+
+# Failed insertion must not touch the inode or count.
+def AcCommit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (owner binding : V) : R :=
+  let field := lit 0x38;
+  let inode := lit 0x28;
+  eq binding (lit 0x0) (ret (lit 0x0))
+    (read owner inode (fun (serial : V) => write binding inode serial
+      (read owner field (fun (info : V) => read info field (fun (count : V) =>
+        write info field (plus count (lit 0x1)) (ret binding))))))
+
+# Universally quantify effects and observations of the commit trace.
+def AcAliasLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (owner binding : V) (P : R -> Prop),
+  P (eq binding (lit 0x0) (ret (lit 0x0))
+    (read owner (lit 0x28) (fun (ino : V) => write binding (lit 0x28) ino
+      (read owner (lit 0x38) (fun (m : V) => read m (lit 0x38) (fun (n : V) =>
+        write m (lit 0x38) (plus n (lit 0x1)) (ret binding))))))) ->
+  P (AcCommit V R lit ret eq plus read write owner binding)
+
+theorem AcAliasChecked : AcAliasLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (owner binding : V) (P : R -> Prop)
+    (ok : P (AcCommit V R lit ret eq plus read write owner binding)) => ok
+
+def AcBinding (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (register : V -> V -> V -> V -> (V -> R) -> R)
+    (allocate : V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (meta path mode payload size : V) : R :=
+  let z := lit 0x0;
+  let field := lit 0x38;
+  let bytes := lit 0x40;
+  let ordinary := register path mode payload size (fun (node : V) => ret node);
+  let first := fun (slot : V) => register path mode payload size (fun (node : V) =>
+    eq node z (ret z) (allocate bytes (fun (info : V) => eq info z (ret z)
+      (clear info bytes (fun (ignored : V) => write64 node field info
+        (write64 slot field node (ret node)))))));
+  eq meta z ordinary (read64 meta (lit 0x20010) (fun (slot : V) =>
+    eq slot z ordinary (read64 slot field (fun (owner : V) =>
+      eq owner z (first slot) (insert path mode owner z (lit 0xfffffffffffffffe)
+        (fun (node : V) => AcCommit V R lit ret eq plus read64 write64 owner node))))))

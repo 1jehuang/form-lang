@@ -1,0 +1,119 @@
+import HomeOptionPlan
+system implements EfiProfile
+# Stable, disjoint low reservations as for dtKey. ctx+80 holds the verified
+# filesystem UUID. Only dtUuid may write, to the 16 bytes at h+208.
+# Prefix status: unrelated, candidate, unsupported initrd.
+proc dmPrefix p n
+local x
+if n < 19 goto other
+x = load64 p 0
+if x != 0x2e646d6574737973 goto early
+x = load64 p 8
+if x != 0x78652d746e756f6d goto other
+x = load16 p 16
+if x != 0x7274 goto other
+x = load8 p 18
+if x != 0x61 goto other
+return 1
+early:
+if n < 22 goto other
+if x != 0x65747379732e6472 goto other
+x = load64 p 8
+if x != 0x746e756f6d2e646d goto other
+x = load32 p 16
+if x != 0x7478652d goto other
+x = load16 p 20
+if x != 0x6172 goto other
+return 4
+other:
+return 0
+end
+
+# 19 prefix + 6 selector + 36 UUID, then one complete paired suffix.
+proc dmTarget p n
+local x
+if n != 90 goto journal
+x = load64 p 61
+if x != 0x623a656d6f682f3a goto bad
+x = load64 p 69
+if x != 0x2c6f723a73667274 goto bad
+x = load64 p 77
+if x != 0x2f3d6c6f76627573 goto bad
+x = load32 p 85
+if x != 0x6d6f6840 goto bad
+x = load8 p 89
+if x != 0x65 goto bad
+return 1
+journal:
+if n != 92 goto bad
+x = load64 p 61
+if x != 0x6f6c2f7261762f3a goto bad
+x = load64 p 69
+if x != 0x3a73667274623a67 goto bad
+x = load64 p 77
+if x != 0x6f766275732c6f72 goto bad
+x = load32 p 85
+if x != 0x402f3d6c goto bad
+x = load16 p 89
+if x != 0x6f6c goto bad
+x = load8 p 91
+if x != 0x67 goto bad
+return 2
+bad:
+return 4
+end
+
+proc dmTag p n ctx h
+local tag x dst
+x = call dmPrefix p n
+if x != 1 goto skip
+tag = call dmTarget p n
+if tag == 4 goto bad
+x = load32 p 19
+if x != 0x4955553d goto bad
+x = load16 p 23
+if x != 0x3d44 goto bad
+p = p + 25
+dst = h + 208
+x = call dtUuid p dst
+if x != 33 goto bad
+ctx = ctx + 80
+x = call btUuid dst ctx
+if x != 1 goto bad
+return tag
+skip:
+return x
+bad:
+return 4
+end
+
+proc dmOptions base ctx h
+local p start seen c n tag
+p = base + 1024
+start = p
+seen = 0
+loop:
+n = base + 3072
+if p >= n goto bad
+c = load8 p
+if c == 0 goto token
+if c == 32 goto token
+if c == 9 goto token
+p = p + 1
+goto loop
+token:
+n = p - start
+tag = call dmTag start n ctx h
+if tag == 4 goto bad
+n = seen & tag
+if n != 0 goto bad
+seen = seen | tag
+if c == 0 goto done
+p = p + 1
+start = p
+goto loop
+done:
+return seen
+bad:
+return 4
+end

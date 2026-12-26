@@ -15,18 +15,23 @@ def Plan_fwSide (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let failed := ret (lit 0x2);
   let page := plus ctx (lit 0x85000);
   let bytes := lit 0x1000;
-  # PVROOT01, volume size, page size, bank size, version, then zero fill.
+  # Size-specific magic, volume size, page size, layout size, version, then zero fill.
   let field := fun (off expected : V) (ok : R) =>
     read64 page off (fun (v : V) => eq v expected ok ordinary);
   let padding := zero (plus page (lit 0x28)) (lit 0xfd8) (fun (v : V) => ret v);
-  let anchor := field z (lit 0x3130544f4f525650)
-    (field (lit 0x8) (lit 0x1000000) (field (lit 0x10) bytes
-      (field (lit 0x18) (lit 0x400000) (field (lit 0x20) (lit 0x1) padding))));
-  let size := fun (yes no : R) => read64 m (lit 0x18)
-    (fun (last : V) => eq last (lit 0x7fff) yes no);
-  let confirm := fun (id : V) =>
-    let same := read32 m z (fun (v : V) => eq v id anchor failed);
-    eligible p (fun (media : V) => eq media m (size same failed) failed);
-  let probe := fun (id : V) => read64 p (lit 0x18) (fun (f : V) =>
-    eq f z failed (invoke f p id z bytes page (fun (s : V) => eq s z (confirm id) failed)));
-  size (read32 m z probe) ordinary
+  let anchor := fun (magic volume layout : V) =>
+    field z magic (field (lit 0x8) volume (field (lit 0x10) bytes
+      (field (lit 0x18) layout (field (lit 0x20) (lit 0x1) padding))));
+  let root := lit 0x7fff;
+  let probe := fun (last : V) =>
+    let check := eq last root
+      (anchor (lit 0x3130544f4f525650) (lit 0x1000000) (lit 0x400000))
+      (anchor (lit 0x3130574f43525442) (lit 0x8000000) (lit 0x4000));
+    read32 m z (fun (id : V) =>
+      let same := read32 m z (fun (v : V) => eq v id check failed);
+      let size := read64 m (lit 0x18) (fun (v : V) => eq v last same failed);
+      let confirm := eligible p (fun (media : V) => eq media m size failed);
+      read64 p (lit 0x18) (fun (f : V) => eq f z failed
+        (invoke f p id z bytes page (fun (s : V) => eq s z confirm failed))));
+  read64 m (lit 0x18) (fun (last : V) =>
+    eq last root (probe last) (eq last (lit 0x3ffff) (probe last) ordinary))

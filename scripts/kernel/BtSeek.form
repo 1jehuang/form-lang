@@ -1,0 +1,67 @@
+import BtSeekPlan
+system implements EfiProfile
+
+# Every visit, including a repeat of the checksum root, consumes one
+# unspent node of the initial checksum traversal allowance. Root has
+# no lower separator. Descendants inherit both cuts from their parent.
+proc bcDive ctx target slot
+local s addr gen level lo hi fuel node x
+s = ctx + 0x34000
+x = load64 s 192
+if x == 0 goto bad
+x = load64 ctx 56
+if x != 16384 goto bad
+addr = load64 s 136
+gen = load64 s 144
+level = load64 s 152
+if level == 0 goto bad
+if level > 7 goto bad
+lo = 0
+hi = 0xffffffffffffffff
+# cut visit ctx target slot addr gen level lo hi
+visit:
+fuel = load64 ctx 2232
+if fuel == 0 goto bad
+if fuel > 1024 goto bad
+fuel = fuel - 1
+store64 ctx fuel 2232
+node = call btNode ctx addr gen level 7
+if node == 0 goto bad
+if level == 0 goto leaf
+x = call bcChild node target lo hi gen slot
+if x != 1 goto bad
+addr = load64 slot
+gen = load64 slot 8
+lo = load64 slot 16
+hi = load64 slot 24
+level = level - 1
+goto visit
+leaf:
+x = call bcLeaf ctx node target lo hi
+if x != 1 goto bad
+store64 ctx lo 2216
+store64 ctx hi 2224
+return 1
+bad:
+return 0
+end
+
+# Only direct mode calls this helper. The active FS leaf must survive
+# the use of the metadata mirror windows, even on failure. The parent
+# stack, subvolume state, tail sector and compressed input stay in place.
+proc bcFetch ctx target
+local node saved slot ok x
+node = ctx + 0x30000
+saved = ctx + 0x8700000
+slot = saved + 16384
+x = call bfCopy saved node 16384
+ok = call bcDive ctx target slot
+x = call bfCopy node saved 16384
+if ok != 1 goto bad
+return 1
+bad:
+store64 ctx 65537 2192
+store64 ctx 0 2216
+store64 ctx 0 2224
+return 0
+end

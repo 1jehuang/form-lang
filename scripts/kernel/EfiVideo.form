@@ -42,10 +42,89 @@ bad:
 return 0
 end
 
+proc efiPhysical base bar bytes
+local bits stop limit
+bits = load64 base 240
+if bits < 36 goto bad
+if bits > 52 goto bad
+if bytes == 0 goto bad
+stop = bar + bytes
+if stop < bar goto bad
+if stop > 0x10000000000 goto bad
+limit = 1 << bits
+if stop > limit goto bad
+return 1
+bad:
+return 0
+end
+
+# Arena already checked by caller.
+proc efiPanel base mode
+local x info len bar size width height stride pitch bytes color stop
+x = call efiVideoRange base mode 40 7
+if x != 1 goto bad
+len = load32 mode
+x = load32 mode 4
+if x >= len goto bad
+info = load64 mode 8
+len = load64 mode 16
+if len < 36 goto bad
+x = call efiVideoRange base info len 3
+if x != 1 goto bad
+bar = load64 mode 24
+if bar < 0x80000000 goto bad
+if bar >= 0x10000000000 goto bad
+x = bar & 4095
+if x != 0 goto bad
+x = base + 0xc000000
+if bar < x goto bad
+size = load64 mode 32
+if size > 0x4000000 goto bad
+x = load32 info
+if x != 0 goto bad
+color = call efiVideoColor info
+if color == 0 goto bad
+width = load32 info 4
+if width < 640 goto bad
+if width > 4096 goto bad
+height = load32 info 8
+if height < 480 goto bad
+if height > 2160 goto bad
+stride = load32 info 32
+if stride < width goto bad
+if stride > 4096 goto bad
+pitch = stride * 4
+bytes = pitch * height
+if size < bytes goto bad
+x = call efiPhysical base bar bytes
+if x != 1 goto bad
+stop = bar + bytes
+if bar >= 0x100000000 goto high
+if bar >= 0xc0000000 goto middle
+if stop > 0xc0000000 goto bad
+goto ready
+middle:
+if stop > 0xe0000000 goto bad
+goto ready
+high:
+if stop > 0x10000000000 goto bad
+ready:
+store64 base bar 88
+store32 base pitch 96
+store32 base width 100
+store32 base height 104
+store64 base color 108
+store64 base 0x3150474b464d5246 120
+store32 base 4109
+return 1
+bad:
+return 0
+end
+
 # Genuine stable GOP-owned linear MMIO, at least 36 physical address bits.
 # UEFI 2.11 x64 §12.9.2. Assume stable readable records and firmware ABI.
 proc efiVideo boot base
-local x fn guid slot gop mode info len bar size width height stride pitch bytes color stop
+local x fn guid slot gop mode
 if base < 0x400000 goto bad
 if base > 0xb4000000 goto bad
 x = base & 4095
@@ -69,60 +148,8 @@ gop = load64 base 3088
 x = call efiVideoRange base gop 32 7
 if x != 1 goto bad
 mode = load64 gop 24
-x = call efiVideoRange base mode 40 7
-if x != 1 goto bad
-len = load32 mode
-x = load32 mode 4
-if x >= len goto bad
-info = load64 mode 8
-len = load64 mode 16
-if len < 36 goto bad
-x = call efiVideoRange base info len 3
-if x != 1 goto bad
-bar = load64 mode 24
-if bar < 0x80000000 goto bad
-if bar >= 0x1000000000 goto bad
-x = bar & 4095
-if x != 0 goto bad
-x = base + 0xc000000
-if bar < x goto bad
-size = load64 mode 32
-if size > 0x4000000 goto bad
-x = load32 info
-if x != 0 goto bad
-color = call efiVideoColor info
-if color == 0 goto bad
-width = load32 info 4
-if width < 640 goto bad
-if width > 4096 goto bad
-height = load32 info 8
-if height < 480 goto bad
-if height > 2160 goto bad
-stride = load32 info 32
-if stride < width goto bad
-if stride > 4096 goto bad
-pitch = stride * 4
-bytes = pitch * height
-if size < bytes goto bad
-stop = bar + bytes
-if bar >= 0x100000000 goto high
-if bar >= 0xc0000000 goto middle
-if stop > 0xc0000000 goto bad
-goto ready
-middle:
-if stop > 0xe0000000 goto bad
-goto ready
-high:
-if stop > 0x1000000000 goto bad
-ready:
-store64 base bar 88
-store32 base pitch 96
-store32 base width 100
-store32 base height 104
-store64 base color 108
-store64 base 0x3150474b464d5246 120
-store32 base 4109
-return 1
+x = call efiPanel base mode
+return x
 bad:
 return 0
 end

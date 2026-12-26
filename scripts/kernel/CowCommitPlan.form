@@ -1,0 +1,260 @@
+import Words
+
+# Four fresh metadata blocks. Keep all root items, but reset each rebuilt
+# leaf (extent, FS and free space) to a clean 101-byte header.
+def CvClone (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> R) (g next : V) : R :=
+  again g next (lit 0x0)
+
+def CvPrepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> R) (g next i : V) : R :=
+  let off := shl i (lit 0xe);
+  let src := plus (plus g (lit 0x4000)) off;
+  let dst := plus (plus g (lit 0x30000)) off;
+  let row := plus g (plus (shl i (lit 0x6)) (lit 0x2000));
+  let j := plus i (lit 0x1);
+  let tail := eq j (lit 0x4) (ret (lit 0x1)) (again g next j);
+  read64 row (lit 0x18) (fun (a : V) =>
+    let header := write64 dst (lit 0x30) a (write64 dst (lit 0x50) next tail);
+    eq i (lit 0x0) (copy dst src (lit 0x4000) (fun (u : V) => header)) (
+      zero dst (lit 0x4000) (fun (u : V) =>
+        copy dst src (lit 0x65) (fun (v : V) => write32 dst (lit 0x60) (lit 0x0) header))))
+
+def CvSum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> (V -> R) -> R) (p bytes : V) : R :=
+  crc (plus p (lit 0x20)) (sat bytes (lit 0x20)) (fun (x : V) =>
+    write32 p (lit 0x0) x (ret (lit 0x1)))
+
+def CvBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clone root seal extents : V -> V -> (V -> R) -> R)
+    (files : V -> V -> V -> (V -> R) -> R)
+    (free : V -> V -> (V -> R) -> R)
+    (copy backup : V -> V -> V -> (V -> R) -> R) (g next : V) : R :=
+  let pass := fun (op : (V -> R) -> R) (tail : R) =>
+    op (fun (v : V) => eq v (lit 0x1) tail (ret (lit 0x0)));
+  let at := fun (offset : W64) => plus g (lit offset);
+  let leaf := fun (p : V) (op : (V -> R) -> R) (tail : R) =>
+    pass op (seal p (lit 0x4000) (fun (u : V) => tail));
+  let info := at 0x40000;
+  let finish := copy info g (lit 0x1000) (fun (u : V) =>
+    pass (backup g info next) (seal info (lit 0x1000) ret));
+  pass (clone g next) (
+    leaf (at 0x30000) (root g next) (
+    leaf (at 0x34000) (extents g (at 0x34000)) (
+    leaf (at 0x38000) (files g (at 0x38000) next) (
+    leaf (at 0x3c000) (free g (at 0x3c000)) finish))))
+
+def CvAux (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (changed : V -> (V -> R) -> R)
+    (zero : V -> V -> (V -> R) -> R)
+    (put : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (sums : V -> V -> (V -> R) -> R)
+    (seal : V -> V -> (V -> R) -> R)
+    (item : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (g next : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let yes := ret one;
+  let cs := plus g (lit 0x18000);
+  let bg := plus g (lit 0x20000);
+  let finish := fun (p : V) (after : R) => seal p (lit 0x4000) (fun (unused : V) => after);
+  let header := fun (p : V) (off : W64) (after : R) =>
+    read64 g (lit off) (fun (a : V) => write64 p (lit 0x30) a (write64 p (lit 0x50) next after));
+  changed g (fun (moved : V) => eq moved z yes (
+    read64 g (lit 0x2808) (fun (bytes : V) =>
+    let group := item bg z (lit 0xd00000) (lit 0xc0) (lit 0x800000) (lit 0x18)
+      (fun (q : V) => eq q z no (write64 q z bytes (finish bg yes)));
+    let complete := finish cs (header bg 0x21d8 group);
+    let packed := read64 g (lit 0x2800) (fun (a : V) =>
+      put cs (lit 0xfffffffffffffff6) (lit 0x80) a (shr bytes (lit 0xa))
+        (fun (p : V) => eq p z no (sums g one (fun (ok : V) => eq ok one complete no))));
+    header cs 0x2158 (write32 cs (lit 0x60) z (
+      zero (plus cs (lit 0x65)) (lit 0x3f9b) (fun (u : V) => eq bytes z complete packed))))))
+
+def CvStage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (runs : V -> V -> V -> (V -> R) -> R)
+    (place : V -> V -> (V -> R) -> R)
+    (order : V -> (V -> R) -> R)
+    (build : V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (aux : V -> V -> (V -> R) -> R)
+    (verify check : V -> (V -> R) -> R)
+    (seal backup : V -> V -> (V -> R) -> R) (g spare next : V) : R :=
+  let pass := fun (op : (V -> R) -> R) (tail : R) =>
+    op (fun (v : V) => eq v (lit 0x1) tail (ret (lit 0x0)));
+  let put := fun (d s : V) (n : W64) (tail : R) =>
+    copy d s (lit n) (fun (u : V) => tail);
+  let alt := plus g (lit 0x40000);
+  let where := lit 0x4000000;
+  let finish := write64 alt (lit 0x30) where (
+    seal alt (lit 0x1000) (fun (u : V) => backup alt where ret));
+  pass (runs g spare next) (pass (place g next) (pass (order g) (pass (build g next) (
+    put spare g 0x2c000 (put spare alt 0x1000 (
+    put (plus spare (lit 0x4000)) (plus g (lit 0x30000)) 0x10000 (
+    pass (aux spare next) (pass (verify spare) (pass (check spare) finish)))))))))
+
+def CvDataGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (ok : V) (first stop : R) : R := eq ok (lit 0x1) first stop
+
+def CvBeforeLeaf : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (ok : V) (first stop : R) (P : R -> Prop)
+    (failure : forall (a b : R), P b -> P (eq ok (lit 0x1) a b)) (denied : P stop),
+    P (CvDataGate V R lit eq ok first stop)
+
+theorem cvBeforeLeafChecked : CvBeforeLeaf := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (ok : V) (first stop : R) (P : R -> Prop)
+    (failure : forall (a b : R), P b -> P (eq ok (lit 0x1) a b)) (denied : P stop) =>
+    failure first stop denied
+
+def CvBody (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io write : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (q g spare : V) : R :=
+  io q spare (lit 0x9) (fun (ok : V) =>
+    CvDataGate V R lit eq ok (again q g spare (lit 0x0)) (ret (lit 0x0)))
+
+def CvLeaf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io write : V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> R) (q g spare i : V) : R :=
+  let j := plus i (lit 0x1);
+  let tail := step g i (fun (k : V) => eq k (lit 0x8) (ret (lit 0x1)) (again q g spare k));
+  let row := plus g (plus (shl i (lit 0x6)) (lit 0x2000));
+  let leaf := plus spare (shl j (lit 0xe));
+  read64 row (lit 0x18) (fun (a : V) =>
+    write q leaf a (fun (ok : V) => eq ok (lit 0x1) tail (ret (lit 0x0))))
+
+# One data phase, then backup and primary. The callback of each operation
+# checks the status before issuing even the next fence.
+def CvFenceFlow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (body post : V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R) (q g spare : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stop := write64 q (lit 0x28) one (ret z);
+  let advance := fun (op : (V -> R) -> R) (next : R) =>
+    op (fun (ack : V) => eq ack one next stop);
+  let phase := fun (n : W64) (op : (V -> R) -> R) (next : R) =>
+    write64 q (lit 0x68) (lit n) (advance op (advance (post q (lit 0x7) z) next));
+  let done := write64 q (lit 0x68) z (write64 q (lit 0x60) spare
+    (write64 q (lit 0x70) g (ret one)));
+  phase 0x1 (body q g spare) (
+    phase 0x2 (page q (plus g (lit 0x40000)) (lit 0x4000) (lit 0x9)) (
+    phase 0x3 (page q spare (lit 0x10) (lit 0x9)) done))
+
+# Transfer arbitrary observations including failure prefixes. The payload
+# and both named root locations must each complete a distinct flush. This
+# specifies requested IO, not physical persistence of the underlying media.
+def CvFenceTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (body post : V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R) (q g spare : V) : R :=
+  let old := lit 0x0;
+  let ok := lit 0x1;
+  let fail := write64 q (lit 0x28) ok (ret old);
+  let check := fun (next status : V) => eq next status;
+  let ack := write64 q (lit 0x68) old (
+    write64 q (lit 0x60) spare (write64 q (lit 0x70) g (ret ok)));
+  let flush := post q (lit 0x7) old;
+  let write := lit 0x9;
+  let primary := write64 q (lit 0x68) (lit 0x3) (
+    page q spare (lit 0x10) write (fun (a : V) =>
+    check a ok (flush (fun (b : V) => check b ok ack fail)) fail));
+  let backup := write64 q (lit 0x68) (lit 0x2) (
+    page q (plus g (lit 0x40000)) (lit 0x4000) write (fun (a : V) =>
+    check a ok (flush (fun (b : V) => check b ok primary fail)) fail));
+  write64 q (lit 0x68) ok (body q g spare (fun (a : V) =>
+    check a ok (flush (fun (b : V) => check b ok backup fail)) fail))
+
+def CvFenceLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (body post : V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R) (q g spare : V)
+    (P : R -> Prop),
+  P (CvFenceTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    body post page q g spare) ->
+  P (CvFenceFlow V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    body post page q g spare)
+
+theorem CvFenceChecked : CvFenceLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (body post : V -> V -> V -> (V -> R) -> R)
+    (page : V -> V -> V -> V -> (V -> R) -> R) (q g spare : V)
+    (P : R -> Prop) (holds : P (CvFenceTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    body post page q g spare)) => holds
+
+def CvCommit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (verify check : V -> (V -> R) -> R)
+    (parse stage publish : V -> V -> V -> (V -> R) -> R)
+    (q data n next : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stop := ret z;
+  let need := fun (op : (V -> R) -> R) (tail : R) =>
+    op (fun (ok : V) => eq ok one tail stop);
+  let run := fun (g other : V) =>
+    read64 q (lit 0x40) (fun (epoch : V) => eq next (plus epoch one) (
+    need (verify g) (need (check g) (need (parse g data n) (need (stage g other next) (
+      publish q g other ret))))) stop);
+  let workspace := read64 q (lit 0x60) (fun (g : V) => eq g z stop (
+    read64 q (lit 0x70) (fun (other : V) => eq other z stop (
+      eq g other stop (run g other)))));
+  read64 q (lit 0x28) (fun (poison : V) => eq poison z (
+    read64 q (lit 0x68) (fun (phase : V) => eq phase z workspace stop)) stop)

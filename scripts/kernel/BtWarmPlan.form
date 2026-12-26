@@ -1,0 +1,40 @@
+import Words
+
+def bcCapacity : W64 := 0x10000
+theorem bcCapacityChecked : WSame bcCapacity 0x10000 := wSelf 0x10000
+
+# Even on overflow the failure arm cannot publish the paged mode.
+def bcSwitch (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (valid success : V) (publish refuse : R) : R :=
+  eq valid success publish refuse
+
+def BcAdmission : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (valid success : V) (publish refuse : R) (P : R -> Prop),
+  (forall (yes no : R), P no -> P (eq valid success yes no)) -> P refuse ->
+  P (bcSwitch V R eq valid success publish refuse)
+
+theorem bcAdmitChecked : BcAdmission :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (valid success : V) (publish refuse : R) (P : R -> Prop)
+    (miss : forall (yes no : R), P no -> P (eq valid success yes no))
+    (failed : P refuse) => miss publish refuse failed
+
+def BcWarm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (remember : V -> V -> V -> V -> (V -> R) -> R)
+    (ctx key p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let max := lit bcCapacity;
+  let add := remember ctx key p n;
+  let eager := add (fun (ok : V) => ret ok);
+  let publish := write64 ctx (lit 0x8a0) one (ret one);
+  let wide := write64 ctx (lit 0x890) z
+    (add (fun (ok : V) => bcSwitch V R eq ok one publish no));
+  read64 (plus ctx (lit 0x34000)) (lit 0xc0) (fun (catalog : V) =>
+    eq catalog z eager (read64 ctx (lit 0x890) (fun (used : V) =>
+      lt max used no (lt max (plus used (shr n (lit 0x2))) wide eager))))

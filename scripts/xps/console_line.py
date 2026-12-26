@@ -42,13 +42,15 @@ class Prompt:
 # A real shell in a systemd service.  Static contents on both systems;
 # only the monitor knows the expected line. No eval, exec of guest input,
 # or characters supplied on the serial or debug channels.
-COMMAND = b'''#!/bin/sh
+OPEN = b'''#!/bin/sh
 set -eu
 [ "$PPID" = 1 ] && [ "$$" -gt 1 ] || exit 1
 [ -c /dev/tty1 ] && [ -c /dev/tty0 ] || exit 1
 exec 3<>/dev/tty1 4<>/dev/tty0
 [ -t 3 ] && [ -t 4 ] || exit 1
-printf 'tty> ' >&3
+'''
+
+EDIT = b'''printf 'tty> ' >&3
 echo FORM TTY ARMED > /dev/console
 IFS= read -r answer <&3 || exit 1
 case "$answer" in [a-z][a-z][A-Z][a-z]) ;; *) exit 1 ;; esac
@@ -56,3 +58,5 @@ printf 'OK %s\n' "$answer" >&4
 printf 'FORM TTY LINE %s\n' "$answer" > /dev/console
 echo FORM CONTROL DONE > /dev/console
 '''
+
+COMMAND = OPEN + EDIT

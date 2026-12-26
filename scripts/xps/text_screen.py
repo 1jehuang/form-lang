@@ -38,11 +38,19 @@ def check(image: bytes, answer: str) -> dict:
     if (not isinstance(answer, str) or not re.fullmatch('[a-wyz]{2}[A-WYZ][a-wyz]', answer)
             or len(set(answer.lower())) != 4):
         raise ValueError('invalid terminal challenge')
+    return _check(image, ('tty> ' + answer, 'OK ' + answer))
+
+
+def prompt(image: bytes) -> dict:
+    """Only the prompt and background may be visible after the silent read."""
+    return _check(image, ('tty> ',))
+
+
+def _check(image, lines):
     if hashlib.sha256(_FONT).hexdigest() != _FONT_SHA256:
         raise ValueError('terminal font reference changed')
     width, height = geometry(image)
     raster = len(image) - width * height * 3
-    lines = ('tty> ' + answer, 'OK ' + answer)
     digest = hashlib.sha256()
     for y in range(400):
         line, dy = divmod(y, 16)

@@ -1,0 +1,122 @@
+import Words
+def Plan_wallPick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (span : V -> V -> V -> V -> (V -> R) -> R)
+    (base w handle query : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret one;
+  let success := fun (next : R) (status : V) => eq status z next bad;
+  let valid := fun (p n mask : V) (next : R) =>
+    span base p n mask (fun (ok : V) => eq ok one next bad);
+  let addr := fun (off : W64) => plus w (lit off);
+  let missing := lit 0xffffffffffffffff;
+  let signature := fun (io : V) =>
+    let idle := read16 w (lit 0x44) (fun (cmd : V) =>
+      eq (band cmd (lit 0x4)) z (ret io) bad);
+    let require := fun (off value : W64) (next : R) =>
+      read32 w (lit off) (fun (v : V) => eq v (lit value) next bad);
+    require 0x40 0x51b36 (require 0x58 0xc (require 0x5c 0x80 idle));
+  let config := fun (io f : V) => valid f one z
+    (write64 w (lit 0x40) z (write64 w (lit 0x58) z
+      (invoke f io (lit 0x2) z (lit 0x8) (addr 0x40) (success (signature io)))));
+  let location := fun (io : V) =>
+    let target := fun (bus dev fn : V) =>
+      eq bus z (eq dev (lit 0x9) (eq fn z (read64 io (lit 0x30) (config io))
+        (ret z)) (ret z)) (ret z);
+    let field := fun (off limit : W64) (next : V -> R) =>
+      read64 w (lit off) (fun (v : V) => lt (lit limit) v bad (next v));
+    read64 w (lit 0x20) (fun (seg : V) => eq seg z
+      (field 0x28 0xff (fun (bus : V) => field 0x30 0x1f (fun (dev : V) =>
+        field 0x38 0x7 (target bus dev)))) bad);
+  let locate := fun (io f : V) => valid f one z
+    (write64 w (lit 0x20) missing (write64 w (lit 0x28) missing
+    (write64 w (lit 0x30) missing (write64 w (lit 0x38) missing
+    (invoke f io (addr 0x20) (addr 0x28) (addr 0x30) (addr 0x38)
+      (success (location io)))))));
+  let interface := read64 w (lit 0x18) (fun (io : V) =>
+    valid io (lit 0xa0) (lit 0x7) (read64 io (lit 0x70) (locate io)));
+  write64 w (lit 0x18) z (invoke query handle w (addr 0x18) z z (success interface))
+
+def Plan_wallAttach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid pick : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (boot base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let bad := ret z;
+  let w := plus base (lit 0x11000);
+  let buf := plus w (lit 0x100);
+  let len := lit 0x10;
+  let cap := lit 0x400;
+  let mask := lit 0x7;
+  let check := fun (query n : V) => eq n z bad
+    (lt cap n bad (eq (band n mask) z (scan base w query buf n z) bad));
+  let collect := fun (locate query : V) =>
+    let start := invoke locate two w z (plus w len) buf (fun (status : V) =>
+      eq status z (read64 w len (check query)) bad);
+    write64 w z (lit 0x4ca568b84cf5b200)
+      (write64 w (lit 0x8) (lit 0x9a02503f3eb2ec9e) (write64 w len cap start));
+  let require := fun (next : R) (ok : V) => eq ok one next bad;
+  let services := fun (locate : V) => valid base locate one z (require
+    (read64 boot (lit 0x98) (fun (query : V) => valid base query one z
+      (require (collect locate query)))));
+  let ready := valid base boot (lit 0xf0) mask (require (read64 boot (lit 0xb0) services));
+  read64 base (lit 0xf0) (fun (bits : V) =>
+    lt bits (lit 0x28) bad (lt (lit 0x34) bits bad ready))
+
+# Duplicate selection is terminal regardless of the continuation.
+def wallKeep (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (chosen zero : V) (next bad : R) : R := eq chosen zero next bad
+
+def WallUnique : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (chosen zero : V) (next bad : R) (P : R -> Prop),
+    (forall (yes no : R), P no -> P (eq chosen zero yes no)) -> P bad ->
+    P (wallKeep V R eq chosen zero next bad)
+
+theorem wallUniqueChecked : WallUnique :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R) (chosen zero : V)
+    (next bad : R) (P : R -> Prop)
+    (occupied : forall (yes no : R), P no -> P (eq chosen zero yes no)) =>
+      occupied next bad
+
+def Plan_wallAttach_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid pick : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (base w query buf n chosen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let eight := lit 0x8;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let next := scan base w query (plus buf eight) (sat n eight);
+  let candidate := fun (io : V) => eq io z (next chosen)
+    (eq io one bad (wallKeep V R eq chosen z (next io) bad));
+  let inspect := fun (h : V) => eq h z bad (pick base w h query candidate);
+  let method := fun (offset : W64) (action : V -> R) =>
+    read64 chosen (lit offset) (fun (f : V) => valid base f one z
+      (fun (ok : V) => eq ok one (action f) bad));
+  let success := fun (next : R) (status : V) => eq status z next bad;
+  let scratch := lit 0x40;
+  let command := read16 w scratch (fun (cmd : V) =>
+    eq (band cmd (lit 0x6)) two (ret one) bad);
+  let confirm := method 0x30 (fun (f : V) => write64 w scratch z
+    (invoke f chosen one (lit 0x4) one (plus w scratch) (success command)));
+  let enable := method 0x78 (fun (f : V) =>
+    invoke f chosen two (lit 0x200) z z (success confirm));
+  eq n z (eq chosen z bad enable) (read64 buf z inspect)

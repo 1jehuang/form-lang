@@ -1,5 +1,6 @@
 """Disposable Linux reference guest for trusted synthetic XPS probes only."""
 from dataclasses import dataclass
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -9,11 +10,11 @@ import tempfile
 import time
 
 if __package__:
-    from . import scanout
+    from . import linux_nvme, scanout
     from .guest_build import run
     from .boot_volume import CMDLINE as _CMDLINE, DISPLAY_CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
 else:
-    import scanout
+    import linux_nvme, scanout
     from guest_build import run
     from boot_volume import CMDLINE as _CMDLINE, DISPLAY_CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
 
@@ -57,16 +58,32 @@ def _entry(obj):
     return data, permissions
 
 
-def newc(files: dict[str, bytes | Link | None]) -> bytes:
+def newc(files: dict[str, bytes | Link | None], *, groups=()) -> bytes:
     """Encode guest paths without extracting them. None is an explicit directory."""
-    return _member(files, console=True)[0]
+    return _member(files, console=True, groups=groups)[0]
 
 
-def _member(files, *, console):
+def _member(files, *, console, groups=(), projections=()):
+    if type(groups) is not tuple or type(console) is not bool:
+        raise ValueError('invalid hard-link groups or console setting')
     dirs = {'/dev'} if console else set()
     devices = {'/dev/console': (5, 1), '/dev/null': (1, 3)} if console else {}
     if not isinstance(files, dict) or len(files) > 4096:
         raise ValueError('expected at most 4096 files')
+    targets = ("/home", "/var/log")
+    if (type(projections) is not tuple or len(projections) > len(targets)
+            or console and projections
+            or any(type(p) is not str or p not in targets for p in projections)
+            or len(set(projections)) != len(projections)):
+        raise ValueError("invalid projections")
+    zones = tuple(p for p in targets if p in projections)
+    for p in zones:
+        if p not in files or _entry(files[p]) != (None, 0o755):
+            raise ValueError("expected explicit 0755 projection directory")
+
+    def zone(path):
+        return next((p for p in zones if path.startswith(p + "/")), None)
+
     leaves = {}
     for path, obj in files.items():
         if (not isinstance(path, str) or not path.startswith('/') or not path.isprintable()
@@ -88,17 +105,38 @@ def _member(files, *, console):
             parent = parent.rpartition('/')[0]
     if dirs.intersection(leaves) or dirs.intersection(devices):
         raise ValueError('non-directory parent')
-    if len(dirs) + len(leaves) + len(devices) > 8192:
+    if len(dirs) + len(leaves) + len(devices) > (4096 if zones else 8192):
         raise ValueError('too many archive entries')
 
+    links = {}
+    for group in groups:
+        if type(group) is not tuple or not 2 <= len(group) <= 128:
+            raise ValueError('expected 2..128 hard-link paths')
+        for path in group:
+            if (type(path) is not str or path in links or path not in leaves
+                    or type(leaves[path][0]) is not bytes or leaves[path] != leaves[group[0]]):
+                raise ValueError('expected disjoint identical regular files')
+            if zone(path) != zone(group[0]):
+                raise ValueError("hard links cannot cross projection boundaries")
+            links[path] = group
+
     out = bytearray()
+    first = {}
     ino = 0
 
     def emit(path, mode, data=b'', major=0, minor=0):
         nonlocal ino
         ino += 1
         name = path[1:].encode() + b'\0'
-        fields = (ino, mode, 0, 0, 2 if mode & 0o170000 == 0o40000 else 1, 0, len(data),
+        number = ino
+        count = 2 if mode & 0o170000 == 0o40000 else 1
+        if path in links:
+            group = links[path]
+            number = first.setdefault(group[0], ino)
+            count = len(group)
+            if number != ino:
+                data = b''
+        fields = (number, mode, 0, 0, count, 0, len(data),
                   0, 0, major, minor, len(name), 0)
         if len(out) + 110 + len(name) + len(data) + 6 > _LIMIT:
             raise ValueError('initramfs too large')
@@ -107,16 +145,17 @@ def _member(files, *, console):
             out.extend(chunk)
             out.extend(b'\0' * (-len(out) % 4))
 
-    for path in sorted(dirs, key=str.encode):
-        emit(path, 0o40000 | _entry(files.get(path))[1])
-    for path, dev in devices.items():
-        emit(path, 0o20600, b'', *dev)
-    for path in sorted(leaves, key=str.encode):
-        data, permissions = leaves[path]
-        if isinstance(data, Link):
-            emit(path, 0o120777, data.target.encode('ascii'))
-            continue
-        emit(path, 0o100000 | permissions, data)
+    for phase in (None, *zones):
+        for path in sorted((d for d in dirs if zone(d) == phase), key=str.encode):
+            emit(path, 0o40000 | _entry(files.get(path))[1])
+        for path, dev in devices.items():
+            emit(path, 0o20600, b'', *dev)
+        for path in sorted((f for f in leaves if zone(f) == phase), key=str.encode):
+            data, permissions = leaves[path]
+            if isinstance(data, Link):
+                emit(path, 0o120777, data.target.encode('ascii'))
+                continue
+            emit(path, 0o100000 | permissions, data)
     records = len(out)
     emit('/TRAILER!!!', 0)
     out.extend(b'\0' * (-len(out) % 512))
@@ -210,10 +249,28 @@ def boot_root(kernel, work, tree):
     return _launch(kernel, work, None, tree)
 
 
-def _boot_evidence(output, direct, *, display=False):
+def boot_nvme(kernel, work, tree, challenge):
+    """Same generated filesystem as Form; early drivers only in this Linux control."""
+    if not tree.selector or tree.selector != tree.fsid():
+        raise ValueError('expected live filesystem UUID')
+    if type(challenge) is not str or not re.fullmatch('[0-9a-f]{32}', challenge):
+        raise ValueError('invalid challenge')
+    archive = newc(linux_nvme.files(tree.selector))
+    _plain(archive)
+    if challenge.encode('ascii') in archive:
+        raise ValueError('root challenge in early archive')
+    return _launch(kernel, work, archive, tree), sha256(archive).hexdigest()
+
+
+def _boot_evidence(output, direct, *, display=False, nvme_uuid=None):
     if (b'BdsDxe: starting Boot' not in output or b'efi: EFI v' not in output or
             b'Linux version ' + os.uname().release.encode() + b' ' not in output):
         raise RuntimeError('missing matching Linux version or EFI evidence')
+    if nvme_uuid is not None:
+        if not direct or display:
+            raise ValueError('contradictory boot evidence requests')
+        linux_nvme.evidence(output, nvme_uuid)
+        return
     if direct:
         required = (b'/Pci(0x5,0x0)', b'Kernel command line: ' + ROOT_OPTIONS.encode(),
                     b'BTRFS info (device vda2):', b'VFS: Mounted root (btrfs filesystem) readonly',
@@ -231,6 +288,9 @@ def _boot_evidence(output, direct, *, display=False):
 
 def _launch(kernel, work, initrd, tree, *, keys=None, expected_bar=0x80000000):
     display = keys is not None
+    nvroot = tree is not None and initrd is not None
+    if display and tree is not None:
+        raise ValueError('unexpected root disk in display test')
     if kernel != _KERNEL or kernel.is_symlink() or not kernel.is_file():
         raise ValueError(f'expected installed {_KERNEL}')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -241,13 +301,15 @@ def _launch(kernel, work, initrd, tree, *, keys=None, expected_bar=0x80000000):
         if tree is None:
             _gpt(Path(tmp) / 'nvme.raw')
             populate(Path(tmp), image, initrd, display=display)
+        elif nvroot:
+            tree.populate_linux_nvme(Path(tmp), image, initrd)
         else:
             tree.populate(Path(tmp), image)
         cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults',
                '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max',
                '-smp', '1', '-m', '512M', '-nic', 'none', '-display', 'none',
                '-monitor', 'none', '-serial', 'file:serial' if display else 'stdio', '-no-reboot',
-               '-bios', _OVMF, *(NVME if tree is None else VIRTIO)]
+               '-bios', _OVMF, *(NVME if tree is None or nvroot else VIRTIO)]
         if display:
             _, screen = scanout.run(Path(tmp), cmd, 90, linux=True, keys=keys,
                                     expected_bar=expected_bar)
@@ -262,7 +324,7 @@ def _launch(kernel, work, initrd, tree, *, keys=None, expected_bar=0x80000000):
                               stdout=subprocess.PIPE) as child:
             try:
                 output = _serial(child.stdout)
-                _boot_evidence(output, tree is not None)
+                _boot_evidence(output, tree is not None, nvme_uuid=tree.selector if nvroot else None)
                 return output
             finally:
                 child.terminate()

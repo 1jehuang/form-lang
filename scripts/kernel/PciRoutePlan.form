@@ -1,0 +1,78 @@
+import Words
+
+# A second matching handle must abort, even if it reports the same
+# location. Specialize only the equality of the old selector with zero.
+def pciKeep (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (next : V -> V -> R)
+    (bad : R) (zero offset w chosen candidate : V) : R :=
+  eq chosen zero (read w offset (next candidate)) bad
+
+def PciUniqueLaw : Prop := forall (V R : Type1)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (next : V -> V -> R) (bad : R) (zero offset w chosen candidate : V)
+    (P : R -> Prop),
+  (forall (yes no : R), P no -> P (eq chosen zero yes no)) -> P bad ->
+  P (pciKeep V R eq read next bad zero offset w chosen candidate)
+
+theorem pciUniqueChecked : PciUniqueLaw :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (next : V -> V -> R)
+    (bad : R) (zero offset w chosen candidate : V) (P : R -> Prop)
+    (occupied : forall (yes no : R), P no -> P (eq chosen zero yes no))
+    (abort : P bad) => occupied (read w offset (next candidate)) bad abort
+
+# EFI_PCI_IO_PROTOCOL via LocateHandle(ByProtocol). The fixed handle
+# buffer lies outside the header used by each GetLocation and Pci.Read.
+def Plan_pciRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid pick : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (boot base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let bad := ret z;
+  let w := plus base (lit 0x11000);
+  let buf := plus w (lit 0x100);
+  let len := lit 0x10;
+  let cap := lit 0x400;
+  let mask := lit 0x7;
+  let check := fun (query n : V) => eq n z bad
+    (lt cap n bad (eq (band n mask) z (scan base w query buf n z z) bad));
+  let collect := fun (locate query : V) =>
+    let start := invoke locate two w z (plus w len) buf (fun (status : V) =>
+      eq status z (read64 w len (check query)) bad);
+    write64 w z (lit 0x4ca568b84cf5b200)
+      (write64 w (lit 0x8) (lit 0x9a02503f3eb2ec9e) (write64 w len cap start));
+  let require := fun (next : R) (ok : V) => eq ok one next bad;
+  let services := fun (locate : V) => valid base locate one z (require
+    (read64 boot (lit 0x98) (fun (query : V) => valid base query one z
+      (require (collect locate query)))));
+  let ready := valid base boot (lit 0xf0) mask (require (read64 boot (lit 0xb0) services));
+  write64 base (lit 0xe0) one (write64 base (lit 0xe8) z
+    (read64 base (lit 0xc8) (fun (source : V) => lt two source bad ready)))
+
+def Plan_pciRoute_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (valid pick : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (base w query buf n chosen bar : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let eight := lit 0x8;
+  let next := scan base w query (plus buf eight) (sat n eight);
+  let candidate := fun (slot : V) =>
+    let keep := pciKeep V R eq read64 next bad z (lit 0x58) w chosen slot;
+    let aligned := eq (band slot (lit 0xff)) z keep bad;
+    eq slot z (next chosen bar) (lt slot (lit 0x100) bad (lt (lit 0xffff00) slot bad aligned));
+  let inspect := fun (h : V) => eq h z bad (pick base w h query candidate);
+  let finish := write64 base (lit 0xe8) bar (write64 base (lit 0xe0) chosen (ret (lit 0x1)));
+  eq n z finish (read64 buf z inspect)

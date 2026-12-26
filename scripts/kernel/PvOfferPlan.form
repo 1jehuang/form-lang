@@ -1,6 +1,6 @@
 import Words
 
-# The hole above the identity map may contain a 32-bit or a high BAR.
+# Reserve exactly the region that later changes memory attributes.
 # A visible framebuffer is disjoint if either half-open span ends first.
 def PvPort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -11,17 +11,55 @@ def PvPort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let zero := lit 0x0;
   let deny := ret zero;
   let allow := ret (lit 0x1);
-  let endp := plus bar (lit 0x4000);
-  let screen := fun (f pitch height : V) =>
-    let limit := plus f (mul pitch height);
-    lt limit f deny (lt bar limit (lt f endp deny allow) allow);
-  let gop := read64 base (lit 0x58) (fun (f : V) =>
-    read32 base (lit 0x60) (fun (pitch : V) => read32 base (lit 0x68) (screen f pitch)));
-  let usable := read32 base zero (fun (flags : V) =>
-    eq flags (lit 0xd) allow (eq flags (lit 0x100d) gop deny));
-  let hole := lt bar (lit 0xe0000000) usable (lt bar (lit 0x100000000) deny usable);
+  let usable := fun (first endp : V) =>
+    let screen := fun (f pitch height : V) =>
+      let limit := plus f (mul pitch height);
+      lt limit f deny (lt first limit (lt f endp deny allow) allow);
+    let gop := read64 base (lit 0x58) (fun (f : V) =>
+      read32 base (lit 0x60) (fun (pitch : V) => read32 base (lit 0x68) (screen f pitch)));
+    read32 base zero (fun (flags : V) =>
+      eq flags (lit 0xd) allow (eq flags (lit 0x100d) gop deny));
+  let high := usable bar (plus bar (lit 0x4000));
+  let first := band bar (lit 0xffe00000);
+  let whole := lt first (plus base (lit 0xc000000)) deny
+    (usable first (plus first (lit 0x200000)));
+  let hole := lt bar (lit 0xc0000000) whole
+    (lt bar (lit 0xe0000000) high (lt bar (lit 0x100000000) deny high));
   eq (band bar (lit 0x3fff)) zero
-    (lt bar (lit 0xc0000000) deny (lt bar (lit 0x10000000000) hole deny)) deny
+    (lt bar (lit 0x80000000) deny (lt bar (lit 0x10000000000) hole deny)) deny
+
+# No stale BAR is passed to the aperture guard. The equality miss
+# premise is local to the freshly read pair, not a trust in firmware.
+def pvAgreed (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (check : V -> V -> (V -> R) -> R) (accept : V -> R)
+    (base observed expected : V) (reject : R) : R :=
+  eq expected observed (check base observed accept) reject
+
+def PvStale : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (check : V -> V -> (V -> R) -> R) (accept : V -> R)
+    (base observed expected : V) (reject : R) (P : R -> Prop),
+  (forall (yes no : R), P no -> P (eq expected observed yes no)) -> P reject ->
+  P (pvAgreed V R eq check accept base observed expected reject)
+
+theorem pvStaleChecked : PvStale :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (check : V -> V -> (V -> R) -> R) (accept : V -> R)
+    (base observed expected : V) (reject : R) (P : R -> Prop)
+    (miss : forall (yes no : R), P no -> P (eq expected observed yes no)) (fail : P reject) =>
+    miss (check base observed accept) reject fail
+
+def PvConfirm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (addr : V -> (V -> R) -> R) (port : V -> V -> (V -> R) -> R)
+    (base slot : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let take := fun (bar ok : V) => eq ok (lit 0x1) (ret bar) fail;
+  addr slot (fun (bar : V) => eq bar z fail (read64 base (lit 0xe8) (fun (expected : V) =>
+    pvAgreed V R eq port (take bar) base bar expected fail)))
 
 # Read both identity pages in order. A different controller is skipped;
 # the designated controller without the matching namespace is an error.
@@ -38,7 +76,8 @@ def PvAttach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let fail := ret (lit 0x57);
   let require := fun (next : R) (status : V) => eq status one next fail;
   let page := plus ctx (lit 0x85000);
-  let identify := submit ctx (lit 0x7) zero (require (secondary page (require (ret one))));
+  let accept := fun (g : V) => eq g one (ret g) (eq g (lit 0x2) (ret g) fail);
+  let identify := submit ctx (lit 0x7) zero (require (secondary page accept));
   let count := read32 page (lit 0x204) (fun (nn : V) => lt nn (lit 0x2) fail identify);
   let inspect := designated page (fun (ours : V) => eq ours zero (ret zero) count);
   enable ctx bar (require (submit ctx zero zero (require inspect)))
@@ -47,14 +86,17 @@ def PvAttach (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 def pvHandoff : W64 := 0x3130564e4d524f46
 theorem pvHandoffChecked : WSame pvHandoff (wOr 0x3130564e00000000 0x4d524f46) := wSelf pvHandoff
 
+def pvHandoff2 : W64 := 0x3230564e4d524f46
+theorem pvHandoffChecked2 : WSame pvHandoff2 (wOr 0x3230564e00000000 0x4d524f46) := wSelf pvHandoff2
+
 def PvOffer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (quiet : V -> (V -> R) -> R) (attach : V -> V -> (V -> R) -> R)
-    (bar : (V -> R) -> R) (command config off : V -> (V -> R) -> R)
-    (port : V -> V -> (V -> R) -> R) (base ctx : V) : R :=
+    (command config : V -> (V -> R) -> R) (confirm : V -> V -> (V -> R) -> R)
+    (off : V -> (V -> R) -> R) (base ctx : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bme := lit 0x4;
@@ -62,17 +104,21 @@ def PvOffer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let flag := lit 0xd0;
   let finish := ret z;
   let fail := ret (lit 0x57);
-  let clear := fun (out : R) => command z (fun (ignore : V) => out);
-  let stop := clear fail;
-  let found := fun (addr : V) =>
-    let publish := write64 base pair addr (write64 base flag (lit pvHandoff) finish);
-    let enabled := config bme (fun (pci : V) =>
+  let found := fun (slot addr : V) =>
+    let clear := fun (out : R) => command slot (fun (ignore : V) => out);
+    let stop := clear fail;
+    let request := bor slot bme;
+    let enabled := fun (tag : V) =>
+      let publish := write64 base pair addr (write64 base flag tag finish);
+      config request (fun (pci : V) =>
       eq (band pci (lit 0xffff)) (lit 0x406) publish stop);
     let retire := fun (status : V) => off addr (fun (ok : V) =>
-      eq ok one (eq status z (clear finish) (eq status one enabled stop)) stop);
+      eq ok one (eq status z (clear finish) (eq status one (enabled (lit pvHandoff))
+        (eq status (lit 0x2) (enabled (lit pvHandoff2)) stop))) stop);
     let begin := quiet ctx (fun (ignored : V) =>
-      command bme (fun (ignore : V) => attach ctx addr retire));
-    eq addr z finish (port base addr (fun (ok : V) => eq ok one begin fail));
-  let probe := bar found;
+      command request (fun (ignore : V) => attach ctx addr retire));
+    eq addr z fail begin;
+  let probe := read64 base (lit 0xe0) (fun (slot : V) =>
+    eq slot z finish (confirm base slot (found slot)));
   let eligible := fun (kind : V) => eq kind one probe (eq kind (lit 0x2) probe finish);
   write64 base flag z (write64 base pair z (read64 base (lit 0xc8) eligible))

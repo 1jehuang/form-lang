@@ -1,16 +1,72 @@
 """Real EFI rejection tests on disposable media. Run as a script to build and boot."""
+from dataclasses import replace
+from hashlib import sha256
 import os
 from pathlib import Path
 from random import Random
 from struct import pack_into
+import subprocess
 import tempfile
 from unittest.mock import patch
 from zlib import crc32
 
 if __package__:
     from . import btrfs_fixture, compare, efi_guest, guest_build, linux_control, root_media
+    from . import link_layout, linked_files, paged_fixture, paged_linux, punch_files, punch_layout
+    from . import nvme_topology, view_files, view_layout
 else:
     import btrfs_fixture, compare, efi_guest, guest_build, linux_control, root_media
+    import link_layout, linked_files, paged_fixture, paged_linux, punch_files, punch_layout
+    import nvme_topology, view_files, view_layout
+
+
+def transfer_challenge(work, loader, flat, files, receipt):
+    """Compare actual read commands for one disk, not just the decoded archive."""
+    # Leave enough incompressible data for a 16-page request even if the
+    # executable itself packs well, and finish with a partial page.
+    initrd = linux_control.newc({**files, '/payload': Random(977).randbytes((4 << 16) + 1345)})
+    if not len(initrd) % 4096:
+        raise AssertionError('expected a partial final sector')
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        parent = Path(tmp)
+        image = efi_guest.application(parent, loader, flat, initrd)
+        efi_guest.media(parent, image, initrd)
+        disk = parent / 'nvme.raw'
+        if disk.is_symlink() or not disk.is_file():
+            raise AssertionError('expected a private regular GPT')
+        before = disk.stat()
+        reference = None
+        for mdts in (1, 2, 3, 4):
+            # Keep the GPT, archive and loader identical. Only each VM's
+            # private snapshot may be writable; no second namespace here.
+            d = parent / str(mdts)
+            d.mkdir()
+            (d / 'nvme.raw').hardlink_to(disk)
+            cmd = nvme_topology.transfer(efi_guest._qemu(), mdts)
+            with (d / 'trace').open('xb+') as trace:
+                result = subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': str(d)},
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                        stderr=trace, timeout=120)
+                trace.seek(0)
+                pages = nvme_topology.pages(trace.read((1 << 20) + 1), mdts)
+            after = disk.stat()
+            if (result.stdout or before.st_size != after.st_size or
+                    before.st_mtime_ns != after.st_mtime_ns or before.st_ino != after.st_ino):
+                raise AssertionError('changed base image or unexpected emulator output')
+            with (d / 'serial').open('rb') as f:
+                nvme_topology.verify_transfer(f.read(8193))
+            with (d / 'wire').open('rb') as f:
+                wire = f.read(65537)
+            if len(wire) > 65536:
+                raise AssertionError('overlong transfer receipt')
+            observed = efi_guest.decode(wire, result.returncode)
+            expected = (b'', b'Form Kernel: x86_64\n\nForm Kernel: exit 0x0 \n')
+            if observed[:2] != receipt or observed[2:] != expected:
+                raise AssertionError('different PID 1 on limited controller')
+            if reference is not None and pages != reference:
+                raise AssertionError('different ordered GPT or Btrfs reads')
+            reference = pages
+            print('NVMe MDTS', mdts, 'matched', len(pages), 'pages', flush=True)
 
 
 def challenge(work, loader, flat, initrd):
@@ -176,7 +232,9 @@ def sibling_challenge(work, loader, flat, tree):
 _SUPERS = dict(A=65536, B=64 << 20, C=256 << 30)
 
 
-def _super_fault(d, bad_crc, conflict):
+def _super_fault(d, bad_crc, conflict, *, cache_loss=0):
+    if cache_loss and (bad_crc != 'A' or conflict or cache_loss not in (1, 2)):
+        raise AssertionError('unsupported free space tree fault')
     volume = compare.boot_volume
     first, count, size, head, tail = volume._layout(direct=True)
     start = (first + count) * 512
@@ -204,9 +262,16 @@ def _super_fault(d, bad_crc, conflict):
                     page[4:48] + page[56:] != pages.get('A', page)[4:48] + pages.get('A', page)[56:]):
                 raise AssertionError('unexpected original superblock ' + label)
             pages[label] = page
+        # For a capability fault leave the flags in A alone. Only B and C
+        # will be usable, with matching, valid CRCs but one missing bit.
+        if cache_loss and pages['A'][180] & 3 != 3:
+            raise AssertionError('fixture requires a valid free space tree')
         for label, page in pages.items():
             if label in bad_crc:
                 page[0] ^= 1
+            elif cache_loss:
+                page[180] ^= cache_loss
+                page[:4] = btrfs_fixture._crc(page[32:])
             elif label == 'C' and conflict:
                 if conflict == 'address':
                     page[48:56] = pages['B'][48:56]
@@ -239,17 +304,22 @@ def super_challenge(work, loader, flat, files, receipt):
     tree = root_media.prepare_system(root, files).by_uuid()
     populate = root_media.SystemTree.populate
 
-    def damaged(image, d, kernel):
-        if image is not tree or d.parent != root:
-            raise AssertionError('unexpected guest snapshot')
-        populate(image, d, kernel)
-        _super_fault(d, bad_crc, conflict)
+    def check(bad_crc, conflict, *, cache_loss=0, require_cache=False):
+        def damaged(image, d, kernel):
+            if image is not tree or d.parent != root:
+                raise AssertionError('unexpected guest snapshot')
+            populate(image, d, kernel)
+            _super_fault(d, bad_crc, conflict, cache_loss=cache_loss)
 
-    for bad_crc, conflict in (('', ''), ('A', ''), ('B', ''), ('C', ''),
-                              ('AB', ''), ('AC', ''), ('BC', ''),
-                              ('', 'metadata'), ('', 'address'), ('A', 'metadata')):
-        refuse = len(bad_crc) >= 2 or bool(conflict)
-        with patch.object(root_media.SystemTree, 'populate', damaged):
+        refuse = len(bad_crc) >= 2 or bool(conflict) or (require_cache and cache_loss != 0)
+        volume = compare.boot_volume
+        options = volume.ROOT_OPTIONS
+        if require_cache:
+            if options.count('rootflags=subvol=@ ') != 1:
+                raise AssertionError('different reference root options')
+            options = options.replace('subvol=@ ', 'subvol=@,space_cache=v2 ')
+        with (patch.object(root_media.SystemTree, 'populate', damaged),
+              patch.object(volume, 'ROOT_OPTIONS', options)):
             try:
                 result = efi_guest.boot_root(root, loader, flat, tree, nvme=True)
             except efi_guest.RootRejected as exc:
@@ -257,8 +327,230 @@ def super_challenge(work, loader, flat, files, receipt):
                     raise
             else:
                 if refuse or result[:2] != receipt:
-                    raise AssertionError(('unexpected superblock result', bad_crc, conflict))
-        print('Checked superblocks: bad CRC', bad_crc or '-', 'conflict', conflict or '-', flush=True)
+                    raise AssertionError(('unexpected superblock result', bad_crc, conflict,
+                                          cache_loss, require_cache))
+        print('Checked superblocks: bad CRC', bad_crc or '-', 'conflict', conflict or '-',
+              'cache loss', cache_loss, 'requested', require_cache, flush=True)
+
+    for bad_crc, conflict in (('', ''), ('A', ''), ('B', ''), ('C', ''),
+                              ('AB', ''), ('AC', ''), ('BC', ''),
+                              ('', 'metadata'), ('', 'address'), ('A', 'metadata')):
+        check(bad_crc, conflict)
+    # This reader never allocates. Dropping one of the v2 bits from B/C
+    # alone must not change the read result, but explicitly requesting v2
+    # must veto publication. Do not read capabilities from the failed A.
+    check('A', '', require_cache=True)
+    for bit in (1, 2):
+        check('A', '', cache_loss=bit)
+        check('A', '', cache_loss=bit, require_cache=True)
+
+
+def punch_challenge(work, loader, flat):
+    """Two real kernels, one logical statement and five distinct hole layouts."""
+    d = work / 'punch-control'
+    d.mkdir(mode=0o700)
+    tree, files = punch_files.create(d)
+    punch_files.receipt(linux_control.boot_root(linux_control._KERNEL, d, tree), files)
+    verify_sparse(d, loader, flat, tree, files)
+
+
+def verify_selectors(work, loader, flat, tree, files, ids):
+    """One Linux-written disk. Resolve @ by name, full ID, or both, never by default."""
+    volume = compare.boot_volume
+    original = volume.ROOT_OPTIONS
+    if original.count('rootflags=subvol=@ ') != 1 or linux_control.ROOT_OPTIONS != original:
+        raise AssertionError('different reference root options')
+    owner = ids[b'@']
+    sibling = ids[b'@home']
+    key = f'subvolid={owner}'
+    # Linux uses its built-in virtio driver and PARTUUID. Form uses NVMe
+    # and UUID. Both receive the exact same rootflags on the same bytes.
+    # The first list matches the filesystem-specific part of the XPS mount.
+    # Keep VFS flags outside rootflags; the outer root remains read-only.
+    hints = 'compress=zstd:3,ssd,discard=async,space_cache=v2'
+    for flags in ('subvol=/@', key, key + ',subvol=/@', 'subvol=@,' + key,
+                  hints + ',' + key + ',subvol=/@',
+                  'subvol=/@,space_cache=v2,ssd,compress=zstd:3,discard=async',
+                  key + ',ssd,subvol=@,discard=async', 'space_cache=v2,' + key):
+        options = original.replace('subvol=@ ', flags + ' ')
+        with (patch.object(volume, 'ROOT_OPTIONS', options),
+              patch.object(linux_control, 'ROOT_OPTIONS', options)):
+            control = linux_control.boot_root(linux_control._KERNEL, work, tree)
+            punch_files.receipt(control, files)
+            out, err, log = efi_guest.observe_root(work, loader, flat, tree.by_uuid(), nvme=True)
+        if err or log != b'Form Kernel: x86_64\n':
+            raise AssertionError('unexpected selector guest output')
+        punch_files.receipt(out, files)
+        print('Linux and Form agree on @:', flags, tree.digest, flush=True)
+
+    # Wrong identities pass the lexical parser but must not publish. A
+    # sibling, or a request matching only in its low 32 bits, is not @.
+    wrong = (f'subvolid={sibling}', f'subvol=/@,subvolid={ids[b"@log"]}',
+             f'subvolid={owner + (1 << 32)},subvol=@', 'subvolid=18446744073709551359',
+             f'{hints},subvol=@,subvolid={sibling}',
+             f'subvol=/@,{hints},subvolid={owner + (1 << 32)}')
+    malformed = (key + ',' + key, 'subvol=@,subvol=/@', key + ',', key + ',rw',
+                 f'subvolid=0{owner}', 'subvolid=255', 'subvolid=18446744073709551360',
+                 f'subvolid={owner + (1 << 64)}', key + ' rootflags=subvol=@',
+                 hints, ',' + key, key + ',,ssd', 'ssd,' + key + ',',
+                 key + ',subvol=/@,ssd,subvol=@', f'subvol=@,{key},ssd,{key}',
+                 key + ',ssdfoo', key + ',ssd=1', key + ',nossd',
+                 key + ',space_cache=v1', key + ',compress=zstd:30',
+                 key + ',discard=sync', key + ',noatime', key + ',nologreplay',
+                 key + ',' + hints + ',rw',
+                 *(f'{field},{key},{hints}' for field in hints.split(',')))
+    for flags in wrong + malformed:
+        options = original.replace('subvol=@ ', flags + ' ')
+        reason = 'disk subvolume' if flags in wrong else 'direct root options'
+        with patch.object(volume, 'ROOT_OPTIONS', options):
+            try:
+                efi_guest.boot_root(work, loader, flat, tree.by_uuid(), nvme=True)
+            except efi_guest.RootRejected as exc:
+                if exc.reason != reason:
+                    raise
+            else:
+                raise AssertionError('accepted invalid selector or policy: ' + flags)
+        print('Rejected before supervisor:', reason, flags, flush=True)
+
+
+def _read_fixture(tree):
+    if tree.length != compare.boot_volume.ROOT_BYTES:
+        raise ValueError('unexpected fixture root size')
+    with compare.boot_volume._regular(tree.partition, 'rb') as image:
+        raw = image.read(tree.length+1)
+    if len(raw) != tree.length or sha256(raw).hexdigest() != tree.digest:
+        raise ValueError('changed root fixture')
+    return raw
+
+
+def _reject_copy(work, loader, flat, tree, raw, damage, kind, reason):
+    # Keep independent expected bytes. Only the two-stripe metadata (or
+    # selected sector) and the disk digest may change on each private copy.
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        copy = Path(tmp) / 'root.btrfs'
+        data = bytearray(raw)
+        damage(data, kind)
+        with copy.open('xb') as image:
+            zero = bytes(1 << 20)
+            for at in range(0, len(data), len(zero)):
+                piece = data[at:at+len(zero)]
+                if piece == zero:
+                    image.seek(len(piece), 1)
+                else:
+                    image.write(piece)
+            image.truncate()
+        broken = root_media.SystemTree(copy, sha256(data).hexdigest(), tree.archive)
+        del data
+        try:
+            efi_guest.boot_root(work, loader, flat, broken.by_uuid(), nvme=True)
+        except efi_guest.RootRejected as exc:
+            if exc.reason != reason:
+                raise
+        else:
+            raise AssertionError('accepted damaged root: ' + kind)
+
+
+def verify_sparse(work, loader, flat, tree, files):
+    raw = _read_fixture(tree)
+    punch_layout.inspect(raw)
+    out, err, log = efi_guest.observe_root(work, loader, flat, tree.by_uuid(), nvme=True)
+    if err or log != b'Form Kernel: x86_64\n':
+        raise AssertionError('unexpected sparse guest output')
+    punch_files.receipt(out, files)
+    print('Read punched and preallocated files:', tree.digest, flush=True)
+    verify_selectors(work, loader, flat, tree, files, btrfs_fixture.subvolume_ids(raw))
+    for kind in ('under', 'due', 'short', 'backing', 'overlap', 'data'):
+        _reject_copy(work, loader, flat, tree, raw, punch_layout.damage, kind,
+                     'disk inode or data')
+        print('Rejected before supervisor: sparse', kind, flush=True)
+
+
+def verify_view_damage(work, loader, flat, tree, options):
+    raw = _read_fixture(tree)
+    view_layout.inspect(raw)
+    with patch.object(compare.boot_volume, 'ROOT_OPTIONS', options):
+        for fault, reason in view_layout.FAULTS.items():
+            _reject_copy(work, loader, flat, tree, raw, view_layout.damage, fault, reason)
+            print('Rejected before supervisor: projected', fault, flush=True)
+
+
+def view_challenge(work, loader, flat):
+    """One immutable disk, five independent declarations of visible trees."""
+    d = work / 'projected'
+    d.mkdir(mode=0o700)
+    tree, inputs, values = view_files.create(d)
+    volume = compare.boot_volume
+    base = volume.ROOT_OPTIONS
+    if base != linux_control.ROOT_OPTIONS or 'mount-extra' in base:
+        raise AssertionError('unexpected root options')
+    targets = view_files.TARGETS
+    fsid = tree.fsid()
+    home, log = (view_files.extra(fsid, p) for p in targets)
+    # Real Linux mounts on the same read-only root, not an initramfs
+    # with copies. The script requires ro and the three mountinfo roots.
+    options = f'{base} {log} {home}'
+    with (patch.object(volume, 'ROOT_OPTIONS', options),
+          patch.object(linux_control, 'ROOT_OPTIONS', options)):
+        result = linux_control.boot_root(linux_control._KERNEL, d, tree)
+        view_files.receipt(result, values, targets, linux=True)
+    for points in (targets[::-1], targets, targets[:1], targets[1:], ()):
+        archive = root_media.projected(*inputs, points)
+        if (archive == tree.archive) != (len(points) == 2):
+            raise AssertionError('unexpected projection order or extent')
+        suffix = ''.join(' ' + view_files.extra(fsid, p) for p in points)
+        with patch.object(volume, 'ROOT_OPTIONS', base + suffix):
+            viewed = replace(tree.by_uuid(), archive=archive)
+            out, err, trace = efi_guest.observe_root(d, loader, flat, viewed, nvme=True)
+        if err or trace != b'Form Kernel: x86_64\n':
+            raise AssertionError('unexpected projected guest output')
+        view_files.receipt(out, values, points)
+        print('Read selected views:', ('/', *points), tree.digest, flush=True)
+
+    def refuse(snapshot, flags, reason):
+        with patch.object(volume, 'ROOT_OPTIONS', base + ' ' + flags):
+            try:
+                efi_guest.boot_root(d, loader, flat, snapshot.by_uuid(), nvme=True)
+            except efi_guest.RootRejected as exc:
+                if exc.reason != reason:
+                    raise
+            else:
+                raise AssertionError('accepted inconsistent projections')
+        print('Rejected before supervisor:', reason, flags, flush=True)
+
+    other = ('1' if fsid[0] != '1' else '2') + fsid[1:]
+    for flags in (home + ' ' + home, log + ' ' + home + ' ' + log, 'rd.' + home,
+                  log.replace('ro,', 'rw,'), home.replace(fsid, other), log + ',ssd',
+                  home.replace('@home', '@log'), log.replace('/var/log', '/var'),
+                  home.replace('UUID=', 'PARTUUID='), home.replace('btrfs:', 'ext4:')):
+        refuse(tree, flags, 'disk subvolume')
+    # Leaving one tree out cannot satisfy the combined byte commitment.
+    refuse(tree, home, 'disk archive')
+    verify_view_damage(d, loader, flat, tree, options)
+    shadow = d / 'shadow'
+    shadow.mkdir(mode=0o700)
+    occupied = root_media.prepare(shadow, {**inputs[0], '/home/root-owned': b'private'})
+    refuse(occupied, view_files.extra(occupied.fsid(), '/home'), 'disk archive')
+
+
+def linked_challenge(work, loader, flat):
+    d = work / 'link-control'
+    d.mkdir(mode=0o700)
+    tree, content = linked_files.create(d)
+    linked_files.receipt(linux_control.boot_root(linux_control._KERNEL, d, tree), content)
+    verify_linked(d, loader, flat, tree, content)
+
+
+def verify_linked(work, loader, flat, tree, content):
+    raw = _read_fixture(tree)
+    link_layout.inspect(raw)
+    out, err, log = efi_guest.observe_root(work, loader, flat, tree.by_uuid(), nvme=True)
+    if err or log != b'Form Kernel: x86_64\n':
+        raise AssertionError('unexpected hard-link guest output')
+    linked_files.receipt(out, content)
+    print('Matched linked init, shared inode counts, modes and contents:', tree.digest, flush=True)
+    for kind, reason in link_layout.FAULTS.items():
+        _reject_copy(work, loader, flat, tree, raw, link_layout.damage, kind, reason)
+        print('Rejected before supervisor: hard link', kind, flush=True)
 
 
 def chunk_challenge(work, loader, flat):
@@ -273,9 +565,6 @@ def chunk_challenge(work, loader, flat):
 
 def verify_catalog(work, loader, flat, tree, nonce):
     volume = compare.boot_volume
-    populate = root_media.SystemTree.populate
-    first, count, size, start, end = volume._layout(direct=True)
-    base = (first + count) * 512
     with volume._regular(tree.partition, 'rb') as stream:
         geometry = compare.chunk_fixture.inspect(stream)
     out, err, log = efi_guest.observe_root(work, loader, flat, tree, nvme=True)
@@ -283,6 +572,41 @@ def verify_catalog(work, loader, flat, tree, nonce):
     if log != b'Form Kernel: x86_64\n':
         raise AssertionError('unexpected supervisor log')
     print('Booted allocated chunk tree:', geometry, live['after_cs'], flush=True)
+
+    _tree_faults(work, loader, flat, tree, compare.chunk_fixture,
+                 ('separator', 'generation', 'overlap', 'usage'), 'chunk', 'disk Btrfs')
+
+
+def paged_challenge(work, loader, flat):
+    """The selected data spans leaves on both sides of the former capacity."""
+    d = work / 'paged-control'
+    d.mkdir(mode=0o700)
+    tree, files = paged_linux.create(d)
+    paged_linux.receipt(linux_control.boot_root(linux_control._KERNEL, d, tree), files)
+    verify_paged(d, loader, flat, tree, files)
+
+
+def verify_paged(work, loader, flat, tree, files):
+    with compare.boot_volume._regular(tree.partition, 'rb') as stream:
+        geometry = paged_fixture.inspect(stream)
+    selected = tree.by_uuid()
+    out, err, log = efi_guest.observe_root(work, loader, flat, selected, nvme=True)
+    if err or log != b'Form Kernel: x86_64\n':
+        raise AssertionError('unexpected paged guest output')
+    paged_linux.receipt(out, files)
+    print('Read checksummed files:', tree.digest, geometry, flush=True)
+    _tree_faults(work, loader, flat, selected, paged_fixture,
+                 ('pivot', 'generation', 'packing', 'key', 'checksum', 'data'),
+                 'checksum', 'disk inode or data')
+
+
+def _tree_faults(work, loader, flat, tree, fixture, cases, name, reason):
+    volume = compare.boot_volume
+    populate = root_media.SystemTree.populate
+    first, count, size, start, end = volume._layout(direct=True)
+    base = (first + count) * 512
+    if tree.length != root_media.system_bytes() or base + tree.length > size - len(end):
+        raise AssertionError('unexpected wide partition')
 
     def corrupt(image, d, kernel):
         populate(image, d, kernel)
@@ -301,20 +625,26 @@ def verify_catalog(work, loader, flat, tree, nonce):
                 if disk.write(new) != len(new):
                     raise AssertionError('short fault write')
 
-    for case in ('separator', 'generation', 'overlap', 'usage'):
+    for case in cases:
         with volume._regular(tree.partition, 'rb') as stream:
-            edits = compare.chunk_fixture.edits(stream, case)
-        if len(edits) != 2 or edits[0][0] == edits[1][0] or edits[0][1:] != edits[1][1:]:
+            edits = fixture.edits(stream, case)
+        raw = case == 'data'
+        width = 4096 if raw else 16384
+        if (len(edits) != (1 if raw else 2) or any(
+                pos < 0 or pos % 4096 or pos + width > tree.length or len(old) != width
+                for pos, old, new in edits)):
+            raise AssertionError('unexpected fault shape')
+        if not raw and (abs(edits[0][0] - edits[1][0]) < width or edits[0][1:] != edits[1][1:]):
             raise AssertionError('expected two distinct mirror locations')
         with patch.object(root_media.SystemTree, 'populate', corrupt):
             try:
                 efi_guest.boot_root(work, loader, flat, tree, nvme=True)
             except efi_guest.RootRejected as exc:
-                if exc.reason != 'disk Btrfs':
+                if exc.reason != reason:
                     raise
             else:
-                raise AssertionError('accepted bad chunk tree: ' + case)
-        print('Rejected before supervisor: chunk', case, flush=True)
+                raise AssertionError('accepted bad ' + name + ' tree: ' + case)
+        print('Rejected before supervisor:', name, case, flush=True)
 
 
 def direct_challenge(work, loader, flat, files, receipt):
@@ -531,7 +861,14 @@ def early_challenge(work, loader, flat, archive, receipt):
             raise AssertionError('different guest output with the early archive')
     # Correct carrier digest even for these malformed boundaries. Reject
     # them in the loader, not on a downstream user-space parse error.
+    # Don't let a regular-file group straddle the discarded early trailer.
+    at = member.index(b'early_cpio\0') - 110 + 38
+    if at < 38 or member[at:at+8] != b'00000001':
+        raise AssertionError('wrong early nlink anchor')
+    counts = [(joined[:at] + n + joined[at+8:], output[:at] + n + output[at+8:],
+               'Zstandard frame') for n in (b'00000000', b'00000002')]
     for carrier, expanded, reason in (
+            *counts,
             (joined[:54] + b'ffffffff' + joined[62:], output, 'Zstandard frame'),
             (joined[:cut+121] + b'!' + joined[cut+122:], output, 'Zstandard frame'),
             (joined[:len(member)+3], output, 'Zstandard frame'),
@@ -595,6 +932,7 @@ def main():
             raise AssertionError('healthy image did not start the PID 1 client')
         if efi_guest.boot(work, loader, flat, initrd)[:2] != (status, out):
             raise AssertionError('different boot manager and bare disk results')
+        transfer_challenge(work, loader, flat, files, (status, out))
         init_challenge(work, loader, flat, files, (status, out))
         subvolume_challenge(work, loader, flat, initrd, (status, out))
         compressed_challenge(work, loader, flat, initrd, (status, out))
@@ -602,6 +940,10 @@ def main():
         direct_challenge(work, loader, flat, files, (status, out))
         super_challenge(work, loader, flat, files, (status, out))
         chunk_challenge(work, loader, flat)
+        punch_challenge(work, loader, flat)
+        linked_challenge(work, loader, flat)
+        view_challenge(work, loader, flat)
+        paged_challenge(work, loader, flat)
         firmware_challenge(work, loader, flat, initrd)
         challenge(work, loader, flat, initrd)
 

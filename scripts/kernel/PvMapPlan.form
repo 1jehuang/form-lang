@@ -70,6 +70,32 @@ def PvInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   write pd z (link (lit 0x35000)) (
   write slot z (link (lit 0x34000)) (flush (fun (c : V) => ret q))))))))))
 
+# A failed retirement never reaches even the first initializing store.
+# The miss premise is local to the returned status and exactly 1.
+def pvAfterHide (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (hide : V -> V -> V -> (V -> R) -> R) (info bar slot : V)
+    (install bad : R) : R :=
+  hide info bar slot (fun (x : V) => eq x (lit 0x1) install bad)
+
+def PvHidden : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (hide : V -> V -> V -> (V -> R) -> R)
+    (info bar slot : V) (install bad : R) (miss : V -> Prop) (Safe : R -> Prop),
+  (forall (k : V -> R), (forall (x : V), miss x -> Safe (k x)) ->
+    Safe (hide info bar slot k)) ->
+  (forall (x : V) (yes no : R), miss x -> Safe no -> Safe (eq x (lit 0x1) yes no)) ->
+  Safe bad -> Safe (pvAfterHide V R lit eq hide info bar slot install bad)
+
+theorem PvHiddenChecked : PvHidden :=
+  fun (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (hide : V -> V -> V -> (V -> R) -> R)
+    (info bar slot : V) (install bad : R) (miss : V -> Prop) (Safe : R -> Prop)
+    (next : forall (k : V -> R), (forall (x : V), miss x -> Safe (k x)) ->
+      Safe (hide info bar slot k))
+    (refuse : forall (x : V) (yes no : R), miss x -> Safe no -> Safe (eq x (lit 0x1) yes no))
+    (fail : Safe bad) =>
+    next (fun (x : V) => eq x (lit 0x1) install bad)
+      (fun (x : V) (hx : miss x) => refuse x install bad hx fail)
+
 def PvWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -77,24 +103,26 @@ def PvWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (flush : (V -> R) -> R) (zero : V -> V -> (V -> R) -> R)
     (frame : V -> V -> (V -> R) -> R) (vacant : (V -> R) -> R)
+    (hide : V -> V -> V -> (V -> R) -> R)
     (info bar : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
   let base := band info (lit 0xffffffff);
   let upper := shr (plus base (lit 0xbf00000)) (lit 0xa);
   let ready := vacant (fun (slot : V) => eq slot z bad
-    (PvInstall V R lit ret plus band bor write64 zero flush info bar slot));
+    (pvAfterHide V R lit eq hide info bar slot
+      (PvInstall V R lit ret plus band bor write64 zero flush info bar slot) bad));
   let check := frame info bar (fun (v : V) => eq v z bad ready);
   let arena := read32 info (lit 0x8) (fun (u : V) => eq u upper (
     read32 info z (fun (flags : V) => eq flags (lit 0xd) ready
       (eq flags (lit 0x100d) check bad))) bad);
-  # Aligned starts strictly below an aligned bound fit the full 8 KiB.
+  # Aligned starts strictly below an aligned bound fit the full 16 KiB.
   lt base (lit 0x400000) bad (
   lt (lit 0xb4000000) base bad (
   eq (band base (lit 0xfff)) z (
   eq info (plus base (lit 0xffff800000000000)) (
-  eq (band bar (lit 0x1fff)) z (
-  lt bar (lit 0xc0000000) bad (
+  eq (band bar (lit 0x3fff)) z (
+  lt bar (lit 0x80000000) bad (
   lt bar (lit 0x10000000000) (
   lt bar (lit 0xe0000000) arena (lt bar (lit 0x100000000) bad arena)) bad)) bad) bad) bad))
 

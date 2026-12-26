@@ -33,14 +33,14 @@ theorem efiWindowCopies : EfiWindowCopies :=
 # leave is the recoverable path only. Firmware owns non-returning transfers.
 def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (add mask : V -> V -> V)
-    (read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (narrow read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
     (probe : V -> V -> V -> V -> (V -> R) -> R)
-    (leave : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (call : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
     (options : V -> V -> V -> (V -> R) -> R)
     (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
     (stage table : V -> V -> V -> (V -> R) -> R)
-    (video : V -> V -> (V -> R) -> R) (handle system bundle work : V) : R :=
+    (video route : V -> V -> (V -> R) -> R) (handle system bundle work : V) : R :=
   let z := lit 0x0;
   let bad := ret (lit 0x8000000000000002);
   let full := ret (lit 0x8000000000000009);
@@ -53,12 +53,19 @@ def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       call free actual count z z z (fun (status : V) => full));
     let accept := fun (base : V) =>
       let both := call free base highPages z z z (fun (status : V) => undo);
+      # A missing platform declaration has a distinct EFI status. Both
+      # reservations are still returned, high then low, on this path.
+      let unsupported := call free base highPages z z z (fun (a : V) =>
+        read work z (fun (p : V) => call free p count z z z (fun (b : V) => ret (lit 0x8000000000000003))));
       let ready := ramdisk firmware (add base (lit 0x11000)) (add base (lit 0x111000)) len
           (fun (ram : V) => probe firmware base len ram (fun (result : V) =>
-            put base (lit 0xc8) result (video firmware base (fun (v : V) =>
-              leave handle work base get exit (fun (b : V) => both)))));
+            put base (lit 0xc8) result (route firmware base (fun (location : V) =>
+              video firmware base (fun (v : V) =>
+                leave handle work base get exit system (fun (b : V) => eq b (lit 0x2) unsupported both))))));
       let run := stage base bundle len (fun (a : V) =>
-        options firmware handle base (fun (v : V) => eq v (lit 0x1) ready both));
+        narrow work (lit 0x28) (fun (width : V) =>
+          put base (lit 0xf0) width
+            (options firmware handle base (fun (v : V) => eq v (lit 0x1) ready both))));
       lt base (lit 0x400000) both (lt (lit 0xb4000000) base both
         (eq (mask base (lit 0xfff)) z run both));
     let high := put work slot (lit 0xbfffffff)
@@ -76,7 +83,7 @@ def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         require (lit 0x38) (fun (g : V) => require (lit 0xe8) (allocate len boot a f g)))));
   let header := fun (len extent : V) =>
     let endPtr := add bundle extent;
-    let start := validated system (lit 0x5453595320494249) (lit 0x68)
+    let start := validated system (lit 0x5453595320494249) (lit 0x78)
       (read system (lit 0x60) (services len));
     eq extent (lit 0x200058) (lt endPtr bundle bad
       (lt (lit 0x100000000) endPtr bad start)) bad;
@@ -90,16 +97,16 @@ def EfiWindowAdmission : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (probe : V -> V -> V -> V -> (V -> R) -> R)
-    (leave : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (invoke : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
     (options : V -> V -> V -> (V -> R) -> R)
     (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
     (stage table : V -> V -> V -> (V -> R) -> R)
-    (video : V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop),
-  P (EfiWindowTree V R lit ret eq lt plus band read64 write64 probe leave invoke options ramdisk stage table video handle system bundle work) ->
+    (video route : V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop),
+  P (EfiWindowTree V R lit ret eq lt plus band read32 read64 write64 probe leave invoke options ramdisk stage table video route handle system bundle work) ->
   P (Plan_efiLoad V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    probe leave invoke options ramdisk stage table video handle system bundle work)
+    probe leave invoke options ramdisk stage table video route handle system bundle work)
 
 theorem efiWindowAdmission : EfiWindowAdmission :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -108,10 +115,168 @@ theorem efiWindowAdmission : EfiWindowAdmission :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (probe : V -> V -> V -> V -> (V -> R) -> R)
-    (leave : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (invoke : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
     (options : V -> V -> V -> (V -> R) -> R)
     (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
     (stage table : V -> V -> V -> (V -> R) -> R)
-    (video : V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop)
-    (h : P (EfiWindowTree V R lit ret eq lt plus band read64 write64 probe leave invoke options ramdisk stage table video handle system bundle work)) => h
+    (video route : V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop)
+    (h : P (EfiWindowTree V R lit ret eq lt plus band read32 read64 write64 probe leave invoke options ramdisk stage table video route handle system bundle work)) => h
+
+# Status 1 is the only result fit to accompany an exit key. For arbitrary
+# interpretations of the two checks, their two positive replies concern
+# exactly the same (buffer, byte count, stride). No board walk on an
+# unapproved map. Neither interpretation is assumed to return success.
+def EfiBoardBound : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inventory : V -> V -> V -> (V -> R) -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (board : V -> V -> V -> V -> (V -> R) -> R) (get work buffer system : V)
+    (P : R -> Prop) (Equal : V -> V -> Prop) (Owned Allowed : V -> V -> V -> Prop)
+    (no : P (ret (lit 0x0))) (unknown : P (ret (lit 0x2)))
+    (onEq : forall (a b : V) (r s : R), (Equal a b -> P r) -> P s -> P (eq a b r s))
+    (onLt : forall (a b : V) (r s : R), P r -> P s -> P (lt a b r s))
+    (onRem : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (rem a b k))
+    (onGet : forall (k : V -> R), (forall (x : V), P (k x)) ->
+      P (write64 work (lit 0x10) (lit 0x10000) (write64 work (lit 0x18) (lit 0x0)
+        (write64 work (lit 0x20) (lit 0x0) (write32 work (lit 0x28) (lit 0x0)
+          (invoke get (plus work (lit 0x10)) buffer (plus work (lit 0x18))
+            (plus work (lit 0x20)) (plus work (lit 0x28)) k))))))
+    (onWord : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 work off k))
+    (onVersion : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read32 work (lit 0x28) k))
+    (own : forall (n d : V) (k : V -> R), (forall (x : V), Owned n d x -> P (k x)) ->
+      P (inventory buffer n d k))
+    (inspect : forall (n d v : V) (k : V -> R), Owned n d v -> Equal v (lit 0x1) ->
+      (forall (x : V), Allowed n d x -> P (k x)) -> P (board system buffer n d k))
+    (grant : forall (n d v x : V), Owned n d v -> Equal v (lit 0x1) -> Allowed n d x ->
+      Equal x (lit 0x1) -> P (ret (lit 0x1))),
+    P (Plan_efiSnapshot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 inventory invoke board get work buffer system)
+
+theorem efiBoardBound : EfiBoardBound := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inventory : V -> V -> V -> (V -> R) -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (board : V -> V -> V -> V -> (V -> R) -> R) (get work buffer system : V)
+    (P : R -> Prop) (Equal : V -> V -> Prop) (Owned Allowed : V -> V -> V -> Prop)
+    (no : P (ret (lit 0x0))) (unknown : P (ret (lit 0x2)))
+    (onEq : forall (a b : V) (r s : R), (Equal a b -> P r) -> P s -> P (eq a b r s))
+    (onLt : forall (a b : V) (r s : R), P r -> P s -> P (lt a b r s))
+    (onRem : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (rem a b k))
+    (onGet : forall (k : V -> R), (forall (x : V), P (k x)) ->
+      P (write64 work (lit 0x10) (lit 0x10000) (write64 work (lit 0x18) (lit 0x0)
+        (write64 work (lit 0x20) (lit 0x0) (write32 work (lit 0x28) (lit 0x0)
+          (invoke get (plus work (lit 0x10)) buffer (plus work (lit 0x18))
+            (plus work (lit 0x20)) (plus work (lit 0x28)) k))))))
+    (onWord : forall (off : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read64 work off k))
+    (onVersion : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read32 work (lit 0x28) k))
+    (own : forall (n d : V) (k : V -> R), (forall (x : V), Owned n d x -> P (k x)) ->
+      P (inventory buffer n d k))
+    (inspect : forall (n d v : V) (k : V -> R), Owned n d v -> Equal v (lit 0x1) ->
+      (forall (x : V), Allowed n d x -> P (k x)) -> P (board system buffer n d k))
+    (grant : forall (n d v x : V), Owned n d v -> Equal v (lit 0x1) -> Allowed n d x ->
+      Equal x (lit 0x1) -> P (ret (lit 0x1))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let cap := lit 0x10000;
+  let finish := fun (x : V) => eq x one (ret one) (ret (lit 0x2));
+  let permit := fun (n d v : V) => eq v one (board system buffer n d finish) bad;
+  let visit := fun (n d : V) => inventory buffer n d (permit n d);
+  let safe := fun (n d : V) => own n d (permit n d) (fun (v : V) (h : Owned n d v) =>
+    onEq v one (board system buffer n d finish) bad (fun (q : Equal v one) =>
+      inspect n d v finish h q (fun (x : V) (a : Allowed n d x) =>
+        onEq x one (ret one) (ret (lit 0x2)) (grant n d v x h q a) unknown)) no);
+  let branch := fun (x y : V) (r : R) (yes : P r) => onEq x y r bad (fun (q : Equal x y) => yes) no;
+  let tail := fun (n d r : V) => eq r z (visit n d) bad;
+  let aligned := fun (d : V) => band d (lit 0x7);
+  let rows := fun (n d : V) => eq (aligned d) z (rem n d (tail n d)) bad;
+  let stride := fun (n d : V) => lt d (lit 0x28) bad (rows n d);
+  let split := fun (n d : V) => onLt d (lit 0x28) bad (rows n d) no
+    (branch (aligned d) z (rem n d (tail n d)) (onRem n d (tail n d)
+      (fun (r : V) => branch r z (visit n d) (safe n d))));
+  let bounded := fun (n : V) => lt cap n bad (read64 work (lit 0x20) (stride n));
+  let bytes := fun (n : V) => eq n z bad (bounded n);
+  let checked := fun (n : V) => onEq n z bad (bounded n) (fun (q : Equal n z) => no)
+    (onLt cap n bad (read64 work (lit 0x20) (stride n)) no (onWord (lit 0x20) (stride n) (split n)));
+  let size := read64 work (lit 0x10) bytes;
+  let version := fun (v : V) => eq v one size bad;
+  let test := read32 work (lit 0x28) version;
+  onGet (fun (status : V) => eq status z test bad) (fun (status : V) => branch status z test
+    (onVersion version (fun (v : V) => branch v one size (onWord (lit 0x10) bytes checked))))
+
+# Both attempts use a key read after a successful snapshot of this board.
+# Separate rules for pre-exit rejection and post-exit refusal: the second
+# failure cannot unwind allocations through the old boot services.
+def EfiGuardKeys : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fail : V -> (V -> R) -> R) (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> (V -> R) -> R) (snapshot : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : (V -> R) -> R) (admit : V -> (V -> R) -> R) (handle work base get leave system : V)
+    (P : R -> Prop) (Invalid : R -> Prop)
+    (before : P (ret (lit 0x0))) (deny : P (ret (lit 0x2)))
+    (halt : Invalid (stop (fun (ignored : V) => ret (lit 0x0))))
+    (enter : P (admit base (fun (err : V) => eq err (lit 0x0)
+      (jump base (fun (x : V) => stop (fun (y : V) => ret (lit 0x0))))
+      (fail err (fun (x : V) => stop (fun (y : V) => ret (lit 0x0)))))))
+    (onSuccess : forall (status : V) (a b : R), P a -> Invalid b -> P (eq status (lit 0x0) a b))
+    (onStale : forall (status : V) (a b : R), P a -> Invalid b ->
+      Invalid (eq status (lit 0x8000000000000002) a b))
+    (onStart : forall (a b : R) (k : V -> R), P a -> P b -> (forall (s : V), P (k s)) ->
+      P (snapshot get work (plus base (lit 0x1000)) system (fun (x : V) =>
+        eq x (lit 0x0) a (eq x (lit 0x1) (read64 work (lit 0x18) (fun (key : V) =>
+          invoke leave handle key (lit 0x0) (lit 0x0) (lit 0x0) k)) b))))
+    (onRetry : forall (a : R) (k : V -> R), Invalid a -> (forall (s : V), P (k s)) ->
+      P (snapshot get work (plus base (lit 0x1000)) system (fun (x : V) =>
+        eq x (lit 0x0) a (eq x (lit 0x1) (read64 work (lit 0x18) (fun (key : V) =>
+          invoke leave handle key (lit 0x0) (lit 0x0) (lit 0x0) k)) a)))),
+    P (Plan_efiEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fail invoke jump snapshot stop admit handle work base get leave system)
+
+theorem efiGuardKeys : EfiGuardKeys := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fail : V -> (V -> R) -> R) (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> (V -> R) -> R) (snapshot : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : (V -> R) -> R) (admit : V -> (V -> R) -> R) (handle work base get leave system : V)
+    (P : R -> Prop) (Invalid : R -> Prop)
+    (before : P (ret (lit 0x0))) (deny : P (ret (lit 0x2)))
+    (halt : Invalid (stop (fun (ignored : V) => ret (lit 0x0))))
+    (enter : P (admit base (fun (err : V) => eq err (lit 0x0)
+      (jump base (fun (x : V) => stop (fun (y : V) => ret (lit 0x0))))
+      (fail err (fun (x : V) => stop (fun (y : V) => ret (lit 0x0)))))))
+    (onSuccess : forall (status : V) (a b : R), P a -> Invalid b -> P (eq status (lit 0x0) a b))
+    (onStale : forall (status : V) (a b : R), P a -> Invalid b ->
+      Invalid (eq status (lit 0x8000000000000002) a b))
+    (onStart : forall (a b : R) (k : V -> R), P a -> P b -> (forall (s : V), P (k s)) ->
+      P (snapshot get work (plus base (lit 0x1000)) system (fun (x : V) =>
+        eq x (lit 0x0) a (eq x (lit 0x1) (read64 work (lit 0x18) (fun (key : V) =>
+          invoke leave handle key (lit 0x0) (lit 0x0) (lit 0x0) k)) b))))
+    (onRetry : forall (a : R) (k : V -> R), Invalid a -> (forall (s : V), P (k s)) ->
+      P (snapshot get work (plus base (lit 0x1000)) system (fun (x : V) =>
+        eq x (lit 0x0) a (eq x (lit 0x1) (read64 work (lit 0x18) (fun (key : V) =>
+          invoke leave handle key (lit 0x0) (lit 0x0) (lit 0x0) k)) a)))) =>
+  let z := lit 0x0;
+  let late := stop (fun (x : V) => ret z);
+  let pass := admit base (fun (err : V) => eq err z
+    (jump base (fun (x : V) => late)) (fail err (fun (x : V) => late)));
+  let last := fun (s : V) => eq s z pass late;
+  let again := snapshot get work (plus base (lit 0x1000)) system (fun (x : V) =>
+    eq x z late (eq x (lit 0x1) (read64 work (lit 0x18) (fun (key : V) =>
+      invoke leave handle key z z z last)) late));
+  let retry := onRetry late last halt (fun (s : V) => onSuccess s pass late enter halt);
+  let reject := fun (s : V) => eq s (lit 0x8000000000000002) again late;
+  onStart (ret z) (ret (lit 0x2)) (fun (s : V) => eq s z pass (reject s))
+    before deny (fun (s : V) => onSuccess s pass (reject s) enter (onStale s again late retry halt))

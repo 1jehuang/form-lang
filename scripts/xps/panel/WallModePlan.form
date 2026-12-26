@@ -1,0 +1,69 @@
+import Words
+# Structure layouts: EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE and _MODE_INFORMATION.
+def wallShape (V R : Type1) (lit : W64 -> V)
+    (w d : V -> V -> V -> R -> R) (m p : V) (next : R) : R :=
+  let z := lit 0x0;
+  let pitch := d p (lit 0x20) (lit 0xc00) next;
+  let masks := w p (lit 0x10) z (w p (lit 0x18) z pitch);
+  let format := d p (lit 0xc) (lit 0x1) masks;
+  let rect := d p (lit 0x4) (lit 0xb40) (d p (lit 0x8) (lit 0x708) format);
+  let info := d p z z rect;
+  let backing := w m (lit 0x18) (lit 0x8000000000) (w m (lit 0x20) (lit 0x2000000) info);
+  w m z (lit 0x1) (w m (lit 0x8) p (w m (lit 0x10) (lit 0x24) backing))
+
+def Plan_wallMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (panel : V -> V -> (V -> R) -> R)
+    (base mode : V) : R :=
+  wallShape V R lit write64 write32 mode (plus mode (lit 0x28))
+    (panel base mode (fun (result : V) => ret result))
+
+# Given the specified store relation, the plan transfers the invariant to
+# the fixed 512 GiB aperture, 32 MiB backing and padded 3072-pixel lines.
+def WallExact : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (w d : V -> V -> V -> R -> R) (m p : V) (after : R) (P : R -> Prop),
+  P (w m (lit 0x0) (lit 0x1)
+    (w m (lit 0x8) p (w m (lit 0x10) (lit 0x24)
+    (w m (lit 0x18) (lit 0x8000000000) (w m (lit 0x20) (lit 0x2000000)
+    (d p (lit 0x0) (lit 0x0) (d p (lit 0x4) (lit 0xb40) (d p (lit 0x8) (lit 0x708)
+    (d p (lit 0xc) (lit 0x1) (w p (lit 0x10) (lit 0x0)
+    (w p (lit 0x18) (lit 0x0) (d p (lit 0x20) (lit 0xc00) after)))))))))))) ->
+  P (wallShape V R lit w d m p after)
+
+theorem wallExact : WallExact :=
+  fun (V R : Type1) (lit : W64 -> V)
+    (w d : V -> V -> V -> R -> R) (m p : V) (after : R) (P : R -> Prop)
+    (proof : P (wallShape V R lit w d m p after)) => proof
+
+def Plan_efiWall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (range : V -> V -> V -> V -> (V -> R) -> R)
+    (attach make : V -> V -> (V -> R) -> R)
+    (boot base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let bytes := lit 0x50;
+  let slot := lit 0xc10;
+  let align := lit 0x7;
+  let valid := fun (p n a : V) (ok : R) => range base p n a (fun (x : V) => eq x one ok bad);
+  let release := fun (free m v : V) => invoke free m z z z z
+    (fun (x : V) => eq x z (write64 base slot z (ret v)) bad);
+  let fill := fun (free : V) => read64 base slot (fun (m : V) =>
+    valid m bytes align (make base m (release free m)));
+  let pool := fun (alloc free : V) => write64 base slot z
+    (invoke alloc (lit 0x2) bytes (plus base slot) z z (fun (x : V) => eq x z (fill free) bad));
+  let device := fun (alloc free : V) => attach boot base (fun (x : V) => eq x one (pool alloc free) bad);
+  let funcs := read64 boot (lit 0x40) (fun (alloc : V) => valid alloc one z
+    (read64 boot (lit 0x48) (fun (free : V) => valid free one z (device alloc free))));
+  let services := valid boot (lit 0x148) align (read32 boot (lit 0xc)
+    (fun (n : V) => lt n (lit 0x148) bad funcs));
+  lt base (lit 0x400000) bad (lt (lit 0xb4000000) base bad
+    (eq (band base (lit 0xfff)) z services bad))
