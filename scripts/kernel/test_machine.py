@@ -872,7 +872,8 @@ class FormArchitecture(unittest.TestCase):
         return rejected.stderr
 
     def _assert_repinned_rejected(self, baseline, declaration):
-        self.assertEqual(self._repinned_refusal(baseline),
+        # Standalone probes borrow this assertion, not all of this class.
+        self.assertEqual(FormArchitecture._repinned_refusal(self, baseline),
                          b'declaration ' + declaration + b' failed type checking\n')
 
     def test_architecture_contract_drift(self):
