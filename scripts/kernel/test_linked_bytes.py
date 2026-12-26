@@ -3727,6 +3727,7 @@ os.execv(form, args)
                      access / 'Install.awk', access / 'inputs.sha256', access / 'check.sh',
                      access / 'SweepMachine.form', access / 'SweepDelivery.form',
                      access / 'SweepSite.form', access / 'SweepLink.awk',
+                     access / 'CursorRecord.form', access / 'CursorService.form', src / 'HandoffFlow.form',
                      self.work / 'FormLang/BitVec.form', src / 'Pages.form', src / 'FaultFlow.form'):
             before = item.read_bytes()
             item.unlink()
@@ -3742,7 +3743,7 @@ os.execv(form, args)
         reject('missing or changed launcher evidence')
         flow.write_bytes(flow_source)
         for item in (self.work / launcher, self.work / launcher.with_suffix('.sh'), src / 'Words.form',
-                     flow, src / 'tenant/quote-launcher.sh', src / 'tenant/BanksProfile.form',
+                     flow, src / 'TaskFlow.form', src / 'tenant/quote-launcher.sh', src / 'tenant/BanksProfile.form',
                      src / 'HostFork.form', src / 'RunOptions.form', src / 'tenant/BankQuantum.form',
                      src / 'tenant/BankImage.form', src / 'tenant/bank-quote.awk'):
             before = item.read_bytes()

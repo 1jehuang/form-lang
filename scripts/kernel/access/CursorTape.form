@@ -1,0 +1,43 @@
+import CursorInput
+import SweepLimit
+
+# The tape carries the environment of each activation. It contains no
+# next slot, no selected thread, and no list of visited slots. f and i
+# are the frame and event origin; mem and old describe the ambient
+# restore inputs. nf/state/valid/ack are used only on a return followed
+# by re-entry. A restart forwards the jump argument instead. Allowing
+# different frame addresses at every pass overapproximates a direct jump.
+def CvTape : Type := %type
+def cvEnd : CvTape := %ctor
+def cvMore : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> SqReply -> AvMem -> CvTape -> CvTape := %ctor
+def cvRec : forall (C : CvTape -> Type), C cvEnd ->
+  (forall (f i old nf state valid ack : Nat) (o : SqReply) (mem : AvMem) (k : CvTape),
+    C k -> C (cvMore f i old nf state valid ack o mem k)) ->
+  forall (k : CvTape), C k := %rec
+
+def cvInd : forall (C : CvTape -> Prop), C cvEnd ->
+  (forall (f i old nf state valid ack : Nat) (o : SqReply) (mem : AvMem) (k : CvTape),
+    C k -> C (cvMore f i old nf state valid ack o mem k)) ->
+  forall (k : CvTape), C k := %rec
+
+def cvCount : CvTape -> Nat := cvRec (fun (k : CvTape) => Nat) zero
+  (fun (f i old nf state valid ack : Nat) (o : SqReply) (mem : AvMem) (k : CvTape) (n : Nat) => add one n)
+
+def cvPlay (tasks base arena mode : Nat) : CvTape -> Nat -> SqSeries :=
+  cvRec (fun (k : CvTape) => Nat -> SqSeries) (fun (prev : Nat) => sqEnd)
+    (fun (f i old nf state valid ack : Nat) (o : SqReply) (mem : AvMem)
+         (k : CvTape) (later : Nat -> SqSeries) (prev : Nat) =>
+      let r := sqRound tasks f prev (ciReplies tasks base arena mode o) i;
+      let start := ciEntry tasks base nf state valid ack;
+      sqPrepend r (later (cnNext (ciWrite tasks mem) start r old)))
+
+theorem cvLength (tasks base arena mode : Nat) :
+    forall (k : CvTape) (prev : Nat), Eq Nat (sqPasses (cvPlay tasks base arena mode k prev)) (cvCount k) :=
+  let play := cvPlay tasks base arena mode;
+  cvInd (fun (k : CvTape) => forall (prev : Nat), Eq Nat (sqPasses (play k prev)) (cvCount k))
+    (fun (prev : Nat) => eq_refl zero)
+    (fun (f i old nf state valid ack : Nat) (o : SqReply) (mem : AvMem) (k : CvTape)
+         (ih : forall (j : Nat), Eq Nat (sqPasses (play k j)) (cvCount k)) (prev : Nat) =>
+      let r := sqRound tasks f prev (ciReplies tasks base arena mode o) i;
+      let j := cnNext (ciWrite tasks mem) (ciEntry tasks base nf state valid ack) r old;
+      congr Nat Nat (add one) (sqPasses (play k j)) (cvCount k) (ih j))

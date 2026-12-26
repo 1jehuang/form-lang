@@ -2473,31 +2473,61 @@ that a visit to the eligible slot restores that thread and returns zero.
 Such a pass cannot idle if the slot is in range. [A concrete pass](../scripts/kernel/access/SweepExample.form)
 checks both the eligibility premises and the actual terminal restore.
 
-For [a series of completed passes](../scripts/kernel/access/SweepSeries.form)
-on one table, require persistent eligibility and require each incoming
-cursor to be the last position reached by the preceding scan. Frames and
-replies can change. Any such series with 256 or more probes contains a
-restore of the target. Since every pass probes at least once, [256 completed
-passes also suffice](../scripts/kernel/access/SweepLimit.form). This is a
-conditional service guarantee, not an assumption that the machine will
-deliver another pass. In particular, the real bank handoff can replace the
-cursor. The theorem does not stitch unrelated banks together.
+For [a series of completed passes](../scripts/kernel/access/SweepSeries.form),
+256 probes suffice if the slot stays eligible and each incoming cursor is
+the last position reached in the preceding pass. Since every pass probes at
+least once, [256 completed passes also suffice](../scripts/kernel/access/SweepLimit.form).
+
+**Where does the next cursor come from?** For one stable, unpaired task
+map, [cvPlay](../scripts/kernel/access/CursorTape.form) computes it. The
+inputs contain frames, initial memory observations and callback replies,
+not selected slots or next cursors. Form checks the following steps:
+
+1. [taskAt](../scripts/kernel/access/CursorSlot.form) rejects indices outside
+   0–255. [Every visit](../scripts/kernel/access/CursorVisit.form) uses the
+   actual lookup, at the table base plus the slot index times 8 KiB.
+2. On return, [taskRestore](../scripts/kernel/access/CursorRecord.form)
+   stores the thread at offset 8 in the task map. [Re-entry](../scripts/kernel/access/CursorInput.form)
+   follows `taskSelf` and the scheduler entry. [Subtracting the base and
+   dividing by the stride](../scripts/kernel/access/CursorOffset.form)
+   recovers the index when the table pointers do not wrap. On a direct
+   jump, [the trace](../scripts/kernel/access/CursorNext.form) supplies the
+   actual restart argument instead. Merely visiting a slot does not save it.
+3. [The unpaired handoff](../scripts/kernel/access/CursorHandoff.form)
+   returns its input after the mode read. [Induction](../scripts/kernel/access/CursorChain.form)
+   therefore establishes continuity for every completed pass from **any**
+   initial position. A paired turn can reload a different bank's cursor;
+   this conclusion does not apply across arbitrary bank changes.
+
+[cvService and cvPassBound](../scripts/kernel/access/CursorService.form)
+now require only the layout and mode conditions, enough probes or completed
+activations, and the RUN, leader and veto read conditions for an in-range
+slot. [cwRotation](../scripts/kernel/access/CursorExample.form) exhibits one
+256-activation input that serves **every** slot for any initial position.
+It uses synthetic reads and a nonzero example table, not a physical boot.
+
+The projection tracks the current task as a logical field. It assumes
+serialized execution, valid memory and a stable table, that the auxiliary
+copies and effects do not alias this field, and no intervening rewrite
+between restore and re-entry. It does not prove RAM ownership, that every
+callee returns, or that a future activation will be delivered.
 
 The [link check](../scripts/kernel/access/SweepLink.awk) requires the exact
 cut arguments and ordered call roles. It includes the incoming call from
-`kernelTrap` and every direct call and jump in `taskSchedule`. It resolves
-work rows to destination addresses, computes relative displacements and
+`kernelTrap` and every direct call and jump in `taskSchedule`, `taskAt`,
+`taskSelf`, `taskRestore` and `taskHandoff`. Local rows are scoped to each
+procedure. Raw targets use the authenticated export PC, which excludes
+alignment padding. The check resolves these destinations independently
+of the observed displacement, computes relative displacements and
 checks the calculated encoding against the observed bytes, then requires
 Form equalities at the corresponding [sites](../scripts/kernel/access/SweepSite.form)
 of the already checked pages. Shifting the destination by one byte
 fails even if opcode, ordinal and price stay the same. The [gate](../scripts/kernel/access/check.sh)
 requires each named term before publication.
 
-This checks the source pass and the static linked transfers. It does not
-prove that physical execution produces those replies, that every callee
-returns, or that real activations will satisfy the continuity premise.
-The count is **slot visits per pass**, not cycles or a bound on work inside
-the callees. The layout and source adapters remain trusted as above.
+The transfer equalities do not show that a physical CPU produces the
+modeled replies. The count is **slot visits**, not cycles or a bound on
+work inside callees. Layout and source adapters remain trusted as above.
 
 ```sh
 python3 -IB scripts/kernel/test_sweep.py

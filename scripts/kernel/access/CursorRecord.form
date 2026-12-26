@@ -1,0 +1,39 @@
+import ScheduleFlow
+import AccessOps
+
+# Only (tasks,8) is tracked. Base/displacement pairs name slots, not
+# overlapping byte ranges. Copy destinations and machine effects are
+# disjoint from this cell. mem supplies observed reads, with displacement
+# zero reserved for CR3 and auxiliary buffer parameters indexed 0..6.
+def crEnd (v s : Av) : Av := s
+def crBranch (x y : Av) (t f : Av -> Av) (s : Av) : Av := avEq x y (t s) (f s)
+def crRead (m : AvMem) (x d : Av) (k : Av -> Av -> Av) : Av -> Av :=
+  k (av (m (avN x) (avN d)))
+def crStore (a : Nat) (x d v : Av) (r : Av -> Av) (s : Av) : Av :=
+  r (avEq d (av eight) (avEq x (av a) v s) s)
+# Effect return values are unused by PTR.
+def crEffect (x : Av) (k : Av -> Av -> Av) : Av -> Av := k x
+def crCopy (x y n : Av) (k : Av -> Av -> Av) : Av -> Av := k x
+def crRestore (tasks thread frame : Nat) (mem : AvMem) (old : Nat) : Nat :=
+  let refuse := fun (x d : Av) (k : Av -> Av -> Av) (s : Av) => av zero;
+  let badWrite := fun (x d v : Av) (r : Av -> Av) (s : Av) => av zero;
+  let less := fun (x y : Av) (t f : Av -> Av) (s : Av) => avLt x y (t s) (f s);
+  avN (PTR Av (Av -> Av) avLit crEnd crBranch less
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd)
+    (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    refuse refuse refuse refuse refuse (crRead mem) badWrite badWrite badWrite (crStore tasks)
+    crCopy crEffect (crEffect (av (mem zero zero))) crEffect crEffect crEffect
+    (av tasks) (av (mem one zero)) (av (mem two zero)) (av (mem (succ two) zero))
+    (av (mem four zero)) (av (mem (succ four) zero)) (av (mem six zero))
+    (av thread) (av frame) (av old))
+
+theorem crHit (v s : Nat) : forall (a : Nat), Eq Nat (pick Nat (beq a a) v s) v :=
+  natInd (fun (a : Nat) => Eq Nat (pick Nat (beq a a) v s) v) (eq_refl v)
+    (fun (a : Nat) (h : Eq Nat (pick Nat (beq a a) v s) v) => h)
+theorem crBoth (v s a : Nat) : forall (b : Bit),
+    Eq Nat (pick Nat b (pick Nat (beq a a) v s) (pick Nat (beq a a) v s)) v :=
+  bitInd (fun (b : Bit) => Eq Nat (pick Nat b (pick Nat (beq a a) v s) (pick Nat (beq a a) v s)) v)
+    (crHit v s a) (crHit v s a)
+theorem crCurrent (tasks thread frame : Nat) (mem : AvMem) (old : Nat) :
+    Eq Nat (crRestore tasks thread frame mem old) thread :=
+  crBoth thread old tasks (beq (mem (mem thread (alLit 0x10)) (alLit 0x18)) (mem zero zero))

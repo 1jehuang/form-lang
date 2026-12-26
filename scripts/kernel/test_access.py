@@ -55,6 +55,8 @@ class AccessImage(unittest.TestCase):
         if not error:
             self.assertRegex(result.stdout, r'scheduler pass, [1-9][0-9]* linked transfers, 256 slots, no repeats')
             self.assertIn('scheduler service under persistent eligibility and cursor continuity', result.stdout)
+            self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
+                          result.stdout)
 
     def test_current(self):
         self.gate()
@@ -62,9 +64,13 @@ class AccessImage(unittest.TestCase):
     def test_scheduler_binding(self):
         task = self.src / 'Task.form'
         original = task.read_text()
-        self.assertEqual(original.count('import ScheduleFlow\n'), 1)
-        task.write_text(original.replace('import ScheduleFlow\n', ''))
-        self.gate('missing live scheduler binding')
+        for name in ('ScheduleFlow', 'TaskFlow', 'HandoffLaw'):
+            with self.subTest(name=name):
+                row = f'import {name}\n'
+                self.assertEqual(original.count(row), 1)
+                task.write_text(original.replace(row, ''))
+                self.gate('missing live scheduler binding')
+        task.write_text(original)
 
     def test_scheduler_edges(self):
         # Challenge the transfer check itself with the real, already accepted
@@ -90,14 +96,24 @@ class AccessImage(unittest.TestCase):
         units = (directory / 'sweep.units').read_text().splitlines()
         self.assertTrue(units)
         # Locate the actual transfer by role, not a layout-specific PC.
-        handoffs = []
+        handoffs, roots, lookups = [], [], []
+        text = model.read_text().splitlines()
+        sites = {int(row.split()[1]): row for row in text if row.startswith('site ')}
         for unit in units:
             lines = (directory / (unit + '.form')).read_text().splitlines()
             for n, row in enumerate(lines):
+                if not row.startswith('# site '):
+                    continue
+                fields = row.split()
+                source = int(fields[2])
+                edge = (unit, source, int(fields[4]), lines[n + 1].split()[1])
                 if row.endswith(' taskHandoff'):
-                    fields = row.split()
-                    handoffs.append((unit, int(fields[2]), int(fields[4]), lines[n + 1].split()[1]))
-        self.assertEqual(len(handoffs), 1)
+                    handoffs.append(edge)
+                if row.endswith(' kRoot'):
+                    roots.append(edge)
+                if sites[source].split()[8] == 'taskAt':
+                    lookups.append(edge)
+        self.assertEqual((len(handoffs), len(roots), len(lookups)), (1, 1, 1))
         unit, site, target, law = handoffs[0]
         self.assertTrue(law.startswith('sqEncoded'))
 
@@ -127,21 +143,29 @@ class AccessImage(unittest.TestCase):
         check()
         change(src, 'cut taskSchedule next JTSn frame i remaining now',
                'cut taskSchedule next JTSn frame i now remaining', 'wrong schedule cut next')
+        change(src, 'flow taskSelf PTS taskMap', 'flow taskSelf PTS arena',
+               'wrong schedule flow taskSelf')
         change(work, 'call=taskHandoff ', 'call=taskSave ', 'incomplete guest or call inventory')
-        text = model.read_text().splitlines()
-        call = next(row for row in text if row.startswith(f'site {site} '))
+        call = sites[site]
         parts = call.split()
         parts[5] = format(target + 1, 'x')
         change(model, call, ' '.join(parts), f'wrong target at {site}')
         # Same ordinal, operation, price and control graph. Shifting the
         # address by one instead must fail at the equality over the page.
-        entry = next(row for row in text if row.startswith(f'site {target} '))
-        parts = entry.split()
-        self.assertEqual(parts[8], 'taskHandoff')
-        parts[2] = format(int(parts[2], 16) + 1, 'x')
-        change(model, entry, ' '.join(parts), None)
-        emit()
-        check()
+        for (unit, site, target, law), owner in ((handoffs[0], 'taskHandoff'),
+                                                 (roots[0], '@raw'), (lookups[0], 'taskAt')):
+            with self.subTest(owner=owner):
+                entry = sites[target]
+                parts = entry.split()
+                self.assertEqual(parts[8], owner)
+                if owner == '@raw':
+                    export = f'raw kRoot module=1 pc={parts[9]}'
+                    change(work, export, f'raw kRoot module=1 pc={int(parts[9]) + 1}',
+                           f'wrong target at {site}')
+                parts[2] = format(int(parts[2], 16) + 1, 'x')
+                change(model, entry, ' '.join(parts), None)
+                emit()
+                check()
 
     def test_header(self):
         stale = self.root / 'stale'
@@ -188,6 +212,13 @@ class AccessImage(unittest.TestCase):
         manifest = ''.join(hashlib.sha256(p.read_bytes()).hexdigest() + '  ' +
                            str(p.relative_to(self.root)) + '\n' for p in self.inputs())
         (self.access / 'inputs.sha256').write_text(manifest)
+
+    def test_missing_feedback(self):
+        proof = self.access / 'CursorService.form'
+        original = proof.read_text()
+        self.assertEqual(original.count('theorem cvPassBound '), 1)
+        proof.write_text(original.replace('theorem cvPassBound ', 'theorem unrelatedCursor '))
+        self.gate('missing access proof cvPassBound')
 
     def test_composition(self):
         script = self.access / 'Install.awk'

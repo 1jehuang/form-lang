@@ -5,20 +5,21 @@ import SweepFate
 # The probe must first call taskAt with exactly (previous + 1) & 255,
 # then read that thread's state. The head rule cannot hide a second
 # probe. In particular the timeout stores precede the eligibility test.
-theorem sqProbeOK (p q : SqTrace -> Prop) (keep : SqKeep q)
+theorem cxProbe (o : SqReply) (p q : SqTrace -> Prop) (keep : SqKeep q)
     (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
     (skip : Av -> Av -> Av -> Av -> SqR)
     (tasks frame left now : Av) (previous : Nat)
-    (probe : forall (thread state : Nat) (r : SqTrace), q r ->
-      (Eq Nat state one -> SqFate (avN frame) thread r) ->
+    (probe : forall (start state : Nat) (r : SqTrace),
+      let thread := o start (sqAt (sqIndex previous));
+      q r -> (Eq Nat state one -> SqFate (avN frame) thread r) ->
       p (sqVisit (sqIndex previous) thread (sqLocal (sqRead thread zero) state r)))
-    (issue : forall (thread state : Av),
-      SqOK q (active frame (av (sqIndex previous)) left now thread state))
+    (issue : forall (start : Nat) (state : Av),
+      CxOK o q (active frame (av (sqIndex previous)) left now (av (o start (sqAt (sqIndex previous)))) state))
     (eligible : forall (t : Nat),
-      SqOK (SqFate (avN frame) t) (active frame (av (sqIndex previous)) left now (av t) (av one)))
-    (advance : SqOK q (skip frame (av (sqIndex previous)) left now)) :
-    SqOK p (sqProbe active skip tasks frame (av previous) left now) :=
-  fun (o : SqReply) (start : Nat) =>
+      CxOK o (SqFate (avN frame) t) (active frame (av (sqIndex previous)) left now (av t) (av one)))
+    (advance : CxOK o q (skip frame (av (sqIndex previous)) left now)) :
+    CxOK o p (sqProbe active skip tasks frame (av previous) left now) :=
+  fun (start : Nat) =>
     let z := avLit 0x0;
     let run := avLit 0x1;
     let j := sqIndex previous;
@@ -33,23 +34,44 @@ theorem sqProbeOK (p q : SqTrace -> Prop) (keep : SqKeep q)
     let result := sqPut thread (avLit 0x170) err (candidate run);
     let clear := sqPut thread (avLit 0x38) z result;
     let expire := sqPut thread z run clear;
-    let writes := sqWritten q keep thread z run clear
-      (sqWritten q keep thread (avLit 0x38) z result
-        (sqWritten q keep thread (avLit 0x170) err (candidate run) (issue thread run)));
+    let write := fun (d v : Av) => cxWritten o q thread d v (keep (sqStore t (avN d) (avN v)));
+    let writes := write z run clear
+      (write (avLit 0x38) z result
+        (write (avLit 0x170) err (candidate run) (issue start run)));
     let test := fun (due : Av) => sqEq due z saved (sqLt now due saved expire);
     let waits := sqLoad thread (avLit 0x38) test;
-    let blocked := sqReply q keep (sqRead t (alLit 0x38)) test (fun (due : Av) =>
-      sqEither q due z saved (sqLt now due saved expire) advance
-        (sqFork q (avTest (avN now) (avN due)) saved expire advance writes));
+    let blocked := cxCall o q q (sqRead t (alLit 0x38)) (keep (sqRead t (alLit 0x38))) test (fun (due : Av) =>
+      cxEither o q due z saved (sqLt now due saved expire) advance
+        (cxFork o q (avTest (avN now) (avN due)) saved expire advance writes));
     let other := sqEq state (avLit 0x3) waits saved;
     let selected := candidate state;
-    let ready := issue thread state;
+    let ready := issue start state;
     let deferred := sqEq state (avLit 0x7) selected other;
     let retry := sqEq state (avLit 0x2) selected deferred;
     let tail := sqEq state run selected retry;
-    let cases := sqEither q state run selected retry ready
-      (sqEither q state (avLit 0x2) selected deferred ready
-        (sqEither q state (avLit 0x7) selected other ready
-          (sqEither q state (avLit 0x3) waits saved blocked advance)));
+    let cases := cxEither o q state run selected retry ready
+      (cxEither o q state (avLit 0x2) selected deferred ready
+        (cxEither o q state (avLit 0x7) selected other ready
+          (cxEither o q state (avLit 0x3) waits saved blocked advance)));
     let i := succ (succ start);
-    probe t s (sqRun tail o i) (cases o i) (sqChoose (avN frame) t s candidate retry o i (eligible t o i))
+    probe start s (sqRun tail o i) (cases i) (sqChoose (avN frame) t s candidate retry o i (eligible t i))
+
+theorem sqProbeOK (p q : SqTrace -> Prop) (keep : SqKeep q)
+    (active : Av -> Av -> Av -> Av -> Av -> Av -> SqR)
+    (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks frame left now : Av) (previous : Nat)
+    (probe : forall (thread state : Nat) (r : SqTrace), q r ->
+      (Eq Nat state one -> SqFate (avN frame) thread r) ->
+      p (sqVisit (sqIndex previous) thread (sqLocal (sqRead thread zero) state r)))
+    (issue : forall (thread state : Av),
+      SqOK q (active frame (av (sqIndex previous)) left now thread state))
+    (eligible : forall (t : Nat),
+      SqOK (SqFate (avN frame) t) (active frame (av (sqIndex previous)) left now (av t) (av one)))
+    (advance : SqOK q (skip frame (av (sqIndex previous)) left now)) :
+    SqOK p (sqProbe active skip tasks frame (av previous) left now) :=
+  fun (o : SqReply) =>
+    let observed := fun (i : Nat) => o i (sqAt (sqIndex previous));
+    cxProbe o p q keep active skip tasks frame left now previous
+      (fun (i : Nat) => probe (observed i))
+      (fun (i : Nat) (s : Av) => issue (av (observed i)) s o)
+      (fun (t : Nat) => eligible t o) (advance o)

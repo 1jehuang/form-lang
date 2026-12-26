@@ -1,0 +1,70 @@
+import CursorNext
+
+# This is a second invariant of the same walk. It does not follow from
+# visit counts alone: in particular, moving the restore past the return
+# would preserve those counts and break this proof.
+def CnLoop (change : CnChange) (entry : Nat -> Nat) (o : SqReply)
+    (tasks f now k : Nat) : Prop :=
+  forall (prev i : Nat), CnAll change entry prev
+    (sqWalk tasks (succ k) f prev (succ k) now o i)
+def CnSkip (change : CnChange) (entry : Nat -> Nat) (o : SqReply)
+    (tasks f now k : Nat) : Prop :=
+  forall (j : Nat), CxOK o (CnAll change entry j)
+    (sqSkip (sqWalk tasks k) (av tasks) (av f) (av j) (av (succ k)) (av now))
+
+theorem cnStage (change : CnChange) (entry : Nat -> Nat) (o : SqReply)
+    (write : CnPublish change) (index : CnIndex entry o) (tasks f now k : Nat)
+    (more : CnSkip change entry o tasks f now k) : CnLoop change entry o tasks f now k :=
+  fun (prev : Nat) =>
+    let j := sqIndex prev;
+    let q := CnAll change entry j;
+    let skip := sqSkip (sqWalk tasks k) (av tasks);
+    let active := sqActive skip (av tasks);
+    let issue := fun (start : Nat) (s : Av) =>
+      let t := o start (sqAt j);
+      cxActive o (CnAt change entry j t) q (cnAll change entry j) (cnAfter change entry j t)
+        (fun (r : SqTrace) (h : q r) => h t)
+        skip (av tasks) (av f) (av j) (av (succ k)) (av now) (av t) s
+        (cnSet change entry j t f write)
+        (fun (v : Nat) => index start j (sqSmall prev)) (eq_refl j) (more j);
+    cxProbe o (CnAll change entry prev) q (cnAll change entry j) active skip
+      (av tasks) (av f) (av (succ k)) (av now) prev
+      (fun (start s : Nat) (r : SqTrace) (h : q r) (run : Eq Nat s one -> SqFate f (o start (sqAt j)) r) =>
+        cnVisit change entry prev (o start (sqAt j)) s r h)
+      issue (fun (t : Nat) => sqFate skip tasks f j (succ k) now t o) (more j)
+
+# Keep the recursive resumption opaque when reducing skip's jump.
+theorem cnEarlier (next : SqNext) (tasks f j k now : Nat) (o : SqReply) (q : SqTrace -> Prop)
+    (h : forall (i : Nat), q (next f j (succ k) now o i)) :
+    CxOK o q (sqSkip next (av tasks) (av f) (av j) (av (succ (succ k))) (av now)) := h
+
+theorem cnMore (change : CnChange) (entry : Nat -> Nat) (o : SqReply) (tasks f now k : Nat)
+    (h : CnLoop change entry o tasks f now k) : CnSkip change entry o tasks f now (succ k) :=
+  fun (j : Nat) => cnEarlier (sqWalk tasks (succ k)) tasks f j k now o (CnAll change entry j) (h j)
+
+theorem cnWalk (change : CnChange) (entry : Nat -> Nat) (o : SqReply)
+    (write : CnPublish change) (index : CnIndex entry o) (tasks f now : Nat) :
+    forall (k : Nat), CnLoop change entry o tasks f now k :=
+  let step := cnStage change entry o write index tasks f now;
+  natInd (CnLoop change entry o tasks f now)
+    (step zero (fun (j : Nat) => sqLast (sqWalk tasks zero) tasks f j now
+      (CnAll change entry j) (fun (a b old : Nat) => eq_refl j) o))
+    (fun (k : Nat) (h : CnLoop change entry o tasks f now k) => step (succ k)
+      (cnMore change entry o tasks f now k h))
+
+theorem cnBegin (change : CnChange) (entry : Nat -> Nat) (o : SqReply)
+    (tasks f prev i : Nat) (next : SqNext)
+    (h : CnAll change entry (sqFrom prev o i)
+      (next f (sqFrom prev o i) (pow2 eight) (o (succ i) sqTime) o (succ (succ (succ i))))) :
+    CnAll change entry (sqFrom prev o i)
+      (sqRun (sqStart (sqScan next (av tasks)) (av tasks) (av f) (av prev)) o i) := h
+
+theorem cnPass (change : CnChange) (entry : Nat -> Nat) (o : SqReply)
+    (write : CnPublish change) (index : CnIndex entry o) (tasks f prev i : Nat) :
+    CnAll change entry (sqFrom prev o i) (sqRound tasks f prev o i) :=
+  let j := sqFrom prev o i;
+  let now := o (succ i) sqTime;
+  let start := succ (succ (succ i));
+  cnBegin change entry o tasks f prev i (sqWalk tasks (pow2 eight))
+    (sqLength (fun (n : Nat) => CnAll change entry j (sqWalk tasks n f j n now o start))
+      (cnWalk change entry o write index tasks f now (alLit 0xff) j start))

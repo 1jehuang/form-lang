@@ -1,0 +1,111 @@
+import CursorService
+import SweepSample
+
+# A concrete, nonempty family. Once taskAt and the handoff have been
+# supplied by the real plans, the state read at ordinal four returns RUN.
+# Every free reply other than that is zero, even on later activations.
+def cwReply : SqReply := sqSampleReply
+def cwValue : SqOp -> Nat :=
+  sqOpRec (fun (op : SqOp) => Nat) (fun (t d : Nat) => pick Nat (beq d zero) one zero)
+    (fun (a b c : Nat) => zero) (fun (a : Nat) => zero) (fun (a : Nat) => zero)
+    (fun (a b : Nat) => zero) (fun (a b : Nat) => zero) (fun (a b : Nat) => zero)
+
+def cwMarks : SqTrace -> Prop :=
+  sqTraceRec (fun (t : SqTrace) => Prop) Falsity (fun (z : Nat) => Truth) (fun (f j : Nat) => Truth)
+    (fun (op : SqOp) (w : Nat) (r : SqTrace) (t : Prop) => And (Eq Nat w (cwValue op)) t)
+    (fun (j w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (w : Nat) (r : SqTrace) (t : Prop) => t) (fun (w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (w y : Nat) (r : SqTrace) (t : Prop) => t) (fun (w y : Nat) (r : SqTrace) (t : Prop) => t)
+
+theorem cwHolds (t : SqTrace) (h : cwMarks t) (op : SqOp) : SqHolds op (cwValue op) t :=
+  fun (x : Nat) (r : SqTrace) (p : SqInside (sqLocal op x r) t) =>
+    let goal := Eq Nat x (cwValue op);
+    p (fun (s : SqTrace) => cwMarks s -> goal)
+      (@and_left goal (cwMarks r))
+      (fun (a : SqOp) (w : Nat) (s : SqTrace) (ih : cwMarks s -> goal)
+        (go : And (Eq Nat w (cwValue a)) (cwMarks s)) => ih (@and_right (Eq Nat w (cwValue a)) (cwMarks s) go))
+      (fun (j w : Nat) (s : SqTrace) (ih : cwMarks s -> goal) => ih)
+      (fun (a b c d : Nat) (s : SqTrace) (ih : cwMarks s -> goal) => ih) h
+
+def cwRound (tasks base arena mode prev : Nat) : SqTrace :=
+  sqRound tasks zero prev (ciReplies tasks base arena mode cwReply) zero
+
+theorem cwLocal (op : SqOp) (r : SqTrace) (h : cwMarks r) : cwMarks (sqLocal op (cwValue op) r) :=
+  @and_intro (Eq Nat (cwValue op) (cwValue op)) (cwMarks r) (eq_refl (cwValue op)) h
+
+def cwTail (t : Nat) : SqTrace :=
+  sqLocal (sqRead t (alLit 0x10)) zero (sqLocal (sqRead zero (alLit 0x448)) zero
+    (sqLocal (sqRead zero (alLit 0x440)) zero (sqLocal (sqRestore t zero) zero (sqOut zero))))
+def cwWrap (j t : Nat) (r : SqTrace) : SqTrace := sqVisit j t (sqLocal (sqRead t zero) one r)
+def cwTrace (j t : Nat) : SqTrace := cwWrap j t (cwTail t)
+
+theorem cwGood (j t : Nat) : cwMarks (cwTrace j t) :=
+  let end := sqLocal (sqRestore t zero) zero (sqOut zero);
+  let stop := sqLocal (sqRead zero (alLit 0x440)) zero end;
+  let borrow := sqLocal (sqRead zero (alLit 0x448)) zero stop;
+  let good := cwLocal (sqRead t (alLit 0x10)) borrow
+    (cwLocal (sqRead zero (alLit 0x448)) stop (cwLocal (sqRead zero (alLit 0x440)) end
+      (cwLocal (sqRestore t zero) (sqOut zero) truth)));
+  cwLocal (sqRead t zero) (cwTail t) good
+
+theorem cwTailGood (at : Nat -> Nat) (give : Nat -> Nat) (t : Nat) :
+    Eq SqTrace (cwTail t) (svThree t (ciObserve at give cwReply) five (sqLocal (sqRestore t zero) (ciObserve at give cwReply eight (sqDo (sqRestore t zero))) (sqOut zero))) :=
+  refl SqTrace (cwTail t)
+
+theorem cwFirst (at : Nat -> Nat) (give : Nat -> Nat) (tasks prev left : Nat) (next : SqNext) :
+    Eq SqTrace (cwTrace (sqIndex prev) (at (sqIndex prev))) (sqOne tasks next zero prev left zero (ciObserve at give cwReply) three) :=
+  let o := ciObserve at give cwReply;
+  let j := sqIndex prev;
+  let t := o three (sqAt j);
+  let skip := sqSkip next (av tasks);
+  let a := sqRun (sqActive skip (av tasks) (av zero) (av j) (av left) (av zero) (av t) (av one)) o five;
+  let ready := sqReady skip tasks zero j left zero t o five (@eq_refl Bit yes) (@eq_refl Bit yes);
+  let p := Eq SqTrace (cwTrace j t);
+  let q := fun (r : SqTrace) => p (cwWrap j t r);
+  let b := svThree t o five (sqLocal (sqRestore t zero) (o eight (sqDo (sqRestore t zero))) (sqOut zero));
+  let ok := @eq_symm SqTrace a b ready q (cwTailGood at give t q (refl SqTrace (cwTrace j t)));
+  sqSampleProbe (av tasks) (sqActive skip (av tasks)) skip (av zero) (av left) (av zero) prev o three p
+    (fun (r : SqTrace) (e : Eq SqTrace r a) => @eq_symm SqTrace r a e q ok)
+    (fun (w : Nat) => eq_refl one)
+
+theorem cwBegin (o : SqReply)
+    (tasks f prev i : Nat) (next : SqNext)
+    (h : cwMarks
+      (next f (sqFrom prev o i) (pow2 eight) (o (succ i) sqTime) o (succ (succ (succ i))))) :
+    cwMarks
+      (sqRun (sqStart (sqScan next (av tasks)) (av tasks) (av f) (av prev)) o i) := h
+
+theorem cwPass (tasks base arena mode prev : Nat) : cwMarks (cwRound tasks base arena mode prev) :=
+  let o := ciReplies tasks base arena mode cwReply;
+  let j := sqFrom prev o zero;
+  cwBegin o tasks zero prev zero (sqWalk tasks (pow2 eight))
+    (sqLength (fun (n : Nat) => cwMarks (sqWalk tasks n zero j n zero o three))
+      (cwFirst (caAt tasks base) (chGive arena mode) tasks j (succ (alLit 0xff)) (sqWalk tasks (alLit 0xff)) cwMarks (cwGood (sqIndex j) (caAt tasks base (sqIndex j)))))
+
+def cwTape : Nat -> CvTape := natRec (fun (n : Nat) => CvTape) cvEnd
+  (fun (n : Nat) (k : CvTape) => cvMore zero zero zero zero zero zero zero cwReply avEmpty k)
+
+theorem cwLength (n : Nat) : Eq Nat (cvCount (cwTape n)) n :=
+  natInd (fun (m : Nat) => Eq Nat (cvCount (cwTape m)) m) (eq_refl zero)
+    (fun (m : Nat) (ih : Eq Nat (cvCount (cwTape m)) m) =>
+      @eq_trans Nat (add one (cvCount (cwTape m))) (add one m) (succ m)
+        (congr Nat Nat (add one) (cvCount (cwTape m)) m ih) (add_comm one m)) n
+
+theorem cwReads (v : Nat) (r : SqTrace) (h : cwMarks r) : CvReads v zero r :=
+  let get := cwHolds r h;
+  fun (P : Prop) (go : SqHolds (sqRead v zero) one r -> SqHolds (sqRead v (alLit 0x10)) zero r ->
+    SqHolds (sqRead zero (alLit 0x448)) zero r -> SqHolds (sqRead zero (alLit 0x440)) zero r -> P) =>
+    go (get (sqRead v zero)) (get (sqRead v (alLit 0x10)))
+      (get (sqRead zero (alLit 0x448))) (get (sqRead zero (alLit 0x440)))
+
+theorem cwSteady (tasks base arena mode prev v n : Nat) :
+    cvSteady v zero (cvPlay tasks base arena mode (cwTape n) prev) :=
+  let play := cvPlay tasks base arena mode;
+  let claim := fun (m : Nat) => forall (j : Nat), cvSteady v zero (play (cwTape m) j);
+  natInd claim (fun (j : Nat) => truth)
+    (fun (m : Nat) (ih : claim m) (j : Nat) =>
+      let r := cwRound tasks base arena mode j;
+      let next := cnNext (ciWrite tasks avEmpty) (ciEntry tasks base zero zero zero zero) r zero;
+      @and_intro (CvReads v zero r) (cvSteady v zero (play (cwTape m) next))
+        (cwReads v r (cwPass tasks base arena mode j)) (ih next)) n prev

@@ -44,6 +44,63 @@ class SweepLaws(unittest.TestCase):
             restored = check()
             self.assertEqual(restored.returncode, 0, restored.stdout)
 
+    def test_map_slot(self):
+        self.law('CursorSlot', 'caCurrent', 'read64 table (lit 0x8) (fun (thread : V)',
+                 'read64 table (lit 0x10) (fun (thread : V)', 'TaskFlow')
+
+    def test_stride(self):
+        code = 'lt index (lit 0x100)\n    (read64 table (lit 0x0) (fun (base : V) => ret (plus (mul index (lit 0x2000)'
+        self.law('CursorSlot', 'TaskStrideChecked', code, code.replace('0x2000', '0x1000'), 'TaskFlow')
+
+    def test_offset(self):
+        self.law('CursorOffset', 'coCore', ' b) b) d) j :=\n  coBack',
+                 ' b) b) d) (succ j) :=\n  coBack', 'CursorOffset')
+
+    def test_current_store(self):
+        self.law('CursorRecord', 'crCurrent', 'store tasks (lit 0x8) thread',
+                 'store tasks (lit 0x9) thread')
+
+    def test_current_width(self):
+        self.law('CursorRecord', 'crCurrent', 'store tasks (lit 0x8) thread',
+                 'write8 tasks (lit 0x8) thread')
+
+    def test_unpaired_handoff(self):
+        self.law('CursorHandoff', 'chBranch', '(ret i))', '(ret arena))', 'HandoffFlow')
+
+    def test_restore_update(self):
+        self.law('CursorNext', 'cnSet', '=> change t f old', '=> change f t old', 'SweepRules')
+
+    def test_restart_source(self):
+        self.law('CursorWalk', 'cnStage', '(f j old : Nat) => j',
+                 '(f j old : Nat) => f', 'CursorNext')
+
+    def test_visit_pointer(self):
+        self.law('CursorVisit', 'cpPoints', 'SqPoints x (at x)', 'SqPoints x (at (succ x))',
+                 'CursorVisit')
+
+    def test_feedback(self):
+        self.law('CursorWalk', 'cnStage', '(v : Nat) => entry)',
+                 '(v : Nat) (old : Nat) => succ (entry old))', 'CursorNext')
+
+    def test_incoming(self):
+        self.law('CursorStep', 'cvStep', '(after : Eq Nat next (sqTurns',
+                 '(after : Eq Nat (succ next) (sqTurns', 'CursorStep')
+
+    def test_nonempty(self):
+        self.law('CursorWitness', 'cwTailGood', 'cwReply : SqReply := sqSampleReply',
+                 'cwReply (i : Nat) (a : SqAsk) : Nat := pick Nat (beq i five) one zero', 'CursorWitness')
+
+    def test_full_rotation(self):
+        # Dropping the rest of the series must break the symbolic length
+        # proof. Reducing a concrete 255-step counterexample would check
+        # the evaluator's fuel instead of the modeled service boundary.
+        self.law('CursorExample', 'cwLength', 'cwReply avEmpty k)',
+                 'cwReply avEmpty cvEnd)', 'CursorWitness')
+
+    def test_activation_bound(self):
+        self.law('CursorService', 'cvPassBound', 'Le sqcN (cvCount k)',
+                 'Le (alLit 0xff) (cvCount k)', 'CursorService')
+
     def test_interrupt(self):
         self.law('SweepEntry', 'sqEntryRetires', 'retire (lit 0xb) (lit 0x1)',
                  'save (lit 0xb) (lit 0x1)')

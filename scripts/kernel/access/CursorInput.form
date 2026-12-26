@@ -1,0 +1,54 @@
+import CursorSlot
+import CursorOffset
+import CursorRecord
+import CursorHandoff
+import SweepEntry
+import CursorNext
+
+# A stable table supplies taskAt. Handoff takes the live unpaired mode
+# branch. Everything else, including replies to repeat reads, may vary.
+def ciObserve (at give : Nat -> Nat) (o : SqReply) : SqReply :=
+  fun (i : Nat) => sqAskRec (fun (a : SqAsk) => Nat)
+    (fun (op : SqOp) => o i (sqDo op)) at
+    (o i sqWait) (o i sqLimit) (o i sqTime)
+    (fun (t : Nat) => o i (sqAlarm t)) give
+
+def ciReplies (tasks base arena mode : Nat) : SqReply -> SqReply :=
+  ciObserve (caAt tasks base) (chGive arena mode)
+
+def ciWrite (tasks : Nat) (mem : AvMem) : CnChange :=
+  fun (t f : Nat) => crRestore tasks t f mem
+
+theorem ciPublishes (tasks : Nat) (mem : AvMem) : CnPublish (ciWrite tasks mem) :=
+  fun (t f old : Nat) => crCurrent tasks t f mem old
+
+# On a return, the next invocation takes the saved cell through taskSelf
+# and the actual entry block of taskSchedule, not a supplied next index.
+def ciEntry (tasks base frame state valid ack current : Nat) : Nat :=
+  sqEntryStart Nat (fun (f j : Nat) => j) zero tasks frame
+    (caSelf tasks current) base state valid ack
+
+theorem ciStart (tasks base frame state valid ack current : Nat) :
+    Eq Nat (ciEntry tasks base frame state valid ack current) (sqEntryIndex current base) :=
+  sqEnter Nat (fun (f j : Nat) => j) zero tasks frame (caSelf tasks current) base state valid ack
+    (fun (x : Nat) => Eq Nat x (sqEntryIndex current base))
+    (congr Nat Nat (fun (t : Nat) => sqEntryIndex t base)
+      (caSelf tasks current) current (caCurrent tasks current))
+
+theorem ciLocate (tasks base j : Nat) (room : CoRoom base) (small : Lt j (pow2 eight)) :
+    Eq Nat (sqEntryIndex (caAt tasks base j) base) j :=
+  coBack (caAt tasks base j) (caResult base j) (caPointer tasks base j small)
+    (fun (t : Nat) => Eq Nat (sqEntryIndex t base) j) (coRound base j room small)
+
+theorem ciIndex (tasks base arena mode frame state valid ack : Nat) (o : SqReply)
+    (room : CoRoom base) :
+    CnIndex (ciEntry tasks base frame state valid ack) (ciReplies tasks base arena mode o) :=
+  fun (i j : Nat) (small : Lt j (pow2 eight)) =>
+    let t := caAt tasks base j;
+    @eq_trans Nat (ciEntry tasks base frame state valid ack t) (sqEntryIndex t base) j
+      (ciStart tasks base frame state valid ack t) (ciLocate tasks base j room small)
+
+theorem ciFrom (tasks base arena mode prev i : Nat) (o : SqReply)
+    (single : Eq Bit (beq mode one) no) :
+    Eq Nat (sqFrom prev (ciReplies tasks base arena mode o) i) prev :=
+  chSame arena mode prev single

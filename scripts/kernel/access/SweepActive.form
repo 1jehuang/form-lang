@@ -3,13 +3,18 @@ import SweepRules
 # Closure through every active: arm, including FIFO result, syscall,
 # retirement during retry and the saved-task path. The only exits are a
 # return, immediate handoff at this index, or the supplied skip.
-theorem sqActiveOK (q : SqTrace -> Prop) (keep : SqKeep q)
+# Before restoration, q must hold regardless of the old current task.
+# After it, p may use the published thread. Only non-restore operations
+# can intervene between this publication and a return or another probe.
+theorem cxActive (o : SqReply) (p q : SqTrace -> Prop)
+    (prior : SqKeep q) (after : CxKeep p) (drop : forall (r : SqTrace), q r -> p r)
     (skip : Av -> Av -> Av -> Av -> SqR)
     (tasks frame j left now thread state : Av)
-    (done : forall (v : Nat), q (sqOut v))
-    (reset : q (sqAgain (avN frame) (avN j)))
-    (advance : SqOK q (skip frame j left now)) :
-    SqOK q (sqActive skip tasks frame j left now thread state) :=
+    (publish : CxLift p q (sqRestore (avN thread) (avN frame)))
+    (done : forall (v : Nat), p (sqOut v))
+    (reset : p (sqAgain (avN frame) (avN j)))
+    (advance : CxOK o q (skip frame j left now)) :
+    CxOK o q (sqActive skip tasks frame j left now thread state) :=
   let z := avLit 0x0;
   let saved := skip frame j left now;
   let saveK := fun (b : Av) => saved;
@@ -25,23 +30,41 @@ theorem sqActiveOK (q : SqTrace -> Prop) (keep : SqKeep q)
   let allow := fun (stopped : Av) => sqEq stopped z (sqRestoreTo thread frame issueK) saved;
   let lender := fun (p b : Av) => sqEq b z (sqLoad p (avLit 0x440) allow) saved;
   let leaderK := fun (p : Av) => sqLoad p (avLit 0x448) (lender p);
-  let stop := fun (v : Av) (o : SqReply) (i : Nat) => done (avN v);
-  let back := fun (o : SqReply) (i : Nat) => reset;
-  let resave := sqReply q keep (sqSave (avN thread) (avN frame)) saveK (fun (b : Av) => advance);
-  let retireOK := fun (s : Av) => sqEither q s z sweep (sqEq s (avLit 0x4) sweep write) back
-    (sqEither q s (avLit 0x4) sweep write back resave);
-  let againOK := fun (a : Av) => sqEither q a z (sqReturn z) (sqLoad thread z retire) (stop z)
-    (sqReply q keep (sqRead (avN thread) zero) retire retireOK);
-  let complete := fun (v : Av) => sqReply q keep (sqComplete (avN frame) (avN v)) againK againOK;
-  let retry := sqReply q keep (sqFifo (avN thread)) fifoK (fun (pending : Av) =>
-    sqEither q pending (avLit 0xffffffffffffeffc) (sqLinux frame finish) (finish pending)
-      (sqReply q keep (sqSyscall (avN frame)) finish complete) (complete pending));
-  let defer := sqWritten q keep thread z (avLit 0x1) (sqReturn (avLit 0x1)) (stop (avLit 0x1));
-  let issue := sqReply q keep (sqRestore (avN thread) (avN frame)) issueK (fun (a : Av) =>
-    sqEither q state (avLit 0x7) dispatch ordinary defer
-      (sqEither q state (avLit 0x1) (sqReturn z) (sqResume thread fifoK) (stop z) retry));
-  let check := fun (s : Av) => sqEither q s z (sqRestoreTo thread frame issueK) saved issue advance;
-  sqReply q keep (sqRead (avN thread) (alLit 0x10)) leaderK (fun (p : Av) =>
-    sqReply q keep (sqRead (avN p) (alLit 0x448)) (lender p) (fun (b : Av) =>
-      sqEither q b z (sqLoad p (avLit 0x440) allow) saved
-        (sqReply q keep (sqRead (avN p) (alLit 0x440)) allow check) advance))
+  let stop := fun (v : Av) (i : Nat) => done (avN v);
+  let back := fun (i : Nat) => reset;
+  let same := fun (change : Nat -> Nat -> Nat -> Nat) (old : Nat) => eq_refl old;
+  let resave := cxCall o p p (sqSave (avN thread) (avN frame))
+    (after (sqSave (avN thread) (avN frame)) same) saveK
+    (fun (b : Av) (i : Nat) => drop (sqRun saved o i) (advance i));
+  let retireOK := fun (s : Av) => cxEither o p s z sweep (sqEq s (avLit 0x4) sweep write) back
+    (cxEither o p s (avLit 0x4) sweep write back resave);
+  let againOK := fun (a : Av) => cxEither o p a z (sqReturn z) (sqLoad thread z retire) (stop z)
+    (cxCall o p p (sqRead (avN thread) zero) (after (sqRead (avN thread) zero) same) retire retireOK);
+  let complete := fun (v : Av) => cxCall o p p (sqComplete (avN frame) (avN v))
+    (after (sqComplete (avN frame) (avN v)) same) againK againOK;
+  let retry := cxCall o p p (sqFifo (avN thread)) (after (sqFifo (avN thread)) same) fifoK
+    (fun (pending : Av) => cxEither o p pending (avLit 0xffffffffffffeffc) (sqLinux frame finish)
+      (finish pending) (cxCall o p p (sqSyscall (avN frame)) (after (sqSyscall (avN frame)) same)
+        finish complete) (complete pending));
+  let defer := cxWritten o p thread z (avLit 0x1) (after (sqStore (avN thread) zero one) same)
+    (sqReturn (avLit 0x1)) (stop (avLit 0x1));
+  let issue := cxCall o p q (sqRestore (avN thread) (avN frame)) publish issueK (fun (a : Av) =>
+    cxEither o p state (avLit 0x7) dispatch ordinary defer
+      (cxEither o p state (avLit 0x1) (sqReturn z) (sqResume thread fifoK) (stop z) retry));
+  let check := fun (s : Av) => cxEither o q s z (sqRestoreTo thread frame issueK) saved issue advance;
+  let rd := fun (a d : Nat) => cxCall o q q (sqRead a d) (prior (sqRead a d));
+  rd (avN thread) (alLit 0x10) leaderK (fun (g : Av) =>
+    rd (avN g) (alLit 0x448) (lender g) (fun (b : Av) =>
+      cxEither o q b z (sqLoad g (avLit 0x440) allow) saved
+        (rd (avN g) (alLit 0x440) allow check) advance))
+
+theorem sqActiveOK (q : SqTrace -> Prop) (keep : SqKeep q)
+    (skip : Av -> Av -> Av -> Av -> SqR)
+    (tasks frame j left now thread state : Av)
+    (done : forall (v : Nat), q (sqOut v))
+    (reset : q (sqAgain (avN frame) (avN j)))
+    (advance : SqOK q (skip frame j left now)) :
+    SqOK q (sqActive skip tasks frame j left now thread state) :=
+  fun (o : SqReply) => cxActive o q q keep (fun (op : SqOp) (h : CxSame op) => keep op)
+    (fun (r : SqTrace) (h : q r) => h) skip tasks frame j left now thread state
+    (keep (sqRestore (avN thread) (avN frame))) done reset (advance o)

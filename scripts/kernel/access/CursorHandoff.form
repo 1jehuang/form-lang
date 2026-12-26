@@ -1,0 +1,57 @@
+import HandoffFlow
+import AccessOps
+
+# Arbitrary handlers distinguish read addresses, multiplicity and returns.
+# Reject all other effects and stop at the paired status comparison.
+def chR : Type1 := Type -> Nat
+def chRet (end : Nat -> Nat) (v : Av) : chR := fun (X : Type) => end (avN v)
+def chEq (x y : Av) (t f : chR) : chR := fun (X : Type) =>
+  pick Nat (beq (avN x) (avN y)) (t X) (f X)
+def chRead (mode : Nat) (see : Nat -> Nat -> Nat -> Nat) (a d : Av) (k : Av -> chR) : chR :=
+  fun (X : Type) => see (avN a) (avN d) (k (av mode) X)
+def chFold (literal : W64 -> Av) (arena root mode i fail : Nat) (see : Nat -> Nat -> Nat -> Nat) (end : Nat -> Nat) : Nat :=
+  let bad := fun (X : Type) => fail;
+  let skip := fun (x y : Av) => av zero;
+  let reject := fun (x y : Av) (k : Av -> chR) => bad;
+  let stop := fun (x y z : Av) (r : chR) => bad;
+  let block := fun (x : Av) (k : Av -> chR) => bad;
+  P_taskHandoff Av chR literal (chRet end) chEq (fun (x y : Av) (t f : chR) => bad)
+    skip skip skip skip skip skip skip skip skip
+    reject reject reject reject reject (chRead mode see)
+    stop stop stop stop block block block (av arena) (av root) (av i) Nat
+
+def chObserve : Nat -> Nat -> Nat -> Nat -> Nat -> (Nat -> Nat -> Nat -> Nat) -> (Nat -> Nat) -> Nat := chFold avLit
+# Work symbolically in the literal handler: a stale return must be a
+# type mismatch, not an attempt to normalize the entire paired path.
+theorem chBranch (lit : W64 -> Av) (arena root mode i fail : Nat)
+    (see : Nat -> Nat -> Nat -> Nat) (end : Nat -> Nat) :
+    Eq Nat (chFold lit arena root mode i fail see end)
+      (see arena (avN (lit 0x30)) (pick Nat (beq mode (avN (lit 0x1)))
+        (see arena (avN (lit 0x40)) fail) (end i))) :=
+  eq_refl (see arena (avN (lit 0x30)) (pick Nat (beq mode (avN (lit 0x1)))
+    (see arena (avN (lit 0x40)) fail) (end i)))
+
+def chPath (arena i fail : Nat) (see : Nat -> Nat -> Nat -> Nat) (end : Nat -> Nat) (b : Bit) : Nat :=
+  see arena (alLit 0x30) (pick Nat b (see arena (alLit 0x40) fail) (end i))
+
+theorem chChoice (arena root mode i fail : Nat) (see : Nat -> Nat -> Nat -> Nat) (end : Nat -> Nat)
+    (b : Bit) (h : Eq Bit (beq mode one) b) :
+    Eq Nat (chObserve arena root mode i fail see end) (chPath arena i fail see end b) :=
+  h (fun (u : Bit) => Eq Nat (chObserve arena root mode i fail see end) (chPath arena i fail see end u))
+    (chBranch avLit arena root mode i fail see end)
+
+theorem chTrace (arena root mode i fail : Nat) (see : Nat -> Nat -> Nat -> Nat) (end : Nat -> Nat)
+    (unpaired : Eq Bit (beq mode one) no) :
+    Eq Nat (chObserve arena root mode i fail see end) (see arena (alLit 0x30) (end i)) :=
+  chChoice arena root mode i fail see end no unpaired
+
+theorem chPaired (arena root mode i fail : Nat) (see : Nat -> Nat -> Nat -> Nat) (end : Nat -> Nat) (paired : Eq Bit (beq mode one) yes) :
+    Eq Nat (chObserve arena root mode i fail see end)
+      (see arena (alLit 0x30) (see arena (alLit 0x40) fail)) :=
+  chChoice arena root mode i fail see end yes paired
+
+def chGive (arena mode i : Nat) : Nat :=
+  chObserve arena zero mode i zero (fun (a d r : Nat) => r) (fun (v : Nat) => v)
+theorem chSame (arena mode i : Nat) (unpaired : Eq Bit (beq mode one) no) :
+    Eq Nat (chGive arena mode i) i :=
+  chTrace arena zero mode i zero (fun (a d r : Nat) => r) (fun (v : Nat) => v) unpaired

@@ -64,15 +64,19 @@ require_terms() {
         for (i in req) if (got[req[i]]!=1) {print "missing access proof " req[i] > "/dev/stderr"; exit 1}
       }' checked
 }
-# Check the incoming trap call, every scheduler call and every direct
-# jump against the same SeImage sites (not a freshly decoded shadow).
-# The publisher has already authenticated the full source closure. Require
-# the Task binding here too, without sealing unrelated task code twice.
+# Check the trap call and all direct transfers in the scheduler, slot,
+# self, restore and handoff procedures against the same SeImage sites.
+# Require these bindings in the already-authenticated source closure;
+# the other Task code remains covered by the guest contract.
 awk '
     $1=="import" && NF==2 && $2=="ScheduleFlow" {plan++}
+    $1=="import" && NF==2 && $2=="TaskFlow" {lookup++}
+    $1=="import" && NF==2 && $2=="HandoffLaw" {handoff++}
     $1=="system" && NF==3 && $2=="implements" && $3=="Architecture" {profile++}
     $1=="proc" && NF==3 && $2=="taskSchedule" && $3=="frame" {entry++}
-    END {exit !(plan==1 && profile==1 && entry==1)}' "$src/Task.form" || {
+    END {exit !(plan==1 && lookup==1 && handoff==1 && profile==1 && entry==1)}' "$src/Task.form" &&
+    awk '$1=="import" && NF==2 && $2=="HandoffFlow" {flow++}
+         END {exit !(flow==1)}' HandoffLaw.form || {
     echo 'Form: missing live scheduler binding' >&2; exit 1;
 }
 # One root per unit avoids exceeding the native term arena.
@@ -96,13 +100,22 @@ require_terms SweepDelivery.form sqMod sqSmall sqBorrow sqStopped sqReady sqDefe
     sqIdleFull sqIdleOnce sqBudgetOnce sqPaid sqAtOrder sqAtBound sqVisible sqcCycle sqcUnique \
     sqNoRepeat sqCover sqWrap sqUniquePass sqEverySlot sqRoundTrip
 # Include the live PTS4 setup and the eligibility consequences. A pass
-# can end early; moving the cursor across passes has a separate premise.
+# can end early. The general theorem also works on paired turns when
+# the next predecessor is the last slot visited.
 require_terms SweepLimit.form sqEntryRetires sqEntryLog sqEnter sqInChain sqCanServe sqServeFate \
     sqUnder sqServedOut sqJoinAim sqReachAim sqRespondProbe sqRespond sqPassService sqResponse \
     sqBeforeIdle sqNoIdle sqStartExact sqStartAwake sqWindowStep sqWindow sqService sqProgress sqPassBound
 require_terms SweepExample.form sqSampleExact sqServedExample sqUniformReady sqExampleReads sqExampleEligible sqExampleService
+# For a stable unpaired table derive this predecessor from the live
+# record write, self lookup, re-entry and handoff (or direct sweep jump).
+require_terms HandoffLaw.form HandoffChecked HandoffTurnChecked HandoffCompletionChecked
+require_terms CursorService.form caByChoice caPointer caCurrent caOutside coRound crCurrent \
+    chBranch chTrace chPaired chSame ciPublishes ciStart ciLocate ciIndex ciFrom cnWalk cnPass cpPoints \
+    cvLength cvWhere cvExtend cvLinked cvService cvPassBound
+require_terms CursorExample.form cwPass cwLength cwSteady cwSpace cwRotation
 printf 'Form: scheduler pass, %d linked transfers, 256 slots, no repeats before idle\n' "$edges"
 printf 'Form: scheduler service under persistent eligibility and cursor continuity\n'
+printf 'Form: unpaired stable-table cursor derived from lookup, restore, re-entry and handoff\n'
 require_terms AccessClients.form xGrant xGrants xcSlice xrTake xtCheck xtLoad xtSafe xuSafe xConsume xClients
 require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayMask azFirstPass azSecondReject \
     auSweep abBad abEmpty abSound abComplete adSpan xGrant xGrants atTape adLive ajLive awSlotExact akEffects \

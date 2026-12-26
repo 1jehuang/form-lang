@@ -1,0 +1,62 @@
+import TaskFlow
+import AccessOps
+import NatLin
+
+def caRead (tasks offset value : Nat) (a d : Av) (k : Av -> Av) : Av :=
+  avEq a (av tasks) (avEq d (av offset) (k (av value)) (av zero)) (av zero)
+
+def caBy (test : Nat -> Nat -> Bit) (plus times : Nat -> Nat -> Nat) (tasks base j : Nat) : Nat :=
+  let lt := fun (x y t f : Av) => av (pick Nat (test (avN x) (avN y)) (avN t) (avN f));
+  avN (PTA Av Av avLit (fun (v : Av) => v) avEq lt
+    (avOp plus) (avOp natSub) (avOp swSub) (avOp times)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (caRead tasks zero base)
+    avStop avStop avStop avStop (av tasks) (av j))
+
+def caAt : Nat -> Nat -> Nat -> Nat := caBy avTest swAdd swMul
+
+def caSelf (tasks current : Nat) : Nat :=
+  avN (PTS Av Av avLit (fun (v : Av) => v) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (caRead tasks eight current)
+    avStop avStop avStop avStop (av tasks))
+
+def caResult (base j : Nat) : Nat := swAdd (swMul j (alLit 0x2000)) base
+def caHit (tasks base j : Nat) : Nat := pick Nat (beq tasks tasks) (caResult base j) zero
+
+# Transport the one literal proof once instead of unfolding leb with a
+# 256-step second argument during conversion at each bound check.
+theorem caSize : Eq Nat (alLit 0x100) (pow2 eight) :=
+  alPower 0x100 eight (eq_refl (alBits 0x100))
+
+theorem caByChoice (test : Nat -> Nat -> Bit) (plus times : Nat -> Nat -> Nat) (tasks base j : Nat) :
+    Eq Nat (caBy test plus times tasks base j) (pick Nat (test j (pow2 eight))
+      (pick Nat (beq tasks tasks) (plus (times j (alLit 0x2000)) base) zero) zero) :=
+  congr Nat Nat (fun (n : Nat) => pick Nat (test j n)
+    (pick Nat (beq tasks tasks) (plus (times j (alLit 0x2000)) base) zero) zero)
+    (alLit 0x100) (pow2 eight) caSize
+
+theorem caChoice (tasks base j : Nat) :
+    Eq Nat (caAt tasks base j) (pick Nat (avTest j (pow2 eight)) (caHit tasks base j) zero) :=
+  caByChoice avTest swAdd swMul tasks base j
+
+theorem caPointer (tasks base j : Nat) (small : Lt j (pow2 eight)) :
+    Eq Nat (caAt tasks base j) (swAdd (swMul j (alLit 0x2000)) base) :=
+  trans Nat (caAt tasks base j) (caHit tasks base j) (caResult base j)
+    (trans Nat (caAt tasks base j) (pick Nat (avTest j (pow2 eight)) (caHit tasks base j) zero) (caHit tasks base j)
+      (caChoice tasks base j) (pick_t Nat (avTest j (pow2 eight)) (caHit tasks base j) zero small))
+    (pick_t Nat (beq tasks tasks) (caResult base j) zero (beq_refl tasks))
+
+theorem caCurrent (tasks current : Nat) : Eq Nat (caSelf tasks current) current :=
+  pick_t Nat (beq tasks tasks) current zero (beq_refl tasks)
+
+theorem caFalse (b : Bit) (h : Holds b -> Falsity) : Eq Bit b no :=
+  bitInd (fun (c : Bit) => (Holds c -> Falsity) -> Eq Bit c no)
+    (fun (u : Holds yes -> Falsity) => u (eq_refl yes) (Eq Bit yes no))
+    (fun (u : Holds no -> Falsity) => eq_refl no) b h
+
+theorem caOutside (tasks base j : Nat) (large : Le (pow2 eight) j) : Eq Nat (caAt tasks base j) zero :=
+  trans Nat (caAt tasks base j) (pick Nat (avTest j (pow2 eight)) (caHit tasks base j) zero) zero
+    (caChoice tasks base j) (pick_f Nat (avTest j (pow2 eight)) (caHit tasks base j) zero
+    (caFalse (avTest j (pow2 eight)) (fun (h : Lt j (pow2 eight)) => not_lt_le j (pow2 eight) h large Falsity)))

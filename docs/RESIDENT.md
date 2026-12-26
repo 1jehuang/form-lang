@@ -320,6 +320,15 @@ derives live code preservation from per-visit write permissions and the
 primitive hardware laws. It does not prove those conditions hold
 for every device, request or reachable state.
 
+For the [supervisor scheduler](MACHINE-PROOFS.md#one-supervisor-scheduling-pass),
+Form checks the actual entry and scan, the task-map helpers and their
+linked direct transfers. On a stable unpaired table a continuously runnable
+slot with a fixed leader and no veto is restored within 256 slot checks
+across completed passes. The next cursor is derived from the restart
+argument or from the saved task and re-entry calculation. This requires
+nonwrapping pointers, serialized access and the stated memory and callback
+conditions. It does not guarantee another activation or a turn for a bank.
+
 The host refuses changed or incomplete evidence before installing outputs.
 It rechecks both the proof library and the actual inputs used by the kernel
 binder. The source pin does not certify a candidate ELF. Neither the
@@ -327,7 +336,7 @@ standalone guest builder nor a manual linker invocation runs this gate.
 The bootstrap host, execution environment and platform laws remain
 [trusted](MACHINE-PROOFS.md#trust-boundary-and-regression-checks). This
 is not verification of arbitrary handwritten Linux code, all system call
-semantics, scheduling, isolation or physical hardware.
+semantics, general scheduling, isolation or physical hardware.
 
 [Supervisor](../scripts/kernel/Supervisor.form) implements three former raw
 entries as ordinary checked procedures. `kZero` fills the specified byte span

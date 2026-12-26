@@ -1,0 +1,90 @@
+import CursorWalk
+import SweepResident
+
+def cpMarks (at : Nat -> Nat) : SqTrace -> Prop :=
+  sqTraceRec (fun (t : SqTrace) => Prop) Falsity (fun (z : Nat) => Truth) (fun (f j : Nat) => Truth)
+    (fun (op : SqOp) (w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (j w : Nat) (r : SqTrace) (t : Prop) => And (Eq Nat w (at j)) t)
+    (fun (w : Nat) (r : SqTrace) (t : Prop) => t) (fun (w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (w : Nat) (r : SqTrace) (t : Prop) => t)
+    (fun (w y : Nat) (r : SqTrace) (t : Prop) => t) (fun (w y : Nat) (r : SqTrace) (t : Prop) => t)
+
+theorem cpMarksTail (at : Nat -> Nat) (s t : SqTrace) (p : SqInside s t) : cpMarks at t -> cpMarks at s :=
+  let check := cpMarks at;
+  p (fun (r : SqTrace) => check r -> check s)
+    (fun (go : check s) => go)
+    (fun (op : SqOp) (w : Nat) (r : SqTrace) (ih : check r -> check s) => ih)
+    (fun (j w : Nat) (r : SqTrace) (ih : check r -> check s)
+      (go : And (Eq Nat w (at j)) (check r)) => ih (@and_right (Eq Nat w (at j)) (check r) go))
+    (fun (a b c d : Nat) (r : SqTrace) (ih : check r -> check s) => ih)
+
+theorem cpKeep (at : Nat -> Nat) : SqKeep (cpMarks at) :=
+  fun (op : SqOp) (v : Nat) (r : SqTrace) (h : cpMarks at r) => h
+
+def CpLoop (at : Nat -> Nat) (o : SqReply)
+    (tasks f now k : Nat) : Prop :=
+  forall (prev i : Nat), cpMarks at
+    (sqWalk tasks (succ k) f prev (succ k) now o i)
+def CpSkip (at : Nat -> Nat) (o : SqReply)
+    (tasks f now k : Nat) : Prop :=
+  forall (j : Nat), CxOK o (cpMarks at)
+    (sqSkip (sqWalk tasks k) (av tasks) (av f) (av j) (av (succ k)) (av now))
+
+theorem cpStage (at : Nat -> Nat) (o : SqReply)
+    (reply : forall (i j : Nat), Eq Nat (o i (sqAt j)) (at j)) (tasks f now k : Nat)
+    (more : CpSkip at o tasks f now k) : CpLoop at o tasks f now k :=
+  fun (prev : Nat) =>
+    let j := sqIndex prev;
+    let q := cpMarks at;
+    let skip := sqSkip (sqWalk tasks k) (av tasks);
+    let active := sqActive skip (av tasks);
+    let issue := fun (start : Nat) (s : Av) =>
+      let t := o start (sqAt j);
+      cxActive o q q (cpKeep at) (fun (op : SqOp) (h : CxSame op) => cpKeep at op)
+        (fun (r : SqTrace) (h : q r) => h)
+        skip (av tasks) (av f) (av j) (av (succ k)) (av now) (av t) s
+        (cpKeep at (sqRestore t f)) (fun (v : Nat) => truth) truth (more j);
+    cxProbe o q q (cpKeep at) active skip
+      (av tasks) (av f) (av (succ k)) (av now) prev
+      (fun (start s : Nat) (r : SqTrace) (h : q r) (run : Eq Nat s one -> SqFate f (o start (sqAt j)) r) =>
+        @and_intro (Eq Nat (o start (sqAt j)) (at j)) (q r) (reply start j) h)
+      issue (fun (t : Nat) => sqFate skip tasks f j (succ k) now t o) (more j)
+
+theorem cpMore (at : Nat -> Nat) (o : SqReply) (tasks f now k : Nat)
+    (h : CpLoop at o tasks f now k) : CpSkip at o tasks f now (succ k) :=
+  fun (j : Nat) => cnEarlier (sqWalk tasks (succ k)) tasks f j k now o (cpMarks at) (h j)
+
+theorem cpWalk (at : Nat -> Nat) (o : SqReply)
+    (reply : forall (i j : Nat), Eq Nat (o i (sqAt j)) (at j)) (tasks f now : Nat) :
+    forall (k : Nat), CpLoop at o tasks f now k :=
+  let step := cpStage at o reply tasks f now;
+  natInd (CpLoop at o tasks f now)
+    (step zero (fun (j : Nat) => sqLast (sqWalk tasks zero) tasks f j now
+      (cpMarks at) (fun (a b : Nat) => truth) o))
+    (fun (k : Nat) (h : CpLoop at o tasks f now k) => step (succ k)
+      (cpMore at o tasks f now k h))
+
+theorem cpBegin (at : Nat -> Nat) (o : SqReply)
+    (tasks f prev i : Nat) (next : SqNext)
+    (h : cpMarks at
+      (next f (sqFrom prev o i) (pow2 eight) (o (succ i) sqTime) o (succ (succ (succ i))))) :
+    cpMarks at
+      (sqRun (sqStart (sqScan next (av tasks)) (av tasks) (av f) (av prev)) o i) := h
+
+theorem cpPass (at : Nat -> Nat) (o : SqReply)
+    (reply : forall (i j : Nat), Eq Nat (o i (sqAt j)) (at j)) (tasks f prev i : Nat) :
+    cpMarks at (sqRound tasks f prev o i) :=
+  let j := sqFrom prev o i;
+  let now := o (succ i) sqTime;
+  let start := succ (succ (succ i));
+  cpBegin at o tasks f prev i (sqWalk tasks (pow2 eight))
+    (sqLength (fun (n : Nat) => cpMarks at (sqWalk tasks n f j n now o start))
+      (cpWalk at o reply tasks f now (alLit 0xff) j start))
+
+theorem cpPoints (at : Nat -> Nat) (o : SqReply)
+    (reply : forall (i j : Nat), Eq Nat (o i (sqAt j)) (at j)) (tasks f prev i x : Nat) :
+    SqPoints x (at x) (sqRound tasks f prev o i) :=
+  let r := sqRound tasks f prev o i;
+  fun (w : Nat) (t : SqTrace) (p : SqInside (sqVisit x w t) r) =>
+    @and_left (Eq Nat w (at x)) (cpMarks at t)
+      (cpMarksTail at (sqVisit x w t) r p (cpPass at o reply tasks f prev i))

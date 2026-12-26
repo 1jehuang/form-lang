@@ -1,0 +1,45 @@
+import CursorVisit
+import CursorTape
+
+# Continuous eligibility in observed reads, not a hypothesis about
+# visiting a slot, resolving its address, stopping at it or restoring it.
+def CvReads (v l : Nat) (r : SqTrace) : Prop :=
+  forall (P : Prop),
+  (SqHolds (sqRead v zero) one r ->
+   SqHolds (sqRead v (alLit 0x10)) l r ->
+   SqHolds (sqRead l (alLit 0x448)) zero r ->
+   SqHolds (sqRead l (alLit 0x440)) zero r -> P) -> P
+
+def cvSteady (v l : Nat) : SqSeries -> Prop :=
+  sqSeriesRec (fun (q : SqSeries) => Prop) Truth
+    (fun (r : SqTrace) (q : SqSeries) (p : Prop) => And (CvReads v l r) p)
+
+theorem cvReady (x v l : Nat) (r : SqTrace) (points : SqPoints x v r) (h : CvReads v l r) :
+    SqEligible x v l r :=
+  fun (P : Prop) (go : SqPoints x v r -> SqHolds (sqRead v zero) one r ->
+      SqHolds (sqRead v (alLit 0x10)) l r -> SqHolds (sqRead l (alLit 0x448)) zero r ->
+      SqHolds (sqRead l (alLit 0x440)) zero r -> P) => h P (go points)
+
+theorem cvWhere (tasks base arena mode f prev i x : Nat) (o : SqReply) (hx : Lt x sqcN) :
+    SqPoints x (caResult base x) (sqRound tasks f prev (ciReplies tasks base arena mode o) i) :=
+  let obs := ciReplies tasks base arena mode o;
+  caPointer tasks base x hx (fun (v : Nat) => SqPoints x v (sqRound tasks f prev obs i))
+    (cpPoints (caAt tasks base) obs (fun (n j : Nat) => eq_refl (caAt tasks base j)) tasks f prev i x)
+
+# A pass can be prepended by exhibiting its incoming and outgoing
+# identities. These equalities will be proved, not parameters of cvPlay.
+theorem cvStep (x v l tasks f prev i : Nat) (o : SqReply) (q : SqSeries) (next : Nat)
+    (before : Eq Nat (sqFrom prev o i) prev)
+    (after : Eq Nat next (sqTurns (sqFrom prev o i) (sqVisits (sqRound tasks f prev o i))))
+    (ok : SqEligible x v l (sqRound tasks f prev o i)) (ih : SqLinked x v l tasks next q) :
+    SqLinked x v l tasks prev (sqPrepend (sqRound tasks f prev o i) q) :=
+  fun (p : Nat -> SqSeries -> Prop) (end : forall (j : Nat), p j sqEnd)
+      (push : forall (g j : Nat) (a : SqReply) (n : Nat) (w : SqSeries),
+        SqFollow x v l p (sqFrom j a n) (sqRound tasks g j a n) w) =>
+    before (fun (j : Nat) => p j (sqPrepend (sqRound tasks f prev o i) q))
+      (push f prev o i q ok (after (fun (j : Nat) => p j q) (ih p end push)))
+
+theorem cvBase (x v l tasks prev : Nat) : SqLinked x v l tasks prev sqEnd :=
+  fun (p : Nat -> SqSeries -> Prop) (end : forall (j : Nat), p j sqEnd)
+      (push : forall (g j : Nat) (a : SqReply) (n : Nat) (w : SqSeries),
+        SqFollow x v l p (sqFrom j a n) (sqRound tasks g j a n) w) => end prev

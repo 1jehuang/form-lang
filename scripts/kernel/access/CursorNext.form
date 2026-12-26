@@ -1,0 +1,52 @@
+import SweepPass
+
+# Push the distinguished taskMap cell through the *observed* trace. A
+# return re-enters via the saved current thread; a jump to sweep uses the
+# register argument of that jump instead. Slot visits do not set the cell.
+def CnChange : Type := Nat -> Nat -> Nat -> Nat
+def cnNext (change : CnChange) (entry : Nat -> Nat) : SqTrace -> Nat -> Nat :=
+  sqTraceRec (fun (r : SqTrace) => Nat -> Nat)
+    (fun (old : Nat) => zero)
+    (fun (v : Nat) => entry)
+    (fun (f j old : Nat) => j)
+    (fun (op : SqOp) (v : Nat) (r : SqTrace) (next : Nat -> Nat) (old : Nat) =>
+      next (cxTouch change old op))
+    (fun (j t : Nat) (r : SqTrace) (next : Nat -> Nat) => next)
+    (fun (v : Nat) (r : SqTrace) (next : Nat -> Nat) => next)
+    (fun (v : Nat) (r : SqTrace) (next : Nat -> Nat) => next)
+    (fun (v : Nat) (r : SqTrace) (next : Nat -> Nat) => next)
+    (fun (a b : Nat) (r : SqTrace) (next : Nat -> Nat) => next)
+    (fun (a b : Nat) (r : SqTrace) (next : Nat -> Nat) => next)
+
+def CnAt (change : CnChange) (entry : Nat -> Nat) (j old : Nat) (r : SqTrace) : Prop :=
+  Eq Nat (cnNext change entry r old) (sqTurns j (sqVisits r))
+def CnAll (change : CnChange) (entry : Nat -> Nat) (j : Nat) (r : SqTrace) : Prop :=
+  forall (old : Nat), CnAt change entry j old r
+def CnPublish (change : CnChange) : Prop :=
+  forall (t f old : Nat), Eq Nat (change t f old) t
+def CnIndex (entry : Nat -> Nat) (o : SqReply) : Prop :=
+  forall (i j : Nat), Lt j (pow2 eight) -> Eq Nat (entry (o i (sqAt j))) j
+
+theorem cnAll (change : CnChange) (entry : Nat -> Nat) (j : Nat) :
+    SqKeep (CnAll change entry j) :=
+  fun (op : SqOp) (v : Nat) (r : SqTrace) (h : CnAll change entry j r) (old : Nat) =>
+    h (cxTouch change old op)
+
+theorem cnAfter (change : CnChange) (entry : Nat -> Nat) (j t : Nat) :
+    CxKeep (CnAt change entry j t) :=
+  fun (op : SqOp) (same : CxSame op) (v : Nat) (r : SqTrace) (h : CnAt change entry j t r) =>
+    @eq_symm Nat (cxTouch change t op) t (same change t)
+      (fun (x : Nat) => CnAt change entry j x r) h
+
+theorem cnSet (change : CnChange) (entry : Nat -> Nat) (j t f : Nat) (write : CnPublish change) :
+    CxLift (CnAt change entry j t) (CnAll change entry j) (sqRestore t f) :=
+  fun (v : Nat) (r : SqTrace) (h : CnAt change entry j t r) (old : Nat) =>
+    @eq_symm Nat (change t f old) t (write t f old)
+      (fun (x : Nat) => CnAt change entry j x r) h
+
+theorem cnVisit (change : CnChange) (entry : Nat -> Nat) (i thread state : Nat)
+    (r : SqTrace) (h : CnAll change entry (sqIndex i) r) :
+    CnAll change entry i (sqVisit (sqIndex i) thread (sqLocal (sqRead thread zero) state r)) :=
+  fun (old : Nat) => @eq_trans Nat (cnNext change entry r old)
+    (sqTurns (sqIndex i) (sqVisits r)) (sqTurns i (succ (sqVisits r)))
+    (h old) (sqTurnShift i (sqVisits r))
