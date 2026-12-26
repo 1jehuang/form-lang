@@ -15,9 +15,7 @@
 
 Form is an experimental, [source-available](#license) systems language. You write programs and mathematical proofs in the same `.form` file. The compiler checks the proofs and erases them before emitting code. Much of the [library](FormLang/) consists of proofs alone.
 
-[![The Form pixel inspector traces column 45, row 27 of a sunset to RGB bytes 244, 131 and 144 starting at address 12,007.](assets/form-in-practice.png)](docs/FORM-IN-PRACTICE.html)
-
-**[Form in practice](docs/FORM-IN-PRACTICE.html)** · Open `docs/FORM-IN-PRACTICE.html` in a browser from the full checkout. Pick a pixel, then change one operand to see why the [address proof](FormLang/Offset24.form) fails. You can also compare two x86-64 builds and explore three checked flowcharts. The guide runs offline and includes commands to reproduce the results.
+[Form in practice](#pixel-addresses) is an offline visual guide. Trace a pixel in the Form mark, compare two x86-64 builds and explore three checked flowcharts.
 
 ## Design principles
 
@@ -232,6 +230,14 @@ Check the [cost table](#prove-what-work-is-unavoidable) and the program that rea
 Look for `snap_rival_exact` and `snap_rival_tight`. Together they show that the shorter version meets the bound when the registers are ready. The [counterexamples](FormLang/SnapshotClients.form#L17-L28) show why neither the write nor the flush suffices on its own.
 
 ## What runs today
+
+### Pixel addresses
+
+[![A magnified stroke in the Form mark. At pixel (407, 239), the first byte is at 371,200 + 3 × 407 = 372,421. The next two bytes are at 372,422 and 372,423.](assets/form-in-practice.png)](docs/FORM-IN-PRACTICE.html)
+
+[Offset24.form](FormLang/Offset24.form) computes the address of a pixel in a packed RGB row. Its proof checks the actual instructions for every input, with 64-bit wraparound. The caller checks bounds before reading memory.
+
+Open [Form in practice](docs/FORM-IN-PRACTICE.html) in a browser from the full checkout. Pick a pixel, then change the last operand. At column 407 the new address is 407 bytes too early. At column zero the answer is unchanged, but Form still rejects the build because the proof must hold for every column.
 
 ### Render a Mermaid flowchart to checked SVG
 
