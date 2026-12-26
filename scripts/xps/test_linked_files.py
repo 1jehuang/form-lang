@@ -13,23 +13,25 @@ else:
 
 
 DONE = b'FORM CONTROL DONE\n'
-COUNTS = (b'3:640:base/source\n3:640:base/again\n3:640:other/borrowed\n'
+COUNTS = (b'3:660:base/source\n3:660:base/again\n3:660:other/borrowed\n'
           b'2:755:sbin/init\n2:644:plain\n')
-REPORT = b'FORM LINKED\n' + COUNTS + DONE
+OWNERS = b'FORM OWNERS\n' + b'1000:100\n' * 3 + b'0:81\n70000:80000\n1001:1002\n' + b'0:0\n' * 6
+MODES = b'FORM MODES\n660\n660\n660\n664\n770\n775\n640\n'
+REPORT = b'FORM LINKED\n' + COUNTS + OWNERS + MODES + DONE
 CONTENT = b'current'
 HASH = sha256(CONTENT).hexdigest().encode()
 ROWS = [HASH + b'  ' + path + b'\n' for path in
         (b'/base/source', b'/base/again', b'/other/borrowed', b'/distinct')]
 NAME = bytes.fromhex('c3 a9 e2 82 ac f0 9f 8c b1').decode()
 ROWS.append(sha256(HASH).hexdigest().encode() + b'  /other/utf8\n')
-HEADER = b'FORM ALIASES\n3:640\n3:640\n1:640\n2:755\n2:644\n'
-ANSWER = HEADER + b''.join(ROWS) + DONE
+HEADER = b'FORM ALIASES\n3:660\n3:660\n1:664\n2:755\n2:644\n'
+ANSWER = HEADER + b''.join(ROWS) + OWNERS + MODES + DONE
 
 
 class Receipts(unittest.TestCase):
     def test_frame(self):
         def parse(data):
-            return links._frame(data, b'FORM LINKED', COUNTS)
+            return links._frame(data, b'FORM LINKED', COUNTS + OWNERS + MODES)
 
         self.assertEqual(parse(REPORT), b'')
         self.assertEqual(parse(b'log\r\n' + REPORT.replace(b'\n', b'\r\n')), b'log\n')
@@ -39,12 +41,41 @@ class Receipts(unittest.TestCase):
             with self.subTest(data=data), self.assertRaisesRegex(ValueError, 'hard-link receipt'):
                 parse(data)
 
+    def test_modes(self):
+        rows = MODES.splitlines(keepends=True)
+        for i, row in enumerate(rows[1:], 1):
+            for replacement in (b'', row * 2, b'600\n'):
+                bad = b''.join(rows[:i] + [replacement] + rows[i+1:])
+                with self.subTest(i=i, replacement=replacement), self.assertRaises(ValueError):
+                    links.receipt(ANSWER.replace(MODES, bad), CONTENT)
+                with self.assertRaises(ValueError):
+                    links._frame(REPORT.replace(MODES, bad), b'FORM LINKED', COUNTS + OWNERS + MODES)
+        for prefix in (MODES, b'FORM MODES\n'):
+            with self.assertRaises(ValueError):
+                links.receipt(prefix + ANSWER, CONTENT)
+            with self.assertRaises(ValueError):
+                links._frame(prefix + REPORT, b'FORM LINKED', COUNTS + OWNERS + MODES)
+        for bad in (b'', MODES * 2, MODES.replace(b'770\n775', b'775\n770')):
+            with self.assertRaises(ValueError):
+                links.receipt(ANSWER.replace(MODES, bad), CONTENT)
+            with self.assertRaises(ValueError):
+                links._frame(REPORT.replace(MODES, bad), b'FORM LINKED', COUNTS + OWNERS + MODES)
+
+    def test_ownership(self):
+        for bad in (b'', OWNERS * 2, OWNERS.replace(b'70000:80000', b'4464:14464'),
+                    OWNERS.replace(b'1000:100', b'0:0', 1), OWNERS.replace(b'0:81', b'81:0'),
+                    OWNERS.replace(b'1001:1002', b'0:0'), OWNERS[:-4] + b'1001:1002\n'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'hard-link receipt'):
+                links.receipt(ANSWER.replace(OWNERS, bad), CONTENT)
+        with self.assertRaises(ValueError):
+            links.receipt(OWNERS + ANSWER, CONTENT)
+
     def test_reader(self):
         for data in (ANSWER, b'log\n' + ANSWER.replace(b'\n', b'\r\n')):
             self.assertIsNone(links.receipt(data, CONTENT))
         with self.assertRaisesRegex(ValueError, 'hard-link receipt'):
             links.receipt(ANSWER, b'previous')
-        for data in (ANSWER[:-1], ANSWER + ANSWER, ANSWER.replace(b'1:640', b'3:640'),
+        for data in (ANSWER[:-1], ANSWER + ANSWER, ANSWER.replace(b'1:664', b'3:660'),
                      ANSWER.replace(HASH, b'0' * 64, 1), ANSWER.replace(ROWS[1], ROWS[0]),
                      ANSWER.replace(ROWS[0] + ROWS[1], ROWS[1] + ROWS[0]),
                      ANSWER.replace(ROWS[3], b''), ANSWER.replace(DONE, ROWS[3] + DONE),
@@ -125,7 +156,8 @@ class Producer(unittest.TestCase):
         stub(links.arch_userspace, 'link_tools', return_value={})
         stub(links.secrets, 'token_bytes', return_value=b'x' * 32)
         stub(links.root_media, 'prepare', side_effect=self.prepare)
-        self.expected = stub(links.root_media, 'expected', return_value=b'archive')
+        self.oracle = links.root_media.expected
+        self.expected = stub(links.root_media, 'expected', wraps=self.oracle)
         self.newc = stub(links.linux_control, 'newc', return_value=b'inert')
         stub(links.chunk_linux, '_private', side_effect=lambda path: path.stat())
         stub(links.chunk_linux, '_check', side_effect=lambda path, size, limit: path.stat())
@@ -145,7 +177,6 @@ class Producer(unittest.TestCase):
     def test_create(self):
         self.report = REPORT.replace(b'\n', b'\r\n')
         tree, content = links.create(self.parent)
-        self.assertEqual(tree, Tree(self.image, sha256(b'new').hexdigest(), archive=b'archive'))
         self.assertEqual(content, sha256(b'x' * 32).hexdigest().encode() * 1024)
         self.assertEqual(self.initial['/sbin/init'], links._READ)
         self.assertEqual(self.newc.call_args.args[0]['/init'], links._WRITE)
@@ -153,20 +184,49 @@ class Producer(unittest.TestCase):
             self.assertEqual(self.initial[path], links.linux_control.Mode(content, 0o640))
         groups = (('/base/source', '/base/again', '/other/borrowed'),
                   ('/sbin/init', '/sbin/first'), ('/plain', '/other/empty'))
-        final = self.initial.copy()
+        final = {**self.initial, '/base/source': content, '/distinct': content}
         for source, *aliases in groups:
             for alias in aliases:
                 self.assertNotIn(alias, self.initial)
                 final[alias] = final[source]
         self.assertNotIn('/other/utf8', self.initial)
         self.assertEqual(self.initial['/base/' + NAME], links.linux_control.Mode(sha256(content).hexdigest().encode(), 0o640))
-        self.expected.assert_called_once_with(final, groups=groups,
+        owners = (('/base/source', 1000, 100), ('/base/again', 1000, 100),
+                  ('/other/borrowed', 1000, 100), ('/other', 0, 81),
+                  ('/distinct', 70000, 80000), ('/other/utf8', 1001, 1002))
+        self.assertIsNone(self.initial['/base'])
+        self.assertIsNone(self.initial['/other'])
+        modes = tuple((p, 0o660) for p in groups[0]) + (
+            ('/distinct', 0o664), ('/base', 0o770), ('/other', 0o775))
+        self.expected.assert_called_once_with(final, groups=groups, owners=owners,
+                                              observed_modes=modes,
                                               guest_links=(('/other/utf8', '../base/' + NAME),))
+        archive = self.oracle(final, groups=groups, owners=owners, observed_modes=modes,
+                              guest_links=(('/other/utf8', '../base/' + NAME),))
+        self.assertEqual(tree, Tree(self.image, sha256(b'new').hexdigest(), archive=archive))
+        for path, mode in (*modes, ('/base/' + NAME, 0o640), ('/sbin/init', 0o755),
+                           ('/sbin/first', 0o755), ('/plain', 0o644), ('/other/empty', 0o644),
+                           ('/other/utf8', 0o777)):
+            start = tree.archive.index(path[1:].encode() + b'\0') - 110
+            self.assertEqual(tree.archive[start:start+6], b'070701')
+            kind = 0o040000 if path in ('/base', '/other') else 0o100000
+            if path == '/other/utf8':
+                kind = 0o120000
+            self.assertEqual(int(tree.archive[start+14:start+22], 16), kind | mode, path)
         self.populate.assert_called_once_with(self.work)
 
     def test_guest_scripts(self):
+        self.assertNotIn(b'chmod', links._READ)
+        self.assertIn(b'/usr/bin/chown -h 1001:1002 other/utf8\n'
+                      b'/usr/bin/chmod 0660 base/source\n/usr/bin/chmod 0664 distinct\n'
+                      b'/usr/bin/chmod 0770 base\n/usr/bin/chmod 0775 other\n', links._WRITE)
         octets = ''.join('\\%03o' % byte for byte in NAME.encode())
         for script, root in ((links._WRITE, ''), (links._READ, '/')):
+            self.assertIn(b"stat -c '%u:%g'", script)
+            self.assertIn(b"stat -L -c '%u:%g' other/utf8", script)
+            self.assertIn(b"stat -c '%a' base/source base/again other/borrowed distinct base other "
+                          b'"base/$name"', script)
+            self.assertIn(b'"$owners" "$follow" "$modes"', script)
             text = script.decode('ascii')
             self.assertIn("name=$(printf '%s')" % octets, text)
             self.assertIn(f'test -L {root}other/utf8', text)
@@ -202,6 +262,16 @@ class Producer(unittest.TestCase):
     def test_unchanged(self):
         self.after = b'old'
         with self.assertRaisesRegex(ValueError, 'unchanged link root'):
+            links.create(self.parent)
+
+    def test_wrong_writer_mode(self):
+        self.report = REPORT.replace(b'770', b'755')
+        with self.assertRaisesRegex(ValueError, 'hard-link receipt'):
+            links.create(self.parent)
+
+    def test_wrong_writer_owner(self):
+        self.report = REPORT.replace(b'1001:1002', b'0:0')
+        with self.assertRaisesRegex(ValueError, 'hard-link receipt'):
             links.create(self.parent)
 
     def test_bad_writer_report(self):

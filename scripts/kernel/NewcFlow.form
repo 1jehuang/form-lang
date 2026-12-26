@@ -105,9 +105,10 @@ def Plan_newcDevice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (read32 p (lit 0x8) (fun (tail : V) => eq tail (lit 0x656c6f) yes bad)) bad)) bad)) bad) bad))
 
 # Hash table prefix 0x20000, full-pair span with sentinel, then
-# f+0x40080 plus 0x100000 for the tuple table. No exported offset moves.
-def ncPrivate : W64 := 0x160080
-theorem ncPrivateChecked : WSame ncPrivate (wOr 0x120000 0x40080) := wSelf 0x160080
+# f+0x40080 plus 0x100000 for the tuple table, 0x80000 for per-name
+# cells and 0x20000 for group IDs. No exported offset moves.
+def ncPrivate : W64 := 0x200080
+theorem ncPrivateChecked : WSame ncPrivate (wOr 0x200000 0x80) := wSelf 0x200080
 
 # The only continuation that writes the converted magic is under the
 # exact successful group verdict. No assumption about that writer.
@@ -325,6 +326,63 @@ def Plan_newcBoot_indexName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (eq len z (eq kind (lit 0x4000) marker (eq kind (lit 0x2000)
           (eq links one (newcDeviceOp name n f (fun (ok : V) => eq ok z bad marker)) bad) bad)) bad))) bad))
 
+# The source choice is independent of the path and of the selected init.
+# Even after init is found, an untagged stream cannot publish an owner.
+def ncOrigin (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (sub : V -> V -> V) (read : V -> V -> (V -> R) -> R) (arena : V) (disk ram : R) : R :=
+  let z := lit 0x0;
+  read arena (lit 0x80) (fun (p : V) => eq p z ram
+    (read (sub p (lit 0x338)) z (fun (src : V) => eq src (lit 0x2) disk ram)))
+
+def NcOtherSource : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (sub : V -> V -> V) (read : V -> V -> (V -> R) -> R) (a p tag : V) (disk ram : R) (P : R -> Prop)
+    (cmd : forall (k : V -> R), P (k p) -> P (read a (lit 0x80) k))
+    (present : forall (x y : R), P y -> P (eq p (lit 0x0) x y))
+    (info : forall (k : V -> R), P (k tag) -> P (read (sub p (lit 0x338)) (lit 0x0) k))
+    (other : forall (x y : R), P y -> P (eq tag (lit 0x2) x y)),
+  P ram -> P (ncOrigin V R lit eq sub read a disk ram)
+
+theorem NcOtherChecked : NcOtherSource := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (sub : V -> V -> V) (read : V -> V -> (V -> R) -> R) (a p tag : V) (disk ram : R) (P : R -> Prop)
+    (cmd : forall (k : V -> R), P (k p) -> P (read a (lit 0x80) k))
+    (present : forall (x y : R), P y -> P (eq p (lit 0x0) x y))
+    (info : forall (k : V -> R), P (k tag) -> P (read (sub p (lit 0x338)) (lit 0x0) k))
+    (other : forall (x y : R), P y -> P (eq tag (lit 0x2) x y)) (safe : P ram) =>
+  let z := lit 0x0;
+  let choose := fun (v : V) => eq v (lit 0x2) disk ram;
+  let at := fun (v : V) => read (sub v (lit 0x338)) z choose;
+  cmd (fun (v : V) => eq v z ram (at v)) (present ram (at p) (info choose (other disk ram safe)))
+
+# Neither the UID nor the GID is a pointer. Only the private cell index
+# depends on entries; neither ID may carry the reserved all-ones value.
+def ncSave (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus bor shl : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (f entries kind u g : V) (ok bad : R) : R :=
+  let invalid := lit 0xffffffff;
+  let dst := plus f (shl entries (lit 0x6));
+  let ids := bor u (shl g (lit 0x20));
+  eq u invalid bad (eq g invalid bad (eq kind (lit 0x2000) bad (store dst (lit 0x140070) ids ok)))
+
+def NcSaveLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus bor shl : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (f entries kind u g : V) (ok bad : R) (P : R -> Prop)
+    (user : forall (x y : R), P y -> P (eq u (lit 0xffffffff) x y))
+    (group : forall (x y : R), P y -> P (eq g (lit 0xffffffff) x y))
+    (ordinary : forall (x y : R), P y -> P (eq kind (lit 0x2000) x y)),
+  P (store (plus f (shl entries (lit 0x6))) (lit 0x140070) (bor u (shl g (lit 0x20))) ok) ->
+  P (ncSave V R lit eq plus bor shl store f entries kind u g ok bad)
+
+theorem NcSaveChecked : NcSaveLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus bor shl : V -> V -> V) (store : V -> V -> V -> R -> R)
+    (f entries kind u g : V) (ok bad : R) (P : R -> Prop)
+    (user : forall (x y : R), P y -> P (eq u (lit 0xffffffff) x y))
+    (group : forall (x y : R), P y -> P (eq g (lit 0xffffffff) x y))
+    (ordinary : forall (x y : R), P y -> P (eq kind (lit 0x2000) x y))
+    (publish : P (store (plus f (shl entries (lit 0x6))) (lit 0x140070) (bor u (shl g (lit 0x20))) ok)) =>
+  let put := store (plus f (shl entries (lit 0x6))) (lit 0x140070) (bor u (shl g (lit 0x20))) ok;
+  let checked := eq kind (lit 0x2000) bad put;
+  user bad (eq g (lit 0xffffffff) bad checked) (group bad checked (ordinary bad put publish))
+
 def Plan_newcBoot_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -351,10 +409,17 @@ def Plan_newcBoot_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let advance := jrecord ptr total base slots f limit files entries found out next;
   let joined := joinMember f rec entries (fun (ok : V) => eq ok one advance (ret z));
   let regular := read64 f (lit 0x20) (fun (links : V) => eq links one advance joined);
-  store rec z (sat path base) (store slot z rec
-    (store (plus f (mul entries (lit 0x10))) (lit 0x58) path (read64 f (lit 0x8) (fun (mode : V) =>
-    store (plus f (mul entries (lit 0x10))) (lit 0x60) mode
-    (eq (band mode (lit 0xf000)) (lit 0x8000) regular advance)))))
+  let pair := plus f (mul entries (lit 0x10));
+  let attached := fun (mode : V) =>
+    let kind := band mode (lit 0xf000);
+    let member := eq kind (lit 0x8000) regular advance;
+    let ram := eq kind (lit 0x8000)
+      (read64 f (lit 0x20) (fun (n : V) => eq n one advance (ret z))) advance;
+    read64 f (lit 0x10) (fun (u : V) => read64 f (lit 0x18) (fun (g : V) =>
+      let disk := ncSave V R lit eq plus bor shl store f entries kind u g member (ret z);
+      eq (bor u (shl g (lit 0x20))) z member (ncOrigin V R lit eq sat read64 arena disk ram)));
+  store rec z (sat path base) (store slot z rec (store pair (lit 0x58) path
+    (read64 f (lit 0x8) (fun (mode : V) => store pair (lit 0x60) mode (attached mode)))))
 
 
 # If the remaining span compares short, every postcondition of returning

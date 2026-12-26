@@ -267,7 +267,7 @@ return 0
 end
 
 proc fsInit
-local s p buf v i data size n meta mode kind phase
+local s p buf v i data size n meta mode kind phase cell ids info
 s = addr nsState
 p = call kAlloc 8192
 if p == 0 goto bad
@@ -368,16 +368,42 @@ chooseBinding:
 v = call acRam mode
 if v != phase goto advance
 if kind == 0x2000 goto advance
+n = load64 s 8
 if kind != 0x4000 goto regular
 v = call nsDir p mode
-if v == 0 goto bad
-goto advance
+goto attached
 regular:
 data = call imageFile p
 if data == 0 goto bad
 size = call imageSize p
 v = call acBind meta p mode data size
+attached:
 if v == 0 goto bad
+if meta == 0 goto advance
+# The path pair is f+104+16*i. Its private metadata cell starts
+# at f+0x140080+64*i. Both indices refer to the same accepted name.
+cell = i * 48
+cell = meta + cell
+cell = cell + 0x140018
+ids = load64 cell 48
+if ids == 0 goto advance
+# An alias already resolves to its canonical node. acJoin has proved
+# all IDs in the group identical before this pass. Never relabel a
+# pre-existing synthetic directory, even if nsDir acknowledged it.
+kind = load64 v 24
+if kind == NS_ALIAS goto advance
+kind = load64 v 40
+if kind <= n goto bad
+info = load64 v 56
+if info != 0 goto grouped
+store64 v cell 56
+goto advance
+grouped:
+# acBind allocated ordinary metadata for the canonical owner. Preserve
+# the link counter and the other fields; aliases never own a second copy.
+kind = load64 info
+if kind != 0 goto bad
+store64 info ids 48
 advance:
 i = i + 1
 goto fileLoop

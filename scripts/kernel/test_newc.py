@@ -16,9 +16,9 @@ K = Path(__file__).resolve().parent
 FORM = K.parents[1] / 'form'
 
 
-def entry(name, data=b'', mode=0o100755, links=1, major=0, minor=0, *, ino=1, dev=(0, 0)):
+def entry(name, data=b'', mode=0o100755, links=1, major=0, minor=0, *, ino=1, dev=(0, 0), uid=0, gid=0):
     name += b'\0'
-    fields = (ino, mode, 0, 0, links, 0, len(data), *dev, major, minor, len(name), 0)
+    fields = (ino, mode, uid, gid, links, 0, len(data), *dev, major, minor, len(name), 0)
     head = b'070701' + b''.join(b'%08X' % i for i in fields) + name
     return head + bytes(-len(head) % 4) + data + bytes(-len(data) % 4)
 
@@ -67,6 +67,42 @@ class Newc(unittest.TestCase):
         output = self.translate(root + INIT + END)
         argv, = struct.unpack_from('<Q', output, 64)
         self.assertEqual(output[argv:argv+6], b'/init\0')
+
+    def test_archive_ownership(self):
+        # Both boot paths see identical records. Only direct imports IDs.
+        roots = INIT + entry(b'sbin/init', b'systemd', ino=2)
+        tree = (entry(b'owned', mode=0o40755, ino=3, gid=41)
+                + entry(b'owned/file', b'x', ino=4, uid=0xfffffffe)
+                + entry(b'owned/link', b'file', mode=0o120777, ino=5,
+                        uid=0x80000001, gid=0xfffffffe))
+        for direct in (False, True):
+            self.translate(roots + tree + END, direct=direct)
+
+        def member(name, data=b'', uid=0x80000002, gid=71, dev=(3, 4)):
+            return entry(name, data, links=2, ino=17, dev=dev, uid=uid, gid=gid)
+
+        # Interleave two device tuples sharing an inode and probe index.
+        b = member(b'beta', b'B', 0, 0xfffffffe, (4, 3))
+        y = member(b'yankee', b'', 0, 0xfffffffe, (4, 3))
+        for first, last in ((b'alpha', b'zeta'), (b'zeta', b'alpha')):
+            for left, right in ((b'A', b''), (b'', b'A')):
+                a, z = member(first, left), member(last, right)
+                self.translate(roots + a + b + tree + z + y + END, direct=True)
+                self.translate(roots + a + z + END, 1)
+        for uid, gid in ((0x80000003, 71), (0x80000002, 72)):
+            self.translate(roots + member(b'alpha', b'A')
+                           + member(b'zeta', uid=uid, gid=gid) + END, 1, direct=True)
+
+    def test_owner_boundaries(self):
+        roots = INIT + entry(b'sbin/init', b'systemd', ino=2)
+        for invalid in (entry(b'owned', uid=0xffffffff), entry(b'owned', gid=0xffffffff),
+                        entry(b'dev/null', mode=0o20666, major=1, minor=3, uid=7)):
+            self.translate(roots + invalid + END, 1, direct=True)
+        # The final legal name has a nonzero group and no UID. Its cell must
+        # be distinct from both the first name and the group consensus table.
+        padding = b''.join(entry(str(i).encode()) for i in range(8192 - 3))
+        last = entry(b'owned', mode=0o40755, ino=3, gid=41)
+        self.translate(roots + padding + last + END, direct=True)
 
     def test_merged_usr(self):
         # The image index still contains exactly the physical symlink and
@@ -203,6 +239,25 @@ class Newc(unittest.TestCase):
 
     def test_repinned_groups(self):
         cases = (
+            ('Archive', 'if len != 2 goto otherOwner', 'if len != 1 goto otherOwner',
+             'ArchFlow_newcBoot_publish', 'NewcFlow', 'eq src (lit 0x2) disk ram',
+             'eq src (lit 0x1) disk ram', 'NcOtherChecked'),
+            ('Archive', 'store64 x ok 0x140070', 'store64 x ok 0x140068',
+             'ArchFlow_newcBoot_publish', 'NewcFlow', 'store dst (lit 0x140070) ids ok',
+             'store dst (lit 0x140068) ids ok', 'NcSaveChecked'),
+            ('NewcName', 'x = load64 owner 0x180000', 'x = load64 owner 0x180008',
+             'ArchFlow_acJoin_probe', 'InodeGroupPlan', 'read64 owner (lit 0x180000)',
+             'read64 owner (lit 0x180008)', 'GroupOwnerConflictChecked'),
+            ('Names', 'if kind <= n goto bad', 'if kind < n goto bad',
+             'ArchFlow_fsInit_attached', 'NamesFlow', 'lt floor ino insert fail',
+             'lt ino floor fail insert', 'AcFreshChecked'),
+            ('Names', 'store64 info ids 48', 'store64 info ids 40',
+             'ArchFlow_fsInit_attached', 'NamesFlow', 'store info (lit 0x30) ids next',
+             'store info (lit 0x28) ids next', 'AcCellsChecked'),
+            ('Stat', 'store64 dst ids 20', 'store64 dst ids 24', 'ArchFlow_stampRead',
+             'StatFlow', 'put (lit 0x14) ids times', 'put (lit 0x18) ids times', 'ImportedStatChecked'),
+            ('Stat', 'store64 dst ids 28', 'store64 dst ids 32', 'ArchFlow_stampRead',
+             'StatFlow', 'put (lit 0x1c) ids times', 'put (lit 0x20) ids times', 'ImportedStatChecked'),
             ('Archive', 'acClose f entries\nif ok != 1', 'acClose f entries\nif ok == 1', 'ArchFlow_newcBoot_record',
              'NewcFlow', 'close f entries (fun (ok : V) => eq ok one yes no)', 'close f entries (fun (ok : V) => eq ok one no yes)', 'ncUnsealedChecked'),
             ('NewcName', 'if seen != count goto bad', 'if seen == count goto bad', 'ArchFlow_acClose_scan',
@@ -235,8 +290,16 @@ class Newc(unittest.TestCase):
                     if paired:
                         spec = self.d / (plan + '.form')
                         text = spec.read_text()
+                        # Change the plan only, not the corresponding replay inside
+                        # the theorem, even when both spell a memory access alike.
+                        if law == 'GroupOwnerConflictChecked':
+                            text, sep, proof = text.partition('\ntheorem ' + law + ' ')
+                            self.assertTrue(sep)
+                            self.assertIn(before, proof)
+                        else:
+                            sep = proof = ''
                         self.assertEqual(text.count(before), 1)
-                        spec.write_text(text.replace(before, after))
+                        spec.write_text(text.replace(before, after) + sep + proof)
                     out = self.d / 'rejected.s'
                     for repinned in (False, True):
                         r = subprocess.run([FORM, '--assembly', path, out], text=True, capture_output=True)

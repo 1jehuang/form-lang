@@ -32,6 +32,7 @@ class VolumeProofs(unittest.TestCase):
         finally:
             # Reset the private profile and any source or plan before the next case.
             for name in ('Architecture', baseline[0].decode(), 'PvQueuePlan', 'VolumeWriteFlow',
+                         'VolumeFlow', 'VolumeIds', 'VolumeReadFlow',
                          'PvHidePlan', 'PvMapPlan', 'PvLoadPlan', 'PvRoutePlan', 'PvFlushPlan'):
                 path = self.cwd / (name + '.form')
                 original = Path(__file__).with_name(path.name).read_bytes()
@@ -48,6 +49,44 @@ class VolumeProofs(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name)
+
+    def test_numeric_owners(self):
+        self._check_flows('Volume', [
+            (b'volumeShape', b'if info == 0 goto bad', b'if info == 0 goto types'),
+            (b'volumeShape', b'if ids == 0', b'if uid == 0'),
+            (b'volumeShape', b'load64 q 96', b'load64 q 56'),
+        ])
+        self._check_flows('VolumeRead', [
+            (b'volumeInstall_insert', b'load32 h 52', b'load32 h 36'),
+            (b'volumeInstall_insert', b'store64 meta ids 48', b'store64 meta ids 40'),
+        ])
+        self._check_flows('VolumeWrite', [
+            (b'volumeRow', b'load32 times 28', b'load32 times 12'),
+            (b'volumeRow', b'load32 meta 52', b'load32 meta 48'),
+        ])
+        # Even agreeing changes to each body and plan must fail at the law.
+        for root, spec, law, before, after, plan, changed in [
+            ('Volume', 'VolumeIds', 'VpFieldsChecked',
+             'gid = load32 times 28', 'gid = load32 times 24',
+             'get times (lit 0x1c) (fun (g : V)', 'get times (lit 0x18) (fun (g : V)'),
+            ('Volume', 'VolumeFlow', 'VpGateChecked',
+             'if x != 0x3230564e4d524f46', 'if x != 0x3130564e4d524f46',
+             'eq t (lit 0x3230564e4d524f46)', 'eq t (lit 0x3130564e4d524f46)'),
+            ('VolumeRead', 'VolumeReadFlow', 'RestoreOwnerChecked',
+             'store32 h 0 52', 'store32 h 0 48',
+             'write32 h (lit 0x34)', 'write32 h (lit 0x30)'),
+            ('VolumeWrite', 'VolumeWriteFlow', 'VpWriteChecked',
+             'store32 dst gid 28', 'store32 dst gid 12',
+             'write32 dst (lit 0x1c) g next))))', 'write32 dst (lit 0xc) g next))))'),
+        ]:
+            with self.subTest(law=law):
+                baseline = self._valid_frame(root)
+                for name, old, new in [(root, before, after), (spec, plan, changed)]:
+                    path = self.cwd / (name + '.form')
+                    text = path.read_text()
+                    self.assertEqual(text.count(old), 1, old)
+                    path.write_text(text.replace(old, new))
+                self._assert_repinned_rejected(baseline, law.encode())
 
     def test_transport_guards(self):
         self._check_flows('Volume', [

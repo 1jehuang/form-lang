@@ -303,7 +303,7 @@ Each selected target must be an empty mode 0755 directory in `@`. The
 root and its inode, name and reference records independently before
 projecting its contents beneath that path. It emits `@`, then any selected
 `@home` and `@log` in that order, even when the options are reversed. The
-same 4,096-entry and 64 MiB output limits cover all selected trees together.
+same 8,192-entry and 64 MiB output limits cover all selected trees together.
 No extra field means the original `@` view. This is **not** a general
 mount implementation or a parser for `/etc/fstab`.
 
@@ -327,10 +327,21 @@ exercises a multi-terabyte mapping, **not** terabytes of user data.
 A fresh value under `@` must reach the service without sibling or top-level
 decoys. The tree includes the Arch `/sbin/init` symlink chain. Form checks
 the selected tree against a separately constructed size and digest, not a
-preloaded copy of the files. The bounded importer reserves up to 4,096
-entries, uses ordered inode lookup and sorts names before a stable
-directory-first pass. It rejects duplicate paths and duplicate row use.
-This does not make a full installed filesystem fit in the boot arena.
+preloaded copy of the files. The direct importer handles up to 8,192
+names, including implicit directories and hard-link aliases. It uses
+ordered inode lookup and sorts names before a stable directory-first pass.
+It rejects duplicate paths and duplicate row use. The [layout](../scripts/kernel/DiskBounds.form)
+fits two 64 KiB indexes, an 8 KiB seen map and 8,192 rows of 6 KiB in
+the existing arena. Before indexing the map, [packing](../scripts/kernel/DiskPackPlan.form)
+requires both an in-range ordinal and exact reconstruction of the row
+offset. The path limit is still 4,094 bytes. The ordinary initrd fixture
+builder retains its separate input limit.
+
+The [full catalog control](../scripts/xps/system_capacity.py) uses 128
+small directories on a fresh image. Linux and Form must read the files at
+archive positions 4,095–4,097 and 8,191–8,192, including the final entry.
+The archive commitment covers the whole selected tree. This does not make
+a full installed filesystem fit in the boot arena.
 
 The direct reader no longer needs every checksum for unrelated data to
 fit in its 65,536-sector table. It validates the prefix, including the
@@ -354,12 +365,16 @@ or data sector.
 
 The direct importer checks UTF-8 one component at a time, with a
 255-byte component limit and no Unicode normalization. It rejects malformed
-encodings, controls, embedded separators and dot components. The fixture
-uses UID and GID zero, a 0755 root and ordinary
-files and directories with a restricted set of modes. Read-only data
-and owner-writable data accept 0400/0440/0444 and 0600/0640/0644;
-directories, ELF files and scripts accept 0500/0550/0555 and
-0700/0750/0755. Direct Btrfs symlink targets have a separate 1–4,095
+encodings, controls, embedded separators and dot components. The imported
+root must be 0755 with UID and GID zero. Below it, ordinary data files
+accept 0400/0440/0444, 0600/0640/0644 and 0660/0664. Directories, ELF
+files and scripts accept 0500/0550/0555 and 0700/0750/0755. Only
+directories also accept 0770/0775. The importer carries numeric UID and
+GID through the archive and into `stat` and `statx`. Each ID is a 32-bit
+value other than `0xffffffff`. These fields describe inodes, not process
+credentials: they do not implement Linux multi-user access control.
+
+Direct Btrfs symlink targets have a separate 1–4,095
 **byte** limit. They can contain slashes and relative components. The
 [decoder](../scripts/kernel/DiskNode.form) checks complete UTF-8 sequences,
 and rejects C0, DEL and C1 controls. Linux wrote a 17-byte target in
@@ -370,16 +385,18 @@ be zero. The loader reads no terminator in the first layout and copies
 exactly the declared target length in either case. It neither normalizes
 names nor resolves links during import. The ASCII-only host staging
 allowlist is unchanged.
-This does not import arbitrary file names, ownership, extended attributes,
+This does not import arbitrary file names, ACLs, extended attributes,
 set-id bits or arbitrary hard-link graphs.
 
-A regular input inode may have up to 128 names within the 4,096-entry
+A regular input inode may have up to 128 names within the 8,192-entry
 budget. The loader checks packed inode references, parent/name/index
 pairs and the exact count, then [packs](../scripts/kernel/DiskPack.form)
 one body per inode. The [link case](../scripts/xps/linked_files.py)
 uses Linux to make hard links within and across directories. It checks
-contents, modes and link counts on the same filesystem under Linux and
-Form. Eight [faults](../scripts/xps/link_layout.py) change the inode,
+contents, modes, numeric owners and link counts on the same filesystem
+under Linux and Form. The fixture includes a UID of 70000 and a GID of
+80000 to distinguish full-width IDs from truncated ones. It also tests the
+symlink's own IDs separately from its target's. Eight [faults](../scripts/xps/link_layout.py) change the inode,
 packed reference or directory pair on **both** metadata stripes, with
 recomputed CRCs. Neither an invalid link count nor a substituted name
 may reach the supervisor.
@@ -544,7 +561,12 @@ path. Do not put its identification page on any existing filesystem.
   are inline; larger ones through 131,072 bytes use one uncompressed,
   sector-rounded extent per file. All these extents together form one
   contiguous run of at most 2 MiB in inode order, with zero EOF padding.
-  Directories have no payload. All entries must belong to UID and GID 0.
+  Directories have no payload. The root must belong to UID and GID 0.
+  Child inodes can have distinct 32-bit UIDs and GIDs other than
+  `0xffffffff`. The [private copy-on-write records](../scripts/kernel/CowRecords.form)
+  carry them separately from the two nanoseconds fields. Form clears both
+  ID slots before installing timestamps. Neither the monitor volume nor the
+  older two-bank format accepts IDs in those slots.
   Names, indexes, backreferences, inodes and **inline** payloads must fit
   in one 16 KiB leaf. No hard links, extended attributes or arbitrary
   Linux images are supported on this writable volume.
@@ -578,6 +600,12 @@ path. Do not put its identification page on any existing filesystem.
   cases corrupt directory, link, backreference and index fields and repair
   the checksums on both copies. The boot must refuse them before running
   the guest's init process and must not modify the image.
+* A second [nested test](../scripts/xps/cow_tree.py) uses a symlink owned
+  by 1001:1002 to update a file owned by 70000:80000 in a directory owned
+  by 0:81. Form must report these distinct IDs before and after the edit.
+  A Linux guest checks the complete updated tree, then a cold Form guest
+  checks the IDs and reads the update through both links. Preserving these
+  attributes is not permission enforcement or support for a writable root.
 * Through the new link, the test writes 8,251 bytes.
   Linux writes back a 16,575-byte file using only the two files on
   disk. Form must read the Linux result and grow it to 128 KiB alongside

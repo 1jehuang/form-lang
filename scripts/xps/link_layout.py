@@ -65,6 +65,12 @@ def _hash(name):
     return value
 
 
+def _identity(u, node, count, mode, owner):
+    # These are the post-write Btrfs inode fields, not the staging metadata.
+    fs._require(u(node+40, 4) == count and u(node+52, 4) == mode, 'link inode')
+    fs._require((u(node+44, 4), u(node+48, 4)) == owner, 'link ownership')
+
+
 def _layout(data):
     u, _, tree, _, _ = fs._metadata(data, True)
     pages = {}
@@ -98,21 +104,23 @@ def _layout(data):
                 pos += 10+size
         return out
 
-    def group(paths, mode, tag=1):
+    def group(paths, mode, tag=1, owner=(0, 0)):
         records = [entry(*path, tag) for path in paths]
         inode = fs._one(set(row[0] for row in records))
         node = fs._one(p for obj, k, a, p, n in items if (obj, k, a, n) == (inode, 1, 0, 160))
-        fs._require(u(node+40, 4) == len(paths) and u(node+52, 4) == mode, 'link inode')
+        _identity(u, node, len(paths), mode, owner)
         names = refs(inode)
         fs._require(set(names) == set(paths), 'reference set')
         for path, (_, index, _, _) in zip(paths, records):
             fs._require(u(names[path][1]) == index, 'back index')
         return inode, node, [names[path] for path in paths], records
 
-    base, other, sbin = (entry(256, name, 2)[0] for name in (b'base', b'other', b'sbin'))
+    base = group(((256, b'base'),), 0o40770, tag=2)[0]
+    other = group(((256, b'other'),), 0o40775, tag=2, owner=(0, 81))[0]
+    sbin = group(((256, b'sbin'),), 0o40755, tag=2)[0]
     ino, node, names, records = group(((base, b'source'), (base, b'again'),
-                                      (other, b'borrowed')), 0o100640)
-    copy, distinct, _, _ = group(((256, b'distinct'),), 0o100640)
+                                      (other, b'borrowed')), 0o100660, owner=(1000, 100))
+    copy, distinct, _, _ = group(((256, b'distinct'),), 0o100664, owner=(70000, 80000))
     init, script, _, _ = group(((sbin, b'init'), (sbin, b'first')), 0o100755)
     empty, zero, _, _ = group(((256, b'plain'), (other, b'empty')), 0o100644)
     fs._require(len({ino, copy, init, empty}) == 4 and u(node+16) == u(distinct+16) == 65536
@@ -125,7 +133,7 @@ def _layout(data):
                'index': (p, second, 8, u(first)), 'name': (p, second+10, 1, ord('A')),
                'type': (hashed, hashed+29, 1, 2), 'owner': (index, index, 8, copy)}
     regular, file_node, _, _ = group(((base, _NAME),), 0o100640)
-    link, link_node, _, _ = group(((other, b'utf8'),), 0o120777, 7)
+    link, link_node, _, _ = group(((other, b'utf8'),), 0o120777, 7, owner=(1001, 1002))
     lib, lib_node, _, _ = group(((256, b'lib'),), 0o120777, 7)
     fs._require(len({ino, copy, init, empty, regular, link, lib}) == 7
                 and u(file_node+16) == 64,

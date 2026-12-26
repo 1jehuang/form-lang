@@ -10,7 +10,7 @@ else:
 
 # Only inside the installed Linux *guest*. Move the original inode into a
 # newer parent so a parser relying on inode order as traversal order fails.
-_POPULATE = br'''test "$(cat /sys/class/block/vda/size)" = 262144
+_CREATE = br'''test "$(cat /sys/class/block/vda/size)" = 262144
 btrfs check --readonly /dev/vda
 mount -n -t btrfs -o rw,nosuid,nodev,noexec,noatime,nodiscard,space_cache=v2 /dev/vda /mnt
 umask 022
@@ -22,9 +22,23 @@ mv /mnt/marker /mnt/profile/cache/value
 ln -s cache/value /mnt/profile/current
 sha256sum /mnt/profile/cache/value > /mnt/profile/answer
 printf 'sibling\n' > /mnt/run/value
-umount -n /mnt
+'''
+_CHOWN = br'''chown 1000:100 /mnt/profile
+chown 0:81 /mnt/profile/cache
+chown 70000:80000 /mnt/profile/cache/value
+chown -h 1001:1002 /mnt/profile/current
+'''
+_FINISH = br'''umount -n /mnt
 printf 'BTRFS EDITED\n'
 '''
+
+_POPULATE = _CREATE + _FINISH
+_OWNERS = {
+    b'profile': b'1000 100',
+    b'profile/cache': b'0 81',
+    b'profile/cache/value': b'70000 80000',
+    b'profile/current': b'1001 1002',
+}
 
 # No dereferencing symlinks in the inventory. Check dotfiles too, reject
 # special files and bound recursion even when the expected tree is missing.
@@ -63,16 +77,20 @@ def answer(token):
     return sha256(token).hexdigest().encode('ascii') + b'  /mnt/profile/cache/value\n'
 
 
-def _rows(content, *, initial, sibling=b'sibling\n'):
+def _rows(content, *, initial, owned=False, sibling=b'sibling\n'):
     """Complete expected depth-first LC_ALL=C inventory. No guest-provided paths."""
     rows = []
 
+    def owner(path):
+        return _OWNERS.get(path, b'0 0') if owned else b'0 0'
+
     def directory(path):
-        rows.append(b'/mnt/' + path + b' 41ed 0 0 1')
+        rows.append(b'/mnt/' + path + b' 41ed ' + owner(path) + b' 1')
 
     def payload(path, data, link=False):
         name = b'/mnt/' + path
-        meta = b' a1ff 0 0 1 ' if link else b' 81a4 0 0 1 '
+        mode = b' a1ff ' if link else b' 81a4 '
+        meta = mode + owner(path) + b' 1 '
         rows.append(name + meta + str(len(data)).encode('ascii'))
         rows.append(name + b' -> ' + data if link else
                     sha256(data).hexdigest().encode('ascii') + b'  ' + name)
@@ -97,26 +115,47 @@ def _rows(content, *, initial, sibling=b'sibling\n'):
 
 def populate(work, token):
     """Linux creates the directory graph and computes a disk-only answer."""
+    return _populate(work, token, owned=False)
+
+
+def populate_owned(work, token):
+    return _populate(work, token, owned=True)
+
+
+def _populate(work, token, *, owned):
     reply = answer(token)
     data = cow_linux.initial(work, token)
     if reply in data:
         raise ValueError('unexpected initial answer')
     tools = ('/usr/bin/cat', '/usr/bin/mkdir', '/usr/bin/ln', '/usr/bin/mv', '/usr/bin/readlink')
-    archive = cow_linux._control(cow_linux._START + _POPULATE + _LIST, tools)
+    script = _POPULATE
+    if owned:
+        tools += ('/usr/bin/chown',)
+        script = _CREATE + _CHOWN + _FINISH
+    archive = cow_linux._control(cow_linux._START + script + _LIST, tools)
     if token in archive or reply in archive:
         raise ValueError('unexpected tree challenge in Linux archive')
-    return cow_linux._check_image(work, data, archive, _rows(token, initial=True), exchange=True)
+    expected = _rows(token, initial=True, owned=owned)
+    return cow_linux._check_image(work, data, archive, expected, exchange=True)
 
 
 def verify(work, data, update):
     """Only a read-only Linux guest inspects the Form-written result."""
+    return _verify(work, data, update, owned=False)
+
+
+def verify_owned(work, data, update):
+    return _verify(work, data, update, owned=True)
+
+
+def _verify(work, data, update, *, owned):
     if type(update) is not bytes or len(update) != 2048:
         raise ValueError('expected an inline update')
     cow_media.inspect(data)
     archive = cow_linux._control(cow_linux._START + _LIST, ('/usr/bin/readlink',))
     if update in archive:
         raise ValueError('unexpected update in Linux archive')
-    cow_linux._check_image(work, data, archive, _rows(update, initial=False))
+    cow_linux._check_image(work, data, archive, _rows(update, initial=False, owned=owned))
 
 
 _REWRITE = br'''test "$(cat /sys/class/block/vda/size)" = 262144

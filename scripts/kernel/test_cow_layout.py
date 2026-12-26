@@ -53,6 +53,24 @@ class CowLayoutProofs(unittest.TestCase):
             ('ckMap', 'if x != stripes', 'if x == stripes'),
         ])
 
+    def test_cow_owner_fields(self):
+        self._reject('CowInline', [
+            ('ciRead', 'load64 root 44', 'load64 root 40'),
+            ('ciFile_shape', 'store32 r x 76', 'store32 r x 72'),
+            ('ciFile_shape', 'store32 r x 92', 'store32 r x 76'),
+            ('ciFile_shape', 'if x == 0xffffffff goto bad\nstore32 r x 92',
+             'if x == 0xfffffffe goto bad\nstore32 r x 92'),
+        ])
+        self._reject('CowRecords', [
+            ('cuShape', 'load32 times 12', 'load32 times 28'),
+            ('cuShape', 'load32 times 24', 'load64 times 24'),
+        ])
+        self._reject('CowEmit', [
+            ('coInode', 'store32 q x 48', 'store32 q x 44'),
+            ('CoOwnersChecked', 'store32 q x 44', 'store32 q x 48',
+             'wr q (lit 0x2c) uid', 'wr q (lit 0x30) uid'),
+        ])
+
     def test_cow_record_capacity(self):
         self._reject('CowRecords', [
             ('cuShape', 'if size > 0x20000', 'if size > 0x20001'),

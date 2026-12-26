@@ -1,4 +1,5 @@
-"""Synthetic inline items only, no filesystem or guest required."""
+"""Synthetic inode and inline items only, no filesystem or guest required."""
+from struct import pack_into
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +10,24 @@ else:
 
 
 class LinkDamage(unittest.TestCase):
+    def test_post_write_identity(self):
+        buf = bytearray(224)
+
+        def read(offset, size):
+            return int.from_bytes(buf[offset:offset+size], 'little')
+
+        for count, uid, gid, mode in ((3, 1000, 100, 0o100660), (1, 70000, 80000, 0o100664),
+                                      (1, 0, 81, 0o40775), (1, 1001, 1002, 0o120777)):
+            pack_into('<IIII', buf, 64+40, count, uid, gid, mode)
+            layout._identity(read, 64, count, mode, (uid, gid))
+            with self.assertRaisesRegex(ValueError, 'link ownership'):
+                layout._identity(read, 64, count, mode, (gid, uid))
+            for pos in range(64+40, 64+56):
+                buf[pos] ^= 1
+                with self.subTest(pos=pos), self.assertRaises(ValueError):
+                    layout._identity(read, 64, count, mode, (uid, gid))
+                buf[pos] ^= 1
+
     def fixture(self, padded, flip=False):
         data = bytearray(32768)
         target = b'usr/lib' if padded else b'../base/' + bytes.fromhex('c3a9e282acf09f8cb1')

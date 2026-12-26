@@ -132,17 +132,17 @@ class MountIds(unittest.TestCase):
         ]
         validated = [
             (b'if tmp != 0 goto result', b'if tmp == 0 goto result',
-             b'eq v z (statMount node dst nr access ret) (ret v)',
-             b'eq v z (ret v) (statMount node dst nr access ret)'),
+             b'eq v z (statMount node dst nr access bind ret) (ret v)',
+             b'eq v z (ret v) (statMount node dst nr access bind ret)'),
             (b'call statMount node dst nr accessMode', b'call statMount node dst nr 0',
-             b'statMount node dst nr access ret', b'statMount node dst nr (lit StatZero) ret'),
+             b'statMount node dst nr access bind ret', b'statMount node dst nr (lit StatZero) bind ret'),
         ]
         numbers = [
             (b'if nr != 332 goto classicMount', b'if nr != 262 goto classicMount',
-             b'eq nr (lit 0x14c) wide (write64', b'eq nr (lit 0x106) wide (write64'),
-            (b'tmp = accessMode & 0x4000', b'tmp = accessMode & 0x1000',
-             b'band access (lit 0x4000)', b'band access (lit 0x1000)'),
-            (b'store32 dst 0x47ff', b'store32 dst 0x57ff',
+             b'eq nr (lit StatWordStatx) wide (write64', b'eq nr (lit StatWordNewfstatat) wide (write64'),
+            (b'tmp = accessMode & 0x4000\nif tmp != 0 goto uniqueMount', b'tmp = accessMode & 0x1000\nif tmp != 0 goto uniqueMount',
+             b'let choose := eq (band access (lit 0x4000)', b'let choose := eq (band access (lit 0x1000)'),
+            (b'uniqueMount:\nstore32 dst 0x47ff', b'uniqueMount:\nstore32 dst 0x57ff',
              b'mount (lit 0x47ff)', b'mount (lit 0x57ff)'),
             (b'store64 dst ok 144', b'store64 dst 2 144',
              b'mount (lit 0x17ff) minor', b'mount (lit 0x17ff) (lit 0x2)'),
@@ -154,13 +154,13 @@ class MountIds(unittest.TestCase):
              b'(lit 0x8c) minor', b'(lit 0x8c) (lit 0x1)'),
             (b'classicMount:\nstore64 dst ok', b'classicMount:\nstore64 dst 1',
              b'write64 dst z minor times', b'write64 dst z (lit 0x1) times'),
-            (b'store64 dst 0x2000 56', b'store64 dst 0x1000 56',
-             b'(lit 0x38) (lit 0x2000) choose', b'(lit 0x38) (lit 0x1000) choose'),
+            (b'store64 dst tmp 8\nstore64 dst 0x2000 56', b'store64 dst tmp 8\nstore64 dst 0x1000 56',
+             b'(lit StatWordOff56) (lit StatWordChar) choose', b'(lit StatWordOff56) (lit 0x1000) choose'),
             (b'store64 dst tmp 8', b'store64 dst 0 8',
-             b'write64 dst (lit 0x8) attr', b'write64 dst (lit 0x8) (lit StatZero)'),
+             b'write64 dst (lit StatWordEight) attr', b'write64 dst (lit StatWordEight) (lit StatZero)'),
         ]
-        proc_hit = (b'(bootActive (lit 0x1) (fun (a : V) => eq a (lit StatZero) '
-                    b'(ret (lit StatZero)) (ret (lit 0x2000))))')
+        proc_hit = (b'(bootActive (lit StatWordOne) (fun (a : V) => eq a (lit StatZero) '
+                    b'(ret (lit StatZero)) (ret (lit StatWordChar))))')
         proc_lookup = b'(fsNode procPath (fun (q : V) => eq node q ' + proc_hit + b' api))'
         roots = [
             (b'if node == p goto root\n', b'if node != p goto root\n',

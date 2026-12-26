@@ -125,21 +125,21 @@ class StatDevice(unittest.TestCase):
         plan, law = flow.read_bytes().split(marker)
         guards = [
             (b'if nr == 262 goto classify', b'if nr == 261 goto classify',
-             b'eq nr (lit 0x106) choose', b'eq nr (lit 0x105) choose'),
+             b'eq nr (lit StatWordNewfstatat) choose', b'eq nr (lit 0x105) choose'),
             (b'if kind == 17 goto zeroPath', b'if kind == 16 goto zeroPath',
              b'eq kind (lit 0x11) (ret zeroPath)', b'eq kind (lit 0x10) (ret zeroPath)'),
             (b'if kind != 4 goto other', b'if kind != 5 goto other',
              b'eq kind (lit 0x4) (read64 entry', b'eq kind (lit 0x5) (read64 entry'),
             (b'p = load64 entry 8', b'p = load64 entry 16',
-             b'read64 entry (lit 0x8) (fun (tag', b'read64 entry (lit 0x10) (fun (tag'),
+             b'read64 entry (lit StatWordEight) (fun (tag', b'read64 entry (lit 0x10) (fun (tag'),
             (b'if p == 0 goto urandom', b'if p != 0 goto urandom',
              b'(ret urandomPath) (ret randomPath)', b'(ret randomPath) (ret urandomPath)'),
         ]
         numbers = [
             (b'if kind != 0x2000 goto other', b'if kind != 0x8000 goto other',
-             b'eq kind (lit 0x2000) (read64 node', b'eq kind (lit 0x8000) (read64 node'),
+             b'eq kind (lit StatWordChar) (read64 node', b'eq kind (lit 0x8000) (read64 node'),
             (b'p = load64 node 8', b'p = load64 node 16',
-             b'read64 node (lit 0x8) (fun (symbol', b'read64 node (lit 0x10) (fun (symbol'),
+             b'read64 node (lit StatWordEight) (fun (symbol', b'read64 node (lit 0x10) (fun (symbol'),
             (b'return 0x108', b'return 0x109',
              b'eq symbol randomPath (ret (lit 0x108))', b'eq symbol randomPath (ret (lit 0x109))'),
         ]

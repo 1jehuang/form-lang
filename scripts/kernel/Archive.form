@@ -460,14 +460,17 @@ end
 # after the image holds 16384 vacant path slots, then f (13 words),
 # 8193 path/mode pairs including a zero terminator, 8192 group/record
 # pairs and 8 bytes of gap. Group table [f+0x40080,f+0x140080) has
-# 16384 slots of 64 bytes. All scratch is private zeroed kAlloc space.
+# 16384 slots of 64 bytes. Then 8192 ordinary inode metadata cells
+# at f+0x140080 (64 bytes per name) and 16384 group owner words
+# at f+0x1c0080. End f+0x1e0080 includes neither the source archive
+# nor user data. All scratch is private zeroed kAlloc space.
 # No group pointer is parsed from an input image or copied to user data.
 proc newcBoot ptr size
 local total base slots f limit p ok n len name stop data next x kind links out path slot rec files entries found
 if size >= 1073741824 goto bad
 total = size + 262256
 if total > 1073741824 goto bad
-x = total + 0x160080
+x = total + 0x200080
 base = call kAlloc x
 if base == 0 goto bad
 slots = base + total
@@ -646,8 +649,36 @@ x = f + x
 store64 x path 88
 kind = load64 f 8
 store64 x kind 96
-x = kind & 61440
-if x != 32768 goto advance
+kind = kind & 61440
+# Only the direct disk reader supplies inode identities. The two
+# newc fields are decoded u32s, never addresses or process credentials.
+x = load64 f 16
+n = load64 f 24
+ok = n << 32
+ok = x | ok
+if ok == 0 goto grouped
+len = addr arena
+len = load64 len 128
+if len == 0 goto otherOwner
+len = len - 824
+len = load64 len
+if len != 2 goto otherOwner
+if x == 0xffffffff goto bad
+if n == 0xffffffff goto bad
+if kind == 8192 goto bad
+# One-based entry: f + 0x140080 + 64*(entries-1) + 48.
+x = entries << 6
+x = f + x
+store64 x ok 0x140070
+goto grouped
+otherOwner:
+# Keep the RAM archive contract: fixed owner, never an owned group.
+if kind != 32768 goto advance
+x = load64 f 32
+if x != 1 goto bad
+goto advance
+grouped:
+if kind != 32768 goto advance
 x = load64 f 32
 if x == 1 goto advance
 ok = call acJoin f rec entries

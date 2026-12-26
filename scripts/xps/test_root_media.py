@@ -13,11 +13,11 @@ from zlib import crc32
 if __package__:
     from . import btrfs_fixture, compare, efi_guest, guest_build, linux_control, root_media
     from . import link_layout, linked_files, paged_fixture, paged_linux, punch_files, punch_layout
-    from . import nvme_topology, view_files, view_layout
+    from . import nvme_topology, system_capacity, view_files, view_layout
 else:
     import btrfs_fixture, compare, efi_guest, guest_build, linux_control, root_media
     import link_layout, linked_files, paged_fixture, paged_linux, punch_files, punch_layout
-    import nvme_topology, view_files, view_layout
+    import nvme_topology, system_capacity, view_files, view_layout
 
 
 def transfer_challenge(work, loader, flat, files, receipt):
@@ -577,6 +577,19 @@ def verify_catalog(work, loader, flat, tree, nonce):
                  ('separator', 'generation', 'overlap', 'usage'), 'chunk', 'disk Btrfs')
 
 
+def capacity_challenge(work, loader, flat):
+    d = work / 'capacity-control'
+    d.mkdir(mode=0o700)
+    tree, files, selected = system_capacity.create(d)
+    reference = linux_control.boot_root(linux_control._KERNEL, d, tree)
+    system_capacity.receipt(reference, files, selected)
+    out, err, log = efi_guest.observe_root(d, loader, flat, tree.by_uuid(), nvme=True)
+    if err or log != b'Form Kernel: x86_64\n':
+        raise AssertionError('unexpected catalog guest output')
+    system_capacity.receipt(out, files, selected)
+    print('Linux and Form matched the full 8192-name catalog:', tree.digest, selected, flush=True)
+
+
 def paged_challenge(work, loader, flat):
     """The selected data spans leaves on both sides of the former capacity."""
     d = work / 'paged-control'
@@ -942,6 +955,7 @@ def main():
         chunk_challenge(work, loader, flat)
         punch_challenge(work, loader, flat)
         linked_challenge(work, loader, flat)
+        capacity_challenge(work, loader, flat)
         view_challenge(work, loader, flat)
         paged_challenge(work, loader, flat)
         firmware_challenge(work, loader, flat, initrd)

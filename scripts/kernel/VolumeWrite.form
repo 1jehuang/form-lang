@@ -5,10 +5,11 @@ import PvFlushPlan
 import PvRoutePlan
 
 system implements Architecture
-# One record: seven LE64 fields, absolute path and data without NULs.
+# One 56-byte header, absolute path and data without NULs. Only the
+# COW relay uses the high nsec halves for private numeric ownership.
 # Never copy a node representation (which includes kernel addresses).
 proc volumeRow node path off
-local h n mode size data times dst ok left kind
+local h n mode size data times dst ok left kind meta uid gid
 n = call nsLen path
 ok = call volumePath path n
 if ok == 0 goto bad
@@ -24,10 +25,24 @@ store64 h mode 8
 store64 h size 16
 dst = h + 24
 if times == 0 goto blank
+# Never mistake a damaged live nsec for an imported file owner.
+ok = load32 times 12
+if ok != 0 goto bad
+ok = load32 times 28
+if ok != 0 goto bad
 call kCopy dst times 32
-goto check
+goto owner
 blank:
 call kZero dst 32
+owner:
+meta = load64 node 56
+if meta == 0 goto check
+ok = load64 meta
+if ok != 0 goto check
+uid = load32 meta 48
+gid = load32 meta 52
+store32 dst uid 12
+store32 dst gid 28
 check:
 ok = call volumeShape h
 if ok == 0 goto bad

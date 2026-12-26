@@ -1,5 +1,55 @@
 import Words
 
+# Only the ordinary kind has an ID pair. Both copy and blank timestamps
+# use this continuation before validating the complete header.
+def vpWriteIds (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write32 : V -> V -> V -> R -> R) (node dst : V) (next : R) : R :=
+  let z := lit 0x0;
+  read64 node (lit 0x38) (fun (m : V) => eq m z next
+    (read64 m z (fun (kind : V) => eq kind z
+      (read32 m (lit 0x30) (fun (u : V) => read32 m (lit 0x34) (fun (g : V) =>
+        write32 dst (lit 0xc) u (write32 dst (lit 0x1c) g next)))) next)))
+
+# Under the four stated observations of an ordinary private node, preserve
+# any postcondition for these exact two disjoint writes in this order.
+def VpWriteLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write32 : V -> V -> V -> R -> R) (node dst : V) (next : R)
+    (meta u g : V) (P : R -> Prop)
+    (named : forall (k : V -> R), P (k meta) -> P (read64 node (lit 0x38) k))
+    (present : forall (x y : R), P y -> P (eq meta (lit 0x0) x y))
+    (kind : forall (k : V -> R), P (k (lit 0x0)) -> P (read64 meta (lit 0x0) k))
+    (ordinary : forall (x y : R), P x -> P (eq (lit 0x0) (lit 0x0) x y))
+    (user : forall (k : V -> R), P (k u) -> P (read32 meta (lit 0x30) k))
+    (group : forall (k : V -> R), P (k g) -> P (read32 meta (lit 0x34) k))
+    (post : P (write32 dst (lit 0xc) u (write32 dst (lit 0x1c) g next))),
+    P (vpWriteIds V R lit eq read32 read64 write32 node dst next)
+
+theorem VpWriteChecked : VpWriteLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write32 : V -> V -> V -> R -> R) (node dst : V) (next : R)
+    (meta u g : V) (P : R -> Prop)
+    (named : forall (k : V -> R), P (k meta) -> P (read64 node (lit 0x38) k))
+    (present : forall (x y : R), P y -> P (eq meta (lit 0x0) x y))
+    (kind : forall (k : V -> R), P (k (lit 0x0)) -> P (read64 meta (lit 0x0) k))
+    (ordinary : forall (x y : R), P x -> P (eq (lit 0x0) (lit 0x0) x y))
+    (user : forall (k : V -> R), P (k u) -> P (read32 meta (lit 0x30) k))
+    (group : forall (k : V -> R), P (k g) -> P (read32 meta (lit 0x34) k))
+    (post : P (write32 dst (lit 0xc) u (write32 dst (lit 0x1c) g next))) =>
+  let z := lit 0x0;
+  let put := fun (a b : V) => write32 dst (lit 0xc) a (write32 dst (lit 0x1c) b next);
+  let pair := fun (m a : V) => read32 m (lit 0x34) (put a);
+  let send := fun (m : V) => read32 m (lit 0x30) (pair m);
+  let select := fun (m t : V) => eq t z (send m) next;
+  let use := fun (m : V) => read64 m z (select m);
+  named (fun (m : V) => eq m z next (use m)) (present next (use meta)
+    (kind (select meta) (ordinary (send meta) next
+      (user (pair meta) (group (put u) post)))))
+
 # volumeRow
 def PVR2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -27,14 +77,18 @@ def PVR2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     read64 node (lit 0x10) (fun (size7 : V) =>
     read64 node (lit 0x8) (fun (data8 : V) =>
     read64 node (lit 0x30) (fun (times9 : V) =>
+    let dst := plus volumeHeader (lit 0x18);
+    let done := jcheck volumeHeader off n0 path size7 mode6 data8;
+    let save := vpWriteIds V R lit eq read32 read64 write32 node dst done;
+    let bad := ret (lit 0x0);
     write64 volumeHeader (lit 0x0) n0 (
     write64 volumeHeader (lit 0x8) mode6 (
     write64 volumeHeader (lit 0x10) size7 (
     eq times9 (lit 0x0)
-    (ckZero (plus volumeHeader (lit 0x18)) (lit 0x20) (fun (ignored18 : V) =>
-    jcheck volumeHeader off n0 path size7 mode6 data8))
-    (ckCopy (plus volumeHeader (lit 0x18)) times9 (lit 0x20) (fun (ignored15 : V) =>
-    jcheck volumeHeader off n0 path size7 mode6 data8))))))))))))))
+    (ckZero dst (lit 0x20) (fun (unused : V) => save))
+    (read32 times9 (lit 0xc) (fun (a : V) => eq a (lit 0x0)
+      (read32 times9 (lit 0x1c) (fun (b : V) => eq b (lit 0x0)
+        (ckCopy dst times9 (lit 0x20) (fun (unused : V) => save)) bad)) bad))))))))))))))
 
 # volumeRow / check
 def JVR2c (V R : Type1) (lit : W64 -> V) (ret : V -> R)

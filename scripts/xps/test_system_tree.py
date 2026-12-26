@@ -109,13 +109,16 @@ class DirectRoot(unittest.TestCase):
                       {'/sbin/init': b'x'}, {'/sbin/init': None}, {'/sbin': b'x'},
                       {'/../host': b'x'}, {'//link': None}, {'/./x': b''},
                       {'/path': c.linux_control.Link('/sbin/init')}, {'/a': b'', '/a/b': b''},
-                      {'/a' * 33: None}, {'/' + str(i): b'' for i in range(4095)}):
+                      {'/a' * 33: None}, {'/' + str(i): b'' for i in range(8191)}):
             with self.assertRaises(ValueError):
                 m.expected({**valid, **extra})
         with self.assertRaises(ValueError):
             m.expected({})
-        self.assertIn(b'sbin/init\x00', m.expected({**valid, **{
-            '/' + str(i): b'' for i in range(4094)}}))
+        # The directory /sbin and its init each occupy a catalog entry.
+        for total in (4096, 4097, 8192):
+            with self.subTest(total=total):
+                files = {'/' + str(i): b'' for i in range(total - 2)}
+                self.assertIn(b'sbin/init\x00', m.expected(valid | files))
 
     def test_system_geometry(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as name:

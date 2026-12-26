@@ -241,8 +241,21 @@ end
 # nsAdd allocates fresh zeroed 64-byte slots. Offset 48 owns a lazy
 # pair of timespecs, shared by pathname and open-file references.
 proc stampRead node dst nr
-local p a b c d
+local p a b c d info ids
 if node == 0 goto done
+# Exclude memfd and shared anonymous metadata.
+info = load64 node 56
+if info == 0 goto times
+a = load64 info
+if a != 0 goto times
+ids = load64 info 48
+if ids == 0 goto times
+if nr == 332 goto wideIds
+store64 dst ids 28
+goto times
+wideIds:
+store64 dst ids 20
+times:
 p = load64 node 48
 if p == 0 goto done
 a = load64 p
@@ -850,9 +863,16 @@ tmp = call bvReadOnly bind
 if tmp != 0 goto readOnly
 tmp = call stampSet node nr dst
 return tmp
-# statWrite reports the fixed image identity. No supplementary groups or CAP_CHOWN.
+# Imported IDs are immutable. No supplementary groups or CAP_CHOWN.
 ownerCheck:
 tmp = call bvReadOnly bind
+if tmp != 0 goto readOnly
+if node == 0 goto owner
+ptr = load64 node 56
+if ptr == 0 goto owner
+tmp = load64 ptr
+if tmp != 0 goto owner
+tmp = load64 ptr 48
 if tmp != 0 goto readOnly
 owner:
 ok = call imageUid

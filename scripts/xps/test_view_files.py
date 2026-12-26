@@ -115,11 +115,16 @@ class Projection(unittest.TestCase):
 
     def test_aggregate(self):
         # Five base paths including implicit /sbin and /var. Count both trees.
-        home = {f'/{i}': b'x' for i in range(2048)}
-        log = {f'/{i}': b'y' for i in range(2043)}
-        root_media.projected(self.base, home, log, BOTH)
-        with self.assertRaises(ValueError):
-            root_media.projected(self.base, home, log | {'/extra': None}, BOTH)
+        for total in (4096, 4097, 8192, 8193):
+            with self.subTest(total=total):
+                count = total // 2
+                home = {f'/{i}': b'x' for i in range(count)}
+                log = {f'/{i}': b'y' for i in range(total - count - 5)}
+                if total > 8192:
+                    with self.assertRaises(ValueError):
+                        root_media.projected(self.base, home, log, BOTH)
+                else:
+                    root_media.projected(self.base, home, log, BOTH)
 
 
 if __name__ == '__main__':

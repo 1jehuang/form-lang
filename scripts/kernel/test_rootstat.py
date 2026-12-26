@@ -42,7 +42,7 @@ class RootStat(unittest.TestCase):
             ('MetaOwnershipChecked', 'tmp = dst & 0xffffffff', 'tmp = accessMode & 0xffffffff',
              'StatFlow', 'accept dst (accept access', 'accept access (accept access'),
             ('MetaOwnershipChecked', 'forbidden:\nerr = 0 -% 1', 'forbidden:\nerr = 0 -% 0',
-             'StatFlow', 'let fail := ret (wrap z (lit 0x1));', 'let fail := ret (wrap z z);'),
+             'StatFlow', 'let fail := ret (wrap z (lit StatWordOne));', 'let fail := ret (wrap z z);'),
         ):
             with self.subTest(change=before):
                 profile.write_bytes(pinned)

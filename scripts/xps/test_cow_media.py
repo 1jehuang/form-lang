@@ -112,10 +112,38 @@ def exchange(work, loader, flat, first, payload):
           sha256(final).hexdigest(), flush=True)
 
 
+_OWNER_STAT = br'''/usr/bin/stat -c '%n %u:%g' /persist/profile /persist/profile/cache /persist/profile/cache/value /persist/profile/current /persist/run/value
+/usr/bin/stat -L -c '%n %u:%g' /persist/profile/current
+'''
+_OWNER_ROWS = b'''/persist/profile 1000:100
+/persist/profile/cache 0:81
+/persist/profile/cache/value 70000:80000
+/persist/profile/current 1001:1002
+/persist/run/value 0:0
+/persist/profile/current 70000:80000
+'''
+
+
 def tree(work, loader, flat):
     """Linux creates a child before its parent. Check both directions by path."""
     token = secrets.token_hex(16).encode('ascii') + b'\n'
     initial = cow_tree.populate(work, token)
+    final, update, reader = _edit_tree(work, loader, flat, initial, token, owned=False)
+    for name in cow_tree_faults.CASES:
+        damaged = cow_tree_faults.damage(initial, name)
+        _unchanged(work, loader, flat, reader, damaged, None, b'')
+        print('Refused CRC-repaired nested tree:', name, flush=True)
+    return final, update
+
+
+def owned_tree(work, loader, flat):
+    """Retain numeric owners through a write via a differently owned symlink."""
+    token = secrets.token_hex(16).encode('ascii') + b'\n'
+    initial = cow_tree.populate_owned(work, token)
+    _edit_tree(work, loader, flat, initial, token, owned=True)
+
+
+def _edit_tree(work, loader, flat, initial, token, *, owned):
     reply = cow_tree.answer(token)
     update = secrets.token_bytes(2048)
     if update in initial:
@@ -131,26 +159,27 @@ test -d /persist/run/empty
 printf 'new child\n' > /persist/run/session/value
 '''
     tools = arch_userspace._files(('/usr/bin/mkdir', '/usr/bin/rmdir', '/usr/bin/ln'))
-    writer = _archive(work, write, token, reply, **tools, **{'/new': update})
+    probe, rows = (_OWNER_STAT, _OWNER_ROWS) if owned else (b'', b'')
+    stat = arch_userspace._files(('/usr/bin/stat',)) if owned else {}
+    tools.update(stat)
+    writer = _archive(work, probe + write + probe, token, reply, **tools, **{'/new': update})
     result, final = vm._boot(work, loader, flat, writer, initial)
-    vm._check(result, 0, token + reply + b'sibling\n')
+    vm._check(result, 0, rows + token + reply + b'sibling\n' + rows)
     snap = cow_media.transition(initial, final)
-    cow_tree.verify(work, final, update)
+    verify = cow_tree.verify_owned if owned else cow_tree.verify
+    verify(work, final, update)
     read = br'''test ! -e /persist/profile/answer
 test ! -e /persist/run/empty
 test -L /persist/run/session/latest
 /usr/bin/cat /persist/run/session/latest /persist/run/value /persist/run/session/value
 exit 7
 '''
-    reader = _archive(work, read, update, token, reply)
-    _unchanged(work, loader, flat, reader, final, 7, update + b'sibling\nnew child\n')
+    reader = _archive(work, probe + read, update, token, reply, **stat)
+    _unchanged(work, loader, flat, reader, final, 7, rows + update + b'sibling\nnew child\n')
     print('Linux tree, Form link write, Linux mount and cold Form recovery:',
-          snap.generation, sha256(final).hexdigest(), flush=True)
-    for name in cow_tree_faults.CASES:
-        damaged = cow_tree_faults.damage(initial, name)
-        _unchanged(work, loader, flat, reader, damaged, None, b'')
-        print('Refused CRC-repaired nested tree:', name, flush=True)
-    return final, update
+          'mixed owners' if owned else 'root owners', snap.generation,
+          sha256(final).hexdigest(), flush=True)
+    return final, update, reader
 
 
 _PAIR = br'''test -L /persist/run/session/latest
@@ -266,6 +295,7 @@ def exercise(work, loader, flat):
         interrupted(work, loader, flat, first, payload, cut)
     reject(work, loader, flat, first)
     extents(work, loader, flat, *tree(work, loader, flat))
+    owned_tree(work, loader, flat)
     live_sync(work, loader, flat)
     journal_guest.btrfs(work, loader, flat)
 

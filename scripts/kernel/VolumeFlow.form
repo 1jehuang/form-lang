@@ -1,4 +1,4 @@
-import Words
+import VolumeIds
 
 # volumeBytes
 def PVB (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -131,20 +131,76 @@ def JVPs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jcomponent (plus p (lit 0x1)))))))))
     (jscan (plus p (lit 0x1)) first)))
 
+# vdSource admits a monitor sentinel, an error sentinel, and two NV tags.
+# Only an opened COW graph can carry nonzero IDs in the in-memory relay.
+def vpTransport (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus bor : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R) (uid gid : V) (ok bad : R) : R :=
+  let z := lit 0x0;
+  let choose := fun (a : V) => eq a z bad (eq a (lit 0xfffffffffffffffb) bad
+    (load a (lit 0xd0) (fun (t : V) => eq t (lit 0x3230564e4d524f46)
+      (load (plus a (lit 0x40000)) (lit 0x60) (fun (g : V) => eq g z bad ok)) bad)));
+  eq (bor uid gid) z ok (source choose)
+
+# The load rules are for the retired handoff and its disjoint mounted
+# queue. They are not needed on a zero source, error or mismatched tag.
+def VpGateLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus bor : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R) (uid gid : V) (ok bad : R)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (compare : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (enter : forall (k : V -> R), (forall (a : V), P (k a)) -> P (source k))
+    (tag : forall (a : V) (k : V -> R), Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      (forall (t : V), P (k t)) -> P (load a (lit 0xd0) k))
+    (graph : forall (a t : V) (k : V -> R), E t (lit 0x3230564e4d524f46) ->
+      (forall (g : V), P (k g)) -> P (load (plus a (lit 0x40000)) (lit 0x60) k))
+    (stop : P bad) (absent : E (bor uid gid) (lit 0x0) -> P ok)
+    (active : forall (a t g : V), Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      E t (lit 0x3230564e4d524f46) -> Not (E g (lit 0x0)) -> P ok),
+    P (vpTransport V R lit eq plus bor load source uid gid ok bad)
+
+theorem VpGateChecked : VpGateLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus bor : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R) (uid gid : V) (ok bad : R)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (compare : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (enter : forall (k : V -> R), (forall (a : V), P (k a)) -> P (source k))
+    (tag : forall (a : V) (k : V -> R), Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      (forall (t : V), P (k t)) -> P (load a (lit 0xd0) k))
+    (graph : forall (a t : V) (k : V -> R), E t (lit 0x3230564e4d524f46) ->
+      (forall (g : V), P (k g)) -> P (load (plus a (lit 0x40000)) (lit 0x60) k))
+    (stop : P bad) (absent : E (bor uid gid) (lit 0x0) -> P ok)
+    (active : forall (a t g : V), Not (E a (lit 0x0)) -> Not (E a (lit 0xfffffffffffffffb)) ->
+      E t (lit 0x3230564e4d524f46) -> Not (E g (lit 0x0)) -> P ok) =>
+  let z := lit 0x0;
+  let err := lit 0xfffffffffffffffb;
+  let tree := lit 0x3230564e4d524f46;
+  let ready := fun (g : V) => eq g z bad ok;
+  let open := fun (a : V) => load (plus a (lit 0x40000)) (lit 0x60) ready;
+  let check := fun (a t : V) => eq t tree (open a) bad;
+  let fetch := fun (a : V) => load a (lit 0xd0) (check a);
+  let choose := fun (a : V) => eq a z bad (eq a err bad (fetch a));
+  compare (bor uid gid) z ok (source choose) absent (fun (present : Not (E (bor uid gid) z)) =>
+    enter choose (fun (a : V) => compare a z bad (eq a err bad (fetch a))
+      (fun (e : E a z) => stop) (fun (pos : Not (E a z)) =>
+      compare a err bad (fetch a) (fun (e : E a err) => stop) (fun (good : Not (E a err)) =>
+      tag a (check a) pos good (fun (t : V) => compare t tree (open a) bad
+        (fun (cow : E t tree) => graph a t ready cow (fun (g : V) =>
+          compare g z bad ok (fun (e : E g z) => stop) (active a t g pos good cow)))
+        (fun (no : Not (E t tree)) => stop))))))
+
 # volumeShape
 def PVS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (h : V) : R :=
+    (source : (V -> R) -> R) (h : V) : R :=
   read64 h (lit 0x8) (fun (mode0 : V) =>
     read64 h (lit 0x10) (fun (size1 : V) =>
-    read64 h (lit 0x20) (fun (ns2 : V) =>
-    lt ns2 (lit 0x3b9aca00)
-    (read64 h (lit 0x30) (fun (ns4 : V) =>
-    lt ns4 (lit 0x3b9aca00)
-    (lt (lit 0xffff) mode0
+    let keep := lt (lit 0xffff) mode0
     (ret (lit 0x0))
     (eq (band mode0 (lit 0xf000)) (lit 0x8000)
     (lt (lit 0x4000000) size1
@@ -160,9 +216,10 @@ def PVS (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt size1 (lit 0x1000)
     (ret (lit 0x1))
     (ret (lit 0x0))))
-    (ret (lit 0x0))))))
-    (ret (lit 0x0))))
-    (ret (lit 0x0)))))
+    (ret (lit 0x0)))));
+    let bad := ret (lit 0x0);
+    vpFields V R lit eq lt read32 (plus h (lit 0x18))
+      (fun (u g : V) => vpTransport V R lit eq plus bor read64 source u g keep bad) bad))
 
 # volumeParent
 def PVP2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)

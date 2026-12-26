@@ -6,7 +6,7 @@ def GroupStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (probe : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (probe : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (f rec entries : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
@@ -14,10 +14,11 @@ def GroupStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let clean := fun (offset : V) (ok : R) => read64 f offset (fun (x : V) => eq x z ok bad);
   read64 f (lit 0x20) (fun (links : V) => lt links (lit 0x2) bad (lt (lit 0x2000) links bad (
   read64 f (lit 0x8) (fun (mode : V) => lt mode (lit 0x8000) bad (lt (lit 0x81ff) mode bad (
-  clean (lit 0x10) (clean (lit 0x18) (clean (lit 0x48) (clean (lit 0x50) (
+  read64 f (lit 0x10) (fun (uid : V) => read64 f (lit 0x18) (fun (gid : V) =>
+  clean (lit 0x48) (clean (lit 0x50) (
   read64 f (lit 0x38) (fun (major : V) => read64 f (lit 0x40) (fun (minor : V) =>
   read64 f z (fun (ino : V) => probe (plus f (lit 0x40080)) pair rec
-    (bor (shl major (lit 0x20)) minor) ino links mode (plus (plus major minor) ino) (lit 0x4000))))))))))))))
+    (bor (shl major (lit 0x20)) minor) ino links mode (bor uid (shl gid (lit 0x20))) (plus (plus major minor) ino) (lit 0x4000))))))))))))))
 
 # An empty first record supplies a valid fallback span. Later empty
 # members preserve it, a nonempty member can replace it only once.
@@ -26,29 +27,34 @@ def GroupProbe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (probe : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (base pair rec dev ino links mode idx fuel : V) : R :=
+    (probe : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (base pair rec dev ino links mode ids idx fuel : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bad := ret z;
   let i := band idx (lit 0x3fff);
   let slot := plus base (shl i (lit 0x6));
-  let collision := probe base pair rec dev ino links mode (plus i one) (sat fuel one);
+  let owner := plus base (shl i (lit 0x3));
+  let collision := probe base pair rec dev ino links mode ids (plus i one) (sat fuel one);
   let bind := fun (n : V) => store slot (lit 0x20) n
     (store pair z slot (store pair (lit 0x8) rec (ret one)));
   let body := fun (n size : V) => read64 rec (lit 0x8) (fun (off : V) =>
     store slot (lit 0x28) off (store slot (lit 0x30) size (bind n)));
-  let fresh := store slot z links (store slot (lit 0x8) dev (store slot (lit 0x10) ino
-    (store slot (lit 0x18) mode (read64 rec (lit 0x10) (body one)))));
+  let fresh := store owner (lit 0x180000) ids (store slot z links (store slot (lit 0x8) dev (store slot (lit 0x10) ino
+    (store slot (lit 0x18) mode (read64 rec (lit 0x10) (body one))))));
   let extend := read64 slot (lit 0x20) (fun (seen : V) =>
     let n := plus seen one;
     lt seen links (read64 rec (lit 0x10) (fun (size : V) => eq size z (bind n)
       (read64 slot (lit 0x30) (fun (prior : V) => eq prior z (body n size) bad)))) bad);
   let matchField := fun (offset expected : V) (yes no : R) =>
     read64 slot offset (fun (x : V) => eq x expected yes no);
-  eq fuel z bad (read64 slot z (fun (count : V) => eq count z fresh
-    (matchField (lit 0x8) dev (matchField (lit 0x10) ino
-      (eq count links (matchField (lit 0x18) mode extend bad) bad) collision) collision)))
+  let check := fun (count prior : V) => eq prior ids
+    (eq count links (matchField (lit 0x18) mode extend bad) bad) bad;
+  let fetch := fun (count : V) => read64 owner (lit 0x180000) (check count);
+  let inode := fun (count : V) => matchField (lit 0x10) ino (fetch count) collision;
+  let device := fun (count : V) => matchField (lit 0x8) dev (inode count) collision;
+  let visit := fun (count : V) => eq count z fresh (device count);
+  eq fuel z bad (read64 slot z visit)
 
 def GroupFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -120,3 +126,76 @@ theorem GroupIncompleteChecked : GroupIncomplete := fun (V R : Type1) (lit : W64
   more (ret one) (read64 pair z visit) (member visit
     (occupied next (read64 slot z (fetch slot)) (declared (fetch slot)
       (actual (check slot count) (different (copy slot) (ret z) reject)))))
+
+# A matching key with conflicting ownership rejects without any hypothesis
+# about link count agreement, mode, payload, writes or further probes.
+def GroupOwnerConflict : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (base pair rec dev ino links mode ids idx fuel : V)
+    (count prior : V) (S : R -> Prop)
+    (live : forall (t f : R), S f -> S (eq fuel (lit 0x0) t f))
+    (occupied : forall (t f : R), S f -> S (eq count (lit 0x0) t f))
+    (same : forall (x : V) (t f : R), S t -> S (eq x x t f))
+    (different : forall (t f : R), S f -> S (eq prior ids t f))
+    (declared : forall (k : V -> R), S (k count) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x6))) (lit 0x0) k))
+    (disk : forall (k : V -> R), S (k dev) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x6))) (lit 0x8) k))
+    (number : forall (k : V -> R), S (k ino) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x6))) (lit 0x10) k))
+    (saved : forall (k : V -> R), S (k prior) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x3))) (lit 0x180000) k))
+    (reject : S (ret (lit 0x0))),
+  S (GroupProbe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store probe
+    base pair rec dev ino links mode ids idx fuel)
+
+theorem GroupOwnerConflictChecked : GroupOwnerConflict := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (probe : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (base pair rec dev ino links mode ids idx fuel : V)
+    (count prior : V) (S : R -> Prop)
+    (live : forall (t f : R), S f -> S (eq fuel (lit 0x0) t f))
+    (occupied : forall (t f : R), S f -> S (eq count (lit 0x0) t f))
+    (same : forall (x : V) (t f : R), S t -> S (eq x x t f))
+    (different : forall (t f : R), S f -> S (eq prior ids t f))
+    (declared : forall (k : V -> R), S (k count) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x6))) (lit 0x0) k))
+    (disk : forall (k : V -> R), S (k dev) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x6))) (lit 0x8) k))
+    (number : forall (k : V -> R), S (k ino) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x6))) (lit 0x10) k))
+    (saved : forall (k : V -> R), S (k prior) -> S (read64 (plus base (shl (band idx (lit 0x3fff)) (lit 0x3))) (lit 0x180000) k))
+    (reject : S (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let i := band idx (lit 0x3fff);
+  let slot := plus base (shl i (lit 0x6));
+  let owner := plus base (shl i (lit 0x3));
+  let collision := probe base pair rec dev ino links mode ids (plus i one) (sat fuel one);
+  let bind := fun (n : V) => store slot (lit 0x20) n
+    (store pair z slot (store pair (lit 0x8) rec (ret one)));
+  let body := fun (n size : V) => read64 rec (lit 0x8) (fun (off : V) =>
+    store slot (lit 0x28) off (store slot (lit 0x30) size (bind n)));
+  let fresh := store owner (lit 0x180000) ids (store slot z links (store slot (lit 0x8) dev (store slot (lit 0x10) ino
+    (store slot (lit 0x18) mode (read64 rec (lit 0x10) (body one))))));
+  let extend := read64 slot (lit 0x20) (fun (seen : V) =>
+    let n := plus seen one;
+    lt seen links (read64 rec (lit 0x10) (fun (size : V) => eq size z (bind n)
+      (read64 slot (lit 0x30) (fun (prior : V) => eq prior z (body n size) bad)))) bad);
+  let matchField := fun (offset expected : V) (yes no : R) =>
+    read64 slot offset (fun (x : V) => eq x expected yes no);
+  let check := fun (count prior : V) => eq prior ids
+    (eq count links (matchField (lit 0x18) mode extend bad) bad) bad;
+  let fetch := fun (count : V) => read64 owner (lit 0x180000) (check count);
+  let inode := fun (count : V) => matchField (lit 0x10) ino (fetch count) collision;
+  let device := fun (count : V) => matchField (lit 0x8) dev (inode count) collision;
+  let visit := fun (count : V) => eq count z fresh (device count);
+  live bad (read64 slot z visit) (declared visit
+    (occupied fresh (device count)
+      (disk (fun (x : V) => eq x dev (inode count) collision)
+        (same dev (inode count) collision
+          (number (fun (x : V) => eq x ino (fetch count) collision)
+            (same ino (fetch count) collision (saved (check count)
+              (different (eq count links (matchField (lit 0x18) mode extend bad) bad) bad reject))))))))

@@ -74,13 +74,19 @@ def newc(files: dict[str, bytes | Link | None], *, groups=()) -> bytes:
     return _member(files, console=True, groups=groups)[0]
 
 
-def _member(files, *, console, groups=(), projections=()):
+_DIRECT_NAMES = 8192
+
+
+def _member(files, *, console, direct=False, groups=(), projections=(), owners=(), observed_modes=()):
     if type(groups) is not tuple or type(console) is not bool:
         raise ValueError('invalid hard-link groups or console setting')
+    if type(direct) is not bool or (direct and console):
+        raise ValueError('invalid direct archive setting')
+    limit = _DIRECT_NAMES if direct else 4096
     dirs = {'/dev'} if console else set()
     devices = {'/dev/console': (5, 1), '/dev/null': (1, 3)} if console else {}
-    if not isinstance(files, dict) or len(files) > 4096:
-        raise ValueError('expected at most 4096 files')
+    if not isinstance(files, dict) or len(files) > limit:
+        raise ValueError(f'expected at most {limit} files')
     targets = ("/home", "/var/log")
     if (type(projections) is not tuple or len(projections) > len(targets)
             or console and projections
@@ -114,13 +120,51 @@ def _member(files, *, console, groups=(), projections=()):
         parent = path if data is None else path.rpartition('/')[0]
         while parent and parent not in dirs:
             dirs.add(parent)
-            if len(dirs) > 4096:
+            if len(dirs) > limit:
                 raise ValueError('too many directories')
             parent = parent.rpartition('/')[0]
     if dirs.intersection(leaves) or dirs.intersection(devices):
         raise ValueError('non-directory parent')
-    if len(dirs) + len(leaves) + len(devices) > (4096 if zones else 8192):
+    if len(dirs) + len(leaves) + len(devices) > (limit if zones else 8192):
         raise ValueError('too many archive entries')
+
+    # Only explicit archive entries can carry observed guest ownership.
+    if type(owners) is not tuple or len(owners) > len(files):
+        raise ValueError('invalid archive owners')
+    ownership = {}
+    for item in owners:
+        if type(item) is not tuple or len(item) != 3:
+            raise ValueError('expected path, uid, gid')
+        path, uid, gid = item
+        if (type(path) is not str or path not in files or path in ownership
+                or path == '/dev' or path.startswith('/dev/')
+                or any(type(v) is not int or not 0 <= v <= 0xfffffffe for v in (uid, gid))):
+            raise ValueError('invalid archive owner')
+        ownership[path] = uid, gid
+
+    # Post-write digest only. Never broaden the staging permissions in _entry.
+    if (type(observed_modes) is not tuple or len(observed_modes) > len(files)
+            or console and observed_modes
+            or observed_modes and any(type(p) is not str for p in files)):
+        raise ValueError('invalid observed modes')
+    modes = {}
+    reserved = ('dev', 'init', 'initrd', 'not-selected', 'not-home', 'not-log')
+    for item in observed_modes:
+        if type(item) is not tuple or len(item) != 2:
+            raise ValueError('expected path, mode')
+        path, mode = item
+        if (type(path) is not str or type(mode) is not int or path in modes
+                or path not in files or path in targets or path[1:].partition('/')[0] in reserved):
+            raise ValueError('invalid observed mode path or type')
+        obj = files[path]
+        if obj is None:
+            valid = mode in (0o770, 0o775)
+        else:
+            valid = (type(obj) is bytes and not obj.startswith((b'\x7fELF', b'#!'))
+                     and mode in (0o660, 0o664))
+        if not valid:
+            raise ValueError('invalid observed mode for entry')
+        modes[path] = mode
 
     links = {}
     for group in groups:
@@ -132,6 +176,10 @@ def _member(files, *, console, groups=(), projections=()):
                 raise ValueError('expected disjoint identical regular files')
             if zone(path) != zone(group[0]):
                 raise ValueError("hard links cannot cross projection boundaries")
+            if ownership.get(path, (0, 0)) != ownership.get(group[0], (0, 0)):
+                raise ValueError('hard links must share ownership')
+            if modes.get(path) != modes.get(group[0]):
+                raise ValueError('hard links must share observed modes')
             links[path] = group
 
     out = bytearray()
@@ -150,7 +198,10 @@ def _member(files, *, console, groups=(), projections=()):
             count = len(group)
             if number != ino:
                 data = b''
-        fields = (number, mode, 0, 0, count, 0, len(data),
+        if path in modes:
+            mode = (mode & 0o170000) | modes[path]
+        uid, gid = ownership.get(path, (0, 0))
+        fields = (number, mode, uid, gid, count, 0, len(data),
                   0, 0, major, minor, len(name), 0)
         if len(out) + 110 + len(name) + len(data) + 6 > _LIMIT:
             raise ValueError('initramfs too large')

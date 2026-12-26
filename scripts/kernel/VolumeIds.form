@@ -1,0 +1,62 @@
+import Logic
+import Words
+
+# Shared by cuShape on COW rows and volumeShape at the filesystem boundary.
+# The two seconds are not part of this test. All four observations are u32.
+def vpFields (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (get : V -> V -> (V -> R) -> R) (times : V) (ok : V -> V -> R) (bad : R) : R :=
+  let limit := lit 0x3b9aca00;
+  let none := lit 0xffffffff;
+  get times (lit 0x8) (fun (a : V) => lt a limit
+    (get times (lit 0x18) (fun (b : V) => lt b limit
+      (get times (lit 0xc) (fun (u : V) => eq u none bad
+        (get times (lit 0x1c) (fun (g : V) => eq g none bad (ok u g))))) bad)) bad)
+
+# For every predicate closed under the observed loads and branches, the
+# continuation only needs the two exact, non-sentinel IDs at valid times.
+def VpFieldLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (get : V -> V -> (V -> R) -> R) (times : V) (ok : V -> V -> R) (bad : R)
+    (a b u g : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (less : forall (x y : V) (yes no : R),
+      (L x y -> P yes) -> (Not (L x y) -> P no) -> P (lt x y yes no))
+    (first : forall (k : V -> R), P (k a) -> P (get times (lit 0x8) k))
+    (second : forall (k : V -> R), P (k b) -> P (get times (lit 0x18) k))
+    (user : forall (k : V -> R), P (k u) -> P (get times (lit 0xc) k))
+    (group : forall (k : V -> R), P (k g) -> P (get times (lit 0x1c) k))
+    (stop : P bad)
+    (pass : L a (lit 0x3b9aca00) -> L b (lit 0x3b9aca00) ->
+      Not (E u (lit 0xffffffff)) -> Not (E g (lit 0xffffffff)) -> P (ok u g)),
+    P (vpFields V R lit eq lt get times ok bad)
+
+theorem VpFieldsChecked : VpFieldLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (get : V -> V -> (V -> R) -> R) (times : V) (ok : V -> V -> R) (bad : R)
+    (a b u g : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (x y : V) (yes no : R),
+      (E x y -> P yes) -> (Not (E x y) -> P no) -> P (eq x y yes no))
+    (less : forall (x y : V) (yes no : R),
+      (L x y -> P yes) -> (Not (L x y) -> P no) -> P (lt x y yes no))
+    (first : forall (k : V -> R), P (k a) -> P (get times (lit 0x8) k))
+    (second : forall (k : V -> R), P (k b) -> P (get times (lit 0x18) k))
+    (user : forall (k : V -> R), P (k u) -> P (get times (lit 0xc) k))
+    (group : forall (k : V -> R), P (k g) -> P (get times (lit 0x1c) k))
+    (stop : P bad)
+    (pass : L a (lit 0x3b9aca00) -> L b (lit 0x3b9aca00) ->
+      Not (E u (lit 0xffffffff)) -> Not (E g (lit 0xffffffff)) -> P (ok u g)) =>
+  let limit := lit 0x3b9aca00;
+  let none := lit 0xffffffff;
+  let send := fun (uid : V) => get times (lit 0x1c) (fun (gid : V) => eq gid none bad (ok uid gid));
+  let choose := fun (uid : V) => eq uid none bad (send uid);
+  let pick := fun (ns : V) => lt ns limit (get times (lit 0xc) choose) bad;
+  let later := get times (lit 0x18) pick;
+  first (fun (ns : V) => lt ns limit later bad)
+    (less a limit later bad (fun (x : L a limit) => second pick
+      (less b limit (get times (lit 0xc) choose) bad (fun (y : L b limit) => user choose
+        (compare u none bad (send u) (fun (e : E u none) => stop)
+          (fun (r : Not (E u none)) => group (fun (gid : V) => eq gid none bad (ok u gid))
+            (compare g none bad (ok u g) (fun (e : E g none) => stop) (pass x y r)))))
+        (fun (q : Not (L b limit)) => stop))) (fun (q : Not (L a limit)) => stop))

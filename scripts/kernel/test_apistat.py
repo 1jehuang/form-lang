@@ -47,9 +47,9 @@ class ApiStat(unittest.TestCase):
             (b'n = call nsLen p', b'n = call nsLen node',
              b'nsLen path (fun', b'nsLen node (fun'),
             (b'call apiZone p n 1', b'call apiZone p n 0',
-             b'apiZone path n (lit 0x1)', b'apiZone path n (lit StatZero)'),
+             b'apiZone path n (lit StatWordOne)', b'apiZone path n (lit StatZero)'),
             (b'call apiZone p n 1', b'call apiZone p p 1',
-             b'apiZone path n (lit 0x1)', b'apiZone path path (lit 0x1)'),
+             b'apiZone path n (lit StatWordOne)', b'apiZone path path (lit StatWordOne)'),
             (b'if n == 0 goto other', b'if n != 0 goto other',
              b'eq i (lit StatZero) miss hit', b'eq i (lit StatZero) hit miss'),
         ]

@@ -90,7 +90,7 @@ return mode
 end
 
 proc dtRecord p room ino row src n
-local len head body total mode links q r k path owner first
+local len head body total mode links q r k path owner first field
 len = load64 row DtpRow_path
 if len == 0 goto bad
 if len > 4094 goto bad
@@ -101,6 +101,8 @@ mode = load64 row DtpRow_mode
 mode = call dtMode mode src n
 if mode == 0 goto bad
 # Check the entire original payload even on an empty continuation.
+owner = load64 row 88
+if owner == 0 goto bad
 links = load64 row 80
 if links == 0 goto bad
 if links > 128 goto bad
@@ -111,7 +113,6 @@ links = 2
 goto emit
 multiple:
 if k != 0x8000 goto bad
-owner = load64 row 88
 first = load64 owner 104
 if first == 0 goto fresh
 if first >= ino goto bad
@@ -126,6 +127,12 @@ body = body & 0xfffffffc
 total = head + body
 if total > room goto bad
 call dtHeader p ino mode links n len
+field = load32 owner 112
+field = call dtHex field
+store64 p field 22
+field = load32 owner 116
+field = call dtHex field
+store64 p field 30
 q = p + 110
 path = row + 512
 call efiCopy q path len
@@ -171,13 +178,13 @@ proc dtPack h dst cap
 local count i off p q row room n total base delta slot seen flag prior start ord
 count = load64 h DtpCat_count
 if count == 0 goto bad
-if count > 4096 goto bad
+if count > 8192 goto bad
 if cap > 0x4000000 goto bad
 prior = load64 h 104
 start = load64 h 112
-if prior > 4096 goto bad
+if prior > 8192 goto bad
 n = prior + count
-if n > 4096 goto bad
+if n > 8192 goto bad
 if start > cap goto bad
 flag = start & 3
 if flag != 0 goto bad
@@ -199,14 +206,15 @@ if i > count goto finish
 q = i << 3
 q = h + q
 row = load64 q 4088
-base = h + 0x20000
+base = h + 0x30000
 if row < base goto bad
 delta = row - base
-flag = delta & 8191
-if flag != 0 goto bad
-slot = delta >> 13
+if delta >= 0x3000000 goto bad
+slot = delta / 6144
 if slot >= count goto bad
-seen = h + 0x11000
+flag = slot * 6144
+if flag != delta goto bad
+seen = h + 0x21000
 seen = seen + slot
 flag = load8 seen
 if flag != 0 goto bad

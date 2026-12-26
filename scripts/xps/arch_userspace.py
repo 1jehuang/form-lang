@@ -127,8 +127,8 @@ def link_files() -> dict[str, bytes]:
 
 
 def link_tools() -> dict[str, bytes]:
-    return _files(("/bin/sh", "/usr/bin/mount", "/usr/bin/umount", "/usr/bin/ln",
-                   "/usr/bin/stat", "/usr/bin/sleep"))
+    return _files(("/bin/sh", "/usr/bin/chmod", "/usr/bin/mount", "/usr/bin/umount", "/usr/bin/ln",
+                   "/usr/bin/chown", "/usr/bin/stat", "/usr/bin/sleep"))
 
 
 def allocation_files() -> dict[str, bytes]:

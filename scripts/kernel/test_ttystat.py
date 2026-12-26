@@ -123,7 +123,7 @@ class TtyStat(unittest.TestCase):
             (b'if kind == 21 goto slavePath', b'if kind == 22 goto slavePath',
              b'eq kind (lit 0x15) (read64 entry', b'eq kind (lit 0x16) (read64 entry'),
             (b'p = load64 entry 0x8', b'p = load64 entry 0x10',
-             b'read64 entry (lit 0x8) (fun (h', b'read64 entry (lit 0x10) (fun (h'),
+             b'read64 entry (lit StatWordEight) (fun (h', b'read64 entry (lit 0x10) (fun (h'),
             (b'p = load64 p 176', b'p = load64 p 168',
              b'read64 h (lit 0xb0)', b'read64 h (lit 0xa8)'),
         ]

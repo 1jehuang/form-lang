@@ -7,7 +7,7 @@ def dtLimit : W64 := dlMaxBytes
 def dtRows : W64 := dlSlots
 def dtFence : W64 := 0xffffffffffffff00
 theorem dtLimitAt : WSame dtLimit 0x4000000 := wSelf 0x4000000
-theorem dtRowsAt : WSame dtRows 0x1000 := wSelf 0x1000
+theorem dtRowsAt : WSame dtRows 0x2000 := wSelf 0x2000
 theorem dtFenceAt : WSame dtFence 0xffffffffffffff00 := wSelf 0xffffffffffffff00
 
 # No continuation into sparse finalization without exact reference coverage.
@@ -51,7 +51,7 @@ def Plan_dtReserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let one := lit 0x1;
   let no := ret z;
   let publish := fun (count used base : V) =>
-    let row := plus h (plus (shl count (lit 0xd)) (lit dlFirstRow));
+    let row := plus h (plus (mul count (lit dlStep)) (lit dlFirstRow));
     let dst := plus base used;
     let finish := write64 h (lit 0x10) (plus used size)
       (write64 h (lit 0x20) row (write64 h z (plus count one) (ret one)));
@@ -84,6 +84,25 @@ theorem dtStoredChecked : DtStorage := fun (V R : Type1) (eq : V -> V -> R -> R 
   branch bytes size accept (eq bytes padded accept reject) compact
     (branch bytes padded accept reject extra stop)
 
+def dtOwnerGate (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band shr : V -> V -> V) (ids inode : V) (accept reject : R) : R :=
+  let sentinel := lit 0xffffffff;
+  let root := eq ids (lit 0x0) accept reject;
+  eq (band ids sentinel) sentinel reject
+    (eq (shr ids (lit 0x20)) sentinel reject (eq inode (lit 0x100) root accept))
+
+def DtOwnerExact : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band shr : V -> V -> V) (ids inode : V) (accept reject : R) (P : R -> Prop)
+    (ok : P (eq (band ids (lit 0xffffffff)) (lit 0xffffffff) reject
+      (eq (shr ids (lit 0x20)) (lit 0xffffffff) reject
+        (eq inode (lit 0x100) (eq ids (lit 0x0) accept reject) accept)))),
+  P (dtOwnerGate V R lit eq band shr ids inode accept reject)
+theorem dtOwnerChecked : DtOwnerExact := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band shr : V -> V -> V) (ids inode : V) (accept reject : R) (P : R -> Prop)
+    (ok : P (eq (band ids (lit 0xffffffff)) (lit 0xffffffff) reject
+      (eq (shr ids (lit 0x20)) (lit 0xffffffff) reject
+        (eq inode (lit 0x100) (eq ids (lit 0x0) accept reject) accept)))) => ok
+
 def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -97,7 +116,7 @@ def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let one := lit 0x1;
   let no := ret z;
-  let valid := fun (links : V) =>
+  let valid := fun (links : V) => read64 p (lit 0x2c) (fun (ids : V) =>
   let dir := lit 0x41ed;
   let mark := write64 h (lit 0x18) one (write64 h (lit 0x20) z (ret one));
   let root := fun (mode row : V) => eq mode dir (eq row z
@@ -108,7 +127,7 @@ def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let init := fun (fresh : V) => read64 p (lit 0x18) (fun (allocated : V) =>
         let begin := read64 fresh (lit 0x30) (fun (dst : V) =>
           jump h inode mode size links (plus count links) fresh dst fresh (sat links one));
-        let reset := write64 fresh (lit 0x60) z (write64 fresh (lit 0x68) z begin);
+        let reset := write64 fresh (lit 0x60) z (write64 fresh (lit 0x68) z (write64 fresh (lit 0x70) ids begin));
         write64 fresh (lit 0x48) allocated (write64 fresh (lit 0x50) links
           (write64 fresh (lit 0x58) fresh reset)));
       lt (sat (lit dtRows) links) count no (reserve h s inode mode size (fun (ok : V) =>
@@ -128,8 +147,7 @@ def Plan_dtNode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let dispatch := read32 p (lit 0x34) (fun (mode : V) => read64 h (lit 0x20) (fun (row : V) =>
     eq inode (lit 0x100) (eq links one (root mode row) no) (next mode row)));
   let device := read64 p (lit 0x38) (fun (dev : V) => eq dev z dispatch no);
-  let owner := read64 p (lit 0x2c) (fun (ids : V) => eq ids z device no);
-  owner;
+  dtOwnerGate V R lit eq band shr ids inode device no);
   eq n (lit 0xa0) (read32 p (lit 0x28) (fun (links : V) => eq links z no
     (lt (lit 0x80) links no (valid links)))) no
 

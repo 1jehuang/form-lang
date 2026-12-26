@@ -200,7 +200,14 @@ program's output stream and can expose arguments; use public inputs only.
   groups regular files with more than one link by the entire device and
   inode tuple. It accepts an empty group or one nonempty body in any
   member, not competing copies. Each group requires consistent permissions,
-  zero UID and GID, and exactly the declared member count (2–8,192).
+  the same UID and GID on every name, and exactly the declared member count
+  (2–8,192). Ordinary RAM archives still require 0:0 for linked groups.
+  The direct disk path preserves numeric UID and GID on imported files,
+  directories and symbolic links. Each ID must be below 0xffffffff.
+  The [stat family](../scripts/kernel/Stat.form) reports the pair on the
+  selected inode. Ownership-change requests for an imported nonzero pair
+  return `EROFS` at the ownership check. This does not change guest
+  credentials or implement supplementary groups.
   The [boot namespace](../scripts/kernel/Names.form) shares the backing
   inode and count. This is distinct from the direct Btrfs importer's
   smaller, 128-name limit per regular file. On the EFI RAM-initrd path

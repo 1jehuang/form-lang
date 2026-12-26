@@ -468,6 +468,7 @@ def PFI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (procBoot ptyNodes rdBoot : (V -> R) -> R)
     (parents : V -> (V -> R) -> R)
     (jfileLoop : V -> V -> V -> V -> R)
+    (attached : V -> V -> V -> V -> V -> V -> V -> R)
     (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers arena : V) : R :=
   let z := lit 0x0;
   let failure := ret z;
@@ -519,6 +520,7 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (procBoot ptyNodes rdBoot : (V -> R) -> R)
     (parents : V -> (V -> R) -> R)
     (jfileLoop : V -> V -> V -> V -> R)
+    (attached : V -> V -> V -> V -> V -> V -> V -> R)
     (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers arena
      state buffer index phase : V) : R :=
   let z := lit 0x0;
@@ -526,12 +528,14 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let fail := ret z;
   let seal := AcBoundary V R lit ret eq read64 write64 jfileLoop state buffer arena phase;
   let next := jfileLoop state buffer (plus index one) phase;
-  let added := fun (node : V) => eq node z fail next;
   let prepare := fun (record path mode kind : V) =>
-    let regular := imageData path (fun (payload : V) =>
-      eq payload z fail (imageLength path (fun (size : V) =>
-        bindImage record path mode payload size added)));
-    let install := eq kind (lit 0x2000) next (eq kind (lit 0x4000) (directory path mode added) regular);
+    let bind := fun (floor : V) =>
+      let added := attached state buffer index phase record floor;
+      let regular := imageData path (fun (payload : V) =>
+        eq payload z fail (imageLength path (fun (size : V) =>
+          bindImage record path mode payload size added)));
+      eq kind (lit 0x4000) (directory path mode added) regular;
+    let install := eq kind (lit 0x2000) next (read64 state (lit 0x8) bind);
     let select := inRam mode (fun (stage : V) => eq stage phase install next);
     let checked := measure path (fun (length : V) => lt length (lit 0x1000)
       (copyBytes buffer path (plus length one) (fun (ignored : V) =>
@@ -545,6 +549,90 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         let kind := band mode (lit 0xf000);
         prepare record path (bor (band mode (lit 0x1ff)) kind) kind)))));
   RawGate V R lit eq read64 arena raw legacy
+
+# A successful nsDir can be an acknowledgement of a synthetic directory.
+# When its old inode number is observed, no permission to store is needed.
+def acFresh (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (floor node : V) (insert fail : R) : R :=
+  read node (lit 0x28) (fun (ino : V) => lt floor ino insert fail)
+
+def AcFresh : Prop := forall (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (floor node ino : V) (insert fail : R) (P : R -> Prop)
+    (number : forall (k : V -> R), P (k ino) -> P (read node (lit 0x28) k))
+    (old : forall (x y : R), P y -> P (lt floor ino x y)),
+  P fail -> P (acFresh V R lit lt read floor node insert fail)
+
+theorem AcFreshChecked : AcFresh := fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (floor node ino : V) (insert fail : R) (P : R -> Prop)
+    (number : forall (k : V -> R), P (k ino) -> P (read node (lit 0x28) k))
+    (old : forall (x y : R), P y -> P (lt floor ino x y)) (safe : P fail) =>
+  number (fun (x : V) => lt floor x insert fail) (old insert fail safe)
+
+# Only the fresh, unaliased node can acquire a metadata pointer.
+# In a group, preserve the original pointer and its alias count.
+def acCells (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
+    (node cell ids : V) (next fail : R) : R :=
+  let field := lit 0x38;
+  let z := lit NamesZero;
+  read node field (fun (info : V) => eq info z (store node field cell next)
+    (read info z (fun (tag : V) => eq tag z (store info (lit 0x30) ids next) fail)))
+
+def AcCells : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
+    (node cell ids : V) (next fail : R) (P : R -> Prop)
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read a b k))
+    (branch : forall (a b : V) (x y : R), P x -> P y -> P (eq a b x y))
+    (single : P (store node (lit 0x38) cell next))
+    (group : forall (p : V), P (store p (lit 0x30) ids next)),
+  P fail -> P (acCells V R lit eq read store node cell ids next fail)
+
+theorem AcCellsChecked : AcCells := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
+    (node cell ids : V) (next fail : R) (P : R -> Prop)
+    (load : forall (a b : V) (k : V -> R), (forall (x : V), P (k x)) -> P (read a b k))
+    (branch : forall (a b : V) (x y : R), P x -> P y -> P (eq a b x y))
+    (single : P (store node (lit 0x38) cell next))
+    (group : forall (p : V), P (store p (lit 0x30) ids next)) (reject : P fail) =>
+  let z := lit NamesZero;
+  let set := store node (lit 0x38) cell next;
+  let keep := fun (p : V) => store p (lit 0x30) ids next;
+  let same := fun (p tag : V) => eq tag z (keep p) fail;
+  let choose := fun (p : V) => eq p z set (read p z (same p));
+  load node (lit 0x38) choose (fun (p : V) => branch p z set (read p z (same p)) single
+    (load p z (same p) (fun (t : V) => branch t z (keep p) fail (group p) reject)))
+
+def P_attached (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bindImage : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (inRam : V -> (V -> R) -> R)
+    (apiBoot seed : (V -> R) -> R)
+    (imageData : V -> (V -> R) -> R)
+    (imageName : V -> (V -> R) -> R)
+    (imageLength : V -> (V -> R) -> R)
+    (allocate : V -> (V -> R) -> R)
+    (copyBytes : V -> V -> V -> (V -> R) -> R)
+    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (directory : V -> V -> (V -> R) -> R)
+    (measure : V -> (V -> R) -> R)
+    (procBoot ptyNodes rdBoot : (V -> R) -> R)
+    (parents : V -> (V -> R) -> R)
+    (jfileLoop : V -> V -> V -> V -> R)
+    (attached : V -> V -> V -> V -> V -> V -> V -> R)
+    (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers arena
+     state buffer index phase meta floor node : V) : R :=
+  let z := lit NamesZero;
+  let fail := ret z;
+  let next := jfileLoop state buffer (plus index (lit NamesOne)) phase;
+  let cell := plus (plus meta (mul index (lit 0x30))) (lit 0x140018);
+  let check := fun (ids : V) =>
+    let put := acCells V R lit eq read64 write64 node cell ids next fail;
+    let fresh := acFresh V R lit lt read64 floor node put fail;
+    eq ids z next (read64 node (lit 0x18) (fun (cap : V) => eq cap (lit 0xfffffffffffffffe) next fresh));
+  eq node z fail (eq meta z next (read64 cell (lit 0x30) check))
 
 # Observe the actual entry plan with successful allocation and device
 # creation. Keep every directory path, the protection store, pty call,
@@ -573,7 +661,7 @@ def BootTrace (result registration api group image : W64) (dir : W64 -> W64 -> W
     (fun (k : W64 -> W64) => register (k registration))
     (fun (k : W64 -> W64) => tty (k result))
     (fun (k : W64 -> W64) => k image)
-    unused (fun (a b c d : W64) => loop)
+    unused (fun (a b c d : W64) => loop) (fun (a b c d e f g : W64) => other)
     z root tmp dev one one one one one shm procDir self descriptor one one
 
 def BootStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register mount init seal : W64 -> W64)

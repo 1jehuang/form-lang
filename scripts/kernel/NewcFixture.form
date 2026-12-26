@@ -16,6 +16,13 @@ string fixtureDev "/dev"
 string fixtureConsole "/dev/console"
 string fixtureStart "/sbin/init"
 string fixtureBin "/bin"
+string fixtureDir "/owned"
+string fixtureLink "/owned/link"
+string fixtureFile "/owned/file"
+string fixtureA "/alpha"
+string fixtureZ "/zeta"
+string fixtureB "/beta"
+string fixtureY "/yankee"
 space fixtureUsed 8
 # ApiMount also refers to the non-boot descriptor table from Fd.
 space fdStore 30720
@@ -121,8 +128,48 @@ machine .globl fk_0_kbdData
 machine fk_0_kbdData:
 machine ud2
 
+# Independent path oracle for the mixed synthetic archive. Never read
+# expected IDs from the supervisor's decoded fields or group table.
+proc fixtureIds path argc
+local p hit
+if argc == 1 goto zero
+p = addr fixtureDir
+hit = call kStrEq path p
+if hit != 0 goto directory
+p = addr fixtureLink
+hit = call kStrEq path p
+if hit != 0 goto linkId
+p = addr fixtureFile
+hit = call kStrEq path p
+if hit != 0 goto fileId
+p = addr fixtureA
+hit = call kStrEq path p
+if hit != 0 goto groupId
+p = addr fixtureZ
+hit = call kStrEq path p
+if hit != 0 goto groupId
+p = addr fixtureB
+hit = call kStrEq path p
+if hit != 0 goto otherId
+p = addr fixtureY
+hit = call kStrEq path p
+if hit != 0 goto otherId
+zero:
+return 0
+otherId:
+return 0xfffffffe00000000
+directory:
+return 0x0000002900000000
+linkId:
+return 0xfffffffe80000001
+fileId:
+return 0x00000000fffffffe
+groupId:
+return 0x0000004780000002
+end
+
 proc fixture argc
-local base p n room got image size state meta mode kind node actual slot info count
+local base p n room got image size state meta mode kind node actual slot info count expected
 base = addr fixtureInput
 base = base + 1
 n = 0
@@ -207,6 +254,19 @@ if got == 0 goto failure
 mode = 0x21b6
 exact:
 if actual != mode goto failure
+# Only ordinary metadata has an ownership word. Device markers retain
+# the existing bootstrap policy and their private layouts.
+if kind == 8192 goto groupCheck
+expected = call fixtureIds p argc
+actual = 0
+info = load64 node 56
+if info == 0 goto compareIds
+got = load64 info
+if got != 0 goto compareIds
+actual = load64 info 48
+compareIds:
+if actual != expected goto failure
+groupCheck:
 # Every name of a complete group must reach the same resolved inode,
 # including when the payload was carried only by the last archive entry.
 slot = load64 meta 131088

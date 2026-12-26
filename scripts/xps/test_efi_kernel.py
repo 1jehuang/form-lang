@@ -158,6 +158,67 @@ class Loader(unittest.TestCase):
         finally:
             path.write_bytes(saved)
 
+    def test_row_geometry(self):
+        # The proposed ordinal alone does not establish a row identity.
+        self.reject_flows((
+            ('DiskNode', 'dtReserve', 'row = count * 6144', 'row = count * 6145'),
+            ('DiskNames', 'dtFind_scan', 'row = lo * 6144', 'row = lo * 8192'),
+            ('DiskNames', 'dtRef_scan', 'row = seen * 6144', 'row = seen * 8192'),
+            ('DiskNames', 'dtMatch_scan', 'row = row + 6144', 'row = row + 6143'),
+            ('DiskOrder', 'dtoPath', 'top = row + 6144', 'top = row + 8192'),
+            ('DiskOrder', 'dtoRender_loop', 'row = row + 6144', 'row = row + 6145'),
+            ('DiskOrder', 'dtOrder', 'fence = h + 0x3030000', 'fence = h + 0x302ffff'),
+            ('DiskOrder', 'dtOrder', 'limit = count * 6144', 'limit = count * 8192'),
+            ('DiskOrder', 'dtOrder', 'scratch = h + 0x11000', 'scratch = h + 0x9000'),
+            ('DiskPack', 'dtPack', 'if prior > 8192', 'if prior > 8193'),
+            ('DiskPack', 'dtPack_loop', 'if delta >= 0x3000000', 'if delta > 0x3000000'),
+            ('DiskPack', 'dtPack_loop', 'slot = delta / 6144', 'slot = delta / 6143'),
+            ('DiskPack', 'dtPack_loop', 'if flag != delta', 'if flag == delta'),
+            ('DiskPack', 'dtPack_loop', 'seen = h + 0x21000', 'seen = h + 0x11000'),
+            ('HomeView', 'dmClear', 'p = h + 0x21000', 'p = h + 0x11000'),
+        ))
+        self.coordinated('DiskPack', 'DiskPackPlan', (
+            ('dtSlotChecked', ('flag = slot * 6144', 'flag = slot * 6145'),
+             ('eq (mul slot (lit dlStep)) delta', 'eq (mul slot (lit 0x1801)) delta')),
+            ('dtSlotChecked', ('if delta >= 0x3000000', 'if delta >= 0x3000001'),
+             ('lt delta (lit dlRowBytes)', 'lt delta (lit 0x3000001)')),
+        ))
+        self.coordinated('HomeView', 'HomeViewPlan', (
+            ('dmStoreCount', ('left = 1024', 'left = 512'),
+             ('dmStores : W64 := 0x400', 'dmStores : W64 := 0x200')),
+        ))
+        self.coordinated('DiskTree', 'DiskLayout', (
+            ('diskLayoutChecked', None, ('dlStep : W64 := 0x1800', 'dlStep : W64 := 0x17ff')),
+            ('diskLayoutChecked', None, ('dlFence : W64 := 0x3030000', 'dlFence : W64 := 0x302ffff')),
+            ('diskLayoutChecked', None, ('dlTmp : W64 := 0x11000', 'dlTmp : W64 := 0x10ff8')),
+            ('diskLayoutChecked', None, ('dlBitmap : W64 := 0x21000', 'dlBitmap : W64 := 0x20ff8')),
+        ))
+
+    def test_owner_fields(self):
+        writes = 'store64 p field 22\nfield = load32 owner 116\nfield = call dtHex field\nstore64 p field 30'
+        self.reject_flows([
+            ('DiskNode', 'dtNode', 'ids & 0xffffffff\nif x == 0xffffffff', 'ids & 0xffffffff\nif x == 0xfffffffe'),
+            ('DiskNode', 'dtNode', 'ids >> 32\nif x == 0xffffffff', 'ids >> 32\nif x == 0xfffffffe'),
+            ('DiskNode', 'dtNode', 'if ids != 0 goto bad', 'if ids != 1 goto bad'),
+            ('DiskNode', 'dtNode', 'store64 row ids 112', 'store64 row ids 104'),
+            ('DiskPack', 'dtRecord', 'owner = load64 row 88', 'owner = load64 row 96'),
+            ('DiskPack', 'dtRecord', 'load32 owner 112', 'load32 owner 116'),
+            ('DiskPack', 'dtRecord', 'load32 owner 116', 'load32 owner 112'),
+            ('DiskPack', 'dtRecord', writes, 'store64 p field 30\nfield = load32 owner 116\nfield = call dtHex field\nstore64 p field 22'),
+        ])
+        self.coordinated('DiskNode', 'DiskNodePlan', (
+            ('dtOwnerChecked', ('if ids != 0 goto bad', 'if ids != 1 goto bad'),
+             ('let root := eq ids (lit 0x0)', 'let root := eq ids (lit 0x1)')),
+        ))
+        # The independent record law wraps the same expression in an extra parenthesis.
+        check = ('eq v z bad (read64 row (lit 0x58) (fun (owner : V) =>\n'
+                 '        eq owner z bad (read64 row (lit 0x50) (choose v owner))))));\n'
+                 '    eq len z bad (lt (lit 0xffe) len bad check))\n')
+        self.coordinated('DiskPack', 'DiskPackPlan', (
+            ('dtRecordChecked', ('owner = load64 row 88', 'owner = load64 row 96'),
+             (check, check.replace('0x58', '0x60'))),
+        ))
+
     def test_link_target_flows(self):
         self.reject_flows([
             ('DiskNode', 'dtText_loop', 'if x < 127 goto ascii', 'if x < 128 goto ascii'),
@@ -393,21 +454,21 @@ class Loader(unittest.TestCase):
             ('DiskNames', 'dtRef', 'if idx < 2 goto bad', 'if idx < 1 goto bad'),
             ('DiskNames', 'dtPeer', 'dtEqual src dst len', 'dtEqual src src len'),
             ('DiskNode', 'dtReserve', 'store64 row 0 56', 'store64 row 1 56'),
-            ('DiskNames', 'dtFind', 'base = h + 0x20000', 'base = h + 8192'),
+            ('DiskNames', 'dtFind', 'base = h + 0x30000', 'base = h + 8192'),
             ('DiskNames', 'dtFind_scan', 'lo = mid + 1', 'lo = mid + 0'),
-            ('DiskNode', 'dtReserve', 'if count >= 4096 goto bad', 'if count > 4096 goto bad'),
-            ('DiskNames', 'dtFind', 'if 4096 < count goto bad', 'if 4097 < count goto bad'),
-            ('DiskNames', 'dtFind_scan', 'row = mid << 13', 'row = mid << 12'),
+            ('DiskNode', 'dtReserve', 'if count >= 8192 goto bad', 'if count > 8192 goto bad'),
+            ('DiskNames', 'dtFind', 'if 8192 < count goto bad', 'if 8193 < count goto bad'),
+            ('DiskNames', 'dtFind_scan', 'row = mid * 6144', 'row = mid * 4096'),
             ('DiskOrder', 'dtoMerge_loop', 'if cmp == 0 goto bad', 'if cmp == 2 goto bad'),
             ('DiskOrder', 'dtoCompare_loop', 'if x < y goto before', 'if x > y goto before'),
-            ('DiskOrder', 'dtOrder', 'if count > 4096 goto bad', 'if count > 4097 goto bad'),
+            ('DiskOrder', 'dtOrder', 'if count > 8192 goto bad', 'if count > 8193 goto bad'),
             ('DiskOrder', 'dtOrder', 'call dtoAppend scratch stop dst 1', 'call dtoAppend scratch stop dst 0'),
             ('DiskOrder', 'dtoMerge_loop', 'q = q + 8', 'q = q + 16'),
             ('DiskOrder', 'dtOrder', 'call dtoAppend scratch stop pos 0', 'call dtoAppend scratch stop pos 1'),
-            ('DiskPack', 'dtPack', 'if count > 4096 goto bad', 'if count > 4097 goto bad'),
+            ('DiskPack', 'dtPack', 'if count > 8192 goto bad', 'if count > 8193 goto bad'),
             ('DiskPack', 'dtPack_loop', 'if slot >= count goto bad', 'if slot > count goto bad'),
             ('DiskPack', 'dtPack_loop', 'store8 seen 1', 'store8 seen 0'),
-            ('DiskPack', 'dtPack_loop', 'flag = delta & 8191', 'flag = delta & 4095'),
+            ('DiskPack', 'dtPack_loop', 'flag = slot * 6144', 'flag = slot * 4096'),
             ('DiskPack', 'dtPack_loop', 'if total > cap goto bad', 'if total < cap goto bad'),
             ('DiskTree', 'dtTree', 'if x != len goto pack', 'if x > len goto pack'),
             ('RootBoot', 'rootLoad', 'if source == 2 goto verify', 'if source == 2 goto bare'),
@@ -1244,7 +1305,7 @@ class Loader(unittest.TestCase):
 
     def test_projection_pack(self):
         self.reject_flows((
-            ('DiskPack', 'dtPack', 'n > 4096', 'n > 4097'),
+            ('DiskPack', 'dtPack', 'n > 8192', 'n > 8193'),
             ('DiskPack', 'dtPack', 'off = start', 'off = 0'),
             ('DiskPack', 'dtPack_loop', 'ord = prior + i', 'ord = i'),
             ('DiskPack', 'dtPack_loop', 'dmPath h row', 'dmPath h h'),
@@ -1262,7 +1323,7 @@ class Loader(unittest.TestCase):
             ('HomeView', 'dmZone', 'x != 101', 'x != 102'),
             ('HomeView', 'dmRemember', 'store64 slot gen 16', 'store64 slot addr 16'),
             ('HomeView', 'dmSelect', 'x != zone', 'x != x'),
-            ('HomeView', 'dmClear', 'left = 512', 'left = 511'),
+            ('HomeView', 'dmClear', 'left = 1024', 'left = 1023'),
             ('HomeView', 'dmClear_again', 'p = p + 8', 'p = p + 16'),
             ('HomeView', 'dmAppend', 'bfWalk ctx owner', 'bfWalk ctx zone'),
             ('HomeView', 'dmAppend', '56\nx = call bfWalk ctx owner addr gen',
@@ -1304,11 +1365,11 @@ class Loader(unittest.TestCase):
             ('DiskNode', 'dtNode', 'links > 128', 'links > 129'),
             ('DiskNode', 'dtNode', 'links != 1', 'links > 2'),
             ('DiskNode', 'dtNode', 'root:\nif links != 1', 'root:\nif links > 2'),
-            ('DiskNode', 'dtNode', '4096 - links', '4096 - 1'),
+            ('DiskNode', 'dtNode', '8192 - links', '8192 - 1'),
             ('DiskNode', 'dtReserve', 'used + size', 'used + used'),
             ('DiskNode', 'dtReserve', 'store64 h row 32', 'store64 h dst 32'),
             ('DiskNode', 'dtNode', 'store64 row 0 104', 'store64 row id 104'),
-            ('DiskNode', 'dtNode_aliases', 'copy + 8192', 'copy + 4096'),
+            ('DiskNode', 'dtNode_aliases', 'copy + 6144', 'copy + 4096'),
             ('DiskNode', 'dtNode_aliases', 'copy row 88', 'copy copy 88'),
             ('DiskNode', 'dtNode_aliases', 'copy mode 32', 'copy id 32'),
             ('DiskNode', 'dtNode_aliases', 'copy size 40', 'copy links 40'),
@@ -1344,6 +1405,22 @@ class Loader(unittest.TestCase):
              ('lt first ino (emit first (lit 0x0)) bad)\n', 'lt first ino (emit first n) bad)\n')),
         ))
 
+    def test_group_modes(self):
+        self.reject_flows([
+            ('DiskNames', 'dtRights', '0x81b0 goto plain', '0x81b0 goto runnable'),
+            ('DiskNames', 'dtRights', '0x81b4 goto plain', '0x81b6 goto plain'),
+            ('DiskNames', 'dtRights', '0x41f8 goto dir', '0x41f8 goto plain'),
+            ('DiskNames', 'dtRights', '0x41fd goto dir', '0x41ff goto dir'),
+        ])
+        # A matching source and plan must not turn group data into an executable
+        # or extend group directory access to a world-writable directory.
+        self.coordinated('DiskNames', 'DiskRightsPlan', (
+            ('diskRightsChecked', ('0x81b0 goto plain', '0x81b0 goto runnable'),
+             ('(lit 0x81b0) plain', '(lit 0x81b0) exec')),
+            ('diskRightsChecked', ('0x41fd goto dir', '0x41ff goto dir'),
+             ('(lit 0x41fd) dir', '(lit 0x41ff) dir')),
+        ))
+
     def test_rights_certificate(self):
         # Source and plan both misclassify 0755 as non-executable.
         self.coordinated('DiskNames', 'DiskRightsPlan', (
@@ -1357,7 +1434,7 @@ class Loader(unittest.TestCase):
             ('btPolicyChecked', ('return 3', 'return 1'), ('lit 0x3', 'lit 0x1')),
         ))
         self.coordinated('DiskTree', 'DiskLayout', (
-            ('diskLayoutChecked', None, ('dlFirstRow : W64 := 0x20000', 'dlFirstRow : W64 := 0x21000')),
+            ('diskLayoutChecked', None, ('dlFirstRow : W64 := 0x30000', 'dlFirstRow : W64 := 0x31000')),
         ))
 
     def test_catalog_certificates(self):

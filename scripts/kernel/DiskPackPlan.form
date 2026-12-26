@@ -136,6 +136,7 @@ def Plan_dtRecord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtHex : V -> (V -> R) -> R)
     (dtMode : V -> V -> V -> (V -> R) -> R)
     (dtPad : V -> V -> (V -> R) -> R)
     (efiCopy : V -> V -> V -> (V -> R) -> R)
@@ -147,27 +148,94 @@ def Plan_dtRecord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let names := plus len one;
     let align := fun (v : V) => band v (lit 0xfffffffc);
     let head := align (plus names (lit 0x71));
-    let emit := fun (mode links id size : V) =>
+    let emit := fun (owner mode links id size : V) =>
       let body := align (plus size (lit 0x3));
       let total := plus head body;
       let path := plus p (lit 0x6e);
       let data := plus p head;
       lt room total bad (dtHeader p id mode links size names (fun (a : V) =>
+        read32 owner (lit 0x70) (fun (uid : V) => dtHex uid (fun (u : V) =>
+        write64 p (lit 0x16) u (
+        read32 owner (lit 0x74) (fun (gid : V) => dtHex gid (fun (g : V) =>
+        write64 p (lit 0x1e) g (
         efiCopy path (plus row (lit 0x200)) names (fun (b : V) =>
         dtPad (plus path names) (sat (sat head (lit 0x6e)) names) (fun (c : V) =>
         efiCopy data src size (fun (d : V) =>
-        dtPad (plus data size) (sat body size) (fun (e : V) => ret total))))));
-    let choose := fun (mode links : V) =>
+        dtPad (plus data size) (sat body size) (fun (e : V) => ret total))))))))))));
+    let choose := fun (mode owner links : V) =>
       let kind := band mode (lit 0xf000);
-      let single := eq kind (lit 0x4000) (emit mode (lit 0x2) ino n) (emit mode links ino n);
-      let group := read64 row (lit 0x58) (fun (owner : V) =>
+      let single := eq kind (lit 0x4000) (emit owner mode (lit 0x2) ino n) (emit owner mode links ino n);
+      let group :=
         read64 owner (lit 0x68) (fun (first : V) =>
-          DtpOrdinal V R lit eq lt write64 (emit mode links) bad owner first ino n));
+          DtpOrdinal V R lit eq lt write64 (emit owner mode links) bad owner first ino n);
       eq links z bad (lt (lit 0x80) links bad
         (eq links one single (eq kind (lit 0x8000) group bad)));
     let check := read64 row (lit 0x20) (fun (m : V) => dtMode m src n (fun (v : V) =>
-      eq v z bad (read64 row (lit 0x50) (choose v))));
+      eq v z bad (read64 row (lit 0x58) (fun (owner : V) =>
+        eq owner z bad (read64 row (lit 0x50) (choose v owner))))));
     eq len z bad (lt (lit 0xffe) len bad check))
+
+# Independent observation of the complete record control tree. Expand both
+# ordinal paths here so the law also fixes the owner across continuations.
+def DtpRecordLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtHex : V -> (V -> R) -> R)
+    (dtMode : V -> V -> V -> (V -> R) -> R)
+    (dtPad : V -> V -> (V -> R) -> R)
+    (efiCopy : V -> V -> V -> (V -> R) -> R)
+    (p room ino row src n : V) (P : R -> Prop),
+  P (
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  read64 row (lit 0x40) (fun (len : V) =>
+    let names := plus len one;
+    let align := fun (v : V) => band v (lit 0xfffffffc);
+    let head := align (plus names (lit 0x71));
+    let emit := fun (owner mode links id size : V) =>
+      let body := align (plus size (lit 0x3));
+      let total := plus head body;
+      let path := plus p (lit 0x6e);
+      let data := plus p head;
+      lt room total bad (dtHeader p id mode links size names (fun (a : V) =>
+        read32 owner (lit 0x70) (fun (uid : V) => dtHex uid (fun (u : V) =>
+        write64 p (lit 0x16) u (
+        read32 owner (lit 0x74) (fun (gid : V) => dtHex gid (fun (g : V) =>
+        write64 p (lit 0x1e) g (
+        efiCopy path (plus row (lit 0x200)) names (fun (b : V) =>
+        dtPad (plus path names) (sat (sat head (lit 0x6e)) names) (fun (c : V) =>
+        efiCopy data src size (fun (d : V) =>
+        dtPad (plus data size) (sat body size) (fun (e : V) => ret total))))))))))));
+    let choose := fun (mode owner links : V) =>
+      let kind := band mode (lit 0xf000);
+      let single := eq kind (lit 0x4000) (emit owner mode (lit 0x2) ino n) (emit owner mode links ino n);
+      let group :=
+        read64 owner (lit 0x68) (fun (first : V) =>
+          eq first z (write64 owner (lit 0x68) ino (emit owner mode links ino n))
+            (lt first ino (emit owner mode links first z) bad));
+      eq links z bad (lt (lit 0x80) links bad
+        (eq links one single (eq kind (lit 0x8000) group bad)));
+    let check := read64 row (lit 0x20) (fun (m : V) => dtMode m src n (fun (v : V) =>
+      eq v z bad (read64 row (lit 0x58) (fun (owner : V) =>
+        eq owner z bad (read64 row (lit 0x50) (choose v owner))))));
+    eq len z bad (lt (lit 0xffe) len bad check))) ->
+  P (Plan_dtRecord V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dtHeader dtHex dtMode dtPad efiCopy p room ino row src n)
+
+theorem dtRecordChecked : DtpRecordLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dtHeader : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (dtHex : V -> (V -> R) -> R)
+    (dtMode : V -> V -> V -> (V -> R) -> R)
+    (dtPad : V -> V -> (V -> R) -> R)
+    (efiCopy : V -> V -> V -> (V -> R) -> R)
+    (p room ino row src n : V) (P : R -> Prop) (h : P (Plan_dtRecord V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dtHeader dtHex dtMode dtPad efiCopy p room ino row src n)) => h
 
 def Plan_dtItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -224,6 +292,42 @@ def Plan_dtPack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt (lit dlMaxBytes) cap bad (read64 h (lit 0x68) (fun (prior : V) =>
       read64 h (lit 0x70) (resume count prior))))))
 
+# The index is a proposed slot, not a byte offset. Check the finite row
+# envelope and recomposition even if the supplied quotient is arbitrary.
+# Consequently no padding or interior pointer can claim a bitmap byte.
+def DtpSlot (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mul : V -> V -> V) (quot : V -> V -> (V -> R) -> R)
+    (count delta : V) (claim : V -> R) (bad : R) : R :=
+  lt delta (lit dlRowBytes) (quot delta (lit dlStep) (fun (slot : V) =>
+    lt slot count (eq (mul slot (lit dlStep)) delta (claim slot) bad) bad)) bad
+
+def DtpSlotLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mul : V -> V -> V) (quot : V -> V -> (V -> R) -> R)
+    (count delta : V) (claim : V -> R) (bad : R)
+    (P : R -> Prop) (Below Same : V -> V -> Prop)
+    (bound : forall (x y : V) (a b : R), (Below x y -> P a) -> P b -> P (lt x y a b))
+    (exact : forall (x y : V) (a b : R), (Same x y -> P a) -> P b -> P (eq x y a b))
+    (divide : forall (f : V -> R), (forall (k : V), P (f k)) -> P (quot delta (lit 0x1800) f))
+    (use : forall (k : V), Below delta (lit 0x3000000) -> Below k count ->
+      Same (mul k (lit 0x1800)) delta -> P (claim k)) (fail : P bad),
+  P (DtpSlot V R lit eq lt mul quot count delta claim bad)
+
+theorem dtSlotChecked : DtpSlotLaw := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mul : V -> V -> V) (quot : V -> V -> (V -> R) -> R)
+    (count delta : V) (claim : V -> R) (bad : R)
+    (P : R -> Prop) (Below Same : V -> V -> Prop)
+    (bound : forall (x y : V) (a b : R), (Below x y -> P a) -> P b -> P (lt x y a b))
+    (exact : forall (x y : V) (a b : R), (Same x y -> P a) -> P b -> P (eq x y a b))
+    (divide : forall (f : V -> R), (forall (k : V), P (f k)) -> P (quot delta (lit 0x1800) f))
+    (use : forall (k : V), Below delta (lit 0x3000000) -> Below k count ->
+      Same (mul k (lit 0x1800)) delta -> P (claim k)) (fail : P bad) =>
+  let next := fun (k : V) => lt k count (eq (mul k (lit 0x1800)) delta (claim k) bad) bad;
+  bound delta (lit 0x3000000) (quot delta (lit 0x1800) next) bad
+    (fun (inside : Below delta (lit 0x3000000)) => divide next (fun (k : V) =>
+      bound k count (eq (mul k (lit 0x1800)) delta (claim k) bad) bad
+        (fun (valid : Below k count) => exact (mul k (lit 0x1800)) delta (claim k) bad
+          (use k inside valid) fail) fail)) fail
+
 def Plan_dtPack_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -251,11 +355,10 @@ def Plan_dtPack_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq n z bad (jump h dst cap count index (plus off n) prior))) bad);
   let claim := fun (row slot : V) =>
     let seen := plus (plus h (lit dlBitmap)) slot;
-    lt slot count (read8 seen z (fun (flag : V) =>
-      eq flag z (write8 seen z one (emit row)) bad)) bad;
+    read8 seen z (fun (flag : V) =>
+      eq flag z (write8 seen z one (emit row)) bad);
   let validate := fun (row : V) =>
     let base := plus h (lit dlFirstRow);
     let delta := sat row base;
-    lt row base bad (eq (band delta (lit 0x1fff)) z
-      (claim row (shr delta (lit 0xd))) bad);
+    lt row base bad (DtpSlot V R lit eq lt mul quot count delta (claim row) bad);
   lt count index finish (read64 (plus h (shl index (lit 0x3))) (lit 0xff8) validate)

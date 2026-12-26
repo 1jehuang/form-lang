@@ -119,7 +119,8 @@ class StatHandles(unittest.TestCase):
         for segment, before, after in (
             ('statSelect', 'if nr == 5 goto raw', 'if nr == 93 goto raw'),
             ('statCall_scan', 'mode != 0xa000 goto missing', 'mode != 0x8000 goto missing'),
-            ('statCall_supported', 'ok = tmp & 0x200000', 'ok = tmp & 0x100000'),
+            ('statCall_supported', 'if i == 257 goto current', 'if i == 258 goto current'),
+            ('statCall_namedReady', 'ok = tmp & 0x200000', 'ok = tmp & 0x100000'),
             ('both', 'if nr == 5 goto raw', 'if nr == 93 goto raw'),
             ('access', 'if nr == 439 goto raw', 'if nr == 280 goto raw'),
         ):
@@ -131,12 +132,12 @@ class StatHandles(unittest.TestCase):
                 plan = (HERE / 'StatFlow.form').read_text()
                 declaration = 'ArchFlow_' + segment
                 if segment == 'access':
-                    self.assertEqual(plan.count('eq nr (lit 0x1b7) raw'), 1)
-                    plan = plan.replace('eq nr (lit 0x1b7) raw', 'eq nr (lit 0x118) raw')
+                    self.assertEqual(plan.count('eq nr (lit StatWordFaccessat2) raw'), 1)
+                    plan = plan.replace('eq nr (lit StatWordFaccessat2) raw', 'eq nr (lit 0x118) raw')
                     declaration = 'StatSelectChecked'
                 if segment == 'both':
-                    self.assertEqual(plan.count('eq nr (lit 0x5) raw'), 1)
-                    plan = plan.replace('eq nr (lit 0x5) raw', 'eq nr (lit 0x5d) raw')
+                    self.assertEqual(plan.count('eq nr (lit StatWordFive) raw'), 1)
+                    plan = plan.replace('eq nr (lit StatWordFive) raw', 'eq nr (lit 0x5d) raw')
                     declaration = 'StatSelectChecked'
                 (self.root / 'StatFlow.form').write_text(plan)
                 stale = check()
