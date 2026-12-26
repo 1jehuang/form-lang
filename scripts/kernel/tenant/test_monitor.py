@@ -136,18 +136,23 @@ class Monitor(unittest.TestCase):
         for path in [*HERE.parent.glob('*.awk'), *HERE.parent.glob('check-*.sh')]:
             (src.parent / path.name).symlink_to(path)
         for dest, real in [(src.parent / 'machine', HERE.parent / 'machine'),
+                           (src.parent / 'recipes', HERE.parent / 'recipes'),
                            (src.parents[2] / 'FormLang', ROOT / 'FormLang'),
                            (src.parents[2] / 'form', ROOT / 'form'),
                            (src.parents[2] / 'bootstrap', ROOT / 'bootstrap')]:
             dest.symlink_to(real)
-        previous = self.binary.read_bytes()
+        artifacts = (self.binary, self.binary.with_suffix('.model'), self.binary.with_suffix('.work'))
+        previous = {path: path.read_bytes() for path in artifacts}
         source = src / 'TenantRun.form'
-        source.write_text(source.read_text().replace('tenantTurn 0 4', 'tenantTurn 0 8'))
+        text = source.read_text()
+        self.assertEqual(text.count('tenantTurn 0 4'), 1)
+        source.write_text(text.replace('tenantTurn 0 4', 'tenantTurn 0 8'))
         result = subprocess.run([src / 'build.sh', self.out], text=True, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, timeout=120)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('architecture source closure differs', result.stdout)
-        self.assertEqual(self.binary.read_bytes(), previous)
+        for path, data in previous.items():
+            self.assertEqual(path.read_bytes(), data, path.name)
 
 
 if __name__ == '__main__':
