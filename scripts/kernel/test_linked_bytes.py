@@ -3998,6 +3998,15 @@ os.execv(form, args)
             reject('missing or changed work evidence')
             item.write_bytes(before)
         for item in (access / 'AccessInstalled.form', access / 'AccessLive.form',
+                     access / 'Induction.awk', access / 'Prelude.awk', access / 'AccessInvariant.form',
+                     access / 'AccessTicket.form', access / 'AccessFutex.form', access / 'AccessShutdown.form',
+                     access / 'AccessInduction.form', access / 'AccessProtocol.form', access / 'AccessDrop.form',
+                     access / 'AccessBorrow.form', access / 'AccessLease.form',
+                     access / 'AccessLoanRam.form', access / 'AccessLoanSpan.form',
+                     src / 'LoanSafety.form', src / 'PairLoanFlow.form', src / 'FutexFlow.form',
+                     self.work / 'FormLang/Lease.form', self.work / 'FormLang/SystemInvariant.form',
+                     self.work / 'FormLang/Invariant.form', self.work / 'FormLang/Capability.form',
+                     self.work / 'FormLang/CapabilityRules.form',
                      access / 'AccessClients.form', access / 'AccessCall.form', src / 'PlatformFlow.form',
                      access / 'Install.awk', access / 'inputs.sha256', access / 'check.sh',
                      access / 'SweepMachine.form', access / 'SweepDelivery.form',

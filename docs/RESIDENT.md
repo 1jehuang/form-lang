@@ -201,10 +201,10 @@ mathematical declarations, top-level data and profile requirements. Refreshing
 source hashes alone cannot authorize a different plan or a weaker theorem.
 Every module must carry a named law. The compiler checks the whole set in one
 `--assembly-set` invocation rooted at `Entry.form`, including unused peers.
-The guest profile names **114 modules and 868 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
+The guest profile names **128 modules and 927 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
 uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
 [BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
-**46 modules and 114 law requirements**. These are counts of `module` and
+**48 modules and 122 law requirements**. These are counts of `module` and
 `law` rows, not counts of all proofs or of raw interfaces.
 Even a re-pinned v1 profile fails. [Entry](../scripts/kernel/Entry.form)
 declares `system implements Architecture`, while
@@ -273,15 +273,24 @@ frequency or arguments. The strict v2 profile also requires:
   independently of the project's `WSame` and `wPack`. Pure `word` calls apply
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
+* [Scoped resources](FORM-LANGUAGE.md#scoped-resources) for `platformUname`,
+  `fxTime` and `fxCheck`, and [initialization and preservation](FORM-LANGUAGE.md#architecture-invariants)
+  for all four operations of `PairLoan` and its `localShutdown` boundary.
+  The stock gate requires these rows and the corresponding checked terms
+  as well as the approved architecture. See [the linked
+  assumptions](MACHINE-PROOFS.md#installed-invariants-and-grants).
 
-The guest profile requires **4,549 witnesses**: 1,998 effect bounds for
-999 procedures, 989 entry plans, 684 cut plans, 868 laws and ten result
-equations. Generated packing definitions are not additional witnesses.
+The guest profile requires **5,079 direct witnesses**: 2,266 effect bounds
+for 1,133 procedures, 1,123 entry plans, 744 cut plans, 927 laws, ten result
+equations, three resource checks, one initial-state proof and five
+preservation proofs. This counts obligations from rows, not generated
+packing definitions, the five intermediate combinations or the derived
+`ArchInvariant_Loans`.
 To count profile records with these weights, run this from the repository
 root. This does not check proofs. Form must still check each linked module.
 
 ```sh
-awk '$1 == "proc" {n += 2} $1 ~ /^(flow|cut|law|result)$/ {n++} END {print n}' scripts/kernel/Architecture.form
+awk '$1 == "proc" {n += 2} $1 ~ /^(flow|cut|law|result|resource|invariant|step|resume|external)$/ {n++} END {print n}' scripts/kernel/Architecture.form
 ```
 
 The regular machine test suite

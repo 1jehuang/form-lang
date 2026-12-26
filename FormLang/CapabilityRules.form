@@ -1,0 +1,55 @@
+import CapabilityAdd
+import CapabilityBound
+import CapabilityLive
+
+# Natural-number denotation of the selector-tree literal. The checker uses
+# actual closed machine literals, never an arbitrary value for a width.
+def cpBytes (w : ArchWord) : Nat := cpVal (ArchList w)
+def CpInside (a d n w : ArchWord) : Prop :=
+  Le (add (add (cpBytes a) (cpBytes d)) (cpBytes n)) (cpBytes w)
+
+theorem cpFits (a d n w : ArchWord) (h : ArchOk (ArchFits a d n w)) : CpInside a d n w :=
+  let i := ArchList a;
+  let j := ArchList d;
+  let k := ArchList n;
+  let b := cpBytes w;
+  let lhs := ArchAdd j i;
+  let cmp := cpLe (ArchAdd k lhs) (ArchList w) h;
+  let wide := cpAdd k lhs (fun (r : Nat) => Le r b) cmp;
+  let inner := fun (r : Nat) => Le (add (cpVal k) r) b;
+  let offsets := add_comm (cpVal j) (cpVal i) inner (cpAdd j i inner wide);
+  add_comm (cpVal k) (add (cpVal i) (cpVal j)) (fun (r : Nat) => Le r b) offsets
+
+theorem cpEqual (x y : ArchWord) (h : ArchOk (ArchEq x y)) : Eq Nat (cpBytes x) (cpBytes y) :=
+  let a := ArchList x;
+  let b := ArchList y;
+  let l := ArchCmp a b ArchY;
+  let r := ArchCmp b a ArchY;
+  le_antisymm (cpBytes x) (cpBytes y) (cpLe a b (cclL l r h)) (cpLe b a (cclR l r h))
+
+# Dereference elimination: authority, mode AND the nonwrapping end bound.
+def CpAllowed (a d n w : ArchWord) (m p : ArchB) : Prop :=
+  And (ArchOk m) (And (ArchOk p) (CpInside a d n w))
+
+theorem cpRead (m : ArchB) (a d n w : ArchWord) (k : ArchV -> ArchR) (p : ArchB)
+    (h : ArchOk (ArchRead m n (ArchPtr a) (ArchImm d) k w p)) : CpAllowed a d n w m p :=
+  and_intro (cpReadMode m n (ArchPtr a) d k w p h)
+    (and_intro (cpReadActive m n (ArchPtr a) d k w p h)
+      (cpFits a d n w (cpPtr a d n w p (cpReadSlice m n (ArchPtr a) d k w p h))))
+
+theorem cpWrite (m : ArchB) (a d n w : ArchWord) (v : ArchV) (k : ArchR) (p : ArchB)
+    (h : ArchOk (ArchWrite m n (ArchPtr a) (ArchImm d) v k w p)) : CpAllowed a d n w m p :=
+  and_intro (cpWriteMode m n (ArchPtr a) d v k w p h)
+    (and_intro (cpWriteActive m n (ArchPtr a) d v k w p h)
+      (cpFits a d n w (cpPtr a d n w p (cpWriteSlice m n (ArchPtr a) d v k w p h))))
+
+theorem cpHanded (n : ArchWord) (a : ArchV) (k : ArchV -> ArchR) (w : ArchWord) (p : ArchB)
+    (h : ArchOk (ArchGive n a k w p)) :
+    And (Eq Nat (cpBytes n) (cpBytes w)) (And (ArchOk p) (ArchOk (k ArchScalar w ArchN))) :=
+  and_intro (cpEqual n w (cpGiveSize n a k w p h))
+    (and_intro (cpGiveActive n a k w p h) (cpGiveNext n a k w p h))
+
+# These endpoints differ by one. The second overflows the machine word
+# back to zero and must still be rejected even at the maximum extent.
+theorem cpLast : ArchOk (ArchFits 0xfffffffffffffff6 0x1 0x8 0xffffffffffffffff) := ArchYes
+theorem cpWrap : ArchOk (ArchFits 0xfffffffffffffff7 0x1 0x8 0xffffffffffffffff) -> Falsity := cclNo

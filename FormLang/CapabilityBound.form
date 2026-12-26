@@ -1,0 +1,62 @@
+import CapabilityNat
+
+theorem ccbFalse (P : Prop) (h : ArchOk ArchN) : P :=
+  zero_ne_succ zero P (h (fun (b : ArchB) => Eq Nat zero (cpUnit b)) (eq_refl zero))
+
+theorem cpZero : forall (x : ArchL), ArchOk (ArchAllZero x) -> Eq Nat (cpVal x) zero :=
+  cpInd (fun (x : ArchL) => ArchOk (ArchAllZero x) -> Eq Nat (cpVal x) zero)
+    (fun (h : ArchOk ArchY) => eq_refl zero)
+    (fun (b : ArchB) (l : ArchL) (ih : ArchOk (ArchAllZero l) -> Eq Nat (cpVal l) zero) =>
+      cpCases (fun (a : ArchB) => ArchOk (ArchAllZero (ArchBit a l)) -> Eq Nat (cpVal (ArchBit a l)) zero)
+        (ccbFalse (Eq Nat (cpVal (ArchBit ArchY l)) zero))
+        (fun (h : ArchOk (ArchAllZero l)) => add_eq2 (cpVal l) zero (cpVal l) zero (ih h) (ih h)) b)
+
+theorem ccbSplit : forall (y : ArchL), Eq Nat (cpVal (ArchBit (ArchLow y) (ArchHigh y))) (cpVal y) :=
+  cpInd (fun (y : ArchL) => Eq Nat (cpVal (ArchBit (ArchLow y) (ArchHigh y))) (cpVal y))
+    (eq_refl zero)
+    (fun (b : ArchB) (l : ArchL) (ih : Eq Nat (cpVal (ArchBit (ArchLow l) (ArchHigh l))) (cpVal l)) => eq_refl (cpVal (ArchBit b l)))
+
+# With a strict incoming comparison the empty left side requires a set bit.
+def ccbPositive : ArchL -> Prop := fun (y : ArchL) => ArchOk (ArchCmp ArchNil y ArchN) -> Le one (cpVal y)
+theorem ccbPos : forall (y : ArchL), ccbPositive y :=
+  cpInd ccbPositive (ccbFalse (Le one zero))
+    (fun (b : ArchB) (l : ArchL) (ih : ccbPositive l) =>
+      cpCases (fun (a : ArchB) => ccbPositive (ArchBit a l))
+        (fun (h : ArchOk ArchY) => le_zero (add (cpVal l) (cpVal l)))
+        (fun (h : ArchOk (ArchCmp ArchNil l ArchN)) =>
+          le_trans one (cpVal l) (add (cpVal l) (cpVal l)) (ih h) (le_add_r (cpVal l) (cpVal l))) b)
+
+# ArchN requires a strict bound, ArchY permits equality.
+def ccbRel : ArchB -> Nat -> Nat -> Prop := fun (c : ArchB) (m n : Nat) => Le (add m (cpUnit (ArchNot c))) n
+def ccbDigit : Nat -> ArchB -> Nat := fun (m : Nat) (a : ArchB) => add (add m m) (cpUnit a)
+def ccbStep : Nat -> Nat -> ArchB -> ArchB -> ArchB -> Prop := fun (m n : Nat) (a b c : ArchB) =>
+  ccbRel (ArchIf (ArchXor a b) b c) m n -> ccbRel c (ccbDigit m a) (ccbDigit n b)
+
+theorem ccbDouble (m n : Nat) (h : Le m n) : Le (add m m) (add n n) := add_le_add m n m n h h
+theorem ccbStrict (m n : Nat) (h : Le (succ m) n) : Le (succ (succ (add m m))) (add n n) :=
+  succ_add (succ m) m (fun (k : Nat) => Le k (add n n)) (ccbDouble (succ m) n h)
+theorem ccbOne (m n : Nat) (h : Le (succ m) n) : Le (succ (add m m)) (add n n) :=
+  le_trans (succ (add m m)) (succ (succ (add m m))) (add n n) (le_succ (succ (add m m))) (ccbStrict m n h)
+
+theorem ccbLift (m n : Nat) (a b c : ArchB) : ccbStep m n a b c :=
+  cpCases (fun (i : ArchB) => ccbStep m n i b c)
+    (cpCases (fun (j : ArchB) => ccbStep m n ArchY j c)
+      (cpCases (ccbStep m n ArchY ArchY) (ccbDouble m n) (ccbOne m n) c)
+      (cpCases (ccbStep m n ArchY ArchN) (ccbOne m n) (ccbStrict m n) c) b)
+    (cpCases (fun (j : ArchB) => ccbStep m n ArchN j c)
+      (cpCases (ccbStep m n ArchN ArchY)
+        (fun (h : Le m n) => le_step (add m m) (add n n) (ccbDouble m n h)) (ccbDouble m n) c)
+      (cpCases (ccbStep m n ArchN ArchN) (ccbDouble m n) (ccbOne m n) c) b) a
+
+def ccbBound : ArchL -> Prop := fun (x : ArchL) => forall (y : ArchL) (c : ArchB),
+  ArchOk (ArchCmp x y c) -> ccbRel c (cpVal x) (cpVal y)
+theorem ccbCmp : forall (x : ArchL), ccbBound x :=
+  cpInd ccbBound
+    (fun (y : ArchL) (c : ArchB) => cpCases (fun (d : ArchB) => ArchOk (ArchCmp ArchNil y d) -> ccbRel d zero (cpVal y))
+      (fun (h : ArchOk (ArchCmp ArchNil y ArchY)) => le_zero (cpVal y)) (ccbPos y) c)
+    (fun (a : ArchB) (l : ArchL) (ih : ccbBound l) (y : ArchL) (c : ArchB) (h : ArchOk (ArchCmp (ArchBit a l) y c)) =>
+      ccbSplit y (ccbRel c (cpVal (ArchBit a l)))
+        (ccbLift (cpVal l) (cpVal (ArchHigh y)) a (ArchLow y) c
+          (ih (ArchHigh y) (ArchIf (ArchXor a (ArchLow y)) (ArchLow y) c) h)))
+
+theorem cpLe (x y : ArchL) : ArchOk (ArchCmp x y ArchY) -> Le (cpVal x) (cpVal y) := ccbCmp x y ArchY

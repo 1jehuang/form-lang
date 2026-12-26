@@ -2426,6 +2426,64 @@ witness. The runtime probe compares Linux, KVM and TCG with a path
 terminator or a `uname` result exactly at a page end, crossing it by one
 byte into a protected page and crossing it after restoring permission.
 
+### Installed invariants and grants
+
+The ordinary publisher checks three distinct things:
+
+1. **Uses of a grant.** `ArchResource_platformUname` checks the 390-byte
+   write grant for the fill and six copies. `ArchResource_fxTime` checks
+   two eight-byte reads under a 16-byte grant; `ArchResource_fxCheck`
+   checks a four-byte read. These apply the language rules directly to the
+   reflected procedures. In addition, [AccessTicket](../scripts/kernel/access/AccessTicket.form)
+   and [AccessFutex](../scripts/kernel/access/AccessFutex.form) give the
+   offset and mode witnesses over the corresponding plans, for arbitrary
+   replies, conditional on issuance after a successful probe, liveness and
+   preservation of the retained bytes at every sampled prefix.
+   [Lease](../FormLang/Lease.form) proves exclusive ownership at a key,
+   non-reuse of spent generations and framing of other keys. These are
+   unbounded mathematical generations. A key is a base, not a physical
+   alias class. This does not impose linear ownership on all user buffers.
+2. **Protocol safety.** The checked `ArchInvariant_Loans` starts with
+   zero holds and no carrier. [LoanSafety](../scripts/kernel/LoanSafety.form)
+   allows a carrier only in the single-hold case and tracks eligibility
+   when assigned. A last drop must not leave a stale carrier. The
+   [composition](../scripts/kernel/access/AccessProtocol.form) also uses the
+   real `localShutdown` and `localStop` plans on the ring and its loaded
+   peer. [AccessShutdown](../scripts/kernel/access/AccessShutdown.form)
+   restricts their stores to offsets 24, 32 and 40; [AccessDrop](../scripts/kernel/access/AccessDrop.form)
+   uses the resulting frame even for an arbitrary shutdown reply. This is
+   a single-ring projection under serialized, nonwrapping operations
+   with a stable parent. [AccessLoanRam](../scripts/kernel/access/AccessLoanRam.form)
+   derives the single-store frame in byte-addressed RAM: the two eight-byte
+   fields at ring offsets 131080 and 131088 must each be disjoint from
+   bytes 24 through 47 on both endpoints. Then any classification of the
+   two fields survives every such store, for any payload. The layout
+   condition and endpoint mapping remain explicit. The proof does not
+   construct a concrete allocator or specify every return code.
+3. **Execution prefixes.** `admittedAccess` now includes `ViInstalled`
+   for the linked tape at `0x10000c`. Under the mediated access floor and
+   explicit raw and interrupt frames (`SzRaw`, `SzIrq`), each byte in the
+   generated text range keeps its initial RAM value at every finite
+   prefix. [AccessInduction](../scripts/kernel/access/AccessInduction.form)
+   proves `viTogether`: this byte property can hold alongside a protocol
+   invariant when the initial state projects to a boot state and **each**
+   machine edge projects to a finite protocol path (possibly empty).
+   `alLift` specializes the protocol side to the loans. The simulation
+   and initialization hypotheses are not a proof that the actual CPU,
+   devices and all other kernel code implement that projection.
+
+For the stock policy, [Induction.awk](../scripts/kernel/access/Induction.awk)
+checks the required plans, policies and 19 term receipts, including the
+final induction theorem. It cannot supply a proof. Form checks the terms;
+[Prelude.awk](../scripts/kernel/access/Prelude.awk) also checks that the
+embedded rules match the library. These tests include coherent code and
+plan edits, deleted obligations and changed primitive behavior:
+
+```sh
+python3 -IB scripts/kernel/test_invariant.py
+python3 -IB scripts/kernel/test_access_laws.py
+```
+
 ### One supervisor scheduling pass
 
 The normal supervisor build checks the [entry](../scripts/kernel/access/SweepEntry.form)

@@ -1,0 +1,75 @@
+import Lease
+import AccessBorrow
+
+# Fixed external issuer policy, indexed by initial observation, mode, base key,
+# original length, owner and generation. A probe alone never issues a ticket.
+# Ghost evidence is reusable. Exclusivity concerns owner/generation at one key,
+# not physical aliasing between different bases or uniqueness of proof terms.
+def XlIssuer : Type := Ao -> Bit -> Nat -> Nat -> Nat -> Nat -> Prop
+
+def XlUse (issue : XlIssuer) (start now : Ao) (mode request : Bit)
+    (s : LsState) (a n p g i k : Nat) : Prop :=
+  And (LsValid s a p g) (And (Same mode request)
+    (And (issue start mode a n p g) (And (Le (add i k) n)
+      (XSpan (adVisible now request) (swAdd a i) k))))
+
+# Keep the original key even for an interior slice. Require live ownership at
+# every sampled instant and byte preservation only on the retained slice.
+theorem xlScope (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (w : Bit) (a n p g i k t : Nat) (ticket : issue (o zero) w a n p g)
+    (live : forall (r : Nat), Le r t -> LsValid (s r) a p g)
+    (xs : XSpan (adVisible (o zero) w) a n) (inside : Le (add i k) n)
+    (keep : XbHistory (fun (r : Nat) => adVisible (o r) w) (swAdd a i) k t) :
+    XlUse issue (o zero) (o t) w w (s t) a n p g i k :=
+  and_intro (live t (le_refl t)) (and_intro (eq_refl w)
+    (and_intro ticket (and_intro inside (xbScoped o w a n i k t xs inside keep))))
+
+theorem xlRead (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (a n p g i k t : Nat) (ticket : issue (o zero) no a n p g)
+    (live : forall (r : Nat), Le r t -> LsValid (s r) a p g)
+    (positive : Lt zero n) (ok : Eq Bit (beq (xAsk (o zero) a n zero) zero) no)
+    (inside : Le (add i k) n)
+    (keep : XbHistory (fun (r : Nat) => adVisible (o r) no) (swAdd a i) k t) :
+    XlUse issue (o zero) (o t) no no (s t) a n p g i k :=
+  xlScope issue o s no a n p g i k t ticket live (xbRead (o zero) a n positive ok) inside keep
+
+theorem xlWrite (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (a n p g i k t : Nat) (ticket : issue (o zero) yes a n p g)
+    (live : forall (r : Nat), Le r t -> LsValid (s r) a p g)
+    (positive : Lt zero n) (ok : Eq Bit (beq (xAsk (o zero) a n one) zero) no)
+    (inside : Le (add i k) n)
+    (keep : XbHistory (fun (r : Nat) => adVisible (o r) yes) (swAdd a i) k t) :
+    XlUse issue (o zero) (o t) yes yes (s t) a n p g i k :=
+  xlScope issue o s yes a n p g i k t ticket live (xbWrite (o zero) a n positive ok) inside keep
+
+theorem xlNoWrite (issue : XlIssuer) (o u : Ao) (s : LsState) (a n p g i k : Nat)
+    (bad : XlUse issue o u no yes s a n p g i k) : Falsity :=
+  bad Falsity (fun (live : LsValid s a p g)
+    (rest : And (Same no yes) (And (issue o no a n p g) (And (Le (add i k) n)
+      (XSpan (adVisible u yes) (swAdd a i) k)))) =>
+    rest Falsity (fun (wrong : Same no yes) (h : And (issue o no a n p g)
+      (And (Le (add i k) n) (XSpan (adVisible u yes) (swAdd a i) k))) => holds_no wrong Falsity))
+
+theorem xlRevoked (issue : XlIssuer) (o u : Ao) (m w : Bit) (s : LsState) (a n p g i k j : Nat)
+    (lt : Lt j k) (lost : Same (adVisible u w (add (swAdd a i) j)) no)
+    (bad : XlUse issue o u m w s a n p g i k) : Falsity :=
+  let span := XSpan (adVisible u w) (swAdd a i) k;
+  let fit := And (Le (add i k) n) span;
+  let issued := And (issue o m a n p g) fit;
+  xbReject (adVisible u w) (swAdd a i) k j lt lost
+    (@and_right (Le (add i k) n) span (@and_right (issue o m a n p g) fit
+      (@and_right (Same m w) issued (@and_right (LsValid s a p g) (And (Same m w) issued) bad))))
+
+# v = zero covers retirement, any live v covers transfer including self-transfer.
+theorem xlSpent (s t : LsState) (a p g v q z : Nat) (live : LsValid s a p g)
+    (suffix : LsHistory (lsWrite s a v) t) :
+    And (Not (LsRelease t a q g)) (Not (LsTransfer t a q g z)) :=
+  let stale := ls_stale s t a v g q (ls_gen s a p g (ls_at s a p g live)) suffix;
+  and_intro stale (fun (move : LsTransfer t a q g z) => stale (@and_left (LsValid t a q g) (LsLive z) move))
+
+theorem xlStale (issue : XlIssuer) (o u : Ao) (m w : Bit) (s t : LsState)
+    (a n p g i k v q : Nat) (live : LsValid s a p g) (suffix : LsHistory (lsWrite s a v) t)
+    (bad : XlUse issue o u m w t a n q g i k) : Falsity :=
+  ls_stale s t a v g q (ls_gen s a p g (ls_at s a p g live)) suffix
+    (@and_left (LsValid t a q g) (And (Same m w) (And (issue o m a n q g)
+      (And (Le (add i k) n) (XSpan (adVisible u w) (swAdd a i) k)))) bad)

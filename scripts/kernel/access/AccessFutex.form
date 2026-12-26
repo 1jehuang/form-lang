@@ -1,0 +1,127 @@
+import AccessLease
+import AccessUname
+import FutexFlow
+
+def XftOk (o : Nat -> Ao) (a n : Nat) : Prop := Eq Bit (beq (xAsk (o zero) a n zero) zero) no
+
+def XftUse (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (a n p g t i k : Nat) : Prop := And (XftOk o a n) (forall (r : Nat), Le r t ->
+  XlUse issue (o zero) (o r) no no (s r) a n p g i k)
+
+# The environment owes issuance and stability only on success.
+def XftContract (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (a n p g t : Nat) (goal : Prop) : Prop :=
+  let ok := XftOk o a n;
+  (ok -> issue (o zero) no a n p g) ->
+  (ok -> forall (r : Nat), Le r t -> LsValid (s r) a p g) ->
+  (ok -> forall (i k : Nat), Le (add i k) n ->
+    XbHistory (fun (r : Nat) => adVisible (o r) no) (swAdd a i) k t) -> goal
+
+theorem xftScope (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (a n p g t : Nat) (pos : Lt zero n) (goal : Prop)
+    (body : (XftOk o a n -> forall (i k : Nat), Le (add i k) n -> XftUse issue o s a n p g t i k) -> goal) :
+    XftContract issue o s a n p g t goal :=
+  fun (ticket : XftOk o a n -> issue (o zero) no a n p g)
+    (live : XftOk o a n -> forall (r : Nat), Le r t -> LsValid (s r) a p g)
+    (keep : XftOk o a n -> forall (i k : Nat), Le (add i k) n ->
+      XbHistory (fun (r : Nat) => adVisible (o r) no) (swAdd a i) k t) =>
+  body (fun (ok : XftOk o a n) (i k : Nat) (fit : Le (add i k) n) =>
+    @and_intro (XftOk o a n) (forall (r : Nat), Le r t ->
+      XlUse issue (o zero) (o r) no no (s r) a n p g i k) ok
+      (fun (r : Nat) (before : Le r t) => xlRead issue o s a n p g i k r (ticket ok)
+        (fun (j : Nat) (lt : Le j r) => live ok j (le_trans j r t lt before)) pos ok fit
+        (fun (j : Nat) (lt : Lt j r) => keep ok i k fit j (le_trans (succ j) r t lt before))))
+
+# Preserve base and displacement separately. Values need not be stable.
+def xftLoad (use : Nat -> Nat -> Prop) (a k : Nat) (base off : Av) (next : Av -> XuR) : XuR :=
+  fun (X : Type) => And (Eq Nat (avN base) a) (And (use (avN off) k) (forall (reply : Av), next reply X))
+
+def xftQuot (x y : Av) (next : Av -> XuR) : XuR := fun (X : Type) => forall (reply : Av), next reply X
+
+def XftDone : Prop := forall (P : Prop), P -> P
+theorem xftDone : XftDone := fun (P : Prop) (h : P) => h
+
+def XftIf (b : Bit) (x y : Prop) : Prop := And (Eq Bit b yes -> x) (Eq Bit b no -> y)
+theorem xftBoth (b : Bit) (x y : Prop) (l : x) (r : y) : XftIf b x y :=
+  @and_intro (Eq Bit b yes -> x) (Eq Bit b no -> y) (fun (h : Eq Bit b yes) => l) (fun (h : Eq Bit b no) => r)
+
+# Explore both outcomes of every less-than, even infeasible ones.
+def xftLt (a b : Av) (x y : XuR) : XuR := fun (X : Type) => And (x X) (y X)
+
+def XftTime (lit : W64 -> Av) (ask : XAsk) (use : Nat -> Nat -> Prop) (ptr : Av) : Prop :=
+  PFT2 Av XuR lit xuEnd xuEq xftLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xftQuot xuNone xuNone xuNone xuNone (xftLoad use (avN ptr) (alLit 0x8))
+    xuStop xuStop xuStop xuStop (xuProbe ask) ptr Nat
+
+# Keep literal selection symbolic while checking PFT2. An incorrect
+# displacement must be rejected before normalization of a concrete page walk.
+def XftSeen (lit : W64 -> Av) (ask : XAsk) (a : Nat) : Bit :=
+  let z := avN (lit 0x0);
+  beq (ask a (avN (lit 0x10)) z) z
+
+theorem xftTimeBody (lit : W64 -> Av) (ask : XAsk) (ptr : Av) (use : Nat -> Nat -> Prop)
+    (first : Eq Bit (XftSeen lit ask (avN ptr)) no -> use (avN (lit 0x0)) (alLit 0x8))
+    (second : Eq Bit (XftSeen lit ask (avN ptr)) no -> use (avN (lit 0x8)) (alLit 0x8)) :
+    XftTime lit ask use ptr :=
+  let a := avN ptr;
+  let k := alLit 0x8;
+  let z := avN (lit 0x0);
+  let i := avN (lit 0x8);
+  let rounded := forall (fraction : Av), XftDone;
+  let valid := And (And (And XftDone rounded) XftDone) XftDone;
+  let ns := And (Eq Nat a a) (And (use i k) (forall (reply : Av), valid));
+  let sec := And (Eq Nat a a) (And (use z k) (forall (reply : Av), ns));
+  let b := XftSeen lit ask a;
+  @and_intro (Eq Bit b yes -> XftDone) (Eq Bit b no -> sec) (fun (h : Eq Bit b yes) => xftDone)
+    (fun (ok : Eq Bit b no) =>
+      @and_intro (Eq Nat a a) (And (use z k) (forall (r : Av), ns)) (eq_refl a)
+      (@and_intro (use z k) (forall (r : Av), ns) (first ok) (fun (r : Av) =>
+        @and_intro (Eq Nat a a) (And (use i k) (forall (v : Av), valid)) (eq_refl a)
+        (@and_intro (use i k) (forall (v : Av), valid) (second ok) (fun (v : Av) =>
+          and_intro (and_intro (@and_intro XftDone rounded xftDone (fun (q : Av) => xftDone)) xftDone) xftDone)))))
+
+theorem xftTime (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState) (p g t : Nat) (ptr : Av) :
+    XftContract issue o s (avN ptr) (alLit 0x10) p g t
+      (XftTime avLit (xAsk (o zero)) (XftUse issue o s (avN ptr) (alLit 0x10) p g t) ptr) :=
+  let a := avN ptr;
+  let n := alLit 0x10;
+  let k := alLit 0x8;
+  let use := XftUse issue o s a n p g t;
+  xftScope issue o s a n p g t decide (XftTime avLit (xAsk (o zero)) use ptr)
+    (fun (get : XftOk o a n -> forall (i w : Nat), Le (add i w) n -> use i w) =>
+      xftTimeBody avLit (xAsk (o zero)) ptr use
+        (fun (ok : XftOk o a n) => get ok zero k decide)
+        (fun (ok : XftOk o a n) => get ok k k decide))
+
+def XftCompare (ask : XAsk) (use : Nat -> Nat -> Prop) (word val : Av) : Prop :=
+  PFC6 Av XuR avLit xuEnd xuEq xftLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xuNone xuNone xuNone xuNone (xftLoad use (avN word) (alLit 0x4)) xuNone
+    xuStop xuStop xuStop xuStop (xuProbe ask) word val Nat
+
+theorem xftCompareBody (o : Nat -> Ao) (word val : Av) (use : Nat -> Nat -> Prop)
+    (get : XftOk o (avN word) (alLit 0x4) -> forall (i w : Nat), Le (add i w) (alLit 0x4) -> use i w) :
+    XftCompare (xAsk (o zero)) use word val :=
+  let a := avN word;
+  let n := alLit 0x4;
+  let replies := forall (r : Av), XftIf (beq (avN r) (avN val)) XftDone XftDone;
+  let reading := And (Eq Nat a a) (And (use zero n) replies);
+  let b := beq (xAsk (o zero) a n zero) zero;
+  let probing := XftIf b XftDone reading;
+  let alignTest := beq (swAnd a (alLit 0x3)) zero;
+      @and_intro XftDone (XftIf alignTest probing XftDone) xftDone
+        (xftBoth alignTest probing XftDone
+          (@and_intro (Eq Bit b yes -> XftDone) (XftOk o a n -> reading) (fun (h : Eq Bit b yes) => xftDone)
+            (fun (ok : XftOk o a n) => @and_intro (Eq Nat a a) (And (use zero n) replies) (eq_refl a)
+              (@and_intro (use zero n) replies (get ok zero n decide) (fun (r : Av) =>
+                xftBoth (beq (avN r) (avN val)) XftDone XftDone xftDone xftDone)))) xftDone)
+
+theorem xftCompare (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState) (p g t : Nat) (word val : Av) :
+    XftContract issue o s (avN word) (alLit 0x4) p g t
+      (XftCompare (xAsk (o zero)) (XftUse issue o s (avN word) (alLit 0x4) p g t) word val) :=
+  let a := avN word;
+  let n := alLit 0x4;
+  let use := XftUse issue o s a n p g t;
+  xftScope issue o s a n p g t decide (XftCompare (xAsk (o zero)) use word val)
+    (xftCompareBody o word val use)

@@ -55,11 +55,23 @@ class AccessImage(unittest.TestCase):
         if not error:
             self.assertRegex(result.stdout, r'scheduler pass, [1-9][0-9]* linked transfers, 256 slots, no repeats')
             self.assertIn('scheduler service under persistent eligibility and cursor continuity', result.stdout)
+            self.assertIn('loan protocol including nested shutdown', result.stdout)
+            self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
                           result.stdout)
 
     def test_current(self):
         self.gate()
+
+    def test_missing_policy(self):
+        profile = self.src / 'Architecture.form'
+        before = profile.read_text()
+        for row in ('resource fxTime 1 read 0x10 userOk probe',
+                    'step loanDrop LqDrop lqDrop', 'flow localShutdown PLS2'):
+            with self.subTest(row=row):
+                self.assertEqual(before.count(row + '\n'), 1)
+                profile.write_text(before.replace(row + '\n', ''))
+                self.gate('invariant admission')
 
     def test_scheduler_binding(self):
         task = self.src / 'Task.form'

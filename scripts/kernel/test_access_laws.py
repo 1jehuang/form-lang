@@ -42,6 +42,53 @@ class AccessLaws(unittest.TestCase):
         self.assertGreater(mutant.returncode, 0, mutant.stdout)
         self.assertIn(f'declaration {declaration} failed type checking', mutant.stdout)
 
+    def test_futex_straddle(self):
+        # The second read now crosses the end of the 16-byte grant.
+        self.check_law('AccessFutex', 'xftTimeBody',
+                       ('Futex', 'ns = load64 ptr 8', 'ns = load64 ptr 9'),
+                       ('FutexFlow', 'read64 ptr (lit 0x8) (fun (ns : V)',
+                        'read64 ptr (lit 0x9) (fun (ns : V)'))
+
+    def test_shutdown_writes_outside_frame(self):
+        self.check_law('AccessShutdown', 'sdStopSafe',
+                       ('Local', 'store64 p state 24', 'store64 p state 56'),
+                       ('ChannelFlow', 'write64 p (lit 0x18) state', 'write64 p (lit 0x38) state'))
+
+    def test_shutdown_slot_width(self):
+        # A nine-byte observation is not protected by an eight-byte separation.
+        self.check_law('AccessLoanRam', 'lbPreserve',
+                       ('AccessLoanRam', 'view (srLoad m t eight) (srLoad', 'view (srLoad m t (succ eight)) (srLoad'))
+
+    def test_ring_straddle(self):
+        self.check_law('AccessLoanSpan', 'lbOverlap',
+                       ('AccessLoanSpan', 'srStore lbMark zero eight zero', 'srStore lbMark zero seven zero'))
+
+    def test_ticket_destination(self):
+        self.check_law('AccessTicket', 'xtAt',
+                       ('AccessTicket', 'Eq Nat (swAdd a i) d -> use i k',
+                        'Eq Nat (swAdd a k) d -> use i k'))
+
+    def test_lease_generation(self):
+        self.check_law('Lease', 'ls_exact',
+                       ('Lease', 'upd (lsGen s) k (succ (lsGen s k))', 'upd (lsGen s) k (lsGen s k)'))
+
+    def test_capability_width(self):
+        self.check_law('CapabilityRules', 'cpFits',
+                       ('CapabilityRules', '(cpBytes n)) (cpBytes w)', '(cpBytes d)) (cpBytes w)'))
+
+    def test_comparison_carry(self):
+        self.check_law('CapabilityBound', 'ccbLift',
+                       ('CapabilityBound', 'ArchIf (ArchXor a b) b c', 'ArchIf (ArchXor a b) a c'))
+
+    def test_edge_charge(self):
+        self.check_law('SystemInvariant', 'svRun',
+                       ('SystemInvariant', 'spEdge q t a k d', 'spEdge q t a zero d'))
+
+    def test_protected_offset(self):
+        self.check_law('AccessInvariant', 'viInstall',
+                       ('AccessInvariant', '(SvByte (add b j) start) start\n',
+                        '(SvByte b start) start\n'))
+
     def test_floor(self):
         self.check_law('AccessShape', 'ahShape',
                        ('Pages', 'local room limit\nif va < 0x400000 goto bad', 'local room limit\nif va < 0x200000 goto bad'),

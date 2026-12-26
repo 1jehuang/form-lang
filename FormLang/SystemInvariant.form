@@ -1,0 +1,54 @@
+import SystemTapeAccount
+import SystemProtection
+
+# Idle has no edge. Preserve the full bill and asynchronous bit.
+def SvEdge (s : SpStep) (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) : Prop :=
+  Eq SpTick (s c) (spEdge q t a k d)
+
+def SvStep (s : SpStep) (P : SpConfig -> Prop) : Prop :=
+  forall (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig),
+    SvEdge s c q t a k d -> P c -> P d
+
+def SvPrefixes (s : SpStep) (P : SpConfig -> Prop) (c : SpConfig) : Prop :=
+  forall (n : Nat), P (shFinal (spRun s n c))
+
+theorem svRun (s : SpStep) (P : SpConfig -> Prop) (step : SvStep s P) :
+    forall (n : Nat) (c : SpConfig), P c -> P (shFinal (spRun s n c)) :=
+  let M := fun (n : Nat) => forall (c : SpConfig), P c -> P (shFinal (spRun s n c));
+  natInd M (fun (c : SpConfig) (h : P c) => h)
+    (fun (n : Nat) (ih : M n) (c : SpConfig) (h : P c) =>
+      let tail := spTickRec (fun (u : SpTick) => SpHistory) (spEnd c)
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c q t a k (spRun s n d));
+      spTickInd (fun (u : SpTick) => Eq SpTick (s c) u -> P (shFinal (tail u)))
+        (fun (e : Eq SpTick (s c) spIdle) => h)
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (e : SvEdge s c q t a k d) =>
+          ih d (step c q t a k d e h)) (s c) (refl SpTick (s c)))
+
+theorem svLinked (b : Nat) (l : SiImage) (p : LrActions) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (P : SpConfig -> Prop) (c : SpConfig) (init : P c)
+    (step : SvStep (trMachine b l p permit raw irq env) P) :
+    SvPrefixes (trMachine b l p permit raw irq env) P c :=
+  fun (n : Nat) => svRun (trMachine b l p permit raw irq env) P step n c init
+
+# Pointwise modeled RAM preservation. The initial byte need not be loaded code.
+def SvByte (j : Nat) (start c : SpConfig) : Prop := Eq Nat (szByte j c) (szByte j start)
+
+theorem svByteStep (b : Nat) (l : SiImage) (p : LrActions) (matchTape : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (j : Nat) (hp : SzPermit j permit) (hr : SzRaw j raw) (hi : SzIrq j irq env) (start : SpConfig) :
+    SvStep (trMachine b l p permit raw irq env) (SvByte j start) :=
+  let s := trMachine b l p permit raw irq env;
+  fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+      (e : SvEdge s c q t a k d) (h : SvByte j start c) =>
+    let frame := szStep j permit hp (siIp b l) (siCode l) raw hr irq env hi c;
+    let same := trOne b l p matchTape permit raw irq env c;
+    let here := same (fun (u : SpTick) => SzFrame j c u -> SzFrame j c (s c))
+      (fun (z : SzFrame j c (s c)) => z) frame;
+    @eq_trans Nat (szByte j d) (szByte j c) (szByte j start) (e (SzFrame j c) here) h
+
+theorem svText (b : Nat) (l : SiImage) (p : LrActions) (matchTape : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (j : Nat) (hp : SzPermit j permit) (hr : SzRaw j raw) (hi : SzIrq j irq env) (start : SpConfig) :
+    SvPrefixes (trMachine b l p permit raw irq env) (SvByte j start) start :=
+  svLinked b l p permit raw irq env (SvByte j start) start (eq_refl (szByte j start))
+    (svByteStep b l p matchTape permit raw irq env j hp hr hi start)

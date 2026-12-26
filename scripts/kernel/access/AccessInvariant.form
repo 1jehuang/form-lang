@@ -1,0 +1,71 @@
+import AccessTape
+import AccessLive
+import AccessFit
+import AccessEpoch
+import AccessInduction
+
+# Preserve the initial RAM byte, without assuming it equals the image byte.
+def ViPolicy (s : Slab) (b : Nat) (p : SxPermit) : Prop :=
+  let l := seLink b (slabEmit (slabPlan s) (slabFields s));
+    forall (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (j : Nat),
+      Lt j (sySize l) -> SzRaw (add b j) raw -> SzIrq (add b j) irq env ->
+      forall (start : SpConfig), SvPrefixes (trMachine b l (lrActions (slabPlan s)) p raw irq env)
+        (SvByte (add b j) start) start
+
+def ViInstalled (s : Slab) (b : Nat) : Prop :=
+  forall (p : SxPermit), AtFloor asFloor p -> ViPolicy s b p
+
+theorem viInstall (s : Slab) (k n b : Nat) (done : SlabDone s k n)
+    (fit : Le (add b n) asFloor) : ViInstalled s b :=
+  let q := slabPlan s;
+  let a := slabText s;
+  let i := slabEmit q (slabFields s);
+  let l := seLink b i;
+  let t := lrActions q;
+  done (ViInstalled s b) (fun (has : SlabHas s k n) (built : And (Eq SeImage i (slabImage s)) (SlabProgram i q a k n)) =>
+    built (ViInstalled s b) (fun (same : Eq SeImage i (slabImage s)) (program : SlabProgram i q a k n) =>
+      let span := symm SeImage i (slabImage s) same (fun (z : SeImage) => ScSpan z q a k n) (slabSpan s k n has);
+      let r := scReceipt i q a k n span;
+      let text := sjBytes i q a r (fun (z : NList) => Eq NList (siText l) z) (seLinkedText b i);
+      scMeasures i q a k n span (ViInstalled s b) (fun (ticks : Eq Nat (tmTicks t) k) (bytes : Eq Nat (siLength a) n) =>
+        let size := symm NList (siText l) a text (fun (z : NList) => Eq Nat (siLength z) n) bytes;
+        fun (p : SxPermit) (floor : AtFloor asFloor p) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+            (j : Nat) (inside : Lt j (sySize l)) (hr : SzRaw (add b j) raw) (hi : SzIrq (add b j) irq env)
+            (start : SpConfig) =>
+          svLinked b l t p raw irq env (SvByte (add b j) start) start (eq_refl (szByte (add b j) start))
+            (svByteStep b l t (tmFrom i q (sjPlan i q a r) b) p raw irq env (add b j)
+              (atFrame b n asFloor j p fit (size (Lt j) inside) floor) hr hi start))))
+
+theorem viStock {s : Slab} {k n : Nat} (done : SlabDone s k n) (fit : Le (add fitBase n) asFloor) :
+    ViInstalled s (alLit 0x10000c) :=
+  viInstall s k n (alLit 0x10000c) done
+    (symm Nat (alLit 0x10000c) fitBase fitAddress (fun (b : Nat) => Le (add b n) asFloor) fit)
+
+theorem viFixed {s : Slab} {b : Nat} (h : ViInstalled s b) (o : Ao) : ViPolicy s b (adPermit o) :=
+  h (adPermit o) (adFloor o)
+
+theorem viChanging {s : Slab} {b : Nat} (h : ViInstalled s b) (get : AjSelect) : ViPolicy s b (ajPermit get) :=
+  h (ajPermit get) (ajFloor get)
+
+# A proved protocol composes with the installed supervisor, including
+# arbitrary stopping points. Simulation is an obligation, NOT inferred
+# from the program's effect mask or the existence of the protocol proof.
+def viRun (s : Slab) (b : Nat) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit)
+    (env : SpEnv) : SpStep :=
+  trMachine b (seLink b (slabEmit (slabPlan s) (slabFields s))) (lrActions (slabPlan s)) p raw irq env
+
+theorem viTogether {s : Slab} {b : Nat} (install : ViInstalled s b)
+    (p : SxPermit) (floor : AtFloor asFloor p) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (j : Nat) (inside : Lt j (sySize (seLink b (slabEmit (slabPlan s) (slabFields s)))))
+    (hr : SzRaw (add b j) raw) (hi : SzIrq (add b j) irq env)
+    (S : Type1) (B : S -> Prop) (R : S -> S -> Prop) (I : S -> Prop) (inv : ArchInv S B R I)
+    (project : SpConfig -> S) (start : SpConfig) (init : B (project start))
+    (sim : SvSim S R project (viRun s b p raw irq env)) :
+    SvPrefixes (viRun s b p raw irq env)
+      (fun (d : SpConfig) => And (I (project d)) (SvByte (add b j) start d)) start :=
+  fun (n : Nat) =>
+    let step := viRun s b p raw irq env;
+    let d := shFinal (spRun step n start);
+    @and_intro (I (project d)) (SvByte (add b j) start d)
+      (svArch S B R I inv project step start init sim n)
+      (install p floor raw irq env j inside hr hi start n)

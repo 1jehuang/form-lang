@@ -1,0 +1,105 @@
+import LocalFlow
+import ChannelFlow
+import LoanSafety
+
+# Symbolic projection: tags p, q (peer loaded at p+0), arbitrary scalar.
+# Literals alone have tag zero. Arithmetic always loses provenance.
+def sdP : LqV := fun (k : W64 -> W64 -> W64 -> W64) => k 0x10 0x0 0x0
+def sdQ : LqV := fun (k : W64 -> W64 -> W64 -> W64) => k 0x20 0x0 0x0
+def sdAny : LqV := fun (k : W64 -> W64 -> W64 -> W64) => k 0x40 0x0 0x0
+def sdOp (a b : LqV) : LqV := sdAny
+def SdR : Type1 := LqState -> Prop
+def SdStore : Type1 := LqV -> LqV -> LqState -> LqState -> Prop
+def SdCell (a o : LqV) : Prop := forall (F : LqV -> LqV -> Prop),
+  F a (lqLit 0x18) -> F a (lqLit 0x20) -> F a (lqLit 0x28) -> F a o
+def SdEnd (a : LqV) : Prop := forall (F : LqV -> Prop), F sdP -> F sdQ -> F a
+# D a o means a valid 8-byte slot disjoint from both monitored fields.
+def SdLayout (D : LqV -> LqV -> Prop) : Prop := forall (a o : LqV), SdEnd a -> SdCell a o -> D a o
+def SdFrame (D : LqV -> LqV -> Prop) (s : SdStore) : Prop := forall (a o : LqV), D a o ->
+  forall (x y : LqState), s a o x y -> LqShutdown x y
+
+def sdBranch (a b : LqV) (t f : SdR) (x : LqState) : Prop := lqBoth (t x) (f x)
+def sdBad (a o : LqV) (k : LqV -> SdR) (x : LqState) : Prop := lqFail
+def sdBadW (a o v : LqV) (k : SdR) (x : LqState) : Prop := lqFail
+def sdWrite (s : SdStore) (a o v : LqV) (k : SdR) (x : LqState) : Prop :=
+  lqBoth (SdEnd a) (lqBoth (SdCell a o) (forall (y : LqState), s a o x y -> k y))
+# Read cases are closed by construction, including the two header reads.
+def sdRead (a o : LqV) (k : LqV -> SdR) (x : LqState) : Prop :=
+  forall (F : LqV -> LqV -> Prop),
+    (k sdQ x -> F sdP (lqLit 0x0)) -> (k sdAny x -> F sdP (lqLit 0x30)) ->
+    (forall (b i : LqV), SdEnd b -> SdCell b i -> k sdAny x -> F b i) -> F a o
+
+def sdStop (s : SdStore) (a bits : LqV) (k : LqV -> SdR) : SdR :=
+  PLS LqV SdR lqLit k sdBranch sdBranch sdOp sdOp sdOp sdOp sdOp sdOp sdOp sdOp sdOp
+    sdBad sdBad sdBad sdBad sdBad sdRead sdBadW sdBadW sdBadW (sdWrite s) a bits
+def sdRun (s : SdStore) (P : SdR) : SdR :=
+  PLS2 LqV SdR lqLit (fun (v : LqV) => P) sdBranch sdBranch sdOp sdOp sdOp sdOp sdOp sdOp sdOp sdOp sdOp
+    sdBad sdBad sdBad sdBad sdBad sdRead sdBadW sdBadW sdBadW (sdWrite s) (sdStop s) sdP sdAny
+
+def SdSafe (P k : SdR) : Prop := forall (x : LqState), P x -> k x
+theorem sdFork (P t f : SdR) (u : SdSafe P t) (v : SdSafe P f) : SdSafe P (sdBranch sdAny sdAny t f) :=
+  fun (x : LqState) (h : P x) => lqPair (t x) (f x) (u x h) (v x h)
+theorem sdSlot (P : SdR) (a o : LqV) (e : SdEnd a) (c : SdCell a o) (k : SdR) (u : SdSafe P k) :
+    SdSafe P (sdRead a o (fun (v : LqV) => k)) :=
+  fun (x : LqState) (h : P x) (F : LqV -> LqV -> Prop)
+    (r : k x -> F sdP (lqLit 0x0)) (t : k x -> F sdP (lqLit 0x30))
+    (j : forall (b i : LqV), SdEnd b -> SdCell b i -> k x -> F b i) => j a o e c (u x h)
+theorem sdPut (D : LqV -> LqV -> Prop) (s : SdStore) (d : SdLayout D) (m : SdFrame D s)
+    (P : SdR) (a o : LqV) (e : SdEnd a) (c : SdCell a o) (k : SdR) (u : SdSafe P k) :
+    SdSafe P (sdWrite s a o sdAny k) :=
+  fun (x : LqState) (h : P x) => lqPair (SdEnd a) (lqBoth (SdCell a o) (forall (y : LqState), s a o x y -> k y)) e
+    (lqPair (SdCell a o) (forall (y : LqState), s a o x y -> k y) c
+      (fun (y : LqState) (w : s a o x y) => u y (m a o (d a o e c) x y w P h)))
+
+theorem sdStopSafe (D : LqV -> LqV -> Prop) (s : SdStore) (d : SdLayout D) (m : SdFrame D s)
+    (P : SdR) (a bits : LqV) (e : SdEnd a) (k : SdR) (u : SdSafe P k) :
+    SdSafe P (sdStop s a bits (fun (v : LqV) => k)) :=
+  let i := lqLit 0x18;
+  let j := lqLit 0x20;
+  let l := lqLit 0x28;
+  let ci := fun (F : LqV -> LqV -> Prop) (r : F a i) (t : F a j) (z : F a l) => r;
+  let cj := fun (F : LqV -> LqV -> Prop) (r : F a i) (t : F a j) (z : F a l) => t;
+  let cl := fun (F : LqV -> LqV -> Prop) (r : F a i) (t : F a j) (z : F a l) => z;
+  let bump := fun (o : LqV) (n : SdR) => sdRead a o (fun (v : LqV) => sdWrite s a o sdAny n);
+  let safe := fun (o : LqV) (c : SdCell a o) (n : SdR) (v : SdSafe P n) =>
+    sdSlot P a o e c (sdWrite s a o sdAny n) (sdPut D s d m P a o e c n v);
+  let fork := sdBranch sdAny sdAny;
+  let w := bump l k;
+  let sw := safe l cl k u;
+  let r := bump j (fork k w);
+  let sr := safe j cj (fork k w) (sdFork P k w u sw);
+  let n := fork r (fork w r);
+  let sn := sdFork P r (fork w r) sr (sdFork P w r sw sr);
+  sdSlot P a i e ci (fork k (sdWrite s a i sdAny n))
+    (sdFork P k (sdWrite s a i sdAny n) u (sdPut D s d m P a i e ci n sn))
+
+theorem sdMirror (D : LqV -> LqV -> Prop) (s : SdStore) (d : SdLayout D) (m : SdFrame D s)
+    (P : SdR) (other : LqV) : SdSafe P (sdStop s sdP sdAny (fun (v : LqV) =>
+      sdRead sdP (lqLit 0x30) (fun (w : LqV) => sdBranch sdAny sdAny P
+        (sdStop s sdQ other (fun (b : LqV) => P))))) :=
+  let p := fun (F : LqV -> Prop) (a : F sdP) (b : F sdQ) => a;
+  let q := fun (F : LqV -> Prop) (a : F sdP) (b : F sdQ) => b;
+  let done := fun (x : LqState) (h : P x) => h;
+  let peer := sdStop s sdQ other (fun (b : LqV) => P);
+  let n := sdBranch sdAny sdAny P peer;
+  let sn := sdFork P P peer done (sdStopSafe D s d m P sdQ other q P done);
+  sdStopSafe D s d m P sdP sdAny p (sdRead sdP (lqLit 0x30) (fun (w : LqV) => n))
+    (fun (x : LqState) (h : P x) (F : LqV -> LqV -> Prop)
+      (r : n x -> F sdP (lqLit 0x0)) (t : n x -> F sdP (lqLit 0x30))
+      (j : forall (b i : LqV), SdEnd b -> SdCell b i -> n x -> F b i) => t (sn x h))
+
+theorem sdSafe (D : LqV -> LqV -> Prop) (s : SdStore) (d : SdLayout D) (m : SdFrame D s)
+    (P : SdR) : SdSafe P (sdRun s P) :=
+  let mirror := fun (a o : LqV) => sdStop s sdP sdAny (fun (v : LqV) =>
+    sdRead sdP (lqLit 0x30) (fun (w : LqV) => sdBranch sdAny sdAny P (sdStop s a o (fun (b : LqV) => P))));
+  let both := lqLit 0x3;
+  let n := fun (a : LqV) => sdBranch sdAny sdAny (mirror a both) (mirror a sdAny);
+  fun (x : LqState) (h : P x) (F : LqV -> LqV -> Prop)
+    (r : n sdQ x -> F sdP (lqLit 0x0)) (t : n sdAny x -> F sdP (lqLit 0x30))
+    (j : forall (b i : LqV), SdEnd b -> SdCell b i -> n sdAny x -> F b i) =>
+    r (sdFork P (mirror sdQ both) (mirror sdQ sdAny) (sdMirror D s d m P both) (sdMirror D s d m P sdAny) x h)
+
+def SdStep (s : SdStore) (x y : LqState) : Prop := forall (P : SdR), sdRun s P x -> P y
+theorem sdShutdown (D : LqV -> LqV -> Prop) (s : SdStore) (d : SdLayout D) (m : SdFrame D s)
+    (x y : LqState) (run : SdStep s x y) : LqShutdown x y :=
+  fun (P : SdR) (h : P x) => run P (sdSafe D s d m P x h)

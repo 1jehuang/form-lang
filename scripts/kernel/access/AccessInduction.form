@@ -1,0 +1,36 @@
+import Invariant
+import SystemInvariant
+
+# Allow stuttering or several abstract steps per actual edge.
+def SvSim (S : Type1) (R : S -> S -> Prop) (project : SpConfig -> S) (s : SpStep) : Prop :=
+  forall (x : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig),
+    SvEdge s x q t a k d -> ArchPath S R (project x) (project d)
+
+# Induct on reachability, not I: h need not preserve I on unreachable states.
+theorem svArch (S : Type1) (B : S -> Prop) (R : S -> S -> Prop) (I : S -> Prop)
+    (h : ArchInv S B R I) (project : SpConfig -> S) (s : SpStep) (c : SpConfig)
+    (init : B (project c)) (sim : SvSim S R project s) :
+    SvPrefixes s (fun (x : SpConfig) => I (project x)) c :=
+  fun (n : Nat) => h (project (shFinal (spRun s n c)))
+    (fun (P : S -> Prop) (base : ArchInit S B P) (step : ArchPres S R P) =>
+      svRun s (fun (x : SpConfig) => P (project x))
+        (fun (x : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+            (e : SvEdge s x q t a k d) (px : P (project x)) => sim x q t a k d e P px step)
+        n c (base (project c) init))
+
+# Both conclusions refer to the same final configuration at each fuel.
+theorem svArchByte (S : Type1) (B : S -> Prop) (R : S -> S -> Prop) (I : S -> Prop)
+    (h : ArchInv S B R I) (project : SpConfig -> S)
+    (b : Nat) (l : SiImage) (p : LrActions) (matchTape : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (j : Nat) (hp : SzPermit j permit) (hr : SzRaw j raw) (hi : SzIrq j irq env)
+    (c : SpConfig) (init : B (project c))
+    (sim : SvSim S R project (trMachine b l p permit raw irq env)) :
+    SvPrefixes (trMachine b l p permit raw irq env)
+      (fun (x : SpConfig) => And (I (project x)) (SvByte j c x)) c :=
+  let s := trMachine b l p permit raw irq env;
+  fun (n : Nat) =>
+    let d := shFinal (spRun s n c);
+    @and_intro (I (project d)) (SvByte j c d)
+      (svArch S B R I h project s c init sim n)
+      (svText b l p matchTape permit raw irq env j hp hr hi c n)

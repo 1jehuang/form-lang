@@ -1,0 +1,70 @@
+import NatLin
+import PListLeaf
+
+# Unbounded ghost maps. lsWrite is the common raw effect, not authorization.
+def LsState : Type := Prod Heap Heap
+def lsOwner : LsState -> Heap := fst Heap Heap
+def lsGen : LsState -> Heap := snd Heap Heap
+def lsWrite (s : LsState) (k v : Nat) : LsState :=
+  pair Heap Heap (upd (lsOwner s) k v) (upd (lsGen s) k (succ (lsGen s k)))
+def LsAt (s : LsState) (k o g : Nat) : Prop := And (Eq Nat (lsOwner s k) o) (Eq Nat (lsGen s k) g)
+def LsLive (o : Nat) : Prop := Not (Eq Nat o zero)
+def LsValid (s : LsState) (k o g : Nat) : Prop := And (LsAt s k o g) (LsLive o)
+def LsAcquire (s : LsState) (k o g : Nat) : Prop := And (LsAt s k zero g) (LsLive o)
+def LsTransfer (s : LsState) (k o g v : Nat) : Prop := And (LsValid s k o g) (LsLive v)
+def LsRelease : LsState -> Nat -> Nat -> Nat -> Prop := LsValid
+
+# Evidence-gated entry points. The raw effect alone does not certify a move.
+def lsAcquire (s : LsState) (k o g : Nat) (h : LsAcquire s k o g) : LsState := lsWrite s k o
+def lsTransfer (s : LsState) (k o g v : Nat) (h : LsTransfer s k o g v) : LsState := lsWrite s k v
+def lsRelease (s : LsState) (k o g : Nat) (h : LsRelease s k o g) : LsState := lsWrite s k zero
+
+theorem ls_hit (m : Heap) (k v : Nat) : Eq Nat (upd m k v k) v := pick_t Nat (beq k k) v (m k) (beq_refl k)
+theorem ls_exact (s : LsState) (k v g : Nat) (e : Eq Nat (lsGen s k) g) : LsAt (lsWrite s k v) k v (succ g) :=
+  e (fun (n : Nat) => LsAt (lsWrite s k v) k v (succ n))
+    (and_intro (ls_hit (lsOwner s) k v) (ls_hit (lsGen s) k (succ (lsGen s k))))
+theorem ls_gen (s : LsState) (k o g : Nat) : LsAt s k o g -> Eq Nat (lsGen s k) g :=
+  @and_right (Eq Nat (lsOwner s k) o) (Eq Nat (lsGen s k) g)
+theorem ls_at (s : LsState) (k o g : Nat) : LsValid s k o g -> LsAt s k o g := @and_left (LsAt s k o g) (LsLive o)
+theorem ls_acquire (s : LsState) (k o g : Nat) (h : LsAcquire s k o g) : LsValid (lsAcquire s k o g h) k o (succ g) :=
+  and_intro (ls_exact s k o g (ls_gen s k zero g (@and_left (LsAt s k zero g) (LsLive o) h))) (@and_right (LsAt s k zero g) (LsLive o) h)
+theorem ls_transfer (s : LsState) (k o g v : Nat) (h : LsTransfer s k o g v) : LsValid (lsTransfer s k o g v h) k v (succ g) :=
+  and_intro (ls_exact s k v g (ls_gen s k o g (ls_at s k o g (@and_left (LsValid s k o g) (LsLive v) h)))) (@and_right (LsValid s k o g) (LsLive v) h)
+theorem ls_release (s : LsState) (k o g : Nat) (h : LsRelease s k o g) : LsAt (lsRelease s k o g h) k zero (succ g) :=
+  ls_exact s k zero g (ls_gen s k o g (ls_at s k o g h))
+theorem ls_exclusive (s : LsState) (k o g p f : Nat) (h : LsValid s k o g) (j : LsValid s k p f) : And (Eq Nat o p) (Eq Nat g f) :=
+  and_intro (eq_trans (eq_symm (@and_left (Eq Nat (lsOwner s k) o) (Eq Nat (lsGen s k) g) (ls_at s k o g h))) (@and_left (Eq Nat (lsOwner s k) p) (Eq Nat (lsGen s k) f) (ls_at s k p f j)))
+    (eq_trans (eq_symm (ls_gen s k o g (ls_at s k o g h))) (ls_gen s k p f (ls_at s k p f j)))
+
+theorem ls_frame (s : LsState) (k v q : Nat) (d : Same (beq k q) no) :
+    LsAt (lsWrite s k v) q (lsOwner s q) (lsGen s q) :=
+  and_intro (pick_f Nat (beq k q) v (lsOwner s q) d)
+    (pick_f Nat (beq k q) (succ (lsGen s k)) (lsGen s q) d)
+
+theorem ls_mono (s : LsState) (k v q : Nat) : Le (lsGen s q) (lsGen (lsWrite s k v) q) :=
+  bit_cases (beq k q) (Le (lsGen s q) (lsGen (lsWrite s k v) q))
+    (fun (e : Holds (beq k q)) => beq_sound k q e (fun (j : Nat) => Le (lsGen s j) (lsGen (lsWrite s k v) j))
+      (eq_symm (ls_hit (lsGen s) k (succ (lsGen s k))) (Le (lsGen s k)) (le_succ (lsGen s k))))
+    (fun (d : Same (beq k q) no) => eq_symm (ls_gen (lsWrite s k v) q (lsOwner s q) (lsGen s q) (ls_frame s k v q d))
+      (Le (lsGen s q)) (le_refl (lsGen s q)))
+
+# Inductive closure over even unauthorized writes, a superset of legal suffixes.
+def LsHistory (s t : LsState) : Prop := forall (P : LsState -> Prop), P s ->
+  (forall (r : LsState) (k v : Nat), P r -> P (lsWrite r k v)) -> P t
+theorem ls_nil (s : LsState) : LsHistory s s :=
+  fun (P : LsState -> Prop) (z : P s) (f : forall (r : LsState) (k v : Nat), P r -> P (lsWrite r k v)) => z
+theorem ls_append (s t : LsState) (k v : Nat) (h : LsHistory s t) : LsHistory s (lsWrite t k v) :=
+  fun (P : LsState -> Prop) (z : P s) (f : forall (r : LsState) (i w : Nat), P r -> P (lsWrite r i w)) => f t k v (h P z f)
+theorem ls_history (s t : LsState) (q : Nat) (h : LsHistory s t) : Le (lsGen s q) (lsGen t q) :=
+  h (fun (r : LsState) => Le (lsGen s q) (lsGen r q)) (le_refl (lsGen s q))
+    (fun (r : LsState) (k v : Nat) (ih : Le (lsGen s q) (lsGen r q)) =>
+      le_trans (lsGen s q) (lsGen r q) (lsGen (lsWrite r k v) q) ih (ls_mono r k v q))
+
+theorem ls_stale (s t : LsState) (k v g p : Nat) (e : Eq Nat (lsGen s k) g)
+    (h : LsHistory (lsWrite s k v) t) (bad : LsValid t k p g) : Falsity :=
+  lt_irrefl g Falsity (ls_gen t k p g (ls_at t k p g bad) (Le (succ g))
+    (ls_gen (lsWrite s k v) k v (succ g) (ls_exact s k v g e) (fun (n : Nat) => Le n (lsGen t k))
+      (ls_history (lsWrite s k v) t k h)))
+theorem ls_no_double_release (s : LsState) (k o g : Nat) (h : LsRelease s k o g) :
+    Not (LsRelease (lsWrite s k zero) k o g) :=
+  ls_stale s (lsWrite s k zero) k zero g o (ls_gen s k o g (ls_at s k o g h)) (ls_nil (lsWrite s k zero))

@@ -529,8 +529,8 @@ independent of the 128 KiB limit on an individual source module. Both
 explicit and implicit profile loading check the full profile before use.
 
 The combined [kernel profile](../scripts/kernel/Architecture.form) spans
-114 modules. [Entry](../scripts/kernel/Entry.form) isolates 25 raw interfaces.
-Of its 999 ordinary procedures, 989 have flow plans with 684 cuts in total,
+128 modules. [Entry](../scripts/kernel/Entry.form) isolates 25 raw interfaces.
+Of its 1,133 ordinary procedures, 1,123 have flow plans with 744 cuts in total,
 and ten have result equations. Every module must also carry a named law.
 See [the guest witness inventory](RESIDENT.md#what-the-builder-requires)
 for the current counts and the command to reproduce them. The
@@ -707,6 +707,105 @@ correctness of the emitted x86.
 
 Delete `result f spec eqn` and the check fails even though `eqn` is still
 in the source. The profile must name the witness, and its type must match.
+
+### Architecture invariants
+
+A plan says which steps run. An invariant says what must still be true
+**after any number of those steps**. For example, a store that leaves a
+stale owner in a slot can have exactly the right write mask and match its
+plan. To reject it even when the implementation and plan change together,
+require a separate preservation proof.
+
+In an `architecture 2` profile, a module without trusted procedures can
+end with one invariant section, after its procedures and laws:
+
+```text
+invariant NAME STATE BOOT GOOD INIT
+step PROC MEANING PROOF
+resume PROC LABEL MEANING PROOF
+external CALLEE RELATION PROOF
+```
+
+* `STATE : Type1`; `BOOT` and `GOOD` have type `STATE -> Prop`. The compiler
+  requires `INIT : forall (x : STATE), BOOT x -> GOOD x`.
+* Give one `step` for **every** procedure in profile order, immediately
+  followed by one `resume` per cut, in cut order. `MEANING` takes a plan
+  of the segment's full type and returns a relation on states. For each
+  segment the compiler checks `forall (x y : STATE), MEANING PLAN x y ->
+  GOOD x -> GOOD y` with the **actual reflected body** (or word) as `PLAN`.
+* Finally give one `external` per distinct out-of-module callee, in order
+  of first reference in the procedure rows. Its proof has the same shape
+  with `RELATION x y` in place of `MEANING PLAN x y`. The relation is a
+  boundary contract; prove separately that the callee realizes it.
+
+Form checks `ArchStart_NAME` and each `ArchStep_…`, combines the relations
+and their proofs, and derives `ArchInvariant_NAME` using the induction rule
+in [Invariant.form](../FormLang/Invariant.form). This covers arbitrary
+finite paths from `BOOT`, including zero steps. No path-length bound or
+termination proof is required. Coverage is compulsory **within** this
+section's module. The model author still chooses a meaningful projection,
+initial states and transition interpretations. For a claim about a running
+machine, also prove initial membership and that every machine step maps to
+a path in that relation. Merely naming a predicate cannot establish these.
+
+### Scoped resources
+
+Immediately after the named or inline `flow` of a cut-free procedure, a v2
+profile may govern one argument with one row:
+
+```text
+resource PROC POS MODE 0xLEN [CALLEE ROLE ...]
+```
+
+`POS` is one-based. Use a positive canonical lowercase hexadecimal byte
+length (at most 16 digits). Supply one role per direct callee in the
+procedure row's order. For example, the following rows from the supervisor
+must each follow the corresponding `flow`:
+
+```text
+resource platformUname 1 write 0x186 kCopy copy kZero clear userOk probe
+resource fxTime 1 read 0x10 userOk probe
+```
+
+* `read` and `write` start denied. A `probe` must test the original base,
+  exact length and mode (0 or 1). Only the nonzero outcome grants access.
+  Both outcomes are checked. A zero-argument `revoke` kills the grant;
+  comparing an old flag again cannot restore it.
+* `own` supplies read/write authority on entry. Every returning path must
+  consume the original base exactly once: call a unary `release` primitive
+  or `handoff` to a unary `own` procedure of equal extent. The caller cannot
+  access or spend the resource afterwards, even through an alias.
+* `view` and `edit` supply read or write authority on entry. `lend` passes
+  a fitting subspan to a unary procedure with compatible authority and
+  retains the caller's authority. Calls to `own`, `view` and `edit` must be
+  governed transfers, including across modules.
+* `copy` writes a literal count from a static source, `clear` fills a
+  literal count, and `frame` is a zero-argument preserving call. As with
+  `probe` and `release`, calling a primitive in its prescribed role checks
+  the use, **not** the implementation of that primitive.
+
+The checker applies the generated body to the [capability
+interpretation](../FormLang/Capability.form) and requires a checked
+`ArchResource_PROC`. A direct load or store needs live authority in the
+right mode. The address is the base, optionally plus one literal; offset
++ displacement + width must fit the extent **without** truncating carries.
+Dynamic addresses, escaping tracked pointers and unclassified calls are
+not supported. Both branch arms must pass except where comparing a probe
+result to literal zero selects a known arm. This is a static discipline
+for the tracked argument, not a run-time allocator or a proof of physical
+non-aliasing, valid initial grants, or recursive progress.
+
+Try [Owned.form](../examples/flow/owned/Owned.form) and its
+[profile](../examples/flow/owned/Model.form). `clear` zeroes an owned
+eight-byte cell, then retires the authority. Retirement is a no-op on the
+cell. Skipping retirement violates the resource rule; storing one instead
+violates the zero invariant even though the store is in bounds.
+
+```sh
+./form --check examples/flow/owned/Owned.form
+python3 -B scripts/test-architecture-invariant.py ./form
+python3 -B scripts/test-architecture-resources.py ./form
+```
 
 ## Dispatch by numeric key
 

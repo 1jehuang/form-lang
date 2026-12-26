@@ -1,0 +1,91 @@
+import AccessProtocol
+import AccessLoanSpan
+import AccessLiteral
+
+# The three PLS writes cover only [p+24,p+48), or that interval
+# on the peer read by PLS2. Compare unwrapped byte addresses.
+def lbLo : Nat := mul three eight
+def lbHi : Nat := mul six eight
+def LbSide (t p : Nat) : Prop :=
+  forall (P : Prop), (Le (add t eight) (add p lbLo) -> P) -> (Le (add p lbHi) t -> P) -> P
+def LbRoom (t u p : Nat) : Prop := And (LbSide t p) (LbSide u p)
+def LbWithin (i : Nat) : Prop := And (Le lbLo i) (Le (add i eight) lbHi)
+
+theorem lbInside (t p i : Nat) (side : LbSide t p) (bound : LbWithin i) : LbApart t (add p i) :=
+  side (LbApart t (add p i))
+    (fun (l : Le (add t eight) (add p lbLo)) =>
+      lbBefore t (add p i) (le_trans (add t eight) (add p lbLo) (add p i) l
+        (add_le_add_l lbLo i p (@and_left (Le lbLo i) (Le (add i eight) lbHi) bound))))
+    (fun (r : Le (add p lbHi) t) =>
+      lbAfter t (add p i) (le_trans (add (add p i) eight) (add p lbHi) t
+        (add_le_add_l (add i eight) lbHi p (@and_right (Le lbLo i) (Le (add i eight) lbHi) bound)) r))
+
+def lbIndex (o : LqV) : Nat := alLit (lqA o)
+theorem lb24 : LbWithin (alLit 0x18) :=
+  and_intro (le_refl lbLo) (le_add_r (add lbLo eight) (mul two eight))
+theorem lb32 : LbWithin (alLit 0x20) :=
+  and_intro (le_add_r lbLo eight) (le_add_r (mul five eight) eight)
+theorem lb40 : LbWithin (alLit 0x28) :=
+  and_intro (le_add_r lbLo (mul two eight)) (le_refl lbHi)
+
+theorem lbBounds (a o : LqV) (slot : SdCell a o) : LbWithin (lbIndex o) :=
+  slot (fun (b i : LqV) => LbWithin (lbIndex i)) lb24 lb32 lb40
+
+def lbAddr (base : LqV -> Nat) (a o : LqV) : Nat := add (base a) (lbIndex o)
+def LbDisjoint (base : LqV -> Nat) (t u : Nat) (a o : LqV) : Prop :=
+  And (LbApart t (lbAddr base a o)) (LbApart u (lbAddr base a o))
+
+theorem lbLayout (base : LqV -> Nat) (t u : Nat)
+    (p : LbRoom t u (base sdP)) (q : LbRoom t u (base sdQ)) : SdLayout (LbDisjoint base t u) :=
+  fun (a o : LqV) (ep : SdEnd a) (slot : SdCell a o) =>
+    let live := ep (fun (b : LqV) => LbRoom t u (base b)) p q;
+    let bound := lbBounds a o slot;
+    and_intro
+      (lbInside t (base a) (lbIndex o) (@and_left (LbSide t (base a)) (LbSide u (base a)) live) bound)
+      (lbInside u (base a) (lbIndex o) (@and_right (LbSide t (base a)) (LbSide u (base a)) live) bound)
+
+# Project the two full eight-byte fields through any classification of
+# the count and carrier. No assumption that a store acts as the identity.
+def LbView : Type1 := Nat -> Nat -> LqState
+def lbFields (view : LbView) (t u : Nat) (m : SpMap) : LqState :=
+  view (srLoad m t eight) (srLoad m u eight)
+def lbStore (base : LqV -> Nat) (t u : Nat) (view : LbView) : SdStore :=
+  fun (a o : LqV) (x y : LqState) => forall (R : LqState -> LqState -> Prop),
+    (forall (m : SpMap) (v : Nat),
+      R (lbFields view t u m) (lbFields view t u (srStore m (lbAddr base a o) eight v))) -> R x y
+
+theorem lbEffect (base : LqV -> Nat) (t u : Nat) (view : LbView) (a o : LqV) (m : SpMap) (v : Nat) :
+    lbStore base t u view a o (lbFields view t u m)
+      (lbFields view t u (srStore m (lbAddr base a o) eight v)) :=
+  fun (R : LqState -> LqState -> Prop)
+    (step : forall (mem : SpMap) (w : Nat),
+      R (lbFields view t u mem) (lbFields view t u (srStore mem (lbAddr base a o) eight w))) => step m v
+
+theorem lbPreserve (t u j : Nat) (view : LbView) (safe : And (LbApart t j) (LbApart u j))
+    (m : SpMap) (v : Nat) :
+    LqShutdown (lbFields view t u m) (lbFields view t u (srStore m j eight v)) :=
+  fun (P : LqState -> Prop) (before : P (lbFields view t u m)) =>
+    lbObserve m t j v (@and_left (LbApart t j) (LbApart u j) safe)
+      (fun (c : Nat) => P (view c (srLoad (srStore m j eight v) u eight)))
+      (lbObserve m u j v (@and_right (LbApart t j) (LbApart u j) safe)
+        (fun (d : Nat) => P (view (srLoad m t eight) d)) before)
+
+theorem lbFrame (base : LqV -> Nat) (t u : Nat) (view : LbView) :
+    SdFrame (LbDisjoint base t u) (lbStore base t u view) :=
+  fun (a o : LqV) (safe : LbDisjoint base t u a o)
+    (x y : LqState) (e : lbStore base t u view a o x y) =>
+      e LqShutdown (lbPreserve t u (lbAddr base a o) view safe)
+
+# Addresses in the ring use the two literal displacements of LoanDrop.
+# The base map resolves the symbolic endpoint and the loaded peer. The
+# premises are byte-range order only; the conclusion uses both real flows.
+def lbHolds (r : Nat) : Nat := add r (alLit 0x20008)
+def lbCarrier (r : Nat) : Nat := add r (alLit 0x20010)
+theorem lbProtocol (base : LqV -> Nat) (r : Nat) (view : LbView)
+    (p : LbRoom (lbHolds r) (lbCarrier r) (base sdP))
+    (q : LbRoom (lbHolds r) (lbCarrier r) (base sdQ)) :
+    ArchInv LqState LqBoot (AlProtocol (lbStore base (lbHolds r) (lbCarrier r) view)) LqGood :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  alProtocol (LbDisjoint base t u) (lbStore base t u view)
+    (lbLayout base t u p q) (lbFrame base t u view)

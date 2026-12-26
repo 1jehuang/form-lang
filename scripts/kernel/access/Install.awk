@@ -10,8 +10,7 @@ function fail() {
 function fit(l,r,k,   mid,n,t) {
     if (l==r) {
         n=start[l]
-        printf "theorem fit%s : Le octets%s (pow2 ib%02x) := decide\n",n,n,k
-        return "fit" n
+        return sprintf("(fitUnit octets%s ib%02x decide)",n,k)
     }
     mid=int((l+r)/2)
     t=fit(l,mid,k-1)

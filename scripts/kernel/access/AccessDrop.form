@@ -1,0 +1,38 @@
+import AccessShutdown
+
+# Interpret the checked peer and both flags through the existing call guard.
+def adStop (s : SdR -> SdR) (a b : LqV) (k : LqV -> LqR) : LqR :=
+  lqStop a b (fun (ignored : LqV) (n c : W64) => forall (reply : LqV),
+    s (fun (x : LqState) => x (k reply)) (lqAt n c))
+
+def adRun (s : SdR -> SdR) (P : SdR) (mode : W64) : LqR :=
+  LoanDrop LqV LqR lqLit (lqRet P) lqEq lqBadEq
+    (lqOp 0x10) (lqOp 0x20) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40)
+    lqBadRead lqBadRead lqBadRead lqBadRead lqBadRead (lqRead mode)
+    lqBadWrite lqBadWrite lqBadWrite (lqStore mode) (adStop s) (lqLit 0x10) (lqLit mode)
+
+def AdStep (s : SdR -> SdR) (x y : LqState) : Prop :=
+  forall (P : SdR), x (adRun s P 0x0) -> x (adRun s P 0x1) -> P y
+
+theorem adPreserve (s : SdR -> SdR) (safe : forall (P : SdR), SdSafe P (s P))
+    (x y : LqState) (h : AdStep s x y) (g : LqGood x) : LqGood y :=
+  let post := fun (z : LqState) => z (fun (n c : W64) => LqGood (lqAt n c));
+  let closed := fun (z : LqState) => forall (reply : LqV), s post z;
+  let close := fun (z : LqState) (u : post z) (reply : LqV) => safe post z u;
+  let a := lqAt 0x0 0x0;
+  let b := lqAt 0x1 0x0;
+  let e := lqAt 0x2 0x0;
+  let zero := close a lqG0;
+  h LqGood (g (fun (z : LqState) => z (adRun s LqGood 0x0))
+    (lqPair (closed a) (LqGood a) zero lqG0)
+    (lqPair (closed a) (LqGood b) zero lqG1)
+    (lqPair (closed a) (LqGood (lqAt 0x1 0x1)) zero lqG2)
+    (lqPair (lqBoth (closed b) (closed e)) (LqGood e)
+      (lqPair (closed b) (closed e) (close b lqG1) (close e lqG3)) lqG3))
+    (g (fun (z : LqState) => z (adRun s LqGood 0x1))
+      (lqDropMode1 a lqG0) (lqDropMode1 b lqG1)
+      (lqDropMode1 (lqAt 0x1 0x1) lqG2) (lqDropMode1 e lqG3))
+
+theorem adDrop (D : LqV -> LqV -> Prop) (s : SdStore) (d : SdLayout D) (m : SdFrame D s)
+    (x y : LqState) (h : AdStep (sdRun s) x y) (g : LqGood x) : LqGood y :=
+  adPreserve (sdRun s) (sdSafe D s d m) x y h g

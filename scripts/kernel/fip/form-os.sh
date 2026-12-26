@@ -14,7 +14,7 @@ source_stamp() (
     local member tag tail name
     local inputs=(form bootstrap/{form.sha256,native.elf,host.txt,*.form}
                   FormLang/ModelIndex.form scripts/kernel/{*.form,*.sh,*.awk,linked.sha256}
-                  FormLang/BitVec.form scripts/kernel/access/{*.form,*.awk,check.sh,inputs.sha256}
+                  scripts/kernel/access/{*.form,*.awk,check.sh,inputs.sha256}
                   scripts/kernel/machine/{*.form,*.awk,check.sh}
                   scripts/kernel/{tenant,fip}/{*.form,*.sh,*.awk}
                   scripts/kernel/tenant/launcher.sha256 scripts/kprint/inputs.sha256)
@@ -22,11 +22,19 @@ source_stamp() (
     for name in bootstrap FormLang scripts scripts/kernel scripts/kprint scripts/kernel/{tenant,fip,machine,recipes,access}; do
         [[ ! -L $name ]] || exit 1
     done
-    [[ ! -L FormLang/ModelIndex.form && ! -L scripts/kprint/inputs.sha256 ]] || exit 1
+    for name in FormLang/ModelIndex.form scripts/kernel/access/inputs.sha256 scripts/kprint/inputs.sha256; do
+        [[ -f $name && ! -L $name ]] || exit 1
+    done
     while read -r tag member tail; do
         [[ $tag == import && $member =~ ^[A-Za-z][A-Za-z0-9_]*$ && -z $tail ]] || exit 1
         inputs+=("FormLang/$member.form")
     done <FormLang/ModelIndex.form || exit 1
+    # The access and invariant roots extend (but never replace) the model.
+    # Guest files are already in scripts/kernel/*.form above.
+    while read -r tag member tail; do
+        [[ $tag =~ ^[a-f0-9]{64}$ && $member =~ ^(FormLang|scripts/kernel)/[A-Za-z][A-Za-z0-9_]*[.]form$ && -z $tail ]] || exit 1
+        if [[ $member == FormLang/* ]]; then inputs+=("$member"); fi
+    done <scripts/kernel/access/inputs.sha256 || exit 1
     while read -r tag member tail; do
         [[ $tag =~ ^[a-f0-9]{64}$ && $member =~ ^(FormLang|scripts/kprint)/[A-Za-z0-9_]+[.][a-z]+$ && -z $tail ]] || exit 1
         inputs+=("$member")

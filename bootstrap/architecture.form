@@ -23,6 +23,15 @@
 # System work: 16730 signature limit, 16731 this module ordinal,
 # 16732 total modules, 16733 callee of current statement (zero for none).
 # Checked peer replays have identical, pin-bound signature addresses.
+# 16750 module signature start, 16751 invariant group or zero, 16752
+# table end, 16753..55 next signature, cut, field; 16759 local group.
+# [12500000,12800000) header (name, state, boot, predicate, proof,
+# end, externals, first signature, past last signature), then steps
+# (target, label or zero, meaning, proof, kind 0 flow/1 word/2 external,
+# trie node). Every identifier points into the original profile.
+# 16756 roles (one per covered call, downward from 12800000); 16757..8
+# last flow; 16760 local resource flag; 16761..2 call cursor and probe.
+# Flow +8..11: resource argument or zero, mode, width, past first role.
 # 16744 contract footer, or zero. 16745 start of each module's law slice.
 registers p q ch last start stop link node heap id part rec law edge hit pin root n i a token required
 [75] = 838
@@ -219,6 +228,12 @@ p = p + 1
 [16715] = 12900000
 [16716] = 15350000
 [16721] = 0
+[16751] = 0
+[16752] = 12500000
+[16759] = 0
+[16756] = 12800000
+[16757] = 0
+[16760] = 0
 heap = 10000000
 rec = 9300000
 law = 9400000
@@ -227,16 +242,23 @@ part = 0
 hit = 0
 [75] = 837
 row:
+[16758] = [16757]
+[16757] = 0
 if p == last goto boundary
 id = 844
 if [p] == 109 goto keyword
 if part == 0 goto halt
+if [16751] != 0 goto invariant_rows
+if [p] == 105 goto invariant
 id = 845
 if [p] == 116 goto keyword
 id = 846
 if [p] == 112 goto keyword
 id = 849
-if [p] == 114 goto keyword
+if [p] != 114 goto not_result
+if [p + 3] == 111 goto resource
+goto keyword
+not_result:
 id = 926
 if [p] == 102 goto keyword
 id = 991
@@ -296,6 +318,13 @@ p = p + 1
 goto letter
 ident_end:
 if p == start goto halt
+if id == 397 goto resource_name
+if id == 383 goto resource_mode
+if id == 399 goto resource_callee
+if id == 388 goto resource_role
+if id < 869 goto ordinary_ident
+if id <= 872 goto inv_field
+ordinary_ident:
 if id == 848 goto callee
 if id == 851 goto witness
 if id == 927 goto plan
@@ -328,6 +357,8 @@ p = p + 1
 [rec + 22] = part
 [rec + 23] = 0
 [rec + 3500000] = 0
+[rec + 3500008] = 0
+[rec + 3500011] = 0
 if id != 845 goto mask
 # A trust row is an explicit, fully effectful primitive. Only sealed
 # closures may introduce raw text, including standalone boot instructions.
@@ -399,6 +430,248 @@ rec = rec + 24
 p = p + 1
 goto row
 
+# resource PROC ARG MODE 0xWIDTH (CALLEE ROLE)*
+# Immediately follows the governed flow. Keep spans only after canonical
+# literal checks. The native checker constructs evidence over ArchBody;
+# there is no user-supplied safety judgement and no policy rewrite pass.
+resource:
+[75] = 396
+if [16722] != 2 goto halt
+if [16758] == 0 goto halt
+id = 397
+goto keyword
+resource_name:
+a = [node + 3]
+if a == 0 goto halt
+q = a + 3500000
+if [16758] != q goto halt
+if [p] != 32 goto halt
+if [p + 1] <= 48 goto halt
+if [p + 1] > [a + 2] + 48 goto halt
+if [p + 2] != 32 goto halt
+[q + 8] = [p + 1] - 48
+p = p + 3
+id = 383
+goto identifier
+resource_mode:
+# 383/384 read/write after a probe, 385 owned, 386/387 borrowed
+# on entry. Only the last three assume authority from their caller.
+id = 383
+goto resource_lookup
+resource_callee:
+if [node] == 0 goto halt
+if [[16761]] != node goto halt
+if [p] != 32 goto halt
+p = p + 1
+id = 388
+goto identifier
+resource_role:
+id = 388
+resource_lookup:
+i = start
+link = [1000 + id]
+resource_letter:
+if i == p goto resource_last
+if [i] != [link] goto resource_other
+i = i + 1
+link = link + 1
+goto resource_letter
+resource_last:
+if [link] != 0 goto resource_other
+if id >= 388 goto resource_handler
+[q + 9] = id
+if [p] != 32 goto halt
+if [p + 1] != 48 goto halt
+if [p + 2] != 120 goto halt
+if [p + 3] == 48 goto halt
+p = p + 1
+[q + 10] = p
+p = p + 2
+resource_hex:
+if [p] == 10 goto resource_width
+if [p] == 32 goto resource_width
+if p >= [q + 10] + 18 goto halt
+if [p] < 48 goto halt
+if [p] <= 57 goto resource_digit
+if [p] < 97 goto halt
+if [p] > 102 goto halt
+resource_digit:
+p = p + 1
+goto resource_hex
+resource_other:
+id = id + 1
+if id == 388 goto halt
+if id <= 395 goto resource_lookup
+goto halt
+resource_width:
+if p == [q + 10] + 2 goto halt
+[q + 11] = [16756]
+[16761] = [a + 14]
+[16762] = 0
+goto resource_more
+resource_handler:
+# 388 probe, 389 copy, 390 clear, 391 frame, 392 revoke,
+# 393 release, 394 handoff, 395 lend. Match arity at application.
+if id == 388 goto resource_probe
+if id == 391 goto resource_store
+if id == 392 goto resource_probe_only
+if id == 395 goto resource_store
+if id >= 393 goto resource_owner
+if [q + 9] == 383 goto halt
+if [q + 9] == 386 goto halt
+goto resource_store
+resource_owner:
+if [q + 9] != 385 goto halt
+goto resource_store
+resource_probe:
+[16762] = 1
+resource_probe_only:
+if [q + 9] > 384 goto halt
+resource_store:
+if [16756] <= [16752] goto halt
+[16756] = [16756] - 1
+[[16756]] = id
+[16761] = [16761] + 2
+resource_more:
+if [16761] == [a + 15] goto resource_end
+if [p] != 32 goto halt
+p = p + 1
+id = 399
+goto identifier
+resource_end:
+if [p] != 10 goto halt
+if [q + 9] >= 385 goto resource_set
+if [16762] == 0 goto halt
+resource_set:
+if hit == 0 goto resource_done
+[16760] = 1
+resource_done:
+[75] = 837
+p = p + 1
+goto row
+
+# Invariant sections are deliberately last. One machine-checked step per
+# entry and per live cut, then the distinct nonlocal calls in edge order.
+# No author-supplied lists of reachable procedures or selected backedges.
+invariant_rows:
+[75] = 873
+id = 870
+if [p] == 115 goto step_row
+id = 871
+if [p] == 114 goto resume_row
+if [p] != 101 goto halt
+if [16753] != rec goto halt
+id = 872
+goto action_row
+step_row:
+if [16753] >= rec goto halt
+if [16754] != 0 goto halt
+goto action_row
+resume_row:
+if [16754] == 0 goto halt
+action_row:
+q = [16752]
+if q + 6 > [16756] goto halt
+[q + 1] = 0
+[q + 4] = 0
+[16755] = 0
+goto keyword
+invariant:
+[75] = 873
+if [16722] != 2 goto halt
+if [16750] == rec goto halt
+if [[16750] + 3] != 0 goto halt
+q = [16752]
+if q + 9 > [16756] goto halt
+[16751] = q
+[16753] = [16750]
+[16754] = 0
+[16755] = 0
+[q + 7] = [16750]
+[q + 8] = rec
+if hit == 0 goto inv_name
+[16759] = q
+inv_name:
+id = 869
+goto keyword
+# Store identifier starts in the immutable profile. Their delimiters
+# are checked here. No unreviewed term text is spliced into a binder.
+inv_field:
+q = [16752]
+i = [16755]
+[q + i] = start
+if id == 869 goto inv_ident
+if i == 0 goto inv_target
+if i == 1 goto inv_label
+inv_ident:
+# User interpretations and proofs cannot name generated declarations.
+if p < start + 4 goto inv_authored
+if [start] != 65 goto inv_authored
+if [start + 1] != 114 goto inv_authored
+if [start + 2] != 99 goto inv_authored
+if [start + 3] == 104 goto halt
+inv_authored:
+if i != 3 goto inv_header
+if id != 869 goto inv_commit
+inv_header:
+if i == 4 goto inv_header_end
+goto inv_next
+inv_target:
+[q + 5] = node
+if id == 872 goto inv_nonlocal
+a = [16753]
+if [node + 3] != a goto halt
+if id == 871 goto inv_next
+if [a + 17] == 0 goto inv_meaning
+[q + 4] = 1
+goto inv_meaning
+inv_nonlocal:
+[q + 4] = 2
+inv_meaning:
+i = 1
+goto inv_next
+inv_label:
+a = [16754]
+link = [a + 2]
+inv_char:
+if link >= [a + 3] goto halt
+if [link] != [start] goto halt
+link = link + 1
+start = start + 1
+if start < p goto inv_char
+if link != [a + 3] goto halt
+inv_next:
+if [p] != 32 goto halt
+[16755] = i + 1
+p = p + 1
+goto identifier
+inv_header_end:
+if [p] != 10 goto halt
+[16752] = q + 9
+p = p + 1
+goto row
+inv_commit:
+if [p] != 10 goto halt
+[16752] = q + 6
+p = p + 1
+if id == 872 goto row
+a = [16753] + 3500000
+if [q + 4] == 1 goto inv_done
+if [a] == 0 goto halt
+i = [a + 5]
+if id != 871 goto inv_cuts
+i = [[16754] + 4]
+inv_cuts:
+if i == [a + 6] goto inv_done
+[16754] = i
+goto row
+inv_done:
+[16754] = 0
+[16753] = [16753] + 24
+if [16753] != rec goto row
+[[16751] + 6] = [16752]
+goto row
+
 # cut NAME LABEL SPEC [LIVE ...]. Each variable is a lexical slot,
 # not a re-evaluated user expression. Group one procedure's cuts together.
 cut:
@@ -407,6 +680,7 @@ if a == 0 goto halt
 if [a + 22] != part goto halt
 a = a + 3500000
 if [a] == 0 goto halt
+if [a + 8] != 0 goto resource_cut
 if [a + 6] != [16716] goto halt
 id = 992
 p = p + 1
@@ -546,6 +820,7 @@ goto identifier
 globals_end:
 p = [a + 1]
 planned:
+[16757] = a
 [a + 3] = [16715]
 p = p + 1
 goto row
@@ -619,6 +894,13 @@ goto row
 
 boundary:
 if part == 0 goto first
+if [16751] == 0 goto inv_closed
+if [16753] != rec goto halt
+if [16754] != 0 goto halt
+[[16751] + 5] = [16752]
+[16751] = 0
+[75] = 837
+inv_closed:
 # Never discharge a whole module solely by trusting machine code.
 if n == 0 goto halt
 if [16744] == 0 goto has_laws
@@ -628,6 +910,7 @@ if hit == 0 goto first
 [16702] = rec
 [16704] = law
 first:
+[16750] = rec
 [16745] = law
 if p == last goto link
 if [node + 4] != 0 goto halt
@@ -710,6 +993,78 @@ p = p + 2
 goto resolve
 coverage:
 if [16722] != 2 goto ready
+# After forward references have resolved, require exactly the actual
+# cross-module alphabet. Trie cell 5 is dead after parsing. A group
+# pointer cannot equal its earlier signature or global-flow values.
+[75] = 873
+q = 12500000
+inv_group:
+if q == [16752] goto inv_complete
+p = [q + 7]
+i = [q + 6]
+inv_proc:
+if p == [q + 8] goto inv_limit
+a = [p + 14]
+inv_edge:
+if a == [p + 15] goto inv_more
+node = [a]
+a = a + 2
+if [node + 5] == q goto inv_edge
+[node + 5] = q
+link = [node + 3]
+if [link + 22] == [p + 22] goto inv_edge
+if i >= [q + 5] goto halt
+if [i + 5] != node goto halt
+i = i + 6
+goto inv_edge
+inv_more:
+p = p + 24
+goto inv_proc
+inv_limit:
+if i != [q + 5] goto halt
+q = i
+goto inv_group
+inv_complete:
+# Entry authority is not a free coercion. Every incoming call to an
+# owner or borrower (including forward references in a peer) must be a
+# governed handoff or subloan. Length and active state are checked by
+# the proof term. No ordinary external role can stand in for that edge.
+[75] = 396
+p = 9300000
+resource_proc:
+if p == rec goto resource_resolved
+q = p + 3500000
+a = [p + 14]
+i = [q + 11]
+resource_edge:
+if a == [p + 15] goto resource_next
+link = [[a] + 3] + 3500000
+id = 0
+if [q + 8] == 0 goto resource_target
+i = i - 1
+id = [i]
+resource_target:
+if [link + 8] == 0 goto opaque_role
+if [link + 9] < 385 goto opaque_role
+if [link + 9] == 385 goto owned_edge
+if id != 395 goto halt
+if [q + 9] == 385 goto resource_advance
+if [q + 9] == [link + 9] goto resource_advance
+if [q + 9] + 3 != [link + 9] goto halt
+goto resource_advance
+owned_edge:
+if id != 394 goto halt
+goto resource_advance
+opaque_role:
+if id >= 394 goto halt
+resource_advance:
+a = a + 2
+goto resource_edge
+resource_next:
+p = p + 24
+goto resource_proc
+resource_resolved:
+
 # Check the entire declared link set here, not just the current root.
 # In the root's own lowering the existing dual/close checks then bind
 # each result to a real word, each flow to a real body, and trust to
@@ -731,6 +1086,9 @@ if [p + 3500000] == 0 goto incomplete
 modeled:
 p = p + 24
 goto require_model
+resource_cut:
+[75] = 396
+goto halt
 uncontracted:
 [75] = 916
 goto halt

@@ -1,0 +1,87 @@
+import AccessLease
+import AccessUname
+
+# Each effect carries an offset witness tying its actual address and width
+# to the original key. Check every sampled prefix, not just the final state.
+def XTUse (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (a p g t i k : Nat) : Prop := forall (r : Nat), Le r t ->
+  XlUse issue (o zero) (o r) yes yes (s r) a (alLit 0x186) p g i k
+
+def XTAt (use : Nat -> Nat -> Prop) (a d k : Nat) : Prop :=
+  forall (P : Prop), (forall (i : Nat), Eq Nat (swAdd a i) d -> use i k -> P) -> P
+
+theorem xtAt (use : Nat -> Nat -> Prop) (a d i k : Nat)
+    (e : Eq Nat (swAdd a i) d) (h : use i k) : XTAt use a d k :=
+  fun (P : Prop) (f : forall (j : Nat), Eq Nat (swAdd a j) d -> use j k -> P) => f i e h
+
+def xtWrite (at : Nat -> Nat -> Prop) (dst src n : Av) (k : Av -> XuR) : XuR := fun (X : Type) =>
+  And (at (avN dst) (avN n)) (forall (r : Av), k r X)
+def xtClear (at : Nat -> Nat -> Prop) (dst n : Av) (k : Av -> XuR) : XuR :=
+  P_kZero Av XuR avLit k xuEq xuLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xuNone xuNone xuNone xuNone xuNone xuNone xuStop xuStop xuStop xuStop (xtWrite at) dst n
+
+# The environment owes issuance and preservation only on success.
+def XTClient : Prop := forall (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (p g t : Nat) (sys node release version arch domain dst : Av),
+  let a := avN dst;
+  let n := alLit 0x186;
+  let ok := Eq Bit (beq (xAsk (o zero) a n one) zero) no;
+  let at := XTAt (XTUse issue o s a p g t) a;
+  (ok -> issue (o zero) yes a n p g) ->
+  (ok -> forall (r : Nat), Le r t -> LsValid (s r) a p g) ->
+  (ok -> forall (i k : Nat), Le (add i k) n ->
+    XbHistory (fun (r : Nat) => adVisible (o r) yes) (swAdd a i) k t) ->
+  PPU Av XuR avLit xuEnd xuEq xuLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    xuNone xuNone xuNone xuNone xuNone xuNone xuStop xuStop xuStop xuStop
+    (xtWrite at) (xtClear at) (xuProbe (xAsk (o zero))) sys node release version arch domain dst Nat
+
+theorem xtClient : XTClient :=
+  fun (issue : XlIssuer) (o : Nat -> Ao) (s : Nat -> LsState)
+    (p g t : Nat) (sys node release version arch domain dst : Av) =>
+  let a := avN dst;
+  let n := alLit 0x186;
+  let ask := xAsk (o zero);
+  let grant := Eq Bit (beq (ask a n one) zero) no;
+  let use := XTUse issue o s a p g t;
+  let at := XTAt use a;
+  fun (ticket : grant -> issue (o zero) yes a n p g)
+    (live : grant -> forall (r : Nat), Le r t -> LsValid (s r) a p g)
+    (keep : grant -> forall (i k : Nat), Le (add i k) n ->
+      XbHistory (fun (r : Nat) => adVisible (o r) yes) (swAdd a i) k t) =>
+  let done := forall (P : Prop), P -> P;
+  let step325 := And (at (swAdd a (alLit 0x145)) (alLit 0x6)) (forall (r : Av), done);
+  let step260 := And (at (swAdd a (alLit 0x104)) (alLit 0x6)) (forall (r : Av), step325);
+  let step195 := And (at (swAdd a (alLit 0xc3)) (alLit 0xb)) (forall (r : Av), step260);
+  let step130 := And (at (swAdd a (alLit 0x82)) (alLit 0xa)) (forall (r : Av), step195);
+  let step65 := And (at (swAdd a (alLit 0x41)) (alLit 0xb)) (forall (r : Av), step130);
+  let step0 := And (at a (alLit 0x5)) (forall (r : Av), step65);
+  let fill := And (at a (alLit 0x186)) (forall (r : Av), step0);
+  @and_intro (Eq Bit (beq (ask a n one) zero) yes -> done) (Eq Bit (beq (ask a n one) zero) no -> fill)
+    (fun (bad : Eq Bit (beq (ask a n one) zero) yes) (P : Prop) (p : P) => p)
+    (fun (ok : Eq Bit (beq (ask a n one) zero) no) =>
+      let xs := xbWrite (o zero) a n decide ok;
+      let bound := @and_left (Le (add a n) asTop) (LoSpan (adVisible (o zero) yes) a n) xs;
+      let base := arPlus a zero (le_trans (succ a) (succ asTop) swBase
+        (le_trans a (add a n) asTop (le_add_r a n) bound) acTop);
+      let sub := fun (d i k : Nat) (e : Eq Nat (swAdd a i) d) (fit : Le (add i k) n) =>
+        xtAt use a d i k e (fun (r : Nat) (before : Le r t) =>
+          xlScope issue o s yes a n p g i k r (ticket ok)
+            (fun (j : Nat) (lt : Le j r) => live ok j (le_trans j r t lt before)) xs fit
+            (fun (j : Nat) (lt : Lt j r) => keep ok i k fit j (le_trans (succ j) r t lt before)));
+      @and_intro (at a (alLit 0x186)) (forall (r : Av), step0)
+        (sub a zero (alLit 0x186) base decide) (fun (r : Av) =>
+      @and_intro (at a (alLit 0x5)) (forall (r : Av), step65)
+        (sub a zero (alLit 0x5) base decide) (fun (r : Av) =>
+      @and_intro (at (swAdd a (alLit 0x41)) (alLit 0xb)) (forall (r : Av), step130)
+        (sub (swAdd a (alLit 0x41)) (alLit 0x41) (alLit 0xb) (eq_refl (swAdd a (alLit 0x41))) decide) (fun (r : Av) =>
+      @and_intro (at (swAdd a (alLit 0x82)) (alLit 0xa)) (forall (r : Av), step195)
+        (sub (swAdd a (alLit 0x82)) (alLit 0x82) (alLit 0xa) (eq_refl (swAdd a (alLit 0x82))) decide) (fun (r : Av) =>
+      @and_intro (at (swAdd a (alLit 0xc3)) (alLit 0xb)) (forall (r : Av), step260)
+        (sub (swAdd a (alLit 0xc3)) (alLit 0xc3) (alLit 0xb) (eq_refl (swAdd a (alLit 0xc3))) decide) (fun (r : Av) =>
+      @and_intro (at (swAdd a (alLit 0x104)) (alLit 0x6)) (forall (r : Av), step325)
+        (sub (swAdd a (alLit 0x104)) (alLit 0x104) (alLit 0x6) (eq_refl (swAdd a (alLit 0x104))) decide) (fun (r : Av) =>
+      @and_intro (at (swAdd a (alLit 0x145)) (alLit 0x6)) (forall (r : Av), done)
+        (sub (swAdd a (alLit 0x145)) (alLit 0x145) (alLit 0x6) (eq_refl (swAdd a (alLit 0x145))) decide) (fun (r : Av) =>
+      fun (P : Prop) (p : P) => p))))))))

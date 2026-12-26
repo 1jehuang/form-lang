@@ -1,0 +1,46 @@
+import AccessDrop
+import AccessInduction
+
+# Strengthen the macro step for loanDrop by running both Local procedures
+# under its continuation. Include direct environment shutdown as well.
+def AlLocal (s : SdStore) : LqState -> LqState -> Prop :=
+  ArchUnion LqState (AdStep (sdRun s)) (SdStep s)
+def AlLoan : LqState -> LqState -> Prop :=
+  ArchUnion LqState (LqAllow LoanAllow) (LqCarrier LoanCarrier)
+def AlOther (s : SdStore) : LqState -> LqState -> Prop :=
+  ArchUnion LqState (AlLocal s) AlLoan
+def AlProtocol (s : SdStore) : LqState -> LqState -> Prop :=
+  ArchUnion LqState (AlOther s) (LqTake LoanTake)
+
+theorem alProtocol (D : LqV -> LqV -> Prop) (s : SdStore) (layout : SdLayout D) (frame : SdFrame D s) :
+    ArchInv LqState LqBoot (AlProtocol s) LqGood :=
+  let shut := fun (x y : LqState) (run : SdStep s x y) =>
+    lqShutdown x y (sdShutdown D s layout frame x y run);
+  let local := ArchJoin LqState (AdStep (sdRun s)) (SdStep s) LqGood (adDrop D s layout frame) shut;
+  let rest := ArchJoin LqState (LqAllow LoanAllow) (LqCarrier LoanCarrier) LqGood lqAllow lqCarrier;
+  let other := ArchJoin LqState (AlLocal s) AlLoan LqGood local rest;
+  ArchClose LqState LqBoot (AlProtocol s) LqGood lqInit
+    (ArchJoin LqState (AlOther s) (LqTake LoanTake) LqGood other lqTake)
+
+# The protocol admits a real state change: a first hold can record an
+# eligible carrier. Use the actual Take plan, not a step as a premise.
+theorem alFirst : LqTake LoanTake (lqAt 0x0 0x0) (lqAt 0x1 0x1) :=
+  fun (P : LqState -> Prop)
+      (a : lqRunTake LoanTake P 0x0 0x0 0x0) (b : lqRunTake LoanTake P 0x1 0x0 0x0) =>
+    a (P (lqAt 0x1 0x1)) (fun (yes : P (lqAt 0x1 0x1)) (no : P (lqAt 0x0 0x0)) => yes)
+
+theorem alReached (s : SdStore) : ArchReach LqState LqBoot (AlProtocol s) (lqAt 0x1 0x1) :=
+  let x := lqAt 0x0 0x0;
+  let y := lqAt 0x1 0x1;
+  fun (P : LqState -> Prop) (boot : ArchInit LqState LqBoot P) (keep : ArchPres LqState (AlProtocol s) P) =>
+    keep x y (fun (Q : Prop) (left : AlOther s x y -> Q) (right : LqTake LoanTake x y -> Q) => right alFirst)
+      (boot x (fun (Q : LqState -> Prop) (start : Q x) => start))
+
+# Lifting to the instruction runner requires a simulation, not merely
+# matching tags. This theorem neither assumes a terminating guest nor
+# silently supplies a projection for interleaving raw or IRQ effects.
+theorem alLift (D : LqV -> LqV -> Prop) (s : SdStore) (layout : SdLayout D) (frame : SdFrame D s)
+    (project : SpConfig -> LqState) (step : SpStep) (start : SpConfig)
+    (boot : LqBoot (project start)) (sim : SvSim LqState (AlProtocol s) project step) :
+    SvPrefixes step (fun (x : SpConfig) => LqGood (project x)) start :=
+  svArch LqState LqBoot (AlProtocol s) LqGood (alProtocol D s layout frame) project step start boot sim

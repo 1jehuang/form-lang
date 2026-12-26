@@ -114,7 +114,7 @@ if $os; then
     # measured work report, host launcher and group together. Only canonical
     # hex, digits and the restricted display labels reach the template.
     cp -- "$here/form-os.sh" "$work/adapter"
-    [[ $(cd "$work" && sha256sum -- adapter) == 'cbd37df53ccbad0bebc6d29782845a0355ec39b24e62af9cdeae06da38f609ae  adapter' ]] ||
+    [[ $(cd "$work" && sha256sum -- adapter) == '0f7eab3d8f7fbcca77e6bac3172f570acecaa8af43597c7315abc57a8e0a88d7  adapter' ]] ||
         fail 'changed OS adapter'
     [[ $(cd "$here/../../.." && bash "$work/adapter" --sources) == "$sources" ]] ||
         fail 'checkout differs from supervisor inputs'

@@ -1,0 +1,66 @@
+import CapabilityNat
+
+def ccaD : Nat -> Nat := fun (x : Nat) => add x x
+
+theorem ccaIncY (x y : Nat) (h : Eq Nat x (succ y)) : Eq Nat (ccaD x) (succ (succ (ccaD y))) :=
+  eq_trans (add_eq2 x (succ y) x (succ y) h h) (succ_add (succ y) y)
+
+def ccaIncP : ArchL -> Prop := fun (x : ArchL) => Eq Nat (cpVal (ArchInc x)) (succ (cpVal x))
+theorem ccaInc : forall (x : ArchL), ccaIncP x :=
+  cpInd ccaIncP (eq_refl (succ zero))
+    (fun (b : ArchB) (l : ArchL) (ih : ccaIncP l) =>
+      cpCases (fun (a : ArchB) => ccaIncP (ArchBit a l))
+        (ccaIncY (cpVal (ArchInc l)) (cpVal l) ih) (eq_refl (succ (ccaD (cpVal l)))) b)
+
+# Two copies of the outgoing carry plus the result bit conserve all three inputs.
+def ccaBits : ArchB -> ArchB -> ArchB -> Prop := fun (a b c : ArchB) =>
+  Eq Nat (add (ccaD (cpUnit (ArchIf (ArchXor a b) c a))) (cpUnit (ArchXor (ArchXor a b) c)))
+    (add (add (cpUnit a) (cpUnit b)) (cpUnit c))
+theorem ccaTruth : forall (a b c : ArchB), ccaBits a b c :=
+  cpCases (fun (a : ArchB) => forall (b c : ArchB), ccaBits a b c)
+    (cpCases (fun (b : ArchB) => forall (c : ArchB), ccaBits ArchY b c)
+      (cpCases (ccaBits ArchY ArchY) (eq_refl (succ (succ (succ zero)))) (eq_refl (succ (succ zero)))) (cpCases (ccaBits ArchY ArchN) (eq_refl (succ (succ zero))) (eq_refl (succ zero))))
+    (cpCases (fun (b : ArchB) => forall (c : ArchB), ccaBits ArchN b c)
+      (cpCases (ccaBits ArchN ArchY) (eq_refl (succ (succ zero))) (eq_refl (succ zero))) (cpCases (ccaBits ArchN ArchN) (eq_refl (succ zero)) (eq_refl zero)))
+
+theorem ccaDouble (x y : Nat) : Eq Nat (ccaD (add x y)) (add (ccaD x) (ccaD y)) := add_swap4 x y x y
+
+theorem ccaCombine (x y a b c k s : Nat) (h : Eq Nat (add (ccaD k) s) (add (add a b) c)) :
+    Eq Nat (add (ccaD (add (add x y) k)) s) (add (add (add (ccaD x) a) (add (ccaD y) b)) c) :=
+  eq_trans (add_eq2 (ccaD (add (add x y) k)) (add (ccaD (add x y)) (ccaD k)) s s (ccaDouble (add x y) k) (eq_refl s))
+    (eq_trans (add_assoc (ccaD (add x y)) (ccaD k) s)
+      (eq_trans (add_eq2 (ccaD (add x y)) (add (ccaD x) (ccaD y)) (add (ccaD k) s) (add (add a b) c) (ccaDouble x y) h)
+        (eq_trans (eq_symm (add_assoc (add (ccaD x) (ccaD y)) (add a b) c))
+          (add_eq2 (add (add (ccaD x) (ccaD y)) (add a b)) (add (add (ccaD x) a) (add (ccaD y) b)) c c (add_swap4 (ccaD x) (ccaD y) a b) (eq_refl c)))))
+
+theorem ccaSum (a b c : ArchB) (x y : Nat) (r : ArchB -> ArchL)
+    (ih : forall (k : ArchB), Eq Nat (cpVal (r k)) (add (add x y) (cpUnit k))) :
+    Eq Nat (cpVal (ArchSum a b c r)) (add (add (add (ccaD x) (cpUnit a)) (add (ccaD y) (cpUnit b))) (cpUnit c)) :=
+  eq_trans (@eq_congr Nat Nat (cpVal (r (ArchIf (ArchXor a b) c a))) (add (add x y) (cpUnit (ArchIf (ArchXor a b) c a)))
+    (fun (z : Nat) => add (ccaD z) (cpUnit (ArchXor (ArchXor a b) c))) (ih (ArchIf (ArchXor a b) c a)))
+    (ccaCombine x y (cpUnit a) (cpUnit b) (cpUnit c) (cpUnit (ArchIf (ArchXor a b) c a)) (cpUnit (ArchXor (ArchXor a b) c)) (ccaTruth a b c))
+
+# Expose the final carry argument of ArchAdd's fold. cpAdd checks conversion
+# back to the actual operation, not an extensionality assumption.
+def ccaRun : ArchL -> ArchL -> ArchB -> ArchL := fun (x y : ArchL) => ArchFold (fun (l : ArchL) => ArchL -> ArchB -> ArchL) (fun (z : ArchL) (c : ArchB) => ArchPick c (ArchInc z) z) (fun (b : ArchB) (l : ArchL) (r : ArchL -> ArchB -> ArchL) (z : ArchL) (c : ArchB) => ArchSum b (ArchLow z) c (r (ArchHigh z))) x y
+
+def ccaP : ArchL -> Prop := fun (x : ArchL) => forall (y : ArchL) (c : ArchB),
+  Eq Nat (cpVal (ccaRun x y c)) (add (add (cpVal x) (cpVal y)) (cpUnit c))
+
+theorem ccaBase : ccaP ArchNil := fun (y : ArchL) (c : ArchB) =>
+  @eq_trans Nat (cpVal (ccaRun ArchNil y c)) (add (cpVal y) (cpUnit c)) (add (add zero (cpVal y)) (cpUnit c)) (cpCases (fun (b : ArchB) => Eq Nat (cpVal (ccaRun ArchNil y b)) (add (cpVal y) (cpUnit b)))
+    (ccaInc y) (eq_refl (cpVal y)) c)
+    (add_eq2 (cpVal y) (add zero (cpVal y)) (cpUnit c) (cpUnit c) (eq_symm (zero_add (cpVal y))) (eq_refl (cpUnit c)))
+
+theorem ccaSplit : forall (y : ArchL), Eq Nat (add (ccaD (cpVal (ArchHigh y))) (cpUnit (ArchLow y))) (cpVal y) :=
+  cpInd (fun (y : ArchL) => Eq Nat (add (ccaD (cpVal (ArchHigh y))) (cpUnit (ArchLow y))) (cpVal y))
+    (eq_refl zero) (fun (b : ArchB) (l : ArchL) (ih : Eq Nat (add (ccaD (cpVal (ArchHigh l))) (cpUnit (ArchLow l))) (cpVal l)) => eq_refl (cpVal (ArchBit b l)))
+
+theorem ccaStep (a : ArchB) (l : ArchL) (ih : ccaP l) : ccaP (ArchBit a l) :=
+  fun (y : ArchL) (c : ArchB) =>
+    eq_trans (ccaSum a (ArchLow y) c (cpVal l) (cpVal (ArchHigh y)) (ccaRun l (ArchHigh y)) (ih (ArchHigh y)))
+      (@eq_congr Nat Nat (add (ccaD (cpVal (ArchHigh y))) (cpUnit (ArchLow y))) (cpVal y)
+        (fun (z : Nat) => add (add (cpVal (ArchBit a l)) z) (cpUnit c)) (ccaSplit y))
+
+theorem cpAdd (x y : ArchL) : Eq Nat (cpVal (ArchAdd x y)) (add (cpVal x) (cpVal y)) :=
+  cpInd ccaP ccaBase ccaStep x y ArchN

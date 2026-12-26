@@ -1,0 +1,198 @@
+import PairLoanFlow
+
+# Postcondition semantics: a transition to y means every postcondition
+# established on every branch from x holds at y. Unsupported operations
+# demand False (havoc), not True (no successors). Return values are hidden.
+# This checks the state projection, not the result codes or memory layout.
+# lqFull folds the packed XOR leaves by composition: any difference selects f.
+
+def LqState : Type1 := (W64 -> W64 -> Prop) -> Prop
+def LqR : Type1 := W64 -> W64 -> Prop
+def LqV : Type1 := (W64 -> W64 -> W64 -> W64) -> W64
+def lqJoin (a b : Prop -> Prop) (p : Prop) : Prop := a (b p)
+def lqFull (x y : W64) (t f : Prop) : Prop := wPack (wXor x y) (Prop -> Prop) lqJoin lqJoin lqJoin lqJoin lqJoin lqJoin (fun (p : Prop) => f) (fun (p : Prop) => p) t
+# Internal operation tags use only bits 4, 5, 6. Raw words use all 64 bits.
+def lqTagIf (x y : W64) (t f : Prop) : Prop :=
+  let d := wXor x y;
+  d Prop (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop) (wLo Prop) f (
+  d Prop (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) (wLo Prop) (wHi Prop) f (
+  d Prop (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) (wHi Prop) (wLo Prop) f t))
+# Fail fast at common distinguishing bits, then require full equality.
+def lqIf (x y : W64) (t f : Prop) : Prop :=
+  let d := wXor x y;
+  d Prop (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) f (
+  d Prop (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) f (
+  d Prop (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop) (wHi Prop) f (
+  lqTagIf x y (lqFull x y t f) f)))
+def lqLit (w : W64) : LqV := fun (k : W64 -> W64 -> W64 -> W64) => k 0x0 w 0x0
+def lqTag (v : LqV) : W64 := v (fun (t a b : W64) => t)
+def lqA (v : LqV) : W64 := v (fun (t a b : W64) => a)
+def lqB (v : LqV) : W64 := v (fun (t a b : W64) => b)
+def lqOp (t : W64) (a b : LqV) : LqV := fun (k : W64 -> W64 -> W64 -> W64) => k (wOr t (wOr (lqTag a) (lqTag b))) (lqA a) (lqA b)
+def lqFail : Prop := forall (A : Prop), A
+def lqNeed (x y : W64) (p : Prop) : Prop := lqIf x y p lqFail
+def lqCheckTag (x y : W64) (p : Prop) : Prop := lqTagIf x y p lqFail
+def lqIs (v : LqV) (w : W64) (p : Prop) : Prop := lqCheckTag (lqTag v) 0x0 (lqNeed (lqA v) w p)
+def lqBoth (a b : Prop) : Prop := forall (p : Prop), (a -> b -> p) -> p
+# State is count class 0/1/2 (2 = many), record 0/1/2 (none/eligible/stale).
+# No parametricity assumption: Good explicitly enumerates canonical inhabitants.
+def lqAt (n c : W64) : LqState := fun (p : LqR) => p n c
+def LqGood (x : LqState) : Prop := forall (P : LqState -> Prop),
+  P (lqAt 0x0 0x0) -> P (lqAt 0x1 0x0) -> P (lqAt 0x1 0x1) -> P (lqAt 0x2 0x0) -> P x
+def LqBoot (x : LqState) : Prop := forall (P : LqState -> Prop), P (lqAt 0x0 0x0) -> P x
+theorem lqInit (x : LqState) (h : LqBoot x) : LqGood x :=
+  fun (P : LqState -> Prop) (a : P (lqAt 0x0 0x0)) (b : P (lqAt 0x1 0x0)) (c : P (lqAt 0x1 0x1)) (d : P (lqAt 0x2 0x0)) => h P a
+# Frame on both monitored fields. Other fields outside this projection may change.
+def LqShutdown (x y : LqState) : Prop := forall (P : LqState -> Prop), P x -> P y
+theorem lqShutdown (x y : LqState) (h : LqShutdown x y) (g : LqGood x) : LqGood y := h LqGood g
+# Symbolic addresses d=16, p=17, ring=18, box=19. All distinct, aligned
+# concrete regions, with parent slot immutable during a serialized invocation.
+# Inputs kind (9 or other), parent and refs (zero or positive; Carrier tests
+# exactly one vs other) range independently. Take requires no count overflow.
+# Endpoint fields 0x30/0x10 and shutdown must frame both ring fields.
+# Ring minus 0x800 is a valid owner. Allow explores both box comparisons,
+# even when the disjoint parent precondition for Take excludes one case.
+# Drop saturates at zero and permits both successors from many. Non-pair
+# kind frames the ring. No other writer changes these cells during a call.
+# Eligibility is historical: first hold and empty parent at record time.
+def lqRet (P : LqState -> Prop) (v : LqV) (n c : W64) : Prop := P (lqAt n c)
+def lqEq (a b : LqV) (t f : LqR) (n c : W64) : Prop :=
+  lqTagIf (lqTag a) 0x20 (lqNeed (lqA a) 0x12 (lqNeed (lqB a) 0x800 (lqIs b 0x13 (lqBoth (t n c) (f n c)))))
+    (lqCheckTag (lqTag a) 0x0 (lqCheckTag (lqTag b) 0x0 (lqIf (lqA a) (lqA b) (t n c) (f n c))))
+def lqRead (parent : W64) (a o : LqV) (k : LqV -> LqR) (n c : W64) : Prop :=
+  let off := lqA o;
+  let get := fun (v : W64) => k (lqLit v) n c;
+  lqCheckTag (lqTag o) 0x0 (
+  lqIf off 0x18 (lqIs a 0x10 (lqBoth (get 0x9) (get 0x0))) (
+  lqIf off 0x8 (lqIs a 0x10 (get 0x11)) (
+  lqIf off 0x38 (lqIs a 0x11 (get 0x12)) (
+  lqIf off 0x20008 (lqTagIf (lqTag a) 0x10
+    (lqNeed (lqA a) 0x13 (lqNeed (lqB a) 0x800 (get parent))) (lqIs a 0x12 (get n))) (
+  lqIf off 0x20010 (lqIs a 0x12 (lqIf c 0x0 (get 0x0) (get 0x10))) (
+  lqIf off 0x20 (lqIs a 0x10 (lqBoth (get 0x1) (get 0x0))) (
+  lqNeed off 0x0 (lqCheckTag (lqTag a) 0x20 (lqNeed (lqA a) 0x12 (lqNeed (lqB a) 0x800 (lqBoth (get 0x0) (get 0x1))))))))))))
+def lqStore (parent : W64) (a o v : LqV) (k : LqR) (n c : W64) : Prop :=
+  let off := lqA o;
+  lqCheckTag (lqTag o) 0x0 (
+  lqIf off 0x20008 (lqIs a 0x12 (lqNeed (lqA v) n (lqNeed (lqB v) 0x1 (
+    lqTagIf (lqTag v) 0x10 (lqIf n 0x0 (k 0x1 c) (k 0x2 c))
+      (lqCheckTag (lqTag v) 0x20 (lqIf n 0x2 (lqBoth (k 0x1 c) (k 0x2 c)) (k 0x0 c))))))) (
+  lqIf off 0x20010 (lqIs a 0x12 (lqCheckTag (lqTag v) 0x0 (lqIf (lqA v) 0x0 (k n 0x0)
+    (lqNeed (lqA v) 0x10 (lqIf parent 0x0 (lqIf n 0x1 (k n 0x1) (k n 0x2)) (k n 0x2))))))
+    (lqIs a 0x11 (lqIs v 0x0 (lqIf off 0x30 (k n c) (lqNeed off 0x10 (k n c)))))))
+def lqStop (a b : LqV) (k : LqV -> LqR) (n c : W64) : Prop :=
+  lqIs a 0x11 (lqIs b 0x3 (k (lqLit 0x0) n c))
+def lqBadRead (a b : LqV) (k : LqV -> LqR) (n c : W64) : Prop := lqFail
+def lqBadWrite (a b v : LqV) (k : LqR) (n c : W64) : Prop := lqFail
+def lqBadEq (a b : LqV) (t f : LqR) (n c : W64) : Prop := lqFail
+
+theorem lqPair (A B : Prop) (a : A) (b : B) : lqBoth A B :=
+  fun (P : Prop) (k : A -> B -> P) => k a b
+theorem lqG0 : LqGood (lqAt 0x0 0x0) :=
+  fun (P : LqState -> Prop) (a : P (lqAt 0x0 0x0)) (b : P (lqAt 0x1 0x0)) (c : P (lqAt 0x1 0x1)) (d : P (lqAt 0x2 0x0)) => a
+theorem lqG1 : LqGood (lqAt 0x1 0x0) :=
+  fun (P : LqState -> Prop) (a : P (lqAt 0x0 0x0)) (b : P (lqAt 0x1 0x0)) (c : P (lqAt 0x1 0x1)) (d : P (lqAt 0x2 0x0)) => b
+theorem lqG2 : LqGood (lqAt 0x1 0x1) :=
+  fun (P : LqState -> Prop) (a : P (lqAt 0x0 0x0)) (b : P (lqAt 0x1 0x0)) (c : P (lqAt 0x1 0x1)) (d : P (lqAt 0x2 0x0)) => c
+theorem lqG3 : LqGood (lqAt 0x2 0x0) :=
+  fun (P : LqState -> Prop) (a : P (lqAt 0x0 0x0)) (b : P (lqAt 0x1 0x0)) (c : P (lqAt 0x1 0x1)) (d : P (lqAt 0x2 0x0)) => d
+
+def LqAllowPlan : Type2 := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (d box : V), R
+def lqRunAllow (flow : LqAllowPlan) (P : LqState -> Prop) (mode : W64) : LqR :=
+  flow LqV LqR lqLit (lqRet P) lqEq lqBadEq
+    (lqOp 0x10) (lqOp 0x20) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40)
+    lqBadRead lqBadRead lqBadRead lqBadRead lqBadRead (lqRead mode)
+    lqBadWrite lqBadWrite lqBadWrite (lqStore mode) (lqLit 0x10) (lqLit 0x13)
+def LqAllow (flow : LqAllowPlan) (x y : LqState) : Prop :=
+  forall (P : LqState -> Prop), x (lqRunAllow flow P 0x0) -> P y
+theorem lqAllowMode0 (x : LqState) (g : LqGood x) : x (lqRunAllow LoanAllow LqGood 0x0) :=
+  g (fun (s : LqState) => s (lqRunAllow LoanAllow LqGood 0x0))
+    (lqPair (LqGood (lqAt 0x0 0x0)) (lqBoth (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x0 0x0))) lqG0 (lqPair (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x0 0x0)) lqG0 lqG0))
+    (lqPair (LqGood (lqAt 0x1 0x0)) (lqBoth (LqGood (lqAt 0x1 0x0)) (LqGood (lqAt 0x1 0x0))) lqG1 (lqPair (LqGood (lqAt 0x1 0x0)) (LqGood (lqAt 0x1 0x0)) lqG1 lqG1))
+    (lqPair (LqGood (lqAt 0x1 0x1)) (lqBoth (LqGood (lqAt 0x1 0x1)) (LqGood (lqAt 0x1 0x1))) lqG2 (lqPair (LqGood (lqAt 0x1 0x1)) (LqGood (lqAt 0x1 0x1)) lqG2 lqG2))
+    (lqPair (LqGood (lqAt 0x2 0x0)) (lqBoth (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x2 0x0))) lqG3 (lqPair (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x2 0x0)) lqG3 lqG3))
+theorem lqAllow (x y : LqState) (h : LqAllow LoanAllow x y) (g : LqGood x) : LqGood y :=
+  h LqGood (lqAllowMode0 x g)
+
+def LqTakePlan : Type2 := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (d box : V), R
+def lqRunTake (flow : LqTakePlan) (P : LqState -> Prop) (mode : W64) : LqR :=
+  flow LqV LqR lqLit (lqRet P) lqEq lqBadEq
+    (lqOp 0x10) (lqOp 0x20) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40)
+    lqBadRead lqBadRead lqBadRead lqBadRead lqBadRead (lqRead mode)
+    lqBadWrite lqBadWrite lqBadWrite (lqStore mode) (lqLit 0x10) (lqLit 0x13)
+def LqTake (flow : LqTakePlan) (x y : LqState) : Prop :=
+  forall (P : LqState -> Prop), x (lqRunTake flow P 0x0) -> x (lqRunTake flow P 0x1) -> P y
+theorem lqTakeMode0 (x : LqState) (g : LqGood x) : x (lqRunTake LoanTake LqGood 0x0) :=
+  g (fun (s : LqState) => s (lqRunTake LoanTake LqGood 0x0))
+    (lqPair (LqGood (lqAt 0x1 0x1)) (LqGood (lqAt 0x0 0x0)) lqG2 lqG0)
+    (lqPair (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x1 0x0)) lqG3 lqG1)
+    (lqPair (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x1 0x1)) lqG3 lqG2)
+    (lqPair (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x2 0x0)) lqG3 lqG3)
+theorem lqTakeMode1 (x : LqState) (g : LqGood x) : x (lqRunTake LoanTake LqGood 0x1) :=
+  g (fun (s : LqState) => s (lqRunTake LoanTake LqGood 0x1))
+    (lqPair (LqGood (lqAt 0x1 0x0)) (LqGood (lqAt 0x0 0x0)) lqG1 lqG0)
+    (lqPair (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x1 0x0)) lqG3 lqG1)
+    (lqPair (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x1 0x1)) lqG3 lqG2)
+    (lqPair (LqGood (lqAt 0x2 0x0)) (LqGood (lqAt 0x2 0x0)) lqG3 lqG3)
+theorem lqTake (x y : LqState) (h : LqTake LoanTake x y) (g : LqGood x) : LqGood y :=
+  h LqGood (lqTakeMode0 x g) (lqTakeMode1 x g)
+
+def LqDropPlan : Type2 := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (shutdown : V -> V -> (V -> R) -> R) (d refs : V), R
+def lqRunDrop (flow : LqDropPlan) (P : LqState -> Prop) (mode : W64) : LqR :=
+  flow LqV LqR lqLit (lqRet P) lqEq lqBadEq
+    (lqOp 0x10) (lqOp 0x20) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40)
+    lqBadRead lqBadRead lqBadRead lqBadRead lqBadRead (lqRead mode)
+    lqBadWrite lqBadWrite lqBadWrite (lqStore mode) lqStop (lqLit 0x10) (lqLit mode)
+def LqDrop (flow : LqDropPlan) (x y : LqState) : Prop :=
+  forall (P : LqState -> Prop), x (lqRunDrop flow P 0x0) -> x (lqRunDrop flow P 0x1) -> P y
+theorem lqDropMode0 (x : LqState) (g : LqGood x) : x (lqRunDrop LoanDrop LqGood 0x0) :=
+  g (fun (s : LqState) => s (lqRunDrop LoanDrop LqGood 0x0))
+    (lqPair (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x0 0x0)) lqG0 lqG0)
+    (lqPair (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x1 0x0)) lqG0 lqG1)
+    (lqPair (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x1 0x1)) lqG0 lqG2)
+    (lqPair (lqBoth (LqGood (lqAt 0x1 0x0)) (LqGood (lqAt 0x2 0x0))) (LqGood (lqAt 0x2 0x0)) (lqPair (LqGood (lqAt 0x1 0x0)) (LqGood (lqAt 0x2 0x0)) lqG1 lqG3) lqG3)
+theorem lqDropMode1 (x : LqState) (g : LqGood x) : x (lqRunDrop LoanDrop LqGood 0x1) :=
+  g (fun (s : LqState) => s (lqRunDrop LoanDrop LqGood 0x1))
+    (lqPair (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x0 0x0)) lqG0 lqG0)
+    (lqPair (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x1 0x0)) lqG0 lqG1)
+    (lqPair (LqGood (lqAt 0x0 0x0)) (LqGood (lqAt 0x1 0x1)) lqG0 lqG2)
+    (lqPair (lqBoth (LqGood (lqAt 0x1 0x0)) (LqGood (lqAt 0x2 0x0))) (LqGood (lqAt 0x2 0x0)) (lqPair (LqGood (lqAt 0x1 0x0)) (LqGood (lqAt 0x2 0x0)) lqG1 lqG3) lqG3)
+theorem lqDrop (x y : LqState) (h : LqDrop LoanDrop x y) (g : LqGood x) : LqGood y :=
+  h LqGood (lqDropMode0 x g) (lqDropMode1 x g)
+
+def LqCarrierPlan : Type2 := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (ring : V), R
+def lqRunCarrier (flow : LqCarrierPlan) (P : LqState -> Prop) (mode : W64) : LqR :=
+  flow LqV LqR lqLit (lqRet P) lqEq lqBadEq
+    (lqOp 0x10) (lqOp 0x20) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40) (lqOp 0x40)
+    lqBadRead lqBadRead lqBadRead lqBadRead lqBadRead (lqRead mode)
+    lqBadWrite lqBadWrite lqBadWrite (lqStore mode) (lqLit 0x12)
+def LqCarrier (flow : LqCarrierPlan) (x y : LqState) : Prop :=
+  forall (P : LqState -> Prop), x (lqRunCarrier flow P 0x0) -> P y
+theorem lqCarrierMode0 (x : LqState) (g : LqGood x) : x (lqRunCarrier LoanCarrier LqGood 0x0) :=
+  g (fun (s : LqState) => s (lqRunCarrier LoanCarrier LqGood 0x0))
+    lqG0
+    lqG1
+    (lqPair (LqGood (lqAt 0x1 0x1)) (LqGood (lqAt 0x1 0x1)) lqG2 lqG2)
+    lqG3
+theorem lqCarrier (x y : LqState) (h : LqCarrier LoanCarrier x y) (g : LqGood x) : LqGood y :=
+  h LqGood (lqCarrierMode0 x g)

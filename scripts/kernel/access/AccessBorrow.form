@@ -1,0 +1,57 @@
+import AccessSlice
+
+# Probe success grants exactly the requested mode. No relation between modes is assumed.
+theorem xbRead (o : Ao) (a n : Nat) (positive : Lt zero n)
+    (ok : Eq Bit (beq (xAsk o a n zero) zero) no) : XSpan (adVisible o no) a n :=
+  @and_left (XGrant (adView o) (xAsk o) zero) (XGrant (adVisible o yes) (xAsk o) one) (xGrants o) a n positive ok
+
+theorem xbWrite (o : Ao) (a n : Nat) (positive : Lt zero n)
+    (ok : Eq Bit (beq (xAsk o a n one) zero) no) : XSpan (adVisible o yes) a n :=
+  @and_right (XGrant (adView o) (xAsk o) zero) (XGrant (adVisible o yes) (xAsk o) one) (xGrants o) a n positive ok
+
+# A transition owes preservation only within the retained half-open interval.
+def XbKeeps (v u : LoView) (a n : Nat) : Prop :=
+  forall (j : Nat), Lt j n -> Holds (v (add a j)) -> Holds (u (add a j))
+
+theorem xbMove (v u : LoView) (a n : Nat) (xs : XSpan v a n)
+    (keep : XbKeeps v u a n) : XSpan u a n :=
+  xs (XSpan u a n) (fun (bound : Le (add a n) asTop) (bytes : LoSpan v a n) =>
+    @and_intro (Le (add a n) asTop) (LoSpan u a n) bound
+      (fun (j : Nat) (lt : Lt j n) => keep j lt (bytes j lt)))
+
+theorem xbReborrow (o p : Ao) (w : Bit) (a n i k : Nat)
+    (xs : XSpan (adVisible o w) a n) (inside : Le (add i k) n)
+    (keep : XbKeeps (adVisible o w) (adVisible p w) (swAdd a i) k) :
+    XSpan (adVisible p w) (swAdd a i) k :=
+  xbMove (adVisible o w) (adVisible p w) (swAdd a i) k
+    (xcSlice (adVisible o w) a n i k xs inside) keep
+
+# Only transitions before t matter. Later restoration cannot erase an earlier loss.
+def XbHistory (v : Nat -> LoView) (a n t : Nat) : Prop :=
+  forall (s : Nat), Lt s t -> XbKeeps (v s) (v (succ s)) a n
+
+theorem xbCarry (v : Nat -> LoView) (a n : Nat) (xs : XSpan (v zero) a n) :
+    forall (t : Nat), XbHistory v a n t -> XSpan (v t) a n :=
+  natInd (fun (t : Nat) => XbHistory v a n t -> XSpan (v t) a n)
+    (fun (h : XbHistory v a n zero) => xs)
+    (fun (t : Nat) (ih : XbHistory v a n t -> XSpan (v t) a n) (h : XbHistory v a n (succ t)) =>
+      xbMove (v t) (v (succ t)) a n
+        (ih (fun (s : Nat) (lt : Lt s t) => h s (le_step (succ s) t lt)))
+        (h t (le_refl (succ t))))
+
+theorem xbScoped (o : Nat -> Ao) (w : Bit) (a n i k t : Nat)
+    (xs : XSpan (adVisible (o zero) w) a n) (inside : Le (add i k) n)
+    (h : XbHistory (fun (s : Nat) => adVisible (o s) w) (swAdd a i) k t) :
+    XSpan (adVisible (o t) w) (swAdd a i) k :=
+  xbCarry (fun (s : Nat) => adVisible (o s) w) (swAdd a i) k
+    (xcSlice (adVisible (o zero) w) a n i k xs inside) t h
+
+theorem xbReject (v : LoView) (a n j : Nat) (lt : Lt j n)
+    (lost : Same (v (add a j)) no) (xs : XSpan v a n) : Falsity :=
+  bit_contra (v (add a j)) (@and_right (Le (add a n) asTop) (LoSpan v a n) xs j lt) lost Falsity
+
+theorem xbInterrupted (v : Nat -> LoView) (a n t s j : Nat) (xs : XSpan (v zero) a n)
+    (during : Le s t) (lt : Lt j n) (lost : Same (v s (add a j)) no)
+    (h : XbHistory v a n t) : Falsity :=
+  xbReject (v s) a n j lt lost (xbCarry v a n xs s
+    (fun (r : Nat) (before : Lt r s) => h r (le_trans (succ r) s t before during)))

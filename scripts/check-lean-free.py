@@ -120,9 +120,9 @@ def cross_build(work):
     # must index through the last LF and leave room for the zero sentinel.
     table = tree/'host.txt'
     raw = table.read_bytes()
-    if raw.count(b'\n843 ') != 1 or len(raw) > 32999:
+    if raw.count(b'\n843 ') != 1 or len(raw) > 49999:
         raise AssertionError('unexpected resource table')
-    full = raw.replace(b'\n843 ', b'\n843 ' + b'x' * (32999 - len(raw)))
+    full = raw.replace(b'\n843 ', b'\n843 ' + b'x' * (49999 - len(raw)))
     if full != raw:
         table.write_bytes(full)
         rebuild(mount/'full', mount/'rebuilt-full')

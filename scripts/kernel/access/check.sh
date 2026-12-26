@@ -50,6 +50,8 @@ while read -r hash path extra; do
     cp -- "$root/$path" .
 done < "$here/inputs.sha256"
 cp -- "$here"/*.form .
+awk -f "$here/Induction.awk" "$src/Architecture.form"
+awk -f "$here/Prelude.awk" "$root/bootstrap/host.txt" Invariant.form Capability.form
 awk -f "$here/Install.awk" units > AccessImage.form
 # Split at XGrants to bound the size of each checker input. Both roots
 # close the contract over the same executable userOk in this directory.
@@ -116,10 +118,25 @@ require_terms CursorExample.form cwPass cwLength cwSteady cwSpace cwRotation
 printf 'Form: scheduler pass, %d linked transfers, 256 slots, no repeats before idle\n' "$edges"
 printf 'Form: scheduler service under persistent eligibility and cursor continuity\n'
 printf 'Form: unpaired stable-table cursor derived from lookup, restore, re-entry and handoff\n'
+# The inserted obligations use the templates matched above. Check their
+# library rules, the monotone lease, three reads and seven client writes.
+require_terms Invariant.form ArchInit ArchPres ArchClose ArchJoin ArchSeqSafe
+require_terms CapabilityRules.form cpAdd cpLe cpFits cpEqual cpRead cpWrite cpLast cpWrap cpHanded \
+    cpNoRepeat cpNoLiveReturn cpUnframe cpSpentRead cpSpentWrite cpSpentRelease cpSpentGive
+require_terms AccessTicket.form ls_acquire ls_transfer ls_release ls_exclusive ls_frame ls_history ls_stale \
+    ls_no_double_release xbRead xbWrite xbMove xbReborrow xbScoped xbReject xbInterrupted xlScope xlRead \
+    xlWrite xlNoWrite xlStale xlSpent xlRevoked xtAt xtClient
+require_terms AccessFutex.form xftScope xftTimeBody xftTime xftCompareBody xftCompare
+require_terms AccessLoanRam.form sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
+    lbBefore lbAfter lbObserve lbOverlap lbInside lbBounds lbLayout lbEffect lbPreserve lbFrame lbProtocol
 require_terms AccessClients.form xGrant xGrants xcSlice xrTake xtCheck xtLoad xtSafe xuSafe xConsume xClients
 require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayMask azFirstPass azSecondReject \
     auSweep abBad abEmpty abSound abComplete adSpan xGrant xGrants atTape adLive ajLive awSlotExact akEffects \
     afExact afSuccess aqDenied afaultExact afaultRetry agFetch agExact akRead akWrite auReflect aeRound \
     brExact brRead bdTail bpRest bfLast bfByte bfFrame bfReadback bqEntry bmSlot bmGrant bmExact bmRetry \
-    auWrites anExact ajRetry fitAddress fitEnd agStock admittedAccess
+    auWrites anExact ajRetry fitAddress fitUnit fitEnd svRun svByteStep svLinked svText svArch svArchByte \
+    viInstall viStock viFixed viChanging viTogether \
+    agStock admittedAccess
+printf 'Form: loan protocol including nested shutdown, disjoint RAM frame; trace lifting under simulation\n'
+printf 'Form: capability arithmetic, scoped tickets, installed runner text invariant under raw/IRQ frames\n'
 printf 'Form: supervisor access proof, %d units at 0x10000c\n' "$(( $(wc -l < units) - 1 ))"
