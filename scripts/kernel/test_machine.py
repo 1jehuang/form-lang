@@ -526,6 +526,7 @@ class FormKernel(unittest.TestCase):
                 ('LeafGuard', 'LeafPairCases', b'k2 k3 k2 k3 k6 k7', b'k2 k3 k2 k3 k2 k7'),
             )
             script = '/form --proof-frame /src/Pages.form frame >&2\n'
+            guest_errors = []
             for module, name, old, new in mutations:
                 source = (src / f'{module}.form').read_bytes()
                 self.assertEqual(source.count(old), 1)
@@ -534,7 +535,13 @@ class FormKernel(unittest.TestCase):
                 result = subprocess.run([compiler, '--proof-frame', bad, frame], cwd=tmp,
                                         capture_output=True, timeout=host_timeout)
                 self.assertEqual(result.returncode, 1)
-                self.assertEqual(result.stderr, f'declaration {name} failed type checking\n'.encode())
+                # These direct leaf checks point at the named theorem's
+                # header, unlike the generated architecture obligations.
+                line, = (i for i, row in enumerate(source.splitlines(), 1)
+                         if row.startswith(f'theorem {name} '.encode()))
+                error = f'{line}: declaration {name} failed type checking\n'
+                self.assertEqual(result.stderr, f'{bad}:{error}'.encode())
+                guest_errors.append(f'/src/{bad.name}:{error}'.encode())
                 self.assertTrue(frame.read_bytes() == expected, 'host Pages frame clobbered')
                 script += f'if /form --proof-frame /src/{bad.name} frame >&2; then exit 1; fi\n'
             script += '/usr/bin/cat frame\n'
@@ -547,8 +554,8 @@ class FormKernel(unittest.TestCase):
                                   '--elf', '/usr/bin/cat', '/usr/bin/cat', '--elf', '/bin/sh', '/bin/sh',
                                   '--', '/bin/sh', '-ec', script, timeout=seconds + 10)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
-            for _, name, _, _ in mutations:
-                self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
+            for error in guest_errors:
+                self.assertIn(error, result.stderr)
             self.assertTrue(result.stdout == expected, 'guest Pages frame mismatch')
 
     def test_binary_channels(self):
