@@ -10,6 +10,332 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CompiledControls(unittest.TestCase):
+    def test_lift_transfer(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, reject, sites in (
+            ('Parts', 'laParts', 'LaParts', 'laParts', (
+                ('y)) y', 'y)) x'), ('y)) x', 'y)) y'))),
+            ('Rep', 'lamRep', 'laCopy', 'lmStep', (
+                ('m b n', 'm a n'), ('m a n', 'm b n'),
+                ('m b n', 'm b (succ n)'), ('m a n', 'm a (succ n)'))),
+            ('Rep', 'lamRep', 'LamClear', 'lamRep', (
+                ('add f i', 'add y i'), ('y z\n', 'f z\n'))),
+            ('Round', 'lamRound', 'LamCopy', 'lamStay', (
+                ('laView f m', 'laView f u'), ('LaSlice x b', 'LaSlice b x'),
+                ('lamRam y z m', 'lamRam y z u'))),
+            ('Binary', 'lamBinary', 'lamN', 'lamBinary', (
+                ('d c', 'c d'), ('b) a', 'a) b'))),
+            ('Little', 'lamLittle', 'lamNat', 'lamLittle', (
+                ('d) c', 'c) d'),)),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Lift' + module, proof, owner, *sites[0], more=sites[1:], reject=reject)
+
+    def test_lift_result(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('LiftResult', 'lamResult', 'LamSame', 'm j', 'm (succ j)', reject='lamMatch')
+        self.pair('LiftResult', 'lamResult', 'theorem lamResult', 'm (add y i)', 'u (add y i)')
+        # Abstract the fixed addresses in the retained declaration, then
+        # specialize it back at the real addresses in the full result proof.
+        for owner, params, expected, sites in (
+            ('LamFile', 'lamA lamB lamC',
+             'And (GbAt zero h l) (And (GbAt lamA (siJoin b c) l) (And (GbAt lamB r l) (GbAt lamC d l)))',
+             (('siJoin b c', 'siJoin c b'), ('lamB r', 'lamC r'), ('lamC d', 'lamB d'))),
+            ('LamText', 'gePC geRX',
+             'And (GbAt geRX b u) (And (GbAt gePC c u) (forall (j : Nat), SrOutside j geRX (siLength b) -> '
+             'SrOutside j gePC (siLength c) -> Eq Nat (u j) (m j)))',
+             (('gePC c', 'geRX c'), ('geRX b u', 'geRX b m'))),
+            ('LamZero', 'geBss geEnd',
+             'forall (j : Nat), Le geBss j -> Lt j geEnd -> Eq Nat (m j) zero',
+             (('Lt j geEnd', 'Lt j geBss'), ('Le geBss j', 'Lt geBss j'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('LiftResult', 'lamResult', owner, *sites[0], more=sites[1:],
+                          factory=(f'({params} : Nat)', expected))
+
+    def test_latch_frames(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, consumer, sites in (
+            ('Return', 'layLeave', 'sxDispatch', 'lybFrame', (
+                ('me_l (fun (x : Nat) (r : SpMap) => r eight',
+                 'me_l (fun (x : Nat) (r : SpMap) => r seven'),
+                ('(swAdd (r eight) eight)) eight w', '(swAdd (r eight) four)) eight w'),
+                ('eight)) eight w', 'eight)) eight ip'))),
+            ('Return', 'layLeave', 'sxDispatch', 'lybPop', (
+                ('me_t (fun (x : Nat) (r : SpMap) => r seven',
+                 'me_t (fun (x : Nat) (r : SpMap) => r eight'),
+                ('eight)) zero w no no', 'eight)) zero ip no no'))),
+            ('Return', 'layLeave', 'laxWord', 'layLeave', (
+                ('g i) eight', 'g i) four'), ('g i) eight', 'g (succ i)) eight'))),
+            ('Gap', 'laxFlip', 'LaxGap', 'laxFlip', (
+                ('Lt i n', 'Lt i z'), ('i) y z', 'i) y n'))),
+            ('Save', 'laySave', 'laxSave', 'laxUpdate', (
+                ('eight v', 'four v'), ('g i)', 'g (succ i))'))),
+            ('Address', 'laxAddress', 'sxSlot', 'laxAddress', (
+                ('eight) x', 'eight) (succ x)'), ('r eight', 'r seven'))),
+            ('Read', 'layDword', 'sxDispatch', 'layDword', (
+                ('me_4 sxData zero', 'me_8 sxData zero'),)),
+            ('Compare', 'layJ', 'sxDispatch', 'layJ', (('=> notB z))', '=> z))'),)),
+            ('Compare', 'layI', 'sxDispatch', 'layI', (('=> z))', '=> notB z))'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Latch' + module, proof, owner, *sites[0], more=sites[1:],
+                          reject=consumer)
+
+    def test_latch_raw(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, consumer, sites in (
+            ('Device', 'lazRaw', 'lazDev', 'lazRaw', (
+                ('laxRCX r', 'r'), ('succ a', 'a'), ('frRet ip j', 'frRet ip a'))),
+            ('Device', 'lazRaw', 'laxBulk', 'laxREPDone', (
+                ('(r three) (r four)', '(r four) (r three)'), ('(r one)', '(r two)'))),
+            ('Device', 'lazRaw', 'laCopy', 'laxREPDone', (
+                ('srStore m b', 'srStore m a'), ('srLoad m a', 'srLoad m b'))),
+            ('Pop', 'lazRawRun', 'lazReturn', 'lazRawRun', (
+                ('frPop (laxShift', 'frPop (laxRCX'), ('seven g', 'eight g'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Latch' + module, proof, owner, *sites[0], more=sites[1:],
+                          reject=consumer)
+
+    def test_lodge_moves(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('LodgeOne', 'lodOne', 'LodCall', 'so_C raw', 'so_C p',
+                  more=(('so_V ib58', 'so_V ib60'),), reject='lodPush')
+        self.pair('LockFour', 'lokFour', 'LodExit', 'so_l one', 'so_l zero', reject='lokExit')
+        self.pair('LockFour', 'lokFour', 'theorem lokTicks', 'iba3 three', 'iba3 two',
+                  reject='lokTicks')
+        self.pair('LockFour', 'lokFour', 'theorem lokFour', 'move3 move4 back',
+                  'move3 move3 back', more=(('let stack := cons j l', 'let stack := l'),
+                                            ('p a ib94 zero', 'p a ib74 zero')))
+
+    def test_lodge_operands(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Factor one actual operand before slicing. Check the entire wired root
+        # and reject at the scalar wire before unfolding machine continuations.
+        for module, owner, context, old, new in (
+            ('LodgeBook', 'LodSource', 'so_p @', 'four', 'ib0c'),
+            ('LodgeBook', 'LodPlace', 'so_p @', 'ib0c', 'four'),
+            ('LodgeBook', 'LodSize', 'so_p @', 'ib10', 'ib0c'),
+            ('LodgeBook', 'LodTurn', 'so_c @', 'ib20', 'ib10'),
+            ('LodgeBook', 'LodTurn', 'so_J @', 'loop', 'succ loop'),
+            ('LodgeBook', 'lodStep', 'add d @', 'ib20', 'ib10'),
+            ('LodgePrepare', 'lodPC', 'add p @', 'ib1f', 'ib20'),
+            ('LodgePrepare', 'lodState', 'ip (add p @)', 'ib15', 'ib11'),
+            ('LodgeOne', 'theorem lodOne', 'j @ saved', 'ib18', 'ib11'),
+            ('LodgeOne', 'theorem lodOne', 'args j @', 'seven', 'six'),
+            ('LodgeFit', 'theorem lodBound', 'ldfShift @ x', 'f', 'succ f'),
+            ('LodgeBook', 'LodStart', 'so_c @', 'ib34', 'ib54'),
+            ('LockBase', 'LokDone', 'u w) @', 'iba6', 'iba3'),
+            ('LockBase', 'LokTickets', '@ lamB', 'ib74', 'ib54'),
+            ('LockFour', 'theorem lokFour', 'let bp := laxWord g m @', 'ib0f', 'ib10'),
+        ):
+            with self.subTest(owner=owner, context=context):
+                root, proof = ('LockFour', 'lokFour') if module.startswith('Lock') or owner == 'LodStart' else ('LodgeOne', 'lodOne')
+                path = self.work / f'{module}.form'
+                source = path.read_text()
+                prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+                [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                          if d.startswith(prefix + ' ')]
+                site = context.replace('@', old)
+                self.assertEqual(decl.count(site), 1)
+                arg = old if old in ('loop', 'f') else 'i'
+                helper = f'def ldcArg ({arg} : Nat) : Nat := {old}\n\n'
+                wired = decl.replace(site, context.replace('@', f'(ldcArg {old})'))
+                path.write_text(source.replace(decl, helper + wired))
+                try:
+                    self.pair(root, proof, 'ldcArg', ':= ' + old, ':= ' + new,
+                              factory=('', old))
+                finally:
+                    path.write_text(source)
+
+    def test_launch_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, consumer, sites in (
+            ('Back', 'lhCall', 'theorem lhCall', 'lhCall', (
+                ('jxBack (alBits 0x4094fb)', 'jxBack (alBits 0x4094f6)'),
+                ('0x6f1)', '0x6f0)'), ('ibf9 ibff ibff lhbYes', 'ibf9 ibff ib00 lhbYes'))),
+            ('Skip', 'lhBadJump', 'theorem lhBadJump', 'lhBadJump', (
+                ('jxLong (alBits 0x40948e)', 'jxLong (alBits 0x409488)'),
+                ('0xcb)', '0xcc)'))),
+            ('Seat', 'lmSeat', 'theorem lmSeat', 'lmSeat', (('jxSum (alBits 0x401000)', 'jxSum (alBits 0x400000)'),)),
+            ('Slot', 'lmOpen', 'lhQ', 'lmOpen', (('0x1df0', '0x1df1'),)),
+            ('Raw', 'lmDest', 'lhRaw', 'lmOrd', (('0x1c5d', '0x1c5c'),)),
+            ('Fit', 'lmResume', 'theorem lhFit', 'lhFit', (('gufWidth swWidth', 'gufWidth eight'),)),
+            ('Merge', 'lmMerge', 'theorem lmMerge', 'lmMerge', (
+                ('jxSum p j', 'jxSum p n'), ('jxSum d n', 'jxSum d j'),
+                ('slabMerge left right', 'slabMerge right left'))),
+            ('Read', 'lhGet', 'theorem lhGet', 'lhGet', (
+                ('phhGet lhBase i s t p n', 'phhGet lhBase i s t n p'),
+                ('phhGet lhBase i s t p n', 'phhGet lhBase i s t p (succ n)'))),
+            ('Lookup', 'lhTarget', 'theorem lhTarget', 'lhTarget', (
+                ('ewTarget i s t', 'ewTarget i t s'), ('x p n lhBase', 'x p (succ n) lhBase'),
+                ('ewlCount a', 'ewlCount b'))),
+            ('Op', 'lhResolve', 'theorem lhResolve', 'lhResolve', (
+                ('(fn b) u calc', '(fn a) u calc'), ('(fn b) u calc', '(fn b) j calc'),
+                ('(fn b) u calc', '(fn b) ib70 calc'), ('(fn b) u calc', '(fn ib70) u calc'))),
+            ('Tail', 'lhNext', 'theorem lhNext', 'lhNext', (
+                ('p n one (siLength bs)', 'p n one one'),
+                ('p n one (siLength bs)', 'p n (siLength bs) (siLength bs)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Launch' + module, proof, owner, *sites[0], more=sites[1:],
+                          reject=consumer)
+
+    def test_landing_bytes(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('LoadText', 'lvText', "theorem lvtThird", '@and_left R S', '@and_right R S',
+                  reject='lvtThird')
+        self.pair('LoadTables', 'lvTables', 'theorem lvtWord', 'm t eight', 'm t four',
+                  reject='lvtWord')
+
+    def test_landing_transfer(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Retain both actual bindings together so swapping their roles fails.
+        lift = (self.work / 'InstalledLift.form').read_text()
+        here = lift.split('theorem lvHere ', 1)[1].split('theorem lvRun ', 1)[0]
+        [bindings] = re.findall(r'let target := [^;]+;\s+let prior := [^;]+;', here)
+        (self.work / 'LvTransfer.form').write_text(f'''import InstalledLift
+
+def lcTransfer (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop) : Prop :=
+  {bindings}
+  k prior target
+
+theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
+    (p : lcTransfer y z m u k) : k (lamRam y z m) (lamRam y z u) by term p
+''')
+        self.pair('LvTransfer', 'lcHere', 'lcTransfer', 'y z u;', 'y z m;',
+                  more=(('y z m;', 'y z u;'),))
+
+    def test_landing_wiring(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Quantify payload bytes and consumers over the actual declaration body.
+        # Opaque observers distinguish even fields ignored by GdLoaded, without
+        # reducing the machine or needing concrete generated ELF declarations.
+        source = (self.work / 'LoadBase.form').read_text()
+        for owner, params, inputs, expected, sites in (
+            ('LvArrival', '(geH geB geR geD : NList) (LvBoot : Slab -> SpMap -> Prop) '
+             '(LamResult : NList -> NList -> NList -> NList -> NList -> SpMap -> SpMap -> Prop)',
+             'geH geB geR geD LvBoot LamResult s y z m u',
+             'And (LamResult geH geB (slabText s) geR geD (lamRam y z m) (lamRam y z u)) '
+             '(LvBoot s (lamRam y z u))', (
+                 ('LvBoot s (lamRam y z u)', 'LvBoot s (lamRam y z m)'),
+                 ('z m) (lamRam', 'z u) (lamRam'), ('z u)) (LvBoot', 'z m)) (LvBoot'),
+                 ('s) geR geD', 's) geD geR'))),
+            ('LvBoot', '(gePC : Nat) (lvImage : Slab -> SeImage) (guConfig : Nat -> SpMap -> SpMap -> SpMap -> SpConfig) '
+             '(GdLoaded : Nat -> SiImage -> SpConfig -> Prop) '
+             '(RxResult : SiImage -> LrActions -> GxPublic Nat -> GxDevice -> GxInterrupt -> '
+             'SpMap -> SpMap -> SpMap -> Prop) (seLink : Nat -> SeImage -> SiImage)',
+             'gePC lvImage guConfig GdLoaded RxResult seLink s u',
+             'let l := seLink gePC (lvImage s); '
+             'forall (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r w : SpMap), '
+             'And (GdLoaded gePC l (guConfig zero r u w)) '
+             '(RxResult l (lrActions (slabPlan s)) root other send r u w)', (
+                 ('seLink gePC i', 'seLink zero i'), ('zero r u w', 'one r u w'),
+                 ('zero r u w', 'zero w u r'), ('send r u w', 'send r w u'),
+                 ('send r u w', 'send w u r'))),
+            ('LvRun', '(LaxRoom : Nat -> Nat -> Nat -> Nat -> Prop) '
+             '(LokIn : Nat -> Nat -> Nat -> Nat -> SpMap -> SpMap -> Prop) '
+             '(LokOut : Nat -> Nat -> SpMap -> Prop) (lhIp : SeImage -> SpMap) '
+             '(lhStep : SeImage -> GxDevice -> SpEnv -> SpStep) (laxWord : Nat -> SpMap -> SpMap) '
+             '(lhQ : Nat) (iba6 : Nat) (LvFile : Slab -> Nat -> SpMap -> Prop) '
+             '(LvArrival : Slab -> Nat -> Nat -> SpMap -> SpMap -> Prop) '
+             '(JrMove : SpStep -> SpConfig -> SpConfig -> Nat -> Prop) '
+             '(eoCfg : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig)',
+             'LaxRoom LokIn LokOut lhIp lhStep laxWord lhQ iba6 LvFile LvArrival JrMove eoCfg h s',
+             'let i := slabImage h; forall (other : GxDevice) (env : SpEnv) (f y z g j : Nat) '
+             '(l : NList) (r m w : SpMap), LaxRoom f y z g -> LokIn f y g (lhIp i j) r m -> '
+             'LvFile s f m -> (forall (b : Nat), Lt b z -> Eq Nat (m (add y b)) zero) -> '
+             'forall (P : Prop), (forall (out u : SpMap), JrMove (lhStep i other env) '
+             '(eoCfg lhQ (cons j l) r m w) (eoCfg j l out u w) iba6 -> '
+             'LokOut g (laxWord g m ib0f) out -> LvArrival s y z m u -> P) -> P', (
+                 ('LaxRoom f y z g -> LokIn f y g (lhIp i j) r m',
+                  'LokIn f y g (lhIp i j) r m -> LaxRoom f y z g'),
+                 ('LvFile s f m', 'LvFile h f m'), ('add y b', 'add f b'),
+                 ('lhQ (cons j l)', 'j (cons j l)'), ('r m w) (eoCfg', 'w m r) (eoCfg'),
+                 ('out u w)', 'out m w)'), ('w) iba6', 'w) (succ iba6)'), ('g m ib0f', 'g u ib0f'),
+                 ('s y z m u', 's y z u m'))),
+        ):
+            with self.subTest(owner=owner):
+                [decl] = [d for d in re.split(r'(?m)(?=^def )', source) if d.startswith('def ' + owner + ' ')]
+                head, body = decl.split(':=', 1)
+                binders = head[len('def ' + owner):].rsplit(' : ', 1)[0]
+                probe = (
+                    f'import InstalledLift\ndef lvBody {params}{binders} : Prop :={body}\n' +
+                    f'theorem lvWire {params}{binders} (p : lvBody {inputs}) : ({expected}) by term p\n')
+                names = set(re.findall(r'\(([a-zA-Z0-9]+) :', params))
+                def abstract(text):
+                    return re.sub(r'\b\w+\b', lambda m: 'lc' + m[0] if m[0] in names else m[0], text)
+                (self.work / 'LvProbe.form').write_text(abstract(probe))
+                sites = [(abstract(a), abstract(b)) for a, b in sites]
+                self.pair("LvProbe", 'lvWire', 'lvBody', *sites[0], more=sites[1:])
+
+    def test_landing_controls(self):
+        for page in ("ElfPayload", "JadeSet", "HullData", "JettyDirect"):
+            (self.work / (page + ".form")).touch()
+        # Quantify the four missing ELF lists consistently across the closure.
+        # Keep the real slab text, loader, RAM projection and guest calls intact.
+        names = ('LvArrival', 'HcReady', 'lwContent', 'lwCurrent')
+        args = 'lwH lwB lwR lwD'
+        for module in ('LoadBase', 'InstalledHull', 'LandingArrival', 'LandingByte'):
+            path = self.work / (module + '.form')
+            parts = re.split(r'(?m)(?=^(?:def|theorem) )', path.read_text())
+            for i, part in enumerate(parts):
+                match = re.match(r'(?:def|theorem) (\w+) ', part)
+                if not match or match[1] not in names:
+                    continue
+                body = part[match.end():]
+                for name in names:
+                    body = re.sub(rf'\b{name}\b', name + ' ' + args, body)
+                for old, new in zip('geH geB geR geD'.split(), args.split()):
+                    body = re.sub(rf'\b{old}\b', new, body)
+                parts[i] = match[0] + f'({args} : NList) ' + body
+            path.write_text(''.join(parts))
+        for module, proof, owner, sites in (
+            ('Window', 'lwPrior', 'lamRam', (
+                ('avTest j z', 'avTest j y'), ('laView y m j', 'laView z m j'),
+                ('m j)', 'm (succ j))'))),
+            ('Input', 'lwInput', 'LokIn', (
+                ('zero) one', 'zero) zero'), ('r zero', 'r one'), ('t ib10', 't ib0f'), ('LaxRegs g r', 'LaxRegs y r'),
+                ('LodCore f y', 'LodCore y f'), ('laxWord g m', 'laxWord g r'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Landing' + module, proof, owner, *sites[0], more=sites[1:])
+
+        self.pair('LandingInput', 'lwInput', 'laxWord', 'eight', 'four',
+                  factory=('(srLoad : SpMap -> Nat -> Nat -> Nat)',
+                           'fun (i : Nat) => srLoad m (laxSlot g i) eight'))
+        # Check each argument symbolically before a mismatch can unfold the
+        # entire boot trace. The positive root uses the factored argument.
+        for module, proof, owner, context, args, old, new in (
+            ('LoadBase', 'lwTables', 'LvBoot', 'guConfig zero r @ w', 'u w', 'u', 'w'),
+            ('LoadBase', 'lwTables', 'LvBoot', 'send @ u w', 'r w', 'r', 'w'),
+            ('LandingArrival', 'lwContent', 'lwContent', 'a := lamRam y z @;', 'm u', 'm', 'u'),
+            ('LandingArrival', 'lwContent', 'lwContent', 'b := lamRam y z @;', 'm u', 'u', 'm'),
+            ('LandingByte', 'lwCurrent', 'lwCurrent', 'point @)', 'j', 'j', 'succ j'),
+            ('LandingByte', 'lwCurrent', 'lwCurrent', 'q := lamRam y z @;', 'm u', 'u', 'm'),
+            ('LandingEntry', 'lwTables', 'lwTables', 'boot root other send @ w', 'r w', 'r', 'w'),
+            ('LandingEntry', 'lwTables', 'lwTables', 'rxAt41 u @ w', 'm w', 'm', 'w'),
+        ):
+            with self.subTest(proof=proof, context=context):
+                path = self.work / (module + '.form')
+                source = path.read_text()
+                [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                          if d.startswith(('def ' + owner + ' ', 'theorem ' + owner + ' '))]
+                kind = 'Nat' if args == 'j' else 'SpMap'
+                params = f' ({args} : {kind})' if args else ''
+                helper = f'def lwArg{params} : {kind} := {old}\n\n'
+                site = context.replace('@', old)
+                self.assertEqual(decl.count(site), 1)
+                call = f'(lwArg {args})' if args else 'lwArg'
+                wired = decl.replace(site, context.replace('@', call))
+                path.write_text(source.replace(decl, helper + wired))
+                try:
+                    root = 'LandingEntry' if proof == 'lwTables' else module
+                    self.pair(root, proof, 'lwArg', ':= ' + old, ':= ' + new, factory=('', old))
+                finally:
+                    path.write_text(source)
+
     def test_keystone_controls(self):
         (self.work / 'ElfPayload.form').touch()
         # Each group starts from the complete, unmodified kwLaw closure.

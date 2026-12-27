@@ -1,0 +1,42 @@
+import LatchGroups
+import LatchRead
+import LatchCompare
+import LatchDec
+import LatchTransfer
+import LatchReturn
+import LatchCall
+
+# A forward, completed REP MOVSB and its two adjacent raw instructions.
+# The stack and all earlier RAM remain on the machine, not on a second
+# abstract call evaluator. The rest of the device is unrestricted.
+def lazDev (ip : SpMap) (a : Nat) (other : GxDevice) : GxDevice :=
+  fun (pc : Nat) (l : NList) (r w : SpMap) (t : MeTag) (b : NList) =>
+    pick GxOp (beq pc a) (rzMove (laxRCX r) w)
+      (pick GxOp (beq pc (succ a)) (laxBulk r w)
+        (pick GxOp (beq pc (add a two))
+          (listRec (fun (v : NList) => GxOp) (rzFail r w)
+            (fun (j : Nat) (u : NList) (d : GxOp) => frRet ip j r w) l)
+          (other pc l r w t b)))
+
+def LazSites (c : SxCode) (a : Nat) : Prop :=
+  And (Eq SxSite (c a) (sxBoundary me_i laxMov))
+    (And (Eq SxSite (c (succ a)) (sxBoundary me_M laxREP))
+         (Eq SxSite (c (add a two)) (sxBoundary me_t frLast)))
+def LazRaw (s : SpStep) (ip : SpMap) (a : Nat) : Prop := forall (j : Nat) (l : NList) (r m w : SpMap),
+  let q := cons j l;
+  And (JrMove s (eoCfg a q r m w) (eoCfg (succ a) q (laxRCX r) m w) one)
+    (And (JrMove s (eoCfg (succ a) q r m w) (eoCfg (add a two) q (laxShift r) (laCopy m (r three) (r four) (r one)) w) one)
+      (Eq Nat (srLoad m (r seven) eight) (ip j) ->
+        JrMove s (eoCfg (add a two) q r m w) (eoCfg j l (frPop r) m w) one))
+
+def lazArgs (r : SpMap) (x y n : Nat) : SpMap := upd (upd (upd r four y) three x) two n
+def lazReturn (r : SpMap) (g : Nat) : SpMap := frPop (laxShift (laxRCX (upd r seven g)))
+
+def lazBranch (p target n : Nat) : Nat := pick Nat (beq n zero) (add p four) target
+
+# A copied word of guest RAM may cover any byte of the target segment.
+# Hide scratch values only after the raw return has checked the saved IP.
+def LazReturn (s : SpStep) (f y z g : Nat) (l : NList) (w : SpMap) (start : SpConfig) (m : SpMap)
+    (next n x a k : Nat) (t : SpMap) : Prop := forall (P : Prop),
+  (forall (r u : SpMap), JrMove s start (eoCfg next l r u w) n ->
+    LamPass f y z x a k m u -> LaxState g r t u -> P) -> P

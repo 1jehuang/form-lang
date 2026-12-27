@@ -1,0 +1,58 @@
+import LoadText
+import LoadTables
+import LoadPort
+import LoadFit
+import LiftMeasured
+import LockMachine
+
+# Apply reset to the memory returned by the running loader. Do not
+# reconstruct a fresh geMap before proving the accesses or leaf values.
+theorem lvReset (s : Slab) (port : GePort s) (u : SpMap)
+    (at : GeContent geH geB (slabText s) geR geD u) : LvBoot s u :=
+  let i := lvImage s;
+  let l := seLink gePC i;
+  let code := slabText s;
+  let plan := lrActions (slabPlan s);
+  let G := LvBoot s u;
+  port G (fun (k n : Nat) (done : SlabDone s k n) (extent : Eq Nat n geTextSize) (front : GuFront (slabImage s)) =>
+    geBasis done G (fun (same : Eq SeImage i (slabImage s)) (bytes : Eq NList (siText l) code)
+        (tm : TmMatch l plan) (len : Eq Nat (siLength code) n) =>
+      let clear := guClear l code bytes (trans Nat (siLength code) n geTextSize len extent);
+      let first := symm SeImage i (slabImage s) same GuFront front;
+      fun (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r w : SpMap) =>
+        let loaded := lvText geH geB code geR geD u l bytes at r w;
+        @and_intro (GdLoaded gePC l (guConfig zero r u w)) (RxResult l plan root other send r u w) loaded
+          (rxLoad i plan tm first root other send r u w clear loaded (lvTables geH geB code geR geD u at))))
+
+theorem lvHere (s : Slab) (port : GePort s) (f y z g : Nat) (m u : SpMap) (room : LaxRoom f y z g)
+    (file : LvFile s f m) (fresh : forall (b : Nat), Lt b z -> Eq Nat (m (add y b)) zero)
+    (steps : LamFour f y z m u) : LvArrival s y z m u :=
+  let text := slabText s;
+  let target := lamRam y z u;
+  let prior := lamRam y z m;
+  let ok := lamResult f y z m u geH geB text geR geD (lvSize s port) file steps (lvEnd f y z g room) fresh;
+  let present := GeContent geH geB text geR geD target;
+  let rest := And (LamSame geH geB text geR geD prior target)
+    (forall (i : Nat), Eq Nat (target i) (geMap geH geB text geR geD prior i));
+  @and_intro (And present rest) (LvBoot s target) ok (lvReset s port target (@and_left present rest ok))
+
+theorem lvRun (h s : Slab) (port : GePort s) (linked : LhLinked (slabImage h)) : LvRun h s :=
+  let i := slabImage h;
+  fun (other : GxDevice) (env : SpEnv) (f y z g j : Nat) (l : NList) (r m w : SpMap)
+      (room : LaxRoom f y z g) (init : LokIn f y g (lhIp i j) r m) (file : LvFile s f m)
+      (fresh : forall (b : Nat), Lt b z -> Eq Nat (m (add y b)) zero) =>
+    let ticks := lhStep i other env;
+    let c := eoCfg lhQ (cons j l) r m w;
+    let bp := laxWord g m ib0f;
+    let table := lamTable (laView f m) (lvHead s f m file);
+    let load := lokExecute ticks (lhIp i) f y z g lhQ lhRaw lhBad j l r m w room init
+      (lokTickets f m table) (linked other env);
+    fun (P : Prop) (go : forall (v u : SpMap), JrMove ticks c (eoCfg j l v u w) iba6 ->
+        LokOut g bp v -> LvArrival s y z m u -> P) =>
+      load P (fun (v u : SpMap) (move : JrMove ticks c (eoCfg j l v u w) iba6)
+          (post : LokOut g bp v) (steps : LamFour f y z m u) =>
+        go v u move post (lvHere s port f y z g m u room file fresh steps))
+
+theorem installedLift (h s : Slab) (port : GePort s) (host : LhReady h) : LvInstalled h s :=
+  @and_intro (LhReady h) (LvRun h s) host
+    (host (LvRun h s) (fun (k n : Nat) (done : SlabDone h k n) => lvRun h s port))

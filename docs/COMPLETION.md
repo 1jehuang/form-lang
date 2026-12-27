@@ -156,6 +156,11 @@ requirements below.
     and frame charges from RAM without a per-site table. Reach the first
     compiled argument spill from the modeled loader under the reset port
     with interrupts off. Hardware loader and ISA refinement remain open.
+  - [x] [Launcher handoff](OS-PROOF.md#from-the-launcher-to-the-first-guest-access):
+    on the linked launcher at the successful profile cut, derive all four
+    transfers and the guest RAM used by reset, entry and access histories.
+    Host setup, validation, faulting raw instructions and real hardware
+    are not covered by this application.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.

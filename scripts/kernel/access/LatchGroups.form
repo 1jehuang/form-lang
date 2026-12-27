@@ -1,0 +1,48 @@
+import LatchGet
+import LatchStore
+import LatchSave
+import LatchAppend
+
+# An indexed load of a local into RAX or into an operand register.
+theorem lazK (s : SpStep) (ip : SpMap) (g p i d : Nat) (slot : LaySlot i d)
+    (op : LayOp s ip p so_k d) (bound : LaxBound g) (l : NList) (r t m w : SpMap) (h : LaxState g r t m) :
+    JrMove s (eoCfg p l r m w) (eoCfg (succ p) l (upd r zero (t i)) m w) one :=
+  layGet s ip g p i d zero so_k (eq_refl (sxDispatch so_k)) slot op bound l r t m w h
+
+def LazRight (s : SpStep) (g p : Nat) (l : NList) (w t : SpMap) (v : Nat) : Prop :=
+  forall (r m : SpMap), LaxState g r t m ->
+    JrMove s (eoCfg p l r m w) (eoCfg (succ p) l (upd r one v) m w) one
+
+theorem lazImm (s : SpStep) (ip : SpMap) (g p : Nat) (l : NList) (w t : SpMap) (v : Nat)
+    (op : LayOp s ip p so_c v) : LazRight s g p l w t v :=
+  fun (r m : SpMap) (h : LaxState g r t m) => op l r m w
+
+theorem lazReg (s : SpStep) (ip : SpMap) (g p : Nat) (l : NList) (w t : SpMap) (i d : Nat)
+    (slot : LaySlot i d) (op : LayOp s ip p so_b d) (bound : LaxBound g) : LazRight s g p l w t (t i) :=
+  fun (r m : SpMap) (h : LaxState g r t m) =>
+    layGet s ip g p i d one so_b (eq_refl (sxDispatch so_b)) slot op bound l r t m w h
+
+# Consume the last store of a group and retain the complete slot relation.
+theorem lazPut (s : SpStep) (ip : SpMap) (f y z g : Nat) (l : NList) (w : SpMap)
+    (a : SpConfig) (p n : Nat) (r t m : SpMap) (i d : Nat) (room : LaxRoom f y z g)
+    (slot : LaySlot i d) (op : LayOp s ip p so_m d) (h : LaxState g r t m)
+    (small : Lt (r zero) swBase) (go : JrMove s a (eoCfg p l r m w) n) :
+    LayRun s f y z g l w a m (succ p) (succ n) (upd t i (r zero)) :=
+  let v := r zero;
+  let b := eoCfg p l r m w;
+  let next := laxSave g i v m;
+  let dst := eoCfg (succ p) l r next w;
+  let up := upd t i v;
+  let reg := layAt g r t m h;
+  let ran := layStore s ip g p i d slot op (layRoom f y z g room) l r m w reg;
+  let lim := @and_left (Lt i ib11) (Eq Nat (add (mul eight i) d) ib78) slot;
+  let fill := laySave f y z g i v t m room lim small (layCells g r t m h);
+  fun (P : Prop) (k : forall (q u : SpMap), JrMove s a (eoCfg (succ p) l q u w) (succ n) ->
+      LaxSame f y z m u -> LaxState g q up u -> P) =>
+    fill P (fun (same : LaxSame f y z m next) (mem : LaxMap g up next) =>
+      k r next (jrMore s a b dst n go ran) same (@and_intro (LaxRegs g r) (LaxMap g up next) reg mem))
+
+theorem lazRefl (f y z : Nat) (m : SpMap) : LaxSame f y z m m :=
+  @and_intro (LamFrame f lamEnd m m) (LamFrame y z m m)
+    (fun (i : Nat) (h : Lt i lamEnd) => eq_refl (m (add f i)))
+    (fun (i : Nat) (h : Lt i z) => eq_refl (m (add y i)))

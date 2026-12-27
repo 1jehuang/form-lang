@@ -70,6 +70,8 @@ class AccessImage(unittest.TestCase):
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('installedOS applied at the same slabs', result.stdout)
+            self.assertIn('joinedOS applied at 38 launcher slabs and 263 guest slabs', result.stdout)
+            self.assertIn('same RAM at reset, entry and guard history', result.stdout)
             self.assertIn('byte RAM after load, every unguarded userOk arrival', result.stdout)
             self.assertIn('six window providers, pgLimit through both returns', result.stdout)
             self.assertIn('including ports and frame charges, no site map', result.stdout)
@@ -439,6 +441,66 @@ class AccessImage(unittest.TestCase):
         self.assertEqual(payload.count(head), 1)
         data.write_text(payload.replace(head, 'def geH : NList := cons n256 '))
         verify('hcOkgeH')
+
+    def test_launcher_identity(self):
+        # Keep the guest intact. None of these changes to its independently
+        # measured counterpart may make it as far as proof application.
+        self.elf = Path(shutil.copyfile(self.elf, self.root / self.elf.name))
+        for suffix in ('', '.host.work', '.host.model'):
+            name = 'form-kernel' + suffix
+            shutil.copyfile(BIN / name, self.root / name)
+        for suffix in ('', '.host.work', '.host.model'):
+            with self.subTest(suffix=suffix):
+                path = self.root / ('form-kernel' + suffix)
+                before = path.read_bytes()
+                path.unlink()
+                self.gate('missing launcher evidence')
+                path.write_bytes(before.replace(b'text 401000 ', b'text 401001 ', 1)
+                                 if suffix == '.host.model' else before + b'x')
+                self.gate('wrong launcher or origin')
+                path.write_bytes(before)
+
+    def test_measured_loader(self):
+        self._jt_imports()
+        for src in self.inputs():
+            shutil.copyfile(src, self.root / src.name)
+        host = BIN / 'form-kernel'
+        model = BIN / 'form-kernel.host.model'
+        work = BIN / 'form-kernel.host.work'
+        target = self.root / 'launcher'
+        target.mkdir()
+        subprocess.run(['objcopy', '-O', 'binary', '--only-section=.text', '--', host, 'text'],
+                       cwd=target, check=True, timeout=20)
+        raw = subprocess.check_output(['od', '-An', '-v', '-tx1', 'text'], cwd=target, timeout=20)
+        subprocess.run(['awk', '-v', 'skip=0', '-v', f'recipes={ROOT / "bootstrap/host.txt"}',
+                        '-v', f'ledger={work}', '-v', 'probe=0', '-f', self.src / 'Recipes.awk',
+                        '-f', self.src / 'QuoteModel.awk', model, '-'], input=raw, cwd=target,
+                       env=dict(os.environ, LC_ALL='C'), check=True, timeout=60)
+        subprocess.run(['awk', '-f', self.src / 'Coverage.awk', 'pages', model], cwd=target,
+                       stdout=subprocess.DEVNULL, env=dict(os.environ, LC_ALL='C'), check=True, timeout=60)
+        self._jt_emit('Host', target / 'units', model, *sorted(target.glob('BoundPage*.form')),
+                      *sorted(target.glob('BoundUnit*.form')), target / 'BoundWhole.form',
+                      *sorted(target.glob('BoundSize*.form')), target / 'BoundDigits.form')
+        selected = self.root / 'HostSelected.form'
+        original = selected.read_text()
+
+        def prove(error=None):
+            proof = self._jt_emit('Cut', '-v', 'root=launch')
+            (self.root / 'Launch.form').write_text(proof)
+            self._jt_check('Launch', error)
+
+        prove()
+        # Keep the slab locations, widths and types fixed. Change only
+        # bytes used by the actual execution proof, including the three
+        # RAWs, the success check, both backwards transfers and the result.
+        for i, old, new in ((7261, 'icd1', 'icd2'), (7262, 'ica4', 'ica5'), (7263, 'icc3', 'icc2'),
+                            (7664, 'ibd8', 'ibd0'), (7668, 'ibcb', 'ibcc'), (7695, 'ib0f', 'ib0e'),
+                            (7709, 'ib72', 'ib73'), (7710, 'ib01', 'ib00')):
+            with self.subTest(site=i):
+                row, = (x for x in original.splitlines() if x.startswith(f'def lmOp{i} '))
+                self.assertEqual(row.count(old), 1)
+                selected.write_text(original.replace(row, row.replace(old, new)))
+                prove('lmCode' if i < 7264 else f'lmExec{i}')
 
     def test_current(self):
         self.gate()

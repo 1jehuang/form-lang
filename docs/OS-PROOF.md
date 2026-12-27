@@ -1,13 +1,16 @@
 # What the installed supervisor proof checks
 
 The ordinary [host build](../scripts/kernel/build.sh) checks the **same**
-linked supervisor in three ways before publishing it: the installed program,
-its initialization of page tables, and the machine that fetches from RAM.
-The joint conclusion is [`WholeOS s`](../scripts/kernel/access/InstalledOS.form).
-Here `s` is a particular ordered collection of checked code and operands,
-not a quantifier over possible operating systems. The results are about
-Form's single-vCPU machine, **not** arbitrary behavior of an x86 processor,
-KVM, a Linux application or a device.
+linked supervisor in three applications before publishing it: the installed
+program, its initialization of page tables, and the launcher-to-guest
+composition. The last conclusion is
+[`WorldOS h s`](../scripts/kernel/access/LandingWorld.form). It includes
+[`WholeOS s`](../scripts/kernel/access/InstalledOS.form). Here `h` and `s`
+are particular ordered collections of checked code and operands for the
+Linux launcher and guest, respectively, not quantifiers over possible
+operating systems. The results are about Form's single-vCPU machine,
+**not** arbitrary behavior of an x86 processor, KVM, a Linux application
+or a device.
 
 ## What follows without a successful-run assumption?
 
@@ -52,6 +55,44 @@ This distinction matters: a proof that the checked dispatcher blocks a
 straddling read is not a proof that the executable can never attempt one.
 The scanner is a total Form function with a proof for arbitrary horizons,
 not a deployed runtime interposer or an exhaustive enumeration of runs.
+
+## From the launcher to the first guest access
+
+The [launcher argument](../scripts/kernel/access/Host.awk) comes from the
+normal build's `form-kernel`, `.host.work` and `.host.model` products. It
+covers the 16,926 linked sites at `0x401000` in 38 units. The application
+uses the actual instructions of [`vmLoad`](../scripts/kernel/Seal.form)
+from the return of `sealProfile` with result one. It is **not** a proof
+of reaching that cut or of `sealProfile` accepting precisely the intended
+files. The [input](../scripts/kernel/access/LockBase.form) requires
+byte-valued RAM, the two live arguments in their slots, the frame and
+stack pointers and the caller's saved return address. The file-backed
+segments of the measured ELF must be present, the target mapping freshly
+zeroed, and file, destination and frame disjoint and nonwrapping as in
+[`LaxRoom`](../scripts/kernel/access/LatchBase.form). These are hypotheses
+about the host before any transfer, **not** assumptions about what was
+copied.
+
+* [`installedLift`](../scripts/kernel/access/InstalledLift.form) uses
+  the stored program headers, not a supplied table of transfer results.
+  Form checks the little-endian offset, physical address and length at
+  each of the four rows. The RX load includes the Multiboot header.
+  [Linked execution](../scripts/kernel/access/LaunchFlight.form) checks
+  displacements, stack words, both outcomes of the loop, four physical
+  calls, the raw copy routine, and return to the saved caller. There are
+  166 modeled steps: 11 to start, four iterations of 38 and three to
+  leave. Each forward `REP MOVSB` is one completed modeled transfer,
+  not a hardware cycle or a proof about partial progress after a fault.
+* The [copy law](../scripts/kernel/access/LiftResult.form) gives byte
+  equality with the segment loader including the gaps and zero-fill.
+  [`lwRun`](../scripts/kernel/access/LandingRun.form) uses the finite
+  guest view of the **returned** RAM for the reset, page tables, first
+  compiled entry and subsequent permission histories. It does not invoke
+  the segment loader again. Host code is linked independently of mutable
+  data. The result assumes the stated machine, including no interfering
+  interrupt or other concurrent writer during this copy. It does not
+  prove Linux mapping, KVM setup, an x86 implementation of the model or
+  loading an arbitrary ELF.
 
 ## File metadata: source-level limits
 
@@ -432,10 +473,13 @@ establish a physical x86 alias or DMA isolation result.
    actual argument against the exact checked domain. Missing, reordered,
    incompatible or merely convertible arguments are not accepted as exact
    matches. The final applications are `installedImage`, `installedTables` and
-   `installedOS`. Each uses the same `admittedPort` proof applied to all
-   measured slabs. The last application takes this saturated proof as its
-   port argument so the checker need not expand the measurement proof a
-   third time. This is **not** one monolithic checker invocation. The
+   `joinedOS`. Each uses the same `admittedPort` proof applied to all
+   guest slabs. The last one takes the result of `installedOS` at that
+   very port, as well as `admittedHost` at every launcher slab. The
+   consumer proofs of reset, RAM access and guard lifetime are applied
+   with all arguments supplied. The two inventories have separate
+   ordinals and share identical declarations where they overlap.
+   This is **not** one monolithic checker invocation. The
    checker and the adapters for extracting and quoting input, reading frames
    and composing checked applications remain in the trust boundary.
 4. [Image controls](../scripts/kernel/test_access.py) exercise the production

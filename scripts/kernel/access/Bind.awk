@@ -1,5 +1,6 @@
 # Inputs: original units, then complete native shapes for CheckedKernel,
-# InstalledPort, all applications and every ProviderN and JewelN. Frame.awk
+# InstalledPort, all applications, guest providers, caller proofs and
+# launcher providers. The second unit list comes via -v launcher. Frame.awk
 # resolved globals to names within each *successful* checker invocation.
 # This is an exact syntactic use of application, not a conversion checker.
 # Any two occurrences of a name must have the same declaration, including
@@ -60,7 +61,15 @@ BEGIN {
     for (i=1;i<=receipts;i++) jobs[++roots]="Receipt" unit[i]
     jobs[++roots]="Shore"; shore=roots
     jobs[++roots]="Jade"; jade=roots
-    jobs[++roots]="Whole"
+    jobs[++roots]="Whole"; wholeJob=roots
+    readLauncher()
+    jobs[++roots]="Host"; hostJob=roots
+    argument("Launch","launchHost","@Slab [ @LmHost v1 * [ @LhReady v2 * ] ]")
+    argument("Lift","installedLift","@Slab [ @Slab [ @GePort v1 * [ @LhReady v3 * [ @LvInstalled v4 * v3 * ] ] ] ]")
+    argument("Crest","lwReset","@LwReset")
+    argument("Origin","lwFoundation","@LwFoundation")
+    argument("Landing","lwFinish","@LwFinish")
+    jobs[++roots]="World"
     windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
     label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
 }
@@ -68,6 +77,22 @@ function fail(why) {
     failed=1
     print "kernel binding: " why > "/dev/stderr"
     exit 1
+}
+function readLauncher(   line,id,rc,end) {
+    if (!launcher) fail("missing launcher inventory")
+    while ((rc=(getline line < launcher))>0) {
+        if (end) fail("extra launcher unit")
+        if (line=="BoundWhole.form") {end=1; continue}
+        if (line!~/^BoundUnit(0|[1-9][0-9]*)[.]form$/) fail("launcher unit name")
+        id=substr(line,10,length(line)-14)
+        if (nh ? id+0<=hid[nh]+0 : id!="0") fail("launcher unit order")
+        hid[++nh]=id
+    }
+    close(launcher)
+    if (rc<0 || !end || nh<2 || nh>=1024) fail("launcher unit count")
+}
+function argument(job,name,domainText) {
+    jobs[++roots]=job; exportName[roots]=name; domainOf[name]=domainText
 }
 function familyEnd() {
     if (family=="") return
@@ -81,11 +106,13 @@ function typeOf(name,   pos) {
     if (!pos) fail("untyped " name)
     return substr(decl[name],1,pos-1)
 }
-function tree(lo,hi,applied,shift,   mid) {
-    if (lo==hi) return applied ? "@imBlock" ids[lo] : "v" (2*n+1-lo+shift)
+function imageTree(lo,hi,applied,shift,size,leaves,prefix,   mid) {
+    if (lo==hi) return applied ? prefix leaves[lo] : "v" (2*size+1-lo+shift)
     mid=int((lo+hi)/2)
-    return "@slabPair " tree(lo,mid,applied,shift) " * " tree(mid+1,hi,applied,shift) " *"
+    return "@slabPair " imageTree(lo,mid,applied,shift,size,leaves,prefix) " * " imageTree(mid+1,hi,applied,shift,size,leaves,prefix) " *"
 }
+function tree(lo,hi,applied,shift) { return imageTree(lo,hi,applied,shift,n,ids,"@imBlock") }
+function hostTree(applied) { return imageTree(1,nh,applied,0,nh,hid,"@HimBlock") }
 function domain(i,actual,   id,v) {
     id=ids[i]
     v=actual ? "@imBlock" id : "v" n
@@ -164,6 +191,22 @@ function combined(    i,k,d,t,u,e,core,h,closeT,closeB,body,pk,closeP) {
     for (i=k;i>0;i--) body=body " v" i " *"
     if (substr(decl["installedOS"],index(decl["installedOS"]," : ")+3)!=body closeB) fail("wrong OS application spine")
 }
+function hostProof(   u,i,closeT) {
+    if (found["admittedHost"]!=job) fail("missing launcher proof")
+    for (i=1;i<=nh;i++) u=u "@Slab [ "
+    for (i=1;i<=nh;i++) u=u "@LmSlot" hid[i] " v" nh " * [ "
+    for (i=1;i<=2*nh;i++) closeT=closeT " ]"
+    if (typeOf("admittedHost")!="admittedHost T " u "@LmHost " hostTree(0) " *" closeT) fail("wrong launcher application")
+}
+# The dependent binders count both image trees. In particular GePort,
+# WholeOS and the second WorldOS index must name the very same guest.
+function joined(   u) {
+    if (found["joinedOS"]!=job) fail("missing world application")
+    u="@Slab [ @Slab [ @GePort v1 * [ @WholeOS v2 * [ @LmHost v4 * [ "
+    u=u domainOf["launchHost"] " [ " domainOf["installedLift"] " [ @KrBundle [ @KcBundle [ "
+    u=u "@LwReset [ @LwFoundation [ @LwFinish [ @WorldOS v12 * v11 * ] ] ] ] ] ] ] ] ] ] ] ]"
+    if (typeOf("joinedOS")!="joinedOS T " u) fail("wrong world type")
+}
 function finish(   i,id,w) {
     familyEnd()
     if (!job) return
@@ -190,11 +233,23 @@ function finish(   i,id,w) {
         id=unit[job-atlas]; w="djPort" id
         if (found["imBlock" id]!=job || found[w]!=job) fail("missing receipt " id)
         if (typeOf(w)!=w " T @" ticket[id] " @imBlock" id " *") fail("wrong receipt " id)
-    } else if (job<roots) {
+    } else if (job<wholeJob) {
         if (found[exportName[job]]!=job) fail("missing " exportName[job])
-    } else if (job==roots) {
+    } else if (job==wholeJob) {
         if (found["installedOS"]!=job || found["publishedOS"]!=job) fail("missing OS application")
         combined()
+    } else if (job==hostJob) {
+        hostProof()
+    } else if (job<roots) {
+        w=exportName[job]
+        if (found[w]!=job || typeOf(w)!=w " T " domainOf[w]) fail("wrong launcher argument " w)
+    } else if (job==roots) {
+        joined()
+    } else if (job>roots+2*n) {
+        id=hid[job-roots-2*n]; w="lmUnit" id
+        if (found["HimBlock" id]!=job || found[w]!=job) fail("missing launcher provider " id)
+        if (typeOf("HimBlock" id)!="HimBlock" id " D @Slab") fail("not a launcher slab " id)
+        if (typeOf(w)!=w " T @LmSlot" id " @HimBlock" id " *") fail("wrong launcher provider " id)
     } else if (job>roots+n) {
         i=job-roots-n; id=ids[i]; w="jmUnit" id
         if (found["imBlock" id]!=job || found[w]!=job) fail("missing caller provider " id)
@@ -227,8 +282,9 @@ FILENAME==ARGV[1] {
 }
 FNR==1 {
     finish()
-    if (!last || n<2 || n>=1024 || ++job>2*n+roots) fail("unit count")
-    wanted=(job<=roots ? jobs[job] : job<=roots+n ? "Provider" ids[job-roots] : "Jewel" ids[job-roots-n])
+    if (!last || n<2 || n>=1024 || ++job>2*n+nh+roots) fail("unit count")
+    wanted=(job<=roots ? jobs[job] : job<=roots+n ? "Provider" ids[job-roots] :
+            job<=roots+2*n ? "Jewel" ids[job-roots-n] : "Fuse" hid[job-roots-2*n])
     if (FILENAME!=ARGV[job+1]) fail("empty job before " wanted)
     if (FILENAME!=wanted ".shape") fail("expected " wanted)
 }
@@ -255,7 +311,7 @@ FNR==1 {
 END {
     if (failed) exit 1
     finish()
-    if (job!=2*n+roots) fail("incomplete kernel")
+    if (job!=2*n+nh+roots) fail("incomplete kernel")
     if (ARGC!=job+2) fail("empty trailing job")
     # Fully saturated closed applications. All share the very same
     # concrete subjects, proof arguments and admittedPort term.
@@ -265,7 +321,10 @@ END {
         for (i=1;i<=n;i++) printf " %s *",proof[i]
         print " : @" goal[j] " " tree(1,n,1) " *"
     }
-    printf "@installedOS"
+    printf "@joinedOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    printf " * @installedOS"
     for (i=1;i<=n;i++) printf " %s *",value[i]
     printf " @admittedPort"
     for (i=1;i<=n;i++) printf " %s *",value[i]
@@ -286,5 +345,9 @@ END {
     for (i=1;i<=n;i++) printf " @jmUnit%s *",ids[i]
     printf " *"
     for (i=1;i<=pieces;i++) printf " @%s *",parts[i]
-    print " : @WholeOS " tree(1,n,1) " *"
+    printf " * @admittedHost"
+    for (i=1;i<=nh;i++) printf " @HimBlock%s *",hid[i]
+    for (i=1;i<=nh;i++) printf " @lmUnit%s *",hid[i]
+    printf " * @launchHost * @installedLift * @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish *"
+    print " : @WorldOS " hostTree(1) " * " tree(1,n,1) " *"
 }

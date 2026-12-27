@@ -118,7 +118,20 @@ if not pid:
             if not part:
                 break
             output.write(part)
-    os.rename('/tmp/blob', '/persist/blob')
+    # The checkpoint volume is a separate mount. A failed cross-mount
+    # rename must neither consume the download nor publish a partial file.
+    try:
+        os.rename('/tmp/blob', '/persist/blob')
+    except OSError as error:
+        assert error.errno == errno.EXDEV
+    else:
+        raise AssertionError('rename crossed the volume boundary')
+    assert not os.path.exists('/persist/blob')
+    with open('/tmp/blob', 'rb') as source, open('/persist/blob.part', 'xb') as output:
+        data = source.read()
+        assert data == bytes(range(256)) * 131
+        output.write(data)
+    os.rename('/persist/blob.part', '/persist/blob')
     os._exit(0)
 assert os.waitpid(pid, 0) == (pid, 0)
 assert os.path.getsize('/persist/blob') == 256 * 131
@@ -126,6 +139,7 @@ assert os.path.getsize('/persist/blob') == 256 * 131
             server.result(timeout=15)
             self.args = [*base, '--tasks', '1']
             self.python(port, '''
+assert not os.path.exists('/persist/blob.part')
 with open('/persist/blob', 'rb') as saved:
     assert saved.read() == bytes(range(256)) * 131
 with socket.socket() as client:

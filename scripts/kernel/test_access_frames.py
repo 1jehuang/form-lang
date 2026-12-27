@@ -116,8 +116,42 @@ SHORE = (f'theorem admittedDock {INPUTS}'
          f'  : WzLeaf {TREE} := m0\n')
 JOIN = ('theorem publishedOS (a : Slab) (p : GePort a) (w : FlBook a) (c : WzLeaf a) (g : VrExtent a) (j : JxViews a)\n'
         f'{DOMAINS}  : WholeOS a := w\n')
+BIND = ('awk', '-v', 'launcher=launcher/units', '-f', ACCESS / 'Bind.awk', 'units')
+LAUNCHER = (0, 17, 93)
+COMMON += '''def LmHost (a : Slab) : Prop := Slab
+def LhReady (a : Slab) : Prop := Slab
+def LvInstalled (h a : Slab) : Prop := Slab
+def WorldOS (h a : Slab) : Prop := Slab
+def LwReset : Prop := Slab
+def LwFoundation : Prop := Slab
+def LwFinish : Prop := Slab
+'''
+FUSES = {}
+for i in LAUNCHER:
+    COMMON += f'def LmSlot{i} (a : Slab) : Prop := Slab\n'
+    FUSES[f'Fuse{i}'] = (f'def HimBlock{i} : Slab := ftId\n'
+                         f'theorem lmUnit{i} : LmSlot{i} HimBlock{i} := ftId\n')
+WORLD = {
+    'Host': '''theorem admittedHost (x y z : Slab)
+  (p : LmSlot0 x) (q : LmSlot17 y) (r : LmSlot93 z)
+  : LmHost (slabPair (slabPair x y) z) := ftId
+''',
+    'Launch': 'theorem launchHost (h : Slab) (p : LmHost h) : LhReady h := ftId\n',
+    'Lift': '''theorem installedLift (h a : Slab) (p : GePort a) (q : LhReady h)
+  : LvInstalled h a := ftId
+''',
+    'Crest': 'theorem lwReset : LwReset := ftId\n',
+    'Origin': 'theorem lwFoundation : LwFoundation := ftId\n',
+    'Landing': 'theorem lwFinish : LwFinish := ftId\n',
+    'World': '''theorem joinedOS (h a : Slab) (p : GePort a) (w : WholeOS a) (m : LmHost h)
+  (l : forall (x : Slab), LmHost x -> LhReady x)
+  (v : forall (x y : Slab), GePort y -> LhReady x -> LvInstalled x y)
+  (r : KrBundle) (c : KcBundle) (b : LwReset) (f : LwFoundation) (e : LwFinish)
+  : WorldOS h a := ftId
+''',
+}
 JOBS = ('CheckedKernel', 'InstalledPort', 'Admission', 'Tables',
-        *tuple(FUNCTIONS)[2:], 'Syntax', 'Atlas', *RECEIPTS, 'Shore', 'Jade', 'Whole', *PROVIDERS, *JEWELS)
+        *tuple(FUNCTIONS)[2:], 'Syntax', 'Atlas', *RECEIPTS, 'Shore', 'Jade', 'Whole', *WORLD, *PROVIDERS, *JEWELS, *FUSES)
 
 
 class AccessFrames(unittest.TestCase):
@@ -137,6 +171,10 @@ class AccessFrames(unittest.TestCase):
         units = ''.join(f'BoundUnit{i}.form\n' for i in UNITS)
         (self.path / 'units').write_text(units + 'BoundWhole.form\n')
 
+        (self.path / 'launcher').mkdir()
+        self.inventory = self.path / 'launcher/units'
+        self.inventory.write_text(''.join(f'BoundUnit{i}.form\n' for i in LAUNCHER) + 'BoundWhole.form\n')
+
         def generate(mode):
             text = self.command('awk', '-v', f'apply={mode}', '-f', ACCESS / 'Install.awk', 'units')
             return ''.join(line for line in text.splitlines(True) if not line.startswith('import '))
@@ -147,7 +185,7 @@ class AccessFrames(unittest.TestCase):
         self.whole = PORT + JOIN + self.os
         bodies = {**FUNCTIONS, 'InstalledPort': PORT, 'Admission': KERNEL + PORT + self.apply,
                   'Tables': RESET + PORT + self.tables, 'Syntax': SYNTAX, 'Atlas': ATLAS, **RECEIPTS, 'Shore': SHORE,
-                  'Jade': JADE, 'Whole': self.whole, **PROVIDERS, **JEWELS}
+                  'Jade': JADE, 'Whole': self.whole, **PROVIDERS, **JEWELS, **WORLD, **FUSES}
         for job in JOBS:
             self.check_job(job, COMMON + bodies[job])
         args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock101532 * @imBlock101996 *'
@@ -161,10 +199,14 @@ class AccessFrames(unittest.TestCase):
         extra += ''.join(f' @{piece[2]} *' for piece in PIECES)
         root = (' @slabPair @slabPair @slabPair @slabPair @imBlock0 * @imBlock1 * * @imBlock402 * * @slabPair @slabPair @imBlock862 * @imBlock5209 * * @imBlock5643 * * *'
                 ' @slabPair @slabPair @slabPair @imBlock6109 * @imBlock7497 * * @imBlock7971 * * @slabPair @imBlock101532 * @imBlock101996 * * * *\n')
+        host = ' @slabPair @slabPair @HimBlock0 * @HimBlock17 * * @HimBlock93 *'
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
-                         '@installedOS' + ''.join(f' @imBlock{i} *' for i in UNITS) +
-                         ' @admittedPort' + args + ' *' + extra + ' : @WholeOS' + root)
+                         '@joinedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
+                         ' @installedOS' + ''.join(f' @imBlock{i} *' for i in UNITS) +
+                         ' @admittedPort' + args + ' *' + extra + ' * @admittedHost @HimBlock0 * @HimBlock17 * @HimBlock93 *' +
+                         ' @lmUnit0 * @lmUnit17 * @lmUnit93 * * @launchHost * @installedLift *' +
+                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * : @WorldOS' + host + ' *' + root.rstrip() + '\n')
 
     def test_closed(self):
         # Replay the exact postfix output as explicit closed Form applications.
@@ -184,11 +226,99 @@ class AccessFrames(unittest.TestCase):
         source += ''.join(body.split('\n', 1)[1] for body in (*RECEIPTS.values(), *JEWELS.values()))
         source += ''.join(FUNCTIONS.values()) + PORT + ATLAS + SHORE + SYNTAX + JADE
         source += JOIN + self.apply + self.tables + self.os
+        source += ''.join(FUSES.values()) + ''.join(WORLD.values())
         for i, line in enumerate(self.bind().splitlines()):
             proof, result = line.split(' : ')
             source += f'theorem ftClosed{i} : {term(result)} := {term(proof)}\n'
         (self.path / 'Closed.form').write_text(source)
         self.command(ROOT / 'form', '--check', 'Closed.form')
+
+    def test_launcher_inventory(self):
+        text = self.inventory.read_text()
+        self.command('awk', '-f', ACCESS / 'Bind.awk', 'units', reject='missing launcher inventory')
+        for old, new, reason in [
+            ('Unit17', 'Unit017', 'name'), ('Unit0', 'Unit1', 'order'),
+            ('Unit93', 'Unit17', 'order'), ('Unit17', 'Unit94', 'order'),
+            ('BoundWhole.form\n', '', 'count'),
+            ('BoundWhole.form', 'BoundWhole.form\nBoundUnit99.form', 'extra'),
+            ('BoundUnit17.form\nBoundUnit93.form\n', '', 'count'),
+        ]:
+            self.inventory.write_text(text.replace(old, new))
+            self.bind('extra launcher unit' if reason == 'extra' else 'launcher unit ' + reason)
+        self.inventory.write_text(text.replace('Unit17', 'Unit18'))
+        self.bind('wrong launcher application')
+
+    def test_world_jobs(self):
+        for job in (*WORLD, *FUSES):
+            i = JOBS.index(job)
+            for middle, reason in [
+                ((), 'expected ' + job if i+1 < len(JOBS) else 'incomplete kernel'),
+                ((job, job), 'expected ' + JOBS[i+1] if i+1 < len(JOBS) else 'unit count'),
+            ]:
+                jobs = JOBS[:i] + middle + JOBS[i+1:]
+                self.command(*BIND, *(j + '.shape' for j in jobs), reject=reason)
+            jobs = JOBS[:i-1] + (job, JOBS[i-1]) + JOBS[i+1:]
+            self.command(*BIND, *(j + '.shape' for j in jobs), reject='expected ' + JOBS[i-1])
+            shape = self.path / (job + '.shape')
+            original = shape.read_text()
+            shape.write_text(original + original.splitlines()[-1] + '\n')
+            self.bind('duplicate ')
+            shape.write_text(original)
+
+    def test_fuses(self):
+        for i in LAUNCHER:
+            job = f'Fuse{i}'
+            other = 0 if i else 17
+            body = FUSES[job]
+            self.check_job(job, COMMON + body.replace('def HimBlock', 'theorem HimBlock'))
+            self.bind(f'not a launcher slab {i}')
+            # A second, checked copy of the same launcher block must agree.
+            self.check_job('Host', COMMON + body.split('theorem')[0] + WORLD['Host'])
+            self.check_job(job, COMMON + body.replace(':= ftId', ':= sites0', 1))
+            self.bind(f'incompatible declaration HimBlock{i}')
+            self.check_job('Host', COMMON + WORLD['Host'])
+            self.check_job(job, COMMON + body.split('theorem')[0])
+            self.bind(f'missing launcher provider {i}')
+            for old, new in [('theorem', 'def'), (f'LmSlot{i}', f'LmSlot{other}'),
+                             (f' HimBlock{i} :=', ' ftId :='),
+                             (f' HimBlock{i} :=', f' imBlock{i} :=')]:
+                self.check_job(job, COMMON + f'def imBlock{i} : Slab := ftId\n' + body.replace(old, new))
+                self.bind(f'wrong launcher provider {i}')
+            self.check_job(job, COMMON.replace(f'LmSlot{i} (a : Slab) : Prop := Slab',
+                                               f'LmSlot{i} (a : Slab) : Prop := LmHost a') + body)
+            self.bind(f'incompatible declaration LmSlot{i}')
+            self.check_job(job, COMMON + body)
+
+    def test_world_domains(self):
+        changes = {
+            'Host': [('slabPair x y', 'slabPair y x'), ('(slabPair x y) z', 'x (slabPair y z)'),
+                     ('LmSlot0 x) (q : LmSlot17 y', 'LmSlot17 y) (q : LmSlot0 x'),
+                     ('LmSlot0 x', 'LmSlot0 y'), ('LmSlot17 y', 'LmSlot93 y'),
+                     (' (r : LmSlot93 z)', ''), ('LmHost', 'GePort')],
+            'Launch': [('LmHost h', 'LmHost ftId'), ('LhReady h', 'LhReady ftId'), (' (p : LmHost h)', '')],
+            'Lift': [('GePort a', 'GePort h'), ('LhReady h', 'LhReady a'),
+                     ('LvInstalled h a', 'LvInstalled a h'), (' (q : LhReady h)', '')],
+            'Crest': [('LwReset', 'LwFinish')], 'Origin': [('LwFoundation', 'LwReset')],
+            'Landing': [('LwFinish', 'LwFoundation')],
+            'World': [('GePort a', 'GePort h'), ('WholeOS a', 'WholeOS h'), ('LmHost h', 'LmHost a'),
+                      ('LmHost x', 'LmHost h'), ('LhReady x', 'LhReady a'), ('GePort y', 'GePort x'),
+                      ('LvInstalled x y', 'LvInstalled y x'), ('KrBundle', 'KcBundle'), ('KcBundle', 'KrBundle'),
+                      ('LwReset', 'LwFinish'), ('LwFoundation', 'LwReset'), (' (e : LwFinish)', ''),
+                      ('WorldOS h a', 'WorldOS a h'), ('WorldOS h a', 'WorldOS h h')],
+        }
+        for job, source in WORLD.items():
+            reason = {'Host': 'wrong launcher application', 'World': 'wrong world type'}.get(
+                job, 'wrong launcher argument ' + source.split()[1])
+            self.check_job(job, COMMON)
+            self.bind({'Host': 'missing launcher proof', 'World': 'missing world application'}.get(job, reason))
+            for old, new in [('theorem', 'def'), *changes[job]]:
+                with self.subTest(job=job, old=old):
+                    self.check_job(job, COMMON + source.replace(old, new))
+                    self.bind(reason)
+            stale = COMMON.replace('LmHost (a : Slab) : Prop := Slab', 'LmHost (a : Slab) : Prop := GePort a')
+            self.check_job(job, stale + source)
+            self.bind('incompatible declaration LmHost')
+            self.check_job(job, COMMON + source)
 
     def test_port_inputs(self):
         for arg, pred in [('port', 'GePort'), ('grammar', 'VrExtent'), ('callers', 'JxViews')]:
@@ -199,7 +329,7 @@ class AccessFrames(unittest.TestCase):
 
     def test_jewels(self):
         shapes = [job + '.shape' for job in JOBS]
-        cmd = ('awk', '-f', ACCESS / 'Bind.awk', 'units')
+        cmd = BIND
         self.command(*cmd, *shapes, shapes[-1], reject='unit count')
         (self.path / 'Empty.shape').touch()
         self.command(*cmd, *shapes, 'Empty.shape', reject='empty trailing job')
@@ -240,7 +370,7 @@ class AccessFrames(unittest.TestCase):
         for job in ('Routes', 'Jetway'):
             i = JOBS.index(job)
             duplicate = JOBS[:i+1] + JOBS[i:]
-            self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+            self.command(*BIND,
                          *(j + '.shape' for j in duplicate), reject='expected ' + JOBS[i+1])
             source = FUNCTIONS[job]
             self.check_job(job, COMMON.replace('jmAll : Slab := ftId', 'jmAll : Slab := (ftId Slab ftId)') + source)
@@ -262,7 +392,7 @@ class AccessFrames(unittest.TestCase):
         ]:
             with self.subTest(middle=middle):
                 jobs = JOBS[:i] + middle + JOBS[i+3:]
-                self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+                self.command(*BIND,
                              *(j + '.shape' for j in jobs), reject='expected ' + expected)
 
     def test_keep(self):
@@ -296,7 +426,7 @@ class AccessFrames(unittest.TestCase):
         ]:
             with self.subTest(middle=middle):
                 jobs = JOBS[:i-1] + middle + JOBS[i+2:]
-                self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+                self.command(*BIND,
                              *(j + '.shape' for j in jobs), reject='expected ' + expected)
 
     def test_kite(self):
@@ -337,7 +467,7 @@ class AccessFrames(unittest.TestCase):
             job = f'Receipt{i}'
             source = RECEIPTS[job]
             other = 5209 if i == 402 else 402
-            self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+            self.command(*BIND,
                          *(j + '.shape' for j in JOBS if j != job), reject='expected ' + job)
             self.check_job(job, COMMON + source.split('theorem')[0])
             self.bind(f'missing receipt {i}')
@@ -349,7 +479,7 @@ class AccessFrames(unittest.TestCase):
             self.check_job(job, COMMON + source)
 
     def test_shore(self):
-        self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+        self.command(*BIND,
                      *(j + '.shape' for j in JOBS if j != 'Shore'), reject='expected Shore')
         self.check_job('Shore', COMMON)
         self.bind('missing dock')
@@ -393,7 +523,7 @@ class AccessFrames(unittest.TestCase):
             self.bind('wrong decoder application')
 
     def test_limit(self):
-        self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+        self.command(*BIND,
                      *(job + '.shape' for job in JOBS if job != 'Limit'), reject='expected Limit')
         self.check_job('Limit', COMMON)
         self.bind('missing installedLimit')
@@ -439,7 +569,7 @@ class AccessFrames(unittest.TestCase):
 
     def test_chart_trail_fleet_flight(self):
         for job, arg, name, extra, result in PIECES[7:]:
-            self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+            self.command(*BIND,
                          *(j + '.shape' for j in JOBS if j != job), reject='expected ' + job)
             self.check_job(job, COMMON + FUNCTIONS[job].replace(name, 'ftOther'))
             self.bind('missing ' + name)
@@ -599,11 +729,11 @@ class AccessFrames(unittest.TestCase):
         self.bind('wrong window application')
 
     def test_missing_hoist(self):
-        self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+        self.command(*BIND,
                      *(job + '.shape' for job in JOBS if job != 'Hoist'), reject='expected Hoist')
 
     def test_missing_job(self):
-        self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+        self.command(*BIND,
                      *(job + '.shape' for job in JOBS if job != 'Start'), reject='expected Start')
 
     def check_job(self, job, source):
@@ -621,7 +751,7 @@ class AccessFrames(unittest.TestCase):
         (self.path / f'{job}.shape').write_text(self.command(*self.decoder, data=dump))
 
     def bind(self, reject=None):
-        return self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+        return self.command(*BIND,
                             *(job + '.shape' for job in JOBS), reject=reject)
 
     def test_invalid_actions(self):
@@ -642,7 +772,7 @@ class AccessFrames(unittest.TestCase):
                 self.bind(reason)
 
     def test_missing_closure(self):
-        self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+        self.command(*BIND,
                      *(job + '.shape' for job in JOBS[:-1]), reject='incomplete kernel')
 
     def test_wrong_domain(self):

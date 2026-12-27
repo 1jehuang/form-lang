@@ -33,7 +33,40 @@ function visit(mod,    f,line,rc,name,saw,word) {
     status[mod]=2
 }
 BEGIN {
-    if (root=="physical") {
+    if (root=="fuse") {
+        if (id!~/^(0|[1-9][0-9]*)$/) fail("launcher unit name")
+        visit("HostProof" id)
+        slice="Fuse" id "Slice"
+        need["lmUnit" id]=1
+    } else if (root=="host") {
+        visit("HostLink")
+        slice="HostSlice"
+        need["admittedHost"]=1
+    } else if (root=="launch") {
+        visit("LaunchFlight")
+        slice="LaunchSlice"
+        need["launchHost"]=1
+    } else if (root=="lift") {
+        visit("InstalledLift")
+        slice="LiftSlice"
+        need["installedLift"]=1
+    } else if (root=="crest") {
+        visit("LandingReset")
+        slice="CrestSlice"
+        need["lwReset"]=1
+    } else if (root=="origin") {
+        visit("LandingFoundation")
+        slice="OriginSlice"
+        need["lwFoundation"]=1
+    } else if (root=="landing") {
+        visit("LandingFinish")
+        slice="LandingSlice"
+        need["lwFinish"]=1
+    } else if (root=="world") {
+        visit("LandingWorld")
+        slice="WorldSlice"
+        need["joinedOS"]=1
+    } else if (root=="physical") {
         visit("InstalledPure")
         slice="BareSlice"
         c=split(required,want," ")
@@ -175,9 +208,7 @@ BEGIN {
         slice="KernelSlice"
         need["installedImage"]=1
     } else fail("unknown root")
-    if (root!="atlas" && root!="bytes" && root!="chart" && root!="trail" && root!="fleet" && root!="flight" &&
-        root!="crate" && root!="dock" && root!="draw" && root!="wash" && root!="spring" && root!="bend" && root!="brook" && root!="bay" && root!="wave" && root!="hoist" && root!="quartz" && root!="jet" && root!="routes" && root!="kite" && root!="jetway" && root!="kestrel" && root!="keep" && root!="receipt" && root!="shore" &&
-        root!="dispatch" && root!="range" && root!="bridge" && root!="whole" && root!="provider" && root!="jewel" && root!="jade" && root!="syntax" && root!="physical") need["geHeaders"]=need["geMagic"]=1
+    if (!root || root=="kernel" || root=="start" || root=="reset") need["geHeaders"]=need["geMagic"]=1
     # Globals only refer to earlier globals. Exact-token selection may
     # over-retain a name also used as a binder, but never drops a proof.
     for (i=count;i>0;i--) {

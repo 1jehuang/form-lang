@@ -21,6 +21,22 @@ awk -v image="${image%% *}" -v report="${report%% *}" '
   END {exit !(NR==2 && ok)}' "$model" || {
     echo 'Form: wrong supervisor or origin for access proof' >&2; exit 1;
 }
+# The same invocation has already admitted the Linux launcher. Bind it
+# again here by executable, ledger, origin and the actual section bytes.
+host=${elf%/*}/form-kernel
+hwork=$host.host.work
+hmodel=$host.host.model
+for item in "$host" "$hwork" "$hmodel"; do
+    [[ -f $item && -s $item && ! -L $item ]] || { echo 'Form: missing launcher evidence' >&2; exit 1; }
+done
+himage=$(sha256sum < "$host")
+hreport=$(sha256sum < "$hwork")
+awk -v image="${himage%% *}" -v report="${hreport%% *}" '
+  NR==1 {ok=($0=="form-model 1 " image " " report)}
+  NR==2 {ok=ok && $0=="text 401000 74043 0 16926"; exit}
+  END {exit !(NR==2 && ok)}' "$hmodel" || {
+    echo 'Form: wrong launcher or origin for access proof' >&2; exit 1;
+}
 d=$(mktemp -d "${TMPDIR:-/tmp}/form-access.XXXXXXXX")
 d=$(cd "$d" && pwd)
 trap 'rm -rf -- "$d"' EXIT
@@ -61,7 +77,7 @@ require_terms() {
     shift
     local job=${root_file%.form} size count
     case $job in
-        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
+        Host|Launch|Lift|Crest|Origin|Landing|World|Fuse[0-9]*|CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
             # --proof-frame always produces the checked term tape, not
             # just a replayed log. Bound its binary envelope independently.
             "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
@@ -390,6 +406,34 @@ require_terms Bridge.form "${bridge_terms[@]}"
 whole_terms=(vhApply publishedOS installedOS)
 awk -v root=whole -v required="${whole_terms[*]}" -f "$here/Cut.awk" > Whole.form
 require_terms Whole.form "${whole_terms[@]}"
+# Quote the launcher separately; its site numbers start at zero too.
+# The two model consumers share only canonical recipe and digit bodies.
+mkdir launcher
+(
+    cd launcher
+    objcopy -O binary --only-section=.text -- "$host" text
+    od -An -v -tx1 text | awk -v skip=0 -v recipes="$root/bootstrap/host.txt" \
+        -v ledger="$hwork" -v probe=0 -f "$src/Recipes.awk" -f "$src/QuoteModel.awk" "$hmodel" -
+    awk -f "$src/Coverage.awk" pages "$hmodel" > expected
+)
+cmp -- BoundRecipe.form launcher/BoundRecipe.form
+awk -f "$here/Host.awk" launcher/units "$hmodel" launcher/Bound{Page*,Unit*,Whole,Size*,Digits}.form
+mapfile -t hostUnits < launcher/units
+[[ ${#hostUnits[@]} == 39 && ${hostUnits[-1]} == BoundWhole.form ]]
+awk -v root=host -f "$here/Cut.awk" > Host.form
+require_terms Host.form admittedHost
+awk -v root=launch -f "$here/Cut.awk" > Launch.form
+require_terms Launch.form launchHost
+awk -v root=lift -f "$here/Cut.awk" > Lift.form
+require_terms Lift.form installedLift
+awk -v root=crest -f "$here/Cut.awk" > Crest.form
+require_terms Crest.form lwReset
+awk -v root=origin -f "$here/Cut.awk" > Origin.form
+require_terms Origin.form lwFoundation
+awk -v root=landing -f "$here/Cut.awk" > Landing.form
+require_terms Landing.form lwFinish
+awk -v root=world -f "$here/Cut.awk" > World.form
+require_terms World.form joinedOS
 awk -f "$here/Providers.awk" units all.units > providers
 mapfile -t groups < providers
 (( ${#groups[@]} + 1 == $(wc -l < units) ))
@@ -425,6 +469,12 @@ check_chunk() {
         awk -v root=jewel -v id="$id" -f "$here/Cut.awk" > "Jewel$id.form"
         require_terms "Jewel$id.form" "jmUnit$id"
     done
+    for ((i=$1; i+1<${#hostUnits[@]}; i+=3)); do
+        [[ ${hostUnits[i]} =~ ^BoundUnit([0-9]+)\.form$ ]]
+        id=${BASH_REMATCH[1]}
+        awk -v root=fuse -v id="$id" -f "$here/Cut.awk" > "Fuse$id.form"
+        require_terms "Fuse$id.form" "lmUnit$id"
+    done
 }
 awk -v n="$direct" -v m="$operands" -v r="$rawBranches" '
     $1~/^erBytes[0-9]+$/ {c++}
@@ -449,10 +499,17 @@ while read -r id rest; do
     shapes+=("Provider$id.shape")
     jewels+=("Jewel$id.shape")
 done < providers
-awk -f "$here/Bind.awk" units CheckedKernel.shape InstalledPort.shape Admission.shape Tables.shape \
+fuses=()
+for ((i=0; i+1<${#hostUnits[@]}; i++)); do
+    [[ ${hostUnits[i]} =~ ^BoundUnit([0-9]+)\.form$ ]]
+    fuses+=("Fuse${BASH_REMATCH[1]}.shape")
+done
+awk -v launcher=launcher/units -f "$here/Bind.awk" units CheckedKernel.shape InstalledPort.shape Admission.shape Tables.shape \
     Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Wash.shape Spring.shape Bend.shape Brook.shape Bay.shape Wave.shape Hoist.shape Quartz.shape Jet.shape Routes.shape Kite.shape Jetway.shape Kestrel.shape Keep.shape Bridge.shape \
-    Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Jade.shape Whole.shape "${shapes[@]}" "${jewels[@]}" > application
+    Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Jade.shape Whole.shape \
+    Host.shape Launch.shape Lift.shape Crest.shape Origin.shape Landing.shape World.shape "${shapes[@]}" "${jewels[@]}" "${fuses[@]}" > application
 [[ $(wc -l < application) == 3 ]]
+printf 'Form: joinedOS applied at 38 launcher slabs and %d guest slabs, 166 ticks from successful profile to four-segment load, same RAM at reset, entry and guard history\n' "${#shapes[@]}"
 printf 'Form: installedImage applied at %d concrete slabs, %d arguments matched by term\n' "${#shapes[@]}" "$(( 2 * ${#shapes[@]} ))"
 printf 'Form: %d userOk CALLs, live argument loads, physical push and caller result on the same %d slabs\n' "$probes" "${#jewels[@]}"
 printf 'Form: checked caller continuations through four branch paths or forwarding RET, including CR3 switch\n'

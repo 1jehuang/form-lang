@@ -1,0 +1,55 @@
+import LatchOrd
+import LatchRaw
+import LatchInit
+import LatchAddress
+import LatchWords
+import LatchBulk
+import LatchSeparate
+import LatchMemory
+import LatchGap
+import LatchUpdate
+
+# Hide scratch registers only between instruction groups. Every edge
+# carries the real machine configuration, saved slot map and elapsed ticks.
+def LayRun (s : SpStep) (f y z g : Nat) (l : NList) (w : SpMap) (start : SpConfig) (m : SpMap)
+    (next n : Nat) (t : SpMap) : Prop := forall (P : Prop),
+  (forall (r u : SpMap), JrMove s start (eoCfg next l r u w) n ->
+    LaxSame f y z m u -> LaxState g r t u -> P) -> P
+
+def LaySeq (s : SpStep) (f y z g : Nat) (p q n : Nat) (l : NList) (w t u : SpMap) : Prop :=
+  forall (r m : SpMap), LaxState g r t m -> LayRun s f y z g l w (eoCfg p l r m w) m q n u
+
+def LaySlot (i d : Nat) : Prop := And (Lt i ib11) (Eq Nat (add (mul eight i) d) ib78)
+def LayGet (o : SoOp) (j : Nat) : Prop := Eq SxAction (sxDispatch o) (sxLoad me_r sxSlot j)
+def LayOp (s : SpStep) (ip : SpMap) (p : Nat) (o : SoOp) (x : Nat) : Prop :=
+  forall (l : NList) (r m w : SpMap),
+    JrMove s (eoCfg p l r m w) (eoExec gvAll ip p o x ib70 l r m w) one
+
+theorem layTick (s : SpStep) (ip : SpMap) (p : Nat) (o : SoOp) (x : Nat) (op : LayOp s ip p o x)
+    (l : NList) (r m w : SpMap) (q : SpConfig) (h : Eq SpConfig (eoExec gvAll ip p o x ib70 l r m w) q) :
+    JrMove s (eoCfg p l r m w) q one :=
+  h (fun (e : SpConfig) => JrMove s (eoCfg p l r m w) e one) (op l r m w)
+
+theorem layAt (g : Nat) (r t m : SpMap) (state : LaxState g r t m) : LaxRegs g r :=
+  @and_left (LaxRegs g r) (LaxMap g t m) state
+
+theorem layCells (g : Nat) (r t m : SpMap) (state : LaxState g r t m) : LaxMap g t m :=
+  @and_right (LaxRegs g r) (LaxMap g t m) state
+
+theorem laySlots (g : Nat) (t m : SpMap) (mem : LaxMap g t m) : LaxSlots g m t :=
+  @and_right (RyRam m) (LaxSlots g m t) mem
+
+theorem layFit (g i : Nat) (t m : SpMap) (mem : LaxMap g t m) (lt : Lt i ib11) : Lt (t i) swBase :=
+  laxResult g m i (t i) (laySlots g t m mem i lt) (@and_left (RyRam m) (LaxSlots g m t) mem)
+
+theorem layRoom (f y z g : Nat) (q : LaxRoom f y z g) : LaxBound g :=
+  q (LaxBound g) (fun (a : Lt (add f lamEnd) swBase) (b : Le geEnd z) (c : Lt (add y z) swBase)
+    (d : LaxBound g) (e : LamClear f y z) (h : LaxGap f lamEnd g ib88) (k : LaxGap y z g ib88) => d)
+
+theorem layFetch (g i d : Nat) (r t m : SpMap) (h : LaxState g r t m) (bound : LaxBound g) (slot : LaySlot i d) :
+    Eq Nat (srLoad m (sxSlot d r) eight) (t i) :=
+  let lim := Lt i ib11;
+  let pos := Eq Nat (add (mul eight i) d) ib78;
+  let loc := laxAddress g i d r (layAt g r t m h) bound (@and_right lim pos slot);
+  symm Nat (sxSlot d r) (laxSlot g i) loc (fun (x : Nat) => Eq Nat (srLoad m x eight) (t i))
+    (laySlots g t m (layCells g r t m h) i (@and_left lim pos slot))
