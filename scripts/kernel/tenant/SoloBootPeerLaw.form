@@ -1,0 +1,33 @@
+import LaunchCutRules
+
+# One stable input at this point, for arbitrary continuations. A grant for
+# policy[16] says nothing about policy[24] or any other policy word.
+def SoloRead (V R : Type1) (Before After : R -> Prop) (op : (V -> R) -> R) (value : V) : Prop :=
+  forall (k : V -> R), After (k value) -> Before (op k)
+
+# No probe, AP or retry grant. In particular the published count is one
+# and is written last, following the very VM, bootstrap CPU and RAM top.
+def SoloPeerGrants (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R) (write64 : V -> V -> V -> R -> R)
+    (policy cfg vm cpu top : V) (same less : V -> V -> Prop) (Start : R -> Prop) (resume : R) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let pin := fun (r : R) => write64 cfg z vm (write64 cfg (lit lc0x8) cpu (write64 cfg (lit lc0x18) top r));
+  forall (Count Pinned Published : R -> Prop)
+    (read : SoloRead V R Start Count (read64 policy (lit lc0x10)) one)
+    (test : PortSplit V R same eq Count) (bound : PortSplit V R less lt Count)
+    (save : LCWrite R Count Pinned pin) (stop : PortSplit V R same eq Pinned)
+    (publish : LCWrite R Pinned Published (write64 cfg (lit 0x30) one))
+    (check : PortSplit V R same eq Published) (run : Published resume), T
+
+# The cut obligation used by the generic activation proof. It is proved
+# for the real peerBoot entry and loop by soloPeerChecked, not granted
+# by the ordinary boot theorem.
+def SoloPeerLaw (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read64 : V -> V -> (V -> R) -> R) (write64 : V -> V -> V -> R -> R)
+    (policy cfg : V) (peer : V -> V -> V -> V -> V -> (V -> R) -> R) : Prop :=
+  forall (kvm vm cpu len top : V) (same less : V -> V -> Prop) (Start : R -> Prop) (resume denied : R)
+    (yes : same (lit lc0x1) (lit lc0x1)) (nz : PortNot (same (lit lc0x1) (lit lc0x0)))
+    (fits : PortNot (less (lit lc0x10) (lit lc0x1))),
+    SoloPeerGrants V R lit eq lt read64 write64 policy cfg vm cpu top same less Start resume
+      (Start (peer kvm vm cpu len top (fun (rc : V) => eq rc (lit lc0x1) resume denied)))

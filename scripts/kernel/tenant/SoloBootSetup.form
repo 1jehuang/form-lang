@@ -1,0 +1,161 @@
+import SoloBootLayout
+import SoloBootPeerLaw
+
+# Use the same VM through its platform, three ordinary registrations,
+# KVM_CREATE_VCPU(id=0) and peerConfig. Keep the RAM, returned BSP and
+# its actual kvm_run mapping in the stages right up to vmBoot.resume.
+# No grant for a clock snapshot, paired service, AP or generic resume.
+def SoloSetupGrants (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat band shr : V -> V -> V) (read64 : V -> V -> (V -> R) -> R)
+    (write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (load : V -> V -> (V -> R) -> R)
+    (register : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (page : V -> V -> (V -> R) -> R)
+    (resume : V -> V -> V -> V -> V -> R) (unexpected policy archive cfg kernel kvm size top : V)
+    (reject absent : R) (same less : V -> V -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let max := lit lc0x7fffffff;
+  let err := lit lc0xfffffffffffff001;
+  let min := lit lc0x2000;
+  let cap := lit lc0x100000;
+  let ioctl := fun (fd op : V) => sys fd op z z (lit lc0x10);
+  let gate := LCGate V R same less eq lt absent;
+  let fd := LCAtMost V less max;
+  let nz := LCDifferent V same z;
+  let allow := fun (P Q : R -> Prop) => gate nz P (fun (v : V) => Q);
+  let memory := SoloLayoutGrants V R lit eq lt plus sat band shr write32 write64
+    map load register page archive cfg;
+  let publish := SoloPeerGrants V R lit eq lt read64 write64 policy cfg;
+  forall (Length : V -> R -> Prop) (Created Platform : V -> V -> R -> Prop)
+    (Mounted : V -> V -> V -> R -> Prop) (Cpu Reg Irq : V -> V -> V -> V -> R -> Prop)
+    (Region : V -> V -> V -> V -> V -> R -> Prop)
+    (length : gate (LCRange V less min cap) Start Length (ioctl kvm (lit lc0xae04)))
+    (create : forall (len : V), gate fd (Length len) (Created len) (ioctl kvm (lit lc0xae01)))
+    (setup : forall (len vm : V), allow (Created len vm) (Platform len vm) (platform vm z))
+    (layoutOK : forall (len vm : V), LCOffer (memory vm kernel top size same less reject
+      (Platform len vm) (Mounted len vm)))
+    (cpu : forall (len vm a : V), gate fd (Mounted len vm a) (Cpu len vm a) (ioctl vm (lit lc0xae41)))
+    (regs : forall (len vm a c : V), allow (Cpu len vm a c) (Reg len vm a c) (registers kvm c))
+    (irq : forall (len vm a c : V), allow (Reg len vm a c) (Irq len vm a c) (pic c))
+    (region : forall (len vm a c : V), gate (LCMapped V same less z err)
+      (Irq len vm a c) (Region len vm a c) (map len one c))
+    (mode : forall (len vm a c p : V), PortSplit V R same eq (Region len vm a c p))
+    (enter : forall (len vm a c p : V), LCOffer (publish vm c top same less
+      (Region len vm a c p) (resume c len p unexpected a))), T
+
+theorem soloSetupChecked (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pack : V -> V -> (V -> R) -> R) (device : (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (platform : V -> V -> (V -> R) -> R)
+    (registers : V -> V -> (V -> R) -> R) (pic : V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (rtc : V -> (V -> R) -> R)
+    (drive : V -> V -> V -> V -> (V -> R) -> R) (io : V -> V -> V -> (V -> R) -> R)
+    (complain volume : V -> (V -> R) -> R)
+    (peer : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (supported : V -> V -> V -> V -> V -> V -> R) (resume : V -> V -> V -> V -> V -> R)
+    (rejected unsupported unexpected clock policy : V) (load : V -> V -> (V -> R) -> R)
+    (register mount : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (check : (V -> R) -> R) (page : V -> V -> (V -> R) -> R) (banks : V -> V -> V -> V -> V -> R)
+    (archive cfg kernel kvm size top : V) (same less : V -> V -> Prop) (Start : R -> Prop)
+    (peerOK : SoloPeerLaw V R lit eq lt read64 write64 policy cfg peer)
+    (zero : same (lit lc0x0) (lit lc0x0)) (yes : same (lit lc0x1) (lit lc0x1))
+    (nonzero : PortNot (same (lit lc0x1) (lit lc0x0))) (fits : PortNot (less (lit lc0x10) (lit lc0x1))) :
+  SoloSetupGrants V R lit eq lt plus sat band shr read64 write32 write64 sys platform registers pic map
+    load register page resume unexpected policy archive cfg kernel kvm size top
+    (complain rejected (fun (ignored : V) => ret (lit lc0x7e)))
+    (complain unsupported (fun (ignored : V) => ret (lit lc0x7e))) same less Start
+    (Start (lcSupported V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pack device sys platform
+      (lcLayoutCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        map load register mount check page banks archive cfg)
+      registers pic map rtc drive io complain volume peer supported resume
+      (fun (msg : V) => complain msg (fun (ignored : V) => ret (lit lc0x7e)))
+      rejected unsupported unexpected clock policy
+      kernel (lit lc0x0) kvm size top unsupported)) :=
+  let stop := fun (msg : V) => complain msg (fun (ignored : V) => ret (lit lc0x7e));
+  let reject := stop rejected;
+  let absent := stop unsupported;
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let max := lit lc0x7fffffff;
+  let err := lit lc0xfffffffffffff001;
+  let min := lit lc0x2000;
+  let cap := lit lc0x100000;
+  let ioctl := fun (fd op : V) => sys fd op z z (lit lc0x10);
+  let gate := LCGate V R same less eq lt absent;
+  let fd := LCAtMost V less max;
+  let nz := LCDifferent V same z;
+  let allow := fun (P Q : R -> Prop) => gate nz P (fun (v : V) => Q);
+  let memory := SoloLayoutGrants V R lit eq lt plus sat band shr write32 write64
+    map load register page archive cfg;
+  let publish := SoloPeerGrants V R lit eq lt read64 write64 policy cfg;
+  fun (Length : V -> R -> Prop) (Created Platform : V -> V -> R -> Prop)
+    (Mounted : V -> V -> V -> R -> Prop) (Cpu Reg Irq : V -> V -> V -> V -> R -> Prop)
+    (Region : V -> V -> V -> V -> V -> R -> Prop)
+    (length : gate (LCRange V less min cap) Start Length (ioctl kvm (lit lc0xae04)))
+    (create : forall (len : V), gate fd (Length len) (Created len) (ioctl kvm (lit lc0xae01)))
+    (setup : forall (len vm : V), allow (Created len vm) (Platform len vm) (platform vm z))
+    (layoutOK : forall (len vm : V), LCOffer (memory vm kernel top size same less reject
+      (Platform len vm) (Mounted len vm)))
+    (cpu : forall (len vm a : V), gate fd (Mounted len vm a) (Cpu len vm a) (ioctl vm (lit lc0xae41)))
+    (regs : forall (len vm a c : V), allow (Cpu len vm a c) (Reg len vm a c) (registers kvm c))
+    (irq : forall (len vm a c : V), allow (Reg len vm a c) (Irq len vm a c) (pic c))
+    (region : forall (len vm a c : V), gate (LCMapped V same less z err)
+      (Irq len vm a c) (Region len vm a c) (map len one c))
+    (mode : forall (len vm a c p : V), PortSplit V R same eq (Region len vm a c p))
+    (enter : forall (len vm a c p : V), LCOffer (publish vm c top same less
+      (Region len vm a c p) (resume c len p unexpected a))) =>
+    let layout := lcLayoutCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      map load register mount check page banks archive cfg;
+    let fault := stop unexpected;
+    let code := fun (rc : V) => eq rc z fault (lt (lit lc0x4) rc fault (ret (sat rc one)));
+    let other := fun (len c p : V) => rtc z (fun (n : V) => lt (lit lc0xff) n fault (drive c p len clock code));
+    let ordinary := fun (len vm a c p : V) => peer kvm vm c len top
+      (fun (rc : V) => eq rc one (resume c len p unexpected a) absent);
+    let dispatch := fun (len vm a c p : V) => eq z z (ordinary len vm a c p) (other len c p);
+    let choose := fun (len vm a c p : V) (lo : less p err) (good : nz p) =>
+      let P := Region len vm a c p;
+      let single := ordinary len vm a c p;
+      mode len vm a c p z z single (other len c p)
+        (fun (h : same z z) => enter len vm a c p (P single)
+          (peerOK kvm vm c len top same less P (resume c len p unexpected a) absent yes nonzero fits))
+        (fun (h : PortNot (same z z)) => h zero (P (other len c p)));
+    let area := fun (len vm a c : V) => map len one c (fun (p : V) =>
+      lt p err (eq p z absent (dispatch len vm a c p)) absent);
+    let interrupt := fun (len vm a c : V) => pic c (fun (v : V) => eq v z absent (area len vm a c));
+    let prepare := fun (len vm a c : V) => registers kvm c (fun (v : V) => eq v z absent (interrupt len vm a c));
+    let pass := soloContinue V R same less eq lt absent z;
+    let enable := fun (len vm a c : V) (ok : fd c) =>
+      pass (Cpu len vm a c) (Reg len vm a c) (registers kvm c) (regs len vm a c) (interrupt len vm a c)
+        (pass (Reg len vm a c) (Irq len vm a c) (pic c) (irq len vm a c) (area len vm a c)
+          (lcMapped V R same less eq lt absent z err (Irq len vm a c) (Region len vm a c) (map len one c)
+            (region len vm a c) (dispatch len vm a c) (choose len vm a c)));
+    let vcpu := fun (len vm a : V) => ioctl vm (lit lc0xae41)
+      (fun (c : V) => lt max c absent (prepare len vm a c));
+    let processor := fun (len vm a : V) (ok : nz a) => lcAtMost V R same less eq lt absent max
+      (Mounted len vm a) (Cpu len vm a) (ioctl vm (lit lc0xae41)) (cpu len vm a) (prepare len vm a) (enable len vm a);
+    let pages := fun (len vm : V) => layout vm kernel top size z
+      (fun (a : V) => eq a z reject (vcpu len vm a));
+    let install := fun (len vm : V) =>
+      let op := layout vm kernel top size z;
+      let local := LCGate V R same less eq lt reject nz (Platform len vm) (Mounted len vm) op;
+      let grant := layoutOK len vm local (soloLayoutChecked V R lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        map load register mount check page banks archive cfg vm kernel top size same less reject
+        (Platform len vm) (Mounted len vm) zero);
+      lcNonzero V R same less eq lt reject z (Platform len vm) (Mounted len vm) op grant (vcpu len vm) (processor len vm);
+    let machine := fun (len vm : V) => platform vm z (fun (v : V) => eq v z absent (pages len vm));
+    let platformOK := fun (len vm : V) (ok : fd vm) =>
+      pass (Created len vm) (Platform len vm) (platform vm z) (setup len vm) (pages len vm) (install len vm);
+    let new := fun (len : V) => ioctl kvm (lit lc0xae01) (fun (vm : V) => lt max vm absent (machine len vm));
+    let launch := fun (len : V) (lo : PortNot (less len min)) (hi : PortNot (less cap len)) =>
+      lcAtMost V R same less eq lt absent max (Length len) (Created len) (ioctl kvm (lit lc0xae01))
+        (create len) (machine len) (platformOK len);
+    lcRange V R same less eq lt absent min cap Start Length (ioctl kvm (lit lc0xae04)) length new launch
