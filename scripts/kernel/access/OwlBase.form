@@ -1,0 +1,35 @@
+import OpenBase
+import MapBand
+import MapDirect
+
+# Access bits are read at *every* visited level. Only the two high
+# words allowed by the format occur in the installed trees, so a zero
+# high word is precisely the absence of NX there.
+def OwField : Type := Nat -> Nat -> Bit
+def owP : OwField := fun (t h : Nat) => beq (bit0 t) one
+def owW : OwField := fun (t h : Nat) => beq (bit0 (half t)) one
+def owU : OwField := fun (t h : Nat) => beq (bit0 (half (half t))) one
+def owX : OwField := fun (t h : Nat) => isZero h
+def owMeet (take : OwField) : OpUse := fun (p : Nat) (wide : Bit) (a b c d e f g h : Nat) =>
+  bval (andB (take a b) (andB (take c d) (andB (take e f) (pick Bit wide yes (take g h)))))
+def owPhysical : OpUse := fun (p : Nat) (wide : Bit) (a b c d e f g h : Nat) => p
+def owDepth : OpUse := fun (p : Nat) (wide : Bit) (a b c d e f g h : Nat) => pick Nat wide three four
+
+def owWritable (x : Nat) : Bit := notB (rzLess x gjRw)
+def owCode (x : Nat) : Bit := andB (notB (rzLess x rzCode)) (rzLess x rzRo)
+def OwVisit (p : Nat) (run : OpUse -> Nat) (n : Nat) (w e : Bit) : Prop :=
+  And (Eq Nat (run owPhysical) p) (And (Eq Nat (run owDepth) n)
+    (And (Eq Nat (run (owMeet owP)) one) (And (Eq Nat (run (owMeet owU)) zero)
+      (And (Eq Nat (run (owMeet owW)) (bval w)) (Eq Nat (run (owMeet owX)) (bval e))))))
+def OwPage (r : Nat) (m : SpMap) (a x n : Nat) (e : Bit) : Prop :=
+  And (Eq Nat (maReal r m a) x) (OwVisit x (opWalk r m a) n (owWritable x) e)
+def owHighCost (x : Nat) : Nat := pick Nat (rzLess x asFloor) four three
+def OwLayout (r : Nat) (m : SpMap) : Prop :=
+  And (forall (x : Nat), Lt x asFloor -> OwPage r m x x four (owCode x))
+    (forall (x : Nat), Lt x gjPages -> OwPage r m (add gjHigh x) x (owHighCost x) no)
+
+def OwGrant (r : Nat) (m : SpMap) (w : Bit) (j : Nat) : Prop :=
+  let run := opWalk r m j;
+  And (Eq Nat (run owPhysical) (maReal r m j))
+    (And (Eq Nat (run (owMeet owP)) one) (And (Eq Nat (run (owMeet owU)) zero)
+      (Holds w -> And (Eq Nat (run (owMeet owW)) one) (Eq Nat (run (owMeet owX)) zero))))

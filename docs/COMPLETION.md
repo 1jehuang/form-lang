@@ -167,6 +167,12 @@ requirements below.
     destinations, denial and the linked meter. Carry physical tables,
     interrupt gates and stack readbacks through the first compiled spill.
     This uses pre-issue translation and is not a TLB or hardware model.
+  - [x] [Fresh kernel walks](OS-PROOF.md#when-does-the-physical-translation-proof-stop):
+    walk both kernel windows from the root and physical bytes, prove
+    effective permissions and linked text fetch after one or two spills,
+    and locate first denial or loss of the installed layout. For a table
+    mismatch identify a changed byte and its last writer. This is not an
+    invalidation, accessed/dirty-bit or fault-delivery theorem.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
 - [ ] M2.5 Verify live allocator, process and tenant tables and resource ownership.

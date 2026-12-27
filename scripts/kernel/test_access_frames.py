@@ -128,6 +128,9 @@ def MxSim : Prop := Slab
 def MappedOS (h a : Slab) : Prop := Slab
 def NxDispatch : Prop := Slab
 def NexusOS (h s : Slab) : Prop := Slab
+def OxCheck : Prop := Slab
+def OiInstall : Prop := Slab
+def OrbitOS (h s : Slab) : Prop := Slab
 def LwReset : Prop := Slab
 def LwFoundation : Prop := Slab
 def LwFinish : Prop := Slab
@@ -164,6 +167,11 @@ WORLD = {
     'Node': 'theorem nxDispatch : NxDispatch := ftId\n',
     'Nexus': """theorem nexusOS (h s : Slab) (installed : MappedOS h s)
   (dispatch : NxDispatch) : NexusOS h s := ftId
+""",
+    'Optic': 'theorem oxCheck : OxCheck := ftId\n',
+    'Onset': 'theorem oiInstall : OiInstall := ftId\n',
+    'Orbit': """theorem orbitOS (h s : Slab) (port : GePort s) (old : NexusOS h s)
+  (check : OxCheck) (install : OiInstall) : OrbitOS h s := ftId
 """,
 }
 JOBS = ('CheckedKernel', 'InstalledPort', 'Admission', 'Tables',
@@ -218,12 +226,13 @@ class AccessFrames(unittest.TestCase):
         host = ' @slabPair @slabPair @HimBlock0 * @HimBlock17 * * @HimBlock93 *'
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
-                         '@nexusOS' + host + ' *' + root.rstrip() + ' @mappedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
+                         '@orbitOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
+                         ' @nexusOS' + host + ' *' + root.rstrip() + ' @mappedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @joinedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @installedOS' + ''.join(f' @imBlock{i} *' for i in UNITS) +
                          ' @admittedPort' + args + ' *' + extra + ' * @admittedHost @HimBlock0 * @HimBlock17 * @HimBlock93 *' +
                          ' @lmUnit0 * @lmUnit17 * @lmUnit93 * * @launchHost * @installedLift *' +
-                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * * @mxLaw * @mxReset * @mxSim * * @nxDispatch * : @NexusOS' + host + ' *' + root.rstrip() + '\n')
+                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * * @mxLaw * @mxReset * @mxSim * * @nxDispatch * * @oxCheck * @oiInstall * : @OrbitOS' + host + ' *' + root.rstrip() + '\n')
 
     def test_closed(self):
         # Replay the exact postfix output as explicit closed Form applications.
@@ -320,6 +329,20 @@ class AccessFrames(unittest.TestCase):
             'March': [('MxLaw', 'MxReset'), ('mxLaw :', 'mxLaw (x : Slab) :')],
             'Mast': [('MxReset', 'MxSim'), ('mxReset :', 'mxReset (x : Slab) :')],
             'Muse': [('MxSim', 'MxLaw'), ('mxSim :', 'mxSim (x : Slab) :')],
+            'Optic': [('OxCheck', 'OiInstall'), ('oxCheck :', 'oxCheck (x : Slab) :')],
+            'Onset': [('OiInstall', 'OxCheck'), ('oiInstall :', 'oiInstall (x : Slab) :')],
+            'Orbit': [(pred + ' h s', pred + ' ' + trees)
+                      for pred in ('NexusOS', 'OrbitOS')
+                      for trees in ('s h', 'ftId s', 'h ftId', 'h h', 's s')] + [
+                ('GePort s', 'GePort h'), ('GePort s', 'GePort (slabPair s h)'),
+                ('NexusOS', 'MappedOS'), ('OrbitOS', 'NexusOS'),
+                ('(h s : Slab)', '(h : KrBundle) (s : Slab)'),
+                ('(h s : Slab)', '(h : Slab) (s : KrBundle)'),
+                ('(port : GePort s)', ''), ('(old : NexusOS h s)', ''),
+                ('(check : OxCheck)', ''), ('(install : OiInstall)', ''),
+                ('OxCheck', 'OiInstall'), ('OiInstall', 'OxCheck'),
+                ('(port : GePort s) (old : NexusOS h s)', '(old : NexusOS h s) (port : GePort s)'),
+                ('(check : OxCheck) (install : OiInstall)', '(install : OiInstall) (check : OxCheck)')],
             'Node': [('NxDispatch', 'MxSim'), ('nxDispatch :', 'nxDispatch (x : Slab) :')],
             'Nexus': [(pred + ' h s', pred + ' ' + trees)
                       for pred in ('MappedOS', 'NexusOS')
@@ -350,10 +373,10 @@ class AccessFrames(unittest.TestCase):
                       ('WorldOS h a', 'WorldOS a h'), ('WorldOS h a', 'WorldOS h h')],
         }
         for job, source in WORLD.items():
-            reason = {'Nexus': 'wrong interleaving type', 'Host': 'wrong launcher application', 'Maple': 'wrong mapped type', 'World': 'wrong world type'}.get(
+            reason = {'Orbit': 'wrong paging type', 'Nexus': 'wrong interleaving type', 'Host': 'wrong launcher application', 'Maple': 'wrong mapped type', 'World': 'wrong world type'}.get(
                 job, 'wrong launcher argument ' + source.split()[1])
             self.check_job(job, COMMON)
-            self.bind({'Nexus': 'missing interleaving application', 'Host': 'missing launcher proof', 'Maple': 'missing mapped application', 'World': 'missing world application'}.get(job, reason))
+            self.bind({'Orbit': 'missing paging application', 'Nexus': 'missing interleaving application', 'Host': 'missing launcher proof', 'Maple': 'missing mapped application', 'World': 'missing world application'}.get(job, reason))
             for old, new in [('theorem', 'def'), *changes[job]]:
                 with self.subTest(job=job, old=old):
                     self.check_job(job, COMMON + source.replace(old, new))
@@ -363,8 +386,19 @@ class AccessFrames(unittest.TestCase):
             self.bind('incompatible declaration LmHost')
             self.check_job(job, COMMON + source)
 
+    def test_orbit_provenance(self):
+        for left, right in [('Optic', 'Onset'), ('Nexus', 'Orbit')]:
+            self.check_job(left, COMMON + WORLD[right])
+            self.check_job(right, COMMON + WORLD[left])
+            self.bind('missing interleaving application' if left == 'Nexus' else 'wrong launcher argument oxCheck')
+            for job in (left, right):
+                self.check_job(job, COMMON + WORLD[job])
+
     def test_mapped_stale(self):
-        for job, pred in [('Node', 'NxDispatch'), ('Nexus', 'NxDispatch'),
+        for job, pred in [('Optic', 'OxCheck'), ('Onset', 'OiInstall'),
+                          ('Orbit', 'OxCheck'), ('Orbit', 'OiInstall'), ('Orbit', 'GePort (a : Slab)'),
+                          ('Orbit', 'NexusOS (h s : Slab)'), ('Orbit', 'OrbitOS (h s : Slab)'),
+                          ('Node', 'NxDispatch'), ('Nexus', 'NxDispatch'),
                           ('Nexus', 'MappedOS (h a : Slab)'), ('Nexus', 'NexusOS (h s : Slab)'),
                           ('March', 'MxLaw'), ('Mast', 'MxReset'), ('Muse', 'MxSim'),
                           ('Maple', 'MappedOS (h a : Slab)'), ('Maple', 'WorldOS (h a : Slab)')]:

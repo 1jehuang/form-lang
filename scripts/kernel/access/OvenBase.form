@@ -1,0 +1,47 @@
+import OilNext
+import OilLoaded
+import OwlLayout
+import GlobalFetch
+
+# Walk physical RAM before reading each byte. A decoder over the
+# protected bytes therefore sees the very instruction strings at all
+# linked sites, not just at the entry point or on aligned fetches.
+def oxRead (r : Nat) (m : SpMap) : SpMap := fun (p : Nat) => m (opWalk r m p owPhysical)
+def OxReach (l : SiImage) : Prop := forall (j : Nat), Lt j (sySize l) ->
+  And (Le rzCode (add gePC j)) (Lt (add gePC j) rzRo)
+def OxFetch (l : SiImage) (r : Nat) (m : SpMap) : Prop :=
+  forall (j : Nat), Lt j (sySize l) -> let p := add gePC j;
+    OwVisit p (opWalk r m p) four no yes
+def OxText (l : SiImage) (r : Nat) (x : SpConfig) : Prop :=
+  let m := gaRam x;
+  And (OxFetch l r m) (GbFetch gePC l (oxRead r m))
+
+def OxAfter (d : DdFetch) (i : SeImage) (plan : LrActions) (x : SpConfig) : Prop :=
+  forall (v : LoView) (root : GxPublic Nat), Eq Nat (ocRoot root x) obRoot ->
+  forall (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) (n : Nat),
+    let irq := gxPublic Bit en;
+    let p := mdGate v root;
+    let s := mdRun d p root dev irq send;
+    let t := mdRun d gvAll root dev irq send;
+    let l := seLink gePC i;
+    let bill := mdLedger l plan p root dev irq send;
+    let a := mdAsk d root dev irq send;
+    let j := vsScan t (ocTest v root a t) n x;
+    And (OaReport d i s t bill a v root x n j)
+      (forall (k : Nat), Le k j -> let y := gvAfter t x k; OxText l (ocRoot root y) y)
+
+def OxProof (d : DdFetch) (i : SeImage) (plan : LrActions) : Prop :=
+  forall (x : SpConfig), OiAt d i plan x ->
+    And (OxText (seLink gePC i) (ocRoot msRoot x) x) (OxAfter d i plan x)
+
+def OxFields (x : Nat) : Prop :=
+  And (Le (obFlags x) three) (And (Eq Nat (obFlags x) three -> Le gjRw x)
+    (And (Eq Nat (rzHigh x) zero -> And (Le rzCode x) (Lt x rzRo))
+      (And (Holds (owWritable x) -> Le gjRw x) (Holds (owCode x) ->
+        And (Le rzCode x) (And (Lt x rzRo) (Eq Bit (owWritable x) no))))))
+
+def OxCounts : Prop := And (Eq Nat (siLength okFixed) ib0a)
+  (And (Eq Nat rzPages (mul two obFan)) (Eq Nat (add (siLength okFixed) (add rzPages rzHuge)) (alLit 0xa08)))
+
+def OxCheck : Prop := And OaBuild (And (forall (m : SpMap), RxContents m -> OpAperture m)
+  (And (forall (x : Nat), OxFields x) OxCounts))

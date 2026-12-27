@@ -77,7 +77,7 @@ require_terms() {
     shift
     local job=${root_file%.form} size count
     case $job in
-        Host|Launch|Lift|Crest|Origin|Landing|World|March|Mast|Muse|Maple|Node|Nexus|Fuse[0-9]*|CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
+        Host|Launch|Lift|Crest|Origin|Landing|World|March|Mast|Muse|Maple|Node|Nexus|Optic|Onset|Orbit|Fuse[0-9]*|CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
             # --proof-frame always produces the checked term tape, not
             # just a replayed log. Bound its binary envelope independently.
             "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
@@ -448,6 +448,14 @@ awk -v root=node -f "$here/Cut.awk" > Node.form
 require_terms Node.form nxDispatch
 awk -v root=nexus -f "$here/Cut.awk" > Nexus.form
 require_terms Nexus.form nexusOS
+# Derive active translation from actual table bytes separately from
+# the prefix and boot continuations, then bind both to the same trees.
+awk -v root=optic -f "$here/Cut.awk" > Optic.form
+require_terms Optic.form oxCheck
+awk -v root=onset -f "$here/Cut.awk" > Onset.form
+require_terms Onset.form oiInstall
+awk -v root=orbit -f "$here/Cut.awk" > Orbit.form
+require_terms Orbit.form orbitOS
 awk -f "$here/Providers.awk" units all.units > providers
 mapfile -t groups < providers
 (( ${#groups[@]} + 1 == $(wc -l < units) ))
@@ -522,8 +530,9 @@ awk -v launcher=launcher/units -f "$here/Bind.awk" units CheckedKernel.shape Ins
     Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Wash.shape Spring.shape Bend.shape Brook.shape Bay.shape Wave.shape Hoist.shape Quartz.shape Jet.shape Routes.shape Kite.shape Jetway.shape Kestrel.shape Keep.shape Bridge.shape \
     Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Jade.shape Whole.shape \
     Host.shape Launch.shape Lift.shape Crest.shape Origin.shape Landing.shape World.shape \
-    March.shape Mast.shape Muse.shape Maple.shape Node.shape Nexus.shape "${shapes[@]}" "${jewels[@]}" "${fuses[@]}" > application
+    March.shape Mast.shape Muse.shape Maple.shape Node.shape Nexus.shape Optic.shape Onset.shape Orbit.shape "${shapes[@]}" "${jewels[@]}" "${fuses[@]}" > application
 [[ $(wc -l < application) == 3 ]]
+printf 'Form: orbitOS walks kernel text and data from physical tables, checks two spill endpoints and locates first refusal or translation change\n'
 printf 'Form: nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, first refused offer and two-entry reset witness\n'
 printf 'Form: mappedOS applied to the same launcher and guest; physical issue and tariff histories through first refusal, unrestricted boot through the argument spill\n'
 printf 'Form: joinedOS applied at 38 launcher slabs and %d guest slabs, 166 ticks from successful profile to four-segment load, same RAM at reset, entry and guard history\n' "${#shapes[@]}"

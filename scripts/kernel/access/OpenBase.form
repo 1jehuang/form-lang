@@ -1,0 +1,40 @@
+import OpenTable
+import OrderFlags
+
+# A fold over the three or four words actually read. The observer gets
+# physical address, page size (yes = 2 MiB), then the complete pairs of
+# tag and high word from the root down. An absent fourth level yields
+# zeros. This is the installed format, not a decoder for other formats.
+def OpUse : Type := Nat -> Bit -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat
+
+def opFinish (m : SpMap) (l d e b t h u v w y : Nat) (k : OpUse) : Nat :=
+  let leaf := obWord m b l;
+  pick Nat (beq w obWide)
+    (k (add b e) yes t h u v w y zero zero)
+    (k (add (obFrame leaf) d) no t h u v w y (obTag leaf) (obHi leaf))
+
+def opDir (m : SpMap) (j l d e b t h u v : Nat) (k : OpUse) : Nat :=
+  let dir := obWord m b j;
+  opFinish m l d e (obFrame dir) t h u v (obTag dir) (obHi dir) k
+
+def opGroup (m : SpMap) (i j l d e b t h : Nat) (k : OpUse) : Nat :=
+  let table := obWord m b i;
+  opDir m j l d e (obFrame table) t h (obTag table) (obHi table) k
+
+def opRoot (r : Nat) (m : SpMap) (p i j l d e : Nat) (k : OpUse) : Nat :=
+  let top := obWord m r p;
+  opGroup m i j l d e (obFrame top) (obTag top) (obHi top) k
+
+def opWalk (r : Nat) (m : SpMap) (a : Nat) (k : OpUse) : Nat :=
+  opRoot r m (obI a) (obJ a) (obK a) (obL a) (natMod a rzTiny) (natMod a rzChunk) k
+
+def OpResult (m : SpMap) (a x : Nat) (big : Bit) (t h u v w y f g : Nat) : Prop :=
+  forall (k : OpUse), Eq Nat (opWalk obRoot m a k) (k x big t h u v w y f g)
+def OpSmall (m : SpMap) (a x t y : Nat) : Prop :=
+  OpResult m a x no t zero t zero three y (obFlags x) (rzHigh x)
+def OpLarge (m : SpMap) (a x : Nat) : Prop :=
+  OpResult m a x yes three zero three zero obWide rzNx zero zero
+
+def OpLine (m : SpMap) (x y b : Nat) : Prop :=
+  And (ObValue (obWord m b (obK x)) (odLeaf (obDir x)) three y)
+  (ObValue (obWord m (odLeaf (obDir x)) (obL x)) (rzPhys (obPage x)) (obFlags x) (rzHigh x))

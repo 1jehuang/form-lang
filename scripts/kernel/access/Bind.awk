@@ -76,6 +76,10 @@ BEGIN {
     jobs[++roots]="Maple"; mapleJob=roots
     argument("Node","nxDispatch","@NxDispatch")
     jobs[++roots]="Nexus"
+    nexusJob=roots
+    argument("Optic","oxCheck","@OxCheck")
+    argument("Onset","oiInstall","@OiInstall")
+    jobs[++roots]="Orbit"
     windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
     label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
 }
@@ -206,6 +210,11 @@ function hostProof(   u,i,closeT) {
 }
 # The dependent binders count both image trees. In particular GePort,
 # WholeOS and the second WorldOS index must name the very same guest.
+function orbit(   u) {
+    if (found["orbitOS"]!=job) fail("missing paging application")
+    u="@Slab [ @Slab [ @GePort v1 * [ @NexusOS v3 * v2 * [ @OxCheck [ @OiInstall [ @OrbitOS v6 * v5 * ] ] ] ] ] ]"
+    if (typeOf("orbitOS")!="orbitOS T " u) fail("wrong paging type")
+}
 function nexus(   u) {
     if (found["nexusOS"]!=job) fail("missing interleaving application")
     u="@Slab [ @Slab [ @MappedOS v2 * v1 * [ @NxDispatch [ @NexusOS v4 * v3 * ] ] ] ]"
@@ -261,11 +270,13 @@ function finish(   i,id,w) {
         joined()
     } else if (job==mapleJob) {
         mapped()
+    } else if (job==nexusJob) {
+        nexus()
     } else if (job<roots) {
         w=exportName[job]
         if (found[w]!=job || typeOf(w)!=w " T " domainOf[w]) fail("wrong launcher argument " w)
     } else if (job==roots) {
-        nexus()
+        orbit()
     } else if (job>roots+2*n) {
         id=hid[job-roots-2*n]; w="lmUnit" id
         if (found["HimBlock" id]!=job || found[w]!=job) fail("missing launcher provider " id)
@@ -342,7 +353,10 @@ END {
         for (i=1;i<=n;i++) printf " %s *",proof[i]
         print " : @" goal[j] " " tree(1,n,1) " *"
     }
-    printf "@nexusOS %s * %s * ",hostTree(1),tree(1,n,1)
+    printf "@orbitOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    printf " * @nexusOS %s * %s * ",hostTree(1),tree(1,n,1)
     printf "@mappedOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " %s *",proof[i]
@@ -375,5 +389,5 @@ END {
     for (i=1;i<=nh;i++) printf " @lmUnit%s *",hid[i]
     printf " * @launchHost * @installedLift * @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish *"
     printf " * @mxLaw * @mxReset * @mxSim *"
-    print " * @nxDispatch * : @NexusOS " hostTree(1) " * " tree(1,n,1) " *"
+    print " * @nxDispatch * * @oxCheck * @oiInstall * : @OrbitOS " hostTree(1) " * " tree(1,n,1) " *"
 }

@@ -1323,6 +1323,652 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
                     finally:
                         path.write_text(source)
 
+    def test_paging_radix_controls(self):
+        for module, proof, owner, sites, reject in (
+            ('Bound', 'obBound', 'natDiv', (
+                ('divR n m', 'divR m n'), ('divR n m', 'divR n n')), 'div_mod'),
+            ('Flags', 'obFlagsOK', 'rzOrValue', (
+                ('half x', 'x'), ('add x two', 'add x one')), 'obfWrite'),
+            ('Count', 'obTwo', 'obFan', (('0x200', '0x100'),), None),
+            ('Count', 'obStep', 'rzTiny', (('0x1000', '0x800'),), None),
+            ('Linear', 'obLinear', 'rzCell', (
+                ('mul i eight', 'mul i four'), ('mul i eight', 'i'),
+                ('add b', 'add i')), 'oblOffset'),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Orbit' + module, proof, owner, *sites[0], more=sites[1:],
+                          reject=reject)
+
+    def test_paging_radix_wiring(self):
+        # Concrete mismatches here normalize large page offsets or divisions.
+        # Check each original closure first, then abstract only the operands.
+        for module, proof, owner, params, expected, sites in (
+            ('Large', 'obLarge', 'rzPage',
+             '(add mul : Nat -> Nat -> Nat) (rzFirst rzChunk : Nat)',
+             'add rzFirst (mul i rzChunk)', (
+                 ('mul i rzChunk', 'mul i rzFirst'), ('add rzFirst', 'add rzChunk'))),
+            ('Flags', 'obFlagsOK', 'obFlags',
+             '(rzLess : Nat -> Nat -> Bit) (gjRw one three : Nat)',
+             'pick Nat (rzLess p gjRw) one three', (
+                 ('one three', 'three one'), ('one three', 'one one'),
+                 ('rzLess p gjRw', 'rzLess gjRw p'))),
+            ('Radix', 'obDirectory', 'obPage',
+             '(natDiv : Nat -> Nat -> Nat) (rzTiny : Nat)', 'natDiv a rzTiny', (
+                 ('a rzTiny', 'rzTiny a'), ('natDiv a rzTiny', 'a'))),
+            ('Radix', 'obDirectory', 'obDir',
+             '(natDiv : Nat -> Nat -> Nat) (rzChunk : Nat)', 'natDiv a rzChunk', (
+                 ('a rzChunk', 'rzChunk a'), ('natDiv a rzChunk', 'a'))),
+            ('Word', 'obDecode', 'ObValue',
+             '(obFrame obTag obHi : Nat -> Nat)',
+             'And (Eq Nat (obFrame e) base) (And (Eq Nat (obTag e) flags) (Eq Nat (obHi e) high))', (
+                 ('(And (Eq Nat (obTag e) flags) (Eq Nat (obHi e) high))', '(Eq Nat (obTag e) flags)'),
+                 ('(And (Eq Nat (obTag e) flags) (Eq Nat (obHi e) high))', '(Eq Nat (obHi e) high)'))),
+            ('Word', 'obDecode', 'obFrame',
+             '(rzPhys obPage obLo : Nat -> Nat)', 'rzPhys (obPage (obLo e))', (
+                 ('obLo e', 'e'), ('rzPhys (obPage (obLo e))', 'obPage (obLo e)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Orbit' + module, proof, owner, *sites[0],
+                          factory=(params, expected), more=sites[1:])
+
+    def test_paging_decode_controls(self):
+        for module, proof, owner, old, new, reject in (
+            ('Prefix', 'odPrefix', 'odUpper', '0x100', '0x101', 'odpTop'),
+            ('Chunk', 'odcTag', 'obWide', '0x83', '0x3', 'odcTag'),
+            ('End', 'odHuge', 'obTop', '0x600', '0x601', 'obLimit'),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Order' + module, proof, owner, old, new, reject=reject)
+
+    def test_paging_decode_operands(self):
+        # Concrete mismatches can normalize entire RAM words. Check the same
+        # calls with symbolic operands, retaining each consuming proof.
+        word = ('(srLoad : SpMap -> Nat -> Nat -> Nat) (rzCell : Nat -> Nat -> Nat) (eight : Nat)',
+                'srLoad m (rzCell b i) eight')
+        for module, proof, owner, factory, sites in (
+            ('Parents', 'odParents', 'obWord', word, (
+                ('b i)', 'i b)'), ('eight', 'i'))),
+            ('Pointer', 'odPointer', 'obWord', word, (
+                ('b i)', 'b (succ i))'), ('eight', 'four'))),
+            ('Cell', 'odJoin', 'odNext',
+             ('(add mul : Nat -> Nat -> Nat) (rzTiny : Nat)', 'add base (mul i rzTiny)'), (
+                ('mul i rzTiny', 'mul i eight'), ('mul i', 'mul (succ i)'))),
+            ('Cell', 'odJoinHigh', 'odBranch',
+             ('(odNext : Nat -> Nat -> Nat) (odHigh rzTiny : Nat) (add : Nat -> Nat -> Nat)', 'odNext odHigh i'), (
+                ('odHigh i', 'odHigh (succ i)'), ('odHigh i', 'odHigh zero'), ('odHigh i', '(add odHigh rzTiny) i'))),
+            ('Prefix', 'odPrefix', 'obI',
+             ('(natMod natDiv : Nat -> Nat -> Nat) (obGroup : Nat -> Nat) (obFan : Nat)',
+              'natMod (natDiv (obGroup a) obFan) obFan'), (
+                ('natDiv', 'natMod'), ('obGroup a', 'a'))),
+            ('Rights', 'odRights', 'OdRights',
+             ('(rzLess : Nat -> Nat -> Bit) (gjRw rzCode rzRo : Nat) (rzPhys obPage : Nat -> Nat) (And : Prop -> Prop -> Prop)',
+              'And (Eq Bit (rzLess (rzPhys (obPage x)) gjRw) (rzLess x gjRw)) '
+              '(And (Eq Bit (rzLess (rzPhys (obPage x)) rzCode) (rzLess x rzCode)) '
+              '(Eq Bit (rzLess (rzPhys (obPage x)) rzRo) (rzLess x rzRo)))'), (
+                ('x gjRw', 'x rzRo'), ('x rzCode', 'x gjRw'))),
+            ('Leaf', 'odPage', 'obFlags',
+             ('(rzLess : Nat -> Nat -> Bit) (gjRw rzRo one three : Nat)',
+              'pick Nat (rzLess p gjRw) one three'), (
+                ('p gjRw', 'p rzRo'), ('one three', 'three one'))),
+            ('Chunk', 'odChunk', 'rzPage',
+             ('(add mul : Nat -> Nat -> Nat) (rzFirst rzChunk : Nat)',
+              'add rzFirst (mul i rzChunk)'), (
+                ('mul i', 'mul (succ i)'), ('i rzChunk', 'i rzFirst'))),
+            ('Flags', 'odHi', 'rzHigh',
+             ('(rzLess : Nat -> Nat -> Bit) (rzCode rzRo rzNx zero : Nat)',
+              'pick Nat (rzLess x rzCode) rzNx (pick Nat (rzLess x rzRo) zero rzNx)'), (
+                ('zero rzNx', 'zero zero'), ('x rzCode', 'x rzRo'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Order' + module, proof, owner, *sites[0], factory, more=sites[1:])
+
+    def test_paging_walk_controls(self):
+        # Direct mismatches exhaust conversion through the concrete word loads.
+        # Quantify the read, projections and next fold step, then recheck the
+        # production theorem with the real operations supplied by quay_factory.
+        read = '(obWord : SpMap -> Nat -> Nat -> Nat) (obFrame obTag obHi : Nat -> Nat) '
+        wires = {
+            'opRoot': (read + '(opGroup : SpMap -> ' + 'Nat -> ' * 8 + 'OpUse -> Nat)',
+                       'let top := obWord m r p; opGroup m i j l d e (obFrame top) (obTag top) (obHi top) k'),
+            'opGroup': (read + '(opDir : SpMap -> ' + 'Nat -> ' * 9 + 'OpUse -> Nat)',
+                        'let table := obWord m b i; opDir m j l d e (obFrame table) t h (obTag table) (obHi table) k'),
+            'opDir': (read + '(opFinish : SpMap -> ' + 'Nat -> ' * 10 + 'OpUse -> Nat)',
+                      'let dir := obWord m b j; opFinish m l d e (obFrame dir) t h u v (obTag dir) (obHi dir) k'),
+            'opFinish': (read + '(beq : Nat -> Nat -> Bit) (add : Nat -> Nat -> Nat)',
+                         'let leaf := obWord m b l; pick Nat (beq w obWide) '
+                         '(k (add b e) yes t h u v w y zero zero) '
+                         '(k (add (obFrame leaf) d) no t h u v w y (obTag leaf) (obHi leaf))'),
+        }
+        for module, proof, owner, sites in (
+            ('Root', 'opEntry', 'opRoot', (
+                ('obWord m r p', 'obWord m r i'), ('obWord m r p', 'obWord m p r'), ('obFrame top', 'r'),
+                ('obTag top', 'obHi top'), ('obHi top', 'obTag top'))),
+            ('Pointer', 'opTable', 'opGroup', (
+                ('obWord m b i', 'obWord m b j'), ('obFrame table', 'b'),
+                ('obTag table', 't'), ('obHi table', 'h'))),
+            ('Branch', 'opLevel', 'opDir', (
+                ('obWord m b j', 'obWord m b l'), ('obFrame dir', 'b'),
+                ('obTag dir', 'u'), ('obHi dir', 'v'))),
+            ('Last', 'opTiny', 'opFinish', (
+                ('obWord m b l', 'obWord m b d'), ('obFrame leaf', 'b'),
+                ('obTag leaf', 'w'), ('obHi leaf', 'y'),
+                ('no t h u v w y', 'no t h u v w v'))),
+            ('Last', 'opHuge', 'opFinish', (
+                ('beq w obWide', 'beq u obWide'), ('add b e', 'add b d'),
+                ('yes t h', 'no t h'), ('y zero zero', 'y w zero'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Open' + module, proof, owner, *sites[0], more=sites[1:], factory=wires[owner])
+
+    def test_paging_effective_bits(self):
+        self.pair('OwlAlias', 'owDirect', 'owP', 'bit0 t', 'bit0 (half t)', reject='owaFlags')
+        self.pair('OwlAlias', 'owDirect', 'owW', 'half t', 't', reject='owaFlags')
+        self.pair('OwlLow', 'owSmall', 'owU', 'half (half t)', 'half t', reject='owlSplit')
+        self.pair('OwlLow', 'owSmall', 'owMeet', 'take a b', 'take a g', more=(
+            ('take c d', 'take c g'),
+            ('take e f', 'take e g'),
+            ('take g h', 'take e f'),
+        ), reject='owlSplit')
+        self.pair('OwlHuge', 'owLarge', 'owMeet', 'wide yes', 'wide (take g h)',
+                  reject='owhVisit')
+        self.pair('OwlAlias', 'owDirect', 'owMeet', 'take e f', 'take e d', reject='owaVisit')
+
+    def test_paging_effective_paths(self):
+        self.pair('OwlRecord', 'owVisit', 'theorem owVisit', 'eq owPhysical', 'eq owDepth', more=(
+            ('eq (owMeet owU)', 'eq (owMeet owP)'),
+            ('eq (owMeet owW)', 'eq (owMeet owX)'),
+        ))
+
+        # Abstract costly address arithmetic, keeping each full consumer proof.
+        self.pair('OwlProtect', 'owStore', 'owWritable', 'rzLess x gjRw', 'rzLess gjRw x',
+                  ('(notB : Bit -> Bit) (rzLess : Nat -> Nat -> Bit) (gjRw : Nat)',
+                   'notB (rzLess x gjRw)'))
+        self.pair('OwlFetch', 'owFetch', 'owCode', 'rzLess x rzRo', 'rzLess x rzCode',
+                  ('(andB : Bit -> Bit -> Bit) (notB : Bit -> Bit) (rzLess : Nat -> Nat -> Bit) '
+                   '(rzCode rzRo : Nat)', 'andB (notB (rzLess x rzCode)) (rzLess x rzRo)'),
+                  more=(('rzLess x rzCode', 'rzLess rzCode x'),))
+        self.pair('OwlGrant', 'owGrant', 'OwPage', 'opWalk r m a', 'opWalk r m x',
+                  ('(maReal : Nat -> SpMap -> Nat -> Nat) (opWalk : Nat -> SpMap -> Nat -> OpUse -> Nat) '
+                   '(OwVisit : Nat -> (OpUse -> Nat) -> Nat -> Bit -> Bit -> Prop) (owWritable : Nat -> Bit)',
+                   'And (Eq Nat (maReal r m a) x) (OwVisit x (opWalk r m a) n (owWritable x) e)'),
+                  more=(('maReal r m a', 'maReal r m x'), ('owWritable x', 'owWritable a')))
+        self.pair('OwlSpan', 'owSpan', 'maKernel', 'w a n', 'w n a',
+                  ('(gjKernel : Nat -> Nat -> Nat -> Bit -> Nat -> Nat -> Bit) (gjHigh gjPages gjRw : Nat)',
+                   'gjKernel gjHigh gjPages gjRw w a n'),
+                  more=(('gjRw w', 'gjRw no'), ('gjPages gjRw', 'gjPages gjHigh')))
+        self.pair('OwlLayout', 'owLayout', 'OwLayout', '(add gjHigh x) x', 'x x',
+                  ('(OwPage : Nat -> SpMap -> Nat -> Nat -> Nat -> Bit -> Prop) (add : Nat -> Nat -> Nat) '
+                   '(gjHigh gjPages asFloor : Nat) (owCode : Nat -> Bit) (owHighCost : Nat -> Nat) (Lt : Nat -> Nat -> Prop) (And : Prop -> Prop -> Prop)',
+                   'And (forall (x : Nat), Lt x asFloor -> OwPage r m x x four (owCode x)) '
+                   '(forall (x : Nat), Lt x gjPages -> OwPage r m (add gjHigh x) x (owHighCost x) no)'),
+                  more=(('owHighCost x) no', 'owHighCost x) (owCode x)'),))
+
+    def test_paging_compare(self):
+        # Concrete mismatch normalization exhausts the checker on the page ranges.
+        # Keep each consumer and specialize the symbolic body at its actual inputs.
+        fixed = ('(cons : Nat -> NList -> NList) (val : N -> Nat) '
+                 '(rzkB9 rzkB13 rzkB16 rzkB18 rzkB11 rzkB19 rzkB21 rzkB22 rzkB25 rzkB27 : N)',
+                 'cons (val rzkB9) (cons (val rzkB13) (cons (val rzkB16) (cons (val rzkB18) '
+                 '(cons (val rzkB11) (cons (val rzkB19) (cons (val rzkB21) (cons (val rzkB22) '
+                 '(cons (val rzkB25) (cons (val rzkB27) nil)))))))))')
+        for module, proof, owner, factory, sites in (
+            ('Pair', 'okMatch', 'okWord', None, (
+                ('srLoad u d', 'srLoad m d'), ('srLoad m d', 'srLoad u d'))),
+            ('Row', 'okRowAt', 'okRow', None, (
+                ('rzCell b i', 'rzCell i b'), ('rzCell b i', 'rzCell b (succ i)'))),
+            ('Transfer', 'okComplete', 'okAll', (
+                '(andB : Bit -> Bit -> Bit) (okEach : (Nat -> Bit) -> NList -> Bit) '
+                '(okRow : (Nat -> Bit) -> Nat -> Nat -> Bit) (okFixed : NList) '
+                '(rzSmall rzPages rzLarge rzHuge : Nat)',
+                'andB (okEach f okFixed) (andB (okRow f rzSmall rzPages) (okRow f rzLarge rzHuge))'), (
+                ('okEach f okFixed', 'okEach f nil'),
+                ('rzSmall rzPages', 'rzLarge rzPages'), ('rzLarge rzHuge', 'rzSmall rzHuge'),
+                ('rzSmall rzPages', 'rzSmall rzHuge'), ('rzLarge rzHuge', 'rzLarge rzPages'))),
+            ('Check', 'okCheck', 'okFixed', fixed, (
+                ('rzkB9', 'rzkB13'), ('rzkB11', 'rzkB19'),
+                ('rzkB16', 'rzkB18'), ('rzkB27', 'rzkB25'))),
+            ('Transfer', 'okTransfer', 'okSame', (
+                '(okAll : (Nat -> Bit) -> Bit) (okWord : SpMap -> SpMap -> Nat -> Bit)',
+                'okAll (okWord m u)'), (
+                ('okWord m u', 'okWord m m'), ('okWord m u', 'okWord u u'))),
+            ('Change', 'okChange', 'OkChange', (
+                '(Lt : Nat -> Nat -> Prop) (add : Nat -> Nat -> Nat) (OkSlot : Nat -> Prop) '
+                '(okWord : SpMap -> SpMap -> Nat -> Bit) (Same : Bit -> Bit -> Prop)',
+                'forall (P : Prop), (forall (d i : Nat), OkSlot d -> Lt i eight -> Same (okWord m u d) no -> '
+                '(Eq Nat (u (add d i)) (m (add d i)) -> Falsity) -> P) -> P'), (
+                ('Lt i eight', 'Lt i d'), ('u (add d i)', 'u d'), ('m (add d i)', 'm d'))),
+            ('Final', 'okLast', 'OkLast', (
+                '(maReal : Nat -> SpMap -> SpMap) (mnAfter : Nat -> SpMap -> Nat -> Nat -> Nat -> SpMap) '
+                '(MbFinal : SpMap -> Nat -> Nat -> Nat -> Prop) (add : Nat -> Nat -> Nat)',
+                'let loc := maReal r m; let out := mnAfter r m b n x; forall (P : Prop), '
+                '(forall (i : Nat), MbFinal loc b n i -> Eq Nat (loc (add b i)) p -> '
+                'Eq Nat (u p) (out (add b i)) -> P) -> P'), (
+                ('u p', 'm p'), ('out (add b i)', 'out b'), ('loc (add b i)', 'loc b'))),
+            ('Count', 'okWords', 'okFixed', fixed, (('cons (val rzkB27) nil', 'nil'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Oak' + module, proof, owner, *sites[0], factory=factory, more=sites[1:])
+
+    def test_paging_store_controls(self):
+        self.pair('OceanPost', 'ocPost', 'nsPost', '=> d)', '=> c)')
+
+        # Check the actual specialization, then reject operand errors symbolically
+        # rather than normalizing concrete page walks and RAM comparisons.
+        for module, proof, owner, params, expected, sites in (
+            ('OceanReady', 'ocMove', 'ocMatch',
+             '(andB : Bit -> Bit -> Bit) (beq : Nat -> Nat -> Bit) (ocRoot : GxPublic Nat -> SpConfig -> '
+             'Nat) (okSame : SpMap -> SpMap -> Bit) (gaRam : SpConfig -> SpMap)',
+             'andB (beq (ocRoot root e) (ocRoot root c)) (okSame (gaRam c) (gaRam e))',
+             (('root e)', 'root c)'),
+              ('gaRam e', 'gaRam c'),
+              ('gaRam c', 'gaRam e'),)),
+            ('OceanClear', 'ocClear', 'GvClear',
+             '(Holds : Bit -> Prop) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig)',
+             'forall (i : Nat), Lt i n -> Holds (test (gvAfter s c i))',
+             (('gvAfter s c i', 'gvAfter s c n'),)),
+            ('OceanClear', 'ocAcross', 'ocTest',
+             '(andB : Bit -> Bit -> Bit) (ocPass : LoView -> GxPublic Nat -> GvProbe -> SpConfig -> Bit) '
+             '(ocMatch : GxPublic Nat -> SpConfig -> SpConfig -> Bit) (gvAfter : SpStep -> SpConfig -> '
+             'Nat -> SpConfig)',
+             'andB (ocPass v root a c) (ocMatch root c (gvAfter t c one))',
+             (('gvAfter t c one', 'gvAfter t c zero'),
+              ('root a c)', 'root a (gvAfter t c one))'),)),
+            ('OceanSpan', 'ocHere', 'OcSpan',
+             '(Lt : Nat -> Nat -> Prop) (OcByte : LoView -> Nat -> SpMap -> Bit -> Nat -> Prop) (add : '
+             'Nat -> Nat -> Nat)',
+             'forall (i : Nat), Lt i n -> OcByte v r m w (add a i)',
+             (('add a i', 'add a n'),
+              ('Lt i n', 'Lt i a'),)),
+            ('OceanUser', 'ocOutside', 'MaLeaf',
+             '(adRegion : Nat -> Bit) (maOffset : Nat -> Nat) (gmPhys : SpMap -> Nat -> Nat -> SpMap) '
+             '(GmPage : LoView -> Nat -> SpMap -> Bit -> Nat -> Prop) (maReal : Nat -> SpMap -> SpMap) '
+             '(maSeen : LoView -> LoView) (aiBase : Nat -> Nat) (maMemory : SpMap -> SpMap) (And : Prop '
+             '-> Prop -> Prop) (Holds : Bit -> Prop)',
+             'Holds (adRegion j) -> And (GmPage (maSeen v) r (maMemory m) w (aiBase j)) (Eq Nat (maReal '
+             'r m j) (gmPhys (maMemory m) r (aiBase j) (maOffset j)))',
+             (('maOffset j', 'j'),
+              ('adRegion j', 'adRegion r'),)),
+            ('OceanUser', 'ocOutside', 'GmPage',
+             '(And : Prop -> Prop -> Prop) (Lt Le : Nat -> Nat -> Prop) (asFloor asPage : Nat) '
+             '(GmResident : LoView -> Nat -> SpMap -> Bit -> Nat -> Prop) (gmPhys : SpMap -> Nat -> Nat '
+             '-> SpMap) (gjPages : Nat)',
+             'And (GmResident v root m w p) (forall (j : Nat), Lt j asPage -> And (Le asFloor (gmPhys m '
+             'root p j)) (Lt (gmPhys m root p j) gjPages))',
+             (('asFloor', 'p'),
+              ('Lt j asPage', 'Lt j p'),)),
+            ('OceanWrite', 'ocWrite', 'MbFinal',
+             '(And : Prop -> Prop -> Prop) (Lt : Nat -> Nat -> Prop) (add : Nat -> Nat -> Nat)',
+             'And (Lt i k) (forall (j : Nat), Lt i j -> Lt j k -> Eq Nat (loc (add a j)) (loc (add a i)) '
+             '-> Falsity)',
+             (('loc (add a j)', 'add a j'),
+              ('Lt i j', 'Lt j i'),)),
+            ('OceanWrite', 'ocWrite', 'OcWriting',
+             '(And : Prop -> Prop -> Prop) (add : Nat -> Nat -> Nat) (maReal : Nat -> SpMap -> SpMap) '
+             '(mnAfter : Nat -> SpMap -> Nat -> Nat -> Nat -> SpMap) (OwGrant : Nat -> SpMap -> Bit -> '
+             'Nat -> Prop) (okWord : SpMap -> SpMap -> Nat -> Bit) (MbFinal : SpMap -> Nat -> Nat -> Nat '
+             '-> Prop) (asFloor : Nat) (OkSlot : Nat -> Prop)',
+             'let p := add cell i; let a := add d j; let loc := maReal r m; And (OkSlot cell) (And (Lt i '
+             'eight) (And (Same (okWord m u cell) no) (And (Eq Nat (u p) (m p) -> Falsity) (And (Lt p '
+             'asFloor) (And (MbFinal loc d n j) (And (Eq Nat (loc a) p) (And (Eq Nat (u p) (mnAfter r m '
+             'd n x a)) (And (Holds (v p)) (OwGrant r m yes a)))))))))',
+             (('add cell i', 'add cell j'),
+              ('maReal r m', 'maReal r u'),
+              ('mnAfter r m d n x a', 'mnAfter r m d n x p'),)),
+            ('OceanDamage', 'ocDamage', 'ocRoot',
+             '(zero : Nat)',
+             'gxPublic Nat root c',
+             (('gxPublic Nat root c', 'zero'),)),
+            ('OceanDamage', 'ocDamage', 'OcDamage',
+             '(gvTry : MeTag -> Nat -> Nat -> Nat -> GvAsk) (MnStore : Nat -> SpMap -> SpMap -> Nat -> '
+             'Nat -> Nat -> Prop) (OcWriting : LoView -> Nat -> SpMap -> SpMap -> Nat -> Nat -> Nat -> '
+             'Nat -> Nat -> Nat -> Prop) (meWrite : MeTag -> Nat -> Nat)',
+             'forall (G : Prop), (forall (t : MeTag) (a d k x cell i j : Nat), Eq GvAsk q (gvTry t a d '
+             'k) -> MnStore r m u d (meWrite t k) x -> OcWriting v r m u d (meWrite t k) x cell i j -> '
+             'G) -> G',
+             (('gvTry t a d k', 'gvTry t d a k'),)),
+            ('OceanPlace', 'ocLimit', 'OkSlot',
+             '(Holds : Bit -> Prop)',
+             'forall (f : Nat -> Bit), Holds (okAll f) -> Holds (f d)',
+             (('f d)', 'f (succ d))'),)),
+            ('OceanTen', 'ocFixed', 'okFixed',
+             '(cons : Nat -> NList -> NList) (val : N -> Nat) (rzkB9 rzkB13 rzkB16 rzkB18 rzkB11 rzkB19 '
+             'rzkB21 rzkB22 rzkB25 rzkB27 : N)',
+             'cons (val rzkB9) (cons (val rzkB13) (cons (val rzkB16) (cons (val rzkB18) (cons (val '
+             'rzkB11) (cons (val rzkB19) (cons (val rzkB21) (cons (val rzkB22) (cons (val rzkB25) (cons '
+             '(val rzkB27) nil)))))))))',
+             (('rzkB9', 'rzkB13'),)),
+            ('OceanRows', 'ocRows', 'rzCell',
+             '(add mul : Nat -> Nat -> Nat)',
+             'add b (mul i eight)',
+             (('mul i eight', 'mul b eight'),)),
+            ('OceanWrite', 'ocCap', 'okAll',
+             '(andB : Bit -> Bit -> Bit) (okRow : (Nat -> Bit) -> Nat -> Nat -> Bit) (rzSmall rzLarge : '
+             'Nat) (okEach : (Nat -> Bit) -> NList -> Bit) (okFixed : NList) (rzPages rzHuge : Nat)',
+             'andB (okEach f okFixed) (andB (okRow f rzSmall rzPages) (okRow f rzLarge rzHuge))',
+             (('rzSmall rzPages', 'rzLarge rzPages'),)),
+        ):
+            with self.subTest(owner=owner):
+                self.pair(module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_paging_monitor_controls(self):
+        # Use symbolic operands where unfolding the machine exhausts the checker.
+        # pair also checks the original closure and its concrete specialization.
+        wires = {
+            'OaEvery': (
+                '(Le : Nat -> Nat -> Prop) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (MkFree : DdFetch '
+                '-> SeImage -> SpStep -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> '
+                'Nat -> Prop) (OaStep : LoView -> GxPublic Nat -> GvProbe -> SpStep -> SpConfig -> Prop)',
+                'forall (k : Nat), Le k j -> And (MkFree d i s t bill a v root c k) (OaStep v root a t (gvAfter '
+                't c k))',
+            ),
+            'OaStart': (
+                '(Le : Nat -> Nat -> Prop) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (OcReady : '
+                'GxPublic Nat -> SpConfig -> Prop)',
+                'forall (j : Nat), Le j n -> OcReady root (gvAfter t c j)',
+            ),
+            'OaClean': (
+                '(OaStart : GxPublic Nat -> SpStep -> SpConfig -> Nat -> Prop) (GvClear : SpStep -> (SpConfig -> '
+                'Bit) -> SpConfig -> Nat -> Prop) (ocPass : LoView -> GxPublic Nat -> GvProbe -> SpConfig -> '
+                'Bit)',
+                'And (GvClear t (ocPass v root a) c n) (OaStart root t c n)',
+            ),
+            'OaReport': (
+                '(GvEqual : SpStep -> SpStep -> SpConfig -> Nat -> Prop) (Lt : Nat -> Nat -> Prop) (VsLeast : '
+                'SpStep -> (SpConfig -> Bit) -> SpConfig -> Nat -> Nat -> Prop) (ocTest : LoView -> GxPublic Nat '
+                '-> GvProbe -> SpStep -> SpConfig -> Bit) (OaLimit : LoView -> GxPublic Nat -> GvProbe -> '
+                'SpStep -> SpConfig -> Nat -> Nat -> Prop) (OaEvery : DdFetch -> SeImage -> SpStep -> SpStep -> '
+                'SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Nat -> Prop) (OaStop : LoView -> '
+                'GxPublic Nat -> GvProbe -> SpStep -> SpStep -> SpConfig -> Nat -> Nat -> Prop)',
+                'And (VsLeast t (ocTest v root a t) c n j) (And (OaLimit v root a t c n j) (And (GvEqual s t c '
+                'j) (And (OaEvery d i s t bill a v root c j) (Lt j n -> OaStop v root a s t c n j))))',
+            ),
+            'OaStop': (
+                '(GvStopped : SpConfig -> SpTick -> Prop) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+                '(OaLost : LoView -> GxPublic Nat -> GvProbe -> SpConfig -> SpConfig -> Prop) (ocPass : LoView '
+                '-> GxPublic Nat -> GvProbe -> SpConfig -> Bit) (GvAbort : SpConfig -> SpConfig -> Prop)',
+                'let x := gvAfter t c j; let b := ocPass v root a x; Or (And (Same b no) (And (GvStopped x (s '
+                'x)) (GvAbort x (gvAfter s c n)))) (And (Holds b) (OaLost v root a x (gvAfter t x one)))',
+            ),
+            'GvAbort': (
+                '(gaBad : SpConfig -> Bit) (GbuDone : SpConfig -> Prop)',
+                'And (Eq SpState (gvState d) (gvState c)) (And (GbuDone d) (Holds (gaBad d)))',
+            ),
+            'OaLost': (
+                '(ocRoot : GxPublic Nat -> SpConfig -> Nat) (OcDamage : LoView -> Nat -> SpMap -> SpMap -> '
+                'GvAsk -> Prop) (gaRam : SpConfig -> SpMap) (okSame : SpMap -> SpMap -> Bit) (OcReady : '
+                'GxPublic Nat -> SpConfig -> Prop)',
+                'let r := ocRoot root c; let m := gaRam c; let u := gaRam e; let change := Same (okSame m u) '
+                'no; let ne := Eq Nat (ocRoot root e) r -> Falsity; And (OcReady root e -> Falsity) (And (Or ne '
+                'change) (change -> OcDamage v r m u (a c)))',
+            ),
+            'MkFree': (
+                '(MnIssue : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Prop) (GvStopped : '
+                'SpConfig -> SpTick -> Prop) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (gvTest : '
+                'SxPermit -> GvProbe -> SpConfig -> Bit) (mdGate : LoView -> GxPublic Nat -> SxPermit) (spRun : '
+                'SpStep -> Nat -> SpConfig -> SpHistory) (MkStable : LoView -> SpConfig -> SpConfig -> Prop) '
+                '(MkChecked : DdFetch -> SeImage -> SpStep -> SpStep -> GxPublic Nat -> SpConfig -> Prop)',
+                'let end := gvAfter t c n; let test := gvTest (mdGate v root) a; And (Eq SpHistory (spRun t n '
+                'c) (spRun bill n c)) (And (MkStable v c end) (And (MkChecked d i s bill root end) (And (Holds '
+                '(test end) -> MnIssue t a v root end) (Same (test end) no -> GvStopped end (s end)))))',
+            ),
+            'OaStep': (
+                '(OwLayout : Nat -> SpMap -> Prop) (OcPair : LoView -> Nat -> SpMap -> GvAsk -> Prop) (gaRam : '
+                'SpConfig -> SpMap) (ocRoot : GxPublic Nat -> SpConfig -> Nat) (ocPass : LoView -> GxPublic Nat '
+                '-> GvProbe -> SpConfig -> Bit) (MnIssue : SpStep -> GvProbe -> LoView -> GxPublic Nat -> '
+                'SpConfig -> Prop) (obRoot : Nat)',
+                'let m := gaRam c; let r := ocRoot root c; And (OwLayout r m) (Holds (ocPass v root a c) -> And '
+                '(MnIssue t a v root c) (OcPair v r m (a c)))',
+            ),
+            'OaLimit': (
+                '(Lt : Nat -> Nat -> Prop) (vsScan : SpStep -> (SpConfig -> Bit) -> Nat -> SpConfig -> Nat) '
+                '(OaClean : LoView -> GxPublic Nat -> GvProbe -> SpStep -> SpConfig -> Nat -> Prop) (ocTest : '
+                'LoView -> GxPublic Nat -> GvProbe -> SpStep -> SpConfig -> Bit)',
+                'let clean := OaClean v root a t c n; And (Eq Nat j n -> clean) (And (clean -> Eq Nat j n) (Lt '
+                'j n -> forall (k : Nat), Lt j k -> Eq Nat (vsScan t (ocTest v root a t) k c) j))',
+            ),
+        }
+        for module, proof, owner, sites in (
+            ('Scope', 'oaPaths', 'OaEvery', (
+                ('Le k j', 'Lt k j'), ('gvAfter t c k', 'gvAfter s c k'))),
+            ('Hold', 'oaHold', 'OaStart', (
+                ('Le j n', 'Lt j n'), ('gvAfter t c j', 'gvAfter t c n'))),
+            ('Back', 'oaBack', 'OaClean', (
+                ('OaStart root t c n', 'OaStart root t c zero'),)),
+            ('Before', 'oaBefore', 'VsLeast', (
+                ('Lt j n', 'Le j n'), ('gvAfter s c j', 'gvAfter s c n'))),
+            ('Report', 'oaReport', 'OaReport', (
+                ('GvEqual s t c j', 'GvEqual s t c n'), ('Lt j n', 'Le j n'))),
+            ('Stop', 'oaStop', 'OaStop', (
+                ('GvStopped x (s x)', 'GvStopped x (t x)'),
+                ('gvAfter t x one', 'gvAfter s x one'))),
+            ('Abort', 'oaAbort', 'GvAbort', (
+                ('gaBad d', 'gaBad c'), ('GbuDone d', 'GbuDone c'))),
+            ('Loss', 'oaLost', 'OaLost', (
+                ('ocRoot root e', 'ocRoot root c'), ('a c', 'a e'))),
+            ('Free', 'oaFree', 'MkFree', (
+                ('MnIssue t', 'MnIssue bill'), ('(s end)', '(t end)'))),
+            ('Pair', 'oaStep', 'OaStep', (
+                ('OwLayout r m', 'OwLayout obRoot m'), ('OcPair v r', 'OcPair v obRoot'))),
+            ('Limit', 'oaLimit', 'OaLimit', (
+                ('Eq Nat j n -> clean', 'Le j n -> clean'), ('Lt j k', 'Lt n k'),
+                ('k c) j', 'k c) n'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Oar' + module, proof, owner, *sites[0], more=sites[1:],
+                          factory=wires.get(owner))
+
+    def test_paging_resume_boot(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Keep the actual resume proofs as roots. Comparing mismatched concrete
+        # histories exhausts fuel, so check wiring before specializing each body.
+        # Group the applied result type for the factory’s Eq argument.
+        base = self.work / "MastBase.form"
+        base.write_text(base.read_text().replace("def msRoot : GxPublic Nat :=",
+                                                 "def msRoot : (GxPublic Nat) :="))
+        run = ('(mdRun : DdFetch -> SxPermit -> GxPublic Nat -> GxDevice -> '
+               '(SpConfig -> Bit) -> GxInterrupt -> SpStep)')
+        for module, proof, owner, params, expected, sites in (
+            ('Start', 'oiStart', 'msRoot', '(four : Nat)',
+             'fun (pc : Nat) (a : NList) (r w : SpMap) => w four', (
+                 ('w four', 'r four'), ('w four', 'w (succ four)'), ('w four', 'w pc'))),
+            ('Start', 'oiStart', 'wkLive',
+             '(eoCfg : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig) '
+             '(wkF : SpMap -> SpMap) (wkRam : SpMap -> SpMap -> SpMap)',
+             'eoCfg (add (alLit 0x3dd) ib04) (cons ib7d nil) (wkF u) (wkRam u m) d', (
+                 ('wkRam u m', 'wkRam u d'), ('wkF u', 'wkF d'), ('m) d', 'm) m'))),
+            ('Loaded', 'oiLoaded', 'gvAfter',
+             '(shFinal : SpHistory -> SpConfig) (spRun : SpStep -> Nat -> SpConfig -> SpHistory)',
+             'shFinal (spRun s i c)', (('s i c', 's zero c'), ('s i c', 's (succ i) c'))),
+            ('State', 'oiAt', 'opWalk',
+             '(opRoot : Nat -> SpMap -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> OpUse -> Nat) '
+             '(obI obJ obK obL : Nat -> Nat) (natMod : Nat -> Nat -> Nat) (rzTiny rzChunk : Nat)',
+             'opRoot r m (obI a) (obJ a) (obK a) (obL a) (natMod a rzTiny) (natMod a rzChunk) k', (
+                 ('opRoot r m', 'opRoot a m'), ('obJ a', 'obI a'), ('obL a', 'obK a'))),
+            ('Claim', 'oiClaim', 'mdRun',
+             '(mdIssue : DdFetch -> SxPermit -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+             'Nat -> SpConfig -> SpTick)',
+             'fun (c : SpConfig) => mdIssue d p dev irq send (gxPublic Nat root c) c', (
+                 ('(gxPublic Nat root c)', 'zero'), ('dev irq send', 'dev (fun (x : SpConfig) => no) send'))),
+            ('Offer', 'oiOffer', 'mdAsk',
+             '(vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+             '(gePC : Nat) (mdInput : Nat -> SpConfig -> SpConfig)',
+             'fun (c : SpConfig) => vsProbe d gePC dev irq send (mdInput (gxPublic Nat root c) c)', (
+                 ('(mdInput (gxPublic Nat root c) c)', 'c'), ('d gePC', 'd zero'))),
+            ('Land', 'oiLand', 'guConfig', '(spstate : SpMap -> SpMap -> SpMap -> SpState)',
+             'spconfig pc nil (spstate r m w) no no', (
+                 ('r m w)', 'r w m)'), ('r m w)', 'm r w)'))),
+            ('Install', 'oiLink', 'ndStep', run + ' (mdGate : LoView -> GxPublic Nat -> SxPermit)',
+             'fun (j : Nat) => mdRun d (mdGate (v j) (r j)) (r j) (dev j) (gxPublic Bit (en j)) (send j)', (
+                 ('(v j)', '(v zero)'), ('(r j))', '(r zero))'), ('dev j', 'dev zero'))),
+            ('Install', 'oiLink', 'ndFree', run,
+             'fun (j : Nat) => mdRun d gvAll (r j) (dev j) (gxPublic Bit (en j)) (send j)', (
+                 ('r j', 'r zero'), ('send j', 'send zero'))),
+        ):
+            with self.subTest(module=module, owner=owner):
+                self.pair('Oil' + module, proof, owner, *sites[0], more=sites[1:],
+                          factory=(params, expected))
+
+    def test_paging_both_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('OilCounts', 'oiCounts', 'theorem oiCounts', 'j q) n;', 'k q) n;',
+                  more=(('k q) p;', 'j q) p;'),))
+        self.pair('OilTicket', 'oiTicket', 'theorem oiTicket',
+                  'same n (le_refl', 'same j (le_refl')
+        # Keep machine operations symbolic on mismatches. pair first checks
+        # each concrete Oil proof, then checks it again through yqBody.
+        config = '(guConfig : Nat -> SpMap -> SpMap -> SpMap -> SpConfig)'
+        start = 'fun (j : Nat) => guConfig zero (reg j) a (w j)'
+        for module, proof, owner, params, expected, sites in (
+            ('Seen', 'oiSeen', 'NtServed',
+             '(ntView : NbViews) (nsView : NbViews -> NbSteps -> Nat -> NList -> SpMap -> NbFiles -> SpHistory) '
+             '(spRun : SpStep -> Nat -> SpConfig -> SpHistory) (nsCount : Nat -> NList -> Nat) '
+             '(mtLow : LoView) (LoVisible : LoView -> SpHistory -> SpHistory -> Prop) '
+             '(NrPaid : NbViews -> NbSteps -> Nat -> NList -> SpMap -> NbFiles -> SpHistory -> Prop) '
+             '(NtLow : SpMap -> SpMap -> SpMap -> SpMap -> SpHistory -> Prop)',
+             'let h := nsView ntView t j q m b; let ref := spRun (t j) (nsCount j q) (b j); '
+             'And (LoVisible mtLow h ref) (And (NrPaid ntView t j q m b ref) (NtLow a w u y h))', (
+                 ('q m b;', 'q a b;'), ('q m b ref', 'q w b ref'))),
+            ('Copy', 'oiCopy', 'GbAt',
+             '(gbRead : Nat -> Nat -> SpMap -> NList) (siLength : NList -> Nat)',
+             'Eq NList (gbRead b (siLength a) m) a', (
+                 ('gbRead b', 'gbRead zero'), ('(siLength a)', 'b'))),
+            ('Raw', 'oiRaw', 'ntStart', config, start, (
+                ('(reg j)', '(w j)'), ('(w j)', '(reg j)'))),
+            ('Twin', 'oiPair', 'OiBoth',
+             '(OiAt : DdFetch -> SeImage -> LrActions -> SpConfig -> Prop) '
+             '(oiFinish : NbSteps -> SpMap -> NbFiles -> Nat -> NList -> SpConfig)',
+             'And (OiAt d i plan (oiFinish t m b j q)) (OiAt d i plan (oiFinish t m b k q))', (
+                 ('m b j q', 'm b k q'), ('m b k q', 'm b j q'),
+                 ('m b j q', 'm b j nil'), ('m b k q', 'm b k nil'))),
+            ('Twin', 'oiTwin', 'NbRAM',
+             '(NbBase : SpMap -> SpMap -> Prop) (RyRam : SpMap -> Prop)',
+             'And (NbBase a m) (RyRam m)', (
+                 ('NbBase a m', 'NbBase m a'), ('RyRam m', 'RyRam a'))),
+            ('Arrive', 'oiArrive', 'oiFinish',
+             '(ntView : NbViews) (nsView : NbViews -> NbSteps -> Nat -> NList -> SpMap -> NbFiles -> SpHistory) '
+             '(shFinal : SpHistory -> SpConfig)', 'shFinal (nsView ntView t j q m b)', (
+                 ('t j q', 't zero q'), ('t j q', 't j nil'))),
+            ('Hold', 'oiHold', 'OiMemory',
+             '(gePC : Nat) (GdLoaded : Nat -> SiImage -> SpConfig -> Prop) '
+             '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig)',
+             'forall (j n : Nat), GdLoaded gePC l (gvAfter (s j) (b j) n)', (
+                 ('(s j)', '(s n)'), ('(b j)', '(b n)'))),
+            ('Protect', 'oiProtect', 'ntStart', config, start, (
+                ('(reg j) a', '(reg j) (reg j)'), ('a (w j)', 'a (w zero)'))),
+            # Reject substituting image RAM for scheduled RAM independently
+            # at each endpoint of the physical receipt.
+            ('Two', 'oiTwo', 'NtReceipt',
+             '(ntView : NbViews) (NvAll : NbViews -> NbSteps -> NvPay -> NList -> SpMap -> NbFiles -> Prop) '
+             '(NvErase : NbViews -> NbSteps -> NbSteps -> NList -> SpMap -> NbFiles -> Prop) '
+             '(NtServed : SpMap -> SpMap -> NbSteps -> SpMap -> NbFiles -> Nat -> NList -> SpMap -> SpMap -> Prop)',
+             'And (NvAll ntView s g q m b) (And (NvErase ntView s t q m b) (And (NvErase ntView t bill q m b) '
+             '(And (NtServed a (w j) t m b j q u y) (NtServed a (w k) t m b k q z h))))', (
+                 ('t m b j', 't a b j'), ('t m b k', 't a b k'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Oil' + module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_paging_fetch_controls(self):
+        # Direct mismatches normalize the walk and machine to exhaustion. Check
+        # each real proof before and after lifting, then reject the changed wire.
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('OvenBytes', 'oxBytes', 'oxRead',
+                  'm (opWalk r m p owPhysical)', 'm p',
+                  ('(opWalk : Nat -> SpMap -> Nat -> OpUse -> Nat) (owPhysical owDepth : OpUse)',
+                   'fun (p : Nat) => m (opWalk r m p owPhysical)'),
+                  more=(('r m p', 'r m r'), ('owPhysical', 'owDepth')))
+        self.pair('OvenCases', 'oxFields', 'OxFields',
+                  'owWritable x) no', 'owWritable x) yes',
+                  ('(obFlags rzHigh : Nat -> Nat) '
+                   '(And : Prop -> Prop -> Prop) (Le Lt : Nat -> Nat -> Prop) (owWritable owCode : Nat '
+                   '-> Bit) (Holds : Bit -> Prop) (three gjRw rzCode rzRo : Nat)',
+                   'And (Le (obFlags x) three) (And (Eq Nat (obFlags x) three -> Le gjRw x) (And (Eq '
+                   'Nat (rzHigh x) zero -> And (Le rzCode x) (Lt x rzRo)) (And (Holds (owWritable x) -> '
+                   'Le gjRw x) (Holds (owCode x) -> And (Le rzCode x) (And (Lt x rzRo) (Eq Bit '
+                   '(owWritable x) no))))))'),
+                  more=(('owCode x', 'owWritable x'), ('obFlags x) three)', 'obFlags x) gjRw)')))
+        self.pair('OvenReach', 'oxReach', 'OxReach',
+                  'Lt j (sySize l)', 'Le j (sySize l)',
+                  ('(Le Lt : Nat -> Nat -> Prop) (add : Nat -> Nat -> Nat) (sySize : SiImage -> Nat) '
+                   '(gePC rzCode rzRo : Nat)',
+                   'forall (j : Nat), Lt j (sySize l) -> And (Le rzCode (add gePC j)) (Lt (add gePC j) '
+                   'rzRo)'),
+                  more=(('Lt (add gePC j)', 'Le (add gePC j)'), ('sySize l', 'succ (sySize l)')))
+        self.pair('OvenPage', 'oxPage', 'OxFetch',
+                  'four no yes', 'four yes yes',
+                  ('(sySize : SiImage -> Nat) (Lt : Nat -> Nat -> Prop) (gePC : Nat) '
+                   '(OwVisit : Nat -> (OpUse -> Nat) -> Nat -> Bit -> Bit -> Prop) (opWalk : Nat -> '
+                   'SpMap -> Nat -> OpUse -> Nat) (add : Nat -> Nat -> Nat) (four three : Nat) (no yes '
+                   ': Bit)',
+                   'forall (j : Nat), Lt j (sySize l) -> let p := add gePC j; OwVisit p (opWalk r m p) '
+                   'four no yes'),
+                  more=(('four no yes', 'four no no'), ('four no yes', 'three no yes'), ('opWalk r m p', 'opWalk r m j')))
+        self.pair('OvenCut', 'oxCut', 'OiAt',
+                  'four no yes', 'four yes yes',
+                  ('(GdLoaded : Nat -> SiImage -> SpConfig -> Prop) (seLink : Nat -> SeImage -> '
+                   'SiImage) (gePC rzCode rzRo : Nat) (OcReady : GxPublic Nat -> SpConfig -> Prop) '
+                   '(OwLayout : Nat -> SpMap -> Prop) (OiResume : DdFetch -> SeImage -> LrActions -> '
+                   'SpConfig -> Prop) (gaRam : SpConfig -> SpMap) (ocRoot : GxPublic Nat -> SpConfig '
+                   '-> Nat) (msRoot : GxPublic Nat) '
+                   '(OwVisit : Nat -> (OpUse -> Nat) -> Nat -> Bit -> Bit -> Prop) (opWalk : Nat -> '
+                   'SpMap -> Nat -> OpUse -> Nat) (And : Prop -> Prop -> Prop) (Le Lt : Nat -> Nat -> '
+                   'Prop) (no yes : Bit)',
+                   'let r := ocRoot msRoot x; let m := gaRam x; And (GdLoaded gePC (seLink gePC i) x) '
+                   '(And (OcReady msRoot x) (And (OwLayout r m) (And (forall (j : Nat), Le rzCode j -> '
+                   'Lt j rzRo -> OwVisit j (opWalk r m j) four no yes) (OiResume d i plan x))))'),
+                  more=(('Lt j rzRo', 'Le j rzRo'),))
+        self.pair('OvenAll', 'oxEach', 'OaEvery',
+                  'Le k j', 'Lt k j',
+                  ('(MkFree : DdFetch -> SeImage -> SpStep -> SpStep -> SpStep -> GvProbe -> LoView '
+                   '-> GxPublic Nat -> SpConfig -> Nat -> Prop) (OaStep : LoView -> GxPublic Nat -> '
+                   'GvProbe -> SpStep -> SpConfig -> Prop) (gvAfter : SpStep -> SpConfig -> Nat -> '
+                   'SpConfig) '
+                   '(Le Lt : Nat -> Nat -> Prop)',
+                   'forall (k : Nat), Le k j -> And (MkFree d i s t bill a v root c k) (OaStep v root a '
+                   't (gvAfter t c k))'),
+                  more=(('gvAfter t c k', 'gvAfter s c k'),))
+        self.pair('OvenProof', 'oxText', 'OxText',
+                  'oxRead r m', 'oxRead gePC m',
+                  ('(OxFetch : SiImage -> Nat -> SpMap -> Prop) (gaRam : SpConfig -> SpMap) '
+                   '(GbFetch : Nat -> SiImage -> SpMap -> Prop) (oxRead : Nat -> SpMap -> SpMap) (gePC '
+                   ': Nat)',
+                   'let m := gaRam x; And (OxFetch l r m) (GbFetch gePC l (oxRead r m))'),
+                  more=(('GbFetch gePC', 'GbFetch r'),))
+        self.pair('OvenProof', 'oxAfter', 'OxAfter',
+                  'Le k j', 'Lt k j',
+                  ('(OaReport : DdFetch -> SeImage -> SpStep -> SpStep -> SpStep -> GvProbe -> LoView '
+                   '-> GxPublic Nat -> SpConfig -> Nat -> Nat -> Prop) (ocRoot : GxPublic Nat -> '
+                   'SpConfig -> Nat) (obRoot gePC : Nat) (mdGate : LoView -> GxPublic Nat -> '
+                   'SxPermit) (mdRun : DdFetch -> SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig '
+                   '-> Bit) -> GxInterrupt -> SpStep) (mdLedger : SiImage -> LrActions -> SxPermit -> '
+                   'GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpStep) (mdAsk : '
+                   'DdFetch -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+                   'GvProbe) (ocTest : LoView -> GxPublic Nat -> GvProbe -> SpStep -> SpConfig -> '
+                   'Bit) (seLink : Nat -> SeImage -> SiImage) '
+                   '(Le Lt : Nat -> Nat -> Prop) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+                   '(OxText : SiImage -> Nat -> SpConfig -> Prop) (vsScan : SpStep -> (SpConfig -> Bit) '
+                   '-> Nat -> SpConfig -> Nat)',
+                   'forall (v : LoView) (root : GxPublic Nat), Eq Nat (ocRoot root x) obRoot -> forall '
+                   '(dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) (n : Nat), let irq := '
+                   'gxPublic Bit en; let p := mdGate v root; let s := mdRun d p root dev irq send; let '
+                   't := mdRun d gvAll root dev irq send; let l := seLink gePC i; let bill := mdLedger '
+                   'l plan p root dev irq send; let a := mdAsk d root dev irq send; let j := vsScan t '
+                   '(ocTest v root a t) n x; And (OaReport d i s t bill a v root x n j) (forall (k : '
+                   'Nat), Le k j -> let y := gvAfter t x k; OxText l (ocRoot root y) y)'),
+                  more=(('gvAfter t x k', 'gvAfter t x j'),))
+        self.pair('OvenProof', 'oxProof', 'OxProof',
+                  'ocRoot msRoot x', 'obRoot',
+                  ('(OiAt OxAfter : DdFetch -> SeImage -> LrActions -> SpConfig -> Prop) (seLink : '
+                   'Nat -> SeImage -> SiImage) (gePC : Nat) (msRoot : GxPublic Nat) '
+                   '(OxText : SiImage -> Nat -> SpConfig -> Prop) (ocRoot : GxPublic Nat -> SpConfig -> '
+                   'Nat) (obRoot : Nat)',
+                   'forall (x : SpConfig), OiAt d i plan x -> And (OxText (seLink gePC i) (ocRoot '
+                   'msRoot x) x) (OxAfter d i plan x)'))
+
+        # The RAM projection is checked directly at the first bridge in oxBytes.
+        self.pair('OvenBytes', 'oxBytes', 'sfRam', '=> m)', '=> r)',
+                  more=(('=> m)', '=> w)'),), reject='micRam')
+
     def test_keystone_controls(self):
         (self.work / 'ElfPayload.form').touch()
         # Each group starts from the complete, unmodified kwLaw closure.

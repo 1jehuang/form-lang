@@ -75,6 +75,8 @@ class AccessImage(unittest.TestCase):
                           'histories through first refusal', result.stdout)
             self.assertIn('nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, '
                           'first refused offer and two-entry reset witness', result.stdout)
+            self.assertIn('orbitOS walks kernel text and data from physical tables, checks two spill '
+                          'endpoints and locates first refusal or translation change', result.stdout)
             self.assertIn('same RAM at reset, entry and guard history', result.stdout)
             self.assertIn('byte RAM after load, every unguarded userOk arrival', result.stdout)
             self.assertIn('six window providers, pgLimit through both returns', result.stdout)
@@ -484,6 +486,34 @@ class AccessImage(unittest.TestCase):
                 try:
                     path.write_text(original.replace(old, wrong))
                     verify(failed)
+                finally:
+                    path.write_text(original)
+
+    def test_paging_implementation(self):
+        self._measured_guest()
+        # Full normal cuts, changing only the physical walk or its
+        # transition checker. No replacement of inputs by opaque terms.
+        def verify(job, failed=None):
+            proof = self._jt_emit('Cut', '-v', 'root=' + job.lower())
+            (self.root / (job + '.form')).write_text(proof)
+            self._jt_check(job, failed)
+
+        verify('Optic')
+        verify('Onset')
+        for job, module, old, wrong, failed in [
+                ('Optic', 'OrbitBase', '0x200', '0x201', 'obFanPos'),
+                ('Optic', 'OrderBase', '0x100', '0x101', 'odpTop'),
+                ('Optic', 'OwlBase', '=> beq (bit0 (half (half t))) one', '=> yes', 'owlSplit'),
+                ('Onset', 'OakBase', '(srLoad u d eight)', '(srLoad m d eight)', 'okByte'),
+                ('Onset', 'OakBase', '(rzCell b i)', '(rzCell b (succ i))', 'okRowMiss'),
+                ('Onset', 'OakBase', '=> andB (f d) b', '=> (f d)', 'okListMiss')]:
+            with self.subTest(module=module, change=wrong):
+                path = self.root / (module + '.form')
+                original = path.read_text()
+                self.assertEqual(original.count(old), 1)
+                try:
+                    path.write_text(original.replace(old, wrong))
+                    verify(job, failed)
                 finally:
                     path.write_text(original)
 

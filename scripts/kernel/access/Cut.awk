@@ -86,6 +86,18 @@ BEGIN {
         visit("NexusWorld")
         slice="NexusSlice"
         need["nexusOS"]=1
+    } else if (root=="optic") {
+        visit("OvenCheck")
+        slice="OpticSlice"
+        need["oxCheck"]=1
+    } else if (root=="onset") {
+        visit("OilInstall")
+        slice="OnsetSlice"
+        need["oiInstall"]=1
+    } else if (root=="orbit") {
+        visit("OvenWorld")
+        slice="OrbitSlice"
+        need["orbitOS"]=1
     } else if (root=="world") {
         visit("LandingWorld")
         slice="WorldSlice"

@@ -4,7 +4,8 @@ The ordinary [host build](../scripts/kernel/build.sh) checks the **same**
 linked supervisor in three applications before publishing it: the installed
 program, its initialization of page tables, and the launcher-to-guest
 composition. The last conclusion is
-[`NexusOS h s`](../scripts/kernel/access/NexusWorld.form). It extends
+[`OrbitOS h s`](../scripts/kernel/access/OvenWorld.form). It extends
+[`NexusOS h s`](../scripts/kernel/access/NexusWorld.form) and
 [`MappedOS h s`](../scripts/kernel/access/MapleBase.form), retaining
 [`WorldOS h s`](../scripts/kernel/access/LandingWorld.form) and
 [`WholeOS s`](../scripts/kernel/access/InstalledOS.form). Here `h` and `s`
@@ -178,6 +179,57 @@ and have store-independent length, none uses fewer writes. A legal store
 with every required byte different witnesses the bound. The theorem does
 not price cycles, mailbox traffic, caches, copies by page remapping or
 algorithms with variable write counts.
+
+## When does the physical translation proof stop?
+
+[`orbitOS`](../scripts/kernel/access/OvenWorld.form) starts at the same
+launcher handoff. It covers the first spill in a single boot and **both**
+restored endpoints of the two-owner execution above. At each endpoint
+it reads the active root from the machine world and uses the RAM after
+the spill, not a separately supplied table image.
+
+* [`opWalk`](../scripts/kernel/access/OpenBase.form) indexes the 512-way
+  tables from the actual virtual address, including the high prefix. It
+  reads little-endian eight-byte words in physical RAM. [`owLayout`](../scripts/kernel/access/OwlLayout.form)
+  proves the result for every byte of the low 4 MiB identity mapping and
+  the 3 GiB direct mapping at `0xffff800000000000`. Both return the exact
+  displacement. There are four reads below 4 MiB and three for the 1,534
+  large pages above it. Combining permissions along the path gives present,
+  supervisor-only, writable exactly from physical `0x17f000` on, executable
+  only at low addresses in `[0x100000,0x17d000)`. These are walk depths,
+  not cycle counts.
+* [`oxReach`](../scripts/kernel/access/OvenReach.form) puts all linked
+  text in that executable range: the exclusive end is `0x17c68a`.
+  [`OxText`](../scripts/kernel/access/OvenBase.form) gives the fetch
+  result at every linked site through the walk, not just the initial PC.
+  For each permitted operand byte we obtain the resident-user check or
+  the matching physical kernel walk. In the latter case a write requires
+  effective write permission and a non-executable destination.
+* For any finite continuation choose a visibility policy, device,
+  interrupt inputs and public root selector initially returning the
+  installed root. [`ocTest`](../scripts/kernel/access/OceanBase.form)
+  checks permission on the unguarded pre-state and compares the active
+  root and [2,568 words](../scripts/kernel/access/OakBase.form) across
+  the step: ten fixed pointers, 1,024 leaves and 1,534 large entries.
+  Unrelated user slots are not part of that comparison.
+* [`OaReport`](../scripts/kernel/access/OarBase.form) gives the first
+  failing step or the horizon. Reaching the horizon is equivalent to
+  permission on every earlier step **and** the installed root and table
+  contents at every state through the endpoint. Through the common
+  prefix we get guarded, unguarded and metered agreement, including the
+  walked text at the last common state. Extending the horizon cannot move
+  a failure already found.
+
+There are two distinct failures. On denial the guarded step stops and the
+abort persists. A permitted step can instead lose the installed layout:
+the root changes or a compared word changes. In the latter case the proof
+supplies a changed byte below 4 MiB, the last virtual destination offset
+writing it, its physical address, authority and final value, even if other
+offsets alias it. This is a diagnostic, **not** a runtime interlock that
+prevents page-table writes. It proves neither perpetual preservation nor
+arbitrary x86 fault behavior. The walk uses fresh loads and the specified
+encoding; cached translations, hardware accessed/dirty updates and
+invalidation are not covered by this result.
 
 ## File metadata: source-level limits
 
@@ -558,8 +610,9 @@ establish a physical x86 alias or DMA isolation result.
    actual argument against the exact checked domain. Missing, reordered,
    incompatible or merely convertible arguments are not accepted as exact
    matches. The final applications are `installedImage`, `installedTables` and
-   `nexusOS`. The last applies `nxDispatch` and the checked `mappedOS`
-   result, which in turn consumes `joinedOS`. Each application uses the
+   `orbitOS`. The last applies the physical walk and continuation proofs
+   to `nexusOS`, which applies `nxDispatch` to the checked `mappedOS`
+   result built from `joinedOS`. Each application uses the
    same `admittedPort` proof applied to all guest slabs. The last one
    takes the result of `installedOS` at that
    very port, as well as `admittedHost` at every launcher slab. The
