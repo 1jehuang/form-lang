@@ -1,0 +1,52 @@
+import FlightRoot
+
+theorem fgCases (b : Bit) (P : Prop) : (Eq Bit b yes -> P) -> (Eq Bit b no -> P) -> P by term bitInd (fun (u : Bit) => (Eq Bit u yes -> P) -> (Eq Bit u no -> P) -> P) (fun (y : Eq Bit yes yes -> P) (n : Eq Bit yes no -> P) => y (eq_refl yes)) (fun (y : Eq Bit no yes -> P) (n : Eq Bit no no -> P) => n (eq_refl no)) b
+def fgBody (lit : W64 -> Nat) (p a s r slot bits keep restrict : Nat) : Nat :=
+    (pick Nat (beq s (lit 0xc)) (awLeaf lit r slot bits)
+      (pick Nat (beq bits (lit 0x0)) (pick Nat (beq zero (lit 0x0)) s zero)
+        (pick Nat (beq (swAnd bits (lit 0x8000000000000081)) (lit 0x1))
+          (pick Nat (beq (swAnd bits (lit 0x7)) (lit 0x7)) keep
+            (pick Nat (beq (swRight p s) (lit 0x0)) (pick Nat (beq zero (lit 0x0)) restrict zero) (lit 0x0))) (lit 0x0))))
+
+theorem fgOff (lit : W64 -> Nat) (p a s r e v k t : Nat) (off : Eq Bit (avTest a (lit 0xc0000000)) no) :
+    Eq Nat (awDecision lit p a s r e v k t) (lit 0x0) by term
+  @eq_congr Bit Nat (avTest a (lit 0xc0000000)) no (fun (q : Bit) => pick Nat q (fgBody lit p a s r e v k t) (lit 0x0)) off
+
+def fgRun (lit : W64 -> Nat) (p a s r e v : Nat) (f : awLookup) : Nat :=
+  let c := f (awFrame lit v) (natSub s (lit 0x9));
+  awDecision lit p a s r e v (c r) (c (lit 0x1))
+
+theorem fgStep (lit : W64 -> Nat) (p a s r e v w : Nat) (f g : awLookup)
+    (ih : forall (u d z : Nat), Eq Nat (f u d z) (g u d z))
+    (read : Lt a (lit 0xc0000000) -> Eq Nat v w) :
+    Eq Nat (fgRun lit p a s r e v f) (fgRun lit p a s r e w g) by term
+  let l := fgRun lit p a s r e v f;
+  let h := fgRun lit p a s r e w g;
+  fgCases (avTest a (lit 0xc0000000)) (Eq Nat l h)
+    (fun (ok : Eq Bit (avTest a (lit 0xc0000000)) yes) =>
+      let u := awFrame lit v;
+      let d := natSub s (lit 0x9);
+      let j := lit 0x1;
+      let br := awDecision lit p a s r e v;
+      read (raOrder a (lit 0xc0000000) ok) (fun (y : Nat) => Eq Nat l (fgRun lit p a s r e y g))
+        (ih u d j (fun (y : Nat) => Eq Nat l (br (g u d r) y))
+          (ih u d r (fun (y : Nat) => Eq Nat l (br y (f u d j))) (eq_refl l))))
+    (fun (off : Eq Bit (avTest a (lit 0xc0000000)) no) =>
+      let stop := fun (z : Nat) (fn : awLookup) =>
+        let c := fn (awFrame lit z) (natSub s (lit 0x9));
+        fgOff lit p a s r e z (c r) (c (lit 0x1)) off;
+      @eq_trans Nat l (lit 0x0) h (stop v f) (@eq_symm Nat h (lit 0x0) (stop w g)))
+
+theorem fgSame (b root x : Nat) (m h : SpMap) (low : Le (fjTop b ib60) (alLit 0xffff800000000000)) (keep : BqAbove (fjTop b ib60) m h) : Eq Nat (awNoCreate root (bfRead h) x) (awNoCreate root (bfRead m) x) by term
+  let f := awSpec alLit (bfRead h) x;
+  let g := awSpec alLit (bfRead m) x;
+  let goal := fun (n : Nat) => forall (a s r : Nat), Eq Nat (f n a s r) (g n a s r);
+  natInd goal (fun (a s r : Nat) => eq_refl zero)
+    (fun (n : Nat) (ih : goal n) (a s r : Nat) =>
+      let e := awAddr alLit x a s;
+      fgStep alLit x a s r e (bfRead h e zero) (bfRead m e zero) (f n) (g n) ih
+        (fun (ok : Lt a (alLit 0xc0000000)) =>
+          let i := swRight x s;
+          let off := swMul (swAnd i (alLit 0x1ff)) (alLit 0x8);
+          keep e (le_trans (fjTop b ib60) (alLit 0xffff800000000000) e low (fwReach a off ok (fwIndex i)))))
+    four (awFrame alLit root) (alLit 0x27) zero

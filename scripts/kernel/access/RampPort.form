@@ -1,0 +1,85 @@
+import RampBasis
+import AccessBytes
+
+# At both call sites the response continues from the *actual entry*
+# reached by executing CALL. No result (success or failure) is forced.
+def rcWalkPc : Nat := add smLoop ib04
+def rcWalkRet : Nat := add smLoop ib07
+def rcBefore : Nat := add smLoop ib0c
+def rcFillPc : Nat := add raFresh ib18
+def rcFillRet : Nat := add raFresh ib1d
+def rcAfter : Nat := add raFresh ib22
+def rcRead (fresh : Bit) : Nat := pick Nat fresh rcAfter rcBefore
+
+def rcLookIn (ip : SpMap) (l : NList) (t m w : SpMap) (x : Nat) : SpConfig :=
+  eoCfg raWalk (cons rcWalkRet l) (bqSetup t x zero) (eoPushIp t m ip (add rcWalkPc ib02)) w
+def rcFillIn (ip : SpMap) (l : NList) (r t m w : SpMap) (x a y : Nat) : SpConfig :=
+  eoCfg raFill (cons rcFillRet l) (raFour t x a y (ryError r)) (eoPushIp t m ip (add rcFillPc ib04)) w
+
+def RcReply (s : SpStep) (g : Nat) (l : NList) (m w : SpMap) (entry : SpConfig)
+    (back : Nat) (v h : SpMap) : Prop :=
+  And (RzRun s entry (eoCfg back l v h w)) (And (BqRegs g v) (And (RyKeep g m h) (Lt (v zero) swBase)))
+
+def RcLook (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (x : Nat) (t m : SpMap) : Prop :=
+  let ls := btList j l;
+  And (RyLive g j ip r x m) (And (BqRegs g t)
+    (And (RzRun s c (eoCfg rcWalkPc ls t m w))
+         (RzRun s (eoCfg rcWalkPc ls t m w) (rcLookIn ip ls t m w x))))
+
+def RcFound (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (x a : Nat) : Prop :=
+  forall (P : Prop), (forall (t m v h : SpMap), RcLook s ip g j l r w c x t m ->
+    RcReply s g (btList j l) m w (rcLookIn ip (btList j l) t m w x) rcWalkRet v h ->
+    Eq Nat (v zero) a -> Eq Nat a (awSlot (w four) (bfRead m) x zero) -> P) -> P
+
+def RcAt (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (x a : Nat) (fresh : Bit) (t m : SpMap) : Prop :=
+  And (RySlot g j ip r x a m) (And (BqRegs g t) (RzRun s c (eoCfg (rcRead fresh) (btList j l) t m w)))
+
+# A sample identifies the actual memory *and* the run through its reload.
+# Page-in can change memory. The post-page-in result uses the second read.
+def RcWord (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (x a : Nat) (fresh : Bit) (y : Nat) : Prop :=
+  forall (P : Prop), (forall (t m : SpMap), RcAt s ip g j l r w c x a fresh t m ->
+    EoWord p no a -> Eq Nat (srLoad m a eight) y -> Lt y swBase ->
+    RyState s g (btList j l) w (eoCfg (rcRead fresh) (btList j l) t m w)
+      (add (rcRead fresh) ib03) (RyBits g j ip r x a y) -> P) -> P
+
+def RcFill (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (x a y : Nat) (t m : SpMap) : Prop :=
+  let ls := btList j l;
+  And (RyFlag g j ip r x a y (ryError r) m) (And (BqRegs g t)
+    (And (RzRun s c (eoCfg rcFillPc ls t m w))
+         (RzRun s (eoCfg rcFillPc ls t m w) (rcFillIn ip ls r t m w x a y))))
+
+def RcPage (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (x : Nat) : Prop :=
+  forall (P : Prop), (forall (a y : Nat) (fresh : Bit), RcFound s ip g j l r w c x a ->
+    Le raDirect a -> Lt a swBase -> RcWord s p ip g j l r w c x a fresh y ->
+    Holds (ayFlag (ryWrite r) y) -> P) -> P
+
+# Handlers expose the exact residual calls and the two possible direct
+# reads. Each receives a proof of the prefix, not a proposed control path.
+def RcLookup (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
+  forall (x : Nat) (t m : SpMap), AiAligned x -> Lt x (smEnd r) ->
+    RcLook s ip g j l r w c x t m ->
+    (forall (v h : SpMap), RcReply s g (btList j l) m w (rcLookIn ip (btList j l) t m w x) rcWalkRet v h ->
+      Eq Nat (v zero) (awSlot (w four) (bfRead m) x zero) -> P) -> P
+
+def RcAccess (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
+  forall (x a : Nat) (fresh : Bit) (t m : SpMap), RcFound s ip g j l r w c x a -> Le raDirect a -> Lt a swBase ->
+    RcAt s ip g j l r w c x a fresh t m ->
+    (EoWord p no a -> Lt (srLoad m a eight) swBase -> P) -> P
+
+def RcRefill (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
+  forall (x a y : Nat) (t m : SpMap), RcFound s ip g j l r w c x a -> Le raDirect a -> Lt a swBase ->
+    RcWord s p ip g j l r w c x a no y -> Lt y asPage -> Eq Nat (swAnd y raPast) zero ->
+    RcFill s ip g j l r w c x a y t m ->
+    (forall (v h : SpMap), RcReply s g (btList j l) m w (rcFillIn ip (btList j l) r t m w x a y) rcFillRet v h -> P) -> P
+
+def RcPort (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
+  And (RcLookup s ip g j l r w c P) (And (RcAccess s p ip g j l r w c P) (RcRefill s p ip g j l r w c P))
+
+def RcEdge (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (x pc : Nat) : Prop :=
+  RyState s g (btList j l) w c pc (RyLive g j ip r x)

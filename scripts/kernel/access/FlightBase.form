@@ -1,0 +1,49 @@
+import FloorSteps
+import FloorDirect
+import FloorIndex
+import FloorDepth
+import EntryJumps
+import AccessBytes
+
+# The machine's spill area sits below every address obtained by adding
+# the high direct base. A lookup caller need only supply the slots
+# which the checked address recipe can actually name.
+def fsWhere (u : SpMap) : Nat := awAddr alLit (u ib0b) (u ib09) (u ib08)
+def FsReads (p : SxPermit) (m : SpMap) : Prop :=
+  forall (x a d : Nat), Lt a (alLit 0xc0000000) ->
+    let e := awAddr alLit x a d;
+    And (EoWord p no e) (Lt (srLoad m e eight) swBase)
+def FsReadable (p : SxPermit) (b : Nat) (m : SpMap) (e : Nat) : Prop :=
+  And (Le (fjBp b ib60) e) (And (Lt e swBase) (And (EoWord p no e) (Lt (srLoad m e eight) swBase)))
+def FsPath (s : SpStep) (b j : Nat) (l : NList) (w v : SpMap) (c : SpConfig) : Nat -> SpMap -> Prop :=
+  FjState s b ib60 (cons j l) w v c
+def FsDone (s : SpStep) (b j old : Nat) (l : NList) (w v : SpMap) (c : SpConfig) : Nat -> Prop :=
+  FjRest s b ib60 j old l w v c
+
+def FsLive (u : SpMap) : Prop := And (Lt (u ib0b) swBase) (Eq Nat (u ib0a) zero)
+def fsPage (u : SpMap) : SpMap :=
+  let q := swRight (u ib0b) (u ib08);
+  let k := swAnd q (alLit 0x1ff);
+  let m := upd (upd (upd u ib07 q) ib07 k) ib07 (swMul k eight);
+  upd (upd m ib06 (swAdd (alLit 0xffff800000000000) (u ib09))) ib06 (fsWhere u)
+def fsWord (u v : SpMap) : SpMap := upd u ib05 (srLoad v (u ib06) eight)
+def fsFlag (u : SpMap) : SpMap := upd u ib04 (swAnd (u ib05) (alLit 0x8000000000000081))
+def fsFive (u : SpMap) : SpMap := upd u ib04 (swAnd (u ib05) ib07)
+def fsSpan (u : SpMap) : SpMap := upd u ib02 (swRight (u ib0b) (u ib08))
+def fsRestricted (u : SpMap) : SpMap := upd (fsSpan u) ib01 one
+def fsNext (u : SpMap) : SpMap :=
+  upd (upd u ib09 (awFrame alLit (u ib05))) ib08 (natSub (u ib08) ib09)
+
+def FsDepth (n : Nat) : Nat -> Prop :=
+  natRec (fun (i : Nat) => Nat -> Prop) (fun (d : Nat) => Eq Nat d ib0c)
+    (fun (i : Nat) (next : Nat -> Prop) (d : Nat) => And (Eq Bit (beq d ib0c) no)
+      (And (Le ib09 d) (And (Lt d swBase) (next (natSub d ib09))))) n
+
+theorem fsMid : Eq Nat (add raWalk ib42) fcMid := ejSum 0x1758 0x42 0x179a decide
+theorem fsTail : Eq Nat (add fcMid ib43) fcTail := ejSum 0x179a 0x43 0x17dd decide
+
+theorem fsCase (t : Bit) (G : Nat -> Prop) (x y : Nat)
+    (left : Eq Bit t yes -> G x) (right : Eq Bit t no -> G y) : G (pick Nat t x y) :=
+  bitInd (fun (q : Bit) => (Eq Bit q yes -> G x) -> (Eq Bit q no -> G y) -> G (pick Nat q x y))
+    (fun (a : Eq Bit yes yes -> G x) (b : Eq Bit yes no -> G y) => a (refl Bit yes))
+    (fun (a : Eq Bit no yes -> G x) (b : Eq Bit no no -> G y) => b (refl Bit no)) t left right

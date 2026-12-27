@@ -1,0 +1,64 @@
+import FlightMachine
+import FlightReload
+import FlightService
+
+# The checked walk and both reads are performed internally. The sole
+# remaining call in a nonempty positive span is page-in. Its arguments
+# retain the P_pgWalk equation, even if a later PTE sample changes.
+def FbPaid (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
+  let inRange := axRange (r four) (r three);
+  let page := RcPage s p ip g j l r w c;
+  let done := BqDone s g j l r w c;
+  RcRefill s p ip g j l r w c P -> (done zero -> P) ->
+    (inRange -> TrPrefix page (r four) (smEnd r) -> TrSpan page (r four) (r three) -> done one -> P) -> P
+
+def FbCost (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) : Prop :=
+  pick Prop (beq (btPay r) zero) (BqDone s g j l r w c zero) (forall (P : Prop), FbPaid s p ip g j l r w c P)
+
+def FbSize (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) : Prop :=
+  pick Prop (beq (r three) zero) (BqDone s g j l r w c one) (FbCost s p ip g j l r w c)
+
+def FbGuard (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r m w : SpMap) : Prop :=
+  let c := wzIn j l r m w;
+  pick Prop (notB (leb (r two) one)) (BqDone s g j l r w c zero) (FbSize s p ip g j l r w c)
+
+def FbLaw (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  EiAllow p -> FbSlots p -> forall (a j : Nat) (l : NList) (r m w : SpMap),
+    let g := fbTop a;
+    Le gjRw a -> Le (fbCeil g) geEnd -> WcStart (wjBelow g) r -> WcWords r ->
+    Eq Nat (srLoad m (r seven) eight) (ip j) -> RyRam m -> Lt (w four) swBase -> FbGuard s p ip g j l r m w
+
+theorem fbLift (s : SpStep) (p : SxPermit) (ip : SpMap) (b j : Nat) (l : NList) (r m w : SpMap)
+    (walk : FgWalk s p ip) (fit : Lt (ip rcWalkRet) swBase) (mem : FbMemory s) (slots : FbSlots p)
+    (buf : FbStack p b) (ok : Lt (w four) swBase) (ram : RyRam m)
+    (guard : TrGuard s p ip (fjTop b ib60) j l r m w) : FbGuard s p ip (fjTop b ib60) j l r m w :=
+  let g := fjTop b ib60;
+  let c := wzIn j l r m w;
+  let z := BqDone s g j l r w c zero;
+  let o := BqDone s g j l r w c one;
+  let done := fun (P : Prop) (run : TrPaid s p ip g j l r w c P) (fill : RcRefill s p ip g j l r w c P) =>
+    let look := RcLookup s ip g j l r w c P;
+    let access := RcAccess s p ip g j l r w c P;
+    let refill := RcRefill s p ip g j l r w c P;
+    run (@and_intro look (And access refill) (fbLookup s p ip walk fit mem slots b j l r w c P buf ok ram)
+      (@and_intro access refill (fbAccess s p ip mem slots g j l r w c ram P) fill));
+  btlPick (notB (leb (r two) one)) z (TrSize s p ip g j l r w c) z (FbSize s p ip g j l r w c)
+    (fun (a : z) => a)
+    (btlPick (beq (r three) zero) o (TrCost s p ip g j l r w c) o (FbCost s p ip g j l r w c)
+      (fun (a : o) => a)
+      (btlPick (beq (btPay r) zero) z (forall (P : Prop), TrPaid s p ip g j l r w c P)
+        z (forall (P : Prop), FbPaid s p ip g j l r w c P) (fun (a : z) => a)
+        (fun (run : forall (P : Prop), TrPaid s p ip g j l r w c P) (Q : Prop) => done Q (run Q)))) guard
+
+theorem fbLaw (s : SpStep) (p : SxPermit) (ip : SpMap) (walk : FgWalk s p ip)
+    (fit : Lt (ip rcWalkRet) swBase) (mem : FbMemory s) (old : TrLaw s p ip) : FbLaw s p ip :=
+  fun (allow : EiAllow p) (slots : FbSlots p) (a j : Nat) (l : NList) (r m w : SpMap)
+      (lo : Le gjRw a) (hi : Le (fbCeil (fbTop a)) geEnd) (start : WcStart (wjBelow (fbTop a)) r)
+      (word : WcWords r) (saved : Eq Nat (srLoad m (r seven) eight) (ip j)) (ram : RyRam m) (ok : Lt (w four) swBase) =>
+    let d := fbFrame a;
+    let base := le_trans gjRw a d lo (fbFrameLo a);
+    let lifted := fbMatch a (fun (g : Nat) => Le (fbCeil g) geEnd -> WcStart (wjBelow g) r ->
+      WcWords r -> Eq Nat (srLoad m (r seven) eight) (ip j) -> TrGuard s p ip g j l r m w)
+      (old allow d j l r m w base);
+    fbLift s p ip (fbBase a) j l r m w walk fit mem slots (fbStack p allow a lo hi) ok ram
+      (lifted hi start word saved)

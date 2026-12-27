@@ -1,0 +1,40 @@
+import FlightRoot
+import FloorFits
+import FloorAllowed
+
+theorem fgPick (b : Bit) (x y : Nat) (h : Lt x swBase) (k : Lt y swBase) : Lt (pick Nat b x y) swBase :=
+  bitInd (fun (t : Bit) => Lt (pick Nat t x y) swBase) h k b
+
+theorem fgZero : Lt zero swBase := fmLit 0x0 decide
+
+theorem fgDecision (l : W64 -> Nat) (p a s r slot bits u v : Nat)
+    (z : Lt (l 0x0) swBase) (hs : Lt s swBase) (ht : Lt slot swBase)
+    (hu : Lt u swBase) (hv : Lt v swBase) : Lt (awDecision l p a s r slot bits u v) swBase :=
+  fgPick (avTest a (l 0xc0000000)) _ _
+    (fgPick (beq s (l 0xc)) _ _
+      (fgPick (beq r (l 0x0)) slot _ ht (fgPick (beq bits (l 0x0)) slot (l 0x0) ht z))
+      (fgPick (beq bits (l 0x0)) _ _ (fgPick (beq zero (l 0x0)) s zero hs fgZero)
+        (fgPick (beq (swAnd bits (l 0x8000000000000081)) (l 0x1)) _ _
+          (fgPick (beq (swAnd bits (l 0x7)) (l 0x7)) u _ hu
+            (fgPick (beq (swRight p s) (l 0x0)) _ _ (fgPick (beq zero (l 0x0)) v zero hv fgZero) z)) z))) z
+
+def FgOk (f : awLookup) : Prop := forall (a s r : Nat), Lt s swBase -> Lt (f a s r) swBase
+
+theorem fgLevel (l : W64 -> Nat) (m : AvMem) (p : Nat) (f : awLookup) (z : Lt (l 0x0) swBase) (ih : FgOk f) : FgOk (awLevel l m p f) :=
+  fun (a s r : Nat) (hs : Lt s swBase) =>
+    let t := awAddr l p a s;
+    let b := m t (l 0x0);
+    let d := natSub s (l 0x9);
+    let h := le_trans (succ d) (succ s) swBase (sub_le (l 0x9) s) hs;
+    let c := awFrame l b;
+    fgDecision l p a s r t b (f c d r) (f c d (l 0x1)) z hs
+      (fjAdd (swAdd (l 0xffff800000000000) a) (swMul (swAnd (swRight p s) (l 0x1ff)) (l 0x8)))
+      (ih c d r h) (ih c d (l 0x1) h)
+
+theorem fgSpec (l : W64 -> Nat) (m : AvMem) (p n : Nat) (z : Lt (l 0x0) swBase) : FgOk (awSpec l m p n) :=
+  natInd (fun (k : Nat) => FgOk (awSpec l m p k))
+    (fun (a s r : Nat) (h : Lt s swBase) => fgZero)
+    (fun (k : Nat) => fgLevel l m p (awSpec l m p k) z) n
+
+theorem fgFits (root x : Nat) (m : AvMem) : Lt (awNoCreate root m x) swBase :=
+  fgSpec alLit m x four fgZero (awFrame alLit root) (alLit 0x27) zero (fmLit 0x27 decide)

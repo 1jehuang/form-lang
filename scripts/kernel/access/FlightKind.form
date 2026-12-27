@@ -1,0 +1,55 @@
+import FlightTable
+
+theorem fbkSmall (s : Nat) (h : Le s ib27) : FbKind s :=
+  fun (P : Prop) (k : Le s ib27 -> P) => fun (j : forall (x a d : Nat), Lt a (alLit 0xc0000000) -> Eq Nat s (awAddr alLit x a d) -> P) => k h
+
+theorem fbkZero : FbKind zero := fbkSmall zero decide
+
+theorem fbkPick (b : Bit) (x y : Nat) (h : FbKind x) (k : FbKind y) : FbKind (pick Nat b x y) :=
+  bitInd (fun (t : Bit) => FbKind (pick Nat t x y)) h k b
+
+theorem fbkGuard (b : Bit) (x y : Nat) (z : FbKind y) (h : Holds b -> FbKind x) : FbKind (pick Nat b x y) :=
+  bitInd (fun (t : Bit) => (Holds t -> FbKind x) -> FbKind (pick Nat t x y))
+    (fun (k : Holds yes -> FbKind x) => k decide) (fun (k : Holds no -> FbKind x) => z) b h
+
+theorem fbkAddr (p a s : Nat) (h : Lt a (alLit 0xc0000000)) : FbKind (awAddr alLit p a s) :=
+  fun (P : Prop) (k : Le (awAddr alLit p a s) ib27 -> P)
+    (j : forall (x c d : Nat), Lt c (alLit 0xc0000000) -> Eq Nat (awAddr alLit p a s) (awAddr alLit x c d) -> P) =>
+    j p a s h (eq_refl (awAddr alLit p a s))
+
+theorem fbkDecision (l : W64 -> Nat) (p a s r slot bits u v : Nat) (z : FbKind (l 0x0)) (addr : Lt a (l 0xc0000000) -> FbKind slot) (hs : Le s ib27) (hu : FbKind u) (hv : FbKind v) :
+    FbKind (awDecision l p a s r slot bits u v) :=
+  fbkGuard (avTest a (l 0xc0000000)) (pick Nat (beq s (l 0xc)) (awLeaf l r slot bits)
+      (pick Nat (beq bits (l 0x0)) (pick Nat (beq zero (l 0x0)) s zero)
+        (pick Nat (beq (swAnd bits (l 0x8000000000000081)) (l 0x1))
+          (pick Nat (beq (swAnd bits (l 0x7)) (l 0x7)) u
+            (pick Nat (beq (swRight p s) (l 0x0)) (pick Nat (beq zero (l 0x0)) v zero) (l 0x0))) (l 0x0)))) (l 0x0) z (fun (ha : Lt a (l 0xc0000000)) =>
+    let ht := addr ha;
+    (fbkPick (beq s (l 0xc)) _ _
+      (fbkPick (beq r (l 0x0)) slot _ ht (fbkPick (beq bits (l 0x0)) slot (l 0x0) ht z))
+      (fbkPick (beq bits (l 0x0)) _ _ (fbkPick (beq zero (l 0x0)) s zero (fbkSmall s hs) fbkZero)
+        (fbkPick (beq (swAnd bits (l 0x8000000000000081)) (l 0x1)) _ _
+          (fbkPick (beq (swAnd bits (l 0x7)) (l 0x7)) u _ hu
+            (fbkPick (beq (swRight p s) (l 0x0)) _ _ (fbkPick (beq zero (l 0x0)) v zero hv fbkZero) z)) z))))
+
+def FbkOk (f : awLookup) : Prop := forall (a s r : Nat), Le s ib27 -> FbKind (f a s r)
+
+theorem fbkLevel (m : AvMem) (p : Nat) (f : awLookup) (ih : FbkOk f) : FbkOk (awLevel alLit m p f) :=
+  fun (a s r : Nat) (hs : Le s ib27) =>
+    let l := alLit;
+    let t := awAddr l p a s;
+    let b := m t (l 0x0);
+    let d := natSub s (l 0x9);
+    let h := le_trans d s ib27 (sub_le (l 0x9) s) hs;
+    let c := awFrame l b;
+    fbkDecision l p a s r t b (f c d r) (f c d (l 0x1)) fbkZero (fbkAddr p a s) hs
+      (ih c d r h) (ih c d (l 0x1) h)
+
+theorem fbkSpec (m : AvMem) (p n : Nat) : FbkOk (awSpec alLit m p n) :=
+  natInd (fun (k : Nat) => FbkOk (awSpec alLit m p k))
+    (fun (a s r : Nat) (h : Le s ib27) => fbkZero)
+    (fun (k : Nat) => fbkLevel m p (awSpec alLit m p k)) n
+
+theorem fbKind (root x : Nat) (mem : AvMem) : FbKind (awSlot root mem x zero) by term
+  eq_subst FbKind (eq_symm (awSlotExact root mem x))
+    (fbkSpec mem x four (awFrame alLit root) (alLit 0x27) zero decide)

@@ -1,0 +1,60 @@
+import InstalledFleet
+import InstalledTrail
+import FlightProof
+import FleetTotal
+
+# Both the standing policy and the permission-erased interpreter use
+# exactly the linked code. CR3 and its raw RET have a concrete device;
+# for all other devices we state the precise required two operations.
+def FlCalls (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  And (FgWalk s p ip) (FbLaw s p ip)
+
+def FlChecked (l : SiImage) : Prop :=
+  let ip := siIp gePC l;
+  forall (p : SxPermit) (dev : GxDevice) (send : GxInterrupt),
+    FrDevice ip dev -> FlCalls (rzRun l p dev send) p ip
+
+def FlBare (l : SiImage) : Prop :=
+  let ip := siIp gePC l;
+  forall (other : GxDevice) (send : GxInterrupt),
+    let step := rzRun l gvAll (eeReset (frRaw ip other)) send;
+    forall (a j : Nat) (tail : NList) (r m w : SpMap),
+      let g := fbTop a;
+      Le gjRw a -> Le (fbCeil g) geEnd -> WcStart (wjBelow g) r -> WcWords r ->
+      Eq Nat (srLoad m (r seven) eight) (ip j) -> RyRam m -> Lt (w four) swBase ->
+      FbGuard step gvAll ip g j tail r m w
+
+def FlBytes (l : SiImage) : Prop := forall (p : SxPermit) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) (c : SpConfig), RyRam (gaRam c) -> forall (n : Nat),
+    RyRam (gaRam (shFinal (spRun (siMachine gePC l p (gxRaw p dev) irq (gxEnv p send)) n c)))
+
+def FbInstalled (s : Slab) : Prop :=
+  let l := seLink gePC (wdImage s);
+  And (FlChecked l) (And (FlBare l) (FlBytes l))
+
+theorem flApply (s : SpStep) (p : SxPermit) (ip : SpMap) (law : FlCode s p ip)
+    (mem : FbMemory s) (old : TrLaw s p ip) : FlCalls s p ip :=
+  law (FlCalls s p ip) (fun (a : FcCode s p ip) (b : FtCode s p ip) (c : FeCode s p ip)
+      (raw : FrRun s p ip) (fit : Lt (ip frReturn) swBase) (ok : Lt (ip rcWalkRet) swBase) =>
+    let walk := fgCode s p ip a b c raw fit;
+    @and_intro (FgWalk s p ip) (FbLaw s p ip) walk (fbLaw s p ip walk ok mem old))
+
+theorem flChecked (s : Slab) (book : FlInstalled s) (trail : TrInstalled s) :
+    FlChecked (seLink gePC (wdImage s)) :=
+  let l := seLink gePC (wdImage s); let ip := siIp gePC l;
+  fun (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) (raw : FrDevice ip dev) =>
+    flApply (rzRun l p dev send) p ip (book p dev send raw)
+      (fbMachine gePC l p dev guOff send) (trail p dev send)
+
+theorem flBare (l : SiImage) (law : FlChecked l) : FlBare l :=
+  let ip := siIp gePC l;
+  fun (other : GxDevice) (send : GxInterrupt) =>
+    let d := eeReset (frRaw ip other);
+    let step := rzRun l gvAll d send;
+    @and_right (FgWalk step gvAll ip) (FbLaw step gvAll ip)
+      (law gvAll d send (frDevice ip other)) flAllow flOpen
+
+theorem installedFlight (s : Slab) (port : GePort s) (fleet : FlInstalled s) (trail : TrInstalled s) : FbInstalled s :=
+  let l := seLink gePC (wdImage s); let law := flChecked s fleet trail;
+  @and_intro (FlChecked l) (And (FlBare l) (FlBytes l)) law
+    (@and_intro (FlBare l) (FlBytes l) (flBare l law) (flRam gePC l))

@@ -82,7 +82,7 @@ public observations and modeled charges, not private bytes or wall time.
 
 ## What the compiled buffer guard proves
 
-The [checked windows](../scripts/kernel/access/ByteBook.form) resolve
+The [checked windows](../scripts/kernel/access/FleetBook.form) resolve
 ordinals and byte addresses in the same emitted slab. Start at the
 linked `userOk` with a word-sized argument and frame register file,
 a correctly placed writable stack with room for the nested frames,
@@ -108,8 +108,67 @@ passes, returns, or chose the right branch.
   exact end, original arguments and saved frames intact. The completed
   paths restore the outer frame and stack pointers.
 
-Reaching the page-mask code does not by itself establish a successful
-page walk or page-in. The [source decision and loan proofs](MACHINE-PROOFS.md#supervisor-user-buffer-access)
+* The [installed sweep](../scripts/kernel/access/InstalledTrail.form) continues
+  through the mask setup, per-page loop, possible refill and both return
+  paths. The proof is by [induction](../scripts/kernel/access/TrailRun.form)
+  on the remaining distance, not a check of a fixed number of pages.
+  Each page that passes advances the cursor by 4096. The ordinary and
+  post-refill branches use their **own** eight-byte reads. In particular,
+  a successful page-in is not itself permission to skip a reload.
+
+For a valid nonempty span the precise statement is a continuation rule,
+[`TrPaid`](../scripts/kernel/access/TrailBase.form). To use it, supply the
+[residual operations](../scripts/kernel/access/RampPort.form) and handle
+both the zero return and the one return. The operations receive evidence
+of reaching the actual call or read. Continuing a call needs a machine
+run back from that entry, the register and caller-frame guarantees and a
+word-sized result; continuing a read needs permission for the full word
+and a bound on the value. Neither successful lookup nor successful refill
+is stipulated. On the success branch, every byte of every positive-length
+contained subspan has a corresponding page witness: a reached lookup,
+its returned slot, a sampled word in reached RAM and the required mode
+bits. The evidence is relative to the **same guard entry**, not necessarily
+the same RAM snapshot across pages. It is not a permanent grant.
+
+[The six-window theorem](../scripts/kernel/access/InstalledFlight.form)
+discharges the lookup and both indirect reads. With creation disabled, the
+[compiled walk](../scripts/kernel/access/FlightWalk.form) returns the exact
+source result from the RAM at **that call**, including the absent and
+restricted cases. The shifts are 39, 30, 21 and 12. The proof covers the
+compiled frame, [raw CR3 read and return](../scripts/kernel/access/FlightPorts.form),
+index calculation and descent, not the unreachable allocation branch.
+The result is small or a computed direct-map slot. Reaching the latter
+justifies the load under [full-word permissions](../scripts/kernel/access/FlightTable.form)
+for those addresses. Byte-valued initial RAM stays byte-valued at every
+finite horizon; without that input, raw cells need not even fit a byte.
+
+For the [stronger continuation rule](../scripts/kernel/access/FlightProof.form),
+use a word-sized CR3, byte-valued RAM and enough stack for the inner call.
+The checked interpreter needs the entry and slot permissions and the two
+specified device operations. The permission-erased version instantiates
+those operations directly. This intermediate step leaves the refill call.
+
+[The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
+then handles that call as well. Four [additional receipts](../scripts/kernel/access/DockBook.form)
+use the exact units at ordinals 402, 5209, 5643 and 6109. They establish
+both mask routines, `pgPermitted`, `pgEntry`, `pgFill`, the raw invalidation
+stub and the landing of `pgTake`. The outer stack must have room for the
+[deeper activation](../scripts/kernel/access/DrawBase.form); the checked
+policy also needs slot write permission and the specified invalidation
+and return operations. In this current-RAM model there is no translation
+cache; the stub is charged, not a claim about physical TLB behavior.
+
+[The refill result](../scripts/kernel/access/DraftResult.form) separates
+policy denial, empty allocation and successful publication. Denial returns
+zero without invoking the allocator. On the paid path the only remaining
+external operation is `pgTake`. It receives a reached configuration after
+the CALL and an authorization proof. To continue, it must supply the actual
+return execution, a word result and the bounded caller frame. A nonzero
+result leads to the [actual PTE store, invalidation and readback](../scripts/kernel/access/DraftPublish.form),
+not an assumption that the target page became accessible. The caller
+reloads and checks the word. No allocation success is assumed. This is
+not proof of allocator freshness or ownership at a later use. The
+[source decision and loan proofs](MACHINE-PROOFS.md#supervisor-user-buffer-access)
 are not a simulation of every path from every syscall to each use.
 
 ## How the conclusion is checked

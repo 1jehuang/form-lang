@@ -1,0 +1,62 @@
+import FlightBase
+
+# Tie each observed branch to the value picked by the source, without
+# making assumptions about the actual condition codes.
+theorem fpBranch (A G : Nat -> Prop) (q : Bit) (a z x y : Nat) (h : A (pick Nat q a z))
+    (hit : A a -> G x) (miss : A z -> G y) : G (pick Nat q x y) :=
+  bitInd (fun (t : Bit) => A (pick Nat t a z) -> G (pick Nat t x y)) hit miss q h
+
+theorem fpReverse (A G : Nat -> Prop) (q : Bit) (a z x y : Nat) (h : A (pick Nat (notB q) z a))
+    (hit : A a -> G x) (miss : A z -> G y) : G (pick Nat q x y) :=
+  bitInd (fun (t : Bit) => A (pick Nat (notB t) z a) -> G (pick Nat t x y)) hit miss q h
+
+theorem fpHit (A : Nat -> Prop) (q : Bit) (a z : Nat) (yesQ : Eq Bit q yes)
+    (h : A (pick Nat q a z)) : A a :=
+  yesQ (fun (t : Bit) => A (pick Nat t a z)) h
+
+theorem fpMiss (A : Nat -> Prop) (q : Bit) (a z : Nat) (noQ : Eq Bit q no)
+    (h : A (pick Nat q a z)) : A z :=
+  noQ (fun (t : Bit) => A (pick Nat t a z)) h
+
+# All helpers below return the caller-visible result, with the original
+# RBP and return IP and the preservation above the stack, not just RAX.
+def fpSub (v : SpMap) (n : Nat) (u : SpMap) (r : Nat) : Nat :=
+  awSpec alLit (bfRead v) (u ib0b) n (awFrame alLit (u ib05)) (natSub (u ib08) ib09) r
+
+def fpTaint (v : SpMap) (n : Nat) (u : SpMap) : Nat :=
+  pick Nat (beq (swRight (u ib0b) (u ib08)) zero) (fpSub v n u one) zero
+
+def fpGate (v : SpMap) (n : Nat) (u : SpMap) : Nat :=
+  pick Nat (beq (swAnd (u ib05) ib07) ib07) (fpSub v n u (u ib01)) (fpTaint v n u)
+
+def fpKeep (v : SpMap) (n : Nat) (u : SpMap) : Nat :=
+  pick Nat (beq (swAnd (u ib05) (alLit 0x8000000000000081)) one) (fpGate v n u) zero
+
+def fpLoaded (v : SpMap) (n : Nat) (u : SpMap) : Nat :=
+  pick Nat (beq (u ib05) zero) (u ib08) (fpKeep v n u)
+
+def fpLeaf (v u : SpMap) : Nat := awLeaf alLit (u ib01) (u ib06) (srLoad v (u ib06) eight)
+
+def fpInside (v : SpMap) (n : Nat) (u : SpMap) : Nat :=
+  pick Nat (beq (u ib08) ib0c) (fpLeaf v u) (fpLoaded v n (fsWord u v))
+
+def fpResult (v : SpMap) (n : Nat) (u : SpMap) : Nat :=
+  awSpec alLit (bfRead v) (u ib0b) n (u ib09) (u ib08) (u ib01)
+
+def fpChild (v u : SpMap) (n : Nat) (bits : Nat) : Nat -> Nat :=
+  awSpec alLit (bfRead v) (u ib0b) n (awFrame alLit bits) (natSub (u ib08) ib09)
+
+theorem fpLocal (u v : SpMap) (n : Nat) (slot bits : Nat)
+    (where : Eq Nat (u ib06) slot) (read : Eq Nat (srLoad v slot eight) bits) :
+    Eq Nat (pick Nat (avTest (u ib09) (alLit 0xc0000000)) (fpInside v n u) zero)
+      (awDecision alLit (u ib0b) (u ib09) (u ib08) (u ib01) slot bits
+        (fpChild v u n bits (u ib01)) (fpChild v u n bits one)) :=
+  let x := pick Nat (avTest (u ib09) (alLit 0xc0000000)) (fpInside v n u) zero;
+  let out := fun (a q : Nat) => awDecision alLit (u ib0b) (u ib09) (u ib08) (u ib01) a q
+        (fpChild v u n q (u ib01)) (fpChild v u n q one);
+  read (fun (q : Nat) => Eq Nat x (out slot q))
+    (where (fun (a : Nat) => Eq Nat x (out a (srLoad v a eight))) (eq_refl x))
+
+theorem fpSource (v : SpMap) (n : Nat) (u : SpMap) :
+    Eq Nat (pick Nat (avTest (u ib09) (alLit 0xc0000000)) (fpInside v n (fsPage u)) zero) (fpResult v (succ n) u) :=
+  fpLocal (fsPage u) v n (fsWhere u) (srLoad v (fsWhere u) eight) (eq_refl (fsWhere u)) (eq_refl (srLoad v (fsWhere u) eight))

@@ -43,10 +43,39 @@ BEGIN {
         visit("ApplySyntax")
         slice="SyntaxSlice"
         need["admittedSyntax"]=1
-    } else if (root=="atlas" || root=="bytes") {
+    } else if (root=="atlas" || root=="bytes" || root=="chart" || root=="trail" || root=="fleet" || root=="flight" ||
+               root=="crate" || root=="dock" || root=="draw" || root=="receipt" || root=="shore") {
         if (root=="atlas") {
             visit("InstalledWindows")
             slice="AtlasSlice"
+        } else if (root=="chart") {
+            visit("InstalledChart")
+            slice="ChartSlice"
+        } else if (root=="fleet") {
+            visit("InstalledFleet")
+            slice="FleetSlice"
+        } else if (root=="flight") {
+            visit("InstalledFlight")
+            slice="FlightSlice"
+        } else if (root=="receipt") {
+            if (id!~/^(402|5209|5643|6109)$/) fail("ticket name")
+            visit("Ticket" id)
+            slice="Receipt" id "Slab"
+        } else if (root=="crate") {
+            visit("InstalledCrate")
+            slice="CrateSlice"
+        } else if (root=="dock") {
+            visit("InstalledDock")
+            slice="DockSlice"
+        } else if (root=="draw") {
+            visit("InstalledDraw")
+            slice="DrawSlice"
+        } else if (root=="shore") {
+            visit("InstalledShore")
+            slice="ShoreSlice"
+        } else if (root=="trail") {
+            visit("InstalledTrail")
+            slice="TrailSlice"
         } else {
             visit("InstalledBytes")
             slice="BytesSlice"
@@ -67,7 +96,7 @@ BEGIN {
         need["installedTables"]=need["rxExecutable"]=1
         need["rzEdge20"]=need["rzEdge22"]=need["rzEdge24"]=need["rzEdge26"]=1
         need["rzEdge32"]=need["rzEdge40"]=need["rzEdge84"]=1
-    } else if (root=="kernel" || root=="start" || root=="dispatch" || root=="range" || root=="whole") {
+    } else if (root=="kernel" || root=="start" || root=="dispatch" || root=="range" || root=="bridge" || root=="whole") {
         if (root=="kernel") {
             visit("InstalledKernel")
             slice="BodySlice"
@@ -77,6 +106,9 @@ BEGIN {
         } else if (root=="dispatch") {
             visit("InstalledDispatch")
             slice="DispatchSlice"
+        } else if (root=="bridge") {
+            visit("InstalledHandoff")
+            slice="BridgeSlice"
         } else if (root=="range") {
             visit("InstalledLimit")
             slice="LimitSlice"
@@ -92,7 +124,9 @@ BEGIN {
         slice="KernelSlice"
         need["installedImage"]=1
     } else fail("unknown root")
-    if (root!="atlas" && root!="bytes" && root!="dispatch" && root!="range" && root!="whole" && root!="provider" && root!="syntax" && root!="physical") need["geHeaders"]=need["geMagic"]=1
+    if (root!="atlas" && root!="bytes" && root!="chart" && root!="trail" && root!="fleet" && root!="flight" &&
+        root!="crate" && root!="dock" && root!="draw" && root!="receipt" && root!="shore" &&
+        root!="dispatch" && root!="range" && root!="bridge" && root!="whole" && root!="provider" && root!="syntax" && root!="physical") need["geHeaders"]=need["geMagic"]=1
     # Globals only refer to earlier globals. Exact-token selection may
     # over-retain a name also used as a binder, but never drops a proof.
     for (i=count;i>0;i--) {

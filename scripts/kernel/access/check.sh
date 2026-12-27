@@ -61,7 +61,7 @@ require_terms() {
     shift
     local job=${root_file%.form} size count
     case $job in
-        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Syntax|Atlas|Whole|Provider[0-9]*)
+        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Provider[0-9]*)
             # --proof-frame always produces the checked term tape, not
             # just a replayed log. Bound its binary envelope independently.
             "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
@@ -282,6 +282,19 @@ require_terms Limit.form "${limit_terms[@]}"
 byte_terms=(bnCode btReturnAddr bqCall bqReturn btAfter btLength btEntry btLaw btBoth installedBytes)
 awk -v root=bytes -v required="${byte_terms[*]}" -f "$here/Cut.awk" > Bytes.form
 require_terms Bytes.form "${byte_terms[@]}"
+chart_terms=(tcImage tpJump tkStart tfStart snCode rnCode rfCode ruCode tpFull installedChart)
+awk -v root=chart -v required="${chart_terms[*]}" -f "$here/Cut.awk" > Chart.form
+require_terms Chart.form "${chart_terms[@]}"
+trail_terms=(rcDoLook rcDoRead rcIssueFill rcResumeFill rcGranted rcIteration trRun trSpan trPaid trGuard installedTrail)
+awk -v root=trail -v required="${trail_terms[*]}" -f "$here/Cut.awk" > Trail.form
+require_terms Trail.form "${trail_terms[@]}"
+fleet_terms=(flEntry flAt flBack flPc fcCode ftCode feCode frRun flCode installedFleet)
+awk -v root=fleet -v required="${fleet_terms[*]}" -f "$here/Cut.awk" > Fleet.form
+require_terms Fleet.form "${fleet_terms[@]}"
+flight_terms=(fgEntry fpAll fgRestore fgCode fbKind fbCall fbLookup fbAccess fbMachine fbLaw flRam frDevice flBare installedFlight)
+awk -v root=flight -v required="${flight_terms[*]}" -f "$here/Cut.awk" > Flight.form
+require_terms Flight.form "${flight_terms[@]}"
+
 # Prove that the ordinary opcodes, the complete boot/handler prefix and
 # all stack charges are recoverable from the same physical text alone.
 awk -f "$here/Grammar.awk" "$model" units
@@ -295,10 +308,34 @@ require_terms Syntax.form vrSeal admittedSyntax
 # sites rechecked by Form. Bind supplies only identically typed checked
 # proof functions and the precise ordered subjects to that term.
 awk -f "$here/Windows.awk" units BoundSize*.form > InstalledWindows.form
-awk -v root=atlas -v required='ewGrow admittedWindows' -f "$here/Cut.awk" > Atlas.form
-require_terms Atlas.form ewGrow admittedWindows
+awk -v root=atlas -v required='tpEmpty ewGrow tpJoin flJoin admittedWindows' -f "$here/Cut.awk" > Atlas.form
+require_terms Atlas.form tpEmpty ewGrow tpJoin flJoin admittedWindows
+# Each auxiliary proof has a concrete, previously checked subject, not
+# merely a slab with the right length. Bind compares their whole closure.
+crate_terms=(rdrCode rdwCode rdmCode djHelpers installedCrate)
+awk -v root=crate -v required="${crate_terms[*]}" -f "$here/Cut.awk" > Crate.form
+require_terms Crate.form "${crate_terms[@]}"
+dock_terms=(djJump djRaw djTake djCaller rdpCode rdfCode diRun djCode installedDock)
+awk -v root=dock -v required="${dock_terms[*]}" -f "$here/Cut.awk" > Dock.form
+require_terms Dock.form "${dock_terms[@]}"
+draw_terms=(dmFrom dmMaskRead dmWrite dmPermit dmMake diDevice dfYes dfEmpty dfPhys duStore dfPublish dfRun
+    djRead djWrite djPermit djMake djFill djBody drRequest drExecute drFill drLaw drBare installedDraw)
+awk -v root=draw -v required="${draw_terms[*]}" -f "$here/Cut.awk" > Draw.form
+require_terms Draw.form "${draw_terms[@]}"
+receipts=()
+for id in 402 5209 5643 6109; do
+    awk -v root=receipt -v id="$id" -v required="imBlock$id djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
+    require_terms "Receipt$id.form" "imBlock$id" "djPort$id"
+    receipts+=("Receipt$id.shape")
+done
+awk -v mode=dock -f "$here/Windows.awk" units BoundSize*.form > InstalledShore.form
+awk -v root=shore -v required='tpEmpty ewGrow djLeaf admittedDock' -f "$here/Cut.awk" > Shore.form
+require_terms Shore.form tpEmpty ewGrow djLeaf admittedDock
 awk -v apply=os -f "$here/Install.awk" units > ApplyOS.form
-whole_terms=(wkSavedWord wkSteps wkLow wnTables wnCaller wkSeen wkAppend wkGo installedHandoff vhApply admittedPort publishedOS installedOS)
+bridge_terms=(wkSavedWord wkSteps wkLow wnTables wnCaller wkSeen wkAppend wkGo installedHandoff)
+awk -v root=bridge -v required="${bridge_terms[*]}" -f "$here/Cut.awk" > Bridge.form
+require_terms Bridge.form "${bridge_terms[@]}"
+whole_terms=(vhApply admittedPort publishedOS installedOS)
 awk -v root=whole -v required="${whole_terms[*]}" -f "$here/Cut.awk" > Whole.form
 require_terms Whole.form "${whole_terms[@]}"
 awk -f "$here/Providers.awk" units all.units > providers
@@ -317,7 +354,7 @@ check_chunk() {
         names=("vrBlock$id" "imBlock$id" "imPort$id" "imDone$id")
         if [[ $id == 0 ]]; then
             names+=(guNext guChain guEntry guPage guFirstPage guFirstBlock guFirst rzMaterial)
-        elif [[ $id == 862 || $id == 5643 || $id == 7494 || $id == 7963 ]]; then
+        elif [[ $id == 402 || $id == 862 || $id == 5643 || $id == 6109 || $id == 7494 || $id == 7963 ]]; then
             names+=("ewPort$id")
         fi
         for unit in "${controls[@]:1}"; do
@@ -355,11 +392,12 @@ for pid in "${jobs[@]}"; do wait "$pid" || result=1; done
 shapes=()
 while read -r id rest; do shapes+=("Provider$id.shape"); done < providers
 awk -f "$here/Bind.awk" units CheckedKernel.shape InstalledPort.shape Admission.shape Tables.shape \
-    Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Syntax.shape Atlas.shape Whole.shape "${shapes[@]}" > application
+    Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Bridge.shape \
+    Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Whole.shape "${shapes[@]}" > application
 [[ $(wc -l < application) == 3 ]]
 printf 'Form: installedImage applied at %d concrete slabs, %d arguments matched by term\n' "${#shapes[@]}" "$(( 2 * ${#shapes[@]} ))"
 printf 'Form: decoded entire resident text from RAM, including ports and frame charges, no site map\n'
-printf 'Form: installedOS applied at the same slabs; privileged startup through kernelStart, four compiled windows, pgLimit through both returns, pgBytes mode/size/range paths\n'
+printf 'Form: installedOS applied at the same slabs; privileged startup through kernelStart, six window providers, pgLimit through both returns, pgBytes mode/size/range paths, all-byte sweep with CR3, pgWalk, both PTE reads and pgFill through the allocator call\n'
 printf 'Form: unguarded RAM-only entry through first compiled spill, paired least-refusal scan and prefix charges\n'
 printf 'Form: %d linked controls (%d calls, %d branches, %d raw calls, %d raw branches)\n' \
     "$(( direct + rawBranches ))" "$calls" "$branches" "$rawCalls" "$rawBranches"

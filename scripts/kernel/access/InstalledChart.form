@@ -1,0 +1,53 @@
+import InstalledBytes
+import ChartCall
+import SlotSites
+import RimSites
+import RefillSites
+import RightsSites
+
+# These laws all refer to the same charged step and linked IP table.
+def TcLaws (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  forall (P : Prop), (BnCode s p ip -> SnCode s p ip -> RnCode s p ip -> RfCode s p ip -> RuCode s p ip -> P) -> P
+
+def TcView (i : SeImage) : Prop :=
+  let l := seLink gePC i;
+  forall (p : SxPermit) (dev : GxDevice) (send : GxInterrupt), TcLaws (rzRun l p dev send) p (siIp gePC l)
+
+def TcInstalled (s : Slab) : Prop := TcView (slabImage s)
+
+theorem tcImage (s : Slab) (port : GePort s) : Eq SeImage (wdImage s) (slabImage s) :=
+  let i := wdImage s; let G := Eq SeImage i (slabImage s);
+  port G (fun (k n : Nat) (done : SlabDone s k n) (extent : Eq Nat n (alLit 0x782fc)) (front : GuFront (slabImage s)) =>
+    done G (fun (has : SlabHas s k n) (made : And G (SlabProgram i (slabPlan s) (slabText s) k n)) =>
+      @and_left G (SlabProgram i (slabPlan s) (slabText s) k n) made))
+
+theorem tpFull (i : SeImage) (view : TpSight i) (h : BnAll i) (range : PjEntry i)
+    (p : SxPermit) (dev : GxDevice) (send : GxInterrupt)
+    : TcLaws (rzRun (seLink gePC i) p dev send) p (siIp gePC (seLink gePC i)) :=
+  let l := seLink gePC i; let ip := siIp gePC l; let step := rzRun l p dev send;
+  let head := PhJump i pkPc (alLit 0x106459);
+  let law := forall (q : SxPermit) (d : GxDevice) (t : GxInterrupt), PkLimit (rzRun l q d t) q ip;
+  let calls := @and_left (TpCalls i) (TpLoop i) view; let sweep := @and_right (TpCalls i) (TpLoop i) view;
+  let walk := tkStart i (@and_left (TkSlice i) (TfSlice i) calls);
+  let page := tfStart i (@and_right (TkSlice i) (TfSlice i) calls);
+  let tail := And (RfSlice i) (RuSlice i); let loop := And (RnSlice i) tail;
+  let at := snOpen i (@and_left (SnSlice i) loop sweep);
+  let run := @and_right (SnSlice i) loop sweep;
+  let top := rnOpen i (@and_left (RnSlice i) tail run);
+  let last := @and_right (RnSlice i) tail run;
+  let fill := rfOpen i (@and_left (RfSlice i) (RuSlice i) last);
+  let test := ruOpen i (@and_right (RfSlice i) (RuSlice i) last);
+  let deny := bnTo8031 i h; let jump := ruTo7930 i test;
+  fun (P : Prop) (k : BnCode step p ip -> SnCode step p ip -> RnCode step p ip -> RfCode step p ip -> RuCode step p ip -> P) =>
+    k (bnCode i h (@and_left head law range) p dev send) (snCode i at p dev send)
+    (rnCode i top (ruTo7955 i test) walk deny jump p dev send)
+    (rfCode i fill deny jump page p dev send)
+    (ruCode i test deny (rnTo7874 i top) (bnTo8028 i h) p dev send)
+
+theorem installedChart (s : Slab) (port : GePort s) (place : TpLeaf s) (short : BnLeaf s)
+    (bound : PjInstalled s) : TcInstalled s :=
+  let i := wdImage s; let same := tcImage s port;
+  let h := bnOpen i (btSlice s port short);
+  let view := symm SeImage i (slabImage s) same TpSight place;
+  let range := @and_left (PjEntry i) (forall (a n : Nat), PjMeaning a n (pkPay a n)) bound;
+  same TcView (tpFull i view h range)

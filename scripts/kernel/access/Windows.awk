@@ -7,8 +7,10 @@ function fail() {
 }
 function want(id,name,k,d) { tag[id]=name; step[id]=k; offset[id]=d }
 BEGIN {
+    want(402,"Raw",0,0)
     want(862,"Boot",126,513)
     want(5643,"Limit",265,985)
+    want(6109,"Fill",0,0)
     want(7494,"Pages",342,1455)
     want(7963,"Ok",70,283)
 }
@@ -56,36 +58,104 @@ function sizes(what,l,r,    m,v) {
     m=int((l+r)/2)
     return "(geeJoin " v " " sizes(what,l,m) " " sizes(what,m+1,r) " decide)"
 }
+# Earlier entry and endpoint cuts remain required. Project them out
+# of the larger checked unit claims, never out of a second code tree.
+function prior(id) {
+    if (id==5643) return "(@and_left (PjSection u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) TkSlice) cut5643)"
+    if (id==7494) return "(@and_left (BnPages u7494) (TpWithin u7494 (alLit 0x1d46) (alLit 0x7fa4) TpLoop) w7494)"
+    return "w" id
+}
+# Several paths share most of the image. Keep the result type explicit
+# for native binding, but name the large joins once inside the proof.
+function shared(l,r,    m,k,a,b) {
+    if (r-l<15) return tree(l,r)
+    k="join" l "to" r
+    if (!(k in seen)) {
+        m=int((l+r)/2)
+        a=shared(l,m); b=shared(m+1,r)
+        lets=lets "  let " k " := slabPair " a " " b ";\n"
+        seen[k]=1
+    }
+    return k
+}
+function chart(id,    f) {
+    if (id==6109) f="cut6109"
+    else if (id==5643 || id==7494) f=substr(prior(id),1)
+    else fail()
+    sub(/@and_left/,"@and_right",f)
+    return "(" f " (slabImage " shared(1,n) ") " (id==7494 ? locate(id,1,n,2) : "outer" id) ")"
+}
 function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
     j=pos[id]
     if (j<l || j>r) fail()
     if (l==r) {
-        if (id!=7494 && id!=7963) return "w" id
-        return "(@and_" (side?"right":"left") " (Ew" tag[id] " u" id ") (" (id==7494?"BnIn":"BnEnd") " u" id ") w" id ")"
+        if (side==2) return "(tpEmpty (slabImage u" id "))"
+        if (id!=7494 && id!=7963) return prior(id)
+        return "(@and_" (side?"right":"left") " (Ew" tag[id] " u" id ") (" (id==7494?"BnIn":"BnEnd") " u" id ") " prior(id) ")"
     }
     m=int((l+r)/2)
     part=(id==5643 ? "pjTail5908" : "ew" tag[id])
     mark=step[id]; width=offset[id]
-    if (side) {
+    if (side==2) {part="(slabImage u" id ")";mark=0;width=0}
+    else if (side) {
         if (id==7494) {part="bnRest7843"; mark=349; width=1476}
         else if (id==7963) {part="bnRest8027"; mark=64; width=260}
         else fail()
     }
     k=dim("sites",l,j-1)+mark
     d=dim("octets",l,j-1)+width
-    if (j<=m) return "(ewFirst " tree(l,m) " " tree(m+1,r) " " part " " lit(k) " " lit(d) " " locate(id,l,m,side) ")"
+    if (j<=m) return "(ewFirst " shared(l,m) " " shared(m+1,r) " " part " " lit(k) " " lit(d) " " locate(id,l,m,side) ")"
     x=dim("sites",m+1,j-1)+mark
     y=dim("octets",m+1,j-1)+width
     prev=locate(id,m+1,r,side)
-    return "(ewGrow " tree(l,m) " " tree(m+1,r) " " part " " spans(l,m) " " bits(x) " " bits(y) " " prev " " bits(k) " " bits(d) " (geeJoin " bits(k) " " sizes("sites",l,m) " (refl Nat (val " bits(x) ")) decide) (geeJoin " bits(d) " " sizes("octets",l,m) " (refl Nat (val " bits(y) ")) decide))"
+    return "(ewGrow " shared(l,m) " " shared(m+1,r) " " part " " spans(l,m) " " bits(x) " " bits(y) " " prev " " bits(k) " " bits(d) " (geeJoin " bits(k) " " sizes("sites",l,m) " (refl Nat (val " bits(x) ")) decide) (geeJoin " bits(d) " " sizes("octets",l,m) " (refl Nat (val " bits(y) ")) decide))"
+}
+# Keep the helper receipts separate from the earlier window proofs to
+# limit the size of each native frame. The single tree, slab order and
+# measurements are shared by both applications in Bind.
+function dock(    i,id,image,k,s) {
+    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"
+    print "theorem djLeaf (s : Slab) (a : DjSlice (slabImage s)) (b : DjModes (slabImage s))"
+    print "    (c : DjBuild (slabImage s)) (d : DjWrite (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro c d))"
+    printf "theorem admittedDock ("
+    for (i=1;i<=n;i++) printf "u%s ",ids[i]
+    print ": Slab)"
+    for (i=1;i<=n;i++) {
+        id=ids[i]
+        print "  (m" id " : " (i==1?"GeFirst":"SlabHas") " u" id " sites" id " octets" id ")"
+    }
+    image=shared(1,n)
+    for (i=1;i<=n;i++) {
+        id=ids[i]
+        if (!(id in ticket)) continue
+        print "  (w" id " : " ticket[id] " u" id ")"
+        s=s "\n    (w" id " (slabImage " image ") " locate(id,1,n,2) ")"
+        k++
+    }
+    if (k!=4) fail()
+    print "  : DjLeaf " tree(1,n) " :="
+    printf "%s",lets
+    print "  djLeaf " image s
 }
 END {
     if (failed) exit 1
     if (!whole || n!=254) fail()
-    print "import GlobalPort\nimport ByteBook\nimport WindowLocal\nimport ElfExtent"
+    print "import GlobalPort\nimport " (mode=="dock" ? "DockBook" : "FleetBook") "\nimport ChartNest\nimport WindowLocal\nimport ElfExtent"
     print "theorem ewGrow {k n : Nat} (a b : Slab) (x : SeImage) (span : SlabHas a k n) (j d : N) (h : EwSlice (slabImage b) x (val j) (val d)) (u v : N)"
     print "    (p : Eq Nat (add k (val j)) (val u)) (q : Eq Nat (add n (val d)) (val v)) : EwSlice (slabImage (slabPair a b)) x (val u) (val v) :="
     print "  ewFix (ewDrop a b x k n (val j) (val d) span h) (val u) (val v) p q"
+    if (mode=="dock") {
+        dock()
+        exit
+    }
+    if (mode!="") fail()
+    print "theorem tpJoin (s : Slab) (book : BnBook s) (walk : TkSlice (slabImage s)) (fill : TfSlice (slabImage s)) (loop : TpLoop (slabImage s)) : TpBook s :="
+    print "  and_intro book (and_intro (and_intro walk fill) loop)"
+    print "theorem flJoin (s : Slab) (book : BnBook s) (walk : TkSlice (slabImage s)) (fill : TfSlice (slabImage s)) (loop : TpLoop (slabImage s))"
+    print "    (raw : FlSlice (slabImage s)) (body : FlWindow (slabImage s)) (tail : FeSlice (slabImage s)) : FlBook s :="
+    print "  let i := slabImage s; let rest := And (RfSlice i) (RuSlice i);"
+    print "  let path := @and_right (SnSlice i) (And (RnSlice i) rest) loop;"
+    print "  and_intro (tpJoin s book walk fill loop) (and_intro raw (and_intro body (and_intro tail (@and_left (RnSlice i) rest path))))"
     printf "theorem admittedWindows ("
     for (i=1;i<=n;i++) printf "u%s ",ids[i]
     print ": Slab)"
@@ -96,10 +166,21 @@ END {
     for (i=1;i<=n;i++) {
         id=ids[i]
         if (!(id in tag)) continue
-        print "  (w" id " : " (id==5643 ? "PjSection" : id==862 ? "EwBoot" : "Bn" tag[id]) " u" id ")"
-        proof[tag[id]]=locate(id,1,n,0)
+        print "  (w" id " : " (id==862 ? "EwBoot" : id==402 ? "FlRaw" : id==5643 ? "FlWalk" : id==6109 ? "FlFill" : id==7963 ? "BnOk" : "Tp" tag[id]) " u" id ")"
+        if (id!=6109 && id!=402) proof[tag[id]]=locate(id,1,n,0)
     }
-    print "  : BnBook " tree(1,n) " :="
-    print "  and_intro (and_intro (and_intro " proof["Boot"] "\n    (and_intro " proof["Pages"] "\n      " proof["Ok"] "))\n    " proof["Limit"] ")"
-    print "    (and_intro " locate(7494,1,n,1) "\n      " locate(7963,1,n,1) ")"
+    print "  : FlBook " tree(1,n) " :="
+    image=shared(1,n)
+    path=locate(402,1,n,2); left=locate(5643,1,n,2); right=locate(6109,1,n,2)
+    printf "%s",lets
+    print "  let outer5643 := " left ";"
+    print "  let outer6109 := " right ";"
+    print "  let cut5643 := @and_left (TpWalk u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) FlWindow) w5643;"
+    print "  let cut6109 := @and_left (TpFill u6109) (TpWithin u6109 (alLit 0x17dd) (alLit 0x6796) FeSlice) w6109;"
+    print "  flJoin " image " (and_intro (and_intro (and_intro " proof["Boot"] "\n    (and_intro " proof["Pages"] "\n      " proof["Ok"] "))\n    " proof["Limit"] ")"
+    print "    (and_intro " locate(7494,1,n,1) "\n      " locate(7963,1,n,1) "))"
+    print "    " chart(5643) "\n    " chart(6109) "\n    " chart(7494)
+    print "    (w402 (slabImage " image ") " path ")"
+    print "    (@and_right (TpWalk u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) FlWindow) w5643 (slabImage " image ") outer5643)"
+    print "    (@and_right (TpFill u6109) (TpWithin u6109 (alLit 0x17dd) (alLit 0x6796) FeSlice) w6109 (slabImage " image ") outer6109)"
 }

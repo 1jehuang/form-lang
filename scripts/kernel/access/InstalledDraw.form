@@ -1,0 +1,50 @@
+import InstalledDock
+import InstalledFlight
+import DutyPort
+import DrawLaw
+
+# The only live request is now the allocator, and only at the actual
+# allocation CALL reached through the permission tests and on a small PTE.
+def DrCalls (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop := And (DrBody s p ip) (DrLaw s p ip)
+def DrChecked (l : SiImage) : Prop :=
+  let ip := siIp gePC l;
+  forall (p : SxPermit) (dev : GxDevice) (send : GxInterrupt),
+    FrDevice ip dev -> DiDevice ip dev -> DrCalls (rzRun l p dev send) p ip
+
+def drDevice (ip : SpMap) (other : GxDevice) : GxDevice := eeReset (frRaw ip (diDev ip other))
+def DrBare (l : SiImage) : Prop :=
+  let ip := siIp gePC l;
+  forall (other : GxDevice) (send : GxInterrupt),
+    let step := rzRun l gvAll (drDevice ip other) send;
+    forall (z j : Nat) (tail : NList) (r m w : SpMap),
+      let g := drTop z;
+      Le gjRw z -> Le (fbCeil g) geEnd -> WcStart (wjBelow g) r -> WcWords r ->
+      Eq Nat (srLoad m (r seven) eight) (ip j) -> RyRam m -> Lt (w four) swBase ->
+      DrGuard step gvAll ip (drTake z) g j tail r m w
+
+def DrInstalled (s : Slab) : Prop :=
+  let l := seLink gePC (wdImage s);
+  And (DrChecked l) (DrBare l)
+
+theorem drBoth (s : SpStep) (p : SxPermit) (ip : SpMap) (op : DjCode s p ip) (mem : FbMemory s) (old : FlCalls s p ip) : DrCalls s p ip :=
+  let body := djBody s p ip op;
+  @and_intro (DrBody s p ip) (DrLaw s p ip) body
+    (drLaw s p ip body mem (@and_right (FgWalk s p ip) (FbLaw s p ip) old))
+
+theorem drChecked (s : Slab) (op : DjInstalled s) (old : FbInstalled s) : DrChecked (seLink gePC (wdImage s)) :=
+  let l := seLink gePC (wdImage s); let ip := siIp gePC l;
+  let base := @and_left (FlChecked l) (And (FlBare l) (FlBytes l)) old;
+  fun (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) (regs : FrDevice ip dev) (inv : DiDevice ip dev) =>
+    drBoth (rzRun l p dev send) p ip (op p dev send inv) (fbMachine gePC l p dev guOff send) (base p dev send regs)
+
+theorem drBare (l : SiImage) (h : DrChecked l) : DrBare l :=
+  let ip := siIp gePC l;
+  fun (other : GxDevice) (send : GxInterrupt) =>
+    let dev := drDevice ip other;
+    let step := rzRun l gvAll dev send;
+    @and_right (DrBody step gvAll ip) (DrLaw step gvAll ip)
+      (h gvAll dev send (frDevice ip (diDev ip other)) (diDevice ip other)) flAllow flOpen drOpen
+
+theorem installedDraw (s : Slab) (port : GePort s) (op : DjInstalled s) (old : FbInstalled s) : DrInstalled s :=
+  let l := seLink gePC (wdImage s); let h := drChecked s op old;
+  @and_intro (DrChecked l) (DrBare l) h (drBare l h)

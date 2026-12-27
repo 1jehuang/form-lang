@@ -1,0 +1,31 @@
+import FlightRaw
+import FlightPop
+import FlightDevice
+
+theorem frMove (p : SxPermit) (pc : Nat) (l : NList) (r m w : SpMap) :
+    Eq SpConfig (frStep p pc l r m w me_K (rzMove (frRead r w) w)) (eoCfg (succ pc) l (frRead r w) m w) :=
+  eq_refl (eoCfg (succ pc) l (frRead r w) m w)
+
+# The result comes from the same auxiliary register written by reset.
+# The two raw sites change neither memory nor any other world field.
+theorem frRun (i : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt)
+    (site : FrAt i) (port : FrDevice (siIp gePC i) dev) : FrRun (rzRun i p dev send) p (siIp gePC i) :=
+  let s := rzRun i p dev send;
+  let ip := siIp gePC i;
+  let first := @and_left (RzAt i fcRoot me_K frFirst) (RzAt i (succ fcRoot) me_t frLast) site;
+  let last := @and_right (RzAt i fcRoot me_K frFirst) (RzAt i (succ fcRoot) me_t frLast) site;
+  let get := forall (l : NList) (r w : SpMap), Eq GxOp (dev fcRoot l r w me_K frFirst) (rzMove (frRead r w) w);
+  let ret := forall (j : Nat) (l : NList) (r w : SpMap), Eq GxOp (dev (succ fcRoot) (cons j l) r w me_t frLast) (frRet ip j r w);
+  fun (j : Nat) (l : NList) (r m w : SpMap) (allow : EoWord p no (r seven))
+      (saved : Eq Nat (srLoad m (r seven) eight) (ip j)) =>
+    let z := cons j l;
+    let h := frRead r w;
+    let start := eoCfg fcRoot z r m w;
+    let mid := eoCfg (succ fcRoot) z h m w;
+    let a := frIssue i p dev send fcRoot z r m w me_K ib0f (cons ib20 (cons ibd8 nil)) (rzMove h w)
+      first (@and_left get ret port z r w);
+    let b := frIssue i p dev send (succ fcRoot) z h m w me_t ibc3 nil (frRet ip j h w)
+      last (@and_right get ret port j l h w);
+    rzAppend s start mid (eoCfg j l (frPop h) m w)
+      (frMove p fcRoot z r m w (RzRun s start) a)
+      (frLeave p ip (succ fcRoot) j l h m w allow saved (RzRun s mid) b)

@@ -1,0 +1,56 @@
+import DraftContracts
+import DraftReadback
+import FlightProof
+import FleetTotal
+import RampFields
+
+# The deepest path is pgFill -> pgTake -> kAlloc -> kZero -> raw fill.
+# The low endpoint is that path's innermost pushed IP. Nested frames
+# that are never live together can overlap (pgEntry, the permission
+# helpers, pgWalk, the two different kZero callers).
+def drZero (z : Nat) : Nat := add z eight
+def drAlloc (z : Nat) : Nat := add z ib28
+def drMask (z : Nat) : Nat := add z ib48
+def drTake (z : Nat) : Nat := add z ib68
+def drScan (z : Nat) : Nat := add z ib70
+def drBase (z : Nat) : Nat := add z ib98
+def drTop (z : Nat) : Nat := fjTop (drBase z) ib40
+def drHi (g : Nat) : Nat := add g iba8
+
+def DrSlots (p : SxPermit) : Prop := forall (x a d : Nat),
+  Lt a (alLit 0xc0000000) -> EoWord p yes (awAddr alLit x a d)
+def DrRoom (p : SxPermit) (b : Nat) : Prop :=
+  let g := fjTop b ib40;
+  And (FjRoom b ib40) (And (Lt (bqRbp g) swBase) (Le (add (drHi g) eight) raDirect))
+
+def DrLayout (p : SxPermit) (z : Nat) : Prop := forall (P : Prop),
+  (FjArea p (drBase z) ib40 -> DkUnder p (drBase z) (drTake z) ib20 ->
+    DkUnder p (drBase z) (drZero z) ib80 -> DkUnder p (drTake z) (drMask z) ib10 -> P) -> P
+
+# The only remaining client request is the zero-argument page allocator.
+# It receives the real state *after* the call, reached from the outermost
+# buffer-check entry, plus a proof that the stored policy authorized it.
+def DrPool (s : SpStep) (ip : SpMap) (d g : Nat) (w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
+  let back := add raFill ib20;
+  forall (y e : Nat) (l : NList) (r m : SpMap), DfAllowed y e -> DmMode e ->
+    FjIn ip d ib20 back r m -> RyRam m -> RzRun s c (eoCfg rdTake (cons back l) r m w) ->
+    (forall (f : Nat), Lt f swBase -> DuOut s d ib20 back (r eight) (drHi g) l w m (eoCfg rdTake (cons back l) r m w) f -> P) -> P
+
+def DrPaid (s : SpStep) (p : SxPermit) (ip : SpMap) (d g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
+  let page := RcPage s p ip g j l r w c;
+  let done := BqDone s g j l r w c;
+  DrPool s ip d g w c P -> (done zero -> P) ->
+    (axRange (r four) (r three) -> TrPrefix page (r four) (smEnd r) -> TrSpan page (r four) (r three) -> done one -> P) -> P
+
+def DrGuard (s : SpStep) (p : SxPermit) (ip : SpMap) (d g j : Nat) (l : NList) (r m w : SpMap) : Prop :=
+  let c := wzIn j l r m w;
+  let done := BqDone s g j l r w c;
+  pick Prop (notB (leb (r two) one)) (done zero)
+    (pick Prop (beq (r three) zero) (done one)
+      (pick Prop (beq (btPay r) zero) (done zero) (forall (P : Prop), DrPaid s p ip d g j l r w c P)))
+
+def DrLaw (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  EiAllow p -> FbSlots p -> DrSlots p -> forall (z j : Nat) (l : NList) (r m w : SpMap),
+    let g := drTop z;
+    Le gjRw z -> Le (fbCeil g) geEnd -> WcStart (wjBelow g) r -> WcWords r ->
+    Eq Nat (srLoad m (r seven) eight) (ip j) -> RyRam m -> Lt (w four) swBase -> DrGuard s p ip (drTake z) g j l r m w

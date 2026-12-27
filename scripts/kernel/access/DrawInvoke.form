@@ -1,0 +1,58 @@
+import DrawEntry
+import DrawBack
+import DrawValues
+import DrawRequest
+
+# A zero page allocation returns zero without installing a PTE; a denied
+# marker does not even request it. Both outcomes must resume at the real
+# pgBytes return using precisely the registers and RAM of the call.
+theorem drEffects (s : SpStep) (ip : SpMap) (dst b d j old h : Nat) (l : NList) (w v : SpMap) (start : SpConfig)
+    (x a y e : Nat) (result : DfResult s ip dst b d j old h l w v start x a y e) (P : Prop)
+    (need : DfNeed s ip dst d j h l w start y e P)
+    (back : forall (f : Nat), Lt f swBase -> DuOut s b ib40 j old h l w v start f -> P) : P :=
+  let noPage := DfFail s b j old h l w v start;
+  let denied := back zero btWordZero;
+  let nilRet := DfHave s dst (cons j l) w start zero y e -> DfDenied zero x a y e -> noPage -> P;
+  let granted := forall (f : Nat), DfHave s dst (cons j l) w start f y e -> Lt zero f -> DfGranted f x a y e ->
+    DfPublish s ip dst b j old h l w v start x a (afPte f dmGrant y) -> P;
+  result P (fun (deny : forall (f : Nat), DfDenied f x a y e) => denied) need
+    (@and_intro nilRet granted
+      (fun (have : DfHave s dst (cons j l) w start zero y e) (deny : DfDenied zero x a y e) => denied)
+      (fun (f : Nat) (have : DfHave s dst (cons j l) w start f y e) (fresh : Lt zero f) (pay : DfGranted f x a y e)
+          (put : DfPublish s ip dst b j old h l w v start x a (afPte f dmGrant y)) =>
+        back one btWordOne (dfOut s ip dst b j old h l w v start x a (afPte f dmGrant y) put)))
+
+theorem drExecute (s : SpStep) (p : SxPermit) (ip : SpMap) (b d : Nat) (l : NList) (r t m w : SpMap) (x a y : Nat)
+    (reg : BqRegs (fjTop b ib40) t) (fit : Lt (ip rcFillRet) swBase) (room : DrRoom p b)
+    (ptr : Lt x swBase) (slot : Lt a swBase) (word : Lt y swBase) (small : Lt y asPage)
+    (mode : DmMode (ryError r)) (high : Le raDirect a) (write : EoWord p yes a)
+    (body : DfRun s p ip raFill b d (drHi (fjTop b ib40))) : DfResult s ip raFill b d rcFillRet (t eight) (drHi (fjTop b ib40)) l w (eoPushIp t m ip (add rcFillPc ib04)) (rcFillIn ip l r t m w x a y) x a y (ryError r) :=
+  let g := fjTop b ib40;
+  let h := drHi g;
+  let v := (eoPushIp t m ip (add rcFillPc ib04));
+  let hi := Le (add h eight) raDirect;
+  let bp := Lt (bqRbp g) swBase;
+  let ok := @and_left (FjRoom b ib40) (And bp hi) room;
+  let sides := @and_right (FjRoom b ib40) (And bp hi) room;
+  let entry := drStart ip b r t m x a y reg ok (@and_left bp hi sides) fit;
+  body rcFillRet l (raFour t x a y (ryError r)) v w entry ptr slot word small mode (drReady g (@and_right bp hi sides) a high) write
+
+theorem drInvoke (s : SpStep) (p : SxPermit) (ip : SpMap) (b d : Nat) (l : NList) (r t m w : SpMap) (x a y : Nat)
+    (reg : BqRegs (fjTop b ib40) t) (fit : Lt (ip rcFillRet) swBase) (room : DrRoom p b)
+    (ptr : Lt x swBase) (slot : Lt a swBase) (word : Lt y swBase) (small : Lt y asPage)
+    (mode : DmMode (ryError r)) (high : Le raDirect a) (write : EoWord p yes a)
+    (body : DfRun s p ip raFill b d (drHi (fjTop b ib40))) (P : Prop)
+    (need : DfNeed s ip raFill d rcFillRet (drHi (fjTop b ib40)) l w (rcFillIn ip l r t m w x a y) y (ryError r) P)
+    (k : (forall (v h : SpMap), RcReply s (fjTop b ib40) l m w (rcFillIn ip l r t m w x a y) rcFillRet v h -> P)) : P :=
+  let g := fjTop b ib40;
+  let h := drHi g;
+  let v := (eoPushIp t m ip (add rcFillPc ib04));
+  let start := rcFillIn ip l r t m w x a y;
+  let hi := Le (add h eight) raDirect;
+  let bp := Lt (bqRbp g) swBase;
+  let ok := @and_left (FjRoom b ib40) (And bp hi) room;
+  let before := drOver ip b t m reg ok;
+  let back := fun (f : Nat) (yes : Lt f swBase) (out : DuOut s b ib40 rcFillRet (t eight) h l w v start f) =>
+    drAnswer s ip b l r t m w x a y reg before f yes out P k;
+  drEffects s ip raFill b d rcFillRet (t eight) h l w v start x a y (ryError r)
+    (drExecute s p ip b d l r t m w x a y reg fit room ptr slot word small mode high write body) P need back

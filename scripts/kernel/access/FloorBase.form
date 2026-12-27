@@ -1,0 +1,42 @@
+import RampBasis
+import RampCases
+import AccessWalk
+import WindowRet
+import SlotLiteral
+import PathMinus
+import PathUnsigned
+import PathCarry
+
+# A callee frame of k bytes at RSP b. Number locals from the low
+# end. The compiler numbers them by displacement below RBP instead;
+# each actual access proves the conversion and the eight-byte limit.
+def fjOff (i : Nat) : Nat := mul eight i
+def fjBp (b k : Nat) : Nat := add b k
+def fjRet (b k : Nat) : Nat := add (fjBp b k) eight
+def fjTop (b k : Nat) : Nat := add (fjRet b k) eight
+def FjRoom (b k : Nat) : Prop := Lt (fjTop b k) swBase
+def FjAccess (p : SxPermit) (b k : Nat) : Prop :=
+  forall (a : Nat), Le b a -> Le a (fjRet b k) -> forall (w : Bit), EoWord p w a
+def FjArea (p : SxPermit) (b k : Nat) : Prop := And (FjRoom b k) (FjAccess p b k)
+def FjIndex (k i : Nat) : Prop := Le (add (fjOff i) eight) k
+def FjSpot (k d i : Nat) : Prop := And (Eq Nat (add (fjOff i) d) k) (FjIndex k i)
+def FjRegs (b k : Nat) (r : SpMap) : Prop := And (Eq Nat (r eight) (fjBp b k)) (Eq Nat (r seven) b)
+def FjLocals (b k : Nat) (u m : SpMap) : Prop := forall (i : Nat), FjIndex k i -> smSlot b (fjOff i) m (u i)
+# v is the backing memory. A local operation cannot change anything
+# from saved RBP upwards, including unaligned caller word reads.
+def FjMem (b k : Nat) (v u m : SpMap) : Prop := And (FjLocals b k u m) (BqAbove (fjBp b k) v m)
+def fjSeed (b : Nat) (m : SpMap) : SpMap := fun (i : Nat) => srLoad m (add b (fjOff i)) eight
+def FjState (s : SpStep) (b k : Nat) (l : NList) (w v : SpMap) (c : SpConfig) (pc : Nat) (u : SpMap) : Prop :=
+  forall (P : Prop), (forall (r m : SpMap), RzRun s c (eoCfg pc l r m w) -> FjRegs b k r -> FjMem b k v u m -> P) -> P
+def FjStep (s : SpStep) (b k : Nat) (l : NList) (w v : SpMap) (pc dst : Nat) (u y : SpMap) : Prop :=
+  forall (r m : SpMap), FjRegs b k r -> FjMem b k v u m -> FjState s b k l w v (eoCfg pc l r m w) dst y
+
+theorem fjState (s : SpStep) (b k : Nat) (l : NList) (w v : SpMap) (c : SpConfig) (pc : Nat) (u r m : SpMap)
+    (run : RzRun s c (eoCfg pc l r m w)) (regs : FjRegs b k r) (words : FjMem b k v u m) : FjState s b k l w v c pc u :=
+  fun (P : Prop) (go : forall (t h : SpMap), RzRun s c (eoCfg pc l t h w) -> FjRegs b k t -> FjMem b k v u h -> P) =>
+    go r m run regs words
+
+theorem fjSeeded (b k : Nat) (m : SpMap) : FjMem b k m (fjSeed b m) m :=
+  @and_intro (FjLocals b k (fjSeed b m) m) (BqAbove (fjBp b k) m m)
+    (fun (i : Nat) (ok : FjIndex k i) => eq_refl (fjSeed b m i))
+    (fun (a : Nat) (hi : Le (fjBp b k) a) => eq_refl (srLoad m a eight))

@@ -10,6 +10,230 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CompiledControls(unittest.TestCase):
+    def test_draw_controls(self):
+        # Fixed symbolic observations. Cut each theorem separately so that even
+        # shared helpers are mutated only in the closure being exercised.
+        (self.work / 'XdControls.form').write_text('''import DrawBase
+import DeckMatch
+import DutyInv
+
+theorem xdMask (m k : Nat) : Eq Nat (afMask m k)
+    (pick Nat (avTest k (alLit 0x40)) (swAnd (swRight m k) one) zero) :=
+  refl Nat (afMask m k)
+
+theorem xdGrant (x p : Nat) : Eq Nat (dmGrant x p)
+    (let rights := swLeft p ib09;
+     let upper := swRight p one;
+     let execbit := swRight p two;
+     let lower := swOr p upper;
+     let any := swOr lower execbit;
+     let present := swAnd one any;
+     let writebit := swAnd two p;
+     let notexec := swXor one execbit;
+     let nxbit := swLeft notexec ib3f;
+     let access := swOr present writebit;
+     let flags := swOr access nxbit;
+     let fields := swOr flags rights;
+     let user := swOr four fields;
+     swOr user x) := refl Nat (dmGrant x p)
+
+theorem xdInputs (r : SpMap) : Eq Nat (dmPte r) (dmGrant (r four) (r three)) :=
+  refl Nat (dmPte r)
+
+theorem xdAllowed (y e : Nat) (h : DfAllowed y e) :
+    And (Lt y asPage) (And (Eq Nat (swAnd y (alLit 0x1ff)) four)
+      (Eq Bit (beq (afRights (afKey y) e) zero) no)) := h
+
+theorem xdSub (x y : Nat) : Eq Nat (duSub x y) (pick Nat (leb y x) (swSub x y) zero) :=
+  refl Nat (duSub x y)
+
+theorem xdStore (m : SpMap) (a v : Nat) : Eq SpMap (srStore m a eight v)
+    (fun (p : Nat) => pick Nat (beq p a) (srByte v) (srStore m (succ a) seven (srRest v) p)) :=
+  refl SpMap (srStore m a eight v)
+
+theorem xdFrame (ip : SpMap) (b k j old hi : Nat) (m v : SpMap) (h : DuFrame ip b k j old hi m v) :
+    And (FjHome ip b k j old v) (DuKeep (fjTop b k) hi m v) := h
+
+theorem xdPost (s : SpStep) (ip : SpMap) (d g : Nat) (w : SpMap) (c : SpConfig) (P : Prop)
+    (h : DrPool s ip d g w c P) (y e : Nat) (l : NList) (r m : SpMap)
+    (a : DfAllowed y e) (mode : DmMode e) (entry : FjIn ip d ib20 (add raFill ib20) r m)
+    (ram : RyRam m) (run : RzRun s c (eoCfg rdTake (cons (add raFill ib20) l) r m w))
+    (k : forall (f : Nat), Lt f swBase -> DuOut s d ib20 (add raFill ib20) (r eight) (drHi g) l w m
+      (eoCfg rdTake (cons (add raFill ib20) l) r m w) f -> P) : P :=
+  h y e l r m a mode entry ram run (fun (f : Nat) (fit : Lt f swBase) => k f fit)
+
+theorem xdCall (ip : SpMap) (pc dst : Nat) (l : NList) (r m w : SpMap) :
+    Eq SpConfig (dkInto ip pc dst l r m w)
+      (eoCfg dst (cons (succ pc) l) (eoInvoke r) (eoPushIp r m ip pc) w) :=
+  refl SpConfig (dkInto ip pc dst l r m w)
+''')
+        for module, proof, owner, old, new in (
+            ('DeckMakeSites', 'rdmField5763', 'rdmOp5763', 'ib09', 'ib08'),
+            ('DeckFillSites', 'rdfField6203', 'rdfOp6203', 'ibe8', 'ibe0'),
+            ('DeckFillSites', 'rdfField6205', 'rdfOp6205', 'ibe8', 'ibe0'),
+            ('DeckRight', 'dkRead', 'afRights', '0x3e', '0x3f'),
+            ('DeckRight', 'dkWrite', 'afRights', '0xc', '0xd'),
+            ('DeckRight', 'dkKey', 'afKey', '0x9', '0x8'),
+            ('XdControls', 'xdMask', 'afMask', '0x40', '0x20'),
+            ('XdControls', 'xdMask', 'afMask', 'swRight m key', 'swRight m m'),
+            ('XdControls', 'xdGrant', 'dmGrant', 'swOr user x', 'swXor user x'),
+            ('XdControls', 'xdGrant', 'dmGrant', 'swXor one', 'swOr one'),
+            ('XdControls', 'xdGrant', 'dmGrant', 'ib09', 'ib08'),
+            ('XdControls', 'xdGrant', 'dmGrant', 'ib3f', 'ib3e'),
+            ('XdControls', 'xdInputs', 'dmPte', 'r four', 'r three'),
+            ('XdControls', 'xdInputs', 'dmPte', 'r three', 'r four'),
+            ('XdControls', 'xdAllowed', 'DfAllowed', 'zero) no', 'zero) yes'),
+            ('XdControls', 'xdAllowed', 'dfCheck', 'afKey y', 'afKey e'),
+            ('XdControls', 'xdSub', 'duSub', 'y) zero', 'y) one'),
+            ('XdControls', 'xdStore', 'srStore', 'srByte v', 'v'),
+            ('DraftReadback', 'dfOut', 'DfReturn', 'srLoad n a eight', 'srLoad n a four'),
+            ('DockPort', 'djpBytes', 'djInv', 'ib3f', 'ib3e'),
+            ('DutyPort', 'diDevice', 'diDev', 'frRet ip j', 'frRet ip zero'),
+            ('XdControls', 'xdFrame', 'DuFrame', 'hi m v', 'hi m m'),
+            ('DrawRequest', 'drRequest', 'DrPool', 'DfAllowed y e', 'DfAllowed e y'),
+            ('XdControls', 'xdPost', 'DrPool',
+             '(forall (f : Nat), Lt f swBase -> DuOut s d ib20 back (r eight) (drHi g) l w m '
+             '(eoCfg rdTake (cons back l) r m w) f -> P) -> ', ''),
+            ('XdControls', 'xdCall', 'dkInto', 'succ pc', 'succ dst'),
+            ('XdControls', 'xdCall', 'dkInto', 'm ip pc', 'm ip dst'),
+        ):
+            with self.subTest(proof=proof, owner=owner, site=old):
+                self.pair(module, proof, owner, old, new)
+
+    def test_flight_fields(self):
+        for site, old, new in (
+            (5982, 'ibe8', 'ibe0'),  # root spill
+            (5987, 'ib27', 'ib26'),  # initial shift
+            (5996, 'ibe0', 'ib60'),  # shift count reload
+            (5998, 'ibd8', 'ibd0'),  # shifted value store
+            (6000, 'ibff', 'ibfe'),  # index mask
+            (6004, 'ib08', 'ib04'),  # slot stride
+            (6014, 'ibd0', 'ib60'),  # effective address store
+            (6016, 'ib0c', 'ib0b'),  # leaf test
+            (6021, 'ibc8', 'ibc0'),  # lookup result store
+            (6050, 'ibf0', 'ib60'),  # create argument
+            (6051, 'ib60 ib00', 'ib60 ib01'),  # create == 0
+        ):
+            with self.subTest(site=site):
+                module, prefix = ('FlightTurnSites', 'ft') if site >= 6050 else ('FlightSites', 'fc')
+                self.pair(module, f'{prefix}Field{site}', f'{prefix}Op{site}', old, new)
+
+    def test_flight_bytes(self):
+        for site, owner, encoding, old, new in (
+            (5997, 'se_2', '48 d3 e8', 'ibe8', 'ibe0'),  # SHR -> SHL
+            (6001, 'se_B', '48 21 c8', 'ib21', 'ib09'),  # AND -> OR
+            (6020, 'se_qBase', '48 8b 00', 'ib48', 'ib40'),  # narrow read
+            (6024, 'se_D', '48 39 c8', 'ib39', 'ib01'),  # zero comparison
+        ):
+            with self.subTest(site=site):
+                expected = 'nil'
+                for byte in reversed(encoding.split()):
+                    expected = f'(cons ib{byte} {expected})'
+                proof = f'xfBytes{site}'
+                (self.work / 'XfBytes.form').write_text(
+                    f'import FlightText\n\ntheorem {proof} :\n'
+                    f'    Eq NList (seBytes fcOp{site}) {expected} :=\n'
+                    f'  refl NList {expected}\n')
+                self.pair('XfBytes', proof, owner, old, new)
+
+    def test_flight_state(self):
+        (self.work / 'XfState.form').write_text('''import FleetBook
+import FlightRoot
+
+theorem xfRoot : Eq NList (seBytes flRoot) frFirst := refl NList frFirst
+theorem xfLast : Eq NList (seBytes flPrior) frLast := refl NList frLast
+theorem xfRead (r w : SpMap) : Eq SpMap (frRead r w) (upd r zero (w four)) :=
+  refl SpMap (frRead r w)
+theorem xfPop (r : SpMap) : Eq SpMap (frPop r) (upd r seven (swAdd (r seven) eight)) :=
+  refl SpMap (frPop r)
+theorem xfRet (ip : SpMap) (j : Nat) (r w : SpMap) : Eq GxOp (frRet ip j r w)
+    (gxOp (r seven) zero zero (fun (x : Nat) =>
+      gxReply (frPop r) w zero x no (notB (beq (ip j) x)) no)) :=
+  refl GxOp (frRet ip j r w)
+theorem xfPush (r m ip : SpMap) (pc : Nat) : Eq SpMap (eoPushIp r m ip pc)
+    (srStore m (eoBase r) eight (ip (succ pc))) := refl SpMap (eoPushIp r m ip pc)
+theorem xfSeed (b : Nat) (m : SpMap) (i : Nat) : Eq Nat (fjSeed b m i)
+    (srLoad m (add b (fjOff i)) eight) := refl Nat (fjSeed b m i)
+theorem xfDev (ip : SpMap) (dev : GxDevice) (h : FrDevice ip dev) :
+    And (forall (l : NList) (r w : SpMap), Eq GxOp (dev fcRoot l r w me_K frFirst) (rzMove (frRead r w) w))
+      (forall (j : Nat) (l : NList) (r w : SpMap), Eq GxOp (dev (succ fcRoot) (cons j l) r w me_t frLast) (frRet ip j r w)) := h
+theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib06) eight)) :=
+  refl SpMap (fsWord u v)
+''')
+        for proof, owner, old, new in (
+            ('xfDev', 'FrDevice', 'me_K frFirst', 'me_t frFirst'),
+            ('xfRoot', 'flRoot', 'ibd8', 'ibd0'),
+            ('xfLast', 'flPrior', 'ibc3', 'ib90'),
+            ('xfRead', 'frRead', 'w four', 'w three'),
+            ('xfPop', 'frPop', 'eight', 'four'),
+            ('xfRet', 'frRet', 'ip j', 'ip zero'),
+            ('xfRet', 'frRet', 'r seven', 'r eight'),
+            ('xfPush', 'eoPushIp', 'ip (succ pc)', 'ip pc'),
+            ('xfSeed', 'fjSeed', 'add b', 'add zero'),
+            ('xfWord', 'fsWord', 'u ib06', 'u ib05'),  # effective address register
+            ('xfWord', 'fsWord', 'srLoad v', 'srLoad u'),
+            ('xfWord', 'fsWord', 'eight', 'four'),
+        ):
+            with self.subTest(owner=owner, site=old):
+                self.pair('XfState', proof, owner, old, new)
+
+    def test_trail_sites(self):
+        for module, prefix, site, old, new in (
+            ('Slot', 'sn', 7856, 'ib04', 'ib00'),  # initial mask
+            ('Slot', 'sn', 7858, 'ibe0', 'ibd0'),  # mode
+            ('Slot', 'sn', 7859, 'ib02', 'ib01'),
+            ('Slot', 'sn', 7862, 'ib05', 'ib04'),
+            ('Slot', 'sn', 7868, 'ib07', 'ib05'),
+            ('Slot', 'sn', 7873, 'ibd0', 'ibc0'),  # cursor
+            ('Rim', 'rn', 7878, 'ibd0', 'ibc0'),  # walk argument
+            ('Refill', 'rf', 7917, 'ibd0', 'ibc8'),
+            ('Refill', 'rf', 7918, 'ibc8', 'ib00'),
+            ('Refill', 'rf', 7919, 'ibc0', 'ib00'),
+            ('Refill', 'rf', 7920, 'ibb0', 'ib00'),
+            ('Rights', 'ru', 7947, 'ibb8', 'ibb0'),  # required permissions
+            ('Rights', 'ru', 7951, 'ib10', 'ib20'),  # page stride
+        ):
+            with self.subTest(site=site):
+                self.pair(module + 'Sites', f'{prefix}Field{site}', f'{prefix}Op{site}', old, new)
+
+    def test_trail_edges(self):
+        # Pin the encoded displacements separately from the chart destinations.
+        for module, owner, encoding, old in (
+            ('RimText', 'rnOp7880', 'e8 2d df ff ff', 'ib2d'),
+            ('RefillText', 'rfOp7921', 'e8 61 e1 ff ff', 'ib61'),
+            ('RightsText', 'ruOp7949', '0f 85 52 01 00 00', 'ib52'),
+            ('RightsText', 'ruOp7954', 'e9 8f fe ff ff', 'ib8f'),
+        ):
+            with self.subTest(owner=owner):
+                expected = 'nil'
+                for byte in reversed(encoding.split()):
+                    expected = f'(cons ib{byte} {expected})'
+                (self.work / 'TcEdge.form').write_text(
+                    f'import {module}\n\ntheorem tcEdge :\n'
+                    f'    Eq NList (seBytes {owner}) {expected} :=\n'
+                    f'  refl NList {expected}\n')
+                self.pair('TcEdge', 'tcEdge', owner, old, 'ib00')
+
+    def test_trail_state(self):
+        for module, proof, owner, old, new in (
+            ('ChartCall', 'tkStart', 'tkRest5975', 'sePush tkFirst', 'sePush tkSecond'),
+            ('ChartCall', 'tfStart', 'tfRest6156', 'sePush tfFirst', 'sePush tfSecond'),
+            ('RampMode', 'ryFlagsCorrect', 'ryAllow', 'swAnd y', 'swAnd zero'),
+            ('RampRead', 'ylAll', 'srLoad', '(m a)', '(m zero)'),
+            ('RampStore', 'ryStore', 'srStore', 'srByte v', 'v'),
+        ):
+            with self.subTest(owner=owner):
+                self.pair(module, proof, owner, old, new)
+
+        (self.work / 'TcTrail.form').write_text(
+            'import TrailBase\n\n'
+            'theorem tcLength (r : SpMap) : Eq Nat (smEnd r) (add (r four) (r three)) :=\n'
+            '  refl Nat (add (r four) (r three))\n\n'
+            'theorem tcBack (j : Nat) (l : NList) : Eq NList (btList j l) (cons wcResume (cons j l)) :=\n'
+            '  refl NList (cons wcResume (cons j l))\n')
+        self.pair('TcTrail', 'tcLength', 'smEnd', 'r three', 'r four')
+        self.pair('TcTrail', 'tcBack', 'btList', 'cons j l', 'l')
+
     def test_pgbytes_sites(self):
         # The outer userOk guard must skip pgBytes for modes above one.
         (self.work / 'BcGuard.form').write_text(
@@ -121,7 +345,9 @@ theorem lcSource (lit : W64 -> Av) (ret : Av -> Ar)
     def pair(self, module, proof, owner, old, new):
         # Retain the transitive bodies, without unrelated ELF header roots.
         cut = self.cut.replace('visit("InstalledKernel")', f'visit("{module}")')
-        cut = '\n'.join(line for line in cut.splitlines() if 'need["geHeaders"]' not in line)
+        headers = 'need["geHeaders"]=need["geMagic"]=1'
+        self.assertEqual(cut.count(headers), 1)
+        cut = cut.replace(headers, '{}')
         for page in self.work.glob('BodySlice*.form'):
             page.unlink()
         imports = subprocess.check_output(['awk', '-v', 'root=kernel', '-v',

@@ -1,0 +1,84 @@
+import RampFrame
+
+# Index local-word facts by their *positive* offset from RSP.  Check
+# the compiler displacement separately at each use, so two equal-sized
+# but different slots do not share a proof.
+def RyArea (p : SxPermit) (g : Nat) : Prop := And (BqFit g) (BqRight p g)
+def RyGet (g k x : Nat) (F : SpMap -> Prop) : Prop := forall (m : SpMap), F m -> smSlot g k m x
+def RyPut (g k x : Nat) (F G : SpMap -> Prop) : Prop := forall (m : SpMap), F m -> G (smPut g k m x)
+
+theorem ryArea (p : SxPermit) (g : Nat) (r : SpMap) (h : SmReady p g r) : RyArea p g :=
+  let f := BqFit g; let k := WcStart (wjBelow g) r; let q := BqRight p g;
+  and_intro (@and_left f (And k q) h) (@and_right k q (@and_right f (And k q) h))
+
+theorem ryLocal (d off : Nat) (size : Eq Nat (add off d) ib70) : RyLocal d off :=
+  and_intro size (le_trans off (add off d) ib78 (le_add_r off d)
+    (symm Nat (add off d) ib70 size (fun (x : Nat) => Le x ib78) (le_add_r ib70 eight)))
+
+theorem ryAddr (p : SxPermit) (g d off : Nat) (t : SpMap) (area : RyArea p g)
+    (reg : BqRegs g t) (at : RyLocal d off) : Eq Nat (phAt t d) (add g off) :=
+  bqReadAt g d off t (@and_left (BqFit g) (BqRight p g) area) reg
+    (@and_left (Eq Nat (add off d) ib70) (Le off ib78) at)
+
+theorem ryPermit (p : SxPermit) (g d off : Nat) (t : SpMap) (area : RyArea p g)
+    (reg : BqRegs g t) (at : RyLocal d off) (dir : Bit) : EoWord p dir (phAt t d) :=
+  symm Nat (phAt t d) (add g off) (ryAddr p g d off t area reg at) (EoWord p dir)
+    (bqSlot p g off (@and_right (BqFit g) (BqRight p g) area)
+      (@and_right (Eq Nat (add off d) ib70) (Le off ib78) at) dir)
+
+theorem ryGet (p : SxPermit) (g d off a : Nat) (t m : SpMap) (area : RyArea p g)
+    (reg : BqRegs g t) (at : RyLocal d off) (load : smSlot g off m a) : RaRead p t m d a :=
+  @and_intro (EoWord p no (phAt t d)) (Eq Nat (srLoad m (phAt t d) eight) a)
+    (ryPermit p g d off t area reg at no)
+    (symm Nat (phAt t d) (add g off) (ryAddr p g d off t area reg at)
+      (fun (n : Nat) => Eq Nat (srLoad m n eight) a) load)
+
+theorem ryPut (p : SxPermit) (g d off y : Nat) (t m : SpMap) (area : RyArea p g)
+    (reg : BqRegs g t) (at : RyLocal d off) (G : SpMap -> Prop) (out : G (smPut g off m y)) :
+    G (phLocal t m d y) :=
+  symm Nat (phAt t d) (add g off) (ryAddr p g d off t area reg at)
+    (fun (a : Nat) => G (srStore m a eight y)) out
+
+theorem ryState (s : SpStep) (g : Nat) (l : NList) (w : SpMap) (c : SpConfig)
+    (pc : Nat) (F : SpMap -> Prop) (t m : SpMap) (run : RzRun s c (eoCfg pc l t m w))
+    (reg : BqRegs g t) (out : F m) : RyState s g l w c pc F :=
+  fun (P : Prop) (k : forall (u h : SpMap), RzRun s c (eoCfg pc l u h w) -> BqRegs g u -> F h -> P) =>
+    k t m run reg out
+
+theorem ryTest (s : SpStep) (p : SxPermit) (ip : SpMap) (pc dst d k a b : Nat)
+    (o : SoOp) (test : Nat -> Nat -> Bit) (cond : PhCond o test)
+    (op0 : EoLaw s p ip pc so_k d ib70)
+    (op1 : EoLaw s p ip (add pc ib01) so_c b ib70)
+    (op2 : EoLaw s p ip (add pc ib02) so_D zero ib70)
+    (op3 : EoLaw s p ip (add pc ib03) o dst ib70)
+    (g : Nat) (l : NList) (w : SpMap) (F : SpMap -> Prop) (area : RyArea p g)
+    (at : RyLocal d k) (first : RyGet g k a F) :
+    RyStep s g l w pc (pick Nat (test a b) dst (add pc ib04)) F F :=
+  fun (t m : SpMap) (reg : BqRegs g t) (fact : F m) =>
+    let pc1 := pick Nat (test a b) dst (add pc ib04);
+    let r := phAt t d; let read := EoWord p no r; let got := Eq Nat (srLoad m r eight) a;
+    let x := ryGet p g d k a t m area reg at (first m fact);
+    let run := phImm s p ip pc ib70 d dst o test cond a b op0 op1 op2 op3 l t m w
+      (@and_left read got x) (@and_right read got x);
+    ryState s g l w (eoCfg pc l t m w) pc1 F (phFlags t a b) m run (bqFlags g t a b reg) fact
+
+theorem ryCompare (s : SpStep) (p : SxPermit) (ip : SpMap) (pc dst d k a b : Nat) (e h : Nat)
+    (o : SoOp) (test : Nat -> Nat -> Bit) (cond : PhCond o test)
+    (op0 : EoLaw s p ip pc so_k d ib70)
+    (op1 : EoLaw s p ip (add pc ib01) so_b e ib70)
+    (op2 : EoLaw s p ip (add pc ib02) so_D zero ib70)
+    (op3 : EoLaw s p ip (add pc ib03) o dst ib70)
+    (g : Nat) (l : NList) (w : SpMap) (F : SpMap -> Prop) (area : RyArea p g)
+    (at : RyLocal d k) (first : RyGet g k a F)
+    (other : RyLocal e h) (second : RyGet g h b F) :
+    RyStep s g l w pc (pick Nat (test a b) dst (add pc ib04)) F F :=
+  fun (t m : SpMap) (reg : BqRegs g t) (fact : F m) =>
+    let pc1 := pick Nat (test a b) dst (add pc ib04);
+    let r := phAt t d; let read := EoWord p no r; let got := Eq Nat (srLoad m r eight) a;
+    let x := ryGet p g d k a t m area reg at (first m fact);
+    let n := phAt t e; let readB := EoWord p no n; let gotB := Eq Nat (srLoad m n eight) b;
+    let y := ryGet p g e h b t m area reg other (second m fact);
+    let run := phLoad s p ip pc ib70 d e dst o test cond a b op0 op1 op2 op3 l t m w
+      (@and_left read got x) (@and_right read got x)
+      (@and_left readB gotB y) (@and_right readB gotB y);
+    ryState s g l w (eoCfg pc l t m w) pc1 F (phFlags t a b) m run (bqFlags g t a b reg) fact

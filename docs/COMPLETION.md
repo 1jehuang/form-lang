@@ -179,8 +179,11 @@ requirements below.
 - [ ] M2.10 Verify syscall and tenant interfaces, quotas, cancellation, reset and recovery.
   - [x] [Compiled buffer guard](OS-PROOF.md#what-the-compiled-buffer-guard-proves):
     link the mode and length decisions, both pgLimit exits, and the stored
-    end to the exact interval law. Valid nonempty requests reach the page
-    checks; this does not establish the lifetime of every subsequent access.
+    end to the exact interval law. Check the whole page loop including the
+    non-creating walk, both indirect reads and the refill policy through
+    the reached allocator request, PTE write and invalidation. The allocator
+    return still needs a run and frame proof. Per-byte success witnesses do
+    not establish the lifetime of every subsequent access.
 - [ ] M2.11 Carry both isolation tiers and noninterference through the whole binary.
   - [x] [Guarded two-run theorem](MACHINE-PROOFS.md#what-the-guarded-two-run-result-assumes):
     preserve public observations and modeled charges on every prefix, under

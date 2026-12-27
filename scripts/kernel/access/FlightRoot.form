@@ -1,0 +1,42 @@
+import FlightBase
+import RampJump
+import FloorStore
+import FloorStart
+import FloorPair
+import EntryDispatch
+
+# Model the actual CR3 read and the following raw return. CR3 occupies
+# the same field updated by the reset program. A return consumes the
+# word at RSP, checks the saved address, then removes the shadow frame.
+def frFirst : NList := cons ib0f (cons ib20 (cons ibd8 nil))
+def frLast : NList := cons ibc3 nil
+def frRead (r w : SpMap) : SpMap := upd r zero (w four)
+def frPop (r : SpMap) : SpMap := upd r seven (swAdd (r seven) eight)
+def frRet (ip : SpMap) (j : Nat) (r w : SpMap) : GxOp :=
+  gxOp (r seven) zero zero (fun (x : Nat) =>
+    gxReply (frPop r) w zero x no (notB (beq (ip j) x)) no)
+def frRaw (ip : SpMap) (other : GxDevice) : GxDevice :=
+  fun (pc : Nat) (l : NList) (r w : SpMap) (t : MeTag) (a : NList) =>
+    pick GxOp (beq pc fcRoot) (rzMove (frRead r w) w)
+      (pick GxOp (beq pc (succ fcRoot))
+        (listRec (fun (u : NList) => GxOp) (rzFail r w) (fun (j : Nat) (tail : NList) (rest : GxOp) => frRet ip j r w) l)
+        (other pc l r w t a))
+
+def FrAt (i : SiImage) : Prop := And (RzAt i fcRoot me_K frFirst) (RzAt i (succ fcRoot) me_t frLast)
+def FrDevice (ip : SpMap) (dev : GxDevice) : Prop :=
+  And (forall (l : NList) (r w : SpMap), Eq GxOp (dev fcRoot l r w me_K frFirst) (rzMove (frRead r w) w))
+      (forall (j : Nat) (l : NList) (r w : SpMap), Eq GxOp (dev (succ fcRoot) (cons j l) r w me_t frLast) (frRet ip j r w))
+
+def frStep (p : SxPermit) (pc : Nat) (l : NList) (r m w : SpMap) (t : MeTag) (op : GxOp) : SpConfig :=
+  eoPost pc l t (gxUse p (eoCfg pc l r m w) r m w t op)
+
+def FrRun (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  forall (j : Nat) (l : NList) (r m w : SpMap), EoWord p no (r seven) ->
+    Eq Nat (srLoad m (r seven) eight) (ip j) ->
+    RzRun s (eoCfg fcRoot (cons j l) r m w) (eoCfg j l (frPop (frRead r w)) m w)
+
+def FrPush (p : SxPermit) (b : Nat) : Prop := And (Le eight b)
+  (And (EoWord p yes (swSub b eight)) (EoWord p no (swSub b eight)))
+def frCall : Nat := add raWalk ib05
+def frReturn : Nat := add raWalk ib06
+def frAfter (t w : SpMap) : SpMap := frPop (frRead (eoInvoke t) w)

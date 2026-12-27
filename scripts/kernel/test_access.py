@@ -70,10 +70,11 @@ class AccessImage(unittest.TestCase):
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('installedOS applied at the same slabs', result.stdout)
-            self.assertIn('four compiled windows, pgLimit through both returns', result.stdout)
+            self.assertIn('six window providers, pgLimit through both returns', result.stdout)
             self.assertIn('including ports and frame charges, no site map', result.stdout)
             self.assertIn('unguarded RAM-only entry through first compiled spill, paired least-refusal scan', result.stdout)
-            self.assertIn('pgBytes mode/size/range paths', result.stdout)
+            self.assertIn('pgBytes mode/size/range paths, all-byte sweep with CR3, pgWalk, both PTE reads and pgFill through the allocator call',
+                          result.stdout)
             self.assertIn('resident text and both rings after publication on one boot history '
                           'under decoded suffix grants and raw/IRQ contracts', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',

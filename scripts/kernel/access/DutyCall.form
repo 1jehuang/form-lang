@@ -1,0 +1,26 @@
+import DutyReturned
+import DutyKept
+
+# From a reached caller activation, execute the physical push. Rebase
+# the live words on the child's *returned* RAM, not the old allocation map.
+theorem duEnter (s : SpStep) (p : SxPermit) (ip : SpMap) (pc k dst : Nat)
+    (op : EoLaw s p ip pc so_C dst k) (b d h j old hi : Nat) (l : NList) (w m u : SpMap) (c : SpConfig)
+    (area : FjArea p b k) (under : DkUnder p b d h) (bound : Le (fjTop b k) hi)
+    (fit : Lt (ip (succ pc)) swBase) (at : DuState s ip b k j old hi l w m c pc u)
+    (P : Prop) (need : DuNeeded s ip d h (succ pc) dst hi (cons j l) w c P)
+    (done : forall (x : Nat), Lt x swBase -> DuBack s ip b k j old hi l w m c (succ pc) u x -> P) : P :=
+  let ls := cons j l;
+  at P (fun (v : SpMap) (home : DuFrame ip b k j old hi m v) (live : FjState s b k ls w v c pc u) =>
+    live P (fun (r a : SpMap) (run : RzRun s c (eoCfg pc ls r a w)) (reg : FjRegs b k r) (mem : FjMem b k v u a) =>
+      let save := eoPushIp r a ip pc;
+      let entry := dkInto ip pc dst ls r a w;
+      let call := raJumpCall s p ip pc k dst op ls r a w (dnPush p b k d h r area under reg);
+      let prefix := rzAppend s c (eoCfg pc ls r a w) entry run call;
+      need (eoInvoke r) save (dnIn p ip b k d h pc r a area under reg fit) prefix
+        (fun (x : Nat) (ok : Lt x swBase) (out : DuOut s d h (succ pc) (r eight) hi ls w save entry x) =>
+          out P (fun (t n : SpMap) (rest : RzRun s entry (eoCfg (succ pc) ls t n w)) (val : Eq Nat (t zero) x)
+              (fp : Eq Nat (t eight) (r eight)) (sp : Eq Nat (t seven) (fjTop d h)) (keep : DuKeep (fjTop d h) hi save n) =>
+            done x ok (duReply s ip b k j old hi (succ pc) x l w m u c v a t n bound home mem
+              (duChild p ip b k d h pc hi r a n area under reg keep)
+              (rzAppend s c entry (eoCfg (succ pc) ls t n w) prefix rest)
+              (dnRestore p b k d h r t under reg fp sp) val)))))

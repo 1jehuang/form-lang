@@ -88,7 +88,8 @@ END {
         print "  (m" n " : " (image && i==1 ? "GeFirst" : "SlabHas") " u" n " sites" n " octets" n ")"
     }
     if (apply=="os") {
-        print "  (book : BnBook " expr ")"
+        print "  (book : FlBook " expr ")"
+        print "  (cuts : DjLeaf " expr ")"
         print "  (grammar : VrExtent " expr ")"
         print "  (kernel : forall (a : Slab), GePort a -> WholeKernel a)"
         print "  (reset : forall (a : Slab), GePort a -> RxPrepared a)"
@@ -99,9 +100,17 @@ END {
         print "  (guard : forall (a : Slab), GePort a -> BnLeaf a -> PjInstalled a -> WdInstalled a -> BtInstalled a)"
         for (i=1;i<=count;i++) args=args " u" start[i]
         for (i=1;i<=count;i++) args=args " m" start[i]
+        print "  (chart : forall (a : Slab), GePort a -> TpLeaf a -> BnLeaf a -> PjInstalled a -> TcInstalled a)"
+        print "  (trail : forall (a : Slab), GePort a -> TcInstalled a -> WdInstalled a -> BtInstalled a -> TrInstalled a)"
+        print "  (fleet : forall (a : Slab), GePort a -> FlLeaf a -> FlInstalled a)"
+        print "  (flight : forall (a : Slab), GePort a -> FlInstalled a -> TrInstalled a -> FbInstalled a)"
+        print "  (crate : forall (a : Slab), GePort a -> DjLeaf a -> DjPrepared a)"
+        print "  (dock : forall (a : Slab), GePort a -> DjLeaf a -> TpLeaf a -> DjPrepared a -> DjInstalled a)"
+        print "  (draw : forall (a : Slab), GePort a -> DjInstalled a -> FbInstalled a -> DrInstalled a)"
+        print "  (bridge : forall (a : Slab), GePort a -> EfStarted a -> WdInstalled a -> WkBegan a)"
         print "  : WholeOS " expr " :="
         print "  publishedOS " expr " (admittedPort" args ")"
-        print "    book grammar kernel reset entry dispatch bare range guard"
+        print "    book cuts grammar kernel reset entry dispatch bare range guard chart trail fleet flight crate dock draw bridge"
         exit
     }
     if (apply) {

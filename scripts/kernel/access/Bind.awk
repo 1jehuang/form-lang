@@ -27,11 +27,23 @@ BEGIN {
     extra("Bare","installedPure","@VrExtent v2 * [ @VrInstalled v3 * ] ] ]")
     extra("Limit","installedLimit","@PjLeaf v2 * [ @PjInstalled v3 * ] ] ]")
     extra("Bytes","installedBytes","@BnLeaf v2 * [ @PjInstalled v3 * [ @WdInstalled v4 * [ @BtInstalled v5 * ] ] ] ] ]")
+    extra("Chart","installedChart","@TpLeaf v2 * [ @BnLeaf v3 * [ @PjInstalled v4 * [ @TcInstalled v5 * ] ] ] ] ]")
+    extra("Trail","installedTrail","@TcInstalled v2 * [ @WdInstalled v3 * [ @BtInstalled v4 * [ @TrInstalled v5 * ] ] ] ] ]")
+    extra("Fleet","installedFleet","@FlLeaf v2 * [ @FlInstalled v3 * ] ] ]")
+    extra("Flight","installedFlight","@FlInstalled v2 * [ @TrInstalled v3 * [ @FbInstalled v4 * ] ] ] ]")
+    extra("Crate","installedCrate","@DjLeaf v2 * [ @DjPrepared v3 * ] ] ]")
+    extra("Dock","installedDock","@DjLeaf v2 * [ @TpLeaf v3 * [ @DjPrepared v4 * [ @DjInstalled v5 * ] ] ] ] ]")
+    extra("Draw","installedDraw","@DjInstalled v2 * [ @FbInstalled v3 * [ @DrInstalled v4 * ] ] ] ]")
+    extra("Bridge","installedHandoff","@EfStarted v2 * [ @WdInstalled v3 * [ @WkBegan v4 * ] ] ] ]")
     jobs[++roots]="Syntax"; syntax=roots
     jobs[++roots]="Atlas"; atlas=roots
+    receipts=4; unit[1]=402; unit[2]=5209; unit[3]=5643; unit[4]=6109
+    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"
+    for (i=1;i<=receipts;i++) jobs[++roots]="Receipt" unit[i]
+    jobs[++roots]="Shore"; shore=roots
     jobs[++roots]="Whole"
-    windows=4; site[1]=862; site[2]=5643; site[3]=7494; site[4]=7963
-    label[862]="EwBoot"; label[5643]="PjSection"; label[7494]="BnPages"; label[7963]="BnOk"
+    windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7494; site[6]=7963
+    label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7494]="TpPages"; label[7963]="BnOk"
 }
 function fail(why) {
     failed=1
@@ -89,24 +101,24 @@ function grammar(    i,u,closeT) {
 # Give the window composer the identical checked code leaves, measures
 # and one exact slice proof for each participating provider. Its result
 # and the separately checked physical grammar target the same tree.
-function atlasProof(    i,id,u,closeT) {
+function atlasProof(theorem,book,count,order,labels,   i,id,u,closeT) {
     for (i=1;i<=n;i++) u=u "@Slab [ "
     for (i=1;i<=n;i++) u=u domain(i,0) " [ "
-    for (i=1;i<=windows;i++) {
-        id=site[i]
+    for (i=1;i<=count;i++) {
+        id=order[i]
         if (!(id in pos)) fail("no window " id)
-        u=u "@" label[id] " v" (2*n+i-pos[id]) " * [ "
+        u=u "@" labels[id] " v" (2*n+i-pos[id]) " * [ "
     }
-    for (i=1;i<=2*n+windows;i++) closeT=closeT " ]"
-    if (typeOf("admittedWindows")!="admittedWindows T " u "@BnBook " tree(1,n,0,windows) " *" closeT) fail("wrong window application")
+    for (i=1;i<=2*n+count;i++) closeT=closeT " ]"
+    if (typeOf(theorem)!=theorem " T " u "@" book " " tree(1,n,0,count) " *" closeT) fail("wrong window application")
 }
 # The native Whole theorem calls publishedOS with the port derived
 # from its own leaves, then the window book, the grammar and all proofs.
 function combined(    i,k,d,t,u,e,core,h,closeT,closeB,args,body,pk,closeP) {
     for (i=1;i<=n;i++) u=u "@Slab [ "
     for (i=1;i<=n;i++) u=u domain(i,0) " [ "
-    u=u "@BnBook " tree(1,n,0,0) " * [ @VrExtent " tree(1,n,0,1) " * [ "
-    pk=4+pieces; k=2+pieces
+    u=u "@FlBook " tree(1,n,0,0) " * [ @DjLeaf " tree(1,n,0,1) " * [ @VrExtent " tree(1,n,0,2) " * [ "
+    pk=5+pieces; k=3+pieces
     for (i=1;i<=pieces;i++) {
         h=parts[i]; d=domainOf[h]
         if (typeOf(h)!=h " T " d) fail("wrong kernel type " h)
@@ -117,7 +129,7 @@ function combined(    i,k,d,t,u,e,core,h,closeT,closeB,args,body,pk,closeP) {
         closeB=closeB " }"
     }
     for (i=pk;i>0;i--) closeP=closeP " ]"
-    e="@Slab [ @GePort v1 * [ @BnBook v2 * [ @VrExtent v3 * [ " core "@WholeOS v" pk " *" closeP
+    e="@Slab [ @GePort v1 * [ @FlBook v2 * [ @DjLeaf v3 * [ @VrExtent v4 * [ " core "@WholeOS v" pk " *" closeP
     if (typeOf("publishedOS")!="publishedOS T " e) fail("wrong OS type")
     u=u core
     for (i=2*n;i>0;i--) {
@@ -146,7 +158,14 @@ function finish(   i,id,w) {
         grammar()
     } else if (job==atlas) {
         if (found["admittedWindows"]!=job) fail("missing windows")
-        atlasProof()
+        atlasProof("admittedWindows","FlBook",windows,site,label)
+    } else if (job==shore) {
+        if (found["admittedDock"]!=job) fail("missing dock")
+        atlasProof("admittedDock","DjLeaf",receipts,unit,ticket)
+    } else if (job>atlas && job<shore) {
+        id=unit[job-atlas]; w="djPort" id
+        if (found["imBlock" id]!=job || found[w]!=job) fail("missing receipt " id)
+        if (typeOf(w)!=w " T @" ticket[id] " @imBlock" id " *") fail("wrong receipt " id)
     } else if (job<roots) {
         if (found[exportName[job]]!=job) fail("missing " exportName[job])
     } else if (job==roots) {
@@ -223,6 +242,10 @@ END {
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " %s *",proof[i]
     for (i=1;i<=windows;i++) printf " @ewPort%s *",site[i]
+    printf " * @admittedDock"
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    for (i=1;i<=receipts;i++) printf " @djPort%s *",unit[i]
     printf " * @admittedSyntax"
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " @vrBlock%s *",ids[i]

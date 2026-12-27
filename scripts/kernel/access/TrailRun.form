@@ -1,0 +1,49 @@
+import TrailBegin
+import TrailMeasure
+import TrailRange
+import TrailSpan
+import TrailReturn
+
+# Structural induction on a finite upper bound on the distance to
+# the end. Fuel here is a proof index, not an execution cutoff. The
+# loop compares before reaching any service call at every iteration.
+theorem trRun (s : SpStep) (p : SxPermit) (ip : SpMap) (round : RcIteration s p ip)
+    (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (ready : RcOk p g r) (cap : Le (smEnd r) asTop) (P : Prop)
+    (port : RcPort s p ip g j l r w c P)
+    (bad : forall (x : Nat), RcEdge s ip g j l r w c x bqZero -> P)
+    (good : forall (x : Nat), TrPrefix (RcPage s p ip g j l r w c) (r four) (smEnd r) -> RcEdge s ip g j l r w c x bqOne -> P)
+    (hit : RcEdge s ip g j l r w c (aiBase (r four)) smLoop) : P :=
+  let base := r four; let end := smEnd r; let here := aiBase base;
+  let Page := RcPage s p ip g j l r w c; let seen := TrPrefix Page base;
+  let at := fun (x : Nat) => RcEdge s ip g j l r w c x smLoop;
+  let next := fun (x : Nat) => RcNext s p ip g j l r w c x P;
+  let progress := fun (u : Nat) => forall (x : Nat), Le end (add x u) -> AiAligned x -> seen x -> at x -> P;
+  let step := fun (x : Nat) (aligned : AiAligned x) (past : seen x) (start : at x) =>
+    round g j l r w c x P ready port aligned cap start (bad x)
+      (fun (final : Le end x) => good x (trClose Page base (r three) x past final));
+  natInd progress
+    (fun (x : Nat) (bound : Le end (add x zero)) (aligned : AiAligned x) (past : seen x) (start : at x) =>
+      step x aligned past start (fun (below : Lt x end) => trEnd x end bound below (next x)))
+    (fun (u : Nat) (ih : progress u) (x : Nat) (bound : Le end (add x (succ u))) (aligned : AiAligned x)
+        (past : seen x) (start : at x) =>
+      step x aligned past start (fun (below : Lt x end) (page : Page x) =>
+        ih (add x asPage) (trDrop x end u bound) (aiAdvance x aligned) (trAdvance Page base x past aligned page)))
+    end here (trStart here end) (aiOrigin base) (trInitial Page base) hit
+
+theorem trPaid (s : SpStep) (p : SxPermit) (ip : SpMap) (round : RcIteration s p ip) (exits : TrExit s p ip)
+    (g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig)
+    (ready : TrReady s p ip g j l r) (start : SmLoop s ip g j l r w c) : forall (P : Prop), TrPaid s p ip g j l r w c P :=
+  let A := RcPage s p ip g j l r w c; let base := r four; let n := r three;
+  let result := BqDone s g j l r w c; let within := axRange base n;
+  let zeroExit := BqReturn s p ip bqZero zero; let oneExit := BqReturn s p ip bqOne one;
+  let ok := @and_left (RcOk p g r) (WzResume s ip (wjBelow g) j l r) ready;
+  fun (P : Prop) (port : RcPort s p ip g j l r w c P) (bad : result zero -> P)
+      (good : within -> TrPrefix A base (smEnd r) -> TrSpan A base n -> result one -> P) =>
+    trBegin s ip g j l r w c P start (fun (legal : within) =>
+      trRun s p ip round g j l r w c ok (trCap base n legal) P port
+        (fun (x : Nat) (fail : RcEdge s ip g j l r w c x bqZero) =>
+          bad (trReturn s p ip g j l r w c x bqZero zero ready (@and_left zeroExit oneExit exits) fail))
+        (fun (x : Nat) (covered : TrPrefix A base (smEnd r)) (pass : RcEdge s ip g j l r w c x bqOne) =>
+          good legal covered (trSpan A base n legal covered)
+            (trReturn s p ip g j l r w c x bqOne one ready (@and_right zeroExit oneExit exits) pass)))
