@@ -1,0 +1,118 @@
+import OctetHost
+import OctetFeed
+
+# The state is the actual byte function, not a ghost tag. Restrict the
+# equality predicate to observed bits. Only ngAdd and ngRoute require it.
+def OGTest : Type1 := OGMemory -> Prop
+def OGReturn : Type1 := W64 -> OGTest
+def ogChoice : W64 -> W64 -> OGTest -> OGTest -> OGTest := ogBoth OGMemory
+def ogCompare (x y : W64) (a b : OGTest) (s : OGMemory) : Prop :=
+  And (OGSame x y -> a s) (Not (OGSame x y) -> b s)
+def ogNoLoad : W64 -> W64 -> OGReturn -> OGTest := ogRejectLoad OGMemory
+def ogNoStore : W64 -> W64 -> W64 -> OGTest -> OGTest := ogRejectStore OGMemory
+def ogLook (p i : W64) (k : OGReturn) (s : OGMemory) : Prop := k (ogRead s (ogAddr p i)) s
+def ogWrite (p i v : W64) (k : OGTest) (s : OGMemory) : Prop := k (ogMark s (ogAddr p i) v)
+def ogCounter (p i v : W64) (k : OGTest) (s : OGMemory) : Prop := k (ogStore s p i v)
+
+def ogCall (run : OGTest) (rc : W64) (s : OGMemory) : Prop :=
+  Or (SPWord rc 0x0) (And (SPWord rc 0x1) (run s))
+
+def ogIssue (m : SPMath) (g cap : W64) (run : OGTest) : OGTest :=
+  Plan_ngPipe W64 OGTest spLit (ogCall run) ogChoice ogChoice
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    ogNoLoad ogNoLoad ogNoLoad ogNoLoad ogLook ogNoLoad
+    ogNoStore ogNoStore ogWrite ogCounter g cap
+
+# On success the two counter stores precede the write32. No premise on
+# the initial tag, capacity or counter values is needed for safety.
+theorem ogIssued (m : SPMath) (g cap : W64) (run : OGTest) (ok : forall (s : OGMemory), OGLive g s -> run s)
+    (s : OGMemory) : ogIssue m g cap run s :=
+  let bad := Or_inl (SPWord 0x0 0x0) (And (SPWord 0x0 0x1) (run s)) (spSelf 0x0);
+  let counters := ogStore (ogStore s g 0x8 cap) g 0x10 0x0;
+  let ready := ogMark counters (ogAddr g 0x0) spTag;
+  let live := Or_inr (SPWord 0x1 0x0) (And (SPWord 0x1 0x1) (run ready))
+    (spPair (spSelf 0x1) (ok ready (ogPublished g counters)));
+  spPair bad (spPair bad (spPair live bad))
+
+theorem ogSuccess (run : OGTest) (s : OGMemory) (h : ogCall run 0x1 s) : run s :=
+  h (run s) (fun (bad : SPWord 0x1 0x0) =>
+    yes_ne_no (bad (fun (w : W64) => Same yes (osPart8 Bit (osPart8 OSByte (osUnpack w) os0) os0)) decide) (run s))
+    (fun (ok : And (SPWord 0x1 0x1) (run s)) => And_right (SPWord 0x1 0x1) (run s) ok)
+
+# No interpretation of TCP as a failed call: touching it is False.
+def ogDenied (text : W64) (k : OGReturn) (s : OGMemory) : Prop := False
+def ogNoTCP (op a b n buf : W64) (k : OGReturn) (s : OGMemory) : Prop := False
+
+def ogOffer (m : SPMath) (g text : W64) (next : OGTest) : OGTest :=
+  let ret := fun (v : W64) (s : OGMemory) => And (SPWord v 0x0) (next s);
+  Plan_ngAdd W64 OGTest spLit ret ogCompare ogChoice
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    ogNoLoad ogNoLoad ogNoLoad ogNoLoad ogLook ogNoLoad
+    ogNoStore ogNoStore ogNoStore ogNoStore ogDenied g text
+
+theorem ogBranch (A : Prop) (g : W64) (s : OGMemory) (live : OGLive g s) (ok : A) :
+    And (OGLive g s -> A) (Not (OGLive g s) -> False) :=
+  And_intro (OGLive g s -> A) (Not (OGLive g s) -> False)
+    (fun (h : OGLive g s) => ok) (fun (n : Not (OGLive g s)) => n live)
+
+def OGSafe (g : W64) (run : OGTest) : Prop := forall (s : OGMemory), OGLive g s -> run s
+theorem ogRefused (m : SPMath) (g text : W64) (next : OGTest) (ok : OGSafe g next) :
+    OGSafe g (ogOffer m g text next) :=
+  fun (s : OGMemory) (live : OGLive g s) => ogBranch (And (SPWord 0x0 0x0) (next s)) g s live
+    (And_intro (SPWord 0x0 0x0) (next s) (spSelf 0x0) (ok s live))
+
+def ogInput (m : SPMath) (guest : W64 -> Prop) (g info poll buf : W64) : W64 -> W64 -> W64 -> W64 -> W64 -> OGReturn -> OGTest :=
+  ogFeed OGMemory (OGFrame info poll guest) ogLoad ogStore m g info poll buf
+
+def ogRoute (m : SPMath) (guest : W64 -> Prop) (g info poll buf op a b n : W64) (k : OGReturn) : OGTest :=
+  Plan_ngRoute W64 OGTest spLit k ogCompare ogChoice
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    ogNoLoad ogNoLoad ogNoLoad ogNoLoad ogLook ogNoLoad
+    ogNoStore ogNoStore ogNoStore ogNoStore
+    ogNoTCP (ogInput m guest g info poll buf) g op a b n buf
+
+theorem ogRouted (m : SPMath) (guest : W64 -> Prop) (g info poll : W64)
+    (sites : OGSites g info poll) (mapped : OGGuest g guest) (buf op a b n : W64) (k : OGReturn)
+    (ok : forall (v : W64), OGSafe g (k v)) : OGSafe g (ogRoute m guest g info poll buf op a b n k) :=
+  fun (s : OGMemory) (live : OGLive g s) =>
+    ogBranch (ogInput m guest g info poll buf op a b n buf k s) g s live
+      (ogFed OGMemory (OGFrame info poll guest) ogLoad ogStore m g info poll buf op a b n
+        (OGLive g) (ogStable g info poll guest sites mapped) (ogKeep g) k ok s live)
+
+# A return-dependent finite history of grant offers and input requests.
+# Ending after any prefix requires the marker in that final byte memory.
+def OGHistory (m : SPMath) (guest : W64 -> Prop) (g info poll : W64) (run : OGTest) : Prop :=
+  forall (P : OGTest -> Prop), P (OGLive g) ->
+    (forall (text : W64) (next : OGTest), P next -> P (ogOffer m g text next)) ->
+    (forall (buf op a b n : W64) (k : OGReturn), (forall (v : W64), P (k v)) ->
+      P (ogRoute m guest g info poll buf op a b n k)) -> P run
+
+theorem ogHistory (m : SPMath) (guest : W64 -> Prop) (g info poll : W64)
+    (sites : OGSites g info poll) (mapped : OGGuest g guest) (run : OGTest)
+    (h : OGHistory m guest g info poll run) : OGSafe g run :=
+  h (OGSafe g) (fun (s : OGMemory) (live : OGLive g s) => live) (ogRefused m g)
+    (ogRouted m guest g info poll sites mapped)
+
+# The gate specializes this statement to the linked ngGrants, ngPool
+# and ngPoll symbols. Only the guest mapping still needs a placement
+# premise. The host must respect the stated syscall frame.
+def OGSandbox (g info poll : W64) : Prop :=
+  forall (m : SPMath) (guest : W64 -> Prop), OGGuest g guest -> forall (cap : W64) (run : OGTest),
+    OGHistory m guest g info poll run -> forall (s : OGMemory), ogIssue m g cap run s
+
+theorem octetPipeChecked (g info poll : W64) (sites : OGSites g info poll) : OGSandbox g info poll :=
+  fun (m : SPMath) (guest : W64 -> Prop) (mapped : OGGuest g guest) (cap : W64) (run : OGTest)
+      (h : OGHistory m guest g info poll run) (s : OGMemory) =>
+    ogIssued m g cap run (ogHistory m guest g info poll sites mapped run h) s
+
+theorem ogInstall (g info poll : W64) (gz : OFZero g) (iz : OFZero info) (pz : OFZero poll)
+    (gi : OGDifferent g info) (gp : OGDifferent g poll) : OGSandbox g info poll :=
+  octetPipeChecked g info poll (ogSites g info poll gz iz pz gi gp)
+
+theorem ogOne (m : SPMath) (guest : W64 -> Prop) (g info poll buf op a b n : W64) :
+    OGHistory m guest g info poll (ogRoute m guest g info poll buf op a b n (fun (v : W64) => OGLive g)) :=
+  fun (P : OGTest -> Prop) (end : P (OGLive g))
+    (offer : forall (text : W64) (next : OGTest), P next -> P (ogOffer m g text next))
+    (step : forall (buf op a b n : W64) (k : OGReturn), (forall (v : W64), P (k v)) ->
+      P (ogRoute m guest g info poll buf op a b n k)) =>
+    step buf op a b n (fun (v : W64) => OGLive g) (fun (v : W64) => end)

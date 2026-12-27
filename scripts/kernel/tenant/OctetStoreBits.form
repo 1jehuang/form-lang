@@ -1,0 +1,141 @@
+import Native
+import Equality
+import PortWord
+import BankCell
+
+# A pair stores the low half first. Repeating this constructor three times
+# gives eight bits in a byte, and three more gives eight bytes in a word.
+def OSPair : Type -> Type -> Type := %type
+def osPair : forall (A B : Type), A -> B -> OSPair A B := %ctor
+def osRec : forall (A B : Type) (C : OSPair A B -> Type),
+  (forall (a : A) (b : B), C (osPair A B a b)) -> forall (p : OSPair A B), C p := %rec
+def osInd : forall (A B : Type) (C : OSPair A B -> Prop),
+  (forall (a : A) (b : B), C (osPair A B a b)) -> forall (p : OSPair A B), C p := %rec
+def osFirst (A B : Type) : OSPair A B -> A := osRec A B (fun (p : OSPair A B) => A) (fun (a : A) (b : B) => a)
+def osLast (A B : Type) : OSPair A B -> B := osRec A B (fun (p : OSPair A B) => B) (fun (a : A) (b : B) => b)
+def OSTwin (A : Type) : Type := OSPair A A
+def osTwin (A : Type) : A -> A -> OSTwin A := osPair A A
+def osLo (A : Type) : OSTwin A -> A := osFirst A A
+def osHi (A : Type) : OSTwin A -> A := osLast A A
+
+theorem osEta (A : Type) (x : OSTwin A) : Eq (OSTwin A) x (osTwin A (osLo A x) (osHi A x)) :=
+  osInd A A (fun (y : OSTwin A) => Eq (OSTwin A) y (osTwin A (osLo A y) (osHi A y)))
+    (fun (l h : A) => refl (OSTwin A) (osTwin A l h)) x
+theorem osBoth (A : Type) (l h l2 h2 : A) (el : Eq A l l2) (eh : Eq A h h2) :
+    Eq (OSTwin A) (osTwin A l h) (osTwin A l2 h2) :=
+  fun (P : OSTwin A -> Prop) (p : P (osTwin A l h)) => eh (fun (z : A) => P (osTwin A l2 z)) (el (fun (z : A) => P (osTwin A z h)) p)
+theorem osBuild (A : Type) (x : OSTwin A) (l h : A) (el : Eq A (osLo A x) l) (eh : Eq A (osHi A x) h) :
+    Eq (OSTwin A) x (osTwin A l h) :=
+  fun (P : OSTwin A -> Prop) (p : P x) => osBoth A (osLo A x) (osHi A x) l h el eh P (osEta A x P p)
+
+def OSFour (A : Type) : Type := OSTwin (OSTwin A)
+def OSEight (A : Type) : Type := OSTwin (OSFour A)
+def OS2 : Type := OSTwin Bit
+def OS4 : Type := OSFour Bit
+def OSByte : Type := OSEight Bit
+def OS16 : Type := OSTwin OSByte
+def OS32 : Type := OSFour OSByte
+def OSRaw : Type := OSEight OSByte
+
+# A slot is a three-bit index, least significant bit first.
+def OSIx : Type := %type
+def osIx : Bit -> Bit -> Bit -> OSIx := %ctor
+def osIxRec : forall (C : OSIx -> Type), (forall (a b c : Bit), C (osIx a b c)) -> forall (i : OSIx), C i := %rec
+def osIxInd : forall (C : OSIx -> Prop), (forall (a b c : Bit), C (osIx a b c)) -> forall (i : OSIx), C i := %rec
+def os0 : OSIx := osIx no no no
+def os1 : OSIx := osIx yes no no
+def os2 : OSIx := osIx no yes no
+def os3 : OSIx := osIx yes yes no
+def os4 : OSIx := osIx no no yes
+def os5 : OSIx := osIx yes no yes
+def os6 : OSIx := osIx no yes yes
+def os7 : OSIx := osIx yes yes yes
+
+def osHalf (A : Type) (x : OSTwin A) (b : Bit) : A := pick A b (osHi A x) (osLo A x)
+def osPart8 (A : Type) (x : OSEight A) : OSIx -> A :=
+  osIxRec (fun (i : OSIx) => A) (fun (a b c : Bit) => osHalf A (osHalf (OSTwin A) (osHalf (OSFour A) x c) b) a)
+def osJoin8 (A : Type) (f : OSIx -> A) : OSEight A :=
+  osTwin (OSFour A)
+    (osTwin (OSTwin A) (osTwin A (f os0) (f os1)) (osTwin A (f os2) (f os3)))
+    (osTwin (OSTwin A) (osTwin A (f os4) (f os5)) (osTwin A (f os6) (f os7)))
+
+theorem osExt4 (A : Type) (a b c d e f g h : A)
+    (p : Eq A a e) (q : Eq A b f) (r : Eq A c g) (s : Eq A d h) :
+    Eq (OSFour A) (osTwin (OSTwin A) (osTwin A a b) (osTwin A c d)) (osTwin (OSTwin A) (osTwin A e f) (osTwin A g h)) :=
+  osBoth (OSTwin A) (osTwin A a b) (osTwin A c d) (osTwin A e f) (osTwin A g h)
+    (osBoth A a b e f p q) (osBoth A c d g h r s)
+theorem osExt8 (A : Type) (f g : OSIx -> A) (h : forall (i : OSIx), Eq A (f i) (g i)) :
+    Eq (OSEight A) (osJoin8 A f) (osJoin8 A g) :=
+  osBoth (OSFour A) (osLo (OSFour A) (osJoin8 A f)) (osHi (OSFour A) (osJoin8 A f))
+    (osLo (OSFour A) (osJoin8 A g)) (osHi (OSFour A) (osJoin8 A g))
+    (osExt4 A (f os0) (f os1) (f os2) (f os3) (g os0) (g os1) (g os2) (g os3) (h os0) (h os1) (h os2) (h os3))
+    (osExt4 A (f os4) (f os5) (f os6) (f os7) (g os4) (g os5) (g os6) (g os7) (h os4) (h os5) (h os6) (h os7))
+
+# Rebuilding a tree after pointwise identity needs only pair induction.
+def osMap2 (A : Type) (k : A -> A) (p : OSTwin A) : OSTwin A := osTwin A (k (osLo A p)) (k (osHi A p))
+def OSFix (A : Type) (k : A -> A) : Prop := forall (x : A), Eq A x (k x)
+theorem osFix2 (A : Type) (k : A -> A) (fix : OSFix A k) : OSFix (OSTwin A) (osMap2 A k) :=
+  fun (p : OSTwin A) => osBuild A p (k (osLo A p)) (k (osHi A p)) (fix (osLo A p)) (fix (osHi A p))
+def osMap8 (A : Type) (k : A -> A) : OSEight A -> OSEight A := osMap2 (OSFour A) (osMap2 (OSTwin A) (osMap2 A k))
+theorem osFix8 (A : Type) (k : A -> A) (fix : OSFix A k) : OSFix (OSEight A) (osMap8 A k) :=
+  osFix2 (OSFour A) (osMap2 (OSTwin A) (osMap2 A k)) (osFix2 (OSTwin A) (osMap2 A k) (osFix2 A k fix))
+theorem osWhole8 (A : Type) (x : OSEight A) : Eq (OSEight A) x (osJoin8 A (osPart8 A x)) :=
+  osFix8 A (fun (a : A) => a) (refl A) x
+
+# W64 is higher order. Read its actual 64 bit observations on Native.Bit,
+# not arbitrary selector functions. The upper three selectors choose the
+# byte and the lower three choose the bit within it.
+def osObserve (A : Type) (k : (Bit -> Bit -> Bit) -> A) : OSTwin A := osTwin A (k (wLo Bit)) (k (wHi Bit))
+def osUnpack (w : W64) : OSRaw :=
+  osObserve OS32 (fun (a : Bit -> Bit -> Bit) =>
+  osObserve OS16 (fun (b : Bit -> Bit -> Bit) =>
+  osObserve OSByte (fun (c : Bit -> Bit -> Bit) =>
+  osObserve OS4 (fun (d : Bit -> Bit -> Bit) =>
+  osObserve OS2 (fun (e : Bit -> Bit -> Bit) =>
+  osObserve Bit (fun (f : Bit -> Bit -> Bit) => w Bit a b c d e f yes no))))))
+
+def osEmit2 (A X : Type) (k : A -> X) (s : X -> X -> X) (p : OSTwin A) : X := s (k (osLo A p)) (k (osHi A p))
+def osEmit8 (A X : Type) (k : A -> X) (a b c : X -> X -> X) : OSEight A -> X :=
+  osEmit2 (OSFour A) X (osEmit2 (OSTwin A) X (osEmit2 A X k c) b) a
+def osPack (x : OSRaw) : W64 := fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+  osEmit8 OSByte X (osEmit8 Bit X (fun (i : Bit) => pick X i t n) d e f) a b c x
+
+def osBitRound (b : Bit) : Bit := pick Bit b yes no
+theorem osFixBit : OSFix Bit osBitRound :=
+  bitInd (fun (b : Bit) => Eq Bit b (osBitRound b)) (refl Bit yes) (refl Bit no)
+theorem osRound (x : OSRaw) : Eq OSRaw x (osUnpack (osPack x)) :=
+  osFix8 OSByte (osMap8 Bit osBitRound) (osFix8 Bit osBitRound osFixBit) x
+
+# Eight cases only. Used both for indexing and for single-bit arithmetic.
+theorem osEach3 (C : Bit -> Bit -> Bit -> Prop)
+    (h0 : C no no no) (h1 : C yes no no) (h2 : C no yes no) (h3 : C yes yes no)
+    (h4 : C no no yes) (h5 : C yes no yes) (h6 : C no yes yes) (h7 : C yes yes yes) (a b c : Bit) : C a b c :=
+  bitInd (fun (x : Bit) => C x b c)
+    (bitInd (fun (x : Bit) => C yes x c) (bitInd (C yes yes) h7 h3 c) (bitInd (C yes no) h5 h1 c) b)
+    (bitInd (fun (x : Bit) => C no x c) (bitInd (C no yes) h6 h2 c) (bitInd (C no no) h4 h0 c) b) a
+theorem osEach (C : OSIx -> Prop) (h0 : C os0) (h1 : C os1) (h2 : C os2) (h3 : C os3)
+    (h4 : C os4) (h5 : C os5) (h6 : C os6) (h7 : C os7) : forall (i : OSIx), C i :=
+  osIxInd C (osEach3 (fun (a b c : Bit) => C (osIx a b c)) h0 h1 h2 h3 h4 h5 h6 h7)
+theorem osPartJoin (A : Type) (f : OSIx -> A) : forall (i : OSIx), Eq A (f i) (osPart8 A (osJoin8 A f) i) :=
+  osEach (fun (i : OSIx) => Eq A (f i) (osPart8 A (osJoin8 A f) i))
+    (refl A (f os0)) (refl A (f os1)) (refl A (f os2)) (refl A (f os3))
+    (refl A (f os4)) (refl A (f os5)) (refl A (f os6)) (refl A (f os7))
+
+def OSSel : Type := Bit -> Bit -> Bit
+def osSel (b : Bit) (l h : Bit) : Bit := pick Bit b h l
+def osS0 : OSIx -> OSSel := osIxRec (fun (i : OSIx) => OSSel) (fun (a b c : Bit) => osSel a)
+def osS1 : OSIx -> OSSel := osIxRec (fun (i : OSIx) => OSSel) (fun (a b c : Bit) => osSel b)
+def osS2 : OSIx -> OSSel := osIxRec (fun (i : OSIx) => OSSel) (fun (a b c : Bit) => osSel c)
+def osRead8 (A : Type) (k : OSSel -> OSSel -> OSSel -> A) : OSEight A :=
+  osObserve (OSFour A) (fun (a : OSSel) => osObserve (OSTwin A) (fun (b : OSSel) => osObserve A (k a b)))
+theorem osReadAt (A : Type) (k : OSSel -> OSSel -> OSSel -> A) :
+    forall (i : OSIx), Eq A (k (osS2 i) (osS1 i) (osS0 i)) (osPart8 A (osRead8 A k) i) :=
+  osPartJoin A (fun (i : OSIx) => k (osS2 i) (osS1 i) (osS0 i))
+
+# Byte i, bit j is the literal's bit 8*i + j, for every W64 input.
+def osLiteralBit (w : W64) (i j : OSIx) : Bit := w Bit (osS2 i) (osS1 i) (osS0 i) (osS2 j) (osS1 j) (osS0 j) yes no
+theorem osLittleEndian (w : W64) (i j : OSIx) :
+    Eq Bit (osLiteralBit w i j) (osPart8 Bit (osPart8 OSByte (osUnpack w) i) j) :=
+  let byte := fun (a b c : OSSel) => osRead8 Bit (fun (d e f : OSSel) => w Bit a b c d e f yes no);
+  osReadAt OSByte byte i (fun (v : OSByte) => Eq Bit (osLiteralBit w i j) (osPart8 Bit v j))
+    (osReadAt Bit (fun (d e f : OSSel) => w Bit (osS2 i) (osS1 i) (osS0 i) d e f yes no) j)

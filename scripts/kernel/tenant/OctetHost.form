@@ -1,0 +1,39 @@
+import OctetFrame
+
+# On each call model arbitrary changes to both external scratch areas
+# and the guest buffer mapping. Even for poll, allow the entire 256-byte
+# window, not just the eight bytes actually requested. The mapping of
+# guest read destinations is a separate assumption from the BSS layout.
+def OGOutside (r p : W64) : Prop := forall (d : OSByte), PortNot (SPWord r (ofAt p d))
+def OGFrame (info poll : W64) (guest : W64 -> Prop) (s t : OGMemory) : Prop :=
+  forall (r : W64), OGOutside r info -> OGOutside r poll -> PortNot (guest r) -> Eq OSByte (s r) (t r)
+def OGGuest (g : W64) (guest : W64 -> Prop) : Prop :=
+  forall (i : OSIx), PortNot (guest (osWAt (ogAddr g 0x0) i))
+def OGSites (g info poll : W64) : Prop := And (OFAway g info) (OFAway g poll)
+
+theorem ogFrameRead (g info poll : W64) (guest : W64 -> Prop) (sites : OGSites g info poll)
+    (mapped : OGGuest g guest) (s t : OGMemory) (step : OGFrame info poll guest s t) :
+    SPWord (ogTag g s) (ogTag g t) :=
+  let q := ogAddr g 0x0;
+  let stat := And_left (OFAway g info) (OFAway g poll) sites;
+  let ready := And_right (OFAway g info) (OFAway g poll) sites;
+  osW64Ext (ogLow (fun (j : OSIx) => s (osWAt q j))) (ogLow (fun (j : OSIx) => t (osWAt q j)))
+    (fun (j : OSIx) => step (osWAt q j) (stat j) (ready j) (mapped j)
+      (fun (b : OSByte) => Eq OSByte (pick OSByte (ogHigh j) osZero8 (s (osWAt q j))) (pick OSByte (ogHigh j) osZero8 b))
+      (refl OSByte (pick OSByte (ogHigh j) osZero8 (s (osWAt q j)))))
+
+theorem ogStable (g info poll : W64) (guest : W64 -> Prop) (sites : OGSites g info poll)
+    (mapped : OGGuest g guest) (s t : OGMemory) (step : OGFrame info poll guest s t) (live : OGLive g s) : OGLive g t :=
+  ogFrameRead g info poll guest sites mapped s t step (fun (w : W64) => OGSame w spTag) live
+
+# The image gate supplies only the three address literals. Form checks
+# the low bytes and the two independent inequalities by reduction.
+def OGDifferent (g p : W64) : Prop := Eq Bit (osEq (osUnpack g) (osUnpack p)) no
+theorem ogDistinct (g p : W64) (d : OGDifferent g p) : PortNot (OGSame g p) :=
+  osDec (osUnpack g) (osUnpack p) (fun (b : Bit) => Eq Bit b no -> PortNot (OGSame g p))
+    (fun (e : OGSame g p) (h : Eq Bit yes no) (k : OGSame g p) => yes_ne_no h)
+    (fun (e : PortNot (OGSame g p)) (h : Eq Bit no no) => e) d
+
+theorem ogSites (g info poll : W64) (gz : OFZero g) (iz : OFZero info) (pz : OFZero poll)
+    (gi : OGDifferent g info) (gp : OGDifferent g poll) : OGSites g info poll :=
+  spPair (ofAway g info gz iz (ogDistinct g info gi)) (ofAway g poll gz pz (ogDistinct g poll gp))

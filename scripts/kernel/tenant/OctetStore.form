@@ -1,0 +1,141 @@
+import OctetStoreAdd
+
+# Addresses are byte addresses. The slot number contributes its low three
+# bits and nothing else. The constants below fix the actual stride and order.
+def osZero2 : OS2 := osTwin Bit no no
+def osZero4 : OS4 := osTwin OS2 osZero2 osZero2
+def osZero8 : OSByte := osTwin OS4 osZero4 osZero4
+def osZero16 : OS16 := osTwin OSByte osZero8 osZero8
+def osZero32 : OS32 := osTwin OS16 osZero16 osZero16
+def osOffset : OSIx -> OSRaw :=
+  osIxRec (fun (i : OSIx) => OSRaw) (fun (a b c : Bit) =>
+    let n := osTwin OS2 (osTwin Bit a b) (osTwin Bit c no);
+    osTwin OS32 (osTwin OS16 (osTwin OSByte (osTwin OS4 n osZero4) osZero8) osZero16) osZero32)
+theorem osOffsets (P : OSIx -> OSRaw -> Prop)
+    (h0 : P os0 (osUnpack 0x0)) (h1 : P os1 (osUnpack 0x1)) (h2 : P os2 (osUnpack 0x2)) (h3 : P os3 (osUnpack 0x3))
+    (h4 : P os4 (osUnpack 0x4)) (h5 : P os5 (osUnpack 0x5)) (h6 : P os6 (osUnpack 0x6)) (h7 : P os7 (osUnpack 0x7)) :
+    forall (i : OSIx), P i (osOffset i) :=
+  osEach (fun (i : OSIx) => P i (osOffset i)) h0 h1 h2 h3 h4 h5 h6 h7
+
+def osSlot (x : OSRaw) : OSIx :=
+  let n := osLo OS4 (osLo OSByte (osLo OS16 (osLo OS32 x)));
+  osIx (osLo Bit (osLo OS2 n)) (osHi Bit (osLo OS2 n)) (osLo Bit (osHi OS2 n))
+theorem osSlotOffset : forall (i : OSIx), Eq OSIx i (osSlot (osOffset i)) :=
+  osIxInd (fun (i : OSIx) => Eq OSIx i (osSlot (osOffset i))) (fun (a b c : Bit) => refl OSIx (osIx a b c))
+
+# A distance selects a slot iff it equals the *zero-extended* slot index.
+# This permits wrap at 2^64, not aliasing every eight bytes.
+def osChoose (z : OSRaw) (f : OSIx -> OSByte) (d : OSByte) : OSByte :=
+  let i := osSlot z;
+  pick OSByte (osEq (osOffset i) z) (f i) d
+def osSelect (q r : OSRaw) : (OSIx -> OSByte) -> OSByte -> OSByte := osChoose (osDistance q r)
+theorem osChosen (i : OSIx) (f : OSIx -> OSByte) (d : OSByte) : Eq OSByte (f i) (osChoose (osOffset i) f d) :=
+  osSlotOffset i (fun (j : OSIx) => Eq OSByte (f i) (pick OSByte (osEq (osOffset j) (osOffset i)) (f j) d))
+    (osDec (osOffset i) (osOffset i) (fun (b : Bit) => Eq OSByte (f i) (pick OSByte b (f i) d))
+      (fun (e : Eq OSRaw (osOffset i) (osOffset i)) => refl OSByte (f i))
+      (fun (n : PortNot (Eq OSRaw (osOffset i) (osOffset i))) => n (refl OSRaw (osOffset i)) (Eq OSByte (f i) d)))
+theorem osRawHit (q : OSRaw) (i : OSIx) (f : OSIx -> OSByte) (d : OSByte) :
+    Eq OSByte (f i) (osSelect q (osSum q (osOffset i)) f d) :=
+  osTake q (osOffset i) (fun (z : OSRaw) => Eq OSByte (f i) (osChoose z f d)) (osChosen i f d)
+theorem osRawMiss (q r : OSRaw) (f : OSIx -> OSByte) (d : OSByte)
+    (far : forall (i : OSIx), PortNot (Eq OSRaw (osSum q (osOffset i)) r)) : Eq OSByte d (osSelect q r f d) :=
+  let z := osDistance q r;
+  let i := osSlot z;
+  osDec (osOffset i) z (fun (b : Bit) => Eq OSByte d (pick OSByte b (f i) d))
+    (fun (e : Eq OSRaw (osOffset i) z) =>
+      far i (symm OSRaw r (osSum q (osOffset i))
+        (symm OSRaw (osOffset i) z e (fun (x : OSRaw) => Eq OSRaw r (osSum q x)) (osGive q r)))
+        (Eq OSByte d (f i)))
+    (fun (n : PortNot (Eq OSRaw (osOffset i) z)) => refl OSByte d)
+
+# W64 lives in Type1, whereas the finite raw word lives in Type.
+# The raw laws need only a round trip on bits. Do not assume arbitrary
+# higher-order W64 inhabitants are determined by their observations.
+def OSRound (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) : Prop := forall (x : OSRaw), Eq OSRaw x (un (up x))
+def osAt (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) (q : V) (i : OSIx) : V := up (osSum (un q) (osOffset i))
+def osPart (V : Type1) (un : V -> OSRaw) (v : V) : OSIx -> OSByte := osPart8 OSByte (un v)
+def osJoin (V : Type1) (up : OSRaw -> V) (f : OSIx -> OSByte) : V := up (osJoin8 OSByte f)
+def osPick (V : Type1) (un : V -> OSRaw) (q r : V) : (OSIx -> OSByte) -> OSByte -> OSByte := osSelect (un q) (un r)
+
+theorem osHit (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) (round : OSRound V up un) :
+    forall (q : V) (i : OSIx) (f : OSIx -> OSByte) (d : OSByte),
+      Eq OSByte (f i) (osPick V un q (osAt V up un q i) f d) :=
+  fun (q : V) (i : OSIx) (f : OSIx -> OSByte) (d : OSByte) =>
+    round (osSum (un q) (osOffset i)) (fun (r : OSRaw) => Eq OSByte (f i) (osSelect (un q) r f d))
+      (osRawHit (un q) i f d)
+theorem osExt (V : Type1) (up : OSRaw -> V) :
+    forall (f g : OSIx -> OSByte), (forall (i : OSIx), Eq OSByte (f i) (g i)) ->
+      BSIdent V (osJoin V up f) (osJoin V up g) :=
+  fun (f g : OSIx -> OSByte) (h : forall (i : OSIx), Eq OSByte (f i) (g i)) (P : V -> Prop) =>
+    osExt8 OSByte f g h (fun (x : OSRaw) => P (up x))
+
+# A read joins eight adjacent bytes. A write selects each destination
+# byte independently. No whole-word cell or disjointness axiom is used.
+def osView (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) : (V -> OSByte) -> V -> V :=
+  fun (s : V -> OSByte) (q : V) => osJoin V up (fun (i : OSIx) => s (osAt V up un q i))
+def osPoke (V : Type1) (un : V -> OSRaw) : V -> V -> (V -> OSByte) -> V -> OSByte :=
+  fun (q v : V) (s : V -> OSByte) (r : V) => osPick V un q r (osPart V un v) (s r)
+
+# Raw W64 needs no quotient or other premise for Hit, Ext or writing the
+# correct literal bit to every destination byte, even at unaligned bases.
+theorem osW64Hit : forall (q : W64) (i : OSIx) (f : OSIx -> OSByte) (d : OSByte),
+    Eq OSByte (f i) (osPick W64 osUnpack q (osAt W64 osPack osUnpack q i) f d) :=
+  osHit W64 osPack osUnpack osRound
+theorem osW64Ext : forall (f g : OSIx -> OSByte), (forall (i : OSIx), Eq OSByte (f i) (g i)) ->
+    BSIdent W64 (osJoin W64 osPack f) (osJoin W64 osPack g) := osExt W64 osPack
+theorem osWritten (q v : W64) (s : W64 -> OSByte) (i j : OSIx) :
+    Eq Bit (osLiteralBit v i j) (osPart8 Bit (osPoke W64 osUnpack q v s (osAt W64 osPack osUnpack q i)) j) :=
+  osW64Hit q i (osPart W64 osUnpack v) (s (osAt W64 osPack osUnpack q i))
+    (fun (x : OSByte) => Eq Bit (osLiteralBit v i j) (osPart8 Bit x j)) (osLittleEndian v i j)
+
+# Reading through a different word base can see a mix of old and new
+# bytes. Every address used by osView is an image of up, so the two
+# per-byte implications below apply even to W64 with only osRound.
+theorem osReadByte (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) (round : OSRound V up un)
+    (s : V -> OSByte) (p : V) (j : OSIx) :
+    Eq OSByte (s (osAt V up un p j)) (osPart V un (osView V up un s p) j) :=
+  let f := fun (i : OSIx) => s (osAt V up un p i);
+  round (osJoin8 OSByte f) (fun (x : OSRaw) => Eq OSByte (f j) (osPart8 OSByte x j)) (osPartJoin OSByte f j)
+theorem osShared (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) (round : OSRound V up un)
+    (q p : V) (i j : OSIx) (shared : BSIdent V (osAt V up un q i) (osAt V up un p j)) (v : V) (s : V -> OSByte) :
+    Eq OSByte (osPart V un v i) (osPart V un (osView V up un (osPoke V un q v s) p) j) :=
+  osReadByte V up un round (osPoke V un q v s) p j (fun (b : OSByte) => Eq OSByte (osPart V un v i) b)
+    (shared (fun (r : V) => Eq OSByte (osPart V un v i) (osPoke V un q v s r))
+      (osHit V up un round q i (osPart V un v) (s (osAt V up un q i))))
+theorem osOther (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) (round : OSRound V up un)
+    (q p : V) (j : OSIx) (far : forall (i : OSIx), PortNot (BSIdent V (osAt V up un q i) (osAt V up un p j)))
+    (v : V) (s : V -> OSByte) : Eq OSByte (s (osAt V up un p j)) (osPoke V un q v s (osAt V up un p j)) :=
+  let x := osSum (un p) (osOffset j);
+  let d := s (up x);
+  round x (fun (r : OSRaw) => Eq OSByte d (osSelect (un q) r (osPart V un v) d))
+    (osRawMiss (un q) x (osPart V un v) d (fun (i : OSIx) (e : Eq OSRaw (osSum (un q) (osOffset i)) x) =>
+      far i (e (fun (y : OSRaw) => BSIdent V (osAt V up un q i) (up y)) (bsSame V (osAt V up un q i)))))
+theorem osSpare (V : Type1) (up : OSRaw -> V) (un : V -> OSRaw) (round : OSRound V up un)
+    (q p : V) (j : OSIx) (far : forall (i : OSIx), PortNot (BSIdent V (osAt V up un q i) (osAt V up un p j)))
+    (v : V) (s : V -> OSByte) :
+    Eq OSByte (s (osAt V up un p j)) (osPart V un (osView V up un (osPoke V un q v s) p) j) :=
+  osReadByte V up un round (osPoke V un q v s) p j (fun (b : OSByte) => Eq OSByte (s (osAt V up un p j)) b)
+    (osOther V up un round q p j far v s)
+
+# The entire disjoint read is unchanged even on W64. Readback at the
+# written address returns the canonical W64 made from the stored bits.
+def osWAt : W64 -> OSIx -> W64 := osAt W64 osPack osUnpack
+def osWView : (W64 -> OSByte) -> W64 -> W64 := osView W64 osPack osUnpack
+def osWPoke : W64 -> W64 -> (W64 -> OSByte) -> W64 -> OSByte := osPoke W64 osUnpack
+def OSUnchanged (q p : W64) : Prop :=
+  forall (v : W64) (s : W64 -> OSByte), BSIdent W64 (osWView s p) (osWView (osWPoke q v s) p)
+theorem osW64Miss (q p : W64) (far : forall (i j : OSIx), PortNot (BSIdent W64 (osWAt q i) (osWAt p j))) :
+    OSUnchanged q p :=
+  fun (v : W64) (s : W64 -> OSByte) => osW64Ext (fun (j : OSIx) => s (osWAt p j))
+    (fun (j : OSIx) => osWPoke q v s (osWAt p j))
+    (fun (j : OSIx) => osOther W64 osPack osUnpack osRound q p j (fun (i : OSIx) => far i j) v s)
+theorem osW64Apart (q p : W64) (far : forall (i j : OSIx), PortNot (BSIdent W64 (osWAt q i) (osWAt p j))) :
+    forall (Z : Prop), (OSUnchanged q p -> OSUnchanged p q -> Z) -> Z :=
+  fun (Z : Prop) (use : OSUnchanged q p -> OSUnchanged p q -> Z) =>
+    use (osW64Miss q p far) (osW64Miss p q (fun (i j : OSIx) (e : BSIdent W64 (osWAt p i) (osWAt q j)) =>
+      far j i (e (fun (x : W64) => BSIdent W64 x (osWAt p i)) (bsSame W64 (osWAt p i)))))
+theorem osW64Back (q v : W64) (s : W64 -> OSByte) : BSIdent W64 (osPack (osUnpack v)) (osWView (osWPoke q v s) q) :=
+  osW64Ext (osPart W64 osUnpack v) (fun (i : OSIx) => osWPoke q v s (osWAt q i))
+    (fun (i : OSIx) => osW64Hit q i (osPart W64 osUnpack v) (s (osWAt q i)))
+    (fun (z : W64) => BSIdent W64 (osPack (osUnpack v)) z)
+    (osWhole8 OSByte (osUnpack v) (fun (x : OSRaw) => BSIdent W64 (osPack (osUnpack v)) (osPack x)) (bsSame W64 (osPack (osUnpack v))))

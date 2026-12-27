@@ -1,0 +1,41 @@
+import OctetStore
+
+# Addition with the base on the right has the same subtraction inverse.
+# Flipping each one-bit adder flips the composed ripple adder by reduction.
+def osAddRight1 (x y c : Bit) : OSPair Bit Bit := osAdd1 y x c
+theorem osTakeRight1 : OSUndo Bit osAddRight1 osSub1 :=
+  osEach3 (OSUndoAt Bit osAddRight1 osSub1)
+    (osStay no no) (osStay no no) (osStay yes no) (osStay yes yes)
+    (osStay no no) (osStay no yes) (osStay yes yes) (osStay yes yes)
+theorem osTakeRight64 : OSUndo OSRaw (osOp8 OSByte (osOp8 Bit osAddRight1)) osSub64 :=
+  osUndo8 OSByte (osOp8 Bit osAddRight1) (osOp8 Bit osSub1) (osUndo8 Bit osAddRight1 osSub1 osTakeRight1)
+theorem osTakeRight (x y : OSRaw) : Eq OSRaw x (osDistance y (osSum x y)) :=
+  fun (P : OSRaw -> Prop) => osTakeRight64 y x no (fun (v : OSRaw) (b : Bit) => P v)
+
+# The low three bits of a ripple sum or difference depend only on the low
+# three input bits. Zero-extending those bits does not change the result
+# at osSlot, even if the full operation wraps around the address space.
+theorem osSlotTranslate (state a b : OSRaw) (same : Eq OSIx (osSlot a) (osSlot b)) :
+    Eq OSIx (osSlot (osSum state a)) (osSlot (osSum state b)) :=
+  fun (P : OSIx -> Prop) => same (fun (s : OSIx) => P (osSlot (osSum state (osOffset s))))
+theorem osRecoverSlot (q : OSRaw) (i : OSIx) :
+    Eq OSIx i (osSlot (osDistance (osOffset (osSlot q)) (osSum q (osOffset i)))) :=
+  osTake q (osOffset i) (fun (x : OSRaw) => Eq OSIx i (osSlot x)) (osSlotOffset i)
+
+theorem osSlotCollision (q p : OSRaw) (same : Eq OSIx (osSlot q) (osSlot p))
+    (i j : OSIx) (shared : Eq OSRaw (osSum q (osOffset i)) (osSum p (osOffset j))) : Eq OSIx i j :=
+  fun (P : OSIx -> Prop) (h : P i) =>
+    osRecoverSlot p j (fun (s : OSIx) => P s -> P j) (fun (pj : P j) => pj)
+      (shared (fun (r : OSRaw) => P (osSlot (osDistance (osOffset (osSlot p)) r)))
+        (same (fun (s : OSIx) => P (osSlot (osDistance (osOffset s) (osSum q (osOffset i)))))
+          (osRecoverSlot q i P h)))
+
+# For bases in the same residue class, a shared byte means the same slot,
+# so cancelling that slot gives equality of the full 64-bit bases.
+theorem osRawCollision (q p : OSRaw) (same : Eq OSIx (osSlot q) (osSlot p))
+    (i j : OSIx) (shared : Eq OSRaw (osSum q (osOffset i)) (osSum p (osOffset j))) : Eq OSRaw q p :=
+  let eq := osSlotCollision q p same i j shared
+    (fun (k : OSIx) => Eq OSRaw (osSum q (osOffset k)) (osSum p (osOffset j))) shared;
+  fun (P : OSRaw -> Prop) (h : P q) =>
+    osTakeRight p (osOffset j) (fun (x : OSRaw) => P x -> P p) (fun (hp : P p) => hp)
+      (eq (fun (r : OSRaw) => P (osDistance (osOffset j) r)) (osTakeRight q (osOffset j) P h))

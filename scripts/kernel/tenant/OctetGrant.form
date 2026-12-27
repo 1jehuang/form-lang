@@ -1,0 +1,99 @@
+import OctetLayoutRaw
+import SoloPipeBase
+
+# Byte-addressed interpretation of the private marker and its adjacent
+# counters. Every address addition, including the slot addition, wraps.
+def OGMemory : Type1 := W64 -> OSByte
+def ogAddr (p off : W64) : W64 := osPack (osSum (osUnpack p) (osUnpack off))
+def ogHigh : OSIx -> Bit := osIxRec (fun (i : OSIx) => Bit) (fun (a b c : Bit) => c)
+
+# Exactly four bytes, not a read-modify-write of the encompassing word.
+# In the upper four slots the store retains the old byte and the load
+# produces zero. All other addresses follow the miss rule of osSelect.
+def ogLow (f : OSIx -> OSByte) (i : OSIx) : OSByte := pick OSByte (ogHigh i) osZero8 (f i)
+def ogRead (s : OGMemory) (p : W64) : W64 := osJoin W64 osPack (ogLow (fun (i : OSIx) => s (osWAt p i)))
+def ogMark (s : OGMemory) (p v r : W64) : OSByte :=
+  osPick W64 osUnpack p r (fun (i : OSIx) => pick OSByte (ogHigh i) (s r) (osPart W64 osUnpack v i)) (s r)
+def ogTag (g : W64) (s : OGMemory) : W64 := ogRead s (ogAddr g 0x0)
+
+# Compare observed bits, never the syntax of a higher-order W64.
+def OGSame (x y : W64) : Prop := Eq OSRaw (osUnpack x) (osUnpack y)
+def OGLive (g : W64) (s : OGMemory) : Prop := OGSame (ogTag g s) spTag
+def ogLoad (s : OGMemory) (p i : W64) : W64 := osWView s (ogAddr p i)
+def ogStore (s : OGMemory) (p i v : W64) : OGMemory := osWPoke (ogAddr p i) v s
+
+theorem ogLiteral : Eq OSRaw (osUnpack spTag) (osJoin8 OSByte (ogLow (osPart W64 osUnpack spTag))) :=
+  refl OSRaw (osUnpack spTag)
+theorem ogMasked (v d : OSByte) (b : Bit) :
+    Eq OSByte (pick OSByte b osZero8 v) (pick OSByte b osZero8 (pick OSByte b d v)) :=
+  bitInd (fun (x : Bit) => Eq OSByte (pick OSByte x osZero8 v) (pick OSByte x osZero8 (pick OSByte x d v)))
+    (refl OSByte osZero8) (refl OSByte v) b
+
+theorem ogReadBack (s : OGMemory) (p v : W64) :
+    Eq OSRaw (osJoin8 OSByte (ogLow (osPart W64 osUnpack v))) (osUnpack (ogRead (ogMark s p v) p)) :=
+  let seen := ogLow (fun (i : OSIx) => ogMark s p v (osWAt p i));
+  fun (P : OSRaw -> Prop) (h : P (osJoin8 OSByte (ogLow (osPart W64 osUnpack v)))) =>
+    osRound (osJoin8 OSByte seen) P
+      (osExt8 OSByte (ogLow (osPart W64 osUnpack v)) seen (fun (i : OSIx) =>
+        let d := s (osWAt p i);
+        osW64Hit p i (fun (j : OSIx) => pick OSByte (ogHigh j) d (osPart W64 osUnpack v j)) d
+          (fun (b : OSByte) => Eq OSByte (ogLow (osPart W64 osUnpack v) i) (pick OSByte (ogHigh i) osZero8 b))
+          (ogMasked (osPart W64 osUnpack v i) d (ogHigh i))) P h)
+
+theorem ogPublished (g : W64) (s : OGMemory) : OGLive g (ogMark s (ogAddr g 0x0) spTag) :=
+  symm OSRaw (osUnpack spTag) (osUnpack (ogTag g (ogMark s (ogAddr g 0x0) spTag)))
+    (fun (P : OSRaw -> Prop) (h : P (osUnpack spTag)) => ogReadBack s (ogAddr g 0x0) spTag P (ogLiteral P h))
+
+# A counter and the marker have the same low three address bits at
+# every base. Even on wrap a collision would imply equal offsets.
+theorem ogUnpack (x y : OSRaw) (e : SPWord (osPack x) (osPack y)) : Eq OSRaw x y :=
+  fun (P : OSRaw -> Prop) (h : P x) => symm OSRaw y (osUnpack (osPack y)) (osRound y) P
+    (e (fun (w : W64) => P (osUnpack w)) (osRound x P h))
+theorem ogOffset (x a b : OSRaw) (e : Eq OSRaw (osSum x a) (osSum x b)) : Eq OSRaw a b :=
+  fun (P : OSRaw -> Prop) (h : P a) => symm OSRaw b (osDistance x (osSum x b)) (osTake x b) P
+    (e (fun (r : OSRaw) => P (osDistance x r)) (osTake x a P h))
+def OGOff (p q : W64) : Prop := forall (i j : OSIx), PortNot (SPWord (osWAt p i) (osWAt q j))
+
+theorem ogFar (g a : W64) (align : Eq OSIx (osSlot (osUnpack a)) os0)
+    (diff : PortNot (OGSame a 0x0)) : OGOff (ogAddr g a) (ogAddr g 0x0) :=
+  let x := osUnpack g;
+  let u := osSum x (osUnpack a);
+  let v := osSum x (osUnpack 0x0);
+  let off := fun (q p : OSRaw) => forall (i j : OSIx),
+    PortNot (SPWord (osPack (osSum q (osOffset i))) (osPack (osSum p (osOffset j))));
+  osRound u (fun (q : OSRaw) => off q (osUnpack (osPack v)))
+    (osRound v (off u) (fun (i j : OSIx)
+        (e : SPWord (osPack (osSum u (osOffset i))) (osPack (osSum v (osOffset j)))) =>
+      diff (ogOffset x (osUnpack a) (osUnpack 0x0)
+        (osRawCollision u v (osSlotTranslate x (osUnpack a) (osUnpack 0x0) align) i j
+          (ogUnpack (osSum u (osOffset i)) (osSum v (osOffset j)) e)))))
+
+theorem ogSeparate (g p i : W64) (field : SPField g p i) : OGOff (ogAddr p i) (ogAddr g 0x0) :=
+  let off := fun (q a : W64) => OGOff (ogAddr q a) (ogAddr g 0x0);
+  field (off p i)
+    (fun (e : SPAt g 0x8 p i) => e off (ogFar g 0x8 (refl OSIx os0) (fun (bad : OGSame 0x8 0x0) =>
+      yes_ne_no (bad (fun (w : OSRaw) => Same yes (osPart8 Bit (osPart8 OSByte w os0) os3)) decide))))
+    (fun (e : SPAt g 0x10 p i) => e off (ogFar g 0x10 (refl OSIx os0) (fun (bad : OGSame 0x10 0x0) =>
+      yes_ne_no (bad (fun (w : OSRaw) => Same yes (osPart8 Bit (osPart8 OSByte w os0) os4)) decide))))
+
+# Distinguish write32 from write64 even above the four bytes read back.
+theorem ogWidth (s : OGMemory) (p v : W64) (i : OSIx) :
+    Eq OSByte (pick OSByte (ogHigh i) (s (osWAt p i)) (osPart W64 osUnpack v i))
+      (ogMark s p v (osWAt p i)) :=
+  osW64Hit p i (fun (j : OSIx) => pick OSByte (ogHigh j) (s (osWAt p i)) (osPart W64 osUnpack v j)) (s (osWAt p i))
+theorem ogOutside (s : OGMemory) (p v r : W64)
+    (far : forall (i : OSIx), PortNot (Eq OSRaw (osSum (osUnpack p) (osOffset i)) (osUnpack r))) :
+    Eq OSByte (s r) (ogMark s p v r) :=
+  osRawMiss (osUnpack p) (osUnpack r)
+    (fun (i : OSIx) => pick OSByte (ogHigh i) (s r) (osPart W64 osUnpack v i)) (s r) far
+
+theorem ogUnchanged (s : OGMemory) (p q v : W64) (off : OGOff p q) :
+    SPWord (ogRead s q) (ogRead (osWPoke p v s) q) :=
+  osW64Ext (ogLow (fun (j : OSIx) => s (osWAt q j))) (ogLow (fun (j : OSIx) => osWPoke p v s (osWAt q j)))
+    (fun (j : OSIx) => osOther W64 osPack osUnpack osRound p q j (fun (i : OSIx) => off i j) v s
+      (fun (b : OSByte) => Eq OSByte (pick OSByte (ogHigh j) osZero8 (s (osWAt q j))) (pick OSByte (ogHigh j) osZero8 b))
+      (refl OSByte (pick OSByte (ogHigh j) osZero8 (s (osWAt q j)))))
+
+theorem ogKeep (g : W64) (s : OGMemory) (p i v : W64) (field : SPField g p i) (live : OGLive g s) :
+    OGLive g (ogStore s p i v) :=
+  ogUnchanged s (ogAddr p i) (ogAddr g 0x0) v (ogSeparate g p i field) (fun (w : W64) => OGSame w spTag) live

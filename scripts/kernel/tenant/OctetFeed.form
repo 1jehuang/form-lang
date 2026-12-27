@@ -1,7 +1,7 @@
 import SoloPipeIO
 
-# S is the private grant, not the stat area, pollfd or guest data buffer.
-# Those disjoint regions can change arbitrarily on external calls. Every
+# S includes the private grant. Host calls and the poll implementation
+# may perform any transition inside the external write frame. Each
 # grant load supplies its actual value and every store runs its continuation
 # in the updated state, even on the over-report branch of ngRead.
 def ogBoth (S : Type1) (x y : W64) (a b : S -> Prop) (s : S) : Prop := And (a s) (b s)
@@ -15,42 +15,42 @@ def ogSet (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (g p i v : W64)
     (k : S -> Prop) (s : S) : Prop :=
   And (SPField g p i) (k (store s p i v))
 
-def ogExternal (S : Type1) (access : Prop) (k : W64 -> S -> Prop) (s : S) : Prop :=
-  And access (forall (v : W64), k v s)
-def ogMode (S : Type1) (info p i : W64) : (W64 -> S -> Prop) -> S -> Prop :=
-  ogExternal S (SPAt info 0x18 p i)
-def ogOpenCall (S : Type1) (info x y z u call : W64) : (W64 -> S -> Prop) -> S -> Prop :=
-  ogExternal S (Or (SPSys 0x0 0x3 0x0 0x0 0x48 x y z u call) (SPSys 0x0 info 0x0 0x0 0x5 x y z u call))
-def ogReadCall (S : Type1) (buf x y n u call : W64) : (W64 -> S -> Prop) -> S -> Prop :=
-  ogExternal S (SPSys 0x0 buf n 0x0 0x0 x y n u call)
+def ogExternal (S : Type1) (frame : S -> S -> Prop) (access : Prop) (k : W64 -> S -> Prop) (s : S) : Prop :=
+  And access (forall (v : W64) (t : S), frame s t -> k v t)
+def ogMode (S : Type1) (info p i : W64) (k : W64 -> S -> Prop) (s : S) : Prop :=
+  And (SPAt info 0x18 p i) (forall (v : W64), k v s)
+def ogOpenCall (S : Type1) (frame : S -> S -> Prop) (info x y z u call : W64) : (W64 -> S -> Prop) -> S -> Prop :=
+  ogExternal S frame (Or (SPSys 0x0 0x3 0x0 0x0 0x48 x y z u call) (SPSys 0x0 info 0x0 0x0 0x5 x y z u call))
+def ogReadCall (S : Type1) (frame : S -> S -> Prop) (buf x y n u call : W64) : (W64 -> S -> Prop) -> S -> Prop :=
+  ogExternal S frame (SPSys 0x0 buf n 0x0 0x0 x y n u call)
 
 # Only the external poll uses the existing pollfd effects check. Its tag
 # parameter is immaterial here: no grant loads or stores are available to it.
-def ogPoll (S : Type1) (m : SPMath) (poll fd events ms : W64)
+def ogPoll (S : Type1) (frame : S -> S -> Prop) (m : SPMath) (poll fd events ms : W64)
     (k : W64 -> S -> Prop) (s : S) : Prop :=
-  spPoll m poll fd events ms (fun (r t : W64) => k r s) 0x0
+  spPoll m poll fd events ms (fun (r tag : W64) => forall (t : S), frame s t -> k r t) 0x0
 
-def ogOpen (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath)
+def ogOpen (S : Type1) (frame : S -> S -> Prop) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath)
     (g info p : W64) (k : W64 -> S -> Prop) : S -> Prop :=
   Plan_ngOpen W64 (S -> Prop) spLit k (ogBoth S) (ogBoth S)
     (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
     (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogMode S info) (ogRejectLoad S)
-    (ogRejectStore S) (ogRejectStore S) (ogRejectStore S) (ogSet S store g) (ogOpenCall S info) info p
+    (ogRejectStore S) (ogRejectStore S) (ogRejectStore S) (ogSet S store g) (ogOpenCall S frame info) info p
 
-def ogTake (S : Type1) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
+def ogTake (S : Type1) (frame : S -> S -> Prop) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
     (m : SPMath) (g buf n dst : W64) (k : W64 -> S -> Prop) : S -> Prop :=
   Plan_ngRead W64 (S -> Prop) spLit k (ogBoth S) (ogBoth S)
     (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
     (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogGet S load g)
-    (ogRejectStore S) (ogRejectStore S) (ogRejectStore S) (ogSet S store g) (ogReadCall S buf) g n dst
+    (ogRejectStore S) (ogRejectStore S) (ogRejectStore S) (ogSet S store g) (ogReadCall S frame buf) g n dst
 
-def ogFeed (S : Type1) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
+def ogFeed (S : Type1) (frame : S -> S -> Prop) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
     (m : SPMath) (g info poll buf op a b n dst : W64) (k : W64 -> S -> Prop) : S -> Prop :=
   Plan_ngFeed W64 (S -> Prop) spLit k (ogBoth S) (ogBoth S)
     (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
     (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogRejectLoad S) (ogGet S load g)
     (ogRejectStore S) (ogRejectStore S) (ogRejectStore S) (ogSet S store g)
-    (ogOpen S store m g info) (ogTake S load store m g buf) (ogPoll S m poll) g op a b n dst
+    (ogOpen S frame store m g info) (ogTake S frame load store m g buf) (ogPoll S frame m poll) g op a b n dst
 
 theorem ogStored (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (g : W64) (P : S -> Prop)
     (keep : forall (s : S) (p i v : W64), SPField g p i -> P s -> P (store s p i v))
@@ -59,16 +59,48 @@ theorem ogStored (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (g : W64) (P 
     ogSet S store g g i v (k r) s :=
   spPair field (ok r (store s g i v) (keep s g i v field h))
 
-theorem ogOpened (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath)
+theorem ogModeSeen (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath)
     (g info : W64) (P : S -> Prop)
     (keep : forall (s : S) (p i v : W64), SPField g p i -> P s -> P (store s p i v))
     (k : W64 -> S -> Prop) (ok : forall (v : W64) (s : S), P s -> k v s)
-    (s : S) (h : P s) : ogOpen S store m g info g k s :=
+    (s : S) (h : P s) : And (SPAt info 0x18 info 0x18) (forall (v : W64),
+      And (ogSet S store g g 0x10 0x1 (k 0x1) s) (k (m 0x2 0x0 0x65) s)) :=
   let denied := ok (m 0x2 0x0 0x65) s h;
   let opened := ogStored S store g P keep k ok s h 0x10 0x1 0x1 (spPhase g);
-  let mode := spPair (spAt info 0x18) (spAll (spPair opened denied));
-  let stat := spPair (spStat info) (spAll (spPair mode denied));
-  spPair (spFlags info) (spAll (spPair denied (spPair stat denied)))
+  spPair (spAt info 0x18) (spAll (spPair opened denied))
+
+def OGOpened (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath) (g info : W64) (k : W64 -> S -> Prop) (s : S) : Prop :=
+  let denied := k (m 0x2 0x0 0x65) s;
+  And (And (SPAt info 0x18 info 0x18) (forall (v : W64), And (ogSet S store g g 0x10 0x1 (k 0x1) s) denied)) denied
+
+theorem ogStatResult (S : Type1) (frame : S -> S -> Prop) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath)
+    (g info : W64) (P : S -> Prop)
+    (stable : forall (s t : S), frame s t -> P s -> P t)
+    (keep : forall (s : S) (p i v : W64), SPField g p i -> P s -> P (store s p i v))
+    (k : W64 -> S -> Prop) (ok : forall (v : W64) (s : S), P s -> k v s)
+    (s : S) (h : P s) : forall (rc : W64) (b : S), frame s b -> OGOpened S store m g info k b :=
+  fun (rc : W64) (b : S) (ab : frame s b) =>
+    let pb := stable s b ab h;
+    spPair (ogModeSeen S store m g info P keep k ok b pb) (ok (m 0x2 0x0 0x65) b pb)
+
+theorem ogOpened (S : Type1) (frame : S -> S -> Prop) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath)
+    (g info : W64) (P : S -> Prop)
+    (stable : forall (s t : S), frame s t -> P s -> P t)
+    (keep : forall (s : S) (p i v : W64), SPField g p i -> P s -> P (store s p i v))
+    (k : W64 -> S -> Prop) (ok : forall (v : W64) (s : S), P s -> k v s)
+    (s : S) (h : P s) : ogOpen S frame store m g info g k s :=
+  let flagsCall := SPSys 0x0 0x3 0x0 0x0 0x48;
+  let statCall := SPSys 0x0 info 0x0 0x0 0x5;
+  let access := fun (x y n u op : W64) => Or (flagsCall x y n u op) (statCall x y n u op);
+  let stat := fun (a : S) => And (access 0x0 info 0x0 0x0 0x5) (forall (rc : W64) (b : S), frame a b -> OGOpened S store m g info k b);
+  let denied := k (m 0x2 0x0 0x65);
+  And_intro (access 0x0 0x3 0x0 0x0 0x48) (forall (f : W64) (a : S), frame s a ->
+      And (denied a) (And (stat a) (denied a))) (spFlags info)
+    (fun (f : W64) (a : S) (sa : frame s a) =>
+      let pa := stable s a sa h;
+      let deny := ok (m 0x2 0x0 0x65) a pa;
+      let allow := spPair (spStat info) (ogStatResult S frame store m g info P stable keep k ok a pa);
+      spPair deny (spPair allow deny))
 
 # For either request size, consider every reply. An over-report closes
 # the grant, a successful read debits the loaded count, and errno leaves it.
@@ -84,33 +116,46 @@ theorem ogReply (S : Type1) (store : S -> W64 -> W64 -> W64 -> S) (m : SPMath)
     let debit := ogStored S store g P keep k ok s h 0x8 (m 0x1 left r) r (spCount g);
     spPair (spPair fail debit) (ok r s h)
 
-theorem ogTaken (S : Type1) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
-    (m : SPMath) (g buf n : W64) (P : S -> Prop)
+theorem ogReadResult (S : Type1) (frame : S -> S -> Prop) (store : S -> W64 -> W64 -> W64 -> S)
+    (m : SPMath) (g left : W64) (P : S -> Prop)
+    (stable : forall (s t : S), frame s t -> P s -> P t)
     (keep : forall (s : S) (p i v : W64), SPField g p i -> P s -> P (store s p i v))
     (k : W64 -> S -> Prop) (ok : forall (v : W64) (s : S), P s -> k v s)
-    (s : S) (h : P s) : ogTake S load store m g buf n buf k s :=
+    (s : S) (h : P s) : forall (r : W64) (t : S), frame s t ->
+    And (And (ogSet S store g g 0x10 0x2 (k (m 0x2 0x0 0x5)) t)
+      (ogSet S store g g 0x8 (m 0x1 left r) (k r) t)) (k r t) :=
+  fun (r : W64) (t : S) (st : frame s t) => ogReply S store m g left P keep k ok t (stable s t st h) r
+
+theorem ogTaken (S : Type1) (frame : S -> S -> Prop) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
+    (m : SPMath) (g buf n : W64) (P : S -> Prop)
+    (stable : forall (s t : S), frame s t -> P s -> P t)
+    (keep : forall (s : S) (p i v : W64), SPField g p i -> P s -> P (store s p i v))
+    (k : W64 -> S -> Prop) (ok : forall (v : W64) (s : S), P s -> k v s)
+    (s : S) (h : P s) : ogTake S frame load store m g buf n buf k s :=
   let bad := ok (m 0x2 0x0 0x16) s h;
   let left := load s g 0x8;
-  let reply := ogReply S store m g left P keep k ok s h;
+  let reply := ogReadResult S frame store m g left P stable keep k ok s h;
   let clamped := spPair (spSys 0x0 buf left 0x0 0x0) reply;
   let requested := spPair (spSys 0x0 buf n 0x0 0x0) reply;
   let loaded := spPair (ok 0x0 s h) (spPair clamped requested);
   spPair bad (spPair bad (spPair bad (spPair (spCount g) loaded)))
 
-theorem ogFed (S : Type1) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
+theorem ogFed (S : Type1) (frame : S -> S -> Prop) (load : S -> W64 -> W64 -> W64) (store : S -> W64 -> W64 -> W64 -> S)
     (m : SPMath) (g info poll buf op a b n : W64) (P : S -> Prop)
+    (stable : forall (s t : S), frame s t -> P s -> P t)
     (keep : forall (s : S) (p i v : W64), SPField g p i -> P s -> P (store s p i v))
     (k : W64 -> S -> Prop) (ok : forall (v : W64) (s : S), P s -> k v s)
-    (s : S) (h : P s) : ogFeed S load store m g info poll buf op a b n buf k s :=
+    (s : S) (h : P s) : ogFeed S frame load store m g info poll buf op a b n buf k s :=
   let denied := ok (m 0x2 0x0 0x65) s h;
   let stale := ok (m 0x2 0x0 0x9) s h;
   let bad := ok (m 0x2 0x0 0x16) s h;
-  let opened := ogOpened S store m g info P keep k ok s h;
+  let opened := ogOpened S frame store m g info P stable keep k ok s h;
   let claim := spPair (spPair (spPair opened denied) denied) denied;
-  let polled := spPolled m poll 0x0 (fun (r t : W64) => k r s) (fun (r : W64) => ok r s h);
+  let polled := spPolled m poll 0x0 (fun (r tag : W64) => forall (t : S), frame s t -> k r t)
+    (fun (r : W64) (t : S) (st : frame s t) => ok r t (stable s t st h));
   let ready := spPair (spCount g) (spPair (ok 0x1 s h) polled);
   let close := ogStored S store g P keep k ok s h 0x10 0x2 0x0 (spPhase g);
   let control := spPair (spPair close (spPair ready bad)) bad;
-  let taken := ogTaken S load store m g buf n P keep k ok s h;
+  let taken := ogTaken S frame load store m g buf n P stable keep k ok s h;
   let use := spPair (spPair (spPair taken control) bad) stale;
   spPair (spPhase g) (spPair (spPair claim denied) (spPair use stale))

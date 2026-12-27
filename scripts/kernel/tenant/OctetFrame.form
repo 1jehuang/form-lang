@@ -1,0 +1,64 @@
+import OctetGrant
+
+# Each external footprint consists of the 256 bytes at a low-byte-zero
+# base. Offsets use the actual wrapping adder and packed addresses.
+def ofByte (d : OSByte) : OSRaw := osTwin OS32 (osTwin OS16 (osTwin OSByte d osZero8) osZero16) osZero32
+def ofAt (base : W64) (d : OSByte) : W64 := osPack (osSum (osUnpack base) (ofByte d))
+def OFZero (base : W64) : Prop := Eq OSByte (osPart8 OSByte (osUnpack base) os0) osZero8
+def OFAway (g p : W64) : Prop := forall (i : OSIx) (d : OSByte), PortNot (SPWord (osWAt (ogAddr g 0x0) i) (ofAt p d))
+
+# Remove the marker's explicit +0. Prove identity and no carry together,
+# so the high half starts with the same zero carry as the low half.
+def OFStill (A : Type) (op : OSOp A) (z : A) : Prop :=
+  forall (x : A) (P : A -> Bit -> Prop), P x no -> P (osOut A (op x z no)) (osCarry A (op x z no))
+theorem ofStill1 : OFStill Bit osAdd1 no :=
+  bitInd (fun (x : Bit) => forall (P : Bit -> Bit -> Prop),
+    P x no -> P (osOut Bit (osAdd1 x no no)) (osCarry Bit (osAdd1 x no no))) (osStay yes no) (osStay no no)
+theorem ofStillWide (A : Type) (op : OSOp A) (z : A) (law : OFStill A op z) :
+    OFStill (OSTwin A) (osWide A op) (osTwin A z z) :=
+  fun (x : OSTwin A) (P : OSTwin A -> Bit -> Prop) (p : P x no) =>
+    let h := op (osHi A x) z;
+    law (osLo A x) (fun (v : A) (c : Bit) => P (osTwin A v (osOut A (h c))) (osCarry A (h c)))
+      (law (osHi A x) (fun (v : A) (c : Bit) => P (osTwin A (osLo A x) v) c)
+        (osEta A x (fun (y : OSTwin A) => P y no) p))
+theorem ofStill8 : OFStill OSByte (osOp8 Bit osAdd1) osZero8 :=
+  ofStillWide OS4 (osWide OS2 (osWide Bit osAdd1)) osZero4
+    (ofStillWide OS2 (osWide Bit osAdd1) osZero2 (ofStillWide Bit osAdd1 no ofStill1))
+theorem ofStill64 : OFStill OSRaw osAdd64 (osUnpack 0x0) :=
+  let op := osOp8 Bit osAdd1;
+  ofStillWide OS32 (osWide OS16 (osWide OSByte op)) osZero32
+    (ofStillWide OS16 (osWide OSByte op) osZero16 (ofStillWide OSByte op osZero8 ofStill8))
+
+# Recover the base from the address alone. Only the low byte of the
+# subtrahend affects the low byte of a difference. Thus osTake recovers
+# the offset using zero in place of an aligned base. Subtract that same
+# zero-extended byte on the right to recover all 64 bits of the base.
+def ofLow (x : OSRaw) : OSByte := osPart8 OSByte x os0
+def ofStart (r : OSRaw) : OSRaw := osDistance (ofByte (ofLow (osDistance (ofByte osZero8) r))) r
+theorem ofStartAt (q : OSRaw) (z : Eq OSByte (ofLow q) osZero8) (d : OSByte) :
+    Eq OSRaw q (ofStart (osSum q (ofByte d))) :=
+  let r := osSum q (ofByte d);
+  z (fun (b : OSByte) => Eq OSRaw q (osDistance (ofByte (ofLow (osDistance (ofByte b) r))) r))
+    (osTake q (ofByte d) (fun (x : OSRaw) => Eq OSRaw q (osDistance (ofByte (ofLow x)) r))
+      (osTakeRight q (ofByte d)))
+
+theorem ofCollision (q p : OSRaw) (qz : Eq OSByte (ofLow q) osZero8) (pz : Eq OSByte (ofLow p) osZero8)
+    (a b : OSByte) (shared : SPWord (osPack (osSum q (ofByte a))) (osPack (osSum p (ofByte b)))) : Eq OSRaw q p :=
+  fun (P : OSRaw -> Prop) (h : P q) =>
+    ofStartAt p pz b (fun (x : OSRaw) => P x -> P p) (fun (hp : P p) => hp)
+      (ogUnpack (osSum q (ofByte a)) (osSum p (ofByte b)) shared (fun (r : OSRaw) => P (ofStart r))
+        (ofStartAt q qz a P h))
+
+# Every word slot is a zero-extended byte, including the four upper
+# slots retained by ogMark. No W64 extensionality assumption is needed.
+theorem ofSlot : forall (i : OSIx), Eq OSRaw (ofByte (ofLow (osOffset i))) (osOffset i) :=
+  osIxInd (fun (i : OSIx) => Eq OSRaw (ofByte (ofLow (osOffset i))) (osOffset i))
+    (fun (a b c : Bit) => refl OSRaw (osOffset (osIx a b c)))
+theorem ofAway (g p : W64) (gz : OFZero g) (pz : OFZero p) (diff : PortNot (OGSame g p)) : OFAway g p :=
+  let q := osUnpack g;
+  let away := fun (x : OSRaw) => forall (i : OSIx) (d : OSByte), PortNot (SPWord (osPack (osSum x (osOffset i))) (ofAt p d));
+  osRound (osSum q (osUnpack 0x0)) away (ofStill64 q (fun (x : OSRaw) (c : Bit) => away x)
+    (fun (i : OSIx) (d : OSByte) =>
+      ofSlot i (fun (a : OSRaw) => PortNot (SPWord (osPack (osSum q a)) (ofAt p d)))
+        (fun (e : SPWord (osPack (osSum q (ofByte (ofLow (osOffset i))))) (ofAt p d)) =>
+          diff (ofCollision q (osUnpack p) gz pz (ofLow (osOffset i)) d e))))

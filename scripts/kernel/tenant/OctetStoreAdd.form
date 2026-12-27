@@ -1,0 +1,103 @@
+import OctetStoreBits
+
+# An operation consumes base, operand, carry (or borrow), returning the
+# resulting digits and the outgoing carry. Subtract takes base first too:
+# osSub1 q r b computes r - q - b. Dropping the final carry gives wrap.
+def OSOp (A : Type) : Type := A -> A -> Bit -> OSPair A Bit
+def osOut (A : Type) : OSPair A Bit -> A := osFirst A Bit
+def osCarry (A : Type) : OSPair A Bit -> Bit := osLast A Bit
+def osXor (x y : Bit) : Bit := pick Bit x (pick Bit y no yes) y
+def osAdd1 (x y c : Bit) : OSPair Bit Bit := osPair Bit Bit (osXor (osXor x y) c) (pick Bit (osXor x y) c x)
+def osSub1 (x z b : Bit) : OSPair Bit Bit := osPair Bit Bit (osXor (osXor x z) b) (pick Bit (osXor x z) x b)
+def osWide (A : Type) (op : OSOp A) (x y : OSTwin A) (c : Bit) : OSPair (OSTwin A) Bit :=
+  let l := op (osLo A x) (osLo A y) c;
+  let h := op (osHi A x) (osHi A y) (osCarry A l);
+  osPair (OSTwin A) Bit (osTwin A (osOut A l) (osOut A h)) (osCarry A h)
+
+# Undoing a digit also recovers precisely the carry needed to undo the
+# next digit. This is what permits composition without enumerating words.
+def OSUndoAt (A : Type) (op undo : OSOp A) (x y : A) (c : Bit) : Prop :=
+  let z := op x y c;
+  let t := undo x (osOut A z) c;
+  forall (P : A -> Bit -> Prop), P y (osCarry A z) -> P (osOut A t) (osCarry A t)
+def OSUndo (A : Type) (op undo : OSOp A) : Prop := forall (x y : A) (c : Bit), OSUndoAt A op undo x y c
+theorem osStay (x c : Bit) : forall (P : Bit -> Bit -> Prop), P x c -> P x c :=
+  fun (P : Bit -> Bit -> Prop) (h : P x c) => h
+theorem osTake1 : OSUndo Bit osAdd1 osSub1 :=
+  osEach3 (OSUndoAt Bit osAdd1 osSub1)
+    (osStay no no) (osStay no no) (osStay yes no) (osStay yes yes)
+    (osStay no no) (osStay no yes) (osStay yes yes) (osStay yes yes)
+theorem osGive1 : OSUndo Bit osSub1 osAdd1 :=
+  osEach3 (OSUndoAt Bit osSub1 osAdd1)
+    (osStay no no) (osStay no yes) (osStay yes no) (osStay yes no)
+    (osStay no yes) (osStay no yes) (osStay yes no) (osStay yes yes)
+
+theorem osUndoWide (A : Type) (op undo : OSOp A) (law : OSUndo A op undo) :
+    OSUndo (OSTwin A) (osWide A op) (osWide A undo) :=
+  fun (x y : OSTwin A) (c : Bit) =>
+    let l := op (osLo A x) (osLo A y) c;
+    let h := op (osHi A x) (osHi A y) (osCarry A l);
+    let u := undo (osHi A x) (osOut A h);
+    fun (P : OSTwin A -> Bit -> Prop) (p : P y (osCarry A h)) =>
+      law (osLo A x) (osLo A y) c (fun (d : A) (b : Bit) => P (osTwin A d (osOut A (u b))) (osCarry A (u b)))
+        (law (osHi A x) (osHi A y) (osCarry A l) (fun (d : A) (b : Bit) => P (osTwin A (osLo A y) d) b)
+          (osEta A y (fun (t : OSTwin A) => P t (osCarry A h)) p))
+
+def osOp8 (A : Type) (op : OSOp A) : OSOp (OSEight A) := osWide (OSFour A) (osWide (OSTwin A) (osWide A op))
+theorem osUndo8 (A : Type) (op undo : OSOp A) (law : OSUndo A op undo) :
+    OSUndo (OSEight A) (osOp8 A op) (osOp8 A undo) :=
+  osUndoWide (OSFour A) (osWide (OSTwin A) (osWide A op)) (osWide (OSTwin A) (osWide A undo))
+    (osUndoWide (OSTwin A) (osWide A op) (osWide A undo) (osUndoWide A op undo law))
+
+def osAdd64 : OSOp OSRaw := osOp8 OSByte (osOp8 Bit osAdd1)
+def osSub64 : OSOp OSRaw := osOp8 OSByte (osOp8 Bit osSub1)
+def osSum (q y : OSRaw) : OSRaw := osOut OSRaw (osAdd64 q y no)
+def osDistance (q r : OSRaw) : OSRaw := osOut OSRaw (osSub64 q r no)
+theorem osTake64 : OSUndo OSRaw osAdd64 osSub64 :=
+  osUndo8 OSByte (osOp8 Bit osAdd1) (osOp8 Bit osSub1) (osUndo8 Bit osAdd1 osSub1 osTake1)
+theorem osGive64 : OSUndo OSRaw osSub64 osAdd64 :=
+  osUndo8 OSByte (osOp8 Bit osSub1) (osOp8 Bit osAdd1) (osUndo8 Bit osSub1 osAdd1 osGive1)
+
+theorem osTake (q y : OSRaw) : Eq OSRaw y (osDistance q (osSum q y)) :=
+  fun (P : OSRaw -> Prop) => osTake64 q y no (fun (x : OSRaw) (b : Bit) => P x)
+theorem osGive (q r : OSRaw) : Eq OSRaw r (osSum q (osDistance q r)) :=
+  fun (P : OSRaw -> Prop) => osGive64 q r no (fun (x : OSRaw) (b : Bit) => P x)
+
+# Compare all 64 bits, not just the three used to select a slot.
+theorem osTwinEq (A : Type) (x y : OSTwin A)
+    (lo : Eq A (osLo A x) (osLo A y)) (hi : Eq A (osHi A x) (osHi A y)) : Eq (OSTwin A) x y :=
+  symm (OSTwin A) y (osTwin A (osLo A y) (osHi A y)) (osEta A y) (fun (z : OSTwin A) => Eq (OSTwin A) x z)
+    (osBuild A x (osLo A y) (osHi A y) lo hi)
+
+def OSDecAt (A : Type) (x y : A) (b : Bit) : Prop :=
+  forall (P : Bit -> Prop), (Eq A x y -> P yes) -> (PortNot (Eq A x y) -> P no) -> P b
+def OSDec (A : Type) (eq : A -> A -> Bit) : Prop := forall (x y : A), OSDecAt A x y (eq x y)
+def osEqBit (x y : Bit) : Bit := pick Bit x y (pick Bit y no yes)
+theorem osEqual (x : Bit) : OSDecAt Bit x x yes :=
+  fun (P : Bit -> Prop) (t : Eq Bit x x -> P yes) (f : PortNot (Eq Bit x x) -> P no) => t (refl Bit x)
+theorem osUnequal (x y : Bit) (n : PortNot (Eq Bit x y)) : OSDecAt Bit x y no :=
+  fun (P : Bit -> Prop) (t : Eq Bit x y -> P yes) (f : PortNot (Eq Bit x y) -> P no) => f n
+theorem osDecBit : OSDec Bit osEqBit :=
+  bitInd (fun (x : Bit) => forall (y : Bit), OSDecAt Bit x y (osEqBit x y))
+    (bitInd (fun (y : Bit) => OSDecAt Bit yes y (osEqBit yes y)) (osEqual yes) (osUnequal yes no yes_ne_no))
+    (bitInd (fun (y : Bit) => OSDecAt Bit no y (osEqBit no y)) (osUnequal no yes holds_no) (osEqual no))
+
+def osEqWide (A : Type) (eq : A -> A -> Bit) (x y : OSTwin A) : Bit :=
+  andB (eq (osLo A x) (osLo A y)) (eq (osHi A x) (osHi A y))
+theorem osDecWide (A : Type) (eq : A -> A -> Bit) (law : OSDec A eq) : OSDec (OSTwin A) (osEqWide A eq) :=
+  fun (x y : OSTwin A) (P : Bit -> Prop) (t : Eq (OSTwin A) x y -> P yes) (f : PortNot (Eq (OSTwin A) x y) -> P no) =>
+    law (osLo A x) (osLo A y) (fun (b : Bit) => P (andB b (eq (osHi A x) (osHi A y))))
+      (fun (el : Eq A (osLo A x) (osLo A y)) => law (osHi A x) (osHi A y) P
+        (fun (eh : Eq A (osHi A x) (osHi A y)) => t (osTwinEq A x y el eh))
+        (fun (nh : PortNot (Eq A (osHi A x) (osHi A y))) =>
+          f (fun (e : Eq (OSTwin A) x y) => nh (congr (OSTwin A) A (osHi A) x y e))))
+      (fun (nl : PortNot (Eq A (osLo A x) (osLo A y))) =>
+        f (fun (e : Eq (OSTwin A) x y) => nl (congr (OSTwin A) A (osLo A) x y e)))
+
+def osEq8 (A : Type) (eq : A -> A -> Bit) : OSEight A -> OSEight A -> Bit :=
+  osEqWide (OSFour A) (osEqWide (OSTwin A) (osEqWide A eq))
+theorem osDec8 (A : Type) (eq : A -> A -> Bit) (law : OSDec A eq) : OSDec (OSEight A) (osEq8 A eq) :=
+  osDecWide (OSFour A) (osEqWide (OSTwin A) (osEqWide A eq))
+    (osDecWide (OSTwin A) (osEqWide A eq) (osDecWide A eq law))
+def osEq : OSRaw -> OSRaw -> Bit := osEq8 OSByte (osEq8 Bit osEqBit)
+theorem osDec : OSDec OSRaw osEq := osDec8 OSByte (osEq8 Bit osEqBit) (osDec8 Bit osEqBit osDecBit)
