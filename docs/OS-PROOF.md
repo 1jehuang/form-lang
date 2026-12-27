@@ -57,7 +57,7 @@ not a deployed runtime interposer or an exhaustive enumeration of runs.
 
 [`vpRead`](../scripts/kernel/access/PureRead.form) uses RAM and a cursor.
 For this build the fixed [extent](../scripts/kernel/access/PureExtent.form)
-is 115,533 sites, including an initial 477-site region (441 raw instructions
+is 116,789 sites, including an initial 477-site region (441 raw instructions
 and padding). It reads prefixes of up to 12 bytes there, and 11 for the
 ordinary [encoding grammar](../scripts/kernel/access/DecodeTree.form).
 It reconstructs opcodes, operands, instruction boundaries and frame
@@ -149,10 +149,12 @@ specified device operations. The permission-erased version instantiates
 those operations directly. This intermediate step leaves the refill call.
 
 [The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
-then handles that call as well. Four [additional receipts](../scripts/kernel/access/DockBook.form)
-use the exact units at ordinals 402, 5209, 5643 and 6109. They establish
+then handles that call as well. Five [additional receipts](../scripts/kernel/access/DockBook.form)
+use the exact units at ordinals 402, 5209, 5643, 6109 and 99666. They establish
 both mask routines, `pgPermitted`, `pgEntry`, `pgFill`, the raw invalidation
-stub and the landing of `pgTake`. The outer stack must have room for the
+stub and the landing of `pgTakeUser`. The CALL at site 6188 reaches the first
+instruction at site 100078 in the [last unit](../scripts/kernel/access/Ticket99666.form).
+The outer stack must have room for the
 [deeper activation](../scripts/kernel/access/DrawBase.form); the checked
 policy also needs slot write permission and the specified invalidation
 and return operations. In this current-RAM model there is no translation
@@ -161,7 +163,7 @@ cache; the stub is charged, not a claim about physical TLB behavior.
 [The refill result](../scripts/kernel/access/DraftResult.form) separates
 policy denial, empty allocation and successful publication. Denial returns
 zero without invoking the allocator. On the paid path the only remaining
-external operation is `pgTake`. It receives a reached configuration after
+external operation is `pgTakeUser`. It receives a reached configuration after
 the CALL and an authorization proof. To continue, it must supply the actual
 return execution, a word result and the bounded caller frame. A nonzero
 result leads to the [actual PTE store, invalidation and readback](../scripts/kernel/access/DraftPublish.form),

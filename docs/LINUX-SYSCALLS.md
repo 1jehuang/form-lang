@@ -35,8 +35,11 @@ program's output stream and can expose arguments; use public inputs only.
   subject to the launch budget (64 tasks by default). Guest identity is
   1000:1000 or, with an [explicit root-image option](RESIDENT.md#boot-and-check-the-arch-bootstrap),
   0:0. Neither grants host privileges.
-  The normal profile has one CPU. The opt-in second vCPU can overlap user
-  work; it does not give two CPUs concurrent access to supervisor state.
+  The default is one vCPU. Ordinary KVM supports [1–16 vCPUs](../scripts/kernel/test_manycpu.py)
+  for concurrent user work. All active peers stop before the main CPU
+  services traps. `sched_getaffinity` reports the full online mask.
+  `sched_setaffinity` accepts that mask, rejects an empty mask with
+  `EINVAL` and a nonempty proper subset with `EOPNOTSUPP`.
   The private rseq and membarrier paths require one CPU. File and anonymous
   shared mappings use counted page aliases across fork. They are not a
   general Linux page cache. Some offsets, writable upgrades, resizes and
@@ -47,7 +50,21 @@ program's output stream and can expose arguments; use public inputs only.
   tests](../scripts/kernel/test_large_maps.py) touch both ends, check
   collision and refusal behavior and require zeroes after reuse. They run
   in 256 MiB guests. A reservation does not raise the physical RAM limit.
-* **Process creation.** The process and vfork modes of `clone3` accept
+  [Ordinary KVM](RESIDENT.md#job-limits-and-grants) accepts 128–49152 MiB.
+  RAM above 3072 MiB backs private user pages only. TCG and paired KVM
+  stay at one vCPU and 128–3072 MiB.
+* **Parent death.** `prctl(PR_SET_PDEATHSIG, sig)` sets the calling task’s
+  signal (1–64), or disarms it with zero. Out-of-range values give `EINVAL`
+  without truncation. `PR_GET_PDEATHSIG` writes a four-byte integer. The
+  setting starts clear in a new child and survives ordinary exec. When the
+  creating thread exits, even if its group survives, the [signal is
+  process-directed](../scripts/kernel/Delivery.form) and follows normal
+  disposition and mask rules. An unrelated sibling’s exit does not trigger
+  it. See the [thread and process tests](../scripts/kernel/test_pdeath.py).
+* **Process creation.** In supported legacy `clone` modes, `CLONE_DETACHED`
+  is ignored unless combined with `CLONE_PIDFD`, which gives `EINVAL`.
+  `clone3` rejects `CLONE_DETACHED` with `EINVAL`.
+  The process and vfork modes of `clone3` accept
   `CLONE_CLEAR_SIGHAND`. They clear caught actions in the child's private
   table before publishing the child, preserve ignored dispositions and the
   blocked mask, and do not change the parent's actions. Combining this flag
@@ -234,6 +251,11 @@ program's output stream and can expose arguments; use public inputs only.
   `O_PATH | O_NOFOLLOW` descriptor still identifies the link
   after the last name is removed: the count becomes zero and `readlinkat`
   with an empty path still reads its text.
+  After unlinking the original, [exec through a surviving hard link](../scripts/kernel/test_exec_alias.py)
+  still checks the inode’s mode and reads its bytes. `/proc/self/exe` names
+  the executable alias used. For a script, the interpreter receives the
+  surviving script name in its argument list and `/proc/self/exe` names the
+  interpreter, not the script.
 * **Atomic exchange.** `renameat2(RENAME_EXCHANGE)` swaps two existing
   [names](../scripts/kernel/test_exchange.py) in mutable RAM
   without following final symlinks. Other hard links and already open
@@ -332,7 +354,11 @@ program's output stream and can expose arguments; use public inputs only.
   include a [bounded two-level relay](../scripts/kernel/test_pairrelay.py).
   This is not arbitrary descriptor graph collection: cycles, ambiguous
   relay ownership and deeper loans are refused. External TCP requires an explicit
-  destination grant. No general network namespace, external UDP or host
+  destination grant. On ordinary KVM, `--input-bytes N` instead permits
+  one read-only connection to `127.0.0.2:1` backed by the launcher’s pipe.
+  This [bounded input](../scripts/kernel/test_input_channel.py) is separate
+  from guest stdin and excludes both `--stdin` and `--allow-tcp`.
+  No general network namespace, external UDP or host
   sockets are exposed. Read-only interface ioctls and selected NETLINK_ROUTE
   dumps describe guest loopback (`lo`, index 1, 127.0.0.1/8), not the host
   interfaces. The 16 netlink slots are shared with guest-only
@@ -373,8 +399,8 @@ before dispatching a new syscall, including unknown numbers. In a quiet,
 single-CPU boot the short path is available only until the first filter
 is installed. The supervisor sets a sticky bit **before** publishing the
 chain. All subsequent entries, including deferred peer entries, take the
-policy path, even after the installing task exits. The peer, if present,
-has already joined before any filter lookup or change. A blocked call
+policy path, even after the installing task exits. All active peers
+have already joined before any filter lookup or change. A blocked call
 retries its already admitted supervisor frame, not a fresh set of user
 arguments. Filters are inherited at clone and fork and preserved at exec.
 There is no thread synchronization request.
@@ -447,7 +473,7 @@ subcommand.
 | [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
 | [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `141 setpriority`, `142 sched_setparam`, `144 sched_setscheduler`, `159 adjtimex`, `160 setrlimit`, `164 settimeofday`, `203 sched_setaffinity`, `204 sched_getaffinity`, `227 clock_settime`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `305 clock_adjtime`, `309 getcpu`, `314 sched_setattr`, `315 sched_getattr`, `318 getrandom`, `324 membarrier` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | 100 Hz sampled time, checked affinity, bounded scheduling policy and single-CPU private barriers. Limited timex queries, no privileged clock changes. |
 | [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity (1000, or 0 for an explicit root image). |
-| [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names, irreversible no-new-privs and limited seccomp control. I/O priority is metadata, not a disk scheduler. |
+| [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names, parent-death signals, irreversible no-new-privs and limited seccomp control. I/O priority is metadata, not a disk scheduler. |
 
 ### Secondary service table
 

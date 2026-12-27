@@ -86,9 +86,11 @@ below extend that job, not the paired interface. **`form-kernel --pair`**
 selects direct KVM with one vCPU and two banks for the same public job.
 It is not two independent VMs. Supply one command and public bindings.
 [Run](../scripts/kernel/Run.form) rejects another backend selector (even
-`--kvm` or a repeated `--pair`), `--stdin`, `--report`, `--trace`, `--root`,
-`--initramfs`, `--tasks`, `--cpus`, `--scratch` and `--allow-tcp` in either
-order, even for `--tasks 64` or `--cpus 1`. There is no TCG fallback.
+`--kvm` or a repeated `--pair`), `--stdin`, `--input-bytes`, `--report`,
+`--trace`, `--root`, `--initramfs`, `--tasks`, `--cpus`, `--scratch` and
+`--allow-tcp` in either
+order, even for `--tasks 64` or `--cpus 1`. Paired memory is limited to
+128–3072 MiB. There is no TCG fallback.
 
 **Paired volumes.** Supply `--volume` exactly twice: the first directory
 belongs to A and the second to B. Supplying one, three, the same directory
@@ -728,13 +730,23 @@ is permission to read its bytes.
 * `--env NAME=value` adds or replaces a variable. Defaults: `PATH=/usr/bin:/bin`,
   `LANG=C` and `HOME=/tmp`. Up to 1,024 arguments and 1,024 environment
   strings share 128 KiB including terminators. Up to 8,192 individual file
-  bindings and optional stdin must fit the 1 GiB archive and guest RAM.
+  bindings and optional snapshot stdin must fit the 1 GiB archive and low guest RAM.
 * Stdin defaults to EOF. `--stdin` collects up to 16 MiB **before boot**;
   it isn't an interactive terminal. By default binary stdout and stderr are
   separate and the launcher returns the guest exit status. `--report` merges
   both with boot diagnostics on stdout; `--trace` adds syscall tracing.
   Neither is suitable for extracting binaries. Status 124 can mean timeout
   and 126 infrastructure or load failure; programs can also return either.
+
+* For live input on ordinary KVM, use `--input-bytes N` **instead of**
+  `--stdin`. Supply a read-only, nonblocking pipe on launcher fd 0 and
+  keep its flags fixed. The guest connects once to `127.0.0.2:1` with an
+  IPv4 stream socket. This [input channel](../scripts/kernel/test_input_channel.py)
+  reads the pipe, not a host socket. It does not populate guest fd 0 or
+  the boot archive. Reads reach EOF when the writer closes and buffered
+  data drains, or after N bytes. Polling is supported, but sending, peeking
+  and reconnecting are not. A regular file or blocking pipe fails the
+  [connection check](../scripts/kernel/Egress.form).
 
 Opening `/dev/console` does not make stdin interactive. Ordinary unpaired
 file bindings (`FORMABI1`, UID 1000) give access to snapshot stdin and
@@ -805,8 +817,8 @@ For the launcher’s `--initramfs` option:
   directories' modes. Symlinks resolve inside the guest, with a 40-hop limit.
 * Allow at most 65,536 non-trailer records, 16 MiB of record names and
   65,536 total nodes **including** synthetic entries and implicit parents.
-  The whole input, including metadata and stdin, must fit 1 GiB and guest
-  memory. An invalid record after the program still prevents launch.
+  The boot input, including metadata and snapshot stdin, must fit 1 GiB
+  and low guest memory. An invalid record after the program still prevents launch.
 
 [ImageSource](../scripts/kernel/ImageSource.form) selects a distinct, single-record
 boot format. [Ramdisk](../scripts/kernel/Ramdisk.form) decodes it before exec.
@@ -882,20 +894,32 @@ full LTP run or a proof of compatibility.
 
 | Option | Default | Accepted range and scope |
 | --- | ---: | --- |
-| `--memory` | 2048 | 128–3072 MiB |
+| `--memory` | 2048 | 128–49152 MiB in 1 MiB steps on ordinary KVM; 128–3072 MiB on TCG or paired KVM |
 | `--ticks` | 3000 | 1–360000 guest PIT ticks, nominally 100 Hz |
 | `--wall-ms` | 60000 | 1–3600000 ms, host watchdog from binding resolution through exit |
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
 | `--tasks` | 64 | 1–256 live or unreaped task slots including threads; setting this option requires KVM |
-| `--cpus` | 1 | 1 or 2 vCPUs |
+| `--cpus` | 1 | 1–16 vCPUs on ordinary KVM; TCG accepts only 1; paired KVM rejects the option |
+| `--input-bytes` | none | 1–1073741824 bytes from a single pipe. Ordinary KVM only, incompatible with `--stdin` and `--allow-tcp`. |
 | `--scratch` | none | One absolute path to a trusted, private host directory with 8 GiB available for disposable file growth. Ordinary KVM only. |
 | `--volume` | none | One absolute path to a private host directory (exactly two with `--pair`, see above); exposes a snapshot at `/persist`. The caller must own it and its mode must be exactly `0700`, otherwise the launcher exits 126 with `invalid supervisor or archive` |
 | `--allow-tcp` | none | Up to eight distinct numeric `IPv4:PORT` destinations for outbound TCP |
 
-An explicit task limit, a second CPU or a device grant requires KVM. The
-launcher rejects `--tcg` with any of these, in either option order. It never
-silently drops a limit or retries the job on an emulator. These values
-come from the launcher, not the program's environment or file archive.
+An explicit task limit, more than one vCPU, memory above 3072 MiB,
+`--input-bytes`, `--scratch`, `--volume` or `--allow-tcp` requires KVM.
+The [launcher](../scripts/kernel/Run.form) rejects `--tcg` with any of
+these in either option order. It never silently drops a limit or retries
+the job on an emulator. These values come from the launcher, not the
+program's environment or file archive.
+
+**High memory.** Above 3072 MiB, low RAM stays at 3072 MiB. The extra
+1–46080 MiB starts at guest physical address 16 GiB, immediately after
+the scratch aperture, and ends no later than 61 GiB (exclusive). The
+[allocator](../scripts/kernel/Ramdisk.form) uses these frames first for
+private user pages, zeroing them before use, then falls back to low RAM.
+Boot data, page tables and shared pages still need low RAM. A larger
+[RAM grant](../scripts/kernel/test_high_memory.py) does not enlarge the
+archive or the per-mapping limits.
 
 **Disposable scratch.** For example, with a trusted directory on a filesystem
 supporting `O_TMPFILE`, `fallocate` and shared mappings:
@@ -1000,12 +1024,14 @@ and [16 MiB total](../scripts/kernel/EgressBudget.form) sent and received
 (including successful peeks). Neither a guest handle nor an address is a host
 file descriptor or pointer.
 
-**Parallelism and isolation.** `--cpus 2` runs a second runnable task in
-user mode when available, not two copies of the supervisor. The main CPU
-[joins the peer](../scripts/kernel/TrapBarrier.form) before servicing traps.
-The peer stops on a system call, exception or interrupt. Its private frame
-and fault address return through a bounded mailbox; unfinished calls and
-faults are handled by the main CPU before that task resumes. See the
+**Parallelism and isolation.** With `--cpus N`, up to N runnable tasks can
+execute user code concurrently. Only the main CPU runs supervisor services.
+It [joins all active peers](../scripts/kernel/TrapBarrier.form) before
+servicing traps. Up to [15 secondary vCPUs](../scripts/kernel/test_manycpu.py)
+can run user tasks. Each stops on a system call, exception or interrupt.
+Its private frame and fault address return through its own bounded mailbox.
+The main CPU handles pending
+calls and faults before that task resumes. See the
 [selection and join rules](../scripts/kernel/TwinLaw.form) and
 [worker handoff](../scripts/kernel/PeerReceipt.form). The [peer gate check](../scripts/kernel/PeerSites.form)
 also checks the linked entry and exit sites before sealing the image.
@@ -1042,6 +1068,13 @@ timers sample user execution, so profiling and
 virtual timers use the same clock. External TCP and durable storage need
 explicit launcher grants. Mappings that request write and execute
 permission together are refused.
+
+Legacy `clone` ignores `CLONE_DETACHED` in supported modes unless combined
+with `CLONE_PIDFD`. That combination and `clone3` with `CLONE_DETACHED`
+return `EINVAL`. Guests can [request a parent-death signal](../scripts/kernel/test_pdeath.py)
+with `prctl`. A surviving [hard link](../scripts/kernel/test_exec_alias.py)
+can still launch an executable or script after its original name is unlinked.
+
 The tested Node workload uses `--jitless`. In separate startup probes,
 normal V8 and OpenJDK 21 (even with `-Xint`) both requested
 `mprotect(PROT_READ | PROT_WRITE | PROT_EXEC)`. The guest returned
