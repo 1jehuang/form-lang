@@ -1,0 +1,91 @@
+import LoanRelease
+
+# The closure contains *observations* of a serialized operation, not just
+# returns. The safety predicate must hold at every store and nested call.
+def LyTake (r d : Nat) (post : SpMap -> Prop) (m : SpMap) : Prop :=
+  forall (box : Nat), (LxKind m d -> LxBound r m) -> Lt d swBase ->
+    lxTakeWith srLoad srStore alLit d box post Nat m
+def LyDrop (r ep peer d : Nat) (post : SpMap -> Prop) (m : SpMap) : Prop :=
+  forall (refs : Nat), (LxKind m d -> LxFits r m) ->
+    (LxKind m d -> Eq Nat refs zero -> Eq Nat peer (srLoad m ep eight)) ->
+    lxDropWith srLoad srStore alLit LsStop d refs post Nat m
+def LySide (r ep peer : Nat) (post : SpMap -> Prop) (m : SpMap) : Prop :=
+  forall (d : Nat), (LxKind m d -> LxLinks m d ep r) -> And (LyTake r d post m) (LyDrop r ep peer d post m)
+
+theorem lySide (r g ep peer : Nat) (s z : SdStore) (safe : LxSafe s) (far : LxFar r g)
+    (left : LtLate r ep) (right : LtLate g ep) (a : LxRoom r ep) (b : LxRoom r peer) (c : LxRoom g ep) (e : LxRoom g peer)
+    (post : SpMap -> Prop) (finish : LxPost r g s z post) (m : SpMap) (x : LxLive s r m) (y : LxLive z g m) :
+    LySide r ep peer post m :=
+  fun (d : Nat) (link : LxKind m d -> LxLinks m d ep r) =>
+    let take := fun (box : Nat) => lxTake r g ep s z safe far post finish m d box x y link;
+    let drop := fun (refs : Nat) => lxDrop r g ep peer s z safe far left right a b c e post finish m d refs x y link;
+    @and_intro (LyTake r d post m) (LyDrop r ep peer d post m) take drop
+
+def LyLive (r ep peer : Nat) : SpMap -> Prop := LxLive (lxStore r ep peer) r
+def LyPair (p : Nat) (m : SpMap) : Prop :=
+  let q := liQ alLit p;
+  And (LyLive (liRing alLit p) p q m) (LyLive (liPeer alLit p) q p m)
+def LyCalls (p : Nat) (post : SpMap -> Prop) (m : SpMap) : Prop :=
+  let q := liQ alLit p;
+  And (LySide (liRing alLit p) p q post m) (LySide (liPeer alLit p) q p post m)
+# Expose the byte-level consequence without requiring a consumer to
+# reason about the count-class or carrier-class representation.
+def LySingle (n d : Nat) : Prop := (Eq Nat d zero -> Falsity) -> Eq Nat n one
+
+theorem lySingle (n d : Nat) (h : LqGood (lcView n d)) : LySingle n d :=
+  let R := fun (i j : Nat) => LqGood (lcView i j) -> LySingle i j;
+  let empty := fun (i : Nat) (h : LqGood (lcView i zero)) (nz : Eq Nat zero zero -> Falsity) =>
+    nz (eq_refl zero) (Eq Nat i one);
+  let stale := fun (i : Nat) (v : W64) (k : Nat) (h : LqGood (lqAt v lcMany)) => lcStale v h (LySingle i (succ k));
+  nat_cases n (fun (i : Nat) => R i d)
+    (nat_cases d (R zero) (empty zero) (stale zero lcZero))
+    (fun (i : Nat) => nat_cases i (fun (j : Nat) => R (succ j) d)
+      (fun (a : LqGood (lcView one d)) (nz : Eq Nat d zero -> Falsity) => eq_refl one)
+      (fun (j : Nat) => let k := succ (succ j); nat_cases d (R k) (empty k) (stale k lcMany))) h
+
+def LyRule (r : Nat) (m : SpMap) : Prop := LySingle (srLoad m (lbHolds r) eight) (srLoad m (lbCarrier r) eight)
+def LyGood (r : Nat) (m : SpMap) : Prop := And (LqGood (lcAt (lbHolds r) (lbCarrier r) m)) (LyRule r m)
+
+theorem lyObserve (r : Nat) (m : SpMap) (h : LqGood (lcAt (lbHolds r) (lbCarrier r) m)) : LyGood r m :=
+  @and_intro (LqGood (lcAt (lbHolds r) (lbCarrier r) m)) (LyRule r m) h
+    (lySingle (srLoad m (lbHolds r) eight) (srLoad m (lbCarrier r) eight) h)
+
+def LyBoth (p : Nat) (m : SpMap) : Prop := And (LyGood (liRing alLit p) m) (LyGood (liPeer alLit p) m)
+
+theorem lyCalls (p : Nat) (m : SpMap) (live : LyPair p m) : LyCalls p (LyPair p) m :=
+  let q := liQ alLit p;
+  let r := liRing alLit p;
+  let g := liPeer alLit p;
+  let s := lxStore r p q;
+  let z := lxStore g q p;
+  let a := @and_left (LxRoom r p) (LxRoom r q) (llLeft p);
+  let b := @and_right (LxRoom r p) (LxRoom r q) (llLeft p);
+  let c := @and_left (LxRoom g p) (LxRoom g q) (llRight p);
+  let e := @and_right (LxRoom g p) (LxRoom g q) (llRight p);
+  let first := fun (n : SpMap) (x : LxLive s r n) (y : LxLive z g n) => @and_intro (LxLive s r n) (LxLive z g n) x y;
+  let second := fun (n : SpMap) (y : LxLive z g n) (x : LxLive s r n) => first n x y;
+  live (LyCalls p (LyPair p) m) (fun (x : LxLive s r m) (y : LxLive z g m) =>
+    @and_intro (LySide r p q (LyPair p) m) (LySide g q p (LyPair p) m) (lySide r g p q s z (lxSafe r p q a b) (lxFarLeft p) (ltLeft p) (lxLateLeft p)
+      a b c e (LyPair p) first m x y)
+      (lySide g r q p z s (lxSafe g q p e c) (lxFarRight p) (ltRight p) (lxLateRight p)
+        e c b a (LyPair p) second m y x))
+
+theorem lyGood (p : Nat) (m : SpMap) (h : LyPair p m) : LyBoth p m :=
+  let q := liQ alLit p;
+  let r := liRing alLit p;
+  let g := liPeer alLit p;
+  let a := @and_left (LxRoom r p) (LxRoom r q) (llLeft p);
+  let b := @and_right (LxRoom r p) (LxRoom r q) (llLeft p);
+  let c := @and_left (LxRoom g p) (LxRoom g q) (llRight p);
+  let e := @and_right (LxRoom g p) (LxRoom g q) (llRight p);
+  h (LyBoth p m) (fun (x : LyLive r p q m) (y : LyLive g q p m) =>
+    @and_intro (LyGood r m) (LyGood g m) (lyObserve r m (lxSafe r p q a b (lcAt (lbHolds r) (lbCarrier r) m) x))
+      (lyObserve g m (lxSafe g q p e c (lcAt (lbHolds g) (lbCarrier g) m) y)))
+
+theorem lyBoot (p : Nat) (m : SpMap) (done : LiDone alLit p m) : LyPair p m :=
+  let r := liRing alLit p;
+  let g := liPeer alLit p;
+  let q := liQ alLit p;
+  liBoot alLit lcView lcBoot p m done (LyPair p m)
+    (fun (x : LqBoot (lcAt (lbHolds r) (lbCarrier r) m)) (y : LqBoot (lcAt (lbHolds g) (lbCarrier g) m)) =>
+      @and_intro (LyLive r p q m) (LyLive g q p m) (lxStart (lxStore r p q) r m x) (lxStart (lxStore g q p) g m y))

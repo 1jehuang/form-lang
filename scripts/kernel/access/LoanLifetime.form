@@ -1,0 +1,63 @@
+import LoanPair
+import LoanFrame
+import LoanInit
+
+# At boundaries between serialized calls the linked runner can take
+# arbitrarily many steps. Frame the four words against external effects.
+# Ordinary instructions need only the *access* bound, not preservation.
+def LyMachine (b : Nat) (l : SiImage) (t : LrActions) (p : Nat) (P : SpMap -> Prop) : Prop :=
+  forall (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+    LfBelow asTop permit -> LfBytes (liRing alLit p) (LfExternal raw irq env) ->
+    LfBytes (liPeer alLit p) (LfExternal raw irq env) -> forall (start : SpConfig) (n : Nat),
+    P (erRam start) -> P (erRam (shFinal (spRun (trMachine b l t permit raw irq env) n start)))
+
+theorem lyFrame (b : Nat) (l : SiImage) (t : LrActions) (tape : TmMatch l t) (p : Nat) (high : Le asTop p) :
+    LyMachine b l t p (LyPair p) :=
+  let q := liQ alLit p;
+  let r := liRing alLit p;
+  let g := liPeer alLit p;
+  let h := le_trans asTop q r (llExtend asTop p (alLit lwx48) high) (ltLeft p);
+  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (low : LfBelow asTop permit)
+      (a : LfBytes r (LfExternal raw irq env)) (z : LfBytes g (LfExternal raw irq env)) (start : SpConfig) (n : Nat) =>
+    let m := erRam start;
+    let w := erRam (shFinal (spRun (trMachine b l t permit raw irq env) n start));
+    let frame := fun (s : Nat) (upper : Le asTop s) (e : LfBytes s (LfExternal raw irq env)) =>
+      lfHigh b l t tape permit raw irq env s lcView low (llExtend asTop s (alLit lwx20008) upper)
+        (llExtend asTop s (alLit lwx20010) upper) e start n;
+    fun (live : LyPair p m) => live (LyPair p w) (fun (x : LyLive r p q m) (y : LyLive g q p m) =>
+      @and_intro (LyLive r p q w) (LyLive g q p w) (frame r h a (LxAt (lxStore r p q)) x)
+        (frame g (le_trans asTop r g h (llPeer p)) z (LxAt (lxStore g q p)) y))
+
+# Least closure under both call interpretations, including intermediate
+# observations, and the machine prefixes above. No caller-supplied Good.
+def LyReach (b : Nat) (l : SiImage) (t : LrActions) (p : Nat) (m w : SpMap) : Prop :=
+  forall (P : SpMap -> Prop), P m -> (forall (x : SpMap), P x -> LyCalls p P x) -> LyMachine b l t p P -> P w
+def LyLifetime (b : Nat) (l : SiImage) (t : LrActions) (p : Nat) (m : SpMap) : Prop :=
+  And (LyBoth p m) (forall (w : SpMap), LyReach b l t p m w -> LyBoth p w)
+
+theorem lyLifetime (b : Nat) (l : SiImage) (t : LrActions) (tape : TmMatch l t) (p : Nat) (high : Le asTop p)
+    (m : SpMap) (done : LiDone alLit p m) : LyLifetime b l t p m :=
+  let live := lyBoot p m done;
+  @and_intro (LyBoth p m) (forall (w : SpMap), LyReach b l t p m w -> LyBoth p w) (lyGood p m live)
+    (fun (w : SpMap) (path : LyReach b l t p m w) => lyGood p w (path (LyPair p) live (lyCalls p) (lyFrame b l t tape p high)))
+
+# At successful localPair publication (fresh allocation or pool reuse).
+def LyFresh (b : Nat) (l : SiImage) (t : LrActions) : Prop :=
+  forall (p slot remaining a c style flags output : Nat) (m : SpMap), Le asTop p -> Le (add output eight) asTop ->
+    liSelected alLit (LyLifetime b l t p) p slot remaining a c style flags output liYes liNo Nat m
+def LyReuse (b : Nat) (l : SiImage) (t : LrActions) : Prop :=
+  forall (slot remaining a c style flags output : Nat) (m : SpMap),
+    let p := srLoad m slot eight;
+    Le asTop p -> Le (add output eight) asTop ->
+    liSelected alLit (LyLifetime b l t p) zero slot remaining a c style flags output liNo liYes Nat m
+def LySystem (b : Nat) (l : SiImage) (t : LrActions) : Prop := And (LyFresh b l t) (LyReuse b l t)
+
+theorem lySystem (b : Nat) (l : SiImage) (t : LrActions) (tape : TmMatch l t) : LySystem b l t :=
+  let init := lyLifetime b l t tape;
+  @and_intro (LyFresh b l t) (LyReuse b l t)
+    (fun (p slot remaining a c style flags output : Nat) (m : SpMap) (hi : Le asTop p) (lo : Le (add output eight) asTop) =>
+      liFresh (LyLifetime b l t p) p slot remaining a c style flags output m (init p hi) (llLayout p) (ltOutput p output hi lo))
+    (fun (slot remaining a c style flags output : Nat) (m : SpMap) =>
+      let p := srLoad m slot eight;
+      fun (hi : Le asTop p) (lo : Le (add output eight) asTop) =>
+        liReuse (LyLifetime b l t p) slot remaining a c style flags output m (init p hi) (llLayout p) (ltOutput p output hi lo))

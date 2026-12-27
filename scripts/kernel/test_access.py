@@ -49,13 +49,15 @@ class AccessImage(unittest.TestCase):
     def gate(self, error=None, *, ledger=None, model=None, quote=None):
         result = subprocess.run(['bash', self.access / 'check.sh', self.elf, ledger or self.ledger,
                                  model or self.model, quote or self.quote], cwd=self.root,
-                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=180)
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=480)
         self.assertEqual(result.returncode, 1 if error else 0, result.stdout)
         self.assertIn(error or 'units at 0x10000c', result.stdout)
         if not error:
             self.assertRegex(result.stdout, r'scheduler pass, [1-9][0-9]* linked transfers, 256 slots, no repeats')
             self.assertIn('scheduler service under persistent eligibility and cursor continuity', result.stdout)
             self.assertIn('loan protocol including nested shutdown', result.stdout)
+            self.assertIn('loan lifetime, fresh and reused pairs, both rings at every modeled store, '
+                          '113 linked instructions', result.stdout)
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
@@ -68,6 +70,7 @@ class AccessImage(unittest.TestCase):
         profile = self.src / 'Architecture.form'
         before = profile.read_text()
         for row in ('resource fxTime 1 read 0x10 userOk probe',
+                    'cut localPair init JLPi p a b style flags out',
                     'step loanDrop LqDrop lqDrop', 'flow localShutdown PLS2', 'flow userOk P_userOk'):
             with self.subTest(row=row):
                 self.assertEqual(before.count(row + '\n'), 1)
@@ -185,6 +188,62 @@ class AccessImage(unittest.TestCase):
                 emit()
                 check()
 
+    def test_loan_sites(self):
+        # Work, operand and byte evidence are independent. Find the clear
+        # by its source role so changes elsewhere can relocate both procs.
+        directory = self.root / 'loan'
+        shutil.copytree(self.quote, directory)
+        shutil.copyfile(self.access / 'SweepSite.form', directory / 'SweepSite.form')
+        work = self.root / 'loan.work'
+        model = self.root / 'loan.model'
+        ledger = self.ledger.read_text()
+        image = self.model.read_text()
+        work.write_text(ledger)
+        model.write_text(image)
+
+        def emit(error=None):
+            run = subprocess.run(['awk', '-f', self.access / 'LoanLink.awk', self.src / 'Architecture.form',
+                                  work, 'pages', 'expected', model], cwd=directory, text=True,
+                                 capture_output=True, timeout=30)
+            self.assertEqual(run.returncode, int(bool(error)), run.stderr)
+            if error:
+                self.assertIn('loan linkage: ' + error, run.stderr)
+
+        emit()
+        sites = [row for row in image.splitlines() if row.startswith('site ') and
+                 row.split()[8] in ('loanTake', 'loanDrop')]
+        self.assertEqual(len(sites), 113)
+        units = (directory / 'loan.units').read_text().splitlines()
+        roots = {u: (directory / (u + '.roots')).read_text().splitlines() for u in units}
+        expected = [f'lq{key}{i}' for i in range(1, 114) for key in ('Encoded', 'Site')]
+        self.assertEqual([r for u in units for r in roots[u]], expected)
+        for owner in ('loanTake', 'loanDrop'):
+            with self.subTest(owner=owner):
+                clear, = (s for s in sites if s.endswith(f' {owner} 7') and ' u h ' in s)
+                index = sites.index(clear)
+                update = sites[index + 3]
+                self.assertTrue(update.endswith(f' {owner} 8') and ' u h ' in update)
+                for field, error in ((5, 'wrong operand'), (7, None)):
+                    parts = clear.split()
+                    parts[field] = update.split()[field]
+                    model.write_text(image.replace(clear, ' '.join(parts)))
+                    emit(error)
+                    if not error:
+                        # The work and operands still say clear, but the
+                        # bytes now target the count. Form itself must fail.
+                        law = f'lqEncoded{index + 1}'
+                        unit, = (u for u in units if law in roots[u])
+                        bad = subprocess.run([ROOT / 'form', '--check', unit + '.form'], cwd=directory,
+                                             text=True, capture_output=True, timeout=90)
+                        self.assertEqual(bad.returncode, 1, bad.stdout)
+                        self.assertIn(f'declaration {law} failed type checking', bad.stderr + bad.stdout)
+        model.write_text(image)
+        before, after = ledger.split('work loanDrop ', 1)
+        clear = 'row 7 instructions=3 next=8 ops=kcu effects=rih\n'
+        self.assertIn(clear, after)
+        work.write_text(before + 'work loanDrop ' + after.replace(clear, '', 1))
+        emit('unexpected work')
+
     def test_header(self):
         stale = self.root / 'stale'
         stale.write_bytes(self.ledger.read_bytes() + b'\n')
@@ -243,8 +302,11 @@ class AccessImage(unittest.TestCase):
         original = script.read_text()
         for old, new, failure in (
                 ('theorem admittedAccess', 'theorem unrelated', 'missing access proof admittedAccess'),
-                ('printf " m%s",start[i]', 'printf " m%s",start[i<=2 ? 3-i : i]',
-                 'declaration admittedAccess failed type checking')):
+                ('theorem admittedLoans', 'theorem unrelated', 'missing access proof admittedLoans'),
+                ('printf " m%s",start[i]', 'printf " m%s",start[!loans && i<=2 ? 3-i : i]',
+                 'declaration admittedAccess failed type checking'),
+                ('printf " m%s",start[i]', 'printf " m%s",start[loans && i<=2 ? 3-i : i]',
+                 'declaration admittedLoans failed type checking')):
             with self.subTest(failure=failure):
                 self.assertEqual(original.count(old), 1)
                 script.write_text(original.replace(old, new))

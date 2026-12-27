@@ -1,0 +1,88 @@
+import EdgeRam
+import AccessLoanRam
+import AccessSize
+
+# Inter-call stutter only. PairLoan's own writes need a different contract.
+def LfGrant (permit : SxPermit) (j : Nat) : Prop := forall (c : SpConfig) (a n : Nat),
+  Lt zero n -> Holds (permit c yes a n) -> SrOutside j a n
+
+def LfBytes (r : Nat) (P : Nat -> Prop) : Prop := forall (i : Nat), Lt i eight ->
+  And (P (add (lbHolds r) i)) (P (add (lbCarrier r) i))
+
+def LfExternal (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (j : Nat) : Prop :=
+  And (SzRaw j raw) (SzIrq j irq env)
+
+theorem lfByte (j : Nat) : forall (c : SpConfig), Eq Nat (szByte j c) (erRam c j) :=
+  sxConfigInd (fun (c : SpConfig) => Eq Nat (szByte j c) (erRam c j))
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => eq_refl (sfRam s j))
+
+theorem lfRun (b : Nat) (l : SiImage) (p : LrActions) (h : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (start : SpConfig) (n j : Nat) (grant : LfGrant permit j) (ext : LfExternal raw irq env j) :
+    Eq Nat (erRam start j) (erRam (shFinal (spRun (trMachine b l p permit raw irq env) n start)) j) :=
+  let s := trMachine b l p permit raw irq env;
+  let Q := Eq Nat (erRam start j);
+  let P := fun (m : SpMap) => Q (m j);
+  let hr := @and_left (SzRaw j raw) (SzIrq j irq env) ext;
+  let hi := @and_right (SzRaw j raw) (SzIrq j irq env) ext;
+  svRun s (fun (c : SpConfig) => P (erRam c))
+    (fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+        (e : SvEdge s c q t a k d) (z : P (erRam c)) =>
+      let prev := symm Nat (szByte j c) (erRam c j) (lfByte j c) Q z;
+      erStep b l p h permit raw irq env c q t a k d e P z
+        (fun (x w v : Nat) (pos : Lt zero w) (ok : Holds (permit c yes x w)) =>
+          symm Nat (srStore (erRam c) x w v j) (erRam c j)
+            (srStore_outside (erRam c) j w x v (grant c x w pos ok)) Q z)
+        (fun (u : MeTag) (x : Nat) (xs : NList) =>
+          symm Nat (erAfter (raw c u (cons x xs)) j) (szByte j c) (hr c u x xs) Q prev)
+        (fun (on : Same (irq c) yes) =>
+          let next := szNext c (env c);
+          lfByte j next Q (symm Nat (szByte j next) (szByte j c) (hi c on) Q prev)))
+    n start (eq_refl (erRam start j))
+
+theorem lfPrefix (b : Nat) (l : SiImage) (p : LrActions) (h : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (r : Nat) (view : LbView) (grant : LfBytes r (LfGrant permit))
+    (ext : LfBytes r (LfExternal raw irq env)) (start : SpConfig) (n : Nat) :
+    LqShutdown (lbFields view (lbHolds r) (lbCarrier r) (erRam start))
+      (lbFields view (lbHolds r) (lbCarrier r) (erRam (shFinal (spRun (trMachine b l p permit raw irq env) n start)))) :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let m := erRam start;
+  let w := erRam (shFinal (spRun (trMachine b l p permit raw irq env) n start));
+  let run := lfRun b l p h permit raw irq env start n;
+  let G := LfGrant permit;
+  let E := LfExternal raw irq env;
+  let left := bdLocal m w t eight (fun (i : Nat) (hi : Lt i eight) => run (add t i)
+    (@and_left (G (add t i)) (G (add u i)) (grant i hi))
+    (@and_left (E (add t i)) (E (add u i)) (ext i hi)));
+  let right := bdLocal m w u eight (fun (i : Nat) (hi : Lt i eight) => run (add u i)
+    (@and_right (G (add t i)) (G (add u i)) (grant i hi))
+    (@and_right (E (add t i)) (E (add u i)) (ext i hi)));
+  fun (P : LqState -> Prop) (before : P (lbFields view t u m)) =>
+    left (fun (x : Nat) => P (view x (srLoad w u eight)))
+      (right (fun (y : Nat) => P (view (srLoad m t eight) y)) before)
+
+def LfBelow (top : Nat) (permit : SxPermit) : Prop := forall (c : SpConfig) (a n : Nat),
+  Lt zero n -> Holds (permit c yes a n) -> Le (add a n) top
+
+theorem lfAbove (top : Nat) (permit : SxPermit) (low : LfBelow top permit) (t i : Nat) (high : Le top t) :
+    LfGrant permit (add t i) :=
+  fun (c : SpConfig) (a n : Nat) (pos : Lt zero n) (ok : Holds (permit c yes a n))
+      (j : Nat) (inside : Lt j n) =>
+    let end := le_trans (add a n) top t (low c a n pos ok) high;
+    let strict := le_trans (succ (add a j)) (add a n) (add t i)
+      (add_le_add_l (succ j) n a inside) (le_trans (add a n) t (add t i) end (le_add_r t i));
+    lbMiss (add t i) (add a j) (fun (e : Eq Nat (add t i) (add a j)) =>
+      lt_irrefl (add a j) Falsity (e (fun (x : Nat) => Lt (add a j) x) strict))
+
+theorem lfHigh (b : Nat) (l : SiImage) (p : LrActions) (h : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (r : Nat) (view : LbView) (low : LfBelow asTop permit)
+    (count : Le asTop (lbHolds r)) (carrier : Le asTop (lbCarrier r))
+    (ext : LfBytes r (LfExternal raw irq env)) (start : SpConfig) (n : Nat) :
+    LqShutdown (lbFields view (lbHolds r) (lbCarrier r) (erRam start))
+      (lbFields view (lbHolds r) (lbCarrier r) (erRam (shFinal (spRun (trMachine b l p permit raw irq env) n start)))) :=
+  lfPrefix b l p h permit raw irq env r view
+    (fun (i : Nat) (hi : Lt i eight) => and_intro
+      (lfAbove asTop permit low (lbHolds r) i count) (lfAbove asTop permit low (lbCarrier r) i carrier)) ext start n

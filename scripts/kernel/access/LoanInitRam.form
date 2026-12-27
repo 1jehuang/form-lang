@@ -1,0 +1,37 @@
+import LoanWords
+import AccessLoanRam
+import AccessRound
+
+# Byte-precise frame and readback. All addresses are unwrapped, under
+# the caller's private, in-bounds 0x410c0-byte allocation contract.
+def liHolds (lit : W64 -> Nat) (r : Nat) : Nat := add r (lit lwx20008)
+def liCarrier (lit : W64 -> Nat) (r : Nat) : Nat := add r (lit lwx20010)
+def liQ (lit : W64 -> Nat) (p : Nat) : Nat := add p (lit lwx48)
+def liBox (lit : W64 -> Nat) (p : Nat) : Nat := add p (lit lwx90)
+def liRing (lit : W64 -> Nat) (p : Nat) : Nat := add (liBox lit p) (lit lwx800)
+def liOther (lit : W64 -> Nat) (p : Nat) : Nat := add (liRing lit p) (lit lwx20018)
+def liPeer (lit : W64 -> Nat) (p : Nat) : Nat := add (liOther lit p) (lit lwx800)
+def LiZero (t : Nat) (m : SpMap) : Prop := Eq Nat (srLoad m t eight) zero
+
+theorem liReset (t : Nat) (m : SpMap) : LiZero t (srStore m t eight zero) :=
+  brRead m t zero (pow2_pos swWidth)
+
+theorem liKeep (t a v : Nat) (m : SpMap) (h : LiZero t m) (apart : LbApart t a) :
+    LiZero t (srStore m a eight v) :=
+  lbObserve m t a v apart (fun (x : Nat) => Eq Nat x zero) h
+
+def LiFrame (t : Nat) (m n : SpMap) : Prop :=
+  forall (i : Nat), Lt i eight -> Eq Nat (m (add t i)) (n (add t i))
+theorem liMove (t : Nat) (m n : SpMap) (h : LiZero t m) (frame : LiFrame t m n) : LiZero t n :=
+  bdLocal m n t eight frame (fun (x : Nat) => Eq Nat x zero) h
+
+def LiEnd (lit : W64 -> Nat) (view : LbView) (r : Nat) (m : SpMap) : Prop :=
+  LqBoot (lbFields view (liHolds lit r) (liCarrier lit r) m)
+def LiBoth (lit : W64 -> Nat) (view : LbView) (p : Nat) (m : SpMap) : Prop :=
+  And (LiEnd lit view (liRing lit p) m) (LiEnd lit view (liPeer lit p) m)
+theorem liEnd (lit : W64 -> Nat) (view : LbView) (empty : LqBoot (view zero zero)) (r : Nat) (m : SpMap)
+    (a : LiZero (liHolds lit r) m) (b : LiZero (liCarrier lit r) m) : LiEnd lit view r m :=
+  let x := srLoad m (liHolds lit r) eight;
+  let y := srLoad m (liCarrier lit r) eight;
+  @eq_symm Nat x zero a (fun (i : Nat) => LqBoot (view i y))
+    (@eq_symm Nat y zero b (fun (i : Nat) => LqBoot (view zero i)) empty)

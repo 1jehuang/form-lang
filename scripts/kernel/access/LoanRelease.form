@@ -1,0 +1,78 @@
+import LoanHold
+import LoanStop
+
+# The peer is loaded after clearing the carrier and publishing the count.
+# Derive that it is still the linked peer, from its value *before* drop.
+theorem lxPeerRead (r ep peer : Nat) (late : LtLate r ep) (m : SpMap) (n : Nat)
+    (link : Eq Nat peer (srLoad m ep eight)) :
+    Eq Nat peer (srLoad (lcBlank (lbHolds r) (lbCarrier r) n m) ep eight) :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let sep := ltPeer r ep late;
+  let c := srStore m u eight zero;
+  let P := Eq Nat peer;
+  lbObserve c ep t n (@and_left (LbApart ep t) (LbApart ep u) sep) P
+    (lbObserve m ep u zero (@and_right (LbApart ep t) (LbApart ep u) sep) P link)
+
+def lxTypeOff (ep : Nat) (m : SpMap) : SpMap := srStore m (liType alLit ep) eight zero
+def lxLastOff (ep : Nat) (m : SpMap) : SpMap := srStore (lxTypeOff ep m) (add ep (alLit lwx10)) eight zero
+
+def LxClean (post : SpMap -> Prop) (ep : Nat) (m : SpMap) : Prop :=
+  And (post m) (forall (reply : Nat), And (post (lxTypeOff ep m))
+    (And (post (lxLastOff ep m)) (post (lxLastOff ep m))))
+
+theorem lxClean (r g ep : Nat) (s z : SdStore) (left : LtLate r ep) (right : LtLate g ep)
+    (post : SpMap -> Prop) (finish : LxPost r g s z post) (m : SpMap) (x : LxLive s r m) (y : LxLive z g m) :
+    LxClean post ep m :=
+  let j := liType alLit ep;
+  let k := add ep (alLit lwx10);
+  let a := lxTypeOff ep m;
+  let b := lxLastOff ep m;
+  let xa := lxAway r s j (ltClear r ep left j (llTypeQ ep)) m zero x;
+  let ya := lxAway g z j (ltClear g ep right j (llTypeQ ep)) m zero y;
+  let xb := lxAway r s k (ltClear r ep left k (ltLast ep)) a zero xa;
+  let yb := lxAway g z k (ltClear g ep right k (ltLast ep)) a zero ya;
+  let done := finish b xb yb;
+  @and_intro (post m) (forall (reply : Nat), And (post a) (And (post b) (post b))) (finish m x y)
+    (fun (reply : Nat) => @and_intro (post a) (And (post b) (post b)) (finish a xa ya)
+      (@and_intro (post b) (post b) done done))
+
+theorem lxStopped (r ep peer : Nat) (s : SdStore) (own : LxRoom r ep) (other : LxRoom r peer)
+    (m n : SpMap) (link : Eq Nat peer (srLoad m ep eight)) (step : LsStop ep m n) (x : LxLive s r m) : LxLive s r n :=
+  lsFrame ep r m n own (link (LxRoom r) other) step (LxAt s) x
+
+def LxFits (r : Nat) (m : SpMap) : Prop := Lt (natSub (srLoad m (lbHolds r) eight) one) swBase
+
+theorem lxRelease (r g ep peer : Nat) (s z : SdStore) (safe : LxSafe s) (far : LxFar r g)
+    (left : LtLate r ep) (right : LtLate g ep) (a : LxRoom r ep) (b : LxRoom r peer) (c : LxRoom g ep) (e : LxRoom g peer)
+    (post : SpMap -> Prop) (finish : LxPost r g s z post) (m : SpMap) (refs : Nat) (x : LxLive s r m) (y : LxLive z g m)
+    (fits : LxFits r m) (linked : Eq Nat refs zero -> Eq Nat peer (srLoad m ep eight)) :
+    LxRelease srLoad srStore alLit LsStop refs ep r post m :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let n := natSub (srLoad m t eight) one;
+  let clear := srStore m u eight zero;
+  let last := lcBlank t u n m;
+  let gy := lxAway g z u (lxTag r g far) m zero y;
+  let gz := lxAway g z t (lxHit r g far) clear n gy;
+  let active := lxDec s safe r m fits x;
+  let done := finish last active gz;
+  let shut := forall (q : SpMap), LsStop ep last q -> LxClean post ep q;
+  let run := fun (h : Eq Nat refs zero) (q : SpMap) (step : LsStop ep last q) =>
+    let link := lxPeerRead r ep peer left m n (linked h);
+    lxClean r g ep s z left right post finish q
+      (lxStopped r ep peer s a b last q link step active) (lxStopped g ep peer z c e last q link step gz);
+  let choice := LxIf refs zero shut (post last);
+  @and_intro (post clear) (And (post last) choice) (finish clear (lxInvalidated s r m) gy)
+    (@and_intro (post last) choice done (lxChoose refs shut (post last) run done))
+
+theorem lxDrop (r g ep peer : Nat) (s z : SdStore) (safe : LxSafe s) (far : LxFar r g)
+    (left : LtLate r ep) (right : LtLate g ep) (a : LxRoom r ep) (b : LxRoom r peer) (c : LxRoom g ep) (e : LxRoom g peer)
+    (post : SpMap -> Prop) (finish : LxPost r g s z post) (m : SpMap) (d refs : Nat) (x : LxLive s r m) (y : LxLive z g m)
+    (link : LxKind m d -> LxLinks m d ep r) (fits : LxKind m d -> LxFits r m)
+    (linked : LxKind m d -> Eq Nat refs zero -> Eq Nat peer (srLoad m ep eight)) :
+    lxDropWith srLoad srStore alLit LsStop d refs post Nat m :=
+  let call := fun (p i : Nat) => LxRelease srLoad srStore alLit LsStop refs p i post m;
+  lxDropSpine srLoad srStore alLit LsStop d refs post m (lxDispatch m d ep r call (post m) link
+    (fun (kind : LxKind m d) => lxRelease r g ep peer s z safe far left right a b c e post finish m refs x y
+      (fits kind) (linked kind)) (finish m x y))

@@ -1,0 +1,58 @@
+import LoanFar
+import LoanReach
+import LoanCalls
+
+# r is the selected receive ring, g the other ring. Keep a single
+# concrete RAM throughout, not two independent copies of the pair.
+def LxPost (r g : Nat) (s z : SdStore) (post : SpMap -> Prop) : Prop :=
+  forall (m : SpMap), LxLive s r m -> LxLive z g m -> post m
+
+theorem lxAway (g : Nat) (z : SdStore) (j : Nat) (away : LxDisjoint g j) (m : SpMap) (v : Nat) :
+    LxLive z g m -> LxLive z g (srStore m j eight v) :=
+  lbPreserve (lbHolds g) (lbCarrier g) j lcView away m v (LxAt z)
+
+theorem lxHit (r g : Nat) (far : LxFar r g) : LxDisjoint g (lbHolds r) :=
+  @and_left (LxDisjoint g (lbHolds r)) (LxDisjoint g (lbCarrier r)) far
+theorem lxTag (r g : Nat) (far : LxFar r g) : LxDisjoint g (lbCarrier r) :=
+  @and_right (LxDisjoint g (lbHolds r)) (LxDisjoint g (lbCarrier r)) far
+
+theorem lxChoose (n : Nat) (a b : Prop) (yesK : Eq Nat n zero -> a) (noK : b) : LxIf n zero a b :=
+  @and_intro (Eq Nat n zero -> a) ((Eq Nat n zero -> Falsity) -> b) yesK (fun (h : Eq Nat n zero -> Falsity) => noK)
+
+theorem lxBranches (n parent : Nat) (clear none recorded : Prop)
+    (a : clear) (b : none) (c : Eq Nat n zero -> recorded) :
+    And clear (And none (LxIf n zero (LxIf parent zero (And recorded recorded) none) none)) :=
+  let inner := LxIf parent zero (And recorded recorded) none;
+  let outer := LxIf n zero inner none;
+  let first := fun (e : Eq Nat n zero) => lxChoose parent (And recorded recorded) none
+    (fun (h : Eq Nat parent zero) => @and_intro recorded recorded (c e) (c e)) b;
+  @and_intro clear (And none outer) a (@and_intro none outer b (lxChoose n inner none first b))
+
+theorem lxHold (r g : Nat) (s z : SdStore) (safe : LxSafe s) (far : LxFar r g) (post : SpMap -> Prop)
+    (finish : LxPost r g s z post) (m : SpMap) (d box : Nat) (x : LxLive s r m) (y : LxLive z g m)
+    (fits : Lt (succ (srLoad m (lbHolds r) eight)) swBase) (word : Lt d swBase) :
+    LxHold srLoad srStore alLit d box r post m :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let n := srLoad m t eight;
+  let clear := srStore m u eight zero;
+  let next := lcBlank t u (succ n) m;
+  let last := lcPost t u (succ n) d m;
+  let parent := srLoad next (lbHolds (add box (alLit lwx800))) eight;
+  let gy := lxAway g z u (lxTag r g far) m zero y;
+  let gz := lxAway g z t (lxHit r g far) clear (succ n) gy;
+  lxBranches n parent (post clear) (post next) (post last)
+    (finish clear (lxInvalidated s r m) gy) (finish next (lxBlocked s safe r m fits x) gz)
+    (fun (e : Eq Nat n zero) => finish last
+      (lxInc s safe r m d fits word (fun (k : Nat) (h : Eq Nat d (succ k)) => e) x)
+      (lxAway g z u (lxTag r g far) next d gz))
+
+def LxBound (r : Nat) (m : SpMap) : Prop := Lt (succ (srLoad m (lbHolds r) eight)) swBase
+
+theorem lxTake (r g ep : Nat) (s z : SdStore) (safe : LxSafe s) (far : LxFar r g) (post : SpMap -> Prop)
+    (finish : LxPost r g s z post) (m : SpMap) (d box : Nat) (x : LxLive s r m) (y : LxLive z g m)
+    (link : LxKind m d -> LxLinks m d ep r) (fits : LxKind m d -> LxBound r m) (word : Lt d swBase) :
+    lxTakeWith srLoad srStore alLit d box post Nat m :=
+  let call := fun (p i : Nat) => LxHold srLoad srStore alLit d box i post m;
+  lxTakeSpine srLoad srStore alLit d box post m (lxDispatch m d ep r call (post m) link
+    (fun (kind : LxKind m d) => lxHold r g s z safe far post finish m d box x y (fits kind) word) (finish m x y))

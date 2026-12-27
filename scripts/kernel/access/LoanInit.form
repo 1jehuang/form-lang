@@ -1,0 +1,50 @@
+import LoanInitPublish
+
+# Start at the selected scan iteration (preceding iterations are reads).
+# Two successive equality choices record the successful path. Fresh:
+# empty slot, non-null allocation. Reuse: existing slot, both types dead.
+# The theorem needs no branch predicates: even infeasible paths with
+# these choices establish the postcondition. No claim about failures.
+def LiPick : Type1 := LiR -> LiR -> LiR
+def liYes (x y : LiR) : LiR := x
+def liNo (x y : LiR) : LiR := y
+def LiPath : Type1 := LiPick -> LiPick -> LiR
+def liBranch (x y : Av) (a b : LiPath) (first second : LiPick) : LiR :=
+  first (a second liYes) (b second liYes)
+def liReject (v : Av) (first second : LiPick) (X : Type) (m : SpMap) : Prop := lqFail
+def liRead (x y : Av) (k : Av -> LiPath) (first second : LiPick) (X : Type) (m : SpMap) : Prop :=
+  k (av (srLoad m (add (avN x) (avN y)) eight)) first second X m
+def liSave (x y v : Av) (k : LiPath) (first second : LiPick) : LiR :=
+  liWrite srStore eight x y v (k first second)
+def liAllocate (p : Nat) (size : Av) (k : Av -> LiPath) (first second : LiPick) (X : Type) (m : SpMap) : Prop :=
+  forall (n : SpMap), k (av p) first second X n
+def liAccept (lit : W64 -> Nat) (post : SpMap -> Prop) (p a b s f o : Av) (first second : LiPick) : LiR :=
+  liInit lit post (avN p) (avN a) (avN b) (avN s) (avN f) (avN o)
+
+def liSelected (lit : W64 -> Nat) (post : SpMap -> Prop) (fresh slot remaining a b style flags output : Nat) : LiPath :=
+  let bad := fun (x y : Av) (k : Av -> LiPath) => liReject x;
+  let bad1 := fun (x : Av) (k : Av -> LiPath) => liReject x;
+  let bad3 := fun (x y z : Av) (k : Av -> LiPath) => liReject x;
+  let badW := fun (x y z : Av) (k : LiPath) => liReject x;
+  JLPs Av LiPath (fun (w : W64) => av (lit w)) liReject liBranch liBranch (avOp add) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    bad bad bad bad bad liRead badW badW badW liSave bad3 bad1 bad1
+    (fun (x : Av) => bad3) (liAllocate fresh) bad (fun (k : Av -> LiPath) => liReject (av zero)) bad3
+    (fun (x y z t u v w : Av) => liReject x) (liAccept lit post)
+    (av zero) (av slot) (av remaining) (av a) (av b) (av style) (av flags) (av output)
+
+theorem liFresh (post : SpMap -> Prop)
+    (p slot remaining a b style flags output : Nat) (m : SpMap)
+    (finish : forall (n : SpMap), LiDone alLit p n -> post n)
+    (layout : LiLayout alLit p) (user : LiOutput alLit p output) :
+    liSelected alLit post p slot remaining a b style flags output liYes liNo Nat m :=
+  fun (n : SpMap) => liPublish alLit p a b style flags output post (eq_refl zero) (eq_refl four) (eq_refl eight) finish
+    layout user Nat (srStore n slot eight p)
+
+theorem liReuse (post : SpMap -> Prop)
+    (slot remaining a b style flags output : Nat) (m : SpMap)
+    (finish : forall (n : SpMap), LiDone alLit (srLoad m slot eight) n -> post n)
+    (layout : LiLayout alLit (srLoad m slot eight)) (user : LiOutput alLit (srLoad m slot eight) output) :
+    liSelected alLit post zero slot remaining a b style flags output liNo liYes Nat m :=
+  let p := srLoad m slot eight;
+  liPublish alLit p a b style flags output post (eq_refl zero) (eq_refl four) (eq_refl eight) finish layout user Nat m

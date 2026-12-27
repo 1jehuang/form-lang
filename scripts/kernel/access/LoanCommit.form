@@ -1,0 +1,146 @@
+import AccessLoanRam
+import AccessRound
+
+# Share the three symbolic protocol words rather than expanding a
+# separate 64-way selector at every occurrence in the case analysis.
+def lcZero : W64 := 0x0
+def lcOne : W64 := 0x1
+def lcMany : W64 := 0x2
+
+# Case analysis at Prop avoids eliminating a natural into a large state type.
+def lcCase (n : Nat) (a b : Prop) : Prop :=
+  natRec (fun (i : Nat) => Prop) a (fun (i : Nat) (r : Prop) => b) n
+
+def lcView : LbView := fun (n d : Nat) (p : LqR) =>
+  natRec (fun (i : Nat) => Prop) (lcCase d (p lcZero lcZero) (p lcZero lcMany))
+    (fun (i : Nat) (r : Prop) => lcCase i
+      (lcCase d (p lcOne lcZero) (p lcOne lcOne))
+      (lcCase d (p lcMany lcZero) (p lcMany lcMany))) n
+
+theorem lcBoot : LqBoot (lcView zero zero) := fun (P : SdR) (a : P (lqAt lcZero lcZero)) => a
+
+theorem lcStale (n : W64) (g : LqGood (lqAt n lcMany)) : Falsity :=
+  g (fun (x : LqState) => x (fun (i c : W64) => lqIf c lcMany Falsity Truth)) truth truth truth truth
+
+theorem lcLeft (A B : Prop) (h : lqBoth A B) : A := h A (fun (a : A) (b : B) => a)
+theorem lcRight (A B : Prop) (h : lqBoth A B) : B := h B (fun (a : A) (b : B) => b)
+
+# A many-count drop distinguishes two from three or more.
+theorem lcCases (R : Nat -> LqState -> Prop)
+    (a : R zero (lqAt lcZero lcZero)) (b : R one (lqAt lcOne lcZero)) (c : R one (lqAt lcOne lcOne))
+    (e : R two (lqAt lcMany lcZero)) (f : forall (i : Nat), R (succ (succ (succ i))) (lqAt lcMany lcZero))
+    (n d : Nat) (g : LqGood (lcView n d)) : R n (lcView n d) :=
+  let Q := fun (i j : Nat) => LqGood (lcView i j) -> R i (lcView i j);
+  nat_cases n (fun (i : Nat) => Q i d)
+    (nat_cases d (Q zero) (fun (h : LqGood (lqAt lcZero lcZero)) => a)
+      (fun (j : Nat) (h : LqGood (lqAt lcZero lcMany)) => lcStale lcZero h (R zero (lqAt lcZero lcMany))))
+    (fun (k : Nat) => nat_cases k (fun (i : Nat) => Q (succ i) d)
+      (nat_cases d (Q one) (fun (h : LqGood (lqAt lcOne lcZero)) => b)
+        (fun (j : Nat) (h : LqGood (lqAt lcOne lcOne)) => c))
+      (fun (i : Nat) => let m := succ (succ i);
+        nat_cases d (Q m)
+          (fun (h : LqGood (lqAt lcMany lcZero)) => nat_cases i
+            (fun (j : Nat) => R (succ (succ j)) (lqAt lcMany lcZero)) e f)
+          (fun (j : Nat) (h : LqGood (lqAt lcMany lcMany)) => lcStale lcMany h (R m (lqAt lcMany lcMany))))) g
+
+theorem lcPlain (n c : Nat) (g : LqGood (lcView n c)) :
+    LqTake LoanTake (lcView n c) (lcView (succ n) zero) :=
+  lcCases (fun (i : Nat) (x : LqState) => LqTake LoanTake x (lcView (succ i) zero))
+    (fun (P : SdR) (z : lqAt lcZero lcZero (lqRunTake LoanTake P lcZero)) (h : lqAt lcZero lcZero (lqRunTake LoanTake P lcOne)) =>
+      lcLeft (P (lqAt lcOne lcZero)) (P (lqAt lcZero lcZero)) h)
+    (fun (P : SdR) (z : lqAt lcOne lcZero (lqRunTake LoanTake P lcZero)) (h : lqAt lcOne lcZero (lqRunTake LoanTake P lcOne)) =>
+      lcLeft (P (lqAt lcMany lcZero)) (P (lqAt lcOne lcZero)) h)
+    (fun (P : SdR) (z : lqAt lcOne lcOne (lqRunTake LoanTake P lcZero)) (h : lqAt lcOne lcOne (lqRunTake LoanTake P lcOne)) =>
+      lcLeft (P (lqAt lcMany lcZero)) (P (lqAt lcOne lcOne)) h)
+    (fun (P : SdR) (z : lqAt lcMany lcZero (lqRunTake LoanTake P lcZero)) (h : lqAt lcMany lcZero (lqRunTake LoanTake P lcOne)) =>
+      lcLeft (P (lqAt lcMany lcZero)) (P (lqAt lcMany lcZero)) h)
+    (fun (j : Nat) (P : SdR) (z : lqAt lcMany lcZero (lqRunTake LoanTake P lcZero)) (h : lqAt lcMany lcZero (lqRunTake LoanTake P lcOne)) =>
+      lcLeft (P (lqAt lcMany lcZero)) (P (lqAt lcMany lcZero)) h)
+    n c g
+
+theorem lcDec (s : SdStore) (n c : Nat) (g : LqGood (lcView n c)) :
+    AdStep (sdRun s) (lcView n c) (lcView (natSub n one) zero) :=
+  lcCases (fun (i : Nat) (x : LqState) => AdStep (sdRun s) x (lcView (natSub i one) zero))
+    (fun (P : SdR) (z : lqAt lcZero lcZero (adRun (sdRun s) P lcZero)) (h : lqAt lcZero lcZero (adRun (sdRun s) P lcOne)) =>
+      lcLeft (P (lqAt lcZero lcZero)) (P (lqAt lcZero lcZero)) h)
+    (fun (P : SdR) (z : lqAt lcOne lcZero (adRun (sdRun s) P lcZero)) (h : lqAt lcOne lcZero (adRun (sdRun s) P lcOne)) =>
+      lcLeft (P (lqAt lcZero lcZero)) (P (lqAt lcOne lcZero)) h)
+    (fun (P : SdR) (z : lqAt lcOne lcOne (adRun (sdRun s) P lcZero)) (h : lqAt lcOne lcOne (adRun (sdRun s) P lcOne)) =>
+      lcLeft (P (lqAt lcZero lcZero)) (P (lqAt lcOne lcOne)) h)
+    (fun (P : SdR) (z : lqAt lcMany lcZero (adRun (sdRun s) P lcZero)) (h : lqAt lcMany lcZero (adRun (sdRun s) P lcOne)) =>
+      lcLeft (P (lqAt lcOne lcZero)) (P (lqAt lcMany lcZero)) (lcLeft (lqBoth (P (lqAt lcOne lcZero)) (P (lqAt lcMany lcZero))) (P (lqAt lcMany lcZero)) h))
+    (fun (j : Nat) (P : SdR) (z : lqAt lcMany lcZero (adRun (sdRun s) P lcZero)) (h : lqAt lcMany lcZero (adRun (sdRun s) P lcOne)) =>
+      lcRight (P (lqAt lcOne lcZero)) (P (lqAt lcMany lcZero)) (lcLeft (lqBoth (P (lqAt lcOne lcZero)) (P (lqAt lcMany lcZero))) (P (lqAt lcMany lcZero)) h))
+    n c g
+
+theorem lcRecord (k c : Nat) (g : LqGood (lcView zero c)) :
+    LqTake LoanTake (lcView zero c) (lcView one (succ k)) :=
+  let R := fun (x : LqState) => LqTake LoanTake x (lcView one (succ k));
+  nat_cases c (fun (j : Nat) => LqGood (lcView zero j) -> R (lcView zero j))
+    (fun (a : LqGood (lqAt lcZero lcZero)) (P : SdR)
+      (h : lqAt lcZero lcZero (lqRunTake LoanTake P lcZero)) (z : lqAt lcZero lcZero (lqRunTake LoanTake P lcOne)) =>
+      lcLeft (P (lqAt lcOne lcOne)) (P (lqAt lcZero lcZero)) h)
+    (fun (j : Nat) (h : LqGood (lqAt lcZero lcMany)) => lcStale lcZero h (R (lqAt lcZero lcMany))) g
+
+def LcEligible (n d : Nat) : Prop := forall (k : Nat), Eq Nat d (succ k) -> Eq Nat n zero
+
+theorem lcInc (n c d : Nat) (e : LcEligible n d) (g : LqGood (lcView n c)) :
+    LqTake LoanTake (lcView n c) (lcView (succ n) d) :=
+  let R := fun (i j : Nat) => LqTake LoanTake (lcView i c) (lcView (succ i) j);
+  nat_cases d (fun (j : Nat) => LcEligible n j -> R n j)
+    (fun (h : LcEligible n zero) => lcPlain n c g)
+    (fun (k : Nat) (h : LcEligible n (succ k)) =>
+      @eq_symm Nat n zero (h k (eq_refl (succ k)))
+        (fun (i : Nat) => LqGood (lcView i c) -> R i (succ k)) (lcRecord k c) g) e
+
+def lcAt (t u : Nat) (m : SpMap) : LqState := lbFields lcView t u m
+def lcCommit (t u n d : Nat) (m : SpMap) : SpMap := srStore (srStore m t eight n) u eight d
+
+# Transport an arbitrary postcondition across both concrete readbacks.
+theorem lcRead (t u n d : Nat) (m : SpMap) (apart : LbApart t u)
+    (fits : Lt n swBase) (word : Lt d swBase) :
+    LqShutdown (lcView n d) (lcAt t u (lcCommit t u n d m)) :=
+  let first := srStore m t eight n;
+  let last := lcCommit t u n d m;
+  let count := @eq_trans Nat n (srLoad first t eight) (srLoad last t eight)
+    (@eq_symm Nat (srLoad first t eight) n (brRead m t n fits)) (lbObserve first t u d apart);
+  fun (P : SdR) (h : P (lcView n d)) =>
+    count (fun (i : Nat) => P (lcView i (srLoad last u eight)))
+      (@eq_symm Nat (srLoad last u eight) d (brRead first u d word)
+        (fun (j : Nat) => P (lcView n j)) h)
+
+# Invalidate before publishing a new count. On the eligible arm only,
+# the descriptor store follows that count. The intermediate readback
+# works for unaligned fields and arbitrary unrelated bytes.
+def lcBlank (t u n : Nat) (m : SpMap) : SpMap := srStore (srStore m u eight zero) t eight n
+def lcPost (t u n d : Nat) (m : SpMap) : SpMap := lcCommit t u n d (srStore m u eight zero)
+
+theorem lcBlankRead (t u n : Nat) (m : SpMap) (apart : LbApart u t) (fits : Lt n swBase) :
+    LqShutdown (lcView n zero) (lcAt t u (lcBlank t u n m)) :=
+  let clear := srStore m u eight zero;
+  let last := lcBlank t u n m;
+  let carrier := @eq_trans Nat zero (srLoad clear u eight) (srLoad last u eight)
+    (@eq_symm Nat (srLoad clear u eight) zero (brRead m u zero (pow2_pos swWidth)))
+    (lbObserve clear u t n apart);
+  fun (P : SdR) (h : P (lcView n zero)) =>
+    @eq_symm Nat (srLoad last t eight) n (brRead clear t n fits)
+      (fun (i : Nat) => P (lcView i (srLoad last u eight))) (carrier (fun (j : Nat) => P (lcView n j)) h)
+
+theorem lcTake (t u : Nat) (m : SpMap) (d : Nat) (apart : LbApart t u)
+    (fits : Lt (succ (srLoad m t eight)) swBase) (word : Lt d swBase)
+    (eligible : LcEligible (srLoad m t eight) d) (good : LqGood (lcAt t u m)) :
+    LqTake LoanTake (lcAt t u m) (lcAt t u (lcPost t u (succ (srLoad m t eight)) d m)) :=
+  lcRead t u (succ (srLoad m t eight)) d (srStore m u eight zero) apart fits word (LqTake LoanTake (lcAt t u m))
+    (lcInc (srLoad m t eight) (srLoad m u eight) d eligible good)
+
+theorem lcBlocked (t u : Nat) (m : SpMap) (apart : LbApart u t)
+    (fits : Lt (succ (srLoad m t eight)) swBase) (good : LqGood (lcAt t u m)) :
+    LqTake LoanTake (lcAt t u m) (lcAt t u (lcBlank t u (succ (srLoad m t eight)) m)) :=
+  lcBlankRead t u (succ (srLoad m t eight)) m apart fits (LqTake LoanTake (lcAt t u m))
+    (lcPlain (srLoad m t eight) (srLoad m u eight) good)
+
+theorem lcDrop (s : SdStore) (t u : Nat) (m : SpMap) (apart : LbApart u t)
+    (fits : Lt (natSub (srLoad m t eight) one) swBase) (good : LqGood (lcAt t u m)) :
+    AdStep (sdRun s) (lcAt t u m) (lcAt t u (lcBlank t u (natSub (srLoad m t eight) one) m)) :=
+  lcBlankRead t u (natSub (srLoad m t eight) one) m apart fits (AdStep (sdRun s) (lcAt t u m))
+    (lcDec s (srLoad m t eight) (srLoad m u eight) good)

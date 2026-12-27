@@ -1,0 +1,85 @@
+import LoanCommit
+import LoanLayout
+
+# Both guard outcomes and all store values are possible. Each store
+# checks the outer postcondition immediately as well as its continuation.
+# Unsupported effects fail. Addresses index unwrapped byte RAM.
+def LsR : Type := SpMap -> Prop
+def lsFork (t f : LsR) (m : SpMap) : Prop := lqBoth (t m) (f m)
+def lsPut (early : LsR) (a i : Nat) (k : LsR) (m : SpMap) : Prop := forall (v : Nat), lsFork early k (srStore m (add a i) eight v)
+def lsTest (a b : Av) (t f : LiR) (X : Type) : LsR := lsFork (t X) (f X)
+def lsSkip (a b : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop := lqFail
+def lsSkipW (a b v : Av) (k : LiR) (X : Type) (m : SpMap) : Prop := lqFail
+def lsRead (a i : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop := k (av (srLoad m (add (avN a) (avN i)) eight)) X m
+def lsWrite (early : LsR) (a i v : Av) (k : LiR) (X : Type) : LsR := lsPut early (avN a) (avN i) (k X)
+def lsPlan (early : LsR) (a bits : Av) (k : Av -> LiR) : LiR :=
+  PLS Av LiR avLit k lsTest lsTest
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    lsSkip lsSkip lsSkip lsSkip lsSkip lsRead lsSkipW lsSkipW lsSkipW (lsWrite early) a bits
+def lsOne (early : LsR) (a bits : Nat) (k : LsR) : LsR := lsPlan early (av a) (av bits) (liRet k) Nat
+def lsRun (p bits : Nat) (P : LsR) : LsR :=
+  PLS2 Av LiR avLit (liRet P) lsTest lsTest
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    lsSkip lsSkip lsSkip lsSkip lsSkip lsRead lsSkipW lsSkipW lsSkipW (lsWrite P) (lsPlan P) (av p) (av bits) Nat
+
+def LsStop (p : Nat) (m n : SpMap) : Prop := forall (P : LsR), (forall (bits : Nat), lsRun p bits P m) -> P n
+
+def LsSafe (P k : LsR) : Prop := forall (m : SpMap), P m -> k m
+theorem lsBoth (P t f : LsR) (a : LsSafe P t) (b : LsSafe P f) : LsSafe P (lsFork t f) :=
+  fun (m : SpMap) (h : P m) => lqPair (t m) (f m) (a m h) (b m h)
+
+def LsInv (t u : Nat) (F : SdR) (m : SpMap) : Prop := F (lcAt t u m)
+theorem lsStore (t u a : Nat) (room : LbRoom t u a) (F : SdR) (i : Nat) (bound : LbWithin i)
+    (k : LsR) (s : LsSafe (LsInv t u F) k) : LsSafe (LsInv t u F) (lsPut (LsInv t u F) a i k) :=
+  let d := and_intro (lbInside t a i (@and_left (LbSide t a) (LbSide u a) room) bound)
+    (lbInside u a i (@and_right (LbSide t a) (LbSide u a) room) bound);
+  fun (m : SpMap) (h : F (lcAt t u m)) (v : Nat) =>
+    let P := LsInv t u F;
+    lsBoth P P k (fun (x : SpMap) (g : P x) => g) s (srStore m (add a i) eight v)
+    (lbPreserve t u (add a i) lcView d m v F h)
+
+theorem lsOneSafe (t u a bits : Nat) (room : LbRoom t u a) (F : SdR)
+    (k : LsR) (s : LsSafe (LsInv t u F) k) : LsSafe (LsInv t u F) (lsOne (LsInv t u F) a bits k) :=
+  let P := LsInv t u F;
+  let put := lsStore t u a room F;
+  let w := lsPut P a (alLit lwx28) k;
+  let sw := put (alLit lwx28) lb40 k s;
+  let r := lsPut P a (alLit lwx20) (lsFork k w);
+  let sr := put (alLit lwx20) lb32 (lsFork k w) (lsBoth P k w s sw);
+  let n := lsFork r (lsFork w r);
+  let sn := lsBoth P r (lsFork w r) sr (lsBoth P w r sw sr);
+  lsBoth P k (lsPut P a (alLit lwx18) n) s (put (alLit lwx18) lb24 n sn)
+
+def lsMirror (p bits q other : Nat) (P : LsR) : LsR := lsOne P p bits (lsFork P (lsOne P q other P))
+def lsSplit (p bits : Nat) (P : LsR) (m : SpMap) : Prop :=
+  let q := srLoad m p eight;
+  lsFork (lsMirror p bits q (alLit lwx3) P) (lsMirror p bits q zero P) m
+theorem lsJoin (p bits : Nat) (P : LsR) (m : SpMap) (h : lsSplit p bits P m) : lsRun p bits P m := h
+theorem lsOpen (p bits : Nat) (P : LsR) (m : SpMap) (h : lsRun p bits P m) : lsSplit p bits P m := h
+
+theorem lsSafe (t u p bits : Nat) (F : SdR) (m : SpMap) (room : LbRoom t u p)
+    (peer : LbRoom t u (srLoad m p eight)) (h : LsInv t u F m) : lsRun p bits (LsInv t u F) m :=
+  let q := srLoad m p eight;
+  let P := LsInv t u F;
+  let done := fun (x : SpMap) (g : P x) => g;
+  let ok := fun (b : Nat) => lsOneSafe t u p bits room F (lsFork P (lsOne P q b P))
+    (lsBoth P P (lsOne P q b P) done (lsOneSafe t u q b peer F P done)) m h;
+  lsJoin p bits P m (lqPair (lsMirror p bits q (alLit lwx3) P m) (lsMirror p bits q zero P m) (ok (alLit lwx3)) (ok zero))
+
+theorem lsFrame (p r : Nat) (m n : SpMap) (room : LbRoom (lbHolds r) (lbCarrier r) p)
+    (peer : LbRoom (lbHolds r) (lbCarrier r) (srLoad m p eight)) (step : LsStop p m n) :
+    LqShutdown (lcAt (lbHolds r) (lbCarrier r) m) (lcAt (lbHolds r) (lbCarrier r) n) :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  fun (F : SdR) (h : F (lcAt t u m)) =>
+    step (LsInv t u F) (fun (bits : Nat) => lsSafe t u p bits F m room peer h)
+
+theorem lsIdle (p : Nat) (m : SpMap) : LsStop p m m :=
+  fun (P : LsR) (h : forall (bits : Nat), lsRun p bits P m) =>
+    let q := srLoad m p eight;
+    let k := lsFork P (lsOne P q zero P);
+    let call := lcRight (lsMirror p zero q (alLit lwx3) P m) (lsMirror p zero q zero P m) (lsOpen p zero P m (h zero));
+    let w := lsPut P p (alLit lwx28) k;
+    let r := lsPut P p (alLit lwx20) (lsFork k w);
+    let n := lsFork r (lsFork w r);
+    lcLeft (P m) (lsOne P q zero P m) (lcLeft (k m) (lsPut P p (alLit lwx18) n m) call)

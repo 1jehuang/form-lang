@@ -1,0 +1,80 @@
+import LoanCommit
+import LoanLayout
+
+# A completed call advances the actual inductive protocol. A read-only
+# operation or a disjoint effect can instead transport any reachable fact.
+def lxBase (ep peer : Nat) (v : LqV) : Nat :=
+  lqTag v Nat (wLo Nat) (wLo Nat) (wLo Nat) (wHi Nat) (wLo Nat) (wLo Nat) ep peer
+def lxStore (r ep peer : Nat) : SdStore := lbStore (lxBase ep peer) (lbHolds r) (lbCarrier r) lcView
+def LxSafe (s : SdStore) : Prop := ArchInv LqState LqBoot (AlProtocol s) LqGood
+def LxAt (s : SdStore) : SdR := ArchReach LqState LqBoot (AlProtocol s)
+def LxLive (s : SdStore) (r : Nat) (m : SpMap) : Prop := LxAt s (lcAt (lbHolds r) (lbCarrier r) m)
+def LxRoom (r ep : Nat) : Prop := LbRoom (lbHolds r) (lbCarrier r) ep
+
+theorem lxSafe (r ep peer : Nat) (p : LxRoom r ep) (q : LxRoom r peer) : LxSafe (lxStore r ep peer) :=
+  lbProtocol (lxBase ep peer) r lcView p q
+
+theorem lxStart (s : SdStore) (r : Nat) (m : SpMap) (boot : LqBoot (lcAt (lbHolds r) (lbCarrier r) m)) :
+    LxLive s r m :=
+  let x := lcAt (lbHolds r) (lbCarrier r) m;
+  fun (P : SdR) (init : ArchInit LqState LqBoot P) (keep : ArchPres LqState (AlProtocol s) P) => init x boot
+
+theorem lxAdvance (s : SdStore) (x y : LqState) (e : AlProtocol s x y) (live : LxAt s x) : LxAt s y :=
+  fun (P : SdR) (init : ArchInit LqState LqBoot P) (keep : ArchPres LqState (AlProtocol s) P) =>
+    keep x y e (live P init keep)
+
+theorem lxRecord (s : SdStore) (x y : LqState) (e : LqTake LoanTake x y) (live : LxAt s x) : LxAt s y :=
+  lxAdvance s x y (fun (P : Prop) (a : AlOther s x y -> P) (b : LqTake LoanTake x y -> P) => b e) live
+
+theorem lxRemove (s : SdStore) (x y : LqState) (e : AdStep (sdRun s) x y) (live : LxAt s x) : LxAt s y :=
+  let local := fun (P : Prop) (a : AdStep (sdRun s) x y -> P) (b : SdStep s x y -> P) => a e;
+  let other := fun (P : Prop) (a : AlLocal s x y -> P) (b : AlLoan x y -> P) => a local;
+  lxAdvance s x y (fun (P : Prop) (a : AlOther s x y -> P) (b : LqTake LoanTake x y -> P) => a other) live
+
+theorem lxInc (s : SdStore) (safe : LxSafe s) (r : Nat) (m : SpMap) (d : Nat)
+    (fits : Lt (succ (srLoad m (lbHolds r) eight)) swBase) (word : Lt d swBase)
+    (eligible : LcEligible (srLoad m (lbHolds r) eight) d) (live : LxLive s r m) :
+    LxLive s r (lcPost (lbHolds r) (lbCarrier r) (succ (srLoad m (lbHolds r) eight)) d m) :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let z := lcPost t u (succ (srLoad m t eight)) d m;
+  lxRecord s (lcAt t u m) (lcAt t u z)
+    (lcTake t u m d (lbBefore t u (llAdjacent r)) fits word eligible (safe (lcAt t u m) live)) live
+
+theorem lxBlocked (s : SdStore) (safe : LxSafe s) (r : Nat) (m : SpMap)
+    (fits : Lt (succ (srLoad m (lbHolds r) eight)) swBase) (live : LxLive s r m) :
+    LxLive s r (lcBlank (lbHolds r) (lbCarrier r) (succ (srLoad m (lbHolds r) eight)) m) :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let z := lcBlank t u (succ (srLoad m t eight)) m;
+  lxRecord s (lcAt t u m) (lcAt t u z)
+    (lcBlocked t u m (lbAfter u t (llAdjacent r)) fits (safe (lcAt t u m) live)) live
+
+theorem lxDec (s : SdStore) (safe : LxSafe s) (r : Nat) (m : SpMap)
+    (fits : Lt (natSub (srLoad m (lbHolds r) eight) one) swBase) (live : LxLive s r m) :
+    LxLive s r (lcBlank (lbHolds r) (lbCarrier r) (natSub (srLoad m (lbHolds r) eight) one) m) :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let z := lcBlank t u (natSub (srLoad m t eight) one) m;
+  lxRemove s (lcAt t u m) (lcAt t u z)
+    (lcDrop s t u m (lbAfter u t (llAdjacent r)) fits (safe (lcAt t u m) live)) live
+
+# From the abstract boot, zero, one, and many without a carrier are
+# reached by genuine Take paths. This covers the first store in either
+# operation, not a hypothesis that the two stores execute atomically.
+theorem lxClear (s : SdStore) (n : Nat) : LxAt s (lcView n zero) :=
+  let x := lcView zero zero;
+  let y := lcView one zero;
+  let z := lcView two zero;
+  let a := fun (P : SdR) (init : ArchInit LqState LqBoot P) (keep : ArchPres LqState (AlProtocol s) P) => init x lcBoot;
+  let b := lxRecord s x y (lcPlain zero zero lqG0) a;
+  let c := lxRecord s y z (lcPlain one zero lqG1) b;
+  nat_cases n (fun (i : Nat) => LxAt s (lcView i zero)) a
+    (fun (j : Nat) => nat_cases j (fun (k : Nat) => LxAt s (lcView (succ k) zero)) b (fun (k : Nat) => c))
+
+theorem lxInvalidated (s : SdStore) (r : Nat) (m : SpMap) : LxLive s r (srStore m (lbCarrier r) eight zero) :=
+  let u := lbCarrier r;
+  let next := srStore m u eight zero;
+  let n := srLoad next (lbHolds r) eight;
+  @eq_symm Nat (srLoad next u eight) zero (brRead m u zero (pow2_pos swWidth))
+    (fun (v : Nat) => LxAt s (lcView n v)) (lxClear s n)

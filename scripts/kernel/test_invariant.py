@@ -144,6 +144,7 @@ class InvariantAdmission(unittest.TestCase):
                  'ArchStep_loanDrop ArchStep_loanCarrier ArchStep_localShutdown '
                  'ArchResource_platformUname ArchResource_fxTime ArchResource_fxCheck '
                  'ArchFlow_platformUname ArchFlow_fxTime ArchFlow_fxCheck ArchFlow_localStop '
+                 'ArchFlow_localPair ArchFlow_localPair_scan ArchFlow_localPair_init '
                  'ArchFlow_localShutdown ArchFlow_loanAllow ArchFlow_loanTake ArchFlow_loanDrop '
                  'ArchFlow_loanCarrier ArchResult_pgEntry ArchFlow_pgLimit ArchFlow_pgTake '
                  'ArchFlow_pgWalk ArchFlow_pgWalk_step ArchFlow_pgPermitted ArchFlow_pgFill '
@@ -160,6 +161,7 @@ class InvariantAdmission(unittest.TestCase):
                     self.adapter('Induction', profile, transcript, receipt=True,
                                  reject='missing or repeated term ' + term)
         for field in ('resource fxTime 1 read', 'external localShutdown LqShutdown', 'flow loanTake LoanTake',
+                      'flow localPair PLP', 'cut localPair scan JLPs', 'cut localPair init JLPi',
                       'flow userOk P_userOk', 'cut pgBytes rights JPBr', 'cut pgWalk step JPWs'):
             with self.subTest(field=field):
                 self.assertEqual(rows.count(field), 1)

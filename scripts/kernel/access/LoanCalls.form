@@ -1,0 +1,82 @@
+import LoanInitPlan
+
+# Interpret the actual call plans against byte RAM. Equality is tested on
+# the values read, including the parent count *after* the count store.
+# Addresses are unwrapped and the count increment must fit a word.
+def LxIf (i j : Nat) (a b : Prop) : Prop :=
+  And (Eq Nat i j -> a) ((Eq Nat i j -> Falsity) -> b)
+def lxTest (x y : Av) (a b : LiR) (X : Type) (m : SpMap) : Prop :=
+  LxIf (avN x) (avN y) (a X m) (b X m)
+def lxNoTest (x y : Av) (a b : LiR) (X : Type) (m : SpMap) : Prop := lqFail
+def LxGet : Type := SpMap -> Nat -> Nat -> Nat
+def lxRead (get : LxGet) (x y : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop :=
+  k (av (get m (add (avN x) (avN y)) eight)) X m
+# Every store (including the last one) is an observation point. A
+# successful check gives the postcondition both here and on continuation.
+def lxWrite (put : LiPut) (post : SpMap -> Prop) (x y v : Av) (k : LiR) (X : Type) (m : SpMap) : Prop :=
+  let next := put m (add (avN x) (avN y)) eight (avN v);
+  And (post next) (k X next)
+def LxStop : Type := Nat -> SpMap -> SpMap -> Prop
+def lxStop (stop : LxStop) (post : SpMap -> Prop) (p flags : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop :=
+  forall (n : SpMap), stop (avN p) m n -> And (post n) (forall (reply : Nat), k (av reply) X n)
+
+def lxTakeWith (get : LxGet) (put : LiPut) (lit : W64 -> Nat) (d box : Nat) (post : SpMap -> Prop) : LiR :=
+  LoanTake Av LiR (fun (w : W64) => av (lit w)) (liRet post) lxTest lxNoTest
+    (avOp add) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    liBad liBad liBad liBad liBad (lxRead get) liBadW liBadW liBadW (lxWrite put post) (av d) (av box)
+def lxDropWith (get : LxGet) (put : LiPut) (lit : W64 -> Nat) (stop : LxStop) (d refs : Nat) (post : SpMap -> Prop) : LiR :=
+  LoanDrop Av LiR (fun (w : W64) => av (lit w)) (liRet post) lxTest lxNoTest
+    (avOp add) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    liBad liBad liBad liBad liBad (lxRead get) liBadW liBadW liBadW (lxWrite put post) (lxStop stop post) (av d) (av refs)
+
+# Reflect the effect spines polymorphically so the checker compares the
+# addresses, operands and order, not the normal forms of whole byte maps.
+def LxHold (get : LxGet) (put : LiPut) (lit : W64 -> Nat) (d box r : Nat) (post : SpMap -> Prop) (m : SpMap) : Prop :=
+  let t := liHolds lit r;
+  let u := liCarrier lit r;
+  let n := get m t eight;
+  let z := lit lwx0;
+  let clear := put m u eight z;
+  let next := put clear t eight (add n (lit lwx1));
+  let parent := get next (liHolds lit (add box (lit lwx800))) eight;
+  let recorded := post (put next u eight d);
+  let none := post next;
+  And (post clear) (And none (LxIf n z (LxIf parent z (And recorded recorded) none) none))
+
+def LxRelease (get : LxGet) (put : LiPut) (lit : W64 -> Nat) (stop : LxStop) (refs ep r : Nat) (post : SpMap -> Prop) (m : SpMap) : Prop :=
+  let t := liHolds lit r;
+  let z := lit lwx0;
+  let clear := put m (liCarrier lit r) eight z;
+  let last := put clear t eight (natSub (get m t eight) (lit lwx1));
+  And (post clear) (And (post last)
+    (LxIf refs z (forall (n : SpMap), stop ep last n -> And (post n) (forall (reply : Nat),
+      let a := put n (add ep (lit lwx30)) eight z;
+      let b := put a (add ep (lit lwx10)) eight z;
+      And (post a) (And (post b) (post b)))) (post last)))
+
+def lxKind (get : LxGet) (lit : W64 -> Nat) (m : SpMap) (d : Nat) : Nat := get m (add d (lit lwx18)) eight
+def lxEnd (get : LxGet) (lit : W64 -> Nat) (m : SpMap) (d : Nat) : Nat := get m (add d (lit lwx8)) eight
+def lxRing (get : LxGet) (lit : W64 -> Nat) (m : SpMap) (ep : Nat) : Nat := get m (add ep (lit lwx38)) eight
+def LxRun (get : LxGet) (lit : W64 -> Nat) (m : SpMap) (d : Nat) (call : Nat -> Nat -> Prop) (idle : Prop) : Prop :=
+  let ep := lxEnd get lit m d;
+  LxIf (lxKind get lit m d) (lit lwx9) (call ep (lxRing get lit m ep)) idle
+
+theorem lxTakeSpine (get : LxGet) (put : LiPut) (lit : W64 -> Nat) (d box : Nat) (post : SpMap -> Prop) (m : SpMap)
+    (h : LxRun get lit m d (fun (ep r : Nat) => LxHold get put lit d box r post m) (post m)) :
+    lxTakeWith get put lit d box post Nat m := h
+theorem lxDropSpine (get : LxGet) (put : LiPut) (lit : W64 -> Nat) (stop : LxStop) (d refs : Nat) (post : SpMap -> Prop) (m : SpMap)
+    (h : LxRun get lit m d (fun (ep r : Nat) => LxRelease get put lit stop refs ep r post m) (post m)) :
+    lxDropWith get put lit stop d refs post Nat m := h
+
+def LxKind (m : SpMap) (d : Nat) : Prop := Eq Nat (lxKind srLoad alLit m d) (alLit lwx9)
+def LxLinks (m : SpMap) (d ep r : Nat) : Prop :=
+  And (Eq Nat ep (lxEnd srLoad alLit m d)) (Eq Nat r (lxRing srLoad alLit m ep))
+
+theorem lxDispatch (m : SpMap) (d ep r : Nat) (call : Nat -> Nat -> Prop) (idle : Prop)
+    (link : LxKind m d -> LxLinks m d ep r) (yesK : LxKind m d -> call ep r) (noK : idle) :
+    LxRun srLoad alLit m d call idle :=
+  let p := lxEnd srLoad alLit m d;
+  let ring := lxRing srLoad alLit m;
+  let ok := fun (h : LxKind m d) => link h (call p (ring p)) (fun (a : Eq Nat ep p) (b : Eq Nat r (ring ep)) =>
+    a (fun (q : Nat) => call q (ring q)) (b (call ep) (yesK h)));
+  @and_intro (LxKind m d -> call p (ring p)) ((LxKind m d -> Falsity) -> idle) ok (fun (h : LxKind m d -> Falsity) => noK)

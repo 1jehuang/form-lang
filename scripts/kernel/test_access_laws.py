@@ -82,6 +82,33 @@ class AccessLaws(unittest.TestCase):
         self.check_law('AccessLoanSpan', 'lbOverlap',
                        ('AccessLoanSpan', 'srStore lbMark zero eight zero', 'srStore lbMark zero seven zero'))
 
+    def test_reuse_peer_reset(self):
+        # Change the second endpoint only. Keep the checked flow and both
+        # local PairReset witnesses consistent with the bad implementation.
+        self.check_law('LoanInit', 'liSpine',
+                       ('Local', 'store64 r 0 131088\nerr = call fdInstall a',
+                        'store64 r 1 131088\nerr = call fdInstall a'),
+                       ('ChannelFlow', 'write64 peerRing (lit 0x20010) z',
+                        'write64 peerRing (lit 0x20010) (lit 0x1)'),
+                       ('ChannelFlow', 'write64 b1 (lit 0x20010) z',
+                        'write64 b1 (lit 0x20010) (lit 0x1)'))
+
+    def test_loan_commit_offset(self):
+        self.check_law('LoanCommit', 'lcRead',
+                       ('LoanCommit', 'srStore (srStore m t eight n) u eight d',
+                        'srStore (srStore m t eight n) (succ u) eight d'))
+
+    def test_loan_frame_crossing(self):
+        # Checking only the base of a write does not protect high memory.
+        self.check_law('LoanFrame', 'lfAbove',
+                       ('LoanFrame', 'Le (add a n) top', 'Le a top'))
+
+    def test_count_first_counterexample(self):
+        # Count one and carrier one is safe. Only the unpaired zeroing of
+        # the count makes this witness refute the former implementation.
+        self.check_law('LoanMiddle', 'lmCounterexample',
+                       ('LoanMiddle', 'srStore lmRam zero eight zero', 'srStore lmRam zero eight one'))
+
     def test_ticket_destination(self):
         self.check_law('AccessTicket', 'xtAt',
                        ('AccessTicket', 'Eq Nat (swAdd a i) d -> use i k',

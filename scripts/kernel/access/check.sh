@@ -53,6 +53,7 @@ cp -- "$here"/*.form .
 awk -f "$here/Induction.awk" "$src/Architecture.form"
 awk -f "$here/Prelude.awk" "$root/bootstrap/host.txt" Invariant.form Capability.form
 awk -f "$here/Install.awk" units > AccessImage.form
+awk -v loans=1 -f "$here/Install.awk" units > LoanImage.form
 # Split at XGrants to bound the size of each checker input. Both roots
 # close the contract over the same executable userOk in this directory.
 require_terms() {
@@ -92,6 +93,19 @@ while read -r unit; do
     require_terms "$unit.form" sqSite "${names[@]}"
     edges=$((edges + ${#names[@]} / 2))
 done < sweep.units
+# Check every linked instruction of both mutators, not just their seven
+# heap stores. Bind the call target, conditional branches and operands.
+awk -f "$here/LoanLink.awk" "$src/Architecture.form" "$work" pages expected "$model"
+[[ -s loan.units ]]
+sites=0
+while read -r unit; do
+    [[ $unit =~ ^LoanSite[0-9]+$ ]]
+    mapfile -t names < "$unit.roots"
+    (( ${#names[@]} > 0 && ${#names[@]} % 2 == 0 ))
+    require_terms "$unit.form" sqSite "${names[@]}"
+    sites=$((sites + ${#names[@]} / 2))
+done < loan.units
+(( sites == 113 )) || { echo 'Form: incomplete linked loan proof' >&2; exit 1; }
 # All five interpretations import the admitted guest's ScheduleFlow.
 require_terms SweepGuard.form sqGuardBorrow sqGuardStop
 require_terms SweepTimeout.form sqExpired sqEarly sqUndated
@@ -127,8 +141,12 @@ require_terms AccessTicket.form ls_acquire ls_transfer ls_release ls_exclusive l
     ls_no_double_release xbRead xbWrite xbMove xbReborrow xbScoped xbReject xbInterrupted xlScope xlRead \
     xlWrite xlNoWrite xlStale xlSpent xlRevoked xtAt xtClient
 require_terms AccessFutex.form xftScope xftTimeBody xftTime xftCompareBody xftCompare
-require_terms AccessLoanRam.form sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
-    lbBefore lbAfter lbObserve lbOverlap lbInside lbBounds lbLayout lbEffect lbPreserve lbFrame lbProtocol
+require_terms LoanImage.form imWhole0 sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
+    lbBefore lbAfter lbObserve lbOverlap lbInside lbBounds lbLayout lbEffect lbPreserve lbFrame lbProtocol \
+    liSpine liWordsDone liPublish liFresh liReuse llLayout llLeft llRight ltOutput liBoot \
+    lcRead lcBlankRead lcTake lcBlocked lcDrop lxFarLeft lxFarRight lxTakeSpine lxDropSpine lxDispatch \
+    lxInvalidated lxTake lsOneSafe lsFrame lsIdle lxDrop lySingle lyObserve lyCalls lyBoot lyGood \
+    lfRun lfPrefix lfHigh lyFrame lyLifetime lySystem lyAdmit admittedLoans
 require_terms AccessClients.form xGrant xGrants xcSlice xrTake xtCheck xtLoad xtSafe xuSafe xConsume xClients
 require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayMask azFirstPass azSecondReject \
     auSweep abBad abEmpty abSound abComplete adSpan xGrant xGrants atTape adLive ajLive awSlotExact akEffects \
@@ -141,5 +159,6 @@ require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayM
     krPlaced krExact krTick krRuns krHistory kiFrom kiStock kiHistory kiSystem kiAdmit admittedAccess
 printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protection under raw/IRQ frames\n'
 printf 'Form: loan protocol including nested shutdown, disjoint RAM frame; trace lifting under simulation\n'
+printf 'Form: loan lifetime, fresh and reused pairs, both rings at every modeled store, %d linked instructions\n' "$sites"
 printf 'Form: capability arithmetic, scoped tickets, installed runner text invariant under raw/IRQ frames\n'
 printf 'Form: supervisor access proof, %d units at 0x10000c\n' "$(( $(wc -l < units) - 1 ))"

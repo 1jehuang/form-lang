@@ -1,0 +1,50 @@
+import LoanInitRam
+import AccessOps
+import SystemBits
+
+# Successful installs select equality, not rollback. Each external call
+# after reset may rewrite arbitrary bytes outside the four loan words.
+def LiFields (lit : W64 -> Nat) (p : Nat) (F : Nat -> Prop) : Prop :=
+  forall (P : Prop), (F (liHolds lit (liRing lit p)) -> F (liCarrier lit (liRing lit p)) ->
+    F (liHolds lit (liPeer lit p)) -> F (liCarrier lit (liPeer lit p)) -> P) -> P
+def LiOut (lit : W64 -> Nat) (p j n : Nat) : Prop := LiFields lit p (fun (t : Nat) =>
+  forall (i : Nat), Lt i eight -> SrOutside (add t i) j n)
+def LiCall (lit : W64 -> Nat) (p : Nat) (m n : SpMap) : Prop := LiFields lit p (fun (t : Nat) => LiFrame t m n)
+def LiDone (lit : W64 -> Nat) (p : Nat) (m : SpMap) : Prop := LiFields lit p (fun (t : Nat) => LiZero t m)
+def LiR : Type1 := Type -> SpMap -> Prop
+def liRet (post : SpMap -> Prop) (v : Av) (X : Type) (m : SpMap) : Prop := post m
+def liEq (a b : Av) (yesK noK : LiR) : LiR := yesK
+def liBad (x y : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop := lqFail
+def liBadW (x y z : Av) (k : LiR) (X : Type) (m : SpMap) : Prop := lqFail
+def LiPut : Type := SpMap -> Nat -> Nat -> Nat -> SpMap
+def liWrite (put : LiPut) (w : Nat) (x y z : Av) (k : LiR) (X : Type) (m : SpMap) : Prop :=
+  k X (put m (add (avN x) (avN y)) w (avN z))
+def liBad3 (x y z : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop := lqFail
+def liEntry (call : SpMap -> SpMap -> Prop) (out : Nat -> Prop) (fd : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop :=
+  forall (e : Nat) (n : SpMap), call m n -> out e -> k (av e) X n
+def liInstall (call : SpMap -> SpMap -> Prop) (fd x y z : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop :=
+  forall (n : SpMap), call m n -> k fd X n
+def liBad1 (x : Av) (k : Av -> LiR) (X : Type) (m : SpMap) : Prop := lqFail
+# Havoc even the full allocation at clear and PID lookup. Neither call
+# supplies any evidence for the contents of either previously used ring.
+def liHavoc (k : Av -> LiR) (X : Type) (m : SpMap) : Prop := forall (v : Nat) (n : SpMap), k (av v) X n
+def liClear (x y : Av) (k : Av -> LiR) : LiR := liHavoc k
+def liStop (a b c d e f : Av) (X : Type) (m : SpMap) : Prop := lqFail
+def liScanStop (a : Av) : Av -> Av -> Av -> Av -> Av -> Av -> LiR := liStop
+
+def liInitWith (call : SpMap -> SpMap -> Prop) (out : Nat -> Prop) (put : LiPut) (lit : W64 -> Nat) (post : SpMap -> Prop) (p a b style flags output : Nat) : LiR :=
+  JLPi Av LiR (fun (w : W64) => av (lit w)) (liRet post) liEq liEq (avOp add) (avOp natSub) (avOp swSub) (avOp swMul)
+    (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    liBad liBad liBad liBad liBad liBad liBadW liBadW (liWrite put four) (liWrite put eight)
+    liBad3 (liEntry call out) liBad1 (liInstall call) liBad1 liClear liHavoc liBad3 liScanStop liStop
+    (av zero) (av p) (av a) (av b) (av style) (av flags) (av output)
+
+def liInit (lit : W64 -> Nat) (post : SpMap -> Prop) (p a b style flags output : Nat) : LiR :=
+  liInitWith (LiCall lit p) (fun (e : Nat) => LiOut lit p (add e eight) eight)
+    srStore lit post p a b style flags output
+
+theorem liBoot (lit : W64 -> Nat) (view : LbView) (empty : LqBoot (view zero zero)) (p : Nat) (m : SpMap)
+    (h : LiDone lit p m) : LiBoth lit view p m :=
+  h (LiBoth lit view p m) (fun (a : LiZero (liHolds lit (liRing lit p)) m) (b : LiZero (liCarrier lit (liRing lit p)) m)
+    (c : LiZero (liHolds lit (liPeer lit p)) m) (d : LiZero (liCarrier lit (liPeer lit p)) m) =>
+    and_intro (liEnd lit view empty (liRing lit p) m a b) (liEnd lit view empty (liPeer lit p) m c d))

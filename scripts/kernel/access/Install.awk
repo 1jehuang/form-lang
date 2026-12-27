@@ -35,22 +35,30 @@ $0=="BoundWhole.form" { whole=1; next }
 END {
     if (failed) exit 1
     if (!whole || count<2) fail()
-    print "import BoundWhole\nimport KernelAdmission"
-    proof=fit(1,count,21)
     expr=tree(1,count)
-    dim=expr; gsub("slabPair","add",dim); gsub("u","octets",dim)
-    print "theorem fitEnd : Le (add fitBase " dim ") asFloor :="
-    print "  acText fitBase " dim " fitStart " proof
-    printf "theorem admittedAccess ("
+    # Both roots invoke imWhole0 with identical unit and proof arguments.
+    # Only the text protection theorem needs the total extent bound.
+    print "import BoundWhole"
+    if (loans) {
+        print "import LoanInstalled"
+        printf "theorem admittedLoans ("
+    } else {
+        print "import KernelAdmission"
+        dim=expr; gsub("slabPair","add",dim); gsub("u","octets",dim)
+        print "theorem fitEnd : Le (add fitBase " dim ") asFloor :="
+        print "  acText fitBase " dim " fitStart " fit(1,count,21)
+        printf "theorem admittedAccess ("
+    }
     for (i=1;i<=count;i++) printf "u%s ",start[i]
     print ": Slab)"
     for (i=1;i<=count;i++) {
         n=start[i]
         print "  (m" n " : SlabHas u" n " sites" n " octets" n ")"
     }
-    print "  : KernelAdmission " expr " (alLit 0x10000c) :="
-    printf "  kiAdmit (imWhole0"
+    if (loans) print "  : LyInstalled " expr " :="
+    else print "  : KernelAdmission " expr " (alLit 0x10000c) :="
+    printf "  %s (imWhole0", (loans ? "lyAdmit" : "kiAdmit")
     for (i=1;i<=count;i++) printf " u%s",start[i]
     for (i=1;i<=count;i++) printf " m%s",start[i]
-    print ") fitEnd"
+    print (loans ? ")" : ") fitEnd")
 }
