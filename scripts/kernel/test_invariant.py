@@ -68,10 +68,22 @@ theorem stubProof (p : Prop) (h : p) : p := h
         self.assertIn('checked ArchInvariant_Loans ', self.check(files, rows))
         self.check(files, rows.replace('LqBoot LqGood', 'LqGood LqGood'), 'ArchStart_Loans')
 
+        # The old order left a stale descriptor between the two writes.
+        # Revert both source and plan together, not just the quotation.
+        old = 'store64 ring 0 131088\nstore64 ring n 131080\nif refs'
+        self.assertEqual(files['PairLoan'].count(old), 1)
+        clear = 'store ring (lit 0x20010) z'
+        update = 'store ring slot (sat n (lit 0x1))'
+        ordered = f'{clear}\n        ({update}'
+        self.assertEqual(files['PairLoanFlow'].count(ordered), 1)
+        former = dict(files)
+        former['PairLoan'] = files['PairLoan'].replace(
+            old, 'store64 ring n 131080\nstore64 ring 0 131088\nif refs')
+        former['PairLoanFlow'] = files['PairLoanFlow'].replace(ordered, f'{update}\n        ({clear}')
+        self.check(former, rows, 'LoanDropChecked')
+
         # Preserve proof dependencies but redirect the flow to a coherent
         # replacement that records d instead of clearing the slot.
-        old = 'store64 ring 0 131088\nif refs'
-        self.assertEqual(files['PairLoan'].count(old), 1)
         files['PairLoan'] = files['PairLoan'].replace(old, old.replace(' 0 ', ' d '))
         files['PairLoan'] += '\ndef ChangedDrop ' + plan.replace('0x20010) z', '0x20010) d') + '\n'
         rows = rows.replace('flow loanDrop LoanDrop', 'flow loanDrop ChangedDrop')

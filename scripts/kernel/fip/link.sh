@@ -45,7 +45,7 @@ check_inputs() {
     fi
     cmp -s "$root/form" "$work/form" || fail 'compiler changed'
     evidence=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${evidence%% *} == 775cde3e969bba4af7696fd2f8f33cf9f9e3360d0c90013065fe804fc8cff6ed ]] ||
+    [[ ${evidence%% *} == d3a8cdf163371957ade9cd4f93bc15809e0bba8d9ce553e22d2777b7f688f4a2 ]] ||
         fail 'missing or changed machine evidence'
     local gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")

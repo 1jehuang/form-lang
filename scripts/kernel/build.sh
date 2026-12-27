@@ -30,7 +30,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 775cde3e969bba4af7696fd2f8f33cf9f9e3360d0c90013065fe804fc8cff6ed ]] || {
+  [[ ${evidence%% *} == d3a8cdf163371957ade9cd4f93bc15809e0bba8d9ce553e22d2777b7f688f4a2 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
@@ -53,12 +53,12 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != ccbe92d9eec01661f9b28c29efb511edf416964250b5c952c2ec89783326332c ]]; then
+     [[ ${adapters%% *} != 5f0be4c625036126e924cafd2d2348bd0a6f7bcb9103a9c5b994737215086bf3 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Seal live page and scheduler declarations with their installed proofs.
   if ! access=$(cd "$src/access" && sha256sum -- *.form *.awk check.sh inputs.sha256 | sha256sum) ||
-     [[ ${access%% *} != 0e98e1dda50ed99984c2c6f1eb218d244c83e29d76527ecae61641f22a2b4480 ]] ||
+     [[ ${access%% *} != 5994063a9827f026f7ca7002d80080d4b40cab461d19b4c508677d367b74e552 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/access/inputs.sha256; then
     echo 'Form Kernel: missing or changed access evidence' >&2; exit 1
   fi
@@ -144,7 +144,7 @@ build_abi() (
   # Both the host and the guest self-host check use this strict request.
   # Its second pin commits to declarations and the architecture, not the
   # current source hashes. Neither identity is computed during publication.
-  builder_arch='2:5140f9e61af16ea9c923673fa55326c018db644016545d3dde446a27ea20b269:bb45bb0d6c9530083582cff8de96570df88c1199b3282b4c6a527d1c365689ab BuildHost Build'
+  builder_arch='2:09e5ddacda764883e16003d719ee0a8fb682f3eecd84b4fb8277c0d869d11673:620c125b64bd63cd35a7e750b75a1c8a258348a0085eaa5a155e6599bc54ce3e BuildHost Build'
   "$root/form" --assembly-set --architecture "$builder_arch" "$src/BuildHost.form" . >Build.log || {
     tail -10 Build.log; exit 1;
   }
