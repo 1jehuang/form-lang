@@ -1,0 +1,60 @@
+import YewCouple
+import YewStop
+import YewIdle
+import YewSticky
+import YewBridge
+import YewActive
+import YokeProof
+
+theorem ydEnd (roll : YdSteps) (s : SpStep) (c : SpConfig) (test : LoView) (live : YdLive roll) (k : Nat)
+    (at : YdAt roll s c test k) (same : YdSame roll s c k) (fail : Same (test k) no) :
+    YdEnd roll s c k :=
+  let past := ydRun roll c k;
+  let x := gvAfter s c k;
+  let step := roll k;
+  let r := ydRun roll c (succ k);
+  let pre := shFinal past;
+  let eq := congr SpHistory SpConfig shFinal past (spRun s k c) same;
+  let deny := GvStopped x (step x);
+  let bad := @and_right (Holds (test k) -> Eq SpTick (step x) (s x)) (Same (test k) no -> deny) at fail;
+  let stop := ydStop past step (symm SpConfig pre x eq (fun (e : SpConfig) => GvStopped e (step e)) bad);
+  let done := @and_left (GbuDone (shFinal r)) (Holds (gaBad (shFinal r)))
+    (@and_right (Eq SpState (gvState (shFinal r)) (gvState pre))
+      (And (GbuDone (shFinal r)) (Holds (gaBad (shFinal r)))) stop);
+  let idle := forall (n : Nat), Lt k n -> Eq SpHistory (ydRun roll c n) r;
+  let dead := GvAbort x (shFinal r);
+  @and_intro deny (And dead idle) bad (@and_intro dead idle
+    (eq (fun (e : SpConfig) => GvAbort e (shFinal r)) stop)
+    (ydStay roll c (succ k) (fun (j : Nat) (h : SpHistory) => ydIdle (roll j) h (live j)) done))
+
+theorem ydCut (roll : YdSteps) (s : SpStep) (c : SpConfig) (test : LoView) (live : YdLive roll)
+    (at : forall (i : Nat), YdAt roll s c test i) (n : Nat) :
+    YdCut roll s c test n (plFirst test n) :=
+  let k := plFirst test n;
+  let pre := PlAll test k;
+  let loss := Lt k n -> Same (test k) no;
+  let H := @and_right (Le k n) (And pre loss) (plFirstLaw test n);
+  let ok := @and_left pre loss H;
+  let same := forall (h : Nat), Le h k -> YdSame roll s c h;
+  let end := Lt k n -> YdEnd roll s c k;
+  @and_intro (PlExact test n k) (And same end) (plFinish test (plFirstLaw test) n)
+    (@and_intro same end
+      (fun (h : Nat) (le : Le h k) => ydSame roll s c test at h
+        (fun (j : Nat) (lt : Lt j h) => ok j (le_trans (succ j) h k lt le)))
+      (fun (lt : Lt k n) => ydEnd roll s c test live k (at k)
+        (ydSame roll s c test at k ok) (@and_right pre loss H lt)))
+
+theorem ydPoint (l : SiImage) (d : DdFetch) (v : LoView) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (k : Nat) :
+    (let s := mdRun d (mdGate v kvRoot) kvRoot dev irq send;
+     let a := mdAsk d kvRoot dev irq send;
+     YdAt (ydGuard l d v dev irq send c) s c (ycTest l s a v c) k) :=
+  let p := mdGate v kvRoot;
+  let s := mdRun d p kvRoot dev irq send;
+  let a := mdAsk d kvRoot dev irq send;
+  let x := gvAfter s c k;
+  let g := ycGuard l s a v c k;
+  let free := mdRun d gvAll kvRoot dev irq send;
+  ydLink x (gvTest g a x) (gvTest p a x)
+    (mdRun d g kvRoot dev irq send x) (s x) (free x)
+    (mdOne d g kvRoot dev irq send x) (mdOne d p kvRoot dev irq send x)
+    (ycOld l s a v c k (a x))

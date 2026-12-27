@@ -31,7 +31,7 @@ static int cpu(void) {
     unsigned a,b,c,d;
     __cpuid(1,a,b,c,d);
     if (cpus) CHECK((b >> 24) < cpus);
-    if (cpus == 2) CHECK((d & (1u<<28)) && ((b>>16)&255)==2);
+    if (cpus > 1) CHECK((d & (1u<<28)) && ((b>>16)&255)==(unsigned)cpus);
     return b >> 24;
 }
 static void exchange(int id) {
@@ -50,7 +50,7 @@ static void exchange(int id) {
             ack = i;
         }
     }
-    if (!id && cpus) CHECK(seen == (cpus == 2));
+    if (!id && cpus) CHECK(seen == (cpus > 1));
 }
 static void *run(void *arg) {
     long id = (long)arg;
@@ -59,7 +59,7 @@ static void *run(void *arg) {
         cpu_set_t mask;
         CHECK(!sched_getaffinity(0,sizeof mask,&mask));
         CHECK(CPU_COUNT(&mask)==cpus && CPU_ISSET(0,&mask));
-        if (cpus==2) CHECK(CPU_ISSET(1,&mask));
+        for (int i=1; i<cpus; ++i) CHECK(CPU_ISSET(i,&mask));
     }
     exchange(id);
     for (int i=0;i<12;i++) {
@@ -139,7 +139,8 @@ class Parallel(unittest.TestCase):
         self.guest(1)
 
     def test_explicit(self):
-        for count in (1, 2):
+        # Exercise the first count above the former 16-CPU limit as well.
+        for count in (1, 2, 17):
             with self.subTest(count=count):
                 self.guest(count, '--cpus', str(count))
 
@@ -150,7 +151,7 @@ class Parallel(unittest.TestCase):
             self.assertTrue((Path(directory) / 'form.volume').is_file())
 
     def test_refused(self):
-        for backend, count in [('--kvm', '0'), ('--kvm', '17'), ('--kvm', 'x'), ('--tcg', '2')]:
+        for backend, count in [('--kvm', '0'), ('--kvm', '97'), ('--kvm', 'x'), ('--tcg', '2')]:
             with self.subTest(backend=backend, count=count):
                 result = self.execute(KERNEL, backend, '--cpus', count, '--elf', '/parallel',
                                       self.binary, '--', '/parallel', '0')

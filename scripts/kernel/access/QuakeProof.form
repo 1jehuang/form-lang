@@ -1,0 +1,79 @@
+import QuakeKeep
+import QuakeHot
+import QuakeMiss
+import QuakeTotal
+import QuakeMore
+import QuakeWitness
+import QuakeCost
+
+# Compare against compulsory snoops only, not against an unsound
+# controller which can retain an overwritten translation indefinitely.
+theorem qhCurve (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) : QhCurve t a root c drop by term
+  let ask := ptAsk t a c;
+  let keep := qeKeep t a root c;
+  let public := qwKeep t a root c drop;
+  let less := qhTotal (qhMiss qhHot) ask;
+  @and_intro (QhPrice ask (keep peNone) (keep drop)) (QhPrice ask (keep drop) public)
+    (less (keep peNone) (keep drop) (qhKeep t a root c peNone drop (qhZero drop)))
+    (less (keep drop) public (qhKeep t a root c drop (qwDrop t a c drop) (qhMore t a c drop)))
+
+theorem qhLift (i j x y : Nat) (left : Eq Nat i x) (right : Eq Nat j y) (h : Le x y) : Le i j by term
+  symm Nat i x left (fun (w : Nat) => Le w j) (symm Nat j y right (Le x) h)
+
+theorem qhBound (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat)
+    (cold : QvRun step t a root c peNone) (on : QvRun step t a root c drop) (safe : QwRun step t a root c drop)
+    (ord : QhCurve t a root c drop) : QhBound step t a root c drop n by term
+  let ask := ptAsk t a c;
+  let x := qeKeep t a root c peNone;
+  let y := qeKeep t a root c drop;
+  let z := qwKeep t a root c drop;
+  let f := fun (view : PeLog) => pnBill ask view n;
+  let xy := QhPrice ask x y;
+  let yz := QhPrice ask y z;
+  let i := qhPrice step a root c peNone n;
+  let j := qhPrice step a root c drop n;
+  let k := qhBlind step a root c drop n;
+  let l := pnSum (pnTraffic t a c) n;
+  let b := qhExact step t a root c peNone n cold;
+  let p := qhExact step t a root c drop n on;
+  let w := qhFull step t a root c drop n safe;
+  let custom := qeLog t a root c (qwDrop t a c drop);
+  @and_intro (Le i j) (And (Le j k) (Le k l))
+    (qhLift i j (f x) (f y) b p (qhPaid ask x y (@and_left xy yz ord) n))
+    (@and_intro (Le j k) (Le k l)
+      (qhLift j k (f y) (f z) p w (qhPaid ask y z (@and_right xy yz ord) n))
+      (symm Nat k (f z) w (fun (m : Nat) => Le m l)
+        (qhBounded t a c custom n (pnMeasure t a c custom n))))
+
+def QhRun (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) : Prop :=
+  And (QvRun step t a root c drop) (And (QwRun step t a root c drop)
+    (And (QhCurve t a root c drop) (forall (n : Nat), QhBound step t a root c drop n)))
+
+def QhAll : Prop := forall (d : DdFetch) (g : SxPermit) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (drop : PeLog),
+  QhRun (qrCPU d g root dev irq send) (mdRun d g root dev irq send) (mdAsk d root dev irq send) root c drop
+
+theorem qhAll (all : QvAll) : QhAll by term
+  fun (d : DdFetch) (g : SxPermit) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (drop : PeLog) =>
+    let step := qrCPU d g root dev irq send;
+    let t := mdRun d g root dev irq send;
+    let a := mdAsk d root dev irq send;
+    let h := all d g root dev irq send c;
+    let on := h drop;
+    let wide := qwRunEq step t a root c drop (h (qwDrop t a c drop));
+    let curve := qhCurve t a root c drop;
+    let A := QvRun step t a root c drop;
+    let B := QwRun step t a root c drop;
+    let C := QhCurve t a root c drop;
+    let D := forall (n : Nat), QhBound step t a root c drop n;
+    @and_intro A (And B (And C D)) on
+      (@and_intro B (And C D) wide
+        (@and_intro C D curve (fun (n : Nat) => qhBound step t a root c drop n (h peNone) on wide curve)))
+
+theorem qhFast (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (h : QhRun step t a root c drop) : QvRun step t a root c drop :=
+  let D := forall (n : Nat), QhBound step t a root c drop n;
+  @and_left (QvRun step t a root c drop) (And (QwRun step t a root c drop) (And (QhCurve t a root c drop) D)) h
+
+theorem qhSlow (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (h : QhRun step t a root c drop) : QwRun step t a root c drop :=
+  let D := forall (n : Nat), QhBound step t a root c drop n;
+  let C := And (QhCurve t a root c drop) D;
+  @and_left (QwRun step t a root c drop) C (@and_right (QvRun step t a root c drop) (And (QwRun step t a root c drop) C) h)

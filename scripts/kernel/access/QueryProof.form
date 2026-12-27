@@ -1,0 +1,139 @@
+import QuerySlot
+import QueryRights
+import QueryRef
+import QueryLedger
+import QueryShift
+import QueryLive
+import QueryWide
+
+# This does not replace maPay with a permissive cache hit. The
+# mandatory ownership check remains in force on both data paths.
+theorem qyPay (v : LoView) (r : Nat) (m u : SpMap) (f : QyFresh r m u) : QyPay v r m u by term
+  fun (w : Bit) (b n : Nat) (pay : Holds (maPay v r m w b n)) =>
+    let rule := maSafe v r m w b n pay;
+    let ok := mpSpan (pbCheck r m u w) b n
+      (fun (i : Nat) (lt : Lt i n) => qySlot v r m u f w (add b i) (rule i lt));
+    let span := pbPass r m u w b n ok;
+    let B := Holds (lguardSpan (pbBit u w) b n);
+    let C := Holds (lguardSpan (pbCheck r m u w) b n);
+    @and_intro (PbSpan r m u w b n) (And B C) span (@and_intro B C (qyGate r m u w b n span) ok)
+
+theorem qyAt (d : DdFetch) (i : SeImage) (t bill : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) (ok : QyRef d i t bill a v root c n) (u : SpMap)
+    (fresh : QyFresh (ocRoot root (gvAfter t c n)) (gaRam (gvAfter t c n)) u) :
+    QyAt d i t bill a v root c n (spRun t n c) (t (gvAfter t c n)) u by term
+  let x := gvAfter t c n;
+  let r := ocRoot root x;
+  let m := gaRam x;
+  let A := Eq SpHistory (spRun t n c) (spRun bill n c);
+  let B := MkStable v c x;
+  let C := MkChecked d i t bill root x;
+  let D := MnIssue t a v root x;
+  let E := Eq SpTick (t x) (bill x);
+  let F := QyFresh r m u;
+  let G := QyPay v r m u;
+  let receipt := @and_left (And A C) (And B D) ok;
+  let later := @and_right (And A C) (And B D) ok;
+  let check := @and_right A C receipt;
+  let S := And F G;
+  let T := And E S;
+  let U := And D T;
+  let V := And C U;
+  @and_intro A (And B V) (@and_left A C receipt)
+    (@and_intro B V (@and_left B D later)
+      (@and_intro C U check (@and_intro D T (@and_right B D later)
+        (@and_intro E S (qyTick d i t bill root x check) (@and_intro F G fresh (qyPay v r m u fresh))))))
+
+theorem qyCurrent (d : DdFetch) (i : SeImage) (t bill : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) (ref : QyRef d i t bill a v root c n) (step : PrEngine) (drop : PeLog)
+    (live : QyLive step t a root c drop n) (h : SpHistory) (z : SpTick) (u : SpMap)
+    (hist : Eq SpHistory h (spRun t n c))
+    (tick : Eq SpTick z (prOracle t a root c (qeLog t a root c drop) SpTick n (prIssue step root)))
+    (word : Eq SpMap u (prOracle t a root c (qeLog t a root c drop) SpMap n (qiRead root))) :
+    QyAt d i t bill a v root c n h z u by term
+  let x := gvAfter t c n;
+  let read := QyFresh (ocRoot root x) (gaRam x);
+  let run := prOracle t a root c (qeLog t a root c drop);
+  let issued := run SpTick n (prIssue step root);
+  let bits := run SpMap n (qiRead root);
+  let T := Eq SpTick issued (t x);
+  let R := read bits;
+  qyShift d i t bill a v root c n h z u hist
+    (trans SpTick z issued (t x) tick (@and_left T R live))
+    (qyAt d i t bill a v root c n ref u (symm SpMap u bits word read (@and_right T R live)))
+
+theorem qyBook (d : DdFetch) (i : SeImage) (v : LoView) (bill : SpStep) (g : SxPermit)
+    (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (c : SpConfig) (drop : PeLog) (n : Nat) :
+    (let t := mdRun d g root dev irq send;
+    let a := mdAsk d root dev irq send;
+    let step := qrCPU d g root dev irq send;
+    QyRef d i t bill a v root c n -> QhRun step t a root c drop -> QyBook d i t bill a v root c n step drop) by term
+  let t := mdRun d g root dev irq send;
+  let a := mdAsk d root dev irq send;
+  let step := qrCPU d g root dev irq send;
+  let H := QyAt d i t bill a v root c n;
+  let L := qiRun step a root c drop;
+  let R := qwRun step a root c drop;
+  fun (ref : QyRef d i t bill a v root c n) (go : QhRun step t a root c drop) =>
+    let left := qhFast step t a root c drop go;
+    let right := qhSlow step t a root c drop go;
+    let f := qvEach step t a root c drop left n n (le_refl n);
+    let g1 := qwEachEq step t a root c drop right n n (le_refl n);
+    let low := qwDrop t a c drop;
+    let next := qyLive d g root dev irq send c;
+    let here := qyCurrent d i t bill a v root c n ref step;
+    let tick := prIssue step root;
+    let word := qiRead root;
+    @and_intro (H (L SpHistory n prHistoryOf) (L SpTick n tick) (L SpMap n word))
+      (H (R SpHistory n prHistoryOf) (R SpTick n tick) (R SpMap n word))
+      (here drop (next drop n left) (L SpHistory n prHistoryOf) (L SpTick n tick) (L SpMap n word)
+        (f SpHistory prHistoryOf) (f SpTick tick) (f SpMap word))
+      (here low (next low n (qyWide step t a root c drop right)) (R SpHistory n prHistoryOf) (R SpTick n tick) (R SpMap n word)
+        (g1 SpHistory prHistoryOf) (g1 SpTick tick) (g1 SpMap word))
+
+# Package both rolling observer results at every horizon. The next
+# instruction check includes a possible refusal or idle at the end.
+def QyBoth (d : DdFetch) (i : SeImage) (plan : LrActions) (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) : Prop :=
+  let irq := gxPublic Bit en;
+  let p := mdGate v root;
+  let t := mdRun d p root dev irq send;
+  let bill := mdLedger (seLink gePC i) plan p root dev irq send;
+  let a := mdAsk d root dev irq send;
+  let step := qrCPU d p root dev irq send;
+  forall (c : SpConfig), GdLoaded gePC (seLink gePC i) c -> forall (drop : PeLog),
+    And (QhRun step t a root c drop) (forall (n : Nat), QyBook d i t bill a v root c n step drop)
+
+def QyInstall (d : DdFetch) (i : SeImage) (plan : LrActions) : Prop :=
+  forall (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt),
+    And (QfAll d i v root dev en send) (QyBoth d i plan v root dev en send)
+
+def QyAdapt : Prop := forall (d : DdFetch) (i : SeImage) (plan : LrActions),
+  DdLoads d i -> MiFit (seLink gePC i) ->
+  (forall (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt),
+    MkLaw d i plan v root dev en send) -> QyInstall d i plan
+
+def QyBuild : Prop := QvAll -> And QhAll QyAdapt
+
+theorem qyBoth (runs : QhAll) (d : DdFetch) (i : SeImage) (plan : LrActions) (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt)
+    (law : MkLaw d i plan v root dev en send) : QyBoth d i plan v root dev en send by term
+  let irq := gxPublic Bit en;
+  let p := mdGate v root;
+  let t := mdRun d p root dev irq send;
+  let bill := mdLedger (seLink gePC i) plan p root dev irq send;
+  let a := mdAsk d root dev irq send;
+  let step := qrCPU d p root dev irq send;
+  fun (c : SpConfig) (init : GdLoaded gePC (seLink gePC i) c) (drop : PeLog) =>
+    let go := runs d p root dev irq send c drop;
+    @and_intro (QhRun step t a root c drop) (forall (n : Nat), QyBook d i t bill a v root c n step drop) go
+      (fun (n : Nat) => qyBook d i v bill p root dev irq send c drop n
+        (qyRef d i plan v root dev en send law c init n) go)
+
+theorem qyAdapt (runs : QhAll) : QyAdapt by term
+  fun (d : DdFetch) (i : SeImage) (plan : LrActions) (dec : DdLoads d i) (fit : MiFit (seLink gePC i))
+      (laws : forall (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt), MkLaw d i plan v root dev en send)
+      (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) =>
+    @and_intro (QfAll d i v root dev en send) (QyBoth d i plan v root dev en send) (qfAll runs d i v root dev en send dec fit)
+      (qyBoth runs d i plan v root dev en send (laws v root dev en send))
+
+theorem qyBuild : QyBuild by term
+  fun (all : QvAll) => let runs := qhAll all;
+    @and_intro QhAll QyAdapt runs (qyAdapt runs)

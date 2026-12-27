@@ -178,6 +178,11 @@ requirements below.
     within the paging cut. Connect both installed invalidation sites,
     earlier fills, last physical writers and demand miss costs. Not a
     proof of universal coherence, PCID, fault delivery or remote flushes.
+  - [x] [Coherent data engines](OS-PROOF.md#when-can-the-cached-processor-run-without-a-comparison-oracle):
+    prove fresh execution for selective and blind invalidation, order
+    their miss costs, and relate the blind observations across loaded
+    starts. Transfer the guarded ledger to cached rights up to the
+    paging cut. Hardware invalidations and external writers remain open.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
 - [ ] M2.5 Verify live allocator, process and tenant tables and resource ownership.
@@ -186,6 +191,12 @@ requirements below.
     frame restoration and source result on valid input. This is not a
     proof of freshness, global validity or reclamation.
 - [ ] M2.6 Implement general scheduling, PCID and cross-tenant flush policy.
+  - [x] [Cached time slices](OS-PROOF.md#what-remains-after-a-cached-time-slice):
+    prove arbitrary finite dispatch against the linked ledger, identify
+    residual RAM by the last selecting owner, and show isolated observations
+    and exact per-owner bills for the same budget sequence. Instantiate the
+    first slice from launcher RAM. The controller starts cold at switches;
+    physical scheduling, PCID and bank correspondence remain open.
   - [x] [One supervisor scheduling pass](MACHINE-PROOFS.md#one-supervisor-scheduling-pass):
     prove 1–256 distinct slot visits and full coverage before idle over
     the five actual cuts. Check the linked direct transfers at publication.
@@ -224,6 +235,11 @@ requirements below.
     the root switch and forwarding. Classify both actual sides of every
     later issue against a nonempty success and current permissions. This
     does not prove all unrestricted uses are authorized.
+  - [x] [Physical access history](OS-PROOF.md#can-a-physical-access-be-traced-to-a-compiled-check):
+    check both operand spans against earlier calls, measured loads and
+    continuing translations. Find the first refusal, account for aliases
+    and prove arbitrary byte-set preservation up to a proposed write
+    or refusal. The stricter screen is not a policy enforced by the ELF.
 - [ ] M2.11 Carry both isolation tiers and noninterference through the whole binary.
   - [x] [Guarded two-run theorem](MACHINE-PROOFS.md#what-the-guarded-two-run-result-assumes):
     preserve public observations and modeled charges on every prefix, under

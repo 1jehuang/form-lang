@@ -1,0 +1,47 @@
+import ZestPool
+import ZestQueue
+import ZestEmpty
+import ZestCost
+import ZephyrProof
+
+def ZcCompare (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (owner width : SpMap) (j : Nat) (A : Type) (end : SpConfig -> A) (f : ZbJoinOne A),
+    NrEnd (v j) A end -> ZbPublic (v j) A f ->
+    forall (q r : NList) (m u : SpMap) (b d : NbFiles) (e : SpConfig),
+      NsInit v j a m b e -> NsInit v j a u d e -> Eq NList (zbPlan owner width j q) (zbPlan owner width j r) ->
+      Eq A (zbView v run pay owner width j A end f q m b) (zbView v run pay owner width j A end f r u d)
+
+def ZcRun (v : NbViews) (a : SpMap) (run book : ZaTurn) (pay rate : ZaPay) : Prop :=
+  And (ZcPool v a run pay) (And (ZcEq v a run book pay rate) (And (ZbErase v a run pay)
+    (And (ZcCompare v a run pay) (ZcPaid v a run pay))))
+def ZcLaw : Prop := forall (v : NbViews) (a : SpMap) (run book : ZaTurn) (pay rate : ZaPay),
+  ZaLocal v a run pay -> ZcSame a run book pay rate -> ZcRun v a run book pay rate
+
+theorem zcEq (v : NbViews) (a : SpMap) (run book : ZaTurn) (pay rate : ZaPay)
+    (saved : ZaSaved v a run) (same : ZcSame a run book pay rate) : ZcEq v a run book pay rate by term
+  fun (owner width : SpMap) (A : Type) (end : NsLast A) (event : ZbJoin A) (q : NList) =>
+    siListInd (ZcAt v a run book pay rate owner width A end event)
+      (zcEmpty v a run book pay rate owner width A end event)
+      (zcPush v a run book pay rate owner width A end event saved same) q
+
+theorem zcPaid (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay)
+    (erase : ZbErase v a run pay) : ZcPaid v a run pay :=
+  fun (owner width : SpMap) (j : Nat) (f : NrRate) =>
+    erase owner width j Nat zcNone (zcCharge (v j) f) (zcEnd (v j)) (zcPublic (v j) f)
+
+theorem zcLaw : ZcLaw :=
+  fun (v : NbViews) (a : SpMap) (run book : ZaTurn) (pay rate : ZaPay)
+      (local : ZaLocal v a run pay) (same : ZcSame a run book pay rate) =>
+    let keep := @and_left (ZaKeep a run) (ZaLow v a run pay) local;
+    let saved := zaSaved v a run keep;
+    let erase := zbErase v a run pay local saved;
+    let P := ZcPool v a run pay;
+    let L := ZcEq v a run book pay rate;
+    let E := ZbErase v a run pay;
+    let M := ZcCompare v a run pay;
+    let F := ZcPaid v a run pay;
+    let paired := fun (owner width : SpMap) (j : Nat) (A : Type) (end : SpConfig -> A) (f : ZbJoinOne A) =>
+      zbPair v a run pay owner width j A end f erase;
+    @and_intro P (And L (And E (And M F))) (zcPool v a run pay saved)
+      (@and_intro L (And E (And M F)) (zcEq v a run book pay rate saved same)
+        (@and_intro E (And M F) erase (@and_intro M F paired (zcPaid v a run pay erase))))

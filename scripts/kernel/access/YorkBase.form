@@ -1,0 +1,40 @@
+import YamProof
+import YamTarget
+import YokeFacts
+
+# The pre-issue footprint is computed from the controller itself. Use
+# only the destination lanes, never the data to be scattered, a future
+# state, or an existential observer. This predicts permission to write,
+# NOT a difference (an operation can fault or write the existing value).
+def yoLane (u : SpMap) (dst p : Nat) : LoView := fun (j : Nat) => beq (pbLoc u (add dst j)) p
+def yoProbe (u : SpMap) (p : Nat) : GvAsk -> Bit :=
+  gvRec (fun (q : GvAsk) => Bit) no (fun (t : MeTag) (src dst k : Nat) =>
+    ksAny (yoLane u dst p) (meWrite t k))
+def yoMask (a : GvProbe) (b : LoView) (run : YjTrace) (h p : Nat) : Bit :=
+  andB (b h) (yoProbe (yjRead run h) p (a (shFinal (yjHistory run h))))
+
+def YoTicket (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (h dst k j p : Nat) : Prop :=
+  let z := add dst j;
+  let f := yaTry (seLink gePC i) s a v c h yes dst k;
+  forall (P : Prop), (forall (n t r : Nat), KsLast f h n -> YmStamp d i s bill a v c step run h yes dst k n t r ->
+    Eq Nat (ygReturn s c n t z) p -> P) -> P
+def YoRoute (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (h dst k j p : Nat) : Prop :=
+  let z := add dst j;
+  Or (And (Same (adRegion z) no) (Eq Nat (maFlat z) p))
+    (And (Holds (adRegion z)) (YoTicket d i s bill a v c step run h dst k j p))
+def YoLane (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (h dst k j p : Nat) : Prop :=
+  let u := yjRead run h;
+  let x := gvAfter s c h;
+  let r := rhRoot x;
+  let m := gaRam x;
+  let z := add dst j;
+  And (MbFinal (pbLoc u) dst k j) (And (Eq Nat (pbLoc u z) p)
+    (And (MaGrant v r m yes z) (And (PbGood r m u yes z) (YoRoute d i s bill a v c step run h dst k j p))))
+def YoLast (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (h p : Nat) (q : GvAsk) : Prop :=
+  forall (P : Prop), (forall (t : MeTag) (src dst k j : Nat), Eq GvAsk q (gvTry t src dst k) ->
+    YoLane d i s bill a v c step run h dst (meWrite t k) j p -> P) -> P
+def YoMark (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (h p : Nat) : Prop :=
+  And (Holds (ycTest (seLink gePC i) s a v c h)) (YoLast d i s bill a v c step run h p (a (gvAfter s c h)))
+def YoLaw (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) : Prop :=
+  let b := ycTest (seLink gePC i) s a v c;
+  forall (h p : Nat), Iff (Holds (yoMask a b run h p)) (YoMark d i s bill a v c step run h p)

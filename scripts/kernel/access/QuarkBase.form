@@ -1,0 +1,42 @@
+import PlumeProof
+
+# Store snoop for one line. Use only OLD table words. Include the
+# terminal lookup even when the non-creating walk stops early. Test
+# every written byte, not just the origin or the first aligned word.
+def quAny (f : LoView) : Nat -> Bit := natRec (fun (n : Nat) => Bit) no
+  (fun (i : Nat) (prev : Bit) => orB prev (f i))
+def quCell (b y : Nat) : Bit := quAny (fun (i : Nat) => beq (pwAt b i) y) eight
+def quChain (lit : W64 -> Nat) (x : AvMem) (p y : Nat) : Nat -> Nat -> Nat -> Bit :=
+  natRec (fun (n : Nat) => Nat -> Nat -> Bit) (fun (a s : Nat) => no)
+    (fun (n : Nat) (next : Nat -> Nat -> Bit) (a s : Nat) =>
+      let b := awAddr lit p a s;
+      orB (quCell b y) (next (awFrame lit (x b (lit 0x0))) (natSub s (lit 0x9))))
+def quBus (r : Nat) (m : SpMap) (p y : Nat) : Bit :=
+  let x := gmRead (maMemory m);
+  orB (quCell (awNoCreate r x p) y) (quChain alLit x p y four (awFrame alLit r) (alLit 0x27))
+def quHit (r : Nat) (m loc : SpMap) (p : Nat) : GvAsk -> Bit :=
+  gvRec (fun (q : GvAsk) => Bit) no (fun (t : MeTag) (a d k : Nat) =>
+    quAny (fun (i : Nat) => quBus r m p (loc (add d i))) (meWrite t k))
+
+def QuSome (f : LoView) (n : Nat) : Prop := forall (G : Prop),
+  (forall (i : Nat), Lt i n -> Holds (f i) -> G) -> G
+def QuCell (b y : Nat) : Prop := forall (G : Prop),
+  (forall (i : Nat), Lt i eight -> Eq Nat (pwAt b i) y -> G) -> G
+def QuChain (lit : W64 -> Nat) (x : AvMem) (p y n a s : Nat) : Prop := forall (G : Prop),
+  (forall (b : Nat), PwPath lit x p b n a s -> QuCell b y -> G) -> G
+def QuTouch (r : Nat) (m : SpMap) (p y : Nat) : Prop := forall (G : Prop),
+  (forall (b i : Nat), PwSite r m p b -> Lt i eight -> Eq Nat (pwAt b i) y -> G) -> G
+def QuDirty (r : Nat) (m loc : SpMap) (p : Nat) (q : GvAsk) : Prop := forall (G : Prop),
+  (forall (t : MeTag) (a d k i : Nat), Eq GvAsk q (gvTry t a d k) -> Lt i (meWrite t k) ->
+    QuTouch r m p (loc (add d i)) -> G) -> G
+
+def QuMark : Prop := forall (f : LoView) (n i : Nat), Lt i n -> Holds (f i) -> Holds (quAny f n)
+def QuFind : Prop := forall (f : LoView) (n : Nat), Holds (quAny f n) -> QuSome f n
+def QuIn : Prop := forall (b y : Nat), QuCell b y -> Holds (quCell b y)
+def QuOut : Prop := forall (b y : Nat), Holds (quCell b y) -> QuCell b y
+def QuTip : Prop := forall (lit : W64 -> Nat) (x : AvMem) (p y n a s : Nat),
+  QuChain lit x p y n a s -> Holds (quChain lit x p y n a s)
+def QuTop : Prop := forall (lit : W64 -> Nat) (x : AvMem) (p y n a s : Nat),
+  Holds (quChain lit x p y n a s) -> QuChain lit x p y n a s
+def QuInPath : Prop := forall (r : Nat) (m : SpMap) (p y : Nat), QuTouch r m p y -> Holds (quBus r m p y)
+def QuOutPath : Prop := forall (r : Nat) (m : SpMap) (p y : Nat), Holds (quBus r m p y) -> QuTouch r m p y

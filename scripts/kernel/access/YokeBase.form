@@ -1,0 +1,44 @@
+import YarnProof
+import KnotHit
+import KnotApart
+import KnotGap
+import PulseStick
+
+# A stricter step rule, evaluated on each nonempty side of the actual
+# proposal, including mixed and crossing operands. A kernel-only side
+# still needs the whole physical grant. This does not change mdRun.
+def ycGuard (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) : SxPermit :=
+  fun (x : SpConfig) (dir : Bit) (d k : Nat) => andB (mdGate v kvRoot x dir d k)
+    (pick Bit (knTouch d k) (yaSeek l s a v boot h dir d k) yes)
+def ycSide (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (dir : Bit) (d k : Nat) : Bit :=
+  gxCan (ycGuard l s a v boot h) (gvAfter s boot h) dir d k
+def ycPass (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (q : GvAsk) : Bit :=
+  gvPass (ycGuard l s a v boot h) (gvAfter s boot h) q
+def ycTest (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) : Bit :=
+  ycPass l s a v boot h (a (gvAfter s boot h))
+
+def YcFresh (s : SpStep) (boot : SpConfig) (h : Nat) (u : SpMap) : Prop :=
+  let x := gvAfter s boot h;
+  let r := rhRoot x;
+  QyFresh r (gaRam x) u
+def YcPaid (s : SpStep) (v : LoView) (boot : SpConfig) (h : Nat) (u : SpMap) : Prop :=
+  let x := gvAfter s boot h;
+  QyPay v (rhRoot x) (gaRam x) u
+def YcCover (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (dir : Bit) (d k : Nat) : Prop :=
+  And (Holds (mdGate v kvRoot (gvAfter s boot h) dir d k))
+    (KnHit d k -> Holds (yaSeek l s a v boot h dir d k))
+def YcSide (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (dir : Bit) (d k : Nat) (u : SpMap) : Prop :=
+  let x := gvAfter s boot h;
+  let r := rhRoot x;
+  let m := gaRam x;
+  And (MaSpan v r m dir d k) (And (PbSpan r m u dir d k)
+    (KnHit d k -> YbLatest l s a v boot h dir d k u))
+def YcLoss (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (dir : Bit) (d k : Nat) : Prop :=
+  And (Lt zero k) (Or (Same (mdGate v kvRoot (gvAfter s boot h) dir d k) no)
+    (And (KnHit d k) (And (Same (yaSeek l s a v boot h dir d k) no) (YaOver l s a v boot h dir d k))))
+def YcPair (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (u : SpMap) : GvAsk -> Prop :=
+  gvRec (fun (q : GvAsk) => Prop) (Holds yes) (fun (t : MeTag) (src dst k : Nat) =>
+    And (YcSide l s a v boot h no src (meRead t k) u) (YcSide l s a v boot h yes dst (meWrite t k) u))
+def YcFault (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (q : GvAsk) : Prop :=
+  forall (P : Prop), (forall (t : MeTag) (src dst k : Nat), Eq GvAsk q (gvTry t src dst k) ->
+    Or (YcLoss l s a v boot h no src (meRead t k)) (YcLoss l s a v boot h yes dst (meWrite t k)) -> P) -> P

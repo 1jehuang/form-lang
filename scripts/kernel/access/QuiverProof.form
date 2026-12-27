@@ -1,0 +1,49 @@
+import QuiverCommon
+import QuiverOld
+import QuiverTest
+import QuiverNoLoss
+import QuiverGranted
+import QuiverLink
+import QuiverOpen
+
+# Reuse the old independent machine at the induced eviction trace only
+# as a specification. Both re-executions agree on every observer.
+theorem qvTick (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat)
+    (trace : QeTrace t a root c drop) (live : PrLive step t a root c (qeLog t a root c drop) n) : QvTick step t a root c drop n :=
+  let agree := qeAgree t a root c drop (qeUse t a root c drop trace);
+  let eq := qiEqual step t a root c drop n agree live;
+  let log := (qeLog t a root c drop);
+  let old := prLaw step t a root c log n live (prMore step t a root c log);
+  @and_intro (QiWindow step t a root c drop n) (QvPair step t a root c drop n)
+    (qiWindow step t a root c drop n trace live) (qvPair step t a root c drop n eq old)
+
+theorem qvAll : QvAll by term
+  fun (d : DdFetch) (g : SxPermit) (root : GxPublic Nat) (dev : GxDevice)
+      (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (drop : PeLog) =>
+    let step := qrCPU d g root dev irq send;
+    let t := mdRun d g root dev irq send;
+    let a := mdAsk d root dev irq send;
+    let log := qeLog t a root c drop;
+    let trace := qeTrace t a root c drop (qtStep d g root dev irq send);
+    let agree := qeAgree t a root c drop (qeUse t a root c drop trace);
+    let live := qeTick d g root dev irq send c drop agree;
+    let A := PgCost t a root c log;
+    let B := forall (n : Nat), QvTick step t a root c drop n;
+    @and_intro (QeTrace t a root c drop) (And A B) trace
+      (@and_intro A B (pgCost t a root c log)
+        (fun (n : Nat) => qvTick step t a root c drop n trace
+          (fun (k : Nat) (lt : Lt k n) => live k)))
+
+theorem qvTrace (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (go : QvRun step t a root c drop) : QeTrace t a root c drop :=
+  let tail := And (PgCost t a root c (qeLog t a root c drop)) (forall (n : Nat), QvTick step t a root c drop n);
+  @and_left (QeTrace t a root c drop) tail go
+
+theorem qvEach (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (go : QvRun step t a root c drop) (n : Nat) : QiEqual step t a root c drop n :=
+  let A := PgCost t a root c (qeLog t a root c drop);
+  let B := forall (k : Nat), QvTick step t a root c drop k;
+  let tick := @and_right A B (@and_right (QeTrace t a root c drop) (And A B) go) n;
+  let window := @and_left (QiWindow step t a root c drop n) (QvPair step t a root c drop n) tick;
+  let I := QiEqual step t a root c drop n;
+  let next := fun (k : Nat) => Eq SpTick (qiRun step a root c drop SpTick k (prIssue step root)) (t (gvAfter t c k));
+  @and_left I (forall (k : Nat), Le k n -> And (QiState step t a root c drop k)
+    (And (QiStore step t a root c drop k) (Lt k n -> next k))) window

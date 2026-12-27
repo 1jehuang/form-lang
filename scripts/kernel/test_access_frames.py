@@ -134,6 +134,21 @@ def OrbitOS (h s : Slab) : Prop := Slab
 def PgInspect : Prop := Slab
 def PqFlush : Prop := Slab
 def ParadeOS (h s : Slab) : Prop := Slab
+def QvCert : Prop := Slab
+def QyBuild : Prop := Slab
+def QcCut : Prop := Slab
+def QuestOS (h s : Slab) : Prop := Slab
+def YjBoth : Prop := Slab
+def YmLaw : Prop := Slab
+def YnLaw : Prop := Slab
+def YpLaw : Prop := Slab
+def YuLaw : Prop := Slab
+def YvWeave : Prop := Slab
+def YieldOS (h s : Slab) : Prop := Slab
+def ZcLaw : Prop := Slab
+def ZiLaw : Prop := Slab
+def ZeLaw : Prop := Slab
+def ZenOS (h s : Slab) : Prop := Slab
 def LwReset : Prop := Slab
 def LwFoundation : Prop := Slab
 def LwFinish : Prop := Slab
@@ -181,6 +196,28 @@ WORLD = {
     'Parade': """theorem paradeOS (h s : Slab) (port : GePort s) (views : WzLeaf s)
   (old : OrbitOS h s) (check : PgInspect) (flush : PqFlush) : ParadeOS h s := ftId
 """,
+    'Quiver': 'theorem qvCert : QvCert := ftId\n',
+    'Query': 'theorem qyBuild : QyBuild := ftId\n',
+    'Quorum': 'theorem qcCut : QcCut := ftId\n',
+    'Quest': """theorem questOS (h s : Slab) (old : ParadeOS h s)
+  (live : QvCert) (rules : QyBuild) (cut : QcCut) : QuestOS h s := ftId
+""",
+    'Yonder': 'theorem yjBoth : YjBoth := ftId\n',
+    'Yam': 'theorem ymLaw : YmLaw := ftId\n',
+    'Yawn': 'theorem ynLaw : YnLaw := ftId\n',
+    'Yardstick': 'theorem ypLaw : YpLaw := ftId\n',
+    'Yule': 'theorem yuLaw : YuLaw := ftId\n',
+    'Yale': 'theorem yvWeave : YvWeave := ftId\n',
+    'Yield': """theorem yieldOS (h s : Slab) (port : GePort s) (book : FlBook s) (old : QuestOS h s)
+  (pair : YjBoth) (grant : YmLaw) (cut : YnLaw) (write : YpLaw) (audit : YuLaw) (weave : YvWeave)
+  : YieldOS h s := ftId
+""",
+    'Zest': 'theorem zcLaw : ZcLaw := ftId\n',
+    'Zinc': 'theorem ziLaw : ZiLaw := ftId\n',
+    'Zenith': 'theorem zeLaw : ZeLaw := ftId\n',
+    'Zen': """theorem zenOS (h s : Slab) (old : YieldOS h s)
+  (run : ZcLaw) (trace : ZiLaw) (serve : ZeLaw) : ZenOS h s := ftId
+""",
 }
 JOBS = ('CheckedKernel', 'InstalledPort', 'Admission', 'Tables',
         *tuple(FUNCTIONS)[2:], 'Syntax', 'Atlas', *RECEIPTS, 'Shore', 'Jade', 'Whole', *WORLD, *PROVIDERS, *JEWELS, *FUSES)
@@ -224,6 +261,7 @@ class AccessFrames(unittest.TestCase):
                 ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort101520 * @imPort101985 *')
         extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5643 * @ewPort6109 * @ewPort7497 * @ewPort7971 * *'
         dock = ' @admittedDock' + args + ' @djPort0 * @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort101520 * @djPort101985 * *'
+        windows = extra
         extra += dock
         extra += ' @admittedSyntax' + ''.join(f' @imBlock{i} *' for i in UNITS)
         extra += ''.join(f' @vrBlock{i} *' for i in UNITS) + ' *'
@@ -235,14 +273,16 @@ class AccessFrames(unittest.TestCase):
         host = ' @slabPair @slabPair @HimBlock0 * @HimBlock17 * * @HimBlock93 *'
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
-                         '@paradeOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' + dock +
+                         '@zenOS' + host + ' *' + root.rstrip() +
+                         ' @yieldOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' + windows +
+                         ' @questOS' + host + ' *' + root.rstrip() + ' @paradeOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' + dock +
                          ' @orbitOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @nexusOS' + host + ' *' + root.rstrip() + ' @mappedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @joinedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @installedOS' + ''.join(f' @imBlock{i} *' for i in UNITS) +
                          ' @admittedPort' + args + ' *' + extra + ' * @admittedHost @HimBlock0 * @HimBlock17 * @HimBlock93 *' +
                          ' @lmUnit0 * @lmUnit17 * @lmUnit93 * * @launchHost * @installedLift *' +
-                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * * @mxLaw * @mxReset * @mxSim * * @nxDispatch * * @oxCheck * @oiInstall * * @pgInspect * @pqFlush * : @ParadeOS' + host + ' *' + root.rstrip() + '\n')
+                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * * @mxLaw * @mxReset * @mxSim * * @nxDispatch * * @oxCheck * @oiInstall * * @pgInspect * @pqFlush * * @qvCert * @qyBuild * @qcCut * * @yjBoth * @ymLaw * @ynLaw * @ypLaw * @yuLaw * @yvWeave * * @zcLaw * @ziLaw * @zeLaw * : @ZenOS' + host + ' *' + root.rstrip() + '\n')
 
     def test_closed(self):
         # Replay the exact postfix output as explicit closed Form applications.
@@ -341,6 +381,59 @@ class AccessFrames(unittest.TestCase):
             'Muse': [('MxSim', 'MxLaw'), ('mxSim :', 'mxSim (x : Slab) :')],
             'Optic': [('OxCheck', 'OiInstall'), ('oxCheck :', 'oxCheck (x : Slab) :')],
             'Onset': [('OiInstall', 'OxCheck'), ('oiInstall :', 'oiInstall (x : Slab) :')],
+            'Quiver': [('QvCert', 'QyBuild'), ('qvCert :', 'qvCert (x : Slab) :')],
+            'Query': [('QyBuild', 'QcCut'), ('qyBuild :', 'qyBuild (x : Slab) :')],
+            'Quorum': [('QcCut', 'QvCert'), ('qcCut :', 'qcCut (x : Slab) :')],
+            'Yonder': [('YjBoth', 'YmLaw'), ('yjBoth :', 'yjBoth (x : Slab) :')],
+            'Yam': [('YmLaw', 'YnLaw'), ('ymLaw :', 'ymLaw (x : Slab) :')],
+            'Yawn': [('YnLaw', 'YpLaw'), ('ynLaw :', 'ynLaw (x : Slab) :')],
+            'Yardstick': [('YpLaw', 'YuLaw'), ('ypLaw :', 'ypLaw (x : Slab) :')],
+            'Yule': [('YuLaw', 'YvWeave'), ('yuLaw :', 'yuLaw (x : Slab) :')],
+            'Yale': [('YvWeave', 'YjBoth'), ('yvWeave :', 'yvWeave (x : Slab) :')],
+            'Zest': [('ZcLaw', 'ZiLaw'), ('zcLaw :', 'zcLaw (x : Slab) :')],
+            'Zinc': [('ZiLaw', 'ZeLaw'), ('ziLaw :', 'ziLaw (x : Slab) :')],
+            'Zenith': [('ZeLaw', 'ZcLaw'), ('zeLaw :', 'zeLaw (x : Slab) :')],
+            'Zen': [(pred + ' h s', pred + ' ' + trees)
+                    for pred in ('YieldOS', 'ZenOS')
+                    for trees in ('s h', 'h h', 's s', 'ftId s', 'h ftId', 'h (slabPair s h)')] + [
+                ('(h s : Slab)', '(h : KrBundle) (s : Slab)'),
+                ('(h s : Slab)', '(h : Slab) (s : GePort h)'),
+                ('(old : YieldOS h s)', ''), ('(old :', '(port : GePort s) (old :'),
+                ('YieldOS', 'QuestOS'), ('ZenOS', 'YieldOS'),
+                ('ZenOS h s', 'ZenOS old run'), ('ZenOS h s', 'ZenOS trace serve'),
+                ('ZcLaw', 'GePort old'), ('ZiLaw', 'GePort run'), ('ZeLaw', 'GePort trace'),
+                ('(run : ZcLaw)', ''), ('(trace : ZiLaw)', ''), ('(serve : ZeLaw)', ''),
+                ('ZcLaw', 'ZiLaw'), ('ZiLaw', 'ZeLaw'), ('ZeLaw', 'ZcLaw'),
+                ('(run : ZcLaw) (trace : ZiLaw)', '(trace : ZiLaw) (run : ZcLaw)'),
+                ('(trace : ZiLaw) (serve : ZeLaw)', '(serve : ZeLaw) (trace : ZiLaw)')],
+            'Yield': [(pred + ' h s', pred + ' ' + trees)
+                      for pred in ('QuestOS', 'YieldOS')
+                      for trees in ('s h', 'h h', 's s', 'port s', 'h book', 'h (slabPair s h)')] + [
+                ('(h s : Slab)', '(h : KrBundle) (s : Slab)'),
+                ('(h s : Slab)', '(h : Slab) (s : KrBundle)'),
+                ('GePort s', 'GePort h'), ('GePort s', 'GePort ftId'),
+                ('FlBook s', 'FlBook h'), ('FlBook s', 'FlBook port'), ('FlBook s', 'GePort s'),
+                ('(port : GePort s) (book : FlBook s)', '(book : FlBook s) (port : GePort s)'),
+                ('(port : GePort s)', ''), ('(book : FlBook s)', ''), ('(old : QuestOS h s)', ''),
+                ('QuestOS', 'ParadeOS'), ('YieldOS', 'QuestOS'), ('YieldOS h s', 'YieldOS old weave'),
+                ('(pair : YjBoth)', ''), ('YjBoth', 'YmLaw'),
+                ('(grant : YmLaw)', ''), ('YmLaw', 'YnLaw'),
+                ('(cut : YnLaw)', ''), ('YnLaw', 'YpLaw'),
+                ('(write : YpLaw)', ''), ('YpLaw', 'YuLaw'),
+                ('(audit : YuLaw)', ''), ('YuLaw', 'YvWeave'),
+                ('(weave : YvWeave)', ''), ('YvWeave', 'YjBoth'),
+                ('(pair : YjBoth) (grant : YmLaw)', '(grant : YmLaw) (pair : YjBoth)')],
+            'Quest': [(pred + ' h s', pred + ' ' + trees)
+                      for pred in ('ParadeOS', 'QuestOS')
+                      for trees in ('s h', 'ftId s', 'h ftId', 'h h', 's s', 'h (slabPair s h)')] + [
+                ('(h s : Slab)', '(h : KrBundle) (s : Slab)'),
+                ('(h s : Slab)', '(h : Slab) (s : KrBundle)'),
+                ('(old : ParadeOS h s)', ''), ('(live : QvCert)', ''),
+                ('(rules : QyBuild)', ''), ('(cut : QcCut)', ''),
+                ('ParadeOS', 'OrbitOS'), ('QuestOS', 'ParadeOS'),
+                ('QvCert', 'QyBuild'), ('QyBuild', 'QcCut'), ('QcCut', 'QvCert'),
+                ('(live : QvCert) (rules : QyBuild)', '(rules : QyBuild) (live : QvCert)'),
+                ('(rules : QyBuild) (cut : QcCut)', '(cut : QcCut) (rules : QyBuild)')],
             'Pageant': [('PgInspect', 'PqFlush'), ('pgInspect :', 'pgInspect (x : Slab) :')],
             'Purge': [('PqFlush', 'PgInspect'), ('pqFlush :', 'pqFlush (x : Slab) :')],
             'Parade': [(pred + ' h s', pred + ' ' + trees)
@@ -398,10 +491,10 @@ class AccessFrames(unittest.TestCase):
                       ('WorldOS h a', 'WorldOS a h'), ('WorldOS h a', 'WorldOS h h')],
         }
         for job, source in WORLD.items():
-            reason = {'Parade': 'wrong cache type', 'Orbit': 'wrong paging type', 'Nexus': 'wrong interleaving type', 'Host': 'wrong launcher application', 'Maple': 'wrong mapped type', 'World': 'wrong world type'}.get(
+            reason = {'Zen': 'wrong physical switch type', 'Yield': 'wrong physical guard type', 'Quest': 'wrong coherent cache type', 'Parade': 'wrong cache type', 'Orbit': 'wrong paging type', 'Nexus': 'wrong interleaving type', 'Host': 'wrong launcher application', 'Maple': 'wrong mapped type', 'World': 'wrong world type'}.get(
                 job, 'wrong launcher argument ' + source.split()[1])
             self.check_job(job, COMMON)
-            self.bind({'Parade': 'missing cache application', 'Orbit': 'missing paging application', 'Nexus': 'missing interleaving application', 'Host': 'missing launcher proof', 'Maple': 'missing mapped application', 'World': 'missing world application'}.get(job, reason))
+            self.bind({'Zen': 'missing physical switch application', 'Yield': 'missing physical guard application', 'Quest': 'missing coherent cache application', 'Parade': 'missing cache application', 'Orbit': 'missing paging application', 'Nexus': 'missing interleaving application', 'Host': 'missing launcher proof', 'Maple': 'missing mapped application', 'World': 'missing world application'}.get(job, reason))
             for old, new in [('theorem', 'def'), *changes[job]]:
                 with self.subTest(job=job, old=old):
                     self.check_job(job, COMMON + source.replace(old, new))
@@ -412,17 +505,40 @@ class AccessFrames(unittest.TestCase):
             self.check_job(job, COMMON + source)
 
     def test_orbit_provenance(self):
-        for left, right in [('Optic', 'Onset'), ('Nexus', 'Orbit'),
+        for left, right in [('Yield', 'Zen'), ('Zest', 'Zinc'), ('Zinc', 'Zenith'),
+                            ('Quest', 'Yield'), ('Yonder', 'Yam'), ('Yawn', 'Yardstick'), ('Yule', 'Yale'),
+                            ('Quiver', 'Query'), ('Query', 'Quorum'), ('Parade', 'Quest'),
+                            ('Optic', 'Onset'), ('Nexus', 'Orbit'),
                             ('Pageant', 'Purge'), ('Orbit', 'Parade')]:
             self.check_job(left, COMMON + WORLD[right])
             self.check_job(right, COMMON + WORLD[left])
-            self.bind({'Nexus': 'missing interleaving application', 'Optic': 'wrong launcher argument oxCheck',
+            self.bind({'Yield': 'missing physical guard application', 'Zest': 'wrong launcher argument zcLaw',
+                       'Zinc': 'wrong launcher argument ziLaw', 'Quest': 'missing coherent cache application', 'Yonder': 'wrong launcher argument yjBoth',
+                       'Yawn': 'wrong launcher argument ynLaw', 'Yule': 'wrong launcher argument yuLaw',
+                       'Quiver': 'wrong launcher argument qvCert', 'Query': 'wrong launcher argument qyBuild',
+                       'Parade': 'missing cache application',
+                       'Nexus': 'missing interleaving application', 'Optic': 'wrong launcher argument oxCheck',
                        'Pageant': 'wrong launcher argument pgInspect', 'Orbit': 'missing paging application'}[left])
             for job in (left, right):
                 self.check_job(job, COMMON + WORLD[job])
 
     def test_mapped_stale(self):
-        for job, pred in [('Pageant', 'PgInspect'), ('Purge', 'PqFlush'),
+        for job, pred in [('Zen', 'YieldOS (h s : Slab)'), ('Zen', 'ZenOS (h s : Slab)'),
+                          ('Zest', 'ZcLaw'), ('Zen', 'ZcLaw'),
+                          ('Zinc', 'ZiLaw'), ('Zen', 'ZiLaw'),
+                          ('Zenith', 'ZeLaw'), ('Zen', 'ZeLaw'),
+                          ('Yield', 'GePort (a : Slab)'), ('Yield', 'FlBook (a : Slab)'),
+                          ('Yield', 'QuestOS (h s : Slab)'), ('Yield', 'YieldOS (h s : Slab)'),
+                          ('Yonder', 'YjBoth'), ('Yield', 'YjBoth'),
+                          ('Yam', 'YmLaw'), ('Yield', 'YmLaw'),
+                          ('Yawn', 'YnLaw'), ('Yield', 'YnLaw'),
+                          ('Yardstick', 'YpLaw'), ('Yield', 'YpLaw'),
+                          ('Yule', 'YuLaw'), ('Yield', 'YuLaw'),
+                          ('Yale', 'YvWeave'), ('Yield', 'YvWeave'),
+                          ('Quiver', 'QvCert'), ('Query', 'QyBuild'), ('Quorum', 'QcCut'),
+                          ('Quest', 'QvCert'), ('Quest', 'QyBuild'), ('Quest', 'QcCut'),
+                          ('Quest', 'ParadeOS (h s : Slab)'), ('Quest', 'QuestOS (h s : Slab)'),
+                          ('Pageant', 'PgInspect'), ('Purge', 'PqFlush'),
                           ('Parade', 'PgInspect'), ('Parade', 'PqFlush'),
                           ('Parade', 'GePort (a : Slab)'), ('Parade', 'WzLeaf (a : Slab)'),
                           ('Parade', 'OrbitOS (h s : Slab)'), ('Parade', 'ParadeOS (h s : Slab)'),

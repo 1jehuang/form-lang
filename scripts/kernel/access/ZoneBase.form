@@ -1,0 +1,33 @@
+import NoriaBase
+import MarchFinal
+
+# One scheduling token chooses a saved owner and an arbitrary quantum.
+# Neither the dirty pool nor the returned state is an input to that choice.
+# A whole quantum has one restore, one processor history and one save.
+def ZaTurn : Type := Nat -> Nat -> SpConfig -> SpHistory
+def ZaPay : Type := Nat -> Nat -> SpConfig -> Nat
+def ZaKeep (a : SpMap) (run : ZaTurn) : Prop := forall (j n : Nat) (c : SpConfig),
+  NbSaved a c -> NbSaved a (shFinal (run j n c))
+def ZaLow (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (j n : Nat) (c e : SpConfig), NbSaved a c -> NbSaved a e -> LoCfg (v j) c e ->
+    And (LoVisible (v j) (run j n c) (run j n e)) (Eq Nat (pay j n c) (pay j n e))
+def ZaLocal (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  And (ZaKeep a run) (ZaLow v a run pay)
+def zaPart (v : NbViews) (run : ZaTurn) (j n : Nat) (m : SpMap) (b : NbFiles) : SpHistory :=
+  run j n (nbOpen (v j) m (b j))
+def zaLast (v : NbViews) (run : ZaTurn) (j n : Nat) (m : SpMap) (b : NbFiles) : SpConfig :=
+  shFinal (zaPart v run j n m b)
+def ZaSaved (v : NbViews) (a : SpMap) (run : ZaTurn) : Prop := forall (j n : Nat) (m : SpMap) (b : NbFiles),
+  NbWhole a m b -> let y := zaLast v run j n m b; NbWhole a (gaRam y) (nsSave v b j y)
+def ZaNext (v : NbViews) (j : Nat) (a : SpMap) (b : NbFiles) (y e : SpConfig) : Prop :=
+  NsInit v j a (gaRam y) (nsSave v b j y) e
+def ZaOther (v : NbViews) (a : SpMap) (run : ZaTurn) : Prop :=
+  forall (j i n : Nat) (m : SpMap) (b : NbFiles) (e : SpConfig),
+    NsInit v j a m b e -> Same (beq i j) no -> let y := zaLast v run i n m b;
+    NsInit v j a (gaRam y) (nsSave v b i y) e
+def ZaActive (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (j n : Nat) (m : SpMap) (b : NbFiles) (e : SpConfig), NsInit v j a m b e ->
+    let x := nbOpen (v j) m (b j);
+    let h := run j n x;
+    let g := run j n e;
+    And (LoVisible (v j) h g) (And (Eq Nat (pay j n x) (pay j n e)) (ZaNext v j a b (shFinal h) (shFinal g)))

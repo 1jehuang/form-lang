@@ -1,0 +1,43 @@
+import QuenchProof
+
+# Execute the snooping controller. No reference run, future state, fresh
+# destinations, supplied kill schedule or retained bits are inputs.
+# At each clock reuse the single existing fill/kill/price circuit with
+# the effective mask computed here, including on a declined operation.
+def qiCycle (a : GvProbe) (root : GxPublic Nat) (A : Type) (see : PrObserve A) (h : SpHistory)
+    (hot : LoView) (data : SpMap) (bill : Nat) (z : SpTick) (mask : LoView) : A :=
+  prCycle a root (fun (i : Nat) => mask) zero A see h hot data bill z
+
+def qiDo (step : PrEngine) (a : GvProbe) (root : GxPublic Nat) (drop : PeLog) (k : Nat)
+    (A : Type) (see : PrObserve A) : PrObserve A := fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) =>
+  let x := shFinal h;
+  let u := prSelect hot data (prWord root x);
+  let z := step u x;
+  let mask := qeExtra root x (a x) z (pbLoc u) (drop k);
+  qiCycle a root A see h hot data bill z mask
+
+def qiRun (step : PrEngine) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (A : Type) : Nat -> PrObserve A -> A :=
+  natRec (fun (n : Nat) => PrObserve A -> A)
+    (fun (see : PrObserve A) => see (spEnd c) (fun (p : Nat) => no) (fun (p : Nat) => zero) zero)
+    (fun (k : Nat) (prior : PrObserve A -> A) (see : PrObserve A) => prior (qiDo step a root drop k A see))
+
+def qiRead (root : GxPublic Nat) : PrObserve SpMap :=
+  fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => prSelect hot data (prWord root (shFinal h))
+def qiValid : PrObserve LoView := fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => hot
+def qiData : PrObserve SpMap := fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => data
+def qiProbe (a : GvProbe) : PrObserve GvAsk :=
+  fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => a (shFinal h)
+def qiRoot (root : GxPublic Nat) : PrObserve Nat :=
+  fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => ocRoot root (shFinal h)
+
+def QiEqual (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop :=
+  forall (k : Nat), Le k n -> forall (A : Type) (see : PrObserve A),
+    Eq A (qiRun step a root c drop A k see) (prOracle t a root c (qeLog t a root c drop) A k see)
+def QiCycle (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (k : Nat) : Prop :=
+  let run := prOracle t a root c (qeLog t a root c drop);
+  forall (A : Type) (see : PrObserve A), Eq A (run A k (qiDo step a root drop k A see)) (run A (succ k) see)
+def QiMask (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (k : Nat) : Prop :=
+  let x := gvAfter t c k;
+  let u := ptRead t a root c (qeLog t a root c drop) k;
+  Eq LoView (qeExtra root x (a x) (t x) (pbLoc u) (drop k)) (qeLog t a root c drop k)

@@ -1,0 +1,67 @@
+import YachtProof
+import YardarmLast
+import YardarmBlock
+import YardarmOpen
+import YardarmAfter
+import YardarmVisible
+import YardarmAdmit
+
+# Both trajectories use exactly the same program, clock and starting
+# configuration. We do not infer that the ordinary one takes this cut.
+def YhSafety (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (u : Nat -> SpMap) (roll : YdSteps) (i n p : Nat) : Prop :=
+  let f := yhRam s boot p;
+  let g := yhGuard roll boot p;
+  let path := fun (h : Nat) => YhPath l s a v boot h u p;
+  let need := fun (h : Nat) => YhNeed l s a v boot h u p;
+  let allow := fun (h : Nat) => YgNeed l s a v boot h p;
+  And (YhChange f path i n) (And (YhBlock f (fun (h : Nat) => Holds (v p)) i n)
+    (And (YhChange g need i n) (YhBlock g allow i n)))
+
+theorem yhPath (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (h : Nat) (u : Nat -> SpMap) (p : Nat)
+    (issues : YhAccess l s a v boot u) (diff : YeDelta s boot h p) : YhPath l s a v boot h u p :=
+  let edge := issues h p diff;
+  let source := ygSource l s a v boot h (u h) p edge;
+  let D := YeWriter l s a v boot h (u h) p;
+  let V := Holds (v p);
+  let E := YgEither l s a v boot h p;
+  @and_intro D (And V E) edge (@and_intro V E (ygSee l s a v boot h p source) source)
+
+theorem yhCross (roll : YdSteps) (s : SpStep) (c : SpConfig) (b : LoView) (n k h p : Nat) (cut : YdCut roll s c b n k) (lt : Lt h n) (diff : YhDelta (yhGuard roll c p) h) :
+    YhCross s c b k h p :=
+  let goal := YhCross s c b k h p;
+  lt_or_le h k goal (fun (small : Lt h k) => yhBefore roll s c b n k h p cut small diff)
+    (fun (later : Le k h) => diff (yhAfter roll s c b n k h p cut lt later) goal)
+
+theorem yhNeed (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (u : Nat -> SpMap) (roll : YdSteps) (n k h p : Nat)
+    (issues : YhAccess l s a v boot u) (cut : YdCut roll s boot (ycTest l s a v boot) n k)
+    (lt : Lt h n) (diff : YhDelta (yhGuard roll boot p) h) : YhNeed l s a v boot h u p :=
+  let b := ycTest l s a v boot;
+  let hit := yhCross roll s boot b n k h p cut lt diff;
+  let ok := Holds (b h);
+  let bad := YeDelta s boot h p;
+  let w := @and_right (Lt h k) (And ok bad) hit;
+  let edge := issues h p (@and_right ok bad w);
+  let source := ygSource l s a v boot h (u h) p edge;
+  let D := YeWriter l s a v boot h (u h) p;
+  let V := Holds (v p);
+  let E := YgNeed l s a v boot h p;
+  @and_intro D (And V E) edge (@and_intro V E (ygSee l s a v boot h p source)
+    (ygOnly l s a v boot h p source (@and_left ok bad w)))
+
+theorem yhSafety (l : SiImage) (s : SpStep) (a : GvProbe) (v : LoView) (boot : SpConfig) (u : Nat -> SpMap) (roll : YdSteps) (n k : Nat)
+    (issues : YhAccess l s a v boot u) (cut : YdCut roll s boot (ycTest l s a v boot) n k) (i p : Nat) :
+    YhSafety l s a v boot u roll i n p :=
+  let f := yhRam s boot p;
+  let g := yhGuard roll boot p;
+  let path := fun (h : Nat) => YhPath l s a v boot h u p;
+  let need := fun (h : Nat) => YhNeed l s a v boot h u p;
+  let allow := fun (h : Nat) => YgNeed l s a v boot h p;
+  let first := yhLast f path i n (fun (h : Nat) (lt : Lt h n) => yhPath l s a v boot h u p issues);
+  let second := yhLast g need i n (fun (h : Nat) => yhNeed l s a v boot u roll n k h p issues cut);
+  let stay := yhBlock f path (fun (h : Nat) => Holds (v p)) i n first (fun (h : Nat) => yhVisible l s a v boot h u p);
+  let safe := yhBlock g need allow i n second (fun (h : Nat) => yhTicket l s a v boot h u p);
+  let A := YhChange f path i n;
+  let B := YhBlock f (fun (h : Nat) => Holds (v p)) i n;
+  let C := YhChange g need i n;
+  let D := YhBlock g allow i n;
+  @and_intro A (And B (And C D)) first (@and_intro B (And C D) stay (@and_intro C D second safe))

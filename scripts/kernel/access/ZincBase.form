@@ -1,0 +1,37 @@
+import ZenithBase
+
+# The last token that paged a byte in wins. Read its final saved file,
+# not an oracle about the dynamic history. If no such token occurs, the
+# physical byte still comes from the incoming dirty pool.
+def ZiRead : Type := NbFiles -> Nat
+def ziFrom (p j : Nat) : ZiRead := fun (b : NbFiles) => gaRam (b j) p
+def ziPick (v : NbViews) (p i : Nat) (f : ZiRead) : ZiRead :=
+  pick ZiRead (nbTake (v i) p) (ziFrom p i) f
+def ziWalk (v : NbViews) (owner : SpMap) (p : Nat) : NList -> ZiRead -> ZiRead :=
+  listRec (fun (q : NList) => ZiRead -> ZiRead) (fun (f : ZiRead) => f)
+    (fun (z : Nat) (q : NList) (tail : ZiRead -> ZiRead) (f : ZiRead) => tail (ziPick v p (owner z) f))
+def ziSource (v : NbViews) (owner : SpMap) (p : Nat) (q : NList) (m : SpMap) : ZiRead :=
+  ziWalk v owner p q (fun (b : NbFiles) => m p)
+def ZiSafe (v : NbViews) (p : Nat) (f : ZiRead) : Prop :=
+  forall (i : Nat) (b : NbFiles) (y : SpConfig), Same (nbTake (v i) p) no -> Eq Nat (f (nsSave v b i y)) (f b)
+def ZiOn (v : NbViews) : Prop := forall (p i : Nat) (b : NbFiles) (y : SpConfig),
+  Holds (nbTake (v i) p) -> Eq Nat (gaRam y p) (ziFrom p i (nsSave v b i y))
+def ZiFile (v : NbViews) : Prop := forall (p j : Nat), ZiSafe v p (ziFrom p j)
+def ZiSealed (v : NbViews) : Prop := forall (p i j : Nat) (b : NbFiles) (y : SpConfig),
+  Same (nbTake (v j) p) no -> Eq Nat (ziFrom p j (nsSave v b i y)) (ziFrom p j b)
+def ZiPrivate (v : NbViews) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (owner width : SpMap) (p j : Nat) (q : NList) (m : SpMap) (b : NbFiles),
+    Same (nbTake (v j) p) no -> Eq Nat (ziFrom p j (zcFiles v run pay owner width q m b)) (ziFrom p j b)
+
+def ZiFrozen (v : NbViews) (a : SpMap) (run : ZaTurn) : Prop :=
+  forall (i n : Nat) (c : SpConfig), NbSaved a c -> MnFrozen (v i) (gaRam c) (gaRam (shFinal (run i n c)))
+def ZiStop (v : NbViews) (a : SpMap) (run : ZaTurn) : Prop :=
+  forall (p i n : Nat) (m : SpMap) (b : NbFiles), NbWhole a m b -> Same (nbTake (v i) p) no ->
+    Eq Nat (gaRam (zaLast v run i n m b) p) (m p)
+def ZiNext (v : NbViews) (a : SpMap) (run : ZaTurn) : Prop :=
+  forall (p i n : Nat) (m : SpMap) (b : NbFiles) (f : ZiRead), NbWhole a m b -> ZiSafe v p f -> Eq Nat (m p) (f b) ->
+    let y := zaLast v run i n m b;
+    And (ZiSafe v p (ziPick v p i f)) (Eq Nat (gaRam y p) (ziPick v p i f (nsSave v b i y)))
+def ZiTrace (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (owner width : SpMap) (p : Nat) (q : NList) (m : SpMap) (b : NbFiles), NbWhole a m b ->
+    Eq Nat (zcRam v run pay owner width q m b p) (ziSource v owner p q m (zcFiles v run pay owner width q m b))

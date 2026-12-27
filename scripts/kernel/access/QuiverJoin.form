@@ -1,0 +1,53 @@
+import QuiverProof
+
+# A second guard consumes the selected cache entry rather than evaluating
+# mdGate. Both it and mdGate now run in their OWN evolving cache state.
+def QvLocked (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop :=
+  let t := mdRun d gvAll root dev irq send;
+  let a := mdAsk d root dev irq send;
+  forall (k : Nat), Lt k n -> let x := gvAfter t c k;
+    let u := ptRead t a root c (qeLog t a root c drop) k;
+    Eq SpTick (qrCPU d (pxGate u) root dev irq send u x) (t x)
+
+def QvResult (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (v : LoView) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop :=
+  let a := mdAsk d root dev irq send;
+  let t := mdRun d gvAll root dev irq send;
+  let left := qrCPU d (mdGate v root) root dev irq send;
+  let right := prCPU d root dev irq send;
+  And (QvTick right t a root c drop n) (And (QvPass right a root c drop n)
+    (And (QvLocked d root dev irq send c drop n) (QvBoth left right a root c drop n)))
+
+def QvJoin : Prop := forall (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (v : LoView) (c : SpConfig) (n : Nat),
+  let a := mdAsk d root dev irq send;
+  let t := mdRun d gvAll root dev irq send;
+  let step := prCPU d root dev irq send;
+  PgRun step t a v root c n -> GvClear t (ocPass v root a) c n ->
+  forall (drop : PeLog), QvResult d root dev irq send v c drop n
+
+theorem qvJoin : QvJoin by term
+  fun (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+      (v : LoView) (c : SpConfig) (n : Nat) =>
+    let a := mdAsk d root dev irq send;
+    let t := mdRun d gvAll root dev irq send;
+    let g := mdGate v root;
+    let left := qrCPU d g root dev irq send;
+    let right := prCPU d root dev irq send;
+    fun (go : PgRun right t a v root c n) (pay : GvClear t (ocPass v root a) c n) (drop : PeLog) =>
+      let log := qeLog t a root c drop;
+      let trace := qeTrace t a root c drop (qtStep d gvAll root dev irq send);
+      let ok := qvClean t a root c drop v n trace (qvPay right t a v root c n go);
+      let ready := plReady t a root c log n ok;
+      let agree := qeAgree t a root c drop (qeUse t a root c drop trace);
+      let yesL := qvGranted d g root dev irq send c drop n agree pay;
+      let yesR := prLive d root dev irq send c log n ready;
+      let eqL := qiEqual left t a root c drop n agree yesL;
+      let eqR := qiEqual right t a root c drop n agree yesR;
+      let A := QvTick right t a root c drop n;
+      let B := QvPass right a root c drop n;
+      let C := QvLocked d root dev irq send c drop n;
+      let D := QvBoth left right a root c drop n;
+      @and_intro A (And B (And C D)) (qvTick right t a root c drop n trace yesR)
+        (@and_intro B (And C D) (qvPass right t a root c drop n eqR ok)
+          (@and_intro C D (qvGate d root dev irq send c drop n ready)
+            (qvBoth left right t a root c drop n eqL eqR)))

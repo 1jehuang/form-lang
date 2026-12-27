@@ -1,0 +1,52 @@
+import YardstickLane
+import YardstickWrite
+import YardstickMark
+import YardstickGap
+import YardstickSame
+import YardstickCells
+import YardstickHeld
+
+theorem ypGood (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (grant : YmPositive d i s bill a v c step run)
+    (law : YoLaw d i s bill a v c step run) (access : YhAccess (seLink gePC i) s a v c (yjRead run)) : YpGood d i s bill a v c step run :=
+  let b := ycTest (seLink gePC i) s a v c;
+  fun (h p : Nat) (ok : Holds (b h)) (diff : YeDelta s c h p) =>
+    let mask := Holds (yoMask a b run h p);
+    let writer := ypWrite d i s bill a v c step run h p (ypLane d i s bill a v c step run h p) (grant h ok) (access h p diff);
+    let ticket := ypMark d i s bill a v c step run h p ok writer;
+    @and_intro mask (YpWrite d i s bill a v c step run h p)
+      (mpr mask (YoMark d i s bill a v c step run h p) (law h p) ticket) writer
+
+theorem ypCases (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (facts : YjFacts d i s bill a v c step run)
+    (access : YhAccess (seLink gePC i) s a v c (yjRead run)) (good : YpGood d i s bill a v c step run) : YpCases d i s bill a v c step run :=
+  let l := seLink gePC i;
+  fun (h p : Nat) (diff : YeDelta s c h p) =>
+    let A := YhPath l s a v c h (yjRead run) p;
+    let B := YpRecord d i s bill a v c step run h p;
+    let C := YpGap l s a v c h;
+    let bit := ycTest l s a v c h;
+    @and_intro A (Or B C) (yhPath l s a v c h (yjRead run) p access diff)
+      (bit_cases bit (Or B C) (fun (ok : Holds bit) => @or_inl B C (good h p ok diff))
+        (fun (miss : Same bit no) => @or_inr B C (ypGap d i s bill a v c step run facts h p diff miss)))
+
+theorem ypIntervals (d : DdFetch) (i : SeImage) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (step : PrEngine) (run : YjTrace) (t : SpStep) (roll : YdSteps) (n k : Nat)
+    (access : YhAccess (seLink gePC i) s a v c (yjRead run)) (good : YpGood d i s bill a v c step run)
+    (cut : YnCut (seLink gePC i) s t a v c roll n k) : YpIntervals d i s bill a v c step run t roll n k :=
+  let l := seLink gePC i;
+  let b := ycTest l s a v c;
+  let A := YdCut roll s c b n k;
+  let B := YnPrefix s t c k;
+  let C := Lt k n -> And (YcFault l s a v c k (a (gvAfter s c k))) (YnTurn l s t a v c k);
+  let screen := @and_left A (And B C) cut;
+  let same := @and_left B C (@and_right A (And B C) cut);
+  let ok := @and_left (PlAll b k) (Lt k n -> Same (b k) no) (ynFirst roll s c b n k screen);
+  fun (j p : Nat) =>
+    let F := YhSafety l s a v c (yjRead run) roll j n p;
+    let G := YpCells d i s bill a v c step run (yhGuard roll c p) j n p;
+    let U := forall (r : Nat), Le r k -> YpCells d i s bill a v c step run (yhRam t c p) j r p;
+    let guarded := ypCells d i s bill a v c step run (yhGuard roll c p) j n p (ypHeld d i s bill a v c step run roll n k screen good p);
+    let prior := fun (r : Nat) (le : Le r k) => ypCells d i s bill a v c step run (yhRam t c p) j r p
+      (fun (h : Nat) (lt : Lt h r) (diff : YhDelta (yhRam t c p) h) =>
+        let bound := le_trans (succ h) r k lt le;
+        good h p (ok h bound) (ypSame s t c k h p same bound diff));
+    @and_intro F (And G U) (yhSafety l s a v c (yjRead run) roll n k access screen j p)
+      (@and_intro G U guarded prior)

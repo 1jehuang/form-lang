@@ -1,0 +1,63 @@
+import YawnPass
+import YawnSpan
+import YawnGap
+import YawnAbort
+import YawnHistory
+import YawnOpen
+import YawnFirst
+
+theorem ynTurn (l : SiImage) (s t : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (h : Nat)
+    (real : YnReal s t a v) (fault : YcFault l s a v c h (a (gvAfter s c h))) : YnTurn l s t a v c h :=
+  let x := gvAfter s c h;
+  let g := gvTest (mdGate v kvRoot) a x;
+  let abort := GvAbort x (gvAfter s c (succ h));
+  let stop := GvStopped x (s x);
+  let same := Eq SpTick (s x) (t x);
+  let gap := YnGap l s a v c h (a x);
+  let L := And (Same g no) (And stop abort);
+  let R := And (Holds g) (And same gap);
+  let S := Holds g -> same;
+  let T := Same g no -> stop;
+  bit_cases g (Or L R)
+    (fun (ok : Holds g) => @or_inr L R (@and_intro (Holds g) (And same gap) ok
+      (@and_intro same gap (@and_left S T (real x) ok)
+        (ynGap l s a v c h (a x) (ynMiss l s a v c h) ok fault))))
+    (fun (bad : Same g no) =>
+      let halt := @and_right S T (real x) bad;
+      @or_inl L R (@and_intro (Same g no) (And stop abort) bad
+        (@and_intro stop abort halt (ynAbort s c h halt))))
+
+theorem ynCut (l : SiImage) (s t : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (roll : YdSteps) (n k : Nat)
+    (real : YnReal s t a v) (cut : YdCut roll s c (ycTest l s a v c) n k) : YnCut l s t a v c roll n k :=
+  let b := ycTest l s a v c;
+  let P := YdCut roll s c b n k;
+  let Q := YnPrefix s t c k;
+  let A := YcFault l s a v c k (a (gvAfter s c k));
+  let B := YnTurn l s t a v c k;
+  let R := Lt k n -> And A B;
+  let first := ynFirst roll s c b n k cut;
+  let fail := Lt k n -> Same (b k) no;
+  let pass := ynPass l s t a v c real;
+  let open := ynPrefix s t c b pass k (@and_left (PlAll b k) fail first) (ynHistory s t c b pass);
+  @and_intro P (And Q R) cut (@and_intro Q R open
+    (fun (lt : Lt k n) =>
+      let fault := ycLost l s a v c k (@and_right (PlAll b k) fail first lt);
+      @and_intro A B fault (ynTurn l s t a v c k real fault)))
+
+def YnLaw : Prop := forall (l : SiImage) (d : DdFetch) (v : LoView) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig),
+  let s := mdRun d (mdGate v kvRoot) kvRoot dev irq send;
+  let t := mdRun d gvAll kvRoot dev irq send;
+  let a := mdAsk d kvRoot dev irq send;
+  YnAudit l s t a v c (ydGuard l d v dev irq send c)
+
+theorem ynLaw : YnLaw :=
+  fun (l : SiImage) (d : DdFetch) (v : LoView) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) =>
+    let p := mdGate v kvRoot;
+    let s := mdRun d p kvRoot dev irq send;
+    let t := mdRun d gvAll kvRoot dev irq send;
+    let a := mdAsk d kvRoot dev irq send;
+    let roll := ydGuard l d v dev irq send c;
+    let test := ycTest l s a v c;
+    let proof := ydCut roll s c test (ydLive l d v dev irq send c) (ydPoint l d v dev irq send c);
+    fun (n : Nat) => ynCut l s t a v c roll n (plFirst test n)
+      (mdOne d p kvRoot dev irq send) (proof n)

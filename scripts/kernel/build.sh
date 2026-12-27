@@ -58,7 +58,7 @@ check_inputs() (
   fi
   # Seal live page and scheduler declarations with their installed proofs.
   if ! access=$(cd "$src/access" && sha256sum -- *.form *.awk check.sh inputs.sha256 | sha256sum) ||
-     [[ ${access%% *} != 9771be6273361dfdd3b3a1ad745df513b7b6e4a94068181d17ca5d7dfa1afd41 ]] ||
+     [[ ${access%% *} != a93f878818f68549c6f1b38ac9e8df75d7cb665fe5a2db02996d9c4ef131533f ]] ||
      ! sha256sum --strict --check --status scripts/kernel/access/inputs.sha256; then
     echo 'Form Kernel: missing or changed access evidence' >&2; exit 1
   fi

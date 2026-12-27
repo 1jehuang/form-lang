@@ -2640,6 +2640,2373 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
                 self.pair('Pageant' + module, proof, owner, *sites[0], more=sites[1:],
                           factory=wires.get(owner), reject='plfNext' if owner == 'PlFirst' else None)
 
+    def test_coherent_snoop_controls(self):
+        # Parenthesize function-valued results in the existing Eq witness.
+        factory = self.quay_factory
+
+        def wire(owner, line, params, expected):
+            head, body = line.split(':=', 1)
+            prefix, result = head.rsplit(' : ', 1)
+            if '->' in result:
+                line = f'{prefix} : ({result.strip()}) :={body}'
+            return factory(owner, line, params, expected)
+
+        self.quay_factory = wire
+        self.addCleanup(delattr, self, 'quay_factory')
+        pair = self.pair
+        cell = ('(quAny : LoView -> Nat -> Bit) (pwAt : Nat -> Nat -> Nat)',
+                'quAny (fun (i : Nat) => beq (pwAt b i) y) eight')
+        chain = ('(awAddr : (W64 -> Nat) -> Nat -> Nat -> Nat -> Nat) '
+                 '(awFrame : (W64 -> Nat) -> Nat -> Nat) (quCell : Nat -> Nat -> Bit)',
+                 '''natRec (fun (n : Nat) => Nat -> Nat -> Bit) (fun (a s : Nat) => no)
+    (fun (n : Nat) (next : Nat -> Nat -> Bit) (a s : Nat) =>
+      let b := awAddr lit p a s;
+      orB (quCell b y) (next (awFrame lit (x b (lit 0x0))) (natSub s (lit 0x9))))''')
+        bus = ('(orB : Bit -> Bit -> Bit) (maMemory : SpMap -> SpMap) (gmRead : SpMap -> AvMem) (alLit : W64 -> Nat) '
+               '(awNoCreate : Nat -> AvMem -> Nat -> Nat) (quCell : Nat -> Nat -> Bit) '
+               '(quChain : (W64 -> Nat) -> AvMem -> Nat -> Nat -> Nat -> Nat -> Nat -> Bit) '
+               '(awFrame : (W64 -> Nat) -> Nat -> Nat)',
+               'let x := gmRead (maMemory m); orB (quCell (awNoCreate r x p) y) '
+               '(quChain alLit x p y four (awFrame alLit r) (alLit 0x27))')
+        hit = ('(quAny : LoView -> Nat -> Bit) (quBus : Nat -> SpMap -> Nat -> Nat -> Bit) '
+               '(meWrite : MeTag -> Nat -> Nat)',
+               'gvRec (fun (q : GvAsk) => Bit) no (fun (t : MeTag) (a d k : Nat) => '
+               'quAny (fun (i : Nat) => quBus r m p (loc (add d i))) (meWrite t k))')
+        pair('QuarkMark', 'quMark', 'quAny', 'orB prev (f i)', 'f i',
+             more=(('f i', 'f zero'),))
+        pair('QuarkMark', 'quFind', 'quAny', ') no', ') yes',
+             more=(('f i', 'f (succ i)'),))
+        pair('QuarkCell', 'quIn', 'quCell', 'pwAt b i', 'pwAt b zero', cell,
+             more=(('eight', 'four'),))
+        pair('QuarkCell', 'quOut', 'quCell', 'pwAt b i', 'pwAt y i', cell,
+             more=(('eight', '(succ eight)'),))
+        pair('QuarkAncestors', 'quTip', 'quChain', 'x b', 'x a', chain,
+             more=(('lit 0x9', 'lit 0x8'),))
+        pair('QuarkChildren', 'quTop', 'quChain', 'lit p a s', 'lit y a s', chain,
+             more=(('quCell b y', 'quCell a y'),))
+        pair('QuarkPath', 'quInPath', 'quBus', 'awNoCreate r x p', 'awNoCreate r x y', bus,
+             more=(('four', '(succ four)'),))
+        pair('QuarkPath', 'quOutPath', 'quBus', 'awFrame alLit r', 'awFrame alLit p', bus,
+             more=(('0x27', '0x1e'),))
+        pair('QuarkDetect', 'quHitIn', 'quHit', 'add d i', 'add a i', hit,
+             more=(('loc (add d i)', 'loc d'),))
+        pair('QuarkReport', 'quHitOut', 'quHit', 'loc (add d i)', 'add d i', hit,
+             more=(('meWrite t k', 'k'),))
+        pair('QuarkFrame', 'quStable', 'pwAt', 'zero) i', 'zero) zero',
+             ('(maFlat : Nat -> Nat) (add : Nat -> Nat -> Nat)', 'maFlat (add (add b zero) i)'))
+        pair('QuarkProof', 'quLaw', 'quHit', 'quBus r m p', 'quBus r loc p', hit)
+
+    def test_coherent_bus(self):
+        self.pair('QuickDrop', 'qrMove', 'QrSlots', 'loc (add a i)', 'loc i',
+                  more=(('f (add a i)', 'f i'), ('Lt i n', 'Lt i a')), reject='qrmAny')
+        self.pair('QuickScatter', 'qrStore', 'mbScatter', 'out j', 'm j',
+                  more=(('loc j', 'loc i'), ('upd prior', 'upd m')))
+
+        # Concrete mismatches expand the address and execution recursors past
+        # budget. Check the same operand wiring before specializing the helpers.
+        cpu = ('(gaRam : SpConfig -> SpMap) (mdInput : Nat -> SpConfig -> SpConfig) (gePC : Nat) '
+               '(vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+               '(mdLock : SxPermit -> SpConfig -> SxPermit) (pxPack : SpMap -> SpMap -> GvAsk -> Bit -> SpTick -> SpTick) '
+               '(pbRead : SpMap -> SpMap -> SpMap) (gvPass : SxPermit -> SpConfig -> GvAsk -> Bit) '
+               '(pxLinked : SpMap -> Nat -> SiImage -> SxPermit -> GxDevice -> '
+               '(SpConfig -> Bit) -> GxInterrupt -> SpConfig -> SpTick)',
+               'fun (u : SpMap) (c : SpConfig) => let m := gaRam c; '
+               'let x := mdInput (gxPublic Nat root c) c; let q := vsProbe d gePC dev irq send x; '
+               'pxPack u m q (gvPass g c q) (pxLinked (pbRead u m) gePC (d gePC x) (mdLock g c) dev irq send x)')
+        for module, proof, owner, factory, sites in (
+            ('Read', 'qrLoad', 'pbRead', ('(pbLoc : SpMap -> SpMap)', 'fun (a : Nat) => m (pbLoc u a)'), (
+                ('pbLoc u', 'pbLoc m'), ('m (pbLoc', 'u (pbLoc'))),
+            ('Goal', 'qrLoc', 'pbLoc', (
+                '(adRegion : Nat -> Bit) (aiBase maOffset maFlat paFrame : Nat -> Nat)',
+                'fun (a : Nat) => pick Nat (adRegion a) (add (paFrame (u (aiBase a))) (maOffset a)) (maFlat a)'), (
+                ('aiBase a', 'a'), ('maOffset a', 'a'), ('maFlat a', 'zero'))),
+            ('Slots', 'qrLanes', 'QrWord', (
+                '(paTouch : Nat -> GvAsk -> Bit) (paWord : Nat -> SpMap -> Nat -> Nat)',
+                'forall (p : Nat), Holds (paTouch p q) -> Eq Nat (u p) (paWord r m p)'), (
+                ('u p', 'm p'), ('r m p', 'r u p'))),
+            ('Proof', 'qrBus', 'PbData', (
+                '(meRead meWrite : MeTag -> Nat -> Nat) (pbRead : SpMap -> SpMap -> SpMap) '
+                '(maRead maReal : Nat -> SpMap -> SpMap) (pbLoc : SpMap -> SpMap) '
+                '(srLoad : SpMap -> Nat -> Nat -> Nat) (mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> SpMap)',
+                'let n := meRead t k; let e := meWrite t k; '
+                'And (Eq Nat (srLoad (pbRead u m) a n) (srLoad (maRead r m) a n)) '
+                '(forall (out : SpMap), Eq SpMap (mbScatter (pbLoc u) m out d e) (mbScatter (maReal r m) m out d e))'), (
+                ('m) a n) (srLoad', 'm) d n) (srLoad'), ('m out d e) (mbScatter', 'm out a e) (mbScatter'))),
+            ('Goal', 'qrGate', 'qrCPU', cpu, (
+                ('pxPack u m', 'pxPack m m'), ('pbRead u m', 'pbRead m m'))),
+            ('Issue', 'qrData', 'qrCPU', cpu, (
+                ('gvPass g c q', 'yes'), ('mdLock g c', 'g'))),
+            ('Proof', 'qrTick', 'qrCPU', cpu, (
+                ('pxPack u m', 'pxPack u u'), ('pbRead u m', 'pbRead u u'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Quick' + module, proof, owner, *sites[0], factory, more=sites[1:])
+
+    def test_coherent_mask_controls(self):
+        # Direct mismatches outside qtFlag exhausted conversion fuel. Check
+        # operand wiring symbolically in each complete, checked proof slice.
+        class MaskControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                for result in ('Nat -> LoView', 'GvAsk -> LoView', 'GvAsk -> SpMap'):
+                    line = line.replace(f' : {result} :=', f' : ({result}) :=')
+                return super().quay_factory(owner, line, params, expected)
+
+        control = MaskControl()
+        control.work, control.cut = self.work, self.cut
+        wiring = {
+            'qtMarks': (
+                '(qtAdd : Nat -> SpMap -> Nat -> LoView -> LoView) (add : Nat -> Nat -> Nat)',
+                'natRec (fun (n : Nat) => LoView) (fun (p : Nat) => no) '
+                '(fun (j : Nat) (prior : LoView) => qtAdd r m (loc (add d j)) prior)'),
+            'qtAdd': (
+                '(quBus : Nat -> SpMap -> Nat -> Nat -> Bit) (orB : Bit -> Bit -> Bit)',
+                'fun (p : Nat) => orB (prior p) (quBus r m p y)'),
+            'qtHits': (
+                '(qtMarks : Nat -> SpMap -> SpMap -> Nat -> Nat -> LoView) (meWrite : MeTag -> Nat -> Nat)',
+                'gvRec (fun (q : GvAsk) => LoView) (fun (p : Nat) => no) '
+                '(fun (t : MeTag) (a d k : Nat) => qtMarks r m loc d (meWrite t k))'),
+            'mbWrite': (
+                '(mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> SpMap) '
+                '(maReal : Nat -> SpMap -> SpMap) (meWrite : MeTag -> Nat -> Nat)',
+                'gvRec (fun (q : GvAsk) => SpMap) m (fun (tag : MeTag) (src dst k : Nat) => '
+                'mbScatter (maReal r m) m out dst (meWrite tag k))'),
+            'mdOut': (
+                '(mdPut : SpMap -> SpConfig -> SpConfig) (mbWrite : Nat -> SpMap -> SpMap -> GvAsk -> SpMap) '
+                '(gaRam : SpConfig -> SpMap)',
+                'mdPut (pick SpMap pass (mbWrite r m (gaRam d) q) m) d'),
+            'prWord': (
+                '(paWord : Nat -> SpMap -> SpMap) (gaRam : SpConfig -> SpMap)',
+                'paWord (gxPublic Nat root x) (gaRam x)'),
+            'qtBlock': (
+                '(qtFlag : Nat -> Nat -> LoView -> LoView) (qtHits : Nat -> SpMap -> SpMap -> GvAsk -> LoView)',
+                'qtFlag r next (qtHits r m loc q)'),
+            'qeBlock': (
+                '(qtBlock : Nat -> SpMap -> SpMap -> GvAsk -> Nat -> LoView) '
+                '(ocRoot : GxPublic Nat -> SpConfig -> Nat) (nsPost : SpConfig -> SpTick -> SpConfig)',
+                'qtBlock (ocRoot root x) (gaRam x) loc q (ocRoot root (nsPost x z))'),
+            'mdIssue': (
+                '(mdPack : Nat -> SpMap -> GvAsk -> Bit -> SpTick -> SpTick) '
+                '(vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+                '(mdInput : Nat -> SpConfig -> SpConfig) (gePC : Nat) (gvPass : SxPermit -> SpConfig -> GvAsk -> Bit)',
+                'let x := mdInput r c; let q := vsProbe d gePC dev irq send x; '
+                'mdPack r (gaRam c) q (gvPass p c q) (ddStream d gePC (mdLock p c) dev irq send x)'),
+        }
+        for module, proof, owner, sites in (
+            ('Rows', 'qtRows', 'qtMarks', (
+                ('=> no', '=> yes'), ('add d j', 'add d (succ j)'))),
+            # Drop earlier physical hits, ignore the final site, or test the wrong line.
+            ('View', 'qtView', 'qtAdd', (
+                ('prior p', 'no'), ('quBus r m p y', 'no'), ('p y)', 'y p)'))),
+            ('View', 'qtBits', 'qtHits', (
+                ('loc d', 'loc a'), ('meWrite t k', 'k'))),
+            ('Mask', 'qtMove', 'qtHits', (
+                ('=> no', '=> yes'), ('loc d', 'loc (succ d)'))),
+            ('Exact', 'qtHit', 'qtHits', (('r m loc d', 'r m m d'),)),
+            ('Flag', 'qtOff', 'qtFlag', (
+                ('beq r next', 'beq r r'), ('hit p', 'no'))),
+            ('Flag', 'qtOn', 'qtFlag', (('notB (beq r next)', 'beq r next'),)),
+            ('Free', 'qtWrite', 'mbWrite', (
+                ('SpMap) m', 'SpMap) out'), ('out dst', 'out src'))),
+            ('Pack', 'qtPack', 'mdOut', (
+                ('q) m)', 'q) (gaRam d))'), ('SpMap pass', 'SpMap yes'))),
+            ('Root', 'qtRoot', 'prWord', (('gxPublic Nat root x', 'zero'),)),
+            ('Proof', 'qtExact', 'qtBlock', (
+                ('r next', 'r r'), ('m loc q', 'm loc gvSkip'))),
+            ('Proof', 'qtSave', 'qeBlock', (
+                ('nsPost x z', 'x'), ('loc q', 'loc gvSkip'))),
+            ('Proof', 'qtStep', 'mdIssue', (
+                ('gvPass p c q', 'yes'), ('gvPass p c q', 'no'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                control.pair('Quota' + module, proof, owner, *sites[0], wiring.get(owner), more=sites[1:])
+
+    def test_coherent_time(self):
+        for module, proof, owner, sites in (
+            ('Free', 'qeFree', 'qePlus', (
+                ('block p', 'voluntary p'), ('block p', 'block (succ p)'))),
+            ('Path', 'qePath', 'QeLink', (
+                ('keep k p', 'keep p k'), ('word (succ k)', 'word k'))),
+            ('Path', 'qePath', 'PeKept', (
+                ('Le j k', 'Lt j k'), ('Lt k n', 'Le k n'))),
+            ('Read', 'qeRead', 'peRead', (
+                ('keep word k p)', 'keep word p k)'), ('(word k p)', '(word p k)'))),
+            ('Quiet', 'qeQuiet', 'PeFill', (
+                ('Miss ask keep j', 'Miss ask keep n'), ('keep p j n', 'keep p n j'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                consumer = {'qePlus': 'qefPlus', 'peRead': 'peBorn'}.get(owner)
+                self.pair('Quench' + module, proof, owner, *sites[0], more=sites[1:], reject=consumer)
+
+    def test_coherent_time_wiring(self):
+        # Concrete time shifts unfold the entire machine on mismatch. Keep
+        # the timeline symbolic and specialize back in each real closure.
+        after = '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+        self.pair('QuenchActive', 'qePair', 'qeReal', 'ocRoot root x', 'succ (ocRoot root x)',
+                  factory=('(maReal : Nat -> SpMap -> SpMap)', 'maReal (ocRoot root x) (gaRam x)'))
+
+        for module, proof, old, new in (
+            ('Time', 'qeNext', 't c k', 't c (succ k)'),
+            ('Active', 'qeAgree', 'gaRam x', 'gaRam c'),
+            ('Proof', 'qeLink', 'root x', 'root c'),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Quench' + module, proof, 'ptWord', old, new, factory=(
+                    after + '(paWord : Nat -> SpMap -> SpMap) (gaRam : SpConfig -> SpMap) '
+                    '(ocRoot : GxPublic Nat -> SpConfig -> Nat)',
+                    'fun (k : Nat) => let x := gvAfter t c k; paWord (ocRoot root x) (gaRam x)'))
+
+        for module, proof, old, new in (
+            ('Data', 'qeTick', 'ptAsk t a c', 'drop'),
+            ('Proof', 'qeFresh', 't c) drop', 't c) (ptAsk t a c)'),
+            ('Proof', 'qeTrace', 'ptKill t c', 'ptAsk t a c'),
+            ('Proof', 'qeUse', 'ptAsk t a c', 'ptKill t c'),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Quench' + module, proof, 'ptRead', old, new, factory=(
+                    '(SpStep GvProbe SpConfig PeLog PeRam : Type) (GxPublic : Type -> Type) '
+                    '(ptWord : SpStep -> GxPublic Nat -> SpConfig -> PeRam) '
+                    '(peRead : PeLog -> PeLog -> PeRam -> PeRam) (peKeep : PeLog -> PeLog -> PeLog) '
+                    '(ptAsk : SpStep -> GvProbe -> SpConfig -> PeLog) (ptKill : SpStep -> SpConfig -> PeLog)',
+                    'peRead (ptAsk t a c) (peKeep (ptKill t c) drop) (ptWord t root c)'))
+
+    def test_coherent_steps(self):
+        # Direct negative conversion unfolds the machine until budget exhaustion.
+        # Check each real proof again at the specialization, then vary only wiring.
+        class StepControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                # Eq takes the entire applied observer type as its first argument.
+                lifted = super().quay_factory(owner, line, params, expected)
+                return re.sub(r'Eq PrObserve (A|SpMap) ', r'Eq (PrObserve \1) ', lifted)
+
+        check = StepControl()
+        check.subTest = self.subTest
+        check.work, check.cut = self.work, self.cut
+        read = ('(shFinal : SpHistory -> SpConfig) (prWord : GxPublic Nat -> SpConfig -> SpMap) '
+                '(prSelect : LoView -> SpMap -> SpMap -> SpMap) ')
+        for module, proof, owner, params, expected, sites in (
+            ('QuietMask', 'qiMask', 'qeBlock',
+             '(qtBlock : Nat -> SpMap -> SpMap -> GvAsk -> Nat -> LoView) '
+             '(ocRoot : GxPublic Nat -> SpConfig -> Nat)',
+             'qtBlock (ocRoot root x) (gaRam x) loc q (ocRoot root (nsPost x z))', (
+                 ('(nsPost x z)', 'x'), ('(gaRam x) loc', '(gaRam x) (gaRam x)'))),
+            ('QuietCycle', 'qiMore', 'qiDo',
+             read + '(qiCycle : GvProbe -> GxPublic Nat -> forall (B: Type), PrObserve B -> SpHistory -> LoView -> SpMap -> Nat -> SpTick -> LoView -> B) '
+             '(qeExtra : GxPublic Nat -> SpConfig -> GvAsk -> SpTick -> SpMap -> LoView -> LoView) '
+             '(pbLoc : SpMap -> SpMap)',
+             'fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => '
+             'let x := shFinal h; let u := prSelect hot data (prWord root x); let z := step u x; '
+             'qiCycle a root A see h hot data bill z (qeExtra root x (a x) z (pbLoc u) (drop k))', (
+                 ('step u x', 'step data x'), ('step u x', 'step (prWord root x) x'),
+                 ('pbLoc u', 'pbLoc data'), ('pbLoc u', 'u'),
+                 ('drop k', 'drop zero'), ('(drop k)', 'hot'),
+                 ('hot data bill', 'hot u bill'), ('hot data bill', 'hot data zero'))),
+            ('QuietCycle', 'qiMore', 'prCycle',
+             '(shFinal : SpHistory -> SpConfig) (pnAsk : GvAsk -> LoView) (add : Nat -> Nat -> Nat) '
+             '(prAppend : SpHistory -> SpConfig -> SpTick -> SpHistory) '
+             '(prHot : LoView -> LoView -> LoView -> LoView) '
+             '(prData : LoView -> LoView -> LoView -> SpMap -> SpMap -> SpMap) '
+             '(prMiss : LoView -> LoView -> LoView) (pnCount : LoView -> Nat -> Nat) '
+             '(asTop : Nat) (pvKill : SpConfig -> SpTick -> LoView) (prWord : GxPublic Nat -> SpConfig -> SpMap) ',
+             'let x := shFinal h; let ask := pnAsk (a x); '
+             'let keep := fun (p : Nat) => notB (orB (pvKill x z p) (drop k p)); '
+             'see (prAppend h x z) (prHot ask keep hot) (prData ask keep hot data (prWord root x)) '
+             '(add bill (pnCount (prMiss ask hot) asTop))', (
+                 ('prAppend h x z', 'h'), ('prMiss ask hot', 'prMiss hot ask'),
+                 ('add bill', 'add zero'), ('prHot ask keep hot', 'prHot ask hot hot'),
+                 ('prData ask keep hot', 'prData ask keep ask'))),
+            ('QuietLaw', 'qiLaw', 'QiCycle',
+             '(prOracle : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> forall (B: Type), Nat -> PrObserve B -> B) '
+             '(qeLog : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> PeLog) '
+             '(qiDo : PrEngine -> GvProbe -> GxPublic Nat -> PeLog -> Nat -> '
+             'forall (A: Type), PrObserve A -> PrObserve A)',
+             'let run := prOracle t a root c (qeLog t a root c drop); '
+             'forall (A : Type) (see : PrObserve A), Eq A (run A k (qiDo step a root drop k A see)) '
+             '(run A (succ k) see)', (
+                 ('drop k A', 'drop zero A'), ('(succ k)', 'k'))),
+            ('QuietProof', 'qiEqual', 'qiCycle',
+             '(prCycle : GvProbe -> GxPublic Nat -> PeLog -> Nat -> forall (A: Type), '
+             'PrObserve A -> SpHistory -> LoView -> SpMap -> Nat -> SpTick -> A)',
+             'prCycle a root (fun (i : Nat) => mask) zero A see h hot data bill z', (
+                 ('=> mask', '=> hot'), ('hot data bill', 'hot data (succ bill)'))),
+            ('QuietProof', 'qiWindow', 'qiRead',
+             read + '(gaRam : SpConfig -> SpMap)',
+             'fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => '
+             'prSelect hot data (prWord root (shFinal h))', (
+                 ('prSelect hot data', 'prSelect hot (gaRam (shFinal h))'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                check.pair(module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_coherent_snapshots(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct conversion of mismatched snapshots exhausts the checker.
+        # Check the same bodies against symbolic port equations first.
+        class SnapshotControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                line = re.sub(r' : (PrObserve \w+) :=', r' : (\1) :=', line)
+                return super().quay_factory(owner, line, params, expected)
+
+        control = SnapshotControl()
+        control.work, control.cut = self.work, self.cut
+        observe = 'fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => '
+        select = ('(prSelect : LoView -> SpMap -> SpMap -> SpMap) '
+                  '(prWord : GxPublic Nat -> SpConfig -> SpMap) ')
+        final = '(shFinal : SpHistory -> SpConfig)'
+        wiring = {
+            'prOracle': ('(spRun : SpStep -> Nat -> SpConfig -> SpHistory) '
+                         '(ptAsk : SpStep -> GvProbe -> SpConfig -> PeLog) '
+                         '(ptKill : SpStep -> SpConfig -> PeLog) '
+                         '(peKeep peHot : PeLog -> PeLog -> PeLog) '
+                         '(ptWord : SpStep -> GxPublic Nat -> SpConfig -> PeRam) '
+                         '(peBits : PeLog -> PeLog -> PeRam -> PeRam) '
+                         '(pnBill : PeLog -> PeLog -> Nat -> Nat)',
+                         'let ask := ptAsk t a c; let keep := peKeep (ptKill t c) drop; '
+                         'see (spRun t k c) (peHot ask keep k) (peBits ask keep (ptWord t root c) k) '
+                         '(pnBill ask keep k)'),
+            'prPrice': ('', observe + 'bill'),
+            'qiValid': ('', observe + 'hot'),
+            'qiData': ('', observe + 'data'),
+            'qiRead': (select + final, observe + 'prSelect hot data (prWord root (shFinal h))'),
+            'qiProbe': (final, observe + 'a (shFinal h)'),
+            'qiRoot': ('(ocRoot : GxPublic Nat -> SpConfig -> Nat)', observe + 'ocRoot root (shFinal h)'),
+            'prIssue': (select + final, observe + 'let x := shFinal h; step (prSelect hot data (prWord root x)) x'),
+            'pbLoc': ('(aiBase maOffset maFlat paFrame : Nat -> Nat) (add : Nat -> Nat -> Nat) '
+                      '(adRegion : Nat -> Bit)', 'fun (a : Nat) => pick Nat (adRegion a) '
+                      '(add (paFrame (u (aiBase a))) (maOffset a)) (maFlat a)'),
+        }
+        for module, proof, owner, old, first, second in (
+            ('History', 'qiHistory', 'prOracle', 'spRun t k c', 'spRun t (succ k) c', 'spRun t zero c'),
+            ('History', 'qiCost', 'prPrice', '=> cost', '=> zero', '=> succ cost'),
+            ('Lines', 'qiHot', 'qiValid', '=> hot', '=> fun (p : Nat) => no',
+             '=> fun (p : Nat) => hot (succ p)'),
+            ('Lines', 'qiBits', 'qiData', '=> data', '=> fun (p : Nat) => bill',
+             '=> fun (p : Nat) => data (succ p)'),
+            ('Lines', 'qiLines', 'qiRead', 'prSelect hot data (prWord root (shFinal h))',
+             'data', 'prWord root (shFinal h)'),
+            ('Probe', 'qiAsk', 'qiProbe', 'a (shFinal h)', 'gvSkip',
+             'a (spFold SpConfig (fun (c : SpConfig) => c) '
+             '(fun (c : SpConfig) (b : Bit) (t : MeTag) (xs : NList) (k : Nat) (d : SpConfig) => c) h)'),
+            ('Probe', 'qiRootAt', 'qiRoot', 'ocRoot root (shFinal h)', 'bill', 'data bill'),
+            ('Probe', 'qiIssue', 'prIssue', 'prSelect hot data (prWord root x)',
+             'data', 'prWord root x'),
+            ('Slots', 'qiSlot', 'pbLoc', 'u (aiBase a)', 'u a', 'u (aiBase (succ a))'),
+            ('Proof', 'qiStore', 'qiRead', 'prSelect hot data',
+             'prSelect hot (fun (p : Nat) => data (succ p))',
+             'prSelect (fun (p : Nat) => hot (succ p)) data'),
+            ('Proof', 'qiState', 'prPrice', '=> cost', '=> data cost', '=> data zero'),
+        ):
+            with self.subTest(proof=proof):
+                control.pair('Quiet' + module, proof, owner, old, first,
+                             factory=wiring[owner], more=((old, second),))
+
+    def test_coherent_join_controls(self):
+        for module, proof, old, new in (
+            ('Link', 'qvGate', 'log n h k lt', 'log n h n lt'),
+            ('Test', 'qvPass', 'yesbits k s', 'yesbits n s'),
+            ('Common', 'qvBoth', 'x k bound', 'x n bound'),
+            ('Old', 'qvPair', 'y k h', 'y n h'),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Quiver' + module, proof, 'theorem ' + proof, old, new)
+
+    def test_coherent_join_wiring(self):
+        # Mismatched machine states exhaust direct conversion. Lift only the
+        # selected operand from the checked slice, keeping its consumer live.
+        class JoinControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                context, binders, args, kind, wrong = params
+                operand = expected if context.replace('@', expected) in line else wrong
+                site = context.replace('@', operand)
+                self.assertEqual(line.count(site), 1)
+                helper = f'def qvcArg {binders} : {kind} := {operand}\n\n'
+                wired = line.replace(site, context.replace('@', f'(qvcArg {args})'))
+                return super().quay_factory('qvcArg', helper, '', expected) + wired
+
+        control = JoinControl()
+        control.work, control.cut = self.work, self.cut
+        shifted = '(fun (j : Nat) => drop (succ j))'
+        for module, proof, context, kind, args, old, new in (
+            ('Granted', 'qvGranted', 'agree @)', 'Nat', 'k n', 'k', 'n'),
+            ('Granted', 'qvGranted', 'qrTick d @ root', 'SxPermit', 'g', 'g', 'gvAll'),
+            ('NoLoss', 'qvQuiet', 'trace) @', 'Nat', 'n', 'n', '(succ n)'),
+            ('Open', 'qvPay', 'PwRoots t root c @', 'Nat', 'n', 'n', '(succ n)'),
+            ('NoLoss', 'qvClean', 'drop @ trace', 'Nat', 'n', 'n', '(succ n)'),
+            ('NoLoss', 'qvClean', 'c @) pay', 'PeLog', 'drop', 'drop', shifted),
+            ('Link', 'qvGate', 'send @) (prLive', 'SpConfig', 'x c', 'x', 'c'),
+            ('Test', 'qvPass', 'plFirst b @;', 'Nat', 'n', 'n', '(succ n)'),
+            ('Common', 'qvBoth', 'qiRun @ a root c drop A k see;', 'PrEngine', 'right left', 'right', 'left'),
+            ('Old', 'qvPair', 'y k h A @)', '(PrObserve A)', 'see', 'see',
+             '(fun (z : SpHistory) (b : LoView) (m : SpMap) (i : Nat) => see z b m (succ i))'),
+            ('Proof', 'qvTick', 'drop @ eq old', 'Nat', 'n', 'n', '(succ n)'),
+            ('Proof', 'qvAll', '=> live @)', 'Nat', 'k n', 'k', 'n'),
+            ('Proof', 'qvEach', 'go) @;', 'Nat', 'n', 'n', '(succ n)'),
+            ('Proof', 'qvTrace', 'drop @);', 'Nat', 'n', 'n', '(succ n)'),
+            ('Join', 'qvJoin', 'qvBoth @ right', 'PrEngine', 'left right', 'left', 'right'),
+            ('Join', 'qvJoin', 'drop @ ready', 'Nat', 'n', 'n', '(succ n)'),
+            ('Join', 'qvJoin', 'c @ trace);', 'PeLog', 'drop', 'drop', shifted),
+        ):
+            with self.subTest(proof=proof, context=context):
+                binders = f'({args} : {kind})'
+                if kind == '(PrObserve A)':
+                    binders = '(A : Type) ' + binders
+                    args = 'A ' + args
+                control.pair('Quiver' + module, proof, 'theorem ' + proof,
+                             context.replace('@', old), context.replace('@', new),
+                             factory=((context, binders, args, kind, new), old))
+
+    def test_coherent_public_controls(self):
+        for module, proof, owner, old, new in (
+            ('More', 'qwEach', 'theorem qwEach', 'e k (lt_le', 'e n (lt_le'),
+            ('Link', 'qwMatch', 'theorem qwMatch', 'h k le', 'h n le'),
+            ('Link', 'qwMatch', 'theorem qwMatch', 'e k le', 'e n le'),
+            ('View', 'qwHistory', 'theorem qwHistory', 'eq k (le_refl', 'eq zero (le_refl'),
+            ('View', 'qwPrice', 'theorem qwPrice', 'eq k (le_refl', 'eq zero (le_refl'),
+            ('View', 'qwHot', 'theorem qwHot', 'eq k (le_refl', 'eq zero (le_refl'),
+            ('Blank', 'qwGone', 'qwPlus', 'v p', 'v zero'),
+            ('Blank', 'qwGone', 'qwDrop', 'drop k', 'drop (succ k)'),
+        ):
+            with self.subTest(proof=proof, owner=owner, site=old):
+                self.pair('Quail' + module, proof, owner, old, new)
+
+    def test_coherent_public_wiring(self):
+        # Mismatched machine states exhaust direct conversion. Lift only the
+        # selected operand from the checked slice, keeping its consumer live.
+        class PublicControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                context, binders, args, kind, wrong = params
+                operand = expected if context.replace('@', expected) in line else wrong
+                site = context.replace('@', operand)
+                self.assertEqual(line.count(site), 1)
+                helper = f'def qwcArg {binders} : {kind} := {operand}\n\n'
+                wired = line.replace(site, context.replace('@', f'(qwcArg {args})'))
+                return super().quay_factory('qwcArg', helper, '', expected) + wired
+
+        control = PublicControl()
+        control.work, control.cut = self.work, self.cut
+        # The proposal, not the outcome, triggers eviction even on denial.
+        for module, proof, owner, context, kind, args, old, new in (
+            ('Mask', 'qwMaskEq', 'qwSome', '=> @)', 'Bit', '', 'yes', 'no'),
+            ('Mask', 'qwMaskEq', 'qwSome', 'Bit) @', 'Bit', '', 'no', 'yes'),
+            ('Mask', 'qwMaskEq', 'qwWrite', 'meWrite t @', 'Nat', 'k d', 'k', 'd'),
+            ('Mask', 'qwMaskEq', 'qwWrite', 'Bit) @', 'Bit', '', 'no', 'yes'),
+            ('Mask', 'qwMaskEq', 'qwMask', 'orB (@)', 'Bit', 'q', 'qwWrite q', 'no'),
+            ('Mask', 'qwMaskEq', 'qwMask', 'v @)', 'Nat', 'p r', 'p', 'r'),
+            ('Mask', 'qwMaskEq', 'qwMask', 'beq r @', 'Nat', 'next r', 'next', 'r'),
+            ('One', 'qwAt', 'qwDo', 'drop @)', 'Nat', 'k', 'k', '(succ k)'),
+            ('One', 'qwAt', 'qwDo', 'data @ z', 'Nat', 'bill k', 'bill', 'k'),
+            ('Run', 'qwEqual', 'qwRun', 'Nat) => @)', 'Bit', '', 'no', 'yes'),
+            ('Run', 'qwEqual', 'qwRun', '=> zero) @', 'Nat', '', 'zero', 'one'),
+            ('Run', 'qwEqual', 'qwRun', '=> @) zero', 'Nat', 'p', 'zero', 'p'),
+            ('Keep', 'qwPublic', 'qwExtra', 'root (@)', 'SpConfig', 'x z', 'nsPost x z', 'x'),
+            ('Proof', 'qwRunEq', 'theorem qwRunEq', 'drop @ old eq', 'Nat', 'n', 'n', 'zero'),
+            ('Proof', 'qwEachEq', 'theorem qwEachEq', 'all) h) @', 'Nat', 'n', 'n', 'zero'),
+        ):
+            with self.subTest(proof=proof, owner=owner, context=context):
+                binders = f'({args} : {kind})' if args else ''
+                if args == 'q':
+                    binders = '(q : GvAsk)'
+                if args == 'x z':
+                    binders = '(x : SpConfig) (z : SpTick)'
+                control.pair('Quail' + module, proof, owner,
+                             context.replace('@', old), context.replace('@', new),
+                             factory=((context, binders, args, kind, new), old))
+
+    def test_coherent_clock_controls(self):
+        # Avoid expensive retirement expansion and conversion exhaustion on asks and counts.
+        wires = {
+            'pvKill': ('(andB : Bit -> Bit -> Bit) (pvRetired : SpConfig -> SpTick -> Bit) '
+                       '(pvSite : Nat -> Nat -> Nat -> Bit) (pvPC pvArg : SpConfig -> Nat)',
+                       'fun (p : Nat) => andB (pvRetired c z) (pvSite (pvPC c) (pvArg c) p)'),
+            'ptAsk': ('(paTouch : Nat -> GvAsk -> Bit) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig)',
+                      'fun (k p : Nat) => paTouch p (a (gvAfter t c k))'),
+            'pnPrice': ('(asTop : Nat) (pnCount : LoView -> Nat -> Nat) (peMiss : PeLog -> PeLog -> PeLog)',
+                        'fun (k : Nat) => pnCount (peMiss ask keep k) asTop'),
+        }
+        for module, proof, owner, sites in (
+            ('Post', 'qlNext', 'nsPost', (('=> d)', '=> c)'),)),
+            ('Kill', 'qlKill', 'pvKill', (
+                ('(pvRetired c z)', 'yes'), ('(pvPC c)', '(pvArg c)'),
+                ('(pvArg c) p', '(pvArg c) (succ p)'))),
+            ('Mask', 'qlExtra', 'qwExtra', (
+                ('root x)', 'root (nsPost x z))'), ('(nsPost x z)', 'x'))),
+            ('Probe', 'qlAsk', 'ptAsk', (
+                ('paTouch p', 'paTouch k'), ('t c k', 't c (succ k)'))),
+            ('Lines', 'qlHit', 'peHot', (
+                ('keep n p', 'ask n p'), ('prior p', 'prior n'), ('ask n p', 'ask p n'))),
+            ('Miss', 'qlMiss', 'peMiss', (
+                ('ask k p', 'keep k p'), ('peHot ask keep', 'peHot keep ask'),
+                ('keep k p', 'keep p k'))),
+            ('Price', 'qlPrice', 'pnPrice', (
+                ('ask keep k', 'keep ask k'), ('ask keep k', 'ask keep (succ k)'))),
+            ('Pair', 'qlPair', 'MkMatching', (
+                ('spRun s i e', 'spRun s i c'), ('(a (gvAfter s e i)', '(a (gvAfter s c i)'))),
+            ('Pair', 'qlPair', 'MkDirect', (('s e)', 's c)'),)),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Quilt' + module, proof, owner, *sites[0], wires.get(owner), more=sites[1:])
+
+    def test_coherent_bound_edges(self):
+        for module, proof, owner, sites in (
+            ('Hot', 'qhHot', 'peHot', (
+                ('keep n p', 'keep p n'), ('prior p', 'prior n'), ('ask n p', 'ask p n'))),
+            ('Miss', 'qhMiss', 'peMiss', (
+                ('ask k p', 'ask p k'), ('keep k p', 'keep p k'))),
+            ('More', 'qhZero', 'peNone', (('=> no', '=> yes'),)),
+            ('More', 'qhMore', 'qwDrop', (
+                ('drop k', 'drop zero'), ('t c k', 't c zero'))),
+            ('More', 'qhMore', 'qwPlus', (('orB b (v p)', 'b'),)),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Quake' + module, proof, owner, *sites[0], more=sites[1:])
+
+    def test_coherent_bound_wiring(self):
+        # Specialize each symbolic operand back to its real definition in the
+        # positive closure. Avoid reducing the whole run or unary page range.
+        bill = '(Le : Nat -> Nat -> Prop) (pnPrice : PeLog -> PeLog -> SpMap) (peMiss : PeLog -> PeLog -> PeLog) '
+        bill += '(pnBill : PeLog -> PeLog -> Nat -> Nat)'
+        engine = ('PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> '
+                  'forall (A: Type), Nat -> PrObserve A -> A')
+        for module, proof, owner, params, expected, sites in (
+            ('Keep', 'qhKeep', 'qeLog',
+             '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+             '(qeReal : GxPublic Nat -> SpConfig -> SpMap) '
+             '(qeExtra : GxPublic Nat -> SpConfig -> GvAsk -> SpTick -> SpMap -> LoView -> LoView)',
+             'fun (k : Nat) => let x := gvAfter t c k; qeExtra root x (a x) (t x) (qeReal root x) (drop k)', (
+                 ('drop k', 'drop zero'), ('drop k', 'drop (succ k)'))),
+            ('Total', 'qhTotal', 'pnPrice',
+             '(pnCount : LoView -> Nat -> Nat) (peMiss : PeLog -> PeLog -> PeLog) (asTop : Nat)',
+             'fun (k : Nat) => pnCount (peMiss ask keep k) asTop', (
+                 ('asTop', 'zero'), ('ask keep k', 'ask keep zero'))),
+            ('Witness', 'qhPaid', 'QhPrice', bill,
+             'And (QhSub (peMiss ask x) (peMiss ask y)) (forall (n : Nat), '
+             'And (Le (pnPrice ask x n) (pnPrice ask y n)) (Le (pnBill ask x n) (pnBill ask y n)))', (
+                 ('pnBill ask x n', 'pnBill ask x zero'), ('pnBill ask y n', 'pnBill ask y (succ n)'))),
+            ('Witness', 'qhBounded', 'PnMeasure',
+             bill + ' (PaBase : Nat -> Prop) (Lt : Nat -> Nat -> Prop) '
+             '(asTop : Nat) (PnMiss : PeLog -> PeLog -> PeLog -> Nat -> Prop) '
+             '(ptAsk : SpStep -> GvProbe -> SpConfig -> PeLog) '
+             '(ptKill : SpStep -> SpConfig -> PeLog) (peKeep : PeLog -> PeLog -> PeLog) '
+             '(pnTraffic : SpStep -> GvProbe -> SpConfig -> SpMap) '
+             '(pnSum : SpMap -> Nat -> Nat)',
+             'let ask := ptAsk t a c; let kill := ptKill t c; let keep := peKeep kill drop; '
+             'let traffic := pnTraffic t a c; And (PnMiss ask kill drop n) '
+             '(And (Le (pnBill ask keep n) (pnSum traffic n)) (forall (k : Nat), '
+             'And (Le (pnPrice ask keep k) (traffic k)) (forall (p : Nat), '
+             'Holds (peMiss ask keep k p) -> And (PaBase p) (Lt p asTop))))', (
+                 ('pnBill ask keep n', 'pnBill ask keep zero'), ('pnSum traffic n', 'pnSum traffic (succ n)'))),
+            ('Cost', 'qhExact', 'qhPrice', f'(qiRun : {engine})',
+             'fun (n : Nat) => qiRun step a root c drop Nat n prPrice', (
+                 ('Nat n', 'Nat (succ n)'), ('drop Nat', '(fun (k : Nat) => drop zero) Nat'))),
+            ('Cost', 'qhFull', 'qhBlind', f'(qwRun : {engine})',
+             'fun (n : Nat) => qwRun step a root c drop Nat n prPrice', (
+                 ('Nat n', 'Nat zero'), ('drop Nat', '(fun (k : Nat) => drop (succ k)) Nat'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Quake' + module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_coherent_observed(self):
+        # Concrete observer mismatches unfold the recursive machine. Check
+        # their wiring symbolically after checking the original full slice.
+        # Group applied observer types as one argument to Eq.
+        factory = self.quay_factory
+
+        def wire(owner, line, *args):
+            line = re.sub(r' : (PrObserve \w+) :=', r' : (\1) :=', line, count=1)
+            return factory(owner, line, *args)
+
+        self.quay_factory = wire
+        self.addCleanup(delattr, self, 'quay_factory')
+        observe = 'fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => '
+        final = '(shFinal : SpHistory -> SpConfig)'
+        device = 'GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+        wires = {
+            'QfLow': ('(And : Prop -> Prop -> Prop) '
+                      '(qwRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> '
+                      'forall (A: Type), Nat -> PrObserve A -> A) '
+                      '(QfLogs QfPay : PrEngine -> GvProbe -> GxPublic Nat -> PeLog -> '
+                      'SpConfig -> SpConfig -> Nat -> Prop) '
+                      '(QlPair : SpStep -> GvProbe -> LoView -> SpConfig -> SpConfig -> Prop)',
+                      'And (QlPair t a v c e) (forall (k : Nat), And (LoVisible v '
+                      '(qwRun step a root c drop SpHistory k prHistoryOf) '
+                      '(qwRun step a root e drop SpHistory k prHistoryOf)) '
+                      '(And (QfLogs step a root drop c e k) (QfPay step a root drop c e k)))'),
+            'QfAll': (f'(qrCPU : DdFetch -> SxPermit -> {device}PrEngine) '
+                      f'(mdRun : DdFetch -> SxPermit -> {device}SpStep) '
+                      f'(mdAsk : DdFetch -> {device}GvProbe) '
+                      '(mdGate : LoView -> GxPublic Nat -> SxPermit) '
+                      '(gxPublic : forall (T: Type), GxPublic T -> SpConfig -> T) '
+                      '(seLink : Nat -> SeImage -> SiImage) (gePC : Nat) '
+                      '(GdLoaded : Nat -> SiImage -> SpConfig -> Prop) '
+                      '(QfLow : PrEngine -> SpStep -> GvProbe -> LoView -> SpConfig -> SpConfig -> '
+                      'GxPublic Nat -> PeLog -> Prop) '
+                      '(LoCfg : LoView -> SpConfig -> SpConfig -> Prop)',
+                      'let irq := gxPublic Bit en; let p := mdGate v root; '
+                      'let t := mdRun d p root dev irq send; let a := mdAsk d root dev irq send; '
+                      'forall (c e : SpConfig) (drop : PeLog), LoCfg v c e -> '
+                      'GdLoaded gePC (seLink gePC i) c -> GdLoaded gePC (seLink gePC i) e -> '
+                      'QfLow (qrCPU d p root dev irq send) t a v c e root drop'),
+            'qiProbe': (final, observe + 'a (shFinal h)'),
+            'qfMiss': (final + ' (pnAsk : GvAsk -> LoView) (prMiss : LoView -> LoView -> LoView)',
+                       observe + 'prMiss (pnAsk (a (shFinal h))) hot'),
+            'qiValid': ('(no : Bit)', observe + 'hot'),
+            'qfNow': ('(pnCount : LoView -> Nat -> Nat) (qfMiss : GvProbe -> PrObserve LoView) (asTop : Nat)',
+                      observe + 'pnCount (qfMiss a h hot data bill) asTop'),
+            'qwKeep': ('(qeKeep : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> PeLog) '
+                       '(qwDrop : SpStep -> GvProbe -> SpConfig -> PeLog -> PeLog)',
+                       'qeKeep t a root c (qwDrop t a c drop)'),
+        }
+        for module, proof, owner, sites in (
+            ('QuoitAsk', 'qfAsk', 'qiProbe', (
+                ('a (shFinal h)', 'gvSkip'),)),
+            ('QuoitAsk', 'qfAsk', 'QlPair', (
+                ('(a y)', '(a x)'), ('gvAfter t c k', 'gvAfter t c (succ k)'))),
+            ('QuoitCold', 'qfCold', 'qfMiss', (
+                ('(a (shFinal h))', 'gvSkip'), (') hot', ') (fun (p : Nat) => no)'),
+                ('prMiss (pnAsk (a (shFinal h))) hot', 'prMiss hot (pnAsk (a (shFinal h)))'))),
+            ('QuoitHistory', 'qfTrace', 'QlPair', (
+                ('spRun t k e', 'spRun t k c'), ('spRun t k c', 'spRun t (succ k) c'))),
+            ('QuoitLines', 'qfHot', 'qiValid', (
+                ('=> hot', '=> fun (p : Nat) => hot (succ p)'),
+                ('=> hot', '=> fun (p : Nat) => no'))),
+            ('QuoitPrice', 'qfPay', 'qfNow', (
+                ('asTop', 'bill'), ('asTop', '(succ asTop)'),
+                ('(qfMiss a h hot data bill)', 'hot'),
+                ('pnCount (qfMiss a h hot data bill) asTop', 'bill'))),
+            ('QuoitProof', 'qfLow', 'QfLow', (
+                ('QlPair t a v c e', 'QlPair t a v e c'),
+                ('QlPair t a v c e', 'QlPair t a v c c'))),
+            ('QuiltProof', 'qlKeep', 'QlPair', (
+                ('LoCfg v x y', 'LoCfg v x x'), ('LoTick v (t x) (t y)', 'LoTick v (t y) (t x)'))),
+            ('QuoitProof', 'qfAll', 'QfAll', (
+                ('LoCfg v c e', 'LoCfg v e c'),)),
+            ('QuiltProof', 'qlKeep', 'qwKeep', (
+                ('qwDrop t a c drop', 'qwDrop t a c (fun (k : Nat) => drop (succ k))'),
+                ('(qwDrop t a c drop)', 'drop'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], wires.get(owner), more=sites[1:])
+
+    def test_coherent_order(self):
+        for proof, sites in (
+            ('qhLift', (
+                ('Le w j', 'Le j w'), ('Le x) h', 'Le i) h'),
+                ('Nat i x left', 'Nat j y right'))),
+            ('qhCurve', (
+                ('qhZero drop', 'qhZero peNone'),
+                ('peNone drop (qhZero', 'drop drop (qhZero'),
+                ('drop (qwDrop t a c drop)', 'drop drop'),
+                ('qhMore t a c drop', 'qhMore t a c peNone'))),
+            ('qhBound', (
+                ('qhPaid ask x y', 'qhPaid ask x j'),
+                ('qhPaid ask y z', 'qhPaid ask y k'),
+                ('qhBlind step a', 'qhBlind t a'),
+                ('qhFull step t', 'qhFull t step'),
+                ('qwDrop t a c drop', 'qwDrop t a c n'))),
+            ('qhAll', (
+                ('qwRunEq step t', 'qwRunEq t step'),
+                ('qhCurve t a', 'qhCurve step a'),
+                ('qhBound step t', 'qhBound t step'))),
+            ('qhFast', (
+                ('@and_left (QvRun step t', '@and_left (QvRun t step'),
+                ('QhBound step t', 'QhBound t step'))),
+            ('qhSlow', (
+                ('@and_left (QwRun step t', '@and_left (QwRun t step'),
+                ('@and_right (QvRun step t', '@and_right (QvRun t step'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('QuakeProof', proof, 'theorem ' + proof, *sites[0], more=sites[1:])
+
+    def test_coherent_permissions(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('QueryProof', 'qyGate', 'PbSpan', 'Lt i n', 'Lt i a')
+        self.pair('QueryProof', 'qyShift', 'theorem qyShift',
+                  '@eq_symm SpHistory h (spRun t', '@eq_symm SpHistory h (spRun bill',
+                  more=(('@eq_symm SpTick z (t', '@eq_symm SpTick z (bill'),))
+        # Specialize symbolic operations back to their real bodies in the complete
+        # proof slice. Check operand selection before expanding the machine state.
+        for proof, owner, params, expected, sites in (
+            ('qySlot', 'MaGrant',
+             '(maReal : Nat -> SpMap -> SpMap) (MaBound : LoView -> Nat -> SpMap -> Bit -> Nat -> Prop)',
+             'And (Holds (v (maReal r m j))) (MaBound v r m w j)', (
+                 ('maReal r m j', 'maReal r m r'),
+                 ('MaBound v r m w j', 'MaBound v r m w r'))),
+            ('qySlot', 'QyFresh',
+             '(paWord : Nat -> SpMap -> Nat -> Nat)',
+             'forall (p : Nat), Eq Nat (u p) (paWord r m p)', (
+                 ('paWord r m p', 'paWord r m r'),
+                 ('paWord r m p', 'paWord r u p'))),
+            ('qyGate', 'PbSpan',
+             '(PbGood : Nat -> SpMap -> SpMap -> Bit -> Nat -> Prop) (add : Nat -> Nat -> Nat)',
+             'forall (i : Nat), Lt i n -> PbGood r m u w (add a i)', (
+                 ('add a i', 'add n i'),
+                 ('r m u w (add', 'r u m w (add'))),
+            ('qyPay', 'QyPay',
+             '(PbSpan : Nat -> SpMap -> SpMap -> Bit -> Nat -> Nat -> Prop) (maPay : LoView -> Nat -> '
+             'SpMap -> Bit -> Nat -> Nat -> Bit) (pbBit : SpMap -> Bit -> LoView) (pbCheck : Nat -> '
+             'SpMap -> SpMap -> Bit -> LoView) (lguardSpan : LoView -> Nat -> Nat -> Bit)',
+             'forall (w : Bit) (b n : Nat), Holds (maPay v r m w b n) -> And (PbSpan r m u w b n) (And '
+             '(Holds (lguardSpan (pbBit u w) b n)) (Holds (lguardSpan (pbCheck r m u w) b n)))', (
+                 ('maPay v r m w b n', 'maPay v r m w n b'),
+                 ('pbBit u w', 'pbBit m w'),
+                 ('pbCheck r m u w', 'pbCheck r u m w'))),
+            ('qyTick', 'MkChecked',
+             '(gePC : Nat) (seLink : Nat -> SeImage -> SiImage) (GdLoaded : Nat -> SiImage -> SpConfig '
+             '-> Prop) (mdInput : Nat -> SpConfig -> SpConfig) (GdResident : Nat -> SiImage -> SpConfig '
+             '-> Prop)',
+             'let l := seLink gePC i; let x := mdInput (gxPublic Nat root c) c; And (GdLoaded gePC l c) '
+             '(And (GdResident gePC l x) (And (Eq SiImage (d gePC x) l) (Eq SpTick (s c) (bill c))))', (
+                 ('bill c', 's c'),
+                 ('GdResident gePC l x', 'GdResident gePC l c'))),
+            ('qyAt', 'QyRef',
+             '(MkReceipt : DdFetch -> SeImage -> SpStep -> SpStep -> GxPublic Nat -> SpConfig -> Nat -> '
+             'Prop) (MnIssue : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Prop) (gvAfter '
+             ': SpStep -> SpConfig -> Nat -> SpConfig) (MkStable : LoView -> SpConfig -> SpConfig -> '
+             'Prop)',
+             'let x := gvAfter t c n; And (MkReceipt d i t bill root c n) (And (MkStable v c x) (MnIssue '
+             't a v root x))', (
+                 ('gvAfter t c n', 'gvAfter bill c n'),
+                 ('MkStable v c x', 'MkStable v c c'))),
+            ('qyWide', 'QwRun',
+             '(QwEqual QwMatch : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> '
+             'Nat -> Prop) (qwDrop : SpStep -> GvProbe -> SpConfig -> PeLog -> PeLog) (QvRun : PrEngine '
+             '-> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Prop) (QwLine : SpStep -> '
+             'GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Prop)',
+             'let v := qwDrop t a c drop; And (QvRun step t a root c v) (And (QwLine t a root c drop) '
+             '(forall (n : Nat), And (QwEqual step t a root c drop n) (QwMatch step t a root c drop n)))', (
+                 ('qwDrop t a c drop', 'drop'),
+                 ('QwLine t a root c drop', 'QwLine t a root c v'))),
+            ('qyCurrent', 'QyLive',
+             '(prIssue : PrEngine -> GxPublic Nat -> PrObserve SpTick) (qiRead : GxPublic Nat -> '
+             'PrObserve SpMap) (qeLog : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> PeLog) '
+             '(prOracle : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> forall (A: Type), '
+             'Nat -> PrObserve A -> A) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (QyFresh : Nat '
+             '-> SpMap -> SpMap -> Prop) (gaRam : SpConfig -> SpMap) (ocRoot : GxPublic Nat -> SpConfig '
+             '-> Nat)',
+             'let run := prOracle t a root c (qeLog t a root c drop); And (Eq SpTick (run SpTick n '
+             '(prIssue step root)) (t (gvAfter t c n))) (QyFresh (ocRoot root (gvAfter t c n)) (gaRam '
+             '(gvAfter t c n)) (run SpMap n (qiRead root)))', (
+                 ('run SpTick n', 'run SpTick zero'),
+                 ('run SpMap n', 'run SpMap zero'))),
+            ('qyLive', 'QyLive',
+             '(prIssue : PrEngine -> GxPublic Nat -> PrObserve SpTick) (qiRead : GxPublic Nat -> '
+             'PrObserve SpMap) (qeLog : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> PeLog) '
+             '(prOracle : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> forall (A: Type), '
+             'Nat -> PrObserve A -> A) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (QyFresh : Nat '
+             '-> SpMap -> SpMap -> Prop) (gaRam : SpConfig -> SpMap) (ocRoot : GxPublic Nat -> SpConfig '
+             '-> Nat)',
+             'let run := prOracle t a root c (qeLog t a root c drop); And (Eq SpTick (run SpTick n '
+             '(prIssue step root)) (t (gvAfter t c n))) (QyFresh (ocRoot root (gvAfter t c n)) (gaRam '
+             '(gvAfter t c n)) (run SpMap n (qiRead root)))', (
+                 ('gaRam (gvAfter t c n)', 'gaRam c'),
+                 ('ocRoot root (gvAfter t c n)', 'ocRoot root c'))),
+            ('qyBook', 'QyBook',
+             '(prHistoryOf : PrObserve SpHistory) (prIssue : PrEngine -> GxPublic Nat -> PrObserve '
+             'SpTick) (qiRead : GxPublic Nat -> PrObserve SpMap) (qiRun qwRun : PrEngine -> GvProbe -> '
+             'GxPublic Nat -> SpConfig -> PeLog -> forall (A: Type), Nat -> PrObserve A -> A) (QyAt : '
+             'DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> '
+             'Nat -> SpHistory -> SpTick -> SpMap -> Prop)',
+             'let H := QyAt d i t bill a v root c n; let L := qiRun step a root c drop; let R := qwRun '
+             'step a root c drop; And (H (L SpHistory n prHistoryOf) (L SpTick n (prIssue step root)) (L '
+             'SpMap n (qiRead root))) (H (R SpHistory n prHistoryOf) (R SpTick n (prIssue step root)) (R '
+             'SpMap n (qiRead root)))', (
+                 ('L SpMap', 'R SpMap'),
+                 ('R SpTick', 'L SpTick'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('QueryProof', proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_coherent_receipts(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('QueryRef', 'qyrFirst', 'theorem qyrFirst', '(h n)', '(h (succ n))')
+        # Concrete machine mismatches exhaust the checker. Check each complete
+        # proof again with its predicate specialized from the symbolic body,
+        # then reject operand changes against the independent yqWire contract.
+        for proof, owner, params, expected, sites in (
+            ('qyRef', 'QyRef',
+             '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (MkReceipt : DdFetch -> SeImage '
+             '-> SpStep -> SpStep -> GxPublic Nat -> SpConfig -> Nat -> Prop) (MkStable : LoView '
+             '-> SpConfig -> SpConfig -> Prop) (MnIssue : SpStep -> GvProbe -> LoView -> GxPublic '
+             'Nat -> SpConfig -> Prop)',
+             'let x := gvAfter t c n; And (MkReceipt d i t bill root c n) (And (MkStable v c x) '
+             '(MnIssue t a v root x))',
+             (
+                ('gvAfter t', 'gvAfter bill'),
+                ('gvAfter t c n', 'gvAfter t c (succ n)'),
+                ('i t bill', 'i bill t'),
+                ('v c x', 'v c c'),
+                ('MnIssue t', 'MnIssue bill'),
+                ('root x', 'root c'),
+             )),
+            ('qyBook', 'QyBook',
+             '(prHistoryOf : PrObserve SpHistory) (prIssue : PrEngine -> GxPublic Nat -> '
+             'PrObserve SpTick) (qiRead : GxPublic Nat -> PrObserve SpMap) (qiRun qwRun : '
+             'PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> forall (A: Type), Nat '
+             '-> PrObserve A -> A) (QyAt : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> '
+             'LoView -> GxPublic Nat -> SpConfig -> Nat -> SpHistory -> SpTick -> SpMap -> Prop)',
+             'let H := QyAt d i t bill a v root c n; let L := qiRun step a root c drop; let R := '
+             'qwRun step a root c drop; And (H (L SpHistory n prHistoryOf) (L SpTick n (prIssue '
+             'step root)) (L SpMap n (qiRead root))) (H (R SpHistory n prHistoryOf) (R SpTick n '
+             '(prIssue step root)) (R SpMap n (qiRead root)))',
+             (
+                ('L SpHistory n', 'R SpHistory n'),
+                ('L SpTick n', 'R SpTick n'),
+                ('L SpMap n', 'R SpMap n'),
+                ('R SpHistory n', 'L SpHistory n'),
+                ('R SpTick n', 'L SpTick n'),
+                ('R SpMap n', 'L SpMap n'),
+             )),
+            ('qyBoth', 'QyBoth',
+             '(gePC : Nat) (seLink : Nat -> SeImage -> SiImage) (QhRun : PrEngine -> SpStep -> '
+             'GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Prop) (mdGate : LoView -> GxPublic '
+             'Nat -> SxPermit) (mdRun : DdFetch -> SxPermit -> GxPublic Nat -> GxDevice -> '
+             '(SpConfig -> Bit) -> GxInterrupt -> SpStep) (mdAsk : DdFetch -> GxPublic Nat -> '
+             'GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) (qrCPU : DdFetch -> '
+             'SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+             'PrEngine) (GdLoaded : Nat -> SiImage -> SpConfig -> Prop) (mdLedger : SiImage -> '
+             'LrActions -> SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> '
+             'GxInterrupt -> SpStep) (QyBook : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe '
+             '-> LoView -> GxPublic Nat -> SpConfig -> Nat -> PrEngine -> PeLog -> Prop)',
+             'let irq := gxPublic Bit en; let p := mdGate v root; let t := mdRun d p root dev irq '
+             'send; let bill := mdLedger (seLink gePC i) plan p root dev irq send; let a := mdAsk '
+             'd root dev irq send; let step := qrCPU d p root dev irq send; forall (c : '
+             'SpConfig), GdLoaded gePC (seLink gePC i) c -> forall (drop : PeLog), And (QhRun '
+             'step t a root c drop) (forall (n : Nat), QyBook d i t bill a v root c n step drop)',
+             (
+                ('GdLoaded gePC', 'GdLoaded (succ gePC)'),
+                ('mdLedger (seLink gePC', 'mdLedger (seLink (succ gePC)'),
+                ('i) plan p', 'i) lrDone p'),
+                ('i t bill', 'i bill t'),
+                ('c n step', 'c (succ n) step'),
+             )),
+            ('qyAdapt', 'QyAdapt',
+             '(gePC : Nat) (seLink : Nat -> SeImage -> SiImage) (DdLoads : DdFetch -> SeImage -> '
+             'Prop) (MkLaw : DdFetch -> SeImage -> LrActions -> LoView -> GxPublic Nat -> '
+             'GxDevice -> GxPublic Bit -> GxInterrupt -> Prop) (MiFit : SiImage -> Prop) '
+             '(QyInstall : DdFetch -> SeImage -> LrActions -> Prop)',
+             'forall (d : DdFetch) (i : SeImage) (plan : LrActions), DdLoads d i -> MiFit (seLink '
+             'gePC i) -> (forall (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : '
+             'GxPublic Bit) (send : GxInterrupt), MkLaw d i plan v root dev en send) -> QyInstall '
+             'd i plan',
+             (
+                ('seLink gePC', 'seLink (succ gePC)'),
+                ('QyInstall d i plan', 'QyInstall d i lrDone'),
+             )),
+            ('qyBuild', 'QyBuild',
+             '(QvAll QhAll QyAdapt : Prop)',
+             'QvAll -> And QhAll QyAdapt',
+             (
+                ('And QhAll', 'And QvAll'),
+             )),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('QueryProof', proof, owner, *sites[0], factory=(params, expected),
+                          more=sites[1:])
+
+    def test_coherent_cut_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Preserve the terminal history through j, but issue and bill only before j.
+        for module, proof, sites in (
+            ('Terminal', 'qcEnd', (('SpHistory h f (QcOld', 'SpHistory f h (QcOld'),)),
+            ('Move', 'qcMove', (
+                ('SpMap u p (atN', 'SpMap p u (atN'), ('SpTick z w (fun', 'SpTick w z (fun'),
+                ('SpHistory h f (fun', 'SpHistory f h (fun'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Quorum' + module, proof, 'theorem ' + proof, *sites[0], more=sites[1:])
+
+        # Concrete mismatches unfold the engines past the checker budget. Keep
+        # each real consumer and check the operand wiring parametrically too.
+        for module, proof, owner, params, expected, sites in (
+            ('Book', 'qcLeft', 'QyBook',
+             '(QyAt : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic Nat -> '
+             'SpConfig -> Nat -> SpHistory -> SpTick -> SpMap -> Prop) (And : Prop -> Prop -> Prop) '
+             '(qiRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> forall (A: Type), '
+             'Nat -> PrObserve A -> A) (qwRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> '
+             'PeLog -> forall (A: Type), Nat -> PrObserve A -> A) (prHistoryOf : PrObserve '
+             'SpHistory) (prIssue : PrEngine -> GxPublic Nat -> PrObserve SpTick) (qiRead : GxPublic '
+             'Nat -> PrObserve SpMap)',
+             'let H := QyAt d i t bill a v root c n; let L := qiRun step a root c drop; let R := '
+             'qwRun step a root c drop; And (H (L SpHistory n prHistoryOf) (L SpTick n (prIssue step '
+             'root)) (L SpMap n (qiRead root))) (H (R SpHistory n prHistoryOf) (R SpTick n (prIssue '
+             'step root)) (R SpMap n (qiRead root)))', (
+                 ('L SpHistory n', 'L SpHistory zero'),
+                 ('L SpMap n', 'L SpMap zero'))),
+            ('Old', 'qcOld', 'QyAt',
+             '(And : Prop -> Prop -> Prop) (MkStable : LoView -> SpConfig -> SpConfig -> Prop) '
+             '(spRun : SpStep -> Nat -> SpConfig -> SpHistory) (Eq : forall (A: Type), A -> A -> '
+             'Prop) (shFinal : SpHistory -> SpConfig) (MkChecked : DdFetch -> SeImage -> SpStep -> '
+             'SpStep -> GxPublic Nat -> SpConfig -> Prop) (MnIssue : SpStep -> GvProbe -> LoView -> '
+             'GxPublic Nat -> SpConfig -> Prop) (QyFresh : Nat -> SpMap -> SpMap -> Prop) (QyPay : '
+             'LoView -> Nat -> SpMap -> SpMap -> Prop)',
+             'let x := shFinal h; let r := ocRoot root x; let m := gaRam x; And (Eq SpHistory h '
+             '(spRun bill n c)) (And (MkStable v c x) (And (MkChecked d i t bill root x) (And '
+             '(MnIssue t a v root x) (And (Eq SpTick z (bill x)) (And (QyFresh r m u) (QyPay v r m '
+             'u))))))', (
+                 ('spRun bill', 'spRun t'),
+                 ('z (bill x)', 'z (t x)'),
+                 ('MkStable v c x', 'MkStable v c c'))),
+            ('Tick', 'qcTick', 'QcTicks',
+             '(Eq : forall (A: Type), A -> A -> Prop) (prIssue : PrEngine -> GxPublic Nat -> '
+             'PrObserve SpTick) (qiRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> '
+             'forall (A: Type), Nat -> PrObserve A -> A)',
+             'forall (k : Nat), Lt k n -> Eq SpTick (qiRun left a root c drop SpTick k (prIssue left '
+             'root)) (qiRun right a root c drop SpTick k (prIssue right root))', (
+                 ('Lt k n', 'Le k n'),
+                 ('prIssue right', 'prIssue left'),
+                 ('prIssue left', 'prIssue right'))),
+            ('Unpack', 'qcGet', 'QvResult',
+             '(QvBoth : PrEngine -> PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat '
+             '-> Prop) (QvPass : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> '
+             'Prop) (And : Prop -> Prop -> Prop) (mdAsk : DdFetch -> GxPublic Nat -> GxDevice -> '
+             '(SpConfig -> Bit) -> GxInterrupt -> GvProbe) (qrCPU : DdFetch -> SxPermit -> GxPublic '
+             'Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> PrEngine) (prCPU : DdFetch -> '
+             'GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> PrEngine) (QvTick : '
+             'PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Prop) '
+             '(QvLocked : DdFetch -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+             'SpConfig -> PeLog -> Nat -> Prop) (mdRun : DdFetch -> SxPermit -> GxPublic Nat -> '
+             'GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpStep) (mdGate : LoView -> GxPublic '
+             'Nat -> SxPermit) (gvAll : SxPermit)',
+             'let a := mdAsk d root dev irq send; let t := mdRun d gvAll root dev irq send; let left '
+             ':= qrCPU d (mdGate v root) root dev irq send; let right := prCPU d root dev irq send; '
+             'And (QvTick right t a root c drop n) (And (QvPass right a root c drop n) (And '
+             '(QvLocked d root dev irq send c drop n) (QvBoth left right a root c drop n)))', (
+                 ('QvBoth left right', 'QvBoth right left'),
+                 ('QvPass right a root c drop n', 'QvPass right a root c drop zero'))),
+            ('Proof', 'qcUntil', 'QcUntil',
+             '(QcOld : DdFetch -> SeImage -> SpStep -> SpStep -> LoView -> GxPublic Nat -> SpConfig '
+             '-> Nat -> SpHistory -> Prop) (QyAt : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe '
+             '-> LoView -> GxPublic Nat -> SpConfig -> Nat -> SpHistory -> SpTick -> SpMap -> Prop) '
+             '(And : Prop -> Prop -> Prop) (qiRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig '
+             '-> PeLog -> forall (A: Type), Nat -> PrObserve A -> A) (prHistoryOf : PrObserve '
+             'SpHistory) (prIssue : PrEngine -> GxPublic Nat -> PrObserve SpTick) (qiRead : GxPublic '
+             'Nat -> PrObserve SpMap)',
+             'let run := qiRun step a root c drop; let history := run SpHistory n prHistoryOf; And '
+             '(QcOld d i t bill v root c n history) (Lt n j -> QyAt d i t bill a v root c n history '
+             '(run SpTick n (prIssue step root)) (run SpMap n (qiRead root)))', (
+                 ('Lt n j', 'Le n j'),
+                 ('SpMap n', 'SpMap j'),
+                 ('SpTick n', 'SpTick j'),
+                 ('c n history)', 'c j history)'))),
+            ('Proof', 'qcCut', 'QcJoint',
+             '(QcUntil : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic Nat '
+             '-> SpConfig -> Nat -> PrEngine -> PeLog -> Nat -> Prop) (And : Prop -> Prop -> Prop) '
+             '(mdAsk : DdFetch -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+             'GvProbe) (qrCPU : DdFetch -> SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) '
+             '-> GxInterrupt -> PrEngine) (prCPU : DdFetch -> GxPublic Nat -> GxDevice -> (SpConfig '
+             '-> Bit) -> GxInterrupt -> PrEngine) (QvResult : DdFetch -> GxPublic Nat -> GxDevice -> '
+             '(SpConfig -> Bit) -> GxInterrupt -> LoView -> SpConfig -> PeLog -> Nat -> Prop) '
+             '(QcTicks : PrEngine -> PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat '
+             '-> Prop) (mdGate : LoView -> GxPublic Nat -> SxPermit)',
+             'let a := mdAsk d root dev irq send; let left := qrCPU d (mdGate v root) root dev irq '
+             'send; let right := prCPU d root dev irq send; And (QvResult d root dev irq send v c '
+             'drop j) (And (QcTicks left right a root c drop j) (forall (k : Nat), Le k j -> QcUntil '
+             'd i s bill a v root c k right drop j))', (
+                 ('Le k j', 'Lt k j'),
+                 ('c k right', 'c j right'),
+                 ('s bill a', 's s a'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Quorum' + module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_coherent_entry(self):
+        # OrbitOS requires installed data. Check the certificate, installation
+        # adapter and policy join below it. Direct negative conversions unfold
+        # the machine past fuel, so pair the real proofs with symbolic wiring.
+        (self.work / 'ElfPayload.form').touch()
+        off = '(fun (pc : Nat) (a : NList) (r w : SpMap) => no)'
+        fixed = '(fun (pc : Nat) (a : NList) (r w : SpMap) => zero)'
+        allow = '(fun (b : Nat) => yes)'
+        public = 'LoView -> GxPublic Nat -> GxDevice -> GxPublic Bit -> GxInterrupt -> Prop'
+        bus = 'GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+        engines = (f'(mdAsk : DdFetch -> {bus}GvProbe) '
+                   f'(qrCPU : DdFetch -> SxPermit -> {bus}PrEngine) '
+                   '(mdGate : LoView -> GxPublic Nat -> SxPermit) ')
+        book = 'DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Nat -> PrEngine -> PeLog'
+        for module, proof, owner, params, expected, sites in (
+            ('QuiverCert', 'qvCert', 'QvCert', '(QvAll QvJoin : Prop)', 'And QvAll QvJoin', (
+                ('QvAll QvJoin', 'QvJoin QvAll'), ('QvAll QvJoin', 'QvAll QvAll'))),
+            ('QueryProof', 'qyAdapt', 'QyInstall',
+             f'(QfAll : DdFetch -> SeImage -> {public}) (QyBoth : DdFetch -> SeImage -> LrActions -> {public})',
+             'forall (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt), '
+             'And (QfAll d i v root dev en send) (QyBoth d i plan v root dev en send)', (
+                 ('i v root', 'i ' + allow + ' root'), ('i v root', 'i v ' + fixed),
+                 ('en send) (QyBoth', off + ' send) (QyBoth'),
+                 ('plan v root', 'plan ' + allow + ' root'), ('plan v root', 'plan v ' + fixed),
+                 ('plan v root dev en', 'plan v root dev ' + off))),
+            ('QueryProof', 'qyBoth', 'QyBoth', engines +
+             '(gePC : Nat) (seLink : Nat -> SeImage -> SiImage) (GdLoaded : Nat -> SiImage -> SpConfig -> Prop) '
+             f'(mdRun : DdFetch -> SxPermit -> {bus}SpStep) '
+             f'(mdLedger : SiImage -> LrActions -> SxPermit -> {bus}SpStep) '
+             '(QhRun : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Prop) '
+             f'(QyBook : {book} -> Prop)',
+             'let irq := gxPublic Bit en; let p := mdGate v root; let t := mdRun d p root dev irq send; '
+             'let bill := mdLedger (seLink gePC i) plan p root dev irq send; let a := mdAsk d root dev irq send; '
+             'let step := qrCPU d p root dev irq send; forall (c : SpConfig), GdLoaded gePC (seLink gePC i) c -> '
+             'forall (drop : PeLog), And (QhRun step t a root c drop) '
+             '(forall (n : Nat), QyBook d i t bill a v root c n step drop)', (
+                 ('mdGate v root', 'mdGate ' + allow + ' root'),
+                 ('mdRun d p', 'mdRun d gvAll'), ('plan p root', 'plan gvAll root'),
+                 ('qrCPU d p', 'qrCPU d gvAll'), ('step t a', 'step bill a'),
+                 ('t bill a', 'bill t a'), ('c n step', 'c zero step'))),
+            ('QuorumProof', 'qcCut', 'QcJoint', engines +
+             f'(prCPU : DdFetch -> {bus}PrEngine) '
+             f'(QvResult : DdFetch -> {bus}LoView -> SpConfig -> PeLog -> Nat -> Prop) '
+             '(QcTicks : PrEngine -> PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Prop) '
+             f'(QcUntil : {book} -> Nat -> Prop)',
+             'let a := mdAsk d root dev irq send; let left := qrCPU d (mdGate v root) root dev irq send; '
+             'let right := prCPU d root dev irq send; And (QvResult d root dev irq send v c drop j) '
+             '(And (QcTicks left right a root c drop j) '
+             '(forall (k : Nat), Le k j -> QcUntil d i s bill a v root c k right drop j))', (
+                 ('(mdGate v root)', 'gvAll'), ('left right a', 'right left a'),
+                 ('s bill a', 'bill s a'), ('k right drop', 'k left drop'),
+                 ('c k right', 'c j right'), ('right drop j', 'right drop k'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair(module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_physical_leaf_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Abstract expensive operations only in the wiring witness. pair also
+        # checks the concrete instantiation against the original proof slice.
+        after = '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig)'
+        seat = '(rhSeat : Nat -> Nat -> Nat -> Nat -> SpConfig -> Bit)'
+        slot = ('(rhRoot : SpConfig -> Nat) (gaRam : SpConfig -> SpMap) '
+                '(rhSlot paWord : Nat -> SpMap -> Nat -> Nat)')
+        factories = {
+            'rhSeat': (slot,
+                       'let m := gaRam c; andB (beq (rhRoot c) key) '
+                       '(andB (beq (rhSlot key m p) b) (beq (paWord key m p) y))'),
+            'rhMove': ('(kvRegs : SpConfig -> SpMap) (kvPc : SpConfig -> Nat) '
+                       '(gaRam : SpConfig -> SpMap) (maRead : Nat -> SpMap -> SpMap) '
+                       '(srLoad : SpMap -> Nat -> Nat -> Nat)',
+                       'andB (beq (kvRegs c zero) b) (andB (beq (kvRegs e zero) y) '
+                       '(andB (beq (kvPc e) (succ (kvPc c))) '
+                       '(beq (srLoad (maRead key (gaRam c)) b eight) y)))'),
+            'rhLoad': (after + ' ' + seat + ' (rhPC : Nat -> Bit) '
+                       '(rhPort : GvProbe -> LoView -> Nat -> SpConfig -> Bit) '
+                       '(rhMove : Nat -> Nat -> Nat -> SpConfig -> SpConfig -> Bit)',
+                       'andB (rhPC (kvPc c)) (andB (rhPort a v b c) '
+                       '(andB (rhSeat key p b y c) (rhMove key b y c (gvAfter s c one))))'),
+            'rhSample': (after + ' (rhLoad : SpStep -> GvProbe -> LoView -> Nat -> Nat -> '
+                         'Nat -> Nat -> SpConfig -> Bit)',
+                         'fun (h : Nat) => rhLoad s a v key p b y (gvAfter s c h)'),
+            'rhPage': (slot + ' ' + after + ' ' + seat + ' (ayFlag : Bit -> Nat -> Bit) '
+                       '(ksAny : LoView -> Nat -> Bit) '
+                       '(kvEvery : SpStep -> SpConfig -> (SpConfig -> Bit) -> Nat -> Bit) '
+                       '(rhSample : SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Nat -> '
+                       'Nat -> Nat -> LoView)',
+                       'let key := rhRoot c; let e := gvAfter s c t; let m := gaRam e; '
+                       'let b := rhSlot key m p; let y := paWord key m p; '
+                       'andB (ayFlag w y) (andB (ksAny (rhSample s a v c key p b y) t) '
+                       '(kvEvery s e (rhSeat key p b y) (succ i)))'),
+        }
+        for proof, owner, sites in (
+            ('rhSite', 'rhPC', (
+                ('rhHere no', 'rhHere yes'), ('rhHere yes', 'rhHere no'))),
+            ('rhBus', 'rhRequest', (
+                ('Bit) no', 'Bit) yes'), ('beq a b', 'beq d b'),
+                ('meRead tag k', 'meRead tag d'), ('eight', 'one'))),
+            ('rhAddress', 'rhSeat', (
+                ('rhRoot c) key', 'rhRoot c) p'), ('rhSlot key m p', 'rhSlot b m p'),
+                ('m p) b', 'm p) y'), ('m p) y', 'm p) b'))),
+            ('rhValue', 'rhMove', (
+                ('kvRegs c zero', 'kvRegs e zero'), ('kvRegs e zero', 'kvRegs c zero'),
+                ('succ (kvPc c)', 'kvPc c'), ('gaRam c', 'gaRam e'),
+                ('b eight', 'b one'))),
+            ('rhIssued', 'rhLoad', (
+                ('rhPort a v b', 'rhPort a v p'), ('gvAfter s c one', 'c'),
+                ('rhSeat key p', 'rhSeat key b'))),
+            ('rhOrigin', 'rhSample', (
+                ('gvAfter s c h', 'gvAfter s c (succ h)'),)),
+            ('rhEvery', 'kvEvery', (
+                ('gvAfter s c i', 'gvAfter s c (succ i)'),)),
+            ('rhLaw', 'rhPage', (
+                ('ayFlag w y', 'ayFlag w b'), ('b y) t', 'b y) i'),
+                ('(succ i)', 'i'), ('kvEvery s e', 'kvEvery s c'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('RhymeProof', proof, owner, *sites[0], factory=factories.get(owner),
+                          more=sites[1:])
+
+    def test_physical_call_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, sites in (
+            ('Code', 'rjCode', 'rjIsCall', (
+                ('no no yes', 'yes no yes'), ('yes', 'no'))),
+            ('Site', 'rjDecode', 'rjSite', (
+                ('beq x wcPc', 'beq k wcPc'), ('(rjIsCall o)', 'yes'),
+                ('=> no', '=> yes'))),
+            ('Stack', 'rjTop', 'rjHead', (
+                ('Bit) no', 'Bit) yes'), ('beq a j', 'beq a (succ j)'),
+                ('beq a j', 'rest'))),
+            ('Proof', 'rjApply', 'rjLink', (
+                ('succ pc', 'pc'), ('rjStack c', 'rjStack x'),
+                ('kvPc e', 'kvPc c'), ('rjOpen e', 'rjOpen c'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Ridge' + module, proof, owner, *sites[0], more=sites[1:])
+
+    def test_physical_call_wiring(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Concrete mismatches unfold the machine to exhaustion. Check the
+        # original and factored closures before changing one operand at a time.
+        both = '(andB : Bit -> Bit -> Bit) '
+        after = '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+        for module, proof, owner, params, expected, sites in (
+            ('Done', 'rjEnd', 'rjDone',
+             both + '(kvEntry : SpMap -> SpConfig -> Bit) (siIp : Nat -> SiImage -> SpMap) (gePC : Nat) '
+             '(rjView : SpConfig -> SpConfig) (kvText : SiImage -> SpConfig -> SpConfig -> Bit) '
+             '(rjReady : SpConfig -> Bit) (kvEvery : SpStep -> SpConfig -> (SpConfig -> Bit) -> Nat -> Bit) '
+             '(kvExit : SpStep -> SpConfig -> Nat -> Bit)',
+             'andB (kvEntry (siIp gePC l) (rjView c)) (andB (kvText l boot c) '
+             '(andB (kvEvery s c rjReady t) (kvExit s c t)))', (
+                ('rjReady t', 'rjReady (succ t)'), ('kvEvery s c', 'kvEvery s boot'),
+                ('kvExit s c', 'kvExit s boot'))),
+            ('Span', 'rjSpan', 'rjSide',
+             both + '(ksCover : SpConfig -> Bit -> Nat -> Nat -> Bit) (kvAll : (Nat -> Bit) -> Nat -> Bit) '
+             '(rhPage : SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Nat -> Bit -> Nat -> Bit) '
+             '(aiBase : Nat -> Nat) (add : Nat -> Nat -> Nat)',
+             'andB (ksCover c dir d k) (kvAll (fun (z : Nat) => rhPage s a v c t i '
+             '(ryWrite (kvRegs c)) (aiBase (add d z))) k)', (
+                ('c dir d k', 'c (notB dir) d k'), ('add d z', 'add d k'),
+                ('z))) k', 'z))) d'), ('t i w', 'i t w'))),
+            ('Clock', 'rjTimes', 'ksAge',
+             after + '(qzIn : SpConfig -> Bit) (vsScan : SpStep -> (SpConfig -> Bit) -> Nat -> SpConfig -> Nat) '
+             '(natSub : Nat -> Nat -> Nat)',
+             'vsScan s qzIn (natSub h n) (gvAfter s boot n)', (
+                ('natSub h n', 'natSub n h'), ('boot n)', 'boot h)'))),
+            ('Proof', 'rjReflect', 'rjStamp',
+             both + after + '(rjLink : SiImage -> SpConfig -> SpConfig -> SpConfig -> Bit) '
+             '(rjDone : SiImage -> SpStep -> SpConfig -> SpConfig -> Nat -> Bit) '
+             '(rjSide : SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Nat -> Bit -> Nat -> Nat -> Bit)',
+             'andB (rjLink l x c (gvAfter s c t)) (andB (rjDone l s boot c t) (rjSide s a v c t i dir d k))', (
+                ('gvAfter s c t', 'gvAfter s c i'), ('boot c t', 'boot x t'),
+                ('dir d k', 'dir k d'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Ridge' + module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_physical_search(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Concrete mismatches unfold the machine until fuel runs out. Check
+        # operand wiring symbolically, then instantiate it in the real proof.
+        after = '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+        stamp = ('SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> SpConfig -> '
+                 'SpConfig -> Nat -> Nat -> Bit -> Nat -> Nat -> ')
+        args = 'SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit -> Nat -> Nat -> '
+        trial = '(yaTry : ' + args + 'Nat -> Bit) '
+        call = '(YaCall : ' + args + 'Nat -> Nat -> Nat -> Prop)'
+        wires = {
+            'yaTry': (after + '(rjStamp : ' + stamp + 'Bit) (andB : Bit -> Bit -> Bit) '
+                      '(avTest : Nat -> Nat -> Bit) (ksAge : SpStep -> SpConfig -> Nat -> Nat -> Nat) '
+                      '(natSub : Nat -> Nat -> Nat)',
+                      'let m := succ n; let t := ksAge s boot h m; let i := natSub (natSub h m) t; '
+                      'andB (avTest m h) (rjStamp l s a v boot (gvAfter s boot n) '
+                      '(gvAfter s boot (succ n)) t i dir d k)'),
+            'YaCall': (after + '(RjStamp : ' + stamp + 'Prop) (And : Prop -> Prop -> Prop) '
+                       '(Lt Le : Nat -> Nat -> Prop) (add : Nat -> Nat -> Nat)',
+                       'And (Lt (succ n) h) (And (Eq Nat h (add (add i t) (succ n))) '
+                       '(RjStamp l s a v boot (gvAfter s boot n) (gvAfter s boot (succ n)) t i dir d k))'),
+            'YaSeen': ('(KsLast : (Nat -> Bit) -> Nat -> Nat -> Prop) ' + trial + call,
+                       'forall (P : Prop), (forall (n t i : Nat), KsLast (yaTry l s a v boot h dir d k) h n -> '
+                       'YaCall l s a v boot h dir d k n t i -> P) -> P'),
+            'YaOver': (call, 'forall (n t i : Nat), YaCall l s a v boot h dir d k n t i -> Falsity'),
+        }
+        for module, proof, owner, sites in (
+            ('YardBack', 'yaAt', 'yaTry', (
+                ('avTest m h', 'avTest n h'), ('avTest m h', 'avTest m (succ h)'),
+                ('ksAge s boot h m', 'ksAge s boot h n'),
+                ('natSub h m', 'natSub h n'), ('h m) t', 'h m) (succ t)'),
+                ('boot n)', 'boot (succ n))'), ('boot (succ n)', 'boot n'),
+                ('t i dir', 'i t dir'))),
+            ('YardPoint', 'yaPoint', 'YaCall', (
+                ('Lt (succ n) h', 'Le (succ n) h'), ('Lt (succ n) h', 'Lt n h'),
+                ('i t) (succ n)', 'i t) n'), ('add i t', 'add i i'),
+                ('boot n)', 'boot (succ n))'), ('boot (succ n)', 'boot n'),
+                ('t i dir', 't (succ i) dir'))),
+            ('YardFound', 'yaFound', 'YaSeen', (
+                ('h n ->', 'h (succ n) ->'), ('h n ->', '(succ h) n ->'),
+                ('n t i ->', 'n i t ->'))),
+            ('YardProof', 'yaLaw', 'YaOver', (
+                ('n t i ->', '(succ n) t i ->'), ('n t i ->', 'n t (succ i) ->'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair(module, proof, owner, *sites[0], factory=wires[owner], more=sites[1:])
+
+    def test_physical_offset_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Mutate one operand in the actual proof body, retaining its contract.
+        for module, proof, sites in (
+            ('Seat', 'ybHere', (
+                ('live i', 'live t'),
+                ('gvAfter s e i', 'gvAfter s e t'),
+                ('le_refl i', 'le_refl t'))),
+            ('Word', 'ybWord', (
+                ('here (Eq Nat (u p) y)', 'here (Eq Nat (u p) b)'),
+                ('here (Eq Nat (u p) y)', 'here (Eq Nat (u b) y)'))),
+            ('Route', 'ybRoute', (
+                ('Nat z y f word', 'Nat y z f word'),
+                ('Nat z y f word', 'Nat z z f word'),
+                ('Nat Bit z y', 'Nat Bit y z'))),
+            ('Permit', 'ybPermit', (
+                ('kjFlag allow dir', 'kjFlag allow allow'),
+                ('kjFlag allow dir', 'kjFlag dir allow'))),
+            ('Extent', 'ybInside', (
+                ('kjWhole (r four) (r three)', 'kjWhole (r three) (r four)'),
+                ('fit) j lt', 'fit) d lt'))),
+            ('Proof', 'ybLoad', (
+                ('ybHere s a v c t i', 'ybHere s a v c i t'),
+                ('ybPermit s a v c t i allow dir', 'ybPermit s a v c t i dir allow'),
+                ('ybPermit s a v c t i allow dir', 'ybPermit s a v c t i allow allow'))),
+            ('Proof', 'ybSpan', (
+                ('ybInside c dir d k', 'ybInside c dir k d'),
+                ('side) j lt', 'side) k lt'),
+                ('side j lt', 'side d lt'))),
+            ('Proof', 'ybLatest', (
+                ('hit P (fun', 'hit (Holds dir) (fun'),)),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Yarn' + module, proof, 'theorem ' + proof, *sites[0], more=sites[1:])
+
+    def test_physical_sides(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, reject, sites in (
+            ('Pair', 'ycPair', 'ycpSplit', (
+                ('no src', 'yes src'), ('yes dst', 'yes src'),
+                ('meRead t k', 'meRead t zero'), ('meWrite t k', 'meRead t k'))),
+            ('Fault', 'ycFault', 'yfSplit', (
+                ('no src', 'no dst'), ('yes dst', 'no dst'),
+                ('meRead t k', 'meWrite t k'), ('meWrite t k', 'meWrite t zero'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Yoke' + module, proof, 'gxPass', *sites[0], more=sites[1:], reject=reject)
+
+        # Concrete operand mismatches exhaust conversion. Check each complete
+        # proof before and after lifting, then distinguish operands at yqWire.
+        context = 'SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> '
+        after = '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+        guard = after + f'(ycGuard : {context}SxPermit) '
+        test = (after + f'(ycPass : {context}GvAsk -> Bit)',
+                'ycPass l s a v boot h (a (gvAfter s boot h))')
+        for module, proof, owner, factory, sites in (
+            # A straddle needs the full physical grant and a user search.
+            ('Nonempty', 'ycTake', 'ycGuard', (
+                '(andB : Bit -> Bit -> Bit) (mdGate : LoView -> GxPublic Nat -> SxPermit) '
+                f'(knTouch : Nat -> Nat -> Bit) (yaSeek : {context}Bit -> Nat -> Nat -> Bit) '
+                '(pick : forall (T: Type), Bit -> T -> T -> T)',
+                'fun (x : SpConfig) (dir : Bit) (d k : Nat) => andB (mdGate v kvRoot x dir d k) '
+                '(pick Bit (knTouch d k) (yaSeek l s a v boot h dir d k) yes)'), (
+                ('x dir d k', 'x dir d d'), ('knTouch d k', 'knTouch d one'),
+                ('h dir d k', 'h dir k d'), ('x dir d k', 'x (notB dir) d k'))),
+            ('Pass', 'ycPaid', 'YcPaid', (
+                after + '(QyPay : LoView -> Nat -> SpMap -> SpMap -> Prop) (gaRam : SpConfig -> SpMap)',
+                'QyPay v (rhRoot (gvAfter s boot h)) (gaRam (gvAfter s boot h)) u'), (('gaRam x', 'u'),)),
+            ('Link', 'ycOld', 'ycPass', (
+                guard + '(gvPass : SxPermit -> SpConfig -> GvAsk -> Bit)',
+                'gvPass (ycGuard l s a v boot h) (gvAfter s boot h) q'), (
+                ('gvAfter s boot h', 'boot'), ('v boot h)', 'v boot zero)'))),
+            ('Loss', 'ycLoss', 'gxCan', (
+                '(isZero : Nat -> Bit)', 'pick Bit (isZero n) yes (p c w a n)'), (
+                ('isZero n', 'isZero a'), ('n) yes', 'n) no'))),
+            ('Proof', 'ycReady', 'ycTest', test, (('gvAfter s boot h', 'boot'),)),
+            ('Proof', 'ycLost', 'ycTest', test, (('boot h (a', 'boot zero (a'),)),
+            ('Use', 'ycHit', 'KnHit', (
+                '(Lt : Nat -> Nat -> Prop) (KnUser : Nat -> Prop) (add : Nat -> Nat -> Nat)',
+                'forall (P : Prop), (forall (i : Nat), Lt i k -> KnUser (add a i) -> P) -> P'), (
+                ('add a i', 'add a zero'), ('Lt i k', 'Lt i a'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Yoke' + module, proof, owner, *sites[0], factory, more=sites[1:])
+
+    def test_physical_replay_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, sites in (
+            ('YewBridge', 'ydLink', 'GvAt', (
+                ('GvStopped c paid', 'GvStopped c free'),
+                ('Same test no', 'Same test yes'))),
+            ('YewIdle', 'ydIdle', 'ydAppend', (
+                ('prAppend r', 'prAppend (spEnd (shFinal r))'),)),
+            ('YewCouple', 'ydSame', 'ydRun', (
+                ('roll k', 'roll (succ k)'), ('roll k', 'roll zero'),
+                ('(roll k) r', '(roll k) (spEnd c)'))),
+            ('YewCouple', 'ydSame', 'YdAt', (
+                ('test k', 'test (succ k)'), ('roll k x', 'roll k c'))),
+            ('YewStop', 'ydStop', 'GvStopped', (
+                ('GvAbort c d', 'GvAbort d c'), ('GvAbort c d', 'GvAbort d d'))),
+            ('YewStop', 'ydStop', 'prAppend', (('(spEnd y)', '(spEnd x)'),)),
+            ('YewSticky', 'ydStay', 'ydRun', (
+                ('roll k', 'roll (succ k)'), ('(roll k) r', '(roll k) (spEnd c)'))),
+            ('YewProof', 'ydEnd', 'YdEnd', (
+                ('(succ k)', 'k'), ('roll k x', 'roll k c'),
+                ('ydRun roll c n', 'ydRun roll c (succ n)'))),
+            ('YewProof', 'ydCut', 'YdCut', (
+                ('Le h k', 'Le h n'), ('YdSame roll s c h', 'YdSame roll s c n'),
+                ('YdEnd roll s c k', 'YdEnd roll s c n'))),
+            ('PrismAppend', 'prAppendEq', 'prAppend', (
+                ('spMore x b', 'spMore y b'), ('a k (spEnd y)', 'a zero (spEnd y)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], more=sites[1:])
+
+        # Comparing concrete machine steps at different clocks exhausts fuel.
+        # Check the same wiring symbolically, retaining each real consumer.
+        self.pair('YewActive', 'ydLive', 'YdLive', 'roll k', 'roll (succ k)', factory=(
+            '(GcActive : SpStep -> Prop)', 'forall (k : Nat), GcActive (roll k)'))
+        self.pair('YewProof', 'ydPoint', 'YdAt', 'roll k x', 'roll (succ k) x',
+                  more=(('gvAfter s c k', 'gvAfter s c zero'),), factory=(
+                      '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+                      '(GvAt : SpConfig -> Bit -> SpTick -> SpTick -> Prop)',
+                      'let x := gvAfter s c k; GvAt x (test k) (roll k x) (s x)'))
+
+    def test_physical_writer(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('YearProof', 'yeWriter', 'theorem yeWriter',
+                  'give t src dst k x j', 'give t dst src k x j')
+        self.pair('YearChange', 'yeChange', 'theorem yeChange', 'ocAdvance s c h', 'ocAdvance s c p')
+        self.pair('YearWinner', 'yeFinal', 'theorem yeFinal', 'distinct i after', 'distinct j after',
+                  more=(('agree j bound', 'agree n bound'),))
+        self.pair('YearGrant', 'yePaid', 'YeDelta', 'succ h', 'h', more=(('c h) p', 'c h) h'),))
+        self.pair('YearPlace', 'yeLoc', 'PbSpan', 'Lt i n', 'Lt i a')
+        self.pair('YearBus', 'yeClean', 'gxPass', 'yes dst', 'no dst',
+                  more=(('meWrite t k', 'meRead t k'),), reject='yecRight')
+
+        # Concrete mismatches here exhaust conversion. Check the full proof
+        # with the original operations, then distinguish arguments at yqWire.
+        store = ('(srStore : SpMap -> Nat -> Nat -> Nat -> SpMap) (maRead : Nat -> SpMap -> SpMap)',
+                 'srStore (maRead r m) b n x')
+        for module, proof, owner, factory, sites in (
+            ('Proof', 'yeBits', 'mnAfter', store, (
+                ('m) b n x', 'm) b x n'), ('m) b n x', 'm) b n b'))),
+            ('Write', 'yeWhole', 'mnAfter', store, (
+                ('m) b n x', 'm) n b x'), ('maRead r m', 'maRead b m'))),
+            ('Proof', 'yeCause', 'yaSeek', (
+                '(ksAny : (Nat -> Bit) -> Nat -> Bit) '
+                '(yaTry : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit -> Nat -> Nat -> Nat -> Bit)',
+                'ksAny (yaTry l s a v boot h dir d k) h'), (
+                ('dir d k)', 'dir k d)'), ('k) h', 'k) k'))),
+            ('Point', 'yePoint', 'YeActive', (
+                '(MbPair : LoView -> Nat -> SpMap -> GvAsk -> Prop) '
+                '(PbClean : Nat -> SpMap -> SpMap -> GvAsk -> Prop)',
+                'And (MbPair v r m q) (PbClean r m u q)'), (
+                ('PbClean r m u', 'PbClean r u m'), ('MbPair v r m', 'MbPair v r u'))),
+            ('Proof', 'yeLock', 'maPay', (
+                '(andB orB : Bit -> Bit -> Bit) (maKernel : Bit -> Nat -> Nat -> Bit) '
+                '(abCheck : Ao -> Bit -> Nat -> Nat -> Bit) (gmQuery : Nat -> AvMem -> Ao) '
+                '(maTable : LoView -> SpMap -> AvMem) (lguardSpan : LoView -> Nat -> Nat -> Bit) '
+                '(maPublic : LoView -> Nat -> SpMap -> LoView)',
+                'andB (orB (maKernel w a n) (abCheck (gmQuery r (maTable v m)) w a n)) '
+                '(lguardSpan (maPublic v r m) a n)'), (
+                ('maKernel w a n', 'maKernel w n a'), ('m)) w a n', 'm)) w n a'),
+                ('m) a n', 'm) a a'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Year' + module, proof, owner, *sites[0], factory, more=sites[1:])
+
+    def test_physical_authority_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Keep the real consumers in the closure. Abstract only operands whose
+        # concrete mismatches otherwise exhaust conversion in the checker.
+        wires = {
+            'YeBits': (
+                '(MaGrant : LoView -> Nat -> SpMap -> Bit -> Nat -> Prop) (pbBit : SpMap -> '
+                'Bit -> Nat -> Bit) (mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> '
+                'SpMap) (mnAfter : Nat -> SpMap -> Nat -> Nat -> Nat -> SpMap) '
+                '(add : Nat -> Nat -> Nat) (pbLoc : SpMap -> SpMap) (MbFinal : SpMap -> Nat -> '
+                'Nat -> Nat -> Prop)',
+                'let z := add dst j; And (MaGrant v r m yes z) (And (Holds (pbBit u yes z)) '
+                '(And (Eq Nat (pbLoc u z) p) (And (MbFinal (pbLoc u) dst n j) (Eq SpMap post '
+                '(mbScatter (pbLoc u) m (mnAfter r m dst n x) dst n)))))'),
+            'YgEither': (
+                '(ycTest : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit) '
+                '(YgNeed YgGap : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> '
+                'Nat -> Prop)',
+                'Or (YgNeed l s a v boot h p) (And (YgGap l s a v boot h p) (Same (ycTest l s a '
+                'v boot h) no))'),
+            'YgMissing': (
+                '(adRegion : Nat -> Bit) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+                '(rhRoot : SpConfig -> Nat) (gaRam : SpConfig -> SpMap) (maReal : Nat -> SpMap '
+                '-> SpMap) '
+                '(yaSeek : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit -> '
+                'Nat -> Nat -> Bit) (YaOver : SiImage -> SpStep -> GvProbe -> LoView -> '
+                'SpConfig -> Nat -> Bit -> Nat -> Nat -> Prop) (Same : Bit -> Bit -> Prop)',
+                'let c := gvAfter s boot h; And (Holds (adRegion z)) (And (Eq Nat (maReal '
+                '(rhRoot c) (gaRam c) z) p) (And (Same (yaSeek l s a v boot h yes dst k) no) '
+                '(YaOver l s a v boot h yes dst k)))'),
+            'ygReturn': (
+                '(aiBase : Nat -> Nat) '
+                '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (rhRoot : SpConfig -> Nat) '
+                '(gaRam : SpConfig -> SpMap) (paWord : Nat -> SpMap -> Nat -> Nat) (ybLoc : Nat '
+                '-> Nat -> Nat)',
+                'let c := gvAfter s boot (succ n); let m := gaRam (gvAfter s c t); ybLoc '
+                '(paWord (rhRoot c) m (aiBase z)) z'),
+            'YgTicket': (
+                '(YaCall : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit -> '
+                'Nat -> Nat -> Nat -> Nat -> Nat -> Prop) (ygReturn : SpStep -> SpConfig -> Nat '
+                '-> Nat -> Nat -> Nat)',
+                'forall (P : Prop), (forall (n t i : Nat), YaCall l s a v boot h yes dst k n t '
+                'i -> Eq Nat (ygReturn s boot n t z) p -> P) -> P'),
+            'YgPath': (
+                '(adRegion : Nat -> Bit) '
+                '(maFlat : Nat -> Nat) (YgTicket : SiImage -> SpStep -> GvProbe -> LoView -> '
+                'SpConfig -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop)',
+                'Or (And (Same (adRegion z) no) (Eq Nat (maFlat z) p)) (And (Holds (adRegion '
+                'z)) (YgTicket l s a v boot h dst k z p))'),
+            'YgGap': (
+                '(YgAddress : SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Nat -> (Nat -> '
+                'Nat -> Nat -> Nat -> Prop) -> Prop) (YgMissing : SiImage -> SpStep -> GvProbe '
+                '-> LoView -> SpConfig -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop)',
+                'YgAddress s a v boot h p (YgMissing l s a v boot h)'),
+            'YgNeed': (
+                '(YgAddress : SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Nat -> (Nat -> '
+                'Nat -> Nat -> Nat -> Prop) -> Prop) (YgPath : SiImage -> SpStep -> GvProbe -> '
+                'LoView -> SpConfig -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop)',
+                'YgAddress s a v boot h p (YgPath l s a v boot h)'),
+        }
+        for proof, owner, sites in (
+            ('ygCell', 'YeBits', (
+                ('add dst j', 'add dst n'), ('pbLoc u z', 'pbLoc m z'),
+                ('dst n j', 'dst n x'))),
+            ('ygAway', 'YgAddress', (
+                ('why dst', 'why src'), ('j) p -> P', 'j) dst -> P'))),
+            ('ygOnly', 'YgEither', (
+                ('h p) (And', 'h h) (And'), ('h p) (Same', 'h h) (Same'))),
+            ('ygMiss', 'YgMissing', (
+                ('yes dst k) no', 'yes dst k) yes'),
+                ('yes dst k)))', 'yes k dst)))'))),
+            ('ygTicket', 'ygReturn', (
+                ('succ n', 'n'), ('s c t', 's boot t'))),
+            ('ygCurrent', 'YgTicket', (
+                ('k n t i', 'k n i t'), ('n t z) p', 'n t z) z'))),
+            ('ygPlace', 'YgPath', (
+                ('maFlat z', 'maFlat dst'), ('h dst k z p', 'h dst k z dst'))),
+            ('ygSee', 'YgGap', (
+                ('h p (YgMissing', 'h h (YgMissing'),
+                ('v boot h)', 'v boot p)'))),
+            ('ygSource', 'YgNeed', (
+                ('h p (YgPath', 'h h (YgPath'), ('v boot h)', 'v boot p)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('YachtProof', proof, owner, *sites[0], more=sites[1:],
+                          factory=wires.get(owner))
+
+    def test_physical_interval_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Keep each statement fixed and misroute one operand in its witness.
+        for module, proof, first, second in (
+            ('Block', 'yhBlock', ('deny j lo', 'deny i lo'), ('rule j c', 'rule n c')),
+            ('Last', 'yhLast', ('give j w', 'give i w'), ('get j (', 'get n (')),
+            ('Visible', 'yhVisible', ('pair (Holds (v p))', 'pair (Holds (v h))'),
+             ('path (Holds (v p))', 'path (Holds (v h))')),
+            ('Admit', 'yhTicket', ('visible : Holds (v p)', 'visible : Holds (u h p)'),
+             ('rest : And (Holds (v p))', 'rest : And (Holds (v (u h)))')),
+            ('After', 'yhAfter', ('stay (succ h) le', 'stay h le'), ('same k (le_refl k)', 'same h (le_refl k)')),
+            ('Open', 'yhBefore', ('ok h lt', 'ok k lt'), ('agree (succ h) lt', 'agree h lt')),
+            ('Proof', 'yhNeed', ('issues h p', 'issues k p'), ('issues h p', 'issues h k')),
+            ('Proof', 'yhPath', ('issues h p', 'issues p h'),
+             ('let V := Holds (v p)', 'let V := Holds (v h)')),
+            ('Proof', 'yhCross', ('yhBefore roll s c b n k', 'yhBefore roll s c b k n'),
+             ('yhAfter roll s c b n k', 'yhAfter roll s c b n h')),
+            ('Proof', 'yhSafety', ('yhTicket l s a v boot h u p', 'yhTicket l s a v boot h (u h) p'),
+             ('yhVisible l s a v', 'yhVisible l s a (u h)')),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Yardarm' + module, proof, 'theorem ' + proof, *first, more=(second,))
+
+    def test_physical_policies(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct mismatches exhaust conversion on the expanded controller.
+        # Recheck each complete proof at the real operations, then reject
+        # operand changes at yqWire with the costly operations abstracted.
+        history = '(spRun : SpStep -> Nat -> SpConfig -> SpHistory) '
+        policy = 'DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> '
+        observe = ('(yjRead : YjTrace -> Nat -> SpMap) (yjHistory : YjTrace -> Nat -> SpHistory) '
+                   '(yjIssue : PrEngine -> YjTrace -> Nat -> SpTick) ')
+        factories = {
+            'YjPair': (
+                '(qiRun qwRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> YjTrace) '
+                f'(YjFacts : {policy}SpConfig -> PrEngine -> YjTrace -> Prop)',
+                'let view := YjFacts d i s bill a v c step; '
+                'And (view (qiRun step a kvRoot c drop)) (view (qwRun step a kvRoot c drop))'),
+            'YjActual': (
+                history + '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig)',
+                'let x := gvAfter s c h; And (Eq SpHistory r (spRun s h c)) '
+                '(And (Eq SpHistory r (spRun bill h c)) (And (Eq SpTick z (s x)) (Eq SpTick z (bill x))))'),
+            'YjInput': (
+                '(QhRun : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Prop) '
+                f'(QyBook : {policy}GxPublic Nat -> SpConfig -> Nat -> PrEngine -> PeLog -> Prop)',
+                'And (QhRun step s a kvRoot c drop) '
+                '(forall (h : Nat), QyBook d i s bill a v kvRoot c h step drop)'),
+            'YjSide': (
+                observe + history + f'(QyAt : {policy}GxPublic Nat -> SpConfig -> Nat -> SpHistory -> SpTick -> SpMap -> Prop)',
+                'And (Eq SpHistory (yjHistory run h) (spRun s h c)) '
+                '(QyAt d i s bill a v kvRoot c h (yjHistory run h) (yjIssue step run h) (yjRead run h))'),
+            'YjOne': (
+                observe + '(YjActual : SpStep -> SpStep -> SpConfig -> Nat -> SpHistory -> SpTick -> Prop) '
+                f'(YjState : {policy}SpConfig -> Nat -> SpMap -> Prop)',
+                'And (YjActual s bill c h (yjHistory run h) (yjIssue step run h)) '
+                '(YjState d i s bill a v c h (yjRead run h))'),
+            'YjState': (
+                '(MkChecked : DdFetch -> SeImage -> SpStep -> SpStep -> GxPublic Nat -> SpConfig -> Prop) '
+                '(MnIssue : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Prop) '
+                '(YcFresh : SpStep -> SpConfig -> Nat -> SpMap -> Prop) '
+                '(YcPaid : SpStep -> LoView -> SpConfig -> Nat -> SpMap -> Prop)',
+                'let x := gvAfter s c h; And (MkChecked d i s bill kvRoot x) '
+                '(And (MnIssue s a v kvRoot x) (And (YcFresh s c h u) (YcPaid s v c h u)))'),
+            'QyAt': (
+                history + '(shFinal : SpHistory -> SpConfig) '
+                '(MkStable : LoView -> SpConfig -> SpConfig -> Prop) '
+                '(MkChecked : DdFetch -> SeImage -> SpStep -> SpStep -> GxPublic Nat -> SpConfig -> Prop) '
+                '(MnIssue : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Prop) '
+                '(QyFresh : Nat -> SpMap -> SpMap -> Prop) (QyPay : LoView -> Nat -> SpMap -> SpMap -> Prop)',
+                'let x := shFinal h; let r := ocRoot root x; let m := gaRam x; '
+                'And (Eq SpHistory h (spRun bill n c)) (And (MkStable v c x) '
+                '(And (MkChecked d i t bill root x) (And (MnIssue t a v root x) '
+                '(And (Eq SpTick z (bill x)) (And (QyFresh r m u) (QyPay v r m u))))))'),
+        }
+        for module, proof, owner, sites in (
+            ('Proof', 'yjBoth', 'YjPair', (
+                ('qiRun step', 'qwRun step'), ('qwRun step', 'qiRun step'))),
+            ('Proof', 'yjOne', 'YjActual', (
+                ('spRun bill h', 'spRun s h'), ('spRun s h', 'spRun bill h'),
+                ('z (s x)', 'z (bill x)'), ('z (bill x)', 'z (s x)'))),
+            ('Left', 'yjFast', 'YjInput', (
+                ('QhRun step s', 'QhRun step bill'), ('kvRoot c h step', 'kvRoot c (succ h) step'))),
+            ('Right', 'yjSlow', 'YjSide', (
+                ('spRun s h', 'spRun bill h'), ('yjRead run h', 'yjRead run (succ h)'))),
+            ('Snap', 'yjReadAt', 'YjOne', (
+                ('yjRead run h', 'yjRead run (succ h)'), ('a v c h', 'a v c (succ h)'))),
+            ('Check', 'yjCheck', 'YjOne', (
+                ('yjHistory run h', 'yjHistory run (succ h)'),
+                ('yjIssue step run h', 'yjIssue step run (succ h)'))),
+            ('Lift', 'yjLift', 'YjSide', (
+                ('yjHistory run h) (spRun', 'yjHistory run (succ h)) (spRun'),
+                ('yjIssue step run h', 'yjIssue step run (succ h)'))),
+            ('State', 'yjState', 'YjState', (
+                ('MkChecked d i s bill', 'MkChecked d i bill s'), ('MnIssue s', 'MnIssue bill'),
+                ('YcFresh s c h', 'YcFresh s c (succ h)'), ('YcPaid s v c h', 'YcPaid s v c (succ h)'))),
+            ('Meter', 'yjMeter', 'QyAt', (
+                ('spRun bill n', 'spRun t n'), ('(bill x)', '(t x)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Yonder' + module, proof, owner, *sites[0], factory=factories[owner], more=sites[1:])
+
+    def test_physical_link_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, sites in (
+            ('Places', 'ypAt', 'YkLoad', (
+                ('zero ib70', 'ib70 ib70'), ('zero ib70', 'zero zero'))),
+            ('Places', 'ykSites', 'theorem ykSites', (
+                ('ib0d) (seBytes rnOp7887)', 'ib0c) (seBytes rnOp7887)'),
+                ('ib23) (seBytes rfOp7928)', 'ib22) (seBytes rfOp7928)'))),
+            ('Here', 'ykMove', 'theorem ykMove', (
+                ('x y P e p', 'y x P e p'),)),
+            ('Here', 'ykAt', 'theorem ykAt', (
+                ('ykMove x y', 'ykMove y x'),
+                ('ykMove x y', 'ykMove c y'))),
+            ('Site', 'ykCall', 'theorem ykCall', (
+                ('at n x', 'at t x'), ('at n x', 'at n y'),
+                ('at n x', 'at h x'))),
+            ('Read', 'ykRead', 'theorem ykRead', (
+                ('k r lt', 'k t lt'), ('(succ n) r (refl', '(succ n) t (refl'),
+                ('sites (kvPc x)', 'sites (kvPc c)'))),
+            ('Exit', 'ykEnd', 'ykExit', (
+                ('c (succ n)', 'c n'), ('c (succ n)', 'c (succ t)'),
+                (')) t', ')) (succ t)'))),
+            ('Facts', 'ykCover', 'theorem ykCover', (
+                ('c h u p', 'c h p u'), ('c h u p', 'c h u h'))),
+            ('Allow', 'ykSpan', 'theorem ykSpan', (
+                ('run h (facts h)', 'h run (facts h)'),
+                ('c h u\n', 'c u h\n'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Yoke' + module, proof, owner, *sites[0], more=sites[1:])
+
+    def test_physical_byte_origin(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct mismatches unfold the complete machine to budget exhaustion.
+        # Check each original consumer again at the concrete specialization.
+        trace = ('DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> '
+                 'SpConfig -> PrEngine -> YjTrace -> Nat -> ')
+        after = '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+        link = '(seLink : Nat -> SeImage -> SiImage) (gePC : Nat) '
+        symbolic = {
+            'ygReturn': after + '(ybLoc : Nat -> Nat -> Nat) (paWord : Nat -> SpMap -> Nat -> Nat) '
+                        '(aiBase : Nat -> Nat) (rhRoot : SpConfig -> Nat) (gaRam : SpConfig -> SpMap)',
+            'YmStamp': link + '(YkCall : DdFetch -> SeImage -> SpStep -> SpStep -> SpConfig -> PrEngine -> YjTrace -> Nat -> Prop) '
+                       f'(YmAll : {trace}Bit -> Nat -> Nat -> Nat -> Nat -> Prop) '
+                       '(YkHere : DdFetch -> SeImage -> SpStep -> SpStep -> SpConfig -> PrEngine -> '
+                       'YjTrace -> Nat -> SpConfig -> Prop) (ykExit : SpStep -> SpConfig -> Nat -> Nat -> SpConfig) '
+                       '(YaCall : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit -> '
+                       'Nat -> Nat -> Nat -> Nat -> Nat -> Prop)',
+            'YmLatest': link + '(yaTry : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit -> '
+                        'Nat -> Nat -> Nat -> Bit) (KsLast : (Nat -> Bit) -> Nat -> Nat -> Prop) '
+                        f'(YmStamp : {trace}Bit -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop)',
+            'YmPositive': after + f'(YmPair : {trace}GvAsk -> Prop)',
+            'meRead': '(meDataRead : MeTag -> Nat -> Nat) (mePop : MeTag -> Nat -> Nat)',
+            'meWrite': '(meDataWrite : MeTag -> Nat -> Nat) (mePush : MeTag -> Nat -> Nat)',
+            'YmByte': after + '(ykExit : SpStep -> SpConfig -> Nat -> Nat -> SpConfig) '
+                      '(gaRam : SpConfig -> SpMap) (rhRoot : SpConfig -> Nat) '
+                      '(RhSeat : Nat -> Nat -> Nat -> Nat -> SpConfig -> Prop) '
+                      '(aiBase : Nat -> Nat) (rhSlot : Nat -> SpMap -> Nat -> Nat) '
+                      '(paWord : Nat -> SpMap -> Nat -> Nat) (yjRead : YjTrace -> Nat -> SpMap) '
+                      f'(YkRead : {trace}Nat -> Nat -> Nat -> Nat -> Nat -> Prop) '
+                      '(YbRoute : SpMap -> Bit -> Nat -> Nat -> SpConfig -> Prop)',
+            'YmAll': f'(adRegion : Nat -> Bit) (Lt : Nat -> Nat -> Prop) (YmByte : {trace}Bit -> Nat -> Nat -> Nat -> Prop)',
+            'YmSide': link + f'(YmLatest : {trace}Bit -> Nat -> Nat -> Prop) '
+                      '(KnHit : Nat -> Nat -> Prop) (yjRead : YjTrace -> Nat -> SpMap) '
+                      '(YcSide : SiImage -> SpStep -> GvProbe -> LoView -> SpConfig -> Nat -> Bit -> '
+                      'Nat -> Nat -> SpMap -> Prop)',
+        }
+        expected = {
+            'ygReturn': (
+                'let c := gvAfter s boot (succ n); let m := gaRam (gvAfter s c t); ybLoc (paWord '
+                '(rhRoot c) m (aiBase z)) z'),
+            'YmStamp': (
+                'let l := seLink gePC i; And (YaCall l s a v c h dir dst k n t r) (And (YkCall d i '
+                's bill c step run n) (And (YkHere d i s bill c step run (add t (succ n)) (ykExit '
+                's c n t)) (YmAll d i s bill a v c step run h dir dst k n t)))'),
+            'YmLatest': (
+                'let search := yaTry (seLink gePC i) s a v c h dir dst k; forall (P : Prop), '
+                '(forall (n t r : Nat), KsLast search h n -> YmStamp d i s bill a v c step run h '
+                'dir dst k n t r -> P) -> P'),
+            'YmPositive': (
+                'forall (h : Nat), Holds (ycTest (seLink gePC i) s a v c h) -> YmPair d i s bill a '
+                'v c step run h (a (gvAfter s c h))'),
+            'meRead': (
+                'add (meDataRead t k) (mePop t k)'),
+            'meWrite': (
+                'add (meDataWrite t k) (mePush t k)'),
+            'YmByte': (
+                'let x := gvAfter s c h; let key := rhRoot (gvAfter s c (succ n)); let m := gaRam '
+                '(ykExit s c n t); let p := aiBase z; let b := rhSlot key m p; let y := paWord key '
+                'm p; And (YkRead d i s bill a v c step run n t key p b y) (And (RhSeat key p b y '
+                'x) (YbRoute (yjRead run h) dir z y x))'),
+            'YmAll': (
+                'forall (j : Nat), Lt j k -> Holds (adRegion (add dst j)) -> YmByte d i s bill a v '
+                'c step run h dir n t (add dst j)'),
+            'YmSide': (
+                'And (YcSide (seLink gePC i) s a v c h dir dst k (yjRead run h)) (KnHit dst k -> '
+                'YmLatest d i s bill a v c step run h dir dst k)'),
+        }
+        for module, proof, owner, sites in (
+            ('Target', 'ymTarget', 'ygReturn', (
+                ('boot (succ n)', 'boot n'), ('s c t', 's c n'),
+                ('(aiBase z)', '(aiBase t)'))),
+            ('Mark', 'ymStamp', 'YmStamp', (
+                ('add t (succ n)', 'add t n'), ('ykExit s c n t', 'ykExit s c n r'),
+                ('dst k n t r)', 'dst k n t t)'))),
+            ('Proof', 'ymLatest', 'YmLatest', (
+                ('KsLast search h n', 'KsLast search h t'),
+                ('dir dst k n t r', 'dir dst k n t t'))),
+            ('Proof', 'ymPositive', 'YmPositive', (
+                ('gvAfter s c h', 'gvAfter s c (succ h)'),
+                ('step run h', 'step run (succ h)'))),
+            ('Bus', 'ymPair', 'meRead', (
+                ('(mePop t k)', 'zero'), ('meDataRead t k', 'mePop t k'))),
+            ('Bus', 'ymPair', 'meWrite', (
+                ('(mePush t k)', 'zero'), ('meDataWrite t k', 'mePush t k'))),
+            ('Byte', 'ymByte', 'YmByte', (
+                ('aiBase z', 'aiBase n'), ('rhSlot key m p', 'rhSlot key m z'),
+                ('paWord key m p', 'paWord key m z'), ('yjRead run h', 'yjRead run n'))),
+            ('Span', 'ymAll', 'YmAll', (
+                ('Lt j k', 'Lt j dst'), ('n t (add dst j)', 'n t dst'))),
+            ('Side', 'ymSide', 'YmSide', (
+                ('KnHit dst k', 'KnHit k dst'), ('yjRead run h', 'yjRead run (succ h)'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Yam' + module, proof, owner, *sites[0],
+                          factory=(symbolic[owner], expected[owner]), more=sites[1:])
+
+    def test_physical_unmasked_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, sites in (
+            ('Proof', 'ynLaw', (
+                ('mdRun d p', 'mdRun d v'), ('mdOne d p', 'mdOne d irq'))),
+            ('Proof', 'ynCut', (
+                ('ynFirst roll s', 'ynFirst s roll'),)),
+            ('Proof', 'ynTurn', (
+                ('ynAbort s c h', 'ynAbort t c h'), ('ynAbort s c h', 'ynAbort s c zero'))),
+            ('Open', 'ynPrefix', (
+                ('pass h', 'pass k'), ('congr SpConfig SpTick t', 'congr SpConfig SpTick s'))),
+            ('History', 'ynHistory', (
+                ('prAppendEq s', 'prAppendEq t'), ('prAppend h x', 'prAppend r x'))),
+            ('Pass', 'ynPass', (
+                ('ycOld l s a v c h (a x)', 'ycOld l s a v c h a'), ('gvTest (mdGate v kvRoot)', 'gvTest v'))),
+            ('Gap', 'ynGap', (
+                ('give t src dst k eq', 'give t dst src k eq'), ('give t src dst k eq', 'give t src dst src eq'))),
+            ('Span', 'ynMiss', (
+                ('gmWidth zero k pos', 'gmWidth k k pos'),
+                ('gmWidth zero k pos', 'gmWidth zero base pos'))),
+            ('Abort', 'ynAbort', (
+                ('prAppendEq s c h', 'prAppendEq s c zero'),
+                ('let r := spRun s h', 'let r := spRun s zero'))),
+            ('First', 'ynFirst', (
+                ('PlExact b n k', 'PlExact b k n'), ('Le k n', 'Le n k'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Yawn' + module, proof, 'theorem ' + proof, *sites[0], more=sites[1:])
+
+    def test_physical_mask_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Concrete mismatches unfold the machine past the checker budget.
+        # Check the original closure first, then vary only the symbolic wiring.
+        wires = {
+            'yoMask': ('(andB : Bit -> Bit -> Bit) (yoProbe : SpMap -> Nat -> GvAsk -> Bit) '
+                       '(yjRead : YjTrace -> Nat -> SpMap) (yjHistory : YjTrace -> Nat -> SpHistory) '
+                       '(shFinal : SpHistory -> SpConfig)',
+                       'andB (b h) (yoProbe (yjRead run h) p (a (shFinal (yjHistory run h))))'),
+            'yoLane': ('(beq : Nat -> Nat -> Bit) (pbLoc : SpMap -> SpMap) (add : Nat -> Nat -> Nat)',
+                       'fun (j : Nat) => beq (pbLoc u (add dst j)) p'),
+            'meWrite': ('(add : Nat -> Nat -> Nat) (meDataWrite mePush : MeTag -> Nat -> Nat)',
+                        'add (meDataWrite t k) (mePush t k)'),
+            'maFlat': ('(pick : forall (A: Type), Bit -> A -> A -> A) (leb : Nat -> Nat -> Bit) '
+                       '(natSub : Nat -> Nat -> Nat) (gjHigh : Nat)',
+                       'pick Nat (leb gjHigh a) (natSub a gjHigh) a'),
+            'gvAfter': ('(shFinal : SpHistory -> SpConfig) (spRun : SpStep -> Nat -> SpConfig -> SpHistory)',
+                        'shFinal (spRun s i c)'),
+            'ygReturn': ('(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (gaRam : SpConfig -> SpMap) '
+                         '(ybLoc : Nat -> Nat -> Nat) (paWord : Nat -> SpMap -> Nat -> Nat) '
+                         '(rhRoot : SpConfig -> Nat) (aiBase : Nat -> Nat)',
+                         'let c := gvAfter s boot (succ n); let m := gaRam (gvAfter s c t); '
+                         'ybLoc (paWord (rhRoot c) m (aiBase z)) z'),
+        }
+        for module, proof, owner, sites in (
+            ('Proof', 'yoLaw', 'yoMask', (
+                ('b h', 'b p'), ('yjRead run h', 'yjRead run p'),
+                ('yjHistory run h', 'yjHistory run p'), ('run h) p', 'run h) h'))),
+            ('Last', 'yoFinal', 'yoLane', (
+                ('add dst j', 'add dst dst'), ('add dst j', 'add p j'))),
+            ('Touch', 'yoHit', 'yoLane', (
+                ('add dst j', 'dst'), (')) p', ')) j'))),
+            ('Ticket', 'yoTicket', 'ygReturn', (
+                ('succ n', 'n'), ('s c t', 's boot t'))),
+            ('Flat', 'yoFlat', 'maFlat', (
+                ('leb gjHigh a', 'leb a gjHigh'), ('natSub a gjHigh', 'natSub gjHigh a'))),
+            ('Proof', 'yoWin', 'yoLane', (
+                ('add dst j', 'add dst p'), (')) p', ')) dst'))),
+            ('Allow', 'yoLaneLaw', 'gvAfter', (('s i c', 's zero c'),)),
+            ('Clock', 'yoClock', 'gvAfter', (('s i c', 's (succ i) c'),)),
+            ('Back', 'yoBack', 'meWrite', (
+                ('mePush t k', 'zero'), ('meDataWrite t k', 'zero'))),
+            ('Action', 'yoLast', 'meWrite', (
+                ('mePush t k', 'meDataWrite t k'), ('meDataWrite t k', 'mePush t k'))),
+            ('Proof', 'yoRoute', 'maFlat', (
+                ('natSub a gjHigh', 'a'), ('gjHigh) a', 'gjHigh) gjHigh'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('York' + module, proof, owner, *sites[0], factory=wires[owner], more=sites[1:])
+
+    def test_physical_scatter_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Keep each contract fixed and misroute or omit one operand in its witness.
+        for proof, sites in (
+            ('ypCases', (
+                ('good h p ok', 'good h h ok'),
+                ('facts h p diff miss', 'facts p p diff miss'))),
+            ('ypIntervals', (
+                ('le_trans (succ h) r k', 'le_trans (succ h) k k'),
+                ('ypSame s t c k h p', 'ypSame s t c n h p'))),
+            ('ypGood', (
+                ('access h p diff', 'access h h diff'),
+                ('access h p diff', 'access p p diff'))),
+            ('ypWrite', (
+                ('finish t src dst k x j', 'finish t dst src k x j'),
+                ('finish t src dst k', 'finish t src dst j'))),
+            ('ypLane', (
+                ('j p ok lt loc', 'k p ok lt loc'),)),
+            ('ypCells', (
+                ('yhBlock f cause predict', 'yhBlock f predict'),)),
+            ('ypHeld', (
+                ('n k h p cut', 'n k p p cut'),
+                ('good h p', 'good h h'))),
+            ('ypSame', (
+                ('gaRam (shFinal r) p', 'gaRam (shFinal r) h'),
+                ('atByte (succ h) lt', 'atByte h lt'))),
+            ('ypMark', (
+                ('take t src dst k j', 'take t dst src k j'),
+                ('take t src dst k j', 'take t dst dst k j'),
+                ('dst k j tag lane', 'dst j j tag lane'))),
+            ('ypGap', (
+                ('h p issue diff', 'h h issue diff'),)),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('YardstickProof', proof, 'theorem ' + proof,
+                          *sites[0], more=sites[1:])
+
+    def test_physical_region_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('YardageFold', 'ysFold', 'ksAny', 'Bit) no', 'Bit) yes', more=(
+            ('f j', 'f (succ j)'), ('orB (f j) past', 'orB (f j) no')))
+        # Abstract the expensive callees, retaining their actual specialization
+        # and the complete consuming proof in each positive closure.
+        aim = ('(pbLoc : SpMap -> SpMap) (add : Nat -> Nat -> Nat)',
+               'fun (j : Nat) => area (pbLoc u (add dst j))')
+        quiet = ('(ysNow : LoView -> GvProbe -> SpConfig -> Bit) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig)',
+                 'notB (ysNow area a (gvAfter s c h))')
+        for module, proof, owner, factory, sites in (
+            ('Flag', 'ysPositive', 'ysAim', aim, (
+                ('add dst j', 'add dst (succ j)'), ('add dst j', 'dst'),
+                ('pbLoc u (add dst j)', 'add dst j'))),
+            ('Need', 'ysNeed', 'meWrite', (
+                '(meDataWrite mePush : MeTag -> Nat -> Nat) (add : Nat -> Nat -> Nat)',
+                'add (meDataWrite t k) (mePush t k)'), (
+                ('meDataWrite t k', 'mePush t k'), ('mePush t k', 'zero'),
+                ('meDataWrite t k', 'meDataWrite t (succ k)'))),
+            ('Proof', 'ysBoth', 'YsBoth', (
+                '(ysProbe : LoView -> SpMap -> GvAsk -> Bit) (YsAny : LoView -> SpMap -> GvAsk -> Prop)',
+                'Iff (Holds (ysProbe area u q)) (YsAny area u q)'), (
+                ('ysProbe area u q', 'ysProbe area u gvSkip'),
+                ('YsAny area u q', 'YsAny area u gvSkip'))),
+            ('Link', 'ysProbeEq', 'ysAim', aim, (
+                ('add dst j', 'add j j'), ('pbLoc u', 'pbLoc (pbLoc u)'))),
+            ('Proof', 'ysEqual', 'ysWatch', (
+                '(ysProbe : LoView -> SpMap -> GvAsk -> Bit) (yjRead : YjTrace -> Nat -> SpMap) '
+                '(yjHistory : YjTrace -> Nat -> SpHistory)',
+                'ysProbe area (yjRead run h) (a (shFinal (yjHistory run h)))'), (
+                ('yjRead run h', 'yjRead run (succ h)'), ('yjHistory run h', 'yjHistory run zero'))),
+            ('Proof', 'ysEqual', 'ysNow', (
+                '(ysProbe : LoView -> SpMap -> GvAsk -> Bit) (paWord : Nat -> SpMap -> SpMap) (rhRoot : SpConfig -> Nat)',
+                'ysProbe area (paWord (rhRoot x) (gaRam x)) (a x)'), (
+                ('rhRoot x', 'zero'), ('(a x)', 'gvSkip'))),
+            ('Clear', 'ysOff', 'ysQuiet', quiet, (
+                ('notB (ysNow area a (gvAfter s c h))', 'ysNow area a (gvAfter s c h)'),
+                ('gvAfter s c h', 'c'))),
+            ('Mark', 'ysMark', 'ysQuiet', quiet, (
+                ('gvAfter s c h', 'gvAfter s c (succ h)'), ('gvAfter s c h', 'gvAfter s c zero'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Yardage' + module, proof, owner, *sites[0], factory=factory, more=sites[1:])
+
+    def test_physical_fence_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Misroute one clock, address or history in the witness, not its contract.
+        for module, proof, sites in (
+            ('Limit', 'yuLimit', (
+                ('PlFirst b k j', 'PlFirst b j k'),
+                ('plFirst b i', 'plFirst b k'))),
+            ('After', 'yuEnd', (
+                ('stay h lt', 'stay k lt'),
+                ('shFinal r) abort p', 'shFinal r) abort k'))),
+            ('Suffix', 'yuSuffix', (
+                ('before j e', 'before k e'),
+                ('end h (stop', 'end k (stop'),
+                ('rest h early', 'rest k early'))),
+            ('Free', 'yuFirst', (
+                ('rest h hk', 'rest j hk'),
+                ('off q p', 'off p q'))),
+            ('Point', 'yuPoint', (
+                ('guard) h hk', 'guard) k hk'),
+                ('pref h hk', 'pref p hk'),
+                ('guard) h hk', 'guard) p hk'))),
+            ('Proof', 'yuFrame', (
+                ('off p inside', 'off h inside'),
+                ('n k h p facts', 'n k p h facts'),
+                ('yuEnd s c roll p k', 'yuEnd s c roll k p'))),
+            ('Proof', 'yuTrace', (
+                ('allow j lt', 'allow k lt'),)),
+            ('Proof', 'yuLaw', (
+                ('plFirst quiet k;', 'plFirst k quiet;'),
+                ('ysQuiet area s a c;', 'ysQuiet area a s c;'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Yule' + module, proof, 'theorem ' + proof,
+                          *sites[0], more=sites[1:])
+
+    def test_physical_composition(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Concrete mismatches unfold the machine to exhaustion. Check each
+        # complete proof before and after factoring its physical operands.
+        for module, proof, owner, params, expected, sites in (
+            ('YaleTwo', 'yvPair', 'YvPair',
+             '(qiRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> YjTrace) '
+             '(qwRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> YjTrace) '
+             '(kvRoot : GxPublic Nat) (YvTrack : DdFetch -> SeImage -> SpStep -> SpStep -> '
+             'GvProbe -> LoView -> SpConfig -> PrEngine -> YjTrace -> SpStep -> YdSteps -> Prop)',
+             'let goal := fun (run : YjTrace) => YvTrack d i s bill a v c step run t roll; And '
+             '(goal (qiRun step a kvRoot c drop)) (goal (qwRun step a kvRoot c drop))', (
+                 ('qiRun step', 'qwRun step'),
+                 ('qwRun step', 'qiRun step'),
+                 ('qiRun step a kvRoot', 'qiRun step a (fun (pc : Nat) (ls : NList) (r w : SpMap) => r four)'),
+                 ('qwRun step a kvRoot', 'qwRun step a (fun (pc : Nat) (ls : NList) (r w : SpMap) => r four)'),
+             )),
+            ('YalePost', 'yvTrack', 'YvTrack',
+             '(And : Prop -> Prop -> Prop) (YjFacts : DdFetch -> SeImage -> SpStep -> SpStep -> '
+             'GvProbe -> LoView -> SpConfig -> PrEngine -> YjTrace -> Prop) (YmPositive : '
+             'DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> SpConfig -> '
+             'PrEngine -> YjTrace -> Prop) (YoLaw : DdFetch -> SeImage -> SpStep -> SpStep -> '
+             'GvProbe -> LoView -> SpConfig -> PrEngine -> YjTrace -> Prop) (YpCases : DdFetch '
+             '-> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> SpConfig -> PrEngine -> '
+             'YjTrace -> Prop) (YvBounds : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> '
+             'LoView -> SpConfig -> PrEngine -> YjTrace -> SpStep -> YdSteps -> Prop)',
+             'And (YjFacts d i s bill a v c step run) (And (YmPositive d i s bill a v c step '
+             'run) (And (YoLaw d i s bill a v c step run) (And (YpCases d i s bill a v c step '
+             'run) (YvBounds d i s bill a v c step run t roll))))', (
+                 ('YjFacts d i s bill', 'YjFacts d i s s'),
+                 ('YmPositive d i s bill', 'YmPositive d i s s'),
+                 ('YoLaw d i s bill', 'YoLaw d i s s'),
+                 ('YpCases d i s bill', 'YpCases d i s s'),
+             )),
+            ('YaleCurve', 'yvBounds', 'YvBounds',
+             '(And : Prop -> Prop -> Prop) (YpIntervals : DdFetch -> SeImage -> SpStep -> SpStep '
+             '-> GvProbe -> LoView -> SpConfig -> PrEngine -> YjTrace -> SpStep -> YdSteps -> '
+             'Nat -> Nat -> Prop) (YuAll : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> '
+             'LoView -> SpConfig -> PrEngine -> YjTrace -> SpStep -> YdSteps -> Nat -> Nat -> '
+             'Prop) (plFirst : (Nat -> Bit) -> Nat -> Nat) (ycTest : SiImage -> SpStep -> '
+             'GvProbe -> LoView -> SpConfig -> Nat -> Bit) (seLink : Nat -> SeImage -> SiImage) '
+             '(gePC : Nat)',
+             'let b := ycTest (seLink gePC i) s a v c; forall (n : Nat), let k := plFirst b n; '
+             'And (YpIntervals d i s bill a v c step run t roll n k) (YuAll d i s bill a v c '
+             'step run t roll n k)', (
+                 ('n k) (YuAll', 'k n) (YuAll'),
+                 ('run t roll n k) (YuAll', 'run s roll n k) (YuAll'),
+                 ('YuAll d i s bill', 'YuAll d i t bill'),
+             )),
+            ('YaleBook', 'yvInput', 'YjInput',
+             '(And : Prop -> Prop -> Prop) (QyBook : DdFetch -> SeImage -> SpStep -> SpStep -> '
+             'GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Nat -> PrEngine -> PeLog -> Prop) '
+             '(kvRoot : GxPublic Nat) (QhRun : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> '
+             'SpConfig -> PeLog -> Prop)',
+             'And (QhRun step s a kvRoot c drop) (forall (h : Nat), QyBook d i s bill a v kvRoot '
+             'c h step drop)', (
+                 ('QyBook d i s bill', 'QyBook d i s s'),
+                 ('v kvRoot', 'v (fun (pc : Nat) (ls : NList) (r w : SpMap) => r four)'),
+             )),
+            ('YaleProof', 'yvHistory', 'YvHistory',
+             '(And : Prop -> Prop -> Prop) (YvPair : DdFetch -> SeImage -> SpStep -> SpStep -> '
+             'GvProbe -> LoView -> SpConfig -> PrEngine -> SpStep -> YdSteps -> PeLog -> Prop) '
+             '(mdRun : DdFetch -> SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> '
+             'GxInterrupt -> SpStep) (mdLedger : SiImage -> LrActions -> SxPermit -> GxPublic '
+             'Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpStep) (kvRoot : GxPublic '
+             'Nat) (YnAudit : SiImage -> SpStep -> SpStep -> GvProbe -> LoView -> SpConfig -> '
+             'YdSteps -> Prop) (mdGate : LoView -> GxPublic Nat -> SxPermit) (gvAll : SxPermit) '
+             '(mdAsk : DdFetch -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt '
+             '-> GvProbe) (qrCPU : DdFetch -> SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig '
+             '-> Bit) -> GxInterrupt -> PrEngine) (ydGuard : SiImage -> DdFetch -> LoView -> '
+             'GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpConfig -> YdSteps) (seLink : Nat '
+             '-> SeImage -> SiImage) (gePC : Nat)',
+             'let l := seLink gePC i; let irq := gxPublic Bit en; let g := mdGate v kvRoot; let '
+             's := mdRun d g kvRoot dev irq send; let t := mdRun d gvAll kvRoot dev irq send; '
+             'let bill := mdLedger l plan g kvRoot dev irq send; let a := mdAsk d kvRoot dev irq '
+             'send; let step := qrCPU d g kvRoot dev irq send; let roll := ydGuard l d v dev irq '
+             'send c; And (YnAudit l s t a v c roll) (forall (drop : PeLog), YvPair d i s bill a '
+             'v c step t roll drop)', (
+                 ('YvPair d i s bill', 'YvPair d i t bill'),
+                 ('step t roll', 'step s roll'),
+                 ('plan g kvRoot', 'plan gvAll kvRoot'),
+             )),
+            ('YaleProof', 'yvWeave', 'YvInstall',
+             '(And : Prop -> Prop -> Prop) (GdLoaded : Nat -> SiImage -> SpConfig -> Prop) '
+             '(seLink : Nat -> SeImage -> SiImage) (gePC : Nat) (YkSites : SeImage -> Prop) '
+             '(YvFrom : DdFetch -> SeImage -> LrActions -> SpConfig -> Prop)',
+             'And (YkSites i) (forall (c : SpConfig), GdLoaded gePC (seLink gePC i) c -> YvFrom '
+             'd i plan c)', (
+                 ('GdLoaded gePC', 'GdLoaded (succ gePC)'),
+                 ('seLink gePC', 'seLink zero'),
+             )),
+            ('YamCert', 'ymLaw', 'YmCheck',
+             '(YmPositive : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> '
+             'SpConfig -> PrEngine -> YjTrace -> Prop)',
+             'forall (d : DdFetch) (s bill : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) '
+             '(step : PrEngine) (run : YjTrace), YjFacts d i s bill a v c step run -> YmPositive '
+             'd i s bill a v c step run', (
+                 ('YmPositive d i s bill', 'YmPositive d i s s'),
+                 ('YmPositive d i s bill', 'YmPositive d i bill bill'),
+             )),
+            ('YardstickCert', 'ypLaw', 'YpBound',
+             '(YpIntervals : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> '
+             'SpConfig -> PrEngine -> YjTrace -> SpStep -> YdSteps -> Nat -> Nat -> Prop)',
+             'forall (t : SpStep) (roll : YdSteps) (n k : Nat), YnCut (seLink gePC i) s t a v c '
+             'roll n k -> YpIntervals d i s bill a v c step run t roll n k', (
+                 ('run t roll n k', 'run t roll k n'),
+                 ('run t roll', 'run s roll'),
+             )),
+        ):
+            with self.subTest(proof=proof):
+                self.pair(module, proof, owner, *sites[0], factory=(params, expected), more=sites[1:])
+
+    def test_switch_closure(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Compare expensive switch dependencies symbolically, then recheck
+        # the full proof with their concrete definitions. ZoneLast is direct.
+        init = "(NsInit : NbViews -> Nat -> SpMap -> SpMap -> NbFiles -> SpConfig -> Prop)"
+        wires = {
+            "nbOpen": ("(nbBlend : LoView -> SpMap -> SpMap -> SpMap)",
+                       "mdPut (nbBlend v (gaRam c) m) c"),
+            "NsInit": ("(NbWhole : SpMap -> SpMap -> NbFiles -> Prop) "
+                       "(NbSaved : SpMap -> SpConfig -> Prop) (LoCfg : LoView -> SpConfig -> SpConfig -> Prop)",
+                       "And (NbWhole a m b) (And (NbSaved a e) (LoCfg (v j) (b j) e))"),
+            "nsSave": ("(nbFile : NbFiles -> Nat -> SpConfig -> NbFiles) "
+                       "(nbClose : LoView -> SpConfig -> SpConfig -> SpConfig)",
+                       "nbFile b i (nbClose (v i) (b i) d)"),
+            "ZaNext": (init + " (nsSave : NbViews -> NbFiles -> Nat -> SpConfig -> NbFiles)",
+                       "NsInit v j a (gaRam y) (nsSave v b j y) e"),
+            "ZaOther": (init + " (nsSave : NbViews -> NbFiles -> Nat -> SpConfig -> NbFiles) "
+                        "(zaLast : NbViews -> ZaTurn -> Nat -> Nat -> SpMap -> NbFiles -> SpConfig)",
+                        "forall (j i n : Nat) (m : SpMap) (b : NbFiles) (e : SpConfig), "
+                        "NsInit v j a m b e -> Same (beq i j) no -> let y := zaLast v run i n m b; "
+                        "NsInit v j a (gaRam y) (nsSave v b i y) e"),
+            "ZaActive": (init + " (LoVisible : LoView -> SpHistory -> SpHistory -> Prop) "
+                         "(ZaNext : NbViews -> Nat -> SpMap -> NbFiles -> SpConfig -> SpConfig -> Prop) "
+                         "(nbOpen : LoView -> SpMap -> SpConfig -> SpConfig)",
+                         "forall (j n : Nat) (m : SpMap) (b : NbFiles) (e : SpConfig), NsInit v j a m b e -> "
+                         "let x := nbOpen (v j) m (b j); let h := run j n x; let g := run j n e; "
+                         "And (LoVisible (v j) h g) (And (Eq Nat (pay j n x) (pay j n e)) "
+                         "(ZaNext v j a b (shFinal h) (shFinal g)))"),
+        }
+        for module, proof, owner, sites in (
+            ('ZoneRestore', 'zaRestored', 'nbOpen', (
+                ('(gaRam c) m', 'm (gaRam c)'), ('(gaRam c) m', 'm m'))),
+            ('ZoneRestore', 'zaFinal', 'NsInit', (
+                ('NbSaved a e', 'NbSaved m e'), ('(b j) e', 'e (b j)'))),
+            ('ZoneSave', 'zaSaved', 'nsSave', (
+                ('nbFile b i', 'nbFile b (succ i)'), ('(b i)', '(b (succ i))'),
+                ('(v i)', '(v (succ i))'))),
+            ('ZoneLast', 'zaEnd', 'zePeak', (
+                ('spPeak live g', 'spPeak live h'), ('LoCfg v c d', 'LoCfg v d c'))),
+            ('ZoneLast', 'zaTotal', 'zeAll', (
+                ('spTotal f h', 'spTotal f g'), ('spTotal f g', 'spTotal f h'))),
+            ('ZoneClose', 'zaNext', 'ZaNext', (
+                ('gaRam y', 'gaRam e'), ('v b j y', 'v b j e'))),
+            ('ZoneOther', 'zaOther', 'ZaOther', (
+                ('beq i j', 'beq j i'), ('v b i y', 'v b j y'),
+                ('run i n', 'run j n'))),
+            ('ZoneProof', 'zaActive', 'ZaActive', (
+                ('run j n e', 'run n j e'), ('pay j n x', 'pay j n e'),
+                ('(shFinal g)', '(shFinal h)'), ('(b j)', '(b n)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], factory=wires.get(owner), more=sites[1:])
+
+    def test_switch_erasure(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct mismatches exhaust conversion on the saved state. Factor only
+        # the disputed operand and feed it back into the real proof closure.
+        class SwitchControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                context, kind, args, wrong = params
+                operand = expected if context.replace('@', expected) in line else wrong
+                site = context.replace('@', operand)
+                self.assertEqual(line.count(site), 1)
+                helper = f'def zbtArg ({args} : {kind}) : {kind} := {operand}\n\n'
+                wired = line.replace(site, context.replace('@', f'(zbtArg {args})'))
+                return super().quay_factory('zbtArg', helper, '', expected) + wired
+
+        control = SwitchControl()
+        control.work, control.cut = self.work, self.cut
+        control.subTest = self.subTest
+        for module, proof, owner, sites in (
+            ('Empty', 'zbEmpty', 'zbRead', (
+                ('(v @)', 'Nat', 'j', 'j', '(succ j)'),
+                ('(b @)', 'Nat', 'j', 'j', '(succ j)'))),
+            ('Own', 'zbOwn', 'zbGo', (
+                ('owner @;', 'Nat', 'z', 'z', '(succ z)'),
+                ('width @;', 'Nat', 'z i', 'z', 'i'),
+                ('run @ n x', 'Nat', 'i n', 'i', 'n'),
+                ('run i @ x', 'Nat', 'n z', 'n', 'z'),
+                ('pay i @ x', 'Nat', 'n i', 'n', 'i'),
+                ('event @ n h', 'Nat', 'i z', 'i', 'z'),
+                ('nsSave v b @ y', 'Nat', 'i n', 'i', 'n'))),
+            ('Other', 'zbSkip', 'zbPlan', (
+                ('beq (owner z) @', 'Nat', 'j z', 'j', 'z'),
+                ('width @)', 'Nat', 'z j', 'z', 'j'),
+                ('tail) @)', 'NList', 'tail q', 'tail', 'q'))),
+            ('Other', 'zbSkip', 'zbPick', (
+                ('beq i @', 'Nat', 'j i', 'j', 'i'),
+                ('f @ h u', 'Nat', 'n u', 'n', 'u'),
+                ('f n h @ x', 'Nat', 'u n', 'u', 'n'))),
+            ('Own', 'zbOwn', 'zbSolo', (
+                ('run @ n c', 'Nat', 'j n', 'j', 'n'),
+                ('run j @ c', 'Nat', 'n j', 'n', 'j'),
+                ('pay j @ c', 'Nat', 'n j', 'n', 'j'),
+                ('f @ h', 'Nat', 'n j', 'n', 'j'))),
+            ('Pair', 'zbPair', 'ZbAt', (
+                ('zbPlan @ width', 'SpMap', 'owner width', 'owner', 'width'),
+                ('zbView v run pay owner @', 'SpMap', 'width owner', 'width', 'owner'))),
+            ('Proof', 'zbErase', 'ZbErase', (
+                ('pay @ width', 'SpMap', 'owner width', 'owner', 'width'),)),
+        ):
+            for context, kind, args, old, new in sites:
+                with self.subTest(owner=owner, context=context):
+                    control.pair('Zephyr' + module, proof, owner, context.replace('@', old),
+                                 context.replace('@', new), factory=((context, kind, args, new), old))
+
+    def test_switch_ledger_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('ZestCost', 'zcEnd', 'zcNone', ':= zero', ':= succ zero')
+
+        # Direct mismatches unfold the machine until fuel runs out. Factor only
+        # the selected operand, then recheck the real proof at its actual inputs.
+        class LedgerControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                context, binders, args, kind, wrong = params
+                operand = expected if context.replace('@', expected) in line else wrong
+                site = context.replace('@', operand)
+                self.assertEqual(line.count(site), 1)
+                helper = f'def zctArg {binders} : {kind} := {operand}\n\n'
+                wired = line.replace(site, context.replace('@', f'(zctArg {args})'))
+                return super().quay_factory('zctArg', helper, '', expected) + wired
+
+        control = LedgerControl()
+        control.work, control.cut = self.work, self.cut
+        maps = '(owner width : SpMap)'
+        cost = '(u x n : Nat)'
+        for module, proof, owner, context, binders, kind, old, new in (
+            ('Pool', 'zcPool', 'zcRam', 'pay @ width', maps, 'SpMap', 'owner', 'width'),
+            ('Pool', 'zcPool', 'zcFiles', 'pay owner @', maps, 'SpMap', 'width', 'owner'),
+            ('Empty', 'zcEmpty', 'zbGo', 'NsLast A) @', '(A : Type) (end : NsLast A) (owner : SpMap)',
+             '(NsLast A)', 'end', '(fun (m : SpMap) (b : NbFiles) => end owner b)'),
+            ('Queue', 'zcPush', 'zbGo', 'let i := @ z', maps, 'SpMap', 'owner', 'width'),
+            ('Queue', 'zcPush', 'zbGo', 'let n := @ z', maps, 'SpMap', 'width', 'owner'),
+            ('Queue', 'zcPush', 'zbGo', 'm (b @)', '(i z : Nat)', 'Nat', 'i', 'z'),
+            ('Queue', 'zcPush', 'zbGo', 'run i @ x', '(n z : Nat)', 'Nat', 'n', 'z'),
+            ('Queue', 'zcPush', 'zbGo', 'event @ n h', '(i z : Nat)', 'Nat', 'i', 'z'),
+            ('Queue', 'zcPush', 'zbGo', 'pay i @ x', '(n i : Nat)', 'Nat', 'n', 'i'),
+            ('Queue', 'zcPush', 'zbGo', 'tail (@)', '(y : SpConfig) (m : SpMap)', 'SpMap', 'gaRam y', 'm'),
+            ('Queue', 'zcPush', 'zbGo', 'nsSave v b @ y', '(i z : Nat)', 'Nat', 'i', 'z'),
+            ('Queue', 'zcPush', 'zbGo', 'nsSave v b i @', '(y x : SpConfig)', 'SpConfig', 'y', 'x'),
+            ('Cost', 'zcPublic', 'zcCharge', 'add (@)', '(nrPad : LoView -> Nat) (v : LoView)', 'Nat', 'nrPad v', 'zero'),
+            ('Cost', 'zcPublic', 'zcCharge', 'add @ (spTotal', cost, 'Nat', 'u', 'n'),
+            ('Cost', 'zcPublic', 'zcCharge', 'add u (@)', '(f : NrRate) (h : SpHistory)', 'Nat', 'spTotal f h', 'zero'),
+            ('Cost', 'zcPublic', 'zcCharge', 'h))) @', cost, 'Nat', 'x', 'u'),
+            ('Proof', 'zcEq', 'ZcEq', 'rate @ width A', maps, 'SpMap', 'owner', 'width'),
+            ('Proof', 'zcPaid', 'zcBill', 'pay owner @ j', maps, 'SpMap', 'width', 'owner'),
+            ('Proof', 'zcPaid', 'zcBill', 'width @ Nat', '(j : Nat)', 'Nat', 'j', 'zero'),
+            ('Proof', 'zcPaid', 'zcBill', 'zcCharge (v @)', '(j : Nat)', 'Nat', 'j', 'zero'),
+            ('Proof', 'zcLaw', 'ZcRun', 'ZcPaid v a run @', '(pay rate : ZaPay)', 'ZaPay', 'pay', 'rate'),
+        ):
+            with self.subTest(proof=proof, owner=owner, context=context):
+                args = ' '.join(re.findall(r'\(([\w ]+) :', binders))
+                control.pair('Zest' + module, proof, owner, context.replace('@', old), context.replace('@', new),
+                             factory=((context, binders, args, kind, new), old))
+
+    def test_switch_actual_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct mismatches exhaust normalization. Check the real specialization
+        # and reject each wrong operand separately at the symbolic wire.
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, params, expected, sites in (
+            ('Price', 'zdExact', 'zdCount',
+             '(pnBill : PeLog -> PeLog -> Nat -> Nat) (ptAsk : SpStep -> GvProbe -> SpConfig -> '
+             'PeLog) (qwKeep : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> PeLog)',
+             'pnBill (ptAsk t a c) (qwKeep t a root c drop) n', (
+                ('drop) n', 'drop) zero'), ('drop) n', 'drop) (succ n)'))),
+            ('Price', 'zdExact', 'zdPay',
+             '(qwRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> (forall (A: Type), '
+             'Nat -> PrObserve A -> A))',
+             'qwRun step a root c drop Nat n prPrice', (
+                ('Nat n prPrice', 'Nat zero prPrice'), ('Nat n prPrice', 'Nat (succ n) prPrice'))),
+            ('Low', 'zdPair', 'ZdPair',
+             '(zdRun : PrEngine -> GvProbe -> GxPublic Nat -> PeLog -> Nat -> SpConfig -> SpHistory) '
+             '(zdPay : PrEngine -> GvProbe -> GxPublic Nat -> PeLog -> Nat -> SpConfig -> Nat) '
+             '(LoVisible : LoView -> SpHistory -> SpHistory -> Prop)',
+             'And (LoVisible v (zdRun step a root drop n c) (zdRun step a root drop n e)) (Eq Nat '
+             '(zdPay step a root drop n c) (zdPay step a root drop n e))', (
+                ("n c) (zdRun", "n e) (zdRun"), ("zdRun step a root drop n e", "zdRun step a root drop n c"),
+                ("n c) (zdPay", "n e) (zdPay"), ("zdPay step a root drop n e", "zdPay step a root drop n c"))),
+            ('Right', 'zdRight', 'QyBook',
+             '(QyAt : DdFetch -> SeImage -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic Nat -> '
+             'SpConfig -> Nat -> SpHistory -> SpTick -> SpMap -> Prop) (qiRun : PrEngine -> GvProbe '
+             '-> GxPublic Nat -> SpConfig -> PeLog -> (forall (A: Type), Nat -> PrObserve A -> A)) '
+             '(qwRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> (forall (A: Type), '
+             'Nat -> PrObserve A -> A)) (prIssue : PrEngine -> GxPublic Nat -> PrObserve SpTick) '
+             '(qiRead : GxPublic Nat -> PrObserve SpMap)',
+             'let H := QyAt d i t bill a v root c n; let L := qiRun step a root c drop; let R := '
+             'qwRun step a root c drop; And (H (L SpHistory n prHistoryOf) (L SpTick n (prIssue step '
+             'root)) (L SpMap n (qiRead root))) (H (R SpHistory n prHistoryOf) (R SpTick n (prIssue '
+             'step root)) (R SpMap n (qiRead root)))', (
+                ('t bill a v root c n;', 't t a v root c n;'),
+                ('t bill a v root c n;', 'bill bill a v root c n;'))),
+            ('Stable', 'zdStable', 'QyAt',
+             '(spRun : SpStep -> Nat -> SpConfig -> SpHistory) (MkStable : LoView -> SpConfig -> '
+             'SpConfig -> Prop) (gaRam : SpConfig -> SpMap) (QyFresh : Nat -> SpMap -> SpMap -> Prop) '
+             '(shFinal : SpHistory -> SpConfig) (ocRoot : GxPublic Nat -> SpConfig -> Nat) (MkChecked '
+             ': DdFetch -> SeImage -> SpStep -> SpStep -> GxPublic Nat -> SpConfig -> Prop) (MnIssue '
+             ': SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Prop) (QyPay : LoView -> '
+             'Nat -> SpMap -> SpMap -> Prop)',
+             'let x := shFinal h; let r := ocRoot root x; let m := gaRam x; And (Eq SpHistory h '
+             '(spRun bill n c)) (And (MkStable v c x) (And (MkChecked d i t bill root x) (And '
+             '(MnIssue t a v root x) (And (Eq SpTick z (bill x)) (And (QyFresh r m u) (QyPay v r m '
+             'u))))))', (
+                ('spRun bill', 'spRun t'), ('MkStable v c x', 'MkStable v x c'),
+                ('(bill x)', '(t x)'), ('gaRam x', 'gaRam c'))),
+            ('Save', 'zdSaved', 'ZdTick',
+             '(spRun : SpStep -> Nat -> SpConfig -> SpHistory) (zdCount : SpStep -> GvProbe -> '
+             'GxPublic Nat -> PeLog -> Nat -> SpConfig -> Nat) (zdRun : PrEngine -> GvProbe -> '
+             'GxPublic Nat -> PeLog -> Nat -> SpConfig -> SpHistory) (zdPay : PrEngine -> GvProbe -> '
+             'GxPublic Nat -> PeLog -> Nat -> SpConfig -> Nat) (shFinal : SpHistory -> SpConfig) '
+             '(MkStable : LoView -> SpConfig -> SpConfig -> Prop)',
+             'let h := zdRun step a root drop n c; And (Eq SpHistory h (spRun bill n c)) (And '
+             '(MkStable v c (shFinal h)) (Eq Nat (zdPay step a root drop n c) (zdCount t a root drop '
+             'n c)))', (
+                ('spRun bill', 'spRun t'), ('zdCount t', 'zdCount bill'))),
+            ('Proof', 'zdOne', 'ZdTick',
+             '(MkStable : LoView -> SpConfig -> SpConfig -> Prop) (zdRun : PrEngine -> GvProbe -> '
+             'GxPublic Nat -> PeLog -> Nat -> SpConfig -> SpHistory) (zdPay : PrEngine -> GvProbe -> '
+             'GxPublic Nat -> PeLog -> Nat -> SpConfig -> Nat) (shFinal : SpHistory -> SpConfig) '
+             '(spRun : SpStep -> Nat -> SpConfig -> SpHistory) (zdCount : SpStep -> GvProbe -> '
+             'GxPublic Nat -> PeLog -> Nat -> SpConfig -> Nat)',
+             'let h := zdRun step a root drop n c; And (Eq SpHistory h (spRun bill n c)) (And '
+             '(MkStable v c (shFinal h)) (Eq Nat (zdPay step a root drop n c) (zdCount t a root drop '
+             'n c)))', (
+                ('MkStable v c (shFinal h)', 'MkStable v c c'),
+                ('MkStable v c (shFinal h)', 'MkStable v (shFinal h) c'))),
+            ('Proof', 'zdSingle', 'ZdSingle',
+             '(gePC : Nat) (gxPublic : forall (T: Type), GxPublic T -> SpConfig -> T) (GdLoaded : Nat -> SiImage -> SpConfig -> Prop) (LoCfg : LoView -> SpConfig -> SpConfig '
+             '-> Prop) (seLink : Nat -> SeImage -> SiImage) (ZdTick : SpStep -> SpStep -> GvProbe -> '
+             'LoView -> GxPublic Nat -> PrEngine -> SpConfig -> PeLog -> Nat -> Prop) (ZdPair : '
+             'GvProbe -> LoView -> GxPublic Nat -> PrEngine -> SpConfig -> SpConfig -> PeLog -> Nat '
+             '-> Prop) (mdGate : LoView -> GxPublic Nat -> SxPermit) (mdRun : DdFetch -> SxPermit -> '
+             'GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpStep) (mdLedger : '
+             'SiImage -> LrActions -> SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> '
+             'GxInterrupt -> SpStep) (mdAsk : DdFetch -> GxPublic Nat -> GxDevice -> (SpConfig -> '
+             'Bit) -> GxInterrupt -> GvProbe) (qrCPU : DdFetch -> SxPermit -> GxPublic Nat -> '
+             'GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> PrEngine)',
+             'let irq := gxPublic Bit en; let p := mdGate v root; let t := mdRun d p root dev irq '
+             'send; let bill := mdLedger (seLink gePC i) plan p root dev irq send; let a := mdAsk d '
+             'root dev irq send; let step := qrCPU d p root dev irq send; let ok := GdLoaded gePC '
+             '(seLink gePC i); And (forall (c : SpConfig) (drop : PeLog) (n : Nat), ok c -> ZdTick t '
+             'bill a v root step c drop n) (forall (c e : SpConfig) (drop : PeLog) (n : Nat), LoCfg v '
+             'c e -> ok c -> ok e -> ZdPair a v root step c e drop n)', (
+                ('ok c -> ok e', 'ok c -> ok c'), ('ok c -> ok e', 'ok e -> ok e'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Zeal' + module, proof, owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_switch_link_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('ZenithPair', 'zePair', 'theorem zePair', 'one c e', 'one e e',
+                  more=(('one c e', 'one c c'),))
+
+        # Comparing divergent histories directly exhausts the checker. Isolate
+        # the selected operand and check the original proof through that wire.
+        class LinkControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                context, binders, kind, wrong = params
+                args = ' '.join(re.findall(r'\(([\w ]+) :', binders))
+                operand = expected if context.replace('@', expected) in line else wrong
+                site = context.replace('@', operand)
+                self.assertEqual(line.count(site), 1)
+                helper = f'def zetArg {binders} : {kind} := {operand}\n\n'
+                wired = line.replace(site, context.replace('@', f'(zetArg {args})'))
+                return super().quay_factory('zetArg', helper, '', expected) + wired
+
+        control = LinkControl()
+        control.work, control.cut = self.work, self.cut
+        index = ('(j : Nat)', 'Nat', 'j', 'zero')
+        steps = '(s bill : NbSteps)'
+        for module, proof, owner, context, spec in (
+            ('Match', 'zeSame', 'zeLedger', 'bill @', ('(j n : Nat)', 'Nat', 'j', 'n')),
+            ('Match', 'zeSame', 'zeLedger', 'j) @ c', ('(j n : Nat)', 'Nat', 'n', 'j')),
+            *(('Match', 'zeSame', 'zePay', f'{f} @', index) for f in ('step', 'ask', 'root', 'drop')),
+            *(('Match', 'zeSame', 'zeRate', f'{f} @', index) for f in ('s', 'ask', 'root', 'drop')),
+            *(('Keep', 'zeKeep', 'zeRun', f'{f} @', index) for f in ('step', 'ask', 'root', 'drop')),
+            ('Tick', 'zeTick', 'theorem zeTick', 'one c drop @ x', ('(k n : Nat)', 'Nat', 'k', 'n')),
+            ('Tick', 'zeTick', 'theorem zeTick', 'k x) @', ('(n : Nat)', 'Nat', 'n', 'zero')),
+            ('Proof', 'zeLift', 'ZeProof', 'zeLedger @', (steps, 'NbSteps', 'bill', 's')),
+            ('Proof', 'zeLift', 'ZeProof', 'zeRate @', (steps, 'NbSteps', 's', 'bill')),
+            *(('Proof', 'zeLaw', 'zeCPU', f'{f} @', index) for f in ('dev', 'send', 'en')),
+        ):
+            with self.subTest(proof=proof, owner=owner, context=context):
+                binders, kind, old, new = spec
+                control.pair('Zenith' + module, proof, owner, context.replace('@', old), context.replace('@', new),
+                             factory=((context, binders, kind, new), old))
+
+    def test_switch_residue(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Comparing expanded switch states directly exhausts the checker. Isolate
+        # the selected operand and check the original proof through that wire.
+        class ResidueControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                context, binders, kind, wrong = params
+                args = ' '.join(re.findall(r'\(([\w ]+) :', binders))
+                operand = expected if context.replace('@', expected) in line else wrong
+                site = context.replace('@', operand)
+                self.assertEqual(line.count(site), 1)
+                helper = f'def zitArg {binders} : {kind} := {operand}\n\n'
+                wired = line.replace(site, context.replace('@', f'(zitArg {args})'))
+                return super().quay_factory('zitArg', helper, '', expected) + wired
+
+        control = ResidueControl()
+        control.work, control.cut = self.work, self.cut
+        control.subTest = self.subTest
+        page = ('(p : Nat)', 'Nat', 'p', '(succ p)')
+        slot = ('(i : Nat)', 'Nat', 'i', '(succ i)')
+        other = ('(j i : Nat)', 'Nat', 'j', 'i')
+        tick = ('(i n : Nat)', 'Nat', 'i', 'n')
+        for module, proof, owner, context, spec in (
+            *(('Off', 'ziBlock', 'nbTake', site, page)
+              for site in ('v @', 'leb gjRw @', 'avTest @ gjPages')),
+            ('Store', 'ziOn', 'ziFrom', 'b @', ('(j p : Nat)', 'Nat', 'j', 'p')),
+            ('Store', 'ziOn', 'ziFrom', 'j) @', ('(p j : Nat)', 'Nat', 'p', 'j')),
+            ('Write', 'ziFile', 'nsSave', 'nbFile b @', slot),
+            ('Write', 'ziFile', 'nsSave', 'v @', slot),
+            ('Write', 'ziSealed', 'ZiSealed', 'v @', other),
+            ('Write', 'ziSealed', 'ZiSealed', 'ziFrom p @ b', other),
+            ('Trace', 'ziTrace', 'ziWalk', 'owner @', ('(z p : Nat)', 'Nat', 'z', 'p')),
+            ('Trace', 'ziTrace', 'ziWalk', 'ziPick v p (@)', ('(owner : SpMap) (z : Nat)', 'Nat', 'owner z', 'z')),
+            ('Trace', 'ziTrace', 'ziSource', 'm @', page),
+            ('Trace', 'ziTrace', 'ziSource', 'owner @ q', page),
+            ('Step', 'ziNext', 'ziPick', 'v @', slot),
+            ('Step', 'ziNext', 'ziPick', 'ziFrom p @', ('(i p : Nat)', 'Nat', 'i', 'p')),
+            ('Guard', 'ziFrozen', 'ZiFrozen', 'v @', tick),
+            ('Guard', 'ziFrozen', 'ZiFrozen', 'run @ n', tick),
+            ('Cover', 'ziPrivate', 'ZiPrivate', 'pay @ width', ('(owner width : SpMap)', 'SpMap', 'owner', 'width')),
+            ('Cover', 'ziPrivate', 'ZiPrivate', 'v @', ('(j p : Nat)', 'Nat', 'j', 'p')),
+            ('Proof', 'ziStop', 'ZiStop', 'v @', tick),
+            ('Proof', 'ziStop', 'ZiStop', 'm @', page),
+            ('Proof', 'ziLaw', 'ZiLaw', 'step @ bill', ('(s bill : NbSteps)', 'NbSteps', 's', 'bill')),
+        ):
+            with self.subTest(proof=proof, owner=owner, context=context):
+                binders, kind, old, new = spec
+                control.pair('Zinc' + module, proof, owner, context.replace('@', old), context.replace('@', new),
+                             factory=((context, binders, kind, new), old))
+
+    def test_switch_reset_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Missing per-guest projections and transposed inputs at the actual
+        # call sites. Keep each theorem's statement and dependencies intact.
+        for module, proof, sites in (
+            ('Erase', 'zgErase', (
+                ('let run := zeRun step ask root', 'let run := zeRun step root ask'),
+                ('let pay := zePay step ask root', 'let pay := zePay step ask drop'),
+                ('zeLedger bill', 'zeLedger (bill zero)'),
+            )),
+            ('First', 'zgFirstLaw', (
+                ('watch h g u', 'watch h u g'),
+                ('q m b (b j)', 'q m b b'),
+                ('erase owner width j', 'erase owner width width'),
+            )),
+            ('Initial', 'zgInit', (
+                ('let b := ntStart a reg', 'let b := ntStart a (reg j)'),
+                ('ntFiles a m reg w', 'ntFiles a m reg (w j)'),
+                ('ncSelf (ntView j)', 'ncSelf ntView'),
+            )),
+            ('Book', 'zgFree', (
+                ('gvAfter t c n', 'gvAfter t n c'),
+                ('GvStopped end (s end)', 'GvStopped end s'),
+                ('MkChecked d i', 'MkChecked i d'),
+            )),
+            ('Transfer', 'zgAt', (
+                ('b j n m g u', '(b j) j n m g u'),
+                ('b j n m s x', 'b j n m x s'),
+                ('b j n m g u', 'b j m n g u'),
+            )),
+            ('Rate', 'zgRate', (
+                ('proof j n c', 'proof j c n'),
+                ('let X := Eq SpHistory (run j n c)', 'let X := Eq SpHistory (run j n)'),
+                ('MkStable (ntView j)', 'MkStable ntView'),
+            )),
+            ('Proof', 'zgReset', (
+                ('prefix k le', 'prefix j le'),
+                ('prefix k le', 'prefix n le'),
+                ('zgInit a m reg w', 'zgInit a m (reg j) w'),
+                ('first b j k m', 'first b j m k'),
+            )),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Zing' + module, proof, 'theorem ' + proof,
+                          *sites[0], more=sites[1:])
+
     def test_keystone_controls(self):
         (self.work / 'ElfPayload.form').touch()
         # Each group starts from the complete, unmodified kwLaw closure.

@@ -2,6 +2,7 @@
 import hashlib
 import os
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -52,7 +53,13 @@ class AccessImage(unittest.TestCase):
             yield self.root / row.split()[1]
 
     def gate(self, error=None, *, ledger=None, model=None, quote=None):
-        result = subprocess.run(['bash', self.access / 'check.sh', self.elf, ledger or self.ledger,
+        command = ['bash']
+        if error is None:
+            # Run the original script, with its own $0 and arguments. Keep
+            # the final products in this private fixture before its EXIT trap.
+            command.extend(['-c', 'source "$0"\nmkdir "$here/checked"\n'
+                                  'mv -- application *.shape "$here/checked/"'])
+        result = subprocess.run([*command, self.access / 'check.sh', self.elf, ledger or self.ledger,
                                  model or self.model, quote or self.quote], cwd=self.root,
                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
         self.assertEqual(result.returncode, 1 if error else 0, result.stdout)
@@ -77,6 +84,14 @@ class AccessImage(unittest.TestCase):
                           'first refused offer and two-entry reset witness', result.stdout)
             self.assertIn('orbitOS walks kernel text and data from physical tables, checks two spill '
                           'endpoints and locates first refusal or translation change', result.stdout)
+            self.assertIn('paradeOS replays a cold user translation cache, accounts for invalidation and misses, '
+                          'traces first stale use to a last writer', result.stdout)
+            self.assertIn('questOS links coherent data issues, every charged prefix and public cache costs '
+                          'on paired loads', result.stdout)
+            self.assertIn('yieldOS links physical guard calls and receipt gaps, winning writes and '
+                          'cache-independent exclusion intervals', result.stdout)
+            self.assertIn('zenOS relates cached quanta, isolated bills, ledger and last physical owners '
+                          'to launcher RAM', result.stdout)
             self.assertIn('same RAM at reset, entry and guard history', result.stdout)
             self.assertIn('byte RAM after load, every unguarded userOk arrival', result.stdout)
             self.assertIn('six window providers, pgLimit through both returns', result.stdout)
@@ -517,6 +532,74 @@ class AccessImage(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def _measured_cuts(self, jobs, changes):
+        self._measured_guest()
+
+        def verify(job, failed=None):
+            proof = self._jt_emit('Cut', '-v', 'root=' + job.lower())
+            (self.root / (job + '.form')).write_text(proof)
+            self._jt_check(job, failed)
+
+        for job in jobs:
+            verify(job)
+        for job, module, old, wrong, failed in changes:
+            with self.subTest(job=job, module=module, change=wrong):
+                path = self.root / (module + '.form')
+                original = path.read_text()
+                self.assertEqual(original.count(old), 1)
+                try:
+                    path.write_text(original.replace(old, wrong))
+                    verify(job, failed)
+                finally:
+                    path.write_text(original)
+
+    def test_coherent_implementation(self):
+        # Exercise both controller inputs, the root and byte masks, and
+        # the shared per-page miss accounting. The full gate in test_current
+        # also supplies the host and installed call evidence for Quest.
+        self._measured_cuts(('Quiver', 'Query', 'Quorum'), [
+                ('Quiver', 'QuarkBase', 'orB prev (f i)', 'prev', 'qrmAny'),
+                ('Quiver', 'QuotaBase', 'orB (notB (beq r next)) (hit p)', 'hit p', 'qtOff'),
+                ('Quiver', 'QuenchBase', 'orB (voluntary p) (block p)', 'voluntary p', 'qefPlus'),
+                ('Quiver', 'QuenchBase', 'orB (voluntary p) (block p)', 'block p', 'qefPlus'),
+                ('Query', 'PineBase', '(succ c) c', 'c c', 'pePrice'),
+                ('Query', 'PineBase', '(word n p) zero', '(word (succ n) p) zero', 'peGone'),
+                ('Query', 'PineBase', 'andB (ask k p)', 'andB (keep k p)', 'peLess'),
+                ('Quorum', 'QuarkBase', '=> orB prev (f i)', '=> f i', 'qrmAny'),
+                ('Quorum', 'QuotaBase', 'orB (notB (beq r next)) (hit p)', 'notB (beq r next)', 'qtOff')])
+
+    def test_physical_implementation(self):
+        # Use the complete cuts without replacing real operations with
+        # symbolic wiring. Yield itself also needs both installed trees.
+        self._measured_cuts(('Yonder', 'Yam', 'Yawn', 'Yardstick', 'Yule', 'Yale'), [
+                ('Yam', 'RhymeBase', 'beq a b', 'beq d b', 'rhBus'),
+                ('Yam', 'RhymeBase', 'beq (meRead tag k) eight', 'beq (meWrite tag k) eight', 'rhBus'),
+                ('Yam', 'RidgeBase', 'beq x wcPc', 'beq k wcPc', 'rjDecode'),
+                ('Yam', 'RidgeBase', '(rjIsCall o)', 'yes', 'rjDecode'),
+                ('Yam', 'YokeClock', 'gvAfter s (gvAfter s c (succ n)) t', 'gvAfter s (gvAfter s c n) t', 'ykEnd'),
+                ('Yam', 'YokeClock', 'sxOrd so_q zero ib70', 'sxOrd so_q zero ib71', 'ypAt'),
+                ('Yawn', 'YewBase', '(roll k) r', '(roll (succ k)) r', 'ydSame'),
+                ('Yawn', 'PrismBase', '(spEnd y)', '(spEnd x)', 'prAppendEq'),
+                ('Yawn', 'PulseBase', '(b n) (succ n) n', '(b n) n (succ n)', 'plFirstLaw'),
+                ('Yardstick', 'KeysBase', 'orB (f j) past', 'past', 'ksLast'),
+                ('Yule', 'KeysBase', 'orB (f j) past', 'orB (f (succ j)) past', 'ksLast'),
+                ('Yule', 'PulseBase', '(b n) (succ n) n', '(b n) (succ n) (succ n)', 'plFirstLaw')])
+
+    def test_quantum_implementation(self):
+        # Preserve the actual issued histories and state operations. Test
+        # both store targets, stale copies and collapse of a two-run check.
+        self._measured_cuts(('Zest', 'Zinc', 'Zenith'), [
+                ('Zest', 'NestBase', '(beq i j) c (b j)', '(beq i j) c (b i)', 'nbSkip'),
+                ('Zest', 'NestBase', '(beq i j) c (b j)', '(beq i j) (b j) c', 'nbThere'),
+                ('Zest', 'ZestBase', '(c : SpConfig) : Nat := zero', '(c : SpConfig) : Nat := one', 'zcEnd'),
+                ('Zest', 'ZoneLast', 'spPeak live g', 'spPeak live h', 'zaEnd'),
+                ('Zinc', 'NestBase', 'upd u p (op (siLength xs) u p)', 'upd u (succ p) (op (siLength xs) u p)', 'nnbStep'),
+                ('Zinc', 'NestBase', '(u : SpMap) => fresh', '(u : SpMap) => u', 'nnbStep'),
+                ('Zinc', 'NestBase', 'upd u p (op (siLength xs) u p)', 'u', 'nnbStep'),
+                ('Zenith', 'ZenithPair', 'one c e', 'one e e', 'zePair'),
+                ('Zenith', 'ZenithPair', 'one c e', 'one c c', 'zePair'),
+                ('Zenith', 'ZealRight', '@and_right P Q h', '@and_left P Q h', 'zdRPick')])
+
     def test_cache_implementation(self):
         self._measured_guest()
         # Exercise the cold-cache execution and the actual purge mask on
@@ -624,8 +707,373 @@ class AccessImage(unittest.TestCase):
                 selected.write_text(original.replace(row, row.replace(old, new)))
                 prove('lmCode' if i < 7264 else f'lmExec{i}')
 
+    def _native_join(self, folder, declarations, proof, goal):
+        # Quantify over actual exports in dependency order, so Form checks this
+        # use of the application rule without loading 600+ units at once. A
+        # symbol gets one parameter even if used in multiple argument trees.
+        # The largest checks substitute all 263 slabs and receipts: splitting
+        # inside those calls would miss the cross-slab argument order.
+        positions = {}
+        params = []
+        telescope = []
+
+        def source(tokens):
+            stack = []
+            outer = []
+            for x in tokens:
+                if x.startswith('@'):
+                    stack.append(f'f{positions[x]}')
+                elif x.startswith('v'):
+                    stack.append(f'a{len(outer) - int(x[1:])}')
+                elif x == '*':
+                    arg = stack.pop()
+                    stack[-1] = f'({stack[-1]} {arg})'
+                elif x == '[':
+                    outer.append(stack)
+                    stack = []
+                elif x == ']':
+                    body, = stack
+                    stack = outer.pop()
+                    stack[-1] = f'(forall (a{len(outer)} : {stack[-1]}), {body})'
+                else:
+                    stack.append({'s0': 'Prop', 's1': 'Type'}[x])
+            self.assertFalse(outer)
+            result, = stack
+            return result
+
+        def actions(tokens):
+            # A separate path from the original frame to the expected native
+            # actions. A new parameter is outside all the original binders.
+            depth = 0
+            for x in tokens:
+                if x.startswith('@'):
+                    yield 1, len(positions) - positions[x] + depth
+                elif x.startswith('v'):
+                    self.assertTrue(1 <= int(x[1:]) <= depth)
+                    yield 1, int(x[1:])
+                elif x.startswith('s'):
+                    yield 0, int(x[1:])
+                else:
+                    depth += (x == '[') - (x == ']')
+                    yield {'[': 3, ']': 4, '*': 6}[x], 0
+            self.assertEqual(depth, 0)
+
+        def bind(tokens):
+            for x in tokens:
+                if x.startswith('@') and x not in positions:
+                    ty = declarations[x]
+                    bind(ty)
+                    params.append(f'(f{len(params)} : {source(ty)})')
+                    telescope.extend(actions(ty))
+                    telescope.append((3, 0))
+                    positions[x] = len(positions)
+
+        bind(proof + goal)
+        header = 'theorem assemble\n  ' + '\n  '.join(params) + ' : ' + source(goal) + ' by term\n  '
+
+        def run(body):
+            (folder / 'Assemble.form').write_text(header + source(body) + '\n')
+            return subprocess.run([ROOT / 'form', '--proof-frame', 'Assemble.form', 'Assemble.terms'],
+                                  cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  text=True, timeout=120)
+
+        result = run(proof)
+        self.assertEqual(result.returncode, 0, (proof[0], result.stdout))
+        self.assertIn('checked assemble by term', result.stdout)
+        raw = (folder / 'Assemble.terms').read_bytes()
+        (folder / 'Assemble.terms').unlink()
+        expected = (telescope + list(actions(goal)) + [(4, 0)] * len(params) +
+                    telescope + list(actions(proof)) + [(5, 0)] * len(params) + [(8, 0)])
+        self.assertEqual(struct.unpack_from('<Q', raw)[0], len(expected))
+        self.assertTrue(list(struct.iter_unpack('<QQ', raw[8:])) == expected, proof[0])
+        # Change a single actual input. In particular both blocks have type
+        # Slab, so their dependent proofs (not their sorts) must distinguish them.
+        for root, old, new in [('@installedImage', '@imBlock0', '@imBlock402'),
+                               ('@installedTables', '@imBlock0', '@imBlock402'),
+                               ('@joinedOS', '@HimBlock0', '@imBlock0'),
+                               ('@questOS', '@qyBuild', '@qcCut'),
+                               ('@yieldOS', '@yjBoth', '@ymLaw'),
+                               ('@zenOS', '@HimBlock0', '@imBlock0'),
+                               ('@zenOS', '@zeLaw', '@ziLaw')]:
+            if proof[0] == root:
+                bad = list(proof)
+                bad[bad.index(old)] = new
+                failure = run(bad)
+                self.assertEqual(failure.returncode, 1, failure.stdout)
+                self.assertIn('declaration assemble failed type checking', failure.stdout)
+                self.assertNotIn('budget', failure.stdout)
+
+    def _readback(self, records, lines):
+        # Follow the concrete arguments in the goals, not the file order,
+        # the quotation generator, its site model, or the work manifest.
+        def declaration(ref):
+            self.assertTrue(ref.startswith('@'))
+            return records[ref[1:].encode()].rstrip(b'\n').decode('ascii')
+
+        def value(ref, kind):
+            name, body = declaration(ref).split(' : ')
+            self.assertEqual(name, f'{ref[1:]} D {kind}')
+            return body
+
+        # The spellings of the literals are not evidence of their values.
+        digits = {}
+        for i in range(256):
+            word = f'@ib{i:02x}'
+            self.assertEqual(value(word, '@Nat'), '@zero' if not i else f'@succ @ib{i-1:02x} *')
+            for prefix in ('ic', 'eh'):
+                sym = f'@{prefix}{i:02x}'
+                if sym[1:].encode() in records:
+                    self.assertEqual(value(sym, '@NList [ @NList ]'), f'@cons {word} *')
+                    digits[sym] = i
+
+        def literal(ref):
+            data = bytearray()
+            seen = set()
+            while ref != '@nil':
+                self.assertNotIn(ref, seen)
+                seen.add(ref)
+                row = value(ref, '@NList').split()
+                count = (len(row) - 1) // 2
+                self.assertEqual(row[count + 1:], ['*'] * count)
+                data.extend(digits[x] for x in row[:count])
+                ref = row[count]
+            return data
+
+        def pages(ref, kind, join):
+            seen = set()
+            stack = [ref]
+            while stack:
+                current = stack.pop()
+                self.assertNotIn(current, seen)
+                seen.add(current)
+                fields = value(current, kind).split()
+                if fields[0] == join:
+                    _, left, a, right, b = fields
+                    self.assertEqual((a, b), ('*', '*'))
+                    stack.extend((right, left))
+                else:
+                    yield current
+
+        def text(tree, prefix):
+            data = bytearray()
+            for ref in tree:
+                if ref in ('@slabPair', '*'):
+                    continue
+                self.assertTrue(ref.startswith(prefix + 'Block'))
+                slab = value(ref, '@Slab').split()
+                self.assertEqual(slab[::2], ['@slab', '*', '*', '*', '*'])
+                image, _, octets, _ = slab[1::2]
+                code = pages(image, '@SeImage', '@seAppend')
+                chunks = pages(octets, '@NList', '@siJoin')
+                for page, chunk in zip(code, chunks, strict=True):
+                    self.assertTrue(page.startswith(prefix + 'Page'))
+                    proof = page.replace('Page', 'Bytes')
+                    self.assertEqual(declaration(proof),
+                                     f'{proof[1:]} T @Eq @NList * @seText {page} * * {chunk} *'
+                                     f' : @refl @NList * {chunk} *')
+                    data.extend(literal(chunk))
+            return data
+
+        fields = {}
+
+        def loads(path, wide):
+            raw = path.read_bytes()
+            entry, = struct.unpack_from('<Q' if wide else '<I', raw, 24)
+            fields['lhBase' if wide else 'gePC'] = entry
+            self.assertEqual(raw[:6], b'\x7fELF' + bytes([2 if wide else 1, 1]))
+            header = '<II6Q' if wide else '<8I'
+            table, = struct.unpack_from('<Q' if wide else '<I', raw, 32 if wide else 28)
+            size, count = struct.unpack_from('<HH', raw, 54 if wide else 42)
+            self.assertEqual(size, struct.calcsize(header))
+            for j in range(count):
+                row = struct.unpack_from(header, raw, table + j * size)
+                if row[0] != 1:
+                    continue
+                if wide:
+                    _, flags, start, address, phys, length, extent, _ = row
+                else:
+                    _, start, address, phys, length, extent, flags, _ = row
+                self.assertEqual(phys, address)
+                self.assertLessEqual(length, extent)
+                self.assertLessEqual(start + length, len(raw))
+                yield flags, start, address, extent, raw[start:start + length]
+
+        installed, tables, joint = (line.split(' : ')[1].split()[1:] for line in lines)
+        self.assertTrue(installed == tables == joint[-len(installed):])
+        host = text(joint[:-len(installed)], '@Him')
+        guest = text(installed, '@im')
+        launch, = [row for row in loads(BIN / 'form-kernel', True) if row[0] & 1]
+        self.assertEqual(fields['lhBase'], 0x401000)
+        self.assertTrue(launch == (5, 0x1000, fields['lhBase'], len(host), host), 'launcher text mismatch')
+        segments = list(loads(self.elf, False))
+        self.assertEqual([row[0] for row in segments], [4, 5, 4, 6])
+        boot = literal('@geB')
+        expected = [literal('@geH'), boot + guest, literal('@geR'), literal('@geD')]
+        names = [(None, 'geHeader', 'lamH'), ('lamA', 'geRX', 'lamT'),
+                 ('lamB', 'geRO', 'lamR'), ('lamC', 'geRW', 'lamD')]
+        for row, wanted, (offset, base, width) in zip(segments, expected, names, strict=True):
+            flags, start, address, extent, actual = row
+            self.assertTrue(actual == wanted, f'guest load mismatch at {address:#x}')
+            if offset is None:
+                self.assertEqual(start, 0)
+            else:
+                fields[offset] = start
+            fields[base] = address
+            fields[width] = len(actual)
+            if flags == 6:
+                fields.update(lamEnd=start + len(actual), geBss=address + len(actual), geEnd=address + extent)
+            else:
+                self.assertEqual(extent, len(actual))
+        self.assertEqual(fields['gePC'], fields['geRX'] + len(boot))
+        fields['geTextSize'] = len(guest)
+        return fields
+
+    def _load_geometry(self, records, fields):
+        # Relate independent ELF measurements to the actual definitions in
+        # the admitted closure. Do not infer a natural from its W64 spelling.
+        self._jt_imports()
+        for source in self.inputs():
+            shutil.copyfile(source, self.root / source.name)
+        (self.root / 'Evidence0.form').write_text('import LaunchBase\nimport LiftFile\n')
+        imports = self._jt_emit('Cut', '-v', 'root=provider', '-v', 'id=0',
+                                '-v', 'required=' + ' '.join(fields) + ' neq_sound decide')
+
+        def proof(name, actual, expected):
+            # Binary natural constructors are independent of the word parser.
+            bits = 'nz'
+            for digit in f'{expected:b}':
+                bits = f'(n{digit} {bits})'
+            return (f'theorem read_{name} : Eq Nat {name} (val {bits}) by term\n'
+                    f'  neq_sound (alBits {actual:#x}) {bits} decide\n')
+
+        checks = {name: proof(name, n, n) for name, n in fields.items()}
+        unit = self.root / 'Geometry.form'
+        unit.write_text(imports + ''.join(checks.values()))
+        run = subprocess.run([ROOT / 'form', '--proof-frame', unit.name, 'Geometry.terms'],
+                             cwd=self.root, capture_output=True, text=True, timeout=90)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        (self.root / 'Geometry.log').write_text(run.stdout)
+        raw = (self.root / 'Geometry.terms').read_bytes()
+        count, = struct.unpack_from('<Q', raw)
+        self.assertEqual(len(raw), 8 + 16 * count)
+        actions = ''.join(f'{k} {v}\n' for k, v in struct.iter_unpack('<QQ', raw[8:]))
+        frame = self._jt_emit('Frame', '-v', f'count={count}', '-v', 'job=Geometry',
+                              'Geometry.log', '-', data=actions)
+        pending = {'read_' + name for name in checks}
+        for line in frame.splitlines(keepends=True):
+            name, kind, _ = line.split(' ', 2)
+            if name in pending:
+                self.assertEqual(kind, 'T')
+                pending.remove(name)
+            else:
+                self.assertTrue(records[name.encode()] == line.encode(), name)
+        self.assertFalse(pending)
+        # Change only the measured natural. The admitted constant, its
+        # definition and the corresponding word remain untouched.
+        for name, n in fields.items():
+            with self.subTest(field=name):
+                unit.write_text(imports + proof(name, n, n + 1))
+                self._jt_check('Geometry', 'read_' + name)
+
+    def _close_applications(self, folder):
+        # Cross-check Bind.awk's concrete output with the native checker. A
+        # monolithic recheck exceeds the checker budget, so cut at full proof
+        # applications, not at arbitrary hypotheses. Every cut is checked first
+        # and must expand back to the exact original ground term below.
+        records = {}
+        for frame in folder.glob('*.shape'):
+            with frame.open('rb') as f:
+                for line in f:
+                    name = line.split(b' ', 1)[0]
+                    self.assertTrue(records.setdefault(name, line) == line, name)
+        declarations = {}
+
+        # Only the transitive types used by the three applications are needed.
+        def signature(sym):
+            if sym not in declarations:
+                line = records[sym[1:].encode()]
+                ty = tuple(line.split(b' : ', 1)[0].decode('ascii').split()[2:])
+                declarations[sym] = ty
+                for x in ty:
+                    if x.startswith('@'):
+                        signature(x)
+            return declarations[sym]
+
+        checked = {}
+        expanded = {}
+
+        def apply(head, children):
+            # A closed value is left literal: its identity matters to the
+            # dependent types. Only completed proof calls are abstracted.
+            args = [apply(*child) for child in children]
+            term = (head,) + tuple(x for arg in args for x in arg + ('*',))
+            if not args or head == '@slabPair':
+                return term
+            if term in checked:
+                return (checked[term],)
+            self.assertEqual(records[head[1:].encode()].split(b' ', 2)[1], b'T')
+            sig = signature(head)
+            # These exports are telescopes with binder-free conclusions. The
+            # last '[' opens the result. Substitute the *closed* arguments
+            # into that result; Form must then check the proposed type.
+            self.assertEqual(sig[-len(args):], (']',) * len(args))
+            start = len(sig) - sig[::-1].index('[')
+            result = []
+            for x in sig[start:-len(args)]:
+                if x.startswith('v'):
+                    index = int(x[1:])
+                    self.assertTrue(1 <= index <= len(args))
+                    result.extend(args[-index])
+                else:
+                    result.append(x)
+            self.assertFalse(any(x.startswith('@#') for x in result))
+            self._native_join(folder, declarations, term, tuple(result))
+            # '#' cannot occur in a real Form name. Do not register the new
+            # proof until both the check and the action round trip succeeded.
+            cut = '@#' + str(len(checked))
+            checked[term] = cut
+            declarations[cut] = tuple(result)
+            expanded[cut] = tuple(y for x in term for y in expanded.get(x, (x,)))
+            return (cut,)
+
+        lines = (folder / 'application').read_text().splitlines()
+        roots = [('installedImage', 'WholeKernel'), ('installedTables', 'RxPrepared'), ('zenOS', 'ZenOS')]
+        self.assertEqual(len(lines), len(roots))
+        self._load_geometry(records, self._readback(records, lines))
+        # Alter just a checked list in memory, retaining the same block,
+        # receipt, row length and goal. These challenge the readback only.
+        for key in (b'HimText0', b'imText0', b'geH', b'geB', b'geR', b'geD'):
+            with self.subTest(literal=key):
+                original = records[key]
+                literal = original.split(b' : ')[1].split()[0]
+                changed = literal[:-2] + (b'01' if literal.endswith(b'00') else b'00')
+                try:
+                    records[key] = original.replace(literal, changed, 1)
+                    with self.assertRaisesRegex(AssertionError, 'launcher text mismatch|guest load mismatch'):
+                        self._readback(records, lines)
+                finally:
+                    records[key] = original
+        for line, (proof, goal) in zip(lines, roots):
+            left, right = line.split(' : ')
+            self.assertEqual((left.split()[0], right.split()[0]), ('@' + proof, '@' + goal))
+            self.assertNotIn('#', line)
+            stack = []
+            for x in left.split():
+                if x == '*':
+                    arg = stack.pop()
+                    stack[-1][1].append(arg)
+                else:
+                    self.assertTrue(x.startswith('@'))
+                    signature(x)
+                    stack.append((x, []))
+            call, = stack
+            cut, = apply(*call)
+            self.assertTrue(' '.join(expanded[cut]) == left, proof)
+            self.assertTrue(' '.join(declarations[cut]) == right, goal)
+
     def test_current(self):
         self.gate()
+        self._close_applications(self.access / 'checked')
 
     def test_missing_loan_window(self):
         # The byte proofs, both runs and even the window theorem still exist.

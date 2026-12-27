@@ -110,6 +110,66 @@ BEGIN {
         visit("ParadeWorld")
         slice="ParadeSlice"
         need["paradeOS"]=1
+    } else if (root=="quiver") {
+        visit("QuiverCert")
+        slice="QuiverSlice"
+        need["qvCert"]=1
+    } else if (root=="query") {
+        visit("QueryProof")
+        slice="QuerySlice"
+        need["qyBuild"]=1
+    } else if (root=="quorum") {
+        visit("QuorumProof")
+        slice="QuorumSlice"
+        need["qcCut"]=1
+    } else if (root=="quest") {
+        visit("QuestWorld")
+        slice="QuestSlice"
+        need["questOS"]=1
+    } else if (root=="yonder") {
+        visit("YonderProof")
+        slice="YonderSlice"
+        need["yjBoth"]=1
+    } else if (root=="yam") {
+        visit("YamCert")
+        slice="YamSlice"
+        need["ymLaw"]=1
+    } else if (root=="yawn") {
+        visit("YawnProof")
+        slice="YawnSlice"
+        need["ynLaw"]=1
+    } else if (root=="yardstick") {
+        visit("YardstickCert")
+        slice="YardstickSlice"
+        need["ypLaw"]=1
+    } else if (root=="yule") {
+        visit("YuleProof")
+        slice="YuleSlice"
+        need["yuLaw"]=1
+    } else if (root=="yale") {
+        visit("YaleProof")
+        slice="YaleSlice"
+        need["yvWeave"]=1
+    } else if (root=="yield") {
+        visit("YieldWorld")
+        slice="YieldSlice"
+        need["yieldOS"]=1
+    } else if (root=="zest") {
+        visit("ZestProof")
+        slice="ZestSlice"
+        need["zcLaw"]=1
+    } else if (root=="zinc") {
+        visit("ZincProof")
+        slice="ZincSlice"
+        need["ziLaw"]=1
+    } else if (root=="zenith") {
+        visit("ZenithProof")
+        slice="ZenithSlice"
+        need["zeLaw"]=1
+    } else if (root=="zen") {
+        visit("ZenWorld")
+        slice="ZenSlice"
+        need["zenOS"]=1
     } else if (root=="world") {
         visit("LandingWorld")
         slice="WorldSlice"

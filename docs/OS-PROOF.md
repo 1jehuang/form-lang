@@ -4,7 +4,10 @@ The ordinary [host build](../scripts/kernel/build.sh) checks the **same**
 linked supervisor in three applications before publishing it: the installed
 program, its initialization of page tables, and the launcher-to-guest
 composition. The last conclusion is
-[`ParadeOS h s`](../scripts/kernel/access/ParadeWorld.form). It extends
+[`ZenOS h s`](../scripts/kernel/access/ZenWorld.form). It extends
+[`YieldOS h s`](../scripts/kernel/access/YieldWorld.form),
+[`QuestOS h s`](../scripts/kernel/access/QuestWorld.form),
+[`ParadeOS h s`](../scripts/kernel/access/ParadeWorld.form),
 [`OrbitOS h s`](../scripts/kernel/access/OvenWorld.form),
 [`NexusOS h s`](../scripts/kernel/access/NexusWorld.form) and
 [`MappedOS h s`](../scripts/kernel/access/MapleBase.form), retaining
@@ -181,6 +184,51 @@ with every required byte different witnesses the bound. The theorem does
 not price cycles, mailbox traffic, caches, copies by page remapping or
 algorithms with variable write counts.
 
+## What remains after a cached time slice?
+
+[`zenOS`](../scripts/kernel/access/ZenWorld.form) also checks a controller
+with **one restore and one save per time slice**, not per instruction.
+Each token of a finite queue now supplies an owner and a tick budget.
+[`zbGo`](../scripts/kernel/access/ZephyrBase.form) restores from that
+owner's file into the current dirty pool, runs the guarded processor on
+the installed guest, and passes the resulting pool and updated files to
+the rest of the queue. It uses the cold-start cache that invalidates on
+any proposed write or root change. Extra evictions are fixed per owner
+and local clock. Neither the ledger nor a schedule of expected hits is
+an input to the processor.
+
+* **Complete replay.** [For every queue](../scripts/kernel/access/ZestProof.form),
+  every fold over owners, budgets, histories, miss counts and final stores
+  agrees with running the linked ledger and independently counting demand
+  misses. The byte and loaded-anchor invariants survive every prefix.
+* **Physical residue.** Choose any byte, even in overlapping views. The
+  [last token selecting it for copy](../scripts/kernel/access/ZincBase.form)
+  determines which **final saved file** contains its exact value in the
+  pool. If none selected it, the original dirty byte remains. Each file
+  retains its own original value outside its copy set. This is not a
+  claim that a switch scrubs the pool.
+* **Isolation and cost.** With the same per-owner policies and interfaces,
+  a public observer of one owner's slices and restored endpoint gets the
+  solo result. Other owners, their work and the initial dirty bytes may
+  differ. The selected file must agree on visible state with a common
+  solo start; the ordered list of its budgets must be the same. A total
+  tick count alone need not give the same price. Each slice pays two
+  copy passes (even for zero ticks), one unit per missed page key per
+  tick, and a user-chosen event tariff. This is a logical bill, not
+  elapsed time or protection against timing observations.
+* **A positive launch.** On the reset interface above, the
+  [first slice](../scripts/kernel/access/ZingProof.form) has a positive
+  budget reaching the first spill. For any budget through that point,
+  any schedule giving that owner such a first slice has the same public
+  first-slice observations and miss count as running alone from the
+  launcher's returned RAM. The reference history here is **unguarded**.
+  Surrounding offers need not be successful.
+
+These are laws of the stated dispatch and copy operations on the measured
+processor model. They do not show that a physical PCID, hardware cache,
+bank switch or scheduler implements those operations, or that any owner
+will be selected.
+
 ## When does the physical translation proof stop?
 
 [`orbitOS`](../scripts/kernel/access/OvenWorld.form) starts at the same
@@ -200,7 +248,7 @@ the spill, not a separately supplied table image.
   only at low addresses in `[0x100000,0x17d000)`. These are walk depths,
   not cycle counts.
 * [`oxReach`](../scripts/kernel/access/OvenReach.form) puts all linked
-  text in that executable range: the exclusive end is `0x17c68a`.
+  text in that executable range: the exclusive end is `0x17c813`.
   [`OxText`](../scripts/kernel/access/OvenBase.form) gives the fetch
   result at every linked site through the walk, not just the initial PC.
   For each permitted operand byte we obtain the resident-user check or
@@ -282,6 +330,124 @@ coherent. This is not elapsed time, a proof that every unrestricted
 execution flushes correctly, or a result about hardware fault delivery,
 accessed/dirty updates, speculative fills or remote shootdowns.
 
+## When can the cached processor run without a comparison oracle?
+
+[`questOS`](../scripts/kernel/access/QuestWorld.form) retains the mismatch
+report above. It also checks two controllers that prevent stale reuse
+in this model. Both start cold. Each chooses a word from **its own**
+state before issuing, uses it for the data bus, and updates its lines
+from the proposal and resulting tick. Neither execution takes the fresh
+history, a coherence certificate or a precomputed flush schedule as input.
+
+* The [selective controller](../scripts/kernel/access/QuietBase.form)
+  tests every proposed destination byte at its **cached physical**
+  address against the old walk for each key. The [test](../scripts/kernel/access/QuarkBase.form)
+  covers all eight bytes of each dependency, including ancestors and
+  the no-create terminal word. A collision invalidates that key, even if
+  the proposed store is denied or restores the same bytes. A root change
+  invalidates every key. The proof relates this mask to the fresh
+  addresses and proves preservation of the walk for every retained line.
+* The [blind controller](../scripts/kernel/access/QuailBase.form) instead
+  evicts every key on any proposed nonempty write or a root change.
+  Both controllers also honor the modeled control invalidations and any
+  additional per-key replacement decisions. Eviction wins over filling.
+
+[`qhAll`](../scripts/kernel/access/QuakeProof.form) compares these executions
+with fresh `mdRun` for **every** horizon, initial state, common permit
+function, device and interrupt inputs and voluntary replacement log.
+The cached [data engine](../scripts/kernel/access/QuickBase.form) retains
+that permit function. Even a denied or idle tick is part of the replay.
+On the same demand sequence the miss bills satisfy
+
+    selective without extra drops ≤ selective with drops
+        ≤ blind with those drops ≤ total operand byte widths.
+
+For the **installed** fetch, plan and public ports,
+[`QyInstall`](../scripts/kernel/access/QueryProof.form) applies to the
+guarded processor from a loaded state. Both histories equal execution
+of the linked ledger at each prefix. The next tick equals the ledger
+entry at the actual final state. The proof carries the protected image,
+selected words and granted-byte permissions and translations there.
+For two loaded, low-related starts and the same replacement choices,
+[`qfAll`](../scripts/kernel/access/QuoitProof.form) also gives visible
+history agreement and matching demands, validity, misses and costs for
+the blind controller. The selective mask can depend on hidden physical
+addresses; the proof does not make that claim for its cost.
+
+At the installed paging continuation the [cut proof](../scripts/kernel/access/QuorumProof.form)
+connects the engine using cached rights to that guarded ledger. For
+`k < j` it transfers the next issue and access contract. At `j` it carries
+the history and protected-code evidence, **not** permission for another
+issue. This does not claim that the emitted x86 implements either snoop
+policy. External writers, hardware fault delivery, page-walker side
+effects and inter-CPU invalidation remain outside this model.
+
+## Can a physical access be traced to a compiled check?
+
+A successful call for 16 bytes does not cover an eight-byte read starting
+at offset nine. Nor does a matching range suffice if a later mapping sends
+the last byte elsewhere. [YieldOS](../scripts/kernel/access/YieldWorld.form)
+adds a test of both facts to the **proof**, not to the running binary.
+It gives a classification on the ordinary physical execution and a
+separate guarantee for a stricter, screened execution. It does **not**
+assume that the test always passes.
+
+[At the installed continuation](../scripts/kernel/access/YaleBase.form),
+use the same loaded state, root from the machine, device, interrupt rules,
+visibility set and linked actions. The result applies at any loaded start,
+in particular the paging handoff. For either coherent controller and any
+additional evictions, [the history and next issue](../scripts/kernel/access/YonderProof.form)
+agree with the processor using physical grants and with its linked ledger.
+The words used for the current transfer come from that controller.
+
+* [Search by call time](../scripts/kernel/access/YardBase.form) on this
+  history. Check the decoded CALL target, entry on the next tick, saved
+  continuation, entry and text conditions, allocator readiness and first
+  exit with result one at the continuation. Check the mode and the **whole**
+  requested span. The search returns the latest matching call or excludes
+  every candidate satisfying this contract, not every possible way to
+  justify a buffer.
+* For each byte, [require a sample](../scripts/kernel/access/RhymeBase.form)
+  during that call. The proposal must read eight bytes from the leaf slot,
+  pass the physical gate, advance the PC and deliver the return-time word.
+  [The actual loads](../scripts/kernel/access/YokePlaces.form) at ordinals
+  7878 and 7919 (addresses `0x108621` and `0x1086db`) are checked against
+  the guest code windows. The site lemmas retain older names, but their
+  statements use the linked loop and refill offsets. The sampled
+  root, slot and word must agree at return and at **every** tick from
+  return through use. This does not demand uninterrupted stability between
+  sample and return. The currently selected word gives the same physical
+  destination at the requested offset.
+* [Test both sides](../scripts/kernel/access/YokeBase.form) at their own
+  widths. Any overlap with the user range requires a matching call, even
+  when the base is outside that range. A zero-width side does not. At the
+  first failed test before the chosen horizon, [the ordinary gate](../scripts/kernel/access/YawnBase.form)
+  either denies the proposal or grants it despite a missing call witness.
+  Up to the prestate at this boundary, the unmasked, ordinarily guarded
+  and [screened histories](../scripts/kernel/access/YewBase.form) agree.
+  At refusal the screen aborts and all its longer histories are fixed.
+  This says nothing about the unmasked suffix.
+
+[For a changed byte](../scripts/kernel/access/YardstickBase.form) in the
+ordinarily guarded execution, identify the actual store, its last winning
+offset among aliases, and the resulting value. Even after the screen
+would stop, the byte is visible and there is either a complete record or
+an explicit missing witness on a granted proposal. A complete record
+uses the same winning offset in the cached and physical scatter. Its
+address is a flat translation or is traced through the matching call's
+return word. For a changed interval in the screened execution, or in the
+unmasked execution up to the cut, the last change has such a record.
+
+[Choose any set of physical bytes](../scripts/kernel/access/YuleBase.form).
+Scan for the first **proposed** destination in the set among the admitted
+steps, not just a change of value. Both controllers give the same boundary,
+independently of evictions. Through the prestate there, every byte in the
+set still equals its initial value on all five histories: unmasked,
+physical, linked, cached and screened. If no proposal intersects it before
+the cut, the screen preserves it through the whole requested horizon,
+including any stopped suffix. An intersecting proposal may rewrite the
+same value. Neither this test nor its proof assigns the set to a tenant.
+
 ## File metadata: source-level limits
 
 The [stamp commit](../scripts/kernel/StampAdvance.form) checks publication
@@ -301,7 +467,7 @@ buffer guard below.
 
 [`vpRead`](../scripts/kernel/access/PureRead.form) uses RAM and a cursor.
 For this build the fixed [extent](../scripts/kernel/access/PureExtent.form)
-is 119,674 linked sites across [263 units](../scripts/kernel/access/ElfExtent.awk),
+is 119,763 linked sites across [263 units](../scripts/kernel/access/ElfExtent.awk),
 including an initial 477-site region (441 raw instructions
 and padding). It reads prefixes of up to 12 bytes there, and 11 for the
 ordinary [encoding grammar](../scripts/kernel/access/DecodeTree.form).
@@ -396,14 +562,14 @@ those operations directly. This intermediate step leaves the refill call.
 [The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
 then handles the policy decision, both masks, `pgPermitted`, `pgEntry`,
 `pgFill` and the raw invalidation. The CALL at site 6188 (`0x1068c8`)
-adds `0x639e5` to the return PC `0x1068cd` to reach site 101930
-(`0x16a2b2`), the first instruction of `pgTakeUser`. Its
-[landing](../scripts/kernel/access/Ticket101532.form) and the preceding
-return straddle a page boundary in the same measured image. The
-[seven helper receipts](../scripts/kernel/access/Windows.awk) are at units
-0, 402, 5209, 5643, 6109, 101532 and 101996. The tail of `pgTakeUser`
-crosses the [last boundary](../scripts/kernel/access/Ticket101996.form).
-Both parts are positioned separately before the tail proof uses them.
+adds [`0x63b6e`](../scripts/kernel/access/DeckFillSites.form) to the
+return PC `0x1068cd` to reach site 102019 (`0x16a43b`), the first
+instruction of `pgTakeUser`. Its [landing](../scripts/kernel/access/Ticket101985.form)
+and the preceding return straddle a **proof page** boundary within one
+unit, not a hardware page boundary. The [seven helper receipts](../scripts/kernel/access/Windows.awk)
+are at units 0, 402, 5209, 5643, 6109, [101520](../scripts/kernel/access/Ticket101520.form)
+and 101985. The last unit supplies both the entry and the separate tail
+positions for `pgTakeUser`.
 The checked policy needs slot write permission and the specified invalidation
 and return operations. In this current-RAM model there is no translation
 cache; the stub is charged, not a claim about physical TLB behavior.
@@ -491,9 +657,9 @@ prove that real virtual aliases are disjoint or that no check ever fails.
 ## From a direct call to a later access
 
 [The installed caller theorem](../scripts/kernel/access/InstalledJet.form)
-specializes the entry proof to all **338 direct calls** to `userOk`. The
+specializes the entry proof to all **339 direct calls** to `userOk`. The
 [call catalogue](../scripts/kernel/access/Jade.awk) contains the setup and
-result spill at each call, 336 four-instruction comparisons, 199 distinct
+result spill at each call, 337 four-instruction comparisons, 199 distinct
 landing records and eight other instructions. The latter include delayed
 consumers and a forwarded result. Each item is proved from the emitted
 instruction and operands of a measured unit. Relative branches use the
@@ -555,7 +721,7 @@ implements them. It uses the actual spill from the same first exit, not a
 second witness that the caller eventually received the same Boolean.
 Besides an earlier text change, the measured paths are:
 
-* 334 adjacent comparisons. Each executes the reload, literal, comparison
+* 335 adjacent comparisons. Each executes the reload, literal, comparison
   and branch with the recorded polarity and ordinal destination.
 * `fsMeta` saves another word first. The two eight-byte slots are proved
   disjoint even for a wrapping slot address. `ptySet` jumps into a shared
@@ -661,7 +827,12 @@ establish a physical x86 alias or DMA isolation result.
    actual argument against the exact checked domain. Missing, reordered,
    incompatible or merely convertible arguments are not accepted as exact
    matches. The final applications are `installedImage`, `installedTables` and
-   `paradeOS`. The last consumes `pgInspect`, `pqFlush` and the same
+   `zenOS`. The last applies `zcLaw`, `ziLaw` and `zeLaw` to the same
+   two trees and their `yieldOS` proof. That proof applies `yjBoth`, `ymLaw`, `ynLaw`, `ypLaw`,
+   `yuLaw` and `yvWeave` with `admittedPort`, `admittedWindows` and
+   `questOS`. That combines `qvCert`, `qyBuild` and `qcCut` with
+   `paradeOS` on the **same** launcher and guest. The latter takes
+   `pgInspect`, `pqFlush` and the same
    `admittedDock` evidence as `installedOS`. It retains `orbitOS`, which
    applies the physical walk and continuation proofs to `nexusOS`.
    That application takes `nxDispatch` and the checked `mappedOS`
@@ -680,6 +851,24 @@ establish a physical x86 alias or DMA isolation result.
    the binder in isolation. [Compiled controls](../scripts/kernel/test_access_compiled.py)
    recheck a clean dependency closure and a changed implementation. Checker
    exhaustion alone is not evidence of a false proposition.
+   The positive image test also retains the real output before cleanup and
+   independently asks Form to check the applications. At each proof call it
+   quantifies over the exports with their exact types. It checks the emitted
+   actions against the expected binders, arguments and result and expands
+   each earlier proof call back into the original term. All three terms
+   and goals must match. Swapping a slab or passing the wrong receipt must
+   fail native type checking. As a separate check it follows the actual slab
+   arguments in these goals, pairs each image page with its checked text
+   equality and reads back the literal bytes. These must reproduce the
+   launcher's executable segment and every file-backed byte of the four
+   guest loads, including headers and initialized data. Single-byte edits
+   to each of the six sources must be caught. Form also checks the two
+   entry points, segment offsets, physical bases, file widths, code size
+   and zero-fill boundaries against binary naturals built from the ELF
+   fields. The imported declarations must match the admitted frames. A
+   one-unit change to any measurement must fail type checking. This is a
+   check of the adapter, not a proof of ELF parsing or of a real loader. It does not
+   remove the adapter from the build's trust boundary.
 
 The gate does not prove that a physical loader implements `geStart`, that
 all reachable unrestricted executions avoid a refusal, that hardware raw

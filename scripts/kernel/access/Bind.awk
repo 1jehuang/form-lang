@@ -82,7 +82,22 @@ BEGIN {
     jobs[++roots]="Orbit"; orbitJob=roots
     argument("Pageant","pgInspect","@PgInspect")
     argument("Purge","pqFlush","@PqFlush")
-    jobs[++roots]="Parade"
+    jobs[++roots]="Parade"; paradeJob=roots
+    argument("Quiver","qvCert","@QvCert")
+    argument("Query","qyBuild","@QyBuild")
+    argument("Quorum","qcCut","@QcCut")
+    jobs[++roots]="Quest"; questJob=roots
+    argument("Yonder","yjBoth","@YjBoth")
+    argument("Yam","ymLaw","@YmLaw")
+    argument("Yawn","ynLaw","@YnLaw")
+    argument("Yardstick","ypLaw","@YpLaw")
+    argument("Yule","yuLaw","@YuLaw")
+    argument("Yale","yvWeave","@YvWeave")
+    jobs[++roots]="Yield"; yieldJob=roots
+    argument("Zest","zcLaw","@ZcLaw")
+    argument("Zinc","ziLaw","@ZiLaw")
+    argument("Zenith","zeLaw","@ZeLaw")
+    jobs[++roots]="Zen"
     windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
     label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
 }
@@ -213,6 +228,22 @@ function hostProof(   u,i,closeT) {
 }
 # The dependent binders count both image trees. In particular GePort,
 # WholeOS and the second WorldOS index must name the very same guest.
+function zenProof(   u) {
+    if (found["zenOS"]!=job) fail("missing physical switch application")
+    u="@Slab [ @Slab [ @YieldOS v2 * v1 * [ @ZcLaw [ @ZiLaw [ @ZeLaw [ @ZenOS v6 * v5 * ] ] ] ] ] ]"
+    if (typeOf("zenOS")!="zenOS T " u) fail("wrong physical switch type")
+}
+function yieldProof(   u) {
+    if (found["yieldOS"]!=job) fail("missing physical guard application")
+    u="@Slab [ @Slab [ @GePort v1 * [ @FlBook v2 * [ @QuestOS v4 * v3 * [ "
+    u=u "@YjBoth [ @YmLaw [ @YnLaw [ @YpLaw [ @YuLaw [ @YvWeave [ @YieldOS v11 * v10 * ] ] ] ] ] ] ] ] ] ] ]"
+    if (typeOf("yieldOS")!="yieldOS T " u) fail("wrong physical guard type")
+}
+function quest(   u) {
+    if (found["questOS"]!=job) fail("missing coherent cache application")
+    u="@Slab [ @Slab [ @ParadeOS v2 * v1 * [ @QvCert [ @QyBuild [ @QcCut [ @QuestOS v6 * v5 * ] ] ] ] ] ]"
+    if (typeOf("questOS")!="questOS T " u) fail("wrong coherent cache type")
+}
 function parade(   u) {
     if (found["paradeOS"]!=job) fail("missing cache application")
     u="@Slab [ @Slab [ @GePort v1 * [ @WzLeaf v2 * [ @OrbitOS v4 * v3 * [ @PgInspect [ @PqFlush [ @ParadeOS v7 * v6 * ] ] ] ] ] ] ]"
@@ -282,11 +313,17 @@ function finish(   i,id,w) {
         nexus()
     } else if (job==orbitJob) {
         orbit()
+    } else if (job==paradeJob) {
+        parade()
+    } else if (job==questJob) {
+        quest()
+    } else if (job==yieldJob) {
+        yieldProof()
     } else if (job<roots) {
         w=exportName[job]
         if (found[w]!=job || typeOf(w)!=w " T " domainOf[w]) fail("wrong launcher argument " w)
     } else if (job==roots) {
-        parade()
+        zenProof()
     } else if (job>roots+2*n) {
         id=hid[job-roots-2*n]; w="lmUnit" id
         if (found["HimBlock" id]!=job || found[w]!=job) fail("missing launcher provider " id)
@@ -363,6 +400,15 @@ END {
         for (i=1;i<=n;i++) printf " %s *",proof[i]
         print " : @" goal[j] " " tree(1,n,1) " *"
     }
+    printf "@zenOS %s * %s * ",hostTree(1),tree(1,n,1)
+    printf "@yieldOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    printf " * @admittedWindows"
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    for (i=1;i<=windows;i++) printf " @ewPort%s *",site[i]
+    printf " * @questOS %s * %s * ",hostTree(1),tree(1,n,1)
     printf "@paradeOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " %s *",proof[i]
@@ -407,5 +453,5 @@ END {
     for (i=1;i<=nh;i++) printf " @lmUnit%s *",hid[i]
     printf " * @launchHost * @installedLift * @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish *"
     printf " * @mxLaw * @mxReset * @mxSim *"
-    print " * @nxDispatch * * @oxCheck * @oiInstall * * @pgInspect * @pqFlush * : @ParadeOS " hostTree(1) " * " tree(1,n,1) " *"
+    print " * @nxDispatch * * @oxCheck * @oiInstall * * @pgInspect * @pqFlush * * @qvCert * @qyBuild * @qcCut * * @yjBoth * @ymLaw * @ynLaw * @ypLaw * @yuLaw * @yvWeave * * @zcLaw * @ziLaw * @zeLaw * : @ZenOS " hostTree(1) " * " tree(1,n,1) " *"
 }

@@ -1,0 +1,85 @@
+import QuietMask
+import QuietCycle
+import QuietLaw
+import QuietHistory
+import QuietLines
+import QuietProbe
+import QuietSlots
+
+# No reference is executed by qiRun. Quiescence of a retained word
+# and equality of the complete mask come from the local write theorem.
+theorem qiEqual (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat)
+    (agree : QeAgree t a root c drop) (live : PrLive step t a root c (qeLog t a root c drop) n) : QiEqual step t a root c drop n :=
+  qiLaw step t a root c drop n (fun (k : Nat) (at : Lt k n) =>
+    qiMore step t a root c drop k (live k at) (qiMask t a root c drop agree k))
+
+def QiState (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (k : Nat) : Prop :=
+  let run := qiRun step a root c drop;
+  let x := gvAfter t c k;
+  And (Eq SpHistory (run SpHistory k prHistoryOf) (spRun t k c))
+    (And (Eq GvAsk (run GvAsk k (qiProbe a)) (a x))
+      (And (Eq Nat (run Nat k (qiRoot root)) (ocRoot root x))
+        (Eq Nat (run Nat k prPrice) (pnBill (ptAsk t a c) (qeKeep t a root c drop) k))))
+def QiStore (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (k : Nat) : Prop :=
+  let run := qiRun step a root c drop;
+  let x := gvAfter t c k;
+  let w := run SpMap k (qiRead root);
+  let ask := ptAsk t a c;
+  let keep := qeKeep t a root c drop;
+  And (Eq LoView (run LoView k qiValid) (peHot ask keep k))
+    (And (Eq SpMap (run SpMap k qiData) (peBits ask keep (ptWord t root c) k))
+      (And (forall (p : Nat), Eq Nat (w p) (prWord root x p))
+        (forall (j : Nat), Eq Nat (pbLoc w j) (qeReal root x j))))
+def QiWindow (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop :=
+  let run := qiRun step a root c drop;
+  And (QiEqual step t a root c drop n) (forall (k : Nat), Le k n ->
+    And (QiState step t a root c drop k) (And (QiStore step t a root c drop k)
+      (Lt k n -> Eq SpTick (run SpTick k (prIssue step root)) (t (gvAfter t c k)))))
+
+theorem qiState (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat) (eq : QiEqual step t a root c drop n) (k : Nat) (le : Le k n) : QiState step t a root c drop k by term
+  let run := qiRun step a root c drop;
+  let x := gvAfter t c k;
+  let H := Eq SpHistory (run SpHistory k prHistoryOf) (spRun t k c);
+  let A := Eq GvAsk (run GvAsk k (qiProbe a)) (a x);
+  let R := Eq Nat (run Nat k (qiRoot root)) (ocRoot root x);
+  let B := Eq Nat (run Nat k prPrice) (pnBill (ptAsk t a c) (qeKeep t a root c drop) k);
+  @and_intro H (And A (And R B)) (qiHistory step t a root c drop n eq k le)
+    (@and_intro A (And R B) (qiAsk step t a root c drop n eq k le)
+      (@and_intro R B (qiRootAt step t a root c drop n eq k le) (qiCost step t a root c drop n eq k le)))
+
+theorem qiStore (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat) (eq : QiEqual step t a root c drop n) (k : Nat) (le : Le k n)
+    (fresh : QeFresh t a root c drop) : QiStore step t a root c drop k by term
+  let run := qiRun step a root c drop;
+  let x := gvAfter t c k;
+  let w := run SpMap k (qiRead root);
+  let oracle := ptRead t a root c (qeLog t a root c drop) k;
+  let ask := ptAsk t a c;
+  let keep := qeKeep t a root c drop;
+  let H := Eq LoView (run LoView k qiValid) (peHot ask keep k);
+  let D := Eq SpMap (run SpMap k qiData) (peBits ask keep (ptWord t root c) k);
+  let W := forall (p : Nat), Eq Nat (w p) (prWord root x p);
+  let L := forall (j : Nat), Eq Nat (pbLoc w j) (qeReal root x j);
+  let words := fun (p : Nat) => trans Nat (w p) (oracle p) (prWord root x p)
+    (congr SpMap Nat (fun (u : SpMap) => u p) w oracle (qiLines step t a root c drop n eq k le)) (fresh k p);
+  @and_intro H (And D (And W L)) (qiHot step t a root c drop n eq k le)
+    (@and_intro D (And W L) (qiBits step t a root c drop n eq k le)
+      (@and_intro W L words (qiSlot (ocRoot root x) (gaRam x) w words)))
+
+theorem qiWindow (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat)
+    (trace : QeTrace t a root c drop) (live : PrLive step t a root c (qeLog t a root c drop) n) : QiWindow step t a root c drop n by term
+  let fresh := qeUse t a root c drop trace;
+  let eq := qiEqual step t a root c drop n (qeAgree t a root c drop fresh) live;
+  let run := qiRun step a root c drop;
+  let observe := fun (k : Nat) => run SpTick k (prIssue step root);
+  let next := fun (k : Nat) => t (gvAfter t c k);
+  let pay := fun (k : Nat) => Lt k n -> Eq SpTick (observe k) (next k);
+  let at := fun (k : Nat) => And (QiState step t a root c drop k) (And (QiStore step t a root c drop k) (pay k));
+  @and_intro (QiEqual step t a root c drop n) (forall (k : Nat), Le k n -> at k) eq
+    (fun (k : Nat) (le : Le k n) =>
+      let u := ptRead t a root c (qeLog t a root c drop) k;
+      let job := step u (gvAfter t c k);
+      @and_intro (QiState step t a root c drop k) (And (QiStore step t a root c drop k) (pay k))
+        (qiState step t a root c drop n eq k le)
+        (@and_intro (QiStore step t a root c drop k) (pay k) (qiStore step t a root c drop n eq k le fresh)
+          (fun (lt : Lt k n) => trans SpTick (observe k) job (next k)
+            (qiIssue step t a root c drop n eq k le) (live k lt))))

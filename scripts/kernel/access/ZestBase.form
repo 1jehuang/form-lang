@@ -1,0 +1,36 @@
+import ZephyrBase
+import ZoneProof
+
+# Compare the controller to a separately evaluated ledger and log bill
+# on *all* event and end observations, including hidden machine state.
+def ZcSame (a : SpMap) (run book : ZaTurn) (pay rate : ZaPay) : Prop :=
+  forall (i n : Nat) (c : SpConfig), NbSaved a c ->
+    And (Eq SpHistory (run i n c) (book i n c)) (Eq Nat (pay i n c) (rate i n c))
+def ZcAt (v : NbViews) (a : SpMap) (run book : ZaTurn) (pay rate : ZaPay)
+    (owner width : SpMap) (A : Type) (end : NsLast A) (event : ZbJoin A) (q : NList) : Prop :=
+  forall (m : SpMap) (b : NbFiles), NbWhole a m b ->
+    Eq A (zbGo v run pay owner width A end event q m b) (zbGo v book rate owner width A end event q m b)
+def ZcEq (v : NbViews) (a : SpMap) (run book : ZaTurn) (pay rate : ZaPay) : Prop :=
+  forall (owner width : SpMap) (A : Type) (end : NsLast A) (event : ZbJoin A) (q : NList),
+    ZcAt v a run book pay rate owner width A end event q
+
+def zcSkip (A : Type) : ZbJoin A := fun (i n : Nat) (h : SpHistory) (k : Nat) (x : A) => x
+def zcRam (v : NbViews) (run : ZaTurn) (pay : ZaPay) (owner width : SpMap) : NList -> NsLast SpMap :=
+  zbGo v run pay owner width SpMap (fun (m : SpMap) (b : NbFiles) => m) (zcSkip SpMap)
+def zcFiles (v : NbViews) (run : ZaTurn) (pay : ZaPay) (owner width : SpMap) : NList -> NsLast NbFiles :=
+  zbGo v run pay owner width NbFiles (fun (m : SpMap) (b : NbFiles) => b) (zcSkip NbFiles)
+def ZcPool (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (owner width : SpMap) (q : NList) (m : SpMap) (b : NbFiles), NbWhole a m b ->
+    NbWhole a (zcRam v run pay owner width q m b) (zcFiles v run pay owner width q m b)
+
+# One unit per miss plus the requested event tariff and both physical
+# copy passes. The fee is an observation, not an input to dispatch.
+def zcCharge (v : LoView) (f : NrRate) : ZbJoinOne Nat :=
+  fun (n : Nat) (h : SpHistory) (u x : Nat) => add (add (nrPad v) (add u (spTotal f h))) x
+def zcNone (c : SpConfig) : Nat := zero
+def zcBill (v : NbViews) (run : ZaTurn) (pay : ZaPay) (owner width : SpMap) (j : Nat) (f : NrRate) : NList -> NsLast Nat :=
+  zbView v run pay owner width j Nat zcNone (zcCharge (v j) f)
+def ZcPaid (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (owner width : SpMap) (j : Nat) (f : NrRate) (q : NList) (m : SpMap) (b : NbFiles) (e : SpConfig),
+    NsInit v j a m b e -> Eq Nat (zcBill v run pay owner width j f q m b)
+      (zbSolo run pay j Nat zcNone (zcCharge (v j) f) (zbPlan owner width j q) e)

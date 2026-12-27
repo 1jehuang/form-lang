@@ -1,0 +1,32 @@
+import YokeBase
+import MirrorExact
+import PrismAppend
+import PulseFirst
+
+# The guarded trajectory appends its OWN tick from its OWN final state.
+# The clock selects the access rule, not a configuration or a history.
+def YdSteps : Type := Nat -> SpStep
+def ydAppend (step : SpStep) (r : SpHistory) : SpHistory :=
+  prAppend r (shFinal r) (step (shFinal r))
+def ydRun (roll : YdSteps) (c : SpConfig) : Nat -> SpHistory :=
+  natRec (fun (n : Nat) => SpHistory) (spEnd c)
+    (fun (k : Nat) (r : SpHistory) => ydAppend (roll k) r)
+def YdLive (roll : YdSteps) : Prop := forall (k : Nat), GcActive (roll k)
+def YdAt (roll : YdSteps) (s : SpStep) (c : SpConfig) (test : LoView) (k : Nat) : Prop :=
+  let x := gvAfter s c k;
+  GvAt x (test k) (roll k x) (s x)
+def YdSame (roll : YdSteps) (s : SpStep) (c : SpConfig) (k : Nat) : Prop :=
+  Eq SpHistory (ydRun roll c k) (spRun s k c)
+def YdEnd (roll : YdSteps) (s : SpStep) (c : SpConfig) (k : Nat) : Prop :=
+  let x := gvAfter s c k;
+  let r := ydRun roll c (succ k);
+  And (GvStopped x (roll k x)) (And (GvAbort x (shFinal r))
+    (forall (n : Nat), Lt k n -> Eq SpHistory (ydRun roll c n) r))
+def YdCut (roll : YdSteps) (s : SpStep) (c : SpConfig) (test : LoView) (n k : Nat) : Prop :=
+  And (PlExact test n k) (And (forall (h : Nat), Le h k -> YdSame roll s c h)
+    (Lt k n -> YdEnd roll s c k))
+
+def ydGuard (l : SiImage) (d : DdFetch) (v : LoView) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) : YdSteps :=
+  let s := mdRun d (mdGate v kvRoot) kvRoot dev irq send;
+  let a := mdAsk d kvRoot dev irq send;
+  fun (k : Nat) => mdRun d (ycGuard l s a v c k) kvRoot dev irq send

@@ -1,0 +1,77 @@
+import KeysProof
+import PalmBase
+import PondBase
+
+# Record the indirect load itself (not either of its two neighboring
+# stack operations). The prestate, proposal, returned value and next PC
+# come from one running processor. The virtual read and physical leaf
+# are independently checked; arbitrary upper RAM is never a PTE oracle.
+def rhSlot (key : Nat) (m : SpMap) (p : Nat) : Nat := awNoCreate key (gmRead (maMemory m)) p
+def rhRoot (c : SpConfig) : Nat := gxPublic Nat kvRoot c
+def rhSeat (key p b y : Nat) (c : SpConfig) : Bit :=
+  let m := gaRam c;
+  andB (beq (rhRoot c) key) (andB (beq (rhSlot key m p) b) (beq (paWord key m p) y))
+def RhSeat (key p b y : Nat) (c : SpConfig) : Prop :=
+  let m := gaRam c;
+  And (Eq Nat (rhRoot c) key) (And (Eq Nat (rhSlot key m p) b) (Eq Nat (paWord key m p) y))
+def rhHere (fresh : Bit) : Nat := add (rcRead fresh) ib01
+def rhPC (j : Nat) : Bit := orB (beq j (rhHere no)) (beq j (rhHere yes))
+def RhPC (j : Nat) : Prop := Or (Eq Nat j (rhHere no)) (Eq Nat j (rhHere yes))
+def rhRequest (b : Nat) : GvAsk -> Bit := gvRec (fun (q : GvAsk) => Bit) no
+  (fun (tag : MeTag) (a d k : Nat) => andB (beq a b) (beq (meRead tag k) eight))
+def RhRequest (b : Nat) (q : GvAsk) : Prop := forall (G : Prop),
+  (forall (tag : MeTag) (d k : Nat), Eq GvAsk q (gvTry tag b d k) -> Eq Nat (meRead tag k) eight -> G) -> G
+
+def rhPort (a : GvProbe) (v : LoView) (b : Nat) (c : SpConfig) : Bit :=
+  andB (rhRequest b (a c)) (gvTest (mdGate v kvRoot) a c)
+def RhPort (a : GvProbe) (v : LoView) (b : Nat) (c : SpConfig) : Prop :=
+  And (RhRequest b (a c)) (Holds (gvTest (mdGate v kvRoot) a c))
+def rhMove (key b y : Nat) (c e : SpConfig) : Bit :=
+  andB (beq (kvRegs c zero) b) (andB (beq (kvRegs e zero) y)
+    (andB (beq (kvPc e) (succ (kvPc c))) (beq (srLoad (maRead key (gaRam c)) b eight) y)))
+def RhMove (key b y : Nat) (c e : SpConfig) : Prop :=
+  And (Eq Nat (kvRegs c zero) b) (And (Eq Nat (kvRegs e zero) y)
+    (And (Eq Nat (kvPc e) (succ (kvPc c))) (Eq Nat (srLoad (maRead key (gaRam c)) b eight) y)))
+def rhLoad (s : SpStep) (a : GvProbe) (v : LoView) (key p b y : Nat) (c : SpConfig) : Bit :=
+  andB (rhPC (kvPc c)) (andB (rhPort a v b c)
+    (andB (rhSeat key p b y c) (rhMove key b y c (gvAfter s c one))))
+def RhLoad (s : SpStep) (a : GvProbe) (v : LoView) (key p b y : Nat) (c : SpConfig) : Prop :=
+  And (RhPC (kvPc c)) (And (RhPort a v b c)
+    (And (RhSeat key p b y c) (RhMove key b y c (gvAfter s c one))))
+
+def rhSample (s : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (key p b y : Nat) : LoView :=
+  fun (h : Nat) => rhLoad s a v key p b y (gvAfter s c h)
+def RhRead (s : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (t key p b y : Nat) : Prop :=
+  forall (G : Prop), (forall (h : Nat), Lt h t -> RhLoad s a v key p b y (gvAfter s c h) -> G) -> G
+
+def rhPage (s : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (t i : Nat) (w : Bit) (p : Nat) : Bit :=
+  let key := rhRoot c;
+  let e := gvAfter s c t;
+  let m := gaRam e;
+  let b := rhSlot key m p;
+  let y := paWord key m p;
+  andB (ayFlag w y) (andB (ksAny (rhSample s a v c key p b y) t) (kvEvery s e (rhSeat key p b y) (succ i)))
+def RhPage (s : SpStep) (a : GvProbe) (v : LoView) (c : SpConfig) (t i : Nat) (w : Bit) (p : Nat) : Prop :=
+  let key := rhRoot c;
+  let e := gvAfter s c t;
+  let m := gaRam e;
+  let b := rhSlot key m p;
+  let y := paWord key m p;
+  And (Holds (ayFlag w y)) (And (RhRead s a v c t key p b y)
+    (forall (j : Nat), Le j i -> RhSeat key p b y (gvAfter s e j)))
+
+# Equivalence, not merely a check on affirmative receipts. Later a
+# negative search excludes all matching clocks, including older calls.
+theorem rhAnd (x y : Bit) (P Q : Prop) (left : Iff (Holds x) P) (right : Iff (Holds y) Q) :
+    Iff (Holds (andB x y)) (And P Q) :=
+  iff_intro (Holds (andB x y)) (And P Q)
+    (fun (h : Holds (andB x y)) => @and_intro P Q
+      (mp (Holds x) P left (kvAnd x y h)) (mp (Holds y) Q right (kvMore x y h)))
+    (fun (h : And P Q) => keqIn x y
+      (mpr (Holds x) P left (@and_left P Q h)) (mpr (Holds y) Q right (@and_right P Q h)))
+
+theorem rhNat (i j : Nat) : Iff (Holds (beq i j)) (Eq Nat i j) :=
+  iff_intro (Holds (beq i j)) (Eq Nat i j) (beq_sound i j) (beq_complete i j)
+
+theorem rhKeep (x : Bit) : Iff (Holds x) (Holds x) :=
+  iff_intro (Holds x) (Holds x) (fun (h : Holds x) => h) (fun (h : Holds x) => h)

@@ -1,0 +1,51 @@
+import QuiverBase
+
+# Public comparison policy. Retain across non-writing issues, flush
+# every line on a write proposal, even if denied. No old table addresses
+# are inspected to compute this policy. Control invalidations are still
+# performed by the common prCycle, even on a read-only transaction.
+def qwSome : Nat -> Bit := natRec (fun (i : Nat) => Bit) no (fun (i : Nat) (x : Bit) => yes)
+def qwWrite : GvAsk -> Bit := gvRec (fun (q : GvAsk) => Bit) no
+  (fun (t : MeTag) (a d k : Nat) => qwSome (meWrite t k))
+def qwPlus (b : Bit) (v : LoView) : LoView := fun (p : Nat) => orB b (v p)
+def qwMask (r next : Nat) (q : GvAsk) (v : LoView) : LoView :=
+  fun (p : Nat) => orB (orB (qwWrite q) (v p)) (notB (beq r next))
+def qwExtra (root : GxPublic Nat) (x : SpConfig) (q : GvAsk) (z : SpTick) (v : LoView) : LoView :=
+  qwMask (ocRoot root x) (ocRoot root (nsPost x z)) q v
+
+def qwDo (step : PrEngine) (a : GvProbe) (root : GxPublic Nat) (drop : PeLog) (k : Nat)
+    (A : Type) (see : PrObserve A) : PrObserve A := fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) =>
+  let x := shFinal h;
+  let u := prSelect hot data (prWord root x);
+  let z := step u x;
+  qiCycle a root A see h hot data bill z (qwExtra root x (a x) z (drop k))
+def qwRun (step : PrEngine) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (A : Type) : Nat -> PrObserve A -> A :=
+  natRec (fun (n : Nat) => PrObserve A -> A)
+    (fun (see : PrObserve A) => see (spEnd c) (fun (p : Nat) => no) (fun (p : Nat) => zero) zero)
+    (fun (k : Nat) (prior : PrObserve A -> A) (see : PrObserve A) => prior (qwDo step a root drop k A see))
+
+# Trace used to relate this policy to the finer one. This is not an
+# execution input. The left machine sees only its OWN proposed write.
+def qwDrop (t : SpStep) (a : GvProbe) (c : SpConfig) (drop : PeLog) : PeLog :=
+  fun (k : Nat) => qwPlus (qwWrite (a (gvAfter t c k))) (drop k)
+def qwKeep (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) : PeLog := qeKeep t a root c (qwDrop t a c drop)
+
+def QwMask : Prop := forall (r next : Nat) (m loc : SpMap) (q : GvAsk) (v : LoView),
+  Eq LoView (qwMask r next q v) (qePlus (qwPlus (qwWrite q) v) (qtBlock r m loc q next))
+def QwMatch (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop := forall (k : Nat), Le k n -> forall (A : Type) (see : PrObserve A),
+  Eq A (qwRun step a root c drop A k see) (qiRun step a root c (qwDrop t a c drop) A k see)
+def QwEqual (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop := forall (k : Nat), Le k n -> forall (A : Type) (see : PrObserve A),
+  Eq A (qwRun step a root c drop A k see)
+    (prOracle t a root c (qeLog t a root c (qwDrop t a c drop)) A k see)
+
+def QwAt (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (k : Nat) : Prop :=
+  let voluntary := qwDrop t a c drop;
+  let spec := prOracle t a root c (qeLog t a root c voluntary);
+  forall (A : Type) (see : PrObserve A),
+    Eq A (spec A k (qwDo step a root drop k A see)) (spec A k (qiDo step a root voluntary k A see))
+def QwEach (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop :=
+  let voluntary := qwDrop t a c drop;
+  let spec := prOracle t a root c (qeLog t a root c voluntary);
+  forall (k : Nat), Lt k n -> forall (A : Type) (see : PrObserve A),
+    Eq A (spec A k (qwDo step a root drop k A see)) (spec A (succ k) see)

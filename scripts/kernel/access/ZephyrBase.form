@@ -1,0 +1,47 @@
+import ZoneBase
+
+# A queue holds arbitrary tokens, not states or outcomes. Each token
+# chooses an owner and a time slice. Even zero ticks pay for switching.
+def ZbJoin (A : Type) : Type := Nat -> Nat -> SpHistory -> Nat -> A -> A
+def zbGo (v : NbViews) (run : ZaTurn) (pay : ZaPay) (owner width : SpMap)
+    (A : Type) (end : NsLast A) (event : ZbJoin A) : NList -> NsLast A :=
+  listRec (fun (q : NList) => NsLast A) end
+    (fun (z : Nat) (q : NList) (tail : NsLast A) (m : SpMap) (b : NbFiles) =>
+      let i := owner z;
+      let n := width z;
+      let x := nbOpen (v i) m (b i);
+      let h := run i n x;
+      let y := shFinal h;
+      event i n h (pay i n x) (tail (gaRam y) (nsSave v b i y)))
+
+def ZbJoinOne (A : Type) : Type := Nat -> SpHistory -> Nat -> A -> A
+def ZbPublic (v : LoView) (A : Type) (f : ZbJoinOne A) : Prop :=
+  forall (n : Nat) (h g : SpHistory) (u : Nat) (x : A), LoVisible v h g -> Eq A (f n h u x) (f n g u x)
+def zbPick (j : Nat) (A : Type) (f : ZbJoinOne A) : ZbJoin A :=
+  fun (i n : Nat) (h : SpHistory) (u : Nat) (x : A) => pick A (beq i j) (f n h u x) x
+def zbRead (v : NbViews) (j : Nat) (A : Type) (end : SpConfig -> A) : NsLast A :=
+  fun (m : SpMap) (b : NbFiles) => end (nbOpen (v j) m (b j))
+def zbView (v : NbViews) (run : ZaTurn) (pay : ZaPay) (owner width : SpMap) (j : Nat)
+    (A : Type) (end : SpConfig -> A) (f : ZbJoinOne A) : NList -> NsLast A :=
+  zbGo v run pay owner width A (zbRead v j A end) (zbPick j A f)
+
+# Remove every other owner's work, including the physical switches.
+# The solo run advances its own configuration; no hidden RAM is fed back.
+def zbPlan (owner width : SpMap) (j : Nat) : NList -> NList :=
+  listRec (fun (q : NList) => NList) nil (fun (z : Nat) (q tail : NList) =>
+    pick NList (beq (owner z) j) (cons (width z) tail) tail)
+def zbSolo (run : ZaTurn) (pay : ZaPay) (j : Nat) (A : Type) (end : SpConfig -> A) (f : ZbJoinOne A) :
+    NList -> SpConfig -> A := listRec (fun (q : NList) => SpConfig -> A) end
+  (fun (n : Nat) (q : NList) (tail : SpConfig -> A) (c : SpConfig) =>
+    let h := run j n c;
+    f n h (pay j n c) (tail (shFinal h)))
+
+def ZbAt (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) (owner width : SpMap) (j : Nat)
+    (A : Type) (end : SpConfig -> A) (f : ZbJoinOne A) (q : NList) : Prop :=
+  forall (m : SpMap) (b : NbFiles) (e : SpConfig), NsInit v j a m b e ->
+    Eq A (zbView v run pay owner width j A end f q m b)
+      (zbSolo run pay j A end f (zbPlan owner width j q) e)
+
+def ZbErase (v : NbViews) (a : SpMap) (run : ZaTurn) (pay : ZaPay) : Prop :=
+  forall (owner width : SpMap) (j : Nat) (A : Type) (end : SpConfig -> A) (f : ZbJoinOne A),
+    NrEnd (v j) A end -> ZbPublic (v j) A f -> forall (q : NList), ZbAt v a run pay owner width j A end f q

@@ -77,7 +77,7 @@ require_terms() {
     shift
     local job=${root_file%.form} size count
     case $job in
-        Host|Launch|Lift|Crest|Origin|Landing|World|March|Mast|Muse|Maple|Node|Nexus|Optic|Onset|Orbit|Pageant|Purge|Parade|Fuse[0-9]*|CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
+        Host|Launch|Lift|Crest|Origin|Landing|World|March|Mast|Muse|Maple|Node|Nexus|Optic|Onset|Orbit|Pageant|Purge|Parade|Quiver|Query|Quorum|Quest|Yonder|Yam|Yawn|Yardstick|Yule|Yale|Yield|Zest|Zinc|Zenith|Zen|Fuse[0-9]*|CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
             # --proof-frame always produces the checked term tape, not
             # just a replayed log. Bound its binary envelope independently.
             "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
@@ -463,6 +463,37 @@ awk -v root=purge -f "$here/Cut.awk" > Purge.form
 require_terms Purge.form pqFlush
 awk -v root=parade -f "$here/Cut.awk" > Parade.form
 require_terms Parade.form paradeOS
+# Enforce cached byte and ledger agreement, including refused proposals.
+awk -v root=quiver -f "$here/Cut.awk" > Quiver.form
+require_terms Quiver.form qvCert
+awk -v root=query -f "$here/Cut.awk" > Query.form
+require_terms Query.form qyBuild
+awk -v root=quorum -f "$here/Cut.awk" > Quorum.form
+require_terms Quorum.form qcCut
+awk -v root=quest -f "$here/Cut.awk" > Quest.form
+require_terms Quest.form questOS
+awk -v root=yonder -f "$here/Cut.awk" > Yonder.form
+require_terms Yonder.form yjBoth
+awk -v root=yam -f "$here/Cut.awk" > Yam.form
+require_terms Yam.form ymLaw
+awk -v root=yawn -f "$here/Cut.awk" > Yawn.form
+require_terms Yawn.form ynLaw
+awk -v root=yardstick -f "$here/Cut.awk" > Yardstick.form
+require_terms Yardstick.form ypLaw
+awk -v root=yule -f "$here/Cut.awk" > Yule.form
+require_terms Yule.form yuLaw
+awk -v root=yale -f "$here/Cut.awk" > Yale.form
+require_terms Yale.form yvWeave
+awk -v root=yield -f "$here/Cut.awk" > Yield.form
+require_terms Yield.form yieldOS
+awk -v root=zest -f "$here/Cut.awk" > Zest.form
+require_terms Zest.form zcLaw
+awk -v root=zinc -f "$here/Cut.awk" > Zinc.form
+require_terms Zinc.form ziLaw
+awk -v root=zenith -f "$here/Cut.awk" > Zenith.form
+require_terms Zenith.form zeLaw
+awk -v root=zen -f "$here/Cut.awk" > Zen.form
+require_terms Zen.form zenOS
 awk -f "$here/Providers.awk" units all.units > providers
 mapfile -t groups < providers
 (( ${#groups[@]} + 1 == $(wc -l < units) ))
@@ -537,10 +568,16 @@ awk -v launcher=launcher/units -f "$here/Bind.awk" units CheckedKernel.shape Ins
     Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Wash.shape Spring.shape Bend.shape Brook.shape Bay.shape Wave.shape Hoist.shape Quartz.shape Jet.shape Routes.shape Kite.shape Jetway.shape Kestrel.shape Keep.shape Bridge.shape \
     Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Jade.shape Whole.shape \
     Host.shape Launch.shape Lift.shape Crest.shape Origin.shape Landing.shape World.shape \
-    March.shape Mast.shape Muse.shape Maple.shape Node.shape Nexus.shape Optic.shape Onset.shape Orbit.shape Pageant.shape Purge.shape Parade.shape "${shapes[@]}" "${jewels[@]}" "${fuses[@]}" > application
+    March.shape Mast.shape Muse.shape Maple.shape Node.shape Nexus.shape Optic.shape Onset.shape Orbit.shape Pageant.shape Purge.shape Parade.shape \
+    Quiver.shape Query.shape Quorum.shape Quest.shape \
+    Yonder.shape Yam.shape Yawn.shape Yardstick.shape Yule.shape Yale.shape Yield.shape \
+    Zest.shape Zinc.shape Zenith.shape Zen.shape "${shapes[@]}" "${jewels[@]}" "${fuses[@]}" > application
 [[ $(wc -l < application) == 3 ]]
 printf 'Form: orbitOS walks kernel text and data from physical tables, checks two spill endpoints and locates first refusal or translation change\n'
 printf 'Form: paradeOS replays a cold user translation cache, accounts for invalidation and misses, traces first stale use to a last writer\n'
+printf 'Form: yieldOS links physical guard calls and receipt gaps, winning writes and cache-independent exclusion intervals\n'
+printf 'Form: zenOS relates cached quanta, isolated bills, ledger and last physical owners to launcher RAM\n'
+printf 'Form: questOS links coherent data issues, every charged prefix and public cache costs on paired loads\n'
 printf 'Form: nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, first refused offer and two-entry reset witness\n'
 printf 'Form: mappedOS applied to the same launcher and guest; physical issue and tariff histories through first refusal, unrestricted boot through the argument spill\n'
 printf 'Form: joinedOS applied at 38 launcher slabs and %d guest slabs, 166 ticks from successful profile to four-segment load, same RAM at reset, entry and guard history\n' "${#shapes[@]}"

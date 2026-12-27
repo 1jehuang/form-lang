@@ -1,0 +1,52 @@
+import QuoitAsk
+import QuoitHistory
+import QuoitLines
+import QuoitCold
+import QuoitPrice
+import QuakeProof
+
+theorem qfLow (step : PrEngine) (t : SpStep) (a : GvProbe) (v : LoView) (c e : SpConfig) (root : GxPublic Nat) (drop : PeLog)
+    (pair : QlPair t a v c e) (left : QwRun step t a root c drop) (right : QwRun step t a root e drop) : QfLow step t a v c e root drop by term
+  let f := qwRun step a root c drop;
+  let g := qwRun step a root e drop;
+  let vis := fun (k : Nat) => LoVisible v (f SpHistory k prHistoryOf) (g SpHistory k prHistoryOf);
+  let log := QfLogs step a root drop c e;
+  let pay := QfPay step a root drop c e;
+  @and_intro (QlPair t a v c e) (forall (k : Nat), And (vis k) (And (log k) (pay k))) pair
+    (fun (k : Nat) =>
+      let a1 := Eq GvAsk (f GvAsk k (qiProbe a)) (g GvAsk k (qiProbe a));
+      let h1 := forall (p : Nat), Eq Bit (f LoView k qiValid p) (g LoView k qiValid p);
+      let m1 := forall (p : Nat), Eq Bit (f LoView k (qfMiss a) p) (g LoView k (qfMiss a) p);
+      @and_intro (vis k) (And (log k) (pay k)) (qfTrace step t a v c e root drop pair left right k)
+        (@and_intro (log k) (pay k)
+          (@and_intro a1 (And h1 m1) (qfAsk step t a v c e root drop pair left right k)
+            (@and_intro h1 m1 (qfHot step t a v c e root drop pair left right k)
+              (qfCold step t a v c e root drop pair left right k)))
+          (qfPay step t a v c e root drop pair left right k)))
+
+# Only initial loading and a low relation are required. Neither a
+# sequencing discipline on writes nor matching page tables is assumed.
+def QfAll (d : DdFetch) (i : SeImage) (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) : Prop :=
+  let irq := gxPublic Bit en;
+  let p := mdGate v root;
+  let t := mdRun d p root dev irq send;
+  let a := mdAsk d root dev irq send;
+  forall (c e : SpConfig) (drop : PeLog), LoCfg v c e ->
+    GdLoaded gePC (seLink gePC i) c -> GdLoaded gePC (seLink gePC i) e ->
+    QfLow (qrCPU d p root dev irq send) t a v c e root drop
+
+theorem qfAll (runs : QhAll) (d : DdFetch) (i : SeImage) (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt)
+    (dec : DdLoads d i) (fit : MiFit (seLink gePC i)) : QfAll d i v root dev en send by term
+  fun (c e : SpConfig) (drop : PeLog) (rel : LoCfg v c e) (lc : GdLoaded gePC (seLink gePC i) c) (le : GdLoaded gePC (seLink gePC i) e) =>
+    let l := seLink gePC i;
+    let irq := gxPublic Bit en;
+    let p := mdGate v root;
+    let t := mdRun d p root dev irq send;
+    let a := mdAsk d root dev irq send;
+    let step := qrCPU d p root dev irq send;
+    let edge := mkEdge v t a root (mnIssue d v root dev irq send);
+    let loaded := mkAll l fit v t edge;
+    let pair := qlPair l v t a p (mkMatching d i dec fit v root dev en send)
+      (miStep d i dec fit v root dev en send) c e rel (loaded c lc) (loaded e le);
+    let wide := fun (x : SpConfig) => qhSlow step t a root x drop (runs d p root dev irq send x drop);
+    qfLow step t a v c e root drop pair (wide c) (wide e)

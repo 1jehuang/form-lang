@@ -1,0 +1,72 @@
+import QuotaRows
+import QuotaView
+import QuotaMask
+import QuotaExact
+import QuotaFlag
+import QuotaFree
+import QuotaPack
+import QuotaRoot
+import QuenchBase
+
+# No-hit is complete as well as sound for THIS detector. This does
+# not assert that every snoop would have changed a requested value.
+def QtOpen (r : Nat) (m : SpMap) (q : GvAsk) (next p : Nat) : Prop :=
+  And (Eq Nat r next) (QtFree r m p q)
+def QtExact : Prop := forall (r : Nat) (m loc : SpMap) (q : GvAsk) (next p : Nat),
+  QrPair loc (maReal r m) q ->
+    let off := Same (qtBlock r m loc q next p) no;
+    let ok := QtOpen r m q next p;
+    And (off -> ok) (ok -> off)
+
+theorem qtExact : QtExact by term
+  fun (r : Nat) (m loc : SpMap) (q : GvAsk) (next p : Nat) (pair : QrPair loc (maReal r m) q) =>
+    let hit := qtHits r m loc q;
+    let bad := QuDirty r m (maReal r m) p q;
+    let good := QtFree r m p q;
+    let fail := Holds (hit p);
+    let clear := Same (hit p) no;
+    let off := Same (qtFlag r next hit p) no;
+    let eq := Eq Nat r next;
+    let ok := QtOpen r m q next p;
+    let proof := qtHit (qtBits qtView) r m loc (maReal r m) p q pair;
+    let detect := @and_left (bad -> fail) (fail -> bad) proof;
+    let cause := @and_right (bad -> fail) (fail -> bad) proof;
+    @and_intro (off -> ok) (ok -> off)
+      (fun (h : off) => let fields := qtOff r next hit p h;
+        let clean := @and_right eq clear fields;
+        @and_intro eq good (@and_left eq clear fields)
+          (fun (b : bad) => holds_no (clean Holds (detect b)) Falsity))
+      (fun (h : ok) => qtOn r next hit p (@and_left eq good h)
+        (bit_split (hit p) (fun (b : Bit) => clear)
+          (fun (badbit : fail) => @and_right eq good h (cause badbit) clear) (fun (k : clear) => k)))
+
+theorem qtSame (r : Nat) (m : SpMap) (q : GvAsk) : QrPair (maReal r m) (maReal r m) q :=
+  qrLanes r m (paWord r m) q (fun (p : Nat) (t : Holds (paTouch p q)) => refl Nat (paWord r m p))
+
+def QtSave (root : GxPublic Nat) (x : SpConfig) (q : GvAsk) (pass : Bit) (ticket : SpTick) (p : Nat) : Prop :=
+  let r := ocRoot root x;
+  let z := mdPack r (gaRam x) q pass ticket;
+  Same (qeBlock root x q z (qeReal root x) p) no -> Eq Nat (prWord root x p) (prWord root (nsPost x z) p)
+
+theorem qtSave (root : GxPublic Nat) (x : SpConfig) (q : GvAsk) (pass : Bit) (ticket : SpTick) (p : Nat) :
+    QtSave root x q pass ticket p by term
+  let r := ocRoot root x;
+  let m := gaRam x;
+  let f := maReal r m;
+  let z := mdPack r m q pass ticket;
+  let next := ocRoot root (nsPost x z);
+  let off := Same (qtBlock r m f q next p) no;
+  let open := QtOpen r m q next p;
+  fun (h : off) =>
+    let both := @and_left (off -> open) (open -> off) (qtExact r m f q next p (qtSame r m q)) h;
+    let keep := @and_left (Eq Nat r next) (QtFree r m p q) both;
+    let free := @and_right (Eq Nat r next) (QtFree r m p q) both;
+    qtRoot root x p z keep (qtPack qtWrite x r q p pass ticket free)
+
+theorem qtStep (d : DdFetch) (g : SxPermit) (root : GxPublic Nat) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) :
+    QeStep (mdRun d g root dev irq send) (mdAsk d root dev irq send) root :=
+  fun (x : SpConfig) =>
+    let q := mdAsk d root dev irq send x;
+    let ticket := ddStream d gePC (mdLock g x) dev irq send (mdInput (ocRoot root x) x);
+    qtSave root x q (gvPass g x q) ticket
