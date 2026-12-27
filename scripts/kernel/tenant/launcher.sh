@@ -69,12 +69,19 @@ prove IngressRead IngressReadChecked
 prove IngressLaw IngressIssueChecked IngressExcludeChecked IngressDescriptorChecked IngressHandleChecked IngressRouteChecked
 # Dedicated worker: check the composed direct path on these same launcher
 # plans. SoloBoot applies the independent peer proof at the SoloJoin cut.
+# Unlike program and prepare, the parser's v2 cuts are inline, not imports.
+# Quote their actual bodies with fixed positional headers, never a fixture.
+startup() { awk -f src/solo-cuts.awk src/BanksProfile.form; }
+(set -o noclobber; startup >src/SoloSelectCuts.form) || fail 'ambiguous or changed startup cuts'
+prove SoloSelect ssMain ssParse ssFile ssPair ssSelect ssSingle ssWordDistinct ssReselect \
+    ssStepChecked ssPreserved ssFirstChecked soloSelectChecked
+prove SoloOption soFlow soRun soDispatch soTasks soCpus soVolume soFeed soloOptionChecked
 prove SoloJoin srWordLiterals srOrdinary srDirect srProgramChecked srChildChecked srLaunchChecked \
     soloRouteChecked sjChild sjLaunch sjProgram soloBootCoreChecked soloJoinChecked
 prove SoloBoot soloLayoutChecked soloSetupChecked soloBootCoreChecked soloPeerChecked soloBootChecked
 prove SoloBootPolicy soloNoScratch soloBootPolicyChecked
 prove SoloPipe spOpened spTaken spPolled spFed spRefused spRouted spHistory soloPipeChecked spAccepted spOne
-printf 'Form: checked dedicated KVM route, boot, policy and private pipe histories\n'
+printf 'Form: checked dedicated KVM selector, options, route, boot, policy and private pipe histories\n'
 prove LaunchCutScratch lcScratchChecked
 prove HandoffContextSave HCPublishChecked HCSaveChecked
 prove HandoffContext HCQueueChecked HCRestoreChecked HCActiveChecked HCContextChecked
@@ -511,6 +518,7 @@ prove BankLinked biRun biBind biMap biBank biFork biSeal biPack biStandaloneSeal
     biOrigins biRegions biSyscall biTrap biNeutral biChain biReturns biLinks biPolicy biSizes{0..10}
 prove BankStorage bcSound bound{1..94} room{1..94}
 check_inputs
+startup | cmp -s - src/SoloSelectCuts.form || fail 'changed startup quotation'
 sha256sum --check --strict --status products.sha256 || fail 'changed products'
 chmod 755 form-kernel seal pack
 for file in form-kernel seal pack form-kernel.host.work; do

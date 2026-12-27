@@ -11,6 +11,33 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 # Mutate plans, not just pins. Require the specific failing declaration.
 CASES = {
+    ('SoloSelect', 'BanksProfile'): (
+        ('(n 0x800) (n 0x0) (n 0x3)', '(n 0x800) (n 0x2) (n 0x3)', 'ssFirstChecked'),
+        ('c1 v29 g14 ', 'c1 v29 g15 ', 'ssFirstChecked'),
+        ('j4 (sat x1 (n 0x1)) (plus x2 (n 0x8)) x3 x4 x5 x6 x7 x8 (n 0x2)',
+         'j4 (sat x1 (n 0x1)) (plus x2 (n 0x8)) x3 x4 x5 x6 x7 x8 (n 0x1)', 'ssStepChecked'),
+        ('cap : j1 (sat x1 (n 0x1)) (plus x2 (n 0x8)) x3 x4 x5 x6 x7',
+         'cap : j1 (sat x1 (n 0x1)) (plus x2 (n 0x8)) x3 x4 x5 (n 0x3) x7', 'ssStepChecked'),
+        ('cap : eq x6 (n 0x0) (j1', 'cap : eq x6 (n 0x2) (j1', 'ssReselect'),
+        ('(n 0xc00) (n 0x2) x7', '(n 0xc00) (n 0x1) x7', 'ssStepChecked'),
+        ('j5 (sat x1 (n 0x1)) (plus x2 (n 0x8)) x3 x4 x5 x6 x7 x8 (band result',
+         'j5 (sat x1 (n 0x1)) (plus x2 (n 0x8)) x3 x4 x5 (n 0x3) x7 x8 (band result', 'ssStepChecked'),
+    ),
+    ('SoloOption', 'BanksProfile'): (
+        ('c7 count (fun (ok : V)', 'c5 count (fun (ok : V)', 'soloOptionChecked'),
+        ('write64 g1 (n 0x10) value (ret (bor x3 (n 0x100)))',
+         'write64 g1 (n 0x8) value (ret (bor x3 (n 0x100)))', 'soloOptionChecked'),
+        ('write64 g1 (n 0x0) x4 (ret (bor x3 (n 0x200)))',
+         'write64 g1 (n 0x18) x4 (ret (bor x3 (n 0x200)))', 'soloOptionChecked'),
+        ('write64 g1 (n 0x8) value (ret (bor x3 (n 0x80)))',
+         'write64 g9 (n 0x8) value (ret (bor x3 (n 0x80)))', 'soloOptionChecked'),
+        ('c4 (n 0x0) (fun (ok : V) => eq ok (n 0x1) (ret (n 0x0)) (ret (n 0x2000)))',
+         'c5 (n 0x0) (fun (ok : V) => eq ok (n 0x1) (ret (n 0x0)) (ret (n 0x2000)))', 'soloOptionChecked'),
+    ),
+    ('SoloOption', 'SoloOptionFlow'): (
+        ('inputSelect ngAdd validPath ngPipe\n    runPolicy',
+         'inputSelect ngPipe validPath ngAdd\n    runPolicy', 'soloOptionChecked'),
+    ),
     ('SoloRoute', 'LaunchCutRunFlow'): (
         ('eq accel (lit 0x3) paired ordinary', 'eq accel accel paired ordinary', 'srProgramChecked'),
         ('launch dst base accel memory', 'launch dst base (lit 0x3) memory', 'srProgramChecked'),
@@ -74,17 +101,49 @@ CASES = {
 }
 
 
+def quote(directory):
+    # The profile contains the actual v2 lambda terms. Requote after each
+    # change rather than checking a stale generated module.
+    result = subprocess.run(['awk', '-f', 'solo-cuts.awk', 'BanksProfile.form'],
+                            cwd=directory, capture_output=True, check=True)
+    (directory / 'SoloSelectCuts.form').write_bytes(result.stdout)
+
+
 def stage(directory):
     for line in (HERE / 'launcher.sha256').read_text().splitlines():
         digest, name = line.split()
         source = ROOT / name
         target = directory / source.name
-        if source.suffix != '.form':
+        if source.suffix != '.form' and source.name != 'solo-cuts.awk':
             continue
         data = source.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest or target.exists():
             raise ValueError(f'unreviewed or ambiguous input: {name}')
         target.write_bytes(data)
+    if (directory / 'SoloSelectCuts.form').exists():
+        raise ValueError('shadowed generated cuts')
+    quote(directory)
+
+
+def linkage(directory):
+    path = directory / 'BanksProfile.form'
+    profile = path.read_text()
+    for old, new in [('runTcg runKvm runPair', 'runTcg runPair runKvm'),
+                     ('inputSelect ngAdd validPath ngPipe', 'inputSelect ngPipe validPath ngAdd'),
+                     ('cut runMain select count slot', 'cut runMain select slot count')]:
+        if profile.count(old) != 1:
+            raise AssertionError(('profile header', old))
+        path.write_text(profile.replace(old, new))
+        try:
+            quote(directory)
+        except subprocess.CalledProcessError as e:
+            if e.returncode != 1:
+                raise
+        else:
+            raise AssertionError(('accepted reordered v2 positions', old))
+    path.write_text(profile)
+    quote(directory)
+    print('PASS: rejected 3 reordered v2 headers')
 
 
 def exercise(directory):
@@ -99,6 +158,7 @@ def exercise(directory):
         receipt = f'checked {root[0].lower() + root[1:]}Checked by term'
         if result.returncode or receipt not in result.stdout.splitlines():
             raise AssertionError((root, result.stdout[-500:]))
+    linkage(directory)
     for (root, file), cases in CASES.items():
         path = directory / (file + '.form')
         before = path.read_text()
@@ -108,10 +168,14 @@ def exercise(directory):
             if not before.count(old) or (file != 'IngressRead' and before.count(old) != 1):
                 raise AssertionError((file, old, before.count(old)))
             path.write_text(before.replace(old, new))
+            if file == 'BanksProfile':
+                quote(directory)
             result = check(root)
             if result.returncode != 1 or f'declaration {expected} failed type checking' not in result.stdout:
                 raise AssertionError((file, old, expected, result.stdout[-500:]))
         path.write_text(before)
+        if file == 'BanksProfile':
+            quote(directory)
         print(f'PASS {root}: {len(cases)} rejected {file} mutations')
 
 

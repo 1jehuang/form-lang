@@ -23,7 +23,7 @@ image=91797924e0369f1950171e9ac7bae626938c270e790af110b91a6bb0278658a5
 check_inputs() {
     local compiler proof adapter file gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == 7b7f6f72fb7a079344a6f7d1ff5a6a0adf571d468cce0d1f4156527e52baecaf* ]] || fail 'missing or changed work evidence'
+    [[ $gate == dca0fa04ee69576a78442bfde2f8d5e93eaaa2a84bf36dc10bbaaac3ba58e00f* ]] || fail 'missing or changed work evidence'
     compiler=$(cd "$work" && sha256sum -- form)
     if ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "$compiler") &&
        ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "${compiler%% *}"); then

@@ -18,7 +18,7 @@ from test_bank_worker import contract
 from test_solo_contract import ROOT, stage
 from test_solo_worker import worker
 
-ROOTS = ('SoloPipe', 'SoloBootPolicy', 'SoloBoot', 'SoloJoin')
+ROOTS = ('SoloSelect', 'SoloOption', 'SoloPipe', 'SoloBootPolicy', 'SoloBoot', 'SoloJoin')
 
 
 def payload(src):

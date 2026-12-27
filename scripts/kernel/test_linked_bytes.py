@@ -4317,8 +4317,9 @@ os.execv(form, args)
         inventory.unlink()
         reject('missing or invalid source inventory')
         inventory.write_bytes(links)
-        for root in ('SoloRoute', 'SoloBoot', 'SoloBootPolicy', 'SoloJoin', 'SoloPipe'):
-            proof = src / 'tenant' / (root + '.form')
+        for name in ('solo-cuts.awk', 'SoloSelect.form', 'SoloOption.form', 'SoloRoute.form',
+                     'SoloBoot.form', 'SoloBootPolicy.form', 'SoloJoin.form', 'SoloPipe.form'):
+            proof = src / 'tenant' / name
             data = proof.read_bytes()
             proof.unlink()
             reject('missing or changed launcher evidence')
