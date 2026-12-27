@@ -1,0 +1,217 @@
+import SoloBootPeerLaw
+import PolicyLaw
+import LaunchRamDispatch
+import LaunchCutScratch
+import LaunchRamFlow
+import LaunchCutLayout
+
+# Instantiate the vmPolicy leaf in SoloLayoutGrants at p = RAM+0x9200.
+# A single CPU and no scratch directory are configuration inputs. Tasks
+# and high RAM are arbitrary, including options that will be rejected.
+# No grant for another directory, file-backed mapping or paired setup.
+def soloPolicyCall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (map : V -> V -> V -> (V -> R) -> R)
+    (policy dir slot vm p : V) (ret : V -> R) : R :=
+  let page := fun (dst : V) (k : V -> R) => Plan_policyPage V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 policy dst;
+  let scratch := fun (v dst : V) (k : V -> R) => lcScratch V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys map dir slot v dst;
+  let high := fun (v ram n : V) (k : V -> R) => lrExtra V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 map sys slot v ram n;
+  lrPolicy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 page scratch high policy vm p
+
+# A null scratch path takes the real ready edge without an O_TMPFILE
+# open. The syscall and mapping handlers have no permissions here.
+theorem soloNoScratch (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (map : V -> V -> V -> (V -> R) -> R)
+    (dir slot vm p : V) (ret : V -> R) (same : V -> V -> Prop) (P Q : R -> Prop)
+    (zero : same (lit lc0x0) (lit lc0x0)) (read : SoloRead V R P Q (read64 dir (lit lc0x0)) (lit lc0x0))
+    (test : PortSplit V R same eq Q) (ready : Q (ret (lit lc0x1))) :
+    P (lcScratch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys map dir slot vm p) :=
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let bad := ret z;
+  let ok := ret one;
+  let size := lit 0x200000000;
+  let publish := write64 p (lit lc0x20) (lit 0x3148435441524353) ok;
+  let install := sys vm (lit 0x4020ae46) slot z (lit lc0x10) (fun (rc : V) => eq rc z publish bad);
+  let fill := fun (a : V) => write32 slot z (lit lc0x3) (write32 slot (lit lc0x4) z
+    (write64 slot (lit lc0x8) size (write64 slot (lit lc0x10) size (write64 slot (lit lc0x18) a install))));
+  let share := fun (fd : V) => map size one fd (fun (a : V) => lt a (lit lc0xfffffffffffff001)
+    (eq a z bad (eq (band a (lit lc0xfff)) z (fill a) bad)) bad);
+  let reserve := fun (fd : V) => sys fd z z size (lit 0x11d) (fun (rc : V) => eq rc z (share fd) bad);
+  let open := fun (d : V) => sys d (lit 0x490082) (lit 0x180) z (lit lc0x2)
+    (fun (fd : V) => lt (lit lc0x7fffffff) fd bad (reserve fd));
+  read (fun (d : V) => eq d z ok (open d)) (test z z ok (open z)
+    (fun (h : same z z) => ready) (fun (h : PortNot (same z z)) => h zero (Q (open z))))
+
+# Exactly the LCConfirm required by soloLayoutChecked. For nonzero high
+# memory only an anonymous mapping and registration of slot 4 on the
+# same VM can advance. The grant comes from offset 32, never offset 24.
+def SoloBootPolicySpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (map : V -> V -> V -> (V -> R) -> R)
+    (policy dir slot vm p tasks extra : V) (same less : V -> V -> Prop) (failed : R) (Start Ready : R -> Prop)
+    (zero : same (lit lc0x0) (lit lc0x0)) (yes : same (lit lc0x1) (lit lc0x1))
+    (no : PortNot (same (lit lc0x0) (lit lc0x1))),
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let off8 := lit lc0x8;
+  let off16 := lit lc0x10;
+  let grant := lit lc0x20;
+  let cap := lit 0xb400;
+  let err := lit lc0xfffffffffffff001;
+  let size := shl extra (lit lc0x14);
+  let ram := sat p (lit lc0x9200);
+  let tag := plus ram (lit lc0x9200);
+  let fields := fun (r : R) => write64 p z (lit 0x314d564b6d726f46)
+    (write8 p off8 z (write64 p off16 tasks (write64 p (lit lc0x18) one r)));
+  let valid := LCMapped V same less z err;
+  let alloc := map size (lit lc0x22) (lit lc0xffffffffffffffff);
+  let low := fun (h : V) => band h (lit lc0xfff);
+  let fill := fun (h : V) (r : R) => write32 slot z (lit lc0x4) (write32 slot (lit lc0x4) z
+    (write64 slot off8 (lit 0x400000000) (write64 slot off16 size (write64 slot (lit lc0x18) h r))));
+  let install := sys vm (lit 0x4020ae46) slot z (lit lc0x10);
+  let publish := fun (r : R) => write64 tag (lit 0x30) extra (write64 tag (lit lc0x28) (lit 0x31304d4152484748) r);
+  let test := PortSplit V R same eq;
+  let bound := PortSplit V R less lt;
+  forall (Task Count Marked Empty Extra : R -> Prop) (Mapped Filled Installed : V -> R -> Prop)
+    (tasksIn : SoloRead V R Start Task (read64 policy off8) tasks)
+    (cpusIn : SoloRead V R Task Count (read64 policy off16) one)
+    (check : test Count) (range : bound Count) (deny : Count failed)
+    (page : PortNot (same tasks z) -> less tasks (lit 0x101) -> LCWrite R Count Marked fields)
+    (done : test Marked) (unused : SoloRead V R Marked Empty (read64 dir z) z)
+    (empty : test Empty) (read : SoloRead V R Empty Extra (read64 policy grant) extra)
+    (select : test Extra) (limit : bound Extra) (reject : Extra failed)
+    (none : same extra z -> forall (r : R), Ready r -> Extra r)
+    (memory : PortNot (same extra z) -> PortNot (less cap extra) ->
+      LCGate V R same less eq lt failed valid Extra Mapped alloc)
+    (align : forall (h : V), test (Mapped h)) (sized : forall (h : V), bound (Mapped h))
+    (badMap : forall (h : V), Mapped h failed)
+    (region : forall (h : V), same (low h) z -> LCWrite R (Mapped h) (Filled h) (fill h))
+    (submit : forall (h : V), LCConfirm V R same less eq lt failed z (Filled h) (Installed h) install)
+    (announce : forall (h : V), LCWrite R (Installed h) Ready publish)
+    (finish : test Ready) (ready : bound Ready),
+    LCConfirm V R same less eq lt failed one Start Ready
+      (soloPolicyCall V R lit eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys map policy dir slot vm p)
+
+theorem soloBootPolicyChecked : SoloBootPolicySpec :=
+  fun (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (map : V -> V -> V -> (V -> R) -> R)
+    (policy dir slot vm p tasks extra : V) (same less : V -> V -> Prop) (failed : R) (Start Ready : R -> Prop)
+    (zero : same (lit lc0x0) (lit lc0x0)) (yes : same (lit lc0x1) (lit lc0x1))
+    (no : PortNot (same (lit lc0x0) (lit lc0x1))) =>
+  let z := lit lc0x0;
+  let one := lit lc0x1;
+  let off8 := lit lc0x8;
+  let off16 := lit lc0x10;
+  let grant := lit lc0x20;
+  let cap := lit 0xb400;
+  let err := lit lc0xfffffffffffff001;
+  let size := shl extra (lit lc0x14);
+  let ram := sat p (lit lc0x9200);
+  let tag := plus ram (lit lc0x9200);
+  let fields := fun (r : R) => write64 p z (lit 0x314d564b6d726f46)
+    (write8 p off8 z (write64 p off16 tasks (write64 p (lit lc0x18) one r)));
+  let valid := LCMapped V same less z err;
+  let alloc := map size (lit lc0x22) (lit lc0xffffffffffffffff);
+  let low := fun (h : V) => band h (lit lc0xfff);
+  let fill := fun (h : V) (r : R) => write32 slot z (lit lc0x4) (write32 slot (lit lc0x4) z
+    (write64 slot off8 (lit 0x400000000) (write64 slot off16 size (write64 slot (lit lc0x18) h r))));
+  let install := sys vm (lit 0x4020ae46) slot z (lit lc0x10);
+  let publish := fun (r : R) => write64 tag (lit 0x30) extra (write64 tag (lit lc0x28) (lit 0x31304d4152484748) r);
+  let test := PortSplit V R same eq;
+  let bound := PortSplit V R less lt;
+  fun (Task Count Marked Empty Extra : R -> Prop) (Mapped Filled Installed : V -> R -> Prop)
+    (tasksIn : SoloRead V R Start Task (read64 policy off8) tasks)
+    (cpusIn : SoloRead V R Task Count (read64 policy off16) one)
+    (check : test Count) (range : bound Count) (deny : Count failed)
+    (page : PortNot (same tasks z) -> less tasks (lit 0x101) -> LCWrite R Count Marked fields)
+    (done : test Marked) (unused : SoloRead V R Marked Empty (read64 dir z) z)
+    (empty : test Empty) (read : SoloRead V R Empty Extra (read64 policy grant) extra)
+    (select : test Extra) (limit : bound Extra) (reject : Extra failed)
+    (none : same extra z -> forall (r : R), Ready r -> Extra r)
+    (memory : PortNot (same extra z) -> PortNot (less cap extra) ->
+      LCGate V R same less eq lt failed valid Extra Mapped alloc)
+    (align : forall (h : V), test (Mapped h)) (sized : forall (h : V), bound (Mapped h))
+    (badMap : forall (h : V), Mapped h failed)
+    (region : forall (h : V), same (low h) z -> LCWrite R (Mapped h) (Filled h) (fill h))
+    (submit : forall (h : V), LCConfirm V R same less eq lt failed z (Filled h) (Installed h) install)
+    (announce : forall (h : V), LCWrite R (Installed h) Ready publish)
+    (finish : test Ready) (ready : bound Ready)
+    (k : V -> R) (outer : LCReply V R same less eq lt failed (fun (v : V) => same v one)
+      (fun (v : V) => Ready) k) =>
+    let bad := k z;
+    let ok := k one;
+    let redirect := fun (P : R -> Prop) (s : test P) (l : bound P) (stop : P failed) =>
+      outer z P s l (fun (h : same z one) (r : R) (safe : Ready r) => no h (P r))
+        (fun (h : PortNot (same z one)) => stop);
+    let accepted := outer one Ready finish ready (fun (h : same one one) (r : R) (safe : Ready r) => safe)
+      (fun (h : PortNot (same one one)) => h yes (Ready failed));
+    let catch := lcRedirect V R same less eq lt failed bad redirect;
+    let send := install (fun (rc : V) => eq rc z (publish ok) bad);
+    let aligned := fun (h : V) => eq (low h) z (fill h send) bad;
+    let mapped := fun (h : V) (lo : less h err) (live : PortNot (same h z)) =>
+      align h (low h) z (fill h send) bad
+        (fun (match : same (low h) z) => region h match send
+          (lcConfirm V R same less eq lt bad z (Filled h) (Installed h) install
+            (catch (fun (rc : V) => same rc z) (Filled h) (fun (v : V) => Installed h) install (submit h))
+            (publish ok) (announce h ok accepted)))
+        (fun (miss : PortNot (same (low h) z)) => redirect (Mapped h) (align h) (sized h) (badMap h));
+    let request := alloc (fun (h : V) => lt h err (eq h z bad (aligned h)) bad);
+    let high := fun (n : V) => lrExtra V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 map sys slot vm ram n;
+    let extraOK := select extra z ok (lt cap extra bad request)
+      (fun (off : same extra z) => none off ok accepted)
+      (fun (on : PortNot (same extra z)) => limit cap extra bad request
+        (fun (big : less cap extra) => redirect Extra select limit reject)
+        (fun (fits : PortNot (less cap extra)) => lcMapped V R same less eq lt bad z err Extra Mapped alloc
+          (catch valid Extra Mapped alloc (memory on fits)) aligned mapped));
+    let more := read64 policy grant high;
+    let after := fun (rc : V) => eq rc one more bad;
+    let scratch := lcScratch V R lit after eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys map dir slot vm p;
+    let cleared := soloNoScratch V R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys map dir slot vm p
+      after same Marked Empty zero unused empty (empty one one more bad
+        (fun (h : same one one) => read high extraOK) (fun (h : PortNot (same one one)) => h yes (Empty bad)));
+    let success := eq one one scratch bad;
+    let failure := eq z one scratch bad;
+    let passed := done one one scratch bad (fun (h : same one one) => cleared)
+      (fun (h : PortNot (same one one)) => h yes (Marked bad));
+    let refused := check z one scratch bad (fun (h : same z one) => no h (Count scratch))
+      (fun (h : PortNot (same z one)) => redirect Count check range deny);
+    let put := fun (n c : V) => write64 p z (lit 0x314d564b6d726f46)
+      (write8 p off8 z (write64 p off16 n (write64 p (lit lc0x18) c success)));
+    let cpuCap := fun (n c : V) => lt c (lit lc0x11) (put n c) failure;
+    let cpus := fun (n c : V) => eq c z failure (cpuCap n c);
+    let taskCap := fun (n c : V) => lt n (lit 0x101) (cpus n c) failure;
+    let validate := fun (n c : V) => eq n z failure (taskCap n c);
+    let admit := fun (nz : PortNot (same tasks z)) (few : less tasks (lit 0x101)) =>
+      check one z failure (cpuCap tasks one) (fun (h : same one z) => refused)
+        (fun (h : PortNot (same one z)) => range one (lit lc0x11) (fields success) failure
+          (fun (fits : less one (lit lc0x11)) => page nz few success passed)
+          (fun (big : PortNot (less one (lit lc0x11))) => refused));
+    tasksIn (fun (n : V) => read64 policy off16 (validate n)) (cpusIn (validate tasks)
+      (check tasks z failure (taskCap tasks one) (fun (h : same tasks z) => refused)
+        (fun (nz : PortNot (same tasks z)) => range tasks (lit 0x101) (cpus tasks one) failure (admit nz)
+          (fun (big : PortNot (less tasks (lit 0x101))) => refused))))

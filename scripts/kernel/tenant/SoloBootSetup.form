@@ -45,6 +45,8 @@ def SoloSetupGrants (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> 
     (enter : forall (len vm a c p : V), LCOffer (publish vm c top same less
       (Region len vm a c p) (resume c len p unexpected a))), T
 
+# Pass the vCPU and layout continuations with their proofs at the point of
+# use. This shares each term when combined with the full runMain proof.
 theorem soloSetupChecked (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -141,21 +143,25 @@ theorem soloSetupChecked (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (fun (c : V) => lt max c absent (prepare len vm a c));
     let processor := fun (len vm a : V) (ok : nz a) => lcAtMost V R same less eq lt absent max
       (Mounted len vm a) (Cpu len vm a) (ioctl vm (lit lc0xae41)) (cpu len vm a) (prepare len vm a) (enable len vm a);
-    let pages := fun (len vm : V) => layout vm kernel top size z
-      (fun (a : V) => eq a z reject (vcpu len vm a));
-    let install := fun (len vm : V) =>
-      let op := layout vm kernel top size z;
-      let local := LCGate V R same less eq lt reject nz (Platform len vm) (Mounted len vm) op;
-      let grant := layoutOK len vm local (soloLayoutChecked V R lit eq lt plus sat wrap mul band bor bxor shl shr
-        quot rem read8 read16 read32 read64 write8 write16 write32 write64
-        map load register mount check page banks archive cfg vm kernel top size same less reject
-        (Platform len vm) (Mounted len vm) zero);
-      lcNonzero V R same less eq lt reject z (Platform len vm) (Mounted len vm) op grant (vcpu len vm) (processor len vm);
-    let machine := fun (len vm : V) => platform vm z (fun (v : V) => eq v z absent (pages len vm));
-    let platformOK := fun (len vm : V) (ok : fd vm) =>
-      pass (Created len vm) (Platform len vm) (platform vm z) (setup len vm) (pages len vm) (install len vm);
-    let new := fun (len : V) => ioctl kvm (lit lc0xae01) (fun (vm : V) => lt max vm absent (machine len vm));
-    let launch := fun (len : V) (lo : PortNot (less len min)) (hi : PortNot (less cap len)) =>
-      lcAtMost V R same less eq lt absent max (Length len) (Created len) (ioctl kvm (lit lc0xae01))
-        (create len) (machine len) (platformOK len);
-    lcRange V R same less eq lt absent min cap Start Length (ioctl kvm (lit lc0xae04)) length new launch
+    (fun (vcpu : V -> V -> V -> R)
+      (processor : forall (len vm a : V), nz a -> Mounted len vm a (vcpu len vm a)) =>
+      let pages := fun (len vm : V) => layout vm kernel top size z
+        (fun (a : V) => eq a z reject (vcpu len vm a));
+      let install := fun (len vm : V) =>
+        let op := layout vm kernel top size z;
+        let local := LCGate V R same less eq lt reject nz (Platform len vm) (Mounted len vm) op;
+        let grant := layoutOK len vm local (soloLayoutChecked V R lit eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          map load register mount check page banks archive cfg vm kernel top size same less reject
+          (Platform len vm) (Mounted len vm) zero);
+        lcNonzero V R same less eq lt reject z (Platform len vm) (Mounted len vm) op grant (vcpu len vm) (processor len vm);
+      (fun (pages : V -> V -> R) (install : forall (len vm : V), Platform len vm (pages len vm)) =>
+        let machine := fun (len vm : V) => platform vm z (fun (v : V) => eq v z absent (pages len vm));
+        let platformOK := fun (len vm : V) (ok : fd vm) =>
+          pass (Created len vm) (Platform len vm) (platform vm z) (setup len vm) (pages len vm) (install len vm);
+        let new := fun (len : V) => ioctl kvm (lit lc0xae01) (fun (vm : V) => lt max vm absent (machine len vm));
+        let launch := fun (len : V) (lo : PortNot (less len min)) (hi : PortNot (less cap len)) =>
+          lcAtMost V R same less eq lt absent max (Length len) (Created len) (ioctl kvm (lit lc0xae01))
+            (create len) (machine len) (platformOK len);
+        lcRange V R same less eq lt absent min cap Start Length (ioctl kvm (lit lc0xae04)) length new launch)
+        pages install) vcpu processor
