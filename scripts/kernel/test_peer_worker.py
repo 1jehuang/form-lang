@@ -36,7 +36,8 @@ class PeerWorker(unittest.TestCase):
                                source.name, 'frame', check=False)
 
         for name, old, new in (
-            ('peerSlot', 'id > 15', 'id > 16'),
+            ('peerSlot', 'id > 95', 'id > 96'),
+            ('peerSlot', 'id > 95', 'id > 15'),
             ('peerSlot', 'off * 66688', 'off * 65648'),
             ('peerThread', 'r = id << 12', 'r = id << 11'),
             ('peerThread', 'r | 0xfee00000', 'r | 0xfed00000'),
@@ -121,10 +122,10 @@ if v != 0xfee01000 goto bad
 goto vector
 high:
 if mode != 9 goto bad
-p = call peerSlot 15
+p = call peerSlot 95
 p = p + 72
 if arg != p goto bad
-if v != 0xfee0f000 goto bad
+if v != 0xfee5f000 goto bad
 vector:
 v = load64 arg 8
 if v != 32 goto bad
@@ -171,12 +172,12 @@ store64 p mode
 p = addr sample
 r = call peerSlot 0
 if r != 0 goto bad
-r = call peerSlot 16
+r = call peerSlot 96
 if r != 0 goto bad
 first = call peerSlot 1
 if first == 0 goto bad
-last = call peerSlot 15
-r = first + 933632
+last = call peerSlot 95
+r = first + 6268672
 if last != r goto bad
 r = call peerThread first 111 p 1
 if r != 1 goto bad
@@ -200,7 +201,7 @@ return 0
 # Reuse peerBirth, then run both endpoint slots and join in reverse.
 pair:
 other = addr sibling
-r = call peerThread last 113 other 15
+r = call peerThread last 113 other 95
 if r != 1 goto bad
 i = 0
 round:

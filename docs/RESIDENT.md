@@ -916,7 +916,7 @@ full LTP run or a proof of compatibility.
 | `--wall-ms` | 60000 | 1–3600000 ms, host watchdog from binding resolution through exit |
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
 | `--tasks` | 64 | 1–256 live or unreaped task slots including threads; setting this option requires KVM |
-| `--cpus` | 1 | 1–16 vCPUs on ordinary KVM; TCG accepts only 1; paired KVM rejects the option |
+| `--cpus` | 1 | 1–96 vCPUs on ordinary KVM; TCG accepts only 1; paired KVM rejects the option |
 | `--input-bytes` | none | 1–1073741824 bytes from a single pipe. Ordinary KVM only, incompatible with `--stdin` and `--allow-tcp`. |
 | `--scratch` | none | One absolute path to a trusted, private host directory with 8 GiB available for disposable file growth. Ordinary KVM only. |
 | `--volume` | none | One absolute path to a private host directory (exactly two with `--pair`, see above); exposes a snapshot at `/persist`. The caller must own it and its mode must be exactly `0700`, otherwise the launcher exits 126 with `invalid supervisor or archive` |
@@ -1072,17 +1072,37 @@ file descriptor or pointer.
 **Parallelism and isolation.** With `--cpus N`, up to N runnable tasks can
 execute user code concurrently. Only the main CPU runs supervisor services.
 It [joins all active peers](../scripts/kernel/TrapBarrier.form) before
-servicing traps. Up to [15 secondary vCPUs](../scripts/kernel/test_manycpu.py)
-can run user tasks. Each stops on a system call, exception or interrupt.
-Its private frame and fault address return through its own bounded mailbox.
-The main CPU handles pending
-calls and faults before that task resumes. See the
+servicing traps. Up to [95 secondary vCPUs](../scripts/kernel/test_manycpu.py)
+can run user tasks. The launcher limit does not change the 16-vCPU cap per
+paid share. Each secondary stops on a system call, exception or interrupt.
+Its frame and fault address return through a private [8 KiB mailbox](../scripts/kernel/Peer.form).
+The first page holds the 104-byte TSS at `+0x400` and the 528-byte IDT at
+`+0x800`. The second page is a ring-0 stack ending at `+0x2000`.
+The main CPU handles pending calls and faults before that task resumes. See the
 [selection and join rules](../scripts/kernel/TwinLaw.form) and
 [worker handoff](../scripts/kernel/PeerReceipt.form). The [peer gate check](../scripts/kernel/PeerSites.form)
 also checks the linked entry and exit sites before sealing the image.
 The monitor requires KVM interrupt delivery, immediate exit and XSAVE support. The design depends
 on KVM register and interrupt semantics and Linux eventfd visibility. It is
 not general SMP, a fairness guarantee or a multicore hardware refinement proof.
+
+The [worker test](../scripts/kernel/test_manycpu.py) needs a guest task slot
+for its leader as well as one per worker. It requests enough slots explicitly
+above the default 64. At 1–16 CPUs it spins at the start barrier. At wider
+settings it yields until all workers are ready: a spin can starve thread
+creation on an oversubscribed host. The full test requires every requested
+APIC identity, per-thread TLS and FP state, joins and children. The separate
+`--abi-only` check exercises the affinity and CPUID interface without those
+workers. Neither test measures simultaneous physical core availability.
+
+**Guest [CPU affinity](../scripts/kernel/Platform.form).** The raw
+`sched_getaffinity` syscall reports CPUs 0 through N−1. It writes an 8-byte
+mask for up to 64 CPUs or a 16-byte mask for 65–96 and returns the number of
+bytes written. The buffer size must be a multiple of 8 and large enough for
+the result. `sched_setaffinity` accepts only masks that include every online
+CPU. It ignores offline bits and treats missing bytes as zero. An empty online
+selection fails with `EINVAL`. A nonempty proper subset fails with
+`EOPNOTSUPP`. Success does not pin a task to a CPU.
 
 [Task reservation](../scripts/kernel/TaskBounds.form) counts occupied slots;
 reaping makes a slot available again. [Arena allocation](../scripts/kernel/ArenaProof.form)

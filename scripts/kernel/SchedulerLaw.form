@@ -166,9 +166,13 @@ theorem ImmutableLimitChecked : LIL :=
           branch soft ceiling output refuse (fun (s : E soft ceiling) => emit (same s h))
             (fun (x : N soft ceiling) => unsupported)) (fun (x : N hard ceiling) => unsupported)))
 
-# Checked w ok records the reply to the read probe for this exact extent.
-# G is unsigned >=. The word path excludes both zero and one-byte extents.
-# Success needs a live target and a nonempty intersection covering all CPUs.
+# Contextual induction at both cuts of the actual setaffinity walk.
+# Checked w ok records the exact probe. Interpret N as inequality, G as
+# unsigned >=. Prefix keeps that authorization and the live target, plus
+# the online bits already scanned: any accumulates present bits and lost
+# accumulates absent bits. No read at i = 8*w. Only a prefix reaching
+# count with a nonempty union and no missing bit can report success.
+# resume is the induction hypothesis at the same cut, not a termination claim.
 def LOM : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -178,6 +182,7 @@ def LOM : Prop :=
     (cpus : (V -> R) -> R)
     (findTask : V -> (V -> R) -> R)
     (probe : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> R)
     (id size ptr : V)
     (S : R -> Prop) (E N G Checked : V -> V -> Prop)
     (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
@@ -187,20 +192,32 @@ def LOM : Prop :=
     (missing : S (ret (wrap (lit 0x0) (lit 0x3))))
     (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
     (check : forall (w : V) (k : V -> R), (forall (ok : V), Checked w ok -> S (k ok)) -> S (probe ptr w (lit 0x0) k))
-    (fetchByte : forall (w ok : V) (k : V -> R), N (band size (lit 0xffffffff)) (lit 0x0) ->
-      Checked w ok -> N ok (lit 0x0) -> E w (lit 0x1) -> (forall (bits : V), S (k bits)) -> S (read8 ptr (lit 0x0) k))
-    (fetchWord : forall (w ok : V) (k : V -> R), N (band size (lit 0xffffffff)) (lit 0x0) ->
-      Checked w ok -> N ok (lit 0x0) -> N w (lit 0x0) -> N w (lit 0x1) ->
-      (forall (bits : V), S (k bits)) -> S (read16 ptr (lit 0x0) k))
-    (eight : N (lit 0x8) (lit 0x0))
     (lookup : forall (k : V -> R), (forall (task : V), S (k task)) -> S (findTask id k))
     (configured : forall (k : V -> R), (forall (count : V), S (k count)) -> S (cpus k))
-    (accept : forall (task count bits : V), N task (lit 0x0) -> N count (lit 0x0) -> G (lit 0x10) count ->
-      let mask := sat (shl (lit 0x1) count) (lit 0x1);
-      N (band bits mask) (lit 0x0) -> E (band bits mask) mask -> S (ret (lit 0x0))),
-    S (PPP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    (Prefix : V -> V -> V -> V -> V -> V -> V -> Prop)
+    (start : forall (w ok task count : V), N (band size (lit 0xffffffff)) (lit 0x0) ->
+      Checked w ok -> N ok (lit 0x0) -> N task (lit 0x0) -> N count (lit 0x0) -> G (lit 0x60) count ->
+      Prefix w ok task count (lit 0x0) (lit 0x0) (lit 0x0))
+    (resume : forall (w ok task count i any lost : V), Prefix w ok task count i any lost ->
+      S (walk ptr (shl w (lit 0x3)) count i any lost))
+    (fetch : forall (w ok task count i any lost : V) (k : V -> R),
+      Prefix w ok task count i any lost -> N i (shl w (lit 0x3)) -> (forall (byte : V), S (k byte)) ->
+      S (read8 (plus ptr (shr i (lit 0x3))) (lit 0x0) k))
+    (step : forall (w ok task count i any lost byte : V),
+      Prefix w ok task count i any lost -> N i (shl w (lit 0x3)) ->
+      let bit := shl (lit 0x1) (band i (lit 0x7));
+      let live := band byte bit;
+      Prefix w ok task count (plus i (lit 0x1)) (bor any live) (bor lost (bxor live bit)))
+    (accept : forall (w ok task count i any lost : V), Prefix w ok task count i any lost ->
+      E i count -> N any (lit 0x0) -> E lost (lit 0x0) -> S (ret (lit 0x0))),
+  forall (Goal : Prop)
+    (combine : S (PPP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      cpus findTask probe id size ptr)
+      cpus findTask probe walk id size ptr) ->
+      (forall (w ok task count i any lost : V), Prefix w ok task count i any lost ->
+        S (PPPWalk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      cpus findTask probe walk ptr (shl w (lit 0x3)) count i any lost)) -> Goal), Goal
 
 theorem OnlineMaskChecked : LOM :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -211,6 +228,7 @@ theorem OnlineMaskChecked : LOM :=
     (cpus : (V -> R) -> R)
     (findTask : V -> (V -> R) -> R)
     (probe : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> R)
     (id size ptr : V)
     (S : R -> Prop) (E N G Checked : V -> V -> Prop)
     (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
@@ -220,57 +238,82 @@ theorem OnlineMaskChecked : LOM :=
     (missing : S (ret (wrap (lit 0x0) (lit 0x3))))
     (fault : S (ret (wrap (lit 0x0) (lit 0xe))))
     (check : forall (w : V) (k : V -> R), (forall (ok : V), Checked w ok -> S (k ok)) -> S (probe ptr w (lit 0x0) k))
-    (fetchByte : forall (w ok : V) (k : V -> R), N (band size (lit 0xffffffff)) (lit 0x0) ->
-      Checked w ok -> N ok (lit 0x0) -> E w (lit 0x1) -> (forall (bits : V), S (k bits)) -> S (read8 ptr (lit 0x0) k))
-    (fetchWord : forall (w ok : V) (k : V -> R), N (band size (lit 0xffffffff)) (lit 0x0) ->
-      Checked w ok -> N ok (lit 0x0) -> N w (lit 0x0) -> N w (lit 0x1) ->
-      (forall (bits : V), S (k bits)) -> S (read16 ptr (lit 0x0) k))
-    (eight : N (lit 0x8) (lit 0x0))
     (lookup : forall (k : V -> R), (forall (task : V), S (k task)) -> S (findTask id k))
     (configured : forall (k : V -> R), (forall (count : V), S (k count)) -> S (cpus k))
-    (accept : forall (task count bits : V), N task (lit 0x0) -> N count (lit 0x0) -> G (lit 0x10) count ->
-      let mask := sat (shl (lit 0x1) count) (lit 0x1);
-      N (band bits mask) (lit 0x0) -> E (band bits mask) mask -> S (ret (lit 0x0))) =>
-    let z := lit 0x0;
-    let one := lit 0x1;
-    let limit := lit 0x10;
-    let done := ret z;
-    let error := fun (x : V) => ret (wrap z x);
-    let bad := error (lit 0x16);
-    let refuse := error (lit 0x5f);
-    let absent := error (lit 0x3);
-    let failed := error (lit 0xe);
-    let mask := fun (count : V) => sat (shl one count) one;
-    let online := fun (bits count : V) => band bits (mask count);
-    let covers := fun (bits count : V) => eq (online bits count) (mask count) done refuse;
-    let select := fun (bits count : V) => eq (online bits count) z bad (covers bits count);
-    let choose := fun (bits count : V) => eq count z refuse (lt limit count refuse (select bits count));
-    let valid := fun (task bits : V) (live : N task z) => configured (choose bits) (fun (count : V) =>
-      branch count z refuse (lt limit count refuse (select bits count)) (fun (h : E count z) => unsupported)
-        (fun (nz : N count z) => order limit count refuse (select bits count) unsupported
-          (fun (fits : G limit count) => branch (online bits count) z bad (covers bits count)
-            (fun (h : E (online bits count) z) => invalid)
-            (fun (some : N (online bits count) z) => branch (online bits count) (mask count) done refuse
-              (accept task count bits live nz fits some) (fun (h : N (online bits count) (mask count)) => unsupported)))));
-    let target := fun (bits task : V) => eq task z absent (cpus (choose bits));
-    let request := fun (bits : V) => findTask id (target bits);
-    let safe := fun (bits : V) => lookup (target bits) (fun (task : V) =>
-      branch task z absent (cpus (choose bits)) (fun (x : E task z) => missing) (valid task bits));
-    let byte := read8 ptr z request;
-    let word := read16 ptr z request;
-    let load := fun (w : V) => eq w one byte word;
-    let after := fun (w ok : V) => eq ok z failed (load w);
-    let n := band size (lit 0xffffffff);
-    let inspect := fun (w : V) => probe ptr w z (after w);
-    branch n z bad (lt (lit 0x8) n (inspect (lit 0x8)) (inspect n)) (fun (x : E n z) => invalid)
-      (fun (positive : N n z) =>
-        let checked := fun (w : V) (nz : N w z) => check w (after w) (fun (ok : V) (proof : Checked w ok) =>
-          branch ok z failed (load w) (fun (x : E ok z) => fault)
-            (fun (readable : N ok z) => branch w one byte word
-              (fun (h : E w one) => fetchByte w ok request positive proof readable h safe)
-              (fun (h : N w one) => fetchWord w ok request positive proof readable nz h safe)));
-        order (lit 0x8) n (inspect (lit 0x8)) (inspect n) (checked (lit 0x8) eight)
-          (fun (h : G (lit 0x8) n) => checked n positive))
+    (Prefix : V -> V -> V -> V -> V -> V -> V -> Prop)
+    (start : forall (w ok task count : V), N (band size (lit 0xffffffff)) (lit 0x0) ->
+      Checked w ok -> N ok (lit 0x0) -> N task (lit 0x0) -> N count (lit 0x0) -> G (lit 0x60) count ->
+      Prefix w ok task count (lit 0x0) (lit 0x0) (lit 0x0))
+    (resume : forall (w ok task count i any lost : V), Prefix w ok task count i any lost ->
+      S (walk ptr (shl w (lit 0x3)) count i any lost))
+    (fetch : forall (w ok task count i any lost : V) (k : V -> R),
+      Prefix w ok task count i any lost -> N i (shl w (lit 0x3)) -> (forall (byte : V), S (k byte)) ->
+      S (read8 (plus ptr (shr i (lit 0x3))) (lit 0x0) k))
+    (step : forall (w ok task count i any lost byte : V),
+      Prefix w ok task count i any lost -> N i (shl w (lit 0x3)) ->
+      let bit := shl (lit 0x1) (band i (lit 0x7));
+      let live := band byte bit;
+      Prefix w ok task count (plus i (lit 0x1)) (bor any live) (bor lost (bxor live bit)))
+    (accept : forall (w ok task count i any lost : V), Prefix w ok task count i any lost ->
+      E i count -> N any (lit 0x0) -> E lost (lit 0x0) -> S (ret (lit 0x0))) =>
+  fun (Goal : Prop)
+    (combine : S (PPP V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      cpus findTask probe walk id size ptr) ->
+      (forall (w ok task count i any lost : V), Prefix w ok task count i any lost ->
+        S (PPPWalk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      cpus findTask probe walk ptr (shl w (lit 0x3)) count i any lost)) -> Goal) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let err := fun (n : V) => ret (wrap z n);
+  let bad := err (lit 0x16);
+  let no := err (lit 0x5f);
+  let faulted := err (lit 0xe);
+  let gone := err (lit 0x3);
+  let raw := band size (lit 0xffffffff);
+  let limit := lit 0x10;
+  let cap := lit 0x60;
+  let width := fun (w : V) => shl w (lit 0x3);
+  let begin := fun (w count : V) => walk ptr (width w) count z z z;
+  let enough := fun (w count : V) => lt cap count no (begin w count);
+  let configuredPlan := fun (w count : V) => eq count z no (enough w count);
+  let live := fun (w task : V) => eq task z gone (cpus (configuredPlan w));
+  let tested := fun (w ok : V) => eq ok z faulted (findTask id (live w));
+  let inspect := fun (w : V) => probe ptr w z (tested w);
+  let arm := fun (nz : N raw z) (w : V) => check w (tested w)
+    (fun (ok : V) (e : Checked w ok) => branch ok z faulted (findTask id (live w))
+      (fun (f : E ok z) => fault) (fun (passed : N ok z) => lookup (live w)
+        (fun (task : V) => branch task z gone (cpus (configuredPlan w))
+          (fun (f : E task z) => missing) (fun (found : N task z) => configured (configuredPlan w)
+            (fun (count : V) => branch count z no (enough w count)
+              (fun (f : E count z) => unsupported) (fun (positive : N count z) =>
+                order cap count no (begin w count) unsupported (fun (fits : G cap count) =>
+                  resume w ok task count z z z (start w ok task count nz e passed found positive fits))))))));
+  let entry := branch raw z bad (lt limit raw (inspect limit) (inspect raw))
+    (fun (f : E raw z) => invalid) (fun (nz : N raw z) => order limit raw (inspect limit) (inspect raw)
+      (arm nz limit) (fun (le : G limit raw) => arm nz raw));
+  combine entry (fun (w ok task count i any lost : V) (p : Prefix w ok task count i any lost) =>
+    let short := eq any z bad no;
+    let next := plus i one;
+    let bit := shl one (band i (lit 0x7));
+    let some := fun (byte : V) => bor any (band byte bit);
+    let gaps := fun (byte : V) => bor lost (bxor (band byte bit) bit);
+    let result := fun (a b : V) => eq a z bad (eq b z (ret z) no);
+    let cont := fun (a b : V) => walk ptr (width w) count next a b;
+    let examine := fun (byte : V) => eq next count (result (some byte) (gaps byte)) (cont (some byte) (gaps byte));
+    branch i (width w) short (read8 (plus ptr (shr i (lit 0x3))) z examine)
+      (fun (endAt : E i (width w)) => branch any z bad no (fun (x : E any z) => invalid)
+        (fun (x : N any z) => unsupported))
+      (fun (room : N i (width w)) => fetch w ok task count i any lost examine p room (fun (byte : V) =>
+        let a := some byte;
+        let b := gaps byte;
+        let q := step w ok task count i any lost byte p room;
+        branch next count (result a b) (cont a b)
+          (fun (ended : E next count) => branch a z bad (eq b z (ret z) no)
+            (fun (x : E a z) => invalid) (fun (nonempty : N a z) => branch b z (ret z) no
+              (accept w ok task count next a b q ended nonempty) (fun (x : N b z) => unsupported)))
+          (fun (more : N next count) => resume w ok task count next a b q))))
 
 # No clearing before a live target, flags zero, a 48..4096 extent and
 # successful full-size write probe. Require a 54-byte prefix for byte 53.

@@ -596,8 +596,9 @@ class Admission(unittest.TestCase):
         turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
         volume = ('(same cmd (lit 0xf1200000) -> BVCWorld V S lit plus (bxGet V S plus view) '
                   '(bxPut V S plus poke) disk same less mine other stable volA volB who '
-                  '(plus base (lit 0x333000))) -> ')
+                  '(plus base (lit 0x3b5000))) -> ')
         for name, source, old, new, root, law in [
+            ('pre-burst device', plan, '(lit bankDeviceOffset)', '(lit 0x333000)', runs, 'bhRoute'),
             ('pre-stamp device', plan, '(lit bankDeviceOffset)', '(lit 0x332000)', runs, 'bhRoute'),
             ('previous device', plan, '(lit bankDeviceOffset)', '(lit 0x32f000)', runs, 'bhRoute'),
             ('pre-high device', plan, '(lit bankDeviceOffset)', '(lit 0x32e000)', runs, 'bhRoute'),
@@ -663,9 +664,9 @@ class Admission(unittest.TestCase):
                     bad=f'declaration {law} failed type checking')
 
     def test_running_accounts_reject_stale_device_records(self):
-        # mdAskLit keeps bits 0..6 and 15. The old 0x2f6000 aliases
-        # 0x333000 in this quotient. Pin the complete addresses at
-        # the premise, implementation and both model sites independently.
+        # mdAskLit keeps bits 0..6 and 15. Aliases of 0x3b5000:
+        # 0x333000, 0x332000, 0x2f6000.
+        # Pin full addresses in the premise, implementation and model.
         for source, prefix, count in [
             ('BankAcceptGoal', 'APRecord V lit same less val (plus base (lit ', 1),
             ('BankAcceptRoot', 'let box := plus base (lit ', 1),
@@ -673,8 +674,8 @@ class Admission(unittest.TestCase):
         ]:
             with self.subTest(source=source):
                 text = (self.src / (source + '.form')).read_text()
-                self.assertEqual(text.count(prefix + '0x333000)'), count)
-                for stale in ('0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
+                self.assertEqual(text.count(prefix + '0x3b5000)'), count)
+                for stale in ('0x333000', '0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
                     self.assertNotIn(prefix + stale + ')', text)
 
     def test_running_accounts_answer_well_formed_requests(self):
@@ -1055,12 +1056,12 @@ class Admission(unittest.TestCase):
     def test_stale_device_record(self):
         # Reject all historical vault offsets even when the procedure and
         # plan agree and the modified source closures have been repinned.
-        for stale in ('0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
+        for stale in ('0x333000', '0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
             with self.subTest(stale=stale):
                 src = self.fresh() / 'src'
                 shutil.copytree(self.src, src)
-                change(src / 'BankIO.form', 'box = base + 0x333000', f'box = base + {stale}')
-                change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x333000',
+                change(src / 'BankIO.form', 'box = base + 0x3b5000', f'box = base + {stale}')
+                change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x3b5000',
                        f'bankDeviceOffset : W64 := {stale}')
                 run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form',
                     bad='declaration bankRequestRoute failed type checking')
@@ -1069,12 +1070,12 @@ class Admission(unittest.TestCase):
                 run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
 
     def test_stale_volume_model(self):
-        # mdLit keeps only the low seven bits and bit 13. Both SMP and
-        # pre-SMP offsets alias the new one, so check spellings too.
-        # The older offset differs in bit 13 and must break mdVolume.
-        for module in ('ModelAsk', 'ModelMail', 'ModelSides'):
+        # mdLit keeps bits 0..6 and 13. Aliases of 0x3b5000: 0x2e8000.
+        # Pin every full literal. 0x333000 differs in bit 13 and must break mdVolume.
+        for module, count in (('ModelAsk', 1), ('ModelMail', 11), ('ModelSides', 4)):
             text = (self.src / (module + '.form')).read_text()
-            self.assertIn('mdLit 0x333000', text, module)
+            self.assertEqual(text.count('mdLit 0x3b5000)'), count, module)
+            self.assertNotIn('mdLit 0x333000', text, module)
             self.assertNotIn('mdLit 0x332000', text, module)
             self.assertNotIn('mdLit 0x32f000', text, module)
             self.assertNotIn('mdLit 0x32e000', text, module)
@@ -1083,8 +1084,8 @@ class Admission(unittest.TestCase):
         run(self.src, self.compiler, '--check', 'ModelMail.form')
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
-        change(src / 'ModelMail.form', 'let b := mdPlus base (mdLit 0x333000);',
-               'let b := mdPlus base (mdLit 0x2e8000);')
+        change(src / 'ModelMail.form', 'let b := mdPlus base (mdLit 0x3b5000);',
+               'let b := mdPlus base (mdLit 0x333000);')
         run(src, self.compiler, '--check', 'ModelMail.form', bad='declaration mdVolume failed type checking')
 
     def test_storage(self):

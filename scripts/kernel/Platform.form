@@ -44,31 +44,44 @@ end
 # All visible tasks have the same credentials. A requested mask may
 # include offline bits, but must not remove any online CPU.
 proc platformPin id size ptr
-local n ok bits count mask err
+local n ok bits count mask err i any lost off byte
 n = size & 0xffffffff
 if n == 0 goto invalid
-if n <= 8 goto check
-n = 8
+if n <= 16 goto check
+n = 16
 check:
 ok = call userOk ptr n 0
 if ok == 0 goto fault
-if n == 1 goto byteMask
-bits = load16 ptr
-goto target
-byteMask:
-bits = load8 ptr
-target:
 ok = call identityTask id
 if ok == 0 goto missing
 count = call cpuCount
 if count == 0 goto unsupported
-if count > 16 goto unsupported
-mask = 1 << count
-mask = mask - 1
+if count > 96 goto unsupported
+# Up to 96 bit tests. Ignore offline bits including any padding in the
+# final byte. A short caller has supplied zeros above its last byte.
+n = n << 3
+i = 0
+any = 0
+lost = 0
+walk:
+if i == n goto short
+off = i >> 3
+byte = ptr + off
+bits = load8 byte
+off = i & 7
+mask = 1 << off
 bits = bits & mask
-if bits == 0 goto invalid
-if bits != mask goto unsupported
+any = any | bits
+bits = bits ^ mask
+lost = lost | bits
+i = i + 1
+if i != count goto walk
+if any == 0 goto invalid
+if lost != 0 goto unsupported
 return 0
+short:
+if any == 0 goto invalid
+goto unsupported
 missing:
 err = 0 -% 3
 return err
@@ -531,10 +544,26 @@ if ok == 0 goto fault
 reportMask:
 value = call cpuCount
 if value == 0 goto unsupported
-if value > 16 goto unsupported
+if value > 63 goto upperMask
 value = 1 << value
 value = value - 1
 store64 c value
+return 8
+upperMask:
+if value > 96 goto unsupported
+if value == 64 goto fullWord
+# The old probe covers only one word. Authorize both before either store.
+if b < 16 goto invalid
+ok = call userOk c 16 1
+if ok == 0 goto fault
+value = value - 64
+value = 1 << value
+value = value - 1
+store64 c 0xffffffffffffffff
+store64 c value 8
+return 16
+fullWord:
+store64 c 0xffffffffffffffff
 return 8
 unix:
 seconds = call wallSeconds

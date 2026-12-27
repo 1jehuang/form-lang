@@ -51,6 +51,10 @@ CASES = {
         ('(k (store s p i v))', '(k (store s p 0x0 v))', 'ogStored'),
         ('(ogSet S store g) (ogOpenCall S frame info)', '(ogRejectStore S) (ogOpenCall S frame info)', 'ogOpened'),
     ),
+    ('SoloBoot', 'LaunchCheckPeerBoot'): (
+        ('(n 0x60) y', '(n 0x10) y', 'soloPeerChecked'),
+        ('(n 0x60) y', '(n 0x61) y', 'soloPeerChecked'),
+    ),
     ('SoloSelect', 'BanksProfile'): (
         ('(n 0x800) (n 0x0) (n 0x3)', '(n 0x800) (n 0x2) (n 0x3)', 'ssFirstChecked'),
         ('c1 v29 g14 ', 'c1 v29 g15 ', 'ssFirstChecked'),
@@ -64,6 +68,8 @@ CASES = {
          'j5 (sat x1 (n 0x1)) (plus x2 (n 0x8)) x3 x4 x5 (n 0x3) x7 x8 (band result', 'ssStepChecked'),
     ),
     ('SoloOption', 'BanksProfile'): (
+        ('lt (n 0x60) value', 'lt (n 0x10) value', 'soloOptionChecked'),
+        ('lt (n 0x60) value', 'lt (n 0x61) value', 'soloOptionChecked'),
         ('c7 count (fun (ok : V)', 'c5 count (fun (ok : V)', 'soloOptionChecked'),
         ('write64 g1 (n 0x10) value (ret (bor x3 (n 0x100)))',
          'write64 g1 (n 0x8) value (ret (bor x3 (n 0x100)))', 'soloOptionChecked'),
@@ -101,10 +107,14 @@ CASES = {
          'soloBootCoreChecked'),
     ),
     ('SoloBoot', 'SoloBootPeer'): (
+        ('read64 policy (lit lc0x10)', 'read64 policy (lit 0x60)', 'soloPeerChecked'),
+        ('eq n one (enter n)', 'eq n z (enter n)', 'soloPeerChecked'),
         ('sys create loop policy cfg', 'sys create (fun (k v l n i : V) => loop k v l n (lit lc0x2)) policy cfg',
          'soloPeerChecked'),
     ),
     ('SoloBootPolicy', 'SoloBootPolicy'): (
+        ('lt c (lit 0x61)', 'lt c (lit 0x11)', 'soloBootPolicyChecked'),
+        ('lt c (lit 0x61)', 'lt c (lit 0x62)', 'soloBootPolicyChecked'),
         ('sys map dir slot v dst', 'sys map policy slot v dst', 'soloBootPolicyChecked'),
     ),
     ('SoloBootPolicy', 'LaunchRamFlow'): (
@@ -249,9 +259,11 @@ def exercise(directory):
         path = directory / (file + '.form')
         before = path.read_text()
         for old, new, expected in cases:
-            # IngressRead states a local law over the same call. Mutate its
-            # matching uses too so only the independent effects proof fails.
-            if not before.count(old) or (file != 'IngressRead' and before.count(old) != 1):
+            # Mutate local laws together with their plans so the independent
+            # proof must reject the change, not just the local derivation.
+            occurrences = before.count(old)
+            if not occurrences or (file != 'IngressRead' and occurrences !=
+                                   (10 if file == 'LaunchCheckPeerBoot' else 1)):
                 raise AssertionError((file, old, before.count(old)))
             path.write_text(before.replace(old, new))
             if file == 'BanksProfile':

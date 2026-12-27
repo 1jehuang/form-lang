@@ -41,7 +41,8 @@ class Portal(unittest.TestCase):
             ('twin < rw', 'device < rw', None),
             ('p & 4095', 'p & 4094', None),
             ('cmd != 3', 'cmd != 2', None),
-            ('device - 245760', 'device - 16384', None),
+            ('device - 778240', 'device - 16384', None),
+            ('device - 778240', 'device - 245760', ('sat device (lit 0xbe000)', 'sat device (lit 0x3c000)')),
             ('p < twin', 'p < device', None),
             ('p >= device', 'p > device', None),
             ('peerSelect buf p twin', 'peerSelect buf p device', None),
@@ -94,7 +95,7 @@ U fk_5_volIO(U op,U a,U b,U n,U ptr){return record(1,op,a,b,n,ptr);}
 U fk_5_ngRoute(U op,U a,U b,U n,U ptr){return record(2,op,a,b,n,ptr);}
 U fk_3_peerSelect(U ptr,U p,U first){
     record(3,p,first,0,0,ptr);
-    return p>=first && p-first<15*16384 && !((p-first)&16383) ? ack : 0;
+    return p>=first && p-first<95*8192 && !((p-first)&8191) ? ack : 0;
 }
 ''')
         subprocess.run(['cc', '-shared', '-fPIC', '-Wl,-Bsymbolic,-z,noexecstack,-z,defs',
@@ -108,7 +109,7 @@ U fk_3_peerSelect(U ptr,U p,U first){
         ram = C.create_string_buffer(1 << 22)
         base = C.addressof(ram)
         device = 0x200000
-        twin = device - 15 * 16384
+        twin = device - 95 * 8192
         limit = device + 16432
         request = 0x80000000 | device
         peer = 0xc0000000 | twin
@@ -149,10 +150,10 @@ U fk_3_peerSelect(U ptr,U p,U first){
                 self.assertEqual(list(seen), [1, 1 if op <= 5 else 2, *header[1:5], base + device + 48])
                 self.assertEqual(header[5], U(-38).value)
         # Portal gates the bank and 4 KiB alignment. The selector owns
-        # 16 KiB slot alignment and is stubbed here, not a real AP.
-        for lane in range(15):
-            for offset in range(0, 16384, 4096):
-                p = twin + lane * 16384 + offset
+        # 8 KiB slot alignment and is stubbed here, not a real AP.
+        for lane in range(95):
+            for offset in range(0, 8192, 4096):
+                p = twin + lane * 8192 + offset
                 for result in (0, 1):
                     ack.value = result
                     seen[0] = 0

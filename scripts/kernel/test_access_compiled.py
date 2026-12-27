@@ -10,6 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CompiledControls(unittest.TestCase):
+    def test_installed_text_pre_burst_gap(self):
+        # The wider affinity path takes 393 bytes from the final mapped
+        # RX page. The old gap no longer reaches the same RO boundary.
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('OvenReach', 'oxReach', 'theorem oxReach',
+                  '(alBits 0x7ed)', '(alBits 0x976)')
+
     def test_lift_transfer(self):
         (self.work / 'ElfPayload.form').touch()
         for module, proof, owner, reject, sites in (
@@ -3898,9 +3905,9 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
             ('QuayBlocks', 'qaFirst', 'qzZone', '(alLit : W64 -> Nat) (qzBetween : Nat -> Nat -> Nat -> Bit) '
              '(leb : Nat -> Nat -> Bit) (orB : Bit -> Bit -> Bit)',
              'orB (leb pc (alLit 0x34d)) (orB (qzBetween (alLit 0x3dd) (alLit 0x3e0) pc) '
-             '(orB (qzBetween (alLit 0x15c9) (alLit 0x1f6e) pc) (qzBetween (alLit 0x18c8e) (alLit 0x18e9c) pc)))',
+             '(orB (qzBetween (alLit 0x15c9) (alLit 0x1f6e) pc) (qzBetween (alLit 0x18ce7) (alLit 0x18ef5) pc)))',
              [(hex(edge), hex(edge + delta)) for edge, delta in (
-                 (0x34d, -1), (0x3dd, 1), (0x3e0, -1), (0x15c9, 1), (0x1f6e, -1), (0x18c8e, 1), (0x18e9c, -1))]),
+                 (0x34d, -1), (0x3dd, 1), (0x3e0, -1), (0x15c9, 1), (0x1f6e, -1), (0x18ce7, 1), (0x18ef5, -1))]),
         ):
             for old, new in changes:
                 with self.subTest(proof=proof, owner=owner, site=old):
@@ -4046,30 +4053,30 @@ theorem ybOff (h t f : Nat) : Eq Nat (bcOff h t f) (pick Nat (phNe h zero) zero
     def test_brook_edges(self):
         # Observe the displacement byte directly, not by normalizing a linked image.
         for slab, prefix, sites in (
-            ('Page', 'xr', [(101700, '4d'), (101708, '2b'), (101716, '09')]),
-            ('Link', 'xl', [(101732, '17'), (101735, '56'), (101743, '09')]),
-            ('Check', 'xc', [(101769, '04'), (101773, '26'), (101777, '0f'), (101785, 'e9'),
-                             (101789, 'd2'), (101793, 'c1'), (101805, '8c'), (101815, '64'),
-                             (101819, '69'), (101824, '3f')]),
+            ('Page', 'xr', [(101789, '4d'), (101797, '2b'), (101805, '09')]),
+            ('Link', 'xl', [(101821, '17'), (101824, '56'), (101832, '09')]),
+            ('Check', 'xc', [(101858, '04'), (101862, '26'), (101866, '0f'), (101874, 'e9'),
+                             (101878, 'd2'), (101882, 'c1'), (101894, '8c'), (101904, '64'),
+                             (101908, '69'), (101913, '3f')]),
             # Check call, reject PC, fallback, cycle, link call and bad link.
-            ('Take', 'xh', [(101936, '19'), (101941, '20'), (101945, 'fd'), (101955, '7f'),
-                            (101962, 'c8'), (101975, '17'), (101980, '7f')]),
+            ('Take', 'xh', [(102025, '19'), (102030, '20'), (102034, 'fd'), (102044, '7f'),
+                            (102051, 'c8'), (102064, '17'), (102069, '7f')]),
             # Commit, exhausted cursor, zero and low allocator calls.
-            ('Tail', 'xt', [(101987, '40'), (101991, '49'), (102005, 'de'), (102009, 'e6')]),
+            ('Tail', 'xt', [(102076, '40'), (102080, '49'), (102094, '55'), (102098, '5d')]),
         ):
             for site, byte in sites:
                 with self.subTest(site=site):
                     owner = f'{prefix}Op{site}'
                     proof = f'ybEdge{site}'
                     value = f'(gfTail (seBytes {owner}))'
-                    if site in (101769, 101773, 101777, 101785, 101789, 101793, 101805,
-                                101941, 101945, 101962):  # two-byte near Jcc opcode
+                    if site in (101858, 101862, 101866, 101874, 101878, 101882, 101894,
+                                102030, 102034, 102051):  # two-byte near Jcc opcode
                         value = f'(gfTail {value})'
                     (self.work / 'YbEdge.form').write_text(
                         f'import Brook{slab}Text\nimport GlobalFetch\n\n'
                         f'theorem {proof} : Eq Nat (gfHead {value}) ib{byte} := eq_refl ib{byte}\n')
-                    if site in (102005, 102009):
-                        high = 'ib62' if site == 102005 else 'ibc0'
+                    if site in (102094, 102098):
+                        high = 'ib61' if site == 102094 else 'ibbf'
                         self.pair('YbEdge', proof, owner,
                                   f'se_C ib30 ib{byte} {high} ibf9 ibff so_C me_c '
                                   '(refl SoOp so_C) (refl MeTag me_c)',
@@ -4080,14 +4087,14 @@ theorem ybOff (h t f : Nat) : Eq Nat (bcOff h t f) (pick Nat (phNe h zero) zero
 
     def test_brook_fields(self):
         for slab, prefix, site, old, new in (
-            ('Check', 'xc', 101755, 'ib08', 'ib10'),  # head
-            ('Check', 'xc', 101758, 'ib10', 'ib08'),  # cursor
-            ('Check', 'xc', 101761, 'ib18', 'ib10'),  # limit
-            ('Check', 'xc', 101764, 'ib20', 'ib18'),  # free
-            ('Take', 'xh', 101930, 'ib30', 'ib20'),  # frame
-            ('Take', 'xh', 101983, 'ib08', 'ib10'),  # publish next
-            ('Tail', 'xt', 101986, 'ib20', 'ib18'),  # debit free
-            ('Tail', 'xt', 102002, 'ib10', 'ib08'),  # advance cursor
+            ('Check', 'xc', 101844, 'ib08', 'ib10'),  # head
+            ('Check', 'xc', 101847, 'ib10', 'ib08'),  # cursor
+            ('Check', 'xc', 101850, 'ib18', 'ib10'),  # limit
+            ('Check', 'xc', 101853, 'ib20', 'ib18'),  # free
+            ('Take', 'xh', 102019, 'ib30', 'ib20'),  # frame
+            ('Take', 'xh', 102072, 'ib08', 'ib10'),  # publish next
+            ('Tail', 'xt', 102075, 'ib20', 'ib18'),  # debit free
+            ('Tail', 'xt', 102091, 'ib10', 'ib08'),  # advance cursor
         ):
             with self.subTest(site=site):
                 self.pair('Brook' + slab + 'Sites', f'{prefix}Field{site}',
@@ -4429,18 +4436,20 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
             ('RefillText', 'rfOp7921', 'e8 84 e1 ff ff', 'ib84', 'ib61'),
             ('RightsText', 'ruOp7949', '0f 85 52 01 00 00', 'ib52', 'ib00'),
             ('RightsText', 'ruOp7954', 'e9 8f fe ff ff', 'ib8f', 'ib00'),
-            # pgFill at 0x1068c8 targets pgTakeUser at 0x16a2b2. Reject
-            # both parents, older allocators and the earlier low-only call.
-            ('DeckFillText', 'rdfOp6188', 'e8 e5 39 06 00',
-             'ibe5 ib39 ib06 ib00', 'ibcc ib1d ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 e5 39 06 00',
-             'ibe5 ib39 ib06 ib00', 'ib95 ib37 ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 e5 39 06 00',
-             'ibe5 ib39 ib06 ib00', 'ib91 ib1b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 e5 39 06 00',
-             'ibe5 ib39 ib06 ib00', 'ib7c ib1b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 e5 39 06 00',
-             'ibe5 ib39 ib06 ib00', 'ib15 ibfc ibff ibff'),
+            # pgFill at 0x1068c8 targets pgTakeUser at 0x16a43b. Reject
+            # previous targets, older allocators and the earlier low-only call.
+            ('DeckFillText', 'rdfOp6188', 'e8 6e 3b 06 00',
+             'ib6e ib3b ib06 ib00', 'ibe5 ib39 ib06 ib00'),
+            ('DeckFillText', 'rdfOp6188', 'e8 6e 3b 06 00',
+             'ib6e ib3b ib06 ib00', 'ibcc ib1d ib06 ib00'),
+            ('DeckFillText', 'rdfOp6188', 'e8 6e 3b 06 00',
+             'ib6e ib3b ib06 ib00', 'ib95 ib37 ib06 ib00'),
+            ('DeckFillText', 'rdfOp6188', 'e8 6e 3b 06 00',
+             'ib6e ib3b ib06 ib00', 'ib91 ib1b ib06 ib00'),
+            ('DeckFillText', 'rdfOp6188', 'e8 6e 3b 06 00',
+             'ib6e ib3b ib06 ib00', 'ib7c ib1b ib06 ib00'),
+            ('DeckFillText', 'rdfOp6188', 'e8 6e 3b 06 00',
+             'ib6e ib3b ib06 ib00', 'ib15 ibfc ibff ibff'),
         ):
             with self.subTest(owner=owner, mutation=new):
                 expected = 'nil'
@@ -4469,11 +4478,11 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
 
 def tcLow : Nat := tcRel (fun (a b c d : Nat) => a)
 
-theorem tcOperand : Eq Nat tcLow ibe5 :=
-  (fun (prior : NList) => refl Nat ibe5) {mutation}
+theorem tcOperand : Eq Nat tcLow ib6e :=
+  (fun (prior : NList) => refl Nat ib6e) {mutation}
 
 theorem tcEdge : Eq NList (seBytes {owner}) {expected} :=
-  (fun (low : Eq Nat tcLow ibe5) => refl NList {expected}) tcOperand
+  (fun (low : Eq Nat tcLow ib6e) => refl NList {expected}) tcOperand
 """)
                     try:
                         source.write_text(factored)
@@ -4492,17 +4501,17 @@ theorem tcEdge : Eq NList (seBytes {owner}) {expected} :=
         # a type error rather than exhaustion normalizing the symbolic CALL.
         (self.work / 'TcTarget.form').write_text('''import DeckFillText
 
-def tcRead : NList := cons ibe8 (cons ibe5 (cons ib39 (cons ib06 (cons ib00 nil))))
+def tcRead : NList := cons ibe8 (cons ib6e (cons ib3b (cons ib06 (cons ib00 nil))))
 theorem tcMeasure : Eq NList (seBytes rdfOp6188) tcRead := refl NList tcRead
 theorem tcLink (xs : NList) (e : Eq NList tcRead xs) : Eq NList (seBytes rdfOp6188) xs :=
   e (fun (ys : NList) => Eq NList (seBytes rdfOp6188) ys) tcMeasure
 
-def tcExpected : NList := cons ibe8 (cons ibe5 (cons ib39 (cons ib06 (cons ib00 nil))))
+def tcExpected : NList := cons ibe8 (cons ib6e (cons ib3b (cons ib06 (cons ib00 nil))))
 theorem tcTarget : Eq NList (seBytes rdfOp6188) tcExpected :=
   (fun (prior : Nat) => tcLink tcExpected (refl NList tcExpected)) ib37
 ''')
         self.pair('TcTarget', 'tcTarget', 'tcExpected',
-                  'ib39', 'ib37')
+                  'ib3b', 'ib37')
 
     def test_trail_state(self):
         for module, proof, owner, old, new in (

@@ -16,18 +16,46 @@ class AffinityContract(unittest.TestCase):
         # observations. A failure in CapacityChecked cannot stand in for it.
         cases = {
             'OnlineMaskChecked': (
-                ('eq width one (read8 ptr z request)', 'eq width one (read16 ptr z request)'),
-                ('(read16 ptr z request)', '(read8 ptr z request)'),
-                ('probe ptr width z', 'probe ptr one z'),
-                ('lt (lit PlatformHex10) count unsupported', 'lt (lit 0x11) count unsupported'),
-                ('let mask := sat (shl one count) one;', 'let mask := sat (shl one one) one;'),
-                ('eq online z invalid', 'eq online z unsupported'),
-                ('eq online mask done unsupported', 'eq online mask done done'),
+                # PPP: bound the read, probe the exact extent, then start at bit zero.
+                ('lt pair n (inspect pair) (inspect n)', 'lt pair n (inspect n) (inspect pair)'),
+                ('probe ptr width z', 'probe ptr pair z'),
+                ('probe ptr width z', 'probe ptr width (lit PlatformHex1)'),
+                ('eq count z bad', 'eq count z (ret z)'),
+                ('lt (lit 0x60) count bad', 'lt (lit 0x61) count bad'),
+                ('shl width (lit PlatformHex3)', 'shl width (lit PlatformHex2)'),
+                ('count z z z)', 'count (lit PlatformHex1) z z)'),
+                ('count z z z)', 'count (lit PlatformHex8) z z)'),
+                # PPPWalk: exhaustion must reject before reading another byte.
+                ('eq i n short', 'eq i (plus n one) short'),
+                ('eq any z invalid unsupported', 'eq any z invalid (ret z)'),
+                ('eq any z invalid unsupported', 'eq any z unsupported unsupported'),
+                ('read8 (plus ptr', 'read16 (plus ptr'),
+                ('shr i (lit PlatformHex3)', 'shr z (lit PlatformHex3)'),
+                ('shr i (lit PlatformHex3)', 'shr n (lit PlatformHex3)'),
+                ('band i (lit PlatformHex7)', 'band i (lit PlatformHex3)'),
+                ('bor any online', 'bor z online'),
+                ('bor lost (bxor online mask)', 'bor z (bxor online mask)'),
+                ('let next := plus i one;', 'let next := plus i (lit PlatformHex2);'),
+                ('eq found z invalid', 'eq found z (ret z)'),
+                ('eq absent z (ret z) unsupported', 'eq absent z (ret z) (ret z)'),
+                ('eq next count done', 'eq i count done'),
+                ('eq next count done', 'eq next (sat count (lit PlatformHex8)) done'),
+                ('walk ptr n count next found absent', 'walk ptr n count i found absent'),
             ),
             'AffinityReportChecked': (
                 ('eq count z refuse', 'eq count one refuse'),
-                ('lt (lit PlatformHex10) count refuse', 'lt (lit 0x11) count refuse'),
-                ('write64 dst z (sat (shl one count) one)', 'write64 dst z (sat (shl one one) one)'),
+                ('lt (lit 0x60) count refuse', 'lt (lit 0x61) count refuse'),
+                ('put (bits count)', 'put (bits one)'),
+                ('lt (lit 0x3f) count upper', 'lt (lit 0x40) count upper'),
+                ('(put full) more', '(put (bits count)) more'),
+                ('lt size pair', 'lt size word'),
+                ('probe dst pair one (fun (ok : V) => eq ok z',
+                 'probe dst word one (fun (ok : V) => eq ok z'),
+                ('write64 dst z full', 'write64 dst z z'),
+                ('write64 dst word (bits', 'write64 dst z (bits'),
+                ('bits (sat count (lit 0x40))', 'bits (sat count (lit 0x3f))'),
+                ('(ret pair))))', '(ret word))))'),
+                ('write64 dst z bits (ret word)', 'write64 dst z bits (ret pair)'),
             ),
         }
         with tempfile.TemporaryDirectory() as tmp:
@@ -44,8 +72,8 @@ class AffinityContract(unittest.TestCase):
                 # Locate by declaration rather than by the importing system module.
                 name = 'LOM' if law == 'OnlineMaskChecked' else 'AffinityReportLaw'
                 pattern = rf'(?ms)^def {name} : Prop :=.*?^theorem {law} : {name} :=.*?(?=^(?:def|theorem) |\Z)'
-                matches = [block for file in src.glob('*.form')
-                           for block in re.findall(pattern, file.read_text())]
+                module = 'SchedulerLaw.form' if law == 'OnlineMaskChecked' else 'Capacity.form'
+                matches = re.findall(pattern, (src / module).read_text())
                 self.assertEqual(len(matches), 1, law)
                 proof.write_text('import PlatformFlow\n' + matches[0])
                 plan.write_text(flow)

@@ -67,7 +67,7 @@ def PPC2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame : V) : R :=
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame : V) : R :=
   read64 frame (lit PlatformHex70) (fun (nr : V) =>
   read64 frame (lit PlatformHex48) (fun (a : V) =>
   read64 frame (lit PlatformHex50) (fun (b : V) =>
@@ -105,7 +105,7 @@ def JPCr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame nr a b : V) : R :=
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame nr a b : V) : R :=
   let z := lit PlatformHex0;
   let one := lit PlatformHex1;
   let word := lit PlatformHex8;
@@ -159,7 +159,7 @@ def JPCr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (available (fun (free : V) => write64 a (lit 0x28) free
           (write16 a (lit PlatformHex50) one (write32 a (lit 0x68) one done))))))))));
   let affinity := current tid (lt (low b) word invalid
-    (eq (band (low b) (lit PlatformHex7)) z (writable c word (mask c)) invalid));
+    (eq (band (low b) (lit PlatformHex7)) z (writable c word (mask c (low b))) invalid));
   # Probe both optional outputs before touching either.
   let cpu := let size := lit PlatformHex4;
     let node := eq b z done (write32 b z z done);
@@ -228,7 +228,7 @@ def JPCm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (nr ident dst : V) : R :=
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (nr ident dst : V) : R :=
   let z := lit PlatformHex0;
   let hz := lit 0x64;
   let sampleNr := lit 0xe4;
@@ -253,12 +253,21 @@ def Plan_platformCall_reportMask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
     (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
-    (wall : (V -> R) -> R) (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst : V) : R :=
+    (wall : (V -> R) -> R) (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst size : V) : R :=
   let z := lit PlatformHex0;
   let one := lit PlatformHex1;
   let refuse := ret (wrap z (lit PlatformHex5f));
-  cpus (fun (count : V) => eq count z refuse (lt (lit PlatformHex10) count refuse
-    (write64 dst z (sat (shl one count) one) (ret (lit PlatformHex8)))))
+  let word := lit PlatformHex8;
+  let pair := lit PlatformHex10;
+  let full := lit 0xffffffffffffffff;
+  let put := fun (bits : V) => write64 dst z bits (ret word);
+  let bits := fun (n : V) => sat (shl one n) one;
+  cpus (fun (count : V) =>
+    let more := lt size pair (ret (wrap z (lit PlatformHex16)))
+      (probe dst pair one (fun (ok : V) => eq ok z (ret (wrap z (lit PlatformHexe)))
+        (write64 dst z full (write64 dst word (bits (sat count (lit 0x40))) (ret pair)))));
+    let upper := lt (lit 0x60) count refuse (eq count (lit 0x40) (put full) more);
+    eq count z refuse (lt (lit 0x3f) count upper (put (bits count))))
 
 def Plan_platformCall_limit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -268,7 +277,7 @@ def Plan_platformCall_limit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
     (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
-    (wall : (V -> R) -> R) (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (resource dst : V) : R :=
+    (wall : (V -> R) -> R) (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (resource dst : V) : R :=
   let z := lit PlatformHex0;
   let one := lit PlatformHex1;
   let word := lit PlatformHex8;
@@ -304,10 +313,10 @@ def JPC_reportMaskWithABI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (dst : V) : R :=
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (dst size : V) : R :=
   Plan_platformCall_reportMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock dst
+    cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock dst size
 
 def JPC_limitWithABI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -326,7 +335,7 @@ def JPC_limitWithABI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (resource dst : V) : R :=
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (resource dst : V) : R :=
   Plan_platformCall_limit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
     cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock resource dst
@@ -340,25 +349,42 @@ def PPP (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (cpus : (V -> R) -> R)
     (findTask : V -> (V -> R) -> R)
     (probe : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> R)
     (id size ptr : V) : R :=
   let z := lit PlatformHex0;
-  let one := lit PlatformHex1;
-  let done := ret z;
   let fail := fun (n : V) => ret (wrap z n);
-  let missing := fail (lit PlatformHex3);
-  let fault := fail (lit PlatformHexe);
-  let invalid := fail (lit PlatformHex16);
-  let unsupported := fail (lit PlatformHex5f);
   let n := band size (lit PlatformHexffffffff);
-  let request := fun (bits : V) => findTask id (fun (task : V) => eq task z missing
-    (cpus (fun (count : V) =>
-      let mask := sat (shl one count) one;
-      let online := band bits mask;
-      eq count z unsupported (lt (lit PlatformHex10) count unsupported
-        (eq online z invalid (eq online mask done unsupported))))));
-  let inspect := fun (width : V) => probe ptr width z (fun (ok : V) => eq ok z fault
-    (eq width one (read8 ptr z request) (read16 ptr z request)));
-  eq n z invalid (lt (lit PlatformHex8) n (inspect (lit PlatformHex8)) (inspect n))
+  let pair := lit PlatformHex10;
+  let bad := fail (lit PlatformHex5f);
+  let inspect := fun (width : V) => probe ptr width z (fun (ok : V) => eq ok z (fail (lit PlatformHexe))
+    (findTask id (fun (task : V) => eq task z (fail (lit PlatformHex3))
+      (cpus (fun (count : V) => eq count z bad (lt (lit 0x60) count bad
+        (walk ptr (shl width (lit PlatformHex3)) count z z z)))))));
+  eq n z (fail (lit PlatformHex16)) (lt pair n (inspect pair) (inspect n))
+
+def PPPWalk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpus : (V -> R) -> R)
+    (findTask : V -> (V -> R) -> R)
+    (probe : V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> R)
+    (ptr n count i any lost : V) : R :=
+  let z := lit PlatformHex0;
+  let one := lit PlatformHex1;
+  let invalid := ret (wrap z (lit PlatformHex16));
+  let unsupported := ret (wrap z (lit PlatformHex5f));
+  let short := eq any z invalid unsupported;
+  eq i n short (read8 (plus ptr (shr i (lit PlatformHex3))) z (fun (byte : V) =>
+    let mask := shl one (band i (lit PlatformHex7));
+    let online := band byte mask;
+    let found := bor any online;
+    let absent := bor lost (bxor online mask);
+    let next := plus i one;
+    let done := eq found z invalid (eq absent z (ret z) unsupported);
+    eq next count done (walk ptr n count next found absent)))
 
 # platformPolicy
 def PPP2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -701,7 +727,7 @@ def LBR2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame : V)
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame : V)
     (cmd flags : V) (P : R -> Prop)
     (saved : forall (k : V -> R), P (k (lit PlatformHex144)) -> P (read64 frame (lit PlatformHex70) k))
     (command : forall (k : V -> R), P (k cmd) -> P (read64 frame (lit PlatformHex48) k))
@@ -731,7 +757,7 @@ theorem BarrierRouteChecked : LBR2 := fun (V R : Type1) (lit : W64 -> V) (ret : 
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame : V)
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (frame : V)
     (cmd flags : V) (P : R -> Prop)
     (saved : forall (k : V -> R), P (k (lit PlatformHex144)) -> P (read64 frame (lit PlatformHex70) k))
     (command : forall (k : V -> R), P (k cmd) -> P (read64 frame (lit PlatformHex48) k))
@@ -763,7 +789,7 @@ def RU (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (value c : V) : R :=
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (value c : V) : R :=
   let z := lit PlatformHex0;
   let fail := fun (n : V) => ret (wrap z n);
   let nice := band c (lit PlatformHexffffffff);
@@ -791,7 +817,7 @@ def LSN : Prop :=
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (value c : V) (owner : V) (P : R -> Prop),
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (value c : V) (owner : V) (P : R -> Prop),
   let z := lit PlatformHex0;
   let target := band c (lit PlatformHexffffffff);
   let unchanged := eq target z (ret z) (ret (wrap z (lit PlatformHex5f)));
@@ -822,7 +848,7 @@ theorem SetNice : LSN :=
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (value c : V) (owner : V) (P : R -> Prop) =>
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (value c : V) (owner : V) (P : R -> Prop) =>
   let z := lit PlatformHex0;
   let target := band c (lit PlatformHexffffffff);
   let unchanged := eq target z (ret z) (ret (wrap z (lit PlatformHex5f)));

@@ -42,7 +42,7 @@ class PeerReturn(unittest.TestCase):
         peer.argtypes = [ct.c_void_p, ct.c_uint64, ct.c_void_p, ct.c_void_p]
         peer.restype = ct.c_uint64
         for out, vector, coded, action in EXITS:
-            buf = (ct.c_uint64 * 2048)(*range(2048))
+            buf = (ct.c_uint64 * 1024)(*range(1024))
             regs = (ct.c_uint64 * 18)(*(0xABCD000000000000 + i for i in range(18)))
             special = (ct.c_uint64 * 39)()
             special[1] = 8 << 32
@@ -57,9 +57,10 @@ class PeerReturn(unittest.TestCase):
                 buf[-6:] = [0] * 6
                 changes += [(regs, 6, LIMIT), (regs, 2, LIMIT)]
             else:
-                regs[6] = GPA + 16384 - (48 if coded else 40)
+                regs[6] = GPA + 8192 - (48 if coded else 40)
                 changes += [(buf, -4, 8), (buf, -1, 16), (buf, -5, LIMIT), (buf, -2, LIMIT),
-                            (regs, 6, GPA + 16384 - (40 if coded else 48)), (regs, 6, 1)]
+                            (regs, 6, GPA + 8192 - (40 if coded else 48)), (regs, 6, 1),
+                            (regs, 6, GPA + 16384 - (48 if coded else 40))]
             for target, slot, value in changes:
                 with self.subTest(out=out, slot=slot, value=value):
                     old = target[slot]
@@ -92,9 +93,11 @@ class PeerReturn(unittest.TestCase):
         for old, new, decl, both in (
                 ('load64 regs 0\n', 'load64 regs 8\n', 'ArchFlow_peerReturn_save', None),
                 ('0x1005d5', '0x1005d6', 'ArchFlow_peerReturn', None),
-                ('load64 buf 16336', 'load64 sp 16336', 'ArchFlow_peerReturn_trap', None),
-                ('load64 buf 16336', 'load64 sp 16336', 'PeerStackChecked',
-                 ('read64 buf (lit 0x3fd0)', 'read64 sp (lit 0x3fd0)')),
+                ('load64 buf 8144', 'load64 sp 8144', 'ArchFlow_peerReturn_trap', None),
+                ('load64 buf 8144', 'load64 sp 8144', 'PeerStackChecked',
+                 ('read64 buf (lit 0x1fd0)', 'read64 sp (lit 0x1fd0)')),
+                ('gpa + 8192', 'gpa + 16384', 'PeerStackChecked',
+                 ('plus gpa (lit 0x2000)', 'plus gpa (lit 0x4000)')),
                 ('vec = 32', 'vec = 33', 'PeerDispatchChecked',
                  ('enter (lit 0x20)', 'enter (lit 0x21)'))):
             with self.subTest(decl=decl):

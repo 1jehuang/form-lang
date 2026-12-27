@@ -14,14 +14,14 @@ def LCa : Prop :=
     (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
     (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
-    (wall : (V -> R) -> R) (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst : V)
+    (wall : (V -> R) -> R) (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst size : V)
     (P Q T : R -> Prop) (cap : V)
     (single : forall (k : V -> R), P (k (lit 0x1)) -> P (cpus k))
     (dual : forall (k : V -> R), Q (k (lit 0x2)) -> Q (cpus k))
     (nzOne : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
     (nzPair : forall (t f : R), Q f -> Q (eq (lit 0x2) (lit 0x0) t f))
-    (fitsOne : forall (t f : R), P f -> P (lt (lit 0x10) (lit 0x1) t f))
-    (fitsPair : forall (t f : R), Q f -> Q (lt (lit 0x10) (lit 0x2) t f))
+    (fitsOne : forall (t f : R), P f -> P (lt (lit 0x3f) (lit 0x1) t f))
+    (fitsPair : forall (t f : R), Q f -> Q (lt (lit 0x3f) (lit 0x2) t f))
     (bitOne : forall (A : V -> Prop), A (lit 0x1) -> A (sat (shl (lit 0x1) (lit 0x1)) (lit 0x1)))
     (bitPair : forall (A : V -> Prop), A (lit 0x3) -> A (sat (shl (lit 0x1) (lit 0x2)) (lit 0x1)))
     (small : P (write64 dst (lit 0x0) (lit 0x1) (ret (lit 0x8))))
@@ -37,7 +37,7 @@ def LCa : Prop :=
       (write64 dst z n (write64 dst (lit 0x8) n done))));
   let affinity := Plan_platformCall_reportMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock dst;
+      cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock dst size;
   let tasks := Plan_platformCall_limit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
       cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock (lit 0x6) dst;
@@ -53,14 +53,14 @@ theorem CapacityChecked : LCa :=
     (cpus : (V -> R) -> R) (entropy : V -> V -> (V -> R) -> R) (available memory ticks : (V -> R) -> R)
     (clear : V -> V -> (V -> R) -> R) (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
-    (wall : (V -> R) -> R) (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst : V)
+    (wall : (V -> R) -> R) (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (dst size : V)
     (P Q T : R -> Prop) (cap : V)
     (single : forall (k : V -> R), P (k (lit 0x1)) -> P (cpus k))
     (dual : forall (k : V -> R), Q (k (lit 0x2)) -> Q (cpus k))
     (nzOne : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
     (nzPair : forall (t f : R), Q f -> Q (eq (lit 0x2) (lit 0x0) t f))
-    (fitsOne : forall (t f : R), P f -> P (lt (lit 0x10) (lit 0x1) t f))
-    (fitsPair : forall (t f : R), Q f -> Q (lt (lit 0x10) (lit 0x2) t f))
+    (fitsOne : forall (t f : R), P f -> P (lt (lit 0x3f) (lit 0x1) t f))
+    (fitsPair : forall (t f : R), Q f -> Q (lt (lit 0x3f) (lit 0x2) t f))
     (bitOne : forall (A : V -> Prop), A (lit 0x1) -> A (sat (shl (lit 0x1) (lit 0x1)) (lit 0x1)))
     (bitPair : forall (A : V -> Prop), A (lit 0x3) -> A (sat (shl (lit 0x1) (lit 0x2)) (lit 0x1)))
     (small : P (write64 dst (lit 0x0) (lit 0x1) (ret (lit 0x8))))
@@ -76,7 +76,7 @@ theorem CapacityChecked : LCa :=
       (write64 dst z n (write64 dst (lit 0x8) n done))));
   let affinity := Plan_platformCall_reportMask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock dst;
+      cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock dst size;
   let tasks := Plan_platformCall_limit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
       cpus entropy available memory ticks clear uname bound pid self tid probe wall mask limit clock (lit 0x6) dst;
@@ -85,20 +85,33 @@ theorem CapacityChecked : LCa :=
   let put := fun (n : V) => write64 dst z n (ret (lit 0x8));
   let reject := ret (wrap z (lit 0x5f));
   let reportBits := fun (n : V) => put (sat (shl (lit 0x1) n) (lit 0x1));
-  let bounded := fun (n : V) => lt (lit 0x10) n reject (reportBits n);
+  let full := lit 0xffffffffffffffff;
+  let pair := lit 0x10;
+  let refuse := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let both := fun (count : V) => write64 dst z full
+    (write64 dst (lit 0x8) (sat (shl (lit 0x1) (sat count (lit 0x40))) (lit 0x1)) (ret pair));
+  let test := fun (count : V) => probe dst pair (lit 0x1) (fun (ok : V) => eq ok z fault (both count));
+  let more := fun (count : V) => lt size pair refuse (test count);
+  let mid := fun (count : V) => eq count (lit 0x40) (put full) (more count);
+  let upper := fun (count : V) => lt (lit 0x60) count reject (mid count);
+  let bounded := fun (n : V) => lt (lit 0x3f) n (upper n) (reportBits n);
   let select := fun (n : V) => eq n z reject (bounded n);
   let other := eq (lit 0x6) (lit 0x7) (emit (lit 0x100)) (ret (wrap z (lit 0x5f)));
   let choice := eq (lit 0x6) (lit 0x6) (bound emit) other;
   let stack := emit (lit 0x800000);
-  join (single select (nzOne reject (bounded (lit 0x1)) (fitsOne reject (reportBits (lit 0x1))
+  join (single select (nzOne reject (bounded (lit 0x1)) (fitsOne (upper (lit 0x1)) (reportBits (lit 0x1))
       (bitOne (fun (v : V) => P (put v)) small))))
-    (dual select (nzPair reject (bounded (lit 0x2)) (fitsPair reject (reportBits (lit 0x2))
+    (dual select (nzPair reject (bounded (lit 0x2)) (fitsPair (upper (lit 0x2)) (reportBits (lit 0x2))
       (bitPair (fun (v : V) => Q (put v)) large))))
     (valid (eq (lit 0x6) (lit 0x3) stack choice) (ret (wrap z (lit 0x16)))
       (skip stack choice (take (bound emit) other (readCap emit report))))
 
-# The ABI cut is reached after the writable word probe. Its only successful
-# effect is one store of the exact low-count-bit mask and an 8-byte return.
+# At the ABI cut, dst was already probed for one writable word and size is
+# the aligned low 32 bits of the raw length. Split out the 64-bit equality
+# case (no variable shift at word width). In the wide case require both
+# the length guard and the full probe before either store. The predicates
+# below interpret the actual ordered and equality guards on the count.
 def AffinityReportLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -117,19 +130,33 @@ def AffinityReportLaw : Prop :=
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (dst : V)
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (dst size : V)
     (S : R -> Prop) (Observed Positive : V -> R -> Prop) (Nonzero Fits : V -> Prop)
     (sample : forall (k : V -> R), (forall (count : V), Observed count (k count)) -> S (cpus k))
     (nonzero : forall (count : V) (k : R), (Nonzero count -> Positive count k) ->
       Observed count (eq count (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f))) k))
-    (range : forall (count : V) (k : R), (Fits count -> S k) ->
-      Positive count (lt (lit 0x10) count (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (High InRange AtWord OverWord : V -> Prop) (Room : Prop) (Writable : V -> Prop)
+    (width : forall (count : V) (t f : R), (High count -> S t) -> (Fits count -> S f) ->
+      Positive count (lt (lit 0x3f) count t f))
+    (range : forall (count : V) (k : R), (InRange count -> S k) ->
+      S (lt (lit 0x60) count (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (complete : forall (count : V) (t f : R), High count -> (AtWord count -> S t) ->
+      (OverWord count -> S f) -> S (eq count (lit 0x40) t f))
+    (room : forall (k : R), (Room -> S k) -> S (lt size (lit 0x10) (ret (wrap (lit 0x0) (lit 0x16))) k))
+    (access : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe dst (lit 0x10) (lit 0x1) k))
+    (writable : forall (ok : V) (k : R), (Writable ok -> S k) ->
+      S (eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k))
     (emit : forall (count : V), Nonzero count -> Fits count ->
-      S (write64 dst (lit 0x0) (sat (shl (lit 0x1) count) (lit 0x1)) (ret (lit 0x8)))),
+      S (write64 dst (lit 0x0) (sat (shl (lit 0x1) count) (lit 0x1)) (ret (lit 0x8))))
+    (emitWord : forall (count : V), High count -> InRange count -> AtWord count ->
+      S (write64 dst (lit 0x0) (lit 0xffffffffffffffff) (ret (lit 0x8))))
+    (emitWide : forall (count ok : V), High count -> InRange count -> OverWord count -> Room -> Writable ok ->
+      S (write64 dst (lit 0x0) (lit 0xffffffffffffffff)
+        (write64 dst (lit 0x8) (sat (shl (lit 0x1) (sat count (lit 0x40))) (lit 0x1)) (ret (lit 0x10))))),
   S (JPC_reportMaskWithABI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 cpus entropy identityGroup identityTask
     imageUid available memory ticks clear platformAttr barrier adjust setClock core files platformLimit mem
-    platformParam platformPin platformTune uname bound pid self tid probe wall rest mask limit clock userNice dst)
+    platformParam platformPin platformTune uname bound pid self tid probe wall rest mask limit clock userNice dst size)
 
 theorem AffinityReportChecked : AffinityReportLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -149,20 +176,51 @@ theorem AffinityReportChecked : AffinityReportLaw :=
     (uname : V -> (V -> R) -> R)
     (bound pid self tid : (V -> R) -> R) (probe : V -> V -> V -> (V -> R) -> R)
     (wall : (V -> R) -> R) (rest : V -> V -> V -> V -> R)
-    (mask : V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (dst : V)
+    (mask : V -> V -> R) (limit : V -> V -> R) (clock : V -> V -> V -> R) (userNice : V -> V -> R) (dst size : V)
     (S : R -> Prop) (Observed Positive : V -> R -> Prop) (Nonzero Fits : V -> Prop)
     (sample : forall (k : V -> R), (forall (count : V), Observed count (k count)) -> S (cpus k))
     (nonzero : forall (count : V) (k : R), (Nonzero count -> Positive count k) ->
       Observed count (eq count (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f))) k))
-    (range : forall (count : V) (k : R), (Fits count -> S k) ->
-      Positive count (lt (lit 0x10) count (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (High InRange AtWord OverWord : V -> Prop) (Room : Prop) (Writable : V -> Prop)
+    (width : forall (count : V) (t f : R), (High count -> S t) -> (Fits count -> S f) ->
+      Positive count (lt (lit 0x3f) count t f))
+    (range : forall (count : V) (k : R), (InRange count -> S k) ->
+      S (lt (lit 0x60) count (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (complete : forall (count : V) (t f : R), High count -> (AtWord count -> S t) ->
+      (OverWord count -> S f) -> S (eq count (lit 0x40) t f))
+    (room : forall (k : R), (Room -> S k) -> S (lt size (lit 0x10) (ret (wrap (lit 0x0) (lit 0x16))) k))
+    (access : forall (k : V -> R), (forall (ok : V), S (k ok)) -> S (probe dst (lit 0x10) (lit 0x1) k))
+    (writable : forall (ok : V) (k : R), (Writable ok -> S k) ->
+      S (eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) k))
     (emit : forall (count : V), Nonzero count -> Fits count ->
-      S (write64 dst (lit 0x0) (sat (shl (lit 0x1) count) (lit 0x1)) (ret (lit 0x8)))) =>
+      S (write64 dst (lit 0x0) (sat (shl (lit 0x1) count) (lit 0x1)) (ret (lit 0x8))))
+    (emitWord : forall (count : V), High count -> InRange count -> AtWord count ->
+      S (write64 dst (lit 0x0) (lit 0xffffffffffffffff) (ret (lit 0x8))))
+    (emitWide : forall (count ok : V), High count -> InRange count -> OverWord count -> Room -> Writable ok ->
+      S (write64 dst (lit 0x0) (lit 0xffffffffffffffff)
+        (write64 dst (lit 0x8) (sat (shl (lit 0x1) (sat count (lit 0x40))) (lit 0x1)) (ret (lit 0x10))))) =>
   let z := lit 0x0;
   let one := lit 0x1;
   let reject := ret (wrap z (lit 0x5f));
-  let put := fun (count : V) => write64 dst z (sat (shl one count) one) (ret (lit 0x8));
-  let guarded := fun (count : V) => lt (lit 0x10) count reject (put count);
-  sample (fun (count : V) => eq count z reject (guarded count))
-    (fun (count : V) => nonzero count (guarded count) (fun (nz : Nonzero count) =>
-      range count (put count) (emit count nz)))
+  let put := fun (n : V) => write64 dst z n (ret (lit 0x8));
+  let reportBits := fun (n : V) => put (sat (shl one n) one);
+  let full := lit 0xffffffffffffffff;
+  let pair := lit 0x10;
+  let refuse := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let both := fun (count : V) => write64 dst z full
+    (write64 dst (lit 0x8) (sat (shl (lit 0x1) (sat count (lit 0x40))) (lit 0x1)) (ret pair));
+  let test := fun (count : V) => probe dst pair (lit 0x1) (fun (ok : V) => eq ok z fault (both count));
+  let more := fun (count : V) => lt size pair refuse (test count);
+  let mid := fun (count : V) => eq count (lit 0x40) (put full) (more count);
+  let upper := fun (count : V) => lt (lit 0x60) count reject (mid count);
+  let bounded := fun (n : V) => lt (lit 0x3f) n (upper n) (reportBits n);
+  sample (fun (count : V) => eq count z reject (bounded count))
+    (fun (count : V) => nonzero count (bounded count) (fun (nz : Nonzero count) =>
+      width count (upper count) (reportBits count)
+        (fun (hi : High count) => range count (mid count) (fun (inside : InRange count) =>
+          complete count (put full) (more count) hi (emitWord count hi inside)
+            (fun (over : OverWord count) => room (test count) (fun (space : Room) =>
+              access (fun (ok : V) => eq ok z fault (both count))
+                (fun (ok : V) => writable ok (both count) (emitWide count ok hi inside over space))))))
+        (emit count nz)))

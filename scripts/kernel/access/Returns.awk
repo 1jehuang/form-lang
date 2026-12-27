@@ -21,8 +21,8 @@ function pair(a,b,   m,x,y,k) {
 BEGIN {
     low[0]=845;  high[0]=989
     low[1]=992;  high[1]=5577
-    low[2]=8046; high[2]=101518
-    low[3]=102044
+    low[2]=8046; high[2]=101607
+    low[3]=102133
 }
 FILENAME==ARGV[1] && $1=="site" {
     if (NF!=10 || !nat($2) || $2!=ns++) fail("site order")
@@ -60,7 +60,7 @@ END {
     }
     id=pair(1,n)
     # Use the same tree inline in the public type. This keeps the
-    # 675 private proof-node names out of downstream declarations;
+    # 677 private proof-node names out of downstream declarations;
     # jjVerified still checks conversion from the complete proof tree.
     print "def jjCalls : JjList := " view[id]
     print "theorem jjVerified : JjProof jjCalls := jjCheck" id

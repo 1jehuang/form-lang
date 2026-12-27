@@ -2,7 +2,7 @@ import PeerLaw
 system implements BanksProfile
 # Only the BSP's vCPU thread accesses this controller. Guest physical
 # addresses never participate in host pointer arithmetic here. The portal
-# supplies one aligned, bounded 16 KiB transport from the pinned bank.
+# supplies one aligned, bounded 8 KiB transport from the pinned bank.
 # VM, BSP, reserved, RAM end, reserved, reserved, online count, first private page.
 # Each slot, not this serial staging area, owns its CPU, LAPIC and active GPA.
 # The child consumes peerBirth before its parent's next successful fork.
@@ -11,21 +11,22 @@ space peerBirth 8
 space peerSregs 312
 space peerRegs 144
 
-# Private TSS, interrupt gates and ring-0 stack occupy pages 1, 2 and 3.
+# First page: 104-byte TSS at +0x400 and 528-byte IDT at +0x800,
+# after the FP area. The second page is a private 4096-byte ring-0 stack.
 # Each gate is a single scalar OUT in the pinned Entry interval. KVM
 # completes the OUT but executes no further instruction before capture.
 proc peerTables buf gpa s
 local x p
-p = buf + 4096
-x = gpa + 16384
+p = buf + 1024
+x = gpa + 8192
 store64 p x 4
 store16 p 104 102
-x = gpa + 4096
+x = gpa + 1024
 store64 s x 144
-x = gpa + 8192
+x = gpa + 2048
 store64 s x 208
 store16 s 527 216
-p = buf + 8192
+p = buf + 2048
 store64 p 0x00108e00000805b2
 store64 p 0x00108e00000805b6 16
 store64 p 0x0010ee00000805ba 48
@@ -144,20 +145,20 @@ fail:
 return 0
 end
 
-# vmPortal supplies first <= gpa < first + 15*16384 in the writable
+# vmPortal supplies first <= gpa < first + 95*8192 in the writable
 # supervisor suffix. Reject interior pages before touching any mailbox.
 proc peerSelect buf gpa first
 local off x id cfg count lane
 if gpa < first goto fail
 off = gpa - first
-if off >= 245760 goto fail
-x = off & 16383
+if off >= 778240 goto fail
+x = off & 8191
 if x != 0 goto fail
-id = off >> 14
+id = off >> 13
 id = id + 1
 cfg = addr peerConfig
 count = load64 cfg 48
-if count > 16 goto fail
+if count > 96 goto fail
 if id >= count goto fail
 lane = call peerSlot id
 if lane == 0 goto fail
