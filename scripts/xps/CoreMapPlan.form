@@ -1,0 +1,110 @@
+import XpsWords
+
+def Plan_cmUnique (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (row n aid uid : V) : R :=
+  jump row n aid uid
+
+def Plan_cmUnique_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (row n aid uid : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let save := write64 row z (bor (shl uid (lit 0x20)) aid) (ret one);
+  let next := jump (plus row (lit 0x8)) (sat n one) aid uid;
+  eq n z save (read32 row z (fun (a : V) => eq a aid bad
+    (read32 row (lit 0x4) (fun (b : V) => eq b uid bad next))))
+
+def Plan_cmMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (p len bsp buf : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let start := write64 buf z z (jump (plus p (lit 0x2c)) (sat len (lit 0x2c)) bsp buf z z);
+  let flags := read32 p (lit 0x28) (fun (f : V) => lt (lit 0x1) f bad start);
+  let rev := read8 p (lit 0x8) (fun (v : V) => eq v z bad flags);
+  let size := read32 p (lit 0x4) (fun (l : V) => eq l len rev bad);
+  lt len (lit 0x2c) bad (lt (lit 0x10000) len bad
+    (read32 p z (fun (s : V) => eq s (lit 0x43495041) size bad)))
+
+def Plan_cmMap_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (ptr left bsp buf n total : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let four := lit 0x4;
+  let eight := lit 0x8;
+  let bad := ret z;
+  let finish := read64 buf z (fun (v : V) => eq v z bad (ret n));
+  let entry := fun (size : V) =>
+    let next := jump (plus ptr size) (sat left size) bsp buf;
+    let cpu := fun (aid uid flags : V) =>
+      let count := plus n one;
+      let more := plus total one;
+      let go := next count more;
+      let save := write64 (plus buf (mul count eight)) z (bor (shl uid (lit 0x20)) aid)
+        (eq aid bsp (write64 buf z count go) go);
+      let accept := eq (band flags one) z (next n more) save;
+      lt (lit 0x3) flags bad (lt (lit 0x3f) total bad
+        (unique (plus buf (lit 0x208)) total aid uid (fun (v : V) => eq v z bad accept)));
+    let localcpu := eq size eight (read8 ptr (lit 0x3) (fun (a : V) =>
+      eq a (lit 0xff) bad (read8 ptr two (fun (u : V) => read32 ptr four (cpu a u))))) bad;
+    let extended := read32 ptr four (fun (a : V) => eq a (lit 0xffffffff) bad
+      (read32 ptr (lit 0xc) (fun (u : V) => read32 ptr eight (cpu a u))));
+    let xcpu := eq size (lit 0x10) (read16 ptr two (fun (r : V) => eq r z extended bad)) bad;
+    lt size two bad (lt left size bad (read8 ptr z (fun (k : V) =>
+      eq k z localcpu (eq k (lit 0x9) xcpu (next n total)))));
+  eq left z finish (lt left two bad (read8 ptr one entry))
+
+# Any observation of failure holds at a nonempty scratch row whose
+# first APIC read matches, independently of UID and all continuations.
+def cmCollision : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R) (row n aid uid : V) (P : R -> Prop)
+    (nonempty : forall (t f : R), P f -> P (eq n (lit 0x0) t f))
+    (hit : forall (k : V -> R), P (k aid) -> P (read32 row (lit 0x0) k))
+    (same : forall (t f : R), P t -> P (eq aid aid t f)),
+  P (ret (lit 0x0)) ->
+  P (Plan_cmUnique_check V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 jump row n aid uid)
+
+theorem cmCollisionLaw : cmCollision :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R) (row n aid uid : V) (P : R -> Prop)
+    (nonempty : forall (t f : R), P f -> P (eq n (lit 0x0) t f))
+    (hit : forall (k : V -> R), P (k aid) -> P (read32 row (lit 0x0) k))
+    (same : forall (t f : R), P t -> P (eq aid aid t f)) (fail : P (ret (lit 0x0))) =>
+    let save := write64 row (lit 0x0) (bor (shl uid (lit 0x20)) aid) (ret (lit 0x1));
+    let next := jump (plus row (lit 0x8)) (sat n (lit 0x1)) aid uid;
+    let bad := ret (lit 0x0);
+    let rest := read32 row (lit 0x4) (fun (b : V) => eq b uid bad next);
+    let test := fun (a : V) => eq a aid bad rest;
+    nonempty save (read32 row (lit 0x0) test) (hit test (same bad rest fail))

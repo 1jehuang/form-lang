@@ -1,0 +1,113 @@
+import NvmIoPlan
+system implements XpsIo
+# NVMe Base 1.4, NVM command set, little endian, CC.MPS=0, IOSQES=6, IOCQES=4.
+# Caller has identified a ready conventional namespace without metadata or PI,
+# applicable limits including MDTS allow transfer, NSZE supplied in logical blocks.
+# Caller owns backed nonwrapping disjoint queue and immutable descriptor, free SQ
+# slot and unique CID. Depth in entries must match allocation and controller.
+# DMA is nonzero device address of a pinned contiguous IOVA range of span bytes,
+# mapped for the requested direction. Keep exclusive through completion. Caller
+# handles DMA synchronization, publication barriers, doorbells and ring advance.
+# r: nine u64 words opcode (0 flush,1 write,2 read), cid, nsid, nsze, slba,
+# blocks, logical bytes, dma, span. Flush ignores last five. Returns 1 if built.
+proc nioBuild sq depth slot r
+local opcode cid nsid cap slba blocks unit dma span dest tmp bytes second nlb
+if depth < 2 goto bad
+if 65536 < depth goto bad
+if slot < depth goto valid
+return 0
+valid:
+opcode = load64 r
+if 2 < opcode goto bad
+cid = load64 r 8
+if 65535 < cid goto bad
+nsid = load64 r 16
+if nsid == 0 goto bad
+if 4294967294 < nsid goto bad
+cap = load64 r 24
+if cap == 0 goto bad
+tmp = slot << 6
+dest = sq + tmp
+cid = cid << 16
+cid = cid | opcode
+slba = 0
+dma = 0
+second = 0
+nlb = 0
+if opcode == 0 goto emit
+slba = load64 r 32
+blocks = load64 r 40
+if blocks == 0 goto bad
+if 16 < blocks goto bad
+tmp = cap - blocks
+if cap < blocks goto bad
+if tmp < slba goto bad
+unit = load64 r 48
+if unit == 512 goto size
+if unit != 4096 goto bad
+size:
+bytes = blocks * unit
+if 8192 < bytes goto bad
+dma = load64 r 56
+if dma == 0 goto bad
+tmp = dma & 4095
+if tmp != 0 goto bad
+span = load64 r 64
+if span < bytes goto bad
+tmp = dma + span
+if tmp < dma goto bad
+nlb = blocks - 1
+if bytes < 4097 goto emit
+second = dma + 4096
+emit:
+store32 dest cid
+store32 dest nsid 4
+store64 dest 0 8
+store64 dest 0 16
+store64 dest dma 24
+store64 dest second 32
+store64 dest slba 40
+store64 dest nlb 48
+store64 dest 0 56
+return 1
+bad:
+return 0
+end
+
+# Caller provides stable DMA-coherent acquired CQ snapshot, expected phase and
+# outstanding SQID/CID. 0 pending, 1 success, 2 command error (SC/SCT),
+# 3 wrong CID, 4 wrong SQID, 5 invalid arguments. Does not retire entries.
+proc nioPoll cq depth slot phase qid cid
+local tmp entry status
+if depth < 2 goto bad
+if 65536 < depth goto bad
+if 1 < phase goto bad
+if qid == 0 goto bad
+if 65535 < qid goto bad
+if 65535 < cid goto bad
+if slot < depth goto valid
+return 5
+valid:
+tmp = slot << 4
+entry = cq + tmp
+status = load16 entry 14
+tmp = status & 1
+if tmp != phase goto pending
+tmp = load16 entry 10
+if tmp != qid goto wrongq
+tmp = load16 entry 12
+if tmp != cid goto wrongid
+tmp = status & 4094
+if tmp != 0 goto error
+return 1
+pending:
+return 0
+error:
+return 2
+wrongid:
+return 3
+wrongq:
+return 4
+bad:
+return 5
+end

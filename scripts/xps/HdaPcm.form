@@ -1,0 +1,76 @@
+import HdaPcmPlan
+system implements XpsIo
+# Intel High Definition Audio Specification rev 1.0a, output stream SDnFMT:
+# PCM 48 kHz x1 /1, signed 16-bit stereo interleaved LE, four bytes/frame.
+proc hdFormat channels bits
+if channels != 2 goto bad
+if bits != 16 goto bad
+return 17
+bad:
+return 0
+end
+
+# SDnBDPL/U = table, SDnLVI = 3, SDnCBL = 16384. Stopped stream only.
+# Caller owns coherent contiguous DMA spans at table and pcm with the stated
+# capacities. dst maps table writable (at least 128 bytes), no other aliases.
+# Mapping validity, synchronization, PCM priming and device support external.
+# Restrict both used spans to nonzero aligned DMA32. Reserve full BDL line.
+proc hdBuild dst table capacity pcm size
+local bits edge cursor addr left
+if dst == 0 goto bad
+if 18446744073709551488 < dst goto bad
+if capacity < 128 goto bad
+if size < 16384 goto bad
+if table == 0 goto bad
+if pcm == 0 goto bad
+if 4294967168 < table goto bad
+if 4294950912 < pcm goto bad
+bits = table | pcm
+bits = bits & 127
+if bits != 0 goto bad
+edge = table + 128
+if pcm < edge goto check
+begin:
+cursor = dst
+addr = pcm
+left = 4
+# cut fill cursor addr left
+fill:
+store64 cursor addr
+store32 cursor 4096 8
+store32 cursor 1 12
+cursor = cursor + 16
+addr = addr + 4096
+left = left - 1
+if left != 0 goto fill
+return 4
+check:
+edge = pcm + 16384
+if table < edge goto bad
+goto begin
+bad:
+return 0
+end
+
+# Consecutive SDnLPIB byte samples during uninterrupted playback. Caller
+# guarantees elapsed advance <=4096 bytes (no hidden laps), stable position,
+# and finishes refill before DMA prefetch reaches that period again.
+# 0 none, 1..4 completed slot + 1, 5 invalid/discontinuity (resync).
+proc hdRefill prev now
+local delta a b
+if 16383 < prev goto bad
+if 16383 < now goto bad
+delta = now + 16384
+delta = delta - prev
+delta = delta & 16383
+if 4096 < delta goto bad
+a = prev >> 12
+b = now >> 12
+if a == b goto same
+a = a + 1
+return a
+same:
+return 0
+bad:
+return 5
+end

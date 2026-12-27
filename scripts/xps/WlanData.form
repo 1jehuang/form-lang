@@ -1,0 +1,128 @@
+import WlanDataPlan
+system implements XpsIo
+# IEEE 802.11-2020 three-address infrastructure subset, RFC1042 SNAP,
+# Ethernet II, unpadded MSDU payload 1..1500. Little-endian unaligned RAM.
+# Caller: stable backed nonwrapping buffers, output disjoint from inputs.
+# Associated MAC supplies admitted, decrypted, integrity/replay checked frames,
+# verifies BSSID, source and receiver policy, strips FCS/security/padding,
+# clears Protected and handles duplicates. No fragments, HT control or A-MSDU.
+# TX: ap points to six BSSID bytes, Ethernet SA is authorized station MAC.
+# MAC owns duration, sequence assignment, protection, FCS and transmission.
+# tid 0..7 QoS, 8 ordinary. Return length or zero without modifying output.
+
+proc wdRx inp size out cap
+local fc flags bits seq head qos ptr word left total src dst byte
+if size < 33 goto bad
+fc = load8 inp 0
+flags = load8 inp 1
+bits = flags & 199
+if bits != 2 goto bad
+seq = load8 inp 22
+bits = seq & 15
+if bits != 0 goto bad
+head = 24
+if fc == 8 goto snap
+if fc != 136 goto bad
+if size < 35 goto bad
+qos = load8 inp 24
+bits = qos & 136
+if bits != 0 goto bad
+head = 26
+snap:
+ptr = inp + head
+word = load32 ptr 0
+if word != 240298 goto bad
+word = load16 ptr 4
+if word != 0 goto bad
+word = load8 ptr 6
+if word < 6 goto bad
+word = load16 ptr 6
+if word == 62336 goto bad
+if word == 14209 goto bad
+left = size - head
+left = left - 6
+if 1502 < left goto bad
+total = left + 12
+if cap < total goto bad
+word = load32 inp 4
+store32 out word 0
+word = load16 inp 8
+store16 out word 4
+word = load32 inp 16
+store32 out word 6
+word = load16 inp 20
+store16 out word 10
+src = ptr + 6
+dst = out + 12
+# cut copy src dst left total
+copy:
+if left == 0 goto done
+byte = load8 src 0
+store8 dst byte 0
+src = src + 1
+dst = dst + 1
+left = left - 1
+goto copy
+done:
+return total
+bad:
+return 0
+end
+
+proc wdTx inp size out cap ap tid
+local word head total ptr src dst left byte
+if size < 15 goto bad
+if 1514 < size goto bad
+if 8 < tid goto bad
+word = load8 inp 12
+if word < 6 goto bad
+word = load16 inp 12
+if word == 62336 goto bad
+if word == 14209 goto bad
+head = 24
+if tid == 8 goto plain
+head = 26
+total = size + 20
+if cap < total goto bad
+store16 out 392 0
+store16 out tid 24
+goto build
+plain:
+total = size + 18
+if cap < total goto bad
+store16 out 264 0
+build:
+store16 out 0 2
+word = load32 ap 0
+store32 out word 4
+word = load16 ap 4
+store16 out word 8
+word = load32 inp 6
+store32 out word 10
+word = load16 inp 10
+store16 out word 14
+word = load32 inp 0
+store32 out word 16
+word = load16 inp 4
+store16 out word 20
+store16 out 0 22
+ptr = out + head
+store32 ptr 240298 0
+store16 ptr 0 4
+src = inp + 12
+dst = ptr + 6
+left = size - 12
+# cut copy src dst left total
+copy:
+if left == 0 goto done
+byte = load8 src 0
+store8 dst byte 0
+src = src + 1
+dst = dst + 1
+left = left - 1
+goto copy
+done:
+return total
+bad:
+return 0
+end

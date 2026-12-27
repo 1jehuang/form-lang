@@ -1,0 +1,102 @@
+import CoreMapPlan
+system implements XpsIo
+# ACPI 6.5A 5.2.12, x86 APIC only. Internal helper: row points into
+# scratch, n initialized entries followed by one available slot.
+proc cmUnique row n aid uid
+local v packed
+# cut check row n aid uid
+check:
+if n == 0 goto save
+v = load32 row
+if v == aid goto bad
+v = load32 row 4
+if v == uid goto bad
+row = row + 8
+n = n - 1
+goto check
+save:
+packed = uid << 32
+packed = packed | aid
+store64 row packed
+return 1
+bad:
+return 0
+end
+
+# Call before suspend and again before resume events, compare successful
+# prefixes (count+1 words) before reuse. Caller MUST supply a stable,
+# checksum-validated exact MADT span and disjoint private 1032 writable
+# bytes, both backed and nonwrapping. bsp is the actual boot APIC ID.
+# Return enabled count or zero (discard all output). Word 0 is one-based
+# BSP slot. Words 1..count are uid:32 | apic:32 in firmware order.
+# Words 65..128 scratch. Strict policy: cap all CPU records at 64,
+# unique IDs and UIDs even when disabled, no broadcast IDs. No hotplug.
+proc cmMap p len bsp buf
+local v ptr left n total size kind aid uid flags row packed scratch
+if len < 44 goto bad
+if 65536 < len goto bad
+v = load32 p
+if v != 0x43495041 goto bad
+v = load32 p 4
+if v != len goto bad
+v = load8 p 8
+if v == 0 goto bad
+v = load32 p 40
+if 1 < v goto bad
+store64 buf 0
+ptr = p + 44
+left = len - 44
+n = 0
+total = 0
+# cut scan ptr left bsp buf n total
+scan:
+if left == 0 goto finish
+if left < 2 goto bad
+size = load8 ptr 1
+if size < 2 goto bad
+if left < size goto bad
+kind = load8 ptr
+if kind == 0 goto lapic
+if kind != 9 goto advance
+if size != 16 goto bad
+v = load16 ptr 2
+if v != 0 goto bad
+aid = load32 ptr 4
+if aid == 0xffffffff goto bad
+uid = load32 ptr 12
+flags = load32 ptr 8
+goto cpu
+lapic:
+if size != 8 goto bad
+aid = load8 ptr 3
+if aid == 255 goto bad
+uid = load8 ptr 2
+flags = load32 ptr 4
+cpu:
+if 3 < flags goto bad
+if 63 < total goto bad
+scratch = buf + 520
+v = call cmUnique scratch total aid uid
+if v == 0 goto bad
+total = total + 1
+v = flags & 1
+if v == 0 goto advance
+n = n + 1
+row = n * 8
+row = buf + row
+packed = uid << 32
+packed = packed | aid
+store64 row packed
+if aid != bsp goto advance
+store64 buf n
+advance:
+ptr = ptr + size
+left = left - size
+goto scan
+finish:
+v = load64 buf
+if v == 0 goto bad
+return n
+bad:
+return 0
+end

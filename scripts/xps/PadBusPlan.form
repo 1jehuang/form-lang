@@ -1,0 +1,127 @@
+import XpsWords
+
+def Plan_pbiReset (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s nw nr budget : V) : R :=
+  let bad := write64 s (lit 0x0) (lit 0x5) (ret (lit 0x5));
+  write64 s (lit 0x8) (lit 0x0) (write64 s (lit 0x10) (lit 0x0) (write64 s (lit 0x18) (lit 0x0) (write64 s (lit 0x20) (lit 0x0) (
+  write64 s (lit 0x28) nw (write64 s (lit 0x30) nr (write64 s (lit 0x38) budget (
+  lt (lit 0x40) nw bad (lt (lit 0x1000) nr bad (eq (plus nw nr) (lit 0x0) bad (eq budget (lit 0x0) bad
+    (write64 s (lit 0x0) (lit 0x1) (ret (lit 0x1)))))))))))))
+
+def Plan_pbiPump (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpdrain : V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpfill : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumprequest : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpemit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s raw tx rx : V) : R :=
+  let fail := fun (code : V) => write64 s (lit 0x0) code (ret code);
+  let bad := fail (lit 0x5);
+  write64 s (lit 0x8) (lit 0x0) (read64 s (lit 0x0) (fun (phase : V) => eq phase (lit 0x1)
+    (eq (band raw (lit 0x40)) (lit 0x0) (eq (band raw (lit 0x8ab)) (lit 0x0)
+      (lt (lit 0xfff) raw bad (lt (lit 0x10) tx bad (lt (lit 0x10) rx bad (read64 s (lit 0x38) (fun (ticks : V) =>
+        eq ticks (lit 0x0) (fail (lit 0x4)) (write64 s (lit 0x38) (sat ticks (lit 0x1)) (
+        read64 s (lit 0x18) (fun (issued : V) => read64 s (lit 0x20) (fun (got : V) =>
+          lt (sat issued got) rx bad (read64 s (lit 0x10) (fun (sent : V) =>
+          lt (plus (sat (sat issued got) rx) sent) tx bad (jumpdrain s raw tx rx issued got (lit 0x0))))))))))))) bad) (fail (lit 0x3))) (ret phase)))
+
+def Plan_pbiPump_drain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpdrain : V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpfill : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumprequest : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpemit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s raw tx rx issued got i : V) : R :=
+  let bad := write64 s (lit 0x0) (lit 0x5) (ret (lit 0x5));
+  let ready := write64 s (lit 0x20) got (read64 s (lit 0x28) (fun (nw : V) =>
+    read64 s (lit 0x30) (fun (nr : V) => read64 s (lit 0x10) (fun (sent : V) =>
+      eq (band raw (lit 0x200)) (lit 0x0) (jumpfill s (sat (lit 0x10) tx) (lit 0x0) sent issued got nw nr)
+        (eq tx (lit 0x0) (eq sent nw (eq got nr (write64 s (lit 0x0) (lit 0x2) (ret (lit 0x2))) bad) bad) bad)))));
+  eq i rx ready (read8 (plus s i) (lit 0x80) (fun (b : V) =>
+    write8 (plus s got) (lit 0xd0) b (jumpdrain s raw tx rx issued (plus got (lit 0x1)) (plus i (lit 0x1)))))
+
+def Plan_pbiPump_fill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpdrain : V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpfill : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumprequest : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpemit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s slots i sent issued got nw nr : V) : R :=
+  let done := write64 s (lit 0x8) i (write64 s (lit 0x10) sent (write64 s (lit 0x18) issued (ret (lit 0x1))));
+  let reads := eq issued nr done (eq (sat issued got) (lit 0x10) done
+    (jumprequest s slots i sent issued got nw nr));
+  let next := plus sent (lit 0x1);
+  let put := jumpemit s slots i next issued got nw nr;
+  eq i slots done (eq sent nw reads (read8 (plus s sent) (lit 0x40) (fun (cmd : V) =>
+    eq next nw (eq nr (lit 0x0) (put (bor cmd (lit 0x200))) (put cmd)) (put cmd))))
+
+def Plan_pbiPump_request (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpdrain : V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpfill : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumprequest : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpemit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s slots i sent issued got nw nr : V) : R :=
+  let next := plus issued (lit 0x1);
+  let put := jumpemit s slots i sent next got nw nr;
+  let finish := fun (cmd : V) => eq next nr (put (bor cmd (lit 0x200))) (put cmd);
+  let plain := finish (lit 0x100);
+  eq nw (lit 0x0) plain (eq issued (lit 0x0) (finish (bor (lit 0x100) (lit 0x400))) plain)
+
+def Plan_pbiPump_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpdrain : V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpfill : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumprequest : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jumpemit : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s slots i sent issued got nw nr cmd : V) : R :=
+  write32 (plus s (mul i (lit 0x4))) (lit 0x90) cmd
+    (jumpfill s slots (plus i (lit 0x1)) sent issued got nw nr)
+
+# Observe only IC_DATA_CMD at the read request cut, for arbitrary operands.
+def PbiReadFlags : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op plus bor : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (s slots i sent issued got nw nr : V) (P : R -> Prop),
+  P (eq nw (lit 0x0)
+      (eq (plus issued (lit 0x1)) nr (ret (bor (lit 0x100) (lit 0x200))) (ret (lit 0x100)))
+      (eq issued (lit 0x0)
+        (eq (plus issued (lit 0x1)) nr (ret (bor (bor (lit 0x100) (lit 0x400)) (lit 0x200))) (ret (bor (lit 0x100) (lit 0x400))))
+        (eq (plus issued (lit 0x1)) nr (ret (bor (lit 0x100) (lit 0x200))) (ret (lit 0x100))))) ->
+  P (Plan_pbiPump_request V R lit ret eq lt plus op op op op bor op op op
+    rd rd rd rd rd rd wr wr wr wr
+    (fun (a b c d e f g : V) => ret a)
+    (fun (a b c d e f g h : V) => ret a)
+    (fun (a b c d e f g h : V) => ret a)
+    (fun (a b c d e f g h word : V) => ret word) s slots i sent issued got nw nr)
+
+theorem pbiReadFlags : PbiReadFlags :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op plus bor : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (s slots i sent issued got nw nr : V) (P : R -> Prop)
+    (proof : P (eq nw (lit 0x0)
+      (eq (plus issued (lit 0x1)) nr (ret (bor (lit 0x100) (lit 0x200))) (ret (lit 0x100)))
+      (eq issued (lit 0x0)
+        (eq (plus issued (lit 0x1)) nr (ret (bor (bor (lit 0x100) (lit 0x400)) (lit 0x200))) (ret (bor (lit 0x100) (lit 0x400))))
+        (eq (plus issued (lit 0x1)) nr (ret (bor (lit 0x100) (lit 0x200))) (ret (lit 0x100)))))) => proof

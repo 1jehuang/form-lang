@@ -1,0 +1,35 @@
+static int testPadHid(void) {
+    extern uint64_t ihAdmit(uint64_t,uint64_t) __asm__("fk_2_ihAdmit");
+    extern uint64_t ihRequest(uint64_t,uint64_t,uint64_t,uint64_t) __asm__("fk_4_ihRequest");
+    extern uint64_t ihInput(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t) __asm__("fk_5_ihInput");
+    uint8_t desc[30]={30,0,0,1,80,0,2,0,3,0,32,0,0,0,0,0,5,0,6,0};
+    uint8_t dst[5]={9,9,9,9,9};
+    uint8_t data[32]={17,0,7,2,1,2,3,4,23,0x34,0x12,0xcd,0xab,4,5,2,1,0xff,0xff};
+    uint64_t d=(uint64_t)(uintptr_t)desc, q=(uint64_t)(uintptr_t)dst;
+    uint64_t p=(uint64_t)(uintptr_t)data;
+    if (ihAdmit(d,30)!=32 || ihAdmit(d,29)) return __LINE__;
+    desc[3]=2;
+    if (ihAdmit(d,30)) return __LINE__;
+    desc[3]=1; desc[29]=1;
+    if (ihAdmit(d,30)) return __LINE__;
+    if (ihRequest(q,3,5,1) || ihRequest(q,4,5,9) || dst[0]!=9) return __LINE__;
+    if (ihRequest(q,2,0x3412,0)!=2 || dst[0]!=18 || dst[1]!=52 || dst[2]!=9) return __LINE__;
+    if (ihRequest(q,4,5,8)!=4 || dst[0]!=5 || dst[1] || dst[2] || dst[3]!=8 || dst[4]!=9) return __LINE__;
+    if (ihRequest(q,4,5,1)!=4 || dst[2] || dst[3]!=1) return __LINE__;
+    if (ihInput(p,32,32,7,2)!=0xabcd123400050103ULL) return __LINE__;
+    if (ihInput(p,16,32,7,2) || ihInput(p,17,32,8,2) || ihInput(p,32,31,7,2)) return __LINE__;
+    if (ihInput(p,17,32,7,1) || ihInput(p,17,32,7,6)) return __LINE__;
+    data[15]=3;
+    if (ihInput(p,17,32,7,2)) return __LINE__;
+    data[15]=1;
+    if (ihInput(p,17,32,7,2)!=258) return __LINE__;
+    data[3]=3; data[16]=0;
+    if (ihInput(p,17,32,7,2)!=0x0403020100000003ULL) return __LINE__;
+    data[15]=0;
+    if (ihInput(p,17,32,7,2)!=2) return __LINE__;
+    data[0]=16;
+    if (ihInput(p,17,32,7,2)) return __LINE__;
+    data[0]=0;
+    if (ihInput(p,1,32,7,2) || ihInput(p,2,32,7,2)!=1 || ihInput(p,32,32,7,2)!=1) return __LINE__;
+    return 0;
+}

@@ -1,0 +1,114 @@
+import PadHidPlan
+system implements XpsIo
+# HID over I2C 1.00 subset. All spans backed, stable and nonwrapping,
+# LE unaligned accesses. Caller owns ACPI discovery, I2C transfers, IRQ,
+# reset sequencing, HID parsing and touch-mode feature negotiation.
+# Accept exactly the 30-byte descriptor. Require nonzero report, input,
+# command and data registers. Output registers and identity not consumed.
+# Returns maximum input read size (including length), zero rejects.
+proc ihAdmit p n
+local v size
+if n != 30 goto bad
+v = load32 p 0
+if v != 16777246 goto bad
+v = load16 p 4
+if v == 0 goto bad
+if 4096 < v goto bad
+v = load16 p 6
+if v == 0 goto bad
+v = load16 p 8
+if v == 0 goto bad
+size = load16 p 10
+if size < 12 goto bad
+if 4096 < size goto bad
+v = load16 p 16
+if v == 0 goto bad
+v = load16 p 18
+if v == 0 goto bad
+v = load32 p 26
+if v != 0 goto bad
+return size
+bad:
+return 0
+end
+
+# Write prefix for descriptor reads (op 0, follow by repeated-start
+# read of 30 or wReportDescLength), RESET (1), SET_POWER ON (8).
+# Supply descriptor address, wReportDescRegister or wCommandRegister
+# respectively. Returns write byte count or zero without touching dst.
+proc ihRequest dst cap reg op
+if 65535 < reg goto bad
+if cap < 2 goto bad
+if op == 0 goto address
+if cap < 4 goto bad
+if op == 1 goto command
+if op != 8 goto bad
+command:
+store16 dst reg
+store8 dst 0 2
+store8 dst op 3
+return 4
+address:
+store16 dst reg
+return 2
+bad:
+return 0
+end
+
+# Interrupt input read (no register prefix). n actual bytes <= admitted
+# maximum. Zero length reset=1 even with pad. Other invalid=0. Ignore
+# bytes beyond declared size only. Trusted parsed parallel layout:
+# nonzero ID, slots 1..5 x [confidence:1 tip:1 ID:6, X:u16, Y:u16],
+# scan time:u16, count:u8, button1 low bit. First count records valid.
+# No hybrid continuation. First confident tip wins. Raw absolute sample:
+# bits 0..7 status (2 no tip, 3 tip), bit8 button, bits16..23 contact ID,
+# bits32..47 X and 48..63 Y. Caller maps logical ranges and tracks IDs.
+proc ihInput p n maximum rid slots
+local v bytes tail left button ptr flags xy ident
+if n < 2 goto bad
+if maximum < n goto bad
+v = load16 p 0
+if v == 0 goto reset
+if n < v goto bad
+if slots == 0 goto bad
+if 5 < slots goto bad
+bytes = slots * 5
+bytes = bytes + 7
+if v != bytes goto bad
+if rid == 0 goto bad
+v = load8 p 2
+if v != rid goto bad
+tail = p + bytes
+v = tail - 2
+left = load8 v 0
+if slots < left goto bad
+button = load8 v 1
+button = button & 1
+button = button << 8
+ptr = p + 3
+# cut scan ptr left button
+scan:
+if left == 0 goto up
+flags = load8 ptr 0
+v = flags & 3
+if v == 3 goto found
+ptr = ptr + 5
+left = left - 1
+goto scan
+found:
+xy = load32 ptr 1
+xy = xy << 32
+ident = flags >> 2
+ident = ident << 16
+v = xy | ident
+v = v | button
+v = v | 3
+return v
+up:
+v = button | 2
+return v
+reset:
+return 1
+bad:
+return 0
+end

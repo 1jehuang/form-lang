@@ -13,8 +13,10 @@ import sys
 import tempfile
 
 if __package__:
+    from . import platform_io
     from . import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 else:
+    import platform_io
     import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 
 # The guest comparison is not an installability verdict. These limits hold
@@ -271,10 +273,15 @@ def runtime(data):
     return _records(data, b'RUNTIME ', RUNTIME)
 
 
+def protocols(data):
+    return _records(data, b'IO ', platform_io.VECTORS)
+
+
 # Only empty mount points and test directories. No synthetic device nodes,
 # expected data files, host state or other substitutes for kernel behavior.
 POINTS = ('/sys', '/proc', '/run', '/newroot')
 PROBES = {
+    'protocols': (platform_io.observer, (), protocols, platform_io.VECTORS),
     'abi': (efi_kernel.observer, POINTS, records, dict.fromkeys(KEYS, 0) | {'pid': 1}),
     'mounts': (efi_kernel.mount_observer, POINTS, mounts, MOUNTS),
     'sockets': (efi_kernel.socket_observer, ('/tmp', *POINTS), sockets, SOCKETS),

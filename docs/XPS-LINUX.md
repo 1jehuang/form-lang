@@ -31,6 +31,35 @@ and cannot boot the installed system as writable. A working VM does not
 supply hardware support for the physical NVMe controller, Intel graphics,
 I²C touchpad, Wi-Fi, audio, suspend or multicore power management.
 
+## Hardware protocol code in the comparison
+
+The `protocols` case builds a freestanding library from
+[XpsIo.form](../scripts/xps/XpsIo.form) and checks the same code bytes in
+both guests. It does **not** connect any of those routines to the laptop.
+No assembly driver, firmware, host kernel module or device access is part
+of this library. The independent C caller supplies memory images, checks
+results and writes the ordered records. It is a test, not part of the proof.
+
+| Units | Implemented boundary | What a physical caller still owes |
+| --- | --- | --- |
+| CoreMap, CorePark | Parse enabled LAPIC and x2APIC IDs, coordinate parking and release of up to 64 CPUs, check topology on resume | Trusted ACPI bytes, serialized BSP, real AP acknowledgements, device drain, power entry and wake |
+| NvmIdentify, NvmIo | NVMe 1.4 queue geometry, active namespace format, 64-bit LBA and one/two-page PRPs for reads, writes and flush, completion phase/ID/status | Controller ownership, queues and controller readiness, coherent DMA, doorbells, errors and recovery |
+| PadBus, PadHid | [LPSS FIFO state](../scripts/xps/PadBus.md), HID-over-I²C register requests, descriptor checks and confident contacts for one specified packed layout | Address, timing, bus transport, interrupt handling and matching report layout |
+| IntelBlt | Linear XRGB8888 black fill batch on the documented Xe2/Xe3 command interface | Qualified engine, mapped buffers, submission, synchronization and scanout |
+| WlanData | Ordinary and QoS data frames to/from Ethernet II, infrastructure mode only | Associated MAC, receiver policy and protection, firmware, RF and hardware transport |
+| HdaRoute, HdaPcm | Direct HDA analog output verbs and matched responses, stereo 48 kHz PCM16 descriptor ring and refill decisions | Qualified codec path, DMA, timing, interrupts and actual output |
+
+The 29 integer SysV procedures operate on borrowed, stable, backed buffers.
+See the individual modules for the preconditions, encodings and failure
+results. The Form plans bind the implemented branches and effects; 11
+laws cover specific observations, not arbitrary hardware behavior. The
+machine checker discharges 941 linked propositions over 14,643 bytes,
+separate from the 1,065 work rows. The caller verifies those bytes again
+after the final link. For the negative tests run
+`python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
+module while retaining the approved plans, and change the first instruction
+of the linked image independently. Only the specific proof failures count.
+
 ## Reproduce without a host reboot
 
 From a trusted checkout on x86-64 Arch, as an ordinary user:

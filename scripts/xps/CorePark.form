@@ -1,0 +1,149 @@
+import CoreParkPlan
+system implements XpsIo
+# CorePark v1. Serialized BSP only. Backed disjoint aligned nonwrapping u64 arrays.
+# s[0..5] initially zero: phase (0 RUN 1 PARK 2 SLEEP 3 RELEASE), epoch,
+# enabled count, saved map address, participant count including BSP, AP ack mask.
+# Map[0] BSP slot, [1..n] uid<<32 | apic. Checked unique CoreMap required.
+# Caller retains immutable saved map until RUN. No epoch reset while messages survive.
+# Freeze submissions before begin and through RUN. DMA/device counts must be
+# authoritative and remain drained. Return new epoch or zero. Others return 1/0.
+proc pmBegin s n saved dma devices
+local v e
+v = load64 s
+if v != 0 goto bad
+if dma != 0 goto bad
+if devices != 0 goto bad
+if n == 0 goto bad
+if 64 < n goto bad
+if saved == 0 goto bad
+v = load64 saved
+if v == 0 goto bad
+if n < v goto bad
+e = load64 s 8
+e = e + 1
+if e == 0 goto bad
+store64 s e 8
+store64 s n 16
+store64 s saved 24
+store64 s 1 32
+store64 s 0 40
+store64 s 1
+return e
+bad:
+return 0
+end
+
+# Authenticated AP messages only. Bit slot-1 includes bit 63 for slot 64.
+# kind 1 confirms parked, 3 confirms running and fences late parks of this epoch.
+proc pmAck s epoch kind slot identity
+local v n saved off ptr shift bit mask hit count
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s
+if v != kind goto bad
+v = kind & 1
+if v == 0 goto bad
+if slot == 0 goto bad
+n = load64 s 16
+if n < slot goto bad
+saved = load64 s 24
+v = load64 saved
+if v == slot goto bad
+off = slot << 3
+ptr = saved + off
+v = load64 ptr
+if v != identity goto bad
+shift = slot - 1
+bit = 1 << shift
+mask = load64 s 40
+hit = mask & bit
+if hit != 0 goto bad
+count = load64 s 32
+count = count + 1
+mask = mask | bit
+store64 s mask 40
+store64 s count 32
+return 1
+bad:
+return 0
+end
+
+proc pmSleep s epoch dma devices
+local v n
+if dma != 0 goto bad
+if devices != 0 goto bad
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s
+if v != 1 goto bad
+n = load64 s 16
+v = load64 s 32
+if v != n goto bad
+store64 s 2
+return 1
+bad:
+return 0
+end
+
+# Cancel PARK or failed sleep entry only, never bypass topology check after wake.
+# Broadcast RELEASE to ALL APs including unconfirmed park requests.
+proc pmAbort s epoch
+local v
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s
+if v == 0 goto bad
+if 2 < v goto bad
+store64 s 1 32
+store64 s 0 40
+store64 s 3
+return 1
+bad:
+return 0
+end
+
+# Fresh checked map. On mismatch remain in SLEEP, fail closed.
+proc pmResume s epoch n fresh
+local v saved left a b
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s
+if v != 2 goto bad
+v = load64 s 16
+if v != n goto bad
+if fresh == 0 goto bad
+saved = load64 s 24
+left = n + 1
+# cut scan s saved fresh left
+scan:
+a = load64 saved
+b = load64 fresh
+if a != b goto bad
+if left == 1 goto done
+saved = saved + 8
+fresh = fresh + 8
+left = left - 1
+goto scan
+done:
+store64 s 1 32
+store64 s 0 40
+store64 s 3
+return 1
+bad:
+return 0
+end
+
+proc pmFinish s epoch
+local v n
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s
+if v != 3 goto bad
+n = load64 s 16
+v = load64 s 32
+if v != n goto bad
+store64 s 0
+return 1
+bad:
+return 0
+end

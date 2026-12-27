@@ -1,0 +1,69 @@
+import NvmIdentifyPlan
+system implements XpsIo
+# NVMe Base 1.4b Identify, PCIe physical NVM controller only. Caller binds
+# successful EFI_NVM_EXPRESS_PASS_THRU Identify CNS 01 and CNS 00 for
+# this active NSID to the same controller as niqQueues. Stable, backed,
+# nonwrapping little endian RAM, exact lengths. Not a conformance test.
+# Require standard SQES/CQES, MDTS 0 (unlimited) or 1..19 (2..524288
+# minimum pages, at least 4 KiB with MPSMIN zero, fits 32-bit bytes).
+# NSZE is an LBA count, read via load64 ns only on success, not byte size.
+proc niqSize ctrl clen ns nlen nsid
+local v nn count capacity last fmt ptr
+if clen != 4096 goto bad
+if nlen != 4096 goto bad
+if ctrl == 0 goto bad
+if ns == 0 goto bad
+if nsid == 0 goto bad
+v = load32 ctrl 80
+if v != 66560 goto bad
+v = load16 ctrl 512
+if v != 17510 goto bad
+v = load8 ctrl 77
+if 19 < v goto bad
+nn = load32 ctrl 516
+if nn == 4294967295 goto bad
+if nn < nsid goto bad
+count = load64 ns
+capacity = load64 ns 8
+if capacity == 0 goto bad
+if count < capacity goto bad
+v = load64 ns 16
+if capacity < v goto bad
+last = load8 ns 25
+if 15 < last goto bad
+fmt = load8 ns 26
+if last < fmt goto bad
+v = load8 ns 29
+if v != 0 goto bad
+ptr = fmt << 2
+ptr = ns + ptr
+v = load32 ptr 128
+# Allow RP bits 25:24, reject nonzero MS and reserved high bits.
+v = v & 4244635647
+if v == 589824 goto small
+if v != 786432 goto bad
+return 4096
+small:
+return 512
+bad:
+return 0
+end
+
+# NVMe Base 1.4b CAP and VS snapshots. Depth 64 contiguous queues,
+# 4 KiB pages, NVM CSS, DSTRD <= 8 so QID 0 and 1 doorbells fit
+# second 4 KiB BAR page. Mapping, queue allocation and readiness external.
+proc niqQueues cap vs
+local v high stride
+if vs != 66560 goto bad
+v = cap & 65535
+if v < 63 goto bad
+high = cap >> 32
+v = high & 983072
+if v != 32 goto bad
+stride = high & 15
+if 8 < stride goto bad
+v = 4 << stride
+return v
+bad:
+return 0
+end

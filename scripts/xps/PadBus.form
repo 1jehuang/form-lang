@@ -1,0 +1,123 @@
+import PadBusPlan
+system implements XpsIo
+# ABI and hardware preconditions in PadBus.md
+proc pbiReset s nw nr budget
+local total
+store64 s 0 8
+store64 s 0 16
+store64 s 0 24
+store64 s 0 32
+store64 s nw 40
+store64 s nr 48
+store64 s budget 56
+if 64 < nw goto invalid
+if 4096 < nr goto invalid
+total = nw + nr
+if total == 0 goto invalid
+if budget == 0 goto invalid
+store64 s 1
+return 1
+invalid:
+store64 s 5
+return 5
+end
+
+proc pbiPump s raw tx rx
+local phase ticks err nw nr sent issued got i ptr b slots cmd
+store64 s 0 8
+phase = load64 s
+if phase != 1 goto terminal
+err = raw & 64
+if err != 0 goto abort
+err = raw & 2219
+if err != 0 goto bad
+if 4095 < raw goto bad
+if 16 < tx goto bad
+if 16 < rx goto bad
+ticks = load64 s 56
+if ticks == 0 goto timeout
+ticks = ticks - 1
+store64 s ticks 56
+issued = load64 s 24
+got = load64 s 32
+err = issued - got
+if err < rx goto bad
+sent = load64 s 16
+err = err - rx
+err = err + sent
+if err < tx goto bad
+i = 0
+# cut drain s raw tx rx issued got i
+drain:
+if i == rx goto ready
+ptr = s + i
+b = load8 ptr 128
+ptr = s + got
+store8 ptr b 208
+got = got + 1
+i = i + 1
+goto drain
+ready:
+store64 s got 32
+nw = load64 s 40
+nr = load64 s 48
+sent = load64 s 16
+err = raw & 512
+if err == 0 goto start
+if tx != 0 goto bad
+if sent != nw goto bad
+if got != nr goto bad
+store64 s 2
+return 2
+start:
+slots = 16 - tx
+i = 0
+# cut fill s slots i sent issued got nw nr
+fill:
+if i == slots goto done
+if sent == nw goto reads
+ptr = s + sent
+cmd = load8 ptr 64
+sent = sent + 1
+if sent != nw goto emit
+if nr != 0 goto emit
+cmd = cmd | 512
+goto emit
+reads:
+if issued == nr goto done
+err = issued - got
+if err == 16 goto done
+# cut request s slots i sent issued got nw nr
+request:
+cmd = 256
+if nw == 0 goto plain
+if issued != 0 goto plain
+cmd = cmd | 1024
+plain:
+issued = issued + 1
+if issued != nr goto emit
+cmd = cmd | 512
+# cut emit s slots i sent issued got nw nr cmd
+emit:
+ptr = i * 4
+ptr = s + ptr
+store32 ptr cmd 144
+i = i + 1
+goto fill
+done:
+store64 s i 8
+store64 s sent 16
+store64 s issued 24
+return 1
+abort:
+store64 s 3
+return 3
+timeout:
+store64 s 4
+return 4
+bad:
+store64 s 5
+return 5
+terminal:
+return phase
+end

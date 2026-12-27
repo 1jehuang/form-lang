@@ -1,0 +1,79 @@
+import IntelBltPlan
+system implements XpsIo
+# Xe2 Lunar Lake / Xe3 Panther Lake BCS supporting XY_FAST_COLOR_BLT.
+# Linux 2687c848e578 drivers/gpu/drm/xe/xe_migrate.c emit_clear_main_copy,
+# instructions/xe_gpu_commands.h: type 2, opcode 0x44, depth 2, length 14.
+# xe_mocs.c get_mocs_settings: require UC index 3 at 27:24. System RAM bit 31.
+# instructions/xe_mi_commands.h: MI_BATCH_BUFFER_END then MI_NOOP padding.
+# Caller supplies disjoint backed nonwrapping CPU spans. Immutable certificate
+# (5 u64: GPU VA, mapped bytes, width, height, pitch) from trusted allocator
+# attests writable, linear uncompressed XRGB8888 in this VM, distinct from batch.
+# No mapping verification, submission, synchronization or display programming.
+# Full width black rectangle [y,y+rows), rebased at page aligned byte offset.
+# Returns 72 bytes or zero with output unchanged. Only lower 47-bit GPU VAs.
+proc xbClear out cap cert len y rows
+local base bytes width height pitch tmp addr upper dims stride
+if cap < 72 goto bad
+if len < 40 goto bad
+if out < 8 goto bad
+if cert < 8 goto bad
+tmp = out & 7
+if tmp != 0 goto bad
+tmp = cert & 7
+if tmp != 0 goto bad
+base = load64 cert 0
+bytes = load64 cert 8
+width = load64 cert 16
+height = load64 cert 24
+pitch = load64 cert 32
+if base < 4096 goto bad
+if 0x800000000000 < base goto bad
+tmp = base & 4095
+if tmp != 0 goto bad
+if 0x4000000 < bytes goto bad
+tmp = base + bytes
+if 0x800000000000 < tmp goto bad
+if width < 16 goto bad
+if 4096 < width goto bad
+tmp = width * 4
+if pitch != tmp goto bad
+tmp = pitch & 63
+if tmp != 0 goto bad
+if 4096 < height goto bad
+tmp = pitch * height
+if bytes < tmp goto bad
+if height < y goto bad
+if rows < 1 goto bad
+tmp = height - y
+if tmp < rows goto bad
+tmp = pitch * y
+addr = base + tmp
+tmp = addr & 4095
+if tmp != 0 goto bad
+upper = addr >> 32
+tmp = rows << 16
+dims = tmp | width
+tmp = pitch - 1
+stride = tmp | 0x3000000
+store32 out 0x5110000e 0
+store32 out stride 4
+store32 out 0 8
+store32 out dims 12
+store32 out addr 16
+store32 out upper 20
+store32 out 0x80000000 24
+store32 out 0 28
+store32 out 0 32
+store32 out 0 36
+store32 out 0 40
+store32 out 0 44
+store32 out 0 48
+store32 out 0 52
+store32 out 0 56
+store32 out 0 60
+store32 out 0x5000000 64
+store32 out 0 68
+return 72
+bad:
+return 0
+end

@@ -1,0 +1,102 @@
+import XpsWords
+
+def Plan_ihAdmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let nonzero := fun (offset : V) (next : R) =>
+    read16 p offset (fun (field : V) => eq field z bad next);
+  let limit := lit 0x1000;
+  let input := read16 p (lit 0xa) (fun (size : V) =>
+    lt size (lit 0xc) bad (lt limit size bad
+      (nonzero (lit 0x10) (nonzero (lit 0x12)
+        (read32 p (lit 0x1a) (fun (reserved : V) => eq reserved z (ret size) bad))))));
+  let report := read16 p (lit 0x4) (fun (len : V) =>
+    eq len z bad (lt limit len bad (nonzero (lit 0x6) (nonzero (lit 0x8) input))));
+  eq n (lit 0x1e) (read32 p z (fun (header : V) =>
+    eq header (lit 0x100001e) report bad)) bad
+
+def Plan_ihRequest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dst cap reg op : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let two := lit 0x2;
+  let four := lit 0x4;
+  let cmd := write16 dst z reg (write8 dst two z (write8 dst (lit 0x3) op (ret four)));
+  lt (lit 0xffff) reg bad (lt cap two bad (eq op z (write16 dst z reg (ret two))
+    (lt cap four bad (eq op (lit 0x1) cmd (eq op (lit 0x8) cmd bad)))))
+
+def Plan_ihInput (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (p n maximum rid slots : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let five := lit 0x5;
+  let bytes := plus (mul slots five) (lit 0x7);
+  let addr := sat (plus p bytes) two;
+  let contacts := read8 addr z (fun (count : V) => lt slots count bad
+    (read8 addr one (fun (button : V) =>
+      scan (plus p (lit 0x3)) count (shl (band button one) (lit 0x8)))));
+  let checkid := eq rid z bad (read8 p two (fun (id : V) => eq id rid contacts bad));
+  lt n two bad (lt maximum n bad (read16 p z (fun (len : V) =>
+    eq len z (ret one) (lt n len bad (eq slots z bad (lt five slots bad
+      (eq len bytes checkid bad)))))))
+
+def Plan_ihInput_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (ptr left button : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let next := scan (plus ptr (lit 0x5)) (sat left one) button;
+  eq left z (ret (bor button two)) (read8 ptr z (fun (flags : V) =>
+    eq (band flags three) three (read32 ptr one (fun (xy : V) =>
+      let coords := shl xy (lit 0x20);
+      let id := shl (shr flags two) (lit 0x10);
+      ret (bor (bor (bor coords id) button) three))) next))
+
+# Zero remaining contacts: assume only equality reflexivity. No slot
+# reads or recursion are needed, and the button is retained on release.
+def IhRelease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op bor : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (ptr button : V) (P : R -> Prop)
+    (refl : forall (x : V) (yes no : R), P yes -> P (eq x x yes no)),
+  P (ret (bor button (lit 0x2))) ->
+  P (Plan_ihInput_scan V R lit ret eq lt
+    op op op op op bor op op op read read read read read read
+    write write write write scan ptr (lit 0x0) button)
+
+theorem ihRelease : IhRelease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op bor : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (ptr button : V) (P : R -> Prop)
+    (refl : forall (x : V) (yes no : R), P yes -> P (eq x x yes no)) (h : P (ret (bor button (lit 0x2)))) =>
+  refl (lit 0x0) (ret (bor button (lit 0x2)))
+    (read ptr (lit 0x0) (fun (flags : V) =>
+      eq (op flags (lit 0x3)) (lit 0x3)
+        (read ptr (lit 0x1) (fun (xy : V) =>
+          ret (bor (bor (bor (op xy (lit 0x20))
+            (op (op flags (lit 0x2)) (lit 0x10))) button) (lit 0x3))))
+        (scan (op ptr (lit 0x5)) (op (lit 0x0) (lit 0x1)) button))) h

@@ -1,0 +1,69 @@
+import XpsWords
+def Plan_hdFormat (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (channels bits : V) : R :=
+  let bad := ret (lit 0x0);
+  eq channels (lit 0x2) (eq bits (lit 0x10) (ret (lit 0x11)) bad) bad
+
+def Plan_hdBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (jumpfill : V -> V -> V -> R) (dst table capacity pcm size : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let start := jumpfill dst pcm (lit 0x4);
+  let separate := lt pcm (plus table (lit 0x80))
+    (lt table (plus pcm (lit 0x4000)) fail start) start;
+  let aligned := eq (band (bor table pcm) (lit 0x7f)) z separate fail;
+  let bounded := lt (lit 0xffffff80) table fail (lt (lit 0xffffc000) pcm fail aligned);
+  let present := eq table z fail (eq pcm z fail bounded);
+  let spans := lt capacity (lit 0x80) fail (lt size (lit 0x4000) fail present);
+  eq dst z fail (lt (lit 0xffffffffffffff80) dst fail spans)
+
+def Plan_hdBuild_fill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (jumpfill : V -> V -> V -> R) (cursor addr left : V) : R :=
+  let n := sat left (lit 0x1);
+  let next := jumpfill (plus cursor (lit 0x10)) (plus addr (lit 0x1000)) n;
+  write64 cursor (lit 0x0) addr (write32 cursor (lit 0x8) (lit 0x1000)
+    (write32 cursor (lit 0xc) (lit 0x1) (eq n (lit 0x0) (ret (lit 0x4)) next)))
+
+def Plan_hdRefill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (prev now : V) : R :=
+  let fail := ret (lit 0x5);
+  let mask := lit 0x3fff;
+  let delta := band (sat (plus now (lit 0x4000)) prev) mask;
+  let a := shr prev (lit 0xc);
+  let b := shr now (lit 0xc);
+  lt mask prev fail (lt mask now fail (lt (lit 0x1000) delta fail
+    (eq a b (ret (lit 0x0)) (ret (plus a (lit 0x1))))))
+
+# Every fill step writes address, 4096 bytes and IOC before stopping or advancing both strides.
+def HdPeriod : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (jumpfill : V -> V -> V -> R) (cursor addr left : V) (P : R -> Prop),
+  P (write64 cursor (lit 0x0) addr (write32 cursor (lit 0x8) (lit 0x1000)
+    (write32 cursor (lit 0xc) (lit 0x1)
+      (eq (sat left (lit 0x1)) (lit 0x0) (ret (lit 0x4))
+        (jumpfill (plus cursor (lit 0x10)) (plus addr (lit 0x1000)) (sat left (lit 0x1))))))) ->
+  P (Plan_hdBuild_fill V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 jumpfill cursor addr left)
+theorem hdPeriod : HdPeriod := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (jumpfill : V -> V -> V -> R) (cursor addr left : V) (P : R -> Prop)
+  (h : P (write64 cursor (lit 0x0) addr (write32 cursor (lit 0x8) (lit 0x1000)
+    (write32 cursor (lit 0xc) (lit 0x1)
+      (eq (sat left (lit 0x1)) (lit 0x0) (ret (lit 0x4))
+        (jumpfill (plus cursor (lit 0x10)) (plus addr (lit 0x1000)) (sat left (lit 0x1)))))))) => h
