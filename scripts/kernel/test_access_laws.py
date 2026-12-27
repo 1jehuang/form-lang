@@ -109,6 +109,18 @@ class AccessLaws(unittest.TestCase):
         self.check_law('LoanMiddle', 'lmCounterexample',
                        ('LoanMiddle', 'srStore lmRam zero eight zero', 'srStore lmRam zero eight one'))
 
+    def test_loan_grant_last_byte(self):
+        self.check_law('LoanPermission', 'lpObserve',
+                       ('LoanPermission', 'Lt i eight -> SrOutside (add j i) a n',
+                        'Lt i seven -> SrOutside (add j i) a n'))
+
+    def test_loan_boot_cut(self):
+        # The property only starts at publication. Rewinding by the
+        # length of the boot prefix is not a valid splice.
+        self.check_law('LoanResident', 'lhCut',
+                       ('LoanResident', 'P (shFinal (spRun s (add n i) start)) :=',
+                        'P (shFinal (spRun s n start)) :='))
+
     def test_loan_row_position(self):
         self.check_law('LoanPlacement', 'wpAt',
                        ('LoanPlacement', '(sgIn b l a r) (add (wpCount l) i)',
