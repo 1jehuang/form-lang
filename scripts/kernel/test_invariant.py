@@ -133,7 +133,10 @@ class InvariantAdmission(unittest.TestCase):
                  'ArchResource_platformUname ArchResource_fxTime ArchResource_fxCheck '
                  'ArchFlow_platformUname ArchFlow_fxTime ArchFlow_fxCheck ArchFlow_localStop '
                  'ArchFlow_localShutdown ArchFlow_loanAllow ArchFlow_loanTake ArchFlow_loanDrop '
-                 'ArchFlow_loanCarrier').split()
+                 'ArchFlow_loanCarrier ArchResult_pgEntry ArchFlow_pgLimit ArchFlow_pgTake '
+                 'ArchFlow_pgWalk ArchFlow_pgWalk_step ArchFlow_pgPermitted ArchFlow_pgFill '
+                 'ArchFlow_pgBytes ArchFlow_pgBytes_scan ArchFlow_pgBytes_rights ArchFlow_pgBytes_transfer '
+                 'ArchFlow_userOk').split()
         lines = {t: f'checked {t} by term\n' for t in terms}
         log = ''.join(lines.values())
         transcript.write_text(log)
@@ -144,7 +147,8 @@ class InvariantAdmission(unittest.TestCase):
                     transcript.write_text(log.replace(lines[term], replacement))
                     self.adapter('Induction', profile, transcript, receipt=True,
                                  reject='missing or repeated term ' + term)
-        for field in ('resource fxTime 1 read', 'external localShutdown LqShutdown', 'flow loanTake LoanTake'):
+        for field in ('resource fxTime 1 read', 'external localShutdown LqShutdown', 'flow loanTake LoanTake',
+                      'flow userOk P_userOk', 'cut pgBytes rights JPBr', 'cut pgWalk step JPWs'):
             with self.subTest(field=field):
                 self.assertEqual(rows.count(field), 1)
                 profile.write_text(rows.replace(field, field + ' Changed'))

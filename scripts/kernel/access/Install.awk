@@ -35,7 +35,7 @@ $0=="BoundWhole.form" { whole=1; next }
 END {
     if (failed) exit 1
     if (!whole || count<2) fail()
-    print "import BoundWhole\nimport AccessInstalled"
+    print "import BoundWhole\nimport KernelAdmission"
     proof=fit(1,count,21)
     expr=tree(1,count)
     dim=expr; gsub("slabPair","add",dim); gsub("u","octets",dim)
@@ -48,8 +48,8 @@ END {
         n=start[i]
         print "  (m" n " : SlabHas u" n " sites" n " octets" n ")"
     }
-    print "  : AgInstalled " expr " (alLit 0x10000c) :="
-    printf "  agStock (imWhole0"
+    print "  : KernelAdmission " expr " (alLit 0x10000c) :="
+    printf "  kiAdmit (imWhole0"
     for (i=1;i<=count;i++) printf " u%s",start[i]
     for (i=1;i<=count;i++) printf " m%s",start[i]
     print ") fitEnd"

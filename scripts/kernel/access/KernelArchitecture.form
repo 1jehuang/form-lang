@@ -1,0 +1,99 @@
+import AccessInduction
+import EdgeRam
+import KernelFetchRunner
+
+# A RAM observation is an eliminator. No extensional equality on maps,
+# proof irrelevance or parametricity assumption is needed.
+def KaState : Type1 := forall (A : Type), (SpMap -> A) -> A
+def kaBox (m : SpMap) : KaState := fun (A : Type) (P : SpMap -> A) => P m
+def kaProject (c : SpConfig) : KaState := kaBox (erRam c)
+def kaBoot (b : Nat) (bytes : NList) (r m w : SpMap) : SpConfig :=
+  spconfig zero nil (spstate r (kfLoad b bytes m) w) no no
+
+def KaStart (b : Nat) (bytes : NList) (m : SpMap) (x : KaState) : Prop :=
+  forall (P : KaState -> Prop), P (kaBox (kfLoad b bytes m)) -> P x
+
+theorem kaStart (b : Nat) (bytes : NList) (r m w : SpMap) :
+    KaStart b bytes m (kaProject (kaBoot b bytes r m w)) :=
+  fun (P : KaState -> Prop) (h : P (kaBox (kfLoad b bytes m))) => h
+
+# An authorized store, or an environmental change off the protected
+# region. The rule is stated independently of instruction translation.
+def KaRule : Type := SpConfig -> Nat -> Nat -> Prop
+def KaFrame (safe : Nat -> Prop) (m r : SpMap) : Prop :=
+  forall (j : Nat), safe j -> Eq Nat (r j) (m j)
+def KaMove (safe : Nat -> Prop) (grant : KaRule) (x y : KaState) : Prop :=
+  forall (R : KaState -> KaState -> Prop),
+    (forall (c : SpConfig) (a n v : Nat), grant c a n ->
+      R (kaProject c) (kaBox (srStore (erRam c) a n v))) ->
+    (forall (m r : SpMap), KaFrame safe m r -> R (kaBox m) (kaBox r)) -> R x y
+
+def KaSeparate (safe : Nat -> Prop) (grant : KaRule) : Prop :=
+  forall (c : SpConfig) (a n : Nat), grant c a n -> forall (j : Nat), safe j -> SrOutside j a n
+def KaKeep (safe : Nat -> Prop) (initial : SpMap) (x : KaState) : Prop := x Prop (KaFrame safe initial)
+
+theorem kaChain (safe : Nat -> Prop) (initial m r : SpMap) (step : KaFrame safe m r)
+    (h : KaFrame safe initial m) : KaFrame safe initial r :=
+  fun (j : Nat) (guard : safe j) => trans Nat (r j) (m j) (initial j) (step j guard) (h j guard)
+
+theorem kaPreserve (safe : Nat -> Prop) (grant : KaRule) (sep : KaSeparate safe grant) (initial : SpMap) :
+    ArchPres KaState (KaMove safe grant) (KaKeep safe initial) :=
+  let I := KaKeep safe initial;
+  fun (x y : KaState) (h : KaMove safe grant x y) =>
+    h (fun (s t : KaState) => I s -> I t)
+      (fun (c : SpConfig) (a n v : Nat) (ok : grant c a n) =>
+        kaChain safe initial (erRam c) (srStore (erRam c) a n v)
+          (fun (j : Nat) (guard : safe j) => srStore_outside (erRam c) j n a v (sep c a n ok j guard)))
+      (kaChain safe initial)
+
+theorem kaInvariant (safe : Nat -> Prop) (grant : KaRule) (sep : KaSeparate safe grant)
+    (b : Nat) (bytes : NList) (m : SpMap) :
+    ArchInv KaState (KaStart b bytes m) (KaMove safe grant) (KaKeep safe (kfLoad b bytes m)) :=
+  let initial := kfLoad b bytes m;
+  let I := KaKeep safe initial;
+  ArchClose KaState (KaStart b bytes m) (KaMove safe grant) I
+    (fun (x : KaState) (h : KaStart b bytes m x) => h I
+      (fun (j : Nat) (guard : safe j) => refl Nat (initial j)))
+    (kaPreserve safe grant sep initial)
+
+# Use the existing raw and interrupt contracts, not a global machine
+# simulation as a premise. The permission proof only concerns the guard.
+def KaAllow (permit : SxPermit) (grant : KaRule) : Prop :=
+  forall (c : SpConfig) (a n : Nat), Lt zero n -> Holds (permit c yes a n) -> grant c a n
+def KaRaw (safe : Nat -> Prop) (raw : SpEval) : Prop := forall (j : Nat), safe j -> SzRaw j raw
+def KaIrq (safe : Nat -> Prop) (irq : SpConfig -> Bit) (env : SpEnv) : Prop :=
+  forall (j : Nat), safe j -> SzIrq j irq env
+
+theorem kaByte (j : Nat) : forall (c : SpConfig), Eq Nat (erRam c j) (szByte j c) :=
+  sxConfigInd (fun (c : SpConfig) => Eq Nat (erRam c j) (szByte j c))
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => refl Nat (sfRam s j))
+
+theorem kaSim (b : Nat) (l : SiImage) (p : LrActions) (tape : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (safe : Nat -> Prop) (grant : KaRule) (allow : KaAllow permit grant)
+    (hr : KaRaw safe raw) (hi : KaIrq safe irq env) :
+    SvSim KaState (KaMove safe grant) kaProject (trMachine b l p permit raw irq env) :=
+  let step := trMachine b l p permit raw irq env;
+  let M := KaMove safe grant;
+  fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+      (e : SvEdge step c q t a k d) (P : KaState -> Prop) (here : P (kaProject c)) (keep : ArchPres KaState M P) =>
+    let m := erRam c;
+    let W := fun (R : KaState -> KaState -> Prop) => forall (z : SpConfig) (x n v : Nat), grant z x n ->
+      R (kaProject z) (kaBox (srStore (erRam z) x n v));
+    let E := fun (R : KaState -> KaState -> Prop) => forall (u r : SpMap), KaFrame safe u r -> R (kaBox u) (kaBox r);
+    let external := fun (r : SpMap) (h : KaFrame safe m r) => keep (kaBox m) (kaBox r)
+      (fun (R : KaState -> KaState -> Prop) (w : W R) (f : E R) => f m r h) here;
+    let back := fun (j : Nat) => symm Nat (m j) (szByte j c) (kaByte j c);
+    erStep b l p tape permit raw irq env c q t a k d e (fun (r : SpMap) => P (kaBox r)) here
+      (fun (x n v : Nat) (pos : Lt zero n) (ok : Holds (permit c yes x n)) =>
+        keep (kaProject c) (kaBox (srStore m x n v))
+          (fun (R : KaState -> KaState -> Prop) (w : W R) (f : E R) => w c x n v (allow c x n pos ok)) here)
+      (fun (u : MeTag) (x : Nat) (xs : NList) =>
+        let r := erAfter (raw c u (cons x xs));
+        external r (fun (j : Nat) (g : safe j) =>
+          trans Nat (r j) (szByte j c) (m j) (hr j g c u x xs) (back j)))
+      (fun (on : Same (irq c) yes) =>
+        let z := szNext c (env c);
+        external (erRam z) (fun (j : Nat) (g : safe j) =>
+          trans Nat (erRam z j) (szByte j z) (m j) (kaByte j z)
+            (trans Nat (szByte j z) (szByte j c) (m j) (hi j g c on) (back j))))

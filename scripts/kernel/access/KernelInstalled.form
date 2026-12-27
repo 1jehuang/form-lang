@@ -1,0 +1,62 @@
+import KernelEvidence
+import KernelReadback
+import KernelPolicy
+
+# An entire history, including costs, branches, asynchronous edges,
+# retries and the terminal state. Neither execution assumes termination.
+def KiRun (b : Nat) (l : SiImage) (p : LrActions) (bytes : NList) (safe : Nat -> Prop) (permit : SxPermit) : Prop :=
+  forall (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+    KaRaw safe raw -> KaIrq safe irq env -> forall (r m w : SpMap),
+    let start := kaBoot b bytes r m w;
+    let step := trMachine b l p permit raw irq env;
+    And (SvPrefixes step (KaResident b l p bytes safe m) start)
+      (forall (n : Nat), Eq SpHistory (spRun (krMachine b l p permit raw irq env) n start) (spRun step n start))
+
+theorem kiHistory (b : Nat) (l : SiImage) (p : LrActions) (bytes : NList) (safe : Nat -> Prop) (permit : SxPermit)
+    (run : forall (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+      KaRaw safe raw -> KaIrq safe irq env -> forall (r m w : SpMap),
+      SvPrefixes (trMachine b l p permit raw irq env) (KaResident b l p bytes safe m) (kaBoot b bytes r m w)) :
+    KiRun b l p bytes safe permit :=
+  fun (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (hr : KaRaw safe raw) (hi : KaIrq safe irq env) (r m w : SpMap) =>
+    let start := kaBoot b bytes r m w;
+    let step := trMachine b l p permit raw irq env;
+    let all := run raw irq env hr hi r m w;
+    @and_intro (SvPrefixes step (KaResident b l p bytes safe m) start)
+      (forall (n : Nat), Eq SpHistory (spRun (krMachine b l p permit raw irq env) n start) (spRun step n start))
+      all (krHistory b l p permit raw irq env bytes safe m start all)
+
+# The supervisor RX interpretation permits ordinary kernel memory.
+# Separately, the userOk interpretation protects arbitrary subsets of
+# private memory, without adding a second guard to the actual scan.
+def KiRx (s : Slab) (b : Nat) : Prop := forall (permit : SxPermit),
+  KiRun b (kiLink s b) (kiTape s) (slabText s) (KaText b (slabText s)) (syPermit b (kiLink s b) permit)
+def KiUser (s : Slab) (b : Nat) : Prop := forall (pool : Nat) (root : KaRoot) (fresh : KaFresh),
+  let l := kiLink s b;
+  let t := kiTape s;
+  let a := slabText s;
+  And (KaDenied b l t pool root fresh)
+    (And (KiRun b l t a (KaText b a) (kaPermit pool root fresh))
+      (forall (safe : Nat -> Prop), KaCovers safe b a -> KaHidden safe -> KiRun b l t a safe (kaPermit pool root fresh)))
+
+def KiSystem (s : Slab) (b : Nat) : Prop := And (KiRx s b) (KiUser s b)
+
+theorem kiSystem (s : Slab) (b : Nat) (e : KiEvidence s b) : KiSystem s b :=
+  let l := kiLink s b;
+  let t := kiTape s;
+  let a := slabText s;
+  let limit := Le (add b (siLength a)) asFloor;
+  e (KiSystem s b) (fun (tape : TmMatch l t) (rest : And (Eq NList (siText l) a) limit) =>
+    rest (KiSystem s b) (fun (text : Eq NList (siText l) a) (fit : limit) =>
+      @and_intro (KiRx s b) (KiUser s b)
+        (fun (permit : SxPermit) => kiHistory b l t a (KaText b a) (syPermit b l permit) (kaRx b l t tape a text permit))
+        (fun (pool : Nat) (root : KaRoot) (fresh : KaFresh) =>
+          let permit := kaPermit pool root fresh;
+          let grant := kaGrant pool root fresh;
+          let run := fun (safe : Nat -> Prop) (cover : KaCovers safe b a) (hidden : KaHidden safe) =>
+            kiHistory b l t a safe permit (fun (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) =>
+              kaRun b l t tape a text permit raw irq env safe cover grant (kaAllows pool root fresh)
+                (kaSeparate pool root fresh safe hidden));
+          let rx := KiRun b l t a (KaText b a) permit;
+          let general := forall (safe : Nat -> Prop), KaCovers safe b a -> KaHidden safe -> KiRun b l t a safe permit;
+          @and_intro (KaDenied b l t pool root fresh) (And rx general) (kaDenied b l t tape pool root fresh)
+            (@and_intro rx general (run (KaText b a) (kaCovers b a) (kaBelow b a fit)) run))))

@@ -1,0 +1,104 @@
+import SystemText
+import NatLin
+
+# Only in-range offsets are observed. The default for nil is immaterial.
+def kfByte : NList -> SpMap := listRec (fun (x : NList) => SpMap)
+  (fun (i : Nat) => zero)
+  (fun (h : Nat) (t : NList) (r : SpMap) => natRec (fun (i : Nat) => Nat) h
+    (fun (i prev : Nat) => r i))
+
+def KfPlaced (b : Nat) (bytes : NList) (m : SpMap) : Prop :=
+  forall (j : Nat), Lt j (siLength bytes) -> Eq Nat (m (add b j)) (kfByte bytes j)
+
+def kfLoad (b : Nat) (bytes : NList) (initial : SpMap) : SpMap := fun (a : Nat) =>
+  pick Nat (leb b a)
+    (pick Nat (leb (succ a) (add b (siLength bytes))) (kfByte bytes (natSub a b)) (initial a))
+    (initial a)
+
+theorem kfOutside (b : Nat) (bytes : NList) (initial : SpMap) (a : Nat)
+    (out : Le b a -> Lt a (add b (siLength bytes)) -> Falsity) :
+    Eq Nat (kfLoad b bytes initial a) (initial a) :=
+  let u := leb b a;
+  let v := leb (succ a) (add b (siLength bytes));
+  let x := kfByte bytes (natSub a b);
+  let y := initial a;
+  let z := pick Nat v x y;
+  let goal := Eq Nat (pick Nat u z y) y;
+  bit_cases u goal (fun (lo : Holds u) => bit_cases v goal
+    (fun (hi : Holds v) => out lo hi goal)
+    (fun (hi : Same v no) => trans Nat (pick Nat u z y) z y (pick_t Nat u z y lo) (pick_f Nat v x y hi)))
+    (pick_f Nat u z y)
+
+theorem kfLoaded (b : Nat) (bytes : NList) (initial : SpMap) : KfPlaced b bytes (kfLoad b bytes initial) :=
+  fun (j : Nat) (lt : Lt j (siLength bytes)) =>
+  let a := add b j;
+  let v := leb (succ a) (add b (siLength bytes));
+  let x := kfByte bytes (natSub a b);
+  let y := initial a;
+  let z := pick Nat v x y;
+  trans Nat (kfLoad b bytes initial a) z (kfByte bytes j)
+    (pick_t Nat (leb b a) z y (le_add_r b j))
+    (trans Nat z x (kfByte bytes j) (pick_t Nat v x y (add_le_add_l (succ j) (siLength bytes) b lt))
+      (congr Nat Nat (kfByte bytes) (natSub a b) j (le_sub_of_add j a b (add_comm j b))))
+
+theorem kfTransfer (b : Nat) (bytes : NList) (m r : SpMap) (h : KfPlaced b bytes m)
+    (e : forall (j : Nat), Lt j (siLength bytes) -> Eq Nat (r (add b j)) (m (add b j))) : KfPlaced b bytes r :=
+  fun (j : Nat) (lt : Lt j (siLength bytes)) =>
+    trans Nat (r (add b j)) (m (add b j)) (kfByte bytes j) (e j lt) (h j lt)
+
+theorem kfMismatch (b : Nat) (bytes : NList) (m : SpMap) (j : Nat) (lt : Lt j (siLength bytes))
+    (bad : Eq Nat (m (add b j)) (kfByte bytes j) -> Falsity) (h : KfPlaced b bytes m) : Falsity :=
+  bad (h j lt)
+
+theorem kfNil (b : Nat) (m : SpMap) : KfPlaced b nil m :=
+  fun (j : Nat) (lt : Lt j zero) => not_succ_le_zero j (Eq Nat (m (add b j)) zero) lt
+
+theorem kfTail (b x : Nat) (t : NList) (m : SpMap) (h : KfPlaced b (cons x t) m) :
+    KfPlaced (succ b) t m :=
+  fun (j : Nat) (lt : Lt j (siLength t)) =>
+    trans Nat (m (add (succ b) j)) (m (succ (add b j))) (kfByte t j)
+      (congr Nat Nat m (add (succ b) j) (succ (add b j)) (siSuccAdd b j)) (h (succ j) lt)
+
+theorem kfCons (b x : Nat) (t : NList) (m : SpMap) (head : Eq Nat (m b) x)
+    (tail : KfPlaced (succ b) t m) : KfPlaced b (cons x t) m :=
+  fun (j : Nat) => nat_cases j (fun (k : Nat) => Lt k (siLength (cons x t)) ->
+    Eq Nat (m (add b k)) (kfByte (cons x t) k))
+    (fun (lt : Lt zero (succ (siLength t))) => head)
+    (fun (k : Nat) (lt : Lt (succ k) (succ (siLength t))) =>
+      trans Nat (m (succ (add b k))) (m (add (succ b) k)) (kfByte t k)
+        (congr Nat Nat m (succ (add b k)) (add (succ b) k)
+          (symm Nat (add (succ b) k) (succ (add b k)) (siSuccAdd b k))) (tail k lt))
+
+def KfPrefix (y : NList) (m : SpMap) (x : NList) : Prop := forall (b : Nat),
+  KfPlaced b (siJoin x y) m -> KfPlaced b x m
+theorem kfPrefix (y : NList) (m : SpMap) : forall (x : NList), KfPrefix y m x :=
+  siListInd (KfPrefix y m) (fun (b : Nat) (h : KfPlaced b y m) => kfNil b m)
+    (fun (x : Nat) (t : NList) (ih : KfPrefix y m t) (b : Nat) (h : KfPlaced b (cons x (siJoin t y)) m) =>
+      kfCons b x t m (h zero holds_yes) (ih (succ b) (kfTail b x (siJoin t y) m h)))
+
+theorem kfCount (b : Nat) : forall (x : NList), Eq Nat (siCount (succ b) x) (succ (siCount b x)) :=
+  siListInd (fun (x : NList) => Eq Nat (siCount (succ b) x) (succ (siCount b x))) (refl Nat (succ b))
+    (fun (x : Nat) (t : NList) (ih : Eq Nat (siCount (succ b) t) (succ (siCount b t))) =>
+      congr Nat Nat succ (siCount (succ b) t) (succ (siCount b t)) ih)
+
+def KfSuffix (y : NList) (m : SpMap) (x : NList) : Prop := forall (b : Nat),
+  KfPlaced b (siJoin x y) m -> KfPlaced (siCount b x) y m
+theorem kfSuffix (y : NList) (m : SpMap) : forall (x : NList), KfSuffix y m x :=
+  siListInd (KfSuffix y m) (fun (b : Nat) (h : KfPlaced b y m) => h)
+    (fun (x : Nat) (t : NList) (ih : KfSuffix y m t) (b : Nat) (h : KfPlaced b (cons x (siJoin t y)) m) =>
+      @eq_subst Nat (siCount (succ b) t) (succ (siCount b t)) (fun (a : Nat) => KfPlaced a y m)
+        (kfCount b t) (ih (succ b) (kfTail b x (siJoin t y) m h)))
+
+def KfAt (m : SpMap) (l : SiImage) (b i : Nat) : Prop :=
+  KfPlaced (siIp b l i) (siBytes (siCode l i)) m
+def KfAll (m : SpMap) (l : SiImage) : Prop := forall (b : Nat),
+  KfPlaced b (siText l) m -> forall (i : Nat), KfAt m l b i
+
+theorem kfFetch (b : Nat) (l : SiImage) (m : SpMap) (h : KfPlaced b (siText l) m) (i : Nat) :
+    KfPlaced (siIp b l i) (siBytes (siCode l i)) m :=
+  siInd (KfAll m) (fun (a : Nat) (empty : KfPlaced a nil m) (j : Nat) => empty)
+    (fun (s : SxSite) (p : SiImage) (ih : KfAll m p) (a : Nat)
+        (all : KfPlaced a (siText (siPush s p)) m) (j : Nat) =>
+      nat_cases j (KfAt m (siPush s p) a)
+        (kfPrefix (siText p) m (siBytes s) a all)
+        (ih (siNext a s) (kfSuffix (siText p) m (siBytes s) a all))) l b h i

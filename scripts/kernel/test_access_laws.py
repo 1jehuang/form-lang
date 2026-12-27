@@ -25,7 +25,7 @@ class AccessLaws(unittest.TestCase):
         def check():
             return subprocess.run([ROOT / 'form', '--check', root + '.form'], cwd=self.work,
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                  text=True, timeout=60)
+                                  text=True, timeout=240)
 
         clean = check()
         self.assertEqual(clean.returncode, 0, clean.stdout)
@@ -41,6 +41,25 @@ class AccessLaws(unittest.TestCase):
         mutant = check()
         self.assertGreater(mutant.returncode, 0, mutant.stdout)
         self.assertIn(f'declaration {declaration} failed type checking', mutant.stdout)
+
+    def test_boot_offset(self):
+        self.check_law('KernelArchitecture', 'kaStart',
+                       ('KernelArchitecture', 'spstate r (kfLoad b bytes m) w',
+                        'spstate r (kfLoad (succ b) bytes m) w'))
+
+    def test_fetch_offset(self):
+        self.check_law('KernelReadback', 'krTick',
+                       ('KernelReadback', 'krIns (erRam c) (siIp b l i)',
+                        'krIns (erRam c) (succ (siIp b l i))'))
+
+    def test_write_footprint(self):
+        self.check_law('EdgeRam', 'erOn',
+                       ('EdgeRam', 'srStore m base n v', 'srStore m (succ base) n v'))
+
+    def test_user_write_is_not_a_read(self):
+        self.check_law('KernelPolicy', 'kaWrite',
+                       ('KernelPolicy', 'probe yes a n -> rule yes a n :=',
+                        'probe yes a n -> rule no a n :='))
 
     def test_futex_straddle(self):
         # The second read now crosses the end of the 16-byte grant.

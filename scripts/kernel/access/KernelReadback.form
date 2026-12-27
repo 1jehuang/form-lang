@@ -1,0 +1,75 @@
+import KernelResident
+
+# Read exactly n consecutive cells. The tape supplies the tag and length,
+# not the contents. This is a proof comparison, not an opcode decoder.
+def krRead (m : SpMap) : Nat -> Nat -> NList :=
+  natRec (fun (n : Nat) => Nat -> NList) (fun (a : Nat) => nil)
+    (fun (n : Nat) (tail : Nat -> NList) (a : Nat) => cons (m a) (tail (succ a)))
+
+theorem krPlaced (m : SpMap) : forall (xs : NList) (a : Nat), KfPlaced a xs m ->
+    Eq NList (krRead m (siLength xs) a) xs :=
+  let P := fun (xs : NList) => forall (a : Nat), KfPlaced a xs m -> Eq NList (krRead m (siLength xs) a) xs;
+  siListInd P (fun (a : Nat) (h : KfPlaced a nil m) => refl NList nil)
+    (fun (x : Nat) (t : NList) (ih : P t) (a : Nat) (h : KfPlaced a (cons x t) m) =>
+      h zero holds_yes (fun (y : Nat) => Eq NList (krRead m (siLength (cons x t)) a) (cons y t))
+        (congr NList NList (cons (m a)) (krRead m (siLength t) (succ a)) t (ih (succ a) (kfTail a x t m h))))
+
+def krIns (m : SpMap) (a : Nat) : SpIns -> SpIns :=
+  spinsRec (fun (u : SpIns) => SpIns)
+    (fun (t : MeTag) (xs : NList) => spins t (krRead m (siLength xs) a))
+
+theorem krExact (m : SpMap) (a : Nat) : forall (u : SpIns), KfPlaced a (kfPayload u) m ->
+    Eq SpIns (krIns m a u) u :=
+  szspinsInd (fun (u : SpIns) => KfPlaced a (kfPayload u) m -> Eq SpIns (krIns m a u) u)
+    (fun (t : MeTag) (xs : NList) (h : KfPlaced a xs m) =>
+      congr NList SpIns (spins t) (krRead m (siLength xs) a) xs (krPlaced m xs a h))
+
+def krMachine (b : Nat) (l : SiImage) (p : LrActions) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) : SpStep :=
+  fun (c : SpConfig) => spMachine (fun (i : Nat) => krIns (erRam c) (siIp b l i) (trFetch l p i))
+    (trEval l p (siIp b l) permit raw) irq env c
+
+theorem krTick (b : Nat) (l : SiImage) (p : LrActions) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (bytes : NList) (safe : Nat -> Prop) (m : SpMap) :
+    forall (c : SpConfig), KaResident b l p bytes safe m c ->
+      Eq SpTick (krMachine b l p permit raw irq env c) (trMachine b l p permit raw irq env c) :=
+  let G := fun (c : SpConfig) => Eq SpTick (krMachine b l p permit raw irq env c) (trMachine b l p permit raw irq env c);
+  sxConfigInd (fun (c : SpConfig) => KaResident b l p bytes safe m c -> G c)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (end bad : Bit) =>
+      let c := spconfig pc stack s end bad;
+      let r := erRam c;
+      let ins := trFetch l p pc;
+      let tick := fun (u : SpIns) => spMachine (fun (i : Nat) => u) (trEval l p (siIp b l) permit raw) irq env c;
+      let placed := forall (i : Nat), KfPlaced (siIp b l i) (kfPayload (trFetch l p i)) r;
+      fun (h : KaResident b l p bytes safe m c) => h (G c)
+        (fun (frame : KaFrame safe (kfLoad b bytes m) r) (both : And (KfPlaced b bytes r) placed) =>
+          both (G c) (fun (code : KfPlaced b bytes r) (at : placed) =>
+            congr SpIns SpTick tick (krIns r (siIp b l pc) ins) ins (krExact r (siIp b l pc) ins (at pc)))))
+
+# Prefixes on the original run suffice: after a nonidle tick, dropping
+# the first edge shifts every remaining prefix witness by one.
+theorem krRuns (r s : SpStep) (P : SpConfig -> Prop)
+    (same : forall (c : SpConfig), P c -> Eq SpTick (r c) (s c)) :
+    forall (n : Nat) (c : SpConfig), SvPrefixes s P c -> Eq SpHistory (spRun r n c) (spRun s n c) :=
+  let M := fun (n : Nat) => forall (c : SpConfig), SvPrefixes s P c -> Eq SpHistory (spRun r n c) (spRun s n c);
+  natInd M (fun (c : SpConfig) (h : SvPrefixes s P c) => refl SpHistory (spEnd c))
+    (fun (n : Nat) (ih : M n) (c : SpConfig) (h : SvPrefixes s P c) =>
+      let run := fun (step : SpStep) (j : Nat) => spTickRec (fun (u : SpTick) => SpHistory) (spEnd c)
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c q t a k (spRun step j d));
+      let rest := fun (u : SpTick) => forall (j : Nat), P (shFinal (run s j u));
+      let eq := fun (u : SpTick) => Eq SpHistory (run r n u) (run s n u);
+      let tail := spTickInd (fun (u : SpTick) => rest u -> eq u)
+        (fun (w : rest spIdle) => refl SpHistory (spEnd c))
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (w : rest (spEdge q t a k d)) =>
+          congr SpHistory SpHistory (spMore c q t a k) (spRun r n d) (spRun s n d) (ih d w))
+        (s c) (fun (j : Nat) => h (succ j));
+      trans SpHistory (run r n (r c)) (run r n (s c)) (run s n (s c))
+        (congr SpTick SpHistory (run r n) (r c) (s c) (same c (h zero))) tail)
+
+theorem krHistory (b : Nat) (l : SiImage) (p : LrActions) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (bytes : NList) (safe : Nat -> Prop) (m : SpMap)
+    (start : SpConfig) (all : SvPrefixes (trMachine b l p permit raw irq env) (KaResident b l p bytes safe m) start)
+    (n : Nat) : Eq SpHistory (spRun (krMachine b l p permit raw irq env) n start)
+      (spRun (trMachine b l p permit raw irq env) n start) :=
+  krRuns (krMachine b l p permit raw irq env) (trMachine b l p permit raw irq env) (KaResident b l p bytes safe m)
+    (krTick b l p permit raw irq env bytes safe m) n start all

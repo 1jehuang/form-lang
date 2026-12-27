@@ -1,0 +1,103 @@
+import KernelResident
+import AccessRam
+import AccessProducer
+import AccessEntryBound
+
+# Interpret the real userOk flow at the pre-state of this instruction.
+# One root and byte map per check, not an unrelated snapshot for each
+# page. The root and allocation replies may change at the next edge.
+def KaRoot : Type := SpConfig -> Nat
+def KaFresh : Type := SpConfig -> AgAlloc
+def kaRoots (root : KaRoot) (c : SpConfig) : Nat -> Nat := fun (i : Nat) => root c
+def kaSnapshot (c : SpConfig) : BmRam := fun (i : Nat) => erRam c
+def kaScan (pool : Nat) (root : KaRoot) (fresh : KaFresh) (c : SpConfig) : Ao :=
+  bmSystem aeEntry pool (kaRoots root c) (kaSnapshot c) (fresh c)
+def kaPages (pool : Nat) (root : KaRoot) (fresh : KaFresh) (c : SpConfig) : AnPages :=
+  anPage pool (kaRoots root c) (bmPre (kaSnapshot c)) (fresh c)
+def kaPermit (pool : Nat) (root : KaRoot) (fresh : KaFresh) : SxPermit :=
+  fun (c : SpConfig) => abCheck (kaScan pool root fresh c)
+def kaGrant (pool : Nat) (root : KaRoot) (fresh : KaFresh) : KaRule :=
+  fun (c : SpConfig) => AnRange (kaPages pool root fresh c) yes
+
+theorem kaExact (pool : Nat) (root : KaRoot) (fresh : KaFresh) (c : SpConfig) :
+    AnExact (kaScan pool root fresh c) (kaPages pool root fresh c) :=
+  bmExact aeEntry auWrites bqEntry pool (kaRoots root c) (kaSnapshot c) (fresh c)
+
+# Eliminate the exactness law at the store's mode, without evaluating
+# either the probe or the range predicate on a concrete address space.
+theorem kaWrite (probe rule : Bit -> Nat -> Nat -> Prop)
+    (exact : forall (w : Bit) (a n : Nat), Lt zero n ->
+      And (probe w a n -> rule w a n) (rule w a n -> probe w a n)) (a n : Nat) (pos : Lt zero n) :
+    probe yes a n -> rule yes a n :=
+  @and_left (probe yes a n -> rule yes a n) (rule yes a n -> probe yes a n) (exact yes a n pos)
+
+theorem kaAllows (pool : Nat) (root : KaRoot) (fresh : KaFresh) :
+    KaAllow (kaPermit pool root fresh) (kaGrant pool root fresh) :=
+  fun (c : SpConfig) => kaWrite (fun (w : Bit) (a n : Nat) => Holds (kaPermit pool root fresh c w a n))
+    (AnRange (kaPages pool root fresh c)) (kaExact pool root fresh c)
+
+theorem kaBound (pool : Nat) (root : KaRoot) (fresh : KaFresh) (c : SpConfig) (a n : Nat) (pos : Lt zero n)
+    (ok : Holds (kaPermit pool root fresh c yes a n)) : Le (add a n) asTop :=
+  let goal := Le (add a n) asTop;
+  let pages := kaPages pool root fresh c;
+  kaAllows pool root fresh c a n pos ok goal
+    (fun (range : axRange a n) (all : forall (i : Nat), Lt i n -> Holds (pages yes (aiBase (add a i)))) =>
+      range goal (fun (lo : Le asFloor a) (rest : And (Lt a asTop) (And (Lt zero n) goal)) =>
+        @and_right (Lt zero n) goal (@and_right (Lt a asTop) (And (Lt zero n) goal) rest)))
+
+def KaWritable (pages : AnPages) (j : Nat) : Prop :=
+  And (Holds (adRegion j)) (Holds (pages yes (aiBase j)))
+
+theorem kaGap (pages : AnPages) (a n : Nat) (ok : AnRange pages yes a n)
+    (j : Nat) (gap : KaWritable pages j -> Falsity) : SrOutside j a n :=
+  fun (i : Nat) (hi : Lt i n) =>
+    let y := add a i;
+    syNe j y (fun (e : Eq Nat j y) =>
+      ok Falsity (fun (r : axRange a n) (all : forall (k : Nat), Lt k n -> Holds (pages yes (aiBase (add a k)))) =>
+        e (fun (x : Nat) => KaWritable pages x -> Falsity) gap
+          (@and_intro (Holds (adRegion y)) (Holds (pages yes (aiBase y))) (adInside a n r i hi) (all i hi))))
+
+def KaPrivate (j : Nat) : Prop := Holds (adRegion j) -> Falsity
+def KaHidden (safe : Nat -> Prop) : Prop := forall (j : Nat), safe j -> KaPrivate j
+
+theorem kaSeparate (pool : Nat) (root : KaRoot) (fresh : KaFresh)
+    (safe : Nat -> Prop) (hidden : KaHidden safe) : KaSeparate safe (kaGrant pool root fresh) :=
+  fun (c : SpConfig) (a n : Nat) (ok : kaGrant pool root fresh c a n) (j : Nat) (g : safe j) =>
+    let pages := kaPages pool root fresh c;
+    kaGap pages a n ok j (fun (write : KaWritable pages j) =>
+      hidden j g (@and_left (Holds (adRegion j)) (Holds (pages yes (aiBase j))) write))
+
+theorem kaBelow (b : Nat) (bytes : NList) (fit : Le (add b (siLength bytes)) asFloor) :
+    KaHidden (KaText b bytes) :=
+  fun (a : Nat) (mem : KaText b bytes a) => mem KaPrivate (fun (j : Nat) (h : Lt j (siLength bytes)) =>
+    let x := add b j;
+    let below := le_trans (succ x) (add b (siLength bytes)) asFloor (add_le_add_l (succ j) (siLength bytes) b h) fit;
+    fun (ok : Holds (adRegion x)) => not_lt_le x asFloor below
+      (land_l (leb asFloor x) (avTest x asTop) ok) Falsity)
+
+# Denial can change at every edge, even for a byte *inside* user space.
+# The platform contracts are only needed for this single observed byte.
+def KaDenied (b : Nat) (l : SiImage) (p : LrActions) (pool : Nat) (root : KaRoot) (fresh : KaFresh) : Prop :=
+  forall (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) (q : Bit) (t : MeTag)
+      (a : NList) (k : Nat) (d : SpConfig),
+    SvEdge (trMachine b l p (kaPermit pool root fresh) raw irq env) c q t a k d ->
+    forall (j : Nat), SzRaw j raw -> SzIrq j irq env -> (KaWritable (kaPages pool root fresh c) j -> Falsity) ->
+      Eq Nat (erRam d j) (erRam c j)
+
+theorem kaDenied (b : Nat) (l : SiImage) (p : LrActions) (tape : TmMatch l p)
+    (pool : Nat) (root : KaRoot) (fresh : KaFresh) : KaDenied b l p pool root fresh :=
+  let permit := kaPermit pool root fresh;
+  fun (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) (q : Bit) (t : MeTag)
+      (a : NList) (k : Nat) (d : SpConfig) (e : SvEdge (trMachine b l p permit raw irq env) c q t a k d)
+      (j : Nat) (hr : SzRaw j raw) (hi : SzIrq j irq env) (gap : KaWritable (kaPages pool root fresh c) j -> Falsity) =>
+    let m := erRam c;
+    let back := symm Nat (m j) (szByte j c) (kaByte j c);
+    erStep b l p tape permit raw irq env c q t a k d e (fun (u : SpMap) => Eq Nat (u j) (m j)) (refl Nat (m j))
+      (fun (x n v : Nat) (pos : Lt zero n) (ok : Holds (permit c yes x n)) =>
+        srStore_outside m j n x v (kaGap (kaPages pool root fresh c) x n (kaAllows pool root fresh c x n pos ok) j gap))
+      (fun (u : MeTag) (x : Nat) (xs : NList) =>
+        trans Nat (erAfter (raw c u (cons x xs)) j) (szByte j c) (m j) (hr c u x xs) back)
+      (fun (on : Same (irq c) yes) =>
+        let z := szNext c (env c);
+        trans Nat (erRam z j) (szByte j z) (m j) (kaByte j z)
+          (trans Nat (szByte j z) (szByte j c) (m j) (hi c on) back))

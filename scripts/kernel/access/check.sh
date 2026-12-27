@@ -136,7 +136,10 @@ require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayM
     brExact brRead bdTail bpRest bfLast bfByte bfFrame bfReadback bqEntry bmSlot bmGrant bmExact bmRetry \
     auWrites anExact ajRetry fitAddress fitUnit fitEnd svRun svByteStep svLinked svText svArch svArchByte \
     viInstall viStock viFixed viChanging viTogether \
-    agStock admittedAccess
+    agStock arNarrow erStore erOn erEval erMachine erStep kfOutside kfLoaded kfTransfer kfFetch kfRunner \
+    kaStart kaPreserve kaInvariant kaSim kaResident kaRun kaRx kaExact kaWrite kaAllows kaBound kaGap kaSeparate kaDenied \
+    krPlaced krExact krTick krRuns krHistory kiFrom kiStock kiHistory kiSystem kiAdmit admittedAccess
+printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protection under raw/IRQ frames\n'
 printf 'Form: loan protocol including nested shutdown, disjoint RAM frame; trace lifting under simulation\n'
 printf 'Form: capability arithmetic, scoped tickets, installed runner text invariant under raw/IRQ frames\n'
 printf 'Form: supervisor access proof, %d units at 0x10000c\n' "$(( $(wc -l < units) - 1 ))"

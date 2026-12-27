@@ -57,6 +57,7 @@ class AccessImage(unittest.TestCase):
             self.assertIn('scheduler service under persistent eligibility and cursor continuity', result.stdout)
             self.assertIn('loan protocol including nested shutdown', result.stdout)
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
+            self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
                           result.stdout)
 
@@ -67,7 +68,7 @@ class AccessImage(unittest.TestCase):
         profile = self.src / 'Architecture.form'
         before = profile.read_text()
         for row in ('resource fxTime 1 read 0x10 userOk probe',
-                    'step loanDrop LqDrop lqDrop', 'flow localShutdown PLS2'):
+                    'step loanDrop LqDrop lqDrop', 'flow localShutdown PLS2', 'flow userOk P_userOk'):
             with self.subTest(row=row):
                 self.assertEqual(before.count(row + '\n'), 1)
                 profile.write_text(before.replace(row + '\n', ''))

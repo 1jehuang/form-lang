@@ -9,6 +9,18 @@ function requireRow(m, text, term) {
 function fail(m) { print "Form: invariant admission: " m > "/dev/stderr"; failed=1; exit 1 }
 BEGIN {
     # Tie downstream semantic proofs to these exact in-profile flow names.
+    requireRow("Pages", "result pgEntry Spec_pgEntry Result_pgEntry", "ArchResult_pgEntry")
+    requireRow("Pages", "flow pgLimit P_pgLimit", "ArchFlow_pgLimit")
+    requireRow("Pages", "flow pgTake P_pgTake pgPool", "ArchFlow_pgTake")
+    requireRow("Pages", "flow pgWalk P_pgWalk", "ArchFlow_pgWalk")
+    requireRow("Pages", "cut pgWalk step JPWs va create phys shift restricted", "ArchFlow_pgWalk_step")
+    requireRow("Pages", "flow pgPermitted P_pgPermitted", "ArchFlow_pgPermitted")
+    requireRow("Pages", "flow pgFill P_pgFill", "ArchFlow_pgFill")
+    requireRow("Pages", "flow pgBytes P_pgBytes", "ArchFlow_pgBytes")
+    requireRow("Pages", "cut pgBytes scan JPBs va src count mode limit mask pos", "ArchFlow_pgBytes_scan")
+    requireRow("Pages", "cut pgBytes rights JPBr va src count mode limit mask pos bits", "ArchFlow_pgBytes_rights")
+    requireRow("Pages", "cut pgBytes transfer JPBt va src count mode", "ArchFlow_pgBytes_transfer")
+    requireRow("Pages", "flow userOk P_userOk", "ArchFlow_userOk")
     requireRow("Platform", "flow platformUname PPU platformSys platformNode platformRelease platformVersion platformArch platformDomain", "ArchFlow_platformUname")
     requireRow("Futex", "flow fxTime PFT2", "ArchFlow_fxTime")
     requireRow("Futex", "flow fxCheck PFC6", "ArchFlow_fxCheck")

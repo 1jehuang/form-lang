@@ -1,0 +1,146 @@
+import SystemInvariant
+
+# Whole-map postconditions, without extensionality or a byte frame premise.
+def erRam : SpConfig -> SpMap := spconfigRec (fun (c : SpConfig) => SpMap)
+  (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => sfRam s)
+def erAfter : SpResult -> SpMap := sfAfter
+
+def ErWrite (permit : SxPermit) (c : SpConfig) (m : SpMap) (P : SpMap -> Prop) : Prop :=
+  forall (x n v : Nat), Lt zero n -> Holds (permit c yes x n) -> P (srStore m x n v)
+
+theorem erGuard (P : SpResult -> Prop) (a b : SpResult) (hb : P b) :
+    forall (q : Bit), (Holds q -> P a) -> P (pick SpResult q a b) :=
+  bitInd (fun (q : Bit) => (Holds q -> P a) -> P (pick SpResult q a b))
+    (fun (h : Holds yes -> P a) => h holds_yes) (fun (h : Holds no -> P a) => hb)
+
+theorem erRight (y : Bit) : forall (x : Bit), Holds (andB x y) -> Holds y :=
+  bitInd (fun (x : Bit) => Holds (andB x y) -> Holds y)
+    (fun (h : Holds y) => h) (fun (h : Holds no) => holds_no h (Holds y))
+
+# Width zero really is the original map. Only positive widths need permission.
+theorem erStore (p : SxPermit) (c : SpConfig) (m : SpMap) (P : SpMap -> Prop)
+    (same : P m) (write : ErWrite p c m P) (x v : Nat) : forall (n : Nat),
+    Holds (pick Bit (isZero n) yes (p c yes x n)) -> P (srStore m x n v) :=
+  let M := fun (n : Nat) => Holds (pick Bit (isZero n) yes (p c yes x n)) -> P (srStore m x n v);
+  natInd M (fun (h : Holds yes) => same)
+    (fun (n : Nat) (ih : M n) => write x (succ n) v holds_yes)
+
+theorem erOn (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m world : SpMap) (x k : Nat) (P : SpMap -> Prop) (same : P m) (write : ErWrite p c m P) :
+    forall (a : SxAction), P (erAfter (sxOn p ip c pc stack (spstate r m world) x k a)) :=
+  let ok := fun (z : SpResult) => P (erAfter z);
+  let s := spstate r m world;
+  sfActionInd (fun (a : SxAction) => ok (sxOn p ip c pc stack s x k a))
+    (fun (t : MeTag) (loc : SxAddr) (body : SxBody) =>
+      let base := loc x r;
+      let n := meWrite t k;
+      let w := srLoad m base (meRead t k);
+      let fail := spresult s k zero no yes no;
+      let pass := fun (out : SpMap) (v d : Nat) (take : Bit) =>
+        spresult (spstate out (srStore m base n v) world) k d take no no;
+      let test := fun (trap : Bit) => andB (notB trap) (sxResume ip stack t w);
+      let commit := sxChangeRec (fun (u : SxChange) => SpResult)
+        (fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+          pick SpResult (test trap) (pass out v d take) fail);
+      let allowed := sxAllows p c base t k;
+      let u := body x k (ip (succ pc)) r w;
+      erGuard ok (commit u) fail same allowed (fun (h : Holds allowed) =>
+        let hp := erRight (pick Bit (isZero n) yes (p c yes base n))
+          (pick Bit (isZero (meRead t k)) yes (p c no base (meRead t k))) h;
+        sfChangeInd (fun (z : SxChange) => ok (commit z))
+          (fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+            sfPick ok (pass out v d take) fail (erStore p c m P same write base v n hp) same (test trap)) u))
+
+def ErBoundary (raw : SpEval) (c : SpConfig) (P : SpMap -> Prop) : Prop :=
+  forall (u : MeTag) (x : Nat) (xs : NList), P (erAfter (raw c u (cons x xs)))
+
+theorem erEval (p : SxPermit) (ip : SpMap) (code : SxCode) (raw : SpEval)
+    (pc : Nat) (stack : NList) (stop bad : Bit) (P : SpMap -> Prop) : forall (s : SpState),
+    P (sfRam s) -> ErWrite p (spconfig pc stack s stop bad) (sfRam s) P ->
+    ErBoundary raw (spconfig pc stack s stop bad) P ->
+    P (erAfter (sxEval code ip p (siRaw raw) (spconfig pc stack s stop bad) me_i nil)) :=
+  let cfg := fun (s : SpState) => spconfig pc stack s stop bad;
+  let ok := fun (z : SpResult) => P (erAfter z);
+  szspstateInd (fun (s : SpState) => P (sfRam s) -> ErWrite p (cfg s) (sfRam s) P ->
+      ErBoundary raw (cfg s) P -> ok (sxEval code ip p (siRaw raw) (cfg s) me_i nil))
+    (fun (r m w : SpMap) =>
+      let s := spstate r m w;
+      let c := cfg s;
+      let run := sxSiteRec (fun (site : SxSite) => SpResult)
+        (fun (op : SoOp) (x k : Nat) (a : NList) => sxOn p ip c pc stack s x k (sxDispatch op)) (siRaw raw c);
+      fun (same : P m) (write : ErWrite p c m P) (boundary : ErBoundary raw c P) =>
+      sxSiteInd (fun (site : SxSite) => ok (run site))
+        (fun (op : SoOp) (x k : Nat) (a : NList) => erOn p ip c pc stack r m w x k P same write (sxDispatch op))
+        (fun (t : MeTag) => siListInd (fun (a : NList) => ok (siRaw raw c t a)) same
+          (fun (b : Nat) (a : NList) (ih : ok (siRaw raw c t a)) => boundary t b a)) (code pc))
+
+theorem erAdvance (pc : Nat) (stack : NList) (s : SpState) (d : Nat) (take fault retry : Bit) (t : MeTag)
+    (Q : SpMap -> Prop) (z : Q (sfRam s)) : Q (erRam (spAdvance pc stack s d take fault retry t)) :=
+  let P := fun (c : SpConfig) => Q (erRam c);
+  let ret := listRec (fun (l : NList) => SpConfig) (spconfig pc nil s yes no)
+    (fun (h : Nat) (l : NList) (r : SpConfig) => spconfig h l s no no);
+  let a := spconfig (succ pc) stack s no no;
+  let b := spconfig d stack s no no;
+  let c := spconfig d (cons (succ pc) stack) s no no;
+  let e := spconfig (pick Nat take d (succ pc)) stack s no no;
+  let f := spconfig pc stack s yes no;
+  let g := spconfig pc stack s yes yes;
+  let u := spconfig pc stack s no no;
+  let v := spControl a b c (ret stack) e f g t;
+  szPick SpConfig P g (pick SpConfig retry u v) z
+    (szPick SpConfig P u v z (szControl P a b c (ret stack) e f g z z z
+      (siListInd (fun (l : NList) => P (ret l)) z (fun (h : Nat) (l : NList) (ih : P (ret l)) => z) stack)
+      z z z t) retry) fault
+
+def ErTick (R : SpMap -> Prop) (c : SpConfig) (u : SpTick) : Prop := R (erRam (szNext c u))
+theorem erInterrupt (R : SpMap -> Prop) (c : SpConfig) (u v : SpTick) (hv : ErTick R c v) :
+    forall (q : Bit), (Same q yes -> ErTick R c u) -> ErTick R c (pick SpTick q (szAsync u) v) :=
+  let P := ErTick R c;
+  let M := fun (x : SpTick) => P x -> P (szAsync x);
+  bitInd (fun (q : Bit) => (Same q yes -> P u) -> P (pick SpTick q (szAsync u) v))
+    (fun (h : Same yes yes -> P u) => spTickInd M (fun (z : P spIdle) => z)
+      (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (z : P (spEdge b t a k d)) => z)
+      u (h (fun (Q : Bit -> Prop) (z : Q yes) => z)))
+    (fun (h : Same no yes -> P u) => hv)
+
+theorem erSync (P : SpMap -> Prop) (c : SpConfig) (pc : Nat) (stack : NList) : forall (i : SpIns) (z : SpResult),
+    P (erAfter z) -> P (erRam (szNext c (szSync pc stack z i))) :=
+  let M := fun (i : SpIns) (z : SpResult) => P (erAfter z) -> P (erRam (szNext c (szSync pc stack z i)));
+  szspinsInd (fun (i : SpIns) => forall (z : SpResult), M i z)
+    (fun (t : MeTag) (a : NList) => szspresultInd (M (spins t a))
+      (fun (s : SpState) (k d : Nat) (b f r : Bit) (h : P (sfRam s)) => erAdvance pc stack s d b f r t P h))
+
+theorem erMachine (p : SxPermit) (ip : SpMap) (code : SxCode) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (P : SpMap -> Prop) : forall (c : SpConfig),
+    P (erRam c) -> ErWrite p c (erRam c) P -> ErBoundary raw c P ->
+    (Same (irq c) yes -> P (erRam (szNext c (env c)))) ->
+    P (erRam (szNext c (sxMachine code ip p (siRaw raw) irq env c))) :=
+  let step := sxMachine code ip p (siRaw raw) irq env;
+  let ok := fun (c : SpConfig) (u : SpTick) => P (erRam (szNext c u));
+  sxConfigInd (fun (c : SpConfig) => P (erRam c) -> ErWrite p c (erRam c) P -> ErBoundary raw c P ->
+      (Same (irq c) yes -> ok c (env c)) -> ok c (step c))
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      let c := spconfig pc stack s stop bad;
+      let z := sxEval code ip p (siRaw raw) c me_i nil;
+      let i := sxFetch code pc;
+      let v := szSync pc stack z i;
+      fun (same : P (erRam c)) (write : ErWrite p c (erRam c) P) (boundary : ErBoundary raw c P)
+          (interrupt : Same (irq c) yes -> ok c (env c)) =>
+        szPick SpTick (ok c) spIdle (pick SpTick (irq c) (szAsync (env c)) v) same
+          (erInterrupt P c (env c) v (erSync P c pc stack i z
+            (erEval p ip code raw pc stack stop bad P s same write boundary)) (irq c) interrupt) stop)
+
+# Transfer across the actual linked tape equality, then the observed edge.
+theorem erStep (b : Nat) (l : SiImage) (p : LrActions) (h : TmMatch l p)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+    (e : SvEdge (trMachine b l p permit raw irq env) c q t a k d)
+    (P : SpMap -> Prop) (same : P (erRam c))
+    (write : forall (x n v : Nat), Lt zero n -> Holds (permit c yes x n) -> P (srStore (erRam c) x n v))
+    (boundary : forall (u : MeTag) (x : Nat) (xs : NList), P (erAfter (raw c u (cons x xs))))
+    (interrupt : Same (irq c) yes -> P (erRam (szNext c (env c)))) : P (erRam d) :=
+  let tick := trMachine b l p permit raw irq env c;
+  let ok := fun (u : SpTick) => P (erRam (szNext c u));
+  let link := trOne b l p h permit raw irq env c;
+  e ok (link (fun (u : SpTick) => ok u -> ok tick) (fun (z : ok tick) => z)
+    (erMachine permit (siIp b l) (siCode l) raw irq env P c same write boundary interrupt))

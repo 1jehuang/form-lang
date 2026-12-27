@@ -1,0 +1,67 @@
+import KernelArchitecture
+import SystemTextPolicy
+
+# Text is a subset of the protected region. Other disjoint kernel cells
+# can be protected on the very same run. All sizes refer to file bytes.
+def KaCovers (safe : Nat -> Prop) (b : Nat) (bytes : NList) : Prop :=
+  forall (j : Nat), Lt j (siLength bytes) -> safe (add b j)
+def KaResident (b : Nat) (l : SiImage) (p : LrActions) (bytes : NList) (safe : Nat -> Prop)
+    (m : SpMap) (c : SpConfig) : Prop :=
+  And (KaFrame safe (kfLoad b bytes m) (erRam c))
+    (And (KfPlaced b bytes (erRam c))
+      (forall (i : Nat), KfPlaced (siIp b l i) (kfPayload (trFetch l p i)) (erRam c)))
+
+theorem kaResident (b : Nat) (l : SiImage) (p : LrActions) (tape : TmMatch l p)
+    (bytes : NList) (text : Eq NList (siText l) bytes)
+    (safe : Nat -> Prop) (covers : KaCovers safe b bytes) (m : SpMap) (c : SpConfig)
+    (frame : KaFrame safe (kfLoad b bytes m) (erRam c)) : KaResident b l p bytes safe m c :=
+  let here := erRam c;
+  let code := kfTransfer b bytes (kfLoad b bytes m) here (kfLoaded b bytes m)
+    (fun (j : Nat) (inside : Lt j (siLength bytes)) => frame (add b j) (covers j inside));
+  let linked := symm NList (siText l) bytes text (fun (z : NList) => KfPlaced b z here) code;
+  let all := forall (i : Nat), KfPlaced (siIp b l i) (kfPayload (trFetch l p i)) here;
+  @and_intro (KaFrame safe (kfLoad b bytes m) here) (And (KfPlaced b bytes here) all) frame
+    (@and_intro (KfPlaced b bytes here) all code (kfRunner b l here linked p tape))
+
+# No input proof of boot, a simulation, or reachability. Derive all
+# three from the loader, linked tape and complete machine case split.
+theorem kaRun (b : Nat) (l : SiImage) (p : LrActions) (tape : TmMatch l p)
+    (bytes : NList) (text : Eq NList (siText l) bytes)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (safe : Nat -> Prop) (covers : KaCovers safe b bytes)
+    (grant : KaRule) (allow : KaAllow permit grant) (sep : KaSeparate safe grant)
+    (hr : KaRaw safe raw) (hi : KaIrq safe irq env) (r m w : SpMap) :
+    SvPrefixes (trMachine b l p permit raw irq env) (KaResident b l p bytes safe m) (kaBoot b bytes r m w) :=
+  let step := trMachine b l p permit raw irq env;
+  let start := kaBoot b bytes r m w;
+  let inv := kaInvariant safe grant sep b bytes m;
+  let sim := kaSim b l p tape permit raw irq env safe grant allow hr hi;
+  let run := svArch KaState (KaStart b bytes m) (KaMove safe grant) (KaKeep safe (kfLoad b bytes m))
+    inv kaProject step start (kaStart b bytes r m w) sim;
+  fun (n : Nat) => kaResident b l p tape bytes text safe covers m (shFinal (spRun step n start)) (run n)
+
+# The existing RX policy also allows low-address supervisor stores on
+# either side of text. This does not require a user-space stack.
+def KaText (b : Nat) (bytes : NList) (a : Nat) : Prop :=
+  forall (P : Nat -> Prop), (forall (j : Nat), Lt j (siLength bytes) -> P (add b j)) -> P a
+
+theorem kaCovers (b : Nat) (bytes : NList) : KaCovers (KaText b bytes) b bytes :=
+  fun (j : Nat) (inside : Lt j (siLength bytes)) (P : Nat -> Prop)
+    (all : forall (i : Nat), Lt i (siLength bytes) -> P (add b i)) => all j inside
+
+def KaRx (b : Nat) (l : SiImage) (p : LrActions) (bytes : NList) : Prop :=
+  forall (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
+    KaRaw (KaText b bytes) raw -> KaIrq (KaText b bytes) irq env -> forall (r m w : SpMap),
+    SvPrefixes (trMachine b l p (syPermit b l permit) raw irq env)
+      (KaResident b l p bytes (KaText b bytes) m) (kaBoot b bytes r m w)
+
+theorem kaRx (b : Nat) (l : SiImage) (p : LrActions) (tape : TmMatch l p)
+    (bytes : NList) (text : Eq NList (siText l) bytes) : KaRx b l p bytes :=
+  let safe := KaText b bytes;
+  let grant := fun (c : SpConfig) (a n : Nat) => Holds (syClear b (sySize l) a n);
+  let sep := fun (c : SpConfig) (a n : Nat) (clear : grant c a n) (x : Nat) (inside : safe x) =>
+    inside (fun (z : Nat) => SrOutside z a n) (fun (j : Nat) (h : Lt j (siLength bytes)) =>
+      syOutside b (sySize l) a n j (symm NList (siText l) bytes text (fun (v : NList) => Lt j (siLength v)) h) clear);
+  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) =>
+    kaRun b l p tape bytes text (syPermit b l permit) raw irq env safe (kaCovers b bytes) grant
+      (fun (c : SpConfig) (a n : Nat) (pos : Lt zero n) => land_r (permit c yes a n) (syClear b (sySize l) a n)) sep
