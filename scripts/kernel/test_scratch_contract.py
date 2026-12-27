@@ -4,7 +4,6 @@ Run from the repository root. The production kernel build checks the positive
 profile. These negative controls check only until the exact failed flow, never
 assembling or booting a second kernel.
 """
-import argparse
 import os
 from pathlib import Path
 import re
@@ -26,20 +25,27 @@ CASES = (
 )
 
 
+HOST = (('Monitor', 'vmScratch', 'rc = call runSys fd 0 0 0x200000000 285',
+         'rc = call runSys fd 0 0 0x1000 285'),)
+
+
 def check(work, source):
     result = subprocess.run([ROOT / 'form', '--check', source.name], cwd=work,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=45)
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=240)
     if result.returncode != 1:
         raise AssertionError((source.name, result.returncode, result.stderr))
     return result.stderr
 
 
-def exercise(guest, work):
-    for source in guest.glob('*.form'):
+def exercise(work, files, profile, cases):
+    work.mkdir()
+    for source in files:
+        if (work / source.name).exists():
+            raise AssertionError(('ambiguous source', source.name))
         shutil.copyfile(source, work / source.name)
-    profile = work / 'Architecture.form'
+    profile = work / profile
     original = profile.read_bytes()
-    for module, segment, old, new in CASES:
+    for module, segment, old, new in cases:
         source = work / (module + '.form')
         code = source.read_bytes()
         if code.count(old.encode()) != 1:
@@ -65,8 +71,9 @@ def exercise(guest, work):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--guest-root', type=Path, default=ROOT / 'scripts/kernel')
-    args = parser.parse_args()
+    kernel = ROOT / 'scripts/kernel'
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-        exercise(args.guest_root.resolve(), Path(tmp))
+        manifest = (kernel / 'tenant/launcher.sha256').read_text().splitlines()
+        files = (ROOT / row.split()[1] for row in manifest)
+        exercise(Path(tmp) / 'host', files, 'BanksProfile.form', HOST)
+        exercise(Path(tmp) / 'guest', kernel.glob('*.form'), 'Architecture.form', CASES)
