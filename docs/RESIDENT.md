@@ -137,6 +137,13 @@ after a synced append and opens its files again in a second launcher while the
 peer’s first worker continues. It covers neither the SSH broker nor renewal of
 one account inside a running launcher.
 
+[test_bank_ssh.py](../scripts/kernel/tenant/test_bank_ssh.py) repeats the renewal
+through OpenSSH. Each account has one key, and
+[relay.py](../scripts/kernel/tenant/relay.py) ties that key to one endpoint with
+one live connection. The test runs `sshd` on a private pipe with synthetic data.
+It does not cover the production broker’s grants, timed leases or cloud tasks,
+and the renewed account runs in a second launcher.
+
 A refused request stops both accounts, so a well-formed one must not be refused.
 [BankAcceptRoot](../scripts/kernel/tenant/BankAcceptRoot.form) proves this for a
 started, unfaulted account with open queues, and
