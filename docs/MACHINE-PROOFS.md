@@ -17,8 +17,11 @@ There are two distinct questions:
   the input modules. The theorems below cover these translations.
 * **Is the program itself correct?** In particular, does every source path
   respect the ABI and memory contracts, enforce every syscall's policy and
-  isolate processes? The translation theorem does not prove that. See
-  [the remaining whole-machine obligations](COMPLETION.md).
+  isolate processes? The translation theorem does not prove that.
+  The normal build separately checks [text integrity from modeled boot](#from-modeled-boot-to-every-machine-prefix)
+  and [socket loan safety after initialization](#socket-loan-lifetime).
+  They apply to the same linked kernel under explicit memory, caller and
+  interrupt contracts. See [the remaining whole-machine obligations](COMPLETION.md).
 
 ## Native linked x86-64
 
@@ -2410,8 +2413,9 @@ or the implementation of the raw copy and clear operations.
 The page model takes byte-addressed snapshots, roots and fresh allocation
 results as inputs. It proves neither global allocator ownership nor
 coherence across visits. It does not model physical aliasing, TLB or
-concurrent hardware behavior. A frame preserves what was initially in
-RAM; it does not prove that a boot loader installed the right bytes.
+concurrent hardware behavior. The page frame alone preserves initial RAM.
+The loaded-image proof below also establishes which bytes are present at
+the modeled start.
 
 ```sh
 python3 -IB scripts/kernel/test_access_laws.py
@@ -2452,28 +2456,107 @@ The ordinary publisher checks three distinct things:
    peer. [AccessShutdown](../scripts/kernel/access/AccessShutdown.form)
    restricts their stores to offsets 24, 32 and 40; [AccessDrop](../scripts/kernel/access/AccessDrop.form)
    uses the resulting frame even for an arbitrary shutdown reply. This is
-   a single-ring projection under serialized, nonwrapping operations
-   with a stable parent. [AccessLoanRam](../scripts/kernel/access/AccessLoanRam.form)
-   derives the single-store frame in byte-addressed RAM: the two eight-byte
-   fields at ring offsets 131080 and 131088 must each be disjoint from
-   bytes 24 through 47 on both endpoints. Then any classification of the
-   two fields survives every such store, for any payload. The layout
-   condition and endpoint mapping remain explicit. The proof does not
-   construct a concrete allocator or specify every return code.
-3. **Execution prefixes.** `admittedAccess` now includes `ViInstalled`
-   for the linked tape at `0x10000c`. Under the mediated access floor and
-   explicit raw and interrupt frames (`SzRaw`, `SzIrq`), each byte in the
-   generated text range keeps its initial RAM value at every finite
-   prefix. [AccessInduction](../scripts/kernel/access/AccessInduction.form)
-   proves `viTogether`: this byte property can hold alongside a protocol
-   invariant when the initial state projects to a boot state and **each**
-   machine edge projects to a finite protocol path (possibly empty).
-   `alLift` specializes the protocol side to the loans. The simulation
-   and initialization hypotheses are not a proof that the actual CPU,
-   devices and all other kernel code implement that projection.
+   a single-ring projection. The installed lifetime below covers both rings.
+3. **Execution prefixes.** [KernelAdmission](../scripts/kernel/access/KernelAdmission.form)
+   proves the access and loaded-image claims on one linked slab. A second
+   root, `admittedLoans`, inlines the checked `slabFinish` body of
+   `imWhole0` on **the same** ordered unit arguments. This avoids
+   elaborating the large binder list twice. Form checks each unit's
+   dimensions and the final tree order. Both roots must pass before
+   publication.
+
+#### From modeled boot to every machine prefix
+
+[KernelArchitecture](../scripts/kernel/access/KernelArchitecture.form)
+starts at ordinal zero with an empty continuation, arbitrary registers,
+RAM and auxiliary state. The [load](../scripts/kernel/access/KernelFetch.form)
+places the checked text at `0x10000c` and leaves other bytes alone.
+`kaStart`, `kaInvariant` and `kaSim` prove initialization, preservation and
+simulation for this RAM invariant. [EdgeRam](../scripts/kernel/access/EdgeRam.form)
+classifies every runner edge as unchanged RAM, a permitted store, a raw
+operation or an interrupt. Raw operations and interrupt handlers must
+preserve the protected bytes. Ordinary instruction preservation is proved,
+not assumed.
+
+[KiSystem](../scripts/kernel/access/KernelInstalled.form) checks two
+**separate** interpretations:
+
+* An RX guard excludes text writes while permitting other supervisor
+  accesses authorized by the supplied policy.
+* The [mediated policy](../scripts/kernel/access/KernelPolicy.form) runs
+  `userOk` on current pre-state RAM. Page roots and allocation replies can
+  change between instructions. `kaDenied` protects any byte not writable
+  at this edge, even inside the user range, subject to raw and interrupt
+  frames for that byte. A fixed protected set outside the user interval
+  containing the text is preserved throughout the run.
+
+In both cases the text and instruction payloads remain resident at every
+finite prefix. [Readback](../scripts/kernel/access/KernelReadback.form)
+proves equality of the entire modeled history when fetch payloads come
+from RAM, including faults, retries and interrupts. Site boundaries,
+action tape and tags still come from the checked link. This does not
+verify the physical boot loader, derive a processor decoder from bytes,
+or show that hardware enforces these policies.
+
+#### Socket loan lifetime
+
+[LoanLifetime](../scripts/kernel/access/LoanLifetime.form) proves for both
+rings that a nonzero carrier implies an eight-byte hold count of exactly
+one. [LoanInit](../scripts/kernel/access/LoanInit.form) checks the successful
+scan iteration and initialization plans for a fresh pair and for reuse.
+All four words are reset regardless of prior contents. The [internal
+layout](../scripts/kernel/access/LoanLayout.form) is proved. The contract
+uses a private allocation at or above `2^47`, an output ending at or below
+`2^47`, nonwrapping addresses, descriptor-installation frames and a
+separate entry slot. These are preconditions, not a proof that the
+allocator chooses such addresses or that installation succeeds.
+
+The [take and drop plans](../scripts/kernel/access/LoanCalls.form) clear
+the carrier at offset 131088 **before** writing the count at 131080.
+The [old order](../scripts/kernel/access/LoanMiddle.form) admits a checked
+counterexample: zero holds with the old nonzero carrier. The induction
+includes intermediate stores, nested shutdown and returns, not just the
+state at call boundaries.
+
+[LoanLink](../scripts/kernel/access/LoanLink.awk) produces checked encoding
+and page equalities for all 113 linked instructions of the two mutators.
+Each of the seven heap stores has a [three-tick run](../scripts/kernel/access/LoanRow.form)
+including register setup. For each adjacent clear and count update,
+[LoanClear](../scripts/kernel/access/LoanClear.form) proves zero carrier at
+prefixes 3, 4, 5 and 6 of one linked run. [LoanExecution](../scripts/kernel/access/LoanExecution.form)
+incorporates all six ticks into the two-ring induction. These windows
+require the correct ring in the frame, stack slots disjoint from the clear,
+fitting field addresses, granted accesses and no interrupt in the window.
+
+[LoanResident](../scripts/kernel/access/LoanResident.form) proves the
+**joint** result on one uninterrupted RX run. At any prefix `i` where the
+four initialization loads are zero (`LiDone`), `lhSystem` proves text
+residency and the two-ring invariant at every `i + n`. It does not restart
+the machine at `i` or assume a simulation of its remaining steps. The
+[ordinary-write rule](../scripts/kernel/access/LoanPermission.form) is a
+condition on the run's access policy, not an added runtime check. It uses
+only the pre-state and the requested interval. For each ring a grant may:
+
+* miss both fields,
+* touch the count but miss the carrier when the carrier is already zero, or
+* touch the carrier but miss the count when the count is already one.
+
+[LoanGuards](../scripts/kernel/access/LoanGuards.form) proves preservation
+for every store value, including partial writes. Grants entirely below
+`2^47` also suffice for a high pair. Raw and interrupt effects must frame
+all four words. The six-tick result above is separate: it knows the actual
+clear value, so it also covers clearing a carrier with a count other than
+one, which the arbitrary-value grant rule cannot authorize.
+
+The call proofs assume serialized operations, the stated word bounds,
+descriptor and peer links. They do not prove that all machine callers meet
+these conditions, that every invocation reaches a successful publication
+cut, or that unrestricted supervisor code obeys the local grant rule. The
+[general lifting rule](../scripts/kernel/access/AccessInduction.form)
+still needs initialization and simulation for any further invariant.
 
 For the stock policy, [Induction.awk](../scripts/kernel/access/Induction.awk)
-checks the required plans, policies and 19 term receipts, including the
+checks the required plans, policies and 34 term receipts, including the
 final induction theorem. It cannot supply a proof. Form checks the terms;
 [Prelude.awk](../scripts/kernel/access/Prelude.awk) also checks that the
 embedded rules match the library. These tests include coherent code and
@@ -2481,7 +2564,10 @@ plan edits, deleted obligations and changed primitive behavior:
 
 ```sh
 python3 -IB scripts/kernel/test_invariant.py
+python3 -IB scripts/kernel/test_pairloan.py
 python3 -IB scripts/kernel/test_access_laws.py
+# After the normal supervisor build:
+python3 -IB scripts/kernel/test_access.py
 ```
 
 ### One supervisor scheduling pass

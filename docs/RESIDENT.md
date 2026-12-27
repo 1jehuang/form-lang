@@ -277,11 +277,15 @@ frequency or arguments. The strict v2 profile also requires:
   `fxTime` and `fxCheck`, and [initialization and preservation](FORM-LANGUAGE.md#architecture-invariants)
   for all four operations of `PairLoan` and its `localShutdown` boundary.
   The stock gate requires these rows and the corresponding checked terms
-  as well as the approved architecture. See [the linked
-  assumptions](MACHINE-PROOFS.md#installed-invariants-and-grants).
+  as well as the approved architecture.
+* On the same emitted supervisor, [loaded text and fetch history](MACHINE-PROOFS.md#from-modeled-boot-to-every-machine-prefix)
+  at every modeled prefix under the stated memory and external-effect
+  contracts, and the [two-ring loan lifetime](MACHINE-PROOFS.md#socket-loan-lifetime)
+  including the linked clear/count windows. These do not follow merely
+  from counting architecture obligations.
 
-The guest profile requires **5,079 direct witnesses**: 2,266 effect bounds
-for 1,133 procedures, 1,123 entry plans, 744 cut plans, 927 laws, ten result
+The guest profile at `b8ffbce23` requires **5,142 direct witnesses**: 2,284 effect bounds
+for 1,142 procedures, 1,132 entry plans, 748 cut plans, 959 laws, ten result
 equations, three resource checks, one initial-state proof and five
 preservation proofs. This counts obligations from rows, not generated
 packing definitions, the five intermediate combinations or the derived
