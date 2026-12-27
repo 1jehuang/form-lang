@@ -1,0 +1,59 @@
+import GuestOpKind
+import PvRoutePlan
+
+# A data transfer reaches devIO only as operation 2 or 4.
+theorem guestBytesSent (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R) (monitor : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (source : (V -> R) -> R) (op off b n buf : V)
+    (S : R -> Prop) (E L : V -> V -> Prop) (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (p q : R), (E x y -> S p) -> (GuestNot (E x y) -> S q) -> S (eq x y p q))
+    (order : forall (x y : V) (p q : R), (L x y -> S p) -> (GuestNot (L x y) -> S q) -> S (lt x y p q))
+    (from : forall (k : V -> R), (forall (v : V), S (k v)) -> S (source k))
+    (load : forall (p o : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p o k))
+    (store : forall (p o v : V) (r : R), S r -> S (write64 p o v r))
+    (move : forall (p q m : V) (k : V -> R), (forall (v : V), S (k v)) -> S (copy p q m k))
+    (get : E op (lit 0x2) -> GuestNot (L op (lit 0x1))) (put : E op (lit 0x4) -> GuestNot (L op (lit 0x1)))
+    (old : GuestNot (L op (lit 0x1)) -> S (monitor op off b n buf ret)) :
+    S (PvBytes V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 source monitor copy op off b n buf) :=
+  let limit := lit 0x400000;
+  let err := lit 0xfffffffffffffffb;
+  let bad := ret err;
+  let no := finish err;
+  let any := fun (x y : V) (p q : R) (f : S p) (g : S q) => branch x y p q (fun (h : E x y) => f) (fun (h : GuestNot (E x y)) => g);
+  let less := fun (x y : V) (p q : R) (f : S p) (g : S q) => order x y p q (fun (h : L x y) => f) (fun (h : GuestNot (L x y)) => g);
+  let host := monitor op off b n buf ret;
+  let done := fun (ignored : V) => ret n;
+  let take := fun (d : V) => copy buf (plus d off) n done;
+  let bounds := fun (d t : V) => lt limit t bad (lt t off bad (lt (sat t off) n bad (take d)));
+  let bounded := fun (d t : V) => less limit t bad (lt t off bad (lt (sat t off) n bad (take d))) no (less t off bad (lt (sat t off) n bad (take d)) no
+    (less (sat t off) n bad (take d) no (move buf (plus d off) n done (fun (v : V) => finish n))));
+  let mark := fun (q ignored : V) => write64 q (lit 0x58) (plus off n) (ret n);
+  let save := fun (q d : V) => copy (plus d off) buf n (mark q);
+  let room := fun (q d : V) => lt (sat limit off) n bad (save q d);
+  let append := fun (q d p : V) => eq p off (room q d) bad;
+  let appended := fun (q d p : V) => any p off (room q d) bad (less (sat limit off) n bad (save q d) no
+    (move (plus d off) buf n (mark q) (fun (v : V) => store q (lit 0x58) (plus off n) (ret n) (finish n)))) no;
+  let read := fun (q d s : V) => eq s (lit 0x0) (read64 q (lit 0x48) (bounds d)) bad;
+  let send := fun (q d s : V) => eq s (lit 0x1) (read64 q (lit 0x58) (append q d)) bad;
+  let transfer := fun (q d s : V) => eq op (lit 0x2) (read q d s) (send q d s);
+  let moved := fun (q d s : V) => any op (lit 0x2) (read q d s) (send q d s)
+    (any s (lit 0x0) (read64 q (lit 0x48) (bounds d)) bad (load q (lit 0x48) (bounds d) (bounded d)) no)
+    (any s (lit 0x1) (read64 q (lit 0x58) (append q d)) bad (load q (lit 0x58) (append q d) (appended q d)) no);
+  let issue := fun (q d : V) => eq d (lit 0x0) bad (lt limit off bad (read64 q (lit 0x50) (transfer q d)));
+  let issued := fun (q d : V) => any d (lit 0x0) bad (lt limit off bad (read64 q (lit 0x50) (transfer q d))) no
+    (less limit off bad (read64 q (lit 0x50) (transfer q d)) no (load q (lit 0x50) (transfer q d) (moved q d)));
+  let clean := fun (q p : V) => eq p (lit 0x0) (read64 q (lit 0x38) (issue q)) bad;
+  let active := fun (q : V) => read64 q (lit 0x28) (clean q);
+  let live := fun (q : V) => load q (lit 0x28) (clean q) (fun (p : V) => any p (lit 0x0) (read64 q (lit 0x38) (issue q)) bad (load q (lit 0x38) (issue q) (issued q)) no);
+  let pick := fun (i : V) => eq i (lit 0x0) host (eq i err bad (active (plus i (lit 0x40000))));
+  let go := fun (ok : GuestNot (L op (lit 0x1))) => from pick (fun (i : V) => any i (lit 0x0) host (eq i err bad (active (plus i (lit 0x40000)))) (old ok)
+    (any i err bad (active (plus i (lit 0x40000))) no (live (plus i (lit 0x40000)))));
+  let next := eq op (lit 0x4) (source pick) bad;
+  let route := eq op (lit 0x2) (source pick) next;
+  let routed := branch op (lit 0x2) (source pick) next (fun (h : E op (lit 0x2)) => go (get h)) (fun (h : GuestNot (E op (lit 0x2))) =>
+    branch op (lit 0x4) (source pick) bad (fun (i : E op (lit 0x4)) => go (put i)) (fun (i : GuestNot (E op (lit 0x4))) => no));
+  let full := lt (lit 0x4000) n bad (eq buf (lit 0x0) bad route);
+  any b (lit 0x0) (eq n (lit 0x0) bad full) bad (any n (lit 0x0) bad full no (less (lit 0x4000) n bad (eq buf (lit 0x0) bad route) no (any buf (lit 0x0) bad route no routed))) no

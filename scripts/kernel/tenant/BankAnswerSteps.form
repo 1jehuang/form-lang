@@ -1,0 +1,45 @@
+import BankAnswerPlans
+import BankAnswerBase
+import BankDataTraceCopy
+
+theorem baBind (V S : Type1) (mid ans : V -> Prop) (op : TAction V S) (first : BAAnswer V S mid op)
+    (k : V -> TAction V S) (next : forall (v : V), mid v -> BAAnswer V S ans (k v)) : BAAnswer V S ans (tThen V S op k) :=
+  fun (s : S) (P : V -> S -> Prop) (h : tThen V S op k s P) (Z : Prop) (use : forall (u : V) (a : S), ans u -> P u a -> Z) =>
+    first s (fun (v : V) (a : S) => k v a P) h Z (fun (v : V) (a : S) (m : mid v) (r : k v a P) => next v m a P r Z use)
+
+theorem baThen (V S : Type1) (ans : V -> Prop) (op : TAction V S) (first : BAYields V S op)
+    (k : V -> TAction V S) (next : forall (v : V), BAAnswer V S ans (k v)) : BAAnswer V S ans (tThen V S op k) :=
+  baBind V S (baAny V) ans op first k (fun (v : V) (any : baAny V v) => next v)
+
+theorem baPure (V S : Type1) (ans : V -> Prop) (v : V) (ok : ans v) : BAAnswer V S ans (tPure V S v) :=
+  fun (s : S) (P : V -> S -> Prop) (h : P v s) (Z : Prop) (use : forall (u : V) (a : S), ans u -> P u a -> Z) => use v s ok h
+
+theorem baPick (V S : Type1) (ans : V -> Prop) (same : V -> V -> Prop) (test : TBranch V S) (split : BSTest V S same test) :
+    BAPick V (TAction V S) (BAAnswer V S ans) test :=
+  fun (x y : V) (yes no : TAction V S) (l : BAAnswer V S ans yes) (r : BAAnswer V S ans no) =>
+    split (BAAnswer V S ans) x y yes no (fun (t : same x y) => l) (fun (f : PortNot (same x y)) => r)
+
+theorem baLoad (V S : Type1) (ans : V -> Prop) (get : V -> V -> TAction V S) (y : BALoads V S get) :
+    BATakes V (TAction V S) (BAAnswer V S ans) (bdtLoad V S get) :=
+  fun (p off : V) => baThen V S ans (get p off) (y p off)
+
+theorem baStore (V S : Type1) (ans : V -> Prop) (put : V -> V -> V -> TAction V S) (y : BAStores V S put) :
+    BAPuts V (TAction V S) (BAAnswer V S ans) (bdtWrite V S put) :=
+  fun (p off v : V) (r : TAction V S) (h : BAAnswer V S ans r) => baThen V S ans (put p off v) (y p off v) (fun (ignored : V) => r) (fun (ignored : V) => h)
+
+# Any finite unfolding of the copy loop.
+theorem baCopy (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (same less : V -> V -> Prop) (equal : BSTest V S same eq) (order : BSTest V S less lt)
+    (y8 : BALoads V S get8) (y16 : BALoads V S get16) (y32 : BALoads V S get32) (y64 : BALoads V S get64)
+    (w8 : BAStores V S put8) (w64 : BAStores V S put64) :
+    forall (q t p n : V), BAYields V S (bdtCopy V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bdtLoad V S get8) (bdtLoad V S get16) (bdtLoad V S get32) (bdtLoad V S get64) (bdtWrite V S put8) write16 write32 (bdtWrite V S put64) q t p n) :=
+  let step := Plan_portCopy_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem (bdtLoad V S get8) (bdtLoad V S get16) (bdtLoad V S get32) (bdtLoad V S get64) (bdtWrite V S put8) write16 write32 (bdtWrite V S put64);
+  let I := fun (f : bdtCopyOp V S) => forall (q t p n : V), BAYields V S (f q t p n);
+  fun (q t p n : V) (s : S) (P : V -> S -> Prop) (h : bdtLoop V S step q t p n s P) (Z : Prop) (use : forall (u : V) (a : S), baAny V u -> P u a -> Z) =>
+    h Z (fun (f : bdtCopyOp V S) (ff : bdtFinite V S step f) (r : f q t p n s P) =>
+      ff I (fun (q t p n : V) (s : S) (P : V -> S -> Prop) (never : bdtEmpty V S q t p n s P) => never (forall (Z : Prop), (forall (u : V) (a : S), baAny V u -> P u a -> Z) -> Z))
+        (fun (f : bdtCopyOp V S) (h : I f) (q t p n : V) => baCopyStep V (TAction V S) lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bdtLoad V S get8) (bdtLoad V S get16) (bdtLoad V S get32) (bdtLoad V S get64) (bdtWrite V S put8) write16 write32 (bdtWrite V S put64) (BAYields V S) (baPick V S (baAny V) same eq equal) (baPick V S (baAny V) less lt order) (baLoad V S (baAny V) get8 y8) (baLoad V S (baAny V) get64 y64) (baStore V S (baAny V) put8 w8) (baStore V S (baAny V) put64 w64) f h q t p n (tPure V S) (fun (v : V) => baPure V S (baAny V) v (fun (Z : Prop) (z : Z) => z))) q t p n s P r Z use)
+
+# The mailbox over its actual endpoint plans.

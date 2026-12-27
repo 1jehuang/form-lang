@@ -1,0 +1,78 @@
+import DeviceFlow
+import GuestOpKind
+
+theorem guestVolumeRequest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (header send : V -> V -> V -> V -> V -> R)
+    (mode slot bank live op a b n buf : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (p q : R), (E x y -> S p) -> (GuestNot (E x y) -> S q) -> S (eq x y p q))
+    (order : forall (x y : V) (p q : R), (L x y -> S p) -> (GuestNot (L x y) -> S q) -> S (lt x y p q))
+    (sent : GuestNot (L (lit 0x5) op) -> GuestNot (L (lit 0x4000) n) -> S (header op a b n buf))
+    (small : GuestNot (L (lit 0x5) op)) :
+    S (lt (lit 0x4000) n (ret (wrap (lit 0x0) (lit 0x16))) (eq n (lit 0x0) (header op a b n buf) (eq buf (lit 0x0) (ret (wrap (lit 0x0) (lit 0x16)))
+      (eq op (lit 0x2) (header op a b n buf) (eq op (lit 0x12) (header op a b n buf) (eq op (lit 0x16) (header op a b n buf)
+      (eq op (lit 0x4) (header op a b n buf) (eq op (lit 0x11) (header op a b n buf) (ret (wrap (lit 0x0) (lit 0x16))))))))))) :=
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let ok := header op a b n buf;
+  let t5 := eq op (lit 0x11) ok bad;
+  let t4 := eq op (lit 0x4) ok t5;
+  let t3 := eq op (lit 0x16) ok t4;
+  let t2 := eq op (lit 0x12) ok t3;
+  let t1 := eq op (lit 0x2) ok t2;
+  let body := eq n z ok (eq buf z bad t1);
+  order (lit 0x4000) n bad body (fun (h : L (lit 0x4000) n) => finish (wrap z (lit 0x16)))
+    (fun (fit : GuestNot (L (lit 0x4000) n)) =>
+      let go := sent small fit;
+      let no := finish (wrap z (lit 0x16));
+      branch n z ok (eq buf z bad t1) (fun (h : E n z) => go) (fun (h : GuestNot (E n z)) =>
+        branch buf z bad t1 (fun (i : E buf z) => no) (fun (i : GuestNot (E buf z)) =>
+          branch op (lit 0x2) ok t2 (fun (j : E op (lit 0x2)) => go) (fun (j : GuestNot (E op (lit 0x2))) =>
+            branch op (lit 0x12) ok t3 (fun (j : E op (lit 0x12)) => go) (fun (j : GuestNot (E op (lit 0x12))) =>
+              branch op (lit 0x16) ok t4 (fun (j : E op (lit 0x16)) => go) (fun (j : GuestNot (E op (lit 0x16))) =>
+                branch op (lit 0x4) ok t5 (fun (j : E op (lit 0x4)) => go) (fun (j : GuestNot (E op (lit 0x4))) =>
+                  branch op (lit 0x11) ok bad (fun (j : E op (lit 0x11)) => go) (fun (j : GuestNot (E op (lit 0x11))) => no))))))))
+
+# A paired bank sends a volume record only for operations up to five and
+# payloads up to 16384 bytes. Everything else returns before the host is asked.
+theorem guestVolumeBounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (header send : V -> V -> V -> V -> V -> R)
+    (mode slot bank live op a b n buf : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (finish : forall (v : V), S (ret v))
+    (branch : forall (x y : V) (p q : R), (E x y -> S p) -> (GuestNot (E x y) -> S q) -> S (eq x y p q))
+    (order : forall (x y : V) (p q : R), (L x y -> S p) -> (GuestNot (L x y) -> S q) -> S (lt x y p q))
+    (enabled : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read8 mode (lit 0x0) k))
+    (paired : forall (k : V -> R), (forall (v : V), GuestNot (E v (lit 0x0)) -> S (k v)) -> S (read64 bank (lit 0x30) k))
+    (mounted : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 live (lit 0x0) k))
+    (sent : GuestNot (L (lit 0x5) op) -> GuestNot (L (lit 0x4000) n) -> S (header op a b n buf)) :
+    S (P_devIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 burst copy header send mode slot bank live op a b n buf) :=
+  let z := lit 0x0;
+  let none := ret (wrap z (lit 0x26));
+  let request := lt (lit 0x4000) n (ret (wrap (lit 0x0) (lit 0x16))) (eq n (lit 0x0) (header op a b n buf) (eq buf (lit 0x0) (ret (wrap (lit 0x0) (lit 0x16)))
+      (eq op (lit 0x2) (header op a b n buf) (eq op (lit 0x12) (header op a b n buf) (eq op (lit 0x16) (header op a b n buf)
+      (eq op (lit 0x4) (header op a b n buf) (eq op (lit 0x11) (header op a b n buf) (ret (wrap (lit 0x0) (lit 0x16))))))))));
+  let last := fun (m : V) => eq m (lit 0x1) (lt (lit 0x5) op none request) none;
+  let route := fun (f : V) => eq f z request (read64 live z last);
+  let safe := guestVolumeRequest V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst copy header send mode slot bank live op a b n buf S E L finish branch order sent;
+  enabled (fun (e : V) => eq e z none (read64 bank (lit 0x30) route)) (fun (e : V) =>
+    branch e z none (read64 bank (lit 0x30) route) (fun (h : E e z) => finish (wrap z (lit 0x26))) (fun (h : GuestNot (E e z)) =>
+      paired route (fun (f : V) (hot : GuestNot (E f z)) => branch f z request (read64 live z last)
+        (fun (i : E f z) => hot i (S request)) (fun (i : GuestNot (E f z)) =>
+          mounted last (fun (m : V) => branch m (lit 0x1) (lt (lit 0x5) op none request) none
+            (fun (j : E m (lit 0x1)) => order (lit 0x5) op none request (fun (g : L (lit 0x5) op) => finish (wrap z (lit 0x26))) safe)
+            (fun (j : GuestNot (E m (lit 0x1))) => finish (wrap z (lit 0x26))))))))

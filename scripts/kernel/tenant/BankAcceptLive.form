@@ -1,0 +1,137 @@
+import PortDriveFlow
+import PortWord
+
+# While an account is running and unfaulted, both of its output queues stay
+# open. Two predicates of programs carry this through the actual pump plans.
+# L r says r ends well when started with the account and both queues open and
+# no fault. D r says the same when started with the fault word set. The rules
+# below are the only facts used about either.
+
+# Flushing a queue changes only its start and length.
+theorem alFlush (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (C : R -> Prop)
+    (pick : forall (a b : V) (x y : R), C x -> C y -> C (eq a b x y))
+    (below : forall (a b : V) (x y : R), C x -> C y -> C (lt a b x y))
+    (load : forall (p off : V) (k : V -> R), (forall (v : V), C (k v)) -> C (read64 p off k))
+    (queue fd : V)
+    (calls : forall (p n : V) (k : V -> R), (forall (v : V), C (k v)) -> C (sys fd p n (lit 0x0) (lit 0x1) k))
+    (move : forall (v : V) (r : R), C r -> C (write64 queue (lit 0x8) v r))
+    (size : forall (v : V) (r : R), C r -> C (write64 queue (lit 0x10) v r))
+    (k : V -> R) (go : forall (v : V), C (k v)) :
+    C (Plan_portFlush V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys queue fd) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := k one;
+  let bad := k z;
+  let yes := go one;
+  let no := go z;
+  let slice := fun (used head : V) =>
+    let room := sat (lit 0x400000) head;
+    let progress := fun (rc : V) => write64 queue (lit 0x8) (band (plus head rc) (lit 0x3fffff)) (write64 queue (lit 0x10) (sat used rc) ok);
+    let result := fun (count rc : V) => eq rc (lit 0xfffffffffffffff5) ok (eq rc (lit 0xfffffffffffffffc) ok (eq rc z bad (lt count rc bad (progress rc))));
+    let send := fun (count : V) => sys fd (plus (plus queue (lit 0x18)) head) count z one (result count);
+    lt head (lit 0x400000) (lt room used (send room) (send used)) bad;
+  let sliceL := fun (used head : V) =>
+    let room := sat (lit 0x400000) head;
+    let progress := fun (rc : V) => write64 queue (lit 0x8) (band (plus head rc) (lit 0x3fffff)) (write64 queue (lit 0x10) (sat used rc) ok);
+    let result := fun (count rc : V) => eq rc (lit 0xfffffffffffffff5) ok (eq rc (lit 0xfffffffffffffffc) ok (eq rc z bad (lt count rc bad (progress rc))));
+    let send := fun (count : V) => sys fd (plus (plus queue (lit 0x18)) head) count z one (result count);
+    let sendL := fun (count : V) => calls (plus (plus queue (lit 0x18)) head) count (result count) (fun (rc : V) =>
+      pick rc (lit 0xfffffffffffffff5) ok (eq rc (lit 0xfffffffffffffffc) ok (eq rc z bad (lt count rc bad (progress rc)))) yes
+        (pick rc (lit 0xfffffffffffffffc) ok (eq rc z bad (lt count rc bad (progress rc))) yes
+          (pick rc z bad (lt count rc bad (progress rc)) no
+            (below count rc bad (progress rc) no
+              (move (band (plus head rc) (lit 0x3fffff)) (write64 queue (lit 0x10) (sat used rc) ok) (size (sat used rc) ok yes))))));
+    below head (lit 0x400000) (lt room used (send room) (send used)) bad
+      (below room used (send room) (send used) (sendL room) (sendL used)) no;
+  let live := fun (used : V) => read64 queue z (fun (phase : V) => eq phase one (read64 queue (lit 0x8) (slice used)) bad);
+  load queue (lit 0x10) (fun (used : V) => eq used z ok (lt (lit 0x400000) used bad (live used))) (fun (used : V) =>
+    pick used z ok (lt (lit 0x400000) used bad (live used)) yes
+      (below (lit 0x400000) used bad (live used) no
+        (load queue z (fun (phase : V) => eq phase one (read64 queue (lit 0x8) (slice used)) bad) (fun (phase : V) =>
+          pick phase one (read64 queue (lit 0x8) (slice used)) bad (load queue (lit 0x8) (slice used) (sliceL used)) no))))
+
+# Closing a handle shuts it and can only set the fault word.
+theorem alClose (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (C : R -> Prop)
+    (pick : forall (a b : V) (x y : R), C x -> C y -> C (eq a b x y))
+    (load : forall (p off : V) (k : V -> R), (forall (v : V), C (k v)) -> C (read64 p off k))
+    (account handle fd : V)
+    (calls : forall (k : V -> R), (forall (v : V), C (k v)) -> C (sys fd (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3) k))
+    (shut : forall (r : R), C r -> C (write64 handle (lit 0x0) (lit 0x2) r))
+    (fault : forall (r : R), C r -> C (write64 account (lit 0x10) (lit 0x1) r))
+    (k : V -> R) (go : forall (v : V), C (k v)) :
+    C (Plan_portClose V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account handle fd) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := k one;
+  let trip := write64 account (lit 0x10) one ok;
+  let close := sys fd z z z (lit 0x3) (fun (rc : V) => eq rc z ok trip);
+  load handle z (fun (phase : V) => eq phase one (write64 handle z (lit 0x2) close) ok) (fun (phase : V) =>
+    pick phase one (write64 handle z (lit 0x2) close) ok
+      (shut close (calls (fun (rc : V) => eq rc z ok trip) (fun (rc : V) => pick rc z ok trip (go one) (fault ok (go one)))))
+      (go one))
+
+# One turn of the pump, started from either condition. The account closes
+# its queues only after the fault word is set or the account has ended.
+theorem alCycle (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : V -> V -> (V -> R) -> R) (close : V -> V -> V -> (V -> R) -> R) (same : V -> V -> Prop) (L D : R -> Prop)
+    (account out err input output error : V)
+    (self : same (lit 0x1) (lit 0x1)) (apart : PortNot (same (lit 0x1) (lit 0x0))) (none : same (lit 0x0) (lit 0x0))
+    (pickL : forall (a b : V) (x y : R), (same a b -> L x) -> (PortNot (same a b) -> L y) -> L (eq a b x y))
+    (pickD : forall (a b : V) (x y : R), D x -> D y -> D (eq a b x y))
+    (loadD : forall (p off : V) (k : V -> R), (forall (v : V), D (k v)) -> D (read64 p off k))
+    (phaseL : forall (k : V -> R), L (k (lit 0x1)) -> L (read64 account (lit 0x0) k))
+    (faultL : forall (k : V -> R), L (k (lit 0x0)) -> L (read64 account (lit 0x10) k))
+    (trip : forall (r : R), D r -> L (write64 account (lit 0x10) (lit 0x1) r))
+    (keep : forall (r : R), D r -> D (write64 account (lit 0x10) (lit 0x1) r))
+    (outL : forall (k : V -> R), (forall (v : V), L (k v)) -> L (flush out output k))
+    (errL : forall (k : V -> R), (forall (v : V), L (k v)) -> L (flush err error k))
+    (outD : forall (k : V -> R), (forall (v : V), D (k v)) -> D (flush out output k))
+    (errD : forall (k : V -> R), (forall (v : V), D (k v)) -> D (flush err error k))
+    (closeIn : forall (k : V -> R), (forall (v : V), D (k v)) -> D (close account account input k))
+    (closeOut : forall (k : V -> R), (forall (v : V), D (k v)) -> D (close account out output k))
+    (closeErr : forall (k : V -> R), (forall (v : V), D (k v)) -> D (close account err error k))
+    (k : V -> R) (goL : forall (v : V), L (k v)) (goD : forall (v : V), D (k v)) :
+    forall (Z : Prop), (L (Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush (fun (x q f : V) (j : V -> R) => Plan_portFinish V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f) close account out err input output error) -> D (Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush (fun (x q f : V) (j : V -> R) => Plan_portFinish V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f) close account out err input output error) -> Z) -> Z :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := k one;
+  let finish := fun (x q f : V) (j : V -> R) => Plan_portFinish V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f;
+  let shutdown := close account account input (fun (a : V) => close account out output (fun (b : V) => close account err error (fun (c : V) => ok)));
+  let shutD := closeIn (fun (a : V) => close account out output (fun (b : V) => close account err error (fun (c : V) => ok)))
+    (fun (a : V) => closeOut (fun (b : V) => close account err error (fun (c : V) => ok)) (fun (b : V) => closeErr (fun (c : V) => ok) (fun (c : V) => goD one)));
+  let fail := write64 account (lit 0x10) one shutdown;
+  let failL := trip shutdown shutD;
+  let failD := keep shutdown shutD;
+  let last := fun (b : V) => read64 account (lit 0x10) (fun (f : V) => eq f z ok fail);
+  let lastD := fun (b : V) => loadD account (lit 0x10) (fun (f : V) => eq f z ok fail) (fun (f : V) => pickD f z ok fail (goD one) failD);
+  let half := fun (a : V) => finish account err error last;
+  let halfD := fun (a : V) => loadD err (lit 0x10) (fun (used : V) => eq used z (close account err error (fun (i : V) => last one)) (last one)) (fun (used : V) =>
+    pickD used z (close account err error (fun (i : V) => last one)) (last one) (closeErr (fun (i : V) => last one) (fun (i : V) => lastD one)) (lastD one));
+  let drain := finish account out output half;
+  let drainD := loadD out (lit 0x10) (fun (used : V) => eq used z (close account out output (fun (i : V) => half one)) (half one)) (fun (used : V) =>
+    pickD used z (close account out output (fun (i : V) => half one)) (half one) (closeOut (fun (i : V) => half one) (fun (i : V) => halfD one)) (halfD one));
+  let tail := fun (phase a b : V) => eq (band a b) z fail (eq phase one ok drain);
+  let turn := fun (phase : V) => flush out output (fun (a : V) => flush err error (tail phase a));
+  let turnL := outL (fun (a : V) => flush err error (tail one a)) (fun (a : V) => errL (tail one a) (fun (b : V) =>
+    pickL (band a b) z fail (eq one one ok drain) (fun (h : same (band a b) z) => failL) (fun (h : PortNot (same (band a b) z)) =>
+      pickL one one ok drain (fun (g : same one one) => goL one) (fun (g : PortNot (same one one)) => g self (L drain)))));
+  let turnD := fun (phase : V) => outD (fun (a : V) => flush err error (tail phase a)) (fun (a : V) => errD (tail phase a) (fun (b : V) =>
+    pickD (band a b) z fail (eq phase one ok drain) failD (pickD phase one ok drain (goD one) drainD)));
+  let rest := fun (phase f : V) => eq f z (turn phase) fail;
+  let whole := fun (phase : V) => eq phase z (k z) (read64 account (lit 0x10) (rest phase));
+  fun (Z : Prop) (use : L (Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush (fun (x q f : V) (j : V -> R) => Plan_portFinish V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f) close account out err input output error) -> D (Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush (fun (x q f : V) (j : V -> R) => Plan_portFinish V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f) close account out err input output error) -> Z) => use
+    (phaseL whole (pickL one z (k z) (read64 account (lit 0x10) (rest one)) (fun (h : same one z) => goL z) (fun (h : PortNot (same one z)) =>
+      faultL (rest one) (pickL z z (turn one) fail (fun (g : same z z) => turnL) (fun (g : PortNot (same z z)) => failL)))))
+    (loadD account z whole (fun (phase : V) => pickD phase z (k z) (read64 account (lit 0x10) (rest phase)) (goD z)
+      (loadD account (lit 0x10) (rest phase) (fun (f : V) => pickD f z (turn phase) fail (turnD phase) failD))))

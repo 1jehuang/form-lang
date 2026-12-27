@@ -1,0 +1,43 @@
+import BankAcceptStatus
+import PortStatusFlow
+import BankVolumeFlow
+
+# The volume plan on a well formed record. Its answer does not depend on the disk.
+theorem apVolume (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (same less : V -> V -> Prop) (val : V -> V -> V)
+    (At C : R -> Prop) (down : forall (r : R), C r -> At r) (split : PortSplit V R same eq At) (order : PortSplit V R less lt At)
+    (look : forall (p off : V) (k : V -> R), At (k (val p off)) -> At (read64 p off k)) (write64_ok : APPuts V R C write64)
+    (disk : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (disk_ok : forall (s op x y n p : V) (k : V -> R), (forall (v : V), C (k v)) -> C (disk s op x y n p k))
+    (volA volB who buf a b ao ae bo be : V) (fact : V -> V -> V -> Prop) (chosen : APChosen V lit same a b ao ae bo be who fact)
+    (record : APRecord V lit same less val buf) (ret : V -> R) (done_ok : C (ret (lit 0x0))) :
+    At (Plan_bankVolume V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 disk volA volB who buf) :=
+  let bad := ret (lit 0x101);
+  let op := val buf (lit 0x8);
+  let x := val buf (lit 0x10);
+  let y := val buf (lit 0x18);
+  let n := val buf (lit 0x20);
+  let magic := lit 0x314f49444d524f46;
+  let store := fun (rc : V) => write64 buf (lit 0x28) rc (ret (lit 0x0));
+  let run := fun (s op x y n : V) => disk s op x y n (plus buf (lit 0x30)) store;
+  let sized := fun (s op x y n : V) => lt (lit 0x4000) n bad (lt op (lit 0x1) bad (lt (lit 0x5) op bad (run s op x y n)));
+  let r4 := fun (s op x y : V) => read64 buf (lit 0x20) (sized s op x y);
+  let r3 := fun (s op x : V) => read64 buf (lit 0x18) (r4 s op x);
+  let r2 := fun (s op : V) => read64 buf (lit 0x10) (r3 s op);
+  let body := fun (s : V) => read64 buf (lit 0x8) (r2 s);
+  let head := fun (s t : V) => eq t magic (body s) bad;
+  let request := fun (s : V) => read64 buf (lit 0x0) (head s);
+  (fun (each : forall (s : V), At (request s)) =>
+    apSelect V R lit eq same At split a b ao ae bo be who fact chosen (request volA) (request volB) bad
+      (fun (is : same who (lit 0x0)) (f : fact a ao ae) => each volA)
+      (fun (no : PortNot (same who (lit 0x0))) (is : same who (lit 0x1)) (f : fact b bo be) => each volB))
+    (fun (s : V) => record (At (request s)) (fun (mark : same (val buf (lit 0x0)) magic) (fits : PortNot (less (lit 0x4000) n))
+      (low : PortNot (less op (lit 0x1))) (high : PortNot (less (lit 0x5) op)) =>
+      look buf (lit 0x0) (head s) (split (val buf (lit 0x0)) magic (body s) bad (fun (h : same (val buf (lit 0x0)) magic) =>
+        look buf (lit 0x8) (r2 s) (look buf (lit 0x10) (r3 s op) (look buf (lit 0x18) (r4 s op x) (look buf (lit 0x20) (sized s op x y)
+          (order (lit 0x4000) n bad (lt op (lit 0x1) bad (lt (lit 0x5) op bad (run s op x y n))) (fun (h : less (lit 0x4000) n) => fits h (At bad)) (fun (h : PortNot (less (lit 0x4000) n)) =>
+            order op (lit 0x1) bad (lt (lit 0x5) op bad (run s op x y n)) (fun (h : less op (lit 0x1)) => low h (At bad)) (fun (h : PortNot (less op (lit 0x1))) =>
+              order (lit 0x5) op bad (run s op x y n) (fun (h : less (lit 0x5) op) => high h (At bad)) (fun (h : PortNot (less (lit 0x5) op)) =>
+                down (run s op x y n) (disk_ok s op x y n (plus buf (lit 0x30)) store (fun (rc : V) => write64_ok buf (lit 0x28) rc (ret (lit 0x0)) done_ok))))))))))
+        (fun (h : PortNot (same (val buf (lit 0x0)) magic)) => h mark (At bad)))))

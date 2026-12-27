@@ -1,0 +1,39 @@
+import BankAcceptNeeds
+import BankAcceptRules
+import AdapterFlow
+
+# The tag byte and the size halfword that the supervisor checks.
+def GuestMessage (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (see8 see16 : S -> V -> V) (slot tag count : V) (s : S) : Prop :=
+  forall (Z : Prop), (BSIdent V (see8 s (plus slot (lit 0x0))) tag -> BSIdent V (see16 s (plus slot (lit 0x1))) count -> Z) -> Z
+
+# Terminal output reaches the supervisor only as a message it accepts. The byte
+# and halfword stores are described here, not derived from a machine model. A
+# size of at most 16384 bytes fits the halfword.
+theorem guestMessageSent (V S : Type1) (lit : W64 -> V) (ret : V -> S -> Prop) (eq lt : V -> V -> (S -> Prop) -> (S -> Prop) -> (S -> Prop))
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> (S -> Prop)) -> (S -> Prop))
+    (write8 write16 write32 write64 : V -> V -> V -> (S -> Prop) -> (S -> Prop))
+    (burst : V -> (V -> (S -> Prop)) -> (S -> Prop)) (debug copy : V -> V -> V -> (V -> (S -> Prop)) -> (S -> Prop))
+    (see8 see16 : S -> V -> V) (same less : V -> V -> Prop) (mode slot tag src count : V)
+    (branch : forall (x y : V) (p q : (S -> Prop)) (s : S), p s -> (PortNot (same x y) -> q s) -> eq x y p q s)
+    (enabled : forall (k : V -> (S -> Prop)) (s : S), (forall (v : V), k v s) -> read8 mode (lit 0x0) k s)
+    (direct : forall (s : S), debug tag src count (fun (ignored : V) => ret (lit 0x0)) s)
+    (byte : forall (r : (S -> Prop)) (s : S), (forall (t : S), BSIdent V (see8 t (plus slot (lit 0x0))) tag -> r t) -> write8 slot (lit 0x0) tag r s)
+    (half : PortNot (less (lit 0x4000) count) -> forall (r : (S -> Prop)) (s : S), BSIdent V (see8 s (plus slot (lit 0x0))) tag -> (forall (t : S), GuestMessage V S lit plus see8 see16 slot tag count t -> r t) -> write16 slot (lit 0x1) count r s)
+    (copied : forall (k : V -> (S -> Prop)) (s : S), GuestMessage V S lit plus see8 see16 slot tag count s -> (forall (v : V) (t : S), GuestMessage V S lit plus see8 see16 slot tag count t -> k v t) -> copy (plus slot (lit 0x3)) src count k s)
+    (kind : APTag V lit same less tag) (some : PortNot (same count (lit 0x0))) (size : PortNot (less (lit 0x4000) count))
+    (sent : forall (s : S), APTag V lit same less (see8 s (plus slot (lit 0x0))) -> APSize V lit same less (see16 s (plus slot (lit 0x1))) -> burst slot (fun (ignored : V) => ret (lit 0x0)) s)
+    (s : S) : P_emitBytes V (S -> Prop) lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      burst debug copy mode slot tag src count s :=
+  let finish := fun (ignored : V) => ret (lit 0x0);
+  let door := fun (copied : V) => burst slot finish;
+  let body := copy (plus slot (lit 0x3)) src count door;
+  let publish := write8 slot (lit 0x0) tag (write16 slot (lit 0x1) count body);
+  let out := fun (s : S) (h : GuestMessage V S lit plus see8 see16 slot tag count s) => h (burst slot finish s) (fun (g : BSIdent V (see8 s (plus slot (lit 0x0))) tag) (n : BSIdent V (see16 s (plus slot (lit 0x1))) count) =>
+    sent s (g (fun (x : V) => BSIdent V x (see8 s (plus slot (lit 0x0)))) (bsSame V (see8 s (plus slot (lit 0x0)))) (fun (x : V) => APTag V lit same less x) kind)
+      (fun (Z : Prop) (use : PortNot (same (see16 s (plus slot (lit 0x1))) (lit 0x0)) -> PortNot (less (lit 0x4000) (see16 s (plus slot (lit 0x1)))) -> Z) =>
+        use (n (fun (x : V) => BSIdent V x (see16 s (plus slot (lit 0x1)))) (bsSame V (see16 s (plus slot (lit 0x1)))) (fun (x : V) => PortNot (same x (lit 0x0))) some) (n (fun (x : V) => BSIdent V x (see16 s (plus slot (lit 0x1)))) (bsSame V (see16 s (plus slot (lit 0x1)))) (fun (x : V) => PortNot (less (lit 0x4000) x)) size)));
+  enabled (fun (v : V) => eq v (lit 0x0) (debug tag src count finish) publish) s (fun (v : V) =>
+    branch v (lit 0x0) (debug tag src count finish) publish s (direct s) (fun (on : PortNot (same v (lit 0x0))) =>
+      byte (write16 slot (lit 0x1) count body) s (fun (s : S) (g : BSIdent V (see8 s (plus slot (lit 0x0))) tag) =>
+        half size body s g (fun (s : S) (h : GuestMessage V S lit plus see8 see16 slot tag count s) => copied door s h (fun (v : V) (s : S) (i : GuestMessage V S lit plus see8 see16 slot tag count s) => out s i)))))

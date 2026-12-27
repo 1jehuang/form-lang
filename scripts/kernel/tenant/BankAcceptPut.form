@@ -1,0 +1,47 @@
+import BankAnswerPlans
+import PortWord
+
+theorem apPut (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (same less : V -> V -> Prop) (val : V -> V -> V)
+    (At C : R -> Prop) (down : forall (r : R), C r -> At r) (split : PortSplit V R same eq At) (order : PortSplit V R less lt At)
+    (eq_ok : BAPick V R C eq) (lt_ok : BAPick V R C lt) (look : forall (p off : V) (k : V -> R), At (k (val p off)) -> At (read64 p off k))
+    (read16_ok : BATakes V R C read16) (read32_ok : BATakes V R C read32) (read64_ok : BATakes V R C read64) (write64_ok : BAPuts V R C write64)
+    (copy : V -> V -> V -> V -> (V -> R) -> R) (copy_ok : forall (x0 x1 x2 x3 : V) (k : V -> R), (forall (v : V), C (k v)) -> C (copy x0 x1 x2 x3 k))
+    (account queue src n : V) (ret : V -> R) (done : C (ret (lit 0x1))) (some : PortNot (same n (lit 0x0))) (size : PortNot (less (lit 0x4000) n))
+    (there : PortNot (same src (lit 0x0))) (live : same (val account (lit 0x0)) (lit 0x1)) (opened : same (val queue (lit 0x0)) (lit 0x1)) :
+    At (Plan_portPut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy account queue src n) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cap := lit 0x400000;
+  let bad := ret z;
+  let ok := ret one;
+  let fail := write64 account (lit 0x10) one ok;
+  let commit := fun (credit used : V) => write64 queue (lit 0x10) (plus used n) (write64 account (lit 0x8) (sat credit n) ok);
+  let put := fun (credit head used : V) => lt (sat cap n) used fail (copy queue (plus head used) src n (fun (ignored : V) => commit credit used));
+  let space := fun (credit head : V) => lt head cap (read64 queue (lit 0x10) (put credit head)) fail;
+  let paid := fun (credit : V) => lt credit n fail (read64 queue (lit 0x8) (space credit));
+  let budget := read64 account (lit 0x8) paid;
+  let well := fun (fault : V) => eq fault z budget ok;
+  let healthy := read64 account (lit 0x10) well;
+  let second := fun (phase : V) => eq phase one healthy bad;
+  let stream := read64 queue z second;
+  let first := fun (phase : V) => eq phase one stream bad;
+  let active := read64 account z first;
+  (fun (failC : C fail) =>
+  (fun (putC : forall (credit head used : V), C (put credit head used)) =>
+    split n z bad (lt (lit 0x4000) n bad (eq src z bad active)) (fun (none : same n z) => some none (At bad)) (fun (any : PortNot (same n z)) =>
+      order (lit 0x4000) n bad (eq src z bad active) (fun (big : less (lit 0x4000) n) => size big (At bad)) (fun (fits : PortNot (less (lit 0x4000) n)) =>
+        split src z bad active (fun (none : same src z) => there none (At bad)) (fun (at : PortNot (same src z)) =>
+          look account z first (split (val account z) one stream bad (fun (on : same (val account z) one) =>
+            look queue z second (split (val queue z) one healthy bad (fun (up : same (val queue z) one) =>
+              down healthy (read64_ok account (lit 0x10) well (fun (fault : V) => eq_ok fault z budget ok
+                (read64_ok account (lit 0x8) paid (fun (credit : V) => lt_ok credit n fail (read64 queue (lit 0x8) (space credit)) failC
+                  (read64_ok queue (lit 0x8) (space credit) (fun (head : V) => lt_ok head cap (read64 queue (lit 0x10) (put credit head)) fail
+                    (read64_ok queue (lit 0x10) (put credit head) (putC credit head)) failC)))) done)))
+              (fun (off : PortNot (same (val queue z) one)) => off opened (At bad))))
+            (fun (off : PortNot (same (val account z) one)) => off live (At bad)))))))
+    (fun (credit head used : V) => lt_ok (sat cap n) used fail (copy queue (plus head used) src n (fun (ignored : V) => commit credit used)) failC
+      (copy_ok queue (plus head used) src n (fun (ignored : V) => commit credit used) (fun (ignored : V) =>
+        write64_ok queue (lit 0x10) (plus used n) (write64 account (lit 0x8) (sat credit n) ok) (write64_ok account (lit 0x8) (sat credit n) ok done)))))
+    (write64_ok account (lit 0x10) one ok done)

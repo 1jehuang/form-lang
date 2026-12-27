@@ -1,0 +1,67 @@
+import PortWord
+import BankRecord
+import BankMailbox
+import TenantIsolation
+
+# What a request must look like, and what the account must hold, for the
+# supervisor to answer it instead of stopping both banks. Every fact is about
+# the state in which the request arrives. val reads one word of that state.
+
+# The account is open and so are both of its output queues.
+def APOpen (V : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (val : V -> V -> V) (acc out err : V) : Prop :=
+  forall (Z : Prop), (same (val acc (lit 0x0)) (lit 0x1) -> same (val out (lit 0x0)) (lit 0x1) -> same (val err (lit 0x0)) (lit 0x1) -> Z) -> Z
+
+# An account that has not started or has failed is answered with an error, not refused.
+def APReady (V : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (val : V -> V -> V) (acc out err : V) : Prop :=
+  PortNot (same (val acc (lit 0x0)) (lit 0x0)) -> same (val acc (lit 0x10)) (lit 0x0) -> APOpen V lit same val acc out err
+
+# The facts belong to the account that the owner word selects.
+def APChosen (V : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (a b ao ae bo be who : V) (fact : V -> V -> V -> Prop) : Prop :=
+  forall (Z : Prop), ((same who (lit 0x0) -> fact a ao ae) ->
+    (PortNot (same who (lit 0x0)) -> forall (Y : Prop), (same who (lit 0x1) -> fact b bo be -> Y) -> Y) -> Z) -> Z
+
+def APTag (V : Type1) (lit : W64 -> V) (same less : V -> V -> Prop) (tag : V) : Prop :=
+  forall (Z : Prop), (PortNot (same tag (lit 0x0)) -> PortNot (less (lit 0x2) tag) ->
+    (PortNot (same tag (lit 0x1)) -> same tag (lit 0x2)) -> Z) -> Z
+
+def APSize (V : Type1) (lit : W64 -> V) (same less : V -> V -> Prop) (n : V) : Prop :=
+  forall (Z : Prop), (PortNot (same n (lit 0x0)) -> PortNot (less (lit 0x4000) n) -> Z) -> Z
+
+# A record read that leaves the state alone and finds a value with the given property.
+def APNote (V S : Type1) (s : S) (good : V -> Prop) (op : TAction V S) : Prop :=
+  forall (P : V -> S -> Prop), op s P -> forall (Z : Prop), (forall (v : V), good v -> P v s -> Z) -> Z
+
+# The mailbox address facts: nonzero, eight byte aligned, and a nonzero body.
+def APBox (V : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (same : V -> V -> Prop) (box : V) : Prop :=
+  forall (Z : Prop), (PortNot (same box (lit 0x0)) -> same (band box (lit 0x7)) (lit 0x0) ->
+    PortNot (same (plus box (lit 0x3)) (lit 0x0)) -> Z) -> Z
+
+# A command the guest kernel builds: send, count, or a read of at most 4096 bytes.
+def APCommand (V : Type1) (lit : W64 -> V) (sat : V -> V -> V) (same less : V -> V -> Prop) (cmd : V) : Prop :=
+  PortNot (same cmd (lit bdtOffset)) -> PortNot (same cmd (lit 0xf1100000)) -> forall (Z : Prop),
+    (PortNot (less cmd (lit 0xf1000000)) -> PortNot (less (lit 0xf1001000) cmd) -> PortNot (less (lit 0x1000) (sat cmd (lit 0xf1000000))) -> Z) -> Z
+
+# A store that keeps a predicate of programs.
+def APPuts (V R : Type1) (C : R -> Prop) (store : V -> V -> V -> R -> R) : Prop :=
+  forall (p off v : V) (r : R), C r -> C (store p off v r)
+
+# What the dispatch asks of the three steps that need an open account.
+def APTakes (V R : Type1) (lit : W64 -> V) (sat : V -> V -> V) (less : V -> V -> Prop) (At C : R -> Prop) (live : Prop)
+    (take : V -> V -> V -> (V -> R) -> R) (who box cmd : V) : Prop :=
+  live -> PortNot (less (lit 0x1000) (sat cmd (lit 0xf1000000))) -> forall (k : V -> R), C (k (lit 0x1)) -> At (take who box (sat cmd (lit 0xf1000000)) k)
+
+def APCounts (V R : Type1) (lit : W64 -> V) (At C : R -> Prop) (live : Prop) (count : V -> V -> (V -> R) -> R) (who box : V) : Prop :=
+  live -> forall (k : V -> R), C (k (lit 0x1)) -> At (count who box k)
+
+def APEmits (V R : Type1) (lit : W64 -> V) (plus : V -> V -> V) (same less : V -> V -> Prop) (At C : R -> Prop) (live : Prop)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (who box : V) : Prop :=
+  live -> forall (tag n : V) (k : V -> R), APTag V lit same less tag -> APSize V lit same less n -> C (k (lit 0x1)) -> At (emit who tag (plus box (lit 0x3)) n k)
+
+def APStates (V R : Type1) (lit : W64 -> V) (At : R -> Prop) (live : Prop) (ask : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), At (k (lit 0x2)) -> (live -> At (k (lit 0x0))) -> (live -> At (k (lit 0x1))) -> At (ask k)
+
+def APTags (V R : Type1) (lit : W64 -> V) (same less : V -> V -> Prop) (At : R -> Prop) (read8 : V -> V -> (V -> R) -> R) (cmd box : V) : Prop :=
+  same cmd (lit bdtOffset) -> forall (k : V -> R), (forall (v : V), APTag V lit same less v -> At (k v)) -> At (read8 box (lit 0x0) k)
+
+def APSizes (V R : Type1) (lit : W64 -> V) (same less : V -> V -> Prop) (At : R -> Prop) (read16 : V -> V -> (V -> R) -> R) (cmd box : V) : Prop :=
+  same cmd (lit bdtOffset) -> forall (k : V -> R), (forall (v : V), APSize V lit same less v -> At (k v)) -> At (read16 box (lit 0x1) k)

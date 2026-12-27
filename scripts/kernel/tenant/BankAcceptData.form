@@ -1,0 +1,40 @@
+import BankAcceptRoute
+import BankIOFlow
+
+# The mailbox plan over steps that accept while the account is open.
+theorem apData (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (same less : V -> V -> Prop)
+    (At C : R -> Prop) (down : forall (r : R), C r -> At r) (split : PortSplit V R same eq At) (order : PortSplit V R less lt At)
+    (splitC : PortSplit V R same eq C) (write64_ok : APPuts V R C write64) (live : Prop) (one_ok : same (lit 0x1) (lit 0x1)) (two_ok : same (lit 0x2) (lit 0x2))
+    (status : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R) (count : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R) (who base cmd : V)
+    (status_ok : APStates V R lit At live (status who))
+    (take_ok : APTakes V R lit sat less At C live take who (plus base (lit bdtOffset)) cmd)
+    (count_ok : APCounts V R lit At C live count who (plus base (lit bdtOffset)))
+    (emit_ok : APEmits V R lit plus same less At C live emit who (plus base (lit bdtOffset)))
+    (pump_ok : forall (k : V -> R), (forall (v : V), C (k v)) -> C (pump who k))
+    (command : APCommand V lit sat same less cmd)
+    (tags : APTags V R lit same less At read8 cmd (plus base (lit bdtOffset)))
+    (sizes : APSizes V R lit same less At read16 cmd (plus base (lit bdtOffset)))
+    (ret : V -> R) (done_ok : C (ret (lit 0x0))) :
+    At (Plan_bankData V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 status take count emit pump who base cmd) :=
+  let one := lit 0x1;
+  let box := plus base (lit bdtOffset);
+  let bad := ret (lit 0x101);
+  let done := ret (lit 0x0);
+  let after := pump who (fun (ignored : V) => done);
+  let ack := fun (ok : V) => eq ok one after bad;
+  let reply := fun (code : V) => write64 box (lit 0x0) code done;
+  let sent := fun (tag n : V) => emit who tag (plus box (lit 0x3)) n ack;
+  let counted := count who box ack;
+  let taken := take who box (sat cmd (lit 0xf1000000)) ack;
+  (fun (ackC : C (ack one)) =>
+    apTurn V R lit eq same At split live two_ok (status who) status_ok
+      (apFailedRow V R lit eq lt cmd reply bad done) (apGoRow V R lit eq lt read8 read16 cmd box sent counted taken bad)
+      (apFailed V R lit eq lt sat same less At split order cmd command reply (fun (v : V) => down (reply v) (write64_ok box (lit 0x0) v done done_ok)) bad done (down done done_ok))
+      (fun (h : live) => apGo V R lit eq lt sat same less At split order read8 read16 cmd box command tags sizes sent counted taken bad
+        (fun (tag n : V) (t : APTag V lit same less tag) (w : APSize V lit same less n) => emit_ok h tag n ack t w ackC) (count_ok h ack ackC)
+        (fun (fits : PortNot (less (lit 0x1000) (sat cmd (lit 0xf1000000)))) => take_ok h fits ack ackC)))
+    (splitC one one after bad (fun (h : same one one) => pump_ok (fun (ignored : V) => done) (fun (v : V) => done_ok))
+      (fun (never : PortNot (same one one)) => never one_ok (C bad)))

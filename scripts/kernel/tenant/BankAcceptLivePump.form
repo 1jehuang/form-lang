@@ -1,0 +1,85 @@
+import BankAcceptLive
+import PortFlow
+
+# A turn of one account's pump keeps any predicate that its own flushes,
+# closes and fault store keep. Used for the peer's half of the pump.
+theorem alKeep (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : V -> V -> (V -> R) -> R) (close : V -> V -> V -> (V -> R) -> R) (C : R -> Prop)
+    (account out err input output error : V)
+    (pick : forall (a b : V) (x y : R), C x -> C y -> C (eq a b x y))
+    (load : forall (p off : V) (k : V -> R), (forall (v : V), C (k v)) -> C (read64 p off k))
+    (keep : forall (r : R), C r -> C (write64 account (lit 0x10) (lit 0x1) r))
+    (outC : forall (k : V -> R), (forall (v : V), C (k v)) -> C (flush out output k))
+    (errC : forall (k : V -> R), (forall (v : V), C (k v)) -> C (flush err error k))
+    (closeIn : forall (k : V -> R), (forall (v : V), C (k v)) -> C (close account account input k))
+    (closeOut : forall (k : V -> R), (forall (v : V), C (k v)) -> C (close account out output k))
+    (closeErr : forall (k : V -> R), (forall (v : V), C (k v)) -> C (close account err error k))
+    (k : V -> R) (go : forall (v : V), C (k v)) : C (Plan_portCycle V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush (fun (x q f : V) (j : V -> R) => Plan_portFinish V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f) close account out err input output error) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := k one;
+  let finish := fun (x q f : V) (j : V -> R) => Plan_portFinish V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 close x q f;
+  let shutdown := close account account input (fun (a : V) => close account out output (fun (b : V) => close account err error (fun (c : V) => ok)));
+  let shutC := closeIn (fun (a : V) => close account out output (fun (b : V) => close account err error (fun (c : V) => ok)))
+    (fun (a : V) => closeOut (fun (b : V) => close account err error (fun (c : V) => ok)) (fun (b : V) => closeErr (fun (c : V) => ok) (fun (c : V) => go one)));
+  let fail := write64 account (lit 0x10) one shutdown;
+  let failC := keep shutdown shutC;
+  let last := fun (b : V) => read64 account (lit 0x10) (fun (f : V) => eq f z ok fail);
+  let lastC := fun (b : V) => load account (lit 0x10) (fun (f : V) => eq f z ok fail) (fun (f : V) => pick f z ok fail (go one) failC);
+  let half := fun (a : V) => finish account err error last;
+  let halfC := fun (a : V) => load err (lit 0x10) (fun (used : V) => eq used z (close account err error (fun (i : V) => last one)) (last one)) (fun (used : V) =>
+    pick used z (close account err error (fun (i : V) => last one)) (last one) (closeErr (fun (i : V) => last one) (fun (i : V) => lastC one)) (lastC one));
+  let drain := finish account out output half;
+  let drainC := load out (lit 0x10) (fun (used : V) => eq used z (close account out output (fun (i : V) => half one)) (half one)) (fun (used : V) =>
+    pick used z (close account out output (fun (i : V) => half one)) (half one) (closeOut (fun (i : V) => half one) (fun (i : V) => halfC one)) (halfC one));
+  let tail := fun (phase a b : V) => eq (band a b) z fail (eq phase one ok drain);
+  let turn := fun (phase : V) => flush out output (fun (a : V) => flush err error (tail phase a));
+  let turnC := fun (phase : V) => outC (fun (a : V) => flush err error (tail phase a)) (fun (a : V) => errC (tail phase a) (fun (b : V) =>
+    pick (band a b) z fail (eq phase one ok drain) failC (pick phase one ok drain (go one) drainC)));
+  let rest := fun (phase f : V) => eq f z (turn phase) fail;
+  load account z (fun (phase : V) => eq phase z (k z) (read64 account (lit 0x10) (rest phase))) (fun (phase : V) =>
+    pick phase z (k z) (read64 account (lit 0x10) (rest phase)) (go z)
+      (load account (lit 0x10) (rest phase) (fun (f : V) => pick f z (turn phase) fail (turnC phase) failC)))
+
+# Serving either owner keeps account A's condition.
+theorem alPumpA (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cycle : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (L D : R -> Prop) (a b ao ae bo be who : V)
+    (pickL : forall (a b : V) (x y : R), L x -> L y -> L (eq a b x y))
+    (pickD : forall (a b : V) (x y : R), D x -> D y -> D (eq a b x y))
+    (own : forall (k : V -> R), (forall (v : V), L (k v)) -> (forall (v : V), D (k v)) -> (forall (Z : Prop), (L (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k) -> D (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k) -> Z) -> Z))
+    (peerL : forall (k : V -> R), (forall (v : V), L (k v)) -> L (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k))
+    (peerD : forall (k : V -> R), (forall (v : V), D (k v)) -> D (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k))
+    (k : V -> R) (goL : forall (v : V), L (k v)) (goD : forall (v : V), D (k v)) :
+    forall (Z : Prop), (L (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> D (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> Z) -> Z :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let mine := own k goL goD;
+  fun (Z : Prop) (use : L (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> D (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> Z) => use
+    (pickL who z (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k) (eq who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z)) (mine (L (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k)) (fun (l : L (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k)) (d : D (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k)) => l)) (pickL who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z) (peerL k goL) (goL z)))
+    (pickD who z (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k) (eq who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z)) (mine (D (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k)) (fun (l : L (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k)) (d : D (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k)) => d)) (pickD who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z) (peerD k goD) (goD z)))
+
+# Serving either owner keeps account B's condition.
+theorem alPumpB (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cycle : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (L D : R -> Prop) (a b ao ae bo be who : V)
+    (pickL : forall (a b : V) (x y : R), L x -> L y -> L (eq a b x y))
+    (pickD : forall (a b : V) (x y : R), D x -> D y -> D (eq a b x y))
+    (own : forall (k : V -> R), (forall (v : V), L (k v)) -> (forall (v : V), D (k v)) -> (forall (Z : Prop), (L (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) -> D (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) -> Z) -> Z))
+    (peerL : forall (k : V -> R), (forall (v : V), L (k v)) -> L (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k))
+    (peerD : forall (k : V -> R), (forall (v : V), D (k v)) -> D (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k))
+    (k : V -> R) (goL : forall (v : V), L (k v)) (goD : forall (v : V), D (k v)) :
+    forall (Z : Prop), (L (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> D (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> Z) -> Z :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let mine := own k goL goD;
+  fun (Z : Prop) (use : L (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> D (Plan_portPump V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cycle a b ao ae bo be who) -> Z) => use
+    (pickL who z (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k) (eq who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z)) (peerL k goL) (pickL who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z) (mine (L (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k)) (fun (l : L (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k)) (d : D (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k)) => l)) (goL z)))
+    (pickD who z (cycle a ao ae (lit 0x0) (lit 0x1) (lit 0x5) k) (eq who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z)) (peerD k goD) (pickD who one (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k) (k z) (mine (D (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k)) (fun (l : L (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k)) (d : D (cycle b bo be (lit 0x3) (lit 0x4) (lit 0x6) k)) => d)) (goD z)))

@@ -1,0 +1,61 @@
+import ModelGround
+import BankAcceptGoal
+
+# The shared model's literals keep eight chosen bits, and the mailbox offset has none
+# of them. This request keeps bit 15 in place of bit 13, so that the send command
+# stays distinct from the volume command.
+def mdAskBit (w : W64) : MdBit := w MdBit mdLow mdLow mdHigh mdHigh mdHigh mdHigh mdOn mdOff
+def mdAskLit (w : W64) : MdWord := mdUp (mdNum (mdB0 w) (mdB1 w) (mdB2 w) (mdB3 w) (mdB4 w) (mdB5 w) (mdB6 w) (mdAskBit w))
+
+# One concrete request that meets every premise: account A is open and sends
+# one message. It shows that the premises can hold together, nothing more.
+def mdAskBox : MdWord := mdPlus (mdAskLit 0x0) (mdAskLit bdtOffset)
+def mdAskFault : MdWord := mdPlus (mdAskLit 0x0) (mdAskLit 0x10)
+def mdAskState : MdMem := mdPoke (mdPlus mdAskBox (mdAskLit 0x0)) (mdAskLit 0x2) (mdPoke mdAskFault (mdAskLit 0x0) (fun (q : MdWord) => mdAskLit 0x1))
+def mdZero (a b : MdWord) : MdWord := mdAskLit 0x0
+
+theorem mdAskOpen : APOpen MdWord mdAskLit MdEq (fun (p off : MdWord) => mdView mdAskState (mdPlus p off)) (mdAskLit 0x0) (mdAskLit 0x20) (mdAskLit 0x30) :=
+  fun (Z : Prop) (use : MdEq (mdView mdAskState (mdPlus (mdAskLit 0x0) (mdAskLit 0x0))) (mdAskLit 0x1) -> MdEq (mdView mdAskState (mdPlus (mdAskLit 0x20) (mdAskLit 0x0))) (mdAskLit 0x1) ->
+      MdEq (mdView mdAskState (mdPlus (mdAskLit 0x30) (mdAskLit 0x0))) (mdAskLit 0x1) -> Z) =>
+    use (bsSame MdWord (mdAskLit 0x1)) (bsSame MdWord (mdAskLit 0x1)) (bsSame MdWord (mdAskLit 0x1))
+
+theorem mdAskTag : APTag MdWord mdAskLit MdEq MdLess (mdAskLit 0x2) :=
+  fun (Z : Prop) (use : PortNot (MdEq (mdAskLit 0x2) (mdAskLit 0x0)) -> PortNot (MdLess (mdAskLit 0x2) (mdAskLit 0x2)) -> (PortNot (MdEq (mdAskLit 0x2) (mdAskLit 0x1)) -> MdEq (mdAskLit 0x2) (mdAskLit 0x2)) -> Z) =>
+    use (mdDiffer (mdAskLit 0x2) (mdAskLit 0x0) mdNo)
+      (fun (h : MdLess (mdAskLit 0x2) (mdAskLit 0x2)) (P : Prop) => h P (fun (x : PortNot (MdEq (mdAskLit 0x2) (mdAskLit 0x0))) (y : MdOver (mdAskLit 0x2) (mdAskLit 0x2)) =>
+        y P (fun (z : PortNot (MdEq (mdAskLit 0x2) (mdAskLit 0x2))) (w : PortNot (MdEq (mdAskLit 0x2) (mdAskLit 0x0))) => z (bsSame MdWord (mdAskLit 0x2)) P)))
+      (fun (h : PortNot (MdEq (mdAskLit 0x2) (mdAskLit 0x1))) => bsSame MdWord (mdAskLit 0x2))
+
+theorem mdAskSize : APSize MdWord mdAskLit MdEq MdLess (mdAskLit 0x1) :=
+  fun (Z : Prop) (use : PortNot (MdEq (mdAskLit 0x1) (mdAskLit 0x0)) -> PortNot (MdLess (mdAskLit 0x4000) (mdAskLit 0x1)) -> Z) =>
+    use (mdDiffer (mdAskLit 0x1) (mdAskLit 0x0) mdNo) (fun (h : MdLess (mdAskLit 0x4000) (mdAskLit 0x1)) (P : Prop) =>
+      h P (fun (x : PortNot (MdEq (mdAskLit 0x4000) (mdAskLit 0x0))) (y : MdOver (mdAskLit 0x4000) (mdAskLit 0x1)) => x (bsSame MdWord (mdAskLit 0x0)) P))
+
+theorem mdAskNote (good : MdWord -> Prop) (off v : MdWord) (ok : good v) (at : MdEq (mdView mdAskState (mdPlus mdAskBox off)) v) :
+    APNote MdWord MdMem mdAskState good (mdLoad mdAskBox off) :=
+  fun (P : MdWord -> MdMem -> Prop) (h : mdLoad mdAskBox off mdAskState P) (Z : Prop) (use : forall (u : MdWord), good u -> P u mdAskState -> Z) =>
+    use v ok (at (fun (q : MdWord) => P q mdAskState) h)
+
+theorem mdAsk (sat : MdWord -> MdWord -> MdWord) (b bo be : MdWord) :
+    APRequest MdWord MdMem mdAskLit mdPlus sat mdZero mdLoad mdLoad mdView MdEq MdLess (mdAskLit 0x0) b (mdAskLit 0x20) (mdAskLit 0x30) bo be (mdAskLit 0x0) (mdAskLit 0x0) (mdAskLit bdtOffset) mdAskState :=
+  let val := fun (p off : MdWord) => mdView mdAskState (mdPlus p off);
+  let ready := APReady MdWord mdAskLit MdEq val;
+  let cmd := mdAskLit bdtOffset;
+  fun (Z : Prop) (use : MdEq (mdAskLit 0x1) (mdAskLit 0x1) -> MdEq (mdAskLit 0x2) (mdAskLit 0x2) ->
+      APChosen MdWord mdAskLit MdEq (mdAskLit 0x0) b (mdAskLit 0x20) (mdAskLit 0x30) bo be (mdAskLit 0x0) ready ->
+      (MdEq cmd (mdAskLit 0xf1200000) -> APRecord MdWord mdAskLit MdEq MdLess val (mdPlus (mdAskLit 0x0) (mdAskLit 0x2f6000))) ->
+      (PortNot (MdEq cmd (mdAskLit 0xf1200000)) -> APCommand MdWord mdAskLit sat MdEq MdLess cmd) -> APBox MdWord mdAskLit mdPlus mdZero MdEq mdAskBox ->
+      (MdEq cmd (mdAskLit bdtOffset) -> APNote MdWord MdMem mdAskState (APTag MdWord mdAskLit MdEq MdLess) (mdLoad mdAskBox (mdAskLit 0x0))) ->
+      (MdEq cmd (mdAskLit bdtOffset) -> APNote MdWord MdMem mdAskState (APSize MdWord mdAskLit MdEq MdLess) (mdLoad mdAskBox (mdAskLit 0x1))) -> Z) =>
+    use (bsSame MdWord (mdAskLit 0x1)) (bsSame MdWord (mdAskLit 0x2))
+      (fun (Y : Prop) (g : (MdEq (mdAskLit 0x0) (mdAskLit 0x0) -> ready (mdAskLit 0x0) (mdAskLit 0x20) (mdAskLit 0x30)) ->
+          (PortNot (MdEq (mdAskLit 0x0) (mdAskLit 0x0)) -> forall (X : Prop), (MdEq (mdAskLit 0x0) (mdAskLit 0x1) -> ready b bo be -> X) -> X) -> Y) =>
+        g (fun (is : MdEq (mdAskLit 0x0) (mdAskLit 0x0)) (some : PortNot (MdEq (val (mdAskLit 0x0) (mdAskLit 0x0)) (mdAskLit 0x0))) (clean : MdEq (val (mdAskLit 0x0) (mdAskLit 0x10)) (mdAskLit 0x0)) => mdAskOpen)
+          (fun (no : PortNot (MdEq (mdAskLit 0x0) (mdAskLit 0x0))) => no (bsSame MdWord (mdAskLit 0x0)) (forall (X : Prop), (MdEq (mdAskLit 0x0) (mdAskLit 0x1) -> ready b bo be -> X) -> X)))
+      (fun (h : MdEq cmd (mdAskLit 0xf1200000)) => mdDiffer cmd (mdAskLit 0xf1200000) mdNo h (APRecord MdWord mdAskLit MdEq MdLess val (mdPlus (mdAskLit 0x0) (mdAskLit 0x2f6000))))
+      (fun (h : PortNot (MdEq cmd (mdAskLit 0xf1200000))) (no : PortNot (MdEq cmd (mdAskLit bdtOffset))) => no (bsSame MdWord cmd)
+        (PortNot (MdEq cmd (mdAskLit 0xf1100000)) -> forall (Y : Prop), (PortNot (MdLess cmd (mdAskLit 0xf1000000)) -> PortNot (MdLess (mdAskLit 0xf1001000) cmd) -> PortNot (MdLess (mdAskLit 0x1000) (sat cmd (mdAskLit 0xf1000000))) -> Y) -> Y))
+      (fun (Y : Prop) (g : PortNot (MdEq mdAskBox (mdAskLit 0x0)) -> MdEq (mdZero mdAskBox (mdAskLit 0x7)) (mdAskLit 0x0) -> PortNot (MdEq (mdPlus mdAskBox (mdAskLit 0x3)) (mdAskLit 0x0)) -> Y) =>
+        g (mdDiffer mdAskBox (mdAskLit 0x0) mdNo) (bsSame MdWord (mdAskLit 0x0)) (mdDiffer (mdPlus mdAskBox (mdAskLit 0x3)) (mdAskLit 0x0) mdNo))
+      (fun (h : MdEq cmd (mdAskLit bdtOffset)) => mdAskNote (APTag MdWord mdAskLit MdEq MdLess) (mdAskLit 0x0) (mdAskLit 0x2) mdAskTag (bsSame MdWord (mdAskLit 0x2)))
+      (fun (h : MdEq cmd (mdAskLit bdtOffset)) => mdAskNote (APSize MdWord mdAskLit MdEq MdLess) (mdAskLit 0x1) (mdAskLit 0x1) mdAskSize (bsSame MdWord (mdAskLit 0x1)))

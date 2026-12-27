@@ -650,6 +650,91 @@ class Admission(unittest.TestCase):
                 run(src, self.compiler, '--check', root,
                     bad=f'declaration {law} failed type checking')
 
+    def test_running_accounts_answer_well_formed_requests(self):
+        need, port, drive = 'BankAcceptNeeds.form', 'PortFlow.form', 'PortDriveFlow.form'
+        start = [('BankAcceptInitA', 'alInitA'), ('BankAcceptInitB', 'alInitB')]
+        # The fault can be rejected in a lemma that the turn is built from.
+        cycle, flush = [('BankAcceptTurn', 'alCycle')], [('BankAcceptTurn', 'alFlush')]
+        for name, source, old, new, roots in [
+            ('phase needed', need, 'same (val acc (lit 0x0)) (lit 0x1)',
+             'same (val acc (lit 0x0)) (lit 0x2)', None),
+            ('message cap', need, 'PortNot (less (lit 0x4000) n)', 'PortNot (less (lit 0x8000) n)', None),
+            ('stderr not armed A', port, 'arm ao (arm ae (arm bo', 'arm ao (arm ao (arm bo', start),
+            ('stderr not armed B', port, '(arm be (arm a', '(arm bo (arm a', start),
+            ('armed as closed', port, 'write64 handle z one r', 'write64 handle z (lit 0x2) r', start),
+            ('refusal reports success', port, 'let bad := ret z;\n  let arm', 'let bad := ret one;\n  let arm', start),
+            ('finish while running', drive, '(eq phase one ok drain)', '(eq phase one drain ok)', cycle),
+            ('closed before the fault', drive,
+             'let fail := write64 account (lit 0x10) one (close account account input',
+             'let fail := write64 account (lit 0x10) z (close account account input', cycle),
+            ('flush closes the queue', drive, 'write64 queue (lit 0x10) (sat used rc) ok',
+             'write64 queue z (sat used rc) ok', flush),
+            ('peer pump uses the wrong queue', port, '(cycle b bo be (lit 0x3)',
+             '(cycle b ao be (lit 0x3)', [('BankAcceptMemoryA', 'alPumpA')])]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', source)
+                if roots is None:
+                    rejected = []
+                    for root in ('BankAcceptPortRoot', 'BankAcceptPutRoot', 'BankAcceptMailboxRoot',
+                                 'BankAcceptVolumeRoot', 'BankAcceptRoot'):
+                        result = subprocess.run([self.compiler, '--check', root + '.form'], cwd=src, timeout=40,
+                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                        rejected.append(result.returncode > 0 and b'failed type checking' in result.stdout)
+                    self.assertTrue(any(rejected))
+                else:
+                    for root, law in roots:
+                        run(src, self.compiler, '--check', root + '.form',
+                            bad=f'declaration {law} failed type checking')
+
+    def test_guest_requests_stay_bounded(self):
+        for name, source, plan, old, new, root in [
+            ('volume op', 'DeviceFlow.form', 'P_devIO', 'lt (lit 0x5) op none request',
+             'lt (lit 0x6) op none request', 'GuestVolumeLaw.form'),
+            ('volume size', 'DeviceFlow.form', 'P_devIO', 'lt (lit 0x4000) n bad',
+             'lt (lit 0x4001) n bad', 'GuestVolumeLaw.form'),
+            ('record op', 'DeviceFlow.form', 'JDIOh', 'slot (lit 0x8) op',
+             'slot (lit 0x8) a', 'GuestRecordLaw.form'),
+            ('record size', 'DeviceFlow.form', 'JDIOh', 'slot (lit 0x28) (wrap',
+             'slot (lit 0x20) (wrap', 'GuestRecordLaw.form'),
+            ('data route op', 'PvRoutePlan.form', 'PvBytes', 'eq op (lit 0x2) (lit 0x4) (source pick)',
+             'eq op z (lit 0x4) (source pick)', 'GuestBytesRecord.form'),
+            ('data route argument', 'PvRoutePlan.form', 'PvBytes', 'monitor op off b n buf ret',
+             'monitor n off b n buf ret', 'GuestBytesRecord.form'),
+            ('control route argument', 'PvRoutePlan.form', 'PvRoute', 'monitor op a b n buf ret',
+             'monitor a a b n buf ret', 'GuestRouteRecord.form'),
+            ('message tag', 'AdapterFlow.form', 'P_emitBytes', 'slot z tag', 'slot z count', 'GuestMessageLaw.form'),
+            ('message size', 'AdapterFlow.form', 'P_emitBytes', 'slot (lit 0x1) count',
+             'slot (lit 0x1) tag', 'GuestMessageLaw.form'),
+            ('row op', 'PvRoutePlan.form', 'PvBytes', '(lit 0x2) (lit 0x4) (source',
+             '(lit 0x2) (lit 0x3) (source', 'GuestRowLaw.form'),
+            ('row buffer', 'PvRoutePlan.form', 'PvBytes', 'eq buf z fail route', 'route', 'GuestRowLaw.form'),
+            ('output size', 'FileIOFlow.form', 'LJFTs', 'lt (lit 0x4000) count',
+             'lt (lit 0x4001) count', 'GuestOutputLaw.form'),
+            ('output channel', 'FileIOFlow.form', 'LJFTs', 'eq allowed z unsupported',
+             'eq allowed z done', 'GuestOutputLaw.form'),
+            ('pipe size', 'PipeFlow.form', 'JPMs', 'pipeMin n28 (lit 0x4000)',
+             'pipeMin n28 (lit 0x4001)', 'GuestPipeLaw.form'),
+            ('pipe clip', 'PipeFlow.form', 'JPMs', 'emitBytes y66 data n69',
+             'emitBytes y66 data n28', 'GuestPipeLaw.form'),
+            ('pipe tag', 'PipeFlow.form', 'JPMs', 'emitBytes y66 data n69',
+             'emitBytes n69 data n69', 'GuestPipeAccepted.form'),
+            ('channel mask', 'PolicyFlow.form', 'PPC', 'PolicyBit 0x6',
+             'PolicyBit 0xe', 'GuestTagLaw.form')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                text = (src / source).read_text()
+                start = text.index('def ' + plan + ' ')
+                end = text.find('\ndef ', start + 5)
+                end = len(text) if end < 0 else end
+                self.assertEqual(text.count(old, start, end), 1)
+                (src / source).write_text(text[:start] + text[start:end].replace(old, new) + text[end:])
+                run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', root, bad='failed type checking')
+
     def test_mount_leaves_the_mailbox_bases(self):
         plan, held = 'BankMapFlow.form', 'BankMountHold.form'
         last = '(write64 state (lit 0x10) a (ret one))'

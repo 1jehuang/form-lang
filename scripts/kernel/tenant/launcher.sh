@@ -104,6 +104,47 @@ prove BankRequestRuns bhRoute bhRequestPrivate bankRequestPort
 prove BankAnswer baBind baCopy baMailbox
 prove BankAnswerRequest bankAnswerRoot
 prove BankAnswerPeer baEqual bankPeerRoot
+# A well-formed request is answered, and a running account keeps its queues open.
+prove BankAcceptCopyRoot apCopyRoot
+prove BankAcceptMailboxRoot apMailboxRoot
+prove BankAcceptPortRoot apTakeRoot apBytesRoot
+prove BankAcceptPump apPump apPumpRoot
+prove BankAcceptPutRoot apPutRoot
+prove BankAcceptVolumeRoot apVolumeRoot
+prove BankAcceptRoot apKeep bankAcceptRoot
+prove BankAcceptPeer bankAcceptPeerRoot
+prove BankAcceptInitA alStartA alInitA
+prove BankAcceptInitB alStartB alInitB
+prove BankAcceptKeep alPut alPolled alGot alAsk alTake
+prove BankAcceptKeepCount alBytes
+prove BankAcceptPin alCycleOpen
+prove BankAcceptOther alPeerHolds
+prove BankAcceptBoth alPumpAHolds alPumpBHolds
+prove BankAcceptPeerRun alPeerRunRoot
+prove BankAcceptPeerDead alPeerDeadRoot
+prove BankAcceptOwn alOwnRoot
+prove BankAcceptMemoryA alPumpAOpen
+prove BankAcceptMemoryB alPumpBOpen
+prove ModelAccept mdAsk
+# The guest's own plans keep each request inside the bounds asked for above.
+prove GuestVolumeLaw guestVolumeRequest guestVolumeBounded
+prove GuestRecordLaw guestFieldsRecord guestRecordSent
+prove GuestOpLaw guestMountOp guestFinishOp guestSyncOp
+prove GuestRouteRecord guestRouteRecord
+prove GuestBytesRecord guestBytesRecord
+prove_model ModelVolumeRoute mdRouteRecord
+prove GuestMessageLaw guestMessageSent
+prove GuestRowLaw guestRowBounded
+prove GuestOutputLaw guestOutputBounded
+prove GuestPipeLaw guestPipeBounded guestPipeClip
+prove GuestTagLaw guestTagAllowed
+prove GuestSendLaw guestTagValid guestSendAccepted
+prove_model ModelTag mdProbe mdTag
+receipt ModelTag mdPassOne
+receipt ModelTag mdPassTwo
+prove_model ModelSend mdSend
+prove GuestPipeAccepted guestPipeAccepted
+prove GuestOutputAccepted guestOutputAccepted
 prove BankSeedState bsdArm bsdHalt bsdFilled bsdChecked bankSeedPair
 prove BankTurnService bsWorldLift bsExitLift baKnown bgRestLift bankTurnService
 # One concrete world meets every premise of bankTurnService at once.
@@ -116,6 +157,7 @@ receipt ModelExit mdArmedKnown
 prove_model ModelBurstFits mdBurstFits
 prove_model ModelSeedFits mdSeedFits
 prove_model ModelPumpFits mdPumpFits mdSideFits
+prove_model ModelPumpOpen mdPumpOpen
 prove_model ModelAskFits mdAskFits
 prove_model ModelLeftFits mdLeftFits
 prove_model ModelRightFits mdRightFits
@@ -124,6 +166,8 @@ prove_model ModelRefuseFits mdRefuseFits
 prove ModelRest mdKnownA mdKnownB mdRest
 prove ModelService mdServiceWorld
 prove_model ModelFacts mdFacts
+prove_model ModelStart mdStarted
+receipt ModelStart mdHidden
 prove ModelApply mdApply
 # Another meets the premises of bankEngineVolume, with different descriptors.
 prove_model ModelDiskVolume mdkStart mdkFinish mdkWorld mdkVolume

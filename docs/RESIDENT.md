@@ -132,6 +132,41 @@ not overlap that state and that the host’s close call leaves it alone. See
 [test_bank_reopen.py](../scripts/kernel/tenant/test_bank_reopen.py),
 [test_bank_volume.py](../scripts/kernel/tenant/test_bank_volume.py) and, with
 real Jcode workers, [test_bank_home.py](../scripts/kernel/tenant/test_bank_home.py).
+[test_bank_renew.py](../scripts/kernel/tenant/test_bank_renew.py) kills one worker
+after a synced append and opens its files again in a second launcher while the
+peer’s first worker continues. It covers neither the SSH broker nor renewal of
+one account inside a running launcher.
+
+A refused request stops both accounts, so a well-formed one must not be refused.
+[BankAcceptRoot](../scripts/kernel/tenant/BankAcceptRoot.form) proves this for a
+started, unfaulted account with open queues, and
+[BankAcceptPeer](../scripts/kernel/tenant/BankAcceptPeer.form) that two such runs
+agree. [BankAcceptBoth](../scripts/kernel/tenant/BankAcceptBoth.form) proves that
+a pump turn for either account leaves a running account with open queues or stops
+it. These theorems assume the host calls, distinct state words and that both
+runs hold a well-formed request. For the pump,
+[BankAcceptMemoryA](../scripts/kernel/tenant/BankAcceptMemoryA.form) and
+[BankAcceptMemoryB](../scripts/kernel/tenant/BankAcceptMemoryB.form) replace the
+assumed effect of each store with memory at distinct addresses. They are not yet premises discharged in
+`bankTurnService`. The guest laws, such as
+[GuestVolumeLaw](../scripts/kernel/tenant/GuestVolumeLaw.form), bound the size
+and operation of the requests that the guest’s own plans send, and
+[GuestRecordLaw](../scripts/kernel/tenant/GuestRecordLaw.form) proves that a
+volume record within those bounds, with a nonzero operation, is one the host
+accepts. [GuestOpLaw](../scripts/kernel/tenant/GuestOpLaw.form) shows that the
+mount, sync and finish plans use only operations 1, 3 and 5.
+[GuestRouteRecord](../scripts/kernel/tenant/GuestRouteRecord.form) and
+[GuestBytesRecord](../scripts/kernel/tenant/GuestBytesRecord.form) follow both
+routes to the host, so there the nonzero operation is proved, not assumed.
+[ModelVolumeRoute](../scripts/kernel/tenant/ModelVolumeRoute.form) shows that the
+premises of the first can hold together. The data route has no such model. [GuestMessageLaw](../scripts/kernel/tenant/GuestMessageLaw.form) proves
+the same for terminal output, given the behavior of byte and halfword stores
+and a tag of 1 or 2. [GuestTagLaw](../scripts/kernel/tenant/GuestTagLaw.form)
+derives that tag from the guest’s own channel check, given what testing
+one bit of the word 6 means, and [GuestSendLaw](../scripts/kernel/tenant/GuestSendLaw.form)
+applies it to both terminal writers. [ModelTag](../scripts/kernel/tenant/ModelTag.form)
+and [ModelSend](../scripts/kernel/tenant/ModelSend.form) show that the premises
+of the tag and message theorems can hold together, not that the machine meets them.
 
 The paired header fixes the task limit at 64 and the CPU count at one.
 The [guest entry guards](../scripts/kernel/DeviceLaw.form) disable the

@@ -1,0 +1,90 @@
+import BankAcceptNeeds
+
+# The reply of a failed account, and the work of an open one, as in the plan.
+def apFailedRow (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R) (cmd : V) (reply : V -> R) (bad done : R) : R :=
+  eq cmd (lit bdtOffset) done (eq cmd (lit 0xf1100000) (reply (lit 0xfffffffffffffffb)) (eq cmd (lit 0xf1000000) (reply (lit 0x8))
+    (lt cmd (lit 0xf1000000) bad (lt (lit 0xf1001000) cmd bad (reply (lit 0xfffffffffffffffb))))))
+
+def apGoRow (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R) (read8 read16 : V -> V -> (V -> R) -> R) (cmd box : V)
+    (sent : V -> V -> R) (counted taken bad : R) : R :=
+  eq cmd (lit bdtOffset) (read8 box (lit 0x0) (fun (tag : V) => eq tag (lit 0x0) bad (lt (lit 0x2) tag bad (read16 box (lit 0x1) (fun (n : V) =>
+    eq n (lit 0x0) bad (lt (lit 0x4000) n bad (sent tag n)))))))
+    (eq cmd (lit 0xf1100000) counted (lt cmd (lit 0xf1000000) bad (lt (lit 0xf1001000) cmd bad taken)))
+
+# A command the guest builds passes the range test of a read.
+theorem apRange (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (same less : V -> V -> Prop) (At : R -> Prop)
+    (order : PortSplit V R less lt At) (cmd : V) (command : APCommand V lit sat same less cmd) (no : PortNot (same cmd (lit bdtOffset)))
+    (q : PortNot (same cmd (lit 0xf1100000))) (bad r : R) (k : PortNot (less (lit 0x1000) (sat cmd (lit 0xf1000000))) -> At r) :
+    At (lt cmd (lit 0xf1000000) bad (lt (lit 0xf1001000) cmd bad r)) :=
+  let poll := lit 0xf1000000;
+  let top := lit 0xf1001000;
+  command no q (At (lt cmd poll bad (lt top cmd bad r))) (fun (low : PortNot (less cmd poll)) (high : PortNot (less top cmd)) (fits : PortNot (less (lit 0x1000) (sat cmd poll))) =>
+    order cmd poll bad (lt top cmd bad r) (fun (x : less cmd poll) => low x (At bad)) (fun (x : PortNot (less cmd poll)) =>
+      order top cmd bad r (fun (y : less top cmd) => high y (At bad)) (fun (y : PortNot (less top cmd)) => k fits)))
+
+# A failed account is answered with an error code.
+theorem apFailed (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (same less : V -> V -> Prop) (At : R -> Prop)
+    (split : PortSplit V R same eq At) (order : PortSplit V R less lt At) (cmd : V) (command : APCommand V lit sat same less cmd)
+    (reply : V -> R) (replied : forall (v : V), At (reply v)) (bad done : R) (done_ok : At done) :
+    At (apFailedRow V R lit eq lt cmd reply bad done) :=
+  let offset := lit bdtOffset;
+  let query := lit 0xf1100000;
+  let poll := lit 0xf1000000;
+  let io := reply (lit 0xfffffffffffffffb);
+  let ranged := lt cmd poll bad (lt (lit 0xf1001000) cmd bad io);
+  let fault := eq cmd poll (reply (lit 0x8)) ranged;
+  split cmd offset done (eq cmd query io fault) (fun (is : same cmd offset) => done_ok) (fun (no : PortNot (same cmd offset)) =>
+    split cmd query io fault (fun (is : same cmd query) => replied (lit 0xfffffffffffffffb)) (fun (q : PortNot (same cmd query)) =>
+      split cmd poll (reply (lit 0x8)) ranged (fun (is : same cmd poll) => replied (lit 0x8)) (fun (p : PortNot (same cmd poll)) =>
+        apRange V R lit lt sat same less At order cmd command no q bad io (fun (fits : PortNot (less (lit 0x1000) (sat cmd poll))) => replied (lit 0xfffffffffffffffb)))))
+
+# A well formed message reaches the queue step.
+theorem apSend (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R) (same less : V -> V -> Prop) (At : R -> Prop)
+    (split : PortSplit V R same eq At) (order : PortSplit V R less lt At) (read8 read16 : V -> V -> (V -> R) -> R) (box : V)
+    (tags : forall (k : V -> R), (forall (v : V), APTag V lit same less v -> At (k v)) -> At (read8 box (lit 0x0) k))
+    (sizes : forall (k : V -> R), (forall (v : V), APSize V lit same less v -> At (k v)) -> At (read16 box (lit 0x1) k))
+    (sent : V -> V -> R) (bad : R) (sent_ok : forall (tag n : V), APTag V lit same less tag -> APSize V lit same less n -> At (sent tag n)) :
+    At (read8 box (lit 0x0) (fun (tag : V) => eq tag (lit 0x0) bad (lt (lit 0x2) tag bad (read16 box (lit 0x1) (fun (n : V) =>
+      eq n (lit 0x0) bad (lt (lit 0x4000) n bad (sent tag n))))))) :=
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let cap := lit 0x4000;
+  let size := fun (tag n : V) => eq n z bad (lt cap n bad (sent tag n));
+  let tagged := fun (tag : V) => eq tag z bad (lt two tag bad (read16 box (lit 0x1) (size tag)));
+  (fun (sizeA : forall (tag : V), APTag V lit same less tag -> forall (n : V), APSize V lit same less n -> At (size tag n)) =>
+    tags tagged (fun (tag : V) (t : APTag V lit same less tag) => t (At (tagged tag))
+      (fun (some : PortNot (same tag z)) (low : PortNot (less two tag)) (which : PortNot (same tag (lit 0x1)) -> same tag two) =>
+        split tag z bad (lt two tag bad (read16 box (lit 0x1) (size tag))) (fun (x : same tag z) => some x (At bad)) (fun (x : PortNot (same tag z)) =>
+          order two tag bad (read16 box (lit 0x1) (size tag)) (fun (y : less two tag) => low y (At bad)) (fun (y : PortNot (less two tag)) => sizes (size tag) (sizeA tag t))))))
+    (fun (tag : V) (t : APTag V lit same less tag) (n : V) (w : APSize V lit same less n) => w (At (size tag n)) (fun (any : PortNot (same n z)) (fits : PortNot (less cap n)) =>
+      split n z bad (lt cap n bad (sent tag n)) (fun (q : same n z) => any q (At bad)) (fun (q : PortNot (same n z)) =>
+        order cap n bad (sent tag n) (fun (r : less cap n) => fits r (At bad)) (fun (r : PortNot (less cap n)) => sent_ok tag n t w))))
+
+# An open account carries out the command.
+theorem apGo (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (same less : V -> V -> Prop) (At : R -> Prop)
+    (split : PortSplit V R same eq At) (order : PortSplit V R less lt At) (read8 read16 : V -> V -> (V -> R) -> R) (cmd box : V)
+    (command : APCommand V lit sat same less cmd)
+    (tags : same cmd (lit bdtOffset) -> forall (k : V -> R), (forall (v : V), APTag V lit same less v -> At (k v)) -> At (read8 box (lit 0x0) k))
+    (sizes : same cmd (lit bdtOffset) -> forall (k : V -> R), (forall (v : V), APSize V lit same less v -> At (k v)) -> At (read16 box (lit 0x1) k))
+    (sent : V -> V -> R) (counted taken bad : R) (sent_ok : forall (tag n : V), APTag V lit same less tag -> APSize V lit same less n -> At (sent tag n))
+    (counted_ok : At counted) (taken_ok : PortNot (less (lit 0x1000) (sat cmd (lit 0xf1000000))) -> At taken) :
+    At (apGoRow V R lit eq lt read8 read16 cmd box sent counted taken bad) :=
+  let offset := lit bdtOffset;
+  let query := lit 0xf1100000;
+  let input := lt cmd (lit 0xf1000000) bad (lt (lit 0xf1001000) cmd bad taken);
+  split cmd offset (read8 box (lit 0x0) (fun (tag : V) => eq tag (lit 0x0) bad (lt (lit 0x2) tag bad (read16 box (lit 0x1) (fun (n : V) =>
+      eq n (lit 0x0) bad (lt (lit 0x4000) n bad (sent tag n))))))) (eq cmd query counted input)
+    (fun (is : same cmd offset) => apSend V R lit eq lt same less At split order read8 read16 box (tags is) (sizes is) sent bad sent_ok)
+    (fun (no : PortNot (same cmd offset)) => split cmd query counted input (fun (q : same cmd query) => counted_ok)
+      (fun (q : PortNot (same cmd query)) => apRange V R lit lt sat same less At order cmd command no q bad taken taken_ok))
+
+# The status answer chooses between the error reply and the command.
+theorem apTurn (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R) (same : V -> V -> Prop) (At : R -> Prop) (split : PortSplit V R same eq At)
+    (live : Prop) (two_ok : same (lit 0x2) (lit 0x2)) (ask : (V -> R) -> R)
+    (status_ok : forall (k : V -> R), At (k (lit 0x2)) -> (live -> At (k (lit 0x0))) -> (live -> At (k (lit 0x1))) -> At (ask k))
+    (failed go : R) (failedA : At failed) (goA : live -> At go) : At (ask (fun (state : V) => eq state (lit 0x2) failed go)) :=
+  let two := lit 0x2;
+  let either := fun (v : V) (h : live) => split v two failed go (fun (x : same v two) => failedA) (fun (x : PortNot (same v two)) => goA h);
+  status_ok (fun (state : V) => eq state two failed go)
+    (split two two failed go (fun (h : same two two) => failedA) (fun (never : PortNot (same two two)) => never two_ok (At go)))
+    (either (lit 0x0)) (either (lit 0x1))

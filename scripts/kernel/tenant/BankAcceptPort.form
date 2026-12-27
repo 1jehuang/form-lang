@@ -1,0 +1,99 @@
+import BankAnswerPlans
+import PortWord
+
+# A port step answers only success when its arguments are well formed and the
+# account, and the queue it fills, are open at entry. Every phase is read
+# before the first store, so the entry state decides. At holds of a program
+# run from that state. C holds of one run from any state. No host reply can
+# make a step refuse.
+theorem apTake (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (same less : V -> V -> Prop) (val : V -> V -> V)
+    (At C : R -> Prop) (down : forall (r : R), C r -> At r) (split : PortSplit V R same eq At) (order : PortSplit V R less lt At)
+    (eq_ok : BAPick V R C eq) (lt_ok : BAPick V R C lt) (look : forall (p off : V) (k : V -> R), At (k (val p off)) -> At (read64 p off k))
+    (read16_ok : BATakes V R C read16) (read32_ok : BATakes V R C read32) (read64_ok : BATakes V R C read64) (write64_ok : BAPuts V R C write64)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (sys_ok : forall (x0 x1 x2 x3 x4 : V) (k : V -> R), (forall (v : V), C (k v)) -> C (sys x0 x1 x2 x3 x4 k))
+    (account fd mailbox n : V) (ret : V -> R) (done : C (ret (lit 0x1))) (size : PortNot (less (lit 0x1000) n))
+    (box : PortNot (same mailbox (lit 0x0))) (aligned : same (band mailbox (lit 0x7)) (lit 0x0)) (live : same (val account (lit 0x0)) (lit 0x1)) :
+    At (Plan_portTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account fd mailbox n) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let again := lit 0xfffffffffffffff5;
+  let intr := lit 0xfffffffffffffffc;
+  let bad := ret z;
+  let reply := fun (v : V) => write64 mailbox z v (ret one);
+  let fail := fun (v : V) => write64 account (lit 0x10) one (reply v);
+  let io := fail (lit 0xfffffffffffffffb);
+  let error := fail (lit 0x8);
+  let ready := reply (lit 0x41);
+  let hup := reply (lit 0x51);
+  let empty := reply z;
+  let flags := fun (bits : V) => eq bits one ready (eq bits (lit 0x10) hup (eq bits (lit 0x11) hup error));
+  let events := read16 mailbox (lit 0x6) flags;
+  let result := fun (rc : V) => eq rc z empty (eq rc intr empty (eq rc again empty (eq rc one events error)));
+  let poll := write64 mailbox z (bor fd (lit 0x100000000)) (sys mailbox one z z (lit 0x7) result);
+  let retry := reply again;
+  let got := fun (rc : V) => eq rc again retry (eq rc intr retry (lt n rc io (reply rc)));
+  let read := sys fd (plus mailbox (lit 0x8)) n z z got;
+  let kind := fun (fault : V) => eq n z (eq fault z poll error) (eq fault z read io);
+  let request := read64 account (lit 0x10) kind;
+  let open := fun (phase : V) => eq phase one request bad;
+  let active := read64 account z open;
+  (fun (replyC : forall (v : V), C (reply v)) =>
+  (fun (failC : forall (v : V), C (fail v)) =>
+  (fun (eventsC : C events) =>
+  (fun (resultC : forall (rc : V), C (result rc)) =>
+  (fun (pollC : C poll) (readC : C read) =>
+    order (lit 0x1000) n bad (eq mailbox z bad (eq (band mailbox (lit 0x7)) z active bad)) (fun (big : less (lit 0x1000) n) => size big (At bad))
+      (fun (fits : PortNot (less (lit 0x1000) n)) => split mailbox z bad (eq (band mailbox (lit 0x7)) z active bad) (fun (none : same mailbox z) => box none (At bad))
+        (fun (some : PortNot (same mailbox z)) => split (band mailbox (lit 0x7)) z active bad
+          (fun (even : same (band mailbox (lit 0x7)) z) => look account z open (split (val account z) one request bad
+            (fun (on : same (val account z) one) => down request (read64_ok account (lit 0x10) kind (fun (fault : V) =>
+              eq_ok n z (eq fault z poll error) (eq fault z read io) (eq_ok fault z poll error pollC (failC (lit 0x8)))
+                (eq_ok fault z read io readC (failC (lit 0xfffffffffffffffb))))))
+            (fun (off : PortNot (same (val account z) one)) => off live (At bad))))
+          (fun (odd : PortNot (same (band mailbox (lit 0x7)) z)) => odd aligned (At bad)))))
+    (write64_ok mailbox z (bor fd (lit 0x100000000)) (sys mailbox one z z (lit 0x7) result) (sys_ok mailbox one z z (lit 0x7) result resultC))
+    (sys_ok fd (plus mailbox (lit 0x8)) n z z got (fun (rc : V) => eq_ok rc again retry (eq rc intr retry (lt n rc io (reply rc))) (replyC again)
+      (eq_ok rc intr retry (lt n rc io (reply rc)) (replyC again) (lt_ok n rc io (reply rc) (failC (lit 0xfffffffffffffffb)) (replyC rc))))))
+    (fun (rc : V) => eq_ok rc z empty (eq rc intr empty (eq rc again empty (eq rc one events error))) (replyC z)
+      (eq_ok rc intr empty (eq rc again empty (eq rc one events error)) (replyC z)
+        (eq_ok rc again empty (eq rc one events error) (replyC z) (eq_ok rc one events error eventsC (failC (lit 0x8)))))))
+    (read16_ok mailbox (lit 0x6) flags (fun (bits : V) => eq_ok bits one ready (eq bits (lit 0x10) hup (eq bits (lit 0x11) hup error)) (replyC (lit 0x41))
+      (eq_ok bits (lit 0x10) hup (eq bits (lit 0x11) hup error) (replyC (lit 0x51)) (eq_ok bits (lit 0x11) hup error (replyC (lit 0x51)) (failC (lit 0x8)))))))
+    (fun (v : V) => write64_ok account (lit 0x10) one (reply v) (replyC v)))
+    (fun (v : V) => write64_ok mailbox z v (ret one) done)
+
+theorem apBytes (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (same less : V -> V -> Prop) (val : V -> V -> V)
+    (At C : R -> Prop) (down : forall (r : R), C r -> At r) (split : PortSplit V R same eq At) (order : PortSplit V R less lt At)
+    (eq_ok : BAPick V R C eq) (lt_ok : BAPick V R C lt) (look : forall (p off : V) (k : V -> R), At (k (val p off)) -> At (read64 p off k))
+    (read16_ok : BATakes V R C read16) (read32_ok : BATakes V R C read32) (read64_ok : BATakes V R C read64) (write64_ok : BAPuts V R C write64)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (sys_ok : forall (x0 x1 x2 x3 x4 : V) (k : V -> R), (forall (v : V), C (k v)) -> C (sys x0 x1 x2 x3 x4 k))
+    (account fd box : V) (ret : V -> R) (done : C (ret (lit 0x1)))
+    (some : PortNot (same box (lit 0x0))) (aligned : same (band box (lit 0x7)) (lit 0x0)) (live : same (val account (lit 0x0)) (lit 0x1)) :
+    At (Plan_portBytes V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys account fd box) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let ok := ret one;
+  let bad := ret z;
+  let io := write64 box z (lit 0xfffffffffffffffb) ok;
+  let sized := fun (n : V) => lt (lit 0x7fffffff) n io ok;
+  let result := read32 box z sized;
+  let asked := fun (rc : V) => eq rc z result io;
+  let query := write64 box z z (sys fd (lit 0x541b) box z (lit 0x10) asked);
+  let healthy := fun (failed : V) => eq failed z query io;
+  let clean := read64 account (lit 0x10) healthy;
+  let open := fun (live : V) => eq live one clean bad;
+  let active := read64 account z open;
+  (fun (ioC : C io) =>
+    split box z bad (eq (band box (lit 0x7)) z active bad) (fun (none : same box z) => some none (At bad))
+      (fun (there : PortNot (same box z)) => split (band box (lit 0x7)) z active bad
+        (fun (even : same (band box (lit 0x7)) z) => look account z open (split (val account z) one clean bad
+          (fun (on : same (val account z) one) => down clean (read64_ok account (lit 0x10) healthy (fun (failed : V) =>
+            eq_ok failed z query io (write64_ok box z z (sys fd (lit 0x541b) box z (lit 0x10) asked) (sys_ok fd (lit 0x541b) box z (lit 0x10) asked (fun (rc : V) =>
+              eq_ok rc z result io (read32_ok box z sized (fun (n : V) => lt_ok (lit 0x7fffffff) n io ok ioC done)) ioC))) ioC)))
+          (fun (off : PortNot (same (val account z) one)) => off live (At bad))))
+        (fun (odd : PortNot (same (band box (lit 0x7)) z)) => odd aligned (At bad))))
+    (write64_ok box z (lit 0xfffffffffffffffb) ok done)

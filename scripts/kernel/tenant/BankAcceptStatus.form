@@ -1,0 +1,39 @@
+import BankAcceptNeeds
+import PortStatusFlow
+
+# The status plan reports failure, or the account is open.
+theorem apInfo (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (same : V -> V -> Prop) (val : V -> V -> V)
+    (At : R -> Prop) (split : PortSplit V R same eq At) (look : forall (p off : V) (k : V -> R), At (k (val p off)) -> At (read64 p off k))
+    (acc out err : V) (ready : APReady V lit same val acc out err) (k : V -> R) (dead : At (k (lit 0x2)))
+    (idle : APOpen V lit same val acc out err -> At (k (lit 0x0))) (busy : APOpen V lit same val acc out err -> At (k (lit 0x1))) :
+    At (Plan_portInfo V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 acc out err) :=
+  let z := lit 0x0;
+  let bad := k (lit 0x2);
+  let both := fun (x y : V) => eq (bor x y) z (k z) (k (lit 0x1));
+  let second := fun (x : V) => read64 err (lit 0x10) (both x);
+  let pending := read64 out (lit 0x10) second;
+  let well := fun (fault : V) => eq fault z pending bad;
+  let first := fun (phase : V) => eq phase z bad (read64 acc (lit 0x10) well);
+  look acc z first (split (val acc z) z bad (read64 acc (lit 0x10) well) (fun (none : same (val acc z) z) => dead)
+    (fun (some : PortNot (same (val acc z) z)) => look acc (lit 0x10) well (split (val acc (lit 0x10)) z pending bad
+      (fun (clean : same (val acc (lit 0x10)) z) => look out (lit 0x10) second (look err (lit 0x10) (both (val out (lit 0x10)))
+        (split (bor (val out (lit 0x10)) (val err (lit 0x10))) z (k z) (k (lit 0x1))
+          (fun (empty : same (bor (val out (lit 0x10)) (val err (lit 0x10))) z) => idle (ready some clean))
+          (fun (full : PortNot (same (bor (val out (lit 0x10)) (val err (lit 0x10))) z)) => busy (ready some clean)))))
+      (fun (fault : PortNot (same (val acc (lit 0x10)) z)) => dead))))
+
+# A step of the selected account, whichever it is.
+theorem apSelect (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R) (same : V -> V -> Prop) (At : R -> Prop)
+    (split : PortSplit V R same eq At) (a b ao ae bo be who : V) (fact : V -> V -> V -> Prop)
+    (chosen : APChosen V lit same a b ao ae bo be who fact) (left right invalid : R)
+    (l : same who (lit 0x0) -> fact a ao ae -> At left) (r : PortNot (same who (lit 0x0)) -> same who (lit 0x1) -> fact b bo be -> At right) :
+    At (eq who (lit 0x0) left (eq who (lit 0x1) right invalid)) :=
+  chosen (At (eq who (lit 0x0) left (eq who (lit 0x1) right invalid)))
+    (fun (first : same who (lit 0x0) -> fact a ao ae)
+      (second : PortNot (same who (lit 0x0)) -> forall (Y : Prop), (same who (lit 0x1) -> fact b bo be -> Y) -> Y) =>
+      split who (lit 0x0) left (eq who (lit 0x1) right invalid) (fun (is : same who (lit 0x0)) => l is (first is))
+        (fun (no : PortNot (same who (lit 0x0))) => second no (At (eq who (lit 0x1) right invalid))
+          (fun (one : same who (lit 0x1)) (f : fact b bo be) => split who (lit 0x1) right invalid (fun (again : same who (lit 0x1)) => r no one f)
+            (fun (not : PortNot (same who (lit 0x1))) => not one (At invalid)))))
