@@ -914,10 +914,15 @@ class Admission(unittest.TestCase):
         run(q, self.compiler, '--check', 'Linked.form', bad='declaration biSizes5 failed type checking')
         self.quote(lengths=('space bankBlank 307200', 'space bankBlank 307201'), bad='non-natural extent')
         table = (self.stage / 'form-kernel.nm').read_text()
-        start = re.search(r'^([a-f0-9]+) B bankObserved$', table, re.M)[1]
-        after = f'{int(start, 16) + 1:016x}'
-        q = self.quote(symbols=(start + ' B bankObserved', after + ' B bankObserved'))
-        run(q, self.compiler, '--check', 'Storage.form', bad='bound47')
+        # The scratch pointer occupies reservation 2. Test its alignment
+        # as well as the shifted reservation for the observation buffer.
+        for name, ordinal in [('runScratchDir', 2), ('bankObserved', 48)]:
+            with self.subTest(symbol=name):
+                start = re.search(rf'^([a-f0-9]+) B {name}$', table, re.M)[1]
+                after = f'{int(start, 16) + 1:016x}'
+                q = self.quote(symbols=(f'{start} B {name}', f'{after} B {name}'))
+                run(q, self.compiler, '--check', 'Storage.form',
+                    bad=f'declaration bound{ordinal} failed type checking')
         # A corrupted slack witness also fails, even when all ELF symbols
         # have their correct values and the adapter has already succeeded.
         q = self.quote()
