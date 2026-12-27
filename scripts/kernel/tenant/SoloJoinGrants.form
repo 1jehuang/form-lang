@@ -1,0 +1,191 @@
+import SoloRoute
+
+# Boot captures memory and the pack base here. Its arguments are exactly
+# the kernel, word count and continuation selected by the route. There is
+# no grant for a call to boot in this protocol.
+def SJChildGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat mul : V -> V -> V) (quot read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (guard : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R)
+    (sigbuf bad table base bindings kernel owner : V)
+    (same less : V -> V -> Prop) (Boot : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let two := lit lc0x2;
+  let deny := ret (lit lc0x7e);
+  let invalid := complain bad ret;
+  let confirm := LCConfirm V R same less eq lt deny;
+  let nz := LCDifferent V same z;
+  forall (Guarded Default Cleared Ready : R -> Prop) (Resolve Bound : V -> R -> Prop)
+    (Count : V -> V -> R -> Prop)
+    (check : confirm (lit lc0x1) Start Guarded (guard owner))
+    (mode : PortSplit V R same eq Guarded)
+    (reset : confirm z Guarded Default (sys (lit lc0xd) sigbuf z (lit lc0x8) (lit lc0xd)))
+    (clear : LCWrite R Default Cleared (write64 sigbuf z z))
+    (unmask : confirm z Cleared Ready (sys two sigbuf z (lit lc0x8) (lit lc0xe)))
+    (read : LCUse V R Ready Resolve (read64 base (lit lc0x28)))
+    (lookup : forall (p : V), LCGate V R same less eq lt invalid nz (Resolve p) Bound (resolve p bindings table))
+    (divide : forall (n : V), nz n -> LCUse V R (Bound n) (Count n) (quot (sat table base) (lit lc0x8)))
+    (select : forall (n q : V), PortSplit V R same eq (Count n q))
+    (run : forall (n q : V), nz n -> Boot kernel (plus q (mul n two)) (Count n q)), T
+
+theorem sjChild (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat mul : V -> V -> V) (quot read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (guard : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (boot : V -> V -> V -> V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (sigbuf bad table base memory bindings kernel owner : V)
+    (same less : V -> V -> Prop) (Boot : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (runBoot : forall (k n : V) (P : R -> Prop), Boot k n P -> P (boot k memory n base (lit lc0x0) ret))
+    (T : Prop) (route : SRChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve boot complain
+      sigbuf bad table base memory bindings kernel owner same less Start T) :
+    SJChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+      sigbuf bad table base bindings kernel owner same less Boot Start T :=
+  let z := lit lc0x0;
+  let two := lit lc0x2;
+  let deny := ret (lit lc0x7e);
+  let invalid := complain bad ret;
+  let confirm := LCConfirm V R same less eq lt deny;
+  let nz := LCDifferent V same z;
+  fun (Guarded Default Cleared Ready : R -> Prop) (Resolve Bound : V -> R -> Prop)
+    (Count : V -> V -> R -> Prop)
+    (check : confirm (lit lc0x1) Start Guarded (guard owner))
+    (mode : PortSplit V R same eq Guarded)
+    (reset : confirm z Guarded Default (sys (lit lc0xd) sigbuf z (lit lc0x8) (lit lc0xd)))
+    (clear : LCWrite R Default Cleared (write64 sigbuf z z))
+    (unmask : confirm z Cleared Ready (sys two sigbuf z (lit lc0x8) (lit lc0xe)))
+    (read : LCUse V R Ready Resolve (read64 base (lit lc0x28)))
+    (lookup : forall (p : V), LCGate V R same less eq lt invalid nz (Resolve p) Bound (resolve p bindings table))
+    (divide : forall (n : V), nz n -> LCUse V R (Bound n) (Count n) (quot (sat table base) (lit lc0x8)))
+    (select : forall (n q : V), PortSplit V R same eq (Count n q))
+    (run : forall (n q : V), nz n -> Boot kernel (plus q (mul n two)) (Count n q)) =>
+  route Guarded Default Cleared Ready Resolve Bound Count check mode reset clear unmask read lookup divide select
+    (fun (n q : V) (ok : nz n) => runBoot kernel (plus q (mul n two)) (Count n q) (run n q ok))
+
+# Only the child receives that substitution. Preserve the failure and
+# parent grants, including the wait on the PID returned by this fork.
+def SJLaunchGrants (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat mul : V -> V -> V) (quot read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (guard : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (complain : V -> (V -> R) -> R)
+    (sibling : (V -> R) -> R) (wait : V -> V -> (V -> R) -> R)
+    (sigbuf bad error table base wall bindings : V)
+    (same less : V -> V -> Prop) (Boot : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop) (T : Prop) : Prop :=
+  let z := lit lc0x0;
+  let max := lit lc0x7fffffff;
+  let failed := complain error ret;
+  let nz := LCDifferent V same z;
+  let valid := LCAtMost V less max;
+  let gate := LCGate V R same less eq lt failed;
+  let confirm := LCConfirm V R same less eq lt failed z;
+  forall (Found Clean Watching : V -> R -> Prop) (Named : V -> V -> R -> Prop)
+    (Fork : V -> V -> V -> R -> Prop)
+    (find : gate nz Start Found sibling)
+    (mode : forall (kernel : V), PortSplit V R same eq (Found kernel))
+    (close : forall (kernel : V), nz kernel -> confirm (Found kernel) (Clean kernel)
+      (sys (lit lc0x3) (lit lc0xffffffff) z z (lit lc0x1b4)))
+    (reap : forall (kernel : V), confirm (Clean kernel) (Watching kernel)
+      (sys (lit lc0x11) sigbuf z (lit lc0x8) (lit lc0xd)))
+    (getpid : forall (kernel : V), gate valid (Watching kernel) (Named kernel) (sys z z z z (lit lc0x27)))
+    (spawn : forall (kernel owner : V), valid owner -> LCUse V R (Named kernel owner) (Fork kernel owner)
+      (sys z z z z (lit lc0x39)))
+    (test : forall (kernel owner pid : V), PortSplit V R same eq (Fork kernel owner pid))
+    (bound : forall (kernel owner pid : V), PortSplit V R less lt (Fork kernel owner pid))
+    (enter : forall (kernel owner pid : V), nz kernel -> valid owner -> same pid z ->
+      LCOffer (SJChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+        sigbuf bad table base bindings kernel owner same less Boot (Fork kernel owner pid)))
+    (abort : forall (kernel owner pid : V), nz pid -> less max pid -> Fork kernel owner pid failed)
+    (watch : forall (kernel owner pid : V), nz pid -> valid pid -> Fork kernel owner pid (wait pid wall ret)), T
+
+theorem sjLaunch (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat mul : V -> V -> V) (quot read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (guard : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (boot : V -> V -> V -> V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (sibling : (V -> R) -> R) (wait : V -> V -> (V -> R) -> R)
+    (sigbuf bad error table base memory wall bindings : V)
+    (same less : V -> V -> Prop) (Boot : V -> V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (runBoot : forall (k n : V) (P : R -> Prop), Boot k n P -> P (boot k memory n base (lit lc0x0) ret))
+    (T : Prop) (route : SRLaunchGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve boot complain
+      sibling wait sigbuf bad error table base memory wall bindings same less Start T) :
+    SJLaunchGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+      sibling wait sigbuf bad error table base wall bindings same less Boot Start T :=
+  let z := lit lc0x0;
+  let max := lit lc0x7fffffff;
+  let failed := complain error ret;
+  let nz := LCDifferent V same z;
+  let valid := LCAtMost V less max;
+  let gate := LCGate V R same less eq lt failed;
+  let confirm := LCConfirm V R same less eq lt failed z;
+  fun (Found Clean Watching : V -> R -> Prop) (Named : V -> V -> R -> Prop)
+    (Fork : V -> V -> V -> R -> Prop)
+    (find : gate nz Start Found sibling)
+    (mode : forall (kernel : V), PortSplit V R same eq (Found kernel))
+    (close : forall (kernel : V), nz kernel -> confirm (Found kernel) (Clean kernel)
+      (sys (lit lc0x3) (lit lc0xffffffff) z z (lit lc0x1b4)))
+    (reap : forall (kernel : V), confirm (Clean kernel) (Watching kernel)
+      (sys (lit lc0x11) sigbuf z (lit lc0x8) (lit lc0xd)))
+    (getpid : forall (kernel : V), gate valid (Watching kernel) (Named kernel) (sys z z z z (lit lc0x27)))
+    (spawn : forall (kernel owner : V), valid owner -> LCUse V R (Named kernel owner) (Fork kernel owner)
+      (sys z z z z (lit lc0x39)))
+    (test : forall (kernel owner pid : V), PortSplit V R same eq (Fork kernel owner pid))
+    (bound : forall (kernel owner pid : V), PortSplit V R less lt (Fork kernel owner pid))
+    (enter : forall (kernel owner pid : V), nz kernel -> valid owner -> same pid z ->
+      LCOffer (SJChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve complain
+        sigbuf bad table base bindings kernel owner same less Boot (Fork kernel owner pid)))
+    (abort : forall (kernel owner pid : V), nz pid -> less max pid -> Fork kernel owner pid failed)
+    (watch : forall (kernel owner pid : V), nz pid -> valid pid -> Fork kernel owner pid (wait pid wall ret)) =>
+  let child := fun (kernel owner pid : V) (found : nz kernel) (live : valid owner) (zero : same pid z)
+      (U : Prop) (use : SRChildGrants V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve boot complain
+        sigbuf bad table base memory bindings kernel owner same less (Fork kernel owner pid) U) =>
+    enter kernel owner pid found live zero U
+      (sjChild V R lit ret eq lt plus sat mul quot read64 write64 sys guard resolve boot complain
+        sigbuf bad table base memory bindings kernel owner same less Boot (Fork kernel owner pid) runBoot U use);
+  route Found Clean Watching Named Fork find mode close reap getpid spawn test bound child abort watch
+
+# Map just the final handoff of the environment loop. The same table and
+# stage are used on both sides, for every pair of argument and env depths.
+theorem sjProgram (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat : V -> V -> V) (read64 : V -> V -> (V -> R) -> R) (write64 : V -> V -> V -> R -> R)
+    (wire : V -> V -> (V -> R) -> R) (number : V -> V -> V -> (V -> R) -> R) (complain : V -> (V -> R) -> R)
+    (env basePack numbers invalid count slot ticks trace envc report cap : V) (stop : R)
+    (same less : V -> V -> Prop) (Before After : V -> (R -> Prop) -> Prop) (Start : R -> Prop)
+    (handoff : forall (t : V) (P : R -> Prop), After t P -> Before t P)
+    (T : Prop) (route : SRProgramGrants V R lit ret eq lt plus sat read64 write64 wire number complain
+      env basePack numbers invalid count slot ticks trace envc report cap stop same less Before Start T) :
+    SRProgramGrants V R lit ret eq lt plus sat read64 write64 wire number complain
+      env basePack numbers invalid count slot ticks trace envc report cap stop same less After Start T :=
+  let z := lit lc0x0;
+  let reject := complain invalid ret;
+  let first := plus basePack (lit lc0x28);
+  let inc := fun (p : V) => plus p (lit lc0x8);
+  let dec := fun (n : V) => sat n (lit lc0x1);
+  let vector := LCVectorGrants V R same eq read64 write64 z inc dec;
+  fun (Ready Ticks Traced Counted : R -> Prop) (Count Vars : V -> R -> Prop)
+    (Args Env : V -> V -> V -> R -> Prop)
+    (test : PortSplit V R same eq Start) (bound : PortSplit V R less lt Start) (refuse : Start reject)
+    (connect : PortNot (same count z) -> PortNot (less (lit lc0x400) count) ->
+      LCConfirm V R same less eq lt reject (lit lc0x1) Start Ready (wire report cap))
+    (budget : LCWrite R Ready Ticks (write64 basePack (lit lc0x8) ticks))
+    (traceOK : LCWrite R Ticks Traced (write64 basePack (lit lc0x10) trace))
+    (formatArgs : LCUse V R Traced Count (number numbers count z))
+    (argc : forall (p : V), LCWrite R (Count p) Counted (write64 basePack (lit lc0x18) p))
+    (formatEnv : LCUse V R Counted Vars (number (plus numbers (lit lc0x20)) envc z))
+    (envCount : forall (p : V), LCWrite R (Vars p) (Args slot count first) (write64 basePack (lit lc0x20) p))
+    (pauseArgs : forall (s n t : V), Args s n t stop)
+    (pauseEnv : forall (s n t : V), Env s n t stop)
+    (moveArgs : LCOffer (vector Args (fun (t : V) (P : R -> Prop) => forall (r : R), Env env envc t r -> P r)))
+    (moveEnv : LCOffer (vector Env After)) =>
+  let move := fun (U : Prop) (use : vector Env Before U) => moveEnv U
+    (fun (Split : V -> V -> V -> R -> Prop)
+      (copy : forall (s n t : V), LCWrite R (Env s n t) (Split s n t)
+        (fun (r : R) => read64 s z (fun (x : V) => write64 t z x r)))
+      (branch : forall (s n t : V), PortSplit V R same eq (Split s n t))
+      (done : forall (s n t : V), same (dec n) z -> After (inc t) (Split s n t))
+      (step : forall (s n t : V), PortNot (same (dec n) z) -> forall (r : R),
+        Env (inc s) (dec n) (inc t) r -> Split s n t r) =>
+      use Split copy branch (fun (s n t : V) (last : same (dec n) z) =>
+        handoff (inc t) (Split s n t) (done s n t last)) step);
+  route Ready Ticks Traced Counted Count Vars Args Env test bound refuse connect budget traceOK
+    formatArgs argc formatEnv envCount pauseArgs pauseEnv moveArgs move
