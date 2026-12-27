@@ -44,6 +44,28 @@ work=$(mktemp -d)
 Ordinary compilation, `--cost`, `--proof-frame` and `--audit` do not use a
 cached verdict. See the [cache controls](../scripts/test-form-cache.py).
 
+### Compare two hosts
+
+From a stable checkout, point the [benchmark](../scripts/bench-proof-host.py)
+at a **trusted** older executable. Both compilers read the same sources:
+
+```sh
+python3 -IB scripts/bench-proof-host.py --baseline /path/to/previous/form
+```
+
+The default runs three pairs per root, alternating order, with an empty
+`PATH` and a fresh working directory per process. It compares the complete
+reports and `--proof-frame` bytes before reporting median user + system CPU
+seconds. Pass specific `.form` roots to change the sample, or `--check` to
+compare just the reports. The OS file cache is not flushed.
+
+On an Intel Core Ultra X9 388H, the [Linux slot change](FORM-PROCESS.md#emitting-a-module)
+reduced the sum of medians for the 11 default roots from **20.2240 to
+13.2349 CPU seconds (34.6% less)**. This used the host from `7c1a77e0f`
+as baseline and the host and sources from `5c2696b34` for the comparison.
+All 66 runs matched their respective reports and frames. This is a sample
+measurement, not an audit duration, a speed guarantee or a proof of equivalence.
+
 ## Language version and release
 
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
