@@ -1,0 +1,46 @@
+import KivaSeen
+import KivaTake
+import KivaRecord
+import KivaYes
+import KivaTick
+
+# Exactly the pre-exit visits matter. Failure of the actual low
+# fallback precondition is observable at the allocator entry.
+theorem kvHealthy (s : SpStep) (c : SpConfig) (E : SpConfig -> Prop) (ip : SpMap) (b : Nat) (w : SpMap)
+    (t : Nat) (stop : KvStop s c t) (clear : GvClear s kvReady c t)
+    (extract : QmExtract s c E) (bad : HnBad E ip b w) : Falsity by term
+  let back := add raFill ib20;
+  bad Falsity (fun (y e : Nat) (ls : NList) (r m : SpMap) (perm : DfAllowed y e) (mode : DmMode e)
+      (inCall : FjIn ip b ib30 back r m) (ram : RyRam m) (reached : E (eoCfg rdTake (cons back ls) r m w))
+      (fail : Eq Bit (bhSound m) no) =>
+    let v := eoCfg rdTake (cons back ls) r m w;
+    extract v reached Falsity (fun (k : Nat) (visit : QpVisit s c v k) =>
+      let eq := Eq SpConfig (gvAfter s c k) v;
+      let pair := kvSeen s c t stop v k visit kvIn;
+      let tick := @and_left (Lt k t) eq pair;
+      let hit := @and_right (Lt k t) eq pair;
+      kvBad (cons back ls) r m w (hit (fun (z : SpConfig) => Holds (kvReady z)) (clear k tick)) fail))
+
+def KvPages (s : SpStep) (c : SpConfig) (E : SpConfig -> Prop) (ip : SpMap)
+    (g j : Nat) (ls : NList) (r w : SpMap) (t : Nat) : Prop :=
+  And (Holds (leb (r two) one)) (And (axRange (r four) (r three))
+    (And (TrSpan (HnPage E ip g j ls r w) (r four) (r three)) (KvReturn s c E g j ls r w t)))
+
+theorem kvPages (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (E : SpConfig -> Prop) (ip : SpMap)
+    (b g j : Nat) (ls : NList) (r w : SpMap) (t : Nat) (stop : KvStop s c t) (clear : GvClear s kvReady c t)
+    (extract : QmExtract s c E) (pos : Lt zero (r three)) (answer : QjAnswer l s probe c E ip b g j ls r w) :
+    KvPages s c E ip g j ls r w t by term
+  let G := KvPages s c E ip g j ls r w t;
+  let mode := Holds (leb (r two) one);
+  let range := axRange (r four) (r three);
+  let page := TrSpan (HnPage E ip g j ls r w) (r four) (r three);
+  let out := KvReturn s c E g j ls r w t;
+  let later := QjLater l s probe c r w;
+  let done := QjEnd s c E g j ls r w;
+  answer G (fun (bad : HnBad E ip b w) => kvHealthy s c E ip b w t stop clear extract bad G)
+    (fun (nope : done zero qjPlain) => kvTrue s c t stop E g j ls r w (kvIsOne s c t stop) nope G)
+    (fun (flag : mode) (empty : Eq Nat (r three) zero) (finish : done one qjPlain) =>
+      not_succ_le_zero zero G (empty (Lt zero) pos))
+    (fun (flag : mode) (big : Lt zero (r three)) (fits : range) (span : page) (finish : done one later) =>
+      @and_intro mode (And range (And page out)) flag (@and_intro range (And page out) fits
+        (@and_intro page out span (kvReturn s c E g j ls r w t later (kvExact s c t stop) finish))))

@@ -1,0 +1,49 @@
+import KeenChange
+import KeenPrefix
+import KeenSample
+import QuartzSpan
+
+# The horizon includes the endpoint. In particular a transient
+# replacement cannot be hidden by restoring the PTE at tick n.
+theorem keRun (s : SpStep) (probe : GvProbe) (c e : SpConfig) (b key : Nat) (w : Bit)
+    (p a : Nat) (m t : SpMap) (watch : forall (v : SpConfig), HkWatch s probe v)
+    (exit : QjExit s c e b) (log : KeLog s c key w p a m t) (root : GxPublic Nat) (n : Nat) :
+    KeRun s probe c e b root key w p a m t n by term
+  let y := srLoad t a eight;
+  let test := keTest root key p a y;
+  let end := succ n;
+  let j := vsScan s test end e;
+  let least := hkScan s test e end;
+  let fit := GvClear s test e j;
+  let bad := Lt j end -> Same (test (gvAfter s e j)) no;
+  let cut := @and_right (Le j end) (And fit bad) least;
+  let warm := forall (i : Nat), Lt i j -> KeMatch root key w p a y (gvAfter s e i);
+  let loss := Le j n -> KeAlter s probe c (add j b) root key p a m t;
+  let k := add j b;
+  let eq := Eq SpConfig (gvAfter s c k) (gvAfter s e j);
+  let past := QmPast s c k;
+  let now := kePast s c e b j exit;
+  let x := log k (@and_right eq past now);
+  @and_intro (VsLeast s test e end j) (And warm loss) least
+    (@and_intro warm loss
+      (fun (i : Nat) (lt : Lt i j) =>
+        keMatch s probe c k key w p a m t x root (gvAfter s e i) (@and_left fit bad cut i lt))
+      (fun (le : Le j n) => keAlter s probe c k key w p a m t x root watch
+        (@eq_symm SpConfig (gvAfter s c k) (gvAfter s e j) (@and_left eq past now)
+          (fun (z : SpConfig) => Same (test z) no) (@and_right fit bad cut le))))
+
+theorem kePage (s : SpStep) (probe : GvProbe) (c e : SpConfig) (b : Nat)
+    (E : SpConfig -> Prop) (ip : SpMap) (g j : Nat) (ls : NList) (r w : SpMap)
+    (watch : forall (v : SpConfig), HkWatch s probe v) (exit : QjExit s c e b)
+    (extract : QmExtract s c E) (p : Nat) (page : HnPage E ip g j ls r w p) :
+    KePage s probe c e b (w four) (ryWrite r) p by term
+  let key := w four;
+  let dir := ryWrite r;
+  let log := KeLog s c key dir p;
+  let run := fun (a : Nat) (m t : SpMap) => forall (root : GxPublic Nat) (n : Nat),
+    KeRun s probe c e b root key dir p a m t n;
+  fun (P : Prop) (take : forall (a : Nat) (m t : SpMap), log a m t -> run a m t -> P) =>
+    page P (fun (a : Nat) (fresh : Bit) (m t : SpMap) (look : HnLook E ip (btList j ls) w p a m)
+        (lo : Le gjHigh a) (hi : Le (add a eight) swBase) (read : HnSample E ip g j ls r w p a fresh t) =>
+      let sample := keLog s c E ip g j ls r w p a fresh m t extract look lo hi read;
+      take a m t sample (keRun s probe c e b key dir p a m t watch exit sample))

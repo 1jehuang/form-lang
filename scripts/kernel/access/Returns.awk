@@ -10,9 +10,10 @@ function bits(x,  v) {
     return "(jjHex" sprintf("%x",x%16) " " bits(int(x/16)) ")"
 }
 function pair(a,b,   m,x,y,k) {
-    if (a==b) return pc[a]
+    if (a==b) { view[pc[a]]="(jjAt jjPc" pc[a] ")"; return pc[a] }
     m=int((a+b)/2)
     x=pair(a,m); y=pair(m+1,b); k="s" pc[a] "t" pc[b]
+    view[k]="(jjPair " view[x] " " view[y] ")"
     print "def jjSet" k " : JjList := jjPair jjSet" x " jjSet" y
     print "theorem jjCheck" k " : JjProof jjSet" k " := jjJoin jjSet" x " jjSet" y " jjCheck" x " jjCheck" y
     return k
@@ -58,6 +59,9 @@ END {
         print "theorem jjCheck" x " : JjProof jjSet" x " := jjGap" j " jjPc" x " " bits(x-low[j]) tail
     }
     id=pair(1,n)
-    print "def jjCalls : JjList := jjSet" id
+    # Use the same tree inline in the public type. This keeps the
+    # 675 private proof-node names out of downstream declarations;
+    # jjVerified still checks conversion from the complete proof tree.
+    print "def jjCalls : JjList := " view[id]
     print "theorem jjVerified : JjProof jjCalls := jjCheck" id
 }

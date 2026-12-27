@@ -1,0 +1,39 @@
+import KeywayBase
+import KnotIssue
+
+# A policy may depend on absolute issue number. Its input history for
+# authorization comes from boot and the unmodified RAM interpreter.
+# Histories below use that exact interpreter with the permit replaced
+# at each issue and retain all the charged instruction nodes.
+def kwRun (g : Nat -> SpStep) (c : SpConfig) : Nat -> SpHistory :=
+  natRec (fun (h : Nat) => SpHistory) (spEnd c)
+    (fun (h : Nat) (x : SpHistory) => shResume (g h) one x)
+
+def kwFind (f : Nat -> Bit) : Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat) zero
+    (fun (n j : Nat) => pick Nat (andB (beq j n) (f n)) (succ n) j)
+
+def KwClear (f : Nat -> Bit) (j : Nat) : Prop := forall (i : Nat), Lt i j -> Holds (f i)
+
+def KwLeast (f : Nat -> Bit) (n j : Nat) : Prop :=
+  And (Le j n) (And (KwClear f j) (Lt j n -> Same (f j) no))
+
+def KwEdge (s : SpStep) (g : Nat -> SpStep) (c : SpConfig) (f : Nat -> Bit) : Prop :=
+  forall (i : Nat), let u := gvAfter s c i; GvAt u (f i) (g i u) (s u)
+
+def KwSame (s : SpStep) (g : Nat -> SpStep) (c : SpConfig) (j : Nat) : Prop :=
+  forall (i : Nat), Le i j -> Eq SpHistory (kwRun g c i) (spRun s i c)
+
+def kwSteps (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (h : Nat) : SpStep :=
+  ddStream d gePC (kyPermit l (jpStep d dev send) boot h) dev guOff send
+
+def kwJudge (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (h : Nat) : Bit := kyPass d l dev send boot h (gvAfter (jpStep d dev send) boot h)
+
+def KwStock (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (j : Nat) : Prop :=
+  let s := jpStep d dev send;
+  let p := guPermit l kvRoot;
+  let t := ddStream d gePC p dev guOff send;
+  And (GvEqual t s boot j) (GvClear s (gvTest p (jpProbe d dev send)) boot j)

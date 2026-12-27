@@ -1,0 +1,53 @@
+import KeenRun
+import QuartzExtract
+import JettyLength
+import JettyFirst
+import QuartzProof
+import KeepRun
+
+# Recognize a completed nonempty call on the unscreened execution.
+# No tag or Boolean supplied by the caller is accepted as a receipt.
+def kvAll (f : Nat -> Bit) : Nat -> Bit := natRec (fun (n : Nat) => Bit) yes
+  (fun (i : Nat) (prefix : Bit) => andB prefix (f i))
+def kvEvery (s : SpStep) (c : SpConfig) (f : SpConfig -> Bit) : Nat -> Bit :=
+  kvAll (fun (i : Nat) => f (gvAfter s c i))
+def kvText (l : SiImage) (boot c : SpConfig) : Bit :=
+  kvAll (fun (i : Nat) => let a := add gePC i; beq (gaRam c a) (gaRam boot a)) (sySize l)
+
+def kvPc : SpConfig -> Nat := gxPublic Nat (fun (pc : Nat) (ls : NList) (r w : SpMap) => pc)
+def kvRegs : SpConfig -> SpMap := gxPublic SpMap (fun (pc : Nat) (ls : NList) (r w : SpMap) => r)
+def kvRoot : GxPublic Nat := fun (pc : Nat) (ls : NList) (r w : SpMap) => w four
+
+def kvHead (ip : SpMap) (j : Nat) (r m w : SpMap) : Bit :=
+  andB (notB (qzZone j)) (andB (hkABI ip j r m w) (notB (beq (r three) zero)))
+def kvStack (ip : SpMap) (r m w : SpMap) : NList -> Bit :=
+  listRec (fun (ls : NList) => Bit) no (fun (j : Nat) (ls : NList) (b : Bit) => kvHead ip j r m w)
+def kvEntry (ip : SpMap) : SpConfig -> Bit := spconfigRec (fun (c : SpConfig) => Bit)
+  (fun (pc : Nat) (ls : NList) (v : SpState) (stop bad : Bit) =>
+    andB (beq pc wcPc) (andB (notB stop) (andB (notB bad)
+      (spstateRec (fun (z : SpState) => Bit) (fun (r m w : SpMap) => kvStack ip r m w ls) v))))
+
+def kvReady (c : SpConfig) : Bit := pick Bit (beq (kvPc c) rdTake) (bhSound (gaRam c)) yes
+def kvExit (s : SpStep) (c : SpConfig) (t : Nat) : Bit :=
+  let e := gvAfter s c t;
+  andB (kvEvery s c qzIn t) (andB (notB (qzIn e)) (beq (kvRegs e zero) one))
+def kvProof (l : SiImage) (s : SpStep) (boot c : SpConfig) (t : Nat) : Bit :=
+  andB (kvEntry (siIp gePC l) c) (andB (kvText l boot c)
+    (andB (kvEvery s c kvReady t) (kvExit s c t)))
+
+def KvEntry (ip : SpMap) (c : SpConfig) : Prop := forall (P : Prop),
+  (forall (j : Nat) (ls : NList) (r m w : SpMap), Eq SpConfig c (wzIn j ls r m w) ->
+    Same (qzZone j) no -> Holds (hkABI ip j r m w) -> Lt zero (r three) -> P) -> P
+
+def KvStop (s : SpStep) (c : SpConfig) (t : Nat) : Prop :=
+  let e := gvAfter s c t;
+  And (GvClear s qzIn c t) (And (Same (qzIn e) no) (Eq Nat (kvRegs e zero) one))
+
+def KvLocal (l : SiImage) (s : SpStep) (boot c : SpConfig) (t : Nat) : Prop :=
+  And (Holds (kvText l boot c)) (And (GvClear s kvReady c t) (KvStop s c t))
+
+def KvReturn (s : SpStep) (c : SpConfig) (E : SpConfig -> Prop) (g j : Nat) (ls : NList) (r w : SpMap) (t : Nat) : Prop :=
+  forall (P : Prop), (forall (v h : SpMap),
+    let e := eoCfg j ls v h w;
+    E e -> QjExit s c e t -> Eq SpConfig (gvAfter s c t) e -> Eq Nat (v zero) one ->
+    Eq Nat (v eight) (r eight) -> Eq Nat (v seven) (add (wjBelow g) ib38) -> P) -> P

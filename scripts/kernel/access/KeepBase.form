@@ -1,0 +1,43 @@
+import KnotBase
+
+# The observed operation is the one selected by the RAM-fetch interpreter.
+# Success quantifies every matching descriptor; failure supplies the actual
+# descriptor and at least one nonempty side with a precise diagnosis.
+def KpOk (l : SiImage) (root : GxPublic Nat) (e : SpConfig) (allow : Bit) (base len : Nat) (q : GvAsk) : Prop :=
+  let good := KnGood l root e allow base len;
+  forall (t : MeTag) (src dst k : Nat), Eq GvAsk q (gvTry t src dst k) ->
+    And (good no src (meRead t k)) (good yes dst (meWrite t k))
+
+def KpNo (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat) (root : GxPublic Nat) (allow : Bit) (base len : Nat) (q : GvAsk) : Prop :=
+  let bad := KnBad l s probe c n old root allow base len;
+  forall (P : Prop), (forall (t : MeTag) (src dst k : Nat), Eq GvAsk q (gvTry t src dst k) ->
+    Or (bad no src (meRead t k)) (bad yes dst (meWrite t k)) -> P) -> P
+
+def KpPair (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat) (root : GxPublic Nat) (allow : Bit) (base len : Nat) (q : GvAsk) : Prop :=
+  let f := KnSide l s probe c n old root allow base len;
+  forall (t : MeTag) (src dst k : Nat), Eq GvAsk q (gvTry t src dst k) ->
+    And (f no src (meRead t k)) (f yes dst (meWrite t k))
+
+def KpLaw (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat) (root : GxPublic Nat) (allow : Bit) (base len : Nat) (e : SpConfig) : Prop :=
+  let p := guPermit l root;
+  let alt := knLimit p allow base len;
+  let q := probe e;
+  let pass := gvPass alt e q;
+  And (KpPair l s probe c n old root allow base len q)
+    (And (Holds pass -> And (GvLegal guView root e q) (KpOk l root e allow base len q))
+      (Same pass no -> KpNo l s probe c n old root allow base len q))
+
+# A measured first-refusal result on an arbitrary suffix starting at the
+# first return e, never on an already screened trace. Includes the whole
+# bill and the stopped state, even when the requested horizon extends far
+# beyond that first failing issue.
+def KpAudit (l : SiImage) (s checked : SpStep) (probe : GvProbe) (c e : SpConfig) (t old : Nat)
+    (root : GxPublic Nat) (allow : Bit) (base len : Nat) (h : Nat) : Prop :=
+  let p := knLimit (guPermit l root) allow base len;
+  let pass := gvTest p probe;
+  let j := vsScan s pass h e;
+  let x := gvAfter s e j;
+  And (VsExact checked s pass e h j) (And (VsLimit s pass e h j)
+    (And (forall (i : Nat), Lt i j -> let y := gvAfter s e i; let q := probe y;
+        And (GvLegal guView root y q) (KpOk l root y allow base len q))
+      (Lt j h -> KpNo l s probe c (add j t) old root allow base len (probe x))))

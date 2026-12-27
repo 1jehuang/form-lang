@@ -1,0 +1,58 @@
+import KeepLaw
+import KeepScan
+import KnotIssue
+import KnotResume
+import ScopeReport
+
+# Do not assume the byte touched by an operation came from a particular
+# source variable. Inspect both of its actual machine operands, at every
+# reachable time on the unrestricted continuation, including re-entry.
+def KpPoint (l : SiImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (b : Nat) (c e : SpConfig) (t old : Nat) (allow : Bit) (base len : Nat)
+    (root : GxPublic Nat) (i : Nat) : Prop :=
+  let s := jpStep d dev send;
+  let y := gvAfter s e i;
+  let probe := jpProbe d dev send;
+  let p := knLimit (guPermit l root) allow base len;
+  let paid := ddStream d gePC p dev guOff send;
+  And (JrMove s boot y (add (add i t) b)) (And (GvAt y (gvTest p probe y) (paid y) (s y))
+    (KpLaw l s probe c (add i t) old root allow base len y))
+
+# Compare, rather than identify, the checked and unrestricted executions.
+def KpFrom (l : SiImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (b : Nat) (c e : SpConfig) (t old : Nat) (allow : Bit) (base len : Nat) : Prop :=
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  forall (root : GxPublic Nat),
+    let p := knLimit (guPermit l root) allow base len;
+    let paid := ddStream d gePC p dev guOff send;
+    And (forall (i : Nat), KpPoint l d dev send boot b c e t old allow base len root i)
+      (forall (h : Nat), KpAudit l s paid probe c e t old root allow base len h)
+
+theorem kpFrom (l : SiImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (b : Nat) (c e : SpConfig) (t old : Nat) (allow : Bit) (base len : Nat)
+    (at : JrMove (jpStep d dev send) boot c b) (exit : QjExit (jpStep d dev send) c e t)
+    (right : KjRight l (jpStep d dev send) (jpProbe d dev send) c old allow base len) :
+    KpFrom l d dev send boot b c e t old allow base len :=
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let y := gvAfter s e;
+  let trace := knResume s boot c e b t;
+  let total := fun (i : Nat) => JrMove s boot (y i) (add (add i t) b);
+  let step := fun (i : Nat) => JrMove s c (y i) (add i t);
+  let past := fun (i : Nat) => QmPast s c (add i t);
+  let info := fun (i : Nat) => @and_right (total i) (And (step i) (past i)) (trace i at exit);
+  fun (root : GxPublic Nat) =>
+    let p := knLimit (guPermit l root) allow base len;
+    let paid := ddStream d gePC p dev guOff send;
+    let check := fun (i : Nat) => GvAt (y i) (gvTest p probe (y i)) (paid (y i)) (s (y i));
+    let ok := fun (i : Nat) => KpLaw l s probe c (add i t) old root allow base len (y i);
+    let law := fun (i : Nat) => kpLaw l s probe c (add i t) old root allow base len right
+      (@and_right (step i) (past i) (info i)) (y i) (@and_left (step i) (past i) (info i));
+    @and_intro (forall (i : Nat), KpPoint l d dev send boot b c e t old allow base len root i)
+      (forall (h : Nat), KpAudit l s paid probe c e t old root allow base len h)
+      (fun (i : Nat) => @and_intro (total i) (And (check i) (ok i))
+        (@and_left (total i) (And (step i) (past i)) (trace i at exit))
+        (@and_intro (check i) (ok i) (knTick d dev send p (y i)) (law i)))
+      (fun (h : Nat) => kpScan l s paid probe c e t old root allow base len h law
+        (vsReport d gePC p dev guOff send e h))

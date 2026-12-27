@@ -1,0 +1,46 @@
+import KivaReplay
+
+# Inspect the actual saved page and PTE address at both possible reads.
+# A failed pre-fault check is not a sample of the subsequently installed
+# mapping. Every positive read for the requested page must agree.
+def klRead (pc : Nat) : Bit := orB (beq pc (rcRead no)) (beq pc (rcRead yes))
+def klWhen (g : Nat) (dir : Bit) (p : Nat) (v : SpConfig) : Bit :=
+  let m := gaRam v;
+  let a := srLoad m (add g ib38) eight;
+  let x := srLoad m (add g ib40) eight;
+  andB (klRead (kvPc v)) (andB (beq x p) (ayFlag dir (srLoad m a eight)))
+
+def klAudit (e : SpConfig) (g key : Nat) (dir : Bit) (p : Nat) (v : SpConfig) : Bit :=
+  let m := gaRam v;
+  let a := srLoad m (add g ib38) eight;
+  pick Bit (klWhen g dir p v) (keTest kvRoot key p a (srLoad m a eight) e) yes
+
+def klSeat (e : SpConfig) (key p : Nat) : Nat := awNoCreate key (gmRead (gaRam e)) p
+def klLive (e : SpConfig) (key p : Nat) : SpConfig -> Bit :=
+  let a := klSeat e key p;
+  keTest kvRoot key p a (srLoad (gaRam e) a eight)
+
+def klPage (s : SpStep) (c : SpConfig) (t i g key : Nat) (dir : Bit) (p : Nat) : Bit :=
+  let e := gvAfter s c t;
+  andB (kvEvery s c (klAudit e g key dir p) t) (kvEvery s e (klLive e key p) (succ i))
+
+def klPins (s : SpStep) (c : SpConfig) (t i a k : Nat) : Bit :=
+  let r := kvRegs c;
+  let g := drTop (hkBase r);
+  let key := gxPublic Nat kvRoot c;
+  kvAll (fun (z : Nat) => klPage s c t i g key (ryWrite r) (aiBase (add a z))) k
+
+def KlClean (s : SpStep) (e : SpConfig) (i key p a y : Nat) : Prop :=
+  forall (j : Nat), Le j i -> Holds (keTest kvRoot key p a y (gvAfter s e j))
+
+def KlRead (s : SpStep) (probe : GvProbe) (c e : SpConfig) (t i key : Nat) (dir : Bit) (p : Nat) : Prop :=
+  forall (P : Prop), (forall (a : Nat) (m u : SpMap),
+    let y := srLoad u a eight;
+    KeLog s c key dir p a m u ->
+    (forall (root : GxPublic Nat) (n : Nat), KeRun s probe c e t root key dir p a m u n) ->
+    (forall (j : Nat), Le j i -> KeMatch kvRoot key dir p a y (gvAfter s e j)) -> P) -> P
+
+def KlSpan (s : SpStep) (probe : GvProbe) (c : SpConfig) (t i a k : Nat) : Prop :=
+  let e := gvAfter s c t;
+  forall (z : Nat), Lt z k ->
+    KlRead s probe c e t i (gxPublic Nat kvRoot c) (ryWrite (kvRegs c)) (aiBase (add a z))

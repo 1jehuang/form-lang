@@ -118,10 +118,15 @@ END {
         print "  (hoist : forall (a : Slab), GePort a -> VrExtent a -> VrInstalled a -> WvInstalled a -> HqInstalled a)"
         print "  (quartz : forall (a : Slab), GePort a -> HqInstalled a -> QjInstalled a)"
         print "  (jet : forall (a : Slab), GePort a -> EwInstalled a -> JxViews a -> VrInstalled a -> HqInstalled a -> QjInstalled a -> JxInstalled a)"
+        print "  (links : JvRoute jmAll jmAll)"
+        print "  (law : KrBundle)"
+        print "  (way : forall (a : Slab), GePort a -> WzLeaf a -> VrInstalled a -> JxInstalled a -> JvRoute jmAll jmAll -> KrBundle -> JwInstalled a)"
+        print "  (keys : KcBundle)"
+        print "  (keep : forall (a : Slab), GePort a -> HqInstalled a -> QjInstalled a -> KcBundle -> KcInstalled a)"
         print "  (bridge : forall (a : Slab), GePort a -> EfStarted a -> WdInstalled a -> WkBegan a)"
         print "  : WholeOS " expr " :="
         print "  publishedOS " expr " port"
-        print "    book cuts grammar callers kernel reset entry dispatch bare range guard chart trail fleet flight crate dock draw wash spring bend brook bay wave hoist quartz jet bridge"
+        print "    book cuts grammar callers kernel reset entry dispatch bare range guard chart trail fleet flight crate dock draw wash spring bend brook bay wave hoist quartz jet links law way keys keep bridge"
         exit
     }
     if (apply) {

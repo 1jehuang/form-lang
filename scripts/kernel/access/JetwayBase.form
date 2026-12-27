@@ -1,0 +1,89 @@
+import JavelinBase
+import JunctionBase
+import JetCase
+import JuniperReturn
+
+# A comparison that consumes precisely the returned value. The witness
+# records the physical landing as well as the absolute ordinal.
+def JwTest (i : SeImage) (s : SpStep) (pc slot k : Nat) (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  forall (P : Prop), (forall (same lit : Bit) (dst a : Nat), JvTest i pc slot k same lit dst a ->
+    JrBranch s pc same lit slot k dst ls r m w value -> P) -> P
+
+def JwOver (i : SeImage) (s : SpStep) (pc slot k : Nat) (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  forall (P : Prop), (forall (to b : Nat), JrAt (seLink gePC i) pc so_H to k -> JxLand i to b ->
+    JrMove s (eoCfg pc ls r m w) (eoCfg to ls r m w) one -> JwTest i s to slot k ls r m w value -> P) -> P
+
+def JwStored (i : SeImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (n pc slot k : Nat) (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  let l := seLink gePC i;
+  let s := jpStep d dev send;
+  let j := succ (succ pc);
+  forall (P : Prop), (forall (x to : Nat),
+    let u := juConst x k r m;
+    let h := juSave x to k r m;
+    JuPair l pc x to k -> JuAway slot to ->
+    JrMove s (eoCfg pc ls r m w) (eoCfg j ls u h w) two ->
+    Eq Nat (goAt h (sxSlot slot u)) (goBool value) ->
+    Or (HqFault l d dev guOff send boot (add two n)) (JwTest i s j slot k ls u h w value) -> P) -> P
+
+# The second CALL writes the only potentially interfering word. Never
+# assume the result survives this push. In the mismatch case require
+# actual overlap and identify the first changing operation on a byte.
+def JwClash (s : SpStep) (probe : GvProbe) (c : SpConfig) (slotAddr pushAddr : Nat) : Prop :=
+  And (JuSplit slotAddr pushAddr -> Falsity) (JpChanged s probe c four slotAddr)
+
+def JwCheck (i : SeImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (push pc slot k : Nat)
+    (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  let u := sxSlot slot r;
+  let err := And (QdNe (goAt m u) (goBool value)) (JwClash s probe c u push);
+  forall (P : Prop), (forall (same lit : Bit) (dst a : Nat), JvTest i pc slot k same lit dst a ->
+    JuBranch s pc same lit slot k dst ls r m w ->
+    Or (JrBranch s pc same lit slot k dst ls r m w value) err -> P) -> P
+
+def JwCall (i : SeImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (n pc x slot k : Nat) (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  let l := seLink gePC i;
+  let s := jpStep d dev send;
+  let ip := siIp gePC l;
+  let a := juArg x k r m;
+  let j := succ (succ pc);
+  let u := jrFrame ip j k a m;
+  let h := jrPush ip j k a m;
+  let c := eoCfg pc ls r m w;
+  let t := jqWorld u w;
+  let v := frPop u;
+  let e := eoCfg j ls v h t;
+  And (JrMove s c (juCall ip pc x jqPc k ls r m w) two) (And (Eq Nat (goAt h (u seven)) (ip j))
+    (Or (HqFault l d dev guOff send boot (add two n))
+      (And (JrMove s c e four) (And (Eq Nat (t four) (goAt m (sxSlot x r)))
+        (And (Eq Nat (sxSlot slot v) (sxSlot slot r)) (JwCheck i s (jpProbe d dev send) c (u seven) j slot k ls v h t value))))))
+
+def JwSwitch (i : SeImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (n pc slot k : Nat) (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  forall (P : Prop), (forall (x b : Nat), JuSwap (seLink gePC i) pc x jqPc k -> JxLand i jqPc b ->
+    JwCall i d dev send boot n pc x slot k ls r m w value -> P) -> P
+
+def JwReturn (l : SiImage) (s : SpStep) (pc slot k : Nat) (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  let j := succ (succ pc);
+  let u := juPop slot k r m;
+  let v := juEnd slot k r m;
+  let good := juSafe (siIp gePC l) ls (goAt m (swAdd (r eight) eight));
+  let out := pick SpConfig good (juRet j ls v m w) (spconfig j ls (spstate u m w) yes yes);
+  And (JuNear l pc slot k) (And (JrMove s (eoCfg pc ls r m w) out three)
+    (And (Eq Nat (u eight) (goAt m (r eight))) (And (Eq Nat (u zero) (goBool value)) (Eq Nat (v zero) (goBool value)))))
+
+def JwResult (i : SeImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (n pc slot k : Nat) (ls : NList) (r m w : SpMap) (value : Bit) : Prop :=
+  let l := seLink gePC i;
+  let s := jpStep d dev send;
+  forall (P : Prop), (HqFault l d dev guOff send boot n -> P) ->
+    (JwTest i s pc slot k ls r m w value -> P) ->
+    (JwOver i s pc slot k ls r m w value -> P) ->
+    (JwStored i d dev send boot n pc slot k ls r m w value -> P) ->
+    (JwSwitch i d dev send boot n pc slot k ls r m w value -> P) ->
+    (JwReturn l s pc slot k ls r m w value -> P) -> P
+
+def JwEnd (i : SeImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (pc slot k : Nat) : Prop := forall (n : Nat) (ls : NList) (r m w : SpMap) (value : Bit),
+    JpTail d (seLink gePC i) dev send boot n pc slot k ls r m w value ->
+    JwResult i d dev send boot n pc slot k ls r m w value

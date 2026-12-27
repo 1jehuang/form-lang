@@ -1,0 +1,82 @@
+import KestrelProof
+import KestrelFrame
+import KestrelWitness
+import KeystoneProof
+
+# Even when the guarded execution stops, no write performed by the
+# rejected tick can affect RAM. The complete SpState is preserved.
+theorem kcCut (s : SpStep) (g : Nat -> SpStep) (c : SpConfig) (f : Nat -> Bit) (n j : Nat)
+    (x : KwExact s g c f n j) (u : Nat) : Eq Nat (gaRam (shFinal (kwRun g c n)) u) (gaRam (gvAfter s c j) u) by term
+  let I := And (Eq Nat j n -> KwClear f n) (KwClear f n -> Eq Nat j n);
+  let B := GvAbort (gvAfter s c j) (shFinal (kwRun g c n));
+  let T := forall (m : Nat), Lt j m -> Eq Nat (kwFind f m) j;
+  let F := Lt j n -> And B T;
+  let Q := Eq Nat (gaRam (shFinal (kwRun g c n)) u) (gaRam (gvAfter s c j) u);
+  x Q (fun (first : KwLeast f n j) (z : And (KwSame s g c j) (And I F)) =>
+    z Q (fun (same : KwSame s g c j) (later : And I F) =>
+      lt_or_le j n Q
+        (fun (lt : Lt j n) => kcState (gvAfter s c j) (shFinal (kwRun g c n))
+          (@and_left B T (@and_right I F later lt)) u)
+        (fun (ge : Le n j) =>
+          let le := @and_left (Le j n) (And (KwClear f j) (Lt j n -> Same (f j) no)) first;
+          let ram := fun (h : SpHistory) => gaRam (shFinal h) u;
+          le_antisymm j n le ge (fun (k : Nat) => Eq Nat (ram (kwRun g c k)) (ram (spRun s j c)))
+            (@eq_congr SpHistory Nat (kwRun g c j) (spRun s j c) ram (same j (le_refl j))))))
+
+def KcHeld (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (n u : Nat) : Prop :=
+  let s := jpStep d dev send;
+  let g := kwSteps d l dev send boot;
+  let f := kwJudge d l dev send boot;
+  let j := kwFind f n;
+  let r := gaRam (shFinal (kwRun g boot n)) u;
+  And (Eq Nat r (gaRam (gvAfter s boot j) u))
+    (And (KcFree d l plan dev send boot n u -> Eq Nat r (gaRam boot u))
+      (Same (beq (gaRam (gvAfter s boot n) u) (gaRam boot u)) no ->
+        KcFree d l plan dev send boot n u -> Lt j n))
+
+theorem kcFrozen (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (track : KcTrack d l plan dev send boot) (n j u : Nat)
+    (user : KnUser u) (le : Le j n) (clear : KwClear (kwJudge d l dev send boot) j) (none : KcFree d l plan dev send boot n u) :
+    Eq Nat (gaRam (gvAfter (jpStep d dev send) boot j) u) (gaRam boot u) by term
+  let s := jpStep d dev send;
+  let r := gaRam (gvAfter s boot j) u;
+  let b := gaRam boot u;
+  let P := Eq Nat r b;
+  let probe := jpProbe d dev send;
+  let h := vsScan s (hkNext s boot u) j boot;
+  bit_cases (beq r b) P (beq_sound r b)
+    (fun (diff : Same (beq r b) no) =>
+      let hit := track zero j u user diff;
+      let pair := And (Lt h j) (KcWriter d l plan dev send boot h u);
+      @and_right (HkFirst s probe boot j u) pair hit P
+        (fun (lt : Lt h j) (w : KcWriter d l plan dev send boot h u) =>
+          none h (le_trans (succ h) j n lt le) (kcKey d l plan dev send boot h u w (clear h lt)) P))
+
+theorem kcHeld (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (track : KcTrack d l plan dev send boot) (n u : Nat) (user : KnUser u) :
+    KcHeld d l plan dev send boot n u by term
+  let s := jpStep d dev send;
+  let g := kwSteps d l dev send boot;
+  let f := kwJudge d l dev send boot;
+  let j := kwFind f n;
+  let b := gaRam boot u;
+  let r := gaRam (shFinal (kwRun g boot n)) u;
+  let v := gaRam (gvAfter s boot j) u;
+  let none := KcFree d l plan dev send boot n u;
+  let change := Same (beq (gaRam (gvAfter s boot n) u) b) no;
+  let first := kwFindOk f n;
+  let X := And (KwClear f j) (Lt j n -> Same (f j) no);
+  let le := @and_left (Le j n) X first;
+  let clear := @and_left (KwClear f j) (Lt j n -> Same (f j) no) (@and_right (Le j n) X first);
+  let exact := @and_left (KwExact s g boot f n j) (KwStock d l dev send boot j) (kwLaw d l dev send boot n);
+  let cut := kcCut s g boot f n j exact u;
+  let freeze := kcFrozen d l plan dev send boot track n j u user le clear;
+  let H := none -> Eq Nat r b;
+  let D := change -> none -> Lt j n;
+  @and_intro (Eq Nat r v) (And H D) cut (@and_intro H D
+    (fun (x : none) => freeze x (Eq Nat r) cut)
+    (fun (bad : change) (x : none) => lt_or_le j n (Lt j n) (fun (lt : Lt j n) => lt)
+      (fun (ge : Le n j) =>
+        let eq := le_antisymm j n le ge (fun (z : Nat) => Eq Nat (gaRam (gvAfter s boot z) u) b) (freeze x);
+        holds_no (bad Holds (beq_complete (gaRam (gvAfter s boot n) u) b eq)) (Lt j n))))

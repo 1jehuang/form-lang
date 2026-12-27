@@ -43,6 +43,15 @@ BEGIN {
     extra("Hoist","installedHoist","@VrExtent v2 * [ @VrInstalled v3 * [ @WvInstalled v4 * [ @HqInstalled v5 * ] ] ] ] ]")
     extra("Quartz","installedQuartz","@HqInstalled v2 * [ @QjInstalled v3 * ] ] ]")
     extra("Jet","installedJet","@EwInstalled v2 * [ @JxViews v3 * [ @VrInstalled v4 * [ @HqInstalled v5 * [ @QjInstalled v6 * [ @JxInstalled v7 * ] ] ] ] ] ] ]")
+    # A closed route proof over the shared, authenticated catalogue.
+    jobs[++roots]="Routes"; exportName[roots]="jvCovered"
+    parts[++pieces]="jvCovered"; domainOf["jvCovered"]="@JvRoute @jmAll * @jmAll *"
+    jobs[++roots]="Kite"; exportName[roots]="krBundle"
+    parts[++pieces]="krBundle"; domainOf["krBundle"]="@KrBundle"
+    extra("Jetway","installedJetway","@WzLeaf v2 * [ @VrInstalled v3 * [ @JxInstalled v4 * [ @JvRoute @jmAll * @jmAll * [ @KrBundle [ @JwInstalled v7 * ] ] ] ] ] ] ]")
+    jobs[++roots]="Kestrel"; exportName[roots]="kcBundle"
+    parts[++pieces]="kcBundle"; domainOf["kcBundle"]="@KcBundle"
+    extra("Keep","installedKeep","@HqInstalled v2 * [ @QjInstalled v3 * [ @KcBundle [ @KcInstalled v5 * ] ] ] ] ]")
     extra("Bridge","installedHandoff","@EfStarted v2 * [ @WdInstalled v3 * [ @WkBegan v4 * ] ] ] ]")
     jobs[++roots]="Syntax"; syntax=roots
     jobs[++roots]="Atlas"; atlas=roots

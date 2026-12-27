@@ -1,0 +1,38 @@
+import JadeBase
+import JetBranch
+import JetWrite
+import JetOperands
+import JetMore
+
+# The four paths from a guard spill that don't go straight to a compare.
+# In particular the RET uses the model's control stack. It does not assert
+# that a machine will accept an unverified saved instruction pointer.
+def JuSplit (a b : Nat) : Prop := Or (Le (add a eight) b) (Le (add b eight) a)
+def JuAway (slot to : Nat) : Prop := forall (r : SpMap), JuSplit (sxSlot slot r) (sxSlot to r)
+
+def juConst (x k : Nat) (r m : SpMap) : SpMap := goNext so_l x k zero r m
+def juSave (x to k : Nat) (r m : SpMap) : SpMap := goSpill to k (juConst x k r m) m
+def juArg (x k : Nat) (r m : SpMap) : SpMap := goNext so_S x k zero r m
+def juCall (ip : SpMap) (pc x dest k : Nat) (ls : NList) (r m w : SpMap) : SpConfig :=
+  let a := juArg x k r m;
+  let j := succ (succ pc);
+  eoCfg dest (cons j ls) (jrFrame ip j k a m) (jrPush ip j k a m) w
+
+def juPop (slot k : Nat) (r m : SpMap) : SpMap := goNext so_O zero k zero (goReload slot k r m) m
+def juEnd (slot k : Nat) (r m : SpMap) : SpMap := goNext so_y zero k zero (juPop slot k r m) m
+def juRet (pc : Nat) (ls : NList) (u m w : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig pc nil (spstate u m w) yes no)
+    (fun (h : Nat) (l : NList) (b : SpConfig) => eoCfg h l u m w) ls
+
+def JuNear (l : SiImage) (pc slot k : Nat) : Prop :=
+  And (JrAt l pc so_k slot k) (And (JrAt l (succ pc) so_O zero k) (JrAt l (succ (succ pc)) so_y zero k))
+def JuPair (l : SiImage) (pc x to k : Nat) : Prop :=
+  And (JrAt l pc so_l x k) (JrAt l (succ pc) so_m to k)
+def JuSwap (l : SiImage) (pc x dest k : Nat) : Prop :=
+  And (JrAt l pc so_S x k) (JrAt l (succ pc) so_C dest k)
+
+# Execution even for a corrupted (non-Boolean) word.
+def JuBranch (s : SpStep) (pc : Nat) (same lit : Bit) (slot k target : Nat) (ls : NList) (r m w : SpMap) : Prop :=
+  let g := goJudge same (goBool lit) slot target k r m;
+  let u := jrOut same lit slot k target r m;
+  JrMove s (eoCfg pc ls r m w) (eoCfg (jrTarget (jrCall pc) target g) ls u m w) four

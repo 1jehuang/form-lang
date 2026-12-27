@@ -1,0 +1,50 @@
+import JetwayCall
+import JetwayDecide
+import JetwayJump
+import JetwayStore
+import JetwayReturn
+
+# Every continuation case is resolved by measured sites. For both
+# non-call delays and the nested CALL the elapsed time is counted from
+# the actual spill and any text mismatch is dated back to this boot.
+theorem jwEnd (i : SeImage) (d : DdFetch) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (exec : JrExec (jpStep d dev send) (seLink gePC i)) (live : JpLive d (seLink gePC i) dev send boot)
+    (fit : JpLoad (seLink gePC i)) (run : JqRun (jpStep d dev send) (seLink gePC i))
+    (pc slot k : Nat) (route : JvFor i pc slot k) : JwEnd i d dev send boot pc slot k :=
+  let l := seLink gePC i;
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let j := succ (succ pc);
+  fun (n : Nat) (ls : NList) (r m w : SpMap) (value : Bit) (h : JpTail d l dev send boot n pc slot k ls r m w value) =>
+  let c := eoCfg pc ls r m w;
+  let A := JrMove s boot c n;
+  let B := Eq Nat (goAt m (sxSlot slot r)) (goBool value);
+  let C := JpRead s probe c (sxSlot slot r) value;
+  let F := HqFault l d dev guOff send boot n;
+  let D := Or F (JpChecked s l pc slot k ls r m w value);
+  let begin := @and_left A (And B (And C D)) h;
+  let data := @and_right A (And B (And C D)) h;
+  let word := @and_left B (And C D) data;
+  let read := @and_left C D (@and_right B (And C D) data);
+  fun (P : Prop) (fault : F -> P) (direct : JwTest i s pc slot k ls r m w value -> P)
+    (over : JwOver i s pc slot k ls r m w value -> P)
+    (stored : JwStored i d dev send boot n pc slot k ls r m w value -> P)
+    (change : JwSwitch i d dev send boot n pc slot k ls r m w value -> P)
+    (leave : JwReturn l s pc slot k ls r m w value -> P) =>
+  live n c begin P fault (fun (ok : GdLoaded gePC l c) => route P
+    (fun (same lit : Bit) (dst a : Nat) (test : JvTest i pc slot k same lit dst a) =>
+      direct (jwTest i s exec pc slot k ls r m w value ok word same lit dst a test))
+    (fun (to b : Nat) (same lit : Bit) (dst a : Nat) (step : JrAt l pc so_H to k) (land : JxLand i to b)
+      (test : JvTest i to slot k same lit dst a) =>
+      over (jwOver i s exec pc slot k ls r m w value ok word to b same lit dst a step land test))
+    (fun (x to : Nat) (same lit : Bit) (dst a : Nat) (pair : JuPair l pc x to k) (apart : JuAway slot to)
+      (test : JvTest i j slot k same lit dst a) =>
+      stored (jwStore i d dev send boot exec live n pc slot k ls r m w value begin ok word x to same lit dst a pair apart test))
+    (fun (x callee b : Nat) (same lit : Bit) (dst a : Nat) (pair : JuSwap l pc x callee k) (land : JxLand i callee b)
+      (at : Eq Nat callee jqPc) (test : JvTest i j slot k same lit dst a) =>
+      let code := at (fun (q : Nat) => JuSwap l pc x q k) pair;
+      let mark := at (fun (q : Nat) => JxLand i q b) land;
+      let result := jwCall i d dev send boot exec live fit run n pc slot k ls r m w value begin ok word read x same lit dst a code test;
+      change (fun (Q : Prop) (pick : forall (y z : Nat), JuSwap l pc y jqPc k -> JxLand i jqPc z ->
+        JwCall i d dev send boot n pc y slot k ls r m w value -> Q) => pick x b code mark result))
+    (fun (near : JuNear l pc slot k) => leave (jwReturn l s exec pc slot k ls r m w value ok word near)))

@@ -53,7 +53,7 @@ BEGIN {
         slice="SyntaxSlice"
         need["admittedSyntax"]=1
     } else if (root=="atlas" || root=="bytes" || root=="chart" || root=="trail" || root=="fleet" || root=="flight" ||
-               root=="crate" || root=="dock" || root=="draw" || root=="wash" || root=="spring" || root=="bend" || root=="brook" || root=="bay" || root=="wave" || root=="hoist" || root=="quartz" || root=="jet" || root=="receipt" || root=="shore") {
+               root=="crate" || root=="dock" || root=="draw" || root=="wash" || root=="spring" || root=="bend" || root=="brook" || root=="bay" || root=="wave" || root=="hoist" || root=="quartz" || root=="jet" || root=="routes" || root=="kite" || root=="jetway" || root=="kestrel" || root=="keep" || root=="receipt" || root=="shore") {
         if (root=="atlas") {
             visit("InstalledWindows")
             slice="AtlasSlice"
@@ -85,6 +85,21 @@ BEGIN {
         } else if (root=="spring") {
             visit("InstalledSpring")
             slice="SpringSlice"
+        } else if (root=="routes") {
+            visit("JavelinSet")
+            slice="RoutesSlice"
+        } else if (root=="kite") {
+            visit("KiteBundle")
+            slice="KiteSlice"
+        } else if (root=="jetway") {
+            visit("InstalledJetway")
+            slice="JetwaySlice"
+        } else if (root=="kestrel") {
+            visit("KestrelBundle")
+            slice="KestrelSlice"
+        } else if (root=="keep") {
+            visit("InstalledKeep")
+            slice="KeepSlice"
         } else if (root=="jet") {
             visit("InstalledJet")
             slice="JetSlice"
@@ -161,7 +176,7 @@ BEGIN {
         need["installedImage"]=1
     } else fail("unknown root")
     if (root!="atlas" && root!="bytes" && root!="chart" && root!="trail" && root!="fleet" && root!="flight" &&
-        root!="crate" && root!="dock" && root!="draw" && root!="wash" && root!="spring" && root!="bend" && root!="brook" && root!="bay" && root!="wave" && root!="hoist" && root!="quartz" && root!="jet" && root!="receipt" && root!="shore" &&
+        root!="crate" && root!="dock" && root!="draw" && root!="wash" && root!="spring" && root!="bend" && root!="brook" && root!="bay" && root!="wave" && root!="hoist" && root!="quartz" && root!="jet" && root!="routes" && root!="kite" && root!="jetway" && root!="kestrel" && root!="keep" && root!="receipt" && root!="shore" &&
         root!="dispatch" && root!="range" && root!="bridge" && root!="whole" && root!="provider" && root!="jewel" && root!="jade" && root!="syntax" && root!="physical") need["geHeaders"]=need["geMagic"]=1
     # Globals only refer to earlier globals. Exact-token selection may
     # over-retain a name also used as a binder, but never drops a proof.

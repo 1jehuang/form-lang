@@ -1,0 +1,64 @@
+import KeenValues
+import KeenTree
+import KeenAgree
+import KeenFrame
+import KeenPresent
+import KeenLimit
+
+# Same slot and same PTE imply physical identity at every offset. Under
+# these equalities the residual policy question is about the old frame,
+# independently of elapsed time, even for an out-of-policy high page.
+theorem keMatch (s : SpStep) (probe : GvProbe) (c : SpConfig) (n key : Nat) (w : Bit)
+    (p a : Nat) (m t : SpMap) (x : QmSample s c n key w p a m t) (root : GxPublic Nat)
+    (u : SpConfig) (ok : Holds (keTest root key p a (srLoad t a eight) u)) :
+    KeMatch root key w p a (srLoad t a eight) u by term
+  let y := srLoad t a eight;
+  let good := keValues s probe c n key w p a m t x;
+  let lo := Le gjHigh a;
+  let flag := Holds (ayFlag w y);
+  let st := keOK root key p a y u ok;
+  let grant := Holds (qmGrant (gxPublic Nat root u) (gaRam u) w p);
+  let inv := And (KeAllowed y -> grant) (grant -> KeAllowed y);
+  let frame := KeFrame root p y u;
+  @and_intro (KeStable root key p a y u) (And frame inv) st
+    (@and_intro frame inv (kePhysAll root key p a y u st)
+      (@and_intro (KeAllowed y -> grant) (grant -> KeAllowed y)
+        (keNow root key w p a y u st (@and_left lo flag good) (@and_right lo flag good))
+        (keLimit root key w p a y u st)))
+
+theorem keAlter (s : SpStep) (probe : GvProbe) (c : SpConfig) (n key : Nat) (w : Bit)
+    (p a : Nat) (m t : SpMap) (x : QmSample s c n key w p a m t) (root : GxPublic Nat)
+    (watch : forall (e : SpConfig), HkWatch s probe e)
+    (nope : Same (keTest root key p a (srLoad t a eight) (gvAfter s c n)) no) :
+    KeAlter s probe c n root key p a m t by term
+  let u := gvAfter s c n;
+  let h := gaRam u;
+  let now := gxPublic Nat root u;
+  let pos := awNoCreate key (gmRead h) p;
+  let y := srLoad t a eight;
+  let z := srLoad h a eight;
+  let path := KePath s probe c n key p m;
+  let change := QmChange s probe c n t a;
+  let left := And (QdNe a pos) path;
+  let right := And (Eq Nat a pos) change;
+  let inner := Or left right;
+  let diff := QdNe key now;
+  let same := And (Eq Nat key now) inner;
+  let goal := Or diff same;
+  let old := QmOld s c n;
+  let id := Eq Nat a (awNoCreate key (gmRead m) p);
+  let log := keTimes s probe c n key w p a m t x;
+  let walk := @and_left (old m) (And (old t) id) log;
+  let more := @and_right (old m) (And (old t) id) log;
+  qdEither key now goal (fun (eq : Eq Nat key now) =>
+    @or_inr diff same (@and_intro (Eq Nat key now) inner eq
+      (qdEither a pos inner (fun (slot : Eq Nat a pos) =>
+        @or_inr left right (@and_intro (Eq Nat a pos) change slot
+          (qmChange s probe c n t a watch (@and_left (old t) id more)
+            (fun (leaf : Eq Nat y z) =>
+              let st := @and_intro (Eq Nat key now) (And (Eq Nat a pos) (Eq Nat y z)) eq
+                (@and_intro (Eq Nat a pos) (Eq Nat y z) slot leaf);
+              yes_ne_no (keYes root key p a y u st (fun (v : Bit) => Same v no) nope)))))
+        (fun (moved : QdNe a pos) => @or_inl left right (@and_intro (QdNe a pos) path moved
+          (kePath s probe c n key p a m watch walk (@and_right (old t) id more) moved))))))
+    (@or_inl diff same)

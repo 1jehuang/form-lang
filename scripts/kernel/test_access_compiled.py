@@ -10,6 +10,820 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CompiledControls(unittest.TestCase):
+    def test_keystone_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Each group starts from the complete, unmodified kwLaw closure.
+        for owner, consumer, sites in (
+            ('kwFind', 'kwFindOk', (
+                ('(f n)', '(f (succ n))'), ('(beq j n)', 'yes'),
+                ('(succ n) j', 'n j'), ('(succ n) j', '(succ n) n'))),
+            ('KwLeast', 'kfiEnd', (
+                ('Le j n', 'Lt j n'), ('KwClear f j', 'KwClear f n'),
+                ('Same (f j) no', 'Same (f n) no'))),
+            ('kwRun', 'kwSame', (
+                ('(g h)', '(g (succ h))'), ('one x', 'two x'))),
+            ('KwEdge', 'kwSame', (('(g i u)', '(s u)'),)),
+            ('KwSame', 'kwSame', (
+                ('Le i j', 'Lt i j'), ('spRun s i c', 'spRun s j c'))),
+            ('KwExact', 'kwExact', (
+                ('gvAfter s c j', 'gvAfter s c n'), ('kwRun g c n', 'kwRun g c j'),
+                ('Lt j m', 'Le j m'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('KeystoneProof', 'kwLaw', owner, *sites[0], more=sites[1:],
+                          reject=consumer)
+
+    def test_keystone_timing(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Factor the actual time operand before cutting. Check both the full
+        # law and its scalar wiring so rejection need not normalize RAM.
+        for module, owner, context, arg, new in (
+            ('Base', 'kwJudge', 'boot @ (gvAfter', 'h', 'zero'),
+            ('Base', 'kwJudge', 'send) boot @)', 'h', 'succ h'),
+            ('Base', 'kwSteps', 'boot @)', 'h', 'zero'),
+            ('Base', 'kwSteps', 'boot @)', 'h', 'succ h'),
+            ('Edge', 'theorem kwActive', 'boot @) dev', 'i', 'zero'),
+            ('Proof', 'theorem kwLaw', 'let j := kwFind f @', 'n', 'succ n'),
+            ('Proof', 'theorem kwLaw', '(kwActive d l dev send boot) @', 'n', 'zero'),
+        ):
+            with self.subTest(owner=owner, context=context, new=new):
+                path = self.work / f'Keystone{module}.form'
+                source = path.read_text()
+                prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+                [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                          if d.startswith(prefix + ' ')]
+                site = context.replace('@', arg)
+                self.assertEqual(decl.count(site), 1)
+                helper = f'def kwcArg ({arg} : Nat) : Nat := {arg}\n\n'
+                wired = decl.replace(site, context.replace('@', f'(kwcArg {arg})'))
+                path.write_text(source.replace(decl, helper + wired))
+                try:
+                    self.pair('KeystoneProof', 'kwLaw', 'kwcArg', ':= ' + arg,
+                              ':= ' + new, factory=('', arg))
+                finally:
+                    path.write_text(source)
+
+    def test_keystone_search(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Only issue one refuses. The cut excludes the horizon and remains
+        # fixed after refusal even when subsequent issues would pass.
+        for horizon, expected, old, new in (
+            ('one', 'one', '(succ n) j', 'n j'),
+            ('two', 'one', '(f n)', '(f zero)'),
+            ('four', 'one', '(beq j n)', 'yes'),
+        ):
+            with self.subTest(horizon=horizon):
+                (self.work / 'Kwc.form').write_text(
+                    'import KeystoneBase\n\n'
+                    'def kwcPass (i : Nat) : Bit := pick Bit (beq i one) no yes\n\n'
+                    f'theorem kwcCut : Eq Nat (kwFind kwcPass {horizon}) {expected} by term\n'
+                    f'  eq_refl {expected}\n')
+                self.pair('Kwc', 'kwcCut', 'kwFind', old, new)
+
+    def test_kestrel_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof in (('KestrelProof', 'kcTrack'), ('KestrelLock', 'kcHeld')):
+            with self.subTest(proof=proof):
+                cut = self.cut.replace('visit("InstalledKernel")', f'visit("{module}")')
+                headers = 'need["geHeaders"]=need["geMagic"]=1'
+                self.assertEqual(cut.count(headers), 1)
+                cut = cut.replace(headers, '{}')
+                for page in self.work.glob('BodySlice*.form'):
+                    page.unlink()
+                imports = subprocess.check_output(['awk', '-v', 'root=kernel', '-v',
+                                                   'required=' + proof, cut], cwd=self.work, text=True)
+                root = self.work / 'Control.form'
+                root.write_text(imports)
+
+                def check():
+                    return subprocess.run([ROOT / 'form', '--check', root.name], cwd=self.work,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                          text=True, timeout=30)
+
+                clean = check()
+                self.assertEqual(clean.returncode, 0, clean.stdout)
+                self.assertIn(f'checked {proof} by term', clean.stdout)
+
+    def test_kestrel_operands(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Expose one real operand at a time so mismatches fail symbolically,
+        # before normalizing the boot trace. Keep the full consuming root.
+        for module, owner, sites in (
+            ('Base', 'KcKey', (
+                ('gvAfter s boot @', 'n h', 'n', 'h'), ('add i @', 't i', 't', 'i'),
+                ('boot n @ c', 't n', 't', 'n'), ('gvAfter s c @', 't i', 't', 'i'),
+                ('(r @)', '', 'four', 'three'), ('aiBase @', 'u h', 'u', 'h'))),
+            ('Base', 'KcApproved', (('boot h @ a', '', 'yes', 'no'),)),
+            ('Base', 'KcDenied', (
+                ('boot h @ a', '', 'yes', 'no'), ('boot h) @', '', 'no', 'yes'),
+                ('send boot @)', 'h', 'h', 'succ h'))),
+            ('Base', 'KcWriter', (
+                ('boot @)', 'h', 'h', 'zero'), ('gvTry tag src @', 'dst src', 'dst', 'src'),
+                ('boot h u @', 'dst src', 'dst', 'src'))),
+            ('Base', 'KcChange', (
+                ('boot @;', 'start', 'start', 'zero'), ('hkNext s c @', 'u len', 'u', 'len'),
+                ('add j @', 'start', 'start', 'zero'), ('send boot @ u', 'h j', 'h', 'j'))),
+            ('Proof', 'theorem kcTrack', (
+                ('ksUseTime s boot @', 'start len', 'start', 'len'),
+                ('kcLater s probe boot @', 'start', 'start', 'zero'))),
+            ('Lock', 'theorem kcHeld', (('let b := gaRam boot @', 'u n', 'u', 'n'),)),
+            ('Proof', 'theorem kcStamp', (('let u := add a @', 'z k', 'z', 'k'),)),
+            ('Base', 'KcFree', (('Lt h @', 'n', 'n', 'succ n'), ('boot h @', 'u h', 'u', 'h'))),
+            ('Lock', 'KcHeld', (
+                ('kwFind f @', 'n', 'n', 'succ n'), ('kwRun g boot @', 'n j', 'n', 'j'),
+                ('gvAfter s boot @) u))', 'j n', 'j', 'n'), ('boot n) @', 'u n', 'u', 'n'))),
+            ('Lock', 'theorem kcCut', (
+                ('GvAbort (gvAfter s c @', 'j n', 'j', 'n'),
+                ('kcState (gvAfter s c @', 'j', 'j', 'succ j'),
+                ('and_right I F later lt)) @', 'u j', 'u', 'j'))),
+        ):
+            root, proof = (('KestrelLock', 'kcHeld') if module == 'Lock' or owner == 'KcFree'
+                           else ('KestrelProof', 'kcTrack'))
+            path = self.work / f'Kestrel{module}.form'
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(owner=owner, context=context, old=old):
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    kind = 'Bit' if old in ('yes', 'no') else 'Nat'
+                    params = f' ({args} : {kind})' if args else ''
+                    helper = f'def kcxArg{params} : {kind} := {old}\n\n'
+                    call = f'(kcxArg {args})' if args else 'kcxArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair(root, proof, 'kcxArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
+    def test_keys_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Cut the complete theorem closure with one operand factored out.
+        # Check the operand symbolically before reducing the boot trace.
+        for module, owner, sites in (
+            ('Base', 'ksAny', (('orB (f @)', 'j', 'j', 'succ j'),)),
+            ('Base', 'ksCover', (
+                ('r @)', '', 'four', 'three'), ('r @)', '', 'three', 'four'),
+                ('(r three) @ a', 'dir', 'dir', 'no'))),
+            ('Base', 'ksStamp', (
+                ('kvProof l s boot c @', 't i', 't', 'i'),
+                ('ksCover c @ a', 'dir', 'dir', 'yes'),
+                ('klPins s c t @', 'i', 'i', 'zero'),
+                ('klPins s c t i a @', 'k', 'k', 'zero'))),
+            ('Base', 'ksAge', (
+                ('natSub @ n', 'h n', 'h', 'n'), ('gvAfter s boot @', 'n h', 'n', 'h'))),
+            ('Base', 'ksTry', (
+                ('ksAge s boot h @', 'n h', 'n', 'h'), ('gvAfter s boot @', 'n h', 'n', 'h'),
+                ('natSub h n) @', 't n', 't', 'n'))),
+            ('Base', 'ksSeek', (
+                ('boot @ dir', 'h', 'h', 'succ h'), ('boot h @ a', 'dir', 'dir', 'no'),
+                ('dir a k) @', 'h', 'h', 'succ h'))),
+            ('Base', 'KsLast', (
+                ('Holds (f @)', 'n h', 'n', 'h'), ('Lt n @ ->', 'j h', 'j', 'h'),
+                ('Same (f j) @', '', 'no', 'yes'))),
+            ('Last', 'theorem ksLast', (('yesK : Holds (f k)) => out @', 'k', 'k', 'zero'),)),
+            ('Proof', 'theorem ksLaw', (
+                ('ksLast f @ hit', 'h', 'h', 'succ h'), ('ksAge s boot h @', 'n h', 'n', 'h'),
+                ('ksTryAt l s boot h @', 'dir', 'dir', 'yes'))),
+            ('Use', 'KsCurrent', (
+                ('r @)', '', 'four', 'three'), ('KlSpan s probe c t @', 'i t', 'i', 't'))),
+            ('Use', 'KsConsume', (
+                ('gvAfter s boot @', 'h', 'h', 'succ h'), ('boot h) @ a', 'dir', 'dir', 'no'))),
+            ('Consume', 'theorem ksConsume', (
+                ('let u := gvAfter s boot @', 'h', 'h', 'zero'),
+                ('ksLaw l s boot h @', 'dir', 'dir', 'yes'), ('ksUseTime s c t @', 'i t', 'i', 't'),
+                ('kvTicket d l plan dev send boot @', 'n h', 'n', 'h'))),
+        ):
+            root, proof = (('KeysConsume', 'ksConsume') if module in ('Use', 'Consume')
+                           else ('KeysProof', 'ksLaw'))
+            path = self.work / f'Keys{module}.form'
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(owner=owner, context=context, old=old):
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    kind = 'Bit' if old in ('dir', 'no') else 'Nat'
+                    params = f' ({args} : {kind})' if args else ''
+                    helper = f'def ksArg{params} : {kind} := {old}\n\n'
+                    call = f'(ksArg {args})' if args else 'ksArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair(root, proof, 'ksArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
+    def test_keyway_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Retain kyIssue and both branches. Check symbolic operands before
+        # a disagreement can unfold the entire execution prefix.
+        for module, owner, sites in (
+            ('Base', 'kyPermit', (
+                ('kvRoot u dir @ k', 'a k', 'a', 'k'), ('kvRoot u dir a @', 'k a', 'k', 'a'),
+                ('knTouch @ k', 'a k', 'a', 'k'), ('knTouch a @', 'k', 'k', 'zero'),
+                ('boot @ dir', 'h', 'h', 'succ h'), ('dir @ k) yes', 'a k', 'a', 'k'),
+                ('dir a @) yes', 'k a', 'k', 'a'), ('k) @)', '', 'yes', 'no'))),
+            ('Base', 'KyAll', (
+                ('good no @', 'src dst', 'src', 'dst'), ('good yes @', 'dst src', 'dst', 'src'),
+                ('good @ src', '', 'no', 'yes'), ('good @ dst', '', 'yes', 'no'))),
+            ('Base', 'KyFail', (
+                ('bad no @', 'src dst', 'src', 'dst'), ('bad yes @', 'dst src', 'dst', 'src'))),
+            ('Sides', 'theorem kyBoth', (
+                ('get no src @', 'r w', 'r', 'w'), ('get yes dst @', 'w r', 'w', 'r'))),
+            ('Weak', 'theorem kyWCan', (
+                ('kjsL (guPermit l kvRoot e w @', 'a k', 'a', 'k'),)),
+            ('Miss', 'theorem kyBad', (
+                ('let x := ksSeek l s boot @', 'h', 'h', 'zero'), ('let t := knTouch @', 'a k', 'a', 'k'))),
+            ('Proof', 'theorem kyGood', (
+                ('kyPay d l plan dev send boot @', 'h', 'h', 'zero'), ('use dir @ k pos', 'a k', 'a', 'k'))),
+            ('Proof', 'theorem kyTest', (
+                ('kyStock l s boot @', 'h', 'h', 'zero'), ('kyBad l s boot @', 'h', 'h', 'succ h'))),
+            ('Proof', 'theorem kyIssue', (
+                ('gvAfter s boot @', 'h', 'h', 'zero'), ('kyTest d l plan dev send boot @', 'h', 'h', 'succ h'))),
+        ):
+            path = self.work / f'Keyway{module}.form'
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(owner=owner, context=context, old=old):
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    params = f' ({args} : Nat)' if args else ''
+                    kind = 'Bit' if old in ('yes', 'no') else 'Nat'
+                    helper = f'def kyArg{params} : {kind} := {old}\n\n'
+                    call = f'(kyArg {args})' if args else 'kyArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair('KeywayProof', 'kyIssue', 'kyArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
+    def test_kilt_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Keep the complete klAll closure. Measure each operand on a symbolic
+        # wire before a mismatch can force reduction of the machine trace.
+        for module, owner, sites in (
+            ('Base', 'klRead', (
+                ('beq @ (rcRead no)', 'pc', 'pc', 'succ pc'),
+                ('beq @ (rcRead yes)', 'pc', 'pc', 'zero'))),
+            ('Base', 'klWhen', (
+                ('add g @', '', 'ib38', 'ib40'), ('add g @', '', 'ib40', 'ib38'),
+                ('beq x @', 'p g', 'p', 'g'), ('srLoad m @ eight', 'a p', 'a', 'p'))),
+            ('Base', 'klAudit', (
+                ('add g @', '', 'ib38', 'ib40'), ('kvRoot key p @', 'a p', 'a', 'p'))),
+            ('Audit', 'theorem klSample', (
+                ('klAudit e @ key', 'g key', 'g', 'key'), ('slot : Eq Nat (srLoad (gaRam v) (add g @', '', 'ib38', 'ib40'))),
+            ('Base', 'klLive', (
+                ('klSeat e @ p', 'key p', 'key', 'p'), ('kvRoot key @ a', 'p key', 'p', 'key'),
+                ('gaRam e) @ eight', 'a key', 'a', 'key'))),
+            ('Base', 'klPage', (
+                ('gvAfter s c @', 't i', 't', 'i'), ('dir p) @', 't i', 't', 'i'),
+                ('key p) @', 'i', '(succ i)', 'i'))),
+            ('Live', 'theorem klChecks', (
+                ('kvClear s c a @', 't i', 't', 'i'), ('kvClear s e b @', 'i', '(succ i)', 'i'))),
+            ('Base', 'klPins', (
+                ('add a @', 'z', 'z', 'zero'), ('klPage s c t @', 'i t', 'i', 't'))),
+            ('Bytes', 'theorem klPin', (
+                ('add a @', 'b', 'b', 'succ b'), ('k ok @ lt', 'z k', 'z', 'k'))),
+            ('Proof', 'theorem klAll', (
+                ('add @ z', 'a k', 'a', 'k'), ('klPin s c t @', 'i t', 'i', 't'))),
+        ):
+            path = self.work / f'Kilt{module}.form'
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(owner=owner, context=context, old=old):
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    params = f' ({args} : Nat)' if args else ''
+                    helper = f'def klArg{params} : Nat := {old}\n\n'
+                    call = f'(klArg {args})' if args else 'klArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair('KiltProof', 'klAll', 'klArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
+    def test_kiva_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+
+        self.pair("KivaProof", "kvTicket", "kvAll", "andB prefix (f i)",
+                  "andB prefix (f (succ i))", reject="kvAt")
+        # Check each operand in situ, then reject its replacement on the
+        # symbolic wire before conversion can expand the machine state.
+        for module, owner, sites in (
+            ('Base', 'kvProof', (
+                ('gePC l) @)', 'boot c', 'c', 'boot'),
+                ('kvText l @ c', 'boot c', 'boot', 'c'),
+                ('kvReady @)', 't', 't', 'succ t'),
+                ('kvExit s c @', 't', 't', 'zero'))),
+            ('Base', 'kvEvery', (('gvAfter s c @', 'i', 'i', 'succ i'),)),
+            ('Base', 'kvHead', (
+                ('qzZone @', 'j', 'j', 'succ j'), ('ip j r @ w', 'm w', 'm', 'w'),
+                ('beq (r @)', '', 'three', 'four'), ('three) @', '', 'zero', 'one'))),
+            ('Base', 'kvReady', (
+                ('kvPc c) @', 'pc', 'rdTake', 'zero'), ('gaRam c)) @', '', 'yes', 'no'))),
+            ('Base', 'kvExit', (
+                ('gvAfter s c @', 't', 't', 'succ t'), ('qzIn @)', 't', 't', 'zero'),
+                ('kvRegs e @', '', 'zero', 'one'), ('zero) @', '', 'one', 'zero'))),
+            ('Proof', 'theorem kvTicket', (
+                ('kvRead l s @ c', 'boot c', 'boot', 'c'),
+                ('boot @ t j', 'n t', 'n', 't'), ('boot n @ j', 'n t', 't', 'n'))),
+            ('Low', 'theorem kvHealthy', (
+                ('kvSeen s c t stop v @', 'k t', 'k', 't'), ('clear @ tick', 'k t', 'k', 't'))),
+            ('Low', 'theorem kvPages', (
+                ('nope : done @', '', 'zero', 'one'), ('empty : Eq Nat (r three) @', '', 'zero', 'one'),
+                ('done @ later', '', 'one', 'zero'), ('kvExact s c @', 't', 't', 'succ t'))),
+            ('Low', 'KvPages', (
+                ('leb (r @)', '', 'two', 'three'), ('axRange (r @)', '', 'four', 'three'),
+                ('ls r w) (r @)', '', 'four', 'three'), ('(r four) (r @)) (KvReturn', '', 'three', 'zero'))),
+            ('Replay', 'theorem kvMake', (
+                ('kvText l boot @', 'boot c', 'c', 'boot'), ('qzIn (gvAfter s c @', 'i', 'i', 'succ i'),
+                ('kvReady (gvAfter s c @', 'i', 'i', 'zero'), ('kvExit s c @;', 't', 't', 'succ t'))),
+        ):
+            root, proof = ('KivaReplay', 'kvMake') if module == 'Replay' else ('KivaProof', 'kvTicket')
+            path = self.work / f'Kiva{module}.form'
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(owner=owner, context=context):
+                    site = context.replace('@', old)
+                    # Abstract the allocator address to avoid reducing its large numeral.
+                    if args == 'pc':
+                        context, old = context.replace('@', '(kvArg rdTake)'), 'pc'
+                    self.assertEqual(decl.count(site), 1, site)
+                    kind = {'boot c': 'SpConfig', 'm w': 'SpMap'}.get(args, 'Nat')
+                    if old == 'yes':
+                        kind = 'Bit'
+                    params = f' ({args} : {kind})' if args else ''
+                    helper = f'def kvArg{params} : {kind} := {old}\n\n'
+                    call = f'(kvArg {args})' if args else 'kvArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair(root, proof, 'kvArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
+    def test_keen_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Factor each actual operand before checking the entire proof closure.
+        # A symbolic wire failure avoids normalizing the machine on mismatch.
+        for module, proof, owner, sites in (
+            ('KeenAgree', 'keOK', 'keTest', (
+                ('beq @ (gxPublic', 'key p', 'key', 'p'),
+                ('beq @ (awNoCreate', 'a key', 'a', 'key'),
+                ('beq @ (srLoad', 'y a', 'y', 'a'),
+                ('gmRead h) @', 'p a', 'p', 'a'),
+                ('srLoad h @ eight', 'a p', 'a', 'p'),
+                ('srLoad h a @', '', 'eight', 'seven'))),
+            ('KeenFrame', 'kePhysAll', 'kePhys', (
+                ('alLit y) @', 'i', 'i', 'zero'), ('alLit y) @', 'i', 'i', 'succ i'))),
+            ('KeenSample', 'keLog', 'theorem keLog', (
+                ('qmEvidence s c @ E', 'n', 'n', 'succ n'),
+                ('a @ proof look', 'm t', 'm', 't'),
+                ('fresh @ proof', 'm t', 't', 'm'))),
+            ('KeenChange', 'keAlter', 'KeAlter', (
+                ('QdNe @ now', 'key p', 'key', 'p'), ('QdNe @ pos', 'a key', 'a', 'key'),
+                ('n key p @', 'm t', 'm', 't'), ('n @ a', 'm t', 't', 'm'),
+                ('n t @', 'a p', 'a', 'p'))),
+            # Even if restored at n, report the first failure j, not the endpoint.
+            ('KeenRun', 'keRun', 'KeRun', (
+                ('srLoad @ a', 'm t', 't', 'm'), ('test @ e', 'n', '(succ n)', 'n'),
+                ('(succ n) @)', 'j n', 'j', 'n'), ('Lt i @', 'j n', 'j', 'n'),
+                ('gvAfter s e @', 'i n', 'i', 'n'), ('Le @ n', 'j n', 'j', 'n'),
+                ('add @ b', 'j n', 'j', 'n'), ('add @ b', 'j', 'j', 'succ j'))),
+            ('KeenRun', 'kePage', 'KePage', (
+                ('p a @ t ->', 'm t', 'm', 't'), ('p a m @ n', 'm t', 't', 'm'),
+                ('e @ root', 'b n', 'b', 'n'), ('m t @)', 'n', 'n', 'zero'))),
+        ):
+            path = self.work / (('KeenBase' if not owner.startswith('theorem ') else module) + '.form')
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(proof=proof, context=context):
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    kind = 'SpMap' if args == 'm t' else 'Nat'
+                    domain = kind
+                    params = f' ({args} : {domain})' if args else ''
+                    helper = f'def keArg{params} : {kind} := {old}\n\n'
+                    call = f'(keArg {args})' if args else 'keArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair(module, proof, 'keArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
+    def test_kite_controls(self):
+        # Skip only the absent generated import. No payload declarations are supplied.
+        self.cut = self.cut.replace('visit(substr(line,8))',
+                                    'if (substr(line,8)!="ElfPayload") visit(substr(line,8))')
+        # Factor an actual argument out of its declaration, then use the existing
+        # symbolic wire check before conversion can unfold the entire machine.
+        for module, proof, owner, sites in (
+            ('KiteDone', 'krDone', 'KrDone', (
+                ('let tick := @;', 't n', 'succ (add t n)', 'add t n'),
+                ('JwResult i d dev send boot tick @ slot', 'j', '(succ j)', 'j'),
+                ('(v eight) (r @)', '', 'eight', 'seven'))),
+            ('KiteDone', 'krDone', 'theorem krDone', (
+                ('addOn e @ ex', 't', 't', 'succ t'),
+                ('edge @ ls v store', 'tick', 'tick', 'succ tick'))),
+            ('KiteProof', 'krBind', 'theorem krBind', (
+                ('close @ qjPlain', '', 'no', 'yes'),
+                ('close @ later', '', 'yes', 'no'))),
+            ('KiteUse', 'krUse', 'theorem krUse', (
+                ('bind @ c', 't n', 't', 'n'), ('let t := @;', 'n', 'add four n', 'add three n'))),
+            ('KiteLater', 'krLater', 'theorem krLater', (
+                ('kpFrom l d dev send boot n c e t @ (ryWrite r)', 'w r', '(w four)', '(r four)'),
+                ('(r four) (r @) at', '', 'three', 'four'))),
+            ('KiteBundle', 'krBundle', 'KrVerify', (
+                ('JwEnd i d dev send boot @ slot', 'pc', '(succ (jrNext pc))', '(jrNext pc)'),
+                ('KrUse i d plan dev send boot @ ld', 'pc', 'pc', 'succ pc'))),
+            ('KeepRun', 'kpFrom', 'KpFrom', (
+                ('len root @)', 'i', 'i', 'succ i'), ('len @)', 'h', 'h', 'succ h'))),
+            ('KeepScan', 'kpScan', 'theorem kpScan', (
+                ('Lt j h -> bad @;', 'j h', 'j', 'h'),
+                ('@ -> bad i', '', 'no', 'yes'))),
+        ):
+            path = self.work / (('KiteBase' if owner == 'KrDone' else module) + '.form')
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(proof=proof, context=context):
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    kind = 'Bit' if old in ('yes', 'no') else 'Nat'
+                    domain = 'SpMap' if args == 'w r' else 'Nat'
+                    params = f' ({args} : {domain})' if args else ''
+                    helper = f'def krArg{params} : {kind} := {old}\n\n'
+                    call = f'(krArg {args})' if args else 'krArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair(module, proof, 'krArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+        self.pair('KeelSafety', 'kjSafety', 'KjOffer',
+                  'a k -> Same (kjCover allow b n dir a k) no',
+                  'a k -> Same (kjCover allow b n dir a k) yes',
+                  more=(('ib08 seven)', 'ib08 six)'),))
+
+    def test_keel_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, sites in (
+            ('KeelMode', 'kjDenied', 'kjMode', (
+                ('dir allow yes', 'allow dir yes'), ('dir allow yes', 'dir allow no'))),
+            ('KeelWhole', 'kjWhole', 'KjFits', (
+                ('Le base a', 'Le a base'), ('add a k', 'add a len'))),
+            ('KeelBelow', 'kjBelow', 'KjEdge', (
+                ('Lt i k', 'Lt k i'), ('add a i', 'add a (succ i)'),
+                ('Lt j i', 'Lt j (succ i)'))),
+            ('KeelUnique', 'kjUnique', 'theorem kjUnique', (
+                ('i j a1 a2', 'i j a2 a1'), ('j i a2 a1', 'j i a1 a2'))),
+            ('KeelReadWrite', 'kjBothOk', 'kjBoth', (
+                ('no src', 'yes src'), ('yes dst', 'no dst'),
+                ('no src', 'no dst'), ('yes dst', 'yes src'),
+                ('meRead t k', 'meWrite t k'), ('meWrite t k', 'meRead t k'))),
+            ('KeelSixteen', 'kjSixteen', 'theorem kjSixteen', (
+                ('ib09) ib08 seven by', 'ib08) ib08 seven by'), ('ib08 seven by', 'ib08 six by'))),
+            ('QuartzLost', 'qmLost', 'theorem qmLost', (
+                ('dir y weak', '(ryWrite r) y weak'),)),
+            ('QuartzProof', 'kjRight', 'theorem kjRight', (
+                ('w dir weak p', 'w (ryWrite r) weak p'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], more=sites[1:])
+
+    def test_knot_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # The factory interpolates the result as a single Eq argument.
+        bus = self.work / "GlobalBus.form"
+        sig = "(f : GxPublic T) : SpConfig -> T :="
+        bus.write_text(bus.read_text().replace(sig, "(f : GxPublic T) : (SpConfig -> T) :="))
+        # Abstract expensive dependencies only after checking the original root.
+        # quay_factory reinstantiates each lifted body with the real operands.
+        factories = {
+            'knTouch': ('(avTest : Nat -> Nat -> Bit) (andB : Bit -> Bit -> Bit) '
+                        '(asTop asFloor : Nat) (add : Nat -> Nat -> Nat)',
+                        'andB (avTest a asTop) (avTest asFloor (add a k))'),
+            'KnHit': ('(Lt : Nat -> Nat -> Prop) (KnUser : Nat -> Prop) (add : Nat -> Nat -> Nat)',
+                      'forall (P : Prop), (forall (i : Nat), Lt i k -> KnUser (add a i) -> P) -> P'),
+            'gxCan': ('(isZero : Nat -> Bit)', 'pick Bit (isZero n) yes (p c w a n)'),
+            'knGate': ('(knTouch : Nat -> Nat -> Bit) '
+                       '(kjCover : Bit -> Nat -> Nat -> Bit -> Nat -> Nat -> Bit)',
+                       'pick Bit (knTouch a k) (kjCover allow base len dir a k) yes'),
+            'knLimit': ('(andB : Bit -> Bit -> Bit) '
+                        '(knGate : Bit -> Nat -> Nat -> Bit -> Nat -> Nat -> Bit)',
+                        'fun (c : SpConfig) (dir : Bit) (a k : Nat) => '
+                        'andB (knGate allow base len dir a k) (p c dir a k)'),
+            'QmMiss': ('(gmQuery : Nat -> AvMem -> Ao) (gmPeek : LoView -> SpMap -> AvMem) '
+                       '(gaRam : SpConfig -> SpMap) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) '
+                       '(aiBase : Nat -> Nat) (add : Nat -> Nat -> Nat) (apGrant : Ao -> Bit -> Nat -> Bit) '
+                       '(AbBytes : Ao -> Bit -> Nat -> Nat -> Prop) '
+                       '(QmCause : SpStep -> GvProbe -> SpConfig -> Nat -> Nat -> Nat -> Bit -> Nat -> Prop)',
+                       'let h := gaRam (gvAfter s c n); let q := gmQuery now (gmPeek guView h); '
+                       'forall (P : Prop), (forall (i : Nat), Lt i k -> AbBytes q w a i -> '
+                       'Same (apGrant q w (aiBase (add a i))) no -> '
+                       'QmCause s probe c n old now w (aiBase (add a i)) -> P) -> P'),
+            'gxPublic': ('',
+                         'spconfigRec (fun (c : SpConfig) => T) '
+                         '(fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => '
+                         'spstateRec (fun (u : SpState) => T) (fun (r m w : SpMap) => f pc stack r w) s)'),
+            'QpSuffix': ('(natSub : Nat -> Nat -> Nat) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig)',
+                         'let gap := natSub n k; And (Eq Nat n (add gap k)) '
+                         '(Eq SpConfig (gvAfter s e gap) (gvAfter s c n))'),
+            'GvAt': ('(GvStopped : SpConfig -> SpTick -> Prop)',
+                     'And (Holds test -> Eq SpTick paid free) (Same test no -> GvStopped c paid)'),
+        }
+        for module, proof, owner, sites in (
+            ('KnotApart', 'knApart', 'knTouch', (
+                ('a asTop', '(succ a) asTop'), ('asFloor (add', '(succ asFloor) (add'),
+                ('(add a k)', 'a'), ('(add a k)', '(succ (add a k))'))),
+            ('KnotHit', 'knHit', 'KnHit', (('Lt i k', 'Lt i a'), ('add a i', 'add a k'))),
+            ('KnotIdle', 'knIdle', 'gxCan', (('isZero n', 'isZero a'), (') yes (p', ') no (p'))),
+            ('KnotKernel', 'knKernel', 'knGate', (
+                ('a k) yes', 'a k) no'), ('allow base len dir', 'allow len base dir'))),
+            ('KnotGrant', 'knlLink', 'knLimit', (
+                ('(p c dir a k)', 'yes'), ('p c dir a k', 'p c dir k a'), ('p c dir', 'p c allow'))),
+            ('KnotGrant', 'knGrant', 'QmMiss', (
+                ('AbBytes q w a i', 'AbBytes q w a k'), ('n old now w', 'n now old w'))),
+            ('KnotGrant', 'knGrant', 'gxPublic', (('stack r w', 'stack m w'),)),
+            ('KnotResume', 'knResume', 'QpSuffix', (
+                ('natSub n k', 'natSub k n'), ('s e gap', 's e n'), ('s c n', 's e n'))),
+            ('KnotIssue', 'knTick', 'GvAt', (
+                ('paid free)', 'paid paid)'), ('GvStopped c paid', 'GvStopped c free'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], factory=factories[owner], more=sites[1:])
+
+    def test_keep_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Lift the costly policy predicates, retaining their real instantiation
+        # in the checked closure and checking the wiring for arbitrary inputs.
+        ctx = ('SiImage -> SpStep -> GvProbe -> SpConfig -> Nat -> Nat -> '
+               'GxPublic Nat -> Bit -> Nat -> Nat -> ')
+        point = 'SiImage -> GxPublic Nat -> SpConfig -> Bit -> Nat -> Nat -> '
+        side = 'Bit -> Nat -> Nat -> Prop'
+        desc = 'forall (t : MeTag) (src dst k : Nat), Eq GvAsk q (gvTry t src dst k) -> '
+        factories = {
+            'knLimit': ('(andB : Bit -> Bit -> Bit) (knGate : Bit -> Nat -> Nat -> Bit -> Nat -> Nat -> Bit)',
+                        'fun (c : SpConfig) (dir : Bit) (a k : Nat) => '
+                        'andB (knGate allow base len dir a k) (p c dir a k)'),
+            'KpLaw': (f'(KpPair KpNo : {ctx}GvAsk -> Prop) (KpOk : {point}GvAsk -> Prop) '
+                      '(guPermit : SiImage -> GxPublic Nat -> SxPermit) '
+                      '(knLimit : SxPermit -> Bit -> Nat -> Nat -> SxPermit) '
+                      '(gvPass : SxPermit -> SpConfig -> GvAsk -> Bit) '
+                      '(GvLegal : LoView -> GxPublic Nat -> SpConfig -> GvAsk -> Prop)',
+                      'let q := probe e; let pass := gvPass (knLimit (guPermit l root) allow base len) e q; '
+                      'And (KpPair l s probe c n old root allow base len q) '
+                      '(And (Holds pass -> And (GvLegal guView root e q) (KpOk l root e allow base len q)) '
+                      '(Same pass no -> KpNo l s probe c n old root allow base len q))'),
+            'KpOk': (f'(KnGood : {point}{side})',
+                     'let good := KnGood l root e allow base len; ' + desc +
+                     'And (good no src (meRead t k)) (good yes dst (meWrite t k))'),
+            'KpNo': (f'(KnBad : {ctx}{side})',
+                     'let bad := KnBad l s probe c n old root allow base len; forall (P : Prop), (' + desc +
+                     'Or (bad no src (meRead t k)) (bad yes dst (meWrite t k)) -> P) -> P'),
+            'KpPair': (f'(KnSide : {ctx}{side})',
+                       'let f := KnSide l s probe c n old root allow base len; ' + desc +
+                       'And (f no src (meRead t k)) (f yes dst (meWrite t k))'),
+        }
+        cases = [
+            ('KeepLaw', 'kpAt', 'KpLaw', [
+                ('probe e;', 'probe c;'),
+                ('GvLegal guView root e q', 'Holds pass'),
+                ('Same pass no', 'Same pass yes')]),
+            ('KeepYes', 'kpYes', 'KpOk', [
+                ('gvTry t src dst k', 'gvTry t dst src k'),
+                ('good no src', 'good yes src')]),
+            ('KeepYes', 'kpyBits', 'theorem kpyBits', [
+                ('gxPass p e t src dst', 'gxPass p e t dst src'),
+                ('meWrite t k', 'meRead t k')]),
+            ('KeepNo', 'kpNo', 'KpNo', [
+                ('gvTry t src dst k', 'gvTry t src dst (succ k)'),
+                ('Or (bad', 'And (bad'),
+                ('bad yes dst', 'bad no dst')]),
+            ('KeepNo', 'kpNo', 'theorem kpNo', [
+                ('f t src dst k eq', 'f t dst src k eq')]),
+            ('KeepStock', 'kpWeak', 'knLimit', [
+                ('(p c dir a k)', 'yes'),
+                ('p c dir a k', 'p c dir k a')]),
+            ('KeepPair', 'kpPair', 'KpPair', [
+                ('f no src', 'f no dst'),
+                ('meRead t k', 'meWrite t k')]),
+            ('KeepPair', 'kpmBoth', 'theorem kpmBoth', [
+                ('sides yes dst w', 'sides yes dst r'),
+                ('sides no src r', 'sides yes src r')]),
+        ]
+        for module, proof, owner, changes in cases:
+            with self.subTest(owner=owner):
+                self.pair(module, proof, owner, *changes[0], factory=factories.get(owner), more=changes[1:])
+
+    def test_juniper_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Keep image predicates symbolic so mismatches fail at the wire,
+        # without normalizing the whole linked image or modular predecessor.
+        point = '(JvFor : SeImage -> Nat -> Nat -> Nat -> Prop)'
+        factories = {
+            'JuBranch': ('(goJudge : Bit -> Nat -> Nat -> Nat -> Nat -> SpMap -> SpMap -> Bit) '
+                         '(jrOut : Bit -> Bit -> Nat -> Nat -> Nat -> SpMap -> SpMap -> SpMap) '
+                         '(eoCfg : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig) '
+                         '(JrMove : SpStep -> SpConfig -> SpConfig -> Nat -> Prop)',
+                         'let g := goJudge same (goBool lit) slot target k r m; '
+                         'let u := jrOut same lit slot k target r m; '
+                         'JrMove s (eoCfg pc ls r m w) (eoCfg (jrTarget (jrCall pc) target g) ls u m w) four'),
+            'Jg': ('(add : Nat -> Nat -> Nat)',
+                   'Or (Eq Nat (add w k) n) (Le (add n ib18) (add w k))'),
+            'JvHas': ('(JxAll : SeImage -> JxBook -> Prop)',
+                      'forall (i : SeImage), JxAll i root -> JxAll i b'),
+            'JvWant': (point + ' (qzZone : Nat -> Bit) '
+                       '(JxSetup : SiImage -> Nat -> Bit -> Bit -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop)',
+                       'forall (pc : Nat) (ld md : Bit) (x y z slot k : Nat), '
+                       'JxSetup (seLink gePC i) pc ld md x y z slot k -> Same (qzZone (jrNext pc)) no -> '
+                       'JvFor i (succ (jrNext pc)) slot k -> P pc ld md x y z slot k'),
+            'JvTest': ('(gePC : Nat) (seLink : Nat -> SeImage -> SiImage) (JrCheck : SiImage -> Nat -> Bit -> Bit -> Nat -> Nat -> Nat -> Prop) '
+                       '(JxLand : SeImage -> Nat -> Nat -> Prop)',
+                       'And (JrCheck (seLink gePC i) pc same lit slot k dst) (JxLand i dst a)'),
+            'JvPoint': (point + ' (JxAll : SeImage -> JxBook -> Prop)',
+                        'forall (i : SeImage), JxAll i root -> JvFor i pc slot k'),
+        }
+        for module, proof, owner, sites in (
+            ('JunctionCheck', 'jqAfter', 'JuBranch', (
+                ('slot target k', 'slot k target'), ('jrCall pc', 'jrCall target'))),
+            ('JuniperReturn', 'juReturn', 'juSafe', (
+                ('=> Bit) yes', '=> Bit) no'), ('ip j', 'ip (succ j)'),
+                ('(ip j) word', '(ip j) (succ word)'))),
+            ('JuniperReturn', 'juReturn', 'juRet', (
+                ('yes no', 'yes yes'), ('eoCfg h l', 'eoCfg pc l'))),
+            ('JuniperResults', 'juOut', 'juPop', (
+                ('goReload slot', 'goReload k'), ('slot k r m)', 'slot k m r)'))),
+            ('JuniperSlots', 'jgZero', 'Jg', (
+                ('n ib18', 'n ib10'), ('add w k) n', 'add k w) n'))),
+            ('JuniperWord', 'jwKeep', 'JuSplit', (
+                ('a eight', 'a seven'), ('b eight', 'b seven'))),
+            ('JuniperWord', 'juWord', 'juSave', (
+                ('goSpill to', 'goSpill x'),)),
+            ('JavelinPaths', 'jvLeft', 'JvHas', (
+                ('i root', 'i b'), ('i b', 'i root'))),
+            ('JavelinAsk', 'jvAsk', 'JvWant', (
+                ('P pc ld md', 'P pc md ld'), ('P pc ld md x y z', 'P pc ld md y x z'),
+                ('P pc ld md x y z', 'P pc ld md x z y'), ('succ (jrNext pc)', 'jrNext pc'),
+                ('pc)) slot k', 'pc)) k slot'))),
+            ('JavelinTest', 'jvGuard', 'JvTest', (
+                ('same lit slot', 'lit same slot'), ('slot k dst', 'k slot dst'),
+                ('JxLand i dst a', 'JxLand i pc a'), ('dst a)', 'dst (succ a))'))),
+            ('JavelinRoute', 'jvWrite', 'JvPoint', (
+                ('i pc slot', 'i (succ pc) slot'), ('i pc slot k', 'i pc k k'))),
+            ('JavelinRoute', 'jvReturn', 'JvPoint', (
+                ('i pc slot k', 'i pc k slot'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], factory=factories.get(owner), more=sites[1:])
+
+    def test_jetway_junction(self):
+        (self.work / 'ElfPayload.form').touch()
+        for module, proof, owner, sites in (
+            ('Push', 'jqRoot', 'jqWorld', (
+                ('w four', 'w three'), ('r four', 'r three'))),
+            ('Move', 'jqWrite', 'jqRaw', (
+                ('rzMove r', 'rzMove w'), ('jqWorld r w', 'jqWorld w r'))),
+            ('Back', 'jqPop', 'jqRaw', (
+                ('succ jqPc', 'succ (succ jqPc)'), ('ip ls r w', 'ip ls w r'))),
+            ('Exec', 'jqRun', 'JqRun', (
+                ('j ls (frPop', '(succ j) ls (frPop'),
+                ('frPop r', 'r'), ('w)) two', 'w)) one'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Junction' + module, proof, owner, *sites[0], more=sites[1:])
+
+    def test_jetway_consumers(self):
+        (self.work / 'ElfPayload.form').touch()
+        factories = {
+            'JwCall': (
+                '(gePC : Nat) '
+                '(juArg : Nat -> Nat -> SpMap -> SpMap -> SpMap) '
+                '(juCall : SpMap -> Nat -> Nat -> Nat -> Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig) '
+                '(jpProbe : DdFetch -> GxDevice -> GxInterrupt -> GvProbe) '
+                '(seLink : Nat -> SeImage -> SiImage) '
+                '(sxSlot : Nat -> SpMap -> Nat) '
+                '(siIp : Nat -> SiImage -> SpMap) '
+                '(goAt : SpMap -> Nat -> Nat) '
+                '(eoCfg : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig) '
+                '(And Or : Prop -> Prop -> Prop) '
+                '(JwCheck : SeImage -> SpStep -> GvProbe -> SpConfig -> Nat -> Nat -> Nat -> Nat -> NList -> SpMap -> SpMap -> SpMap -> Bit -> Prop) '
+                '(HqFault : SiImage -> DdFetch -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpConfig -> Nat -> Prop) '
+                '(jpStep : DdFetch -> GxDevice -> GxInterrupt -> SpStep) '
+                '(JrMove : SpStep -> SpConfig -> SpConfig -> Nat -> Prop) '
+                '(jrFrame : SpMap -> Nat -> Nat -> SpMap -> SpMap -> SpMap) '
+                '(frPop : SpMap -> SpMap) '
+                '(jrPush : SpMap -> Nat -> Nat -> SpMap -> SpMap -> SpMap)',
+                '''let l := seLink gePC i;
+  let s := jpStep d dev send;
+  let ip := siIp gePC l;
+  let a := juArg x k r m;
+  let j := succ (succ pc);
+  let u := jrFrame ip j k a m;
+  let h := jrPush ip j k a m;
+  let c := eoCfg pc ls r m w;
+  let t := jqWorld u w;
+  let v := frPop u;
+  let e := eoCfg j ls v h t;
+  And (JrMove s c (juCall ip pc x jqPc k ls r m w) two) (And (Eq Nat (goAt h (u seven)) (ip j))
+    (Or (HqFault l d dev guOff send boot (add two n))
+      (And (JrMove s c e four) (And (Eq Nat (t four) (goAt m (sxSlot x r)))
+        (And (Eq Nat (sxSlot slot v) (sxSlot slot r)) (JwCheck i s (jpProbe d dev send) c (u seven) j slot k ls v h t value))))))'''),
+            'JwStored': (
+                '(gePC : Nat) '
+                '(juConst : Nat -> Nat -> SpMap -> SpMap -> SpMap) '
+                '(JuPair : SiImage -> Nat -> Nat -> Nat -> Nat -> Prop) '
+                '(JuAway : Nat -> Nat -> Prop) '
+                '(JrMove : SpStep -> SpConfig -> SpConfig -> Nat -> Prop) '
+                '(seLink : Nat -> SeImage -> SiImage) '
+                '(sxSlot : Nat -> SpMap -> Nat) '
+                '(goAt : SpMap -> Nat -> Nat) '
+                '(eoCfg : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig) '
+                '(Or : Prop -> Prop -> Prop) '
+                '(JwTest : SeImage -> SpStep -> Nat -> Nat -> Nat -> NList -> SpMap -> SpMap -> SpMap -> Bit -> Prop) '
+                '(HqFault : SiImage -> DdFetch -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpConfig -> Nat -> Prop) '
+                '(jpStep : DdFetch -> GxDevice -> GxInterrupt -> SpStep) '
+                '(juSave : Nat -> Nat -> Nat -> SpMap -> SpMap -> SpMap)',
+                '''let l := seLink gePC i;
+  let s := jpStep d dev send;
+  let j := succ (succ pc);
+  forall (P : Prop), (forall (x to : Nat),
+    let u := juConst x k r m;
+    let h := juSave x to k r m;
+    JuPair l pc x to k -> JuAway slot to ->
+    JrMove s (eoCfg pc ls r m w) (eoCfg j ls u h w) two ->
+    Eq Nat (goAt h (sxSlot slot u)) (goBool value) ->
+    Or (HqFault l d dev guOff send boot (add two n)) (JwTest i s j slot k ls u h w value) -> P) -> P'''),
+            'JwReturn': (
+                '(gePC : Nat) '
+                '(JuNear : SiImage -> Nat -> Nat -> Nat -> Prop) '
+                '(swAdd : Nat -> Nat -> Nat) '
+                '(siIp : Nat -> SiImage -> SpMap) '
+                '(goAt : SpMap -> Nat -> Nat) '
+                '(eoCfg : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig) '
+                '(And : Prop -> Prop -> Prop) '
+                '(juSafe : SpMap -> NList -> Nat -> Bit) '
+                '(juPop : Nat -> Nat -> SpMap -> SpMap -> SpMap) '
+                '(JrMove : SpStep -> SpConfig -> SpConfig -> Nat -> Prop) '
+                '(juRet : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig) '
+                '(juEnd : Nat -> Nat -> SpMap -> SpMap -> SpMap)',
+                '''let j := succ (succ pc);
+  let u := juPop slot k r m;
+  let v := juEnd slot k r m;
+  let good := juSafe (siIp gePC l) ls (goAt m (swAdd (r eight) eight));
+  let out := pick SpConfig good (juRet j ls v m w) (spconfig j ls (spstate u m w) yes yes);
+  And (JuNear l pc slot k) (And (JrMove s (eoCfg pc ls r m w) out three)
+    (And (Eq Nat (u eight) (goAt m (r eight))) (And (Eq Nat (u zero) (goBool value)) (Eq Nat (v zero) (goBool value)))))'''),
+        }
+        for module, proof, owner, sites in (
+            ('Alias', 'jwAlias', 'theorem jwAlias', (
+                ('(v seven) ->', '(v eight) ->'), ('(ip j)', '(ip (succ j))'))),
+            ('Lost', 'jwLost', 'JwClash', (
+                ('four slotAddr', 'three slotAddr'), ('four slotAddr', 'four pushAddr'))),
+
+            ('Call', 'jwCall', 'JwCall', (
+                ('add two n', 'add one n'), ('c e four', 'c e three'),
+                ('(u seven) j', '(v seven) j'), ('ls v h t value', 'ls v m t value'))),
+            ('Store', 'jwStore', 'JwStored', (
+                ('add two n', 'add three n'), ('ls u h w value', 'ls u m w value'))),
+            ('Return', 'jwReturn', 'JwReturn', (
+                ('yes yes', 'yes no'), ('out three', 'out two'),
+                ('v zero', 'v one'), ('juRet j ls v', 'juRet j ls r'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Jetway' + module, proof, owner, *sites[0],
+                          factory=factories.get(owner), more=sites[1:])
+
     def test_jade_controls(self):
         # One checked symbolic closure per owner. Each mutation starts clean.
         (self.work / 'ElfPayload.form').touch()

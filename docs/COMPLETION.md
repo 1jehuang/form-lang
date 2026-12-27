@@ -198,6 +198,11 @@ requirements below.
     word on the measured image. Prove the first exit, result spill and
     current grant or least denied byte at any later horizon after nonempty
     success. This does not show every syscall use respects the verdict.
+  - [x] [Issued operands](OS-PROOF.md#the-issued-operation-after-a-check):
+    follow each measured result consumer, including delayed comparisons,
+    the root switch and forwarding. Classify both actual sides of every
+    later issue against a nonempty success and current permissions. This
+    does not prove all unrestricted uses are authorized.
 - [ ] M2.11 Carry both isolation tiers and noninterference through the whole binary.
   - [x] [Guarded two-run theorem](MACHINE-PROOFS.md#what-the-guarded-two-run-result-assumes):
     preserve public observations and modeled charges on every prefix, under

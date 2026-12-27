@@ -1,0 +1,48 @@
+import KivaAll
+import KivaHead
+import KivaEntry
+import KivaNew
+import KivaCode
+
+# Both entry tests are on the state from the unmodified history.
+theorem kvAnd (a b : Bit) (h : Holds (andB a b)) : Holds a := @and_left (Holds a) (Holds b) (keqOut a b h)
+theorem kvMore (a b : Bit) (h : Holds (andB a b)) : Holds b := @and_right (Holds a) (Holds b) (keqOut a b h)
+
+theorem kvClear (s : SpStep) (c : SpConfig) (f : SpConfig -> Bit) (t : Nat)
+    (h : Holds (kvEvery s c f t)) : GvClear s f c t := kvAt (fun (i : Nat) => f (gvAfter s c i)) t h
+
+theorem kvRead (l : SiImage) (s : SpStep) (boot c : SpConfig) (t : Nat) (h : Holds (kvProof l s boot c t)) :
+    And (KvEntry (siIp gePC l) c) (KvLocal l s boot c t) by term
+  let ip := siIp gePC l;
+  let test := kvEntry ip c;
+  let code := kvText l boot c;
+  let safe := kvEvery s c kvReady t;
+  let end := kvExit s c t;
+  let clear := GvClear s kvReady c t;
+  let rest := andB safe end;
+  let live := andB code rest;
+  let more := kvMore test live h;
+  let last := kvMore code rest more;
+  let check := kvMore safe end last;
+  let hit := andB (notB (qzIn (gvAfter s c t))) (beq (kvRegs (gvAfter s c t) zero) one);
+  let ok := kvClear s c qzIn t (kvAnd (kvEvery s c qzIn t) hit check);
+  @and_intro (KvEntry ip c) (KvLocal l s boot c t)
+    (fun (P : Prop) (take : forall (j : Nat) (ls : NList) (r m w : SpMap), Eq SpConfig c (wzIn j ls r m w) ->
+        Same (qzZone j) no -> Holds (hkABI ip j r m w) -> Lt zero (r three) -> P) =>
+      kvEntryParts ip c (kvAnd test live h) P
+        (fun (j : Nat) (ls : NList) (r m w : SpMap) (at : Eq SpConfig c (wzIn j ls r m w))
+            (head : Holds (kvHead ip j r m w)) =>
+          let dir := Holds (hkABI ip j r m w);
+          let size := Lt zero (r three);
+          kvHeadOk ip j r m w head P (fun (out : Same (qzZone j) no) (a : And dir size) =>
+            a P (take j ls r m w at out))))
+    (@and_intro (Holds code) (And clear (KvStop s c t)) (kvAnd code rest more)
+      (@and_intro clear (KvStop s c t) (kvClear s c kvReady t (kvAnd safe end last)) (kvExitOk s c t check ok)))
+
+theorem kvClean (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot c : SpConfig) (n : Nat)
+    (at : Eq SpConfig (gvAfter (jpStep d dev send) boot n) c) (clear : Holds (kvText l boot c)) :
+    HqFault l d dev guOff send boot n -> Falsity :=
+  let v := gvAfter (jpStep d dev send) boot n;
+  let read := fun (i : Nat) => let a := add gePC i; beq (gaRam v a) (gaRam boot a);
+  kvNoFault d l dev send boot n (kvAt read (sySize l)
+    (@eq_symm SpConfig v c at (fun (z : SpConfig) => Holds (kvText l boot z)) clear))

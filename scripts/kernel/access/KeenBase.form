@@ -1,0 +1,58 @@
+import QuartzLost
+import HawkLeast
+import JettyBase
+import KnotResume
+
+# The supervisor can inspect a walk and fetch the leaf on different
+# ticks. Bind both samples once, before quantifying over later uses.
+# A new mapping may itself be legal. Mere success of the live check is
+# not enough to preserve the authority of the old mapping.
+def KeLog (s : SpStep) (c : SpConfig) (key : Nat) (w : Bit) (p a : Nat) (m t : SpMap) : Prop :=
+  forall (n : Nat), QmPast s c n -> QmSample s c n key w p a m t
+
+def keTest (root : GxPublic Nat) (key p a y : Nat) (u : SpConfig) : Bit :=
+  let h := gaRam u;
+  andB (beq key (gxPublic Nat root u)) (andB (beq a (awNoCreate key (gmRead h) p))
+    (beq y (srLoad h a eight)))
+
+def KeStable (root : GxPublic Nat) (key p a y : Nat) (u : SpConfig) : Prop :=
+  let h := gaRam u;
+  And (Eq Nat key (gxPublic Nat root u)) (And (Eq Nat a (awNoCreate key (gmRead h) p))
+    (Eq Nat y (srLoad h a eight)))
+
+def kePhys (y i : Nat) : Nat := add (awFrame alLit y) i
+
+def KeFrame (root : GxPublic Nat) (p y : Nat) (u : SpConfig) : Prop :=
+  forall (i : Nat), Eq Nat (kePhys y i) (gmPhys (gaRam u) (gxPublic Nat root u) p i)
+
+def KeAllowed (y : Nat) : Prop := And (Le asPage y) (Holds (gmKeep y))
+
+def KeMatch (root : GxPublic Nat) (key : Nat) (w : Bit) (p a y : Nat) (u : SpConfig) : Prop :=
+  let ok := Holds (qmGrant (gxPublic Nat root u) (gaRam u) w p);
+  And (KeStable root key p a y u) (And (KeFrame root p y u)
+    (And (KeAllowed y -> ok) (ok -> KeAllowed y)))
+
+def KePath (s : SpStep) (probe : GvProbe) (c : SpConfig) (n key p : Nat) (m : SpMap) : Prop :=
+  let h := gaRam (gvAfter s c n);
+  forall (P : Prop), (forall (z : Nat), QdTable key m h p z -> QmChange s probe c n m z -> P) -> P
+
+def KeAlter (s : SpStep) (probe : GvProbe) (c : SpConfig) (n : Nat) (root : GxPublic Nat)
+    (key p a : Nat) (m t : SpMap) : Prop :=
+  let u := gvAfter s c n;
+  let now := gxPublic Nat root u;
+  let pos := awNoCreate key (gmRead (gaRam u)) p;
+  Or (QdNe key now) (And (Eq Nat key now) (Or
+    (And (QdNe a pos) (KePath s probe c n key p m)) (And (Eq Nat a pos) (QmChange s probe c n t a))))
+
+def KeRun (s : SpStep) (probe : GvProbe) (c e : SpConfig) (b : Nat) (root : GxPublic Nat)
+    (key : Nat) (w : Bit) (p a : Nat) (m t : SpMap) (n : Nat) : Prop :=
+  let y := srLoad t a eight;
+  let test := keTest root key p a y;
+  let j := vsScan s test (succ n) e;
+  And (VsLeast s test e (succ n) j)
+    (And (forall (i : Nat), Lt i j -> KeMatch root key w p a y (gvAfter s e i))
+      (Le j n -> KeAlter s probe c (add j b) root key p a m t))
+
+def KePage (s : SpStep) (probe : GvProbe) (c e : SpConfig) (b key : Nat) (w : Bit) (p : Nat) : Prop :=
+  forall (P : Prop), (forall (a : Nat) (m t : SpMap), KeLog s c key w p a m t ->
+    (forall (root : GxPublic Nat) (n : Nat), KeRun s probe c e b root key w p a m t n) -> P) -> P

@@ -61,7 +61,7 @@ require_terms() {
     shift
     local job=${root_file%.form} size count
     case $job in
-        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Jade|Jewel[0-9]*|Provider[0-9]*)
+        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
             # --proof-frame always produces the checked term tape, not
             # just a replayed log. Bound its binary envelope independently.
             "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
@@ -368,6 +368,22 @@ jet_terms=(jrArgs jrSaved jrEnter jrSpilled jrDecision jrChoose jrExec jpSlot jp
     jxOpen jmReady jxMeasured jxSystem installedJet)
 awk -v root=jet -v required="${jet_terms[*]}" -f "$here/Cut.awk" > Jet.form
 require_terms Jet.form "${jet_terms[@]}"
+# Bind every physical reload, comparison, conditional and forwarding
+# sequence to one of the authenticated direct calls on this very image.
+awk -v root=routes -v required=jvCovered -f "$here/Cut.awk" > Routes.form
+require_terms Routes.form jvCovered
+kite_terms=(kjSafety kjRight knSides kpLaw kpScan kpFrom krDone krUse krBind krVerify krBundle)
+awk -v root=kite -v required="${kite_terms[*]}" -f "$here/Cut.awk" > Kite.form
+require_terms Kite.form "${kite_terms[@]}"
+jetway_terms=(jqAt jqWrite jqPop jqRawRun jqRun juWord juReturn jwAlias jwCheck jwCall jwEnd jwSystem installedJetway)
+awk -v root=jetway -v required="${jetway_terms[*]}" -f "$here/Cut.awk" > Jetway.form
+require_terms Jetway.form "${jetway_terms[@]}"
+kestrel_terms=(kePage kvTicket kvMake klAll ksLaw ksConsume kyTest kyIssue kwFindOk kwLaw kcWriter kcTrack kcHeld kcBundle)
+awk -v root=kestrel -v required="${kestrel_terms[*]}" -f "$here/Cut.awk" > Kestrel.form
+require_terms Kestrel.form "${kestrel_terms[@]}"
+keep_terms=(kcSystem installedKeep)
+awk -v root=keep -v required="${keep_terms[*]}" -f "$here/Cut.awk" > Keep.form
+require_terms Keep.form "${keep_terms[@]}"
 bridge_terms=(wkSavedWord wkSteps wkLow wnTables wnCaller wkSeen wkAppend wkGo installedHandoff)
 awk -v root=bridge -v required="${bridge_terms[*]}" -f "$here/Cut.awk" > Bridge.form
 require_terms Bridge.form "${bridge_terms[@]}"
@@ -434,11 +450,13 @@ while read -r id rest; do
     jewels+=("Jewel$id.shape")
 done < providers
 awk -f "$here/Bind.awk" units CheckedKernel.shape InstalledPort.shape Admission.shape Tables.shape \
-    Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Wash.shape Spring.shape Bend.shape Brook.shape Bay.shape Wave.shape Hoist.shape Quartz.shape Jet.shape Bridge.shape \
+    Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Wash.shape Spring.shape Bend.shape Brook.shape Bay.shape Wave.shape Hoist.shape Quartz.shape Jet.shape Routes.shape Kite.shape Jetway.shape Kestrel.shape Keep.shape Bridge.shape \
     Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Jade.shape Whole.shape "${shapes[@]}" "${jewels[@]}" > application
 [[ $(wc -l < application) == 3 ]]
 printf 'Form: installedImage applied at %d concrete slabs, %d arguments matched by term\n' "${#shapes[@]}" "$(( 2 * ${#shapes[@]} ))"
 printf 'Form: %d userOk CALLs, live argument loads, physical push and caller result on the same %d slabs\n' "$probes" "${#jewels[@]}"
+printf 'Form: checked caller continuations through four branch paths or forwarding RET, including CR3 switch\n'
+printf 'Form: checked every issue and first changed user byte against same-boot permission history, through first refusal or to any horizon\n'
 printf 'Form: decoded entire resident text from RAM, including ports and frame charges, no site map\n'
 printf 'Form: installedOS applied at the same slabs; privileged startup through kernelStart, six window providers, pgLimit through both returns, pgBytes mode/size/range paths, all-byte sweep with CR3, pgWalk, both PTE reads and pgFill with pgTakeUser, pgTake, kAlloc and kZero\n'
 printf 'Form: seven helper receipts, checked allocator return or reached malformed input, no refill callback\n'

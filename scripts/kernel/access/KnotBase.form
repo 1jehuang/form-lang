@@ -1,0 +1,57 @@
+import KeelDecision
+import JetPort
+import ScopeReport
+import ScopeLimit
+import AuditRights
+
+# Decide whether a positive transfer has any user byte. This is NOT a
+# test just of the base; either direction of a straddle is relevant.
+def knTouch (a k : Nat) : Bit := andB (avTest a asTop) (avTest asFloor (add a k))
+def KnUser (x : Nat) : Prop := And (Le asFloor x) (Lt x asTop)
+def KnHit (a k : Nat) : Prop := forall (P : Prop), (forall (i : Nat), Lt i k -> KnUser (add a i) -> P) -> P
+def KnApart (a k : Nat) : Prop := forall (i : Nat), Lt i k -> KnUser (add a i) -> Falsity
+
+# One candidate approval. Only the shadow replay checks this additional
+# restriction. All observations and fault causes are taken on gvAll.
+def knGate (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Bit :=
+  pick Bit (knTouch a k) (kjCover allow base len dir a k) yes
+def knLimit (p : SxPermit) (allow : Bit) (base len : Nat) : SxPermit :=
+  fun (c : SpConfig) (dir : Bit) (a k : Nat) => andB (knGate allow base len dir a k) (p c dir a k)
+
+def KnGrant (l : SiImage) (root : GxPublic Nat) (e : SpConfig) (allow : Bit) (base len : Nat)
+    (dir : Bit) (a k : Nat) : Prop :=
+  let now := gxPublic Nat root e;
+  let m := gaRam e;
+  let o := gmQuery now (gmPeek guView m);
+  And (KjInside allow base len dir a k) (And (Holds (guPermit l root e dir a k))
+    (And (Holds (abCheck o dir a k)) (GmRange guView now m dir a k)))
+
+def KnGood (l : SiImage) (root : GxPublic Nat) (e : SpConfig) (allow : Bit) (base len : Nat)
+    (dir : Bit) (a k : Nat) : Prop :=
+  Or (Eq Nat k zero) (And (Lt zero k) (Or (And (KnApart a k) (Holds (guPermit l root e dir a k)))
+    (And (KnHit a k) (KnGrant l root e allow base len dir a k))))
+
+def KnStale (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat)
+    (root : GxPublic Nat) (dir : Bit) (a k : Nat) : Prop :=
+  let e := gvAfter s c n;
+  let now := gxPublic Nat root e;
+  let o := gmQuery now (gmPeek guView (gaRam e));
+  And (Same (guPermit l root e dir a k) no) (And (Same (abCheck o dir a k) no) (QmMiss s probe c n old now dir a k))
+
+def KnBad (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat)
+    (root : GxPublic Nat) (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  let e := gvAfter s c n;
+  And (Lt zero k) (Or (And (KnApart a k) (Same (guPermit l root e dir a k) no))
+    (And (KnHit a k) (Or (KjOutside allow base len dir a k)
+      (And (KjInside allow base len dir a k) (KnStale l s probe c n old root dir a k)))))
+
+def KnSide (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat)
+    (root : GxPublic Nat) (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  let e := gvAfter s c n;
+  let bit := gxCan (knLimit (guPermit l root) allow base len) e dir a k;
+  Or (And (Holds bit) (KnGood l root e allow base len dir a k))
+    (And (Same bit no) (KnBad l s probe c n old root allow base len dir a k))
+
+def KnSides (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat)
+    (root : GxPublic Nat) (allow : Bit) (base len : Nat) : Prop :=
+  forall (dir : Bit) (a k : Nat), KnSide l s probe c n old root allow base len dir a k

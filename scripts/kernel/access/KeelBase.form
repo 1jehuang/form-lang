@@ -1,0 +1,40 @@
+import QuartzSpec
+import AuditReason
+
+# An allowance is a direction and a half-open range from a successful
+# userOk call. It is not a right to use a stale translation. The span
+# arithmetic here is exact unbounded arithmetic, never wrapped addresses.
+def kjMode (allow dir : Bit) : Bit := pick Bit dir allow yes
+def kjFit (base len a k : Nat) : Bit := andB (leb base a) (leb (add a k) (add base len))
+def kjCover (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Bit :=
+  andB (kjFit base len a k) (kjMode allow dir)
+def kjNeed (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Bit :=
+  pick Bit (isZero k) yes (kjCover allow base len dir a k)
+
+def KjIn (base len x : Nat) : Prop := And (Le base x) (Lt x (add base len))
+def KjOut (base len x : Nat) : Prop := Or (Lt x base) (Le (add base len) x)
+def KjFits (base len a k : Nat) : Prop := And (Le base a) (Le (add a k) (add base len))
+def KjEdge (base len a k i : Nat) : Prop :=
+  And (Lt i k) (And (KjOut base len (add a i)) (forall (j : Nat), Lt j i -> KjIn base len (add a j)))
+def KjMiss (base len a k : Nat) : Prop := forall (P : Prop), (forall (i : Nat), KjEdge base len a k i -> P) -> P
+
+def KjInside (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  And (KjFits base len a k) (Holds (kjMode allow dir))
+def KjOutside (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  Or (KjMiss base len a k) (And (KjFits base len a k) (And (Same allow no) (Same dir yes)))
+
+# Every nonempty side of a request, even after re-entry, must be
+# classified separately. In particular REP may read and write elsewhere.
+def kjBoth (allow : Bit) (base len : Nat) (t : MeTag) (src dst k : Nat) : Bit :=
+  andB (kjNeed allow base len no src (meRead t k)) (kjNeed allow base len yes dst (meWrite t k))
+def kjTest (allow : Bit) (base len : Nat) (q : GvAsk) : Bit :=
+  gvRec (fun (x : GvAsk) => Bit) yes (kjBoth allow base len) q
+
+def KjDecision (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  Or (And (Holds (kjCover allow base len dir a k)) (KjInside allow base len dir a k))
+    (And (Same (kjCover allow base len dir a k) no) (KjOutside allow base len dir a k))
+
+def KjRight (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (old : Nat)
+    (allow : Bit) (base len : Nat) : Prop := forall (n : Nat), QmPast s c n -> forall (dir : Bit) (a k : Nat),
+  Lt zero k -> KjInside allow base len dir a k -> forall (root : GxPublic Nat),
+    QmVerdict l s probe c n old dir a k root

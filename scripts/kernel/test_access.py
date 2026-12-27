@@ -82,6 +82,9 @@ class AccessImage(unittest.TestCase):
                           'low fallback and ordinary OOM', result.stdout)
             self.assertIn('first return at every linked userOk continuation', result.stdout)
             self.assertIn('userOk CALLs, live argument loads, physical push and caller result', result.stdout)
+            self.assertIn('Form: checked caller continuations through four branch paths or forwarding RET, including CR3 switch', result.stdout)
+            self.assertIn('checked every issue and first changed user byte against same-boot permission history',
+                          result.stdout)
             self.assertIn('resident text and both rings after publication on one boot history '
                           'under decoded suffix grants and raw/IRQ contracts', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
@@ -291,6 +294,60 @@ class AccessImage(unittest.TestCase):
             path.write_text(before.replace(line, line.replace(old, new)))
             check('jmCut' + pc)
         path.write_text(before)
+
+
+        # Move an ordinal throughout *both* the book and route evidence.
+        # Names and references still match; the proved instruction counts
+        # must nevertheless fail at the actual use (one per path shape).
+        digits = self.root / 'JadeDigits.form'
+        original = digits.read_text()
+        route = (self.root / 'JavelinSet.form').read_text().splitlines()
+
+        def links(error=None):
+            proof = self._jt_emit('Cut', '-v', 'root=routes', '-v', 'required=jvCovered')
+            (self.root / 'Routes.form').write_text(proof)
+            self._jt_check('Routes', error)
+
+        links()
+        guard = [r.split() for r in rows.splitlines()]
+        for proc, op in [('userText', 'k'), ('fsMeta', 'k'), ('cloneCall', 'C'),
+                         ('ptySet', 'H'), ('pollBuffer', 'y')]:
+            with self.subTest(consumer=proc):
+                pos = [r[0] for r in guard if r[1] == proc and r[3] == op][-1]
+                numeral = 'jmN' + pos
+                head = f'def {numeral} : N := '
+                self.assertEqual(original.count(head), 1)
+                row, = (r for r in route if r.startswith('theorem jvp') and
+                        numeral in r.replace('(', ' ').replace(')', ' ').split())
+                digits.write_text(original.replace(head, head + 'n1 '))
+                links(row.split()[1])
+        digits.write_text(original)
+
+    def test_measured_switch(self):
+        self._jt_imports()
+        for src in self.inputs():
+            shutil.copyfile(src, self.root / src.name)
+        name = 'BoundUnit402.form'
+        shutil.copyfile(self.quote / name, self.root / name)
+        page = self.root / 'BoundPage402.form'
+        original = (self.quote / page.name).read_text()
+        line, = (l for l in original.splitlines() if l.startswith('def imPage434 '))
+        (self.root / 'Evidence0.form').write_text('import JunctionLocal\n')
+
+        def switch(data, error=None):
+            page.write_text(data)
+            proof = self._jt_emit('Cut', '-v', 'root=provider', '-v', 'id=0', '-v', 'required=jqLocal402')
+            (self.root / 'Switch.form').write_text(proof)
+            self._jt_check('Switch', error)
+
+        switch(original)
+        # Exchange MOV to/from CR3, change the register, or change its RET.
+        move = '(ic0f (ic22 (icdf (nil))))) (sePush (seRaw me_t (icc3'
+        self.assertEqual(line.count(move), 1)
+        for old, new in [('ic22', 'ic20'), ('icdf', 'icde'), ('icc3', 'icc2')]:
+            with self.subTest(byte=old):
+                mutated = line.replace(move, move.replace(old, new))
+                switch(original.replace(line, mutated), 'jqAt402')
 
     def test_loaded_byte_domain(self):
         self._jt_imports()

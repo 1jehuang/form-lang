@@ -1,0 +1,41 @@
+import KeelBelow
+import KeelUpper
+import KeelBeyond
+import KeelWhole
+import KeelUnique
+import KeelMode
+import KeelExact
+import KeelWitness
+
+# An out-of-range operation has a unique first faulty byte. Even if its
+# base is inside, the first byte at the upper endpoint is out of bounds.
+theorem kjFail (base len a k : Nat) (pos : Lt zero k) (bad : Same (kjFit base len a k) no) : KjMiss base len a k :=
+  let end := add base len;
+  fun (P : Prop) (out : forall (i : Nat), KjEdge base len a k i -> P) =>
+    lt_or_le a base P (fun (lo : Lt a base) => out zero (kjBelow base len a k pos lo))
+      (fun (in1 : Le base a) => lt_or_le a end P
+        (fun (in2 : Lt a end) => lt_or_le end (add a k) P
+          (fun (hi : Lt end (add a k)) => out (natSub end a) (kjUpper base len a k in1 in2 hi))
+          (fun (ok : Le (add a k) end) => holds_no (bad Holds (azJoin (leb base a) (leb (add a k) end) in1 ok)) P))
+        (fun (hi : Le end a) => out zero (kjBeyond base len a k pos hi)))
+
+theorem kjRefuse (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat)
+    (pos : Lt zero k) (bad : Same (kjCover allow base len dir a k) no) : KjOutside allow base len dir a k :=
+  let X := KjMiss base len a k;
+  let Y := And (KjFits base len a k) (And (Same allow no) (Same dir yes));
+  kjNot allow base len dir a k bad (Or X Y)
+    (fun (err : Same (kjFit base len a k) no) => @or_inl X Y (kjFail base len a k pos err))
+    (fun (other : And (KjFits base len a k) (Same (kjMode allow dir) no)) =>
+      @or_inr X Y (other Y (fun (fit : KjFits base len a k) (deny : Same (kjMode allow dir) no) =>
+        @and_intro (KjFits base len a k) (And (Same allow no) (Same dir yes)) fit (kjDenied allow dir deny))))
+
+theorem kjDecision (allow : Bit) (base len : Nat) (dir : Bit) (a k : Nat) (pos : Lt zero k) :
+    KjDecision allow base len dir a k :=
+  let b := kjCover allow base len dir a k;
+  let X := KjInside allow base len dir a k;
+  let Y := KjOutside allow base len dir a k;
+  let L := And (Holds b) X;
+  let R := And (Same b no) Y;
+  bit_cases b (Or L R)
+    (fun (h : Holds b) => @or_inl L R (@and_intro (Holds b) X h (kjYes allow base len dir a k h)))
+    (fun (h : Same b no) => @or_inr L R (@and_intro (Same b no) Y h (kjRefuse allow base len dir a k pos h)))

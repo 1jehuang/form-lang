@@ -120,6 +120,7 @@ function landing(t,   x,p,a,b,c) {
 function add(key,kind,args,proof) {
     terms[++nl]="(jx" kind " " args ")"
     leaf[nl]="jm" kind key
+    attributes[leaf[nl]]=args
     print "def " leaf[nl] " : JxBook := jx" kind " " args > mapfile
     binds=binds "  let h" nl " := " proof ";\n"
 }
@@ -150,6 +151,7 @@ function pairs(l,r,   k,a,b,h,d) {
     proof[l]=h
     terms[l]="(jxBoth " terms[l] " " terms[k+1] ")"
     d="jmSub" unit "a" l "b" r
+    lhs[d]=a;rhs[d]=b
     print "def " d " : JxBook := jxBoth " a " " b > mapfile
     return d
 }
@@ -179,7 +181,7 @@ function emit(l,r,   z,p,q,d,e,last,s,x,h,j,b,f) {
         if (x in width) item(x)
         if (x+1 in target) add(x+1,"Mark",base(x+1),landing(x+1))
     }
-    b=pairs(1,nl)
+    b=pairs(1,nl);subbook["jmBook" l]=b
     # Keep local proof names out of the public dependent telescope.
     # Expand the same balanced tree of demands directly; local lemmas
     # still use their shorter names, so the checker confirms conversion.
@@ -210,7 +212,7 @@ function combine(l,r,   j,a,b,t,tag) {
     }
     j=int((l+r)/2);a=combine(l,j);b=combine(j+1,r)
     tag="v" id[l] "u" id[r]
-    t="jmF" tag
+    t="jmF" tag;lhs[t]=a;rhs[t]=b
     print "def " t " : JxBook := jxBoth " a " " b > setfile
     subtree[l]="(slabPair " subtree[l] " " subtree[j+1] ")"
     out[l]="(jxJoin " parts[l] " " parts[j+1] " " base(id[l]) " " base(id[j+1]) " " base(id[r+1]) " " a " " b " " out[l] " " out[j+1] ")"
@@ -226,7 +228,7 @@ function whole(   u,j,z,root) {
         print "import JadeMap" u > setfile
         z=z " (h" u " : JxSlot" u " u" u ")\n"
     }
-    root=combine(1,nu)
+    root=combine(1,nu);topbook=root
     print "def jmAll : JxBook := " root > setfile
     print "def JxViews (s : Slab) : Prop := JxSlot s zero gePC " base(ns) " jmAll" > setfile
     print "theorem jmReady (s : Slab) (h : JxViews s) (jump : PhJump (slabImage s) wcPc jxHome) : JxAll (slabImage s) jmAll :=" > setfile
@@ -295,5 +297,107 @@ END {
     digits="JadeDigits.form"
     print "import JettyDirect" > digits
     for (j=1;j<=nu;j++) emit(id[j],id[j+1])
-    whole();close(digits)
+    whole();route();close(digits)
+}
+
+# Index the same typed tree in both directions. A generated path is a
+# Form projection, not a row accepted by matching the ordinal in awk.
+# Reaching a comparison in a different unit or through a relative jump
+# still requires both the actual code and the corresponding landing.
+function down(b,h,    o,l,r,a) {
+    if (b=="jxNil" || (b in subbook && subbook[b]=="jxNil")) return
+    if (b in expose) fail("duplicate catalogue node " b)
+    expose[b]="jvn" ++paths
+    print "theorem " expose[b] " : JvHas jmAll " b " := " h > walk
+    o=(b in subbook?subbook[b]:b)
+    if (o!=b) expose[o]=expose[b]
+    if (o in lhs) {
+        l=lhs[o]; r=rhs[o]; a=" jmAll " l " " r " " expose[b]
+        down(l,"jvLeft" a); down(r,"jvRight" a)
+    }
+}
+function take(b) {
+    if (!(b in expose)) fail("missing path " b)
+    return expose[b]
+}
+function plus(p,x,   tag) {
+    tag=x==p+5?"jvNext":x==p+6?"jvSix":x==p+7?"jvMore":""
+    if (!tag) fail("wrong caller distance " p)
+    return "(" tag " " num(p) " " num(x) " decide)"
+}
+function pos(p,x,    s) {
+    s="(succ (jrNext " val(p) "))"
+    if (x>=p+6) s="(succ " s ")"
+    if (x>=p+7) s="(succ " s ")"
+    return s
+}
+function step(p,x,   y,k,b,e) {
+    y=arg[x];k=lit(frame[x]);b=take("jmExtra" x)
+    e=" jmAll " pos(p,x) " " val(x) " so_" op[x] " " lit(y) " " k
+    if (rel(op[x])) return "(jvRel" e " " val(ip[y]) " " plus(p,x) " " b " " take("jmMark" y) ")"
+    return "(jvLit" e " " plus(p,x) " " b ")"
+}
+function use(p,   pc,q,z,to,a,k,f,h,v,r,g,b,s,t,op1,u,j,d) {
+    pc=p+5;k=lit(frame[p]);s=lit(arg[p+4]);h=take("jmAsk" p)
+    u=attributes["jmAsk" p]
+    r="jvAsk jmAll " u " " h " "
+    a=" jmAll " pos(p,pc) " " s " " k
+    op1=op[pc]
+    if (op1=="k" && op[pc+1]=="O" && op[pc+2]=="y") {
+        forwards++
+        return "(" r "(jvReturn" a " " step(p,pc) " " step(p,pc+1) " " step(p,pc+2) "))"
+    }
+    q=op1=="H"?arg[pc]:op1=="k"?pc:pc+2
+    if (width[q]!=4 || arg[q]!=arg[p+4] || frame[q]!=frame[p]) fail("wrong result slot " p)
+    z=arg[q+3];d=bit(op[q+3]=="I") " " bit(arg[q+1]) " " val(z) " " val(ip[z])
+    b=take("jmIf" q) " " take("jmMark" z)
+    if (q==pc) {
+        straight++
+        sub(/^\(val jmN[0-9]+\)/,num(p),u)
+        return "(jvFast jmAll " u " " num(q) " " d " " h " " b " decide)"
+    }
+    v=val(q) " " s " " k " " d
+    g="(jvGuard jmAll " v " " b ")"
+    if (op1=="H") {
+        skips++
+        return "(" r "(jvOver" a " " base(q) " " d " " step(p,pc) " " take("jmMark" q) " " g "))"
+    }
+    g="(jvAt jmAll " pos(p,q) " " v " " plus(p,q) " " g ")"
+    to=arg[pc+1];j=step(p,pc) " " step(p,pc+1)
+    if (op1=="l" && op[pc+1]=="m") {
+        saves++
+        return "(" r "(jvWrite" a " " lit(arg[pc]) " " lit(to) " " d " " j " juAway " g "))"
+    }
+    if (op1=="S" && op[pc+1]=="C") {
+        switches++
+        return "(" r "(jvSwitch" a " " lit(arg[pc]) " " base(to) " " d " " j " (refl Nat jqPc) " take("jmMark" to) " " g "))"
+    }
+    fail("unknown guard continuation " p)
+}
+function up(b,   o,l,r,h,y) {
+    o=(b in subbook?subbook[b]:b)
+    if (o=="jxNil") return "(jvNil jmAll)"
+    if (o in lhs) {
+        l=lhs[o];r=rhs[o]
+        h="(jvPair jmAll " l " " r " " up(l) " " up(r) ")"
+    } else if (o~/^jmAsk/) h=use(substr(o,6)+0)
+    else {
+        y=(o~/^jmIf/?"jvIf":o~/^jmMark/?"jvMark":"jvOther")
+        h="(" y " jmAll " attributes[o] " " take(o) ")"
+    }
+    if (b in subbook || b~/^jmF/) {
+        y="jvp" ++ups
+        print "theorem " y " : JvRoute jmAll " b " := " h > walk
+        return y
+    }
+    return h
+}
+function route(   r) {
+    walk="JavelinSet.form"
+    print "import JadeSet\nimport JavelinFast" > walk
+    down(topbook,"jvId jmAll")
+    r=up(topbook)
+    if (forwards!=1 || skips!=1 || switches!=1 || saves!=1 || straight+4!=probes) fail("incomplete consumer coverage")
+    print "theorem jvCovered : JvRoute jmAll jmAll := " r > walk
+    close(walk)
 }

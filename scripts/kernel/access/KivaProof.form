@@ -1,0 +1,65 @@
+import KivaGuard
+import KivaLow
+
+# Evidence is obtained from the specified entry on the actual execution,
+# not from a list of permissions assumed as an invariant at the boundary.
+def KvTicket (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (n t : Nat) (c : SpConfig) : Prop :=
+  let ip := siIp gePC l;
+  let s := jpStep d dev send;
+  let E := HqEdge d l plan dev send boot n c;
+  forall (P : Prop), (forall (j : Nat) (ls : NList) (r m w : SpMap),
+    Eq SpConfig c (wzIn j ls r m w) -> Same (qzZone j) no -> Holds (hkABI ip j r m w) ->
+    Lt zero (r three) -> GdLoaded gePC l c -> KvPages s c E ip (drTop (hkBase r)) j ls r w t -> P) -> P
+
+theorem kvAtCall (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (n t j : Nat) (ls : NList) (r m w : SpMap)
+    (calls : QjCalls d l plan dev send boot) (out : Same (qzZone j) no) (abi : Holds (hkABI (siIp gePC l) j r m w))
+    (pos : Lt zero (r three)) (at : JrMove (jpStep d dev send) boot (wzIn j ls r m w) n)
+    (local : KvLocal l (jpStep d dev send) boot (wzIn j ls r m w) t) :
+    KvTicket d l plan dev send boot n t (wzIn j ls r m w) by term
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let c := wzIn j ls r m w;
+  let ip := siIp gePC l;
+  let E := HqEdge d l plan dev send boot n c;
+  let z := hkBase r;
+  let answer := QjAnswer l s probe c E ip (drTake z) (drTop z) j ls r w;
+  let abiYes := Holds (hkABI ip j r m w);
+  let loaded := GdLoaded gePC l c;
+  let code := Holds (kvText l boot c);
+  let ready := GvClear s kvReady c t;
+  let stop := KvStop s c t;
+  let first := @and_left code (And ready stop) local;
+  let last := @and_right code (And ready stop) local;
+  fun (P : Prop) (give : forall (i : Nat) (tail : NList) (u h v : SpMap),
+      Eq SpConfig c (wzIn i tail u h v) -> Same (qzZone i) no -> Holds (hkABI ip i u h v) ->
+      Lt zero (u three) -> loaded -> KvPages s c E ip (drTop (hkBase u)) i tail u v t -> P) =>
+    calls n j ls r m w out at P
+      (fun (fault : HqFault l d dev guOff send boot n) => kvClean d l dev send boot c n at first fault P)
+      (fun (ok : And loaded (QjResult l s probe c E ip j ls r m w)) =>
+        ok P (fun (start : loaded) (result : QjResult l s probe c E ip j ls r m w) =>
+          result P (fun (bad : HqBad ip j r m w) =>
+            holds_no (@and_left (Same (hkABI ip j r m w) no) (HqInputs ip j r m w -> Falsity) bad Holds abi) P)
+            (fun (pair : And abiYes answer) =>
+              give j ls r m w (refl SpConfig c) out abi pos start
+                (kvPages l s probe c E ip (drTake z) (drTop z) j ls r w t
+                  (@and_right ready stop last) (@and_left ready stop last)
+                  (qmExtract d l plan dev send boot n c) pos (@and_right abiYes answer pair)))))
+
+theorem kvTicket (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (n t : Nat) (c : SpConfig) (calls : QjCalls d l plan dev send boot)
+    (at : JrMove (jpStep d dev send) boot c n) (h : Holds (kvProof l (jpStep d dev send) boot c t)) :
+    KvTicket d l plan dev send boot n t c by term
+  let s := jpStep d dev send;
+  let ip := siIp gePC l;
+  let rec := KvTicket d l plan dev send boot n t;
+  let local := fun (x : SpConfig) => KvLocal l s boot x t;
+  let pair := kvRead l s boot c t h;
+  let start := @and_left (KvEntry ip c) (local c) pair;
+  let rest := @and_right (KvEntry ip c) (local c) pair;
+  start (rec c) (fun (j : Nat) (ls : NList) (r m w : SpMap) (eq : Eq SpConfig c (wzIn j ls r m w))
+      (zone : Same (qzZone j) no) (abi : Holds (hkABI ip j r m w)) (pos : Lt zero (r three)) =>
+    @eq_symm SpConfig c (wzIn j ls r m w) eq rec
+      (kvAtCall d l plan dev send boot n t j ls r m w calls zone abi pos
+        (eq (fun (x : SpConfig) => JrMove s boot x n) at) (eq local rest)))

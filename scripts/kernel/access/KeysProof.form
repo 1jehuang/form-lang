@@ -1,0 +1,51 @@
+import KeysLast
+import KeysAbsent
+import KeysOpen
+import KeysConverse
+import KeysAge
+import KeysSplit
+import KeysExact
+
+# The computed age is unique; a failed search excludes *all* proposed
+# production times and all compatible non-future exit times.
+theorem ksTryAt (l : SiImage) (s : SpStep) (boot : SpConfig) (h : Nat) (dir : Bit) (a k n t i : Nat)
+    (eq : Eq Nat h (add (add i t) n)) (fit : KsFits l s boot (gvAfter s boot n) t i dir a k) :
+    Holds (ksTry l s boot h dir a k n) by term
+  let c := gvAfter s boot n;
+  let before := And (KvEntry (siIp gePC l) c) (KvLocal l s boot c t);
+  let after := And (KsInside c dir a k) (Holds (klPins s c t i a k));
+  let pass := @and_left before after fit;
+  let local := @and_right (KvEntry (siIp gePC l) c) (KvLocal l s boot c t) pass;
+  let ready := GvClear s kvReady c t;
+  let stop := KvStop s c t;
+  let ok := @and_right ready stop (@and_right (Holds (kvText l boot c)) (And ready stop) local);
+  let split := ksSplit h n t i eq;
+  let age := natSub h n;
+  let cost := Eq Nat age (add i t);
+  let tail := Eq Nat (natSub age t) i;
+  let le := @eq_symm Nat age (add i t) (@and_left cost tail split) (Le t) (le_add_l i t);
+  let when := ksClock s c age t le ok;
+  let use := fun (x y : Nat) => Holds (ksStamp l s boot c x y dir a k);
+  @eq_symm Nat (ksAge s boot h n) t when (fun (u : Nat) => use u (natSub age u))
+    (@eq_symm Nat (natSub age t) i (@and_right cost tail split) (use t) (ksMake l s boot c t i dir a k fit))
+
+theorem ksLaw (l : SiImage) (s : SpStep) (boot : SpConfig) (h : Nat) (dir : Bit) (a k : Nat) :
+    KsLaw l s boot h dir a k by term
+  let f := ksTry l s boot h dir a k;
+  let last := KsLast f h;
+  let seen := KsSeen l s boot h dir a k;
+  let none := KsOver l s boot h dir a k;
+  let fit := fun (n t i : Nat) => KsFits l s boot (gvAfter s boot n) t i dir a k;
+  @and_intro (Holds (ksAny f h) -> seen) (Same (ksAny f h) no -> none)
+    (fun (hit : Holds (ksAny f h)) (P : Prop)
+        (give : forall (n t i : Nat), last n -> Eq Nat h (add (add i t) n) -> fit n t i -> P) =>
+      ksLast f h hit P (fun (n : Nat) (chosen : last n) =>
+        let more := forall (j : Nat), Lt n j -> Lt j h -> Same (f j) no;
+        let tail := And (Holds (f n)) more;
+        let lt := @and_left (Lt n h) tail chosen;
+        let ok := @and_left (Holds (f n)) more (@and_right (Lt n h) tail chosen);
+        let t := ksAge s boot h n;
+        let i := natSub (natSub h n) t;
+        give n t i chosen (ksTime s boot h n lt) (ksYes l s boot (gvAfter s boot n) t i dir a k ok)))
+    (fun (nope : Same (ksAny f h) no) (n t i : Nat) (lt : Lt n h) (eq : Eq Nat h (add (add i t) n))
+        (ok : fit n t i) => holds_no (ksMiss f h nope n lt Holds (ksTryAt l s boot h dir a k n t i eq ok)))

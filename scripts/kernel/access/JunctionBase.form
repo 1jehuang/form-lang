@@ -1,0 +1,30 @@
+import JunctionBook
+import JuniperBase
+import JetIssue
+import FlightRaw
+import FlightPop
+import WashDevice
+
+# Only expose the write to the modeled world field used by the installed
+# CR3 read. No assumption about TLB coherence or physical hardware traps.
+def jqWorld (r w : SpMap) : SpMap := upd w four (r four)
+def jqRaw (ip : SpMap) (other : GxDevice) : GxDevice :=
+  fun (pc : Nat) (ls : NList) (r w : SpMap) (t : MeTag) (a : NList) =>
+    pick GxOp (beq pc jqPc) (rzMove r (jqWorld r w))
+      (pick GxOp (beq pc (succ jqPc)) (szReturn ip ls r w) (other pc ls r w t a))
+def jqDevice (ip : SpMap) (other : GxDevice) : GxDevice :=
+  eeReset (frRaw ip (diDev ip (szPort ip (jqRaw ip other))))
+def JqAt (l : SiImage) : Prop := And (RzAt l jqPc me_K jqBytes) (RzAt l (succ jqPc) me_t frLast)
+def JqWrite (dev : GxDevice) : Prop := forall (ls : NList) (r w : SpMap),
+  Eq GxOp (dev jqPc ls r w me_K jqBytes) (rzMove r (jqWorld r w))
+def JqPop (ip : SpMap) (dev : GxDevice) : Prop := forall (j : Nat) (ls : NList) (r w : SpMap),
+  Eq GxOp (dev (succ jqPc) (cons j ls) r w me_t frLast) (frRet ip j r w)
+def JqRaw (s : SpStep) (l : SiImage) (dev : GxDevice) : Prop :=
+  forall (pc : Nat) (ls : NList) (r m w : SpMap) (t : MeTag) (x : Nat) (xs : NList) (z : GxOp),
+  RzAt l pc t (cons x xs) -> Eq GxOp (dev pc ls r w t (cons x xs)) z ->
+  GdLoaded gePC l (eoCfg pc ls r m w) -> JrMove s (eoCfg pc ls r m w) (frStep gvAll pc ls r m w t z) one
+def JqRun (s : SpStep) (l : SiImage) : Prop :=
+  forall (j : Nat) (ls : NList) (r m w : SpMap),
+    let c := eoCfg jqPc (cons j ls) r m w;
+    GdLoaded gePC l c -> Eq Nat (goAt m (r seven)) (siIp gePC l j) ->
+    JrMove s c (eoCfg j ls (frPop r) m (jqWorld r w)) two

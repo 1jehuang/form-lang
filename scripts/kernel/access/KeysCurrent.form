@@ -1,0 +1,57 @@
+import KeysLive
+import KeysPermit
+import KeysSlot
+import KeysSource
+import KeysRun
+
+# Weaken rights only in the permitted direction. The current stock
+# decision and every sampled byte refer to one common use state.
+theorem ksCurrent (l : SiImage) (s : SpStep) (probe : GvProbe) (boot : SpConfig)
+    (j : Nat) (ls : NList) (r m w : SpMap) (E : SpConfig -> Prop) (t i : Nat) (dir : Bit) (a k : Nat)
+    (bound : Le (add gePC (sySize l)) asFloor) (watch : forall (z : SpConfig), HkWatch s probe z)
+    (extract : QmExtract s (wzIn j ls r m w) E)
+    (pages : KvPages s (wzIn j ls r m w) E (siIp gePC l) (drTop (hkBase r)) j ls r w t)
+    (fit : KsFits l s boot (wzIn j ls r m w) t i dir a k) (pos : Lt zero k)
+    (stock : Holds (guPermit l kvRoot (gvAfter s (wzIn j ls r m w) (add i t)) dir a k)) :
+    KsCurrent l s probe (wzIn j ls r m w) (gvAfter s (wzIn j ls r m w) (add i t)) t i dir a k by term
+  let c := wzIn j ls r m w;
+  let ip := siIp gePC l;
+  let g := drTop (hkBase r);
+  let u := gvAfter s c (add i t);
+  let right := ksPort l s boot c t i dir a k fit;
+  let inside := KsInside c dir a k;
+  let pins := Holds (klPins s c t i a k);
+  let ok := @and_left inside pins right;
+  let stop := @and_right (Holds (kvProof l s boot c t)) (KvStop s c t) (ksSlot l s boot c t i dir a k fit);
+  let seen := ksPermitNow l s probe c E ip g j ls r w t i dir a k bound watch extract pages ok pos;
+  let layer := fun (x : SpMap) => KnGrant l kvRoot u (ryWrite x) (x four) (x three) dir a k;
+  let reg := refl SpMap r;
+  let hand := ksLive l s probe c (add i t) (w four) (ryWrite r) (r four) (r three) dir a k ok seen stock;
+  let back := @eq_trans SpMap r r (kvRegs c) reg reg;
+  @and_intro (layer (kvRegs c)) (KlSpan s probe c t i a k)
+    (back layer hand)
+    (klAll s probe E ip j ls r m w t i a k extract watch stop pages (ksGrantAt l s boot c t i dir a k fit) pos
+      (@and_right inside pins right))
+
+theorem ksPaid (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (n t i : Nat) (c : SpConfig) (dir : Bit) (a k : Nat)
+    (bound : Le (add gePC (sySize l)) asFloor) (watch : forall (z : SpConfig), HkWatch (jpStep d dev send) (jpProbe d dev send) z)
+    (ticket : KvTicket d l plan dev send boot n t c) (fit : KsFits l (jpStep d dev send) boot c t i dir a k)
+    (pos : Lt zero k) (stock : Holds (guPermit l kvRoot (gvAfter (jpStep d dev send) c (add i t)) dir a k)) :
+    KsCurrent l (jpStep d dev send) (jpProbe d dev send) c (gvAfter (jpStep d dev send) c (add i t)) t i dir a k by term
+  let ip := siIp gePC l;
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let b := add i t;
+  let E := HqEdge d l plan dev send boot n c;
+  let read := fun (x : SpConfig) => KsCurrent l s probe x (gvAfter s x b) t i dir a k;
+  let pay := fun (x : SpConfig) => Holds (guPermit l kvRoot (gvAfter s x b) dir a k);
+  let snap := qmExtract d l plan dev send boot n c;
+  ticket (read c) (fun (j : Nat) (ls : NList) (r m w : SpMap)
+      (eq : Eq SpConfig c (wzIn j ls r m w)) (zone : Same (qzZone j) no) (abi : Holds (hkABI ip j r m w))
+      (yes : Lt zero (r three)) (loaded : GdLoaded gePC l c) (pages : KvPages s c E ip (drTop (hkBase r)) j ls r w t) =>
+    @eq_symm SpConfig c (wzIn j ls r m w) eq read
+      (ksCurrent l s probe boot j ls r m w E t i dir a k bound watch
+        (eq (fun (x : SpConfig) => QmExtract s x E) snap)
+        (eq (fun (x : SpConfig) => KvPages s x E ip (drTop (hkBase r)) j ls r w t) pages)
+        (eq (fun (x : SpConfig) => KsFits l s boot x t i dir a k) fit) pos (eq pay stock)))

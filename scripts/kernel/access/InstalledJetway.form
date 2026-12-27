@@ -1,0 +1,93 @@
+import InstalledJet
+import JetwayProof
+import JunctionSites
+import JunctionExec
+import JunctionRaw
+import JunctionMove
+import JunctionBack
+import InstalledChart
+import KiteBundle
+
+# All components refer to this CALL's own argument slots, spill slot,
+# frame, and boot. JwEnd consumes the very JpTail produced by JpUse.
+def jwUse (i : SeImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt) (c : SpConfig) : JxDemand :=
+  fun (pc : Nat) (ld md : Bit) (x y z slot k : Nat) =>
+    And (JpUse vrFetch (seLink gePC i) plan dev send c pc ld md x y z slot k)
+      (And (JwEnd i vrFetch dev send c (succ (jrNext pc)) slot k)
+        (KrUse i vrFetch plan dev send c pc ld md x y z slot k))
+
+def JwSystem (s : Slab) (m : SpMap) : Prop :=
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let plan := lrActions (slabPlan s);
+  forall (other : GxDevice) (send : GxInterrupt) (r w : SpMap),
+    let dev := jqDevice (siIp gePC l) other;
+    let c := hqBoot s r m w;
+    And (JqRun (jpStep vrFetch dev send) l)
+      (jmAll (jwUse i plan dev send c) (jxRead i) (JxLand i) (jxOther i))
+
+def JwInstalled (s : Slab) : Prop :=
+  And KjSafety (And (JqAt (seLink gePC (wdImage s))) (And (JvRoute jmAll jmAll)
+    (And (forall (m : SpMap), RyRam m -> JwSystem s m)
+      (forall (m : SpMap), JwSystem s (fun (a : Nat) => srByte (m a))))))
+
+theorem jwMeasured (s : Slab) (port : GePort s) (h : WzLeaf s) : JqAt (seLink gePC (wdImage s)) :=
+  let i := slabImage s;
+  let full := @and_right (DjLeaf s) (WzImage i) h;
+  let code := @and_right (ZzSlice i) (And (WzPair i) (WzRun i)) full;
+  let first := @and_left (JqSlice i) (WzDuo i) (@and_left (WzPair i) (WzRun i) code);
+  symm SeImage (wdImage s) i (tcImage s port) (fun (u : SeImage) => JqAt (seLink gePC u)) (jqAt i first)
+
+theorem jwSystem (s : Slab) (all : JxAll (wdImage s) jmAll) (route : JvRoute jmAll jmAll)
+    (at : JqAt (seLink gePC (wdImage s))) (raw : DdLoads vrFetch (wdImage s))
+    (verify : KrVerify) (clear : Le (add gePC (sySize (seLink gePC (wdImage s)))) asFloor) (watch : HqWatch vrFetch)
+    (m : SpMap) (h : JxSystem s m) : JwSystem s m :=
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let ip := siIp gePC l;
+  let plan := lrActions (slabPlan s);
+  fun (other : GxDevice) (send : GxInterrupt) (r w : SpMap) =>
+    let dev := jqDevice ip other;
+    let c := hqBoot s r m w;
+    let t := jpStep vrFetch dev send;
+    let run := jqRun t l dev (jqRawRun vrFetch i dev send raw) at (jqWrite ip other) (jqPop ip other);
+    let demand := JpUse vrFetch l plan dev send c;
+    let D := jwUse i plan dev send c;
+    let result := jmAll demand (jxRead i) (JxLand i) (jxOther i);
+    h (jqRaw ip other) send r w (And (JqRun t l) (jmAll D (jxRead i) (JxLand i) (jxOther i)))
+      (fun (exec : JrExec t l) (more : And (JpLive vrFetch l dev send c) (And (JxWant i demand) result)) =>
+        let live := @and_left (JpLive vrFetch l dev send c) (And (JxWant i demand) result) more;
+        let use := @and_left (JxWant i demand) result (@and_right (JpLive vrFetch l dev send c) (And (JxWant i demand) result) more);
+        @and_intro (JqRun t l) (jmAll D (jxRead i) (JxLand i) (jxOther i)) run (route i all D
+          (fun (pc : Nat) (ld md : Bit) (x y z slot k : Nat) (sites : JxSetup l pc ld md x y z slot k)
+            (zone : Same (qzZone (jrNext pc)) no) (path : JvFor i (succ (jrNext pc)) slot k) =>
+            let j := jrNext pc;
+            let tail := JwEnd i vrFetch dev send c (succ j) slot k;
+            let full := KrUse i vrFetch plan dev send c pc ld md x y z slot k;
+            let call := use pc ld md x y z slot k sites zone;
+            let edge := jwEnd i vrFetch dev send c exec live (jpLoad l clear) run (succ j) slot k path;
+            let resolved := verify i vrFetch plan dev send c pc ld md x y z slot k clear (watch dev guOff send) call edge;
+            @and_intro (demand pc ld md x y z slot k) (And tail full) call
+              (@and_intro tail full edge resolved))))
+
+theorem installedJetway (s : Slab) (port : GePort s) (views : WzLeaf s) (raw : VrInstalled s)
+    (jet : JxInstalled s) (route : JvRoute jmAll jmAll) (law : KrBundle) : JwInstalled s by term
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let plan := lrActions (slabPlan s);
+  let access := And (VrBoot s i) (And (forall (v : LoView), DdRuns vrFetch i plan v) (VrAccess l plan));
+  let fetch := vrLoads i (@and_left (VrLoaded i) access raw);
+  let at := jwMeasured s port views;
+  let bytes := forall (m : SpMap), RyRam m -> JxSystem s m;
+  let any := forall (m : SpMap), JxSystem s (fun (a : Nat) => srByte (m a));
+  let B := forall (m : SpMap), RyRam m -> JwSystem s m;
+  let A := forall (m : SpMap), JwSystem s (fun (a : Nat) => srByte (m a));
+  jet (JwInstalled s) (fun (all : JxAll i jmAll) (rest : And JxEvidence (And bytes any)) =>
+    let systems := @and_right JxEvidence (And bytes any) rest;
+    let watch := @and_left (HqWatch vrFetch) JxRestored (@and_left JxEvidence (And bytes any) rest);
+    let use := jwSystem s all route at fetch (@and_right KjSafety KrVerify law) (qmTop s port) watch;
+    @and_intro KjSafety (And (JqAt l) (And (JvRoute jmAll jmAll) (And B A)))
+      (@and_left KjSafety KrVerify law) (@and_intro (JqAt l) (And (JvRoute jmAll jmAll) (And B A)) at
+      (@and_intro (JvRoute jmAll jmAll) (And B A) route (@and_intro B A
+        (fun (m : SpMap) (h : RyRam m) => use m (@and_left bytes any systems m h))
+        (fun (m : SpMap) => use (fun (a : Nat) => srByte (m a)) (@and_right bytes any systems m))))))

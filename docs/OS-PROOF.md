@@ -289,8 +289,8 @@ For a valid entry with a Boolean return:
   value, the address changed or a specific byte of this slot was overwritten,
   with the earliest writing operation identified. With intact code, an
   immediately following matching comparison executes its four steps with
-  the recorded condition and destination. A non-adjacent consumer still
-  requires evidence that control reached it and the word it reads is current.
+  the recorded condition and destination. The stronger consumer theorem
+  below also covers all the delayed and forwarding cases.
 * After **nonempty success**, at every horizon from the return on, choose
   any contained, positive-width access in the requested direction and any
   public root selector. The [current verdict](../scripts/kernel/access/QuartzSpec.form)
@@ -309,6 +309,98 @@ that every caller uses the correct result on every path, or that every
 later operand is in a requested span. The source and model inventory checks
 are part of the build; they are not a proof that an arbitrary source program
 was compiled correctly.
+
+## The issued operation after a check
+
+The [consumer theorem](../scripts/kernel/access/InstalledJetway.form)
+uses the linked raw CR3-write and return sites and a device model that
+implements them. It uses the actual spill from the same first exit, not a
+second witness that the caller eventually received the same Boolean.
+Besides an earlier text change, the measured paths are:
+
+* 334 adjacent comparisons. Each executes the reload, literal, comparison
+  and branch with the recorded polarity and ordinal destination.
+* `fsMeta` saves another word first. The two eight-byte slots are proved
+  disjoint even for a wrapping slot address. `ptySet` jumps into a shared
+  comparison. `pollBuffer` returns the value; the return model includes
+  termination, successful resumption and a saved-IP mismatch fault.
+* `cloneCall` calls `kSwitch` first. The two caller instructions, two raw
+  steps and comparison operate on the updated state. Rather than assuming
+  a fresh stack, [the proof](../scripts/kernel/access/JetwayBase.form) shows
+  either a comparison with the original Boolean or a changed word, overlap
+  with the intervening push and an identified write to a changed byte.
+
+For a nonempty success, [the continuation](../scripts/kernel/access/KiteBase.form)
+keeps the original base, extent and mode. At **every** later tick on the
+unrestricted run it examines the descriptor selected by the RAM-fetch
+interpreter, including separate source and destination widths. An empty
+side needs no bytes. A positive-width side entirely outside the user
+interval still has the stock check. For one touching the interval, even
+from below, [the additional test](../scripts/kernel/access/KnotBase.form)
+requires the **entire** side to fit and the direction to be allowed. A
+write approval can serve a read, not vice versa. A grant also requires
+current translation evidence. A refusal identifies a failing operand:
+outside the extent, wrong direction, current denial despite a suitable
+extent and direction, or a stock denial for a non-user transfer.
+
+For example, for any base the [extent law](../scripts/kernel/access/KeelSafety.form)
+accepts an eight-byte read at offset 8 in a 16-byte allowance. At offset
+9 it rejects the read; index 7 of the read is the first byte outside. No
+claim about current mapping follows from the extent law alone.
+
+[For each horizon](../scripts/kernel/access/KeepRun.form), a comparison
+run starting at the return applies this check **and** the stock policy.
+Its prefixes agree with the original run through the first failing issue's
+pre-state, and that issue aborts in the comparison run. This is a
+check against **one** approval, not a claim that the program must use it
+for all future operations. A later transfer may have a different approval.
+The additional check is not a runtime interposer in the guest.
+
+## Which earlier check authorized this operand?
+
+[The installed history law](../scripts/kernel/access/InstalledKeep.form)
+considers **all** earlier entries to the guard on the same unrestricted
+boot, not only a selected call or a supplied list. Its conclusions hold
+for every horizon, whether or not the next request passes. It uses the
+single-CPU device and interrupt assumptions of the guard proof above.
+
+* [Entry and completion](../scripts/kernel/access/KivaBase.form) check the
+  active PC, return stack, ABI, nonempty range and original text. They
+  check the allocator precondition at actual take sites before the first
+  exit, not a guessed success bit. The proof identifies the first exit,
+  a return value of one and the guard's real positive page evidence.
+* [The lookup](../scripts/kernel/access/KeysBase.form) chooses the greatest
+  matching entry tick strictly before use. The return must have occurred by
+  use. The saved mode and half-open extent must authorize the **whole**
+  operand. The source and destination can have different witnesses. If
+  no match exists, every proposed entry, return and use time satisfying
+  those tests is excluded. This is not a test of lexical scope, tenant
+  identity or intent; a matching permission is not consumed by a use.
+* [The pin check](../scripts/kernel/access/KiltBase.form) concerns every
+  byte in that operand. It relates actual positive pre- or post-fill
+  PTE reads to the root, slot and word at return. All three must still
+  agree at **every** tick from return through use. The proof relates the
+  frame and every within-page offset. Even without a pin, the
+  [page result](../scripts/kernel/access/KeenBase.form) locates the first
+  observed disagreement, including one later undone. A root change is
+  distinguished from a changed walk or leaf with an identified RAM write.
+* [At each issue](../scripts/kernel/access/KeywayBase.form) the stock
+  policy still applies. A positive side intersecting user space needs
+  the additional witness above. [A clocked replay](../scripts/kernel/access/KeystoneBase.form)
+  has the same charged histories as both unrestricted and stock execution
+  through the first refusal's pre-state. On refusal the checked execution
+  stops, preserving the machine state. Later horizons keep that first index.
+* [On any unrestricted segment](../scripts/kernel/access/KestrelBase.form),
+  if a user RAM byte differs between endpoints, the proof identifies
+  its first changing tick and the real write operand. Either that side
+  has a complete write authorization including that byte, or that issue
+  would be refused. [Without a write authorization](../scripts/kernel/access/KestrelLock.form)
+  for the byte, its value in the clocked replay equals its boot value.
+  A change on the unrestricted run then forces a refusal before the horizon.
+
+The distinction matters: this is **not** a proof that the unrestricted
+machine always passes the checks. Nor does the modeled RAM address alone
+establish a physical x86 alias or DMA isolation result.
 
 ## How the conclusion is checked
 

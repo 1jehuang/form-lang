@@ -1,0 +1,55 @@
+import KeystoneFirst
+import KeystoneAbsorb
+import KeystoneSame
+import KeystoneStop
+import KeystoneHalt
+import KeystoneStock
+import KeystoneEdge
+import KeystoneClean
+
+# Exact successful cut, including the last equal *state*. The attempted
+# instruction at the cut is excluded from the equal histories on refusal.
+def KwExact (s : SpStep) (g : Nat -> SpStep) (c : SpConfig) (f : Nat -> Bit) (n j : Nat) : Prop :=
+  And (KwLeast f n j) (And (KwSame s g c j)
+    (And (And (Eq Nat j n -> KwClear f n) (KwClear f n -> Eq Nat j n))
+      (Lt j n -> And (GvAbort (gvAfter s c j) (shFinal (kwRun g c n)))
+        (forall (m : Nat), Lt j m -> Eq Nat (kwFind f m) j))))
+
+theorem kwExact (s : SpStep) (g : Nat -> SpStep) (c : SpConfig) (f : Nat -> Bit)
+    (edge : KwEdge s g c f) (active : forall (i : Nat), GcActive (g i)) (n : Nat) :
+    KwExact s g c f n (kwFind f n) by term
+  let j := kwFind f n;
+  let first := kwFindOk f n;
+  let x := @and_right (Le j n) (And (KwClear f j) (Lt j n -> Same (f j) no)) first;
+  let clear := @and_left (KwClear f j) (Lt j n -> Same (f j) no) x;
+  let same := kwSame s g c f edge j clear;
+  let u := gvAfter s c j;
+  let A := And (Eq Nat j n -> KwClear f n) (KwClear f n -> Eq Nat j n);
+  let B := GvAbort u (shFinal (kwRun g c n));
+  let T := forall (m : Nat), Lt j m -> Eq Nat (kwFind f m) j;
+  let fail := Lt j n -> And B T;
+  @and_intro (KwLeast f n j) (And (KwSame s g c j) (And A fail)) first
+    (@and_intro (KwSame s g c j) (And A fail) same
+      (@and_intro A fail (kwIff f n j first) (fun (bad : Lt j n) =>
+        let noJ := @and_right (KwClear f j) (Lt j n -> Same (f j) no) x bad;
+        let stopped := @and_right (Holds (f j) -> Eq SpTick (g j u) (s u))
+          (Same (f j) no -> GvStopped u (g j u)) (edge j) noJ;
+        let at := kwAbort s g c j (same j (le_refl j)) stopped (active j);
+        @and_intro B T (kwHalt g c active (succ j) u at n bad)
+          (fun (m : Nat) => kwKeep f n j first bad m (kwFind f m) (kwFindOk f m)))))
+
+def KwLaw (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig) (n : Nat) : Prop :=
+  let s := jpStep d dev send;
+  let f := kwJudge d l dev send boot;
+  let j := kwFind f n;
+  And (KwExact s (kwSteps d l dev send boot) boot f n j) (KwStock d l dev send boot j)
+
+theorem kwLaw (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig) (n : Nat) : KwLaw d l dev send boot n by term
+  let s := jpStep d dev send;
+  let f := kwJudge d l dev send boot;
+  let g := kwSteps d l dev send boot;
+  let j := kwFind f n;
+  let x := @and_right (Le j n) (And (KwClear f j) (Lt j n -> Same (f j) no)) (kwFindOk f n);
+  @and_intro (KwExact s g boot f n j) (KwStock d l dev send boot j)
+    (kwExact s g boot f (kwEdge d l dev send boot) (kwActive d l dev send boot) n)
+    (kwStock d l dev send boot j (@and_left (KwClear f j) (Lt j n -> Same (f j) no) x))

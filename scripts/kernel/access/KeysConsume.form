@@ -1,0 +1,41 @@
+import KeysCurrent
+import KeysProof
+
+theorem ksConsume (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (input : KsInputs d l plan dev send boot) : KsConsume d l plan dev send boot by term
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let bound := Le (add gePC (sySize l)) asFloor;
+  let watch := forall (v : SpConfig), HkWatch s probe v;
+  let calls := QjCalls d l plan dev send boot;
+  let avail := @and_right bound (And watch calls) input;
+  fun (h : Nat) (dir : Bit) (a k : Nat) (pos : Lt zero k) =>
+    let f := ksTry l s boot h dir a k;
+    let u := gvAfter s boot h;
+    let stock := fun (x : SpConfig) => Holds (guPermit l kvRoot x dir a k);
+    let exists := KsSeen l s boot h dir a k;
+    let empty := KsOver l s boot h dir a k;
+    let get := @and_left (Holds (ksAny f h) -> exists) (Same (ksAny f h) no -> empty) (ksLaw l s boot h dir a k);
+    let ticket := KvTicket d l plan dev send boot;
+    let ok := fun (c v : SpConfig) (t i : Nat) => KsCurrent l s probe c v t i dir a k;
+    fun (actual : stock u) (hit : Holds (ksAny f h)) (P : Prop) (out : forall (n t i : Nat),
+        let c := gvAfter s boot n;
+        let e := gvAfter s c t;
+        KsLast f h n -> Eq Nat h (add (add i t) n) -> Eq SpConfig (gvAfter s boot (add t n)) e ->
+        Eq SpConfig u (gvAfter s e i) -> ticket n t c -> ok c u t i -> P) =>
+      get hit P (fun (n t i : Nat) (last : KsLast f h n) (eq : Eq Nat h (add (add i t) n))
+          (fit : KsFits l s boot (gvAfter s boot n) t i dir a k) =>
+        let c := gvAfter s boot n;
+        let e := gvAfter s c t;
+        let v := gvAfter s e i;
+        let pair := ksAfter s boot h n t i eq;
+        let before := Eq SpConfig (gvAfter s boot (add t n)) e;
+        let later := Eq SpConfig u v;
+        let when := @and_right before later pair;
+        let proof := @and_left (Holds (kvProof l s boot c t)) (KvStop s c t) (ksSlot l s boot c t i dir a k fit);
+        let origin := kvTicket d l plan dev send boot n t c (@and_right watch calls avail) (refl SpConfig c) proof;
+        let end := gvAfter s c (add i t);
+        let now := @eq_trans SpConfig end v u (ksUseTime s c t i) (@eq_symm SpConfig u v when);
+        let paid := ksPaid d l plan dev send boot n t i c dir a k (@and_left bound (And watch calls) input)
+          (@and_left watch calls avail) origin fit pos (@eq_symm SpConfig end u now stock actual);
+        out n t i last eq (@and_left before later pair) when origin (now (fun (x : SpConfig) => ok c x t i) paid))

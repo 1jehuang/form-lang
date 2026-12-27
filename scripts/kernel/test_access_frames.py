@@ -11,6 +11,12 @@ ACCESS = ROOT / 'scripts/kernel/access'
 # so the binder itself must enforce the exact syntactic wiring.
 COMMON = '''def Slab : Prop := forall (P : Prop), P -> P
 def ftId (P : Prop) (p : P) : P := p
+def jmAll : Slab := ftId
+def JvRoute (a b : Slab) : Prop := Slab
+def KcBundle : Prop := Slab
+def KrBundle : Prop := Slab
+def KcInstalled (a : Slab) : Prop := Slab
+def JwInstalled (a : Slab) : Prop := Slab
 def slabPair (a b : Slab) : Slab := a
 def GePort (a : Slab) : Prop := Slab
 def WholeKernel (a : Slab) : Prop := Slab
@@ -52,11 +58,20 @@ PIECES = (
     ('Hoist', 'hoist', 'installedHoist', 'VrExtent a -> VrInstalled a -> WvInstalled a -> ', 'HqInstalled'),
     ('Quartz', 'quartz', 'installedQuartz', 'HqInstalled a -> ', 'QjInstalled'),
     ('Jet', 'jet', 'installedJet', 'EwInstalled a -> JxViews a -> VrInstalled a -> HqInstalled a -> QjInstalled a -> ', 'JxInstalled'),
+    ('Routes', 'links', 'jvCovered', '', 'JvRoute jmAll jmAll'),
+    ('Kite', 'law', 'krBundle', '', 'KrBundle'),
+    ('Jetway', 'way', 'installedJetway', 'WzLeaf a -> VrInstalled a -> JxInstalled a -> JvRoute jmAll jmAll -> KrBundle -> ', 'JwInstalled'),
+    ('Kestrel', 'keys', 'kcBundle', '', 'KcBundle'),
+    ('Keep', 'keep', 'installedKeep', 'HqInstalled a -> QjInstalled a -> KcBundle -> ', 'KcInstalled'),
     ('Bridge', 'bridge', 'installedHandoff', 'EfStarted a -> WdInstalled a -> ', 'WkBegan'),
 )
 FUNCTIONS = {}
 DOMAINS = ''
 for job, arg, name, extra, result in PIECES:
+    if job in ('Routes', 'Kite', 'Kestrel'):
+        DOMAINS += f'  ({arg} : {result})\n'
+        FUNCTIONS[job] = f'theorem {name} : {result} := ftId\n'
+        continue
     domain = f'forall (a : Slab), GePort a -> {extra}{result} a'
     DOMAINS += f'  ({arg} : {domain})\n'
     more = ''.join(f' ({v} : {ty})' for v, ty in zip('wxyzq', extra.split(' -> ')[:-1]))
@@ -221,6 +236,94 @@ class AccessFrames(unittest.TestCase):
                 self.check_job('Jade', COMMON + body)
                 self.bind('wrong caller application')
 
+    def test_routes(self):
+        for job in ('Routes', 'Jetway'):
+            i = JOBS.index(job)
+            duplicate = JOBS[:i+1] + JOBS[i:]
+            self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+                         *(j + '.shape' for j in duplicate), reject='expected ' + JOBS[i+1])
+            source = FUNCTIONS[job]
+            self.check_job(job, COMMON.replace('jmAll : Slab := ftId', 'jmAll : Slab := (ftId Slab ftId)') + source)
+            self.bind('incompatible declaration jmAll')
+            for target in ('ftId jmAll', 'jmAll ftId'):
+                self.check_job(job, COMMON + source.replace('jmAll jmAll', target))
+                self.bind('wrong kernel type ' + ('jvCovered' if job == 'Routes' else 'installedJetway'))
+            self.check_job(job, COMMON + source)
+        self.check_job('Routes', COMMON + FUNCTIONS['Routes'].replace('jvCovered :', 'jvCovered (a : Slab) :'))
+        self.bind('wrong kernel type jvCovered')
+
+    def test_keep_jobs(self):
+        i = JOBS.index('Kestrel')
+        for middle, expected in [
+            (('Keep', 'Kestrel', 'Bridge'), 'Kestrel'),
+            (('Kestrel', 'Bridge', 'Keep'), 'Keep'),
+            (('Kestrel', 'Kestrel', 'Keep', 'Bridge'), 'Keep'),
+            (('Kestrel', 'Keep', 'Keep', 'Bridge'), 'Bridge'),
+        ]:
+            with self.subTest(middle=middle):
+                jobs = JOBS[:i] + middle + JOBS[i+3:]
+                self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+                             *(j + '.shape' for j in jobs), reject='expected ' + expected)
+
+    def test_keep(self):
+        stale = COMMON.replace('KcBundle : Prop := Slab', 'KcBundle : Prop := JvRoute jmAll jmAll')
+        for job in ('Kestrel', 'Keep'):
+            self.check_job(job, stale + FUNCTIONS[job])
+            self.bind('incompatible declaration KcBundle')
+            self.check_job(job, COMMON + FUNCTIONS[job])
+        source = FUNCTIONS['Kestrel']
+        for mutation in (source.replace('theorem', 'def'), source.replace('KcBundle', 'KrBundle'),
+                         source.replace('kcBundle :', 'kcBundle (a : Slab) :')):
+            self.check_job('Kestrel', COMMON + mutation)
+            self.bind('wrong kernel type kcBundle')
+        self.check_job('Kestrel', COMMON + source)
+        source = FUNCTIONS['Keep']
+        for pred in ('GePort', 'HqInstalled', 'QjInstalled', 'KcInstalled'):
+            self.check_job('Keep', COMMON + source.replace(pred + ' a', pred + ' ftId'))
+            self.bind('wrong kernel type installedKeep')
+        self.check_job('Keep', COMMON + source.replace('HqInstalled a) (x : QjInstalled a',
+                                                      'QjInstalled a) (x : HqInstalled a'))
+        self.bind('wrong kernel type installedKeep')
+
+    def test_kite_jobs(self):
+        i = JOBS.index('Kite')
+        for middle, expected in [
+            (('Routes', 'Jetway'), 'Kite'),
+            (('Routes', 'Kite', 'Kite', 'Jetway'), 'Jetway'),
+            (('Kite', 'Routes', 'Jetway'), 'Routes'),
+            (('Routes', 'Jetway', 'Kite'), 'Kite'),
+            (('Jetway', 'Routes', 'Kite'), 'Routes'),
+        ]:
+            with self.subTest(middle=middle):
+                jobs = JOBS[:i-1] + middle + JOBS[i+2:]
+                self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+                             *(j + '.shape' for j in jobs), reject='expected ' + expected)
+
+    def test_kite(self):
+        source = FUNCTIONS['Kite']
+        stale = COMMON.replace('KrBundle : Prop := Slab', 'KrBundle : Prop := JvRoute jmAll jmAll')
+        self.check_job('Kite', stale + source)
+        self.bind('incompatible declaration KrBundle')
+        for mutation in (source.replace('theorem', 'def'), source.replace('KrBundle', 'Slab'),
+                         source.replace('krBundle :', 'krBundle (a : Slab) :')):
+            self.check_job('Kite', COMMON + mutation)
+            self.bind('wrong kernel type krBundle')
+        self.check_job('Kite', COMMON + source)
+        self.check_job('Whole', COMMON + source.replace(':= ftId', ':= ftId Slab ftId') + self.whole)
+        self.bind('incompatible declaration krBundle')
+
+    def test_jetway(self):
+        source = FUNCTIONS['Jetway']
+        self.check_job('Jetway', COMMON + source.replace('(z : JvRoute jmAll jmAll) (q : KrBundle)',
+                                                         '(q : KrBundle) (z : JvRoute jmAll jmAll)'))
+        self.bind('wrong kernel type installedJetway')
+        for pred in ('GePort', 'WzLeaf', 'VrInstalled', 'JxInstalled', 'JwInstalled'):
+            self.check_job('Jetway', COMMON + source.replace(pred + ' a', pred + ' ftId'))
+            self.bind('wrong kernel type installedJetway')
+        self.check_job('Jetway', COMMON + source.replace('VrInstalled a) (y : JxInstalled a',
+                                                         'JxInstalled a) (y : VrInstalled a'))
+        self.bind('wrong kernel type installedJetway')
+
     def test_jet(self):
         source = FUNCTIONS['Jet']
         for pred in ('GePort', 'EwInstalled', 'JxViews', 'VrInstalled', 'HqInstalled', 'QjInstalled', 'JxInstalled'):
@@ -348,8 +451,8 @@ class AccessFrames(unittest.TestCase):
             self.check_job(job, COMMON + FUNCTIONS[job])
             # An identically typed global cannot replace the local argument.
             impostor = FUNCTIONS[job].replace(name, 'ftOther')
-            spine = 'guard chart trail fleet flight crate dock draw wash spring bend brook bay wave hoist quartz jet bridge'
-            body = self.os.replace(spine, spine.replace(arg, 'ftOther'))
+            spine = 'guard chart trail fleet flight crate dock draw wash spring bend brook bay wave hoist quartz jet links law way keys keep bridge'
+            body = self.os.replace(spine, ' '.join('ftOther' if word == arg else word for word in spine.split()))
             self.check_job('Whole', COMMON + PORT + JOIN + impostor + body)
             self.bind('wrong OS application spine')
             binder = next(line for line in DOMAINS.splitlines() if f'({arg} :' in line)
@@ -412,6 +515,22 @@ class AccessFrames(unittest.TestCase):
 
     def test_join(self):
         for old, new, reason in [
+            ('way keys keep', 'way law keep', 'wrong OS application spine'),
+            ('keys : KcBundle', 'keys : KrBundle', 'wrong OS type'),
+            ('keys : KcBundle', 'keys : KrBundle', 'wrong OS application type'),
+            ('KcBundle -> KcInstalled a', 'KcBundle -> KcInstalled ftId', 'wrong OS type'),
+            ('KcBundle -> KcInstalled a', 'KcBundle -> KcInstalled ftId', 'wrong OS application type'),
+            ('links law way', 'law links way', 'wrong OS application spine'),
+            ('links law way', 'links links way', 'wrong OS application spine'),
+            ('law : KrBundle', 'law : Slab', 'wrong OS type'),
+            ('law : KrBundle', 'law : Slab', 'wrong OS application type'),
+            ('JvRoute jmAll jmAll -> KrBundle', 'KrBundle -> JvRoute jmAll jmAll', 'wrong OS application type'),
+            ('KrBundle -> JwInstalled', 'Slab -> JwInstalled', 'wrong OS type'),
+            ('jet links law way', 'jet callers law way', 'wrong OS application spine'),
+            ('links : JvRoute jmAll jmAll', 'links : JvRoute jmAll ftId', 'wrong OS type'),
+            ('links : JvRoute jmAll jmAll', 'links : JvRoute ftId jmAll', 'wrong OS application type'),
+            ('JxInstalled a -> JvRoute jmAll jmAll', 'JxInstalled a -> JvRoute jmAll ftId', 'wrong OS application type'),
+            ('JwInstalled a', 'JwInstalled ftId', 'wrong OS type'),
             ('grammar callers', 'callers grammar', 'wrong OS application spine'),
             ('callers : JxViews', 'callers : VrExtent', 'wrong OS application type'),
             ('j : JxViews a', 'j : JxViews ftId', 'wrong OS type'),
@@ -425,7 +544,7 @@ class AccessFrames(unittest.TestCase):
             ('crate dock', 'crate (fun (a : Slab) (p : GePort a) (x : DjLeaf a) (y : TpLeaf a) (z : DjPrepared a) => dock a p y x z)', 'wrong OS application spine'),
             ('dock draw', 'dock (fun (a : Slab) (p : GePort a) (x : DjInstalled a) (y : FbInstalled a) => draw a p y x)', 'wrong OS application spine'),
             ('fleet flight', 'fleet (fun (a : Slab) (p : GePort a) (x : FlInstalled a) (y : TrInstalled a) => flight a p y x)', 'wrong OS application spine'),
-            ('flight crate dock draw wash spring bend brook bay wave hoist quartz jet bridge', 'flight crate dock draw wash spring bend brook bay wave hoist quartz jet (fun (a : Slab) (p : GePort a) (x : EfStarted a) (y : WdInstalled a) => bridge a p y x)', 'wrong OS application spine'),
+            ('flight crate dock draw wash spring bend brook bay wave hoist quartz jet links law way keys keep bridge', 'flight crate dock draw wash spring bend brook bay wave hoist quartz jet links law way keys keep (fun (a : Slab) (p : GePort a) (x : EfStarted a) (y : WdInstalled a) => bridge a p y x)', 'wrong OS application spine'),
             ('chart trail', 'trail chart', 'wrong OS application spine'),
             ('guard chart', 'guard guard', 'wrong OS application spine'),
             ('book cuts grammar', 'grammar cuts book', 'wrong OS application spine'),
@@ -438,17 +557,17 @@ class AccessFrames(unittest.TestCase):
             ('BnLeaf a', 'BnLeaf ftId', 'wrong OS application type'),
             ('kernel reset', 'reset kernel', 'wrong OS application spine'),
             ('wash spring', 'spring wash', 'wrong OS application spine'),
-            ('wave hoist quartz jet bridge', 'bridge hoist quartz jet wave', 'wrong OS application spine'),
+            ('wave hoist quartz jet links law way keys keep bridge', 'bridge hoist quartz jet links law way keys keep wave', 'wrong OS application spine'),
             ('wave hoist', 'wave (fun (a : Slab) (p : GePort a) (x : VrExtent a) (y : VrInstalled a) (z : WvInstalled a) => hoist a p y x z)', 'wrong OS application spine'),
             ('VrExtent a -> VrInstalled a -> WvInstalled a', 'VrInstalled a -> VrExtent a -> WvInstalled a', 'wrong OS application type'),
-            ('quartz jet bridge', 'spring jet bridge', 'wrong OS application spine'),
+            ('quartz jet links law way keys keep bridge', 'spring jet links law way keys keep bridge', 'wrong OS application spine'),
             ('HqInstalled a -> QjInstalled a', 'WvInstalled a -> QjInstalled a', 'wrong OS application type'),
             ('HqInstalled a -> QjInstalled a', 'HqInstalled ftId -> QjInstalled a', 'wrong OS type'),
             ('QjInstalled a', 'QjInstalled ftId', 'wrong OS application type'),
             ('QjInstalled a', 'QjInstalled ftId', 'wrong OS type'),
             ('HqInstalled a', 'HqInstalled ftId', 'wrong OS application type'),
             ('HqInstalled a', 'HqInstalled ftId', 'wrong OS type'),
-            ('wave hoist quartz jet bridge', 'wave trail quartz jet bridge', 'wrong OS application spine'),
+            ('wave hoist quartz jet links law way keys keep bridge', 'wave trail quartz jet links law way keys keep bridge', 'wrong OS application spine'),
             ('draw wash spring bend brook bay wave', 'wave wash spring bend brook bay draw', 'wrong OS application spine'),
             (' port\n    book', ' book\n    port', 'wrong OS application spine'),
             (f'port : GePort {TREE}', 'port : GePort ' + TREE.replace('u0 u1', 'u1 u0'), 'wrong OS application type'),

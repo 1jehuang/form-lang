@@ -1,0 +1,42 @@
+import KiltProof
+import KeelConverse
+
+# Search all earlier entry ticks. Age, exit, remaining life and the
+# covered side of the actual issue are data, not assumed witnesses.
+def ksAny (f : Nat -> Bit) : Nat -> Bit := natRec (fun (k : Nat) => Bit) no
+  (fun (j : Nat) (past : Bit) => orB (f j) past)
+def ksCover (c : SpConfig) (dir : Bit) (a k : Nat) : Bit :=
+  let r := kvRegs c;
+  kjCover (ryWrite r) (r four) (r three) dir a k
+def ksStamp (l : SiImage) (s : SpStep) (boot c : SpConfig) (t i : Nat) (dir : Bit) (a k : Nat) : Bit :=
+  andB (kvProof l s boot c t) (andB (ksCover c dir a k) (klPins s c t i a k))
+def ksAge (s : SpStep) (boot : SpConfig) (h n : Nat) : Nat :=
+  vsScan s qzIn (natSub h n) (gvAfter s boot n)
+def ksTry (l : SiImage) (s : SpStep) (boot : SpConfig) (h : Nat) (dir : Bit) (a k n : Nat) : Bit :=
+  let t := ksAge s boot h n;
+  ksStamp l s boot (gvAfter s boot n) t (natSub (natSub h n) t) dir a k
+def ksSeek (l : SiImage) (s : SpStep) (boot : SpConfig) (h : Nat) (dir : Bit) (a k : Nat) : Bit :=
+  ksAny (ksTry l s boot h dir a k) h
+
+def KsInside (c : SpConfig) (dir : Bit) (a k : Nat) : Prop :=
+  let r := kvRegs c;
+  KjInside (ryWrite r) (r four) (r three) dir a k
+
+def KsFits (l : SiImage) (s : SpStep) (boot c : SpConfig) (t i : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  And (And (KvEntry (siIp gePC l) c) (KvLocal l s boot c t))
+    (And (KsInside c dir a k) (Holds (klPins s c t i a k)))
+
+def KsOver (l : SiImage) (s : SpStep) (boot : SpConfig) (h : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  forall (n t i : Nat), Lt n h -> Eq Nat h (add (add i t) n) ->
+    KsFits l s boot (gvAfter s boot n) t i dir a k -> Falsity
+
+def KsLast (f : Nat -> Bit) (h n : Nat) : Prop :=
+  And (Lt n h) (And (Holds (f n)) (forall (j : Nat), Lt n j -> Lt j h -> Same (f j) no))
+
+def KsSeen (l : SiImage) (s : SpStep) (boot : SpConfig) (h : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  forall (P : Prop), (forall (n t i : Nat), KsLast (ksTry l s boot h dir a k) h n ->
+    Eq Nat h (add (add i t) n) -> KsFits l s boot (gvAfter s boot n) t i dir a k -> P) -> P
+
+def KsLaw (l : SiImage) (s : SpStep) (boot : SpConfig) (h : Nat) (dir : Bit) (a k : Nat) : Prop :=
+  let test := ksSeek l s boot h dir a k;
+  And (Holds test -> KsSeen l s boot h dir a k) (Same test no -> KsOver l s boot h dir a k)
