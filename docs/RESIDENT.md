@@ -81,6 +81,10 @@ proof limitations and deliberately dishonest service tests.
 
 ### Tenant streams
 
+For trusted internal Jcode jobs use the [dedicated worker](../scripts/kernel/tenant/WORKER.md).
+`form-os worker JCODE VOLUME` launches a separate KVM VM for each account.
+The paired scheduler below is not the worker isolation boundary.
+
 **Ordinary mode** runs one job. The image, task, CPU and device options
 below extend that job, not the paired interface. **`form-kernel --pair`**
 selects direct KVM with one vCPU and two banks for the same public job.

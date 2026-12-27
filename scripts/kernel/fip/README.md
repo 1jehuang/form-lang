@@ -33,7 +33,12 @@ The normal publisher checks that combination before installing the adapter
 last. `check` verifies consistency with the installed adapter, not a signature,
 a new proof run or protection from someone who can replace the adapter too.
 
-Pass VM options **before** the command. Use `--kvm` or `--tcg` to require a
+For a trusted internal Jcode job use
+[`form-os worker JCODE VOLUME`](../tenant/WORKER.md). It uses live private
+pipes and one ordinary KVM VM per account, not a FIP group. It accepts no
+VM options. `worker` is reserved, not an installable program name.
+
+For the batch modes pass VM options **before** the command. Use `--kvm` or `--tcg` to require a
 backend, `--memory 256` for 256 MiB and `--help` for other limits. Piped
 or redirected stdin is captured before boot. On a terminal use `--stdin`
 and end input with EOF. This is batch I/O, not a live device connection.
