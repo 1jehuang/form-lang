@@ -13,10 +13,10 @@ import sys
 import tempfile
 
 if __package__:
-    from . import platform_io
+    from . import desktop, platform_io
     from . import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 else:
-    import platform_io
+    import desktop, platform_io
     import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 
 # The guest comparison is not an installability verdict. These limits hold
@@ -577,9 +577,35 @@ def _observer(work, pkg, name):
     return files, parse
 
 
+def rendering(data, signature):
+    """The caller must have read its pixels before reporting a successful exit."""
+    lines = normalize(data).split(b'\n')
+    records = [line for line in lines if line.startswith((b'WAYLAND', b'X11', b'DESKTOP',
+                                                        b'FORM CONTROL DONE'))]
+    expected = [signature, b'DESKTOP status=0', b'FORM CONTROL DONE']
+    if records != expected or b'\n'.join(expected) + b'\n' not in normalize(data):
+        raise ValueError(f'incomplete desktop observation: {records!r}')
+    return {'pixels': 2048 if signature == desktop.WAYLAND else 768,
+            'receipt': signature.decode('ascii')}
+
+
+DESKTOP = {
+    'wayland': (desktop.wayland, desktop.WAYLAND),
+    'x11': (desktop.x11, desktop.X11),
+}
+
+
+def _desktop(work, name):
+    build, signature = DESKTOP[name]
+    stage = work / name
+    stage.mkdir()
+    return build(stage), lambda data: rendering(data, signature)
+
+
 def _inputs(work, pkg):
     loader, flat = _images(work, pkg)
     cases = {name: _observer(work, pkg, name) for name in PROBES}
+    cases.update({name: _desktop(work, name) for name in DESKTOP})
     arch = arch_userspace.files()
     cases['arch'] = ({'/init': ARCH_INIT, **arch}, shell)
     cases['links'] = (link_files(arch), links)
@@ -642,6 +668,9 @@ def check(work, pkg):
             got = parse(out)
             if name in PROBES:
                 failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
+            elif name in DESKTOP:
+                if got != want or err:
+                    failures.append(f'{name}: desktop mismatch or unexpected diagnostic {err[-240:]!r}')
             elif name in ('links', 'hardlinks'):
                 failures.extend(f'{name}.{k}: Linux={want[k]} Form={got[k]}' for k in want if want[k] != got[k])
             elif (want['uid'], want['systemd']) != (got['uid'], got['systemd']):

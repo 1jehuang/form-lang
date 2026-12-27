@@ -60,6 +60,27 @@ after the final link. For the negative tests run
 module while retaining the approved plans, and change the first instruction
 of the linked image independently. Only the specific proof failures count.
 
+## Desktop processes in both guests
+
+The normal comparison boots two additional, separate archives on each
+kernel. Both require pixel readback, a successful program exit and a
+single ordered completion record. Neither connects to an existing display.
+
+* **Wayland:** a client and a minimal compositor in separate processes use
+  the packaged client/server libraries. The client creates a memfd after
+  fork, transfers it over the Unix socket, commits a shared-memory buffer
+  and waits for release and a frame callback. The server checks all 2,048
+  pixels of a 64×32 Pixman rendering.
+* **X11:** the packaged Xvfb runs on a private 320×200, 24-bit screen with
+  TCP and GLX disabled. After the server signals readiness, a libxcb client
+  creates a window, paints two rectangles and checks all 768 pixels of the
+  32×24 window. The tester supplies public US keyboard definitions only.
+
+These are software renderers, not evidence of accelerated display output,
+a full desktop session, working input hardware or general compatibility.
+Building these guests requires Clang and Arch packages `wayland`, `pixman`,
+`libxcb`, `xorg-server-xvfb`, `xorg-xkbcomp` and `xkeyboard-config`.
+
 ## Reproduce without a host reboot
 
 From a trusted checkout on x86-64 Arch, as an ordinary user:

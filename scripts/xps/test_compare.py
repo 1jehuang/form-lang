@@ -158,6 +158,20 @@ class Receipts(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare.sockets(bad)
 
+    def test_desktop(self):
+        for name, count in [('wayland', 2048), ('x11', 768)]:
+            signature = compare.DESKTOP[name][1]
+            end = b'\nDESKTOP status=0\nFORM CONTROL DONE\n'
+            output = signature + end
+            parse = lambda data: compare.rendering(data, signature)
+            self.assertEqual(parse(b'Linux boot\r\n' + output.replace(b'\n', b'\r\n'))['pixels'], count)
+            for bad in (output[1:], output[:-1], output + output, output + signature,
+                        signature + b'\n' + output, end + signature, signature + b'\nother' + end,
+                        signature + b' stale' + end, signature + end.replace(b'=0', b'=1'),
+                        output.replace(str(count).encode(), str(count - 1).encode())):
+                with self.assertRaises(ValueError):
+                    parse(bad)
+
     def test_required_fields(self):
         done = b'FORM CONTROL DONE\n'
         for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE'),
