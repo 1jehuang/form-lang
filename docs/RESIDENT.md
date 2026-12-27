@@ -87,7 +87,7 @@ selects direct KVM with one vCPU and two banks for the same public job.
 It is not two independent VMs. Supply one command and public bindings.
 [Run](../scripts/kernel/Run.form) rejects another backend selector (even
 `--kvm` or a repeated `--pair`), `--stdin`, `--report`, `--trace`, `--root`,
-`--initramfs`, `--tasks`, `--cpus` and `--allow-tcp` in either
+`--initramfs`, `--tasks`, `--cpus`, `--scratch` and `--allow-tcp` in either
 order, even for `--tasks 64` or `--cpus 1`. There is no TCG fallback.
 
 **Paired volumes.** Supply `--volume` exactly twice: the first directory
@@ -201,10 +201,10 @@ mathematical declarations, top-level data and profile requirements. Refreshing
 source hashes alone cannot authorize a different plan or a weaker theorem.
 Every module must carry a named law. The compiler checks the whole set in one
 `--assembly-set` invocation rooted at `Entry.form`, including unused peers.
-The guest profile names **128 modules and 927 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
+The guest profile names **128 modules and 959 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
 uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
 [BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
-**48 modules and 122 law requirements**. These are counts of `module` and
+**48 modules and 123 law requirements**. These are counts of `module` and
 `law` rows, not counts of all proofs or of raw interfaces.
 Even a re-pinned v1 profile fails. [Entry](../scripts/kernel/Entry.form)
 declares `system implements Architecture`, while
@@ -837,6 +837,7 @@ full LTP run or a proof of compatibility.
 | `--output-bytes` | 67108864 | 1–1073741824 bytes of combined stdout and stderr payload, excluding monitor diagnostics |
 | `--tasks` | 64 | 1–256 live or unreaped task slots including threads; setting this option requires KVM |
 | `--cpus` | 1 | 1 or 2 vCPUs |
+| `--scratch` | none | One absolute path to a trusted, private host directory with 8 GiB available for disposable file growth. Ordinary KVM only. |
 | `--volume` | none | One absolute path to a private host directory (exactly two with `--pair`, see above); exposes a snapshot at `/persist`. The caller must own it and its mode must be exactly `0700`, otherwise the launcher exits 126 with `invalid supervisor or archive` |
 | `--allow-tcp` | none | Up to eight distinct numeric `IPv4:PORT` destinations for outbound TCP |
 
@@ -845,7 +846,45 @@ launcher rejects `--tcg` with any of these, in either option order. It never
 silently drops a limit or retries the job on an emulator. These values
 come from the launcher, not the program's environment or file archive.
 
-**Storage.** Use a dedicated, stable directory owned by the invoking user,
+**Disposable scratch.** For example, with a trusted directory on a filesystem
+supporting `O_TMPFILE`, `fallocate` and shared mappings:
+
+```sh
+scratch=$(mktemp -d)
+"$k" --kvm --scratch "$scratch" -- /bin/sh -c 'echo ephemeral > /tmp/item'
+rmdir "$scratch"
+```
+
+The directory and ancestors must be controlled by the operator, not the job.
+The launcher requires an absolute path but does **not** enforce ownership,
+permissions or absence of symlinks for this option. It does not import any
+host file. [Monitor](../scripts/kernel/Monitor.form) preallocates an unnamed
+8 GiB inode and registers a separate KVM slot at guest physical addresses
+`[8 GiB, 16 GiB)` before publishing the grant. Failure stops boot. Close and
+unmap on monitor exit dispose of the backing, not a secure-erasure guarantee.
+
+This is **not extra process RAM**. The [supervisor](../scripts/kernel/Rights.form)
+maps those frames supervisor-only and non-executable. On the ordinary growth
+path [fdResize](../scripts/kernel/Fd.form) charges the whole replacement extent,
+not just the difference. Truncation, deletion and replacement do not replenish
+the grant. Root `statfs` reports this remaining capacity. The first small
+allocation, metadata and private mapping copies still need RAM, and individual
+writable files are still limited to 64 MiB. Shared mappings of scratch data
+are refused. Without `--scratch` the RAM allocator remains in use.
+The [publication](../scripts/kernel/tenant/LaunchCutScratch.form) and
+[allocation](../scripts/kernel/ScratchLaw.form) laws rely on the host providing
+fresh zero-filled private backing, truthful Linux and KVM results, and serialized
+supervisor updates. They do not prove the host filesystem or KVM implementation.
+
+For programs inspecting their own image, a read-only open of `/proc/self/exe`
+can reopen the live regular file. [selfOpen](../scripts/kernel/ProcIdentity.form)
+checks the original name identity, not just the spelling. After replacement it
+returns `ENOENT` rather than opening a different file. This does not implement
+Linux's retention of a deleted executable. Exercise both interfaces with
+`python3 -B scripts/kernel/test_scratch.py` and the source-drift controls with
+`python3 -B scripts/kernel/test_scratch_contract.py`.
+
+**Persistent storage.** Use a dedicated, stable directory owned by the invoking user,
 mode `0700`, without symlinks in its path. Linux `openat2`, exclusive advisory
 locking, atomic same-directory replacement, and reliable file and directory
 `fsync` are required. The guest cannot name host files. The directory is
