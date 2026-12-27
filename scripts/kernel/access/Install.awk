@@ -1,4 +1,4 @@
-# Reconstruct Coverage's balanced cut from the inventory alone.
+# Reconstruct Coverage's balanced cut with the ordered, checked unit inventory.
 function fail() {
     print "access install: invalid unit inventory at line " NR > "/dev/stderr"
     failed=1
@@ -36,13 +36,23 @@ END {
     if (failed) exit 1
     if (!whole || count<2) fail()
     expr=tree(1,count)
-    # Both roots invoke imWhole0 with identical unit and proof arguments.
-    # Only the text protection theorem needs the total extent bound.
-    print "import BoundWhole"
+    # Same ordered leaves and balanced cut. Inline the imWhole0 proof
+    # in the loan root so its large argument list is elaborated only once.
+    # The caller has already matched BoundWhole and every page to the link.
     if (loans) {
+        print "import SystemAssembly"
+        while ((getline line < "BoundWhole.form")>0) {
+            if (line~/^import BoundSize[0-9]+$/) print line
+            if (line~/^  slabFinish [(]slabMerge /) {
+                if (body) fail()
+                body=substr(line,3)
+            }
+        }
+        if (close("BoundWhole.form")!=0 || !body) fail()
         print "import LoanInstalled"
         printf "theorem admittedLoans ("
     } else {
+        print "import BoundWhole"
         print "import KernelAdmission"
         dim=expr; gsub("slabPair","add",dim); gsub("u","octets",dim)
         print "theorem fitEnd : Le (add fitBase " dim ") asFloor :="
@@ -55,10 +65,14 @@ END {
         n=start[i]
         print "  (m" n " : SlabHas u" n " sites" n " octets" n ")"
     }
-    if (loans) print "  : LyInstalled " expr " :="
-    else print "  : KernelAdmission " expr " (alLit 0x10000c) :="
-    printf "  %s (imWhole0", (loans ? "lyAdmit" : "kiAdmit")
+    if (loans) {
+        print "  : LyInstalled " expr " :="
+        print "  lyAdmit (" body ")"
+        exit
+    }
+    print "  : KernelAdmission " expr " (alLit 0x10000c) :="
+    printf "  kiAdmit (imWhole0"
     for (i=1;i<=count;i++) printf " u%s",start[i]
     for (i=1;i<=count;i++) printf " m%s",start[i]
-    print (loans ? ")" : ") fitEnd")
+    print ") fitEnd"
 }

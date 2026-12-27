@@ -1,0 +1,98 @@
+import SystemHistory
+import KernelRam
+
+def WwAt (s : SpStep) (a : SpConfig) (n : Nat) (m : SpMap) : Prop :=
+  Eq SpMap (erRam (shFinal (spRun s n a))) m
+
+def WwWindow (s : SpStep) (a : SpConfig) (m n : SpMap) : Prop :=
+  And (WwAt s a three m) (And (WwAt s a four m) (And (WwAt s a five m) (WwAt s a six n)))
+
+# Index by elapsed ticks, retaining the terminal state on idle.
+def wwIndex : SpHistory -> Nat -> SpConfig :=
+  spFold (Nat -> SpConfig) (fun (c : SpConfig) (n : Nat) => c)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (tail : Nat -> SpConfig) =>
+      natRec (fun (i : Nat) => SpConfig) c (fun (i : Nat) (prev : SpConfig) => tail i))
+
+theorem wwPrefix (s : SpStep) (m : Nat) : forall (n : Nat) (c : SpConfig),
+    Eq SpConfig (shFinal (spRun s n c)) (wwIndex (spRun s (add (succ m) n) c) n) :=
+  let P := fun (n : Nat) (c : SpConfig) =>
+    Eq SpConfig (shFinal (spRun s n c)) (wwIndex (spRun s (add (succ m) n) c) n);
+  natInd (fun (n : Nat) => forall (c : SpConfig), P n c)
+    (fun (c : SpConfig) => spTickInd (fun (x : SpTick) =>
+      Eq SpConfig c (wwIndex (spExtend s m c x) zero)) (eq_refl c)
+      (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => eq_refl c) (s c))
+    (fun (n : Nat) (ih : forall (d : SpConfig), P n d) (c : SpConfig) =>
+      spTickInd (fun (x : SpTick) => Eq SpConfig (shFinal (spExtend s n c x))
+        (wwIndex (spExtend s (add (succ m) n) c x) (succ n))) (eq_refl c)
+        (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => ih d) (s c))
+
+theorem wwWindow (s : SpStep) (a c d e f g h : SpConfig) (k : Nat) (x y z u v w : NList)
+    (first : Eq SpHistory (spRun s three a)
+      (spMore a no me_r x k (spMore c no me_i y k (spMore d no me_h z k (spEnd e)))))
+    (second : Eq SpHistory (spRun s three e)
+      (spMore e no me_r u k (spMore f no me_r v k (spMore g no me_h w k (spEnd h)))))
+    (ef : Eq SpMap (erRam e) (erRam f)) (eg : Eq SpMap (erRam e) (erRam g)) :
+    WwWindow s a (erRam e) (erRam h) :=
+  let lift := fun (n : Nat) (m : SpMap) (p : WwAt s e n m) =>
+    shSplit s n three a (fun (r : SpHistory) => Eq SpMap (erRam (shFinal r)) m)
+      (first (fun (r : SpHistory) => Eq SpMap (erRam (shFinal (shResume s n r))) m ->
+        Eq SpMap (erRam (shFinal (shResume s n (spRun s three a)))) m)
+        (fun (q : Eq SpMap (erRam (shFinal (shResume s n (spRun s three a)))) m) => q) p);
+  let at3 := first (fun (r : SpHistory) => WwAt s a three (erRam (shFinal r)))
+    (eq_refl (erRam (shFinal (spRun s three a))));
+  let read := fun (n : Nat) (p : Eq SpConfig (shFinal (spRun s n e)) (wwIndex (spRun s three e) n)) =>
+    second (fun (r : SpHistory) => Eq SpConfig (shFinal (spRun s n e)) (wwIndex r n)) p;
+  let at4 := read one (wwPrefix s one one e);
+  let at5 := read two (wwPrefix s zero two e);
+  let at6 := second (fun (r : SpHistory) => WwAt s e three (erRam (shFinal r)))
+    (eq_refl (erRam (shFinal (spRun s three e))));
+  let unchanged := fun (n : Nat) (r : SpConfig) (p : Eq SpConfig (shFinal (spRun s n e)) r)
+      (same : Eq SpMap (erRam e) (erRam r)) =>
+    lift n (erRam e) (@eq_trans SpMap (erRam (shFinal (spRun s n e))) (erRam r) (erRam e)
+      (@eq_congr SpConfig SpMap (shFinal (spRun s n e)) r erRam p)
+      (@eq_symm SpMap (erRam e) (erRam r) same));
+  let A := WwAt s a four (erRam e);
+  let B := WwAt s a five (erRam e);
+  let C := WwAt s a six (erRam h);
+  @and_intro (WwAt s a three (erRam e)) (And A (And B C)) at3
+    (@and_intro A (And B C) (unchanged one f at4 ef)
+      (@and_intro B C (unchanged two g at5 eg) (lift three (erRam h) at6)))
+
+# Extract the two reload-only prefixes from the very same history.
+def WwStart (s : SpStep) (a : SpConfig) (m : SpMap) : Prop := And (WwAt s a one m) (WwAt s a two m)
+
+theorem wwStart (s : SpStep) (a c d e : SpConfig) (k : Nat) (x y z : NList)
+    (first : Eq SpHistory (spRun s three a)
+      (spMore a no me_r x k (spMore c no me_i y k (spMore d no me_h z k (spEnd e)))))
+    (ac : Eq SpMap (erRam a) (erRam c)) (ad : Eq SpMap (erRam a) (erRam d)) :
+    WwStart s a (erRam a) :=
+  let read := fun (n : Nat) (p : Eq SpConfig (shFinal (spRun s n a)) (wwIndex (spRun s three a) n)) =>
+    first (fun (r : SpHistory) => Eq SpConfig (shFinal (spRun s n a)) (wwIndex r n)) p;
+  let same := fun (n : Nat) (b : SpConfig) (e : Eq SpConfig (shFinal (spRun s n a)) b)
+      (u : Eq SpMap (erRam a) (erRam b)) =>
+    @eq_trans SpMap (erRam (shFinal (spRun s n a))) (erRam b) (erRam a)
+      (@eq_congr SpConfig SpMap (shFinal (spRun s n a)) b erRam e) (@eq_symm SpMap (erRam a) (erRam b) u);
+  @and_intro (WwAt s a one (erRam a)) (WwAt s a two (erRam a))
+    (same one c (read one (wwPrefix s one one a)) ac) (same two d (read two (wwPrefix s zero two a)) ad)
+
+# Lift an arbitrary predicate over the three maps to all six stopping
+# points of one uninterrupted run. This includes both register setups.
+def WwEvery (s : SpStep) (a : SpConfig) (P : SpMap -> Prop) : Prop :=
+  let at := fun (n : Nat) => P (erRam (shFinal (spRun s n a)));
+  forall (Q : Prop), (at one -> at two -> at three -> at four -> at five -> at six -> Q) -> Q
+
+def WwSix (s : SpStep) (a : SpConfig) (m c z : SpMap) : Prop := And (WwStart s a m) (WwWindow s a c z)
+theorem wwAll (s : SpStep) (a : SpConfig) (m c z : SpMap) (h : WwSix s a m c z)
+    (P : SpMap -> Prop) (start : P m) (middle : P c) (last : P z) : WwEvery s a P :=
+  let at := fun (n : Nat) => P (erRam (shFinal (spRun s n a)));
+  let see := fun (n : Nat) (r : SpMap) (u : P r) (eq : WwAt s a n r) =>
+    @eq_symm SpMap (erRam (shFinal (spRun s n a))) r eq P u;
+  let pair := And (WwAt s a five c) (WwAt s a six z);
+  let triple := And (WwAt s a four c) pair;
+  fun (Q : Prop) (k : at one -> at two -> at three -> at four -> at five -> at six -> Q) =>
+    h Q (fun (x : WwStart s a m) (y : WwWindow s a c z) =>
+      x Q (fun (i : WwAt s a one m) (j : WwAt s a two m) =>
+        y Q (fun (o : WwAt s a three c) (p : triple) => p Q (fun (q : WwAt s a four c) (r : pair) =>
+          r Q (fun (u : WwAt s a five c) (v : WwAt s a six z) =>
+            k (see one m start i) (see two m start j) (see three c middle o)
+              (see four c middle q) (see five c middle u) (see six z last v))))))

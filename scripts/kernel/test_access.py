@@ -58,13 +58,26 @@ class AccessImage(unittest.TestCase):
             self.assertIn('loan protocol including nested shutdown', result.stdout)
             self.assertIn('loan lifetime, fresh and reused pairs, both rings at every modeled store, '
                           '113 linked instructions', result.stdout)
+            self.assertIn('7 linked loan writes, carrier cleared at every prefix from tick 3 through 6 '
+                          'in both updates', result.stdout)
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
+            self.assertIn('resident text and both rings after publication on one boot history', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
                           result.stdout)
 
     def test_current(self):
         self.gate()
+
+    def test_missing_loan_window(self):
+        # The byte proofs, both runs and even the window theorem still exist.
+        # Omitting the window from the checked inventory must block admission.
+        generator = self.access / 'LoanLink.awk'
+        before = generator.read_text()
+        receipt = 'print "lqWindow" n > (run ".roots")'
+        self.assertEqual(before.count(receipt), 1)
+        generator.write_text(before.replace(receipt, 'if (n != 28) ' + receipt))
+        self.gate('missing loan execution proof lqWindow28')
 
     def test_missing_policy(self):
         profile = self.src / 'Architecture.form'
@@ -193,7 +206,8 @@ class AccessImage(unittest.TestCase):
         # by its source role so changes elsewhere can relocate both procs.
         directory = self.root / 'loan'
         shutil.copytree(self.quote, directory)
-        shutil.copyfile(self.access / 'SweepSite.form', directory / 'SweepSite.form')
+        for source in [*self.inputs(), *self.access.glob('*.form')]:
+            shutil.copyfile(source, directory / source.name)
         work = self.root / 'loan.work'
         model = self.root / 'loan.model'
         ledger = self.ledger.read_text()
@@ -217,12 +231,39 @@ class AccessImage(unittest.TestCase):
         roots = {u: (directory / (u + '.roots')).read_text().splitlines() for u in units}
         expected = [f'lq{key}{i}' for i in range(1, 114) for key in ('Encoded', 'Site')]
         self.assertEqual([r for u in units for r in roots[u]], expected)
+        runs = (directory / 'loan.runs').read_text().splitlines()
+        proofs = {u: (directory / (u + '.form.roots')).read_text().splitlines() for u in runs}
+        stores = [(i, site) for i, site in enumerate(sites, 1) if ' u h ' in site]
+        self.assertEqual(len(stores), 7)
+        self.assertCountEqual([r for u in runs for r in proofs[u]],
+                              [f'lqRun{i}' for i, site in stores] +
+                              [f'lqWindow{i}' for i, site in stores if site.endswith(' 7')])
+
+        def reject(path, law):
+            bad = subprocess.run([ROOT / 'form', '--check', path.name], cwd=directory,
+                                 text=True, capture_output=True, timeout=90)
+            self.assertEqual(bad.returncode, 1, bad.stdout)
+            self.assertIn(f'declaration {law} failed type checking', bad.stderr + bad.stdout)
+
         for owner in ('loanTake', 'loanDrop'):
             with self.subTest(owner=owner):
                 clear, = (s for s in sites if s.endswith(f' {owner} 7') and ' u h ' in s)
                 index = sites.index(clear)
                 update = sites[index + 3]
                 self.assertTrue(update.endswith(f' {owner} 8') and ' u h ' in update)
+                # Move the count's frame slot by one throughout the claimed
+                # row and its witnesses, leaving the linked instruction alone.
+                law = f'lqRun{index + 4}'
+                path, = (directory / (u + '.form') for u in runs if law in proofs[u])
+                source = path.read_text()
+                start = source.index(f'theorem {law} :')
+                end = source.index('\ntheorem ', start)
+                row = source[start:end]
+                slot = row.splitlines()[0].split(' yes ')[1].split()[0]
+                moved = f'ib{int(slot[2:], 16) + 1:02x}'
+                path.write_text(source[:start] + row.replace(slot, moved) + source[end:])
+                reject(path, law)
+                path.write_text(source)
                 for field, error in ((5, 'wrong operand'), (7, None)):
                     parts = clear.split()
                     parts[field] = update.split()[field]
@@ -233,10 +274,7 @@ class AccessImage(unittest.TestCase):
                         # bytes now target the count. Form itself must fail.
                         law = f'lqEncoded{index + 1}'
                         unit, = (u for u in units if law in roots[u])
-                        bad = subprocess.run([ROOT / 'form', '--check', unit + '.form'], cwd=directory,
-                                             text=True, capture_output=True, timeout=90)
-                        self.assertEqual(bad.returncode, 1, bad.stdout)
-                        self.assertIn(f'declaration {law} failed type checking', bad.stderr + bad.stdout)
+                        reject(directory / (unit + '.form'), law)
         model.write_text(image)
         before, after = ledger.split('work loanDrop ', 1)
         clear = 'row 7 instructions=3 next=8 ops=kcu effects=rih\n'
@@ -303,9 +341,10 @@ class AccessImage(unittest.TestCase):
         for old, new, failure in (
                 ('theorem admittedAccess', 'theorem unrelated', 'missing access proof admittedAccess'),
                 ('theorem admittedLoans', 'theorem unrelated', 'missing access proof admittedLoans'),
-                ('printf " m%s",start[i]', 'printf " m%s",start[!loans && i<=2 ? 3-i : i]',
+                ('printf " m%s",start[i]', 'printf " m%s",start[i<=2 ? 3-i : i]',
                  'declaration admittedAccess failed type checking'),
-                ('printf " m%s",start[i]', 'printf " m%s",start[loans && i<=2 ? 3-i : i]',
+                ('body=substr(line,3)',
+                 'body=substr(line,3); sub("m0 m" start[2] "[)]", "m" start[2] " m0)", body)',
                  'declaration admittedLoans failed type checking')):
             with self.subTest(failure=failure):
                 self.assertEqual(original.count(old), 1)

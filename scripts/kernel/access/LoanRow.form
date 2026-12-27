@@ -1,0 +1,85 @@
+import LoanInstruction
+import LoanHistory
+import AccessRoom
+
+# A store row starts by reloading the base from an RBP-relative slot.
+# RCX comes either from another slot (yes) or an immediate (no).
+def wrOp (load : Bit) : SoOp := pick SoOp load so_b so_c
+def wrTag (load : Bit) : MeTag := pick MeTag load me_r me_i
+def wrValue (load : Bit) (x : Nat) (r m : SpMap) : Nat := pick Nat load (wrLocal x r m) x
+def WrRead (load : Bit) (p : SxPermit) (c : SpConfig) (x : Nat) (r : SpMap) : Prop :=
+  Holds (pick Bit load (p c no (sxSlot x r) eight) yes)
+
+theorem wrSecond (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : NList) (quiet : Same (irq (wrCfg pc stack r m w)) no) :
+    forall (load : Bit), Eq SxSite (code pc) (sxOrd (wrOp load) x k a) -> WrRead load p (wrCfg pc stack r m w) x r ->
+      Eq SpTick (sxMachine code ip p raw irq env (wrCfg pc stack r m w))
+        (spEdge no (wrTag load) a k (wrCfg (succ pc) stack (upd r one (wrValue load x r m)) m w)) :=
+  let c := wrCfg pc stack r m w;
+  let tick := sxMachine code ip p raw irq env c;
+  bitInd (fun (b : Bit) => Eq SxSite (code pc) (sxOrd (wrOp b) x k a) -> WrRead b p c x r ->
+      Eq SpTick tick (spEdge no (wrTag b) a k (wrCfg (succ pc) stack (upd r one (wrValue b x r m)) m w)))
+    (fun (h : Eq SxSite (code pc) (sxOrd so_b x k a)) => wrB code ip p raw irq env pc stack r m w x k a h quiet)
+    (fun (h : Eq SxSite (code pc) (sxOrd so_c x k a)) (grant : Holds yes) =>
+      wrC code ip p raw irq env pc stack r m w x k a h quiet)
+
+# For an in-range field the actual modular effective address is the
+# unwrapped one used by the loan protocol. Permission is checked there.
+theorem wrField (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : NList)
+    (site : Eq SxSite (code pc) (sxOrd so_u x k a)) (quiet : Same (irq (wrCfg pc stack r m w)) no)
+    (fits : Lt (add (r zero) x) swBase) (grant : Holds (p (wrCfg pc stack r m w) yes (add (r zero) x) eight)) :
+    Eq SpTick (sxMachine code ip p raw irq env (wrCfg pc stack r m w))
+      (spEdge no me_h a k (wrCfg (succ pc) stack r (srStore m (add (r zero) x) eight (r one)) w)) :=
+  let c := wrCfg pc stack r m w;
+  arPlus (r zero) x fits (fun (u : Nat) => Holds (p c yes u eight) -> Eq SpTick (sxMachine code ip p raw irq env c)
+    (spEdge no me_h a k (wrCfg (succ pc) stack r (srStore m u eight (r one)) w)))
+    (wrU code ip p raw irq env pc stack r m w x k a site quiet) grant
+
+# The complete three-tick history, not just a write footprint. Neither
+# RAX nor RCX is assumed to contain an expected value on entry.
+def WrEffect (step : SpStep) (p : SxPermit) (irq : SpConfig -> Bit) (pc base : Nat) (load : Bit) (src off k : Nat)
+    (x y z stack : NList) (r m w : SpMap) (addr value : Nat) : Prop :=
+  let r1 := upd r zero addr;
+  let r2 := upd r1 one value;
+  let a := wrCfg pc stack r m w;
+  let c := wrCfg (succ pc) stack r1 m w;
+  let d := wrCfg (succ (succ pc)) stack r2 m w;
+  let u := add addr off;
+  let e := wrCfg (succ (succ (succ pc))) stack r2 (srStore m u eight value) w;
+  Same (irq a) no -> Same (irq c) no -> Same (irq d) no ->
+    Holds (p a no (sxSlot base r) eight) -> WrRead load p c src r -> Lt u swBase -> Holds (p d yes u eight) ->
+    Eq SpHistory (spRun step three a)
+      (spMore a no me_r x k (spMore c no (wrTag load) y k (spMore d no me_h z k (spEnd e))))
+
+def WrRun (b : Nat) (l : SiImage) (t : LrActions) (pc base : Nat) (load : Bit) (src off k : Nat) (x y z : NList) : Prop :=
+  forall (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (stack : NList) (r m w : SpMap),
+  WrEffect (trMachine b l t p raw irq env) p irq pc base load src off k x y z stack r m w
+    (wrLocal base r m) (wrValue load src r m)
+
+theorem wrRun (b : Nat) (l : SiImage) (t : LrActions) (h : TmMatch l t)
+     (pc base : Nat) (load : Bit) (src off k : Nat) (x y z : NList)
+    (first : Eq SxSite (siCode l pc) (sxOrd so_k base k x))
+    (second : Eq SxSite (siCode l (succ pc)) (sxOrd (wrOp load) src k y))
+    (third : Eq SxSite (siCode l (succ (succ pc))) (sxOrd so_u off k z)) :
+    WrRun b l t pc base load src off k x y z :=
+  fun (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (stack : NList) (r m w : SpMap) =>
+  let addr := wrLocal base r m;
+  let value := wrValue load src r m;
+  let r1 := upd r zero addr;
+  let r2 := upd r1 one value;
+  let a := wrCfg pc stack r m w;
+  let c := wrCfg (succ pc) stack r1 m w;
+  let d := wrCfg (succ (succ pc)) stack r2 m w;
+  let u := add addr off;
+  let e := wrCfg (succ (succ (succ pc))) stack r2 (srStore m u eight value) w;
+  let code := siCode l;
+  let ip := siIp b l;
+  fun (qa : Same (irq a) no) (qc : Same (irq c) no) (qd : Same (irq d) no)
+      (ga : Holds (p a no (sxSlot base r) eight)) (gc : WrRead load p c src r) (fit : Lt u swBase) (gd : Holds (p d yes u eight)) =>
+    whThree b l t h p raw irq env a c d e (wrTag load) x y z k
+      (wrK code ip p (siRaw raw) irq env pc stack r m w base k x first qa ga)
+      (wrSecond code ip p (siRaw raw) irq env (succ pc) stack r1 m w src k y qc load second gc)
+      (wrField code ip p (siRaw raw) irq env (succ (succ pc)) stack r2 m w off k z third qd fit gd)

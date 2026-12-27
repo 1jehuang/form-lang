@@ -106,6 +106,28 @@ while read -r unit; do
     sites=$((sites + ${#names[@]} / 2))
 done < loan.units
 (( sites == 113 )) || { echo 'Form: incomplete linked loan proof' >&2; exit 1; }
+# The site counts alone do not establish execution. Check both complete
+# clear/count windows, and each heap-store row including its setup.
+[[ -s loan.runs ]]
+declare -A row_proofs=()
+while read -r unit; do
+    [[ $unit =~ ^LoanRun[0-9]+$ ]]
+    mapfile -t names < "$unit.form.roots"
+    (( ${#names[@]} > 0 ))
+    for name in "${names[@]}"; do
+        [[ $name =~ ^lq(Run|Window)[0-9]+$ && ! -v row_proofs[$name] ]]
+        row_proofs[$name]=1
+    done
+    require_terms "$unit.form" woHolds woCarrier woType woLast wpAt wrK wrB wrC wrU wrField whThree \
+        wrRun wrContext wrOperand wwStart wwWindow wwAll wcReload wcExact wcPair wcContext "${names[@]}"
+done < loan.runs
+# Local ordinals in the fixed 113-instruction pair, independent of placement.
+expected_rows=(lqRun28 lqRun31 lqRun49 lqRun85 lqRun88 lqRun98 lqRun101 lqWindow28 lqWindow85)
+for name in "${expected_rows[@]}"; do
+    [[ -v row_proofs[$name] ]] || { echo "Form: missing loan execution proof $name" >&2; exit 1; }
+done
+(( ${#row_proofs[@]} == ${#expected_rows[@]} ))
+printf 'Form: 7 linked loan writes, carrier cleared at every prefix from tick 3 through 6 in both updates\n'
 # All five interpretations import the admitted guest's ScheduleFlow.
 require_terms SweepGuard.form sqGuardBorrow sqGuardStop
 require_terms SweepTimeout.form sqExpired sqEarly sqUndated
@@ -141,12 +163,14 @@ require_terms AccessTicket.form ls_acquire ls_transfer ls_release ls_exclusive l
     ls_no_double_release xbRead xbWrite xbMove xbReborrow xbScoped xbReject xbInterrupted xlScope xlRead \
     xlWrite xlNoWrite xlStale xlSpent xlRevoked xtAt xtClient
 require_terms AccessFutex.form xftScope xftTimeBody xftTime xftCompareBody xftCompare
-require_terms LoanImage.form imWhole0 sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
+require_terms LoanImage.form slabMerge slabFinish sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
     lbBefore lbAfter lbObserve lbOverlap lbInside lbBounds lbLayout lbEffect lbPreserve lbFrame lbProtocol \
     liSpine liWordsDone liPublish liFresh liReuse llLayout llLeft llRight ltOutput liBoot \
     lcRead lcBlankRead lcTake lcBlocked lcDrop lxFarLeft lxFarRight lxTakeSpine lxDropSpine lxDispatch \
     lxInvalidated lxTake lsOneSafe lsFrame lsIdle lxDrop lySingle lyObserve lyCalls lyBoot lyGood \
-    lfRun lfPrefix lfHigh lyFrame lyLifetime lySystem lyAdmit admittedLoans
+    lfRun lfPrefix lfHigh lpObserve lpSingle lpSafe lgFrame lgStep lgCount lgCarrier lyFrame \
+    lzObserved lzLeft lzRight wcUse lzTicks lzWindow lyLifetime lyEvery lySystem \
+    kaStart kaSim kaRun kaRx lhSplice lhCut lhSystem lyAdmit admittedLoans
 require_terms AccessClients.form xGrant xGrants xcSlice xrTake xtCheck xtLoad xtSafe xuSafe xConsume xClients
 require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayMask azFirstPass azSecondReject \
     auSweep abBad abEmpty abSound abComplete adSpan xGrant xGrants atTape adLive ajLive awSlotExact akEffects \
@@ -159,6 +183,7 @@ require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayM
     krPlaced krExact krTick krRuns krHistory kiFrom kiStock kiHistory kiSystem kiAdmit admittedAccess
 printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protection under raw/IRQ frames\n'
 printf 'Form: loan protocol including nested shutdown, disjoint RAM frame; trace lifting under simulation\n'
+printf 'Form: resident text and both rings after publication on one boot history under local write and raw/IRQ contracts\n'
 printf 'Form: loan lifetime, fresh and reused pairs, both rings at every modeled store, %d linked instructions\n' "$sites"
 printf 'Form: capability arithmetic, scoped tickets, installed runner text invariant under raw/IRQ frames\n'
 printf 'Form: supervisor access proof, %d units at 0x10000c\n' "$(( $(wc -l < units) - 1 ))"

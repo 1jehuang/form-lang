@@ -1,0 +1,70 @@
+import LoanPermission
+import LoanFrame
+
+# A grant can touch a count with an empty carrier or a carrier with
+# exactly one hold. This is a test of the pre-state and write interval,
+# not a promise of post-state safety or a simulation of the whole run.
+def LgAllow (r : Nat) (permit : SxPermit) : Prop :=
+  forall (c : SpConfig) (a n : Nat), Lt zero n -> Holds (permit c yes a n) -> LpSafe r (erRam c) a n
+
+theorem lgFrame (s : SdStore) (r : Nat) (m w : SpMap) (F : Nat -> Prop) (ext : LfBytes r F)
+    (same : forall (j : Nat), F j -> Eq Nat (m j) (w j)) (live : LxLive s r m) : LxLive s r w :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let h := bdLocal m w t eight (fun (i : Nat) (p : Lt i eight) => same (add t i)
+    (@and_left (F (add t i)) (F (add u i)) (ext i p)));
+  let c := bdLocal m w u eight (fun (i : Nat) (p : Lt i eight) => same (add u i)
+    (@and_right (F (add t i)) (F (add u i)) (ext i p)));
+  h (fun (n : Nat) => LxAt s (lcView n (srLoad w u eight)))
+    (c (fun (d : Nat) => LxAt s (lcView (srLoad m t eight) d)) live)
+
+# All instructions are interpreted by trMachine. Only raw operations and
+# interrupts frame both words. Ordinary stores can change either word.
+theorem lgStep (b : Nat) (l : SiImage) (tape : LrActions) (matchTape : TmMatch l tape)
+    (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (r : Nat) (s : SdStore) (grant : LgAllow r permit) (ext : LfBytes r (LfExternal raw irq env)) :
+    SvStep (trMachine b l tape permit raw irq env) (fun (c : SpConfig) => LxLive s r (erRam c)) :=
+  let step := trMachine b l tape permit raw irq env;
+  let F := LfExternal raw irq env;
+  fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+      (e : SvEdge step c q t a k d) (live : LxLive s r (erRam c)) =>
+    let m := erRam c;
+    let lift := fun (w : SpMap) (same : forall (j : Nat), F j -> Eq Nat (w j) (szByte j c)) =>
+      lgFrame s r m w F ext (fun (j : Nat) (h : F j) =>
+        @eq_trans Nat (m j) (szByte j c) (w j) (@eq_symm Nat (szByte j c) (m j) (lfByte j c))
+          (@eq_symm Nat (w j) (szByte j c) (same j h))) live;
+    erStep b l tape matchTape permit raw irq env c q t a k d e (LxLive s r) live
+      (fun (x n v : Nat) (pos : Lt zero n) (ok : Holds (permit c yes x n)) =>
+        lpSafe s r m x n v (grant c x n pos ok) live)
+      (fun (u : MeTag) (x : Nat) (xs : NList) => lift (erAfter (raw c u (cons x xs)))
+        (fun (j : Nat) (h : F j) => @and_left (SzRaw j raw) (SzIrq j irq env) h c u x xs))
+      (fun (on : Same (irq c) yes) =>
+        let z := szNext c (env c);
+        lift (erRam z) (fun (j : Nat) (h : F j) =>
+          @eq_trans Nat (erRam z j) (szByte j z) (szByte j c)
+            (@eq_symm Nat (szByte j z) (erRam z j) (lfByte j z))
+            (@and_right (SzRaw j raw) (SzIrq j irq env) h c on)))
+
+# Nontrivial grants at the actual two field offsets. The other field
+# need not be framed by the caller: the allocation layout separates it.
+theorem lgCount (r : Nat) (m : SpMap) (clear : Eq Nat (srLoad m (lbCarrier r) eight) zero) :
+    LpSafe r m (lbHolds r) eight :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let H := LpFar t t eight;
+  let C := LpFar u t eight;
+  let E := Eq Nat (srLoad m u eight) zero;
+  fun (P : Prop) (miss : And H C -> P) (count : And C E -> P)
+      (carrier : And H (Eq Nat (srLoad m t eight) one) -> P) =>
+    count (@and_intro C E (lbAfter u t (llAdjacent r)) clear)
+
+theorem lgCarrier (r : Nat) (m : SpMap) (single : Eq Nat (srLoad m (lbHolds r) eight) one) :
+    LpSafe r m (lbCarrier r) eight :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let H := LpFar t u eight;
+  let C := LpFar u u eight;
+  let E := Eq Nat (srLoad m t eight) one;
+  fun (P : Prop) (miss : And H C -> P) (count : And C (Eq Nat (srLoad m u eight) zero) -> P)
+      (carrier : And H E -> P) =>
+    carrier (@and_intro H E (lbBefore t u (llAdjacent r)) single)

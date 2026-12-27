@@ -1,0 +1,71 @@
+import LoanRegisters
+
+def wrWin (r m w : SpMap) (k : Nat) : SpResult := spresult (spstate r m w) k zero no no no
+def wrFail (r m w : SpMap) (k : Nat) : SpResult := spresult (spstate r m w) k zero no yes no
+
+theorem wrRead (win fail : SpResult) (q : Bit) (grant : Holds q) :
+    Eq SpResult (pick SpResult (andB q yes) win fail) win :=
+  congr Bit SpResult (fun (v : Bit) => pick SpResult (andB v yes) win fail) q yes grant
+
+theorem wrWrite (win fail : SpResult) (q : Bit) (grant : Holds q) :
+    Eq SpResult (pick SpResult q win fail) win :=
+  congr Bit SpResult (fun (v : Bit) => pick SpResult v win fail) q yes grant
+
+# Substitute the site only at this PC. No oracle for registers, RAM,
+# control, or the step result of any ordinary instruction is used.
+theorem wrTick (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (op : SoOp) (x k : Nat) (a : NList) (out ram : SpMap)
+    (site : Eq SxSite (code pc) (sxOrd op x k a)) (quiet : Same (irq (wrCfg pc stack r m w)) no)
+    (action : Eq SpResult (sxOn p ip (wrCfg pc stack r m w) pc stack (spstate r m w) x k (sxDispatch op))
+      (wrWin out ram w k)) :
+    Eq SpTick (sxMachine code ip p raw irq env (wrCfg pc stack r m w))
+      (spEdge no (sxTag (sxDispatch op)) a k (spAdvance pc stack (spstate out ram w) zero no no no (sxTag (sxDispatch op)))) :=
+  let c := wrCfg pc stack r m w;
+  let t := sxTag (sxDispatch op);
+  let sig := sxOrd op x k a;
+  let after := spEdge no t a k (spAdvance pc stack (spstate out ram w) zero no no no t);
+  let step := fun (q : Bit) (s : SxSite) => sxMachine (fun (i : Nat) => s) ip p raw (fun (v : SpConfig) => q) env c;
+  let finish := fun (v : SpResult) => spMachine (fun (i : Nat) => spins t a)
+    (fun (d : SpConfig) (u : MeTag) (xs : NList) => v) (fun (d : SpConfig) => no) env c;
+  trans SpTick (step (irq c) (code pc)) (step no (code pc)) after
+    (congr Bit SpTick (fun (q : Bit) => step q (code pc)) (irq c) no quiet)
+    (trans SpTick (step no (code pc)) (step no sig) after (congr SxSite SpTick (step no) (code pc) sig site)
+      (congr SpResult SpTick finish (sxOn p ip c pc stack (spstate r m w) x k (sxDispatch op)) (wrWin out ram w k) action))
+
+theorem wrK (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : NList)
+    (site : Eq SxSite (code pc) (sxOrd so_k x k a)) (quiet : Same (irq (wrCfg pc stack r m w)) no)
+    (grant : Holds (p (wrCfg pc stack r m w) no (sxSlot x r) eight)) :
+    Eq SpTick (sxMachine code ip p raw irq env (wrCfg pc stack r m w))
+      (spEdge no me_r a k (wrCfg (succ pc) stack (upd r zero (srLoad m (sxSlot x r) eight)) m w)) :=
+  wrTick code ip p raw irq env pc stack r m w so_k x k a (upd r zero (srLoad m (sxSlot x r) eight)) m site quiet
+    (wrRead (wrWin (upd r zero (srLoad m (sxSlot x r) eight)) m w k) (wrFail r m w k)
+      (p (wrCfg pc stack r m w) no (sxSlot x r) eight) grant)
+
+theorem wrB (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : NList)
+    (site : Eq SxSite (code pc) (sxOrd so_b x k a)) (quiet : Same (irq (wrCfg pc stack r m w)) no)
+    (grant : Holds (p (wrCfg pc stack r m w) no (sxSlot x r) eight)) :
+    Eq SpTick (sxMachine code ip p raw irq env (wrCfg pc stack r m w))
+      (spEdge no me_r a k (wrCfg (succ pc) stack (upd r one (srLoad m (sxSlot x r) eight)) m w)) :=
+  wrTick code ip p raw irq env pc stack r m w so_b x k a (upd r one (srLoad m (sxSlot x r) eight)) m site quiet
+    (wrRead (wrWin (upd r one (srLoad m (sxSlot x r) eight)) m w k) (wrFail r m w k)
+      (p (wrCfg pc stack r m w) no (sxSlot x r) eight) grant)
+
+theorem wrC (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : NList)
+    (site : Eq SxSite (code pc) (sxOrd so_c x k a)) (quiet : Same (irq (wrCfg pc stack r m w)) no) :
+    Eq SpTick (sxMachine code ip p raw irq env (wrCfg pc stack r m w))
+      (spEdge no me_i a k (wrCfg (succ pc) stack (upd r one x) m w)) :=
+  wrTick code ip p raw irq env pc stack r m w so_c x k a (upd r one x) m site quiet
+    (refl SpResult (wrWin (upd r one x) m w k))
+
+theorem wrU (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : NList)
+    (site : Eq SxSite (code pc) (sxOrd so_u x k a)) (quiet : Same (irq (wrCfg pc stack r m w)) no)
+    (grant : Holds (p (wrCfg pc stack r m w) yes (sxData x r) eight)) :
+    Eq SpTick (sxMachine code ip p raw irq env (wrCfg pc stack r m w))
+      (spEdge no me_h a k (wrCfg (succ pc) stack r (srStore m (sxData x r) eight (r one)) w)) :=
+  wrTick code ip p raw irq env pc stack r m w so_u x k a r (srStore m (sxData x r) eight (r one)) site quiet
+    (wrWrite (wrWin r (srStore m (sxData x r) eight (r one)) w k) (wrFail r m w k)
+      (p (wrCfg pc stack r m w) yes (sxData x r) eight) grant)

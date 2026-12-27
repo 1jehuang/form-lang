@@ -148,7 +148,7 @@ function prove(n,  p,u,out,i,t,op,x,k,w,s,z,term,bs,literal) {
         x=int(x/256)
     }
     literal=octets(literal)
-    term=term "))"
+    term=term "))"; quoted[n]=term
     if (!(i+1 in addr) || length(data[n])!=2*(addr[i+1]-addr[i])) die("bad instruction width")
     if (!(page[p] in part)) {
         u="LoanSite" p; part[page[p]]=u
@@ -161,9 +161,70 @@ function prove(n,  p,u,out,i,t,op,x,k,w,s,z,term,bs,literal) {
     print "theorem lqEncoded" n " : Eq NList " bs " (seBytes " term ") := trans NList " bs " " literal " (seBytes " term ") (refl NList " bs ") (refl NList " literal ")" > (out ".form")
     print "theorem lqSite" n " : Eq SeSite (sqSite imPage" p " " byte(i-p) ") " term " := refl SeSite " term > (out ".form")
 }
+# Prove successful execution, including the instructions that load RAX
+# and prepare RCX. The two adjacent clear/count rows must share *one*
+# context, even if either a page or a proof unit ends between them.
+function span(a,b,  k,p,seen) {
+    image="imPage" pg[b]; tape="imPlan" pg[b]
+    for (k=b-1;k>=a;k--) if (pg[k]!=pg[k+1]) {
+        image="(seAppend imPage" pg[k] " " image ")"
+        tape="(sjConcat imPlan" pg[k] " " tape ")"
+    }
+    start=pg[a]
+    if ((start,pg[b]) in runner) {
+        run=runner[start,pg[b]]; ok=verified[run]
+        return
+    }
+    run="LoanRun" at[a]
+    print run > "loan.runs"
+    run=run ".form"; runner[start,pg[b]]=run
+    print "import LoanClear\nimport LoanOffsets" > run
+    for (k=a;k<=b;k++) {
+        p=page[pg[k]]
+        if (p!=seen) print "import " p > run
+        seen=p
+    }
+    print "theorem lqPlan" at[a] " : Eq LrOps (lrRead " image ") " tape " := refl LrOps " tape > run
+    ok="lqPlan" at[a]; verified[run]=ok
+}
+function reload(n,i,bytes,  raw,x,op) {
+    x=byte(operand[n]); op=substr(token[n],1,1)
+    raw=op=="c"?"(encS32 ib00 ib00 ib00 ib00)":"(encSlot8 " byte(256-operand[n]) ")"
+    print "    (wrOperand " image " " byte(i) " so_" op " " raw " " x " ib30 " bytes " (eq_refl " x ") (refl SeSite " quoted[n] "))" > run
+}
+function runrow(n,  base,load,src,off,raw,proof,i,args,z,x,y) {
+    base=byte(operand[n-2]); load=substr(token[n-1],1,1)=="b"?"yes":"no"; src=byte(operand[n-1])
+    if (token[n]=="uh131088") {off="(alLit lwx20010)"; raw="(encS32 ib10 ib00 ib02 ib00)"; proof="woCarrier"}
+    else if (token[n]=="uh131080") {off="(alLit lwx20008)"; raw="(encS32 ib08 ib00 ib02 ib00)"; proof="woHolds"}
+    else if (token[n]=="uh48") {off="(alLit lwx30)"; raw="(encS8 ib30)"; proof="woType"}
+    else if (token[n]=="uh16") {off="(alLit lwx10)"; raw="(encS8 ib10)"; proof="woLast"}
+    else die("unknown store")
+    i=at[n-2]-start
+    x=octets(data[n-2]); y=octets(data[n-1]); z=octets(data[n])
+    args=byte(i) " " base " " load " " src " " off " ib30 " x " " y " " z
+    print "theorem lqRun" n " : WrContext " image " " tape " " args " :=" > run
+    print "  wrContext " image " " tape " " ok " " args > run
+    reload(n-2,i,x); reload(n-1,i+1,y)
+    print "    (wrOperand " image " " byte(i+2) " so_u " raw " " off " ib30 " z " " proof " (refl SeSite " quoted[n] "))" > run
+    frames[n]=x " " y " " z
+    print "lqRun" n > (run ".roots")
+}
+function execute(n,  a) {
+    if (line[n]==8) return
+    a=n-2
+    if (line[n]!=7) {
+        span(a,n); runrow(n); return
+    }
+    if (line[n+3]!=8 || at[n+3]!=at[n]+3) die("split clear and update")
+    span(a,n+3); runrow(n); runrow(n+3)
+    print "theorem lqWindow" n " : WcContext " image " " tape " " byte(at[a]-start) " " byte(operand[a]) " " byte(operand[n+2]) " :=" > run
+    print "  wcContext " image " " tape " " byte(at[a]-start) " " byte(operand[a]) " " byte(operand[n+2]) " ib30 " frames[n] " " frames[n+3] " lqRun" n " lqRun" (n+3) > run
+    print "lqWindow" n > (run ".roots")
+}
 END {
     if (failed) exit 1
     for (proc in flow) if (!bound[proc] || rows[proc]!=17) die("missing " proc)
     if (n!=count) die("incomplete sites")
     for (n=1;n<=count;n++) prove(n)
+    for (n=1;n<=count;n++) if (substr(token[n],1,1)=="u") execute(n)
 }

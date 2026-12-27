@@ -1,0 +1,45 @@
+import LoanReach
+
+def LpFar (j a n : Nat) : Prop :=
+  forall (i : Nat), Lt i eight -> SrOutside (add j i) a n
+
+# Only the old memory and write footprint determine admission.
+def LpSafe (r : Nat) (m : SpMap) (a n : Nat) : Prop :=
+  forall (P : Prop),
+    (And (LpFar (lbHolds r) a n) (LpFar (lbCarrier r) a n) -> P) ->
+    (And (LpFar (lbCarrier r) a n) (Eq Nat (srLoad m (lbCarrier r) eight) zero) -> P) ->
+    (And (LpFar (lbHolds r) a n) (Eq Nat (srLoad m (lbHolds r) eight) one) -> P) -> P
+
+theorem lpObserve (m : SpMap) (j a n v : Nat) (far : LpFar j a n) :
+    Eq Nat (srLoad m j eight) (srLoad (srStore m a n v) j eight) :=
+  bdLocal m (srStore m a n v) j eight (fun (i : Nat) (u : Lt i eight) =>
+    @eq_symm Nat (srStore m a n v (add j i)) (m (add j i))
+      (srStore_outside m (add j i) n a v (far i u)))
+
+theorem lpSingle (s : SdStore) (d : Nat) : LxAt s (lcView one d) :=
+  nat_cases d (fun (i : Nat) => LxAt s (lcView one i)) (lxClear s one)
+    (fun (k : Nat) => lxRecord s (lcView zero zero) (lcView one (succ k))
+      (lcRecord k zero lqG0) (lxClear s zero))
+
+theorem lpSafe (s : SdStore) (r : Nat) (m : SpMap) (a n v : Nat)
+    (allowed : LpSafe r m a n) (live : LxLive s r m) : LxLive s r (srStore m a n v) :=
+  let t := lbHolds r;
+  let u := lbCarrier r;
+  let next := srStore m a n v;
+  let post := LxLive s r next;
+  let count := srLoad m t eight;
+  let carrier := srLoad m u eight;
+  let H := LpFar t a n;
+  let C := LpFar u a n;
+  let byCount := fun (i : Nat) => LxAt s (lcView i (srLoad next u eight));
+  let byCarrier := fun (i : Nat) => LxAt s (lcView (srLoad next t eight) i);
+  allowed post
+    (fun (p : And H C) => p post (fun (h : H) (c : C) =>
+      lpObserve m u a n v c byCarrier
+        (lpObserve m t a n v h (fun (i : Nat) => LxAt s (lcView i carrier)) live)))
+    (fun (p : And C (Eq Nat carrier zero)) => p post (fun (c : C) (z : Eq Nat carrier zero) =>
+      lpObserve m u a n v c byCarrier
+        (@eq_symm Nat carrier zero z byCarrier (lxClear s (srLoad next t eight)))))
+    (fun (p : And H (Eq Nat count one)) => p post (fun (h : H) (o : Eq Nat count one) =>
+      lpObserve m t a n v h byCount
+        (@eq_symm Nat count one o byCount (lpSingle s (srLoad next u eight)))))

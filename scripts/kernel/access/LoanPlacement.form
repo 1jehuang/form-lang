@@ -1,0 +1,51 @@
+import SweepSite
+import SystemDerivation
+import SystemEncoding
+
+# Count logical slots, independently of the byte IP.
+def wpCount : SeImage -> Nat := seRec (fun (l : SeImage) => Nat) zero
+  (fun (s : SeSite) (l : SeImage) (n : Nat) => succ n)
+
+theorem wpSwap (n i : Nat) : Eq Nat (add n i) (add i n) :=
+  let left := fun (j : Nat) => Eq Nat (add zero j) j;
+  let step := fun (j : Nat) (v : Nat) => Eq Nat (add (succ j) v) (succ (add j v));
+  natInd (fun (j : Nat) => Eq Nat (add j i) (add i j))
+    (natInd left (refl Nat zero) (fun (j : Nat) (h : left j) => congr Nat Nat succ (add zero j) j h) i)
+    (fun (j : Nat) (h : Eq Nat (add j i) (add i j)) =>
+      trans Nat (add (succ j) i) (succ (add j i)) (succ (add i j))
+        (natInd (step j) (refl Nat (succ j)) (fun (v : Nat) (e : step j v) =>
+          congr Nat Nat succ (add (succ j) v) (succ (add j v)) e) i)
+        (congr Nat Nat succ (add j i) (add i j) h)) n
+
+def WpPage (m : SpMap) (r : SeImage) (o : SoOp) (x k : Nat) (bytes : NList) (a : SeImage) : Prop :=
+  forall (b i : Nat), Eq SeSite (sqSite a i) (seOrd o (seValue x) k bytes) ->
+    Eq SxSite (siCode (seResolve m (seAppend a r) b) i) (sxOrd o x k bytes)
+
+theorem wpPage (m : SpMap) (r : SeImage) (o : SoOp) (x k : Nat) (bytes : NList) (a : SeImage) :
+    WpPage m r o x k bytes a :=
+  let P := WpPage m r o x k bytes;
+  let target := seOrd o (seValue x) k bytes;
+  seInd P
+    (fun (b i : Nat) (h : Eq SeSite (seRaw me_i nil) target) =>
+      # Discriminate raw from ordinary by mapping raw to the actual suffix slot.
+      let slot := siCode (seResolve m r b) i;
+      let distinguish := seSiteRec (fun (s : SeSite) => SxSite)
+        (fun (p : SoOp) (f : Nat -> SpMap -> Nat) (j : Nat) (v : NList) => sxOrd o x k bytes)
+        (fun (t : MeTag) (v : NList) => slot);
+      congr SeSite SxSite distinguish (seRaw me_i nil) target h)
+    (fun (s : SeSite) (p : SeImage) (ih : P p) (b : Nat) =>
+      let ip := siCount b (seBytes s);
+      let Q := fun (i : Nat) => Eq SeSite (sqSite (sePush s p) i) target ->
+        Eq SxSite (siCode (seResolve m (seAppend (sePush s p) r) b) i) (sxOrd o x k bytes);
+      natInd Q (fun (h : Eq SeSite s target) => congr SeSite SxSite (sePlace ip m) s target h)
+        (fun (i : Nat) (u : Q i) => ih ip i)) a
+
+theorem wpAt (b : Nat) (l a r : SeImage) (i : Nat) (o : SoOp) (x k : Nat) (bytes : NList)
+    (h : Eq SeSite (sqSite a i) (seOrd o (seValue x) k bytes)) :
+    Eq SxSite (siCode (sgIn b l a r) (add (wpCount l) i)) (sxOrd o x k bytes) :=
+  let m := seLookup b (seAppend l (seAppend a r));
+  let P := fun (p : SeImage) => forall (v : Nat),
+    Eq SxSite (siCode (seResolve m (seAppend p (seAppend a r)) v) (add i (wpCount p))) (sxOrd o x k bytes);
+  let at := seInd P (fun (v : Nat) => wpPage m r o x k bytes a v i h)
+    (fun (s : SeSite) (p : SeImage) (ih : P p) (v : Nat) => ih (siCount v (seBytes s))) l b;
+  wpSwap i (wpCount l) (fun (j : Nat) => Eq SxSite (siCode (sgIn b l a r) j) (sxOrd o x k bytes)) at

@@ -1,13 +1,17 @@
-import LoanPair
-import LoanFrame
+import LoanExecution
+import LoanGuards
 import LoanInit
 
-# At boundaries between serialized calls the linked runner can take
-# arbitrarily many steps. Frame the four words against external effects.
-# Ordinary instructions need only the *access* bound, not preservation.
+# The mediated policy implies the first alternative directly (kaBound).
+# Kernel writes may also reach the fields under the local pre-store rule.
+def LyWrites (p : Nat) (permit : SxPermit) : Prop :=
+  And (LgAllow (liRing alLit p) permit) (LgAllow (liPeer alLit p) permit)
+def LyGuard (p : Nat) (permit : SxPermit) : Prop :=
+  forall (Q : Prop), (LfBelow asTop permit -> Q) -> (LyWrites p permit -> Q) -> Q
+
 def LyMachine (b : Nat) (l : SiImage) (t : LrActions) (p : Nat) (P : SpMap -> Prop) : Prop :=
   forall (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv),
-    LfBelow asTop permit -> LfBytes (liRing alLit p) (LfExternal raw irq env) ->
+    LyGuard p permit -> LfBytes (liRing alLit p) (LfExternal raw irq env) ->
     LfBytes (liPeer alLit p) (LfExternal raw irq env) -> forall (start : SpConfig) (n : Nat),
     P (erRam start) -> P (erRam (shFinal (spRun (trMachine b l t permit raw irq env) n start)))
 
@@ -17,21 +21,36 @@ theorem lyFrame (b : Nat) (l : SiImage) (t : LrActions) (tape : TmMatch l t) (p 
   let r := liRing alLit p;
   let g := liPeer alLit p;
   let h := le_trans asTop q r (llExtend asTop p (alLit lwx48) high) (ltLeft p);
-  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (low : LfBelow asTop permit)
+  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (guard : LyGuard p permit)
       (a : LfBytes r (LfExternal raw irq env)) (z : LfBytes g (LfExternal raw irq env)) (start : SpConfig) (n : Nat) =>
     let m := erRam start;
     let w := erRam (shFinal (spRun (trMachine b l t permit raw irq env) n start));
-    let frame := fun (s : Nat) (upper : Le asTop s) (e : LfBytes s (LfExternal raw irq env)) =>
-      lfHigh b l t tape permit raw irq env s lcView low (llExtend asTop s (alLit lwx20008) upper)
-        (llExtend asTop s (alLit lwx20010) upper) e start n;
-    fun (live : LyPair p m) => live (LyPair p w) (fun (x : LyLive r p q m) (y : LyLive g q p m) =>
-      @and_intro (LyLive r p q w) (LyLive g q p w) (frame r h a (LxAt (lxStore r p q)) x)
-        (frame g (le_trans asTop r g h (llPeer p)) z (LxAt (lxStore g q p)) y))
+    let goal := LyPair p m -> LyPair p w;
+    let ext := LfExternal raw irq env;
+    let keep := fun (s : Nat) => LqShutdown (lcAt (lbHolds s) (lbCarrier s) m) (lcAt (lbHolds s) (lbCarrier s) w);
+    let both := fun (left : keep r) (right : keep g) (live : LyPair p m) =>
+      live (LyPair p w) (fun (x : LyLive r p q m) (y : LyLive g q p m) =>
+        @and_intro (LyLive r p q w) (LyLive g q p w) (left (LxAt (lxStore r p q)) x) (right (LxAt (lxStore g q p)) y));
+    guard goal
+      (fun (low : LfBelow asTop permit) =>
+        let frame := fun (s : Nat) (upper : Le asTop s) (e : LfBytes s ext) =>
+          lfHigh b l t tape permit raw irq env s lcView low (llExtend asTop s (alLit lwx20008) upper)
+            (llExtend asTop s (alLit lwx20010) upper) e start n;
+        both (frame r h a) (frame g (le_trans asTop r g h (llPeer p)) z))
+      (fun (pair : LyWrites p permit) => pair goal (fun (u : LgAllow r permit) (v : LgAllow g permit) =>
+        let step := trMachine b l t permit raw irq env;
+        let keep := fun (i : Nat) (s : SdStore) (rule : LgAllow i permit) (e : LfBytes i ext) =>
+          svRun step (fun (c : SpConfig) => LxLive s i (erRam c))
+            (lgStep b l t tape permit raw irq env i s rule e) n start;
+        fun (live : LyPair p m) => live (LyPair p w) (fun (x : LyLive r p q m) (y : LyLive g q p m) =>
+          @and_intro (LyLive r p q w) (LyLive g q p w)
+            (keep r (lxStore r p q) u a x) (keep g (lxStore g q p) v z y))))
 
 # Least closure under both call interpretations, including intermediate
-# observations, and the machine prefixes above. No caller-supplied Good.
+# observations, framed interleavings and both six-tick write windows.
 def LyReach (b : Nat) (l : SiImage) (t : LrActions) (p : Nat) (m w : SpMap) : Prop :=
-  forall (P : SpMap -> Prop), P m -> (forall (x : SpMap), P x -> LyCalls p P x) -> LyMachine b l t p P -> P w
+  forall (P : SpMap -> Prop), P m -> (forall (x : SpMap), P x -> LyCalls p P x) ->
+    LyMachine b l t p P -> LzWindow b l t p P -> P w
 def LyLifetime (b : Nat) (l : SiImage) (t : LrActions) (p : Nat) (m : SpMap) : Prop :=
   And (LyBoth p m) (forall (w : SpMap), LyReach b l t p m w -> LyBoth p w)
 
@@ -39,7 +58,23 @@ theorem lyLifetime (b : Nat) (l : SiImage) (t : LrActions) (tape : TmMatch l t) 
     (m : SpMap) (done : LiDone alLit p m) : LyLifetime b l t p m :=
   let live := lyBoot p m done;
   @and_intro (LyBoth p m) (forall (w : SpMap), LyReach b l t p m w -> LyBoth p w) (lyGood p m live)
-    (fun (w : SpMap) (path : LyReach b l t p m w) => lyGood p w (path (LyPair p) live (lyCalls p) (lyFrame b l t tape p high)))
+    (fun (w : SpMap) (path : LyReach b l t p m w) => lyGood p w (path (LyPair p) live (lyCalls p) (lyFrame b l t tape p high) (lzWindow b l t p)))
+
+# Direct use at publication: every prefix of one continuous run. There
+# is no trace classification, final RAM or per-edge simulation argument.
+theorem lyEvery (b : Nat) (l : SiImage) (t : LrActions) (p : Nat) (c : SpConfig)
+    (live : LyLifetime b l t p (erRam c)) (permit : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (guard : LyGuard p permit)
+    (a : LfBytes (liRing alLit p) (LfExternal raw irq env))
+    (z : LfBytes (liPeer alLit p) (LfExternal raw irq env)) :
+    SvPrefixes (trMachine b l t permit raw irq env) (fun (x : SpConfig) => LyBoth p (erRam x)) c :=
+  let m := erRam c;
+  let all := forall (w : SpMap), LyReach b l t p m w -> LyBoth p w;
+  let run := trMachine b l t permit raw irq env;
+  fun (n : Nat) => @and_right (LyBoth p m) all live (erRam (shFinal (spRun run n c)))
+    (fun (P : SpMap -> Prop) (init : P m) (calls : forall (x : SpMap), P x -> LyCalls p P x)
+        (machine : LyMachine b l t p P) (blocks : LzWindow b l t p P) =>
+      machine permit raw irq env guard a z c n init)
 
 # At successful localPair publication (fresh allocation or pool reuse).
 def LyFresh (b : Nat) (l : SiImage) (t : LrActions) : Prop :=

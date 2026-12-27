@@ -1,0 +1,77 @@
+import LoanRegisters
+import LoanWindow
+import AccessLoanSpan
+
+# Compare the byte map after each possible stopping budget from the
+# invalidation through the count store. The count value is arbitrary.
+def WcZero (s : SpStep) (a : SpConfig) (u n : Nat) : Prop :=
+  Eq Nat (srLoad (erRam (shFinal (spRun s n a))) u eight) zero
+
+def WcExact (s : SpStep) (a : SpConfig) (m : SpMap) (u t v : Nat) : Prop :=
+  let clear := srStore m u eight zero;
+  And (WwSix s a m clear (srStore clear t eight v))
+    (And (WcZero s a u three) (And (WcZero s a u four) (And (WcZero s a u five) (WcZero s a u six))))
+
+# Local permission and interrupt conditions only. No assumption about
+# input counts, a zero carrier, RAX, RCX, or a successful protocol step.
+def WcWith (b : Nat) (l : SiImage) (tape : LrActions) (pc base src carrier holds : Nat)
+    (post : SpStep -> SpConfig -> SpMap -> Nat -> Nat -> Prop) : Prop :=
+  forall (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (stack : NList) (r m w : SpMap),
+  let ring := wrLocal base r m;
+  let value := wrLocal src r m;
+  let u := add ring carrier;
+  let t := add ring holds;
+  let clear := srStore m u eight zero;
+  let r1 := upd r zero ring;
+  let r2 := upd r1 one zero;
+  let r3 := upd r2 zero ring;
+  let r4 := upd r3 one value;
+  let a := wrCfg pc stack r m w;
+  let c := wrCfg (add pc one) stack r1 m w;
+  let d := wrCfg (add pc two) stack r2 m w;
+  let e := wrCfg (add pc three) stack r2 clear w;
+  let f := wrCfg (add pc four) stack r3 clear w;
+  let g := wrCfg (add pc five) stack r4 clear w;
+  LbApart (sxSlot base r) u -> LbApart (sxSlot src r) u -> Lt u swBase -> Lt t swBase ->
+    Same (irq a) no -> Same (irq c) no -> Same (irq d) no -> Same (irq e) no -> Same (irq f) no -> Same (irq g) no ->
+    Holds (p a no (sxSlot base r) eight) -> Holds (p d yes u eight) -> Holds (p e no (sxSlot base r) eight) ->
+    Holds (p f no (sxSlot src r) eight) -> Holds (p g yes t eight) ->
+    post (trMachine b l tape p raw irq env) a m ring value
+
+def WcPair (b : Nat) (l : SiImage) (tape : LrActions) (pc base src carrier holds : Nat) : Prop :=
+  WcWith b l tape pc base src carrier holds (fun (s : SpStep) (a : SpConfig) (m : SpMap) (r v : Nat) =>
+    WcExact s a m (add r carrier) (add r holds) v)
+
+# Consumers can derive an inductive postcondition from these exact
+# observations, under precisely the same local execution conditions.
+theorem wcUse (b : Nat) (l : SiImage) (tape : LrActions) (pc base src carrier holds : Nat)
+    (run : WcPair b l tape pc base src carrier holds)
+    (post : SpStep -> SpConfig -> SpMap -> Nat -> Nat -> Prop)
+    (finish : forall (s : SpStep) (a : SpConfig) (m : SpMap) (r v : Nat),
+      WwSix s a m (srStore m (add r carrier) eight zero)
+        (srStore (srStore m (add r carrier) eight zero) (add r holds) eight v) -> post s a m r v) :
+    WcWith b l tape pc base src carrier holds post :=
+  fun (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (stack : NList) (r m w : SpMap) =>
+  let step := trMachine b l tape p raw irq env;
+  let ring := wrLocal base r m;
+  let value := wrLocal src r m;
+  let u := add ring carrier;
+  let t := add ring holds;
+  let clear := srStore m u eight zero;
+  let r1 := upd r zero ring;
+  let r2 := upd r1 one zero;
+  let r3 := upd r2 zero ring;
+  let r4 := upd r3 one value;
+  let a := wrCfg pc stack r m w;
+  let c := wrCfg (add pc one) stack r1 m w;
+  let d := wrCfg (add pc two) stack r2 m w;
+  let e := wrCfg (add pc three) stack r2 clear w;
+  let f := wrCfg (add pc four) stack r3 clear w;
+  let g := wrCfg (add pc five) stack r4 clear w;
+  fun (dis : LbApart (sxSlot base r) u) (different : LbApart (sxSlot src r) u) (fu : Lt u swBase) (ft : Lt t swBase)
+    (qa : Same (irq a) no) (qc : Same (irq c) no) (qd : Same (irq d) no) (qe : Same (irq e) no)
+    (qf : Same (irq f) no) (qg : Same (irq g) no) (ga : Holds (p a no (sxSlot base r) eight)) (gd : Holds (p d yes u eight))
+    (ge : Holds (p e no (sxSlot base r) eight)) (gf : Holds (p f no (sxSlot src r) eight)) (gg : Holds (p g yes t eight)) =>
+    let checked := run p raw irq env stack r m w dis different fu ft qa qc qd qe qf qg ga gd ge gf gg;
+    let rule := And (WcZero step a u three) (And (WcZero step a u four) (And (WcZero step a u five) (WcZero step a u six)));
+    finish step a m ring value (@and_left (WwSix step a m clear (srStore clear t eight value)) rule checked)

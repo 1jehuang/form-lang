@@ -1,0 +1,90 @@
+import LoanContext
+import LoanEffect
+import LoanDistance
+import AccessRound
+
+theorem wcExact (s : SpStep) (a : SpConfig) (m : SpMap) (u t v : Nat) (apart : LbApart u t)
+    (pre : WwStart s a m)
+    (h : WwWindow s a (srStore m u eight zero) (srStore (srStore m u eight zero) t eight v)) :
+    WcExact s a m u t v :=
+  let clear := srStore m u eight zero;
+  let after := srStore clear t eight v;
+  let blank := brRead m u zero (pow2_pos swWidth);
+  let still := trans Nat (srLoad after u eight) (srLoad clear u eight) zero
+    (symm Nat (srLoad clear u eight) (srLoad after u eight) (lbObserve clear u t v apart)) blank;
+  let see := fun (k : Nat) (r : SpMap) (val : Eq Nat (srLoad r u eight) zero) (at : WwAt s a k r) =>
+    symm SpMap (erRam (shFinal (spRun s k a))) r at (fun (n : SpMap) => Eq Nat (srLoad n u eight) zero) val;
+  let end := And (WwAt s a five clear) (WwAt s a six after);
+  let mid := And (WwAt s a four clear) end;
+  let A := WcZero s a u three;
+  let B := WcZero s a u four;
+  let C := WcZero s a u five;
+  let D := WcZero s a u six;
+  h (WcExact s a m u t v) (fun (e : WwAt s a three clear) (next : mid) =>
+    next (WcExact s a m u t v) (fun (f : WwAt s a four clear) (tail : end) =>
+      tail (WcExact s a m u t v) (fun (g : WwAt s a five clear) (z : WwAt s a six after) =>
+        @and_intro (WwSix s a m clear after) (And A (And B (And C D)))
+          (@and_intro (WwStart s a m) (WwWindow s a clear after) pre h)
+          (@and_intro A (And B (And C D)) (see three clear blank e) (@and_intro B (And C D) (see four clear blank f)
+            (@and_intro C D (see five clear blank g) (see six after still z)))))))
+
+# The second row reloads both operands *after* the clear. Recover the
+# original slot values from byte disjointness, not a frozen frame axiom.
+theorem wcReload (s : SpStep) (p : SxPermit) (irq : SpConfig -> Bit) (pc base src off k : Nat)
+    (x y z stack : NList) (r m w : SpMap) (u : Nat) (first : LbApart (sxSlot base r) u) (next : LbApart (sxSlot src r) u)
+    (h : WrEffect s p irq pc base yes src off k x y z stack r (srStore m u eight zero) w
+      (wrLocal base r (srStore m u eight zero)) (wrLocal src r (srStore m u eight zero))) :
+    WrEffect s p irq pc base yes src off k x y z stack r (srStore m u eight zero) w (wrLocal base r m) (wrLocal src r m) :=
+  let n := srStore m u eight zero;
+  let E := WrEffect s p irq pc base yes src off k x y z stack r n w;
+  symm Nat (wrLocal base r m) (wrLocal base r n) (lbObserve m (sxSlot base r) u zero first)
+    (fun (a : Nat) => E a (wrLocal src r m))
+    (symm Nat (wrLocal src r m) (wrLocal src r n) (lbObserve m (sxSlot src r) u zero next) (E (wrLocal base r n)) h)
+
+theorem wcPair (b : Nat) (l : SiImage) (tape : LrActions) (pc base src carrier holds k : Nat) (x y z i j o : NList)
+    (apart : forall (r : Nat), LbApart (add r carrier) (add r holds))
+    (left : WrRun b l tape pc base no zero carrier k x y z)
+    (right : WrRun b l tape (add pc three) base yes src holds k i j o) :
+    WcPair b l tape pc base src carrier holds :=
+  fun (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (stack : NList) (r m w : SpMap) =>
+  let step := trMachine b l tape p raw irq env;
+  let ring := wrLocal base r m;
+  let value := wrLocal src r m;
+  let u := add ring carrier;
+  let t := add ring holds;
+  let clear := srStore m u eight zero;
+  let r1 := upd r zero ring;
+  let r2 := upd r1 one zero;
+  let r3 := upd r2 zero ring;
+  let r4 := upd r3 one value;
+  let a := wrCfg pc stack r m w;
+  let c := wrCfg (add pc one) stack r1 m w;
+  let d := wrCfg (add pc two) stack r2 m w;
+  let e := wrCfg (add pc three) stack r2 clear w;
+  let f := wrCfg (add pc four) stack r3 clear w;
+  let g := wrCfg (add pc five) stack r4 clear w;
+  let h := wrCfg (add pc six) stack r4 (srStore clear t eight value) w;
+  fun (dis : LbApart (sxSlot base r) u) (different : LbApart (sxSlot src r) u) (fu : Lt u swBase) (ft : Lt t swBase)
+    (qa : Same (irq a) no) (qc : Same (irq c) no) (qd : Same (irq d) no) (qe : Same (irq e) no)
+    (qf : Same (irq f) no) (qg : Same (irq g) no) (ga : Holds (p a no (sxSlot base r) eight)) (gd : Holds (p d yes u eight))
+    (ge : Holds (p e no (sxSlot base r) eight)) (gf : Holds (p f no (sxSlot src r) eight)) (gg : Holds (p g yes t eight)) =>
+    let first := left p raw irq env stack r m w qa qc qd ga decide fu gd;
+    let second := wcReload step p irq (add pc three) base src holds k i j o stack r2 m w u dis different
+      (right p raw irq env stack r2 clear w) qe qf qg ge gf ft gg;
+    wcExact step a m u t value (apart ring)
+      (wwStart step a c d e k x y z first (refl SpMap m) (refl SpMap m))
+      (wwWindow step a c d e f g h k x y z i j o first second
+      (refl SpMap clear) (refl SpMap clear))
+
+def WcContext (a : SeImage) (plan : LrOps) (i base src : Nat) : Prop :=
+  forall (b : Nat) (l r : SeImage), WcPair b (sgIn b l a r) (lrActions (sgOps l plan r))
+    (add (wpCount l) i) base src (alLit lwx20010) (alLit lwx20008)
+
+theorem wcContext (a : SeImage) (plan : LrOps) (i base src k : Nat) (x y z u v w : NList)
+    (oneRow : WrContext a plan i base no zero (alLit lwx20010) k x y z)
+    (twoRows : WrContext a plan (add i three) base yes src (alLit lwx20008) k u v w) :
+    WcContext a plan i base src :=
+  let apart := fun (q : Nat) => lbAfter (add q (alLit lwx20010)) (add q (alLit lwx20008))
+    (llStep q lwx20008 lwx20010 decide);
+  fun (b : Nat) (l r : SeImage) => wcPair b (sgIn b l a r) (lrActions (sgOps l plan r))
+    (add (wpCount l) i) base src (alLit lwx20010) (alLit lwx20008) k x y z u v w apart (oneRow b l r) (twoRows b l r)

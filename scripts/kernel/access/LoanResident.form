@@ -1,0 +1,55 @@
+import LoanLifetime
+import KernelResident
+
+# Observe one uninterrupted machine history. A publication cut may occur
+# anywhere after boot, including at zero. Nothing restarts the processor.
+theorem lhSplice (P : SpConfig -> Prop) (z : SpHistory) (post : P (shFinal z)) :
+    forall (h : SpHistory), P (shFinal (shSplice h z)) :=
+  sdHistInd (fun (h : SpHistory) => P (shFinal (shSplice h z))) (fun (c : SpConfig) => post)
+    (fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
+      (ih : P (shFinal (shSplice h z))) => ih)
+
+theorem lhCut (s : SpStep) (start : SpConfig) (i : Nat) (P : SpConfig -> Prop)
+    (post : SvPrefixes s P (shFinal (spRun s i start))) (n : Nat) :
+    P (shFinal (spRun s (add n i) start)) :=
+  let h := spRun s i start;
+  shSplit s n i start (fun (z : SpHistory) => P (shFinal z))
+    (lhSplice P (spRun s n (shFinal h)) (post n) h)
+
+# At the successful publication boundary the four initialization stores
+# have established LiDone. The cut hypothesis is only about those loads,
+# not a proof of the protocol, a suffix invariant or an edge simulation.
+def LhSystem (b : Nat) (l : SiImage) (t : LrActions) (bytes : NList) : Prop :=
+  forall (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (r m w : SpMap) (p i : Nat),
+    let safe := KaText b bytes;
+    let access := syPermit b l permit;
+    let s := trMachine b l t access raw irq env;
+    let start := kaBoot b bytes r m w;
+    let ext := LfExternal raw irq env;
+    KaRaw safe raw -> KaIrq safe irq env -> Le asTop p ->
+    LiDone alLit p (erRam (shFinal (spRun s i start))) ->
+    LyGuard p access -> LfBytes (liRing alLit p) ext -> LfBytes (liPeer alLit p) ext ->
+    forall (n : Nat), let c := shFinal (spRun s (add n i) start);
+      And (KaResident b l t bytes safe m c) (LyBoth p (erRam c))
+
+theorem lhSystem (b : Nat) (l : SiImage) (t : LrActions) (bytes : NList)
+    (tape : TmMatch l t) (text : Eq NList (siText l) bytes) : LhSystem b l t bytes :=
+  let safe := KaText b bytes;
+  fun (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
+      (r m w : SpMap) (p i : Nat) =>
+    let access := syPermit b l permit;
+    let s := trMachine b l t access raw irq env;
+    let start := kaBoot b bytes r m w;
+    let cut := shFinal (spRun s i start);
+    let ext := LfExternal raw irq env;
+    fun (hr : KaRaw safe raw) (hi : KaIrq safe irq env) (high : Le asTop p)
+        (init : LiDone alLit p (erRam cut)) (grant : LyGuard p access)
+        (a : LfBytes (liRing alLit p) ext) (z : LfBytes (liPeer alLit p) ext) =>
+      let resident := kaRx b l t tape bytes text permit raw irq env hr hi r m w;
+      let life := lyLifetime b l t tape p high (erRam cut) init;
+      let suffix := lyEvery b l t p cut life access raw irq env grant a z;
+      fun (n : Nat) =>
+        let c := shFinal (spRun s (add n i) start);
+        @and_intro (KaResident b l t bytes safe m c) (LyBoth p (erRam c)) (resident (add n i))
+          (lhCut s start i (fun (d : SpConfig) => LyBoth p (erRam d)) suffix n)

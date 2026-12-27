@@ -109,6 +109,27 @@ class AccessLaws(unittest.TestCase):
         self.check_law('LoanMiddle', 'lmCounterexample',
                        ('LoanMiddle', 'srStore lmRam zero eight zero', 'srStore lmRam zero eight one'))
 
+    def test_loan_row_position(self):
+        self.check_law('LoanPlacement', 'wpAt',
+                       ('LoanPlacement', '(sgIn b l a r) (add (wpCount l) i)',
+                        '(sgIn b l a r) (succ (add (wpCount l) i))'))
+
+    def test_loan_carrier_displacement(self):
+        self.check_law('LoanOffsets', 'woCarrier',
+                       ('LoanOffsets', '(encS32 ib10 ib00 ib02 ib00) (alLit lwx20010)',
+                        '(encS32 ib10 ib00 ib02 ib00) (alLit lwx20008)'),
+                       ('LoanOffsets', 'woWide (alBits lwx10) lwx20010',
+                        'woWide (alBits lwx10) lwx20008'))
+
+    def test_loan_store_register(self):
+        self.check_law('LoanInstruction', 'wrU',
+                       ('LoanInstruction', 'stack r (srStore m (sxData x r) eight (r one)) w',
+                        'stack r (srStore m (sxData x r) eight (r zero)) w'))
+
+    def test_loan_count_tick(self):
+        self.check_law('LoanWindow', 'wwWindow',
+                       ('LoanWindow', '(WwAt s a six n)))', '(WwAt s a five n)))'))
+
     def test_ticket_destination(self):
         self.check_law('AccessTicket', 'xtAt',
                        ('AccessTicket', 'Eq Nat (swAdd a i) d -> use i k',
