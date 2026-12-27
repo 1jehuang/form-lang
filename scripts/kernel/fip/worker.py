@@ -22,7 +22,8 @@ TOOLS = ('/bin/bash', '/bin/sh', '/usr/bin/bash', '/usr/bin/cat', '/usr/bin/id',
          '/usr/bin/mkdir', '/usr/bin/printf', '/usr/bin/sleep', '/usr/bin/sync',
          '/usr/bin/ls', '/usr/bin/cp', '/usr/bin/mv', '/usr/bin/rm', '/usr/bin/grep',
          '/usr/bin/head', '/usr/bin/tail', '/usr/bin/sed', '/usr/bin/sort',
-         '/usr/bin/touch', '/usr/bin/sha256sum', '/usr/bin/wc', '/usr/bin/uname')
+         '/usr/bin/touch', '/usr/bin/base64', '/usr/bin/chmod',
+         '/usr/bin/sha256sum', '/usr/bin/wc', '/usr/bin/uname')
 GUEST = ('HOME=/persist/project', 'USER=jcode', 'LOGNAME=jcode', 'SHELL=/bin/sh',
          'LANG=C.UTF-8', 'PATH=/usr/local/bin:/usr/bin:/bin', 'TMPDIR=/tmp',
          'XDG_RUNTIME_DIR=/run/jcode/runtime', 'JCODE_HOME=/run/jcode/runtime/state',
