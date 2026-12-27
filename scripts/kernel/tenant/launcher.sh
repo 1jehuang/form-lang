@@ -67,6 +67,14 @@ prove_model() {
 # The guest dependencies are the same pinned plans used by Architecture.
 prove IngressRead IngressReadChecked
 prove IngressLaw IngressIssueChecked IngressExcludeChecked IngressDescriptorChecked IngressHandleChecked IngressRouteChecked
+# Dedicated worker: check the composed direct path on these same launcher
+# plans. SoloBoot applies the independent peer proof at the SoloJoin cut.
+prove SoloJoin srWordLiterals srOrdinary srDirect srProgramChecked srChildChecked srLaunchChecked \
+    soloRouteChecked sjChild sjLaunch sjProgram soloBootCoreChecked soloJoinChecked
+prove SoloBoot soloLayoutChecked soloSetupChecked soloBootCoreChecked soloPeerChecked soloBootChecked
+prove SoloBootPolicy soloNoScratch soloBootPolicyChecked
+prove SoloPipe spOpened spTaken spPolled spFed spRefused spRouted spHistory soloPipeChecked spAccepted spOne
+printf 'Form: checked dedicated KVM route, boot, policy and private pipe histories\n'
 prove LaunchCutScratch lcScratchChecked
 prove HandoffContextSave HCPublishChecked HCSaveChecked
 prove HandoffContext HCQueueChecked HCRestoreChecked HCActiveChecked HCContextChecked

@@ -3,7 +3,6 @@
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -18,6 +17,44 @@ CASES = {
         ('eq accel three (next (lit 0x7))', 'eq accel accel (next (lit 0x7))', 'srLaunchChecked'),
         ('eq accel (lit 0x3) (boot kernel', 'eq accel accel (boot kernel', 'srChildChecked'),
         ('eq accel two direct', 'eq (lit 0x3) two direct', 'srChildChecked'),
+    ),
+    ('SoloBoot', 'BankAcceptBootPlan'): (
+        ('eq paired z next (read64 policy z', 'eq paired z (open one base (fun (rc : V) => next)) (read64 policy z',
+         'soloBootCoreChecked'),
+    ),
+    ('SoloBoot', 'LaunchCutVmFlow'): (
+        ('let single := read64 policy z', 'let single := read64 policy (lit 0x18)', 'soloBootCoreChecked'),
+        ('volume p (fun (rc : V) => eq rc one create bad)', 'volume p (fun (rc : V) => eq rc one create create)',
+         'soloBootCoreChecked'),
+        ('eq paired z (peer kvm vm cpu len top', 'eq paired one (peer kvm vm cpu len top', 'soloSetupChecked'),
+        ('let route := eq paired z (ordinary a)', 'let route := eq paired one (ordinary a)', 'lcLayoutChecked'),
+    ),
+    ('SoloBoot', 'VaultFlow'): (
+        ('volOpenAt volState path (fun (rc : V) => ret rc)', 'volOpenAt path path (fun (rc : V) => ret rc)',
+         'soloBootCoreChecked'),
+    ),
+    ('SoloBoot', 'SoloBootPeer'): (
+        ('sys create loop policy cfg', 'sys create (fun (k v l n i : V) => loop k v l n (lit lc0x2)) policy cfg',
+         'soloPeerChecked'),
+    ),
+    ('SoloBootPolicy', 'SoloBootPolicy'): (
+        ('sys map dir slot v dst', 'sys map policy slot v dst', 'soloBootPolicyChecked'),
+    ),
+    ('SoloBootPolicy', 'LaunchRamFlow'): (
+        ('map size (lit 0x22)', 'map size (lit 0x1)', 'soloBootPolicyChecked'),
+    ),
+    ('SoloBootPolicy', 'LaunchRamDispatch'): (
+        ('read64 policy (lit 0x20) (fun (grant', 'read64 policy (lit 0x18) (fun (grant', 'lrPolicyChecked'),
+    ),
+    ('SoloBootPolicy', 'LaunchCutScratch'): (
+        ('eq d z ok (sys d', 'eq d one ok (sys d', 'lcScratchChecked'),
+    ),
+    ('SoloJoin', 'SoloJoin'): (
+        ('offers (P (boot kernel memory n basePack (lit lc0x0) ret))',
+         'offers (P (boot kernel memory n basePack (lit lc0x1) ret))', 'soloJoinChecked'),
+    ),
+    ('SoloJoin', 'SoloJoinGrants'): (
+        ('runBoot kernel (plus q (mul n two))', 'runBoot kernel (plus n (mul n two))', 'sjChild'),
     ),
     ('SoloPipe', 'IngressFlow'): (
         ('write32 p z (lit 0xffffffff)', 'write32 p z (lit 0x1)', 'soloPipeChecked'),
@@ -48,9 +85,6 @@ def stage(directory):
         if hashlib.sha256(data).hexdigest() != digest or target.exists():
             raise ValueError(f'unreviewed or ambiguous input: {name}')
         target.write_bytes(data)
-    for path in HERE.glob('Solo*.form'):
-        if not (directory / path.name).exists():
-            shutil.copyfile(path, directory / path.name)
 
 
 def exercise(directory):

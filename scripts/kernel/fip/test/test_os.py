@@ -104,7 +104,8 @@ def freshness(work, original):
                    root / f'FormLang/{model}.form', kernel / 'fip/FpMain.form',
                    kernel / 'fip/FipProfile.form', kernel / 'fip/worker.py',
                    kernel / 'tenant/SoloPipe.form', kernel / 'tenant/SoloRoute.form',
-                   kernel / 'tenant/SoloBoot.form'):
+                   kernel / 'tenant/SoloBoot.form', kernel / 'tenant/SoloBootPolicy.form',
+                   kernel / 'tenant/SoloJoin.form'):
         # A same-byte symlink must fail independently of the digest check.
         saved = work / 'saved input'
         target.rename(saved)
