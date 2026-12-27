@@ -1,0 +1,51 @@
+import PrismProof
+import OarBase
+import OakMismatch
+
+# A deterministic dependency envelope for the ORIGINAL non-creating
+# walk. The child address uses the old word; a change of parent is
+# detected at that parent, even if the final leaf slot moves. This
+# four-word envelope plus the actual terminal slot is not a bus bill.
+def PwPath (lit : W64 -> Nat) (x : AvMem) (p b : Nat) : Nat -> Nat -> Nat -> Prop :=
+  natRec (fun (d : Nat) => Nat -> Nat -> Prop) (fun (a s : Nat) => Falsity)
+    (fun (d : Nat) (next : Nat -> Nat -> Prop) (a s : Nat) =>
+      let slot := awAddr lit p a s;
+      Or (Eq Nat slot b) (next (awFrame lit (x slot (lit 0x0))) (natSub s (lit 0x9))))
+def PwSite (r : Nat) (m : SpMap) (p b : Nat) : Prop :=
+  let x := gmRead (maMemory m);
+  Or (Eq Nat (awNoCreate r x p) b) (PwPath alLit x p b four (awFrame alLit r) (alLit 0x27))
+def PwField (r : Nat) (m u : SpMap) (p : Nat) : Prop :=
+  forall (G : Prop), (forall (b : Nat), PwSite r m p b ->
+    (Eq Nat (gmRead (maMemory m) b zero) (gmRead (maMemory u) b zero) -> Falsity) -> G) -> G
+def pwAt (b i : Nat) : Nat := maFlat (add (add b zero) i)
+def PwByte (r : Nat) (m u : SpMap) (p : Nat) : Prop :=
+  forall (G : Prop), (forall (b i : Nat), PwSite r m p b -> Lt i eight ->
+    (Eq Nat (u (pwAt b i)) (m (pwAt b i)) -> Falsity) -> G) -> G
+
+def PwLast (f : SpMap) (i k j : Nat) : Prop :=
+  And (Le i j) (And (Lt j k) (And (Eq Nat (f (succ j)) (f j) -> Falsity)
+    (forall (h : Nat), Lt j h -> Le h k -> Eq Nat (f h) (f k))))
+def PwLastAt (f : SpMap) (i k : Nat) : Prop := forall (P : Prop), (forall (j : Nat), PwLast f i k j -> P) -> P
+def PwStore (v : LoView) (r : Nat) (m u : SpMap) (q : GvAsk) (y : Nat) : Prop :=
+  forall (G : Prop), (forall (t : MeTag) (a d k x j : Nat), Eq GvAsk q (gvTry t a d k) ->
+    MnStore r m u d (meWrite t k) x -> MbFinal (maReal r m) d (meWrite t k) j ->
+    Eq Nat (maReal r m (add d j)) y -> Eq Nat (u y) (mnAfter r m d (meWrite t k) x (add d j)) ->
+    OcByte v r m yes (add d j) -> G) -> G
+
+def PwRoots (t : SpStep) (root : GxPublic Nat) (c : SpConfig) (n : Nat) : Prop :=
+  forall (k : Nat), Le k n -> Eq Nat (ocRoot root (gvAfter t c k)) (ocRoot root c)
+def PwIssues (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) : Prop :=
+  forall (k : Nat), Lt k n -> MnIssue t a v root (gvAfter t c k)
+def PwWindow (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) : Prop :=
+  And (PwRoots t root c n) (And (PtPassed t a v root c n) (PwIssues t a v root c n))
+def pwCell (t : SpStep) (c : SpConfig) (y : Nat) : SpMap := fun (j : Nat) => gaRam (gvAfter t c j) y
+
+def PwCause (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (p i k : Nat) : Prop :=
+  let start := gvAfter t c i;
+  let r := ocRoot root start;
+  let m := gaRam start;
+  let u := gaRam (gvAfter t c k);
+  forall (G : Prop), (forall (b f j : Nat), let y := pwAt b f; let x := gvAfter t c j;
+    PwSite r m p b -> Lt f eight -> (Eq Nat (u y) (m y) -> Falsity) ->
+    PwLast (pwCell t c y) i k j ->
+    PwStore v (ocRoot root x) (gaRam x) (gaRam (gvAfter t c (succ j))) (a x) y -> G) -> G

@@ -1969,6 +1969,670 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
         self.pair('OvenBytes', 'oxBytes', 'sfRam', '=> m)', '=> r)',
                   more=(('=> m)', '=> w)'),), reject='micRam')
 
+    def test_cache_footprint_controls(self):
+        self.pair('PalmProof', 'paPart', 'theorem paPart', 'pay i hi', 'pay a hi')
+
+        # Concrete mismatches unfold the range recursion or page walk to
+        # exhaustion. Check the specialized body in its real consumer first,
+        # then distinguish the operands with symbolic operations at yqWire.
+        base = self.work / 'PalmBase.form'
+        text = base.read_text()
+        for kind in ('Bit', 'Prop'):
+            text = text.replace(f': GvAsk -> {kind} :=', f': (GvAsk -> {kind}) :=')
+        base.write_text(text)
+        widths = '(meRead meWrite : MeTag -> Nat -> Nat)'
+        for proof, owner, params, expected, sites in (
+            ('paHas', 'paTouch', widths + ' (paRange : Nat -> Nat -> Nat -> Bit) (orB : Bit -> Bit -> Bit)',
+             'gvRec (fun (q : GvAsk) => Bit) no (fun (t : MeTag) (a d k : Nat) => '
+             'orB (paRange a p (meRead t k)) (paRange d p (meWrite t k)))', (
+                ('paRange a p', 'paRange d p'), ('paRange d p', 'paRange a p'),
+                ('meRead t k', 'meWrite t k'), ('meWrite t k', 'meRead t k'),
+                ('paRange a p', 'paRange a d'), ('paRange d p', 'paRange d a'))),
+            ('paExact', 'PaHas', widths + ' (PaOne : Nat -> Nat -> Nat -> Prop) (Or : Prop -> Prop -> Prop)',
+             'gvRec (fun (q : GvAsk) => Prop) Falsity (fun (t : MeTag) (a d k : Nat) => '
+             'Or (PaOne a (meRead t k) p) (PaOne d (meWrite t k) p))', (
+                ('PaOne a', 'PaOne d'), ('PaOne d', 'PaOne a'),
+                ('meRead t k', 'meRead t a'), ('meWrite t k', 'meWrite t d'))),
+            ('paPresent', 'PaPresent',
+             '(PaResident : LoView -> Nat -> SpMap -> Nat -> Prop) '
+             '(PaSlot : Bit -> Nat -> SpMap -> Nat -> Prop) (PaBase : Nat -> Prop) (And : Prop -> Prop -> Prop)',
+             'And (PaResident v r m p) (And (PaBase p) (PaSlot no r m p))', (
+                ('PaSlot no', 'PaSlot yes'), ('PaBase p', 'PaBase r'), ('no r m p', 'no p m r'))),
+            ('paIn', 'paWord', '(maMemory : SpMap -> SpMap) (gmRead : SpMap -> AvMem) (awNoCreate : Nat -> AvMem -> Nat -> Nat)',
+             'gmRead (maMemory m) (awNoCreate r (gmRead (maMemory m)) p) zero', (
+                ('r f p', 'p f r'), ('f p) zero', 'f p) p'), ('r f p', 'r f r'))),
+            ('paSome', 'paKey', '(adRegion : Nat -> Bit) (aiBase : Nat -> Nat) '
+             '(beq : Nat -> Nat -> Bit) (andB : Bit -> Bit -> Bit)',
+             'andB (adRegion j) (beq (aiBase j) p)', (
+                ('aiBase j', 'j'), ('adRegion j', 'adRegion p'))),
+            ('paRead', 'ayFlag', '(sbxLow : Nat -> Bit) (sbxHalf : Nat -> Nat) (andB : Bit -> Bit -> Bit)',
+             'andB (sbxLow x) (andB (sbxLow (sbxHalf (sbxHalf x))) (pick Bit w (sbxLow (sbxHalf x)) yes))', (
+                ('sbxHalf (sbxHalf x)', 'sbxHalf x'), ('pick Bit w', 'pick Bit no'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('PalmProof', proof, owner, *sites[0], factory=(params, expected), more=sites[1:])
+
+    def test_cache_operands(self):
+        # Direct mismatches unfold the entire walk. Use the original RHS as
+        # the wiring reference and recheck its specialization in each closure.
+        def wire(module, owner, params):
+            path = self.work / (module + '.form')
+            source = path.read_text()
+            [decl] = [d for d in re.split(r'(?m)(?=^def )', source)
+                      if d.startswith('def ' + owner + ' ')]
+            head, body = decl.split(':=', 1)
+            if '->' in head:
+                prefix, result = head.rsplit(' : ', 1)
+                path.write_text(source.replace(head, f'{prefix} : ({result.strip()}) '))
+            return params, body.strip()
+
+        guard = wire('PondBase', 'pbTest',
+                     '(pbCheck : Nat -> SpMap -> SpMap -> Bit -> LoView) '
+                     '(lguardSpan : LoView -> Nat -> Nat -> Bit) '
+                     '(meRead meWrite : MeTag -> Nat -> Nat)')
+        # Exercise both directions of the guard and the failing operand witness.
+        for proof, site, changes in (
+            ('pbClean', 'no) a (meRead t k)', ('yes) a (meRead t k)', 'no) d (meRead t k)',
+                                               'no) a (meWrite t k)')),
+            ('pbExact', 'yes) d (meWrite t k)', ('no) d (meWrite t k)', 'yes) a (meWrite t k)',
+                                                 'yes) d (meRead t k)')),
+            ('pbFailure', 'pbCheck r m u no', ('pbCheck r m m no', 'pbCheck r u m no')),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('PondProof', proof, 'pbTest', site, changes[0], guard,
+                          more=tuple((site, change) for change in changes[1:]))
+
+        self.pair('PondRead', 'pbLoad', 'pbRead', 'm (pbLoc u a)', 'm a',
+                  wire('PondBase', 'pbRead', '(pbLoc : SpMap -> SpMap)'), more=(
+            ('m (pbLoc u a)', 'u (pbLoc m a)'),
+            ('m (pbLoc u a)', 'm (pbLoc m a)'),
+            ('m (pbLoc u a)', 'm (pbLoc u (succ a))'),
+        ))
+        # Destination is physical, returned data is indexed by virtual address.
+        self.pair('PondWrite', 'pbWrite', 'mbScatter', '(loc j) (out j)', 'j (out (loc j))',
+                  wire('MeshBase', 'mbScatter', '(upd : SpMap -> Nat -> Nat -> SpMap)'), more=(
+            ('(loc j) (out j)', '(loc j) (out (loc j))'),
+            ('add a i', 'add a (succ i)'),
+            ('upd prior', 'upd m'),
+        ))
+        self.pair('PondMiss', 'pbSome', 'lguardSpan', 'add a n', 'add a (succ n)',
+                  more=(('andB r (v (add a n))', 'r'),))
+        self.pair('PondProof', 'pbBad', 'PbBad', 'paWord r m p', 'paWord r u p',
+                  wire('PondBase', 'PbBad', '(paWord : Nat -> SpMap -> Nat -> Nat) '
+                       '(adRegion : Nat -> Bit) (aiBase : Nat -> Nat) (And : Prop -> Prop -> Prop) '
+                       '(MaGrant : LoView -> Nat -> SpMap -> Bit -> Nat -> Prop) '
+                       '(PaSlot : Bit -> Nat -> SpMap -> Nat -> Prop) '
+                       '(PbFault : Nat -> SpMap -> SpMap -> Bit -> Nat -> Prop)'), more=(
+            ('paWord r m p', 'paWord r m j'),
+            ('Eq Nat (u p) f', 'Eq Nat (m p) f'),
+            ('Eq Nat (u p) f', 'Eq Nat (u j) f'),
+        ))
+
+    def test_cache_retention_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        for proof, owner, sites in (
+            ('peEmpty', 'peHot', (('=> no', '=> yes'),)),
+            ('peEmpty', 'peBits', (('=> zero', '=> p'),)),
+            ('peBorn', 'peHot', (
+                ('keep n p', 'ask n p'), ('ask n p', 'ask p n'),
+                ('orB', 'andB'))),
+            ('peBorn', 'peBits', (
+                ('word n p', 'word p n'), ('ask n p', 'keep n p'),
+                ('peHot ask keep n p', 'peHot ask keep p n'))),
+            ('peHotRead', 'peBits', (('prior p', 'word n p'),)),
+            ('peGone', 'peBits', (('zero)) zero', 'zero)) (prior p)'),)),
+            ('peGone', 'peHot', (('andB', 'orB'),)),
+            ('peCold', 'peRead', (
+                ('(word k p)', '(word p k)'),)),
+            ('peBorn', 'peMiss', (
+                ('ask k p', 'keep k p'), ('notB (peHot ask keep k p)', 'peHot ask keep k p'))),
+            ('peClear', 'peKeep', (
+                ('kill k p', 'drop k p'), ('drop k p', 'kill k p'))),
+            ('peOnce', 'PeKept', (('keep k p', 'keep p k'),)),
+            ('peFrom', 'PeFrom', (('word j p', 'word n p'),)),
+            ('peHit', 'PeFill', (
+                ('ask keep j p', 'ask keep n p'), ('keep p j n', 'keep p (succ j) n'))),
+            ('peBest', 'PeBase', (('peCost ask keep', 'peCost ask full'),)),
+            ('pePrice', 'peCost', (
+                ('peMiss ask keep n p', 'ask n p'), ('(succ c) c', 'c (succ c)'),
+                ('n p) (succ c)', 'p n) (succ c)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('PineProof', proof, owner, *sites[0], more=sites[1:])
+
+    def test_cache_retirement(self):
+        for module, proof, owner, edits in (
+            ('PivotClean', 'pvOut', 'pvKill', (
+                ('andB', 'orB'), ('pvArg c', 'pvPC c'))),
+            ('PivotClean', 'pvIn', 'pvKill', (
+                ('pvPC c', 'pvArg c'), (' p)', ' zero)'))),
+            ('PivotDone', 'pvDone', 'pvRetired', (
+                ('notB irq', 'irq'), ('gaBad e', 'gaBad c'),
+                ('succ (pvPC c)', 'pvPC c'))),
+            ('PivotPage', 'pvSame', 'pvArg', (('r four', 'r zero'),)),
+            ('PivotPage', 'pvAll', 'pvSite', (('beq pc jqPc', 'beq pc rdInv'),)),
+            ('PivotMatch', 'pvAt', 'pvSite', (
+                ('aiBase arg', 'arg'), ('andB', 'orB'))),
+            ('PivotRaw', 'pvrMove', 'pvMove', (
+                ('me_K', 'me_t'), ('spEdge no', 'spEdge yes'),
+                ('succ pc', 'pc'), ('bytes zero', 'l zero'))),
+            ('PivotProof', 'pvLaw', 'pvLocal', (('r four', 'r zero'),)),
+            ('PivotProof', 'pvLaw', 'pvWhole', (('yes', 'no'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                reject = {'pvSame': 'pvpSite', 'pvAll': 'pvpFull'}.get(proof)
+                self.pair(module, proof, owner, *edits[0], more=edits[1:], reject=reject)
+
+        # Keep the loaded-site proofs, but distinguish operands before the
+        # concrete device dispatch and execution history can normalize.
+        self.pair('PivotPort', 'pvWrite', 'jqWorld', 'r four', 'w four',
+                  ('(upd : SpMap -> Nat -> Nat -> SpMap)', 'upd w four (r four)'))
+        for owner, op, modrm, wrong in (
+            ('diBytes', 'ib01', 'ib3f', 'ibdf'),
+            ('jqBytes', 'ib22', 'ibdf', 'ib3f'),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('PivotProof', 'pvSites', owner, modrm, wrong,
+                          ('(cons : Nat -> NList -> NList)', f'cons ib0f (cons {op} (cons {modrm} nil))'))
+        self.pair('PivotProof', 'pvVisit', 'ptKill', '(t x)', '(t c)',
+                  ('(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (pvKill : SpConfig -> SpTick -> LoView)',
+                   'fun (k : Nat) => let x := gvAfter t c k; pvKill x (t x)'),
+                  more=(('pvKill x', 'pvKill c'),))
+
+    def test_cache_origin_controls(self):
+        for module, proof, owner, sites in (
+            ('Clean', 'ptClear', 'PtQuiet', (
+                ('ask k p', 'ask i p'), ('Lt k n', 'Lt i n'),
+                ('word i p', 'word i k'))),
+            ('Drop', 'ptEvery', 'theorem ptEvery', (
+                ('=> yes)) word', '=> no)) word'), ('kept i', 'kept k'))),
+            ('Policy', 'ptPolicy', 'theorem ptPolicy', (
+                ('kill z p) no) ->', 'kill i p) no) ->'),
+                ('Lt i k ->', 'Lt i n ->'), ('ask k p) ->', 'ask i p) ->'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Portage' + module, proof, owner, *sites[0], more=sites[1:])
+
+    def test_cache_origin_operands(self):
+        # Direct mismatches here unfold the execution or page walk to exhaustion.
+        # Factor one operand in place, retaining its consumer in the checked cut.
+        for file, module, proof, prefix, sites in (
+            ('PortageBase', 'Origin', 'ptBorn', 'def PtOrigin', (
+                ('PeFill ask keep p @ k', 'i k', 'i', 'k'),
+                ('drop @ p', 'z i', 'z', 'i'),
+                ('ptWord t root c @ p', 'i k', 'i', 'k'))),
+            ('PortageBase', 'Origin', 'ptBorn', 'def ptWord', (
+                ('gvAfter t c @', 'k', 'k', 'succ k'),)),
+            ('PalmBase', 'Origin', 'ptBorn', 'def paWord', (
+                ('awNoCreate r f @', 'p r', 'p', 'r'),
+                ('awNoCreate @ f p', 'r p', 'r', 'p'))),
+            ('PortageBase', 'Loss', 'ptLost', 'def PtLost', (
+                ('bad @ b', '', 'no', 'yes'), ('bad yes @', 'd b', 'd', 'b'),
+                ('add b @', 'j n', 'j', 'n'))),
+            ('PortageBase', 'Loss', 'ptOld', 'def PtOld', (
+                ('drop p @ k', 'i k', 'i', 'k'), ('root c @ p)', 'k i', 'k', 'i'))),
+            ('PortageStable', 'Stable', 'ptStable', 'theorem ptStable', (
+                ('no @ n', 'a d', 'a', 'd'), ('yes d @', 'e n', 'e', 'n'),
+                ('paTouch @ q', 'p r', 'p', 'r'))),
+        ):
+            path = self.work / (file + '.form')
+            source = path.read_text()
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, args, old, new in sites:
+                with self.subTest(owner=prefix, context=context):
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    params = f' ({args} : Nat)' if args else ''
+                    kind = 'Nat' if args else 'Bit'
+                    helper = f'def ptcArg{params} : {kind} := {old}\n\n'
+                    call = f'(ptcArg {args})' if args else 'ptcArg'
+                    wired = decl.replace(site, context.replace('@', call))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair('Portage' + module, proof, 'ptcArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
+    def test_cache_audit_controls(self):
+        self.pair('PulseData', 'plBack', 'PlReady', 'Lt k n', 'Lt n k')
+        # Keep the real consumer in each closure. Abstract the deep machine
+        # predicates only where comparing different ticks exhausts reduction.
+        ready = 'SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Prop'
+        wires = {
+            'PlReady': (f'(PlUse : {ready})',
+                        'forall (k : Nat), Lt k n -> PlUse t a root c drop k'),
+            'PlCoherent': (
+                f'(ptAsk : SpStep -> GvProbe -> SpConfig -> PeLog) (ptKill : SpStep -> SpConfig -> PeLog) '
+                '(ptWord : SpStep -> GxPublic Nat -> SpConfig -> PeRam) '
+                '(PtQuiet : PeLog -> PeLog -> PeRam -> Nat -> Prop) '
+                f'(PlReady : {ready}) (PlPolicy : PeLog -> PeLog -> PeRam -> Nat -> Prop)',
+                'let ask := ptAsk t a c; let kill := ptKill t c; let word := ptWord t root c; '
+                'let good := PlReady t a root c drop n; And (PlReady t a root c pnFull n) '
+                '(And (PtQuiet ask (peKeep kill drop) word n -> good) (PlPolicy ask kill word n -> good))'),
+            'PlAudit': (
+                f'(PlReady : {ready}) (PlExact : LoView -> Nat -> Nat -> Prop) '
+                '(ptTest : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> LoView) '
+                '(PtLost : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Prop)',
+                'let b := ptTest t a root c drop; let good := PlReady t a root c drop; '
+                'And (PlExact b n i) (And (good i) (And (Eq Nat i n -> good n) '
+                '(And (good n -> Eq Nat i n) (Lt i n -> PtLost t a v root c drop i))))'),
+        }
+        for module, proof, owner, sites in (
+            ('First', 'plFirstLaw', 'plFirst', (
+                ('Nat) zero', 'Nat) (succ zero)'), ('beq i n', 'beq i i'),
+                ('b n', 'b (succ n)'), ('(succ n) n', 'n (succ n)'),
+                ('n) i)', 'n) n)'))),
+            ('Stick', 'plFinish', 'PlExact', (
+                ('PlFirst b n i', 'PlFirst b n n'),
+                ('PlAll b n ->', 'PlAll b i ->'),
+                ('Lt i k', 'Lt n k'), ('plFirst b k) i', 'plFirst b k) k'))),
+            ('Data', 'plReady', 'PlReady', (
+                ('Lt k n', 'Le k n'), ('drop k', 'drop n'))),
+            ('Data', 'plBack', 'PlReady', (
+                ('drop k', 'drop (succ k)'),)),
+            ('Meter', 'plLog', 'PlLog', (
+                ('peHot ask', 'peHot kill'), ('peMiss ask', 'peMiss drop'),
+                ('peCost ask keep p', 'peCost ask keep n'),
+                ('succ (cost n)', 'cost n'), ('n)) (cost n)', 'n)) (succ (cost n))'),
+                ('drop n p', 'drop p n'))),
+            ('Audit', 'plCoherent', 'PlCoherent', (
+                ('PlPolicy ask', 'PlPolicy kill'), ('pnFull n', 'drop n'))),
+            ('Audit', 'plAudit', 'PlAudit', (
+                ('And (good i)', 'And (good n)'), ('good n ->', 'good i ->'),
+                ('drop i', 'drop n'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Pulse' + module, proof, owner, *sites[0], more=sites[1:],
+                          factory=wires.get(owner))
+
+    def test_cache_charge(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('PennyBalance', 'pnBalance', 'pnSeen', 'p n', 'n p',
+                  more=(('p n', '(succ p) n'),), reject='pnJoin')
+        self.pair('PennyCold', 'pnAll', 'pnFull', '=> yes', '=> no', reject='pncCold')
+        # Keep the real proof at its concrete operations, but distinguish wiring
+        # symbolically before conversion can unfold the entire page aperture.
+        price = ('(pnCount : LoView -> Nat -> Nat) (peMiss : PeLog -> PeLog -> PeLog) (asTop : Nat)',
+                 'fun (k : Nat) => pnCount (peMiss ask keep k) asTop')
+        for module, proof, owner, factory, sites in (
+            ('Best', 'pnBest', 'pnPrice', price, (
+                ('keep k', 'keep (succ k)'), ('ask keep k', 'keep ask k'))),
+            ('Worst', 'pnWorst', 'pnPrice', price, (
+                ('ask keep k', 'ask ask k'), ('asTop', '(succ asTop)'))),
+            ('Data', 'pnData', 'pnSpan', (
+                '(paRange : Nat -> Nat -> Nat -> Bit)', 'fun (p : Nat) => paRange a p n'), (
+                ('a p n', 'p a n'), ('a p n', 'a n p'))),
+            ('Balance', 'pnBalance', 'pnUnit', (
+                '(one zero : Nat)', 'pick Nat b one zero'), (
+                ('one zero', 'zero one'), ('one zero', 'one one'))),
+            ('Data', 'pnData', 'meRead', (
+                '(add : Nat -> Nat -> Nat) (meDataRead mePop : MeTag -> Nat -> Nat)',
+                'add (meDataRead t k) (mePop t k)'), (
+                ('meDataRead t k', 'meDataRead t zero'), ('mePop t k', 'mePop t zero'),
+                ('mePop', 'meDataRead'))),
+            ('Where', 'pnLive', 'PaOne', (
+                '(add : Nat -> Nat -> Nat) (aiBase : Nat -> Nat) (adRegion : Nat -> Bit)',
+                'forall (G : Prop), (forall (i : Nat), Lt i n -> Holds (adRegion (add a i)) -> '
+                'Eq Nat (aiBase (add a i)) p -> G) -> G'), (
+                ('adRegion (add a i)', 'adRegion a'), ('aiBase (add a i)', 'aiBase a'))),
+            ('Proof', 'pnPaid', 'PnMiss', (
+                '(peKeep : PeLog -> PeLog -> PeLog) (peNone pnFull : PeLog) '
+                '(pnBill : PeLog -> PeLog -> Nat -> Nat) (pnSeen : PeLog -> PeLog -> Nat -> SpMap) '
+                '(pnSum : SpMap -> Nat -> Nat) (asTop : Nat)',
+                'let keep := peKeep kill drop; let bill := pnBill ask keep n; '
+                'And (Eq Nat bill (pnSum (pnSeen ask keep n) asTop)) '
+                '(And (Le (pnBill ask (peKeep kill peNone) n) bill) '
+                '(Le bill (pnBill ask (peKeep kill pnFull) n)))'), (
+                ('kill peNone', 'drop peNone'), ('kill pnFull', 'kill peNone'),
+                ('pnSeen ask keep n', 'pnSeen ask keep (succ n)'), ('keep n;', 'keep zero;'))),
+            ('Proof', 'pnMeasure', 'pnTraffic', (
+                '(gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (pnBytes : GvAsk -> Nat)',
+                'fun (k : Nat) => pnBytes (a (gvAfter t c k))'), (
+                ('t c k', 't c (succ k)'), ('t c k', 't c zero'))),
+        ):
+            with self.subTest(owner=owner, proof=proof):
+                self.pair('Penny' + module, proof, owner, *sites[0], factory, more=sites[1:])
+
+    def test_cache_transfer_controls(self):
+        for module, proof, owner, sites in (
+            ('On', 'pxOrd', 'pxAction', (
+                ('ip (succ pc)', 'ip pc'),
+                ('sxResume ip stack t word', 'sxResume ip stack t j'),
+                ('body x k', 'body k x'),
+                ('k dest take', 'k pc take'),
+                ('(notB trap)', 'trap'))),
+            ('On', 'pxOrd', 'pxOn', (
+                ('loc x r', 'loc k r'),
+                ('world x k', 'world k x'),
+                ('ip c pc stack', 'ip c x stack'))),
+            ('Device', 'pxDevice', 'pxRaw', (
+                ('device pc stack', 'device zero stack'),
+                ('stack r w', 'stack w r'),
+                ('r w t a', 'r w t nil'))),
+            ('Deliver', 'pxIrq', 'pxEnv', (
+                ('gxDeliver t a ret', 'gxDeliver t ret a'),
+                ('t a ret (pxUse', 't a stack (pxUse'),
+                ('send pc stack', 'send (succ pc) stack'),
+                ('stack r w', 'stack w r'))),
+            ('Proof', 'pxSite', 'pxEval', (
+                ('code pc', 'code (succ pc)'),
+                ('stack s x k', 'stack s k x'),
+                ('pc stack s', 'pc a s'))),
+            ('Proof', 'pxTick', 'pxLinked', (
+                ('siIp b l', 'siIp zero l'),
+                ('irq (pxEnv', '(fun (c : SpConfig) => no) (pxEnv'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Pixel' + module, proof, owner, *sites[0], more=sites[1:])
+
+        # Expanding a mismatched image through pxPack exhausts conversion.
+        # Compare the wiring symbolically, checking both real specializations.
+        factory = (
+            '(vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+            '(gvPass : SxPermit -> SpConfig -> GvAsk -> Bit) (pxGate : SpMap -> SxPermit) '
+            '(pbRead : SpMap -> SpMap -> SpMap) (mdLock : SxPermit -> SpConfig -> SxPermit) '
+            '(gePC : Nat) (mdInput : Nat -> SpConfig -> SpConfig) '
+            '(pxPack : SpMap -> SpMap -> GvAsk -> Bit -> SpTick -> SpTick) '
+            '(pxLinked : SpMap -> Nat -> SiImage -> SxPermit -> GxDevice -> '
+            '(SpConfig -> Bit) -> GxInterrupt -> SpStep)',
+            'fun (c : SpConfig) => let m := gaRam c; let x := mdInput (gxPublic Nat root c) c; '
+            'let q := vsProbe d gePC dev irq send x; let p := pxGate u; '
+            'pxPack u m q (gvPass p c q) '
+            '(pxLinked (pbRead u m) gePC (d gePC x) (mdLock p c) dev irq send x)')
+        self.pair('PixelProof', 'pxEqual', 'pxRun', 'd gePC x', 'd gePC c', factory)
+        self.pair('PixelProof', 'pxIssue', 'pxRun', 'dev irq send x)', 'dev irq send c)', factory)
+
+    def test_cache_scatter_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct mismatches below unfold the page walk beyond the checker budget.
+        # Group arrow results only for the symbolic Eq witness.
+        factory = self.quay_factory
+
+        def wire(owner, line, params, expected):
+            line = re.sub(r' : (\w+ -> \w+) :=', r' : (\1) :=', line, count=1)
+            return factory(owner, line, params, expected)
+
+        self.quay_factory = wire
+        self.addCleanup(delattr, self, 'quay_factory')
+        wires = {
+            'pxGate': ('(lguardSpan : (Nat -> Bit) -> Nat -> Nat -> Bit) (pbBit : SpMap -> Bit -> Nat -> Bit)',
+                       'fun (c : SpConfig) (w : Bit) => lguardSpan (pbBit u w)'),
+            'PxRead': ('(srLoad : SpMap -> Nat -> Nat -> Nat)',
+                       'gvRec (fun (q : GvAsk) => Prop) (Eq Bit yes yes) (fun (t : MeTag) (a b k : Nat) => '
+                       'Eq Nat (srLoad bus a (meRead t k)) (srLoad m a (meRead t k)))'),
+            'pxWrite': ('(mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> SpMap) (pbLoc : SpMap -> SpMap)',
+                        'gvRec (fun (q : GvAsk) => SpMap) m (fun (tag : MeTag) (src dst k : Nat) => '
+                        'mbScatter (pbLoc u) m out dst (meWrite tag k))'),
+            'pxOut': ('(pxWrite : SpMap -> SpMap -> SpMap -> GvAsk -> SpMap) (mdPut : SpMap -> SpConfig -> SpConfig)',
+                      'mdPut (pick SpMap pass (pxWrite u m (gaRam d) q) m) d'),
+            'pxPack': ('(pxOut : SpMap -> SpMap -> GvAsk -> Bit -> SpConfig -> SpConfig)',
+                       'spTickRec (fun (x : SpTick) => SpTick) spIdle (fun (b : Bit) (t : MeTag) (a : NList) '
+                       '(k : Nat) (d : SpConfig) => spEdge b t a k (pxOut u m q pass d))'),
+        }
+        for module, proof, owner, sites in (
+            ('PixelPermit', 'pxAllow', 'pxGate', (
+                ('pbBit u w', 'pbBit u no'), ('pbBit u w', 'pbBit u yes'))),
+            ('PixelOp', 'pxUseEq', 'pxUse', (
+                ('src dst k)', 'dst src k)'),
+                ('gxCommit m', 'gxCommit bus'), ('t dst k', 't src k'),
+                ('srLoad bus', 'srLoad m'), ('bus src', 'bus dst'),
+                ('meRead t k', 'meWrite t k'), ('spstate r m w', 'spstate r bus w'))),
+            ('PixelDevice', 'pxDevice', 'pxRaw', (
+                ('pxUse bus', 'pxUse m'), ('c r m w', 'c r w m'),
+                ('stack r w', 'stack r m'), ('w t a', 'w t stack'))),
+            ('PixelRead', 'pxRead', 'PxRead', (
+                ('bus a', 'bus b'), ('m a', 'm b'))),
+            ('PixelStore', 'pxsWrite', 'pxWrite', (
+                ('SpMap) m', 'SpMap) out'), ('pbLoc u', 'pbLoc m'),
+                ('m out dst', 'out m dst'), ('out dst', 'out src'),
+                ('meWrite tag', 'meRead tag'))),
+            ('PixelStore', 'pxStore', 'pxOut', (
+                ('pxWrite u m', 'pxWrite m u'), ('q) m', 'q) (gaRam d)'))),
+            ('PixelStore', 'pxStore', 'pxPack', (
+                ('q pass d', 'q b d'), ('spEdge b', 'spEdge pass'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair(module, proof, owner, *sites[0], more=sites[1:], factory=wires.get(owner))
+
+    def test_cache_execution(self):
+        self.pair('PrismAppend', 'prAppendEq', 'prAppend', 'spEnd y', 'spEnd x',
+                  more=(('spMore x', 'spMore y'), ('a k (spEnd', 'a zero (spEnd')))
+        self.pair('PrismNext', 'prNext', 'prSelect', 'data p', 'now p',
+                  more=(('now p', 'data p'),),
+                  factory=('',
+                           'fun (p : Nat) => pick Nat (hot p) (data p) (now p)'))
+        # Direct mismatches expand the whole machine. As in keystone timing,
+        # factor one operand inside the actual declaration before cutting.
+        for module, proof, owner, context, kind, inputs, changes in (
+            ('Law', 'prLaw', 'prRun', 'drop @ A', 'Nat', 'k', ('zero', 'succ k')),
+            ('Proof', 'prMore', 'prCycle', 'drop @ p', 'Nat', 'k p', ('p', 'succ k')),
+            ('Proof', 'prMore', 'prCycle', 'prHot ask @ hot', 'LoView', 'keep ask hot', ('ask', 'hot')),
+            ('Proof', 'prMore', 'prCycle', 'prData @ keep', 'LoView', 'ask keep hot', ('keep', 'hot')),
+            ('Proof', 'prMore', 'prCycle', 'prMiss ask @', 'LoView', 'hot keep ask', ('keep', 'ask')),
+            ('Proof', 'prMore', 'prDo', 'drop @ A', 'Nat', 'k bill', ('bill',)),
+            ('Proof', 'prReceipt', 'prPrice', '=> @', 'Nat', 'cost', ('zero',)),
+            ('Proof', 'prReceipt', 'prIssue', 'prSelect hot @', 'SpMap', 'data',
+             ('fun (p : Nat) => zero',)),
+            ('Proof', 'prReceipt', 'prHistoryOf', '=> @', 'SpHistory', 'h', ('spEnd (shFinal h)',)),
+            ('Every', 'prLive', 'prCPU', 'pxRun @ d', 'SpMap', 'u', ('fun (p : Nat) => zero',)),
+            ('Proof', 'prMachine', 'prCPU', 'pxRun @ d', 'SpMap', 'u', ('fun (p : Nat) => u (succ p)',)),
+        ):
+            with self.subTest(owner=owner, context=context):
+                path = self.work / ('PrismProof.form' if owner in (
+                    'prPrice', 'prIssue', 'prHistoryOf') else 'PrismBase.form')
+                source = path.read_text()
+                [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                          if d.startswith(f'def {owner} ')]
+                arg = inputs.split()[0]
+                site = context.replace('@', arg)
+                self.assertEqual(decl.count(site), 1)
+                helper = f'def prcArg ({inputs} : {kind}) : {kind} := {arg}\n\n'
+                wired = decl.replace(site, context.replace('@', f'(prcArg {inputs})'))
+                path.write_text(source.replace(decl, helper + wired))
+                try:
+                    sites = [(':= ' + arg, ':= ' + new) for new in changes]
+                    self.pair('Prism' + module, proof, 'prcArg', *sites[0],
+                              more=sites[1:], factory=('', arg))
+                finally:
+                    path.write_text(source)
+
+    def test_cache_provenance(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Abstract expensive walk and RAM operations only where a direct
+        # mismatch exhausts normalization. pair also checks the concrete proof.
+        wires = {
+            'PwSite': (
+                '(maMemory : SpMap -> SpMap) (gmRead : SpMap -> AvMem) (awNoCreate : Nat -> AvMem -> Nat -> Nat) (PwPath : (W64 '
+                '-> Nat) -> AvMem -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop) (awFrame : (W64 -> Nat) '
+                '-> Nat -> Nat) (alLit : W64 -> Nat)',
+                'let x := gmRead (maMemory m); Or (Eq Nat (awNoCreate r x p) b) (PwPath alLit x p b '
+                'four (awFrame alLit r) (alLit 0x27))'),
+            'PwField': (
+                '(gmRead : SpMap -> AvMem) (maMemory : SpMap -> SpMap) (PwSite : Nat -> SpMap -> Nat '
+                '-> Nat -> Prop)',
+                'forall (G : Prop), (forall (b : Nat), PwSite r m p b -> (Eq Nat (gmRead (maMemory m) '
+                'b zero) (gmRead (maMemory u) b zero) -> Falsity) -> G) -> G'),
+            'PwByte': (
+                '(PwSite : Nat -> SpMap -> Nat -> Nat -> Prop) (pwAt : Nat -> Nat -> Nat)',
+                'forall (G : Prop), (forall (b i : Nat), PwSite r m p b -> Lt i eight -> (Eq Nat (u '
+                '(pwAt b i)) (m (pwAt b i)) -> Falsity) -> G) -> G'),
+            'PwStore': (
+                '(MbFinal : SpMap -> Nat -> Nat -> Nat -> Prop) (maReal : Nat -> SpMap -> SpMap) '
+                '(mnAfter : Nat -> SpMap -> Nat -> Nat -> Nat -> SpMap) (OcByte : LoView -> Nat -> '
+                'SpMap -> Bit -> Nat -> Prop) (MnStore : Nat -> SpMap -> SpMap -> Nat -> Nat -> Nat '
+                '-> Prop) (meWrite : MeTag -> Nat -> Nat) (add : Nat -> Nat -> Nat)',
+                'forall (G : Prop), (forall (t : MeTag) (a d k x j : Nat), Eq GvAsk q (gvTry t a d k) '
+                '-> MnStore r m u d (meWrite t k) x -> MbFinal (maReal r m) d (meWrite t k) j -> Eq '
+                'Nat (maReal r m (add d j)) y -> Eq Nat (u y) (mnAfter r m d (meWrite t k) x (add d '
+                'j)) -> OcByte v r m yes (add d j) -> G) -> G'),
+            'PwIssues': (
+                '(MnIssue : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Prop) (gvAfter '
+                ': SpStep -> SpConfig -> Nat -> SpConfig)',
+                'forall (k : Nat), Lt k n -> MnIssue t a v root (gvAfter t c k)'),
+            'PwWindow': (
+                '(PwRoots : SpStep -> GxPublic Nat -> SpConfig -> Nat -> Prop) (PtPassed PwIssues : '
+                'SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Nat -> Prop)',
+                'And (PwRoots t root c n) (And (PtPassed t a v root c n) (PwIssues t a v root c n))'),
+            'PwCause': (
+                '(pwAt : Nat -> Nat -> Nat) (gvAfter : SpStep -> SpConfig -> Nat -> SpConfig) (ocRoot : GxPublic Nat -> SpConfig '
+                '-> Nat) (gaRam : SpConfig -> SpMap) (PwSite : Nat -> SpMap -> Nat -> Nat -> Prop) '
+                '(PwLast : SpMap -> Nat -> Nat -> Nat -> Prop) (pwCell : SpStep -> SpConfig -> Nat -> '
+                'SpMap) (PwStore : LoView -> Nat -> SpMap -> SpMap -> GvAsk -> Nat -> Prop)',
+                'let start := gvAfter t c i; let r := ocRoot root start; let m := gaRam start; let u '
+                ':= gaRam (gvAfter t c k); forall (G : Prop), (forall (b f j : Nat), let y := pwAt b '
+                'f; let x := gvAfter t c j; PwSite r m p b -> Lt f eight -> (Eq Nat (u y) (m y) -> '
+                'Falsity) -> PwLast (pwCell t c y) i k j -> PwStore v (ocRoot root x) (gaRam x) '
+                '(gaRam (gvAfter t c (succ j))) (a x) y -> G) -> G'),
+        }
+        # Slice each producer independently so downstream consumers cannot
+        # mask which link rejected the changed operand.
+        for proof, owner, consumer, sites in (
+            ('pwWalk', 'PwPath', 'pwwInd', (
+                ('awAddr lit p a s', 'awAddr lit p a p'),
+                ('x slot', 'x a'), ('lit 0x9', 'lit 0x8'))),
+            ('pwField', 'PwSite', 'pwField', (
+                ('awNoCreate r x p', 'awNoCreate r x r'),
+                ('p b four', 'p b three'))),
+            ('pwField', 'PwField', 'pwField', (
+                ('maMemory u', 'maMemory m'),)),
+            ('pwByte', 'PwByte', 'pwByte', (
+                ('Lt i eight', 'Le i eight'), ('u (pwAt b i)', 'u (pwAt b zero)'))),
+            ('pwLast', 'PwLast', 'pwlMake', (
+                ('Le i j', 'Lt i j'), ('Lt j k', 'Le j k'),
+                ('(f h) (f k)', '(f h) (f j)'))),
+            ('pwStore', 'PwStore', 'pwsHit', (
+                ('MbFinal (maReal r m)', 'MbFinal (maReal r u)'),
+                ('maReal r m (add d j)', 'maReal r m d'),
+                ('x (add d j)', 'x d'), ('yes (add d j)', 'yes d'))),
+            ('pwIssue', 'PwIssues', 'pwIssue', (('Lt k n', 'Le k n'),)),
+            ('pwRoots', 'PwRoots', 'pwRoots', (('Le k n', 'Lt k n'),)),
+            ('pwSame', 'PwRoots', 'pwSame', (('gvAfter t c k', 'gvAfter t c n'),)),
+            ('pwWindow', 'PwWindow', 'pwWindow', (
+                ('PwIssues t a v root c n', 'PwIssues t a v root c zero'),)),
+            ('pwChanged', 'pwCell', 'pwChanged', (('gvAfter t c j', 'gvAfter t c y'),)),
+            ('pwCause', 'PwCause', 'pwCause', (
+                ('Lt f eight', 'Le f eight'), ('i k j', 'i k i'),
+                ('(succ j)', 'j'), ('(a x)', '(a start)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('PlumeProof', proof, owner, *sites[0], more=sites[1:],
+                          factory=wires.get(owner), reject=None if owner in wires else consumer)
+
+    def test_cache_diagnostics(self):
+        base = self.work / 'PageantBase.form'
+        base.write_text(base.read_text().replace(': PrObserve Bit :=', ': (PrObserve Bit) :='))
+        # Direct mismatches unfold the concrete machine to checker exhaustion.
+        # Check each specialization in its consumer before probing symbolic operands.
+        wires = {
+            'pgTest': (
+                '(prRun : PrEngine -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> forall (A: Type), Nat -> '
+                'PrObserve A -> A) (pgCheck : GvProbe -> GxPublic Nat -> PrObserve Bit)',
+                'fun (k : Nat) => prRun step a root c drop Bit k (pgCheck a root)'),
+            'pgCheck': (
+                '(pbTest : Nat -> SpMap -> SpMap -> GvAsk -> Bit) (prSelect : LoView -> SpMap -> SpMap -> '
+                'SpMap) (prWord : GxPublic Nat -> SpConfig -> SpMap) (ocRoot : GxPublic Nat -> SpConfig -> Nat)'
+                ' (gaRam : SpConfig -> SpMap) (shFinal : SpHistory -> SpConfig)',
+                'fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) => let x := shFinal h; let u :='
+                ' prSelect hot data (prWord root x); pbTest (ocRoot root x) (gaRam x) u (a x)'),
+            'PgReplay': (
+                '(PrReceipt : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> '
+                'Prop) (PlExact : LoView -> Nat -> Nat -> Prop) (pgTest : PrEngine -> GvProbe -> GxPublic Nat '
+                '-> SpConfig -> PeLog -> LoView) (plFirst : LoView -> Nat -> Nat)',
+                'let check := pgTest step a root c drop; let ok := PrReceipt step t a root c drop i; And ok '
+                '(And (Eq Nat (plFirst check n) i) (PlExact check n i))'),
+            'PgAnswer': (
+                '(PlAudit : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Nat -> '
+                'Prop) (PgLoss : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> '
+                'Prop) (PgReplay : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat ->'
+                ' Nat -> Prop) (PgOrigin : SpStep -> GvProbe -> LoView -> GxPublic Nat -> SpConfig -> PeLog -> '
+                'Nat -> Prop) (PgCost : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Prop) '
+                '(PlCoherent : SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> Nat -> PeLog -> Prop) (PgChoice'
+                ' : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Prop)',
+                'And (PlAudit t a v root c drop n i) (And (PgReplay step t a root c drop n i) (And (Lt i n -> '
+                'PgLoss t a v root c drop i) (And (PgOrigin t a v root c drop n) (And (PgCost t a root c drop) '
+                '(And (PlCoherent t a root c n drop) (PgChoice step t a root c drop n))))))'),
+            'PgOrigin': (
+                '(PeFill : PeLog -> PeLog -> Nat -> Nat -> Nat -> Prop) (ptWord : SpStep -> GxPublic Nat -> '
+                'SpConfig -> PeRam) (ptAsk : SpStep -> GvProbe -> SpConfig -> PeLog) (ptKill : SpStep -> '
+                'SpConfig -> PeLog) (peKeep : PeLog -> PeLog -> PeLog) (PtOrigin : SpStep -> GvProbe -> LoView '
+                '-> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Nat -> Nat -> Prop) (PwCause : SpStep -> '
+                'GvProbe -> LoView -> GxPublic Nat -> SpConfig -> Nat -> Nat -> Nat -> Prop)',
+                'let ask := ptAsk t a c; let keep := peKeep (ptKill t c) drop; let word := ptWord t root c; '
+                'forall (p i k : Nat), Lt k n -> PeFill ask keep p i k -> And (PtOrigin t a v root c drop p i '
+                'k) ((Eq Nat (word i p) (word k p) -> Falsity) -> PwCause t a v root c p i k)'),
+            'PgLoss': (
+                '(ptWord : SpStep -> GxPublic Nat -> SpConfig -> PeRam) (PwCause : SpStep -> GvProbe -> LoView '
+                '-> GxPublic Nat -> SpConfig -> Nat -> Nat -> Nat -> Prop) (PtOrigin : SpStep -> GvProbe -> '
+                'LoView -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> Nat -> Nat -> Prop)',
+                'forall (G : Prop), (forall (p i : Nat), PtOrigin t a v root c drop p i k -> (Eq Nat (ptWord t '
+                'root c i p) (ptWord t root c k p) -> Falsity) -> PwCause t a v root c p i k -> G) -> G'),
+            'PgCost': (
+                '(PlLog : PeLog -> PeLog -> PeLog -> PeRam -> Nat -> Nat -> Prop) (PnMeasure : SpStep -> '
+                'GvProbe -> SpConfig -> PeLog -> Nat -> Prop) (ptAsk : SpStep -> GvProbe -> SpConfig -> PeLog) '
+                '(ptKill : SpStep -> SpConfig -> PeLog) (ptWord : SpStep -> GxPublic Nat -> SpConfig -> PeRam)',
+                'And (forall (p k : Nat), PlLog (ptAsk t a c) (ptKill t c) drop (ptWord t root c) p k) (forall '
+                '(k : Nat), PnMeasure t a c drop k)'),
+            'PgChoice': (
+                '(PrReceipt : PrEngine -> SpStep -> GvProbe -> GxPublic Nat -> SpConfig -> PeLog -> Nat -> '
+                'Prop) (PlPolicy : PeLog -> PeLog -> PeRam -> Nat -> Prop) (ptAsk : SpStep -> GvProbe -> '
+                'SpConfig -> PeLog) (ptKill : SpStep -> SpConfig -> PeLog) (ptWord : SpStep -> GxPublic Nat -> '
+                'SpConfig -> PeRam) (peKeep : PeLog -> PeLog -> PeLog) (PtQuiet : PeLog -> PeLog -> PeRam -> '
+                'Nat -> Prop) (pnFull : PeLog)',
+                'let ask := ptAsk t a c; let kill := ptKill t c; let word := ptWord t root c; let good := '
+                'PrReceipt step t a root c drop n; And (PrReceipt step t a root c pnFull n) (And (PtQuiet ask '
+                '(peKeep kill drop) word n -> good) (PlPolicy ask kill word n -> good))'),
+            'OaReport': (
+                '(OaEvery : DdFetch -> SeImage -> SpStep -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic '
+                'Nat -> SpConfig -> Nat -> Prop) (VsLeast : SpStep -> (SpConfig -> Bit) -> SpConfig -> Nat -> '
+                'Nat -> Prop) (ocTest : LoView -> GxPublic Nat -> GvProbe -> SpStep -> SpConfig -> Bit) '
+                '(OaLimit : LoView -> GxPublic Nat -> GvProbe -> SpStep -> SpConfig -> Nat -> Nat -> Prop) '
+                '(GvEqual : SpStep -> SpStep -> SpConfig -> Nat -> Prop) (OaStop : LoView -> GxPublic Nat -> '
+                'GvProbe -> SpStep -> SpStep -> SpConfig -> Nat -> Nat -> Prop)',
+                'And (VsLeast t (ocTest v root a t) c n j) (And (OaLimit v root a t c n j) (And (GvEqual s t c '
+                'j) (And (OaEvery d i s t bill a v root c j) (Lt j n -> OaStop v root a s t c n j))))'),
+            'PgInspect': (
+                '(OaReport : DdFetch -> SeImage -> SpStep -> SpStep -> SpStep -> GvProbe -> LoView -> GxPublic '
+                'Nat -> SpConfig -> Nat -> Nat -> Prop) (PgRun : PrEngine -> SpStep -> GvProbe -> LoView -> '
+                'GxPublic Nat -> SpConfig -> Nat -> Prop) (mdAsk : DdFetch -> GxPublic Nat -> GxDevice -> '
+                '(SpConfig -> Bit) -> GxInterrupt -> GvProbe) (mdRun : DdFetch -> SxPermit -> GxPublic Nat -> '
+                'GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpStep) (prCPU : DdFetch -> GxPublic Nat -> '
+                'GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> PrEngine)',
+                'forall (d : DdFetch) (i : SeImage) (s bill : SpStep) (v : LoView) (root : GxPublic Nat) (dev :'
+                ' GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (n j : Nat), let a := '
+                'mdAsk d root dev irq send; let t := mdRun d gvAll root dev irq send; OaReport d i s t bill a v'
+                ' root c n j -> PgRun (prCPU d root dev irq send) t a v root c j'),
+        }
+        for module, proof, owner, sites in (
+            ('Unique', 'pgUnique', 'PlFirst', (
+                ('PlAll b i', 'PlAll b n'), ('(b i)', '(b n)'))),
+            ('Compare', 'pgCompare', 'pgTest', (
+                ('Bit k', 'Bit (succ k)'), ('c drop Bit', 'c (fun (i : Nat) => drop k) Bit'))),
+            ('Compare', 'pgCompare', 'pgCheck', (
+                ('hot data (prWord root x)', 'hot data data'), ('prSelect hot', 'prSelect (fun (p : Nat) => no)'))),
+            ('Proof', 'pgReplay', 'PgReplay', (
+                ('drop i;', 'drop n;'), ('PlExact check n i', 'PlExact check i n'))),
+            ('Proof', 'pgAnswer', 'PgAnswer', (
+                ('PlAudit t a v root c drop n i', 'PlAudit t a v root c drop i n'),
+                ('PgLoss t a v root c drop i', 'PgLoss t a v root c drop n'))),
+            ('Proof', 'pgOrigin', 'PgOrigin', (
+                ('keep p i k', 'keep p k i'), ('word k p', 'word i p'))),
+            ('Blame', 'pgLoss', 'PgLoss', (
+                ('c i p', 'c k p'), ('PwCause t a v root c p i k', 'PwCause t a v root c p k i'))),
+            ('Cost', 'pgCost', 'PgCost', (
+                ('c) p k', 'c) k p'), ('drop k)', 'drop (succ k))'))),
+            ('Choose', 'pgChoice', 'PgChoice', (
+                ('c pnFull n', 'c drop n'), ('PlPolicy ask kill', 'PlPolicy kill ask'))),
+            ('Pass', 'pgOpen', 'OaReport', (
+                ('VsLeast t', 'VsLeast s'), ('OaEvery d i s t bill', 'OaEvery d i s bill t'))),
+            ('Proof', 'pgInspect', 'PgInspect', (
+                ('t a v root c j', 't a v root c n'), ('s t bill', 's bill t'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Pageant' + module, proof, owner, *sites[0], more=sites[1:],
+                          factory=wires.get(owner), reject='plfNext' if owner == 'PlFirst' else None)
+
     def test_keystone_controls(self):
         (self.work / 'ElfPayload.form').touch()
         # Each group starts from the complete, unmodified kwLaw closure.

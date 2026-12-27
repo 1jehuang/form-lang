@@ -173,6 +173,11 @@ requirements below.
     and locate first denial or loss of the installed layout. For a table
     mismatch identify a changed byte and its last writer. This is not an
     invalidation, accessed/dirty-bit or fault-delivery theorem.
+  - [x] [User translation cache](OS-PROOF.md#can-a-retained-translation-change-an-issue):
+    replay the cold, non-global data cache to the first effective mismatch
+    within the paging cut. Connect both installed invalidation sites,
+    earlier fills, last physical writers and demand miss costs. Not a
+    proof of universal coherence, PCID, fault delivery or remote flushes.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
 - [ ] M2.5 Verify live allocator, process and tenant tables and resource ownership.

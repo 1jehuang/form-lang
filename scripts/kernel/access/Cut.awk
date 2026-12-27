@@ -98,6 +98,18 @@ BEGIN {
         visit("OvenWorld")
         slice="OrbitSlice"
         need["orbitOS"]=1
+    } else if (root=="pageant") {
+        visit("PageantProof")
+        slice="PageantSlice"
+        need["pgInspect"]=1
+    } else if (root=="purge") {
+        visit("ParadeFlush")
+        slice="PurgeSlice"
+        need["pqFlush"]=1
+    } else if (root=="parade") {
+        visit("ParadeWorld")
+        slice="ParadeSlice"
+        need["paradeOS"]=1
     } else if (root=="world") {
         visit("LandingWorld")
         slice="WorldSlice"

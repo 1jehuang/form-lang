@@ -1,0 +1,69 @@
+import PlumeWalk
+import PlumeByte
+import PlumeLast
+import PlumeWriter
+import PlumeRoots
+import PlumeIssue
+import PlumeRootAt
+
+# A changed value at a fixed root is either on a shared terminal slot
+# or depends on a changed input word along the old traversal.
+theorem pwField (r : Nat) (m u : SpMap) (p : Nat)
+    (ne : Eq Nat (paWord r m p) (paWord r u p) -> Falsity) : PwField r m u p by term
+  let x := gmRead (maMemory m);
+  let y := gmRead (maMemory u);
+  let a := awNoCreate r x p;
+  let d := awNoCreate r y p;
+  let path := fun (b : Nat) => PwPath alLit x p b four (awFrame alLit r) (alLit 0x27);
+  fun (G : Prop) (take : forall (b : Nat), PwSite r m p b ->
+      (Eq Nat (x b zero) (y b zero) -> Falsity) -> G) =>
+    okbEq a d G
+      (fun (eq : Eq Nat a d) => take a (@or_inl (Eq Nat a a) (path a) (eq_refl a))
+        (fun (h : Eq Nat (x a zero) (y a zero)) => ne (eq (fun (b : Nat) => Eq Nat (x a zero) (y b zero)) h)))
+      (fun (bad : Eq Nat a d -> Falsity) => pwWalk alLit x y p four (awFrame alLit r) (alLit 0x27) zero bad G
+        (fun (b : Nat) (h : path b) => take b (@or_inr (Eq Nat a b) (path b) h)))
+
+theorem pwWindow (v : LoView) (root : GxPublic Nat) (a : GvProbe) (t : SpStep) (c : SpConfig) (n : Nat)
+    (ok : GvClear t (ocTest v root a t) c n)
+    (go : forall (k : Nat), Le k n -> OaStep v root a t (gvAfter t c k)) : PwWindow t a v root c n by term
+  @and_intro (PwRoots t root c n) (And (PtPassed t a v root c n) (PwIssues t a v root c n))
+    (pwRoots v root a t c n ok) (pwIssue v root a t c n (ocClear v root a t c n ok) go)
+
+theorem pwChanged (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat)
+    (h : PwWindow t a v root c n) (y j : Nat) (lt : Lt j n)
+    (ne : Eq Nat (pwCell t c y (succ j)) (pwCell t c y j) -> Falsity) :
+    (let x := gvAfter t c j; PwStore v (ocRoot root x) (gaRam x) (gaRam (gvAfter t c (succ j))) (a x) y) by term
+  let x := gvAfter t c j;
+  let e := ocAdvance t c j;
+  let pay := PtPassed t a v root c n;
+  let step := PwIssues t a v root c n;
+  let both := @and_right (PwRoots t root c n) (And pay step) h;
+  e (fun (z : SpConfig) => PwStore v (ocRoot root x) (gaRam x) (gaRam z) (a x) y)
+    (pwStore v root a t x y (@and_right pay step both j lt) (@and_left pay step both j lt)
+      (symm SpConfig (gvAfter t x one) (gvAfter t c (succ j)) e
+        (fun (z : SpConfig) => Eq Nat (gaRam z y) (gaRam x y) -> Falsity) ne))
+
+theorem pwCause (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat)
+    (h : PwWindow t a v root c n) (p i k : Nat) (lt : Lt i k) (le : Le k n)
+    (ne : Eq Nat (ptWord t root c i p) (ptWord t root c k p) -> Falsity) : PwCause t a v root c p i k by term
+  let r := ocRoot root (gvAfter t c i);
+  let m := gaRam (gvAfter t c i);
+  let u := gaRam (gvAfter t c k);
+  let roots := @and_left (PwRoots t root c n) (And (PtPassed t a v root c n) (PwIssues t a v root c n)) h;
+  let bad := pwSame t root c p i k n roots lt le ne;
+  fun (G : Prop) (take : forall (b f j : Nat), let y := pwAt b f; let x := gvAfter t c j;
+      PwSite r m p b -> Lt f eight -> (Eq Nat (u y) (m y) -> Falsity) ->
+      PwLast (pwCell t c y) i k j ->
+      PwStore v (ocRoot root x) (gaRam x) (gaRam (gvAfter t c (succ j))) (a x) y -> G) =>
+    pwByte r m u p (pwField r m u p bad) G
+      (fun (b f : Nat) (site : PwSite r m p b) (hi : Lt f eight) =>
+        let y := pwAt b f;
+        let w := pwCell t c y;
+        fun (diff : Eq Nat (u y) (m y) -> Falsity) => pwLast w i k lt diff G
+          (fun (j : Nat) (last : PwLast w i k j) =>
+            let change := Eq Nat (w (succ j)) (w j) -> Falsity;
+            let rest := forall (z : Nat), Lt j z -> Le z k -> Eq Nat (w z) (w k);
+            let pair := @and_right (Le i j) (And (Lt j k) (And change rest)) last;
+            let bound := le_trans (succ j) k n (@and_left (Lt j k) (And change rest) pair) le;
+            take b f j site hi diff last (pwChanged t a v root c n h y j bound
+              (@and_left change rest (@and_right (Lt j k) (And change rest) pair)))))

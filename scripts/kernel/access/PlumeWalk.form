@@ -1,0 +1,74 @@
+import PlumeBase
+
+def pwwCong (lit : W64 -> Nat) (x y : AvMem) (p d aa ss rr : Nat) : Prop :=
+    let slot := awAddr lit p aa ss;
+    let bits := x slot (lit 0x0);
+    let lower := natSub ss (lit 0x9);
+    let frame := awFrame lit bits;
+    let u := awSpec lit x p d frame lower;
+    let v := awSpec lit y p d frame lower;
+    Eq Nat bits (y slot (lit 0x0)) -> Eq Nat (u rr) (v rr) -> Eq Nat (u (lit 0x1)) (v (lit 0x1)) ->
+    Eq Nat (awSpec lit x p (succ d) aa ss rr) (awSpec lit y p (succ d) aa ss rr)
+theorem pwwSame (lit : W64 -> Nat) (x y : AvMem) (p d aa ss rr : Nat) : pwwCong lit x y p d aa ss rr :=
+      let slot := awAddr lit p aa ss;
+      let bits := x slot (lit 0x0);
+      let lower := natSub ss (lit 0x9);
+      let frame := awFrame lit bits;
+      let branch := awDecision lit p aa ss rr slot bits;
+      let u := awSpec lit x p d frame lower;
+      let v := awSpec lit y p d frame lower;
+      let result := branch (u rr) (u (lit 0x1));
+      fun (same : Eq Nat bits (y slot (lit 0x0))) (keep : Eq Nat (u rr) (v rr))
+          (rest : Eq Nat (u (lit 0x1)) (v (lit 0x1))) =>
+        same (fun (b : Nat) =>
+              let child := awSpec lit y p d (awFrame lit b) lower;
+              Eq Nat result (awDecision lit p aa ss rr slot b (child rr) (child (lit 0x1))))
+              (rest (fun (z : Nat) => Eq Nat result (branch (v rr) z))
+                (keep (fun (z : Nat) => Eq Nat result (branch z (u (lit 0x1)))) (eq_refl result)))
+
+theorem pwwSplit (lit : W64 -> Nat) (x y : AvMem) (p d aa ss rr : Nat) (P : Prop)
+    (h : Eq Nat (awSpec lit x p (succ d) aa ss rr) (awSpec lit y p (succ d) aa ss rr) -> Falsity) :
+    ((Eq Nat (x (awAddr lit p aa ss) (lit 0x0)) (y (awAddr lit p aa ss) (lit 0x0)) -> Falsity) -> P) ->
+    (forall (t : Nat), (Eq Nat (awSpec lit x p d (awFrame lit (x (awAddr lit p aa ss) (lit 0x0))) (natSub ss (lit 0x9)) t)
+      (awSpec lit y p d (awFrame lit (x (awAddr lit p aa ss) (lit 0x0))) (natSub ss (lit 0x9)) t) -> Falsity) -> P) -> P :=
+      let slot := awAddr lit p aa ss;
+      let bits := x slot (lit 0x0);
+      let lower := natSub ss (lit 0x9);
+      let frame := awFrame lit bits;
+      let u := awSpec lit x p d frame lower;
+      let v := awSpec lit y p d frame lower;
+      fun (here : (Eq Nat bits (y slot (lit 0x0)) -> Falsity) -> P)
+          (descend : forall (t : Nat), (Eq Nat (u t) (v t) -> Falsity) -> P) =>
+      okbEq bits (y slot (lit 0x0)) P (fun (same : Eq Nat bits (y slot (lit 0x0))) =>
+        okbEq (u rr) (v rr) P (fun (keep : Eq Nat (u rr) (v rr)) =>
+          okbEq (u (lit 0x1)) (v (lit 0x1)) P (fun (rest : Eq Nat (u (lit 0x1)) (v (lit 0x1))) =>
+            h (pwwSame lit x y p d aa ss rr same keep rest) P)
+            (descend (lit 0x1))) (descend rr))
+        here
+
+theorem pwwInd (lit : W64 -> Nat) (x y : AvMem) (p : Nat) (P : Prop) :
+    forall (n a s r : Nat), (Eq Nat (awSpec lit x p n a s r) (awSpec lit y p n a s r) -> Falsity) ->
+    (forall (b : Nat), PwPath lit x p b n a s -> (Eq Nat (x b (lit 0x0)) (y b (lit 0x0)) -> Falsity) -> P) -> P :=
+  let diff := fun (b : Nat) => (Eq Nat (x b (lit 0x0)) (y b (lit 0x0)) -> Falsity);
+  let bad := fun (d aa ss rr : Nat) => (Eq Nat (awSpec lit x p d aa ss rr) (awSpec lit y p d aa ss rr) -> Falsity);
+  let cont := fun (d aa ss : Nat) => (forall (b : Nat), PwPath lit x p b d aa ss -> diff b -> P);
+  let goal := fun (d : Nat) => (forall (aa ss rr : Nat), bad d aa ss rr -> cont d aa ss -> P);
+  natInd goal (fun (aa ss rr : Nat) (h : bad zero aa ss rr) (k : cont zero aa ss) => h (eq_refl zero) P)
+    (fun (d : Nat) (ih : goal d) (aa ss rr : Nat) (h : bad (succ d) aa ss rr) (k : cont (succ d) aa ss) =>
+      let slot := awAddr lit p aa ss;
+      let bits := x slot (lit 0x0);
+      let lower := natSub ss (lit 0x9);
+      let frame := awFrame lit bits;
+      let path := fun (b : Nat) => PwPath lit x p b d frame lower;
+      let down := fun (b : Nat) (e : path b) => k b (@or_inr (Eq Nat slot b) (path b) e);
+      let u := awSpec lit x p d frame lower;
+      let v := awSpec lit y p d frame lower;
+      let descend := fun (t : Nat) (e : Eq Nat (u t) (v t) -> Falsity) => ih frame lower t e down;
+      pwwSplit lit x y p d aa ss rr P h
+        (k slot (@or_inl (Eq Nat slot slot) (path slot) (eq_refl slot))) descend)
+
+theorem pwWalk (lit : W64 -> Nat) (x y : AvMem) (p n a s r : Nat)
+    (ne : Eq Nat (awSpec lit x p n a s r) (awSpec lit y p n a s r) -> Falsity)
+    (P : Prop) (take : forall (b : Nat), PwPath lit x p b n a s ->
+      (Eq Nat (x b (lit 0x0)) (y b (lit 0x0)) -> Falsity) -> P) : P :=
+  pwwInd lit x y p P n a s r ne take

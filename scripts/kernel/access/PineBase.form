@@ -1,0 +1,39 @@
+import PalmBase
+
+# Direct-indexed cache for 4 KiB non-global user pages. A step first
+# observes its data, then a miss may install the pre-state leaf. Local
+# invalidation or optional replacement at that same boundary wins.
+# No ghost time stamps, input hits, speculative fills, or stale repairs.
+def PeLog : Type := Nat -> LoView
+def PeRam : Type := Nat -> SpMap
+def peKeep (kill drop : PeLog) : PeLog := fun (k p : Nat) => notB (orB (kill k p) (drop k p))
+def peNone : PeLog := fun (k p : Nat) => no
+def peHot (ask keep : PeLog) : PeLog :=
+  natRec (fun (n : Nat) => LoView) (fun (p : Nat) => no)
+    (fun (n : Nat) (prior : LoView) (p : Nat) => andB (keep n p) (orB (prior p) (ask n p)))
+def peBits (ask keep : PeLog) (word : PeRam) : PeRam :=
+  natRec (fun (n : Nat) => SpMap) (fun (p : Nat) => zero)
+    (fun (n : Nat) (prior : SpMap) (p : Nat) => pick Nat (keep n p)
+      (pick Nat (peHot ask keep n p) (prior p) (pick Nat (ask n p) (word n p) zero)) zero)
+def peRead (ask keep : PeLog) (word : PeRam) : PeRam := fun (k p : Nat) =>
+  pick Nat (peHot ask keep k p) (peBits ask keep word k p) (word k p)
+def peMiss (ask keep : PeLog) : PeLog := fun (k p : Nat) =>
+  andB (ask k p) (notB (peHot ask keep k p))
+def peCost (ask keep : PeLog) (p : Nat) : Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat) zero (fun (n c : Nat) => pick Nat (peMiss ask keep n p) (succ c) c)
+
+def PeKept (keep : PeLog) (p j n : Nat) : Prop :=
+  forall (k : Nat), Le j k -> Lt k n -> Holds (keep k p)
+def PeFill (ask keep : PeLog) (p j n : Nat) : Prop := And (Lt j n) (And (Holds (peMiss ask keep j p)) (PeKept keep p j n))
+def PeFrom (ask keep : PeLog) (word : PeRam) (p n : Nat) : Prop := forall (G : Prop),
+  (forall (j : Nat), PeFill ask keep p j n -> Eq Nat (peRead ask keep word n p) (word j p) -> G) -> G
+def PeHit (ask keep : PeLog) (word : PeRam) (p j n : Nat) : Prop :=
+  And (Holds (peHot ask keep n p)) (Eq Nat (peRead ask keep word n p) (word j p))
+def PeGone (ask keep : PeLog) (word : PeRam) (p n : Nat) : Prop :=
+  And (Same (peHot ask keep n p) no) (And (Eq Nat (peBits ask keep word n p) zero)
+    (Eq Nat (peRead ask keep word n p) (word n p)))
+def PeBase (ask kill : PeLog) (p n : Nat) : Prop :=
+  let full := peKeep kill peNone;
+  forall (drop : PeLog), let keep := peKeep kill drop;
+    And (Holds (peMiss ask full n p) -> Holds (peMiss ask keep n p))
+      (Le (peCost ask full p n) (peCost ask keep p n))

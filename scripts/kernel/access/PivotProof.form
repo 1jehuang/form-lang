@@ -1,0 +1,63 @@
+import PivotPort
+import PivotRaw
+import PivotClean
+import PivotPage
+import PortageBase
+
+def pvBus (i : SeImage) (other : GxDevice) : GxDevice := jqDevice (siIp gePC (seLink gePC i)) other
+
+theorem pvSites (d : DdFetch) (i : SeImage) (other : GxDevice) (send : GxInterrupt)
+    (good : DdLoads d i) (fit : MiFit (seLink gePC i)) (inv : DiAt (seLink gePC i)) (write : JqAt (seLink gePC i)) :
+    PvSites d i (pvBus i other) send by term
+  let l := seLink gePC i;
+  let ip := siIp gePC l;
+  let dev := pvBus i other;
+  let first := @and_left (RzAt l rdInv me_K diBytes) (RzAt l (succ rdInv) me_t frLast) inv;
+  let second := @and_left (RzAt l jqPc me_K jqBytes) (RzAt l (succ jqPc) me_t frLast) write;
+  @and_intro (PvSite d i dev send rdInv diBytes pvStay) (PvSite d i dev send jqPc jqBytes jqWorld)
+    (pvRaw d i dev send rdInv ib0f (cons ib01 (cons ib3f nil)) pvStay good fit first (pvInv ip other))
+    (pvRaw d i dev send jqPc ib0f (cons ib22 (cons ibdf nil)) jqWorld good fit second (pvWrite ip other))
+
+# The mask consumed by the retention recurrence at ANY actual visit
+# equals the page-select or the unconditional flush, respectively.
+def PvVisit (t : SpStep) (i : SeImage) (pc : Nat) (mask : SpMap -> LoView) : Prop :=
+  forall (c : SpConfig) (k : Nat) (l : NList) (r m w : SpMap) (p : Nat),
+    Eq SpConfig (gvAfter t c k) (eoCfg pc l r m w) -> GdLoaded gePC (seLink gePC i) (gvAfter t c k) ->
+    Eq Bit (ptKill t c k p) (mask r p)
+def pvLocal (r : SpMap) : LoView := fun (p : Nat) => beq (aiBase (r four)) p
+def pvWhole (r : SpMap) : LoView := fun (p : Nat) => yes
+
+theorem pvVisit (d : DdFetch) (i : SeImage) (dev : GxDevice) (send : GxInterrupt) (root : GxPublic Nat)
+    (pc : Nat) (bytes : NList) (put : SpMap -> SpMap -> SpMap) (mask : SpMap -> LoView)
+    (site : PvSite d i dev send pc bytes put)
+    (fire : forall (l : NList) (r m w : SpMap) (p : Nat),
+      Eq Bit (pvKill (eoCfg pc l r m w) (pvMove pc bytes l r m (put r w)) p) (mask r p)) :
+    PvVisit (mdRun d gvAll root dev guOff send) i pc mask by term
+  let t := mdRun d gvAll root dev guOff send;
+  let loaded := GdLoaded gePC (seLink gePC i);
+  fun (c : SpConfig) (k : Nat) (l : NList) (r m w : SpMap) (p : Nat) =>
+    let x := gvAfter t c k;
+    let y := eoCfg pc l r m w;
+    let z := pvMove pc bytes l r m (put r w);
+    fun (e : Eq SpConfig x y) (h : loaded x) =>
+      symm SpConfig x y e (fun (u : SpConfig) => Eq Bit (pvKill u (t u) p) (mask r p))
+        (symm SpTick (t y) z (site root l r m w (e loaded h))
+          (fun (q : SpTick) => Eq Bit (pvKill y q p) (mask r p)) (fire l r m w p))
+
+def PvLaw (d : DdFetch) (i : SeImage) (dev : GxDevice) (send : GxInterrupt) : Prop :=
+  And (PvSites d i dev send) (forall (root : GxPublic Nat), let t := mdRun d gvAll root dev guOff send;
+    And (PvVisit t i rdInv pvLocal) (PvVisit t i jqPc pvWhole))
+
+theorem pvLaw (d : DdFetch) (i : SeImage) (other : GxDevice) (send : GxInterrupt)
+    (good : DdLoads d i) (fit : MiFit (seLink gePC i)) (inv : DiAt (seLink gePC i)) (write : JqAt (seLink gePC i)) :
+    PvLaw d i (pvBus i other) send by term
+  let dev := pvBus i other;
+  let A := PvSite d i dev send rdInv diBytes pvStay;
+  let B := PvSite d i dev send jqPc jqBytes jqWorld;
+  let h := pvSites d i other send good fit inv write;
+  let T := fun (r : GxPublic Nat) => mdRun d gvAll r dev guOff send;
+  let Q := fun (t : SpStep) => And (PvVisit t i rdInv pvLocal) (PvVisit t i jqPc pvWhole);
+  @and_intro (And A B) (forall (root : GxPublic Nat), Q (T root)) h
+    (fun (root : GxPublic Nat) => @and_intro (PvVisit (T root) i rdInv pvLocal) (PvVisit (T root) i jqPc pvWhole)
+      (pvVisit d i dev send root rdInv diBytes pvStay pvLocal (@and_left A B h) pvSame)
+      (pvVisit d i dev send root jqPc jqBytes jqWorld pvWhole (@and_right A B h) pvAll))

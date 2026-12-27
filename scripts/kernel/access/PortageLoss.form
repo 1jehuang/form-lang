@@ -1,0 +1,67 @@
+import PortageOrigin
+
+# A changed word selected for an issued byte must be a hit, not
+# fabricated initial cache data. The fill was a real earlier demand.
+theorem ptOld (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (p k : Nat)
+    (pass : PtPassed t a v root c k)
+    (bad : Eq Nat (ptRead t a root c drop k p) (ptWord t root c k p) -> Falsity) :
+    PtOld t a v root c drop p k :=
+  let ask := ptAsk t a c;
+  let keep := peKeep (ptKill t c) drop;
+  let word := ptWord t root c;
+  let u := ptRead t a root c drop k p;
+  let b := peHot ask keep k p;
+  let hot := bit_split b (fun (z : Bit) => Holds b) (fun (h : Holds b) => h)
+    (fun (h : Same b no) => bad (peCold ask keep word p k h) (Holds b));
+  let origin := fun (i : Nat) => PtOrigin t a v root c drop p i k;
+  let out := forall (G : Prop), (forall (i : Nat), origin i -> (Eq Nat (word i p) (word k p) -> Falsity) -> G) -> G;
+  @and_intro (Holds b) out hot (fun (G : Prop)
+      (f : forall (i : Nat), origin i -> (Eq Nat (word i p) (word k p) -> Falsity) -> G) =>
+    peFrom ask keep word p k hot G (fun (i : Nat) (fill : PeFill ask keep p i k) (h : Eq Nat u (word i p)) =>
+      f i (ptBorn t a v root c drop p i k pass fill)
+        (fun (e : Eq Nat (word i p) (word k p)) => bad (trans Nat u (word i p) (word k p) h e))))
+
+theorem ptBad (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (k : Nat)
+    (pass : PtPassed t a v root c k) (w : Bit) (b n j : Nat) :
+    PbBad v (ocRoot root (gvAfter t c k)) (gaRam (gvAfter t c k)) (ptRead t a root c drop k) w b n j ->
+      PtOld t a v root c drop (aiBase (add b j)) k :=
+  let x := gvAfter t c k;
+  let r := ocRoot root x;
+  let m := gaRam x;
+  let u := ptRead t a root c drop k;
+  let y := add b j;
+  let p := aiBase y;
+  let F := PbFault r m u w y;
+  let E := Eq Nat (u p) (paWord r m p) -> Falsity;
+  let A := PaSlot w r m p;
+  let B := MaGrant v r m w y;
+  let D := Holds (adRegion y);
+  fun (h : PbBad v r m u w b n j) =>
+    let a0 := @and_right (Lt j n) (And D (And B (And A (And E F)))) h;
+    let a1 := @and_right D (And B (And A (And E F))) a0;
+    let a2 := @and_right B (And A (And E F)) a1;
+    ptOld t a v root c drop p k pass (@and_left E F (@and_right A (And E F) a2))
+
+theorem ptLost (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) (k : Nat)
+    (pass : PtPassed t a v root c k)
+    (ok : OcPair v (ocRoot root (gvAfter t c k)) (gaRam (gvAfter t c k)) (a (gvAfter t c k)))
+    (miss : Same (ptTest t a root c drop k) no) : PtLost t a v root c drop k :=
+  let x := gvAfter t c k;
+  let q := a x;
+  let r := ocRoot root x;
+  let m := gaRam x;
+  let u := ptRead t a root c drop k;
+  let lost := PbFailure v r m u;
+  let bad := fun (w : Bit) (b n : Nat) (G : Prop) => forall (j : Nat),
+    PbBad v r m u w b n j -> PtOld t a v root c drop (aiBase (add b j)) k -> G;
+  let use := fun (w : Bit) (b n : Nat) (G : Prop) (f : bad w b n G) (h : PbLose v r m u w b n) =>
+    h G (fun (j : Nat) (l : PbBad v r m u w b n j) => f j l (ptBad t a v root c drop k pass w b n j l));
+  fun (G : Prop) (claim : forall (tag : MeTag) (b d f : Nat), Eq GvAsk q (gvTry tag b d f) ->
+    (forall (P : Prop), bad no b (meRead tag f) P -> bad yes d (meWrite tag f) P -> P) -> G) =>
+  gvInd (fun (z : GvAsk) => Eq GvAsk q z -> lost z -> G)
+    (fun (e : Eq GvAsk q gvSkip) (h : Falsity) => h G)
+    (fun (tag : MeTag) (b d f : Nat) (e : Eq GvAsk q (gvTry tag b d f)) (h : lost (gvTry tag b d f)) =>
+      let l := meRead tag f;
+      let y := meWrite tag f;
+      claim tag b d f e (fun (P : Prop) (src : bad no b l P) (dst : bad yes d y P) =>
+        h P (use no b l P src) (use yes d y P dst))) q (eq_refl q) (pbFailure v r m u q ok miss)

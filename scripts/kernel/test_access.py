@@ -517,6 +517,36 @@ class AccessImage(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_cache_implementation(self):
+        self._measured_guest()
+        # Exercise the cold-cache execution and the actual purge mask on
+        # the ordinary proof closures, not a synthetic observation.
+        def verify(job, failed=None):
+            proof = self._jt_emit('Cut', '-v', 'root=' + job.lower())
+            (self.root / (job + '.form')).write_text(proof)
+            self._jt_check(job, failed)
+
+        verify('Pageant')
+        verify('Purge')
+        for job, module, old, wrong, failed in [
+                ('Pageant', 'PineBase', 'orB (kill k p) (drop k p)', 'drop k p', 'peClear'),
+                ('Pageant', 'PineBase', '(word n p) zero', '(word (succ n) p) zero', 'peBorn'),
+                ('Pageant', 'PineBase', '(succ c) c', 'c c', 'pePrice'),
+                ('Pageant', 'PrismBase', 'spMore x b', 'spMore y b', 'prAppendEq'),
+                ('Pageant', 'PulseBase', '(succ n) n) i', '(succ n) (succ n)) i', 'plFirstLaw'),
+                ('Purge', 'PivotBase', '(notB irq)', 'yes', 'pvDone'),
+                ('Purge', 'PivotBase', '=> r four', '=> r zero', 'pvpSite'),
+                ('Purge', 'PivotBase', '(beq (aiBase arg) p)', 'yes', 'pvAt')]:
+            with self.subTest(module=module, change=wrong):
+                path = self.root / (module + '.form')
+                original = path.read_text()
+                self.assertEqual(original.count(old), 1)
+                try:
+                    path.write_text(original.replace(old, wrong))
+                    verify(job, failed)
+                finally:
+                    path.write_text(original)
+
     def test_loaded_byte_domain(self):
         data, payload = self._measured_guest()
         # Reuse the measured ELF certificate. The proof must fail if the

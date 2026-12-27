@@ -1,0 +1,53 @@
+import PivotBase
+import PineProof
+import PondProof
+
+# k is a time index into the unguarded execution. All three inputs to
+# the cache come from that one execution, including the PRE-store word.
+def ptAsk (t : SpStep) (a : GvProbe) (c : SpConfig) : PeLog :=
+  fun (k p : Nat) => paTouch p (a (gvAfter t c k))
+def ptWord (t : SpStep) (root : GxPublic Nat) (c : SpConfig) : PeRam :=
+  fun (k : Nat) => let x := gvAfter t c k; paWord (ocRoot root x) (gaRam x)
+def ptKill (t : SpStep) (c : SpConfig) : PeLog :=
+  fun (k : Nat) => let x := gvAfter t c k; pvKill x (t x)
+def ptRead (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) : PeRam :=
+  peRead (ptAsk t a c) (peKeep (ptKill t c) drop) (ptWord t root c)
+def ptTest (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog) : LoView :=
+  fun (k : Nat) => let x := gvAfter t c k;
+    pbTest (ocRoot root x) (gaRam x) (ptRead t a root c drop k) (a x)
+
+def PtPassed (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) : Prop :=
+  forall (k : Nat), Lt k n -> let x := gvAfter t c k; OcPair v (ocRoot root x) (gaRam x) (a x)
+def PtOrigin (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (p i k : Nat) : Prop :=
+  let x := gvAfter t c i;
+  let ask := ptAsk t a c;
+  let keep := peKeep (ptKill t c) drop;
+  And (PeFill ask keep p i k) (And (PaHas p (a x))
+    (And (PaPresent v (ocRoot root x) (gaRam x) p)
+      (And (Eq Nat (ptRead t a root c drop k p) (ptWord t root c i p))
+        (forall (z : Nat), Le i z -> Lt z k -> let y := gvAfter t c z;
+          And (Same (drop z p) no) (PvKill y (t y) p -> Falsity)))))
+def PtOld (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (p k : Nat) : Prop :=
+  let ask := ptAsk t a c;
+  let keep := peKeep (ptKill t c) drop;
+  And (Holds (peHot ask keep k p)) (forall (G : Prop),
+    (forall (i : Nat), PtOrigin t a v root c drop p i k ->
+      (Eq Nat (ptWord t root c i p) (ptWord t root c k p) -> Falsity) -> G) -> G)
+def PtLost (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (k : Nat) : Prop :=
+  let x := gvAfter t c k;
+  let r := ocRoot root x;
+  let m := gaRam x;
+  let u := ptRead t a root c drop k;
+  let bad := fun (w : Bit) (b n : Nat) (G : Prop) => forall (j : Nat),
+    PbBad v r m u w b n j -> PtOld t a v root c drop (aiBase (add b j)) k -> G;
+  forall (G : Prop), (forall (tag : MeTag) (b d f : Nat), Eq GvAsk (a x) (gvTry tag b d f) ->
+    (forall (P : Prop), bad no b (meRead tag f) P -> bad yes d (meWrite tag f) P -> P) -> G) -> G
+
+# Pointwise sufficient discipline. No assumption that a page edit
+# invalidates synchronously: stale lines in the interim can remain
+# unused. Only an actual reuse needs a compatible earlier leaf.
+def PtQuiet (ask keep : PeLog) (word : PeRam) (n : Nat) : Prop :=
+  forall (p i k : Nat), Lt k n -> Holds (ask k p) -> PeFill ask keep p i k -> Eq Nat (word i p) (word k p)

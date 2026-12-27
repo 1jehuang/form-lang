@@ -1,0 +1,88 @@
+import PondRead
+import PondWrite
+import PondSpan
+import PondFresh
+import PondFault
+import PondMiss
+import PalmProof
+import OakFail
+
+# An accepted comparison gives equality of the *loaded value* and
+# equality of the whole physical scatter for any returned data, not
+# just for a quiet device or a nonaliasing destination interval.
+theorem pbClean (r : Nat) (m u : SpMap) (q : GvAsk) (ok : Holds (pbTest r m u q)) : PbClean r m u q :=
+  gvInd (fun (z : GvAsk) => Holds (pbTest r m u z) -> PbClean r m u z)
+    (fun (h : Holds yes) => @and_intro (Eq Bit yes yes) (Eq Bit yes yes) (eq_refl yes) (eq_refl yes))
+    (fun (t : MeTag) (a d k : Nat) =>
+      let n := meRead t k;
+      let e := meWrite t k;
+      let x := lguardSpan (pbCheck r m u no) a n;
+      let y := lguardSpan (pbCheck r m u yes) d e;
+      let z := gvTry t a d k;
+      fun (h : Holds (andB x y)) =>
+        let l := pbPass r m u no a n (land_l x y h);
+        let b := pbPass r m u yes d e (land_r x y h);
+        @and_intro (PbPair r m u z) (PbBus r m u z)
+          (@and_intro (PbSpan r m u no a n) (PbSpan r m u yes d e) l b)
+          (fun (G : Prop) (use : Eq Nat (srLoad (pbRead u m) a n) (srLoad (maRead r m) a n) ->
+            (forall (out : SpMap), Eq SpMap (mbScatter (pbLoc u) m out d e) (mbScatter (maReal r m) m out d e)) -> G) =>
+              use (pbLoad r m u a n l) (pbWrite r m u d e b))) q ok
+
+theorem pbExact (r : Nat) (m u : SpMap) (q : GvAsk) (h : PbPair r m u q) : Holds (pbTest r m u q) :=
+  gvInd (fun (z : GvAsk) => PbPair r m u z -> Holds (pbTest r m u z))
+    (fun (h : Eq Bit yes yes) => holds_yes)
+    (fun (t : MeTag) (a d k : Nat) =>
+      let n := meRead t k;
+      let e := meWrite t k;
+      let A := PbSpan r m u no a n;
+      let B := PbSpan r m u yes d e;
+      fun (h : And A B) => azJoin (lguardSpan (pbCheck r m u no) a n) (lguardSpan (pbCheck r m u yes) d e)
+        (pbPermit r m u no a n (@and_left A B h)) (pbPermit r m u yes d e (@and_right A B h))) q h
+
+theorem pbBad (v : LoView) (r : Nat) (m u : SpMap) (w : Bit) (a n i : Nat) (hi : Lt i n)
+    (pay : OcSpan v r m w a n) (fail : Same (pbCheck r m u w (add a i)) no) : PbBad v r m u w a n i :=
+  let j := add a i;
+  let p := aiBase j;
+  let f := paWord r m p;
+  let goal := PbBad v r m u w a n i;
+  bit_split (adRegion j) (fun (b : Bit) => goal)
+    (fun (h : Holds (adRegion j)) =>
+      let touch := fun (G : Prop) (k : forall (x : Nat), Lt x n -> Holds (adRegion (add a x)) -> Eq Nat (aiBase (add a x)) p -> G) =>
+        k i hi h (eq_refl p);
+      let s := paSlot v r m w p (paPart v r m w a n p pay touch);
+      let ne := Eq Nat (u p) f -> Falsity;
+      let A := PaSlot w r m p;
+      let B := PbFault r m u w j;
+      let C := MaGrant v r m w j;
+      let D := Or (Holds (adRegion j)) (OwGrant r m w j);
+      let Y := And ne B;
+      let Z := And C (And A Y);
+      @and_intro (Lt i n) (And (Holds (adRegion j)) Z) hi
+        (@and_intro (Holds (adRegion j)) Z h
+          (@and_intro C (And A Y) (@and_left C D (pay i hi)) (@and_intro A Y s
+            (@and_intro ne B (fun (e : Eq Nat (u p) f) => holds_no (fail Holds (pbFresh r m u w j h s e)))
+              (pbFault r m u w j h fail))))))
+    (fun (h : Same (adRegion j) no) => holds_no (fail Holds (pbFlat r m u w j h)) goal)
+
+theorem pbLose (v : LoView) (r : Nat) (m u : SpMap) (w : Bit) (a n : Nat) (pay : OcSpan v r m w a n)
+    (h : Same (lguardSpan (pbCheck r m u w) a n) no) : PbLose v r m u w a n :=
+  fun (G : Prop) (use : forall (i : Nat), PbBad v r m u w a n i -> G) =>
+    pbSome (pbCheck r m u w) a n h G (fun (i : Nat) (hi : Lt i n) (fail : Same (pbCheck r m u w (add a i)) no) =>
+      use i (pbBad v r m u w a n i hi pay fail))
+
+theorem pbFailure (v : LoView) (r : Nat) (m u : SpMap) (q : GvAsk) (pay : OcPair v r m q)
+    (fail : Same (pbTest r m u q) no) : PbFailure v r m u q :=
+  gvInd (fun (z : GvAsk) => OcPair v r m z -> Same (pbTest r m u z) no -> PbFailure v r m u z)
+    (fun (pay : Eq Bit yes yes) (h : Same yes no) => holds_no (h Holds holds_yes))
+    (fun (t : MeTag) (a d k : Nat) =>
+      let n := meRead t k;
+      let e := meWrite t k;
+      let A := OcSpan v r m no a n;
+      let B := OcSpan v r m yes d e;
+      let X := PbLose v r m u no a n;
+      let Y := PbLose v r m u yes d e;
+      let x := lguardSpan (pbCheck r m u no) a n;
+      let y := lguardSpan (pbCheck r m u yes) d e;
+      fun (pair : And A B) => okeSplit x y (Or X Y)
+        (fun (h : Same x no) => @or_inl X Y (pbLose v r m u no a n (@and_left A B pair) h))
+        (fun (h : Same y no) => @or_inr X Y (pbLose v r m u yes d e (@and_right A B pair) h))) q pay fail

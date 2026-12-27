@@ -1,0 +1,35 @@
+import JunctionBase
+import MistFloor
+import PineBase
+
+# Successful, non-preempted, fall-through only. The two PC ordinals
+# below refer to the raw effect bytes admitted on the guest slabs. The
+# active context uses the non-PCID, non-global profile. CR3 writes
+# invalidate even on a self-reload. RDI is register four.
+def pvPC : SpConfig -> Nat := gxPublic Nat (fun (pc : Nat) (l : NList) (r w : SpMap) => pc)
+def pvArg : SpConfig -> Nat := gxPublic Nat (fun (pc : Nat) (l : NList) (r w : SpMap) => r four)
+def pvRetired (c : SpConfig) : SpTick -> Bit :=
+  spTickRec (fun (t : SpTick) => Bit) no (fun (irq : Bit) (tag : MeTag) (bytes : NList) (k : Nat) (e : SpConfig) =>
+    andB (notB irq) (andB (notB (gaBad e)) (beq (pvPC e) (succ (pvPC c)))))
+def pvSite (pc arg p : Nat) : Bit := orB (beq pc jqPc) (andB (beq pc rdInv) (beq (aiBase arg) p))
+def pvKill (c : SpConfig) (z : SpTick) : LoView := fun (p : Nat) =>
+  andB (pvRetired c z) (pvSite (pvPC c) (pvArg c) p)
+def PvMatch (pc arg p : Nat) : Prop :=
+  Or (Eq Nat pc jqPc) (And (Eq Nat pc rdInv) (Eq Nat (aiBase arg) p))
+def PvDone (c : SpConfig) : SpTick -> Prop :=
+  spTickRec (fun (t : SpTick) => Prop) Falsity (fun (irq : Bit) (tag : MeTag) (bytes : NList) (k : Nat) (e : SpConfig) =>
+    And (Same irq no) (And (Same (gaBad e) no) (Eq Nat (pvPC e) (succ (pvPC c)))))
+def PvKill (c : SpConfig) (z : SpTick) (p : Nat) : Prop :=
+  And (PvDone c z) (PvMatch (pvPC c) (pvArg c) p)
+
+def pvMove (pc : Nat) (bytes l : NList) (r m w : SpMap) : SpTick :=
+  spEdge no me_K bytes zero (eoCfg (succ pc) l r m w)
+def PvSite (d : DdFetch) (i : SeImage) (dev : GxDevice) (send : GxInterrupt)
+    (pc : Nat) (bytes : NList) (put : SpMap -> SpMap -> SpMap) : Prop :=
+  forall (root : GxPublic Nat) (l : NList) (r m w : SpMap),
+    let c := eoCfg pc l r m w;
+    let z := mdRun d gvAll root dev guOff send c;
+    GdLoaded gePC (seLink gePC i) c -> Eq SpTick z (pvMove pc bytes l r m (put r w))
+def pvStay (r w : SpMap) : SpMap := w
+def PvSites (d : DdFetch) (i : SeImage) (dev : GxDevice) (send : GxInterrupt) : Prop :=
+  And (PvSite d i dev send rdInv diBytes pvStay) (PvSite d i dev send jqPc jqBytes jqWorld)

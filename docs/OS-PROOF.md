@@ -4,7 +4,8 @@ The ordinary [host build](../scripts/kernel/build.sh) checks the **same**
 linked supervisor in three applications before publishing it: the installed
 program, its initialization of page tables, and the launcher-to-guest
 composition. The last conclusion is
-[`OrbitOS h s`](../scripts/kernel/access/OvenWorld.form). It extends
+[`ParadeOS h s`](../scripts/kernel/access/ParadeWorld.form). It extends
+[`OrbitOS h s`](../scripts/kernel/access/OvenWorld.form),
 [`NexusOS h s`](../scripts/kernel/access/NexusWorld.form) and
 [`MappedOS h s`](../scripts/kernel/access/MapleBase.form), retaining
 [`WorldOS h s`](../scripts/kernel/access/LandingWorld.form) and
@@ -230,6 +231,56 @@ prevents page-table writes. It proves neither perpetual preservation nor
 arbitrary x86 fault behavior. The walk uses fresh loads and the specified
 encoding; cached translations, hardware accessed/dirty updates and
 invalidation are not covered by this result.
+
+## Can a retained translation change an issue?
+
+[`paradeOS`](../scripts/kernel/access/ParadeWorld.form) keeps the whole
+paging report. From a state satisfying the installed entry result
+`OiAt`, take its exact horizon `j`: the preceding issues pass permission
+and preserve the root and checked kernel words. User tables can still
+change. Choose any per-page, per-boundary replacement decisions.
+
+* [`prRun`](../scripts/kernel/access/PrismBase.form) starts cold and
+  runs the [cached CPU](../scripts/kernel/access/PixelBase.form) on its
+  **own** history. Fetch and supervisor translations are uncached. A
+  user data miss takes the pre-issue 4 KiB leaf; a hit does not refresh
+  it. The cached path uses the selected rights and translations for
+  reads and returned bytes, including aliases. It does not take the
+  fresh execution, a hit schedule or a comparison result as input.
+* [`pqSite`](../scripts/kernel/access/ParadeWorld.form) uses the same
+  dock evidence and linked text as the rest of the application. At
+  loaded visits to the two sites, with the specified device and no
+  interrupt, Form derives the raw tick and the exact invalidation mask.
+  INVLPG (ordinal 423) selects the page of RDI. MOV to CR3 (437)
+  clears all lines even on a self-reload. Invalidation or replacement
+  beats insertion at that boundary. This models non-global user pages
+  without PCID; it does not emulate a processor's choice of extra flushes.
+* [`pgInspect`](../scripts/kernel/access/PageantProof.form) proves a
+  second cut `i ≤ j`. Inspecting the actual cached pre-states or
+  inspecting the fresh trajectory with its reconstructed lines gives
+  the **same first mismatch**, or `j` if none. The test compares
+  required access and physical byte addresses, not every raw bit.
+  For every prefix through `i` the entire histories agree, as do the
+  cache observations and miss totals with their reconstructions.
+  No equality of the two issues **at** a mismatch is asserted.
+* A mismatch supplies a bad byte of an actual operand and a retained
+  earlier fill with a different word. For every such raw change the
+  [provenance proof](../scripts/kernel/access/PlumeProof.form) identifies
+  a changed byte in the old walk's dependency envelope or terminal slot,
+  its last changing tick between fill and reuse and the final store
+  offset writing it at that tick. This works even when a parent update
+  moves the leaf. The envelope is not a count of hardware reads.
+
+Dropping every line suffices for equality through `j`. So does keeping
+words equal at actual reuses, without requiring equality at unused
+clocks. [`pnMeasure`](../scripts/kernel/access/PennyProof.form) counts
+one miss per distinct cold demanded user page per tick. On fixed
+reference demand and invalidation traces, never voluntarily dropping
+minimizes this total, always dropping maximizes it, and even the maximum
+is bounded by the sum of read and write widths. Cheapest need not mean
+coherent. This is not elapsed time, a proof that every unrestricted
+execution flushes correctly, or a result about hardware fault delivery,
+accessed/dirty updates, speculative fills or remote shootdowns.
 
 ## File metadata: source-level limits
 
@@ -610,8 +661,10 @@ establish a physical x86 alias or DMA isolation result.
    actual argument against the exact checked domain. Missing, reordered,
    incompatible or merely convertible arguments are not accepted as exact
    matches. The final applications are `installedImage`, `installedTables` and
-   `orbitOS`. The last applies the physical walk and continuation proofs
-   to `nexusOS`, which applies `nxDispatch` to the checked `mappedOS`
+   `paradeOS`. The last consumes `pgInspect`, `pqFlush` and the same
+   `admittedDock` evidence as `installedOS`. It retains `orbitOS`, which
+   applies the physical walk and continuation proofs to `nexusOS`.
+   That application takes `nxDispatch` and the checked `mappedOS`
    result built from `joinedOS`. Each application uses the
    same `admittedPort` proof applied to all guest slabs. The last one
    takes the result of `installedOS` at that

@@ -131,6 +131,9 @@ def NexusOS (h s : Slab) : Prop := Slab
 def OxCheck : Prop := Slab
 def OiInstall : Prop := Slab
 def OrbitOS (h s : Slab) : Prop := Slab
+def PgInspect : Prop := Slab
+def PqFlush : Prop := Slab
+def ParadeOS (h s : Slab) : Prop := Slab
 def LwReset : Prop := Slab
 def LwFoundation : Prop := Slab
 def LwFinish : Prop := Slab
@@ -172,6 +175,11 @@ WORLD = {
     'Onset': 'theorem oiInstall : OiInstall := ftId\n',
     'Orbit': """theorem orbitOS (h s : Slab) (port : GePort s) (old : NexusOS h s)
   (check : OxCheck) (install : OiInstall) : OrbitOS h s := ftId
+""",
+    'Pageant': 'theorem pgInspect : PgInspect := ftId\n',
+    'Purge': 'theorem pqFlush : PqFlush := ftId\n',
+    'Parade': """theorem paradeOS (h s : Slab) (port : GePort s) (views : WzLeaf s)
+  (old : OrbitOS h s) (check : PgInspect) (flush : PqFlush) : ParadeOS h s := ftId
 """,
 }
 JOBS = ('CheckedKernel', 'InstalledPort', 'Admission', 'Tables',
@@ -215,7 +223,8 @@ class AccessFrames(unittest.TestCase):
         args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock101532 * @imBlock101996 *'
                 ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort101532 * @imPort101996 *')
         extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5643 * @ewPort6109 * @ewPort7497 * @ewPort7971 * *'
-        extra += ' @admittedDock' + args + ' @djPort0 * @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort101532 * @djPort101996 * *'
+        dock = ' @admittedDock' + args + ' @djPort0 * @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort101532 * @djPort101996 * *'
+        extra += dock
         extra += ' @admittedSyntax' + ''.join(f' @imBlock{i} *' for i in UNITS)
         extra += ''.join(f' @vrBlock{i} *' for i in UNITS) + ' *'
         extra += ' @admittedJade' + ''.join(f' @imBlock{i} *' for i in UNITS)
@@ -226,13 +235,14 @@ class AccessFrames(unittest.TestCase):
         host = ' @slabPair @slabPair @HimBlock0 * @HimBlock17 * * @HimBlock93 *'
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
-                         '@orbitOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
+                         '@paradeOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' + dock +
+                         ' @orbitOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @nexusOS' + host + ' *' + root.rstrip() + ' @mappedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @joinedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @installedOS' + ''.join(f' @imBlock{i} *' for i in UNITS) +
                          ' @admittedPort' + args + ' *' + extra + ' * @admittedHost @HimBlock0 * @HimBlock17 * @HimBlock93 *' +
                          ' @lmUnit0 * @lmUnit17 * @lmUnit93 * * @launchHost * @installedLift *' +
-                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * * @mxLaw * @mxReset * @mxSim * * @nxDispatch * * @oxCheck * @oiInstall * : @OrbitOS' + host + ' *' + root.rstrip() + '\n')
+                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * * @mxLaw * @mxReset * @mxSim * * @nxDispatch * * @oxCheck * @oiInstall * * @pgInspect * @pqFlush * : @ParadeOS' + host + ' *' + root.rstrip() + '\n')
 
     def test_closed(self):
         # Replay the exact postfix output as explicit closed Form applications.
@@ -331,6 +341,21 @@ class AccessFrames(unittest.TestCase):
             'Muse': [('MxSim', 'MxLaw'), ('mxSim :', 'mxSim (x : Slab) :')],
             'Optic': [('OxCheck', 'OiInstall'), ('oxCheck :', 'oxCheck (x : Slab) :')],
             'Onset': [('OiInstall', 'OxCheck'), ('oiInstall :', 'oiInstall (x : Slab) :')],
+            'Pageant': [('PgInspect', 'PqFlush'), ('pgInspect :', 'pgInspect (x : Slab) :')],
+            'Purge': [('PqFlush', 'PgInspect'), ('pqFlush :', 'pqFlush (x : Slab) :')],
+            'Parade': [(pred + ' h s', pred + ' ' + trees)
+                       for pred in ('OrbitOS', 'ParadeOS')
+                       for trees in ('s h', 'ftId s', 'h ftId', 'h h', 's s')] + [
+                (pred + ' s', pred + ' ' + tree) for pred in ('GePort', 'WzLeaf')
+                for tree in ('h', 'ftId', '(slabPair s h)')] + [
+                ('(h s : Slab)', '(h : KrBundle) (s : Slab)'),
+                ('(h s : Slab)', '(h : Slab) (s : KrBundle)'),
+                ('(port : GePort s)', ''), ('(views : WzLeaf s)', ''),
+                ('(old : OrbitOS h s)', ''), ('(check : PgInspect)', ''), ('(flush : PqFlush)', ''),
+                ('OrbitOS', 'NexusOS'), ('ParadeOS', 'OrbitOS'), ('WzLeaf', 'GePort'),
+                ('PgInspect', 'PqFlush'), ('PqFlush', 'PgInspect'),
+                ('(port : GePort s) (views : WzLeaf s)', '(views : WzLeaf s) (port : GePort s)'),
+                ('(check : PgInspect) (flush : PqFlush)', '(flush : PqFlush) (check : PgInspect)')],
             'Orbit': [(pred + ' h s', pred + ' ' + trees)
                       for pred in ('NexusOS', 'OrbitOS')
                       for trees in ('s h', 'ftId s', 'h ftId', 'h h', 's s')] + [
@@ -373,10 +398,10 @@ class AccessFrames(unittest.TestCase):
                       ('WorldOS h a', 'WorldOS a h'), ('WorldOS h a', 'WorldOS h h')],
         }
         for job, source in WORLD.items():
-            reason = {'Orbit': 'wrong paging type', 'Nexus': 'wrong interleaving type', 'Host': 'wrong launcher application', 'Maple': 'wrong mapped type', 'World': 'wrong world type'}.get(
+            reason = {'Parade': 'wrong cache type', 'Orbit': 'wrong paging type', 'Nexus': 'wrong interleaving type', 'Host': 'wrong launcher application', 'Maple': 'wrong mapped type', 'World': 'wrong world type'}.get(
                 job, 'wrong launcher argument ' + source.split()[1])
             self.check_job(job, COMMON)
-            self.bind({'Orbit': 'missing paging application', 'Nexus': 'missing interleaving application', 'Host': 'missing launcher proof', 'Maple': 'missing mapped application', 'World': 'missing world application'}.get(job, reason))
+            self.bind({'Parade': 'missing cache application', 'Orbit': 'missing paging application', 'Nexus': 'missing interleaving application', 'Host': 'missing launcher proof', 'Maple': 'missing mapped application', 'World': 'missing world application'}.get(job, reason))
             for old, new in [('theorem', 'def'), *changes[job]]:
                 with self.subTest(job=job, old=old):
                     self.check_job(job, COMMON + source.replace(old, new))
@@ -387,15 +412,21 @@ class AccessFrames(unittest.TestCase):
             self.check_job(job, COMMON + source)
 
     def test_orbit_provenance(self):
-        for left, right in [('Optic', 'Onset'), ('Nexus', 'Orbit')]:
+        for left, right in [('Optic', 'Onset'), ('Nexus', 'Orbit'),
+                            ('Pageant', 'Purge'), ('Orbit', 'Parade')]:
             self.check_job(left, COMMON + WORLD[right])
             self.check_job(right, COMMON + WORLD[left])
-            self.bind('missing interleaving application' if left == 'Nexus' else 'wrong launcher argument oxCheck')
+            self.bind({'Nexus': 'missing interleaving application', 'Optic': 'wrong launcher argument oxCheck',
+                       'Pageant': 'wrong launcher argument pgInspect', 'Orbit': 'missing paging application'}[left])
             for job in (left, right):
                 self.check_job(job, COMMON + WORLD[job])
 
     def test_mapped_stale(self):
-        for job, pred in [('Optic', 'OxCheck'), ('Onset', 'OiInstall'),
+        for job, pred in [('Pageant', 'PgInspect'), ('Purge', 'PqFlush'),
+                          ('Parade', 'PgInspect'), ('Parade', 'PqFlush'),
+                          ('Parade', 'GePort (a : Slab)'), ('Parade', 'WzLeaf (a : Slab)'),
+                          ('Parade', 'OrbitOS (h s : Slab)'), ('Parade', 'ParadeOS (h s : Slab)'),
+                          ('Optic', 'OxCheck'), ('Onset', 'OiInstall'),
                           ('Orbit', 'OxCheck'), ('Orbit', 'OiInstall'), ('Orbit', 'GePort (a : Slab)'),
                           ('Orbit', 'NexusOS (h s : Slab)'), ('Orbit', 'OrbitOS (h s : Slab)'),
                           ('Node', 'NxDispatch'), ('Nexus', 'NxDispatch'),

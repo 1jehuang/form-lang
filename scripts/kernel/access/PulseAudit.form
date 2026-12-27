@@ -1,0 +1,84 @@
+import PortageClean
+import PortageDrop
+import PortagePolicy
+import PortageStable
+import PortageLoss
+import PulseFirst
+import PulseStick
+import PulseMeter
+import PulseData
+import PulsePrefix
+import PennyBase
+
+# No agreement assumed at unissued addresses. Only a retained miss
+# subsequently used for an actual operand requires the same raw PTE.
+theorem plSafe (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) (drop : PeLog)
+    (pay : PtPassed t a v root c n)
+    (h : PtQuiet (ptAsk t a c) (peKeep (ptKill t c) drop) (ptWord t root c) n) :
+    PlAll (ptTest t a root c drop) n by term
+  let ask := ptAsk t a c;
+  let keep := peKeep (ptKill t c) drop;
+  let word := ptWord t root c;
+  fun (k : Nat) (lt : Lt k n) =>
+    let x := gvAfter t c k;
+    ptStable v (ocRoot root x) (gaRam x) (ptRead t a root c drop k) (a x) (pay k lt)
+      (fun (p : Nat) => ptClear ask keep word p n k h lt)
+
+def PlPolicy (ask kill : PeLog) (word : PeRam) (n : Nat) : Prop :=
+  forall (p i k : Nat), Lt i k -> Lt k n -> Holds (ask k p) ->
+    (forall (z : Nat), Le i z -> Lt z k -> Same (kill z p) no) -> Eq Nat (word i p) (word k p)
+def PlCoherent (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (n : Nat) (drop : PeLog) : Prop :=
+  let ask := ptAsk t a c;
+  let kill := ptKill t c;
+  let word := ptWord t root c;
+  let good := PlReady t a root c drop n;
+  And (PlReady t a root c pnFull n)
+    (And (PtQuiet ask (peKeep kill drop) word n -> good) (PlPolicy ask kill word n -> good))
+
+theorem plCoherent (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) (drop : PeLog)
+    (pay : PtPassed t a v root c n) : PlCoherent t a root c n drop by term
+  let ask := ptAsk t a c;
+  let kill := ptKill t c;
+  let word := ptWord t root c;
+  let good := PlReady t a root c drop n;
+  let safe := fun (u : PeLog) (h : PtQuiet ask (peKeep kill u) word n) =>
+    plReady t a root c u n (plSafe t a v root c n u pay h);
+  let A := PtQuiet ask (peKeep kill drop) word n -> good;
+  let B := PlPolicy ask kill word n -> good;
+  @and_intro (PlReady t a root c pnFull n) (And A B) (safe pnFull (ptEvery ask kill word n))
+    (@and_intro A B (safe drop) (fun (h : PlPolicy ask kill word n) =>
+      safe drop (ptPolicy ask kill drop word n h)))
+
+def PlAudit (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (n i : Nat) : Prop :=
+  let b := ptTest t a root c drop;
+  let good := PlReady t a root c drop;
+  And (PlExact b n i) (And (good i)
+    (And (Eq Nat i n -> good n) (And (good n -> Eq Nat i n)
+      (Lt i n -> PtLost t a v root c drop i))))
+
+theorem plAudit (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) (drop : PeLog)
+    (pay : PtPassed t a v root c n) : PlAudit t a v root c drop n (plFirst (ptTest t a root c drop) n) by term
+  let b := ptTest t a root c drop;
+  let i := plFirst b n;
+  let h := plFinish b (plFirstLaw b) n;
+  let A := Eq Nat i n -> PlAll b n;
+  let B := PlAll b n -> Eq Nat i n;
+  let C := Lt i n -> forall (k : Nat), Lt i k -> Eq Nat (plFirst b k) i;
+  let first := @and_left (PlFirst b n i) (And A (And B C)) h;
+  let end := @and_right (PlFirst b n i) (And A (And B C)) h;
+  let f := @and_left A (And B C) end;
+  let g := @and_left B C (@and_right A (And B C) end);
+  let L := Lt i n -> Same (b i) no;
+  let le := @and_left (Le i n) (And (PlAll b i) L) first;
+  let tail := @and_right (Le i n) (And (PlAll b i) L) first;
+  let good := PlReady t a root c drop;
+  let X := Eq Nat i n -> good n;
+  let Y := good n -> Eq Nat i n;
+  let Z := Lt i n -> PtLost t a v root c drop i;
+  @and_intro (PlExact b n i) (And (good i) (And X (And Y Z))) h
+    (@and_intro (good i) (And X (And Y Z)) (plReady t a root c drop i (@and_left (PlAll b i) L tail))
+      (@and_intro X (And Y Z) (fun (eq : Eq Nat i n) => plReady t a root c drop n (f eq))
+        (@and_intro Y Z (fun (u : good n) => g (plBack t a root c drop n u))
+          (fun (lt : Lt i n) => ptLost t a v root c drop i (plNarrow t a v root c n i pay le)
+            (pay i lt) (@and_right (PlAll b i) L tail lt)))))

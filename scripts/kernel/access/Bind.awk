@@ -79,7 +79,10 @@ BEGIN {
     nexusJob=roots
     argument("Optic","oxCheck","@OxCheck")
     argument("Onset","oiInstall","@OiInstall")
-    jobs[++roots]="Orbit"
+    jobs[++roots]="Orbit"; orbitJob=roots
+    argument("Pageant","pgInspect","@PgInspect")
+    argument("Purge","pqFlush","@PqFlush")
+    jobs[++roots]="Parade"
     windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
     label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
 }
@@ -210,6 +213,11 @@ function hostProof(   u,i,closeT) {
 }
 # The dependent binders count both image trees. In particular GePort,
 # WholeOS and the second WorldOS index must name the very same guest.
+function parade(   u) {
+    if (found["paradeOS"]!=job) fail("missing cache application")
+    u="@Slab [ @Slab [ @GePort v1 * [ @WzLeaf v2 * [ @OrbitOS v4 * v3 * [ @PgInspect [ @PqFlush [ @ParadeOS v7 * v6 * ] ] ] ] ] ] ]"
+    if (typeOf("paradeOS")!="paradeOS T " u) fail("wrong cache type")
+}
 function orbit(   u) {
     if (found["orbitOS"]!=job) fail("missing paging application")
     u="@Slab [ @Slab [ @GePort v1 * [ @NexusOS v3 * v2 * [ @OxCheck [ @OiInstall [ @OrbitOS v6 * v5 * ] ] ] ] ] ]"
@@ -272,11 +280,13 @@ function finish(   i,id,w) {
         mapped()
     } else if (job==nexusJob) {
         nexus()
+    } else if (job==orbitJob) {
+        orbit()
     } else if (job<roots) {
         w=exportName[job]
         if (found[w]!=job || typeOf(w)!=w " T " domainOf[w]) fail("wrong launcher argument " w)
     } else if (job==roots) {
-        orbit()
+        parade()
     } else if (job>roots+2*n) {
         id=hid[job-roots-2*n]; w="lmUnit" id
         if (found["HimBlock" id]!=job || found[w]!=job) fail("missing launcher provider " id)
@@ -353,6 +363,14 @@ END {
         for (i=1;i<=n;i++) printf " %s *",proof[i]
         print " : @" goal[j] " " tree(1,n,1) " *"
     }
+    printf "@paradeOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    printf " * @admittedDock"
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    for (i=1;i<=receipts;i++) printf " @djPort%s *",unit[i]
+    printf " * "
     printf "@orbitOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " %s *",proof[i]
@@ -389,5 +407,5 @@ END {
     for (i=1;i<=nh;i++) printf " @lmUnit%s *",hid[i]
     printf " * @launchHost * @installedLift * @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish *"
     printf " * @mxLaw * @mxReset * @mxSim *"
-    print " * @nxDispatch * * @oxCheck * @oiInstall * : @OrbitOS " hostTree(1) " * " tree(1,n,1) " *"
+    print " * @nxDispatch * * @oxCheck * @oiInstall * * @pgInspect * @pqFlush * : @ParadeOS " hostTree(1) " * " tree(1,n,1) " *"
 }

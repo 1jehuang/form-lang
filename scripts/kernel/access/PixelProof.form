@@ -1,0 +1,96 @@
+import PixelOn
+import PixelOp
+import PixelDevice
+import PixelDeliver
+import PixelPick
+import PixelStore
+import PixelPermit
+import PixelRead
+import MirrorRAM
+
+theorem pxSite (bus : SpMap) (p : SxPermit) (ip : SpMap) (code : SxCode) (dev : GxDevice)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) :
+    (let c := spconfig pc stack (spstate r m w) stop bad;
+     PxRead bus m (gvSite r (dev pc stack r w) (code pc)) ->
+     Eq SpResult (pxEval bus code ip p (siRaw (pxRaw bus p dev)) c me_i nil)
+       (sxEval code ip p (siRaw (gxRaw p dev)) c me_i nil)) by term
+  let s := spstate r m w;
+  let c := spconfig pc stack s stop bad;
+  let ask := gvSite r (dev pc stack r w);
+  let now := sxSiteRec (fun (u : SxSite) => SpResult)
+    (fun (op : SoOp) (x k : Nat) (a : NList) => pxOn bus p ip c pc stack s x k (sxDispatch op))
+    (siRaw (pxRaw bus p dev) c);
+  let old := sxSiteRec (fun (u : SxSite) => SpResult)
+    (fun (op : SoOp) (x k : Nat) (a : NList) => sxOn p ip c pc stack s x k (sxDispatch op))
+    (siRaw (gxRaw p dev) c);
+  sxSiteInd (fun (u : SxSite) => PxRead bus m (ask u) -> Eq SpResult (now u) (old u))
+    (fun (op : SoOp) (x k : Nat) (a : NList) => pxOrd bus p ip c pc stack r m w x k (sxDispatch op))
+    (fun (t : MeTag) (a : NList) => pxDevice bus p dev pc stack r m w stop bad t a (pxUseEq bus p c r m w t))
+    (code pc)
+
+theorem pxTick (bus : SpMap) (b : Nat) (l : SiImage) (p : SxPermit) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) : forall (c : SpConfig),
+    PxRead bus (gaRam c) (gvInspect (siCode l) dev irq send c) ->
+    Eq SpTick (pxLinked bus b l p dev irq send c) (gvLinked b l p dev irq send c) by term
+  let code := siCode l;
+  let ip := siIp b l;
+  gbfConfig (fun (c : SpConfig) => PxRead bus (gaRam c) (gvInspect code dev irq send c) ->
+      Eq SpTick (pxLinked bus b l p dev irq send c) (gvLinked b l p dev irq send c))
+    (fun (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) =>
+      let c := spconfig pc stack (spstate r m w) stop bad;
+      let q := gvArrival (send pc stack r w);
+      let a := gvSite r (dev pc stack r w) (code pc);
+      let x := pxEnv bus p send c;
+      let y := gxEnv p send c;
+      let u := pxEval bus code ip p (siRaw (pxRaw bus p dev)) c me_i nil;
+      let z := sxEval code ip p (siRaw (gxRaw p dev)) c me_i nil;
+      let step := fun (o : SpResult) => szSync pc stack o (sxFetch code pc);
+      let active := fun (e : SpTick) (o : SpResult) => pick SpTick (irq c) (szAsync e) (step o);
+      pxPick bus m gvSkip (pick GvAsk (irq c) q a) spIdle spIdle (active x u) (active y z)
+        (fun (e : Eq Bit yes yes) => refl SpTick spIdle)
+        (pxPick bus m q a (szAsync x) (szAsync y) (step u) (step z)
+          (fun (h : PxRead bus m q) => congr SpTick SpTick szAsync x y
+            (pxIrq bus p send pc stack r m w stop bad (pxUseEq bus p c r m w) h))
+          (fun (h : PxRead bus m a) => congr SpResult SpTick step u z
+            (pxSite bus p ip code dev pc stack r m w stop bad h)) (irq c)) stop)
+
+# Fixed selection of cache lines. No hidden dynamic equality test or
+# fallback to the old data path in pxRun. Only the proof uses PbClean.
+theorem pxEqual (u : SpMap) (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig)
+    (h : PbBus (gxPublic Nat root c) (gaRam c) u (mdAsk d root dev irq send c)) :
+    Eq SpTick (pxRun u d root dev irq send c) (mdRun d (pxGate u) root dev irq send c) by term
+  let r := gxPublic Nat root c;
+  let m := gaRam c;
+  let x := mdInput r c;
+  let q := mdAsk d root dev irq send c;
+  let g := pxGate u;
+  let p := mdLock g c;
+  let l := d gePC x;
+  let b := gvPass g c q;
+  let bus := pbRead u m;
+  let e := symm SpMap (gaRam x) (maRead r m) (mdRead r c) (fun (f : SpMap) => PxRead bus f q)
+    (pxRead u m r q h);
+  let a := pxLinked bus gePC l p dev irq send x;
+  let z := gvLinked gePC l p dev irq send x;
+  trans SpTick (pxPack u m q b a) (pxPack u m q b z) (mdPack r m q b z)
+    (congr SpTick SpTick (pxPack u m q b) a z (pxTick bus gePC l p dev irq send x e))
+    (pxStore u m r q h b z)
+
+theorem pxIssue (u : SpMap) (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig)
+    (h : PbClean (gxPublic Nat root c) (gaRam c) u (mdAsk d root dev irq send c)) :
+    Eq SpTick (pxRun u d root dev irq send c) (mdRun d gvAll root dev irq send c) by term
+  let r := gxPublic Nat root c;
+  let m := gaRam c;
+  let a := mdAsk d root dev irq send;
+  let q := a c;
+  let g := pxGate u;
+  let b := gvTest g a c;
+  let z := mdRun d g root dev irq send c;
+  let t := mdRun d gvAll root dev irq send c;
+  let ok := @and_left (PbPair r m u q) (PbBus r m u q) h;
+  let bus := @and_right (PbPair r m u q) (PbBus r m u q) h;
+  trans SpTick (pxRun u d root dev irq send c) z t (pxEqual u d root dev irq send c bus)
+    (@and_left (Holds b -> Eq SpTick z t) (Same b no -> GvStopped c z)
+      (mdOne d g root dev irq send c) (pxAllow u m r c q ok))

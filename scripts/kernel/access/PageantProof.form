@@ -1,0 +1,92 @@
+import PlumeProof
+import PageantUnique
+import PageantCompare
+import PageantChoose
+import PageantBlame
+import PageantCost
+import PageantPass
+
+theorem pgOrigin (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (n : Nat) (h : PwWindow t a v root c n) : PgOrigin t a v root c drop n by term
+  let ask := ptAsk t a c;
+  let keep := peKeep (ptKill t c) drop;
+  let word := ptWord t root c;
+  let pay := PtPassed t a v root c n;
+  let step := PwIssues t a v root c n;
+  let ok := @and_left pay step (@and_right (PwRoots t root c n) (And pay step) h);
+  fun (p i k : Nat) (lt : Lt k n) (fill : PeFill ask keep p i k) =>
+    let le := lt_le k n lt;
+    let time := @and_left (Lt i k) (And (Holds (peMiss ask keep i p)) (PeKept keep p i k)) fill;
+    let ne := Eq Nat (word i p) (word k p) -> Falsity;
+    @and_intro (PtOrigin t a v root c drop p i k) (ne -> PwCause t a v root c p i k)
+      (ptBorn t a v root c drop p i k (plNarrow t a v root c n k ok le) fill)
+      (pwCause t a v root c n h p i k time le)
+
+# Equality through the cut includes the prestate of the first mismatch.
+# Neither the issue there nor any later issue is assumed to agree.
+theorem pgReplay (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (n : Nat) (run : PrMachine step t a root)
+    (ok : PlReady t a root c drop (plFirst (ptTest t a root c drop) n)) :
+    PgReplay step t a root c drop n (plFirst (ptTest t a root c drop) n) by term
+  let b := ptTest t a root c drop;
+  let r := pgTest step a root c drop;
+  let i := plFirst b n;
+  let h := run c drop i ok;
+  let eq := pgUnique b r n i (plFirstLaw b n) (pgCompare step t a root c drop i h);
+  @and_intro (PrReceipt step t a root c drop i) (And (Eq Nat (plFirst r n) i) (PlExact r n i)) h
+    (@and_intro (Eq Nat (plFirst r n) i) (PlExact r n i) eq
+      (eq (fun (j : Nat) => PlExact r n j) (plFinish r (plFirstLaw r) n)))
+
+theorem pgAnswer (step : PrEngine) (t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (n : Nat) (run : PrMachine step t a root) (h : PwWindow t a v root c n) :
+    PgAnswer step t a v root c drop n (plFirst (ptTest t a root c drop) n) by term
+  let b := ptTest t a root c drop;
+  let i := plFirst b n;
+  let pay := PtPassed t a v root c n;
+  let issue := PwIssues t a v root c n;
+  let ok := @and_left pay issue (@and_right (PwRoots t root c n) (And pay issue) h);
+  let audit := plAudit t a v root c n drop ok;
+  let good := PlReady t a root c drop;
+  let X := Eq Nat i n -> good n;
+  let Y := good n -> Eq Nat i n;
+  let Z := Lt i n -> PtLost t a v root c drop i;
+  let res := @and_right (PlExact b n i) (And (good i) (And X (And Y Z))) audit;
+  let ready := @and_left (good i) (And X (And Y Z)) res;
+  let lost := @and_right Y Z (@and_right X (And Y Z) (@and_right (good i) (And X (And Y Z)) res));
+  let source := pgOrigin t a v root c drop n h;
+  let quiet := plCoherent t a v root c n drop ok;
+  let A := PlAudit t a v root c drop n i;
+  let B := PgReplay step t a root c drop n i;
+  let C := Lt i n -> PgLoss t a v root c drop i;
+  let D := PgOrigin t a v root c drop n;
+  let E := PgCost t a root c drop;
+  let F := PlCoherent t a root c n drop;
+  let G := PgChoice step t a root c drop n;
+  let tail := @and_intro F G quiet (pgChoice step t a root c drop n run quiet);
+  let sums := @and_intro E (And F G) (pgCost t a root c drop) tail;
+  let both := @and_intro D (And E (And F G)) source sums;
+  let split := @and_intro C (And D (And E (And F G)))
+    (fun (lt : Lt i n) => pgLoss t a v root c drop n i lt source (lost lt)) both;
+  @and_intro A (And B (And C (And D (And E (And F G))))) audit
+    (@and_intro B (And C (And D (And E (And F G)))) (pgReplay step t a root c drop n run ready) split)
+
+def PgInspect : Prop := forall (d : DdFetch) (i : SeImage) (s bill : SpStep) (v : LoView) (root : GxPublic Nat)
+    (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (n j : Nat),
+  let a := mdAsk d root dev irq send;
+  let t := mdRun d gvAll root dev irq send;
+  OaReport d i s t bill a v root c n j -> PgRun (prCPU d root dev irq send) t a v root c j
+
+theorem pgInspect : PgInspect by term
+  fun (d : DdFetch) (i : SeImage) (s bill : SpStep) (v : LoView) (root : GxPublic Nat)
+      (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (n j : Nat) =>
+    let a := mdAsk d root dev irq send;
+    let t := mdRun d gvAll root dev irq send;
+    let step := prCPU d root dev irq send;
+    let A := GvClear t (ocTest v root a t) c j;
+    let B := forall (k : Nat), Le k j -> OaStep v root a t (gvAfter t c k);
+    fun (h : OaReport d i s t bill a v root c n j) =>
+      let both := pgOpen d i s t bill a v root c n j h;
+      let window := pwWindow v root a t c j (@and_left A B both) (@and_right A B both);
+      @and_intro (PwWindow t a v root c j)
+        (forall (drop : PeLog), PgAnswer step t a v root c drop j (plFirst (ptTest t a root c drop) j)) window
+        (fun (drop : PeLog) => pgAnswer step t a v root c drop j (prMachine d root dev irq send) window)

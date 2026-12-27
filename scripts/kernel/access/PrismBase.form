@@ -1,0 +1,53 @@
+import PixelProof
+import PennyProof
+import PulseAudit
+
+# Executable history of the cached path. There is no reference step,
+# reference history, supplied line array or mismatch oracle as input.
+# History includes the terminal state. Absolute time controls optional
+# evictions, including at idle clocks (where there is no data demand).
+def PrObserve (A : Type) : Type := SpHistory -> LoView -> SpMap -> Nat -> A
+def PrEngine : Type := SpMap -> SpStep
+def prCPU (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) : PrEngine := fun (u : SpMap) => pxRun u d root dev irq send
+def prAppend (h : SpHistory) (x : SpConfig) (z : SpTick) : SpHistory :=
+  shSplice h (spTickRec (fun (e : SpTick) => SpHistory) (spEnd x)
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (y : SpConfig) => spMore x b t a k (spEnd y)) z)
+def prWord (root : GxPublic Nat) (x : SpConfig) : SpMap := paWord (gxPublic Nat root x) (gaRam x)
+def prSelect (hot : LoView) (data now : SpMap) : SpMap := fun (p : Nat) => pick Nat (hot p) (data p) (now p)
+def prMiss (ask hot : LoView) : LoView := fun (p : Nat) => andB (ask p) (notB (hot p))
+def prHot (ask keep hot : LoView) : LoView := fun (p : Nat) => andB (keep p) (orB (hot p) (ask p))
+def prData (ask keep hot : LoView) (data now : SpMap) : SpMap := fun (p : Nat) =>
+  pick Nat (keep p) (pick Nat (hot p) (data p) (pick Nat (ask p) (now p) zero)) zero
+def prCycle (a : GvProbe) (root : GxPublic Nat) (drop : PeLog) (k : Nat)
+    (A : Type) (see : PrObserve A) (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) (z : SpTick) : A :=
+  let x := shFinal h;
+  let ask := pnAsk (a x);
+  let keep := fun (p : Nat) => notB (orB (pvKill x z p) (drop k p));
+  see (prAppend h x z) (prHot ask keep hot) (prData ask keep hot data (prWord root x))
+    (add bill (pnCount (prMiss ask hot) asTop))
+def prDo (step : PrEngine) (a : GvProbe) (root : GxPublic Nat) (drop : PeLog) (k : Nat)
+    (A : Type) (see : PrObserve A) : PrObserve A := fun (h : SpHistory) (hot : LoView) (data : SpMap) (bill : Nat) =>
+  let x := shFinal h;
+  let u := prSelect hot data (prWord root x);
+  prCycle a root drop k A see h hot data bill (step u x)
+def prRun (step : PrEngine) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (A : Type) : Nat -> PrObserve A -> A :=
+  natRec (fun (n : Nat) => PrObserve A -> A)
+    (fun (see : PrObserve A) => see (spEnd c) (fun (p : Nat) => no) (fun (p : Nat) => zero) zero)
+    (fun (k : Nat) (prior : PrObserve A -> A) (see : PrObserve A) =>
+      prior (prDo step a root drop k A see))
+
+def prOracle (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (A : Type) (k : Nat) (see : PrObserve A) : A :=
+  let ask := ptAsk t a c;
+  let keep := peKeep (ptKill t c) drop;
+  see (spRun t k c) (peHot ask keep k) (peBits ask keep (ptWord t root c) k) (pnBill ask keep k)
+def PrEqual (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (n : Nat) : Prop := forall (k : Nat), Le k n -> forall (A : Type) (see : PrObserve A),
+      Eq A (prRun step a root c drop A k see) (prOracle t a root c drop A k see)
+def PrAt (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (k : Nat) : Prop := let x := gvAfter t c k;
+  Eq SpTick (step (ptRead t a root c drop k) x) (t x)
+def PrLive (step : PrEngine) (t : SpStep) (a : GvProbe) (root : GxPublic Nat) (c : SpConfig) (drop : PeLog)
+    (n : Nat) : Prop := forall (k : Nat), Lt k n -> PrAt step t a root c drop k

@@ -1,0 +1,73 @@
+import PulseBase
+import MoteStep
+import MirrorExact
+
+# Split data sourcing from the virtual write buffer. Decode still uses
+# the live instruction map. The incoming word, including the saved IP
+# used to authorize a return, now comes from the supplied data bus.
+def pxAction (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m world : SpMap) (x k : Nat) (t : MeTag) (j : Nat) (body : SxBody) (word : Nat) : SpResult :=
+  let fail := spresult (spstate r m world) k zero no yes no;
+  pick SpResult (sxAllows p c j t k)
+    (sxChangeRec (fun (u : SxChange) => SpResult)
+      (fun (out : SpMap) (v dest : Nat) (take trap : Bit) =>
+        pick SpResult (andB (notB trap) (sxResume ip stack t word))
+          (spresult (spstate out (srStore m j (meWrite t k) v) world) k dest take no no) fail)
+      (body x k (ip (succ pc)) r word)) fail
+def pxOn (bus : SpMap) (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (s : SpState) (x k : Nat) (action : SxAction) : SpResult :=
+  spstateRec (fun (z : SpState) => SpResult) (fun (r m world : SpMap) =>
+    sxActionRec (fun (a : SxAction) => SpResult) (fun (t : MeTag) (loc : SxAddr) (body : SxBody) =>
+      let j := loc x r;
+      pxAction p ip c pc stack r m world x k t j body (srLoad bus j (meRead t k))) action) s
+
+def pxUse (bus : SpMap) (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) : GxOp -> SpResult :=
+  gxOpRec (fun (o : GxOp) => SpResult) (fun (src dst k : Nat) (give : Nat -> GxReply) =>
+    pick SpResult (gxPass p c t src dst k)
+      (gxCommit m t dst k (give (srLoad bus src (meRead t k))))
+      (spresult (spstate r m w) zero zero no yes no))
+def pxRaw (bus : SpMap) (p : SxPermit) (device : GxDevice) : SpEval := fun (c : SpConfig) (t : MeTag) (a : NList) =>
+  spconfigRec (fun (d : SpConfig) => SpResult) (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    spstateRec (fun (u : SpState) => SpResult) (fun (r m w : SpMap) =>
+      pxUse bus p c r m w t (device pc stack r w t a)) s) c
+def pxEnv (bus : SpMap) (p : SxPermit) (send : GxInterrupt) : SpEnv := fun (c : SpConfig) =>
+  spconfigRec (fun (d : SpConfig) => SpTick) (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    spstateRec (fun (u : SpState) => SpTick) (fun (r m w : SpMap) =>
+      gxEventRec (fun (e : GxEvent) => SpTick) (fun (t : MeTag) (a ret : NList) (o : GxOp) =>
+        gxDeliver t a ret (pxUse bus p c r m w t o)) (send pc stack r w)) s) c
+def pxEval (bus : SpMap) (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) : SpEval :=
+  fun (c : SpConfig) (tag : MeTag) (bytes : NList) =>
+  spconfigRec (fun (cfg : SpConfig) => SpResult)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      sxSiteRec (fun (site : SxSite) => SpResult)
+        (fun (op : SoOp) (x k : Nat) (a : NList) => pxOn bus p ip c pc stack s x k (sxDispatch op))
+        (raw c) (code pc)) c
+def pxLinked (bus : SpMap) (b : Nat) (l : SiImage) (p : SxPermit) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) : SpStep :=
+  let code := siCode l;
+  spMachine (sxFetch code) (pxEval bus code (siIp b l) p (siRaw (pxRaw bus p dev))) irq (pxEnv bus p send)
+
+# The cache supplies the physical destination of every completed
+# write byte. The virtual store is just staging for this one issue.
+def pxWrite (u m out : SpMap) : GvAsk -> SpMap :=
+  gvRec (fun (q : GvAsk) => SpMap) m (fun (tag : MeTag) (src dst k : Nat) =>
+    mbScatter (pbLoc u) m out dst (meWrite tag k))
+def pxOut (u m : SpMap) (q : GvAsk) (pass : Bit) (d : SpConfig) : SpConfig :=
+  mdPut (pick SpMap pass (pxWrite u m (gaRam d) q) m) d
+def pxPack (u m : SpMap) (q : GvAsk) (pass : Bit) : SpTick -> SpTick :=
+  spTickRec (fun (x : SpTick) => SpTick) spIdle
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+      spEdge b t a k (pxOut u m q pass d))
+def pxGate (u : SpMap) : SxPermit := fun (c : SpConfig) (w : Bit) => lguardSpan (pbBit u w)
+def pxRun (u : SpMap) (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) : SpStep := fun (c : SpConfig) =>
+  let m := gaRam c;
+  let x := mdInput (gxPublic Nat root c) c;
+  let q := vsProbe d gePC dev irq send x;
+  let p := pxGate u;
+  pxPack u m q (gvPass p c q) (pxLinked (pbRead u m) gePC (d gePC x) (mdLock p c) dev irq send x)
+
+def PxRead (bus m : SpMap) : GvAsk -> Prop := gvRec (fun (q : GvAsk) => Prop) (Eq Bit yes yes)
+  (fun (t : MeTag) (a b k : Nat) => Eq Nat (srLoad bus a (meRead t k)) (srLoad m a (meRead t k)))
+def PxUse (bus : SpMap) (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) : Prop :=
+  forall (o : GxOp), PxRead bus m (gvUse t o) -> Eq SpResult (pxUse bus p c r m w t o) (gxUse p c r m w t o)

@@ -1,0 +1,49 @@
+import PalmReal
+import PalmLeaf
+import PalmPermit
+
+# u is the actual selected leaf vector (cached on hit, current on miss).
+# The cached route never consults maReal. Comparison to the fresh route
+# below is a separate diagnostic; it does NOT heal a stale cache line.
+def pbLoc (u : SpMap) : SpMap := fun (a : Nat) => pick Nat (adRegion a)
+  (add (paFrame (u (aiBase a))) (maOffset a)) (maFlat a)
+def pbRead (u m : SpMap) : SpMap := fun (a : Nat) => m (pbLoc u a)
+def pbBit (u : SpMap) (w : Bit) (j : Nat) : Bit :=
+  pick Bit (adRegion j) (ayFlag w (u (aiBase j))) yes
+def pbCheck (r : Nat) (m u : SpMap) (w : Bit) : LoView := fun (j : Nat) =>
+  andB (pbBit u w j) (beq (pbLoc u j) (maReal r m j))
+def pbTest (r : Nat) (m u : SpMap) : GvAsk -> Bit :=
+  gvRec (fun (q : GvAsk) => Bit) yes (fun (t : MeTag) (a d k : Nat) =>
+    andB (lguardSpan (pbCheck r m u no) a (meRead t k)) (lguardSpan (pbCheck r m u yes) d (meWrite t k)))
+
+def PbGood (r : Nat) (m u : SpMap) (w : Bit) (j : Nat) : Prop :=
+  And (Holds (pbBit u w j)) (Eq Nat (pbLoc u j) (maReal r m j))
+def PbSpan (r : Nat) (m u : SpMap) (w : Bit) (a n : Nat) : Prop :=
+  forall (i : Nat), Lt i n -> PbGood r m u w (add a i)
+def PbPair (r : Nat) (m u : SpMap) : GvAsk -> Prop :=
+  gvRec (fun (q : GvAsk) => Prop) (Eq Bit yes yes) (fun (t : MeTag) (a d k : Nat) =>
+    And (PbSpan r m u no a (meRead t k)) (PbSpan r m u yes d (meWrite t k)))
+
+def PbData (r : Nat) (m u : SpMap) (t : MeTag) (a d k : Nat) : Prop :=
+  let n := meRead t k;
+  let e := meWrite t k;
+  And (Eq Nat (srLoad (pbRead u m) a n) (srLoad (maRead r m) a n))
+    (forall (out : SpMap), Eq SpMap (mbScatter (pbLoc u) m out d e) (mbScatter (maReal r m) m out d e))
+def PbBus (r : Nat) (m u : SpMap) : GvAsk -> Prop :=
+  gvRec (fun (q : GvAsk) => Prop) (Eq Bit yes yes) (PbData r m u)
+def PbClean (r : Nat) (m u : SpMap) (q : GvAsk) : Prop :=
+  And (PbPair r m u q) (PbBus r m u q)
+
+def PbFault (r : Nat) (m u : SpMap) (w : Bit) (j : Nat) : Prop :=
+  Or (Same (ayFlag w (u (aiBase j))) no) (Eq Nat (pbLoc u j) (maReal r m j) -> Falsity)
+def PbBad (v : LoView) (r : Nat) (m u : SpMap) (w : Bit) (a n i : Nat) : Prop :=
+  let j := add a i;
+  let p := aiBase j;
+  let f := paWord r m p;
+  And (Lt i n) (And (Holds (adRegion j)) (And (MaGrant v r m w j)
+    (And (PaSlot w r m p) (And (Eq Nat (u p) f -> Falsity) (PbFault r m u w j)))))
+def PbLose (v : LoView) (r : Nat) (m u : SpMap) (w : Bit) (a n : Nat) : Prop :=
+  forall (G : Prop), (forall (i : Nat), PbBad v r m u w a n i -> G) -> G
+def PbFailure (v : LoView) (r : Nat) (m u : SpMap) : GvAsk -> Prop :=
+  gvRec (fun (z : GvAsk) => Prop) Falsity (fun (t : MeTag) (a d k : Nat) =>
+    Or (PbLose v r m u no a (meRead t k)) (PbLose v r m u yes d (meWrite t k)))

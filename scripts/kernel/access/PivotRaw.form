@@ -1,0 +1,66 @@
+import PivotBase
+
+theorem pvrProbe (dev : GxDevice) (pc : Nat) (l : NList) (r w u : SpMap)
+    (x : Nat) (xs : NList) (s : SxSite) (site : Eq SxSite s (sxBoundary me_K (cons x xs)))
+    (op : Eq GxOp (dev pc l r w me_K (cons x xs)) (rzMove r u)) :
+    Eq GvAsk (gvSite r (dev pc l r w) s) (gvTry me_K zero zero zero) by term
+  symm SxSite s (sxBoundary me_K (cons x xs)) site
+    (fun (a : SxSite) => Eq GvAsk (gvSite r (dev pc l r w) a) (gvTry me_K zero zero zero))
+    (congr GxOp GvAsk (gvUse me_K) (dev pc l r w me_K (cons x xs)) (rzMove r u) op)
+
+theorem pvrStep (dev : GxDevice) (pc : Nat) (l : NList) (r m w u : SpMap)
+    (x : Nat) (xs : NList) (q : SiImage) (site : RzAt q pc me_K (cons x xs))
+    (op : Eq GxOp (dev pc l r w me_K (cons x xs)) (rzMove r u)) :
+    Eq SpTick (friAt (siIp gePC q) gvAll dev (eoCfg pc l r m w) (siCode q pc))
+      (szSync pc l (gxUse gvAll (eoCfg pc l r m w) r m w me_K (rzMove r u)) (spins me_K (cons x xs))) by term
+  let c := eoCfg pc l r m w;
+  let a := cons x xs;
+  symm SxSite (siCode q pc) (sxBoundary me_K a) site
+    (fun (s : SxSite) => Eq SpTick (friAt (siIp gePC q) gvAll dev c s) (szSync pc l (gxUse gvAll c r m w me_K (rzMove r u)) (spins me_K a)))
+    (congr GxOp SpTick (fun (z : GxOp) => szSync pc l (gxUse gvAll c r m w me_K z) (spins me_K a))
+      (dev pc l r w me_K a) (rzMove r u) op)
+
+theorem pvrMove (pc : Nat) (l a : NList) (r m w u : SpMap) (c : SpConfig) :
+    Eq SpTick (szSync pc l (gxUse gvAll c r m w me_K (rzMove r u)) (spins me_K a))
+      (pvMove pc a l r m u) by term
+  refl SpTick (pvMove pc a l r m u)
+
+theorem pvrPack (b pc : Nat) (l a : NList) (r m n u : SpMap) (c : SpConfig) (q : GvAsk) (z : SpTick)
+    (ask : Eq GvAsk q (gvTry me_K zero zero zero)) (step : Eq SpTick z (pvMove pc a l r n u)) :
+    Eq SpTick (mdPack b m q (gvPass gvAll c q) z) (pvMove pc a l r m u) by term
+  let f := fun (v : GvAsk) => mdPack b m v (gvPass gvAll c v);
+  let y := gvTry me_K zero zero zero;
+  trans SpTick (f q z) (f y z) (pvMove pc a l r m u)
+    (congr GvAsk SpTick (fun (v : GvAsk) => f v z) q y ask)
+    (congr SpTick SpTick (f y) z (pvMove pc a l r n u) step)
+
+theorem pvrLinked (dev : GxDevice) (send : GxInterrupt) (b pc x : Nat) (l xs : NList)
+    (r m n w u : SpMap) (q : SiImage) (site : RzAt q pc me_K (cons x xs))
+    (op : Eq GxOp (dev pc l r w me_K (cons x xs)) (rzMove r u)) :
+    Eq SpTick (mdPack b m (gvInspect (siCode q) dev guOff send (eoCfg pc l r n w)) (gvPass gvAll (eoCfg pc l r m w) (gvInspect (siCode q) dev guOff send (eoCfg pc l r n w))) (rzRun q gvAll dev send (eoCfg pc l r n w)))
+      (pvMove pc (cons x xs) l r m u) by term
+  let h := eoCfg pc l r n w;
+  let a := cons x xs;
+  let z := rzRun q gvAll dev send h;
+  pvrPack b pc l a r m n u (eoCfg pc l r m w) (gvInspect (siCode q) dev guOff send h) z
+    (pvrProbe dev pc l r w u x xs (siCode q pc) site op)
+    (trans SpTick z (szSync pc l (gxUse gvAll h r n w me_K (rzMove r u)) (spins me_K a))
+      (pvMove pc a l r n u) (pvrStep dev pc l r n w u x xs q site op) (pvrMove pc l a r n w u h))
+
+theorem pvRaw (d : DdFetch) (i : SeImage) (dev : GxDevice) (send : GxInterrupt)
+    (pc : Nat) (x : Nat) (xs : NList) (put : SpMap -> SpMap -> SpMap)
+    (good : DdLoads d i) (fit : MiFit (seLink gePC i)) (site : RzAt (seLink gePC i) pc me_K (cons x xs))
+    (op : forall (l : NList) (r w : SpMap), Eq GxOp (dev pc l r w me_K (cons x xs)) (rzMove r (put r w))) :
+    PvSite d i dev send pc (cons x xs) put by term
+  fun (root : GxPublic Nat) (l : NList) (r m w : SpMap) =>
+    let c := eoCfg pc l r m w;
+    let b := gxPublic Nat root c;
+    let h := mdInput b c;
+    let img := seLink gePC i;
+    let run := fun (q : SiImage) =>
+      let v := gvInspect (siCode q) dev guOff send h;
+      mdPack b m v (gvPass gvAll c v) (rzRun q gvAll dev send h);
+    fun (loaded : GdLoaded gePC img c) =>
+      trans SpTick (run (d gePC h)) (run img) (pvMove pc (cons x xs) l r m (put r w))
+        (congr SiImage SpTick run (d gePC h) img (good gePC h (miLoaded img fit b c loaded)))
+        (pvrLinked dev send b pc x l xs r m (maRead b m) w (put r w) img site (op l r w))

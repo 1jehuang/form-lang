@@ -1,0 +1,36 @@
+import PulseBase
+
+# One charge per distinct missed user-page key. The aperture is finite
+# (asTop); symbolic folds do not expand it. This accounting is for the
+# demand-cache model, not a claim about physical cycles or speculation.
+def pnUnit (b : Bit) : Nat := pick Nat b one zero
+def pnSum (f : SpMap) : Nat -> Nat :=
+  natRec (fun (i : Nat) => Nat) zero (fun (i x : Nat) => add x (f i))
+def pnCount (b : LoView) : Nat -> Nat := pnSum (fun (p : Nat) => pnUnit (b p))
+def pnOr (a b : LoView) : LoView := fun (p : Nat) => orB (a p) (b p)
+def pnSpan (a n : Nat) : LoView := fun (p : Nat) => paRange a p n
+def pnAsk (q : GvAsk) : LoView := fun (p : Nat) => paTouch p q
+def pnBytes : GvAsk -> Nat := gvRec (fun (q : GvAsk) => Nat) zero
+  (fun (tag : MeTag) (a d k : Nat) => add (meRead tag k) (meWrite tag k))
+def pnPrice (ask keep : PeLog) : SpMap := fun (k : Nat) => pnCount (peMiss ask keep k) asTop
+def pnBill (ask keep : PeLog) : Nat -> Nat := pnSum (pnPrice ask keep)
+def pnFull : PeLog := fun (k p : Nat) => yes
+def pnSeen (ask keep : PeLog) (n : Nat) : SpMap := fun (p : Nat) => peCost ask keep p n
+def pnTraffic (t : SpStep) (a : GvProbe) (c : SpConfig) : SpMap :=
+  fun (k : Nat) => pnBytes (a (gvAfter t c k))
+def PnSub (a b : LoView) : Prop := forall (p : Nat), Holds (a p) -> Holds (b p)
+def PnMiss (ask kill drop : PeLog) (n : Nat) : Prop :=
+  let keep := peKeep kill drop;
+  let bill := pnBill ask keep n;
+  let best := peKeep kill peNone;
+  let worst := peKeep kill pnFull;
+  And (Eq Nat bill (pnSum (pnSeen ask keep n) asTop))
+    (And (Le (pnBill ask best n) bill) (Le bill (pnBill ask worst n)))
+def PnMeasure (t : SpStep) (a : GvProbe) (c : SpConfig) (drop : PeLog) (n : Nat) : Prop :=
+  let ask := ptAsk t a c;
+  let kill := ptKill t c;
+  let keep := peKeep kill drop;
+  let traffic := pnTraffic t a c;
+  And (PnMiss ask kill drop n) (And (Le (pnBill ask keep n) (pnSum traffic n))
+    (forall (k : Nat), And (Le (pnPrice ask keep k) (traffic k))
+      (forall (p : Nat), Holds (peMiss ask keep k p) -> And (PaBase p) (Lt p asTop))))
