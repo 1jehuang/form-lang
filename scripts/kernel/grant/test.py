@@ -42,13 +42,28 @@ def boundaries(binary):
             elastic = pack('<9Q', free, 129, 1, 1, cores, 128, 3072, 1, 1)
             check(elastic, (min(free, cores), 128) if free else None)
     check(pack('<9Q', MAX, MAX, 1, 17, 17, 128, 3072, 1, 1))
+    # Explicit paid memory requests are indivisible too. Vary only memory
+    # headroom and compare against elastic requests with the same ceiling.
+    for mib in (3072, 3073, 4097, 29696, 49152):
+        for delta in (-1, 0, 1):
+            free = mib + 64 + delta
+            check(pack('<9Q', 16, free, 1, 16, 16, mib, mib, 1, 64),
+                  (16, mib) if delta >= 0 else None)
+            check(pack('<9Q', 16, free, 1, 16, 16, 128, mib, 1, 64),
+                  (16, min(mib, free - 64)))
+        # A wrapping minimum + overhead must never turn denial into success.
+        check(pack('<9Q', 16, MAX, 1, 16, 16, mib, mib, 1, MAX - mib), (16, mib))
+        check(pack('<9Q', 16, MAX, 1, 16, 16, mib, mib, 1, MAX - mib + 1))
+        check(pack('<9Q', 16, mib, 1, 16, 16, mib, mib, 1, MAX))
+    check(pack('<9Q', 16, MAX, 1, 16, 16, 49153, 49153, 1, 1))
+    check(pack('<9Q', 16, MAX, 1, 16, 16, 128, 49153, 1, 1))
     for i in range(len(frame)):
         check(frame[:i])
     check(frame + b'\0')
     check(frame * 2)
     check(b'\xff' * 72)
     for i, invalid in enumerate(((0,), (0, 1, 128), (0,), (0, 2, 3), (0, 17, MAX),
-                                 (0, 127, 129, 3073), (127, 3073, MAX), (0, 2), (0, 2, MAX))):
+                                 (0, 127, 129, 3073), (127, 49153, MAX), (0, 2), (0, 2, MAX))):
         for value in invalid:
             words = list(baseline)
             words[i] = value
@@ -62,11 +77,16 @@ def mutations(work):
     for before, after, obligation in (
         ('low high 1 16', 'low high 1 17', 'tenantMain'),
         ('low high 1 16', 'low high 1 2', 'tenantMain'),
+        ('low high 128 49152', 'low high 128 3072', 'tenantMain'),
+        ('low high 128 49152', 'low high 128 49153', 'tenantMain'),
         ('free - reserve', 'free + reserve', 'grantRange'),
         ('disk < request', 'disk > request', 'tenantMain'),
         ('tenantRead 0 p 1', 'tenantRead 0 p 0', 'grantFrame_again'),
     ):
-        source = (HERE / 'Grant.form').read_text().replace(before, after)
+        original = (HERE / 'Grant.form').read_text()
+        if original.count(before) != 1:
+            raise AssertionError(before)
+        source = original.replace(before, after)
         (work / 'Grant.form').write_text(source)
         # Refresh the source stamp, leaving the original contract intact.
         stamp = sha256(b'Grant\0' + source.encode() + b'\0GrantLaw\0' +
@@ -96,4 +116,4 @@ if __name__ == '__main__':
         elapsed = perf_counter() - built
         (work / 'asm').mkdir()
         mutations(work)
-        print(f'build {built-start:.3f}s, {count} subprocess cases in {elapsed:.3f}s, 5 flow mutants rejected')
+        print(f'build {built-start:.3f}s, {count} subprocess cases in {elapsed:.3f}s, 7 flow mutants rejected')
