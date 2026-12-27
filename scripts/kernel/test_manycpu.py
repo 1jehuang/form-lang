@@ -21,7 +21,7 @@ PROBE = r'''
 #define CHECK(x) do { if (!(x)) { dprintf(2,"manycpu line %d errno %d\n",__LINE__,errno); _exit(1); } } while (0)
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "shared counters");
 static unsigned count, guest, full;
-static atomic_uint ready, seen, completed;
+static atomic_uint ready, seen, completed, first_missing;
 static _Thread_local volatile long cookie;
 
 static void affinity(void) {
@@ -79,6 +79,23 @@ static void *worker(void *arg) {
         sample();
         sum += cookie + i;
     }
+    // Keep the runnable set hot if the original work finished before a
+    // peer was scheduled. Sample between fixed user-space slices, not just
+    // after yields. Native selftest exercises the entire bounded tail.
+    unsigned missing = full & ~atomic_load(&seen);
+    if (guest && missing) {
+        unsigned unset = 0;
+        atomic_compare_exchange_strong(&first_missing, &unset, missing);
+    }
+    for (unsigned round = 0; round < 128 && (!guest || atomic_load(&seen) != full); ++round) {
+        for (unsigned slice = 0; slice < 4; ++slice) {
+            for (unsigned j = 0; j < 131072; ++j) __asm__ volatile("" ::: "memory");
+            sample();
+        }
+        compute(cookie + round);
+        sample();
+        CHECK(cookie == (long)(10000 + id * 100));
+    }
     CHECK(!(atomic_fetch_or(&completed, 1u << id) & (1u << id)));
     return (void *)sum;
 }
@@ -108,7 +125,13 @@ int main(int argc, char **argv) {
         verify(i, result);
     }
     CHECK(completed == (1u << (count + 1)) - 1);
-    if (guest) CHECK(seen == full); // Includes APIC 15 at the upper boundary.
+    if (guest) {
+        unsigned mask = atomic_load(&seen);
+        if (mask != full)
+            dprintf(2, "manycpu %u first missing %x final missing %x seen %x expected %x\n",
+                    count, atomic_load(&first_missing), full & ~mask, mask, full);
+        CHECK(seen == full); // Includes APIC 15 at the upper boundary.
+    }
 
     // Separate address spaces inherit, then overwrite, the leader's TLS.
     pid_t children[2];

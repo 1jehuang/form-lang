@@ -1,3 +1,5 @@
+import SoftTools
+import PcScratchLaw
 import RamFramesLaw
 import RamdiskLaw
 system implements Architecture
@@ -350,4 +352,143 @@ store64 page head
 store64 pool page
 done:
 return 0
+end
+
+# The existing direct monitor and its negotiation are unchanged. A fresh,
+# single-CPU PC Multiboot session may instead dedicate its last eight GiB
+# to volatile scratch. Match the measured 15 GiB PC map at fixed addresses;
+# do not follow boot pointers or let the module contents request a grant.
+# Assumes a truthful, non-overlapping firmware report and zero, private RAM.
+# Only the scratch byte is published. Debug output and low RAM stay as is.
+proc setupTransport mbi
+local p v
+if mbi != 0x9500 goto regular
+p = 0xffff800000009500
+v = load32 p
+if v != 0x24f goto no
+v = load32 p 8
+if v != 0x2ffb80 goto no
+v = load32 p 20
+if v != 1 goto no
+v = load32 p 44
+if v != 192 goto no
+v = load32 p 48
+if v != 0x9000 goto no
+# Record six, size excluding the length word. Usable [4,16) GiB.
+p = 0xffff800000009090
+v = load32 p
+if v != 20 goto no
+v = load64 p 4
+if v != 0x100000000 goto no
+v = load64 p 12
+if v != 0x300000000 goto no
+v = load32 p 20
+if v != 1 goto no
+p = addr burstEnabled
+store8 p 1 1
+no:
+return 0
+regular:
+call selectTransport mbi
+return 0
+end
+
+# This byte is zero from boot unless the dedicated PC grant above succeeded.
+# Neither the paired mode nor the KVM loader consumes an alternate record.
+proc scratchTotal
+local p v
+p = addr burstEnabled
+v = load8 p 1
+if v == 0 goto direct
+if v != 1 goto invalid
+v = load8 p
+if v != 0 goto invalid
+p = addr arena
+v = load64 p 48
+if v != 0 goto invalid
+return 0x200000000
+direct:
+v = call scratchDirect
+return v
+invalid:
+return 0
+end
+
+# Full-file growth budget, not a per-syscall transfer or archive allowance.
+proc fileLimit
+local bytes
+bytes = call scratchTotal
+if bytes != 0x200000000 goto small
+return 0x40000000
+small:
+return 0x4000000
+end
+
+# An explicit 0555 /opt registered in the read-only pass is the system
+# software tree. Implicit parents, workspace mkdir, and failed insertions
+# cannot opt in. The pointer belongs to nsSave, never the parsing buffer.
+proc optInsert path mode
+local node s root ok
+node = call nsAdd path mode 0 0 0
+if node == 0 goto done
+if mode != 0x416d goto done
+s = addr nsState
+ok = load64 s 40
+if ok != 1 goto done
+root = load64 node
+ok = call nsLen root
+if ok != 4 goto done
+ok = load32 root
+if ok != 0x74706f2f goto done
+store64 s root 72
+done:
+return node
+end
+
+# nsReserved treats 5 as a refusal. Once the archive boundary closes,
+# also reject additions, alias destinations and renames into this tree.
+# The existing rule still owns every path outside the reserved prefix.
+proc apiGuard path
+local s root x
+s = addr nsState
+root = load64 s 72
+if root == 0 goto ordinary
+x = load64 s 40
+if x <= 1 goto ordinary
+x = call nsInside root path
+if x == 0 goto ordinary
+return 5
+ordinary:
+x = call nsLen path
+x = call apiZone path x 0
+return x
+end
+
+# After statWrite validated dst. System metadata is owned by root only
+# for the sealed prefix and its fixed ancestor. Imported IDs still win,
+# and neither the process identity nor the ownership of scratch changes.
+proc stampOwner node dst nr
+local s root i p x
+if node == 0 goto finish
+s = addr nsState
+root = load64 s 72
+if root == 0 goto finish
+i = load64 node 40
+if i == 0 goto finish
+x = load64 s 40
+if i > x goto finish
+if i == 1 goto owned
+p = load64 node
+if p == 0 goto finish
+x = call nsInside root p
+if x == 0 goto finish
+owned:
+if nr == 332 goto wide
+store64 dst 0 28
+goto finish
+wide:
+store64 dst 0 20
+finish:
+x = call stampRead node dst nr
+return x
 end

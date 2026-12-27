@@ -96,17 +96,18 @@ def LSSR : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ofd readOnly lookup : V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (moveBytes : V -> V -> V -> (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
-    (slot : V -> V -> (V -> R) -> R)
-    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
     (src dst p q x y count : V) (error : V) (P : R -> Prop)
     (deny : forall (k : V -> R), P (k error) -> P (memWrite dst k))
     (nonzero : forall (a b : R), P b -> P (eq error (lit 0x0) a b))
     (returned : P (ret error)),
     P (JSC5c V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
-      read64 write8 write16 write32 write64 ofd readOnly lookup resize moveBytes memWrite slot bounded
-      chunk src dst p q x y count)
+      read64 write8 write16 write32 write64 ofd readOnly lookup resize fileLimit moveBytes memWrite stampAdvance slot bounded
+      chunk grow src dst p q x y count)
 
 theorem StorageSealed : LSSR :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -116,29 +117,20 @@ theorem StorageSealed : LSSR :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ofd readOnly lookup : V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (moveBytes : V -> V -> V -> (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
-    (slot : V -> V -> (V -> R) -> R)
-    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
     (src dst p q x y count : V) (error : V) (P : R -> Prop)
     (deny : forall (k : V -> R), P (k error) -> P (memWrite dst k))
     (nonzero : forall (a b : R), P b -> P (eq error (lit 0x0) a b))
     (returned : P (ret error)) =>
   let cap := lit 0x100000;
   let z := lit 0x0;
-  let run := fun (n : V) =>
-    read64 dst (lit 0x10) (fun (size : V) =>
-    let finish := plus y n;
-    let transfer :=
-      read64 src (lit 0x8) (fun (fromBase : V) =>
-      read64 dst (lit 0x8) (fun (toBase : V) =>
-      moveBytes (plus toBase y) (plus fromBase x) n (fun (ignored : V) =>
-      write64 p z (plus x n) (write64 q z finish (ret n)))));
-    lt size finish
-      (resize dst finish (fun (status : V) => eq status z transfer (ret status)))
-      transfer);
+  let run := grow src dst p q x y;
   let permitted := (lt cap count (run cap) (run count));
-  deny (fun (rc : V) => eq rc (lit 0x0) permitted (ret rc))
+  deny (fun (rc : V) => eq rc z permitted (ret rc))
     (nonzero permitted (ret error) returned)
 
 # Arbitrary observations of each path. Neither invalid nor fault outcomes
@@ -299,3 +291,53 @@ theorem BootMountRoute : LBMR :=
   route (FcSelect V R lit ret eq context frame (StoreOther V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
     ofd view lookup resolve pathAt advice cache copyRange selfIO report vectors ns frame))
+
+# Any nonempty copy with no room rejects before overlap, chunk or resize.
+def StorageCopyLimitLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ofd readOnly lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst p q x y count : V) (bound : V) (P : R -> Prop)
+    (active : forall (a b : R), P b -> P (eq count (lit 0x0) a b))
+    (grant : forall (k : V -> R), P (k bound) -> P (fileLimit k))
+    (full : forall (a b : R), P a -> P (eq (sat bound y) (lit 0x0) a b))
+    (large : P (ret (wrap (lit 0x0) (lit 0x1b)))),
+    P (JSC5b V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 ofd readOnly lookup resize fileLimit moveBytes memWrite stampAdvance slot
+      bounded chunk grow src dst p q x y count)
+
+theorem StorageCopyLimitChecked : StorageCopyLimitLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ofd readOnly lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst p q x y count : V) (bound : V) (P : R -> Prop)
+    (active : forall (a b : R), P b -> P (eq count (lit 0x0) a b))
+    (grant : forall (k : V -> R), P (k bound) -> P (fileLimit k))
+    (full : forall (a b : R), P a -> P (eq (sat bound y) (lit 0x0) a b))
+    (large : P (ret (wrap (lit 0x0) (lit 0x1b)))) =>
+  let z := lit 0x0;
+  let reject := ret (wrap z (lit 0x1b));
+  let next := fun (n : V) =>
+    let send := chunk src dst p q x y n;
+    eq src dst (lt y (plus x n) (lt x (plus y n) (ret (wrap z (lit 0x16))) send) send) send;
+  let pass := fun (room : V) => lt room count (next room) (next count);
+  let check := fun (cap : V) => eq (sat cap y) z reject (pass (sat cap y));
+  active (ret z) (fileLimit check) (grant check (full reject (pass (sat bound y)) large))

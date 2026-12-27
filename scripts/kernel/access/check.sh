@@ -323,7 +323,7 @@ draw_terms=(dmFrom dmMaskRead dmWrite dmPermit dmMake diDevice dfYes dfEmpty dfP
 awk -v root=draw -v required="${draw_terms[*]}" -f "$here/Cut.awk" > Draw.form
 require_terms Draw.form "${draw_terms[@]}"
 receipts=()
-for id in 402 5209 5643 6109 99666; do
+for id in 402 5209 5643 6109 100074; do
     awk -v root=receipt -v id="$id" -v required="imBlock$id djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
     require_terms "Receipt$id.form" "imBlock$id" "djPort$id"
     receipts+=("Receipt$id.shape")

@@ -1,12 +1,13 @@
 import Frame
 import NotifyLaw
+import StampAdvance
 
 system implements Architecture
 # Serialized. Six instances, each: owner, last wd, head, count, then
 # eight (stable node, wd, filter) at +32 and eight 272-byte records at
 # +256. The eighth record is reserved for IN_Q_OVERFLOW. Cleared on reuse.
 space notifyPool 15360
-space moveSeq 8
+space moveSeq 16
 
 proc watchReady desc
 local s n
@@ -249,6 +250,7 @@ end
 proc watchEvent node mask
 local tmp
 if node == 0 goto done
+call stampAdvance node mask
 tmp = load64 node
 if tmp == 0 goto done
 call watchWalk node mask tmp
@@ -483,4 +485,43 @@ return 0
 fault:
 ok = 0 -% 14
 return ok
+end
+
+# Serialized namespace events only. Keep the move cookie at +0 intact.
+proc stampAdvance node mask
+local p now ticks seq prev
+if mask == 2 goto regular
+if mask != 256 goto done
+regular:
+p = load64 node 32
+p = p & 0xf000
+if p != 0x8000 goto done
+p = load64 node 24
+if p == 0 goto done
+if p > 1073741824 goto done
+p = load64 node 48
+if p == 0 goto done
+now = call wallSeconds
+ticks = call kTicks
+if now == 0 goto fallback
+now = now * 1000000000
+ticks = ticks % 100
+ticks = ticks * 10000000
+now = now + ticks
+goto commit
+fallback:
+now = ticks * 10000000
+commit:
+seq = addr moveSeq
+prev = load64 seq 8
+if prev < now goto save
+now = prev + 1
+save:
+store64 seq now 8
+prev = now / 1000000000
+store64 p prev 16
+prev = now % 1000000000
+store64 p prev 24
+done:
+return 0
 end

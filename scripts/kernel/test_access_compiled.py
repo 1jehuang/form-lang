@@ -207,9 +207,14 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
             ('RefillText', 'rfOp7921', 'e8 84 e1 ff ff', 'ib84', 'ib61'),
             ('RightsText', 'ruOp7949', '0f 85 52 01 00 00', 'ib52', 'ib00'),
             ('RightsText', 'ruOp7954', 'e9 8f fe ff ff', 'ib8f', 'ib00'),
-            # pgFill CALL at 0x1068c8 now targets 0x168449, not 0x1064e2.
-            ('DeckFillText', 'rdfOp6188', 'e8 7c 1b 06 00',
-             'ib7c ib1b ib06 ib00', 'ib15 ibfc ibff ibff'),
+            # The call at 0x1068c8 now targets 0x168699. Keep both historical
+            # allocator displacements and the earlier low-only call.
+            ('DeckFillText', 'rdfOp6188', 'e8 cc 1d 06 00',
+             'ibcc ib1d ib06 ib00', 'ib91 ib1b ib06 ib00'),
+            ('DeckFillText', 'rdfOp6188', 'e8 cc 1d 06 00',
+             'ibcc ib1d ib06 ib00', 'ib7c ib1b ib06 ib00'),
+            ('DeckFillText', 'rdfOp6188', 'e8 cc 1d 06 00',
+             'ibcc ib1d ib06 ib00', 'ib15 ibfc ibff ibff'),
         ):
             with self.subTest(owner=owner, mutation=new):
                 expected = 'nil'
@@ -220,6 +225,36 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
                 mutation = 'nil'
                 for byte in reversed(new.split()):
                     mutation = f'(cons {byte} {mutation})'
+                if owner == 'rdfOp6188':
+                    # Keep the four operands together, but compare their first
+                    # differing byte before full seBytes expansion. A mismatch
+                    # on the expanded site can exhaust the checker instead.
+                    source = self.work / f'{module}.form'
+                    original = source.read_text()
+                    prefix = f'def {owner} : SeSite := se_C ib40 '
+                    tail = ' so_C me_c (refl SoOp so_C) (refl MeTag me_c)'
+                    self.assertEqual(original.count(prefix + old + tail), 1)
+                    self.assertNotEqual(old.split()[0], new.split()[0])
+                    factored = original.replace(prefix + old + tail,
+                        'def tcRel (k : Nat -> Nat -> Nat -> Nat -> Nat) : Nat := k '
+                        + old + '\n\n' + prefix
+                        + ' '.join(f'(tcRel (fun (a b c d : Nat) => {v}))' for v in 'abcd') + tail)
+                    (self.work / 'TcEdge.form').write_text(f"""import {module}
+
+def tcLow : Nat := tcRel (fun (a b c d : Nat) => a)
+
+theorem tcOperand : Eq Nat tcLow ibcc :=
+  (fun (prior : NList) => refl Nat ibcc) {mutation}
+
+theorem tcEdge : Eq NList (seBytes {owner}) {expected} :=
+  (fun (low : Eq Nat tcLow ibcc) => refl NList {expected}) tcOperand
+""")
+                    try:
+                        source.write_text(factored)
+                        self.pair('TcEdge', 'tcEdge', 'tcRel', old, new, reject='tcOperand')
+                    finally:
+                        source.write_text(original)
+                    continue
                 (self.work / 'TcEdge.form').write_text(
                     f'import {module}\n\ntheorem tcEdge :\n'
                     f'    Eq NList (seBytes {owner}) {expected} :=\n'
@@ -355,7 +390,7 @@ theorem lcSource (lit : W64 -> Av) (ret : Av -> Ar)
                 shutil.copyfile(path, self.work / path.name)
         self.cut = (access / 'Cut.awk').read_text()
 
-    def pair(self, module, proof, owner, old, new):
+    def pair(self, module, proof, owner, old, new, *, reject=None):
         # Retain the transitive bodies, without unrelated ELF header roots.
         cut = self.cut.replace('visit("InstalledKernel")', f'visit("{module}")')
         headers = 'need["geHeaders"]=need["geMagic"]=1'
@@ -385,7 +420,7 @@ theorem lcSource (lit : W64 -> Av) (ret : Av -> Ar)
         bad = check()
         self.assertEqual(bad.returncode, 1, bad.stdout)
         self.assertNotRegex(bad.stdout.lower(), 'exhaust|budget|out of fuel|overflow|limit exceeded')
-        self.assertIn(f'declaration {proof} failed type checking', bad.stdout)
+        self.assertIn(f'declaration {reject or proof} failed type checking', bad.stdout)
 
     def test_entry(self):
         for site, old, new in (

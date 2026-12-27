@@ -17,8 +17,8 @@ def WholeKernel (a : Slab) : Prop := Slab
 def GeFirst (a s o : Slab) : Prop := Slab
 def SlabHas (a s o : Slab) : Prop := Slab
 '''
-UNITS = (0, 1, 402, 862, 5209, 5643, 6109, 7497, 7971, 99666)
-TICKETS = {402: 'DjRaw', 5209: 'DjMasks', 5643: 'DjEntry', 6109: 'DjPolicy', 99666: 'DjTake'}
+UNITS = (0, 1, 402, 862, 5209, 5643, 6109, 7497, 7971, 100074)
+TICKETS = {402: 'DjRaw', 5209: 'DjMasks', 5643: 'DjEntry', 6109: 'DjPolicy', 100074: 'DjTake'}
 WINDOWS = {402: 'FlRaw', 862: 'EwBoot', 5643: 'FlWalk', 6109: 'FlFill', 7497: 'TpPages', 7971: 'BnOk'}
 for i in UNITS:
     COMMON += f'def VrSlot{i} (a : Slab) : Prop := Slab\n'
@@ -53,8 +53,8 @@ for job, arg, name, extra, result in PIECES:
     FUNCTIONS[job] = f'theorem {name} (a : Slab) (p : GePort a){more} : {result} a := p\n'
 KERNEL = FUNCTIONS['CheckedKernel']
 RESET = FUNCTIONS['Tables']
-TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair u862 u5209)) (slabPair (slabPair (slabPair u5643 u6109) u7497) (slabPair u7971 u99666)))'
-INPUTS = '(u0 u1 u402 u862 u5209 u5643 u6109 u7497 u7971 u99666 : Slab)\n'
+TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair u862 u5209)) (slabPair (slabPair (slabPair u5643 u6109) u7497) (slabPair u7971 u100074)))'
+INPUTS = '(u0 u1 u402 u862 u5209 u5643 u6109 u7497 u7971 u100074 : Slab)\n'
 SYNTAX = 'theorem admittedSyntax ' + INPUTS
 PROVIDERS = {}
 for i in UNITS:
@@ -81,7 +81,7 @@ RECEIPTS = {
     for i, pred in TICKETS.items()
 }
 SHORE = (f'theorem admittedDock {INPUTS}'
-         '  (r : DjRaw u402) (m : DjMasks u5209) (e : DjEntry u5643) (d : DjPolicy u6109) (a : DjTake u99666)\n'
+         '  (r : DjRaw u402) (m : DjMasks u5209) (e : DjEntry u5643) (d : DjPolicy u6109) (a : DjTake u100074)\n'
          f'  : DjLeaf {TREE} := m0\n')
 JOIN = ('theorem publishedOS (a : Slab) (p : GePort a) (w : FlBook a) (c : DjLeaf a) (g : VrExtent a)\n'
         f'{DOMAINS}  : WholeOS a := w\n')
@@ -118,15 +118,15 @@ class AccessFrames(unittest.TestCase):
                   'Tables': RESET + PORT + self.tables, 'Syntax': SYNTAX, 'Atlas': ATLAS, **RECEIPTS, 'Shore': SHORE, 'Whole': self.whole, **PROVIDERS}
         for job in JOBS:
             self.check_job(job, COMMON + bodies[job])
-        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock99666 *'
-                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort99666 *')
+        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock100074 *'
+                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort100074 *')
         extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5643 * @ewPort6109 * @ewPort7497 * @ewPort7971 * *'
-        extra += ' @admittedDock' + args + ' @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort99666 * *'
+        extra += ' @admittedDock' + args + ' @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort100074 * *'
         extra += ' @admittedSyntax' + ''.join(f' @imBlock{i} *' for i in UNITS)
         extra += ''.join(f' @vrBlock{i} *' for i in UNITS) + ' *'
         extra += ''.join(f' @{piece[2]} *' for piece in PIECES)
         root = (' @slabPair @slabPair @slabPair @slabPair @imBlock0 * @imBlock1 * * @imBlock402 * * @slabPair @imBlock862 * @imBlock5209 * * *'
-                ' @slabPair @slabPair @slabPair @imBlock5643 * @imBlock6109 * * @imBlock7497 * * @slabPair @imBlock7971 * @imBlock99666 * * * *\n')
+                ' @slabPair @slabPair @slabPair @imBlock5643 * @imBlock6109 * * @imBlock7497 * * @slabPair @imBlock7971 * @imBlock100074 * * * *\n')
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
                          '@installedOS' + args + extra + ' : @WholeOS' + root)
@@ -152,10 +152,10 @@ class AccessFrames(unittest.TestCase):
                      *(j + '.shape' for j in JOBS if j != 'Shore'), reject='expected Shore')
         self.check_job('Shore', COMMON)
         self.bind('missing dock')
-        for old, new in [('SlabHas u1', 'SlabHas u0'), ('DjLeaf', 'FlBook'),
+        for old, new in [('SlabHas u1 ', 'SlabHas u0 '), ('DjLeaf', 'FlBook'),
                          ('slabPair u0 u1', 'slabPair u1 u0'),
-                         ('slabPair u7971 u99666', 'slabPair u99666 u7971'),
-                         ('DjTake u99666', 'DjEntry u99666'),
+                         ('slabPair u7971 u100074', 'slabPair u100074 u7971'),
+                         ('DjTake u100074', 'DjEntry u100074'),
                          ('DjRaw u402) (m : DjMasks u5209', 'DjMasks u5209) (m : DjRaw u402')]:
             self.check_job('Shore', COMMON + SHORE.replace(old, new))
             self.bind('wrong window application')
@@ -218,7 +218,7 @@ class AccessFrames(unittest.TestCase):
             ('TpPages u7497', 'TpPages u7971'),
             ('EwBoot u862', 'EwBoot u1'),
             (' (o : BnOk u7971)', ''),
-            ('SlabHas u1', 'SlabHas u0'),
+            ('SlabHas u1 ', 'SlabHas u0 '),
             ('  (m1 : SlabHas u1 sites1 octets1)', ''),
             ('slabPair u0 u1', 'slabPair u1 u0'),
             ('FlBook', 'VrExtent'),
@@ -357,8 +357,8 @@ class AccessFrames(unittest.TestCase):
                      *(job + '.shape' for job in JOBS[:-1]), reject='incomplete kernel')
 
     def test_wrong_domain(self):
-        port = PORT.replace('SlabHas u1', 'SlabHas u0')
-        apply = self.apply.replace('SlabHas u1', 'SlabHas u0')
+        port = PORT.replace('SlabHas u1 ', 'SlabHas u0 ')
+        apply = self.apply.replace('SlabHas u1 ', 'SlabHas u0 ')
         self.check_job('InstalledPort', COMMON + port)
         self.check_job('Admission', COMMON + KERNEL + port + apply)
         self.bind('wrong port type')

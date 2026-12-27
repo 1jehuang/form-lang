@@ -125,8 +125,8 @@ class FileAdvice(unittest.TestCase):
             ('storageAdvice', 'flags = flags & 2', 'flags = flags & 1', None),
             ('storageAdvice', 'storageExtend node access flags b c', 'storageExtend node access flags c b', None),
             ('storageExtend', 'store64 node old 16', 'store64 node old 24', None),
-            ('storageExtend', 'room = 67108864 - off', 'room = 67108865 - off',
-             ('let room := sat (lit 0x4000000) off', 'let room := sat (lit 0x4000001) off')),
+            ('storageExtend', 'room = room - off', 'room = 67108865 - off',
+             ('lt (sat bound off) len (reject', 'lt (sat (lit 0x4000001) off) len (reject')),
             ('storageExtend', 'if size <= old goto done', 'if size >= old goto done',
              ('lt old size (memWrite node', 'lt size old (memWrite node')),
         ):

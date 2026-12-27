@@ -9,8 +9,9 @@ import Frame
 
 system implements Architecture
 # Single CPU. State: slab directory, count, hash table, cwd node, umask,
-# first mutable index, packed name cursor and remaining bytes, path errno.
-space nsState 72
+# first mutable index, packed name cursor and remaining bytes, path errno,
+# and the optional immutable software root selected during boot.
+space nsState 80
 space nsBuffers 12288
 string nsPersist "/persist"
 string nsRoot "/"
@@ -179,7 +180,7 @@ local p hit
 p = addr nsState
 hit = load64 p 40
 if hit == 0 goto allow
-hit = call apiSide path
+hit = call apiGuard path
 if hit == 5 goto deny
 if hit == 6 goto group
 p = addr nsProc
@@ -219,7 +220,8 @@ offset = offset >> 3
 entry = entry + offset
 v = load64 entry
 if v != 0 goto ready
-v = call kAlloc 4096
+# kAlloc zeroes the full slab including the parallel stamp rows.
+v = call kAlloc 6144
 if v == 0 goto bad
 store64 entry v
 ready:
@@ -227,7 +229,10 @@ saved = call nsSave path
 if saved == 0 goto bad
 offset = n & 63
 offset = offset * 64
+entry = v + 4096
 v = v + offset
+offset = offset >> 1
+entry = entry + offset
 n = n + 1
 store64 v saved
 store64 v data 8
@@ -235,6 +240,7 @@ store64 v size 16
 store64 v cap 24
 store64 v mode 32
 store64 v n 40
+store64 v entry 48
 store64 slot v
 store64 s n 8
 return v
@@ -260,7 +266,7 @@ data = load64 v 8
 if data != 0 goto bad
 return v
 createDir:
-v = call nsAdd path mode 0 0 0
+v = call optInsert path mode
 return v
 bad:
 return 0

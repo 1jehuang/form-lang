@@ -38,11 +38,11 @@ function tree(l,r,   m,a,b,x,s) {
     b=tree(m+1,r)
     expr="(add " x " " expr ")"
     total+=s
-    return "(geeJoin " (l==1 && r==count ? "(alBits 0x7973e)" : bits(total)) " " a " " b " decide)"
+    return "(geeJoin " (l==1 && r==count ? "(alBits 0x79e87)" : bits(total)) " " a " " b " decide)"
 }
 END {
     if (failed) exit 1
-    if (!whole || count!=256) fail()
+    if (!whole || count!=258) fail()
     proof=tree(1,count)
     print "import BoundWhole\nimport AccessLiteral"
     print "theorem geLeaf (x : Nat) (a : N) (h : Holds (beq x (val a))) : Eq Nat x (val a) := beq_sound x (val a) h"
@@ -50,5 +50,5 @@ END {
     print "  @eq_trans Nat (add x y) (add (val a) (val b)) (val c)"
     print "    (@eq_subst Nat x (val a) (fun (z : Nat) => Eq Nat (add x y) (add z (val b))) p (@eq_congr Nat Nat y (val b) (add x) q))"
     print "    (@eq_trans Nat (add (val a) (val b)) (val (nadd a b)) (val c) (@eq_symm Nat (val (nadd a b)) (add (val a) (val b)) (nadd_sound a b)) (neq_sound (nadd a b) c e))"
-    print "theorem geExtent : Eq Nat " expr " (alLit 0x7973e) :=\n  " proof
+    print "theorem geExtent : Eq Nat " expr " (alLit 0x79e87) :=\n  " proof
 }

@@ -1,0 +1,45 @@
+import Words
+
+# Read only the fixed PC descriptor and the one fixed RAM record. Do not
+# depend on the boot command line, paths or an untrusted variable address.
+def PcScratchFlow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (direct : V -> (V -> R) -> R) (burst mbi : V) : R :=
+  let z := lit 0x0;
+  let stop := ret z;
+  let header := lit 0xffff800000009500;
+  let record := lit 0xffff800000009090;
+  let check := fun (fetch : V -> V -> (V -> R) -> R) (p : V) (off want : W64) (ok : R) =>
+    fetch p (lit off) (fun (v : V) => eq v (lit want) ok stop);
+  let store := write8 burst (lit 0x1) (lit 0x1) stop;
+  let ram := check read32 record 0x0 0x14 (check read64 record 0x4 0x100000000
+    (check read64 record 0xc 0x300000000 (check read32 record 0x14 0x1 store)));
+  let page := check read32 header 0x0 0x24f (check read32 header 0x8 0x2ffb80
+    (check read32 header 0x14 0x1 (check read32 header 0x2c 0xc0
+      (check read32 header 0x30 0x9000 ram))));
+  eq mbi (lit 0x9500) page (direct mbi (fun (ignored : V) => stop))
+
+def PcScratchBytes (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (direct : (V -> R) -> R) (burst state : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let grant := ret (lit 0x200000000);
+  read8 burst (lit 0x1) (fun (tag : V) => eq tag z (direct (fun (n : V) => ret n))
+    (eq tag (lit 0x1) (read8 burst z (fun (enabled : V) => eq enabled z
+      (read64 state (lit 0x30) (fun (mode : V) => eq mode z grant no)) no)) no))
+
+def ScratchFileLimit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (capacity : (V -> R) -> R) : R :=
+  capacity (fun (n : V) => eq n (lit 0x200000000)
+    (ret (lit 0x40000000)) (ret (lit 0x4000000)))

@@ -194,7 +194,7 @@ prove LaunchRamDispatch lrPolicyChecked
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
-contract=c59d50ebd857390bf15c23e5de83a79979b4ce52aafb570dd9fb70baf6f92bf0
+contract=045d09c87d1d41d1c5be2c6347820615e6211356d66ee25f873599e281d5b27c
 profile=$(awk '$2=="src/BanksProfile.form" {print $1}' snapshot.sha256)
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
 [[ $profile =~ ^[0-9a-f]{64}$ && ${#modules[@]} == 48 ]] || fail 'bad profile'

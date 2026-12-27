@@ -1,0 +1,68 @@
+import Words
+
+def PSAStamp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kTicks wallSeconds : (V -> R) -> R)
+    (commit : V -> V -> R)
+    (moveSeq node mask : V) : R :=
+  let z := lit 0x0;
+  let done := ret z;
+  let sample := fun (p : V) => wallSeconds (fun (s : V) => kTicks (fun (t : V) =>
+    eq s z (commit p (mul t (lit 0x989680)))
+      (rem t (lit 0x64) (fun (r : V) =>
+        commit p (plus (mul s (lit 0x3b9aca00)) (mul r (lit 0x989680)))))));
+  let regular := read64 node (lit 0x20) (fun (m : V) =>
+    eq (band m (lit 0xf000)) (lit 0x8000)
+      (read64 node (lit 0x18) (fun (cap : V) => eq cap z done
+        (lt (lit 0x40000000) cap done
+          (read64 node (lit 0x30) (fun (p : V) => eq p z done (sample p)))))) done);
+  eq mask (lit 0x2) regular (eq mask (lit 0x100) regular done)
+
+def JSAStamp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kTicks wallSeconds : (V -> R) -> R)
+    (commit : V -> V -> R)
+    (moveSeq p now : V) : R :=
+  let save := fun (n : V) => write64 moveSeq (lit 0x8) n
+    (quot n (lit 0x3b9aca00) (fun (s : V) => write64 p (lit 0x10) s
+      (rem n (lit 0x3b9aca00) (fun (f : V) => write64 p (lit 0x18) f (ret (lit 0x0))))));
+  read64 moveSeq (lit 0x8) (fun (prev : V) =>
+    lt prev now (save now) (save (plus prev (lit 0x1))))
+
+# For any observation, exact publication is the checked commit continuation.
+# Strict increase assumes the preceding nanosecond count admits a successor.
+def LStampCommit : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kTicks wallSeconds : (V -> R) -> R)
+    (commit : V -> V -> R)
+    (moveSeq p now : V)
+    (S : R -> Prop),
+  S (
+  let save := fun (n : V) => write64 moveSeq (lit 0x8) n
+    (quot n (lit 0x3b9aca00) (fun (s : V) => write64 p (lit 0x10) s
+      (rem n (lit 0x3b9aca00) (fun (f : V) => write64 p (lit 0x18) f (ret (lit 0x0))))));
+  read64 moveSeq (lit 0x8) (fun (prev : V) =>
+    lt prev now (save now) (save (plus prev (lit 0x1))))) ->
+  S (JSAStamp V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 write64 kTicks wallSeconds commit moveSeq p now)
+
+theorem StampCommitChecked : LStampCommit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kTicks wallSeconds : (V -> R) -> R)
+    (commit : V -> V -> R)
+    (moveSeq p now : V)
+    (S : R -> Prop) (h : S (JSAStamp V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem
+      read8 read16 read32 read64 write8 write16 write32 write64 kTicks wallSeconds commit moveSeq p now)) => h

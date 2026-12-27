@@ -96,10 +96,11 @@ def PSC6 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ofd readOnly lookup : V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (moveBytes : V -> V -> V -> (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
-    (slot : V -> V -> (V -> R) -> R)
-    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
     (frame : V) : R :=
   let z := lit 0x0;
   let low := fun (v : V) => band v (lit 0xffffffff);
@@ -160,21 +161,23 @@ def JSC5b (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ofd readOnly lookup : V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (moveBytes : V -> V -> V -> (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
-    (slot : V -> V -> (V -> R) -> R)
-    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
     (src dst p q x y count : V) : R :=
   let z := lit 0x0;
-  let room := sat (lit 0x4000000) y;
   let reject := fun (code : V) => ret (wrap z code);
   let disjoint := fun (n : V) =>
     let proceed := chunk src dst p q x y n;
     eq src dst
       (lt y (plus x n) (lt x (plus y n) (reject (lit 0x16)) proceed) proceed)
       proceed;
-  eq count z (ret z) (eq room z (reject (lit 0x1b))
-    (lt room count (disjoint room) (disjoint count)))
+  eq count z (ret z) (fileLimit (fun (bound : V) =>
+    let room := sat bound y;
+    eq room z (reject (lit 0x1b))
+    (lt room count (disjoint room) (disjoint count))))
 
 # Cap scheduling at one MiB. Reload both data pointers after any growth:
 # even the source may have moved. Commit positions only after the copy.
@@ -186,25 +189,42 @@ def JSC5c (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ofd readOnly lookup : V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (moveBytes : V -> V -> V -> (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
-    (slot : V -> V -> (V -> R) -> R)
-    (bounded chunk : V -> V -> V -> V -> V -> V -> V -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
     (src dst p q x y count : V) : R :=
   let cap := lit 0x100000;
   let z := lit 0x0;
-  let run := fun (n : V) =>
+  let run := grow src dst p q x y;
+  memWrite dst (fun (status : V) => eq status z (lt cap count (run cap) (run count)) (ret status))
+
+# storageCopy / grow
+def JSCGrow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ofd readOnly lookup : V -> (V -> R) -> R)
+    (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
+    (moveBytes : V -> V -> V -> (V -> R) -> R)
+    (memWrite : V -> (V -> R) -> R)
+    (stampAdvance slot : V -> V -> (V -> R) -> R)
+    (bounded chunk grow : V -> V -> V -> V -> V -> V -> V -> R)
+    (src dst p q x y n : V) : R :=
+  let z := lit 0x0;
     read64 dst (lit 0x10) (fun (size : V) =>
     let finish := plus y n;
-    let transfer :=
+    let transfer := stampAdvance dst (lit 0x2) (fun (stamped : V) =>
       read64 src (lit 0x8) (fun (fromBase : V) =>
       read64 dst (lit 0x8) (fun (toBase : V) =>
       moveBytes (plus toBase y) (plus fromBase x) n (fun (ignored : V) =>
-      write64 p z (plus x n) (write64 q z finish (ret n)))));
+      write64 p z (plus x n) (write64 q z finish (ret n))))));
     lt size finish
       (resize dst finish (fun (status : V) => eq status z transfer (ret status)))
-      transfer);
-  memWrite dst (fun (status : V) => eq status z (lt cap count (run cap) (run count)) (ret status))
+      transfer)
 
 # storageGuard
 def PSG (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -308,26 +328,29 @@ def PSE3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
+    (stampAdvance : V -> V -> (V -> R) -> R)
     (node access mode off len : V) : R :=
   let z := lit 0x0;
   let sign := lit 0x8000000000000000;
   let done := ret z;
   let reject := fun (n : V) => ret (wrap z n);
   let invalid := reject (lit 0x16);
-  let room := sat (lit 0x4000000) off;
   let size := plus off len;
   let eof := lit 0x10;
   let reserve := read64 node eof (fun (old : V) =>
     lt old size (memWrite node (fun (rc : V) => eq rc z (resize node size (fun (result : V) =>
-      eq result z (eq mode z done (write64 node eof old done)) (ret result))) (ret rc))) done);
+      eq result z (eq mode z (stampAdvance node (lit 0x2) (fun (stamped : V) => done)) (write64 node eof old done)) (ret result))) (ret rc))) done);
   lt off sign (lt len sign (eq len z invalid
     (lt (lit 0x1) mode (reject (lit 0x5f))
       (eq access z (reject (lit 0x9))
-        (lt room len (reject (lit 0x1b)) reserve)))) invalid) invalid
+        (fileLimit (fun (bound : V) =>
+          lt (sat bound off) len (reject (lit 0x1b)) reserve))))) invalid) invalid
 
 # For any interpretation and observation P, rejection requires no hypotheses
-# on reads, resize or writes. A covered range needs only the EOF read, never
+# on EOF reads, resize or writes. Only paths past access validation
+# need a file-limit observation. A covered range needs only the EOF read, never
 # a resize, even with an adversarial resize interpretation.
 # StorageNoShrink
 def LSNS : Prop :=
@@ -337,13 +360,15 @@ def LSNS : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
-    (node access mode off len old error : V) (P : R -> Prop),
+    (stampAdvance : V -> V -> (V -> R) -> R)
+    (node access mode off len old error bound : V) (P : R -> Prop),
   let z := lit 0x0;
   let sign := lit 0x8000000000000000;
   let eof := lit 0x10;
   let run := PSE3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64 resize memWrite node access mode off len;
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 resize fileLimit memWrite stampAdvance node access mode off len;
   let yes := fun (test : R -> R -> R) => forall (x y : R), P x -> P (test x y);
   let no := fun (test : R -> R -> R) => forall (x y : R), P y -> P (test x y);
   let offset := lt off sign;
@@ -351,7 +376,8 @@ def LSNS : Prop :=
   let empty := eq len z;
   let unknown := lt (lit 0x1) mode;
   let denied := eq access z;
-  let excess := lt (sat (lit 0x4000000) off) len;
+  let granted := forall (k : V -> R), P (k bound) -> P (fileLimit k);
+  let excess := lt (sat bound off) len;
   let grow := lt old (plus off len);
   let sealed := forall (k : V -> R), P (k error) -> P (memWrite node k);
   let nonzero := no (eq error z);
@@ -367,9 +393,9 @@ def LSNS : Prop :=
     (yes offset -> yes length -> yes empty -> P invalid -> P run) ->
     (yes offset -> yes length -> no empty -> yes unknown -> P refused -> P run) ->
     (yes offset -> yes length -> no empty -> no unknown -> yes denied -> P bad -> P run) ->
-    (yes offset -> yes length -> no empty -> no unknown -> no denied -> yes excess -> P large -> P run) ->
-    (yes offset -> yes length -> no empty -> no unknown -> no denied -> no excess -> observe -> no grow -> P done -> P run) ->
-    (yes offset -> yes length -> no empty -> no unknown -> no denied -> no excess -> observe ->
+    (yes offset -> yes length -> no empty -> no unknown -> no denied -> granted -> yes excess -> P large -> P run) ->
+    (yes offset -> yes length -> no empty -> no unknown -> no denied -> granted -> no excess -> observe -> no grow -> P done -> P run) ->
+    (yes offset -> yes length -> no empty -> no unknown -> no denied -> granted -> no excess -> observe ->
      yes grow -> sealed -> nonzero -> P (ret error) -> P run) -> Goal), Goal
 
 theorem StoragePreservesExtent : LSNS :=
@@ -379,13 +405,15 @@ theorem StoragePreservesExtent : LSNS :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (resize : V -> V -> (V -> R) -> R)
+    (fileLimit : (V -> R) -> R)
     (memWrite : V -> (V -> R) -> R)
-    (node access mode off len old error : V) (P : R -> Prop) =>
+    (stampAdvance : V -> V -> (V -> R) -> R)
+    (node access mode off len old error bound : V) (P : R -> Prop) =>
   let z := lit 0x0;
   let sign := lit 0x8000000000000000;
   let eof := lit 0x10;
   let run := PSE3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64 resize memWrite node access mode off len;
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 resize fileLimit memWrite stampAdvance node access mode off len;
   let yes := fun (test : R -> R -> R) => forall (x y : R), P x -> P (test x y);
   let no := fun (test : R -> R -> R) => forall (x y : R), P y -> P (test x y);
   let offset := lt off sign;
@@ -393,7 +421,8 @@ theorem StoragePreservesExtent : LSNS :=
   let empty := eq len z;
   let unknown := lt (lit 0x1) mode;
   let denied := eq access z;
-  let excess := lt (sat (lit 0x4000000) off) len;
+  let granted := forall (k : V -> R), P (k bound) -> P (fileLimit k);
+  let excess := lt (sat bound off) len;
   let grow := lt old (plus off len);
   let sealed := forall (k : V -> R), P (k error) -> P (memWrite node k);
   let nonzero := no (eq error z);
@@ -409,17 +438,18 @@ theorem StoragePreservesExtent : LSNS :=
     (yes offset -> yes length -> yes empty -> P invalid -> P run) ->
     (yes offset -> yes length -> no empty -> yes unknown -> P refused -> P run) ->
     (yes offset -> yes length -> no empty -> no unknown -> yes denied -> P bad -> P run) ->
-    (yes offset -> yes length -> no empty -> no unknown -> no denied -> yes excess -> P large -> P run) ->
-    (yes offset -> yes length -> no empty -> no unknown -> no denied -> no excess -> observe -> no grow -> P done -> P run) ->
-    (yes offset -> yes length -> no empty -> no unknown -> no denied -> no excess -> observe ->
+    (yes offset -> yes length -> no empty -> no unknown -> no denied -> granted -> yes excess -> P large -> P run) ->
+    (yes offset -> yes length -> no empty -> no unknown -> no denied -> granted -> no excess -> observe -> no grow -> P done -> P run) ->
+    (yes offset -> yes length -> no empty -> no unknown -> no denied -> granted -> no excess -> observe ->
      yes grow -> sealed -> nonzero -> P (ret error) -> P run) -> Goal) =>
   let allowed := fun (size : V) => resize node (plus off len) (fun (r : V) =>
-    eq r z (eq mode z done (write64 node eof size done)) (ret r));
+    eq r z (eq mode z (stampAdvance node (lit 0x2) (fun (stamped : V) => done)) (write64 node eof size done)) (ret r));
   let checked := fun (size rc : V) => eq rc z (allowed size) (ret rc);
   let attempt := fun (size : V) => memWrite node (checked size);
   let step := fun (size : V) => lt size (plus off len) (attempt size) done;
   let load := read64 node eof step;
-  let limit := excess large load;
+  let test := fun (cap : V) => lt (sat cap off) len large load;
+  let limit := fileLimit test;
   let permission := denied bad limit;
   let options := unknown refused permission;
   let valid := empty invalid options;
@@ -435,16 +465,16 @@ theorem StoragePreservesExtent : LSNS :=
       admit a b c (d refused permission h))
     (fun (a : yes offset) (b : yes length) (c : no empty) (d : no unknown) (e : yes denied) (h : P bad) =>
       admit a b c (d refused permission (e bad limit h)))
-    (fun (a : yes offset) (b : yes length) (c : no empty) (d : no unknown) (e : no denied)
+    (fun (a : yes offset) (b : yes length) (c : no empty) (d : no unknown) (e : no denied) (supply : granted)
          (f : yes excess) (h : P large) =>
-      admit a b c (d refused permission (e bad limit (f large load h))))
-    (fun (a : yes offset) (b : yes length) (c : no empty) (d : no unknown) (e : no denied)
+      admit a b c (d refused permission (e bad limit (supply test (f large load h)))))
+    (fun (a : yes offset) (b : yes length) (c : no empty) (d : no unknown) (e : no denied) (supply : granted)
          (f : no excess) (o : observe) (g : no grow) (h : P done) =>
-      admit a b c (d refused permission (e bad limit (f large load (o step (g (attempt old) done h))))))
-    (fun (a : yes offset) (b : yes length) (c : no empty) (d : no unknown) (e : no denied)
+      admit a b c (d refused permission (e bad limit (supply test (f large load (o step (g (attempt old) done h)))))))
+    (fun (a : yes offset) (b : yes length) (c : no empty) (d : no unknown) (e : no denied) (supply : granted)
          (f : no excess) (o : observe) (g : yes grow) (m : sealed) (u : nonzero) (h : P (ret error)) =>
       let rejected := m (checked old) (u (allowed old) (ret error) h);
-      admit a b c (d refused permission (e bad limit (f large load (o step (g (attempt old) done rejected))))))
+      admit a b c (d refused permission (e bad limit (supply test (f large load (o step (g (attempt old) done rejected)))))))
 
 # storageCache
 def PSC7 (V R : Type1) (lit : W64 -> V) (ret : V -> R)

@@ -1,0 +1,61 @@
+import NamespaceFlow
+
+# Exact fresh and existing slab paths. kAlloc supplies zero-filled storage.
+# Each new row is consumed once, with stamp installed before slot publication.
+def NsStampSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allocate reserved saveName : V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (nsState path mode payload size capacity : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let at := fun (n : V) => mul (band n (lit 0x3f)) (lit 0x40);
+  let commit := fun (n slot page saved : V) =>
+    let v := plus page (at n);
+    let stamp := plus (plus page (lit 0x1000)) (shr (at n) one);
+    let next := plus n one;
+    write64 v z saved (write64 v (lit 0x8) payload (write64 v (lit 0x10) size
+      (write64 v (lit 0x18) capacity (write64 v (lit 0x20) mode (write64 v (lit 0x28) next
+        (write64 v (lit 0x30) stamp (write64 slot z v (write64 nsState (lit 0x8) next (ret v)))))))));
+  let publish := fun (n slot page : V) => saveName path (fun (name : V) =>
+    eq name z (ret z) (commit n slot page name));
+  let install := fun (n slot cell : V) =>
+    allocate (lit 0x1800) (fun (fresh : V) => eq fresh z (ret z)
+      (write64 cell z fresh (publish n slot fresh)));
+  let step := fun (n slot : V) => read64 nsState z (fun (base : V) =>
+    let cell := plus base (shr (band n (lit 0xffc0)) (lit 0x3));
+    read64 cell z (fun (page : V) => eq page z (install n slot cell) (publish n slot page)));
+  let admitted := read64 nsState (lit 0x8) (fun (n : V) => lt n (lit 0x10000)
+    (lookup path (fun (slot : V) => eq slot z (ret z)
+      (read64 slot z (fun (old : V) => lt one old (ret z) (step n slot))))) (ret z));
+  reserved path (fun (denied : V) => eq denied z admitted (ret z))
+
+def NsStampLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allocate reserved saveName : V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (nsState path mode payload size capacity : V) (P : R -> Prop),
+  P (NsStampSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    allocate reserved saveName lookup nsState path mode payload size capacity) -> P (PNA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    allocate reserved saveName lookup nsState path mode payload size capacity)
+
+theorem NsStampChecked : NsStampLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allocate reserved saveName : V -> (V -> R) -> R)
+    (lookup : V -> (V -> R) -> R)
+    (nsState path mode payload size capacity : V) (P : R -> Prop) (h : P (NsStampSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    allocate reserved saveName lookup nsState path mode payload size capacity)) => h
