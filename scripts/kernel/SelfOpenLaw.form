@@ -1,0 +1,76 @@
+import Words
+
+# Only non-magic names reach ordinary creation. A policy or identity
+# failure returns an errno and cannot publish a description.
+def PselfOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (image : (V -> R) -> R) (find : V -> (V -> R) -> R)
+    (same : V -> V -> (V -> R) -> R)
+    (magic num canon flags scope : V) : R :=
+  let z := lit 0x0;
+  let fail := fun (n : W64) => ret (wrap z (lit n));
+  let missing := fail 0x2;
+  let current := image (fun (name : V) => eq name z missing
+    (find name (fun (node : V) => eq node z missing
+      (read64 node z (fun (owner : V) => eq owner name
+        (read64 node (lit 0x20) (fun (mode : V) => eq (band mode (lit 0xf000)) (lit 0x8000)
+          (install num node flags z name (fun (rc : V) => ret rc)) missing)) missing)))));
+  let readable := eq (band flags (lit 0x203)) z current (fail 0x1a);
+  let file := eq (band flags (lit 0x10000)) z readable (fail 0x14);
+  let cached := eq scope z file (fail 0xb);
+  let confined := eq (band scope (lit 0x19)) z cached (fail 0x12);
+  let allowed := eq (band scope (lit 0x6)) z confined (fail 0x28);
+  let follow := eq (band flags (lit 0x20000)) z allowed (fail 0x28);
+  same canon magic (fun (hit : V) => eq hit z (ret (lit 0x100))
+    (eq (band flags (lit 0xc0)) (lit 0xc0) (fail 0x11) follow))
+
+# Observe both arms, full policy precedence, the exact loads and every
+# call including the name and inode handed off to the descriptor table.
+def selfOpenTrace (V : Type1) (lit : W64 -> V)
+    (band wrap peek : V -> V -> V) (magic slot canon flags scope hit name node result : V)
+    (test : V -> V -> W64 -> W64 -> W64) (post : V -> W64)
+    (select : W64 -> W64) (find : V -> W64 -> W64) (compare load : V -> V -> W64 -> W64)
+    (publish : V -> V -> V -> V -> V -> W64 -> W64) : W64 :=
+  let z := lit 0x0;
+  let deny := fun (n : W64) => post (wrap z (lit n));
+  let stale := deny 0x2;
+  let mode := lit 0x20;
+  let file := publish slot node flags z name (post result);
+  let regular := load node mode (test (band (peek node mode) (lit 0xf000)) (lit 0x8000) file stale);
+  let exact := load node z (test (peek node z) name regular stale);
+  let resolve := select (test name z stale (find name (test node z stale exact)));
+  let safe := fun (v mask : V) (next : W64) (e : W64) => test (band v mask) z next (deny e);
+  let readOnly := safe flags (lit 0x203) resolve 0x1a;
+  let plain := test scope z (safe flags (lit 0x10000) readOnly 0x14) (deny 0xb);
+  let strict := safe scope (lit 0x6) (safe scope (lit 0x19) plain 0x12) 0x28;
+  let follow := safe flags (lit 0x20000) strict 0x28;
+  compare canon magic (test hit z (post (lit 0x100))
+    (test (band flags (lit 0xc0)) (lit 0xc0) (deny 0x11) follow))
+
+def SelfOpenLaw : Prop := forall (V : Type1) (lit : W64 -> V)
+    (band wrap peek : V -> V -> V) (magic slot canon flags scope hit name node result : V)
+    (test : V -> V -> W64 -> W64 -> W64) (post : V -> W64)
+    (select : W64 -> W64) (find : V -> W64 -> W64) (compare load : V -> V -> W64 -> W64)
+    (publish : V -> V -> V -> V -> V -> W64 -> W64) (P : W64 -> Prop),
+  P (selfOpenTrace V lit band wrap peek magic slot canon flags scope hit name node result
+    test post select find compare load publish) ->
+  let unused := fun (x y : V) (k : V -> W64) => 0x0;
+  let store := fun (x y v : V) (r : W64) => 0x0;
+  P (PselfOpen V W64 lit post test test band band wrap band band band band band band
+    unused unused unused unused unused (fun (x y : V) (k : V -> W64) => load x y (k (peek x y)))
+    store store store store
+    (fun (a b c d e : V) (k : V -> W64) => publish a b c d e (k result))
+    (fun (k : V -> W64) => select (k name)) (fun (x : V) (k : V -> W64) => find x (k node))
+    (fun (x y : V) (k : V -> W64) => compare x y (k hit)) magic slot canon flags scope)
+
+theorem SelfOpenChecked : SelfOpenLaw := fun (V : Type1) (lit : W64 -> V)
+    (band wrap peek : V -> V -> V) (magic slot canon flags scope hit name node result : V)
+    (test : V -> V -> W64 -> W64 -> W64) (post : V -> W64)
+    (select : W64 -> W64) (find : V -> W64 -> W64) (compare load : V -> V -> W64 -> W64)
+    (publish : V -> V -> V -> V -> V -> W64 -> W64) (P : W64 -> Prop)
+    (h : P (selfOpenTrace V lit band wrap peek magic slot canon flags scope hit name node result
+      test post select find compare load publish)) => h

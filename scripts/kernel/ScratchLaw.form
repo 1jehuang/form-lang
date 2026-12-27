@@ -1,0 +1,175 @@
+import ScratchFlow
+
+# Only a matching three-field transcript may report the high byte count.
+def ScratchGrantLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst state enabled mode marker : V) (same : V -> V -> Prop) (P : R -> Prop)
+    (byte : forall (k : V -> R), P (k enabled) -> P (read8 burst (lit 0x0) k))
+    (modeRead : forall (k : V -> R), P (k mode) -> P (read64 state (lit 0x30) k))
+    (tagRead : forall (k : V -> R), P (k marker) -> P (read64 (lit 0xffff800000009220) (lit 0x0) k))
+    (test : forall (x y : V) (t f : R), (same x y -> P t) -> P f -> P (eq x y t f))
+    (absent : P (ret (lit 0x0)))
+    (grant : same enabled (lit 0x1) -> same mode (lit 0x0) ->
+      same marker (lit 0x3148435441524353) -> P (ret (lit 0x200000000))),
+    P (ScratchTotal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst state)
+
+theorem ScratchGrantChecked : ScratchGrantLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst state enabled mode marker : V) (same : V -> V -> Prop) (P : R -> Prop)
+    (byte : forall (k : V -> R), P (k enabled) -> P (read8 burst (lit 0x0) k))
+    (modeRead : forall (k : V -> R), P (k mode) -> P (read64 state (lit 0x30) k))
+    (tagRead : forall (k : V -> R), P (k marker) -> P (read64 (lit 0xffff800000009220) (lit 0x0) k))
+    (test : forall (x y : V) (t f : R), (same x y -> P t) -> P f -> P (eq x y t f))
+    (absent : P (ret (lit 0x0)))
+    (grant : same enabled (lit 0x1) -> same mode (lit 0x0) ->
+      same marker (lit 0x3148435441524353) -> P (ret (lit 0x200000000))) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x200000000);
+  let magic := lit 0x3148435441524353;
+  let tag := fun (v : V) => eq v magic yes no;
+  let last := read64 (lit 0xffff800000009220) z tag;
+  let pair := fun (v : V) => eq v z last no;
+  let mid := read64 state (lit 0x30) pair;
+  byte (fun (v : V) => eq v (lit 0x1) mid no)
+    (test enabled (lit 0x1) mid no (fun (ha : same enabled (lit 0x1)) =>
+      modeRead pair (test mode z last no (fun (hb : same mode z) =>
+        tagRead tag (test marker magic yes no (grant ha hb) absent)) absent)) absent)
+
+# A successful exact plan step lies in the authorized half-open interval.
+# The prior high-water mark precedes this allocation and remains below
+# its new end. noWrap is the unsigned addition contract: strict growth
+# excludes carry. It relates the requested payload to its rounded extent.
+# Assume a serialized cursor, initially 8 GiB, and fresh host-zero backing.
+def ScratchAdvanceLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state cursor bytes previousEnd : V)
+    (le strict covers : V -> V -> Prop)
+    (prior : le previousEnd cursor)
+    (trans : forall (x y z : V), le x y -> strict y z -> le x z)
+    (noWrap : forall (c n : V), le n (lit 0x200000000) ->
+      strict c (plus c (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000))) ->
+      covers n (sat (plus c (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000))) c))
+    (P : R -> Prop)
+    (branch : forall (x y : V) (t f : R), (strict x y -> P t) -> (le y x -> P f) -> P (lt x y t f))
+    (test : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (deny : P (ret (lit 0x0)))
+    (grant : forall (stop : V), le (lit 0x200000000) cursor -> strict cursor stop ->
+      le stop (lit 0x400000000) -> le previousEnd cursor -> le previousEnd stop ->
+      covers bytes (sat stop cursor) ->
+      P (write64 state (lit 0x38) stop (ret (plus cursor (lit 0xffff800000000000))))),
+    P (ScratchTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 state cursor bytes)
+
+theorem ScratchAdvanceChecked : ScratchAdvanceLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state cursor bytes previousEnd : V)
+    (le strict covers : V -> V -> Prop)
+    (prior : le previousEnd cursor)
+    (trans : forall (x y z : V), le x y -> strict y z -> le x z)
+    (noWrap : forall (c n : V), le n (lit 0x200000000) ->
+      strict c (plus c (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000))) ->
+      covers n (sat (plus c (band (plus n (lit 0xfff)) (lit 0xfffffffffffff000))) c))
+    (P : R -> Prop)
+    (branch : forall (x y : V) (t f : R), (strict x y -> P t) -> (le y x -> P f) -> P (lt x y t f))
+    (test : forall (x y : V) (t f : R), P t -> P f -> P (eq x y t f))
+    (deny : P (ret (lit 0x0)))
+    (grant : forall (stop : V), le (lit 0x200000000) cursor -> strict cursor stop ->
+      le stop (lit 0x400000000) -> le previousEnd cursor -> le previousEnd stop ->
+      covers bytes (sat stop cursor) ->
+      P (write64 state (lit 0x38) stop (ret (plus cursor (lit 0xffff800000000000))))) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let base := lit 0x200000000;
+  let endp := lit 0x400000000;
+  let size := band (plus bytes (lit 0xfff)) (lit 0xfffffffffffff000);
+  let next := plus cursor size;
+  let take := write64 state (lit 0x38) next (ret (plus cursor (lit 0xffff800000000000)));
+  let fits := lt endp next no take;
+  let grows := lt cursor next fits no;
+  let bounded := lt base bytes no grows;
+  branch cursor base no (eq bytes z no bounded) (fun (h : strict cursor base) => deny)
+    (fun (low : le base cursor) => test bytes z no bounded deny
+      (branch base bytes no grows (fun (h : strict base bytes) => deny)
+        (fun (count : le bytes base) => branch cursor next fits no
+          (fun (step : strict cursor next) => branch endp next no take
+            (fun (h : strict endp next) => deny)
+            (fun (high : le next endp) => grant next low step high prior
+              (trans previousEnd cursor next prior step) (noWrap cursor bytes count step)))
+          (fun (h : le next cursor) => deny))))
+
+# Preserve aligned in-range GPA on every continuation; only an exact
+# hit on the exclusive upper boundary permits link publication. The stride
+# contract is for the 2 MiB lattice in [8 GiB,16 GiB), not arbitrary words.
+# The only allowed write is the current GPA OR NX|PS|RW|P (U/S clear).
+def ScratchPageLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (flush root : (V -> R) -> R)
+    (vacant : V -> V -> (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> V -> V -> R) (link : V -> V -> V -> R)
+    (slots tables phys dst : V)
+    (inside : V -> Prop) (same strict le : V -> V -> Prop)
+    (current : inside phys)
+    (stride : forall (x : V), inside x -> strict (plus x (lit 0x200000)) (lit 0x400000000) ->
+      inside (plus x (lit 0x200000)))
+    (last : forall (x : V), inside x -> le (lit 0x400000000) (plus x (lit 0x200000)) ->
+      same (plus x (lit 0x200000)) (lit 0x400000000))
+    (P Q : R -> Prop)
+    (branch : forall (x y : V) (t f : R), (strict x y -> Q t) -> (le y x -> Q f) -> Q (lt x y t f))
+    (emit : forall (k : R), inside phys -> Q k ->
+      P (write64 dst (lit 0x0) (bor phys (lit 0x8000000000000083)) k))
+    (step : forall (g : V), inside g -> Q (leaf slots tables g (plus dst (lit 0x8))))
+    (done : same (plus phys (lit 0x200000)) (lit 0x400000000) ->
+      Q (link (plus slots (lit 0x40)) (sat tables (lit 0xffff800000000000)) slots)),
+    P (ScratchLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      alloc flush root vacant table leaf link slots tables phys dst)
+
+theorem ScratchPageChecked : ScratchPageLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (flush root : (V -> R) -> R)
+    (vacant : V -> V -> (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> V -> V -> R) (link : V -> V -> V -> R)
+    (slots tables phys dst : V)
+    (inside : V -> Prop) (same strict le : V -> V -> Prop)
+    (current : inside phys)
+    (stride : forall (x : V), inside x -> strict (plus x (lit 0x200000)) (lit 0x400000000) ->
+      inside (plus x (lit 0x200000)))
+    (last : forall (x : V), inside x -> le (lit 0x400000000) (plus x (lit 0x200000)) ->
+      same (plus x (lit 0x200000)) (lit 0x400000000))
+    (P Q : R -> Prop)
+    (branch : forall (x y : V) (t f : R), (strict x y -> Q t) -> (le y x -> Q f) -> Q (lt x y t f))
+    (emit : forall (k : R), inside phys -> Q k ->
+      P (write64 dst (lit 0x0) (bor phys (lit 0x8000000000000083)) k))
+    (step : forall (g : V), inside g -> Q (leaf slots tables g (plus dst (lit 0x8))))
+    (done : same (plus phys (lit 0x200000)) (lit 0x400000000) ->
+      Q (link (plus slots (lit 0x40)) (sat tables (lit 0xffff800000000000)) slots)) =>
+  let next := plus phys (lit 0x200000);
+  let stop := lit 0x400000000;
+  let more := leaf slots tables next (plus dst (lit 0x8));
+  let publish := link (plus slots (lit 0x40)) (sat tables (lit 0xffff800000000000)) slots;
+  emit (lt next stop more publish) current (branch next stop more publish
+    (fun (h : strict next stop) => step next (stride phys current h))
+    (fun (h : le stop next) => done (last phys current h)))

@@ -1,0 +1,118 @@
+import Words
+
+def ScratchTotal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst state : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  read8 burst z (fun (enabled : V) => eq enabled (lit 0x1)
+    (read64 state (lit 0x30) (fun (paired : V) => eq paired z
+      (read64 (lit 0xffff800000009220) z (fun (tag : V) =>
+        eq tag (lit 0x3148435441524353) (ret (lit 0x200000000)) no)) no)) no)
+
+def ScratchMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (flush root : (V -> R) -> R)
+    (vacant : V -> V -> (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> V -> V -> R) (link : V -> V -> V -> R) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let low := lit 0x400000;
+  let span := lit 0x40;
+  let prepare := fun (slots tables : V) =>
+    lt tables (lit 0xffff800000400000) no (lt (lit 0xffff8000bfff8000) tables no
+      (eq (band tables (lit 0xfff)) z (leaf slots tables (lit 0x200000000) tables) no));
+  let check := fun (slots : V) => vacant slots (lit 0x8) (fun (ok : V) =>
+    eq ok (lit 0x1) (alloc (lit 0x8000) (prepare slots)) no);
+  root (fun (raw : V) => table (band raw (lit 0xfffffffffffff000)) z low (fun (top : V) =>
+    eq top z no (read64 top (lit 0x800) (fun (entry : V) => table entry (lit 0x3) low
+      (fun (high : V) => eq high z no (check (plus high span)))))))
+
+def ScratchLeaf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (flush root : (V -> R) -> R)
+    (vacant : V -> V -> (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> V -> V -> R) (link : V -> V -> V -> R)
+    (slots tables phys dst : V) : R :=
+  let next := plus phys (lit 0x200000);
+  let more := leaf slots tables next (plus dst (lit 0x8));
+  let publish := link (plus slots (lit 0x40)) (sat tables (lit 0xffff800000000000)) slots;
+  write64 dst (lit 0x0) (bor phys (lit 0x8000000000000083))
+    (lt next (lit 0x400000000) more publish)
+
+def ScratchLink (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (flush root : (V -> R) -> R)
+    (vacant : V -> V -> (V -> R) -> R) (table : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> V -> V -> R) (link : V -> V -> V -> R)
+    (stop phys dst : V) : R :=
+  let next := plus dst (lit 0x8);
+  write64 dst (lit 0x0) (bor phys (lit 0x8000000000000003))
+    (lt next stop (link stop (plus phys (lit 0x1000)) next)
+      (flush (fun (ignored : V) => ret (lit 0x1))))
+
+def ScratchInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map total : (V -> R) -> R) (state : V) : R :=
+  let z := lit 0x0;
+  let done := ret (lit 0x1);
+  total (fun (n : V) => eq n z done (map (fun (ok : V) => eq ok z (ret z)
+    (write64 state (lit 0x38) (lit 0x200000000) done))))
+
+def ScratchFree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (total : (V -> R) -> R) (state : V) : R :=
+  let z := lit 0x0;
+  total (fun (n : V) => eq n z (ret z) (read64 state (lit 0x38) (fun (cursor : V) =>
+    lt cursor (lit 0x200000000) (ret z) (ret (sat (lit 0x400000000) cursor)))))
+
+def ScratchTake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state cursor bytes : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let base := lit 0x200000000;
+  let size := band (plus bytes (lit 0xfff)) (lit 0xfffffffffffff000);
+  let next := plus cursor size;
+  let take := write64 state (lit 0x38) next (ret (plus cursor (lit 0xffff800000000000)));
+  lt cursor base no (eq bytes z no (lt base bytes no
+    (lt cursor next (lt (lit 0x400000000) next no take) no)))
+
+def ScratchAlloc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R)
+    (total : (V -> R) -> R) (state bytes : V) : R :=
+  total (fun (n : V) => eq n (lit 0x0) (alloc bytes ret)
+    (read64 state (lit 0x38) (fun (cursor : V) => take state cursor bytes ret)))
+
+def ScratchFd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slots init : (V -> R) -> R) : R :=
+  init (fun (ok : V) => eq ok (lit 0x0) (ret (lit 0x0)) (slots ret))

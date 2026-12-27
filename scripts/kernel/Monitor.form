@@ -1,3 +1,4 @@
+import LaunchCutScratch
 import LaunchCutBoot
 import LaunchTimer
 import Virtual
@@ -64,9 +65,52 @@ bad:
 return 0
 end
 
+# Ordinary VM only. The caller supplies a trusted disk directory. Linux
+# O_TMPFILE | O_EXCL | O_CLOEXEC | O_RDWR, mode 0600. Keep the unnamed
+# inode and shared mapping until this disposable VM process exits.
+proc vmScratch vm p
+local dir fd rc host slot
+dir = addr runScratchDir
+dir = load64 dir
+if dir == 0 goto ready
+fd = call runSys dir 0x490082 0x180 0 2
+if fd > 2147483647 goto bad
+rc = call runSys fd 0 0 0x200000000 285
+if rc != 0 goto bad
+host = call vmMapHost 0x200000000 1 fd
+if host >= vmErr goto bad
+if host == 0 goto bad
+rc = host & 4095
+if rc != 0 goto bad
+# Fixed [8,16) GiB, strictly above all vmRegister and platform ranges.
+slot = addr vmSlot
+store32 slot 3 Region_slot
+store32 slot 0 Region_flags
+store64 slot 0x200000000 Region_gpa
+store64 slot 0x200000000 Region_bytes
+store64 slot host Region_host
+rc = call runSys vm 0x4020ae46 slot 0 16
+if rc != 0 goto bad
+store64 p 0x3148435441524353 32
+ready:
+return 1
+bad:
+return 0
+end
+
+proc vmPolicy vm p
+local rc
+rc = call policyPage p
+if rc != 1 goto bad
+rc = call vmScratch vm p
+return rc
+bad:
+return 0
+end
+
 # One non-overlapping RAM region on each side of a read-only module.
 # The packed bytes live in an isolated page-aligned 1 GiB BSS object;
-# the final partial page is zero beyond size. No other host memory is
+# the final partial page is zero beyond size. Apart from optional scratch, no other host memory is
 # visible in the VM. The guest receives the unrounded module length.
 proc vmLayout vm kernel top size paired
 local ram rounded modLimit p limit n t archivePtr other
@@ -98,7 +142,7 @@ store32 p vmLow Initial_start
 store32 p modLimit Initial_limit
 p = ram + 0x9200
 if paired != 0 goto banks
-t = call policyPage p
+t = call vmPolicy vm p
 if t != 1 goto bad
 t = call vmRegister vm 0 0 vmLow ram 0
 if t == 0 goto bad

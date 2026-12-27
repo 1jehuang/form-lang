@@ -66,7 +66,7 @@ function reference(    p,a,b,start,n,i) {
     a=address(1,"bankReferenceBytes","R"); b=address(1,"bankReferenceEnd","R")
     start=value(1,p+16,8); n=extent[2]
     if (value(1,p,4)!=1 || value(1,p+4,4)!=4 || a<start || b!=start+value(1,p+32,8) ||
-        n!=566600 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
+        n!=571084 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
     a=a-start+value(1,p+8,8)
     for (i=0;i<n;i++) if (("h" data[1,a+i])!=("h" data[2,i])) fail("different embedded guest")
     p+=56
@@ -132,7 +132,7 @@ function binary(n,    s,tail) {
     return s "nz" tail
 }
 function capacities(    i,n,keys,names,a,b,k,sizes,args) {
-    names=names "runPolicy runKernel runFd runNumbers runEnvironment runBindings runPack runCommand runSignals"
+    names=names "runPolicy runScratchDir runKernel runFd runNumbers runEnvironment runBindings runPack runCommand runSignals"
     names=names " bindState bindInfo bindDirs bindRecords bindIndex bindQueue bindPaths bindGuest bindHost"
     names=names " treeState treeFiles treeOrder treeFrames treeStat watchData vmSlot vmIdentity vmTimer"
     names=names " vmApic rtcData vmCmosSelector wireState wireRecord relayPipe relayBuffer vrSupported vrGuest"
@@ -144,7 +144,7 @@ function capacities(    i,n,keys,names,a,b,k,sizes,args) {
     names=names " ngPoll ngMsg peerState peerFpSet peerFpGet peerConfig peerLapic peerSregs peerRegs"
     names=names " imgSource"
     n=split(names,keys," ")
-    if (n!=93 || count!=n) fail("reservation count")
+    if (n!=94 || count!=n) fail("reservation count")
     keys[n+1]="_end"
     print "import BankCapacity" > layout
     for (i=1;i<=n;i++) {
@@ -152,11 +152,11 @@ function capacities(    i,n,keys,names,a,b,k,sizes,args) {
         if (key[i]!=k) fail("reservation order at " k)
         a=address(1,k,"B"); b=address(1,keys[i+1],"B")
         if (i==1 && a!=address(1,"__bss_start","B")) fail("first reservation")
-        if (i==1) proof("Policy","Policy",hex(bytes[i]))
-        else {
+        if (i==2) proof("Policy","Policy",hex(bytes[1]) hex(bytes[2]))
+        else if (i>2) {
             sizes=sizes hex(bytes[i])
-            if ((i-1)%9==0 || i==n) {
-                proof("Sizes" int((i-2)/9),"Sizes" int((i-2)/9),sizes); sizes=""
+            if ((i-2)%9==0 || i==n) {
+                proof("Sizes" int((i-3)/9),"Sizes" int((i-3)/9),sizes); sizes=""
             }
         }
         print "def ba" i " : N := " binary(a) > layout

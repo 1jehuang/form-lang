@@ -28,7 +28,7 @@ while read -r names digest; do pin[$names]=$digest; done <<'PINS'
 AccountProbe 25d65b84a423e05409a1e7f6754ed4ff43a8b523b23c780e4519ef000d7fbb11
 AlarmProbe b49fd95855d8b650b0a752c6fd5bf9188c15fdbacd497d7626383ee8bdc0c953
 Bench ba860f97f4a2cabbb328749be734aff94cfc2abc035b6b0af9550cb430f3ca59
-BuildHost,Build a34ec14f5a6289479476178bfe1405dc0767e9cc5572eec36e27b7d397cc247f
+BuildHost,Build 951adade0c3078cc18d2d968b80bd84f5f9623310b7a83a0cc7cf880a96e9e20
 BuildBench b0d9017b062daf890159f3f686ebe5e5d48ee45fd5ee7ddd4241fd7a6161be38
 ByteLockProbe 6a03328f9ddd78a9b99336ec4f8cc0a7fc6943edb206450a356ef81bb9fba870
 ClockProbe b903cd6f592afa215863cdbd8304f9c30f813b1a222dcd64e5c426c306eabb07
@@ -39,7 +39,7 @@ DemandProbe 2c792dfd58440a7563303b704fda882f56d6382872caa41a6ce488a7d02935ab
 EofProbe 7d08ec860b0cdbc040d985bd984c53901b1947d503ed32286eddadfae3425a0a
 FaultProbe 82418e84541cd25eb802a5a7af91d29ae06f78906183836a9f3290d0c774f1d5
 ForkProbe 79ee411af5764017db2c83bf156ab8b871c788c1a1f93edf9d367fd61cca1f92
-Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,HostFilter,PeerBoot,Vault,BankVolume,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource d760f8eabfce7cdf569730ef80f03a982227d48f71c1823258688f95db146b7f
+Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,HostFilter,PeerBoot,Vault,BankVolume,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource 3b33e8e3d2be84076cdf51723a47d75951fffb0c844ec01ceabec18619dec0fb
 GuardProbe 912f350e4d57ef5cb50484dd94af5aad82e678b931d41b5a554ae94d332cdce1
 LeafProbe 726e1c414a54d145cd1d9096f7d475bfcb559f99578fa33fa5370e3cf683d3c8
 LoopProbe 0e00d5d08af1e95d7f3ad15a24c2812b90bd9ae63733b0f64a508423615c78e8
@@ -75,7 +75,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == 8532912689348b9f6b8bfbe278fe32045da040c8843639da766b370d67cfbfea ]]
+    [[ ${manifest%% *} == 3d8716106e690e959235b9b1545a48042660574e9f2c562e76c26d466b98e793 ]]
     while read -r sum path; do
         name=${path##*/}
         [[ ! -e src/$name ]]
@@ -129,7 +129,7 @@ while (( $# )); do
         else
             evidence=$elf.host.work
             item=launcher
-            approved=6b9adcb1e841ed0909dbaa12d18730e426728005816c2e29a6737a145a26fd76
+            approved=4d6a9ee064c891796963ab179639203c5a8c8cfa33b4f9c3984e5eac6d2c78e7
         fi
         [[ -f $evidence && ! -L $evidence ]]
         files+=("$evidence")

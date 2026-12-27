@@ -1,3 +1,4 @@
+import SelfOpenLaw
 import ProcIdentityLaw
 import Samples
 
@@ -228,4 +229,63 @@ ok = call piLine out label n 0
 return ok
 bad:
 return 0
+end
+
+# /proc/self/exe is a magic link, not a path alias. Script resolution
+# publishes the primary name pointer. Namespace names are immutable and
+# not recycled: even a same-spelling replacement must not be reopened.
+# Fail closed on a stale name rather than emulating an unlinked image.
+# 256 cannot be a descriptor or a negative errno. Only a non-match gets it.
+proc selfOpen num canon flags scope
+local name node v
+name = addr statExe
+v = call kStrEq canon name
+if v == 0 goto other
+v = flags & 0xc0
+if v == 0xc0 goto exists
+v = flags & 0x20000
+if v != 0 goto looped
+v = scope & 6
+if v != 0 goto looped
+v = scope & 25
+if v != 0 goto crossing
+if scope != 0 goto retry
+v = flags & 0x10000
+if v != 0 goto notdir
+v = flags & 0x203
+if v != 0 goto busy
+name = call execPath
+if name == 0 goto missing
+node = call fsNode name
+if node == 0 goto missing
+v = load64 node
+if v != name goto missing
+v = load64 node 32
+v = v & 0xf000
+if v != 0x8000 goto missing
+v = call bvOpen num node flags 0 name
+return v
+other:
+return 256
+exists:
+v = 0 -% 17
+return v
+looped:
+v = 0 -% 40
+return v
+crossing:
+v = 0 -% 18
+return v
+retry:
+v = 0 -% 11
+return v
+notdir:
+v = 0 -% 20
+return v
+busy:
+v = 0 -% 26
+return v
+missing:
+v = 0 -% 2
+return v
 end

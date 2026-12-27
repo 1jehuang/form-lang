@@ -1,0 +1,117 @@
+import LaunchCutRules
+
+# Scratch publication is a final effect, not a return status interpreted
+# elsewhere. No assumption of success for any of the four host operations.
+def lcScratch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (path slot vm p : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ok := ret one;
+  let size := lit 0x200000000;
+  let publish := write64 p (lit 0x20) (lit 0x3148435441524353) ok;
+  let install := sys vm (lit 0x4020ae46) slot z (lit 0x10) (fun (rc : V) => eq rc z publish bad);
+  let fill := fun (a : V) => write32 slot z (lit 0x3) (write32 slot (lit 0x4) z
+    (write64 slot (lit 0x8) size (write64 slot (lit 0x10) size (write64 slot (lit 0x18) a install))));
+  let share := fun (fd : V) => map size one fd (fun (a : V) => lt a (lit 0xfffffffffffff001)
+    (eq a z bad (eq (band a (lit 0xfff)) z (fill a) bad)) bad);
+  let reserve := fun (fd : V) => sys fd z z size (lit 0x11d) (fun (rc : V) => eq rc z (share fd) bad);
+  read64 path z (fun (d : V) => eq d z ok (sys d (lit 0x490082) (lit 0x180) z (lit 0x2)
+    (fun (fd : V) => lt (lit 0x7fffffff) fd bad (reserve fd))))
+
+def LCScratchSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (path slot vm p : V)
+    (same less : V -> V -> Prop) (Start : R -> Prop) (Choice Open Reserved Mapped : V -> R -> Prop)
+    (Filled Registered : R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ok := ret one;
+  let size := lit 0x200000000;
+  let max := lit 0x7fffffff;
+  let err := lit 0xfffffffffffff001;
+  let create := fun (d : V) => sys d (lit 0x490082) (lit 0x180) z (lit 0x2);
+  let reserve := fun (fd : V) => sys fd z z size (lit 0x11d);
+  let fill := fun (a : V) (r : R) => write32 slot z (lit 0x3) (write32 slot (lit 0x4) z
+    (write64 slot (lit 0x8) size (write64 slot (lit 0x10) size (write64 slot (lit 0x18) a r))));
+  let install := sys vm (lit 0x4020ae46) slot z (lit 0x10);
+  let publish := write64 p (lit 0x20) (lit 0x3148435441524353);
+  let gate := LCGate V R same less eq lt bad;
+  let confirm := LCConfirm V R same less eq lt bad z;
+  forall (read : LCUse V R Start Choice (read64 path z))
+    (select : forall (d : V), PortSplit V R same eq (Choice d))
+    (absent : forall (d : V), same d z -> Choice d ok)
+    (openFile : forall (d : V), PortNot (same d z) -> gate (LCAtMost V less max) (Choice d) Open (create d))
+    (allocate : forall (fd : V), confirm (Open fd) (Reserved fd) (reserve fd))
+    (share : forall (fd : V), gate (LCMapped V same less z err) (Reserved fd) Mapped (map size one fd))
+    (align : forall (a : V), PortSplit V R same eq (Mapped a))
+    (deny : forall (a : V), Mapped a bad)
+    (fields : forall (a : V), same (band a (lit 0xfff)) z -> LCWrite R (Mapped a) Filled (fill a))
+    (bind : confirm Filled Registered install)
+    (mark : Registered (publish ok)),
+    Start (lcScratch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys map path slot vm p)
+
+theorem lcScratchChecked : LCScratchSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> (V -> R) -> R) (path slot vm p : V)
+    (same less : V -> V -> Prop) (Start : R -> Prop) (Choice Open Reserved Mapped : V -> R -> Prop)
+    (Filled Registered : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ok := ret one;
+  let size := lit 0x200000000;
+  let max := lit 0x7fffffff;
+  let err := lit 0xfffffffffffff001;
+  let create := fun (d : V) => sys d (lit 0x490082) (lit 0x180) z (lit 0x2);
+  let reserve := fun (fd : V) => sys fd z z size (lit 0x11d);
+  let fill := fun (a : V) (r : R) => write32 slot z (lit 0x3) (write32 slot (lit 0x4) z
+    (write64 slot (lit 0x8) size (write64 slot (lit 0x10) size (write64 slot (lit 0x18) a r))));
+  let install := sys vm (lit 0x4020ae46) slot z (lit 0x10);
+  let publish := write64 p (lit 0x20) (lit 0x3148435441524353);
+  let gate := LCGate V R same less eq lt bad;
+  let confirm := LCConfirm V R same less eq lt bad z;
+  fun (read : LCUse V R Start Choice (read64 path z))
+    (select : forall (d : V), PortSplit V R same eq (Choice d))
+    (absent : forall (d : V), same d z -> Choice d ok)
+    (openFile : forall (d : V), PortNot (same d z) -> gate (LCAtMost V less max) (Choice d) Open (create d))
+    (allocate : forall (fd : V), confirm (Open fd) (Reserved fd) (reserve fd))
+    (share : forall (fd : V), gate (LCMapped V same less z err) (Reserved fd) Mapped (map size one fd))
+    (align : forall (a : V), PortSplit V R same eq (Mapped a))
+    (deny : forall (a : V), Mapped a bad)
+    (fields : forall (a : V), same (band a (lit 0xfff)) z -> LCWrite R (Mapped a) Filled (fill a))
+    (bind : confirm Filled Registered install)
+    (mark : Registered (publish ok)) =>
+    let submit := install (fun (rc : V) => eq rc z (publish ok) bad);
+    let bound := lcConfirm V R same less eq lt bad z Filled Registered install bind (publish ok) mark;
+    let aligned := fun (a : V) => eq (band a (lit 0xfff)) z (fill a submit) bad;
+    let valid := fun (a : V) (lo : less a err) (nz : PortNot (same a z)) =>
+      align a (band a (lit 0xfff)) z (fill a submit) bad
+        (fun (yes : same (band a (lit 0xfff)) z) => fields a yes submit bound)
+        (fun (no : PortNot (same (band a (lit 0xfff)) z)) => deny a);
+    let mapped := fun (fd : V) => map size one fd (fun (a : V) => lt a err (eq a z bad (aligned a)) bad);
+    let request := fun (fd : V) => reserve fd (fun (rc : V) => eq rc z (mapped fd) bad);
+    let reserved := fun (fd : V) (good : PortNot (less max fd)) =>
+      lcConfirm V R same less eq lt bad z (Open fd) (Reserved fd) (reserve fd) (allocate fd) (mapped fd)
+        (lcMapped V R same less eq lt bad z err (Reserved fd) Mapped (map size one fd) (share fd) aligned valid);
+    let launch := fun (d : V) => create d (fun (fd : V) => lt max fd bad (request fd));
+    read (fun (d : V) => eq d z ok (launch d)) (fun (d : V) => select d d z ok (launch d) (absent d)
+      (fun (nz : PortNot (same d z)) => lcAtMost V R same less eq lt bad max (Choice d) Open
+        (create d) (openFile d nz) request reserved))

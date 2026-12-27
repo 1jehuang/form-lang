@@ -102,20 +102,22 @@ class LinkedBytes(unittest.TestCase):
 
     def test_relocated_visit_stack(self):
         # The 176-byte visit frame straddles the *byte* carry below
-        # 0x1c5000. Restore the previous page byte one operand at a time,
+        # 0x1c6000. Restore earlier page bytes one operand at a time,
         # without changing the slot, displacement, or arithmetic laws.
         cases = []
         for index in range(22):
             low = (-8 * index) & 255
             offset = 8 * (21 - index)
             start = f'sub b{low:02x}'
-            before, after = ('b40', 'b50') if not index else ('b3f', 'b4f')
-            cases.append(('RequireVisitStorage', 'VisitPosition',
-                          f'{start} {after} b08 bf8', f'{start} {before} b08 bf8',
-                          f'qFrame{index + 1}'))
-            cases.append(('RequireVisitStorage', 'VisitPosition',
-                          f'add b50 b4f b{offset:02x}', f'add b50 b3f b{offset:02x}',
-                          f'qShifted{index + 1}'))
+            after = 'b60' if not index else 'b5f'
+            for top, below in [('b40', 'b3f'), ('b50', 'b4f')]:
+                before = top if not index else below
+                cases.append(('RequireVisitStorage', 'VisitPosition',
+                              f'{start} {after} b08 bf8', f'{start} {before} b08 bf8',
+                              f'qFrame{index + 1}'))
+                cases.append(('RequireVisitStorage', 'VisitPosition',
+                              f'add b50 b5f b{offset:02x}', f'add b50 {below} b{offset:02x}',
+                              f'qShifted{index + 1}'))
         self.check_mutations(cases)
 
     def test_relocated_branch_witnesses(self):
@@ -128,64 +130,85 @@ class LinkedBytes(unittest.TestCase):
              'backward b08 b64 bcc ba2', 'jRootTarget'),
             ('PageLimitRun', 'PageRejects', 'forward bc4 b64 b15',
              'forward bd1 b62 b15', 'jRejects'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 bb8 bd1',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b51 bd2',
              'ahead bf0 b24 b10 bc3 bcc', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse bb5 bf6 bce',
+            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b4e bf7 bce',
              'backTask xFalse bc0 bf1 bce', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 bb8 bd1',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b51 bd2',
              'ahead bf0 b24 b10 b0e bcf', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse bb5 bf6 bce',
+            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b4e bf7 bce',
              'backTask xFalse b0b bf4 bce', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b39 b0c',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b49 b0c',
              'ahead b5e b16 b10 ba2 b09 b0c', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 b62 b07',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 b72 b07',
              'ahead b0a b1e b10 bd4 b32 b07', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b92 bf6 b11 b6e bc9 b0d',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b2b bf7 b11 bd5 bd8 b0d',
              'ahead bcc bf2 b11 b34 b9d b0d', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b38 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b48 b0e',
              'ahead ba0 b17 b10 b60 b08 b0e', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bde b80 b17 bba b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde b90 b17 bba b00 b00',
              'ahead bde b50 b17 bba b00 b00', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b92 bf6 b11 b6e bc9',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b2b bf7 b11 bd5 bd8',
              'ahead bcc bf2 b11 b18 b9c', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b7d be9',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b16 bea',
              'ahead b63 b17 b10 bd3 be6', 'tRelocate'),
             # Earlier admitted images: moved task calls, RIP loads and edges.
-            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 bb8 bd1 b01',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b51 bd2 b01',
              'ahead bf0 b24 b10 bf2 bcd b01', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse bb5 bf6 bce bff',
+            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b4e bf7 bce bff',
              'backTask xFalse bef bf2 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b92 bf6 b11 b6e bc9 b0d',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b2b bf7 b11 bd5 bd8 b0d',
              'ahead bcc bf2 b11 b34 bbd b0d', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b7d be9 b01',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b16 bea b01',
              'ahead b63 b17 b10 bb7 be5 b01', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'backTask xTrue bf5 b00 b8e bf5',
+            ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b8e b01 b8e bf5',
              'backTask xFalse b2f bfd b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b39 b01 b12 b09 b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bd2 b01 b12 b09 b00 b00',
              'ahead b73 bfd b11 b09 b00 b00', 'tRelocate'),
             # Same low word, wrong side of the 64 KiB origin boundary.
-            ('RequireTidEngine', 'TidRelocate', 'backTask xTrue bf5 b00 b8e bf5',
-             'backTask xFalse bf5 b00 b8e bf5', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b8e b01 b8e bf5',
+             'backTask xFalse b8e b01 b8e bf5', 'tRelocate'),
             # Previous page-walk origin or helper alone is insufficient.
             ('PageSolver', 'PageTargets', 'backward b67 b65 bd9 ba0',
              'backward b08 b64 bd9 ba0', 'jRootTarget'),
             ('PageSolver', 'PageTargets', 'backward b67 b65 bd9 ba0',
              'backward b67 b65 b38 ba2', 'jRootTarget'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b92 bf6 b11 b6e bc9 b0d',
-             'ahead b92 bf6 b11 bdb bbc b0d', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b2b bf7 b11 bd5 bd8 b0d',
+             'ahead b2b bf7 b11 bdb bbc b0d', 'tRelocate'),
             # Stale task origins, calls, and task-map load from the previous layout.
-            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 bb8 bd1 b01',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b51 bd2 b01',
              'ahead bf0 b24 b10 b8b bd1 b01', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse bb5 bf6 bce bff',
+            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b4e bf7 bce bff',
              'backTask xFalse b88 bf6 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b92 bf6 b11 b6e bc9 b0d',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b2b bf7 b11 bd5 bd8 b0d',
              'ahead b65 bf6 b11 b9b bc9 b0d', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b7d be9 b01',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b16 bea b01',
              'ahead b63 b17 b10 b50 be9 b01', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'backTask xTrue bf5 b00 b8e bf5',
+            ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b8e b01 b8e bf5',
              'backTask xTrue bc8 b00 b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b39 b01 b12 b09 b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bd2 b01 b12 b09 b00 b00',
              'ahead b0c b01 b12 b09 b00 b00', 'tRelocate'),
+            # Before scratch: Task was 153 bytes earlier and data one page lower.
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b49 b0c',
+             'ahead b5e b16 b10 ba2 b39 b0c', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 b72 b07',
+             'ahead b0a b1e b10 bd4 b62 b07', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b51 bd2 b01',
+             'ahead bf0 b24 b10 bb8 bd1 b01', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b4e bf7 bce bff',
+             'backTask xFalse bb5 bf6 bce bff', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b2b bf7 b11 bd5 bd8 b0d',
+             'ahead b92 bf6 b11 b6e bc9 b0d', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 b16 bea b01',
+             'ahead b63 b17 b10 b7d be9 b01', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b8e b01 b8e bf5',
+             'backTask xTrue bf5 b00 b8e bf5', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bd2 b01 b12 b09 b00 b00',
+             'ahead b39 b01 b12 b09 b00 b00', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b48 b0e',
+             'ahead ba0 b17 b10 b60 b38 b0e', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde b90 b17 bba b00 b00',
+             'ahead bde b80 b17 bba b00 b00', 'tRelocate'),
         ])
 
     def test_typed_jump_completions(self):
@@ -3461,12 +3484,14 @@ int main(void) {
         # Reject the former top even if the downward stride is unchanged,
         # and reject reading the next slot in place of the bottom slot.
         self.check_mutations([
-            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b50 b08 bf8',
+            ('RequireVisitStorage', 'VisitPosition', 'sub b00 b60 b08 bf8',
              'sub b00 b20 b08 bf8', 'qFrame1'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b50 b1a;',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b60 b1c;',
              'let top := lit b00 b20 b1a;', 'hPoint'),
-            ('RequireVisitStorage', 'VisitPosition', 'add b50 b4f b00',
-             'add b50 b4f b08', 'qShifted22'),
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 b60 b1c;',
+             'let top := lit b00 b50 b1c;', 'hPoint'),
+            ('RequireVisitStorage', 'VisitPosition', 'add b50 b5f b00',
+             'add b50 b5f b08', 'qShifted22'),
         ])
 
     def test_trap_execution(self):
@@ -3816,7 +3841,7 @@ os.execv(form, args)
             ('FrameCall', 'Footprint', 'ok b08 (xAlu W M XTest e b02 sp',
              'ok b04 (xAlu W M XTest e b02 sp', 'fCall0OK'),
             # LEAVE/RET must not silently gain a store.
-            ('ControlRows', 'ControlRows', 'xResult W M O e k m (xRd',
+            ('ControlRows', 'ControlOpsView', 'xResult W M O e k m (xRd',
              'xResult W M O e k (xWr W M O e b08 m bp ax) (xRd', 'xReturnOK'),
             ('ModeFrame', 'ModeFrame', '(ok b04 di) ->', '(ok b04 si) ->', 'modeFramePages'),
             ('RandomFrame', 'RandomFrame', '(permit : ok b01 di), Q)',

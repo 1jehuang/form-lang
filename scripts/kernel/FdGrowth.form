@@ -1,0 +1,59 @@
+import SlotFlow
+
+# Induction step for the actual growth cut. A terminal attempt charges
+# the full capacity, not the delta. No refund, no writes on ENOSPC.
+# The allocator supplies fresh zeroed storage or zero, and accounts for
+# its own padding. Those effects and the recursive case are hypotheses.
+def LFRCharge : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atSlot : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (zero : V -> V -> (V -> R) -> R) (memResize : V -> V -> (V -> R) -> R)
+    (pages : V -> V -> (V -> R) -> R) (scratchAlloc : V -> (V -> R) -> R)
+    (approved : V -> V -> V -> R) (resume : V -> V -> V -> V -> R) (grow : V -> V -> V -> V -> V -> R)
+    (runMap node size prev data cap : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let limit := lit 0x4000000;
+  let doubled := mul cap (lit 0x2);
+  let reserve := fun (n : V) => scratchAlloc n (fun (fresh : V) =>
+    eq fresh z (ret (wrap z (lit 0x1c)))
+      (copy fresh data prev (fun (ignored : V) =>
+        write64 node (lit 0x8) fresh (write64 node (lit 0x18) n
+          (write64 node (lit 0x10) size (ret z))))));
+  let more := grow node size prev data doubled;
+  let run := JFRg V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    atSlot copy memory zero memResize pages scratchAlloc approved resume grow
+    runMap node size prev data cap;
+  let branch := fun (a b : V) => forall (x y : R), P x -> P y -> P (lt a b x y);
+  forall (decideBranch : branch cap size) (clamp : branch limit doubled)
+    (fits : P (reserve cap)) (maximum : P (reserve limit)) (again : P more), P run
+
+theorem FdGrowthCharge : LFRCharge :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (atSlot : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (memory : (V -> R) -> R) (zero : V -> V -> (V -> R) -> R) (memResize : V -> V -> (V -> R) -> R)
+    (pages : V -> V -> (V -> R) -> R) (scratchAlloc : V -> (V -> R) -> R)
+    (approved : V -> V -> V -> R) (resume : V -> V -> V -> V -> R) (grow : V -> V -> V -> V -> V -> R)
+    (runMap node size prev data cap : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let limit := lit 0x4000000;
+  let doubled := mul cap (lit 0x2);
+  let reserve := fun (n : V) => scratchAlloc n (fun (fresh : V) =>
+    eq fresh z (ret (wrap z (lit 0x1c)))
+      (copy fresh data prev (fun (ignored : V) =>
+        write64 node (lit 0x8) fresh (write64 node (lit 0x18) n
+          (write64 node (lit 0x10) size (ret z))))));
+  let more := grow node size prev data doubled;
+  let branch := fun (a b : V) => forall (x y : R), P x -> P y -> P (lt a b x y);
+  fun (decideBranch : branch cap size) (clamp : branch limit doubled)
+    (fits : P (reserve cap)) (maximum : P (reserve limit)) (again : P more) =>
+    decideBranch (lt limit doubled (reserve limit) more) (reserve cap)
+      (clamp (reserve limit) more maximum again) fits

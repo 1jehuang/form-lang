@@ -1,3 +1,4 @@
+import ScratchLaw
 import RightsWindow
 import RightsFlow
 import RightsPolicy
@@ -211,6 +212,138 @@ ptr = ptr + 8
 phys = phys + 0x200000
 if phys < 0xc0000000 goto huge
 return 1
+bad:
+return 0
+end
+
+# The direct loader's read-only grant is meaningful only for ordinary KVM.
+# Never probe its record on an alternate boot or on a paired worker.
+proc scratchTotal
+local p v
+p = addr burstEnabled
+v = load8 p
+if v != 1 goto absent
+p = addr arena
+v = load64 p 48
+if v != 0 goto absent
+p = 0xffff800000009220
+v = load64 p
+if v != 0x3148435441524353 goto absent
+return 0x200000000
+absent:
+return 0
+end
+
+# kRights has checked the boot aliases. Revalidate both low table pointers
+# and preflight the complete 64-byte slot interval before publishing any link.
+proc scratchMap
+local root high slots tables ok phys dst entry
+root = call kRoot
+root = root & 0xfffffffffffff000
+root = call rightsTable root 0 0x400000
+if root == 0 goto bad
+high = load64 root 2048
+high = call rightsTable high 3 0x400000
+if high == 0 goto bad
+slots = high + 64
+# kPrefix counts qwords, not bytes.
+ok = call kVacant slots 8
+if ok != 1 goto bad
+tables = call kAlloc 32768
+if tables < 0xffff800000400000 goto bad
+if tables > 0xffff8000bfff8000 goto bad
+ok = tables & 4095
+if ok != 0 goto bad
+dst = tables
+phys = 0x200000000
+leaf:
+entry = phys | 0x8000000000000083
+store64 dst entry
+dst = dst + 8
+phys = phys + 0x200000
+if phys < 0x400000000 goto leaf
+phys = tables - 0xffff800000000000
+dst = slots
+slots = slots + 64
+link:
+entry = phys | 0x8000000000000003
+store64 dst entry
+phys = phys + 4096
+dst = dst + 8
+if dst < slots goto link
+call kFlush
+return 1
+bad:
+return 0
+end
+
+# arena+56 belongs to taskHandoff only when paired. Ordinary boot owns
+# this word exclusively. Publish the first GPA only after the flush.
+proc scratchInit
+local p ok
+ok = call scratchTotal
+if ok == 0 goto done
+ok = call scratchMap
+if ok == 0 goto bad
+p = addr arena
+store64 p 0x200000000 56
+done:
+return 1
+bad:
+return 0
+end
+
+proc scratchFree
+local p n
+n = call scratchTotal
+if n == 0 goto absent
+p = addr arena
+n = load64 p 56
+if n < 0x200000000 goto absent
+n = 0x400000000 - n
+return n
+absent:
+return 0
+end
+
+# A fresh grant is host-zeroed and private. No recycling, pgTake or
+# speculative RAM fallback. Serialized as for kAlloc, including the store.
+proc scratchTake p cursor bytes
+local next ptr
+if cursor < 0x200000000 goto bad
+if bytes == 0 goto bad
+if bytes > 0x200000000 goto bad
+bytes = bytes + 4095
+bytes = bytes & 0xfffffffffffff000
+next = cursor + bytes
+if next <= cursor goto bad
+if next > 0x400000000 goto bad
+store64 p next 56
+ptr = cursor + 0xffff800000000000
+return ptr
+bad:
+return 0
+end
+
+proc scratchAlloc bytes
+local p cursor result
+result = call scratchTotal
+if result == 0 goto ordinary
+p = addr arena
+cursor = load64 p 56
+result = call scratchTake p cursor bytes
+return result
+ordinary:
+result = call kAlloc bytes
+return result
+end
+
+proc fdInit
+local ok
+ok = call scratchInit
+if ok == 0 goto bad
+ok = call fdInitSlots
+return ok
 bad:
 return 0
 end

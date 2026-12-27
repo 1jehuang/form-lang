@@ -359,7 +359,7 @@ class Admission(unittest.TestCase):
             ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
              '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
             ('BankMapFlow', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
-            ('BankMapFlow', '(lit 0x23b000) (plus ram start)', '(lit 0x23b000) (plus ram z)', None),
+            ('BankMapFlow', '(lit 0x23a000) (plus ram start)', '(lit 0x23a000) (plus ram z)', None),
         ]:
             with self.subTest(mutation=new):
                 src = self.fresh() / 'src'
@@ -414,8 +414,8 @@ class Admission(unittest.TestCase):
         # Every stage of the owner exchange and reset is checked in both runs.
         for module, law, edits in [
             ('BankCpuFlow.form', 'bankExchangePair', [
-                ('(check (lit 0x17c000) load)', '(fun (v : V) => load)'),
-                ('(check (lit 0x17c000) load)', '(check (lit 0x16f000) load)'),
+                ('(check (lit 0x17d000) load)', '(fun (v : V) => load)'),
+                ('(check (lit 0x17d000) load)', '(check (lit 0x16f000) load)'),
                 ('(switch (lit 0x18) segA segB one)', '(switch (lit 0x18) segB segA one)'),
                 ('(switch (lit 0x10) segB segA z)', '(switch (lit 0x10) segB segA one)'),
                 ('(check z publish)', '(check one publish)'),
@@ -588,7 +588,7 @@ class Admission(unittest.TestCase):
         turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
         volume = ('(same cmd (lit 0xf1200000) -> BVCWorld V S lit plus (bxGet V S plus view) '
                   '(bxPut V S plus poke) disk same less mine other stable volA volB who '
-                  '(plus base (lit 0x2f5000))) -> ')
+                  '(plus base (lit 0x2f6000))) -> ')
         for name, source, old, new, root, law in [
             ('relocated', plan, '(lit bankDeviceOffset)', '(lit 0x2e8000)', runs, 'bhRoute'),
             ('record', plan, '(plus base (lit bankDeviceOffset))', 'base', runs, 'bhRoute'),
@@ -796,14 +796,14 @@ class Admission(unittest.TestCase):
         for name, source, old, new, root, law in [
             ('word', plan, 'let ready := write64 s (lit 0x48) one (ret one)',
              'let ready := write64 s (lit 0x8) one (ret one)', state, 'bankSeedPair'),
-            ('globals', plan, 'copy blank (plus a (lit 0x17a000))',
+            ('globals', plan, 'copy blank (plus a (lit 0x17b000))',
              'copy blank (plus a (lit 0x16d000))', state, 'bankSeedPair'),
-            ('arena', plan, 'let low := lit 0x1c5000',
+            ('arena', plan, 'let low := lit 0x1c6000',
              'let low := lit 0x1b8000', state, 'bankSeedPair'),
-            ('extent', plan, 'base (lit 0x23b000)',
+            ('extent', plan, 'base (lit 0x23a000)',
              'base (lit 0x248000)', state, 'bankSeedPair'),
-            ('peer', plan, 'copy blank (plus a (lit 0x17a000))',
-             'copy blank (plus b (lit 0x17a000))', state, 'bankSeedPair'),
+            ('peer', plan, 'copy blank (plus a (lit 0x17b000))',
+             'copy blank (plus b (lit 0x17b000))', state, 'bankSeedPair'),
             ('length', plan, '(sat endp limit) (fun (x : V) => selectors)',
              'top (fun (x : V) => selectors)', state, 'bankSeedPair'),
             ('stop', plan, 'stop cpu run regs (check one (read64 base z image))',
@@ -900,8 +900,8 @@ class Admission(unittest.TestCase):
         # A stale vault address must fail even after source closure repinning.
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
-        change(src / 'BankIO.form', 'base + 0x2f5000', 'base + 0x2e8000')
-        change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x2f5000',
+        change(src / 'BankIO.form', 'base + 0x2f6000', 'base + 0x2e8000')
+        change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x2f6000',
                'bankDeviceOffset : W64 := 0x2e8000')
         run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form',
             bad='declaration bankRequestRoute failed type checking')
