@@ -10,8 +10,8 @@ cp "$root/form" "$here"/Grant*.form "$work/"
 (
     cd "$work"
     mkdir asm
-    profile=7dc69d3ba4c58d9ba3bf18aa5c1c4ee367ca9f051408dd36ec5925a7ecf6a616
-    key=2c07cf018d00cf99f3867aee7800a1026aefb5ba3242ae41ae619f673e91f683
+    profile=22762aa2aaa51506a5895a6e0f28a615aad6693758e8657907f810a83c3a6836
+    key=7de8cb476e53b5287fc57f9992bcf37a329b8a394da55464ddf9db13b09e35d8
     ./form --assembly-set --architecture "2:$profile:$key GrantEntry Grant" GrantEntry.form asm
     as --64 -o entry.o asm/GrantEntry.s
     as --64 -o grant.o asm/Grant.s

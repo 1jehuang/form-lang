@@ -33,12 +33,21 @@ def boundaries(binary):
     check(pack('<9Q', MAX, MAX, MAX, 1, 2, 128, 3072, MAX, 1), (2, 3072))
     check(pack('<9Q', 1, MAX, 1, 1, 1, 128, 128, 1, MAX - 128), (1, 128))
     check(pack('<9Q', 1, MAX, 1, 1, 1, 128, 128, 1, MAX - 127))
+    # Paid shares are indivisible. Exercise every admitted ceiling,
+    # including partial headroom, plus the former 2-CPU boundary.
+    for cores in range(1, 17):
+        for free in (cores - 1, cores, cores + 1, MAX):
+            exact = pack('<9Q', free, 129, 1, cores, cores, 128, 3072, 1, 1)
+            check(exact, (cores, 128) if free >= cores else None)
+            elastic = pack('<9Q', free, 129, 1, 1, cores, 128, 3072, 1, 1)
+            check(elastic, (min(free, cores), 128) if free else None)
+    check(pack('<9Q', MAX, MAX, 1, 17, 17, 128, 3072, 1, 1))
     for i in range(len(frame)):
         check(frame[:i])
     check(frame + b'\0')
     check(frame * 2)
     check(b'\xff' * 72)
-    for i, invalid in enumerate(((0,), (0, 1, 128), (0,), (0, 2, 3), (0, 3, MAX),
+    for i, invalid in enumerate(((0,), (0, 1, 128), (0,), (0, 2, 3), (0, 17, MAX),
                                  (0, 127, 129, 3073), (127, 3073, MAX), (0, 2), (0, 2, MAX))):
         for value in invalid:
             words = list(baseline)
@@ -51,6 +60,8 @@ def mutations(work):
     for src in HERE.glob('Grant*.form'):
         shutil.copy(src, work)
     for before, after, obligation in (
+        ('low high 1 16', 'low high 1 17', 'tenantMain'),
+        ('low high 1 16', 'low high 1 2', 'tenantMain'),
         ('free - reserve', 'free + reserve', 'grantRange'),
         ('disk < request', 'disk > request', 'tenantMain'),
         ('tenantRead 0 p 1', 'tenantRead 0 p 0', 'grantFrame_again'),
@@ -85,4 +96,4 @@ if __name__ == '__main__':
         elapsed = perf_counter() - built
         (work / 'asm').mkdir()
         mutations(work)
-        print(f'build {built-start:.3f}s, {count} subprocess cases in {elapsed:.3f}s, 3 flow mutants rejected')
+        print(f'build {built-start:.3f}s, {count} subprocess cases in {elapsed:.3f}s, 5 flow mutants rejected')
