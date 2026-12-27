@@ -114,7 +114,7 @@ The separate guard reads only visible table words. It tests the full
 virtual ranges **and** the translated ownership of every byte.
 
 * For a permitted issue, the masked resolution is the real one. Physical
-  targets are visible and below 3 GiB. Writes stay at or above `0x17f000`.
+  targets are visible and below 3 GiB. Writes stay at or above `0x180000`.
   In the user interval the resident mapping evidence covers all 4096
   offsets and excludes the reserved low 4 MiB.
 * [`mnIssue`](../scripts/kernel/access/MotionStep.form) relates the issued
@@ -244,11 +244,11 @@ the spill, not a separately supplied table image.
   the 3 GiB direct mapping at `0xffff800000000000`. Both return the exact
   displacement. There are four reads below 4 MiB and three for the 1,534
   large pages above it. Combining permissions along the path gives present,
-  supervisor-only, writable exactly from physical `0x17f000` on, executable
-  only at low addresses in `[0x100000,0x17d000)`. These are walk depths,
+  supervisor-only, writable exactly from physical `0x180000` on, executable
+  only at low addresses in `[0x100000,0x17e000)`. These are walk depths,
   not cycle counts.
 * [`oxReach`](../scripts/kernel/access/OvenReach.form) puts all linked
-  text in that executable range: the exclusive end is `0x17c813`.
+  text in that executable range: the exclusive end is `0x17d8e4`.
   [`OxText`](../scripts/kernel/access/OvenBase.form) gives the fetch
   result at every linked site through the walk, not just the initial PC.
   For each permitted operand byte we obtain the resident-user check or
@@ -467,7 +467,7 @@ buffer guard below.
 
 [`vpRead`](../scripts/kernel/access/PureRead.form) uses RAM and a cursor.
 For this build the fixed [extent](../scripts/kernel/access/PureExtent.form)
-is 119,763 linked sites across [263 units](../scripts/kernel/access/ElfExtent.awk),
+is 120,807 linked sites (514,264 modeled bytes) across [265 units](../scripts/kernel/access/ElfExtent.awk),
 including an initial 477-site region (441 raw instructions
 and padding). It reads prefixes of up to 12 bytes there, and 11 for the
 ordinary [encoding grammar](../scripts/kernel/access/DecodeTree.form).
@@ -477,6 +477,11 @@ No per-site address, tag, instruction length, action or fee table is an
 input to this decoder. The extent, starting address and grammars **are**
 inputs to the result. The theorem does not characterize arbitrary malformed
 x86, instruction fetch faults, speculative reads, or unmodeled branch targets.
+
+The image inventory counts 1,211 procedures, 4,113 calls, 512,533 translated
+bytes and 1,743 trusted bytes. It has 39,299 effect rows, 292 instruction
+proofs and 556 stack proofs. The expected final machine obligation count
+is 37,192.
 
 The policies protect linked text and hidden bytes. The stock access test
 uses the visible view, the selected root and [current RAM](../scripts/kernel/access/WalkTrace.form),
@@ -562,13 +567,14 @@ those operations directly. This intermediate step leaves the refill call.
 [The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
 then handles the policy decision, both masks, `pgPermitted`, `pgEntry`,
 `pgFill` and the raw invalidation. The CALL at site 6188 (`0x1068c8`)
-adds [`0x63b6e`](../scripts/kernel/access/DeckFillSites.form) to the
-return PC `0x1068cd` to reach site 102019 (`0x16a43b`), the first
-instruction of `pgTakeUser`. Its [landing](../scripts/kernel/access/Ticket101985.form)
-and the preceding return straddle a **proof page** boundary within one
-unit, not a hardware page boundary. The [seven helper receipts](../scripts/kernel/access/Windows.awk)
-are at units 0, 402, 5209, 5643, 6109, [101520](../scripts/kernel/access/Ticket101520.form)
-and 101985. The last unit supplies both the entry and the separate tail
+adds [`0x63d22`](../scripts/kernel/access/DeckFillSites.form) to the
+return PC `0x1068cd` to reach site 102122 (`0x16a5ef`), the first
+instruction of `pgTakeUser`. The [landing](../scripts/kernel/access/Ticket102020.form)
+starts proof page 102122 immediately after the [return at site 102121](../scripts/kernel/access/BrookTakeCut.form).
+This [seam](../scripts/kernel/access/PathSeam.form) lies inside one unit and one hardware page.
+The [seven helper receipts](../scripts/kernel/access/Windows.awk)
+are at units 0, 402, 5209, 5643, 6109, [101559](../scripts/kernel/access/Ticket101559.form)
+and 102020. The last unit supplies both the entry and the separate tail
 positions for `pgTakeUser`.
 The checked policy needs slot write permission and the specified invalidation
 and return operations. In this current-RAM model there is no translation
@@ -597,7 +603,7 @@ including reuse and fallback. That point is not a promise about later RAM.
 
 [The resulting guard theorem](../scripts/kernel/access/InstalledWave.form)
 has no allocator callback. It needs the stack interval between the writable
-lower bound and the arena at `0x1ca000`, including 488 bytes for the
+lower bound and the arena at `0x1cb000`, including 488 bytes for the
 [deepest layout](../scripts/kernel/access/DrawBase.form). The checked
 version needs the relevant word, page and raw-operation permissions;
 the permission-erased version supplies them directly. The high-pool

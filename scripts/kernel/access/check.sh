@@ -243,7 +243,7 @@ printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protec
 # Generated only from the ELF that supplied the authenticated text. No
 # other ELF profile is silently accepted by this fixed-address proof.
 awk -f "$here/ElfExtent.awk" units BoundSize*.form > ElfExtent.form
-od -An -v -tx1 -N 524376 "$elf" | awk -f "$here/ElfPayload.awk" > ElfPayload.form
+od -An -v -tx1 -N 528472 "$elf" | awk -f "$here/ElfPayload.awk" > ElfPayload.form
 # The same first-block and aggregate port types are used by all three
 # proof units. Do not pass independently chosen contents or an opaque
 # length across this cut. The extra input at slot zero is the real Entry
@@ -346,10 +346,10 @@ require_terms Wash.form "${wash_terms[@]}"
 spring_terms=(szErased xqErase xqBranch xqFormula xqMatch xqInitial xqResult wsShow zoClear wsReadback jn5961 jn834 jnAlloc jnTake jnWhole xqSupply installedSpring)
 awk -v root=spring -v required="${spring_terms[*]}" -f "$here/Cut.awk" > Spring.form
 require_terms Spring.form "${spring_terms[@]}"
-bend_terms=(xrCode xlCode xcCode bhFit101825 bhFit101909 beView installedBend)
+bend_terms=(xrCode xlCode xcCode bhFit101928 bhFit102012 beView installedBend)
 awk -v root=bend -v required="${bend_terms[*]}" -f "$here/Cut.awk" > Bend.form
 require_terms Bend.form "${bend_terms[@]}"
-brook_terms=(xhCode xtCode bhFit102026 bhFit102065 bhFit102095 bhFit102099 bgView installedBrook)
+brook_terms=(xhCode xtCode bhFit102129 bhFit102168 bhFit102198 bhFit102202 bgView installedBrook)
 awk -v root=brook -v required="${brook_terms[*]}" -f "$here/Cut.awk" > Brook.form
 require_terms Brook.form "${brook_terms[@]}"
 bay_terms=(bcFrame bcChain bcFull bhDebit bhCheck bhTriple bhFetch bhWrite bhSend bhGrow bhReject bhReuse bhFall bhStart bhAnswer bhFront bhTail bhLaw bySupply
@@ -360,7 +360,7 @@ wave_terms=(szDevice bhRooms wvCase wvEnough wvAdmit wvReal wvLo wvRoom wvPool w
 awk -v root=wave -v required="${wave_terms[*]}" -f "$here/Cut.awk" > Wave.form
 require_terms Wave.form "${wave_terms[@]}"
 receipts=()
-for id in 0 402 5209 5643 6109 101520 101985; do
+for id in 0 402 5209 5643 6109 101559 102020; do
     awk -v root=receipt -v id="$id" -v required="imBlock$id djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
     require_terms "Receipt$id.form" "imBlock$id" "djPort$id"
     receipts+=("Receipt$id.shape")

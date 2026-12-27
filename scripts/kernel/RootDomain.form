@@ -1,0 +1,82 @@
+import Logic
+import Words
+
+# A proper boundary match, not a byte prefix. The same predicate protects
+# aliases, anonymous files, rename and the snapshot itself.
+def PNsKind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (volume live dev procDir run sys tmp init dir path : V) : R :=
+  let z := lit 0x0;
+  let literal := inside dir path ret;
+  let exclude := fun (p : V) (next : R) => inside p path (fun (hit : V) => eq hit z next (ret z));
+  let select := exclude dev (exclude procDir (exclude run (exclude sys (exclude tmp (exclude init (ret (lit 0x1)))))));
+  eq dir volume (read64 live (lit 0x8) (fun (shift : V) => eq shift z literal select)) literal
+
+# good relates a computation to its predicted value. choose is the stable
+# equality selector and boundary supplies exact-or-descendant outcomes.
+def NsKindLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (volume live dev procDir run sys tmp init dir path : V)
+    (shift : V) (boundary : V -> V -> V)
+    (choose : V -> V -> V -> V -> V) (good : R -> V -> Prop)
+    (pureRet : forall (x : V), good (ret x) x)
+    (branch : forall (a b : V) (l r : R) (x y : V),
+      good l x -> good r y -> good (eq a b l r) (choose a b x y))
+    (loadShift : forall (k : V -> R) (x : V), good (k shift) x -> good (read64 live (lit 0x8) k) x)
+    (matchPath : forall (p : V) (k : V -> R) (x : V),
+      good (k (boundary p path)) x -> good (inside p path k) x),
+  good (PNsKind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 inside volume live dev procDir run sys tmp init dir path)
+    (choose dir volume (choose shift (lit 0x0) (boundary dir path) (choose (boundary dev path) (lit 0x0) (choose (boundary procDir path) (lit 0x0) (choose (boundary run path) (lit 0x0) (choose (boundary sys path) (lit 0x0) (choose (boundary tmp path) (lit 0x0) (choose (boundary init path) (lit 0x0) (lit 0x1) (lit 0x0)) (lit 0x0)) (lit 0x0)) (lit 0x0)) (lit 0x0)) (lit 0x0))) (boundary dir path))
+
+theorem NsKindChecked : NsKindLaw
+  by term fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (volume live dev procDir run sys tmp init dir path : V)
+    (shift : V) (boundary : V -> V -> V)
+    (choose : V -> V -> V -> V -> V) (good : R -> V -> Prop)
+    (pureRet : forall (x : V), good (ret x) x)
+    (branch : forall (a b : V) (l r : R) (x y : V),
+      good l x -> good r y -> good (eq a b l r) (choose a b x y))
+    (loadShift : forall (k : V -> R) (x : V), good (k shift) x -> good (read64 live (lit 0x8) k) x)
+    (matchPath : forall (p : V) (k : V -> R) (x : V),
+      good (k (boundary p path)) x -> good (inside p path k) x) =>
+    let kinit := (fun (v : V) => eq v (lit 0x0) (ret (lit 0x1)) (ret (lit 0x0)));
+    let rinit := inside init path kinit;
+    let yinit := choose (boundary init path) (lit 0x0) (lit 0x1) (lit 0x0);
+    let hinit := matchPath init kinit yinit (branch (boundary init path) (lit 0x0) (ret (lit 0x1)) (ret (lit 0x0)) (lit 0x1) (lit 0x0) (pureRet (lit 0x1)) (pureRet (lit 0x0)));
+    let ktmp := (fun (v : V) => eq v (lit 0x0) rinit (ret (lit 0x0)));
+    let rtmp := inside tmp path ktmp;
+    let ytmp := choose (boundary tmp path) (lit 0x0) yinit (lit 0x0);
+    let htmp := matchPath tmp ktmp ytmp (branch (boundary tmp path) (lit 0x0) rinit (ret (lit 0x0)) yinit (lit 0x0) hinit (pureRet (lit 0x0)));
+    let ksys := (fun (v : V) => eq v (lit 0x0) rtmp (ret (lit 0x0)));
+    let rsys := inside sys path ksys;
+    let ysys := choose (boundary sys path) (lit 0x0) ytmp (lit 0x0);
+    let hsys := matchPath sys ksys ysys (branch (boundary sys path) (lit 0x0) rtmp (ret (lit 0x0)) ytmp (lit 0x0) htmp (pureRet (lit 0x0)));
+    let krun := (fun (v : V) => eq v (lit 0x0) rsys (ret (lit 0x0)));
+    let rrun := inside run path krun;
+    let yrun := choose (boundary run path) (lit 0x0) ysys (lit 0x0);
+    let hrun := matchPath run krun yrun (branch (boundary run path) (lit 0x0) rsys (ret (lit 0x0)) ysys (lit 0x0) hsys (pureRet (lit 0x0)));
+    let kprocDir := (fun (v : V) => eq v (lit 0x0) rrun (ret (lit 0x0)));
+    let rprocDir := inside procDir path kprocDir;
+    let yprocDir := choose (boundary procDir path) (lit 0x0) yrun (lit 0x0);
+    let hprocDir := matchPath procDir kprocDir yprocDir (branch (boundary procDir path) (lit 0x0) rrun (ret (lit 0x0)) yrun (lit 0x0) hrun (pureRet (lit 0x0)));
+    let kdev := (fun (v : V) => eq v (lit 0x0) rprocDir (ret (lit 0x0)));
+    let rdev := inside dev path kdev;
+    let ydev := choose (boundary dev path) (lit 0x0) yprocDir (lit 0x0);
+    let hdev := matchPath dev kdev ydev (branch (boundary dev path) (lit 0x0) rprocDir (ret (lit 0x0)) yprocDir (lit 0x0) hprocDir (pureRet (lit 0x0)));
+    let cont := fun (v : V) => eq v (lit 0x0) (inside dir path ret) rdev;
+    let result := choose shift (lit 0x0) (boundary dir path) ydev;
+    branch dir volume (read64 live (lit 0x8) cont) (inside dir path ret) result (boundary dir path)
+      (loadShift cont result (branch shift (lit 0x0) (inside dir path ret) rdev (boundary dir path) ydev (matchPath dir ret (boundary dir path) (pureRet (boundary dir path))) hdev)) (matchPath dir ret (boundary dir path) (pureRet (boundary dir path)))

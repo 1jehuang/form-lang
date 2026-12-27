@@ -101,8 +101,8 @@ class LinkedBytes(unittest.TestCase):
                     path.write_text(original)
 
     def test_high_ram_layout(self):
-        # Inert ELF32 readback. The RX growth fits below the same RO page.
-        # The 95-slot mailbox bank moves the record and writable end only.
+        # Inert ELF32 readback. The text increase moves the RO, RW and BSS
+        # origins together. Check addresses independently of the boot tape.
         data = KERNEL.read_bytes()
         self.assertEqual(data[:5], b'\x7fELF\x01')
         phoff, = struct.unpack_from('<I', data, 28)
@@ -111,25 +111,25 @@ class LinkedBytes(unittest.TestCase):
         self.assertEqual([(off, va, pa, size, span, flags)
                           for kind, off, va, pa, size, span, flags, _ in loads
                           if kind == 1 and va >= 0x100000], [
-            (0x1000, 0x100000, 0x100000, 0x7c813, 0x7c813, 5),
-            (0x7e000, 0x17d000, 0x17d000, 0x13a0, 0x13a0, 4),
-            (0x80000, 0x17f000, 0x17f000, 0x58, 0x23a030, 6),
+            (0x1000, 0x100000, 0x100000, 0x7d8e4, 0x7d8e4, 5),
+            (0x7f000, 0x17e000, 0x17e000, 0x1400, 0x1400, 4),
+            (0x81000, 0x180000, 0x180000, 0x58, 0x23a030, 6),
         ])
-        for symbol, expected in [('__fk_ro', 0x17d000), ('__fk_rw', 0x17f000),
-                                 ('__bss_start', 0x180000), ('arena', 0x1ca000),
-                                 ('pgPool', 0x1d6000), ('twinState', 0x2e9000),
-                                 ('twinPage', 0x2f7000),
-                                 ('deviceRecord', 0x3b5000), ('_end', 0x3b9030)]:
+        for symbol, expected in [('__fk_ro', 0x17e000), ('__fk_rw', 0x180000),
+                                 ('__bss_start', 0x181000), ('arena', 0x1cb000),
+                                 ('pgPool', 0x1d7000), ('twinState', 0x2ea000),
+                                 ('twinPage', 0x2f8000),
+                                 ('deviceRecord', 0x3b6000), ('_end', 0x3ba030)]:
             self.assertEqual(symbol_address(KERNEL, symbol), expected, symbol)
 
         entry, _ = locate(KERNEL, '_start')
         self.assertEqual(entry, 0x100c)
         raw = data[entry - 12:entry - 12 + 1743]
-        for offset, expected in [(36, 0x183000), (176, 0x17f000), (313, 0x1ca000),
-                                 (346, 0x180000), (1081, 0x1ca000)]:
+        for offset, expected in [(36, 0x184000), (176, 0x180000), (313, 0x1cb000),
+                                 (346, 0x181000), (1081, 0x1cb000)]:
             self.assertEqual(struct.unpack_from('<I', raw, offset)[0], expected, offset)
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         '6f3fd432e7f7acd374501060b90ff7549d0f003b0ce02b1f7ee89071bb49ae95')
+                         '3f726cb83bb971d1d6d457a210e0c8c92f107b0483edcd003685622913161d08')
 
     def test_descriptor_rw_memsz(self):
         # Compare the imported tape to p_memsz, not p_filesz or a second
@@ -154,23 +154,23 @@ class LinkedBytes(unittest.TestCase):
 
     def test_relocated_visit_stack(self):
         # The 176-byte visit frame straddles the *byte* carry below
-        # 0x1ca000. Restore earlier page bytes one operand at a time,
+        # 0x1cb000. Restore earlier page bytes one operand at a time,
         # without changing the slot, displacement, or arithmetic laws.
         cases = []
         for index in range(22):
             low = (-8 * index) & 255
             offset = 8 * (21 - index)
             start = f'sub b{low:02x}'
-            after = 'ba0' if not index else 'b9f'
+            after = 'bb0' if not index else 'baf'
             for top, below in [('b40', 'b3f'), ('b50', 'b4f'),
                                ('b60', 'b5f'), ('b70', 'b6f'), ('b80', 'b7f'),
-                               ('b90', 'b8f')]:
+                               ('b90', 'b8f'), ('ba0', 'b9f')]:
                 before = top if not index else below
                 cases.append(('RequireVisitStorage', 'VisitPosition',
                               f'{start} {after} b08 bf8', f'{start} {before} b08 bf8',
                               f'qFrame{index + 1}'))
                 cases.append(('RequireVisitStorage', 'VisitPosition',
-                              f'add b50 b9f b{offset:02x}', f'add b50 {below} b{offset:02x}',
+                              f'add b50 baf b{offset:02x}', f'add b50 {below} b{offset:02x}',
                               f'qShifted{index + 1}'))
         self.check_mutations(cases)
 
@@ -178,6 +178,17 @@ class LinkedBytes(unittest.TestCase):
         # Previous sites still encode legal words. Neither an old PC nor
         # its old helper displacement proves the decision at the new PC.
         self.check_mutations([
+            # The writable root moves data, not these control targets.
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b99 b0c',
+             'ahead b5e b16 b10 ba2 b89 b0c', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bc2 b07',
+             'ahead b0a b1e b10 bd4 bb2 b07', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
+             'ahead b13 bfa b11 bed b15 b0e', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b98 b0e',
+             'ahead ba0 b17 b10 b60 b88 b0e', 'tRelocate'),
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde be0 b17 bba b00 b00',
+             'ahead bde bd0 b17 bba b00 b00', 'tRelocate'),
             ('PageSolver', 'PageTargets', 'forward b19 b66 b6e',
              'forward b26 b64 b6e', 'jBranches'),
             ('PageSolver', 'PageTargets', 'backward b67 b65 bd9 ba0',
@@ -192,17 +203,17 @@ class LinkedBytes(unittest.TestCase):
              'ahead bf0 b24 b10 b0e bcf', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce',
              'backTask xFalse b0b bf4 bce', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b89 b0c',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b99 b0c',
              'ahead b5e b16 b10 ba2 b09 b0c', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bb2 b07',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bc2 b07',
              'ahead b0a b1e b10 bd4 b32 b07', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead bcc bf2 b11 b34 b9d b0d', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b88 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b98 b0e',
              'ahead ba0 b17 b10 b60 b08 b0e', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bde bd0 b17 bba b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde be0 b17 bba b00 b00',
              'ahead bde b50 b17 bba b00 b00', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25',
              'ahead bcc bf2 b11 b18 b9c', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec',
              'ahead b63 b17 b10 bd3 be6', 'tRelocate'),
@@ -211,7 +222,7 @@ class LinkedBytes(unittest.TestCase):
              'ahead bf0 b24 b10 bf2 bcd b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse bef bf2 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead bcc bf2 b11 b34 bbd b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 bb7 be5 b01', 'tRelocate'),
@@ -227,14 +238,14 @@ class LinkedBytes(unittest.TestCase):
              'backward b08 b64 bd9 ba0', 'jRootTarget'),
             ('PageSolver', 'PageTargets', 'backward b67 b65 bd9 ba0',
              'backward b67 b65 b38 ba2', 'jRootTarget'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b2b bf7 b11 bdb bbc b0d', 'tRelocate'),
             # Stale task origins, calls, and task-map load from the previous layout.
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5 b01',
              'ahead bf0 b24 b10 b8b bd1 b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse b88 bf6 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b65 bf6 b11 b9b bc9 b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 b50 be9 b01', 'tRelocate'),
@@ -243,15 +254,15 @@ class LinkedBytes(unittest.TestCase):
             ('RequireTidEngine', 'TidRelocate', 'ahead bba b04 b12 b09 b00 b00',
              'ahead b0c b01 b12 b09 b00 b00', 'tRelocate'),
             # Before scratch: Task was 153 bytes earlier and data one page lower.
-            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b89 b0c',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b99 b0c',
              'ahead b5e b16 b10 ba2 b39 b0c', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bb2 b07',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bc2 b07',
              'ahead b0a b1e b10 bd4 b62 b07', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5 b01',
              'ahead bf0 b24 b10 bb8 bd1 b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse bb5 bf6 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b92 bf6 b11 b6e bc9 b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 b7d be9 b01', 'tRelocate'),
@@ -259,16 +270,16 @@ class LinkedBytes(unittest.TestCase):
              'backTask xTrue bf5 b00 b8e bf5', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead bba b04 b12 b09 b00 b00',
              'ahead b39 b01 b12 b09 b00 b00', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b88 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b98 b0e',
              'ahead ba0 b17 b10 b60 b38 b0e', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bde bd0 b17 bba b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde be0 b17 bba b00 b00',
              'ahead bde b80 b17 bba b00 b00', 'tRelocate'),
             # Before multicore: task code was 67 bytes earlier, data unchanged.
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5 b01',
              'ahead bf0 b24 b10 b51 bd2 b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse b4e bf7 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b2b bf7 b11 bd5 bd8 b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 b16 bea b01', 'tRelocate'),
@@ -279,18 +290,18 @@ class LinkedBytes(unittest.TestCase):
             # Isolate the page selector and the stale map displacement at live PCs.
             ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b76 b04 b8e bf5',
              'backTask xFalse bd1 b01 b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b6e bf7 b11 bd5 bd8 b0d', 'tRelocate'),
             # Before high RAM: Task was 136 bytes earlier and data one page lower.
-            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b89 b0c',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b99 b0c',
              'ahead b5e b16 b10 ba2 b49 b0c', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bb2 b07',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bc2 b07',
              'ahead b0a b1e b10 bd4 b72 b07', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5 b01',
              'ahead bf0 b24 b10 b94 bd2 b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse b91 bf7 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b6e bf7 b11 b92 bd8 b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 b59 bea b01', 'tRelocate'),
@@ -298,21 +309,21 @@ class LinkedBytes(unittest.TestCase):
              'backTask xTrue bd1 b01 b8e bf5', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead bba b04 b12 b09 b00 b00',
              'ahead b15 b02 b12 b09 b00 b00', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b88 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b98 b0e',
              'ahead ba0 b17 b10 b60 b48 b0e', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bde bd0 b17 bba b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde be0 b17 bba b00 b00',
              'ahead bde b90 b17 bba b00 b00', 'tRelocate'),
             # Isolate the page selector and the stale map displacement at live PCs.
             ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b76 b04 b8e bf5',
              'backTask xFalse b59 b02 b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead bf6 bf7 b11 b92 bd8 b0d', 'tRelocate'),
             # Before PC scratch: Task was nine bytes earlier.
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5 b01',
              'ahead bf0 b24 b10 b1c bd3 b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse b19 bf8 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead bf6 bf7 b11 b0a be8 b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 be1 bea b01', 'tRelocate'),
@@ -324,14 +335,14 @@ class LinkedBytes(unittest.TestCase):
             # Isolate the page selector and the stale map displacement at live PCs.
             ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b76 b04 b8e bf5',
              'backTask xFalse b62 b02 b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead bff bf7 b11 b0a be8 b0d', 'tRelocate'),
             # Before stamps: Task was 54 bytes earlier.
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5 b01',
              'ahead bf0 b24 b10 b25 bd3 b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse b22 bf8 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead bff bf7 b11 b01 be8 b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 bea bea b01', 'tRelocate'),
@@ -342,24 +353,24 @@ class LinkedBytes(unittest.TestCase):
             # Isolate page selection and the old map displacement at the new PCs.
             ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b76 b04 b8e bf5',
              'backTask xFalse b98 b02 b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b35 bf8 b11 b01 be8 b0d', 'tRelocate'),
             # Reject the previous MOV, CALL and branch words at their new sites, too.
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5',
              'ahead bf0 b24 b10 b5b bd3', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce',
              'backTask xFalse b58 bf8 bce', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b89 b0c',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b99 b0c',
              'ahead b5e b16 b10 ba2 b59 b0c', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bb2 b07',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bc2 b07',
              'ahead b0a b1e b10 bd4 b82 b07', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b35 bf8 b11 bcb be7 b0d', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b88 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b98 b0e',
              'ahead ba0 b17 b10 b60 b58 b0e', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bde bd0 b17 bba b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde be0 b17 bba b00 b00',
              'ahead bde ba0 b17 bba b00 b00', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25',
              'ahead b35 bf8 b11 bcb be7', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec',
              'ahead b63 b17 b10 b20 beb', 'tRelocate'),
@@ -379,17 +390,17 @@ class LinkedBytes(unittest.TestCase):
              'ahead bf0 b24 b10 b71 bd3', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce',
              'backTask xFalse b6e bf8 bce', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b89 b0c',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b5e b16 b10 ba2 b99 b0c',
              'ahead b5e b16 b10 ba2 b79 b0c', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bb2 b07',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b0a b1e b10 bd4 bc2 b07',
              'ahead b0a b1e b10 bd4 ba2 b07', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b4b bf8 b11 bb5 b07 b0e', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b88 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead ba0 b17 b10 b60 b98 b0e',
              'ahead ba0 b17 b10 b60 b78 b0e', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead bde bd0 b17 bba b00 b00',
+            ('RequireTidEngine', 'TidRelocate', 'ahead bde be0 b17 bba b00 b00',
              'ahead bde bc0 b17 bba b00 b00', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25',
              'ahead b4b bf8 b11 bb5 b07', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec',
              'ahead b63 b17 b10 b36 beb', 'tRelocate'),
@@ -405,19 +416,19 @@ class LinkedBytes(unittest.TestCase):
              'ahead bf2 b02 b12 b09 b00 b00', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b76 b04 b8e bf5',
              'backTask xFalse bae b02 b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b4b bf8 b11 b92 bd8 b0d', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b80 bf7 b11 b80 be8 b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b76 b04 b8e bf5',
              'backTask xFalse be3 b01 b8e bf5', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b80 bf7 b11 bdb bbc b0d', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead bf0 b24 b10 b39 bd5',
              'ahead bf0 b24 b10 b1c bd3', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce',
              'backTask xFalse b19 bf8 bce', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25',
              'ahead bf6 bf7 b11 b0a be8', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec',
              'ahead b63 b17 b10 be1 bea', 'tRelocate'),
@@ -426,7 +437,7 @@ class LinkedBytes(unittest.TestCase):
              'ahead bf0 b24 b10 bb0 bd3 b01', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xFalse b36 bfa bce bff',
              'backTask xFalse bad bf8 bce bff', 'tRelocate'),
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b8a bf8 b11 b76 b17 b0e', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'ahead b63 b17 b10 bfe bec b01',
              'ahead b63 b17 b10 b75 beb b01', 'tRelocate'),
@@ -435,7 +446,7 @@ class LinkedBytes(unittest.TestCase):
             ('RequireTidEngine', 'TidRelocate', 'ahead bba b04 b12 b09 b00 b00',
              'ahead b31 b03 b12 b09 b00 b00', 'tRelocate'),
             # Isolate stale taskMap displacement and wrong taskComplete page at live PCs.
-            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b15 b0e',
+            ('RequireTidEngine', 'TidRelocate', 'ahead b13 bfa b11 bed b25 b0e',
              'ahead b13 bfa b11 b76 b17 b0e', 'tRelocate'),
             ('RequireTidEngine', 'TidRelocate', 'backTask xTrue b76 b04 b8e bf5',
              'backTask xFalse b76 b04 b8e bf5', 'tRelocate'),
@@ -825,10 +836,10 @@ class LinkedBytes(unittest.TestCase):
     def test_read_only_extent(self):
         challenge = self.admitted_binder(self.proof_order('BindLoaded'), ['plBounds'])
         # The upper bound covers all of PT_LOAD, not only named constants.
-        for old, new in ((5024, 5025), (5024, 4912), (5024, 2048), (51, 50)):
+        for old, new in ((5120, 5121), (5120, 5024), (5120, 4912), (5120, 2048), (51, 50)):
             with self.subTest(n=new):
-                branch = '>' if old == 5024 else '<='
-                window = 'lt (lit 0x33) n (lt (lit 0x13a0) n bad next) bad'
+                branch = '>' if old == 5120 else '<='
+                window = 'lt (lit 0x33) n (lt (lit 0x1400) n bad next) bad'
                 challenge('plBounds',
                           ('BindLoaded', f'if nr {branch} {old}', f'if nr {branch} {new}'),
                           ('BindLoadedFlow', window, window.replace(hex(old), hex(new))))
@@ -2525,18 +2536,18 @@ int main(void) {
                                       'ArchFlow_bpPack_loop'])
         trial('ArchFlow_bpPack_loop', ('BindPublish', 'store16 q 0x6120', 'store16 q 0x6220'))
         trial('ArchFlow_bpPack_loop', ('BindPublish', 'word != 0x38646220', 'word != 0x30646220'))
-        # Both older cut hints ran out of panels on the merged image.
-        for old in (99, 123):
-            trial('ArchFlow_bpRow', ('BindPublish', 'if size < 127 goto normal',
+        # Keep every earlier hint as a control; size excludes the first row.
+        for old in (99, 123, 127):
+            trial('ArchFlow_bpRow', ('BindPublish', 'if size < 131 goto normal',
                                     f'if size < {old} goto normal'))
         trial('ArchFlow_bpRow', ('BindPublish', 'if size >= 143 goto flush',
                                 'if size >= 144 goto flush'))
         # The former plain split needed 257 sectors on the PID 1 image.
-        # Raising the charged limit instead overflowed a joined proof job.
+        # Keep both the old charged cuts and a larger, riskier cut as controls.
         trial('ArchFlow_bpRow_normal', ('BindPublish', 'size <= 122880 goto write',
                                        'size <= 125200 goto write'))
-        for cut in (103800, 108544):
-            trial('ArchFlow_bpRow_normal', ('BindPublish', 'size > 102400 goto flush',
+        for cut in (102400, 103800, 108544):
+            trial('ArchFlow_bpRow_normal', ('BindPublish', 'size > 107520 goto flush',
                                            f'size > {cut} goto flush'))
 
         def change(old, new, plan, replacement):
@@ -3794,22 +3805,24 @@ int main(void) {
             ('RequireVisitStorage', 'HeadStack',
              'def hStackHigh (j : XByte) : XByte := b1c',
              'def hStackHigh (j : XByte) : XByte := b1b', 'hPoint'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 ba0 b1c;',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 bb0 b1c;',
              'let top := lit b00 b60 b1c;', 'hPoint'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 ba0 b1c;',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 bb0 b1c;',
              'let top := lit b00 b70 b1c;', 'hPoint'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 ba0 b1c;',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 bb0 b1c;',
              'let top := lit b00 b80 b1c;', 'hPoint'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 ba0 b1c;',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 bb0 b1c;',
              'let top := lit b00 b90 b1c;', 'hPoint'),
-            ('RequireVisitStorage', 'VisitPosition', 'sub b00 ba0 b08 bf8',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 bb0 b1c;',
+             'let top := lit b00 ba0 b1c;', 'hPoint'),
+            ('RequireVisitStorage', 'VisitPosition', 'sub b00 bb0 b08 bf8',
              'sub b00 b20 b08 bf8', 'qFrame1'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 ba0 b1c;',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 bb0 b1c;',
              'let top := lit b00 b20 b1a;', 'hPoint'),
-            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 ba0 b1c;',
+            ('RequireVisitStorage', 'HeadPoints', 'let top := lit b00 bb0 b1c;',
              'let top := lit b00 b50 b1c;', 'hPoint'),
-            ('RequireVisitStorage', 'VisitPosition', 'add b50 b9f b00',
-             'add b50 b9f b08', 'qShifted22'),
+            ('RequireVisitStorage', 'VisitPosition', 'add b50 baf b00',
+             'add b50 baf b08', 'qShifted22'),
         ])
 
     def test_trap_execution(self):

@@ -296,7 +296,7 @@ FILENAME==ARGV[4] {
 }
 END {
     if (bad) exit 1
-    if (!found || !ns || !nr || !np || nu!=263 || last>=ns || !nat(probes) || !probes) fail("incomplete inventory")
+    if (!found || !ns || !nr || !np || nu!=265 || last>=ns || !nat(probes) || !probes) fail("incomplete inventory")
     ip[ns]=end;after[last]=ns;id[nu+1]=ns
     for (j=1;j<=nr;j+=n) {
         x=row[j];n=1

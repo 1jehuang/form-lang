@@ -23,10 +23,11 @@ processors, alongside the positive feature checks. A zero process exit
 means the observations and expected refusals checked out; the JSON still
 reports `drop_in: false` and `physical_boot: false`.
 
-The installed Arch system also uses a writable Btrfs root. The Form disk
-path explicitly rejects `rw`; it imports a bounded tree into volatile
-memory. Direct disk boots can now stay up past the archive test deadline,
-but there is no general persistent writable root. A working VM does not
+The installed Arch system also uses a writable Btrfs root. The direct disk
+path still rejects `rw`; it imports a bounded tree into volatile memory.
+The [writable-root test](#writable-root-on-a-disposable-namespace) instead
+saves a small tree on a second virtual namespace. It needs an initramfs
+and cannot boot the installed system as writable. A working VM does not
 supply hardware support for the physical NVMe controller, Intel graphics,
 I²C touchpad, Wi-Fi, audio, suspend or multicore power management.
 
@@ -441,6 +442,51 @@ error with its matching exit status. A host error, unrelated rejection or
 timeout fails the check. This refusal is a blocker, not writable-root
 support. There is no remount of the installed filesystem or recovery test.
 
+## Writable root on a disposable namespace
+
+Run the [cold-boot test](../scripts/xps/test_volume_root.py) as an ordinary
+user. It generates its own media; it takes no disk path or device name.
+
+```sh
+python3 -B scripts/xps/test_volume_root.py
+```
+
+This is the initramfs path, not the direct-disk boot above. It uses the
+normal checked kernel and a single regular [guest /init](../scripts/xps/volume_root.c)
+owned by UID 0. Set the boot entry’s `options` to exactly
+`root=UUID=<filesystem-uuid> rootfstype=btrfs rw`. Use the nonzero,
+hyphenated filesystem UUID, not a partition identifier. Hex digits may be
+upper or lower case. The boot manager prepends `initrd=\initramfs-linux.img`
+and one space for the external initramfs. Do not repeat that token in
+`options`. The [request parser](../scripts/kernel/CowLoad.form) requires
+the resulting 94 bytes before the NUL, including that exact prefix.
+The [kernel](../scripts/kernel/CowCommit.form) checks
+both halves against the validated superblocks on the designated second
+NVMe namespace. An explicit request cannot fall back to a RAM root or to
+the two-bank format. Namespace 1 stays a snapshot.
+
+The [small Btrfs volume](#linux-readable-btrfs-volume) supplies the children
+of `/` instead of an additional mount at `/persist`. The archive supplies
+`/init`. The trees at `/dev`, `/proc`, `/run`, `/sys` and `/tmp` stay outside
+the snapshot. Disk records colliding with those paths or `/init` are
+refused, but a name like `/tmpfile` is a root child. File operations still
+use the in-memory tree. A successful `fsync` on the test file commits the
+bounded snapshot. The limits include 32 entries, one 16 KiB metadata leaf,
+2 MiB of non-inline data and 2,047 bytes per relative path. This is not a
+general Btrfs driver, a writable `@` subvolume or a long-running login boot.
+
+The guest checks mount identity, capacity and cross-filesystem rename
+refusals. It reverses a fresh marker from the disk, writes the answer
+below a directory, renames the open file to `/tmpfile` and synchronizes it.
+Both runs must return the exact probe output and status 7. A zero exit
+would automatically commit the volume again, masking a missing `fsync` or
+changing the disk on the cold read. Only one generation may be published.
+An independent Linux guest checks the filesystem and reads the exact
+inventory. A cold Form boot must read the reply, lose the volatile file
+and leave every disk byte unchanged. Bad options, mismatched UUID halves,
+wrong media, archive overlays and reserved names must fail before `/init`
+without changing the disk.
+
 ## Persistence on a disposable second namespace
 
 To test storage separately, as an ordinary user:
@@ -756,8 +802,8 @@ arbitrary node generated. This avoids repeating all five fields in the
 the proof job size limit or dropping a proof.
 
 The [loaded-image proof](../scripts/kernel/machine/BindLoaded.form) checks
-all 5,024 read-only bytes in this build. After a 51-byte prefix it splits
-the remaining copy into two adjacent ranges of 2,486 and 2,487 bytes.
+all 5,120 read-only bytes in this build. After a 51-byte prefix it splits
+the remaining 5,069 bytes into adjacent ranges of 2,534 and 2,535 bytes.
 The [instruction grammar](../scripts/kernel/access/Grammar.awk) names the
 suffix at adjacent calls within a page so that its remaining instruction
 count can be checked separately. Form still checks the complete quoted

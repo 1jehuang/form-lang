@@ -1,0 +1,60 @@
+import Words
+
+def PVrPack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (dst path n : V) : R :=
+  lt n (lit 0x2) (ret (lit 0x0)) (
+  lt (lit 0x800) n (ret (lit 0x0)) (
+  read8 path (lit 0x0) (fun (x : V) =>
+  eq x (lit 0x2f)
+    (write64 dst (lit 0x0) (lit 0x747369737265702f)
+      (ckCopy (plus dst (lit 0x8)) path (plus n (lit 0x1)) (fun (ignored : V) => ret (lit 0x1))))
+    (ret (lit 0x0)))))
+
+# Conditional safety under branch, memory and monotone size arithmetic rules.
+def VrPackLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (dst path n : V)
+    (Safe : R -> Prop) (le : V -> V -> Prop)
+    (lower : forall (r : R), (le (lit 0x2) n -> Safe r) -> Safe (lt n (lit 0x2) (ret (lit 0x0)) r))
+    (upper : forall (r : R), (le n (lit 0x800) -> Safe r) -> Safe (lt (lit 0x800) n (ret (lit 0x0)) r))
+    (load : forall (k : V -> R), le (lit 0x2) n -> Safe (k (lit 0x2f)) -> Safe (read8 path (lit 0x0) (fun (x : V) => eq x (lit 0x2f) (k x) (ret (lit 0x0)))))
+    (prefix : forall (r : R), Safe r -> Safe (write64 dst (lit 0x0) (lit 0x747369737265702f) r))
+    (mono : forall (a b c : V), le a b -> le (plus a c) (plus b c))
+    (trans : forall (a b c : V), le a b -> le b c -> le a c)
+    (room : le (plus (plus (lit 0x800) (lit 0x1)) (lit 0x8)) (lit 0x1000))
+    (copy : le (plus (plus n (lit 0x1)) (lit 0x8)) (lit 0x1000) -> Safe (ckCopy (plus dst (lit 0x8)) path (plus n (lit 0x1)) (fun (ignored : V) => ret (lit 0x1)))),
+  Safe (PVrPack V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ckCopy dst path n)
+
+theorem VrPackChecked : VrPackLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ckCopy : V -> V -> V -> (V -> R) -> R)
+    (dst path n : V)
+    (Safe : R -> Prop) (le : V -> V -> Prop)
+    (lower : forall (r : R), (le (lit 0x2) n -> Safe r) -> Safe (lt n (lit 0x2) (ret (lit 0x0)) r))
+    (upper : forall (r : R), (le n (lit 0x800) -> Safe r) -> Safe (lt (lit 0x800) n (ret (lit 0x0)) r))
+    (load : forall (k : V -> R), le (lit 0x2) n -> Safe (k (lit 0x2f)) -> Safe (read8 path (lit 0x0) (fun (x : V) => eq x (lit 0x2f) (k x) (ret (lit 0x0)))))
+    (prefix : forall (r : R), Safe r -> Safe (write64 dst (lit 0x0) (lit 0x747369737265702f) r))
+    (mono : forall (a b c : V), le a b -> le (plus a c) (plus b c))
+    (trans : forall (a b c : V), le a b -> le b c -> le a c)
+    (room : le (plus (plus (lit 0x800) (lit 0x1)) (lit 0x8)) (lit 0x1000))
+    (copy : le (plus (plus n (lit 0x1)) (lit 0x8)) (lit 0x1000) -> Safe (ckCopy (plus dst (lit 0x8)) path (plus n (lit 0x1)) (fun (ignored : V) => ret (lit 0x1)))) =>
+  lower (lt (lit 0x800) n (ret (lit 0x0)) (read8 path (lit 0x0) (fun (x : V) => eq x (lit 0x2f) (write64 dst (lit 0x0) (lit 0x747369737265702f) (ckCopy (plus dst (lit 0x8)) path (plus n (lit 0x1)) (fun (ignored : V) => ret (lit 0x1)))) (ret (lit 0x0)))))
+  (fun (lo : le (lit 0x2) n) =>
+  upper (read8 path (lit 0x0) (fun (x : V) => eq x (lit 0x2f) (write64 dst (lit 0x0) (lit 0x747369737265702f) (ckCopy (plus dst (lit 0x8)) path (plus n (lit 0x1)) (fun (ignored : V) => ret (lit 0x1)))) (ret (lit 0x0))))
+  (fun (hi : le n (lit 0x800)) =>
+  load (fun (x : V) => (write64 dst (lit 0x0) (lit 0x747369737265702f) (ckCopy (plus dst (lit 0x8)) path (plus n (lit 0x1)) (fun (ignored : V) => ret (lit 0x1))))) lo (
+  prefix (ckCopy (plus dst (lit 0x8)) path (plus n (lit 0x1)) (fun (ignored : V) => ret (lit 0x1))) (copy (
+  trans (plus (plus n (lit 0x1)) (lit 0x8)) (plus (plus (lit 0x800) (lit 0x1)) (lit 0x8)) (lit 0x1000)
+    (mono (plus n (lit 0x1)) (plus (lit 0x800) (lit 0x1)) (lit 0x8) (mono n (lit 0x800) (lit 0x1) hi)) room)))))

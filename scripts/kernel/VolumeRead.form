@@ -1,6 +1,5 @@
 import RestoreLaw
 import VolumeReadFlow
-import VolumeSlot
 import VolumeOrigin
 
 import PvBankPlan
@@ -74,7 +73,7 @@ ok = call nsLen data
 if ok != size goto bad
 cap = 1
 insert:
-node = call nsAdd path mode data size cap
+node = call nsImport path mode data size cap
 if node == 0 goto bad
 # volumeShape has validated the private header. Strip both relay
 # lanes before copying timestamps into the live stamp pool.
@@ -181,7 +180,7 @@ base = load64 base
 if base == 0 goto done
 if path == 0 goto mark
 root = addr nsPersist
-hit = call nsInside root path
+hit = call nsKind root path
 if hit != 1 goto done
 mark:
 index = number - 1
@@ -240,6 +239,8 @@ store64 live 0
 origins = addr nsOrigins
 store64 origins 0
 total = call devVolume 1 0 0 0 0
+node = call vrSelect total
+if node == 0 goto bad
 err = 0 -% 19
 if total == err goto done
 err = 0 -% 38
@@ -247,9 +248,11 @@ if total == err goto done
 if total > 67108864 goto bad
 ok = call vmMap
 if ok == 0 goto bad
+if node == 2 goto mounted
 root = addr volumeRoot
 node = call nsAdd root 0x41ed 0 0 0
 if node == 0 goto bad
+mounted:
 s = addr nsState
 first = load64 s 8
 store64 s first 40
@@ -579,50 +582,4 @@ return ok
 bad:
 ok = 0 -% 5
 return ok
-end
-
-# Serialized mounted-root caller has validated parent, mode and flags.
-# Unused rows and fresh allocations are zero. No namespace hash insertion.
-proc vuSlot num flags mode
-local s n base offset entry slab node data meta grant err
-s = addr nsState
-n = load64 s 8
-if n >= 65536 goto full
-base = load64 s
-offset = n & 0xffc0
-offset = offset >> 3
-entry = base + offset
-slab = load64 entry
-if slab != 0 goto ready
-slab = call kAlloc 4096
-if slab == 0 goto exhausted
-store64 entry slab
-ready:
-offset = n & 63
-offset = offset * 64
-node = slab + offset
-data = call kAlloc 4096
-if data == 0 goto exhausted
-meta = call kAlloc 64
-if meta == 0 goto exhausted
-n = n + 1
-grant = flags & 128
-grant = grant ^ 128
-store64 meta grant
-store64 node data 8
-store64 node 4096 24
-store64 node mode 32
-store64 node n 40
-store64 node meta 56
-store64 s n 8
-call nsOrigin n 0
-flags = flags | 0x8000
-err = call fdInstall num node flags 0
-return err
-full:
-err = 0 -% 28
-return err
-exhausted:
-err = 0 -% 12
-return err
 end

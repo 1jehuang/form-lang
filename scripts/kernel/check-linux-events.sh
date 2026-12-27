@@ -28,7 +28,7 @@ while read -r names digest; do pin[$names]=$digest; done <<'PINS'
 AccountProbe 25d65b84a423e05409a1e7f6754ed4ff43a8b523b23c780e4519ef000d7fbb11
 AlarmProbe b49fd95855d8b650b0a752c6fd5bf9188c15fdbacd497d7626383ee8bdc0c953
 Bench ba860f97f4a2cabbb328749be734aff94cfc2abc035b6b0af9550cb430f3ca59
-BuildHost,Build baeaa4e4626024892e2d2aec19d57bc89d8a1ccf3ae849219208604832e46dde
+BuildHost,Build d2fec7d93690bec588c7d1399451a4cf6e4d1d6bc0b257054bf62c969d1925dd
 BuildBench b0d9017b062daf890159f3f686ebe5e5d48ee45fd5ee7ddd4241fd7a6161be38
 ByteLockProbe 6a03328f9ddd78a9b99336ec4f8cc0a7fc6943edb206450a356ef81bb9fba870
 ClockProbe b903cd6f592afa215863cdbd8304f9c30f813b1a222dcd64e5c426c306eabb07
@@ -39,7 +39,7 @@ DemandProbe 2c792dfd58440a7563303b704fda882f56d6382872caa41a6ce488a7d02935ab
 EofProbe 7d08ec860b0cdbc040d985bd984c53901b1947d503ed32286eddadfae3425a0a
 FaultProbe 82418e84541cd25eb802a5a7af91d29ae06f78906183836a9f3290d0c774f1d5
 ForkProbe 79ee411af5764017db2c83bf156ab8b871c788c1a1f93edf9d367fd61cca1f92
-Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,HostFilter,PeerBoot,Vault,BankVolume,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource 4c346a745387526c8d491eda8b1d354f7a21927afd819552c1f53d19d221afce
+Run,RunOptions,Bind,Tree,Watch,Monitor,Rtc,Console,Burst,Stream,Relay,Vcpu,Seal,Pack,BankMatch,BankCut,BankClean,BankHost,PortProbe,PortReceive,PortQueue,PortDrive,Port,PortCount,BankMap,BankCpu,BankTurn,BankIO,BankDrive,HostFilter,PeerBoot,Vault,BankVolume,Egress,HostFork,PeerWorker,PeerReturn,PeerFloat,Portal,Peer,Policy,PeerSites,ImageSource 308b688a8235861899504938c030282ecb0c31b52e401834265ea3b0784467c5
 GuardProbe 912f350e4d57ef5cb50484dd94af5aad82e678b931d41b5a554ae94d332cdce1
 LeafProbe 726e1c414a54d145cd1d9096f7d475bfcb559f99578fa33fa5370e3cf683d3c8
 LoopProbe 0e00d5d08af1e95d7f3ad15a24c2812b90bd9ae63733b0f64a508423615c78e8
@@ -75,7 +75,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == 41fcee50a94ead8c7491f3827f49da6338167b362febb5e4298d7745e3288db2 ]] ||
+    [[ ${manifest%% *} == 992b09f713a6e9ca2967b04fa3d4f3174d9aed46db34ef1173b451ddecbbb9ed ]] ||
         { echo 'LinuxEvents: launcher.sha256 differs from its reviewed pin' >&2; exit 1; }
     while read -r sum path; do
         name=${path##*/}

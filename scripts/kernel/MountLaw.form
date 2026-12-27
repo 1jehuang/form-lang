@@ -643,7 +643,7 @@ def LMI2 : Prop :=
     (strings : V -> V -> V -> V -> R)
     (append : V -> V -> V -> V -> V -> V -> V -> R)
     (finish : V -> V -> R)
-    (mtResult frame want id p : V)
+    (mtResult volumeLive frame want id p : V)
     (S : R -> Prop) (Chosen Child Parent : Prop)
     (asked : forall (r : R), (Chosen -> S r) -> S (eq (band want (lit 0x2)) (lit 0x0) (ns frame want id p) r))
     (ids : forall (r : R), Chosen -> S r -> S (write64 p (lit 0x28) id (write64 p (lit 0x30) (lit 0x80000001) r)))
@@ -653,7 +653,7 @@ def LMI2 : Prop :=
     (ordinary : Parent -> S (write32 p (lit 0x38) (lit 0x1) (write64 p (lit 0x40) (lit 0x10) (ns frame want id p)))),
     S (JMS5m V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      kZero mtCopy mtExtra mtPeer mtText mount ns supported strings append finish mtResult frame want id p)
+      kZero mtCopy mtExtra mtPeer mtText mount ns supported strings append finish mtResult volumeLive frame want id p)
 
 theorem MtIdentity : LMI2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -672,7 +672,7 @@ theorem MtIdentity : LMI2 :=
     (strings : V -> V -> V -> V -> R)
     (append : V -> V -> V -> V -> V -> V -> V -> R)
     (finish : V -> V -> R)
-    (mtResult frame want id p : V)
+    (mtResult volumeLive frame want id p : V)
     (S : R -> Prop) (Chosen Child Parent : Prop)
     (asked : forall (r : R), (Chosen -> S r) -> S (eq (band want (lit 0x2)) (lit 0x0) (ns frame want id p) r))
     (ids : forall (r : R), Chosen -> S r -> S (write64 p (lit 0x28) id (write64 p (lit 0x30) (lit 0x80000001) r)))
@@ -1420,12 +1420,12 @@ def LME3 : Prop :=
     (strings : V -> V -> V -> V -> R)
     (append : V -> V -> V -> V -> V -> V -> V -> R)
     (finish : V -> V -> R)
-    (mtResult frame want id : V)
+    (mtResult volumeLive frame want id : V)
     (S : R -> Prop) (extended : forall (a b : R), S a -> S (lt (lit 0x80000002) id a b))
     (describe : S (mtExtra frame want id mtResult ret)),
     S (PMS8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      kZero mtCopy mtExtra mtPeer mtText mount ns supported strings append finish mtResult frame want id)
+      kZero mtCopy mtExtra mtPeer mtText mount ns supported strings append finish mtResult volumeLive frame want id)
 
 theorem MtExtended : LME3 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -1444,12 +1444,15 @@ theorem MtExtended : LME3 :=
     (strings : V -> V -> V -> V -> R)
     (append : V -> V -> V -> V -> V -> V -> V -> R)
     (finish : V -> V -> R)
-    (mtResult frame want id : V)
+    (mtResult volumeLive frame want id : V)
     (S : R -> Prop) (extended : forall (a b : R), S a -> S (lt (lit 0x80000002) id a b))
     (describe : S (mtExtra frame want id mtResult ret)) =>
     let p := mtResult;
     let next := mount frame want id p;
-    let tmpfs := write32 p (lit 0x14) (lit 0x1) (write64 p (lit 0x18) (lit 0x1021994) next);
+    let backing := (read64 volumeLive (lit 0x8) (fun (shift : V) => eq shift (lit 0x0)
+      (write64 p (lit 0x18) (lit 0x1021994) next)
+      (write64 p (lit 0x18) (lit 0x9123683e) next)));
+    let tmpfs := write32 p (lit 0x14) (lit 0x1) backing;
     let proc := write32 p (lit 0x14) (lit 0x2) (write64 p (lit 0x18) (lit 0x9fa0)
       (write32 p (lit 0x20) (lit 0x1) next));
     let details := eq (band want (lit 0x1)) (lit 0x0) next (eq id (lit 0x80000002) proc tmpfs);
@@ -1688,7 +1691,7 @@ theorem MtSupport : LMS7 :=
     let next := mtCopy frame p ret;
     request next (write64 p (lit 0x90) (lit 0x1047) next) pass (fun (q : Asked) => field next q pass)
 
-# A live restore, an origin map and the boot UID are all necessary.
+# A live restore, an origin map, boot UID and child view are all necessary.
 def MtAttachedLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -1697,14 +1700,16 @@ def MtAttachedLaw : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (imageUid : (V -> R) -> R)
     (volumeLive nsOrigins : V)
-    (S : R -> Prop) (state table uid : V) (Live Ready Root : Prop)
+    (S : R -> Prop) (state table uid shift : V) (Live Ready Root Child : Prop)
     (get : forall (k : V -> R), S (k state) -> S (read64 volumeLive (lit 0x0) k))
     (active : forall (b : R), (Live -> S b) -> S (eq state (lit 0x1) b (ret (lit 0x0))))
     (lookup : forall (k : V -> R), Live -> S (k table) -> S (read64 nsOrigins (lit 0x0) k))
     (present : forall (b : R), (Ready -> S b) -> S (eq table (lit 0x0) (ret (lit 0x0)) b))
     (owner : forall (k : V -> R), Ready -> S (k uid) -> S (imageUid k))
     (check : forall (b : R), (Root -> S b) -> S (eq uid (lit 0x0) b (ret (lit 0x0))))
-    (publish : Live -> Ready -> Root -> S (ret (lit 0x1))),
+    (view : forall (k : V -> R), Root -> S (k shift) -> S (read64 volumeLive (lit 0x8) k))
+    (child : forall (b : R), (Child -> S b) -> S (eq shift (lit 0x0) b (ret (lit 0x0))))
+    (publish : Live -> Ready -> Root -> Child -> S (ret (lit 0x1))),
     S (PMtAttached V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
       imageUid volumeLive nsOrigins)
@@ -1717,23 +1722,28 @@ theorem MtAttached : MtAttachedLaw :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (imageUid : (V -> R) -> R)
     (volumeLive nsOrigins : V)
-    (S : R -> Prop) (state table uid : V) (Live Ready Root : Prop)
+    (S : R -> Prop) (state table uid shift : V) (Live Ready Root Child : Prop)
     (get : forall (k : V -> R), S (k state) -> S (read64 volumeLive (lit 0x0) k))
     (active : forall (b : R), (Live -> S b) -> S (eq state (lit 0x1) b (ret (lit 0x0))))
     (lookup : forall (k : V -> R), Live -> S (k table) -> S (read64 nsOrigins (lit 0x0) k))
     (present : forall (b : R), (Ready -> S b) -> S (eq table (lit 0x0) (ret (lit 0x0)) b))
     (owner : forall (k : V -> R), Ready -> S (k uid) -> S (imageUid k))
     (check : forall (b : R), (Root -> S b) -> S (eq uid (lit 0x0) b (ret (lit 0x0))))
-    (publish : Live -> Ready -> Root -> S (ret (lit 0x1))) =>
+    (view : forall (k : V -> R), Root -> S (k shift) -> S (read64 volumeLive (lit 0x8) k))
+    (child : forall (b : R), (Child -> S b) -> S (eq shift (lit 0x0) b (ret (lit 0x0))))
+    (publish : Live -> Ready -> Root -> Child -> S (ret (lit 0x1))) =>
     let z := lit 0x0;
     let one := lit 0x1;
     let no := ret z;
-    let grant := fun (u : V) => eq u z (ret one) no;
+    let test := fun (s : V) => eq s z (ret one) no;
+    let hidden := read64 volumeLive (lit 0x8) test;
+    let grant := fun (u : V) => eq u z hidden no;
     let load := fun (m : V) => eq m z no (imageUid grant);
     let find := read64 nsOrigins z load;
     get (fun (x : V) => eq x one find no) (active find (fun (a : Live) =>
       lookup load a (present (imageUid grant) (fun (b : Ready) =>
-        owner grant b (check (ret one) (publish a b))))))
+        owner grant b (check hidden (fun (c : Root) =>
+          view test c (child (ret one) (publish a b c))))))))
 
 # In particular, the separator read needs both longer span and restart.
 def MtBoundaryLaw : Prop :=

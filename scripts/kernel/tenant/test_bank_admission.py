@@ -358,13 +358,15 @@ class Admission(unittest.TestCase):
             ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
              '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
             ('BankMapCore', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
-            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x237000) (plus ram start)', None),
-            ('BankMapCore', 'let split := lit 0x17f000;', 'let split := lit 0x17e000;', None),
-            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x239000) (plus ram start)', None),
-            ('BankMapCore', 'let split := lit 0x17f000;', 'let split := lit 0x17c000;', None),
-            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x23a000) (plus ram start)', None),
-            ('BankMapCore', 'let split := lit 0x17f000;', 'let split := lit 0x17b000;', None),
-            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x236000) (plus ram z)', None),
+            ('BankMapCore', '(lit 0x235000) (plus ram start)', '(lit 0x236000) (plus ram start)', None),
+            ('BankMapCore', 'let split := lit 0x180000;', 'let split := lit 0x17f000;', None),
+            ('BankMapCore', '(lit 0x235000) (plus ram start)', '(lit 0x237000) (plus ram start)', None),
+            ('BankMapCore', 'let split := lit 0x180000;', 'let split := lit 0x17e000;', None),
+            ('BankMapCore', '(lit 0x235000) (plus ram start)', '(lit 0x239000) (plus ram start)', None),
+            ('BankMapCore', 'let split := lit 0x180000;', 'let split := lit 0x17c000;', None),
+            ('BankMapCore', '(lit 0x235000) (plus ram start)', '(lit 0x23a000) (plus ram start)', None),
+            ('BankMapCore', 'let split := lit 0x180000;', 'let split := lit 0x17b000;', None),
+            ('BankMapCore', '(lit 0x235000) (plus ram start)', '(lit 0x235000) (plus ram z)', None),
         ]:
             with self.subTest(mutation=new):
                 src = self.fresh() / 'src'
@@ -419,11 +421,12 @@ class Admission(unittest.TestCase):
         # Every stage of the owner exchange and reset is checked in both runs.
         for module, law, edits in [
             ('BankCpuFlow.form', 'bankExchangePair', [
-                ('(check (lit 0x181000) load)', '(check (lit 0x180000) load)'),
-                ('(check (lit 0x181000) load)', '(check (lit 0x17e000) load)'),
-                ('(check (lit 0x181000) load)', '(check (lit 0x17d000) load)'),
-                ('(check (lit 0x181000) load)', '(fun (v : V) => load)'),
-                ('(check (lit 0x181000) load)', '(check (lit 0x16f000) load)'),
+                ('(check (lit 0x182000) load)', '(check (lit 0x181000) load)'),
+                ('(check (lit 0x182000) load)', '(check (lit 0x180000) load)'),
+                ('(check (lit 0x182000) load)', '(check (lit 0x17e000) load)'),
+                ('(check (lit 0x182000) load)', '(check (lit 0x17d000) load)'),
+                ('(check (lit 0x182000) load)', '(fun (v : V) => load)'),
+                ('(check (lit 0x182000) load)', '(check (lit 0x16f000) load)'),
                 ('(switch (lit 0x18) segA segB one)', '(switch (lit 0x18) segB segA one)'),
                 ('(switch (lit 0x10) segB segA z)', '(switch (lit 0x10) segB segA one)'),
                 ('(check z publish)', '(check one publish)'),
@@ -596,9 +599,11 @@ class Admission(unittest.TestCase):
         turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
         volume = ('(same cmd (lit 0xf1200000) -> BVCWorld V S lit plus (bxGet V S plus view) '
                   '(bxPut V S plus poke) disk same less mine other stable volA volB who '
-                  '(plus base (lit 0x3b5000))) -> ')
+                  '(plus base (lit 0x3b6000))) -> ')
         for name, source, old, new, root, law in [
-            ('pre-burst device', plan, '(lit bankDeviceOffset)', '(lit 0x333000)', runs, 'bhRoute'),
+            ('pre-root device', plan, '(lit bankDeviceOffset)', '(lit 0x3b5000)', runs, 'bhRoute'),
+            ('pre-burst device', plan, '(lit bankDeviceOffset)', '(lit 0x334000)', runs, 'bhRoute'),
+            ('common device', plan, '(lit bankDeviceOffset)', '(lit 0x333000)', runs, 'bhRoute'),
             ('pre-stamp device', plan, '(lit bankDeviceOffset)', '(lit 0x332000)', runs, 'bhRoute'),
             ('previous device', plan, '(lit bankDeviceOffset)', '(lit 0x32f000)', runs, 'bhRoute'),
             ('pre-high device', plan, '(lit bankDeviceOffset)', '(lit 0x32e000)', runs, 'bhRoute'),
@@ -664,9 +669,9 @@ class Admission(unittest.TestCase):
                     bad=f'declaration {law} failed type checking')
 
     def test_running_accounts_reject_stale_device_records(self):
-        # mdAskLit keeps bits 0..6 and 15. Aliases of 0x3b5000:
-        # 0x333000, 0x332000, 0x2f6000.
-        # Pin full addresses in the premise, implementation and model.
+        # mdAskLit keeps bits 0..6 and 15. 0x3b5000, 0x334000 and 0x2f6000 alias
+        # 0x3b6000 in this quotient. Pin the complete addresses at
+        # the premise, implementation and both model sites independently.
         for source, prefix, count in [
             ('BankAcceptGoal', 'APRecord V lit same less val (plus base (lit ', 1),
             ('BankAcceptRoot', 'let box := plus base (lit ', 1),
@@ -674,8 +679,8 @@ class Admission(unittest.TestCase):
         ]:
             with self.subTest(source=source):
                 text = (self.src / (source + '.form')).read_text()
-                self.assertEqual(text.count(prefix + '0x3b5000)'), count)
-                for stale in ('0x333000', '0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
+                self.assertEqual(text.count(prefix + '0x3b6000)'), count)
+                for stale in ('0x3b5000', '0x334000', '0x333000', '0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
                     self.assertNotIn(prefix + stale + ')', text)
 
     def test_running_accounts_answer_well_formed_requests(self):
@@ -723,12 +728,12 @@ class Admission(unittest.TestCase):
              'alloc (lit 0x8000)', 'GuestOpLaw.form'),
             ('origin flag', 'VolumeReadFlow.form', 'PVMMap', '(lit 0x60) (fun (flag',
              '(lit 0x68) (fun (flag', 'GuestOpLaw.form'),
-            ('mount op', 'VolumeReadFlow.form', 'PVM', 'cdevVolume (lit 0x1)',
-             'cdevVolume (lit 0x0)', 'GuestOpLaw.form'),
+            ('mount op', 'VolumeReadFlow.form', 'PVM', 'cdevVolume one z z z z',
+             'cdevVolume z z z z z', 'GuestOpLaw.form'),
             ('mount origin reset', 'VolumeReadFlow.form', 'PVM', 'let bad := write64 nsOrigins',
              'let bad := write64 volumeLive', 'GuestOpLaw.form'),
-            ('map readiness', 'VolumeReadFlow.form', 'PVM', 'eq mapped (lit 0x0) bad',
-             'eq mapped (lit 0x1) bad', 'GuestOpLaw.form'),
+            ('map readiness', 'VolumeReadFlow.form', 'PVM', 'cvmMap (fun (ok : V) => eq ok z bad',
+             'cvmMap (fun (ok : V) => eq ok one bad', 'GuestOpLaw.form'),
             ('sync op', 'VolumeWriteFlow.form', 'PVS3', 'cdevVolume (lit 0x3)',
              'cdevVolume (lit 0x0)', 'GuestOpLaw.form'),
             ('finish op', 'VolumeWriteFlow.form', 'PVF', 'cdevVolume (lit 0x5)',
@@ -923,32 +928,38 @@ class Admission(unittest.TestCase):
         for name, source, old, new, root, law in [
             ('word', plan, 'let ready := write64 s (lit 0x48) one (ret one)',
              'let ready := write64 s (lit 0x8) one (ret one)', state, 'bankSeedPair'),
-            ('pre-stamp globals', plan, 'copy blank (plus a (lit 0x17f000))',
+            ('pre-root globals', plan, 'copy blank (plus a (lit 0x180000))',
+             'copy blank (plus a (lit 0x17f000))', state, 'bankSeedPair'),
+            ('pre-root arena', plan, 'let low := lit 0x1cb000',
+             'let low := lit 0x1ca000', state, 'bankSeedPair'),
+            ('pre-root extent', plan, 'base (lit 0x235000)',
+             'base (lit 0x236000)', state, 'bankSeedPair'),
+            ('pre-stamp globals', plan, 'copy blank (plus a (lit 0x180000))',
              'copy blank (plus a (lit 0x17e000))', state, 'bankSeedPair'),
-            ('pre-stamp arena', plan, 'let low := lit 0x1ca000',
+            ('pre-stamp arena', plan, 'let low := lit 0x1cb000',
              'let low := lit 0x1c9000', state, 'bankSeedPair'),
-            ('pre-stamp extent', plan, 'base (lit 0x236000)',
+            ('pre-stamp extent', plan, 'base (lit 0x235000)',
              'base (lit 0x237000)', state, 'bankSeedPair'),
-            ('previous globals', plan, 'copy blank (plus a (lit 0x17f000))',
+            ('previous globals', plan, 'copy blank (plus a (lit 0x180000))',
              'copy blank (plus a (lit 0x17c000))', state, 'bankSeedPair'),
-            ('previous arena', plan, 'let low := lit 0x1ca000',
+            ('previous arena', plan, 'let low := lit 0x1cb000',
              'let low := lit 0x1c7000', state, 'bankSeedPair'),
-            ('previous extent', plan, 'base (lit 0x236000)',
+            ('previous extent', plan, 'base (lit 0x235000)',
              'base (lit 0x239000)', state, 'bankSeedPair'),
-            ('pre-high globals', plan, 'copy blank (plus a (lit 0x17f000))',
+            ('pre-high globals', plan, 'copy blank (plus a (lit 0x180000))',
              'copy blank (plus a (lit 0x17b000))', state, 'bankSeedPair'),
-            ('pre-high arena', plan, 'let low := lit 0x1ca000',
+            ('pre-high arena', plan, 'let low := lit 0x1cb000',
              'let low := lit 0x1c6000', state, 'bankSeedPair'),
-            ('pre-high extent', plan, 'base (lit 0x236000)',
+            ('pre-high extent', plan, 'base (lit 0x235000)',
              'base (lit 0x23a000)', state, 'bankSeedPair'),
-            ('globals', plan, 'copy blank (plus a (lit 0x17f000))',
+            ('globals', plan, 'copy blank (plus a (lit 0x180000))',
              'copy blank (plus a (lit 0x16d000))', state, 'bankSeedPair'),
-            ('arena', plan, 'let low := lit 0x1ca000',
+            ('arena', plan, 'let low := lit 0x1cb000',
              'let low := lit 0x1b8000', state, 'bankSeedPair'),
-            ('extent', plan, 'base (lit 0x236000)',
+            ('extent', plan, 'base (lit 0x235000)',
              'base (lit 0x248000)', state, 'bankSeedPair'),
-            ('peer', plan, 'copy blank (plus a (lit 0x17f000))',
-             'copy blank (plus b (lit 0x17f000))', state, 'bankSeedPair'),
+            ('peer', plan, 'copy blank (plus a (lit 0x180000))',
+             'copy blank (plus b (lit 0x180000))', state, 'bankSeedPair'),
             ('length', plan, '(sat endp limit) (fun (x : V) => selectors)',
              'top (fun (x : V) => selectors)', state, 'bankSeedPair'),
             ('stop', plan, 'stop cpu run regs (check one (read64 base z image))',
@@ -993,11 +1004,14 @@ class Admission(unittest.TestCase):
         run(base, self.compiler, '--check', 'Linked.form')
         run(base, self.compiler, '--check', 'Storage.form')
         # Each saved link in the launcher's plan must be the linked guest's.
-        # 0x1c6ec0 is the scheduler frame of the layout before the last move.
-        for old, new in [('0x1c9ec0', '0x1c6ec0'), ('0x120780', '0x12072b'), ('0x120b9a', '0x120b45'),
-                         ('0x1c9f40', '0x1c9f50'), ('0x1ca000', '0x1c7000'), ('0x101780', '0x1004bd'),
-                         ('(lit 0x38) (lit 0x1c9ec0)', '(lit 0x30) (lit 0x1c9ec0)')]:
-            with self.subTest(link=old):
+        # Retain the former scheduler frame and stack limits as controls.
+        for old, new in [('0x1caec0', '0x1c9ec0'), ('0x1cb000', '0x1ca000'),
+                         ('0x1caec0', '0x1c6ec0'),
+                         ('0x120909', '0x120780'), ('0x120d23', '0x120b9a'),
+                         ('0x120909', '0x12072b'), ('0x120d23', '0x120b45'),
+                         ('0x1caf40', '0x1caf50'), ('0x1cb000', '0x1c7000'), ('0x101780', '0x1004bd'),
+                         ('(lit 0x38) (lit 0x1caec0)', '(lit 0x30) (lit 0x1caec0)')]:
+            with self.subTest(link=old, stale=new):
                 stale = self.fresh() / 'src'
                 shutil.copytree(base, stale)
                 change(stale / 'BankCutFlow.form', f'{old}', f'{new}')
@@ -1056,12 +1070,12 @@ class Admission(unittest.TestCase):
     def test_stale_device_record(self):
         # Reject all historical vault offsets even when the procedure and
         # plan agree and the modified source closures have been repinned.
-        for stale in ('0x333000', '0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
+        for stale in ('0x3b5000', '0x334000', '0x333000', '0x332000', '0x32f000', '0x32e000', '0x2f6000', '0x2e8000'):
             with self.subTest(stale=stale):
                 src = self.fresh() / 'src'
                 shutil.copytree(self.src, src)
-                change(src / 'BankIO.form', 'box = base + 0x3b5000', f'box = base + {stale}')
-                change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x3b5000',
+                change(src / 'BankIO.form', 'box = base + 0x3b6000', f'box = base + {stale}')
+                change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x3b6000',
                        f'bankDeviceOffset : W64 := {stale}')
                 run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form',
                     bad='declaration bankRequestRoute failed type checking')
@@ -1070,11 +1084,13 @@ class Admission(unittest.TestCase):
                 run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
 
     def test_stale_volume_model(self):
-        # mdLit keeps bits 0..6 and 13. Aliases of 0x3b5000: 0x2e8000.
-        # Pin every full literal. 0x333000 differs in bit 13 and must break mdVolume.
+        # mdLit keeps bits 0..6 and 13. 0x333000 and 0x2f6000 alias
+        # 0x3b6000. Pin all spellings and mutate bit 13 for mdVolume.
         for module, count in (('ModelAsk', 1), ('ModelMail', 11), ('ModelSides', 4)):
             text = (self.src / (module + '.form')).read_text()
-            self.assertEqual(text.count('mdLit 0x3b5000)'), count, module)
+            self.assertEqual(text.count('mdLit 0x3b6000)'), count, module)
+            self.assertNotIn('mdLit 0x3b5000', text, module)
+            self.assertNotIn('mdLit 0x334000', text, module)
             self.assertNotIn('mdLit 0x333000', text, module)
             self.assertNotIn('mdLit 0x332000', text, module)
             self.assertNotIn('mdLit 0x32f000', text, module)
@@ -1084,8 +1100,8 @@ class Admission(unittest.TestCase):
         run(self.src, self.compiler, '--check', 'ModelMail.form')
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
-        change(src / 'ModelMail.form', 'let b := mdPlus base (mdLit 0x3b5000);',
-               'let b := mdPlus base (mdLit 0x333000);')
+        change(src / 'ModelMail.form', 'let b := mdPlus base (mdLit 0x3b6000);',
+               'let b := mdPlus base (mdLit 0x2e8000);')
         run(src, self.compiler, '--check', 'ModelMail.form', bad='declaration mdVolume failed type checking')
 
     def test_storage(self):

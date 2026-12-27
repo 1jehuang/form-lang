@@ -23,6 +23,7 @@ def PNM4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (slot : V -> (V -> R) -> R)
     (volume : V -> (V -> R) -> R)
     (blocked move : V -> V -> (V -> R) -> R)
+    (cost : V -> (V -> R) -> R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (state node dest flags : V) : R :=
@@ -56,6 +57,7 @@ def JNMp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (slot : V -> (V -> R) -> R)
     (volume : V -> (V -> R) -> R)
     (blocked move : V -> V -> (V -> R) -> R)
+    (cost : V -> (V -> R) -> R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (state node dest old data limit target : V) : R :=
@@ -70,8 +72,8 @@ def JNMp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (slot old (fun (src : V) => slot dest (fun (dst : V) =>
       store src z (lit MoveOne) (store node z saved (store dst z node retire))))));
   eq data z tree (blocked node dest (fun (hit : V) => eq hit z
-    (length dest (fun (n : V) => lt (lit cawAbsolute) n
-      (volume node (fun (disk : V) => eq disk z save (fail 0x24))) save)) (fail 0x5f)))
+    (length dest (fun (len : V) => cost len (fun (n : V) => lt (lit cawAbsolute) n
+      (volume node (fun (disk : V) => eq disk z save (fail 0x24))) save))) (fail 0x5f)))
 
 # A null pool selects preflight. Count the terminating NUL for each replacement.
 # Only after allocation detach the victim and restart at record zero to publish.
@@ -92,6 +94,7 @@ def JNMs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (slot : V -> (V -> R) -> R)
     (volume : V -> (V -> R) -> R)
     (blocked move : V -> V -> (V -> R) -> R)
+    (cost : V -> (V -> R) -> R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (state node dest old limit target stem base pool bytes index : V) : R :=
@@ -108,8 +111,8 @@ def JNMs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let charge := fun (row : V) (size : V) =>
     let more := resume pool (plus bytes size) next;
     lt limit next (blocked row dest (fun (hit : V) => eq hit z
-      (lt (lit 0x1000) size (fail 0x24) (lt (lit cawNeed) size
-        (volume node (fun (disk : V) => eq disk z more (fail 0x24))) more)) (fail 0x5f))) (fail 0x1e);
+      (lt (lit 0x1000) size (fail 0x24) (cost size (fun (n : V) => lt (lit cawNeed) n
+        (volume node (fun (disk : V) => eq disk z more (fail 0x24))) more))) (fail 0x5f))) (fail 0x1e);
   let publish := fun (row : V) => fun (name : V) => fun (size : V) =>
     let suffix := plus pool base;
     slot name (fun (src : V) => store src z one
@@ -128,12 +131,13 @@ def JNMs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # eligibility and stable queries. Trap allocation, mutation, slot lookup
 # and notification. Both destination tests use the moving inode's origin.
 # The record scan charges base + suffix + NUL; a file's nsLen excludes it.
+# The hidden prefix counts for the on-disk bound only, never for the allocation.
 def MovePathLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (state node dest old data limit target stem base bytes index : V)
+    (state node dest old data limit target stem base bytes index prefix : V)
     (row name size origin : V -> V) (member : V -> V -> V) (trap : R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -141,7 +145,7 @@ def MovePathLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   (let z := lit 0x0;
     let one := lit 0x1;
     let err := fun (code : W64) => ret (wrap z (lit code));
-    let priced := fun (cap n : V) (ok : R) => lt cap n (eq (origin node) z ok (err 0x24)) ok;
+    let priced := fun (cap n : V) (ok : R) => lt cap (plus n prefix) (eq (origin node) z ok (err 0x24)) ok;
     let start := scan node dest old limit target (size old) (size dest) z z z;
     let tree := eq (member old dest) z start (err 0x16);
     let single := priced (lit 0x808) (size dest) trap;
@@ -166,7 +170,8 @@ def MovePathLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (v : V) (k : V -> R) => k (origin v))
-      (fun (v d : V) (k : V -> R) => k (lit 0x0)) (fun (v p : V) (k : V -> R) => trap) prepare scan state node dest old data limit target))
+      (fun (v d : V) (k : V -> R) => k (lit 0x0)) (fun (v p : V) (k : V -> R) => trap)
+      (fun (n : V) (k : V -> R) => k (plus n prefix)) prepare scan state node dest old data limit target))
     (Q (JNMs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
       (fun (p off : V) (k : V -> R) => k (name p)) write8 write16 write32
       (fun (p off value : V) (next : R) => trap)
@@ -177,14 +182,15 @@ def MovePathLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (v : V) (k : V -> R) => k (origin v))
-      (fun (v d : V) (k : V -> R) => k (lit 0x0)) (fun (v p : V) (k : V -> R) => trap) prepare scan state node dest old limit target stem base (lit 0x0) bytes index))
+      (fun (v d : V) (k : V -> R) => k (lit 0x0)) (fun (v p : V) (k : V -> R) => trap)
+      (fun (n : V) (k : V -> R) => k (plus n prefix)) prepare scan state node dest old limit target stem base (lit 0x0) bytes index))
 
 theorem MovePathChecked : MovePathLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (state node dest old data limit target stem base bytes index : V)
+    (state node dest old data limit target stem base bytes index prefix : V)
     (row name size origin : V -> V) (member : V -> V -> V) (trap : R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -192,7 +198,7 @@ theorem MovePathChecked : MovePathLaw := fun (V R : Type1) (lit : W64 -> V) (ret
     (holds : let z := lit 0x0;
     let one := lit 0x1;
     let err := fun (code : W64) => ret (wrap z (lit code));
-    let priced := fun (cap n : V) (ok : R) => lt cap n (eq (origin node) z ok (err 0x24)) ok;
+    let priced := fun (cap n : V) (ok : R) => lt cap (plus n prefix) (eq (origin node) z ok (err 0x24)) ok;
     let start := scan node dest old limit target (size old) (size dest) z z z;
     let tree := eq (member old dest) z start (err 0x16);
     let single := priced (lit 0x808) (size dest) trap;
@@ -219,7 +225,7 @@ def LSP5 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (state node dest old data limit target stem base bytes index : V)
+    (state node dest old data limit target stem base bytes index prefix : V)
     (row name size : V -> V) (member deny : V -> V -> V) (trap : R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -243,7 +249,8 @@ def LSP5 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (v : V) (k : V -> R) => trap)
-      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap) prepare scan state node dest old data limit target))
+      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap)
+      (fun (n : V) (k : V -> R) => k (plus n prefix)) prepare scan state node dest old data limit target))
     (P (JNMs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
       (fun (p off : V) (k : V -> R) => k (name p)) write8 write16 write32
       (fun (p off value : V) (next : R) => trap)
@@ -254,14 +261,15 @@ def LSP5 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (v : V) (k : V -> R) => trap)
-      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap) prepare scan state node dest old limit target stem base (lit 0x0) bytes index))
+      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap)
+      (fun (n : V) (k : V -> R) => k (plus n prefix)) prepare scan state node dest old limit target stem base (lit 0x0) bytes index))
 
 theorem SocketPreflightChecked : LSP5 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (state node dest old data limit target stem base bytes index : V)
+    (state node dest old data limit target stem base bytes index prefix : V)
     (row name size : V -> V) (member deny : V -> V -> V) (trap : R)
     (prepare : V -> V -> V -> V -> V -> V -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
@@ -282,8 +290,8 @@ theorem SocketPreflightChecked : LSP5 := fun (V R : Type1) (lit : W64 -> V) (ret
   let skip := scan node dest old limit target stem base z bytes next;
   let total := plus base (plus (sat (size (name (row index))) stem) (lit 0x1));
   let more := scan node dest old limit target stem base z (plus bytes total) next;
-  let charge := lt (lit 0x1000) total (err 0x24) (lt (lit 0x809) total trap more);
-  let single := lt (lit 0x808) (size dest) trap trap;
+  let charge := lt (lit 0x1000) total (err 0x24) (lt (lit 0x809) (plus total prefix) trap more);
+  let single := lt (lit 0x808) (plus (size dest) prefix) trap trap;
   let guard := eq (deny (row index) dest) z charge (err 0x5f);
   let check := lt limit next guard (err 0x1e);
   let step := eq z z check trap;
@@ -299,7 +307,8 @@ theorem SocketPreflightChecked : LSP5 := fun (V R : Type1) (lit : W64 -> V) (ret
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (v : V) (k : V -> R) => trap)
-      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap) prepare scan state node dest old data limit target))
+      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap)
+      (fun (n : V) (k : V -> R) => k (plus n prefix)) prepare scan state node dest old data limit target))
     (P (JNMs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
       (fun (p off : V) (k : V -> R) => k (name p)) write8 write16 write32
       (fun (p off value : V) (next : R) => trap)
@@ -310,7 +319,8 @@ theorem SocketPreflightChecked : LSP5 := fun (V R : Type1) (lit : W64 -> V) (ret
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (p : V) (k : V -> R) => trap) (fun (p : V) (k : V -> R) => trap)
       (fun (v : V) (k : V -> R) => trap)
-      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap) prepare scan state node dest old limit target stem base (lit 0x0) bytes index))
+      (fun (v d : V) (k : V -> R) => k (deny v d)) (fun (v p : V) (k : V -> R) => trap)
+      (fun (n : V) (k : V -> R) => k (plus n prefix)) prepare scan state node dest old limit target stem base (lit 0x0) bytes index))
     (file tree (eq (deny node dest) z single (err 0x5f)) (direct single (err 0x5f) refused))
     (live (eq z z trap trap) visit (named skip select (child skip step
       (first check trap (mutable guard (err 0x1e) (blocked charge (err 0x5f) refused))))))

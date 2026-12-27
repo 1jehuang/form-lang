@@ -30,10 +30,10 @@ ROOT_ERRORS = ('PCI slot', 'controller', 'namespace', 'GPT', 'Btrfs', 'file', 'q
                'persistent namespace')
 
 
-def _bls(d, image, initrd, *, display=False):
+def _bls(d, image, initrd, *, display=False, volume_root=None):
     # No disk-root fallback is possible here: partition two stays empty.
     _gpt(d / 'nvme.raw')
-    populate(d, image, initrd, display=display)
+    populate(d, image, initrd, display=display, volume_root=volume_root)
 
 
 def media(d, image, initrd):

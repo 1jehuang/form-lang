@@ -68,7 +68,8 @@ def reject(result, term):
 def source_cases(work, module, proc, cases):
     code = work / (module + '.form')
     body = code.read_text()
-    start = body.index('proc ' + proc + ' ')
+    # A zero-argument procedure ends immediately after its name.
+    start = re.search(r'(?m)^proc ' + re.escape(proc) + r'(?= |$)', body).start()
     end = body.index('\nend\n', start)
     for old, new, segment in cases:
         code.write_text(body[:start] + edit(body[start:end], old, new) + body[end:])

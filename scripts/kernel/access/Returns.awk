@@ -21,8 +21,8 @@ function pair(a,b,   m,x,y,k) {
 BEGIN {
     low[0]=845;  high[0]=989
     low[1]=992;  high[1]=5577
-    low[2]=8046; high[2]=101607
-    low[3]=102133
+    low[2]=8046; high[2]=101710
+    low[3]=102236
 }
 FILENAME==ARGV[1] && $1=="site" {
     if (NF!=10 || !nat($2) || $2!=ns++) fail("site order")

@@ -77,7 +77,7 @@ class AccessImage(unittest.TestCase):
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('installedOS applied at the same slabs', result.stdout)
-            self.assertIn('joinedOS applied at 38 launcher slabs and 263 guest slabs', result.stdout)
+            self.assertIn('joinedOS applied at 38 launcher slabs and 265 guest slabs', result.stdout)
             self.assertIn('mappedOS applied to the same launcher and guest; physical issue and tariff '
                           'histories through first refusal', result.stdout)
             self.assertIn('nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, '
@@ -276,11 +276,34 @@ class AccessImage(unittest.TestCase):
                 data = bytearray(original)
                 if offset is not None:
                     data[offset] ^= 1
-                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '524376'],
+                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '528472'],
                                                input=data, timeout=10)
                 proof = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
                 (self.root / 'ElfPayload.form').write_text(proof)
                 self._jt_check('ElfPayload', 'geHeaders' if offset is not None else None)
+                if offset is None:
+                    self._check_load_fields(original[52 + 32 + 16])
+
+    def _check_load_fields(self, size_byte):
+        # A correct decoded word is not enough: the little-endian byte
+        # witnesses also have to match this build's program headers.
+        for src in self.inputs():
+            shutil.copyfile(src, self.root / src.name)
+        table = (self.root / 'LiftTable.form').read_text()
+        before, marker, body = table.partition('(lahRead m (add ib54 ib10) ')
+        self.assertTrue(marker)
+        byte = f'(refl Nat ib{size_byte:02x})'
+        flip = f'(refl Nat ib{size_byte ^ 1:02x})'
+        self.assertIn(byte, body.split('theorem lahRow2 ')[0])
+        wrong = before + marker + body.replace(byte, flip, 1)
+        (self.root / 'WrongLoad.form').write_text(wrong)
+        for index, name in enumerate(('LiftTable', 'WrongLoad')):
+            (self.root / f'Evidence{index}.form').write_text(f'import {name}\n')
+            cmd = ['awk', '-v', 'root=provider', '-v', f'id={index}',
+                   '-v', 'required=lahRow0 lahRow1 lahRow2 lahRow3', '-f', self.access / 'Cut.awk']
+            imports = subprocess.check_output(cmd, text=True, cwd=self.root, timeout=60)
+            (self.root / 'LoadFields.form').write_text(imports)
+            self._jt_check('LoadFields', 'lahRow1' if index else None)
 
     def test_direct_returns(self):
         self._jt_imports()
@@ -442,7 +465,7 @@ class AccessImage(unittest.TestCase):
             shutil.copyfile(src, self.root / src.name)
         for f in self.quote.glob('BoundPage*.form'):
             (self.root / f.name).symlink_to(f)
-        dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '524376', self.elf], timeout=10)
+        dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '528472', self.elf], timeout=10)
         payload = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
         data = self.root / 'ElfPayload.form'
         data.write_text(payload)
@@ -711,7 +734,7 @@ class AccessImage(unittest.TestCase):
         # Quantify over actual exports in dependency order, so Form checks this
         # use of the application rule without loading 600+ units at once. A
         # symbol gets one parameter even if used in multiple argument trees.
-        # The largest checks substitute all 263 slabs and receipts: splitting
+        # The largest checks substitute all 265 slabs and receipts: splitting
         # inside those calls would miss the cross-slab argument order.
         positions = {}
         params = []

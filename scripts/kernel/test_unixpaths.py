@@ -164,7 +164,7 @@ class UnixPaths(unittest.TestCase):
              'read64 p (lit 0xc0) (fun (owner6', 'read64 p (lit 0xf8) (fun (owner6', 'UnixReachChecked'),
             ('unixLeaf', 'if node != 0 goto conflict', 'if node != node goto conflict',
              'eq node0 (lit LoopWord0)', 'eq node0 node0', 'UnixBindChecked'),
-            ('unixLeaf', 'v = call nsInside root path', 'v = call nsInside root root',
+            ('unixLeaf', 'v = call nsKind root path', 'v = call nsKind root root',
              'donsInside volumeRoot path (fun (v4', 'donsInside volumeRoot volumeRoot (fun (v4', 'UnixBindChecked'),
             ('unixLeaf', 'mode = load64 parent 32\nv = mode & 128', 'mode = load64 parent 32\nv = mode & 64',
              'band mode6 (lit 0x80)', 'band mode6 (lit 0x40)', 'UnixBindChecked'),

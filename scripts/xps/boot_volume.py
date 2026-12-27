@@ -96,12 +96,41 @@ def _regular(path, mode):
         path, mode, opener=lambda p, flags: os.open(p, flags | os.O_NOFOLLOW))
 
 
-def populate(d: Path, kernel: bytes, initrd: bytes, *, display=False) -> None:
+def _volume_options(selection) -> str:
+    """Closed test cases for an initrd plus a disposable second namespace."""
+    if type(selection) is not tuple or len(selection) != 2:
+        raise ValueError('expected a filesystem UUID and a control name')
+    fsid, case = selection
+    if (type(fsid) is not str or len(fsid) != 36 or type(case) is not str or
+            not UUID(fsid).int or str(UUID(fsid)) != fsid):
+        raise ValueError('expected a canonical nonzero Btrfs UUID')
+    key = 'root=UUID='
+    tail = ' rootfstype=btrfs rw'
+    request = key + fsid + tail
+    controls = {
+        'mount': request,
+        'upper': key + fsid.upper() + tail,
+        'hex': key + 'g' + fsid[1:] + tail,
+        'dash': key + fsid[:8] + '0' + fsid[9:] + tail,
+        'zero': key + str(UUID(int=0)) + tail,
+        'mode': request[:-2] + 'ro',
+        'type': key + fsid + ' rootfstype=tmpfs rw',
+        'extra': request + ' noapic',
+        'duplicate': request + ' ' + request,
+        'short': key + fsid,
+        'bare': 'noapic rw',
+    }
+    if case not in controls:
+        raise ValueError('unknown volume control')
+    return controls[case]
+
+
+def populate(d: Path, kernel: bytes, initrd: bytes, *, display=False, volume_root=None) -> None:
     """Caller owns the private directory exclusively throughout construction."""
     if (not all(type(x) is bytes and x for x in (kernel, initrd)) or
             len(kernel) + len(initrd) > 90 << 20):
         raise ValueError('invalid boot payloads')
-    _populate(d, kernel, initrd, display=display)
+    _populate(d, kernel, initrd, display=display, volume_root=volume_root)
 
 
 def root_options(fsid: str | None = None, *, reject_rw: bool = False) -> str:
@@ -150,7 +179,13 @@ def populate_linux_nvme(d: Path, kernel: bytes, initrd: bytes, *, fsid=None) -> 
 
 
 def _populate(d: Path, kernel: bytes, initrd: bytes | None, *,
-              display=False, fsid=None, reject_rw=False, linux_nvme=False) -> None:
+              display=False, fsid=None, reject_rw=False, linux_nvme=False, volume_root=None) -> None:
+    selected = None
+    if volume_root is not None:
+        if (initrd is None or fsid is not None or display is not False or
+                reject_rw is not False or linux_nvme is not False):
+            raise ValueError('volume selection requires a plain initrd fixture')
+        selected = _volume_options(volume_root)
     if initrd is not None and reject_rw is not False:
         raise ValueError('rw negative control requires direct root')
     if linux_nvme:
@@ -180,7 +215,7 @@ def _populate(d: Path, kernel: bytes, initrd: bytes | None, *,
         if initrd is None:
             entry += f'options {direct_options}\n'
         else:
-            options = direct_options or (DISPLAY_CMDLINE if display else CMDLINE)
+            options = direct_options or selected or (DISPLAY_CMDLINE if display else CMDLINE)
             entry += f'initrd /initramfs-linux.img\noptions {options}\n'
         files = {
             'EFI/BOOT/BOOTX64.EFI': loader,

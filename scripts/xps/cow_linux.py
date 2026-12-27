@@ -19,7 +19,10 @@ else:
     import arch_userspace, cow_media, linux_control
 
 
-def initial(work, token):
+def initial(work, token, *, collision=None):
+    """Only fixed regular-file names in our fresh mkfs root, never user paths."""
+    if collision is not None and (type(collision) is not str or collision not in ('tmp', 'init')):
+        raise ValueError('unknown reserved-name fixture')
     if type(token) is not bytes or not re.fullmatch(rb'[a-f0-9]{32}\n', token):
         raise ValueError('expected a fresh marker')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
@@ -27,7 +30,8 @@ def initial(work, token):
         root = d / 'root'
         root.mkdir()
         root.chmod(0o755)
-        with (root / 'marker').open('xb') as f:
+        name = 'marker' if collision is None else collision
+        with (root / name).open('xb') as f:
             f.write(token)
             os.fchmod(f.fileno(), 0o644)
         target = d / 'test.btrfs'

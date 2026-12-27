@@ -143,7 +143,9 @@ program's output stream and can expose arguments; use public inputs only.
   symlinks resolve in the guest, without a host lookup on a miss. A separate
   explicit volume grants a bounded `/persist` subtree, not a host mount.
   On the [designated Q35 test controller](XPS-LINUX.md#persistence-on-a-disposable-second-namespace)
-  this uses a private second namespace, not a writable system root.
+  the default attachment uses a private second namespace. A single-file
+  initramfs can instead select that namespace as the [writable root](XPS-LINUX.md#writable-root-on-a-disposable-namespace).
+  The same Btrfs limits apply relative to `/` in this mode.
   The two-bank format holds a snapshot of up to 4 MiB. The distinct
   [Btrfs format](XPS-LINUX.md#linux-readable-btrfs-volume) supports up to
   32 regular files, directories and symbolic links in total below the root.
@@ -339,7 +341,10 @@ program's output stream and can expose arguments; use public inputs only.
   root and read-only `/proc` (legacy IDs 1 and 2; unique IDs 0x80000001 and
   0x80000002). Root images started with `--root` add fixed identities for
   `/dev`, `/dev/shm`, `/run`, `/sys`, `/sys/fs/cgroup` and `/dev/pts`.
-  An active [Btrfs test volume](XPS-LINUX.md#persistence-on-a-disposable-second-namespace)
+  A [writable-root boot](XPS-LINUX.md#writable-root-on-a-disposable-namespace)
+  reports Btrfs at `/` (device `0:1`, legacy ID 1) with no separate
+  `/persist` mount. In the default attachment mode, an active
+  [Btrfs test volume](XPS-LINUX.md#persistence-on-a-disposable-second-namespace)
   adds `/persist` as a child of the RAM root, device `0:25` (legacy ID 25,
   unique ID `0x80000019`). It is not present on ordinary boots. `statx`,
   `statmount`, `listmount`, `/proc/self/mounts` and `/proc/self/mountinfo`

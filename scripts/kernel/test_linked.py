@@ -25,7 +25,7 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (25, 1219, 4071, 509971))
+                         (25, 1236, 4113, 514276))
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet', 'pinRoom', 'pinSpan', 'ptyOpen', 'bootCommand',
                          'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer', 'bvOperation',
@@ -71,12 +71,37 @@ class SupervisorLink(unittest.TestCase):
                                                 'ciAttrs', 'ctItem', 'ciTarget', 'ctItem', 'ciExtent'])
         self.assertEqual(self.calls('ciAttrs'), ['ciAttr'])
         self.assertEqual(self.calls('ciAttr'), ['ctItem', 'ctZero', 'ciUser', 'ciHash'])
-        self.assertEqual(self.calls('volumeMount'), ['devVolume', 'vmMap', 'nsAdd',
+        self.assertEqual(self.calls('volumeMount'), ['devVolume', 'vrSelect', 'vmMap', 'nsAdd',
                                                      'volumeRestore', 'vxRestore'])
         self.assertEqual(self.calls('vxRestore'), ['vdSource', 'vxOne'])
         self.assertEqual(self.calls('vxOne'), ['ciAttr', 'fsAt', 'nsVolume', 'fsName', 'cuKind',
-                                               'nsLen', 'volumePath', 'ctEqual', 'vxPut'])
+                                               'nsLen', 'vpPath', 'vrPrefix', 'ctEqual', 'vxPut'])
         self.assertEqual(self.calls('vxPut'), ['kCopy', 'xaInstall'])
+
+    def test_writable_root_sites(self):
+        self.assertEqual(self.calls('vrSelect'), ['vrWants', 'imageUid', 'nsLen',
+                                                  'vrRequest', 'vdSource', 'vrIdentity'])
+        self.assertEqual(self.calls('vrRequest'), ['kStrEq', 'vrUuid'])
+        self.assertEqual(self.calls('nsImport'), ['nsKind', 'nsAdd'])
+        self.assertEqual(self.calls('volumeInstall'), ['kAlloc', 'volumeBytes', 'nsLen',
+                                                       'nsImport', 'volumeStamp', 'kAlloc'])
+        self.assertEqual(self.calls('volumeRow'), ['nsLen', 'vpPath', 'volumeParent', 'vrPack',
+                                                   'kCopy', 'kZero', 'volumeShape', 'nsLen',
+                                                   'volumeBytes', 'volumeBytes', 'volumeBytes'])
+        # The root strings come after the former end of the named data. Bind
+        # the first new byte and the last NUL, not just the aligned size.
+        _, strings, _ = linked.inventory(linked.HERE)
+        named = b''.join(value + b'\0' for value in strings.values())
+        self.assertEqual(len(named), 5074)
+        self.assertTrue(named[4978:].startswith(b' rootfstype=btrfs rw\0'))
+        ro = struct.unpack_from('<I', self.image, 52 + 2*32 + 4)[0]
+        for pos in (4978, len(named) - 1):
+            with self.subTest(offset=pos):
+                changed = bytearray(self.image)
+                changed[ro + pos] ^= 1
+                with self.assertRaisesRegex(ValueError, 'wrong literal'):
+                    linked.check(changed)
+                self.assertNotEqual(self.host_pin(changed), 0)
 
     def test_nvme_map_sites(self):
         # The flow proofs check that the old leaf is retired before the UC

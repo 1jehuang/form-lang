@@ -1,4 +1,12 @@
 import CowCommitPlan
+import DiskKeyPlan
+import RootIdentity
+import RootPack
+import RootFlow
+import RootSelect
+import RootDomain
+import RootRestore
+import RootAdmit
 system implements Architecture
 
 # Never edit a live leaf. Row 0 is copied in full before changing ROOT_ITEMs.
@@ -217,6 +225,366 @@ if x != 1 goto bad
 x = call cvStage g other next
 if x != 1 goto bad
 x = call cvPublish q g other
+return x
+bad:
+return 0
+end
+
+# The parser shares EFI's exact UUID flow (textual octet order, NOT
+# GPT's byte permutation). The live root is selected only by a converted
+# single-/init archive. A direct disk remains on the read-only EFI path.
+string vrInit "/init"
+
+proc vrNib c
+if c < 48 goto bad
+if c < 58 goto digit
+c = c | 32
+if c < 97 goto bad
+if c > 102 goto bad
+c = c - 87
+return c
+digit:
+c = c - 48
+return c
+bad:
+return 16
+end
+
+proc vrUuid p dst
+local i a b nz q
+nz = 0
+i = 0
+loop:
+if i == 16 goto done
+if i == 4 goto dash
+if i == 6 goto dash
+if i == 8 goto dash
+if i != 10 goto pair
+dash:
+a = load8 p
+if a != 45 goto bad
+p = p + 1
+pair:
+a = load8 p
+a = call vrNib a
+if a == 16 goto bad
+b = load8 p 1
+b = call vrNib b
+if b == 16 goto bad
+a = a << 4
+a = a | b
+nz = nz | a
+q = dst + i
+store8 q a
+p = p + 2
+i = i + 1
+goto loop
+done:
+if nz == 0 goto bad
+return 33
+bad:
+return 17
+end
+
+# bootCommand has validated the string and its final NUL. Reserve root*
+# and rw* tokens; a typo, duplicate or extra flag cannot silently fall
+# through to an unrelated RAM tree or a /persist attachment.
+proc vrWants p
+local start n c x
+start = p
+scan:
+c = load8 p
+if c == 0 goto token
+if c == 32 goto token
+if c == 9 goto token
+p = p + 1
+goto scan
+token:
+n = p - start
+if n < 2 goto advance
+x = load16 start
+if x == 0x7772 goto yes
+if n < 4 goto advance
+x = load32 start
+if x == 0x746f6f72 goto yes
+advance:
+if c == 0 goto done
+p = p + 1
+start = p
+goto scan
+yes:
+return 1
+done:
+return 0
+end
+
+# vdSource supplies either a sentinel or an admitted EFI block. For the
+# tagged volume only a successful cbOpen exposes data (>=64 bytes). The
+# superblock pair has already compared both 16-byte filesystem IDs.
+proc vrIdentity info expected
+local q x g y
+if info == 0 goto bad
+if info == 0xfffffffffffffffb goto bad
+x = load64 info 200
+if x != 1 goto bad
+x = load64 info 208
+if x != 0x3230564e4d524f46 goto bad
+q = info + 0x40000
+x = load64 q 40
+if x != 0 goto bad
+g = load64 q 96
+if g == 0 goto bad
+x = load64 g 32
+y = load64 expected
+if x != y goto bad
+x = load64 g 40
+y = load64 expected 8
+if x != y goto bad
+return 1
+bad:
+return 0
+end
+
+# 1 keeps the previous mount policy, 2 selects the disk as /, 0 refuses.
+# In particular ENODEV and ENOSYS are not success for an explicit root.
+# No archive overlay: imageBoot required /init, here it must be the sole
+# entry and a regular file. Its bytes and fixed boot directories are not
+# part of a snapshot. volumeName is private until the later restore pass.
+proc vrSelect total
+local live state cmd x n dst info
+live = addr volumeLive
+store64 live 0 8
+state = addr arena
+cmd = load64 state 128
+if cmd == 0 goto prior
+x = cmd - 824
+x = load64 x
+if x == 2 goto prior
+x = call vrWants cmd
+if x == 0 goto prior
+if total < 64 goto bad
+if total > 0x400000 goto bad
+x = load64 state 72
+if x != 1 goto bad
+x = call imageUid
+if x != 0 goto bad
+x = load64 state 80
+if x == 0 goto bad
+n = load64 x 16
+if n != 0 goto bad
+n = load64 x 8
+n = n & 0xf000
+if n != 0x8000 goto bad
+n = call nsLen cmd
+dst = addr volumeName
+x = call vrRequest cmd n dst
+if x != 1 goto bad
+info = call vdSource
+x = call vrIdentity info dst
+if x != 1 goto bad
+store64 live 8 8
+return 2
+prior:
+return 1
+bad:
+return 0
+end
+
+# The second word of volumeLive is the displacement between the private
+# absolute relay name and a live path. Only vrSelect publishes eight.
+# Keep the original lexical predicate for all non-mount comparisons
+# (including the two ordinary, saved exchange prefixes).
+proc nsKind dir path
+local p t
+p = addr nsPersist
+if dir != p goto literal
+p = addr volumeLive
+t = load64 p 8
+if t == 0 goto literal
+p = addr nsDev
+t = call nsInside p path
+if t != 0 goto no
+p = addr nsProc
+t = call nsInside p path
+if t != 0 goto no
+p = addr apiRun
+t = call nsInside p path
+if t != 0 goto no
+p = addr apiSys
+t = call nsInside p path
+if t != 0 goto no
+p = addr nsTmp
+t = call nsInside p path
+if t != 0 goto no
+p = addr vrInit
+t = call nsInside p path
+if t != 0 goto no
+return 1
+literal:
+t = call nsInside dir path
+return t
+no:
+return 0
+end
+
+# A new durable name must fit the same relative limit as a restored
+# name. Leave synthetic, volatile and pre-mount registration alone.
+proc nsStoreSlot path
+local p t
+p = addr volumeLive
+t = load64 p 8
+if t == 0 goto regular
+t = call nsLen path
+if t <= 2048 goto regular
+p = addr nsPersist
+t = call nsKind p path
+if t != 0 goto deny
+regular:
+t = call nsSlot path
+return t
+deny:
+return 0
+end
+
+# volumeRestore has already checked a complete canonical wire name.
+# Strip only '/persist', retaining the slash before the first component.
+# Never accept a disk record below a synthetic or bootstrap directory.
+proc nsImport path mode data size cap
+local p t
+p = addr volumeLive
+t = load64 p 8
+if t == 0 goto install
+path = path + 8
+p = addr nsPersist
+t = call nsKind p path
+if t != 1 goto bad
+install:
+t = call nsAdd path mode data size cap
+return t
+bad:
+return 0
+end
+
+# The record decoder counts relative bytes, excluding the first slash.
+proc vrPrefix
+local p n
+p = addr volumeLive
+n = load64 p 8
+n = 9 - n
+return n
+end
+
+# A charged length is for the capacity check only, not a copy length.
+proc wireSize n
+local p x
+p = addr volumeLive
+x = load64 p 8
+n = n + x
+return n
+end
+
+# Canonical live path, not the private volumeRestore relay. Both spellings
+# feed the very same component validator, including '.' and '..'.
+proc vpPath path n
+local p x
+p = addr volumeLive
+x = load64 p 8
+if x == 0 goto legacy
+if n < 2 goto bad
+if n > 2048 goto bad
+x = load8 path
+if x != 47 goto bad
+p = addr nsPersist
+x = call nsKind p path
+if x != 1 goto bad
+p = path + 1
+x = call volumeParts p
+return x
+legacy:
+x = call volumePath path n
+return x
+bad:
+return 0
+end
+
+# The relay stays identical to the /persist mount. This scratch buffer is
+# distinct from nsSave storage and large enough for the NUL as well.
+proc vrPack dst path n
+local x p count
+if n < 2 goto bad
+if n > 2048 goto bad
+x = load8 path
+if x != 47 goto bad
+store64 dst 0x747369737265702f
+p = dst + 8
+count = n + 1
+call kCopy p path count
+return 1
+bad:
+return 0
+end
+
+# Keep the namespace root mount number (1); 24 is only storageStats'
+# existing Btrfs accounting selector. Unlinked descriptors keep their
+# mount of origin. Synthetic names and the sealed init are not disk rows.
+proc mntStats node
+local t
+t = addr volumeLive
+t = load64 t 8
+if t == 0 goto common
+t = call nsVolume node
+if t == 1 goto disk
+t = call fsAt 0
+if t == node goto disk
+common:
+t = call mntProc node
+return t
+disk:
+return 24
+end
+
+proc persistSpace buf ns
+local t rc
+rc = call persistStats buf ns
+if rc != 0 goto done
+t = addr volumeLive
+t = load64 t 8
+if t == 0 goto done
+store64 buf 1 56
+done:
+return rc
+end
+
+# procRender owns the line breaks and tab before the root type. In root
+# mode report Btrfs once, without inventing another /persist attachment.
+string vrInfo "1 1 0:1 / / rw,noatime - btrfs btrfs rw"
+string vrMount "btrfs / btrfs rw,noatime 0 0"
+proc procRootText h p
+local x
+x = addr volumeLive
+x = load64 x 8
+if x == 0 goto emit
+x = addr pfMountinfo
+if x == p goto info
+x = addr pfMounts
+if x == p goto mounts
+x = addr pfType
+if x != p goto emit
+x = call procViewText h p
+if x == 0 goto bad
+x = call procByte h 10
+if x == 0 goto bad
+x = call procByte h 9
+if x == 0 goto bad
+p = addr ppType
+goto emit
+info:
+p = addr vrInfo
+goto emit
+mounts:
+p = addr vrMount
+emit:
+x = call procViewText h p
 return x
 bad:
 return 0

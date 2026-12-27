@@ -1,7 +1,8 @@
 """Cold boots of sealed EFI guests. The only writable drive is a fresh private file.
 
 No input paths, device nodes, user applications, KVM, network or live volumes.
-This exercises /persist on a dedicated second namespace, not a writable root.
+The default exercises /persist. test_volume_root reuses this isolated topology
+with a closed set of BLS options for the writable-root controls.
 """
 from hashlib import sha256
 import os
@@ -167,7 +168,9 @@ def _reject_companions(work, loader, flat, tree):
 
 
 def _boot(work, loader, supervisor, carrier, before, *, designated=True, short=False, tree=None,
-          scenario=None, topology=None):
+          scenario=None, topology=None, volume_root=None):
+    if volume_root is not None and (tree is not None or short or scenario is not None or topology is not None):
+        raise ValueError('conflicting writable-root fixture')
     cmd = _command(designated=designated)
     if topology is not None:
         if short or scenario is not None or tree is not None:
@@ -192,7 +195,7 @@ def _boot(work, loader, supervisor, carrier, before, *, designated=True, short=F
         d = Path(tmp)
         image = efi_guest.application(d, loader, supervisor, initrd, expanded=expanded)
         if tree is None:
-            efi_guest._bls(d, image, initrd)
+            efi_guest._bls(d, image, initrd, volume_root=volume_root)
         else:
             tree.populate(d, image)
         data = d / 'persist.raw'

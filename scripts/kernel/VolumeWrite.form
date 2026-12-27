@@ -1,3 +1,4 @@
+import VolumeSlot
 import VolumeLabel
 import VolumeWriteFlow
 import VolumeLaw
@@ -6,16 +7,74 @@ import PvFlushPlan
 import PvRoutePlan
 
 system implements Architecture
+
+# Serialized mounted-root caller has validated parent, mode and flags.
+# Unused rows and fresh allocations are zero. No namespace hash insertion.
+proc vuSlot num flags mode
+local s n base offset entry slab node data meta grant err
+s = addr nsState
+n = load64 s 8
+if n >= 65536 goto full
+base = load64 s
+offset = n & 0xffc0
+offset = offset >> 3
+entry = base + offset
+slab = load64 entry
+if slab != 0 goto ready
+slab = call kAlloc 4096
+if slab == 0 goto exhausted
+store64 entry slab
+ready:
+offset = n & 63
+offset = offset * 64
+node = slab + offset
+data = call kAlloc 4096
+if data == 0 goto exhausted
+meta = call kAlloc 64
+if meta == 0 goto exhausted
+n = n + 1
+grant = flags & 128
+grant = grant ^ 128
+store64 meta grant
+store64 node data 8
+store64 node 4096 24
+store64 node mode 32
+store64 node n 40
+store64 node meta 56
+store64 s n 8
+call nsOrigin n 0
+flags = flags | 0x8000
+err = call fdInstall num node flags 0
+return err
+full:
+err = 0 -% 28
+return err
+exhausted:
+err = 0 -% 12
+return err
+end
+
 # One 56-byte header, absolute path and data without NULs. Only the
 # COW relay uses the high nsec halves for private numeric ownership.
 # Never copy a node representation (which includes kernel addresses).
 proc volumeRow node path off
 local h n mode size data times dst ok left kind meta uid gid
 n = call nsLen path
-ok = call volumePath path n
+ok = call vpPath path n
 if ok == 0 goto bad
 ok = call volumeParent path n
 if ok == 0 goto bad
+# Parent resolution is over the live namespace. Only afterwards reuse
+# its private buffer to prepend the eight relay bytes, never for data.
+ok = addr volumeLive
+ok = load64 ok 8
+if ok == 0 goto wire
+dst = addr volumeName
+ok = call vrPack dst path n
+if ok != 1 goto bad
+path = dst
+n = n + 8
+wire:
 h = addr volumeHeader
 mode = load64 node 32
 size = load64 node 16
@@ -103,7 +162,7 @@ ok = call volumeBytes 4 0 8 h
 if ok == 0 goto bad
 s = addr nsState
 i = load64 s 40
-root = addr volumeRoot
+root = addr nsPersist
 off = 8
 again:
 node = call fsAt i
@@ -111,7 +170,7 @@ if node == 0 goto finish
 i = i + 1
 path = load64 node
 if path == 0 goto again
-ok = call nsInside root path
+ok = call nsKind root path
 if ok == 0 goto again
 off = call volumeRow node path off
 if off == 0 goto bad

@@ -106,8 +106,8 @@ class FifoNames(unittest.TestCase):
         for old, new, plan, changed, law in (
             ('if flags == 0x1000 goto fifo', 'if flags == 0xa000 goto fifo',
              'eq typ (lit 0x1000) fifo', 'eq typ (lit 0xa000) fifo', b'NodAdmissionChecked'),
-            ('ok = call nsInside data path\nif ok != 0 goto bad',
-             'ok = call nsInside data path\nif ok != 1 goto bad',
+            ('ok = call nsKind data path\nif ok != 0 goto bad',
+             'ok = call nsKind data path\nif ok != 1 goto bad',
              'inside root path (fun (hit : V) => eq hit z',
              'inside root path (fun (hit : V) => eq hit (lit 0x1)', b'NodAdmissionChecked'),
             ('mode = mode | 0x1000', 'mode = mode | 0x8000',

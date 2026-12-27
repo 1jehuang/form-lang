@@ -1,0 +1,103 @@
+import Logic
+import Words
+
+# The 8-byte shift may be published only following the two checked calls.
+# No call on this path performs another device operation.
+def PVrSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R) (length : V -> (V -> R) -> R)
+    (source : (V -> R) -> R) (identity : V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (wants : V -> (V -> R) -> R)
+    (arena live scratch total : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let old := ret one;
+  let win := write64 live (lit 0x8) (lit 0x8) (ret (lit 0x2));
+  let disk := source (fun (info : V) => identity info scratch (fun (ok : V) => eq ok one win bad));
+  let check := fun (cmd : V) => length cmd (fun (n : V) =>
+    request cmd n scratch (fun (ok : V) => eq ok one disk bad));
+  let archive := fun (cmd : V) => read64 arena (lit 0x50) (fun (table : V) => eq table z bad
+    (read64 table (lit 0x10) (fun (next : V) => eq next z
+      (read64 table (lit 0x8) (fun (mode : V) => eq (band mode (lit 0xf000)) (lit 0x8000)
+        (check cmd) bad)) bad)));
+  let access := fun (cmd : V) => read64 arena (lit 0x48) (fun (tag : V) => eq tag one
+    (owner (fun (uid : V) => eq uid z (archive cmd) bad)) bad);
+  let size := fun (cmd : V) => lt total (lit 0x40) bad (lt (lit 0x400000) total bad (access cmd));
+  write64 live (lit 0x8) z (read64 arena (lit 0x80) (fun (cmd : V) => eq cmd z old
+    (read64 (sat cmd (lit 0x338)) z (fun (tag : V) => eq tag (lit 0x2) old
+      (wants cmd (fun (asked : V) => eq asked z old (size cmd)))))))
+
+# Universal trace refinement, not a model of storage. Interpret the handlers
+# as recording events and following the observed continuation. Assuming stable
+# reads, faithful literals/arithmetic, comparisons and call results, every
+# path is covered below. Helpers must not themselves write the live shift.
+# Even opaque handlers may distinguish order, arguments and all exit values.
+def VrSelectLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R) (length : V -> (V -> R) -> R)
+    (source : (V -> R) -> R) (identity : V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (wants : V -> (V -> R) -> R)
+    (arena live scratch total : V)
+    (observed : R -> Prop),
+  let zero := lit 0x0;
+  let unit := lit 0x1;
+  let eight := lit 0x8;
+  let reject := ret zero;
+  let legacy := ret unit;
+  let actual := PVrSelect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    owner length source identity request wants arena live scratch total;
+  observed actual ->
+  observed (write64 live eight zero (
+    read64 arena (lit 0x80) (fun (command : V) =>
+    eq command zero legacy (
+    read64 (sat command (lit 0x338)) zero (fun (kind : V) =>
+    eq kind (lit 0x2) legacy (
+    wants command (fun (asked : V) =>
+    eq asked zero legacy (
+    lt total (lit 0x40) reject (
+    lt (lit 0x400000) total reject (
+    read64 arena (lit 0x48) (fun (count : V) =>
+    eq count unit (
+    owner (fun (uid : V) =>
+    eq uid zero (
+    read64 arena (lit 0x50) (fun (entry : V) =>
+    eq entry zero reject (
+    read64 entry (lit 0x10) (fun (tail : V) =>
+    eq tail zero (
+    read64 entry eight (fun (bits : V) =>
+    eq (band bits (lit 0xf000)) (lit 0x8000) (
+    length command (fun (bytes : V) =>
+    request command bytes scratch (fun (selected : V) =>
+    eq selected unit (
+    source (fun (device : V) =>
+    identity device scratch (fun (accepted : V) =>
+    eq accepted unit (write64 live eight eight (ret (lit 0x2))) reject))
+    ) reject))
+    ) reject)
+    ) reject)))
+    ) reject)
+    ) reject)))))))))))
+
+theorem VrSelectChecked : VrSelectLaw
+  by term fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (owner : (V -> R) -> R) (length : V -> (V -> R) -> R)
+    (source : (V -> R) -> R) (identity : V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> (V -> R) -> R) (wants : V -> (V -> R) -> R)
+    (arena live scratch total : V)
+    (observed : R -> Prop)
+    (h : observed (PVrSelect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      owner length source identity request wants arena live scratch total)) => h

@@ -1,0 +1,66 @@
+import RootFlow
+
+# Conditional trace only. state and byte assume admissible stable reads.
+# Branch refinements, member, wire and suffix contracts are caller premises.
+def VpPathLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (member : V -> V -> (V -> R) -> R) (parts : V -> (V -> R) -> R)
+    (wire : V -> V -> (V -> R) -> R) (volume live path n : V)
+    (S : R -> Prop) (shift c ok : V)
+    (Offline Live Min Max Slash Inside : Prop)
+    (state : forall (k : V -> R), S (k shift) -> S (read64 live (lit 0x8) k))
+    (mode : forall (a b : R), (Offline -> S a) -> (Live -> S b) -> S (eq shift (lit 0x0) a b))
+    (legacy : Offline -> S (wire path n ret))
+    (reject : S (ret (lit 0x0)))
+    (lower : forall (a b : R), S a -> (Min -> S b) -> S (lt n (lit 0x2) a b))
+    (upper : forall (a b : R), S a -> (Max -> S b) -> S (lt (lit 0x800) n a b))
+    (byte : forall (k : V -> R), Live -> Min -> Max -> S (k c) -> S (read8 path (lit 0x0) k))
+    (leading : forall (a b : R), (Slash -> S a) -> S b -> S (eq c (lit 0x2f) a b))
+    (domain : forall (k : V -> R), Live -> Min -> Max -> Slash -> S (k ok) -> S (member volume path k))
+    (accepted : forall (a b : R), (Inside -> S a) -> S b -> S (eq ok (lit 0x1) a b))
+    (suffix : Live -> Min -> Max -> Slash -> Inside -> S (parts (plus path (lit 0x1)) ret)),
+    S (PVpPath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      member parts wire volume live path n)
+
+theorem VpPathChecked : VpPathLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (member : V -> V -> (V -> R) -> R) (parts : V -> (V -> R) -> R)
+    (wire : V -> V -> (V -> R) -> R) (volume live path n : V)
+    (S : R -> Prop) (shift c ok : V)
+    (Offline Live Min Max Slash Inside : Prop)
+    (state : forall (k : V -> R), S (k shift) -> S (read64 live (lit 0x8) k))
+    (mode : forall (a b : R), (Offline -> S a) -> (Live -> S b) -> S (eq shift (lit 0x0) a b))
+    (legacy : Offline -> S (wire path n ret))
+    (reject : S (ret (lit 0x0)))
+    (lower : forall (a b : R), S a -> (Min -> S b) -> S (lt n (lit 0x2) a b))
+    (upper : forall (a b : R), S a -> (Max -> S b) -> S (lt (lit 0x800) n a b))
+    (byte : forall (k : V -> R), Live -> Min -> Max -> S (k c) -> S (read8 path (lit 0x0) k))
+    (leading : forall (a b : R), (Slash -> S a) -> S b -> S (eq c (lit 0x2f) a b))
+    (domain : forall (k : V -> R), Live -> Min -> Max -> Slash -> S (k ok) -> S (member volume path k))
+    (accepted : forall (a b : R), (Inside -> S a) -> S b -> S (eq ok (lit 0x1) a b))
+    (suffix : Live -> Min -> Max -> Slash -> Inside -> S (parts (plus path (lit 0x1)) ret)) =>
+    let z := lit 0x0;
+    let bad := ret z;
+    let tail := parts (plus path (lit 0x1)) ret;
+    let test := fun (x : V) => eq x (lit 0x1) tail bad;
+    let check := member volume path test;
+    let first := fun (x : V) => eq x (lit 0x2f) check bad;
+    let peek := read8 path z first;
+    let bounded := lt (lit 0x800) n bad peek;
+    let active := lt n (lit 0x2) bad bounded;
+    let old := wire path n ret;
+    state (fun (x : V) => eq x z old active)
+      (mode old active legacy (fun (l : Live) =>
+        lower bad bounded reject (fun (m : Min) =>
+          upper bad peek reject (fun (u : Max) =>
+            byte first l m u (leading check bad (fun (s : Slash) =>
+              domain test l m u s (accepted tail bad (suffix l m u s) reject)) reject)))))

@@ -168,8 +168,12 @@ class VolumeProofs(unittest.TestCase):
             (b'vuBind', b'call vuLabel dst node', b'call vuLabel parent node'),
         ])
         self._temporary_laws('Volume', 'VolumeTemp', [
-            ('Canonical', 'if id < seal', 'if id <= seal',
-             'lt i first bad (exact i)', 'lt first i (exact i) bad'),
+            ('Canonical', 'if id >= seal goto exact', 'if id > seal goto exact',
+             'lt i first (initial i) (exact i)', 'lt first i (exact i) (initial i)'),
+            ('Canonical', 'if id != 1 goto unavailable', 'if id != 2 goto unavailable',
+             '=> eq i one', '=> eq i (lit 0x2)'),
+            ('Canonical', 'if field != 8 goto unavailable', 'if field != 0 goto unavailable',
+             'eq shift (lit 0x8)', 'eq shift (lit 0x0)'),
             ('Canonical', 'field = field & 0xf0c0', 'field = field & 0xf080',
              'band m (lit 0xf0c0)', 'band m (lit 0xf080)'),
             ('Flags', 'check = flags & 0x410000', 'check = flags & 0x400000',
@@ -186,7 +190,7 @@ class VolumeProofs(unittest.TestCase):
              'lt (lit 0x200000) size', 'lt (lit 0x200001) size'),
             ('Target', 'if n > 2056 goto long', 'if n > 2057 goto long',
              'lt (lit cawAbsolute) n', 'lt (lit 0x809) n'),
-            ('Target', 'probe = call volumePath dst n', 'probe = call volumePath node n',
+            ('Target', 'probe = call vpPath dst n', 'probe = call vpPath node n',
              'path dst n (fun', 'path node n (fun'),
             ('Target', 'probe = call vuLabel dst node', 'probe = call vuLabel dst dst',
              'publish dst node ret', 'publish dst dst ret'),
@@ -236,13 +240,13 @@ class VolumeProofs(unittest.TestCase):
                 self._assert_repinned_rejected(baseline, law.encode())
 
     def test_anonymous_volume_slot(self):
-        self._check_flows('VolumeRead', [
+        self._check_flows('VolumeWrite', [
             (b'vuSlot', b'call nsOrigin n 0', b'call nsOrigin n 1'),
             (b'vuSlot', b'if n >= 65536', b'if n >= 65537'),
             (b'vuSlot', b'store64 node n 40', b'store64 node n 32'),
             (b'vuSlot', b'call fdInstall num node', b'call fdInstall num data'),
         ])
-        self._temporary_laws('VolumeRead', 'VolumeSlot', [
+        self._temporary_laws('VolumeWrite', 'VolumeSlot', [
             ('Slot', 'if n >= 65536 goto full', 'if n >= 65537 goto full',
              'lt n (lit 0x10000)', 'lt n (lit 0x10001)'),
             ('Slot', 'call nsOrigin n 0', 'call nsOrigin n 1',
@@ -272,7 +276,7 @@ class VolumeProofs(unittest.TestCase):
     def test_transport_guards(self):
         self._check_flows('Volume', [
             (b'volumeBytes_send', b'if rc != part', b'if rc == part'),
-            (b'volumePath_scan', b'if len > 255', b'if len > 256'),
+            (b'volumeParts_scan', b'if len > 255', b'if len > 256'),
             (b'volumeShape', b'kind != 0xa000', b'kind != 0x2000'),
             (b'vdEncode', b'flush:\nstore32 p 2 4', b'flush:\nstore32 p 1 4'),
             (b'vdEncode', b'if page == 0', b'if page != 0'),
@@ -460,7 +464,7 @@ class VolumeProofs(unittest.TestCase):
         for law, source, replacement, plan, changed in [
             ('VolumeCommitChecked', 'call devVolume 5 off', 'call devVolume 4 off',
              'cdevVolume (lit 0x5)', 'cdevVolume (lit 0x4)'),
-            ('VolumeScopeChecked', 'call nsInside root path', 'call nsInside path root',
+            ('VolumeScopeChecked', 'call nsKind root path', 'call nsKind path root',
              'cnsInside root path17', 'cnsInside path17 root'),
         ]:
             with self.subTest(law=law):

@@ -1,11 +1,12 @@
 import VolumeFlow
 
 # Stable kernel-owned names, one-based inode numbers and serialized lookups.
-# The mount root equals the seal; unlike leaf edits it is a valid parent.
+# Only a selected / may use the initial directory slot before the seal.
+# Even there, require the identical slab row, live name and write/search.
 def vuCanonical (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
     (sat band : V -> V -> V) (read : V -> V -> (V -> R) -> R)
     (at name : V -> (V -> R) -> R) (inside : V -> V -> (V -> R) -> R)
-    (state root dir : V) (pass bad access : R) : R :=
+    (live state root dir : V) (pass bad access : R) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let rights := read dir (lit 0x20) (fun (m : V) =>
@@ -14,12 +15,14 @@ def vuCanonical (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
   let within := fun (p : V) => inside root p (fun (ok : V) => eq ok one (same p) bad);
   let named := read dir z (fun (p : V) => eq p z bad (within p));
   let exact := fun (i : V) => at (sat i one) (fun (e : V) => eq e dir named bad);
-  let active := fun (first : V) => read dir (lit 0x28) (fun (i : V) => lt i first bad (exact i));
+  let initial := fun (i : V) => eq i one
+    (read live (lit 0x8) (fun (shift : V) => eq shift (lit 0x8) (exact i) bad)) bad;
+  let active := fun (first : V) => read dir (lit 0x28) (fun (i : V) => lt i first (initial i) (exact i));
   read state (lit 0x28) (fun (first : V) => eq first z bad (active first))
 
 def VuCanonical : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
     (sat band mem inside : V -> V -> V) (at name : V -> V)
-    (state root dir : V) (pass bad access : R) (P : R -> Prop),
+    (live state root dir : V) (pass bad access : R) (P : R -> Prop),
     (let z := lit 0x0;
       let first := mem state (lit 0x28);
       let i := mem dir (lit 0x28);
@@ -28,16 +31,17 @@ def VuCanonical : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V 
       let permitted := eq (band mode (lit 0xf0c0)) (lit 0x40c0) pass access;
       let literal := eq (inside root p) (lit 0x1) (eq (name p) dir permitted bad) bad;
       let stable := eq (at (sat i (lit 0x1))) dir (eq p z bad literal) bad;
-      P (eq first z bad (lt i first bad stable))) ->
+      let rooted := eq i (lit 0x1) (eq (mem live (lit 0x8)) (lit 0x8) stable bad) bad;
+      P (eq first z bad (lt i first rooted stable))) ->
     P (vuCanonical V R lit eq lt sat band
       (fun (a b : V) (k : V -> R) => k (mem a b))
       (fun (a : V) (k : V -> R) => k (at a))
       (fun (a : V) (k : V -> R) => k (name a))
-      (fun (a b : V) (k : V -> R) => k (inside a b)) state root dir pass bad access)
+      (fun (a b : V) (k : V -> R) => k (inside a b)) live state root dir pass bad access)
 
 theorem VuCanonicalChecked : VuCanonical := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
     (sat band mem inside : V -> V -> V) (at name : V -> V)
-    (state root dir : V) (pass bad access : R) (P : R -> Prop)
+    (live state root dir : V) (pass bad access : R) (P : R -> Prop)
     (holds : let z := lit 0x0;
       let first := mem state (lit 0x28);
       let i := mem dir (lit 0x28);
@@ -46,7 +50,8 @@ theorem VuCanonicalChecked : VuCanonical := fun (V R : Type1) (lit : W64 -> V) (
       let permitted := eq (band mode (lit 0xf0c0)) (lit 0x40c0) pass access;
       let literal := eq (inside root p) (lit 0x1) (eq (name p) dir permitted bad) bad;
       let stable := eq (at (sat i (lit 0x1))) dir (eq p z bad literal) bad;
-      P (eq first z bad (lt i first bad stable))) => holds
+      let rooted := eq i (lit 0x1) (eq (mem live (lit 0x8)) (lit 0x8) stable bad) bad;
+      P (eq first z bad (lt i first rooted stable))) => holds
 
 # Reuse the exact live tagged-queue and guest-UID checks from volumeChild.
 def VuDirectory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -58,7 +63,7 @@ def VuDirectory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (inside : V -> V -> (V -> R) -> R) (source : (V -> R) -> R)
     (live state root dir : V) : R :=
   let bad := ret (lit 0xffffffffffffffa1);
-  let canonical := vuCanonical V R lit eq lt sat band read64 at name inside state root dir
+  let canonical := vuCanonical V R lit eq lt sat band read64 at name inside live state root dir
     (ret (lit 0x0)) bad (ret (lit 0xfffffffffffffff3));
   let select := fun (q : V) => voRoot V R lit eq read64 identity q canonical
     (ret (lit 0xffffffffffffffff)) (ret (lit 0xfffffffffffffffb));

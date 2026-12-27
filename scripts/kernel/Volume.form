@@ -8,7 +8,8 @@ system implements Architecture
 # Single supervisor, no yield during mount or snapshot. Only these kernel
 # buffers and node-owned storage cross the device interface.
 string volumeRoot "/persist"
-space volumeLive 8
+# [live flag, private path displacement]. Only an admitted startup writes it.
+space volumeLive 16
 space volumeName 4096
 space volumeHeader 56
 
@@ -36,13 +37,21 @@ end
 # Check each component including the last. nsInside requires an exact
 # boundary, and the minimum length excludes the immutable root itself.
 proc volumePath path n
-local root ok p c len first
+local root ok p
 if n < 10 goto bad
 if n >= 4096 goto bad
 root = addr volumeRoot
 ok = call nsInside root path
 if ok == 0 goto bad
 p = path + 9
+ok = call volumeParts p
+return ok
+bad:
+return 0
+end
+
+proc volumeParts p
+local first c len ok
 component:
 first = p
 scan:
@@ -151,7 +160,7 @@ queue = source + 0x40000
 ok = load64 queue 96
 if ok == 0 goto legacy
 # fsAt takes a zero-based slot; node numbers start at one. first is
-# the count just after /persist itself, not the first mutable inode.
+# the number of sealed entries including the mount point.
 state = addr nsState
 first = load64 state 40
 ino = load64 node 40
@@ -162,7 +171,7 @@ if ok != node goto legacy
 path = load64 node
 if path == 0 goto legacy
 n = call nsLen path
-ok = call volumePath path n
+ok = call vpPath path n
 if ok != 1 goto legacy
 ok = call fsName path
 if ok != node goto legacy
@@ -254,20 +263,24 @@ field = call imageUid
 if field != 0 goto denied
 field = load64 q 40
 if field != 0 goto failed
-# The immutable mount point itself has number seal; names strictly
-# before the seal can never authorize a durable creation.
+# The legacy mount point has number seal. The only earlier slot ever
+# eligible is / itself (inode 1), and only on an admitted disk root.
 s = addr nsState
 seal = load64 s 40
 if seal == 0 goto unavailable
 id = load64 dir 40
-if id < seal goto unavailable
+if id >= seal goto exact
+if id != 1 goto unavailable
+field = load64 live 8
+if field != 8 goto unavailable
+exact:
 id = id - 1
 field = call fsAt id
 if field != dir goto unavailable
 path = load64 dir
 if path == 0 goto unavailable
 field = addr nsPersist
-field = call nsInside field path
+field = call nsKind field path
 if field != 1 goto unavailable
 field = call fsName path
 if field != dir goto unavailable
@@ -334,7 +347,7 @@ size = load64 node 16
 if size > cap goto unsupported
 if size > 2097152 goto large
 n = call nsLen dst
-probe = call volumePath dst n
+probe = call vpPath dst n
 if probe != 1 goto cross
 if n > 2056 goto long
 # nsResolve left the destination in the second slot. Preserve its bytes

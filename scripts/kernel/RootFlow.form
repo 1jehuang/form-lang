@@ -1,0 +1,128 @@
+import Words
+
+# Only read a tag after scanning at least its full width. bootCommand
+# already found a NUL in the fixed 2048-byte EFI command area.
+def PVrWants (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R) (p : V) : R := scan p p
+
+def VrNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> R) (p start : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let q := plus p one;
+  let n := sat p start;
+  let yes := ret one;
+  let more := scan q start;
+  read8 p z (fun (c : V) =>
+    let advance := eq c z (ret z) (scan q q);
+    let key := lt n (lit 0x4) advance (read32 start z (fun (x : V) => eq x (lit 0x746f6f72) yes advance));
+    let token := lt n (lit 0x2) advance (read16 start z (fun (x : V) => eq x (lit 0x7772) yes key));
+    eq c z token (eq c (lit 0x20) token (eq c (lit 0x9) token more)))
+
+# The reservation check runs separately, before this guarded slot lookup.
+def PNsStoreSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (member : V -> V -> (V -> R) -> R) (length slot : V -> (V -> R) -> R)
+    (volume live path : V) : R :=
+  let z := lit 0x0;
+  let regular := slot path ret;
+  let check := member volume path (fun (hit : V) => eq hit z regular (ret z));
+  read64 live (lit 0x8) (fun (shift : V) => eq shift z regular
+    (length path (fun (n : V) => lt (lit 0x800) n check regular)))
+
+# A wire name was already validated in volumeRestore. Even when restoring
+# at /, leave the first slash in the VFS and recheck membership locally.
+def PNsImport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (add : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (member : V -> V -> (V -> R) -> R)
+    (volume live path mode data size cap : V) : R :=
+  let z := lit 0x0;
+  let put := fun (p : V) => add p mode data size cap ret;
+  let p := plus path (lit 0x8);
+  read64 live (lit 0x8) (fun (shift : V) => eq shift z (put path)
+    (member volume p (fun (hit : V) => eq hit (lit 0x1) (put p) (ret z))))
+
+# Offset from a live path base to the relative bytes in the attribute tree.
+def PVrPrefix (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (live : V) : R := read64 live (lit 0x8) (fun (shift : V) => ret (sat (lit 0x9) shift))
+
+def PWireSize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (live n : V) : R := read64 live (lit 0x8) (fun (shift : V) => ret (plus n shift))
+
+def PVpPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (member : V -> V -> (V -> R) -> R) (parts : V -> (V -> R) -> R)
+    (wire : V -> V -> (V -> R) -> R) (volume live path n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let active := member volume path (fun (ok : V) => eq ok one (parts (plus path one) ret) bad);
+  let slash := read8 path z (fun (c : V) => eq c (lit 0x2f) active bad);
+  read64 live (lit 0x8) (fun (shift : V) => eq shift z (wire path n ret)
+    (lt n (lit 0x2) bad (lt (lit 0x800) n bad slash)))
+
+# Only accounting gets a Btrfs selector; no duplicate mount ID.
+def PMntStats (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at common volume : V -> (V -> R) -> R) (live node : V) : R :=
+  let z := lit 0x0;
+  let old := common node ret;
+  let disk := ret (lit 0x18);
+  let root := at z (fun (slot : V) => eq slot node disk old);
+  read64 live (lit 0x8) (fun (shift : V) => eq shift z old
+    (volume node (fun (hit : V) => eq hit (lit 0x1) disk root)))
+
+def PPersistSpace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (report : V -> V -> (V -> R) -> R) (live buf ns : V) : R :=
+  let z := lit 0x0;
+  report buf ns (fun (rc : V) => eq rc z
+    (read64 live (lit 0x8) (fun (shift : V) => eq shift z (ret rc)
+      (write64 buf (lit 0x38) (lit 0x1) (ret rc)))) (ret rc))
+
+def PProcRootText (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (byte text : V -> V -> (V -> R) -> R)
+    (live info mounts tmpfs btrfs rootInfo rootMount h p : V) : R :=
+  let z := lit 0x0;
+  let emit := fun (q : V) => text h q ret;
+  let check := fun (r : R) (x : V) => eq x z (ret z) r;
+  let tab := byte h (lit 0x9) (check (emit btrfs));
+  let types := text h p (check (byte h (lit 0xa) (check tab)));
+  let choose := eq info p (emit rootInfo) (eq mounts p (emit rootMount) (eq tmpfs p types (emit p)));
+  read64 live (lit 0x8) (fun (shift : V) => eq shift z (emit p) choose)
