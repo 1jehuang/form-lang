@@ -1,11 +1,18 @@
 import LoanPermission
 import LoanFrame
 
-# A grant can touch a count with an empty carrier or a carrier with
-# exactly one hold. This is a test of the pre-state and write interval,
-# not a promise of post-state safety or a simulation of the whole run.
-def LgAllow (r : Nat) (permit : SxPermit) : Prop :=
-  forall (c : SpConfig) (a n : Nat), Lt zero n -> Holds (permit c yes a n) -> LpSafe r (erRam c) a n
+# Inspect this state's decoded address, width and store value. Do not
+# quantify over every permission the kernel may have at unrelated sites.
+def LgNow (b : Nat) (l : SiImage) (r : Nat) (permit : SxPermit) (c : SpConfig) : Prop :=
+  ErGrant permit c (erIntent (siCode l) (siIp b l) c) (LpGrant r (erRam c))
+
+theorem lgWrite (s : SdStore) (r : Nat) (permit : SxPermit) (c : SpConfig)
+    (u : ErData) (live : LxLive s r (erRam c)) (g : ErGrant permit c u (LpGrant r (erRam c))) :
+    ErGrant permit c u (ErPost (erRam c) (LxLive s r)) :=
+  let x := u (fun (a n v : Nat) => a);
+  let n := u (fun (a n v : Nat) => n);
+  let v := u (fun (a n v : Nat) => v);
+  fun (h : Lt zero n) (ok : Holds (permit c yes x n)) => lpGrant s r (erRam c) live x n v (g h ok)
 
 theorem lgFrame (s : SdStore) (r : Nat) (m w : SpMap) (F : Nat -> Prop) (ext : LfBytes r F)
     (same : forall (j : Nat), F j -> Eq Nat (m j) (w j)) (live : LxLive s r m) : LxLive s r w :=
@@ -22,20 +29,21 @@ theorem lgFrame (s : SdStore) (r : Nat) (m w : SpMap) (F : Nat -> Prop) (ext : L
 # interrupts frame both words. Ordinary stores can change either word.
 theorem lgStep (b : Nat) (l : SiImage) (tape : LrActions) (matchTape : TmMatch l tape)
     (permit : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv)
-    (r : Nat) (s : SdStore) (grant : LgAllow r permit) (ext : LfBytes r (LfExternal raw irq env)) :
-    SvStep (trMachine b l tape permit raw irq env) (fun (c : SpConfig) => LxLive s r (erRam c)) :=
+    (r : Nat) (s : SdStore) (ext : LfBytes r (LfExternal raw irq env)) :
+    forall (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig),
+      SvEdge (trMachine b l tape permit raw irq env) c q t a k d -> LgNow b l r permit c ->
+        LxLive s r (erRam c) -> LxLive s r (erRam d) :=
   let step := trMachine b l tape permit raw irq env;
   let F := LfExternal raw irq env;
   fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
-      (e : SvEdge step c q t a k d) (live : LxLive s r (erRam c)) =>
+      (e : SvEdge step c q t a k d) (grant : LgNow b l r permit c) (live : LxLive s r (erRam c)) =>
     let m := erRam c;
     let lift := fun (w : SpMap) (same : forall (j : Nat), F j -> Eq Nat (w j) (szByte j c)) =>
       lgFrame s r m w F ext (fun (j : Nat) (h : F j) =>
         @eq_trans Nat (m j) (szByte j c) (w j) (@eq_symm Nat (szByte j c) (m j) (lfByte j c))
           (@eq_symm Nat (w j) (szByte j c) (same j h))) live;
-    erStep b l tape matchTape permit raw irq env c q t a k d e (LxLive s r) live
-      (fun (x n v : Nat) (pos : Lt zero n) (ok : Holds (permit c yes x n)) =>
-        lpSafe s r m x n v (grant c x n pos ok) live)
+    erSelected b l tape matchTape permit raw irq env c q t a k d e (LxLive s r) live
+      (lgWrite s r permit c (erIntent (siCode l) (siIp b l) c) live grant)
       (fun (u : MeTag) (x : Nat) (xs : NList) => lift (erAfter (raw c u (cons x xs)))
         (fun (j : Nat) (h : F j) => @and_left (SzRaw j raw) (SzIrq j irq env) h c u x xs))
       (fun (on : Same (irq c) yes) =>

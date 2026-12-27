@@ -1,0 +1,45 @@
+import LoanRow
+import LoanGrant
+
+theorem wgSite (b : Nat) (l : SiImage) (p : SxPermit) (W : Nat -> Nat -> Nat -> Prop)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (site : SxSite) (at : Eq SxSite (siCode l pc) site)
+    (h : ErGrant p (wrCfg pc stack r m w) (erSite (siIp b l) pc r m site) W) :
+    WgAt b l p W (wrCfg pc stack r m w) :=
+  symm SxSite (siCode l pc) site at
+    (fun (u : SxSite) => ErGrant p (wrCfg pc stack r m w) (erSite (siIp b l) pc r m u) W) h
+
+theorem wgRead (p : SxPermit) (W : Nat -> Nat -> Nat -> Prop) (c : SpConfig) (x v : Nat) :
+    ErGrant p c (erData x zero v) W :=
+  fun (pos : Lt zero zero) (grant : Holds (p c yes x zero)) => lt_irrefl zero (W x zero v) pos
+
+theorem wgMove (ip : SpMap) (p : SxPermit) (W : Nat -> Nat -> Nat -> Prop) (c : SpConfig)
+    (pc : Nat) (r m : SpMap) (x k : Nat) (a : NList) : forall (load : Bit),
+    ErGrant p c (erSite ip pc r m (sxOrd (wrOp load) x k a)) W :=
+  bitInd (fun (load : Bit) => ErGrant p c (erSite ip pc r m (sxOrd (wrOp load) x k a)) W)
+    (wgRead p W c (sxSlot x r) zero) (wgRead p W c zero zero)
+
+theorem wgRow (b : Nat) (l : SiImage) (pc base : Nat) (load : Bit) (src off k : Nat) (x y z : NList)
+    (first : Eq SxSite (siCode l pc) (sxOrd so_k base k x))
+    (second : Eq SxSite (siCode l (succ pc)) (sxOrd (wrOp load) src k y))
+    (third : Eq SxSite (siCode l (succ (succ pc))) (sxOrd so_u off k z)) :
+    WgRow b l pc base load src off :=
+  fun (p : SxPermit) (W : Nat -> Nat -> Nat -> Prop) (stack : NList) (r m w : SpMap) =>
+    let addr := wrLocal base r m;
+    let val := wrValue load src r m;
+    let r1 := upd r zero addr;
+    let r2 := upd r1 one val;
+    let a := wrCfg pc stack r m w;
+    let c := wrCfg (succ pc) stack r1 m w;
+    let d := wrCfg (succ (succ pc)) stack r2 m w;
+    let permit := WgAt b l p W;
+    let issue := wgSite b l p W;
+    fun (fit : Lt (add addr off) swBase) (ok : W (add addr off) eight val) =>
+      let exact := symm Nat (swAdd addr off) (add addr off) (arPlus addr off fit)
+        (fun (u : Nat) => W u eight val) ok;
+      @and_intro (permit a) (And (permit c) (permit d))
+        (issue pc stack r m w (sxOrd so_k base k x) first (wgRead p W a (sxSlot base r) zero))
+        (@and_intro (permit c) (permit d)
+          (issue (succ pc) stack r1 m w (sxOrd (wrOp load) src k y) second
+            (wgMove (siIp b l) p W c (succ pc) r1 m src k y load))
+          (issue (succ (succ pc)) stack r2 m w (sxOrd so_u off k z) third
+            (fun (pos : Lt zero eight) (h : Holds (p d yes (swAdd addr off) eight)) => exact)))

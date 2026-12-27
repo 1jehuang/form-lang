@@ -119,7 +119,7 @@ while read -r unit; do
         row_proofs[$name]=1
     done
     require_terms "$unit.form" woHolds woCarrier woType woLast wpAt wrK wrB wrC wrU wrField whThree \
-        wrRun wrContext wrOperand wwStart wwWindow wwAll wcReload wcExact wcPair wcContext "${names[@]}"
+        wrRun wgSite wgRead wgMove wgRow wrContext wrOperand wwStart wwWindow wwAll wcReload wcExact wcPair wcContext "${names[@]}"
 done < loan.runs
 # Local ordinals in the fixed 113-instruction pair, independent of placement.
 expected_rows=(lqRun28 lqRun31 lqRun49 lqRun85 lqRun88 lqRun98 lqRun101 lqWindow28 lqWindow85)
@@ -168,9 +168,10 @@ require_terms LoanImage.form slabMerge slabFinish sdStopSafe sdSafe sdShutdown a
     liSpine liWordsDone liPublish liFresh liReuse llLayout llLeft llRight ltOutput liBoot \
     lcRead lcBlankRead lcTake lcBlocked lcDrop lxFarLeft lxFarRight lxTakeSpine lxDropSpine lxDispatch \
     lxInvalidated lxTake lsOneSafe lsFrame lsIdle lxDrop lySingle lyObserve lyCalls lyBoot lyGood \
-    lfRun lfPrefix lfHigh lpObserve lpSingle lpSafe lgFrame lgStep lgCount lgCarrier lyFrame \
+    lfRun lfPrefix lfHigh lpObserve lpSingle lpSafe lpClear lpGrant lgWrite lgFrame lgStep lgCount lgCarrier \
+    luAny luElse luClear luCount luRecord luClose luRow sgGuarded lyFrame \
     lzObserved lzLeft lzRight wcUse lzTicks lzWindow lyLifetime lyEvery lySystem \
-    kaStart kaSim kaRun kaRx lhSplice lhCut lhSystem lyAdmit admittedLoans
+    erSelected kaStart kaSim kaRun kaRx lhSplice lhCut lhSystem lyAdmit admittedLoans
 require_terms AccessClients.form xGrant xGrants xcSlice xrTake xtCheck xtLoad xtSafe xuSafe xConsume xClients
 require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayMask azFirstPass azSecondReject \
     auSweep abBad abEmpty abSound abComplete adSpan xGrant xGrants atTape adLive ajLive awSlotExact akEffects \
@@ -178,12 +179,12 @@ require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayM
     brExact brRead bdTail bpRest bfLast bfByte bfFrame bfReadback bqEntry bmSlot bmGrant bmExact bmRetry \
     auWrites anExact ajRetry fitAddress fitUnit fitEnd svRun svByteStep svLinked svText svArch svArchByte \
     viInstall viStock viFixed viChanging viTogether \
-    agStock arNarrow erStore erOn erEval erMachine erStep kfOutside kfLoaded kfTransfer kfFetch kfRunner \
+    agStock arNarrow erStore erOn erEval erMachine erSelected erNarrow erStep kfOutside kfLoaded kfTransfer kfFetch kfRunner \
     kaStart kaPreserve kaInvariant kaSim kaResident kaRun kaRx kaExact kaWrite kaAllows kaBound kaGap kaSeparate kaDenied \
     krPlaced krExact krTick krRuns krHistory kiFrom kiStock kiHistory kiSystem kiAdmit admittedAccess
 printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protection under raw/IRQ frames\n'
 printf 'Form: loan protocol including nested shutdown, disjoint RAM frame; trace lifting under simulation\n'
-printf 'Form: resident text and both rings after publication on one boot history under local write and raw/IRQ contracts\n'
+printf 'Form: resident text and both rings after publication on one boot history under decoded suffix grants and raw/IRQ contracts\n'
 printf 'Form: loan lifetime, fresh and reused pairs, both rings at every modeled store, %d linked instructions\n' "$sites"
 printf 'Form: capability arithmetic, scoped tickets, installed runner text invariant under raw/IRQ frames\n'
 printf 'Form: supervisor access proof, %d units at 0x10000c\n' "$(( $(wc -l < units) - 1 ))"

@@ -62,7 +62,8 @@ class AccessImage(unittest.TestCase):
                           'in both updates', result.stdout)
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
-            self.assertIn('resident text and both rings after publication on one boot history', result.stdout)
+            self.assertIn('resident text and both rings after publication on one boot history '
+                          'under decoded suffix grants and raw/IRQ contracts', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
                           result.stdout)
 

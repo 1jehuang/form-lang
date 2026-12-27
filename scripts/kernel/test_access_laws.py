@@ -109,6 +109,27 @@ class AccessLaws(unittest.TestCase):
         self.check_law('LoanMiddle', 'lmCounterexample',
                        ('LoanMiddle', 'srStore lmRam zero eight zero', 'srStore lmRam zero eight one'))
 
+    def test_write_payload(self):
+        # Select the branch destination, not the value committed to RAM.
+        self.check_law('EdgeRam', 'erOn',
+                       ('EdgeRam', '(take trap : Bit) => v)', '(take trap : Bit) => d)'))
+
+    def test_loan_clear_not_one(self):
+        # With any count other than one, a full carrier write can only
+        # be a clear. Compare the value, not two large address terms.
+        shutil.copyfile(ACCESS / 'test/ClearOnly.form', self.work / 'ClearOnly.form')
+        self.check_law('ClearOnly', 'clearOnly',
+                       ('ClearOnly', ': Eq Nat v zero :=', ': Eq Nat v one :='))
+
+    def test_loan_grant_operand(self):
+        self.check_law('LoanOperand', 'wgRow',
+                       ('LoanGrant', 'W (add addr off) eight val ->',
+                        'W (add addr off) eight zero ->'))
+
+    def test_loan_suffix_grant(self):
+        self.check_law('SuffixGuard', 'sgGuarded',
+                       ('SuffixGuard', 'e (g zero) p', 'e (guards zero) p'))
+
     def test_loan_grant_last_byte(self):
         self.check_law('LoanPermission', 'lpObserve',
                        ('LoanPermission', 'Lt i eight -> SrOutside (add j i) a n',

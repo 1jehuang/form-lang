@@ -2474,9 +2474,10 @@ places the checked text at `0x10000c` and leaves other bytes alone.
 `kaStart`, `kaInvariant` and `kaSim` prove initialization, preservation and
 simulation for this RAM invariant. [EdgeRam](../scripts/kernel/access/EdgeRam.form)
 classifies every runner edge as unchanged RAM, a permitted store, a raw
-operation or an interrupt. Raw operations and interrupt handlers must
-preserve the protected bytes. Ordinary instruction preservation is proved,
-not assumed.
+operation or an interrupt. For an ordinary store, `erSelected` derives its
+address, width and value from the same decoded instruction and registers
+as the runner. Raw operations and interrupt handlers must preserve the
+protected bytes. Ordinary instruction preservation is proved, not assumed.
 
 [KiSystem](../scripts/kernel/access/KernelInstalled.form) checks two
 **separate** interpretations:
@@ -2532,21 +2533,35 @@ fitting field addresses, granted accesses and no interrupt in the window.
 **joint** result on one uninterrupted RX run. At any prefix `i` where the
 four initialization loads are zero (`LiDone`), `lhSystem` proves text
 residency and the two-ring invariant at every `i + n`. It does not restart
-the machine at `i` or assume a simulation of its remaining steps. The
-[ordinary-write rule](../scripts/kernel/access/LoanPermission.form) is a
-condition on the run's access policy, not an added runtime check. It uses
-only the pre-state and the requested interval. For each ring a grant may:
+the machine at `i` or assume a simulation of its remaining steps.
+[SuffixGuard](../scripts/kernel/access/SuffixGuard.form) only needs the
+[ordinary-write rule](../scripts/kernel/access/LoanPermission.form) on
+states reached from this cut, not before initialization or at arbitrary
+unreachable states. It is a proof condition, not a new runtime check.
+
+For each ring, a permitted positive-width operand must do one of these:
 
 * miss both fields,
-* touch the count but miss the carrier when the carrier is already zero, or
-* touch the carrier but miss the count when the count is already one.
+* miss the carrier when it is already zero,
+* miss the count when it is already one, or
+* write exactly eight zero bytes to the carrier.
 
-[LoanGuards](../scripts/kernel/access/LoanGuards.form) proves preservation
-for every store value, including partial writes. Grants entirely below
-`2^47` also suffice for a high pair. Raw and interrupt effects must frame
-all four words. The six-tick result above is separate: it knows the actual
-clear value, so it also covers clearing a carrier with a count other than
-one, which the arbitrary-value grant rule cannot authorize.
+[LoanGuards](../scripts/kernel/access/LoanGuards.form) proves the first
+three alternatives safe even for partial writes of arbitrary values.
+The fourth handles a first hold when the count is zero. It depends on
+the actual payload. A [checked regression](../scripts/kernel/access/test/ClearOnly.form)
+proves that if the count is not one, the only permitted full carrier
+write is zero. An upper bound of `2^47` on all granted intervals also
+suffices for a high pair.
+Raw operations and interrupt effects must preserve all four words.
+
+[LoanOperand](../scripts/kernel/access/LoanOperand.form) verifies this
+choice of operand at every linked store row, including both register
+setup ticks. [LoanIssue](../scripts/kernel/access/LoanIssue.form) supplies
+the two-ring grants for the clear, the count update after it, recording a
+carrier with a single hold, and both final endpoint writes. The frame slots
+must identify the intended object. No grant for an unrelated caller or
+unexecuted branch is inferred from those seven sites.
 
 The call proofs assume serialized operations, the stated word bounds,
 descriptor and peer links. They do not prove that all machine callers meet

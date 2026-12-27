@@ -1,0 +1,60 @@
+import LoanGrant
+import LoanGuards
+import LoanHold
+
+# LpGrant at both receive rings, including whichever one is not the
+# destination. The second operand is proved safe using the first store.
+def LuBoth (r g : Nat) (m : SpMap) (a v : Nat) : Prop :=
+  And (LpGrant r m a eight v) (LpGrant g m a eight v)
+
+theorem luAny (r : Nat) (m : SpMap) (a v : Nat) (ok : LpSafe r m a eight) : LpGrant r m a eight v :=
+  fun (W : Nat -> Nat -> Nat -> Prop) (wide : forall (x n d : Nat), LpSafe r m x n -> W x n d)
+      (clear : W (lbCarrier r) eight zero) => wide a eight v ok
+
+theorem luElse (r : Nat) (m : SpMap) (a v : Nat) (h : LxDisjoint r a) : LpGrant r m a eight v :=
+  let H := LpFar (lbHolds r) a eight;
+  let C := LpFar (lbCarrier r) a eight;
+  luAny r m a v (fun (P : Prop) (miss : And H C -> P)
+    (count : And C (Eq Nat (srLoad m (lbCarrier r) eight) zero) -> P)
+    (record : And H (Eq Nat (srLoad m (lbHolds r) eight) one) -> P) => miss h)
+
+theorem luClear (r g : Nat) (m : SpMap) (far : LxFar r g) : LuBoth r g m (lbCarrier r) zero :=
+  and_intro (lpClear r m) (luElse g m (lbCarrier r) zero (lxTag r g far))
+
+theorem luCount (r g : Nat) (m : SpMap) (n : Nat) (far : LxFar r g) :
+    LuBoth r g (srStore m (lbCarrier r) eight zero) (lbHolds r) n :=
+  let clear := srStore m (lbCarrier r) eight zero;
+  let blank := brRead m (lbCarrier r) zero (pow2_pos swWidth);
+  and_intro (luAny r clear (lbHolds r) n (lgCount r clear blank)) (luElse g clear (lbHolds r) n (lxHit r g far))
+
+theorem luRecord (r g : Nat) (m : SpMap) (d : Nat) (far : LxFar r g)
+    (single : Eq Nat (srLoad m (lbHolds r) eight) one) : LuBoth r g m (lbCarrier r) d :=
+  and_intro (luAny r m (lbCarrier r) d (lgCarrier r m single)) (luElse g m (lbCarrier r) d (lxTag r g far))
+
+theorem luClose (r g ep : Nat) (m : SpMap) (left : LtLate r ep) (right : LtLate g ep) :
+    And (LuBoth r g m (liType alLit ep) zero) (LuBoth r g m (add ep (alLit lwx10)) zero) :=
+  let outside := fun (a : Nat) (small : Le (add a eight) (liQ alLit ep)) =>
+    and_intro (luElse r m a zero (ltClear r ep left a small)) (luElse g m a zero (ltClear g ep right a small));
+  @and_intro (LuBoth r g m (liType alLit ep) zero) (LuBoth r g m (add ep (alLit lwx10)) zero)
+    (outside (liType alLit ep) (llTypeQ ep)) (outside (add ep (alLit lwx10)) (ltLast ep))
+
+# Feed a two-ring operand into the very WgRow proved at the linked site.
+# The three states are exactly those in the corresponding WrEffect.
+def LuThree (G : SpConfig -> Prop) (pc : Nat) (stack : NList) (regs m w : SpMap) (a v : Nat) : Prop :=
+  let r1 := upd regs zero a;
+  let r2 := upd r1 one v;
+  And (G (wrCfg pc stack regs m w)) (And (G (wrCfg (succ pc) stack r1 m w))
+    (G (wrCfg (succ (succ pc)) stack r2 m w)))
+
+theorem luRow (b : Nat) (l : SiImage) (pc base : Nat) (load : Bit) (src off : Nat)
+    (site : WgRow b l pc base load src off) (p : SxPermit) (r g : Nat) (stack : NList) (regs m w : SpMap)
+    (fit : Lt (add (wrLocal base regs m) off) swBase)
+    (ok : LuBoth r g m (add (wrLocal base regs m) off) (wrValue load src regs m)) :
+    And (LuThree (LgNow b l r p) pc stack regs m w (wrLocal base regs m) (wrValue load src regs m))
+      (LuThree (LgNow b l g p) pc stack regs m w (wrLocal base regs m) (wrValue load src regs m)) :=
+  let a := add (wrLocal base regs m) off;
+  let v := wrValue load src regs m;
+  let issue := fun (i : Nat) => LuThree (LgNow b l i p) pc stack regs m w (wrLocal base regs m) v;
+  ok (And (issue r) (issue g)) (fun (first : LpGrant r m a eight v) (second : LpGrant g m a eight v) =>
+    @and_intro (issue r) (issue g) (site p (LpGrant r m) stack regs m w fit first)
+      (site p (LpGrant g m) stack regs m w fit second))
