@@ -75,7 +75,7 @@ quote_launcher() (
     mkdir src q
     cp -- "$src/tenant/launcher.sha256" .
     manifest=$(sha256sum -- launcher.sha256)
-    [[ ${manifest%% *} == 992b09f713a6e9ca2967b04fa3d4f3174d9aed46db34ef1173b451ddecbbb9ed ]] ||
+    [[ ${manifest%% *} == bff2851ac3a893f2870143902673ee6cd3478c9bc9b9c0099010650935e464f2 ]] ||
         { echo 'LinuxEvents: launcher.sha256 differs from its reviewed pin' >&2; exit 1; }
     while read -r sum path; do
         name=${path##*/}

@@ -39,17 +39,18 @@ def run(directory, *cmd, data=None, bad=None, timeout=40):
 
 
 REFLEXIVE_CLASH = '''import BankAnswerGoal
+import BankBase
+import BankCellLapDefs
 
 # A relation that every state has with itself cannot also fix a stored word.
 theorem reflClash (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
-    (own : S -> S -> Prop) (state addr field : V) (law : BXPoke V S view poke) (refl : TReflexive S own)
+    (own : S -> S -> Prop) (state addr field : V) (law : BLBack V S view poke) (refl : TReflexive S own)
     (fixed : BABase V S plus view own state addr field) (s : S) (x : V) : BSIdent V x addr :=
   let q := plus state field;
   let t := poke q x s;
   fixed t t (refl t) (BSIdent V x addr) (fun (a b : BSIdent V (view t q) addr) =>
-    law q x s q (fun (w : V) => BSIdent V w addr -> BSIdent V x addr)
-      (fun (e : BSIdent V q q) (h : BSIdent V x addr) => h)
-      (fun (no : PortNot (BSIdent V q q)) => no (bsSame V q) (BSIdent V (view s q) addr -> BSIdent V x addr)) a)
+    law q x s (fun (w : V) => BSIdent V w addr -> BSIdent V x addr)
+      (fun (h : BSIdent V x addr) => h) a)
 '''
 
 
@@ -559,7 +560,7 @@ class Admission(unittest.TestCase):
         # Both roots read one statement, so weakening it breaks the proof of it.
         for goal, premise, root, law in [
             ('BankServiceGoal.form', '    TReflexive S peer -> ', 'BankService.form', 'bankService'),
-            ('BankBurstGoal.form', '    (drop :', 'BankBurstRuns.form', 'bankBurstWorld')]:
+            ('BankBurstGoalDefs.form', '    (drop :', 'BankBurstRuns.form', 'bankBurstWorld')]:
             with self.subTest(goal=goal):
                 src = self.fresh() / 'src'
                 shutil.copytree(self.src, src)
@@ -578,25 +579,26 @@ class Admission(unittest.TestCase):
     def test_side_pumps_need_their_premises(self):
         ports = 'portA portB outA errA outB errB who'
         far = '    (forall (q off v : V), slot q -> BGPlain V lit off -> forall (s : S), other s (poke (plus q off) v s)) ->\n'
-        for name, old, new, law in [
-            ('queues', f'sys {ports})\n', 'sys portA portB outB errB outA errA who)\n', 'bankSidePort'),
-            ('apart', f'    BGApart V lit plus same state {ports} ->\n', '', 'bankSidePort'),
-            ('direction', f'peer own {ports}) ->\n    BSPort', f'own peer {ports}) ->\n    BSPort', 'bankSidePort'),
-            ('foreign', far, '', 'bgSidePrivate'),
-            ('closed output', 'less h (lit bdtCapacity) ->\n      open q (call f', 'less h (lit bdtCapacity) ->\n      open a (call f', 'bgSidePrivate'),
-            ('closed input', 'open a (shut a z)', 'open b (shut b z)', 'bgSidePrivate'),
-            ('stream', 'C ao (lit bdtOne)', 'C ao (lit bdtFour)', 'bgSidePrivate')]:
+        spec, defs = 'BankSideGoal.form', 'BankSideGoalDefs.form'
+        for name, source, old, new, law in [
+            ('queues', spec, f'sys {ports})\n', 'sys portA portB outB errB outA errA who)\n', 'bankSidePort'),
+            ('apart', spec, f'    BGApart V (BLApart V S view poke) lit plus same state {ports} ->\n', '', 'bankSidePort'),
+            ('direction', spec, f'peer own {ports}) ->\n    BSPort', f'own peer {ports}) ->\n    BSPort', 'bankSidePort'),
+            ('foreign', defs, far, '', 'bgSidePrivate'),
+            ('closed output', defs, 'less h (lit bdtCapacity) ->\n      open q (call f', 'less h (lit bdtCapacity) ->\n      open a (call f', 'bgSidePrivate'),
+            ('closed input', defs, 'open a (shut a z)', 'open b (shut b z)', 'bgSidePrivate'),
+            ('stream', defs, 'C ao (lit bdtOne)', 'C ao (lit bdtFour)', 'bgSidePrivate')]:
             with self.subTest(name=name):
                 src = self.fresh() / 'src'
                 shutil.copytree(self.src, src)
-                change(src / 'BankSideGoal.form', old, new)
+                change(src / source, old, new)
                 run(src, self.compiler, '--check', 'BankSideGoal.form')
                 run(src, self.compiler, '--check', 'BankSideRuns.form',
                     bad=f'declaration {law} failed type checking')
 
     def test_requests_need_their_plan_and_premises(self):
-        plan, goal, runs = 'BankRequestFlow.form', 'BankRequestGoal.form', 'BankRequestRuns.form'
-        turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
+        plan, goal, runs = 'BankRequestFlow.form', 'BankRequestGoalDefs.form', 'BankRequestRuns.form'
+        turn, service = 'BankTurnGoalDefs.form', 'BankTurnService.form'
         volume = ('(same cmd (lit 0xf1200000) -> BVCWorld V S lit plus (bxGet V S plus view) '
                   '(bxPut V S plus poke) disk same less mine other stable volA volB who '
                   '(plus base (lit 0x3b6000))) -> ')
@@ -684,14 +686,15 @@ class Admission(unittest.TestCase):
                     self.assertNotIn(prefix + stale + ')', text)
 
     def test_running_accounts_answer_well_formed_requests(self):
-        need, port, drive = 'BankAcceptNeeds.form', 'PortFlow.form', 'PortDriveFlow.form'
+        need, needs = 'BankAcceptNeeds.form', 'BankAcceptNeedsDefs.form'
+        port, drive = 'PortFlow.form', 'PortDriveFlow.form'
         start = [('BankAcceptInitA', 'alInitA'), ('BankAcceptInitB', 'alInitB')]
         # The fault can be rejected in a lemma that the turn is built from.
         cycle, flush = [('BankAcceptTurn', 'alCycle')], [('BankAcceptTurn', 'alFlush')]
         for name, source, old, new, roots in [
             ('phase needed', need, 'same (val acc (lit 0x0)) (lit 0x1)',
              'same (val acc (lit 0x0)) (lit 0x2)', None),
-            ('message cap', need, 'PortNot (less (lit 0x4000) n)', 'PortNot (less (lit 0x8000) n)', None),
+            ('message cap', needs, 'PortNot (less (lit 0x4000) n)', 'PortNot (less (lit 0x8000) n)', None),
             ('stderr not armed A', port, 'arm ao (arm ae (arm bo', 'arm ao (arm ao (arm bo', start),
             ('stderr not armed B', port, '(arm be (arm a', '(arm bo (arm a', start),
             ('armed as closed', port, 'write64 handle z one r', 'write64 handle z (lit 0x2) r', start),
@@ -782,6 +785,47 @@ class Admission(unittest.TestCase):
                 run(src, self.compiler, '--check', source)
                 run(src, self.compiler, '--check', root, bad='failed type checking')
 
+    def test_malformed_requests_stay_private(self):
+        flow = 'BankIOFlow.form'
+        for name, source, old, new, root, law in [
+            ('zero tag sent', flow, 'eq tag z bad (lt two tag',
+             'eq tag z (emit owner tag box one ack) (lt two tag', 'BankBadMail', 'bankBadMail'),
+            ('tag limit', flow, 'lt two tag bad', 'lt (lit 0x3) tag bad', 'BankBadMail', 'bankBadMail'),
+            ('message size', flow, 'lt (lit 0x4000) n bad', 'lt (lit 0x8000) n bad', 'BankBadMail', 'bankBadMail'),
+            ('kinds of the wrong account', 'BankBadEnv.form', '(kindsL q j cmd who', '(kindsR q j cmd who',
+             'BankBadEnv', 'bmEnv'),
+            ('accounts swapped', 'BankBadManned.form', 'ta tb ao ae bo be who addr cmd s t)\n    (s t',
+             'tb ta ao ae bo be who addr cmd s t)\n    (s t', 'BankBadManned', 'bmMannedCalm')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                if source == flow:
+                    run(src, self.compiler, '--check', source)
+                run(src, self.compiler, '--check', root + '.form', bad=f'declaration {law} failed type checking')
+
+    def test_overlapping_words_are_not_apart(self):
+        for name, source, old, new, law in [
+            ('one shared byte', 'BankLapBytes.form', 'PortNot (BSIdent V (at q i) (at p j))) :\n    BLMiss',
+             'PortNot (BSIdent V (at q i) (at p i))) :\n    BLMiss', 'blbMiss'),
+            ('neighbours', 'ModelLapBytes.form', 'lpSee lpPut (lpWord mdOff mdOff) (lpWord mdOn mdOff) :=',
+             'lpSee lpPut (lpWord mdOff mdOff) (lpWord mdOff mdOn) :=', 'lpBytesFar')]:
+            with self.subTest(name=name):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / source, old, new)
+                run(src, self.compiler, '--check', source, bad=f'declaration {law} failed type checking')
+
+    def test_queue_stores_end_before_the_next_symbol(self):
+        table = (self.stage / 'form-kernel.nm').read_text()
+        for ordinal, name in enumerate(('portAErr', 'portBOut', 'portBErr', 'bankState'), 1):
+            with self.subTest(symbol=name):
+                line = re.search(rf'^[a-f0-9]+ B {name}$', table, re.M)[0]
+                previous = ('portAOut', 'portAErr', 'portBOut', 'portBErr')[ordinal - 1]
+                base = int(re.search(rf'^([a-f0-9]+) B {previous}$', table, re.M)[1], 16)
+                # One byte too close: the last masked store would reach it.
+                self.quote(symbols=(line, f'{base + 0x40001e:016x} B {name}'), bad='queue reach')
+
     def test_mount_leaves_the_mailbox_bases(self):
         plan, held = 'BankMapCore.form', 'BankMountHold.form'
         last = '(write64 state (lit 0x10) a (ret one))'
@@ -791,8 +835,8 @@ class Admission(unittest.TestCase):
             ('first base is the peer', plan, last, '(write64 state (lit 0x10) b (ret one))', 'bmMountPlan'),
             ('first base missing', plan, last, '(ret one)', 'bmMountPlan'),
             ('overwritten base', plan, '(write64 state (lit 0x20) limit', '(write64 state (lit 0x18) limit', 'bmMountPlan'),
-            ('separation', held, 'PortNot (BSIdent V (plus state (lit 0x30)) (plus state (lit 0x18)))',
-             'PortNot (BSIdent V (plus state (lit 0x38)) (plus state (lit 0x18)))', 'bmPublish')]:
+            ('separation', held, '((apart (plus state (lit 0x20)) (plus state (lit 0x18))) ->\n    (apart (plus state (lit 0x28))',
+             '((apart (plus state (lit 0x20)) (plus state (lit 0x18))) ->\n    (apart (plus state (lit 0x38))', 'bmPublish')]:
             with self.subTest(name=name):
                 src = self.fresh() / 'src'
                 shutil.copytree(self.src, src)
@@ -978,7 +1022,8 @@ class Admission(unittest.TestCase):
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
         for name in ('BankImage', 'BankMailbox', 'BankCutFlow', 'PortWord', 'BankCapacity', 'TenantTransferFlow', 'Words', 'BinNatLeaf', 'Native',
-                     'TsoLogic', 'Equality'):
+                     'TsoLogic', 'Equality',
+                     'BankRing'):
             shutil.copyfile(self.src / (name + '.form'), root / (name + '.form'))
         inputs = []
         for name in IMAGES:
@@ -1086,7 +1131,7 @@ class Admission(unittest.TestCase):
     def test_stale_volume_model(self):
         # mdLit keeps bits 0..6 and 13. 0x333000 and 0x2f6000 alias
         # 0x3b6000. Pin all spellings and mutate bit 13 for mdVolume.
-        for module, count in (('ModelAsk', 1), ('ModelMail', 11), ('ModelSides', 4)):
+        for module, count in (('ModelAsk', 1), ('ModelMail', 12), ('ModelSides', 4)):
             text = (self.src / (module + '.form')).read_text()
             self.assertEqual(text.count('mdLit 0x3b6000)'), count, module)
             self.assertNotIn('mdLit 0x3b5000', text, module)

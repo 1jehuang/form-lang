@@ -1,5 +1,8 @@
 import BankBase
 import BankServiceWords
+import BankCellLapDefs
+import BankServiceBind
+import BankServicePortsDefs
 
 # The relation seen of the turn theorem, strengthened with the two mailbox
 # bases. That theorem holds for any seen that meets its premises, so its base
@@ -10,30 +13,30 @@ import BankServiceWords
 
 
 # An address that is neither base word.
-def BBMiss (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (state q : V) : Prop :=
-  BSAnd (PortNot (BSIdent V q (plus state (lit 0x10)))) (PortNot (BSIdent V q (plus state (lit 0x18))))
+def BBMiss (V : Type1) (apart : V -> V -> Prop) (lit : W64 -> V) (plus : V -> V -> V) (state q : V) : Prop :=
+  BSAnd (apart q (plus state (lit 0x10))) (apart q (plus state (lit 0x18)))
 
 # The state words that the seeding, burst and turn plans store after the mount.
 def BBField (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
   forall (C : V -> Prop), C (lit 0x0) -> C (lit 0x8) -> C (lit 0x48) -> C (lit 0x50) -> C (lit 0x58) -> C (lit 0x60) -> C off
 
-def BBApart (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (state : V) : Prop :=
-  forall (off : V), BBField V lit off -> BBMiss V lit plus state (plus state off)
+def BBApart (V : Type1) (apart : V -> V -> Prop) (lit : W64 -> V) (plus : V -> V -> V) (state : V) : Prop :=
+  forall (off : V), BBField V lit off -> BBMiss V apart lit plus state (plus state off)
 
 theorem bbStoreWords (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
-    (law : BXPoke V S view poke) (state a b q v : V) (miss : BBMiss V lit plus state q) (s : S)
+    (law : BLBack V S view poke) (state a b q v : V) (miss : BBMiss V (BLApart V S view poke) lit plus state q) (s : S)
     (h : BBWords V S lit plus view state a b s) : BBWords V S lit plus view state a b (poke q v s) :=
   h (BBWords V S lit plus view state a b (poke q v s))
     (fun (x : BSIdent V (view s (plus state (lit 0x10))) a) (y : BSIdent V (view s (plus state (lit 0x18))) b) =>
       miss (BBWords V S lit plus view state a b (poke q v s))
-        (fun (m : PortNot (BSIdent V q (plus state (lit 0x10)))) (n : PortNot (BSIdent V q (plus state (lit 0x18)))) =>
+        (fun (m : (BLApart V S view poke q (plus state (lit 0x10)))) (n : (BLApart V S view poke q (plus state (lit 0x18)))) =>
           bsAnd (BSIdent V (view (poke q v s) (plus state (lit 0x10))) a) (BSIdent V (view (poke q v s) (plus state (lit 0x18))) b)
             (bxOther V S view poke law q v (plus state (lit 0x10)) a s m x)
             (bxOther V S view poke law q v (plus state (lit 0x18)) b s n y)))
 
 # A store that keeps the old relation and misses both words keeps the new one.
 theorem bbStore (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
-    (law : BXPoke V S view poke) (own : S -> S -> Prop) (state a b q v : V) (miss : BBMiss V lit plus state q)
+    (law : BLBack V S view poke) (own : S -> S -> Prop) (state a b q v : V) (miss : BBMiss V (BLApart V S view poke) lit plus state q)
     (keep : forall (s t : S), own s t -> own (poke q v s) (poke q v t)) (s t : S)
     (h : BBHeld V S lit plus view own state a b s t) : BBHeld V S lit plus view own state a b (poke q v s) (poke q v t) :=
   let w := BBWords V S lit plus view state a b;
@@ -47,7 +50,7 @@ theorem bbStore (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S ->
 
 # Every later store to the state record.
 theorem bbField (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
-    (law : BXPoke V S view poke) (own : S -> S -> Prop) (state a b : V) (apart : BBApart V lit plus state)
+    (law : BLBack V S view poke) (own : S -> S -> Prop) (state a b : V) (apart : BBApart V (BLApart V S view poke) lit plus state)
     (off v : V) (at : BBField V lit off)
     (keep : forall (s t : S), own s t -> own (poke (plus state off) v s) (poke (plus state off) v t)) :
     BSSilent V S (BBHeld V S lit plus view own state a b) (BBHeld V S lit plus view own state a b) (bxPut V S plus poke state off v) :=

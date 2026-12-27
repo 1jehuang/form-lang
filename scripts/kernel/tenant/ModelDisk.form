@@ -1,5 +1,7 @@
 import BankEngineGoal
 import ModelGround
+import ModelLitLap
+import ModelWordLap
 
 # One world for the premises of the disk engine. The watched account owns the
 # record. Its two runs may hold different descriptor numbers, and the peer's
@@ -10,7 +12,7 @@ def mdkHead : MdWord := mdLit 0x40
 def mdkPend : MdWord := mdLit 0x42
 def mdkImage : MdWord := mdLit 0x44
 def MdkSeen (r : MdWord) : Prop :=
-  BSAnd (PortNot (MdPeerWord r)) (BSAnd (PortNot (BSIdent MdWord r (mdPlus mdRecA (mdLit 0x10)))) (PortNot (BSIdent MdWord r (mdPlus mdRecA (mdLit 0x28)))))
+  BSAnd (PortNot (MdPeerWord r)) (BSAnd (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x10))) (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x28))))
 def MdkMine : MdMem -> MdMem -> Prop := MdAgree MdkSeen
 def MdkPair (d e : MdWord) : MdMem -> MdMem -> Prop := MdkMine
 def MdkFour (d e f g : MdWord) : MdMem -> MdMem -> Prop := MdkMine
@@ -18,32 +20,30 @@ def MdkSpan (p n : MdWord) : Prop := PortNot (MdPeerWord p)
 
 theorem mdkIn (r : MdWord) (p : PortNot (MdPeerWord r)) (a : MdYes (mdMeet r (mdPlus mdRecA (mdLit 0x10))) -> forall (P : Prop), P)
     (b : MdYes (mdMeet r (mdPlus mdRecA (mdLit 0x28))) -> forall (P : Prop), P) : MdkSeen r :=
-  let x := BSIdent MdWord r (mdPlus mdRecA (mdLit 0x10));
-  let y := BSIdent MdWord r (mdPlus mdRecA (mdLit 0x28));
-  bsAnd (PortNot (MdPeerWord r)) (BSAnd (PortNot x) (PortNot y)) p
-    (bsAnd (PortNot x) (PortNot y) (mdDiffer r (mdPlus mdRecA (mdLit 0x10)) a) (mdDiffer r (mdPlus mdRecA (mdLit 0x28)) b))
+  bsAnd (PortNot (MdPeerWord r)) (BSAnd (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x10))) (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x28)))) p
+    (bsAnd (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x10))) (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x28))) (mdDifferFar r (mdPlus mdRecA (mdLit 0x10)) a) (mdDifferFar r (mdPlus mdRecA (mdLit 0x28)) b))
 
 # The same store in both runs keeps any agreement.
 theorem mdkBoth (X : MdWord -> Prop) (q v w : MdWord) (e : BSIdent MdWord v w) (s t : MdMem) (h : MdAgree X s t) : MdAgree X (mdPoke q v s) (mdPoke q w t) :=
-  fun (r : MdWord) (x : X r) => mdPokeLaw q v s r (fun (z : MdWord) => BSIdent MdWord z (mdPoke q w t r))
-    (fun (hit : BSIdent MdWord q r) => mdPokeLaw q w t r (fun (z : MdWord) => BSIdent MdWord v z)
+  fun (r : MdWord) (x : X r) => mdPokeRaw q v s r (fun (z : MdWord) => BSIdent MdWord z (mdPoke q w t r))
+    (fun (hit : BSIdent MdWord q r) => mdPokeRaw q w t r (fun (z : MdWord) => BSIdent MdWord v z)
       (fun (i : BSIdent MdWord q r) => e) (fun (n : PortNot (BSIdent MdWord q r)) => n hit (BSIdent MdWord v (t r))))
-    (fun (n : PortNot (BSIdent MdWord q r)) => mdPokeLaw q w t r (fun (z : MdWord) => BSIdent MdWord (s r) z)
+    (fun (n : PortNot (BSIdent MdWord q r)) => mdPokeRaw q w t r (fun (z : MdWord) => BSIdent MdWord (s r) z)
       (fun (i : BSIdent MdWord q r) => n i (BSIdent MdWord (s r) w)) (fun (m : PortNot (BSIdent MdWord q r)) => h r x))
 
 # Different stores keep it where nothing is claimed about the word.
 theorem mdkFree (X : MdWord -> Prop) (q v w : MdWord) (out : PortNot (X q)) (s t : MdMem) (h : MdAgree X s t) : MdAgree X (mdPoke q v s) (mdPoke q w t) :=
   fun (r : MdWord) (x : X r) =>
     let no := fun (i : BSIdent MdWord q r) (P : Prop) => out (i (fun (z : MdWord) => X z -> X q) (fun (y : X q) => y) x) P;
-    mdPokeLaw q v s r (fun (z : MdWord) => BSIdent MdWord z (mdPoke q w t r))
+    mdPokeRaw q v s r (fun (z : MdWord) => BSIdent MdWord z (mdPoke q w t r))
       (fun (i : BSIdent MdWord q r) => no i (BSIdent MdWord v (mdPoke q w t r)))
-      (fun (n : PortNot (BSIdent MdWord q r)) => mdPokeLaw q w t r (fun (z : MdWord) => BSIdent MdWord (s r) z)
+      (fun (n : PortNot (BSIdent MdWord q r)) => mdPokeRaw q w t r (fun (z : MdWord) => BSIdent MdWord (s r) z)
         (fun (i : BSIdent MdWord q r) => no i (BSIdent MdWord (s r) w)) (fun (m : PortNot (BSIdent MdWord q r)) => h r x))
 
 theorem mdkKeep (q v : MdWord) (out : PortNot (MdPeerWord q)) (s : MdMem) : MdPeer s (mdPoke q v s) :=
-  fun (r : MdWord) (x : MdPeerWord r) => mdPokeLaw q v s r (fun (z : MdWord) => BSIdent MdWord (s r) z)
+  fun (r : MdWord) (x : MdPeerWord r) => mdPokeFar q v s r (fun (z : MdWord) => BSIdent MdWord (s r) z)
     (fun (i : BSIdent MdWord q r) => out (i (fun (z : MdWord) => MdPeerWord z -> MdPeerWord q) (fun (y : MdPeerWord q) => y) x) (BSIdent MdWord (s r) v))
-    (fun (n : PortNot (BSIdent MdWord q r)) => bsSame MdWord (s r))
+    (fun (n : (BLApart MdWord MdMem mdView mdPoke q r)) => bsSame MdWord (s r))
 
 theorem mdkSelf (s : MdMem) : MdPeer s s := fun (r : MdWord) (x : MdPeerWord r) => bsSame MdWord (s r)
 theorem mdkSaw (op : MdAct) (s : MdMem) (v : MdWord) (a : MdMem) (go : forall (P : MdWord -> MdMem -> Prop), P v a -> op s P)
@@ -98,11 +98,11 @@ theorem mdkWord (off : MdWord) (k : BDKWord MdWord mdLit off) : MdkSeen (mdPlus 
 # The two descriptor words are the ones the runs need not share.
 theorem mdkNew : PortNot (MdkSeen (mdPlus mdRecA (mdLit 0x28))) :=
   let r := (mdPlus mdRecA (mdLit 0x28));
-  let x := PortNot (BSIdent MdWord r (mdPlus mdRecA (mdLit 0x10)));
-  let y := PortNot (BSIdent MdWord r r);
-  fun (h : MdkSeen r) (P : Prop) => h P (fun (a : PortNot (MdPeerWord r)) (b : BSAnd x y) => b P (fun (c : x) (d : y) => d (bsSame MdWord r) P))
+  let x := (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x10)));
+  let y := (BLApart MdWord MdMem mdView mdPoke r r);
+  fun (h : MdkSeen r) (P : Prop) => h P (fun (a : PortNot (MdPeerWord r)) (b : BSAnd x y) => b P (fun (c : x) (d : y) => mdApartNot r r d (bsSame MdWord r) P))
 theorem mdkOld : PortNot (MdkSeen (mdPlus mdRecA (mdLit 0x10))) :=
   let r := (mdPlus mdRecA (mdLit 0x10));
-  let x := PortNot (BSIdent MdWord r r);
-  let y := PortNot (BSIdent MdWord r (mdPlus mdRecA (mdLit 0x28)));
-  fun (h : MdkSeen r) (P : Prop) => h P (fun (a : PortNot (MdPeerWord r)) (b : BSAnd x y) => b P (fun (c : x) (d : y) => c (bsSame MdWord r) P))
+  let x := (BLApart MdWord MdMem mdView mdPoke r r);
+  let y := (BLApart MdWord MdMem mdView mdPoke r (mdPlus mdRecA (mdLit 0x28)));
+  fun (h : MdkSeen r) (P : Prop) => h P (fun (a : PortNot (MdPeerWord r)) (b : BSAnd x y) => b P (fun (c : x) (d : y) => mdApartNot r r c (bsSame MdWord r) P))

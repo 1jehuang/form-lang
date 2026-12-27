@@ -1,0 +1,69 @@
+import BankAcceptTermsCore
+import BankDataTraceCoreDefs
+import BankGuardDefs
+import BankServiceStateDefs
+def BGSlot (V : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (a b ao ae bo be who q : V) : Prop :=
+  forall (C : V -> Prop), (same who (lit bdtZero) -> C a) -> (same who (lit bdtZero) -> C ao) -> (same who (lit bdtZero) -> C ae) ->
+    (same who (lit bdtOne) -> C b) -> (same who (lit bdtOne) -> C bo) -> (same who (lit bdtOne) -> C be) -> C q
+
+def BGStream (V : Type1) (lit : W64 -> V) (same : V -> V -> Prop) (ao ae bo be who q f : V) : Prop :=
+  forall (C : V -> V -> Prop), (same who (lit bdtZero) -> C ao (lit bdtOne)) -> (same who (lit bdtZero) -> C ae (lit bdtFive)) ->
+    (same who (lit bdtOne) -> C bo (lit bdtFour)) -> (same who (lit bdtOne) -> C be (lit bdtSix)) -> C q f
+
+# The three words of a queue or account record that the pump touches.
+def BGOffset (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
+  forall (C : V -> Prop), C (lit bdtZero) -> C (lit bdtEight) -> C (lit bdtSixteen) -> C off
+
+# The words it stores by themselves. The phase word is stored only as part
+# of a close, so no premise covers opening a closed descriptor again.
+def BGPlain (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
+  forall (C : V -> Prop), C (lit bdtEight) -> C (lit bdtSixteen) -> C off
+
+# A close is the store that marks a descriptor closed, then the host call.
+def bgShut (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (q f : V) : TAction V S :=
+  tThen V S (bxPut V S plus poke q (lit bdtZero) (lit bdtTwo)) (fun (u : V) => call f (lit bdtZero) (lit bdtZero) (lit bdtZero) (lit bdtThree))
+
+# One world keeps the supervisor's own words: armed, owner and the kept ones.
+def BGStable (V S : Type1) (view : S -> V -> V) (armed owner : V) (keep : V -> Prop) (s t : S) : Prop :=
+  forall (Z : Prop), (BSIdent V (view s armed) (view t armed) -> BSIdent V (view s owner) (view t owner) ->
+    (forall (q : V), keep q -> BSIdent V (view s q) (view t q)) -> Z) -> Z
+
+# Facts about the selected account for one direction. mine is that account's
+# view, other is its peer's. Memory facts are about addresses. The write and
+# close calls stay host assumptions, each only while the queue or input it
+# belongs to is open.
+def BGSide (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (same less : V -> V -> Prop) (stable mine other : S -> S -> Prop)
+    (a b ao ae bo be who : V) : Prop :=
+  let slot := BGSlot V lit same a b ao ae bo be who;
+  let stream := BGStream V lit same ao ae bo be who;
+  let z := lit bdtZero;
+  let open := fun (q : V) => BDKAt V S (BDKLive V S lit plus view same q) mine other stable;
+  let shut := bgShut V S lit plus poke call;
+  forall (Z : Prop), (TReflexive S other -> TTransitive S other ->
+    (forall (q off : V), slot q -> BGOffset V lit off -> forall (s t : S), mine s t -> BSIdent V (view s (plus q off)) (view t (plus q off))) ->
+    (forall (q off v : V), slot q -> BGPlain V lit off -> forall (s t : S), mine s t -> mine (poke (plus q off) v s) (poke (plus q off) v t)) ->
+    (forall (q off v : V), slot q -> BGPlain V lit off -> forall (s : S), other s (poke (plus q off) v s)) ->
+    (forall (q f : V), stream q f -> forall (h : V), less h (lit bdtCapacity) ->
+      open q (call f (plus (plus q (lit bdtData)) h) (sat (lit bdtCapacity) h) z (lit bdtOne))) ->
+    (forall (q f : V), stream q f -> forall (h u : V), less h (lit bdtCapacity) -> PortNot (same u z) ->
+      PortNot (less (lit bdtCapacity) u) -> PortNot (less (sat (lit bdtCapacity) h) u) ->
+      open q (call f (plus (plus q (lit bdtData)) h) u z (lit bdtOne))) ->
+    (same who z -> open a (shut a z)) ->
+    (same who (lit bdtOne) -> open b (shut b (lit bdtThree))) ->
+    (forall (q f : V), stream q f -> open q (shut q f)) -> Z) -> Z
+
+# The words written by the pump are never the supervisor's.
+def BGApart (V : Type1) (apart : V -> V -> Prop) (lit : W64 -> V) (plus : V -> V -> V) (same : V -> V -> Prop) (state a b ao ae bo be who : V) : Prop :=
+  forall (q off : V), BGSlot V lit same a b ao ae bo be who q -> BGOffset V lit off -> forall (Z : Prop),
+    ((apart (plus q off) (plus state (lit 0x48))) -> (apart (plus q off) (plus state (lit bsEight))) ->
+      (forall (w : V), BYKeep V lit plus state w -> (apart (plus q off) w)) -> Z) -> Z
+
+# Everything the side pump of who needs, for a watched account.
+def BGWorld (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (call : V -> V -> V -> V -> V -> TAction V S) (state a b ao ae bo be watch who : V) (same less : V -> V -> Prop) (own peer : S -> S -> Prop) : Prop :=
+  forall (Z : Prop), (BLBack V S view poke -> BGApart V (BLApart V S view poke) lit plus same state a b ao ae bo be who ->
+    (same who watch -> BGSide V S lit plus sat view poke call same less (BGStable V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer a b ao ae bo be who) ->
+    (PortNot (same who watch) -> BGSide V S lit plus sat view poke call same less (BGStable V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) peer own a b ao ae bo be who) -> Z) -> Z
+

@@ -1,0 +1,63 @@
+import BankCell
+import BankCellLapDefs
+import BankCellLaps
+import BankLapBytes
+import ModelLap
+
+# The four-byte ring is an instance, so the byte laws can hold together.
+def lpAt (q : LpWord) (i : MdBit) : LpWord := lpWord (lpIf i (lpFst (lpNext q)) (lpFst q)) (lpIf i (lpSnd (lpNext q)) (lpSnd q))
+def lpPart (v : LpWord) (i : MdBit) : MdBit := lpIf i (lpSnd v) (lpFst v)
+def lpJoin (f : MdBit -> MdBit) : LpWord := lpWord (f mdOff) (f mdOn)
+def lpPick (q r : LpWord) (f : MdBit -> MdBit) (d : MdBit) : MdBit := lpIf (lpMeet q r) (f mdOff) (lpIf (lpMeet (lpNext q) r) (f mdOn) d)
+
+theorem lpEach (C : LpWord -> Prop) (a : C (lpWord mdOff mdOff)) (b : C (lpWord mdOff mdOn)) (c : C (lpWord mdOn mdOff)) (d : C (lpWord mdOn mdOn)) (w : LpWord) : C w :=
+  lpWhole w C (mdBitCase (fun (x : MdBit) => C (lpWord x (lpSnd w)))
+    (mdBitCase (fun (y : MdBit) => C (lpWord mdOff y)) a b (lpSnd w)) (mdBitCase (fun (y : MdBit) => C (lpWord mdOn y)) c d (lpSnd w)) (lpFst w))
+
+theorem lpHit : BLBHit LpWord MdBit MdBit lpAt lpPick :=
+  fun (q : LpWord) (i : MdBit) (f : MdBit -> MdBit) (d : MdBit) =>
+    let k0 := fun (P : MdBit -> Prop) (h : P (f mdOff)) => h;
+    let k1 := fun (P : MdBit -> Prop) (h : P (f mdOn)) => h;
+    let G := fun (z : LpWord) (j : MdBit) => BLCell MdBit (f j) (lpPick z (lpAt z j) f d);
+    lpEach (fun (z : LpWord) => G z i) (mdBitCase (G (lpWord mdOff mdOff)) k0 k1 i) (mdBitCase (G (lpWord mdOff mdOn)) k0 k1 i)
+      (mdBitCase (G (lpWord mdOn mdOff)) k0 k1 i) (mdBitCase (G (lpWord mdOn mdOn)) k0 k1 i) q
+
+theorem lpAside : BLBMiss LpWord MdBit MdBit lpAt lpPick :=
+  fun (q r : LpWord) (f : MdBit -> MdBit) (d : MdBit) =>
+    let G := fun (z y : LpWord) => (forall (i : MdBit), PortNot (BSIdent LpWord (lpAt z i) y)) -> BLCell MdBit d (lpPick z y f d);
+    let ok := fun (z y : LpWord) (h : forall (i : MdBit), PortNot (BSIdent LpWord (lpAt z i) y)) (P : MdBit -> Prop) (x : P d) => x;
+    let at0 := fun (y : LpWord) (e : BSIdent LpWord (lpAt y mdOff) y) (h : forall (i : MdBit), PortNot (BSIdent LpWord (lpAt y i) y)) => h mdOff e (BLCell MdBit d (lpPick y y f d));
+    let at1 := fun (z : LpWord) (e : BSIdent LpWord (lpAt z mdOn) (lpNext z)) (h : forall (i : MdBit), PortNot (BSIdent LpWord (lpAt z i) (lpNext z))) => h mdOn e (BLCell MdBit d (lpPick z (lpNext z) f d));
+    let w0 := lpWord mdOff mdOff; let w1 := lpWord mdOff mdOn; let w2 := lpWord mdOn mdOff; let w3 := lpWord mdOn mdOn;
+    lpEach (fun (z : LpWord) => G z r)
+      (lpEach (G w0) (at0 w0 (bsSame LpWord w0)) (at1 w0 (bsSame LpWord (lpNext w0))) (ok w0 w2) (ok w0 w3) r) (lpEach (G w1) (ok w1 w0) (at0 w1 (bsSame LpWord w1)) (at1 w1 (bsSame LpWord (lpNext w1))) (ok w1 w3) r)
+      (lpEach (G w2) (ok w2 w0) (ok w2 w1) (at0 w2 (bsSame LpWord w2)) (at1 w2 (bsSame LpWord (lpNext w2))) r) (lpEach (G w3) (at1 w3 (bsSame LpWord (lpNext w3))) (ok w3 w1) (ok w3 w2) (at0 w3 (bsSame LpWord w3)) r) q
+
+theorem lpExt : BLBExt LpWord MdBit MdBit lpJoin :=
+  fun (f g : MdBit -> MdBit) (h : forall (i : MdBit), BLCell MdBit (f i) (g i)) =>
+    h mdOn (fun (y : MdBit) => BSIdent LpWord (lpJoin f) (lpWord (g mdOff) y))
+      (h mdOff (fun (x : MdBit) => BSIdent LpWord (lpJoin f) (lpWord x (f mdOn))) (bsSame LpWord (lpJoin f)))
+theorem lpAll : BLBWhole LpWord MdBit MdBit lpPart lpJoin :=
+  fun (v : LpWord) => lpWhole v (fun (z : LpWord) => BSIdent LpWord z (lpWord (lpFst v) (lpSnd v))) (bsSame LpWord (lpWord (lpFst v) (lpSnd v)))
+
+# All four byte laws hold together here, so the general theorem is not vacuous.
+def lpSee : LpMem -> LpWord -> LpWord := blbView LpWord MdBit MdBit lpAt lpJoin
+def lpPut : LpWord -> LpWord -> LpMem -> LpMem := blbPoke LpWord MdBit MdBit lpPart lpPick
+theorem lpBytes : BLBack LpWord LpMem lpSee lpPut := blbBack LpWord MdBit MdBit lpAt lpPart lpJoin lpPick lpHit lpExt lpAll
+
+# Addresses 0 and 2 share no byte.
+theorem lpBytesFar : BLApart LpWord LpMem lpSee lpPut (lpWord mdOff mdOff) (lpWord mdOn mdOff) :=
+  blbApart LpWord MdBit MdBit lpAt lpPart lpJoin lpPick lpAside lpExt (lpWord mdOff mdOff) (lpWord mdOn mdOff)
+    (fun (i j : MdBit) =>
+      let high := fun (x : MdBit) (e : BSIdent LpWord (lpWord mdOff x) (lpWord mdOn mdOff)) => e (fun (z : LpWord) => MdYes (mdNot (lpFst z))) (fun (P : Prop) (q : P) => q);
+      let top := fun (x : MdBit) (e : BSIdent LpWord (lpWord mdOff x) (lpWord mdOn mdOn)) => e (fun (z : LpWord) => MdYes (mdNot (lpFst z))) (fun (P : Prop) (q : P) => q);
+      let G := fun (a b : MdBit) => PortNot (BSIdent LpWord (lpAt (lpWord mdOff mdOff) a) (lpAt (lpWord mdOn mdOff) b));
+      mdBitCase (fun (a : MdBit) => G a j) (mdBitCase (G mdOff) (high mdOff) (top mdOff) j) (mdBitCase (G mdOn) (high mdOn) (top mdOn) j) i)
+
+# The old law fails for the same memory: words 0 and 1 share a byte.
+def lpFull : LpMem := lpPut (lpWord mdOff mdOff) (lpWord mdOn mdOn) lpClear
+theorem lpBytesOld : PortNot (BXPoke LpWord LpMem lpSee lpPut) :=
+  fun (law : BXPoke LpWord LpMem lpSee lpPut) => bclNoLap LpWord LpMem lpSee lpPut law
+    (lpWord mdOff mdOff) (lpWord mdOn mdOn) (lpWord mdOff mdOn) lpClear lpOther
+    (fun (e : BSIdent LpWord (lpSee lpClear (lpWord mdOff mdOn)) (lpSee lpFull (lpWord mdOff mdOn))) =>
+      e (fun (z : LpWord) => MdYes (mdNot (lpFst z))) (fun (P : Prop) (q : P) => q))

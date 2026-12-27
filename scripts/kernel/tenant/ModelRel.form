@@ -2,6 +2,7 @@ import ModelNames
 import BankTurnGoal
 import BankBaseHold
 import BankSeen
+import ModelWordLap
 
 # One memory in which the relations of the turn theorem hold together. Every
 # address carries the mark of its first part, so an object's words share it.
@@ -24,15 +25,15 @@ theorem mdAgreeCouple (X : MdWord -> Prop) (a b c : MdMem) (h : MdAgree X a b) (
 # The same store in both runs keeps agreement on any set of words.
 theorem mdAgreePoke (X : MdWord -> Prop) (p v : MdWord) (s t : MdMem) (h : MdAgree X s t) : MdAgree X (mdPoke p v s) (mdPoke p v t) :=
   fun (q : MdWord) (x : X q) =>
-    mdDecide p q (fun (b : MdBit) => BSIdent MdWord (mdPick (fun (c : MdBit) => MdWord) (s q) v b) (mdPick (fun (c : MdBit) => MdWord) (t q) v b))
-      (fun (e : BSIdent MdWord p q) => bsSame MdWord v) (fun (n : PortNot (BSIdent MdWord p q)) => h q x)
+    mdDecideFar p q (fun (b : MdBit) => BSIdent MdWord (mdPick (fun (c : MdBit) => MdWord) (s q) v b) (mdPick (fun (c : MdBit) => MdWord) (t q) v b))
+      (fun (e : BSIdent MdWord p q) => bsSame MdWord v) (fun (n : (BLApart MdWord MdMem mdView mdPoke p q)) => h q x)
 
 # A store outside a set of words is invisible to it.
 theorem mdAgreeMiss (X : MdWord -> Prop) (p v : MdWord) (out : PortNot (X p)) (s : MdMem) : MdAgree X s (mdPoke p v s) :=
   fun (q : MdWord) (x : X q) =>
-    mdDecide p q (fun (b : MdBit) => BSIdent MdWord (s q) (mdPick (fun (c : MdBit) => MdWord) (s q) v b))
+    mdDecideFar p q (fun (b : MdBit) => BSIdent MdWord (s q) (mdPick (fun (c : MdBit) => MdWord) (s q) v b))
       (fun (e : BSIdent MdWord p q) => out (e (fun (z : MdWord) => X z -> X p) (fun (y : X p) => y) x) (BSIdent MdWord (s q) v))
-      (fun (n : PortNot (BSIdent MdWord p q)) => bsSame MdWord (s q))
+      (fun (n : (BLApart MdWord MdMem mdView mdPoke p q)) => bsSame MdWord (s q))
 
 # The supervisor's record, and one object of each account.
 def mdPeerAt : MdWord := mdUp (mdNum mdOn mdOff mdOff mdOff mdOff mdOff mdOff mdOff)
@@ -40,13 +41,13 @@ def MdAny (s t : MdMem) : Prop := forall (Z : Prop), Z -> Z
 def MdSeen : MdMem -> MdMem -> Prop := BBHeld MdWord MdMem mdLit mdPlus mdView MdAny mdState mdBaseA mdBaseB
 
 theorem mdMissBase (off : MdWord) (one : PortNot (BSIdent MdWord off (mdLit 0x10))) (two : PortNot (BSIdent MdWord off (mdLit 0x18))) :
-    BBMiss MdWord mdLit mdPlus mdState (mdPlus mdState off) :=
-  bsAnd (PortNot (BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x10)))) (PortNot (BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x18))))
-    (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x10))) => one (mdInject mdState off (mdLit 0x10) e))
-    (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x18))) => two (mdInject mdState off (mdLit 0x18) e))
+    BBMiss MdWord (BLApart MdWord MdMem mdView mdPoke) mdLit mdPlus mdState (mdPlus mdState off) :=
+  bsAnd (BLApart MdWord MdMem mdView mdPoke (mdPlus mdState off) (mdPlus mdState (mdLit 0x10))) (BLApart MdWord MdMem mdView mdPoke (mdPlus mdState off) (mdPlus mdState (mdLit 0x18)))
+    (mdApartOf (mdPlus mdState off) (mdPlus mdState (mdLit 0x10)) (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x10))) => one (mdInject mdState off (mdLit 0x10) e)))
+    (mdApartOf (mdPlus mdState off) (mdPlus mdState (mdLit 0x18)) (fun (e : BSIdent MdWord (mdPlus mdState off) (mdPlus mdState (mdLit 0x18))) => two (mdInject mdState off (mdLit 0x18) e)))
 
-theorem mdApartState : BBApart MdWord mdLit mdPlus mdState :=
-  fun (off : MdWord) (at : BBField MdWord mdLit off) => at (fun (o : MdWord) => BBMiss MdWord mdLit mdPlus mdState (mdPlus mdState o))
+theorem mdApartState : BBApart MdWord (BLApart MdWord MdMem mdView mdPoke) mdLit mdPlus mdState :=
+  fun (off : MdWord) (at : BBField MdWord mdLit off) => at (fun (o : MdWord) => BBMiss MdWord (BLApart MdWord MdMem mdView mdPoke) mdLit mdPlus mdState (mdPlus mdState o))
       (mdMissBase (mdLit 0x0) (mdDiffer (mdLit 0x0) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x0) (mdLit 0x18) mdNo))
       (mdMissBase (mdLit 0x8) (mdDiffer (mdLit 0x8) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x8) (mdLit 0x18) mdNo))
       (mdMissBase (mdLit 0x48) (mdDiffer (mdLit 0x48) (mdLit 0x10) mdNo) (mdDiffer (mdLit 0x48) (mdLit 0x18) mdNo))
@@ -56,7 +57,7 @@ theorem mdApartState : BBApart MdWord mdLit mdPlus mdState :=
 
 theorem mdSeenStore (off v : MdWord) (at : BBField MdWord mdLit off) (s t : MdMem) (h : MdSeen s t) :
     MdSeen (mdPoke (mdPlus mdState off) v s) (mdPoke (mdPlus mdState off) v t) :=
-  bbStore MdWord MdMem mdLit mdPlus mdView mdPoke mdPokeLaw MdAny mdState mdBaseA mdBaseB (mdPlus mdState off) v (mdApartState off at)
+  bbStore MdWord MdMem mdLit mdPlus mdView mdPoke mdPokeBack MdAny mdState mdBaseA mdBaseB (mdPlus mdState off) v (mdApartState off at)
     (fun (x y : MdMem) (any : MdAny x y) => any) s t h
 
 # The turn's store premise, for the pair of relations it is stated with.

@@ -315,6 +315,7 @@ does not say that the owner word is 0 or 1.
 * `apCalmService` removes the premise that both runs agree on refusing a peer
   request. They agree if both hold the serving state and both mailboxes meet
   `APMail` for the command the guest issued. Those two facts are premises.
+  `bmServe` and the later `bm*` roots replace `APMail` with a weaker condition.
 
 Read these limits with the theorems:
 
@@ -326,18 +327,36 @@ Read these limits with the theorems:
   apply only to the command in a completed `KVM_RUN`'s exit record. The
   earlier version applied them to every possible command, which a new mailbox
   with a zero tag cannot meet.
-* `BXPoke`, the memory law used by most of these roots, says that a 64-bit store
-  changes only the word read at that exact address. That is false on byte
-  memory, where a store also changes words that overlap it. `portCopy` makes
-  such stores: after output of odd length it writes unaligned words into the
-  ring. Its guard keeps them inside the ring, but the theorems that assume
-  `BXPoke` do not cover them and do not apply as stated to the real machine. The
-  law must be restated for words that do not overlap.
+* The memory law (`BLBack`) says that a load returns the word just stored at the
+  same address. What a store leaves alone is a separate premise, `BLApart`, for
+  two words that do not touch. Overlapping words are neither the same nor apart,
+  so nothing is claimed about them. An earlier version assumed that a store
+  changes only the word at that exact address, which is false on byte memory.
+  `blbApart` derives `BLApart` for byte memory, and `lpBytesOld` shows that the
+  earlier law fails there. The layout premises still have to hold of the linked
+  addresses.
+* `portCopy` stores whole words at any ring offset. `BankStorage` checks at the
+  linked addresses that such a store ends before the next symbol, for each of
+  the four output rings (`ringHeld1` to `ringHeld4`).
+* `bmPrim`, `bmPoint` and `bmWhole` drop the premise that each guest request is
+  well formed. If the two runs make different malformed requests, both are
+  refused in the same way. They still assume that a live account's two runs ask
+  for the same kind of command (`kindsL`, `kindsR`). `mbShape` shows a malformed
+  request that meets the new condition and fails the old one. No model in
+  this tree meets every premise of `bmPrim` at once with such a request.
 * Each account can still observe its peer's output drain state and the delay of
   its peer's `fsync`, because one supervisor thread serves both.
 * This is not a two-run secrecy theorem for the launcher. Real host calls,
   separate addresses for the stored words and the guest mailbox facts are
   assumptions.
+
+### Hostile guest programs
+
+[test_bank_hostile.py](test_bank_hostile.py) runs a guest program that writes to
+the command, debug and exit ports or stores to the mailbox, including after it
+asks for port access or forges its flags through `sigreturn`. Each attempt must
+end only its own account while the peer keeps working. This is a test, not a
+proof. An unexpected exit that does reach the supervisor still ends both.
 
 ### Host syscall filter
 

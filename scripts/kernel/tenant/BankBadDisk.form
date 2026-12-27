@@ -1,0 +1,45 @@
+import BankBadDefs
+import BankVolumeCore
+import PortWord
+
+# Nothing is said of the disk engine call or of the store of its answer, so a
+# run that reached either could not be shown to satisfy At. The operand loads
+# may return anything.
+theorem bankBadDisk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (volIOAt : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (bankVolumeA bankVolumeB owner buf mark op n : V) (same less : V -> V -> Prop) (At : R -> Prop)
+    (equal : PortSplit V R same eq At) (order : PortSplit V R less lt At)
+    (marked : forall (k : V -> R), At (k mark) -> At (read64 buf (lit 0x0) k))
+    (asked : forall (k : V -> R), At (k op) -> At (read64 buf (lit 0x8) k))
+    (first : forall (k : V -> R), (forall (a : V), At (k a)) -> At (read64 buf (lit 0x10) k))
+    (second : forall (k : V -> R), (forall (b : V), At (k b)) -> At (read64 buf (lit 0x18) k))
+    (size : forall (k : V -> R), At (k n) -> At (read64 buf (lit 0x20) k))
+    (refused : At (ret (lit 0x101))) (wrong : BMDBad V lit same less mark op n) :
+    At (Plan_bankVolume V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 volIOAt bankVolumeA bankVolumeB owner buf) :=
+  let bad := ret (lit 0x101);
+  let run := fun (s a b o m : V) => volIOAt s o a b m (plus buf (lit 0x30)) (fun (rc : V) => write64 buf (lit 0x28) rc (ret (lit 0x0)));
+  let top := fun (s a b o m : V) => lt (lit 0x5) o bad (run s a b o m);
+  let low := fun (s a b o m : V) => lt o (lit 0x1) bad (top s a b o m);
+  let lim := fun (s a b o m : V) => lt (lit 0x4000) m bad (low s a b o m);
+  let ops := fun (s o : V) => read64 buf (lit 0x10) (fun (a : V) => read64 buf (lit 0x18) (fun (b : V) => read64 buf (lit 0x20) (lim s a b o)));
+  let body := fun (s : V) => read64 buf (lit 0x8) (ops s);
+  let request := fun (s : V) => read64 buf (lit 0x0) (fun (t : V) => eq t (lit 0x314f49444d524f46) (body s) bad);
+  let serve : forall (s : V), At (request s) := fun (s : V) =>
+    marked (fun (t : V) => eq t (lit 0x314f49444d524f46) (body s) bad)
+      (equal mark (lit 0x314f49444d524f46) (body s) bad (fun (hm : same mark (lit 0x314f49444d524f46)) =>
+        asked (ops s) (first (fun (a : V) => read64 buf (lit 0x18) (fun (b : V) => read64 buf (lit 0x20) (lim s a b op))) (fun (a : V) =>
+          second (fun (b : V) => read64 buf (lit 0x20) (lim s a b op)) (fun (b : V) => size (lim s a b op)
+            (order (lit 0x4000) n bad (low s a b op n) (fun (x : less (lit 0x4000) n) => refused) (fun (h1 : PortNot (less (lit 0x4000) n)) =>
+              order op (lit 0x1) bad (top s a b op n) (fun (x : less op (lit 0x1)) => refused) (fun (h2 : PortNot (less op (lit 0x1))) =>
+                order (lit 0x5) op bad (run s a b op n) (fun (x : less (lit 0x5) op) => refused) (fun (h3 : PortNot (less (lit 0x5) op)) =>
+                  wrong (At (run s a b op n)) (fun (x : PortNot (same mark (lit 0x314f49444d524f46))) => x hm (At (run s a b op n)))
+                    (fun (x : less (lit 0x4000) n) => h1 x (At (run s a b op n))) (fun (x : less op (lit 0x1)) => h2 x (At (run s a b op n)))
+                    (fun (x : less (lit 0x5) op) => h3 x (At (run s a b op n)))))))))))
+        (fun (x : PortNot (same mark (lit 0x314f49444d524f46))) => refused));
+  equal owner (lit 0x0) (request bankVolumeA) (eq owner (lit 0x1) (request bankVolumeB) bad) (fun (x : same owner (lit 0x0)) => serve bankVolumeA)
+    (fun (x : PortNot (same owner (lit 0x0))) => equal owner (lit 0x1) (request bankVolumeB) bad (fun (y : same owner (lit 0x1)) => serve bankVolumeB)
+      (fun (y : PortNot (same owner (lit 0x1))) => refused))

@@ -1,0 +1,35 @@
+import BankServiceBindDefs
+import BankServiceCoreDefs
+def BSBoth (S : Type1) (h k : S -> Prop) (s : S) : Prop := BSAnd (h s) (k s)
+
+# The load op returns v in state s and leaves s alone.
+def BSSaw (V S : Type1) (op : TAction V S) (v : V) (s : S) : Prop := BMObserved V S op s v s
+
+def BSStill (V S : Type1) (op : TAction V S) : Prop :=
+  forall (s : S) (P : V -> S -> Prop), op s P -> forall (Z : Prop), (forall (v : V), BSSaw V S op v s -> Z) -> Z
+
+def BSStills (V S : Type1) (get : V -> V -> TAction V S) : Prop := forall (p off : V), BSStill V S (get p off)
+
+# One run of op that starts in s establishes f of its result.
+def BSNote (V S : Type1) (s : S) (f : V -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (P : V -> S -> Prop), op s P -> op s (fun (v : V) (t : S) => BSAnd (f v t) (P v t))
+
+# Every completed run of op from a state with h ends in one with h.
+def BSKeep (V S : Type1) (h : S -> Prop) (op : TAction V S) : Prop :=
+  forall (s : S), h s -> forall (u : V) (a : S), BMObserved V S op s u a -> h a
+
+# The command in the exit record of s satisfies held. The clauses are the ones
+# bankExit itself tests before it treats the word as a command.
+def BSIssued (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (run : V) (same : V -> V -> Prop) (held : V -> S -> Prop) (s : S) : Prop :=
+  forall (o w d g cmd : V), BSSaw V S (get64 run (lit 0x28)) o s -> BSSaw V S (get8 run (lit 0x21)) w s ->
+    BSSaw V S (get8 run (lit 0x20)) d s -> BSSaw V S (get16 run (lit 0x22)) g s ->
+    same g (lit 0xe8) -> same d (lit bsOne) -> same w (lit bsFour) ->
+    BSSaw V S (get32 (plus run o) (lit bsZero)) cmd s -> held cmd s
+
+# The same, but only when the exit was for port IO.
+def BSFresh (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (run : V) (same : V -> V -> Prop) (held : V -> S -> Prop) (s : S) : Prop :=
+  forall (n : V), BSSaw V S (get32 run (lit bsEight)) n s -> same n (lit bsTwo) ->
+    BSIssued V S lit plus get8 get16 get32 get64 run same held s
+

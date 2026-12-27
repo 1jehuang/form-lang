@@ -1,0 +1,30 @@
+import BankAcceptMailDef
+import BankAcceptTermsCore
+
+# The four words the port status of one account is computed from.
+def BMWords (V : Type1) (lit : W64 -> V) (W : V -> V -> Prop) (x o e : V) : Prop :=
+  forall (Z : Prop), (W x (lit 0x0) -> W x (lit 0x10) -> W o (lit 0x10) -> W e (lit 0x10) -> Z) -> Z
+
+# The load returns v from s and leaves s alone.
+def BMRead (V S : Type1) (s : S) (v : V) (op : TAction V S) : Prop := forall (P : V -> S -> Prop), op s P -> P v s
+
+# What the guest wrote does not pass the handler's checks: its tag is zero or
+# above two, or its size is zero or above 0x4000.
+def BMBad (V : Type1) (lit : W64 -> V) (same less : V -> V -> Prop) (tag n : V) : Prop :=
+  forall (Z : Prop), (same tag (lit 0x0) -> Z) -> (less (lit 0x2) tag -> Z) -> (same n (lit 0x0) -> Z) -> (less (lit 0x4000) n -> Z) -> Z
+
+# The disk record does not pass the handler's checks: wrong marker, a length
+# above 0x4000, or an operation outside one to five.
+def BMDBad (V : Type1) (lit : W64 -> V) (same less : V -> V -> Prop) (mark op n : V) : Prop :=
+  forall (Z : Prop), (PortNot (same mark (lit 0x314f49444d524f46)) -> Z) -> (less (lit 0x4000) n -> Z) -> (less op (lit 0x1) -> Z) -> (less (lit 0x5) op -> Z) -> Z
+
+# The guest's request seen by two runs. Either both runs hold a well formed one, or both hold the same malformed message
+# header, or both hold some malformed disk record. A malformed message is answered from the owner's own port status.
+def BMShape (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 : V -> V -> TAction V S) (view : S -> V -> V)
+    (same less : V -> V -> Prop) (a b ao ae bo be who base cmd : V) (s t : S) : Prop :=
+  forall (Z : Prop), (APMail V S lit plus band get8 get16 view same less base cmd s -> APMail V S lit plus band get8 get16 view same less base cmd t -> Z) ->
+    (forall (tag n : V), same cmd (lit bdtOffset) -> BMBad V lit same less tag n ->
+      BMRead V S s tag (get8 (plus base (lit bdtOffset)) (lit 0x0)) -> BMRead V S t tag (get8 (plus base (lit bdtOffset)) (lit 0x0)) ->
+      BMRead V S s n (get16 (plus base (lit bdtOffset)) (lit 0x1)) -> BMRead V S t n (get16 (plus base (lit bdtOffset)) (lit 0x1)) ->
+      (same who (lit 0x0) -> BMWords V lit (fun (p off : V) => BSIdent V (view s (plus p off)) (view t (plus p off))) a ao ae) -> (PortNot (same who (lit 0x0)) -> BMWords V lit (fun (p off : V) => BSIdent V (view s (plus p off)) (view t (plus p off))) b bo be) -> Z) ->
+    (same cmd (lit 0xf1200000) -> BMDBad V lit same less (view s (plus (plus base (lit 0x3b6000)) (lit 0x0))) (view s (plus (plus base (lit 0x3b6000)) (lit 0x8))) (view s (plus (plus base (lit 0x3b6000)) (lit 0x20))) -> BMDBad V lit same less (view t (plus (plus base (lit 0x3b6000)) (lit 0x0))) (view t (plus (plus base (lit 0x3b6000)) (lit 0x8))) (view t (plus (plus base (lit 0x3b6000)) (lit 0x20))) -> Z) -> Z

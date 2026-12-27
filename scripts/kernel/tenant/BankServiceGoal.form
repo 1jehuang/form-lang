@@ -1,29 +1,14 @@
-import BankServiceFinite
-import BankServicePlan
+import BankServiceGoalDefs
 import BankServiceInputs
+import BankServiceLasts
 import BankServiceNeeds
+import BankServicePlan
 
 # The statement of the service theorem and the plans it names. No proofs, so a
 # root that only needs the statement stays inside the parser budget.
 
 # These are precisely the two checked driver plans. Keep a live cut of
 # arity four so that changing even one argument at re-entry is detectable.
-def bsAgain (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : TLoad V S) (write8 write16 write32 write64 : TStore V S)
-    (call : V -> V -> V -> V -> V -> TAction V S) (handle : BSDriver V S) : BSDriver V S -> BSDriver V S :=
-  Plan_bankDrive_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    (fun (a b c d n : V) => tThen V S (call a b c d n)) (fun (a b c d : V) => tThen V S (handle a b c d))
-
-def bsEntry (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : TLoad V S) (write8 write16 write32 write64 : TStore V S)
-    (call : V -> V -> V -> V -> V -> TAction V S) (handle : BSDriver V S) : BSDriver V S -> BSDriver V S :=
-  Plan_bankDrive V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    (fun (a b c d n : V) => tThen V S (call a b c d n)) (fun (a b c d : V) => tThen V S (handle a b c d))
-
 def BSExitInputs (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V)
     (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S)
     (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
@@ -58,34 +43,6 @@ def BSExits (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
 # A fact about each run alone that holds at the start of every pass, beside the relation
 # between the runs. It may be false in the middle of a turn: only a handler that answers
 # zero has to restore it, and only when the pass began with it and a held command.
-def BSLast (V S : Type1) (meta : V -> V -> S -> S -> Prop) (serve : S -> Prop) (q j : V) : S -> S -> Prop := BSHeld S (meta q j) serve
-
-def BSLasts (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
-    (get8 get16 get32 get64 : V -> V -> TAction V S) (call : V -> V -> V -> V -> V -> TAction V S)
-    (cpu run p i : V) (same next : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
-    (held : V -> S -> Prop) (serve : S -> Prop) (op : TAction V S) : Prop :=
-  let note := fun (s : S) => BSNote V S s (fun (rc : V) (a : S) => same rc (lit bsZero) -> serve a) op;
-  let issued := BSIssued V S lit plus get8 get16 get32 get64 run same held;
-  BSAnd (forall (s : S), serve s -> BSNote V S s (fun (rc : V) => serve) (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
-    (forall (q j : V), BSReach V same next (lit bsZero) (lit bsOne) p i q j -> forall (s t : S),
-      BSReady V S (BSLast V S meta serve) own q j s t -> BSAnd (issued s) (issued t) -> BSAnd (note s) (note t))
-
-def BSChecked (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (op : TAction V S) : Prop :=
-  BSAnd (BSRun V S pre post op) (BSTwoRun V S pre post op)
-
-# First component: all real finite completions starting at Plan_bankDrive.
-# Second: for every number of KVM_RUN iterations, either a terminal status
-# or a valid pair at the next RUN. The zero marker exists ONLY at a cut.
-def BSCertificate (V S : Type1) (entry step : BSDriver V S -> BSDriver V S)
-    (same next : V -> V -> Prop) (z one : V) (ready : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
-    (p i cpu run length clock : V) : Prop :=
-  let check := BSChecked V S (ready p i);
-  let drive := fun (f : BSDriver V S) => entry f cpu run length clock;
-  let whole := check (BSHalt V S same z own) (drive (bsLoop V S step));
-  let cuts := forall (f : BSDriver V S), BSFinite V S step (bsCut V S z) f ->
-    check (BSCheckpoint V S same next z one ready own p i) (drive f);
-  BSAnd whole cuts
-
 def BankServiceSpec : Prop :=
   forall (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)

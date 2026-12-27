@@ -1,0 +1,51 @@
+import BankAcceptLastServe
+import BankBadState
+import BankBadMannedDef
+
+# At an exit the serving state is already known, so only the request has to come from the guest.
+theorem bmMannedExit (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S) (view : S -> V -> V)
+    (same less : V -> V -> Prop) (state shut ta ao ae tb bo be run : V) (W : S -> Prop) (asked : V -> S -> Prop) (a : S)
+    (serve : APServe V S lit plus view same state shut ta ao ae tb bo be W a)
+    (mail : BSFresh V S lit plus get8 get16 get32 get64 run same asked a) :
+    BSFresh V S lit plus get8 get16 get32 get64 run same (BMManned V S lit plus view same state shut ta ao ae tb bo be W asked) a :=
+  fun (n : V) (sn : BSSaw V S (get32 run (lit bsEight)) n a) (io : same n (lit bsTwo)) (o w d g cmd : V)
+    (so : BSSaw V S (get64 run (lit 0x28)) o a) (sw : BSSaw V S (get8 run (lit 0x21)) w a) (sd : BSSaw V S (get8 run (lit 0x20)) d a) (sg : BSSaw V S (get16 run (lit 0x22)) g a)
+    (eg : same g (lit 0xe8)) (ed : same d (lit bsOne)) (ew : same w (lit bsFour)) (sc : BSSaw V S (get32 (plus run o) (lit bsZero)) cmd a) =>
+    bsAnd (APServe V S lit plus view same state shut ta ao ae tb bo be W a) (asked cmd a)
+      serve (mail n sn io o w d g cmd so sw sd sg eg ed ew sc)
+
+# The whole exit premise: the KVM call keeps the serving state, and the guest supplies what it asked.
+theorem bmMannedExits (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S) (view : S -> V -> V)
+    (call : V -> V -> V -> V -> V -> TAction V S) (cpu p i : V) (next : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (same less : V -> V -> Prop) (state shut ta ao ae tb bo be run : V) (W : S -> Prop) (asked : V -> S -> Prop)
+    (point : BSPoint V S (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
+    (frame : APFramed V S lit plus view state shut ta ao ae tb bo be W (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
+    (guest : forall (s : S), APServe V S lit plus view same state shut ta ao ae tb bo be W s -> forall (rc : V) (a : S),
+      TObserved V S (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)) s rc a -> same rc (lit bsZero) ->
+      BSFresh V S lit plus get8 get16 get32 get64 run same asked a) :
+    BSExits V S lit plus get8 get16 get32 get64 call cpu run p i same next (BSReady V S (BSLast V S meta (APServe V S lit plus view same state shut ta ao ae tb bo be W)) own)
+      (BMManned V S lit plus view same state shut ta ao ae tb bo be W asked) :=
+  let serve := APServe V S lit plus view same state shut ta ao ae tb bo be W;
+  let kvm := call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen);
+  let new := fun (rc : V) (a : S) => same rc (lit bsZero) -> BSFresh V S lit plus get8 get16 get32 get64 run same (BMManned V S lit plus view same state shut ta ao ae tb bo be W asked) a;
+  let one := fun (s : S) (k : serve s) => bsPointNote V S kvm s new point (fun (rc : V) (a : S) (seen : TObserved V S kvm s rc a) (ok : same rc (lit bsZero)) =>
+    bmMannedExit V S lit plus band get8 get16 get32 get64 view same less state shut ta ao ae tb bo be run W asked a
+      (apSaysSeen V S kvm s (fun (v : V) (t : S) => serve t) (apFramedSays V S lit plus view same state shut ta ao ae tb bo be W kvm frame s k) rc a seen) (guest s k rc a seen ok));
+  fun (q j : V) (path : BSReach V same next (lit bsZero) (lit bsOne) p i q j) (s t : S) (h : BSReady V S (BSLast V S meta serve) own q j s t) =>
+    bsLastBoth V S meta own serve q j s t h (BSAnd (BSNote V S s new kvm) (BSNote V S t new kvm)) (fun (a : serve s) (b : serve t) =>
+      bsAnd (BSNote V S s new kvm) (BSNote V S t new kvm) (one s a) (one t b))
+
+# Two serving runs that asked the same kind of request agree on refusing it.
+theorem bmMannedCalm (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 : V -> V -> TAction V S) (view : S -> V -> V)
+    (same less : V -> V -> Prop) (state shut ta ao ae tb bo be who addr cmd : V) (live : S -> S -> Prop) (W : S -> Prop) (asked : V -> S -> Prop)
+    (kind : forall (s t : S), live s t -> asked cmd s -> asked cmd t -> BMShape V S lit plus band get8 get16 view same less ta tb ao ae bo be who addr cmd s t)
+    (s t : S) (h : BSHeld S live (BMManned V S lit plus view same state shut ta ao ae tb bo be W asked cmd) s t) :
+    BMCalmState V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be W who addr cmd s t :=
+  let serve := APServe V S lit plus view same state shut ta ao ae tb bo be W;
+  let shape := BMShape V S lit plus band get8 get16 view same less ta tb ao ae bo be who addr cmd s t;
+  let G := BMCalmState V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be W who addr cmd s t;
+  h G (fun (l : live s t) (two : BSAnd (BSBoth S serve (asked cmd) s) (BSBoth S serve (asked cmd) t)) =>
+    two G (fun (a : BSBoth S serve (asked cmd) s) (b : BSBoth S serve (asked cmd) t) =>
+      bsAnd (BSAnd (serve s) (serve t)) shape
+        (bsAnd (serve s) (serve t) (bsFst (serve s) (asked cmd s) a) (bsFst (serve t) (asked cmd t) b))
+        (kind s t l (bsSnd (serve s) (asked cmd s) a) (bsSnd (serve t) (asked cmd t) b))))

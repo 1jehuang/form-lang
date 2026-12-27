@@ -1,0 +1,38 @@
+import BankAcceptFreeDef
+import BankLapCell
+
+# A covered address is a byte of the word, and an offset below one names a byte of the stored word.
+def BQCover (V : Type1) (I : Type) (at : V -> I -> V) (covers : V -> V -> Prop) : Prop :=
+  forall (w r : V), covers w r -> forall (P : Prop), (forall (j : I), BSIdent V r (at w j) -> P) -> P
+def BQFirst (V : Type1) (I : Type) (at : V -> I -> V) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (q i : V), less i (lit 0x1) -> forall (P : Prop), (forall (k : I), BSIdent V (plus q i) (at q k) -> P) -> P
+
+theorem bqGap (V : Type1) (I : Type) (at : V -> I -> V) (lit : W64 -> V) (plus : V -> V -> V) (less covers : V -> V -> Prop) (cover : BQCover V I at covers) (first : BQFirst V I at lit plus less)
+    (t o e s q : V) (free : BLBFree V I at lit plus t o e s q) : APGap V lit plus less covers t o e s q (lit 0x1) :=
+  fun (i w : V) (small : less i (lit 0x1)) (k : APWatch V lit plus t o e s w) (c : covers w (plus q i)) =>
+    first q i small (forall (P : Prop), P) (fun (x : I) (e : BSIdent V (plus q i) (at q x)) => cover w (plus q i) c (forall (P : Prop), P) (fun (j : I) (f : BSIdent V (plus q i) (at w j)) =>
+      free w k x j (e (fun (z : V) => BSIdent V z (at w j)) f)))
+
+# Watched words at linked starts: one start per word, clear of the ring and of both stored cells.
+def BQSeat (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (base stop count credit : N) (w : V) : Prop :=
+  forall (P : Prop), (forall (b : N), BQWord V I at num (val b) w -> BQClear (nadd base bqHead) stop b -> BQPart (val count) (val b) -> BQPart (val credit) (val b) -> P) -> P
+
+theorem bqRingAll (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (lit : W64 -> V) (plus band : V -> V -> V) (less covers : V -> V -> Prop) (cover : BQCover V I at covers) (first : BQFirst V I at lit plus less)
+    (t o e s account queue : V) (base stop count credit : N) (room : BQStore base stop)
+    (seat : forall (w : V), APWatch V lit plus t o e s w -> BQSeat V I at num base stop count credit w)
+    (place : forall (i : V), BQPlace V I at num (val base) (plus (plus queue (band i (lit 0x3fffff))) (lit 0x18)))
+    (cw : BQWord V I at num (val count) (plus queue (lit 0x10))) (aw : BQWord V I at num (val credit) (plus account (lit 0x8))) :
+    BLBRing V I at lit plus band less covers t o e s account queue :=
+  let ring := fun (i : V) => bqRingFree V I at num lit plus t o e s (plus (plus queue (band i (lit 0x3fffff))) (lit 0x18)) base stop room (place i)
+    (fun (w : V) (k : APWatch V lit plus t o e s w) => seat w k (BQSide V I at num (add (val base) (val bqHead)) (val stop) w)
+      (fun (b : N) (g : BQWord V I at num (val b) w) (c : BQClear (nadd base bqHead) stop b) (x : BQPart (val count) (val b)) (y : BQPart (val credit) (val b)) => bqSide V I at num base stop b w g c));
+  fun (Z : Prop) (use : BLBFree V I at lit plus t o e s (plus queue (lit 0x10)) -> BLBFree V I at lit plus t o e s (plus account (lit 0x8)) ->
+      (forall (i : V), BLBFree V I at lit plus t o e s (plus (plus queue (band i (lit 0x3fffff))) (lit 0x18))) ->
+      (forall (i : V), APGap V lit plus less covers t o e s (plus (plus queue (band i (lit 0x3fffff))) (lit 0x18)) (lit 0x1)) -> Z) =>
+    use
+      (bqCellFree V I at num lit plus t o e s (plus queue (lit 0x10)) (val count) cw (fun (w : V) (k : APWatch V lit plus t o e s w) (P : Prop) (u : forall (b : Nat), BQWord V I at num b w -> BQPart (val count) b -> P) =>
+        seat w k P (fun (b : N) (g : BQWord V I at num (val b) w) (c : BQClear (nadd base bqHead) stop b) (x : BQPart (val count) (val b)) (y : BQPart (val credit) (val b)) => u (val b) g x)))
+      (bqCellFree V I at num lit plus t o e s (plus account (lit 0x8)) (val credit) aw (fun (w : V) (k : APWatch V lit plus t o e s w) (P : Prop) (u : forall (b : Nat), BQWord V I at num b w -> BQPart (val credit) b -> P) =>
+        seat w k P (fun (b : N) (g : BQWord V I at num (val b) w) (c : BQClear (nadd base bqHead) stop b) (x : BQPart (val count) (val b)) (y : BQPart (val credit) (val b)) => u (val b) g y)))
+      ring
+      (fun (i : V) => bqGap V I at lit plus less covers cover first t o e s (plus (plus queue (band i (lit 0x3fffff))) (lit 0x18)) (ring i))

@@ -1,0 +1,42 @@
+import BankBadDefs
+import BankAcceptOutRequest
+
+# Some one answer is given by the operation from both states.
+def BMAgree (V S : Type1) (s t : S) (op : TAction V S) : Prop :=
+  forall (Z : Prop), (forall (v : V), APAnswers V S v s op -> APAnswers V S v t op -> Z) -> Z
+
+theorem bmPure (V S : Type1) (s t : S) (v : V) : BMAgree V S s t (tPure V S v) :=
+  fun (Z : Prop) (use : forall (u : V), APAnswers V S u s (tPure V S v) -> APAnswers V S u t (tPure V S v) -> Z) =>
+    use v (fun (P : V -> S -> Prop) (h : P v s) (Y : Prop) (k : forall (u : V) (a : S), BSIdent V v u -> P u a -> Y) => k v s (bsSame V v) h)
+      (fun (P : V -> S -> Prop) (h : P v t) (Y : Prop) (k : forall (u : V) (a : S), BSIdent V v u -> P u a -> Y) => k v t (bsSame V v) h)
+
+theorem bmRead (V S : Type1) (s t : S) (v : V) (op : TAction V S) (l : BMRead V S s v op) (r : BMRead V S t v op) (k : V -> TAction V S)
+    (h : BMAgree V S s t (k v)) : BMAgree V S s t (tThen V S op k) :=
+  fun (Z : Prop) (use : forall (u : V), APAnswers V S u s (tThen V S op k) -> APAnswers V S u t (tThen V S op k) -> Z) =>
+    h Z (fun (u : V) (x : APAnswers V S u s (k v)) (y : APAnswers V S u t (k v)) =>
+      use u (fun (P : V -> S -> Prop) (q : tThen V S op k s P) => x P (l (fun (w : V) (c : S) => k w c P) q))
+        (fun (P : V -> S -> Prop) (q : tThen V S op k t P) => y P (r (fun (w : V) (c : S) => k w c P) q)))
+
+# A supervisor word both runs hold alike.
+theorem bmLook (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) (s t : S) (p off : V)
+    (w : BSIdent V (view s (plus p off)) (view t (plus p off))) (k : V -> TAction V S) (h : BMAgree V S s t (k (view s (plus p off)))) :
+    BMAgree V S s t (tThen V S (bxGet V S plus view p off) k) :=
+  bmRead V S s t (view s (plus p off)) (bxGet V S plus view p off) (fun (P : V -> S -> Prop) (q : P (view s (plus p off)) s) => q)
+    (fun (P : V -> S -> Prop) (q : P (view t (plus p off)) t) => w (fun (x : V) => P x t -> P (view s (plus p off)) t) (fun (e : P (view s (plus p off)) t) => e) q) k h
+
+theorem bmKeep (V S : Type1) (s t : S) (op : TAction V S) (h : BMAgree V S s t op) : BMAgree V S s t (tThen V S op (tPure V S)) :=
+  fun (Z : Prop) (use : forall (u : V), APAnswers V S u s (tThen V S op (tPure V S)) -> APAnswers V S u t (tThen V S op (tPure V S)) -> Z) =>
+    h Z (fun (u : V) (x : APAnswers V S u s op) (y : APAnswers V S u t op) => use u (apOutKeep V S u s op x) (apOutKeep V S u t op y))
+
+def BMOne (V S : Type1) (bad : V) (s t : S) (op : TAction V S) : Prop :=
+  forall (u : V) (a : S) (v : V) (b : S), TObserved V S op s u a -> TObserved V S op t v b ->
+    BSAnd (BSIdent V bad u -> BSIdent V bad v) (BSIdent V bad v -> BSIdent V bad u)
+
+# One answer in both runs, so a refusal in one is a refusal in the other.
+theorem bmOne (V S : Type1) (bad : V) (s t : S) (op : TAction V S) (h : BMAgree V S s t op) : BMOne V S bad s t op :=
+  fun (u : V) (a : S) (v : V) (b : S) (l : TObserved V S op s u a) (r : TObserved V S op t v b) =>
+    h (BSAnd (BSIdent V bad u -> BSIdent V bad v) (BSIdent V bad v -> BSIdent V bad u)) (fun (c : V) (x : APAnswers V S c s op) (y : APAnswers V S c t op) =>
+      let m := apSeen V S c op s x u a l; let n := apSeen V S c op t y v b r;
+      bsAnd (BSIdent V bad u -> BSIdent V bad v) (BSIdent V bad v -> BSIdent V bad u)
+        (fun (e : BSIdent V bad u) => n (BSIdent V bad) (m (fun (z : V) => BSIdent V bad z -> BSIdent V bad c) (fun (z : BSIdent V bad c) => z) e))
+        (fun (e : BSIdent V bad v) => m (BSIdent V bad) (n (fun (z : V) => BSIdent V bad z -> BSIdent V bad c) (fun (z : BSIdent V bad c) => z) e)))

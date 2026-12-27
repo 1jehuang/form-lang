@@ -1,0 +1,178 @@
+import BankCleanFlow
+import BankCpuFlow
+import BankPumpGoal
+import BankQuantumFlow
+import BankTurnFlow
+import VaultCloseFlow
+def bqAction (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (get : V -> V -> TAction V S)
+    (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (status : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
+    (state cpu run owner code : V) : TAction V S :=
+  Plan_bankQuantum V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+    (fun (i : V) => tThen V S (status i))
+    (fun (c r i n : V) => tThen V S (rotate c r i n)) state cpu run owner code
+
+# Different reachable histories can have different credit and port words.
+# Only require common read values for this pair of worlds. A run in which
+# the guard is enabled must authorize staying on i, not every i -> i.
+def brNext (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (owner closed : V) : TAction V S :=
+  Plan_bankNext V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put) owner closed
+
+def brRetire (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (status finish release : V -> TAction V S) (state owner code : V) : TAction V S :=
+  Plan_bankRetire V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+    (fun (i : V) => tThen V S (status i)) (fun (i : V) => tThen V S (finish i))
+    (fun (i : V) => tThen V S (release i))
+    (fun (o m : V) => tThen V S (brNext V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 get write8 write16 write32 put o m)) state owner code
+
+def brRotate (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (status finish release : V -> TAction V S) (exchange : V -> V -> V -> TAction V S) (reset : V -> V -> TAction V S)
+    (drain : TAction V S) (state cpu run owner code : V) : TAction V S :=
+  Plan_bankRotate V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+    (fun (o c : V) => tThen V S (brRetire V S lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 get write8 write16 write32 put status finish release state o c))
+    (fun (c r o : V) => tThen V S (exchange c r o)) (fun (c n : V) => tThen V S (reset c n))
+    (tThen V S drain) cpu run owner code
+
+# TWO runs of the actual final drain return the same nonzero report. The
+# runs may be cut at different finite unrollings of the poll loop. This is
+# partial correctness. It does not claim that the external polls finish.
+def bdCut (V S : Type1) (n : V) : TAction V S := fun (s : S) (P : V -> S -> Prop) => forall (Z : Prop), Z
+
+def BDUnroll (V S : Type1) (step : (V -> TAction V S) -> V -> TAction V S) (again : V -> TAction V S) : Prop :=
+  forall (I : (V -> TAction V S) -> Prop), I (bdCut V S) ->
+    (forall (k : V -> TAction V S), I k -> I (step k)) -> I again
+
+def bdStep (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (pump status : V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S)
+    (state : V) (again : V -> TAction V S) (remaining : V) : TAction V S :=
+  Plan_bankDrain_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+    (fun (i : V) => tThen V S (pump i)) (fun (i : V) => tThen V S (status i))
+    (fun (a b c d n : V) => tThen V S (sys a b c d n)) again state remaining
+
+def bdStart (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (pump status : V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S)
+    (state : V) (again : V -> TAction V S) : TAction V S :=
+  Plan_bankDrain V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+    (fun (i : V) => tThen V S (pump i)) (fun (i : V) => tThen V S (status i))
+    (fun (a b c d n : V) => tThen V S (sys a b c d n)) again state
+
+# The drain as one action: some finite unrolling of the back edge returned.
+def bdDrain (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (pump status : V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S) (state : V) : TAction V S :=
+  let step := bdStep V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+    get write8 write16 write32 put pump status sys state;
+  fun (s : S) (P : V -> S -> Prop) => forall (Z : Prop),
+    (forall (k : V -> TAction V S), BDUnroll V S step k -> (bdStart V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+    get write8 write16 write32 put pump status sys state) k s P -> Z) -> Z
+
+def bwExchange (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (stop : V -> V -> V -> TAction V S) (replace segments : V -> V -> V -> V -> TAction V S)
+    (state regs segA segB cpu run owner : V) : TAction V S :=
+  Plan_bankExchange V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+        (fun (c r g : V) => tThen V S (stop c r g)) (fun (a b c d : V) => tThen V S (replace a b c d))
+        (fun (a b c d : V) => tThen V S (segments a b c d)) state regs segA segB cpu run owner
+
+def bwReset (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
+    (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
+    (point : V -> V -> V -> TAction V S) (rebuild scalars control : V -> TAction V S) (state cpu code : V) : TAction V S :=
+  Plan_bankReset V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 (bsGet V S get) write8 write16 write32 (bsPut V S put)
+        (fun (c m n : V) => tThen V S (point c m n)) (fun (m : V) => tThen V S (rebuild m))
+        (fun (c : V) => tThen V S (scalars c)) (fun (c : V) => tThen V S (control c)) state cpu code
+
+# The scheduler's release step is the actual pair of close plans. One run of
+# it leaves any relation that its two stores and its close call leave alone.
+def bvClose (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (s : V) : TAction V S :=
+  Plan_volClose V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (d a b c n : V) => tThen V S (sys d a b c n)) s
+
+def bvRelease (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (recA recB owner : V) : TAction V S :=
+  Plan_bankVolumeClose V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (s : V) => tThen V S (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys s)) recA recB owner
+
+# The state words the bank exchange loads: both bases, the limit, the top and
+# the machine descriptor. A read premise at every offset would say all memory
+# is alike wherever addition wraps, so it would leave no hidden words.
+def btInfo (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S) (a out err : V) : TAction V S :=
+  Plan_portInfo V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 a out err
+
+def btStatus (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S) (a b ao ae bo be owner : V) : TAction V S :=
+  Plan_portStatus V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (x y z : V) => tThen V S (btInfo V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 x y z)) a b ao ae bo be owner
+
+def beEnd (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 get64 : TLoad V S) (put8 put16 put32 put64 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pump : V -> TAction V S) (a b owner : V) : TAction V S :=
+  Plan_portEnd V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
+    (fun (x h fd : V) => tThen V S (beClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys x h fd))
+    (fun (o : V) => tThen V S (pump o)) a b owner
+
+# What closing one account's input needs. The host's close result is compared,
+# so both runs must get the same one.
+def bzFinish (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (portA portB outA errA outB errB : V) : V -> TAction V S :=
+  beEnd V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys
+    (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) portA portB
+
+# The scheduler turn with its actual rotation, exchange, reset, drain, release,
+# status, finish and pump plans.
+def bzTurn (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem : TLoad V S)
+    (get8 get16 get32 : V -> V -> TAction V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (put8 : V -> V -> V -> TAction V S) (write16 write32 : TStore V S)
+    (stop : V -> V -> V -> TAction V S) (replace segments : V -> V -> V -> V -> TAction V S)
+    (point : V -> V -> V -> TAction V S) (rebuild scalars control : V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (state regs segA segB recA recB portA portB outA errA outB errB : V) : V -> V -> V -> V -> TAction V S :=
+  (fun (c r o n : V) => bqAction V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view)
+        (bsPut V S put8) write16 write32 (bxPut V S plus poke) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB)
+        (fun (c r o n : V) => brRotate V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32)
+          (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) (bzFinish V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
+          (bvRelease V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) sys recA recB)
+          (fun (c r o : V) => bwExchange V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) stop replace segments state regs segA segB c r o)
+          (fun (c k : V) => bwReset V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) point rebuild scalars control state c k)
+          (bdDrain V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32)
+          (bxGet V S plus view) (bsPut V S put8) write16 write32 (bxPut V S plus poke) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) (btStatus V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S (bxGet V S plus view)) (bsPut V S put8) write16 write32 (bsPut V S (bxPut V S plus poke)) portA portB outA errA outB errB) sys state) state c r o n) state c r o n)
+
+# A data request with its three properties left open, so a caller can give the
+# facts that imply them. At BSKnown, BSPort and BSGlobal this is BSDataAt.

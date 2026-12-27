@@ -1,0 +1,47 @@
+import BankBadDefs
+import BankIOFlow
+import PortWord
+
+# At holds of the two bare returns, of the status call and of the two record
+# loads when it holds of what follows. Nothing is said of the stores or of the
+# take, count, emit and pump calls, so a run that reached one could not be
+# shown to satisfy At.
+theorem bankBadMail (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (status : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R)
+    (count : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R)
+    (owner base cmd tag n : V) (same less : V -> V -> Prop) (At : R -> Prop)
+    (equal : PortSplit V R same eq At) (order : PortSplit V R less lt At)
+    (said : forall (k : V -> R), (forall (s : V), At (k s)) -> At (status owner k))
+    (head : forall (k : V -> R), At (k tag) -> At (read8 (plus base (lit bdtOffset)) (lit 0x0) k))
+    (size : forall (k : V -> R), At (k n) -> At (read16 (plus base (lit bdtOffset)) (lit 0x1) k))
+    (stopped : At (ret (lit 0x0))) (refused : At (ret (lit 0x101)))
+    (sent : same cmd (lit bdtOffset)) (wrong : BMBad V lit same less tag n) :
+    At (Plan_bankData V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 status take count emit pump owner base cmd) :=
+  let z := lit 0x0; let two := lit 0x2; let offset := lit bdtOffset; let box := plus base offset;
+  let poll := lit 0xf1000000; let query := lit 0xf1100000; let bad := ret (lit 0x101); let done := ret z;
+  let inRange := fun (r : R) => lt cmd poll bad (lt (lit 0xf1001000) cmd bad r);
+  let reply := fun (code : V) => write64 box z code done;
+  let io := reply (lit 0xfffffffffffffffb);
+  let late := eq cmd query io (eq cmd poll (reply (lit 0x8)) (inRange io));
+  let ack := fun (ok : V) => eq ok (lit 0x1) (pump owner (fun (ignored : V) => done)) bad;
+  let go := fun (t m : V) => emit owner t (plus box (lit 0x3)) m ack;
+  let sized := fun (t m : V) => eq m z bad (lt (lit 0x4000) m bad (go t m));
+  let send := read8 box z (fun (t : V) => eq t z bad (lt two t bad (read16 box (lit 0x1) (sized t))));
+  let receive := eq cmd query (count owner box ack) (inRange (take owner box (sat cmd poll) ack));
+  said (fun (state : V) => eq state two (eq cmd offset done late) (eq cmd offset send receive)) (fun (state : V) =>
+    equal state two (eq cmd offset done late) (eq cmd offset send receive)
+      (fun (closed : same state two) => equal cmd offset done late (fun (h : same cmd offset) => stopped) (fun (no : PortNot (same cmd offset)) => no sent (At late)))
+      (fun (open : PortNot (same state two)) => equal cmd offset send receive
+        (fun (h : same cmd offset) => head (fun (t : V) => eq t z bad (lt two t bad (read16 box (lit 0x1) (sized t))))
+          (equal tag z bad (lt two tag bad (read16 box (lit 0x1) (sized tag))) (fun (a : same tag z) => refused) (fun (na : PortNot (same tag z)) =>
+            order two tag bad (read16 box (lit 0x1) (sized tag)) (fun (b : less two tag) => refused) (fun (nb : PortNot (less two tag)) =>
+              size (sized tag) (equal n z bad (lt (lit 0x4000) n bad (go tag n)) (fun (c : same n z) => refused) (fun (nc : PortNot (same n z)) =>
+                order (lit 0x4000) n bad (go tag n) (fun (d : less (lit 0x4000) n) => refused) (fun (nd : PortNot (less (lit 0x4000) n)) =>
+                  wrong (At (go tag n)) (fun (x : same tag z) => na x (At (go tag n))) (fun (x : less two tag) => nb x (At (go tag n)))
+                    (fun (x : same n z) => nc x (At (go tag n))) (fun (x : less (lit 0x4000) n) => nd x (At (go tag n))))))))))
+        (fun (no : PortNot (same cmd offset)) => no sent (At receive))))

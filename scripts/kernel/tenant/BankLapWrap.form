@@ -1,0 +1,59 @@
+import BankLapSide
+
+# Machine addition: a sum is exact when it fits below the limit. Nothing is
+# said about sums that do not fit, so 64-bit wrapping addition satisfies this.
+def BQSum (V : Type1) (num : V -> Nat) (plus : V -> V -> V) (top : N) : Prop :=
+  forall (a b : V), BQLe (add (num a) (num b)) (val top) -> Eq Nat (num (plus a b)) (add (num a) (num b))
+# The eight bytes of a word that fits start at its address and run upward.
+def BQBytes (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (top : N) : Prop :=
+  forall (q : V), BQLe (add (num q) (val bqWord)) (val top) -> BQWord V I at num (num q) q
+# Masking with m gives at most m.
+def BQBand (V : Type1) (num : V -> Nat) (band : V -> V -> V) : Prop := forall (i m : V), BQLe (num (band i m)) (num m)
+
+theorem bqWrapSwap (q m h c : Nat) : Eq Nat (add (add (add q m) h) c) (add q (add h (add m c))) :=
+  @eq_trans Nat (add (add (add q m) h) c) (add (add q m) (add h c)) (add q (add h (add m c))) (bn_nat_add_assoc (add q m) h c)
+    (@eq_trans Nat (add (add q m) (add h c)) (add q (add m (add h c))) (add q (add h (add m c))) (bn_nat_add_assoc q m (add h c))
+      (@eq_congr Nat Nat (add m (add h c)) (add h (add m c)) (add q)
+        (@eq_trans Nat (add m (add h c)) (add (add m h) c) (add h (add m c)) (@eq_symm Nat (add (add m h) c) (add m (add h c)) (bn_nat_add_assoc m h c))
+          (@eq_trans Nat (add (add m h) c) (add (add h m) c) (add h (add m c)) (@eq_congr Nat Nat (add m h) (add h m) (fun (z : Nat) => add z c) (bn_nat_add_comm m h)) (bn_nat_add_assoc h m c)))))
+
+theorem bqWrapOff (V : Type1) (num : V -> Nat) (plus : V -> V -> V) (top : N) (sum : BQSum V num plus top) (a b : V) (x y : N)
+    (ha : Eq Nat (num a) (val x)) (hb : Eq Nat (num b) (val y)) (fit : BQLe (val (nadd x y)) (val top)) : Eq Nat (num (plus a b)) (val (nadd x y)) :=
+  let both := @eq_trans Nat (add (num a) (num b)) (add (val x) (num b)) (val (nadd x y)) (@eq_congr Nat Nat (num a) (val x) (fun (z : Nat) => add z (num b)) ha)
+    (@eq_trans Nat (add (val x) (num b)) (add (val x) (val y)) (val (nadd x y)) (@eq_congr Nat Nat (num b) (val y) (add (val x)) hb) (@eq_symm Nat (val (nadd x y)) (add (val x) (val y)) (nadd_sound x y)));
+  @eq_trans Nat (num (plus a b)) (add (num a) (num b)) (val (nadd x y)) (sum a b (@eq_symm Nat (add (num a) (num b)) (val (nadd x y)) both (fun (z : Nat) => BQLe z (val top)) fit)) both
+
+theorem bqWrapWord (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (top : N) (bytes : BQBytes V I at num top) (q : V) (b : N)
+    (h : Eq Nat (num q) (val b)) (fit : BQLe (val (nadd b bqWord)) (val top)) : BQWord V I at num (val b) q :=
+  h (fun (z : Nat) => BQWord V I at num z q)
+    (bytes q (@eq_symm Nat (num q) (val b) h (fun (z : Nat) => BQLe (add z (val bqWord)) (val top)) (nadd_sound b bqWord (fun (z : Nat) => BQLe z (val top)) fit)))
+
+theorem bqWrapPlace (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (plus band : V -> V -> V) (top : N)
+    (sum : BQSum V num plus top) (bytes : BQBytes V I at num top) (mask : BQBand V num band)
+    (queue head cap : V) (base stop : N) (hq : Eq Nat (num queue) (val base)) (hh : Eq Nat (num head) (val bqHead)) (hm : Eq Nat (num cap) (val bqMask))
+    (room : BQStore base stop) (under : BQLe (val stop) (val top)) (i : V) : BQPlace V I at num (val base) (plus (plus queue (band i cap)) head) :=
+  fun (P : Prop) (use : forall (a b : Nat), Eq Nat (add a b) (val bqMask) ->
+      (forall (k : I) (Q : Prop), (forall (c : Nat), BQLe (succ c) (val bqWord) -> Eq Nat (num (at (plus (plus queue (band i cap)) head) k)) (add (val base) (add (val bqHead) (add a c))) -> Q) -> Q) -> P) =>
+    bqTo (num (band i cap)) (num cap) (val bqMask) (mask i cap) hm P (fun (j : Nat) (e : Eq Nat (add (num (band i cap)) j) (val bqMask)) =>
+      let m := num (band i cap); let b := val base; let h := val bqHead; let w := val bqWord; let T := val top;
+      let far : BQLe (add b (add h (add m w))) T := room m j e (BQLe (add b (add h (add m w))) T) (fun (rest : Nat) (end : Eq Nat (add b (add (add h (add (add m j) w)) rest)) (val stop)) =>
+        bqThen (add b (add h (add m w))) (val stop) T
+          (bqTo (add b (add h (add m w))) (add b (add (add h (add (add m j) w)) rest)) (val stop)
+            (bqLeft b (add h (add m w)) (add (add h (add (add m j) w)) rest)
+              (bqThen (add h (add m w)) (add h (add (add m j) w)) (add (add h (add (add m j) w)) rest)
+                (bqLeft h (add m w) (add (add m j) w) (bqRight w m (add m j) (bqMore m j))) (bqMore (add h (add (add m j) w)) rest))) end) under);
+      let wide : BQLe (add (add (add b m) h) w) T := @eq_symm Nat (add (add (add b m) h) w) (add b (add h (add m w))) (bqWrapSwap b m h w) (fun (z : Nat) => BQLe z T) far;
+      let mid : BQLe (add (add b m) h) T := bqThen (add (add b m) h) (add (add (add b m) h) w) T (bqMore (add (add b m) h) w) wide;
+      let low : BQLe (add b m) T := bqThen (add b m) (add (add b m) h) T (bqMore (add b m) h) mid;
+      let one : Eq Nat (num (plus queue (band i cap))) (add b m) := hq (fun (z : Nat) => Eq Nat (num (plus queue (band i cap))) (add z m))
+        (sum queue (band i cap) (@eq_symm Nat (num queue) b hq (fun (z : Nat) => BQLe (add z m) T) low));
+      let q := plus (plus queue (band i cap)) head;
+      let pair : Eq Nat (add (num (plus queue (band i cap))) (num head)) (add (add b m) h) := @eq_trans Nat (add (num (plus queue (band i cap))) (num head)) (add (add b m) (num head)) (add (add b m) h)
+        (@eq_congr Nat Nat (num (plus queue (band i cap))) (add b m) (fun (z : Nat) => add z (num head)) one) (@eq_congr Nat Nat (num head) h (add (add b m)) hh);
+      let two : Eq Nat (num q) (add (add b m) h) := @eq_trans Nat (num q) (add (num (plus queue (band i cap))) (num head)) (add (add b m) h)
+        (sum (plus queue (band i cap)) head (@eq_symm Nat (add (num (plus queue (band i cap))) (num head)) (add (add b m) h) pair (fun (z : Nat) => BQLe z T) mid)) pair;
+      let word : BQWord V I at num (num q) q := bytes q (@eq_symm Nat (num q) (add (add b m) h) two (fun (z : Nat) => BQLe (add z w) T) wide);
+      use m j e (fun (k : I) (Q : Prop) (u : forall (c : Nat), BQLe (succ c) w -> Eq Nat (num (at q k)) (add b (add h (add m c))) -> Q) =>
+        word k Q (fun (c : Nat) (small : BQLe (succ c) w) (f : Eq Nat (num (at q k)) (add (num q) c)) =>
+          u c small (@eq_trans Nat (num (at q k)) (add (num q) c) (add b (add h (add m c))) f
+            (@eq_trans Nat (add (num q) c) (add (add (add b m) h) c) (add b (add h (add m c))) (@eq_congr Nat Nat (num q) (add (add b m) h) (fun (z : Nat) => add z c) two) (bqWrapSwap b m h c))))))

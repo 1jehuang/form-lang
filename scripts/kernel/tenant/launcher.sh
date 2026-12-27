@@ -190,8 +190,7 @@ prove_model ModelRefuseFits mdRefuseFits
 prove ModelRest mdKnownA mdKnownB mdRest
 prove ModelService mdServiceWorld
 prove_model ModelFacts mdFacts
-prove_model ModelStart mdStarted
-receipt ModelStart mdHidden
+prove_model ModelStart mdStarted mdHidden
 prove ModelApply mdApply
 # Another meets the premises of bankEngineVolume, with different descriptors.
 prove_model ModelDiskVolume mdkStart mdkFinish mdkWorld mdkVolume
@@ -448,8 +447,8 @@ receipt ModelOncePrim mdOnceControl
 # Why the switch may not assume alike reads at every state offset.
 prove BankWordsAll bankWordsAll
 # The failed-word premises hold together where addition wraps.
-prove_model ModelFailedMask mwStore mwStart
-prove ModelFailedMask mwMaskNext mwOnesWrap mwOnesNoMask mwRead mwHidden
+prove_model ModelFailedMask mwStore mwStart mwRead mwHidden
+prove ModelFailedMask mwMaskNext mwOnesWrap mwOnesNoMask
 prove_model ModelOncePump mdOncePump
 prove_model ModelOncePut mdOncePut
 prove_model ModelOnceRequest mdOnceRequest
@@ -457,6 +456,23 @@ prove_model ModelOnceSeed mdOnceSeed
 prove_model ModelOnceTake mdOnceTake
 prove_model ModelOnceTurn mdOnceTurn
 prove ModelOnceWhole mdOnceWhole
+# Malformed requests may differ between the runs, and overlapping words are
+# neither the same nor apart.
+prove BankBadEnv bmEnv
+prove BankBadOld bmOldLeft
+prove BankBadServed bmServed
+prove BankBadServe bmServe
+prove BankBadService bmService
+prove BankBadPoint bmPoint
+prove BankBadWhole bmWhole
+prove BankBadPrim bmPrim
+prove BankLapWrap bqWrapSwap bqWrapOff bqWrapWord bqWrapPlace
+prove BankLapRing bqRingAll
+prove ModelBadShape mbShape mbOldFails mbApart
+prove_model ModelLapBytes lpBytes lpBytesFar
+receipt ModelLapBytes lpBytesOld
+prove_model ModelLapPlace rgLays rgLaid rgKeptA rgKeptB
+prove ModelLapWide mlCover mlWord mlSum mlPlace
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
@@ -523,7 +539,7 @@ awk -v layout=src/BankStorage.form -f src/bank-quote.awk \
     {form-kernel,form-kernel.elf,seal,pack}.{hex,nm} spaces >src/BankLinked.form
 prove BankLinked biRun biBind biMap biBank biFork biSeal biPack biStandaloneSeal biStandalonePack \
     biOrigins biRegions biSyscall biTrap biNeutral biChain biReturns biLinks biPolicy biSizes{0..10}
-prove BankStorage bcSound bound{1..94} room{1..94}
+prove BankStorage bcSound bqStore bound{1..94} room{1..94} ringFits{1..4} ringHeld{1..4}
 # Check the byte-backed input history at the actual monitor addresses.
 # The same profile supplies the bindings and the machine-checked plans.
 solo_sites() { awk -f src/solo-sites.awk src/BanksProfile.form -; }

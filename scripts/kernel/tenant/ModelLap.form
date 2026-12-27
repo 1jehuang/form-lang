@@ -1,0 +1,66 @@
+import BankCell
+import BankCellLapDefs
+import BankCellLaps
+import ModelWord
+
+# Four bytes in a ring. A word is the two neighbouring bytes starting at its
+# address, so words at neighbouring addresses overlap. Bytes hold one bit.
+def LpRaw : Type := %type
+def lpPair : MdBit -> MdBit -> LpRaw := %ctor
+def lpRec : forall (C : LpRaw -> Type), (forall (a b : MdBit), C (lpPair a b)) -> forall (w : LpRaw), C w := %rec
+def lpInd : forall (C : LpRaw -> Prop), (forall (a b : MdBit), C (lpPair a b)) -> forall (w : LpRaw), C w := %rec
+def LpRawIs (a b : LpRaw) : Prop := forall (P : LpRaw -> Prop), P a -> P b
+def LpBox : Type1 := forall (X : Type), (LpRaw -> X) -> X
+def lpOpen (x : LpBox) : LpRaw := x LpRaw (fun (r : LpRaw) => r)
+def lpClose (r : LpRaw) : LpBox := fun (X : Type) (k : LpRaw -> X) => k r
+def LpLike (x y : LpBox) : Prop := LpRawIs (lpOpen x) (lpOpen y)
+def LpWord : Type1 := MdQuot LpBox LpLike
+def lpUp (r : LpRaw) : LpWord := mdMk LpBox LpLike (lpClose r)
+def lpUn (w : LpWord) : LpRaw := mdLift LpBox LpLike LpRaw lpOpen (fun (a b : LpBox) (h : LpLike a b) => h) w
+theorem lpUpUn (w : LpWord) : BSIdent LpWord (lpUp (lpUn w)) w :=
+  mdQInd LpBox LpLike (fun (q : LpWord) => BSIdent LpWord (lpUp (lpUn q)) q)
+    (fun (a : LpBox) => mdSoundQ LpBox LpLike (lpClose (lpOpen a)) a (fun (P : LpRaw -> Prop) (h : P (lpOpen a)) => h)) w
+def lpFst (w : LpWord) : MdBit := lpRec (fun (x : LpRaw) => MdBit) (fun (a b : MdBit) => a) (lpUn w)
+def lpSnd (w : LpWord) : MdBit := lpRec (fun (x : LpRaw) => MdBit) (fun (a b : MdBit) => b) (lpUn w)
+def lpWord (a b : MdBit) : LpWord := lpUp (lpPair a b)
+theorem lpWhole (w : LpWord) : BSIdent LpWord (lpWord (lpFst w) (lpSnd w)) w :=
+  lpUpUn w (fun (z : LpWord) => BSIdent LpWord (lpWord (lpFst z) (lpSnd z)) z)
+    (lpInd (fun (r : LpRaw) => BSIdent LpWord (lpWord (lpFst (lpUp r)) (lpSnd (lpUp r))) (lpUp r))
+      (fun (a b : MdBit) => bsSame LpWord (lpWord a b)) (lpUn w))
+
+# The first bit is the high one. The next address wraps at four.
+def lpNext (q : LpWord) : LpWord := lpWord (mdNot (mdBitSame (lpFst q) (lpSnd q))) (mdNot (lpSnd q))
+def lpMeet (q r : LpWord) : MdBit := mdBoth (mdBitSame (lpFst q) (lpFst r)) (mdBitSame (lpSnd q) (lpSnd r))
+def lpIf (c yes no : MdBit) : MdBit := mdBitRec (fun (x : MdBit) => MdBit) no yes c
+def LpMem : Type1 := LpWord -> MdBit
+def lpView (s : LpMem) (q : LpWord) : LpWord := lpWord (s q) (s (lpNext q))
+def lpPoke (q v : LpWord) (s : LpMem) : LpMem :=
+  fun (r : LpWord) => lpIf (lpMeet q r) (lpFst v) (lpIf (lpMeet (lpNext q) r) (lpSnd v) (s r))
+
+theorem lpBackAt (a b : MdBit) (v : LpWord) (s : LpMem) : BSIdent LpWord v (lpView (lpPoke (lpWord a b) v s) (lpWord a b)) :=
+  let G := fun (x y : MdBit) => BSIdent LpWord v (lpView (lpPoke (lpWord x y) v s) (lpWord x y));
+  let k := lpWhole v (fun (z : LpWord) => BSIdent LpWord z (lpWord (lpFst v) (lpSnd v))) (bsSame LpWord (lpWord (lpFst v) (lpSnd v)));
+  mdBitCase (fun (x : MdBit) => G x b) (mdBitCase (fun (y : MdBit) => G mdOff y) k k b) (mdBitCase (fun (y : MdBit) => G mdOn y) k k b) a
+
+theorem lpBack : BLBack LpWord LpMem lpView lpPoke :=
+  fun (q v : LpWord) (s : LpMem) => lpWhole q (fun (z : LpWord) => BSIdent LpWord v (lpView (lpPoke z v s) z)) (lpBackAt (lpFst q) (lpSnd q) v s)
+
+# Addresses 0 and 2 do not touch.
+theorem lpFar : BLApart LpWord LpMem lpView lpPoke (lpWord mdOff mdOff) (lpWord mdOn mdOff) :=
+  fun (Z : Prop) (use : BLMiss LpWord LpMem lpView lpPoke (lpWord mdOff mdOff) (lpWord mdOn mdOff) ->
+      BLMiss LpWord LpMem lpView lpPoke (lpWord mdOn mdOff) (lpWord mdOff mdOff) -> Z) =>
+    use (fun (v : LpWord) (s : LpMem) => bsSame LpWord (lpView s (lpWord mdOn mdOff)))
+      (fun (v : LpWord) (s : LpMem) => bsSame LpWord (lpView s (lpWord mdOff mdOff)))
+
+def lpClear : LpMem := fun (r : LpWord) => mdOff
+def lpOne : LpMem := lpPoke (lpWord mdOff mdOff) (lpWord mdOn mdOn) lpClear
+theorem lpChanged : PortNot (BSIdent LpWord (lpView lpClear (lpWord mdOff mdOn)) (lpView lpOne (lpWord mdOff mdOn))) :=
+  fun (e : BSIdent LpWord (lpView lpClear (lpWord mdOff mdOn)) (lpView lpOne (lpWord mdOff mdOn))) =>
+    e (fun (z : LpWord) => MdYes (mdNot (lpFst z))) (fun (P : Prop) (q : P) => q)
+theorem lpOther : PortNot (BSIdent LpWord (lpWord mdOff mdOff) (lpWord mdOff mdOn)) :=
+  fun (e : BSIdent LpWord (lpWord mdOff mdOff) (lpWord mdOff mdOn)) => e (fun (z : LpWord) => MdYes (mdNot (lpSnd z))) (fun (P : Prop) (q : P) => q)
+
+# The corrected law holds here. The old one does not.
+theorem lpOldFails : PortNot (BXPoke LpWord LpMem lpView lpPoke) :=
+  fun (law : BXPoke LpWord LpMem lpView lpPoke) => bclNoLap LpWord LpMem lpView lpPoke law
+    (lpWord mdOff mdOff) (lpWord mdOn mdOn) (lpWord mdOff mdOn) lpClear lpOther lpChanged

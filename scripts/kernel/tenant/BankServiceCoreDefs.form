@@ -1,0 +1,53 @@
+import BankObserveDefs
+import Words
+def bsZero : W64 := 0x0
+def bsOne : W64 := 0x1
+def bsTwo : W64 := 0x2
+def bsThree : W64 := 0x3
+def bsFour : W64 := 0x4
+def bsEight : W64 := 0x8
+def bsSixteen : W64 := 0x10
+def bsRight : W64 := 0x18
+def bsPage : W64 := 0x1000
+def bsBad : W64 := 0x101
+def bsRetry : W64 := 0xfffffffffffffff5
+def bsIntr : W64 := 0xfffffffffffffffc
+
+# Positive, paired partial correctness for the existing TAction semantics.
+# P and Q may differ. Give any two finite witnesses, including different
+# approximants of the driver. We return a common scalar and the required
+# relation on the resulting worlds, retaining BOTH witnesses. No totality
+# assumption, no implication that a prefix which has not returned can run.
+def BSPair (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (left right : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (P Q : V -> S -> Prop), left s P -> right t Q ->
+    forall (Z : Prop), (forall (v : V) (x y : S), post v x y -> P v x -> Q v y -> Z) -> Z
+
+def BSRun (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop)
+    (op : TAction V S) : Prop := BSPair V S pre post op op
+
+def BSRead (V S : Type1) (pre : S -> S -> Prop) (op : TAction V S) : Prop :=
+  BSRun V S pre (fun (v : V) => pre) op
+
+# Only the specified word can flow to the continuation. Unlike BSRead this
+# also binds ghost indices to the actual reads of armed, owner and backing.
+def BSKnown (V S : Type1) (pre : S -> S -> Prop) (v : V) (op : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (P Q : V -> S -> Prop), op s P -> op t Q ->
+    forall (Z : Prop), (forall (x y : S), pre x y -> P v x -> Q v y -> Z) -> Z
+
+# Stores and the two independent pumps discard their scalars. In particular
+# a coupled prefix need NOT get the same peer pump result or peer contents.
+def BSSilent (V S : Type1) (pre after : S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (P Q : V -> S -> Prop), op s P -> op t Q ->
+    forall (Z : Prop), (forall (u : V) (x : S) (v : V) (y : S), after x y -> P u x -> Q v y -> Z) -> Z
+
+def BSTwoRun (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (s t : S), pre s t -> forall (u : V) (x : S) (v : V) (y : S),
+    BMObserved V S op s u x -> BMObserved V S op t v y -> forall (C : V -> S -> V -> S -> Prop),
+    (forall (w : V) (a b : S), post w a b -> C w a w b) -> C u x v y
+
+def bsGet (V S : Type1) (read : V -> V -> TAction V S) : TLoad V S :=
+  fun (a b : V) => tThen V S (read a b)
+
+def bsPut (V S : Type1) (write : V -> V -> V -> TAction V S) : TStore V S :=
+  fun (a b v : V) (r : TAction V S) => tThen V S (write a b v) (fun (ignored : V) => r)

@@ -1,0 +1,69 @@
+import BankAcceptLeavesDef
+import BankLapFree
+import BankRing
+import BinNatLeaf
+
+# Order of byte addresses, as natural numbers. Nothing here wraps.
+def BQLe (a b : Nat) : Prop := forall (P : Prop), (forall (r : Nat), Eq Nat (add a r) b -> P) -> P
+theorem bqMore (a r : Nat) : BQLe a (add a r) := fun (P : Prop) (k : forall (x : Nat), Eq Nat (add a x) (add a r) -> P) => k r (eq_refl (add a r))
+theorem bqTo (a b c : Nat) (h : BQLe a b) (e : Eq Nat b c) : BQLe a c := e (fun (z : Nat) => BQLe a z) h
+theorem bqThen (a b c : Nat) (h : BQLe a b) (g : BQLe b c) : BQLe a c :=
+  fun (P : Prop) (k : forall (r : Nat), Eq Nat (add a r) c -> P) => h P (fun (r : Nat) (e : Eq Nat (add a r) b) => g P (fun (s : Nat) (f : Eq Nat (add b s) c) =>
+    k (add r s) (@eq_trans Nat (add a (add r s)) (add (add a r) s) c (@eq_symm Nat (add (add a r) s) (add a (add r s)) (bn_nat_add_assoc a r s))
+      (@eq_trans Nat (add (add a r) s) (add b s) c (@eq_congr Nat Nat (add a r) b (fun (x : Nat) => add x s) e) f))))
+theorem bqLeft (x a b : Nat) (h : BQLe a b) : BQLe (add x a) (add x b) :=
+  fun (P : Prop) (k : forall (r : Nat), Eq Nat (add (add x a) r) (add x b) -> P) => h P (fun (r : Nat) (e : Eq Nat (add a r) b) =>
+    k r (@eq_trans Nat (add (add x a) r) (add x (add a r)) (add x b) (bn_nat_add_assoc x a r) (@eq_congr Nat Nat (add a r) b (add x) e)))
+theorem bqRight (x a b : Nat) (h : BQLe a b) : BQLe (add a x) (add b x) :=
+  bn_nat_add_comm x a (fun (z : Nat) => BQLe z (add b x)) (bn_nat_add_comm x b (fun (z : Nat) => BQLe (add x a) z) (bqLeft x a b h))
+
+theorem bqNever (n : Nat) (h : BQLe (succ n) n) : Falsity :=
+  h Falsity (fun (r : Nat) (e : Eq Nat (add (succ n) r) n) =>
+    let top := @eq_trans Nat (add n (succ r)) (add (succ n) r) n (@eq_symm Nat (add (succ n) r) (succ (add n r)) (bn_nat_succ_add n r)) e;
+    nat_succ_ne_zero r (@eq_trans Nat (succ r) (natSub (add n (succ r)) n) zero (@eq_symm Nat (natSub (add n (succ r)) n) (succ r) (add_sub_left n (succ r)))
+      (@eq_trans Nat (natSub (add n (succ r)) n) (natSub n n) zero (@eq_congr Nat Nat (add n (succ r)) n (fun (x : Nat) => natSub x n) top) (sub_self n))))
+
+# Every byte of the word at q lies in [lo, hi).
+def BQIn (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (lo hi : Nat) (q : V) : Prop :=
+  forall (i : I) (P : Prop), (BQLe lo (num (at q i)) -> BQLe (succ (num (at q i))) hi -> P) -> P
+# Every byte of w lies below lo, or every byte lies at hi or above.
+def BQSide (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (lo hi : Nat) (w : V) : Prop :=
+  forall (P : Prop), ((forall (j : I), BQLe (succ (num (at w j))) lo) -> P) -> ((forall (j : I), BQLe hi (num (at w j))) -> P) -> P
+
+theorem bqOff (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (lo hi : Nat) (q w : V) (held : BQIn V I at num lo hi q) (side : BQSide V I at num lo hi w) : BLBOff V I at q w :=
+  fun (i j : I) (e : BSIdent V (at q i) (at w j)) => held i (forall (P : Prop), P) (fun (low : BQLe lo (num (at q i))) (high : BQLe (succ (num (at q i))) hi) =>
+    side (forall (P : Prop), P)
+      (fun (under : forall (j : I), BQLe (succ (num (at w j))) lo) => bqNever (num (at w j)) (bqThen (succ (num (at w j))) lo (num (at w j)) (under j) (e (fun (z : V) => BQLe lo (num z)) low)))
+      (fun (over : forall (j : I), BQLe hi (num (at w j))) => bqNever (num (at w j)) (bqThen (succ (num (at w j))) hi (num (at w j)) (e (fun (z : V) => BQLe (succ (num z)) hi) high) (over j))))
+
+theorem bqFree (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (lit : W64 -> V) (plus : V -> V -> V) (t o e s q : V) (lo hi : Nat) (held : BQIn V I at num lo hi q)
+    (side : forall (w : V), APWatch V lit plus t o e s w -> BQSide V I at num lo hi w) : BLBFree V I at lit plus t o e s q :=
+  fun (w : V) (k : APWatch V lit plus t o e s w) => bqOff V I at num lo hi q w held (side w k)
+
+# Where the bytes of a ring word are: base + 0x18 + i + c, i masked, c < 8.
+def BQPlace (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (base : Nat) (q : V) : Prop :=
+  forall (P : Prop), (forall (i j : Nat), Eq Nat (add i j) (val bqMask) ->
+    (forall (k : I) (Q : Prop), (forall (c : Nat), BQLe (succ c) (val bqWord) -> Eq Nat (num (at q k)) (add base (add (val bqHead) (add i c))) -> Q) -> Q) -> P) -> P
+
+# The linked image's queue theorem holds every ring word inside its own block.
+theorem bqRingIn (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (base stop : N) (room : BQStore base stop) (q : V) (place : BQPlace V I at num (val base) q) :
+    BQIn V I at num (add (val base) (val bqHead)) (val stop) q :=
+  place (BQIn V I at num (add (val base) (val bqHead)) (val stop) q) (fun (i j : Nat) (mask : Eq Nat (add i j) (val bqMask))
+      (cell : forall (k : I) (Q : Prop), (forall (c : Nat), BQLe (succ c) (val bqWord) -> Eq Nat (num (at q k)) (add (val base) (add (val bqHead) (add i c))) -> Q) -> Q) =>
+    fun (k : I) (P : Prop) (use : BQLe (add (val base) (val bqHead)) (num (at q k)) -> BQLe (succ (num (at q k))) (val stop) -> P) =>
+      cell k P (fun (c : Nat) (small : BQLe (succ c) (val bqWord)) (e : Eq Nat (num (at q k)) (add (val base) (add (val bqHead) (add i c)))) =>
+        let back := @eq_symm Nat (num (at q k)) (add (val base) (add (val bqHead) (add i c))) e;
+        use (bqTo (add (val base) (val bqHead)) (add (val base) (add (val bqHead) (add i c))) (num (at q k)) (bqLeft (val base) (val bqHead) (add (val bqHead) (add i c)) (bqMore (val bqHead) (add i c))) back)
+          (room i j mask (BQLe (succ (num (at q k))) (val stop)) (fun (rest : Nat) (end : Eq Nat (add (val base) (add (add (val bqHead) (add (add i j) (val bqWord))) rest)) (val stop)) =>
+            back (fun (z : Nat) => BQLe (succ z) (val stop))
+              (bqTo (add (val base) (add (val bqHead) (add i (succ c)))) (add (val base) (add (add (val bqHead) (add (add i j) (val bqWord))) rest)) (val stop)
+                (bqLeft (val base) (add (val bqHead) (add i (succ c))) (add (add (val bqHead) (add (add i j) (val bqWord))) rest)
+                  (bqThen (add (val bqHead) (add i (succ c))) (add (val bqHead) (add (add i j) (val bqWord))) (add (add (val bqHead) (add (add i j) (val bqWord))) rest)
+                    (bqLeft (val bqHead) (add i (succ c)) (add (add i j) (val bqWord))
+                      (bqThen (add i (succ c)) (add i (val bqWord)) (add (add i j) (val bqWord)) (bqLeft i (succ c) (val bqWord) small) (bqRight (val bqWord) i (add i j) (bqMore i j))))
+                    (bqMore (add (val bqHead) (add (add i j) (val bqWord))) rest)))
+                end)))))
+
+theorem bqRingFree (V : Type1) (I : Type) (at : V -> I -> V) (num : V -> Nat) (lit : W64 -> V) (plus : V -> V -> V) (t o e s q : V) (base stop : N) (room : BQStore base stop)
+    (place : BQPlace V I at num (val base) q) (side : forall (w : V), APWatch V lit plus t o e s w -> BQSide V I at num (add (val base) (val bqHead)) (val stop) w) : BLBFree V I at lit plus t o e s q :=
+  bqFree V I at num lit plus t o e s q (add (val base) (val bqHead)) (val stop) (bqRingIn V I at num base stop room q place) side

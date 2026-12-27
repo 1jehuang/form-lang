@@ -1,0 +1,72 @@
+import BankCell
+import BankLapRing
+
+# One concrete world for bqRingAll: addresses are unbounded binary numbers,
+# words are eight bytes, the mask keeps an index at or below 0x3fffff.
+def MlV : Type1 := Type -> N
+def mlWrap (n : N) : MlV := fun (X : Type) => n
+def mlN (v : MlV) : N := v Bit
+def mlNum (v : MlV) : Nat := val (mlN v)
+def mlBit (w : W64) (a b c d e f : N -> N -> N) (r : N) : N := w N a b c d e f (n1 r) (n0 r)
+def mlDec (w : W64) : N := (mlBit w (wLo N) (wLo N) (wLo N) (wLo N) (wLo N) (wLo N) (mlBit w (wLo N) (wLo N) (wLo N) (wLo N) (wLo N) (wHi N) (mlBit w (wLo N) (wLo N) (wLo N) (wLo N) (wHi N) (wLo N) (mlBit w (wLo N) (wLo N) (wLo N) (wLo N) (wHi N) (wHi N) (mlBit w (wLo N) (wLo N) (wLo N) (wHi N) (wLo N) (wLo N) (mlBit w (wLo N) (wLo N) (wLo N) (wHi N) (wLo N) (wHi N) (mlBit w (wLo N) (wLo N) (wLo N) (wHi N) (wHi N) (wLo N) (mlBit w (wLo N) (wLo N) (wLo N) (wHi N) (wHi N) (wHi N) (mlBit w (wLo N) (wLo N) (wHi N) (wLo N) (wLo N) (wLo N) (mlBit w (wLo N) (wLo N) (wHi N) (wLo N) (wLo N) (wHi N) (mlBit w (wLo N) (wLo N) (wHi N) (wLo N) (wHi N) (wLo N) (mlBit w (wLo N) (wLo N) (wHi N) (wLo N) (wHi N) (wHi N) (mlBit w (wLo N) (wLo N) (wHi N) (wHi N) (wLo N) (wLo N) (mlBit w (wLo N) (wLo N) (wHi N) (wHi N) (wLo N) (wHi N) (mlBit w (wLo N) (wLo N) (wHi N) (wHi N) (wHi N) (wLo N) (mlBit w (wLo N) (wLo N) (wHi N) (wHi N) (wHi N) (wHi N) (mlBit w (wLo N) (wHi N) (wLo N) (wLo N) (wLo N) (wLo N) (mlBit w (wLo N) (wHi N) (wLo N) (wLo N) (wLo N) (wHi N) (mlBit w (wLo N) (wHi N) (wLo N) (wLo N) (wHi N) (wLo N) (mlBit w (wLo N) (wHi N) (wLo N) (wLo N) (wHi N) (wHi N) (mlBit w (wLo N) (wHi N) (wLo N) (wHi N) (wLo N) (wLo N) (mlBit w (wLo N) (wHi N) (wLo N) (wHi N) (wLo N) (wHi N) nz))))))))))))))))))))))
+def mlLit (w : W64) : MlV := mlWrap (mlDec w)
+def mlPlus (a b : MlV) : MlV := mlWrap (nadd (mlN a) (mlN b))
+def mlMin (a b : N) : N := pick N (leb (val a) (val b)) a b
+def mlBand (a b : MlV) : MlV := mlWrap (mlMin (mlN a) (mlN b))
+def mlSeven : N := n1 (n1 (n1 nz))
+def mlAt (q : MlV) (k : N) : MlV := mlWrap (nadd (mlN q) (mlMin k mlSeven))
+def mlLess (i n : MlV) : Prop := Holds (leb (succ (mlNum i)) (mlNum n))
+def mlCovers (w r : MlV) : Prop := forall (P : Prop), (forall (j : N), BSIdent MlV r (mlAt w j) -> P) -> P
+
+theorem mlLeb : forall (a b : Nat), Holds (leb a b) -> BQLe a b :=
+  natInd (fun (a : Nat) => forall (b : Nat), Holds (leb a b) -> BQLe a b)
+    (fun (b : Nat) (h : Holds (leb zero b)) (P : Prop) (k : forall (r : Nat), Eq Nat (add zero r) b -> P) => k b (bn_nat_zero_add b))
+    (fun (a : Nat) (ih : forall (b : Nat), Holds (leb a b) -> BQLe a b) =>
+      natInd (fun (b : Nat) => Holds (leb (succ a) b) -> BQLe (succ a) b)
+        (fun (h : Holds (leb (succ a) zero)) => holds_no h (BQLe (succ a) zero))
+        (fun (b : Nat) (no2 : Holds (leb (succ a) b) -> BQLe (succ a) b) (h : Holds (leb (succ a) (succ b))) => bqRight (succ zero) a b (ih b h)))
+theorem mlPick (a b : N) : forall (c : Bit), (Holds c -> BQLe (val a) (val b)) -> BQLe (val (pick N c a b)) (val b) :=
+  bitInd (fun (c : Bit) => (Holds c -> BQLe (val a) (val b)) -> BQLe (val (pick N c a b)) (val b))
+    (fun (h : Holds yes -> BQLe (val a) (val b)) => h decide) (fun (h : Holds no -> BQLe (val a) (val b)) => bqMore (val b) zero)
+theorem mlMinLe (a b : N) : BQLe (val (mlMin a b)) (val b) := mlPick a b (leb (val a) (val b)) (mlLeb (val a) (val b))
+
+theorem mlCover : BQCover MlV N mlAt mlCovers := fun (w r : MlV) (h : mlCovers w r) => h
+theorem mlSmall : forall (a : Nat), Holds (leb (succ a) (succ zero)) -> Holds (leb a (val mlSeven)) :=
+  natInd (fun (a : Nat) => Holds (leb (succ a) (succ zero)) -> Holds (leb a (val mlSeven))) (fun (h : Holds (leb (succ zero) (succ zero))) => decide)
+    (fun (a : Nat) (ih : Holds (leb (succ a) (succ zero)) -> Holds (leb a (val mlSeven))) (h : Holds (leb (succ (succ a)) (succ zero))) => holds_no h (Holds (leb (succ a) (val mlSeven))))
+theorem mlFirst : BQFirst MlV N mlAt mlLit mlPlus mlLess :=
+  fun (q i : MlV) (h : mlLess i (mlLit 0x1)) (P : Prop) (k : forall (x : N), BSIdent MlV (mlPlus q i) (mlAt q x) -> P) =>
+    k (mlN i) (@eq_symm Bit (leb (mlNum i) (val mlSeven)) yes (fun (Q : Bit -> Prop) => mlSmall (mlNum i) h Q)
+      (fun (c : Bit) => BSIdent MlV (mlPlus q i) (mlWrap (nadd (mlN q) (pick N c (mlN i) mlSeven)))) (bsSame MlV (mlPlus q i)))
+
+theorem mlWord (x b : N) (h : Holds (neq x b)) : BQWord MlV N mlAt mlNum (val b) (mlWrap x) :=
+  fun (j : N) (P : Prop) (use : forall (c : Nat), BQLe (succ c) (val bqWord) -> Eq Nat (mlNum (mlAt (mlWrap x) j)) (add (val b) c) -> P) =>
+    use (val (mlMin j mlSeven)) (bqRight (succ zero) (val (mlMin j mlSeven)) (val mlSeven) (mlMinLe j mlSeven))
+      (@eq_trans Nat (val (nadd x (mlMin j mlSeven))) (add (val x) (val (mlMin j mlSeven))) (add (val b) (val (mlMin j mlSeven))) (nadd_sound x (mlMin j mlSeven))
+        (@eq_congr Nat Nat (val x) (val b) (fun (z : Nat) => add z (val (mlMin j mlSeven))) (neq_sound x b h)))
+
+theorem mlSwap (q m h c : Nat) : Eq Nat (add (add (add q m) h) c) (add q (add h (add m c))) :=
+  @eq_trans Nat (add (add (add q m) h) c) (add (add q m) (add h c)) (add q (add h (add m c))) (bn_nat_add_assoc (add q m) h c)
+    (@eq_trans Nat (add (add q m) (add h c)) (add q (add m (add h c))) (add q (add h (add m c))) (bn_nat_add_assoc q m (add h c))
+      (@eq_congr Nat Nat (add m (add h c)) (add h (add m c)) (add q)
+        (@eq_trans Nat (add m (add h c)) (add (add m h) c) (add h (add m c)) (@eq_symm Nat (add (add m h) c) (add m (add h c)) (bn_nat_add_assoc m h c))
+          (@eq_trans Nat (add (add m h) c) (add (add h m) c) (add h (add m c)) (@eq_congr Nat Nat (add m h) (add h m) (fun (z : Nat) => add z c) (bn_nat_add_comm m h)) (bn_nat_add_assoc h m c)))))
+theorem mlSum (q m h c : N) : Eq Nat (val (nadd (nadd (nadd q m) h) c)) (add (val q) (add (val h) (add (val m) (val c)))) :=
+  @eq_trans Nat (val (nadd (nadd (nadd q m) h) c)) (add (add (add (val q) (val m)) (val h)) (val c)) (add (val q) (add (val h) (add (val m) (val c))))
+    (@eq_trans Nat (val (nadd (nadd (nadd q m) h) c)) (add (val (nadd (nadd q m) h)) (val c)) (add (add (add (val q) (val m)) (val h)) (val c)) (nadd_sound (nadd (nadd q m) h) c)
+      (@eq_congr Nat Nat (val (nadd (nadd q m) h)) (add (add (val q) (val m)) (val h)) (fun (z : Nat) => add z (val c))
+        (@eq_trans Nat (val (nadd (nadd q m) h)) (add (val (nadd q m)) (val h)) (add (add (val q) (val m)) (val h)) (nadd_sound (nadd q m) h)
+          (@eq_congr Nat Nat (val (nadd q m)) (add (val q) (val m)) (fun (z : Nat) => add z (val h)) (nadd_sound q m)))))
+    (mlSwap (val q) (val m) (val h) (val c))
+theorem mlMask : Eq Nat (val (mlDec 0x3fffff)) (val bqMask) := neq_sound (mlDec 0x3fffff) bqMask decide
+theorem mlHead : Eq Nat (val (mlDec 0x18)) (val bqHead) := neq_sound (mlDec 0x18) bqHead decide
+
+theorem mlPlace (q : N) (i : MlV) : BQPlace MlV N mlAt mlNum (val q) (mlPlus (mlPlus (mlWrap q) (mlBand i (mlLit 0x3fffff))) (mlLit 0x18)) :=
+  fun (P : Prop) (use : forall (a b : Nat), Eq Nat (add a b) (val bqMask) ->
+      (forall (k : N) (Q : Prop), (forall (c : Nat), BQLe (succ c) (val bqWord) -> Eq Nat (mlNum (mlAt (mlPlus (mlPlus (mlWrap q) (mlBand i (mlLit 0x3fffff))) (mlLit 0x18)) k)) (add (val q) (add (val bqHead) (add a c))) -> Q) -> Q) -> P) =>
+    let m := mlMin (mlN i) (mlDec 0x3fffff);
+    bqTo (val m) (val (mlDec 0x3fffff)) (val bqMask) (mlMinLe (mlN i) (mlDec 0x3fffff)) mlMask P (fun (b : Nat) (e : Eq Nat (add (val m) b) (val bqMask)) =>
+      use (val m) b e (fun (k : N) (Q : Prop) (u : forall (c : Nat), BQLe (succ c) (val bqWord) -> Eq Nat (mlNum (mlAt (mlPlus (mlPlus (mlWrap q) (mlBand i (mlLit 0x3fffff))) (mlLit 0x18)) k)) (add (val q) (add (val bqHead) (add (val m) c))) -> Q) =>
+        u (val (mlMin k mlSeven)) (bqRight (succ zero) (val (mlMin k mlSeven)) (val mlSeven) (mlMinLe k mlSeven))
+          (mlHead (fun (z : Nat) => Eq Nat (val (nadd (nadd (nadd q m) (mlDec 0x18)) (mlMin k mlSeven))) (add (val q) (add z (add (val m) (val (mlMin k mlSeven))))))
+            (mlSum q m (mlDec 0x18) (mlMin k mlSeven)))))

@@ -1,0 +1,46 @@
+import BankCell
+import BankCellLapDefs
+import PortWord
+
+# Words made of byte cells. A word at p covers the cells `at p i`. `pick q r f d`
+# is f i when r is cell i of the word at q, and d when r is outside that word.
+def BLCell (B : Type) (a b : B) : Prop := forall (P : B -> Prop), P a -> P b
+def blbView (V : Type1) (I B : Type) (at : V -> I -> V) (join : (I -> B) -> V) (s : V -> B) (p : V) : V := join (fun (i : I) => s (at p i))
+def blbPoke (V : Type1) (I B : Type) (part : V -> I -> B) (pick : V -> V -> (I -> B) -> B -> B) (q v : V) (s : V -> B) : V -> B :=
+  fun (r : V) => pick q r (part v) (s r)
+
+def BLBHit (V : Type1) (I B : Type) (at : V -> I -> V) (pick : V -> V -> (I -> B) -> B -> B) : Prop :=
+  forall (q : V) (i : I) (f : I -> B) (d : B), BLCell B (f i) (pick q (at q i) f d)
+def BLBMiss (V : Type1) (I B : Type) (at : V -> I -> V) (pick : V -> V -> (I -> B) -> B -> B) : Prop :=
+  forall (q r : V) (f : I -> B) (d : B), (forall (i : I), PortNot (BSIdent V (at q i) r)) -> BLCell B d (pick q r f d)
+def BLBExt (V : Type1) (I B : Type) (join : (I -> B) -> V) : Prop :=
+  forall (f g : I -> B), (forall (i : I), BLCell B (f i) (g i)) -> BSIdent V (join f) (join g)
+def BLBWhole (V : Type1) (I B : Type) (part : V -> I -> B) (join : (I -> B) -> V) : Prop :=
+  forall (v : V), BSIdent V v (join (part v))
+
+# A stored word reads back.
+theorem blbBack (V : Type1) (I B : Type) (at : V -> I -> V) (part : V -> I -> B) (join : (I -> B) -> V) (pick : V -> V -> (I -> B) -> B -> B)
+    (hit : BLBHit V I B at pick) (ext : BLBExt V I B join) (whole : BLBWhole V I B part join) :
+    BLBack V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) :=
+  fun (q v : V) (s : V -> B) =>
+    ext (part v) (fun (i : I) => pick q (at q i) (part v) (s (at q i))) (fun (i : I) => hit q i (part v) (s (at q i)))
+      (fun (z : V) => BSIdent V v z) (whole v)
+
+theorem blbMiss (V : Type1) (I B : Type) (at : V -> I -> V) (part : V -> I -> B) (join : (I -> B) -> V) (pick : V -> V -> (I -> B) -> B -> B)
+    (miss : BLBMiss V I B at pick) (ext : BLBExt V I B join) (q p : V)
+    (far : forall (i j : I), PortNot (BSIdent V (at q i) (at p j))) :
+    BLMiss V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) q p :=
+  fun (v : V) (s : V -> B) =>
+    ext (fun (j : I) => s (at p j)) (fun (j : I) => pick q (at p j) (part v) (s (at p j)))
+      (fun (j : I) => miss q (at p j) (part v) (s (at p j)) (fun (i : I) => far i j))
+
+# Words that share no byte are apart, in both directions.
+theorem blbApart (V : Type1) (I B : Type) (at : V -> I -> V) (part : V -> I -> B) (join : (I -> B) -> V) (pick : V -> V -> (I -> B) -> B -> B)
+    (miss : BLBMiss V I B at pick) (ext : BLBExt V I B join) (q p : V)
+    (far : forall (i j : I), PortNot (BSIdent V (at q i) (at p j))) :
+    BLApart V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) q p :=
+  fun (Z : Prop) (use : BLMiss V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) q p ->
+      BLMiss V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) p q -> Z) =>
+    use (blbMiss V I B at part join pick miss ext q p far)
+      (blbMiss V I B at part join pick miss ext p q
+        (fun (i j : I) (e : BSIdent V (at p i) (at q j)) => far j i (e (fun (x : V) => BSIdent V x (at p i)) (bsSame V (at p i)))))

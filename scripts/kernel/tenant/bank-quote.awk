@@ -152,7 +152,7 @@ function capacities(    i,n,keys,names,a,b,k,sizes,args) {
     n=split(names,keys," ")
     if (n!=94 || count!=n) fail("reservation count")
     keys[n+1]="_end"
-    print "import BankCapacity" > layout
+    print "import BankRing" > layout
     for (i=1;i<=n;i++) {
         k=keys[i]
         if (key[i]!=k) fail("reservation order at " k)
@@ -173,6 +173,16 @@ function capacities(    i,n,keys,names,a,b,k,sizes,args) {
         args="ba" i " bn" i " bz" i
         print "theorem bound" i " : Holds (bcFits " args " bp" i " bg" i ") by decide" > layout
         print "theorem room" i " : BCRoom " args " := bcSound " args " bp" i " bg" i " bound" i > layout
+    }
+    # Each byte queue: a word stored at any masked index ends before the next
+    # symbol, though the last indexes reach seven bytes past the ring.
+    n=split("portAOut portAErr portBOut portBErr bankState",keys," ")
+    for (i=1;i<n;i++) {
+        a=address(1,keys[i],"B"); b=address(1,keys[i+1],"B")
+        sizes=b-a-4194335; if (sizes<0) fail("queue reach at " keys[i])
+        args=binary(a) " bqReach " binary(b) " " binary(int(a/4096)) " " binary(sizes)
+        print "theorem ringFits" i " : Holds (bcFits " args ") by decide" > layout
+        print "theorem ringHeld" i " : BQStore " binary(a) " " binary(b) " := bqStore " binary(a) " " binary(b) " " binary(int(a/4096)) " " binary(sizes) " ringFits" i > layout
     }
     if (close(layout)) fail("writing capacity proof")
 }

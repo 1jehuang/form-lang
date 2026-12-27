@@ -1,0 +1,92 @@
+import BankServiceStateDefs
+import BankCell
+import BankServiceBindDefs
+import BankServiceCoreDefs
+import PortWord
+def BQReadCase (V S : Type1) (same less : V -> V -> Prop) (stay : Prop) (z one code : V)
+    (pre : S -> S -> Prop) (read observe : TAction V S) (s t : S) : Prop :=
+  forall (Z : Prop), (forall (at : S -> S -> Prop) (credit health : V), at s t ->
+    (forall (a b : S), at a b -> pre a b) -> BSKnown V S at credit read -> BSKnown V S at health observe ->
+    (same code z -> same credit one -> PortNot (less one health) -> stay) -> Z) -> Z
+
+# Every successor bankNext can offer: a fixed bank or the other one.
+def BRTurn (V : Type1) (z one : V) (bxor : V -> V -> V) (i j : V) : Prop :=
+  forall (C : V -> Prop), C z -> C one -> C (bxor i one) -> C j
+
+def BRStage (V S : Type1) (same : V -> V -> Prop) (one : V) (own after : S -> S -> Prop) (rc : V) (s t : S) : Prop :=
+  BSAnd (own s t) (same rc one -> after s t)
+
+def bdPoll : W64 := 0x7
+
+def bdFailed : W64 := 0x58
+
+def bwCr3 : W64 := 0xf0
+
+# TWO runs of the actual exchange and reset plans take the same guards in
+# order. Each device call may fail, but both runs must see the same reply.
+# A run that reports success has passed every earlier stage.
+def BWStage (V S : Type1) (same : V -> V -> Prop) (n : V) (own next : S -> S -> Prop) (op : TAction V S) (pre : S -> S -> Prop) : Prop :=
+  BSRun V S pre (BRStage V S same n own next) op
+
+# The actual exchange and reset plans as single actions.
+def BWSlot (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
+  forall (P : V -> Prop), P (lit bsSixteen) -> P (lit bsRight) -> P (lit 0x20) -> P (lit 0x28) -> P (lit 0x30) -> P off
+
+# The record's two stored words are not the armed or owner word.
+def BVApart (V : Type1) (apart : V -> V -> Prop) (lit : W64 -> V) (plus : V -> V -> V) (state s : V) : Prop :=
+  forall (off : V), (forall (P : V -> Prop), P (lit 0x0) -> P (lit 0x8) -> P off) -> forall (Z : Prop), ((apart (plus s off) (plus state (lit 0x48))) ->
+    (apart (plus s off) (plus state (lit bsEight))) -> (forall (q : V), BYKeep V lit plus state q -> apart (plus s off) q) -> Z) -> Z
+
+# The status word the scheduler reads is the actual pair of port plans. Both
+# runs read the same one when they agree on the four words of each account.
+def BEKeeps (V S : Type1) (lit : W64 -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (a h fd : V) : Prop :=
+  forall (Z : Prop), (BSRead V S pre (get64 h (lit 0x0)) -> BSSilent V S pre pre (put64 h (lit 0x0) (lit 0x2)) ->
+    BSRead V S pre (sys fd (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3)) -> BSSilent V S pre pre (put64 a (lit 0x10) (lit 0x1)) -> Z) -> Z
+
+# What one flush needs. The host's write result is compared and stored, so both
+# runs must get the same one.
+def BPKeeps (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (q fd : V) : Prop :=
+  forall (Z : Prop), (BSRead V S pre (get64 q (lit 0x10)) -> BSRead V S pre (get64 q (lit 0x0)) -> BSRead V S pre (get64 q (lit 0x8)) ->
+    (forall (h n : V), BSRead V S pre (sys fd (plus (plus q (lit 0x18)) h) n (lit 0x0) (lit 0x1))) ->
+    (forall (v : V), BSSilent V S pre pre (put64 q (lit 0x8) v)) -> (forall (v : V), BSSilent V S pre pre (put64 q (lit 0x10) v)) -> Z) -> Z
+
+def BPAccount (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> V -> TAction V S) (put64 : V -> V -> V -> TAction V S)
+    (sys : V -> V -> V -> V -> V -> TAction V S) (pre : S -> S -> Prop) (a out err i o e : V) : Prop :=
+  forall (Z : Prop), (BSRead V S pre (get64 a (lit 0x10)) -> BEKeeps V S lit get64 put64 sys pre a a i ->
+    BEKeeps V S lit get64 put64 sys pre a out o -> BEKeeps V S lit get64 put64 sys pre a err e ->
+    BPKeeps V S lit plus get64 put64 sys pre out o -> BPKeeps V S lit plus get64 put64 sys pre err e -> Z) -> Z
+
+# The turn stores only the diagnostic and retired words through this
+# premise. The failed word has its own, which admits masks only. A frame at every offset would contradict the fixed mailbox bases.
+def BZFrame (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (state : V) (own : S -> S -> Prop) : Prop :=
+  forall (off v : V), (forall (P : V -> Prop), P (lit bsZero) -> P (lit 0x50) -> P off) ->
+    forall (s t : S), own s t -> own (poke (plus state off) v s) (poke (plus state off) v t)
+
+# A released volume record is written at its two words only.
+def BVFrame (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (rec : V) (own : S -> S -> Prop) : Prop :=
+  forall (off v : V), (forall (P : V -> Prop), P (lit 0x0) -> P (lit 0x8) -> P off) ->
+    forall (a b : S), own a b -> own (poke (plus rec off) v a) (poke (plus rec off) v b)
+
+# The written fields are distinct from the armed and owner fields.
+def BZOffsets (V : Type1) (lit : W64 -> V) : Prop :=
+  forall (Z : Prop), (PortNot (BSIdent V (lit bsZero) (lit 0x48)) -> PortNot (BSIdent V (lit bsZero) (lit bsEight)) -> PortNot (BSIdent V (lit 0x50) (lit 0x48)) -> PortNot (BSIdent V (lit 0x50) (lit bsEight)) -> PortNot (BSIdent V (lit 0x58) (lit 0x48)) -> PortNot (BSIdent V (lit 0x58) (lit bsEight)) -> Z) -> Z
+
+def BSDataOver (V : Type1) (same : V -> V -> Prop) (watch who : V) (known port calm : Prop) : Prop :=
+  forall (Z : Prop), (known -> port -> (PortNot (same who watch) -> calm) -> Z) -> Z
+
+# The burst premises left once its three state words are read from memory.
+# Seeding, both side pumps and both data requests are still premises here.
+def BVRestOver (V : Type1) (lit : W64 -> V)
+    (start : Prop) (side : V -> Prop) (port calm known : V -> V -> Prop)
+    (cmd left right watch p i : V) (same less : V -> V -> Prop) : Prop :=
+  let z := lit bsZero;
+  let one := lit bsOne;
+  let low := lit 0xf0000000;
+  let high := lit 0xf0000100;
+  let active := fun (who : V) (T : Prop) => same p one -> BSIdent V who i -> PortNot (less one who) -> T;
+  let outside := forall (T : Prop), (less cmd low -> T) -> (less high cmd -> T) -> T;
+  let send := fun (who addr field : V) => BSDataOver V same watch who (known addr field) (port who addr) (calm who addr);
+  forall (Z : Prop), ((same p z -> same cmd (lit 0xf2000000) -> start) -> (forall (who : V), active who (side z)) -> (forall (who : V), active who (side one)) -> (forall (who : V), active who (outside -> same who z -> send who left (lit bsSixteen))) -> (forall (who : V), active who (outside -> PortNot (same who z) -> send who right (lit bsRight))) -> Z) -> Z
+

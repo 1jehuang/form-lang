@@ -1,0 +1,47 @@
+import BankCell
+import BankCellLapDefs
+import BankCellLapFit
+import BankLapBytes
+import BankServiceCoreDefs
+import BankServiceStateDefs
+import BankTurnGoalDefs
+
+# On byte memory the layout premises are statements about addresses only.
+# Two words share no byte.
+def BLBOff (V : Type1) (I : Type) (at : V -> I -> V) (q p : V) : Prop :=
+  forall (i j : I), PortNot (BSIdent V (at q i) (at p j))
+
+# The state words: distinct offsets, and any two are one word or share no byte.
+def BLBLay (V : Type1) (I : Type) (at : V -> I -> V) (lit : W64 -> V) (plus : V -> V -> V) (state : V) : Prop :=
+  forall (Z : Prop), ((forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b) ->
+    (forall (a b : V), BYWord V lit a -> BYWord V lit b -> forall (Y : Prop),
+      (BSIdent V (plus state a) (plus state b) -> Y) -> (BLBOff V I at (plus state a) (plus state b) -> Y) -> Y) -> Z) -> Z
+
+theorem blbLay (V : Type1) (I B : Type) (at : V -> I -> V) (part : V -> I -> B) (join : (I -> B) -> V) (pick : V -> V -> (I -> B) -> B -> B)
+    (miss : BLBMiss V I B at pick) (ext : BLBExt V I B join) (lit : W64 -> V) (plus : V -> V -> V) (state : V)
+    (lay : BLBLay V I at lit plus state) :
+    BYLay V (V -> B) lit plus (blbView V I B at join) (blbPoke V I B part pick) state :=
+  fun (Z : Prop) (use : (forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b) ->
+      (forall (a b : V), BYWord V lit a -> BYWord V lit b -> BLFit V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) (plus state a) (plus state b)) -> Z) =>
+    lay Z (fun (inj : forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b)
+      (words : forall (a b : V), BYWord V lit a -> BYWord V lit b -> forall (Y : Prop),
+        (BSIdent V (plus state a) (plus state b) -> Y) -> (BLBOff V I at (plus state a) (plus state b) -> Y) -> Y) =>
+      use inj (fun (a b : V) (ha : BYWord V lit a) (hb : BYWord V lit b) (Y : Prop)
+          (one : BSIdent V (plus state a) (plus state b) -> Y)
+          (two : BLApart V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) (plus state a) (plus state b) -> Y) =>
+        words a b ha hb Y one (fun (off : BLBOff V I at (plus state a) (plus state b)) =>
+          two (blbApart V I B at part join pick miss ext (plus state a) (plus state b) off))))
+
+# An account's record words share no byte with the state words.
+theorem blbRecord (V : Type1) (I B : Type) (at : V -> I -> V) (part : V -> I -> B) (join : (I -> B) -> V) (pick : V -> V -> (I -> B) -> B -> B)
+    (miss : BLBMiss V I B at pick) (ext : BLBExt V I B join) (lit : W64 -> V) (plus : V -> V -> V) (state rec : V)
+    (far : BVApart V (BLBOff V I at) lit plus state rec) :
+    BVApart V (BLApart V (V -> B) (blbView V I B at join) (blbPoke V I B part pick)) lit plus state rec :=
+  fun (off : V) (h : forall (P : V -> Prop), P (lit 0x0) -> P (lit 0x8) -> P off) (Z : Prop)
+      (use : BLApart V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) (plus rec off) (plus state (lit 0x48)) ->
+        BLApart V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) (plus rec off) (plus state (lit bsEight)) ->
+        (forall (q : V), BYKeep V lit plus state q -> BLApart V (V -> B) (blbView V I B at join) (blbPoke V I B part pick) (plus rec off) q) -> Z) =>
+    far off h Z (fun (a : BLBOff V I at (plus rec off) (plus state (lit 0x48))) (b : BLBOff V I at (plus rec off) (plus state (lit bsEight)))
+        (c : forall (q : V), BYKeep V lit plus state q -> BLBOff V I at (plus rec off) q) =>
+      use (blbApart V I B at part join pick miss ext (plus rec off) (plus state (lit 0x48)) a) (blbApart V I B at part join pick miss ext (plus rec off) (plus state (lit bsEight)) b)
+        (fun (q : V) (k : BYKeep V lit plus state q) => blbApart V I B at part join pick miss ext (plus rec off) q (c q k)))
