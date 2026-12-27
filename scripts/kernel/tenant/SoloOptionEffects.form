@@ -1,0 +1,78 @@
+import SoloOptionDispatch
+
+# The read and branch rules are independent of the particular effect
+# observed by P. In particular P can distinguish a missing or extra store.
+theorem soGuard (R : Type1) (P : R -> Prop) (test : R -> R -> R) (yes no : R)
+    (A B : Prop) (pass : A -> P yes) (fail : B -> P no) (g : SOGuard R test A B) : P (test yes no) :=
+  g (P (test yes no))
+    (fun (h : SOYes R test) (ok : A) => h yes no P (pass ok))
+    (fun (h : SONo R test) (ok : B) => h yes no P (fail ok))
+
+theorem soValue (V R : Type1) (P : R -> Prop) (op : (V -> R) -> R) (k : V -> R)
+    (A : V -> Prop) (use : forall (v : V), A v -> P (k v)) (h : SOValue V R op A) : P (op k) :=
+  h (P (op k)) (fun (v : V) (read : SORead V R op v) (ok : A v) => read k P (use v ok))
+
+def SOTasks (V R : Type1) (P : R -> Prop) (z max : V) (eq lt : V -> V -> R -> R -> R)
+    (clear : R -> R -> R) (number : (V -> R) -> R) (store : V -> R) (bad : R) : Prop :=
+  SOGuard R clear (SOValue V R number (fun (v : V) =>
+    SOGuard R (eq v z) (P bad) (SOGuard R (lt max v) (P bad) (P (store v))))) (P bad)
+
+theorem soTasks (V R : Type1) (P : R -> Prop) (z max : V) (eq lt : V -> V -> R -> R -> R)
+    (clear : R -> R -> R) (number : (V -> R) -> R) (store : V -> R) (bad : R)
+    (h : SOTasks V R P z max eq lt clear number store bad) :
+    P (clear (number (fun (v : V) => eq v z bad (lt max v bad (store v)))) bad) :=
+  let guard := soGuard R P;
+  let fail := fun (ok : P bad) => ok;
+  let bound := fun (v : V) => SOGuard R (lt max v) (P bad) (P (store v));
+  let valid := fun (v : V) => SOGuard R (eq v z) (P bad) (bound v);
+  let put := fun (v : V) => lt max v bad (store v);
+  let k := fun (v : V) => eq v z bad (put v);
+  let fit := fun (v : V) => guard (lt max v) bad (store v) (P bad) (P (store v)) fail (fun (ok : P (store v)) => ok);
+  let nonzero := fun (v : V) => guard (eq v z) bad (put v) (P bad) (bound v) fail (fit v);
+  guard clear (number k) bad (SOValue V R number valid) (P bad) (soValue V R P number k valid nonzero) fail h
+
+# Only --cpus 1 is in scope. A duplicate fails before reading the number.
+def SOCpus (V R : Type1) (P : R -> Prop) (one : V) (clear : R -> R -> R)
+    (number : (V -> R) -> R) (store : V -> R) (bad : R) : Prop :=
+  SOGuard R clear (SOWith (SORead V R number one) (P (store one))) (P bad)
+
+theorem soCpus (V R : Type1) (P : R -> Prop) (z one max : V) (eq lt : V -> V -> R -> R -> R)
+    (clear : R -> R -> R) (number : (V -> R) -> R) (store : V -> R) (bad : R)
+    (positive : SONo R (eq one z)) (fit : SONo R (lt max one)) (h : SOCpus V R P one clear number store bad) :
+    P (clear (number (fun (v : V) => eq v z bad (lt max v bad (store v)))) bad) :=
+  let k := fun (v : V) => eq v z bad (lt max v bad (store v));
+  let ready := SOWith (SORead V R number one) (P (store one));
+  let write := fun (ok : ready) => ok (P (number k)) (fun (read : SORead V R number one) (done : P (store one)) =>
+    read k P (positive bad (lt max one bad (store one)) P (fit bad (store one) P done)));
+  soGuard R P clear (number k) bad ready (P bad) write (fun (ok : P bad) => ok) h
+
+# Only the first volume is in scope. The first byte must compare equal
+# to '/' for the store. Relative paths reject before looking at seen.
+def SOVolume (V R : Type1) (P : R -> Prop) (slash : V) (eq : V -> V -> R -> R -> R)
+    (clear : R -> R -> R) (first : (V -> R) -> R) (store bad : R) : Prop :=
+  SOValue V R first (fun (ch : V) => SOGuard R (eq ch slash) (SOWith (SOYes R clear) (P store)) (P bad))
+
+theorem soVolume (V R : Type1) (P : R -> Prop) (slash : V) (eq : V -> V -> R -> R -> R)
+    (clear : R -> R -> R) (first : (V -> R) -> R) (store bad peer : R)
+    (h : SOVolume V R P slash eq clear first store bad) :
+    P (first (fun (ch : V) => eq ch slash (clear store peer) bad)) :=
+  let k := fun (ch : V) => eq ch slash (clear store peer) bad;
+  let ready := SOWith (SOYes R clear) (P store);
+  let write := fun (ok : ready) => ok (P (clear store peer))
+    (fun (fresh : SOYes R clear) (done : P store) => fresh store peer P done);
+  let valid := fun (ch : V) => SOGuard R (eq ch slash) ready (P bad);
+  let path := fun (ch : V) => soGuard R P (eq ch slash) (clear store peer) bad ready (P bad) write (fun (ok : P bad) => ok);
+  soValue V R P first k valid path h
+
+# decimalArg's actual result, including the error sentinel, goes to
+# ngPipe. Neither its return nor success of the operation is presumed.
+def SOFeed (V R : Type1) (P : R -> Prop) (clear : R -> R -> R)
+    (number : (V -> R) -> R) (issue : V -> R) (bad : R) : Prop :=
+  SOGuard R clear (SOValue V R number (fun (v : V) => P (issue v))) (P bad)
+
+theorem soFeed (V R : Type1) (P : R -> Prop) (clear : R -> R -> R)
+    (number : (V -> R) -> R) (issue : V -> R) (bad : R)
+    (h : SOFeed V R P clear number issue bad) : P (clear (number issue) bad) :=
+  let send := fun (v : V) => P (issue v);
+  let call := soValue V R P number issue send (fun (v : V) (ok : send v) => ok);
+  soGuard R P clear (number issue) bad (SOValue V R number send) (P bad) call (fun (ok : P bad) => ok) h

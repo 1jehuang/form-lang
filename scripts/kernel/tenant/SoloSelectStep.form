@@ -1,0 +1,115 @@
+import SoloSelectCuts
+import LaunchCutPrefix
+import LaunchCutModes
+
+# A total safety interpretation. The answer at a jump is an obligation,
+# never a result chosen by the proof. In the loop check BOTH arms of
+# every test and EVERY return of every read or call, including runOption.
+# Only select needs a truthful comparison (a second selector is fatal).
+def SSAll (V : Type1) (x y : V) (k : V -> Prop) : Prop := forall (v : V), k v
+def SSWrite (V : Type1) (x y z : V) (next : Prop) : Prop := next
+def SSFork (V : Type1) (x y : V) (yes no : Prop) : Prop := LCBoth yes no
+def SSGuard (V : Type1) (same : V -> V -> Prop) (x y : V) (yes no : Prop) : Prop :=
+  LCBoth (same x y -> yes) (PortNot (same x y) -> no)
+def SSStop : Prop := forall (T : Prop), T -> T
+def SSOnly (V : Type1) (two mode : V) : Prop := forall (P : V -> Prop), P two -> P mode
+
+def SSAtMode (V : Type1) (goal : V -> Prop) : SSCut.{0} V Prop :=
+  fun (count slot ticks trace memory accel envc bindings seen wall report cap : V) => goal accel
+
+theorem ssBoth {A B : Prop} (a : A) (b : B) : LCBoth A B :=
+  fun (T : Prop) (k : A -> B -> T) => k a b
+
+theorem ssEach {A : Prop} (V : Type1) (a : A) : forall (v : V), A := fun (v : V) => a
+
+theorem ssStopped : SSStop := fun (T : Prop) (t : T) => t
+
+theorem ssMode (V : Type1) (x : V) : SSOnly V x x := fun (P : V -> Prop) (p : P x) => p
+
+# The two literal conditions used below hold for the actual v2 words.
+theorem ssWordDistinct : PortNot (LCEqual lc0x2 lc0x0) :=
+  let bit := fun (w : W64) => w Prop (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wLo Prop) (wHi Prop)
+    SSStop (forall (T : Prop), T);
+  fun (h : LCEqual lc0x2 lc0x0) => h bit ssStopped
+
+# Stronger than just preservation: no second selector, of any kind,
+# can even re-enter parse, whatever its continuation would have done.
+theorem ssReselect (V : Type1) (n : W64 -> V) (same : V -> V -> Prop)
+    (apart : PortNot (same (n lc0x2) (n lc0x0))) (again : SSCut.{0} V Prop)
+    (c s t r m e b mode seen wall report cap : V) :
+    ssSelect.{0} V Prop n (SSGuard V same) again SSStop c s t r m (n lc0x2) e b mode seen wall report cap :=
+  let fail := same (n lc0x2) (n lc0x0);
+  let pass := again c s t r m mode e b seen wall report cap;
+  @ssBoth (fail -> pass) (PortNot fail -> SSStop)
+    (fun (h : fail) => apart h pass) (fun (h : PortNot fail) => ssStopped)
+
+# One iteration between parse cuts. Forget all other state at the next
+# parse: the theorem must work for every value of every other live slot.
+def SSStep (V : Type1) (n : W64 -> V) (same : V -> V -> Prop) (more : V -> Prop) (mode : V) : Prop :=
+  forall (plus sat mul band bor : V -> V -> V)
+    (end report input trace tcg kvm pair ticks wall memory output env dir tree elf file bindings one stdin policy : V)
+    (c s t r m e b flags budget out cap : V),
+  let again := SSAtMode V more;
+  let fork := SSFork V;
+  let read := SSAll V;
+  let write := SSWrite V;
+  let single := ssSingle.{0} V Prop n plus sat again;
+  let double := ssPair.{0} V Prop n plus sat single;
+  let put := ssFile.{0} V Prop n fork plus mul write double SSStop bindings;
+  let select := ssSelect.{0} V Prop n (SSGuard V same) again SSStop;
+  let program := SSAtMode V (SSOnly V (n lc0x2));
+  ssParse.{0} V Prop n fork fork plus sat band bor read read write read read
+    (fun (x : V) => read x x) (fun (x y z w : V) => read x y) read
+    again put double select single program SSStop
+    end report input trace tcg kvm pair ticks wall memory output env dir tree elf file one stdin policy
+    c s t r m mode e b flags budget out cap
+
+# A comparison of an arbitrary reply, and the recurring guarded options.
+theorem ssReply {A B : Prop} (V : Type1) (a : A) (b : B) : forall (v : V), LCBoth A B :=
+  ssEach V (ssBoth a b)
+
+theorem ssNumber {A : Prop} (V : Type1) (ih : A) :
+    LCBoth (forall (v : V), LCBoth SSStop (LCBoth SSStop A)) SSStop :=
+  ssBoth (ssReply V ssStopped (ssBoth ssStopped ih)) ssStopped
+
+# The shape of this proof just pairs the two obligations at each test
+# and generalizes over each return. The checker reduces the actual terms,
+# not a list of expected edges. In particular it checks all five program
+# sites and the sixth argument of every back edge, even behind runOption.
+theorem ssStepChecked (V : Type1) (n : W64 -> V) (same : V -> V -> Prop)
+    (apart : PortNot (same (n lc0x2) (n lc0x0))) (more : V -> Prop) (ih : more (n lc0x2)) :
+    SSStep V n same more (n lc0x2) :=
+  fun (plus sat mul band bor : V -> V -> V)
+    (end report input trace tcg kvm pair ticks wall memory output env dir tree elf file bindings one stdin policy : V)
+    (c s t r m e b flags budget out cap : V) =>
+  ssBoth ssStopped (ssEach V (ssReply V
+    (ssReply V (ssReply V (ssReply V (ssReply V (ssReply V (ssReply V
+      (ssBoth ssStopped (ssEach V
+        (ssReply V (ssReply V (ssReply V (ssReply V (ssReply V
+          (ssReply V
+            (ssBoth ssStopped (ssEach V (ssReply V ssStopped (ssReply V ssStopped
+              (ssReply V (ssReply V (ssReply V
+                (ssReply V ssStopped (ssBoth ih ssStopped))
+                (ssBoth ih ssStopped)) (ssBoth ih ssStopped)) (ssReply V ssStopped ih))))))
+            (ssBoth ssStopped (ssBoth ih ih)))
+          (ssReply V ssStopped ih))
+        (ssNumber V ih)) (ssNumber V ih)) (ssNumber V ih)) (ssNumber V ih))))
+      (ssReselect V n same apart (SSAtMode V more) c s t r m e b (n lc0x3) flags budget out cap))
+      (ssReselect V n same apart (SSAtMode V more) c s t r m e b (n lc0x2) flags budget out cap))
+      (ssReselect V n same apart (SSAtMode V more) c s t r m e b (n lc0x1) flags budget out cap))
+      (ssBoth ih ssStopped)) (ssBoth ih ssStopped)) (ssBoth ih ssStopped))
+    (ssBoth (ssBoth ssStopped (ssBoth (ssMode V (n lc0x2)) ssStopped))
+      (ssReply V (ssBoth (ssBoth ssStopped (ssMode V (n lc0x2)))
+        (ssBoth (ssReply V (ssMode V (n lc0x2)) (ssBoth ssStopped (ssMode V (n lc0x2))))
+          (ssBoth ssStopped (ssMode V (n lc0x2))))) ssStopped))))
+
+# Every finite prefix. The observation boundary itself must still be in
+# mode 2, not merely the terminal program sites.
+def SSPrefix (V : Type1) (n : W64 -> V) (same : V -> V -> Prop) (depth : LCFuel) : V -> Prop :=
+  lcPrefix (V -> Prop) (SSOnly V (n lc0x2)) (SSStep V n same) depth
+
+theorem ssPreserved (V : Type1) (n : W64 -> V) (same : V -> V -> Prop)
+    (apart : PortNot (same (n lc0x2) (n lc0x0))) (depth : LCFuel) :
+    SSPrefix V n same depth (n lc0x2) :=
+  lcPrefixSafe (V -> Prop) (SSOnly V (n lc0x2)) (SSStep V n same)
+    (fun (next : V -> Prop) => next (n lc0x2)) (ssMode V (n lc0x2)) (ssStepChecked V n same apart) depth

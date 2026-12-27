@@ -1,0 +1,95 @@
+import SoloOptionEffects
+
+# One invocation of RunOptions.runOption, not a parser history. The
+# observer P may require exactly the indicated operation and continuation.
+# Assumptions: truthful pure sameName, decimalArg and first-byte results
+# for the reached reads, truthful tests (including seen & mask == 0),
+# and the indicated terminal effects. runPolicy and runScratchDir denote
+# distinct regions. P must account for the effects of ngPipe and
+# inputSelect themselves. Neither is assumed to succeed or to be pure.
+# No grant for ngAdd, scratch, a second volume, or an extra store.
+def SOGrants (V R : Type1) (n : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (band bor : V -> V -> V) (read8 : V -> V -> (V -> R) -> R) (write64 : V -> V -> V -> R -> R)
+    (sameName : V -> V -> (V -> R) -> R) (decimalArg inputSelect ngPipe : V -> (V -> R) -> R)
+    (runPolicy runRoot runTasks runCpus runVolume runTcp runInitramfs runScratch runFeed opt slot seen a : V)
+    (P : R -> Prop) : Prop :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let bad := ret (n 0x2000);
+  let clear := fun (mask : V) => eq (band seen mask) z;
+  let mark := fun (mask : V) => ret (bor seen mask);
+  let number := decimalArg slot;
+  let putTasks := fun (v : V) => write64 runPolicy (n 0x8) v (mark (n 0x80));
+  let putCpus := fun (v : V) => write64 runPolicy (n 0x10) v (mark (n 0x100));
+  let putDir := write64 runPolicy z a (mark (n 0x200));
+  let issue := fun (count : V) => ngPipe count (fun (ok : V) => eq ok one (mark (n 0x410)) bad);
+  let delegate := inputSelect z (fun (ok : V) => eq ok one (ret z) bad);
+  SOPaths V R z one (sameName opt) runRoot runTasks runCpus runVolume runTcp runFeed runScratch runInitramfs
+    (SOTasks V R P z (n 0x100) eq lt (clear (n 0x80)) number putTasks bad)
+    (SOCpus V R P one (clear (n 0x100)) number putCpus bad)
+    (SOVolume V R P (n 0x2f) eq (clear (n 0x200)) (read8 a z) putDir bad)
+    (SOFeed V R P (clear (n 0x10)) number issue bad)
+    (P delegate)
+
+def SoloOptionSpec : Prop :=
+  forall (V R : Type1) (n : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sameName : V -> V -> (V -> R) -> R) (decimalArg : V -> (V -> R) -> R)
+    (inputRoot : (V -> R) -> R) (inputSelect ngAdd validPath ngPipe : V -> (V -> R) -> R)
+    (runPolicy runRoot runTasks runCpus runVolume runTcp runInitramfs runScratch runScratchDir runFeed opt slot seen a : V)
+    (P : R -> Prop) (zeroOK : SOYes R (eq (n 0x0) (n 0x0))) (oneOK : SONo R (eq (n 0x1) (n 0x0)))
+    (fit : SONo R (lt (n 0x10) (n 0x1))),
+    SOGrants V R n ret eq lt band bor read8 write64 sameName decimalArg inputSelect ngPipe
+      runPolicy runRoot runTasks runCpus runVolume runTcp runInitramfs runScratch runFeed opt slot seen a P ->
+    P (soRun V R n ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 sameName decimalArg inputRoot inputSelect ngAdd validPath ngPipe
+      runPolicy runRoot runTasks runCpus runVolume runTcp runInitramfs runScratch runScratchDir runFeed opt slot seen a)
+
+theorem soloOptionChecked : SoloOptionSpec :=
+  fun (V R : Type1) (n : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sameName : V -> V -> (V -> R) -> R) (decimalArg : V -> (V -> R) -> R)
+    (inputRoot : (V -> R) -> R) (inputSelect ngAdd validPath ngPipe : V -> (V -> R) -> R)
+    (runPolicy runRoot runTasks runCpus runVolume runTcp runInitramfs runScratch runScratchDir runFeed opt slot seen a : V)
+    (P : R -> Prop) (zeroOK : SOYes R (eq (n 0x0) (n 0x0))) (oneOK : SONo R (eq (n 0x1) (n 0x0)))
+    (fit : SONo R (lt (n 0x10) (n 0x1))) =>
+  let z := n 0x0;
+  let one := n 0x1;
+  let slash := n 0x2f;
+  let bad := ret (n 0x2000);
+  let clear := fun (mask : V) => eq (band seen mask) z;
+  let mark := fun (mask : V) => ret (bor seen mask);
+  let number := decimalArg slot;
+  let first := read8 a z;
+  let putTasks := fun (v : V) => write64 runPolicy (n 0x8) v (mark (n 0x80));
+  let putCpus := fun (v : V) => write64 runPolicy (n 0x10) v (mark (n 0x100));
+  let putDir := write64 runPolicy z a (mark (n 0x200));
+  let issue := fun (count : V) => ngPipe count (fun (ok : V) => eq ok one (mark (n 0x410)) bad);
+  let delegate := inputSelect z (fun (ok : V) => eq ok one (ret z) bad);
+  # The excluded arms are supplied to soDispatch as terms, not premises.
+  let owner := inputRoot (fun (ok : V) => eq ok one (ret (bor (bor seen (n 0x800)) (n 0x1000))) bad);
+  let permit := ngAdd a (fun (ok : V) => eq ok one (mark (n 0x400)) bad);
+  let scratch := first (fun (ch : V) => eq ch slash (read64 runScratchDir z (fun (prev : V) =>
+    eq prev z (write64 runScratchDir z a (mark (n 0x400))) bad)) bad);
+  let image := validPath a (fun (ok : V) => eq ok z bad
+    (inputSelect a (fun (accepted : V) => eq accepted one (mark (n 0x800)) bad)));
+  let peer := read64 runPolicy (n 0x18) (fun (p : V) => eq p z (write64 runPolicy (n 0x18) a (ret seen)) bad);
+  let count := fun (mask max : V) (store : V -> R) => clear mask
+    (number (fun (v : V) => eq v z bad (lt max v bad (store v)))) bad;
+  let mount := first (fun (ch : V) => eq ch slash (clear (n 0x200) putDir peer) bad);
+  let pipe := clear (n 0x10) (number issue) bad;
+  soDispatch V R z one eq (sameName opt) runRoot runTasks runCpus runVolume runTcp runFeed runScratch runInitramfs
+    owner permit scratch image (count (n 0x80) (n 0x100) putTasks) (count (n 0x100) (n 0x10) putCpus) mount pipe delegate
+    P zeroOK oneOK
+    (SOTasks V R P z (n 0x100) eq lt (clear (n 0x80)) number putTasks bad)
+    (SOCpus V R P one (clear (n 0x100)) number putCpus bad)
+    (SOVolume V R P slash eq (clear (n 0x200)) first putDir bad)
+    (SOFeed V R P (clear (n 0x10)) number issue bad) (P delegate)
+    (soTasks V R P z (n 0x100) eq lt (clear (n 0x80)) number putTasks bad)
+    (soCpus V R P z one (n 0x10) eq lt (clear (n 0x100)) number putCpus bad oneOK fit)
+    (soVolume V R P slash eq (clear (n 0x200)) first putDir bad peer)
+    (soFeed V R P (clear (n 0x10)) number issue bad) (fun (ok : P delegate) => ok)

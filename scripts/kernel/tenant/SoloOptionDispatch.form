@@ -1,0 +1,95 @@
+import SoloOptionFlow
+
+# Local observation laws. A read-only call returns the indicated word,
+# and a pure test observes exactly the indicated successor. Each law is
+# for arbitrary continuations, not just the option plan. In particular
+# SORead is not used to erase an effectful call like ngPipe or inputSelect.
+def SORead (V R : Type1) (op : (V -> R) -> R) (v : V) : Prop :=
+  forall (k : V -> R) (P : R -> Prop), P (k v) -> P (op k)
+def SOYes (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (yes no : R) (P : R -> Prop), P yes -> P (test yes no)
+def SONo (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (yes no : R) (P : R -> Prop), P no -> P (test yes no)
+
+# Evidence for the selected successor only. This includes failing tests:
+# the caller need not grant the successful effect when a guard rejects.
+def SOGuard (R : Type1) (test : R -> R -> R) (A B : Prop) : Prop :=
+  forall (T : Prop), (SOYes R test -> A -> T) -> (SONo R test -> B -> T) -> T
+def SOWith (A B : Prop) : Prop := forall (T : Prop), (A -> B -> T) -> T
+def SOValue (V R : Type1) (op : (V -> R) -> R) (next : V -> Prop) : Prop :=
+  forall (T : Prop), (forall (v : V), SORead V R op v -> next v -> T) -> T
+
+# The comparator must say 1 for this spelling and 0 on every preceding
+# test. For --elf it misses all eight keys, including --scratch. No
+# assumption on comparisons that would only run after an earlier match.
+def SOPaths (V R : Type1) (z one : V) (compare : V -> (V -> R) -> R)
+    (root tasks cpus volume tcp feed scratch initramfs : V)
+    (Tasks Cpus Volume Feed Elf : Prop) : Prop :=
+  let miss := fun (key : V) => SORead V R (compare key) z;
+  let hit := fun (key : V) => SORead V R (compare key) one;
+  SOWith (miss root) (forall (T : Prop),
+    (hit tasks -> Tasks -> T) ->
+    (miss tasks -> hit cpus -> Cpus -> T) ->
+    (miss tasks -> miss cpus -> hit volume -> Volume -> T) ->
+    (miss tasks -> miss cpus -> miss volume -> miss tcp -> hit feed -> Feed -> T) ->
+    (miss tasks -> miss cpus -> miss volume -> miss tcp -> miss feed -> miss scratch -> miss initramfs -> Elf -> T) -> T)
+
+def soBranch (V R : Type1) (z : V) (eq : V -> V -> R -> R -> R)
+    (compare : V -> (V -> R) -> R) (key : V) (no yes : R) : R :=
+  compare key (fun (result : V) => eq result z no yes)
+
+def soChain (V R : Type1) (z : V) (eq : V -> V -> R -> R -> R)
+    (compare : V -> (V -> R) -> R) (root tasks cpus volume tcp feed scratch initramfs : V)
+    (owner permit scratchDir image task cpu mount pipe fallback : R) : R :=
+  let step := soBranch V R z eq compare;
+  step root (step tasks (step cpus (step volume (step tcp (step feed
+    (step scratch (step initramfs fallback image) scratchDir) pipe) permit) mount) cpu) task) owner
+
+# Owner, TCP, scratch, and initramfs are wholly arbitrary computations.
+# No premise permits any of these effects, even for a rejected invocation.
+theorem soDispatch (V R : Type1) (z one : V) (eq : V -> V -> R -> R -> R)
+    (compare : V -> (V -> R) -> R) (root tasks cpus volume tcp feed scratch initramfs : V)
+    (owner permit scratchDir image task cpu mount pipe fallback : R)
+    (P : R -> Prop) (zeroOK : SOYes R (eq z z)) (oneOK : SONo R (eq one z))
+    (Tasks Cpus Volume Feed Elf : Prop) (taskOK : Tasks -> P task) (cpuOK : Cpus -> P cpu)
+    (mountOK : Volume -> P mount) (pipeOK : Feed -> P pipe) (fallbackOK : Elf -> P fallback)
+    (paths : SOPaths V R z one compare root tasks cpus volume tcp feed scratch initramfs Tasks Cpus Volume Feed Elf) :
+    P (soChain V R z eq compare root tasks cpus volume tcp feed scratch initramfs
+      owner permit scratchDir image task cpu mount pipe fallback) :=
+  let step := soBranch V R z eq compare;
+  let miss := fun (key : V) => SORead V R (compare key) z;
+  let hit := fun (key : V) => SORead V R (compare key) one;
+  let skip := fun (key : V) (a b : R) (h : miss key) (ok : P a) =>
+    h (fun (result : V) => eq result z a b) P (zeroOK a b P ok);
+  let take := fun (key : V) (a b : R) (h : hit key) (ok : P b) =>
+    h (fun (result : V) => eq result z a b) P (oneOK a b P ok);
+  let imageTest := step initramfs fallback image;
+  let scratchTest := step scratch imageTest scratchDir;
+  let feedTest := step feed scratchTest pipe;
+  let tcpTest := step tcp feedTest permit;
+  let volumeTest := step volume tcpTest mount;
+  let cpuTest := step cpus volumeTest cpu;
+  let taskTest := step tasks cpuTest task;
+  let route := P (step root taskTest owner);
+  let throughCpu := fun (a : miss tasks) (b : miss cpus) (ok : P volumeTest) =>
+    skip tasks cpuTest task a (skip cpus volumeTest cpu b ok);
+  let throughTcp := fun (a : miss tasks) (b : miss cpus) (c : miss volume) (d : miss tcp) (ok : P feedTest) =>
+    throughCpu a b (skip volume tcpTest mount c (skip tcp feedTest permit d ok));
+  paths route (fun (notRoot : miss root) (choose : forall (T : Prop),
+    (hit tasks -> Tasks -> T) ->
+    (miss tasks -> hit cpus -> Cpus -> T) ->
+    (miss tasks -> miss cpus -> hit volume -> Volume -> T) ->
+    (miss tasks -> miss cpus -> miss volume -> miss tcp -> hit feed -> Feed -> T) ->
+    (miss tasks -> miss cpus -> miss volume -> miss tcp -> miss feed -> miss scratch -> miss initramfs -> Elf -> T) -> T) =>
+    skip root taskTest owner notRoot (choose (P taskTest)
+      (fun (a : hit tasks) (ok : Tasks) => take tasks cpuTest task a (taskOK ok))
+      (fun (a : miss tasks) (b : hit cpus) (ok : Cpus) =>
+        skip tasks cpuTest task a (take cpus volumeTest cpu b (cpuOK ok)))
+      (fun (a : miss tasks) (b : miss cpus) (c : hit volume) (ok : Volume) =>
+        throughCpu a b (take volume tcpTest mount c (mountOK ok)))
+      (fun (a : miss tasks) (b : miss cpus) (c : miss volume) (d : miss tcp) (e : hit feed) (ok : Feed) =>
+        throughTcp a b c d (take feed scratchTest pipe e (pipeOK ok)))
+      (fun (a : miss tasks) (b : miss cpus) (c : miss volume) (d : miss tcp) (e : miss feed)
+          (f : miss scratch) (g : miss initramfs) (ok : Elf) =>
+        throughTcp a b c d (skip feed scratchTest pipe e (skip scratch imageTest scratchDir f
+          (skip initramfs fallback image g (fallbackOK ok)))))))

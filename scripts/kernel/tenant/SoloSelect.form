@@ -1,0 +1,103 @@
+import SoloSelectStep
+
+# Deterministic entry. A transcript is a sequence of obligations, not
+# permission to choose a branch: every test requires evidence about its
+# actual operands. Extra/missing tests or a non-select exit are forbidden.
+def SSEvents : Type := %type
+def ssDone : SSEvents := %ctor
+def ssYes : SSEvents -> SSEvents := %ctor
+def ssNo : SSEvents -> SSEvents := %ctor
+def ssEventsRec : forall (P : SSEvents -> Type), P ssDone ->
+    (forall (t : SSEvents), P t -> P (ssYes t)) ->
+    (forall (t : SSEvents), P t -> P (ssNo t)) -> forall (t : SSEvents), P t := %rec
+
+def SSProof : Type := SSEvents -> Prop
+def SSForbidden (t : SSEvents) : Prop := forall (T : Prop), T
+
+def SSCheck (V : Type1) (same : V -> V -> Prop) (x y : V) (yes no : SSProof) : SSProof :=
+  ssEventsRec (fun (t : SSEvents) => Prop) (SSForbidden ssDone)
+    (fun (tail : SSEvents) (rest : Prop) => LCBoth (same x y) (yes tail))
+    (fun (tail : SSEvents) (rest : Prop) => LCBoth (PortNot (same x y)) (no tail))
+
+def SSFinish (obligation : Prop) : SSProof :=
+  ssEventsRec (fun (t : SSEvents) => Prop) obligation
+    (fun (tail : SSEvents) (rest : Prop) => SSForbidden tail)
+    (fun (tail : SSEvents) (rest : Prop) => SSForbidden tail)
+
+# argc != 2, count != 0, five failed sameName calls, a successful
+# sameName(arg,runKvm), then the zero check in runMain.select.
+def ssFirstKvm : SSEvents := ssNo (ssNo (ssYes (ssYes (ssYes (ssYes (ssYes (ssNo (ssYes ssDone))))))))
+
+# read is the first load after initialization. compare is the result of
+# sameName. No read or call after the first option is assumed deterministic.
+def SSEntry (V : Type1) (n : W64 -> V) (same : V -> V -> Prop)
+    (plus sat band bor read compare : V -> V -> V)
+    (help usage defaults zero env path lang home end report input trace tcg kvm pair
+      ticks wall memory output variables dir tree elf file one stdin policy argc argv : V)
+    (after : SSCut.{0} V Prop) : Prop :=
+  let test := SSCheck V same;
+  let load := fun (x y : V) (k : V -> SSProof) => k (read x y);
+  let name := fun (x y : V) (k : V -> SSProof) => k (compare x y);
+  let write := fun (x y z : V) (k : SSProof) => k;
+  let deny := fun (x y : V) (k : V -> SSProof) => SSForbidden;
+  let block := fun (a b c d e f g h i j k l : V) => SSForbidden;
+  let done := fun (a b c d e f g h i j k l : V) => SSFinish (after a b c d e f g h i j k l);
+  let select := ssSelect.{0} V SSProof n test done SSForbidden;
+  let parse := ssParse.{0} V SSProof n test (fun (x y : V) (a b : SSProof) => SSForbidden)
+    plus sat band bor deny load write name deny (fun (x : V) => deny x x)
+    (fun (x y z w : V) => deny x y) deny
+    block (fun (x : V) => block) block select block block SSForbidden
+    end report input trace tcg kvm pair ticks wall memory output variables dir tree elf file one stdin policy;
+  ssMain.{0} V SSProof n (fun (x : V) => SSForbidden) test plus sat load write name
+    (fun (x : V) => deny x x) parse SSForbidden help usage defaults zero env path lang home policy
+    argc argv ssFirstKvm
+
+# Only the observations of argv needed for this flag. In particular the
+# help-only invocation (argc = 2) is *not* covered by the long-count case.
+def SSFirst (V : Type1) (n : W64 -> V) (same : V -> V -> Prop)
+    (plus sat read compare : V -> V -> V) (argc argv end report input trace tcg kvm : V) (T : Prop) : Prop :=
+  let z := n lc0x0;
+  let first := read (plus argv (n lc0x8)) z;
+  PortNot (same argc (n lc0x2)) -> PortNot (same (sat argc (n lc0x1)) z) ->
+    same (compare first end) z -> same (compare first report) z -> same (compare first input) z ->
+    same (compare first trace) z -> same (compare first tcg) z -> PortNot (same (compare first kvm) z) -> T
+
+# Establish the exact live slots on re-entry to parse, in particular the
+# new mode and both count and slot advances. The postcondition is arbitrary.
+theorem ssFirstChecked (V : Type1) (n : W64 -> V) (same : V -> V -> Prop)
+    (self : same (n lc0x0) (n lc0x0)) (plus sat band bor read compare : V -> V -> V)
+    (help usage defaults zero env path lang home end report input trace tcg kvm pair
+      ticks wall memory output variables dir tree elf file one stdin policy argc argv : V)
+    (after : SSCut.{0} V Prop) :
+    after (sat (sat argc (n lc0x1)) (n lc0x1)) (plus (plus argv (n lc0x8)) (n lc0x8))
+      defaults zero (n 0x800) (n lc0x2) (n lc0x3) (n lc0x0) (n lc0x0) (n 0xea60) (n lc0x0) (n 0x4000000) ->
+    SSFirst V n same plus sat read compare argc argv end report input trace tcg kvm
+      (SSEntry V n same plus sat band bor read compare help usage defaults zero env path lang home
+        end report input trace tcg kvm pair ticks wall memory output variables dir tree elf file one stdin policy argc argv after) :=
+  let z := n lc0x0;
+  let dec := fun (x : V) => sat x (n lc0x1);
+  let inc := fun (x : V) => plus x (n lc0x8);
+  let first := read (inc argv) z;
+  fun (ok : after (dec (dec argc)) (inc (inc argv)) defaults zero (n 0x800) (n lc0x2) (n lc0x3)
+        z z (n 0xea60) z (n 0x4000000))
+    (long : PortNot (same argc (n lc0x2))) (hasArg : PortNot (same (dec argc) z))
+    (a : same (compare first end) z) (b : same (compare first report) z)
+    (c : same (compare first input) z) (d : same (compare first trace) z)
+    (e : same (compare first tcg) z) (hit : PortNot (same (compare first kvm) z)) =>
+  ssBoth long (ssBoth hasArg (ssBoth a (ssBoth b (ssBoth c (ssBoth d (ssBoth e (ssBoth hit (ssBoth self ok))))))))
+
+# Compose the first transition and preservation for arbitrary depth on
+# the v2 word carrier. The loop can refuse or reach program only at the
+# precise mode required by SoloRoute. This is not a termination claim.
+theorem soloSelectChecked (plus sat band bor read compare : W64 -> W64 -> W64)
+    (help usage defaults zero env path lang home end report input trace tcg kvm pair
+      ticks wall memory output variables dir tree elf file one stdin policy argc argv : W64) (depth : LCFuel) :
+    SSFirst W64 lcWord LCEqual plus sat read compare argc argv end report input trace tcg kvm
+      (SSEntry W64 lcWord LCEqual plus sat band bor read compare help usage defaults zero env path lang home
+        end report input trace tcg kvm pair ticks wall memory output variables dir tree elf file one stdin policy argc argv
+        (SSAtMode W64 (SSPrefix W64 lcWord LCEqual depth))) :=
+  ssFirstChecked W64 lcWord LCEqual (fun (P : W64 -> Prop) (h : P lc0x0) => h)
+    plus sat band bor read compare help usage defaults zero env path lang home
+    end report input trace tcg kvm pair ticks wall memory output variables dir tree elf file one stdin policy argc argv
+    (SSAtMode W64 (SSPrefix W64 lcWord LCEqual depth))
+    (ssPreserved W64 lcWord LCEqual ssWordDistinct depth)
