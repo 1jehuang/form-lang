@@ -1,3 +1,6 @@
+import IngressRead
+import IngressFlow
+import IngressLaw
 import EgressLaw
 import EgressGuard
 import EgressBudget
@@ -303,4 +306,144 @@ goto releaseError
 quota:
 r = 0 -% 122
 return r
+end
+
+
+proc ngRead n buf
+local grants remaining r
+if n == 0 goto invalid
+if n > 16384 goto invalid
+if buf == 0 goto invalid
+grants = addr ngGrants
+remaining = load64 grants 8
+if remaining == 0 goto eof
+if n <= remaining goto bounded
+n = remaining
+bounded:
+r = call runSys 0 buf n 0 0
+if r >= 0xfffffffffffff001 goto done
+if r > n goto broken
+remaining = remaining - r
+store64 grants remaining 8
+done:
+return r
+broken:
+store64 grants 2 16
+r = 0 -% 5
+return r
+eof:
+return 0
+invalid:
+r = 0 -% 22
+return r
+end
+
+# An ordinary launch can dedicate fd 0 to ONE guest input stream instead
+# of granting any network authority. The first TCP grant is either empty
+# or a validated IPv4 address whose low byte is <224, never this tag.
+# The pipe variant owns all of ngGrants and ngPool: a remaining byte
+# count at +8, a state (unused, open, retired) at +16 and fstat storage.
+proc ngPipe n
+local p v
+if n == 0 goto bad
+if n > 1073741824 goto bad
+p = addr ngGrants
+v = load32 p
+if v != 0 goto bad
+store64 p n 8
+store64 p 0 16
+store32 p 0xffffffff
+return 1
+bad:
+return 0
+end
+
+proc ngAdd text
+local p v
+p = addr ngGrants
+v = load32 p
+if v == 0xffffffff goto bad
+v = call netGrant text
+return v
+bad:
+return 0
+end
+
+# Linux AMD64: F_GETFL, then fstat into a disjoint 256-byte private slot.
+# The launcher supplies the read end of a nonblocking pipe and holds its
+# open-file-description flags fixed. Never change the caller's flags.
+proc ngOpen p
+local rc info
+rc = call runSys 0 3 0 0 72
+if rc > 2147483647 goto denied
+rc = rc & 2051
+if rc != 2048 goto denied
+info = addr ngPool
+rc = call runSys 0 info 0 0 5
+if rc != 0 goto denied
+rc = load32 info 24
+rc = rc & 0xf000
+if rc != 0x1000 goto denied
+store64 p 1 16
+return 1
+denied:
+rc = 0 -% 101
+return rc
+end
+
+# Only the synthetic guest address 127.0.0.2:1 can claim this input.
+# A single, never-reissued handle. No host socket, send, peek, shutdown,
+# or fd retirement. Exhausting the grant presents readable EOF.
+proc ngFeed op a b n buf
+local p phase v
+p = addr ngGrants
+phase = load64 p 16
+if op == 16 goto claim
+if phase != 1 goto stale
+if a != 1 goto stale
+if b != 0 goto invalid
+if op == 18 goto receive
+if n != 0 goto invalid
+if op == 21 goto closeIt
+if op != 19 goto invalid
+v = load64 p 8
+if v == 0 goto ready
+v = call ngReady 0 1 0
+return v
+ready:
+return 1
+closeIt:
+store64 p 2 16
+return 0
+receive:
+v = call ngRead n buf
+return v
+claim:
+if phase != 0 goto denied
+if n != 0 goto denied
+if a != 0x0200007f goto denied
+if b != 1 goto denied
+v = call ngOpen p
+return v
+denied:
+v = 0 -% 101
+return v
+stale:
+v = 0 -% 9
+return v
+invalid:
+v = 0 -% 22
+return v
+end
+
+proc ngRoute op a b n buf
+local p v
+p = addr ngGrants
+v = load32 p
+if v == 0xffffffff goto pipe
+v = call netIO op a b n buf
+return v
+pipe:
+v = call ngFeed op a b n buf
+return v
 end

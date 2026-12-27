@@ -1,3 +1,4 @@
+import RamFramesLaw
 import RamdiskLaw
 system implements Architecture
 
@@ -183,5 +184,170 @@ node = call fsNode p
 done:
 return node
 bad:
+return 0
+end
+
+# Serialized private leaves only. The low chain at +0 stays available to
+# pgTake. High free links are direct pointers; cursor and limit are GPAs.
+# The caller owns every returned frame exclusively, supplies no aliases on
+# release and maintains an acyclic chain of exactly free / 4096 pages.
+proc pgRamPage page cursor
+local bits endPtr
+if page < 0xffff800400000000 goto bad
+bits = page & 4095
+if bits != 0 goto bad
+endPtr = cursor + 0xffff800000000000
+if page >= endPtr goto bad
+return 1
+bad:
+return 0
+end
+
+# Check the exposed end of a chain before use or publication. A zero
+# count must agree with a null head. Caller already checked byte alignment.
+proc pgRamLink head cursor free
+local ok
+if free == 0 goto empty
+ok = call pgRamPage head cursor
+return ok
+empty:
+if head != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Return the exclusive high limit, 1 for disabled, 0 for malformed.
+# The alignment, capacity and link checks have disjoint temporaries.
+proc pgRamCheck pool
+local head cursor limit free bits
+head = load64 pool 8
+cursor = load64 pool 16
+limit = load64 pool 24
+free = load64 pool 32
+if limit == 0 goto disabled
+if limit <= 0x400000000 goto bad
+if limit > 0xf40000000 goto bad
+bits = limit & 1048575
+if bits != 0 goto bad
+if cursor < 0x400000000 goto bad
+if cursor > limit goto bad
+bits = cursor | free
+bits = bits & 4095
+if bits != 0 goto bad
+bits = cursor - 0x400000000
+if free > bits goto bad
+bits = call pgRamLink head cursor free
+if bits != 1 goto bad
+return limit
+disabled:
+if head != 0 goto bad
+if cursor != 0 goto bad
+if free != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Geometric ownership, not a membership test for the free list.
+proc pgOwned page
+local pool limit cursor ok
+pool = addr pgPool
+limit = call pgRamCheck pool
+if limit <= 1 goto bad
+cursor = load64 pool 16
+ok = call pgRamPage page cursor
+return ok
+bad:
+return 0
+end
+
+proc pgExtra
+local pool limit
+pool = addr pgPool
+limit = call pgRamCheck pool
+if limit <= 1 goto bad
+limit = limit - 0x400000000
+return limit
+bad:
+return 0
+end
+
+proc pgSpare
+local pool limit cursor free
+pool = addr pgPool
+limit = call pgRamCheck pool
+if limit <= 1 goto bad
+cursor = load64 pool 16
+free = load64 pool 32
+limit = limit - cursor
+limit = limit + free
+return limit
+bad:
+return 0
+end
+
+# The recycled path no longer needs the limit after validating the pool.
+proc pgTakeUser
+local pool limit cursor frame next free
+pool = addr pgPool
+limit = call pgRamCheck pool
+if limit == 0 goto bad
+if limit == 1 goto low
+cursor = load64 pool 16
+frame = load64 pool 8
+if frame == 0 goto fresh
+next = load64 frame
+if next == frame goto bad
+free = load64 pool 32
+free = free - 4096
+limit = call pgRamLink next cursor free
+if limit != 1 goto bad
+store64 pool next 8
+store64 pool free 32
+goto clear
+fresh:
+if cursor == limit goto low
+frame = cursor + 0xffff800000000000
+cursor = cursor + 4096
+store64 pool cursor 16
+clear:
+call kZero frame 4096
+return frame
+low:
+frame = call pgTake
+return frame
+bad:
+return 0
+end
+
+# Low pages retain spPut's caller-side ownership and archive exclusions.
+# The platform hole, scratch, unallocated high pages and invalid pool
+# states must not be spliced into either list.
+proc pgGive page
+local pool head cursor free bits used ok
+pool = addr pgPool
+if page < 0xffff800000400000 goto done
+bits = page & 4095
+if bits != 0 goto done
+if page < 0xffff8000c0000000 goto low
+ok = call pgOwned page
+if ok != 1 goto done
+head = load64 pool 8
+if page == head goto done
+cursor = load64 pool 16
+used = cursor - 0x400000000
+free = load64 pool 32
+if free >= used goto done
+free = free + 4096
+store64 page head
+store64 pool page 8
+store64 pool free 32
+return 0
+low:
+head = load64 pool
+store64 page head
+store64 pool page
+done:
 return 0
 end

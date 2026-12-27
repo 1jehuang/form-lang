@@ -1,0 +1,55 @@
+import CredentialFlow
+
+# PR_SET_PDEATHSIG and PR_GET_PDEATHSIG. No high-word truncation of arg2.
+def PDeath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R) (op b : V) : R :=
+  let z := lit 0x0;
+  let off := lit 0x7c;
+  let done := ret z;
+  let invalid := ret (wrap z (lit 0x16));
+  let fault := ret (wrap z (lit 0xe));
+  let set := lt (lit 0x40) b invalid (current (fun (t : V) => write32 t off b done));
+  let get := user b (lit 0x4) (lit 0x1) (fun (ok : V) => eq ok z fault
+    (current (fun (t : V) => read32 t off (fun (value : V) => write32 b z value done))));
+  eq op (lit 0x1) set (eq op (lit 0x2) get invalid)
+
+# Arbitrary effects: range rejection precedes task access, and the sole
+# user store follows a successful four-byte write check and same-task load.
+def LDeath : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R) (op b : V)
+    (P : R -> Prop) (set get : R)
+    (dispatch : P (eq op (lit 0x1) set (eq op (lit 0x2) get (ret (wrap (lit 0x0) (lit 0x16))))))
+    (arm : CredEq R set (lt (lit 0x40) b (ret (wrap (lit 0x0) (lit 0x16)))
+      (current (fun (t : V) => write32 t (lit 0x7c) b (ret (lit 0x0))))))
+    (query : CredEq R get (user b (lit 0x4) (lit 0x1) (fun (ok : V) =>
+      eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (current (fun (t : V) =>
+        read32 t (lit 0x7c) (fun (x : V) => write32 b (lit 0x0) x (ret (lit 0x0)))))))),
+  P (PDeath V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 current user op b)
+
+theorem identityDeathSafe : LDeath := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R) (op b : V)
+    (P : R -> Prop) (set get : R)
+    (dispatch : P (eq op (lit 0x1) set (eq op (lit 0x2) get (ret (wrap (lit 0x0) (lit 0x16))))))
+    (arm : CredEq R set (lt (lit 0x40) b (ret (wrap (lit 0x0) (lit 0x16)))
+      (current (fun (t : V) => write32 t (lit 0x7c) b (ret (lit 0x0))))))
+    (query : CredEq R get (user b (lit 0x4) (lit 0x1) (fun (ok : V) =>
+      eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (current (fun (t : V) =>
+        read32 t (lit 0x7c) (fun (x : V) => write32 b (lit 0x0) x (ret (lit 0x0)))))))) =>
+  let z := lit 0x0;
+  let invalid := ret (wrap z (lit 0x16));
+  let choose := fun (s g : R) => P (eq op (lit 0x1) s (eq op (lit 0x2) g invalid));
+  let valid := lt (lit 0x40) b invalid (current (fun (t : V) => write32 t (lit 0x7c) b (ret z)));
+  query (choose valid) (arm (fun (s : R) => choose s get) dispatch)

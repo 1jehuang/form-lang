@@ -1,3 +1,4 @@
+import RamBootLaw
 import NewcExtentFlow
 import NewcExtentLaw
 
@@ -85,5 +86,117 @@ store64 info rdData 24
 store64 info rdLinks 32
 return rdTotal
 rdBad:
+return 0
+end
+
+# Only ramMap calls this with zeroed, private low tables. The final
+# partial directory has an extra PT iff one MiB remains. All unused
+# entries stay absent. The caller has not yet linked any directory.
+proc ramFill tables pt limit
+local dst phys next entry
+dst = tables
+phys = 0x400000000
+large:
+next = phys + 0x200000
+if next > limit goto tail
+entry = phys | 0x8000000000000083
+store64 dst entry
+dst = dst + 8
+phys = next
+if phys < limit goto large
+return 1
+tail:
+next = phys + 0x100000
+if next != limit goto bad
+entry = pt - 0xffff800000000000
+entry = entry | 0x8000000000000003
+store64 dst entry
+dst = pt
+small:
+entry = phys | 0x8000000000000003
+store64 dst entry
+dst = dst + 8
+phys = phys + 4096
+if phys < limit goto small
+return 1
+bad:
+return 0
+end
+
+# 1..45 PDPT slots starting at 16. Scratch ends exactly at slot 16.
+# kAlloc checks actual low RAM and zeroes its page-aligned allocation.
+proc ramMap mib limit
+local root high slots dirs bytes odd tables pt phys stop entry ok
+if mib == 0 goto bad
+if mib > 46080 goto bad
+bytes = mib << 20
+ok = bytes + 0x400000000
+if ok != limit goto bad
+root = call kRoot
+root = root & 0xfffffffffffff000
+root = call rightsTable root 0 0x400000
+if root == 0 goto bad
+high = load64 root 2048
+high = call rightsTable high 3 0x400000
+if high == 0 goto bad
+slots = high + 128
+dirs = mib + 1023
+dirs = dirs >> 10
+ok = call kVacant slots dirs
+if ok != 1 goto bad
+odd = mib & 1
+bytes = dirs + odd
+bytes = bytes << 12
+tables = call kAlloc bytes
+if tables < 0xffff800000400000 goto bad
+ok = 0xffff8000c0000000 - bytes
+if tables > ok goto bad
+ok = tables & 4095
+if ok != 0 goto bad
+pt = dirs << 12
+pt = tables + pt
+ok = call ramFill tables pt limit
+if ok != 1 goto bad
+phys = tables - 0xffff800000000000
+stop = dirs << 3
+stop = slots + stop
+link:
+entry = phys | 0x8000000000000003
+store64 slots entry
+phys = phys + 4096
+slots = slots + 8
+if slots < stop goto link
+return 1
+bad:
+return 0
+end
+
+# Once at serialized startup. An absent grant leaves the zeroed pool
+# untouched. Flush all links before advertising either high GPA.
+proc ramInit
+local p x mib limit
+p = addr burstEnabled
+x = load8 p
+if x != 1 goto done
+p = addr arena
+x = load64 p 48
+if x != 0 goto done
+p = 0xffff800000009228
+x = load64 p
+if x != 0x31304d4152484748 goto done
+mib = load64 p 8
+if mib == 0 goto bad
+if mib > 46080 goto bad
+limit = mib << 20
+limit = limit + 0x400000000
+x = call ramMap mib limit
+if x != 1 goto bad
+call kFlush
+p = addr pgPool
+store64 p 0x400000000 16
+store64 p limit 24
+done:
+return 1
+bad:
 return 0
 end

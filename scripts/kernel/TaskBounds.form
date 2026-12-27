@@ -1,4 +1,5 @@
-import CloneFlow
+import CloneLegacy
+import TaskReserve
 
 # P is any safety observation closed under the indicated machine effects.
 # Less and Le denote unsigned order. In particular no premise restricts
@@ -132,3 +133,32 @@ theorem BoundOnlyRoot : LBOR :=
   let z := lit 0x0;
   equal one (slot one (fun (t : V) => read64 t z (fun (s : V) =>
     eq s z (ret t) (scan one (plus one one))))) (ret z) deny
+
+# Every continuation below the classic ABI guard sees all other flags
+# untouched, and knows DETACHED and PIDFD were not supplied together.
+def LegacyCloneSafe : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (flags : V) (next : V -> R) (invalid : R)
+    (P : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (split : forall (x y : V) (a b : R), (Is x y -> P a) -> ((Is x y -> Void) -> P b) -> P (eq x y a b))
+    (reject : P invalid)
+    (continue : Is (band flags (lit 0x100000000)) (lit 0x0) ->
+      (Is (band flags (lit 0x401000)) (lit 0x401000) -> Void) ->
+      P (next (band flags (lit 0xffffffffffbfffff)))),
+  P (legacyClone V R lit eq band flags next invalid)
+
+theorem checkedLegacyClone : LegacyCloneSafe := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (flags : V) (next : V -> R) (invalid : R)
+    (P : R -> Prop) (Is : V -> V -> Prop) (Void : Prop)
+    (split : forall (x y : V) (a b : R), (Is x y -> P a) -> ((Is x y -> Void) -> P b) -> P (eq x y a b))
+    (reject : P invalid)
+    (continue : Is (band flags (lit 0x100000000)) (lit 0x0) ->
+      (Is (band flags (lit 0x401000)) (lit 0x401000) -> Void) ->
+      P (next (band flags (lit 0xffffffffffbfffff)))) =>
+  let both := lit 0x401000;
+  let pass := next (band flags (lit 0xffffffffffbfffff));
+  split (band flags (lit 0x100000000)) (lit 0x0)
+    (eq (band flags both) both invalid pass) invalid
+    (fun (clear : Is (band flags (lit 0x100000000)) (lit 0x0)) =>
+      split (band flags both) both invalid pass
+        (fun (bad : Is (band flags both) both) => reject) (continue clear))
+    (fun (bad : Is (band flags (lit 0x100000000)) (lit 0x0) -> Void) => reject)

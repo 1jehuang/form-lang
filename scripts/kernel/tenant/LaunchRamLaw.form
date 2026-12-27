@@ -1,0 +1,117 @@
+import LaunchRamFlow
+
+# Ordinary Linux AMD64 KVM v12, before vCPU entry, slot 4 unused. Assume
+# private vmSlot and valid low RAM with an initially clear descriptor,
+# disjoint from vmSlot and the fresh mapping. Shift and extent are unsigned
+# word facts for 1..46080 MiB, not claims of host allocation success.
+# The trace rules require the same address from mmap through registration.
+# Registering requires a nonzero aligned non-errno result. Only ioctl zero
+# can continue to the length store, followed by the final magic store.
+def LRExtraSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (slot vm ram extra : V)
+    (same different less le : V -> V -> Prop)
+    (Start Positive Bounded : R -> Prop)
+    (Mapped Address Nonnull Aligned Filled Registered Sized : V -> R -> Prop)
+    (Reply : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := ret (lit 0x1);
+  let max := lit 0xb400;
+  let base := lit 0x400000000;
+  let end := lit 0xf40000000;
+  let size := shl extra (lit 0x14);
+  let err := lit 0xfffffffffffff001;
+  let low := fun (h : V) => band h (lit 0xfff);
+  let p := plus ram (lit 0x9200);
+  let allocate := map size (lit 0x22) (lit 0xffffffffffffffff);
+  let fill := fun (h : V) (k : R) => write32 slot z (lit 0x4) (write32 slot (lit 0x4) z
+    (write64 slot (lit 0x8) base (write64 slot (lit 0x10) size (write64 slot (lit 0x18) h k))));
+  let install := sys vm (lit 0x4020ae46) slot z (lit 0x10);
+  let magic := write64 p (lit 0x28) (lit 0x31304d4152484748) ok;
+  forall (zero : forall (k : R), (different extra z -> Positive k) -> Start (eq extra z ok k))
+    (limit : forall (k : R), (le extra max -> Bounded k) -> Positive (lt max extra bad k))
+    (shift : different extra z -> le extra max -> less z size)
+    (forward : different extra z -> le extra max -> less base (plus base size))
+    (extent : le extra max -> le (plus base size) end)
+    (reserve : forall (k : V -> R), less z size -> less base (plus base size) -> le (plus base size) end ->
+      (forall (h : V), Mapped h (k h)) -> Bounded (allocate k))
+    (errno : forall (h : V) (k : R), (less h err -> Address h k) -> Mapped h (lt h err k bad))
+    (null : forall (h : V) (k : R), (different h z -> Nonnull h k) -> Address h (eq h z bad k))
+    (align : forall (h : V) (k : R), (same (low h) z -> Aligned h k) -> Nonnull h (eq (low h) z k bad))
+    (region : forall (h : V) (k : R), less h err -> different h z -> same (low h) z ->
+      less z size -> less base (plus base size) -> le (plus base size) end -> Filled h k -> Aligned h (fill h k))
+    (ioctl : forall (h : V) (k : V -> R), (forall (rc : V), Reply h rc (k rc)) -> Filled h (install k))
+    (success : forall (h rc : V) (k : R), (same rc z -> Registered h k) -> Reply h rc (eq rc z k bad))
+    (length : forall (h rc : V) (k : R), same rc z -> different extra z -> le extra max ->
+      Sized h k -> Registered h (write64 p (lit 0x30) extra k))
+    (commit : forall (h : V), Sized h magic),
+  Start (lrExtra V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 map sys slot vm ram extra)
+
+theorem lrExtraChecked : LRExtraSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (slot vm ram extra : V)
+    (same different less le : V -> V -> Prop)
+    (Start Positive Bounded : R -> Prop)
+    (Mapped Address Nonnull Aligned Filled Registered Sized : V -> R -> Prop)
+    (Reply : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := ret (lit 0x1);
+  let max := lit 0xb400;
+  let base := lit 0x400000000;
+  let end := lit 0xf40000000;
+  let size := shl extra (lit 0x14);
+  let err := lit 0xfffffffffffff001;
+  let low := fun (h : V) => band h (lit 0xfff);
+  let p := plus ram (lit 0x9200);
+  let allocate := map size (lit 0x22) (lit 0xffffffffffffffff);
+  let fill := fun (h : V) (k : R) => write32 slot z (lit 0x4) (write32 slot (lit 0x4) z
+    (write64 slot (lit 0x8) base (write64 slot (lit 0x10) size (write64 slot (lit 0x18) h k))));
+  let install := sys vm (lit 0x4020ae46) slot z (lit 0x10);
+  let magic := write64 p (lit 0x28) (lit 0x31304d4152484748) ok;
+  fun (zero : forall (k : R), (different extra z -> Positive k) -> Start (eq extra z ok k))
+    (limit : forall (k : R), (le extra max -> Bounded k) -> Positive (lt max extra bad k))
+    (shift : different extra z -> le extra max -> less z size)
+    (forward : different extra z -> le extra max -> less base (plus base size))
+    (extent : le extra max -> le (plus base size) end)
+    (reserve : forall (k : V -> R), less z size -> less base (plus base size) -> le (plus base size) end ->
+      (forall (h : V), Mapped h (k h)) -> Bounded (allocate k))
+    (errno : forall (h : V) (k : R), (less h err -> Address h k) -> Mapped h (lt h err k bad))
+    (null : forall (h : V) (k : R), (different h z -> Nonnull h k) -> Address h (eq h z bad k))
+    (align : forall (h : V) (k : R), (same (low h) z -> Aligned h k) -> Nonnull h (eq (low h) z k bad))
+    (region : forall (h : V) (k : R), less h err -> different h z -> same (low h) z ->
+      less z size -> less base (plus base size) -> le (plus base size) end -> Filled h k -> Aligned h (fill h k))
+    (ioctl : forall (h : V) (k : V -> R), (forall (rc : V), Reply h rc (k rc)) -> Filled h (install k))
+    (success : forall (h rc : V) (k : R), (same rc z -> Registered h k) -> Reply h rc (eq rc z k bad))
+    (length : forall (h rc : V) (k : R), same rc z -> different extra z -> le extra max ->
+      Sized h k -> Registered h (write64 p (lit 0x30) extra k))
+    (commit : forall (h : V), Sized h magic) =>
+  let publish := write64 p (lit 0x30) extra magic;
+  let status := fun (rc : V) => eq rc z publish bad;
+  let submit := install status;
+  let aligned := fun (h : V) => eq (low h) z (fill h submit) bad;
+  let live := fun (h : V) => eq h z bad (aligned h);
+  let check := fun (h : V) => lt h err (live h) bad;
+  zero (lt max extra bad (allocate check)) (fun (nz : different extra z) =>
+    limit (allocate check) (fun (fits : le extra max) =>
+      reserve check (shift nz fits) (forward nz fits) (extent fits) (fun (h : V) =>
+        errno h (live h) (fun (valid : less h err) =>
+          null h (aligned h) (fun (present : different h z) =>
+            align h (fill h submit) (fun (page : same (low h) z) =>
+              region h submit valid present page (shift nz fits) (forward nz fits) (extent fits)
+                (ioctl h status (fun (rc : V) => success h rc publish
+                  (fun (okRC : same rc z) => length h rc magic okRC nz fits (commit h))))))))))

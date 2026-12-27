@@ -225,7 +225,7 @@ printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protec
 # Generated only from the ELF that supplied the authenticated text. No
 # other ELF profile is silently accepted by this fixed-address proof.
 awk -f "$here/ElfExtent.awk" units BoundSize*.form > ElfExtent.form
-od -An -v -tx1 -N 507992 "$elf" | awk -f "$here/ElfPayload.awk" > ElfPayload.form
+od -An -v -tx1 -N 512088 "$elf" | awk -f "$here/ElfPayload.awk" > ElfPayload.form
 # The same first-block and aggregate port types are used by all three
 # proof units. Do not pass independently chosen contents or an opaque
 # length across this cut. The extra input at slot zero is the real Entry
@@ -323,7 +323,7 @@ draw_terms=(dmFrom dmMaskRead dmWrite dmPermit dmMake diDevice dfYes dfEmpty dfP
 awk -v root=draw -v required="${draw_terms[*]}" -f "$here/Cut.awk" > Draw.form
 require_terms Draw.form "${draw_terms[@]}"
 receipts=()
-for id in 402 5209 5643 6109; do
+for id in 402 5209 5643 6109 99666; do
     awk -v root=receipt -v id="$id" -v required="imBlock$id djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
     require_terms "Receipt$id.form" "imBlock$id" "djPort$id"
     receipts+=("Receipt$id.shape")
@@ -354,7 +354,7 @@ check_chunk() {
         names=("vrBlock$id" "imBlock$id" "imPort$id" "imDone$id")
         if [[ $id == 0 ]]; then
             names+=(guNext guChain guEntry guPage guFirstPage guFirstBlock guFirst rzMaterial)
-        elif [[ $id == 402 || $id == 862 || $id == 5643 || $id == 6109 || $id == 7494 || $id == 7963 ]]; then
+        elif [[ $id == 402 || $id == 862 || $id == 5643 || $id == 6109 || $id == 7497 || $id == 7971 ]]; then
             names+=("ewPort$id")
         fi
         for unit in "${controls[@]:1}"; do

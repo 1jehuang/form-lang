@@ -1,55 +1,175 @@
 import Words
 
-# peerBoot: the actual v2 plan, in profile order.
+# One AP. Scratch is private to the serialized creator. Only the LAPIC
+# image and masked APIC base live beyond setup in this AP's slot.
+def smpCreate (V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (features mapHost : V -> V -> V -> (V -> R) -> R)
+    (table : V -> (V -> R) -> R)
+    (thread : V -> V -> V -> V -> (V -> R) -> R)
+    (setup mp msrs : V)
+    (kvm vm length id : V) : R :=
+  let z := n 0x0;
+  let one := n 0x1;
+  let fail := ret z;
+  slotOf id (fun (p : V) =>
+   (eq p z fail
+    (sys vm (n 0xae41) id z (n 0x10) (fun (ap : V) =>
+     (lt (n 0x7fffffff) ap fail
+      (features kvm ap id (fun (cp : V) =>
+       (eq cp one
+        (mapHost length one ap (fun (run : V) =>
+         (eq run z fail
+          (lt run (n 0xfffffffffffff001)
+           (sys ap (n 0x8138ae83) setup z (n 0x10) (fun (sr : V) =>
+            (eq sr z
+             (read64 setup (n 0x110) (fun (base : V) =>
+              (write64 p (n 0x70) (band base (n 0xfffffffffffffeff))
+               (write32 mp z z
+                (sys ap (n 0x4004ae99) mp z (n 0x10) (fun (state : V) =>
+                 (eq state z
+                  (sys ap (n 0x8400ae8e) (plus p (n 0x80)) z (n 0x10) (fun (lap : V) =>
+                   (eq lap z
+                    (write32 (plus p (n 0x80)) (n 0x20) (shl id (n 0x18))
+                     (write32 (plus p (n 0x80)) (n 0x80) z
+                      (write32 (plus p (n 0x80)) (n 0xf0) (n 0x1ff)
+                       (write32 (plus p (n 0x80)) (n 0x320) (n 0x10000)
+                        (write32 (plus p (n 0x80)) (n 0x350) (n 0x10000)
+                         (write32 (plus p (n 0x80)) (n 0x360) (n 0x10000)
+                          (table msrs (fun (ignored : V) =>
+                           (sys ap (n 0x4008ae89) msrs z (n 0x10) (fun (written : V) =>
+                            (eq written (n 0x3)
+                             (thread p ap run id (fun (started : V) =>
+                              (eq started one
+                               (ret one) fail))) fail))))))))))) fail))) fail))))))) fail))) fail)))) fail))))))))
+
+# Invariant: 1 <= id <= count <= 16. Exactly [1,id) have started.
+# The successful equality edge includes the initial 1/1 case. No failed
+# creation advances the prefix or writes the published count.
+def smpLoop (V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c1 : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (c2 : V -> V -> V -> V -> (V -> R) -> R)
+    (j1 : V -> V -> V -> V -> V -> R)
+    (g1 g2 : V)
+    (kvm vm length count id : V) : R :=
+  eq id count (write64 g2 (n 0x30) count (ret (n 0x1)))
+    (c2 kvm vm length id (fun (r : V) => eq r (n 0x1)
+      (j1 kvm vm length count (plus id (n 0x1))) (ret (n 0x0))))
+
+def SmpPrefixLaw : Prop := forall (V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c1 : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (c2 : V -> V -> V -> V -> (V -> R) -> R)
+    (j1 : V -> V -> V -> V -> V -> R)
+    (g1 g2 : V)
+    (kvm vm length count id : V)
+    (Prefix : V -> V -> Prop) (Same Diff : V -> V -> Prop)
+    (Made : V -> V -> Prop) (Safe : V -> V -> R -> Prop)
+    (before : Prefix count id)
+    (branch : forall (t f : R), (Same id count -> Safe count id t) ->
+      (Diff id count -> Safe count id f) -> Safe count id (eq id count t f))
+    (publish : Prefix count id -> Same id count -> Safe count id (write64 g2 (n 0x30) count (ret (n 0x1))))
+    (create : forall (k : V -> R), Prefix count id -> Diff id count ->
+      (forall (r : V), Made id r -> Safe count id (k r)) -> Safe count id (c2 kvm vm length id k))
+    (result : forall (r : V) (t f : R), (Same r (n 0x1) -> Safe count id t) ->
+      (Diff r (n 0x1) -> Safe count id f) -> Safe count id (eq r (n 0x1) t f))
+    (advance : forall (r : V), Prefix count id -> Diff id count -> Made id r -> Same r (n 0x1) ->
+      Prefix count (plus id (n 0x1)))
+    (resume : Prefix count (plus id (n 0x1)) -> Safe count id (j1 kvm vm length count (plus id (n 0x1))))
+    (abort : Safe count id (ret (n 0x0))),
+  Safe count id (smpLoop V R n ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 c1 c2 j1 g1 g2 kvm vm length count id)
+
+theorem smpPrefixChecked : SmpPrefixLaw :=
+  fun (V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c1 : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (c2 : V -> V -> V -> V -> (V -> R) -> R)
+    (j1 : V -> V -> V -> V -> V -> R)
+    (g1 g2 : V)
+    (kvm vm length count id : V)
+    (Prefix : V -> V -> Prop) (Same Diff : V -> V -> Prop)
+    (Made : V -> V -> Prop) (Safe : V -> V -> R -> Prop)
+    (before : Prefix count id)
+    (branch : forall (t f : R), (Same id count -> Safe count id t) ->
+      (Diff id count -> Safe count id f) -> Safe count id (eq id count t f))
+    (publish : Prefix count id -> Same id count -> Safe count id (write64 g2 (n 0x30) count (ret (n 0x1))))
+    (create : forall (k : V -> R), Prefix count id -> Diff id count ->
+      (forall (r : V), Made id r -> Safe count id (k r)) -> Safe count id (c2 kvm vm length id k))
+    (result : forall (r : V) (t f : R), (Same r (n 0x1) -> Safe count id t) ->
+      (Diff r (n 0x1) -> Safe count id f) -> Safe count id (eq r (n 0x1) t f))
+    (advance : forall (r : V), Prefix count id -> Diff id count -> Made id r -> Same r (n 0x1) ->
+      Prefix count (plus id (n 0x1)))
+    (resume : Prefix count (plus id (n 0x1)) -> Safe count id (j1 kvm vm length count (plus id (n 0x1))))
+    (abort : Safe count id (ret (n 0x0))) =>
+  let next := j1 kvm vm length count (plus id (n 0x1));
+  let k := fun (r : V) => eq r (n 0x1) next (ret (n 0x0));
+  branch (write64 g2 (n 0x30) count (ret (n 0x1))) (c2 kvm vm length id k)
+    (fun (h : Same id count) => publish before h)
+    (fun (more : Diff id count) => create k before more
+      (fun (r : V) (made : Made id r) => result r next (ret (n 0x0))
+        (fun (ok : Same r (n 0x1)) => resume (advance r before more made ok))
+        (fun (bad : Diff r (n 0x1)) => abort)))
+
+# Validate count before any effect. The solo path needs no AP capabilities.
 def lpPeerBoot (V R : Type1) (n : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (c1 : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (c2 : V -> V -> V -> (V -> R) -> R)
-    (c3 : V -> V -> V -> (V -> R) -> R)
-    (c4 : V -> (V -> R) -> R)
-    (c5 : V -> V -> (V -> R) -> R)
+    (c2 : V -> V -> V -> V -> (V -> R) -> R)
     (j1 : V -> V -> V -> V -> V -> R)
-    (g1 g2 g3 g4 g5 g6 : V)
+    (g1 g2 : V)
     (x1 x2 x3 x4 x5 : V) : R :=
-  read64 g1 (n 0x10) (fun (y : V) => eq y (n 0x1) (ret (n 0x1))
-    (eq y (n 0x2) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) (fun (r : V) => eq r
-          (n 0x1) (c1 x1 (n 0xae03) (n 0x4d) (n 0x0) (n 0x10) (fun (r : V) => eq r (n 0x1)
-              (c1 x1 (n 0xae03) (n 0x37) (n 0x0) (n 0x10) (fun (r : V) => eq r (n 0x1)
-                  (c1 x2 (n 0xae03) (n 0xd0) (n 0x0) (n 0x10) (fun (r : V) => eq r (n 0x0)
-                      (j1 x1 x2 x3 x4 x5) (lt r (n 0x1000) (ret (n 0x0))
-                        (lt (n 0x10000) r (ret (n 0x0))
-                          (j1 x1 x2 x3 x4 x5))))) (ret (n 0x0)))) (ret (n 0x0)))) (ret (n 0x0)))) (ret (n
-          0x0))))
+  let enter := fun (y : V) => write64 g2 (n 0x0) x2 (write64 g2 (n 0x8) x3
+    (write64 g2 (n 0x18) x5 (j1 x1 x2 x4 y (n 0x1))));
+  read64 g1 (n 0x10) (fun (y : V) =>
+    let lpvPeerBootK0 := (fun (d : V) => (eq d (n 0x0) (enter y) (lt d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (enter y)))));
+    let lpvPeerBootK1 := (fun (c : V) => (eq c (n 0x1) (c1 x2 (n 0xae03) (n 0xd0) (n 0x0) (n 0x10) lpvPeerBootK0) (ret (n 0x0))));
+    let lpvPeerBootK2 := (fun (b : V) => (eq b (n 0x1) (c1 x1 (n 0xae03) (n 0x37) (n 0x0) (n 0x10) lpvPeerBootK1) (ret (n 0x0))));
+    let lpvPeerBootK3 := (fun (a : V) => (eq a (n 0x1) (c1 x1 (n 0xae03) (n 0x4d) (n 0x0) (n 0x10) lpvPeerBootK2) (ret (n 0x0))));
+    eq y (n 0x0) (ret (n 0x0)) (lt (n 0x10) y (ret (n 0x0))
+      (eq y (n 0x1) (enter y) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3))))
 
-# Safety is closed under both feasible outcomes. E/N denote equal/unequal,
-# L/G unsigned below/not below. Handler rules specify permitted effects.
+# Capability evidence is required on both XSAVE2 paths before starting
+# the prefix. E/N and L/G specify the two unsigned branch outcomes.
 def LpvPeerBoot : Prop := forall (V R : Type1) (n : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (c1 : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (c2 : V -> V -> V -> (V -> R) -> R)
-    (c3 : V -> V -> V -> (V -> R) -> R)
-    (c4 : V -> (V -> R) -> R)
-    (c5 : V -> V -> (V -> R) -> R)
+    (c2 : V -> V -> V -> V -> (V -> R) -> R)
     (j1 : V -> V -> V -> V -> V -> R)
-    (g1 g2 g3 g4 g5 g6 : V)
+    (g1 g2 : V)
     (x1 x2 x3 x4 x5 : V)
     (safe : R -> Prop) (E N L G : V -> V -> Prop)
     (test : forall (a b : V) (t f : R), (E a b -> safe t) -> (N a b -> safe f) -> safe (eq a b t f))
     (below : forall (a b : V) (t f : R), (L a b -> safe t) -> (G a b -> safe f) -> safe (lt a b t f))
     (reject : safe (ret (n 0x0)))
-    (single : safe (ret (n 0x1)))
     (size : forall (q : V -> R), (forall (y : V), safe (q y)) -> safe (read64 g1 (n 0x10) q))
     (reply : V -> V -> V -> Prop)
     (probe : forall (fd cap : V) (q : V -> R), (forall (r : V), reply fd cap r -> safe (q r)) -> safe (c1 fd (n 0xae03) cap (n 0x0) (n 0x10) q))
-    (zero : forall (y a b c d : V), E y (n 0x2) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> E d (n 0x0) -> safe (j1 x1 x2 x3 x4 x5))
-    (bounded : forall (y a b c d : V), E y (n 0x2) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> G d (n 0x1000) -> G (n 0x10000) d -> safe (j1 x1 x2 x3 x4 x5)),
-  safe (lpPeerBoot V R n ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 c1 c2 c3 c4 c5 j1 g1 g2 g3 g4 g5 g6 x1 x2 x3 x4 x5)
+    (zero : forall (y a b c d : V), N y (n 0x0) -> G (n 0x10) y -> N y (n 0x1) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> E d (n 0x0) -> safe (j1 x1 x2 x4 y (n 0x1)))
+    (bounded : forall (y a b c d : V), N y (n 0x0) -> G (n 0x10) y -> N y (n 0x1) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> G d (n 0x1000) -> G (n 0x10000) d -> safe (j1 x1 x2 x4 y (n 0x1)))
+    (single : forall (y : V), E y (n 0x1) -> safe (j1 x1 x2 x4 y (n 0x1)))
+    (pin : forall (k : R), safe k -> safe (write64 g2 (n 0x0) x2 (write64 g2 (n 0x8) x3 (write64 g2 (n 0x18) x5 k)))),
+  safe (lpPeerBoot V R n ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 c1 c2 j1 g1 g2 x1 x2 x3 x4 x5)
 
 theorem lpvPeerBoot : LpvPeerBoot :=
   fun (V R : Type1) (n : W64 -> V) (ret : V -> R)
@@ -58,47 +178,175 @@ theorem lpvPeerBoot : LpvPeerBoot :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (c1 : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (c2 : V -> V -> V -> (V -> R) -> R)
-    (c3 : V -> V -> V -> (V -> R) -> R)
-    (c4 : V -> (V -> R) -> R)
-    (c5 : V -> V -> (V -> R) -> R)
+    (c2 : V -> V -> V -> V -> (V -> R) -> R)
     (j1 : V -> V -> V -> V -> V -> R)
-    (g1 g2 g3 g4 g5 g6 : V)
+    (g1 g2 : V)
     (x1 x2 x3 x4 x5 : V)
     (safe : R -> Prop) (E N L G : V -> V -> Prop)
     (test : forall (a b : V) (t f : R), (E a b -> safe t) -> (N a b -> safe f) -> safe (eq a b t f))
     (below : forall (a b : V) (t f : R), (L a b -> safe t) -> (G a b -> safe f) -> safe (lt a b t f))
     (reject : safe (ret (n 0x0)))
-    (single : safe (ret (n 0x1)))
     (size : forall (q : V -> R), (forall (y : V), safe (q y)) -> safe (read64 g1 (n 0x10) q))
     (reply : V -> V -> V -> Prop)
     (probe : forall (fd cap : V) (q : V -> R), (forall (r : V), reply fd cap r -> safe (q r)) -> safe (c1 fd (n 0xae03) cap (n 0x0) (n 0x10) q))
-    (zero : forall (y a b c d : V), E y (n 0x2) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> E d (n 0x0) -> safe (j1 x1 x2 x3 x4 x5))
-    (bounded : forall (y a b c d : V), E y (n 0x2) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> G d (n 0x1000) -> G (n 0x10000) d -> safe (j1 x1 x2 x3 x4 x5)) =>
-    let lpvPeerBootK0 := (fun (d : V) => (eq d (n 0x0) (j1 x1 x2 x3 x4 x5) (lt d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (j1 x1 x2 x3 x4 x5)))));
+    (zero : forall (y a b c d : V), N y (n 0x0) -> G (n 0x10) y -> N y (n 0x1) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> E d (n 0x0) -> safe (j1 x1 x2 x4 y (n 0x1)))
+    (bounded : forall (y a b c d : V), N y (n 0x0) -> G (n 0x10) y -> N y (n 0x1) -> reply x1 (n 0x88) a -> E a (n 0x1) -> reply x1 (n 0x4d) b -> E b (n 0x1) -> reply x1 (n 0x37) c -> E c (n 0x1) -> reply x2 (n 0xd0) d -> G d (n 0x1000) -> G (n 0x10000) d -> safe (j1 x1 x2 x4 y (n 0x1)))
+    (single : forall (y : V), E y (n 0x1) -> safe (j1 x1 x2 x4 y (n 0x1)))
+    (pin : forall (k : R), safe k -> safe (write64 g2 (n 0x0) x2 (write64 g2 (n 0x8) x3 (write64 g2 (n 0x18) x5 k)))) =>
+  let enter := fun (y : V) => write64 g2 (n 0x0) x2 (write64 g2 (n 0x8) x3
+    (write64 g2 (n 0x18) x5 (j1 x1 x2 x4 y (n 0x1))));
+  size (fun (y : V) =>
+    let lpvPeerBootK0 := (fun (d : V) => (eq d (n 0x0) (enter y) (lt d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (enter y)))));
     let lpvPeerBootK1 := (fun (c : V) => (eq c (n 0x1) (c1 x2 (n 0xae03) (n 0xd0) (n 0x0) (n 0x10) lpvPeerBootK0) (ret (n 0x0))));
     let lpvPeerBootK2 := (fun (b : V) => (eq b (n 0x1) (c1 x1 (n 0xae03) (n 0x37) (n 0x0) (n 0x10) lpvPeerBootK1) (ret (n 0x0))));
     let lpvPeerBootK3 := (fun (a : V) => (eq a (n 0x1) (c1 x1 (n 0xae03) (n 0x4d) (n 0x0) (n 0x10) lpvPeerBootK2) (ret (n 0x0))));
-    let lpvPeerBootK4 := (fun (y : V) => (eq y (n 0x1) (ret (n 0x1)) (eq y (n 0x2) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3) (ret (n 0x0)))));
-    size lpvPeerBootK4
-    (fun (y : V) => test y (n 0x1) (ret (n 0x1)) (eq y (n 0x2) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3) (ret (n 0x0)))
-    (fun (yes1 : E y (n 0x1)) => single)
-    (fun (no1 : N y (n 0x1)) => test y (n 0x2) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3) (ret (n 0x0))
-    (fun (yes2 : E y (n 0x2)) => probe x1 (n 0x88) lpvPeerBootK3
+    eq y (n 0x0) (ret (n 0x0)) (lt (n 0x10) y (ret (n 0x0))
+      (eq y (n 0x1) (enter y) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3))))
+    (fun (y : V) =>
+    let lpvPeerBootK0 := (fun (d : V) => (eq d (n 0x0) (enter y) (lt d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (enter y)))));
+    let lpvPeerBootK1 := (fun (c : V) => (eq c (n 0x1) (c1 x2 (n 0xae03) (n 0xd0) (n 0x0) (n 0x10) lpvPeerBootK0) (ret (n 0x0))));
+    let lpvPeerBootK2 := (fun (b : V) => (eq b (n 0x1) (c1 x1 (n 0xae03) (n 0x37) (n 0x0) (n 0x10) lpvPeerBootK1) (ret (n 0x0))));
+    let lpvPeerBootK3 := (fun (a : V) => (eq a (n 0x1) (c1 x1 (n 0xae03) (n 0x4d) (n 0x0) (n 0x10) lpvPeerBootK2) (ret (n 0x0))));
+    let multi := (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3);
+    let valid := eq y (n 0x1) (enter y) multi;
+    test y (n 0x0) (ret (n 0x0)) (lt (n 0x10) y (ret (n 0x0)) valid)
+    (fun (zeroCount : E y (n 0x0)) => reject)
+    (fun (nz : N y (n 0x0)) => below (n 0x10) y (ret (n 0x0)) valid
+    (fun (tooMany : L (n 0x10) y) => reject)
+    (fun (fits : G (n 0x10) y) => test y (n 0x1) (enter y) multi
+    (fun (solo : E y (n 0x1)) => pin (j1 x1 x2 x4 y (n 0x1)) (single y solo))
+    (fun (ap : N y (n 0x1)) => probe x1 (n 0x88) lpvPeerBootK3
     (fun (a : V) (ra : reply x1 (n 0x88) a) => test a (n 0x1) (c1 x1 (n 0xae03) (n 0x4d) (n 0x0) (n 0x10) lpvPeerBootK2) (ret (n 0x0))
     (fun (yes3 : E a (n 0x1)) => probe x1 (n 0x4d) lpvPeerBootK2
     (fun (b : V) (rb : reply x1 (n 0x4d) b) => test b (n 0x1) (c1 x1 (n 0xae03) (n 0x37) (n 0x0) (n 0x10) lpvPeerBootK1) (ret (n 0x0))
     (fun (yes4 : E b (n 0x1)) => probe x1 (n 0x37) lpvPeerBootK1
     (fun (c : V) (rc : reply x1 (n 0x37) c) => test c (n 0x1) (c1 x2 (n 0xae03) (n 0xd0) (n 0x0) (n 0x10) lpvPeerBootK0) (ret (n 0x0))
     (fun (yes5 : E c (n 0x1)) => probe x2 (n 0xd0) lpvPeerBootK0
-    (fun (d : V) (rd : reply x2 (n 0xd0) d) => test d (n 0x0) (j1 x1 x2 x3 x4 x5) (lt d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (j1 x1 x2 x3 x4 x5)))
-    (fun (yes6 : E d (n 0x0)) => zero y a b c d yes2 ra yes3 rb yes4 rc yes5 rd yes6)
-    (fun (no6 : N d (n 0x0)) => below d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (j1 x1 x2 x3 x4 x5))
+    (fun (d : V) (rd : reply x2 (n 0xd0) d) => test d (n 0x0) (enter y) (lt d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (enter y)))
+    (fun (yes6 : E d (n 0x0)) => pin (j1 x1 x2 x4 y (n 0x1)) (zero y a b c d nz fits ap ra yes3 rb yes4 rc yes5 rd yes6))
+    (fun (no6 : N d (n 0x0)) => below d (n 0x1000) (ret (n 0x0)) (lt (n 0x10000) d (ret (n 0x0)) (enter y))
     (fun (yes7 : L d (n 0x1000)) => reject)
-    (fun (no7 : G d (n 0x1000)) => below (n 0x10000) d (ret (n 0x0)) (j1 x1 x2 x3 x4 x5)
+    (fun (no7 : G d (n 0x1000)) => below (n 0x10000) d (ret (n 0x0)) (enter y)
     (fun (yes8 : L (n 0x10000) d) => reject)
-    (fun (no8 : G (n 0x10000) d) => bounded y a b c d yes2 ra yes3 rb yes4 rc yes5 rd no7 no8)))))
+    (fun (no8 : G (n 0x10000) d) => pin (j1 x1 x2 x4 y (n 0x1)) (bounded y a b c d nz fits ap ra yes3 rb yes4 rc yes5 rd no7 no8))))))
     (fun (no5 : N c (n 0x1)) => reject)))
     (fun (no4 : N b (n 0x1)) => reject)))
-    (fun (no3 : N a (n 0x1)) => reject)))
-    (fun (no2 : N y (n 0x2)) => reject)))
+    (fun (no3 : N a (n 0x1)) => reject))))))
+
+# Creation trace: each continuation is certified at the next stage for
+# the same slot, descriptor and mapping. A failed check ends in ret 0.
+# Slot validity, KVM effects and parking are external handler contracts.
+def SmpCreateLaw : Prop := forall (V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (features mapHost : V -> V -> V -> (V -> R) -> R)
+    (table : V -> (V -> R) -> R)
+    (thread : V -> V -> V -> V -> (V -> R) -> R)
+    (setup mp msrs : V)
+    (kvm vm length id : V)
+    (Begin : R -> Prop) (Allocate : V -> R -> Prop)
+    (Identify Map : V -> V -> R -> Prop)
+    (Special State Lapic Controls Msrs Launch : V -> V -> V -> R -> Prop),
+  let z := n 0x0;
+  let one := n 0x1;
+  let fail := ret z;
+  let lap := fun (p : V) => plus p (n 0x80);
+  forall (lookup : forall (k : V -> R), (forall (p : V), Allocate p (k p)) ->
+      Begin (slotOf id (fun (p : V) => eq p z fail (k p))))
+    (alloc : forall (p : V) (k : V -> R), (forall (ap : V), Identify p ap (k ap)) ->
+      Allocate p (sys vm (n 0xae41) id z (n 0x10) (fun (ap : V) => lt (n 0x7fffffff) ap fail (k ap))))
+    (cpuid : forall (p ap : V) (k : R), Map p ap k ->
+      Identify p ap (features kvm ap id (fun (r : V) => eq r one k fail)))
+    (mapped : forall (p ap : V) (k : V -> R), (forall (run : V), Special p ap run (k run)) ->
+      Map p ap (mapHost length one ap (fun (run : V) => eq run z fail
+        (lt run (n 0xfffffffffffff001) (k run) fail))))
+    (sregs : forall (p ap run : V) (k : R), State p ap run k ->
+      Special p ap run (sys ap (n 0x8138ae83) setup z (n 0x10) (fun (r : V) => eq r z
+        (read64 setup (n 0x110) (fun (b : V) => write64 p (n 0x70) (band b (n 0xfffffffffffffeff)) k)) fail)))
+    (runnable : forall (p ap run : V) (k : R), Lapic p ap run k ->
+      State p ap run (write32 mp z z (sys ap (n 0x4004ae99) mp z (n 0x10) (fun (r : V) => eq r z k fail))))
+    (image : forall (p ap run : V) (k : R), Controls p ap run k ->
+      Lapic p ap run (sys ap (n 0x8400ae8e) (lap p) z (n 0x10) (fun (r : V) => eq r z k fail)))
+    (configure : forall (p ap run : V) (k : R), Msrs p ap run k ->
+      Controls p ap run (write32 (lap p) (n 0x20) (shl id (n 0x18))
+        (write32 (lap p) (n 0x80) z (write32 (lap p) (n 0xf0) (n 0x1ff)
+          (write32 (lap p) (n 0x320) (n 0x10000) (write32 (lap p) (n 0x350) (n 0x10000)
+            (write32 (lap p) (n 0x360) (n 0x10000) k)))))))
+    (install : forall (p ap run : V) (k : R), Launch p ap run k ->
+      Msrs p ap run (table msrs (fun (u : V) => sys ap (n 0x4008ae89) msrs z (n 0x10)
+        (fun (r : V) => eq r (n 0x3) k fail))))
+    (start : forall (p ap run : V), Launch p ap run (thread p ap run id (fun (r : V) => eq r one (ret one) fail))),
+  Begin (smpCreate V R n ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 slotOf sys features mapHost table thread setup mp msrs kvm vm length id)
+
+theorem smpCreateChecked : SmpCreateLaw :=
+  fun (V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slotOf : V -> (V -> R) -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (features mapHost : V -> V -> V -> (V -> R) -> R)
+    (table : V -> (V -> R) -> R)
+    (thread : V -> V -> V -> V -> (V -> R) -> R)
+    (setup mp msrs : V)
+    (kvm vm length id : V)
+    (Begin : R -> Prop) (Allocate : V -> R -> Prop)
+    (Identify Map : V -> V -> R -> Prop)
+    (Special State Lapic Controls Msrs Launch : V -> V -> V -> R -> Prop) =>
+  let z := n 0x0;
+  let one := n 0x1;
+  let fail := ret z;
+  let lap := fun (p : V) => plus p (n 0x80);
+  fun (lookup : forall (k : V -> R), (forall (p : V), Allocate p (k p)) ->
+      Begin (slotOf id (fun (p : V) => eq p z fail (k p))))
+    (alloc : forall (p : V) (k : V -> R), (forall (ap : V), Identify p ap (k ap)) ->
+      Allocate p (sys vm (n 0xae41) id z (n 0x10) (fun (ap : V) => lt (n 0x7fffffff) ap fail (k ap))))
+    (cpuid : forall (p ap : V) (k : R), Map p ap k ->
+      Identify p ap (features kvm ap id (fun (r : V) => eq r one k fail)))
+    (mapped : forall (p ap : V) (k : V -> R), (forall (run : V), Special p ap run (k run)) ->
+      Map p ap (mapHost length one ap (fun (run : V) => eq run z fail
+        (lt run (n 0xfffffffffffff001) (k run) fail))))
+    (sregs : forall (p ap run : V) (k : R), State p ap run k ->
+      Special p ap run (sys ap (n 0x8138ae83) setup z (n 0x10) (fun (r : V) => eq r z
+        (read64 setup (n 0x110) (fun (b : V) => write64 p (n 0x70) (band b (n 0xfffffffffffffeff)) k)) fail)))
+    (runnable : forall (p ap run : V) (k : R), Lapic p ap run k ->
+      State p ap run (write32 mp z z (sys ap (n 0x4004ae99) mp z (n 0x10) (fun (r : V) => eq r z k fail))))
+    (image : forall (p ap run : V) (k : R), Controls p ap run k ->
+      Lapic p ap run (sys ap (n 0x8400ae8e) (lap p) z (n 0x10) (fun (r : V) => eq r z k fail)))
+    (configure : forall (p ap run : V) (k : R), Msrs p ap run k ->
+      Controls p ap run (write32 (lap p) (n 0x20) (shl id (n 0x18))
+        (write32 (lap p) (n 0x80) z (write32 (lap p) (n 0xf0) (n 0x1ff)
+          (write32 (lap p) (n 0x320) (n 0x10000) (write32 (lap p) (n 0x350) (n 0x10000)
+            (write32 (lap p) (n 0x360) (n 0x10000) k)))))))
+    (install : forall (p ap run : V) (k : R), Launch p ap run k ->
+      Msrs p ap run (table msrs (fun (u : V) => sys ap (n 0x4008ae89) msrs z (n 0x10)
+        (fun (r : V) => eq r (n 0x3) k fail))))
+    (start : forall (p ap run : V), Launch p ap run (thread p ap run id (fun (r : V) => eq r one (ret one) fail))) =>
+  let launch := fun (p ap run : V) => thread p ap run id (fun (r : V) => eq r one (ret one) fail);
+  let program := fun (p ap run : V) => table msrs (fun (u : V) => sys ap (n 0x4008ae89) msrs z (n 0x10)
+    (fun (r : V) => eq r (n 0x3) (launch p ap run) fail));
+  let controls := fun (p ap run : V) => write32 (lap p) (n 0x20) (shl id (n 0x18))
+    (write32 (lap p) (n 0x80) z (write32 (lap p) (n 0xf0) (n 0x1ff)
+      (write32 (lap p) (n 0x320) (n 0x10000) (write32 (lap p) (n 0x350) (n 0x10000)
+        (write32 (lap p) (n 0x360) (n 0x10000) (program p ap run))))));
+  let get := fun (p ap run : V) => sys ap (n 0x8400ae8e) (lap p) z (n 0x10)
+    (fun (r : V) => eq r z (controls p ap run) fail);
+  let state := fun (p ap run : V) => write32 mp z z (sys ap (n 0x4004ae99) mp z (n 0x10)
+    (fun (r : V) => eq r z (get p ap run) fail));
+  let special := fun (p ap run : V) => sys ap (n 0x8138ae83) setup z (n 0x10) (fun (r : V) => eq r z
+    (read64 setup (n 0x110) (fun (b : V) => write64 p (n 0x70) (band b (n 0xfffffffffffffeff)) (state p ap run))) fail);
+  let mapping := fun (p ap : V) => mapHost length one ap (fun (run : V) => eq run z fail
+    (lt run (n 0xfffffffffffff001) (special p ap run) fail));
+  let identify := fun (p ap : V) => features kvm ap id (fun (r : V) => eq r one (mapping p ap) fail);
+  let allocate := fun (p : V) => sys vm (n 0xae41) id z (n 0x10)
+    (fun (ap : V) => lt (n 0x7fffffff) ap fail (identify p ap));
+  lookup allocate (fun (p : V) => alloc p (identify p) (fun (ap : V) =>
+    cpuid p ap (mapping p ap) (mapped p ap (special p ap) (fun (run : V) =>
+      sregs p ap run (state p ap run) (runnable p ap run (get p ap run)
+        (image p ap run (controls p ap run) (configure p ap run (program p ap run)
+          (install p ap run (launch p ap run) (start p ap run)))))))))

@@ -42,66 +42,100 @@ def PTS7 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   copy (plus dst (lit 0x200)) (plus src (lit 0x200)) (lit 0x200) (fun (c : V) =>
   ret (lit 0x0))))
 
-# twinStart
 def PTS8 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
-    (current : (V -> R) -> R) (candidate : V -> V -> (V -> R) -> R)
-    (door : V -> (V -> R) -> R) (snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> R)
-    (state page : V) : R :=
+    (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (state pages : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let done := ret z;
   let fail := halt (lit 0x7d) (fun (ignored : V) => done);
   read64 state z (fun (owner : V) => eq owner z (
-  cpus (fun (n : V) => eq n one done (eq n (lit 0x2) (
+  cpus (fun (n : V) => eq n one done (eq n z fail (lt (lit 0x10) n fail (
   current (fun (self : V) => read64 state (lit 0x8) (fun (i : V) =>
-  scan state self i (lit 0x100)))) fail))) fail)
+  scan state self i (lit 0x100) (sat n one) z))))))) fail)
 
-# twinStart / scan
 def JTS3s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
-    (current : (V -> R) -> R) (candidate : V -> V -> (V -> R) -> R)
-    (door : V -> (V -> R) -> R) (snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> R)
-    (state page p self i left : V) : R :=
+    (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (state pages p self i left limit lane : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let done := ret z;
   let fail := halt (lit 0x7d) (fun (ignored : V) => done);
   let next := band (plus i one) (lit 0xff);
   let remaining := sat left one;
-  let skip := eq remaining z done (scan p self next remaining);
+  let retry := fun (used : V) => eq remaining z done (scan p self next remaining limit used);
+  let skip := retry lane;
+  let page := plus pages (mul lane (lit 0x4000));
+  let ptr := plus p (mul lane (lit 0x8));
+  let more := plus lane one;
   slot next (fun (t : V) => candidate t self (fun (root : V) => eq root z skip (
   store page (lit 0x8) root (snapshot page t (fun (ignored : V) =>
-  store p (lit 0x8) next (store p z t (
-  door one (fun (ack : V) => eq ack one done fail))))))))
+  store p (lit 0x8) next (store ptr (lit 0x10) t (store p z more (
+  door one page (fun (ack : V) => eq ack one (eq more limit done (retry more)) fail)))))))))
 
-# twinJoin
 def PTJ (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (halt door : V -> (V -> R) -> R) (snapshot : V -> V -> (V -> R) -> R)
-    (state page : V) : R :=
+    (halt : V -> (V -> R) -> R) (door snapshot : V -> V -> (V -> R) -> R)
+    (jwait japply : V -> V -> V -> R)
+    (state pages : V) : R :=
+  let z := lit 0x0;
+
+  let done := ret z;
+  let fail := halt (lit 0x7d) (fun (ignored : V) => done);
+  read64 state z (fun (n : V) => eq n z done (lt (lit 0xf) n fail (jwait state n z)))
+
+def JTW (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (halt : V -> (V -> R) -> R) (door snapshot : V -> V -> (V -> R) -> R)
+    (jwait japply : V -> V -> V -> R)
+    (state pages p n lane : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let done := ret z;
   let fail := halt (lit 0x7d) (fun (ignored : V) => done);
   let two := lit 0x2;
-  let release := store state z z done;
-  read64 state z (fun (t : V) => eq t z done (
-  door two (fun (ack : V) => eq ack one (
+  let page := plus pages (mul lane (lit 0x4000));
+  let next := plus lane one;
+  door two page (fun (ack : V) => eq ack one
+    (eq next n (japply p n z) (jwait p n next)) fail)
+
+def JTA (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (halt : V -> (V -> R) -> R) (door snapshot : V -> V -> (V -> R) -> R)
+    (jwait japply : V -> V -> V -> R)
+    (state pages p n lane : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  let fail := halt (lit 0x7d) (fun (ignored : V) => done);
+  let two := lit 0x2;
+  let page := plus pages (mul lane (lit 0x4000));
+  let ptr := plus p (mul lane (lit 0x8));
+  let next := plus lane one;
+  let release := store ptr (lit 0x10) z (eq next n (store p z z done) (japply p n next));
+  read64 ptr (lit 0x10) (fun (t : V) => eq t z fail (
   read64 page (lit 0x10) (fun (action : V) => lt two action fail (
   snapshot t page (fun (ignored : V) => eq action z release (
   read64 page (lit 0x18) (fun (cr2 : V) =>
-  store t (lit 0x1b8) cr2 (store t z (lit 0x7) release))))))) fail)))
+  store t (lit 0x1b8) cr2 (store t z (lit 0x7) release))))))))

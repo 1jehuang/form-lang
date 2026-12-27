@@ -1,4 +1,4 @@
-import TaskBounds
+import CloneFlow
 import Samples
 
 system implements Architecture
@@ -151,6 +151,11 @@ if nr != 56 goto unsupported
 flags = load64 frame Frame_rdi
 x = flags & cloneClear
 if x != 0 goto invalid
+# Legacy clone ignores CLONE_DETACHED except in conflict with PIDFD.
+# clone3 below continues to reject it. No other flag is normalized.
+x = flags & 0x401000
+if x == 0x401000 goto invalid
+flags = flags & 0xffffffffffbfffff
 stack = load64 frame Frame_rsi
 tls = load64 frame Frame_r8
 pt = load64 frame Frame_rdx
@@ -345,6 +350,16 @@ if x == 0 goto publish
 dst = child + 2048
 call sigDefaults dst
 publish:
+# The zeroed [120,128) gap is outside all inherited registers and names.
+# A process records the actual creating thread. A new thread uses its
+# group's current parent. Neither inherits an armed death signal.
+if policy < cloneThread goto creating
+x = load32 parent 120
+goto bindParent
+creating:
+x = load64 parent 8
+bindParent:
+store32 child x 120
 x = flags & 0x1000000
 if x == 0 goto parentTid
 if root == old goto sharedWrite

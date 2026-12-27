@@ -37,13 +37,13 @@ BEGIN {
     extra("Bridge","installedHandoff","@EfStarted v2 * [ @WdInstalled v3 * [ @WkBegan v4 * ] ] ] ]")
     jobs[++roots]="Syntax"; syntax=roots
     jobs[++roots]="Atlas"; atlas=roots
-    receipts=4; unit[1]=402; unit[2]=5209; unit[3]=5643; unit[4]=6109
-    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"
+    receipts=5; unit[1]=402; unit[2]=5209; unit[3]=5643; unit[4]=6109; unit[5]=99666
+    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"; ticket[99666]="DjTake"
     for (i=1;i<=receipts;i++) jobs[++roots]="Receipt" unit[i]
     jobs[++roots]="Shore"; shore=roots
     jobs[++roots]="Whole"
-    windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7494; site[6]=7963
-    label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7494]="TpPages"; label[7963]="BnOk"
+    windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
+    label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
 }
 function fail(why) {
     failed=1

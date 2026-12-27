@@ -5,7 +5,8 @@ system implements BanksProfile
 # RunHost handles exit_group (including the PIT worker) and runSys.
 # This policy is populated only by the caller, never from the archive.
 # Directory pointer (or 0), total tasks including leader, online CPUs.
-space runPolicy 32
+# Second directory at +24, ordinary KVM extra MiB at +32.
+space runPolicy 40
 space runScratchDir 8
 string runScratch "--scratch"
 string runTasks "--tasks"
@@ -13,7 +14,7 @@ string runCpus "--cpus"
 string runVolume "--volume"
 string runTcp "--allow-tcp"
 
-string runUsage "usage: form-kernel [--tcg|--kvm|--pair] [--ticks N] [--wall-ms N] [--stdin] [--output-bytes N] [--report] [--trace] [--memory MIB] [--tasks N] [--cpus 1|2] [--scratch /private/dir] [--volume /private/dir] [--pair --volume /private/a --volume /private/b] [--allow-tcp IPv4:PORT] [--env NAME=value] [[--root] --initramfs /host/root.cpio] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
+string runUsage "usage: form-kernel [--tcg|--kvm|--pair] [--ticks N] [--wall-ms N] [--stdin|--input-bytes N] [--output-bytes N] [--report] [--trace] [--memory MIB] [--tasks N] [--cpus 1..16] [--scratch /private/dir] [--volume /private/dir] [--pair --volume /private/a --volume /private/b] [--allow-tcp IPv4:PORT] [--env NAME=value] [[--root] --initramfs /host/root.cpio] [--dir /guest /host] [--file /guest /host] [--elf /guest /host] [--tree /guest /host] -- /guest/exe [args...]"
 string runError "form-kernel: cannot prepare or launch guest"
 string runBad "form-kernel: invalid arguments or bindings (see --help)"
 string runHelp "--help"
@@ -237,6 +238,7 @@ seen = 0
 policy = addr runPolicy
 store64 policy 64 8
 store64 policy 1 16
+store64 policy 0 32
 bindings = 0
 p = addr runEnvironment
 a = addr runPath
@@ -390,7 +392,7 @@ if rc != 0 goto bad
 seen = seen | 2
 memory = call decimalArg slot
 if memory < 128 goto bad
-if memory > 3072 goto bad
+if memory > 49152 goto bad
 goto single
 environment:
 envc = call runPutEnv envc a
@@ -403,6 +405,7 @@ goto parse
 # the paired selector. Bits 7..11 track even explicit default values.
 choose:
 if accel != 3 goto ordinaryMode
+if memory > 3072 goto bad
 rc = seen & 3456
 if rc != 0 goto bad
 goto program
@@ -413,10 +416,18 @@ rc = load64 policy 24
 if rc != 0 goto bad
 # Never lose an explicit confinement limit, CPU request or device grant
 # by falling back to the software boot protocol, in either option order.
+# High memory requires the ordinary KVM slot, regardless of flag order.
+if memory > 3072 goto extended
 rc = seen & 1664
 if rc != 0 goto hardware
 rc = load64 policy 16
 if rc == 1 goto program
+goto hardware
+extended:
+rc = memory - 3072
+store64 policy rc 32
+memory = 3072
+goto hardware
 hardware:
 if accel == 1 goto bad
 accel = 2
@@ -490,6 +501,7 @@ string runQ18 "-device"
 string runQ19 "isa-debug-exit,iobase=0xf4,iosize=4"
 string runQ20 "-kernel"
 string runQ22 "-initrd"
+string runFeed "--input-bytes"
 
 proc runBuild memory kernel fd
 local cmd p acc cpu mem initrd digits

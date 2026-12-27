@@ -69,12 +69,34 @@ bad:
 return 0
 end
 
+# Only an ordinary private data leaf may be allocated above low RAM.
+# Depth zero is the explicit low-only sentinel for shared and pinned views.
+proc pgTakeDepth level
+local page
+if level != 1 goto low
+page = call pgTakeUser
+return page
+low:
+page = call pgTake
+return page
+end
+
+proc spJudge page mode level
+local ok
+if page < 0xffff800400000000 goto low
+if level != 1 goto fail
+if mode != 0 goto fail
+ok = call pgOwned page
+return ok
+low:
+ok = call spFrame page mode
+return ok
+fail:
+return 0
+end
+
 proc spPut page
-local pool head
-pool = addr pgPool
-head = load64 pool
-store64 page head
-store64 pool page
+call pgGive page
 return 0
 end
 
@@ -127,7 +149,7 @@ flags = bits & 0x10000000000402
 if flags != Pte_file_mask goto fail
 child = bits & Pte_frame_mask
 child = child + spBase
-ok = call spFrame child 1
+ok = call spJudge child 1 0
 if ok == 0 goto fail
 # Transfer a pinned view by value. No writable reference survives;
 # mprotect must detach borrowed frames on upgrade.
@@ -145,7 +167,7 @@ if flags != 0x8070000000000000 goto fail
 registered:
 child = bits & Pte_frame_mask
 child = child + spBase
-ok = call spFrame child 0
+ok = call spJudge child 0 0
 if ok == 0 goto fail
 if dst == 0 goto unref
 slot = dst + off
@@ -173,7 +195,7 @@ backed:
 child = bits & Pte_frame_mask
 child = child + spBase
 flags = fresh << 1
-ok = call spFrame child flags
+ok = call spJudge child flags level
 if ok == 0 goto fail
 copy = 0
 if dst != 0 goto allocate
@@ -184,10 +206,10 @@ flags = flags + spBase
 if child == flags goto fail
 goto visit
 allocate:
-copy = call pgTake
+copy = call pgTakeDepth level
 if copy == 0 goto fail
 if copy == child goto fail
-ok = call spFrame copy 0
+ok = call spJudge copy 0 level
 if ok == 0 goto fail
 flags = bits & spFlags
 if fresh == 0 goto link

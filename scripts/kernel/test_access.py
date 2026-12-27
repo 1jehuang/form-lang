@@ -189,12 +189,12 @@ class AccessImage(unittest.TestCase):
 
         original = self.elf.read_bytes()
         # ELF32 e_entry, then executable PT_LOAD p_filesz.
-        for offset in (None, 24, 52 + 32 + 16):
+        for offset in (None, 24, 52 + 32 + 16, 52 + 3 * 32 + 20):
             with self.subTest(offset=offset):
                 data = bytearray(original)
                 if offset is not None:
                     data[offset] ^= 1
-                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '507992'],
+                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '512088'],
                                                input=data, timeout=10)
                 proof = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
                 (self.root / 'ElfPayload.form').write_text(proof)

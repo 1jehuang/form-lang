@@ -1,65 +1,4 @@
-import Words
-import Logic
-
-def P_kCredential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (owner : (V -> R) -> R) (arena : V) : R :=
-  let single := owner ret;
-  read64 arena (lit 0x30) (fun (mode : V) =>
-    eq mode (lit 0x1) (ret (lit 0x2711)) (
-    eq mode (lit 0x0) (read64 arena (lit 0x48) (fun (boot : V) =>
-      eq boot (lit 0x1) (ret (lit 0x0)) single)) single))
-
-# The control word is supplied by the loader. The checked archive path
-# alone sets the independent initramfs word. A paired worker does not read it.
-def CredEq (V : Type1) (x y : V) : Prop := forall (Q : V -> Prop), Q x -> Q y
-
-def CredentialLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (owner : (V -> R) -> R) (arena mode boot : V) (P : R -> Prop)
-    (load : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x30) k))
-    (initrd : forall (k : V -> R), P (k boot) -> P (read64 arena (lit 0x48) k))
-    (branch : forall (x y : V) (a b : R),
-      (CredEq V x y -> P a) -> (Not (CredEq V x y) -> P b) -> P (eq x y a b))
-    (worker : CredEq V mode (lit 0x1) -> P (ret (lit 0x2711)))
-    (other : Not (CredEq V mode (lit 0x1)) -> Not (CredEq V mode (lit 0x0)) -> P (owner ret))
-    (single : CredEq V mode (lit 0x0) -> Not (CredEq V boot (lit 0x1)) -> P (owner ret))
-    (root : CredEq V mode (lit 0x0) -> CredEq V boot (lit 0x1) -> P (ret (lit 0x0))),
-  P (P_kCredential V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64 owner arena)
-
-theorem CredentialChecked : CredentialLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (owner : (V -> R) -> R) (arena mode boot : V) (P : R -> Prop)
-    (load : forall (k : V -> R), P (k mode) -> P (read64 arena (lit 0x30) k))
-    (initrd : forall (k : V -> R), P (k boot) -> P (read64 arena (lit 0x48) k))
-    (branch : forall (x y : V) (a b : R),
-      (CredEq V x y -> P a) -> (Not (CredEq V x y) -> P b) -> P (eq x y a b))
-    (worker : CredEq V mode (lit 0x1) -> P (ret (lit 0x2711)))
-    (other : Not (CredEq V mode (lit 0x1)) -> Not (CredEq V mode (lit 0x0)) -> P (owner ret))
-    (single : CredEq V mode (lit 0x0) -> Not (CredEq V boot (lit 0x1)) -> P (owner ret))
-    (root : CredEq V mode (lit 0x0) -> CredEq V boot (lit 0x1) -> P (ret (lit 0x0))) =>
-  let z := lit 0x0;
-  let one := lit 0x1;
-  let paired := ret (lit 0x2711);
-  let job := owner ret;
-  let check := fun (x : V) => eq x one (ret z) job;
-  let normal := read64 arena (lit 0x48) check;
-  load (fun (m : V) => eq m one paired (eq m z normal job))
-    (branch mode one paired (eq mode z normal job) worker
-      (fun (unpaired : Not (CredEq V mode one)) =>
-       branch mode z normal job (fun (ordinary : CredEq V mode z) =>
-         initrd check (branch boot one (ret z) job (root ordinary) (single ordinary)))
-        (other unpaired)))
+import CredentialFlow
 
 # identityTask
 def PIT2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -122,7 +61,7 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -159,7 +98,9 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let secure := read64 frame (lit 0x58) (fun (c : V) =>
       read64 frame (lit 0x28) (fun (d : V) =>
       read64 frame (lit 0x38) (fun (e : V) => security ident b c d e ret)));
-    let control := eq ident (lit 0x7) done (eq ident (lit 0x1b) done (lt size ident secure names));
+    let legacy := eq ident (lit 0x7) done (eq ident (lit 0x1b) done (lt size ident secure names));
+    let pdeath := death ident b ret;
+    let control := eq ident one pdeath (eq ident (lit 0x2) pdeath legacy);
     let dispatch := fun (number : W64) (result rest : R) => eq nr (lit number) result rest;
     let policy := read64 frame (lit 0x58) (fun (c : V) => abi nr ident who (band c mask) ret);
     let extra := dispatch 0x87 policy (dispatch 0xfb policy
@@ -188,7 +129,7 @@ def JICj (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -233,7 +174,7 @@ def JICl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -260,7 +201,7 @@ def JICs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -695,7 +636,7 @@ def RI (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -714,7 +655,7 @@ def RV (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -728,7 +669,7 @@ def RG (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -754,7 +695,7 @@ def LRI2 : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -768,7 +709,7 @@ def LRI2 : Prop :=
     (third : forall (k : V -> R), (forall (p : V), P (k p)) -> P (read64 frame (lit 0x58) k)),
   P (RI V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    abi caps group security request task
+    abi caps death group security request task
     (fun (k : V -> R) => k owner) copy clear current user job lookup scan ids previous priority frame a b)
 
 theorem ResIds : LRI2 :=
@@ -778,7 +719,7 @@ theorem ResIds : LRI2 :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -802,7 +743,7 @@ def LPI : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -811,7 +752,7 @@ def LPI : Prop :=
   forall (old : P (ret owner)),
   P (RV V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    abi caps group security request task
+    abi caps death group security request task
     (fun (k : V -> R) => k owner) copy clear current user job lookup scan ids previous priority nr)
 
 theorem PrevId : LPI :=
@@ -821,7 +762,7 @@ theorem PrevId : LPI :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -839,7 +780,7 @@ def LGN : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
@@ -855,7 +796,7 @@ def LGN : Prop :=
   forall (policy : P (lt (lit 0x2) ident (ret (wrap z (lit 0x16))) (eq selected z nice resolve))),
   P (RG V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    abi caps group security request task
+    abi caps death group security request task
     (fun (k : V -> R) => k owner) copy clear current user job lookup scan ids previous priority ident b)
 
 theorem GetNice : LGN :=
@@ -865,7 +806,7 @@ theorem GetNice : LGN :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (abi : V -> V -> V -> V -> (V -> R) -> R)
-    (caps : V -> V -> V -> (V -> R) -> R) (group : V -> V -> (V -> R) -> R)
+    (caps : V -> V -> V -> (V -> R) -> R) (death group : V -> V -> (V -> R) -> R)
     (security : V -> V -> V -> V -> V -> (V -> R) -> R)
     (request : V -> V -> V -> (V -> R) -> R) (task : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)

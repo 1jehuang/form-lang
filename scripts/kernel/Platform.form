@@ -1,8 +1,6 @@
 import FileLimitLaw
 import PinLimitFlow
 import CoreLimitLaw
-import SchedulerLaw
-import Capacity
 import PlatformFlow
 import Samples
 
@@ -46,7 +44,7 @@ end
 # All visible tasks have the same credentials. A requested mask may
 # include offline bits, but must not remove any online CPU.
 proc platformPin id size ptr
-local n ok bits count err
+local n ok bits count mask err
 n = size & 0xffffffff
 if n == 0 goto invalid
 if n <= 8 goto check
@@ -54,19 +52,22 @@ n = 8
 check:
 ok = call userOk ptr n 0
 if ok == 0 goto fault
+if n == 1 goto byteMask
+bits = load16 ptr
+goto target
+byteMask:
 bits = load8 ptr
+target:
 ok = call identityTask id
 if ok == 0 goto missing
 count = call cpuCount
-if count == 2 goto dualMask
-if count != 1 goto unsupported
-bits = bits & 1
+if count == 0 goto unsupported
+if count > 16 goto unsupported
+mask = 1 << count
+mask = mask - 1
+bits = bits & mask
 if bits == 0 goto invalid
-return 0
-dualMask:
-bits = bits & 3
-if bits == 0 goto invalid
-if bits != 3 goto unsupported
+if bits != mask goto unsupported
 return 0
 missing:
 err = 0 -% 3
@@ -507,9 +508,9 @@ call kZero a 112
 ticks = call kTicks
 seconds = ticks / 100
 store64 a seconds
-value = call kMemory
+value = call kMemoryAll
 store64 a value 32
-value = call kAvailable
+value = call kAvailableAll
 store64 a value 40
 store16 a 1 80
 store32 a 1 104
@@ -529,11 +530,11 @@ ok = call userOk c 8 1
 if ok == 0 goto fault
 reportMask:
 value = call cpuCount
-if value == 2 goto dual
-store64 c 1
-return 8
-dual:
-store64 c 3
+if value == 0 goto unsupported
+if value > 16 goto unsupported
+value = 1 << value
+value = value - 1
+store64 c value
 return 8
 unix:
 seconds = call wallSeconds

@@ -1,0 +1,102 @@
+import Words
+
+def RamFill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (large : V -> V -> V -> V -> R) (small : V -> V -> V -> R)
+    (tables pt limit : V) : R :=
+  large pt limit tables (lit 0x400000000)
+
+def RamLarge (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (large : V -> V -> V -> V -> R) (small : V -> V -> V -> R)
+    (pt limit dst phys : V) : R :=
+  let z := lit 0x0;
+  let next := plus phys (lit 0x200000);
+  let last := bor (sat pt (lit 0xffff800000000000)) (lit 0x8000000000000003);
+  let tail := eq (plus phys (lit 0x100000)) limit
+    (write64 dst z last (small limit pt phys)) (ret z);
+  let advance := lt next limit (large pt limit (plus dst (lit 0x8)) next) (ret (lit 0x1));
+  lt limit next tail (write64 dst z (bor phys (lit 0x8000000000000083)) advance)
+
+def RamSmall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (large : V -> V -> V -> V -> R) (small : V -> V -> V -> R)
+    (limit dst phys : V) : R :=
+  let next := plus phys (lit 0x1000);
+  write64 dst (lit 0x0) (bor phys (lit 0x8000000000000003))
+    (lt next limit (small limit (plus dst (lit 0x8)) next) (ret (lit 0x1)))
+
+def RamMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (root : (V -> R) -> R)
+    (vacant : V -> V -> (V -> R) -> R) (fill table : V -> V -> V -> (V -> R) -> R)
+    (link : V -> V -> V -> R)
+    (mib limit : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let low := lit 0x400000;
+  let dirs := shr (plus mib (lit 0x3ff)) (lit 0xa);
+  let bytes := shl (plus dirs (band mib one)) (lit 0xc);
+  let publish := fun (slots tables : V) => link slots (sat tables (lit 0xffff800000000000))
+    (plus slots (shl dirs (lit 0x3)));
+  let prepare := fun (slots tables : V) =>
+    lt tables (lit 0xffff800000400000) no (lt (sat (lit 0xffff8000c0000000) bytes) tables no
+      (eq (band tables (lit 0xfff)) z (fill tables (plus tables (shl dirs (lit 0xc))) limit
+        (fun (ok : V) => eq ok one (publish slots tables) no)) no));
+  let check := fun (slots : V) => vacant slots dirs (fun (ok : V) =>
+    eq ok one (alloc bytes (prepare slots)) no);
+  let walk := root (fun (raw : V) => table (band raw (lit 0xfffffffffffff000)) z low (fun (top : V) =>
+    eq top z no (read64 top (lit 0x800) (fun (entry : V) => table entry (lit 0x3) low
+      (fun (high : V) => eq high z no (check (plus high (lit 0x80))))))));
+  eq mib z no (lt (lit 0xb400) mib no
+    (eq (plus (shl mib (lit 0x14)) (lit 0x400000000)) limit walk no))
+
+def RamLink (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (root : (V -> R) -> R)
+    (vacant : V -> V -> (V -> R) -> R) (fill table : V -> V -> V -> (V -> R) -> R)
+    (link : V -> V -> V -> R)
+    (slots phys stop : V) : R :=
+  let next := plus slots (lit 0x8);
+  write64 slots (lit 0x0) (bor phys (lit 0x8000000000000003))
+    (lt next stop (link next (plus phys (lit 0x1000)) stop) (ret (lit 0x1)))
+
+def RamInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (mapRam : V -> V -> (V -> R) -> R)
+    (burst state pool : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret one;
+  let fail := ret z;
+  let info := lit 0xffff800000009228;
+  let start := lit 0x400000000;
+  let publish := fun (limit : V) => flush (fun (ignored : V) =>
+    write64 pool (lit 0x10) start (write64 pool (lit 0x18) limit done));
+  let install := fun (mib : V) =>
+    let limit := plus (shl mib (lit 0x14)) start;
+    eq mib z fail (lt (lit 0xb400) mib fail
+      (mapRam mib limit (fun (ok : V) => eq ok one (publish limit) fail)));
+  read8 burst z (fun (enabled : V) => eq enabled one
+    (read64 state (lit 0x30) (fun (paired : V) => eq paired z
+      (read64 info z (fun (tag : V) => eq tag (lit 0x31304d4152484748)
+        (read64 info (lit 0x8) install) done)) done)) done)

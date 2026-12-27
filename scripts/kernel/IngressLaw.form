@@ -1,0 +1,281 @@
+import IngressFlow
+
+# These are trace rules over the exact plans used by the monitor. Instantiate
+# comparisons with honest unsigned branches and loads with disjoint stable
+# monitor memory. No grant is inferred from a guest-supplied fd or pointer.
+# In pipe mode the label at +0 is immutable after CLI parsing. This union
+# does not alias the paired port ABI or the ordinary TCP socket table.
+def IgVoid : Prop := forall (P : Prop), P
+
+def IngressIssueLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n : V)
+    (S : R -> Prop) (E L : V -> V -> Prop),
+  let z := lit 0x0;
+  let marker := lit 0xffffffff;
+  let bad := ret z;
+  let cap := lit 0x40000000;
+  let issue := write64 p (lit 0x8) n (write64 p (lit 0x10) z (write32 p z marker (ret (lit 0x1))));
+  forall (zero : forall (r : R), ((E n z -> IgVoid) -> S r) -> S (eq n z bad r))
+    (upper : forall (r : R), ((L cap n -> IgVoid) -> S r) -> S (lt cap n bad r))
+    (load : forall (k : V -> R), (forall (tag : V), S (k tag)) -> S (read32 p z k))
+    (empty : forall (tag : V) (r : R), (E tag z -> S r) -> S (eq tag z r bad))
+    (publish : forall (tag : V), (E n z -> IgVoid) -> (L cap n -> IgVoid) -> E tag z -> S issue),
+  S (Plan_ngPipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 p n)
+
+theorem IngressIssueChecked : IngressIssueLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n : V)
+    (S : R -> Prop) (E L : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let marker := lit 0xffffffff;
+  let bad := ret z;
+  let cap := lit 0x40000000;
+  let issue := write64 p (lit 0x8) n (write64 p (lit 0x10) z (write32 p z marker (ret (lit 0x1))));
+  fun (zero : forall (r : R), ((E n z -> IgVoid) -> S r) -> S (eq n z bad r))
+    (upper : forall (r : R), ((L cap n -> IgVoid) -> S r) -> S (lt cap n bad r))
+    (load : forall (k : V -> R), (forall (tag : V), S (k tag)) -> S (read32 p z k))
+    (empty : forall (tag : V) (r : R), (E tag z -> S r) -> S (eq tag z r bad))
+    (publish : forall (tag : V), (E n z -> IgVoid) -> (L cap n -> IgVoid) -> E tag z -> S issue) =>
+  let test := fun (tag : V) => eq tag z issue bad;
+  zero (lt cap n bad (read32 p z test)) (fun (nz : E n z -> IgVoid) =>
+    upper (read32 p z test) (fun (fits : L cap n -> IgVoid) =>
+      load test (fun (tag : V) => empty tag issue (publish tag nz fits))))
+
+def IngressExcludeLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allow : V -> (V -> R) -> R) (p text : V)
+    (S : R -> Prop) (E : V -> V -> Prop),
+  let z := lit 0x0;
+  let marker := lit 0xffffffff;
+  let regular := allow text (fun (rc : V) => ret rc);
+  forall (load : forall (k : V -> R), (forall (tag : V), S (k tag)) -> S (read32 p z k))
+    (ifFree : forall (tag : V) (r : R), ((E tag marker -> IgVoid) -> S r) -> S (eq tag marker (ret z) r))
+    (tcpOnly : forall (tag : V), (E tag marker -> IgVoid) -> S regular),
+  S (Plan_ngAdd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 allow p text)
+
+theorem IngressExcludeChecked : IngressExcludeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (allow : V -> (V -> R) -> R) (p text : V)
+    (S : R -> Prop) (E : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let marker := lit 0xffffffff;
+  let regular := allow text (fun (rc : V) => ret rc);
+  fun (load : forall (k : V -> R), (forall (tag : V), S (k tag)) -> S (read32 p z k))
+    (ifFree : forall (tag : V) (r : R), ((E tag marker -> IgVoid) -> S r) -> S (eq tag marker (ret z) r))
+    (tcpOnly : forall (tag : V), (E tag marker -> IgVoid) -> S regular) =>
+  load (fun (tag : V) => eq tag marker (ret z) regular)
+    (fun (tag : V) => ifFree tag regular (tcpOnly tag))
+
+def IngressRouteLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tcp pipe : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (p op a b n buf : V)
+    (S : R -> Prop) (E : V -> V -> Prop),
+  let z := lit 0x0;
+  let marker := lit 0xffffffff;
+  let give := fun (rc : V) => ret rc;
+  let channel := pipe op a b n buf give;
+  let socket := tcp op a b n buf give;
+  forall (load : forall (k : V -> R), (forall (tag : V), S (k tag)) -> S (read32 p z k))
+    (choose : forall (tag : V) (l r : R), (E tag marker -> S l) -> ((E tag marker -> IgVoid) -> S r) ->
+      S (eq tag marker l r))
+    (pipeOnly : forall (tag : V), E tag marker -> S channel)
+    (tcpOnly : forall (tag : V), (E tag marker -> IgVoid) -> S socket),
+  S (Plan_ngRoute V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 tcp pipe p op a b n buf)
+
+theorem IngressRouteChecked : IngressRouteLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tcp pipe : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (p op a b n buf : V)
+    (S : R -> Prop) (E : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let marker := lit 0xffffffff;
+  let give := fun (rc : V) => ret rc;
+  let channel := pipe op a b n buf give;
+  let socket := tcp op a b n buf give;
+  fun (load : forall (k : V -> R), (forall (tag : V), S (k tag)) -> S (read32 p z k))
+    (choose : forall (tag : V) (l r : R), (E tag marker -> S l) -> ((E tag marker -> IgVoid) -> S r) ->
+      S (eq tag marker l r))
+    (pipeOnly : forall (tag : V), E tag marker -> S channel)
+    (tcpOnly : forall (tag : V), (E tag marker -> IgVoid) -> S socket) =>
+  load (fun (tag : V) => eq tag marker channel socket)
+    (fun (tag : V) => choose tag channel socket (pipeOnly tag) (tcpOnly tag))
+
+# The two checks must both finish before publishing the sole handle. Linux
+# AMD64 syscall and struct stat semantics, a private, stable fd 0 and a
+# serialized sole reader are external preconditions. No F_SETFL or open.
+
+def IngressDescriptorLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (info p : V)
+    (S : R -> Prop) (E L : V -> V -> Prop),
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x65));
+  let publish := write64 p (lit 0x10) (lit 0x1) (ret (lit 0x1));
+  let max := lit 0x7fffffff;
+  forall (get : forall (k : V -> R), (forall (flags : V), S (k flags)) -> S (sys z (lit 0x3) z z (lit 0x48) k))
+    (ok : forall (f : V) (r : R), ((L max f -> IgVoid) -> S r) -> S (lt max f bad r))
+    (test : forall (x y : V) (r : R), (E x y -> S r) -> S (eq x y r bad))
+    (stat : forall (k : V -> R), (forall (rc : V), S (k rc)) -> S (sys z info z z (lit 0x5) k))
+    (load : forall (k : V -> R), (forall (mode : V), S (k mode)) -> S (read32 info (lit 0x18) k))
+    (accept : forall (f rc v : V), (L max f -> IgVoid) -> E (band f (lit 0x803)) (lit 0x800) ->
+      E rc z -> E (band v (lit 0xf000)) (lit 0x1000) -> S publish),
+  S (Plan_ngOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 sys info p)
+
+theorem IngressDescriptorChecked : IngressDescriptorLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (info p : V)
+    (S : R -> Prop) (E L : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x65));
+  let publish := write64 p (lit 0x10) (lit 0x1) (ret (lit 0x1));
+  let max := lit 0x7fffffff;
+  fun (get : forall (k : V -> R), (forall (flags : V), S (k flags)) -> S (sys z (lit 0x3) z z (lit 0x48) k))
+    (ok : forall (f : V) (r : R), ((L max f -> IgVoid) -> S r) -> S (lt max f bad r))
+    (test : forall (x y : V) (r : R), (E x y -> S r) -> S (eq x y r bad))
+    (stat : forall (k : V -> R), (forall (rc : V), S (k rc)) -> S (sys z info z z (lit 0x5) k))
+    (load : forall (k : V -> R), (forall (mode : V), S (k mode)) -> S (read32 info (lit 0x18) k))
+    (accept : forall (f rc v : V), (L max f -> IgVoid) -> E (band f (lit 0x803)) (lit 0x800) ->
+      E rc z -> E (band v (lit 0xf000)) (lit 0x1000) -> S publish) =>
+  let check := fun (v : V) => eq (band v (lit 0xf000)) (lit 0x1000) publish bad;
+  let mode := read32 info (lit 0x18) check;
+  let result := fun (rc : V) => eq rc z mode bad;
+  let inspect := sys z info z z (lit 0x5) result;
+  let access := fun (f : V) => eq (band f (lit 0x803)) (lit 0x800) inspect bad;
+  get (fun (f : V) => lt max f bad (access f)) (fun (f : V) =>
+    ok f (access f) (fun (valid : L max f -> IgVoid) =>
+      test (band f (lit 0x803)) (lit 0x800) inspect (fun (flags : E (band f (lit 0x803)) (lit 0x800)) =>
+        stat result (fun (rc : V) => test rc z mode (fun (done : E rc z) =>
+          load check (fun (v : V) => test (band v (lit 0xf000)) (lit 0x1000) publish
+            (accept f rc v valid flags done)))))))
+
+# Attaching and consuming are distinct privileges. The held state s seen
+# in this one serialized call indexes every allowed branch. No syscall
+# primitive is available to the dispatch except through the three named
+# callees: checked descriptor, clamped read and fixed zero-time poll.
+
+def IngressHandleLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (open : V -> (V -> R) -> R)
+    (take : V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> (V -> R) -> R)
+    (p op a b n buf : V)
+    (Start : R -> Prop) (S : V -> R -> Prop) (E : V -> V -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let give := fun (rc : V) => ret rc;
+  let denied := ret (wrap z (lit 0x65));
+  let stale := ret (wrap z (lit 0x9));
+  let bad := ret (wrap z (lit 0x16));
+  let ip := lit 0x200007f;
+  let close := write64 p (lit 0x10) (lit 0x2) (ret z);
+  forall (load : forall (k : V -> R), (forall (s : V), S s (k s)) -> Start (read64 p (lit 0x10) k))
+    (test : forall (s x y : V) (t f : R), (E x y -> S s t) -> S s f -> S s (eq x y t f))
+    (deny : forall (s : V), S s denied)
+    (expired : forall (s : V), S s stale)
+    (invalid : forall (s : V), S s bad)
+    (connect : forall (s : V), E op (lit 0x10) -> E s z -> E n z -> E a ip -> E b one ->
+      S s (open p give))
+    (read : forall (s : V), E s one -> E a one -> E b z -> E op (lit 0x12) -> S s (take n buf give))
+    (retire : forall (s : V), E s one -> E a one -> E b z -> E n z -> E op (lit 0x15) -> S s close)
+    (budget : forall (s : V) (k : V -> R), (forall (m : V), S s (k m)) -> S s (read64 p (lit 0x8) k))
+    (end : forall (s m : V), E s one -> E a one -> E b z -> E n z -> E op (lit 0x13) -> E m z -> S s (ret one))
+    (watch : forall (s : V), E s one -> E a one -> E b z -> E n z -> E op (lit 0x13) ->
+      S s (poll z one z give)),
+  Start (Plan_ngFeed V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 open take poll p op a b n buf)
+
+theorem IngressHandleChecked : IngressHandleLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (open : V -> (V -> R) -> R)
+    (take : V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> (V -> R) -> R)
+    (p op a b n buf : V)
+    (Start : R -> Prop) (S : V -> R -> Prop) (E : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let give := fun (rc : V) => ret rc;
+  let denied := ret (wrap z (lit 0x65));
+  let stale := ret (wrap z (lit 0x9));
+  let bad := ret (wrap z (lit 0x16));
+  let ip := lit 0x200007f;
+  let close := write64 p (lit 0x10) (lit 0x2) (ret z);
+  fun (load : forall (k : V -> R), (forall (s : V), S s (k s)) -> Start (read64 p (lit 0x10) k))
+    (test : forall (s x y : V) (t f : R), (E x y -> S s t) -> S s f -> S s (eq x y t f))
+    (deny : forall (s : V), S s denied)
+    (expired : forall (s : V), S s stale)
+    (invalid : forall (s : V), S s bad)
+    (connect : forall (s : V), E op (lit 0x10) -> E s z -> E n z -> E a ip -> E b one ->
+      S s (open p give))
+    (read : forall (s : V), E s one -> E a one -> E b z -> E op (lit 0x12) -> S s (take n buf give))
+    (retire : forall (s : V), E s one -> E a one -> E b z -> E n z -> E op (lit 0x15) -> S s close)
+    (budget : forall (s : V) (k : V -> R), (forall (m : V), S s (k m)) -> S s (read64 p (lit 0x8) k))
+    (end : forall (s m : V), E s one -> E a one -> E b z -> E n z -> E op (lit 0x13) -> E m z -> S s (ret one))
+    (watch : forall (s : V), E s one -> E a one -> E b z -> E n z -> E op (lit 0x13) ->
+      S s (poll z one z give)) =>
+  let bind := eq b one (open p give) denied;
+  let pair := eq a ip bind denied;
+  let request := eq n z pair denied;
+  let mayOpen := fun (s : V) (c : E op (lit 0x10)) => test s s z request denied (fun (u : E s z) =>
+    test s n z pair denied (fun (small : E n z) => test s a ip bind denied (fun (addr : E a ip) =>
+      test s b one (open p give) denied (connect s c u small addr) (deny s)) (deny s)) (deny s)) (deny s);
+  let observed := fun (m : V) => eq m z (ret one) (poll z one z give);
+  let ready := read64 p (lit 0x8) observed;
+  let query := eq op (lit 0x13) ready bad;
+  let act := eq op (lit 0x15) close query;
+  let control := eq n z act bad;
+  let transfer := eq op (lit 0x12) (take n buf give) control;
+  let usage := eq b z transfer bad;
+  let active := fun (s : V) (live : E s one) (h : E a one) (clear : E b z) =>
+    test s op (lit 0x12) (take n buf give) control (read s live h clear)
+      (test s n z act bad (fun (none : E n z) => test s op (lit 0x15) close query (retire s live h clear none)
+        (test s op (lit 0x13) ready bad (fun (q : E op (lit 0x13)) =>
+          budget s observed (fun (m : V) => test s m z (ret one) (poll z one z give)
+            (end s m live h clear none q) (watch s live h clear none q))) (invalid s))) (invalid s));
+  let use := eq a one usage stale;
+  let step := fun (s : V) => eq op (lit 0x10) (eq s z request denied) (eq s one use stale);
+  load step (fun (s : V) => test s op (lit 0x10) (eq s z request denied) (eq s one use stale) (mayOpen s)
+    (test s s one use stale (fun (live : E s one) => test s a one usage stale (fun (h : E a one) =>
+      test s b z transfer bad (active s live h) (invalid s)) (expired s)) (expired s)))

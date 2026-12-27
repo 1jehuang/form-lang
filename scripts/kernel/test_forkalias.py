@@ -32,7 +32,7 @@ class ForkAlias(unittest.TestCase):
         cases = [
             ('Alias', 'shareRef bits 1', 'shareRef bits 0', 'refOp bits (lit 0x1) doneRef', 'refOp bits z doneRef'),
             ('Alias', 'shareRef bits 0', 'shareRef bits 1', 'refOp bits z doneRef', 'refOp bits (lit 0x1) doneRef'),
-            ('Alias', 'spFrame child 0', 'spFrame child 1', mode, mode[:-1] + '(lit 0x1)'),
+            ('Alias', 'spJudge child 0 0', 'spJudge child 1 0', mode, mode[:-1] + '(lit 0x1)'),
             ('Alias', 'store64 slot bits\ncall shareRef', 'store64 slot child\ncall shareRef',
              'store target z bits (refOp', 'store target z (plus phys (lit 0xffff800000000000)) (refOp'),
         ]

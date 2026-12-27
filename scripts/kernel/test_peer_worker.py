@@ -36,11 +36,19 @@ class PeerWorker(unittest.TestCase):
                                source.name, 'frame', check=False)
 
         for name, old, new in (
-            ('peerThread', '0xfee01000', '0xfee00000'),
+            ('peerSlot', 'id > 15', 'id > 16'),
+            ('peerSlot', 'off * 66688', 'off * 65648'),
+            ('peerThread', 'r = id << 12', 'r = id << 11'),
+            ('peerThread', 'r | 0xfee00000', 'r | 0xfed00000'),
+            ('peerThread', 'stack = p + 66688', 'stack = p + 65648'),
+            ('peerThread', 'store64 birth p', 'store64 birth cpu'),
+            ('peerThread', 'done token 8 0 0', 'done token 8 0 1'),
+            ('peerLoop', 'p = addr peerBirth\np = load64 p', 'p = addr peerBirth\np = load64 p 8'),
             ('peerStart', 'store64 p 2', 'store64 p 1'),
             ('peerJoin', '0x4020aea5', '0x4020aea4'),
-            ('peerJoin', 'fd token 8 0 0', 'fd token 8 0 1'),
-            ('peerJoin', 'if r != 2 goto fail', 'if r != 1 goto fail'),
+            ('peerJoin', 'fd token 8 0 0\nif r != 8 goto fail\nr = load64 p 56',
+             'fd token 8 0 1\nif r != 8 goto fail\nr = load64 p 56'),
+            ('peerJoin', 'if r != 2 goto fail\nmsi = p + 72', 'if r != 1 goto fail\nmsi = p + 72'),
             ('peerRun', 'load32 run 8', 'load32 run 12'),
             ('peerRun_finish', 'store8 run 1 1', 'store8 run 0 1'),
             ('peerRun_finish', '0xfffffffffffffffc', '0'),
@@ -48,7 +56,8 @@ class PeerWorker(unittest.TestCase):
         ):
             with self.subTest(change=old):
                 profile.write_text(baseline)
-                source.write_text(original.replace(old, new, 1))
+                self.assertEqual(original.count(old), 1)
+                source.write_text(original.replace(old, new))
                 stale = check()
                 self.assertEqual(stale.returncode, 1)
                 pin = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n', stale.stderr)
@@ -77,13 +86,15 @@ class PeerWorker(unittest.TestCase):
             self.invoke(FORM, '--assembly', path.name, module + '.s', *flags)
             self.invoke('as', '-o', module + '.o', module + '.s')
         self.invoke('ld', '-o', 'probe', 'PeerWorker.o', 'HostFork.o', 'sys.o')
-        for mode in range(8):
+        for mode in range(9):
             with self.subTest(mode=mode):
                 self.invoke('./probe', *(['x'] * mode))
 
 
 HARNESS = '''
+space peerBirth 8
 space sample 8192
+space sibling 8192
 space scenario 8
 machine .globl _start
 machine _start:
@@ -99,17 +110,34 @@ local p v mode
 p = addr scenario
 mode = load64 p
 if fd == 111 goto cpu
+if fd == 113 goto secondary
 if fd != 112 goto bad
 if request != 0x4020aea5 goto bad
 v = load64 arg
+p = call peerSlot 1
+p = p + 72
+if arg != p goto high
 if v != 0xfee01000 goto bad
+goto vector
+high:
+if mode != 9 goto bad
+p = call peerSlot 15
+p = p + 72
+if arg != p goto bad
+if v != 0xfee0f000 goto bad
+vector:
 v = load64 arg 8
 if v != 32 goto bad
 if mode == 8 goto bad
 return 1
+secondary:
+if mode != 9 goto bad
+p = addr sibling
+goto run
 cpu:
-if request != 0xae80 goto bad
 p = addr sample
+run:
+if request != 0xae80 goto bad
 v = load8 p 1
 if v == 1 goto complete
 store32 p 2 8
@@ -137,19 +165,29 @@ return 0xffffffffffffffff
 end
 
 proc exercise mode
-local p r i
+local p r i first last other
 p = addr scenario
 store64 p mode
 p = addr sample
-r = call peerThread 111 p
+r = call peerSlot 0
+if r != 0 goto bad
+r = call peerSlot 16
+if r != 0 goto bad
+first = call peerSlot 1
+if first == 0 goto bad
+last = call peerSlot 15
+r = first + 933632
+if last != r goto bad
+r = call peerThread first 111 p 1
 if r != 1 goto bad
+if mode == 9 goto pair
 if mode == 2 goto early
 i = 0
 again:
-r = call peerStart
+r = call peerStart first
 if r != 1 goto bad
 if mode == 3 goto twice
-r = call peerJoin 112
+r = call peerJoin 112 first
 if mode != 1 goto rejected
 if r != 1 goto bad
 r = load8 p 1
@@ -159,11 +197,33 @@ r = load64 p 128
 if r != i goto bad
 if i < 4096 goto again
 return 0
+# Reuse peerBirth, then run both endpoint slots and join in reverse.
+pair:
+other = addr sibling
+r = call peerThread last 113 other 15
+if r != 1 goto bad
+i = 0
+round:
+r = call peerStart first
+if r != 1 goto bad
+r = call peerStart last
+if r != 1 goto bad
+r = call peerJoin 112 last
+if r != 1 goto bad
+r = call peerJoin 112 first
+if r != 1 goto bad
+i = i + 1
+r = load64 p 128
+if r != i goto bad
+r = load64 other 128
+if r != i goto bad
+if i < 64 goto round
+return 0
 early:
-r = call peerJoin 112
+r = call peerJoin 112 first
 goto rejected
 twice:
-r = call peerStart
+r = call peerStart first
 rejected:
 if r != 0 goto bad
 if mode == 8 goto ok

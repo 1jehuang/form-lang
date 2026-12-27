@@ -1,0 +1,126 @@
+import Words
+
+def P_pgRamPage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (page cursor : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  lt page (lit 0xffff800400000000) bad
+    (eq (band page (lit 0xfff)) z
+      (lt page (plus cursor (lit 0xffff800000000000)) (ret one) bad) bad)
+
+def P_pgRamLink (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (valid : V -> V -> (V -> R) -> R) (head cursor free : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  eq free z (eq head z (ret one) bad) (valid head cursor ret)
+
+def P_pgRamCheck (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (link : V -> V -> V -> (V -> R) -> R) (pool : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let base := lit 0x400000000;
+  read64 pool (lit 0x8) (fun (head : V) =>
+    read64 pool (lit 0x10) (fun (cursor : V) =>
+      read64 pool (lit 0x18) (fun (limit : V) =>
+        read64 pool (lit 0x20) (fun (free : V) =>
+          let disabled := eq head z (eq cursor z (eq free z (ret one) bad) bad) bad;
+          let accept := link head cursor free (fun (ok : V) => eq ok one (ret limit) bad);
+          let count := lt (sat cursor base) free bad accept;
+          let aligned := eq (band (bor cursor free) (lit 0xfff)) z count bad;
+          let bounds := lt cursor base bad (lt limit cursor bad aligned);
+          let grant := eq (band limit (lit 0xfffff)) z bounds bad;
+          eq limit z disabled (lt base limit (lt (lit 0xf40000000) limit bad grant) bad)))))
+
+def P_pgOwned (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (check : V -> (V -> R) -> R) (valid : V -> V -> (V -> R) -> R) (pool page : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  check pool (fun (limit : V) => lt one limit
+    (read64 pool (lit 0x10) (fun (cursor : V) => valid page cursor ret)) bad)
+
+def P_pgExtra (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (check : V -> (V -> R) -> R) (pool : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  check pool (fun (limit : V) => lt one limit (ret (sat limit (lit 0x400000000))) bad)
+
+def P_pgSpare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (check : V -> (V -> R) -> R) (pool : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  check pool (fun (limit : V) => lt one limit
+    (read64 pool (lit 0x10) (fun (cursor : V) =>
+      read64 pool (lit 0x20) (fun (free : V) => ret (plus (sat limit cursor) free)))) bad)
+
+def P_pgTakeUser (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (check : V -> (V -> R) -> R)
+    (link : V -> V -> V -> (V -> R) -> R) (take : (V -> R) -> R) (pool : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let size := lit 0x1000;
+  let low := take ret;
+  let clear := fun (frame : V) => zero frame size (fun (ignored : V) => ret frame);
+  check pool (fun (limit : V) => eq limit z bad (eq limit one low
+    (read64 pool (lit 0x10) (fun (cursor : V) =>
+      let fresh := eq cursor limit low
+        (store pool (lit 0x10) (plus cursor size) (clear (plus cursor (lit 0xffff800000000000))));
+      read64 pool (lit 0x8) (fun (frame : V) => eq frame z fresh
+        (read64 frame z (fun (next : V) => eq next frame bad
+          (read64 pool (lit 0x20) (fun (free : V) =>
+            let rest := sat free size;
+            link next cursor rest (fun (ok : V) => eq ok one
+              (store pool (lit 0x8) next (store pool (lit 0x20) rest (clear frame))) bad))))))))))
+
+def P_pgGive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (owned : V -> (V -> R) -> R) (pool page : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let low := read64 pool z (fun (head : V) => store page z head (store pool z page bad));
+  let high := owned page (fun (ok : V) => eq ok one
+    (read64 pool (lit 0x8) (fun (head : V) => eq page head bad
+      (read64 pool (lit 0x10) (fun (cursor : V) =>
+        read64 pool (lit 0x20) (fun (free : V) => lt free (sat cursor (lit 0x400000000))
+          (store page z head (store pool (lit 0x8) page
+            (store pool (lit 0x20) (plus free (lit 0x1000)) bad))) bad))))) bad);
+  lt page (lit 0xffff800000400000) bad (eq (band page (lit 0xfff)) z
+    (lt page (lit 0xffff8000c0000000) low high) bad)

@@ -1,9 +1,10 @@
+import DeviceLaw
 import TwinLaw
 import TwinOwner
 
 system implements Architecture
-# Private to the serialized supervisor. Zero owner means no outstanding AP.
-space twinState 16
+# Private to the serialized supervisor. Count, cursor, then fifteen task pointers.
+space twinState 136
 
 # Return the selected physical root, never a pointer to live kernel globals.
 proc twinCandidate t self
@@ -51,16 +52,19 @@ return 0
 end
 
 proc twinStart
-local p page x self i left t root
+local p page x self i left t root limit lane off slot
 p = addr twinState
 x = load64 p
 if x != 0 goto fail
 x = call cpuCount
 if x == 1 goto done
-if x != 2 goto fail
+if x == 0 goto fail
+if x > 16 goto fail
+limit = x - 1
 self = call taskSelf
 i = load64 p 8
 left = 256
+lane = 0
 scan:
 i = i + 1
 i = i & 255
@@ -68,31 +72,54 @@ t = call taskAt i
 root = call twinCandidate t self
 if root == 0 goto skip
 page = addr twinPage
+off = lane * 16384
+page = page + off
 store64 page root 8
 call twinSnapshot page t
 store64 p i 8
-store64 p t
-x = call twinDoor 1
+off = lane * 8
+slot = p + off
+store64 slot t 16
+lane = lane + 1
+store64 p lane
+x = call twinDoor 1 page
 if x != 1 goto fail
-done:
-return 0
+if lane == limit goto done
 skip:
 left = left - 1
 if left != 0 goto scan
+done:
 return 0
 fail:
 call kHalt 125
 return 0
 end
 
+# No task state is restored until every active lane has acknowledged.
 proc twinJoin
-local p page t x action
+local p page t x action n lane off slot
 p = addr twinState
-t = load64 p
-if t == 0 goto done
-x = call twinDoor 2
-if x != 1 goto fail
+n = load64 p
+if n == 0 goto done
+if n > 15 goto fail
+lane = 0
+waitAll:
 page = addr twinPage
+off = lane * 16384
+page = page + off
+x = call twinDoor 2 page
+if x != 1 goto fail
+lane = lane + 1
+if lane != n goto waitAll
+lane = 0
+applyAll:
+page = addr twinPage
+off = lane * 16384
+page = page + off
+off = lane * 8
+slot = p + off
+t = load64 slot 16
+if t == 0 goto fail
 action = load64 page 16
 if action > 2 goto fail
 call twinSnapshot t page
@@ -101,6 +128,9 @@ x = load64 page 24
 store64 t x 440
 store64 t 7
 release:
+store64 slot 0 16
+lane = lane + 1
+if lane != n goto applyAll
 store64 p 0
 done:
 return 0

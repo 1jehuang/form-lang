@@ -359,7 +359,9 @@ class Admission(unittest.TestCase):
             ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
              '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
             ('BankMapFlow', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
-            ('BankMapFlow', '(lit 0x23a000) (plus ram start)', '(lit 0x23a000) (plus ram z)', None),
+            ('BankMapFlow', '(lit 0x239000) (plus ram start)', '(lit 0x23a000) (plus ram start)', None),
+            ('BankMapFlow', 'let split := lit 0x17c000;', 'let split := lit 0x17b000;', None),
+            ('BankMapFlow', '(lit 0x239000) (plus ram start)', '(lit 0x239000) (plus ram z)', None),
         ]:
             with self.subTest(mutation=new):
                 src = self.fresh() / 'src'
@@ -414,8 +416,9 @@ class Admission(unittest.TestCase):
         # Every stage of the owner exchange and reset is checked in both runs.
         for module, law, edits in [
             ('BankCpuFlow.form', 'bankExchangePair', [
-                ('(check (lit 0x17d000) load)', '(fun (v : V) => load)'),
-                ('(check (lit 0x17d000) load)', '(check (lit 0x16f000) load)'),
+                ('(check (lit 0x17e000) load)', '(check (lit 0x17d000) load)'),
+                ('(check (lit 0x17e000) load)', '(fun (v : V) => load)'),
+                ('(check (lit 0x17e000) load)', '(check (lit 0x16f000) load)'),
                 ('(switch (lit 0x18) segA segB one)', '(switch (lit 0x18) segB segA one)'),
                 ('(switch (lit 0x10) segB segA z)', '(switch (lit 0x10) segB segA one)'),
                 ('(check z publish)', '(check one publish)'),
@@ -588,8 +591,10 @@ class Admission(unittest.TestCase):
         turn, service = 'BankTurnGoal.form', 'BankTurnService.form'
         volume = ('(same cmd (lit 0xf1200000) -> BVCWorld V S lit plus (bxGet V S plus view) '
                   '(bxPut V S plus poke) disk same less mine other stable volA volB who '
-                  '(plus base (lit 0x2f6000))) -> ')
+                  '(plus base (lit 0x32f000))) -> ')
         for name, source, old, new, root, law in [
+            ('pre-high device', plan, '(lit bankDeviceOffset)', '(lit 0x32e000)', runs, 'bhRoute'),
+            ('pre-SMP device', plan, '(lit bankDeviceOffset)', '(lit 0x2f6000)', runs, 'bhRoute'),
             ('relocated', plan, '(lit bankDeviceOffset)', '(lit 0x2e8000)', runs, 'bhRoute'),
             ('record', plan, '(plus base (lit bankDeviceOffset))', 'base', runs, 'bhRoute'),
             ('account', plan, '(volume owner (plus', '(volume base (plus', runs, 'bhRoute'),
@@ -649,6 +654,21 @@ class Admission(unittest.TestCase):
                 run(src, self.compiler, '--check', source)
                 run(src, self.compiler, '--check', root,
                     bad=f'declaration {law} failed type checking')
+
+    def test_running_accounts_reject_stale_device_records(self):
+        # mdAskLit keeps bits 0..6 and 15. Both 0x32e000 and 0x2e8000
+        # alias 0x32f000 in this quotient. Pin the complete addresses at
+        # the premise, implementation and both model sites independently.
+        for source, prefix, count in [
+            ('BankAcceptGoal', 'APRecord V lit same less val (plus base (lit ', 1),
+            ('BankAcceptRoot', 'let box := plus base (lit ', 1),
+            ('ModelAccept', 'val (mdPlus (mdAskLit 0x0) (mdAskLit ', 2),
+        ]:
+            with self.subTest(source=source):
+                text = (self.src / (source + '.form')).read_text()
+                self.assertEqual(text.count(prefix + '0x32f000)'), count)
+                for stale in ('0x32e000', '0x2f6000', '0x2e8000'):
+                    self.assertNotIn(prefix + stale + ')', text)
 
     def test_running_accounts_answer_well_formed_requests(self):
         need, port, drive = 'BankAcceptNeeds.form', 'PortFlow.form', 'PortDriveFlow.form'
@@ -881,14 +901,20 @@ class Admission(unittest.TestCase):
         for name, source, old, new, root, law in [
             ('word', plan, 'let ready := write64 s (lit 0x48) one (ret one)',
              'let ready := write64 s (lit 0x8) one (ret one)', state, 'bankSeedPair'),
-            ('globals', plan, 'copy blank (plus a (lit 0x17b000))',
+            ('pre-high globals', plan, 'copy blank (plus a (lit 0x17c000))',
+             'copy blank (plus a (lit 0x17b000))', state, 'bankSeedPair'),
+            ('pre-high arena', plan, 'let low := lit 0x1c7000',
+             'let low := lit 0x1c6000', state, 'bankSeedPair'),
+            ('pre-high extent', plan, 'base (lit 0x239000)',
+             'base (lit 0x23a000)', state, 'bankSeedPair'),
+            ('globals', plan, 'copy blank (plus a (lit 0x17c000))',
              'copy blank (plus a (lit 0x16d000))', state, 'bankSeedPair'),
-            ('arena', plan, 'let low := lit 0x1c6000',
+            ('arena', plan, 'let low := lit 0x1c7000',
              'let low := lit 0x1b8000', state, 'bankSeedPair'),
-            ('extent', plan, 'base (lit 0x23a000)',
+            ('extent', plan, 'base (lit 0x239000)',
              'base (lit 0x248000)', state, 'bankSeedPair'),
-            ('peer', plan, 'copy blank (plus a (lit 0x17b000))',
-             'copy blank (plus b (lit 0x17b000))', state, 'bankSeedPair'),
+            ('peer', plan, 'copy blank (plus a (lit 0x17c000))',
+             'copy blank (plus b (lit 0x17c000))', state, 'bankSeedPair'),
             ('length', plan, '(sat endp limit) (fun (x : V) => selectors)',
              'top (fun (x : V) => selectors)', state, 'bankSeedPair'),
             ('stop', plan, 'stop cpu run regs (check one (read64 base z image))',
@@ -982,17 +1008,37 @@ class Admission(unittest.TestCase):
         run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
 
     def test_stale_device_record(self):
-        # A stale vault address must fail even after source closure repinning.
+        # Reject all historical vault offsets even when the procedure and
+        # plan agree and the modified source closures have been repinned.
+        for stale in ('0x32e000', '0x2f6000', '0x2e8000'):
+            with self.subTest(stale=stale):
+                src = self.fresh() / 'src'
+                shutil.copytree(self.src, src)
+                change(src / 'BankIO.form', 'box = base + 0x32f000', f'box = base + {stale}')
+                change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x32f000',
+                       f'bankDeviceOffset : W64 := {stale}')
+                run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form',
+                    bad='declaration bankRequestRoute failed type checking')
+                q = self.quote()
+                shutil.copyfile(src / 'BankMailbox.form', q / 'BankMailbox.form')
+                run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
+
+    def test_stale_volume_model(self):
+        # mdLit keeps only the low seven bits and bit 13. Both SMP and
+        # pre-SMP offsets alias the new one, so check spellings too.
+        # The older offset differs in bit 13 and must break mdVolume.
+        for module in ('ModelAsk', 'ModelMail', 'ModelSides'):
+            text = (self.src / (module + '.form')).read_text()
+            self.assertIn('mdLit 0x32f000', text, module)
+            self.assertNotIn('mdLit 0x32e000', text, module)
+            self.assertNotIn('mdLit 0x2f6000', text, module)
+            self.assertNotIn('mdLit 0x2e8000', text, module)
+        run(self.src, self.compiler, '--check', 'ModelMail.form')
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
-        change(src / 'BankIO.form', 'base + 0x2f6000', 'base + 0x2e8000')
-        change(src / 'BankMailbox.form', 'bankDeviceOffset : W64 := 0x2f6000',
-               'bankDeviceOffset : W64 := 0x2e8000')
-        run(src, self.compiler, '--check', '--architecture', repin(src), 'BankIO.form',
-            bad='declaration bankRequestRoute failed type checking')
-        q = self.quote()
-        shutil.copyfile(src / 'BankMailbox.form', q / 'BankMailbox.form')
-        run(q, self.compiler, '--check', 'Linked.form', bad='declaration biRegions failed type checking')
+        change(src / 'ModelMail.form', 'let b := mdPlus base (mdLit 0x32f000);',
+               'let b := mdPlus base (mdLit 0x2e8000);')
+        run(src, self.compiler, '--check', 'ModelMail.form', bad='declaration mdVolume failed type checking')
 
     def test_storage(self):
         q = self.quote(lengths=('space bankBlank 307200', 'space bankBlank 307199'))

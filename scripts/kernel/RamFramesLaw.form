@@ -1,0 +1,85 @@
+import RamFramesFlow
+
+# Backward safety observer for the actual allocation plan. Read results,
+# validation results and branches are arbitrary. The only terminal rules
+# outside the existing low allocator are failure and a full page scrub
+# returning that same frame, after a cursor reservation or unlink/debit.
+# For memory safety the caller must supply serialized pool ownership,
+# disjoint mapped frames, accurate free length and kZero semantics.
+def RamTakeLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (check : V -> (V -> R) -> R)
+    (link : V -> V -> V -> (V -> R) -> R) (take : (V -> R) -> R) (pool : V)
+    (P : R -> Prop) (Clear : V -> R -> Prop) (Pop : V -> V -> R -> Prop)
+    (fail : P (ret (lit 0x0))) (low : P (take ret))
+    (inspect : forall (k : V -> R), (forall (limit : V), P (k limit)) -> P (check pool k))
+    (branch : forall (a b : V) (yes no : R), P yes -> P no -> P (eq a b yes no))
+    (load : forall (p off : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 p off k))
+    (validate : forall (next cursor rest : V) (k : V -> R),
+      (forall (v : V), P (k v)) -> P (link next cursor rest k))
+    (reserve : forall (cursor : V) (k : R), Clear (plus cursor (lit 0xffff800000000000)) k ->
+      P (store pool (lit 0x10) (plus cursor (lit 0x1000)) k))
+    (unlink : forall (frame next free : V) (k : R), Pop frame free k -> P (store pool (lit 0x8) next k))
+    (debit : forall (frame free : V) (k : R), Clear frame k ->
+      Pop frame free (store pool (lit 0x20) (sat free (lit 0x1000)) k))
+    (scrub : forall (frame : V), Clear frame
+      (zero frame (lit 0x1000) (fun (ignored : V) => ret frame))),
+    P (P_pgTakeUser V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store zero check link take pool)
+
+theorem RamTakeChecked : RamTakeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (zero : V -> V -> (V -> R) -> R) (check : V -> (V -> R) -> R)
+    (link : V -> V -> V -> (V -> R) -> R) (take : (V -> R) -> R) (pool : V)
+    (P : R -> Prop) (Clear : V -> R -> Prop) (Pop : V -> V -> R -> Prop)
+    (fail : P (ret (lit 0x0))) (low : P (take ret))
+    (inspect : forall (k : V -> R), (forall (limit : V), P (k limit)) -> P (check pool k))
+    (branch : forall (a b : V) (yes no : R), P yes -> P no -> P (eq a b yes no))
+    (load : forall (p off : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 p off k))
+    (validate : forall (next cursor rest : V) (k : V -> R),
+      (forall (v : V), P (k v)) -> P (link next cursor rest k))
+    (reserve : forall (cursor : V) (k : R), Clear (plus cursor (lit 0xffff800000000000)) k ->
+      P (store pool (lit 0x10) (plus cursor (lit 0x1000)) k))
+    (unlink : forall (frame next free : V) (k : R), Pop frame free k -> P (store pool (lit 0x8) next k))
+    (debit : forall (frame free : V) (k : R), Clear frame k ->
+      Pop frame free (store pool (lit 0x20) (sat free (lit 0x1000)) k))
+    (scrub : forall (frame : V), Clear frame
+      (zero frame (lit 0x1000) (fun (ignored : V) => ret frame))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let size := lit 0x1000;
+  let wipe := fun (f : V) => zero f size (fun (ignored : V) => ret f);
+  let fresh := fun (cur : V) => store pool (lit 0x10) (plus cur size)
+    (wipe (plus cur (lit 0xffff800000000000)));
+  let debitStep := fun (f n : V) => store pool (lit 0x20) (sat n size) (wipe f);
+  let recycle := fun (f t n : V) => store pool (lit 0x8) t (debitStep f n);
+  let checked := fun (f t n ok : V) => eq ok one (recycle f t n) bad;
+  let count := fun (cur f t n : V) => link t cur (sat n size) (checked f t n);
+  let successor := fun (cur f t : V) => eq t f bad (read64 pool (lit 0x20) (count cur f t));
+  let empty := fun (lim cur : V) => eq cur lim (take ret) (fresh cur);
+  let head := fun (lim cur f : V) => eq f z (empty lim cur) (read64 f z (successor cur f));
+  let cursor := fun (lim cur : V) => read64 pool (lit 0x8) (head lim cur);
+  let grant := fun (lim : V) => eq lim one (take ret) (read64 pool (lit 0x10) (cursor lim));
+  let popOk := fun (cur f t n : V) => validate t cur (sat n size) (checked f t n)
+    (fun (ok : V) => branch ok one (recycle f t n) bad
+      (unlink f t n (debitStep f n) (debit f n (wipe f) (scrub f))) fail);
+  let nextOk := fun (cur f t : V) => branch t f bad (read64 pool (lit 0x20) (count cur f t))
+    fail (load pool (lit 0x20) (count cur f t) (popOk cur f t));
+  let newOk := fun (lim cur : V) => branch cur lim (take ret) (fresh cur) low
+    (reserve cur (wipe (plus cur (lit 0xffff800000000000))) (scrub (plus cur (lit 0xffff800000000000))));
+  let headOk := fun (lim cur f : V) => branch f z (empty lim cur) (read64 f z (successor cur f))
+    (newOk lim cur) (load f z (successor cur f) (nextOk cur f));
+  inspect (fun (lim : V) => eq lim z bad (grant lim))
+    (fun (lim : V) => branch lim z bad (grant lim) fail
+      (branch lim one (take ret) (read64 pool (lit 0x10) (cursor lim)) low
+        (load pool (lit 0x10) (cursor lim) (fun (cur : V) =>
+          load pool (lit 0x8) (head lim cur) (headOk lim cur)))))

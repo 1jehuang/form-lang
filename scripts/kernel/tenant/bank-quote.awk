@@ -66,7 +66,7 @@ function reference(    p,a,b,start,n,i) {
     a=address(1,"bankReferenceBytes","R"); b=address(1,"bankReferenceEnd","R")
     start=value(1,p+16,8); n=extent[2]
     if (value(1,p,4)!=1 || value(1,p+4,4)!=4 || a<start || b!=start+value(1,p+32,8) ||
-        n!=571084 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
+        n!=576124 || b-a!=n || address(1,"bankReferenceSize","A")!=n) fail("reference bounds")
     a=a-start+value(1,p+8,8)
     for (i=0;i<n;i++) if (("h" data[1,a+i])!=("h" data[2,i])) fail("different embedded guest")
     p+=56
@@ -81,7 +81,7 @@ function host(    i,first) {
         "fk_1_bindClose 13 fk_2_bindStat 21 fk_2_bindMap 29 fk_2_bindUnmap 56")
     island(1,"Map","fk_3_vmMapHost","fk_0_vmDevice","8 8 8 3","")
     island(1,"Bank","fk_3_bankCopy","fk_2_portProbe","7 3 4 1","fk_0_bankReference 7","bankReferenceBytes",14)
-    island(1,"Fork","fk_1_peerFork","fk_2_peerThread","8 8 8 8 2 4 8 6","","fk_0_peerLoop",38)
+    island(1,"Fork","fk_1_peerFork","fk_1_peerSlot","8 8 8 8 2 4 8 6","","fk_0_peerLoop",38)
     if (address(1,"peerChild","t")!=address(1,"fk_1_peerFork","T")+33 ||
         address(1,"peerLoop","T")!=address(1,"fk_0_peerLoop","T")) fail("worker entries")
     for (i=1;i<=3;i+=2) {
@@ -141,7 +141,7 @@ function capacities(    i,n,keys,names,a,b,k,sizes,args) {
     names=names " portAOut portAErr portBOut portBErr bankState bankRegion bankRegisters bankSegmentsA bankSegmentsB"
     names=names " bankRegister hostCode hostProgram peerSetup peerMsrs peerMp volState volHow volStat volHeader volBlock"
     names=names " bankVolumeA bankVolumeB ngGrants ngParse ngPool ngAttempts ngBytes ngPeer ngActual"
-    names=names " ngPoll ngMsg peerState peerFpSet peerFpGet peerConfig peerLapic peerSregs peerRegs"
+    names=names " ngPoll ngMsg peerState peerFpSet peerFpGet peerConfig peerBirth peerSregs peerRegs"
     names=names " imgSource"
     n=split(names,keys," ")
     if (n!=94 || count!=n) fail("reservation count")

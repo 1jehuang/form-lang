@@ -11,8 +11,8 @@ BEGIN {
     want(862,"Boot",126,513)
     want(5643,"Limit",265,985)
     want(6109,"Fill",0,0)
-    want(7494,"Pages",342,1455)
-    want(7963,"Ok",70,283)
+    want(7497,"Pages",330,1413)
+    want(7971,"Ok",53,217)
 }
 FILENAME==ARGV[1] {
     if (whole) fail()
@@ -62,7 +62,7 @@ function sizes(what,l,r,    m,v) {
 # of the larger checked unit claims, never out of a second code tree.
 function prior(id) {
     if (id==5643) return "(@and_left (PjSection u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) TkSlice) cut5643)"
-    if (id==7494) return "(@and_left (BnPages u7494) (TpWithin u7494 (alLit 0x1d46) (alLit 0x7fa4) TpLoop) w7494)"
+    if (id==7497) return "(@and_left (BnPages u7497) (TpWithin u7497 (alLit 0x1d49) (alLit 0x7fab) TpLoop) w7497)"
     return "w" id
 }
 # Several paths share most of the image. Keep the result type explicit
@@ -80,26 +80,26 @@ function shared(l,r,    m,k,a,b) {
 }
 function chart(id,    f) {
     if (id==6109) f="cut6109"
-    else if (id==5643 || id==7494) f=substr(prior(id),1)
+    else if (id==5643 || id==7497) f=substr(prior(id),1)
     else fail()
     sub(/@and_left/,"@and_right",f)
-    return "(" f " (slabImage " shared(1,n) ") " (id==7494 ? locate(id,1,n,2) : "outer" id) ")"
+    return "(" f " (slabImage " shared(1,n) ") " (id==7497 ? locate(id,1,n,2) : "outer" id) ")"
 }
 function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
     j=pos[id]
     if (j<l || j>r) fail()
     if (l==r) {
         if (side==2) return "(tpEmpty (slabImage u" id "))"
-        if (id!=7494 && id!=7963) return prior(id)
-        return "(@and_" (side?"right":"left") " (Ew" tag[id] " u" id ") (" (id==7494?"BnIn":"BnEnd") " u" id ") " prior(id) ")"
+        if (id!=7497 && id!=7971) return prior(id)
+        return "(@and_" (side?"right":"left") " (Ew" tag[id] " u" id ") (" (id==7497?"BnIn":"BnEnd") " u" id ") " prior(id) ")"
     }
     m=int((l+r)/2)
     part=(id==5643 ? "pjTail5908" : "ew" tag[id])
     mark=step[id]; width=offset[id]
     if (side==2) {part="(slabImage u" id ")";mark=0;width=0}
     else if (side) {
-        if (id==7494) {part="bnRest7843"; mark=349; width=1476}
-        else if (id==7963) {part="bnRest8027"; mark=64; width=260}
+        if (id==7497) {part="bnRest7843"; mark=337; width=1434}
+        else if (id==7971) {part="bnRest8027"; mark=47; width=194}
         else fail()
     }
     k=dim("sites",l,j-1)+mark
@@ -114,9 +114,9 @@ function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
 # limit the size of each native frame. The single tree, slab order and
 # measurements are shared by both applications in Bind.
 function dock(    i,id,image,k,s) {
-    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"
+    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"; ticket[99666]="DjTake"
     print "theorem djLeaf (s : Slab) (a : DjSlice (slabImage s)) (b : DjModes (slabImage s))"
-    print "    (c : DjBuild (slabImage s)) (d : DjWrite (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro c d))"
+    print "    (c : RdmSlice (slabImage s)) (d : DjWrite (slabImage s)) (e : DaSlice (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro (and_intro c e) d))"
     printf "theorem admittedDock ("
     for (i=1;i<=n;i++) printf "u%s ",ids[i]
     print ": Slab)"
@@ -132,14 +132,14 @@ function dock(    i,id,image,k,s) {
         s=s "\n    (w" id " (slabImage " image ") " locate(id,1,n,2) ")"
         k++
     }
-    if (k!=4) fail()
+    if (k!=5) fail()
     print "  : DjLeaf " tree(1,n) " :="
     printf "%s",lets
     print "  djLeaf " image s
 }
 END {
     if (failed) exit 1
-    if (!whole || n!=254) fail()
+    if (!whole || n!=256) fail()
     print "import GlobalPort\nimport " (mode=="dock" ? "DockBook" : "FleetBook") "\nimport ChartNest\nimport WindowLocal\nimport ElfExtent"
     print "theorem ewGrow {k n : Nat} (a b : Slab) (x : SeImage) (span : SlabHas a k n) (j d : N) (h : EwSlice (slabImage b) x (val j) (val d)) (u v : N)"
     print "    (p : Eq Nat (add k (val j)) (val u)) (q : Eq Nat (add n (val d)) (val v)) : EwSlice (slabImage (slabPair a b)) x (val u) (val v) :="
@@ -166,7 +166,7 @@ END {
     for (i=1;i<=n;i++) {
         id=ids[i]
         if (!(id in tag)) continue
-        print "  (w" id " : " (id==862 ? "EwBoot" : id==402 ? "FlRaw" : id==5643 ? "FlWalk" : id==6109 ? "FlFill" : id==7963 ? "BnOk" : "Tp" tag[id]) " u" id ")"
+        print "  (w" id " : " (id==862 ? "EwBoot" : id==402 ? "FlRaw" : id==5643 ? "FlWalk" : id==6109 ? "FlFill" : id==7971 ? "BnOk" : "Tp" tag[id]) " u" id ")"
         if (id!=6109 && id!=402) proof[tag[id]]=locate(id,1,n,0)
     }
     print "  : FlBook " tree(1,n) " :="
@@ -178,8 +178,8 @@ END {
     print "  let cut5643 := @and_left (TpWalk u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) FlWindow) w5643;"
     print "  let cut6109 := @and_left (TpFill u6109) (TpWithin u6109 (alLit 0x17dd) (alLit 0x6796) FeSlice) w6109;"
     print "  flJoin " image " (and_intro (and_intro (and_intro " proof["Boot"] "\n    (and_intro " proof["Pages"] "\n      " proof["Ok"] "))\n    " proof["Limit"] ")"
-    print "    (and_intro " locate(7494,1,n,1) "\n      " locate(7963,1,n,1) "))"
-    print "    " chart(5643) "\n    " chart(6109) "\n    " chart(7494)
+    print "    (and_intro " locate(7497,1,n,1) "\n      " locate(7971,1,n,1) "))"
+    print "    " chart(5643) "\n    " chart(6109) "\n    " chart(7497)
     print "    (w402 (slabImage " image ") " path ")"
     print "    (@and_right (TpWalk u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) FlWindow) w5643 (slabImage " image ") outer5643)"
     print "    (@and_right (TpFill u6109) (TpWithin u6109 (alLit 0x17dd) (alLit 0x6796) FeSlice) w6109 (slabImage " image ") outer6109)"

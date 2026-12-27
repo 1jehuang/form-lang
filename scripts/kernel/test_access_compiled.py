@@ -198,21 +198,33 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
 
     def test_trail_edges(self):
         # Pin the encoded displacements separately from the chart destinations.
-        for module, owner, encoding, old in (
-            ('RimText', 'rnOp7880', 'e8 2d df ff ff', 'ib2d'),
-            ('RefillText', 'rfOp7921', 'e8 61 e1 ff ff', 'ib61'),
-            ('RightsText', 'ruOp7949', '0f 85 52 01 00 00', 'ib52'),
-            ('RightsText', 'ruOp7954', 'e9 8f fe ff ff', 'ib8f'),
+        # Proof identifiers retain the original ordinals. The scan calls
+        # are now at sites 7871 and 7912. Also reject each prior target.
+        for module, owner, encoding, old, new in (
+            ('RimText', 'rnOp7880', 'e8 50 df ff ff', 'ib50', 'ib00'),
+            ('RimText', 'rnOp7880', 'e8 50 df ff ff', 'ib50', 'ib2d'),
+            ('RefillText', 'rfOp7921', 'e8 84 e1 ff ff', 'ib84', 'ib00'),
+            ('RefillText', 'rfOp7921', 'e8 84 e1 ff ff', 'ib84', 'ib61'),
+            ('RightsText', 'ruOp7949', '0f 85 52 01 00 00', 'ib52', 'ib00'),
+            ('RightsText', 'ruOp7954', 'e9 8f fe ff ff', 'ib8f', 'ib00'),
+            # pgFill CALL at 0x1068c8 now targets 0x168449, not 0x1064e2.
+            ('DeckFillText', 'rdfOp6188', 'e8 7c 1b 06 00',
+             'ib7c ib1b ib06 ib00', 'ib15 ibfc ibff ibff'),
         ):
-            with self.subTest(owner=owner):
+            with self.subTest(owner=owner, mutation=new):
                 expected = 'nil'
                 for byte in reversed(encoding.split()):
                     expected = f'(cons ib{byte} {expected})'
+                # Keep mutation-only byte names in the transitive cut. The
+                # equality itself still pins every byte to the original.
+                mutation = 'nil'
+                for byte in reversed(new.split()):
+                    mutation = f'(cons {byte} {mutation})'
                 (self.work / 'TcEdge.form').write_text(
                     f'import {module}\n\ntheorem tcEdge :\n'
                     f'    Eq NList (seBytes {owner}) {expected} :=\n'
-                    f'  refl NList {expected}\n')
-                self.pair('TcEdge', 'tcEdge', owner, old, 'ib00')
+                    f'  (fun (prior : NList) => refl NList {expected}) {mutation}\n')
+                self.pair('TcEdge', 'tcEdge', owner, old, new)
 
     def test_trail_state(self):
         for module, proof, owner, old, new in (
@@ -245,7 +257,8 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
         # Pin rel32 bytes independently of target lookup and address arithmetic.
         for site, encoding, old, new in (
             (7847, '0f 84 1b 03 00 00', 'ib1b', 'ib1c'),  # empty -> success
-            (7850, 'e8 c0 de ff ff', 'ibc0', 'ibc1'),  # CALL pgLimit
+            (7850, 'e8 e3 de ff ff', 'ibe3', 'ibe4'),  # CALL pgLimit
+            (7850, 'e8 e3 de ff ff', 'ibe3', 'ibc0'),  # former displacement
             (7855, '0f 84 ff 02 00 00', 'ib02', 'ib03'),  # zero endpoint -> refusal
         ):
             with self.subTest(site=site):
@@ -391,7 +404,12 @@ theorem lcSource (lit : W64 -> Av) (ret : Av -> Ar)
         self.pair('EntryRound', 'err77', 'ee77', 'eePut r w (r four)', 'eePut r w (r zero)')
 
     def test_window_entry(self):
-        for name, old, new in (('Pages', '0x8553', '0x8554'), ('Ok', '0x88ac', '0x88ad')):
+        # Offsets exclude the 12-byte Multiboot header. Check one-byte
+        # drift and the former linked entry points independently.
+        for name, old, new in (
+            ('Pages', '0x8530', '0x8531'), ('Pages', '0x8530', '0x8553'),
+            ('Ok', '0x8889', '0x888a'), ('Ok', '0x8889', '0x88ac'),
+        ):
             with self.subTest(window=name):
                 self.pair('WindowAddress', 'ewaSlice' + name, 'EwTargets', old, new)
 

@@ -150,11 +150,12 @@ class Parallel(unittest.TestCase):
             self.assertTrue((Path(directory) / 'form.volume').is_file())
 
     def test_refused(self):
-        for backend, count in [('--kvm', '0'), ('--kvm', '3'), ('--kvm', 'x'), ('--tcg', '2')]:
+        for backend, count in [('--kvm', '0'), ('--kvm', '17'), ('--kvm', 'x'), ('--tcg', '2')]:
             with self.subTest(backend=backend, count=count):
                 result = self.execute(KERNEL, backend, '--cpus', count, '--elf', '/parallel',
                                       self.binary, '--', '/parallel', '0')
-                self.assertGreater(result.returncode, 0)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b'invalid arguments or bindings', result.stderr)
                 self.assertNotIn(b'parallel ok', result.stdout)
 
 

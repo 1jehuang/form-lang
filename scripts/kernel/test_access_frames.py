@@ -1,4 +1,4 @@
-"""Exercise the checked nine-leaf applications without building a guest."""
+"""Exercise the checked ten-leaf applications without building a guest."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,9 +17,9 @@ def WholeKernel (a : Slab) : Prop := Slab
 def GeFirst (a s o : Slab) : Prop := Slab
 def SlabHas (a s o : Slab) : Prop := Slab
 '''
-UNITS = (0, 1, 402, 862, 5209, 5643, 6109, 7494, 7963)
-TICKETS = {402: 'DjRaw', 5209: 'DjMasks', 5643: 'DjEntry', 6109: 'DjPolicy'}
-WINDOWS = {402: 'FlRaw', 862: 'EwBoot', 5643: 'FlWalk', 6109: 'FlFill', 7494: 'TpPages', 7963: 'BnOk'}
+UNITS = (0, 1, 402, 862, 5209, 5643, 6109, 7497, 7971, 99666)
+TICKETS = {402: 'DjRaw', 5209: 'DjMasks', 5643: 'DjEntry', 6109: 'DjPolicy', 99666: 'DjTake'}
+WINDOWS = {402: 'FlRaw', 862: 'EwBoot', 5643: 'FlWalk', 6109: 'FlFill', 7497: 'TpPages', 7971: 'BnOk'}
 for i in UNITS:
     COMMON += f'def VrSlot{i} (a : Slab) : Prop := Slab\n'
     COMMON += f'def sites{i} : Slab := ftId\ndef octets{i} : Slab := ftId\n'
@@ -53,8 +53,8 @@ for job, arg, name, extra, result in PIECES:
     FUNCTIONS[job] = f'theorem {name} (a : Slab) (p : GePort a){more} : {result} a := p\n'
 KERNEL = FUNCTIONS['CheckedKernel']
 RESET = FUNCTIONS['Tables']
-TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair u862 u5209)) (slabPair (slabPair u5643 u6109) (slabPair u7494 u7963)))'
-INPUTS = '(u0 u1 u402 u862 u5209 u5643 u6109 u7494 u7963 : Slab)\n'
+TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair u862 u5209)) (slabPair (slabPair (slabPair u5643 u6109) u7497) (slabPair u7971 u99666)))'
+INPUTS = '(u0 u1 u402 u862 u5209 u5643 u6109 u7497 u7971 u99666 : Slab)\n'
 SYNTAX = 'theorem admittedSyntax ' + INPUTS
 PROVIDERS = {}
 for i in UNITS:
@@ -73,7 +73,7 @@ SYNTAX += f'  : VrExtent {TREE} := v0\n'
 SECOND = PROVIDERS['Provider1']
 PORT = f'theorem admittedPort {INPUTS}  : GePort {TREE} := m0\n'
 ATLAS = (f'theorem admittedWindows {INPUTS}'
-        '  (r : FlRaw u402) (b : EwBoot u862) (t : FlWalk u5643) (f : FlFill u6109) (p : TpPages u7494) (o : BnOk u7963)\n'
+        '  (r : FlRaw u402) (b : EwBoot u862) (t : FlWalk u5643) (f : FlFill u6109) (p : TpPages u7497) (o : BnOk u7971)\n'
         f'  : FlBook {TREE} := b\n')
 RECEIPTS = {
     f'Receipt{i}': (f'def imBlock{i} : Slab := ftId\n'
@@ -81,7 +81,7 @@ RECEIPTS = {
     for i, pred in TICKETS.items()
 }
 SHORE = (f'theorem admittedDock {INPUTS}'
-         '  (r : DjRaw u402) (m : DjMasks u5209) (e : DjEntry u5643) (d : DjPolicy u6109)\n'
+         '  (r : DjRaw u402) (m : DjMasks u5209) (e : DjEntry u5643) (d : DjPolicy u6109) (a : DjTake u99666)\n'
          f'  : DjLeaf {TREE} := m0\n')
 JOIN = ('theorem publishedOS (a : Slab) (p : GePort a) (w : FlBook a) (c : DjLeaf a) (g : VrExtent a)\n'
         f'{DOMAINS}  : WholeOS a := w\n')
@@ -118,15 +118,15 @@ class AccessFrames(unittest.TestCase):
                   'Tables': RESET + PORT + self.tables, 'Syntax': SYNTAX, 'Atlas': ATLAS, **RECEIPTS, 'Shore': SHORE, 'Whole': self.whole, **PROVIDERS}
         for job in JOBS:
             self.check_job(job, COMMON + bodies[job])
-        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7494 * @imBlock7963 *'
-                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7494 * @imPort7963 *')
-        extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5643 * @ewPort6109 * @ewPort7494 * @ewPort7963 * *'
-        extra += ' @admittedDock' + args + ' @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * *'
+        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock99666 *'
+                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort99666 *')
+        extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5643 * @ewPort6109 * @ewPort7497 * @ewPort7971 * *'
+        extra += ' @admittedDock' + args + ' @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort99666 * *'
         extra += ' @admittedSyntax' + ''.join(f' @imBlock{i} *' for i in UNITS)
         extra += ''.join(f' @vrBlock{i} *' for i in UNITS) + ' *'
         extra += ''.join(f' @{piece[2]} *' for piece in PIECES)
         root = (' @slabPair @slabPair @slabPair @slabPair @imBlock0 * @imBlock1 * * @imBlock402 * * @slabPair @imBlock862 * @imBlock5209 * * *'
-                ' @slabPair @slabPair @imBlock5643 * @imBlock6109 * * @slabPair @imBlock7494 * @imBlock7963 * * * *\n')
+                ' @slabPair @slabPair @slabPair @imBlock5643 * @imBlock6109 * * @imBlock7497 * * @slabPair @imBlock7971 * @imBlock99666 * * * *\n')
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
                          '@installedOS' + args + extra + ' : @WholeOS' + root)
@@ -154,10 +154,12 @@ class AccessFrames(unittest.TestCase):
         self.bind('missing dock')
         for old, new in [('SlabHas u1', 'SlabHas u0'), ('DjLeaf', 'FlBook'),
                          ('slabPair u0 u1', 'slabPair u1 u0'),
+                         ('slabPair u7971 u99666', 'slabPair u99666 u7971'),
+                         ('DjTake u99666', 'DjEntry u99666'),
                          ('DjRaw u402) (m : DjMasks u5209', 'DjMasks u5209) (m : DjRaw u402')]:
             self.check_job('Shore', COMMON + SHORE.replace(old, new))
             self.bind('wrong window application')
-        for v, (i, pred) in zip('rmed', TICKETS.items()):
+        for v, (i, pred) in zip('rmeda', TICKETS.items(), strict=True):
             for replacement in ('', f' ({v} : {pred} u1)'):
                 self.check_job('Shore', COMMON + SHORE.replace(f' ({v} : {pred} u{i})', replacement))
                 self.bind('wrong window application')
@@ -212,9 +214,10 @@ class AccessFrames(unittest.TestCase):
             ('FlRaw u402', 'FlRaw u862'),
             (' (f : FlFill u6109)', ''),
             ('FlFill u6109', 'FlWalk u6109'),
-            ('FlWalk u5643', 'FlWalk u7494'),
+            ('FlWalk u5643', 'FlWalk u7497'),
+            ('TpPages u7497', 'TpPages u7971'),
             ('EwBoot u862', 'EwBoot u1'),
-            (' (o : BnOk u7963)', ''),
+            (' (o : BnOk u7971)', ''),
             ('SlabHas u1', 'SlabHas u0'),
             ('  (m1 : SlabHas u1 sites1 octets1)', ''),
             ('slabPair u0 u1', 'slabPair u1 u0'),

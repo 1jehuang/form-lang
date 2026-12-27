@@ -2,10 +2,12 @@ import PeerLaw
 system implements BanksProfile
 # Only the BSP's vCPU thread accesses this controller. Guest physical
 # addresses never participate in host pointer arithmetic here. The portal
-# supplies the host address of the single pinned 16 KiB transport.
-# VM, BSP, AP, RAM end, APIC base, active GPA, enabled, first private page.
+# supplies one aligned, bounded 16 KiB transport from the pinned bank.
+# VM, BSP, reserved, RAM end, reserved, reserved, online count, first private page.
+# Each slot, not this serial staging area, owns its CPU, LAPIC and active GPA.
+# The child consumes peerBirth before its parent's next successful fork.
 space peerConfig 64
-space peerLapic 1024
+space peerBirth 8
 space peerSregs 312
 space peerRegs 144
 
@@ -38,10 +40,10 @@ end
 # Reload the real BSP's GDT, paging and long-mode state. Restart through
 # the checked kSwitch at 0x100667 and the existing canonical-address checks and IRETQ path, not
 # a SYSRET fast path. A non-PCID CR3 reload also flushes old user TLBs.
-proc peerLaunch buf gpa
+proc peerLaunch buf gpa lane
 local cfg cpu p root x fs gs r s
 cfg = addr peerConfig
-cpu = load64 cfg 16
+cpu = load64 lane 8
 root = load64 buf 8
 x = root & 4095
 if x != 0 goto fail
@@ -63,7 +65,7 @@ store64 s fs 72
 store64 s gs 96
 store64 s 0 232
 store64 s root 240
-x = load64 cfg 32
+x = load64 lane 112
 store64 s x 272
 store64 s 0 280
 store64 s 0 288
@@ -72,7 +74,7 @@ store64 s 0 304
 call peerTables buf gpa s
 r = call runSys cpu 0x4138ae84 s 0 16
 if r != 0 goto fail
-p = addr peerLapic
+p = lane + 128
 r = call runSys cpu 0x4400ae8f p 0 16
 if r != 0 goto fail
 p = addr peerRegs
@@ -87,20 +89,20 @@ r = call runSys cpu 0x4090ae82 p 0 16
 if r != 0 goto fail
 r = call peerFpIn cpu buf
 if r != 1 goto fail
-store64 cfg gpa 40
-r = call peerStart
+store64 lane gpa 104
+r = call peerStart lane
 return r
 fail:
 return 0
 end
 
 # No state is published or reused before the worker's completion event.
-proc peerCapture buf gpa
+proc peerCapture buf gpa lane
 local cfg cpu vm r regs s
 cfg = addr peerConfig
 vm = load64 cfg
-cpu = load64 cfg 16
-r = call peerJoin vm
+cpu = load64 lane 8
+r = call peerJoin vm lane
 if r != 1 goto fail
 regs = addr peerRegs
 r = call runSys cpu 0x8090ae81 regs 0 16
@@ -112,34 +114,55 @@ r = call peerFpOut cpu buf
 if r != 1 goto fail
 r = call peerReturn buf gpa regs s
 if r != 1 goto fail
-store64 cfg 0 40
+store64 lane 0 104
 return 1
 fail:
 return 0
 end
 
-proc peerPortal buf gpa
-local cfg x active op
-cfg = addr peerConfig
-x = load64 cfg 48
-if x != 1 goto fail
+# Called only after the exact mailbox has selected a published secondary.
+proc peerPortal buf gpa lane
+local x active op
 if gpa == 0 goto fail
 x = load64 buf 32
 if x != 0 goto fail
-active = load64 cfg 40
+active = load64 lane 104
 op = load64 buf
 if op != 1 goto join
 if active != 0 goto fail
-x = call peerLaunch buf gpa
+x = call peerLaunch buf gpa lane
 goto publish
 join:
 if op != 2 goto fail
 if active != gpa goto fail
-x = call peerCapture buf gpa
+x = call peerCapture buf gpa lane
 publish:
 if x != 1 goto fail
 store64 buf 1 32
 return 1
+fail:
+return 0
+end
+
+# vmPortal supplies first <= gpa < first + 15*16384 in the writable
+# supervisor suffix. Reject interior pages before touching any mailbox.
+proc peerSelect buf gpa first
+local off x id cfg count lane
+if gpa < first goto fail
+off = gpa - first
+if off >= 245760 goto fail
+x = off & 16383
+if x != 0 goto fail
+id = off >> 14
+id = id + 1
+cfg = addr peerConfig
+count = load64 cfg 48
+if count > 16 goto fail
+if id >= count goto fail
+lane = call peerSlot id
+if lane == 0 goto fail
+x = call peerPortal buf gpa lane
+return x
 fail:
 return 0
 end

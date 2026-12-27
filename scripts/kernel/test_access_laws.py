@@ -368,6 +368,12 @@ class AccessLaws(unittest.TestCase):
         self.check_law('ResetSites', 'rxRun31',
                        ('ResetDecode', 'rzAdd r four eight', 'rzAdd r four four'))
 
+    def test_reset_stale_rw_span(self):
+        # Keep the relocated small-page base and ELF end fixed. Reusing the
+        # former post-table slack must fail the exact upper-bound witness.
+        self.check_law('ResetBounds', 'rzSmallCells',
+                       ('ResetBounds', '(alBits 0x1ac030)', '(alBits 0x174030)'))
+
     def test_reset_stride(self):
         self.check_law('ResetBounds', 'rzbCell',
                        ('ResetBase', 'add b (mul i eight)', 'add b (mul i four)'))

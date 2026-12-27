@@ -1,30 +1,44 @@
 import Words
 
+def Plan_peerSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (base id : V) : R :=
+  let bad := ret (lit 0x0);
+  eq id (lit 0x0) bad (lt (lit 0xf) id bad
+    (ret (plus base (mul (sat id (lit 0x1)) (lit 0x10480)))))
+
 # Controller phase and eventfd operations in the actual CPS flow signature.
 def Plan_peerThread (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (fork : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p cpu run : V) : R :=
+    (fork : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (birth p cpu run id : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bad := ret z;
   let err := lit 0xfffffffffffff001;
   let create := sys z (lit 0x80000) z z (lit 0x122);
+  let drain := fun (done : V) => sys done (plus p (lit 0x38)) (lit 0x8) z z
+    (fun (n : V) => eq n (lit 0x8)
+      (read64 p (lit 0x38) (fun (token : V) => eq token one (store p z one (ret one)) bad)) bad);
   read64 p z (fun (phase : V) => eq phase z
     (store p z (lit 0x3)
     (store p (lit 0x8) cpu
     (store p (lit 0x10) run
     (store p (lit 0x28) one
-    (store p (lit 0x48) (lit 0xfee01000)
+    (store p (lit 0x48) (bor (shl id (lit 0xc)) (lit 0xfee00000))
     (store p (lit 0x50) (lit 0x20)
     (create (fun (start : V) => lt start err
       (store p (lit 0x18) start
       (create (fun (done : V) => lt done err
         (store p (lit 0x20) done
-        (fork (plus p (lit 0x10070)) (fun (tid : V) => eq tid z bad
-          (lt tid err (store p z one (ret one)) bad)))) bad))) bad)))))))) bad)
+        (store birth z p
+        (fork (plus p (lit 0x10480)) (fun (tid : V) => eq tid z bad
+          (lt tid err (drain done) bad))))) bad))) bad)))))))) bad)
 
 # Only parked may post. Reserve before write, poison on failure.
 def Plan_peerStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -48,7 +62,7 @@ def Plan_peerJoin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (p vm : V) : R :=
+    (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (vm p : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bad := store p z (lit 0x3) (ret z);
@@ -98,7 +112,10 @@ def Plan_peerLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (work : V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (park : V -> R) (base : V) : R :=
-  park base
+  read64 base (lit 0x0) (fun (p : V) =>
+    read64 p (lit 0x20) (fun (done : V) =>
+      sys done (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1)
+        (fun (n : V) => eq n (lit 0x8) (park p) (ret (lit 0x0)))))
 
 def Plan_peerLoop_park (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -153,7 +170,7 @@ theorem PeerNoEarlyJoin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (observe : forall (k : V -> R), P (k (lit 0x1)) -> P (read64 p (lit 0x0) k))
     (distinct : forall (yes no : R), P no -> P (eq (lit 0x1) (lit 0x2) yes no))
     (fatal : P (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))) :
-    P (Plan_peerJoin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p vm) :=
+    P (Plan_peerJoin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys vm p) :=
   let z := lit 0x0;
   let one := lit 0x1;
   let bad := store p z (lit 0x3) (ret z);

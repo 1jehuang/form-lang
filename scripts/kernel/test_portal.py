@@ -41,7 +41,10 @@ class Portal(unittest.TestCase):
             ('twin < rw', 'device < rw', None),
             ('p & 4095', 'p & 4094', None),
             ('cmd != 3', 'cmd != 2', None),
-            ('p != twin', 'p != device', None),
+            ('device - 245760', 'device - 16384', None),
+            ('p < twin', 'p < device', None),
+            ('p >= device', 'p > device', None),
+            ('peerSelect buf p twin', 'peerSelect buf p device', None),
             ('p != device', 'p != twin', None),
             ('0x314f49444d524f46', '0x314f49444d524f47', None),
             ('n > 16384', 'n > 16385', None),
@@ -51,7 +54,9 @@ class Portal(unittest.TestCase):
             ('buf + 48', 'buf + 40', None),
             ('buf rc 40', 'buf rc 32', None),
             ('n > 16384', 'n > 16385', ('0x4000) n', '0x4001) n')),
-            ('p != twin', 'p != device', ('eq p twin', 'eq p device')),
+            ('p < twin', 'p < device', ('lt p twin', 'lt p device')),
+            ('p >= device', 'p >= twin', ('lt p device', 'lt p twin')),
+            ('peerSelect buf p twin', 'peerSelect buf p device', ('peer buf p twin', 'peer buf p device')),
             ('cmd != 2', 'cmd != 1', ('eq cmd (lit 0x2)', 'eq cmd (lit 0x1)')),
         ):
             with self.subTest(change=new, plan=plan):
@@ -86,8 +91,11 @@ static U record(U kind, U op, U a, U b, U n, U ptr) {
     seen[4]=b; seen[5]=n; seen[6]=ptr; return -38;
 }
 U fk_5_volIO(U op,U a,U b,U n,U ptr){return record(1,op,a,b,n,ptr);}
-U fk_5_netIO(U op,U a,U b,U n,U ptr){return record(2,op,a,b,n,ptr);}
-U fk_2_peerPortal(U ptr,U p){record(3,p,0,0,0,ptr);return ack;}
+U fk_5_ngRoute(U op,U a,U b,U n,U ptr){return record(2,op,a,b,n,ptr);}
+U fk_3_peerSelect(U ptr,U p,U first){
+    record(3,p,first,0,0,ptr);
+    return p>=first && p-first<15*16384 && !((p-first)&16383) ? ack : 0;
+}
 ''')
         subprocess.run(['cc', '-shared', '-fPIC', '-Wl,-Bsymbolic,-z,noexecstack,-z,defs',
                         'portal.s', 'spy.c', '-o', 'portal.so'], cwd=self.work, check=True)
@@ -100,7 +108,7 @@ U fk_2_peerPortal(U ptr,U p){record(3,p,0,0,0,ptr);return ack;}
         ram = C.create_string_buffer(1 << 22)
         base = C.addressof(ram)
         device = 0x200000
-        twin = device - 16384
+        twin = device - 15 * 16384
         limit = device + 16432
         request = 0x80000000 | device
         peer = 0xc0000000 | twin
@@ -116,7 +124,7 @@ U fk_2_peerPortal(U ptr,U p){record(3,p,0,0,0,ptr);return ack;}
             self.assertEqual(list(header), before)
 
         for value in (device, device | 0x40000000, request | (1 << 32),
-                      request + 1, request - 4096, request + 4096, peer + 4096,
+                      request + 1, request - 4096, request + 4096, peer - 4096, peer + 1,
                       twin | 0x80000000, device | 0xc0000000, 0xffffffff, 0xbffff000):
             reject(value)
         for rw, end in ((twin + 1, limit), (0xfffff, limit), (twin, 0),
@@ -140,11 +148,16 @@ U fk_2_peerPortal(U ptr,U p){record(3,p,0,0,0,ptr);return ack;}
                 self.assertEqual(lib.vmPortal(base, request), 1)
                 self.assertEqual(list(seen), [1, 1 if op <= 5 else 2, *header[1:5], base + device + 48])
                 self.assertEqual(header[5], U(-38).value)
-        for result in (0, 1):
-            ack.value = result
-            seen[0] = 0
-            self.assertEqual(lib.vmPortal(base, peer), result)
-            self.assertEqual(list(seen), [1, 3, twin, 0, 0, 0, base + twin])
+        # Portal gates the bank and 4 KiB alignment. The selector owns
+        # 16 KiB slot alignment and is stubbed here, not a real AP.
+        for lane in range(15):
+            for offset in range(0, 16384, 4096):
+                p = twin + lane * 16384 + offset
+                for result in (0, 1):
+                    ack.value = result
+                    seen[0] = 0
+                    self.assertEqual(lib.vmPortal(base, 0xc0000000 | p), result if not offset else 0)
+                    self.assertEqual(list(seen), [1, 3, p, twin, 0, 0, base + p])
 
 
 if __name__ == '__main__':

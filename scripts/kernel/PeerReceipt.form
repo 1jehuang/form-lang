@@ -112,7 +112,7 @@ def PeerRearmLaw : Prop :=
     (unit : forall (k : R), P5 k -> P4 (read64 p (lit 0x38) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
     (success : forall (k : R), P6 k -> P5 (read64 p (lit 0x40) (fun (x : V) => eq x (lit 0x1) k (store p (lit 0x0) (lit 0x3) (ret (lit 0x0))))))
     (terminal : P6 (store p (lit 0x0) (lit 0x1) (ret (lit 0x1)))),
-    P0 (Plan_peerJoin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys p vm)
+    P0 (Plan_peerJoin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store sys vm p)
 
 theorem PeerRearmChecked : PeerRearmLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -136,3 +136,113 @@ theorem PeerRearmChecked : PeerRearmLaw :=
   let afterSignal := (read64 p (lit 0x20) afterDescriptor);
   let afterPhase := (sys vm (lit 0x4020aea5) (plus p (lit 0x48)) (lit 0x0) (lit 0x10) (fun (x : V) => lt x (lit 0xfffffffffffff001) afterSignal (store p (lit 0x0) (lit 0x3) (ret (lit 0x0)))));
   (phase afterPhase (signal afterSignal (descriptor afterDescriptor (fun (fd : V) => (consume fd (afterConsume fd) (unit (afterUnit fd) (success (afterSuccess fd) terminal)))))))
+
+# Startup discipline, with the same eventfd and visibility premises as a round.
+# Serialize successful births, abort on failure. The child takes one snapshot
+# before the write. The controller drains that fresh counter before phase 1.
+# Receipt implies pointer consumption, not worker scheduling or progress.
+def PeerBirthChildLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (work : V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (park : V -> R) (base : V)
+    (P : R -> Prop) (Taken : V -> R -> Prop) (Ready : V -> V -> R -> Prop)
+    (snapshot : forall (k : V -> R), (forall (p : V), Taken p (k p)) -> P (read64 base (lit 0x0) k))
+    (descriptor : forall (p : V) (k : V -> R), (forall (fd : V), Ready p fd (k fd)) -> Taken p (read64 p (lit 0x20) k))
+    (ack : forall (p fd : V), Ready p fd (sys fd (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1)
+      (fun (n : V) => eq n (lit 0x8) (park p) (ret (lit 0x0))))),
+    P (Plan_peerLoop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store work sys park base)
+
+theorem PeerBirthChildChecked : PeerBirthChildLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (work : V -> V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (park : V -> R) (base : V)
+    (P : R -> Prop) (Taken : V -> R -> Prop) (Ready : V -> V -> R -> Prop)
+    (snapshot : forall (k : V -> R), (forall (p : V), Taken p (k p)) -> P (read64 base (lit 0x0) k))
+    (descriptor : forall (p : V) (k : V -> R), (forall (fd : V), Ready p fd (k fd)) -> Taken p (read64 p (lit 0x20) k))
+    (ack : forall (p fd : V), Ready p fd (sys fd (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1)
+      (fun (n : V) => eq n (lit 0x8) (park p) (ret (lit 0x0))))) =>
+  let post := fun (p fd : V) => sys fd (plus p (lit 0x28)) (lit 0x8) (lit 0x0) (lit 0x1)
+    (fun (n : V) => eq n (lit 0x8) (park p) (ret (lit 0x0)));
+  snapshot (fun (p : V) => read64 p (lit 0x20) (post p))
+    (fun (p : V) => descriptor p (post p) (ack p))
+
+def PeerBirthParentLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fork : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (birth p cpu run id : V)
+    (P : R -> Prop) (Fresh Published Cloned : V -> R -> Prop) (Drained Valid : R -> Prop)
+    (prepare : forall (k : V -> R), (forall (done : V), Fresh done (k done)) ->
+      P (read64 p (lit 0x0) (fun (phase : V) => eq phase (lit 0x0)
+        (store p (lit 0x0) (lit 0x3)
+        (store p (lit 0x8) cpu
+        (store p (lit 0x10) run
+        (store p (lit 0x28) (lit 0x1)
+        (store p (lit 0x48) (bor (shl id (lit 0xc)) (lit 0xfee00000))
+        (store p (lit 0x50) (lit 0x20)
+        (sys (lit 0x0) (lit 0x80000) (lit 0x0) (lit 0x0) (lit 0x122) (fun (start : V) => lt start (lit 0xfffffffffffff001)
+          (store p (lit 0x18) start
+          (sys (lit 0x0) (lit 0x80000) (lit 0x0) (lit 0x0) (lit 0x122) (fun (done : V) => lt done (lit 0xfffffffffffff001)
+            (store p (lit 0x20) done (k done)) (ret (lit 0x0))))) (ret (lit 0x0)))))))))) (ret (lit 0x0)))))
+    (publish : forall (done : V) (k : R), Published done k -> Fresh done (store birth (lit 0x0) p k))
+    (spawn : forall (done : V) (k : R), Cloned done k -> Published done
+      (fork (plus p (lit 0x10480)) (fun (tid : V) => eq tid (lit 0x0) (ret (lit 0x0))
+        (lt tid (lit 0xfffffffffffff001) k (ret (lit 0x0))))))
+    (consume : forall (done : V) (k : R), Drained k -> Cloned done
+      (sys done (plus p (lit 0x38)) (lit 0x8) (lit 0x0) (lit 0x0)
+        (fun (n : V) => eq n (lit 0x8) k (ret (lit 0x0)))))
+    (unit : forall (k : R), Valid k -> Drained (read64 p (lit 0x38)
+      (fun (token : V) => eq token (lit 0x1) k (ret (lit 0x0)))))
+    (parked : Valid (store p (lit 0x0) (lit 0x1) (ret (lit 0x1)))),
+    P (Plan_peerThread V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store fork sys birth p cpu run id)
+
+theorem PeerBirthParentChecked : PeerBirthParentLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fork : V -> (V -> R) -> R) (sys : V -> V -> V -> V -> V -> (V -> R) -> R) (birth p cpu run id : V)
+    (P : R -> Prop) (Fresh Published Cloned : V -> R -> Prop) (Drained Valid : R -> Prop)
+    (prepare : forall (k : V -> R), (forall (done : V), Fresh done (k done)) ->
+      P (read64 p (lit 0x0) (fun (phase : V) => eq phase (lit 0x0)
+        (store p (lit 0x0) (lit 0x3)
+        (store p (lit 0x8) cpu
+        (store p (lit 0x10) run
+        (store p (lit 0x28) (lit 0x1)
+        (store p (lit 0x48) (bor (shl id (lit 0xc)) (lit 0xfee00000))
+        (store p (lit 0x50) (lit 0x20)
+        (sys (lit 0x0) (lit 0x80000) (lit 0x0) (lit 0x0) (lit 0x122) (fun (start : V) => lt start (lit 0xfffffffffffff001)
+          (store p (lit 0x18) start
+          (sys (lit 0x0) (lit 0x80000) (lit 0x0) (lit 0x0) (lit 0x122) (fun (done : V) => lt done (lit 0xfffffffffffff001)
+            (store p (lit 0x20) done (k done)) (ret (lit 0x0))))) (ret (lit 0x0)))))))))) (ret (lit 0x0)))))
+    (publish : forall (done : V) (k : R), Published done k -> Fresh done (store birth (lit 0x0) p k))
+    (spawn : forall (done : V) (k : R), Cloned done k -> Published done
+      (fork (plus p (lit 0x10480)) (fun (tid : V) => eq tid (lit 0x0) (ret (lit 0x0))
+        (lt tid (lit 0xfffffffffffff001) k (ret (lit 0x0))))))
+    (consume : forall (done : V) (k : R), Drained k -> Cloned done
+      (sys done (plus p (lit 0x38)) (lit 0x8) (lit 0x0) (lit 0x0)
+        (fun (n : V) => eq n (lit 0x8) k (ret (lit 0x0)))))
+    (unit : forall (k : R), Valid k -> Drained (read64 p (lit 0x38)
+      (fun (token : V) => eq token (lit 0x1) k (ret (lit 0x0)))))
+    (parked : Valid (store p (lit 0x0) (lit 0x1) (ret (lit 0x1)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ready := store p z one (ret one);
+  let check := read64 p (lit 0x38) (fun (token : V) => eq token one ready bad);
+  let drain := fun (done : V) => sys done (plus p (lit 0x38)) (lit 0x8) z z
+    (fun (n : V) => eq n (lit 0x8) check bad);
+  let launch := fun (done : V) => fork (plus p (lit 0x10480)) (fun (tid : V) => eq tid z bad
+    (lt tid (lit 0xfffffffffffff001) (drain done) bad));
+  prepare (fun (done : V) => store birth z p (launch done))
+    (fun (done : V) => publish done (launch done)
+      (spawn done (drain done) (consume done check (unit ready parked))))

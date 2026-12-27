@@ -1,0 +1,107 @@
+import Words
+
+def Plan_ngRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (g n buf : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let fail := write64 g (lit 0x10) (lit 0x2) (ret (wrap z (lit 0x5)));
+  let finish := fun (m c r : V) => lt r (lit 0xfffffffffffff001)
+    (lt c r fail (write64 g (lit 0x8) (sat m r) (ret r))) (ret r);
+  let issue := fun (m c : V) => dorunSys z buf c z z (finish m c);
+  let loaded := fun (m : V) => eq m z (ret z) (lt m n (issue m m) (issue m n));
+  let fetch := read64 g (lit 0x8) loaded;
+  let valid := eq buf z bad fetch;
+  let small := lt (lit 0x4000) n bad valid;
+  eq n z bad small
+
+# Authorized portal read, private nonblocking Linux AMD64 pipe fd 0.
+# Serialized grants with initial remaining <= 1 GiB, disjoint valid mailbox.
+# Predicates observe successive trace stages. Unsigned comparisons refine
+# bounds, subtraction is exact on ordered inputs. Linux writes at most c,
+# reports actual bytes and transfers none on errno. Malformed overreports
+# close the virtual handle, not a rollback of any external effects.
+def IngressReadLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (g n buf : V)
+    (le : V -> V -> Prop) (Start Nonzero Small Fetch : R -> Prop)
+    (Loaded Clamp : V -> R -> Prop) (Issue : V -> V -> R -> Prop)
+    (Reply Count Debit : V -> V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let cap := lit 0x40000000;
+  forall (refl : forall (x : V), le x x)
+    (trans : forall (x y w : V), le x y -> le y w -> le x w)
+    (sub : forall (m r : V), le r m -> le (sat m r) m)
+    (zero : forall (k : R), Nonzero k -> Start (eq n z bad k))
+    (limit : forall (k : R), (le n (lit 0x4000) -> Small k) -> Nonzero (lt (lit 0x4000) n bad k))
+    (pointer : forall (k : R), Fetch k -> Small (eq buf z bad k))
+    (load : forall (k : V -> R), (forall (m : V), le m cap -> Loaded m (k m)) -> Fetch (read64 g (lit 0x8) k))
+    (empty : forall (m : V) (k : R), Clamp m k -> Loaded m (eq m z (ret z) k))
+    (choose : forall (m : V) (t f : R), (le m n -> Issue m m t) -> (le n m -> Issue m n f) -> Clamp m (lt m n t f))
+    (pipe : forall (m c : V) (k : V -> R), le c n -> le c m -> le c (lit 0x4000) ->
+      (forall (r : V), Reply m c r (k r)) -> Issue m c (dorunSys z buf c z z k))
+    (errno : forall (m c r : V) (k : R), Count m c r k -> Reply m c r (lt r (lit 0xfffffffffffff001) k (ret r)))
+    (size : forall (m c r : V) (k : R), (le r c -> Debit m c r k) ->
+      Count m c r (lt c r (write64 g (lit 0x10) (lit 0x2) (ret (wrap z (lit 0x5)))) k))
+    (store : forall (m c r : V), le r c -> le r m -> le (sat m r) cap ->
+      Debit m c r (write64 g (lit 0x8) (sat m r) (ret r))),
+  Start (Plan_ngRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 dorunSys g n buf)
+
+theorem IngressReadChecked : IngressReadLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dorunSys : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (g n buf : V)
+    (le : V -> V -> Prop) (Start Nonzero Small Fetch : R -> Prop)
+    (Loaded Clamp : V -> R -> Prop) (Issue : V -> V -> R -> Prop)
+    (Reply Count Debit : V -> V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret (wrap z (lit 0x16));
+  let cap := lit 0x40000000;
+  fun (refl : forall (x : V), le x x)
+    (trans : forall (x y w : V), le x y -> le y w -> le x w)
+    (sub : forall (m r : V), le r m -> le (sat m r) m)
+    (zero : forall (k : R), Nonzero k -> Start (eq n z bad k))
+    (limit : forall (k : R), (le n (lit 0x4000) -> Small k) -> Nonzero (lt (lit 0x4000) n bad k))
+    (pointer : forall (k : R), Fetch k -> Small (eq buf z bad k))
+    (load : forall (k : V -> R), (forall (m : V), le m cap -> Loaded m (k m)) -> Fetch (read64 g (lit 0x8) k))
+    (empty : forall (m : V) (k : R), Clamp m k -> Loaded m (eq m z (ret z) k))
+    (choose : forall (m : V) (t f : R), (le m n -> Issue m m t) -> (le n m -> Issue m n f) -> Clamp m (lt m n t f))
+    (pipe : forall (m c : V) (k : V -> R), le c n -> le c m -> le c (lit 0x4000) ->
+      (forall (r : V), Reply m c r (k r)) -> Issue m c (dorunSys z buf c z z k))
+    (errno : forall (m c r : V) (k : R), Count m c r k -> Reply m c r (lt r (lit 0xfffffffffffff001) k (ret r)))
+    (size : forall (m c r : V) (k : R), (le r c -> Debit m c r k) ->
+      Count m c r (lt c r (write64 g (lit 0x10) (lit 0x2) (ret (wrap z (lit 0x5)))) k))
+    (store : forall (m c r : V), le r c -> le r m -> le (sat m r) cap ->
+      Debit m c r (write64 g (lit 0x8) (sat m r) (ret r))) =>
+  let fail := write64 g (lit 0x10) (lit 0x2) (ret (wrap z (lit 0x5)));
+  let finish := fun (m c r : V) => lt r (lit 0xfffffffffffff001)
+    (lt c r fail (write64 g (lit 0x8) (sat m r) (ret r))) (ret r);
+  let issue := fun (m c : V) => dorunSys z buf c z z (finish m c);
+  let loaded := fun (m : V) => eq m z (ret z) (lt m n (issue m m) (issue m n));
+  let fetch := read64 g (lit 0x8) loaded;
+  let valid := eq buf z bad fetch;
+  let small := lt (lit 0x4000) n bad valid;
+  zero small (limit valid (fun (chunk : le n (lit 0x4000)) => pointer fetch
+    (load loaded (fun (m : V) (before : le m cap) =>
+      let safe := fun (c : V) (request : le c n) (fits : le c m) =>
+        pipe m c (finish m c) request fits (trans c n (lit 0x4000) request chunk)
+          (fun (r : V) => errno m c r (lt c r fail (write64 g (lit 0x8) (sat m r) (ret r)))
+            (size m c r (write64 g (lit 0x8) (sat m r) (ret r)) (fun (h : le r c) =>
+              store m c r h (trans r c m h fits) (trans (sat m r) m cap (sub m r (trans r c m h fits)) before))));
+      empty m (lt m n (issue m m) (issue m n))
+        (choose m (issue m m) (issue m n) (fun (h : le m n) => safe m h (refl m))
+          (fun (h : le n m) => safe n (refl n) h))))))

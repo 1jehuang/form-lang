@@ -1,3 +1,6 @@
+import CredentialLaw
+import ParentDeathLaw
+import DeathControl
 import DeliveryFlow
 import Frame
 system implements Architecture
@@ -317,4 +320,99 @@ store64 s 0 40
 return old
 normal:
 return mask
+end
+
+# A task has a 32-bit creator tid at 120 and a 32-bit death signal at 124.
+# The latter is reset at clone and preserved through ordinary exec. Tids
+# never wrap. taskAlone already established that a live sibling exists.
+proc parentHeir leader leaving
+local i t state owner id
+i = 0
+scan:
+t = call taskAt i
+if t == leaving goto next
+state = load64 t
+if state == 0 goto next
+if state == 4 goto next
+if state == 5 goto next
+owner = load64 t 16
+if owner != leader goto next
+id = load64 t 8
+return id
+next:
+i = i + 1
+if i < 256 goto scan
+return 0
+end
+
+# Called before the old slot can be reused. On a single thread exit,
+# rebind only its own children, even when its process remains alive.
+proc taskDepart leader
+local t id heir
+call taskPublish leader
+t = call taskSelf
+id = load64 t 8
+heir = call parentHeir leader t
+call parentNotify leader id heir
+return 0
+end
+
+# id=0 selects all children on group death. Check the leader's ppid
+# while it still names the departing group. Keep creator information
+# even for children which have not yet armed a signal. Each request is
+# process-directed, using the ordinary disposition, mask and wait paths.
+proc parentNotify leader id heir
+local pid i t state owner ppid creator sig child target
+pid = load64 leader 8
+i = 0
+scan:
+t = call taskAt i
+state = load64 t
+if state == 0 goto next
+if state == 4 goto next
+if state == 5 goto next
+owner = load64 t 16
+ppid = load64 owner 32
+if ppid != pid goto next
+if id == 0 goto adopt
+creator = load32 t 120
+if creator != id goto next
+adopt:
+store32 t heir 120
+sig = load32 t 124
+if sig == 0 goto next
+if sig > 64 goto next
+child = load64 owner 8
+target = call signalTarget child 0 sig
+if target == 0 goto next
+call signalSend target sig 0 0 pid
+next:
+i = i + 1
+if i < 256 goto scan
+return 0
+end
+
+# PR_SET_PDEATHSIG compares unsigned long arg2 before narrowing. Zero
+# disarms. Both operations address the calling task, not its group leader.
+proc identityDeath op b
+local t ok value err
+if op == 1 goto set
+if op != 2 goto invalid
+ok = call userOk b 4 1
+if ok == 0 goto fault
+t = call taskSelf
+value = load32 t 124
+store32 b value
+return 0
+set:
+if b > 64 goto invalid
+t = call taskSelf
+store32 t b 124
+return 0
+invalid:
+err = 0 -% 22
+return err
+fault:
+err = 0 -% 14
+return err
 end

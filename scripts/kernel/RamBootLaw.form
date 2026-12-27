@@ -1,0 +1,84 @@
+import RamBootFlow
+
+# Under faithful policy reads and unsigned comparisons, the map call
+# requires the direct descriptor and both bounds. The only publication
+# continuation additionally requires map success and starts with a flush.
+def RamGrantLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (mapRam : V -> V -> (V -> R) -> R)
+    (burst state pool : V)
+    (enabled mode marker mib ack : V) (Same Diff AtMost : V -> V -> Prop) (P : R -> Prop)
+    (byte : forall (k : V -> R), P (k enabled) -> P (read8 burst (lit 0x0) k))
+    (modeRead : forall (k : V -> R), P (k mode) -> P (read64 state (lit 0x30) k))
+    (tagRead : forall (k : V -> R), P (k marker) -> P (read64 (lit 0xffff800000009228) (lit 0x0) k))
+    (sizeRead : forall (k : V -> R), P (k mib) -> P (read64 (lit 0xffff800000009228) (lit 0x8) k))
+    (test : forall (x y : V) (t f : R), (Same x y -> P t) -> P f -> P (eq x y t f))
+    (nonzero : forall (r : R), (Diff mib (lit 0x0) -> P r) -> P (eq mib (lit 0x0) (ret (lit 0x0)) r))
+    (bound : forall (r : R), (AtMost mib (lit 0xb400) -> P r) -> P (lt (lit 0xb400) mib (ret (lit 0x0)) r))
+    (mapSafe : Same enabled (lit 0x1) -> Same mode (lit 0x0) -> Same marker (lit 0x31304d4152484748) ->
+      Diff mib (lit 0x0) -> AtMost mib (lit 0xb400) -> forall (k : V -> R), P (k ack) ->
+      P (mapRam mib (plus (shl mib (lit 0x14)) (lit 0x400000000)) k))
+    (absent : P (ret (lit 0x1))) (reject : P (ret (lit 0x0)))
+    (commit : Same enabled (lit 0x1) -> Same mode (lit 0x0) -> Same marker (lit 0x31304d4152484748) ->
+      Diff mib (lit 0x0) -> AtMost mib (lit 0xb400) -> Same ack (lit 0x1) ->
+      P (flush (fun (ignored : V) => write64 pool (lit 0x10) (lit 0x400000000)
+        (write64 pool (lit 0x18) (plus (shl mib (lit 0x14)) (lit 0x400000000)) (ret (lit 0x1)))))),
+    P (RamInit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 flush mapRam burst state pool)
+
+theorem ramGrantChecked : RamGrantLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (flush : (V -> R) -> R) (mapRam : V -> V -> (V -> R) -> R)
+    (burst state pool : V)
+    (enabled mode marker mib ack : V) (Same Diff AtMost : V -> V -> Prop) (P : R -> Prop)
+    (byte : forall (k : V -> R), P (k enabled) -> P (read8 burst (lit 0x0) k))
+    (modeRead : forall (k : V -> R), P (k mode) -> P (read64 state (lit 0x30) k))
+    (tagRead : forall (k : V -> R), P (k marker) -> P (read64 (lit 0xffff800000009228) (lit 0x0) k))
+    (sizeRead : forall (k : V -> R), P (k mib) -> P (read64 (lit 0xffff800000009228) (lit 0x8) k))
+    (test : forall (x y : V) (t f : R), (Same x y -> P t) -> P f -> P (eq x y t f))
+    (nonzero : forall (r : R), (Diff mib (lit 0x0) -> P r) -> P (eq mib (lit 0x0) (ret (lit 0x0)) r))
+    (bound : forall (r : R), (AtMost mib (lit 0xb400) -> P r) -> P (lt (lit 0xb400) mib (ret (lit 0x0)) r))
+    (mapSafe : Same enabled (lit 0x1) -> Same mode (lit 0x0) -> Same marker (lit 0x31304d4152484748) ->
+      Diff mib (lit 0x0) -> AtMost mib (lit 0xb400) -> forall (k : V -> R), P (k ack) ->
+      P (mapRam mib (plus (shl mib (lit 0x14)) (lit 0x400000000)) k))
+    (absent : P (ret (lit 0x1))) (reject : P (ret (lit 0x0)))
+    (commit : Same enabled (lit 0x1) -> Same mode (lit 0x0) -> Same marker (lit 0x31304d4152484748) ->
+      Diff mib (lit 0x0) -> AtMost mib (lit 0xb400) -> Same ack (lit 0x1) ->
+      P (flush (fun (ignored : V) => write64 pool (lit 0x10) (lit 0x400000000)
+        (write64 pool (lit 0x18) (plus (shl mib (lit 0x14)) (lit 0x400000000)) (ret (lit 0x1)))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret one;
+  let fail := ret z;
+  let info := lit 0xffff800000009228;
+  let magic := lit 0x31304d4152484748;
+  let cap := lit 0xb400;
+  let start := lit 0x400000000;
+  let limit := fun (m : V) => plus (shl m (lit 0x14)) start;
+  let publish := fun (m : V) => flush (fun (ignored : V) =>
+    write64 pool (lit 0x10) start (write64 pool (lit 0x18) (limit m) done));
+  let finish := fun (m ok : V) => eq ok one (publish m) fail;
+  let place := fun (m : V) => mapRam m (limit m) (finish m);
+  let check := fun (m : V) => lt cap m fail (place m);
+  let install := fun (m : V) => eq m z fail (check m);
+  let size := read64 info (lit 0x8) install;
+  let tag := fun (v : V) => eq v magic size done;
+  let last := read64 info z tag;
+  let pair := fun (v : V) => eq v z last done;
+  let mid := read64 state (lit 0x30) pair;
+  byte (fun (v : V) => eq v one mid done)
+    (test enabled one mid done (fun (ha : Same enabled one) =>
+      modeRead pair (test mode z last done (fun (hb : Same mode z) =>
+        tagRead tag (test marker magic size done (fun (hc : Same marker magic) =>
+          sizeRead install (nonzero (check mib) (fun (hd : Diff mib z) =>
+            bound (place mib) (fun (he : AtMost mib cap) =>
+              mapSafe ha hb hc hd he (finish mib)
+                (test ack one (publish mib) fail (commit ha hb hc hd he) reject)))))
+        absent)) absent)) absent)

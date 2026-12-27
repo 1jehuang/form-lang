@@ -1,22 +1,38 @@
 import PeerReceipt
 system implements BanksProfile
-# One controller, one persistent child. Only the controller changes phase
+# One controller, one persistent child per secondary. Only the controller changes phase
 # (0 virgin, 1 parked, 2 outstanding, 3 fatal). Descriptors and token are
 # immutable after clone. Separate receive buffers for the two directions.
 # 0 phase, 8 cpu, 16 run, 24 start, 32 done, 40 one, 48/56 receives,
-# 64 result, 72..103 zero-filled kvm_msi, then dedicated child stack.
-space peerState 65648
+# 64 result, 72..103 zero-filled kvm_msi, 104 outstanding GPA,
+# 112 APIC base, 128..1151 LAPIC, then 65536 bytes of child stack.
+space peerState 1000320
 
-proc peerThread cpu run
-local p r stack
+proc peerSlot id
+local p off
+if id == 0 goto bad
+if id > 15 goto bad
+off = id - 1
+off = off * 66688
 p = addr peerState
+p = p + off
+return p
+bad:
+return 0
+end
+
+# Caller passes peerSlot(id) for a valid secondary and serializes births.
+proc peerThread p cpu run id
+local r stack birth done token
 r = load64 p
 if r != 0 goto fail
 store64 p 3
 store64 p cpu 8
 store64 p run 16
 store64 p 1 40
-store64 p 0xfee01000 72
+r = id << 12
+r = r | 0xfee00000
+store64 p r 72
 store64 p 32 80
 r = call runSys 0 524288 0 0 290
 if r >= 0xfffffffffffff001 goto fail
@@ -24,19 +40,27 @@ store64 p r 24
 r = call runSys 0 524288 0 0 290
 if r >= 0xfffffffffffff001 goto fail
 store64 p r 32
-stack = p + 65648
+done = r
+birth = addr peerBirth
+store64 birth p
+stack = p + 66688
 r = call peerFork stack
 if r == 0 goto fail
 if r >= 0xfffffffffffff001 goto fail
+# Do not reuse peerBirth until this child has consumed its pointer.
+token = p + 56
+r = call runSys done token 8 0 0
+if r != 8 goto fail
+r = load64 p 56
+if r != 1 goto fail
 store64 p 1
 return 1
 fail:
 return 0
 end
 
-proc peerStart
-local p r fd token
-p = addr peerState
+proc peerStart p
+local r fd token
 r = load64 p
 if r != 1 goto fail
 store64 p 2
@@ -50,9 +74,8 @@ store64 p 3
 return 0
 end
 
-proc peerJoin vm
-local p r fd token msi
-p = addr peerState
+proc peerJoin vm p
+local r fd token msi
 r = load64 p
 if r != 2 goto fail
 msi = p + 72
@@ -103,7 +126,12 @@ end
 # Returning from this procedure terminates the group in HostFork.
 proc peerLoop
 local p r fd token cpu run
-p = addr peerState
+p = addr peerBirth
+p = load64 p
+fd = load64 p 32
+token = p + 40
+r = call runSys fd token 8 0 1
+if r != 8 goto fail
 park:
 fd = load64 p 24
 token = p + 48

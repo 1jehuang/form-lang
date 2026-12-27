@@ -14,19 +14,49 @@ class TwinLaws(unittest.TestCase):
         cases = (
             ('Admission', 'if t == self', 'if t == 0', 'eq t self skip', 'eq t (lit 0x0) skip'),
             ('Admission', 'load64 t 200', 'load64 t 208', 'lit 0xc8', 'lit 0xd0'),
-            ('Join', 'call twinDoor 2', 'call twinDoor 1', 'door two', 'door one'),
-            ('Join', 'if x != 1 goto fail\npage', 'if x != 2 goto fail\npage',
-             'let one := lit 0x1;\n  let done := ret z;\n  let fail := halt (lit 0x7d) (fun (ignored : V) => done);\n  let two',
-             'let one := lit 0x2;\n  let done := ret z;\n  let fail := halt (lit 0x7d) (fun (ignored : V) => done);\n  let two'),
-            ('Join', 'if action == 0', 'if action == 1', 'eq action z', 'eq action one'),
-            ('Join', 'store64 t x 440', 'store64 t x 448', 'lit 0x1b8', 'lit 0x1c0'),
-            ('Join', 'store64 t 7', 'store64 t 2', 'store t z (lit 0x7)', 'store t z two'),
+            ('JoinEntry', 'if n > 15 goto fail', 'if n > 16 goto fail',
+             'lt (lit 0xf) n fail', 'lt (lit 0x10) n fail'),
+            ('JoinEntry', 'lane = 0\nwaitAll:', 'lane = 1\nwaitAll:',
+             'jwait state n z', 'jwait state n (lit 0x1)'),
+            ('Join', 'call twinDoor 2', 'call twinDoor 1',
+             'let two := lit 0x2;\n  let page := plus pages (mul lane (lit 0x4000));\n  let next',
+             'let two := lit 0x1;\n  let page := plus pages (mul lane (lit 0x4000));\n  let next'),
+            ('Join', 'x != 1 goto fail\nlane = lane + 1', 'x != 2 goto fail\nlane = lane + 1',
+             'door two page (fun (ack : V) => eq ack one', 'door two page (fun (ack : V) => eq ack two'),
+            # A successful first acknowledgement must not authorize early restore.
+            ('Join', 'if lane != n goto waitAll', 'if lane != 1 goto waitAll',
+             'eq next n (japply p n z)', 'eq next one (japply p n z)'),
+            ('Join', 'lane = 0\napplyAll:', 'lane = 1\napplyAll:',
+             'japply p n z', 'japply p n one'),
+            ('Join', 'waitAll:\npage = addr twinPage\noff = lane * 16384',
+             'waitAll:\npage = addr twinPage\noff = lane * 8192',
+             'let page := plus pages (mul lane (lit 0x4000));\n  let next',
+             'let page := plus pages (mul lane (lit 0x2000));\n  let next'),
+            ('Apply', 'if action == 0', 'if action == 1', 'eq action z', 'eq action one'),
+            ('Apply', 'if action > 2', 'if action > 3',
+             'let two := lit 0x2;\n  let page := plus pages (mul lane (lit 0x4000));\n  let ptr',
+             'let two := lit 0x3;\n  let page := plus pages (mul lane (lit 0x4000));\n  let ptr'),
+            ('Apply', 'store64 t x 440', 'store64 t x 448', 'lit 0x1b8', 'lit 0x1c0'),
+            ('Apply', 'store64 t 7', 'store64 t 2', 'store t z (lit 0x7)', 'store t z two'),
+            ('Apply', 'if lane != n goto applyAll', 'if lane != 1 goto applyAll',
+             'eq next n (store p z z done)', 'eq next one (store p z z done)'),
+            ('Apply', 'store64 slot 0 16', 'store64 slot 0 8',
+             'store ptr (lit 0x10) z', 'store ptr (lit 0x8) z'),
             ('Owner', 'if x != 0 goto fail\nx = call cpuCount', 'if x != 1 goto fail\nx = call cpuCount',
              'eq owner z', 'eq owner one'),
             ('Launch', 'if root == 0 goto skip', 'if root == 1 goto skip', 'eq root z skip', 'eq root one skip'),
             ('Launch', 'store64 page root 8', 'store64 page t 8', 'store page (lit 0x8) root', 'store page (lit 0x8) t'),
             ('Launch', 'call twinSnapshot page t', 'call twinSnapshot page self', 'snapshot page t', 'snapshot page self'),
-            ('Launch', 'store64 p t', 'store64 p self', 'store p z t', 'store p z self'),
+            ('Launch', 'store64 slot t 16', 'store64 slot self 16',
+             'store ptr (lit 0x10) t', 'store ptr (lit 0x10) self'),
+            ('Owner', 'if x > 16 goto fail', 'if x > 17 goto fail',
+             'lt (lit 0x10) n fail', 'lt (lit 0x11) n fail'),
+            ('Owner', 'limit = x - 1', 'limit = x - 0', 'sat n one', 'sat n z'),
+            ('Launch', 'i = i & 255', 'i = i & 127',
+             'band (plus i one) (lit 0xff)', 'band (plus i one) (lit 0x7f)'),
+            ('Launch', 'if lane == limit goto done', 'if lane == 1 goto done',
+             'eq more limit done', 'eq more one done'),
+            ('Launch', 'store64 p lane', 'store64 p 0', 'store p z more', 'store p z z'),
             ('Launch', 'call twinDoor 1', 'call twinDoor 2', 'door one', 'door (lit 0x2)'),
         )
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,14 +104,28 @@ class TwinLaws(unittest.TestCase):
                     # Control: the same modified pair must still satisfy flow correspondence
                     # and the original laws with only the new coverage removed.
                     twin = root / 'Twin.form'
+                    self.assertEqual(twin.read_text().count('import TwinOwner\n'), 1)
                     twin.write_text(twin.read_text().replace('import TwinOwner\n', ''))
-                    control = re.sub(r'(?m)^law Twin(?:Owner|Launch)Checked .*\n', '', original)
+                    control, removed = re.subn(r'(?m)^law Twin(?:Owner|Launch)Checked .*\n', '', original)
+                    self.assertEqual(removed, 2)
                     profile.write_text(control)
                     stale = check()
                     digest = re.fullmatch(r'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
                                           stale.stderr)
                     self.assertIsNotNone(digest, stale.stderr)
                     profile.write_text(re.sub(r'(?m)^module Twin [0-9a-f]{64}$', 'module Twin ' + digest[1], control))
-                    accepted = check()
-                    self.assertEqual(accepted.returncode, 0, accepted.stderr)
-                    frame.write_bytes(good)
+                    # Removing the two new laws changes the architecture contract.
+                    # Check every retained Twin law and every generated flow, then
+                    # require the original contract to reject the reduced profile.
+                    control = subprocess.run([compiler, '--check', 'Twin.form'], cwd=root,
+                                             capture_output=True, text=True, timeout=600)
+                    self.assertEqual(control.returncode, 1, control.stderr)
+                    self.assertRegex(control.stderr,
+                                     r'\Aarchitecture contract differs; computed SHA256: [0-9a-f]{64}\n\Z')
+                    lines = control.stdout.splitlines()
+                    for retained in ('Admission', 'JoinEntry', 'Join', 'Apply'):
+                        self.assertIn(f'checked ArchLaw_Twin{retained}Checked by term', lines)
+                    for flow in ('Candidate', 'Snapshot', 'Start', 'Start_scan', 'Join',
+                                 'Join_waitAll', 'Join_applyAll'):
+                        self.assertIn(f'checked ArchFlow_twin{flow} by term', lines)
+                    self.assertEqual(frame.read_bytes(), good)

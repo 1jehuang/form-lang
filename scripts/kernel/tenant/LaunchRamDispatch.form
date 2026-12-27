@@ -1,0 +1,53 @@
+import Words
+
+# Only the ordinary vmLayout path calls this plan. The descriptor is
+# ram+0x9200, in a private zeroed mapping. The second volume word is
+# not a memory grant: consume only the launcher's dedicated fifth word.
+def lrPolicy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page : V -> (V -> R) -> R) (scratch : V -> V -> (V -> R) -> R)
+    (extra : V -> V -> V -> (V -> R) -> R) (policy vm p : V) : R :=
+  let one := lit 0x1;
+  let bad := ret (lit 0x0);
+  page p (fun (ok : V) => eq ok one
+    (scratch vm p (fun (ack : V) => eq ack one
+      (read64 policy (lit 0x20) (fun (grant : V) => extra vm (sat p (lit 0x9200)) grant ret)) bad)) bad)
+
+# Phase-specific obligations. In particular neither a failed base
+# policy nor a failed scratch grant can reach registration. The grant
+# read must see the immutable parser word and the VM must own p.
+def LRPolicySpec : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page : V -> (V -> R) -> R) (scratch : V -> V -> (V -> R) -> R)
+    (extra : V -> V -> V -> (V -> R) -> R) (policy vm p : V)
+    (Start Prepared Backed : R -> Prop) (Chosen : V -> R -> Prop),
+  let confirm := fun (P Q : R -> Prop) (op : (V -> R) -> R) =>
+    forall (r : R), Q r -> P (op (fun (v : V) => eq v (lit 0x1) r (ret (lit 0x0))));
+  confirm Start Prepared (page p) -> confirm Prepared Backed (scratch vm p) ->
+  (forall (k : V -> R), (forall (g : V), Chosen g (k g)) -> Backed (read64 policy (lit 0x20) k)) ->
+  (forall (g : V), Chosen g (extra vm (sat p (lit 0x9200)) g ret)) ->
+  Start (lrPolicy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 page scratch extra policy vm p)
+
+theorem lrPolicyChecked : LRPolicySpec := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page : V -> (V -> R) -> R) (scratch : V -> V -> (V -> R) -> R)
+    (extra : V -> V -> V -> (V -> R) -> R) (policy vm p : V)
+    (Start Prepared Backed : R -> Prop) (Chosen : V -> R -> Prop) =>
+  let confirm := fun (P Q : R -> Prop) (op : (V -> R) -> R) =>
+    forall (r : R), Q r -> P (op (fun (v : V) => eq v (lit 0x1) r (ret (lit 0x0))));
+  fun (a : confirm Start Prepared (page p)) (b : confirm Prepared Backed (scratch vm p))
+      (c : forall (k : V -> R), (forall (g : V), Chosen g (k g)) -> Backed (read64 policy (lit 0x20) k))
+      (d : forall (g : V), Chosen g (extra vm (sat p (lit 0x9200)) g ret)) =>
+    let k := fun (g : V) => extra vm (sat p (lit 0x9200)) g ret;
+    let r := read64 policy (lit 0x20) k;
+    a (scratch vm p (fun (v : V) => eq v (lit 0x1) r (ret (lit 0x0)))) (b r (c k d))

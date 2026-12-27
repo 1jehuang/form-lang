@@ -95,7 +95,7 @@ def LDG : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot page bank live op a b n buf : V)
+    (mode slot first page bank live op a b n buf : V)
     (S : R -> R -> Prop)
     (guard : forall (io twin : R), S
       (read8 mode (lit 0x0) (fun (enabled : V) => eq enabled (lit 0x0) (ret (wrap (lit 0x0) (lit 0x26)))
@@ -106,7 +106,7 @@ def LDG : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (read64 bank (lit 0x30) (fun (flag : V) => eq flag (lit 0x0)
           twin (ret (lit 0x0))))))),
     S (P_devIO V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst copy header send mode slot bank live op a b n buf)
-      (P_twinDoor V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst mode page bank op)
+      (P_twinDoor V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst mode first bank op page)
 
 theorem DG : LDG := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -116,7 +116,7 @@ theorem DG : LDG := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (burst : V -> (V -> R) -> R)
     (copy : V -> V -> V -> (V -> R) -> R)
     (header send : V -> V -> V -> V -> V -> R)
-    (mode slot page bank live op a b n buf : V)
+    (mode slot first page bank live op a b n buf : V)
     (S : R -> R -> Prop)
     (guard : forall (io twin : R), S
       (read8 mode (lit 0x0) (fun (enabled : V) => eq enabled (lit 0x0) (ret (wrap (lit 0x0) (lit 0x26)))
@@ -132,7 +132,59 @@ theorem DG : LDG := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let transfer := eq op (lit 0x2) ok (eq op (lit 0x12) ok (eq op (lit 0x16) ok
     (eq op (lit 0x4) ok (eq op (lit 0x11) ok bad))));
   let ack := lit 0x20;
+  let stop := ret z;
+  let off := sat page first;
+  let send := write64 page z op (write64 page ack z
+      (burst (bor page (lit 0xc0000000)) (fun (ignored : V) => read64 page ack ret)));
+  let valid := eq (band off (lit 0x3fff)) z send stop;
   guard
     (lt (lit 0x4000) n bad (eq n z ok (eq buf z bad transfer)))
-    (write64 page z op (write64 page ack z
-      (burst (bor page (lit 0xc0000000)) (fun (ignored : V) => read64 page ack ret))))
+    (lt page first stop (lt off (lit 0x3c000) valid stop))
+
+# The same range and stride check must dominate both descriptor writes
+# and the OUT, with a zero acknowledgment before every operation.
+def DoorRange : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R) (mode first bank op page : V)
+    (S : R -> Prop) (reject : S (ret (lit 0x0)))
+    (modeRead : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read8 mode (lit 0x0) k))
+    (flagRead : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 bank (lit 0x30) k))
+    (branch : forall (x : V) (a b : R), S a -> S b -> S (eq x (lit 0x0) a b))
+    (guard : S (lt page first (ret (lit 0x0)) (lt (sat page first) (lit 0x3c000)
+      (eq (band (sat page first) (lit 0x3fff)) (lit 0x0)
+        (write64 page (lit 0x0) op (write64 page (lit 0x20) (lit 0x0)
+          (burst (bor page (lit 0xc0000000)) (fun (v : V) => read64 page (lit 0x20) ret))))
+        (ret (lit 0x0))) (ret (lit 0x0))))),
+  S (P_twinDoor V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 burst mode first bank op page)
+
+theorem DoorRangeChecked : DoorRange :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (burst : V -> (V -> R) -> R) (mode first bank op page : V)
+    (S : R -> Prop) (reject : S (ret (lit 0x0)))
+    (modeRead : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read8 mode (lit 0x0) k))
+    (flagRead : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 bank (lit 0x30) k))
+    (branch : forall (x : V) (a b : R), S a -> S b -> S (eq x (lit 0x0) a b))
+    (guard : S (lt page first (ret (lit 0x0)) (lt (sat page first) (lit 0x3c000)
+      (eq (band (sat page first) (lit 0x3fff)) (lit 0x0)
+        (write64 page (lit 0x0) op (write64 page (lit 0x20) (lit 0x0)
+          (burst (bor page (lit 0xc0000000)) (fun (v : V) => read64 page (lit 0x20) ret))))
+        (ret (lit 0x0))) (ret (lit 0x0))))) =>
+  let z := lit 0x0;
+  let stop := ret z;
+  let off := sat page first;
+  let send := write64 page z op (write64 page (lit 0x20) z
+    (burst (bor page (lit 0xc0000000)) (fun (v : V) => read64 page (lit 0x20) ret)));
+  let valid := eq (band off (lit 0x3fff)) z send stop;
+  let arm := lt page first stop (lt off (lit 0x3c000) valid stop);
+  let flags := fun (x : V) => eq x z arm stop;
+  let check := read64 bank (lit 0x30) flags;
+  modeRead (fun (v : V) => eq v z stop check) (fun (v : V) =>
+    branch v stop check reject (flagRead flags (fun (x : V) => branch x arm stop guard reject)))
