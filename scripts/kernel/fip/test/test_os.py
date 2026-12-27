@@ -150,6 +150,7 @@ def deploy(work):
     refuse(b'digest mismatch', *TITLE[:2], '0' * 64)
     refuse(b'duplicate slot', *TITLE, *TITLE)
     refuse(b'reserved application name', 'tool=linux', *REDACT[1:])
+    refuse(b'reserved application name', 'tool=worker', *REDACT[1:])
     refuse(b'reserved application name', 'tool=counter', *REDACT[1:])
     refuse(b'invalid application name', 'tool=../invalid', *REDACT[1:])
     refuse(b'reserved application name', 'tool=title', *REDACT[1:], *TITLE)

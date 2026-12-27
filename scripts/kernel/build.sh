@@ -53,7 +53,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh worker.py | sha256sum) ||
-     [[ ${adapters%% *} != 43b06370629298944e36804906479377cc6e4d8f3c4a657dd3517f1b8da342da ]]; then
+     [[ ${adapters%% *} != cc73caa0808cddf9147bd18b295f017828db38d89118faa8aebed3d8db1dd7a1 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Seal live page and scheduler declarations with their installed proofs.

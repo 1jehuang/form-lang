@@ -97,7 +97,7 @@ while (( $# )); do
 done
 # Never shadow a command, a fixed program or another installed name.
 declare -A taken=()
-for label in linux run call list check relay upper lower rot13 mask "${labels[@]}"; do
+for label in linux worker run call list check relay upper lower rot13 mask "${labels[@]}"; do
     [[ -z ${taken[$label]-} ]] || fail "duplicate or reserved application name: $label"
     taken[$label]=1
 done
