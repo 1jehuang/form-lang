@@ -19,18 +19,25 @@ def halted(image, tmp, loaders, *, expected_input=None, expected_spans=()):
         '-serial',f'file:{serial}','-no-shutdown','-qmp',f'unix:{sock},server=on,wait=off',
         '-kernel',str(image),*loaders],
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    connection = socket.socket(socket.AF_UNIX)
-    connection.settimeout(20)
+    connection = None
     stream = None
     try:
         deadline = time.monotonic()+60
-        while not sock.exists():
+        while True:
             if p.poll() is not None:
                 raise RuntimeError(p.stderr.read().decode())
             if time.monotonic() > deadline:
                 raise RuntimeError('RV64 guest monitor did not start')
-            time.sleep(.02)
-        connection.connect(str(sock))
+            # bind creates the path before QEMU calls listen. A busy host
+            # can schedule us in that gap. Only retry before the handshake.
+            connection = socket.socket(socket.AF_UNIX)
+            connection.settimeout(20)
+            try:
+                connection.connect(str(sock))
+                break
+            except (FileNotFoundError, ConnectionRefusedError):
+                connection.close()
+                time.sleep(.02)
         stream = connection.makefile('rwb', buffering=0)
         def message():
             line = stream.readline()
@@ -90,7 +97,8 @@ def halted(image, tmp, loaders, *, expected_input=None, expected_spans=()):
     finally:
         if stream is not None:
             stream.close()
-        connection.close()
+        if connection is not None:
+            connection.close()
         p.terminate()
         try:
             p.wait(timeout=3)
