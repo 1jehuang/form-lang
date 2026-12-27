@@ -1,0 +1,52 @@
+import MoteOrdinary
+import MoteUse
+import MoteRaw
+import MoteArrival
+import MoteTransfer
+import MoteChoice
+
+# At every site including raw events, the receipt is indexed by exactly
+# the operands selected by the probe, not just by direction and length.
+theorem moIssued (p : SxPermit) (ip : SpMap) (code : SxCode) (dev : GxDevice)
+    (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) :
+    (let c := spconfig pc stack (spstate r m w) stop bad;
+     let q := gvSite r (dev pc stack r w) (code pc);
+     MoRecord q (gvPass p c q) m
+       (szSync pc stack (sxEval code ip p (siRaw (gxRaw p dev)) c me_i nil) (sxFetch code pc))) by term
+  let s := spstate r m w;
+  let c := spconfig pc stack s stop bad;
+  let ask := gvSite r (dev pc stack r w);
+  let issue := sxSiteRec (fun (u : SxSite) => SpIns)
+    (fun (op : SoOp) (x k : Nat) (a : NList) => spins (sxTag (sxDispatch op)) a) spins;
+  let run := sxSiteRec (fun (u : SxSite) => SpResult)
+    (fun (op : SoOp) (x k : Nat) (a : NList) => sxOn p ip c pc stack s x k (sxDispatch op))
+    (siRaw (gxRaw p dev) c);
+  sxSiteInd (fun (u : SxSite) => MoRecord (ask u) (gvPass p c (ask u)) m (szSync pc stack (run u) (issue u)))
+    (fun (op : SoOp) (x k : Nat) (a : NList) =>
+      let act := sxDispatch op;
+      let q := gvOrd r x k act;
+      moSync q (gvPass p c q) m pc stack (sxTag act) a (sxOn p ip c pc stack s x k act)
+        (moOrd p ip c pc stack r m w x k act))
+    (fun (t : MeTag) (a : NList) =>
+      let q := gvBoundary (dev pc stack r w) t a;
+      moSync q (gvPass p c q) m pc stack t a (siRaw (gxRaw p dev) c t a)
+        (moRaw p dev pc stack r m w stop bad t a (moUse p c r m w t))) (code pc)
+
+theorem moStep (b : Nat) (l : SiImage) (p : SxPermit) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) : forall (c : SpConfig),
+    (let q := gvInspect (siCode l) dev irq send c;
+     MoRecord q (gvPass p c q) (gaRam c) (gvLinked b l p dev irq send c)) by term
+  let code := siCode l;
+  let ip := siIp b l;
+  gbfConfig (fun (c : SpConfig) =>
+      let q := gvInspect code dev irq send c;
+      MoRecord q (gvPass p c q) (gaRam c) (gvLinked b l p dev irq send c))
+    (fun (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) =>
+      let c := spconfig pc stack (spstate r m w) stop bad;
+      let q := gvArrival (send pc stack r w);
+      let a := gvSite r (dev pc stack r w) (code pc);
+      let x := szAsync (gxEnv p send c);
+      let y := szSync pc stack (sxEval code ip p (siRaw (gxRaw p dev)) c me_i nil) (sxFetch code pc);
+      moPick p c m gvSkip (pick GvAsk (irq c) q a) spIdle (pick SpTick (irq c) x y) (refl GvAsk gvSkip)
+        (moPick p c m q a x y (moIrq p send pc stack r m w stop bad (moUse p c r m w))
+          (moIssued p ip code dev pc stack r m w stop bad) (irq c)) stop)

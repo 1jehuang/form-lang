@@ -1,0 +1,57 @@
+import MastClear
+
+# A clean end of the linked, static reference run constructs a clean
+# end of the actual machine. The unrestricted prefix comes last: it is
+# derived by erasure, never given as an input to the simulation.
+theorem msTrip (d : DdFetch) (i : SeImage) (dec : DdLoads d i) (fit : MiFit (seLink gePC i))
+    (v : LoView) (vis : MtView v) (root : GxPublic Nat) (dev : GxDevice) (send : GxInterrupt)
+    (c : SpConfig) (init : GdLoaded gePC (seLink gePC i) c) (n : Nat)
+    (clean : Same (gaBad (gvAfter (mtRef (seLink gePC i) dev send) c n)) no) :
+    MsTrip (muStep d (mdGate v root) root dev send) (muStep d gvAll root dev send)
+      (mtRef (seLink gePC i) dev send) (muTest d v root dev send) c n by term
+  let l := seLink gePC i;
+  let s := muStep d (mdGate v root) root dev send;
+  let f := mtRef l dev send;
+  let a := mdAsk d root dev (gxPublic Bit muOff) send;
+  let edge := mkEdge v s a root (mnIssue d v root dev (gxPublic Bit muOff) send);
+  let h := muRun l s f (muTest d v root dev send) (muTestRef l dev send)
+    (muOne d i dec fit v vis root dev send) (mkReady l fit v s edge)
+    n c c (mtReflexive c) init (mtClear l dev send c n clean);
+  let end := mkFinal mtLow (spRun s n c) (spRun f n c) h;
+  @and_intro (LoHistory mtLow (spRun s n c) (spRun f n c))
+    (GvGood s (muStep d gvAll root dev send) (muTest d v root dev send) c n)
+    h (msGood d v root dev send c n (muClean (gvAfter s c n) (gvAfter f c n) end clean))
+
+theorem msEvery (d : DdFetch) (i : SeImage) (fit : MiFit (seLink gePC i))
+    (s t f bill : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat)
+    (once : MkOnce v s a root)
+    (agree : forall (z : SpConfig), GvAt z (gvTest (mdGate v root) a z) (s z) (t z))
+    (full : forall (z : SpConfig), GdLoaded gePC (seLink gePC i) z -> MkChecked d i s bill root z)
+    (c : SpConfig) (init : GdLoaded gePC (seLink gePC i) c) (n : Nat)
+    (h : MsTrip s t f (gvTest (mdGate v root) a) c n) (k : Nat) (le : Le k n) :
+    MkFree d i s t bill a v root c k by term
+  let test := gvTest (mdGate v root) a;
+  let good := @and_right (LoHistory mtLow (spRun s n c) (spRun f n c)) (GvGood s t test c n) h;
+  let edge := mkEdge v s a root once;
+  let receipt := mkBill d i s bill root c (fun (j : Nat) => full (gvAfter s c j)
+    (mkAll (seLink gePC i) fit v s edge c init j)) k;
+  mkFree d i s t bill a v root c k receipt (mkPrefix v s edge k c)
+    (@and_left (GvEqual s t c n) (GvClear s test c n) good k le) once agree
+
+theorem msLift (d : DdFetch) (i : SeImage) (dec : DdLoads d i) (fit : MiFit (seLink gePC i))
+    (plan : LrActions) (tm : TmMatch (seLink gePC i) plan) (v : LoView) (vis : MtView v)
+    (root : GxPublic Nat) (dev : GxDevice) (send : GxInterrupt) : MsLift d i plan v root dev send by term
+  let l := seLink gePC i;
+  let p := mdGate v root;
+  let irq := gxPublic Bit muOff;
+  let s := muStep d p root dev send;
+  let t := muStep d gvAll root dev send;
+  let f := mtRef l dev send;
+  let bill := mdLedger l plan p root dev irq send;
+  let a := mdAsk d root dev irq send;
+  fun (c : SpConfig) (init : GdLoaded gePC l c) (n : Nat) (clean : Same (gaBad (gvAfter f c n)) no) =>
+    let h := msTrip d i dec fit v vis root dev send c init n clean;
+    @and_intro (MsTrip s t f (muTest d v root dev send) c n)
+      (forall (k : Nat), Le k n -> MkFree d i s t bill a v root c k) h
+      (msEvery d i fit s t f bill a v root (mnIssue d v root dev irq send) (mdOne d p root dev irq send)
+        (mkCurrent d i dec fit plan tm p root dev irq send) c init n h)

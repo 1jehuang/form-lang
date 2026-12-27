@@ -1,0 +1,57 @@
+import NoriaSlots
+import NoriaTag
+import NoriaCharge
+import NoriaPad
+import NoriaFee
+import NoriaSeen
+import NoriaCommon
+
+# Deal with the two accounting sites independently: selection in the
+# slot meter and selection in the observation of the execution.
+def NrStep (p : SpMap) (f : NrRate) (i j : Nat) (q : NList) (x : SpConfig) (z : SpTick)
+    (r : Nat) (h : SpHistory) : Prop := Eq Nat (nrItem p f j i x z r)
+  (nrTotal (p j) (nsCount j (cons i q)) (spTotal f (nsSee j i x z h)))
+
+theorem nrHere (p : SpMap) (f : NrRate) (j : Nat) (q : NList) (x : SpConfig) (z : SpTick)
+    (r : Nat) (h : SpHistory) (ih : Eq Nat r (nrTotal (p j) (nsCount j q) (spTotal f h))) :
+    NrStep p f j j q x z r h by term
+  let n := nsCount j q;
+  let k := spTotal f h;
+  let d := p j;
+  let u := nrEdge f z;
+  let R := Eq Nat (nrItem p f j j x z r);
+  let cost := nrPlus p f j x z r;
+  let paid := ih (fun (w : Nat) => R (add (add w u) d)) cost;
+  let plus := nrCost d n k u R paid;
+  let charge := symm Nat (spTotal f (nsRecord x z h)) (add k u) (nrTag x f z h)
+    (fun (a : Nat) => R (nrTotal d (succ n) a)) plus;
+  symm SpHistory (nsSee j j x z h) (nsRecord x z h) (nsHere j x z h)
+    (fun (y : SpHistory) => R (nrTotal d (nsCount j (cons j q)) (spTotal f y)))
+    (symm Nat (nsCount j (cons j q)) (succ n) (nsInc j q)
+      (fun (l : Nat) => R (nrTotal d l (spTotal f (nsRecord x z h)))) charge)
+
+theorem nrStep (p : SpMap) (f : NrRate) (i j : Nat) (q : NList) (x : SpConfig) (z : SpTick)
+    (r : Nat) (h : SpHistory) (ih : Eq Nat r (nrTotal (p j) (nsCount j q) (spTotal f h))) :
+    NrStep p f i j q x z r h by term
+  nsSplit i j (NrStep p f i j q x z r h)
+    (fun (e : Eq Nat i j) => symm Nat i j e (fun (a : Nat) => NrStep p f a j q x z r h)
+      (nrHere p f j q x z r h ih))
+    (fun (ne : Same (beq i j) no) =>
+      let R := Eq Nat (nrItem p f j i x z r);
+      let cost := ih R (nrLess p f j i x z r ne);
+      symm SpHistory (nsSee j i x z h) h (nsAway i j x z h ne)
+        (fun (y : SpHistory) => R (nrTotal (p j) (nsCount j (cons i q)) (spTotal f y)))
+        (symm Nat (nsCount j (cons i q)) (nsCount j q) (nsMiss i j q ne)
+          (fun (n : Nat) => R (nrTotal (p j) n (spTotal f h))) cost))
+
+theorem nrExact (v : NbViews) (s : NbSteps) (p : SpMap) (f : NrRate) (j : Nat) :
+    forall (q : NList), NrExact v s p f j q by term
+  glInd (NrExact v s p f j)
+    (fun (m : SpMap) (b : NbFiles) => refl Nat zero)
+    (fun (i : Nat) (q : NList) (ih : NrExact v s p f j q) (m : SpMap) (b : NbFiles) =>
+      let x := nbOpen (v i) m (b i);
+      let z := s i x;
+      let y := nsPost x z;
+      let u := gaRam y;
+      let file := nsSave v b i y;
+      nrStep p f i j q x z (nrFee v s p f j q u file) (nsView v s j q u file) (ih u file))

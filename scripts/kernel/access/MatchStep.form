@@ -1,0 +1,52 @@
+import MatchPick
+import MatchPass
+import MatchInterrupt
+import MatchAction
+import MatchLow
+
+theorem mcSync (p q : SxPermit) (c : SpConfig) (pc : Nat) (stack : NList) (ask : GvAsk)
+    (ins : SpIns) (u v : SpResult)
+    (eq : Eq Bit (gvPass p c ask) (gvPass q c ask) -> Eq SpResult u v) :
+    McMatch p q c ask (szSync pc stack u ins) (szSync pc stack v ins) :=
+  fun (h : Eq Bit (gvPass p c ask) (gvPass q c ask)) =>
+    congr SpResult SpTick (fun (x : SpResult) => szSync pc stack x ins) u v (eq h)
+
+theorem mcStep (b : Nat) (l : SiImage) (p g : SxPermit) (device : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) : forall (c : SpConfig), McMatch p g c (gvInspect (siCode l) device irq send c)
+      (gvLinked b l p device irq send c) (gvLinked b l g device irq send c) :=
+  let code := siCode l;
+  let ip := siIp b l;
+  let askAt := gvInspect code device irq send;
+  gbfConfig (fun (c : SpConfig) => McMatch p g c (askAt c)
+      (gvLinked b l p device irq send c) (gvLinked b l g device irq send c))
+    (fun (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) =>
+      let s := spstate r m w;
+      let c := spconfig pc stack s stop bad;
+      let port := device pc stack r w;
+      let ask := gvSite r port;
+      let issue := sxSiteRec (fun (u : SxSite) => SpIns)
+        (fun (op : SoOp) (x k : Nat) (a : NList) => spins (sxTag (sxDispatch op)) a) spins;
+      let run := fun (d : SxPermit) => sxSiteRec (fun (u : SxSite) => SpResult)
+        (fun (op : SoOp) (x k : Nat) (a : NList) => sxOn d ip c pc stack s x k (sxDispatch op))
+        (siRaw (gxRaw d device) c);
+      let tick := fun (d : SxPermit) (u : SxSite) => szSync pc stack (run d u) (issue u);
+      let normal := sxSiteInd (fun (u : SxSite) => McMatch p g c (ask u) (tick p u) (tick g u))
+        (fun (op : SoOp) (x k : Nat) (a : NList) =>
+          let act := sxDispatch op;
+          mcSync p g c pc stack (gvOrd r x k act) (spins (sxTag act) a)
+            (sxOn p ip c pc stack s x k act) (sxOn g ip c pc stack s x k act)
+            (mcOrd p g ip c pc stack r m w x k act))
+        (fun (t : MeTag) (a : NList) =>
+          let z := gvBoundary port t a;
+          let raw := fun (d : SxPermit) => siRaw (gxRaw d device) c t a;
+          mcSync p g c pc stack z (spins t a) (raw p) (raw g)
+            (mcSame p g c z s zero (raw p) (raw g) (raw gvAll)
+              (gvRaw p device pc stack r m w stop bad t a) (gvRaw g device pc stack r m w stop bad t a))) (code pc);
+      let q := gvArrival (send pc stack r w);
+      let v := ask (code pc);
+      let event := fun (d : SxPermit) => szAsync (gxEnv d send c);
+      let active := fun (d : SxPermit) => pick SpTick (irq c) (event d) (tick d (code pc));
+      mcPick p g c gvSkip (pick GvAsk (irq c) q v) spIdle spIdle (active p) (active g)
+        (fun (h : Eq Bit yes yes) => refl SpTick spIdle)
+        (mcPick p g c q v (event p) (event g) (tick p (code pc)) (tick g (code pc))
+          (mcIrq p g send pc stack r m w stop bad) normal (irq c)) stop)

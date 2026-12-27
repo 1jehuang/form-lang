@@ -1,0 +1,72 @@
+import NoriaExact
+
+# The reference slot e need agree only at the owner's view. The alternate
+# run can have a different dirty pool, saved banks and queue. Only the
+# number of offers for this owner has to be the same, not their positions.
+def NrMatch (v : NbViews) (s : NbSteps) (j : Nat) (x y : NList)
+    (m u : SpMap) (b c : NbFiles) : Prop :=
+  And (NrSeen (v j) (nsView v s j x m b) (nsView v s j y u c))
+    (forall (f : NrRate), Eq Nat (nrFee v s (nrPads v) f j x m b) (nrFee v s (nrPads v) f j y u c))
+
+def NrOne (v : NbViews) (s : NbSteps) (j : Nat) (q : NList) (m : SpMap)
+    (b : NbFiles) (e : SpConfig) : Prop :=
+  let n := nsCount j q;
+  let u := nsOnly j n;
+  let h := spRun (s j) n e;
+  And (LoVisible (v j) (nsView v s j q m b) h)
+    (And (LoVisible (v j) (nsView v s j u m b) h) (NrPaid v s j q m b h))
+
+def NrIsolation (v : NbViews) (s : NbSteps) (a : SpMap) : Prop :=
+  forall (j : Nat) (q : NList) (m : SpMap) (b : NbFiles) (e : SpConfig), NsInit v j a m b e ->
+    And (Le (nsCount j q) (siLength q)) (And (NrOne v s j q m b e)
+      (And (NrMatch v s j q (nsOnly j (nsCount j q)) m m b b)
+        (forall (r : NList) (u : SpMap) (c : NbFiles), NsInit v j a u c e ->
+          Eq Nat (nsCount j r) (nsCount j q) -> NrMatch v s j q r m u b c)))
+
+theorem nrPay (v : NbViews) (s : NbSteps) (j : Nat) (q : NList) (m : SpMap)
+    (b : NbFiles) (h : SpHistory) (rel : LoHistory (v j) (nsView v s j q m b) h) : NrPaid v s j q m b h :=
+  nrPaid v s j q m b h (fun (f : NrRate) => nrExact v s (nrPads v) f j q) rel
+
+theorem nrMatch (v : NbViews) (s : NbSteps) (j : Nat) (x y : NList) (m u : SpMap) (b c : NbFiles)
+    (h : SpHistory) (first : LoHistory (v j) (nsView v s j x m b) h)
+    (twoRuns : LoHistory (v j) (nsView v s j y u c) h) (count : Eq Nat (nsCount j y) (nsCount j x)) :
+    NrMatch v s j x y m u b c by term
+  let X := nsView v s j x m b;
+  let Y := nsView v s j y u c;
+  let W := v j;
+  let charge := nrFee v s (nrPads v);
+  let fees := forall (f : NrRate), Eq Nat (charge f j x m b) (charge f j y u c);
+  @and_intro (NrSeen W X Y) fees
+    (nrSame W X Y h (nrSeen W X h first) (nrSeen W Y h twoRuns))
+    (fun (f : NrRate) =>
+      let total := fun (n : Nat) => nrTotal (nrPad W) n (spTotal f h);
+      let left := nrPay v s j x m b h first f;
+      let right := nrPay v s j y u c h twoRuns f;
+      trans Nat (charge f j x m b) (total (nsCount j x)) (charge f j y u c) left
+        (@eq_symm Nat (charge f j y u c) (total (nsCount j x))
+          (count (fun (n : Nat) => Eq Nat (charge f j y u c) (total n)) right)))
+
+theorem nrIso (l : SiImage) (v : NbViews) (s : NbSteps) (a : SpMap) (world : NcWorld l v s a) :
+    NrIsolation v s a by term
+  fun (j : Nat) (q : NList) (m : SpMap) (b : NbFiles) (e : SpConfig) (init : NsInit v j a m b e) =>
+    let n := nsCount j q;
+    let z := nsOnly j n;
+    let g := spRun (s j) n e;
+    let solo := ncProof l v s a world j;
+    let rel := solo q m b e init;
+    let low := ncOwner v s j a m b e q init (solo q) (solo z);
+    let A := LoVisible (v j) (nsView v s j q m b) g;
+    let B := LoVisible (v j) (nsView v s j z m b) g;
+    let C := NrPaid v s j q m b g;
+    let D := NrMatch v s j q z m m b b;
+    let E := forall (r : NList) (u : SpMap) (c : NbFiles), NsInit v j a u c e ->
+      Eq Nat (nsCount j r) n -> NrMatch v s j q r m u b c;
+    let compare := fun (r : NList) (u : SpMap) (c : NbFiles) (i : NsInit v j a u c e)
+        (count : Eq Nat (nsCount j r) n) =>
+      nrMatch v s j q r m u b c g rel
+        (count (fun (k : Nat) => LoHistory (v j) (nsView v s j r u c) (spRun (s j) k e)) (solo r u c e i)) count;
+    let part := NrOne v s j q m b e;
+    @and_intro (Le n (siLength q)) (And part (And D E)) (nsLimit j q)
+      (@and_intro part (And D E)
+        (@and_intro A (And B C) (@and_left A B low) (@and_intro B C (@and_right A B low) (nrPay v s j q m b g rel)))
+        (@and_intro D E (compare z m b init (nsFocus j n)) compare))

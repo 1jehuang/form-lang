@@ -1,0 +1,61 @@
+import MarchPair
+import MarchLedger
+import MarchCode
+import MarchLow
+
+def MkReceipt (d : DdFetch) (i : SeImage) (s bill : SpStep) (root : GxPublic Nat) (c : SpConfig) (n : Nat) : Prop :=
+  And (Eq SpHistory (spRun s n c) (spRun bill n c)) (MkChecked d i s bill root (gvAfter s c n))
+
+theorem mkBill (d : DdFetch) (i : SeImage) (s bill : SpStep) (root : GxPublic Nat) (c : SpConfig)
+    (full : forall (k : Nat), MkChecked d i s bill root (gvAfter s c k)) (n : Nat) : MkReceipt d i s bill root c n :=
+  let l := seLink gePC i;
+  let issued := fun (z : SpConfig) => Eq SpTick (s z) (bill z);
+  let live := fun (z : SpConfig) => mdInput (gxPublic Nat root z) z;
+  let step := fun (k : Nat) =>
+    let u := gvAfter s c k;
+    let x := live u;
+    let D := Eq SiImage (d gePC x) l;
+    let P := And D (issued u);
+    @and_right D (issued u) (@and_right (GdResident gePC l x) P
+      (@and_right (GdLoaded gePC l u) (And (GdResident gePC l x) P) (full k)));
+  @and_intro (Eq SpHistory (spRun s n c) (spRun bill n c)) (MkChecked d i s bill root (gvAfter s c n))
+    (mkBook s bill c step n) (full n)
+
+def MkCommon (s t : SpStep) (p : SxPermit) (a : GvProbe) (c : SpConfig) (n : Nat) : Prop :=
+  let test := gvTest p a;
+  let j := vsScan t test n c;
+  And (VsExact s t test c n j) (VsLimit t test c n j)
+
+def MkFree (d : DdFetch) (i : SeImage) (s t bill : SpStep) (a : GvProbe)
+    (v : LoView) (root : GxPublic Nat) (c : SpConfig) (n : Nat) : Prop :=
+  let end := gvAfter t c n;
+  let test := gvTest (mdGate v root) a;
+  And (Eq SpHistory (spRun t n c) (spRun bill n c))
+    (And (MkStable v c end) (And (MkChecked d i s bill root end)
+      (And (Holds (test end) -> MnIssue t a v root end) (Same (test end) no -> GvStopped end (s end)))))
+
+def MkTrace (d : DdFetch) (i : SeImage) (s t bill : SpStep) (a : GvProbe)
+    (v : LoView) (root : GxPublic Nat) : Prop :=
+  forall (c : SpConfig), GdLoaded gePC (seLink gePC i) c -> forall (n : Nat),
+    let j := vsScan t (gvTest (mdGate v root) a) n c;
+    And (MkReceipt d i s bill root c n) (forall (k : Nat), Le k j -> MkFree d i s t bill a v root c k)
+
+def MkJoint (i : SeImage) (s t : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) : Prop :=
+  let l := seLink gePC i;
+  let p := mdGate v root;
+  And (MkMatching l v s a p)
+    (forall (c e : SpConfig), LoCfg v c e -> GdLoaded gePC l c -> GdLoaded gePC l e ->
+      forall (n : Nat), VsEqual v s t p a c e n)
+
+def MkLaw (d : DdFetch) (i : SeImage) (plan : LrActions) (v : LoView) (root : GxPublic Nat)
+    (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) : Prop :=
+  let irq := gxPublic Bit en;
+  let p := mdGate v root;
+  let s := mdRun d p root dev irq send;
+  let t := mdRun d gvAll root dev irq send;
+  let a := mdAsk d root dev irq send;
+  let bill := mdLedger (seLink gePC i) plan p root dev irq send;
+  And (GbuBudget s) (And (GbuBudget t) (And (MkOnce v s a root)
+    (And (forall (c : SpConfig) (n : Nat), MkStable v c (gvAfter s c n))
+      (And (forall (c : SpConfig) (n : Nat), MkCommon s t p a c n)
+        (And (MkTrace d i s t bill a v root) (MkJoint i s t a v root))))))

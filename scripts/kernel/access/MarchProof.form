@@ -1,0 +1,51 @@
+import MarchBefore
+import MarchCompare
+import MarchIndex
+
+# Every supplied length controls the erased run. The inspection before
+# the next step of that run is meaningful all the way through the cut.
+theorem mkTraces (d : DdFetch) (i : SeImage) (s t bill : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat)
+    (once : MkOnce v s a root)
+    (agree : forall (c : SpConfig), GvAt c (gvTest (mdGate v root) a c) (s c) (t c))
+    (all : forall (c : SpConfig) (n : Nat), MkCommon s t (mdGate v root) a c n)
+    (full : forall (c : SpConfig), GdLoaded gePC (seLink gePC i) c -> MkChecked d i s bill root c)
+    (fit : MiFit (seLink gePC i)) : MkTrace d i s t bill a v root by term
+  fun (c : SpConfig) (init : GdLoaded gePC (seLink gePC i) c) (n : Nat) =>
+    let p := mdGate v root;
+    let j := vsScan t (gvTest p a) n c;
+    let edge := mkEdge v s a root once;
+    let receipts := mkBill d i s bill root c (fun (k : Nat) => full (gvAfter s c k)
+      (mkAll (seLink gePC i) fit v s edge c init k));
+    @and_intro (MkReceipt d i s bill root c n) (forall (k : Nat), Le k j -> MkFree d i s t bill a v root c k)
+      (receipts n) (fun (k : Nat) (le : Le k j) => mkFree d i s t bill a v root c k (receipts k)
+        (mkPrefix v s edge k c) (mkAgree s t p a c n (all c n) k le) once agree)
+
+theorem mkIntro (d : DdFetch) (i : SeImage) (s t bill : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat)
+    (safe : GbuBudget s) (free : GbuBudget t) (once : MkOnce v s a root)
+    (stable : forall (c : SpConfig) (n : Nat), MkStable v c (gvAfter s c n))
+    (all : forall (c : SpConfig) (n : Nat), MkCommon s t (mdGate v root) a c n)
+    (trace : MkTrace d i s t bill a v root) (joint : MkJoint i s t a v root) :
+    And (GbuBudget s) (And (GbuBudget t) (And (MkOnce v s a root)
+      (And (forall (c : SpConfig) (n : Nat), MkStable v c (gvAfter s c n))
+        (And (forall (c : SpConfig) (n : Nat), MkCommon s t (mdGate v root) a c n)
+          (And (MkTrace d i s t bill a v root) (MkJoint i s t a v root)))))) by term
+  and_intro safe (and_intro free (and_intro once (and_intro stable (and_intro all (and_intro trace joint)))))
+
+theorem mkLaw (d : DdFetch) (i : SeImage) (dec : DdLoads d i) (fit : MiFit (seLink gePC i))
+    (plan : LrActions) (tm : TmMatch (seLink gePC i) plan)
+    (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) :
+    MkLaw d i plan v root dev en send by term
+  let irq := gxPublic Bit en;
+  let p := mdGate v root;
+  let s := mdRun d p root dev irq send;
+  let t := mdRun d gvAll root dev irq send;
+  let a := mdAsk d root dev irq send;
+  let bill := mdLedger (seLink gePC i) plan p root dev irq send;
+  let once := mnIssue d v root dev irq send;
+  let all := mkCommon d p root dev irq send;
+  let stable := fun (c : SpConfig) (n : Nat) => mkPrefix v s (mkEdge v s a root once) n c;
+  let trace := mkTraces d i s t bill a v root once (mdOne d p root dev irq send) all
+    (mkCurrent d i dec fit plan tm p root dev irq send) fit;
+  let joint := mkJoint i s t a v root (mkMatching d i dec fit v root dev en send) all;
+  mkIntro d i s t bill a v root (gbuAll s (mdActive d p root dev irq send))
+    (gbuAll t (mdActive d gvAll root dev irq send)) once stable all trace joint

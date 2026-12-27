@@ -1,0 +1,46 @@
+import NudgeBase
+
+theorem njsStep (c : Bit) (a d n : Nat) (ih : Lt a n -> Eq Nat d a) :
+    Lt (pick Nat c (succ a) zero) (succ n) ->
+    Eq Nat (pick Nat c (succ d) zero) (pick Nat c (succ a) zero) :=
+  bit_split c (fun (z : Bit) => Lt (pick Nat z (succ a) zero) (succ n) ->
+    Eq Nat (pick Nat z (succ d) zero) (pick Nat z (succ a) zero))
+    (fun (u : Holds c) (h : Lt a n) => congr Nat Nat succ d a (ih h))
+    (fun (u : Same c no) (h : Lt zero (succ n)) => refl Nat zero)
+
+def njsRel (n : Nat) (a d : NsLast Nat) : Prop := forall (m : SpMap) (b : NbFiles),
+  Lt (a m b) n -> Eq Nat (d m b) (a m b)
+
+def njsF : Type := Nat -> NList -> NsLast Nat -> NsLast Nat
+def njsFold (f : njsF) : NList -> NsLast Nat :=
+  listRec (fun (q : NList) => NsLast Nat) (fun (m : SpMap) (b : NbFiles) => zero) f
+
+def njsPres (f : njsF) : Prop := forall (i : Nat) (t u : NList) (n : Nat) (a d : NsLast Nat),
+  njsRel n a d -> njsRel (succ n) (f i t a) (f i u d)
+
+theorem njsInd (f : njsF) (p : njsPres f) (r : NList) (q : NList) :
+    njsRel (siLength q) (njsFold f q) (njsFold f (njJoin q r)) :=
+  glInd (fun (t : NList) => njsRel (siLength t) (njsFold f t) (njsFold f (njJoin t r)))
+    (fun (m : SpMap) (b : NbFiles) (h : Lt zero zero) =>
+      lt_irrefl zero (Eq Nat (njsFold f r m b) zero) h)
+    (fun (i : Nat) (t : NList) => p i t (njJoin t r) (siLength t) (njsFold f t) (njsFold f (njJoin t r))) q
+
+def njsBody (v : NbViews) (s : NbSteps) (g : NvPay) : njsF :=
+  fun (i : Nat) (q : NList) (tail : NsLast Nat) (m : SpMap) (b : NbFiles) =>
+    let x := nbOpen (v i) m (b i);
+    let t := s i x;
+    let y := nsPost x t;
+    njProbe g i x t (tail (gaRam y) (nsSave v b i y))
+
+theorem njsKeep (v : NbViews) (s : NbSteps) (g : NvPay) : njsPres (njsBody v s g) :=
+  fun (i : Nat) (t u : NList) (n : Nat) (a d : NsLast Nat) (ih : njsRel n a d) (m : SpMap) (b : NbFiles) =>
+    let x := nbOpen (v i) m (b i);
+    let y := nsPost x (s i x);
+    let f := nsSave v b i y;
+    njsStep (g i x) (a (gaRam y) f) (d (gaRam y) f) n (ih (gaRam y) f)
+
+theorem njSticky (v : NbViews) (s : NbSteps) (g : NvPay) (q : NList) :
+    forall (m : SpMap) (b : NbFiles), Lt (njScan v s g q m b) (siLength q) ->
+    forall (r : NList), Eq Nat (njScan v s g (njJoin q r) m b) (njScan v s g q m b) :=
+  fun (m : SpMap) (b : NbFiles) (h : Lt (njScan v s g q m b) (siLength q)) (r : NList) =>
+    njsInd (njsBody v s g) (njsKeep v s g) r q m b h

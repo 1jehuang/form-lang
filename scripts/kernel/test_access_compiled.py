@@ -336,6 +336,993 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
                 finally:
                     path.write_text(source)
 
+    def test_mapped_walk_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Concrete mismatches unfold the address arithmetic or the whole walk
+        # to exhaustion. Check the real specialization in each positive root.
+        wires = {
+            'maFlat': ('(gjHigh : Nat) (leb : Nat -> Nat -> Bit) (natSub : Nat -> Nat -> Nat)',
+                       'pick Nat (leb gjHigh a) (natSub a gjHigh) a'),
+            'maResolve': ('(awNoCreate : Nat -> AvMem -> Nat -> Nat) (alLit : W64 -> Nat) (aiBase maOffset maFlat : Nat -> Nat) '
+                          '(adRegion : Nat -> Bit) (awFrame : (W64 -> Nat) -> Nat -> Nat) (add : Nat -> Nat -> Nat)',
+                          'pick Nat (adRegion a) (add (awFrame alLit (f (awNoCreate r f (aiBase a)) zero)) '
+                          '(maOffset a)) (maFlat a)'),
+            'maRead': ('(maReal : Nat -> SpMap -> SpMap)', 'fun (a : Nat) => m (maReal r m a)'),
+            'maEye': ('(maReal : Nat -> SpMap -> SpMap) (beq : Nat -> Nat -> Bit) (andB : Bit -> Bit -> Bit)',
+                      'fun (j : Nat) => andB (v (maReal r m j)) (beq (maReal r m j) (maReal r u j))'),
+            'maKernel': ('(gjKernel : Nat -> Nat -> Nat -> Bit -> Nat -> Nat -> Bit) (gjHigh gjPages gjRw : Nat)',
+                         'gjKernel gjHigh gjPages gjRw w a n'),
+            'maPay': ('(andB orB : Bit -> Bit -> Bit) (maKernel : Bit -> Nat -> Nat -> Bit) '
+                      '(gmQuery : Nat -> AvMem -> Ao) '
+                      '(maTable : LoView -> SpMap -> AvMem) (maPublic : LoView -> Nat -> SpMap -> LoView) '
+                      '(abCheck : Ao -> Bit -> Nat -> Nat -> Bit) (lguardSpan : LoView -> Nat -> Nat -> Bit)',
+                      'andB (orB (maKernel w a n) (abCheck (gmQuery r (maTable v m)) w a n)) '
+                      '(lguardSpan (maPublic v r m) a n)'),
+            'maSeen': ('(andB : Bit -> Bit -> Bit) (gjHigh gjPages : Nat) (leb avTest : Nat -> Nat -> Bit) (maFlat : Nat -> Nat)',
+                       'fun (a : Nat) => andB (leb gjHigh a) (andB (avTest (maFlat a) gjPages) (v (maFlat a)))'),
+            'maPublic': ('(maGuess : LoView -> Nat -> SpMap -> SpMap)',
+                         'fun (a : Nat) => v (maGuess v r m a)'),
+        }
+        for module, proof, owner, sites in (
+            ('Low', 'maLow', 'maFlat', (
+                ('gjHigh) a', 'gjHigh) zero'),)),
+            ('High', 'maAlias', 'maFlat', (
+                ('natSub a gjHigh', 'a'),)),
+            ('Low', 'maLow', 'maResolve', (
+                ('aiBase a', 'a'), ('f slot zero', 'f slot one'),
+                ('awFrame alLit (f slot zero)', 'f slot zero'), ('maOffset a', 'a'))),
+            ('Public', 'maVirtual', 'maRead', (
+                ('maReal r m a', 'a'),)),
+            ('Public', 'maVirtual', 'maEye', (
+                ('v (maReal r m j)', 'v j'), ('maReal r u j', 'maReal r m j'))),
+            ('Rights', 'maSafe', 'maKernel', (
+                ('gjRw w', 'zero w'), ('w a n', 'w a one'))),
+            ('Rights', 'maSafe', 'maPay', (
+                ('maKernel w a n', 'maKernel w a one'),
+                ('m)) w a n', 'm)) w a one'), ('m) a n', 'm) a one'),
+                ('andB', 'orB'))),
+            ('Equal', 'maCommon', 'maSeen', (
+                ('leb gjHigh a', 'yes'), ('avTest (maFlat a) gjPages', 'yes'),
+                ('v (maFlat a)', 'v a'))),
+            ('Equal', 'maCommon', 'maPublic', (
+                ('maGuess v r m a', 'a'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Map' + module, proof, owner, *sites[0], more=sites[1:],
+                          factory=wires.get(owner))
+
+        self.pair('MapEqual', 'maCommon', 'gmPeek', 'eight', 'seven', reject='gmrPeek')
+        self.pair('MapEqual', 'maCommon', 'gmRead', 'eight', 'seven', reject='gmPeeks')
+
+    def test_mapped_scatter_controls(self):
+        for module, proof, owner, reject, sites in (
+            ('Last', 'mbLast', 'mbScatter', 'mbLast', (
+                # On an alias, retaining the prior byte loses the last writer.
+                ('out j', 'prior (loc j)'), ('out j', 'out (loc j)'),
+                ('loc j', 'j'), ('add a i', 'add a (succ i)'))),
+            ('Writer', 'mbWriter', 'mbScatter', 'mbWriter', (
+                # Empty span must preserve memory, not expose the output map.
+                ('SpMap) m (fun', 'SpMap) out (fun'),
+                ('upd prior', 'upd m'), ('out j', 'out a'))),
+            ('Move', 'mbFrom', 'MbFinal', 'mbFrom', (
+                ('Lt i j', 'Lt j i'), ('Lt j k', 'Lt j i'))),
+            ('Move', 'mbDirect', 'MbFinal', 'mbFrom', (
+                ('Lt i k', 'Le i k'), ('loc (add a j)', 'loc j'))),
+            ('Same', 'mbSame', 'mbScatter', 'mbSame', (
+                ('out j', 'out (succ j)'), ('loc j', 'loc a'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Mesh' + module, proof, owner, *sites[0], more=sites[1:], reject=reject)
+
+    def test_mapped_scatter_views(self):
+        # Direct mismatches unfold the page walk past the checker budget.
+        self.pair('MeshTwins', 'mbTwin', 'maEye', 'maReal r u j', 'maReal r m j',
+                  ('(maReal : Nat -> SpMap -> SpMap)',
+                   'fun (j : Nat) => andB (v (maReal r m j)) (beq (maReal r m j) (maReal r u j))'),
+                  more=(('v (maReal r m j)', 'v j'),))
+        self.pair("MeshPass", "mbPermit", "MaSpan", "m w", "m no",
+                  ("(MaGrant : LoView -> Nat -> SpMap -> Bit -> Nat -> Prop)",
+                   "forall (i : Nat), Lt i n -> MaGrant v r m w (add a i)"),
+                  more=(("m w", "m yes"), ("add a i", "i"), ("Lt i n", "Lt i a")))
+
+    def test_mapped_issue(self):
+        # Direct mismatches on the walk and machine exhaust normalization.
+        # Specialize each symbolic body back to its original dependencies in
+        # the checked production closure, then reject miswiring at yqWire.
+        # The factory uses the result as an Eq argument. Group the arrow type.
+        base = self.work / "MirrorBase.form"
+        base.write_text(base.read_text().replace(": SpTick -> SpTick :=", ": (SpTick -> SpTick) :="))
+        for module, proof, owner, factory, sites in (
+            ('MirrorRAM', 'mdRead', 'mdInput',
+             ('(maRead : Nat -> SpMap -> SpMap) (mdPut : SpMap -> SpConfig -> SpConfig)',
+              'mdPut (maRead r (gaRam c)) c'), (
+                ('maRead r', 'maRead zero'), ('maRead r (gaRam c)', 'gaRam c'))),
+            ('MirrorExact', 'mdExact', 'mdPack',
+             ('(mdOut : Nat -> SpMap -> GvAsk -> Bit -> SpConfig -> SpConfig)',
+              'spTickRec (fun (x : SpTick) => SpTick) spIdle (fun (b : Bit) (t : MeTag) (a : NList) '
+              '(k : Nat) (d : SpConfig) => spEdge b t a k (mdOut r m q pass d))'), (
+                ('spEdge b', 'spEdge yes'), ('a k (mdOut', 'a zero (mdOut'),
+                ('q pass d', 'q yes d'), ('mdOut r', 'mdOut zero'))),
+            ('MirrorAllow', 'mdFull', 'mdLock', None, (
+                ('=> p c', '=> p x'),)),
+            ('MirrorExact', 'mdExact', 'mdAsk',
+             ('(vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+              '(gePC : Nat) (mdInput : Nat -> SpConfig -> SpConfig)',
+              'fun (c : SpConfig) => vsProbe d gePC dev irq send (mdInput (gxPublic Nat root c) c)'), (
+                ('vsProbe d gePC', 'vsProbe d zero'),)),
+            ('MirrorMeter', 'mdMeter', 'mdRun',
+             ('(mdIssue : DdFetch -> SxPermit -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> Nat '
+              '-> SpStep) (mdInput : Nat -> SpConfig -> SpConfig)',
+              'fun (c : SpConfig) => mdIssue d p dev irq send (gxPublic Nat root c) c'), (
+                ('mdIssue d', 'mdIssue (fun (b : Nat) => d zero)'),
+                ('d p dev', 'd (fun (x : SpConfig) => p (mdInput zero x)) dev'),
+                ('p dev irq', 'p (fun (pc : Nat) => dev zero) irq'),
+                ('dev irq send', 'dev (fun (x : SpConfig) => no) send'),
+                ('irq send', 'irq (fun (pc : Nat) => send zero)'),
+                ('gxPublic Nat root c', 'zero'), ('root c) c', 'root c) (mdInput zero c)'))),
+            ('MirrorMeter', 'mdMeter', 'mdIssue',
+             ('(gePC : Nat) (vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt '
+              '-> GvProbe) (mdPack : Nat -> SpMap -> GvAsk -> Bit -> SpTick -> SpTick) (gvPass : '
+              'SxPermit -> SpConfig -> GvAsk -> Bit) (mdLock : SxPermit -> SpConfig -> SxPermit) '
+              '(ddStream : DdFetch -> Nat -> SxPermit -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt '
+              '-> SpStep) (mdInput : Nat -> SpConfig -> SpConfig)',
+              'let x := mdInput r c; let q := vsProbe d gePC dev irq send x; mdPack r (gaRam c) q '
+              '(gvPass p c q) (ddStream d gePC (mdLock p c) dev irq send x)'), (
+                ('gvPass p c', 'gvPass p x'), ('mdLock p c', 'mdLock p x'),
+                ('irq send x)', 'irq send c)'))),
+            ('MirrorMeter', 'mdMeter', 'mdLedger',
+             ('(gePC : Nat) (mdInput : Nat -> SpConfig -> SpConfig) (gvInspect : SxCode -> '
+              'GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) (trMachine : Nat -> SiImage '
+              '-> LrActions -> SxPermit -> SpEval -> (SpConfig -> Bit) -> SpEnv -> SpStep) (gxRaw : '
+              'SxPermit -> GxDevice -> SpEval) (gxEnv : SxPermit -> GxInterrupt -> SpEnv) (mdLock : '
+              'SxPermit -> SpConfig -> SxPermit) (mdPack : Nat -> SpMap -> GvAsk -> Bit -> SpTick -> '
+              'SpTick)',
+              'fun (c : SpConfig) => let r := gxPublic Nat root c; let x := mdInput r c; let q := '
+              'gvInspect (siCode l) dev irq send x; let g := mdLock p c; mdPack r (gaRam c) q (gvPass '
+              'p c q) (trMachine gePC l plan g (gxRaw g dev) irq (gxEnv g send) x)'), (
+                ('gxRaw g dev', 'gxRaw p dev'), ('gxEnv g send', 'gxEnv p send'))),
+            ('MatchStep', 'mcStep', 'theorem mcStep', None, (
+                ('device pc stack r w', 'device pc stack r m'),
+                ('send pc stack r w', 'send pc stack r m'),
+                ('gxRaw d device) c);', 'gxRaw p device) c);'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], more=sites[1:], factory=factory)
+
+    def test_mapped_pair_controls(self):
+        # Keep the two physical stores independent even when their public views agree.
+        for module, proof, owner, factory, sites in (
+            ('MistRaw', 'miLow', 'miRaw',
+             ('(gvLinked : Nat -> SiImage -> SxPermit -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> '
+              'SpStep) (maGate : LoView -> Nat -> SpMap -> SxPermit) (gePC : Nat)',
+              'gvLinked gePC l (maGate v r m) dev (gxPublic Bit en) send'), (
+                ('gePC l', 'zero l'), ('v r m', 'v zero m'))),
+            ('MistOut', 'miOut', 'mdOut',
+             ('(mdPut : SpMap -> SpConfig -> SpConfig) (mbWrite : Nat -> SpMap -> SpMap -> GvAsk -> '
+              'SpMap) (gaRam : SpConfig -> SpMap)',
+              'mdPut (pick SpMap pass (mbWrite r m (gaRam d) q) m) d'), (
+                ('SpMap pass', 'SpMap yes'), ('SpMap pass', 'SpMap no'),
+                ('mbWrite r m', 'mbWrite zero m'), ('(gaRam d) q', 'm q'),
+                ('q) m)', 'q) (gaRam d))'))),
+            ('MistStep', 'miDec', 'mdInput',
+             ('(mdPut : SpMap -> SpConfig -> SpConfig) (maRead : Nat -> SpMap -> SpMap)',
+              'mdPut (maRead r (gaRam c)) c'), (
+                ('maRead r', 'maRead zero'), ('(maRead r (gaRam c))', '(gaRam c)'))),
+            ('MistStep', 'miAskEq', 'mdAsk',
+             ('(vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+              '(mdInput : Nat -> SpConfig -> SpConfig) (gePC : Nat)',
+              'fun (c : SpConfig) => vsProbe d gePC dev irq send (mdInput (gxPublic Nat root c) c)'), (
+                ('gePC dev', 'zero dev'), ('(gxPublic Nat root c)', 'zero'),
+                ('(mdInput (gxPublic Nat root c) c)', 'c'))),
+            ('MistGate', 'miGate', 'mdGate',
+             ('(maPay : LoView -> Nat -> SpMap -> Bit -> Nat -> Nat -> Bit) (gaRam : SpConfig -> SpMap)',
+              'fun (c : SpConfig) => maPay v (gxPublic Nat root c) (gaRam c)'), (
+                ('(gxPublic Nat root c)', 'zero'), ('(gxPublic Nat root c)', '(gaRam c zero)'))),
+            ('MistStep', 'miStep', 'miView',
+             ('(mdPack : Nat -> SpMap -> GvAsk -> Bit -> SpTick -> SpTick) (miAllow : LoView -> Nat -> '
+              'SpMap -> SpConfig -> GvAsk -> Bit) (miAsk : SiImage -> GxDevice -> GxPublic Bit -> '
+              'GxInterrupt -> GvProbe) (miRaw : SiImage -> LoView -> GxDevice -> GxPublic Bit -> '
+              'GxInterrupt -> Nat -> SpMap -> SpStep)',
+              'let a := miAsk l dev en send x; mdPack r m a (miAllow v r m x a) (miRaw l v dev en send r '
+              'm x)'), (
+                ('mdPack r m', 'mdPack r (gaRam x)'), ('miAllow v r m', 'miAllow v zero m'))),
+            ('MarchTwin', 'mkLo', 'spStream', None, (
+                ('join c b t', 'join c b me_i'), ('(r d)', '(r c)'), ('a k (r d)', 'a zero (r d)'))),
+            ('MarchPair', 'mkMatching', 'mdRun',
+             ('(mdIssue : DdFetch -> SxPermit -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> Nat -> '
+              'SpConfig -> SpTick)',
+              'fun (c : SpConfig) => mdIssue d p dev irq send (gxPublic Nat root c) c'), (
+                ('(gxPublic Nat root c)', 'zero'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair(module, proof, owner, *sites[0], factory=factory, more=sites[1:])
+
+    def test_mapped_cost_controls(self):
+        for module, proof, owner, reject, sites in (
+            ('Ordinary', 'moOrd', 'sxOn', 'moOrd', (
+                ('loc x r', 'loc x m'), ('s k zero', 's zero zero'),
+                ('no yes no', 'no no no'), ('permit c p t k', 'permit c x t k'),
+                ('srStore m p', 'srStore m x'), ('meWrite t k', 'meWrite t x'),
+                ('world) k dest', 'world) x dest'))),
+            ('Use', 'moUse', 'gxUse', 'gxDenied', (
+                ('t src dst k', 't dst src k'), ('m t dst k', 'm t src k'),
+                ('m t dst k', 'm t dst zero'), ('zero zero no', 'k zero no'),
+                ('no yes no', 'no no no'))),
+            ('Raw', 'moRaw', 'siRaw', 'moRaw', (
+                ('zero zero no', 'one zero no'), ('no yes no', 'no no no'))),
+            ('Arrival', 'moIrq', 'gxDeliver', 'miLift', (
+                ('a k (spconfig', 'a dest (spconfig'), ('fault fault', 'fault no'))),
+            ('Arrival', 'moIrq', 'gxEnv', 'moIrq', (
+                ('send pc stack r w', 'send pc stack w r'),)),
+            ('Transfer', 'moSync', 'szSync', 'moSync', (
+                ('a k (spAdvance', 'a d (spAdvance'),)),
+            ('Step', 'moStep', 'gvInspect', 'moStep', (
+                ('irq c', 'bad'), ('GvAsk stop', 'GvAsk bad'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Mote' + module, proof, owner, *sites[0], more=sites[1:], reject=reject)
+
+    def test_mapped_commit_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Group arrow results as one Eq argument for quay_factory.
+        for module, signature in (('MeshBase', 'GvAsk -> SpMap'), ('MirrorBase', 'SpTick -> SpTick')):
+            path = self.work / (module + '.form')
+            text = path.read_text()
+            site = f' : {signature} :='
+            self.assertEqual(text.count(site), 1)
+            path.write_text(text.replace(site, f' : ({signature}) :='))
+        # Keep the full proof slice, but compare expensive wiring at symbolic callees.
+        factories = {
+            'MnStore': (
+                '(maReal : Nat -> SpMap -> SpMap) (mnAfter : Nat -> SpMap -> Nat -> Nat -> Nat -> SpMap) '
+                '(mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> SpMap) '
+                '(MnOnly : SpMap -> SpMap -> SpMap -> SpMap -> Nat -> Nat -> Prop)',
+                'let loc := maReal r m; let out := mnAfter r m d n x; '
+                'And (Eq SpMap u (mbScatter loc m out d n)) (MnOnly loc m u out d n)'),
+            'mbWrite': (
+                '(maReal : Nat -> SpMap -> SpMap) '
+                '(mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> SpMap) (meWrite : MeTag -> Nat -> Nat)',
+                'gvRec (fun (q : GvAsk) => SpMap) m (fun (tag : MeTag) (src dst k : Nat) => '
+                'mbScatter (maReal r m) m out dst (meWrite tag k))'),
+            'mdOut': (
+                '(mdPut : SpMap -> SpConfig -> SpConfig) (mbWrite : Nat -> SpMap -> SpMap -> GvAsk -> SpMap)',
+                'mdPut (pick SpMap pass (mbWrite r m (gaRam d) q) m) d'),
+            'mdInput': (
+                '(mdPut : SpMap -> SpConfig -> SpConfig) (maRead : Nat -> SpMap -> SpMap)',
+                'mdPut (maRead r (gaRam c)) c'),
+            'mdPack': (
+                '(mdOut : Nat -> SpMap -> GvAsk -> Bit -> SpConfig -> SpConfig)',
+                'spTickRec (fun (x : SpTick) => SpTick) spIdle '
+                '(fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => '
+                'spEdge b t a k (mdOut r m q pass d))'),
+        }
+        for module, proof, owner, reject, sites in (
+            ('Unique', 'mnDistinct', 'MnStore', None, (
+                ('out d n))', 'out d (succ n)))'), ('maReal r m', 'maReal r u'),
+                ('mnAfter r m d n x', 'mnAfter r m d n d'))),
+            ('Final', 'mnStore', 'mbScatter', 'mbMiss', (
+                ('upd prior', 'upd m'), ('add a i', 'add a zero'),
+                ('(out j)', '(out a)'))),
+            ('Step', 'mnPaid', 'mbWrite', None, (
+                ('out dst', 'out src'), ('meWrite tag k', 'meWrite tag (succ k)'),
+                ('(meWrite tag k)', 'k'))),
+            ('Ram', 'mnByte', 'mdOut', None, (
+                ('SpMap pass', 'SpMap yes'), ('q) m)', 'q) (gaRam d))'),
+                ('mbWrite r m', 'mbWrite zero m'))),
+            ('Issue', 'mnVirtual', 'mdInput', None, (
+                ('maRead r', 'maRead zero'), ('maRead r (gaRam c)', 'gaRam c'))),
+            ('Step', 'mnIssue', 'mdPack', None, (
+                ('a k (mdOut', 'a (succ k) (mdOut'), ('q pass d', 'q yes d'),
+                ('b t a k', 'b me_w a k'))),
+            ('Final', 'mnStore', 'MbFinal', 'mbLast', (
+                ('Lt i j', 'Lt j i'), ('Lt j k', 'Lt j i'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Motion' + module, proof, owner, *sites[0], factory=factories.get(owner),
+                          more=sites[1:], reject=reject)
+
+    def test_mapped_boot_mint(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('MintInterval', 'mtEvery', 'SrOutside', 'add a i', 'add a (succ i)', reject='liExtend')
+        # Concrete mismatches unfold the physical map and image bounds past
+        # checker fuel. Check each wire symbolically and its real specialization.
+        # Keep the function result a single argument to Eq in the wire.
+        wire = self.quay_factory
+        self.quay_factory = lambda owner, line, *args: wire(
+            owner, line.replace(' : GvAsk -> SpMap :=', ' : (GvAsk -> SpMap) :='), *args)
+        permit = ('(gjBand : Nat -> Nat -> Nat -> Nat -> Bit) (gjRw asFloor : Nat)',
+                  'fun (c : SpConfig) (w : Bit) (a n : Nat) => gjBand (pick Nat w gjRw zero) asFloor a n')
+        for module, proof, owner, factory, sites in (
+            ('Policy', 'mtPay', 'maPay', (
+                '(abCheck : Ao -> Bit -> Nat -> Nat -> Bit) (gmQuery : Nat -> AvMem -> Ao) '
+                '(andB orB : Bit -> Bit -> Bit) (maKernel : Bit -> Nat -> Nat -> Bit) '
+                '(maTable : LoView -> SpMap -> AvMem) (lguardSpan : LoView -> Nat -> Nat -> Bit) '
+                '(maPublic : LoView -> Nat -> SpMap -> LoView)',
+                'andB (orB (maKernel w a n) (abCheck (gmQuery r (maTable v m)) w a n)) '
+                '(lguardSpan (maPublic v r m) a n)'), (
+                ('gmQuery r', 'gmQuery a'), ('m)) w a n', 'm)) no a n'))),
+            ('Quiet', 'mtGate', 'mtPermit', permit, (
+                ('Nat w', 'Nat no'),)),
+            ('Permit', 'mtAllow', 'mtPermit', permit, (
+                ('gjRw zero', 'zero gjRw'), ('asFloor a n', 'asFloor a (succ n)'))),
+            ('Permit', 'mtReset', 'mtPermit', permit, (
+                ('asFloor a', 'asFloor (succ a)'),)),
+            ('Good', 'mtLowAll', 'MtView', (
+                '(asFloor : Nat)', 'forall (p : Nat), Lt p asFloor -> Holds (v p)'), (
+                ('Lt p asFloor', 'Lt p (succ asFloor)'), ('v p', 'v (succ p)'))),
+            ('Quiet', 'mtAction', 'mtRef', (
+                '(rzRun : SiImage -> SxPermit -> GxDevice -> GxInterrupt -> SpStep) (mtPermit : SxPermit)',
+                'rzRun l mtPermit dev send'), (
+                ('l mtPermit', 'l (fun (c : SpConfig) (w : Bit) (a n : Nat) => yes)'),)),
+            ('Clear', 'mtClear', 'mtStatic', (
+                '(gvInspect : SxCode -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+                '(siCode : SiImage -> SxCode)', 'gvInspect (siCode l) dev guOff send'), (
+                ('siCode l', 'fun (pc : Nat) => siCode l (succ pc)'),)),
+            ('Probe', 'mtPush', 'MtTo', (
+                '(gvPass : SxPermit -> SpConfig -> GvAsk -> Bit) (maGate : LoView -> Nat -> SpMap -> SxPermit)',
+                'Holds (gvPass (maGate v r m) x q)'), (
+                ('v r m', 'v (succ r) m'), ('x q)', 'x gvSkip)'))),
+            ('Miss', 'mtMiss', 'MnStore', (
+                '(mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> SpMap) '
+                '(maReal : Nat -> SpMap -> SpMap) (MnOnly : SpMap -> SpMap -> SpMap -> SpMap -> Nat -> Nat -> Prop) '
+                '(mnAfter : Nat -> SpMap -> Nat -> Nat -> Nat -> SpMap)',
+                'let loc := maReal r m; let out := mnAfter r m d n x; '
+                'And (Eq SpMap u (mbScatter loc m out d n)) (MnOnly loc m u out d n)'), (
+                ('out d n))', 'out n d))'), ('m d n x;', 'm d n d;'))),
+            ('Upper', 'mtEnd', 'MtFit', (
+                '(gvPass : SxPermit -> SpConfig -> GvAsk -> Bit) (mtPermit : SxPermit)',
+                'Holds (gvPass mtPermit c q)'), (
+                ('c q)', 'c gvSkip)'),)),
+            ('Effect', 'mtEffect', 'mbWrite', (
+                '(mbScatter : SpMap -> SpMap -> SpMap -> Nat -> Nat -> SpMap) '
+                '(maReal : Nat -> SpMap -> SpMap) (meWrite meRead : MeTag -> Nat -> Nat)',
+                'gvRec (fun (q : GvAsk) => SpMap) m (fun (tag : MeTag) (src dst k : Nat) => '
+                'mbScatter (maReal r m) m out dst (meWrite tag k))'), (
+                ('out dst', 'out src'), ('meWrite tag k', 'meRead tag k'),
+                ('m out dst', 'm m dst'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Mint' + module, proof, owner, *sites[0], factory=factory, more=sites[1:])
+
+    def test_mapped_boot_muse(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct mismatches unfold the dispatcher past the checker budget.
+        # Check the real closure before and after specializing each wire.
+        factories = {
+            'muStep': (
+                '(mdRun : DdFetch -> SxPermit -> GxPublic Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpStep)',
+                'mdRun d p root dev (gxPublic Bit muOff) send'),
+            'MuOne': (
+                '(gePC : Nat) (mtLow : LoView) (And : Prop -> Prop -> Prop) (LoCfg : LoView -> SpConfig -> SpConfig -> Prop) (GdLoaded : Nat -> SiImage -> SpConfig -> Prop) '
+                '(LoTick : LoView -> SpTick -> SpTick -> Prop) (Holds : Bit -> Prop)',
+                'forall (c e : SpConfig), LoCfg mtLow c e -> GdLoaded gePC l c -> Holds (test e) -> '
+                'And (Holds (ask c)) (LoTick mtLow (s c) (t e))'),
+            'miRaw': (
+                '(gvLinked : Nat -> SiImage -> SxPermit -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> SpStep) '
+                '(gePC : Nat) (maGate : LoView -> Nat -> SpMap -> SxPermit)',
+                'gvLinked gePC l (maGate v r m) dev (gxPublic Bit en) send'),
+            'rzRun': (
+                '(gePC : Nat) (guOff : SpConfig -> Bit) '
+                '(siMachine : Nat -> SiImage -> SxPermit -> SpEval -> (SpConfig -> Bit) -> SpEnv -> SpStep)',
+                'siMachine gePC l p (gxRaw p dev) guOff (gxEnv p send)'),
+            'mdAsk': (
+                '(vsProbe : DdFetch -> Nat -> GxDevice -> (SpConfig -> Bit) -> GxInterrupt -> GvProbe) '
+                '(mdInput : Nat -> SpConfig -> SpConfig) (gePC : Nat)',
+                'fun (c : SpConfig) => vsProbe d gePC dev irq send (mdInput (gxPublic Nat root c) c)'),
+            'maGate': (
+                '(maPay : LoView -> Nat -> SpMap -> Bit -> Nat -> Nat -> Bit)',
+                'fun (c : SpConfig) => maPay v r m'),
+            'mdInput': (
+                '(mdPut : SpMap -> SpConfig -> SpConfig) (maRead : Nat -> SpMap -> SpMap)',
+                'mdPut (maRead r (gaRam c)) c'),
+            'mdOut': (
+                '(mdPut : SpMap -> SpConfig -> SpConfig) (mbWrite : Nat -> SpMap -> SpMap -> GvAsk -> SpMap)',
+                'mdPut (pick SpMap pass (mbWrite r m (gaRam d) q) m) d'),
+        }
+        for module, proof, owner, sites in (
+            ('Step', 'muOne', 'muStep', (
+                ('p root dev', 'p (fun (pc : Nat) (a : NList) (r w : SpMap) => zero) dev'),
+                ('gxPublic Bit muOff', 'fun (c : SpConfig) => yes'))),
+            ('Step', 'muOne', 'MuOne', (
+                ('GdLoaded gePC l c', 'GdLoaded gePC l e'), ('mtLow c e', 'mtLow e c'),
+                ('ask c', 'ask e'), ('test e', 'test c'))),
+            ('Run', 'muRun', 'MuOne', (
+                ('s c', 's e'), ('(t e)', '(s e)'))),
+            ('After', 'muClean', 'gaBad', (('=> bad', '=> stop'),)),
+            ('Link', 'muLink', 'miRaw', (
+                ('maGate v r m', 'maGate v zero m'), ('gvLinked gePC', 'gvLinked zero'))),
+            ('Link', 'muLink', 'rzRun', (('guOff', '(fun (c : SpConfig) => yes)'),)),
+            ('Probe', 'muProbe', 'mdAsk', (
+                ('mdInput (gxPublic Nat root c) c', 'c'), ('d gePC', 'd zero'),
+                ('gxPublic Nat root c', 'zero'))),
+            ('Safe', 'muSafe', 'maGate', (
+                ('maPay v r m', 'maPay v zero m'), ('maPay v r m', 'maPay v (succ r) m'))),
+            ('Tick', 'muTick', 'mdInput', (
+                ('maRead r', 'maRead zero'), ('maRead r (gaRam c)', 'gaRam c'))),
+            ('Pack', 'muPack', 'mdOut', (
+                ('SpMap pass', 'SpMap yes'), ('mbWrite r m', 'mbWrite zero m'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Muse' + module, proof, owner, *sites[0],
+                          factory=factories.get(owner), more=sites[1:])
+
+    def test_mapped_boot_mast_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct conversion of mismatched machine states exhausts the checker.
+        # Check both the original closure and the specialized symbolic wiring.
+        factories = {
+            'MsArgs': (
+                '(And : Prop -> Prop -> Prop) (srLoad : SpMap -> Nat -> Nat -> Nat) (alLit : W64 -> Nat) (eeLow'
+                ' : Nat -> Nat) (two four : Nat)',
+                'And (Eq Nat (srLoad x (alLit 0x1c9ff8) eight) (alLit 0x10020b)) (Eq Nat (srLoad x (alLit '
+                '0x1c9fe8) eight) (eeLow (w two)))'),
+            'erGate': (
+                '(srStore : SpMap -> Nat -> Nat -> Nat -> SpMap) (add swRight : Nat -> Nat -> Nat) (two four '
+                'six ib10 erWord : Nat)',
+                'srStore (srStore (srStore m a two v) (add a two) four erWord) (add a six) two (swRight v ib10)'),
+            'mtLow': (
+                '(avTest : Nat -> Nat -> Bit) (asFloor : Nat)',
+                'fun (p : Nat) => avTest p asFloor'),
+            'wkRam': (
+                '(wkSaved : SpMap -> SpMap -> SpMap) (ehPushed rxTables : SpMap -> SpMap)',
+                'wkSaved u (ehPushed (rxTables m))'),
+            'GvGood': (
+                '(And : Prop -> Prop -> Prop) (GvEqual : SpStep -> SpStep -> SpConfig -> Nat -> Prop) (GvClear '
+                ': SpStep -> (SpConfig -> Bit) -> SpConfig -> Nat -> Prop)',
+                'And (GvEqual s t c n) (GvClear s test c n)'),
+            'gvTest': (
+                '(gvPass : SxPermit -> SpConfig -> GvAsk -> Bit) (gvAll : SxPermit)',
+                'gvPass p c (probe c)'),
+            'mdGate': (
+                '(maPay : LoView -> Nat -> SpMap -> Bit -> Nat -> Nat -> Bit) (gaRam : SpConfig -> SpMap)',
+                'fun (c : SpConfig) => maPay v (gxPublic Nat root c) (gaRam c)'),
+            'eeReset': (
+                '(rzDevice eeDevice : GxDevice -> GxDevice)',
+                'rzDevice (eeDevice other)'),
+        }
+        for module, proof, owner, sites in (
+            ('Root', 'msrSlot', 'msRoot', (
+                ('w four', 'r four'), ('w four', 'w two'))),
+            ('Words', 'msArgs', 'MsArgs', (
+                ('0x1c9ff8', '0x1c9ff0'), ('0x10020b', '0x10020c'),
+                ('0x1c9fe8', '0x1c9ff0'), ('w two', 'w four'))),
+            ('Gates', 'msGates', 'erGate', (
+                ('m a two v', 'm a two a'), ('add a six', 'add a four'))),
+            ('Cell', 'msTables', 'mtLow', (
+                ('avTest p asFloor', 'avTest asFloor p'), ('avTest p asFloor', 'avTest p (succ asFloor)'))),
+            ('Seen', 'msSeen', 'wkRam', (
+                ('rxTables m', 'rxTables u'), ('wkSaved u', 'wkSaved m'))),
+            ('Link', 'msLink', 'GvGood', (
+                ('GvEqual s t', 'GvEqual s s'), ('GvClear s', 'GvClear t'))),
+            ('Clear', 'msGood', 'gvTest', (
+                ('gvPass p', 'gvPass gvAll'),)),
+            ('Lift', 'msLift', 'mdGate', (
+                ('gxPublic Nat root c', 'zero'),)),
+            ('Land', 'msLand', 'eeReset', (
+                ('eeDevice other', 'other'), ('rzDevice (eeDevice other)', 'eeDevice other'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Mast' + module, proof, owner, *sites[0], factory=factories.get(owner), more=sites[1:])
+
+    def test_switch_optimum_controls(self):
+        # Keep the induction variables symbolic. Check the actual store fold
+        # separately from the rank argument and the transfer between inputs.
+        # SpMap is Nat -> Nat. Parenthesize the arrow for the generic Eq witness.
+        factory = self.quay_factory
+
+        def wire(owner, line, params, expected):
+            if owner == 'nnRank':
+                line = line.replace(' : Nat -> Nat :=', ' : (Nat -> Nat) :=')
+            return factory(owner, line, params, expected)
+
+        self.quay_factory = wire
+        self.addCleanup(delattr, self, 'quay_factory')
+        factories = {
+            'nnCold': ('(nnSelect : LoView -> SpMap -> SpMap -> SpMap) (nnFlip : Nat -> Nat)',
+                       'nnSelect v (fun (p : Nat) => nnFlip (f p)) f'),
+            'nnRank': ('(nbTake : LoView -> Nat -> Bit) (beq : Nat -> Nat -> Bit)',
+                       'natRec (fun (n : Nat) => Nat) zero (fun (p r : Nat) => '
+                       'pick Nat (andB (nbTake v p) (beq (m p) (f p))) (succ r) r)'),
+            'nnCost': ('(nnPlan : LoView -> Nat -> NList) (siLength : NList -> Nat)',
+                       'siLength (nnPlan v n)'),
+            'NnFlat': ('(NbRAM : SpMap -> SpMap -> Prop) (siLength : NList -> Nat)',
+                       'forall (m u : SpMap), NbRAM f m -> NbRAM f u -> '
+                       'Eq Nat (siLength (schedule m)) (siLength (schedule u))'),
+            'NnCorrect': ('(nnReplay : NnOp -> SpMap -> NList -> SpMap) '
+                          '(NnDone : LoView -> SpMap -> SpMap -> Nat -> Prop)',
+                          'forall (m : SpMap), NbRAM f m -> NnDone v f (nnReplay op m (schedule m)) n'),
+        }
+        for module, proof, owner, sites in (
+            ('Cold', 'nncFlip', 'nnFlip', (
+                ('one zero', 'zero zero'), ('one zero', 'one one'))),
+            ('Legal', 'nnLegal', 'nnCold', (
+                ('nnFlip (f p)', 'f p'), ('nnFlip (f p)', 'nnFlip (f (succ p))'))),
+            ('Zero', 'nnEmpty', 'nnRank', (
+                ('(f p)', '(m p)'), ('(succ r) r', '(succ r) (succ r)'))),
+            ('Done', 'nnDone', 'nnCost', (
+                ('nnPlan v n', 'nnPlan v (succ n)'),)),
+            ('Rank', 'nnSame', 'nnRank', (
+                ('(m p)', '(m (succ p))'), ('(f p)', '(f r)'))),
+            ('Gain', 'nnGain', 'nnPlus', (
+                ('(succ r) r', 'r (succ r)'), ('(succ r) r', '(succ (succ r)) r'))),
+            ('Gain', 'nnGain', 'nnRank', (
+                ('(nbTake v p)', '(nbTake v r)'), ('(succ r) r', '(succ r) zero'))),
+            ('Replay', 'nnpWrite', 'nnReplay', (
+                ('upd u p', 'upd m p'), ('upd u p', 'upd u (succ p)'),
+                ('(siLength xs) u p', '(siLength xs) m p'), ('siLength xs', 'p'))),
+            ('Replay', 'nnReplayCost', 'nnReplay', (
+                ('(siLength xs) u p', '(siLength xs) u (succ p)'), ('upd u p', 'upd u (siLength xs)'))),
+            ('Floor', 'nnMinimum', 'NnFlat', (
+                ('(schedule u)', '(schedule m)'),)),
+            ('Floor', 'nnMinimum', 'NnCorrect', (
+                ('nnReplay op m', 'nnReplay op f'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Needle' + module, proof, owner, *sites[0], more=sites[1:],
+                          factory=factories.get(owner),
+                          reject={'nnPlus': 'nnOld', 'nnReplay': 'nnpWrite'}.get(owner))
+
+    def test_switch_blend(self):
+        # Group the function type for quay_factory's Eq argument.
+        base = self.work / 'NestBase.form'
+        signature = 'nnPlan (v : LoView) : Nat -> NList'
+        self.assertEqual(base.read_text().count(signature), 1)
+        base.write_text(base.read_text().replace(signature, 'nnPlan (v : LoView) : (Nat -> NList)'))
+        wires = {
+            'nnPlan': ('(nbTake : LoView -> Nat -> Bit)',
+                       'natRec (fun (n : Nat) => NList) nil '
+                       '(fun (n : Nat) (xs : NList) => pick NList (nbTake v n) (cons n xs) xs)'),
+            'nnMove': ('(nnReplay : NnOp -> SpMap -> NList -> SpMap) (nnRead : SpMap -> NnOp) '
+                       '(nnPlan : LoView -> Nat -> NList)', 'nnReplay (nnRead fresh) stale (nnPlan v n)'),
+            'nnSelect': ('(nbTake : LoView -> Nat -> Bit)',
+                         'fun (p : Nat) => pick Nat (nbTake v p) (fresh p) (stale p)'),
+            'nbTake': ('(gjRw gjPages : Nat) (leb avTest : Nat -> Nat -> Bit)',
+                       'andB (v p) (andB (leb gjRw p) (avTest p gjPages))'),
+        }
+        for module, proof, owner, reject, sites in (
+            ('At', 'nnaStep', 'nnPlan', None, (
+                ('cons n xs', 'cons n (cons n xs)'),
+                ('cons n xs', 'cons (succ n) xs'),
+                ('nbTake v n', 'nbTake v (succ n)'),
+                ('(cons n xs) xs', 'xs (cons n xs)'))),
+            ('At', 'nnAt', 'nnReplay', 'nnbStep', (
+                ('upd u p', 'upd u (succ p)'),
+                ('u p))', 'u (succ p)))'),
+                ('upd u p', 'upd m p'))),
+            ('At', 'nnAt', 'nnRead', 'nnbStep', (
+                ('=> fresh', '=> u'),)),
+            ('Above', 'nnAbove', 'nnMove', None, (
+                ('nnRead fresh', 'nnRead stale'),
+                ('stale (nnPlan', 'fresh (nnPlan'),
+                ('nnPlan v n', 'nnPlan v (succ n)'))),
+            ('At', 'nnAt', 'nnSelect', None, (
+                ('fresh p', 'stale p'), ('stale p', 'fresh p'),
+                ('fresh p', 'fresh (succ p)'))),
+            ('All', 'nbHidden', 'nbTake', None, (
+                ('v p', 'v (succ p)'), ('v p', 'yes'))),
+            ('All', 'nbFixed', 'nbTake', None, (
+                ('leb gjRw p', 'leb p gjRw'),
+                ('avTest p gjPages', 'leb p gjPages'))),
+            ('All', 'nbView', 'NbBase', 'nbvFixed', (
+                ('a p', 'm p'), ('m p', 'm (succ p)'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Needle' + module, proof, owner, *sites[0], factory=wires.get(owner),
+                          more=sites[1:], reject=reject)
+
+    def test_switch_save_controls(self):
+        # Keep the full switch proofs, but abstract the page-sized copy when
+        # comparing the direction of its two input maps.
+        blend = '(nbBlend : LoView -> SpMap -> SpMap -> SpMap)'
+        for module, proof, owner, wire, sites in (
+            ('Switch', 'nbSwitch', 'nbOpen', (blend, 'mdPut (nbBlend v (gaRam c) m) c'), (
+                ('(gaRam c) m', 'm (gaRam c)'), ('(gaRam c) m', 'm m'),
+                ('(gaRam c) m', '(gaRam c) (gaRam c)'))),
+            ('Switch', 'nbLow', 'nbOpen', (blend, 'mdPut (nbBlend v (gaRam c) m) c'), (
+                ('nbBlend v (gaRam c) m', 'm'),)),
+            ('Switch', 'nbFirst', 'NbWhole',
+             ('(NbRAM : SpMap -> SpMap -> Prop) (NbSaved : SpMap -> SpConfig -> Prop)',
+              'And (NbRAM a m) (forall (j : Nat), NbSaved a (b j))'), (
+                ('b j', 'b zero'), ('NbRAM a m', 'NbRAM a a'))),
+            ('Move', 'nsUpdate', 'nbClose', (blend, 'mdPut (nbBlend v (gaRam d) (gaRam c)) d'), (
+                ('(gaRam d) (gaRam c)', '(gaRam c) (gaRam d)'),
+                ('gaRam d', 'gaRam c'), ('gaRam c', 'gaRam d'), ('c)) d', 'c)) c'))),
+            ('Move', 'nsKeep', 'nsSave',
+             ('(nbClose : LoView -> SpConfig -> SpConfig -> SpConfig)', 'nbFile b i (nbClose (v i) (b i) d)'), (
+                ('v i', 'v zero'), ('b i) d', 'b zero) d'), ('(b i) d', 'd (b i)'),
+                ('(b i) d', '(b i) (b i)'))),
+            ('Move', 'nsElse', 'nsSave',
+             ('(nbFile : NbFiles -> Nat -> SpConfig -> NbFiles) (nbClose : LoView -> SpConfig -> SpConfig -> SpConfig)',
+              'nbFile b i (nbClose (v i) (b i) d)'), (
+                ('nbFile b i', 'nbFile b zero'),)),
+            ('Index', 'nbSkip', 'nbFile', None, (
+                ('b j', 'b i'), ('b j', 'b zero'), ('c (b j)', '(b j) c'))),
+            ('Index', 'nbThere', 'nbFile', None, (
+                ('beq i j', 'beq zero j'), ('c (b j)', '(b i) (b j)'))),
+            ('Move', 'nsAfter', 'NbSaved',
+             ('(NbRAM : SpMap -> SpMap -> Prop) (gaRam : SpConfig -> SpMap)',
+              'NbRAM a (gaRam c)'), (('a (gaRam c)', 'a a'),)),
+            ('Post', 'nsBoth', 'nsPost', None, (('=> d)', '=> c)'),)),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Nest' + module, proof, owner, *sites[0], factory=wire, more=sites[1:])
+
+    def test_switch_output_follow(self):
+        # Comparing expanded MkStable states exhausts fuel. Check the edge
+        # selector before its consumer, retaining the full nsFollow closure.
+        class PostControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                line = line.replace(' : SpTick -> SpConfig :=', ' : (SpTick -> SpConfig) :=')
+                return super().quay_factory(owner, line, params, expected)
+
+        control = PostControl()
+        control.work, control.cut = self.work, self.cut
+        control.pair('NestPost', 'nsFollow', 'nsPost', '=> d)', '=> c)', factory=(
+            '', 'spTickRec (fun (t : SpTick) => SpConfig) c '
+            '(fun (q : Bit) (op : MeTag) (a : NList) (k : Nat) (d : SpConfig) => d)'))
+
+    def test_switch_output_controls(self):
+        for module, proof, owner, sites in (
+            ('Post', 'nsBoth', 'nsPost', (('=> d)', '=> bitRec (fun (b : Bit) => SpConfig) d c q)'),)),
+            ('Watch', 'nsHere', 'nsSee', (
+                ('(nsRecord x t h)', 'h'), ('x t h)', 'x spIdle h)'))),
+            ('Watch', 'nsAway', 'nsSee', (
+                ('beq i j', 'beq i i'), ('t h) h', 't h) (spEnd x)'))),
+            ('Count', 'nsMiss', 'nsCount', (
+                ('(beq i j)', 'yes'), ('(succ n) n', '(succ n) zero'),
+                ('(succ n) n', '(succ n) (succ n)'))),
+            ('Count', 'nsInc', 'nsCount', (('(succ n)', 'n'),)),
+            ('Emit', 'nsEmit', 'nsRecord', (
+                ('SpHistory) h', 'SpHistory) (spEnd x)'),
+                ('k h) t', 'k (spEnd d)) t'), ('spMore x', 'spMore d'))),
+            ('Solo', 'nsSolo', 'nsRecord', (
+                ('x q op', 'x no op'), ('q op a', 'q me_r a'),
+                ('op a k', 'op nil k'), ('a k h', 'a (succ k) h'),
+                ('a k h', 'a zero h'))),
+            ('Focus', 'nsFocus', 'nsOnly', (
+                ('cons j q', 'cons n q'), ('cons j q', 'cons j nil'),
+                ('NList) nil', 'NList) (cons j nil)'))),
+            ('Limit', 'nsLimit', 'nsCount', (
+                ('Nat) zero', 'Nat) (succ zero)'), ('(succ n)', '(succ (succ n))'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Nest' + module, proof, owner, *sites[0], more=sites[1:])
+
+    def test_switch_invariant(self):
+        # Expanded physical states exhaust fuel on mismatch. Specialize the
+        # symbolic selectors back to their real bodies in each full closure.
+        class EventControl(CompiledControls):
+            def quay_factory(self, owner, line, params, expected):
+                if owner == 'nsEnd':
+                    line = line.replace('NsLast SpHistory', '(SpMap -> NbFiles -> SpHistory)')
+                    return super().quay_factory(owner, line, params, expected)
+                line = line.replace('NsEvent Prop', '(Nat -> SpConfig -> SpTick -> Prop -> Prop)')
+                line = line.replace('NbSteps', 'Nat -> SpConfig -> SpTick')
+                line = line.replace('NbViews', 'Nat -> LoView')
+                line = line.replace('NcCheck', 'Nat -> SpConfig -> SpTick -> Prop')
+                params = '(SiImage LoView SpMap SpConfig SpTick : Type) (gePC : Nat) (spIdle : SpTick) ' + params
+                return super().quay_factory(owner, line, params, expected)
+
+        control = EventControl()
+        control.work, control.cut = self.work, self.cut
+        control.pair('NookAll', 'ncAll', 'ncAt', 'gePC l x', 'gePC l y', factory=(
+            '(nsPost : SpConfig -> SpTick -> SpConfig) (GdLoaded : Nat -> SiImage -> SpConfig -> Prop) '
+            '(NbSaved : SpMap -> SpConfig -> Prop) (MkStable : LoView -> SpConfig -> SpConfig -> Prop) '
+            '(And : Prop -> Prop -> Prop)',
+            'fun (j : Nat) (x : SpConfig) (t : SpTick) (rest : Prop) => let y := nsPost x t; '
+            'And (Eq SpTick t (s j x)) (And (GdLoaded gePC l x) (And (NbSaved a x) '
+            '(And (MkStable (v j) x y) (And (GdLoaded gePC l y) (And (NbSaved a y) '
+            '(And (check j x t) rest))))))'), more=(
+                ('s j x', 's j y'), ('NbSaved a x', 'NbSaved a y'), ('(v j) x y', '(v j) y x'),
+                ('gePC l y', 'gePC l x'), ('NbSaved a y', 'NbSaved a x'),
+                ('check j x t', 'check j y t'), ('check j x t', 'check j x spIdle'),
+                ('check j x t', 'check (succ j) x t'))),
+        control.pair('NookProof', 'ncProof', 'nsEnd', '(b j)', '(b (succ j))', factory=(
+            '(nbOpen : LoView -> SpMap -> SpConfig -> SpConfig) (spEnd : SpConfig -> SpHistory)',
+            'fun (m : SpMap) (b : NbFiles) => spEnd (nbOpen (v j) m (b j))'),
+            more=(('(v j)', '(v (succ j))'), ('m (b j)', '(gaRam (b j)) (b j)')))
+        for module, proof, sites in (
+            ('Carry', 'ncCarry', (('nbClose (v i) (b i) d', 'nbClose (v i) d (b i)'),
+                                  ('(b i)', '(b (succ i))'))),
+            ('Other', 'ncElse', (('nbFile b i', 'nbFile b (succ i)'), ('(v i)', '(v (succ i))'))),
+        ):
+            with self.subTest(proof=proof):
+                self.pair('Nook' + module, proof, 'nsSave', *sites[0], more=sites[1:], factory=(
+                    '(nbFile : NbFiles -> Nat -> SpConfig -> NbFiles) '
+                    '(nbClose : LoView -> SpConfig -> SpConfig -> SpConfig)',
+                    'nbFile b i (nbClose (v i) (b i) d)'))
+        for module, proof, owner, reject, sites in (
+            ('Emit', 'ncHead', 'theorem ncHead', 'ncHead', (
+                ('a := nsRecord x', 'a := nsRecord e'), ('b := nsSee j j', 'b := nsSee j (succ j)'))),
+            ('Owner', 'ncOwner', 'theorem ncOwner', 'ncOwner', (
+                ('r := nsOnly j n', 'r := nsOnly j (succ n)'),)),
+            ('Proof', 'ncProof', 'theorem ncProof', 'ncProof', (
+                ('world j i q', 'world i j q'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Nook' + module, proof, owner, *sites[0], more=sites[1:], reject=reject)
+
+    def test_switch_prices(self):
+        # Keep the real specialization in each proof. Check the wiring at
+        # symbolic costs and observers before unfolding the full scheduler.
+        cost = 'nnCost v gjPages'
+        pad = ('(gjPages : Nat) (add : Nat -> Nat -> Nat) (nnCost : LoView -> Nat -> Nat)', f'add ({cost}) ({cost})')
+        fee = '(nrPads : NbViews -> SpMap) (nrFee : NbViews -> NbSteps -> SpMap -> NrRate -> Nat -> NList -> SpMap -> NbFiles -> Nat)'
+        factories = {
+            'nrPad': pad,
+            'NrPaid': (fee + ' (nsCount : Nat -> NList -> Nat) (spTotal : NrRate -> SpHistory -> Nat) (nrTotal : Nat -> Nat -> Nat -> Nat) (nrPad : LoView -> Nat)',
+                       'forall (f : NrRate), Eq Nat (nrFee v s (nrPads v) f j q m b) '
+                       '(nrTotal (nrPad (v j)) (nsCount j q) (spTotal f h))'),
+            'NrMatch': (fee + ' (nsView : NbViews -> NbSteps -> Nat -> NList -> SpMap -> NbFiles -> SpHistory) '
+                        '(NrSeen : LoView -> SpHistory -> SpHistory -> Prop)',
+                        'And (NrSeen (v j) (nsView v s j x m b) (nsView v s j y u c)) '
+                        '(forall (f : NrRate), Eq Nat (nrFee v s (nrPads v) f j x m b) (nrFee v s (nrPads v) f j y u c))'),
+            'NrOne': ('(LoVisible : LoView -> SpHistory -> SpHistory -> Prop) '
+                      '(nsView : NbViews -> NbSteps -> Nat -> NList -> SpMap -> NbFiles -> SpHistory) '
+                      '(NrPaid : NbViews -> NbSteps -> Nat -> NList -> SpMap -> NbFiles -> SpHistory -> Prop)',
+                      'let n := nsCount j q; let u := nsOnly j n; let h := spRun (s j) n e; '
+                      'And (LoVisible (v j) (nsView v s j q m b) h) '
+                      '(And (LoVisible (v j) (nsView v s j u m b) h) (NrPaid v s j q m b h))'),
+        }
+        for module, proof, owner, sites in (
+            ('Slots', 'nrPlus', 'nrItem', (
+                ('add r (nrEdge f t)', 'add r r'),
+                ('add r (nrEdge f t)', 'add zero (nrEdge f t)'),
+                ('(p i)', 'zero'))),
+            ('Slots', 'nrLess', 'nrItem', (
+                ('beq i j', 'beq i i'), ('(p i)) r', '(p i)) (add r (p i))'))),
+            ('Tag', 'nrTag', 'nrEdge', (
+                ('Nat) zero', 'Nat) (succ zero)'), ('f op k', 'f op zero'))),
+            ('Charge', 'nrCost', 'nrTotal', (
+                ('mul p n', 'mul p p'), ('add k', 'add n'))),
+            ('Pad', 'nrPadBound', 'nrPad', (('add k k', 'add k (succ k)'),)),
+            ('Pad', 'nrGrow', 'nrPad', (('add k k', 'k'),)),
+            ('Seen', 'nrSeen', 'NrEnd', (('end d', 'end c'),)),
+            ('Seen', 'nrSeen', 'NrJoin', (
+                ('join d', 'join c'), ('join d b t a k', 'join d b t a zero'))),
+            ('Seen', 'nrSeen', 'NrSeen', (('join y', 'join x'),)),
+            ('Isolation', 'nrPay', 'NrPaid', (
+                ('nsCount j q', 'nsCount zero q'), ('nrPad (v j)', 'nrPad (v zero)'))),
+            ('Isolation', 'nrMatch', 'NrMatch', (
+                ('nsView v s j y u c', 'nsView v s j y m c'), ('f j y u c', 'f j y u b'))),
+            ('Isolation', 'nrIso', 'NrOne', (
+                ('j u m b', 'zero u m b'), ('j q m b h', 'j u m b h'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Noria' + module, proof, owner, *sites[0], factory=factories.get(owner), more=sites[1:])
+
+    def test_switch_clear(self):
+        for module, proof, owner, sites in (
+            ('Law', 'nvCheck', 'NvCases', (
+                ('s j', 's zero'), ('g j', 'g zero'), ('b j', 'b zero'),
+                ('nsCount j q', 'nsCount zero q'))),
+            ('Rest', 'nvRest', 'GvClear', (
+                ('Lt i n', 'Lt n i'), ('gvAfter s c i', 'gvAfter s c n'))),
+            ('Compare', 'nvStep', 'GvAt', (
+                ('paid free)', 'paid paid)'), ('paid free)', 'free paid)'),
+                ('Same test no', 'Same test yes'), ('Stopped c paid', 'Stopped c free'))),
+            ('Compare', 'nvBad', 'GvStopped', (('GvAbort c d', 'GvAbort d c'),)),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Nave' + module, proof, owner, *sites[0], more=sites[1:])
+
+        # Direct mismatches under schedule induction exhaust the checker.
+        # Keep the schedule fold and comparisons symbolic at the wiring boundary.
+        for module, proof, owner, params, expected, sites in (
+            ('Law', 'nvOne', 'NvOne',
+             '(NvSlot : NbViews -> NbSteps -> NvPay -> Nat -> NList -> SpMap -> NbFiles -> Prop) '
+             '(GvClear : SpStep -> (SpConfig -> Bit) -> SpConfig -> Nat -> Prop) (nsCount : Nat -> NList -> Nat)',
+             'forall (m : SpMap) (b : NbFiles) (e : SpConfig), NsInit v j a m b e -> '
+             'NvIff (NvSlot v s g j q m b) (GvClear (s j) (g j) e (nsCount j q))',
+             (('g j q', 'g zero q'), ('nsCount j q', 'nsCount zero q'),
+              ('s j)', 's zero)'), ('g j)', 'g zero)'), ('e (nsCount', '(b j) (nsCount'))),
+            ('Erase', 'nvFree', 'NvRule',
+             '(GvAt : SpConfig -> Bit -> SpTick -> SpTick -> Prop)',
+             'forall (j : Nat) (x : SpConfig), GvAt x (g j x) (s j x) (t j x)',
+             (('s j x', 't j x'), ('t j x', 's j x'), ('g j x', 'g zero x'))),
+            ('Erase', 'nvFree', 'NvErase',
+             '(nsGo : forall (u: NbViews) (w: NbSteps) (D: Type), NsLast D -> NsEvent D -> NList -> NsLast D)',
+             'forall (A : Type) (end : NsLast A) (event : NsEvent A), '
+             'Eq A (nsGo v s A end event q m b) (nsGo v t A end event q m b)',
+             (('v t A', 'v s A'), ('v s A', 'v t A'), ('v t A end event q', 'v t A end event nil'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Nave' + module, proof, owner, *sites[0], more=sites[1:],
+                          factory=(params, expected))
+
+    def test_switch_refusal_controls(self):
+        for module, proof, owner, reject, sites in (
+            ('Beyond', 'njbProbe', 'njProbe', 'njbProbe', (
+                ('g i x', 'g (succ i) x'), ('(succ r) zero', 'zero (succ r)'),
+                ('(succ r)', 'r'), ('r) zero', 'r) r'))),
+            ('Length', 'njLen', 'njPart', 'njLen', (
+                ('cons i (r n)', 'r n'), ('cons i (r n)', 'cons i nil'))),
+            ('Sticky', 'njSticky', 'njJoin', 'njsInd', (
+                ('cons i out', 'cons i t'), ('cons i out', 'cons (succ i) out'),
+                ('=> NList) r', '=> NList) nil'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('Nudge' + module, proof, owner, *sites[0], more=sites[1:], reject=reject)
+
+        # Concrete mismatches unfold the entire shared execution. Keep its
+        # operands symbolic, specializing back into the complete law closure.
+        logic = '(And : Prop -> Prop -> Prop) (NvCases : NbSteps -> NvPay -> NList -> NbFiles -> Prop) '
+        scan = '(njScan : NbViews -> NbSteps -> NvPay -> NList -> NsLast Nat) '
+        part = '(njPart : NList -> Nat -> NList) '
+        before = '(njBefore : NbViews -> NbSteps -> NList -> Nat -> forall (A: Type), NsLast A -> NsLast A) '
+        for owner, params, expected, sites in (
+            ('NjStop', logic + scan + part + before + '(njId : NList -> Nat -> Nat) (njJoin : NList -> NList -> NList) '
+             '(NjBlocked : NbViews -> NbSteps -> NvPay -> Nat -> NsLast Prop)',
+             'let j := njId q k; And (njBefore v s q k Prop (NjBlocked v s g j) m b) '
+             '(And (njBefore v t q k Prop (NjBlocked v s g j) m b) '
+             '(And (forall (n : Nat), Lt k n -> Le n (siLength q) -> NvCases s g (njPart q n) b -> Falsity) '
+             '(forall (r : NList), Eq Nat (njScan v s g (njJoin q r) m b) k)))', (
+                 ('njId q k', 'njId q (succ k)'), ('njJoin q r', 'njJoin r q'),
+                 ('v t q k', 'v t q (succ k)'), ('v s q k', 'v t q k'),
+                 ('njScan v s', 'njScan v t'), ('njPart q n', 'njPart q k'))),
+            ('NjPass', logic + part + before + '(NbWhole : SpMap -> NsLast Prop) (siLength : NList -> Nat) '
+             '(NvAll : NbViews -> NbSteps -> NvPay -> NList -> NsLast Prop) '
+             '(NvErase : NbViews -> NbSteps -> NbSteps -> NList -> NsLast Prop)',
+             'let p := njPart q n; And (Eq Nat (siLength p) n) (And (NvAll v s g p m b) '
+             '(And (NvCases s g p b) (And (NvErase v s t p m b) (njBefore v t q n Prop (NbWhole a) m b))))', (
+                 ('njPart q n', 'njPart q (succ n)'), ('g p m b', 'g q m b'),
+                 ('v s t p', 'v t s p'), ('v t q n', 'v s q n'), ('NbWhole a', 'NbWhole m'))),
+            ('NjFirst', logic + scan + '(siLength : NList -> Nat) (NvIff : Prop -> Prop -> Prop) '
+             '(NjPass : NbViews -> NbSteps -> NbSteps -> NvPay -> SpMap -> NList -> SpMap -> NbFiles -> Nat -> Prop) '
+             '(NjStop : NbViews -> NbSteps -> NbSteps -> NvPay -> NList -> SpMap -> NbFiles -> Nat -> Prop)',
+             'let k := njScan v s g q m b; let n := siLength q; '
+             'And (Le k n) (And (Eq Nat k (njScan v t g q m b)) '
+             '(And (NvIff (Eq Nat k n) (NvCases s g q b)) '
+             '(And (forall (i : Nat), Le i k -> NjPass v s t g a q m b i) '
+             '(Lt k n -> NjStop v s t g q m b k))))', (
+                 ('v s g q m b;', 'v t g q m b;'), ('v t g q m b)', 'v s g q m b)'),
+                 ('Le i k', 'Le i n'), ('Lt k n', 'Lt n k'))),
+        ):
+            with self.subTest(owner=owner):
+                self.pair('NudgeLaw', 'njLaw', owner, *sites[0], (params, expected), more=sites[1:])
+
+    def test_switch_issuer_controls(self):
+        # Direct mismatches unfold the dispatcher past the checker budget.
+        # Factor just the selected operand before cutting, as in keystone timing.
+        # The real consumer must still check with the identity wire in place.
+        for module, proof, owner, contexts in (
+            ('Rule', 'ndRule', 'ndStep', ('mdGate (v @)', '(dev @)')),
+            ('Rule', 'ndRule', 'theorem ndRule', ('(send @)', '(en @)')),
+            ('Public', 'ndPublic', 'ndAsk', ('(r @)', '(dev @)')),
+            ('Public', 'ndPublic', 'ndTest', ('(v @)', 'en send @)')),
+            ('Public', 'ndPublic', 'theorem ndPublic', ('(dev @)', '(send @)')),
+            ('Each', 'ndEach', 'ndCheck', ('(a @)', '(bill @ x)')),
+            ('Exact', 'ndTape', 'ndBook', ('(en @)', '(send @)')),
+            ('Exact', 'ndTape', 'theorem ndTape', ('(dev @)', '(send @)')),
+            ('Same', 'ndMatch', 'theorem ndMatch', ('meter @ x', 'nbFirst v a m b h @')),
+            ('Law', 'ndSystem', 'theorem ndSystem', ('ndBoth v @ t', 'ndMatch l v @ bill')),
+            ('Law', 'ndPhysical', 'theorem ndPhysical', ('ndSystem l v @ t', 'ndCheck d i v r @ bill')),
+        ):
+            path = self.work / ('Node' + (module if owner.startswith('theorem ') else 'Base') + '.form')
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            if module == 'Law':
+                params, kind, args, arg, wrong = '(s bill : NbSteps)', 'NbSteps', 's bill', 's', 'bill'
+            else:
+                arg = 'i' if module == 'Same' else 'j'
+                params, kind, args, wrong = f'({arg} : Nat)', 'Nat', arg, 'zero'
+            for context in contexts:
+                with self.subTest(owner=owner, context=context):
+                    site = context.replace('@', arg)
+                    self.assertEqual(decl.count(site), 1, decl)
+                    helper = f'def ndcArg {params} : {kind} := {arg}\n\n'
+                    wired = decl.replace(site, context.replace('@', f'(ndcArg {args})'))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        self.pair('Node' + module, proof, 'ndcArg', ':= ' + arg,
+                                  ':= ' + wrong, factory=('', arg))
+                    finally:
+                        path.write_text(source)
+
+    def test_switch_tickets(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Concrete stack and RAM mismatches exhaust the checker. Abstract
+        # only the constructors, then specialize back into ntTime and ntFiles.
+        factories = {
+            'ntStart': ('(guConfig : Nat -> SpMap -> SpMap -> SpMap -> SpConfig)',
+                        'fun (j : Nat) => guConfig zero (reg j) a (w j)'),
+            'wkLive': ('(add : Nat -> Nat -> Nat) (alLit : W64 -> Nat) (ib04 ib7d : Nat) '
+                       '(wkF : SpMap -> SpMap) (wkRam : SpMap -> SpMap -> SpMap) '
+                       '(eoCfg : Nat -> NList -> SpMap -> SpMap -> SpMap -> SpConfig)',
+                       'eoCfg (add (alLit 0x3dd) ib04) (cons ib7d nil) (wkF u) (wkRam u m) d'),
+        }
+        # Keep both budgets symbolic, including the mixed successor branch.
+        for module, proof, owner, sites in (
+            ('Count', 'ntCount', 'ntWeave', (
+                ('nsOnly j (succ n)', 'nsOnly j n'),
+                ('nsOnly j (succ n)', 'nsOnly k (succ n)'),
+                ('cons j (cons k', 'cons k (cons k'),
+                ('cons j (cons k', 'cons j (cons j'))),
+            ('Right', 'ntRight', 'ntWeave', (
+                ('(nsOnly k)', '(nsOnly j)'),
+                ('tail p', 'tail n'), ('tail p', 'tail (succ p)'),
+                ('cons k (tail p)', 'tail p'))),
+            ('Other', 'ntOther', 'ntWeave', (
+                ('cons k (tail p)', 'cons p (tail p)'),
+                ('cons j (cons k', 'cons n (cons k'),
+                ('nsOnly j (succ n)', 'nsOnly zero (succ n)'))),
+            ('Cases', 'ntClear', 'NtPair', (
+                ('nsCount j q', 'nsCount k q'), ('nsCount k q', 'nsCount j q'),
+                ('j q) n', 'j q) p'), ('k q) p', 'k q) n'),
+                ('nsCount i q', 'nsCount j q'), ('i q) zero', 'i q) n'))),
+            ('Positive', 'ntTime', 'wkLive', (
+                ('cons ib7d nil', 'nil'), ('cons ib7d nil', 'cons ib7d (cons ib7d nil)'))),
+            ('Positive', 'ntTime', 'guConfig', (('pc nil', 'pc (cons pc nil)'),)),
+            ('Files', 'ntFiles', 'ntStart', (
+                ('(reg j) a (w j)', 'a (reg j) (w j)'),
+                ('a (w j)', '(w j) a'))),
+        ):
+            with self.subTest(proof=proof, owner=owner):
+                self.pair('Nautic' + module, proof, owner, *sites[0], factory=factories.get(owner), more=sites[1:])
+
+    def test_switch_receipt_controls(self):
+        (self.work / 'ElfPayload.form').touch()
+        self.pair('NauticWorld', 'ntReceipt', 'theorem ntReceipt',
+                  'erase n (@and_left', 'erase p (@and_left')
+        self.pair('NauticEnd', 'ntTrans', 'theorem ntTrans', 'gaRam y', 'gaRam x',
+                  more=(('mdPutPair mtLow mtLow a c', 'mdPutPair mtLow mtLow a b'),))
+
+    def test_switch_receipt_operands(self):
+        (self.work / 'ElfPayload.form').touch()
+        # Direct mismatches unfold histories or physical memory past the checker
+        # budget. Check each real consumer with its operand factored out first.
+        for module, proof, owner, sites in (
+            ('NauticWorld', 'ntWorld', 'theorem ntWorld', (
+                ('tickets @ P (fun (p', 'Nat', 'k j'),
+                ('take n p u y @ h', 'SpMap', 'z u'))),
+            ('NauticWorld', 'ntReceipt', 'theorem ntReceipt', (
+                ('ntByCount a (w @) s t g m b k', 'Nat', 'k j'),
+                ('ntByCount a (w j) s t g m b j q u @', 'SpMap', 'y h'))),
+            ('NauticService', 'ntServe', 'theorem ntServe', (
+                ('ntIso @ j', 'NbSteps', 's t'),
+                ('ntTrans z @ E', 'SpConfig', 'e E'),
+                ('msSeen z u y a @', 'SpMap', 'w m'))),
+            ('NauticGoal', 'ntGrant', 'theorem ntGrant', (
+                ('ntCan v s @ bill', 'NbSteps', 't bill'),
+                ('NjLaw v @ t', 'NbSteps', 's t'))),
+            ('NauticLoad', 'ntLink', 'theorem ntLink', (
+                ('twin l a @ s', '(Nat -> SpMap)', 'w reg'),
+                ('(send j) (@ j) (w j)', '(Nat -> SpMap)', 'reg w'))),
+            ('NauticFocus', 'ntIso', 'theorem ntIso', (
+                ('nsOnly j @', 'Nat', 'n j'),
+                ('spRun (s j) @', 'Nat', 'n j'))),
+            ('NauticCharge', 'ntBill', 'theorem ntBill', (
+                ('nrPay ntView t j q @', 'SpMap', 'm a'),
+                ('loVisible mtLow (nsView ntView t j q @', 'SpMap', 'm w'))),
+            ('NauticBase', 'ntBill', 'NtServed', (
+                ('NtLow a w u y @', 'SpHistory', 'h ref'),
+                ('NrPaid ntView t j q @', 'SpMap', 'm w'))),
+            ('MastSeen', 'msSeen', 'theorem msSeen', (
+                ('msTables u @ m', 'SpMap', 'x m'),
+                ('msArgs u y m w @', 'SpMap', 'x m'))),
+        ):
+            path = self.work / f'{module}.form'
+            source = path.read_text()
+            prefix = owner if owner.startswith('theorem ') else 'def ' + owner
+            [decl] = [d for d in re.split(r'(?m)(?=^(?:def|theorem) )', source)
+                      if d.startswith(prefix + ' ')]
+            for context, kind, args in sites:
+                with self.subTest(owner=owner, context=context):
+                    old, new = args.split()
+                    site = context.replace('@', old)
+                    self.assertEqual(decl.count(site), 1, site)
+                    helper = f'def nrArg ({args} : {kind}) : {kind} := {old}\n\n'
+                    wired = decl.replace(site, context.replace('@', f'(nrArg {args})'))
+                    path.write_text(source.replace(decl, helper + wired))
+                    try:
+                        root = 'NauticCharge' if module == 'NauticBase' else module
+                        self.pair(root, proof, 'nrArg', ':= ' + old, ':= ' + new,
+                                  factory=('', old))
+                    finally:
+                        path.write_text(source)
+
     def test_keystone_controls(self):
         (self.work / 'ElfPayload.form').touch()
         # Each group starts from the complete, unmodified kwLaw closure.

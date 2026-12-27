@@ -1,0 +1,34 @@
+import NeedleBase
+import NestCount
+
+# Relative to a fixed target, one byte write gains at most one match.
+# Split on the *address*, not on whether the write changes the value.
+def nnPlus (b : Bit) (r : Nat) : Nat := pick Nat b (succ r) r
+theorem nnOld (b c : Bit) (i j : Nat) (eq : Eq Nat i j) : Le (nnPlus b i) (succ (nnPlus c j)) by term
+  symm Nat i j eq (fun (n : Nat) => Le (nnPlus b n) (succ (nnPlus c j)))
+    (le_trans (nnPlus b j) (succ j) (succ (nnPlus c j))
+      (bitInd (fun (d : Bit) => Le (nnPlus d j) (succ j)) (le_refl j) (le_step j j (le_refl j)) b)
+      (bitInd (fun (d : Bit) => Le j (nnPlus d j)) (le_step j j (le_refl j)) (le_refl j) c))
+
+theorem nnDiff (b : Bit) (i j : Nat) (ih : Le i (succ j)) : Le (nnPlus b i) (succ (nnPlus b j)) :=
+  bitInd (fun (d : Bit) => Le (nnPlus d i) (succ (nnPlus d j))) ih ih b
+
+theorem nnGain (v : LoView) (f : SpMap) (n : Nat)
+    (prefix : forall (m u : SpMap) (i : Nat), (forall (j : Nat), Lt j i -> Eq Nat (m j) (u j)) ->
+      Eq Nat (nnRank v f m i) (nnRank v f u i))
+    (m : SpMap) (p x : Nat) : Le (nnRank v f (upd m p x) n) (succ (nnRank v f m n)) by term
+  let u := upd m p x;
+  let A := nnRank v f u;
+  let B := nnRank v f m;
+  let L := fun (k : Nat) => Le (A k) (succ (B k));
+  natInd L (le_zero one)
+    (fun (i : Nat) (ih : L i) =>
+      let b := fun (y : Nat) => andB (nbTake v i) (beq y (f i));
+      nsSplit p i (L (succ i))
+        (fun (e : Eq Nat p i) => nnOld (b (u i)) (b (m i)) (A i) (B i)
+          (prefix u m i (fun (j : Nat) (lt : Lt j i) => glMiss m p x j
+            (fun (bad : Eq Nat p j) => lt_irrefl i Falsity
+              (e (fun (k : Nat) => Lt k i) (symm Nat p j bad (fun (k : Nat) => Lt k i) lt))))))
+        (fun (ne : Same (beq p i) no) =>
+          symm Nat (u i) (m i) (pick_f Nat (beq p i) x (m i) ne)
+            (fun (y : Nat) => Le (nnPlus (b y) (A i)) (succ (B (succ i)))) (nnDiff (b (m i)) (A i) (B i) ih))) n

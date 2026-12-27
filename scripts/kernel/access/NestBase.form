@@ -1,0 +1,45 @@
+import MarchPair
+import LiftPoint
+
+# A private saved configuration per owner, but only one live physical
+# byte map. Read-only text and out-of-machine bytes are never paged in
+# or out. In particular this is NOT a reset to a fresh copy on entry.
+def NbFiles : Type := Nat -> SpConfig
+def NbViews : Type := Nat -> LoView
+def NbSteps : Type := Nat -> SpStep
+def NbFixed (p : Nat) : Prop := Or (Lt p gjRw) (Le gjPages p)
+def NbBase (a m : SpMap) : Prop := forall (p : Nat), NbFixed p -> Eq Nat (m p) (a p)
+def NbRAM (a m : SpMap) : Prop := And (NbBase a m) (RyRam m)
+def NbSaved (a : SpMap) (c : SpConfig) : Prop := NbRAM a (gaRam c)
+def NbWhole (a m : SpMap) (b : NbFiles) : Prop :=
+  And (NbRAM a m) (forall (j : Nat), NbSaved a (b j))
+
+def nbTake (v : LoView) (p : Nat) : Bit := andB (v p) (andB (leb gjRw p) (avTest p gjPages))
+def nnSelect (v : LoView) (fresh stale : SpMap) : SpMap := fun (p : Nat) =>
+  pick Nat (nbTake v p) (fresh p) (stale p)
+
+# A concrete finite copy: the spine lists addresses in reverse order.
+# The fold applies the oldest update first. Even the choice of addresses
+# is independent of the two byte arrays and of the previously active ID.
+def nnPlan (v : LoView) : Nat -> NList := natRec (fun (n : Nat) => NList) nil
+  (fun (n : Nat) (xs : NList) => pick NList (nbTake v n) (cons n xs) xs)
+def NnOp : Type := Nat -> SpMap -> Nat -> Nat
+def nnReplay (op : NnOp) (m : SpMap) : NList -> SpMap :=
+  listRec (fun (xs : NList) => SpMap) m
+    (fun (p : Nat) (xs : NList) (u : SpMap) => upd u p (op (siLength xs) u p))
+def nnRead (fresh : SpMap) : NnOp := fun (i : Nat) (u : SpMap) => fresh
+def nnMove (v : LoView) (fresh stale : SpMap) (n : Nat) : SpMap :=
+  nnReplay (nnRead fresh) stale (nnPlan v n)
+def nbBlend (v : LoView) (fresh stale : SpMap) : SpMap := nnMove v fresh stale gjPages
+
+def nbOpen (v : LoView) (m : SpMap) (c : SpConfig) : SpConfig :=
+  mdPut (nbBlend v (gaRam c) m) c
+def nbClose (v : LoView) (c d : SpConfig) : SpConfig :=
+  mdPut (nbBlend v (gaRam d) (gaRam c)) d
+def nbFile (b : NbFiles) (i : Nat) (c : SpConfig) : NbFiles :=
+  fun (j : Nat) => pick SpConfig (beq i j) c (b j)
+
+def NbText (l : SiImage) (a : SpMap) : Prop := GbAt gePC (siText l) a
+def NbProduct (l : SiImage) (v : NbViews) (s : NbSteps) : Prop :=
+  And (MiFit l) (forall (i : Nat), And (MkDirect l (v i) (s i))
+    (forall (c : SpConfig), MkEdge (v i) c (s i c)))

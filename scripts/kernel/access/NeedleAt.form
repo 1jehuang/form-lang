@@ -1,0 +1,42 @@
+import NeedleAbove
+
+theorem nnaStep (v : LoView) (j : Nat) : Eq NList (nnPlan v (succ j))
+    (pick NList (nbTake v j) (cons j (nnPlan v j)) (nnPlan v j)) by term
+  eq_refl (nnPlan v (succ j))
+
+theorem nnaMiss (m u : SpMap) (xs : NList) (j p : Nat) (b : Bit) (ne : Eq Nat j p -> Falsity) :
+    Eq Nat (nnReplay (nnRead m) u (pick NList b (cons j xs) xs) p) (nnReplay (nnRead m) u xs p) by term
+  let r := nnReplay (nnRead m) u;
+  bitInd (fun (z : Bit) => Eq Nat (r (pick NList z (cons j xs) xs) p) (r xs p))
+    (glMiss (r xs) j (m j) p ne) (eq_refl (r xs p)) b
+
+theorem nnaKeep (v : LoView) (m u : SpMap) (j p : Nat) (ne : Eq Nat j p -> Falsity) :
+    Eq Nat (nnMove v m u (succ j) p) (nnMove v m u j p) by term
+  eq_symm (nnaStep v j) (fun (xs : NList) => Eq Nat (nnReplay (nnRead m) u xs p) (nnMove v m u j p))
+    (nnaMiss m u (nnPlan v j) j p (nbTake v j) ne)
+
+theorem nnaLast (m u : SpMap) (xs : NList) (j : Nat) (b : Bit)
+    (prior : Eq Nat (nnReplay (nnRead m) u xs j) (u j)) :
+    Eq Nat (nnReplay (nnRead m) u (pick NList b (cons j xs) xs) j) (pick Nat b (m j) (u j)) by term
+  let r := nnReplay (nnRead m) u;
+  bitInd (fun (z : Bit) => Eq Nat (r (pick NList z (cons j xs) xs) j) (pick Nat z (m j) (u j)))
+    (bn_upd_hit (r xs) j (m j)) prior b
+
+theorem nnaBelow (f : Nat -> SpMap) (g : SpMap)
+    (keep : forall (j p : Nat), (Eq Nat j p -> Falsity) -> Eq Nat (f (succ j) p) (f j p))
+    (last : forall (j : Nat), Eq Nat (f (succ j) j) (g j)) (n p : Nat) (lt : Lt p n) : Eq Nat (f n p) (g p) by term
+  let G := fun (k x : Nat) => Eq Nat (f k x) (g x);
+  let P := fun (k : Nat) => Lt p k -> G k p;
+  natInd P (fun (h : Lt p zero) => lt_irrefl p (G zero p) (le_trans (succ p) zero p h (le_zero p)))
+    (fun (j : Nat) (ih : P j) (h : Lt p (succ j)) =>
+      lt_or_le p j (G (succ j) p)
+        (fun (l : Lt p j) => @eq_trans Nat (f (succ j) p) (f j p) (g p) (keep j p
+          (fun (e : Eq Nat j p) => lt_irrefl p Falsity (e (Lt p) l))) (ih l))
+        (fun (r : Le j p) => le_antisymm j p r h (G (succ j))
+          (last j))) n lt
+
+theorem nnAt (v : LoView) (m u : SpMap) (n p : Nat) (lt : Lt p n) :
+    Eq Nat (nnMove v m u n p) (nnSelect v m u p) by term
+  nnaBelow (nnMove v m u) (nnSelect v m u) (nnaKeep v m u)
+    (fun (j : Nat) => (eq_symm (nnaStep v j) (fun (xs : NList) => Eq Nat (nnReplay (nnRead m) u xs j) (nnSelect v m u j))
+            (nnaLast m u (nnPlan v j) j (nbTake v j) (nnAbove v m u j j (le_refl j))))) n p lt

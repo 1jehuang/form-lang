@@ -1,0 +1,50 @@
+import MeshBase
+import MatchStep
+import AuditPublic
+import ScopeBase
+import ElfBase
+
+# A transfer uses one snapshot of the physical map and public CR3.
+# Registers, flags, control, stack and world are the existing machine's.
+# Only RAM is replaced on entry and projected back at the end. On a
+# refusal we retain exact physical RAM (not a copy of the virtual view).
+def mdPut (m : SpMap) : SpConfig -> SpConfig :=
+  spconfigRec (fun (c : SpConfig) => SpConfig)
+    (fun (pc : Nat) (l : NList) (s : SpState) (halt bad : Bit) =>
+      spstateRec (fun (z : SpState) => SpConfig) (fun (r u w : SpMap) =>
+        spconfig pc l (spstate r m w) halt bad) s)
+def mdInput (r : Nat) (c : SpConfig) : SpConfig := mdPut (maRead r (gaRam c)) c
+def mdOut (r : Nat) (m : SpMap) (q : GvAsk) (pass : Bit) (d : SpConfig) : SpConfig :=
+  mdPut (pick SpMap pass (mbWrite r m (gaRam d) q) m) d
+def mdPack (r : Nat) (m : SpMap) (q : GvAsk) (pass : Bit) : SpTick -> SpTick :=
+  spTickRec (fun (x : SpTick) => SpTick) spIdle
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+      spEdge b t a k (mdOut r m q pass d))
+
+def mdGate (v : LoView) (root : GxPublic Nat) : SxPermit :=
+  fun (c : SpConfig) => maPay v (gxPublic Nat root c) (gaRam c)
+def mdLock (p : SxPermit) (c : SpConfig) : SxPermit := fun (x : SpConfig) => p c
+def mdAsk (d : DdFetch) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) : GvProbe := fun (c : SpConfig) =>
+  vsProbe d gePC dev irq send (mdInput (gxPublic Nat root c) c)
+
+def mdIssue (d : DdFetch) (p : SxPermit) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) (r : Nat) (c : SpConfig) : SpTick :=
+  let x := mdInput r c;
+  let q := vsProbe d gePC dev irq send x;
+  mdPack r (gaRam c) q (gvPass p c q) (ddStream d gePC (mdLock p c) dev irq send x)
+
+def mdRun (d : DdFetch) (p : SxPermit) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) : SpStep := fun (c : SpConfig) =>
+  mdIssue d p dev irq send (gxPublic Nat root c) c
+
+# The comparison run uses the original linked instruction charges and
+# code. mdRun uses no linked image, tariff or slot inputs.
+def mdLedger (l : SiImage) (plan : LrActions) (p : SxPermit) (root : GxPublic Nat)
+    (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) : SpStep := fun (c : SpConfig) =>
+  let r := gxPublic Nat root c;
+  let x := mdInput r c;
+  let q := gvInspect (siCode l) dev irq send x;
+  let g := mdLock p c;
+  mdPack r (gaRam c) q (gvPass p c q)
+    (trMachine gePC l plan g (gxRaw g dev) irq (gxEnv g send) x)

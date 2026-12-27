@@ -1,0 +1,92 @@
+import MapSlot
+import MapOffset
+import MapLow
+import MapHigh
+import MapBand
+import MapDirect
+
+# A resident user grant recovers exactly the unmasked frame. This is
+# equality of resolutions, not just of the two permission bits.
+theorem maUser (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (j : Nat)
+    (ok : Holds (adVisible (gmQuery r (maTable v m)) w j)) : MaBound v r m w j :=
+  let p := aiBase j;
+  let f := maTable v m;
+  let g := gmRead (maMemory m);
+  let u := adRegion j;
+  let a := apGrant (gmQuery r f) w p;
+  let hit := land_l u a ok;
+  let grant := land_r u a ok;
+  let s := awNoCreate r f p;
+  let t := awNoCreate r g p;
+  let same := @and_right (Eq Nat s t) (Eq Nat (f s zero) (g t zero)) (maAgrees v r m w p grant);
+  let i := maOffset j;
+  let pickPage := fun (x : Nat) => pick Nat u (add (awFrame alLit x) i) (maFlat j);
+  let X := maReal r m j;
+  let y := gmPhys (maMemory m) r p;
+  let act := pick_t Nat u (y i) (maFlat j) hit;
+  let h := gmPage (maSeen v) r (maMemory m) w p grant;
+  let good := GmResident (maSeen v) r (maMemory m) w p;
+  let bound := forall (k : Nat), Lt k asPage -> And (Le asFloor (y k)) (Lt (y k) gjPages);
+  let page := @and_right good bound h i (maSmall j);
+  let cut := pick Nat w gjRw zero;
+  let low := bitInd (fun (b : Bit) => Le (pick Nat b gjRw zero) asFloor) gjRwBound (le_zero asFloor) w;
+  let pair := @and_intro (Lt (y i) gjPages) (Le cut (y i))
+    (@and_right (Le asFloor (y i)) (Lt (y i) gjPages) page)
+    (le_trans cut asFloor (y i) low (@and_left (Le asFloor (y i)) (Lt (y i) gjPages) page));
+  let leaf := MaLeaf v r m w j;
+  @and_intro (Eq Nat (maGuess v r m j) X) (And (MaRange w X) leaf)
+    (@eq_congr Nat Nat (f s zero) (g t zero) pickPage same)
+    (@and_intro (MaRange w X) leaf (symm Nat X (y i) act (MaRange w) pair)
+      (fun (unused : Holds u) => @and_intro (GmPage (maSeen v) r (maMemory m) w p) (Eq Nat X (y i)) h act))
+
+theorem maPhysical (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (j y : Nat)
+    (both : forall (f : AvMem), Eq Nat (maResolve r f j) y)
+    (range : MaRange w y) (apart : Holds (adRegion j) -> Falsity) : MaBound v r m w j :=
+  let x := maReal r m j;
+  let e := both (gmRead (maMemory m));
+  let leaf := MaLeaf v r m w j;
+  @and_intro (Eq Nat (maGuess v r m j) x) (And (MaRange w x) leaf)
+    (trans Nat (maGuess v r m j) y x (both (maTable v m)) (symm Nat x y e))
+    (@and_intro (MaRange w x) leaf (symm Nat x y e (MaRange w) range)
+      (fun (h : Holds (adRegion j)) => apart h (And (GmPage (maSeen v) r (maMemory m) w (aiBase j))
+        (Eq Nat x (gmPhys (maMemory m) r (aiBase j) (maOffset j))))))
+
+theorem maDirect (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (a n : Nat)
+    (ok : Holds (maKernel w a n)) (i : Nat) (hi : Lt i n) : MaBound v r m w (add a i) :=
+  let j := add a i;
+  let b := pick Nat w gjRw zero;
+  let up := add gjHigh b;
+  let end := add gjHigh gjPages;
+  let G := MaBound v r m w j;
+  maBand w a n ok i hi G
+    (fun (h : And (Le b j) (Lt j asFloor)) =>
+      let l := @and_right (Le b j) (Lt j asFloor) h;
+      maPhysical v r m w j j (fun (f : AvMem) => maLow r f j l)
+        (@and_intro (Lt j gjPages) (Le b j) (le_trans (succ j) asFloor gjPages l maFloor)
+          (@and_left (Le b j) (Lt j asFloor) h))
+        (fun (t : Holds (adRegion j)) => not_lt_le j asFloor l (land_l (leb asFloor j) (avTest j asTop) t) Falsity))
+    (fun (h : And (Le up j) (Lt j end)) =>
+      let l := @and_left (Le up j) (Lt j end) h;
+      let high := le_trans gjHigh up j (le_add_r gjHigh b) l;
+      let x := natSub j gjHigh;
+      let s := maCut j b l (@and_right (Le up j) (Lt j end) h);
+      maPhysical v r m w j x (fun (f : AvMem) => maHigh r f j high)
+        (@and_intro (Lt x gjPages) (Le b x) (@and_right (Le b x) (Lt x gjPages) s) (@and_left (Le b x) (Lt x gjPages) s))
+        (fun (t : Holds (adRegion j)) => not_lt_le j asTop (land_r (leb asFloor j) (avTest j asTop) t)
+          (le_trans asTop gjHigh j gjUpper high) Falsity))
+
+theorem maSafe (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (a n : Nat)
+    (ok : Holds (maPay v r m w a n)) : MaSpan v r m w a n :=
+  let o := gmQuery r (maTable v m);
+  let x := maKernel w a n;
+  let y := abCheck o w a n;
+  let z := lguardSpan (maPublic v r m) a n;
+  let span := lguardSound (maPublic v r m) a n (land_r (orB x y) z ok);
+  fun (i : Nat) (hi : Lt i n) =>
+    let j := add a i;
+    let d := MaBound v r m w j;
+    let h := gjaOr x y d (fun (k : Holds x) => maDirect v r m w a n k i hi)
+      (fun (k : Holds y) => maUser v r m w j (adSpan o w a n k i hi)) (land_l (orB x y) z ok);
+    let e := @and_left (Eq Nat (maGuess v r m j) (maReal r m j))
+      (And (MaRange w (maReal r m j)) (MaLeaf v r m w j)) h;
+    @and_intro (Holds (v (maReal r m j))) d (e (fun (q : Nat) => Holds (v q)) (span i hi)) h

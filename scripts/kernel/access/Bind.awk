@@ -69,7 +69,13 @@ BEGIN {
     argument("Crest","lwReset","@LwReset")
     argument("Origin","lwFoundation","@LwFoundation")
     argument("Landing","lwFinish","@LwFinish")
-    jobs[++roots]="World"
+    jobs[++roots]="World"; worldJob=roots
+    argument("March","mxLaw","@MxLaw")
+    argument("Mast","mxReset","@MxReset")
+    argument("Muse","mxSim","@MxSim")
+    jobs[++roots]="Maple"; mapleJob=roots
+    argument("Node","nxDispatch","@NxDispatch")
+    jobs[++roots]="Nexus"
     windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
     label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
 }
@@ -200,6 +206,17 @@ function hostProof(   u,i,closeT) {
 }
 # The dependent binders count both image trees. In particular GePort,
 # WholeOS and the second WorldOS index must name the very same guest.
+function nexus(   u) {
+    if (found["nexusOS"]!=job) fail("missing interleaving application")
+    u="@Slab [ @Slab [ @MappedOS v2 * v1 * [ @NxDispatch [ @NexusOS v4 * v3 * ] ] ] ]"
+    if (typeOf("nexusOS")!="nexusOS T " u) fail("wrong interleaving type")
+}
+function mapped(   u) {
+    if (found["mappedOS"]!=job) fail("missing mapped application")
+    u="@Slab [ @Slab [ @GePort v1 * [ @WorldOS v3 * v2 * [ "
+    u=u "@MxLaw [ @MxReset [ @MxSim [ @MappedOS v7 * v6 * ] ] ] ] ] ] ]"
+    if (typeOf("mappedOS")!="mappedOS T " u) fail("wrong mapped type")
+}
 function joined(   u) {
     if (found["joinedOS"]!=job) fail("missing world application")
     u="@Slab [ @Slab [ @GePort v1 * [ @WholeOS v2 * [ @LmHost v4 * [ "
@@ -240,11 +257,15 @@ function finish(   i,id,w) {
         combined()
     } else if (job==hostJob) {
         hostProof()
+    } else if (job==worldJob) {
+        joined()
+    } else if (job==mapleJob) {
+        mapped()
     } else if (job<roots) {
         w=exportName[job]
         if (found[w]!=job || typeOf(w)!=w " T " domainOf[w]) fail("wrong launcher argument " w)
     } else if (job==roots) {
-        joined()
+        nexus()
     } else if (job>roots+2*n) {
         id=hid[job-roots-2*n]; w="lmUnit" id
         if (found["HimBlock" id]!=job || found[w]!=job) fail("missing launcher provider " id)
@@ -321,7 +342,11 @@ END {
         for (i=1;i<=n;i++) printf " %s *",proof[i]
         print " : @" goal[j] " " tree(1,n,1) " *"
     }
-    printf "@joinedOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
+    printf "@nexusOS %s * %s * ",hostTree(1),tree(1,n,1)
+    printf "@mappedOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " %s *",proof[i]
+    printf " * @joinedOS %s * %s * @admittedPort",hostTree(1),tree(1,n,1)
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " %s *",proof[i]
     printf " * @installedOS"
@@ -349,5 +374,6 @@ END {
     for (i=1;i<=nh;i++) printf " @HimBlock%s *",hid[i]
     for (i=1;i<=nh;i++) printf " @lmUnit%s *",hid[i]
     printf " * @launchHost * @installedLift * @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish *"
-    print " : @WorldOS " hostTree(1) " * " tree(1,n,1) " *"
+    printf " * @mxLaw * @mxReset * @mxSim *"
+    print " * @nxDispatch * : @NexusOS " hostTree(1) " * " tree(1,n,1) " *"
 }

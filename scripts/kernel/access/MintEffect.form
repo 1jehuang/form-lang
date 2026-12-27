@@ -1,0 +1,49 @@
+import MintMiss
+import MintInterval
+import MintUpper
+import MintVisible
+
+# The physical and reference stores are not assumed to be equal as
+# functions. Relate each byte at the end of this transfer, including
+# the empty case, where the unused address need not itself be low.
+theorem mtFlat (r : Nat) (m : SpMap) (d n x : Nat) (bound : Le (add d n) asFloor) :
+    (let out := mnAfter r m d n x; LoMem mtLow (mbScatter (maReal r m) m out d n) out) by term
+  let out := mnAfter r m d n x;
+  let u := mbScatter (maReal r m) m out d n;
+  let st := mnStore r m d n x;
+  fun (p : Nat) (low : Holds (mtLow p)) =>
+    mtEvery d n p (Eq Nat (u p) (out p))
+      (fun (i : Nat) (hi : Lt i n) (eq : Eq Nat (add d i) p) =>
+        eq (fun (j : Nat) => Eq Nat (u j) (out j)) (mkLow r m u d n x i st bound hi))
+      (fun (off : SrOutside p d n) =>
+        let eq := srStore_outside (maRead r m) p n d x off;
+        trans Nat (u p) (m p) (out p) (mtMiss r m u d n x p st bound off)
+          (symm Nat (out p) (m p) (trans Nat (out p) (maRead r m p) (m p) eq (mtView r m p low))))
+
+theorem mtRegion (r : Nat) (m : SpMap) (d x n : Nat) (bound : Lt zero n -> Le (add d n) asFloor) :
+    (let out := mnAfter r m d n x; LoMem mtLow (mbScatter (maReal r m) m out d n) out) by term
+  nat_cases n (fun (k : Nat) => let out := mnAfter r m d k x;
+      (Lt zero k -> Le (add d k) asFloor) -> LoMem mtLow (mbScatter (maReal r m) m out d k) out)
+    (fun (z : Lt zero zero -> Le (add d zero) asFloor) (p : Nat) (h : Holds (mtLow p)) =>
+      symm Nat (maRead r m p) (m p) (mtView r m p h))
+    (fun (k : Nat) (lim : Lt zero (succ k) -> Le (add d (succ k)) asFloor) =>
+      mtFlat r m d (succ k) x (lim (le_zero k))) bound
+
+theorem mtEffect (r : Nat) (m : SpMap) (c : SpConfig) (q : GvAsk) (t : MeTag) (k : Nat)
+    (fault : Bit) (u : SpMap) (fit : MtFit c q)
+    (act : MoAt q (gvPass mtPermit c q) t k fault (maRead r m) u) :
+    LoMem mtLow (mbWrite r m u q) u by term
+  let v := maRead r m;
+  let F := fun (a : GvAsk) (z : SpMap) => LoMem mtLow (mbWrite r m z a) z;
+  act (F q u)
+    (fun (bad : Holds fault) (cost : MoCost (gvPass mtPermit c q) t k q) (eq : Eq SpMap u v) =>
+      symm SpMap u v eq (F q) (fun (p : Nat) (low : Holds (mtLow p)) =>
+        let same := gvInd (fun (a : GvAsk) => Eq Nat (mbWrite r m v a p) (m p)) (refl Nat (m p))
+          (fun (tag : MeTag) (s d n : Nat) => mbSame (maReal r m) m d (meWrite tag n) p) q;
+        trans Nat (mbWrite r m v q p) (m p) (v p) same (symm Nat (v p) (m p) (mtView r m p low))))
+    (fun (a d x : Nat) (eq : Eq GvAsk q (gvTry t a d k)) (paid : Holds (gvPass mtPermit c q))
+        (out : Eq SpMap u (srStore v d (meWrite t k) x)) =>
+      let z := gvTry t a d k;
+      symm GvAsk q z eq (fun (b : GvAsk) => F b u)
+        (symm SpMap u (srStore v d (meWrite t k) x) out (F z)
+          (mtRegion r m d x (meWrite t k) (mtEnd t a d k c (eq (MtFit c) fit)))))

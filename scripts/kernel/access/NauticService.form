@@ -1,0 +1,59 @@
+import NauticLoad
+import NauticEnd
+import NauticErase
+import NauticFocus
+import NauticCharge
+import NauticCount
+import NauticRight
+import NauticOther
+import NauticCases
+
+# Schedules are offered slots. These counts include idle offers. An
+# arbitrary permutation with the same multiplicities is allowed too.
+theorem ntWeaveOk (j k : Nat) (ne : Same (beq j k) no) (n p : Nat) : NtPair j k n p (ntWeave j k n p) :=
+  let q := ntWeave j k n p;
+  let A := Eq Nat (nsCount j q) n;
+  let B := Eq Nat (nsCount k q) p;
+  let C := forall (i : Nat), Same (beq i j) no -> Same (beq i k) no -> Eq Nat (nsCount i q) zero;
+  @and_intro A (And B C) (ntCount j k ne n p) (@and_intro B C (ntRight j k ne n p)
+    (fun (i : Nat) (x : Same (beq i j) no) (y : Same (beq i k) no) => ntOther j k i x y n p))
+
+theorem ntGood (a w : SpMap) (s t : SpStep) (g : SpConfig -> Bit) (c : SpConfig)
+    (n : Nat) (u y : SpMap) (pass : NtTicket a w s t g c n u y) : GvGood s t g c n :=
+  let seen := And (WkSeen u y a w) (LoCfg mtLow (gvAfter t c n) (wkLive u y a));
+  @and_left (GvGood s t g c n) seen (@and_right (Lt zero n) (And (GvGood s t g c n) seen) pass)
+
+theorem ntPass (a w : SpMap) (s t : SpStep) (g : SpConfig -> Bit) (c : SpConfig)
+    (n : Nat) (u y : SpMap) (pass : NtTicket a w s t g c n u y) : GvClear s g c n :=
+  @and_right (GvEqual s t c n) (GvClear s g c n) (ntGood a w s t g c n u y pass)
+
+# Derive the same physical stack words and gate bytes for each owner,
+# even when the joint run ended on the *other* owner. Inspect the final
+# restored file, not the other owner's residual physical memory.
+theorem ntServe (a w : SpMap) (s t : NbSteps) (g : NvPay) (m : SpMap) (b : NbFiles) (j : Nat)
+    (q : NList) (u y : SpMap) (iso : NrIsolation ntView s a) (ok : NbWhole a m b)
+    (eq : NvErase ntView s t q m b)
+    (ticket : NtTicket a w (s j) (t j) (g j) (b j) (nsCount j q) u y) :
+    NtServed a w t m b j q u y by term
+  let n := nsCount j q;
+  let c := b j;
+  let G := GvGood (s j) (t j) (g j) c n;
+  let A := WkSeen u y a w;
+  let e := gvAfter (t j) c n;
+  let E := wkLive u y a;
+  let B := LoCfg mtLow e E;
+  let end := @and_right G (And A B) (@and_right (Lt zero n) (And G (And A B)) ticket);
+  let good := ntGood a w (s j) (t j) (g j) c n u y ticket;
+  let equal := @and_left (GvEqual (s j) (t j) c n) (GvClear (s j) (g j) c n) good;
+  let rel := ntBoth s t j q m b eq equal (ntIso s j q m b a iso ok);
+  let h := nsView ntView t j q m b;
+  let z := shFinal h;
+  let low := ntTrans z e E (mkFinal mtLow h (spRun (t j) n c) rel) (@and_right A B end);
+  ntBill a w t m b j q u y rel (and_intro low (msSeen z u y a w low (@and_left A B end)))
+
+theorem ntByCount (a w : SpMap) (s t : NbSteps) (g : NvPay) (m : SpMap) (b : NbFiles) (j : Nat)
+    (q : NList) (u y : SpMap) (iso : NrIsolation ntView s a) (ok : NbWhole a m b)
+    (eq : NvErase ntView s t q m b) (n : Nat) (count : Eq Nat (nsCount j q) n)
+    (ticket : NtTicket a w (s j) (t j) (g j) (b j) n u y) : NtServed a w t m b j q u y :=
+  ntServe a w s t g m b j q u y iso ok eq
+    (symm Nat (nsCount j q) n count (fun (p : Nat) => NtTicket a w (s j) (t j) (g j) (b j) p u y) ticket)

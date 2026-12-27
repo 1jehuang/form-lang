@@ -122,6 +122,12 @@ COMMON += '''def LmHost (a : Slab) : Prop := Slab
 def LhReady (a : Slab) : Prop := Slab
 def LvInstalled (h a : Slab) : Prop := Slab
 def WorldOS (h a : Slab) : Prop := Slab
+def MxLaw : Prop := Slab
+def MxReset : Prop := Slab
+def MxSim : Prop := Slab
+def MappedOS (h a : Slab) : Prop := Slab
+def NxDispatch : Prop := Slab
+def NexusOS (h s : Slab) : Prop := Slab
 def LwReset : Prop := Slab
 def LwFoundation : Prop := Slab
 def LwFinish : Prop := Slab
@@ -149,6 +155,16 @@ WORLD = {
   (r : KrBundle) (c : KcBundle) (b : LwReset) (f : LwFoundation) (e : LwFinish)
   : WorldOS h a := ftId
 ''',
+    'March': 'theorem mxLaw : MxLaw := ftId\n',
+    'Mast': 'theorem mxReset : MxReset := ftId\n',
+    'Muse': 'theorem mxSim : MxSim := ftId\n',
+    'Maple': """theorem mappedOS (h a : Slab) (p : GePort a) (w : WorldOS h a)
+  (l : MxLaw) (r : MxReset) (s : MxSim) : MappedOS h a := ftId
+""",
+    'Node': 'theorem nxDispatch : NxDispatch := ftId\n',
+    'Nexus': """theorem nexusOS (h s : Slab) (installed : MappedOS h s)
+  (dispatch : NxDispatch) : NexusOS h s := ftId
+""",
 }
 JOBS = ('CheckedKernel', 'InstalledPort', 'Admission', 'Tables',
         *tuple(FUNCTIONS)[2:], 'Syntax', 'Atlas', *RECEIPTS, 'Shore', 'Jade', 'Whole', *WORLD, *PROVIDERS, *JEWELS, *FUSES)
@@ -202,11 +218,12 @@ class AccessFrames(unittest.TestCase):
         host = ' @slabPair @slabPair @HimBlock0 * @HimBlock17 * * @HimBlock93 *'
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
-                         '@joinedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
+                         '@nexusOS' + host + ' *' + root.rstrip() + ' @mappedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
+                         ' @joinedOS' + host + ' *' + root.rstrip() + ' @admittedPort' + args + ' *' +
                          ' @installedOS' + ''.join(f' @imBlock{i} *' for i in UNITS) +
                          ' @admittedPort' + args + ' *' + extra + ' * @admittedHost @HimBlock0 * @HimBlock17 * @HimBlock93 *' +
                          ' @lmUnit0 * @lmUnit17 * @lmUnit93 * * @launchHost * @installedLift *' +
-                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * : @WorldOS' + host + ' *' + root.rstrip() + '\n')
+                         ' @krBundle * @kcBundle * @lwReset * @lwFoundation * @lwFinish * * @mxLaw * @mxReset * @mxSim * * @nxDispatch * : @NexusOS' + host + ' *' + root.rstrip() + '\n')
 
     def test_closed(self):
         # Replay the exact postfix output as explicit closed Form applications.
@@ -300,6 +317,32 @@ class AccessFrames(unittest.TestCase):
                      ('LvInstalled h a', 'LvInstalled a h'), (' (q : LhReady h)', '')],
             'Crest': [('LwReset', 'LwFinish')], 'Origin': [('LwFoundation', 'LwReset')],
             'Landing': [('LwFinish', 'LwFoundation')],
+            'March': [('MxLaw', 'MxReset'), ('mxLaw :', 'mxLaw (x : Slab) :')],
+            'Mast': [('MxReset', 'MxSim'), ('mxReset :', 'mxReset (x : Slab) :')],
+            'Muse': [('MxSim', 'MxLaw'), ('mxSim :', 'mxSim (x : Slab) :')],
+            'Node': [('NxDispatch', 'MxSim'), ('nxDispatch :', 'nxDispatch (x : Slab) :')],
+            'Nexus': [(pred + ' h s', pred + ' ' + trees)
+                      for pred in ('MappedOS', 'NexusOS')
+                      for trees in ('s h', 'ftId s', 'h ftId', 'h h', 's s')] + [
+                ('MappedOS', 'WorldOS'), ('NexusOS', 'MappedOS'), ('NxDispatch', 'MxLaw'),
+                ('(h s : Slab)', '(h : KrBundle) (s : Slab)'),
+                ('(h s : Slab)', '(h : Slab) (s : KrBundle)'),
+                ('(installed : MappedOS h s)', ''), ('(dispatch : NxDispatch)', ''),
+                ('(installed : MappedOS h s)', '(x : MappedOS h s) (installed : MappedOS h s)'),
+                ('(dispatch : NxDispatch)', '(x : NxDispatch) (dispatch : NxDispatch)'),
+                ('(installed : MappedOS h s)\n  (dispatch : NxDispatch)',
+                 '(dispatch : NxDispatch) (installed : MappedOS h s)')],
+            'Maple': [('GePort a', 'GePort h'), ('GePort a', 'GePort ftId'),
+                      ('WorldOS h a', 'WorldOS a h'), ('WorldOS h a', 'WorldOS ftId a'),
+                      ('WorldOS h a', 'WorldOS h ftId'), ('MappedOS h a', 'MappedOS a h'),
+                      ('MappedOS h a', 'MappedOS ftId a'), ('MappedOS h a', 'MappedOS h ftId'),
+                      (' (p : GePort a)', ''), (' (w : WorldOS h a)', ''),
+                      (' (l : MxLaw)', ''), (' (r : MxReset)', ''), (' (s : MxSim)', ''),
+                      ('MxLaw', 'MxReset'), ('MxReset', 'MxSim'), ('MxSim', 'MxLaw'),
+                      ('(l : MxLaw) (r : MxReset)', '(r : MxReset) (l : MxLaw)'),
+                      ('(r : MxReset) (s : MxSim)', '(s : MxSim) (r : MxReset)'),
+                      ('(p : GePort a)', '(x : Slab) (p : GePort x)'),
+                      ('(w : WorldOS h a)', '(x : Slab) (w : WorldOS x a)')],
             'World': [('GePort a', 'GePort h'), ('WholeOS a', 'WholeOS h'), ('LmHost h', 'LmHost a'),
                       ('LmHost x', 'LmHost h'), ('LhReady x', 'LhReady a'), ('GePort y', 'GePort x'),
                       ('LvInstalled x y', 'LvInstalled y x'), ('KrBundle', 'KcBundle'), ('KcBundle', 'KrBundle'),
@@ -307,10 +350,10 @@ class AccessFrames(unittest.TestCase):
                       ('WorldOS h a', 'WorldOS a h'), ('WorldOS h a', 'WorldOS h h')],
         }
         for job, source in WORLD.items():
-            reason = {'Host': 'wrong launcher application', 'World': 'wrong world type'}.get(
+            reason = {'Nexus': 'wrong interleaving type', 'Host': 'wrong launcher application', 'Maple': 'wrong mapped type', 'World': 'wrong world type'}.get(
                 job, 'wrong launcher argument ' + source.split()[1])
             self.check_job(job, COMMON)
-            self.bind({'Host': 'missing launcher proof', 'World': 'missing world application'}.get(job, reason))
+            self.bind({'Nexus': 'missing interleaving application', 'Host': 'missing launcher proof', 'Maple': 'missing mapped application', 'World': 'missing world application'}.get(job, reason))
             for old, new in [('theorem', 'def'), *changes[job]]:
                 with self.subTest(job=job, old=old):
                     self.check_job(job, COMMON + source.replace(old, new))
@@ -319,6 +362,20 @@ class AccessFrames(unittest.TestCase):
             self.check_job(job, stale + source)
             self.bind('incompatible declaration LmHost')
             self.check_job(job, COMMON + source)
+
+    def test_mapped_stale(self):
+        for job, pred in [('Node', 'NxDispatch'), ('Nexus', 'NxDispatch'),
+                          ('Nexus', 'MappedOS (h a : Slab)'), ('Nexus', 'NexusOS (h s : Slab)'),
+                          ('March', 'MxLaw'), ('Mast', 'MxReset'), ('Muse', 'MxSim'),
+                          ('Maple', 'MappedOS (h a : Slab)'), ('Maple', 'WorldOS (h a : Slab)')]:
+            stale = COMMON.replace(pred + ' : Prop := Slab', pred + ' : Prop := KrBundle')
+            self.check_job(job, stale + WORLD[job])
+            self.bind('incompatible declaration ' + pred.split()[0])
+            self.check_job(job, COMMON + WORLD[job])
+            source = WORLD[job]
+            self.check_job('Provider0', COMMON + source.replace(':= ftId', ':= sites0') + PROVIDERS['Provider0'])
+            self.bind('incompatible declaration ' + source.split()[1])
+            self.check_job('Provider0', COMMON + PROVIDERS['Provider0'])
 
     def test_port_inputs(self):
         for arg, pred in [('port', 'GePort'), ('grammar', 'VrExtent'), ('callers', 'JxViews')]:

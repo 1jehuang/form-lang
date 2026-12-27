@@ -62,6 +62,30 @@ BEGIN {
         visit("LandingFinish")
         slice="LandingSlice"
         need["lwFinish"]=1
+    } else if (root=="march") {
+        visit("MapleCore")
+        slice="MarchSlice"
+        need["mxLaw"]=1
+    } else if (root=="mast") {
+        visit("MapleReset")
+        slice="MastSlice"
+        need["mxReset"]=1
+    } else if (root=="muse") {
+        visit("MapleCore")
+        slice="MuseSlice"
+        need["mxSim"]=1
+    } else if (root=="maple") {
+        visit("MapleWorld")
+        slice="MapleSlice"
+        need["mappedOS"]=1
+    } else if (root=="node") {
+        visit("NauticDispatch")
+        slice="NodeSlice"
+        need["nxDispatch"]=1
+    } else if (root=="nexus") {
+        visit("NexusWorld")
+        slice="NexusSlice"
+        need["nexusOS"]=1
     } else if (root=="world") {
         visit("LandingWorld")
         slice="WorldSlice"

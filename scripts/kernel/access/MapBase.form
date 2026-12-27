@@ -1,0 +1,43 @@
+import WalkRange
+import AuditProbe
+
+# One physical backing. Only the high direct window is a source of
+# public table words. gmPeek suppresses an entire invisible word,
+# including a straddling last byte. maReal does NOT use this suppression.
+def maFlat (a : Nat) : Nat := pick Nat (leb gjHigh a) (natSub a gjHigh) a
+def maMemory (m : SpMap) : SpMap := fun (a : Nat) => m (maFlat a)
+def maSeen (v : LoView) : LoView := fun (a : Nat) =>
+  andB (leb gjHigh a) (andB (avTest (maFlat a) gjPages) (v (maFlat a)))
+def maTable (v : LoView) (m : SpMap) : AvMem := gmPeek (maSeen v) (maMemory m)
+def maOffset (a : Nat) : Nat := natSub a (aiBase a)
+def maResolve (r : Nat) (f : AvMem) (a : Nat) : Nat :=
+  let slot := awNoCreate r f (aiBase a);
+  pick Nat (adRegion a) (add (awFrame alLit (f slot zero)) (maOffset a)) (maFlat a)
+def maReal (r : Nat) (m : SpMap) : SpMap := maResolve r (gmRead (maMemory m))
+def maGuess (v : LoView) (r : Nat) (m : SpMap) : SpMap := maResolve r (maTable v m)
+def maRead (r : Nat) (m : SpMap) : SpMap := fun (a : Nat) => m (maReal r m a)
+def maPublic (v : LoView) (r : Nat) (m : SpMap) : LoView := fun (a : Nat) => v (maGuess v r m a)
+
+# The original complete-range decisions, intersected with ownership at
+# the translated bytes. The mapping stays fixed within ONE issue only.
+def maKernel (w : Bit) (a n : Nat) : Bit := gjKernel gjHigh gjPages gjRw w a n
+def maPay (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (a n : Nat) : Bit :=
+  andB (orB (maKernel w a n) (abCheck (gmQuery r (maTable v m)) w a n))
+    (lguardSpan (maPublic v r m) a n)
+def maGate (v : LoView) (r : Nat) (m : SpMap) : SxPermit := fun (c : SpConfig) => maPay v r m
+
+def MaRange (w : Bit) (x : Nat) : Prop := And (Lt x gjPages) (Le (pick Nat w gjRw zero) x)
+def MaLeaf (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (j : Nat) : Prop :=
+  Holds (adRegion j) -> And (GmPage (maSeen v) r (maMemory m) w (aiBase j))
+    (Eq Nat (maReal r m j) (gmPhys (maMemory m) r (aiBase j) (maOffset j)))
+def MaBound (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (j : Nat) : Prop :=
+  And (Eq Nat (maGuess v r m j) (maReal r m j)) (And (MaRange w (maReal r m j)) (MaLeaf v r m w j))
+def MaGrant (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (j : Nat) : Prop :=
+  And (Holds (v (maReal r m j))) (MaBound v r m w j)
+def MaSpan (v : LoView) (r : Nat) (m : SpMap) (w : Bit) (a n : Nat) : Prop :=
+  forall (i : Nat), Lt i n -> MaGrant v r m w (add a i)
+
+# The common virtual view of two physical stores. Both the resolved
+# address and the policy at that physical address matter.
+def maEye (v : LoView) (r : Nat) (m u : SpMap) : LoView := fun (j : Nat) =>
+  andB (v (maReal r m j)) (beq (maReal r m j) (maReal r u j))

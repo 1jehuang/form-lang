@@ -1,0 +1,37 @@
+import AuditStep
+import RampStore
+
+# Tie every write and its charge to the inspected site itself. In
+# particular a second, otherwise valid late src/dst cannot stand in for
+# the operands on this path, even for a partially completed raw event.
+def MoCost (b : Bit) (t : MeTag) (k : Nat) : GvAsk -> Prop :=
+  gvRec (fun (q : GvAsk) => Prop) (Eq Nat k zero) (fun (s : MeTag) (a d n : Nat) =>
+    And (Eq MeTag t s) (Or (Eq Nat k n) (And (Same b no) (Eq Nat k zero))))
+
+def MoAt (q : GvAsk) (b : Bit) (t : MeTag) (k : Nat) (fault : Bit) (m u : SpMap) : Prop :=
+  forall (G : Prop),
+    (Holds fault -> MoCost b t k q -> Eq SpMap u m -> G) ->
+    (forall (a d x : Nat), Eq GvAsk q (gvTry t a d k) -> Holds b ->
+      Eq SpMap u (srStore m d (meWrite t k) x) -> G) -> G
+
+def MoOut (q : GvAsk) (b : Bit) (t : MeTag) (m : SpMap) : SpResult -> Prop :=
+  spresultRec (fun (z : SpResult) => Prop) (fun (s : SpState) (k d : Nat) (take fault retry : Bit) =>
+    MoAt q b t k fault m (sfRam s))
+def MoRecord (q : GvAsk) (b : Bit) (m : SpMap) : SpTick -> Prop :=
+  spTickRec (fun (z : SpTick) => Prop) (Eq GvAsk q gvSkip)
+    (fun (f : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) =>
+       MoAt q b t k (gaBad d) m (gaRam d))
+
+theorem moPaid (t : MeTag) (a d k x : Nat) (b fault : Bit) (m : SpMap) (h : Holds b) :
+    MoAt (gvTry t a d k) b t k fault m (srStore m d (meWrite t k) x) :=
+  let q := gvTry t a d k;
+  let u := srStore m d (meWrite t k) x;
+  fun (G : Prop) (abort : Holds fault -> MoCost b t k q -> Eq SpMap u m -> G)
+      (paid : forall (i j y : Nat), Eq GvAsk q (gvTry t i j k) -> Holds b ->
+        Eq SpMap u (srStore m j (meWrite t k) y) -> G) => paid a d x (refl GvAsk q) h (refl SpMap u)
+
+theorem moFault (q : GvAsk) (b : Bit) (t : MeTag) (k : Nat) (m : SpMap) (cost : MoCost b t k q) :
+    MoAt q b t k yes m m :=
+  fun (G : Prop) (abort : Holds yes -> MoCost b t k q -> Eq SpMap m m -> G)
+      (paid : forall (a d x : Nat), Eq GvAsk q (gvTry t a d k) -> Holds b ->
+        Eq SpMap m (srStore m d (meWrite t k) x) -> G) => abort holds_yes cost (refl SpMap m)

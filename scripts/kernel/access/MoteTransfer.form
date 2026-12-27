@@ -1,0 +1,38 @@
+import MoteBase
+
+theorem mstTrap (q : GvAsk) (b : Bit) (t : MeTag) (k : Nat) (m u : SpMap)
+    (ok : MoAt q b t k no m u) : MoAt q b t k yes m u :=
+  fun (P : Prop) (abort : Holds yes -> MoCost b t k q -> Eq SpMap u m -> P)
+      (paid : forall (i j x : Nat), Eq GvAsk q (gvTry t i j k) -> Holds b ->
+        Eq SpMap u (srStore m j (meWrite t k) x) -> P) =>
+    ok P (fun (h : Holds no) => abort holds_yes) paid
+
+theorem mstStep (q : GvAsk) (w : Bit) (m : SpMap) (pc : Nat) (stack : NList) (t : MeTag) (k : Nat)
+    (s : SpState) (d : Nat) (take fault retry : Bit)
+    (ok : MoAt q w t k fault m (sfRam s)) :
+    MoAt q w t k (gaBad (spAdvance pc stack s d take fault retry t)) m
+      (gaRam (spAdvance pc stack s d take fault retry t)) :=
+  let P := fun (c : SpConfig) => MoAt q w t k (gaBad c) m (gaRam c);
+  let R := fun (x : Bit) => MoAt q w t k x m (sfRam s);
+  let ret := listRec (fun (l : NList) => SpConfig) (spconfig pc nil s yes no)
+    (fun (h : Nat) (l : NList) (r : SpConfig) => spconfig h l s no no);
+  let a := spconfig (succ pc) stack s no no;
+  let b := spconfig d stack s no no;
+  let call := spconfig d (cons (succ pc) stack) s no no;
+  let e := spconfig (pick Nat take d (succ pc)) stack s no no;
+  let f := spconfig pc stack s yes no;
+  let g := spconfig pc stack s yes yes;
+  let u := spconfig pc stack s no no;
+  let v := spControl a b call (ret stack) e f g t;
+  bitInd (fun (x : Bit) => R x -> P (pick SpConfig x g (pick SpConfig retry u v)))
+    (fun (z : R yes) => z)
+    (fun (z : R no) =>
+      szPick SpConfig P u v z (szControl P a b call (ret stack) e f g z z z
+        (siListInd (fun (l : NList) => P (ret l)) z
+          (fun (h : Nat) (l : NList) (ih : P (ret l)) => z) stack)
+        z z (mstTrap q w t k m (sfRam s) z) t) retry) fault ok
+
+theorem moSync (q : GvAsk) (b : Bit) (m : SpMap) (pc : Nat) (stack : NList) (t : MeTag)
+    (a : NList) (z : SpResult) (ok : MoOut q b t m z) : MoRecord q b m (szSync pc stack z (spins t a)) :=
+  szspresultInd (fun (r : SpResult) => MoOut q b t m r -> MoRecord q b m (szSync pc stack r (spins t a)))
+    (fun (s : SpState) (k d : Nat) (take fault retry : Bit) => mstStep q b m pc stack t k s d take fault retry) z ok

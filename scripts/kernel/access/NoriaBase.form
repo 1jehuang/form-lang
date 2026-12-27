@@ -1,0 +1,35 @@
+import NookProof
+
+# Charge the interleaver itself. An event is priced by its own observed
+# tag and quantity, and every owner offer (even idle) performs *two*
+# passes over the plan: restore and save. These are logical byte writes,
+# not cycles; in particular no claim about time waiting for a slot.
+def NrRate : Type := MeTag -> Nat -> Nat
+def nrPad (v : LoView) : Nat :=
+  let k := nnCost v gjPages;
+  add k k
+def nrPads (v : NbViews) : SpMap := fun (j : Nat) => nrPad (v j)
+def nrEdge (f : NrRate) : SpTick -> Nat := spTickRec (fun (t : SpTick) => Nat) zero
+  (fun (irq : Bit) (op : MeTag) (a : NList) (k : Nat) (y : SpConfig) => f op k)
+def nrItem (p : SpMap) (f : NrRate) (j : Nat) : NsEvent Nat :=
+  fun (i : Nat) (x : SpConfig) (t : SpTick) (r : Nat) =>
+    pick Nat (beq i j) (add (add r (nrEdge f t)) (p i)) r
+def nrFee (v : NbViews) (s : NbSteps) (p : SpMap) (f : NrRate) (j : Nat) : NList -> NsLast Nat :=
+  nsGo v s Nat (fun (m : SpMap) (b : NbFiles) => zero) (nrItem p f j)
+def nrTotal (p n k : Nat) : Nat := add k (mul p n)
+def NrExact (v : NbViews) (s : NbSteps) (p : SpMap) (f : NrRate) (j : Nat) (q : NList) : Prop :=
+  forall (m : SpMap) (b : NbFiles), Eq Nat (nrFee v s p f j q m b)
+    (nrTotal (p j) (nsCount j q) (spTotal f (nsView v s j q m b)))
+
+# Any fold respecting equal visible states. This includes event vectors
+# (not just sums), the final owner world, and all visible program results.
+def NrEnd (v : LoView) (A : Type) (end : SpConfig -> A) : Prop :=
+  forall (c d : SpConfig), LoCfg v c d -> Eq A (end c) (end d)
+def NrJoin (v : LoView) (A : Type) (join : SpJoin A) : Prop :=
+  forall (c d : SpConfig), LoCfg v c d -> forall (b : Bit) (t : MeTag) (a : NList) (k : Nat) (r : A),
+    Eq A (join c b t a k r) (join d b t a k r)
+def NrSeen (v : LoView) (x y : SpHistory) : Prop := forall (A : Type) (end : SpConfig -> A) (join : SpJoin A),
+  NrEnd v A end -> NrJoin v A join -> Eq A (spFold A end join x) (spFold A end join y)
+def NrPaid (v : NbViews) (s : NbSteps) (j : Nat) (q : NList) (m : SpMap) (b : NbFiles)
+    (h : SpHistory) : Prop := forall (f : NrRate), Eq Nat (nrFee v s (nrPads v) f j q m b)
+      (nrTotal (nrPad (v j)) (nsCount j q) (spTotal f h))

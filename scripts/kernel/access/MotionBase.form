@@ -1,0 +1,49 @@
+import MoteStep
+import MoteBytes
+import MeshSame
+import MeshMiss
+import MeshMove
+import MeshLast
+import MeshWriter
+import MirrorBytes
+import MirrorAway
+import MirrorRAM
+import MirrorExact
+import MeshPass
+import MapRights
+
+# What was delivered to physical memory, not just the virtual buffer.
+# If two target offsets alias, it is the LAST byte of this very issue.
+def mnAfter (r : Nat) (m : SpMap) (b n x : Nat) : SpMap := srStore (maRead r m) b n x
+def MnChanged (loc m u out : SpMap) (a n : Nat) : Prop :=
+  forall (p : Nat), (Eq Nat (u p) (m p) -> Falsity) ->
+    forall (P : Prop), (forall (i : Nat), MbFinal loc a n i -> Eq Nat (loc (add a i)) p ->
+      Eq Nat (u p) (out (add a i)) -> P) -> P
+def MnOnly (loc m u out : SpMap) (a n : Nat) : Prop :=
+  And (forall (p : Nat), MbOutside loc a n p -> Eq Nat (u p) (m p))
+    (And (forall (i : Nat), MbFinal loc a n i -> Eq Nat (u (loc (add a i))) (out (add a i)))
+      (MnChanged loc m u out a n))
+
+def MnStore (r : Nat) (m u : SpMap) (d n x : Nat) : Prop :=
+  let loc := maReal r m;
+  let out := mnAfter r m d n x;
+  And (Eq SpMap u (mbScatter loc m out d n)) (MnOnly loc m u out d n)
+
+def MnAt (r : Nat) (q : GvAsk) (b : Bit) (t : MeTag) (k : Nat) (fault : Bit) (m u : SpMap) : Prop :=
+  forall (G : Prop),
+    (Holds fault -> MoCost b t k q -> (forall (p : Nat), Eq Nat (u p) (m p)) -> G) ->
+    (forall (a d x : Nat), Eq GvAsk q (gvTry t a d k) -> Holds b ->
+      MnStore r m u d (meWrite t k) x -> G) -> G
+
+def MnFrozen (v : LoView) (m u : SpMap) : Prop := forall (p : Nat), MbReserved v p -> Eq Nat (u p) (m p)
+def MnEdge (v : LoView) (r : Nat) (q : GvAsk) (b : Bit) (m : SpMap) (t : MeTag) (k : Nat) (e : SpConfig) : Prop :=
+  let u := gaRam e;
+  And (MnAt r q b t k (gaBad e) m u) (And (RyRam m -> RyRam u) (MnFrozen v m u))
+def MnRecord (v : LoView) (r : Nat) (q : GvAsk) (b : Bit) (m : SpMap) : SpTick -> Prop :=
+  spTickRec (fun (z : SpTick) => Prop) (Eq GvAsk q gvSkip)
+    (fun (f : Bit) (t : MeTag) (a : NList) (k : Nat) (e : SpConfig) => MnEdge v r q b m t k e)
+def MnProof (v : LoView) (r : Nat) (q : GvAsk) (b : Bit) (c : SpConfig) (z : SpTick) : Prop :=
+  let m := gaRam c;
+  And (Holds b -> MbPair v r m q) (And (Same b no -> GvStopped c z) (MnRecord v r q b m z))
+def MnIssue (s : SpStep) (a : GvProbe) (v : LoView) (root : GxPublic Nat) (c : SpConfig) : Prop :=
+  MnProof v (gxPublic Nat root c) (a c) (gvTest (mdGate v root) a c) c (s c)

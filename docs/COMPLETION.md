@@ -162,6 +162,11 @@ requirements below.
     Host setup, validation, faulting raw instructions and real hardware
     are not covered by this application.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.
+  - [x] [One physical store](OS-PROOF.md#what-happens-when-two-addresses-refer-to-the-same-byte):
+    compose current physical translation, per-byte authority, duplicate
+    destinations, denial and the linked meter. Carry physical tables,
+    interrupt gates and stack readbacks through the first compiled spill.
+    This uses pre-issue translation and is not a TLB or hardware model.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
 - [ ] M2.5 Verify live allocator, process and tenant tables and resource ownership.
@@ -217,7 +222,16 @@ requirements below.
     compute and prove the least failed request, equality of both runs up to
     that boundary and live grants on every preceding transfer. This does
     not prove that all possible executions avoid refusal.
+  - [x] [Shared physical store](OS-PROOF.md#which-interleavings-are-covered):
+    project each owner's history and charges to its solo run for any
+    schedule, identify the first refused offer and derive two successful
+    interleaved entries from the linked reset. This switch law is not a
+    proof of the bank launcher, its devices or its wall-clock timing.
 - [ ] M2.12 Prove exact costs and lower bounds with a complete assumption ledger.
+  - [x] [Saved-byte price](../scripts/kernel/access/NeedleFloor.form):
+    prove exact per-offer replay writes and a pass minimum among correct,
+    fixed-count, single-byte update schedules on the same initial stores.
+    Other competitors and hardware costs remain open.
 - [ ] M2.13 Calibrate and validate in VMs and on supported hardware.
 - [ ] M2.14 Cross-check the Rust reference before any transition.
 

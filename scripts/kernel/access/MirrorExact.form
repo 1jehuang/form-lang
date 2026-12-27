@@ -1,0 +1,73 @@
+import MirrorBase
+import MirrorConfig
+import MirrorStop
+import MirrorAllow
+import MirrorOn
+import ScopeReport
+import ScopeLimit
+
+# Erasure of the guard does not mean erasure of address translation.
+# Both runs read the unmasked pre-state walk and scatter to physical RAM.
+theorem mdChosen (r : Nat) (c : SpConfig) (q : GvAsk) (b e : Bit) (u z : SpTick)
+    (allow : Holds e) (at : GvAt (mdInput r c) b u z) :
+    GvAt c b (mdPack r (gaRam c) q b u) (mdPack r (gaRam c) q e z) :=
+  let m := gaRam c;
+  let pack := mdPack r m q;
+  let eq := @and_left (Holds b -> Eq SpTick u z) (Same b no -> GvStopped (mdInput r c) u) at;
+  let bad := @and_right (Holds b -> Eq SpTick u z) (Same b no -> GvStopped (mdInput r c) u) at;
+  @and_intro (Holds b -> Eq SpTick (pack b u) (pack e z)) (Same b no -> GvStopped c (pack b u))
+    (fun (h : Holds b) =>
+      let same := trans Bit b yes e h (symm Bit e yes allow);
+      same (fun (t : Bit) => Eq SpTick (pack b u) (pack t z)) (congr SpTick SpTick (pack b) u z (eq h)))
+    (fun (h : Same b no) => symm Bit b no h (fun (t : Bit) => GvStopped c (pack t u))
+      (mdAbort r c q u (mdPrior r c) (bad h)))
+
+theorem mdOne (d : DdFetch) (p : SxPermit) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) (c : SpConfig) :
+    GvAt c (gvTest p (mdAsk d root dev irq send) c) (mdRun d p root dev irq send c)
+      (mdRun d gvAll root dev irq send c) :=
+  let r := gxPublic Nat root c;
+  let x := mdInput r c;
+  let q := vsProbe d gePC dev irq send x;
+  let step := fun (g : SxPermit) => ddStream d gePC g dev irq send x;
+  let g := mdLock p c;
+  mdChosen r c q (gvPass p c q) (gvPass gvAll c q) (step g) (step gvAll) (mdFree c q)
+    (mdFull p c x q (fun (b : Bit) => GvAt x b (step g) (step gvAll))
+      (gvStep gePC (d gePC x) g dev irq send x))
+
+theorem mdActive (d : DdFetch) (p : SxPermit) (root : GxPublic Nat) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) : GcActive (mdRun d p root dev irq send) :=
+  let s := mdRun d p root dev irq send;
+  fun (pc : Nat) (a : NList) (z : SpState) (bad : Bit) =>
+    let H := fun (state : SpState) => And (Eq SpTick (s (spconfig pc a state yes bad)) spIdle)
+      (GcEdge (s (spconfig pc a state no bad)));
+    szspstateInd H (fun (reg m w : SpMap) =>
+      let c := spconfig pc a (spstate reg m w) no bad;
+      let r := gxPublic Nat root c;
+      let q := mdAsk d root dev irq send c;
+      let u := spstate reg (maRead r m) w;
+      let g := mdLock p c;
+      let f := ddStream d gePC g dev irq send;
+      let t := f (spconfig pc a u no bad);
+      let active := vsActive d gePC g dev irq send pc a u bad;
+      @and_intro (Eq SpTick (s (spconfig pc a (spstate reg m w) yes bad)) spIdle) (GcEdge (s c))
+        (refl SpTick spIdle)
+        (mdEdge r m q (gvPass p c q) t (@and_right (Eq SpTick (f (spconfig pc a u yes bad)) spIdle)
+          (GcEdge t) active))) z
+
+theorem mdExact (d : DdFetch) (p : SxPermit) (root : GxPublic Nat) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) (n : Nat) :
+    (let s := mdRun d p root dev irq send;
+     let t := mdRun d gvAll root dev irq send;
+     let test := gvTest p (mdAsk d root dev irq send);
+     VsExact s t test c n (vsScan t test n c)) :=
+  let s := mdRun d p root dev irq send;
+  let t := mdRun d gvAll root dev irq send;
+  let test := gvTest p (mdAsk d root dev irq send);
+  let law := gvEither s t test c (mdActive d p root dev irq send)
+    (fun (i : Nat) => mdOne d p root dev irq send (gvAfter s c i)) n;
+  vsExact s t test c n law (VsExact s t test c n (vsScan t test n c))
+    (fun (j : Nat) (exact : VsExact s t test c n j) =>
+      let rest := And (GvGood s t test c j) (Lt j n -> GvAbort (gvAfter t c j) (gvAfter s c n));
+      @eq_symm Nat (vsScan t test n c) j
+        (vsIndex t test c n j (@and_left (VsLeast t test c n j) rest exact)) (VsExact s t test c n) exact)

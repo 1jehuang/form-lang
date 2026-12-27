@@ -1,0 +1,32 @@
+import MistOut
+import MistRaw
+import MistChange
+import MistUse
+
+# The two virtual executions are compared under the common eye.
+# The effective address and branch are public even on a denied tick.
+theorem miPack (v : LoView) (r : Nat) (m u : SpMap) (q : GvAsk) (b : Bit)
+    (pre : LoMem v m u) (safe : Holds b -> MbCharge v r m u q)
+    (s t : SpTick) (packed : LoTick (maEye v r m u) s t) :
+    LoTick v (mdPack r m q b s) (mdPack r u q b t) :=
+  packed (fun (x y : SpTick) => LoTick v (mdPack r m q b x) (mdPack r u q b y))
+    (fun (P : SpTick -> SpTick -> Prop) (idle : P spIdle spIdle)
+        (go : forall (f : Bit) (tag : MeTag) (a : NList) (k : Nat) (c e : SpConfig),
+          LoCfg v c e -> P (spEdge f tag a k c) (spEdge f tag a k e)) => idle)
+    (fun (f : Bit) (tag : MeTag) (a : NList) (k : Nat) (c e : SpConfig) (rel : LoCfg (maEye v r m u) c e) =>
+      loEdge v f tag a k (mdOut r m q b c) (mdOut r u q b e) (miOut v r m u q b pre safe c e rel))
+
+theorem miPair (l : SiImage) (v : LoView) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt)
+    (r : Nat) (m u : SpMap) (pre : LoMem v m u) (x y : SpConfig) (rel : LoCfg (maEye v r m u) x y) :
+    LoTick v (miView l v dev en send r m x) (miView l v dev en send r u y) by term
+  let exe := miRaw l v dev en send r;
+  let ask := miAsk l dev en send;
+  let a := ask x;
+  let b := miAllow v r m x a;
+  let step := mdPack r m a b (exe m x);
+  let post := miLow l v dev en send r m u pre x y rel;
+  let linked := miChange l v dev en send r m u pre y (LoTick (maEye v r m u) (exe m x)) post;
+  let packed := miPack v r m u a b pre (mdShared v r m u pre x a) (exe m x) (exe u y) linked;
+  let q := gvPublic (maEye v r m u) (siCode l) dev en send x y rel;
+  let rhs := fun (z : GvAsk) (t : Bit) => LoTick v step (mdPack r u z t (exe u y));
+  q (fun (z : GvAsk) => rhs z (miAllow v r u y z)) (miAllowOk v r m u pre x y a (rhs a) packed)

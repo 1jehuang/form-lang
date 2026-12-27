@@ -1,0 +1,63 @@
+import MuseStep
+import MarchProof
+import InstalledHandoff
+
+# The precise physical state reached at the initial compiled spill.
+# Demand the actual words after PUSH and the prologue, not just the
+# reference-state observations used to reconstruct this prefix.
+def msRoot : GxPublic Nat := fun (pc : Nat) (a : NList) (r w : SpMap) => w four
+def MsGates (x m : SpMap) : Prop := forall (i : Nat), Lt i erN ->
+  And (Lt (erCode i) (alLit 0x100430)) (forall (j : Nat), Lt j ib10 ->
+    let b := erBase i;
+    Eq Nat (x (add b j)) (erGate (enTss (rxTables m)) b (erCode i) (add b j)))
+def MsArgs (x w : SpMap) : Prop :=
+  And (Eq Nat (srLoad x (alLit 0x1c9ff8) eight) (alLit 0x10020b))
+      (Eq Nat (srLoad x (alLit 0x1c9fe8) eight) (eeLow (w two)))
+def MsSeen (c : SpConfig) (u y m w : SpMap) : Prop :=
+  let x := gaRam c;
+  And (Eq SpConfig c (mdPut x (wkLive u y m)))
+    (And (Eq Nat (gxPublic Nat msRoot c) (alLit 0x181000))
+      (And (RxContents x) (And (MsGates x m) (MsArgs x w))))
+
+def MsFirst (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (r m w : SpMap) : Prop :=
+  let c := guConfig zero r m w;
+  let f := mtRef l (eeReset dev) send;
+  forall (G : Prop), (forall (u y : SpMap), RzRun f c (efAt u y m) ->
+    EhFields u y w -> EhVisible (rxTables m) -> G) -> G
+
+def MsStatic (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (r m w : SpMap) : Prop :=
+  let c := guConfig zero r m w;
+  let f := mtRef l (eeReset dev) send;
+  forall (G : Prop), (forall (u y : SpMap), RzRun f c (wkLive u y m) -> WkSeen u y m w -> G) -> G
+
+def MsTrip (s t f : SpStep) (q : SpConfig -> Bit) (c : SpConfig) (n : Nat) : Prop :=
+  And (LoHistory mtLow (spRun s n c) (spRun f n c)) (GvGood s t q c n)
+
+def MsLift (d : DdFetch) (i : SeImage) (plan : LrActions) (v : LoView) (root : GxPublic Nat)
+    (dev : GxDevice) (send : GxInterrupt) : Prop :=
+  let l := seLink gePC i;
+  let f := mtRef l dev send;
+  let s := muStep d (mdGate v root) root dev send;
+  let t := muStep d gvAll root dev send;
+  let bill := mdLedger l plan (mdGate v root) root dev (gxPublic Bit muOff) send;
+  forall (c : SpConfig), GdLoaded gePC l c -> forall (n : Nat), Same (gaBad (gvAfter f c n)) no ->
+    And (MsTrip s t f (muTest d v root dev send) c n)
+      (forall (k : Nat), Le k n -> MkFree d i s t bill (mdAsk d root dev (gxPublic Bit muOff) send) v root c k)
+
+# No pre-existing pages or frames in a second RAM are postulated.
+# Success includes the final physical state of the run without the guard.
+def MsLand (d : DdFetch) (i : SeImage) (plan : LrActions) (v : LoView) (root : GxPublic Nat)
+    (dev : GxDevice) (send : GxInterrupt) (r m w : SpMap) : Prop :=
+  let l := seLink gePC i;
+  let c := guConfig zero r m w;
+  let bus := eeReset dev;
+  let p := mdGate v root;
+  let s := muStep d p root bus send;
+  let t := muStep d gvAll root bus send;
+  let bill := mdLedger l plan p root bus (gxPublic Bit muOff) send;
+  let a := mdAsk d root bus (gxPublic Bit muOff) send;
+  forall (G : Prop), (forall (n : Nat) (u y : SpMap),
+    WkSeen u y m w -> MsSeen (gvAfter t c n) u y m w ->
+    LoCfg mtLow (gvAfter t c n) (wkLive u y m) ->
+    GvGood s t (gvTest p a) c n ->
+    (forall (k : Nat), Le k n -> MkFree d i s t bill a v root c k) -> G) -> G

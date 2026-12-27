@@ -1,0 +1,49 @@
+import NodeBase
+import MastSeen
+import MastLink
+
+# Independent copies of the actual reset world, with potentially different
+# input words, devices and registers. A ticket records a *positive* budget
+# reaching the first compiler spill from the installed image, not a
+# nonconstructive claim that there is a successful schedule.
+def ntView : NbViews := fun (j : Nat) => mtLow
+def ntOff : Nat -> GxPublic Bit := fun (j : Nat) => muOff
+def ntBus (dev : Nat -> GxDevice) : Nat -> GxDevice := fun (j : Nat) => eeReset (dev j)
+def ntStart (a : SpMap) (reg w : Nat -> SpMap) : NbFiles :=
+  fun (j : Nat) => guConfig zero (reg j) a (w j)
+def NtTicket (a w : SpMap) (s t : SpStep) (g : SpConfig -> Bit) (c : SpConfig) (n : Nat) (u y : SpMap) : Prop :=
+  And (Lt zero n) (And (GvGood s t g c n) (And (WkSeen u y a w)
+    (LoCfg mtLow (gvAfter t c n) (wkLive u y a))))
+def NtSeat (a w : SpMap) (s t : SpStep) (g : SpConfig -> Bit) (c : SpConfig) : Prop :=
+  forall (P : Prop), (forall (n : Nat) (u y : SpMap), NtTicket a w s t g c n u y -> P) -> P
+
+def NtPair (j k n p : Nat) (q : NList) : Prop :=
+  And (Eq Nat (nsCount j q) n) (And (Eq Nat (nsCount k q) p)
+    (forall (i : Nat), Same (beq i j) no -> Same (beq i k) no -> Eq Nat (nsCount i q) zero))
+
+# Round robin while both have work, then serve the remainder.
+def ntWeave (j k : Nat) : Nat -> Nat -> NList :=
+  natRec (fun (n : Nat) => Nat -> NList) (nsOnly k)
+    (fun (n : Nat) (tail : Nat -> NList) =>
+      natRec (fun (p : Nat) => NList) (nsOnly j (succ n))
+        (fun (p : Nat) (z : NList) => cons j (cons k (tail p))))
+
+def NtLow (a w : SpMap) (u y : SpMap) (h : SpHistory) : Prop :=
+  let c := shFinal h;
+  And (LoCfg mtLow c (wkLive u y a)) (MsSeen c u y a w)
+def NtServed (a w : SpMap) (t : NbSteps) (m : SpMap) (b : NbFiles) (j : Nat) (q : NList) (u y : SpMap) : Prop :=
+  let h := nsView ntView t j q m b;
+  let ref := spRun (t j) (nsCount j q) (b j);
+  And (LoVisible mtLow h ref) (And (NrPaid ntView t j q m b ref) (NtLow a w u y h))
+
+def NtReceipt (a : SpMap) (w : Nat -> SpMap) (s t bill : NbSteps) (g : NvPay) (m : SpMap) (b : NbFiles)
+    (j k : Nat) (q : NList) (u y z h : SpMap) : Prop :=
+  And (NvAll ntView s g q m b) (And (NvErase ntView s t q m b) (And (NvErase ntView t bill q m b)
+    (And (NtServed a (w j) t m b j q u y) (NtServed a (w k) t m b k q z h))))
+
+def NtTwin (a : SpMap) (w : Nat -> SpMap) (s t bill : NbSteps) (g : NvPay) (b : NbFiles) : Prop :=
+  forall (j k : Nat), Same (beq j k) no -> forall (P : Prop),
+  (forall (n p : Nat) (u y z h : SpMap), NtTicket a (w j) (s j) (t j) (g j) (b j) n u y ->
+    NtTicket a (w k) (s k) (t k) (g k) (b k) p z h -> NtPair j k n p (ntWeave j k n p) ->
+    (forall (q : NList), NtPair j k n p q -> forall (m : SpMap), NbRAM a m ->
+      NtReceipt a w s t bill g m b j k q u y z h) -> P) -> P

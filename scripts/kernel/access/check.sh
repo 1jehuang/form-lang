@@ -77,7 +77,7 @@ require_terms() {
     shift
     local job=${root_file%.form} size count
     case $job in
-        Host|Launch|Lift|Crest|Origin|Landing|World|Fuse[0-9]*|CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
+        Host|Launch|Lift|Crest|Origin|Landing|World|March|Mast|Muse|Maple|Node|Nexus|Fuse[0-9]*|CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Routes|Kite|Jetway|Kestrel|Keep|Jade|Jewel[0-9]*|Provider[0-9]*)
             # --proof-frame always produces the checked term tape, not
             # just a replayed log. Bound its binary envelope independently.
             "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
@@ -434,6 +434,20 @@ awk -v root=landing -f "$here/Cut.awk" > Landing.form
 require_terms Landing.form lwFinish
 awk -v root=world -f "$here/Cut.awk" > World.form
 require_terms World.form joinedOS
+awk -v root=march -f "$here/Cut.awk" > March.form
+require_terms March.form mxLaw
+awk -v root=mast -f "$here/Cut.awk" > Mast.form
+require_terms Mast.form mxReset
+awk -v root=muse -f "$here/Cut.awk" > Muse.form
+require_terms Muse.form mxSim
+awk -v root=maple -f "$here/Cut.awk" > Maple.form
+require_terms Maple.form mappedOS
+# Keep the arbitrary-dispatch proof and its installed application
+# below the native source and action limits. Neither is a premise.
+awk -v root=node -f "$here/Cut.awk" > Node.form
+require_terms Node.form nxDispatch
+awk -v root=nexus -f "$here/Cut.awk" > Nexus.form
+require_terms Nexus.form nexusOS
 awk -f "$here/Providers.awk" units all.units > providers
 mapfile -t groups < providers
 (( ${#groups[@]} + 1 == $(wc -l < units) ))
@@ -507,8 +521,11 @@ done
 awk -v launcher=launcher/units -f "$here/Bind.awk" units CheckedKernel.shape InstalledPort.shape Admission.shape Tables.shape \
     Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Wash.shape Spring.shape Bend.shape Brook.shape Bay.shape Wave.shape Hoist.shape Quartz.shape Jet.shape Routes.shape Kite.shape Jetway.shape Kestrel.shape Keep.shape Bridge.shape \
     Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Jade.shape Whole.shape \
-    Host.shape Launch.shape Lift.shape Crest.shape Origin.shape Landing.shape World.shape "${shapes[@]}" "${jewels[@]}" "${fuses[@]}" > application
+    Host.shape Launch.shape Lift.shape Crest.shape Origin.shape Landing.shape World.shape \
+    March.shape Mast.shape Muse.shape Maple.shape Node.shape Nexus.shape "${shapes[@]}" "${jewels[@]}" "${fuses[@]}" > application
 [[ $(wc -l < application) == 3 ]]
+printf 'Form: nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, first refused offer and two-entry reset witness\n'
+printf 'Form: mappedOS applied to the same launcher and guest; physical issue and tariff histories through first refusal, unrestricted boot through the argument spill\n'
 printf 'Form: joinedOS applied at 38 launcher slabs and %d guest slabs, 166 ticks from successful profile to four-segment load, same RAM at reset, entry and guard history\n' "${#shapes[@]}"
 printf 'Form: installedImage applied at %d concrete slabs, %d arguments matched by term\n' "${#shapes[@]}" "$(( 2 * ${#shapes[@]} ))"
 printf 'Form: %d userOk CALLs, live argument loads, physical push and caller result on the same %d slabs\n' "$probes" "${#jewels[@]}"

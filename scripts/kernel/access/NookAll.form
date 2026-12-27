@@ -1,0 +1,42 @@
+import NookBase
+
+# Fold over every offer, not over a filtered or a solo history. In
+# particular a refusal and an idle offer must meet the same invariant.
+def NcCheck : Type := Nat -> SpConfig -> SpTick -> Prop
+def ncAt (l : SiImage) (v : NbViews) (s : NbSteps) (a : SpMap) (check : NcCheck) : NsEvent Prop :=
+  fun (j : Nat) (x : SpConfig) (t : SpTick) (rest : Prop) =>
+    let y := nsPost x t;
+    And (Eq SpTick t (s j x)) (And (GdLoaded gePC l x) (And (NbSaved a x)
+      (And (MkStable (v j) x y) (And (GdLoaded gePC l y) (And (NbSaved a y)
+        (And (check j x t) rest))))))
+def NcAll (l : SiImage) (v : NbViews) (s : NbSteps) (a : SpMap) (check : NcCheck) :
+    NList -> NsLast Prop := nsGo v s Prop (NbWhole a) (ncAt l v s a check)
+def NcSafe (l : SiImage) (s : NbSteps) (check : NcCheck) : Prop :=
+  forall (j : Nat) (x : SpConfig), GdLoaded gePC l x -> check j x (s j x)
+
+theorem ncNext (l : SiImage) (v : NbViews) (s : NbSteps) (a : SpMap) (check : NcCheck)
+    (j : Nat) (x : SpConfig) (z : SpTick) (P : Prop) (eq : Eq SpTick z (s j x))
+    (text : GdLoaded gePC l x) (ok : NbSaved a x) (step : MkStable (v j) x (nsPost x z))
+    (code : GdLoaded gePC l (nsPost x z)) (saved : NbSaved a (nsPost x z))
+    (seen : check j x z) (rest : P) : ncAt l v s a check j x z P by term
+  and_intro eq (and_intro text (and_intro ok (and_intro step (and_intro code
+    (and_intro saved (and_intro seen rest))))))
+
+theorem ncAll (l : SiImage) (v : NbViews) (s : NbSteps) (a : SpMap) (check : NcCheck)
+    (world : NcWorld l v s a) (safe : NcSafe l s check) (q : NList) :
+    forall (m : SpMap) (b : NbFiles), NbWhole a m b -> NcAll l v s a check q m b by term
+  let mach := @and_right (NbText l a) (NbProduct l v s) world;
+  let load := ncLoaded l v s a world;
+  let G := fun (r : NList) => forall (m : SpMap) (b : NbFiles), NbWhole a m b -> NcAll l v s a check r m b;
+  glInd G (fun (m : SpMap) (b : NbFiles) (h : NbWhole a m b) => h)
+    (fun (j : Nat) (r : NList) (ih : G r) (m : SpMap) (b : NbFiles) (h : NbWhole a m b) =>
+      let x := nbOpen (v j) m (b j);
+      let t := s j x;
+      let y := nsPost x t;
+      let start := nbFirst v a m b h j;
+      let code := load x start;
+      let next := nsAfter l v s mach j a x start;
+      let rest := ih (gaRam y) (nsSave v b j y) (nsUpdate v a m b j y h next);
+      ncNext l v s a check j x t (NcAll l v s a check r (gaRam y) (nsSave v b j y))
+        (refl SpTick t) code start (nsFollow (v j) x t (nsEdge l v s mach j x)) (load y next)
+        next (safe j x code) rest) q

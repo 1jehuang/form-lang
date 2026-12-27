@@ -71,6 +71,10 @@ class AccessImage(unittest.TestCase):
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('installedOS applied at the same slabs', result.stdout)
             self.assertIn('joinedOS applied at 38 launcher slabs and 263 guest slabs', result.stdout)
+            self.assertIn('mappedOS applied to the same launcher and guest; physical issue and tariff '
+                          'histories through first refusal', result.stdout)
+            self.assertIn('nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, '
+                          'first refused offer and two-entry reset witness', result.stdout)
             self.assertIn('same RAM at reset, entry and guard history', result.stdout)
             self.assertIn('byte RAM after load, every unguarded userOk arrival', result.stdout)
             self.assertIn('six window providers, pgLimit through both returns', result.stdout)
@@ -415,7 +419,7 @@ class AccessImage(unittest.TestCase):
                 mutated = line.replace(move, move.replace(old, new))
                 switch(original.replace(line, mutated), 'jqAt402')
 
-    def test_loaded_byte_domain(self):
+    def _measured_guest(self):
         self._jt_imports()
         for src in self.inputs():
             shutil.copyfile(src, self.root / src.name)
@@ -427,6 +431,64 @@ class AccessImage(unittest.TestCase):
         data.write_text(payload)
         self._jt_emit('Grammar', self.model, self.quote / 'units')
 
+        return data, payload
+
+    def test_mapped_implementation(self):
+        self._measured_guest()
+        # Use the actual issuer, reset projection, and reference interrupt
+        # policy, not just symbolic wiring. Include every proof dependency.
+        (self.root / 'Evidence0.form').write_text(
+            'import MastSeen\nimport MarchProof\nimport MuseStep\n')
+
+        def verify(failed=None):
+            proof = self._jt_emit('Cut', '-v', 'root=provider', '-v', 'id=0',
+                                  '-v', 'required=msSeen mkLaw muOne')
+            (self.root / 'Mapped.form').write_text(proof)
+            self._jt_check('Mapped', failed)
+
+        verify()
+        for module, old, wrong, failed in [
+                ('MastBase', '=> w four', '=> w two', 'msrSlot'),
+                ('MirrorBase', 'spstate r m w', 'spstate r m r', 'mdcBoth'),
+                ('MirrorBase', '=> p c', '=> p x', 'mdFull'),
+                ('MuseBase', '(r w : SpMap) => no', '(r w : SpMap) => yes', 'muOp')]:
+            with self.subTest(declaration=failed):
+                path = self.root / (module + '.form')
+                original = path.read_text()
+                self.assertEqual(original.count(old), 1)
+                try:
+                    path.write_text(original.replace(old, wrong))
+                    verify(failed)
+                finally:
+                    path.write_text(original)
+
+    def test_switch_implementation(self):
+        self._measured_guest()
+        # The normal publisher's complete dispatch proof. Mutate the
+        # weave, observer and charged implementation, never the theorem.
+        def verify(failed=None):
+            proof = self._jt_emit('Cut', '-v', 'root=node')
+            (self.root / 'Node.form').write_text(proof)
+            self._jt_check('Node', failed)
+
+        verify()
+        for module, old, wrong, failed in [
+                ('NauticBase', 'cons j (cons k (tail p))', 'cons k (cons k (tail p))', 'ntCount'),
+                ('NauticBase', '(nsOnly k)', '(nsOnly j)', 'ntCount'),
+                ('NestRun', '(nsRecord x t h) h', 'h (nsRecord x t h)', 'nsHere'),
+                ('NoriaBase', '(p i)) r', 'zero) r', 'nrPlus')]:
+            with self.subTest(module=module, change=wrong):
+                path = self.root / (module + '.form')
+                original = path.read_text()
+                self.assertEqual(original.count(old), 1)
+                try:
+                    path.write_text(original.replace(old, wrong))
+                    verify(failed)
+                finally:
+                    path.write_text(original)
+
+    def test_loaded_byte_domain(self):
+        data, payload = self._measured_guest()
         # Reuse the measured ELF certificate. The proof must fail if the
         # loader's byte stream can actually introduce the value 256.
         (self.root / 'Evidence0.form').write_text('import HullData\n')

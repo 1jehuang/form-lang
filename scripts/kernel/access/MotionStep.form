@@ -1,0 +1,70 @@
+import MotionFinal
+import MotionWrite
+import MotionAbort
+import MotionRam
+import MotionKeep
+import MotionPass
+import MotionIssue
+
+theorem mnBad (m : SpMap) (e : SpConfig) : Eq Bit (gaBad (mdPut m e)) (gaBad e) :=
+  gbfConfig (fun (z : SpConfig) => Eq Bit (gaBad (mdPut m z)) (gaBad z))
+    (fun (pc : Nat) (a : NList) (r u w : SpMap) (f b : Bit) => refl Bit b) e
+
+theorem mnPaid (r : Nat) (m : SpMap) (t : MeTag) (a d k x : Nat) (b : Bit) (e : SpConfig)
+    (allow : Holds b) (out : Eq SpMap (gaRam e) (srStore (maRead r m) d (meWrite t k) x)) :
+    MnStore r m (gaRam (mdOut r m (gvTry t a d k) b e)) d (meWrite t k) x :=
+  let n := meWrite t k;
+  let u := gaRam (mdOut r m (gvTry t a d k) b e);
+  let z := mbScatter (maReal r m) m (mnAfter r m d n x) d n;
+  symm SpMap u z (mnCommit r m t a d k x b e allow out)
+    (fun (w : SpMap) => MnStore r m w d n x) (mnStore r m d n x)
+
+theorem mnEffect (r : Nat) (m : SpMap) (q : GvAsk) (b : Bit) (t : MeTag) (k : Nat) (e : SpConfig)
+    (act : MoAt q b t k (gaBad e) (maRead r m) (gaRam e)) :
+    MnAt r q b t k (gaBad (mdOut r m q b e)) m (gaRam (mdOut r m q b e)) by term
+  let z := mdOut r m q b e;
+  let u := gaRam z;
+  let f := gaBad z;
+  fun (G : Prop) (abort : Holds f -> MoCost b t k q -> (forall (p : Nat), Eq Nat (u p) (m p)) -> G)
+      (paid : forall (a d x : Nat), Eq GvAsk q (gvTry t a d k) -> Holds b -> MnStore r m u d (meWrite t k) x -> G) =>
+    act G
+      (fun (fail : Holds (gaBad e)) (cost : MoCost b t k q) (eq : Eq SpMap (gaRam e) (maRead r m)) =>
+        abort (symm Bit f (gaBad e) (mnBad (pick SpMap b (mbWrite r m (gaRam e) q) m) e) Holds fail)
+          cost (mnFault r m q b e eq))
+      (fun (a d x : Nat) (eq : Eq GvAsk q (gvTry t a d k)) (pass : Holds b)
+          (out : Eq SpMap (gaRam e) (srStore (maRead r m) d (meWrite t k) x)) =>
+        paid a d x eq pass (symm GvAsk q (gvTry t a d k) eq
+          (fun (ask : GvAsk) => MnStore r m (gaRam (mdOut r m ask b e)) d (meWrite t k) x)
+          (mnPaid r m t a d k x b e pass out)))
+
+theorem mnRecord (v : LoView) (r : Nat) (m : SpMap) (q : GvAsk) (b : Bit)
+    (auth : Holds b -> MbPair v r m q) : forall (z : SpTick),
+    MoRecord q b (maRead r m) z -> MnRecord v r q b m (mdPack r m q b z) by term
+  spTickInd (fun (z : SpTick) => MoRecord q b (maRead r m) z -> MnRecord v r q b m (mdPack r m q b z))
+    (fun (skip : Eq GvAsk q gvSkip) => symm SpTick (mdPack r m q b spIdle) spIdle (mdOff r m q b) (MnRecord v r q b m) skip)
+    (fun (f : Bit) (t : MeTag) (a : NList) (k : Nat) (e : SpConfig)
+        (act : MoAt q b t k (gaBad e) (maRead r m) (gaRam e)) =>
+      let z := mdOut r m q b e;
+      let u := gaRam z;
+      let sane := RyRam m -> RyRam u;
+      let frozen := MnFrozen v m u;
+      @and_intro (MnAt r q b t k (gaBad z) m u) (And sane frozen) (mnEffect r m q b t k e act)
+        (@and_intro sane frozen (mnByte r m q b t k e act) (mnFrame v r m q b e auth)))
+
+theorem mnIssue (d : DdFetch) (v : LoView) (root : GxPublic Nat) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) :
+    MnIssue (mdRun d (mdGate v root) root dev irq send) (mdAsk d root dev irq send) v root c by term
+  let p := mdGate v root;
+  let r := gxPublic Nat root c;
+  let m := gaRam c;
+  let z := mdRun d p root dev irq send c;
+  let q := mdAsk d root dev irq send c;
+  let b := gvPass p c q;
+  let A := Holds b -> MbPair v r m q;
+  let F := Same b no -> GvStopped c z;
+  let R := MnRecord v r q b m z;
+  let auth := mnGrant v root c q;
+  @and_intro A (And F R) auth (@and_intro F R
+    (@and_right (Holds b -> Eq SpTick z (mdRun d gvAll root dev irq send c)) F (mdOne d p root dev irq send c))
+    (mnRecord v r m q b auth (ddStream d gePC (mdLock p c) dev irq send (mdInput r c))
+      (mnVirtual d p dev irq send r c)))

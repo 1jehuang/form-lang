@@ -1,0 +1,52 @@
+import MarchIssue
+import MarchState
+import MarchNext
+import MarchFinal
+import MarchTwin
+import MarchVerdict
+
+# Do not assume a protected run or a sequence of already-loaded views.
+theorem mkPrefix (v : LoView) (s : SpStep) (edge : forall (c : SpConfig), MkEdge v c (s c))
+    (n : Nat) (c : SpConfig) : MkStable v c (gvAfter s c n) by term
+  natInd (fun (i : Nat) => forall (x : SpConfig), MkStable v x (gvAfter s x i)) (mkInit v)
+    (fun (i : Nat) (ih : forall (x : SpConfig), MkStable v x (gvAfter s x i)) (x : SpConfig) =>
+      spTickInd (fun (z : SpTick) => MkEdge v x z -> MkStable v x (shFinal (lhistNext s i x z)))
+        (fun (h : Eq Bit yes yes) => mkInit v x)
+        (fun (f : Bit) (t : MeTag) (a : NList) (k : Nat) (y : SpConfig) (h : MkStable v x y) =>
+          mkThen v x y (gvAfter s y i) h (ih y)) (s x) (edge x)) n c
+
+theorem mkAll (l : SiImage) (fit : MiFit l) (v : LoView) (s : SpStep)
+    (edge : forall (z : SpConfig), MkEdge v z (s z)) (c : SpConfig)
+    (init : GdLoaded gePC l c) (n : Nat) : GdLoaded gePC l (gvAfter s c n) :=
+  mkKeep l fit v c (gvAfter s c n) (mkPrefix v s edge n c) init
+
+def MkMatching (l : SiImage) (v : LoView) (s : SpStep) (a : GvProbe) (p : SxPermit) : Prop :=
+  forall (c e : SpConfig), LoCfg v c e -> GdLoaded gePC l c -> GdLoaded gePC l e ->
+    forall (i : Nat), And (LoVisible v (spRun s i c) (spRun s i e))
+      (And (Eq GvAsk (a (gvAfter s c i)) (a (gvAfter s e i)))
+        (Eq Bit (gvTest p a (gvAfter s c i)) (gvTest p a (gvAfter s e i))))
+
+theorem mkPair (l : SiImage) (fit : MiFit l) (v : LoView) (s : SpStep) (a : GvProbe)
+    (p : SxPermit) (gate : LoGate v p) (ask : MkPublic l v a) (step : MkDirect l v s)
+    (edge : forall (z : SpConfig), MkEdge v z (s z)) : MkMatching l v s a p by term
+  fun (c e : SpConfig) (rel : LoCfg v c e) (init : GdLoaded gePC l c) (other : GdLoaded gePC l e) (n : Nat) =>
+    let h := spRun s n c;
+    let g := spRun s n e;
+    let x := shFinal h;
+    let y := shFinal g;
+    let run := mkLo l v s (mkReady l fit v s edge) step n c e rel init other;
+    let hold := mkAll l fit v s edge;
+    @and_intro (LoVisible v h g) (And (Eq GvAsk (a x) (a y)) (Eq Bit (gvTest p a x) (gvTest p a y)))
+      (loVisible v h g run)
+      (mkTest l v a p gate ask x y (mkFinal v h g run) (hold c init n) (hold e other n))
+
+theorem mkMatching (d : DdFetch) (i : SeImage) (dec : DdLoads d i) (fit : MiFit (seLink gePC i))
+    (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) :
+    MkMatching (seLink gePC i) v (mdRun d (mdGate v root) root dev (gxPublic Bit en) send)
+      (mdAsk d root dev (gxPublic Bit en) send) (mdGate v root) :=
+  let irq := gxPublic Bit en;
+  let s := mdRun d (mdGate v root) root dev irq send;
+  let a := mdAsk d root dev irq send;
+  mkPair (seLink gePC i) fit v s a (mdGate v root) (miGate v root)
+    (miAskEq d i dec fit v root dev en send) (miStep d i dec fit v root dev en send)
+    (mkEdge v s a root (mnIssue d v root dev irq send))

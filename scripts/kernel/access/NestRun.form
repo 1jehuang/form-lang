@@ -1,0 +1,42 @@
+import NestBase
+import SystemProgressLaws
+
+# The schedule is an arbitrary finite list of owner IDs, not a list of
+# instructions, answers, accesses or costs. The observer is NOT an input
+# to issue, physical RAM succession, or the choice of saved state.
+def NsLast (A : Type) : Type := SpMap -> NbFiles -> A
+def NsEvent (A : Type) : Type := Nat -> SpConfig -> SpTick -> A -> A
+def nsPost (c : SpConfig) : SpTick -> SpConfig :=
+  spTickRec (fun (t : SpTick) => SpConfig) c
+    (fun (q : Bit) (op : MeTag) (a : NList) (k : Nat) (d : SpConfig) => d)
+def nsSave (v : NbViews) (b : NbFiles) (i : Nat) (d : SpConfig) : NbFiles :=
+  nbFile b i (nbClose (v i) (b i) d)
+def nsGo (v : NbViews) (s : NbSteps) (A : Type) (end : NsLast A) (event : NsEvent A) :
+    NList -> NsLast A :=
+  listRec (fun (q : NList) => NsLast A) end
+    (fun (i : Nat) (q : NList) (tail : NsLast A) (m : SpMap) (b : NbFiles) =>
+      let x := nbOpen (v i) m (b i);
+      let t := s i x;
+      let y := nsPost x t;
+      event i x t (tail (gaRam y) (nsSave v b i y)))
+
+# Project all offers for one owner. A real edge contributes its original
+# event, operands, charge and pre-state. An idle offer produces no edge.
+def nsRecord (x : SpConfig) (t : SpTick) (h : SpHistory) : SpHistory :=
+  spTickRec (fun (z : SpTick) => SpHistory) h
+    (fun (q : Bit) (op : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore x q op a k h) t
+def nsSee (j : Nat) : NsEvent SpHistory :=
+  fun (i : Nat) (x : SpConfig) (t : SpTick) (h : SpHistory) =>
+    pick SpHistory (beq i j) (nsRecord x t h) h
+def nsEnd (v : NbViews) (j : Nat) : NsLast SpHistory :=
+  fun (m : SpMap) (b : NbFiles) => spEnd (nbOpen (v j) m (b j))
+def nsView (v : NbViews) (s : NbSteps) (j : Nat) : NList -> NsLast SpHistory :=
+  nsGo v s SpHistory (nsEnd v j) (nsSee j)
+def nsCount (j : Nat) : NList -> Nat := listRec (fun (q : NList) => Nat) zero
+  (fun (i : Nat) (q : NList) (n : Nat) => pick Nat (beq i j) (succ n) n)
+
+def NsInit (v : NbViews) (j : Nat) (a m : SpMap) (b : NbFiles) (e : SpConfig) : Prop :=
+  And (NbWhole a m b) (And (NbSaved a e) (LoCfg (v j) (b j) e))
+def NsSolo (v : NbViews) (s : NbSteps) (j : Nat) (a : SpMap) (q : NList) : Prop :=
+  forall (m : SpMap) (b : NbFiles) (e : SpConfig), NsInit v j a m b e ->
+    LoHistory (v j) (nsView v s j q m b) (spRun (s j) (nsCount j q) e)

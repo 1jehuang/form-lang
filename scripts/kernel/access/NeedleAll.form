@@ -1,0 +1,47 @@
+import NeedleAt
+import NeedleEach
+import NeedleCap
+import NeedleFloor
+
+# Reconcile the concrete replay with the simple, pointwise blend
+# specification, including arbitrary addresses outside physical RAM.
+theorem nnBlend (v : LoView) (m u : SpMap) (p : Nat) : Eq Nat (nbBlend v m u p) (nnSelect v m u p) by term
+  lt_or_le p gjPages (Eq Nat (nbBlend v m u p) (nnSelect v m u p))
+    (nnAt v m u gjPages p)
+    (fun (out : Le gjPages p) => trans Nat (nbBlend v m u p) (u p) (nnSelect v m u p)
+      (nnAbove v m u gjPages p out) (@eq_symm Nat (nnSelect v m u p) (u p)
+        (nnFixed v m u p (@or_inr (Lt p gjRw) (Le gjPages p) out))))
+
+theorem nbFixed (v : LoView) (m u : SpMap) (p : Nat) (h : NbFixed p) : Eq Nat (nbBlend v m u p) (u p) :=
+  trans Nat (nbBlend v m u p) (nnSelect v m u p) (u p) (nnBlend v m u p) (nnFixed v m u p h)
+theorem nbHidden (v : LoView) (m u : SpMap) (p : Nat) (h : Holds (v p) -> Falsity) : Eq Nat (nbBlend v m u p) (u p) :=
+  trans Nat (nbBlend v m u p) (nnSelect v m u p) (u p) (nnBlend v m u p) (nnHidden v m u p h)
+theorem nbView (v : LoView) (a m u : SpMap) (hm : NbBase a m) (hu : NbBase a u) : LoMem v (nbBlend v m u) m :=
+  fun (p : Nat) (h : Holds (v p)) => trans Nat (nbBlend v m u p) (nnSelect v m u p) (m p)
+    (nnBlend v m u p) (nnView v a m u hm hu p h)
+theorem nbBytes (v : LoView) (m u : SpMap) (x : RyRam m) (y : RyRam u) : RyRam (nbBlend v m u) :=
+  fun (p : Nat) => symm Nat (nbBlend v m u p) (nnSelect v m u p) (nnBlend v m u p)
+    (fun (n : Nat) => Lt n n256) (nnBytes v m u x y p)
+
+def NnMoves (v : LoView) (n : Nat) : Prop := forall (f m : SpMap),
+    And (NnDone v f (nnMove v f m n) n) (forall (p : Nat),
+      And (Le n p -> Eq Nat (nnMove v f m n p) (m p))
+        (Same (nbTake v p) no -> Eq Nat (nnMove v f m n p) (m p)))
+
+def NnExact (v : LoView) (n : Nat) : Prop :=
+  And (Le (nnCost v n) n) (And (NnMinimum v n) (NnMoves v n))
+
+theorem nnExact (v : LoView) (n : Nat) : NnExact v n by term
+  @and_intro (Le (nnCost v n) n) (And (NnMinimum v n) (NnMoves v n)) (nnCap v n)
+    (@and_intro (NnMinimum v n) (NnMoves v n) (nnMinimum v n) (fun (f m : SpMap) =>
+    let u := nnMove v f m n;
+    let at := nnAt v f m n;
+    @and_intro (NnDone v f u n) (forall (p : Nat), And (Le n p -> Eq Nat (u p) (m p))
+          (Same (nbTake v p) no -> Eq Nat (u p) (m p)))
+      (fun (p : Nat) (lt : Lt p n) (ok : Holds (nbTake v p)) => trans Nat (u p) (nnSelect v f m p) (f p)
+        (at p lt) (nnFresh v f m p ok))
+      (fun (p : Nat) => @and_intro (Le n p -> Eq Nat (u p) (m p)) (Same (nbTake v p) no -> Eq Nat (u p) (m p))
+        (nnAbove v f m n p)
+        (fun (noStore : Same (nbTake v p) no) => lt_or_le p n (Eq Nat (u p) (m p))
+          (fun (lt : Lt p n) => trans Nat (u p) (nnSelect v f m p) (m p) (at p lt) (nnRest v f m p noStore))
+          (nnAbove v f m n p)))))

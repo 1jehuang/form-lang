@@ -4,7 +4,9 @@ The ordinary [host build](../scripts/kernel/build.sh) checks the **same**
 linked supervisor in three applications before publishing it: the installed
 program, its initialization of page tables, and the launcher-to-guest
 composition. The last conclusion is
-[`WorldOS h s`](../scripts/kernel/access/LandingWorld.form). It includes
+[`NexusOS h s`](../scripts/kernel/access/NexusWorld.form). It extends
+[`MappedOS h s`](../scripts/kernel/access/MapleBase.form), retaining
+[`WorldOS h s`](../scripts/kernel/access/LandingWorld.form) and
 [`WholeOS s`](../scripts/kernel/access/InstalledOS.form). Here `h` and `s`
 are particular ordered collections of checked code and operands for the
 Linux launcher and guest, respectively, not quantifiers over possible
@@ -93,6 +95,89 @@ copied.
   interrupt or other concurrent writer during this copy. It does not
   prove Linux mapping, KVM setup, an x86 implementation of the model or
   loading an arbitrary ELF.
+
+## What happens when two addresses refer to the same byte?
+
+[`mdRun`](../scripts/kernel/access/MirrorBase.form) executes the RAM decoder
+and dispatcher using **one physical store**. Each offer takes the current
+public root and the physical pre-state. The low 4 MiB are identity mapped.
+The high window starts at `0xffff800000000000` and aliases physical offset
+zero. In the user interval [`maReal`](../scripts/kernel/access/MapBase.form)
+uses the non-creating walk on the actual, unmasked table words. This is a
+total address function for the execution model, not a hardware fault rule.
+The separate guard reads only visible table words. It tests the full
+virtual ranges **and** the translated ownership of every byte.
+
+* For a permitted issue, the masked resolution is the real one. Physical
+  targets are visible and below 3 GiB. Writes stay at or above `0x17f000`.
+  In the user interval the resident mapping evidence covers all 4096
+  offsets and excludes the reserved low 4 MiB.
+* [`mnIssue`](../scripts/kernel/access/MotionStep.form) relates the issued
+  request to the actual successor RAM, including the fault cases. The
+  [scatter](../scripts/kernel/access/MeshBase.form) commits in increasing
+  virtual offset order using **pre-issue** translations. Unwritten bytes
+  are unchanged. If targets alias, the last write wins. A readback law
+  for every offset requires distinct destinations. Neither a TLB nor a
+  second translation after a partial write is implicit here.
+* [`MkLaw`](../scripts/kernel/access/MarchLaw.form) compares the decoded
+  execution with the independent linked instruction and frame charges.
+  For initially loaded code this includes each guarded prefix, and the
+  execution with the guard removed up to its first refusal. The root and
+  RAM need not remain fixed between instructions. At reset the actual
+  loaded bytes give a successful first-spill witness, with [physical
+  readbacks](../scripts/kernel/access/MastSeen.form) for page tables,
+  all 33 gates, saved return address and spilled argument.
+
+## Which interleavings are covered?
+
+[`nsGo`](../scripts/kernel/access/NestRun.form) takes a finite list of owner
+IDs, **not** instructions, charges, or outcomes. Each owner has a saved
+configuration, a view of physical bytes and a public root selector,
+interrupt and device interface. One dirty physical store passes from one
+offer to the next. [Restore and save](../scripts/kernel/access/NestBase.form)
+copy just the selected writable bytes. The initial store and all saved
+files must contain bytes and agree with one loaded anchor below the
+writable floor and above or at the physical ceiling. Those conditions are
+preserved. This is an execution law for that switch algorithm on the
+installed guest. It does **not** equate it with the tenant launcher's
+bank implementation or prove that a real scheduler issues any given list.
+
+1. [`ndPhysical`](../scripts/kernel/access/NodeLaw.form) checks every
+   restored offer, including idle, interrupt and denial. It preserves the
+   loaded image and equates the entire guarded execution with the linked
+   price interpreter, for arbitrary terminal and event observations.
+2. [Owner projection](../scripts/kernel/access/NoriaIsolation.form) compares
+   the owner's observations with a solo run from its original file. Even
+   the other files, dirty pool and schedule can vary if the selected
+   file's public state agrees and its number of offers stays the same.
+   The result compares public folds of the event histories, total charges
+   for every tariff, and public peaks. It does not hide the schedule from
+   an observer of elapsed time.
+3. [`njLaw`](../scripts/kernel/access/NudgeLaw.form) checks all offers iff
+   each file checks out in isolation for its offer count. Guarded and
+   unguarded scans compute the same first refusal. They have identical
+   histories, dirty stores and saves up to it. On refusal, the offending
+   slot is identified on the common pre-state and the guarded response
+   aborts. Extending the list cannot change that first index. No claim of
+   successful execution after refusal follows.
+4. [`ntProve`](../scripts/kernel/access/NauticWorld.form) constructs two
+   **positive** reset budgets for any distinct two owners, allowing
+   different initial registers, devices and worlds. Alternating while both
+   have work and then draining the remainder realizes these counts. Every
+   ordering with those counts and no other offers reaches both first
+   spills in the unguarded execution. Each readback uses that owner's
+   restored file, not whoever happened to run last. Both start at the
+   launcher's actual load result. The reset port, low view and disabled
+   interrupts are specific to this application.
+
+The owner pays its solo event total plus two passes over its fixed byte
+plan per offer, including idle. [`nnExact`](../scripts/kernel/access/NeedleAll.form)
+also gives a lower bound for **one pass**: among schedules of single-byte
+updates that copy every selected byte correctly on every legal dirty store
+and have store-independent length, none uses fewer writes. A legal store
+with every required byte different witnesses the bound. The theorem does
+not price cycles, mailbox traffic, caches, copies by page remapping or
+algorithms with variable write counts.
 
 ## File metadata: source-level limits
 
@@ -473,8 +558,10 @@ establish a physical x86 alias or DMA isolation result.
    actual argument against the exact checked domain. Missing, reordered,
    incompatible or merely convertible arguments are not accepted as exact
    matches. The final applications are `installedImage`, `installedTables` and
-   `joinedOS`. Each uses the same `admittedPort` proof applied to all
-   guest slabs. The last one takes the result of `installedOS` at that
+   `nexusOS`. The last applies `nxDispatch` and the checked `mappedOS`
+   result, which in turn consumes `joinedOS`. Each application uses the
+   same `admittedPort` proof applied to all guest slabs. The last one
+   takes the result of `installedOS` at that
    very port, as well as `admittedHost` at every launcher slab. The
    consumer proofs of reset, RAM access and guard lifetime are applied
    with all arguments supplied. The two inventories have separate
