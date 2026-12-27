@@ -1,0 +1,80 @@
+import BankServiceAgain
+
+theorem bsLastDown (V S : Type1) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (serve : S -> Prop) (q j : V) (s t : S)
+    (h : BSReady V S (BSLast V S meta serve) own q j s t) : BSReady V S meta own q j s t :=
+  h (BSReady V S meta own q j s t) (fun (m : BSHeld S (meta q j) serve s t) (o : own s t) =>
+    bsAnd (meta q j s t) (own s t) (bsHeldPre S (meta q j) serve s t m) o)
+
+theorem bsLastBoth (V S : Type1) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (serve : S -> Prop) (q j : V) (s t : S)
+    (h : BSReady V S (BSLast V S meta serve) own q j s t) : BSAnd (serve s) (serve t) :=
+  bsSnd (meta q j s t) (BSAnd (serve s) (serve t)) (bsFst (BSHeld S (meta q j) serve s t) (own s t) h)
+
+theorem bsLastUp (V S : Type1) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (serve : S -> Prop) (q j : V) (s t : S)
+    (two : BSAnd (serve s) (serve t)) (h : BSReady V S meta own q j s t) : BSReady V S (BSLast V S meta serve) own q j s t :=
+  h (BSReady V S (BSLast V S meta serve) own q j s t) (fun (m : meta q j s t) (o : own s t) =>
+    bsAnd (BSHeld S (meta q j) serve s t) (own s t) (bsAnd (meta q j s t) (BSAnd (serve s) (serve t)) m two) o)
+
+# The KVM call keeps the fact, so its answer does too.
+theorem bsLastKernel (V S : Type1) (same : V -> V -> Prop) (z intr retry : V) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (serve : S -> Prop) (q j : V)
+    (op : TAction V S) (hardware : BSRun V S (BSReady V S meta own q j) (BSKernel V S same z intr retry (BSReady V S meta own q j) own) op)
+    (keep : forall (s : S), serve s -> BSNote V S s (fun (rc : V) => serve) op) :
+    BSRun V S (BSReady V S (BSLast V S meta serve) own q j) (BSKernel V S same z intr retry (BSReady V S (BSLast V S meta serve) own q j) own) op :=
+  let pre := BSReady V S meta own q j;
+  let live := BSReady V S (BSLast V S meta serve) own q j;
+  let mid := BSKernel V S same z intr retry pre own;
+  fun (s t : S) (h : live s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (v : V) (x y : S), BSKernel V S same z intr retry live own v x y -> P v x -> Q v y -> Z) =>
+    bsLastBoth V S meta own serve q j s t h Z (fun (a : serve s) (b : serve t) =>
+      bsNoteRun V S pre mid (fun (rc : V) => serve) op hardware s t (bsLastDown V S meta own serve q j s t h) (keep s a) (keep t b) P Q l r Z
+        (fun (v : V) (x y : S) (m : BSHeld S (mid v) serve x y) =>
+          let two := bsSnd (mid v x y) (BSAnd (serve x) (serve y)) m;
+          let up := fun (e : pre x y) => bsLastUp V S meta own serve q j x y two e;
+          use v x y (fun (Y : Prop) (k : own x y -> (same v intr -> live x y) -> (same v retry -> live x y) -> (same v z -> live x y) -> Y) =>
+            bsHeldPre S (mid v) serve x y m Y (fun (o : own x y) (i : same v intr -> pre x y) (w : same v retry -> pre x y) (g : same v z -> pre x y) =>
+              k o (fun (e : same v intr) => up (i e)) (fun (e : same v retry) => up (w e)) (fun (e : same v z) => up (g e))))))
+
+# A handler that restores the fact when it answers zero advances the pair with the fact.
+theorem bsLastEvent (V S : Type1) (same next : V -> V -> Prop) (z one : V) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (serve issued : S -> Prop) (q j : V)
+    (op : TAction V S) (service : BSRun V S (BSHeld S (BSReady V S meta own q j) issued) (BSEvent V S same next z one (BSReady V S meta own) own q j) op)
+    (settle : forall (s t : S), BSReady V S (BSLast V S meta serve) own q j s t -> BSAnd (issued s) (issued t) ->
+      BSAnd (BSNote V S s (fun (rc : V) (a : S) => same rc z -> serve a) op) (BSNote V S t (fun (rc : V) (a : S) => same rc z -> serve a) op)) :
+    BSRun V S (BSHeld S (BSReady V S (BSLast V S meta serve) own q j) issued) (BSEvent V S same next z one (BSReady V S (BSLast V S meta serve) own) own q j) op :=
+  let ready := BSReady V S meta own;
+  let live := BSReady V S (BSLast V S meta serve) own;
+  let mid := BSEvent V S same next z one ready own q j;
+  let new := fun (rc : V) (a : S) => same rc z -> serve a;
+  fun (s t : S) (h : BSHeld S (live q j) issued s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (v : V) (x y : S), BSEvent V S same next z one live own q j v x y -> P v x -> Q v y -> Z) =>
+    h Z (fun (g : live q j s t) (is : BSAnd (issued s) (issued t)) => settle s t g is Z
+      (fun (a : BSNote V S s new op) (b : BSNote V S t new op) =>
+        bsNoteRun V S (BSHeld S (ready q j) issued) mid new op service s t
+          (bsAnd (ready q j s t) (BSAnd (issued s) (issued t)) (bsLastDown V S meta own serve q j s t g) is) a b P Q l r Z
+          (fun (v : V) (x y : S) (m : BSHeld S (mid v) (new v) x y) =>
+            let two := bsSnd (mid v x y) (BSAnd (new v x) (new v y)) m;
+            let e := bsHeldPre S (mid v) (new v) x y m;
+            use v x y (bsAnd (own x y) (same v z -> BSAdvance V S same next z one live q j x y)
+              (bsFst (own x y) (same v z -> BSAdvance V S same next z one ready q j x y) e)
+              (fun (ok : same v z) =>
+                let pair := two (BSAnd (serve x) (serve y)) (fun (c : new v x) (d : new v y) => bsAnd (serve x) (serve y) (c ok) (d ok));
+                let up := fun (n m : V) (w : ready n m x y) => bsLastUp V S meta own serve n m x y pair w;
+                fun (Y : Prop) (stay : live q j x y -> Y) (seed : same q z -> live one j x y -> Y) (turn : same q one -> forall (k : V), next j k -> live q k x y -> Y) =>
+                  bsSnd (own x y) (same v z -> BSAdvance V S same next z one ready q j x y) e ok Y
+                    (fun (w : ready q j x y) => stay (up q j w)) (fun (c : same q z) (w : ready one j x y) => seed c (up one j w))
+                    (fun (c : same q one) (k : V) (n : next j k) (w : ready q k x y) => turn c k n (up q k w)))))))
+
+# For a call with one outcome, a fact about every completed run may be used beside any other result.
+theorem bsPointNote (V S : Type1) (op : TAction V S) (s : S) (f : V -> S -> Prop) (point : BSPoint V S op)
+    (all : forall (u : V) (a : S), TObserved V S op s u a -> f u a) : BSNote V S s f op :=
+  fun (P : V -> S -> Prop) (l : op s P) => point s P l (op s (fun (v : V) (t : S) => BSAnd (f v t) (P v t)))
+    (fun (u : V) (a : S) (seen : TObserved V S op s u a) (p : P u a) => seen (op s (fun (v : V) (t : S) => BSAnd (f v t) (P v t)))
+      (fun (back : forall (R : V -> S -> Prop), R u a -> op s R) (run : forall (R : V -> S -> Prop), op s R -> R u a) =>
+        back (fun (v : V) (t : S) => BSAnd (f v t) (P v t)) (bsAnd (f u a) (P u a) (all u a seen) p)))
+
+theorem bsLastRead (V S : Type1) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (serve : S -> Prop) (q j : V) (op : TAction V S)
+    (still : BSStill V S op) (ok : BSRead V S (BSReady V S meta own q j) op) : BSRead V S (BSReady V S (BSLast V S meta serve) own q j) op :=
+  let pre := BSReady V S meta own q j;
+  let live := BSReady V S (BSLast V S meta serve) own q j;
+  fun (s t : S) (h : live s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop) (use : forall (v : V) (x y : S), live x y -> P v x -> Q v y -> Z) =>
+    bsLastBoth V S meta own serve q j s t h Z (fun (a : serve s) (b : serve t) =>
+      bsNoteRun V S pre (fun (v : V) => pre) (fun (v : V) => serve) op ok s t (bsLastDown V S meta own serve q j s t h) (bsStillKeep V S serve op still s a) (bsStillKeep V S serve op still t b) P Q l r Z
+        (fun (v : V) (x y : S) (m : BSHeld S pre serve x y) => use v x y (bsLastUp V S meta own serve q j x y (bsSnd (pre x y) (BSAnd (serve x) (serve y)) m) (bsHeldPre S pre serve x y m))))

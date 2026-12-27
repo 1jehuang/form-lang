@@ -1,0 +1,82 @@
+import ModelLit
+import BankServiceCore
+
+# A regression check for bankTurnService. An earlier premise let any word be
+# stored in the failed word, while other premises said that every word loaded
+# from it is a mask and that no mask plus one is zero. Where addition wraps, a
+# word of all ones breaks that, so the premises could not hold together. Here
+# the corrected ones do, in a model whose addition keeps eight bits and wraps.
+def mwIf (c yes no : MdBit) : MdBit := mdBitRec (fun (x : MdBit) => MdBit) no yes c
+def mwDiff (a b : MdBit) : MdBit := mwIf b (mdNot a) a
+def mwWrapRaw : MdRaw -> MdRaw -> MdRaw := mdRec (fun (x : MdRaw) => MdRaw -> MdRaw)
+    (fun (a b c d e f g h : MdBit) => mdRec (fun (x : MdRaw) => MdRaw) (fun (a2 b2 c2 d2 e2 f2 g2 h2 : MdBit) => (mdNum (mwDiff (mwDiff a a2) mdOff) (mwDiff (mwDiff b b2) (mwIf (mwDiff g g2) (mwIf (mwDiff c c2) (mwIf (mwDiff e e2) (mwIf (mwDiff a a2) mdOff a) e) c) g)) (mwDiff (mwDiff c c2) (mwIf (mwDiff e e2) (mwIf (mwDiff a a2) mdOff a) e)) (mwDiff (mwDiff d d2) (mwIf (mwDiff f f2) (mwIf (mwDiff b b2) (mwIf (mwDiff g g2) (mwIf (mwDiff c c2) (mwIf (mwDiff e e2) (mwIf (mwDiff a a2) mdOff a) e) c) g) b) f)) (mwDiff (mwDiff e e2) (mwIf (mwDiff a a2) mdOff a)) (mwDiff (mwDiff f f2) (mwIf (mwDiff b b2) (mwIf (mwDiff g g2) (mwIf (mwDiff c c2) (mwIf (mwDiff e e2) (mwIf (mwDiff a a2) mdOff a) e) c) g) b)) (mwDiff (mwDiff g g2) (mwIf (mwDiff c c2) (mwIf (mwDiff e e2) (mwIf (mwDiff a a2) mdOff a) e) c)) (mwDiff (mwDiff h h2) (mwIf (mwDiff d d2) (mwIf (mwDiff f f2) (mwIf (mwDiff b b2) (mwIf (mwDiff g g2) (mwIf (mwDiff c c2) (mwIf (mwDiff e e2) (mwIf (mwDiff a a2) mdOff a) e) c) g) b) f) d)))) (fun (x y : MdRaw) (ix iy : MdRaw) => mdAdd (mdNum a b c d e f g h) (mdAdd x y)))
+    (fun (x y : MdRaw) (ix iy : MdRaw -> MdRaw) (w : MdRaw) => mdAdd (mdAdd x y) w)
+def mwSum (v w : MdWord) : MdWord := mdUp (mwWrapRaw (mdUn v) (mdUn w))
+def mwOr (a b : MdBit) : MdBit := mwIf b mdOn a
+def mwTops : MdRaw := (mdNum mdOn mdOn mdOn mdOn mdOn mdOn mdOn mdOn)
+def mwOrRaw : MdRaw -> MdRaw -> MdRaw := mdRec (fun (x : MdRaw) => MdRaw -> MdRaw)
+    (fun (a b c d e f g h : MdBit) => mdRec (fun (x : MdRaw) => MdRaw) (fun (a2 b2 c2 d2 e2 f2 g2 h2 : MdBit) => (mdNum (mwOr a a2) (mwOr b b2) (mwOr c c2) (mwOr d d2) (mwOr e e2) (mwOr f f2) (mwOr g g2) (mwOr h h2))) (fun (x y : MdRaw) (ix iy : MdRaw) => mwTops))
+    (fun (x y : MdRaw) (ix iy : MdRaw -> MdRaw) (w : MdRaw) => mwTops)
+def mwByte (w : MdRaw) : MdRaw := mdRec (fun (x : MdRaw) => MdRaw) (fun (a b c d e f g h : MdBit) => (mdNum a b c d e f g h)) (fun (x y : MdRaw) (ix iy : MdRaw) => mwTops) w
+def mwBor (v w : MdWord) : MdWord := mdUp (mwOrRaw (mwByte (mdUn v)) (mwByte (mdUn w)))
+def mwDouble (v : MdWord) : MdWord := mwSum v v
+def mwShl (v w : MdWord) : MdWord := mdPick (fun (c : MdBit) => MdWord) v (mwDouble v) (mdMeet w (mdLit 0x1))
+
+# The failed word holds one of the four account masks. Setting either bit
+# keeps it so. All ones is not a mask, and adding one to it gives zero.
+def MwMask (f : MdWord) : Prop :=
+  forall (P : MdWord -> Prop), P (mdLit 0x0) -> P (mdLit 0x1) -> P (mdLit 0x2) -> P (mdLit 0x3) -> P f
+theorem mwMaskA (f : MdWord) (m : MwMask f) : MwMask (mwBor f (mdLit 0x1)) :=
+  m (fun (z : MdWord) => MwMask (mwBor z (mdLit 0x1)))
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => b)
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => b)
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => d)
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => d)
+theorem mwMaskB (f : MdWord) (m : MwMask f) : MwMask (mwBor f (mdLit 0x2)) :=
+  m (fun (z : MdWord) => MwMask (mwBor z (mdLit 0x2)))
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => c)
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => d)
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => c)
+    (fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => d)
+theorem mwMaskShiftA (f : MdWord) (m : MwMask f) : MwMask (mwBor f (mwShl (mdLit 0x1) (mdLit 0x0))) := mwMaskA f m
+theorem mwMaskShiftB (f : MdWord) (m : MwMask f) : MwMask (mwBor f (mwShl (mdLit 0x1) (mdLit 0x1))) := mwMaskB f m
+theorem mwMaskNext (f : MdWord) (m : MwMask f) : PortNot (MdEq (mwSum f (mdLit 0x1)) (mdLit 0x0)) :=
+  m (fun (z : MdWord) => PortNot (MdEq (mwSum z (mdLit 0x1)) (mdLit 0x0)))
+    (mdDiffer (mwSum (mdLit 0x0) (mdLit 0x1)) (mdLit 0x0) mdNo) (mdDiffer (mwSum (mdLit 0x1) (mdLit 0x1)) (mdLit 0x0) mdNo)
+    (mdDiffer (mwSum (mdLit 0x2) (mdLit 0x1)) (mdLit 0x0) mdNo) (mdDiffer (mwSum (mdLit 0x3) (mdLit 0x1)) (mdLit 0x0) mdNo)
+def mwOnes : MdWord := mdUp mwTops
+theorem mwOnesWrap : MdEq (mwSum mwOnes (mdLit 0x1)) (mdLit 0x0) := fun (P : MdWord -> Prop) (h : P (mwSum mwOnes (mdLit 0x1))) => h
+theorem mwOnesNoMask (m : MwMask mwOnes) : forall (F : Prop), F := mwMaskNext mwOnes m mwOnesWrap
+
+# Paired runs may differ in one word, which stands for what the other account
+# hides. Both load the same mask from the failed word, and storing any mask
+# there keeps them paired.
+def mwPlace : MdWord := mwSum (mdLit 0x0) (mdLit 0x58)
+def mwHide : MdWord := mdLit 0x28
+def MwAgree (s t : MdMem) : Prop := forall (r : MdWord), PortNot (BSIdent MdWord r mwHide) -> BSIdent MdWord (s r) (t r)
+def MwHeld (s t : MdMem) : Prop := BSAnd (MwAgree s t) (BSAnd (MwMask (s mwPlace)) (MwMask (t mwPlace)))
+theorem mwPoke (p v : MdWord) (s t : MdMem) (h : MwAgree s t) : MwAgree (mdPoke p v s) (mdPoke p v t) :=
+  fun (q : MdWord) (x : PortNot (BSIdent MdWord q mwHide)) =>
+    mdDecide p q (fun (b : MdBit) => BSIdent MdWord (mdPick (fun (c : MdBit) => MdWord) (s q) v b) (mdPick (fun (c : MdBit) => MdWord) (t q) v b))
+      (fun (e : BSIdent MdWord p q) => fun (P : MdWord -> Prop) (z : P v) => z) (fun (n : PortNot (BSIdent MdWord p q)) => h q x)
+theorem mwStore (v : MdWord) (m : MwMask v) (s t : MdMem) (h : MwHeld s t) : MwHeld (mdPoke mwPlace v s) (mdPoke mwPlace v t) :=
+  h (MwHeld (mdPoke mwPlace v s) (mdPoke mwPlace v t)) (fun (a : MwAgree s t) (k : BSAnd (MwMask (s mwPlace)) (MwMask (t mwPlace))) =>
+    bsAnd (MwAgree (mdPoke mwPlace v s) (mdPoke mwPlace v t)) (BSAnd (MwMask ((mdPoke mwPlace v s) mwPlace)) (MwMask ((mdPoke mwPlace v t) mwPlace)))
+      (mwPoke mwPlace v s t a) (bsAnd (MwMask ((mdPoke mwPlace v s) mwPlace)) (MwMask ((mdPoke mwPlace v t) mwPlace)) m m))
+theorem mwRead : BSRun MdWord MdMem MwHeld (fun (f : MdWord) (s t : MdMem) => BSAnd (MwHeld s t) (MwMask f)) (fun (s : MdMem) (P : MdWord -> MdMem -> Prop) => P (s mwPlace) s) :=
+  fun (s t : MdMem) (g : MwHeld s t) (P Q : MdWord -> MdMem -> Prop) (l : P (s mwPlace) s) (r : Q (t mwPlace) t) (Z : Prop)
+      (k : forall (v : MdWord) (x y : MdMem), BSAnd (MwHeld x y) (MwMask v) -> P v x -> Q v y -> Z) =>
+    g Z (fun (a : MwAgree s t) (w : BSAnd (MwMask (s mwPlace)) (MwMask (t mwPlace))) =>
+      k (t mwPlace) s t (bsAnd (MwHeld s t) (MwMask (t mwPlace)) g (w (MwMask (t mwPlace)) (fun (x : MwMask (s mwPlace)) (y : MwMask (t mwPlace)) => y)))
+        (a mwPlace (mdDiffer mwPlace mwHide mdNo) (fun (z : MdWord) => P z s) l) r)
+def mwBlank : MdMem := fun (r : MdWord) => mdLit 0x0
+def mwOther : MdMem := mdPoke mwHide (mdLit 0x1) mwBlank
+theorem mwStart : MwHeld mwBlank mwOther :=
+  let m := fun (P : MdWord -> Prop) (a : P (mdLit 0x0)) (b : P (mdLit 0x1)) (c : P (mdLit 0x2)) (d : P (mdLit 0x3)) => a;
+  bsAnd (MwAgree mwBlank mwOther) (BSAnd (MwMask (mwBlank mwPlace)) (MwMask (mwOther mwPlace)))
+    (fun (r : MdWord) (x : PortNot (BSIdent MdWord r mwHide)) =>
+      mdDecide mwHide r (fun (b : MdBit) => BSIdent MdWord (mdLit 0x0) (mdPick (fun (c : MdBit) => MdWord) (mdLit 0x0) (mdLit 0x1) b))
+        (fun (e : BSIdent MdWord mwHide r) => x (e (fun (z : MdWord) => BSIdent MdWord z mwHide) (fun (P : MdWord -> Prop) (z : P mwHide) => z)) (BSIdent MdWord (mdLit 0x0) (mdLit 0x1)))
+        (fun (n : PortNot (BSIdent MdWord mwHide r)) (P : MdWord -> Prop) (z : P (mdLit 0x0)) => z))
+    (bsAnd (MwMask (mwBlank mwPlace)) (MwMask (mwOther mwPlace)) m m)
+theorem mwHidden : PortNot (BSIdent MdWord (mwBlank mwHide) (mwOther mwHide)) := mdDiffer (mwBlank mwHide) (mwOther mwHide) mdNo

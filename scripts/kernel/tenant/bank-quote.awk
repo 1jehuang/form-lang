@@ -122,6 +122,12 @@ function guest(    p,s,t,k,q,h,trap,restore,sweep,leave,frame,bp,sp) {
     bp=frame-48-value(2,k+7-shiftPC[2],1)-value(2,q+7-shiftPC[2],1)
     sp=bp-value(2,h+7-shiftPC[2],1)-8
     proof("Returns","Returns",hex(sp) hex(bp) hex(trap) hex(restore) hex(sweep) hex(leave) hex(frame))
+    # Saved RBPs: the scheduler's at its CALL+PUSH below the trap frame's
+    # locals, and the trap's own at its CALL+PUSH below the register frame.
+    s=hex(leave) hex(address(2,"arena")) hex(frame-32-value(2,k+7-shiftPC[2],1)) hex(sweep)
+    s=s hex(frame) hex(frame-16) hex(restore) hex(frame) hex(trap)
+    print "theorem biLinks : BILinks" s " := fun (V R : Type1) (lit : W64 -> V)"
+    print "  (at : V -> V -> R -> R) (done : R) (P : R -> Prop) (h : P (bankSkeleton V R lit at done)) => h"
 }
 
 # Plain binary numerals. Emit candidate slack and page witnesses, not

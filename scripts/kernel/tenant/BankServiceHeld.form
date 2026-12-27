@@ -1,0 +1,105 @@
+import BankServiceIssued
+
+theorem bsFst (A B : Prop) (h : BSAnd A B) : A := h A (fun (a : A) (b : B) => a)
+theorem bsSnd (A B : Prop) (h : BSAnd A B) : B := h B (fun (a : A) (b : B) => b)
+
+theorem bsHeldWeak (V S : Type1) (R T : S -> S -> Prop) (post : V -> S -> S -> Prop) (op : TAction V S)
+    (use : forall (s t : S), R s t -> T s t) (ok : BSRun V S T post op) : BSRun V S R post op :=
+  fun (s t : S) (h : R s t) => ok s t (use s t h)
+
+theorem bsHeldPre (S : Type1) (pre : S -> S -> Prop) (h : S -> Prop) (s t : S) (both : BSHeld S pre h s t) : pre s t :=
+  bsFst (pre s t) (BSAnd (h s) (h t)) both
+
+theorem bsHeldRun (V S : Type1) (pre : S -> S -> Prop) (h : S -> Prop) (post : V -> S -> S -> Prop) (op : TAction V S)
+    (ok : BSRun V S pre post op) : BSRun V S (BSHeld S pre h) post op :=
+  bsHeldWeak V S (BSHeld S pre h) pre post op (bsHeldPre S pre h) ok
+
+theorem bsHeldMap (S : Type1) (pre : S -> S -> Prop) (h k : S -> Prop) (up : forall (s : S), h s -> k s)
+    (s t : S) (both : BSHeld S pre h s t) : BSHeld S pre k s t :=
+  both (BSHeld S pre k s t) (fun (p : pre s t) (hs : BSAnd (h s) (h t)) =>
+    hs (BSHeld S pre k s t) (fun (a : h s) (b : h t) =>
+      bsAnd (pre s t) (BSAnd (k s) (k t)) p (bsAnd (k s) (k t) (up s a) (up t b))))
+
+# A one-run fact about each side joins any fact about the pair.
+theorem bsNoteRun (V S : Type1) (pre : S -> S -> Prop) (mid : V -> S -> S -> Prop) (f : V -> S -> Prop) (op : TAction V S)
+    (ok : BSRun V S pre mid op) (s t : S) (at : pre s t) (l1 : BSNote V S s f op) (r1 : BSNote V S t f op)
+    (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (v : V) (x y : S), BSHeld S (mid v) (f v) x y -> P v x -> Q v y -> Z) : Z :=
+  ok s t at (fun (v : V) (x : S) => BSAnd (f v x) (P v x)) (fun (v : V) (y : S) => BSAnd (f v y) (Q v y)) (l1 P l) (r1 Q r) Z
+    (fun (v : V) (x y : S) (m : mid v x y) (a : BSAnd (f v x) (P v x)) (b : BSAnd (f v y) (Q v y)) =>
+      a Z (fun (fx : f v x) (px : P v x) => b Z (fun (fy : f v y) (qy : Q v y) =>
+        use v x y (bsAnd (mid v x y) (BSAnd (f v x) (f v y)) m (bsAnd (f v x) (f v y) fx fy)) px qy)))
+
+# The stronger form a primitive load has: the fact joins any postcondition.
+def BSJoins (V S : Type1) (h : S -> Prop) (op : TAction V S) : Prop :=
+  forall (s : S), h s -> BSNote V S s (fun (v : V) => h) op
+
+theorem bsKeepRun (V S : Type1) (pre : S -> S -> Prop) (mid : V -> S -> S -> Prop) (h : S -> Prop) (op : TAction V S)
+    (keep : BSJoins V S h op) (ok : BSRun V S pre mid op) :
+    BSRun V S (BSHeld S pre h) (fun (v : V) => BSHeld S (mid v) h) op :=
+  fun (s t : S) (both : BSHeld S pre h s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (v : V) (x y : S), BSHeld S (mid v) h x y -> P v x -> Q v y -> Z) =>
+    both Z (fun (p : pre s t) (hs : BSAnd (h s) (h t)) => hs Z (fun (a : h s) (b : h t) =>
+      bsNoteRun V S pre mid (fun (v : V) => h) op ok s t p (keep s a) (keep t b) P Q l r Z use))
+
+theorem bsKeepKnown (V S : Type1) (pre : S -> S -> Prop) (h : S -> Prop) (w : V) (op : TAction V S)
+    (keep : BSJoins V S h op) (ok : BSKnown V S pre w op) : BSKnown V S (BSHeld S pre h) w op :=
+  fun (s t : S) (both : BSHeld S pre h s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (x y : S), BSHeld S pre h x y -> P w x -> Q w y -> Z) =>
+    both Z (fun (p : pre s t) (hs : BSAnd (h s) (h t)) => hs Z (fun (a : h s) (b : h t) =>
+      ok s t p (fun (v : V) (x : S) => BSAnd (h x) (P v x)) (fun (v : V) (y : S) => BSAnd (h y) (Q v y)) (keep s a P l) (keep t b Q r) Z
+        (fun (x y : S) (m : pre x y) (px : BSAnd (h x) (P w x)) (qy : BSAnd (h y) (Q w y)) =>
+          px Z (fun (hx : h x) (p1 : P w x) => qy Z (fun (hy : h y) (q1 : Q w y) =>
+            use x y (bsAnd (pre x y) (BSAnd (h x) (h y)) m (bsAnd (h x) (h y) hx hy)) p1 q1)))))
+
+# A load that leaves the state alone keeps every fact and records its value.
+theorem bsStillNote (V S : Type1) (h : S -> Prop) (op : TAction V S) (still : BSStill V S op) (s : S) (a : h s) :
+    BSNote V S s (fun (v : V) => BSBoth S h (BSSaw V S op v)) op :=
+  let f := fun (v : V) => BSBoth S h (BSSaw V S op v);
+  fun (P : V -> S -> Prop) (l : op s P) =>
+    let Q := fun (v : V) (t : S) => BSAnd (f v t) (P v t);
+    still s P l (op s Q) (fun (v : V) (saw : BSSaw V S op v s) =>
+      saw (op s Q) (fun (make : forall (T : V -> S -> Prop), T v s -> op s T) (take : forall (T : V -> S -> Prop), op s T -> T v s) =>
+        make Q (bsAnd (f v s) (P v s) (bsAnd (h s) (BSSaw V S op v s) a saw) (take P l))))
+
+theorem bsKeepPump (V S : Type1) (pre : S -> S -> Prop) (h : S -> Prop) (same : V -> V -> Prop) (watch who : V) (op : TAction V S)
+    (keep : BSKeep V S h op) (proof : BSProjected V S pre same watch who op) : BSSilent V S (BSHeld S pre h) (BSHeld S pre h) op :=
+  fun (s t : S) (both : BSHeld S pre h s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (u : V) (x : S) (v : V) (y : S), BSHeld S pre h x y -> P u x -> Q v y -> Z) =>
+    both Z (fun (p : pre s t) (hs : BSAnd (h s) (h t)) => hs Z (fun (hl : h s) (hr : h t) =>
+      proof s t p P Q l r Z (fun (u : V) (a : S) (v : V) (b : S) (ab : pre a b) (reply : BSReturn V same watch who u v)
+        (left : TObserved V S op s u a) (right : TObserved V S op t v b) (pa : P u a) (qb : Q v b) =>
+        use u a v b (bsAnd (pre a b) (BSAnd (h a) (h b)) ab (bsAnd (h a) (h b) (keep s hl u a left) (keep t hr v b right))) pa qb)))
+
+theorem bsStillKeep (V S : Type1) (h : S -> Prop) (op : TAction V S) (still : BSStill V S op) : BSJoins V S h op :=
+  fun (s : S) (a : h s) (P : V -> S -> Prop) (l : op s P) =>
+    let Q := fun (v : V) (t : S) => BSAnd (h t) (P v t);
+    still s P l (op s Q) (fun (v : V) (saw : BSSaw V S op v s) =>
+      saw (op s Q) (fun (make : forall (T : V -> S -> Prop), T v s -> op s T) (take : forall (T : V -> S -> Prop), op s T -> T v s) =>
+        make Q (bsAnd (h s) (P v s) a (take P l))))
+
+theorem bsStillRead (V S : Type1) (pre : S -> S -> Prop) (h : S -> Prop) (op : TAction V S)
+    (still : BSStill V S op) (ok : BSRead V S pre op) : BSRead V S (BSHeld S pre h) op :=
+  bsKeepRun V S pre (fun (v : V) => pre) h op (bsStillKeep V S h op still) ok
+
+theorem bsStillSaw (V S : Type1) (pre : S -> S -> Prop) (h : S -> Prop) (op : TAction V S)
+    (still : BSStill V S op) (ok : BSRead V S pre op) :
+    BSRun V S (BSHeld S pre h) (fun (v : V) => BSHeld S pre (BSBoth S h (BSSaw V S op v))) op :=
+  fun (s t : S) (both : BSHeld S pre h s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (v : V) (x y : S), BSHeld S pre (BSBoth S h (BSSaw V S op v)) x y -> P v x -> Q v y -> Z) =>
+    both Z (fun (p : pre s t) (hs : BSAnd (h s) (h t)) => hs Z (fun (a : h s) (b : h t) =>
+      bsNoteRun V S pre (fun (v : V) => pre) (fun (v : V) => BSBoth S h (BSSaw V S op v)) op ok s t p
+        (bsStillNote V S h op still s a) (bsStillNote V S h op still t b) P Q l r Z use))
+
+# The one clause that needs the issued mailbox: both runs give one reply.
+theorem bsHeldData (V S : Type1) (pre : S -> S -> Prop) (h : S -> Prop) (same : V -> V -> Prop)
+    (watch who : V) (op : TAction V S) (proof : BSProjected V S pre same watch who op)
+    (global : PortNot (same who watch) -> BSGlobal V S (BSHeld S pre h) op) :
+    BSRun V S (BSHeld S pre h) (fun (v : V) => pre) op :=
+  fun (s t : S) (both : BSHeld S pre h s t) (P Q : V -> S -> Prop) (l : op s P) (r : op t Q) (Z : Prop)
+    (use : forall (w : V) (a b : S), pre a b -> P w a -> Q w b -> Z) =>
+    proof s t (bsHeldPre S pre h s t both) P Q l r Z (fun (u : V) (a : S) (v : V) (b : S) (ab : pre a b)
+      (reply : BSReturn V same watch who u v) (left : TObserved V S op s u a) (right : TObserved V S op t v b)
+      (pa : P u a) (qb : Q v b) =>
+      let agree := fun (e : BSIdent V u v) => use v a b ab (e (fun (w : V) => P w a) pa) qb;
+      reply Z agree (fun (no : PortNot (same who watch)) => agree (global no s t both u a v b left right)))

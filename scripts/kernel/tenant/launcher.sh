@@ -191,10 +191,254 @@ prove PeerReceipt PeerBirthChildChecked PeerBirthParentChecked
 prove PeerLaw PeerSelectionChecked
 prove LaunchRamLaw lrExtraChecked
 prove LaunchRamDispatch lrPolicyChecked
+# The two-tenant service and launcher keep the serving state, including the time-slice check before each switch.
+# These roots meet through named premises. No single checked term joins them.
+prove BankAcceptBootedDone apBootedDone
+prove BankAcceptCalmServedMet apCalmServedMet
+prove BankAcceptCalmService apCalmService
+prove BankAcceptCountMet apCountMet
+prove BankAcceptDiskReal apDiskAt apDiskReal
+prove BankAcceptEmitServe apEmitServe
+prove BankAcceptEnteredDone apEnteredDone
+prove BankAcceptEntryServe apEntryServe
+prove BankAcceptEntryServeMet apEntryServeMet
+prove BankAcceptForkedDone apForkedDone
+prove BankAcceptFrameServe apFramedHolds apLoopCalls
+prove BankAcceptHandlerLasts apHandlerLasts
+prove BankAcceptHandlerOnce apHandlerOnce
+prove BankAcceptHoldRelease apHoldRelease
+prove BankAcceptHostFactsDone apHostFactsMet
+prove BankAcceptHostLoopMet apHostLoopMet
+prove BankAcceptHostRunMet apHostRunMet
+prove BankAcceptHostServed apHostServed
+prove BankAcceptHostServedMet apHostServedMet
+prove BankAcceptIntoPump apIntoPump
+prove BankAcceptJointTurn apJointTurn
+prove BankAcceptKeptPumpMet apKeptPumpMet
+prove BankAcceptLauncherPlain apLauncherPlain
+prove BankAcceptLauncherWithMet apLauncherWithMet
+prove BankAcceptLeafSegAMet apLeafSegAMet
+prove BankAcceptLeafSegBMet apLeafSegBMet
+prove BankAcceptLeafServe apKeepsSays apDebugServe apClockServe
+prove BankAcceptLeafStopMet apLeafStopMet
+prove BankAcceptLeafToAMet apLeafToAMet
+prove BankAcceptLeafToBMet apLeafToBMet
+prove BankAcceptLoopRealHost apLoopRealHost
+prove BankAcceptLoopRealHostMet apLoopRealHostMet
+prove BankAcceptLoopSixClocked apLoopSixClocked
+prove BankAcceptLoopSixCount apLoopSixCount
+prove BankAcceptLoopSixDebug apLoopSixDebug
+prove BankAcceptLoopSixEmit apLoopSixEmit
+prove BankAcceptLoopSixStatus apLoopSixStatus
+prove BankAcceptLoopSixTake apLoopSixTake
+prove BankAcceptLoopWordsMet apLoopWordsMet
+prove BankAcceptMappedDone apMappedDone
+prove BankAcceptMarkBitsMet apMarkBitsMet
+prove BankAcceptMetClockServe apClockServeMet
+prove BankAcceptMetCountServe apCountServeMet
+prove BankAcceptMetDebugServe apDebugServeMet
+prove BankAcceptMetEmitServe apEmitServeMet
+prove BankAcceptMetFramedHolds apFramedHoldsMet
+prove BankAcceptMetFramedSays apFramedSaysMet
+prove BankAcceptMetLoopCalm apLoopCalmMet
+prove BankAcceptMetReadServe apReadServeMet
+prove BankAcceptMetSpareServe apSpareServeMet
+prove BankAcceptMetStatusServe apStatusServeMet
+prove BankAcceptOpenedDone apOpenedDone
+prove BankAcceptOutMet apOutMet
+prove BankAcceptOwnWith alOwnWith
+prove BankAcceptPairPump apPairPump
+prove BankAcceptPlainClosesDAMet apPlainClosesDAMet
+prove BankAcceptPlainClosesDBMet apPlainClosesDBMet
+prove BankAcceptPlainHostDone apPlainHostMet
+prove BankAcceptPlainPumpMet apPlainPumpMet
+prove BankAcceptPlainWritesDAMet apPlainWritesDAMet
+prove BankAcceptPlainWritesDBMet apPlainWritesDBMet
+prove BankAcceptPlainWritesRAMet apPlainWritesRAMet
+prove BankAcceptPlainWritesRBMet apPlainWritesRBMet
+prove BankAcceptPumpClosesDAMet apPumpClosesDAMet
+prove BankAcceptPumpClosesDBMet apPumpClosesDBMet
+prove BankAcceptPumpWritesDAMet apPumpWritesDAMet
+prove BankAcceptPumpWritesDBMet apPumpWritesDBMet
+prove BankAcceptPumpWritesRAMet apPumpWritesRAMet
+prove BankAcceptPumpWritesRBMet apPumpWritesRBMet
+prove BankAcceptReadServe apReadServe
+prove BankAcceptRealWhole apRealWhole
+prove BankAcceptRealWholeDone apRealWholeMet
+prove BankAcceptRefuseMet apRefuseMet
+prove BankAcceptRestPumpMet apRestPumpMet
+prove BankAcceptRetireHeldMet apRetireHeldMet
+prove BankAcceptRetirePairMet apRetirePairMet
+prove BankAcceptRotateJointMet apRotateJointMet
+prove BankAcceptRotatePairMet apRotatePairMet
+prove BankAcceptRoundFactsDone apRoundFactsMet
+prove BankAcceptSealMet apPairSealMet
+prove BankAcceptServeDriveMet apServeDriveMet
+prove BankAcceptServeFacts apServeFacts
+prove BankAcceptServeHost apServeHost
+prove BankAcceptServeKept apServeKept
+prove BankAcceptServeLoop apServeLoop
+prove BankAcceptServeMoveMet apServeMoveMet
+prove BankAcceptServePlain apServePlain
+prove BankAcceptServeReal apServeReal
+prove BankAcceptServeRealMet apServeRealMet
+prove BankAcceptServeRound apServeRound
+prove BankAcceptServeRoundMet apServeRoundMet
+prove BankAcceptServeSeedMet apServeSeedMet
+prove BankAcceptServeStart apServeStart
+prove BankAcceptServeTurn apServeTurn
+prove BankAcceptServeWithMet apServeWithMet
+prove BankAcceptServedPlain apServedPlain
+prove BankAcceptServedWholeMet apServedWholeMet
+prove BankAcceptServedWithDone apServedWithMet
+prove BankAcceptServiceMet apServiceMet
+prove BankAcceptSliceFacts apTurnFacts
+prove BankAcceptStartOpened apStartOpened
+prove BankAcceptStatusServe apStatusServe apCountServe
+prove BankAcceptSwapCalmMet apSwapCalmMet
+prove BankAcceptTapeServe apTapeServe
+prove BankAcceptTurnCleanMet apTurnCleanMet
+prove BankAcceptTurnDrainMet apTurnDrainMet
+prove BankAcceptTurnFactsDone apTurnFactsMet
+prove BankAcceptTurnPumpMet apTurnPumpMet
+prove BankAcceptTurnRealMet apTurnRealMet
+prove BankAcceptTurnReleaseMet apTurnReleaseMet
+prove BankAcceptTurnResetMet apTurnResetMet
+prove BankAcceptTurnSealMet apTurnSealMet
+prove BankAcceptTurnStatusMet apTurnStatusMet
+prove BankAcceptTurnStoresMet apTurnStoresMet
+prove BankAcceptTurnSwapMet apTurnSwapMet
+prove BankAcceptTurnSwitchMet apTurnSwitchMet
+prove BankAcceptWholeMet apWholeMet
+prove BankOnceAct bkBdtAction
+prove BankOnceActBytes bkActBytes
+prove BankOnceActClose bkActClose
+prove BankOnceActCycle bkActCycle
+prove BankOnceActFinish bkActFinish
+prove BankOnceActFlush bkActFlush
+prove BankOnceActInfo bkActInfo
+prove BankOnceActPut bkActPut
+prove BankOnceActTake bkActTake
+prove BankOnceBankBurst bkBankBurst
+prove BankOnceBankClock bkBankClock
+prove BankOnceBankCommand bkBankCommand
+prove BankOnceBankData bkBankData
+prove BankOnceBankDebug bkBankDebug
+prove BankOnceBankDrain bkBankDrain
+prove BankOnceBankDrain_again bkBankDrain_again
+prove BankOnceBankExchange bkBankExchange
+prove BankOnceBankExit bkBankExit
+prove BankOnceBankNext bkBankNext
+prove BankOnceBankQuantum bkBankQuantum
+prove BankOnceBankRequest bkBankRequest
+prove BankOnceBankReset bkBankReset
+prove BankOnceBankRetire bkBankRetire
+prove BankOnceBankRotate bkBankRotate
+prove BankOnceBankSeed bkBankSeed
+prove BankOnceBankVolume bkBankVolume
+prove BankOnceBankVolumeClose bkBankVolumeClose
+prove BankOnceBase bkPure bkThen
+prove BankOnceBdDrain bkBdDrain
+prove BankOnceBdStart bkBdStart
+prove BankOnceBdStep bkBdStep
+prove BankOnceBdtCopy bkBdtCopy
+prove BankOnceBdtDispatch bkBdtDispatch
+prove BankOnceBdtLoad bkBdtLoad
+prove BankOnceBdtWrite bkBdtWrite
+prove BankOnceBeClose bkBeClose
+prove BankOnceBeEnd bkBeEnd
+prove BankOnceBhRequest bkBhRequest
+prove BankOnceBpAccount bkBpAccount
+prove BankOnceBpCycle bkBpCycle
+prove BankOnceBpFinish bkBpFinish
+prove BankOnceBpFlush bkBpFlush
+prove BankOnceBpPump bkBpPump
+prove BankOnceBqAction bkBqAction
+prove BankOnceBrNext bkBrNext
+prove BankOnceBrRetire bkBrRetire
+prove BankOnceBrRotate bkBrRotate
+prove BankOnceBsBurst bkBsBurst
+prove BankOnceBsClock bkBsClock
+prove BankOnceBsDebug bkBsDebug
+prove BankOnceBsExit bkBsExit
+prove BankOnceBsGet bkBsGet
+prove BankOnceBsPut bkBsPut
+prove BankOnceBsdSeed bkBsdSeed
+prove BankOnceBtInfo bkBtInfo
+prove BankOnceBtStatus bkBtStatus
+prove BankOnceBvClose bkBvClose
+prove BankOnceBvRelease bkBvRelease
+prove BankOnceBvcRun bkBvcRun
+prove BankOnceBwExchange bkBwExchange
+prove BankOnceBwReset bkBwReset
+prove BankOnceBzFinish bkBzFinish
+prove BankOnceBzPump bkBzPump
+prove BankOnceBzTurn bkBzTurn
+prove BankOnceCell bkBxGet bkBxPut
+prove BankOncePortBytes bkPortBytes
+prove BankOncePortClose bkPortClose
+prove BankOncePortCopy bkPortCopy
+prove BankOncePortCopy_again bkPortCopy_again
+prove BankOncePortCount bkPortCount
+prove BankOncePortCycle bkPortCycle
+prove BankOncePortEmit bkPortEmit
+prove BankOncePortEnd bkPortEnd
+prove BankOncePortFinish bkPortFinish
+prove BankOncePortFlush bkPortFlush
+prove BankOncePortInfo bkPortInfo
+prove BankOncePortPump bkPortPump
+prove BankOncePortPut bkPortPut
+prove BankOncePortRead bkPortRead
+prove BankOncePortSelect bkPortSelect
+prove BankOncePortStatus bkPortStatus
+prove BankOncePortTake bkPortTake
+prove BankOnceReqCopy bkReqCopy
+prove BankOnceSame bkSamePure bkSameThen bkSameTest bkUnrolls
+prove BankOnceTurnDrain bkTurnDrain
+prove BankOnceVolClose bkVolClose
+prove BankPairPortClose bkPairPortClose
+prove BankPairPortCycle bkPairPortCycle
+prove BankPairPortFinish bkPairPortFinish
+prove BankPairPortFlush bkPairPortFlush
+prove_model ModelOnceAction mdOnceAction
+prove_model ModelOnceBytes mdOnceBytes
+prove_model ModelOnceClose mdOnceClose
+prove_model ModelOnceCopy2 mdOnceCopy2
+prove_model ModelOnceCycle mdOnceCycle
+prove_model ModelOnceDrain mdOnceDrain
+prove_model ModelOnceEnded mdOnceEnded
+prove_model ModelOnceExit mdOnceExit
+prove_model ModelOnceFinish mdOnceFinish
+prove_model ModelOnceFlush mdOnceFlush
+prove_model ModelOnceInfo mdOnceInfo
+prove_model ModelOncePrim mdOnceEq mdOnceLt
+receipt ModelOncePrim mdOnceLoad
+receipt ModelOncePrim mdOnceSave
+receipt ModelOncePrim mdOnceCall
+receipt ModelOncePrim mdOnceDisk
+receipt ModelOncePrim mdOnceStop
+receipt ModelOncePrim mdOnceCopy
+receipt ModelOncePrim mdOnceMap
+receipt ModelOncePrim mdOnceSegs
+receipt ModelOncePrim mdOncePoint
+receipt ModelOncePrim mdOnceOne
+receipt ModelOncePrim mdOnceControl
+# Why the switch may not assume alike reads at every state offset.
+prove BankWordsAll bankWordsAll
+# The failed-word premises hold together where addition wraps.
+prove_model ModelFailedMask mwStore mwStart
+prove ModelFailedMask mwMaskNext mwOnesWrap mwOnesNoMask mwRead mwHidden
+prove_model ModelOncePump mdOncePump
+prove_model ModelOncePut mdOncePut
+prove_model ModelOnceRequest mdOnceRequest
+prove_model ModelOnceSeed mdOnceSeed
+prove_model ModelOnceTake mdOnceTake
+prove_model ModelOnceTurn mdOnceTurn
+prove ModelOnceWhole mdOnceWhole
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
-contract=40c57fac69fa4c76ff3e262343d0a36f1c3479f15c1aaf8ac25be3e4ab94ad43
+contract=4de0c8b81d59a6d670072ffbe753a65bf6f0d78291c8845469a3cd9702d60439
 profile=$(awk '$2=="src/BanksProfile.form" {print $1}' snapshot.sha256)
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
 [[ $profile =~ ^[0-9a-f]{64}$ && ${#modules[@]} == 48 ]] || fail 'bad profile'
@@ -256,7 +500,7 @@ awk '$1=="space" {print}' "${sources[@]/#/src/}" >spaces
 awk -v layout=src/BankStorage.form -f src/bank-quote.awk \
     {form-kernel,form-kernel.elf,seal,pack}.{hex,nm} spaces >src/BankLinked.form
 prove BankLinked biRun biBind biMap biBank biFork biSeal biPack biStandaloneSeal biStandalonePack \
-    biOrigins biRegions biSyscall biTrap biNeutral biChain biReturns biPolicy biSizes{0..10}
+    biOrigins biRegions biSyscall biTrap biNeutral biChain biReturns biLinks biPolicy biSizes{0..10}
 prove BankStorage bcSound bound{1..94} room{1..94}
 check_inputs
 sha256sum --check --strict --status products.sha256 || fail 'changed products'

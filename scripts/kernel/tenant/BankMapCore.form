@@ -1,0 +1,55 @@
+import PortWord
+
+def Plan_bankInstall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (vm ram limit top : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let start := lit 0x1ca000;
+  let guard := fun (next : R) (rc : V) => eq rc z next (ret z);
+  let upper := map vm (lit 0x3) z limit (sat top limit) (plus ram limit) (guard (ret one));
+  map vm one z start (lit 0x236000) (plus ram start) (guard upper)
+
+def Plan_bankReplace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R) (vm ram limit top : V) : R :=
+  let z := lit 0x0;
+  let remove := fun (id : V) (next : R) => map vm id z z z z (fun (rc : V) => eq rc z next (ret z));
+  remove (lit 0x1) (remove (lit 0x3) (install vm ram limit top ret))
+
+def Plan_bankMount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (separate : V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R) (state vm a b image limit top : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let split := lit 0x17f000;
+  let start := lit 0x1ca000;
+  let archive := lit 0x400000;
+  let bad := ret z;
+  let guard := fun (wanted : V) (next : R) (rc : V) => eq rc wanted next bad;
+  let publish := write64 (plus a start) (lit 0x30) one
+    (write64 state (lit 0x18) b (write64 state (lit 0x20) limit (write64 state (lit 0x28) top
+      (write64 state (lit 0x30) vm (write64 state (lit 0x10) a (ret one))))));
+  let private := install vm a limit top (guard one publish);
+  let shared := map vm two two archive (sat limit archive) image (guard z private);
+  let writable := map vm (lit 0x4) z split (lit 0x4b000) (plus a split) (guard z shared);
+  let boot := map vm z two z split a (guard z writable);
+  let vacant := read64 state (lit 0x10) (guard z boot);
+  let pair := fun (x y : V) (next : R) => separate x y top (guard one next);
+  let distinct := pair a b (pair a image (pair b image vacant));
+  let aligned := eq (band limit (lit 0xfff)) z distinct bad;
+  let sized := lt (lit 0x40400000) limit bad aligned;
+  lt (lit 0xc0000000) top bad (lt limit top (lt archive limit sized bad) bad)

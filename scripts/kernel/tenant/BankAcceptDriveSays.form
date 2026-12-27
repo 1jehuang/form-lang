@@ -1,0 +1,39 @@
+import BankAcceptTerms
+import BankAcceptSays
+import BankDriveFlow
+
+# The drive loop, run for any finite number of passes. Each pass starts from Inv: a pass is
+# repeated only on an interrupted or empty entry, which keeps Inv, or on answer zero, which restores it.
+theorem apDriveSays (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (write8 write16 write32 : TStore V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (get32 : V -> V -> TAction V S) (sys : V -> V -> V -> V -> V -> TAction V S) (handle : V -> V -> V -> V -> TAction V S)
+    (same : V -> V -> Prop) (equal : BSTest V S same eq) (Inv : S -> Prop) (G : V -> S -> Prop) (cpu run length clock : V)
+    (enter : forall (s : S), Inv s -> APSays V S (sys cpu (lit 0xae80) (lit 0x0) (lit 0x0) (lit 0x10)) s (fun (v : V) (t : S) => Inv t))
+    (reason : forall (s : S), Inv s -> APSays V S (get32 run (lit 0x8)) s (fun (v : V) (t : S) => Inv t))
+    (pass : forall (s : S), Inv s -> APSays V S (handle cpu run length clock) s (fun (v : V) (t : S) => APWith (same v (lit 0x0) -> Inv t) (PortNot (same v (lit 0x0)) -> G v t)))
+    (bad : forall (s : S), Inv s -> G (lit 0x101) s) :
+    forall (s : S), Inv s -> APSays V S (bsLoop V S (fun (again : BSDriver V S) (cpu run length clock : V) => Plan_bankDrive_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 (fun (p off : V) => tThen V S (get32 p off)) (fun (p off : V) => tThen V S (bxGet V S plus view p off)) write8 write16 write32 (fun (p off v : V) (r : TAction V S) => tThen V S (bxPut V S plus poke p off v) (fun (i : V) => r)) (fun (a b c d e : V) => tThen V S (sys a b c d e)) (fun (a b c d : V) => tThen V S (handle a b c d)) again cpu run length clock) cpu run length clock) s G :=
+  let step := (fun (again : BSDriver V S) (cpu run length clock : V) => Plan_bankDrive_again V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 (fun (p off : V) => tThen V S (get32 p off)) (fun (p off : V) => tThen V S (bxGet V S plus view p off)) write8 write16 write32 (fun (p off v : V) (r : TAction V S) => tThen V S (bxPut V S plus poke p off v) (fun (i : V) => r)) (fun (a b c d e : V) => tThen V S (sys a b c d e)) (fun (a b c d : V) => tThen V S (handle a b c d)) again cpu run length clock);
+  let I := fun (f : BSDriver V S) => forall (s : S), Inv s -> APSays V S (f cpu run length clock) s G;
+  let base := fun (s : S) (i : Inv s) (P : V -> S -> Prop) (r : forall (Z : Prop), Z) (Z : Prop) (use : forall (v : V) (t : S), G v t -> P v t -> Z) => r Z;
+  let next := fun (f : BSDriver V S) (h : I f) (s : S) (i : Inv s) =>
+    let retry := f cpu run length clock;
+    let stop := tPure V S (lit 0x101);
+    let no := fun (t : S) (j : Inv t) => apSaysPure V S (lit 0x101) t G (bad t j);
+    let event := tThen V S (handle cpu run length clock) (fun (rc : V) => eq rc (lit 0x0) retry (tPure V S rc));
+    let evented := fun (t : S) (j : Inv t) => apSaysThen V S (handle cpu run length clock) (fun (rc : V) => eq rc (lit 0x0) retry (tPure V S rc)) t (fun (v : V) (t : S) => APWith (same v (lit 0x0) -> Inv t) (PortNot (same v (lit 0x0)) -> G v t)) G (pass t j)
+      (fun (rc : V) (u : S) (w : APWith (same rc (lit 0x0) -> Inv u) (PortNot (same rc (lit 0x0)) -> G rc u)) =>
+        w (APSays V S (eq rc (lit 0x0) retry (tPure V S rc)) u G) (fun (yes : same rc (lit 0x0) -> Inv u) (other : PortNot (same rc (lit 0x0)) -> G rc u) =>
+          equal (fun (r : TAction V S) => APSays V S r u G) rc (lit 0x0) retry (tPure V S rc) (fun (z : same rc (lit 0x0)) => h u (yes z)) (fun (z : PortNot (same rc (lit 0x0))) => apSaysPure V S rc u G (other z))));
+    let look := fun (rc : V) => eq rc (lit 0xa) retry (eq rc (lit 0x2) event stop);
+    let dispatch := tThen V S (get32 run (lit 0x8)) look;
+    let looked := fun (t : S) (j : Inv t) => apSaysThen V S (get32 run (lit 0x8)) look t (fun (v : V) (t : S) => Inv t) G (reason t j) (fun (rc : V) (u : S) (k : Inv u) =>
+      equal (fun (r : TAction V S) => APSays V S r u G) rc (lit 0xa) retry (eq rc (lit 0x2) event stop) (fun (z : same rc (lit 0xa)) => h u k) (fun (z : PortNot (same rc (lit 0xa))) =>
+        equal (fun (r : TAction V S) => APSays V S r u G) rc (lit 0x2) event stop (fun (y : same rc (lit 0x2)) => evented u k) (fun (y : PortNot (same rc (lit 0x2))) => no u k)));
+    let after := fun (rc : V) => eq rc (lit 0xfffffffffffffffc) retry (eq rc (lit 0xfffffffffffffff5) retry (eq rc (lit 0x0) dispatch stop));
+    apSaysThen V S (sys cpu (lit 0xae80) (lit 0x0) (lit 0x0) (lit 0x10)) after s (fun (v : V) (t : S) => Inv t) G (enter s i) (fun (rc : V) (u : S) (k : Inv u) =>
+      equal (fun (r : TAction V S) => APSays V S r u G) rc (lit 0xfffffffffffffffc) retry (eq rc (lit 0xfffffffffffffff5) retry (eq rc (lit 0x0) dispatch stop)) (fun (z : same rc (lit 0xfffffffffffffffc)) => h u k) (fun (z : PortNot (same rc (lit 0xfffffffffffffffc))) =>
+        equal (fun (r : TAction V S) => APSays V S r u G) rc (lit 0xfffffffffffffff5) retry (eq rc (lit 0x0) dispatch stop) (fun (y : same rc (lit 0xfffffffffffffff5)) => h u k) (fun (y : PortNot (same rc (lit 0xfffffffffffffff5))) =>
+          equal (fun (r : TAction V S) => APSays V S r u G) rc (lit 0x0) dispatch stop (fun (x : same rc (lit 0x0)) => looked u k) (fun (x : PortNot (same rc (lit 0x0))) => no u k))));
+  fun (s : S) (i : Inv s) (P : V -> S -> Prop) (r : bsLoop V S step cpu run length clock s P) (Z : Prop) (use : forall (v : V) (t : S), G v t -> P v t -> Z) =>
+    r Z (fun (f : BSDriver V S) (n : BSFinite V S step (bsEmpty V S) f) (q : f cpu run length clock s P) => n I base next s i P q Z use)

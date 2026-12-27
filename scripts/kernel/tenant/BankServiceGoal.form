@@ -29,10 +29,10 @@ def BSExitInputs (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V
     (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
     (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) (held : V -> S -> Prop) : Prop :=
   BSExitLoads V S lit plus sat band shl get8 get16 get32 get64 put8 put64 state selector run length clock p i same less meta own
     (forall (cmd : V), BSBurstInputs V S lit sat get64 pump rotate data seed state cpu run cmd left right watch p i
-      same less turn meta own peer)
+      same less turn meta own peer (held cmd))
 
 def BSEnvironment (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> V)
     (get8 get16 get32 get64 : V -> V -> TAction V S) (put8 put64 : V -> V -> V -> TAction V S)
@@ -40,11 +40,35 @@ def BSEnvironment (V S : Type1) (lit : W64 -> V) (plus sat band shl : V -> V -> 
     (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
     (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) (held : V -> S -> Prop) : Prop :=
   BSWorld V S lit plus get32 call cpu run length p i same less turn meta own
     (fun (q j : V) => BSExitInputs V S lit plus sat band shl
         get8 get16 get32 get64 put8 put64 pump rotate data seed state selector cpu run length clock
-        left right watch q j same less turn meta own peer)
+        left right watch q j same less turn meta own peer held)
+
+# Every real KVM exit pairs an issued command with held. One run alone, and only
+# after a successful call: a stale record beside a consumed mailbox is allowed.
+def BSExits (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get8 get16 get32 get64 : V -> V -> TAction V S) (call : V -> V -> V -> V -> V -> TAction V S)
+    (cpu run p i : V) (same next : V -> V -> Prop) (ready : V -> V -> S -> S -> Prop) (held : V -> S -> Prop) : Prop :=
+  let note := fun (s : S) => BSNote V S s (fun (rc : V) (a : S) => same rc (lit bsZero) ->
+    BSFresh V S lit plus get8 get16 get32 get64 run same held a) (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen));
+  forall (q j : V), BSReach V same next (lit bsZero) (lit bsOne) p i q j -> forall (s t : S), ready q j s t -> BSAnd (note s) (note t)
+
+# A fact about each run alone that holds at the start of every pass, beside the relation
+# between the runs. It may be false in the middle of a turn: only a handler that answers
+# zero has to restore it, and only when the pass began with it and a held command.
+def BSLast (V S : Type1) (meta : V -> V -> S -> S -> Prop) (serve : S -> Prop) (q j : V) : S -> S -> Prop := BSHeld S (meta q j) serve
+
+def BSLasts (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get8 get16 get32 get64 : V -> V -> TAction V S) (call : V -> V -> V -> V -> V -> TAction V S)
+    (cpu run p i : V) (same next : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (held : V -> S -> Prop) (serve : S -> Prop) (op : TAction V S) : Prop :=
+  let note := fun (s : S) => BSNote V S s (fun (rc : V) (a : S) => same rc (lit bsZero) -> serve a) op;
+  let issued := BSIssued V S lit plus get8 get16 get32 get64 run same held;
+  BSAnd (forall (s : S), serve s -> BSNote V S s (fun (rc : V) => serve) (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
+    (forall (q j : V), BSReach V same next (lit bsZero) (lit bsOne) p i q j -> forall (s t : S),
+      BSReady V S (BSLast V S meta serve) own q j s t -> BSAnd (issued s) (issued t) -> BSAnd (note s) (note t))
 
 def BSChecked (V S : Type1) (pre : S -> S -> Prop) (post : V -> S -> S -> Prop) (op : TAction V S) : Prop :=
   BSAnd (BSRun V S pre post op) (BSTwoRun V S pre post op)
@@ -71,7 +95,7 @@ def BankServiceSpec : Prop :=
     (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
     (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop),
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) (held : V -> S -> Prop) (serve : S -> Prop),
     let handle := bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
       put8 put64 write16 write32 pump rotate data seed state selector;
     let entry := bsEntry V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
@@ -83,6 +107,9 @@ def BankServiceSpec : Prop :=
     BSTest V S same eq -> BSTest V S less lt -> PortNot (same (lit bsBad) (lit bsZero)) ->
     TReflexive S peer -> (forall (a b c : S), own a b -> own a c -> own b c) ->
     BSEnvironment V S lit plus sat band shl get8 get16 get32 get64 put8 put64 call pump rotate data seed
-      state selector cpu run length clock left right watch p i same less turn meta own peer ->
+      state selector cpu run length clock left right watch p i same less turn meta own peer held ->
+    BSStills V S get8 -> BSStills V S get16 -> BSStills V S get32 -> BSStills V S get64 ->
+    BSExits V S lit plus get8 get16 get32 get64 call cpu run p i same (BSNext V less turn (lit bsOne)) (BSReady V S (BSLast V S meta serve) own) held ->
+    BSLasts V S lit plus get8 get16 get32 get64 call cpu run p i same (BSNext V less turn (lit bsOne)) meta own held serve (handle cpu run length clock) ->
     BSCertificate V S entry step same (BSNext V less turn (lit bsOne)) (lit bsZero) (lit bsOne)
-      (BSReady V S meta own) own p i cpu run length clock
+      (BSReady V S (BSLast V S meta serve) own) own p i cpu run length clock

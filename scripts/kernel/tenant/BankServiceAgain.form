@@ -1,3 +1,4 @@
+import BankServiceHeld
 import BankServiceGoal
 import BankServiceFinite
 import BankServicePlan
@@ -67,7 +68,12 @@ theorem bsAgainPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
       (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
     (reason : forall (rc : V), same rc (lit bsZero) ->
       BSRead V S (BSReady V S meta own q j) (get32 run (lit bsEight)))
-    (service : forall (n : V), same n (lit bsTwo) -> BSRun V S (BSReady V S meta own q j)
+    (fresh issued : S -> Prop) (still : BSStill V S (get32 run (lit bsEight)))
+    (open : forall (s : S), fresh s -> forall (n : V), BSSaw V S (get32 run (lit bsEight)) n s -> same n (lit bsTwo) -> issued s)
+    (exits : forall (s t : S), BSReady V S meta own q j s t ->
+      let note := fun (a : S) => BSNote V S a (fun (rc : V) (b : S) => same rc (lit bsZero) -> fresh b) (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen));
+      BSAnd (note s) (note t))
+    (service : forall (n : V), same n (lit bsTwo) -> BSRun V S (BSHeld S (BSReady V S meta own q j) issued)
       (BSEvent V S same next (lit bsZero) (lit bsOne) (BSReady V S meta own) own q j)
       (handle cpu run length clock)) :
     BSPair V S (BSReady V S meta own q j) post
@@ -87,7 +93,14 @@ theorem bsAgainPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
   let ready := BSReady V S meta own;
   let pre := ready q j;
   let event := BSEvent V S same next z one ready own q j;
-  let answer := BSKernel V S same z intr retry pre own;
+  let kernel := BSKernel V S same z intr retry pre own;
+  let new := fun (rc : V) (s : S) => same rc z -> fresh s;
+  let answer := fun (rc : V) => BSHeld S (kernel rc) (new rc);
+  let old := fun (rc : V) (s t : S) (h : answer rc s t) => bsHeldPre S (kernel rc) (new rc) s t h;
+  let page := get32 run (lit bsEight);
+  let with := BSHeld S pre fresh;
+  let saw := fun (n : V) => BSBoth S fresh (BSSaw V S page n);
+  let known := fun (n : V) => BSHeld S pre (saw n);
   let close := bsStopAt V S same z own post stop;
   let denied := close pre (lit bsBad) badCode (fun (s t : S) (h : pre s t) =>
     h (own s t) (fun (valid : meta q j s t) (view : own s t) => view));
@@ -102,35 +115,43 @@ theorem bsAgainPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (fun (no : PortNot (same rc z)) => close (event rc) rc no (fun (s t : S) (h : event rc s t) =>
       h (own s t) (fun (view : own s t) (live : same rc z -> BSAdvance V S same next z one ready q j s t) => view)));
   let inspect := fun (k : R) (n : V) => eq n irq k (eq n io (handleIO k) bad);
-  let dispatch := fun (n : V) => choose pre post n irq l (eq n io (handleIO l) bad) r (eq n io (handleIO r) bad)
-    (fun (pause : same n irq) => go) (fun (other : PortNot (same n irq)) =>
-      choose pre post n io (handleIO l) bad (handleIO r) bad
-        (fun (yes : same n io) => bsThen V S pre event post (handle cpu run length clock) (code l) (code r)
-          (service n yes) accepted) (fun (no : PortNot (same n io)) => denied));
-  let page := get32 run (lit bsEight);
+  let drop := fun (n : V) (op : R) (ok : BSRun V S pre post op) => bsHeldRun V S pre (saw n) post op ok;
+  let dispatch := fun (n : V) => choose (known n) post n irq l (eq n io (handleIO l) bad) r (eq n io (handleIO r) bad)
+    (fun (pause : same n irq) => bsNarrow V S (known n) pre post l r (bsHeldPre S pre (saw n)) go) (fun (other : PortNot (same n irq)) =>
+      choose (known n) post n io (handleIO l) bad (handleIO r) bad
+        (fun (yes : same n io) => bsThen V S (known n) event post (handle cpu run length clock) (code l) (code r)
+          (bsHeldWeak V S (known n) (BSHeld S pre issued) event (handle cpu run length clock)
+            (bsHeldMap S pre (saw n) issued (fun (s : S) (x : saw n s) => x (issued s) (fun (f : fresh s) (v : BSSaw V S page n s) => open s f n v yes)))
+            (service n yes)) accepted) (fun (no : PortNot (same n io)) => drop n bad denied));
   let read := fun (k : R) => tThen V S page (inspect k);
   let narrow := fun (rc : V) => bsNarrow V S (answer rc) pre post;
-  let inspectOK := fun (rc : V) (ok : same rc z) => narrow rc (read l) (read r)
-    (fun (s t : S) (h : answer rc s t) => h (pre s t)
+  let inspectOK := fun (rc : V) (ok : same rc z) => bsNarrow V S (answer rc) with post (read l) (read r)
+    (fun (s t : S) (h : answer rc s t) => bsAnd (pre s t) (BSAnd (fresh s) (fresh t)) (old rc s t h (pre s t)
       (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
         (success : same rc z -> pre s t) => success ok))
-    (bsThen V S pre (fun (v : V) => pre) post page (inspect l) (inspect r) (reason rc ok) dispatch);
+      (bsSnd (kernel rc s t) (BSAnd (new rc s) (new rc t)) h (BSAnd (fresh s) (fresh t)) (fun (a : new rc s) (b : new rc t) => bsAnd (fresh s) (fresh t) (a ok) (b ok))))
+    (bsThen V S with known post page (inspect l) (inspect r) (bsStillSaw V S pre fresh page still (reason rc ok)) dispatch);
   let interrupted := fun (rc : V) (ok : same rc intr) => narrow rc l r
-    (fun (s t : S) (h : answer rc s t) => h (pre s t)
+    (fun (s t : S) (h : answer rc s t) => old rc s t h (pre s t)
       (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
         (success : same rc z -> pre s t) => a ok)) go;
   let later := fun (rc : V) (ok : same rc retry) => narrow rc l r
-    (fun (s t : S) (h : answer rc s t) => h (pre s t)
+    (fun (s t : S) (h : answer rc s t) => old rc s t h (pre s t)
       (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
         (success : same rc z -> pre s t) => b ok)) go;
   let fatal := fun (rc : V) (failed : PortNot (same rc z)) => close (answer rc) (lit bsBad) badCode
-    (fun (s t : S) (h : answer rc s t) => h (own s t)
+    (fun (s t : S) (h : answer rc s t) => old rc s t h (own s t)
       (fun (view : own s t) (a : same rc intr -> pre s t) (b : same rc retry -> pre s t)
         (success : same rc z -> pre s t) => view));
   let good := fun (k : R) (rc : V) => eq rc z (read k) bad;
   let pause := fun (k : R) (rc : V) => eq rc retry k (good k rc);
   let check := fun (k : R) (rc : V) => eq rc intr k (pause k rc);
-  bsThen V S pre answer post (call cpu (lit 0xae80) z z (lit bsSixteen)) (check l) (check r) hardware
+  let kvm := call cpu (lit 0xae80) z z (lit bsSixteen);
+  let paired := fun (s t : S) (h : pre s t) (A B : V -> S -> Prop) (la : kvm s A) (rb : kvm t B) (Z : Prop)
+    (use : forall (w : V) (x y : S), answer w x y -> A w x -> B w y -> Z) =>
+    exits s t h Z (fun (a : BSNote V S s new kvm) (b : BSNote V S t new kvm) =>
+      bsNoteRun V S pre kernel new kvm hardware s t h a b A B la rb Z use);
+  bsThen V S pre answer post kvm (check l) (check r) paired
     (fun (rc : V) => choose (answer rc) post rc intr l (pause l rc) r (pause r rc) (interrupted rc)
       (fun (notIntr : PortNot (same rc intr)) => choose (answer rc) post rc retry l (good l rc) r (good r rc) (later rc)
         (fun (notRetry : PortNot (same rc retry)) => choose (answer rc) post rc z (read l) bad (read r) bad

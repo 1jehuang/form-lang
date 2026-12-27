@@ -1,0 +1,46 @@
+import BankServicePhase
+
+# Facts about each run alone, carried beside the relation between the runs.
+# A send command is only meaningful together with the mailbox it was issued
+# for, and that pairing holds after a KVM exit, not in every ready state.
+
+def BSBoth (S : Type1) (h k : S -> Prop) (s : S) : Prop := BSAnd (h s) (k s)
+
+# The load op returns v in state s and leaves s alone.
+def BSSaw (V S : Type1) (op : TAction V S) (v : V) (s : S) : Prop := TObserved V S op s v s
+
+def BSStill (V S : Type1) (op : TAction V S) : Prop :=
+  forall (s : S) (P : V -> S -> Prop), op s P -> forall (Z : Prop), (forall (v : V), BSSaw V S op v s -> Z) -> Z
+
+def BSStills (V S : Type1) (get : V -> V -> TAction V S) : Prop := forall (p off : V), BSStill V S (get p off)
+
+# One run of op that starts in s establishes f of its result.
+def BSNote (V S : Type1) (s : S) (f : V -> S -> Prop) (op : TAction V S) : Prop :=
+  forall (P : V -> S -> Prop), op s P -> op s (fun (v : V) (t : S) => BSAnd (f v t) (P v t))
+
+# Every completed run of op from a state with h ends in one with h.
+def BSKeep (V S : Type1) (h : S -> Prop) (op : TAction V S) : Prop :=
+  forall (s : S), h s -> forall (u : V) (a : S), TObserved V S op s u a -> h a
+
+# The command in the exit record of s satisfies held. The clauses are the ones
+# bankExit itself tests before it treats the word as a command.
+def BSIssued (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (run : V) (same : V -> V -> Prop) (held : V -> S -> Prop) (s : S) : Prop :=
+  forall (o w d g cmd : V), BSSaw V S (get64 run (lit 0x28)) o s -> BSSaw V S (get8 run (lit 0x21)) w s ->
+    BSSaw V S (get8 run (lit 0x20)) d s -> BSSaw V S (get16 run (lit 0x22)) g s ->
+    same g (lit 0xe8) -> same d (lit bsOne) -> same w (lit bsFour) ->
+    BSSaw V S (get32 (plus run o) (lit bsZero)) cmd s -> held cmd s
+
+# The same, but only when the exit was for port IO.
+def BSFresh (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S)
+    (run : V) (same : V -> V -> Prop) (held : V -> S -> Prop) (s : S) : Prop :=
+  forall (n : V), BSSaw V S (get32 run (lit bsEight)) n s -> same n (lit bsTwo) ->
+    BSIssued V S lit plus get8 get16 get32 get64 run same held s
+
+theorem bxStills (V S : Type1) (plus : V -> V -> V) (view : S -> V -> V) :
+    BSStills V S (fun (a off : V) (s : S) (P : V -> S -> Prop) => P (view s (plus a off)) s) :=
+  fun (a off : V) (s : S) (P : V -> S -> Prop) (l : P (view s (plus a off)) s) (Z : Prop)
+    (use : forall (v : V), BSSaw V S (fun (s1 : S) (P1 : V -> S -> Prop) => P1 (view s1 (plus a off)) s1) v s -> Z) =>
+    use (view s (plus a off)) (fun (Y : Prop) (k : (forall (T : V -> S -> Prop), T (view s (plus a off)) s -> T (view s (plus a off)) s) ->
+      (forall (T : V -> S -> Prop), T (view s (plus a off)) s -> T (view s (plus a off)) s) -> Y) =>
+      k (fun (T : V -> S -> Prop) (x : T (view s (plus a off)) s) => x) (fun (T : V -> S -> Prop) (x : T (view s (plus a off)) s) => x))

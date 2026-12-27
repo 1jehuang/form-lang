@@ -1,0 +1,70 @@
+import SystemSettlement
+import SystemDependencyLaws
+import NatArith
+
+def SdFixed (x y : SdTrace) : Prop := sdSettled x -> Eq SdTrace y x
+
+theorem sdFixedPick (x y : SdTrace) (hx : SdFixed x y) : forall (b : Bit),
+    SdFixed (pick SdTrace b x sdLocal) (pick SdTrace b y sdLocal) :=
+  bitInd (fun (b : Bit) => SdFixed (pick SdTrace b x sdLocal) (pick SdTrace b y sdLocal)) hx
+    (fun (h : sdSettled sdLocal) => eq_refl sdLocal)
+
+theorem sdFixedNode (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat)
+    (x y u v : SdTrace) (hx : SdFixed x u) (hy : SdFixed y v) :
+    SdFixed (sdNode c b t a k x y) (sdNode c b t a k u v) :=
+  fun (h : sdSettled (sdNode c b t a k x y)) =>
+    let node := sdNode c b t a k;
+    add_eq_zero (sdCuts y) (add zero (sdCuts x)) h (Eq SdTrace (node u v) (node x y))
+      (fun (sy : sdSettled y) (sx : Eq Nat (add zero (sdCuts x)) zero) =>
+        @eq_trans SdTrace (node u v) (node u y) (node x y)
+          (@eq_congr SdTrace SdTrace v y (node u) (hy sy))
+          (@eq_congr SdTrace SdTrace u x (fun (z : SdTrace) => node z y)
+            (hx (@eq_trans Nat (sdCuts x) (add zero (sdCuts x)) zero
+              (@eq_symm Nat (add zero (sdCuts x)) (sdCuts x) (zero_add (sdCuts x))) sx))))
+
+theorem sdFixedWalk (plan : SdPlan) (r s : SdExpand) (ih : forall (w : SdWitness), SdFixed (r w) (s w)) (code : SxCode) :
+    forall (h : SpHistory), SdFixed (sdWalk plan r code h) (sdWalk plan s code h) :=
+  sdHistInd (fun (h : SpHistory) => SdFixed (sdWalk plan r code h) (sdWalk plan s code h))
+    (fun (c : SpConfig) (p : sdSettled (sdEnd c)) => eq_refl (sdEnd c))
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
+      (tail : SdFixed (sdWalk plan r code h) (sdWalk plan s code h)) =>
+      let w := plan code c b t a k h;
+      let out := sdOutside code c b;
+      sdFixedNode c b t a k (pick SdTrace out (r w) sdLocal) (sdWalk plan r code h)
+        (pick SdTrace out (s w) sdLocal) (sdWalk plan s code h) (sdFixedPick (r w) (s w) (ih w) out) tail)
+
+def sdWitnessInd : forall (C : SdWitness -> Prop),
+  (forall (id : Nat) (args : NList), C (sdWorld id args)) ->
+  (forall (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig), C (sdLower code ip p raw irq env n c)) -> forall (w : SdWitness), C w := %rec
+
+def SdFixedDepth (plan : SdPlan) (d : Nat) : Prop := forall (w : SdWitness),
+  SdFixed (sdExpand plan d w) (sdExpand plan (succ d) w)
+
+theorem sdStable (plan : SdPlan) (d : Nat) (w : SdWitness) : sdSettled (sdExpand plan d w) ->
+    Eq SdTrace (sdExpand plan (succ d) w) (sdExpand plan d w) :=
+  natInd (SdFixedDepth plan)
+    (fun (z : SdWitness) (h : sdSettled (sdCut z)) => succ_ne_zero zero (Eq SdTrace (sdExpand plan one z) (sdCut z)) h)
+    (fun (i : Nat) (ih : SdFixedDepth plan i) =>
+      sdWitnessInd (fun (z : SdWitness) => SdFixed (sdExpand plan (succ i) z) (sdExpand plan (succ (succ i)) z))
+        (fun (id : Nat) (args : NList) (h : sdSettled (sdLeaf id args)) => eq_refl (sdLeaf id args))
+        (fun (code : SxCode) (ip : SpMap) (p : SxPermit) (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (n : Nat) (c : SpConfig) =>
+          sdFixedWalk plan (sdExpand plan i) (sdExpand plan (succ i)) ih code (spRun (sxMachine code ip p raw irq env) n c))) d w
+
+# One visit per machine. The supplied raw result identifies the layer by k.
+# No interrupts, identity IPs, unrestricted accesses and initially zero maps.
+def sdDemoMachine (layer : Nat) : SdWitness :=
+  let blank := fun (i : Nat) => zero;
+  let state := spstate blank blank blank;
+  sdLower (fun (i : Nat) => sxBoundary me_i nil) (fun (i : Nat) => i)
+    (fun (c : SpConfig) (b : Bit) (x n : Nat) => yes)
+    (fun (c : SpConfig) (t : MeTag) (a : NList) => spresult state layer zero no no no)
+    (fun (c : SpConfig) => no) (fun (c : SpConfig) => spIdle) one (spconfig zero nil state no no)
+def sdDemoPlan : SdPlan := fun (code : SxCode) (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) =>
+  pick SdWitness (isZero k) (sdDemoMachine one) (sdWorld k a)
+def sdDemo (d : Nat) : SdTrace := sdExpand sdDemoPlan d (sdDemoMachine zero)
+theorem sdDemoPending : Eq Nat (sdCuts (sdDemo two)) one := eq_refl one
+theorem sdDemoClosed : sdSettled (sdDemo three) := eq_refl zero
+theorem sdDemoLeaf : Eq Nat (sdLeaves (sdDemo three)) one := eq_refl one
+# Visits cost 1 and 2, world costs 4.
+theorem sdDemoCharge : Eq Nat (sdCharge (fun (t : MeTag) (k : Nat) => succ k)
+    (fun (id : Nat) (a : NList) => four) (sdDemo three) sdDemoClosed) seven := eq_refl seven

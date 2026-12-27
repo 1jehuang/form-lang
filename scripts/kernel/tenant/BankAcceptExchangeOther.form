@@ -1,0 +1,49 @@
+import BankAcceptTerms
+import BankCpuFlow
+import BankAcceptSays
+
+# An exchange that answers one has made the other account current. K survives it.
+theorem apExchangeOther (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (write8 write16 write32 : TStore V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (same less : V -> V -> Prop) (equal : BSTest V S same eq) (law : BXPoke V S view poke)
+    (stop : V -> V -> V -> TAction V S) (replace segments : V -> V -> V -> V -> TAction V S)
+    (s regs segA segB cpu run owner : V) (m : S) (K : S -> Prop) (start : K m) (zero1 : PortNot (same (lit 0x0) (lit 0x1)))
+    (keepO : forall (v : V) (t : S), K t -> K (poke (plus s (lit 0x8)) v t))
+    (keep_stop : forall (t : S), K t -> APSays V S (stop cpu run regs) t (fun (v : V) (u : S) => K u))
+    (keep_toB : forall (t : S), K t -> APSays V S (replace (view t (plus s (lit 0x30))) (view t (plus s (lit 0x18))) (view t (plus s (lit 0x20))) (view t (plus s (lit 0x28)))) t (fun (v : V) (u : S) => K u))
+    (keep_toA : forall (t : S), K t -> APSays V S (replace (view t (plus s (lit 0x30))) (view t (plus s (lit 0x10))) (view t (plus s (lit 0x20))) (view t (plus s (lit 0x28)))) t (fun (v : V) (u : S) => K u))
+    (keep_segB : forall (t : S), K t -> APSays V S (segments cpu regs segA segB) t (fun (v : V) (u : S) => K u))
+    (keep_segA : forall (t : S), K t -> APSays V S (segments cpu regs segB segA) t (fun (v : V) (u : S) => K u)) :
+    APSays V S (Plan_bankExchange V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (p off : V) => tThen V S (bxGet V S plus view p off)) write8 write16 write32 (fun (p off v : V) (r : TAction V S) => tThen V S (bxPut V S plus poke p off v) (fun (i : V) => r)) (fun (a b c : V) (j : V -> TAction V S) => tThen V S (stop a b c) j) (fun (a b c d : V) (j : V -> TAction V S) => tThen V S (replace a b c d) j) (fun (a b c d : V) (j : V -> TAction V S) => tThen V S (segments a b c d) j) s regs segA segB cpu run owner) m
+      (fun (v : V) (t : S) => APWith (K t) (same v (lit 0x1) -> APOther V lit same owner (view t (plus s (lit 0x8))))) :=
+  let R := TAction V S;
+  let ow := (plus s (lit 0x8));
+  let G := fun (v : V) (t : S) => APWith (K t) (same v (lit 0x1) -> APOther V lit same owner (view t ow));
+  let At := fun (t : S) (r : R) => APSays V S r t G;
+  let KA := fun (v : V) (u : S) => K u;
+  let bad := tPure V S (lit 0x0);
+  let badOk := fun (t : S) (k : K t) => apSaysPure V S (lit 0x0) t G (fun (Z : Prop) (use : K t -> (same (lit 0x0) (lit 0x1) -> APOther V lit same owner (view t ow)) -> Z) => use k (fun (h : same (lit 0x0) (lit 0x1)) => zero1 h (APOther V lit same owner (view t ow))));
+  let publish := fun (n : V) (t : S) (P : V -> S -> Prop) => P (lit 0x1) (poke ow n t);
+  let publishOk := fun (n : V) (t : S) (k : K t) (o : APOther V lit same owner n) => apSaysPure V S (lit 0x1) (poke ow n t) G
+      (fun (Z : Prop) (use : K (poke ow n t) -> (same (lit 0x1) (lit 0x1) -> APOther V lit same owner (view (poke ow n t) ow)) -> Z) => use (keepO n t k)
+        (fun (h : same (lit 0x1) (lit 0x1)) => law ow n t ow (fun (q : V) => APOther V lit same owner q) (fun (e : BSIdent V ow ow) => o) (fun (e : PortNot (BSIdent V ow ow)) => e (bsSame V ow) (APOther V lit same owner (view t ow)))));
+  let segK := fun (n v : V) => eq v (lit 0x0) (publish n) bad;
+  let segOk := fun (a b n : V) (sg : forall (t : S), K t -> APSays V S (segments cpu regs a b) t KA) (o : APOther V lit same owner n) (t : S) (k : K t) => apSaysThen V S (segments cpu regs a b) (segK n) t KA G (sg t k)
+      (fun (v : V) (u : S) (ku : K u) => equal (At u) v (lit 0x0) (publish n) bad (fun (h : same v (lit 0x0)) => publishOk n u ku o) (fun (h : PortNot (same v (lit 0x0))) => badOk u ku));
+  let repK := fun (a b n v : V) => eq v (lit 0x1) (tThen V S (segments cpu regs a b) (segK n)) bad;
+  let swOk := fun (slot a b n vm limit top : V) (sg : forall (t : S), K t -> APSays V S (segments cpu regs a b) t KA) (o : APOther V lit same owner n) (t : S) (rp : APSays V S (replace vm (view t (plus s slot)) limit top) t KA) (k : K t) => apSaysThen V S (replace vm (view t (plus s slot)) limit top) (repK a b n) t KA G rp
+      (fun (v : V) (u : S) (ku : K u) => equal (At u) v (lit 0x1) (tThen V S (segments cpu regs a b) (segK n)) bad (fun (h : same v (lit 0x1)) => segOk a b n sg o u ku) (fun (h : PortNot (same v (lit 0x1))) => badOk u ku));
+  let sw := fun (slot a b n vm limit top : V) (t : S) (P : V -> S -> Prop) => tThen V S (replace vm (view t (plus s slot)) limit top) (repK a b n) t P;
+  let choose := fun (vm limit top : V) => eq owner (lit 0x0) (sw (lit 0x18) segA segB (lit 0x1) vm limit top) (eq owner (lit 0x1) (sw (lit 0x10) segB segA (lit 0x0) vm limit top) bad);
+  let toB := fun (h : same owner (lit 0x0)) (Z : Prop) (x : same owner (lit 0x0) -> BSIdent V (lit 0x1) (lit 0x1) -> Z) (y : same owner (lit 0x1) -> BSIdent V (lit 0x0) (lit 0x1) -> Z) => x h (bsSame V (lit 0x1));
+  let toA := fun (h : same owner (lit 0x1)) (Z : Prop) (x : same owner (lit 0x0) -> BSIdent V (lit 0x1) (lit 0x0) -> Z) (y : same owner (lit 0x1) -> BSIdent V (lit 0x0) (lit 0x0) -> Z) => y h (bsSame V (lit 0x0));
+  let chooseOk := fun (vm limit top : V) (t : S) (rb : APSays V S (replace vm (view t (plus s (lit 0x18))) limit top) t KA) (ra : APSays V S (replace vm (view t (plus s (lit 0x10))) limit top) t KA) (k : K t) => equal (At t) owner (lit 0x0) (sw (lit 0x18) segA segB (lit 0x1) vm limit top) (eq owner (lit 0x1) (sw (lit 0x10) segB segA (lit 0x0) vm limit top) bad)
+      (fun (h : same owner (lit 0x0)) => swOk (lit 0x18) segA segB (lit 0x1) vm limit top keep_segB (toB h) t rb k)
+      (fun (g : PortNot (same owner (lit 0x0))) => equal (At t) owner (lit 0x1) (sw (lit 0x10) segB segA (lit 0x0) vm limit top) bad (fun (h : same owner (lit 0x1)) => swOk (lit 0x10) segB segA (lit 0x0) vm limit top keep_segA (toA h) t ra k) (fun (h : PortNot (same owner (lit 0x1))) => badOk t k));
+  let load := fun (t : S) (P : V -> S -> Prop) => choose (view t (plus s (lit 0x30))) (view t (plus s (lit 0x20))) (view t (plus s (lit 0x28))) t P;
+  let loadOk := fun (t : S) (k : K t) => chooseOk (view t (plus s (lit 0x30))) (view t (plus s (lit 0x20))) (view t (plus s (lit 0x28))) t (keep_toB t k) (keep_toA t k) k;
+  let root := fun (t : S) (P : V -> S -> Prop) => eq (view t (plus regs (lit 0xf0))) (lit 0x181000) load bad t P;
+  let rootOk := fun (t : S) (k : K t) => equal (At t) (view t (plus regs (lit 0xf0))) (lit 0x181000) load bad (fun (h : same (view t (plus regs (lit 0xf0))) (lit 0x181000)) => loadOk t k) (fun (h : PortNot (same (view t (plus regs (lit 0xf0))) (lit 0x181000))) => badOk t k);
+  let stopK := fun (v : V) => eq v (lit 0x1) root bad;
+  apSaysThen V S (stop cpu run regs) stopK m KA G (keep_stop m start)
+    (fun (v : V) (u : S) (ku : K u) => equal (At u) v (lit 0x1) root bad (fun (h : same v (lit 0x1)) => rootOk u ku) (fun (h : PortNot (same v (lit 0x1))) => badOk u ku))

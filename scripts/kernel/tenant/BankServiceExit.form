@@ -30,12 +30,13 @@ theorem bsExitCoupled (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
     (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) (held : V -> S -> Prop)
+    (still8 : BSStills V S get8) (still16 : BSStills V S get16) (still32 : BSStills V S get32) (still64 : BSStills V S get64)
     (split : BSTest V S same eq) (bound : BSTest V S less lt) (badCode : PortNot (same (lit bsBad) (lit bsZero)))
     (refl : TReflexive S peer) (couple : forall (a b c : S), own a b -> own a c -> own b c)
     (inputs : BSExitInputs V S lit plus sat band shl get8 get16 get32 get64 put8 put64 pump rotate data seed
-      state selector cpu run length clock left right watch p i same less turn meta own peer) :
-    BSRun V S (BSReady V S meta own p i)
+      state selector cpu run length clock left right watch p i same less turn meta own peer held) :
+    BSRun V S (BSHeld S (BSReady V S meta own p i) (BSIssued V S lit plus get8 get16 get32 get64 run same held))
       (BSEvent V S same (BSNext V less turn (lit bsOne)) (lit bsZero) (lit bsOne) (BSReady V S meta own) own p i)
       (bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put64
         write16 write32 pump rotate data seed state selector cpu run length clock) :=
@@ -52,12 +53,27 @@ theorem bsExitCoupled (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
   let pre := ready p i;
   let post := BSEvent V S same next z one ready own p i;
   let P := BSRun V S pre post;
+  let load0 := get64 run (lit 0x28);
+  let load1 := get8 run (lit 0x21);
+  let load2 := get8 run (lit 0x20);
+  let load3 := get16 run (lit 0x22);
+  let start := BSIssued V S lit plus get8 get16 get32 get64 run same held;
+  let atO := fun (o : V) => BSBoth S start (BSSaw V S load0 o);
+  let atW := fun (o w : V) => BSBoth S (atO o) (BSSaw V S load1 w);
+  let atD := fun (o w d : V) => BSBoth S (atW o w) (BSSaw V S load2 d);
+  let atG := fun (o w d g : V) => BSBoth S (atD o w d) (BSSaw V S load3 g);
+  let Q := fun (h : S -> Prop) => BSRun V S (BSHeld S pre h) post;
+  let down := fun (h : S -> Prop) (op : TAction V S) (ok : P op) => bsHeldRun V S pre h post op ok;
   let stay := bsStay V S same next z one meta own p i;
   let sameState := bsUnchanged V S pre post stay;
   let fail := stay (lit bsBad);
-  let gate := bsGateRead V S same eq split pre post bad fail;
+  let gate := bsGateRead V S same eq split (BSHeld S pre start) post bad (down start bad fail);
   let read := BSRead V S pre;
-  let load := bsLoad V S pre post;
+  let load := fun (h : S -> Prop) (op : TAction V S) (still : BSStill V S op) (safe : BSRead V S pre op) (k : V -> TAction V S)
+    (next : forall (v : V), Q (BSBoth S h (BSSaw V S op v)) (k v)) =>
+    bsThen V S (BSHeld S pre h) (fun (v : V) => BSHeld S pre (BSBoth S h (BSSaw V S op v))) post op k k
+      (bsStillSaw V S pre h op still safe) next;
+  let quiet := fun (op : TAction V S) (still : BSStill V S op) (safe : BSRead V S pre op) => bsStillRead V S pre start op still safe;
   let fits := fun (o w : V) (T : Prop) => PortNot (less o floor) -> less o length ->
     PortNot (less (sat length o) w) -> T;
   let rtc := bsClock V S lit eq lt plus sat wrap mul band bor bxor shl shr
@@ -68,7 +84,7 @@ theorem bsExitCoupled (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     quot rem get8 get16 get32 get64 put8 put64 write16 write32 pump rotate data seed state;
   let action := bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
     put8 put64 write16 write32 pump rotate data seed state selector cpu run length clock;
-  inputs (P action) (fun (io : forall (cmd : V), BSBurstInputs V S lit sat get64 pump rotate data seed state cpu run cmd left right watch p i same less turn meta own peer)
+  inputs (Q start action) (fun (io : forall (cmd : V), BSBurstInputs V S lit sat get64 pump rotate data seed state cpu run cmd left right watch p i same less turn meta own peer (held cmd))
     (flags : read (get16 run (lit 0xe))) (count : read (get32 run (lit 0x24)))
     (offset : read (get64 run (lit 0x28)))
     (width : forall (o : V), PortNot (less o floor) -> less o length -> read (get8 run (lit 0x21)))
@@ -81,35 +97,46 @@ theorem bsExitCoupled (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (frame : forall (v : V), BSDebugInputs V S lit plus get64 put64 state v same pre) =>
     let control := fun (cmd : V) => bsBurstCoupled V S lit eq lt plus sat wrap mul band bor bxor shl shr
       quot rem get8 get16 get32 get64 put8 put64 write16 write32 pump rotate data seed state cpu run cmd
-      left right watch p i same less turn meta own peer split bound badCode refl couple (io cmd);
+      left right watch p i same less turn meta own peer (held cmd) still64 split bound badCode refl couple (io cmd);
     let diagnostic := fun (v : V) => sameState (debug v (tPure V S))
       (bsDebugRead V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
         put8 put64 write16 write32 state v same pre split (frame v));
     BankExitChecked V R lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr
       quot rem (bsGet V S get8) (bsGet V S get16) (bsGet V S get32) (bsGet V S get64)
       (bsPut V S put8) write16 write32 (bsPut V S put64) rtc debug burst cpu run length clock same less
-      P P P (fun (o : V) => P) (fun (o w : V) => P) (fun (o w d tag : V) => P)
-      (gate z (get16 run (lit 0xe)) flags) (gate one (get32 run (lit 0x24)) count)
-      (load (get64 run (lit 0x28)) offset) (fun (o : V) => bound P) (fun (o : V) => fail)
-      (fun (o : V) (lo : PortNot (less o floor)) (hi : less o length) => load (get8 run (lit 0x21)) (width o lo hi))
-      (fun (o w : V) => bound P) (fun (o w : V) => fail)
+      (Q start) (Q start) (Q start) (fun (o : V) => Q (atO o)) (fun (o w : V) => Q (atW o w)) (fun (o w d tag : V) => Q (atG o w d tag))
+      (gate z (get16 run (lit 0xe)) (quiet (get16 run (lit 0xe)) (still16 run (lit 0xe)) flags))
+      (gate one (get32 run (lit 0x24)) (quiet (get32 run (lit 0x24)) (still32 run (lit 0x24)) count))
+      (load start load0 (still64 run (lit 0x28)) offset) (fun (o : V) => bound (Q (atO o))) (fun (o : V) => down (atO o) bad fail)
+      (fun (o : V) (lo : PortNot (less o floor)) (hi : less o length) => load (atO o) load1 (still8 run (lit 0x21)) (width o lo hi))
+      (fun (o w : V) => bound (Q (atW o w))) (fun (o w : V) => down (atW o w) bad fail)
       (fun (o w : V) (k : V -> V -> R) (lo : PortNot (less o floor)) (hi : less o length)
-        (room : PortNot (less (sat length o) w)) (go : forall (d tag : V), P (k d tag)) =>
-        load (get8 run (lit 0x20)) (direction o w lo hi room)
+        (room : PortNot (less (sat length o) w)) (go : forall (d tag : V), Q (atG o w d tag) (k d tag)) =>
+        load (atW o w) load2 (still8 run (lit 0x20)) (direction o w lo hi room)
           (fun (d : V) => bsGet V S get16 run (lit 0x22) (k d))
-          (fun (d : V) => load (get16 run (lit 0x22)) (port o w lo hi room) (k d) (go d)))
-      (fun (o w d tag : V) => split P) (fun (o w d tag : V) => fail)
+          (fun (d : V) => load (atD o w d) load3 (still16 run (lit 0x22)) (port o w lo hi room) (k d) (go d)))
+      (fun (o w d tag : V) => split (Q (atG o w d tag))) (fun (o w d tag : V) => down (atG o w d tag) bad fail)
       (fun (o w d tag : V) (lo : PortNot (less o floor)) (hi : less o length)
         (room : PortNot (less (sat length o) w)) (cmd : same tag e8) (out : same d one) (size : same w four) =>
-        load (get32 (plus run o) z) (word o w d tag lo hi room cmd out size)
-          (fun (v : V) => burst cpu run v (tPure V S)) control)
+        load (atG o w d tag) (get32 (plus run o) z) (still32 (plus run o) z) (word o w d tag lo hi room cmd out size)
+          (fun (v : V) => burst cpu run v (tPure V S)) (fun (v : V) =>
+            let all := BSBoth S (atG o w d tag) (BSSaw V S (get32 (plus run o) z) v);
+            bsHeldWeak V S (BSHeld S pre all) (BSHeld S pre (held v)) post (burst cpu run v (tPure V S))
+              (bsHeldMap S pre all (held v) (fun (s : S) (x : all s) =>
+                x (held v s) (fun (g : atG o w d tag s) (sv : BSSaw V S (get32 (plus run o) z) v s) =>
+                g (held v s) (fun (f : atD o w d s) (sg : BSSaw V S load3 tag s) =>
+                f (held v s) (fun (e : atW o w s) (sd : BSSaw V S load2 d s) =>
+                e (held v s) (fun (c : atO o s) (sw : BSSaw V S load1 w s) =>
+                c (held v s) (fun (b : start s) (so : BSSaw V S load0 o s) =>
+                  b o w d tag v so sw sd sg cmd out size sv)))))))
+              (control v)))
       (fun (o w d tag : V) (lo : PortNot (less o floor)) (hi : less o length)
         (room : PortNot (less (sat length o) w)) (size : same w one) (dbg : same tag e9) (out : same d one) =>
-        load (get8 (plus run o) z) (byte o w d tag lo hi room size dbg out)
-          (fun (v : V) => debug v (tPure V S)) diagnostic)
+        down (atG o w d tag) (tThen V S (get8 (plus run o) z) (fun (v : V) => debug v (tPure V S)))
+          (bsLoad V S pre post (get8 (plus run o) z) (byte o w d tag lo hi room size dbg out) (fun (v : V) => debug v (tPure V S)) diagnostic))
       (fun (o w d tag : V) (lo : PortNot (less o floor)) (hi : less o length)
         (room : PortNot (less (sat length o) w)) (size : same w one) (a : PortNot (same tag e8))
-        (b : PortNot (same tag e9)) => sameState (rtc clock (plus run o) tag d (tPure V S))
+        (b : PortNot (same tag e9)) => down (atG o w d tag) (rtc clock (plus run o) tag d (tPure V S)) (sameState (rtc clock (plus run o) tag d (tPure V S))
         (bsClockRead V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
           put8 put64 write16 write32 state selector clock (plus run o) tag d p same less pre split bound
-          (time o w d tag lo hi room size a b))))
+          (time o w d tag lo hi room size a b)))))

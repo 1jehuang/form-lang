@@ -35,11 +35,11 @@ check_inputs() (
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == 7b2708c638a8a269de0ecadf35f6a2dd358795f843a5796d9c08539ea1ef69ed* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == 4f84672d894d2dd830415ea62777ad0f0db0b55b77c574a03ae1d28b6cfc4b49* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
-     [[ ${launcher%% *} != a5d91fc9e8ce745c05ba4bfc7b14ecb0877e841876921c2918fb89efabcc4b50 ]] ||
+     [[ ${launcher%% *} != e09483b2a3e7b69487cb0536e699dba2125f972f305b7d8359b8536a24dd7b44 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/tenant/launcher.sha256; then
     echo 'Form Kernel: missing or changed launcher evidence' >&2; exit 1
   fi
@@ -53,7 +53,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 4f43ad203f6500b9b956d05e77c9ef094f958064848a35ab25a2b935a5d099c8 ]]; then
+     [[ ${adapters%% *} != 7296b0701a679fb00f99b7aa514968dbc9984fe72e5c5864fef6ce1bd974fc70 ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Seal live page and scheduler declarations with their installed proofs.

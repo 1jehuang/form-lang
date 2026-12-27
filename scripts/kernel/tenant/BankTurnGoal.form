@@ -8,6 +8,7 @@ import PortStatusFlow
 import PortFlow
 import PortDriveFlow
 import BankServiceState
+import BankServiceInputs
 
 # The actual scheduler turn and the premises its theorem uses. No proofs.
 
@@ -160,6 +161,12 @@ def bvRelease (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
   Plan_bankVolumeClose V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64
     (fun (s : V) => tThen V S (bvClose V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64 put8 put16 put32 put64 sys s)) recA recB owner
 
+# The state words the bank exchange loads: both bases, the limit, the top and
+# the machine descriptor. A read premise at every offset would say all memory
+# is alike wherever addition wraps, so it would leave no hidden words.
+def BWSlot (V : Type1) (lit : W64 -> V) (off : V) : Prop :=
+  forall (P : V -> Prop), P (lit bsSixteen) -> P (lit bsRight) -> P (lit 0x20) -> P (lit 0x28) -> P (lit 0x30) -> P off
+
 # The record's two stored words are not the armed or owner word.
 def BVApart (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (state s : V) : Prop :=
   forall (off : V), (forall (P : V -> Prop), P (lit 0x0) -> P (lit 0x8) -> P off) -> forall (Z : Prop), (PortNot (BSIdent V (plus s off) (plus state (lit 0x48))) ->
@@ -207,10 +214,10 @@ def BPAccount (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get64 : V -> 
     BEKeeps V S lit get64 put64 sys pre a out o -> BEKeeps V S lit get64 put64 sys pre a err e ->
     BPKeeps V S lit plus get64 put64 sys pre out o -> BPKeeps V S lit plus get64 put64 sys pre err e -> Z) -> Z
 
-# The turn stores only the diagnostic, retired and failed words through this
-# premise. A frame at every offset would contradict the fixed mailbox bases.
+# The turn stores only the diagnostic and retired words through this
+# premise. The failed word has its own, which admits masks only. A frame at every offset would contradict the fixed mailbox bases.
 def BZFrame (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (poke : V -> V -> S -> S) (state : V) (own : S -> S -> Prop) : Prop :=
-  forall (off v : V), (forall (P : V -> Prop), P (lit bsZero) -> P (lit 0x50) -> P (lit 0x58) -> P off) ->
+  forall (off v : V), (forall (P : V -> Prop), P (lit bsZero) -> P (lit 0x50) -> P off) ->
     forall (s t : S), own s t -> own (poke (plus state off) v s) (poke (plus state off) v t)
 
 # A released volume record is written at its two words only.
@@ -271,9 +278,9 @@ def BVRestOver (V : Type1) (lit : W64 -> V)
 def BVBurstRest (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (view : S -> V -> V)
     (pump : V -> TAction V S) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state cpu run cmd left right watch p i : V) (same less : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) : Prop :=
-  BVRestOver V lit (BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) (seed cpu run)) (fun (who : V) => BSPort V S (meta p i) own peer same watch who (pump who))
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) (issue : S -> Prop) : Prop :=
+  BVRestOver V lit (BSRun V S (BSReady V S meta own p i) (BSSeeded V S same (lit bsOne) (BSReady V S meta own) own i) (seed cpu run)) (fun (who : V) => BSAnd (BSPort V S (meta p i) own peer same watch who (pump who)) (BSKeep V S issue (pump who)))
     (fun (who addr : V) => BSPort V S (meta p i) own peer same watch who (data who addr cmd))
-    (fun (who addr : V) => BSGlobal V S (BSLive S (meta p i) own) (data who addr cmd))
+    (fun (who addr : V) => BSGlobal V S (BSHeld S (BSLive S (meta p i) own) issue) (data who addr cmd))
     (fun (addr field : V) => BSKnown V S (BSLive S (meta p i) own) addr (bxGet V S plus view state field))
     cmd left right watch p i same less

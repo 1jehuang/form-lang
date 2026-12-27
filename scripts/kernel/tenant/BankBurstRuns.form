@@ -37,6 +37,7 @@ theorem bankBurstRuns (V S : Type1)
       ((bxGet V S plus view) state (lit bdFailed)))
     (setA : forall (f : V), mask f -> mask (bor f (lit bsOne)))
     (setB : forall (f : V), mask f -> mask (bor f (lit bsTwo)))
+    (setOwn : forall (f : V), mask f -> mask (bor f (shl (lit bsOne) i)))
     (some : forall (f : V), mask f -> PortNot (same (plus f (lit bsOne)) (lit bsZero)))
     (stopped mapped loaded : S -> S -> Prop)
     (pointed built plain : V -> S -> S -> Prop)
@@ -44,7 +45,7 @@ theorem bankBurstRuns (V S : Type1)
     (keep : forall (s t : S), stopped s t -> (BWOwn S own seen) s t)
     (kept : forall (n : V) (s t : S), pend n s t -> (BWOwn S own seen) s t)
     (halt : BWStage V S same (lit bsOne) (BWOwn S own seen) stopped (stop cpu run regs) (BYReady V S lit plus view state (BWOwn S own seen) p i))
-    (words : forall (off : V), BSRead V S stopped ((bxGet V S plus view) state off))
+    (words : forall (off : V), BWSlot V lit off -> BSRead V S stopped ((bxGet V S plus view) state off))
     (root : BSRead V S stopped ((bxGet V S plus view) regs (lit bwCr3)))
     (map : forall (vm ram limit top : V), BWStage V S same (lit bsOne) (BWOwn S own seen) mapped (replace vm ram limit top) stopped)
     (segsA : same i (lit bsZero) -> BWStage V S same (lit bsZero) (BWOwn S own seen) loaded (segments cpu regs segA segB) mapped)
@@ -53,9 +54,10 @@ theorem bankBurstRuns (V S : Type1)
       same i (lit bsZero) -> BSSilent V S loaded (pend n) ((bxPut V S plus poke) state (lit bsEight) (lit bsOne)))
     (toA : forall (n : V), BSNext V less (BRTurn V (lit bsZero) (lit bsOne) bxor) (lit bsOne) i n -> PortNot (same n i) ->
       same i (lit bsOne) -> BSSilent V S loaded (pend n) ((bxPut V S plus poke) state (lit bsEight) (lit bsZero)))
-    (ram : forall (n : V), BSRead V S (pend n) ((bxGet V S plus view) state (lit bsSixteen)))
-    (first : forall (n m : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (pointed n) (point cpu m (sat cmd (lit 0xf0000000))) (pend n))
-    (second : forall (n m : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (built n) (rebuild m) (pointed n))
+    (low : V)
+    (ram : forall (n : V), BSKnown V S (pend n) low ((bxGet V S plus view) state (lit bsSixteen)))
+    (first : forall (n : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (pointed n) (point cpu low (sat cmd (lit 0xf0000000))) (pend n))
+    (second : forall (n : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (built n) (rebuild low) (pointed n))
     (third : forall (n : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (plain n) (scalars cpu) (built n))
     (final : forall (n : V), BWStage V S same (lit bsZero) (BWOwn S own seen) (BYReady V S lit plus view state (BWOwn S own seen) p n) (control cpu) (plain n))
     (views : forall (s t : S), BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) (BWOwn S own seen) p i s t ->
@@ -65,6 +67,7 @@ theorem bankBurstRuns (V S : Type1)
     (inject : forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b)
     (offs : BZOffsets V lit)
     (frame : BZFrame V S lit plus poke state (BWOwn S own seen))
+    (frameFail : forall (v : V), mask v -> forall (s t : S), (BWOwn S own seen) s t -> (BWOwn S own seen) (poke (plus state (lit 0x58)) v s) (poke (plus state (lit 0x58)) v t))
     (apartA : BVApart V lit plus state recA)
     (dirA : same i (lit 0x0) -> forall (a b : S), BYReady V S lit plus view state (BWOwn S own seen) p i a b ->
       BSIdent V (view a (plus recA (lit 0x8))) (view b (plus recA (lit 0x8))))
@@ -78,18 +81,18 @@ theorem bankBurstRuns (V S : Type1)
     (data : V -> V -> V -> TAction V S)
     (seed : V -> V -> TAction V S)
     (left right watch : V)
-    (peer : S -> S -> Prop)
-    (rest : BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch p i same less (BWMeta V S lit plus view state seen) own peer) :
+    (peer : S -> S -> Prop) (issue : S -> Prop)
+    (rest : BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch p i same less (BWMeta V S lit plus view state seen) own peer issue) :
     BSBurstInputs V S lit sat (bxGet V S plus view) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
       (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-      data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BWMeta V S lit plus view state seen) own peer :=
+      data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BWMeta V S lit plus view state seen) own peer issue :=
   bankBurstTurn V S lit sat (bxGet V S plus view) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
     (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-    data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BWMeta V S lit plus view state seen) own peer
+    data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BWMeta V S lit plus view state seen) own peer issue
     (bwTurn V S lit sat (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
       cpu run cmd p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own seen
-      (bankTurnState V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run p i cmd recA recB portA portB outA errA outB errB same less (BWOwn S own seen) pend mask split bound ident two three nonzero accountA accountB poll sticky setA setB some stopped mapped loaded pointed built plain never keep kept halt words root map segsA segsB toB toA ram first second third final views law inject offs frame apartA dirA frameA apartB dirB frameB drop))
-    (bankBurstState V S lit sat plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) own peer seen rest)
+      (bankTurnState V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run p i cmd recA recB portA portB outA errA outB errB same less (BWOwn S own seen) pend mask split bound ident two three nonzero accountA accountB poll sticky setA setB setOwn some stopped mapped loaded pointed built plain never keep kept halt words root map segsA segsB toB toA low ram first second third final views law inject offs frame frameFail apartA dirA frameA apartB dirB frameB drop))
+    (bankBurstState V S lit sat plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) own peer seen issue rest)
 
 theorem bankBurstWorld : BankBurstSpec :=
   fun (V S : Type1)
@@ -113,12 +116,12 @@ theorem bankBurstWorld : BankBurstSpec :=
     (data : V -> V -> V -> TAction V S)
     (seed : V -> V -> TAction V S)
     (left right watch : V)
-    (peer seen : S -> S -> Prop)
+    (peer seen : S -> S -> Prop) (issue : S -> Prop)
     (world : BZWorld V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run p i cmd recA recB portA portB outA errA outB errB same less (BWOwn S own seen)) =>
-    world (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch p i same less (BWMeta V S lit plus view state seen) own peer ->
+    world (BVBurstRest V S lit plus view (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB) data seed state cpu run cmd left right watch p i same less (BWMeta V S lit plus view state seen) own peer issue ->
       BSBurstInputs V S lit sat (bxGet V S plus view) (bzPump V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 sys portA portB outA errA outB errB)
       (bzTurn V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB recA recB portA portB outA errA outB errB)
-      data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BWMeta V S lit plus view state seen) own peer)
+      data seed state cpu run cmd left right watch p i same less (BRTurn V (lit bsZero) (lit bsOne) bxor) (BWMeta V S lit plus view state seen) own peer issue)
       (fun
     (pend : V -> S -> S -> Prop)
     (mask : V -> Prop)
@@ -135,6 +138,7 @@ theorem bankBurstWorld : BankBurstSpec :=
       ((bxGet V S plus view) state (lit bdFailed)))
     (setA : forall (f : V), mask f -> mask (bor f (lit bsOne)))
     (setB : forall (f : V), mask f -> mask (bor f (lit bsTwo)))
+    (setOwn : forall (f : V), mask f -> mask (bor f (shl (lit bsOne) i)))
     (some : forall (f : V), mask f -> PortNot (same (plus f (lit bsOne)) (lit bsZero)))
     (stopped mapped loaded : S -> S -> Prop)
     (pointed built plain : V -> S -> S -> Prop)
@@ -142,7 +146,7 @@ theorem bankBurstWorld : BankBurstSpec :=
     (keep : forall (s t : S), stopped s t -> (BWOwn S own seen) s t)
     (kept : forall (n : V) (s t : S), pend n s t -> (BWOwn S own seen) s t)
     (halt : BWStage V S same (lit bsOne) (BWOwn S own seen) stopped (stop cpu run regs) (BYReady V S lit plus view state (BWOwn S own seen) p i))
-    (words : forall (off : V), BSRead V S stopped ((bxGet V S plus view) state off))
+    (words : forall (off : V), BWSlot V lit off -> BSRead V S stopped ((bxGet V S plus view) state off))
     (root : BSRead V S stopped ((bxGet V S plus view) regs (lit bwCr3)))
     (map : forall (vm ram limit top : V), BWStage V S same (lit bsOne) (BWOwn S own seen) mapped (replace vm ram limit top) stopped)
     (segsA : same i (lit bsZero) -> BWStage V S same (lit bsZero) (BWOwn S own seen) loaded (segments cpu regs segA segB) mapped)
@@ -151,9 +155,10 @@ theorem bankBurstWorld : BankBurstSpec :=
       same i (lit bsZero) -> BSSilent V S loaded (pend n) ((bxPut V S plus poke) state (lit bsEight) (lit bsOne)))
     (toA : forall (n : V), BSNext V less (BRTurn V (lit bsZero) (lit bsOne) bxor) (lit bsOne) i n -> PortNot (same n i) ->
       same i (lit bsOne) -> BSSilent V S loaded (pend n) ((bxPut V S plus poke) state (lit bsEight) (lit bsZero)))
-    (ram : forall (n : V), BSRead V S (pend n) ((bxGet V S plus view) state (lit bsSixteen)))
-    (first : forall (n m : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (pointed n) (point cpu m (sat cmd (lit 0xf0000000))) (pend n))
-    (second : forall (n m : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (built n) (rebuild m) (pointed n))
+    (low : V)
+    (ram : forall (n : V), BSKnown V S (pend n) low ((bxGet V S plus view) state (lit bsSixteen)))
+    (first : forall (n : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (pointed n) (point cpu low (sat cmd (lit 0xf0000000))) (pend n))
+    (second : forall (n : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (built n) (rebuild low) (pointed n))
     (third : forall (n : V), BWStage V S same (lit bsOne) (BWOwn S own seen) (plain n) (scalars cpu) (built n))
     (final : forall (n : V), BWStage V S same (lit bsZero) (BWOwn S own seen) (BYReady V S lit plus view state (BWOwn S own seen) p n) (control cpu) (plain n))
     (views : forall (s t : S), BSReady V S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) (BWOwn S own seen) p i s t ->
@@ -163,6 +168,7 @@ theorem bankBurstWorld : BankBurstSpec :=
     (inject : forall (a b : V), BSIdent V (plus state a) (plus state b) -> BSIdent V a b)
     (offs : BZOffsets V lit)
     (frame : BZFrame V S lit plus poke state (BWOwn S own seen))
+    (frameFail : forall (v : V), mask v -> forall (s t : S), (BWOwn S own seen) s t -> (BWOwn S own seen) (poke (plus state (lit 0x58)) v s) (poke (plus state (lit 0x58)) v t))
     (apartA : BVApart V lit plus state recA)
     (dirA : same i (lit 0x0) -> forall (a b : S), BYReady V S lit plus view state (BWOwn S own seen) p i a b ->
       BSIdent V (view a (plus recA (lit 0x8))) (view b (plus recA (lit 0x8))))
@@ -173,4 +179,4 @@ theorem bankBurstWorld : BankBurstSpec :=
     (frameB : BVFrame V S lit plus poke recB (BWOwn S own seen))
     (drop : forall (d : V), BSSilent V S (BYReady V S lit plus view state (BWOwn S own seen) p i) (BYReady V S lit plus view state (BWOwn S own seen) p i)
       (sys d (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x3))) =>
-        bankBurstRuns V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run p i cmd recA recB portA portB outA errA outB errB same less own seen pend mask split bound ident two three nonzero accountA accountB poll sticky setA setB some stopped mapped loaded pointed built plain never keep kept halt words root map segsA segsB toB toA ram first second third final views law inject offs frame apartA dirA frameA apartB dirB frameB drop data seed left right watch peer)
+        bankBurstRuns V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 view poke put8 write16 write32 stop replace segments point rebuild scalars control sys state regs segA segB cpu run p i cmd recA recB portA portB outA errA outB errB same less own seen pend mask split bound ident two three nonzero accountA accountB poll sticky setA setB setOwn some stopped mapped loaded pointed built plain never keep kept halt words root map segsA segsB toB toA low ram first second third final views law inject offs frame frameFail apartA dirA frameA apartB dirB frameB drop data seed left right watch peer issue)

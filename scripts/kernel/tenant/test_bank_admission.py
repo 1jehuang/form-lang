@@ -190,8 +190,8 @@ class Admission(unittest.TestCase):
         src = self.fresh() / 'src'
         shutil.copytree(self.src, src)
         change(src / 'BankVolume.form', 's = addr bankVolumeB\ngoto request', 's = addr bankVolumeA\ngoto request')
-        change(src / 'BankVolumeFlow.form', 'request bankVolumeB', 'request bankVolumeA')
-        run(src, self.compiler, '--check', 'BankVolumeFlow.form')
+        change(src / 'BankVolumeCore.form', 'request bankVolumeB', 'request bankVolumeA')
+        run(src, self.compiler, '--check', 'BankVolumeCore.form')
         run(src, self.compiler, '--assembly', '--architecture', repin(src), 'BankVolume.form',
             'wrong.s', bad='invalid, cyclic or excessive architecture flow')
         self.assertFalse((src / 'wrong.s').exists())
@@ -204,13 +204,13 @@ class Admission(unittest.TestCase):
         shutil.copytree(self.src, src)
         change(src / 'BankVolume.form', 'if owner != 1 goto bad\ns = addr bankVolumeB\ngoto request',
                'if owner == 1 goto first\nif owner != 2 goto bad\ns = addr bankVolumeB\ngoto request')
-        change(src / 'BankVolumeFlow.form', 'eq owner (lit 0x1) (request bankVolumeB) bad',
+        change(src / 'BankVolumeCore.form', 'eq owner (lit 0x1) (request bankVolumeB) bad',
                'eq owner (lit 0x1) (request bankVolumeA) (eq owner (lit 0x2) (request bankVolumeB) bad)')
         # Transport only the dead branch of the left proof. Neither
         # proposition nor the right proof is changed.
         change(src / 'BankVolumeLaw.form', 'eq (lit 0x0) (lit 0x1) (request bankVolumeB) bad',
                'eq (lit 0x0) (lit 0x1) (request bankVolumeA) (eq (lit 0x0) (lit 0x2) (request bankVolumeB) bad)')
-        run(src, self.compiler, '--check', 'BankVolumeFlow.form')
+        run(src, self.compiler, '--check', 'BankVolumeCore.form')
         run(src, self.compiler, '--assembly', '--architecture', repin(src), 'BankVolume.form',
             'wrong.s', bad='declaration bankVolumeRight failed type checking')
         self.assertFalse((src / 'wrong.s').exists())
@@ -219,7 +219,7 @@ class Admission(unittest.TestCase):
         cases = [
             ('BankVolume', 'if owner == 0 goto first\nif owner != 1 goto bad\ns = addr bankVolumeB\ngoto request',
              'if owner == 1 goto first\nif owner != 0 goto bad\ns = addr bankVolumeB\ngoto request',
-             'BankVolumeFlow', 'eq owner (lit 0x0) (request bankVolumeA)\n    (eq owner (lit 0x1)',
+             'BankVolumeCore', 'eq owner (lit 0x0) (request bankVolumeA)\n    (eq owner (lit 0x1)',
              'eq owner (lit 0x1) (request bankVolumeA)\n    (eq owner (lit 0x0)', 'bankVolumeLeft'),
             ('BankMatch', 'i = 0', 'i = 1', 'BankMatchFlow',
              'scan image reference (lit 0x0)', 'scan image reference (lit 0x1)', 'bmEnter'),
@@ -269,11 +269,10 @@ class Admission(unittest.TestCase):
 
     def test_scheduler(self):
         # Mutate the live implementation AND the exact registered plan.
-        # Here the plan shares a file with the theorem it must violate.
         for name, code, old, new, target, replacement, law in [
-            ('BankIO', 'BankQuantum', 'store64 s 0 Bank_credit', 'store64 s 1 Bank_credit',
+            ('BankIO', 'BankQuantumFlow', 'store64 s 0 Bank_credit', 'store64 s 1 Bank_credit',
              'let spend := write64 s z z', 'let spend := write64 s z one', 'BQQuantumChecked'),
-            ('BankIO', 'BankQuantum', 'if rc > 1 goto turn', 'if rc > 2 goto turn',
+            ('BankIO', 'BankQuantumFlow', 'if rc > 1 goto turn', 'if rc > 2 goto turn',
              'lt one v turn spend', 'lt (lit 0x2) v turn spend', 'BQQuantumChecked'),
             ('Monitor', 'LaunchTimer', 'vm 0xae71 p', 'vm 0xae70 p',
              'let submit := ioctl (lit 0xae71)', 'let submit := ioctl (lit 0xae70)', 'lcTimerChecked'),
@@ -358,14 +357,14 @@ class Admission(unittest.TestCase):
             ('BankPlaced', 'region state vm a b image limit top bw1)', 'region state vm a b image limit top bw0)', 'bankPlacedRuns'),
             ('BankMapped', '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less a b image limit top)',
              '(frame : BFFrame W64 (fun (w : W64) => w) plus sat less b a image limit top)', 'bankMappedParts'),
-            ('BankMapFlow', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
-            ('BankMapFlow', '(lit 0x236000) (plus ram start)', '(lit 0x237000) (plus ram start)', None),
-            ('BankMapFlow', 'let split := lit 0x17f000;', 'let split := lit 0x17e000;', None),
-            ('BankMapFlow', '(lit 0x236000) (plus ram start)', '(lit 0x239000) (plus ram start)', None),
-            ('BankMapFlow', 'let split := lit 0x17f000;', 'let split := lit 0x17c000;', None),
-            ('BankMapFlow', '(lit 0x236000) (plus ram start)', '(lit 0x23a000) (plus ram start)', None),
-            ('BankMapFlow', 'let split := lit 0x17f000;', 'let split := lit 0x17b000;', None),
-            ('BankMapFlow', '(lit 0x236000) (plus ram start)', '(lit 0x236000) (plus ram z)', None),
+            ('BankMapCore', 'pair a b (pair a image (pair b image vacant))', 'pair a image (pair b image vacant)', None),
+            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x237000) (plus ram start)', None),
+            ('BankMapCore', 'let split := lit 0x17f000;', 'let split := lit 0x17e000;', None),
+            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x239000) (plus ram start)', None),
+            ('BankMapCore', 'let split := lit 0x17f000;', 'let split := lit 0x17c000;', None),
+            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x23a000) (plus ram start)', None),
+            ('BankMapCore', 'let split := lit 0x17f000;', 'let split := lit 0x17b000;', None),
+            ('BankMapCore', '(lit 0x236000) (plus ram start)', '(lit 0x236000) (plus ram z)', None),
         ]:
             with self.subTest(mutation=new):
                 src = self.fresh() / 'src'
@@ -635,7 +634,7 @@ class Admission(unittest.TestCase):
                     bad=f'declaration {law} failed type checking')
 
     def test_request_answers_need_their_plans(self):
-        mail, volume, goal = 'BankIOFlow.form', 'BankVolumeFlow.form', 'BankAnswerGoal.form'
+        mail, volume, goal = 'BankIOFlow.form', 'BankVolumeCore.form', 'BankAnswerGoal.form'
         both = 'BSAnd (BSIdent V bad u -> BSIdent V bad v) (BSIdent V bad v -> BSIdent V bad u)'
         data, disk = ('BankAnswerData.form', 'baMessage'), ('BankAnswerData.form', 'baVolume')
         fixed = '(BSIdent V (view t (plus state field)) addr)'
@@ -778,7 +777,7 @@ class Admission(unittest.TestCase):
                 run(src, self.compiler, '--check', root, bad='failed type checking')
 
     def test_mount_leaves_the_mailbox_bases(self):
-        plan, held = 'BankMapFlow.form', 'BankMountHold.form'
+        plan, held = 'BankMapCore.form', 'BankMountHold.form'
         last = '(write64 state (lit 0x10) a (ret one))'
         for name, source, old, new, law in [
             ('same base twice', plan, '(write64 state (lit 0x18) b (', '(write64 state (lit 0x18) a (', 'bmMountPlan'),
@@ -813,11 +812,11 @@ class Admission(unittest.TestCase):
 
     def test_paired_facts_stay_paired(self):
         seen, goal, hold = 'BankSeen.form', 'BankBurstGoal.form', 'BankBaseHold.form'
-        paired = '(BWMeta V S lit plus view state seen) own peer ->'
+        paired = '(BWMeta V S lit plus view state seen) own peer issue ->'
         for name, source, old, new, root, law in [
             ('port need not keep the pair', seen, '(walk s t n u a v b l r)', 'n', seen, 'bwPort'),
             ('pair dropped from the burst', goal, paired,
-             '(BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer ->',
+             '(BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state)) own peer issue ->',
              'BankBurstRuns.form', 'bankBurstWorld')]:
             with self.subTest(name=name):
                 src = self.fresh() / 'src'
@@ -877,7 +876,7 @@ class Admission(unittest.TestCase):
                     bad=f'declaration {law} failed type checking')
 
     def test_volume_command_needs_its_plan_and_premises(self):
-        plan, goal = 'BankVolumeFlow.form', 'BankVolumeGoal.form'
+        plan, goal = 'BankVolumeCore.form', 'BankVolumeGoal.form'
         for name, source, old, new in [
             ('left', plan, '(request bankVolumeA)', '(request bankVolumeB)'),
             ('right', plan, '(request bankVolumeB)', '(request bankVolumeA)'),
@@ -966,7 +965,7 @@ class Admission(unittest.TestCase):
 
     def quote(self, edits=(), symbols=None, lengths=None, *, bad=None):
         root = self.fresh()
-        for name in ('BankImage', 'BankMailbox', 'BankCapacity', 'TenantTransferFlow', 'Words', 'BinNatLeaf', 'Native',
+        for name in ('BankImage', 'BankMailbox', 'BankCutFlow', 'PortWord', 'BankCapacity', 'TenantTransferFlow', 'Words', 'BinNatLeaf', 'Native',
                      'TsoLogic', 'Equality'):
             shutil.copyfile(self.src / (name + '.form'), root / (name + '.form'))
         inputs = []
@@ -992,6 +991,18 @@ class Admission(unittest.TestCase):
         base = self.quote()
         run(base, self.compiler, '--check', 'Linked.form')
         run(base, self.compiler, '--check', 'Storage.form')
+        # Each saved link in the launcher's plan must be the linked guest's.
+        # 0x1c6ec0 is the scheduler frame of the layout before the last move.
+        for old, new in [('0x1c9ec0', '0x1c6ec0'), ('0x120780', '0x12072b'), ('0x120b9a', '0x120b45'),
+                         ('0x1c9f40', '0x1c9f50'), ('0x1ca000', '0x1c7000'), ('0x101780', '0x1004bd'),
+                         ('(lit 0x38) (lit 0x1c9ec0)', '(lit 0x30) (lit 0x1c9ec0)')]:
+            with self.subTest(link=old):
+                stale = self.fresh() / 'src'
+                shutil.copytree(base, stale)
+                change(stale / 'BankCutFlow.form', f'{old}', f'{new}')
+                run(stale, self.compiler, '--check', 'BankCutFlow.form')
+                run(stale, self.compiler, '--check', 'Linked.form',
+                    bad='declaration biLinks failed type checking')
         host, guest, seal, pack = IMAGES
         blob = (self.dir / host).read_bytes()
         sibling = (self.dir / guest).read_bytes()

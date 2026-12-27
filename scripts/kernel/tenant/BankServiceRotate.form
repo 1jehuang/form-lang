@@ -65,8 +65,9 @@ def brEnd (V S : Type1) (eq : TBranch V S) (bor : V -> V -> V) (one bit : V)
 
 theorem brEndPair (V S : Type1) (eq : TBranch V S) (bor : V -> V -> V) (one bit : V)
     (failed : TAction V S) (fail : V -> TAction V S) (finish close release after stop : TAction V S) (code : V)
-    (same : V -> V -> Prop) (here : S -> S -> Prop) (post : V -> S -> S -> Prop) (split : BSTest V S same eq)
-    (readFail : BSRead V S here failed) (setFail : forall (f : V), BSSilent V S here here (fail f))
+    (same : V -> V -> Prop) (here : S -> S -> Prop) (post : V -> S -> S -> Prop) (mask : V -> Prop) (split : BSTest V S same eq)
+    (readFail : BSRun V S here (fun (f : V) (s t : S) => BSAnd (here s t) (mask f)) failed) (setBit : forall (f : V), mask f -> mask (bor f bit))
+    (setFail : forall (f : V), mask f -> BSSilent V S here here (fail f))
     (ended : BSRead V S here finish) (setClose : BSSilent V S here here close) (released : BSRead V S here release)
     (safe : BSRun V S here post after) (bad : BSRun V S here post stop) :
     BSRun V S here post (brEnd V S eq bor one bit failed fail finish close release after stop code) :=
@@ -80,8 +81,10 @@ theorem brEndPair (V S : Type1) (eq : TBranch V S) (bor : V -> V -> V) (one bit 
         (bsLoad V S here post release released (fun (v : V) => mark) (fun (v : V) =>
           bsBranch V S same eq split here post code one after (tThen V S failed slow) after (tThen V S failed slow)
             (fun (yes : same code one) => safe)
-            (fun (no : PortNot (same code one)) => bsLoad V S here post failed readFail slow (fun (f : V) =>
-              bsIgnore V S here here post (fail (bor f bit)) (setFail (bor f bit)) after safe)))))
+            (fun (no : PortNot (same code one)) => bsThen V S here (fun (f : V) (s t : S) => BSAnd (here s t) (mask f)) post failed slow slow readFail
+              (fun (f : V) (s t : S) (h : BSAnd (here s t) (mask f)) =>
+                h (forall (L R : V -> S -> Prop), slow f s L -> slow f t R -> forall (Z : Prop), (forall (v : V) (x y : S), post v x y -> L v x -> R v y -> Z) -> Z)
+                  (fun (st : here s t) (m : mask f) => bsIgnore V S here here post (fail (bor f bit)) (setFail (bor f bit) (setBit f m)) after safe s t st))))))
       (fun (no : PortNot (same rc one)) => bad))
 
 def brHandle (V S : Type1) (eq : TBranch V S) (z : V) (quick : TAction V S) (slow : V -> TAction V S) (code : V) : TAction V S :=
@@ -90,9 +93,10 @@ def brHandle (V S : Type1) (eq : TBranch V S) (z : V) (quick : TAction V S) (slo
 theorem brRetireSteps (V S : Type1) (eq : TBranch V S) (bor band : V -> V -> V) (two z one bit fault code : V)
     (closed failed : TAction V S) (close fail : V -> TAction V S) (status finish release : TAction V S)
     (next : V -> TAction V S) (stop : TAction V S)
-    (same : V -> V -> Prop) (here : S -> S -> Prop) (post : V -> S -> S -> Prop) (split : BSTest V S same eq)
-    (readClosed : BSRead V S here closed) (readFail : BSRead V S here failed)
-    (setClose : forall (v : V), BSSilent V S here here (close v)) (setFail : forall (v : V), BSSilent V S here here (fail v))
+    (same : V -> V -> Prop) (here : S -> S -> Prop) (post : V -> S -> S -> Prop) (held : V -> Prop) (split : BSTest V S same eq)
+    (readClosed : BSRead V S here closed) (readFail : BSRun V S here (fun (f : V) (s t : S) => BSAnd (here s t) (held f)) failed)
+    (setBit : forall (f : V), held f -> held (bor f bit))
+    (setClose : forall (v : V), BSSilent V S here here (close v)) (setFail : forall (v : V), held v -> BSSilent V S here here (fail v))
     (health : BSRead V S here status) (ended : BSRead V S here finish) (released : BSRead V S here release)
     (safe : forall (m : V), BSRun V S here post (next m)) (bad : BSRun V S here post stop) :
     BSRun V S here post (tThen V S closed (fun (mask : V) =>
@@ -111,7 +115,7 @@ theorem brRetireSteps (V S : Type1) (eq : TBranch V S) (bor band : V -> V -> V) 
   let handled := fun (m c : V) => bsBranch V S same eq split here post c z (pick m) (slow m c) (pick m) (slow m c)
     (fun (yes : same c z) => picked m)
     (fun (no : PortNot (same c z)) => brEndPair V S eq bor one bit failed fail finish (close (bor m bit)) release (pick (bor m bit)) stop c
-      same here post split readFail setFail ended (setClose (bor m bit)) released (picked (bor m bit)) bad);
+      same here post held split readFail setBit setFail ended (setClose (bor m bit)) released (picked (bor m bit)) bad);
   let body := fun (m rc : V) => eq rc two (handle m fault) (handle m code);
   bsLoad V S here post closed readClosed (fun (m : V) => eq (band m bit) z (tThen V S status (body m)) stop) (fun (m : V) =>
     bsBranch V S same eq split here post (band m bit) z (tThen V S status (body m)) stop (tThen V S status (body m)) stop
@@ -124,12 +128,13 @@ theorem brRetirePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V) (quot rem read8 read16 read32 : TLoad V S)
     (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
     (status finish release : V -> TAction V S) (state : V)
-    (same less : V -> V -> Prop) (here : S -> S -> Prop) (i code : V)
+    (same less : V -> V -> Prop) (here : S -> S -> Prop) (mask : V -> Prop) (i code : V)
     (split : BSTest V S same eq) (bound : BSTest V S less lt)
     (two : less (lit bsOne) (lit bsTwo)) (three : less (lit bsOne) (lit bsThree))
-    (closed : BSRead V S here (get state (lit 0x50))) (failed : BSRead V S here (get state (lit 0x58)))
+    (closed : BSRead V S here (get state (lit 0x50))) (failed : BSRun V S here (fun (f : V) (s t : S) => BSAnd (here s t) (mask f)) (get state (lit 0x58)))
+    (setOwn : forall (f : V), mask f -> mask (bor f (shl (lit bsOne) i)))
     (close : forall (v : V), BSSilent V S here here (put state (lit 0x50) v))
-    (fail : forall (v : V), BSSilent V S here here (put state (lit 0x58) v))
+    (fail : forall (v : V), mask v -> BSSilent V S here here (put state (lit 0x58) v))
     (health : BSRead V S here (status i)) (ended : BSRead V S here (finish i))
     (released : BSRead V S here (release i)) :
     BSRun V S here (BRChosen V S less (BRTurn V (lit bsZero) (lit bsOne) bxor) (lit bsOne) i here)
@@ -146,8 +151,8 @@ theorem brRetirePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
   let nextOk := fun (m : V) => brNextPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
     get write8 write16 write32 put same less here i m split bound two three;
   brRetireSteps V S eq bor band (lit bsTwo) z one bit (lit 0x7f) code (get state (lit 0x50)) (get state (lit 0x58))
-    (put state (lit 0x50)) (put state (lit 0x58)) (status i) (finish i) (release i) next stop same here post split
-    closed failed close fail health ended released nextOk
+    (put state (lit 0x50)) (put state (lit 0x58)) (status i) (finish i) (release i) next stop same here post mask split
+    closed failed setOwn close fail health ended released nextOk
     (bsPure V S here post (lit bsThree) (fun (s t : S) (h : here s t) =>
       bsAnd (here s t) (PortNot (less one (lit bsThree)) -> turn i (lit bsThree)) h
         (fun (no : PortNot (less one (lit bsThree))) => no three (turn i (lit bsThree)))))
@@ -157,15 +162,16 @@ theorem bankRotatePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
     (status finish release : V -> TAction V S) (exchange : V -> V -> V -> TAction V S) (reset : V -> V -> TAction V S)
     (drain : TAction V S) (state cpu run p i code : V)
-    (same less : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (pend : V -> S -> S -> Prop)
+    (same less : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (pend : V -> S -> S -> Prop) (mask : V -> Prop)
     (split : BSTest V S same eq) (bound : BSTest V S less lt)
     (ident : forall (x y : V), same x y -> BSIdent V x y)
     (two : less (lit bsOne) (lit bsTwo)) (three : less (lit bsOne) (lit bsThree))
     (nonzero : PortNot (same (lit bsBad) (lit bsZero)))
     (closed : BSRead V S (BSReady V S meta own p i) (get state (lit 0x50)))
-    (failed : BSRead V S (BSReady V S meta own p i) (get state (lit 0x58)))
+    (failed : BSRun V S (BSReady V S meta own p i) (fun (f : V) (s t : S) => BSAnd (BSReady V S meta own p i s t) (mask f)) (get state (lit 0x58)))
+    (setOwn : forall (f : V), mask f -> mask (bor f (shl (lit bsOne) i)))
     (close : forall (v : V), BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (put state (lit 0x50) v))
-    (fail : forall (v : V), BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (put state (lit 0x58) v))
+    (fail : forall (v : V), mask v -> BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (put state (lit 0x58) v))
     (health : BSRead V S (BSReady V S meta own p i) (status i))
     (ended : BSRead V S (BSReady V S meta own p i) (finish i))
     (released : BSRead V S (BSReady V S meta own p i) (release i))
@@ -248,8 +254,8 @@ theorem bankRotatePair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (fun (fits : PortNot (less (lit 0x100) code)) =>
       bsThen V S here chosen moved retire sPick sPick
         (brRetirePair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
-          get write8 write16 write32 put status finish release state same less here i code split bound two three
-          closed failed close fail health ended released) gPick)
+          get write8 write16 write32 put status finish release state same less here mask i code split bound two three
+          closed failed setOwn close fail health ended released) gPick)
 
 # The scheduler call made by bankBurst, with its rotate leaf discharged by
 # the plans above. This is the shape BSBurstInputs asks for.
@@ -258,15 +264,16 @@ theorem bankTurnPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     (get : V -> V -> TAction V S) (write8 write16 write32 : TStore V S) (put : V -> V -> V -> TAction V S)
     (status finish release : V -> TAction V S) (exchange : V -> V -> V -> TAction V S) (reset : V -> V -> TAction V S)
     (drain : TAction V S) (state cpu run p i code : V)
-    (same less : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (pend : V -> S -> S -> Prop)
+    (same less : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop) (pend : V -> S -> S -> Prop) (mask : V -> Prop)
     (split : BSTest V S same eq) (bound : BSTest V S less lt)
     (ident : forall (x y : V), same x y -> BSIdent V x y)
     (two : less (lit bsOne) (lit bsTwo)) (three : less (lit bsOne) (lit bsThree))
     (nonzero : PortNot (same (lit bsBad) (lit bsZero)))
     (closed : BSRead V S (BSReady V S meta own p i) (get state (lit 0x50)))
-    (failed : BSRead V S (BSReady V S meta own p i) (get state (lit 0x58)))
+    (failed : BSRun V S (BSReady V S meta own p i) (fun (f : V) (s t : S) => BSAnd (BSReady V S meta own p i s t) (mask f)) (get state (lit 0x58)))
+    (setOwn : forall (f : V), mask f -> mask (bor f (shl (lit bsOne) i)))
     (close : forall (v : V), BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (put state (lit 0x50) v))
-    (fail : forall (v : V), BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (put state (lit 0x58) v))
+    (fail : forall (v : V), mask v -> BSSilent V S (BSReady V S meta own p i) (BSReady V S meta own p i) (put state (lit 0x58) v))
     (health : BSRead V S (BSReady V S meta own p i) (status i))
     (ended : BSRead V S (BSReady V S meta own p i) (finish i))
     (released : BSRead V S (BSReady V S meta own p i) (release i))
@@ -294,5 +301,5 @@ theorem bankTurnPair (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S)
     write8 write16 write32 put status rotate state cpu run i code p same less (BRTurn V (lit bsZero) (lit bsOne) bxor)
     meta own split bound views spend renew
     (bankRotatePair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
-      get write8 write16 write32 put status finish release exchange reset drain state cpu run p i code same less meta own pend
-      split bound ident two three nonzero closed failed close fail health ended released last swap scrub)
+      get write8 write16 write32 put status finish release exchange reset drain state cpu run p i code same less meta own pend mask
+      split bound ident two three nonzero closed failed setOwn close fail health ended released last swap scrub)

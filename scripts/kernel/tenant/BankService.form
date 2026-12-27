@@ -1,5 +1,6 @@
 import BankServiceGoal
 import BankServiceAgain
+import BankServiceLast
 import BankServiceExit
 
 # Native service root. Scope is the actual CPS plans and their TAction
@@ -61,11 +62,16 @@ theorem bankService : BankServiceSpec :=
     (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S)
     (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
     (state selector cpu run length clock left right watch p i : V) (same less turn : V -> V -> Prop)
-    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop)
+    (meta : V -> V -> S -> S -> Prop) (own peer : S -> S -> Prop) (held : V -> S -> Prop) (serve : S -> Prop)
     (split : BSTest V S same eq) (bound : BSTest V S less lt) (badCode : PortNot (same (lit bsBad) (lit bsZero)))
     (refl : TReflexive S peer) (couple : forall (a b c : S), own a b -> own a c -> own b c)
     (world : BSEnvironment V S lit plus sat band shl get8 get16 get32 get64 put8 put64 call pump rotate data seed
-      state selector cpu run length clock left right watch p i same less turn meta own peer) =>
+      state selector cpu run length clock left right watch p i same less turn meta own peer held)
+    (still8 : BSStills V S get8) (still16 : BSStills V S get16) (still32 : BSStills V S get32) (still64 : BSStills V S get64)
+    (exits : BSExits V S lit plus get8 get16 get32 get64 call cpu run p i same (BSNext V less turn (lit bsOne)) (BSReady V S (BSLast V S meta serve) own) held)
+    (lasts : BSLasts V S lit plus get8 get16 get32 get64 call cpu run p i same (BSNext V less turn (lit bsOne)) meta own held serve
+      (bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+        put8 put64 write16 write32 pump rotate data seed state selector cpu run length clock)) =>
     let handle := bsExit V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
       put8 put64 write16 write32 pump rotate data seed state selector;
     let read8 := bsGet V S get8;
@@ -82,8 +88,13 @@ theorem bankService : BankServiceSpec :=
     let z := lit bsZero;
     let one := lit bsOne;
     let next := BSNext V less turn one;
-    let ready := BSReady V S meta own;
+    let base := BSReady V S meta own;
+    let live := BSLast V S meta serve;
+    let ready := BSReady V S live own;
     let reach := BSReach V same next z one p i;
+    let settles := forall (q j : V), reach q j -> forall (s t : S), ready q j s t ->
+      BSAnd (BSIssued V S lit plus get8 get16 get32 get64 run same held s) (BSIssued V S lit plus get8 get16 get32 get64 run same held t) ->
+      BSAnd (BSNote V S s (fun (rc : V) (a : S) => same rc z -> serve a) (handle cpu run length clock)) (BSNote V S t (fun (rc : V) (a : S) => same rc z -> serve a) (handle cpu run length clock));
     let valid := BSMapping V lit plus less run length;
     let across := BSAcross V S reach ready cpu run length clock;
     let start := fun (I : V -> V -> Prop) (h : I p i) (init : forall (a b : V), I a b -> same a z -> I one b)
@@ -91,21 +102,29 @@ theorem bankService : BankServiceSpec :=
     let advance := fun (mapping : valid) (post : V -> S -> S -> Prop) (stop : BSStopRule V S same z own post)
         (f g : F) (ih : across post f g) (q j : V) (path : reach q j) =>
       let pre := ready q j;
-      let kvm := BSKernel V S same z (lit bsIntr) (lit bsRetry) pre own;
+      let old := base q j;
+      let kvm := BSKernel V S same z (lit bsIntr) (lit bsRetry) old own;
       let inputs := BSExitInputs V S lit plus sat band shl get8 get16 get32 get64 put8 put64 pump rotate data seed
-        state selector cpu run length clock left right watch q j same less turn meta own peer;
+        state selector cpu run length clock left right watch q j same less turn meta own peer held;
       world mapping q j path (BSPair V S pre post (step f cpu run length clock) (step g cpu run length clock))
-        (fun (io : forall (n : V), same n (lit bsTwo) -> inputs) (runSys : BSRun V S pre kvm (call cpu (lit 0xae80) z z (lit bsSixteen)))
-          (reason : forall (rc : V), same rc z -> BSRead V S pre (get32 run (lit bsEight))) =>
+        (fun (io : forall (n : V), same n (lit bsTwo) -> inputs) (runSys : BSRun V S old kvm (call cpu (lit 0xae80) z z (lit bsSixteen)))
+          (reason : forall (rc : V), same rc z -> BSRead V S old (get32 run (lit bsEight))) =>
           bsAgainPair V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 get32 read64
-            write8 write16 write32 write64 call handle f g cpu run length clock p i q j same next meta own post
-            split badCode stop ih path runSys reason (fun (n : V) (ok : same n (lit bsTwo)) =>
-              bsExitCoupled V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
+            write8 write16 write32 write64 call handle f g cpu run length clock p i q j same next live own post
+            split badCode stop ih path
+            (bsLastKernel V S same z (lit bsIntr) (lit bsRetry) meta own serve q j (call cpu (lit 0xae80) z z (lit bsSixteen)) runSys
+              (bsFst (forall (s : S), serve s -> BSNote V S s (fun (rc : V) => serve) (call cpu (lit 0xae80) z z (lit bsSixteen))) (settles) lasts))
+            (fun (rc : V) (ok : same rc z) => bsLastRead V S meta own serve q j (get32 run (lit bsEight)) (still32 run (lit bsEight)) (reason rc ok))
+            (BSFresh V S lit plus get8 get16 get32 get64 run same held) (BSIssued V S lit plus get8 get16 get32 get64 run same held)
+            (still32 run (lit bsEight)) (fun (s : S) (f : (BSFresh V S lit plus get8 get16 get32 get64 run same held) s) => f) (exits q j path) (fun (n : V) (ok : same n (lit bsTwo)) =>
+              bsLastEvent V S same next z one meta own serve (BSIssued V S lit plus get8 get16 get32 get64 run same held) q j (handle cpu run length clock)
+              (bsExitCoupled V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem get8 get16 get32 get64
                 put8 put64 write16 write32 pump rotate data seed state selector cpu run length clock left right watch q j
-                same less turn meta own peer split bound badCode refl couple (io n ok)));
+                same less turn meta own peer held still8 still16 still32 still64 split bound badCode refl couple (io n ok))
+              (bsSnd (forall (s : S), serve s -> BSNote V S s (fun (rc : V) => serve) (call cpu (lit 0xae80) z z (lit bsSixteen))) (settles) lasts q j path)));
     let enter := bsOpen V S lit eq lt plus sat wrap mul band bor bxor shl shr quot rem
       read8 read16 read32 read64 write8 write16 write32 write64 call handle cpu run length clock
-      same less (meta p i) own bound badCode;
+      same less (live p i) own bound badCode;
     let halt := BSHalt V S same z own;
     let checkpoint := BSCheckpoint V S same next z one ready own p i;
     let halted := fun (rc : V) (s t : S) (nz : PortNot (same rc z)) (view : own s t) =>

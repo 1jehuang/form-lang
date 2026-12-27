@@ -77,6 +77,12 @@ success, the size read also requires regular-file mode, and returning the
 size requires that it not exceed 1 GiB. Other branches return zero. This
 does not establish the syscall semantics or isolation of the whole launcher.
 
+The launcher compares nine saved links in the stopped guest's kernel stack at
+each handoff. `biLinks` derives them from the linked guest's symbols, call sites
+and frame sizes and proves that `bankSkeleton`, the plan those checks and the
+stack rebuild follow, uses exactly these values. A guest relocation that leaves
+one behind fails the build.
+
 | Root | What is proved about the actual plans |
 |---|---|
 | `BankCold` | Seeding returns 1 only after a completed stop with the exact CS and CR4, a bounded and aligned frontier, and matching ceiling and pairing words. At that point B's globals and used heap equal the public bytes, B's remaining heap is zero, and A and every other byte in the flat map are unchanged |
@@ -201,13 +207,27 @@ These theorems have premises that the build does not discharge:
   it. So the theorem compares only runs in which the other account's queue
   lengths, phases and fault words agree. Whether that account's output has
   drained is visible to its peer through scheduling.
-* The store premises cover only the state offsets 0x0, 0x50 and 0x58, and the
-  released record's offsets 0x0 and 0x8. The `Model*` modules
+* The store premises cover the state offsets 0x0 and 0x50, the failed word at
+  0x58 for mask values only, and the released record's offsets 0x0 and 0x8.
+  An earlier version let any value be stored in the failed word. That could
+  not hold together with its other premises where addition wraps, as it does on
+  the real machine, so the earlier `bankBurstRuns` and `bankTurnService` said
+  nothing there. `ModelFailedMask` checks that the corrected failed-word
+  premises hold together in a small model whose addition does wrap.
+* The bank switch loads five state words, at 0x10, 0x18, 0x20, 0x28 and 0x30,
+  and its read premise covers only those. An earlier version assumed that a
+  stopped pair reads alike at every state offset. `BankWordsAll` proves that
+  where addition wraps, as on the real machine, this makes all memory alike,
+  so that version could not cover two runs with different hidden words across
+  a switch. The reset premises now name the first account's base instead of
+  any address.
+* The `Model*` modules
   build one concrete world that meets every premise of `bankTurnService` at
   once, for an accepted mapping and every phase and owner it reaches, starting
   from two states that differ in a word of the second account. `mdApply`
   applies the theorem's own statement to it. So the premises do not contradict
-  each other. This says nothing about Linux or KVM: the model's host calls
+  each other in that model, whose addition never wraps. No model with wrapping
+  addition yet meets all of them at once. This says nothing about Linux or KVM: the model's host calls
   answer a fixed value and change nothing, and only the first account is
   watched. The model uses the axiom `Quot.sound`. No launcher theorem does.
 * `bankTurnService` no longer assumes that loading a mailbox base returns that
@@ -263,6 +283,61 @@ These theorems have premises that the build does not discharge:
   published image, different descriptor numbers and different words of the
   second account. Its host calls also answer a fixed value and change nothing.
 * The guest supervisor, host kernel, CPU, assembler and linker are trusted.
+
+### Serving state of the pair
+
+The `BankAccept*` roots follow one state through the launcher and the service.
+`APServe` says that each account either has its queues open or is stopped with
+its bit set in the closed word, and that an owner of 0 or 1 is not stopped. It
+does not say that the owner word is 0 or 1.
+
+* `apLauncherWithMet` takes the launcher plans from a clear start, through setup
+  and the service loop, to an exit status. It holds for any set of facts about
+  the loop's host calls that implies the loop's premises. `apServeFacts` and
+  `apServeKept` state such facts, and `apServedPlain` derives the premises.
+  Putting the plain facts into the launcher theorem exceeds the checker's
+  budget, so no single term does it.
+* The turn in these theorems includes `Plan_bankQuantum`. It checks port status,
+  may spend or reset the time-slice word, and only then rotates. `apTurnFacts`
+  adds one fact for this: the slice word is not one of the watched words.
+* The request step includes the disk command as well as the mailbox. `apDiskReal`
+  proves that the actual volume command keeps the serving state. It assumes that
+  the record, header and reply words are not watched, that disk reads land only
+  in the running account's buffer, and that file calls leave watched words alone.
+* `apHandlerLasts` proves that the exit handler keeps the serving state after
+  every pass, in both runs. It assumes that each step the handler calls keeps
+  it, and that `KVM_RUN` has one outcome and leaves the state alone.
+  `apHandlerOnce` and the `BankOnce*` roots show one outcome per run for the
+  handler and its steps, if each host call and primitive has one outcome.
+* `apIntoPump` proves that the pump in `bankTurnService` gives only results of
+  the pump used here. The request, turn, seeding, clock and debug steps are not
+  yet linked in this way.
+* `apCalmService` removes the premise that both runs agree on refusing a peer
+  request. They agree if both hold the serving state and both mailboxes meet
+  `APMail` for the command the guest issued. Those two facts are premises.
+
+Read these limits with the theorems:
+
+* The roots meet through named premises. A required root proves each premise
+  whose type is a named `Spec` or `Goal`. A premise written out in full is
+  matched by a script outside this build, not by the gate or by one checked term.
+* `bankTurnService` now also assumes that loads leave the state alone and that
+  the serving fact holds after each pass (`BSLasts`). Its request premises
+  apply only to the command in a completed `KVM_RUN`'s exit record. The
+  earlier version applied them to every possible command, which a new mailbox
+  with a zero tag cannot meet.
+* `BXPoke`, the memory law used by most of these roots, says that a 64-bit store
+  changes only the word read at that exact address. That is false on byte
+  memory, where a store also changes words that overlap it. `portCopy` makes
+  such stores: after output of odd length it writes unaligned words into the
+  ring. Its guard keeps them inside the ring, but the theorems that assume
+  `BXPoke` do not cover them and do not apply as stated to the real machine. The
+  law must be restated for words that do not overlap.
+* Each account can still observe its peer's output drain state and the delay of
+  its peer's `fsync`, because one supervisor thread serves both.
+* This is not a two-run secrecy theorem for the launcher. Real host calls,
+  separate addresses for the stored words and the guest mailbox facts are
+  assumptions.
 
 ### Host syscall filter
 

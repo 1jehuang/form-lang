@@ -1,0 +1,68 @@
+import BankIOFlow
+import PortStatusFlow
+import PortWord
+
+# Reading the port status reaches some answer, so what holds for every answer holds after it.
+theorem apOutStatus (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R) (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same less : V -> V -> Prop) (At : R -> Prop) (split : PortSplit V R same eq At)
+    (val : V -> V -> V) (look : forall (p off : V) (k : V -> R), At (k (val p off)) -> At (read64 p off k))
+    (a b ao ae bo be who : V) (k : V -> R) (all : forall (v : V), At (k v)) :
+    At (Plan_portStatus V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (x o e : V) (j : V -> R) => Plan_portInfo V R lit j eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x o e) a b ao ae bo be who) :=
+  let z := lit 0x0;
+  let info := fun (x o e : V) =>
+    look x z (fun (phase : V) => eq phase z (k (lit 0x2)) (read64 x (lit 0x10) (fun (fault : V) => eq fault z (read64 o (lit 0x10) (fun (m : V) => read64 e (lit 0x10) (fun (n : V) => eq (bor m n) z (k z) (k (lit 0x1))))) (k (lit 0x2)))))
+      (split (val x z) z (k (lit 0x2)) (read64 x (lit 0x10) (fun (fault : V) => eq fault z (read64 o (lit 0x10) (fun (m : V) => read64 e (lit 0x10) (fun (n : V) => eq (bor m n) z (k z) (k (lit 0x1))))) (k (lit 0x2))))
+        (fun (h : same (val x z) z) => all (lit 0x2))
+        (fun (h : PortNot (same (val x z) z)) => look x (lit 0x10) (fun (fault : V) => eq fault z (read64 o (lit 0x10) (fun (m : V) => read64 e (lit 0x10) (fun (n : V) => eq (bor m n) z (k z) (k (lit 0x1))))) (k (lit 0x2)))
+          (split (val x (lit 0x10)) z (read64 o (lit 0x10) (fun (m : V) => read64 e (lit 0x10) (fun (n : V) => eq (bor m n) z (k z) (k (lit 0x1))))) (k (lit 0x2))
+            (fun (g : same (val x (lit 0x10)) z) => look o (lit 0x10) (fun (m : V) => read64 e (lit 0x10) (fun (n : V) => eq (bor m n) z (k z) (k (lit 0x1))))
+              (look e (lit 0x10) (fun (n : V) => eq (bor (val o (lit 0x10)) n) z (k z) (k (lit 0x1)))
+                (split (bor (val o (lit 0x10)) (val e (lit 0x10))) z (k z) (k (lit 0x1)) (fun (f : same (bor (val o (lit 0x10)) (val e (lit 0x10))) z) => all z) (fun (f : PortNot (same (bor (val o (lit 0x10)) (val e (lit 0x10))) z)) => all (lit 0x1)))))
+            (fun (g : PortNot (same (val x (lit 0x10)) z)) => all (lit 0x2)))));
+  let plan := fun (x o e : V) => Plan_portInfo V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x o e;
+  split who z (plan a ao ae) (eq who (lit 0x1) (plan b bo be) (k (lit 0x2))) (fun (h : same who z) => info a ao ae)
+    (fun (h : PortNot (same who z)) => split who (lit 0x1) (plan b bo be) (k (lit 0x2)) (fun (g : same who (lit 0x1)) => info b bo be) (fun (g : PortNot (same who (lit 0x1))) => all (lit 0x2)))
+
+# A command that is not the send, the query or the first poll address and lies outside the poll window is refused,
+# whatever the port status and memory hold.
+theorem apOutData (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R) (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (same less : V -> V -> Prop) (At : R -> Prop) (split : PortSplit V R same eq At) (under : PortSplit V R less lt At) (ret : V -> R)
+    (status : V -> (V -> R) -> R) (take : V -> V -> V -> (V -> R) -> R) (count : V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R) (pump : V -> (V -> R) -> R) (who base cmd : V)
+    (reach : forall (k : V -> R), (forall (v : V), At (k v)) -> At (status who k)) (bad : At (ret (lit 0x101)))
+    (send : PortNot (same cmd (lit bdtOffset))) (query : PortNot (same cmd (lit 0xf1100000))) (first : PortNot (same cmd (lit 0xf1000000)))
+    (out : forall (Z : Prop), (less cmd (lit 0xf1000000) -> Z) -> (less (lit 0xf1001000) cmd -> Z) -> Z) :
+    At (Plan_bankData V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 status take count emit pump who base cmd) :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let offset := lit bdtOffset;
+  let box := plus base offset;
+  let poll := lit 0xf1000000;
+  let asks := lit 0xf1100000;
+  let no := ret (lit 0x101);
+  let done := ret z;
+  let inRange := fun (r : R) => lt cmd poll no (lt (lit 0xf1001000) cmd no r);
+  let reply := fun (code : V) => write64 box z code done;
+  let io := reply (lit 0xfffffffffffffffb);
+  let fault := eq cmd poll (reply (lit 0x8)) (inRange io);
+  let failed := eq cmd offset done (eq cmd asks io fault);
+  let ack := fun (ok : V) => eq ok one (pump who (fun (ignored : V) => done)) no;
+  let input := inRange (take who box (sat cmd poll) ack);
+  let size := fun (tag n : V) => eq n z no (lt (lit 0x4000) n no (emit who tag (plus box (lit 0x3)) n ack));
+  let sends := read8 box z (fun (tag : V) => eq tag z no (lt two tag no (read16 box one (size tag))));
+  let receive := eq cmd asks (count who box ack) input;
+  let range := fun (r : R) => under cmd poll no (lt (lit 0xf1001000) cmd no r) (fun (h : less cmd poll) => bad)
+    (fun (h : PortNot (less cmd poll)) => under (lit 0xf1001000) cmd no r (fun (g : less (lit 0xf1001000) cmd) => bad)
+      (fun (g : PortNot (less (lit 0xf1001000) cmd)) => out (At r) (fun (x : less cmd poll) => h x (At r)) (fun (x : less (lit 0xf1001000) cmd) => g x (At r))));
+  reach (fun (state : V) => eq state two failed (eq cmd offset sends receive))
+    (fun (state : V) => split state two failed (eq cmd offset sends receive)
+      (fun (h : same state two) => split cmd offset done (eq cmd asks io fault) (fun (is : same cmd offset) => send is (At done))
+        (fun (n : PortNot (same cmd offset)) => split cmd asks io fault (fun (is : same cmd asks) => query is (At io))
+          (fun (m : PortNot (same cmd asks)) => split cmd poll (reply (lit 0x8)) (inRange io) (fun (is : same cmd poll) => first is (At (reply (lit 0x8)))) (fun (f : PortNot (same cmd poll)) => range io))))
+      (fun (h : PortNot (same state two)) => split cmd offset sends receive (fun (is : same cmd offset) => send is (At sends))
+        (fun (n : PortNot (same cmd offset)) => split cmd asks (count who box ack) input (fun (is : same cmd asks) => query is (At (count who box ack))) (fun (m : PortNot (same cmd asks)) => range (take who box (sat cmd poll) ack)))))

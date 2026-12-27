@@ -1,0 +1,37 @@
+import BankCell
+import BankServicePorts
+import BankAcceptTermsCore
+import BankTurnGoal
+
+# Two runs of the same action from one state, compared outcome by outcome.
+theorem bkSamePure (V S : Type1) (v : V) : BSPair V S (BSIdent S) (fun (w : V) => BSIdent S) (tPure V S v) (tPure V S v) :=
+  fun (s t : S) (st : BSIdent S s t) (P Q : V -> S -> Prop) (l : P v s) (r : Q v t) (Z : Prop) (use : forall (w : V) (x y : S), BSIdent S x y -> P w x -> Q w y -> Z) => use v s t st l r
+
+theorem bkSameThen (V S : Type1) (op : TAction V S) (point : BSPoint V S op) (f g : V -> TAction V S) (rest : forall (v : V), BSPair V S (BSIdent S) (fun (w : V) => BSIdent S) (f v) (g v)) : BSPair V S (BSIdent S) (fun (w : V) => BSIdent S) (tThen V S op f) (tThen V S op g) :=
+  fun (s t : S) (st : BSIdent S s t) (P Q : V -> S -> Prop) (l : op s (fun (v : V) (a : S) => f v a P)) (r : op t (fun (v : V) (a : S) => g v a Q)) (Z : Prop) (use : forall (w : V) (x y : S), BSIdent S x y -> P w x -> Q w y -> Z) =>
+    st (fun (x : S) => op x (fun (v : V) (a : S) => g v a Q) -> Z) (fun (q : op s (fun (v : V) (a : S) => g v a Q)) =>
+      point s (fun (v : V) (a : S) => f v a P) l Z (fun (u : V) (a : S) (one : TObserved V S op s u a) (p : f u a P) =>
+        one Z (fun (back : forall (P1 : V -> S -> Prop), P1 u a -> op s P1) (run : forall (P1 : V -> S -> Prop), op s P1 -> P1 u a) =>
+          rest u a a (bsSame S a) P Q p (run (fun (v : V) (b : S) => g v b Q) q) Z use))) r
+
+theorem bkSameTest (V S : Type1) (same : V -> V -> Prop) (eq : TBranch V S) (split : BSTest V S same eq) (x y : V) (yl yr : TAction V S) (yy : BSPair V S (BSIdent S) (fun (w : V) => BSIdent S) yl yr) (nl nr : TAction V S) (nn : BSPair V S (BSIdent S) (fun (w : V) => BSIdent S) nl nr) : BSPair V S (BSIdent S) (fun (w : V) => BSIdent S) (eq x y yl nl) (eq x y yr nr) :=
+  let T := BSPair V S (BSIdent S) (fun (w : V) => BSIdent S);
+  split (fun (a : TAction V S) => T a (eq x y yr nr)) x y yl nl
+    (fun (e : same x y) => split (fun (b : TAction V S) => T yl b) x y yr nr (fun (f : same x y) => yy) (fun (no : PortNot (same x y)) => no e (T yl nr)))
+    (fun (no : PortNot (same x y)) => split (fun (b : TAction V S) => T nl b) x y yr nr (fun (e : same x y) => no e (T nl yr)) (fun (m : PortNot (same x y)) => nn))
+
+theorem bkUnrolls (V S : Type1) (step : (V -> TAction V S) -> V -> TAction V S) (T : TAction V S -> TAction V S -> Prop)
+    (left : forall (n : V) (q : TAction V S), T (fun (s : S) (P : V -> S -> Prop) => forall (Z : Prop), Z) q)
+    (right : forall (n : V) (q : TAction V S), T q (fun (s : S) (P : V -> S -> Prop) => forall (Z : Prop), Z))
+    (keep : forall (k j : V -> TAction V S), (forall (n : V), T (k n) (j n)) -> forall (n : V), T (step k n) (step j n))
+    (k j : V -> TAction V S) (a : BDUnroll V S step k) (b : BDUnroll V S step j) : forall (n : V), T (k n) (j n) :=
+  let A := V -> TAction V S;
+  let U := BDUnroll V S step;
+  let E := fun (l r : A) => forall (n : V), T (l n) (r n);
+  a (fun (l : A) => forall (r : A), U r -> E l r) (fun (r : A) (u : U r) (n : V) => left n (r n))
+    (fun (l : A) (hyp : forall (r : A), U r -> E l r) (r : A) (u : U r) =>
+      u (fun (q : A) => forall (Z : Prop), (U q -> E (step l) q -> Z) -> Z)
+        (fun (Z : Prop) (give : U (bdCut V S) -> E (step l) (bdCut V S) -> Z) => give (fun (K : A -> Prop) (z : K (bdCut V S)) (s : forall (q : A), K q -> K (step q)) => z) (fun (n : V) => right n (step l n)))
+        (fun (q : A) (old : forall (Z : Prop), (U q -> E (step l) q -> Z) -> Z) (Z : Prop) (give : U (step q) -> E (step l) (step q) -> Z) =>
+          old Z (fun (v : U q) (ignored : E (step l) q) => give (fun (K : A -> Prop) (z : K (bdCut V S)) (s : forall (x : A), K x -> K (step x)) => s q (v K z s)) (keep l q (hyp q v))))
+        (E (step l) r) (fun (ignored : U r) (ok : E (step l) r) => ok)) j b

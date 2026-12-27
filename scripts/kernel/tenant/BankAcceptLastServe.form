@@ -1,0 +1,97 @@
+import BankServiceLast
+import BankAcceptIssuedMail
+import BankAcceptHostFrame
+import BankAcceptMailOther
+import BankAcceptSaysCore
+
+# What a call says of its result holds of every completed run of it.
+theorem apSaysSeen (V S : Type1) (op : TAction V S) (s : S) (F : V -> S -> Prop) (says : APSays V S op s F) (u : V) (a : S) (seen : TObserved V S op s u a) : F u a :=
+  seen (F u a) (fun (back : forall (P : V -> S -> Prop), P u a -> op s P) (run : forall (P : V -> S -> Prop), op s P -> P u a) =>
+    says (fun (v : V) (t : S) => F v t -> F u a) (back (fun (v : V) (t : S) => F v t -> F u a) (fun (x : F u a) => x)) (F u a)
+      (fun (v : V) (t : S) (x : F v t) (k : F v t -> F u a) => k x))
+
+theorem apSaysNote (V S : Type1) (op : TAction V S) (s : S) (F : V -> S -> Prop) (point : BSPoint V S op) (says : APSays V S op s F) : BSNote V S s F op :=
+  bsPointNote V S op s F point (apSaysSeen V S op s F says)
+
+# The serving state and the mailbox of the issued command, in one run.
+def APManned (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 : V -> V -> TAction V S) (view : S -> V -> V)
+    (same less : V -> V -> Prop) (state shut ta ao ae tb bo be left right : V) (W : S -> Prop) (cmd : V) (s : S) : Prop :=
+  BSBoth S (APServe V S lit plus view same state shut ta ao ae tb bo be W) (APIssued V S lit plus band get8 get16 view same less state left right cmd) s
+
+# At an exit the serving state is already known, so only the mailbox has to come from the guest.
+theorem apMannedExit (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S) (view : S -> V -> V)
+    (same less : V -> V -> Prop) (state shut ta ao ae tb bo be left right run : V) (W : S -> Prop) (a : S)
+    (serve : APServe V S lit plus view same state shut ta ao ae tb bo be W a)
+    (mail : BSFresh V S lit plus get8 get16 get32 get64 run same (APIssued V S lit plus band get8 get16 view same less state left right) a) :
+    BSFresh V S lit plus get8 get16 get32 get64 run same (APManned V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be left right W) a :=
+  fun (n : V) (sn : BSSaw V S (get32 run (lit bsEight)) n a) (io : same n (lit bsTwo)) (o w d g cmd : V)
+    (so : BSSaw V S (get64 run (lit 0x28)) o a) (sw : BSSaw V S (get8 run (lit 0x21)) w a) (sd : BSSaw V S (get8 run (lit 0x20)) d a) (sg : BSSaw V S (get16 run (lit 0x22)) g a)
+    (eg : same g (lit 0xe8)) (ed : same d (lit bsOne)) (ew : same w (lit bsFour)) (sc : BSSaw V S (get32 (plus run o) (lit bsZero)) cmd a) =>
+    bsAnd (APServe V S lit plus view same state shut ta ao ae tb bo be W a) (APIssued V S lit plus band get8 get16 view same less state left right cmd a)
+      serve (mail n sn io o w d g cmd so sw sd sg eg ed ew sc)
+
+# The whole exit premise: the KVM call keeps the serving state, and the guest supplies the mailbox.
+theorem apMannedExits (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S) (view : S -> V -> V)
+    (call : V -> V -> V -> V -> V -> TAction V S) (cpu p i : V) (next : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (same less : V -> V -> Prop) (state shut ta ao ae tb bo be left right run : V) (W : S -> Prop)
+    (point : BSPoint V S (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
+    (frame : APFramed V S lit plus view state shut ta ao ae tb bo be W (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
+    (guest : forall (s : S), APServe V S lit plus view same state shut ta ao ae tb bo be W s -> forall (rc : V) (a : S),
+      TObserved V S (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)) s rc a -> same rc (lit bsZero) ->
+      BSFresh V S lit plus get8 get16 get32 get64 run same (APIssued V S lit plus band get8 get16 view same less state left right) a) :
+    BSExits V S lit plus get8 get16 get32 get64 call cpu run p i same next (BSReady V S (BSLast V S meta (APServe V S lit plus view same state shut ta ao ae tb bo be W)) own)
+      (APManned V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be left right W) :=
+  let serve := APServe V S lit plus view same state shut ta ao ae tb bo be W;
+  let kvm := call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen);
+  let new := fun (rc : V) (a : S) => same rc (lit bsZero) -> BSFresh V S lit plus get8 get16 get32 get64 run same (APManned V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be left right W) a;
+  let one := fun (s : S) (k : serve s) => bsPointNote V S kvm s new point (fun (rc : V) (a : S) (seen : TObserved V S kvm s rc a) (ok : same rc (lit bsZero)) =>
+    apMannedExit V S lit plus band get8 get16 get32 get64 view same less state shut ta ao ae tb bo be left right run W a
+      (apSaysSeen V S kvm s (fun (v : V) (t : S) => serve t) (apFramedSays V S lit plus view same state shut ta ao ae tb bo be W kvm frame s k) rc a seen) (guest s k rc a seen ok));
+  fun (q j : V) (path : BSReach V same next (lit bsZero) (lit bsOne) p i q j) (s t : S) (h : BSReady V S (BSLast V S meta serve) own q j s t) =>
+    bsLastBoth V S meta own serve q j s t h (BSAnd (BSNote V S s new kvm) (BSNote V S t new kvm)) (fun (a : serve s) (b : serve t) =>
+      bsAnd (BSNote V S s new kvm) (BSNote V S t new kvm) (one s a) (one t b))
+
+# The per-pass premise, from what the KVM call and the handler do in one run.
+theorem apServeLasts (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get8 get16 get32 get64 : V -> V -> TAction V S) (view : S -> V -> V)
+    (call : V -> V -> V -> V -> V -> TAction V S) (cpu p i : V) (next : V -> V -> Prop) (meta : V -> V -> S -> S -> Prop) (own : S -> S -> Prop)
+    (same : V -> V -> Prop) (state shut ta ao ae tb bo be run : V) (W : S -> Prop) (held : V -> S -> Prop) (op : TAction V S)
+    (point : BSPoint V S (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen))) (single : BSPoint V S op)
+    (frame : APFramed V S lit plus view state shut ta ao ae tb bo be W (call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen)))
+    (move : forall (s : S), APServe V S lit plus view same state shut ta ao ae tb bo be W s -> BSIssued V S lit plus get8 get16 get32 get64 run same held s ->
+      APSays V S op s (fun (v : V) (t : S) => same v (lit bsZero) -> APServe V S lit plus view same state shut ta ao ae tb bo be W t)) :
+    BSLasts V S lit plus get8 get16 get32 get64 call cpu run p i same next meta own held (APServe V S lit plus view same state shut ta ao ae tb bo be W) op :=
+  let serve := APServe V S lit plus view same state shut ta ao ae tb bo be W;
+  let issued := BSIssued V S lit plus get8 get16 get32 get64 run same held;
+  let kvm := call cpu (lit 0xae80) (lit bsZero) (lit bsZero) (lit bsSixteen);
+  let new := fun (v : V) (t : S) => same v (lit bsZero) -> serve t;
+  bsAnd (forall (s : S), serve s -> BSNote V S s (fun (rc : V) => serve) kvm)
+    (forall (q j : V), BSReach V same next (lit bsZero) (lit bsOne) p i q j -> forall (s t : S),
+      BSReady V S (BSLast V S meta serve) own q j s t -> BSAnd (issued s) (issued t) -> BSAnd (BSNote V S s new op) (BSNote V S t new op))
+    (fun (s : S) (k : serve s) => apSaysNote V S kvm s (fun (rc : V) => serve) point (apFramedSays V S lit plus view same state shut ta ao ae tb bo be W kvm frame s k))
+    (fun (q j : V) (path : BSReach V same next (lit bsZero) (lit bsOne) p i q j) (s t : S) (h : BSReady V S (BSLast V S meta serve) own q j s t) (is : BSAnd (issued s) (issued t)) =>
+      let G := BSAnd (BSNote V S s new op) (BSNote V S t new op);
+      bsLastBoth V S meta own serve q j s t h G (fun (a : serve s) (b : serve t) => is G (fun (x : issued s) (y : issued t) =>
+        bsAnd (BSNote V S s new op) (BSNote V S t new op) (apSaysNote V S op s new single (move s a x)) (apSaysNote V S op t new single (move t b y)))))
+
+# The refusal condition now needs no serving premise about the watched relation.
+theorem apMannedCalm (V S : Type1) (lit : W64 -> V) (plus band : V -> V -> V) (get8 get16 : V -> V -> TAction V S) (view : S -> V -> V)
+    (same less : V -> V -> Prop) (state shut ta ao ae tb bo be left right q j who addr cmd : V) (own seen : S -> S -> Prop) (W : S -> Prop) (at : BSIdent V who j)
+    (aim : forall (s : S), BSAnd (same who (lit bsZero) -> APMail V S lit plus band get8 get16 view same less left cmd s)
+      (PortNot (same who (lit bsZero)) -> APMail V S lit plus band get8 get16 view same less right cmd s) -> APMail V S lit plus band get8 get16 view same less addr cmd s)
+    (s t : S)
+    (h : BSHeld S (BSLive S (BSLive S (BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) q j) seen) own)
+      (APManned V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be left right W cmd) s t) :
+    APCalmState V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be W addr cmd s t :=
+  let serve := APServe V S lit plus view same state shut ta ao ae tb bo be W;
+  let issue := APIssued V S lit plus band get8 get16 view same less state left right cmd;
+  let base := BXMeta V S view (plus state (lit 0x48)) (plus state (lit bsEight)) (BYKeep V lit plus state) q j;
+  let both := fun (a b : S) => BSAnd (serve a) (serve b);
+  h (APCalmState V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be W addr cmd s t)
+    (fun (live : BSLive S (BSLive S base seen) own s t) (two : BSAnd (BSBoth S serve issue s) (BSBoth S serve issue t)) =>
+      let sides := two (BSAnd (both s t) (BSAnd (issue s) (issue t))) (fun (a : BSBoth S serve issue s) (b : BSBoth S serve issue t) =>
+        bsAnd (both s t) (BSAnd (issue s) (issue t)) (bsAnd (serve s) (serve t) (bsFst (serve s) (issue s) a) (bsFst (serve t) (issue t) b))
+          (bsAnd (issue s) (issue t) (bsSnd (serve s) (issue s) a) (bsSnd (serve t) (issue t) b)));
+      let seat := live (BSLive S (BSLive S base both) own s t) (fun (m : BSLive S base seen s t) (o : own s t) =>
+        bsAnd (BSLive S base both s t) (own s t) (bsAnd (base s t) (both s t) (bsFst (base s t) (seen s t) m) (bsFst (both s t) (BSAnd (issue s) (issue t)) sides)) o);
+      apIssuedCalm V S lit plus band get8 get16 view same less state shut ta ao ae tb bo be left right q j who addr cmd own both W (fun (a b : S) (x : both a b) => x) at aim s t
+        (bsAnd (BSLive S (BSLive S base both) own s t) (BSAnd (issue s) (issue t)) seat (bsSnd (both s t) (BSAnd (issue s) (issue t)) sides)))

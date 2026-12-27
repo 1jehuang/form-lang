@@ -1,0 +1,51 @@
+import BankAcceptTerms
+import BankAcceptSays
+import BankIOFlow
+
+# One burst. Seeding, a disk or pipe request and a turn each restore Inv when they answer zero,
+# and pumping keeps it, so the burst restores Inv when it answers zero.
+# A turn or request is only made for the owner word read in this burst, at most one,
+# and a request only uses the base recorded for that owner.
+theorem apBurstSays (V S : Type1) (lit : W64 -> V) (eq lt : TBranch V S) (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : TLoad V S) (write8 write16 write32 : TStore V S) (view : S -> V -> V) (poke : V -> V -> S -> S)
+    (pump : V -> TAction V S) (rotate : V -> V -> V -> V -> TAction V S) (data : V -> V -> V -> TAction V S) (seed : V -> V -> TAction V S)
+    (same less : V -> V -> Prop) (equal : BSTest V S same eq) (order : BSTest V S less lt) (Inv : S -> Prop) (s0 cpu run cmd : V)
+    (bad0 : PortNot (same (lit 0x101) (lit 0x0)))
+    (keep : forall (c a : V) (s : S), Inv s -> BSIdent V c (view s (plus s0 (lit 0x8))) -> APSays V S (pump a) s (fun (v : V) (t : S) => APWith (Inv t) (BSIdent V c (view t (plus s0 (lit 0x8))))))
+    (first : forall (s : S), Inv s -> APSays V S (seed cpu run) s (fun (v : V) (t : S) => same v (lit 0x1) -> Inv t))
+    (turn : forall (owner n : V) (s : S), Inv s -> BSIdent V owner (view s (plus s0 (lit 0x8))) -> PortNot (less (lit 0x1) owner) -> APSays V S (rotate cpu run owner n) s (fun (v : V) (t : S) => same v (lit 0x0) -> Inv t))
+    (move : forall (owner base : V) (s : S), Inv s -> BSIdent V owner (view s (plus s0 (lit 0x8))) -> PortNot (less (lit 0x1) owner) -> (same owner (lit 0x0) -> BSIdent V base (view s (plus s0 (lit 0x10)))) -> (PortNot (same owner (lit 0x0)) -> BSIdent V base (view s (plus s0 (lit 0x18)))) -> APSays V S (data owner base cmd) s (fun (v : V) (t : S) => same v (lit 0x0) -> Inv t)) :
+    forall (s : S), Inv s -> APSays V S (Plan_bankBurst V (TAction V S) lit (tPure V S) eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (p off : V) => tThen V S (bxGet V S plus view p off)) write8 write16 write32 (fun (p off v : V) (r : TAction V S) => tThen V S (bxPut V S plus poke p off v) (fun (i : V) => r)) (fun (a : V) => tThen V S (pump a)) (fun (a b c d : V) => tThen V S (rotate a b c d)) (fun (a b c : V) => tThen V S (data a b c)) (fun (a b : V) => tThen V S (seed a b)) s0 cpu run cmd) s (fun (v : V) (t : S) => same v (lit 0x0) -> Inv t) :=
+  let F := (fun (v : V) (t : S) => same v (lit 0x0) -> Inv t);
+  let E := fun (r : TAction V S) (t : S) => APSays V S r t F;
+  let stop := tPure V S (lit 0x101);
+  let no := fun (t : S) => apSaysPure V S (lit 0x101) t F (fun (z : same (lit 0x101) (lit 0x0)) => bad0 z (Inv t));
+  let done := fun (op : TAction V S) (t : S) (h : E op t) => apSaysThen V S op (tPure V S) t F F h (fun (v : V) (u : S) (f : F v u) => apSaysPure V S v u F f);
+  let started := fun (t : S) (j : Inv t) =>
+    let k := fun (rc : V) => eq rc (lit 0x1) (tPure V S (lit 0x0)) stop;
+    apSaysThen V S (seed cpu run) k t (fun (v : V) (u : S) => same v (lit 0x1) -> Inv u) F (first t j) (fun (rc : V) (u : S) (f : same rc (lit 0x1) -> Inv u) =>
+      equal (fun (r : TAction V S) => E r u) rc (lit 0x1) (tPure V S (lit 0x0)) stop (fun (z : same rc (lit 0x1)) => apSaysPure V S (lit 0x0) u F (fun (y : same (lit 0x0) (lit 0x0)) => f z)) (fun (z : PortNot (same rc (lit 0x1))) => no u));
+  let start := eq cmd (lit 0xf2000000) (tThen V S (seed cpu run) (fun (rc : V) => eq rc (lit 0x1) (tPure V S (lit 0x0)) stop)) stop;
+  let starts := fun (t : S) (j : Inv t) => equal (fun (r : TAction V S) => E r t) cmd (lit 0xf2000000) (tThen V S (seed cpu run) (fun (rc : V) => eq rc (lit 0x1) (tPure V S (lit 0x0)) stop)) stop (fun (z : same cmd (lit 0xf2000000)) => started t j) (fun (z : PortNot (same cmd (lit 0xf2000000))) => no t);
+  let select := fun (owner off : V) => tThen V S (bxGet V S plus view s0 off) (fun (base : V) => tThen V S (data owner base cmd) (tPure V S));
+  let io := fun (owner : V) => eq owner (lit 0x0) (select owner (lit 0x10)) (select owner (lit 0x18));
+  let goes := fun (owner : V) => tThen V S (rotate cpu run owner (sat cmd (lit 0xf0000000))) (tPure V S);
+  let route := fun (owner : V) => lt cmd (lit 0xf0000000) (io owner) (lt (lit 0xf0000100) cmd (io owner) (goes owner));
+  let rest := fun (owner : V) => tThen V S (pump (lit 0x0)) (fun (a : V) => tThen V S (pump (lit 0x1)) (fun (b : V) => route owner));
+  let active := fun (owner : V) => lt (lit 0x1) owner stop (rest owner);
+  let live := fun (t : S) (j : Inv t) =>
+    let c := view t (plus s0 (lit 0x8));
+    let Own := fun (u : S) => BSIdent V c (view u (plus s0 (lit 0x8)));
+    order (fun (r : TAction V S) => E r t) (lit 0x1) c stop (rest c) (fun (z : less (lit 0x1) c) => no t) (fun (small : PortNot (less (lit 0x1) c)) =>
+      let picked := fun (off : V) (u : S) (k : Inv u) (o : Own u) (atA : same c (lit 0x0) -> BSIdent V (view u (plus s0 off)) (view u (plus s0 (lit 0x10)))) (atB : PortNot (same c (lit 0x0)) -> BSIdent V (view u (plus s0 off)) (view u (plus s0 (lit 0x18)))) => done (data c (view u (plus s0 off)) cmd) u (move c (view u (plus s0 off)) u k o small atA atB);
+      let ios := fun (u : S) (k : Inv u) (o : Own u) => equal (fun (r : TAction V S) => E r u) c (lit 0x0) (select c (lit 0x10)) (select c (lit 0x18)) (fun (z : same c (lit 0x0)) => picked (lit 0x10) u k o (fun (q : same c (lit 0x0)) => bsSame V (view u (plus s0 (lit 0x10)))) (fun (q : PortNot (same c (lit 0x0))) => q z (BSIdent V (view u (plus s0 (lit 0x10))) (view u (plus s0 (lit 0x18)))))) (fun (z : PortNot (same c (lit 0x0))) => picked (lit 0x18) u k o (fun (q : same c (lit 0x0)) => z q (BSIdent V (view u (plus s0 (lit 0x18))) (view u (plus s0 (lit 0x10))))) (fun (q : PortNot (same c (lit 0x0))) => bsSame V (view u (plus s0 (lit 0x18)))));
+      let routed := fun (u : S) (k : Inv u) (o : Own u) => order (fun (r : TAction V S) => E r u) cmd (lit 0xf0000000) (io c) (lt (lit 0xf0000100) cmd (io c) (goes c)) (fun (z : less cmd (lit 0xf0000000)) => ios u k o) (fun (z : PortNot (less cmd (lit 0xf0000000))) =>
+        order (fun (r : TAction V S) => E r u) (lit 0xf0000100) cmd (io c) (goes c) (fun (y : less (lit 0xf0000100) cmd) => ios u k o) (fun (y : PortNot (less (lit 0xf0000100) cmd)) => done (rotate cpu run c (sat cmd (lit 0xf0000000))) u (turn c (sat cmd (lit 0xf0000000)) u k o small)));
+      apSaysThenWith V S (pump (lit 0x0)) (fun (a : V) => tThen V S (pump (lit 0x1)) (fun (b : V) => route c)) t Inv Own F (keep c (lit 0x0) t j (bsSame V c)) (fun (a : V) (u : S) (k : Inv u) (o : Own u) =>
+        apSaysThenWith V S (pump (lit 0x1)) (fun (b : V) => route c) u Inv Own F (keep c (lit 0x1) u k o) (fun (b : V) (w : S) (k2 : Inv w) (o2 : Own w) => routed w k2 o2)));
+  let phase := fun (armed : V) => eq armed (lit 0x0) start (eq armed (lit 0x1) (tThen V S (bxGet V S plus view s0 (lit 0x8)) active) stop);
+  fun (s : S) (i : Inv s) =>
+    let m := view s (plus s0 (lit 0x48));
+    equal (fun (r : TAction V S) => E r s) (view s (plus s0 (lit 0x60))) (lit 0x0) (tThen V S (bxGet V S plus view s0 (lit 0x48)) phase) stop (fun (z : same (view s (plus s0 (lit 0x60))) (lit 0x0)) =>
+      equal (fun (r : TAction V S) => E r s) m (lit 0x0) start (eq m (lit 0x1) (tThen V S (bxGet V S plus view s0 (lit 0x8)) active) stop) (fun (y : same m (lit 0x0)) => starts s i) (fun (y : PortNot (same m (lit 0x0))) =>
+        equal (fun (r : TAction V S) => E r s) m (lit 0x1) (tThen V S (bxGet V S plus view s0 (lit 0x8)) active) stop (fun (x : same m (lit 0x1)) => live s i) (fun (x : PortNot (same m (lit 0x1))) => no s))) (fun (z : PortNot (same (view s (plus s0 (lit 0x60))) (lit 0x0))) => no s)
