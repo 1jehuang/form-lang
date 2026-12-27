@@ -328,8 +328,8 @@ frequency or arguments. The strict v2 profile also requires:
   including the linked clear/count windows. These do not follow merely
   from counting architecture obligations.
 
-The guest profile at `b8ffbce23` requires **5,142 direct witnesses**: 2,284 effect bounds
-for 1,142 procedures, 1,132 entry plans, 748 cut plans, 959 laws, ten result
+The guest profile requires **5,255 direct witnesses**: 2,338 effect bounds
+for 1,169 procedures, 1,159 entry plans, 757 cut plans, 982 laws, ten result
 equations, three resource checks, one initial-state proof and five
 preservation proofs. This counts obligations from rows, not generated
 packing definitions, the five intermediate combinations or the derived
@@ -582,7 +582,9 @@ python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 
 The independent checker reads the pinned `.form` files, not generated assembly.
 See the [inventory test](../scripts/kernel/test_linked.py) for the checked-out image.
-It accounts for the entire generated body after the **1,743-byte trusted
+The inventory has 1,194 procedure starts (25 raw and 1,169 regular),
+3,971 calls and 499,347 text bytes. The checker accounts for the entire
+generated body after the **1,743-byte trusted
 Entry** (including boot code and header), all regular procedures, every call
 including the two boot/trap callbacks, and every local branch target. It checks
 stack slots, arguments, widths and immediates, reconstructs the policy, word
@@ -780,6 +782,16 @@ is no host filesystem fallback, mount, or writeback. The image cannot be
 repeated or combined with `--dir`, `--elf`, `--file` or `--tree`. Arguments,
 environment, stdin and the separate job grants still work as above.
 
+To reserve an immutable software tree, include an explicit `/opt` directory
+with mode `0555`. Only successful [registration](../scripts/kernel/Ramdisk.form)
+in the read-only archive pass selects it. An implicit parent, a `0755` entry
+or a later `mkdir` does not. After the archive closes, the namespace refuses
+new names, alias destinations and renames into the tree. For this image,
+stat queries report UID and GID zero for `/` and read-only entries at or
+under `/opt`, subject to imported metadata. This does not grant root to the
+process or change workspace ownership. The [archive fixture](../scripts/kernel/test_sealed_opt.py)
+contrasts this layout with ordinary images.
+
 The [direct boot module reader](../scripts/kernel/Archive.form) is different
 from this launcher option. It translates raw newc files, directories and
 symbolic links to private `FORMABI1` bindings for `/init`. The guest resolves
@@ -943,13 +955,41 @@ maps those frames supervisor-only and non-executable. On the ordinary growth
 path [fdResize](../scripts/kernel/Fd.form) charges the whole replacement extent,
 not just the difference. Truncation, deletion and replacement do not replenish
 the grant. Root `statfs` reports this remaining capacity. The first small
-allocation, metadata and private mapping copies still need RAM, and individual
-writable files are still limited to 64 MiB. Shared mappings of scratch data
-are refused. Without `--scratch` the RAM allocator remains in use.
+allocation, metadata and private mapping copies still need RAM. Shared
+mappings of scratch data are refused.
+
+[`fileLimit`](../scripts/kernel/Ramdisk.form) allows an ordinary writable file
+to grow to **1 GiB** only when `scratchTotal` reports the full 8 GiB grant.
+This is the original capacity, not free space. A resize can still run out of
+space below that ceiling. Without scratch the allocator uses RAM and the
+ceiling is **64 MiB**, even with extra KVM user RAM. Larger outputs require
+incremental transfers. Archive and persistent volume limits do not change.
+[The large-output fixture](../scripts/kernel/test_large_scratch.py) specifies
+relative writes across 64 MiB, rename, readback, truncation and accounting,
+with separate oversized truncate controls for RAM and scratch.
+
 The [publication](../scripts/kernel/tenant/LaunchCutScratch.form) and
 [allocation](../scripts/kernel/ScratchLaw.form) laws rely on the host providing
 fresh zero-filled private backing, truthful Linux and KVM results, and serialized
 supervisor updates. They do not prove the host filesystem or KVM implementation.
+
+**Separate PC compatibility fixture.** The launcher's `--tcg` mode still
+accepts only 128–3072 MiB and no `--scratch`. [The PC fixture](../scripts/kernel/test_pc_scratch.py)
+instead boots a trusted Multiboot ELF and one packed initrd directly with
+QEMU `-machine pc -accel tcg -cpu max -smp 1`. Its 15360 MiB configuration
+uses fresh, private, zero-filled RAM at [8 GiB, 16 GiB) for **volatile**
+scratch, not a host file, extra user RAM or persistent storage. The 3072 and
+15359 MiB cases expect no grant. This is an exact map match, not a minimum
+RAM threshold.
+
+[`setupTransport`](../scripts/kernel/Ramdisk.form) checks the Multiboot info
+address `0x9500`, flags `0x24f`, `mem_upper = 0x2ffb80` KiB, one module and a
+192-byte map at `0x9000`. The record at `0x9090` must have size 20, base
+4 GiB, length 12 GiB and type 1 (usable). Only the scratch flag is set.
+`scratchTotal` also requires the direct transport byte and the word at
+`arena + 48` to be zero. The operator must provide a truthful, nonoverlapping
+map and a blank, single-CPU machine. The checks do not establish those
+assumptions or grant scratch on arbitrary Multiboot systems.
 
 For programs inspecting their own image, a read-only open of `/proc/self/exe`
 can reopen the live regular file. [selfOpen](../scripts/kernel/ProcIdentity.form)
@@ -1061,7 +1101,8 @@ unknown numbers return raw `-ENOSYS` (`-38`).
 The guest implements processes, threads, pipes, signals, poll/epoll,
 futexes, private and shared mappings, RAM files, local sockets and IPv4
 loopback. It defaults to 64 task slots, with 256 slots per descriptor table
-and a 64 MiB writable-file limit. The soft and hard `RLIMIT_NOFILE` limits
+and a 64 MiB writable-file limit (1 GiB with full scratch).
+The soft and hard `RLIMIT_NOFILE` limits
 default to 256. The soft limit bounds new descriptor numbers. Guest cgroup
 `pids.max` can further restrict task creation, including threads. CPU
 timers sample user execution, so profiling and

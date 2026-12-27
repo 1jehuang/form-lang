@@ -87,6 +87,26 @@ program's output stream and can expose arguments; use public inputs only.
   directory descriptor must still identify a registered group. These
   checks precede child publication. Thread pidfds, arbitrary flag
   combinations and a full `/proc/self/fdinfo` view are not supported.
+* **Writable file growth.** [`fileLimit`](../scripts/kernel/Ramdisk.form) caps
+  ordinary files at 64 MiB, or 1 GiB only with a full 8 GiB
+  [scratch grant](RESIDENT.md#job-limits-and-grants). This applies to
+  [resize](../scripts/kernel/Fd.form), [regular writes](../scripts/kernel/Device.form),
+  [copy and extension](../scripts/kernel/Storage.form) and
+  [pipe-to-file moves](../scripts/kernel/Pipe.form). An oversized ordinary
+  `ftruncate` returns `EFBIG` without charging growth. A write starting below
+  the ceiling can be short at the boundary. The regular `fdIO` transfer cap
+  stays 64 MiB, copy and pipe moves still have a 1 MiB work bound, and
+  console writes remain bounded by 16 KiB. The larger file ceiling is not
+  a space reservation or an increase to mapping or snapshot limits.
+* **Regular-file modification times.** Eligible writable namespace nodes
+  share their timestamp record across hard links. [Create and modify events](../scripts/kernel/Notify.form)
+  update mtime even without a watcher. Successful nonempty copies and
+  pipe-to-file transfers also stamp the destination, as does extension
+  that grows the file, not `KEEP_SIZE`. Automatic updates use wall seconds
+  and ticks (ticks alone without an epoch), advancing the previous automatic
+  count by one nanosecond if the clock ties or falls behind. Explicit
+  `utimensat` still sets file times independently. See the [edit-order](../scripts/kernel/test_compiler_mtime.py)
+  and [copy](../scripts/kernel/test_copy_mtime.py) fixtures.
 * **Descriptor limits.** For `RLIMIT_NOFILE` (7), [the group leader](../scripts/kernel/FileLimitLaw.form)
   stores a validity flag and 16-bit soft and hard limits. Both default to
   256. Threads share them, fork copies them and exec preserves them.

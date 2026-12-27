@@ -53,11 +53,27 @@ straddling read is not a proof that the executable can never attempt one.
 The scanner is a total Form function with a proof for arbitrary horizons,
 not a deployed runtime interposer or an exhaustive enumeration of runs.
 
+## File metadata: source-level limits
+
+The [stamp commit](../scripts/kernel/StampAdvance.form) checks publication
+of a shared nanosecond count and the node's mtime pair. A tie requires a
+representable successor for strict advance. The previous count comes from
+automatic updates, not the file. This does not prove monotonic file times
+across arbitrary epochs, explicit timestamp changes or restarts.
+
+The [sealed-prefix law](../scripts/kernel/SoftTools.form) checks refusal
+under the registered-root, closed-archive and path-membership hypotheses.
+It assumes canonical paths and the specified reads. It does not prove path
+resolution. Reporting root ownership for selected archive entries is not
+a general UID model. Neither source-level result follows from the compiled
+buffer guard below.
+
 ## Which bytes and which observations?
 
 [`vpRead`](../scripts/kernel/access/PureRead.form) uses RAM and a cursor.
 For this build the fixed [extent](../scripts/kernel/access/PureExtent.form)
-is 116,789 sites, including an initial 477-site region (441 raw instructions
+is 117,246 linked sites across [258 units](../scripts/kernel/access/ElfExtent.awk),
+including an initial 477-site region (441 raw instructions
 and padding). It reads prefixes of up to 12 bytes there, and 11 for the
 ordinary [encoding grammar](../scripts/kernel/access/DecodeTree.form).
 It reconstructs opcodes, operands, instruction boundaries and frame
@@ -150,10 +166,11 @@ those operations directly. This intermediate step leaves the refill call.
 
 [The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
 then handles that call as well. Five [additional receipts](../scripts/kernel/access/DockBook.form)
-use the exact units at ordinals 402, 5209, 5643, 6109 and 99666. They establish
+use the exact units at ordinals 402, 5209, 5643, 6109 and 100074. They establish
 both mask routines, `pgPermitted`, `pgEntry`, `pgFill`, the raw invalidation
-stub and the landing of `pgTakeUser`. The CALL at site 6188 reaches the first
-instruction at site 100078 in the [last unit](../scripts/kernel/access/Ticket99666.form).
+stub and the landing of `pgTakeUser`. The CALL at site 6188 (`0x1068c8`) adds
+`0x61dcc` to the return PC `0x1068cd` to reach site 100222 (`0x168699`),
+the first instruction of `pgTakeUser` in the [fifth receipt](../scripts/kernel/access/Ticket100074.form).
 The outer stack must have room for the
 [deeper activation](../scripts/kernel/access/DrawBase.form); the checked
 policy also needs slot write permission and the specified invalidation
