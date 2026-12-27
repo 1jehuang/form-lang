@@ -1,0 +1,69 @@
+import BayBase
+import SpringSource
+import RamFramesFlow
+
+# Specialize the source declarations enforced for the four high-address
+# procedures, including the nested continuations. Preserve order, width
+# and address of each effect even on rejection and fallback. All reads
+# precede the first write; that is why the initial RAM suffices here.
+def bvPage (x y : Av) (k : Av -> Av) : Av :=
+  P_pgRamPage Av Av avLit k avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone avNone avStop avStop avStop avStop x y
+def bvLink (x y z : Av) (k : Av -> Av) : Av :=
+  P_pgRamLink Av Av avLit k avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone avNone avStop avStop avStop avStop bvPage x y z
+def bvCheck (m : SpMap) (ld : afStore) (p : Av) (k : Av -> Av) : Av :=
+  P_pgRamCheck Av Av avLit k avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (xqLoad m ld) avStop avStop avStop avStop bvLink p
+def bvLow (m : SpMap) (ld st fill : afStore) (k : Av -> Av) : Av :=
+  P_pgTake Av Av avLit k avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (xqLoad m ld) avStop avStop avStop (xqWrite st)
+    (xqAlloc m ld st fill) (xqZero fill) (av wqPool)
+def bvTake (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) : Nat :=
+  avN (P_pgTakeUser Av Av avLit (xqRet r) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (xqLoad m ld) avStop avStop avStop (xqWrite st)
+    (xqZero fill) (bvCheck m ld) bvLink (bvLow m ld st fill) (av wqPool))
+
+# The successful tail of pgRamCheck invokes pgRamLink. Keep the
+# continuation abstract, and do not normalize branches not taken.
+def bvOff (h t f a b : Nat) : Nat := pick Nat (beq h zero)
+  (pick Nat (beq t zero) (pick Nat (beq f zero) b a) a) a
+def bvEnabled (t d f a b : Nat) : Nat :=
+  let n := alLit 0x400000000;
+  let count := pick Nat (avTest (natSub t n) f) a b;
+  let size := pick Nat (beq (swAnd (swOr t f) (alLit 0xfff)) zero) count a;
+  let room := pick Nat (avTest t n) a (pick Nat (avTest d t) a size);
+  let valid := pick Nat (beq (swAnd d (alLit 0xfffff)) zero) room a;
+  pick Nat (avTest n d) (pick Nat (avTest (alLit 0xf40000000) d) a valid) a
+def bvOK (k : Av -> Av) (d : Nat) (ok : Av) : Av := avEq ok (av one) (k (av d)) (k (av zero))
+def bvDecide (h t d f : Nat) (k : Av -> Av) : Nat :=
+  let no := avN (k (av zero));
+  let pass := avN (bvLink (av h) (av t) (av f) (bvOK k d));
+  pick Nat (beq d zero) (bvOff h t f no (avN (k (av one)))) (bvEnabled t d f no pass)
+def bvReads (m : SpMap) (ld : afStore) (z : Nat) : Nat :=
+  ld wqPool ib08 (bcHead m) (ld wqPool ib10 (bcCursor m)
+    (ld wqPool ib18 (bcLimit m) (ld wqPool ib20 (bcFree m) z)))
+
+# The observer of pgTakeUser's four terminal actions. Readbacks after
+# the successful metadata check are intentionally not coalesced.
+def bvPop (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) : Nat :=
+  let x := bcHead m; let y := bhNext m; let rem := bhRemain m;
+  let commit := st wqPool ib08 y (st wqPool ib20 rem (fill x zero asPage (r x)));
+  let test := pick Nat (bhBroken m) (r zero) commit;
+  ld x zero y (pick Nat (bhCycle m) (r zero) (ld wqPool ib20 (bcFree m) test))
+def bvFresh (m : SpMap) (st fill : afStore) (r : Nat -> Nat) : Nat :=
+  st wqPool ib10 (bhPush m) (fill (bhAddr m) zero asPage (r (bhAddr m)))
+def bvRest (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (low : Nat) : Nat :=
+  let next := bhSelect m Nat low (bvFresh m st fill r) (bvPop m ld st fill r);
+  ld wqPool ib10 (bcCursor m) (ld wqPool ib08 (bcHead m) next)
+def bvPlan (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) : Nat :=
+  let low := xqPlan m ld st fill r;
+  bvReads m ld (bhPick m Nat (r zero) low (bvRest m ld st fill r low))
+def BvExact (m : SpMap) : Prop := forall (ld st fill : afStore) (r : Nat -> Nat),
+  Eq Nat (bvTake m ld st fill r) (bvPlan m ld st fill r)
+def BvMatch (m : SpMap) : Prop := And (BvExact m) (Eq Nat (bvTake m xqSkip xqSkip xqSkip xqId) (bhTake m))

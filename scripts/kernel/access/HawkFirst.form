@@ -1,0 +1,50 @@
+import HawkRefuse
+import HawkLeast
+import HawkStore
+import HawkHit
+import HawkBefore
+
+# The index is computed on the unrestricted execution. Even if the
+# address changed more than once, no previous issued tick changed it.
+theorem hkShort (s : SpStep) (c : SpConfig) (u n j : Nat)
+    (bad : Same (beq (gaRam (gvAfter s c n) u) (gaRam c u)) no)
+    (le : Le j n) (all : GvClear s (hkNext s c u) c j) : Lt j n :=
+  lt_or_le j n (Lt j n) (fun (h : Lt j n) => h) (fun (h : Le n j) =>
+    let eq := le_antisymm j n le h;
+    let cell := fun (i : Nat) => gaRam (gvAfter s c i) u;
+    hkDifferent (cell n) (gaRam c u) bad
+      (eq (fun (i : Nat) => Eq Nat (cell i) (gaRam c u)) (hkPrev s c j u all)) (Lt j n))
+
+theorem hkResult (s : SpStep) (probe : GvProbe) (c : SpConfig) (n u : Nat)
+    (show : forall (v : SpConfig), Same (beq (gaRam (gvAfter s v one) u) (gaRam v u)) no ->
+      HkRefuse u v (probe v))
+    (bad : Same (beq (gaRam (gvAfter s c n) u) (gaRam c u)) no) : HkFirst s probe c n u by term
+  let test := hkNext s c u;
+  let j := vsScan s test n c;
+  let v := gvAfter s c j;
+  let least := hkScan s test c n;
+  let clear := GvClear s test c j;
+  let reject := Lt j n -> Same (test v) no;
+  let lower := @and_left (Le j n) (And clear reject) least;
+  let rest := @and_right (Le j n) (And clear reject) least;
+  let ok := @and_left clear reject rest;
+  let lt := hkShort s c u n j bad lower ok;
+  let same := hkPrev s c j u ok;
+  let wrong := @and_right clear reject rest lt;
+  let after := hkAt s c j (fun (x : SpConfig) => Same (beq (gaRam x u) (gaRam c u)) no) wrong;
+  let fail := show v (symm Nat (gaRam v u) (gaRam c u) same
+    (fun (x : Nat) => Same (beq (gaRam (gvAfter s v one) u) x) no) wrong);
+  let real := hkHit u v (probe v) (fail (hkSafe u) (hkSafeAt u));
+  let L := VsLeast s test c n j;
+  let S := Eq Nat (gaRam v u) (gaRam c u);
+  let N := Same (beq (gaRam (gvAfter s c (succ j)) u) (gaRam c u)) no;
+  let X := And (HkHit u (probe v)) (HkRefuse u v (probe v));
+  @and_intro (Lt j n) (And L (And S (And N X))) lt
+    (@and_intro L (And S (And N X)) least (@and_intro S (And N X) same
+      (@and_intro N X after (@and_intro (HkHit u (probe v)) (HkRefuse u v (probe v)) real fail))))
+
+theorem hkFirst (d : DdFetch) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (c : SpConfig) (n u : Nat) (bad : Same (beq (gaRam (gvAfter (ddStream d gePC gvAll dev irq send) c n) u)
+      (gaRam c u)) no) : HkFirst (ddStream d gePC gvAll dev irq send) (vsProbe d gePC dev irq send) c n u :=
+  hkResult (ddStream d gePC gvAll dev irq send) (vsProbe d gePC dev irq send) c n u
+    (fun (v : SpConfig) => hkRefuse d dev irq send v u) bad

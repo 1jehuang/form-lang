@@ -1,0 +1,51 @@
+import BasinPageSteps
+import BasinLinkSteps
+import BasinCheckSteps
+import BasinAccess
+import BasinEnter
+import BasinCall
+import BasinFit
+import BasinReply
+import DeckEnter
+import DeckPass
+import WellBase
+import WaterSpace
+
+# Lift both targets of a conditional branch without assuming which one fired.
+theorem bcFork (F G : Nat -> Prop) (t : Bit) (a b x y : Nat)
+    (h : F (pick Nat t a b)) (pos : F a -> G x) (neg : F b -> G y) : G (pick Nat t x y) by term
+  bitInd (fun (q : Bit) => F (pick Nat q a b) -> G (pick Nat q x y)) pos neg t h
+
+# These are the mathematical results of the ordered tests, not premises
+# on a well-formed pool or on a trusted subroutine.
+def bcHead (m : SpMap) : Nat := srLoad m (add wqPool ib08) eight
+def bcCursor (m : SpMap) : Nat := srLoad m (add wqPool ib10) eight
+def bcLimit (m : SpMap) : Nat := srLoad m (add wqPool ib18) eight
+def bcFree (m : SpMap) : Nat := srLoad m (add wqPool ib20) eight
+def bcStart (u : SpMap) : SpMap := upd u ib05 wqPool
+def bcAll (m u : SpMap) : SpMap :=
+  upd (upd (upd (upd (bcStart u) ib04 (bcHead m)) ib03 (bcCursor m)) ib02 (bcLimit m)) ib01 (bcFree m)
+def bcOff (h t f : Nat) : Nat := pick Nat (phNe h zero) zero
+  (pick Nat (phNe t zero) zero (pick Nat (phNe f zero) zero one))
+def bcVerify (h t d f : Nat) : Nat := pick Nat (phNe (bpLink h t f) one) zero d
+def bcAmount (h t d f : Nat) : Nat := pick Nat (phNe (swAnd (swOr t f) (alLit 0xfff)) zero) zero
+  (pick Nat (phGt f (duSub t (alLit 0x400000000))) zero (bcVerify h t d f))
+def bcValid (h t d f : Nat) : Nat := pick Nat (bpLe d (alLit 0x400000000)) zero
+  (pick Nat (phGt d (alLit 0xf40000000)) zero (pick Nat (phNe (swAnd d (alLit 0xfffff)) zero) zero
+    (pick Nat (avTest t (alLit 0x400000000)) zero (pick Nat (phGt t d) zero (bcAmount h t d f)))))
+def bcCheck (m : SpMap) : Nat := pick Nat (beq (bcLimit m) zero)
+  (bcOff (bcHead m) (bcCursor m) (bcFree m)) (bcValid (bcHead m) (bcCursor m) (bcLimit m) (bcFree m))
+
+def BcStage (s : SpStep) (p : SxPermit) (ip : SpMap) (origin b pc : Nat) (out : Nat -> Nat -> Nat -> Nat -> Nat) : Prop :=
+  forall (j old : Nat) (l : NList) (w v u : SpMap) (c : SpConfig), FjArea p b ib30 ->
+    FjHome ip b ib30 j old v -> BpThree (u ib04) (u ib03) (u ib01) ->
+    FjState s b ib30 (cons j l) w v c (add origin pc) u ->
+    FjRest s b ib30 j old l w v c (out (u ib04) (u ib03) (u ib02) (u ib01))
+def BcLoaded (s : SpStep) (p : SxPermit) (origin : Nat) : Prop :=
+  forall (b hi : Nat) (l : NList) (w v u m : SpMap) (c : SpConfig), FjArea p b ib30 -> WqBound b ib30 hi ->
+    RyRam m -> BqAbove wqArena m v -> EiAllow p -> FjState s b ib30 l w v c (add origin ib04) (bcStart u) ->
+    FjState s b ib30 l w v c (add origin ib10) (bcAll m u)
+def BcBody (s : SpStep) (p : SxPermit) (ip : SpMap) (b hi : Nat) : Prop :=
+  forall (j : Nat) (l : NList) (r m w g : SpMap), FjArea p b ib30 -> FjIn ip b ib30 j r m ->
+    Eq Nat (r four) wqPool -> WqBound b ib30 hi -> RyRam g -> BqAbove wqArena g m ->
+    FjRest s b ib30 j (r eight) l w m (eoCfg xtCheck (cons j l) r m w) (bcCheck g)

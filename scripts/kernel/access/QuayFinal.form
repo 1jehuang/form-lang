@@ -1,0 +1,43 @@
+import QuayTime
+
+theorem qzfIdle (s : SpStep) (c : SpConfig) (h : Same (qzIn c) no) : Eq SpTick (qzWatch s c) spIdle :=
+  h (fun (b : Bit) => Eq SpTick (qzWatch s c) (pick SpTick b (s c) spIdle)) (eq_refl (qzWatch s c))
+
+theorem qzfIn (s : SpStep) (c : SpConfig) (h : Holds (qzIn c)) :
+    Eq SpConfig (gvAfter (qzWatch s) c one) (gvAfter s c one) :=
+  h (fun (b : Bit) => Eq SpConfig (gvAfter (qzWatch s) c one) (vsmAt s c zero (pick SpTick b (s c) spIdle)))
+    (eq_refl (gvAfter (qzWatch s) c one))
+
+theorem qzfStep (s : SpStep) (n j : Nat) (c : SpConfig)
+    (ih : forall (d : SpConfig), VsLeast s qzIn d n j -> Eq SpConfig (gvAfter (qzWatch s) d n) (gvAfter s d j))
+    (least : VsLeast s qzIn c (succ n) (succ j)) : Eq SpConfig (gvAfter (qzWatch s) c (succ n)) (gvAfter s c (succ j)) :=
+  let d := gvAfter s c one;
+  let G := Eq SpConfig (gvAfter (qzWatch s) c (succ n)) (gvAfter s c (succ j));
+  least G (fun (le : Le (succ j) (succ n)) (rest : And (GvClear s qzIn c (succ j)) (vsmEnd s qzIn c (succ n) (succ j))) =>
+    rest G (fun (ok : GvClear s qzIn c (succ j)) (bad : vsmEnd s qzIn c (succ n) (succ j)) =>
+      let tail := ih d (@and_intro (Le j n) (And (GvClear s qzIn d j) (vsmEnd s qzIn d n j)) le
+        (@and_intro (GvClear s qzIn d j) (vsmEnd s qzIn d n j)
+          (fun (i : Nat) (lt : Lt i j) => vsmShift s c i (fun (u : SpConfig) => Holds (qzIn u)) (ok (succ i) lt))
+          (fun (lt : Lt j n) => vsmShift s c j (fun (u : SpConfig) => Same (qzIn u) no) (bad lt))));
+      let w := qzWatch s;
+      let left := qzfIn s c (ok zero (le_zero j))
+        (fun (u : SpConfig) => Eq SpConfig (gvAfter w c (succ n)) (gvAfter w u n)) (vsmShift w c n);
+      vsmShift s c j (fun (u : SpConfig) => Eq SpConfig (gvAfter w c (succ n)) u -> G)
+        (fun (e : G) => e) (tail (Eq SpConfig (gvAfter w c (succ n))) left)))
+
+theorem qzEqual (s : SpStep) (c : SpConfig) (n j : Nat) (h : VsLeast s qzIn c n j) :
+    Eq SpConfig (gvAfter (qzWatch s) c n) (gvAfter s c j) :=
+  let w := qzWatch s;
+  let P := fun (m i : Nat) => forall (d : SpConfig), VsLeast s qzIn d m i -> Eq SpConfig (gvAfter w d m) (gvAfter s d i);
+  natInd (fun (m : Nat) => forall (i : Nat), P m i)
+    (fun (i : Nat) (d : SpConfig) (a : VsLeast s qzIn d zero i) =>
+      le_antisymm zero i (le_zero i) (@and_left (Le i zero) (And (GvClear s qzIn d i) (vsmEnd s qzIn d zero i)) a)
+        (fun (r : Nat) => Eq SpConfig d (gvAfter s d r)) (eq_refl d))
+    (fun (m : Nat) (ih : forall (i : Nat), P m i) => natInd (P (succ m))
+      (fun (d : SpConfig) (a : VsLeast s qzIn d (succ m) zero) =>
+        let G := Eq SpConfig (gvAfter w d (succ m)) d;
+        a G (fun (le : Le zero (succ m)) (r : And (GvClear s qzIn d zero) (vsmEnd s qzIn d (succ m) zero)) =>
+          r G (fun (ok : GvClear s qzIn d zero) (bad : vsmEnd s qzIn d (succ m) zero) =>
+            vsmIdle w d (qzfIdle s d (bad (le_zero m))) (succ m)
+              (fun (u : SpConfig) => Eq SpConfig u d) (eq_refl d))))
+      (fun (i : Nat) (prev : P (succ m) i) (d : SpConfig) => qzfStep s m i d (ih i))) n j c h

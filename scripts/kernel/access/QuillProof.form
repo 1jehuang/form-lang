@@ -1,0 +1,43 @@
+import QuillGate
+import QuillHead
+import QuillLift
+import QuillLevel
+import QuillNat
+
+# The recursion follows only the child actually selected by the parent
+# decision. A non-descending parent with identical bits cannot diverge.
+theorem qdStep (lit : W64 -> Nat) (x y : AvMem) (p n : Nat) (ih : QdSearch lit x y p n) :
+    QdSearch lit x y p (succ n) by term
+  fun (a s r : Nat) (diff : QdNe (awSpec lit x p (succ n) a s r) (awSpec lit y p (succ n) a s r)) =>
+    let slot := awAddr lit p a s;
+    let v := x slot (lit 0x0);
+    let w := y slot (lit 0x0);
+    let f := awDecision lit p a s r slot v;
+    let size := natSub s (lit 0x9);
+    let u := awSpec lit x p n (awFrame lit v) size;
+    let z := awSpec lit y p n (awFrame lit v) size;
+    let d := lit 0x1;
+    let goal := QdFind lit x y p (succ n) a s r;
+    qdEither v w goal (fun (pair : Eq Nat v w) =>
+      let left := awSpec lit x p (succ n) a s r;
+      let right := awSpec lit y p (succ n) a s r;
+      let xy := @eq_symm Nat v w pair (fun (t : Nat) =>
+        let child := awSpec lit y p n (awFrame lit t) size;
+        QdNe left (awDecision lit p a s r slot t (child r) (child d))) diff;
+      qdGate lit p a s r slot v (u r) (u d) (z r) (z d) xy goal
+        (fun (b : Bit) (sel : QdSelect f b) (apart : QdNe (pick Nat b (u r) (u d)) (pick Nat b (z r) (z d))) =>
+          let key := pick Nat b r d;
+          let part := qdUnequal left right (u key) (z key) diff
+            (qdFold lit x p n a s r v b (eq_refl v) sel) (qdFold lit y p n a s r v b pair sel);
+          qdLift lit x y p n a s r b pair sel (ih (awFrame lit v) size key part)))
+      (qdHead lit x y p n a s r)
+
+theorem qdSearch (lit : W64 -> Nat) (x y : AvMem) (p : Nat) : forall (n : Nat), QdSearch lit x y p n :=
+  natInd (QdSearch lit x y p)
+    (fun (a s r : Nat) (bad : QdNe zero zero) => bad (eq_refl zero) (QdFind lit x y p zero a s r))
+    (qdStep lit x y p)
+
+theorem qdTable (root : Nat) (m h : SpMap) (p : Nat)
+    (diff : QdNe (awNoCreate root (gmRead m) p) (awNoCreate root (gmRead h) p)) (P : Prop)
+    (take : forall (u : Nat), QdTable root m h p u -> QdNe (srLoad m u eight) (srLoad h u eight) -> P) : P :=
+  qdSearch alLit (gmRead m) (gmRead h) p four (awFrame alLit root) (alLit 0x27) zero diff P take

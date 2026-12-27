@@ -165,30 +165,150 @@ specified device operations. The permission-erased version instantiates
 those operations directly. This intermediate step leaves the refill call.
 
 [The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
-then handles that call as well. Five [additional receipts](../scripts/kernel/access/DockBook.form)
-use the exact units at ordinals 402, 5209, 5643, 6109 and 100074. They establish
-both mask routines, `pgPermitted`, `pgEntry`, `pgFill`, the raw invalidation
-stub and the landing of `pgTakeUser`. The CALL at site 6188 (`0x1068c8`) adds
-`0x61dcc` to the return PC `0x1068cd` to reach site 100222 (`0x168699`),
-the first instruction of `pgTakeUser` in the [fifth receipt](../scripts/kernel/access/Ticket100074.form).
-The outer stack must have room for the
-[deeper activation](../scripts/kernel/access/DrawBase.form); the checked
-policy also needs slot write permission and the specified invalidation
+then handles the policy decision, both masks, `pgPermitted`, `pgEntry`,
+`pgFill` and the raw invalidation. The CALL at site 6188 (`0x1068c8`)
+adds `0x61dcc` to the return PC `0x1068cd` to reach site 100222
+(`0x168699`), the first instruction of `pgTakeUser`. Its
+[landing](../scripts/kernel/access/Ticket100074.form) is checked against
+the same image. The [seven helper receipts](../scripts/kernel/access/Windows.awk)
+are at units 0, 402, 5209, 5643, 6109, 99608 and 100074. In particular,
+a change of unit in the middle of `pgRamCheck` does not break the proof.
+The checked policy needs slot write permission and the specified invalidation
 and return operations. In this current-RAM model there is no translation
 cache; the stub is charged, not a claim about physical TLB behavior.
 
 [The refill result](../scripts/kernel/access/DraftResult.form) separates
 policy denial, empty allocation and successful publication. Denial returns
-zero without invoking the allocator. On the paid path the only remaining
-external operation is `pgTakeUser`. It receives a reached configuration after
-the CALL and an authorization proof. To continue, it must supply the actual
-return execution, a word result and the bounded caller frame. A nonzero
-result leads to the [actual PTE store, invalidation and readback](../scripts/kernel/access/DraftPublish.form),
+zero without invoking the allocator. A nonzero allocation leads to the
+[actual PTE store, invalidation and readback](../scripts/kernel/access/DraftPublish.form),
 not an assumption that the target page became accessible. The caller
-reloads and checks the word. No allocation success is assumed. This is
-not proof of allocator freshness or ownership at a later use. The
-[source decision and loan proofs](MACHINE-PROOFS.md#supervisor-user-buffer-access)
-are not a simulation of every path from every syscall to each use.
+reloads and checks the word.
+
+[The allocator proof](../scripts/kernel/access/InstalledBay.form) follows
+`pgTakeUser` through `pgRamCheck`, `pgRamLink` and `pgRamPage`. It
+uses the four real metadata reads and, on reuse, the next link read from
+the head. Invalid high-pool checks, a self-link or a rejected next link
+return zero. Reuse updates the head and free count. Fresh allocation
+advances the cursor. The disabled case and empty, exhausted high pool
+reach [the low allocator](../scripts/kernel/access/InstalledSpring.form):
+`pgTake`, `kAlloc` and the zeroing path through `kZero`. Insufficient room
+there is also an ordinary zero result. The
+[ordered source interpretation](../scripts/kernel/access/BargeMatch.form)
+uses the actual quoted continuations. A nonzero result has a reached
+state on the same execution where [all 4096 bytes are zero](../scripts/kernel/access/BargeResult.form),
+including reuse and fallback. That point is not a promise about later RAM.
+
+[The resulting guard theorem](../scripts/kernel/access/InstalledWave.form)
+has no allocator callback. It needs the stack interval between the writable
+lower bound and the arena at `0x1c7000`, including 488 bytes for the
+[deepest layout](../scripts/kernel/access/DrawBase.form). The checked
+version needs the relevant word, page and raw-operation permissions;
+the permission-erased version supplies them directly. The high-pool
+[address proof](../scripts/kernel/access/BightProof.form) needs no
+assumption that a page selected by a successful check fits. The exceptional
+outcome is an [actual authorized allocation](../scripts/kernel/access/WaveBase.form)
+where fallback is needed and the low result fails its address test. This
+does not prove that the low allocator always satisfies it, that a page
+is fresh, aligned and exclusively owned, or that every access by a syscall
+is covered by a successful check.
+
+## What happens at a reached guard entry?
+
+[The installed history theorem](../scripts/kernel/access/InstalledHoist.form)
+starts from the modeled loader, not a supplied permission trace. Initial
+RAM can be any byte map, or the low bytes of an arbitrary word map.
+[Byte certificates](../scripts/kernel/access/InstalledHull.form) cover the
+headers, boot code, each checked text unit, read-only data, initialized
+writable data and padding. They establish the byte bound for the *loaded*
+RAM, not just the input to the loader.
+
+Use the permission-erased machine, interrupts off, with reset, CR3,
+invalidation and byte fill [implemented](../scripts/kernel/access/InstalledWave.form)
+and the remaining device and interrupt handlers supplied through the bus
+interface. For every tick count at which the machine is in the linked
+`userOk` entry configuration (including a continuation), the
+[call theorem](../scripts/kernel/access/HoistCalls.form) gives the following
+alternatives. It does not assume that a particular caller arrives there.
+
+1. Some linked text byte differs. The [first change](../scripts/kernel/access/HawkFirst.form)
+   to that byte has an exact tick, pre-state, covering destination and
+   width. At that pre-state the stock policy for **every** root would
+   refuse the request. This may be later than the first refusal overall.
+   The changed-text case is excluded for entries up to and including
+   the pre-state of the first refusal.
+2. Text agrees but the [entry check](../scripts/kernel/access/HoistInputs.form)
+   fails. No choice of frame base can meet the required stack bounds,
+   word widths and saved return address together. The test recovers the
+   sole candidate from the live stack pointer and reads the saved IP from RAM.
+3. Text and the entry check agree. The [guard outcome](../scripts/kernel/access/HavenBase.form)
+   is a zero or one return or a reached malformed allocation as above.
+   A successful nonempty request includes the reached no-create walk,
+   slot and mode-checked sample for each covered byte. Each such observation
+   and each reported endpoint is on the **same execution from boot**.
+
+On every reported interval from entry, [all intermediate prefixes](../scripts/kernel/access/HarborRuntime.form)
+retain loaded text and leave the modeled RAM cells in [4 MiB, 2⁴⁷)
+unchanged. Every positive operand lies entirely in the low writable
+range or in the high band; high operands are eight-byte reads or writes
+or 4096-byte writes. This follows by proving agreement with a more restrictive
+[auxiliary check](../scripts/kernel/access/HarborBase.form), not by adding
+a runtime guard. With the stock policy instead, any first refusal on
+such an interval either crosses the high mapping ceiling or writes
+below its writable offset. RAM cell separation in this machine does not
+prove that real virtual aliases are disjoint or that no check ever fails.
+
+## From a direct call to a later access
+
+[The installed caller theorem](../scripts/kernel/access/InstalledJet.form)
+specializes the entry proof to all **338 direct calls** to `userOk`. The
+[call catalogue](../scripts/kernel/access/Jade.awk) contains the setup and
+result spill at each call, 336 four-instruction comparisons, 199 distinct
+landing records and eight other instructions. The latter include delayed
+consumers and a forwarded result. Each item is proved from the emitted
+instruction and operands of a measured unit. Relative branches use the
+*next* byte address. A [positive byte interval](../scripts/kernel/access/JadeRise.form)
+proves the ordinal at a landing, even across a page boundary. The counts
+are an inventory of the linked image, not an execution count.
+
+At any boot prefix at the first argument load, there is either an earlier
+text change or [four executed instructions](../scripts/kernel/access/JetProof.form)
+lead to the guard. They load the precise three arguments, including the
+actual choices of immediate versus memory, and push the correct return IP.
+The entry test can now use the **pre-call** operands and registers. Text
+is checked for change again after the push: stack separation is not assumed.
+For a valid entry with a Boolean return:
+
+* The [return tick](../scripts/kernel/access/JettyFirst.form) is uniquely
+  determined as the first exit from the guard regions. A stopped execution
+  is used to prove this, not to modify the live interpreter. The
+  [prefix and suffix](../scripts/kernel/access/QuarryGap.form) relate
+  samples, the return and any later horizon on the unrestricted history.
+* The following [spill](../scripts/kernel/access/JetCase.form) writes the
+  Boolean to the caller's frame. The theorem relates the physical slot
+  to the caller's original frame pointer. For any later read of a different
+  value, the address changed or a specific byte of this slot was overwritten,
+  with the earliest writing operation identified. With intact code, an
+  immediately following matching comparison executes its four steps with
+  the recorded condition and destination. A non-adjacent consumer still
+  requires evidence that control reached it and the word it reads is current.
+* After **nonempty success**, at every horizon from the return on, choose
+  any contained, positive-width access in the requested direction and any
+  public root selector. The [current verdict](../scripts/kernel/access/QuartzSpec.form)
+  agrees for the actual permission function and the full byte sweep.
+  Either every byte is granted with translation evidence, or there is a
+  **least** failing byte. Refusal distinguishes a different root, a changed
+  [walk or slot word](../scripts/kernel/access/QuartzBase.form), and a
+  still-inadmissible mapping. A changed word identifies a byte and its
+  first covering write since the relevant guard observation. In particular,
+  a valid high allocation need not lie in the stock policy's physical band.
+  A past success does **not** justify ignoring the current verdict.
+
+These are statements about every reached site in this model. They do not
+prove that every boot reaches a call, that all argument frames are valid,
+that every caller uses the correct result on every path, or that every
+later operand is in a requested span. The source and model inventory checks
+are part of the build; they are not a proof that an arbitrary source program
+was compiled correctly.
 
 ## How the conclusion is checked
 
@@ -200,7 +320,7 @@ are not a simulation of every path from every syscall to each use.
    [The grammar generator](../scripts/kernel/access/Grammar.awk) builds
    proof terms over its actual instructions. Cross-unit control and byte
    windows and the final application use the same stream. The separately
-   checked window and grammar proofs supply exactly that code tree, not
+   checked window, grammar and caller proofs supply exactly that tree, not
    a second program with the same dimensions. Large roots are
    [sliced by declaration dependency](../scripts/kernel/access/Cut.awk),
    retaining definitions, proof bodies and whole inductive families. This
@@ -212,7 +332,10 @@ are not a simulation of every path from every syscall to each use.
    actual argument against the exact checked domain. Missing, reordered,
    incompatible or merely convertible arguments are not accepted as exact
    matches. The final applications are `installedImage`, `installedTables` and
-   `installedOS`. This is **not** one monolithic checker invocation. The
+   `installedOS`. Each uses the same `admittedPort` proof applied to all
+   measured slabs. The last application takes this saturated proof as its
+   port argument so the checker need not expand the measurement proof a
+   third time. This is **not** one monolithic checker invocation. The
    checker and the adapters for extracting and quoting input, reading frames
    and composing checked applications remain in the trust boundary.
 4. [Image controls](../scripts/kernel/test_access.py) exercise the production

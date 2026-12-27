@@ -1,0 +1,62 @@
+import QuartzChange
+import QuartzGrant
+
+theorem qmReject (root : Nat) (h : SpMap) (w : Bit) (p a y : Nat) (high : Le gjHigh a)
+    (slot : Eq Nat a (awNoCreate root (gmRead h) p)) (eq : Eq Nat y (srLoad h a eight))
+    (flag : Holds (ayFlag w y)) (bad : Same (qmGrant root h w p) no) :
+    Or (Lt y asPage) (Same (gmKeep y) no) by term
+  let A := Lt y asPage;
+  let B := Same (gmKeep y) no;
+  lt_or_le y asPage (Or A B) (@or_inl A B) (fun (size : Le asPage y) =>
+    bit_cases (gmKeep y) (Or A B)
+      (fun (keep : Holds (gmKeep y)) => holds_no (bad Holds
+        (qmAllowed root h w p a high slot (eq (Le asPage) size)
+          (eq (fun (b : Nat) => Holds (gmKeep b)) keep) (eq (fun (b : Nat) => Holds (ayFlag w b)) flag))) (Or A B))
+      (@or_inr A B))
+
+# The only alternatives to a current grant under the sampled root are
+# an altered controlling table word, a changed PTE, or an unchanged
+# PTE outside the physical policy. Each alternative has a witness.
+theorem qmBlocked (s : SpStep) (probe : GvProbe) (c : SpConfig) (n root : Nat)
+    (w : Bit) (p a : Nat) (m t : SpMap) (watch : forall (e : SpConfig), HkWatch s probe e)
+    (sample : QmSample s c n root w p a m t) (bad : Same (qmGrant root (gaRam (gvAfter s c n)) w p) no) :
+    QmBlocked s probe c n root p a m t by term
+  let h := gaRam (gvAfter s c n);
+  let y := srLoad t a eight;
+  let z := srLoad h a eight;
+  let x := awNoCreate root (gmRead m) p;
+  let live := awNoCreate root (gmRead h) p;
+  let flip := QmChange s probe c n t a;
+  let weak := Or (Lt y asPage) (Same (gmKeep y) no);
+  let static := And (Eq Nat y z) weak;
+  let table := forall (P : Prop), (forall (u : Nat), QdTable root m h p u -> QmChange s probe c n m u -> P) -> P;
+  let left := And (QdNe a live) table;
+  let right := And (Eq Nat a live) (Or flip static);
+  let goal := Or left right;
+  let time := QmOld s c n;
+  let bounds := And (Le (add a eight) swBase) (And (Lt y swBase) (Holds (ayFlag w y)));
+  let data := And (Le gjHigh a) bounds;
+  let both := And (Eq Nat a x) data;
+  let old := @and_left (time m) (And (time t) both) sample;
+  let newer := @and_right (time m) (And (time t) both) sample;
+  let read := @and_left (time t) both newer;
+  let state := @and_right (time t) both newer;
+  let lookup := @and_left (Eq Nat a x) data state;
+  let info := @and_right (Eq Nat a x) data state;
+  let high := @and_left (Le gjHigh a) bounds info;
+  let valid := And (Lt y swBase) (Holds (ayFlag w y));
+  let use := @and_right (Le (add a eight) swBase) valid (@and_right (Le gjHigh a) bounds info);
+  let flag := @and_right (Lt y swBase) (Holds (ayFlag w y)) use;
+  qdEither a live goal
+    (fun (same : Eq Nat a live) => @or_inr left right (@and_intro (Eq Nat a live) (Or flip static) same
+      (qdEither y z (Or flip static)
+        (fun (eq : Eq Nat y z) => @or_inr flip static (@and_intro (Eq Nat y z) weak eq
+          (qmReject root h w p a y high same eq flag bad)))
+        (fun (diff : QdNe y z) => @or_inl flip static (qmChange s probe c n t a watch read diff)))))
+    (fun (apart : QdNe a live) =>
+      let diff := lookup (fun (v : Nat) => QdNe v live) apart;
+      @or_inl left right (@and_intro (QdNe a live) table apart
+        (fun (P : Prop) (k : forall (u : Nat), QdTable root m h p u -> QmChange s probe c n m u -> P) =>
+          qdTable root m h p diff P (fun (u : Nat) (at : QdTable root m h p u)
+              (new : QdNe (srLoad m u eight) (srLoad h u eight)) =>
+            k u at (qmChange s probe c n m u watch old new)))))

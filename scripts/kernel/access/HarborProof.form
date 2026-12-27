@@ -1,0 +1,62 @@
+import HarborPreserve
+import HarborRequests
+import HarborMeter
+import HarborText
+
+theorem hrOutside (u : Nat) (l : Le asFloor u) (r : Lt u asTop) : GxOutside u haPermit by term
+  fun (c : SpConfig) (a n : Nat) (ok : Holds (gxCan haPermit c yes a n)) (i : Nat) (lt : Lt i n) =>
+    let pos := le_trans one (succ i) n (le_add_l i one) lt;
+    haUser yes a n u (haAccess c yes a n ok pos) l r i lt
+
+theorem hrKeep (d : DdFetch) (dev : GxDevice) (send : GxInterrupt) (c : SpConfig) (n : Nat)
+    (same : GvEqual (ddStream d gePC haPermit dev guOff send) (ddStream d gePC gvAll dev guOff send) c n) :
+    HrKeep (ddStream d gePC gvAll dev guOff send) c n by term
+  let t := ddStream d gePC gvAll dev guOff send;
+  fun (i : Nat) (le : Le i n) =>
+    let trace := same i le (GaTrace haPermit) (ddEvents d gePC haPermit dev guOff send i c);
+    @and_intro (GaTrace haPermit (spRun t i c)) (HrSame c (gvAfter t c i)) trace
+      (hrSame haPermit t i c trace hrOutside)
+
+# Postcondition for the RAM decoder from a checked history, with the same
+# initial memory and the same budget. Nothing here assumes the pass index.
+theorem hrPass (d : DdFetch) (i : SeImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (c e : SpConfig) (n : Nat) (ok : DdFrom d i gePC plan haPermit dev guOff send c)
+    (post : Eq SpConfig (gvAfter (ddStream d gePC haPermit dev guOff send) c n) e) (clean : Same (gaBad e) no) :
+    HrPass d (seLink gePC i) plan dev send c e n by term
+  let l := seLink gePC i;
+  let s := ddStream d gePC haPermit dev guOff send;
+  let t := ddStream d gePC gvAll dev guOff send;
+  let a := gvMachine gePC l plan haPermit dev guOff send;
+  let probe := vsProbe d gePC dev guOff send;
+  let test := gvTest haPermit probe;
+  let end := symm SpConfig (gvAfter s c n) e post (fun (x : SpConfig) => Same (gaBad x) no) clean;
+  let exact := vsPassed s t test c n (vsReport d gePC haPermit dev guOff send c n) end;
+  let eq := vsAgree s t test c n n exact;
+  let keep := HrKeep t c n; let req := HrRequests t probe c n;
+  let stored := VsLoaded d gePC l t a c n;
+  @and_intro (Eq SpConfig (gvAfter t c n) e) (And stored (And keep req))
+    (eq n (le_refl n) (fun (h : SpHistory) => Eq SpConfig (shFinal h) e) post)
+    (@and_intro stored (And keep req) (vsLoaded d i gePC plan haPermit dev guOff send c n ok eq)
+      (@and_intro keep req (hrKeep d dev send c n eq) (hrUse s t probe c n exact)))
+
+theorem hrEnd (s a b : SpStep) (c e : SpConfig) (n : Nat) (run : Eq SpConfig (gvAfter b c n) e)
+    (stored : Eq SpHistory (spRun s n c) (spRun a n c)) (meter : Eq SpHistory (spRun a n c) (spRun b n c)) :
+    Eq SpConfig (gvAfter s c n) e by term
+  symm SpHistory (spRun s n c) (spRun b n c)
+    (trans SpHistory (spRun s n c) (spRun a n c) (spRun b n c) stored meter)
+    (fun (h : SpHistory) => Eq SpConfig (shFinal h) e) run
+
+theorem hrReal (d : DdFetch) (i : SeImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (c e : SpConfig) (n : Nat) (ok : DdFrom d i gePC plan haPermit dev guOff send c)
+    (tm : TmMatch (seLink gePC i) plan)
+    (safe : forall (j : Nat), Lt j (sySize (seLink gePC i)) -> GxOutside (add gePC j) haPermit)
+    (init : GdLoaded gePC (seLink gePC i) c)
+    (run : Eq SpConfig (gvAfter (rzRun (seLink gePC i) haPermit dev send) c n) e) (clean : Same (gaBad e) no) :
+    HrPass d (seLink gePC i) plan dev send c e n by term
+  let l := seLink gePC i;
+  let s := ddStream d gePC haPermit dev guOff send;
+  let a := gvMachine gePC l plan haPermit dev guOff send;
+  let x := gvAfter s c n;
+  let eq := @and_left (Eq SpHistory (spRun s n c) (spRun a n c)) (And (Eq SiImage (d gePC x) l) (GdLoaded gePC l x)) (ok n);
+  hrPass d i plan dev send c e n ok (hrEnd s a (rzRun l haPermit dev send) c e n run eq
+    (hrMeter l plan tm haPermit dev send safe c init n)) clean

@@ -83,14 +83,18 @@ END {
     }
     for (i=1;i<=count;i++) printf "u%s ",start[i]
     print ": Slab)"
-    for (i=1;i<=count;i++) {
+    # The OS consumes the same admittedPort term as the two earlier roots.
+    # Its complete slab derivation is already checked by both.
+    if (apply=="os") print "  (port : GePort " expr ")"
+    else for (i=1;i<=count;i++) {
         n=start[i]
         print "  (m" n " : " (image && i==1 ? "GeFirst" : "SlabHas") " u" n " sites" n " octets" n ")"
     }
     if (apply=="os") {
         print "  (book : FlBook " expr ")"
-        print "  (cuts : DjLeaf " expr ")"
+        print "  (cuts : WzLeaf " expr ")"
         print "  (grammar : VrExtent " expr ")"
+        print "  (callers : JxViews " expr ")"
         print "  (kernel : forall (a : Slab), GePort a -> WholeKernel a)"
         print "  (reset : forall (a : Slab), GePort a -> RxPrepared a)"
         print "  (entry : forall (a : Slab), GePort a -> EfStarted a)"
@@ -98,8 +102,6 @@ END {
         print "  (bare : forall (a : Slab), GePort a -> VrExtent a -> VrInstalled a)"
         print "  (range : forall (a : Slab), GePort a -> PjLeaf a -> PjInstalled a)"
         print "  (guard : forall (a : Slab), GePort a -> BnLeaf a -> PjInstalled a -> WdInstalled a -> BtInstalled a)"
-        for (i=1;i<=count;i++) args=args " u" start[i]
-        for (i=1;i<=count;i++) args=args " m" start[i]
         print "  (chart : forall (a : Slab), GePort a -> TpLeaf a -> BnLeaf a -> PjInstalled a -> TcInstalled a)"
         print "  (trail : forall (a : Slab), GePort a -> TcInstalled a -> WdInstalled a -> BtInstalled a -> TrInstalled a)"
         print "  (fleet : forall (a : Slab), GePort a -> FlLeaf a -> FlInstalled a)"
@@ -107,10 +109,19 @@ END {
         print "  (crate : forall (a : Slab), GePort a -> DjLeaf a -> DjPrepared a)"
         print "  (dock : forall (a : Slab), GePort a -> DjLeaf a -> TpLeaf a -> DjPrepared a -> DjInstalled a)"
         print "  (draw : forall (a : Slab), GePort a -> DjInstalled a -> FbInstalled a -> DrInstalled a)"
+        print "  (wash : forall (a : Slab), GePort a -> WzLeaf a -> WzInstalled a)"
+        print "  (spring : forall (a : Slab), GePort a -> WzInstalled a -> XqInstalled a)"
+        print "  (bend : forall (a : Slab), GePort a -> WzLeaf a -> BeInstalled a)"
+        print "  (brook : forall (a : Slab), GePort a -> WzLeaf a -> BeInstalled a -> BgInstalled a)"
+        print "  (bay : forall (a : Slab), GePort a -> XqInstalled a -> BgInstalled a -> ByInstalled a)"
+        print "  (wave : forall (a : Slab), GePort a -> ByInstalled a -> DrInstalled a -> WvInstalled a)"
+        print "  (hoist : forall (a : Slab), GePort a -> VrExtent a -> VrInstalled a -> WvInstalled a -> HqInstalled a)"
+        print "  (quartz : forall (a : Slab), GePort a -> HqInstalled a -> QjInstalled a)"
+        print "  (jet : forall (a : Slab), GePort a -> EwInstalled a -> JxViews a -> VrInstalled a -> HqInstalled a -> QjInstalled a -> JxInstalled a)"
         print "  (bridge : forall (a : Slab), GePort a -> EfStarted a -> WdInstalled a -> WkBegan a)"
         print "  : WholeOS " expr " :="
-        print "  publishedOS " expr " (admittedPort" args ")"
-        print "    book cuts grammar kernel reset entry dispatch bare range guard chart trail fleet flight crate dock draw bridge"
+        print "  publishedOS " expr " port"
+        print "    book cuts grammar callers kernel reset entry dispatch bare range guard chart trail fleet flight crate dock draw wash spring bend brook bay wave hoist quartz jet bridge"
         exit
     }
     if (apply) {

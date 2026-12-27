@@ -1,0 +1,45 @@
+import WindowSteps
+import WindowCase
+import GuardInput
+import GuardBranch
+import GuardSlot
+import DecodeSafety
+import AuditPrefix
+import HullAfter
+
+# An instruction witnessed at an absolute linked ordinal. The existential
+# hides its concrete bytes, not the decoded argument or the frame field.
+def JrAt (l : SiImage) (pc : Nat) (o : SoOp) (x k : Nat) : Prop := forall (P : Prop),
+  (forall (a : NList), EoAt l pc o x k a -> P) -> P
+
+def JrMove (s : SpStep) (c e : SpConfig) (n : Nat) : Prop := Eq SpConfig (gvAfter s c n) e
+def JrLaw (s : SpStep) (l : SiImage) (pc : Nat) (o : SoOp) (x k : Nat) : Prop :=
+  forall (ls : NList) (r m w : SpMap), let c := eoCfg pc ls r m w;
+    GdLoaded gePC l c -> JrMove s c (eoExec gvAll (siIp gePC l) pc o x k ls r m w) one
+
+def JrExec (s : SpStep) (l : SiImage) : Prop := forall (pc : Nat) (o : SoOp) (x k : Nat),
+  JrAt l pc o x k -> JrLaw s l pc o x k
+
+def JrPure (o : SoOp) : Prop := forall (ip : SpMap) (pc x k : Nat) (ls : NList) (r m w : SpMap),
+  Eq SpConfig (eoExec gvAll ip pc o x k ls r m w)
+    (eoCfg (succ pc) ls (goNext o x k zero r m) m w)
+
+def jrCall (pc : Nat) : Nat := succ (succ (succ pc))
+def jrNext (pc : Nat) : Nat := succ (jrCall pc)
+def jrFrame (ip : SpMap) (j k : Nat) (q m : SpMap) : SpMap := goNext so_C wcPc k (ip j) q m
+def jrPush (ip : SpMap) (j k : Nat) (q m : SpMap) : SpMap := goWrite so_C wcPc k (ip j) q m
+
+def JrStart (l : SiImage) (pc : Nat) (ld md : Bit) (x y z k : Nat) : Prop :=
+  And (JrAt l pc so_S x k) (And (JrAt l (succ pc) (goLen ld) y k)
+    (And (JrAt l (succ (succ pc)) (goMode md) z k) (JrAt l (jrCall pc) so_C wcPc k)))
+
+def JrArgs (ld md : Bit) (x y z : Nat) (r m u : SpMap) : Prop :=
+  And (Eq Nat (u four) (goValue yes x r m)) (And (Eq Nat (u three) (goValue ld y r m))
+    (And (Eq Nat (u two) (goValue md z r m))
+      (And (Eq Nat (u eight) (r eight)) (Eq Nat (u seven) (swSub (r seven) eight)))))
+
+def jrBranch (same lit value : Bit) : Bit := pick Bit value (goTakenOn same lit) (notB (goTakenOn same lit))
+def jrTarget (pc target : Nat) (b : Bit) : Nat := pick Nat b target (succ pc)
+def JrCheck (l : SiImage) (pc : Nat) (same lit : Bit) (slot k target : Nat) : Prop :=
+  And (JrAt l pc so_k slot k) (And (JrAt l (succ pc) so_c (goBool lit) k)
+    (And (JrAt l (succ (succ pc)) so_D zero k) (JrAt l (jrCall pc) (goBranch same) target k)))

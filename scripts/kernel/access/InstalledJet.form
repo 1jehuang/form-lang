@@ -1,0 +1,81 @@
+import JadeSet
+import InstalledQuartz
+import JetProof
+import JetCeiling
+import JetIssue
+import WindowAddress
+
+# Bind all call sites, continuations, branch targets and nonstandard uses
+# to the SAME image that the boot fetch proof reconstructs from RAM.
+theorem jxMeasured (s : Slab) (port : GePort s) (place : EwInstalled s)
+    (views : JxViews s) : JxAll (wdImage s) jmAll by term
+  let i := wdImage s;
+  let inv := fun (w : SeImage) => JxAll w jmAll;
+  let h := jmReady s views (ewJumpOk (slabImage s) place);
+  port (inv i) (fun (k n : Nat) (done : SlabDone s k n) (size : Eq Nat n geTextSize) (entry : GuFront (slabImage s)) =>
+    done (inv i) (fun (has : SlabHas s k n) (made : And (Eq SeImage i (slabImage s)) (SlabProgram i (slabPlan s) (slabText s) k n)) =>
+      symm SeImage i (slabImage s) (@and_left (Eq SeImage i (slabImage s)) (SlabProgram i (slabPlan s) (slabText s) k n) made) inv h))
+
+def JxRestored : Prop := forall (ld md : Bit) (x y z slot : Nat) (r m u v : SpMap),
+  JrArgs ld md x y z r m u -> Eq Nat (v eight) (u eight) -> Eq Nat (sxSlot slot v) (sxSlot slot r)
+
+def JxSystem (s : Slab) (m : SpMap) : Prop :=
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let plan := lrActions (slabPlan s);
+  forall (other : GxDevice) (send : GxInterrupt) (r w : SpMap),
+    let dev := wvDevice (siIp gePC l) other;
+    let c := hqBoot s r m w;
+    let step := jpStep vrFetch dev send;
+    And (JrExec step l) (And (JpLive vrFetch l dev send c)
+      (jmAll (JpUse vrFetch l plan dev send c) (jxRead i) (JxLand i) (jxOther i)))
+
+def JxInstalled (s : Slab) : Prop :=
+  And (JxAll (wdImage s) jmAll) (And JxRestored
+    (And (forall (m : SpMap), RyRam m -> JxSystem s m)
+      (forall (m : SpMap), JxSystem s (fun (a : Nat) => srByte (m a)))))
+
+theorem jxSystem (s : Slab) (all : JxAll (wdImage s) jmAll) (raw : VrInstalled s)
+    (fit : JpLoad (seLink gePC (wdImage s))) (watch : HqWatch vrFetch)
+    (m : SpMap) (run : QjSystem s m) : JxSystem s m by term
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let plan := lrActions (slabPlan s);
+  let runs := forall (v : LoView), DdRuns vrFetch i plan v;
+  let both := And runs (VrAccess l plan);
+  let known := And (VrBoot s i) both;
+  let init := @and_left (VrBoot s i) both (@and_right (VrLoaded i) known raw);
+  let fetch := vrLoads i (@and_left (VrLoaded i) known raw);
+  fun (other : GxDevice) (send : GxInterrupt) (r w : SpMap) =>
+    let dev := wvDevice (siIp gePC l) other;
+    let c := hqBoot s r m w;
+    let step := jpStep vrFetch dev send;
+    let exec := jrExec vrFetch i dev send fetch;
+    let loaded := @and_left (GdLoaded gePC l c) (Eq SiImage (vrFetch gePC c) l) (init r m w);
+    let see := watch dev guOff send;
+    let live := jpLive vrFetch l dev send c (see c) loaded;
+    let calls := @and_left (QjCalls vrFetch l plan dev send c) (jjCalls (JjHere vrFetch l plan dev send c)) (run other send r w);
+    let demand := JpUse vrFetch l plan dev send c;
+    let result := jmAll demand (jxRead i) (JxLand i) (jxOther i);
+    let before := JpLive vrFetch l dev send c;
+    @and_intro (JrExec step l) (And before result) exec (@and_intro before result live
+      (all demand (jpUse vrFetch l plan dev send c exec fit see live calls)))
+
+theorem installedJet (s : Slab) (port : GePort s) (place : EwInstalled s) (views : JxViews s)
+    (raw : VrInstalled s) (runs : HqInstalled s) (answer : QjInstalled s) : JxInstalled s by term
+  let l := seLink gePC (wdImage s);
+  let plan := lrActions (slabPlan s);
+  let part := And (forall (m : SpMap), RyRam m -> HqSystem s m) (forall (m : SpMap), HqSystem s (fun (a : Nat) => srByte (m a)));
+  let watch := @and_left (HqWatch vrFetch) (And (HcReady s) (And (HqDirect vrFetch l plan) part)) runs;
+  let clk := forall (t : SpStep) (c e : SpConfig) (k : Nat), QjClock t c e k;
+  let bytes := forall (m : SpMap), RyRam m -> QjSystem s m;
+  let any := forall (m : SpMap), QjSystem s (fun (a : Nat) => srByte (m a));
+  let systems := @and_right clk (And bytes any) answer;
+  let sites := jxMeasured s port place views;
+  let use := jxSystem s sites raw (jpLoad l (qmTop s port)) watch;
+  let B := forall (m : SpMap), RyRam m -> JxSystem s m;
+  let A := forall (m : SpMap), JxSystem s (fun (a : Nat) => srByte (m a));
+  @and_intro (JxAll (wdImage s) jmAll) (And JxRestored (And B A)) sites
+    (@and_intro JxRestored (And B A) jpSlot (@and_intro B A
+      (fun (m : SpMap) (h : RyRam m) => use m (@and_left bytes any systems m h))
+      (fun (m : SpMap) => use (fun (a : Nat) => srByte (m a)) (@and_right bytes any systems m))))

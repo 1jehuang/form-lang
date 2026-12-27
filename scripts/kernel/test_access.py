@@ -70,11 +70,18 @@ class AccessImage(unittest.TestCase):
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('installedOS applied at the same slabs', result.stdout)
+            self.assertIn('byte RAM after load, every unguarded userOk arrival', result.stdout)
             self.assertIn('six window providers, pgLimit through both returns', result.stdout)
             self.assertIn('including ports and frame charges, no site map', result.stdout)
             self.assertIn('unguarded RAM-only entry through first compiled spill, paired least-refusal scan', result.stdout)
-            self.assertIn('pgBytes mode/size/range paths, all-byte sweep with CR3, pgWalk, both PTE reads and pgFill through the allocator call',
+            self.assertIn('pgBytes mode/size/range paths, all-byte sweep with CR3, pgWalk, both PTE reads and pgFill with pgTakeUser, pgTake, kAlloc and kZero',
                           result.stdout)
+            self.assertIn('seven helper receipts, checked allocator return or reached malformed input, no refill callback',
+                          result.stdout)
+            self.assertIn('pgTakeUser and its three high checks, charged recycling and wiping, '
+                          'low fallback and ordinary OOM', result.stdout)
+            self.assertIn('first return at every linked userOk continuation', result.stdout)
+            self.assertIn('userOk CALLs, live argument loads, physical push and caller result', result.stdout)
             self.assertIn('resident text and both rings after publication on one boot history '
                           'under decoded suffix grants and raw/IRQ contracts', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
@@ -199,6 +206,118 @@ class AccessImage(unittest.TestCase):
                 proof = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
                 (self.root / 'ElfPayload.form').write_text(proof)
                 self._jt_check('ElfPayload', 'geHeaders' if offset is not None else None)
+
+    def test_direct_returns(self):
+        self._jt_imports()
+        for src in self.inputs():
+            shutil.copyfile(src, self.root / src.name)
+        rows = self._jt_emit('GuardLink', self.src / 'Architecture.form', self.ledger, self.model)
+        model = [l.split() for l in self.model.read_text().splitlines() if l.startswith('site ')]
+        target = next(int(x[1]) for x in model if x[8] == 'userOk')
+        sites = [x[1] for x in model if x[3] == 'C' and int(x[5], 16) == target]
+        self.assertGreater(len(sites), 0)
+        source = self.root / 'guard.sites'
+
+        def book(text, error=None):
+            source.write_text(text)
+            p = subprocess.run(['awk', '-v', f'probes={len(sites)}', '-f', self.access / 'Returns.awk',
+                                self.model, source], cwd=self.root, text=True, capture_output=True,
+                               env=dict(os.environ, LC_ALL='C'), timeout=60)
+            self.assertEqual(p.returncode, int(error is not None), p.stderr)
+            if error:
+                self.assertIn('guard returns: ' + error, p.stderr)
+            return p.stdout
+
+        original = book(rows)
+        self.assertEqual([x.split()[1][4:] for x in original.splitlines() if x.startswith('def jjPc')], sites)
+        a = sites[0]
+        first = next(x for x in rows.splitlines(True) if x.startswith(a + ' '))
+        book(rows.replace(first, ''), 'incomplete inventory')
+        book(rows.replace(first, first + first), 'guard order')
+        proof_source = self.root / 'JettyDirect.form'
+        (self.root / 'Evidence0.form').write_text('import JettyDirect\n')
+
+        def check(data, failed=None):
+            proof_source.write_text(data)
+            proof = self._jt_emit('Cut', '-v', 'root=provider', '-v', 'id=0', '-v', 'required=jjVerified')
+            (self.root / 'Returns.form').write_text(proof)
+            self._jt_check('Returns', failed)
+
+        check(original)
+        # Changing a linked origin with this CALL's arithmetic witness
+        # must not establish that its successor is a valid first exit.
+        check(original.replace(
+            f'def jjPc{a} : N := ', f'def jjPc{a} : N := n1 '), f'jjCheck{a}')
+
+    def test_measured_call(self):
+        self._jt_imports()
+        for src in self.inputs():
+            shutil.copyfile(src, self.root / src.name)
+        rows = self._jt_emit('GuardLink', self.src / 'Architecture.form', self.ledger, self.model)
+        slots = [r.split() for r in rows.splitlines() if r.split()[1] == 'userText']
+        self.assertEqual(''.join(x[3] for x in slots), 'SVZCmkcDI')
+        start, branch = slots[0][0], slots[-1][0]
+        pages = self.quote / 'pages'
+        unit = str(max(int(p[9:-5]) for p in pages.read_text().splitlines()
+                       if int(p[9:-5]) <= int(start)))
+        # Generate the complete book, then slice one actual proof.
+        for name in pages.read_text().splitlines():
+            (self.root / name).symlink_to(self.quote / name)
+        name = 'BoundUnit' + unit + '.form'
+        shutil.copyfile(self.quote / name, self.root / name)
+        (self.root / 'guard.sites').write_text(rows)
+        model = [r.split() for r in self.model.read_text().splitlines() if r.startswith('site ')]
+        target = next(int(x[1]) for x in model if x[8] == 'userOk')
+        count = sum(x[3] == 'C' and int(x[5], 16) == target for x in model)
+        switches = ('-v', f'probes={count}')
+        direct = self._jt_emit('Returns', *switches, self.model, 'guard.sites')
+        (self.root / 'JettyDirect.form').write_text(direct)
+        self._jt_emit('Jade', *switches, pages, self.quote / 'expected', self.model, 'guard.sites')
+        job = 'Jewel' + unit
+
+        def check(error=None):
+            proof = self._jt_emit('Cut', '-v', 'root=jewel', '-v', 'id=' + unit)
+            (self.root / (job + '.form')).write_text(proof)
+            self._jt_check(job, error)
+
+        check()
+        # Another slot and an adjacent branch target are both valid
+        # instructions but cannot be obtained from the measured slab.
+        path = self.root / ('JadeProof' + unit + '.form')
+        before = path.read_text()
+        for pc, old, new in ((start, 'ibf8', 'ibf0'), (branch, 'iba5', 'iba6')):
+            line, = (r for r in before.splitlines() if r.startswith('def jmOp' + pc + ' '))
+            self.assertEqual(line.count(old), 1)
+            path.write_text(before.replace(line, line.replace(old, new)))
+            check('jmCut' + pc)
+        path.write_text(before)
+
+    def test_loaded_byte_domain(self):
+        self._jt_imports()
+        for src in self.inputs():
+            shutil.copyfile(src, self.root / src.name)
+        for f in self.quote.glob('BoundPage*.form'):
+            (self.root / f.name).symlink_to(f)
+        dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '512088', self.elf], timeout=10)
+        payload = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
+        data = self.root / 'ElfPayload.form'
+        data.write_text(payload)
+        self._jt_emit('Grammar', self.model, self.quote / 'units')
+
+        # Reuse the measured ELF certificate. The proof must fail if the
+        # loader's byte stream can actually introduce the value 256.
+        (self.root / 'Evidence0.form').write_text('import HullData\n')
+
+        def verify(failed=None):
+            proof = self._jt_emit('Cut', '-v', 'root=provider', '-v', 'id=0', '-v', 'required=hcOkgeH')
+            (self.root / 'Header.form').write_text(proof)
+            self._jt_check('Header', failed)
+
+        verify()
+        head = 'def geH : NList := eh7f '
+        self.assertEqual(payload.count(head), 1)
+        data.write_text(payload.replace(head, 'def geH : NList := cons n256 '))
+        verify('hcOkgeH')
 
     def test_current(self):
         self.gate()

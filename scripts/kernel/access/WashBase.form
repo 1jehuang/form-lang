@@ -1,0 +1,47 @@
+import DutyPort
+import DutyRun
+import DutyBand
+
+# The linked memcpy tail precedes the four-site byte fill. The port
+# contract for REP STOSB here is only the forward completed zero case.
+# Other fills and partial progress are not silently treated as zeroing.
+def szFirst : Nat := alLit 0x161
+def szSecond : Nat := succ szFirst
+def szThird : Nat := succ szSecond
+def szLast : Nat := succ szThird
+def szZero : Nat := alLit 0x1dd
+def szAlloc : Nat := alLit 0x314
+def szCount : NList := cons ib48 (cons ib89 (cons ibd1 nil))
+def szWord : NList := cons ib89 (cons ibf0 nil)
+def szString : NList := cons ibf3 (cons ibaa nil)
+
+def szCopy (r : SpMap) : SpMap := upd r one (r two)
+def szEax (r : SpMap) : SpMap := upd r zero (eeLow (r three))
+def szDone (r : SpMap) : SpMap := upd (upd r four (swAdd (r four) (r one))) one zero
+def szComplete (r : SpMap) : SpMap := szDone (szEax (szCopy r))
+def szOp (r w : SpMap) : GxOp := gxOp zero (r four) (r one)
+  (fun (unused : Nat) => gxReply (szDone r) w zero zero no no no)
+def szReturn (ip : SpMap) (l : NList) (r w : SpMap) : GxOp :=
+  listRec (fun (u : NList) => GxOp) (rzFail r w) (fun (j : Nat) (tail : NList) (rest : GxOp) => frRet ip j r w) l
+def szPort (ip : SpMap) (other : GxDevice) : GxDevice :=
+  fun (pc : Nat) (l : NList) (r w : SpMap) (t : MeTag) (a : NList) =>
+    let rest := other pc l r w t a;
+    pick GxOp (beq pc szFirst) (rzMove (szCopy r) w)
+      (pick GxOp (beq pc szSecond) (rzMove (szEax r) w)
+        (pick GxOp (beq pc szThird) (pick GxOp (beq (r zero) zero) (szOp r w) rest)
+          (pick GxOp (beq pc szLast) (szReturn ip l r w) rest)))
+
+def SzAt (i : SiImage) : Prop := And (RzAt i szFirst me_i szCount) (And (RzAt i szSecond me_i szWord)
+  (And (RzAt i szThird me_B szString) (RzAt i szLast me_t frLast)))
+def SzDevice (ip : SpMap) (dev : GxDevice) : Prop := forall (P : Prop),
+  ((forall (l : NList) (r w : SpMap), Eq GxOp (dev szFirst l r w me_i szCount) (rzMove (szCopy r) w)) ->
+   (forall (l : NList) (r w : SpMap), Eq GxOp (dev szSecond l r w me_i szWord) (rzMove (szEax r) w)) ->
+   (forall (l : NList) (r w : SpMap), Eq Nat (r zero) zero -> Eq GxOp (dev szThird l r w me_B szString) (szOp r w)) ->
+   (forall (j : Nat) (l : NList) (r w : SpMap), Eq GxOp (dev szLast (cons j l) r w me_t frLast) (frRet ip j r w)) -> P) -> P
+
+def SzOpen (p : SxPermit) (a n : Nat) : Prop := forall (c : SpConfig), Holds (gxCan p c yes a n)
+def SzRun (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  forall (j : Nat) (l : NList) (r m w : SpMap), Eq Nat (r three) zero -> SzOpen p (r four) (r two) ->
+    EoWord p no (r seven) -> Le (add (r seven) eight) (r four) -> Eq Nat (srLoad m (r seven) eight) (ip j) ->
+    RzRun s (eoCfg szFirst (cons j l) r m w)
+      (eoCfg j l (frPop (szComplete r)) (srStore m (r four) (r two) zero) w)

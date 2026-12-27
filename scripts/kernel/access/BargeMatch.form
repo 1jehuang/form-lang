@@ -1,0 +1,49 @@
+import BargeDecision
+import BargePop
+import BargeView
+import SpringMatch
+
+# Keep the self-link rejection before the free read and the second link
+# check before either charged store. On success both checks use the same
+# non-wrapping interpretation of the free-count debit.
+theorem bvPopped (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (ram : RyRam m) :
+    Eq Nat (bvUse m ld st fill r asPage zero one ib08 ib10 ib20) (bvPop m ld st fill r) by term
+  let x := bcHead m; let y := bhNext m; let f := bcFree m; let t := bcCursor m;
+  let debit := natSub f asPage; let bad := r zero;
+  let next := fun (n : Nat) => st wqPool ib08 y (st wqPool ib20 n (fill x zero asPage (r x)));
+  let issue := fun (n : Nat) => ld x zero y (pick Nat (bhCycle m) bad (ld wqPool ib20 f n));
+  let op := fun (n : Nat) => issue (pick Nat (bhBroken m) bad (next n));
+  let fit := ryRead m (add wqPool ib20) ram;
+  let use := avN (bvLink (av y) (av t) (av debit) (fun (q : Av) => avEq q (av one) (av (next debit)) (av bad)));
+  @eq_trans Nat (issue use) (op debit) (op (bhRemain m))
+    (@eq_congr Nat Nat use (pick Nat (bhBroken m) bad (next debit)) issue
+      (bvLinkOK (bvChain bvHead) t f y (next debit) bad fit))
+    (@eq_congr Nat Nat debit (bhRemain m) op (@eq_symm Nat (bhRemain m) debit (dfPhys f asPage fit)))
+
+def bvRun (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (low pop : Nat) : Nat :=
+  let next := bhSelect m Nat low (bvFresh m st fill r) pop;
+  bhPick m Nat (r zero) low (ld wqPool ib10 (bcCursor m) (ld wqPool ib08 (bcHead m) next))
+
+theorem bvRestEq (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (ram : RyRam m) :
+    Eq Nat (avN (bvAfter m ld st fill r asPage zero one ib08 ib10 ib20 (av (bcCheck m))))
+      (bvRun m ld st fill r (xqPlan m ld st fill r) (bvPop m ld st fill r)) by term
+  let a := xqTake m ld st fill r; let b := xqPlan m ld st fill r;
+  let x := bvUse m ld st fill r asPage zero one ib08 ib10 ib20; let y := bvPop m ld st fill r;
+  let plan := bvRun m ld st fill r;
+  @eq_trans Nat (plan a x) (plan a y) (plan b y)
+    (@eq_congr Nat Nat x y (plan a) (bvPopped m ld st fill r ram))
+    (@eq_congr Nat Nat a b (fun (n : Nat) => plan n y) (xqExact m ram ld st fill r))
+
+theorem bvExact (m : SpMap) (ram : RyRam m) : BvExact m by term
+  fun (ld st fill : afStore) (r : Nat -> Nat) =>
+    let k := bvAfter m ld st fill r asPage zero one ib08 ib10 ib20;
+    let src := bvTake m ld st fill r; let body := avN (bvCheck m ld (av wqPool) k);
+    let rest := avN (k (av (bcCheck m)));
+    let end := bvRun m ld st fill r (xqPlan m ld st fill r) (bvPop m ld st fill r);
+    @eq_trans Nat src body (bvReads m ld end) (bvOpen m ld st fill r)
+      (@eq_trans Nat body (bvReads m ld rest) (bvReads m ld end) (bvRead m ld k ram)
+        (@eq_congr Nat Nat rest end (bvReads m ld) (bvRestEq m ld st fill r ram)))
+
+theorem bvMatch (m : SpMap) (ram : RyRam m) : BvMatch m by term
+  let ok := bvExact m ram;
+  @and_intro (BvExact m) (Eq Nat (bvTake m xqSkip xqSkip xqSkip xqId) (bhTake m)) ok (bvValue m ok)

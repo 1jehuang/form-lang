@@ -1,5 +1,5 @@
 # Inputs: original units, then complete native shapes for CheckedKernel,
-# InstalledPort, all applications and every ProviderN. Frame.awk
+# InstalledPort, all applications and every ProviderN and JewelN. Frame.awk
 # resolved globals to names within each *successful* checker invocation.
 # This is an exact syntactic use of application, not a conversion checker.
 # Any two occurrences of a name must have the same declaration, including
@@ -34,13 +34,23 @@ BEGIN {
     extra("Crate","installedCrate","@DjLeaf v2 * [ @DjPrepared v3 * ] ] ]")
     extra("Dock","installedDock","@DjLeaf v2 * [ @TpLeaf v3 * [ @DjPrepared v4 * [ @DjInstalled v5 * ] ] ] ] ]")
     extra("Draw","installedDraw","@DjInstalled v2 * [ @FbInstalled v3 * [ @DrInstalled v4 * ] ] ] ]")
+    extra("Wash","installedWash","@WzLeaf v2 * [ @WzInstalled v3 * ] ] ]")
+    extra("Spring","installedSpring","@WzInstalled v2 * [ @XqInstalled v3 * ] ] ]")
+    extra("Bend","installedBend","@WzLeaf v2 * [ @BeInstalled v3 * ] ] ]")
+    extra("Brook","installedBrook","@WzLeaf v2 * [ @BeInstalled v3 * [ @BgInstalled v4 * ] ] ] ]")
+    extra("Bay","installedBay","@XqInstalled v2 * [ @BgInstalled v3 * [ @ByInstalled v4 * ] ] ] ]")
+    extra("Wave","installedWave","@ByInstalled v2 * [ @DrInstalled v3 * [ @WvInstalled v4 * ] ] ] ]")
+    extra("Hoist","installedHoist","@VrExtent v2 * [ @VrInstalled v3 * [ @WvInstalled v4 * [ @HqInstalled v5 * ] ] ] ] ]")
+    extra("Quartz","installedQuartz","@HqInstalled v2 * [ @QjInstalled v3 * ] ] ]")
+    extra("Jet","installedJet","@EwInstalled v2 * [ @JxViews v3 * [ @VrInstalled v4 * [ @HqInstalled v5 * [ @QjInstalled v6 * [ @JxInstalled v7 * ] ] ] ] ] ] ]")
     extra("Bridge","installedHandoff","@EfStarted v2 * [ @WdInstalled v3 * [ @WkBegan v4 * ] ] ] ]")
     jobs[++roots]="Syntax"; syntax=roots
     jobs[++roots]="Atlas"; atlas=roots
-    receipts=5; unit[1]=402; unit[2]=5209; unit[3]=5643; unit[4]=6109; unit[5]=100074
-    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"; ticket[100074]="DjTake"
+    receipts=7; unit[1]=0; unit[2]=402; unit[3]=5209; unit[4]=5643; unit[5]=6109; unit[6]=99608; unit[7]=100074
+    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5209]="DjMasks"; ticket[5643]="WzCall"; ticket[6109]="DjPolicy"; ticket[99608]="WzRam"; ticket[100074]="WzTail"
     for (i=1;i<=receipts;i++) jobs[++roots]="Receipt" unit[i]
     jobs[++roots]="Shore"; shore=roots
+    jobs[++roots]="Jade"; jade=roots
     jobs[++roots]="Whole"
     windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
     label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
@@ -89,14 +99,14 @@ function application(applied,consumer,predicate,    i,inputs,args,closed,wrapped
     body=inputs "@" consumer " " t " * @admittedPort" args " *" wrapped
     if (substr(decl[applied],index(decl[applied]," : ")+3)!=body) fail("wrong application spine " applied)
 }
-# admittedSyntax has one precise dependent proof per provider. Its
+# Both slab families have one precise dependent proof per provider. The
 # conclusion names the same tree as the checked port, not a second
 # independently selected program. Form has checked the complete body.
-function grammar(    i,u,closeT) {
+function perUnit(name,slot,whole,error,   i,u,closeT) {
     for (i=1;i<=n;i++) u=u "@Slab [ "
-    for (i=1;i<=n;i++) u=u "@VrSlot" ids[i] " v" n " * [ "
+    for (i=1;i<=n;i++) u=u "@" slot ids[i] " v" n " * [ "
     for (i=1;i<=2*n;i++) closeT=closeT " ]"
-    if (typeOf("admittedSyntax")!="admittedSyntax T " u "@VrExtent " tree(1,n,0,0) " *" closeT) fail("wrong decoder application")
+    if (typeOf(name)!=name " T " u "@" whole " " tree(1,n,0,0) " *" closeT) fail(error)
 }
 # Give the window composer the identical checked code leaves, measures
 # and one exact slice proof for each participating provider. Its result
@@ -112,13 +122,16 @@ function atlasProof(theorem,book,count,order,labels,   i,id,u,closeT) {
     for (i=1;i<=2*n+count;i++) closeT=closeT " ]"
     if (typeOf(theorem)!=theorem " T " u "@" book " " tree(1,n,0,count) " *" closeT) fail("wrong window application")
 }
-# The native Whole theorem calls publishedOS with the port derived
-# from its own leaves, then the window book, the grammar and all proofs.
-function combined(    i,k,d,t,u,e,core,h,closeT,closeB,args,body,pk,closeP) {
+# The port argument is instantiated below by the same saturated
+# admittedPort spine as the two applications checked by application().
+# There are n (not 2*n) outer binders here: the shift -n accounts for
+# the proof binders internal to the checked port, atlas and shore terms.
+function combined(    i,k,d,t,u,e,core,h,closeT,closeB,body,pk,closeP) {
     for (i=1;i<=n;i++) u=u "@Slab [ "
-    for (i=1;i<=n;i++) u=u domain(i,0) " [ "
-    u=u "@FlBook " tree(1,n,0,0) " * [ @DjLeaf " tree(1,n,0,1) " * [ @VrExtent " tree(1,n,0,2) " * [ "
-    pk=5+pieces; k=3+pieces
+    u=u "@GePort " tree(1,n,0,-n) " * [ @FlBook " tree(1,n,0,1-n) " * [ "
+    u=u "@WzLeaf " tree(1,n,0,2-n) " * [ @VrExtent " tree(1,n,0,3-n) " * [ "
+    u=u "@JxViews " tree(1,n,0,4-n) " * [ "
+    pk=6+pieces; k=5+pieces
     for (i=1;i<=pieces;i++) {
         h=parts[i]; d=domainOf[h]
         if (typeOf(h)!=h " T " d) fail("wrong kernel type " h)
@@ -129,17 +142,16 @@ function combined(    i,k,d,t,u,e,core,h,closeT,closeB,args,body,pk,closeP) {
         closeB=closeB " }"
     }
     for (i=pk;i>0;i--) closeP=closeP " ]"
-    e="@Slab [ @GePort v1 * [ @FlBook v2 * [ @DjLeaf v3 * [ @VrExtent v4 * [ " core "@WholeOS v" pk " *" closeP
+    e="@Slab [ @GePort v1 * [ @FlBook v2 * [ @WzLeaf v3 * [ @VrExtent v4 * [ @JxViews v5 * [ " core "@WholeOS v" pk " *" closeP
     if (typeOf("publishedOS")!="publishedOS T " e) fail("wrong OS type")
     u=u core
-    for (i=2*n;i>0;i--) {
-        args=args " v" (i+k) " *"
+    for (i=n;i>0;i--) {
         closeT=closeT " ]"
         closeB=closeB " }"
     }
-    t=tree(1,n,0,k)
+    t=tree(1,n,0,k-n)
     if (typeOf("installedOS")!="installedOS T " u "@WholeOS " t " *" closeT) fail("wrong OS application type")
-    body=u "@publishedOS " t " * @admittedPort" args " *"
+    body=u "@publishedOS " t " *"
     for (i=k;i>0;i--) body=body " v" i " *"
     if (substr(decl["installedOS"],index(decl["installedOS"]," : ")+3)!=body closeB) fail("wrong OS application spine")
 }
@@ -155,13 +167,16 @@ function finish(   i,id,w) {
         application(names[job],check[job],goal[job])
     } else if (job==syntax) {
         if (found["admittedSyntax"]!=job) fail("missing physical proof")
-        grammar()
+        perUnit("admittedSyntax","VrSlot","VrExtent","wrong decoder application")
+    } else if (job==jade) {
+        if (found["admittedJade"]!=job) fail("missing caller proof")
+        perUnit("admittedJade","JxSlot","JxViews","wrong caller application")
     } else if (job==atlas) {
         if (found["admittedWindows"]!=job) fail("missing windows")
         atlasProof("admittedWindows","FlBook",windows,site,label)
     } else if (job==shore) {
         if (found["admittedDock"]!=job) fail("missing dock")
-        atlasProof("admittedDock","DjLeaf",receipts,unit,ticket)
+        atlasProof("admittedDock","WzLeaf",receipts,unit,ticket)
     } else if (job>atlas && job<shore) {
         id=unit[job-atlas]; w="djPort" id
         if (found["imBlock" id]!=job || found[w]!=job) fail("missing receipt " id)
@@ -169,8 +184,12 @@ function finish(   i,id,w) {
     } else if (job<roots) {
         if (found[exportName[job]]!=job) fail("missing " exportName[job])
     } else if (job==roots) {
-        if (found["installedOS"]!=job || found["admittedPort"]!=job || found["publishedOS"]!=job) fail("missing OS application")
+        if (found["installedOS"]!=job || found["publishedOS"]!=job) fail("missing OS application")
         combined()
+    } else if (job>roots+n) {
+        i=job-roots-n; id=ids[i]; w="jmUnit" id
+        if (found["imBlock" id]!=job || found[w]!=job) fail("missing caller provider " id)
+        if (typeOf(w)!=w " T @JxSlot" id " @imBlock" id " *") fail("wrong caller provider " id)
     } else {
         i=job-roots; id=ids[i]
         w=i==1 ? "guFirst" : "imPort" id
@@ -199,8 +218,9 @@ FILENAME==ARGV[1] {
 }
 FNR==1 {
     finish()
-    if (!last || n<2 || n>=1024 || ++job>n+roots) fail("unit count")
-    wanted=(job<=roots ? jobs[job] : "Provider" ids[job-roots])
+    if (!last || n<2 || n>=1024 || ++job>2*n+roots) fail("unit count")
+    wanted=(job<=roots ? jobs[job] : job<=roots+n ? "Provider" ids[job-roots] : "Jewel" ids[job-roots-n])
+    if (FILENAME!=ARGV[job+1]) fail("empty job before " wanted)
     if (FILENAME!=wanted ".shape") fail("expected " wanted)
 }
 {
@@ -226,7 +246,8 @@ FNR==1 {
 END {
     if (failed) exit 1
     finish()
-    if (job!=n+roots) fail("incomplete kernel")
+    if (job!=2*n+roots) fail("incomplete kernel")
+    if (ARGC!=job+2) fail("empty trailing job")
     # Fully saturated closed applications. All share the very same
     # concrete subjects, proof arguments and admittedPort term.
     for (j=3;j<=apps;j++) {
@@ -237,8 +258,10 @@ END {
     }
     printf "@installedOS"
     for (i=1;i<=n;i++) printf " %s *",value[i]
+    printf " @admittedPort"
+    for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " %s *",proof[i]
-    printf " @admittedWindows"
+    printf " * @admittedWindows"
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " %s *",proof[i]
     for (i=1;i<=windows;i++) printf " @ewPort%s *",site[i]
@@ -249,6 +272,9 @@ END {
     printf " * @admittedSyntax"
     for (i=1;i<=n;i++) printf " %s *",value[i]
     for (i=1;i<=n;i++) printf " @vrBlock%s *",ids[i]
+    printf " * @admittedJade"
+    for (i=1;i<=n;i++) printf " %s *",value[i]
+    for (i=1;i<=n;i++) printf " @jmUnit%s *",ids[i]
     printf " *"
     for (i=1;i<=pieces;i++) printf " @%s *",parts[i]
     print " : @WholeOS " tree(1,n,1) " *"

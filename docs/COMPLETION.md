@@ -160,6 +160,10 @@ requirements below.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
 - [ ] M2.5 Verify live allocator, process and tenant tables and resource ownership.
+  - [x] [Allocator on the refill path](OS-PROOF.md#what-the-compiled-buffer-guard-proves):
+    prove the emitted page pop or cursor bump, ordinary OOM, page zeroing,
+    frame restoration and source result on valid input. This is not a
+    proof of freshness, global validity or reclamation.
 - [ ] M2.6 Implement general scheduling, PCID and cross-tenant flush policy.
   - [x] [One supervisor scheduling pass](MACHINE-PROOFS.md#one-supervisor-scheduling-pass):
     prove 1–256 distinct slot visits and full coverage before idle over
@@ -181,9 +185,19 @@ requirements below.
     link the mode and length decisions, both pgLimit exits, and the stored
     end to the exact interval law. Check the whole page loop including the
     non-creating walk, both indirect reads and the refill policy through
-    the reached allocator request, PTE write and invalidation. The allocator
-    return still needs a run and frame proof. Per-byte success witnesses do
-    not establish the lifetime of every subsequent access.
+    allocation, PTE write and invalidation. A reached malformed allocator
+    input is an explicit alternative to return. Per-byte success witnesses
+    do not establish the lifetime of every subsequent access.
+  - [x] [Every reached guard entry](OS-PROOF.md#what-happens-at-a-reached-guard-entry):
+    lift the outcome to the RAM-fetch history from the modeled loader,
+    classify a malformed ABI or an earlier text change, and bound all
+    operands through the reported endpoint. This does not discharge
+    the alias model or the global allocator invariant.
+  - [x] [Every linked direct guard call](OS-PROOF.md#from-a-direct-call-to-a-later-access):
+    verify the three argument instructions, physical call and saved return
+    word on the measured image. Prove the first exit, result spill and
+    current grant or least denied byte at any later horizon after nonempty
+    success. This does not show every syscall use respects the verdict.
 - [ ] M2.11 Carry both isolation tiers and noninterference through the whole binary.
   - [x] [Guarded two-run theorem](MACHINE-PROOFS.md#what-the-guarded-two-run-result-assumes):
     preserve public observations and modeled charges on every prefix, under

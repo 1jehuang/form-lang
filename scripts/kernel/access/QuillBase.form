@@ -1,0 +1,33 @@
+import GlobalWalk
+import WalkExact
+
+# A mismatch is attributed to a particular table word. On the path to
+# that word all parent reads agree. Each parent actually selects the
+# indicated continuation for every pair of possible child results.
+def QdNe (x y : Nat) : Prop := Eq Nat x y -> Falsity
+def QdGate : Type := Nat -> Nat -> Nat
+def QdSelect (f : QdGate) (b : Bit) : Prop := forall (x y : Nat), Eq Nat (f x y) (pick Nat b x y)
+def QdChoice (f : QdGate) : Prop := forall (i j x y : Nat), QdNe (f i j) (f x y) ->
+  forall (P : Prop), (forall (b : Bit), QdSelect f b -> QdNe (pick Nat b i j) (pick Nat b x y) -> P) -> P
+
+def QdNode : Type := Nat -> Nat -> Nat -> Prop
+def QdPath (lit : W64 -> Nat) (x y : AvMem) (p u : Nat) : Nat -> QdNode :=
+  natRec (fun (n : Nat) => QdNode) (fun (a s r : Nat) => Falsity)
+    (fun (n : Nat) (rest : QdNode) (a s r : Nat) =>
+      let q := awAddr lit p a s;
+      let v := x q (lit 0x0);
+      let t := y q (lit 0x0);
+      let f := awDecision lit p a s r q v;
+      Or (And (Eq Nat u q) (QdNe v t)) (And (Eq Nat v t)
+        (forall (P : Prop), (forall (b : Bit), QdSelect f b ->
+          rest (awFrame lit v) (natSub s (lit 0x9)) (pick Nat b r (lit 0x1)) -> P) -> P)))
+
+def QdFind (lit : W64 -> Nat) (x y : AvMem) (p n a s r : Nat) : Prop :=
+  forall (P : Prop), (forall (u : Nat), QdPath lit x y p u n a s r ->
+    QdNe (x u (lit 0x0)) (y u (lit 0x0)) -> P) -> P
+
+def QdSearch (lit : W64 -> Nat) (x y : AvMem) (p n : Nat) : Prop := forall (a s r : Nat),
+  QdNe (awSpec lit x p n a s r) (awSpec lit y p n a s r) -> QdFind lit x y p n a s r
+
+def QdTable (root : Nat) (m h : SpMap) (p u : Nat) : Prop :=
+  QdPath alLit (gmRead m) (gmRead h) p u four (awFrame alLit root) (alLit 0x27) zero

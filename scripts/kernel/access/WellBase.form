@@ -1,0 +1,57 @@
+import WaterPair
+import WaterCall
+import WaterPick
+import WaterReturn
+import WaterWords
+import WaterSub
+import WaterGlobals
+import WaterGood
+import DeckPermitExec
+import RampStore
+import RampRead
+
+# Input words, not a precomputed answer supplied by the allocator.
+def wsHead (m : SpMap) : Nat := srLoad m wqPool eight
+def wsLink (m : SpMap) : Nat := srLoad m (wsHead m) eight
+def wsCur (m : SpMap) : Nat := srLoad m wqArena eight
+def wsLimit (m : SpMap) : Nat := srLoad m wqNext eight
+def wsRoom (m : SpMap) : Nat := duSub (wsLimit m) (wsCur m)
+def wsFail (m : SpMap) : Bit := phGt asPage (wsRoom m)
+def wsAddr (m : SpMap) : Nat := wqPointer (wsCur m)
+def wsMore (m : SpMap) : Nat := swAdd (wsCur m) asPage
+def wsValue (m : SpMap) : Nat := pick Nat (wsFail m) zero (wsAddr m)
+def wsEmpty (m : SpMap) : Bit := beq (wsHead m) zero
+def wsTake (m : SpMap) : Nat := pick Nat (wsEmpty m) (wsValue m) (wsHead m)
+
+# A failure needs no writable page. A nonempty pool must name a whole
+# direct-map page, as must a cursor *only* if it passes both room checks.
+def wsReady (m : SpMap) : Bit := pick Bit (wsFail m) yes (wqGood (wsAddr m))
+def wsSound (m : SpMap) : Bit := pick Bit (wsEmpty m) (wsReady m) (wqGood (wsHead m))
+
+def WsStored (s : SpStep) (c : SpConfig) (pc a x : Nat) : Prop := forall (P : Prop),
+  (forall (l : NList) (r m w : SpMap), RzRun s c (eoCfg pc l r m w) -> Eq Nat (srLoad m a eight) x -> P) -> P
+def WsPaid (s : SpStep) (c : SpConfig) (pc f a x : Nat) : Prop :=
+  And (WqGood f) (And (WsStored s c pc a x) (ZoSee s c f asPage))
+def WsFrom (s : SpStep) (c : SpConfig) (m : SpMap) : Prop :=
+  WsPaid s c (add szAlloc ib31) (wsAddr m) wqArena (wsMore m)
+def WsUsed (s : SpStep) (c : SpConfig) (m : SpMap) : Prop :=
+  pick Prop (wsFail m) (Eq Nat (wsValue m) zero) (WsFrom s c m)
+def WsPool (s : SpStep) (c : SpConfig) (m : SpMap) : Prop :=
+  WsPaid s c (add ukTake ib12) (wsHead m) wqPool (wsLink m)
+def WsEvent (s : SpStep) (c : SpConfig) (m : SpMap) : Prop :=
+  pick Prop (wsEmpty m) (WsUsed s c m) (WsPool s c m)
+
+def WsOut (s : SpStep) (b k j old hi : Nat) (l : NList) (w m : SpMap) (c : SpConfig) (x : Nat) (Q : Prop) : Prop :=
+  And (Lt x swBase) (And (DuOut s b k j old hi l w m c x) Q)
+
+def WsArena (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  forall (b d j hi : Nat) (l : NList) (r m w : SpMap), FjArea p b ib30 -> WqChild p b d ->
+    WqBound b ib30 hi -> FjIn ip b ib30 j r m -> Eq Nat (r four) asPage -> RyRam m -> Eq Bit (wsReady m) yes ->
+    WsOut s b ib30 j (r eight) hi l w m (eoCfg szAlloc (cons j l) r m w) (wsValue m)
+      (WsUsed s (eoCfg szAlloc (cons j l) r m w) m)
+
+def WsTake (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  forall (b d z h j hi : Nat) (l : NList) (r m w : SpMap), FjArea p b ib20 -> DkUnder p b d ib30 ->
+    WqChild p d z -> WqChild p b h -> WqBound b ib20 hi -> FjIn ip b ib20 j r m -> RyRam m -> Eq Bit (wsSound m) yes ->
+    WsOut s b ib20 j (r eight) hi l w m (eoCfg ukTake (cons j l) r m w) (wsTake m)
+      (WsEvent s (eoCfg ukTake (cons j l) r m w) m)

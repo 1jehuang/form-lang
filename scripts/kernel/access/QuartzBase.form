@@ -1,0 +1,49 @@
+import QuillProof
+import QuillBytes
+import QuillGrant
+import QuillLive
+import QuillView
+import HawkText
+import HawkDiff
+import QuarryLook
+import QuarryRead
+import WalkRange
+
+# Concrete observations measured on the unrestricted run. At any
+# horizon n after an exit they lie at strict prefixes k with the actual
+# remaining execution (not an arbitrarily chosen later RAM).
+def QmPast (s : SpStep) (c : SpConfig) (n : Nat) : Prop := forall (P : Prop),
+  (forall (j : Nat), Le j n -> Same (qzIn (gvAfter s c j)) no -> P) -> P
+
+def QmAt (s : SpStep) (c : SpConfig) (n k : Nat) (e : SpConfig) (m : SpMap) : Prop :=
+  And (QpVisit s c e k) (And (Lt k n) (And (Eq SpMap (gaRam e) m) (QpSuffix s c e k n)))
+def QmOld (s : SpStep) (c : SpConfig) (n : Nat) (m : SpMap) : Prop := forall (P : Prop),
+  (forall (k : Nat) (e : SpConfig), QmAt s c n k e m -> P) -> P
+
+def QmChange (s : SpStep) (probe : GvProbe) (c : SpConfig) (n : Nat) (m : SpMap) (u : Nat) : Prop :=
+  let h := gaRam (gvAfter s c n);
+  And (QdNe (srLoad m u eight) (srLoad h u eight))
+    (forall (P : Prop), (forall (k : Nat) (e : SpConfig) (i : Nat), QmAt s c n k e m -> Lt i eight ->
+      Same (beq (h (add u i)) (m (add u i))) no ->
+      HkChanged s probe e (natSub n k) (add u i) -> P) -> P)
+
+def QmSample (s : SpStep) (c : SpConfig) (n root : Nat) (w : Bit) (p a : Nat) (m t : SpMap) : Prop :=
+  let y := srLoad t a eight;
+  And (QmOld s c n m) (And (QmOld s c n t) (And (Eq Nat a (awNoCreate root (gmRead m) p))
+    (And (Le gjHigh a) (And (Le (add a eight) swBase) (And (Lt y swBase) (Holds (ayFlag w y)))))))
+
+def QmBlocked (s : SpStep) (probe : GvProbe) (c : SpConfig) (n root p a : Nat) (m t : SpMap) : Prop :=
+  let h := gaRam (gvAfter s c n);
+  let y := srLoad t a eight;
+  let live := awNoCreate root (gmRead h) p;
+  let table := forall (P : Prop), (forall (u : Nat), QdTable root m h p u -> QmChange s probe c n m u -> P) -> P;
+  Or (And (QdNe a live) table) (And (Eq Nat a live)
+    (Or (QmChange s probe c n t a) (And (Eq Nat y (srLoad h a eight))
+      (Or (Lt y asPage) (Same (gmKeep y) no)))))
+
+def qmGrant (root : Nat) (h : SpMap) (w : Bit) (p : Nat) : Bit :=
+  apGrant (gmQuery root (gmPeek guView h)) w p
+
+def QmLost (s : SpStep) (probe : GvProbe) (c : SpConfig) (n root : Nat) (w : Bit) (p : Nat) : Prop :=
+  forall (P : Prop), (forall (a : Nat) (m t : SpMap), QmSample s c n root w p a m t ->
+    QmBlocked s probe c n root p a m t -> P) -> P

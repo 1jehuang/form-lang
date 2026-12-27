@@ -1,0 +1,63 @@
+import InstalledHull
+import HoistCode
+import HoistProof
+import HoistCalls
+
+def hqBoot (s : Slab) (r m w : SpMap) : SpConfig := geStart geH geB (slabText s) geR geD r m w
+
+def HqSystem (s : Slab) (m : SpMap) : Prop :=
+  let l := seLink gePC (wdImage s);
+  let plan := lrActions (slabPlan s);
+  let ip := siIp gePC l;
+  forall (other : GxDevice) (send : GxInterrupt) (r w : SpMap),
+    let dev := wvDevice ip other;
+    let c := hqBoot s r m w;
+    And (HqCalls vrFetch l plan dev send c) (HqBefore vrFetch l plan dev send c)
+
+def HqWatch (d : DdFetch) : Prop := forall (dev : GxDevice) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) (c : SpConfig),
+  HkWatch (ddStream d gePC gvAll dev irq send) (vsProbe d gePC dev irq send) c
+
+# Same physical code decoder and live machine for every prefix.
+# Either supply byte RAM or supply arbitrary words and take their low bytes.
+def HqInstalled (s : Slab) : Prop :=
+  let l := seLink gePC (wdImage s);
+  let plan := lrActions (slabPlan s);
+  And (HqWatch vrFetch) (And (HcReady s) (And (HqDirect vrFetch l plan)
+    (And (forall (m : SpMap), RyRam m -> HqSystem s m)
+      (forall (m : SpMap), HqSystem s (fun (a : Nat) => srByte (m a))))))
+
+theorem hqSystems (s : Slab) (raw : VrInstalled s) (ready : HcReady s)
+    (direct : HqDirect vrFetch (seLink gePC (wdImage s)) (lrActions (slabPlan s)))
+    (m : SpMap) (ok : RyRam m) : HqSystem s m by term
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let plan := lrActions (slabPlan s);
+  let runs := forall (v : LoView), DdRuns vrFetch i plan v;
+  let both := And runs (VrAccess l plan);
+  let pair := @and_right (VrLoaded i) (And (VrBoot s i) both) raw;
+  let init := @and_left (VrBoot s i) both pair;
+  let live := @and_right runs (VrAccess l plan) (@and_right (VrBoot s i) both pair);
+  let runtime := @and_left (VsRuntime vrFetch gePC l plan) (VsResume vrFetch gePC l plan) live;
+  fun (other : GxDevice) (send : GxInterrupt) (r w : SpMap) =>
+    let dev := wvDevice (siIp gePC l) other;
+    let boot := hqBoot s r m w;
+    let loaded := @and_left (GdLoaded gePC l boot) (Eq SiImage (vrFetch gePC boot) l) (init r m w);
+    let ram := ready r m w ok;
+    @and_intro (HqCalls vrFetch l plan dev send boot) (HqBefore vrFetch l plan dev send boot)
+      (hqCalls vrFetch l plan direct other send boot loaded ram)
+      (hqBefore vrFetch l plan direct runtime other send boot loaded ram)
+
+theorem installedHoist (s : Slab) (port : GePort s) (layout : VrExtent s) (raw : VrInstalled s)
+    (wave : WvInstalled s) : HqInstalled s by term
+  let plan := lrActions (slabPlan s);
+  let direct := hqDirect s vrFetch plan wave (hqCode s port raw);
+  let ready := installedHull s layout;
+  let run := hqSystems s raw ready direct;
+  let all := fun (m : SpMap) => run (fun (a : Nat) => srByte (m a)) (hcRam m);
+  let code := HqDirect vrFetch (seLink gePC (wdImage s)) plan;
+  let bytes := forall (m : SpMap), RyRam m -> HqSystem s m;
+  let any := forall (m : SpMap), HqSystem s (fun (a : Nat) => srByte (m a));
+  let both := And bytes any;
+  @and_intro (HqWatch vrFetch) (And (HcReady s) (And code both)) (hkFirst vrFetch)
+    (@and_intro (HcReady s) (And code both) ready (@and_intro code both direct (@and_intro bytes any run all)))

@@ -1,0 +1,49 @@
+import JetBase
+import PathCursor
+import JettyHoles
+import WashField
+
+# A positive interval between successive instruction addresses is
+# sufficient even for a successor at the right edge of a slab.
+def jxIp (w : SeImage) (b j : Nat) : Nat := siIp b (seResolve (fun (x : Nat) => zero) w b) j
+def JxIp (i w : SeImage) (p a : Nat) : Prop := forall (j : Nat), Le j (ewSites w) ->
+  Eq Nat (jxIp i gePC (add p j)) (jxIp w a j)
+def JxLand (i : SeImage) (p a : Nat) : Prop := And (Eq Nat (jxIp i gePC p) a) (PhJump i p a)
+
+def JxDemand : Type := Nat -> Bit -> Bit -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop
+def JxTest : Type := Nat -> Bit -> Bit -> Nat -> Nat -> Nat -> Prop
+def JxOther : Type := Nat -> SoOp -> Bit -> Nat -> Nat -> Prop
+def JxBook : Type := JxDemand -> JxTest -> (Nat -> Nat -> Prop) -> JxOther -> Prop
+def jxNil : JxBook := fun (P : JxDemand) (Q : JxTest) (R : Nat -> Nat -> Prop) (T : JxOther) => Eq Nat zero zero
+def jxBoth (l r : JxBook) : JxBook := fun (P : JxDemand) (Q : JxTest) (R : Nat -> Nat -> Prop) (T : JxOther) =>
+  And (l P Q R T) (r P Q R T)
+def jxAsk (pc : Nat) (ld md : Bit) (x y z slot k : Nat) : JxBook :=
+  fun (P : JxDemand) (Q : JxTest) (R : Nat -> Nat -> Prop) (T : JxOther) => P pc ld md x y z slot k
+def jxIf (pc : Nat) (same lit : Bit) (slot k dest : Nat) : JxBook :=
+  fun (P : JxDemand) (Q : JxTest) (R : Nat -> Nat -> Prop) (T : JxOther) => Q pc same lit slot k dest
+def jxMark (pc a : Nat) : JxBook :=
+  fun (P : JxDemand) (Q : JxTest) (R : Nat -> Nat -> Prop) (T : JxOther) => R pc a
+def jxExtra (pc : Nat) (o : SoOp) (rel : Bit) (x k : Nat) : JxBook :=
+  fun (P : JxDemand) (Q : JxTest) (R : Nat -> Nat -> Prop) (T : JxOther) => T pc o rel x k
+
+def jxRead (i : SeImage) (pc : Nat) (same lit : Bit) (slot k dest : Nat) : Prop :=
+  JrCheck (seLink gePC i) pc same lit slot k (seLookup gePC i dest)
+
+def jxOther (i : SeImage) (pc : Nat) (o : SoOp) (rel : Bit) (x k : Nat) : Prop :=
+  JrAt (seLink gePC i) pc o (pick Nat rel (seLookup gePC i x) x) k
+
+def JxSetup (l : SiImage) (pc : Nat) (ld md : Bit) (x y z slot k : Nat) : Prop :=
+  And (JrStart l pc ld md x y z k) (JrAt l (jrNext pc) so_m slot k)
+def JxWant (i : SeImage) (P : JxDemand) : Prop := forall (pc : Nat) (ld md : Bit) (x y z slot k : Nat),
+  JxSetup (seLink gePC i) pc ld md x y z slot k -> Same (qzZone (jrNext pc)) no -> P pc ld md x y z slot k
+def JxAll (i : SeImage) (book : JxBook) : Prop := forall (P : JxDemand), JxWant i P ->
+  book P (jxRead i) (JxLand i) (jxOther i)
+
+def jxHome : Nat := alLit 0x108896
+def JxBand (w : SeImage) (p a : Nat) (book : JxBook) : Prop := forall (i : SeImage),
+  PhWindow i w p a -> PhJump i wcPc jxHome -> JxAll i book
+
+def JxLoc (w : SeImage) (p a r b : Nat) : Prop :=
+  And (Eq Nat (add p (ewSites w)) r) (Eq Nat (add a (ewSize w)) b)
+def JxUnit (w : SeImage) (p a r b : Nat) (book : JxBook) : Prop :=
+  And (JxLoc w p a r b) (JxBand w p a book)

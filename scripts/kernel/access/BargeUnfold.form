@@ -1,0 +1,51 @@
+import BargeReads
+
+# Expose the nested successor of the actual check CALL. Do not assume
+# a returned head, cursor, link, remaining byte count or fresh address.
+def bvUse (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (n z ok a b d : Nat) : Nat :=
+  let x := srLoad m (add wqPool a) eight; let y := srLoad m (add x z) eight; let f := srLoad m (add wqPool d) eight;
+  let rem := natSub f n;
+  let commit := st wqPool a y (st wqPool d rem (fill x z n (r x)));
+  let answer := fun (result : Av) => avEq result (av ok) (av commit) (av (r z));
+  let test := avN (bvLink (av y) (av (srLoad m (add wqPool b) eight)) (av rem) answer);
+  ld x z y (pick Nat (beq y x) (r z) (ld wqPool d f test))
+
+def bvAfter (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (n z ok a b d : Nat) (v : Av) : Av :=
+  let limit := avN v; let u := srLoad m (add wqPool b) eight;
+  let low := avN (bvLow m ld st fill (xqRet r));
+  let fresh := st wqPool b (swAdd u n) (fill (wqPointer u) z n (r (wqPointer u)));
+  let empty := pick Nat (beq u limit) low fresh;
+  let next := pick Nat (beq (srLoad m (add wqPool a) eight) z) empty (bvUse m ld st fill r n z ok a b d);
+  let alloc := ld wqPool b u (ld wqPool a (srLoad m (add wqPool a) eight) next);
+  av (pick Nat (beq limit z) (r z) (pick Nat (beq limit ok) low alloc))
+
+theorem bvUnfold (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) :
+  Eq Nat (bvTake m ld st fill r)
+    (avN (bvCheck m ld (av wqPool) (bvAfter m ld st fill r (alLit 0x1000) (alLit 0x0) (alLit 0x1) (alLit 0x8) (alLit 0x10) (alLit 0x20)))) :=
+  eq_refl (bvTake m ld st fill r)
+
+# Transport the literal values first. This avoids normalizing a large
+# carry chain for each use of an offset under a load or comparison.
+theorem bvLitZ : Eq Nat (alLit 0x0) zero := eq_refl zero
+theorem bvLitO : Eq Nat (alLit 0x1) one := eq_refl one
+
+theorem bvLits (op : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat) :
+  Eq Nat (op (alLit 0x1000) (alLit 0x0) (alLit 0x1) (alLit 0x8) (alLit 0x10) (alLit 0x20))
+    (op asPage zero one ib08 ib10 ib20) by term
+  let out := op asPage zero one ib08 ib10 ib20;
+  let steps := fun (n z h : Nat) => op n z h (alLit 0x8) (alLit 0x10) (alLit 0x20);
+  let a := alLit 0x0; let b := alLit 0x1;
+  @eq_subst Nat asPage (alLit 0x1000) (fun (n : Nat) => Eq Nat (steps n a b) out)
+    (@eq_symm Nat (alLit 0x1000) asPage alPage)
+    (@eq_subst Nat zero a (fun (z : Nat) => Eq Nat (steps asPage z b) out) (@eq_symm Nat a zero bvLitZ)
+      (@eq_subst Nat one b (fun (u : Nat) => Eq Nat (steps asPage zero u) out) (@eq_symm Nat b one bvLitO)
+        (brFour (fun (x y z t : Nat) => op asPage zero one x y t)
+          (alLit 0x8) (alLit 0x10) (alLit 0x18) (alLit 0x20) brLit0 brLit1 brLit2 brLit3)))
+
+theorem bvOpen (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) :
+  Eq Nat (bvTake m ld st fill r)
+    (avN (bvCheck m ld (av wqPool) (bvAfter m ld st fill r asPage zero one ib08 ib10 ib20))) :=
+  let op := fun (n z h a b d : Nat) => avN (bvCheck m ld (av wqPool) (bvAfter m ld st fill r n z h a b d));
+  @eq_trans Nat (bvTake m ld st fill r)
+    (op (alLit 0x1000) (alLit 0x0) (alLit 0x1) (alLit 0x8) (alLit 0x10) (alLit 0x20))
+    (op asPage zero one ib08 ib10 ib20) (bvUnfold m ld st fill r) (bvLits op)

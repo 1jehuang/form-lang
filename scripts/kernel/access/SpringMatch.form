@@ -1,0 +1,70 @@
+import SpringErase
+import SpringTwice
+import SpringUnfold
+import SpringView
+import SpringWitness
+
+def xqFunds (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (amt : Nat) : Nat :=
+  let room := natSub (wsLimit m) (wsCur m);
+  ld wqArena zero (wsCur m) (ld wqArena eight (wsLimit m)
+    (pick Nat (avTest room asPage) (r zero) (pick Nat (avTest room amt) (r zero)
+      (st wqArena zero (swAdd (wsCur m) amt) (fill (wsAddr m) zero amt (r (wsAddr m)))))))
+
+def xqRounded : Nat := swAnd (swAdd asPage (alLit 0xfff)) (alLit 0xfffffffffffff000)
+
+def xqPay (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (n d amt : Nat) : Nat :=
+  let last := srLoad m (add wqArena d) eight;
+  let room := natSub last (wsCur m);
+  pick Nat (beq n zero) (r zero) (ld wqArena zero (wsCur m) (ld wqArena d last
+    (pick Nat (avTest room n) (r zero) (pick Nat (avTest room amt) (r zero)
+      (st wqArena zero (swAdd (wsCur m) amt) (fill (wsAddr m) zero amt (r (wsAddr m))))))))
+
+def xqRound (n : Nat) : Nat := swAnd (swAdd n (alLit 0xfff)) (alLit 0xfffffffffffff000)
+
+theorem xqFormula (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (n : Nat) :
+  Eq Nat (avN (xqAlloc m ld st fill (av n) (xqRet r))) (xqPay m ld st fill r n (alLit 0x8) (xqRound n)) :=
+  eq_refl (xqPay m ld st fill r n (alLit 0x8) (xqRound n))
+
+theorem xqEight : Eq Nat (alLit 0x8) eight := eq_refl eight
+
+theorem xqTest : Eq Bit (beq asPage zero) no := eq_refl no
+
+theorem xqOtherwise (b : Bit) (e : Eq Bit b no) (x y : Nat) : Eq Nat (pick Nat b x y) y :=
+  @eq_subst Bit no b (fun (a : Bit) => Eq Nat (pick Nat a x y) y) (@eq_symm Bit b no e) (eq_refl y)
+
+theorem xqProceed (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (n : Nat) :
+  Eq Nat (xqPay m ld st fill r asPage eight n) (xqFunds m ld st fill r n) :=
+  xqOtherwise (beq asPage zero) xqTest (r zero) (xqFunds m ld st fill r n)
+
+theorem xqOpen (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) :
+  Eq Nat (avN (xqAlloc m ld st fill (av asPage) (xqRet r))) (xqFunds m ld st fill r xqRounded) :=
+  let run := avN (xqAlloc m ld st fill (av asPage) (xqRet r));
+  @eq_trans Nat run (xqPay m ld st fill r asPage eight xqRounded) (xqFunds m ld st fill r xqRounded)
+    (@eq_subst Nat (alLit 0x8) eight (fun (d : Nat) => Eq Nat run (xqPay m ld st fill r asPage d xqRounded))
+      xqEight (xqFormula m ld st fill r asPage)) (xqProceed m ld st fill r xqRounded)
+
+theorem xqFresh (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) (ram : RyRam m) :
+  Eq Nat (avN (xqAlloc m ld st fill (av asPage) (xqRet r))) (xqArena m ld st fill r) :=
+  let rest := st wqArena zero (wsMore m) (fill (wsAddr m) zero asPage (r (wsAddr m)));
+  let pay := pick Nat (wsFail m) (r zero) rest;
+  let room := natSub (wsLimit m) (wsCur m); let b := avTest room asPage;
+  let both := pick Nat b (r zero) (pick Nat b (r zero) rest);
+  let k := fun (n : Nat) => Eq Nat (xqFunds m ld st fill r asPage)
+    (ld wqArena zero (wsCur m) (ld wqArena eight (wsLimit m) n));
+  let run := avN (xqAlloc m ld st fill (av asPage) (xqRet r));
+  @eq_trans Nat run (xqFunds m ld st fill r asPage) (xqArena m ld st fill r)
+    (@eq_subst Nat xqRounded asPage (fun (a : Nat) => Eq Nat run (xqFunds m ld st fill r a)) szRound (xqOpen m ld st fill r))
+    (@eq_subst Nat both pay k (xqTwice m rest (r zero) ram) (eq_refl (xqFunds m ld st fill r asPage)))
+
+theorem xqExact (m : SpMap) (ram : RyRam m) : XqExact m :=
+  fun (ld st fill : afStore) (r : Nat -> Nat) =>
+    let wants := fun (n : Nat) => Eq Nat (xqTake m ld st fill r) (ld wqPool zero (wsHead m) (pick Nat (wsEmpty m)
+      (avN (xqAlloc m ld st fill (av n) (xqRet r))) (avN (xqTail m ld st fill r n))));
+    let got := avN (xqAlloc m ld st fill (av asPage) (xqRet r));
+    @eq_subst Nat got (xqArena m ld st fill r) (fun (a : Nat) => Eq Nat (xqTake m ld st fill r)
+      (ld wqPool zero (wsHead m) (pick Nat (wsEmpty m) a (xqReuse m ld st fill r))))
+      (xqFresh m ld st fill r ram) (@eq_subst Nat (alLit 0x1000) asPage wants alPage (xqBranch m ld st fill r))
+
+theorem xqMatch (m : SpMap) (ram : RyRam m) : XqMatch m :=
+  let x := xqExact m ram;
+  @and_intro (XqExact m) (Eq Nat (xqTake m xqSkip xqSkip xqSkip xqId) (wsTake m)) x (xqValue m x)

@@ -1,0 +1,45 @@
+import JetBase
+
+# No execution assumption on the new RAM at the end of this instruction.
+theorem jrOne (s : SpStep) (l : SiImage) (exec : JrExec s l) (pc : Nat) (o : SoOp)
+    (x k : Nat) (at : JrAt l pc o x k) (ls : NList) (r m w : SpMap)
+    (ok : GdLoaded gePC l (eoCfg pc ls r m w)) (e : SpConfig)
+    (h : Eq SpConfig (eoExec gvAll (siIp gePC l) pc o x k ls r m w) e) :
+    JrMove s (eoCfg pc ls r m w) e one :=
+  h (fun (u : SpConfig) => JrMove s (eoCfg pc ls r m w) u one) (exec pc o x k at ls r m w ok)
+
+theorem jrGo (s : SpStep) (l : SiImage) (exec : JrExec s l) (pc : Nat) (o : SoOp)
+    (x k : Nat) (at : JrAt l pc o x k) (pure : JrPure o) (ls : NList) (r m w : SpMap)
+    (ok : GdLoaded gePC l (eoCfg pc ls r m w)) :
+    JrMove s (eoCfg pc ls r m w) (eoCfg (succ pc) ls (goNext o x k zero r m) m w) one :=
+  jrOne s l exec pc o x k at ls r m w ok (eoCfg (succ pc) ls (goNext o x k zero r m) m w)
+    (pure (siIp gePC l) pc x k ls r m w)
+
+# The first three instructions neither touch memory nor change the control
+# stack. Only the fourth can invalidate the text premise.
+theorem jrThree (s : SpStep) (l : SiImage) (exec : JrExec s l) (pc : Nat) (a b c : SoOp)
+    (x y z k : Nat) (D : Prop) (h : And (JrAt l pc a x k) (And (JrAt l (succ pc) b y k)
+      (And (JrAt l (succ (succ pc)) c z k) D))) (pa : JrPure a) (pb : JrPure b) (pcf : JrPure c)
+    (ls : NList) (r m w : SpMap) (loaded : GdLoaded gePC l (eoCfg pc ls r m w)) :
+    (let t := goNext a x k zero r m;
+    let u := goNext b y k zero t m;
+    let v := goNext c z k zero u m;
+    And (JrMove s (eoCfg pc ls r m w) (eoCfg (jrCall pc) ls v m w) three) D) :=
+  let A := JrAt l pc a x k;
+  let B := JrAt l (succ pc) b y k;
+  let C := JrAt l (succ (succ pc)) c z k;
+  let rest := @and_right A (And B (And C D)) h;
+  let last := @and_right B (And C D) rest;
+  let t := goNext a x k zero r m;
+  let u := goNext b y k zero t m;
+  let v := goNext c z k zero u m;
+  let i := eoCfg pc ls r m w;
+  let j := eoCfg (succ pc) ls t m w;
+  let p := eoCfg (succ (succ pc)) ls u m w;
+  let q := eoCfg (jrCall pc) ls v m w;
+  let step := jrGo s l exec;
+  let first := step pc a x k (@and_left A (And B (And C D)) h) pa ls r m w loaded;
+  let second := step (succ pc) b y k (@and_left B (And C D) rest) pb ls t m w loaded;
+  let third := step (succ (succ pc)) c z k (@and_left C D last) pcf ls u m w loaded;
+  @and_intro (JrMove s i q three) D (hcAfter s i p q two one (hcAfter s i j p one one first second) third)
+    (@and_right C D last)

@@ -39,12 +39,21 @@ BEGIN {
         c=split(required,want," ")
         if (!c) fail("no requirements")
         for (j=1;j<=c;j++) need[want[j]]=1
+    } else if (root=="jewel") {
+        if (id!~/^(0|[1-9][0-9]*)$/) fail("caller unit name")
+        visit("JadeProof" id)
+        slice="Jewel" id "Page"
+        need["jmUnit" id]=1
+    } else if (root=="jade") {
+        visit("ApplyJade")
+        slice="JadeSlicePart"
+        need["admittedJade"]=1
     } else if (root=="syntax") {
         visit("ApplySyntax")
         slice="SyntaxSlice"
         need["admittedSyntax"]=1
     } else if (root=="atlas" || root=="bytes" || root=="chart" || root=="trail" || root=="fleet" || root=="flight" ||
-               root=="crate" || root=="dock" || root=="draw" || root=="receipt" || root=="shore") {
+               root=="crate" || root=="dock" || root=="draw" || root=="wash" || root=="spring" || root=="bend" || root=="brook" || root=="bay" || root=="wave" || root=="hoist" || root=="quartz" || root=="jet" || root=="receipt" || root=="shore") {
         if (root=="atlas") {
             visit("InstalledWindows")
             slice="AtlasSlice"
@@ -58,7 +67,7 @@ BEGIN {
             visit("InstalledFlight")
             slice="FlightSlice"
         } else if (root=="receipt") {
-            if (id!~/^(402|5209|5643|6109|100074)$/) fail("ticket name")
+            if (id!~/^(0|402|5209|5643|6109|99608|100074)$/) fail("ticket name")
             visit("Ticket" id)
             slice="Receipt" id "Slab"
         } else if (root=="crate") {
@@ -70,6 +79,33 @@ BEGIN {
         } else if (root=="draw") {
             visit("InstalledDraw")
             slice="DrawSlice"
+        } else if (root=="wash") {
+            visit("InstalledWash")
+            slice="WashSlice"
+        } else if (root=="spring") {
+            visit("InstalledSpring")
+            slice="SpringSlice"
+        } else if (root=="jet") {
+            visit("InstalledJet")
+            slice="JetSlice"
+        } else if (root=="quartz") {
+            visit("InstalledQuartz")
+            slice="QuartzSlice"
+        } else if (root=="hoist") {
+            visit("InstalledHoist")
+            slice="HoistSlice"
+        } else if (root=="bend") {
+            visit("InstalledBend")
+            slice="BendSlice"
+        } else if (root=="brook") {
+            visit("InstalledBrook")
+            slice="BrookSlice"
+        } else if (root=="bay") {
+            visit("InstalledBay")
+            slice="BaySlice"
+        } else if (root=="wave") {
+            visit("InstalledWave")
+            slice="WaveSlice"
         } else if (root=="shore") {
             visit("InstalledShore")
             slice="ShoreSlice"
@@ -125,8 +161,8 @@ BEGIN {
         need["installedImage"]=1
     } else fail("unknown root")
     if (root!="atlas" && root!="bytes" && root!="chart" && root!="trail" && root!="fleet" && root!="flight" &&
-        root!="crate" && root!="dock" && root!="draw" && root!="receipt" && root!="shore" &&
-        root!="dispatch" && root!="range" && root!="bridge" && root!="whole" && root!="provider" && root!="syntax" && root!="physical") need["geHeaders"]=need["geMagic"]=1
+        root!="crate" && root!="dock" && root!="draw" && root!="wash" && root!="spring" && root!="bend" && root!="brook" && root!="bay" && root!="wave" && root!="hoist" && root!="quartz" && root!="jet" && root!="receipt" && root!="shore" &&
+        root!="dispatch" && root!="range" && root!="bridge" && root!="whole" && root!="provider" && root!="jewel" && root!="jade" && root!="syntax" && root!="physical") need["geHeaders"]=need["geMagic"]=1
     # Globals only refer to earlier globals. Exact-token selection may
     # over-retain a name also used as a binder, but never drops a proof.
     for (i=count;i>0;i--) {

@@ -1,0 +1,29 @@
+import HarborRuntime
+
+theorem hrEdge (p : SxPermit) (u : Nat) (safe : GxOutside u p) (c d : SpConfig) (t : MeTag) (k : Nat)
+    (edge : GaEdge p c t k d) : Eq Nat (gaRam d u) (gaRam c u) :=
+  let m := gaRam c;
+  let R := fun (v : SpMap) => Eq Nat (gaRam d u) (v u);
+  edge (R m)
+    (fun (bad : Holds (gaBad d)) (e : Eq SpMap (gaRam d) m) => e R (refl Nat (gaRam d u)))
+    (fun (src dst data : Nat) (ok : Holds (gxPass p c t src dst k))
+        (e : Eq SpMap (gaRam d) (srStore m dst (meWrite t k) data)) =>
+      let outside := safe c dst (meWrite t k) (land_r (gxCan p c no src (meRead t k)) (gxCan p c yes dst (meWrite t k)) ok);
+      srStore_outside m u (meWrite t k) dst data outside (Eq Nat (gaRam d u)) (e R (refl Nat (gaRam d u))))
+
+theorem hrCell (p : SxPermit) (h : SpHistory) (u : Nat) (safe : GxOutside u p) (trace : GaTrace p h) :
+    Eq Nat (gaRam (shFinal h) u) (gaRam (gaStart h) u) :=
+  let M := fun (z : SpHistory) => GaTrace p z -> Eq Nat (gaRam (shFinal z) u) (gaRam (gaStart z) u);
+  gawInd M (fun (c : SpConfig) (q : GaTrace p (spEnd c)) => refl Nat (gaRam c u))
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (z : SpHistory) (ih : M z)
+        (q : GaTrace p (spMore c b t a k z)) =>
+      q (Eq Nat (gaRam (shFinal z) u) (gaRam c u))
+        (fun (e : GaEdge p c t k (gaStart z)) (r : GaTrace p z) =>
+          hrEdge p u safe c (gaStart z) t k e (Eq Nat (gaRam (shFinal z) u)) (ih r))) h trace
+
+theorem hrSame (p : SxPermit) (s : SpStep) (n : Nat) (c : SpConfig) (trace : GaTrace p (spRun s n c))
+    (sep : forall (a : Nat), Le asFloor a -> Lt a asTop -> GxOutside a p) : HrSame c (gvAfter s c n) :=
+  fun (a : Nat) (lo : Le asFloor a) (hi : Lt a asTop) =>
+    @eq_symm SpConfig c (gaStart (spRun s n c)) (gahStart s n c)
+      (fun (d : SpConfig) => Eq Nat (gaRam (gvAfter s c n) a) (gaRam d a))
+      (hrCell p (spRun s n c) a (sep a lo hi) trace)

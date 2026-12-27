@@ -1,0 +1,38 @@
+import ScopeIndex
+
+theorem hksZero (s : SpStep) (f : SpConfig -> Bit) (c : SpConfig) (n : Nat)
+    (bad : vsmEnd s f c n zero) : VsLeast s f c n zero :=
+  @and_intro (Le zero n) (And (GvClear s f c zero) (vsmEnd s f c n zero)) (le_zero n)
+    (@and_intro (GvClear s f c zero) (vsmEnd s f c n zero)
+      (fun (i : Nat) (lt : Lt i zero) => not_succ_le_zero i (Holds (f (gvAfter s c i))) lt) bad)
+
+theorem hksMore (s : SpStep) (f : SpConfig -> Bit) (c : SpConfig) (n j : Nat)
+    (head : Holds (f c)) (tail : VsLeast s f (gvAfter s c one) n j) :
+    VsLeast s f c (succ n) (succ j) :=
+  let d := gvAfter s c one;
+  let G := VsLeast s f c (succ n) (succ j);
+  let back := fun (i : Nat) => @eq_symm SpConfig (gvAfter s c (succ i)) (gvAfter s d i) (vsmShift s c i);
+  tail G (fun (le : Le j n) (r : And (GvClear s f d j) (vsmEnd s f d n j)) =>
+    r G (fun (ok : GvClear s f d j) (bad : vsmEnd s f d n j) =>
+      let A := GvClear s f c (succ j);
+      let B := vsmEnd s f c (succ n) (succ j);
+      let P := fun (i : Nat) => Lt i (succ j) -> Holds (f (gvAfter s c i));
+      @and_intro (Le (succ j) (succ n)) (And A B) le (@and_intro A B
+        (natInd P (fun (lt : Lt zero (succ j)) => head)
+          (fun (i : Nat) (prev : P i) (lt : Lt (succ i) (succ j)) =>
+            back i (fun (u : SpConfig) => Holds (f u)) (ok i lt)))
+        (fun (lt : Lt (succ j) (succ n)) => back j (fun (u : SpConfig) => Same (f u) no) (bad lt)))))
+
+theorem hkScan (s : SpStep) (f : SpConfig -> Bit) (c : SpConfig) (n : Nat) :
+    VsLeast s f c n (vsScan s f n c) :=
+  let P := fun (m : Nat) => forall (d : SpConfig), VsLeast s f d m (vsScan s f m d);
+  natInd P (fun (d : SpConfig) => hksZero s f d zero
+    (fun (lt : Lt zero zero) => not_succ_le_zero zero (Same (f d) no) lt))
+    (fun (m : Nat) (ih : P m) (d : SpConfig) =>
+      let e := gvAfter s d one;
+      let j := vsScan s f m e;
+      let Q := fun (b : Bit) => VsLeast s f d (succ m) (pick Nat b (succ j) zero);
+      bit_cases (f d) (Q (f d))
+        (fun (h : Holds (f d)) => @eq_symm Bit (f d) yes h Q (hksMore s f d m j h (ih e)))
+        (fun (h : Same (f d) no) => @eq_symm Bit (f d) no h Q
+          (hksZero s f d (succ m) (fun (lt : Lt zero (succ m)) => h)))) n c

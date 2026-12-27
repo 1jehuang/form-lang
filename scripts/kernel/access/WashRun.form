@@ -1,0 +1,57 @@
+import WashState
+import WashCopy
+import WashKeep
+import WashRegs
+import WashDevice
+
+# Replay the committed REP before reading the saved RIP. This read
+# must come from the new memory even though its value is unchanged.
+theorem szIssue (i : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) (cut : Bit)
+    (l : NList) (r m w : SpMap) (allow : SzOpen p (r four) (r one))
+    (site : RzAt i szThird me_B szString) (ok : Eq GxOp (dev szThird l r w me_B szString) (szOp r w)) :
+    RzRun (qzRun i p dev send cut) (eoCfg szThird l r m w) (eoCfg szLast l (szDone r) (srStore m (r four) (r one) zero) w) :=
+  let first := eoCfg szThird l r m w;
+  szCommit p szThird l r m w allow (RzRun (qzRun i p dev send cut) first)
+    (qzIssue qzTick i p dev send cut szThird qzzC l r m w me_B ibf3 (cons ibaa nil) (szOp r w) site ok)
+
+theorem szBack (i : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) (cut : Bit)
+    (j : Nat) (l : NList) (r m w : SpMap) (site : RzAt i szLast me_t frLast)
+    (ok : Eq GxOp (dev szLast (cons j l) r w me_t frLast) (frRet (siIp gePC i) j r w))
+    (allow : EoWord p no (r seven)) (saved : Eq Nat (srLoad m (r seven) eight) (siIp gePC i j)) :
+    RzRun (qzRun i p dev send cut) (eoCfg szLast (cons j l) r m w) (eoCfg j l (frPop r) m w) :=
+  let first := eoCfg szLast (cons j l) r m w;
+  let ip := siIp gePC i;
+  frLeave p ip szLast j l r m w allow saved (RzRun (qzRun i p dev send cut) first)
+    (qzIssue qzTick i p dev send cut szLast qzzD (cons j l) r m w me_t ibc3 nil (frRet ip j r w) site ok)
+
+theorem szFilled (i : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) (cut : Bit)
+    (site : SzAt i) (port : SzDevice (siIp gePC i) dev) : SzRun (qzRun i p dev send cut) p (siIp gePC i) :=
+  let s := qzRun i p dev send cut;
+  let ip := siIp gePC i;
+  let a := RzAt i szFirst me_i szCount;
+  let b := RzAt i szSecond me_i szWord;
+  let c := RzAt i szThird me_B szString;
+  let d := RzAt i szLast me_t frLast;
+  let part := @and_right a (And b (And c d)) site;
+  let last := @and_right b (And c d) part;
+  port (SzRun s p ip) (fun
+    (len : forall (l : NList) (r w : SpMap), Eq GxOp (dev szFirst l r w me_i szCount) (rzMove (szCopy r) w))
+    (byte : forall (l : NList) (r w : SpMap), Eq GxOp (dev szSecond l r w me_i szWord) (rzMove (szEax r) w))
+    (rep : forall (l : NList) (r w : SpMap), Eq Nat (r zero) zero -> Eq GxOp (dev szThird l r w me_B szString) (szOp r w))
+    (ret : forall (j : Nat) (l : NList) (r w : SpMap), Eq GxOp (dev szLast (cons j l) r w me_t frLast) (frRet ip j r w)) =>
+    fun (j : Nat) (l : NList) (r m w : SpMap) (z : Eq Nat (r three) zero) (allow : SzOpen p (r four) (r two))
+        (read : EoWord p no (r seven)) (low : Le (add (r seven) eight) (r four)) (saved : Eq Nat (srLoad m (r seven) eight) (ip j)) =>
+      let ls := cons j l;
+      let x := szCopy r; let y := szEax x; let f := szComplete r;
+      let n := srStore m (r four) (r two) zero;
+      let end := eoCfg j l (frPop f) n w;
+      let t := r seven;
+      let kept := szWords t t (r four) (r two) zero m low t (le_refl t) (le_refl t);
+      let top := @eq_trans Nat (srLoad n t eight) (srLoad m t eight) (ip j) kept saved;
+      rzAppend s (eoCfg szFirst ls r m w) (eoCfg szSecond ls x m w) end
+        (szMov i p dev send cut szFirst qzzA ls r m w x ib48 (cons ib89 (cons ibd1 nil)) (@and_left a (And b (And c d)) site) (len ls r w))
+        (rzAppend s (eoCfg szSecond ls x m w) (eoCfg szThird ls y m w) end
+          (szMov i p dev send cut szSecond qzzB ls x m w y ib89 (cons ibf0 nil) (@and_left b (And c d) part) (byte ls x w))
+          (rzAppend s (eoCfg szThird ls y m w) (eoCfg szLast ls f n w) end
+            (szIssue i p dev send cut ls y m w allow (@and_left c d last) (rep ls y w (szValue r z)))
+            (szBack i p dev send cut j l f n w (@and_right c d last) (ret j l f w) read top))))

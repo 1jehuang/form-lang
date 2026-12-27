@@ -61,7 +61,7 @@ require_terms() {
     shift
     local job=${root_file%.form} size count
     case $job in
-        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Provider[0-9]*)
+        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Chart|Trail|Fleet|Flight|Crate|Dock|Draw|Wash|Spring|Bend|Brook|Bay|Wave|Hoist|Quartz|Bridge|Syntax|Atlas|Receipt[0-9]*|Shore|Whole|Jet|Jade|Jewel[0-9]*|Provider[0-9]*)
             # --proof-frame always produces the checked term tape, not
             # just a replayed log. Bound its binary envelope independently.
             "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
@@ -116,6 +116,8 @@ read -r operands added extra < guard.metrics
 (( edges > 0 && direct == calls + branches + rawCalls && calls >= probes && probes > 0 ))
 (( probes == checkedProbes && probes == fixed + variable && probes == forwards + decisions ))
 (( callers >= modules && modules > 0 && operands > 0 ))
+awk -v probes="$probes" -f "$here/Returns.awk" "$model" guard.sites > JettyDirect.form
+awk -v probes="$probes" -f "$here/Jade.awk" pages expected "$model" guard.sites
 (( added == $(wc -l < guard.units) ))
 awk -v expected="$operands" -v probes="$probes" '
     NF!=7 || (NR>1 && $1<=last) {bad=1}
@@ -322,20 +324,54 @@ draw_terms=(dmFrom dmMaskRead dmWrite dmPermit dmMake diDevice dfYes dfEmpty dfP
     djRead djWrite djPermit djMake djFill djBody drRequest drExecute drFill drLaw drBare installedDraw)
 awk -v root=draw -v required="${draw_terms[*]}" -f "$here/Cut.awk" > Draw.form
 require_terms Draw.form "${draw_terms[@]}"
+wash_terms=(zzJump zzRaw zzByte zzPlus zkCode zaCode ukCode szCommit szFilled wzView installedWash)
+awk -v root=wash -v required="${wash_terms[*]}" -f "$here/Cut.awk" > Wash.form
+require_terms Wash.form "${wash_terms[@]}"
+spring_terms=(szErased xqErase xqBranch xqFormula xqMatch xqInitial xqResult wsShow zoClear wsReadback jn5961 jn834 jnAlloc jnTake jnWhole xqSupply installedSpring)
+awk -v root=spring -v required="${spring_terms[*]}" -f "$here/Cut.awk" > Spring.form
+require_terms Spring.form "${spring_terms[@]}"
+bend_terms=(xrCode xlCode xcCode bhFit100028 bhFit100112 beView installedBend)
+awk -v root=bend -v required="${bend_terms[*]}" -f "$here/Cut.awk" > Bend.form
+require_terms Bend.form "${bend_terms[@]}"
+brook_terms=(xhCode xtCode bhFit100229 bhFit100268 bhFit100298 bhFit100302 bgView installedBrook)
+awk -v root=brook -v required="${brook_terms[*]}" -f "$here/Cut.awk" > Brook.form
+require_terms Brook.form "${brook_terms[@]}"
+bay_terms=(bcFrame bcChain bcFull bhDebit bhCheck bhTriple bhFetch bhWrite bhSend bhGrow bhReject bhReuse bhFall bhStart bhAnswer bhFront bhTail bhLaw bySupply
+    bvHead bvChain bvRead bvOpen bvPopped bvExact bvMatch buClassify buOlder buReserve buEither bvShow bvResultAll installedBay)
+awk -v root=bay -v required="${bay_terms[*]}" -f "$here/Cut.awk" > Bay.form
+require_terms Bay.form "${bay_terms[@]}"
+wave_terms=(szDevice bhRooms wvCase wvEnough wvAdmit wvReal wvLo wvRoom wvPool wvGuard wvLaw wvBare installedWave)
+awk -v root=wave -v required="${wave_terms[*]}" -f "$here/Cut.awk" > Wave.form
+require_terms Wave.form "${wave_terms[@]}"
 receipts=()
-for id in 402 5209 5643 6109 100074; do
+for id in 0 402 5209 5643 6109 99608 100074; do
     awk -v root=receipt -v id="$id" -v required="imBlock$id djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
     require_terms "Receipt$id.form" "imBlock$id" "djPort$id"
     receipts+=("Receipt$id.shape")
 done
 awk -v mode=dock -f "$here/Windows.awk" units BoundSize*.form > InstalledShore.form
-awk -v root=shore -v required='tpEmpty ewGrow djLeaf admittedDock' -f "$here/Cut.awk" > Shore.form
-require_terms Shore.form tpEmpty ewGrow djLeaf admittedDock
+awk -v root=shore -v required='tpEmpty ewGrow djLeaf wzLeaf admittedDock' -f "$here/Cut.awk" > Shore.form
+require_terms Shore.form tpEmpty ewGrow djLeaf wzLeaf admittedDock
 awk -v apply=os -f "$here/Install.awk" units > ApplyOS.form
+hoist_terms=(hcLoad hcPad hcRam hcAfter hcPrefix hcAllow installedHull haLow haPage haRead haWrite haProbe haPoint hrMeter hrPass hrStock hrLift \
+    qzStops qzPass qzDrop qzStrict qzLater qpVisit qpEarliest qpClear qpMeter hnAlive hnRam hnLook hnRead hnGuard hkFirst hkText hkDenied hkOrigin \
+    hqIn hqBack hqReject hqCode hqApply hqEdge hqDirect hqCalls hqBefore hqSystems installedHoist)
+awk -v root=hoist -v required="${hoist_terms[*]}" -f "$here/Cut.awk" > Hoist.form
+require_terms Hoist.form "${hoist_terms[@]}"
+quartz_terms=(qpRead qpWalk qdLift qdSearch qdTable qmPair qmWord qmHit qmBlocked qmCause qmEvidence qmLost \
+    qmExtract qmTop qmWidth qmMiss qmLife qjExit qjEnd qjLater qjUnique qjFirst qjAnswer qjCalls jjVerified jjUse installedQuartz)
+awk -v root=quartz -v required="${quartz_terms[*]}" -f "$here/Cut.awk" > Quartz.form
+require_terms Quartz.form "${quartz_terms[@]}"
+awk -v root=jade -f "$here/Cut.awk" > Jade.form
+require_terms Jade.form admittedJade
+jet_terms=(jrArgs jrSaved jrEnter jrSpilled jrDecision jrChoose jrExec jpSlot jpFields jpTest jpRead jpWrite jpTail jpCheck jpLift jpLive jpLoad jpUse
+    jxOpen jmReady jxMeasured jxSystem installedJet)
+awk -v root=jet -v required="${jet_terms[*]}" -f "$here/Cut.awk" > Jet.form
+require_terms Jet.form "${jet_terms[@]}"
 bridge_terms=(wkSavedWord wkSteps wkLow wnTables wnCaller wkSeen wkAppend wkGo installedHandoff)
 awk -v root=bridge -v required="${bridge_terms[*]}" -f "$here/Cut.awk" > Bridge.form
 require_terms Bridge.form "${bridge_terms[@]}"
-whole_terms=(vhApply admittedPort publishedOS installedOS)
+whole_terms=(vhApply publishedOS installedOS)
 awk -v root=whole -v required="${whole_terms[*]}" -f "$here/Cut.awk" > Whole.form
 require_terms Whole.form "${whole_terms[@]}"
 awk -f "$here/Providers.awk" units all.units > providers
@@ -370,6 +406,8 @@ check_chunk() {
         done
         awk -v root=provider -v id="$id" -v required="${names[*]}" -f "$here/Cut.awk" > "Provider$id.form"
         require_terms "Provider$id.form" "${names[@]}"
+        awk -v root=jewel -v id="$id" -f "$here/Cut.awk" > "Jewel$id.form"
+        require_terms "Jewel$id.form" "jmUnit$id"
     done
 }
 awk -v n="$direct" -v m="$operands" -v r="$rawBranches" '
@@ -390,14 +428,23 @@ result=0
 for pid in "${jobs[@]}"; do wait "$pid" || result=1; done
 (( result == 0 ))
 shapes=()
-while read -r id rest; do shapes+=("Provider$id.shape"); done < providers
+jewels=()
+while read -r id rest; do
+    shapes+=("Provider$id.shape")
+    jewels+=("Jewel$id.shape")
+done < providers
 awk -f "$here/Bind.awk" units CheckedKernel.shape InstalledPort.shape Admission.shape Tables.shape \
-    Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Bridge.shape \
-    Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Whole.shape "${shapes[@]}" > application
+    Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Chart.shape Trail.shape Fleet.shape Flight.shape Crate.shape Dock.shape Draw.shape Wash.shape Spring.shape Bend.shape Brook.shape Bay.shape Wave.shape Hoist.shape Quartz.shape Jet.shape Bridge.shape \
+    Syntax.shape Atlas.shape "${receipts[@]}" Shore.shape Jade.shape Whole.shape "${shapes[@]}" "${jewels[@]}" > application
 [[ $(wc -l < application) == 3 ]]
 printf 'Form: installedImage applied at %d concrete slabs, %d arguments matched by term\n' "${#shapes[@]}" "$(( 2 * ${#shapes[@]} ))"
+printf 'Form: %d userOk CALLs, live argument loads, physical push and caller result on the same %d slabs\n' "$probes" "${#jewels[@]}"
 printf 'Form: decoded entire resident text from RAM, including ports and frame charges, no site map\n'
-printf 'Form: installedOS applied at the same slabs; privileged startup through kernelStart, six window providers, pgLimit through both returns, pgBytes mode/size/range paths, all-byte sweep with CR3, pgWalk, both PTE reads and pgFill through the allocator call\n'
+printf 'Form: installedOS applied at the same slabs; privileged startup through kernelStart, six window providers, pgLimit through both returns, pgBytes mode/size/range paths, all-byte sweep with CR3, pgWalk, both PTE reads and pgFill with pgTakeUser, pgTake, kAlloc and kZero\n'
+printf 'Form: seven helper receipts, checked allocator return or reached malformed input, no refill callback\n'
+printf 'Form: pgTakeUser and its three high checks, charged recycling and wiping, low fallback and ordinary OOM\n'
+printf 'Form: byte RAM after load, every unguarded userOk arrival, first changed text byte or checked ABI split and actual guard outcomes\n'
+printf 'Form: first return at every linked userOk continuation and all later subspans on success, current grants or first denial with root, table or frame diagnosis\n'
 printf 'Form: unguarded RAM-only entry through first compiled spill, paired least-refusal scan and prefix charges\n'
 printf 'Form: %d linked controls (%d calls, %d branches, %d raw calls, %d raw branches)\n' \
     "$(( direct + rawBranches ))" "$calls" "$branches" "$rawCalls" "$rawBranches"

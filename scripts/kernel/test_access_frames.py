@@ -1,4 +1,4 @@
-"""Exercise the checked ten-leaf applications without building a guest."""
+"""Exercise the checked eleven-leaf applications without building a guest."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -17,13 +17,14 @@ def WholeKernel (a : Slab) : Prop := Slab
 def GeFirst (a s o : Slab) : Prop := Slab
 def SlabHas (a s o : Slab) : Prop := Slab
 '''
-UNITS = (0, 1, 402, 862, 5209, 5643, 6109, 7497, 7971, 100074)
-TICKETS = {402: 'DjRaw', 5209: 'DjMasks', 5643: 'DjEntry', 6109: 'DjPolicy', 100074: 'DjTake'}
+UNITS = (0, 1, 402, 862, 5209, 5643, 6109, 7497, 7971, 99608, 100074)
+TICKETS = {0: 'WzRaw', 402: 'WzHeap', 5209: 'DjMasks', 5643: 'WzCall', 6109: 'DjPolicy', 99608: 'WzRam', 100074: 'WzTail'}
 WINDOWS = {402: 'FlRaw', 862: 'EwBoot', 5643: 'FlWalk', 6109: 'FlFill', 7497: 'TpPages', 7971: 'BnOk'}
 for i in UNITS:
+    COMMON += f'def JxSlot{i} (a : Slab) : Prop := Slab\n'
     COMMON += f'def VrSlot{i} (a : Slab) : Prop := Slab\n'
     COMMON += f'def sites{i} : Slab := ftId\ndef octets{i} : Slab := ftId\n'
-for pred in (*TICKETS.values(), 'DjLeaf', 'DjPrepared', 'DjInstalled', 'DrInstalled', *WINDOWS.values(), 'RxPrepared', 'EfStarted', 'EwInstalled', 'WdInstalled', 'VrExtent', 'VrInstalled', 'FlBook', 'PjLeaf', 'PjInstalled', 'BnLeaf', 'BtInstalled', 'TpLeaf', 'TcInstalled', 'TrInstalled', 'FlLeaf', 'FlInstalled', 'FbInstalled', 'WkBegan', 'WholeOS'):
+for pred in (*TICKETS.values(), 'WzLeaf', 'WzInstalled', 'XqInstalled', 'BeInstalled', 'BgInstalled', 'ByInstalled', 'WvInstalled', 'HqInstalled', 'QjInstalled', 'JxViews', 'JxInstalled', 'DjLeaf', 'DjPrepared', 'DjInstalled', 'DrInstalled', *WINDOWS.values(), 'RxPrepared', 'EfStarted', 'EwInstalled', 'WdInstalled', 'VrExtent', 'VrInstalled', 'FlBook', 'PjLeaf', 'PjInstalled', 'BnLeaf', 'BtInstalled', 'TpLeaf', 'TcInstalled', 'TrInstalled', 'FlLeaf', 'FlInstalled', 'FbInstalled', 'WkBegan', 'WholeOS'):
     COMMON += f'def {pred} (a : Slab) : Prop := Slab\n'
 
 # Job, local argument, exported theorem, extra input, conclusion.
@@ -42,6 +43,15 @@ PIECES = (
     ('Crate', 'crate', 'installedCrate', 'DjLeaf a -> ', 'DjPrepared'),
     ('Dock', 'dock', 'installedDock', 'DjLeaf a -> TpLeaf a -> DjPrepared a -> ', 'DjInstalled'),
     ('Draw', 'draw', 'installedDraw', 'DjInstalled a -> FbInstalled a -> ', 'DrInstalled'),
+    ('Wash', 'wash', 'installedWash', 'WzLeaf a -> ', 'WzInstalled'),
+    ('Spring', 'spring', 'installedSpring', 'WzInstalled a -> ', 'XqInstalled'),
+    ('Bend', 'bend', 'installedBend', 'WzLeaf a -> ', 'BeInstalled'),
+    ('Brook', 'brook', 'installedBrook', 'WzLeaf a -> BeInstalled a -> ', 'BgInstalled'),
+    ('Bay', 'bay', 'installedBay', 'XqInstalled a -> BgInstalled a -> ', 'ByInstalled'),
+    ('Wave', 'wave', 'installedWave', 'ByInstalled a -> DrInstalled a -> ', 'WvInstalled'),
+    ('Hoist', 'hoist', 'installedHoist', 'VrExtent a -> VrInstalled a -> WvInstalled a -> ', 'HqInstalled'),
+    ('Quartz', 'quartz', 'installedQuartz', 'HqInstalled a -> ', 'QjInstalled'),
+    ('Jet', 'jet', 'installedJet', 'EwInstalled a -> JxViews a -> VrInstalled a -> HqInstalled a -> QjInstalled a -> ', 'JxInstalled'),
     ('Bridge', 'bridge', 'installedHandoff', 'EfStarted a -> WdInstalled a -> ', 'WkBegan'),
 )
 FUNCTIONS = {}
@@ -49,12 +59,12 @@ DOMAINS = ''
 for job, arg, name, extra, result in PIECES:
     domain = f'forall (a : Slab), GePort a -> {extra}{result} a'
     DOMAINS += f'  ({arg} : {domain})\n'
-    more = ''.join(f' ({v} : {ty})' for v, ty in zip('wxy', extra.split(' -> ')[:-1]))
+    more = ''.join(f' ({v} : {ty})' for v, ty in zip('wxyzq', extra.split(' -> ')[:-1]))
     FUNCTIONS[job] = f'theorem {name} (a : Slab) (p : GePort a){more} : {result} a := p\n'
 KERNEL = FUNCTIONS['CheckedKernel']
 RESET = FUNCTIONS['Tables']
-TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair u862 u5209)) (slabPair (slabPair (slabPair u5643 u6109) u7497) (slabPair u7971 u100074)))'
-INPUTS = '(u0 u1 u402 u862 u5209 u5643 u6109 u7497 u7971 u100074 : Slab)\n'
+TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair (slabPair u862 u5209) u5643)) (slabPair (slabPair (slabPair u6109 u7497) u7971) (slabPair u99608 u100074)))'
+INPUTS = '(u0 u1 u402 u862 u5209 u5643 u6109 u7497 u7971 u99608 u100074 : Slab)\n'
 SYNTAX = 'theorem admittedSyntax ' + INPUTS
 PROVIDERS = {}
 for i in UNITS:
@@ -70,6 +80,12 @@ for i in UNITS:
         body += f'theorem ewPort{i} : {WINDOWS[i]} imBlock{i} := ftId\n'
     PROVIDERS[f'Provider{i}'] = body
 SYNTAX += f'  : VrExtent {TREE} := v0\n'
+JADE = SYNTAX.replace('admittedSyntax', 'admittedJade').replace('VrSlot', 'JxSlot').replace('VrExtent', 'JxViews')
+JEWELS = {
+    f'Jewel{i}': (f'def imBlock{i} : Slab := ftId\n'
+                  f'theorem jmUnit{i} : JxSlot{i} imBlock{i} := ftId\n')
+    for i in UNITS
+}
 SECOND = PROVIDERS['Provider1']
 PORT = f'theorem admittedPort {INPUTS}  : GePort {TREE} := m0\n'
 ATLAS = (f'theorem admittedWindows {INPUTS}'
@@ -81,12 +97,12 @@ RECEIPTS = {
     for i, pred in TICKETS.items()
 }
 SHORE = (f'theorem admittedDock {INPUTS}'
-         '  (r : DjRaw u402) (m : DjMasks u5209) (e : DjEntry u5643) (d : DjPolicy u6109) (a : DjTake u100074)\n'
-         f'  : DjLeaf {TREE} := m0\n')
-JOIN = ('theorem publishedOS (a : Slab) (p : GePort a) (w : FlBook a) (c : DjLeaf a) (g : VrExtent a)\n'
+         '  (h : WzRaw u0) (r : WzHeap u402) (m : DjMasks u5209) (e : WzCall u5643) (d : DjPolicy u6109) (a : WzRam u99608) (z : WzTail u100074)\n'
+         f'  : WzLeaf {TREE} := m0\n')
+JOIN = ('theorem publishedOS (a : Slab) (p : GePort a) (w : FlBook a) (c : WzLeaf a) (g : VrExtent a) (j : JxViews a)\n'
         f'{DOMAINS}  : WholeOS a := w\n')
 JOBS = ('CheckedKernel', 'InstalledPort', 'Admission', 'Tables',
-        *tuple(FUNCTIONS)[2:], 'Syntax', 'Atlas', *RECEIPTS, 'Shore', 'Whole', *PROVIDERS)
+        *tuple(FUNCTIONS)[2:], 'Syntax', 'Atlas', *RECEIPTS, 'Shore', 'Jade', 'Whole', *PROVIDERS, *JEWELS)
 
 
 class AccessFrames(unittest.TestCase):
@@ -115,21 +131,103 @@ class AccessFrames(unittest.TestCase):
         self.os = generate('os')
         self.whole = PORT + JOIN + self.os
         bodies = {**FUNCTIONS, 'InstalledPort': PORT, 'Admission': KERNEL + PORT + self.apply,
-                  'Tables': RESET + PORT + self.tables, 'Syntax': SYNTAX, 'Atlas': ATLAS, **RECEIPTS, 'Shore': SHORE, 'Whole': self.whole, **PROVIDERS}
+                  'Tables': RESET + PORT + self.tables, 'Syntax': SYNTAX, 'Atlas': ATLAS, **RECEIPTS, 'Shore': SHORE,
+                  'Jade': JADE, 'Whole': self.whole, **PROVIDERS, **JEWELS}
         for job in JOBS:
             self.check_job(job, COMMON + bodies[job])
-        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock100074 *'
-                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort100074 *')
+        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock99608 * @imBlock100074 *'
+                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort99608 * @imPort100074 *')
         extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5643 * @ewPort6109 * @ewPort7497 * @ewPort7971 * *'
-        extra += ' @admittedDock' + args + ' @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort100074 * *'
+        extra += ' @admittedDock' + args + ' @djPort0 * @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort99608 * @djPort100074 * *'
         extra += ' @admittedSyntax' + ''.join(f' @imBlock{i} *' for i in UNITS)
         extra += ''.join(f' @vrBlock{i} *' for i in UNITS) + ' *'
+        extra += ' @admittedJade' + ''.join(f' @imBlock{i} *' for i in UNITS)
+        extra += ''.join(f' @jmUnit{i} *' for i in UNITS) + ' *'
         extra += ''.join(f' @{piece[2]} *' for piece in PIECES)
-        root = (' @slabPair @slabPair @slabPair @slabPair @imBlock0 * @imBlock1 * * @imBlock402 * * @slabPair @imBlock862 * @imBlock5209 * * *'
-                ' @slabPair @slabPair @slabPair @imBlock5643 * @imBlock6109 * * @imBlock7497 * * @slabPair @imBlock7971 * @imBlock100074 * * * *\n')
+        root = (' @slabPair @slabPair @slabPair @slabPair @imBlock0 * @imBlock1 * * @imBlock402 * * @slabPair @slabPair @imBlock862 * @imBlock5209 * * @imBlock5643 * * *'
+                ' @slabPair @slabPair @slabPair @imBlock6109 * @imBlock7497 * * @imBlock7971 * * @slabPair @imBlock99608 * @imBlock100074 * * * *\n')
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
-                         '@installedOS' + args + extra + ' : @WholeOS' + root)
+                         '@installedOS' + ''.join(f' @imBlock{i} *' for i in UNITS) +
+                         ' @admittedPort' + args + ' *' + extra + ' : @WholeOS' + root)
+
+    def test_closed(self):
+        # Replay the exact postfix output as explicit closed Form applications.
+        def term(tokens):
+            stack = []
+            for token in tokens.split():
+                if token == '*':
+                    arg = stack.pop()
+                    stack.append(f'({stack.pop()} {arg})')
+                else:
+                    self.assertTrue(token.startswith('@'))
+                    stack.append(token[1:])
+            self.assertEqual(len(stack), 1)
+            return stack[0]
+
+        source = COMMON + ''.join(PROVIDERS.values())
+        source += ''.join(body.split('\n', 1)[1] for body in (*RECEIPTS.values(), *JEWELS.values()))
+        source += ''.join(FUNCTIONS.values()) + PORT + ATLAS + SHORE + SYNTAX + JADE
+        source += JOIN + self.apply + self.tables + self.os
+        for i, line in enumerate(self.bind().splitlines()):
+            proof, result = line.split(' : ')
+            source += f'theorem ftClosed{i} : {term(result)} := {term(proof)}\n'
+        (self.path / 'Closed.form').write_text(source)
+        self.command(ROOT / 'form', '--check', 'Closed.form')
+
+    def test_port_inputs(self):
+        for arg, pred in [('port', 'GePort'), ('grammar', 'VrExtent'), ('callers', 'JxViews')]:
+            body = self.os.replace(f'  ({arg} : {pred} {TREE})', '')
+            body = body.replace(f' {arg}\n', ' ftId\n').replace(f' {arg} ', ' ftId ')
+            self.check_job('Whole', COMMON + PORT + JOIN + body)
+            self.bind('wrong OS application type')
+
+    def test_jewels(self):
+        shapes = [job + '.shape' for job in JOBS]
+        cmd = ('awk', '-f', ACCESS / 'Bind.awk', 'units')
+        self.command(*cmd, *shapes, shapes[-1], reject='unit count')
+        (self.path / 'Empty.shape').touch()
+        self.command(*cmd, *shapes, 'Empty.shape', reject='empty trailing job')
+        self.command(*cmd, 'Empty.shape', *shapes, reject='empty job before CheckedKernel')
+        for i in UNITS:
+            job = f'Jewel{i}'
+            source = JEWELS[job]
+            other = 1 if not i else 0
+            with self.subTest(unit=i):
+                self.command(*cmd, *(s for s in shapes if s != job + '.shape'),
+                             reject='incomplete kernel' if job == JOBS[-1] else 'expected ' + job)
+                self.check_job(job, COMMON + source.split('theorem')[0])
+                self.bind(f'missing caller provider {i}')
+                self.check_job(job, COMMON + source.replace(f'JxSlot{i}', f'JxSlot{other}'))
+                self.bind(f'wrong caller provider {i}')
+                self.check_job(job, COMMON + f'def imBlock{other} : Slab := ftId\n' +
+                               source.replace(f'JxSlot{i} imBlock{i}', f'JxSlot{i} imBlock{other}'))
+                self.bind(f'wrong caller provider {i}')
+                self.check_job(job, COMMON + source.replace(':= ftId', ':= sites0', 1))
+                self.bind(f'incompatible declaration imBlock{i}')
+                self.check_job(job, COMMON + source)
+        self.bind()
+
+    def test_jade(self):
+        self.check_job('Jade', COMMON)
+        self.bind('missing caller proof')
+        for old, new in [('JxViews', 'VrExtent'), ('slabPair u0 u1', 'slabPair u1 u0'),
+                         ('JxSlot0 u0)\n  (v1 : JxSlot1 u1', 'JxSlot1 u1)\n  (v1 : JxSlot0 u0')]:
+            self.check_job('Jade', COMMON + JADE.replace(old, new))
+            self.bind('wrong caller application')
+        for i in UNITS:
+            for replacement in ('', f'  (v{i} : JxSlot{i} ftId)'):
+                body = JADE.replace(f'  (v{i} : JxSlot{i} u{i})', replacement).replace(':= v0', ':= ftId')
+                self.check_job('Jade', COMMON + body)
+                self.bind('wrong caller application')
+
+    def test_jet(self):
+        source = FUNCTIONS['Jet']
+        for pred in ('GePort', 'EwInstalled', 'JxViews', 'VrInstalled', 'HqInstalled', 'QjInstalled', 'JxInstalled'):
+            self.check_job('Jet', COMMON + source.replace(pred + ' a', pred + ' ftId'))
+            self.bind('wrong kernel type installedJet')
+        self.check_job('Jet', COMMON + source.replace('JxViews', 'ftTmp').replace('VrInstalled', 'JxViews').replace('ftTmp', 'VrInstalled'))
+        self.bind('wrong kernel type installedJet')
 
     def test_receipts(self):
         for i, pred in TICKETS.items():
@@ -152,14 +250,14 @@ class AccessFrames(unittest.TestCase):
                      *(j + '.shape' for j in JOBS if j != 'Shore'), reject='expected Shore')
         self.check_job('Shore', COMMON)
         self.bind('missing dock')
-        for old, new in [('SlabHas u1 ', 'SlabHas u0 '), ('DjLeaf', 'FlBook'),
+        for old, new in [('SlabHas u1 ', 'SlabHas u0 '), ('WzLeaf', 'FlBook'),
                          ('slabPair u0 u1', 'slabPair u1 u0'),
-                         ('slabPair u7971 u100074', 'slabPair u100074 u7971'),
-                         ('DjTake u100074', 'DjEntry u100074'),
-                         ('DjRaw u402) (m : DjMasks u5209', 'DjMasks u5209) (m : DjRaw u402')]:
+                         ('slabPair u99608 u100074', 'slabPair u100074 u99608'),
+                         ('WzRam u99608', 'WzCall u99608'),
+                         ('WzHeap u402) (m : DjMasks u5209', 'DjMasks u5209) (m : WzHeap u402')]:
             self.check_job('Shore', COMMON + SHORE.replace(old, new))
             self.bind('wrong window application')
-        for v, (i, pred) in zip('rmeda', TICKETS.items(), strict=True):
+        for v, (i, pred) in zip('hrmedaz', TICKETS.items(), strict=True):
             for replacement in ('', f' ({v} : {pred} u1)'):
                 self.check_job('Shore', COMMON + SHORE.replace(f' ({v} : {pred} u{i})', replacement))
                 self.bind('wrong window application')
@@ -242,15 +340,15 @@ class AccessFrames(unittest.TestCase):
                          *(j + '.shape' for j in JOBS if j != job), reject='expected ' + job)
             self.check_job(job, COMMON + FUNCTIONS[job].replace(name, 'ftOther'))
             self.bind('missing ' + name)
-            for v, ty in zip('wxy', extra.split(' -> ')[:-1]):
-                for replacement in ('', f' ({v} : VrExtent a)'):
+            for v, ty in zip('wxyzq', extra.split(' -> ')[:-1]):
+                for replacement in ('', f' ({v} : {"GePort" if ty == "VrExtent a" else "VrExtent"} a)'):
                     source = FUNCTIONS[job].replace(f' ({v} : {ty})', replacement)
                     self.check_job(job, COMMON + source)
                     self.bind('wrong kernel type ' + name)
             self.check_job(job, COMMON + FUNCTIONS[job])
             # An identically typed global cannot replace the local argument.
             impostor = FUNCTIONS[job].replace(name, 'ftOther')
-            spine = 'guard chart trail fleet flight crate dock draw bridge'
+            spine = 'guard chart trail fleet flight crate dock draw wash spring bend brook bay wave hoist quartz jet bridge'
             body = self.os.replace(spine, spine.replace(arg, 'ftOther'))
             self.check_job('Whole', COMMON + PORT + JOIN + impostor + body)
             self.bind('wrong OS application spine')
@@ -259,8 +357,45 @@ class AccessFrames(unittest.TestCase):
             self.bind('wrong OS application type')
             self.check_job('Whole', COMMON + self.whole)
 
+    def test_bay_chain_domains(self):
+        for job, left, right, result in [
+            ('Bend', 'GePort', 'WzLeaf', 'BeInstalled'),
+            ('Brook', 'WzLeaf', 'BeInstalled', 'BgInstalled'),
+            ('Bay', 'XqInstalled', 'BgInstalled', 'ByInstalled'),
+            ('Wave', 'ByInstalled', 'DrInstalled', 'WvInstalled'),
+        ]:
+            source = FUNCTIONS[job]
+            for pred in (left, right, result):
+                with self.subTest(job=job, identity=pred):
+                    self.check_job(job, COMMON + source.replace(pred + ' a', pred + ' ftId'))
+                    self.bind('wrong kernel type installed' + job)
+            swapped = source.replace(left, 'ftTmp').replace(right, left).replace('ftTmp', right)
+            self.check_job(job, COMMON + swapped)
+            self.bind('wrong kernel type installed' + job)
+            if job == 'Wave':
+                self.check_job(job, COMMON + source.replace('ByInstalled', 'XqInstalled'))
+                self.bind('wrong kernel type installedWave')
+            self.check_job(job, COMMON + source)
+
+    def test_hoist_domains(self):
+        for old, new in [('VrExtent a) (x : VrInstalled a', 'VrInstalled a) (x : VrExtent a'),
+                         ('VrInstalled a) (y : WvInstalled a', 'WvInstalled a) (y : VrInstalled a'),
+                         ('WvInstalled a', 'WvInstalled ftId'),
+                         ('HqInstalled a', 'HqInstalled ftId')]:
+            with self.subTest(old=old):
+                self.check_job('Hoist', COMMON + FUNCTIONS['Hoist'].replace(old, new))
+                self.bind('wrong kernel type installedHoist')
+
+    def test_quartz_domains(self):
+        for old, new in [('HqInstalled a', 'WvInstalled a'),
+                         ('HqInstalled a', 'HqInstalled ftId'),
+                         ('QjInstalled a', 'QjInstalled ftId')]:
+            with self.subTest(old=old, new=new):
+                self.check_job('Quartz', COMMON + FUNCTIONS['Quartz'].replace(old, new))
+                self.bind('wrong kernel type installedQuartz')
+
     def test_missing_inputs(self):
-        body = self.os.replace(f'  (cuts : DjLeaf {TREE})', '').replace('book cuts grammar', 'book m0 grammar')
+        body = self.os.replace(f'  (cuts : WzLeaf {TREE})', '').replace('book cuts grammar', 'book port grammar')
         self.check_job('Whole', COMMON + PORT + JOIN + body)
         self.bind('wrong OS application type')
         for binder, replacement in [(f'  (book : FlBook {TREE})', 'book cuts grammar'),
@@ -268,7 +403,7 @@ class AccessFrames(unittest.TestCase):
             # Supply a convertible term instead of binding the required argument.
             body = self.os.replace(binder, '')
             if replacement == 'book cuts grammar':
-                body = body.replace(replacement, 'm0 cuts grammar')
+                body = body.replace(replacement, 'port cuts grammar')
             else:
                 body = body.replace(replacement, 'range (fun (a : Slab) (p : GePort a) '
                                     '(b : BnLeaf a) (x : PjInstalled a) (y : WdInstalled a) => p)')
@@ -277,26 +412,47 @@ class AccessFrames(unittest.TestCase):
 
     def test_join(self):
         for old, new, reason in [
+            ('grammar callers', 'callers grammar', 'wrong OS application spine'),
+            ('callers : JxViews', 'callers : VrExtent', 'wrong OS application type'),
+            ('j : JxViews a', 'j : JxViews ftId', 'wrong OS type'),
+            ('JxViews a -> VrInstalled a', 'VrInstalled a -> JxViews a', 'wrong OS application type'),
+            ('JxInstalled a', 'JxInstalled ftId', 'wrong OS type'),
+            ('JxInstalled a', 'JxInstalled ftId', 'wrong OS application type'),
             ('book cuts', 'cuts book', 'wrong OS application spine'),
             ('cuts grammar', 'grammar cuts', 'wrong OS application spine'),
-            ('cuts : DjLeaf', 'cuts : FlBook', 'wrong OS application type'),
-            ('c : DjLeaf a', 'c : DjLeaf ftId', 'wrong OS type'),
+            ('cuts : WzLeaf', 'cuts : FlBook', 'wrong OS application type'),
+            ('c : WzLeaf a', 'c : WzLeaf ftId', 'wrong OS type'),
             ('crate dock', 'crate (fun (a : Slab) (p : GePort a) (x : DjLeaf a) (y : TpLeaf a) (z : DjPrepared a) => dock a p y x z)', 'wrong OS application spine'),
             ('dock draw', 'dock (fun (a : Slab) (p : GePort a) (x : DjInstalled a) (y : FbInstalled a) => draw a p y x)', 'wrong OS application spine'),
             ('fleet flight', 'fleet (fun (a : Slab) (p : GePort a) (x : FlInstalled a) (y : TrInstalled a) => flight a p y x)', 'wrong OS application spine'),
-            ('flight crate dock draw bridge', 'flight crate dock draw (fun (a : Slab) (p : GePort a) (x : EfStarted a) (y : WdInstalled a) => bridge a p y x)', 'wrong OS application spine'),
+            ('flight crate dock draw wash spring bend brook bay wave hoist quartz jet bridge', 'flight crate dock draw wash spring bend brook bay wave hoist quartz jet (fun (a : Slab) (p : GePort a) (x : EfStarted a) (y : WdInstalled a) => bridge a p y x)', 'wrong OS application spine'),
             ('chart trail', 'trail chart', 'wrong OS application spine'),
             ('guard chart', 'guard guard', 'wrong OS application spine'),
             ('book cuts grammar', 'grammar cuts book', 'wrong OS application spine'),
-            ('book cuts grammar', 'm0 cuts grammar', 'wrong OS application spine'),
-            ('book cuts grammar', 'book cuts m0', 'wrong OS application spine'),
+            ('book cuts grammar', 'port cuts grammar', 'wrong OS application spine'),
+            ('book cuts grammar', 'book cuts port', 'wrong OS application spine'),
             ('dispatch bare', 'dispatch dispatch', 'wrong OS application spine'),
             ('bare range', 'bare bare', 'wrong OS application spine'),
             ('range guard', 'range (fun (a : Slab) (p : GePort a) (b : BnLeaf a) (x : PjInstalled a) (y : WdInstalled a) => guard a p b y x)', 'wrong OS application spine'),
             ('book : FlBook', 'book : VrExtent', 'wrong OS application type'),
             ('BnLeaf a', 'BnLeaf ftId', 'wrong OS application type'),
             ('kernel reset', 'reset kernel', 'wrong OS application spine'),
-            ('admittedPort u0 u1', 'admittedPort u1 u0', 'wrong OS application spine'),
+            ('wash spring', 'spring wash', 'wrong OS application spine'),
+            ('wave hoist quartz jet bridge', 'bridge hoist quartz jet wave', 'wrong OS application spine'),
+            ('wave hoist', 'wave (fun (a : Slab) (p : GePort a) (x : VrExtent a) (y : VrInstalled a) (z : WvInstalled a) => hoist a p y x z)', 'wrong OS application spine'),
+            ('VrExtent a -> VrInstalled a -> WvInstalled a', 'VrInstalled a -> VrExtent a -> WvInstalled a', 'wrong OS application type'),
+            ('quartz jet bridge', 'spring jet bridge', 'wrong OS application spine'),
+            ('HqInstalled a -> QjInstalled a', 'WvInstalled a -> QjInstalled a', 'wrong OS application type'),
+            ('HqInstalled a -> QjInstalled a', 'HqInstalled ftId -> QjInstalled a', 'wrong OS type'),
+            ('QjInstalled a', 'QjInstalled ftId', 'wrong OS application type'),
+            ('QjInstalled a', 'QjInstalled ftId', 'wrong OS type'),
+            ('HqInstalled a', 'HqInstalled ftId', 'wrong OS application type'),
+            ('HqInstalled a', 'HqInstalled ftId', 'wrong OS type'),
+            ('wave hoist quartz jet bridge', 'wave trail quartz jet bridge', 'wrong OS application spine'),
+            ('draw wash spring bend brook bay wave', 'wave wash spring bend brook bay draw', 'wrong OS application spine'),
+            (' port\n    book', ' book\n    port', 'wrong OS application spine'),
+            (f'port : GePort {TREE}', 'port : GePort ' + TREE.replace('u0 u1', 'u1 u0'), 'wrong OS application type'),
+            (f'publishedOS {TREE}', 'publishedOS ' + TREE.replace('u0 u1', 'u1 u0'), 'wrong OS application spine'),
             ('entry : forall (a : Slab), GePort a', 'entry : forall (a : Slab), GePort ftId',
              'wrong OS application type'),
             ('w : FlBook a', 'w : FlBook ftId', 'wrong OS type'),
@@ -312,6 +468,20 @@ class AccessFrames(unittest.TestCase):
         self.bind('wrong kernel type installedDispatch')
         self.check_job('Dispatch', COMMON)
         self.bind('missing installedDispatch')
+
+    def test_drop_last(self):
+        self.check_job('Shore', COMMON + SHORE.replace(' (z : WzTail u100074)', ''))
+        self.bind('wrong window application')
+
+    def test_swap_final_port(self):
+        ports = '(a : WzRam u99608) (z : WzTail u100074)'
+        swapped = '(z : WzTail u100074) (a : WzRam u99608)'
+        self.check_job('Shore', COMMON + SHORE.replace(ports, swapped))
+        self.bind('wrong window application')
+
+    def test_missing_hoist(self):
+        self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',
+                     *(job + '.shape' for job in JOBS if job != 'Hoist'), reject='expected Hoist')
 
     def test_missing_job(self):
         self.command('awk', '-f', ACCESS / 'Bind.awk', 'units',

@@ -1,0 +1,67 @@
+import InstalledHoist
+import QuartzFloor
+import QuartzExtract
+import JettyUse
+import JettyProof
+import JettyFirst
+
+def QjClock (s : SpStep) (c e : SpConfig) (k : Nat) : Prop := QjExit s c e k ->
+  And (forall (n : Nat), Le k n -> And (Eq Nat (vsScan s qzIn n c) k) (Eq SpConfig (gvAfter (qzWatch s) c n) e))
+    (forall (f : SpConfig) (t : Nat), QjExit s c f t -> And (Eq Nat k t) (Eq SpConfig e f))
+
+theorem qjClock (s : SpStep) (c e : SpConfig) (k : Nat) : QjClock s c e k by term
+  fun (here : QjExit s c e k) =>
+    let a := forall (n : Nat), Le k n -> And (Eq Nat (vsScan s qzIn n c) k) (Eq SpConfig (gvAfter (qzWatch s) c n) e);
+    let b := forall (f : SpConfig) (t : Nat), QjExit s c f t -> And (Eq Nat k t) (Eq SpConfig e f);
+    @and_intro a b (qjFirst s c e k here) (fun (f : SpConfig) (t : Nat) => qjUnique s c e f k t here)
+
+def QjSystem (s : Slab) (m : SpMap) : Prop :=
+  let l := seLink gePC (wdImage s);
+  let plan := lrActions (slabPlan s);
+  let ip := siIp gePC l;
+  forall (other : GxDevice) (send : GxInterrupt) (r w : SpMap),
+    let dev := wvDevice ip other;
+    JjUse vrFetch l plan dev send (hqBoot s r m w)
+
+def QjInstalled (s : Slab) : Prop :=
+  And (forall (t : SpStep) (c e : SpConfig) (k : Nat), QjClock t c e k)
+    (And (forall (m : SpMap), RyRam m -> QjSystem s m)
+      (forall (m : SpMap), QjSystem s (fun (a : Nat) => srByte (m a))))
+
+theorem qjSystem (s : Slab) (port : GePort s) (watch : HqWatch vrFetch) (m : SpMap)
+    (run : HqSystem s m) : QjSystem s m by term
+  let l := seLink gePC (wdImage s);
+  let plan := lrActions (slabPlan s);
+  let ip := siIp gePC l;
+  fun (other : GxDevice) (send : GxInterrupt) (u v : SpMap) =>
+    let dev := wvDevice ip other;
+    let boot := hqBoot s u m v;
+    let t := ddStream vrFetch gePC gvAll dev guOff send;
+    let probe := vsProbe vrFetch gePC dev guOff send;
+    let call := HqCalls vrFetch l plan dev send boot;
+    let earlier := HqBefore vrFetch l plan dev send boot;
+    jjUse vrFetch l plan dev send boot (qjCalls vrFetch l plan dev send boot
+      (fun (n j : Nat) (ls : NList) (r h w : SpMap) =>
+        let c := wzIn j ls r h w;
+        let E := HqEdge vrFetch l plan dev send boot n c;
+        let z := hkBase r;
+        qjAnswer l t probe c E ip (drTake z) (drTop z) j ls r w (qmTop s port) (watch dev guOff send)
+          (qmExtract vrFetch l plan dev send boot n c))
+      (@and_left call earlier (run other send u v)))
+
+theorem installedQuartz (s : Slab) (port : GePort s) (runs : HqInstalled s) : QjInstalled s by term
+  let code := HqDirect vrFetch (seLink gePC (wdImage s)) (lrActions (slabPlan s));
+  let bytes := forall (m : SpMap), RyRam m -> HqSystem s m;
+  let any := forall (m : SpMap), HqSystem s (fun (a : Nat) => srByte (m a));
+  let both := And bytes any;
+  let parts := And (HcReady s) (And code both);
+  let watch := @and_left (HqWatch vrFetch) parts runs;
+  let rest := @and_right (HqWatch vrFetch) parts runs;
+  let systems := @and_right code both (@and_right (HcReady s) (And code both) rest);
+  let clk := forall (t : SpStep) (c e : SpConfig) (k : Nat), QjClock t c e k;
+  let raw := forall (m : SpMap), RyRam m -> QjSystem s m;
+  let all := forall (m : SpMap), QjSystem s (fun (a : Nat) => srByte (m a));
+  let project := qjSystem s port watch;
+  @and_intro clk (And raw all) qjClock (@and_intro raw all
+    (fun (m : SpMap) (h : RyRam m) => project m (@and_left bytes any systems m h))
+    (fun (m : SpMap) => project (fun (a : Nat) => srByte (m a)) (@and_right bytes any systems m)))

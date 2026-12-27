@@ -1,0 +1,67 @@
+import SpringBase
+
+# Move a concrete last-local state into its bounded preservation frame
+# only once the read-only prefix has completed.
+theorem jnState (s : SpStep) (ip : SpMap) (b k j old hi pc : Nat) (l : NList)
+    (w m u v : SpMap) (c : SpConfig) (home : DuFrame ip b k j old hi m v)
+    (live : FjState s b k (cons j l) w v c pc u) : DuState s ip b k j old hi l w m c pc u :=
+  fun (P : Prop) (go : forall (a : SpMap), DuFrame ip b k j old hi m a -> FjState s b k (cons j l) w a c pc u -> P) =>
+    go v home live
+
+theorem jnChoose (s : SpStep) (b k : Nat) (l : NList) (w v u : SpMap) (c : SpConfig) (x y : Nat)
+    (t : Bit) (h : FjState s b k l w v c (pick Nat t x y) u) (P : Prop)
+    (left : Eq Bit t yes -> FjState s b k l w v c x u -> P)
+    (right : Eq Bit t no -> FjState s b k l w v c y u -> P) : P :=
+  bitInd (fun (z : Bit) => Eq Bit t z -> FjState s b k l w v c (pick Nat z x y) u -> P)
+    left right t (eq_refl t) h
+
+def JnResult (s : SpStep) (b j old hi : Nat) (l : NList) (w m : SpMap) (c : SpConfig) : Prop :=
+  WsOut s b ib30 j old hi l w m c (wsValue m) (WsUsed s c m)
+
+theorem jnStop (s : SpStep) (p : SxPermit) (ip : SpMap) (origin : Nat) (leave : Jn843 s p ip origin)
+    (b j old hi : Nat) (l : NList) (w m u v : SpMap) (c : SpConfig) (area : FjArea p b ib30)
+    (home : DuFrame ip b ib30 j old hi m v) (fail : Eq Bit (wsFail m) yes)
+    (run : FjState s b ib30 (cons j l) w v c (add origin ib37) u) : JnResult s b j old hi l w m c :=
+  wsGive s b ib30 j old hi l w m c (wsValue m) zero (WsUsed s c m) btWordZero
+    (leave b j old hi l w m u c area (jnState s ip b ib30 j old hi (add origin ib37) l w m u v c home run))
+    (wsCold s c m fail)
+
+theorem jnGo (s : SpStep) (p : SxPermit) (ip : SpMap)
+    (round : Jn814 s p ip szAlloc) (bump : Jn826 s p ip szAlloc) (send : Jn834 s p ip szAlloc)
+    (b d j old hi : Nat) (l : NList) (w m u v : SpMap) (c : SpConfig)
+    (area : FjArea p b ib30) (size : WqBound b ib30 hi) (under : WqChild p b d)
+    (clear : ZoClear s p ip) (fit : Lt (ip (add szAlloc ib34)) swBase) (allow : WqGlobals p) (open : WqOpen p)
+    (home : DuFrame ip b ib30 j old hi m v) (ready : Eq Bit (wsReady m) yes) (ok : Eq Bit (wsFail m) no)
+    (run : FjState s b ib30 (cons j l) w v c (add szAlloc ib1a) (jnRoom m u)) : JnResult s b j old hi l w m c :=
+  let ls := cons j l;
+  let marked := round b ls w v u m c area run;
+  let next := ok (fun (t : Bit) => FjState s b ib30 ls w v c (pick Nat t (add szAlloc ib37) (add szAlloc ib26)) (jnRounded m u)) marked;
+  let pos := bump b ls w v u m c area next;
+  let at := jnState s ip b ib30 j old hi (add szAlloc ib2e) l w m (jnBump m u) v c home pos;
+  let good := wsHot m ready ok;
+  let done := send b d j old hi l w m u c area size under clear fit allow open good at;
+  let out := DuOut s b ib30 j old hi l w m c (wsAddr m);
+  wsGive s b ib30 j old hi l w m c (wsValue m) (wsAddr m) (WsUsed s c m) (wqFit (wsAddr m) good)
+    (@and_left out (WsFrom s c m) done) (wsWarm s c m ok (@and_right out (WsFrom s c m) done))
+
+theorem jnAlloc (s : SpStep) (p : SxPermit) (ip : SpMap)
+    (start : Jn788 s p ip szAlloc) (read : Jn796 s p ip szAlloc) (test : Jn804 s p ip szAlloc)
+    (round : Jn814 s p ip szAlloc) (bump : Jn826 s p ip szAlloc) (send : Jn834 s p ip szAlloc) (leave : Jn843 s p ip szAlloc)
+    (clear : ZoClear s p ip) (fit : Lt (ip (add szAlloc ib34)) swBase) (allow : WqGlobals p) (open : WqOpen p) : WsArena s p ip by term
+  fun (b d j hi : Nat) (l : NList) (r m w : SpMap) (area : FjArea p b ib30) (under : WqChild p b d)
+      (size : WqBound b ib30 hi) (frame : FjIn ip b ib30 j r m) (arg : Eq Nat (r four) asPage) (ram : RyRam m)
+      (ready : Eq Bit (wsReady m) yes) =>
+    let v := eoPushed r m;
+    let u := jnSeed b r m;
+    let ls := cons j l;
+    let c := jnIn szAlloc j l r m w;
+    let room := @and_left (FjRoom b ib30) (FjAccess p b ib30) area;
+    let same := wsOld ip b ib30 j hi r m room size frame;
+    let home := duBegin ip b ib30 j hi r m room frame;
+    let enter := start b j l r m w area frame arg;
+    let slots := read b hi ls w v u m c area size ram same allow enter;
+    let fork := test b ls w v u m c area slots;
+    jnChoose s b ib30 ls w v (jnRoom m u) c (add szAlloc ib37) (add szAlloc ib1a) (wsFail m) fork
+      (JnResult s b j (r eight) hi l w m c)
+      (jnStop s p ip szAlloc leave b j (r eight) hi l w m (jnRoom m u) v c area home)
+      (jnGo s p ip round bump send b d j (r eight) hi l w m u v c area size under clear fit allow open home ready)

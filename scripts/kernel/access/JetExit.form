@@ -1,0 +1,58 @@
+import JetCase
+import JetWritten
+import JetFresh
+import JetRecheck
+
+# Use the physical code at the exact prefix, not a stipulated clean image
+# after the spill. The spill may itself alias the executable or a PTE.
+theorem jpTail (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (exec : JrExec (jpStep d dev send) l) (watch : forall (e : SpConfig), HkWatch (jpStep d dev send) (jpProbe d dev send) e)
+    (live : JpLive d l dev send boot) (n pc slot k : Nat) (ls : NList) (v h w : SpMap) (value : Bit)
+    (at : JrAt l pc so_m slot k) (reached : JrMove (jpStep d dev send) boot (eoCfg pc ls v h w) n)
+    (loaded : GdLoaded gePC l (eoCfg pc ls v h w)) (rax : Eq Nat (v zero) (goBool value)) :
+    JpTail d l dev send boot (succ n) (succ pc) slot k ls v (goSpill slot k v h) w value :=
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let src := sxSlot slot v;
+  let m := goSpill slot k v h;
+  let e := eoCfg (succ pc) ls v m w;
+  let next := jrMore s boot (eoCfg pc ls v h w) e n reached (jpWrite s l exec pc slot k at ls v h w loaded);
+  let back := jrSpilled slot k v h value rax;
+  let F := HqFault l d dev guOff send boot (succ n);
+  let C := JpChecked s l (succ pc) slot k ls v m w value;
+  let R := JpRead s probe e src value;
+  let W := Eq Nat (goAt m src) (goBool value);
+  @and_intro (JrMove s boot e (succ n)) (And W (And R (Or F C))) next
+    (@and_intro W (And R (Or F C)) back (@and_intro R (Or F C) (jpRead s probe e src value (watch e) back)
+      (fun (P : Prop) (fault : F -> P) (ok : C -> P) => live (succ n) e next P fault
+        (fun (ld : GdLoaded gePC l e) => ok (jpCheck s l exec (succ pc) slot k ls v m w value ld back)))))
+
+theorem jpGround (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (n : Nat) (c e : SpConfig) (h : HqEdge d l plan dev send boot n c e) : GdLoaded gePC l e :=
+  let s := jpStep d dev send;
+  h (GdLoaded gePC l e) (fun (t : Nat) (reach : JrMove s boot e (add t n)) (ld : GdLoaded gePC l e)
+    (ram : HrSame c e) (path : HrPass d l plan dev send c e t) (stock : HrStock d l plan dev send c t)
+    (visit : QpVisit s c e t) => ld)
+
+theorem jpLift (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (exec : JrExec (jpStep d dev send) l)
+    (watch : forall (e : SpConfig), HkWatch (jpStep d dev send) (jpProbe d dev send) e)
+    (live : JpLive d l dev send boot) (n : Nat) (c : SpConfig) (g j slot k : Nat) (ls : NList) (r w : SpMap)
+    (at : JrAt l j so_m slot k) (reach : JrMove (jpStep d dev send) boot c n) :
+    JpLift d l dev send boot n c (HqEdge d l plan dev send boot n c) g j slot k ls r w :=
+  let s := jpStep d dev send;
+  let E := HqEdge d l plan dev send boot n c;
+  fun (value : Bit) (post : Nat -> Prop) (end : QjEnd s c E g j ls r w (goBool value) post)
+      (P : Prop) (out : forall (t : Nat) (v h : SpMap),
+        let e := eoCfg j ls v h w;
+        E e -> QjExit s c e t -> JrMove s boot e (add t n) -> Eq Nat (v zero) (goBool value) ->
+        Eq Nat (v eight) (r eight) -> Eq Nat (v seven) (add (wjBelow g) ib38) ->
+        JpTail d l dev send boot (succ (add t n)) (succ j) slot k ls v (goSpill slot k v h) w value -> post t -> P) =>
+  end P (fun (t : Nat) (v h : SpMap) (edge : E (eoCfg j ls v h w)) (exit : QjExit s c (eoCfg j ls v h w) t)
+      (rax : Eq Nat (v zero) (goBool value)) (rbp : Eq Nat (v eight) (r eight))
+      (rsp : Eq Nat (v seven) (add (wjBelow g) ib38)) (after : post t) =>
+    let e := eoCfg j ls v h w;
+    let run := jrAgain s boot c e n t reach (jtRun s c e t exit);
+    let ok := jpGround d l plan dev send boot n c e edge;
+    out t v h edge exit run rax rbp rsp
+      (jpTail d l dev send boot exec watch live (add t n) j slot k ls v h w value at run ok rax) after)

@@ -4,16 +4,16 @@ import FlightProof
 import FleetTotal
 import RampFields
 
-# The deepest path is pgFill -> pgTake -> kAlloc -> kZero -> raw fill.
-# The low endpoint is that path's innermost pushed IP. Nested frames
-# that are never live together can overlap (pgEntry, the permission
-# helpers, pgWalk, the two different kZero callers).
-def drZero (z : Nat) : Nat := add z eight
-def drAlloc (z : Nat) : Nat := add z ib28
-def drMask (z : Nat) : Nat := add z ib48
-def drTake (z : Nat) : Nat := add z ib68
-def drScan (z : Nat) : Nat := add z ib70
-def drBase (z : Nat) : Nat := add z ib98
+# pgFill now calls pgTakeUser. Its pgRamCheck -> pgRamLink -> pgRamPage
+# chain reaches z+8. Mutually exclusive permission, entry-builder, low
+# allocator and page-zeroer children may reuse dead stack space.
+def drZero (z : Nat) : Nat := add z ib58
+def drAlloc (z : Nat) : Nat := add z ib78
+def drMask (z : Nat) : Nat := add z ib98
+def drPermit (z : Nat) : Nat := add z ibb8
+def drTake (z : Nat) : Nat := add z iba8
+def drScan (z : Nat) : Nat := add z ibc0
+def drBase (z : Nat) : Nat := add z ibe8
 def drTop (z : Nat) : Nat := fjTop (drBase z) ib40
 def drHi (g : Nat) : Nat := add g iba8
 
@@ -24,8 +24,8 @@ def DrRoom (p : SxPermit) (b : Nat) : Prop :=
   And (FjRoom b ib40) (And (Lt (bqRbp g) swBase) (Le (add (drHi g) eight) raDirect))
 
 def DrLayout (p : SxPermit) (z : Nat) : Prop := forall (P : Prop),
-  (FjArea p (drBase z) ib40 -> DkUnder p (drBase z) (drTake z) ib20 ->
-    DkUnder p (drBase z) (drZero z) ib80 -> DkUnder p (drTake z) (drMask z) ib10 -> P) -> P
+  (FjArea p (drBase z) ib40 -> DkUnder p (drBase z) (drPermit z) ib20 -> DkUnder p (drBase z) (drTake z) ib30 ->
+    DkUnder p (drBase z) (drZero z) ib80 -> DkUnder p (drPermit z) (drMask z) ib10 -> P) -> P
 
 # The only remaining client request is the zero-argument page allocator.
 # It receives the real state *after* the call, reached from the outermost
@@ -33,8 +33,8 @@ def DrLayout (p : SxPermit) (z : Nat) : Prop := forall (P : Prop),
 def DrPool (s : SpStep) (ip : SpMap) (d g : Nat) (w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
   let back := add raFill ib20;
   forall (y e : Nat) (l : NList) (r m : SpMap), DfAllowed y e -> DmMode e ->
-    FjIn ip d ib20 back r m -> RyRam m -> RzRun s c (eoCfg rdTake (cons back l) r m w) ->
-    (forall (f : Nat), Lt f swBase -> DuOut s d ib20 back (r eight) (drHi g) l w m (eoCfg rdTake (cons back l) r m w) f -> P) -> P
+    FjIn ip d ib30 back r m -> RyRam m -> RzRun s c (eoCfg rdTake (cons back l) r m w) ->
+    (forall (f : Nat), Lt f swBase -> DuOut s d ib30 back (r eight) (drHi g) l w m (eoCfg rdTake (cons back l) r m w) f -> P) -> P
 
 def DrPaid (s : SpStep) (p : SxPermit) (ip : SpMap) (d g j : Nat) (l : NList) (r w : SpMap) (c : SpConfig) (P : Prop) : Prop :=
   let page := RcPage s p ip g j l r w c;

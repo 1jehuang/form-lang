@@ -47,6 +47,22 @@ function tree(l,r,    m) {
     m=int((l+r)/2)
     return "(slabPair " tree(l,m) " " tree(m+1,r) ")"
 }
+# Factor closed measurements out of the dock body. Keep the same
+# balanced add tree as slabMerge, with one theorem per distinct range.
+function total(what,l,r,    m) {
+    if (l==r) return what ids[l]
+    m=int((l+r)/2)
+    return "(add " total(what,l,m) " " total(what,m+1,r) ")"
+}
+function aggregate(what,l,r,    k) {
+    if (mode!="dock" || r-l<15) return sizes(what,l,r)
+    k="dk" what l "to" r
+    if (!(k in seen)) {
+        print "theorem " k " : Eq Nat " total(what,l,r) " (val " bits(dim(what,l,r)) ") := " sizes(what,l,r)
+        seen[k]=1
+    }
+    return k
+}
 function spans(l,r,   m) {
     if (l==r) return l==1?"(geFirstSize m0)":"m" ids[l]
     m=int((l+r)/2)
@@ -108,15 +124,29 @@ function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
     x=dim("sites",m+1,j-1)+mark
     y=dim("octets",m+1,j-1)+width
     prev=locate(id,m+1,r,side)
-    return "(ewGrow " shared(l,m) " " shared(m+1,r) " " part " " spans(l,m) " " bits(x) " " bits(y) " " prev " " bits(k) " " bits(d) " (geeJoin " bits(k) " " sizes("sites",l,m) " (refl Nat (val " bits(x) ")) decide) (geeJoin " bits(d) " " sizes("octets",l,m) " (refl Nat (val " bits(y) ")) decide))"
+    return "(ewGrow " shared(l,m) " " shared(m+1,r) " " part " " spans(l,m) " " bits(x) " " bits(y) " " prev " " bits(k) " " bits(d) " (geeJoin " bits(k) " " aggregate("sites",l,m) " (refl Nat (val " bits(x) ")) decide) (geeJoin " bits(d) " " aggregate("octets",l,m) " (refl Nat (val " bits(y) ")) decide))"
 }
 # Keep the helper receipts separate from the earlier window proofs to
 # limit the size of each native frame. The single tree, slab order and
 # measurements are shared by both applications in Bind.
 function dock(    i,id,image,k,s) {
-    ticket[402]="DjRaw"; ticket[5209]="DjMasks"; ticket[5643]="DjEntry"; ticket[6109]="DjPolicy"; ticket[100074]="DjTake"
+    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5209]="DjMasks"; ticket[5643]="WzCall"; ticket[6109]="DjPolicy"; ticket[99608]="WzRam"; ticket[100074]="WzTail"
     print "theorem djLeaf (s : Slab) (a : DjSlice (slabImage s)) (b : DjModes (slabImage s))"
-    print "    (c : RdmSlice (slabImage s)) (d : DjWrite (slabImage s)) (e : DaSlice (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro (and_intro c e) d))"
+    print "    (c : DjBuild (slabImage s)) (d : DjWrite (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro c d))"
+    print "theorem wzLeaf (s : Slab) (z : ZzSlice (slabImage s)) (a : WzBoth (slabImage s)) (b : DjModes (slabImage s))"
+    print "    (c : WzFill (slabImage s)) (d : DjWrite (slabImage s)) (e : WzBank (slabImage s)) (f : WzLast (slabImage s)) : WzLeaf s :="
+    print "  let i := slabImage s;"
+    print "  let bank := wzChain i e f;"
+    print "  and_intro (djLeaf s (@and_left (DjSlice i) (WzPair i) a) b (@and_intro (RdmSlice i) (DaSlice i) (@and_left (RdmSlice i) (UkSlice i) c) (@and_left (DaSlice i) (And (WzHead i) (XtSlice i)) bank)) d)"
+    print "    (and_intro z (and_intro (@and_right (DjSlice i) (WzPair i) a) (and_intro (@and_right (RdmSlice i) (UkSlice i) c) (@and_right (DaSlice i) (And (WzHead i) (XtSlice i)) bank))))"
+    image=shared(1,n)
+    for (i=1;i<=n;i++) {
+        id=ids[i]
+        if (!(id in ticket)) continue
+        s=s "\n    (w" id " (slabImage " image ") " locate(id,1,n,2) ")"
+        k++
+    }
+    if (k!=7) fail()
     printf "theorem admittedDock ("
     for (i=1;i<=n;i++) printf "u%s ",ids[i]
     print ": Slab)"
@@ -124,23 +154,19 @@ function dock(    i,id,image,k,s) {
         id=ids[i]
         print "  (m" id " : " (i==1?"GeFirst":"SlabHas") " u" id " sites" id " octets" id ")"
     }
-    image=shared(1,n)
     for (i=1;i<=n;i++) {
         id=ids[i]
         if (!(id in ticket)) continue
         print "  (w" id " : " ticket[id] " u" id ")"
-        s=s "\n    (w" id " (slabImage " image ") " locate(id,1,n,2) ")"
-        k++
     }
-    if (k!=5) fail()
-    print "  : DjLeaf " tree(1,n) " :="
+    print "  : WzLeaf " tree(1,n) " :="
     printf "%s",lets
-    print "  djLeaf " image s
+    print "  wzLeaf " image s
 }
 END {
     if (failed) exit 1
     if (!whole || n!=258) fail()
-    print "import GlobalPort\nimport " (mode=="dock" ? "DockBook" : "FleetBook") "\nimport ChartNest\nimport WindowLocal\nimport ElfExtent"
+    print "import GlobalPort\nimport " (mode=="dock" ? "WashBook" : "FleetBook") "\nimport ChartNest\nimport WindowLocal\nimport ElfExtent"
     print "theorem ewGrow {k n : Nat} (a b : Slab) (x : SeImage) (span : SlabHas a k n) (j d : N) (h : EwSlice (slabImage b) x (val j) (val d)) (u v : N)"
     print "    (p : Eq Nat (add k (val j)) (val u)) (q : Eq Nat (add n (val d)) (val v)) : EwSlice (slabImage (slabPair a b)) x (val u) (val v) :="
     print "  ewFix (ewDrop a b x k n (val j) (val d) span h) (val u) (val v) p q"

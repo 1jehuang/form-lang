@@ -1,0 +1,34 @@
+import QuartzBase
+import HavenBase
+
+# A later check is on the current word map and the actual root selector.
+# Neither root stability nor virtual/physical aliasing is assumed.
+def QmCause (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old now : Nat) (w : Bit) (p : Nat) : Prop :=
+  Or (QdNe old now) (And (Eq Nat old now) (QmLost s probe c n old w p))
+
+def QmMiss (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old now : Nat) (w : Bit) (a k : Nat) : Prop :=
+  let h := gaRam (gvAfter s c n);
+  let q := gmQuery now (gmPeek guView h);
+  forall (P : Prop), (forall (i : Nat), Lt i k -> AbBytes q w a i ->
+    Same (apGrant q w (aiBase (add a i))) no -> QmCause s probe c n old now w (aiBase (add a i)) -> P) -> P
+
+def QmVerdict (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n old : Nat)
+    (w : Bit) (a k : Nat) (root : GxPublic Nat) : Prop :=
+  let e := gvAfter s c n;
+  let now := gxPublic Nat root e;
+  let h := gaRam e;
+  let load := guPermit l root e w a k;
+  let sweep := abCheck (gmQuery now (gmPeek guView h)) w a k;
+  Or (And (Holds load) (And (Holds sweep) (GmRange guView now h w a k)))
+    (And (Same load no) (And (Same sweep no) (QmMiss s probe c n old now w a k)))
+
+def QmLife (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (old : Nat)
+    (w : Bit) (a k : Nat) : Prop := forall (n : Nat), QmPast s c n -> forall (b len : Nat),
+  Le a b -> Lt zero len -> Le (add b len) (add a k) -> forall (root : GxPublic Nat),
+  QmVerdict l s probe c n old w b len root
+
+def QmExtract (s : SpStep) (c : SpConfig) (E : SpConfig -> Prop) : Prop := forall (e : SpConfig),
+  E e -> forall (P : Prop), (forall (k : Nat), QpVisit s c e k -> P) -> P
+
+def QmEvidence (s : SpStep) (c : SpConfig) (n : Nat) (E : SpConfig -> Prop) : Prop := forall (e : SpConfig),
+  E e -> Holds (qzIn e) -> QmOld s c n (gaRam e)

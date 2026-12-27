@@ -1,0 +1,46 @@
+import WellBase
+import AdapterFlow
+import FaultFlow
+import DraftPhysical
+import WashShift
+
+# Observation of the real nested source continuations. A fold distinguishes
+# both global inputs, the free-list link, the write, the fill and the return.
+# No source read on either branch follows a write; the observation uses
+# precisely the input RAM. Each of the observers takes the remaining fold.
+def xqLoad (m : SpMap) (ld : afStore) (x d : Av) (k : Av -> Av) : Av :=
+  let a := avN x; let b := avN d; let v := srLoad m (add a b) eight;
+  av (ld a b v (avN (k (av v))))
+def xqWrite (st : afStore) (x d v t : Av) : Av := av (st (avN x) (avN d) (avN v) (avN t))
+def xqFill (fill : afStore) (x v n : Av) (k : Av -> Av) : Av :=
+  av (fill (avN x) (avN v) (avN n) (avN (k (av zero))))
+def xqZero (fill : afStore) (x n : Av) (k : Av -> Av) : Av :=
+  P_kZero Av Av avLit k avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone avNone avStop avStop avStop avStop (xqFill fill) x n
+def xqAlloc (m : SpMap) (ld st fill : afStore) (n : Av) (k : Av -> Av) : Av :=
+  P_kAlloc Av Av avLit k avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (xqLoad m ld) avStop avStop avStop (xqWrite st)
+    (xqZero fill) (av wqArena) n
+def xqRet (r : Nat -> Nat) (v : Av) : Av := av (r (avN v))
+def xqTake (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) : Nat :=
+  avN (P_pgTake Av Av avLit (xqRet r) avEq avLt
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr) (avOp swXor) (avOp swLeft) (avOp swRight)
+    avNone avNone avNone avNone avNone (xqLoad m ld) avStop avStop avStop (xqWrite st)
+    (xqAlloc m ld st fill) (xqZero fill) (av wqPool))
+
+def xqArena (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) : Nat :=
+  ld wqArena zero (wsCur m) (ld wqArena eight (wsLimit m)
+    (pick Nat (wsFail m) (r zero)
+      (st wqArena zero (wsMore m) (fill (wsAddr m) zero asPage (r (wsAddr m))))))
+def xqReuse (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) : Nat :=
+  ld (wsHead m) zero (wsLink m)
+    (st wqPool zero (wsLink m) (fill (wsHead m) zero asPage (r (wsHead m))))
+def xqPlan (m : SpMap) (ld st fill : afStore) (r : Nat -> Nat) : Nat :=
+  ld wqPool zero (wsHead m) (pick Nat (wsEmpty m) (xqArena m ld st fill r) (xqReuse m ld st fill r))
+def xqSkip : afStore := fun (a d x t : Nat) => t
+def xqId : Nat -> Nat := fun (v : Nat) => v
+def XqExact (m : SpMap) : Prop := forall (ld st fill : afStore) (r : Nat -> Nat),
+  Eq Nat (xqTake m ld st fill r) (xqPlan m ld st fill r)
+def XqMatch (m : SpMap) : Prop := And (XqExact m) (Eq Nat (xqTake m xqSkip xqSkip xqSkip xqId) (wsTake m))

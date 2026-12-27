@@ -1,0 +1,41 @@
+import QuarryBase
+import HarborBase
+import ScopeResume
+import ResetAudit
+
+# Prestate requests, including the request of a stopped path before the
+# stop, are on the execution with no software permissions whatsoever.
+def HrRequests (t : SpStep) (probe : GvProbe) (c : SpConfig) (n : Nat) : Prop :=
+  forall (i : Nat), Lt i n -> HaStep (probe (gvAfter t c i))
+def HrSame (c e : SpConfig) : Prop := forall (a : Nat), Le asFloor a -> Lt a asTop ->
+  Eq Nat (gaRam e a) (gaRam c a)
+def HrKeep (t : SpStep) (c : SpConfig) (n : Nat) : Prop := forall (i : Nat), Le i n ->
+  let h := spRun t i c; And (GaTrace haPermit h) (HrSame c (shFinal h))
+
+def HrPass (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (c e : SpConfig) (n : Nat) : Prop :=
+  let t := ddStream d gePC gvAll dev guOff send;
+  let a := gvMachine gePC l plan haPermit dev guOff send;
+  let probe := vsProbe d gePC dev guOff send;
+  And (Eq SpConfig (gvAfter t c n) e) (And (VsLoaded d gePC l t a c n)
+    (And (HrKeep t c n) (HrRequests t probe c n)))
+
+def HrStock (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (c : SpConfig) (n : Nat) : Prop := forall (root : GxPublic Nat),
+  let p := guPermit l root;
+  let t := ddStream d gePC gvAll dev guOff send;
+  let s := ddStream d gePC p dev guOff send;
+  let a := gvMachine gePC l plan p dev guOff send;
+  let probe := vsProbe d gePC dev guOff send;
+  let j := vsScan t (gvTest p probe) n c;
+  And (VsRange d gePC l guView root p s t a probe c n j)
+    (Lt j n -> HaReason p (gvAfter t c j) (probe (gvAfter t c j)))
+
+def HrEdge (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (c e : SpConfig) : Prop := forall (Q : Prop), (forall (n : Nat),
+  HrPass d l plan dev send c e n -> HrStock d l plan dev send c n ->
+  QpVisit (ddStream d gePC gvAll dev guOff send) c e n -> Q) -> Q
+
+def HrLift (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (c : SpConfig) : Prop := forall (e : SpConfig), Same (gaBad e) no ->
+  RzRun (qzWatch (rzRun l haPermit dev send)) c e -> HrEdge d l plan dev send c e

@@ -1,0 +1,93 @@
+import BasinInputs
+import BasinReturn
+import BasinTakeSteps
+import BasinTailSteps
+import WellBegin
+import WellBacking
+import WellBefore
+import WellPost
+import WellWrite
+import SpringCall
+import DeckUse
+import WaterCall
+import DutyAgain
+
+# State at pgTakeUser entry, not after the pgRamCheck CALL.
+def bhNext (m : SpMap) : Nat := srLoad m (bcHead m) eight
+def bhRemain (m : SpMap) : Nat := duSub (bcFree m) asPage
+def bhLink (m : SpMap) : Nat := bpLink (bhNext m) (bcCursor m) (bhRemain m)
+def bhAddr (m : SpMap) : Nat := wqPointer (bcCursor m)
+def bhPush (m : SpMap) : Nat := swAdd (bcCursor m) asPage
+def bhInvalid (m : SpMap) : Bit := beq (bcCheck m) zero
+def bhLow (m : SpMap) : Bit := beq (bcCheck m) one
+def bhEmpty (m : SpMap) : Bit := beq (bcHead m) zero
+def bhEnd (m : SpMap) : Bit := beq (bcCursor m) (bcCheck m)
+def bhCycle (m : SpMap) : Bit := beq (bhNext m) (bcHead m)
+def bhBroken (m : SpMap) : Bit := phNe (bhLink m) one
+
+# There are four possible actions. Invalid pool and bad head-link tests
+# return zero without calling either allocator or publishing a new head.
+def bhPop (m : SpMap) (A : Type) (bad reuse : A) : A :=
+  pick A (bhCycle m) bad (pick A (bhBroken m) bad reuse)
+def bhSelect (m : SpMap) (A : Type) (low fresh pop : A) : A :=
+  pick A (bhEmpty m) (pick A (bhEnd m) low fresh) pop
+def bhPick (m : SpMap) (A : Type) (bad low rest : A) : A :=
+  pick A (bhInvalid m) bad (pick A (bhLow m) low rest)
+def bhSound (m : SpMap) : Bit :=
+  bhPick m Bit yes (wsSound m) (bhSelect m Bit (wsSound m) (wqGood (bhAddr m)) (wqGood (bcHead m)))
+def bhTake (m : SpMap) : Nat :=
+  bhPick m Nat zero (wsTake m) (bhSelect m Nat (wsTake m) (bhAddr m) (bhPop m Nat zero (bcHead m)))
+def BhPut (s : SpStep) (c : SpConfig) (origin : Nat) (m : SpMap) : Prop :=
+  WsPaid s c (add origin ib49) (bhAddr m) (add wqPool ib10) (bhPush m)
+def BhPop (s : SpStep) (c : SpConfig) (origin : Nat) (m : SpMap) : Prop :=
+  And (WsStored s c (add origin ib36) (add wqPool ib08) (bhNext m))
+    (WsPaid s c (add origin ib39) (bcHead m) (add wqPool ib20) (bhRemain m))
+def BhLow (s : SpStep) (c : SpConfig) (m : SpMap) : Prop := forall (P : Prop),
+  (forall (l : NList) (r a w : SpMap), BqAbove wqArena m a -> Eq Nat (wsTake a) (wsTake m) ->
+   RzRun s c (eoCfg ukTake l r a w) -> WsEvent s (eoCfg ukTake l r a w) a -> P) -> P
+def BhBad (s : SpStep) (c : SpConfig) (origin : Nat) : Prop := forall (P : Prop),
+  (forall (l : NList) (r m w : SpMap), RzRun s c (eoCfg (add origin ib54) l r m w) -> P) -> P
+def BhEvent (s : SpStep) (c : SpConfig) (origin : Nat) (m : SpMap) : Prop :=
+  let low := BhLow s c m;
+  let bad := BhBad s c origin;
+  bhPick m Prop bad low (bhSelect m Prop low (BhPut s c origin m) (bhPop m Prop bad (BhPop s c origin m)))
+
+# Actual machine locals, indexed from the bottom of the 48-byte frame.
+def bhBase (u : SpMap) : SpMap := upd u ib05 wqPool
+def bhLocal (d : Nat) (u : SpMap) : SpMap := upd (bhBase u) ib04 d
+def bhTest (m u : SpMap) : SpMap := bhLocal (bcCheck m) u
+def bhMix (d : Nat) (m u : SpMap) : SpMap := upd (bhLocal d u) ib03 (bcCursor m)
+def bhMore (m u : SpMap) : SpMap := bhMix (bcCheck m) m u
+def bhPack (d : Nat) (m u : SpMap) : SpMap := upd (bhMix d m u) ib02 (bcHead m)
+def bhBoth (m u : SpMap) : SpMap := bhPack (bcCheck m) m u
+def bhFree (m u : SpMap) : SpMap := upd (bhBoth m u) ib01 (bhNext m)
+def bhWords (m u : SpMap) : SpMap := upd (bhFree m u) ib00 (bhRemain m)
+def bhReady (m u : SpMap) : SpMap := upd (bhWords m u) ib04 (bhLink m)
+def bhFresh (m u : SpMap) : SpMap := upd (upd (bhBoth m u) ib02 (bhAddr m)) ib03 (bhPush m)
+
+def BhWrite (s : SpStep) (p : SxPermit) (ip : SpMap) (pc e q off : Nat) : Prop :=
+  forall (b j old hi : Nat) (l : NList) (w m u : SpMap) (c : SpConfig), FjArea p b ib30 -> WqBound b ib30 hi ->
+    FjSpot ib30 e q -> Eq Nat (u ib05) wqPool -> Le off ib20 -> EiAllow p -> Lt (u q) swBase ->
+    DuState s ip b ib30 j old hi l w m c pc u ->
+    And (DuState s ip b ib30 j old hi l w m c (add pc ib03) u) (WsStored s c (add pc ib03) (add wqPool off) (u q))
+def BhClear (s : SpStep) (p : SxPermit) (ip : SpMap) (origin : Nat) : Prop :=
+  forall (b d j old hi : Nat) (l : NList) (w m u : SpMap) (c : SpConfig), FjArea p b ib30 -> WqBound b ib30 hi ->
+    WqChild p b d -> WqOpen p -> WqGood (u ib02) -> DuState s ip b ib30 j old hi l w m c (add origin ib49) u ->
+    And (DuOut s b ib30 j old hi l w m c (u ib02)) (ZoSee s c (u ib02) asPage)
+def BhCheck (s : SpStep) (p : SxPermit) (ip : SpMap) (origin : Nat) : Prop :=
+  forall (b d hi : Nat) (l : NList) (w v u m : SpMap) (c : SpConfig), FjArea p b ib30 -> WqBound b ib30 hi ->
+    DkUnder p b d ib30 -> BcBody s p ip d hi -> RyRam m -> BqAbove wqArena m v ->
+    FjState s b ib30 l w v c (add origin ib05) (bhBase u) ->
+    FjState s b ib30 l w v c (add origin ib08) (bhTest m u)
+def BhPair (s : SpStep) (p : SxPermit) (origin : Nat) : Prop :=
+  forall (b hi : Nat) (l : NList) (w v u m : SpMap) (c : SpConfig), FjArea p b ib30 -> WqBound b ib30 hi ->
+    RyRam m -> BqAbove wqArena m v -> EiAllow p -> FjState s b ib30 l w v c (add origin ib10) (bhTest m u) ->
+    FjState s b ib30 l w v c (add origin ib16) (bhBoth m u)
+def BhNext (s : SpStep) (p : SxPermit) (origin : Nat) : Prop :=
+  forall (b hi : Nat) (l : NList) (w v u m : SpMap) (c : SpConfig), FjArea p b ib30 -> WqBound b ib30 hi ->
+    RyRam m -> BqAbove wqArena m v -> WqGood (bcHead m) -> WqOpen p ->
+    FjState s b ib30 l w v c (add origin ib1a) (bhBoth m u) -> FjState s b ib30 l w v c (add origin ib1d) (bhFree m u)
+def BhDebit (s : SpStep) (p : SxPermit) (origin : Nat) : Prop :=
+  forall (b hi : Nat) (l : NList) (w v u m : SpMap) (c : SpConfig), FjArea p b ib30 -> WqBound b ib30 hi ->
+    RyRam m -> BqAbove wqArena m v -> EiAllow p -> FjState s b ib30 l w v c (add origin ib21) (bhFree m u) ->
+    FjState s b ib30 l w v c (add origin ib2a) (bhWords m u)

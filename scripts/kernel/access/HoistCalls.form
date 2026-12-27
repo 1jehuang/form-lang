@@ -1,0 +1,51 @@
+import HoistAltered
+import HoistLive
+
+# The continuous boot stream is evaluated with unrestricted operands.
+# Neither the successful branch nor a continued execution past a bad
+# text write is assumed. The latter has a concrete earlier diagnosis.
+theorem hqCalls (d : DdFetch) (l : SiImage) (plan : LrActions) (run : HqDirect d l plan)
+    (other : GxDevice) (send : GxInterrupt) (boot : SpConfig) (initial : GdLoaded gePC l boot)
+    (ram : RyRam (gaRam boot)) : HqCalls d l plan (wvDevice (siIp gePC l) other) send boot by term
+  let ip := siIp gePC l;
+  let dev := wvDevice ip other;
+  let t := ddStream d gePC gvAll dev guOff send;
+  let q := vsProbe d gePC dev guOff send;
+  let watch := hkFirst d dev guOff send boot;
+  let paid := run other send boot ram;
+  fun (n j : Nat) (tail : NList) (r m w : SpMap) (entry : Eq SpConfig (gvAfter t boot n) (wzIn j tail r m w)) =>
+    let c := wzIn j tail r m w;
+    let E := HqEdge d l plan dev send boot n c;
+    let bad := HqFault l d dev guOff send boot n;
+    let A := GdLoaded gePC l c;
+    let B := HqOutcome E ip j tail r m w;
+    hkText l t q boot n watch initial (Or bad (And A B))
+      (fun (live : GdLoaded gePC l (gvAfter t boot n)) =>
+        let here := entry (GdLoaded gePC l) live;
+        @or_inr bad (And A B) (@and_intro A B here (paid n j tail r m w entry here)))
+      (fun (fault : HkText l t q boot n) => @or_inl bad (And A B) (hqFault l d dev guOff send boot n fault))
+
+def HqBefore (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) : Prop :=
+  let ip := siIp gePC l;
+  let t := ddStream d gePC gvAll dev guOff send;
+  let probe := vsProbe d gePC dev guOff send;
+  forall (root : GxPublic Nat) (k n j : Nat) (tail : NList) (r m w : SpMap),
+    let c := wzIn j tail r m w;
+    let E := HqEdge d l plan dev send boot n c;
+    Eq SpConfig (gvAfter t boot n) c -> Le n (vsScan t (gvTest (guPermit l root) probe) k boot) ->
+      HqOutcome E ip j tail r m w
+
+theorem hqBefore (d : DdFetch) (l : SiImage) (plan : LrActions) (run : HqDirect d l plan)
+    (live : VsRuntime d gePC l plan) (other : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (initial : GdLoaded gePC l boot) (ram : RyRam (gaRam boot)) :
+    HqBefore d l plan (wvDevice (siIp gePC l) other) send boot by term
+  let ip := siIp gePC l;
+  let dev := wvDevice ip other;
+  let t := ddStream d gePC gvAll dev guOff send;
+  let q := vsProbe d gePC dev guOff send;
+  fun (root : GxPublic Nat) (k n j : Nat) (tail : NList) (r m w : SpMap)
+      (e : Eq SpConfig (gvAfter t boot n) (wzIn j tail r m w))
+      (le : Le n (vsScan t (gvTest (guPermit l root) q) k boot)) =>
+    run other send boot ram n j tail r m w e
+      (e (GdLoaded gePC l) (hqStable d l plan dev send root boot k n live initial le))

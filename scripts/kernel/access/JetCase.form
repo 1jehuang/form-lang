@@ -1,0 +1,61 @@
+import JetPort
+
+# Result slot and lifetime are measured after the actual spill on return.
+# The consumer need not be the next instruction: fsMeta, cloneCall and
+# ptySet, for example, can separate the spill from the comparison.
+def JpTail (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (time pc slot k : Nat) (ls : NList) (v m w : SpMap) (value : Bit) : Prop :=
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let e := eoCfg pc ls v m w;
+  let src := sxSlot slot v;
+  And (JrMove s boot e time) (And (Eq Nat (goAt m src) (goBool value))
+    (And (JpRead s probe e src value) (Or (HqFault l d dev guOff send boot time)
+      (JpChecked s l pc slot k ls v m w value))))
+
+def JpDone (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (n : Nat) (c : SpConfig) (E : SpConfig -> Prop) (g j slot k : Nat) (ls : NList) (r w : SpMap)
+    (value : Bit) (post : Nat -> Prop) : Prop :=
+  let s := jpStep d dev send;
+  forall (P : Prop), (forall (t : Nat) (v h : SpMap),
+    let e := eoCfg j ls v h w;
+    let store := goSpill slot k v h;
+    E e -> QjExit s c e t -> JrMove s boot e (add t n) -> Eq Nat (v zero) (goBool value) ->
+    Eq Nat (v eight) (r eight) -> Eq Nat (v seven) (add (wjBelow g) ib38) ->
+    JpTail d l dev send boot (succ (add t n)) (succ j) slot k ls v store w value -> post t -> P) -> P
+
+def JpLift (d : DdFetch) (l : SiImage) (dev : GxDevice) (send : GxInterrupt) (boot : SpConfig)
+    (n : Nat) (c : SpConfig) (E : SpConfig -> Prop) (g j slot k : Nat) (ls : NList) (r w : SpMap) : Prop :=
+  let s := jpStep d dev send;
+  forall (value : Bit) (post : Nat -> Prop), QjEnd s c E g j ls r w (goBool value) post ->
+    JpDone d l dev send boot n c E g j slot k ls r w value post
+
+def JpSites (l : SiImage) (pc : Nat) (ld md : Bit) (x y z slot k : Nat) : Prop :=
+  And (JrStart l pc ld md x y z k) (JrAt l (jrNext pc) so_m slot k)
+
+def JpAt (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (n : Nat) (ls : NList) (r m w : SpMap) (pc : Nat) (ld md : Bit) (x y z slot k : Nat) : Prop :=
+  let ip := siIp gePC l;
+  let s := jpStep d dev send;
+  let probe := jpProbe d dev send;
+  let t := add four n;
+  let j := jrNext pc;
+  let q := goArguments ld md x y z k r m;
+  let u := jrFrame ip j k q m;
+  let h := jrPush ip j k q m;
+  let c := wzIn j ls u h w;
+  let E := HqEdge d l plan dev send boot t c;
+  let b := jpABI ld md x y z r m w;
+  let a := hkBase u;
+  let valid := And (Holds b) (And (QjAnswer l s probe c E ip (drTake a) (drTop a) j ls u w)
+    (JpLift d l dev send boot t c E (drTop a) j slot k ls u w));
+  let refusal := And (Same b no) (HqBad ip j u h w);
+  let entry := Or (HqFault l d dev guOff send boot t) (And (GdLoaded gePC l c) (Or refusal valid));
+  Or (HqFault l d dev guOff send boot n) (And (JrMove s boot c t) (And (JrArgs ld md x y z r m u)
+    (And (Eq Nat (srLoad h (u seven) eight) (ip j)) entry)))
+
+def JpUse (d : DdFetch) (l : SiImage) (plan : LrActions) (dev : GxDevice) (send : GxInterrupt)
+    (boot : SpConfig) (pc : Nat) (ld md : Bit) (x y z slot k : Nat) : Prop :=
+  let s := jpStep d dev send;
+  forall (n : Nat) (ls : NList) (r m w : SpMap), JrMove s boot (eoCfg pc ls r m w) n ->
+    JpAt d l plan dev send boot n ls r m w pc ld md x y z slot k

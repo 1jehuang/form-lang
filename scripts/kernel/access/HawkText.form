@@ -1,0 +1,59 @@
+import HawkFirst
+import HawkDiff
+import HawkMemory
+
+# Applies to every byte, including a page-table link, an actual operand,
+# the saved continuation and the symbol-free physical text.
+def HkWatch (s : SpStep) (probe : GvProbe) (c : SpConfig) : Prop := forall (n u : Nat),
+  Same (beq (gaRam (gvAfter s c n) u) (gaRam c u)) no -> HkFirst s probe c n u
+
+def HkChanged (s : SpStep) (probe : GvProbe) (c : SpConfig) (n u : Nat) : Prop :=
+  And (Same (beq (gaRam (gvAfter s c n) u) (gaRam c u)) no) (HkFirst s probe c n u)
+
+def HkText (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n : Nat) : Prop :=
+  forall (P : Prop), (forall (i : Nat), Lt i (sySize l) -> HkChanged s probe c n (add gePC i) -> P) -> P
+
+theorem hkText (l : SiImage) (s : SpStep) (probe : GvProbe) (c : SpConfig) (n : Nat)
+    (watch : HkWatch s probe c) (start : GdLoaded gePC l c) (P : Prop)
+    (ok : GdLoaded gePC l (gvAfter s c n) -> P) (altered : HkText l s probe c n -> P) : P :=
+  let v := gvAfter s c n;
+  let code := siText l;
+  let k := siLength code;
+  let before := gbRead gePC k (gdRam c);
+  let after := gbRead gePC k (gdRam v);
+  hkDiff gePC k (gdRam c) (gdRam v) P
+    (fun (same : Eq NList after before) => ok (start (Eq NList after) same))
+    (fun (i : Nat) (lo : Lt i k) (diff : Same (beq (gdRam v (add gePC i)) (gdRam c (add gePC i))) no) =>
+      let u := add gePC i;
+      let bad := hkTransport c v u diff;
+      let hit := watch n u bad;
+      altered (fun (Q : Prop) (f : forall (j : Nat), Lt j k -> HkChanged s probe c n (add gePC j) -> Q) =>
+        f i lo (@and_intro (Same (beq (gaRam v u) (gaRam c u)) no) (HkFirst s probe c n u) bad hit)))
+
+def HkDenied (l : SiImage) (d : DdFetch) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (root : GxPublic Nat) (c : SpConfig) (n i : Nat) : Prop :=
+  let u := add gePC i;
+  let s := ddStream d gePC gvAll dev irq send;
+  let v := gvAfter s c (vsScan s (hkNext s c u) n c);
+  Same (gvTest (guPermit l root) (vsProbe d gePC dev irq send) v) no
+
+theorem hkDenied (l : SiImage) (d : DdFetch) (dev : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) (root : GxPublic Nat) (c : SpConfig) (n i : Nat)
+    (lt : Lt i (sySize l))
+    (change : HkFirst (ddStream d gePC gvAll dev irq send) (vsProbe d gePC dev irq send) c n (add gePC i)) :
+    HkDenied l d dev irq send root c n i :=
+  let u := add gePC i;
+  let s := ddStream d gePC gvAll dev irq send;
+  let probe := vsProbe d gePC dev irq send;
+  let j := vsScan s (hkNext s c u) n c;
+  let v := gvAfter s c j;
+  let F := HkRefuse u v (probe v);
+  let E := Same (beq (gaRam (gvAfter s c (succ j)) u) (gaRam c u)) no;
+  let T := And (HkHit u (probe v)) F;
+  let U := Eq Nat (gaRam v u) (gaRam c u);
+  let A := And U (And E T);
+  let B := VsLeast s (hkNext s c u) c n j;
+  let p := @and_right (Lt j n) (And B A) change;
+  let a := @and_right B A p;
+  let pair := @and_right E T (@and_right U (And E T) a);
+  @and_right (HkHit u (probe v)) F pair (guPermit l root) (gmText gePC l guView (gmSelect guView root) i lt)
