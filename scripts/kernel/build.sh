@@ -30,7 +30,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == d3a8cdf163371957ade9cd4f93bc15809e0bba8d9ce553e22d2777b7f688f4a2 ]] || {
+  [[ ${evidence%% *} == d30fd35ebf85c87875958ad0ffb8903a0b003eba758fc95fe9e4b1eb0f22c621 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
@@ -53,7 +53,7 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh | sha256sum) ||
-     [[ ${adapters%% *} != 819727dfa7508fdb4eee819c8315f83c7b83215db7ae256e7098a5aa719df639 ]]; then
+     [[ ${adapters%% *} != 3bda6687d89ee498d048edb0613c1c0f72c5a815ed56c857e6311d479b936f9e ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Seal live page and scheduler declarations with their installed proofs.
