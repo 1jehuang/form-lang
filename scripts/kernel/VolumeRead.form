@@ -1,5 +1,7 @@
 import RestoreLaw
 import VolumeReadFlow
+import VolumeSlot
+import VolumeOrigin
 
 import PvBankPlan
 import PvMapPlan
@@ -168,16 +170,83 @@ bad:
 return 0
 end
 
+space nsOrigins 8
+# Serial numbers never recycle. Only the anonymous COW constructor passes zero.
+proc nsOrigin number path
+local base root hit index
+if number == 0 goto done
+if number > 65536 goto done
+base = addr nsOrigins
+base = load64 base
+if base == 0 goto done
+if path == 0 goto mark
+root = addr nsPersist
+hit = call nsInside root path
+if hit != 1 goto done
+mark:
+index = number - 1
+base = base + index
+store8 base 1
+done:
+return 0
+end
+
+# A detached descriptor still refers to the original slab row.
+proc nsVolume node
+local number base index row bit
+if node == 0 goto no
+number = load64 node 40
+if number == 0 goto no
+if number > 65536 goto no
+base = addr nsOrigins
+base = load64 base
+if base == 0 goto no
+index = number - 1
+row = call fsAt index
+if row != node goto no
+base = base + index
+bit = load8 base
+if bit != 1 goto no
+return 1
+no:
+return 0
+end
+
+# Boot only with nsOrigins cleared. kAlloc clears all allocated pages.
+proc vmMap
+local source tag queue enabled table origins
+source = call vdSource
+if source == 0 goto done
+if source == 0xfffffffffffffffb goto bad
+tag = load64 source 208
+if tag != 0x3230564e4d524f46 goto done
+queue = source + 0x40000
+enabled = load64 queue 96
+if enabled == 0 goto done
+table = call kAlloc 65536
+if table == 0 goto bad
+origins = addr nsOrigins
+store64 origins table
+done:
+return 1
+bad:
+return 0
+end
+
 proc volumeMount
-local total err root node s first live ok
+local total err root node s first live ok origins
 live = addr volumeLive
 store64 live 0
+origins = addr nsOrigins
+store64 origins 0
 total = call devVolume 1 0 0 0 0
 err = 0 -% 19
 if total == err goto done
 err = 0 -% 38
 if total == err goto done
 if total > 67108864 goto bad
+ok = call vmMap
+if ok == 0 goto bad
 root = addr volumeRoot
 node = call nsAdd root 0x41ed 0 0 0
 if node == 0 goto bad
@@ -187,11 +256,14 @@ store64 s first 40
 if total == 0 goto enable
 ok = call volumeRestore total first
 if ok == 0 goto bad
+ok = call vxRestore first
+if ok != 1 goto bad
 enable:
 store64 live 1
 done:
 return 1
 bad:
+store64 origins 0
 return 0
 end
 
@@ -507,4 +579,50 @@ return ok
 bad:
 ok = 0 -% 5
 return ok
+end
+
+# Serialized mounted-root caller has validated parent, mode and flags.
+# Unused rows and fresh allocations are zero. No namespace hash insertion.
+proc vuSlot num flags mode
+local s n base offset entry slab node data meta grant err
+s = addr nsState
+n = load64 s 8
+if n >= 65536 goto full
+base = load64 s
+offset = n & 0xffc0
+offset = offset >> 3
+entry = base + offset
+slab = load64 entry
+if slab != 0 goto ready
+slab = call kAlloc 4096
+if slab == 0 goto exhausted
+store64 entry slab
+ready:
+offset = n & 63
+offset = offset * 64
+node = slab + offset
+data = call kAlloc 4096
+if data == 0 goto exhausted
+meta = call kAlloc 64
+if meta == 0 goto exhausted
+n = n + 1
+grant = flags & 128
+grant = grant ^ 128
+store64 meta grant
+store64 node data 8
+store64 node 4096 24
+store64 node mode 32
+store64 node n 40
+store64 node meta 56
+store64 s n 8
+call nsOrigin n 0
+flags = flags | 0x8000
+err = call fdInstall num node flags 0
+return err
+full:
+err = 0 -% 28
+return err
+exhausted:
+err = 0 -% 12
+return err
 end

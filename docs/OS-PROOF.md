@@ -72,7 +72,7 @@ buffer guard below.
 
 [`vpRead`](../scripts/kernel/access/PureRead.form) uses RAM and a cursor.
 For this build the fixed [extent](../scripts/kernel/access/PureExtent.form)
-is 117,246 linked sites across [258 units](../scripts/kernel/access/ElfExtent.awk),
+is 119,674 linked sites across [263 units](../scripts/kernel/access/ElfExtent.awk),
 including an initial 477-site region (441 raw instructions
 and padding). It reads prefixes of up to 12 bytes there, and 11 for the
 ordinary [encoding grammar](../scripts/kernel/access/DecodeTree.form).
@@ -167,12 +167,14 @@ those operations directly. This intermediate step leaves the refill call.
 [The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
 then handles the policy decision, both masks, `pgPermitted`, `pgEntry`,
 `pgFill` and the raw invalidation. The CALL at site 6188 (`0x1068c8`)
-adds `0x61dcc` to the return PC `0x1068cd` to reach site 100222
-(`0x168699`), the first instruction of `pgTakeUser`. Its
-[landing](../scripts/kernel/access/Ticket100074.form) is checked against
-the same image. The [seven helper receipts](../scripts/kernel/access/Windows.awk)
-are at units 0, 402, 5209, 5643, 6109, 99608 and 100074. In particular,
-a change of unit in the middle of `pgRamCheck` does not break the proof.
+adds `0x639e5` to the return PC `0x1068cd` to reach site 101930
+(`0x16a2b2`), the first instruction of `pgTakeUser`. Its
+[landing](../scripts/kernel/access/Ticket101532.form) and the preceding
+return straddle a page boundary in the same measured image. The
+[seven helper receipts](../scripts/kernel/access/Windows.awk) are at units
+0, 402, 5209, 5643, 6109, 101532 and 101996. The tail of `pgTakeUser`
+crosses the [last boundary](../scripts/kernel/access/Ticket101996.form).
+Both parts are positioned separately before the tail proof uses them.
 The checked policy needs slot write permission and the specified invalidation
 and return operations. In this current-RAM model there is no translation
 cache; the stub is charged, not a claim about physical TLB behavior.
@@ -200,7 +202,7 @@ including reuse and fallback. That point is not a promise about later RAM.
 
 [The resulting guard theorem](../scripts/kernel/access/InstalledWave.form)
 has no allocator callback. It needs the stack interval between the writable
-lower bound and the arena at `0x1c7000`, including 488 bytes for the
+lower bound and the arena at `0x1ca000`, including 488 bytes for the
 [deepest layout](../scripts/kernel/access/DrawBase.form). The checked
 version needs the relevant word, page and raw-operation permissions;
 the permission-erased version supplies them directly. The high-pool
@@ -269,6 +271,12 @@ instruction and operands of a measured unit. Relative branches use the
 *next* byte address. A [positive byte interval](../scripts/kernel/access/JadeRise.form)
 proves the ordinal at a landing, even across a page boundary. The counts
 are an inventory of the linked image, not an execution count.
+
+The generated coordinates share their high bits in ordinary Form definitions.
+Three hexadecimal digits supply the low twelve bits. This keeps the combined
+application within the checker limit without omitting any site. A regression
+moves the shared high bits and requires the page proof to fail at the first
+4 KiB crossing in the measured userText unit.
 
 At any boot prefix at the first argument load, there is either an earlier
 text change or [four executed instructions](../scripts/kernel/access/JetProof.form)

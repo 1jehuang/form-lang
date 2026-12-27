@@ -97,6 +97,8 @@ def exercise(work):
         ('allocate (lit 0x1800)', 'allocate (lit 0x1000)'),
         ('shr offset one', 'shr offset z'),
         ('(lit 0x30) stamp', '(lit 0x38) stamp'),
+        ('origin serial saved', 'origin count saved'),
+        ('origin serial saved', 'origin serial path'),
     ])
     positive(work, 'Notify', 'ArchFlow_watchEvent', 'ArchFlow_stampAdvance',
              'ArchFlow_stampAdvance_commit', 'StampCommitChecked', 'ArchLaw_StampCommitChecked')
@@ -117,6 +119,7 @@ def exercise(work):
         ('v = call kAlloc 6144', 'v = call kAlloc 4096', 'nsAdd'),
         ('offset = offset >> 1', 'offset = offset >> 2', 'nsAdd'),
         ('store64 v entry 48', 'store64 v entry 56', 'nsAdd'),
+        ('call nsOrigin n saved', 'call nsOrigin n path', 'nsAdd'),
     ])
     positive(work, 'Names', 'ArchFlow_nsAdd')
 

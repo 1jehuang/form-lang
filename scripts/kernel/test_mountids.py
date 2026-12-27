@@ -163,6 +163,8 @@ class MountIds(unittest.TestCase):
                     b'(ret (lit StatZero)) (ret (lit StatWordChar))))')
         proc_lookup = b'(fsNode procPath (fun (q : V) => eq node q ' + proc_hit + b' api))'
         roots = [
+            (b'if p == 1 goto root', b'if p == 0 goto root',
+             b'eq a (lit 0x1) (ret (lit 0x2000))', b'eq a (lit 0x0) (ret (lit 0x2000))'),
             (b'if node == p goto root\n', b'if node != p goto root\n',
              b'eq node p hit ' + proc_lookup, b'eq node p ' + proc_lookup + b' hit'),
             (b'if node == p goto procRoot', b'if node != p goto procRoot',

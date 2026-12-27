@@ -179,6 +179,55 @@ class AccessImage(unittest.TestCase):
         model.write_text(text.replace(records[slot], ' '.join(row)))
         image(link(), 'giSite' + slot)
 
+    def test_adjacent_calls(self):
+        # Derive the cuts from checked opcodes and page boundaries, not
+        # from the proof generator's choice of suffixes.
+        self._jt_imports()
+        pages = set()
+        for path in self.quote.glob('Bound*.form'):
+            if path.name.startswith(('BoundUnit', 'BoundPage')):
+                shutil.copyfile(path, self.root / path.name)
+            if path.name.startswith('BoundPage'):
+                for line in path.read_text().splitlines():
+                    if line.startswith('def imPage'):
+                        pages.add(int(line.split()[1].removeprefix('imPage')))
+        with self.model.open() as source:
+            ops = [line.split()[3] for line in source if line.startswith('site ')]
+        pairs = [i for i in range(1, len(ops)) if ops[i - 1] == ops[i] == 'C' and i not in pages]
+        self.assertTrue(pairs)
+        self._jt_emit('Grammar', self.model, self.quote / 'units')
+        tails = {}
+        for path in self.root.glob('Grammar[0-9]*.form'):
+            for line in path.read_text().splitlines():
+                if not line.startswith('theorem vrTail'):
+                    continue
+                at = int(line.split()[1].removeprefix('vrTail'))
+                self.assertNotIn(at, tails)
+                tails[at] = path
+                end = min(p for p in pages | {len(ops)} if p > at)
+                claim, proof = line.split(' := ')
+                self.assertTrue(claim.rsplit(' (vpMark ', 2)[0].endswith(f' ib{end - at:02x}'))
+                self.assertTrue(proof.startswith('(vpNormal (ioCc '))
+        self.assertEqual(sorted(tails), pairs)
+
+        # Check a real page, including its suffix, through the production
+        # slicer and Form. The slicer must refuse a missing required cut.
+        at = pairs[-1]
+        page = max(p for p in pages if p < at)
+        path = tails[at]
+        unit = path.stem.removeprefix('Grammar')
+        (self.root / f'Evidence{unit}.form').write_text(f'import Grammar{unit}\n')
+        cmd = ['awk', '-v', 'root=provider', '-v', f'id={unit}',
+               '-v', f'required=vrPage{page} vrTail{at}', '-f', self.access / 'Cut.awk']
+        imports = subprocess.check_output(cmd, text=True, cwd=self.root, timeout=60)
+        (self.root / 'CallPage.form').write_text(imports)
+        self._jt_check('CallPage')
+        lines = path.read_text().splitlines(keepends=True)
+        path.write_text(''.join(s for s in lines if not s.startswith(f'theorem vrTail{at} ')))
+        bad = subprocess.run(cmd, text=True, cwd=self.root, timeout=60, capture_output=True)
+        self.assertEqual(bad.returncode, 1)
+        self.assertEqual(bad.stderr.strip(), f'kernel application: missing vrTail{at}')
+
     def test_linked_elf_receipts(self):
         self._jt_imports()
         sizes = sorted(self.root.glob('BoundSize*.form'))
@@ -204,7 +253,7 @@ class AccessImage(unittest.TestCase):
                 data = bytearray(original)
                 if offset is not None:
                     data[offset] ^= 1
-                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '512088'],
+                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '524376'],
                                                input=data, timeout=10)
                 proof = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
                 (self.root / 'ElfPayload.form').write_text(proof)
@@ -295,12 +344,27 @@ class AccessImage(unittest.TestCase):
             check('jmCut' + pc)
         path.write_text(before)
 
+        # Move all PCs sharing the first high part. Within the same
+        # 4 KiB the distances still agree. The first page that crosses
+        # the boundary must fail against the measured instruction bytes.
+        digits = self.root / 'JadeDigits.form'
+        original = digits.read_text()
+        starts = [int(line.split()[1][6:]) for line in before.splitlines()
+                  if line.startswith('theorem jmPage')]
+        self.assertEqual(starts[0], int(unit))
+        high = int(model[starts[0]][2], 16) >> 12
+        crossing = next(a for a, b in zip(starts, starts[1:])
+                        if int(model[b][2], 16) >> 12 != high)
+        head = f'def jmHi{high} : N := '
+        self.assertEqual(original.count(head), 1)
+        self.assertGreater(original.count(f'jmHi{high})'), 1)
+        digits.write_text(original.replace(head, head + 'n1 '))
+        check('jmPage' + str(crossing))
+        digits.write_text(original)
 
         # Move an ordinal throughout *both* the book and route evidence.
         # Names and references still match; the proved instruction counts
         # must nevertheless fail at the actual use (one per path shape).
-        digits = self.root / 'JadeDigits.form'
-        original = digits.read_text()
         route = (self.root / 'JavelinSet.form').read_text().splitlines()
 
         def links(error=None):
@@ -355,7 +419,7 @@ class AccessImage(unittest.TestCase):
             shutil.copyfile(src, self.root / src.name)
         for f in self.quote.glob('BoundPage*.form'):
             (self.root / f.name).symlink_to(f)
-        dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '512088', self.elf], timeout=10)
+        dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '524376', self.elf], timeout=10)
         payload = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
         data = self.root / 'ElfPayload.form'
         data.write_text(payload)

@@ -25,7 +25,7 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (25, 1194, 3971, 499347))
+                         (25, 1219, 4070, 509578))
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet', 'pinRoom', 'pinSpan', 'ptyOpen', 'bootCommand',
                          'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer', 'bvOperation',
@@ -52,16 +52,36 @@ class SupervisorLink(unittest.TestCase):
         self.assertEqual((linked.HERE/'linked.sha256').read_text(), p.digest + '  -\n')
         self.assertEqual(self.host_pin(self.image), 0)
 
-    def test_nvme_map_sites(self):
-        # Physical call order in the loaded program. The flow proofs check
-        # that the old leaf is retired before the UC aliases are made live.
+    def calls(self, name):
+        # Static call order within a linked procedure, not execution order.
         p = self.program
+        start = p.starts[name]
+        end = min((pc for pc in p.starts.values() if pc > start), default=len(p.text))
+        return [callee for pc, callee, _ in sorted(p.calls) if start <= pc < end]
 
-        def calls(name):
-            start = p.starts[name]
-            end = min(pc for pc in p.starts.values() if pc > start)
-            return [callee for pc, callee, _ in sorted(p.calls) if start <= pc < end]
+    def test_persistent_attribute_sites(self):
+        # Child attributes lie between the reference and the optional extent.
+        # Restore validates the packed item again before installing it.
+        self.assertEqual(self.calls('coBody'), ['coInode', 'ctPut', 'kCopy', 'coXEmit',
+                                                'ctPut', 'kCopy', 'ctPut'])
+        self.assertEqual(self.calls('coXEmit'), ['coXOwner', 'coXPick', 'coXItem'])
+        self.assertEqual(self.calls('coXPick'), ['ciUser', 'ciHash'])
+        self.assertEqual(self.calls('coXItem'), ['ciHash', 'ctPut', 'kCopy', 'kCopy'])
+        self.assertEqual(self.calls('ciFile'), ['ctItem', 'ciAlloc', 'ciInode', 'ciRef',
+                                                'ciAttrs', 'ctItem', 'ciTarget', 'ctItem', 'ciExtent'])
+        self.assertEqual(self.calls('ciAttrs'), ['ciAttr'])
+        self.assertEqual(self.calls('ciAttr'), ['ctItem', 'ctZero', 'ciUser', 'ciHash'])
+        self.assertEqual(self.calls('volumeMount'), ['devVolume', 'vmMap', 'nsAdd',
+                                                     'volumeRestore', 'vxRestore'])
+        self.assertEqual(self.calls('vxRestore'), ['vdSource', 'vxOne'])
+        self.assertEqual(self.calls('vxOne'), ['ciAttr', 'fsAt', 'nsVolume', 'fsName', 'cuKind',
+                                               'nsLen', 'volumePath', 'ctEqual', 'vxPut'])
+        self.assertEqual(self.calls('vxPut'), ['kCopy', 'xaInstall'])
 
+    def test_nvme_map_sites(self):
+        # The flow proofs check that the old leaf is retired before the UC
+        # aliases are made live.
+        calls = self.calls
         self.assertEqual(calls('vdSlot'), ['kRoot'])
         self.assertEqual(calls('vdHide'), ['kRoot', 'kFlush'])
         self.assertEqual(calls('vdMap'), ['vdFrame', 'vdSlot', 'vdHide',

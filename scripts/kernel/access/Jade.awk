@@ -14,10 +14,26 @@ function digit(x,   v) {
     if (x<16) return "(n" x%2 " " digit(int(x/2)) ")"
     return "(jjHex" sprintf("%x",x%16) " " digit(int(x/16)) ")"
 }
-function num(x) {
+# A measured coordinate often shares all but its last three hex digits
+# with other sites. Define the high part once as an ordinary N. The
+# existing jjHex constructors then supply exactly the low twelve bits.
+function coordinate(x,   hi,k,s) {
+    if (x<4096) return digit(x)
+    hi=int(x/4096)
+    if (!(hi in heads)) {
+        heads[hi]="jmHi" hi
+        print "def " heads[hi] " : N := " digit(hi) > digits
+    }
+    s=heads[hi]
+    for (k=256;k>=1;k=int(k/16))
+        s="(jjHex" sprintf("%x",int(x/k)%16) " " s ")"
+    return s
+}
+function num(x,   s) {
     if (x<0 || x>2147483647 || x!=int(x)) fail("bad coordinate " x)
     if (!(x in defined)) {
-        print "def jmN" x " : N := " digit(x) > digits
+        s=coordinate(x)
+        print "def jmN" x " : N := " s > digits
         defined[x]=1
     }
     return "jmN" x
@@ -280,7 +296,7 @@ FILENAME==ARGV[4] {
 }
 END {
     if (bad) exit 1
-    if (!found || !ns || !nr || !np || nu!=258 || last>=ns || !nat(probes) || !probes) fail("incomplete inventory")
+    if (!found || !ns || !nr || !np || nu!=263 || last>=ns || !nat(probes) || !probes) fail("incomplete inventory")
     ip[ns]=end;after[last]=ns;id[nu+1]=ns
     for (j=1;j<=nr;j+=n) {
         x=row[j];n=1

@@ -86,11 +86,27 @@ def answer(token):
     return sha256(token).hexdigest().encode('ascii') + b'  /mnt/profile/cache/value\n'
 
 
-def _rows(content, *, initial, owned=False, reassigned=False, sibling=b'sibling\n'):
+def _rows(content, *, initial, owned=False, reassigned=False, exchanged=False,
+          swapped=False, sibling=b'sibling\n'):
     """Complete expected depth-first LC_ALL=C inventory. No guest-provided paths."""
     if reassigned and (initial or owned):
         raise ValueError('reassigned inventory requires a distinct final tree')
     owners = _REASSIGNED if reassigned else (_OWNERS if owned else {})
+    child = b'new child\n'
+    if swapped:
+        if not reassigned or exchanged:
+            raise ValueError('directory swap requires reassigned owners and restored leaves')
+        # The two exchanges cancel for the values, but not their parents or latest.
+        owners = owners.copy()
+        left, right = b'profile/cache', b'run/session'
+        owners[left], owners[right] = owners[right], owners[left]
+    if exchanged:
+        if not reassigned:
+            raise ValueError('exchange requires reassigned owners')
+        owners = owners.copy()
+        left, right = b'profile/cache/value', b'run/session/value'
+        owners[left], owners[right] = owners[right], owners[left]
+        content, child = child, content
     rows = []
 
     def owner(path):
@@ -112,6 +128,8 @@ def _rows(content, *, initial, owned=False, reassigned=False, sibling=b'sibling\
         payload(b'profile/answer', answer(content))
     payload_path = b'profile/cache/value'
     directory(b'profile/cache')
+    if swapped:
+        payload(b'profile/cache/latest', b'../../profile/current', link=True)
     payload(payload_path, content)
     payload(b'profile/current', b'cache/value', link=True)
     directory(b'run')
@@ -119,8 +137,9 @@ def _rows(content, *, initial, owned=False, reassigned=False, sibling=b'sibling\
         directory(b'run/empty')
     else:
         directory(b'run/session')
-        payload(b'run/session/latest', b'../../profile/current', link=True)
-        payload(b'run/session/value', b'new child\n')
+        if not swapped:
+            payload(b'run/session/latest', b'../../profile/current', link=True)
+        payload(b'run/session/value', child)
     payload(b'run/value', sibling)
     return rows
 
@@ -162,12 +181,26 @@ def verify_owned(work, data, update):
 
 def verify_reassigned(work, data, update):
     """Check the final numeric owners and regular extent through Linux."""
+    _verify_extent(work, data, update, exchanged=False)
+
+
+def verify_exchanged(work, data, update):
+    """Check both regular files after exchanging their names across directories."""
+    _verify_extent(work, data, update, exchanged=True)
+
+
+def verify_swapped(work, data, update):
+    """Check the directory exchange following the cross-directory leaf exchange."""
+    _verify_extent(work, data, update, exchanged=False, swapped=True)
+
+
+def _verify_extent(work, data, update, *, exchanged, swapped=False):
     if type(update) is not bytes or len(update) != 2097152:
         raise ValueError('expected a 2 MiB extent update')
     archive = cow_linux._control(cow_linux._START + _LIST, ('/usr/bin/readlink',))
     if update in archive:
         raise ValueError('unexpected update in Linux archive')
-    expected = _rows(update, initial=False, reassigned=True)
+    expected = _rows(update, initial=False, reassigned=True, exchanged=exchanged, swapped=swapped)
     cow_linux._check_image(work, data, archive, expected, data_bytes=2097152)
 
 
@@ -209,3 +242,32 @@ def rewrite(work, data, payload, sibling):
     expected = _rows(reply, initial=False, sibling=sibling)
     return cow_linux._check_image(work, data, archive, expected, exchange=True,
                                   prior_bytes=12288, data_bytes=20480), reply
+
+
+def verify_renamed(work, data, marker):
+    """Check the twelve entries after Form commits the boundary renames."""
+    if type(marker) is not bytes or not re.fullmatch(rb"[a-f0-9]{32}\n", marker):
+        raise ValueError("expected a fresh marker")
+    cow_media.inspect(data)
+    guard = b'    test "$2" -le 3\n'
+    if _LIST.count(guard) != 1:
+        raise ValueError("unexpected inventory depth guard")
+    listing = _LIST.replace(guard, b'    test "$2" -le 8\n')
+    archive = cow_linux._control(cow_linux._START + listing, ("/usr/bin/readlink",))
+    if marker in archive:
+        raise ValueError("unexpected marker in Linux archive")
+
+    expected = []
+    prefix = b"/mnt/"
+    for _ in range(7):
+        directory = prefix + b"a" * 255
+        expected.append(directory + b" 41c0 0 0 1")
+        prefix = directory + b"/"
+    for parent, body in ((prefix + b"dst", b"T"), (prefix + b"fff", b"F")):
+        leaf = parent + b"/" + b"r" * 251
+        expected.append(parent + b" 41c0 0 0 1")
+        expected.append(leaf + b" 8180 0 0 1 1")
+        expected.append(sha256(body).hexdigest().encode("ascii") + b"  " + leaf)
+    expected.append(b"/mnt/marker 81a4 0 0 1 33")
+    expected.append(sha256(marker).hexdigest().encode("ascii") + b"  /mnt/marker")
+    cow_linux._check_image(work, data, archive, expected)

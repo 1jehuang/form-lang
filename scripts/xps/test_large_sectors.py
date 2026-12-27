@@ -47,9 +47,11 @@ class LargeSectors(unittest.TestCase):
         self.assertEqual(decode(2048, mode=0xa1ff), ())
         with self.assertRaisesRegex(ValueError, 'symlink length'):
             decode(2049, mode=0xa1ff)
-        self.assertEqual(decode(*([1] * 15), 2048), ())
+        for count in (16, 17, 32):
+            with self.subTest(count=count):
+                self.assertEqual(decode(*([1] * (count - 1)), 2048), ())
         with self.assertRaisesRegex(ValueError, 'excess names'):
-            decode(*([1] * 17))
+            decode(*([1] * 33))
 
     def test_alignment(self):
         self.assertEqual(decode(CAP, base=cow.END - CAP)[0][0], cow.END - CAP)

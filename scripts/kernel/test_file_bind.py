@@ -42,6 +42,9 @@ class FileBindFrames(unittest.TestCase):
         self._assert_repinned_rejected(baseline, b'BVVetoChecked')
 
     def test_file_bind(self):
+        self._check_flows('TreeOpen', (
+            (b'bvInherit', b'bvGroup 5', b'bvGroup 4'),
+        ))
         self._check_flows('ApiMount', (
             (b'mtMount', b'uid != 0 goto fail', b'uid == 0 goto fail'),
             (b'mtMount', b'flags & 0x1e1000', b'flags & 0x1e0000'),
@@ -52,7 +55,6 @@ class FileBindFrames(unittest.TestCase):
             (b'bvSlot', b'minor > 24', b'minor > 25'),
             (b'bvName', b'entry = load64 p 8', b'entry = load64 p 16'),
             (b'bvOpen', b'bvMark desc minor', b'bvMark desc 0'),
-            (b'bvInherit', b'bvGroup 5', b'bvGroup 4'),
             (b'bvUmount', b'v != 0 goto detach', b'v == 0 goto detach'),
             (b'bvAttach_scan', b'old = load64 p 8', b'old = load64 p 0'),
             (b'bvOperation', b'flags == 0x1020', b'flags == 0x1022'),

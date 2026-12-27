@@ -27,6 +27,7 @@ class RestoreProofs(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             self.cwd = Path(tmp)
+            self.healthy_outputs = {}
             for law, source, replacement, plan, changed in cases:
                 with self.subTest(source=source):
                     baseline = self._valid_frame('VolumeRead')

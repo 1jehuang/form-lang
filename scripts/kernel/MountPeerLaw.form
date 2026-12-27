@@ -1,0 +1,117 @@
+import MountPeerFlow
+import XpsSlot
+
+# Aligned byte endpoints divided by eight recover the last index and count.
+# Adding one word toggles bits 3 and 4 (carry from bit 3 only).
+def BVPeerExtent : Prop := forall (P : W64 -> W64 -> W64 -> Prop),
+  P (wPack 0x19) (wPack 0x1a) (wPack 0xd0) ->
+  P (wPack (xRot2 (xRot1 0xc8))) (wPack (xRot2 (xRot1 0xd0)))
+    (wPack (wXor (wXor 0xc8 0x8) 0x10))
+
+theorem BVPeerExtentChecked : BVPeerExtent := fun (P : W64 -> W64 -> W64 -> Prop)
+    (h : P (wPack 0x19) (wPack 0x1a) (wPack 0xd0)) => h
+
+def BVGroupExact : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bvPeers minor : V)
+    (S : R -> Prop), S (
+      let z := lit 0x0;
+      eq minor z (ret z) (lt (lit 0x19) minor (ret z)
+        (read64 (plus bvPeers (shl minor (lit 0x3))) z ret))) ->
+  S (BVGroup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 bvPeers minor)
+
+theorem BVGroupExactChecked : BVGroupExact := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bvPeers minor : V)
+    (S : R -> Prop) (h : S (
+      let z := lit 0x0;
+      eq minor z (ret z) (lt (lit 0x19) minor (ret z)
+        (read64 (plus bvPeers (shl minor (lit 0x3))) z ret)))) => h
+
+def BVSwitchExact : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bvPeers minor shared : V)
+    (S : R -> Prop), S (
+      let z := lit 0x0;
+      let done := ret z;
+      let p := plus bvPeers (shl minor (lit 0x3));
+      let assign := fun (id : V) => write64 p z id done;
+      let fresh := read64 bvPeers z (fun (last : V) =>
+        let next := plus last (lit 0x1);
+        write64 bvPeers z next (assign next));
+      eq minor z done (lt (lit 0x19) minor done
+        (eq shared z (assign z) (read64 p z (fun (id : V) => eq id z fresh done))))) ->
+  S (BVSwitch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 bvPeers minor shared)
+
+theorem BVSwitchExactChecked : BVSwitchExact := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bvPeers minor shared : V)
+    (S : R -> Prop) (h : S (
+      let z := lit 0x0;
+      let done := ret z;
+      let p := plus bvPeers (shl minor (lit 0x3));
+      let assign := fun (id : V) => write64 p z id done;
+      let fresh := read64 bvPeers z (fun (last : V) =>
+        let next := plus last (lit 0x1);
+        write64 bvPeers z next (assign next));
+      eq minor z done (lt (lit 0x19) minor done
+        (eq shared z (assign z) (read64 p z (fun (id : V) => eq id z fresh done)))))) => h
+
+def BVDescendantsExact : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pathId : V -> (V -> R) -> R)
+    (change : V -> V -> (V -> R) -> R)
+    (signal : (V -> R) -> R)
+    (mount : V -> (V -> R) -> R)
+    (active : V -> (V -> R) -> R)
+    (parent : V -> (V -> R) -> R)
+    (isRoot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R)
+    (id shared minor : V)
+    (S : R -> Prop), S (
+      let one := lit 0x1;
+      let child := plus minor one;
+      let next := lt (lit 0x19) child (signal ret) (scan id shared child);
+      let present := active (sat minor one) (fun (live : V) => eq live (lit 0x0) next
+        (change minor shared (fun (ignored : V) => next)));
+      eq minor id next (eq id one present
+        (parent minor (fun (up : V) => eq up id present next)))) ->
+  S (BVDescendants V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 pathId change signal mount active parent isRoot scan id shared minor)
+
+theorem BVDescendantsExactChecked : BVDescendantsExact := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pathId : V -> (V -> R) -> R)
+    (change : V -> V -> (V -> R) -> R)
+    (signal : (V -> R) -> R)
+    (mount : V -> (V -> R) -> R)
+    (active : V -> (V -> R) -> R)
+    (parent : V -> (V -> R) -> R)
+    (isRoot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> R)
+    (id shared minor : V)
+    (S : R -> Prop) (h : S (
+      let one := lit 0x1;
+      let child := plus minor one;
+      let next := lt (lit 0x19) child (signal ret) (scan id shared child);
+      let present := active (sat minor one) (fun (live : V) => eq live (lit 0x0) next
+        (change minor shared (fun (ignored : V) => next)));
+      eq minor id next (eq id one present
+        (parent minor (fun (up : V) => eq up id present next))))) => h

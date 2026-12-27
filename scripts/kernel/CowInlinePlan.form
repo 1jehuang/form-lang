@@ -1,4 +1,4 @@
-import Words
+import CowArena
 
 # The root backreference compares a single LE32 containing length and both dots.
 def ciParentWord : W64 := 0x2e2e0002
@@ -144,19 +144,19 @@ def Plan_ciInode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # apparently exact fit. On the other branch it subtracts just this name.
 def CiDebit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (room width : V) : R :=
-  lt room width (ret (lit 0x100)) (ret (sat room width))
+  lt room width (ret (lit cawStride)) (ret (sat room width))
 
 def CiRoomLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (room width : V)
     (P : R -> Prop) (split : forall (short fit : R), P short -> P fit -> P (lt room width short fit))
-    (refused : P (ret (lit 0x100))) (debited : P (ret (sat room width))),
+    (refused : P (ret (lit 0x800))) (debited : P (ret (sat room width))),
   P (CiDebit V R lit ret lt sat room width)
 
 theorem ciRoomChecked : CiRoomLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (room width : V)
     (P : R -> Prop) (split : forall (short fit : R), P short -> P fit -> P (lt room width short fit))
-    (refused : P (ret (lit 0x100))) (debited : P (ret (sat room width))) =>
-  split (ret (lit 0x100)) (ret (sat room width)) refused debited
+    (refused : P (ret (lit 0x800))) (debited : P (ret (sat room width))) =>
+  split (ret (lit 0x800)) (ret (sat room width)) refused debited
 
 # Each row consumes a directory entry and its index. If the ledger is
 # short or long the success continuation cannot publish this row count.
@@ -253,13 +253,14 @@ def Plan_ciFile (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (dociAlloc : V -> (V -> R) -> R)
+    (dociAttrs : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dociExtent : V -> V -> V -> (V -> R) -> R)
     (dociInode : V -> V -> V -> (V -> R) -> R)
     (dociRef : V -> V -> V -> (V -> R) -> R)
     (dociTarget : V -> V -> (V -> R) -> R)
     (doctItem : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (jumpshape : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (vp vr vj : V) : R :=
+    (jumpshape : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (vp vr vj vb vrow : V) : R :=
   let no := ret (lit 0x0);
   let vheader := plus (mul vj (lit 0x19)) vp;
   read64 vheader (lit 0x65) (fun (vid : V) =>
@@ -270,11 +271,11 @@ def Plan_ciFile (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq vq (lit 0x0) no (
   read64 vq (lit 0x10) (fun (vbytes : V) =>
   read32 vq (lit 0x34) (fun (vmode : V) =>
-  let sized := jumpshape vp vr vj vid vgen vbytes vmode vq;
+  let sized := jumpshape vp vr vj vb vrow vid vgen vbytes vmode vq;
   eq vmode (lit 0xa1ff) (eq vbytes (lit 0x0) no (lt (lit 0x800) vbytes no sized)) (
   lt vmode (lit 0x8000)
     (lt vmode (lit 0x4000) no (lt (lit 0x41ff) vmode no
-      (jumpshape vp vr vj vid vgen (lit 0x0) vmode vq)))
+      (jumpshape vp vr vj vb vrow vid vgen (lit 0x0) vmode vq)))
     (lt (lit 0x81ff) vmode no sized))))))))))
 
 def Plan_ciFile_shape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -283,13 +284,14 @@ def Plan_ciFile_shape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (dociAlloc : V -> (V -> R) -> R)
+    (dociAttrs : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dociExtent : V -> V -> V -> (V -> R) -> R)
     (dociInode : V -> V -> V -> (V -> R) -> R)
     (dociRef : V -> V -> V -> (V -> R) -> R)
     (dociTarget : V -> V -> (V -> R) -> R)
     (doctItem : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (jumpshape : V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (vp vr vj vid vgen vsize vmode vq : V) : R :=
+    (jumpshape : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (vp vr vj vb vrow vid vgen vsize vmode vq : V) : R :=
   let no := ret (lit 0x0);
   let need := fun (x y : V) (yes : R) => eq x y yes no;
   lt (lit 0x200000) vsize no (
@@ -318,7 +320,8 @@ def Plan_ciFile_shape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let vref := plus vj (lit 0x1);
   dociRef vp vr vref (fun (vlinked : V) =>
   need vlinked (lit 0x1) (
-  let vnext := plus vref (lit 0x1);
+  dociAttrs vp vr (plus vref (lit 0x1)) vb vrow (fun (vnext : V) =>
+  eq vnext (lit 0x0) no (
   eq vsize (lit 0x0) (ret vnext) (
   lt (lit 0x800) vsize
     (doctItem vp vnext vid (lit 0x6c) (lit 0x0) (lit 0x35) (fun (vdesc : V) =>
@@ -340,7 +343,7 @@ def Plan_ciFile_shape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   write64 vr (lit 0x30) vdata (
   let advance := ret (plus vnext (lit 0x1));
   eq vmode (lit 0xa1ff)
-    (dociTarget vdata vsize (fun (vtarget : V) => need vtarget (lit 0x1) advance)) advance))))))))))))))))))))))))))))))))))))))
+    (dociTarget vdata vsize (fun (vtarget : V) => need vtarget (lit 0x1) advance)) advance))))))))))))))))))))))))))))))))))))))))
 
 def Plan_ciFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -445,7 +448,7 @@ def Plan_ciPath (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jumpscan : V -> V -> V -> V -> V -> V -> R)
     (vb vr vdst : V) : R :=
   read64 vb (lit 0x0) (fun (vcount : V) =>
-  jumpscan vb vr vdst vr vcount (lit ciMaxName))
+  jumpscan vb vr vdst vr vcount (lit cawBudget))
 
 def Plan_ciPath_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -461,14 +464,14 @@ def Plan_ciPath_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq vleft (lit 0x0) no (
   read64 vq (lit 0x8) (fun (vlen : V) =>
   dociRoom vroom vlen (fun (vfree : V) =>
-  eq vfree (lit 0x100) no (
+  eq vfree (lit cawStride) no (
   let vstart := sat vdst vlen;
   read64 vq (lit 0x0) (fun (vname : V) =>
   dociCopy vstart vname vlen (fun (vignored : V) =>
   read64 vq (lit 0x68) (fun (vparent : V) =>
   eq vparent (lit 0x100)
     (write64 vr (lit 0x70) vstart (
-     write64 vr (lit 0x78) (sat (lit ciMaxName) vfree) (ret (lit 0x1))))
+     write64 vr (lit 0x78) (sat (lit cawBudget) vfree) (ret (lit 0x1))))
     (eq vfree (lit 0x0) no (
      let vseparator := sat vstart (lit 0x1);
      write8 vseparator (lit 0x0) (lit 0x2f) (
@@ -489,7 +492,7 @@ def Plan_ciPaths (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   dociSize vb (lit 0x100) vroot (fun (vchecked : V) =>
   eq vchecked (lit 0x1)
     (read64 vb (lit 0x0) (fun (vcount : V) =>
-     jumpscan vp vb (plus vb (lit 0x80)) vcount (plus vb (lit 0x4100))))
+     jumpscan vp vb (plus vb (lit 0x80)) vcount (plus vb (lit cawFirst))))
     (ret (lit 0x0)))
 
 def Plan_ciPaths_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -504,7 +507,7 @@ def Plan_ciPaths_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (vp vb vr vn vdst : V) : R :=
   let no := ret (lit 0x0);
   let pass := fun (vok : V) (yes : R) => eq vok (lit 0x1) yes no;
-  let next := jumpscan vp vb (plus vr (lit 0x80)) (sat vn (lit 0x1)) (plus vdst (lit 0x100));
+  let next := jumpscan vp vb (plus vr (lit 0x80)) (sat vn (lit 0x1)) (plus vdst (lit cawStride));
   eq vn (lit 0x0) (ret (lit 0x1)) (
   dociPair vp vr (fun (vpaired : V) =>
   pass vpaired (
@@ -521,7 +524,7 @@ def Plan_ciRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (dociFile : V -> V -> V -> (V -> R) -> R)
+    (dociFile : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dociInode : V -> V -> V -> (V -> R) -> R)
     (dociPaths : V -> V -> V -> (V -> R) -> R)
     (doctItem : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
@@ -531,7 +534,7 @@ def Plan_ciRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let need := fun (x y : V) (yes : R) => eq x y yes no;
   read32 vp (lit 0x60) (fun (vtotal : V) =>
   lt vtotal (lit 0x2) no (
-  lt (lit 0x52) vtotal no (
+  lt (lit cawWithAttrs) vtotal no (
   read64 vp (lit 0x50) (fun (vgen : V) =>
   eq vgen (lit 0x0) no (
   doctItem vp (lit 0x0) (lit 0x100) (lit 0x1) (lit 0x0) (lit 0xa0) (fun (vroot : V) =>
@@ -548,14 +551,15 @@ def Plan_ciRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   need vindex (lit 0x0) (
   read32 vref (lit 0x8) (fun (vdots : V) =>
   need vdots (lit ciParentWord) (
-  jumpscan vp vb vtotal vroot (lit 0x0) (lit 0x2) (lit 0x0))))))))))))))))))))
+  write64 vb (lit 0x8) (lit 0x0) (
+  jumpscan vp vb vtotal vroot (lit 0x0) (lit 0x2) (lit 0x0)))))))))))))))))))))
 
 def Plan_ciRead_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (dociFile : V -> V -> V -> (V -> R) -> R)
+    (dociFile : V -> V -> V -> V -> V -> (V -> R) -> R)
     (dociInode : V -> V -> V -> (V -> R) -> R)
     (dociPaths : V -> V -> V -> (V -> R) -> R)
     (doctItem : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
@@ -571,9 +575,9 @@ def Plan_ciRead_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
      eq vkind (lit 0x54) directory (
      eq vkind (lit 0x60) directory (
      eq vkind (lit 0x1)
-       (eq vn (lit 0x10) no (
+       (eq vn (lit cawRows) no (
         let vcount := plus vn (lit 0x1);
-        dociFile vp (plus vb (shl vcount (lit 0x7))) vj (fun (vafter : V) =>
+        dociFile vp (plus vb (shl vcount (lit 0x7))) vj vb vcount (fun (vafter : V) =>
         eq vafter (lit 0x0) no (jumpscan vp vb vtotal vroot vcount vafter vpairs)))) no)))))
 
 def Plan_ciRef (V R : Type1) (lit : W64 -> V) (ret : V -> R)

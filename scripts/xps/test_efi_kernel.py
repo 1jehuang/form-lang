@@ -65,15 +65,15 @@ class Loader(unittest.TestCase):
 
     def test_pe(self):
         # Decoy data for link tests only. Never put this on a guest drive.
-        app = efi.application(self.work, self.loader, bytes(2 << 20), b'X' * 512)
+        app = efi.application(self.work, self.loader, bytes(3 << 20), b'X' * 512)
         payload = (self.work / 'payload.bin').read_bytes()
         text, _ = self.loader
-        self.assertEqual(payload, pack('<QQ', 512, 0x200058) + bytes(2 << 20) +
+        self.assertEqual(payload, pack('<QQ', 512, 0x300058) + bytes(3 << 20) +
                          sha256(b'X' * 512).digest() + bytes(40))
         marker = b'\x28\xb5\x2f\xfd'
         for carrier, plain in ((marker, b''), (marker, None), (b'raw', b'plain')):
             with self.assertRaises(ValueError):
-                efi.application(self.work, self.loader, bytes(2 << 20), carrier, expanded=plain)
+                efi.application(self.work, self.loader, bytes(3 << 20), carrier, expanded=plain)
         self.assertNotIn(b'X' * 512, app)
         for pos in (0, 128, 160, 212, 296, 384, 424, 460, 512, 1024, 1400,
                     efi.DATA_FILE, efi.DATA_FILE + 8, efi.DATA_FILE + 7 + len(payload), -512, -504, -1):
@@ -85,19 +85,19 @@ class Loader(unittest.TestCase):
         with self.assertRaises(ValueError):
             efi.check_pe(app, text, payload[:-1])
         with self.assertRaises(ValueError):
-            efi.application(self.work, self.loader, bytes(2 << 20), b'')
+            efi.application(self.work, self.loader, bytes(3 << 20), b'')
 
-        for size in (1 << 20, (2 << 20) - 1, (2 << 20) + 1):
+        for size in (1 << 20, (2 << 20) - 1, 2 << 20, (2 << 20) + 1, (3 << 20) - 1, (3 << 20) + 1):
             with self.subTest(size=size), self.assertRaisesRegex(ValueError, 'payload length'):
                 efi.application(self.work, self.loader, bytes(size), b'X')
 
     def test_compressed_receipt(self):
         expanded = linux_control.newc({'/init': b'fixture'})
         carrier = linux_control.zstd(self.work, expanded)
-        flat = bytes(2 << 20)
+        flat = bytes(3 << 20)
         efi.application(self.work, self.loader, flat, carrier, expanded=expanded)
         self.assertEqual((self.work / 'payload.bin').read_bytes(),
-                         pack('<QQ', len(carrier), 0x200058) + flat + sha256(carrier).digest() +
+                         pack('<QQ', len(carrier), 0x300058) + flat + sha256(carrier).digest() +
                          pack('<Q', len(expanded)) + sha256(expanded).digest())
 
     def test_low_window(self):
@@ -112,12 +112,13 @@ class Loader(unittest.TestCase):
                                for base, offset, length, size, flags in ranges)
             return efi._flat_image(bytes(84) + headers + data, (0x101000, 0x102000, end))
 
-        flat = flatten(0x300000)
-        self.assertEqual(len(flat), 2 << 20)
+        flat = flatten(0x400000)
+        self.assertEqual(len(flat), 3 << 20)
+        self.assertEqual(flatten(0x300001), flat)
         self.assertEqual(flat[0x1000:0x2001:0x1000], b'RW')
         self.assertFalse(any(flat[0x2001:]))
         with self.assertRaisesRegex(ValueError, 'reserved window'):
-            flatten(0x300001)
+            flatten(0x400001)
 
     def test_twin(self):
         elf = bytearray((self.work / 'boot.elf').read_bytes())
@@ -483,7 +484,7 @@ class Loader(unittest.TestCase):
             ('DiskTree', 'dtTree', 'return 85', 'return 2'),
             ('EfiLoad', 'efiStage', '0x100000 src EfiImageBytes', '0x100000 src 0x100000'),
             ('EfiLoad', 'efiStage', 'src = src + EfiImageBytes', 'src = src + 0x100000'),
-            ('EfiLoad', 'efiLoad', 'expected = 0x200058', 'expected = 0x100058'),
+            ('EfiLoad', 'efiLoad', 'expected = 0x300058', 'expected = 0x100058'),
             ('EfiLoad', 'efiLoad', 'alloc 2 2 EfiImagePages', 'alloc 2 2 256'),
             ('EfiLoad', 'efiLoad', 'free ptr EfiImagePages', 'free ptr 256'),
             ('EfiLoad', 'efiLoad', 'if ok != 1 goto release', 'if ok == 1 goto release'),
@@ -515,11 +516,12 @@ class Loader(unittest.TestCase):
             ('EfiMap', 'efiBlock', 'if attr >= 0x8000000000000000 goto bad', 'if attr > 0x8000000000000000 goto bad'),
             ('EfiMap', 'efiBlock', 'if attr >= 0x8000000000000000 goto visit', 'if attr > 0x8000000000000000 goto visit'),
             ('EfiMap', 'efiBlock', 'if x < pages goto bad', 'if x < first goto bad'),
-            ('EfiMap', 'efiBlock', 'limit 256 768 ok', 'limit 256 767 ok'),
-            ('EfiMap', 'efiBlock', 'marks = marks + 512', 'marks = marks + 511'),
+            ('EfiMap', 'efiBlock', 'limit 256 1024 ok', 'limit 256 1023 ok'),
+            ('EfiMap', 'efiBlock', 'if low > 768 goto bad', 'if low > 769 goto bad'),
+            ('EfiMap', 'efiBlock', 'marks = marks + 768', 'marks = marks + 767'),
             ('EfiMap', 'efiBlock', 'top = base + 49152', 'top = base + 49151'),
-            ('EfiMap', 'efiErase', 'left = 49664', 'left = 49152'),
-            ('EfiMap', 'efiInventory', 'need = 49664', 'need = 49152'),
+            ('EfiMap', 'efiErase', 'left = 49920', 'left = 49152'),
+            ('EfiMap', 'efiInventory', 'need = 49920', 'need = 49152'),
             ('EfiMap', 'efiInventory_scan', 'need = need - used', 'need = used - need'),
             ('EfiCover', 'efiCover', 'if ok != 1', 'if ok != 0'),
             ('EfiCover', 'efiCover_loop', 'store8 ptr 1', 'store8 ptr 0'),
@@ -1161,22 +1163,35 @@ class Loader(unittest.TestCase):
         # The changed source and plan agree. Repin their closure so that
         # only the independent admission or copy obligation can catch it.
         self.coordinated('EfiLoad', 'EfiPlan', (
-            ('efiWindowCopies', ('EfiImageBytes 0x200000', 'EfiImageBytes 0x100000'),
-             ('imageBytes := lit 0x200000', 'imageBytes := lit 0x100000')),
-            ('efiWindowAdmission', ('EfiImagePages 512', 'EfiImagePages 256'),
-             ('lowPages := lit 0x200', 'lowPages := lit 0x100')),
+            ('efiWindowCopies', ('EfiImageBytes 0x300000', 'EfiImageBytes 0x200000'),
+             ('imageBytes := lit 0x300000', 'imageBytes := lit 0x200000')),
+            ('efiWindowAdmission', ('EfiImagePages 768', 'EfiImagePages 512'),
+             ('lowPages := lit 0x300', 'lowPages := lit 0x200')),
             ('efiWindowCopies', ('efiCopy table src 72', 'efiCopy table src 32'),
              ('imageBytes) (lit 0x48)', 'imageBytes) (lit 0x20)')),
             ('efiWindowAdmission', ('store64 base status 200', 'store64 base status 160'),
              ('write64 base (lit 0xc8) source', 'write64 base (lit 0xa0) source')),
             ('efiWindowAdmission', ('if ok != 1 goto release', 'if ok != 2 goto release'),
              ('eq valid one fetch release', 'eq valid two fetch release')),
-            ('efiWindowAdmission', ('expected = 0x200058', 'expected = 0x200030'),
-             ('eq extent (lit 0x200058)', 'eq extent (lit 0x200030)')),
+            ('efiWindowAdmission', ('expected = 0x300058', 'expected = 0x200058'),
+             ('eq extent (lit 0x300058)', 'eq extent (lit 0x200058)')),
+            ('efiWindowAdmission', ('expected = 0x300058', 'expected = 0x300030'),
+             ('eq extent (lit 0x300058)', 'eq extent (lit 0x300030)')),
         ))
 
     def test_coordinated_map(self):
         self.coordinated('EfiMap', 'EfiMapPlan', (
+            ('efiMapBands', ('limit 256 1024 ok', 'limit 256 768 ok'),
+             ('\n  cover marks first limit (lit 0x100) (lit 0x400)',
+              '\n  cover marks first limit (lit 0x100) (lit 0x300)')),
+            ('efiMapBands', ('marks = marks + 768', 'marks = marks + 512'),
+             ('plus marks low', 'plus marks (lit 0x200)')),
+            ('efiMapBands', ('low > 768', 'low > 512'),
+             ('lt low x bad', 'lt (lit 0x200) x bad')),
+            ('efiZeroCount', ('left = 49920', 'left = 49664'),
+             ('jump marks (lit 0xc300)', 'jump marks (lit 0xc200)')),
+            ('efiZeroCount', ('need = 49920', 'need = 49664'),
+             ('marks high (lit 0xc300)', 'marks high (lit 0xc200)')),
             ('mapLeafChecked', ('edge = start + 512', 'edge = start + 4'),
              ('lt start limit (lt first (plus start (lit 0x200)) gate', 'lt start limit (lt first (plus start (lit 0x4)) gate')),
             ('efiBalance', ('if need != 0 goto bad', 'if need != 1 goto bad'),

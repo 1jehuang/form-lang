@@ -1,0 +1,253 @@
+import CowArena
+
+# Check a complete name before exposing a hash input. The namespace
+# prefix is exactly five bytes, and the suffix must be nonempty.
+def CiUserName (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read8 read32 : V -> V -> (V -> R) -> R) (p n : V) (scan deny : R) : R :=
+  lt n (lit 0x6) deny (lt (lit cawName) n deny (
+  read32 p (lit 0x0) (fun (first : V) => eq first (lit 0x72657375)
+    (read8 p (lit 0x4) (fun (last : V) => eq last (lit 0x2e) scan deny)) deny)))
+
+def CiUserNameLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read8 read32 : V -> V -> (V -> R) -> R) (p n : V) (scan deny : R) (P : R -> Prop),
+  P (lt n (lit 0x6) deny (lt (lit 0xff) n deny (read32 p (lit 0x0) (fun (u : V) =>
+    eq u (lit 0x72657375) (read8 p (lit 0x4) (fun (d : V) => eq d (lit 0x2e) scan deny)) deny)))) ->
+  P (CiUserName V R lit eq lt read8 read32 p n scan deny)
+
+theorem ciUserNameChecked : CiUserNameLaw := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read8 read32 : V -> V -> (V -> R) -> R) (p n : V) (scan deny : R) (P : R -> Prop)
+    (scoped : P (lt n (lit 0x6) deny (lt (lit 0xff) n deny (read32 p (lit 0x0) (fun (u : V) =>
+      eq u (lit 0x72657375) (read8 p (lit 0x4) (fun (d : V) => eq d (lit 0x2e) scan deny)) deny))))) => scoped
+
+# The two lengths come from LE16 fields. Pay for the entire body,
+# not just the prefix; a zero-length value is permitted.
+def CiPayload (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (n amount span : V) (next deny : R) : R :=
+  lt (lit cawValue) amount deny (eq (plus (plus n (lit cawHeaderX)) amount) span next deny)
+
+def CiPayloadLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (n amount span : V) (next deny : R) (P : R -> Prop),
+  P (lt (lit 0x1000) amount deny (eq (plus (plus n (lit 0x1e)) amount) span next deny)) ->
+  P (CiPayload V R lit eq lt plus n amount span next deny)
+
+theorem ciPayloadChecked : CiPayloadLaw := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (n amount span : V) (next deny : R) (P : R -> Prop)
+    (exact : P (lt (lit 0x1000) amount deny (eq (plus (plus n (lit 0x1e)) amount) span next deny))) => exact
+
+# Publish the count only after the packed location. The attribute
+# header and row storage are disjoint by cawAttrChecked.
+def CiLocator (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus bor shl : V -> V -> V) (put : V -> V -> V -> R -> R)
+    (b count row j : V) (next deny : R) : R :=
+  let slot := plus b (shl count (lit 0x3));
+  let loc := bor (shl row (lit 0x20)) j;
+  lt count (lit cawAttrs) (put slot (lit 0x10) loc (put b (lit 0x8) (plus count (lit 0x1)) next)) deny
+
+def CiLocatorLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus bor shl : V -> V -> V) (put : V -> V -> V -> R -> R)
+    (b count row j : V) (next deny : R) (P : R -> Prop),
+  P (lt count (lit 0x8) (put (plus b (shl count (lit 0x3))) (lit 0x10) (bor (shl row (lit 0x20)) j)
+    (put b (lit 0x8) (plus count (lit 0x1)) next)) deny) ->
+  P (CiLocator V R lit lt plus bor shl put b count row j next deny)
+
+theorem ciLocatorChecked : CiLocatorLaw := fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (plus bor shl : V -> V -> V) (put : V -> V -> V -> R -> R)
+    (b count row j : V) (next deny : R) (P : R -> Prop)
+    (bounded : P (lt count (lit 0x8) (put (plus b (shl count (lit 0x3))) (lit 0x10) (bor (shl row (lit 0x20)) j)
+      (put b (lit 0x8) (plus count (lit 0x1)) next)) deny)) => bounded
+
+def Plan_ciUser (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dociTarget : V -> V -> (V -> R) -> R) (name n : V) : R :=
+  CiUserName V R lit eq lt read8 read32 name n (dociTarget name n (fun (ok : V) => ret ok)) (ret (lit 0x0))
+
+def Plan_ciAttr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dociHash dociUser : V -> V -> (V -> R) -> R)
+    (doctItem : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (doctZero : V -> V -> (V -> R) -> R) (p id j : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let need := fun (x y : V) (yes : R) => eq x y yes no;
+  let header := plus (mul j (lit 0x19)) p;
+  let owner := fun (q off n : V) =>
+    let name := plus q (lit cawHeaderX);
+    dociUser name n (fun (allowed : V) => need allowed (lit 0x1) (
+    dociHash name n (fun (hash : V) => need hash off (ret q))));
+  let record := fun (q off span : V) =>
+    eq q z no (
+    doctZero q (lit 0x11) (fun (clean : V) => need clean (lit 0x1) (
+    read64 p (lit 0x50) (fun (gen : V) => read64 q (lit 0x11) (fun (created : V) => lt gen created no (
+    read8 q (lit 0x1d) (fun (kind : V) => need kind (lit 0x8) (
+    read16 q (lit 0x19) (fun (amount : V) => read16 q (lit 0x1b) (fun (n : V) =>
+    CiPayload V R lit eq lt plus n amount span (owner q off n) no))))))))));
+  read32 p (lit 0x60) (fun (total : V) => lt (lit cawWithAttrs) total no (
+  lt j total (read64 header (lit 0x6e) (fun (off : V) => read32 header (lit 0x7a) (fun (span : V) =>
+  lt span (lit 0x24) no (lt (lit cawAttrMax) span no (
+  doctItem p j id (lit 0x18) off span (fun (q : V) => record q off span)))))) no))
+
+def Plan_ciAttrs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dociAttr : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (p r j b row : V) : R :=
+  read32 p (lit 0x60) (fun (total : V) =>
+    lt (lit cawWithAttrs) total (ret (lit 0x0)) (jump p r j b row total))
+
+def Plan_ciAttrs_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dociAttr : V -> V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (p r j b row total : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let done := ret j;
+  let next := jump p r (plus j (lit 0x1)) b row total;
+  let claim := fun (q : V) => eq q z no (read64 b (lit 0x8) (fun (count : V) =>
+    CiLocator V R lit lt plus bor shl write64 b count row j next no));
+  let check := read64 r (lit 0x28) (fun (mode : V) => eq mode (lit 0xa1ff) no (
+    read64 r (lit 0x18) (fun (id : V) => dociAttr p id j claim)));
+  lt j total (read8 (plus (mul j (lit 0x19)) p) (lit 0x6d) (fun (kind : V) => eq kind (lit 0x18) check done)) done
+
+# Freshly created live records are staged only after the graph has passed.
+def VxPut (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (name node q : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let src := plus q (lit 0x1e);
+  read16 q (lit 0x1b) (fun (n : V) =>
+    copy name src n (fun (ignored : V) =>
+    write8 (plus name n) z z (
+    read16 q (lit 0x19) (fun (size : V) =>
+    install node (plus n one) (plus src n) size one (fun (err : V) =>
+    eq err z (ret one) (ret z))))))
+
+def VxOne (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (attr same : V -> V -> V -> (V -> R) -> R)
+    (kind : V -> V -> (V -> R) -> R)
+    (atNode named len volume : V -> (V -> R) -> R)
+    (valid put : V -> V -> (V -> R) -> R)
+    (first p b rows loc : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let ord := shr loc (lit 0x20);
+  let j := band loc (lit 0xffffffff);
+  let r := plus b (mul ord (lit 0x80));
+  let bind := fun (node q path : V) =>
+    len path (fun (n : V) => valid path n (fun (v : V) => eq v one
+    (read64 r (lit 0x78) (fun (size : V) => eq (sat n (lit 0x9)) size
+    (read64 r (lit 0x70) (fun (rel : V) =>
+    same (plus path (lit 0x9)) rel (sat n (lit 0x9)) (fun (hit : V) => eq hit one
+    (put node q (fun (ok : V) => ret ok)) bad))) bad)) bad));
+  let live := fun (node q : V) =>
+    volume node (fun (v : V) => eq v one
+    (read64 node z (fun (path : V) => eq path z bad
+    (named path (fun (found : V) => eq found node
+    (read64 node (lit 0x20) (fun (mode : V) =>
+    read64 r (lit 0x28) (fun (m : V) => eq mode m
+    (kind mode z (fun (normal : V) => eq normal one (bind node q path) bad)) bad))) bad)))) bad);
+  eq ord z bad (lt rows ord bad (lt j (lit 0xaa)
+    (read64 r (lit 0x18) (fun (id : V) => attr p id j (fun (q : V) => eq q z bad
+    (atNode (sat (plus first ord) one) (fun (node : V) => live node q))))) bad))
+
+def VxStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (source : (V -> R) -> R)
+    (applyRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R)
+    (origins first : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let scan := fun (g b : V) =>
+    read64 b z (fun (rows : V) => lt (lit 0x20) rows bad
+    (read64 b (lit 0x8) (fun (n : V) => lt (lit 0x8) n bad
+    (again first (plus g (lit 0xc000)) b rows n (plus b (lit 0x10))))));
+  read64 origins z (fun (base : V) => eq base z (ret (lit 0x1))
+    (source (fun (s : V) => eq s z bad (eq s (lit 0xfffffffffffffffb) bad
+    (read64 s (lit 0xd0) (fun (tag : V) => eq tag (lit 0x3230564e4d524f46)
+    (read64 (plus s (lit 0x40000)) (lit 0x60) (fun (g : V) => eq g z bad
+    (scan g (plus g (lit 0x42000))))) bad))))))
+
+def VxAgain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (source : (V -> R) -> R)
+    (applyRow : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R)
+    (origins first p b rows n cursor : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  eq n z (ret one) (read64 cursor z (fun (loc : V) =>
+    applyRow first p b rows loc (fun (ok : V) => eq ok one
+    (again first p b rows (sat n one) (plus cursor (lit 0x8))) (ret z))))
+
+def VxCreateLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (name node q : V)
+    (S : R -> Prop)
+    (get : forall (off : V) (k : V -> R), (forall (x : V), S (k x)) -> S (read16 q off k))
+    (stage : forall (n : V) (r : R), S r -> S (copy name (plus q (lit 0x1e)) n
+      (fun (ignored : V) => write8 (plus name n) (lit 0x0) (lit 0x0) r)))
+    (create : forall (n size : V), S (install node (plus n (lit 0x1))
+      (plus (plus q (lit 0x1e)) n) size (lit 0x1) (fun (err : V) =>
+        eq err (lit 0x0) (ret (lit 0x1)) (ret (lit 0x0))))),
+    S (VxPut V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy install name node q)
+
+theorem VxCreateChecked : VxCreateLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (name node q : V)
+    (S : R -> Prop)
+    (get : forall (off : V) (k : V -> R), (forall (x : V), S (k x)) -> S (read16 q off k))
+    (stage : forall (n : V) (r : R), S r -> S (copy name (plus q (lit 0x1e)) n
+      (fun (ignored : V) => write8 (plus name n) (lit 0x0) (lit 0x0) r)))
+    (create : forall (n size : V), S (install node (plus n (lit 0x1))
+      (plus (plus q (lit 0x1e)) n) size (lit 0x1) (fun (err : V) =>
+        eq err (lit 0x0) (ret (lit 0x1)) (ret (lit 0x0))))) =>
+    let commit := fun (n size : V) => install node (plus n (lit 0x1))
+      (plus (plus q (lit 0x1e)) n) size (lit 0x1) (fun (err : V) =>
+        eq err (lit 0x0) (ret (lit 0x1)) (ret (lit 0x0)));
+    let finish := fun (n : V) => read16 q (lit 0x19) (commit n);
+    get (lit 0x1b) (fun (n : V) => copy name (plus q (lit 0x1e)) n
+      (fun (ignored : V) => write8 (plus name n) (lit 0x0) (lit 0x0) (finish n)))
+      (fun (n : V) => stage n (finish n) (get (lit 0x19) (commit n) (create n)))

@@ -17,7 +17,7 @@ def Plan_efiErase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (jump : V -> V -> R)
     (marks : V) : R :=
-  jump marks (lit 0xc200)
+  jump marks (lit 0xc300)
 
 def Plan_efiErase_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -72,6 +72,19 @@ def Plan_efiDevice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq addr z ram (lt addr (lit 0x80000000) bad (lt addr (lit 0x10000000000)
         (eq (band addr (lit 0x3fff)) z valid bad) bad)))
 
+# The first 768 marks belong to [1 MiB, 4 MiB); the next 49,152
+# belong to the high arena. Each count must fit its own band.
+def mapTally (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (cover : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (marks base first limit ok : V) : R :=
+  let bad := ret (lit 0xffffffffffffffff);
+  let low := lit 0x300;
+  let high := lit 0xc000;
+  cover marks first limit (lit 0x100) (lit 0x400) ok (fun (x : V) =>
+    lt low x bad (cover (plus marks low) first limit base (plus base high) ok (fun (y : V) =>
+      lt high y bad (ret (plus x y)))))
+
 def Plan_efiBlock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -82,12 +95,7 @@ def Plan_efiBlock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (row marks base : V) : R :=
   let z := lit 0x0;
   let bad := ret (lit 0xffffffffffffffff);
-  let tally := fun (first limit ok : V) =>
-    let low := lit 0x200;
-    let high := lit 0xc000;
-    cover marks first limit (lit 0x100) (lit 0x300) ok (fun (x : V) =>
-      lt low x bad (cover (plus marks low) first limit base (plus base high) ok (fun (y : V) =>
-        lt high y bad (ret (plus x y)))));
+  let tally := mapTally V R lit ret lt plus cover marks base;
   let eligible := fun (first limit : V) =>
     let visit := tally first limit;
     read32 row z (fun (kind : V) => eq kind (lit 0x2)
@@ -124,7 +132,7 @@ def Plan_efiInventory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (buffer n stride : V) : R :=
   let marks := plus buffer (lit 0x11000);
   let high := sat (shr buffer (lit 0xc)) (lit 0x1);
-  erase marks (fun (ignored : V) => scan buffer n stride marks high (lit 0xc200))
+  erase marks (fun (ignored : V) => scan buffer n stride marks high (lit 0xc300))
 
 def Plan_efiInventory_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -141,6 +149,60 @@ def Plan_efiInventory_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let step := fun (used : V) => lt need used bad
     (scan (plus buffer stride) (sat n stride) stride marks base (sat need used));
   eq n z complete (lt n stride bad (block buffer marks base step))
+
+def MapBands : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (cover : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (marks base first limit ok : V) (P : R -> Prop),
+  P (cover marks first limit (lit 0x100) (lit 0x400) ok (fun (x : V) =>
+    lt (lit 0x300) x (ret (lit 0xffffffffffffffff))
+      (cover (plus marks (lit 0x300)) first limit base (plus base (lit 0xc000)) ok (fun (y : V) =>
+        lt (lit 0xc000) y (ret (lit 0xffffffffffffffff)) (ret (plus x y)))))) ->
+  P (mapTally V R lit ret lt plus cover marks base first limit ok)
+
+theorem efiMapBands : MapBands :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (cover : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (marks base first limit ok : V) (P : R -> Prop)
+    (h : P (cover marks first limit (lit 0x100) (lit 0x400) ok (fun (x : V) =>
+    lt (lit 0x300) x (ret (lit 0xffffffffffffffff))
+      (cover (plus marks (lit 0x300)) first limit base (plus base (lit 0xc000)) ok (fun (y : V) =>
+        lt (lit 0xc000) y (ret (lit 0xffffffffffffffff)) (ret (plus x y))))))) => h
+
+# Substitute the actual erase plan into the inventory plan. The initial
+# counter and the erase length must both equal 768 + 49,152.
+def MapZeroCount : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (block : V -> V -> V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (buffer n stride : V) (P : R -> Prop),
+  P (clear (plus buffer (lit 0x11000)) (lit 0xc300) (fun (ignored : V) =>
+    scan buffer n stride (plus buffer (lit 0x11000)) (sat (shr buffer (lit 0xc)) (lit 0x1)) (lit 0xc300))) ->
+  P (Plan_efiInventory V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 block
+    (fun (p : V) (k : V -> R) => Plan_efiErase V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (start count : V) => clear start count k) p)
+    scan buffer n stride)
+
+theorem efiZeroCount : MapZeroCount :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (block : V -> V -> V -> (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (buffer n stride : V) (P : R -> Prop)
+    (h : P (clear (plus buffer (lit 0x11000)) (lit 0xc300) (fun (ignored : V) =>
+    scan buffer n stride (plus buffer (lit 0x11000)) (sat (shr buffer (lit 0xc)) (lit 0x1)) (lit 0xc300)))) => h
 
 # Loop rule independent of the plan. A successful return requires both
 # an exhausted map and exact coverage. A fetch requires a complete row;

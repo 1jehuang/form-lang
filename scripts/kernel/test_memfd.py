@@ -136,6 +136,16 @@ class Memfd(unittest.TestCase):
         # The final coordinated mutations preserve exact flow equivalence.
         # Only the independently stated safety obligations reject them.
         for declaration, before, after, old, new in (
+            ('ArchFlow_memTemp', 'if durable != 0 goto volume', 'if durable == 0 goto volume', None, None),
+            ('ArchFlow_memBind', 'if rc == 1 goto ordinary', 'if rc == 0 goto ordinary', None, None),
+            ('TempDirectory', 'if durable != 0 goto volume', 'if durable != 1 goto volume',
+             'eq durable z (issue', 'eq durable (lit 0x1) (issue'),
+            ('TempDirectory', 'vuOpen num dir flags mode', 'vuOpen num dir flags flags',
+             'openVolume num dir flags selected', 'openVolume num dir flags flags'),
+            ('TempTarget', 'if rc == 1 goto ordinary', 'if rc == 2 goto ordinary',
+             'eq rc (lit 0x1)\n    (side', 'eq rc (lit 0x2)\n    (side'),
+            ('TempTarget', 'vuBind dst node mode meta', 'vuBind dst node mode node',
+             'bindVolume dst node mode meta', 'bindVolume dst node mode node'),
             ('ArchFlow_memName_scan', 'userOk p 1 0', 'userOk p 0 0', None, None),
             ('ArchFlow_memFile', 'store64 node meta 56', 'store64 node meta 48', None, None),
             ('ArchFlow_memSeals', 'kind != 1', 'kind != 2', None, None),

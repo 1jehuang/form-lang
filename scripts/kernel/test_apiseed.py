@@ -12,6 +12,7 @@ PROBE = r'''
 #include <stdlib.h>
 #include <string.h>
 typedef uintptr_t U;
+U volumeLive[1];
 extern U archiveState[], nsState[], apiBoot(void), apiSide(char *), apiCross(char *, char *);
 extern U *fsNode(char *), *nsAdd(char *, U, U, U, U);
 void *fk_1_kAlloc(U n) { return calloc(1, n); }
@@ -35,6 +36,17 @@ int main(int argc, char **argv) {
         for (U j = 0; j < sizeof ids / sizeof *ids; j++)
             assert(apiCross(paths[i], paths[j]) == (ids[i] != ids[j]));
     }
+    char *members[] = {"/persist", "/persist/a", "/persist/a/b", "/persistx", "/tmp/persist", "/"};
+    for (U live = 0; live <= 1; live++) {
+        volumeLive[0] = live;
+        for (U i = 0; i < 6; i++) {
+            assert(apiCross(members[i], "/run") == 1);
+            for (U j = 0; j < 6; j++)
+                assert(apiCross(members[i], members[j]) == (live && ((i < 3) != (j < 3))));
+        }
+        assert(volumeLive[0] == live);
+    }
+    volumeLive[0] = 0;
     U stop = atoi(argv[1]);
     if (stop < 4) assert(nsAdd(dirs[stop], 0x8124, (U)&header, 8, 8));
     assert(apiBoot() == (stop == 4));
@@ -91,7 +103,11 @@ class ApiSeed(unittest.TestCase):
         for law, before, after, old, new in [
             ('Side', 'apiZone path n 0', 'apiZone path n 1', 'zone path n (lit 0x0)', 'zone path n (lit 0x1)'),
             ('Cross', 'apiSide dst', 'apiSide src', 'side dst', 'side src'),
-            ('Boot', 'if v != 0 goto done', 'if v != 1 goto done', 'eq u (lit 0x0)', 'eq u (lit 0x1)'),
+            ('Cross', 'if p == 0 goto equal', 'if p == 1 goto equal',
+             'eq flag (lit 0x0)', 'eq flag (lit 0x1)'),
+            ('Cross', 'nsInside p dst', 'nsInside p src', 'inside root dst', 'inside root src'),
+            ('Cross', 'if a == b goto equal', 'if a == a goto equal', 'eq x y', 'eq x x'),
+            ('Boot', 'imageUid\nif v != 0 goto done', 'imageUid\nif v != 1 goto done', 'eq u (lit 0x0)', 'eq u (lit 0x1)'),
             ('Boot', 'apiFs\nv = call nsDir p 0x416d', 'apiFs\nv = call nsDir p 0x41ed',
              'step fs 0x416d', 'step fs 0x41ed'),
             ('Boot', 'if v == 0 goto bad\np = addr arena\nv = load64 p 72',

@@ -101,6 +101,12 @@ class ProcMagic(unittest.TestCase):
     _valid_frame = test_machine.FormApplications._valid_frame
     _assert_repinned_rejected = test_machine.FormApplications._assert_repinned_rejected
 
+    def _change(self, text, old, new, count=1):
+        # A shared assignment can appear in several arms of the expanded
+        # flow. Require its exact multiplicity, including the writable arm.
+        self.assertEqual(text.count(old), count, old)
+        return text.replace(old, new)
+
     def test_repinned(self):
         for module, cases in self.mutations():
             baseline = self._valid_frame(module)
@@ -108,16 +114,16 @@ class ProcMagic(unittest.TestCase):
             source = self.cwd / (module + '.form')
             plans = self.cwd / (module + 'Flow.form')
             originals = {path: path.read_bytes() for path in (profile, source, plans)}
-            for old, new, pair in cases:
+            for old, new, pair, *copies in cases:
                 with self.subTest(change=new, pair=pair):
                     try:
-                        code = source.read_text()
-                        self.assertEqual(code.count(old), 1, old)
-                        source.write_text(code.replace(old, new))
+                        code = self._change(source.read_text(), old, new, *copies)
+                        source.write_text(code)
                         if pair:
                             flow = plans.read_text()
-                            self.assertEqual(flow.count(pair[0]), 1, pair[0])
-                            plans.write_text(flow.replace(*pair))
+                            for edit in pair if isinstance(pair, list) else [pair]:
+                                flow = self._change(flow, *edit)
+                            plans.write_text(flow)
                             failed = 'StorageMountChecked'
                         else:
                             failed = 'ArchFlow_' + ('storageCall' if module == 'Storage' else 'storageStats')
@@ -147,7 +153,7 @@ class ProcMagic(unittest.TestCase):
             ('device = 2', 'device = 1', ('finish (lit 0x2)', 'finish (lit 0x1)')),
             ('flags = 1071\nstore64 buf 0x9fa0', 'flags = 1070\nstore64 buf 0x9fa0',
              ('(lit 0x2) (lit 0x42f)', '(lit 0x2) (lit 0x42e)')),
-            ('flags = 1056', 'flags = 1071', ('(lit 0x420)', '(lit 0x42f)')),
+            ('flags = 1056', 'flags = 1071', ('(lit 0x420)', '(lit 0x42f)', 2)),
         ]
 
 

@@ -3,7 +3,7 @@
 There is no input device, mountpoint, disk pathname, or host mount operation.
 The initial regular file is created exclusively inside a private directory.
 The verifier gets another copy on a snapshot drive, never the expected data.
-Only the fixed exchange test gives Linux write access to a disposable copy.
+Only fixed guest edit tests give Linux write access to a disposable copy.
 """
 from hashlib import sha256
 import os
@@ -106,16 +106,48 @@ def _archive(*, exchange=False):
 
 
 def _control(probe, extra):
+    return linux_control.newc(_control_files(probe, extra))
+
+
+def _control_files(probe, extra):
     files = arch_userspace._files(('/bin/sh', '/usr/bin/btrfs', '/usr/bin/sleep', '/usr/bin/mount',
                                     '/usr/bin/umount', '/usr/bin/stat', '/usr/bin/sha256sum', *extra))
     files.update({'/lib': linux_control.Link('usr/lib'), '/proc': None, '/sys': None,
                   '/mnt': None, '/tmp': None, '/run': None, '/init': probe})
-    return linux_control.newc(files)
+    return files
+
+
+# Run the same ordinary libc client used in Form, not a shell imitation
+# of linkat. It only sees a fresh writable copy in this networkless guest.
+_TMPFILE = br'''test "$(cat /sys/class/block/vda/size)" = 262144
+btrfs check --readonly /dev/vda
+mount -n -t btrfs -o rw,nosuid,nodev,noexec,noatime,nodiscard,space_cache=v2 /dev/vda /persist
+umask 022
+reply=$(/bin/save-report)
+test "$reply" = 'FORM TMPFILE OK'
+umount -n /persist
+printf 'BTRFS EDITED\n'
+'''
+
+
+def _temporary(work, data, client, marker, token):
+    """A fixed guest workload; no host paths, arbitrary devices or mounts."""
+    if any(type(s) is not bytes or not re.fullmatch(rb'[a-f0-9]{32}\n', s) for s in (marker, token)):
+        raise ValueError('invalid temporary file marker or report')
+    if marker not in data or token in data or marker == token:
+        raise ValueError('unexpected temporary file initial data')
+    expected = _expected({'marker': marker, 'report': token})
+    files = _control_files(_START + _TMPFILE + _READBACK, ('/usr/bin/cat',))
+    files.update({'/persist': None, '/bin/save-report': client, '/token': token})
+    archive = linux_control.newc(files)
+    if marker in archive:
+        raise ValueError('reference archive supplies the marker')
+    _check_image(work, data, archive, expected, exchange=True)
 
 
 def _expected(files):
-    if not 1 <= len(files) <= 16:
-        raise ValueError('expected 1..16 test files')
+    if not 1 <= len(files) <= 32:
+        raise ValueError('expected 1..32 test files')
     rows = []
     for name, content in sorted(files.items()):
         if (not re.fullmatch(r'[a-z][a-z0-9]{0,63}', name) or type(content) is not bytes

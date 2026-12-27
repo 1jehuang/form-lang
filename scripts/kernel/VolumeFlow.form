@@ -1,4 +1,5 @@
 import VolumeIds
+import CowArena
 
 # volumeBytes
 def PVB (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -537,42 +538,104 @@ theorem VoPublishChecked : VoPublish := fun (V R : Type1) (lit : W64 -> V) (eq :
           (fun (oom : E p z) => stop) (fun (ok : Not (E p z)) => write p (own ok) change)))
       (fun (present : Not (E meta z)) => write meta (existing present) change))
 
-def VoStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# The check is shared by both operations. No metadata is fine. Neither
+# a link record nor the original of a multiply named file qualifies.
+def voSingle (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (kind : V -> V -> (V -> R) -> R)
+    (node n : V) (yes no : R) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let single := fun (p : V) => read p (lit 0x38) (fun (count : V) => eq count z yes no);
+  let ordinary := fun (p : V) => read p z (fun (tag : V) => eq tag z (single p) no);
+  let inspect := read node (lit 0x38) (fun (p : V) => eq p z yes (ordinary p));
+  let shaped := read node (lit 0x20) (fun (mode : V) => read node (lit 0x10) (fun (size : V) =>
+    kind mode size (fun (valid : V) => eq valid one inspect no)));
+  let unique := read node (lit 0x18) (fun (cap : V) => eq cap (lit 0xfffffffffffffffe) no shaped);
+  lt (lit cawAbsolute) n no unique
+
+def VoSingle : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mem shape : V -> V -> V) (node n : V) (yes no : R) (P : R -> Prop),
+    (let z := lit 0x0;
+      let meta := mem node (lit 0x38);
+      let alone := eq meta z yes
+        (eq (mem meta z) z (eq (mem meta (lit 0x38)) z yes no) no);
+      let normal := eq (shape (mem node (lit 0x20)) (mem node (lit 0x10))) (lit 0x1) alone no;
+      P (lt (lit 0x808) n no (eq (mem node (lit 0x18)) (lit 0xfffffffffffffffe) no normal))) ->
+    P (voSingle V R lit eq lt
+      (fun (a b : V) (k : V -> R) => k (mem a b))
+      (fun (a b : V) (k : V -> R) => k (shape a b)) node n yes no)
+
+theorem VoSingleChecked : VoSingle := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mem shape : V -> V -> V) (node n : V) (yes no : R) (P : R -> Prop)
+    (holds : let z := lit 0x0;
+      let meta := mem node (lit 0x38);
+      let alone := eq meta z yes
+        (eq (mem meta z) z (eq (mem meta (lit 0x38)) z yes no) no);
+      let normal := eq (shape (mem node (lit 0x20)) (mem node (lit 0x10))) (lit 0x1) alone no;
+      P (lt (lit 0x808) n no (eq (mem node (lit 0x18)) (lit 0xfffffffffffffffe) no normal))) => holds
+
+# A nonzero selection result is passed through unchanged. Only success
+# reaches the merge, with the old IDs from this exact inode or zero.
+def voDispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (select : V -> (V -> R) -> R)
+    (choose : V -> V -> V -> V -> V -> R) (node uid gid : V) : R :=
+  let z := lit 0x0;
+  let apply := choose node uid gid;
+  let fields := fun (p : V) => eq p z (apply p z) (read p (lit 0x30) (apply p));
+  select node (fun (rc : V) => eq rc z (read node (lit 0x38) fields) (ret rc))
+
+def VoDispatch : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (mem : V -> V -> V) (check : V -> V) (choose : V -> V -> V -> V -> V -> R)
+    (node uid gid : V) (P : R -> Prop),
+    (let z := lit 0x0;
+      let p := mem node (lit 0x38);
+      let update := choose node uid gid p;
+      let apply := eq p z (update z) (update (mem p (lit 0x30)));
+      P (eq (check node) z apply (ret (check node)))) ->
+    P (voDispatch V R lit ret eq (fun (a b : V) (k : V -> R) => k (mem a b))
+      (fun (a : V) (k : V -> R) => k (check a)) choose node uid gid)
+
+theorem VoDispatchChecked : VoDispatch := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (mem : V -> V -> V) (check : V -> V) (choose : V -> V -> V -> V -> V -> R)
+    (node uid gid : V) (P : R -> Prop)
+    (holds : let z := lit 0x0;
+      let p := mem node (lit 0x38);
+      let update := choose node uid gid p;
+      let apply := eq p z (update z) (update (mem p (lit 0x30)));
+      P (eq (check node) z apply (ret (check node)))) => holds
+
+def VoChild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (kind : V -> V -> (V -> R) -> R)
     (at name : V -> (V -> R) -> R) (identity : (V -> R) -> R)
-    (alloc len : V -> (V -> R) -> R) (source : (V -> R) -> R)
-    (path : V -> V -> (V -> R) -> R) (choose : V -> V -> V -> V -> V -> R)
-    (live state node uid gid : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
-  let skip := ret one;
-  let reject := ret (lit 0xffffffffffffffa1);
-  let apply := choose node uid gid;
-  let prior := fun (p : V) => read64 p (lit 0x30) (apply p);
-  let single := fun (p : V) => read64 p (lit 0x38) (fun (count : V) => eq count z (prior p) reject);
-  let ordinary := fun (p : V) => read64 p z (fun (tag : V) => eq tag z (single p) reject);
-  let inspect := read64 node (lit 0x38) (fun (p : V) => eq p z (apply p z) (ordinary p));
-  let shaped := read64 node (lit 0x20) (fun (mode : V) => read64 node (lit 0x10) (fun (size : V) =>
-    kind mode size (fun (valid : V) => eq valid one inspect reject)));
-  let unique := read64 node (lit 0x18) (fun (cap : V) => eq cap (lit 0xfffffffffffffffe) reject shaped);
+    (len : V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (path : V -> V -> (V -> R) -> R) (live state node : V) : R :=
+  let skip := ret (lit 0x1);
+  let single := fun (n : V) => voSingle V R lit eq lt read64 kind node n
+    (ret (lit 0x0)) (ret (lit 0xffffffffffffffa1));
   let check := fun (q n : V) => voRoot V R lit eq read64 identity q
-    (lt (lit 0x108) n reject unique) (ret (lit 0xffffffffffffffff)) (ret (lit 0xfffffffffffffffb));
+    (single n) (ret (lit 0xffffffffffffffff)) (ret (lit 0xfffffffffffffffb));
   let child := fun (q : V) => voInode V R lit eq lt sat read64 at name len path state node (check q) skip;
   voMount V R lit eq plus read64 source node live child skip
+
+def VoStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc select : V -> (V -> R) -> R) (choose : V -> V -> V -> V -> V -> R)
+    (node uid gid : V) : R :=
+  voDispatch V R lit ret eq read64 select choose node uid gid
 
 def VoChoose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (kind : V -> V -> (V -> R) -> R)
-    (at name : V -> (V -> R) -> R) (identity : (V -> R) -> R)
-    (alloc len : V -> (V -> R) -> R) (source : (V -> R) -> R)
-    (path : V -> V -> (V -> R) -> R) (choose : V -> V -> V -> V -> V -> R)
-    (live state node uid gid meta old : V) : R :=
+    (alloc select : V -> (V -> R) -> R) (choose : V -> V -> V -> V -> V -> R)
+    (node uid gid meta old : V) : R :=
   voMerge V R lit eq band bor shl shr uid gid old (fun (ids : V) =>
     voPublish V R lit eq write64 alloc node meta old ids (ret (lit 0x0)) (ret (lit 0xfffffffffffffff4)))

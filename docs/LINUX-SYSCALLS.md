@@ -146,15 +146,22 @@ program's output stream and can expose arguments; use public inputs only.
   this uses a private second namespace, not a writable system root.
   The two-bank format holds a snapshot of up to 4 MiB. The distinct
   [Btrfs format](XPS-LINUX.md#linux-readable-btrfs-volume) supports up to
-  16 regular files, directories and symbolic links in total below the root.
+  32 regular files, directories and symbolic links in total below the root.
+  A stored path can use 2,047 bytes relative to `/persist/`, including internal
+  separators. Each component is still limited to 255 bytes.
   A regular file can use the full 2 MiB allocation. Files through 2,048 bytes and
   all link targets (1–2,048 bytes) are inline. Those bodies, names and
   metadata must fit in one 16 KiB filesystem leaf. Larger files occupy
   one whole, uncompressed extent each, with up to 2 MiB of sectors in
   the entire tree. There is no general block allocator. A RAM write can succeed
   even when the resulting tree cannot be committed. Successful sync requires
-  the volume-specific publication and flush sequence. Do not rely on hard
-  links, socket nodes or user attributes surviving a reboot. Synthetic `/dev` and `/proc` entries are protected;
+  the volume-specific publication and flush sequence. Only the designated
+  Btrfs volume saves `user.*` attributes of named regular files and
+  directories below `/persist`. Its eight slots are shared guest-wide;
+  names are 6–255 bytes, values 0–4,096 bytes, and keys must not collide
+  on one inode. All items still have to fit in the leaf. Do not rely on
+  hard links or socket nodes surviving a reboot. Synthetic `/dev` and
+  `/proc` entries are protected;
   `/dev/shm` is a guest directory. Do not assume a complete procfs, sysfs,
   terminal driver, device model or mount namespace.
 * **Console.** The guest supplies `/dev/console` (character 5:1), distinct
@@ -276,6 +283,15 @@ program's output stream and can expose arguments; use public inputs only.
   the executable alias used. For a script, the interpreter receives the
   surviving script name in its argument list and `/proc/self/exe` names the
   interpreter, not the script.
+* **Rename on the attached volume.** For an otherwise eligible move
+  within the writable Btrfs attachment, the [preflight](../scripts/kernel/Exchange.form)
+  rejects a destination longer than 2,047 bytes relative to `/persist` with
+  `ENAMETOOLONG`. This covers descendants before a directory move removes
+  any old name, including an empty victim directory. An existing target
+  with `RENAME_NOREPLACE` still gives `EEXIST` first. The
+  [Form law](../scripts/kernel/RenameFlow.form) checks the file and scan
+  decisions with stable origin queries and successful link and socket
+  eligibility checks. This does not reserve space or guarantee a commit.
 * **Atomic exchange.** `renameat2(RENAME_EXCHANGE)` swaps two existing
   [names](../scripts/kernel/test_exchange.py) in mutable RAM
   without following final symlinks. Other hard links and already open
@@ -286,16 +302,23 @@ program's output stream and can expose arguments; use public inputs only.
   parent must be writable. Ancestor exchanges give `EINVAL`. All replacement
   paths, including the terminating NUL, must fit in 4,096 bytes. The guest
   validates both subtrees and allocates all replacement names before it
-  removes either set of index entries. This is serialized within the guest,
-  not a persistent transaction. Sealed names and `/persist` are excluded.
-  Do not combine with `NOREPLACE`.
+  removes either set of index entries. Sealed names are excluded.
+  A live Btrfs `/persist` attachment also permits guest UID 0 to exchange
+  two names on that volume, including [populated directories](../scripts/xps/test_cow_dirswap.py).
+  Both names and all their descendants must be single-name volume inodes
+  with supported modes and sizes. The guest checks every proposed path
+  before removing any index entries. A path longer than 2,047 bytes relative
+  to `/persist` gives `ENAMETOOLONG`; crossing the mount gives `EXDEV`.
+  Data and ownership stay with the inodes. Exchange is serialized within the guest;
+  only a successful volume commit makes the change durable. Do not combine
+  with `NOREPLACE`.
 * **Unnamed files.** A writable `O_TMPFILE` open in an ordinary RAM
   directory requires owner write and search permission. The new regular
   file starts with zero links, a distinct inode and the requested permission
   bits filtered by the umask. Duplicates and forked descriptors share the
   offset. A shared mapping can outlive the last descriptor. See the
   [glibc tmpfile and lifetime test](../scripts/kernel/test_unnamed.py).
-  Protected directories, `/persist` and special mode bits are excluded.
+  Protected directories and special mode bits are excluded.
   Without `O_EXCL`, `linkat(fd, "", dirfd, name, AT_EMPTY_PATH)` can
   [publish the file](../scripts/kernel/test_temppublish.py) through any
   duplicate. A failed attempt leaves the initial link available. Further
@@ -303,10 +326,29 @@ program's output stream and can expose arguments; use public inputs only.
   last link does not restore the initial permission. `O_EXCL` prevents
   publication even after `F_SETFL`. A memfd is on a different filesystem
   (`EXDEV`). Closing an unnamed file does not reclaim arena pages.
+  On an active Linux-readable Btrfs `/persist` test volume, guest UID 0 can
+  instead create an unnamed file in the volume root or a writable,
+  searchable subdirectory. This consumes one non-reused namespace slot,
+  but no name or volume record until publication. Only one primary name
+  on that same attachment is supported, not extra hard links. Publication
+  rechecks the current parent, stable inode, grant and volume bounds.
+  A name collision leaves the grant intact. The usual commit limits still
+  apply: a successful `linkat` does not promise that a later snapshot fits.
+  The older two-bank volume does not support this operation.
 * **Mounts and process data.** Ordinary guests have a writable RAM
   root and read-only `/proc` (legacy IDs 1 and 2; unique IDs 0x80000001 and
   0x80000002). Root images started with `--root` add fixed identities for
   `/dev`, `/dev/shm`, `/run`, `/sys`, `/sys/fs/cgroup` and `/dev/pts`.
+  An active [Btrfs test volume](XPS-LINUX.md#persistence-on-a-disposable-second-namespace)
+  adds `/persist` as a child of the RAM root, device `0:25` (legacy ID 25,
+  unique ID `0x80000019`). It is not present on ordinary boots. `statx`,
+  `statmount`, `listmount`, `/proc/self/mounts` and `/proc/self/mountinfo`
+  distinguish this attachment from the root. Unnamed files and open files
+  that have lost their name retain the volume identity. `statfs` and
+  `fstatfs` report the **snapshot limits**, not host or device capacity:
+  up to 32 names and 512 sectors of 4 KiB. Only named regular files over
+  2,048 bytes charge sectors, rounded up per file. Both free counts stop
+  at zero. The separate 16 KiB metadata leaf can still fill first.
   [Topology](../scripts/kernel/test_apiprobe.py) and [path mutations](../scripts/kernel/test_apipaths.py)
   check `statx`, `statfs`, mount queries, `/proc/self/mountinfo`,
   cross-device refusals and mount root protection. This is not a general
@@ -464,8 +506,8 @@ subcommand.
 | [pipeCall](../scripts/kernel/Pipe.form) | `40 sendfile`, `275 splice`, `276 tee`, `278 vmsplice`, `293 pipe2` | `22 pipe` | Bounded pipes and named FIFO rings. Copied vectors, short transfers and same-ring exclusion; no page gifting or general socket splice. |
 | [flockCall](../scripts/kernel/Locks.form) | `73 flock` | — | Locks follow the open description. |
 | [statCall](../scripts/kernel/Stat.form) | `5 fstat`, `78 getdents`, `92 chown`, `93 fchown`, `94 lchown`, `132 utime`, `217 getdents64`, `235 utimes`, `260 fchownat`, `261 futimesat`, `262 newfstatat`, `267 readlinkat`, `280 utimensat`, `332 statx`, `439 faccessat2` | `4 stat`, `6 lstat`, `21 access`, `89 readlink`, `269 faccessat` | Includes time updates, link counts for regular files and symlinks, device identities and live regular-file /proc/self/fd targets. Ownership changes are restricted. |
-| [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `133 mknod`, `258 mkdirat`, `259 mknodat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only. Rename flags zero, NOREPLACE or EXCHANGE (mutable RAM only). mknod can create a regular file or FIFO, not a device. |
-| [links](../scripts/kernel/Links.form) | `86 link`, `188 setxattr`, `189 lsetxattr`, `190 fsetxattr`, `191 getxattr`, `192 lgetxattr`, `193 fgetxattr`, `194 listxattr`, `195 llistxattr`, `196 flistxattr`, `197 removexattr`, `198 lremovexattr`, `199 fremovexattr`, `265 linkat`, `266 symlinkat`, `463 setxattrat`, `464 getxattrat`, `465 listxattrat`, `466 removexattrat` | `88 symlink` | Hard links to mutable RAM files and symlinks; up to eight volatile user attributes across the guest, values up to 4096 bytes. |
+| [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `133 mknod`, `258 mkdirat`, `259 mknodat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only. Rename flags zero, NOREPLACE or EXCHANGE (mutable RAM or two eligible names on one attached Btrfs volume). mknod can create a regular file or FIFO, not a device. |
+| [links](../scripts/kernel/Links.form) | `86 link`, `188 setxattr`, `189 lsetxattr`, `190 fsetxattr`, `191 getxattr`, `192 lgetxattr`, `193 fgetxattr`, `194 listxattr`, `195 llistxattr`, `196 flistxattr`, `197 removexattr`, `198 lremovexattr`, `199 fremovexattr`, `265 linkat`, `266 symlinkat`, `463 setxattrat`, `464 getxattrat`, `465 listxattrat`, `466 removexattrat` | `88 symlink` | Hard links to mutable RAM files and symlinks; eight user attributes across the guest, values up to 4096 bytes. Volatile except for eligible [Btrfs children](XPS-LINUX.md#linux-readable-btrfs-volume). |
 | [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `162 sync`, `165 mount`, `166 umount2`, `187 readahead`, `221 fadvise64`, `277 sync_file_range`, `285 fallocate`, `295 preadv`, `296 pwritev`, `306 syncfs`, `310 process_vm_readv`, `311 process_vm_writev`, `326 copy_file_range`, `327 preadv2`, `328 pwritev2`, `429 move_mount`, `430 fsopen`, `431 fsconfig`, `432 fsmount`, `451 cachestat` | — | Resident file operations and advice. Raw boot only for API activation and bounded file binds. process_vm vectors are self-only, with up to 256 entries per vector list and an 8 KiB transfer budget. |
 | [memCall](../scripts/kernel/Memory.form) | `9 mmap`, `10 mprotect`, `11 munmap`, `25 mremap`, `26 msync`, `27 mincore`, `28 madvise`, `329 pkey_mprotect`, `462 mseal` | `12 brk` | Guest page tables and shared aliases. No writable executable mapping. pkey_mprotect supports only keys -1 and 0. Up to 32 protected intervals per mseal ledger. |
 | [pid](../scripts/kernel/Linux.form) | `39 getpid` | — | Guest process ID. |

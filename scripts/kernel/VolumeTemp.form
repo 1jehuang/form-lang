@@ -1,0 +1,275 @@
+import VolumeFlow
+
+# Stable kernel-owned names, one-based inode numbers and serialized lookups.
+# The mount root equals the seal; unlike leaf edits it is a valid parent.
+def vuCanonical (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat band : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (at name : V -> (V -> R) -> R) (inside : V -> V -> (V -> R) -> R)
+    (state root dir : V) (pass bad access : R) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let rights := read dir (lit 0x20) (fun (m : V) =>
+    eq (band m (lit 0xf0c0)) (lit 0x40c0) pass access);
+  let same := fun (p : V) => name p (fun (e : V) => eq e dir rights bad);
+  let within := fun (p : V) => inside root p (fun (ok : V) => eq ok one (same p) bad);
+  let named := read dir z (fun (p : V) => eq p z bad (within p));
+  let exact := fun (i : V) => at (sat i one) (fun (e : V) => eq e dir named bad);
+  let active := fun (first : V) => read dir (lit 0x28) (fun (i : V) => lt i first bad (exact i));
+  read state (lit 0x28) (fun (first : V) => eq first z bad (active first))
+
+def VuCanonical : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat band mem inside : V -> V -> V) (at name : V -> V)
+    (state root dir : V) (pass bad access : R) (P : R -> Prop),
+    (let z := lit 0x0;
+      let first := mem state (lit 0x28);
+      let i := mem dir (lit 0x28);
+      let p := mem dir z;
+      let mode := mem dir (lit 0x20);
+      let permitted := eq (band mode (lit 0xf0c0)) (lit 0x40c0) pass access;
+      let literal := eq (inside root p) (lit 0x1) (eq (name p) dir permitted bad) bad;
+      let stable := eq (at (sat i (lit 0x1))) dir (eq p z bad literal) bad;
+      P (eq first z bad (lt i first bad stable))) ->
+    P (vuCanonical V R lit eq lt sat band
+      (fun (a b : V) (k : V -> R) => k (mem a b))
+      (fun (a : V) (k : V -> R) => k (at a))
+      (fun (a : V) (k : V -> R) => k (name a))
+      (fun (a b : V) (k : V -> R) => k (inside a b)) state root dir pass bad access)
+
+theorem VuCanonicalChecked : VuCanonical := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat band mem inside : V -> V -> V) (at name : V -> V)
+    (state root dir : V) (pass bad access : R) (P : R -> Prop)
+    (holds : let z := lit 0x0;
+      let first := mem state (lit 0x28);
+      let i := mem dir (lit 0x28);
+      let p := mem dir z;
+      let mode := mem dir (lit 0x20);
+      let permitted := eq (band mode (lit 0xf0c0)) (lit 0x40c0) pass access;
+      let literal := eq (inside root p) (lit 0x1) (eq (name p) dir permitted bad) bad;
+      let stable := eq (at (sat i (lit 0x1))) dir (eq p z bad literal) bad;
+      P (eq first z bad (lt i first bad stable))) => holds
+
+# Reuse the exact live tagged-queue and guest-UID checks from volumeChild.
+def VuDirectory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at name : V -> (V -> R) -> R) (identity : (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (live state root dir : V) : R :=
+  let bad := ret (lit 0xffffffffffffffa1);
+  let canonical := vuCanonical V R lit eq lt sat band read64 at name inside state root dir
+    (ret (lit 0x0)) bad (ret (lit 0xfffffffffffffff3));
+  let select := fun (q : V) => voRoot V R lit eq read64 identity q canonical
+    (ret (lit 0xffffffffffffffff)) (ret (lit 0xfffffffffffffffb));
+  voMount V R lit eq plus read64 source dir live select bad
+
+# No issuance on a missing directory, a mount error, or a mode outside
+# 0100000..0100777. The exact masked mode and O_EXCL bit reach vuSlot.
+def vuFlags (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (home : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
+    (num dir flags mode : V) : R :=
+  let bad := ret (lit 0xffffffffffffffea);
+  let admit := fun (rc : V) => eq rc (lit 0x0) (issue num flags mode ret) (ret rc);
+  let upper := lt (lit 0x81ff) mode bad (home dir admit);
+  let regular := lt mode (lit 0x8000) bad upper;
+  eq (band flags (lit 0x410000)) (lit 0x410000) regular bad
+
+def VuFlags : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (home : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
+    (num dir flags mode rc : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (t f : R),
+      (E a b -> P t) -> (Not (E a b) -> P f) -> P (eq a b t f))
+    (less : forall (a b : V) (t f : R),
+      (L a b -> P t) -> (Not (L a b) -> P f) -> P (lt a b t f))
+    (test : forall (k : V -> R), P (k rc) -> P (home dir k))
+    (invalid : P (ret (lit 0xffffffffffffffea)))
+    (fail : Not (E rc (lit 0x0)) -> P (ret rc))
+    (granted : E (band flags (lit 0x410000)) (lit 0x410000) ->
+      Not (L mode (lit 0x8000)) -> Not (L (lit 0x81ff) mode) -> E rc (lit 0x0) ->
+      P (issue num flags mode ret)),
+    P (vuFlags V R lit ret eq lt band home issue num dir flags mode)
+
+theorem VuFlagsChecked : VuFlags := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (home : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
+    (num dir flags mode rc : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (compare : forall (a b : V) (t f : R),
+      (E a b -> P t) -> (Not (E a b) -> P f) -> P (eq a b t f))
+    (less : forall (a b : V) (t f : R),
+      (L a b -> P t) -> (Not (L a b) -> P f) -> P (lt a b t f))
+    (test : forall (k : V -> R), P (k rc) -> P (home dir k))
+    (invalid : P (ret (lit 0xffffffffffffffea)))
+    (fail : Not (E rc (lit 0x0)) -> P (ret rc))
+    (granted : E (band flags (lit 0x410000)) (lit 0x410000) ->
+      Not (L mode (lit 0x8000)) -> Not (L (lit 0x81ff) mode) -> E rc (lit 0x0) ->
+      P (issue num flags mode ret)) =>
+  let z := lit 0x0;
+  let mask := lit 0x410000;
+  let low := lit 0x8000;
+  let high := lit 0x81ff;
+  let bad := ret (lit 0xffffffffffffffea);
+  let create := issue num flags mode ret;
+  let admit := fun (v : V) => eq v z create (ret v);
+  let upper := lt high mode bad (home dir admit);
+  compare (band flags mask) mask (lt mode low bad upper) bad (fun (x : E (band flags mask) mask) =>
+    less mode low bad upper (fun (y : L mode low) => invalid) (fun (y : Not (L mode low)) =>
+      less high mode bad (home dir admit) (fun (q : L high mode) => invalid)
+        (fun (q : Not (L high mode)) => test admit (compare rc z create (ret rc)
+          (granted x y q) fail)))) (fun (x : Not (E (band flags mask) mask)) => invalid)
+
+def VuOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (home : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
+    (num dir flags mode : V) : R :=
+  vuFlags V R lit ret eq lt band home issue num dir flags mode
+
+# The ordinary anonymous allocator starts *above* 65536. Never delegate
+# a private namespace grant just because its inode validation failed.
+def vuOrigin (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat : V -> V -> V) (read : V -> V -> (V -> R) -> R)
+    (at : V -> (V -> R) -> R) (state node info : V) (go ram cross : R) : R :=
+  let z := lit 0x0;
+  let offset := lit 0x38;
+  let unique := read info offset (fun (links : V) => eq links z go cross);
+  let owned := read node offset (fun (actual : V) => eq actual info unique cross);
+  let exact := fun (i : V) => at (sat i (lit 0x1)) (fun (p : V) => eq p node owned cross);
+  let active := fun (i : V) => read state (lit 0x28) (fun (seal : V) => lt seal i (exact i) cross);
+  let localNode := read node (lit 0x28) (fun (i : V) => lt (lit 0x10000) i ram (active i));
+  read info z (fun (tag : V) => eq tag (lit 0x80) localNode ram)
+
+def VuOrigin : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat mem : V -> V -> V) (at : V -> V)
+    (state node info : V) (go ram cross : R) (P : R -> Prop),
+    (let z := lit 0x0;
+      let i := mem node (lit 0x28);
+      let grant := eq (mem info (lit 0x38)) z go cross;
+      let owned := eq (mem node (lit 0x38)) info grant cross;
+      let exact := eq (at (sat i (lit 0x1))) node owned cross;
+      let child := lt (mem state (lit 0x28)) i exact cross;
+      P (eq (mem info z) (lit 0x80) (lt (lit 0x10000) i ram child) ram)) ->
+    P (vuOrigin V R lit eq lt sat
+      (fun (a b : V) (k : V -> R) => k (mem a b))
+      (fun (a : V) (k : V -> R) => k (at a)) state node info go ram cross)
+
+theorem VuOriginChecked : VuOrigin := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (sat mem : V -> V -> V) (at : V -> V)
+    (state node info : V) (go ram cross : R) (P : R -> Prop)
+    (holds : let z := lit 0x0;
+      let i := mem node (lit 0x28);
+      let grant := eq (mem info (lit 0x38)) z go cross;
+      let owned := eq (mem node (lit 0x38)) info grant cross;
+      let exact := eq (at (sat i (lit 0x1))) node owned cross;
+      let child := lt (mem state (lit 0x28)) i exact cross;
+      P (eq (mem info z) (lit 0x80) (lt (lit 0x10000) i ram child) ram)) => holds
+
+def vuRegular (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (node mode : V) (valid bad large : R) : R :=
+  let z := lit 0x0;
+  let fits := fun (cap size : V) => lt cap size bad (lt (lit 0x200000) size large valid);
+  let buffer := fun (cap : V) => eq cap z bad (lt (lit 0x4000000) cap bad
+    (read node (lit 0x10) (fits cap)));
+  let data := read node (lit 0x8) (fun (p : V) => eq p z bad (read node (lit 0x18) buffer));
+  let regular := lt mode (lit 0x8000) bad (lt (lit 0x81ff) mode bad data);
+  read node (lit 0x20) (fun (actual : V) => eq actual mode regular bad)
+
+def VuRegular : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mem : V -> V -> V) (node mode : V) (valid bad large : R) (P : R -> Prop),
+    (let z := lit 0x0;
+      let size := mem node (lit 0x10);
+      let cap := mem node (lit 0x18);
+      let fit := lt cap size bad (lt (lit 0x200000) size large valid);
+      let space := eq cap z bad (lt (lit 0x4000000) cap bad fit);
+      let data := eq (mem node (lit 0x8)) z bad space;
+      let range := lt mode (lit 0x8000) bad (lt (lit 0x81ff) mode bad data);
+      P (eq (mem node (lit 0x20)) mode range bad)) ->
+    P (vuRegular V R lit eq lt (fun (a b : V) (k : V -> R) => k (mem a b))
+      node mode valid bad large)
+
+theorem VuRegularChecked : VuRegular := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mem : V -> V -> V) (node mode : V) (valid bad large : R) (P : R -> Prop)
+    (holds : let z := lit 0x0;
+      let size := mem node (lit 0x10);
+      let cap := mem node (lit 0x18);
+      let fit := lt cap size bad (lt (lit 0x200000) size large valid);
+      let space := eq cap z bad (lt (lit 0x4000000) cap bad fit);
+      let data := eq (mem node (lit 0x8)) z bad space;
+      let range := lt mode (lit 0x8000) bad (lt (lit 0x81ff) mode bad data);
+      P (eq (mem node (lit 0x20)) mode range bad)) => holds
+
+# Only the exact destination is ever published. Parent scratch holds a
+# terminated literal prefix. Preserve every vuDir and vuLabel error.
+def vuTarget (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (put : V -> V -> V -> R -> R)
+    (name : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (len : V -> (V -> R) -> R) (up path : V -> V -> (V -> R) -> R)
+    (home : V -> (V -> R) -> R) (publish : V -> V -> (V -> R) -> R)
+    (scratch dst node : V) : R :=
+  let z := lit 0x0;
+  let cross := ret (lit 0xffffffffffffffee);
+  let missing := ret (lit 0xfffffffffffffffe);
+  let release := fun (rc : V) => eq rc z (publish dst node ret) (ret rc);
+  let found := fun (p : V) => eq p z missing (home p release);
+  let lookup := name scratch found;
+  let prefix := fun (n : V) => copy scratch dst n (fun (ignored : V) =>
+    put (plus scratch n) z z lookup);
+  let sized := fun (n : V) => lt (lit cawAbsolute) n (ret (lit 0xffffffffffffffdc)) (up dst n prefix);
+  len dst (fun (n : V) => path dst n (fun (ok : V) => eq ok (lit 0x1) (sized n) cross))
+
+def VuTarget : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (put : V -> V -> V -> R -> R)
+    (name : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (len : V -> (V -> R) -> R) (up path : V -> V -> (V -> R) -> R)
+    (home : V -> (V -> R) -> R) (publish : V -> V -> (V -> R) -> R)
+    (scratch dst node : V) (P : R -> Prop),
+    (let z := lit 0x0;
+      let emit := publish dst node ret;
+      let select := fun (rc : V) => eq rc z emit (ret rc);
+      let resolve := name scratch (fun (dir : V) => eq dir z (ret (lit 0xfffffffffffffffe))
+        (home dir select));
+      let parent := fun (n : V) => up dst n (fun (cut : V) =>
+        copy scratch dst cut (fun (v : V) => put (plus scratch cut) z z resolve));
+      let guard := fun (n : V) => lt (lit 0x808) n (ret (lit 0xffffffffffffffdc)) (parent n);
+      P (len dst (fun (n : V) => path dst n (fun (v : V) =>
+        eq v (lit 0x1) (guard n) (ret (lit 0xffffffffffffffee)))))) ->
+    P (vuTarget V R lit ret eq lt plus put name copy len up path home publish scratch dst node)
+
+theorem VuTargetChecked : VuTarget := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (put : V -> V -> V -> R -> R)
+    (name : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (len : V -> (V -> R) -> R) (up path : V -> V -> (V -> R) -> R)
+    (home : V -> (V -> R) -> R) (publish : V -> V -> (V -> R) -> R)
+    (scratch dst node : V) (P : R -> Prop)
+    (holds : let z := lit 0x0;
+      let emit := publish dst node ret;
+      let select := fun (rc : V) => eq rc z emit (ret rc);
+      let resolve := name scratch (fun (dir : V) => eq dir z (ret (lit 0xfffffffffffffffe))
+        (home dir select));
+      let parent := fun (n : V) => up dst n (fun (cut : V) =>
+        copy scratch dst cut (fun (v : V) => put (plus scratch cut) z z resolve));
+      let guard := fun (n : V) => lt (lit 0x808) n (ret (lit 0xffffffffffffffdc)) (parent n);
+      P (len dst (fun (n : V) => path dst n (fun (v : V) =>
+        eq v (lit 0x1) (guard n) (ret (lit 0xffffffffffffffee)))))) => holds
+
+def VuBind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at name : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (len : V -> (V -> R) -> R) (up path : V -> V -> (V -> R) -> R)
+    (home : V -> (V -> R) -> R) (publish : V -> V -> (V -> R) -> R)
+    (state scratch dst node mode info : V) : R :=
+  let target := vuTarget V R lit ret eq lt plus write8 name copy len up path home publish scratch dst node;
+  let regular := vuRegular V R lit eq lt read64 node mode target
+    (ret (lit 0xffffffffffffffa1)) (ret (lit 0xffffffffffffffe5));
+  vuOrigin V R lit eq lt sat read64 at state node info regular (ret (lit 0x1))
+    (ret (lit 0xffffffffffffffee))

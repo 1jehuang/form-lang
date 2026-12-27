@@ -179,9 +179,9 @@ return 0
 end
 
 # ctHead already required strictly ordered, tightly packed keys. Take
-# one inode and its reference, and exactly one extent iff data
-# is due. Directory i_size is checked separately against its children.
-proc ciFile p r j
+# one inode, its reference, any attributes and one extent iff data is
+# due. Directory i_size is checked separately against its children.
+proc ciFile p r j b row
 local id q gen size x mode span bytes
 x = j * 25
 x = x + p
@@ -233,6 +233,8 @@ j = j + 1
 x = call ciRef p r j
 if x != 1 goto bad
 j = j + 1
+j = call ciAttrs p r j b row
+if j == 0 goto bad
 if size == 0 goto done
 if 2048 < size goto regular
 span = size + 21
@@ -392,13 +394,13 @@ done:
 return 1
 end
 
-# 256, outside the path domain, distinguishes refusal from exact fit.
+# 2048, outside the path domain, distinguishes refusal from exact fit.
 proc ciRoom room n
 if room < n goto bad
 room = room - n
 return room
 bad:
-return 256
+return 2048
 end
 
 # Build backwards in one private slot. The walk includes the child;
@@ -407,13 +409,13 @@ proc ciPath b r dst
 local q left room n name id
 q = r
 left = load64 b 0
-room = 255
+room = 2047
 scan:
 if left == 0 goto bad
 left = left - 1
 n = load64 q 8
 room = call ciRoom room n
-if room == 256 goto bad
+if room == 2048 goto bad
 dst = dst - n
 name = load64 q 0
 call ciCopy dst name n
@@ -427,7 +429,7 @@ q = call ciOwner b id
 if q == 0 goto bad
 goto scan
 done:
-n = 255 - room
+n = 2047 - room
 store64 r dst 112
 store64 r n 120
 return 1
@@ -435,7 +437,7 @@ bad:
 return 0
 end
 
-# b = g+0x42000. Slots occupy [g+0x46000, g+0x47000), in this
+# b = g+0x42000. Slots occupy [g+0x46000, g+0x56000), in this
 # graph's half of the arena, disjoint from rows and transaction scratch.
 proc ciPaths p b root
 local r n x dst id q
@@ -443,7 +445,7 @@ x = call ciSize b 256 root
 if x != 1 goto bad
 n = load64 b 0
 r = b + 128
-dst = b + 0x4100
+dst = b + 0x4800
 scan:
 if n == 0 goto done
 x = call ciPair p r
@@ -459,7 +461,7 @@ if x != 1 goto bad
 step:
 n = n - 1
 r = r + 128
-dst = dst + 256
+dst = dst + 2048
 goto scan
 done:
 return 1
@@ -471,7 +473,7 @@ proc ciRead p b
 local total gen root x n r j pairs
 total = load32 p 96
 if total < 2 goto bad
-if 82 < total goto bad
+if 170 < total goto bad
 gen = load64 p 80
 if gen == 0 goto bad
 root = call ctItem p 0 256 1 0 160
@@ -488,6 +490,7 @@ x = load64 r 0
 if x != 0 goto bad
 x = load32 r 8
 if x != 0x2e2e0002 goto bad
+store64 b 0 8
 n = 0
 j = 2
 pairs = 0
@@ -500,11 +503,11 @@ x = load8 x 109
 if x == 84 goto entry
 if x == 96 goto entry
 if x != 1 goto bad
-if n == 16 goto bad
+if n == 32 goto bad
 n = n + 1
 r = n << 7
 r = b + r
-j = call ciFile p r j
+j = call ciFile p r j b n
 if j == 0 goto bad
 goto scan
 entry:

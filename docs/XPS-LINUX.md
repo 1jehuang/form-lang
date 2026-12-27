@@ -548,16 +548,24 @@ qualify another controller, sector size or physical disk.
 Run `python3 -B scripts/xps/test_cow_media.py` as an ordinary user. The
 harness formats only an exclusively created 128 MiB regular file in a
 private directory. It needs user namespaces, `mkfs.btrfs` and a Linux guest
-with `btrfs check`, `mount`, `stat` and `sha256sum`. Both volume suites also use
-the installed `sqlite3` executable in the guest. The test never accepts a disk
-path. Do not put its identification page on any existing filesystem.
+with `btrfs check`, `mount`, `getfattr`, `setfattr`, `stat` and `sha256sum`.
+Both suites use the installed `sqlite3` executable in the guest. The [home project
+test](../scripts/xps/cow_project.py) also needs the installed `git`
+executable in its guests. The five libc probes need `/usr/bin/cc` and
+Linux headers with `statmount` by descriptor. Their executables run only
+in the guests. The test never accepts a disk path. Do not put its
+identification page on any existing filesystem.
 
 * This is a second namespace with a fixed single-device layout, 4 KiB
   sectors, 16 KiB leaves, CRC32C and duplicate metadata. The tree below
-  `/persist` holds up to 16 entries in total, counting nested directories,
+  `/persist` holds up to 32 entries in total, counting nested directories,
   regular files and symbolic links. Paths relative to that directory are
-  at most 255 bytes. A link needs a nonempty target of at most 2,048
-  bytes without NUL and mode 0777. Regular files through 2,048 bytes
+  at most 2,047 bytes including internal slashes, with a limit of 255 bytes
+  per component. The [arena proof](../scripts/kernel/CowArenaBounds.form)
+  checks 32 disjoint 2 KiB slots, the nine-byte prefix used for restore,
+  the extra NUL counted for subtree moves and the record size bounds.
+  A link needs a nonempty target of at most 2,048 bytes without NUL and
+  mode 0777. Regular files through 2,048 bytes
   are inline; larger ones through 2 MiB use one uncompressed,
   sector-rounded extent per file. All these extents together form one
   contiguous run of at most 2 MiB in inode order, with zero EOF padding.
@@ -567,9 +575,20 @@ path. Do not put its identification page on any existing filesystem.
   carry them separately from the two nanoseconds fields. Form clears both
   ID slots before installing timestamps. Neither the monitor volume nor the
   older two-bank format accepts IDs in those slots.
-  Names, indexes, backreferences, inodes and **inline** payloads must fit
-  in one 16 KiB leaf. No hard links, extended attributes or arbitrary
-  Linux images are supported on this writable volume.
+  Names, indexes, backreferences, inodes, attributes and **inline**
+  payloads must fit in one 16 KiB leaf. This is not a general Btrfs
+  implementation. It does not support hard links or arbitrary Linux images.
+* The [attribute writer](../scripts/kernel/CowEmit.form) saves `user.*` names
+  on named regular files and directories **below** `/persist`. The guest has
+  eight slots in total, not eight per inode. A name is 6–255 bytes with a
+  nonempty suffix; its value is 0–4,096 arbitrary bytes. Each attribute
+  needs its own key, ordered by name hash on that inode. Hash collisions
+  on one inode are rejected rather than dropping one of the values.
+  The [reader](../scripts/kernel/CowLoad.form) checks the packed item and
+  records the row and key positions. After restoring the tree, it rechecks
+  the item, type and full path before installing the value on the live node.
+  This does not persist attributes of the root or symbolic links, ACLs or
+  security labels.
 * The [writer](../scripts/kernel/CowCommit.form) validates the old graph,
   places four new leaves (root, extent, filesystem and free space) away
   from live blocks and writes both stripes. Allocating, replacing or
@@ -592,6 +611,68 @@ path. Do not put its identification page on any existing filesystem.
   unlink the reply and update the marker. Another Linux VM checks the
   resulting generation read-only. Neither the payload nor the reply may
   occur in the recovery archive.
+* The [mount probe](../scripts/xps/cow_mount.c) checks that the attached
+  volume appears once as `form-persist` on `/persist`, device `0:25`. It
+  compares path and descriptor metadata, mount lists in both directions
+  and the `/proc` views. `RESOLVE_NO_XDEV` must reject crossing into or
+  out of the volume but allow opening its marker from inside. Writing
+  4,097 bytes charges two data sectors. Unlinking the file restores those
+  sectors without changing the open descriptor’s device. A second
+  [probe](../scripts/xps/cow_dirswap.c) tries exchanging a directory
+  with its descendant and a swap that would produce a 2,048-byte relative
+  path. It checks both refusals leave the tree intact, then repeats the
+  swap at 2,047 bytes. An open directory descriptor must still find the
+  original children. The harness exits nonzero and requires the entire
+  test image to be unchanged.
+* A separate [rename client](../scripts/xps/cow_rename.c) tries moving a
+  file and replacing an empty directory with a populated one. A 2,048-byte
+  relative destination, including a renamed child, must fail before
+  detaching either inode. The client checks both names, their contents,
+  and an open directory descriptor. Both moves at exactly 2,047 bytes must
+  succeed under seven nested directories with 255-byte names. After
+  commit, a cold Form guest must read the marker and both files, and Linux
+  must confirm the [twelve-entry inventory](../scripts/xps/cow_tree.py).
+  A longer path on RAM is not subject to this volume limit.
+* The [attribute client](../scripts/xps/cow_attrs.c) sets empty and binary
+  values on a file, moves it out of its parent directory and reads it via
+  the still-open descriptor. It sets attributes on both the file and directory.
+  A second commit replaces two values and removes the empty one. After
+  **each** commit the harness checks the leaf, a cold Form boot without the
+  test values in its input archive, and a [read-only Linux guest](../scripts/xps/cow_attrs_linux.py)
+  using `getfattr`. The cold read must leave the entire disk unchanged.
+  A second run starts from a fresh marker and lets a Linux guest create the
+  directory, file and all four attributes with `setfattr`. Form must read
+  those values, replace two and remove the empty one. Linux then checks
+  the full result on a read-only snapshot.
+* The [catalog test](../scripts/xps/test_cow_media.py) starts with the
+  Linux marker and adds 31 files. This fills all 32 entries and uses 162
+  keys without attributes (two for the root and five per file). The
+  [workspace proof](../scripts/kernel/CowArenaBounds.form) allows eight
+  additional attribute keys, for 170 in total. A new Form boot
+  reads every value, then replaces the last file. Linux checks the result.
+  Adding a 33rd entry must fail without changing the saved image. Even
+  32 entries need not fit if their names or inline bodies are too large.
+* A separate capacity test uses all eight attribute slots on the marker.
+  It first saves a 4,096-byte binary value with a 255-byte name. It then
+  replaces that value with 33 bytes and adds 31 nonempty files, reaching
+  170 keys. These are **different** generations because all the items must
+  fit in one leaf. Both require a cold Form read and a Linux check. A ninth
+  attribute or a 4,097-byte replacement must fail with `ENOSPC` and leave
+  the previous values intact.
+* The project test boots a disposable systemd root twice. A service creates
+  a guest-only `/home/guest` link to `/persist/project`, initializes an
+  offline Git repository there and commits a fresh note. A read-only Linux
+  guest checks the filesystem, Git objects, index, branch and file bytes.
+  The second Form boot must reopen that commit without the expected note
+  or commit ID in its root and leave the volume unchanged. This exercises
+  one small worktree, not arbitrary home directories or a writable root.
+* A [small libc client](../scripts/xps/cow_tmpfile.c) runs inside each guest
+  on separate copies of the same fresh filesystem. It writes an unnamed
+  file, gets `EEXIST` for the marker name, retries under a vacant name and
+  checks the inode, mode, contents and link count. It closes a second,
+  exclusive temporary file without publishing it. Neither the client nor
+  the challenge is supplied to the cold Form reader. Linux must check and
+  mount the committed image and find only the marker and the new report.
 * The nested test starts with a Linux-created tree in which an inode sorts
   before its parent. Two directories have children with the same name.
   Form must write through a symbolic link, remove entries, and create a
@@ -611,6 +692,18 @@ path. Do not put its identification page on any existing filesystem.
   entire inventory. A cold Form guest must recover the new IDs and file
   digest with no replacement data or expected hash in its archive.
   These checks do not establish permission enforcement or a writable root.
+* The [exchange test](../scripts/xps/test_cow_media.py) uses GNU `mv`
+  with `--exchange --no-copy -T` to swap that full file and a short file
+  in another directory on the same volume. Both owners and both hashes
+  must follow the files. The unchanged symlink chain must resolve to the
+  short file now at its target. A cold Form guest checks those results
+  before a separate Linux guest checks the complete read-only inventory.
+  Next the guest uses the same command to swap `profile/cache` and
+  `run/session`, each containing a file named `value`. A relative link
+  moves with its directory. The cold Form reader must follow it to the
+  full file and check both owners and file digests. Linux checks the
+  [entire 14-entry tree](../scripts/xps/cow_tree.py). These namespace
+  changes are serialized and become durable only after commit.
 * Through the new link, the test writes 8,251 bytes.
   Linux writes back a 16,575-byte file using only the two files on
   disk. Form must read the Linux result and grow it to 128 KiB alongside
@@ -650,8 +743,8 @@ than 320 windows. The [input ledger](../scripts/kernel/machine/BindRetain.form)
 keeps each path separately, including paths with identical contents. It
 can reuse a retained payload only after an equal-length byte-for-byte
 comparison with an earlier entry. All paths are reread after checking;
-there is no digest-only shortcut. The limits remain 4,096 entries and a
-96 MiB byte arena. This assumes private staging, a trusted compiler and a
+there is no digest-only shortcut. The limits are 4,096 entries and a
+128 MiB byte arena. This assumes private staging, a trusted compiler and a
 stable filesystem during each check, not protection against a hostile host.
 
 The [stack receipts](../scripts/kernel/machine/StackSpelling.form) name
@@ -662,18 +755,37 @@ arbitrary node generated. This avoids repeating all five fields in the
 [emitted terms](../scripts/kernel/machine/BindRates.form) without raising
 the proof job size limit or dropping a proof.
 
+The [loaded-image proof](../scripts/kernel/machine/BindLoaded.form) checks
+all 5,024 read-only bytes in this build. After a 51-byte prefix it splits
+the remaining copy into two adjacent ranges of 2,486 and 2,487 bytes.
+The [instruction grammar](../scripts/kernel/access/Grammar.awk) names the
+suffix at adjacent calls within a page so that its remaining instruction
+count can be checked separately. Form still checks the complete quoted
+page and its frame boundaries. Neither split raises the checker limits.
+
 The [Binder review](../scripts/kernel/machine/BindReview.form) submits 21
 separate Form roots. Together their signatures and proof applications must
-cover all 327 laws in the [link profile](../scripts/kernel/machine/LinkProfile.form),
+cover all 328 laws in the [link profile](../scripts/kernel/machine/LinkProfile.form),
 each at its declared type. The [coverage test](../scripts/kernel/test_linked_bytes.py)
 checks both inventories, including the packing, retention and byte-sharing
-laws. Splitting the checks is not permission to omit a law.
+laws. The [cell spelling proof](../scripts/kernel/machine/BoundRows.form)
+checks the 23 short byte names against explicit byte constants. Changing
+a name’s value must fail even if a generated cell happens not to use it.
+Splitting the checks is not permission to omit a law.
+[Plain proof panels](../scripts/kernel/machine/BindPublish.form) prefer
+an early cut at a charged boundary only after 128 rows, except for
+the special first panel. This reduces fragmentation without changing
+the 144-row or 320-panel limits or the byte limits for either proof.
 
 Before exiting boot services, the loader checks both allocations against
-that attempt's UEFI 2.11 x64 memory map. Every 4 KiB page in the 2 MiB
-supervisor window and the separate 192 MiB arena must appear exactly once
-as non-runtime loader data. Split or unordered descriptors are fine. A
-stale key requires a fresh map **and** a fresh coverage check. The Form
+that attempt's UEFI 2.11 x64 memory map. The 3 MiB supervisor window
+[1 MiB, 4 MiB) includes zero-initialized storage, not just the ELF file
+contents. Its 768 pages and the separate 192 MiB arena's 49,152 pages
+must each appear exactly once as non-runtime loader data. The Form
+[map laws](../scripts/kernel/EfiMapPlan.form) check the disjoint ranges
+of marks, the erase length and the initial count of 49,920. Split or
+unordered descriptors are fine. A stale key requires a fresh map **and**
+a fresh coverage check. The Form
 loop rule requires no missing pages and no unconsumed map bytes on success.
 This cross-checks the firmware's account. It cannot prove firmware honesty,
 physical isolation, or that no device can still access the memory.

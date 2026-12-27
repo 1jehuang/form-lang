@@ -13,10 +13,10 @@ else:
 # Match the checked EfiLoad low reservation. The separate 192 MiB high
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
-LOW_BYTES = 512 * 4096
-PROFILE = 'e4feb60a8e9f7c5a3549e6a29a489738f1b715b865c93c5bad1088396f70c067'
+LOW_BYTES = 768 * 4096
+PROFILE = 'b11727c52d34ff8285472182d8cdf38e80a736e6f427befac9b413818d0664ea'
 # Reviewed mathematical interface, not derived from the file being admitted.
-APPROVAL = '556b4bb3c75fd6e834cf0a88310029164e2982ed8ddf6f07f010a5c035f04043'
+APPROVAL = '76341272459ef6bce1aa04b756c50e382c734992d7f70863a6af87436ae190df'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvGrant', 'NvController', 'RootGpt', 'BtMap', 'BtCatalog', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
            'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
@@ -55,7 +55,7 @@ LINKED = 7278
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
 WORK = {
-    'EfiProfile': '3095b8479843e42be23bd03f90453365da067e8ac769a6c0f46d9abc873d52dc',
+    'EfiProfile': '7a3c40aea9c98523668ff537de6769beb220fd5cbc1ea2a31a45ca8f47ad513b',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',
@@ -325,7 +325,7 @@ def runtime_observer(root, work):
 
 
 def supervisor(pkg):
-    """Materialize exactly the normal builder's low 2 MiB supervisor, including zero BSS."""
+    """Materialize exactly the normal builder's low 3 MiB supervisor, including zero BSS."""
     path = pkg / 'form-kernel.elf'
     image = path.read_bytes()
     boundaries = tuple(map(int, run(pkg, pkg / 'seal', data=image).split()))

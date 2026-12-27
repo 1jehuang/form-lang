@@ -1,4 +1,5 @@
 import VolumeIds
+import CowArena
 def PcuSpan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -7,6 +8,7 @@ def PcuSpan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (len size : V) : R :=
   ret (plus (plus len (lit 0x41)) size)
 
+# CawLayout checks the fixed prefix and overhead additions and all three maxima.
 # Parameterized by the body and row bounds. Each instantiation assumes
 # unsigned addition respects the two indicated ranges.
 def CuSpanBound (payloadMax rowMax : W64) : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -15,9 +17,9 @@ def CuSpanBound (payloadMax rowMax : W64) : Prop := forall (V R : Type1) (lit : 
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (len size : V) (Fits : V -> W64 -> Prop) (P : R -> Prop)
-    (nameBound : Fits len 0xff) (bodyBound : Fits size payloadMax) (fixed : Fits (lit 0x41) 0x41)
-    (header : forall (x y : V), Fits x 0xff -> Fits y 0x41 -> Fits (plus x y) 0x140)
-    (payload : forall (x y : V), Fits x 0x140 -> Fits y payloadMax -> Fits (plus x y) rowMax)
+    (nameBound : Fits len cawBudget) (bodyBound : Fits size payloadMax) (fixed : Fits (lit 0x41) 0x41)
+    (header : forall (x y : V), Fits x cawBudget -> Fits y 0x41 -> Fits (plus x y) cawHeader)
+    (payload : forall (x y : V), Fits x cawHeader -> Fits y payloadMax -> Fits (plus x y) rowMax)
     (accept : forall (x : V), Fits x rowMax -> P (ret x)),
   P (PcuSpan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 len size)
 
@@ -27,22 +29,22 @@ theorem cuBoundChecked (payloadMax rowMax : W64) : CuSpanBound payloadMax rowMax
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (len size : V) (Fits : V -> W64 -> Prop) (P : R -> Prop)
-    (nameBound : Fits len 0xff) (bodyBound : Fits size payloadMax) (fixed : Fits (lit 0x41) 0x41)
-    (header : forall (x y : V), Fits x 0xff -> Fits y 0x41 -> Fits (plus x y) 0x140)
-    (payload : forall (x y : V), Fits x 0x140 -> Fits y payloadMax -> Fits (plus x y) rowMax)
+    (nameBound : Fits len cawBudget) (bodyBound : Fits size payloadMax) (fixed : Fits (lit 0x41) 0x41)
+    (header : forall (x y : V), Fits x cawBudget -> Fits y 0x41 -> Fits (plus x y) cawHeader)
+    (payload : forall (x y : V), Fits x cawHeader -> Fits y payloadMax -> Fits (plus x y) rowMax)
     (accept : forall (x : V), Fits x rowMax -> P (ret x)) =>
   accept (plus (plus len (lit 0x41)) size) (payload (plus len (lit 0x41)) size (header len (lit 0x41) nameBound fixed) bodyBound)
 
-# An inline file fits 2,368 bytes. Keep the earlier 128 KiB case, and
+# An inline file fits 4,160 bytes. Keep the earlier 128 KiB case, and
 # specialize the same plan to a full single-file regular run.
-def CuSizeLaw : Prop := CuSpanBound 0x800 0x940
-theorem CuSizeChecked : CuSizeLaw := cuBoundChecked 0x800 0x940
+def CuSizeLaw : Prop := CuSpanBound 0x800 0x1040
+theorem CuSizeChecked : CuSizeLaw := cuBoundChecked 0x800 0x1040
 
-def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x20140
-theorem CuRunSizeChecked : CuRunSizeLaw := cuBoundChecked 0x20000 0x20140
+def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x20840
+theorem CuRunSizeChecked : CuRunSizeLaw := cuBoundChecked 0x20000 0x20840
 
-def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x200140
-theorem CuFileSizeChecked : CuFileSizeLaw := cuBoundChecked 0x200000 0x200140
+def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x200840
+theorem CuFileSizeChecked : CuFileSizeLaw := cuBoundChecked 0x200000 0x200840
 
 def PcuShape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -100,7 +102,7 @@ def PcuWrite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     read64 r (lit 0x78) (fun (len1 : V) =>
     lt len1 (lit 0x1)
     (ret (lit 0x0))
-    (lt (lit 0xff) len1
+    (lt (lit cawBudget) len1
     (ret (lit 0x0))
     (ccuBase name0 len1 (fun (ok4 : V) =>
     eq ok4 (lit 0x0) (ret (lit 0x0))
@@ -138,7 +140,7 @@ def PcuExport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jagain : V -> V -> V -> V -> R)
     (b data : V) : R :=
   read64 b (lit 0x0) (fun (left0 : V) =>
-    lt (lit 0x10) left0
+    lt (lit cawRows) left0
     (ret (lit 0x0))
     (write64 data (lit 0x0) (lit 0x31564d524f46) (
     jagain data left0 (plus b (lit 0x80)) (lit 0x8))))
@@ -242,7 +244,7 @@ def PcuDecode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 h (lit 0x0) (fun (len0 : V) =>
     lt len0 (lit 0xa)
     (ret (lit 0x0))
-    (lt (lit 0x108) len0
+    (lt (lit cawAbsolute) len0
     (ret (lit 0x0))
     (read64 h (lit 0x8) (fun (mode4 : V) =>
     read64 h (lit 0x10) (fun (size5 : V) =>
@@ -400,12 +402,12 @@ def PcuImport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (ret (lit 0x0))
     (read64 data (lit 0x0) (fun (v2 : V) =>
     eq v2 (lit 0x31564d524f46)
-    (read64 (plus g (lit 0x42000)) (lit 0x0) (fun (v5 : V) =>
-    lt (lit 0x10) v5
+    (read64 (plus g (lit cawOld)) (lit 0x0) (fun (v5 : V) =>
+    lt (lit cawRows) v5
     (ret (lit 0x0))
-    (write64 (plus g (lit 0x43000)) (lit 0x0) (lit 0x0) (
-    ckZero (plus g (lit 0x45000)) (lit 0x80) (fun (ignored10 : V) =>
-    jagain (plus g (lit 0x42000)) (plus g (lit 0x43000)) (plus g (lit 0x45000)) (plus data (lit 0x8)) (sat n (lit 0x8)))))))
+    (write64 (plus g (lit cawNew)) (lit 0x0) (lit 0x0) (
+    ckZero (plus g (lit cawSlot)) (lit 0x80) (fun (ignored10 : V) =>
+    jagain (plus g (lit cawOld)) (plus g (lit cawNew)) (plus g (lit cawSlot)) (plus data (lit 0x8)) (sat n (lit 0x8)))))))
     (ret (lit 0x0)))))
 
 def JcuImport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -427,7 +429,7 @@ def JcuImport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (cctZero h (lit 0x38) (fun (v29 : V) =>
     eq v29 (lit 0x1) (ccuLink b (fun (ok : V) => ret ok)) (ret (lit 0x0))))
     (read64 b (lit 0x0) (fun (v16 : V) =>
-    lt v16 (lit 0x10)
+    lt v16 (lit cawRows)
     (ccuDecode h left r (fun (span18 : V) =>
     eq span18 (lit 0x0)
     (ret (lit 0x0))

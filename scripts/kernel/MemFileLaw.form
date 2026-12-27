@@ -321,6 +321,7 @@ def LTDS : Prop :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (side : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (openVolume : V -> V -> V -> V -> (V -> R) -> R)
     (persist state num dir flags mode : V) (bits path zone seal volume mask : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
@@ -338,10 +339,15 @@ def LTDS : Prop :=
       E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
       E zone (lit 0x0) -> E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
       S (issue num flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
+        (fun (rc : V) => ret rc)))
+    (onVolume : (E dir (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf000)) (lit 0x4000) ->
+      E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
+      E zone (lit 0x0) -> E seal (lit 0x0) -> (E volume (lit 0x0) -> MFVoid) -> E (band mode (lit 0xe00)) (lit 0x0) ->
+      S (openVolume num dir flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
         (fun (rc : V) => ret rc))),
     S (PMT V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      side issue inside reserved persist state num dir flags mode)
+      side issue inside reserved openVolume persist state num dir flags mode)
 
 theorem TempDirectory : LTDS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -351,6 +357,7 @@ theorem TempDirectory : LTDS :=
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (side : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (openVolume : V -> V -> V -> V -> (V -> R) -> R)
     (persist state num dir flags mode : V) (bits path zone seal volume mask : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
@@ -368,6 +375,11 @@ theorem TempDirectory : LTDS :=
       E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
       E zone (lit 0x0) -> E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
       S (issue num flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
+        (fun (rc : V) => ret rc)))
+    (onVolume : (E dir (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf000)) (lit 0x4000) ->
+      E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
+      E zone (lit 0x0) -> E seal (lit 0x0) -> (E volume (lit 0x0) -> MFVoid) -> E (band mode (lit 0xe00)) (lit 0x0) ->
+      S (openVolume num dir flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
         (fun (rc : V) => ret rc))) =>
     let z := lit 0x0;
     let kind := lit 0x4000;
@@ -377,11 +389,11 @@ theorem TempDirectory : LTDS :=
     let refuse := ret (wrap z (lit 0xd));
     let skip := ret (wrap z (lit 0x5f));
     let special := band mode (lit 0xe00);
-    let final := fun (m : V) => issue num flags
-      (bor (band (band mode (lit 0x1ff)) (bxor m (lit 0x1ff))) (lit 0x8000)) (fun (rc : V) => ret rc);
-    let create := read64 state (lit 0x20) final;
-    let apply := eq special z create skip;
-    let durable := fun (x : V) => eq x z apply skip;
+    let selected := fun (m : V) => bor (band (band mode (lit 0x1ff)) (bxor m (lit 0x1ff))) (lit 0x8000);
+    let ramCall := fun (m : V) => issue num flags (selected m) (fun (rc : V) => ret rc);
+    let diskCall := fun (m : V) => openVolume num dir flags (selected m) (fun (rc : V) => ret rc);
+    let final := fun (x m : V) => eq x z (ramCall m) (diskCall m);
+    let durable := fun (x : V) => eq special z (read64 state (lit 0x20) (final x)) skip;
     let allow := fun (p h : V) => eq h z (inside persist p durable) refuse;
     let ask := fun (b p : V) => eq (band b access) access (reserved p (allow p)) refuse;
     let route := fun (b p x : V) => eq x z (ask b p) skip;
@@ -401,12 +413,12 @@ theorem TempDirectory : LTDS :=
                     (fun (write : E (band bits access) access) => protected (allow path) saved
                       (branch seal z (inside persist path durable) refuse
                         (fun (open : E seal z) => mounted durable
-                          (branch volume z apply skip
-                            (fun (ram : E volume z) => branch special z create skip
-                              (fun (basic : E special z) => getMask final
-                                (permitted live folder write saved root open ram basic))
-                              (fun (other : E special z -> MFVoid) => unsupported))
-                            (fun (persistent : E volume z -> MFVoid) => unsupported)))
+                          (branch special z (read64 state (lit 0x20) (final volume)) skip
+                            (fun (basic : E special z) => getMask (final volume)
+                              (branch volume z (ramCall mask) (diskCall mask)
+                                (fun (ram : E volume z) => permitted live folder write saved root open ram basic)
+                                (fun (disk : E volume z -> MFVoid) => onVolume live folder write saved root open disk basic)))
+                            (fun (other : E special z -> MFVoid) => unsupported)))
                         (fun (closed : E seal z -> MFVoid) => denied)))
                     (fun (readonly : E (band bits access) access -> MFVoid) => denied))
                   (fun (api : E zone z -> MFVoid) => unsupported)))))
@@ -559,9 +571,12 @@ def LTTS : Prop :=
     (identity : (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (bindVolume : V -> V -> V -> V -> (V -> R) -> R)
     (persist buffers dst node mode meta : V) (zone uid tag entry hit seal len cut parent bits : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (dispatch : forall (k : V -> R), (forall (rc : V), S (k rc)) -> S (bindVolume dst node mode meta k))
+    (handled : forall (rc : V), (E rc (lit 0x1) -> MFVoid) -> S (ret rc))
     (classify : forall (k : V -> R), S (k zone) -> S (side dst k))
     (image : forall (k : V -> R), S (k uid) -> S (identity k))
     (marker : forall (k : V -> R), S (k tag) -> S (read64 meta (lit 0x0) k))
@@ -578,12 +593,12 @@ def LTTS : Prop :=
     (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
     (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
     (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
-    (publish : E zone (lit 0x0) -> (E uid (lit 0x0) -> E tag (lit 0x80)) -> E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
+    (publish : forall (answer : V), E answer (lit 0x1) -> E zone (lit 0x0) -> (E uid (lit 0x0) -> E tag (lit 0x80)) -> E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
       (E parent (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf0c0)) (lit 0x40c0) ->
       S (commit dst node mode meta (fun (rc : V) => ret rc))),
     S (PMB2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      side find commit identity copy inside size reserved up persist buffers dst node mode meta)
+      side find commit identity copy inside size reserved up bindVolume persist buffers dst node mode meta)
 
 theorem TempTarget : LTTS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -596,9 +611,12 @@ theorem TempTarget : LTTS :=
     (identity : (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (bindVolume : V -> V -> V -> V -> (V -> R) -> R)
     (persist buffers dst node mode meta : V) (zone uid tag entry hit seal len cut parent bits : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (dispatch : forall (k : V -> R), (forall (rc : V), S (k rc)) -> S (bindVolume dst node mode meta k))
+    (handled : forall (rc : V), (E rc (lit 0x1) -> MFVoid) -> S (ret rc))
     (classify : forall (k : V -> R), S (k zone) -> S (side dst k))
     (image : forall (k : V -> R), S (k uid) -> S (identity k))
     (marker : forall (k : V -> R), S (k tag) -> S (read64 meta (lit 0x0) k))
@@ -615,7 +633,7 @@ theorem TempTarget : LTTS :=
     (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
     (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
     (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
-    (publish : E zone (lit 0x0) -> (E uid (lit 0x0) -> E tag (lit 0x80)) -> E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
+    (publish : forall (answer : V), E answer (lit 0x1) -> E zone (lit 0x0) -> (E uid (lit 0x0) -> E tag (lit 0x80)) -> E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
       (E parent (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf0c0)) (lit 0x40c0) ->
       S (commit dst node mode meta (fun (rc : V) => ret rc))) =>
     let z := lit 0x0;
@@ -637,6 +655,9 @@ theorem TempTarget : LTTS :=
     let unlocked := fun (x : V) => eq x z (size dst frame) deny;
     let mutable := fun (x : V) => eq x z (reserved dst unlocked) volume;
     let begin := fun (x : V) => eq x z (inside persist dst mutable) already;
+    let ordinary := side dst (fun (x : V) => eq x z (find dst begin) volume);
+    dispatch (fun (rc : V) => eq rc (lit 0x1) ordinary (ret rc)) (fun (answer : V) =>
+      branch answer (lit 0x1) ordinary (ret answer) (fun (delegate : E answer (lit 0x1)) =>
     let owner := fun (root : E zone z) (fresh : E entry z) (local : E hit z) (ok : E seal z) =>
       measure frame (prefix stage (snapshot check fresh local ok
         (branch parent z absent (read64 parent (lit 0x20) rights)
@@ -644,7 +665,7 @@ theorem TempTarget : LTTS :=
           (fun (live : E parent z -> MFVoid) => attrs rights live
             (branch (mask bits) need emit deny (fun (allowed : E (mask bits) need) =>
               let inspect := fun (rooted : E zone z) (grant : E uid z -> E tag (lit 0x80)) =>
-                publish rooted grant fresh local ok live allowed;
+                publish answer delegate rooted grant fresh local ok live allowed;
               image route (branch uid z (read64 meta z checkTag) next
                 (fun (private : E uid z) => marker checkTag (branch tag (lit 0x80) next volume
                   (fun (fresh : E tag (lit 0x80)) => inspect root (fun (h : E uid z) => fresh))
@@ -658,4 +679,5 @@ theorem TempTarget : LTTS :=
         (fun (local : E hit z) => protected unlocked
           (branch seal z (size dst frame) deny (owner root fresh local) (fun (bad : E seal z -> MFVoid) => denied)))
         (fun (durable : E hit z -> MFVoid) => foreign)))
-      (fun (busy : E entry z -> MFVoid) => exists))) (fun (api : E zone z -> MFVoid) => foreign))
+      (fun (busy : E entry z -> MFVoid) => exists))) (fun (api : E zone z -> MFVoid) => foreign)))
+      (handled answer))

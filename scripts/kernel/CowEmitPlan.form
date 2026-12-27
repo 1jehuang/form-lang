@@ -1,4 +1,4 @@
-import Words
+import CowArena
 
 # The two terms of the maximum inline allocation have no common
 # set bits, so their bitwise union is the carry-free sum, 2069.
@@ -11,7 +11,7 @@ theorem coInlineBound : WSame (wOr coInlineHeader coMaxData) 0x815 := wSelf 0x81
 # 8160, below the failure marker. Certify bit placement of the factors
 # and disjoint marker in the two-copy directory size domain.
 def coNames : W64 := 0xff
-def coRows : W64 := 0x10
+def coRows : W64 := cawRows
 def coFailure : W64 := 0x2000
 def coDomain : W64 := 0x1fff
 theorem coMarker : WSame (wAnd coDomain coFailure) 0x0 := wSelf 0x0
@@ -266,12 +266,160 @@ def Plan_coInode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read32 r (lit 0x58) (fun (mn : V) => write32 q (lit 0x84) mn (write32 q (lit 0x90) mn vdone))))))))))));
   lt (lit coMaxData) payload (charge (CoRounded V lit plus band payload)) (charge payload))))))))
 
+def CoXSelect (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (h floor limit : V) (skip deny take : R) : R :=
+  lt h floor skip (eq h limit deny (lt limit h skip take))
+
+def CoXSelectLaw : Prop := forall (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (h floor limit : V) (skip deny take : R) (P : R -> Prop),
+  P (lt h floor skip (eq h limit deny (lt limit h skip take))) ->
+  P (CoXSelect V R eq lt h floor limit skip deny take)
+
+theorem CoXSelectChecked : CoXSelectLaw := fun (V R : Type1) (eq lt : V -> V -> R -> R -> R)
+    (h floor limit : V) (skip deny take : R) (P : R -> Prop)
+    (trace : P (lt h floor skip (eq h limit deny (lt limit h skip take)))) => trace
+
+def CoXReserve (V R : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : V -> V -> V -> V -> V -> (V -> R) -> R) (p ino h n size : V) (k : V -> R) : R :=
+  put p ino (lit 0x18) h (plus (plus n (lit 0x1e)) size) k
+
+def CoXReserveLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : V -> V -> V -> V -> V -> (V -> R) -> R) (p ino h n size : V) (k : V -> R) (P : R -> Prop),
+  P (put p ino (lit 0x18) h (plus (plus n (lit 0x1e)) size) k) ->
+  P (CoXReserve V R lit plus put p ino h n size k)
+
+theorem CoXReserveChecked : CoXReserveLaw := fun (V R : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : V -> V -> V -> V -> V -> (V -> R) -> R) (p ino h n size : V) (k : V -> R) (P : R -> Prop)
+    (trace : P (put p ino (lit 0x18) h (plus (plus n (lit 0x1e)) size) k)) => trace
+
+def Plan_coXOwner (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctEqual : V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (rows r : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (lit 0x1);
+  read64 r (lit 0x78) (fun (n : V) => eq n z deny (lt (lit 0x7ff) n deny (
+  read64 r (lit 0x70) (fun (path : V) => lt path (lit 0x9) deny (
+  jump r (sat path (lit 0x9)) (plus n (lit 0x9)) rows (plus rows (lit 0x88c0)) z)))))
+
+def Plan_coXOwner_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ctEqual : V -> V -> V -> (V -> R) -> R)
+    (nsLen : V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (rows r path n a vstop found : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (lit 0x1);
+  let step := jump r path n (plus a (lit 0x1118)) vstop;
+  let skip := step found;
+  eq a vstop (ret found) (read64 a z (fun (node : V) => eq node z skip (
+  read64 node z (fun (name : V) => eq name z skip (
+  nsLen name (fun (len : V) => eq len n (
+  ctEqual path name n (fun (same : V) => eq same z skip (
+  let mask := lit 0xf000;
+  let take := read64 node (lit 0x20) (fun (bits : V) => read64 r (lit 0x28) (fun (mode : V) =>
+    let kind := band bits mask;
+    eq kind (band mode mask) (eq kind (lit 0xa000) deny (step node)) deny));
+  eq found z take (eq found node skip deny)))) skip))))))
+
+def Plan_coXPick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciHash : V -> V -> (V -> R) -> R)
+    (ciUser : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (rows node floor : V) : R :=
+  jump node floor rows (plus rows (lit 0x88c0)) (lit 0x0) (lit 0x100000000)
+
+def Plan_coXPick_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciHash : V -> V -> (V -> R) -> R)
+    (ciUser : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (rows node floor a vstop best limit : V) : R :=
+  let z := lit 0x0;
+  let deny := ret (lit 0x1);
+  let step := jump node floor (plus a (lit 0x1118)) vstop;
+  let skip := step best limit;
+  eq a vstop (ret best) (read64 a z (fun (owner : V) => eq owner node (
+  read64 a (lit 0x10) (fun (count : V) => lt count (lit 0x7) deny (lt (lit 0x100) count deny (
+  let n := sat count (lit 0x1);
+  let name := plus a (lit 0x18);
+  read8 (plus name n) z (fun (nul : V) => eq nul z (
+  ciUser name n (fun (ok : V) => eq ok z deny (
+  ciHash name n (fun (h : V) => CoXSelect V R eq lt h floor limit skip deny (step a h))))) deny))))) skip))
+
+def Plan_coXItem (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciHash : V -> V -> (V -> R) -> R)
+    (ctPut : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (p a next ino : V) : R :=
+  let z := lit 0x0;
+  let deny := ret z;
+  read64 a (lit 0x8) (fun (size : V) => lt (lit 0x1000) size deny (
+  read64 a (lit 0x10) (fun (count : V) =>
+  let n := sat count (lit 0x1);
+  let name := plus a (lit 0x18);
+  ciHash name n (fun (h : V) => CoXReserve V R lit plus ctPut p ino h n size (fun (q : V) => eq q z deny (
+  write64 q z z (write64 q (lit 0x8) z (write8 q (lit 0x10) z (write64 q (lit 0x11) next (
+  write16 q (lit 0x19) size (write16 q (lit 0x1b) n (write8 q (lit 0x1d) (lit 0x8) (
+  let dst := plus q (lit 0x1e);
+  kCopy dst name n (fun (unused : V) => kCopy (plus dst n) (plus a (lit 0x118)) size (fun (ignored : V) =>
+  ret (plus h (lit 0x1)))))))))))))))))
+
+def Plan_coXEmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coXItem : V -> V -> V -> V -> (V -> R) -> R)
+    (coXOwner : V -> (V -> R) -> R)
+    (coXPick : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (p r next ino : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  coXOwner r (fun (node : V) => eq node one (ret z) (eq node z (ret one) (jump p next ino node z)))
+
+def Plan_coXEmit_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (coXItem : V -> V -> V -> V -> (V -> R) -> R)
+    (coXOwner : V -> (V -> R) -> R)
+    (coXPick : V -> V -> (V -> R) -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (p next ino node floor : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  coXPick node floor (fun (a : V) => eq a one (ret z) (eq a z (ret one) (
+  coXItem p a next ino (fun (h : V) => eq h z (ret z) (jump p next ino node h)))))
+
 def Plan_coBody (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (coInode : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (coXEmit : V -> V -> V -> V -> (V -> R) -> R)
     (ctPut : V -> V -> V -> V -> V -> (V -> R) -> R)
     (kCopy : V -> V -> V -> (V -> R) -> R)
     (p r next ino size : V) : R :=
@@ -285,6 +433,7 @@ def Plan_coBody (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   ctPut p ino (lit 0xc) parent (plus len (lit 0xa)) (fun (vref : V) => eq vref z vbad (
   read64 r (lit 0x20) (fun (index : V) => write64 vref z index (write16 vref (lit 0x8) len (
   read64 r z (fun (name : V) => kCopy (plus vref (lit 0xa)) name len (fun (unused : V) =>
+  coXEmit p r next ino (fun (wrote : V) => eq wrote z vbad (
   read64 r (lit 0x38) (fun (bytes : V) =>
   let regular := ctPut p ino (lit 0x6c) z (lit 0x35) (fun (item : V) =>
     let rounded := CoRounded V lit plus band bytes;
@@ -295,7 +444,7 @@ def Plan_coBody (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq bytes z vdone (lt (lit coMaxData) bytes regular (ctPut p ino (lit 0x6c) z (plus bytes (lit coInlineHeader)) (fun (extent : V) =>
   eq extent z vbad (write64 extent z next (write64 extent (lit 0x8) bytes (
   write32 extent (lit 0x10) z (write8 extent (lit 0x14) z (
-  read64 r (lit 0x30) (fun (data : V) => kCopy (plus extent (lit coInlineHeader)) data bytes (fun (ignored : V) => vdone))))))))))))))))))))))
+  read64 r (lit 0x30) (fun (data : V) => kCopy (plus extent (lit coInlineHeader)) data bytes (fun (ignored : V) => vdone))))))))))))))))))))))))
 
 # Bounded loop, two local continuations. The cursor after indexing
 # is unchanged. Emitting one inode advances it on both success paths.
@@ -314,7 +463,7 @@ def Plan_coBuild (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (g p next : V) : R :=
   let z := lit 0x0;
   let deny := ret z;
-  let table := plus g (lit 0x43000);
+  let table := plus g (lit cawNew);
   let start := plus table (lit 0x80);
   let root := lit 0x100;
   read64 table z (fun (rows : V) => lt (lit coRows) rows deny (

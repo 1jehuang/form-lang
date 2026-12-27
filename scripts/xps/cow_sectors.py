@@ -81,7 +81,7 @@ def _files(items, epoch):
         run.append((base, length, ino, size))
     if data:
         raise ValueError('unowned or extra file extent')
-    if (256, 1, 0) not in items or count > 17 or sum(k[1] == 96 for k in items) > 16:
+    if (256, 1, 0) not in items or count > 33 or sum(k[1] == 96 for k in items) > 32:
         raise ValueError('missing root inode or excess names')
     if sum(row[1] for row in run) > LIMIT:
         raise ValueError("rounded run exceeds allocation limit")

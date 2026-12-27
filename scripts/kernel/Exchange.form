@@ -5,7 +5,7 @@ system implements Architecture
 # Check the name record, not the inode behind a hard link. Alias data is
 # the inode pointer and +40 is the inherited seal identity.
 proc nsExchangeCheck entry
-local p root x limit err
+local p root x limit err leaf payload mode bytes
 p = load64 entry
 root = addr nsState
 limit = load64 root 40
@@ -17,7 +17,31 @@ if x != 0 goto bad
 err = 95
 root = addr nsPersist
 x = call nsInside root p
+if x == 0 goto yes
+# fsMeta has already required equal device identity. A directory has
+# neither payload nor size. exTrees checks its children before any
+# detach. This guard does not allocate, rewrite or commit.
+x = call volumeChild entry
 if x != 0 goto bad
+leaf = entry
+payload = load64 leaf 8
+mode = load64 leaf 32
+bytes = load64 leaf 16
+if payload == 0 goto directory
+if mode == 0xa1ff goto link
+if mode < 32768 goto bad
+if mode > 33279 goto bad
+if bytes > 2097152 goto bad
+goto yes
+link:
+if bytes == 0 goto bad
+if bytes > 2048 goto bad
+goto yes
+directory:
+if mode < 0x4000 goto bad
+if mode > 0x41ff goto bad
+if bytes != 0 goto bad
+yes:
 return 0
 bad:
 err = 0 -% err
@@ -101,7 +125,7 @@ bad:
 return x
 end
 
-# Both names are stable, distinct, occupied and outside /persist. Reject
+# Both names are stable, distinct and occupied on the same mount. Reject
 # containment in either direction before allocating. Three serial passes:
 # price both prefix substitutions, detach all affected hash entries, then
 # publish. Removing *both* sets first handles even identical suffixes.
@@ -148,6 +172,16 @@ if phase != 0 goto publish
 hit = load64 row 40
 if hit <= limit goto sealed
 if total > 4096 goto tooLong
+# Preflight each original inode and the substituted name, including
+# /persist/ (9 bytes), at most 2047 relative bytes and the final NUL.
+# The original index is still intact for volumeChild's lookup here.
+s = addr nsPersist
+hit = call nsInside s dst
+if hit == 0 goto priced
+hit = call nsExchangeCheck row
+if hit != 0 goto blocked
+if total > 2057 goto tooLong
+priced:
 # At most 65536 live rows of at most 4096 bytes each, including NUL.
 bytes = bytes + total
 goto scan
@@ -186,6 +220,7 @@ hit = 0 -% 30
 return hit
 tooLong:
 hit = 0 -% 36
+blocked:
 return hit
 exhausted:
 hit = 0 -% 12
@@ -231,6 +266,14 @@ if data == 0 goto tree
 x = call nsVolumeBlocked v dest
 err = 95
 if x != 0 goto bad
+# The live writable Btrfs volume stores at most 2047 bytes after
+# /persist/. fsMeta already checked that both names are on one mount.
+n = call nsLen dest
+err = 36
+if n <= 2056 goto single
+x = call nsVolume v
+if x != 0 goto bad
+single:
 save = call nsSave dest
 err = 12
 if save == 0 goto bad
@@ -273,6 +316,12 @@ if x != 0 goto bad
 x = base + len
 err = 36
 if x > 4096 goto bad
+# Here the candidate length includes the trailing NUL. Check every
+# descendant before allocation, victim removal or publication.
+if x <= 2057 goto fits
+n = call nsVolume v
+if n != 0 goto bad
+fits:
 bytes = bytes + x
 goto scan
 phase:

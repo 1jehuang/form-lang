@@ -1,4 +1,4 @@
-import VolumeFlow
+import VolumeTemp
 
 import PvEncodePlan
 import PvQueuePlan
@@ -133,11 +133,11 @@ bad:
 return 0
 end
 
-# A return of 1 delegates to the ordinary non-mutating ownership checks.
-# Only a named child that volumeSync will visit, on an attached COW graph,
-# can receive new numeric IDs. Nothing here changes process credentials.
-proc volumeOwner node uid gid
-local live ok source queue state first ino path n mode size meta old ids
+# Non-mutating selection shared by metadata updates and leaf exchange.
+# Zero identifies a single canonical child on the open COW graph. The
+# positive result distinguishes legacy objects from errors on that graph.
+proc volumeChild node
+local live ok source queue state first ino path n mode size meta
 if node == 0 goto legacy
 live = addr volumeLive
 ok = load64 live
@@ -170,7 +170,7 @@ ok = call imageUid
 if ok != 0 goto denied
 ok = load64 queue 40
 if ok != 0 goto failed
-if n > 264 goto unsupported
+if n > 2056 goto unsupported
 ok = load64 node 24
 if ok == 0xfffffffffffffffe goto unsupported
 mode = load64 node 32
@@ -178,12 +178,32 @@ size = load64 node 16
 ok = call cuKind mode size
 if ok != 1 goto unsupported
 meta = load64 node 56
-old = 0
-if meta == 0 goto choose
+if meta == 0 goto single
 ok = load64 meta
 if ok != 0 goto unsupported
 ok = load64 meta 56
 if ok != 0 goto unsupported
+single:
+return 0
+legacy:
+return 1
+denied:
+return 0xffffffffffffffff
+unsupported:
+return 0xffffffffffffffa1
+failed:
+return 0xfffffffffffffffb
+end
+
+# Metadata does not move during the serialized check. Only a selected
+# child reaches the read/merge/write; delegate 1 and preserve all errors.
+proc volumeOwner node uid gid
+local ok meta old ids
+ok = call volumeChild node
+if ok != 0 goto other
+meta = load64 node 56
+old = 0
+if meta == 0 goto choose
 old = load64 meta 48
 choose:
 # Linux uses a separate 32-bit -1 for each unchanged field. Preserve
@@ -207,16 +227,142 @@ store64 meta ids 48
 store64 node meta 56
 done:
 return 0
-legacy:
-return 1
-denied:
-return 0xffffffffffffffff
-unsupported:
-return 0xffffffffffffffa1
-failed:
-return 0xfffffffffffffffb
+other:
+return ok
 memory:
 return 0xfffffffffffffff4
+end
+
+# Anonymous volume files have an ordinary, permanent fsAt identity but no
+# path until publication. Check both at open and at link time: a formerly
+# suitable directory is not authority to publish into a different mount.
+proc vuDir dir
+local live src q field path s seal id
+if dir == 0 goto unavailable
+live = addr volumeLive
+field = load64 live
+if field != 1 goto unavailable
+src = call vdSource
+if src == 0 goto unavailable
+if src == 0xfffffffffffffffb goto unavailable
+field = load64 src 208
+if field != 0x3230564e4d524f46 goto unavailable
+q = src + 0x40000
+field = load64 q 96
+if field == 0 goto unavailable
+field = call imageUid
+if field != 0 goto denied
+field = load64 q 40
+if field != 0 goto failed
+# The immutable mount point itself has number seal; names strictly
+# before the seal can never authorize a durable creation.
+s = addr nsState
+seal = load64 s 40
+if seal == 0 goto unavailable
+id = load64 dir 40
+if id < seal goto unavailable
+id = id - 1
+field = call fsAt id
+if field != dir goto unavailable
+path = load64 dir
+if path == 0 goto unavailable
+field = addr nsPersist
+field = call nsInside field path
+if field != 1 goto unavailable
+field = call fsName path
+if field != dir goto unavailable
+field = load64 dir 32
+field = field & 0xf0c0
+if field != 0x40c0 goto access
+return 0
+unavailable:
+return 0xffffffffffffffa1
+denied:
+return 0xffffffffffffffff
+failed:
+return 0xfffffffffffffffb
+access:
+return 0xfffffffffffffff3
+end
+
+# The ordinary open path reserved the descriptor and checked the access
+# flags. memTemp already applied the umask. No RAM fallback on failure.
+proc vuOpen num dir flags mode
+local check
+check = flags & 0x410000
+if check != 0x410000 goto invalid
+if mode < 0x8000 goto invalid
+if mode > 0x81ff goto invalid
+check = call vuDir dir
+if check != 0 goto done
+check = call vuSlot num flags mode
+done:
+return check
+invalid:
+return 0xffffffffffffffea
+end
+
+# memPublish supplies a detached regular node and non-null metadata.
+# Only ordinary grants above the fsAt range and surviving RAM aliases
+# delegate. Never turn a failed volume operation into a second attempt.
+proc vuBind dst node mode info
+local probe id s seal size cap n parent
+probe = load64 info
+if probe != 128 goto delegate
+id = load64 node 40
+if id > 65536 goto delegate
+s = addr nsState
+seal = load64 s 40
+if id <= seal goto cross
+id = id - 1
+probe = call fsAt id
+if probe != node goto cross
+probe = load64 node 56
+if probe != info goto cross
+probe = load64 info 56
+if probe != 0 goto cross
+probe = load64 node 32
+if probe != mode goto unsupported
+if mode < 0x8000 goto unsupported
+if mode > 0x81ff goto unsupported
+probe = load64 node 8
+if probe == 0 goto unsupported
+cap = load64 node 24
+if cap == 0 goto unsupported
+if cap > 67108864 goto unsupported
+size = load64 node 16
+if size > cap goto unsupported
+if size > 2097152 goto large
+n = call nsLen dst
+probe = call volumePath dst n
+if probe != 1 goto cross
+if n > 2056 goto long
+# nsResolve left the destination in the second slot. Preserve its bytes
+# while looking up the literal parent in private volume scratch.
+n = call nsUp dst n
+parent = addr volumeName
+call kCopy parent dst n
+probe = parent + n
+store8 probe 0
+parent = call fsName parent
+if parent == 0 goto missing
+probe = call vuDir parent
+if probe != 0 goto result
+probe = call vuLabel dst node
+result:
+return probe
+delegate:
+return 1
+cross:
+return 0xffffffffffffffee
+unsupported:
+return 0xffffffffffffffa1
+large:
+return 0xffffffffffffffe5
+long:
+return 0xffffffffffffffdc
+missing:
+return 0xfffffffffffffffe
 end
 
 # Private idle SQ slot, low direct-map queue arena. Never submit on zero.

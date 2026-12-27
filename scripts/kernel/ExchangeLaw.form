@@ -1,5 +1,32 @@
 import ExchangeFlow
 
+# For every observer, a canonical volume child either has data of a
+# supported file type or is a payload-free directory of size zero.
+def ExchangeLeafLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mem : V -> V -> V) (select : V -> V) (node : V) (yes no : R) (P : R -> Prop),
+    (let z := lit 0x0;
+      let m := mem node (lit 0x20);
+      let n := mem node (lit 0x10);
+      let regular := lt m (lit 0x8000) no (lt (lit 0x81ff) m no (lt (lit 0x200000) n no yes));
+      let symlink := eq n z no (lt (lit 0x800) n no yes);
+      let directory := lt m (lit 0x4000) no (lt (lit 0x41ff) m no (eq n z yes no));
+      P (eq (select node) z (eq (mem node (lit 0x8)) z directory
+        (eq m (lit 0xa1ff) symlink regular)) no)) ->
+    P (exLeaf V R lit eq lt
+      (fun (a b : V) (k : V -> R) => k (mem a b))
+      (fun (a : V) (k : V -> R) => k (select a)) node yes no)
+
+theorem ExchangeLeafChecked : ExchangeLeafLaw := fun (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (mem : V -> V -> V) (select : V -> V) (node : V) (yes no : R) (P : R -> Prop)
+    (holds : let z := lit 0x0;
+      let m := mem node (lit 0x20);
+      let n := mem node (lit 0x10);
+      let regular := lt m (lit 0x8000) no (lt (lit 0x81ff) m no (lt (lit 0x200000) n no yes));
+      let symlink := eq n z no (lt (lit 0x800) n no yes);
+      let directory := lt m (lit 0x4000) no (lt (lit 0x41ff) m no (eq n z yes no));
+      P (eq (select node) z (eq (mem node (lit 0x8)) z directory
+        (eq m (lit 0xa1ff) symlink regular)) no)) => holds
+
 # Serialized preflight: loads and path queries see a single snapshot.
 # Comparisons, return and store remain arbitrary, exposing branch polarity,
 # error values and the entire ordered write trace to every observer P.
@@ -10,20 +37,24 @@ def LEG : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (inside : V -> V -> V) (reserved : V -> V) (state volume entry : V),
+    (inside : V -> V -> V) (reserved select : V -> V) (state volume entry : V),
     (let z := lit 0x0;
       let name := mem entry z;
       let denied := ret (wrap z (lit 0x1e));
       let blocked := ret (wrap z (lit 0x5f));
+      let volumeLeaf := exLeaf V R lit eq lt
+        (fun (a b : V) (k : V -> R) => k (mem a b))
+        (fun (a : V) (k : V -> R) => k (select a)) entry (ret z) blocked;
       P (lt (mem state (lit 0x28)) (mem entry (lit 0x28))
         (eq (reserved name) z
           (eq (inside volume name) z
-            (ret z) blocked) denied) denied)) ->
+            (ret z) volumeLeaf) denied) denied)) ->
     P (PNEC V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
       write8 write16 write32 store
       (fun (a b : V) (k : V -> R) => k (inside a b))
-      (fun (a : V) (k : V -> R) => k (reserved a)) state volume entry)
+      (fun (a : V) (k : V -> R) => k (reserved a))
+      (fun (a : V) (k : V -> R) => k (select a)) state volume entry)
 
 theorem ExchangeGuardChecked : LEG :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -32,15 +63,18 @@ theorem ExchangeGuardChecked : LEG :=
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (inside : V -> V -> V) (reserved : V -> V) (state volume entry : V)
+    (inside : V -> V -> V) (reserved select : V -> V) (state volume entry : V)
     (holds : let z := lit 0x0;
       let name := mem entry z;
       let denied := ret (wrap z (lit 0x1e));
       let blocked := ret (wrap z (lit 0x5f));
+      let volumeLeaf := exLeaf V R lit eq lt
+        (fun (a b : V) (k : V -> R) => k (mem a b))
+        (fun (a : V) (k : V -> R) => k (select a)) entry (ret z) blocked;
       P (lt (mem state (lit 0x28)) (mem entry (lit 0x28))
         (eq (reserved name) z
           (eq (inside volume name) z
-            (ret z) blocked) denied) denied)) => holds
+            (ret z) volumeLeaf) denied) denied)) => holds
 
 # Lookup returns a name record. Equal identities leave even distinct alias
 # records untouched. Check both parents first; crossing a parent with a
@@ -162,12 +196,12 @@ def LER : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (rowAt size : V -> V) (inside : V -> V -> V)
+    (rowAt size select : V -> V) (inside : V -> V -> V)
     (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b : V),
+    (state volume a b : V),
     (let z := lit 0x0;
       let cycle := ret (wrap z (lit 0x16));
       P (eq (inside a b) z (eq (inside b a) z
@@ -177,8 +211,9 @@ def LER : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       write8 write16 write32 store
       (fun (a : V) (k : V -> R) => k (rowAt a)) reserve
       (fun (a b n : V) (k : V -> R) => copy a b n (k (lit 0x0)))
+      (fun (a : V) (k : V -> R) => k (select a))
       (fun (a b : V) (k : V -> R) => k (inside a b))
-      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state a b)
+      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state volume a b)
 
 theorem ExchangeRootsChecked : LER :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -187,12 +222,12 @@ theorem ExchangeRootsChecked : LER :=
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (rowAt size : V -> V) (inside : V -> V -> V)
+    (rowAt size select : V -> V) (inside : V -> V -> V)
     (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b : V)
+    (state volume a b : V)
     (holds : let z := lit 0x0;
       let cycle := ret (wrap z (lit 0x16));
       P (eq (inside a b) z (eq (inside b a) z
@@ -208,12 +243,12 @@ def LES : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (rowAt size : V -> V) (inside : V -> V -> V)
+    (rowAt size select : V -> V) (inside : V -> V -> V)
     (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b na nb limit phase pool bytes i : V),
+    (state volume a b na nb limit phase pool bytes i : V),
     (let z := lit 0x0;
       let one := lit 0x1;
       let row := rowAt i;
@@ -232,8 +267,9 @@ def LES : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       write8 write16 write32 store
       (fun (a : V) (k : V -> R) => k (rowAt a)) reserve
       (fun (a b n : V) (k : V -> R) => copy a b n (k (lit 0x0)))
+      (fun (a : V) (k : V -> R) => k (select a))
       (fun (a b : V) (k : V -> R) => k (inside a b))
-      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state a b na nb limit phase pool bytes i)
+      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state volume a b na nb limit phase pool bytes i)
 
 theorem ExchangeScanChecked : LES :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -242,12 +278,12 @@ theorem ExchangeScanChecked : LES :=
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (rowAt size : V -> V) (inside : V -> V -> V)
+    (rowAt size select : V -> V) (inside : V -> V -> V)
     (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b na nb limit phase pool bytes i : V)
+    (state volume a b na nb limit phase pool bytes i : V)
     (holds : let z := lit 0x0;
       let one := lit 0x1;
       let row := rowAt i;
@@ -263,7 +299,8 @@ theorem ExchangeScanChecked : LES :=
         (eq (inside b p) z skip (visit nb a na)) (visit na b nb))))) => holds
 
 # No mutation on a pricing step. The independent charge includes one NUL,
-# and bounds and seal checks guard the new total. Detachment writes only a
+# and a volume destination requires a supported child plus a path of at
+# most 2057 bytes including prefix and NUL. Detachment writes only a
 # tombstone. Publication copies before lookup and binds both directions.
 # Slot is a continuation, not a query of a pre-copy snapshot.
 # ExchangeRowLaw
@@ -273,19 +310,22 @@ def LER2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (rowAt size : V -> V) (inside : V -> V -> V)
+    (rowAt size select : V -> V) (inside : V -> V -> V)
     (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b na nb limit phase pool bytes i row p stem dst base : V),
+    (state volume a b na nb limit phase pool bytes i row p stem dst base : V),
     (let z := lit 0x0;
       let one := lit 0x1;
       let tail := plus (sat (size p) stem) one;
       let need := plus base tail;
       let next := scan a b na nb limit phase;
+      let refuse := ret (wrap z (lit 0x24));
+      let admit := next pool (plus bytes need) i;
+      let disk := eq (select row) z (lt (lit 0x809) need refuse admit) (ret (select row));
       let price := lt limit (mem row (lit 0x28))
-        (lt (lit 0x1000) need (ret (wrap z (lit 0x24))) (next pool (plus bytes need) i))
+        (lt (lit 0x1000) need refuse (eq (inside volume dst) z admit disk))
         (ret (wrap z (lit 0x1e)));
       let erase := slot p (fun (old : V) => store old z one (next pool bytes i));
       let replace := copy pool dst base (copy (plus pool base) (plus p stem) tail
@@ -297,8 +337,9 @@ def LER2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       write8 write16 write32 store
       (fun (a : V) (k : V -> R) => k (rowAt a)) reserve
       (fun (a b n : V) (k : V -> R) => copy a b n (k (lit 0x0)))
+      (fun (a : V) (k : V -> R) => k (select a))
       (fun (a b : V) (k : V -> R) => k (inside a b))
-      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state a b na nb limit phase pool bytes i row p stem dst base)
+      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state volume a b na nb limit phase pool bytes i row p stem dst base)
 
 theorem ExchangeRowChecked : LER2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -307,19 +348,22 @@ theorem ExchangeRowChecked : LER2 :=
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
-    (rowAt size : V -> V) (inside : V -> V -> V)
+    (rowAt size select : V -> V) (inside : V -> V -> V)
     (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b na nb limit phase pool bytes i row p stem dst base : V)
+    (state volume a b na nb limit phase pool bytes i row p stem dst base : V)
     (holds : let z := lit 0x0;
       let one := lit 0x1;
       let tail := plus (sat (size p) stem) one;
       let need := plus base tail;
       let next := scan a b na nb limit phase;
+      let refuse := ret (wrap z (lit 0x24));
+      let admit := next pool (plus bytes need) i;
+      let disk := eq (select row) z (lt (lit 0x809) need refuse admit) (ret (select row));
       let price := lt limit (mem row (lit 0x28))
-        (lt (lit 0x1000) need (ret (wrap z (lit 0x24))) (next pool (plus bytes need) i))
+        (lt (lit 0x1000) need refuse (eq (inside volume dst) z admit disk))
         (ret (wrap z (lit 0x1e)));
       let erase := slot p (fun (old : V) => store old z one (next pool bytes i));
       let replace := copy pool dst base (copy (plus pool base) (plus p stem) tail

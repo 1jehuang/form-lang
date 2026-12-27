@@ -1073,13 +1073,14 @@ def PSR2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (apiZone : StatCall3 V R) (bootActive fsNode nsLen : StatCall1 V R) (root procPath node : V) : R :=
+    (apiZone : StatCall3 V R) (bootActive fsNode : StatCall1 V R) (mtAttached : StatCall0 V R) (nsLen : StatCall1 V R) (root procPath persist node : V) : R :=
   let miss := ret (lit StatZero);
   let hit := ret (lit StatWordChar);
-  let api := read64 node (lit StatZero) (fun (path : V) => eq path (lit StatZero) miss
+  let fallback := read64 node (lit StatZero) (fun (path : V) => eq path (lit StatZero) miss
     (nsLen path (fun (n : V) => apiZone path n (lit StatWordOne) (fun (i : V) =>
       let hit := bootActive i (fun (a : V) => eq a (lit StatZero) miss hit);
       eq i (lit StatZero) miss hit))));
+  let api := fsNode persist (fun (p : V) => eq node p (mtAttached (fun (a : V) => eq a (lit 0x1) (ret (lit 0x2000)) (ret (lit 0x0)))) fallback);
   eq node (lit StatZero) miss (fsNode root (fun (p : V) =>
     eq node p hit (fsNode procPath (fun (q : V) => eq node q (bootActive (lit StatWordOne) (fun (a : V) => eq a (lit StatZero) (ret (lit StatZero)) (ret (lit StatWordChar)))) api))))
 
@@ -1268,8 +1269,8 @@ def LSR6 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (apiZone : StatCall3 V R) (bootActive fsNode nsLen : StatCall1 V R) (root procPath node : V)
-    (Done NonNull Below Safe : R -> Prop)
+    (apiZone : StatCall3 V R) (bootActive fsNode : StatCall1 V R) (mtAttached : StatCall0 V R) (nsLen : StatCall1 V R) (root procPath persist node : V)
+    (Done NonNull Below Safe Canonical : R -> Prop)
     (Exact : V -> R -> Prop)
     (classify : forall (p : V), Exact p (nsLen p (fun (n : V) =>
       apiZone p n (lit StatWordOne) (fun (i : V) => eq i (lit StatZero) (ret (lit StatZero)) (bootActive i (fun (a : V) => eq a (lit StatZero) (ret (lit StatZero)) (ret (lit StatWordChar))))))))
@@ -1278,17 +1279,19 @@ def LSR6 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (guard : forall (r : R), NonNull r -> Done (eq node (lit StatZero) (ret (lit StatZero)) r))
     (first : forall (r : R), Safe r -> NonNull
       (fsNode root (fun (p : V) => eq node p (ret (lit StatWordChar)) r)))
-    (second : forall (r : R), Below r -> Safe
+    (third : forall (r : R), Below r -> Canonical
+      (fsNode persist (fun (p : V) => eq node p (mtAttached (fun (a : V) => eq a (lit 0x1) (ret (lit 0x2000)) (ret (lit 0x0)))) r)))
+    (second : forall (r : R), Canonical r -> Safe
       (fsNode procPath (fun (p : V) => eq node p (bootActive (lit StatWordOne) (fun (a : V) => eq a (lit StatZero) (ret (lit StatZero)) (ret (lit StatWordChar)))) r))),
-  Done (PSR2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 apiZone bootActive fsNode nsLen root procPath node)
+  Done (PSR2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 apiZone bootActive fsNode mtAttached nsLen root procPath persist node)
 
 theorem StatRootChecked : LSR6 := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : StatBranch V R)
     (plus sat wrap mul band bor bxor shl shr : StatBinary V)
     (quot rem read8 read16 read32 read64 : StatCall2 V R)
     (write8 write16 write32 write64 : StatWriteOp V R)
-    (apiZone : StatCall3 V R) (bootActive fsNode nsLen : StatCall1 V R) (root procPath node : V)
-    (Done NonNull Below Safe : R -> Prop)
+    (apiZone : StatCall3 V R) (bootActive fsNode : StatCall1 V R) (mtAttached : StatCall0 V R) (nsLen : StatCall1 V R) (root procPath persist node : V)
+    (Done NonNull Below Safe Canonical : R -> Prop)
     (Exact : V -> R -> Prop)
     (classify : forall (p : V), Exact p (nsLen p (fun (n : V) =>
       apiZone p n (lit StatWordOne) (fun (i : V) => eq i (lit StatZero) (ret (lit StatZero)) (bootActive i (fun (a : V) => eq a (lit StatZero) (ret (lit StatZero)) (ret (lit StatWordChar))))))))
@@ -1297,14 +1300,17 @@ theorem StatRootChecked : LSR6 := fun (V R : Type1) (lit : W64 -> V) (ret : V ->
     (guard : forall (r : R), NonNull r -> Done (eq node (lit StatZero) (ret (lit StatZero)) r))
     (first : forall (r : R), Safe r -> NonNull
       (fsNode root (fun (p : V) => eq node p (ret (lit StatWordChar)) r)))
-    (second : forall (r : R), Below r -> Safe
+    (third : forall (r : R), Below r -> Canonical
+      (fsNode persist (fun (p : V) => eq node p (mtAttached (fun (a : V) => eq a (lit 0x1) (ret (lit 0x2000)) (ret (lit 0x0)))) r)))
+    (second : forall (r : R), Canonical r -> Safe
       (fsNode procPath (fun (p : V) => eq node p (bootActive (lit StatWordOne) (fun (a : V) => eq a (lit StatZero) (ret (lit StatZero)) (ret (lit StatWordChar)))) r))) =>
   let query := fun (p : V) => nsLen p (fun (n : V) => apiZone p n (lit StatWordOne)
     (fun (i : V) => eq i (lit StatZero) (ret (lit StatZero)) (bootActive i (fun (a : V) => eq a (lit StatZero) (ret (lit StatZero)) (ret (lit StatWordChar))))));
-  let api := read64 node (lit StatZero) (fun (p : V) => eq p (lit StatZero) (ret (lit StatZero)) (query p));
+  let fallback := read64 node (lit StatZero) (fun (p : V) => eq p (lit StatZero) (ret (lit StatZero)) (query p));
+  let api := fsNode persist (fun (p : V) => eq node p (mtAttached (fun (a : V) => eq a (lit 0x1) (ret (lit 0x2000)) (ret (lit 0x0)))) fallback);
   let proc := fsNode procPath (fun (q : V) => eq node q (bootActive (lit StatWordOne) (fun (a : V) => eq a (lit StatZero) (ret (lit StatZero)) (ret (lit StatWordChar)))) api);
   guard (fsNode root (fun (p : V) => eq node p (ret (lit StatWordChar)) proc))
-    (first proc (second api (attached query classify)))
+    (first proc (second api (third fallback (attached query classify))))
 
 # Index all output obligations by the same classifier result. Only statx
 # writes attributes, device minor and either requested mount ID layout.

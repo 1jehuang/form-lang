@@ -1,6 +1,7 @@
 """Offline COW layout proof controls: python3 -B -m unittest test_cow_layout."""
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -45,6 +46,49 @@ class CowLayoutProofs(unittest.TestCase):
                         path.write_bytes(raw)
                         self.assertEqual(path.read_bytes(), raw)
 
+    def test_cow_arena(self):
+        # Check the arithmetic itself, independently of each implementation edge.
+        for name in ('Words.form', 'CowArena.form', 'CowArenaBounds.form'):
+            (self.cwd / name).write_bytes(Path(__file__).with_name(name).read_bytes())
+        arena = self.cwd / 'CowArena.form'
+        original = arena.read_bytes()
+
+        def check():
+            return subprocess.run([test_machine.machine.ROOT / 'form', '--check',
+                                   'CowArenaBounds.form'], cwd=self.cwd,
+                                  capture_output=True, timeout=60)
+
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b'checked cawChecked by term', result.stdout.splitlines())
+        self.assertIn(b'checked cawAttrChecked by term', result.stdout.splitlines())
+        for old, new in ((b'0xaa', b'0xa9'), (b'0x111d', b'0x111c'), (b'0x1000', b'0x1001')):
+            with self.subTest(literal=old):
+                self.assertEqual(original.count(old), 1)
+                arena.write_bytes(original.replace(old, new))
+                result = check()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.endswith(
+                    b'declaration cawAttrChecked failed type checking\n'), result.stderr)
+        for changes in (((b'0x43800', b'0x43801'),),
+                        ((b'0x4800', b'0x47ff'),),
+                        ((b'0x800', b'0x801'),),
+                        ((b'0x7ff', b'0x800'),),
+                        ((b'0x808', b'0x809'),),
+                        ((b'0x809', b'0x808'),),
+                        ((b'0x840', b'0x83f'),),
+                        ((b'0x20', b'0x21'), (b'0xa2', b'0xa7'))):
+            with self.subTest(changes=changes):
+                altered = original
+                for before, after in changes:
+                    self.assertEqual(altered.count(before), 1)
+                    altered = altered.replace(before, after)
+                arena.write_bytes(altered)
+                result = check()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.endswith(
+                    b'declaration cawChecked failed type checking\n'), result.stderr)
+
     def test_cow_stripe_geometry(self):
         self._reject('CowGeometry', [
             ('ckPhysicalVetoChecked', 'if x != physical', 'if x != 0',
@@ -55,6 +99,11 @@ class CowLayoutProofs(unittest.TestCase):
 
     def test_cow_owner_fields(self):
         self._reject('CowInline', [
+            ('ciRead', 'store64 b 0 8', 'store64 b 1 8'),
+            ('ciRead_scan', 'ciFile p r j b n', 'ciFile p r j b j'),
+            ('ciFile_shape', 'ciAttrs p r j b row', 'ciAttrs p r j b j'),
+            ('ciRead', 'if 170 < total', 'if 171 < total'),
+            ('ciRead', 'if 170 < total', 'if 162 < total'),
             ('ciRead', 'load64 root 44', 'load64 root 40'),
             ('ciFile_shape', 'store32 r x 76', 'store32 r x 72'),
             ('ciFile_shape', 'store32 r x 92', 'store32 r x 76'),
@@ -66,6 +115,15 @@ class CowLayoutProofs(unittest.TestCase):
             ('cuShape', 'load32 times 24', 'load64 times 24'),
         ])
         self._reject('CowEmit', [
+            ('coXOwner_scan', 'ctEqual path name n', 'ctEqual path name x'),
+            ('coXPick_scan', 'if h == limit goto bad', 'if h == limit goto skip'),
+            ('coXItem', 'len = n + 30\nlen = len + size', 'len = n + 29\nlen = len + size'),
+            ('coXItem', 'ctPut p id 24 h len', 'ctPut p id 23 h len'),
+            ('coXItem', 'store16 q size 25', 'store16 q size 27'),
+            ('coXItem', 'store16 q n 27\nstore8 q 8 29', 'store16 q n 25\nstore8 q 8 29'),
+            ('coXItem', 'src = a + 280', 'src = a + 281'),
+            ('coXEmit_scan', 'if floor == 0 goto bad', 'if floor == 0 goto done'),
+            ('coBody', 'call coXEmit p r next id', 'call coXEmit p r next size'),
             ('coInode', 'store32 q x 48', 'store32 q x 44'),
             ('CoOwnersChecked', 'store32 q x 44', 'store32 q x 48',
              'wr q (lit 0x2c) uid', 'wr q (lit 0x30) uid'),
@@ -82,34 +140,41 @@ class CowLayoutProofs(unittest.TestCase):
             ('cuDecode', 'if span > left', 'if span >= left'),
             ('cuDecode', 'name = h + 65', 'name = h + 64'),
             ('cuParent', 'p = call cuFind b len name', 'p = call cuFind b base name'),
-            ('cuImport', 'r = g + 0x45000', 'r = g + 0x43000'),
+            ('cuImport', 'r = g + 0x45000', 'r = g + 0x43800'),
+            ('cuImport', 'b = g + 0x43800', 'b = g + 0x43000'),
+            ('cuImport', 'if v > 32', 'if v > 33'),
+            ('cuImport_again', 'if v >= 32', 'if v >= 33'),
             ('cuImport_again', 'v = call ctZero h 56', 'v = call ctZero h 55'),
             # The shared span proof sees a coordinated header change before
             # any of its three concrete payload-size specializations.
             ('cuBoundChecked', 'span = len + 65', 'span = len + 66',
              'ret (plus (plus len (lit 0x41)) size)', 'ret (plus (plus len (lit 0x42)) size)'),
             ('CuSizeChecked', 'span = len + 65', 'span = len + 64',
-             'def CuSizeLaw : Prop := CuSpanBound 0x800 0x940',
-             'def CuSizeLaw : Prop := CuSpanBound 0x800 0x93f'),
+             'def CuSizeLaw : Prop := CuSpanBound 0x800 0x1040',
+             'def CuSizeLaw : Prop := CuSpanBound 0x800 0x103f'),
             ('CuRunSizeChecked', 'span = len + 65', 'span = len + 64',
-             'def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x20140',
-             'def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x2013f'),
+             'def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x20840',
+             'def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x2083f'),
             ('CuFileSizeChecked', 'span = len + 65', 'span = len + 64',
-             'def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x200140',
-             'def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x20013f'),
+             'def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x200840',
+             'def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x20083f'),
             ('cuShape', 'if size > 2048', 'if size > 2049'),
-            ('cuExport', 'if left > 16', 'if left > 17'),
+            ('cuExport', 'if left > 32', 'if left > 33'),
             ('cuExport_again', 'if n > room', 'if n >= room'),
             ('CuRoomChecked', 'if span > room', 'if span < room',
              'lt room n bad (put n)', 'lt n room bad (put n)'),
             ('CuRelayChecked', 'if off > 0x3fffc8', 'if off > 0x3fffc9',
              'lt limit off bad body', 'lt (lit 0x3fffc9) off bad body'),
-            ('cuDecode', 'if len > 264', 'if len > 265'),
+            ('cuWrite', 'if len > 2047', 'if len > 2048'),
+            ('cuWrite', 'if len > 2047', 'if len > 255'),
+            ('cuDecode', 'if len > 2056', 'if len > 2057'),
+            ('cuDecode', 'if len > 2056', 'if len > 264'),
         ])
 
     def test_cow_generation_ledger(self):
         self._reject('CowLedger', [
-            ('cxExtent', 'if 16 < n', 'if 17 < n'),
+            ('cxExtent', 'if 32 < n', 'if 33 < n'),
+            ('cxSpace', 'if n > 32', 'if n > 33'),
             ('cxExtent_data', 'ctPut p a 168 x 53', 'ctPut p a 168 x 52'),
             ('cxExtent_data', 'store64 b x 33', 'store64 b x 34'),
             ('cxExtent_data', 'store32 b 1 49', 'store32 b 2 49'),
@@ -152,9 +217,9 @@ class CowLayoutProofs(unittest.TestCase):
             ('ciFile_shape', 'if 2097152 < size', 'if 2097153 < size'),
             ('ciWholeChecked', 'x = load64 q 37\nif x != 0', 'x = load64 q 37\nif x != 1',
              'eq offset (lit 0x0) next deny', 'eq offset (lit 0x1) next deny'),
-            ('ciRoomChecked', 'return 256', 'return 255',
-             'lt room width (ret (lit 0x100))',
-             'lt room width (ret (lit 0xff))'),
+            ('ciRoomChecked', 'return 2048', 'return 2047',
+             'lt room width (ret (lit cawStride))',
+             'lt room width (ret (lit cawBudget))'),
             ('ciLedgerChecked', 'x = n + n', 'x = n + pairs',
              'eq (plus rows rows) pairs publish deny',
              'eq (plus rows pairs) pairs publish deny'),
@@ -166,12 +231,18 @@ class CowLayoutProofs(unittest.TestCase):
             ('ciTarget_scan', 'x = load8 text 0', 'x = load8 text 1'),
             ('ciSize_scan', 'if x != sum', 'if x == sum'),
             ('ciPath_scan', 'if left == 0 goto bad', 'if left == 1 goto bad'),
-            ('ciPaths', 'dst = b + 0x4100', 'dst = b + 0x4000'),
-            ('ciRead_scan', 'if n == 16 goto bad', 'if n == 17 goto bad'),
+            ('ciName', 'if 255 < n', 'if 256 < n'),
+            ('ciPath', 'room = 2047', 'room = 255'),
+            ('ciPath_scan', 'if room == 2048', 'if room == 256'),
+            ('ciPath_scan', 'n = 2047 - room', 'n = 2048 - room'),
+            ('ciPaths', 'dst = b + 0x4800', 'dst = b + 0x4100'),
+            ('ciPaths_scan', 'dst = dst + 2048', 'dst = dst + 256'),
+            ('ciRead_scan', 'if n == 32 goto bad', 'if n == 33 goto bad'),
+            ('ciRead_scan', 'if n == 32 goto bad', 'if n == 16 goto bad'),
             ('ciName', 'if x == 0x2e2e', 'if x != 0x2e2e'),
             ('ciName_scan', 'if x == 47', 'if x == 48'),
             ('ciFile', 'if 0x81ff < mode', 'if 0x8200 < mode'),
-            ('ciRead', 'if 82 < total', 'if 83 < total'),
+            ('ciRead', 'if 170 < total', 'if 82 < total'),
         ])
 
     def test_cow_inline_emission(self):
@@ -184,6 +255,8 @@ class CowLayoutProofs(unittest.TestCase):
             ('CoForeignChecked', 'if owner != parent goto payload', 'if owner == parent goto payload',
              'eq owner parent (resume (plus total len)) (resume total)',
              'eq owner parent (resume total) (resume (plus total len))'),
+            ('coBuild', 'start = g + 0x43800', 'start = g + 0x43000'),
+            ('coBuild', 'if 32 < count', 'if 33 < count'),
             ('coBuild', 'coMeasure start stop 256', 'coMeasure start stop 257'),
             ('coBuild_indexes', 'coHashes p start stop next id 84', 'coHashes p start stop next id 96'),
             ('coBuild_scan', 'if ok == 2 goto directory', 'if ok == 1 goto directory'),
@@ -194,7 +267,10 @@ class CowLayoutProofs(unittest.TestCase):
             ('coInode', 'store64 q size 16', 'store64 q size 24'),
             ('coBody', 'ctPut p id 12 x len', 'ctPut p id 13 x len'),
             ('coMeasure_scan', 'if 2048 < n', 'if 2049 < n'),
-            ('coPick_scan', 'if h < floor', 'if h <= floor'),
+            ('coPick_scan', 'h = call coKey r kind\nif h < floor',
+             'h = call coKey r kind\nif h <= floor'),
+            ('coXPick_scan', 'h = call ciHash name n\nif h < floor',
+             'h = call ciHash name n\nif h <= floor'),
         ])
 
     def test_cow_layout_helpers(self):
@@ -204,12 +280,46 @@ class CowLayoutProofs(unittest.TestCase):
 
     def test_cow_sector_reads(self):
         self._reject('CowLoad', [
+            ('ciUser', 'if n < 6 goto bad', 'if n < 5 goto bad'),
+            ('ciUser', '0x72657375', '0x72657376'),
+            ('ciAttr', 'if 170 < n goto bad', 'if 171 < n goto bad'),
+            ('ciAttr', 'if j >= n goto bad', 'if j > n goto bad'),
+            ('ciAttr', 'if len < 36', 'if len < 35'),
+            ('ciAttr', 'if 4381 < len', 'if 4382 < len'),
+            ('ciAttr', 'ctItem p j id 24 off', 'ctItem p j id 25 off'),
+            ('ciAttr', 'ctZero q 17', 'ctZero q 16'),
+            ('ciAttr', 'if n < x goto bad', 'if n <= x goto bad'),
+            ('ciAttr', 'if 4096 < size goto bad', 'if 4097 < size goto bad'),
+            ('ciAttr', 'if x != len goto bad', 'if x == len goto bad'),
+            ('ciAttr', 'call ciUser name n', 'call ciUser name size'),
+            ('ciAttr', 'if x != off goto bad', 'if x == off goto bad'),
+            ('ciAttrs', 'if 170 < total', 'if 171 < total'),
+            ('ciAttrs_scan', 'if x != 24 goto done', 'if x == 24 goto done'),
+            ('ciAttrs_scan', 'if x == 0xa1ff', 'if x != 0xa1ff'),
+            ('ciAttrs_scan', 'if count >= 8', 'if count > 8'),
+            ('ciAttrs_scan', 'loc = row << 32', 'loc = row << 31'),
+            ('ciAttrs_scan', 'store64 slot loc 16', 'store64 slot loc 8'),
+            ('ciAttrs_scan', 'store64 b count 8', 'store64 b count 16'),
+            ('vxPut', 'store8 endptr 0', 'store8 endptr 1'),
+            ('vxPut', 'xaInstall node n src size 1', 'xaInstall node n src size 0'),
+            ('vxOne', 'if ord > rows', 'if ord >= rows'),
+            ('vxOne', 'if j >= 170', 'if j > 170'),
+            ('vxOne', 'index = index - 1', 'index = index - 2'),
+            ('vxOne', 'if ok != node goto bad', 'if ok == node goto bad'),
+            ('vxOne', 'if mode != ok goto bad', 'if mode == ok goto bad'),
+            ('vxOne', 'path = path + 9', 'path = path + 8'),
+            ('vxOne', 'ctEqual path rel n', 'ctEqual path rel j'),
+            ('vxRestore', 'if rows > 32', 'if rows > 33'),
+            ('vxRestore', 'if n > 8 goto bad', 'if n > 9 goto bad'),
+            ('vxRestore', 'cursor = b + 16', 'cursor = b + 8'),
+            ('vxRestore_again', 'cursor = cursor + 8', 'cursor = cursor + 4'),
             ('cdIO', 'a = a >> 12', 'a = a >> 9'),
             ('cdIO_page', 'cpPage q p a kind', 'cpPage q p a 8'),
             ('cdSectors_page', 'vdCrc p 4096', 'vdCrc p 4095'),
             ('cdSectors_page', 'sums = sums + 4', 'sums = sums + 8'),
             ('cdMismatchChecked', 'if x != crc goto bad', 'if x == crc goto bad',
              ':= eq expected actual advance refuse', ':= eq expected actual refuse advance'),
+            ('cdCheck', 'if left > 32', 'if left > 33'),
             ('cdCheck', 'cdSectors g 0', 'cdSectors g 1'),
             ('cdCheck_file', 'tail = tail + n', 'tail = tail + span'),
             ('cbFetch_leaf', 'cdIO q g 8', 'cdIO q g 9'),
@@ -241,6 +351,9 @@ class CowLayoutProofs(unittest.TestCase):
             ('ccRoomChecked', 'cap = 0x200000', 'cap = 0x200001',
              'lt (sat (lit 0x200000) used) span deny proceed',
              'lt (sat (lit 0x200001) used) span deny proceed'),
+            ('ccPiece', 'if n >= 32', 'if n >= 33'),
+            ('ccRuns', 'if left > 32', 'if left > 33'),
+            ('ccRuns', 'b = g + 0x43800', 'b = g + 0x43000'),
             ('ccPiece', 'gen = span - size', 'gen = span - span'),
             ('ccPiece', 'store64 p x 16', 'store64 p a 16'),
             ('ccPiece', 'store64 p gen 24', 'store64 p next 24'),

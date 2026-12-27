@@ -1,4 +1,22 @@
-import Words
+import CowArena
+
+# exLeaf is a pure preflight. An attached volume has no encoding for
+# multiple names. Its existing child check also authenticates the slot,
+# path, device and metadata. Size limits apply to the original inodes.
+def exLeaf (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (child : V -> (V -> R) -> R)
+    (node : V) (yes no : R) : R :=
+  let z := lit 0x0;
+  let link := fun (n : V) => eq n z no (lt (lit 0x800) n no yes);
+  let file := fun (m n : V) => lt m (lit 0x8000) no
+    (lt (lit 0x81ff) m no (lt (lit 0x200000) n no yes));
+  let size := fun (m n : V) => eq m (lit 0xa1ff) (link n) (file m n);
+  let dir := fun (m n : V) => lt m (lit 0x4000) no
+    (lt (lit 0x41ff) m no (eq n z yes no));
+  let kind := fun (p m : V) => read node (lit 0x10) (fun (n : V) =>
+    eq p z (dir m n) (size m n));
+  let data := fun (p : V) => read node (lit 0x20) (kind p);
+  child node (fun (result : V) => eq result z (read node (lit 0x8) data) no)
 
 # nsExchangeCheck
 def PNEC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -7,7 +25,7 @@ def PNEC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (inside : V -> V -> (V -> R) -> R)
-    (reserved : V -> (V -> R) -> R) (state volume entry : V) : R :=
+    (reserved child : V -> (V -> R) -> R) (state volume entry : V) : R :=
   let z := lit 0x0;
   let ro := ret (wrap z (lit 0x1e));
   let unsupported := ret (wrap z (lit 0x5f));
@@ -16,7 +34,7 @@ def PNEC (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 entry (lit 0x28) (fun (ino : V) =>
   lt limit ino (reserved p (fun (protected : V) =>
   eq protected z (inside volume p (fun (hit : V) =>
-  eq hit z (ret z) unsupported)) ro)) ro)))
+  eq hit z (ret z) (exLeaf V R lit eq lt read64 child entry (ret z) unsupported))) ro)) ro)))
 
 # exParent
 def PEP3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -74,10 +92,11 @@ def PET (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (rowAt alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (eligible : V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (size slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b : V) : R :=
+    (state volume a b : V) : R :=
   let z := lit 0x0;
   let reject := ret (wrap z (lit 0x16));
   let begin := size a (fun (na : V) => size b (fun (nb : V) =>
@@ -92,10 +111,11 @@ def JEXs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (rowAt alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (eligible : V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (size slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b na nb limit phase pool bytes i : V) : R :=
+    (state volume a b na nb limit phase pool bytes i : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let advance := fun (start : V) => scan a b na nb limit (plus phase one) start bytes z;
@@ -116,17 +136,22 @@ def JEXc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (rowAt alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (eligible : V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (size slot : V -> (V -> R) -> R)
     (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (state a b na nb limit phase pool bytes i row p stem dst base : V) : R :=
+    (state volume a b na nb limit phase pool bytes i row p stem dst base : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let resume := fun (start charge : V) => scan a b na nb limit phase start charge i;
   let detach := slot p (fun (old : V) => store old z one (resume pool bytes));
+  let tooLong := ret (wrap z (lit 0x24));
   let price := fun (total : V) => read64 row (lit 0x28) (fun (ino : V) =>
-    lt limit ino (lt (lit 0x1000) total (ret (wrap z (lit 0x24)))
-      (resume pool (plus bytes total))) (ret (wrap z (lit 0x1e))));
+    let pay := resume pool (plus bytes total);
+    let child := eligible row (fun (code : V) => eq code z
+      (lt (lit cawNeed) total tooLong pay) (ret code));
+    let mount := inside volume dst (fun (onDisk : V) => eq onDisk z pay child);
+    lt limit ino (lt (lit 0x1000) total tooLong mount) (ret (wrap z (lit 0x1e))));
   let publish := fun (len total : V) => copy pool dst base (fun (ignored : V) =>
     copy (plus pool base) (plus p stem) len (fun (copied : V) => slot pool (fun (new : V) =>
       store row z pool (store new z row (resume (plus pool total) bytes)))));

@@ -134,11 +134,15 @@ p = call bgChar p 41
 return p
 end
 
-# Only the constants root supplies an explicit split (the 51-byte label
-# prefix). Every other segment and all descendants use dyadic splits.
-proc lxChain p a t n l
-local s r q m b
-if l != 0 goto compose
+string lxRORef "ldSuffix"
+string lxSubRefs "ldFirst ldSecond"
+
+# 51 selects the constants root. Only its non-leaf suffix gets tag 1.
+# All other descendants use ordinary dyadic recursion and independent L refs.
+proc lxChain p a t n first
+local s r q m b l flag
+l = first
+if first == 51 goto compose
 if n > 80 goto split
 p = call lxSmall p a t n
 return p
@@ -157,14 +161,28 @@ p = call bindWord m 8 p
 p = call bgChar p 32
 p = call bindWord b 8 p
 p = call bgChar p 32
+flag = 0
+if first == 1 goto halves
 p = call lxRef p a t l
 p = call bgChar p 32
+if first != 51 goto ordinary
+if n <= 131 goto ordinary
+flag = 1
+s = addr lxRORef
+p = call bindText p s
+goto proofs
+ordinary:
 p = call lxRef p m q r
+goto proofs
+halves:
+s = addr lxSubRefs
+p = call bindText p s
+proofs:
 s = addr lxEmpty
 p = call bindText p s
 p = call lxChain p a t l 0
 p = call bgChar p 32
-p = call lxChain p m q r 0
+p = call lxChain p m q r flag
 p = call bgChar p 41
 return p
 end
@@ -231,8 +249,11 @@ end
 # the full range. lxChain proves the same tape with a balanced copy tree.
 string lxTail "def ldSuffix : XTape := "
 string lxEndRO " ldSuffix)"
+string lxFirst "def ldFirst : XTape := "
+string lxSecond "def ldSecond : XTape := "
+string lxJoined "def ldSuffix : XTape := (xJoin ldFirst ldSecond)"
 proc lxRow p mode s a t n
-local tag q m
+local tag q m l r u
 if mode == 3 goto chain
 tag = addr lxConstants
 if s == tag goto ro
@@ -240,11 +261,29 @@ p = call bindText p s
 p = call bgTape p t n
 goto done
 ro:
-tag = addr lxTail
-p = call bindText p tag
 q = t + 51
 m = n - 51
+if n > 131 goto wide
+tag = addr lxTail
+p = call bindText p tag
 p = call bgTape p q m
+goto prefix
+wide:
+# Exactly bgTape's non-leaf split. Neither half depends on lxDefs.
+l = m / 2
+r = m - l
+u = q + l
+tag = addr lxFirst
+p = call bindText p tag
+p = call bgTape p q l
+p = call bgChar p 10
+tag = addr lxSecond
+p = call bindText p tag
+p = call bgTape p u r
+p = call bgChar p 10
+tag = addr lxJoined
+p = call bindText p tag
+prefix:
 p = call bgChar p 10
 p = call bindText p s
 p = call bgTape p t 51
@@ -345,7 +384,7 @@ a = load64 c 72
 b = load64 c 80
 p = call lxGap p a b
 a = load64 c 48
-p = call lxGap p a 0x17c000
+p = call lxGap p a 0x17f000
 p = call bgChar p 10
 s = addr lxAt
 p = call brHeaderLine p s
@@ -434,7 +473,7 @@ if he >= lo goto bad
 if lo >= hi goto bad
 if hi >= ro goto bad
 if ro >= re goto bad
-if re >= 0x17c000 goto bad
+if re >= 0x17f000 goto bad
 if re >= rw goto bad
 if rw >= z goto bad
 if z >= stop goto bad
@@ -443,8 +482,10 @@ nr = re - ro
 nw = z - rw
 if nr <= 51 goto bad
 # Keep a nonempty suffix after the labels and a strict gap to RW.
-# lxChain splits the complete constant tape into <=80-byte leaves.
-if nr > 4912 goto bad
+# Count the full read-only PT_LOAD, including alignment and notes.
+# The 51-byte prefix leaves at most 4973 bytes. Six more dyadic
+# splits suffice (ceil(4973 / 64) = 78 <= 80) for lxChain.
+if nr > 5024 goto bad
 if nw > 256 goto bad
 t = load64 c 88
 ok = call lxFits c t nw

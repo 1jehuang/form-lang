@@ -328,9 +328,9 @@ frequency or arguments. The strict v2 profile also requires:
   including the linked clear/count windows. These do not follow merely
   from counting architecture obligations.
 
-The guest profile requires **5,255 direct witnesses**: 2,338 effect bounds
-for 1,169 procedures, 1,159 entry plans, 757 cut plans, 982 laws, ten result
-equations, three resource checks, one initial-state proof and five
+The guest profile requires **5,380 direct witnesses**: 2,388 effect bounds
+for 1,194 procedures, 1,184 entry plans, 767 cut plans, 1,022 laws, ten
+result equations, three resource checks, one initial-state proof and five
 preservation proofs. This counts obligations from rows, not generated
 packing definitions, the five intermediate combinations or the derived
 `ArchInvariant_Loans`.
@@ -582,8 +582,8 @@ python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 
 The independent checker reads the pinned `.form` files, not generated assembly.
 See the [inventory test](../scripts/kernel/test_linked.py) for the checked-out image.
-The inventory has 1,194 procedure starts (25 raw and 1,169 regular),
-3,971 calls and 499,347 text bytes. The checker accounts for the entire
+The inventory has 1,219 procedure starts (25 raw and 1,194 regular),
+4,070 calls and 509,578 text bytes. The checker accounts for the entire
 generated body after the **1,743-byte trusted
 Entry** (including boot code and header), all regular procedures, every call
 including the two boot/trap callbacks, and every local branch target. It checks
@@ -610,9 +610,10 @@ The source walk proposes rows. The following independent Form check derives
 their coverage and the value passed in RDI from the intervening caller bytes.
 
 * [Caller](../FormLang/KPrintCaller.form) decodes `kExit`,
-  `kernelStart`, `kCheckBudget` and `kernelTrap` at fixed RX offsets. It checks
-  four prologues, the bounds and alignment of frame slots, all branch targets
-  and both directions of an inventory of 53 direct CALL sites and targets.
+  `kernelStart`, `kCheckBudget`, `trapTrace` and `kernelTrap` at fixed RX
+  offsets. It checks five prologues, the bounds and alignment of frame slots,
+  all branch targets and both directions of the inventory of 66 direct CALL
+  sites and their 37 targets.
 * [Flow](../FormLang/KPrintFlow.form) tracks RAX, RDI and
   initially uninitialized locals. Either conditional successor is possible.
   A returning call preserves the private frame, RSP and RBP but can replace
@@ -626,10 +627,10 @@ their coverage and the value passed in RDI from the intervening caller bytes.
   path for each row, not just some row with equal bytes. These are paths
   in the effect model, not proofs that particular branches occur at boot.
 
-[Coverage](../FormLang/KPrintCoverage.form) checks all 580 decoded PCs in
-1,150 tagged states, including 21 states at the six print sites. The
+[Coverage](../FormLang/KPrintCoverage.form) checks all 709 decoded PCs in
+1,239 tagged states, including 24 states at the six print sites. The
 [controls](../scripts/kprint/test_print.py) prove that the executable
-`krCheckN` refuses 14 isolated byte changes that still pass the snippet
+`krCheckN` refuses 15 isolated byte changes that still pass the snippet
 checks, each of ten omitted definitions and a banner overwritten before
 the shared call. A timeout is not a refusal proof. Changing an irrelevant
 immediate passes this check. Keep the full link pin and independent

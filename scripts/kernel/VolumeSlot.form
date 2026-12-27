@@ -1,0 +1,120 @@
+import Words
+
+def PVuSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (origin : V -> V -> (V -> R) -> R) (state num flags mode : V) : R :=
+  let z := lit 0x0;
+  let fail := ret (wrap z (lit 0xc));
+  read64 state (lit 0x8) (fun (n : V) =>
+    lt n (lit 0x10000)
+      (read64 state z (fun (base : V) =>
+        let entry := plus base (shr (band n (lit 0xffc0)) (lit 0x3));
+        let issue := fun (slab : V) =>
+          let node := plus slab (mul (band n (lit 0x3f)) (lit 0x40));
+          let serial := plus n (lit 0x1);
+          alloc (lit 0x1000) (fun (data : V) => eq data z fail
+            (alloc (lit 0x40) (fun (meta : V) => eq meta z fail
+              (write64 meta z (bxor (band flags (lit 0x80)) (lit 0x80))
+                (write64 node (lit 0x8) data
+                (write64 node (lit 0x18) (lit 0x1000)
+                (write64 node (lit 0x20) mode
+                (write64 node (lit 0x28) serial
+                (write64 node (lit 0x38) meta
+                (write64 state (lit 0x8) serial
+                  (origin serial z (fun (ignored : V) =>
+                    (install num node (bor flags (lit 0x8000)) z (fun (rc : V) => ret rc))))))))))))));
+        read64 entry z (fun (old : V) => eq old z
+          (alloc (lit 0x1000) (fun (fresh : V) => eq fresh z fail
+            (write64 entry z fresh (issue fresh)))) (issue old))))
+      (ret (wrap z (lit 0x1c))))
+
+# Serialized nsState and fresh zero-filled allocator contract. The client
+# supplies the invariant for slab selection and non-null allocations.
+# Only a bounded index can reach the exact initialize/count/origin/install trace.
+def VuSlotLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (origin : V -> V -> (V -> R) -> R) (state num flags mode : V)
+    (S : R -> Prop) (Below Nonzero : V -> Prop)
+    (count : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 state (lit 0x8) k))
+    (bound : forall (n : V) (a : R), (Below n -> S a) ->
+      S (lt n (lit 0x10000) a (ret (wrap (lit 0x0) (lit 0x1c)))))
+    (table : forall (n : V) (k : V -> R), Below n -> (forall (b : V), S (k b)) -> S (read64 state (lit 0x0) k))
+    (lookup : forall (n b : V) (k : V -> R), Below n -> (forall (p : V), Nonzero p -> S (k p)) ->
+      let e := plus b (shr (band n (lit 0xffc0)) (lit 0x3));
+      S (read64 e (lit 0x0) (fun (o : V) => eq o (lit 0x0)
+        (alloc (lit 0x1000) (fun (p : V) => eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0xc)))
+          (write64 e (lit 0x0) p (k p)))) (k o))))
+    (reserve : forall (size : V) (k : V -> R), (forall (v : V), Nonzero v -> S (k v)) ->
+      S (alloc size (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xc))) (k v))))
+    (publish : forall (n p d m : V), Below n -> Nonzero p -> Nonzero d -> Nonzero m ->
+      let row := plus p (mul (band n (lit 0x3f)) (lit 0x40));
+      let id := plus n (lit 0x1);
+      S (write64 m (lit 0x0) (bxor (band flags (lit 0x80)) (lit 0x80))
+        (write64 row (lit 0x8) d (write64 row (lit 0x18) (lit 0x1000)
+        (write64 row (lit 0x20) mode (write64 row (lit 0x28) id (write64 row (lit 0x38) m
+        (write64 state (lit 0x8) id (origin id (lit 0x0) (fun (ignored : V) =>
+          (install num row (bor flags (lit 0x8000)) (lit 0x0) (fun (r : V) => ret r)))))))))))),
+    S (PVuSlot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 install alloc origin state num flags mode)
+
+theorem VuSlotChecked : VuSlotLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R)
+    (origin : V -> V -> (V -> R) -> R) (state num flags mode : V)
+    (S : R -> Prop) (Below Nonzero : V -> Prop)
+    (count : forall (k : V -> R), (forall (n : V), S (k n)) -> S (read64 state (lit 0x8) k))
+    (bound : forall (n : V) (a : R), (Below n -> S a) ->
+      S (lt n (lit 0x10000) a (ret (wrap (lit 0x0) (lit 0x1c)))))
+    (table : forall (n : V) (k : V -> R), Below n -> (forall (b : V), S (k b)) -> S (read64 state (lit 0x0) k))
+    (lookup : forall (n b : V) (k : V -> R), Below n -> (forall (p : V), Nonzero p -> S (k p)) ->
+      let e := plus b (shr (band n (lit 0xffc0)) (lit 0x3));
+      S (read64 e (lit 0x0) (fun (o : V) => eq o (lit 0x0)
+        (alloc (lit 0x1000) (fun (p : V) => eq p (lit 0x0) (ret (wrap (lit 0x0) (lit 0xc)))
+          (write64 e (lit 0x0) p (k p)))) (k o))))
+    (reserve : forall (size : V) (k : V -> R), (forall (v : V), Nonzero v -> S (k v)) ->
+      S (alloc size (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xc))) (k v))))
+    (publish : forall (n p d m : V), Below n -> Nonzero p -> Nonzero d -> Nonzero m ->
+      let row := plus p (mul (band n (lit 0x3f)) (lit 0x40));
+      let id := plus n (lit 0x1);
+      S (write64 m (lit 0x0) (bxor (band flags (lit 0x80)) (lit 0x80))
+        (write64 row (lit 0x8) d (write64 row (lit 0x18) (lit 0x1000)
+        (write64 row (lit 0x20) mode (write64 row (lit 0x28) id (write64 row (lit 0x38) m
+        (write64 state (lit 0x8) id (origin id (lit 0x0) (fun (ignored : V) =>
+          (install num row (bor flags (lit 0x8000)) (lit 0x0) (fun (r : V) => ret r)))))))))))) =>
+    let z := lit 0x0;
+    let fail := ret (wrap z (lit 0xc));
+    let emit := fun (n p d m : V) =>
+      let row := plus p (mul (band n (lit 0x3f)) (lit 0x40));
+      let id := plus n (lit 0x1);
+      write64 m z (bxor (band flags (lit 0x80)) (lit 0x80))
+        (write64 row (lit 0x8) d (write64 row (lit 0x18) (lit 0x1000)
+        (write64 row (lit 0x20) mode (write64 row (lit 0x28) id (write64 row (lit 0x38) m
+        (write64 state (lit 0x8) id (origin id (lit 0x0) (fun (ignored : V) =>
+          (install num row (bor flags (lit 0x8000)) z (fun (r : V) => ret r))))))))));
+    let info := fun (n p d : V) => alloc (lit 0x40) (fun (m : V) => eq m z fail (emit n p d m));
+    let issue := fun (n p : V) => alloc (lit 0x1000) (fun (d : V) => eq d z fail (info n p d));
+    let select := fun (n b : V) =>
+      let e := plus b (shr (band n (lit 0xffc0)) (lit 0x3));
+      read64 e z (fun (o : V) => eq o z (alloc (lit 0x1000) (fun (p : V) => eq p z fail
+        (write64 e z p (issue n p)))) (issue n o));
+    count (fun (n : V) => lt n (lit 0x10000) (read64 state z (select n)) (ret (wrap z (lit 0x1c))))
+      (fun (n : V) => bound n (read64 state z (select n)) (fun (ok : Below n) =>
+        table n (select n) ok (fun (b : V) => lookup n b (issue n) ok (fun (p : V) (hp : Nonzero p) =>
+          reserve (lit 0x1000) (info n p) (fun (d : V) (hd : Nonzero d) =>
+            reserve (lit 0x40) (emit n p d) (fun (m : V) (hm : Nonzero m) => publish n p d m ok hp hd hm))))))

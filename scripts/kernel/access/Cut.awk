@@ -67,7 +67,7 @@ BEGIN {
             visit("InstalledFlight")
             slice="FlightSlice"
         } else if (root=="receipt") {
-            if (id!~/^(0|402|5209|5643|6109|99608|100074)$/) fail("ticket name")
+            if (id!~/^(0|402|5209|5643|6109|101532|101996)$/) fail("ticket name")
             visit("Ticket" id)
             slice="Receipt" id "Slab"
         } else if (root=="crate") {

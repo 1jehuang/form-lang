@@ -206,8 +206,140 @@ bad:
 return 0
 end
 
+# Serialized relay: r+112 follows /persist/. Namespace names are NUL-terminated.
+# One matching node or none. The non-pointer 1 signals inconsistent ownership.
+proc coXOwner r
+local path n a stop found node name x mode
+n = load64 r 120
+if n == 0 goto bad
+if 2047 < n goto bad
+path = load64 r 112
+if path < 9 goto bad
+path = path - 9
+n = n + 9
+a = addr xaRows
+stop = a + 35008
+found = 0
+scan:
+if a == stop goto done
+node = load64 a 0
+if node == 0 goto skip
+name = load64 node 0
+if name == 0 goto skip
+x = call nsLen name
+if x != n goto skip
+x = call ctEqual path name n
+if x == 0 goto skip
+if found == 0 goto take
+if found != node goto bad
+goto skip
+take:
+x = load64 node 32
+x = x & 0xf000
+mode = load64 r 40
+mode = mode & 0xf000
+if x != mode goto bad
+if x == 0xa000 goto bad
+found = node
+skip:
+a = a + 4376
+goto scan
+done:
+return found
+bad:
+return 1
+end
+
+# A tied minimum fails no later than the pass selecting that key.
+proc coXPick node floor
+local a stop best limit x n name h
+a = addr xaRows
+stop = a + 35008
+best = 0
+limit = 0x100000000
+scan:
+if a == stop goto done
+x = load64 a 0
+if x != node goto skip
+n = load64 a 16
+if n < 7 goto bad
+if 256 < n goto bad
+n = n - 1
+name = a + 24
+x = name + n
+x = load8 x 0
+if x != 0 goto bad
+x = call ciUser name n
+if x == 0 goto bad
+h = call ciHash name n
+if h < floor goto skip
+if h == limit goto bad
+if limit < h goto skip
+best = a
+limit = h
+skip:
+a = a + 4376
+goto scan
+done:
+return best
+bad:
+return 1
+end
+
+# Only a validated coXPick result reaches this writer. No intervening mutation.
+# The same two cursors copy name then value. Together with coBody
+# this saves four charged words on the commit path.
+proc coXItem p a next id
+local n size src h len q
+size = load64 a 8
+if 4096 < size goto bad
+n = load64 a 16
+n = n - 1
+src = a + 24
+h = call ciHash src n
+len = n + 30
+len = len + size
+q = call ctPut p id 24 h len
+if q == 0 goto bad
+store64 q 0 0
+store64 q 0 8
+store8 q 0 16
+store64 q next 17
+store16 q size 25
+store16 q n 27
+store8 q 8 29
+q = q + 30
+call kCopy q src n
+q = q + n
+src = a + 280
+call kCopy q src size
+h = h + 1
+return h
+bad:
+return 0
+end
+
+proc coXEmit p r next id
+local node floor a
+node = call coXOwner r
+if node == 1 goto bad
+if node == 0 goto done
+floor = 0
+scan:
+a = call coXPick node floor
+if a == 1 goto bad
+if a == 0 goto done
+floor = call coXItem p a next id
+if floor == 0 goto bad
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
 proc coBody p r next id size
-local ok n len q x dst
+local ok n len q x
 ok = call coInode p r next id size
 if ok == 0 goto bad
 n = load64 r 8
@@ -218,9 +350,11 @@ if q == 0 goto bad
 x = load64 r 32
 store64 q x 0
 store16 q n 8
-dst = q + 10
+q = q + 10
 x = load64 r 0
-call kCopy dst x n
+call kCopy q x n
+ok = call coXEmit p r next id
+if ok == 0 goto bad
 size = load64 r 56
 if size == 0 goto done
 if 2048 < size goto external
@@ -231,9 +365,9 @@ store64 q next 0
 store64 q size 8
 store32 q 0 16
 store8 q 0 20
-dst = q + 21
+q = q + 21
 x = load64 r 48
-call kCopy dst x size
+call kCopy q x size
 goto done
 external:
 # Here r+48 is the admitted logical bytenr, never a copy source.
@@ -262,9 +396,9 @@ end
 # the root. These are local continuations, not stacked emitters.
 proc coBuild g p next
 local start count r stop size ok id
-start = g + 0x43000
+start = g + 0x43800
 count = load64 start 0
-if 16 < count goto bad
+if 32 < count goto bad
 start = start + 128
 stop = count << 7
 stop = start + stop

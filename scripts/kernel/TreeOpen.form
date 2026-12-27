@@ -1,6 +1,242 @@
 import Frame
 import TreeOpenLaw
+import MountDisk
+import MountPeerLaw
 system implements Architecture
+
+space bvPeers 208
+
+# One mount namespace. Group numbers are monotone. No directory clones
+# or foreign propagation sources exist here. Mounting a new child of a
+# shared API root makes the child shared, not a peer of the parent.
+proc bvGroup minor
+local p
+if minor == 0 goto none
+if minor > 25 goto none
+minor = minor << 3
+p = addr bvPeers
+p = p + minor
+p = load64 p
+return p
+none:
+return 0
+end
+
+proc bvSwitch minor shared
+local base p value
+if minor == 0 goto done
+if minor > 25 goto done
+base = addr bvPeers
+minor = minor << 3
+p = base + minor
+value = 0
+if shared == 0 goto write
+value = load64 p
+if value != 0 goto done
+value = load64 base
+value = value + 1
+store64 base value
+write:
+store64 p value
+done:
+return 0
+end
+
+proc bvInherit minor
+local p v
+if minor > 24 goto done
+if minor > 8 goto clone
+p = call mtParent minor
+goto parent
+clone:
+v = call bvGroup 5
+if v == 0 goto child
+p = addr bvPeers
+minor = minor << 3
+p = p + minor
+store64 p v
+return 0
+child:
+p = 1
+parent:
+v = call bvGroup p
+if v == 0 goto done
+call bvSwitch minor 1
+done:
+return 0
+end
+
+proc bvTouch
+local p v
+p = addr mountRevision
+v = load64 p
+v = v + 1
+store64 p v
+return 0
+end
+
+# Every proper descendant is either a direct child, or below the root.
+proc bvChange path node flags
+local id shared rec op minor v
+op = flags & 0xffffffffffff3fff
+rec = flags & 0x4000
+shared = 1
+if op == 0x100000 goto lookup
+if op != 0x40000 goto invalid
+shared = 0
+lookup:
+id = call bvPath path
+if id != 0 goto change
+v = call statRoot node
+if v != 0x2000 goto invalid
+id = call mntProc node
+id = id + 1
+change:
+call bvSwitch id shared
+if rec == 0 goto done
+minor = 2
+scan:
+if minor == id goto next
+if id == 1 goto present
+v = call mtParent minor
+if v != id goto next
+present:
+v = minor - 1
+v = call mtActive v
+if v == 0 goto next
+call bvSwitch minor shared
+next:
+minor = minor + 1
+if minor <= 25 goto scan
+done:
+v = call bvTouch
+return v
+invalid:
+v = 0 -% 22
+return v
+end
+
+
+# Btrfs uses the last, non-bind ID. Stable legacy and unique identifiers
+# use the same minor as st_dev. Never borrow the /run backing attributes.
+proc mtDisk frame want
+local p t
+p = addr mtResult
+call kZero p 544
+store32 p 512
+t = want & 0x127f
+store64 p t 8
+t = want & 1
+if t == 0 goto basic
+store32 p 25 20
+store64 p 0x9123683e 24
+basic:
+t = want & 2
+if t == 0 goto namespace
+store64 p 0x80000019 40
+store64 p 0x80000001 48
+store32 p 25 56
+store32 p 1 60
+store64 p 16 64
+call mtPeer p 25
+namespace:
+t = want & 64
+if t == 0 goto supported
+store64 p 0x100000001 112
+supported:
+t = want & 4096
+if t == 0 goto strings
+store64 p 0x127f 144
+strings:
+t = call mtDiskText frame want p
+return t
+end
+
+# After the reserved byte the longest prefix is 6 + 2 + 9 bytes:
+# btrfs, /, /persist. The last packed store leaves a zeroed ninth byte.
+# Append form-persist plus NUL at 513..530; never write beyond byte 542.
+proc mtDiskText frame want p
+local slot t n
+t = want & 0x6fb8
+if t == 0 goto finish
+store32 p 513
+slot = p + 36
+t = call mtText p want 32 slot 0x7366727462 6
+if t == 0 goto overflow
+slot = p + 104
+t = call mtText p want 8 slot 47 2
+if t == 0 goto overflow
+slot = p + 108
+t = call mtText p want 16 slot 0x747369737265702f 9
+if t == 0 goto overflow
+t = want & 512
+if t == 0 goto finish
+source:
+n = load32 p
+if n < 513 goto overflow
+if n > 530 goto overflow
+slot = p + n
+store64 slot 0x7265702d6d726f66
+store32 slot 0x74736973 8
+store8 slot 0 12
+t = n - 512
+store32 p t 124
+n = n + 13
+store32 p n
+finish:
+t = call mtCopy frame p
+return t
+overflow:
+return 0xffffffffffffffb5
+end
+
+# Logical quotas only. Inline metadata shares a separate leaf budget.
+# ns is nsState. Slot seal-1 holds the root. Unlink clears the path.
+proc persistStats buf ns
+local i limit blocks files node path t
+i = load64 ns 40
+limit = load64 ns 8
+blocks = 512
+files = 32
+scan:
+if i >= limit goto report
+node = call fsAt i
+if node == 0 goto next
+path = load64 node
+if path == 0 goto next
+t = addr nsPersist
+t = call nsInside t path
+if t != 1 goto next
+files = files - 1
+t = load64 node 32
+t = t & 0xf000
+if t != 0x8000 goto next
+t = load64 node 16
+if t <= 2048 goto next
+if t > 2097152 goto full
+t = t + 4095
+t = t >> 12
+blocks = blocks - t
+goto next
+full:
+blocks = 0
+next:
+i = i + 1
+goto scan
+report:
+store64 buf 0x9123683e
+store64 buf 4096 8
+store64 buf 512 16
+store64 buf blocks 24
+store64 buf blocks 32
+store64 buf 32 40
+store64 buf files 48
+store64 buf 25 56
+store64 buf 255 64
+store64 buf 4096 72
+store64 buf 1056 80
+return 0
+end
 
 # fhText validates through NUL, including the first byte even for EMPTY_PATH.
 # Serialized syscall: the validated name and borrowed node remain stable.

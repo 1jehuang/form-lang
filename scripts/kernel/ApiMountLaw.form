@@ -4,8 +4,8 @@ import ApiMountFlow
 # The two internal nodes consume a slash before looking for longer roots.
 # Leaves accept only end-of-prefix or (in containment mode) a slash.
 def ApiTrie (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (byte half word : V -> V -> (V -> R) -> R)
+    (eq lt : ApiBranch V R)
+    (byte half word : ApiRead V R)
     (uid : (V -> R) -> R) (path n exact : V) : R :=
   let result := fun (id : W64) => ret (lit id);
   let outside := result 0x0;
@@ -22,7 +22,7 @@ def ApiTrie (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq suffix (lit 0x6d68732f) (leaf 0x8 0x3 0x2)
     (eq suffix (lit 0x7374702f) (leaf 0x8 0x7 0x2) fallback)));
   let sys := branch 0x5 0xe (fun (fallback : R) =>
-    let part := fun (load : V -> V -> (V -> R) -> R) (offset key : W64) (next : R) =>
+    let part := fun (load : ApiRead V R) (offset key : W64) (next : R) =>
       load path (lit offset) (fun (v : V) => eq v (lit key) next fallback);
     part word 0x4 0x2f73662f (part word 0x8 0x6f726763 (part half 0xc 0x7075 (leaf 0xe 0x6 0x5))));
   let lookup := word path (lit 0x0) (fun (prefix : V) =>
@@ -33,10 +33,10 @@ def ApiTrie (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # ApiPriority
 def LAP2 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
     (owner : (V -> R) -> R) (path n exact : V) (P : R -> Prop),
   P (ApiTrie V R lit ret eq lt read8 read16 read32 owner path n exact) ->
   P (ApiPlan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
@@ -44,25 +44,25 @@ def LAP2 : Prop :=
 
 theorem ApiPriorityChecked : LAP2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
     (owner : (V -> R) -> R) (path n exact : V) (P : R -> Prop)
     (h : P (ApiTrie V R lit ret eq lt read8 read16 read32 owner path n exact)) => h
 
 def SeedSide (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (zone : V -> V -> V -> (V -> R) -> R) (length : V -> (V -> R) -> R) (path : V) : R :=
   length path (fun (size : V) => zone path size (lit 0x0) (fun (id : V) => ret id))
 
 # SeedSideLaw
 def LSS3 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
     (zone : V -> V -> V -> (V -> R) -> R) (length : V -> (V -> R) -> R) (path : V) (P : R -> Prop),
   P (SeedSide V R lit ret eq lt zone length path) ->
   P (ASide V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
@@ -70,43 +70,49 @@ def LSS3 : Prop :=
 
 theorem SeedSideChecked : LSS3 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
     (zone : V -> V -> V -> (V -> R) -> R) (length : V -> (V -> R) -> R) (path : V) (P : R -> Prop)
     (h : P (SeedSide V R lit ret eq lt zone length path)) => h
 
 def SeedCross (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (side : V -> (V -> R) -> R) (src dst : V) : R :=
+    (read64 : ApiRead V R)
+    (eq lt : ApiBranch V R)
+    (side : V -> (V -> R) -> R) (inside : ApiRead V R)
+    (live root src dst : V) : R :=
   let different := fun (a b : V) => eq a b (ret (lit 0x0)) (ret (lit 0x1));
-  side src (fun (i : V) => side dst (different i))
+  let attached := inside root src (fun (i : V) => inside root dst (different i));
+  let same := read64 live (lit 0x0) (fun (v : V) => eq v (lit 0x0) (ret (lit 0x0)) attached);
+  side src (fun (i : V) => side dst (fun (j : V) => eq i j same (ret (lit 0x1))))
 
 # SeedCrossLaw
 def LSC6 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (side : V -> (V -> R) -> R) (src dst : V) (P : R -> Prop),
-  P (SeedCross V R lit ret eq lt side src dst) ->
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
+    (side : V -> (V -> R) -> R) (inside : ApiRead V R)
+    (live root src dst : V) (P : R -> Prop),
+  P (SeedCross V R lit ret read64 eq lt side inside live root src dst) ->
   P (ACross V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64 side src dst)
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 side inside live root src dst)
 
 theorem SeedCrossChecked : LSC6 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (side : V -> (V -> R) -> R) (src dst : V) (P : R -> Prop)
-    (h : P (SeedCross V R lit ret eq lt side src dst)) => h
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
+    (side : V -> (V -> R) -> R) (inside : ApiRead V R)
+    (live root src dst : V) (P : R -> Prop)
+    (h : P (SeedCross V R lit ret read64 eq lt side inside live root src dst)) => h
 
 def SeedBoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (read64 : V -> V -> (V -> R) -> R) (uid : (V -> R) -> R) (dir : V -> V -> (V -> R) -> R)
+    (eq lt : ApiBranch V R)
+    (read64 : ApiRead V R) (uid : (V -> R) -> R) (dir : ApiRead V R)
     (extend : (V -> R) -> R)
     (run sys fs group arena cls block devices : V) : R :=
   let success := ret (lit 0x1);
@@ -122,11 +128,11 @@ def SeedBoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # SeedBootLaw
 def LSB5 : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (uid : (V -> R) -> R) (dir : V -> V -> (V -> R) -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
+    (uid : (V -> R) -> R) (dir : ApiRead V R)
     (extend : (V -> R) -> R)
     (run sys fs group arena cls block devices : V) (P : R -> Prop),
   P (SeedBoot V R lit ret eq lt read64 uid dir extend run sys fs group arena cls block devices) ->
@@ -135,21 +141,21 @@ def LSB5 : Prop :=
 
 theorem SeedBootChecked : LSB5 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (uid : (V -> R) -> R) (dir : V -> V -> (V -> R) -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
+    (uid : (V -> R) -> R) (dir : ApiRead V R)
     (extend : (V -> R) -> R)
     (run sys fs group arena cls block devices : V) (P : R -> Prop)
     (h : P (SeedBoot V R lit ret eq lt read64 uid dir extend run sys fs group arena cls block devices)) => h
 
 
 def AVASpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
     (arena zone : V) : R :=
   let on := ret (lit 0x1);
   let flag := fun (v : V) => eq v (lit 0x0) (ret (lit 0x0)) on;
@@ -159,29 +165,29 @@ def AVASpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 def AVAL : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
     (arena zone : V) (P : R -> Prop),
   P (AVASpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 arena zone) -> P (AVA V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 arena zone)
 
 theorem AVAC : AVAL :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
     (arena zone : V) (P : R -> Prop)
     (h : P (AVASpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 arena zone)) => h
 
 
 def AVHSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (active : V -> (V -> R) -> R) (inside : V -> V -> (V -> R) -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
+    (active : V -> (V -> R) -> R) (inside : ApiRead V R)
     (arena state procRoot sys group path : V) : R :=
   let z := lit 0x0;
   let visible := ret z;
@@ -196,20 +202,20 @@ def AVHSpec (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 def AVHL : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (active : V -> (V -> R) -> R) (inside : V -> V -> (V -> R) -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
+    (active : V -> (V -> R) -> R) (inside : ApiRead V R)
     (arena state procRoot sys group path : V) (P : R -> Prop),
   P (AVHSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 active inside arena state procRoot sys group path) -> P (AVH V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 active inside arena state procRoot sys group path)
 
 theorem AVHC : AVHL :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
+    (eq lt : ApiBranch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (active : V -> (V -> R) -> R) (inside : V -> V -> (V -> R) -> R)
+    (quot rem read8 read16 read32 read64 : ApiRead V R)
+    (write8 write16 write32 write64 : ApiWrite V R)
+    (active : V -> (V -> R) -> R) (inside : ApiRead V R)
     (arena state procRoot sys group path : V) (P : R -> Prop)
     (h : P (AVHSpec V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 active inside arena state procRoot sys group path)) => h

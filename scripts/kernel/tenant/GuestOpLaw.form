@@ -3,39 +3,77 @@ import VolumeReadFlow
 import VolumeWriteFlow
 
 # The volume plans, checked one at a time.
+# vmMap inspects the source and reserves origin slots without submitting a volume operation.
+theorem guestMapOp (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (alloc : V -> (V -> R) -> R) (source : (V -> R) -> R) (origins : V)
+    (S : R -> Prop) (finish : forall (v : V), S (ret v)) (same : forall (x y : V) (p q : R), S p -> S q -> S (eq x y p q))
+    (load : forall (p o : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p o k))
+    (store : forall (p o v : V) (r : R), S r -> S (write64 p o v r))
+    (reserve : forall (n : V) (k : V -> R), (forall (v : V), S (k v)) -> S (alloc n k))
+    (get : forall (k : V -> R), (forall (v : V), S (k v)) -> S (source k)) :
+    S (PVMMap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 alloc source origins) :=
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := ret z;
+  let put := fun (p : V) => eq p z no (write64 origins z p yes);
+  let room := alloc (lit 0x10000) put;
+  let ready := reserve (lit 0x10000) put (fun (p : V) => same p z no (write64 origins z p yes)
+    (finish z) (store origins z p yes (finish (lit 0x1))));
+  let box := fun (s : V) => plus s (lit 0x40000);
+  let flag := fun (f : V) => eq f z yes room;
+  let pick := fun (s tag : V) => eq tag (lit 0x3230564e4d524f46) (read64 (box s) (lit 0x60) flag) yes;
+  let picked := fun (s tag : V) => same tag (lit 0x3230564e4d524f46) (read64 (box s) (lit 0x60) flag) yes
+    (load (box s) (lit 0x60) flag (fun (f : V) => same f z yes room (finish (lit 0x1)) ready)) (finish (lit 0x1));
+  let test := fun (s : V) => eq s (lit 0xfffffffffffffffb) no (read64 s (lit 0xd0) (pick s));
+  get (fun (s : V) => eq s z yes (test s)) (fun (s : V) => same s z yes (test s) (finish (lit 0x1))
+    (same s (lit 0xfffffffffffffffb) no (read64 s (lit 0xd0) (pick s)) (finish z) (load s (lit 0xd0) (pick s) (picked s))))
+
 theorem guestMountOp (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (cdevVolume : V -> V -> V -> V -> V -> (V -> R) -> R) (cnsAdd : V -> V -> V -> V -> V -> (V -> R) -> R) (cvolumeRestore : V -> V -> (V -> R) -> R) (volumeLive volumeRoot nsState : V)
+    (cdevVolume : V -> V -> V -> V -> V -> (V -> R) -> R) (cnsAdd : V -> V -> V -> V -> V -> (V -> R) -> R) (cvmMap : (V -> R) -> R) (cvolumeRestore : V -> V -> (V -> R) -> R)
+    (cvxRestore : V -> (V -> R) -> R) (volumeLive nsOrigins volumeRoot nsState : V)
     (S : R -> Prop) (finish : forall (v : V), S (ret v)) (same : forall (x y : V) (p q : R), S p -> S q -> S (eq x y p q))
     (order : forall (x y : V) (p q : R), S p -> S q -> S (lt x y p q))
     (load : forall (p o : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 p o k))
     (store : forall (p o v : V) (r : R), S r -> S (write64 p o v r))
     (add : forall (a b c d e : V) (k : V -> R), (forall (v : V), S (k v)) -> S (cnsAdd a b c d e k))
+    (mapOp : forall (k : V -> R), (forall (v : V), S (k v)) -> S (cvmMap k))
     (restore : forall (a b : V) (k : V -> R), (forall (v : V), S (k v)) -> S (cvolumeRestore a b k))
+    (attrs : forall (f : V) (k : V -> R), (forall (v : V), S (k v)) -> S (cvxRestore f k))
     (device : forall (op a b n buf : V) (k : V -> R), GVDevice V lit op -> (forall (v : V), S (k v)) -> S (cdevVolume op a b n buf k)) :
-    S (PVM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cdevVolume cnsAdd cvolumeRestore volumeLive volumeRoot nsState) :=
-  let no := ret (lit 0x0);
+    S (PVM V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cdevVolume cnsAdd cvmMap cvolumeRestore cvxRestore volumeLive nsOrigins volumeRoot nsState) :=
+  let no := write64 nsOrigins (lit 0x0) (lit 0x0) (ret (lit 0x0));
+  let failed := store nsOrigins (lit 0x0) (lit 0x0) (ret (lit 0x0)) (finish (lit 0x0));
   let yes := ret (lit 0x1);
   let live := write64 volumeLive (lit 0x0) (lit 0x1) yes;
   let lived := store volumeLive (lit 0x0) (lit 0x1) yes (finish (lit 0x1));
-  let back := fun (ok : V) => eq ok (lit 0x0) no live;
-  let backed := fun (ok : V) => same ok (lit 0x0) no live (finish (lit 0x0)) lived;
-  let fill := fun (t f : V) => eq t (lit 0x0) live (cvolumeRestore t f back);
-  let filled := fun (t f : V) => same t (lit 0x0) live (cvolumeRestore t f back) lived (restore t f back backed);
+  let attr := fun (done : V) => eq done (lit 0x1) live no;
+  let saved := fun (done : V) => same done (lit 0x1) live no lived failed;
+  let back := fun (f ok : V) => eq ok (lit 0x0) no (cvxRestore f attr);
+  let backed := fun (f ok : V) => same ok (lit 0x0) no (cvxRestore f attr) failed (attrs f attr saved);
+  let fill := fun (t f : V) => eq t (lit 0x0) live (cvolumeRestore t f (back f));
+  let filled := fun (t f : V) => same t (lit 0x0) live (cvolumeRestore t f (back f)) lived (restore t f (back f) (backed f));
   let first := fun (t f : V) => write64 nsState (lit 0x28) f (fill t f);
   let node := fun (t n : V) => eq n (lit 0x0) no (read64 nsState (lit 0x8) (first t));
-  let noded := fun (t n : V) => same n (lit 0x0) no (read64 nsState (lit 0x8) (first t)) (finish (lit 0x0)) (load nsState (lit 0x8) (first t) (fun (f : V) => store nsState (lit 0x28) f (fill t f) (filled t f)));
+  let noded := fun (t n : V) => same n (lit 0x0) no (read64 nsState (lit 0x8) (first t)) failed (load nsState (lit 0x8) (first t) (fun (f : V) => store nsState (lit 0x28) f (fill t f) (filled t f)));
   let make := fun (t : V) => cnsAdd volumeRoot (lit 0x41ed) (lit 0x0) (lit 0x0) (lit 0x0) (node t);
   let made := fun (t : V) => add volumeRoot (lit 0x41ed) (lit 0x0) (lit 0x0) (lit 0x0) (node t) (noded t);
-  let sized := fun (t : V) => lt (lit 0x4000000) t no (make t);
+  let mapped := fun (t v : V) => eq v (lit 0x0) no (make t);
+  let tried := fun (t : V) => mapOp (mapped t) (fun (v : V) => same v (lit 0x0) no (make t) failed (made t));
+  let sized := fun (t : V) => lt (lit 0x4000000) t no (cvmMap (mapped t));
   let next := fun (t : V) => eq t (wrap (lit 0x0) (lit 0x26)) yes (sized t);
   let after := fun (t : V) => eq t (wrap (lit 0x0) (lit 0x13)) yes (next t);
-  store volumeLive (lit 0x0) (lit 0x0) (cdevVolume (lit 0x1) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) after)
+  let start := cdevVolume (lit 0x1) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) after;
+  store volumeLive (lit 0x0) (lit 0x0) (write64 nsOrigins (lit 0x0) (lit 0x0) start)
+    (store nsOrigins (lit 0x0) (lit 0x0) start
     (device (lit 0x1) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) after (fun (P : V -> Prop) (a : P (lit 0x1)) (b : P (lit 0x3)) (c : P (lit 0x5)) => a) (fun (t : V) =>
       same t (wrap (lit 0x0) (lit 0x13)) yes (next t) (finish (lit 0x1)) (same t (wrap (lit 0x0) (lit 0x26)) yes (sized t) (finish (lit 0x1))
-        (order (lit 0x4000000) t no (make t) (finish (lit 0x0)) (made t)))))
+        (order (lit 0x4000000) t no (cvmMap (mapped t)) failed (tried t))))))
 
 theorem guestFinishOp (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)

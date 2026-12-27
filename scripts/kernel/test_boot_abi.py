@@ -249,6 +249,48 @@ class BootPolicy(unittest.TestCase):
             ('storageStats', 'mtWrite 5', 'mtWrite 6', 'storageStats'),
         ])
 
+    def test_persistent_mount(self):
+        # Minor 25 occupies the last peer slot, never a bind slot.
+        self.challenge('StorageStats', [
+            ('storageStats', 'value == 24 goto persistent', 'value == 23 goto persistent', 'StorageMountChecked',
+             ('StorageStatsFlow', 'eq mount (lit 0x18) (persist', 'eq mount (lit 0x17) (persist')),
+        ])
+        self.challenge('TreeOpen', [
+            ('bvGroup', 'if minor > 25 goto none', 'if minor > 26 goto none', 'BVGroupExactChecked',
+             ('MountPeerFlow', 'lt (lit 0x19) minor (ret z)', 'lt (lit 0x1a) minor (ret z)')),
+            ('bvSwitch', 'if minor > 25 goto done', 'if minor > 26 goto done', 'BVSwitchExactChecked',
+             ('MountPeerFlow', 'lt (lit 0x19) minor done', 'lt (lit 0x1a) minor done')),
+            ('bvChange', 'if minor <= 25 goto scan', 'if minor <= 24 goto scan', 'BVDescendantsExactChecked',
+             ('MountPeerFlow', 'lt (lit 0x19) child', 'lt (lit 0x18) child')),
+            ('persistStats', 'blocks = 512', 'blocks = 511', 'PersistStartChecked',
+             ('MountDisk', 'scan buf first limit (lit 0x200) (lit 0x20)))\n',
+              'scan buf first limit (lit 0x1ff) (lit 0x20)))\n')),
+            ('persistStats', 'files = 32', 'files = 31', 'PersistStartChecked',
+             ('MountDisk', 'scan buf first limit (lit 0x200) (lit 0x20)))\n',
+              'scan buf first limit (lit 0x200) (lit 0x1f)))\n')),
+            ('persistStats', 't = t + 4095', 't = t + 4094', 'PersistStepChecked',
+             ('MountDisk', 'sat blocks (shr (plus n (lit 0xfff))',
+              'sat blocks (shr (plus n (lit 0xffe))')),
+            ('persistStats', 't <= 2048', 't <= 2049', 'PersistStepChecked',
+             ('MountDisk', 'lt (lit 0x800) n\n', 'lt (lit 0x801) n\n')),
+            ('persistStats', 'store64 buf blocks 32', 'store64 buf blocks 24', 'persistStats_scan'),
+            ('mtDisk', 'store32 p 25 20', 'store32 p 24 20', 'MtDiskFields',
+             ('MountDisk', 'let sb := write32 p (lit 0x14) (lit 0x19)',
+              'let sb := write32 p (lit 0x14) (lit 0x18)')),
+            ('mtDisk', 'call mtPeer p 25', 'call mtPeer p 24', 'MtDiskIdentity',
+             ('MountDisk', 'mtPeer p (lit 0x19) (fun', 'mtPeer p (lit 0x18) (fun')),
+            ('mtDisk', 'store64 p 0x127f 144', 'store64 p 0x107f 144', 'MtDiskNamespace',
+             ('MountDisk', '(lit 0x127f) send);', '(lit 0x107f) send);')),
+            ('mtDiskText', '0x7366727462 6', '0x7366727462 5', 'MtDiskStrings',
+             ('MountDisk', '(lit 0x7366727462) (lit 0x6) (check root)',
+              '(lit 0x7366727462) (lit 0x5) (check root)')),
+            ('mtDiskText', 'if n > 530', 'if n > 531', 'MtDiskSource',
+             ('MountDisk', 'overflow (lt (lit 0x212) n', 'overflow (lt (lit 0x213) n')),
+            ('mtDiskText', 'store8 slot 0 12', 'store8 slot 0 11', 'MtDiskSource',
+             ('MountDisk', 'write8 slot (lit 0xc) z', 'write8 slot (lit 0xb) z')),
+            ('mtDiskText', 'store32 p t 124', 'store32 p t 120', 'mtDiskText_source'),
+        ])
+
     def test_device_filter(self):
         self.challenge('NlSocket', [
             ('nlBind', 'groups > 3', 'groups > 7', 'nlBind'),

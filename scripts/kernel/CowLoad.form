@@ -1,4 +1,5 @@
 import CowLoadPlan
+import CowAttrsPlan
 system implements Architecture
 
 # Non-filesystem page in a freshly designated private second namespace.
@@ -112,7 +113,7 @@ ok = call cdSectors g 0
 if ok != 1 goto bad
 rows = g + 0x42000
 left = load64 rows
-if left > 16 goto bad
+if left > 32 goto bad
 r = rows + 128
 file:
 if left == 0 goto done
@@ -201,4 +202,190 @@ return n
 bad:
 ok = 0 -% 5
 return ok
+end
+
+# The on-disk name excludes the NUL. Unlike a path it can include '/'.
+proc ciUser name n
+local x
+if n < 6 goto bad
+if 255 < n goto bad
+x = load32 name 0
+if x != 0x72657375 goto bad
+x = load8 name 4
+if x != 46 goto bad
+x = call ciTarget name n
+return x
+bad:
+return 0
+end
+
+# One packed XATTR_ITEM. Reject a collision chain rather than importing
+# the first record and silently discarding the rest. The full span must
+# fit the leaf before fixed fields, and match exactly before name access.
+# The item count is dead before ctItem. Reuse its slot for the leaf
+# generation, then the name length; x also serves as the header cursor.
+# Together with ciAttrs this saves four charged stack words on the trap path.
+proc ciAttr p id j
+local n off len q x size name
+n = load32 p 96
+if 170 < n goto bad
+if j >= n goto bad
+x = j * 25
+x = x + p
+off = load64 x 110
+len = load32 x 122
+if len < 36 goto bad
+if 4381 < len goto bad
+q = call ctItem p j id 24 off len
+if q == 0 goto bad
+x = call ctZero q 17
+if x != 1 goto bad
+n = load64 p 80
+x = load64 q 17
+if n < x goto bad
+x = load8 q 29
+if x != 8 goto bad
+size = load16 q 25
+n = load16 q 27
+if 4096 < size goto bad
+x = n + 30
+x = x + size
+if x != len goto bad
+name = q + 30
+x = call ciUser name n
+if x != 1 goto bad
+x = call ciHash name n
+if x != off goto bad
+return q
+bad:
+return 0
+end
+
+# Index children by their one-based row and the key's leaf ordinal.
+# No media address is trusted or saved. Links never carry user attributes.
+proc ciAttrs p r j b row
+local total x count slot loc
+total = load32 p 96
+if 170 < total goto bad
+scan:
+if j >= total goto done
+x = j * 25
+x = x + p
+x = load8 x 109
+if x != 24 goto done
+x = load64 r 40
+if x == 0xa1ff goto bad
+x = load64 r 24
+x = call ciAttr p x j
+if x == 0 goto bad
+count = load64 b 8
+if count >= 8 goto bad
+slot = count << 3
+slot = b + slot
+loc = row << 32
+loc = loc | j
+store64 slot loc 16
+count = count + 1
+store64 b count 8
+j = j + 1
+goto scan
+done:
+return j
+bad:
+return 0
+end
+
+# Restore only into the live nodes reconstituted from this graph.
+proc vxPut node q
+local name n src size err endptr
+name = addr linkPayload
+n = load16 q 27
+src = q + 30
+call kCopy name src n
+endptr = name + n
+store8 endptr 0
+src = src + n
+n = n + 1
+size = load16 q 25
+err = call xaInstall node n src size 1
+if err != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc vxOne first p b rows loc
+local ord j r id q index node ok path n mode rel
+ord = loc >> 32
+if ord == 0 goto bad
+if ord > rows goto bad
+j = loc & 0xffffffff
+if j >= 170 goto bad
+r = ord * 128
+r = b + r
+id = load64 r 24
+q = call ciAttr p id j
+if q == 0 goto bad
+index = first + ord
+index = index - 1
+node = call fsAt index
+ok = call nsVolume node
+if ok != 1 goto bad
+path = load64 node
+if path == 0 goto bad
+ok = call fsName path
+if ok != node goto bad
+mode = load64 node 32
+ok = load64 r 40
+if mode != ok goto bad
+ok = call cuKind mode 0
+if ok != 1 goto bad
+n = call nsLen path
+ok = call volumePath path n
+if ok != 1 goto bad
+n = n - 9
+ok = load64 r 120
+if n != ok goto bad
+rel = load64 r 112
+path = path + 9
+ok = call ctEqual path rel n
+if ok != 1 goto bad
+ok = call vxPut node q
+return ok
+bad:
+return 0
+end
+
+proc vxRestore first
+local base s tag g b p rows n cursor loc ok
+base = addr nsOrigins
+base = load64 base
+if base == 0 goto done
+s = call vdSource
+if s == 0 goto bad
+if s == 0xfffffffffffffffb goto bad
+tag = load64 s 208
+if tag != 0x3230564e4d524f46 goto bad
+s = s + 0x40000
+g = load64 s 96
+if g == 0 goto bad
+b = g + 0x42000
+p = g + 0xc000
+rows = load64 b
+if rows > 32 goto bad
+n = load64 b 8
+if n > 8 goto bad
+cursor = b + 16
+again:
+if n == 0 goto done
+loc = load64 cursor
+ok = call vxOne first p b rows loc
+if ok != 1 goto bad
+cursor = cursor + 8
+n = n - 1
+goto again
+done:
+return 1
+bad:
+return 0
 end

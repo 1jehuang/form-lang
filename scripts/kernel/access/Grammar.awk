@@ -83,7 +83,7 @@ function data(    file,i,d,s,line) {
     close(s)
     close(file)
 }
-function emit(unit,from,to,    file,src,line,j,pages,i,p,s,t,a,steps,m,proof,block,tail,dec,var,page,oct,val) {
+function emit(unit,from,to,    file,src,line,j,pages,i,p,s,t,a,steps,m,proof,block,tail,dec,var,page,oct,val,chunk,image) {
     dec=from<ports?"vrDecode":"d"
     var=from<ports?"":" (d : DcDecode)"
     file="Grammar" unit ".form"
@@ -112,10 +112,22 @@ function emit(unit,from,to,    file,src,line,j,pages,i,p,s,t,a,steps,m,proof,blo
         if (!sub(/ \(seEnd\)\)*$/,"",t)) fail("bad terminator")
         m=split(t,a,/ \(sePush /)
         if (m<1 || i+m>to) fail("bad page width")
-        proof=""
-        for (j=1;j<=m;j++) proof=proof push(i++,a[j])
-        proof=proof "(vpEmpty " dec " " mark(i) ")"
-        for (j=1;j<=m;j++) proof=proof ")"
+        # At adjacent calls, check the suffix with an explicit meter.
+        # This avoids reducing both complete call operands to compare their
+        # meters. The page still checks against imPage, with the same carry.
+        proof="(vpEmpty " dec " " mark(p+m) ")"
+        image="seEnd"
+        for (j=m;j>=1;j--) {
+            i=p+j-1
+            image="(sePush " a[j] " " image ")"
+            proof=push(i,a[j]) proof ")"
+            if (from>=ports && j>1 && op[i-1]=="C" && op[i]=="C") {
+                chunk="vrTail" i
+                print "theorem " chunk var " : VpPiece " dec " " image " " small(p+m-i) " " mark(i) " " mark(p+m) " := " proof > file
+                proof="(" chunk " d)"
+            }
+        }
+        i=p+m
         print "theorem vrPage" p var " : VpPiece " dec " imPage" p " " small(m) " " mark(p) " " mark(i) " := " proof > file
         page=from<ports ? "vrPage" p : "(vrPage" p " d)"
         block=pages++ ? "(vpPair " block " " page ")" : page

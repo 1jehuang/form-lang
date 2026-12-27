@@ -201,10 +201,10 @@ return err
 end
 
 # fdOpen has checked O_TMPFILE, O_DIRECTORY and write access, reserved num,
-# and resolved the directory under the requested scope. Only volatile RAM
+# and resolved the directory under the requested scope. Both RAM and persistent
 # directories with owner search and write permission are supported.
 proc memTemp num dir flags mode
-local p field ok err
+local p field ok err durable
 if dir == 0 goto missing
 field = load64 dir 32
 ok = field & 0xf000
@@ -218,8 +218,7 @@ if ok != 0xc0 goto denied
 ok = call nsReserved p
 if ok != 0 goto denied
 field = addr nsPersist
-ok = call nsInside field p
-if ok != 0 goto unsupported
+durable = call nsInside field p
 ok = mode & 0xe00
 if ok != 0 goto unsupported
 field = addr nsState
@@ -228,7 +227,11 @@ field = field ^ 511
 mode = mode & 511
 mode = mode & field
 mode = mode | 0x8000
+if durable != 0 goto volume
 err = call memIssue num flags mode
+return err
+volume:
+err = call vuOpen num dir flags mode
 return err
 missing:
 err = 0 -% 2
@@ -297,6 +300,10 @@ end
 # scratch after nsResolve; nsUp returns at most the canonical length (<4096).
 proc memBind dst node mode meta
 local v p n rc
+rc = call vuBind dst node mode meta
+if rc == 1 goto ordinary
+return rc
+ordinary:
 v = call apiSide dst
 if v != 0 goto cross
 v = call fsNode dst

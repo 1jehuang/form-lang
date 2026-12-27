@@ -98,22 +98,31 @@ class ApiStats(test_procmagic.ProcMagic):
         for i, name in enumerate(('dev', 'shm', 'runfs', 'sysfs', 'cgroup', 'pts'), 2):
             cases.append((f'value == {i} goto {name}', f'value == 0 goto {name}',
                           (f'eq mount (lit {i:#x})', 'eq mount z')))
-        for device, flags in enumerate((1058, 1062, 1062, 1071, 1070, 1058), 3):
+        # /run has two backings. sysfs also has a fallback, and both
+        # writable mounts override their default (read-only) flags.
+        for device, flags in enumerate((1058, 1062, 1062, 1071, 1071, 1058), 3):
             code = f'device = {device}\nflags = {flags}'
             flow = f'(lit {device:#x}) (lit {flags:#x})'
-            cases.append((code, f'device = 1\nflags = {flags}',
-                          (flow, f'(lit 0x1) (lit {flags:#x})')))
+            arms = 2 if device in (5, 6) else 1
+            edits = [(flow, f'(lit 0x1) (lit {flags:#x})', arms)]
+            if device in (6, 7):
+                edits.append((f'(lit {device:#x}) (lit 0x42e)', '(lit 0x1) (lit 0x42e)'))
+            cases.append((code, f'device = 1\nflags = {flags}', edits))
             cases.append((code, f'device = {device}\nflags = {flags ^ 1}',
-                          (flow, f'(lit {device:#x}) (lit {flags ^ 1:#x})')))
-        for old, new in (('0x63677270', '0x63677271'), ('0x1cd1', '0x1cd0')):
-            cases.append((old, new, (old, new)))
+                          (flow, f'(lit {device:#x}) (lit {flags ^ 1:#x})', arms)))
+        for device, label in ((6, 'sysflags'), (7, 'cgflags')):
+            cases.append((f'flags = 1070\n{label}:', f'flags = 1071\n{label}:',
+                          (f'(lit {device:#x}) (lit 0x42e)', f'(lit {device:#x}) (lit 0x42f)')))
+        for old, new, arms in (('0x63677270', '0x63677271', 2), ('0x1cd1', '0x1cd0', 1)):
+            cases.append((old, new, (old, new, arms)))
         cases.extend([
             ('store64 buf 0x01021994', 'store64 buf 0x01021994 88',
-             ('put z (lit 0x1021994)', 'put (lit 0x58) (lit 0x1021994)')),
+             ('put z (lit 0x1021994)', 'put (lit 0x58) (lit 0x1021994)', 2), 3),
             ('value = load64 ns 8', 'value = load64 ns 16',
-             ('read64 state (lit 0x8)', 'read64 state (lit 0x10)')),
+             ('read64 state (lit 0x8)', 'read64 state (lit 0x10)', 2)),
             ('value = 65536 - value', 'value = 65535 - value',
-             ('sat capacity used', 'sat (lit 0xffff) used')),
+             [('sat capacity used', 'sat (lit 0xffff) used'),
+              ('sat capacity files', 'sat (lit 0xffff) files')]),
             ('value = call kAvailable\nvalue = value >> 12',
              'value = call kAvailable\nvalue = value >> 1\nvalue = value >> 12',
              ('available (fun (free : V) =>',
@@ -126,7 +135,8 @@ class ApiStats(test_procmagic.ProcMagic):
                                     ('255', 64, '(lit 0xff)'), ('4096', 72, '(lit 0x1000)'),
                                     ('flags', 80, 'flags')):
             cases.append((f'store64 buf {value} {offset}', f'store64 buf {value} 88',
-                          (f'put (lit {offset:#x}) {plan}', f'put (lit 0x58) {plan}')))
+                          (f'put (lit {offset:#x}) {plan}', f'put (lit 0x58) {plan}',
+                           2 if offset == 40 else 1)))
         yield 'StorageStats', cases
 
 

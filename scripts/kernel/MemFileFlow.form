@@ -152,18 +152,21 @@ def PMT (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (side : V -> (V -> R) -> R) (issue : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (openVolume : V -> V -> V -> V -> (V -> R) -> R)
     (persist state num dir flags mode : V) : R :=
   let z := lit 0x0;
   let denied := ret (wrap z (lit 0xd));
   let unsup := ret (wrap z (lit 0x5f));
-  let use := fun (mask : V) =>
+  let use := fun (durable mask : V) =>
     let rights := band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff));
-    issue num flags (bor rights (lit 0x8000)) (fun (rc : V) => ret rc);
+    let selected := bor rights (lit 0x8000);
+    eq durable z (issue num flags selected (fun (rc : V) => ret rc))
+      (openVolume num dir flags selected (fun (rc : V) => ret rc));
   let region := fun (bits path : V) => eq path z unsup
     (side path (fun (zone : V) => eq zone z
       (eq (band bits (lit 0xc0)) (lit 0xc0) (reserved path (fun (seal : V) => eq seal z
-      (inside persist path (fun (durable : V) => eq durable z
-        (eq (band mode (lit 0xe00)) z (read64 state (lit 0x20) use) unsup) unsup)) denied)) denied) unsup));
+      (inside persist path (fun (durable : V) =>
+        eq (band mode (lit 0xe00)) z (read64 state (lit 0x20) (use durable)) unsup)) denied)) denied) unsup));
   eq dir z (ret (wrap z (lit 0x2))) (read64 dir (lit 0x20) (fun (bits : V) =>
     eq (band bits (lit 0xf000)) (lit 0x4000)
       (read64 dir z (region bits))
@@ -207,6 +210,7 @@ def PMB2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (identity : (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
     (inside : V -> V -> (V -> R) -> R)
     (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (bindVolume : V -> V -> V -> V -> (V -> R) -> R)
     (persist buffers dst node mode meta : V) : R :=
   let z := lit 0x0;
   let scratch := plus buffers (lit 0x2000);
@@ -225,4 +229,5 @@ def PMB2 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let search := find dst (fun (entry : V) => eq entry z
     (inside persist dst (fun (hit : V) => eq hit z allowed (ret (wrap z (lit 0x12)))))
     (ret (wrap z (lit 0x11))));
-  side dst (fun (zone : V) => eq zone z search cross)
+  bindVolume dst node mode meta (fun (rc : V) => eq rc (lit 0x1)
+    (side dst (fun (zone : V) => eq zone z search cross)) (ret rc))

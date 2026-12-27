@@ -83,12 +83,21 @@ return v
 end
 
 proc apiCross src dst
-local a b
+local a b p
 a = call apiSide src
 b = call apiSide dst
 if a == b goto same
 return 1
 same:
+p = addr volumeLive
+p = load64 p
+if p == 0 goto equal
+p = addr nsPersist
+a = call nsInside p src
+b = call nsInside p dst
+if a == b goto equal
+return 1
+equal:
 return 0
 end
 
@@ -597,7 +606,6 @@ end
 # to the open description, not a descriptor number or process.
 space bvBinds 512
 space bvTags 256
-space bvPeers 208
 
 proc bvSlot minor
 local p
@@ -779,116 +787,6 @@ if i < 256 goto scan
 return 0
 yes:
 return 1
-end
-
-# One mount namespace. Group numbers are monotone. No directory clones
-# or foreign propagation sources exist here. Mounting a new child of a
-# shared API root makes the child shared, not a peer of the parent.
-proc bvGroup minor
-local p
-if minor == 0 goto none
-if minor > 24 goto none
-minor = minor << 3
-p = addr bvPeers
-p = p + minor
-p = load64 p
-return p
-none:
-return 0
-end
-
-proc bvSwitch minor shared
-local base p value
-if minor == 0 goto done
-if minor > 24 goto done
-base = addr bvPeers
-minor = minor << 3
-p = base + minor
-value = 0
-if shared == 0 goto write
-value = load64 p
-if value != 0 goto done
-value = load64 base
-value = value + 1
-store64 base value
-write:
-store64 p value
-done:
-return 0
-end
-
-proc bvInherit minor
-local p v
-if minor > 24 goto done
-if minor > 8 goto clone
-p = call mtParent minor
-goto parent
-clone:
-v = call bvGroup 5
-if v == 0 goto child
-p = addr bvPeers
-minor = minor << 3
-p = p + minor
-store64 p v
-return 0
-child:
-p = 1
-parent:
-v = call bvGroup p
-if v == 0 goto done
-call bvSwitch minor 1
-done:
-return 0
-end
-
-proc bvTouch
-local p v
-p = addr mountRevision
-v = load64 p
-v = v + 1
-store64 p v
-return 0
-end
-
-# Every proper descendant is either a direct child, or below the root.
-proc bvChange path node flags
-local id shared rec op minor v
-op = flags & 0xffffffffffff3fff
-rec = flags & 0x4000
-shared = 1
-if op == 0x100000 goto lookup
-if op != 0x40000 goto invalid
-shared = 0
-lookup:
-id = call bvPath path
-if id != 0 goto change
-v = call statRoot node
-if v != 0x2000 goto invalid
-id = call mntProc node
-id = id + 1
-change:
-call bvSwitch id shared
-if rec == 0 goto done
-minor = 2
-scan:
-if minor == id goto next
-if id == 1 goto present
-v = call mtParent minor
-if v != id goto next
-present:
-v = minor - 1
-v = call mtActive v
-if v == 0 goto next
-call bvSwitch minor shared
-next:
-minor = minor + 1
-if minor <= 24 goto scan
-done:
-v = call bvTouch
-return v
-invalid:
-v = 0 -% 22
-return v
 end
 
 # Both names refer to the namespace's append-only NUL-terminated name

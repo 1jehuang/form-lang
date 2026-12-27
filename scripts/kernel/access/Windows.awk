@@ -130,7 +130,7 @@ function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
 # limit the size of each native frame. The single tree, slab order and
 # measurements are shared by both applications in Bind.
 function dock(    i,id,image,k,s) {
-    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5209]="DjMasks"; ticket[5643]="WzCall"; ticket[6109]="DjPolicy"; ticket[99608]="WzRam"; ticket[100074]="WzTail"
+    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5209]="DjMasks"; ticket[5643]="WzCall"; ticket[6109]="DjPolicy"; ticket[101532]="WzRam"; ticket[101996]="WzTail"
     print "theorem djLeaf (s : Slab) (a : DjSlice (slabImage s)) (b : DjModes (slabImage s))"
     print "    (c : DjBuild (slabImage s)) (d : DjWrite (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro c d))"
     print "theorem wzLeaf (s : Slab) (z : ZzSlice (slabImage s)) (a : WzBoth (slabImage s)) (b : DjModes (slabImage s))"
@@ -165,7 +165,7 @@ function dock(    i,id,image,k,s) {
 }
 END {
     if (failed) exit 1
-    if (!whole || n!=258) fail()
+    if (!whole || n!=263) fail()
     print "import GlobalPort\nimport " (mode=="dock" ? "WashBook" : "FleetBook") "\nimport ChartNest\nimport WindowLocal\nimport ElfExtent"
     print "theorem ewGrow {k n : Nat} (a b : Slab) (x : SeImage) (span : SlabHas a k n) (j d : N) (h : EwSlice (slabImage b) x (val j) (val d)) (u v : N)"
     print "    (p : Eq Nat (add k (val j)) (val u)) (q : Eq Nat (add n (val d)) (val v)) : EwSlice (slabImage (slabPair a b)) x (val u) (val v) :="

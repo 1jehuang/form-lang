@@ -1,4 +1,5 @@
 """Private root mount views, native path comparison and repinned proof checks."""
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
@@ -101,18 +102,30 @@ class MountProc(unittest.TestCase):
              ('pbTarget (lit 0xb)', 'pbTarget (lit 0xc)')),
             ('ProcBoot', 'PBMembershipChecked', 'load64 t 136', 'load64 t 128',
              ('test (lit 0x88)', 'test (lit 0x80)')),
-            ('ProcFile', 'ProcMountChecked', 'tag == 18', 'tag == 20',
-             ('eq tag (lit 0x12)', 'eq tag (lit 0x14)')),
+            ('ProcFile', 'ProcMountChecked', 'tag == 18 goto mounts\nif tag == 19', 'tag == 20 goto mounts\nif tag == 19',
+             ('eq tag (lit PFHex12) (first pfMounts', 'eq tag (lit PFHex14) (first pfMounts')),
             ('ProcFile', 'ProcMountChecked',
-             'goto info\nif tag == 18 goto mounts', 'goto mounts\nif tag == 18 goto info',
-             ('(first pfMountinfo (line pfProcInfo))\n    (eq tag (lit 0x12) (first pfMounts (line pfProcMount))',
-              '(first pfMounts (line pfProcMount))\n    (eq tag (lit 0x12) (first pfMountinfo (line pfProcInfo))')),
+             'goto info\nif tag == 18 goto mounts\nif tag == 19', 'goto mounts\nif tag == 18 goto info\nif tag == 19',
+             ('(first pfMountinfo (line pfProcInfo))\n    (eq tag (lit PFHex12) (first pfMounts (line pfProcMount))',
+              '(first pfMounts (line pfProcMount))\n    (eq tag (lit PFHex12) (first pfMountinfo (line pfProcInfo))')),
             ('ProcFile', 'ProcMountChecked', 'procByte h 9\nif r == 0', 'procByte h 9\nif r == 1',
-             ('0x9) (fun (y : V) => eq y (lit 0x0) bad next', '0x9) (fun (y : V) => eq y (lit 0x1) bad next')),
+             ('PFHex9) (fun (y : V) => eq y (lit PFWord0) bad next', 'PFHex9) (fun (y : V) => eq y (lit PFWord1) bad next')),
             ('ProcFile', 'ProcApiChecked',
              'x = addr pfM7\ngoto emitM7\nrawM7:\nx = addr prM7',
              'x = addr prM7\ngoto emitM7\nrawM7:\nx = addr pfM7',
              ('groups pfM7 prM7', 'groups prM7 pfM7')),
+            ('ProcFile', 'PVpvPersistChecked',
+             'x = call pvPeer h 25', 'x = call pvPeer h 24',
+             ('pvPeer h (lit 0x19)',
+              'pvPeer h (lit 0x18)')),
+            ('ProcFile', 'PVpvPersistChecked',
+             'x = call mtAttached\nif x != 1 goto skip', 'x = call mtAttached\nif x != 0 goto skip',
+             ('eq x (lit PFWord1) live skip',
+              'eq x (lit PFWord0) live skip')),
+            ('ProcFile', 'PVpvPersistChecked',
+             'x = call pvPeer h 25\nif x == 0 goto bad', 'x = call pvPeer h 25\nif x == 0 goto skip',
+             ('pvPeer h (lit 0x19) (check (finish ppTail))',
+              'pvPeer h (lit 0x19) (fun (x : V) => eq x (lit PFWord0) skip (finish ppTail))')),
         ])
 
     def check_mutations(self, cases):
@@ -120,6 +133,7 @@ class MountProc(unittest.TestCase):
             shutil.copyfile(file, self.cwd / file.name)
         profile = self.cwd / 'Architecture.form'
         original = profile.read_bytes()
+        previous = None
         for module, failed, old, new, pair in cases:
             source = self.cwd / (module + '.form')
             plans = self.cwd / (module + 'Flow.form')
@@ -134,9 +148,20 @@ class MountProc(unittest.TestCase):
                 return subprocess.run([FORM, '--proof-frame', source.name, frame], cwd=self.cwd,
                                       capture_output=True, timeout=600)
 
-            valid = check()
-            self.assertEqual(valid.returncode, 0, valid.stderr)
-            good = frame.read_bytes()
+            # A successful frame checks the full peer set. Consecutive
+            # mutations of one root share only that pristine result, and
+            # only after checking the compiler and every input again.
+            inputs = tuple((p.name, sha256(p.read_bytes()).digest())
+                           for p in sorted(self.cwd.glob('*.form')))
+            key = module, sha256(FORM.read_bytes()).digest(), inputs
+            if key != previous:
+                frame.unlink(missing_ok=True)
+                valid = check()
+                self.assertEqual(valid.returncode, 0, valid.stderr)
+                good = frame.read_bytes()
+                self.assertTrue(good)
+                previous = key
+            self.assertEqual(frame.read_bytes(), good)
             with self.subTest(change=new):
                 self.assertEqual(code.count(old), 2 if old.startswith('procByte h 9') else 1, old)
                 source.write_text(code.replace(old, new))
@@ -148,6 +173,7 @@ class MountProc(unittest.TestCase):
                 digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: '
                                       rb'([0-9a-f]{64})\n', stale.stderr)
                 self.assertIsNotNone(digest, stale.stderr)
+                self.assertEqual(frame.read_bytes(), good)
                 updated, count = re.subn(rb'(?m)^module ' + module.encode() + rb' [0-9a-f]{64}$',
                                          b'module ' + module.encode() + b' ' + digest[1], original)
                 self.assertEqual(count, 1)

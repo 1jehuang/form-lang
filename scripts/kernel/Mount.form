@@ -4,16 +4,18 @@ import MountLaw
 system implements Architecture
 # One private namespace: RAM root, sealed procfs and optional private API mounts.
 # This is also the topology reported by Stat, Storage and /proc/self/mountinfo.
-# /persist is a directory, not a third mount.
+# Only the tagged writable Btrfs attachment gives /persist a mount ID.
 # Private scratch is never returned, and the records are zero-extended.
 space mtReq 32
 space mtResult 544
 
-# Only canonical names of live namespace nodes are inspected. The proc tree
-# is installed during boot, before sealing; no aliases or moves across it.
+# The origin map survives unlink, O_TMPFILE and exchange. All other
+# nodes are classified by their canonical names, as before.
 proc mntProc node
 local path dir t live
 if node == 0 goto no
+t = call nsVolume node
+if t != 0 goto disk
 path = load64 node
 if path == 0 goto no
 dir = addr nsProc
@@ -31,6 +33,10 @@ found:
 return t
 procfs:
 t = call bootActive 1
+return t
+disk:
+t = call mtAttached
+t = t * 24
 return t
 no:
 return 0
@@ -147,8 +153,9 @@ return 0xffffffffffffffea
 end
 
 # String offsets are relative to str[], with byte zero reserved. Only
-# trusted, NUL-terminated constants of length 2, 5 or 6 are appended. The
-# largest store starts at byte 526; allocated size includes its surplus.
+# trusted constants are appended. Lengths 2, 5 and 6 include a NUL; the
+# final 9-byte point relies on the pre-cleared buffer for its terminator.
+# No 8-byte store begins past byte 526.
 proc mtText p want bit slot text len
 local t n
 t = want & bit
@@ -174,7 +181,7 @@ local dst cap n t
 dst = load64 frame Frame_rsi
 cap = load64 frame Frame_rdx
 n = load32 p
-if n > 531 goto overflow
+if n > 543 goto overflow
 if n <= cap goto copy
 if n > 512 goto overflow
 n = cap
@@ -316,11 +323,15 @@ t = call mtActive t
 if t == 0 goto missing
 if nr == 458 goto list
 if id <= 0x80000002 goto stat
-if id > 0x80000018 goto missing
+if id > 0x80000019 goto missing
 t = call imageUid
 if t != 0 goto missing
 stat:
+if id == 0x80000019 goto disk
 t = call mtStat frame param id
+return t
+disk:
+t = call mtDisk frame param
 return t
 list:
 dst = load64 frame Frame_rsi
@@ -373,6 +384,8 @@ part = call apiZone path n part
 if part != 0 goto edge
 part = call bvEdge path n
 if part != 0 goto edge
+part = call mtBoundary path n reset
+if part != 0 goto edge
 if n < 5 goto clear
 part = load32 path
 if part != 0x6f72702f goto clear
@@ -401,20 +414,20 @@ sys:
 return 6
 end
 
-# Snapshot at most 24 IDs into mtResult before checking the exact
+# Snapshot at most 25 IDs into mtResult before checking the exact
 # user span. The caller validated parent > reserved and last (or zero).
 proc mtPage dst count parent last reverse
 local buf used id minor t
 if parent == 0xffffffffffffffff goto init
-if parent > 0x80000018 goto missing
+if parent > 0x80000019 goto missing
 init:
 buf = addr mtResult
 used = 0
 id = 0x80000001
 if reverse == 0 goto scan
-id = 0x80000018
+id = 0x80000019
 scan:
-if used >= 192 goto publish
+if used >= 200 goto publish
 t = used >> 3
 if t >= count goto publish
 if last == 0 goto member
@@ -440,7 +453,7 @@ store64 t id
 used = used + 8
 advance:
 if reverse != 0 goto back
-if id == 0x80000018 goto publish
+if id == 0x80000019 goto publish
 id = id + 1
 goto scan
 back:
@@ -529,10 +542,14 @@ end
 # and unknown requests, which are range checked by mtPage or mtQuery.
 proc mtActive index
 local t
+if index == 24 goto disk
 if index < 8 goto base
 if index > 23 goto base
 t = index + 1
 t = call bvLive t
+return t
+disk:
+t = call mtAttached
 return t
 base:
 t = call bootActive index
@@ -549,5 +566,42 @@ store64 p group 80
 return 0
 private:
 store64 p 0x40000 72
+return 0
+end
+
+# The origin table is allocated before loading a tagged COW graph. The
+# mount is visible only after the whole restore succeeded. An ordinary
+# archive, bind view, monitor volume or PVROOT never implies a Btrfs mount.
+proc mtAttached
+local p
+p = addr volumeLive
+p = load64 p
+if p != 1 goto absent
+p = addr nsOrigins
+p = load64 p
+if p == 0 goto absent
+p = call imageUid
+if p != 0 goto absent
+return 1
+absent:
+return 0
+end
+
+# A prefix need not be NUL terminated. Crossing into /persist or taking
+# '..' there uses an exact match. An absolute symlink also exits from a
+# descendant. Check the separator only when the ninth byte is available.
+proc mtBoundary path n reset
+local t
+if n < 8 goto clear
+t = load64 path
+if t != 0x747369737265702f goto clear
+if n == 8 goto check
+if reset == 0 goto clear
+t = load8 path 8
+if t != 47 goto clear
+check:
+t = call mtAttached
+return t
+clear:
 return 0
 end

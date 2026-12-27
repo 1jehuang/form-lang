@@ -1,4 +1,4 @@
-"""Socket rename parity, mounted snapshot exclusion and repinned proof failures."""
+"""Rename parity, mounted snapshot exclusion and repinned preflight failures."""
 import os
 from pathlib import Path
 import re
@@ -106,6 +106,32 @@ class SocketMove(unittest.TestCase):
              'blocked node dest', 'blocked node old', 'SocketPreflightChecked'),
             ('nsVolumeBlocked row dest', 'nsVolumeBlocked row old',
              'blocked row dest', 'blocked row old', 'SocketPreflightChecked'),
+            # The file size excludes the NUL; the tree charge includes it.
+            # Observe the origin of the moving inode, not a victim or row.
+            ('if n <= 2056 goto single', 'if n <= 2057 goto single',
+             'lt (lit cawAbsolute) n', 'lt (lit 0x809) n', 'MovePathChecked'),
+            ('if n <= 2056 goto single', 'if n <= 2055 goto single',
+             'lt (lit cawAbsolute) n', 'lt (lit 0x807) n', 'MovePathChecked'),
+            ('n = call nsLen dest\nerr = 36', 'n = call nsLen old\nerr = 36',
+             'length dest (fun (n : V) => lt', 'length old (fun (n : V) => lt', 'MovePathChecked'),
+            ('x = call nsVolume v', 'x = call nsVolume target',
+             'volume node (fun (disk : V) => eq disk z save',
+             'volume target (fun (disk : V) => eq disk z save', 'MovePathChecked'),
+            ('err = 36\nif n <= 2056', 'err = 95\nif n <= 2056',
+             'save (fail 0x24)', 'save (fail 0x5f)', 'MovePathChecked'),
+            ('if x <= 2057 goto fits', 'if x <= 2058 goto fits',
+             'lt (lit cawNeed) size', 'lt (lit 0x80a) size', 'MovePathChecked'),
+            ('if x <= 2057 goto fits', 'if x <= 2056 goto fits',
+             'lt (lit cawNeed) size', 'lt (lit 0x808) size', 'MovePathChecked'),
+            ('n = call nsVolume v', 'n = call nsVolume row',
+             'volume node (fun (disk : V) => eq disk z more',
+             'volume row (fun (disk : V) => eq disk z more', 'MovePathChecked'),
+            ('len = len + 1\nif save != 0 goto publish', 'len = len + 2\nif save != 0 goto publish',
+             'plus (sat n stem) one;', 'plus (sat n stem) (lit 0x2);', 'MovePathChecked'),
+            ('x = base + len\nerr = 36', 'x = stem + len\nerr = 36',
+             'charge row (plus base size)', 'charge row (plus stem size)', 'MovePathChecked'),
+            ('n = call nsVolume v\nif n != 0 goto bad', 'n = call nsVolume v\nif n == 0 goto bad',
+             'eq disk z more (fail 0x24)', 'eq disk z (fail 0x24) more', 'MovePathChecked'),
         ):
             with self.subTest(mutation=replacement):
                 # Exchange also sees Names. Do not let an earlier paired edit

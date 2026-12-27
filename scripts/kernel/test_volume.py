@@ -33,6 +33,7 @@ class VolumeProofs(unittest.TestCase):
             # Reset the private profile and any source or plan before the next case.
             for name in ('Architecture', baseline[0].decode(), 'PvQueuePlan', 'VolumeWriteFlow',
                          'VolumeFlow', 'VolumeIds', 'VolumeReadFlow',
+                         'VolumeOrigin', 'VolumeTemp', 'VolumeSlot', 'VolumeLabel',
                          'PvHidePlan', 'PvMapPlan', 'PvLoadPlan', 'PvRoutePlan', 'PvFlushPlan'):
                 path = self.cwd / (name + '.form')
                 original = Path(__file__).with_name(path.name).read_bytes()
@@ -90,8 +91,10 @@ class VolumeProofs(unittest.TestCase):
 
     def test_owner_updates(self):
         self._check_flows('Volume', [
-            (b'volumeOwner', b'if ino <= first', b'if ino < first'),
-            (b'volumeOwner', b'if n > 264 goto unsupported', b'if n > 265 goto unsupported'),
+            (b'volumeChild', b'if ino <= first', b'if ino < first'),
+            (b'volumeChild', b'if n > 2056 goto unsupported', b'if n > 2057 goto unsupported'),
+            (b'volumeChild', b'load64 meta 56', b'load64 meta 48'),
+            (b'volumeOwner', b'call volumeChild node', b'call volumeChild uid'),
             (b'volumeOwner', b'old = load64 meta 48', b'old = load64 meta 40'),
             (b'volumeOwner_choose', b'uid = old & 0xffffffff', b'uid = old & 0xfffffffe'),
             (b'volumeOwner_choose', b'store64 node meta 56', b'store64 node meta 48'),
@@ -102,6 +105,16 @@ class VolumeProofs(unittest.TestCase):
              'at (sat i one) child', 'at (sat i (lit 0x2)) child'),
             ('Root', 'if ok != 0 goto denied', 'if ok == 0 goto denied',
              'eq id z ready denied', 'eq id z denied ready'),
+            ('Single', 'if n > 2056 goto unsupported', 'if n > 2057 goto unsupported',
+             'lt (lit cawAbsolute) n no unique', 'lt (lit 0x809) n no unique'),
+            ('Single', 'if ok == 0xfffffffffffffffe goto unsupported',
+             'if ok == 0xfffffffffffffffd goto unsupported',
+             'eq cap (lit 0xfffffffffffffffe)', 'eq cap (lit 0xfffffffffffffffd)'),
+            ('Single', 'ok = load64 meta 56', 'ok = load64 meta 48',
+             'read p (lit 0x38)', 'read p (lit 0x30)'),
+            ('Dispatch', 'if ok != 0 goto other', 'if ok == 0 goto other',
+             'eq rc z (read node (lit 0x38) fields) (ret rc)',
+             'eq rc z (ret rc) (read node (lit 0x38) fields)'),
             ('Merge', 'gid = old >> 32', 'gid = old >> 31',
              'shr old shift', 'shr old (lit 0x1f)'),
             ('Publish', 'store64 meta ids 48', 'store64 meta ids 40',
@@ -120,6 +133,141 @@ class VolumeProofs(unittest.TestCase):
                 self.assertEqual(definition.count(plan), 1)
                 flow.write_text(prefix + start + definition.replace(plan, changed) + end + suffix)
                 self._assert_repinned_rejected(baseline, ('Vo' + part + 'Checked').encode())
+
+    def _temporary_laws(self, module, plan, cases):
+        # Alter a procedure and its exact trace together, but never the law
+        # or proof. A fresh closure must fail the independent obligation.
+        baseline = self._valid_frame(module)
+        source = self.cwd / (module + '.form')
+        flow = self.cwd / (plan + '.form')
+        original, text = source.read_text(), flow.read_text()
+        for claim, old, new, before, after in cases:
+            with self.subTest(plan=plan, claim=claim, change=old):
+                decl = 'Vu' + claim
+                suffix = '' if plan == 'VolumeTemp' else 'Law'
+                definition, mid, rest = text.partition(f'\ndef {decl}{suffix} : Prop')
+                self.assertTrue(mid and rest)
+                self.assertEqual(original.count(old), 1)
+                self.assertEqual(definition.count(before), 1)
+                source.write_text(original.replace(old, new))
+                flow.write_text(definition.replace(before, after) + mid + rest)
+                self._assert_repinned_rejected(baseline, (decl + 'Checked').encode())
+
+    def test_anonymous_volume_directory(self):
+        self._check_flows('Volume', [
+            (b'vuDir', b'if src == 0 goto unavailable', b'if src == 1 goto unavailable'),
+            (b'vuDir', b'field = load64 q 40', b'field = load64 q 32'),
+            (b'vuDir', b'if field != 0 goto denied', b'if field != 1 goto denied'),
+            (b'vuDir', b'field = call fsName path', b'field = call fsName dir'),
+            (b'vuOpen', b'if mode > 0x81ff', b'if mode > 0x8200'),
+            (b'vuOpen', b'call vuSlot num flags mode', b'call vuSlot num mode flags'),
+            (b'vuBind', b'if probe != info', b'if probe != node'),
+            (b'vuBind', b'if probe != 128', b'if probe != 0'),
+            (b'vuBind', b'if size > cap', b'if size > id'),
+            (b'vuBind', b'call vuDir parent', b'call vuDir node'),
+            (b'vuBind', b'call vuLabel dst node', b'call vuLabel parent node'),
+        ])
+        self._temporary_laws('Volume', 'VolumeTemp', [
+            ('Canonical', 'if id < seal', 'if id <= seal',
+             'lt i first bad (exact i)', 'lt first i (exact i) bad'),
+            ('Canonical', 'field = field & 0xf0c0', 'field = field & 0xf080',
+             'band m (lit 0xf0c0)', 'band m (lit 0xf080)'),
+            ('Flags', 'check = flags & 0x410000', 'check = flags & 0x400000',
+             'band flags (lit 0x410000)', 'band flags (lit 0x400000)'),
+            ('Flags', 'if check != 0 goto done', 'if check != 1 goto done',
+             'eq rc (lit 0x0) (issue', 'eq rc (lit 0x1) (issue'),
+            ('Origin', 'if id > 65536', 'if id > 65535',
+             'lt (lit 0x10000) i ram', 'lt (lit 0xffff) i ram'),
+            ('Origin', 'if id <= seal', 'if id < seal',
+             'lt seal i (exact i) cross', 'lt i seal cross (exact i)'),
+            ('Origin', 'probe = load64 info 56', 'probe = load64 info 48',
+             'read info offset', 'read info (lit 0x30)'),
+            ('Regular', 'if size > 2097152 goto large', 'if size > 2097153 goto large',
+             'lt (lit 0x200000) size', 'lt (lit 0x200001) size'),
+            ('Target', 'if n > 2056 goto long', 'if n > 2057 goto long',
+             'lt (lit cawAbsolute) n', 'lt (lit 0x809) n'),
+            ('Target', 'probe = call volumePath dst n', 'probe = call volumePath node n',
+             'path dst n (fun', 'path node n (fun'),
+            ('Target', 'probe = call vuLabel dst node', 'probe = call vuLabel dst dst',
+             'publish dst node ret', 'publish dst dst ret'),
+        ])
+
+    def test_volume_origins(self):
+        self._check_flows('VolumeRead', [
+            (b'vmMap', b'enabled = load64 queue 96', b'enabled = load64 queue 88'),
+            (b'vmMap', b'table = call kAlloc 65536', b'table = call kAlloc 32768'),
+            (b'vmMap', b'store64 origins table', b'store64 origins 0'),
+            (b'volumeMount', b'vxRestore first', b'vxRestore total'),
+            (b'volumeMount', b'if ok != 1 goto bad\nenable:', b'if ok == 1 goto bad\nenable:'),
+            (b'volumeMount', b'store64 live 0', b'store64 live 1'),
+            (b'volumeMount', b'store64 origins 0\ntotal =', b'store64 origins 1\ntotal ='),
+            (b'volumeMount', b'bad:\nstore64 origins 0', b'bad:\nstore64 origins 1'),
+            (b'volumeMount', b'ok = call vmMap\nif ok == 0', b'ok = call vmMap\nif ok != 0'),
+            (b'nsOrigin', b'if hit != 1 goto done', b'if hit != 0 goto done'),
+            (b'nsVolume', b'if row != node goto no', b'if row != 0 goto no'),
+        ])
+        baseline = self._valid_frame('VolumeRead')
+        for proc, module, definition, law, old, new, plan, changed in [
+            ('vmMap', 'VolumeReadFlow', 'PVMMap', 'VmMapChecked',
+             'enabled = load64 queue 96', 'enabled = load64 queue 88',
+             '(lit 0x60) (fun (flag : V)', '(lit 0x58) (fun (flag : V)'),
+            ('vmMap', 'VolumeReadFlow', 'PVMMap', 'VmMapChecked',
+             'table = call kAlloc 65536', 'table = call kAlloc 32768',
+             'let reserve := alloc (lit 0x10000)', 'let reserve := alloc (lit 0x8000)'),
+            ('nsOrigin', 'VolumeOrigin', 'PNsOrigin', 'NsOriginChecked',
+             'if hit != 1 goto done', 'if hit != 0 goto done',
+             'eq hit one mark stop', 'eq hit z mark stop'),
+            ('nsVolume', 'VolumeOrigin', 'PNsVolume', 'NsVolumeChecked',
+             'if row != node goto no', 'if row != 0 goto no',
+             'eq row node', 'eq row z'),
+        ]:
+            with self.subTest(law=law, change=old):
+                for stem, marker, stop, before, after in [
+                    ('VolumeRead', 'proc ' + proc, '\nend\n', old, new),
+                    (module, 'def ' + definition + ' ', '\ndef ', plan, changed),
+                ]:
+                    path = self.cwd / (stem + '.form')
+                    text = path.read_text()
+                    start = text.index('\n' + marker)
+                    end = text.index(stop, start + 1)
+                    body = text[start:end]
+                    self.assertEqual(body.count(before), 1, before)
+                    path.write_text(text[:start] + body.replace(before, after) + text[end:])
+                self._assert_repinned_rejected(baseline, law.encode())
+
+    def test_anonymous_volume_slot(self):
+        self._check_flows('VolumeRead', [
+            (b'vuSlot', b'call nsOrigin n 0', b'call nsOrigin n 1'),
+            (b'vuSlot', b'if n >= 65536', b'if n >= 65537'),
+            (b'vuSlot', b'store64 node n 40', b'store64 node n 32'),
+            (b'vuSlot', b'call fdInstall num node', b'call fdInstall num data'),
+        ])
+        self._temporary_laws('VolumeRead', 'VolumeSlot', [
+            ('Slot', 'if n >= 65536 goto full', 'if n >= 65537 goto full',
+             'lt n (lit 0x10000)', 'lt n (lit 0x10001)'),
+            ('Slot', 'call nsOrigin n 0', 'call nsOrigin n 1',
+             '(origin serial z', '(origin serial (lit 0x1)'),
+            ('Slot', 'grant = grant ^ 128', 'grant = grant ^ 0',
+             'bxor (band flags (lit 0x80)) (lit 0x80)', 'bxor (band flags (lit 0x80)) (lit 0x0)'),
+            ('Slot', 'store64 s n 8', 'store64 s n 16',
+             'write64 state (lit 0x8)', 'write64 state (lit 0x10)'),
+        ])
+
+    def test_anonymous_volume_label(self):
+        self._check_flows('VolumeWrite', [
+            (b'vuLabel', b'if occupant > 1', b'if occupant > 2'),
+            (b'vuLabel', b'call watchEvent node 256', b'call watchEvent node 512'),
+        ])
+        self._temporary_laws('VolumeWrite', 'VolumeLabel', [
+            ('Label', 'if primary != 0 goto exists', 'if primary != 1 goto exists',
+             'eq primary z', 'eq primary (lit 0x1)'),
+            ('Label', 'if occupant > 1 goto exists', 'if occupant > 2 goto exists',
+             'lt (lit 0x1) occupant', 'lt (lit 0x2) occupant'),
+            ('Label', 'if saved == 0 goto nomem', 'if saved == 1 goto nomem',
+             'eq saved z', 'eq saved (lit 0x1)'),
+            ('Label', 'store64 node saved\nstore64 slot node', 'store64 slot node\nstore64 node saved',
+             'write64 node z saved (write64 slot z node', 'write64 slot z node (write64 node z saved'),
+        ])
 
     def test_transport_guards(self):
         self._check_flows('Volume', [
