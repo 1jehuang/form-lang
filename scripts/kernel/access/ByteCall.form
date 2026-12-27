@@ -1,0 +1,58 @@
+import ByteInvoke
+import ByteOffsets
+import ByteSlot
+import ByteStore
+import ByteSpan
+import PathCode
+
+# Read a saved local by its distance from RBP, after proving the
+# effective address lies in the frame. No read equality from the caller
+# is used at a different numerical address.
+theorem bqRebase (p : SxPermit) (g k d : Nat) (m : SpMap) (x : Nat) (t : SpMap)
+    (ok : BqFit g) (all : BqRight p g) (reg : BqRegs g t)
+    (size : Eq Nat (add d k) ib70) (inside : Le d ib78)
+    (word : Eq Nat (srLoad m (add g d) eight) x) :
+    And (EoWord p no (phAt t k)) (Eq Nat (srLoad m (phAt t k) eight) x) :=
+  symm Nat (phAt t k) (add g d) (bqReadAt g k d t ok reg size)
+    (fun (z : Nat) => And (EoWord p no z) (Eq Nat (srLoad m z eight) x))
+    (and_intro (bqSlot p g d all inside no) word)
+
+theorem bqDownWrite (p : SxPermit) (b y : Nat) (all : WcBounds p b)
+    (dest : Eq Nat y (add b ib30)) : EoWord p yes y :=
+  symm Nat y (add b ib30) dest (EoWord p yes)
+    (all (add b ib30) (le_add_r b ib30) (le_refl (add b ib30)) yes)
+
+theorem bqLeave (b : Nat) (t : SpMap) (a n : Nat) (r : SpMap) (reg : BqRegs (bqG b) t)
+    (bp : Eq Nat (r eight) (bqSetup t a n eight)) (sp : Eq Nat (r seven) (add b ib38)) :
+    BqRegs (bqG b) r :=
+  and_intro (trans Nat (r eight) (t eight) (bqRbp (bqG b)) bp (@and_left (Eq Nat (t eight) (bqRbp (bqG b))) (Eq Nat (t seven) (bqG b)) reg)) sp
+
+theorem bqCall (s : SpStep) (p : SxPermit) (ip : SpMap) (pc : Nat)
+    (first : EoLaw s p ip pc so_S eight ib70)
+    (second : EoLaw s p ip (add pc ib01) so_V ib18 ib70)
+    (third : EoLaw s p ip (add pc ib02) so_C pkPc ib70)
+    (callee : PkLimit s p ip) : BqCall s p ip pc :=
+  fun (b : Nat) (l : NList) (t m w : SpMap) (a n : Nat) =>
+    let g := bqG b;
+    let j := add pc ib03;
+    fun (fit : BqFit g) (slot : WcBounds p b) (all : BqRight p g) (reg : BqRegs g t)
+        (x : Lt a swBase) (y : Lt n swBase) (z : Lt (ip j) swBase)
+        (ra : Eq Nat (srLoad m (add g ib68) eight) a) (rn : Eq Nat (srLoad m (add g ib58) eight) n) =>
+      let h := bqRebase p g eight ib68 m a t fit all reg (eq_refl ib70) (le_add_r ib68 ib10) ra;
+      let k := bqRebase p g ib18 ib58 m n t fit all reg (eq_refl ib70) (le_add_r ib58 ib20) rn;
+      let dest := bqBase b t fit reg;
+      let left := bqInvoke s p ip pc ib70 pkPc first second third l t m w a n
+        (and_left h) (and_left k) (bqDownWrite p b (eoBase t) slot dest) (and_right h) (and_right k);
+      let v := bqSetup t a n;
+      let m1 := eoPushIp t m ip (add pc ib02);
+      let c := eoCfg pkPc (cons j l) v m1 w;
+      let right := callee b j l v m1 w (bqDown b t a n dest (bqFit b fit)) slot
+        (bqWords g t a n reg (bqSmall g fit) x y) (bqPush b t m ip pc dest z);
+      fun (P : Prop) (use : forall (r h : SpMap), RzRun s (eoCfg pc l t m w) (eoCfg j l r h w) ->
+          BqRegs g r -> BqAbove g m h -> Eq Nat (r zero) (pkPay a n) -> P) =>
+        right P (fun (d : SpConfig) (run : RzRun s c d) (post : PkFinish b j l v m1 w (pkPay a n) d) =>
+          post P (fun (r f : SpMap) (end : Eq SpConfig d (eoCfg j l r f w))
+              (val : Eq Nat (r zero) (pkPay a n)) (bp : Eq Nat (r eight) (v eight))
+              (sp : Eq Nat (r seven) g) (keep : PkAway b m1 f) =>
+            use r f (end (RzRun s (eoCfg pc l t m w)) (rzAppend s (eoCfg pc l t m w) c d left run))
+              (bqLeave b t a n r reg bp sp) (bqKeep b t m ip pc f dest keep) val))

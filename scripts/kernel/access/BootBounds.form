@@ -1,0 +1,47 @@
+import BootOpcode
+import WalkGate
+import ElfOrder
+
+theorem gutBoth (x y : Bit) (h : Holds x) (k : Holds y) : Holds (andB x y) :=
+  symm Bit x yes h (fun (b : Bit) => Holds (andB b y)) k
+
+theorem gutL (x y : Bit) (h : Holds x) : Holds (orB x y) :=
+  symm Bit x yes h (fun (b : Bit) => Holds (orB b y)) (eq_refl yes)
+
+theorem gutR (x y : Bit) (h : Holds y) : Holds (orB x y) :=
+  bitInd (fun (b : Bit) => Holds (orB b y)) (eq_refl yes) h x
+
+theorem gutFloor : Le gjRw geBss :=
+  gjcGap (alBits 0x17b000) (alBits 0x17b058) (alBits 0x58) gjRw geBss (eq_refl gjRw) (eq_refl geBss) decide
+
+theorem gutStore (l : SiImage) (clear : Le (add gePC (sySize l)) geBss) (get : AjSelect) (c : SpConfig)
+    (a : Nat) (lo : Le geBss a) (hi : Le (add a four) geEnd) :
+    Holds (gpPermit gePC l (fun (i : Nat) => yes) (gjStock gjRw get) c yes a four) :=
+  let k := gjKernel gjHigh gjPages gjRw yes a four;
+  let band := gutBoth (leb gjRw a) (leb (add a four) asFloor)
+    (le_trans gjRw geBss a gutFloor lo) (le_trans (add a four) geEnd asFloor hi geInRam);
+  let kernel := gutL (gjBand gjRw asFloor a four) (gjBand (add gjHigh gjRw) (add gjHigh gjPages) a four) band;
+  let p := gxPublic GpRequest (gjStock gjRw get);
+  let M := fun (d : SpConfig) => Holds (p d yes a four);
+  let allow := sxConfigInd M (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    szspstateInd (fun (u : SpState) => M (spconfig pc stack u stop bad)) (fun (r m w : SpMap) =>
+      gutL k (abCheck (get pc r w yes a four) yes a four) kernel) s) c;
+  let n := sySize l;
+  let x := leb (add a four) gePC;
+  let y := leb (add gePC n) a;
+  gutBoth (andB (p c yes a four) yes) (syClear gePC n a four)
+    (gutBoth (p c yes a four) yes allow (eq_refl yes))
+    (gutR (isZero n) (orB (isZero four) (orB x y)) (gutR (isZero four) (orB x y)
+      (gutR x y (le_trans (add gePC n) geBss a clear lo))))
+
+theorem guWrites (l : SiImage) (clear : Le (add gePC (sySize l)) geBss) (get : SpConfig -> AjSelect)
+    (c : SpConfig) (z : GuOp) (safe : GuSafe z) : GuWrite (gmNow gePC l (fun (i : Nat) => yes) get) c z :=
+  let p := gmNow gePC l (fun (i : Nat) => yes) get;
+  let idle := fun (h : Eq Nat zero zero) => h;
+  let reg := fun (x : N) (h : GuFit x) => eq_refl zero;
+  guInd (fun (u : GuOp) => GuSafe u -> GuWrite p c u) idle idle
+    (fun (d x : N) (h : GuSafe (guMov d x)) =>
+      let a := Le geBss (val d);
+      let b := Le (add (val d) four) geEnd;
+      let bounds := @and_right (GuFit x) (And a b) (@and_right (GuFit d) (And (GuFit x) (And a b)) h);
+      gutStore l clear (get c) c (val d) (@and_left a b bounds) (@and_right a b bounds)) reg idle reg z safe

@@ -1,0 +1,42 @@
+import SystemEncoder
+import NatLin
+
+# A decoder consumes an ordinary instruction prefix. The first argument
+# is the procedure's metering field, never an opcode or operand. SUB RSP
+# must obtain even that field from the immediate. Raw sites stay distinct.
+def DcDecode : Type := Nat -> NList -> SeSite
+def dcFail : SeSite := seRaw me_Z nil
+def dcReject : DcDecode := fun (k : Nat) (l : NList) => dcFail
+def dcByte (f : Nat -> DcDecode) (k : Nat) : NList -> SeSite :=
+  listRec (fun (l : NList) => SeSite) dcFail (fun (a : Nat) (l : NList) (z : SeSite) => f a k l)
+def dcChoose (a b : Nat) (x y : DcDecode) : DcDecode := pick DcDecode (beq a b) x y
+
+def dcWidth : SeSite -> Nat := seSiteRec (fun (s : SeSite) => Nat)
+  (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => siLength a)
+  (fun (t : MeTag) (a : NList) => zero)
+def dcTry (d : DcDecode) : SeSite -> NList -> SeSite := seSiteRec (fun (s : SeSite) => NList -> SeSite)
+  (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a x : NList) => d k (siJoin a x))
+  (fun (t : MeTag) (a x : NList) => seRaw t a)
+def DcOne (d : DcDecode) (s : SeSite) : Prop :=
+  And (Le (dcWidth s) ib0b) (forall (tail : NList), Eq SeSite (dcTry d s tail) s)
+
+def DcSpan (d : DcDecode) (i : SeImage) : Prop := forall (P : SeImage -> Prop), P seEnd ->
+  (forall (s : SeSite) (l : SeImage), DcOne d s -> P l -> P (sePush s l)) -> P i
+
+theorem dcEmpty (d : DcDecode) : DcSpan d seEnd :=
+  fun (P : SeImage -> Prop) (nilp : P seEnd)
+      (more : forall (s : SeSite) (l : SeImage), DcOne d s -> P l -> P (sePush s l)) => nilp
+
+theorem dcPush (d : DcDecode) (s : SeSite) (l : SeImage) (ok : DcOne d s) (rest : DcSpan d l) :
+    DcSpan d (sePush s l) :=
+  fun (P : SeImage -> Prop) (nilp : P seEnd)
+      (more : forall (s : SeSite) (l : SeImage), DcOne d s -> P l -> P (sePush s l)) =>
+    more s l ok (rest P nilp more)
+
+theorem dcRaw (d : DcDecode) (t : MeTag) (a : NList) : DcOne d (seRaw t a) :=
+  @and_intro (Le zero ib0b) (forall (tail : NList), Eq SeSite (seRaw t a) (seRaw t a))
+    (le_zero ib0b) (fun (tail : NList) => refl SeSite (seRaw t a))
+
+def DcIssue (d : DcDecode) (o : SoOp) : Prop := forall (a : LcArgs) (l : SeImage),
+  DcSpan d l -> DcSpan d (lcIssue o a l)
+def DcAll (d : DcDecode) : Prop := forall (o : SoOp), DcIssue d o

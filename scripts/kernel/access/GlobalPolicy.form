@@ -1,0 +1,51 @@
+import GlobalInterrupt
+
+# The principal may inspect and update only its visible spans. The site,
+# caller's world and register file may further restrict each transfer.
+# Text is immutable even if it happens to be visible. These predicates
+# are on virtual byte addresses, not an assumption about physical aliases.
+def GpRequest : Type := Bit -> Nat -> Nat -> Bit
+def GpSelect : Type := GxPublic GpRequest
+
+def gpBase (v : LoView) (select : GpSelect) : SxPermit :=
+  fun (c : SpConfig) (w : Bit) (a n : Nat) =>
+    andB (gxPublic GpRequest select c w a n) (lguardSpan v a n)
+
+def gpPermit (b : Nat) (l : SiImage) (v : LoView) (select : GpSelect) : SxPermit :=
+  syPermit b l (gpBase v select)
+
+theorem gpGate (b : Nat) (l : SiImage) (v : LoView) (select : GpSelect) : LoGate v (gpPermit b l v select) :=
+  fun (c d : SpConfig) (h : LoCfg v c d) (w : Bit) (a n : Nat) =>
+    let f := fun (p : GpRequest) =>
+      let test := fun (y : Bit) => andB (p y a n) (lguardSpan v a n);
+      pick Bit w (andB (test yes) (syClear b (sySize l) a n)) (test no);
+    @eq_congr GpRequest Bit (gxPublic GpRequest select c) (gxPublic GpRequest select d) f
+      (gxPublicEq GpRequest v select c d h)
+
+theorem gpCheck (b : Nat) (l : SiImage) (v : LoView) (select : GpSelect) (c : SpConfig) (w : Bit) (a n : Nat)
+    (ok : Holds (gpPermit b l v select c w a n)) :
+    And (Holds (gxPublic GpRequest select c w a n)) (LoSpan v a n) :=
+  let h := syOnly b l (gpBase v select) c a n w ok;
+  let r := gxPublic GpRequest select c w a n;
+  let span := lguardSpan v a n;
+  @and_intro (Holds r) (LoSpan v a n) (land_l r span h) (lguardSound v a n (land_r r span h))
+
+theorem gpRead (b : Nat) (l : SiImage) (v : LoView) (select : GpSelect) : LoRead v (gpPermit b l v select) :=
+  fun (c : SpConfig) (a n : Nat) (h : Holds (gpPermit b l v select c no a n)) =>
+    @and_right (Holds (gxPublic GpRequest select c no a n)) (LoSpan v a n) (gpCheck b l v select c no a n h)
+
+theorem gpHidden (b : Nat) (l : SiImage) (v : LoView) (select : GpSelect) (j : Nat)
+    (secret : Holds (v j) -> Falsity) : GxOutside j (gpPermit b l v select) :=
+  let p := gpPermit b l v select;
+  fun (c : SpConfig) (a : Nat) =>
+    let M := fun (n : Nat) => Holds (gxCan p c yes a n) -> SrOutside j a n;
+    natInd M (fun (ok : Holds yes) (i : Nat) (hi : Lt i zero) => holds_no hi (Same (beq j (add a i)) no))
+      (fun (k : Nat) (ih : M k) (ok : Holds (p c yes a (succ k))) (i : Nat) (hi : Lt i (succ k)) =>
+        let span := @and_right (Holds (gxPublic GpRequest select c yes a (succ k))) (LoSpan v a (succ k))
+          (gpCheck b l v select c yes a (succ k) ok);
+        syNe j (add a i) (fun (e : Eq Nat j (add a i)) =>
+          secret (@eq_symm Nat j (add a i) e (fun (x : Nat) => Holds (v x)) (span i hi))))
+
+theorem gpText (b : Nat) (l : SiImage) (v : LoView) (select : GpSelect) (j : Nat) (inside : Lt j (sySize l)) :
+    GxOutside (add b j) (gpPermit b l v select) :=
+  fun (c : SpConfig) (a : Nat) => syWrite b l (gpBase v select) c a j inside

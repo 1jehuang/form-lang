@@ -1,0 +1,58 @@
+import GlobalBus
+def gbfReplyInd : forall (P : GxReply -> Prop),
+  (forall (r w : SpMap) (out dest : Nat) (take fault retry : Bit), P (gxReply r w out dest take fault retry)) ->
+    forall (z : GxReply), P z := %rec
+def gbfOpInd : forall (P : GxOp -> Prop),
+  (forall (src dst k : Nat) (give : Nat -> GxReply), P (gxOp src dst k give)) -> forall (o : GxOp), P o := %rec
+def gbfEventInd : forall (P : GxEvent -> Prop),
+  (forall (t : MeTag) (a stack : NList) (o : GxOp), P (gxEvent t a stack o)) -> forall (e : GxEvent), P e := %rec
+
+theorem gxFrameStep (j : Nat) (p : SxPermit) (safe : GxOutside j p) : SzPermit j p :=
+  fun (c : SpConfig) (a : Nat) (t : MeTag) (k : Nat) (h : Holds (sxAllows p c a t k)) =>
+    safe c a (meWrite t k) (land_r (gxCan p c no a (meRead t k)) (gxCan p c yes a (meWrite t k)) h)
+
+theorem gxFrame (j : Nat) (p : SxPermit) (safe : GxOutside j p) (c : SpConfig)
+    (r m w : SpMap) (t : MeTag) (o : GxOp) : Eq Nat (sfAfter (gxUse p c r m w t o) j) (m j) :=
+  let ok := fun (z : SpResult) => Eq Nat (sfAfter z j) (m j);
+  gbfOpInd (fun (u : GxOp) => ok (gxUse p c r m w t u))
+    (fun (src dst k : Nat) (give : Nat -> GxReply) =>
+      let reply := give (srLoad m src (meRead t k));
+      let pass := gxPass p c t src dst k;
+      bitInd (fun (b : Bit) => (Holds b -> ok (gxCommit m t dst k reply)) ->
+        ok (pick SpResult b (gxCommit m t dst k reply) (spresult (spstate r m w) zero zero no yes no)))
+        (fun (h : Holds yes -> ok (gxCommit m t dst k reply)) => h (fun (P : Bit -> Prop) (z : P yes) => z))
+        (fun (h : Holds no -> ok (gxCommit m t dst k reply)) => eq_refl (m j)) pass
+        (fun (h : Holds pass) =>
+          let outside := safe c dst (meWrite t k) (land_r (gxCan p c no src (meRead t k)) (gxCan p c yes dst (meWrite t k)) h);
+          gbfReplyInd (fun (z : GxReply) => ok (gxCommit m t dst k z))
+            (fun (x y : SpMap) (out dest : Nat) (take fault retry : Bit) =>
+              srStore_outside m j (meWrite t k) dst out outside) reply)) o
+
+theorem gbfConfig (P : SpConfig -> Prop)
+    (h : forall (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit),
+      P (spconfig pc stack (spstate r m w) stop bad)) : forall (c : SpConfig), P c :=
+  sxConfigInd P (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    szspstateInd (fun (u : SpState) => P (spconfig pc stack u stop bad))
+      (fun (r m w : SpMap) => h pc stack r m w stop bad) s)
+
+theorem gxFrameRaw (j : Nat) (p : SxPermit) (safe : GxOutside j p) (device : GxDevice) : SzRaw j (gxRaw p device) :=
+  gbfConfig (fun (c : SpConfig) => forall (t : MeTag) (b : Nat) (a : NList),
+    Eq Nat (sfAfter (gxRaw p device c t (cons b a)) j) (szByte j c))
+    (fun (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) (t : MeTag) (b : Nat) (a : NList) =>
+      gxFrame j p safe (spconfig pc stack (spstate r m w) stop bad) r m w t (device pc stack r w t (cons b a)))
+
+theorem gbfDeliver (j : Nat) (c : SpConfig) (t : MeTag) (a ret : NList) : forall (z : SpResult),
+    Eq Nat (sfAfter z j) (szByte j c) -> SzFrame j c (gxDeliver t a ret z) :=
+  szspresultInd (fun (z : SpResult) => Eq Nat (sfAfter z j) (szByte j c) -> SzFrame j c (gxDeliver t a ret z))
+    (fun (s : SpState) (k d : Nat) (b f retry : Bit) (h : Eq Nat (sfRam s j) (szByte j c)) => h)
+
+theorem gxFrameIrq (j : Nat) (p : SxPermit) (safe : GxOutside j p) (irq : SpConfig -> Bit)
+    (send : GxInterrupt) : SzIrq j irq (gxEnv p send) :=
+  gbfConfig (fun (c : SpConfig) => Same (irq c) yes -> SzFrame j c (gxEnv p send c))
+    (fun (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) =>
+      let c := spconfig pc stack (spstate r m w) stop bad;
+      fun (h : Same (irq c) yes) =>
+        gbfEventInd (fun (e : GxEvent) => SzFrame j c (gxEventRec (fun (u : GxEvent) => SpTick)
+          (fun (t : MeTag) (a ret : NList) (o : GxOp) => gxDeliver t a ret (gxUse p c r m w t o)) e))
+          (fun (t : MeTag) (a ret : NList) (o : GxOp) =>
+            gbfDeliver j c t a ret (gxUse p c r m w t o) (gxFrame j p safe c r m w t o)) (send pc stack r w))

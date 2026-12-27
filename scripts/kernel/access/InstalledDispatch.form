@@ -1,0 +1,70 @@
+import InstalledDecoder
+import WindowDispatch
+import WindowProof
+import WindowReturnIP
+import GlobalPort
+
+# The window proof is about the program computed by slabEmit, not an
+# auxiliary list whose offsets merely match those of the quoted tree.
+def wdImage (s : Slab) : SeImage := slabEmit (slabPlan s) (slabFields s)
+def WdStarts (i : SeImage) : Prop :=
+  let ip := siIp gePC (seLink gePC i);
+  let pc := seLookup gePC i;
+  And (Eq Nat (ip (alLit 0x3dd)) (alLit 0x100ebf))
+    (And (Eq Nat (pc (alLit 0x100ebf)) (alLit 0x3dd))
+    (And (Eq Nat (ip (alLit 0x1f62)) (alLit 0x1088b9))
+    (And (Eq Nat (pc (alLit 0x1088b9)) (alLit 0x1f62))
+    (And (Eq Nat (ip (alLit 0x1e9d)) (alLit 0x108560))
+    (And (Eq Nat (pc (alLit 0x108560)) (alLit 0x1e9d))
+    (And (Eq Nat (ip (alLit 0x1f71)) (alLit 0x1088f5))
+    (And (Eq Nat (ip (alLit 0x1f75)) (alLit 0x1088ff))
+         (Eq Nat (pc (alLit 0x1088ff)) (alLit 0x1f75)))))))))
+
+theorem wdStarts (i : SeImage) (at : EwTargets i) : WdStarts i :=
+  and_intro (ewStartBoot i at) (and_intro (ewJumpBoot i at)
+    (and_intro (ewStartOk i at) (and_intro (ewJumpOk i at)
+    (and_intro (ewStartPages i at) (and_intro (ewJumpPages i at)
+    (and_intro (ewReturnIp i at) (and_intro (ewOffset i at) (ewReject i at))))))))
+
+def WdWindows (s : Slab) : Prop :=
+  let i := wdImage s;
+  let l := seLink gePC i;
+  And (WdStarts i) (forall (p : SxPermit) (dev : GxDevice) (send : GxInterrupt),
+    WbCode (rzRun l p dev send) p (siIp gePC l))
+
+theorem wdEmit (s : Slab) (port : GePort s) (place : EwInstalled s) : EwTargets (wdImage s) :=
+  let i := wdImage s;
+  let G := EwTargets i;
+  port G (fun (k n : Nat) (done : SlabDone s k n) (extent : Eq Nat n (alLit 0x782fc)) (front : GuFront (slabImage s)) =>
+    done G (fun (has : SlabHas s k n) (made : And (Eq SeImage i (slabImage s)) (SlabProgram i (slabPlan s) (slabText s) k n)) =>
+      symm SeImage i (slabImage s) (@and_left (Eq SeImage i (slabImage s)) (SlabProgram i (slabPlan s) (slabText s) k n) made)
+        EwTargets place))
+
+theorem wdReturn (i : SeImage) (at : EwTargets i) : Lt (siIp gePC (seLink gePC i) wcResume) swBase :=
+  let ip := siIp gePC (seLink gePC i);
+  let slot := alLit 0x1f71;
+  let pc := alLit 0x1088f5;
+  let offset := @eq_subst Nat (alLit 0xf) ib0f (fun (n : Nat) => Eq Nat (add wcPc n) slot)
+    (eq_refl ib0f) (ejSum 0x1f62 0xf 0x1f71 decide);
+  symm Nat wcResume slot offset (fun (k : Nat) => Lt (ip k) swBase)
+    (symm Nat (ip slot) pc (ewReturnIp i at) (fun (n : Nat) => Lt n swBase)
+      (gufWidth swWidth (alBits 0x1088f5) (refl N nz)))
+
+theorem wdBoth (i : SeImage) (at : EwTargets i) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) :
+    WbCode (rzRun (seLink gePC i) p dev send) p (siIp gePC (seLink gePC i)) :=
+  let l := seLink gePC i;
+  wbCode (rzRun l p dev send) p (siIp gePC l) (wdReturn i at) (wdCode i at p dev send)
+
+theorem wdWindows (s : Slab) (port : GePort s) (place : EwInstalled s) : WdWindows s :=
+  let i := wdImage s;
+  let at := wdEmit s port place;
+  @and_intro (WdStarts i) (forall (p : SxPermit) (dev : GxDevice) (send : GxInterrupt),
+      WbCode (rzRun (seLink gePC i) p dev send) p (siIp gePC (seLink gePC i)))
+    (wdStarts i at) (wdBoth i at)
+
+# Keep the recovery theorem and the concrete compiled windows under
+# precisely the same slab binder in the final application.
+def WdInstalled (s : Slab) : Prop := And (DdInstalled s) (WdWindows s)
+
+theorem installedDispatch (s : Slab) (port : GePort s) (place : EwInstalled s) : WdInstalled s :=
+  @and_intro (DdInstalled s) (WdWindows s) (installedDecoder s port) (wdWindows s port place)

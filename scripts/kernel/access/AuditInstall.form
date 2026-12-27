@@ -1,0 +1,58 @@
+import AuditLaw
+import AuditTransfer
+
+# There is no assumption that the second execution satisfies any of
+# the address checks. It must make the very same attempts with the
+# same decisions. On every clear prefix the comparison also holds
+# in both executions with the checks erased.
+def GvPair (v : LoView) (p : SxPermit) (s t : SpStep) (probe : GvProbe)
+    (c d : SpConfig) : Prop :=
+  let test := gvTest p probe;
+  And (GvLook v p s probe c d) (forall (n : Nat), GvGood s t test c n -> GvMatched v s t test c d n)
+
+theorem gvPair (v : LoView) (root : GxPublic Nat) (p : SxPermit) (s t : SpStep) (probe : GvProbe)
+    (c d : SpConfig) (look : GvLook v p s probe c d) (law : GvLaw v root p s t probe d) :
+    GvPair v p s t probe c d :=
+  let test := gvTest p probe;
+  let vis := forall (n : Nat), LoVisible v (spRun s n c) (spRun s n d);
+  let addr := fun (i : Nat) => Eq GvAsk (probe (gvAfter s c i)) (probe (gvAfter s d i));
+  let check := fun (i : Nat) => Eq Bit (test (gvAfter s c i)) (test (gvAfter s d i));
+  let both := forall (i : Nat), And (addr i) (check i);
+  let heads := @and_right vis both look;
+  let same := fun (i : Nat) => @and_right (addr i) (check i) (heads i);
+  let pair := forall (n : Nat), GvGood s t test c n -> GvMatched v s t test c d n;
+  @and_intro (GvLook v p s probe c d) pair look
+    (fun (n : Nat) (left : GvGood s t test c n) =>
+      gvTransfer v s t test c d n (@and_left vis both look) same left
+        (@and_left (GvEither s t test d n) (GvOutcome v root p s t probe d n) (law n)))
+
+def GvInstalled (h boot code ro rw : NList) (l : SiImage) (plan : LrActions) : Prop :=
+  forall (v : LoView) (root : GxPublic Nat) (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt)
+      (r m w : SpMap),
+    let p := gmNow gePC l v (gmSelect v root);
+    let s := gkStream gePC l plan p device enable send;
+    let t := gkStream gePC l plan gvAll device enable send;
+    let probe := gvInspect (siCode l) device (gxPublic Bit enable) send;
+    let start := fun (u : SpMap) => geStart h boot code ro rw r u w;
+    And (GvLaw v root p s t probe (start m)) (forall (u : SpMap), GeEqual h boot code ro rw v m u ->
+      GvPair v p s t probe (start m) (start u))
+
+theorem gvInstall (h boot code ro rw : NList) (l : SiImage) (plan : LrActions)
+    (bytes : Eq NList (siText l) code) (tm : TmMatch l plan) : GvInstalled h boot code ro rw l plan :=
+  fun (v : LoView) (root : GxPublic Nat) (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt)
+      (r m w : SpMap) =>
+    let p := gmNow gePC l v (gmSelect v root);
+    let s := gkStream gePC l plan p device enable send;
+    let t := gkStream gePC l plan gvAll device enable send;
+    let probe := gvInspect (siCode l) device (gxPublic Bit enable) send;
+    let start := fun (u : SpMap) => geStart h boot code ro rw r u w;
+    let state := fun (u : SpMap) => spstate r (geMap h boot code ro rw u) w;
+    let init := fun (u : SpMap) => geLoaded h boot code ro rw l bytes r u w;
+    let law := fun (u : SpMap) => gvLaw l plan tm v root device enable send (start u) (init u);
+    let same := forall (u : SpMap), GeEqual h boot code ro rw v m u -> GvPair v p s t probe (start m) (start u);
+    @and_intro (GvLaw v root p s t probe (start m)) same (law m)
+      (fun (u : SpMap) (eq : GeEqual h boot code ro rw v m u) =>
+        let low := loCfg v zero nil (state m) (state u) no no (loState v r (geMap h boot code ro rw m)
+          (geMap h boot code ro rw u) w (gePair v h boot code ro rw m u eq));
+        gvPair v root p s t probe (start m) (start u)
+          (gvLook l plan tm v root device enable send (start m) (start u) (init m) (init u) low) (law u))

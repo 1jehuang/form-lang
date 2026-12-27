@@ -1,0 +1,69 @@
+import ResetBase
+import AccessLoanSpan
+import AccessRound
+import X64WordLeaf
+
+theorem rzrStep (k h l b : Nat) :
+    Eq Nat (add (mul n256 (add (mul (pow2 k) h) l)) b)
+      (add (mul (pow2 (add k eight)) h) (add (mul n256 l) b)) :=
+  let p := pow2 k;
+  let a := mul n256 (mul p h);
+  let c := mul n256 l;
+  let e : Eq Nat (mul (pow2 (add k eight)) h) a :=
+    @eq_trans Nat (mul (pow2 (add k eight)) h) (mul (mul n256 p) h) a
+      (@eq_congr Nat Nat (pow2 (add k eight)) (mul n256 p) (fun (v : Nat) => mul v h)
+        (@eq_trans Nat (pow2 (add k eight)) (mul p n256) (mul n256 p) (bpPowAdd k eight) (mul_comm n256 p)))
+      (mul_assoc n256 p h);
+  @eq_trans Nat (add (mul n256 (add (mul p h) l)) b) (add (add a c) b) (add (mul (pow2 (add k eight)) h) (add c b))
+    (@eq_congr Nat Nat (mul n256 (add (mul p h) l)) (add a c) (fun (v : Nat) => add v b) (mul_add_r n256 (mul p h) l))
+    (eq_symm e (fun (v : Nat) => Eq Nat (add (add a c) b) (add v (add c b))) (add_assoc a c b))
+
+def rzrPair (m : SpMap) (n : Nat) : Prop := forall (d : Nat),
+  Eq Nat (srLoad m d (add four n)) (add (mul (pow2 (mul eight n)) (srLoad m (add d n) four)) (srLoad m d n))
+
+theorem rzrSplit (m : SpMap) : forall (n : Nat), rzrPair m n :=
+  natInd (rzrPair m) (fun (d : Nat) => eq_symm (one_mul (srLoad m d four)))
+    (fun (n : Nat) (ih : rzrPair m n) (d : Nat) =>
+      let h := srLoad m (add (succ d) n) four;
+      let l := srLoad m (succ d) n;
+      let k := mul eight n;
+      bn_nat_succ_add d n (fun (q : Nat) => Eq Nat (srLoad m d (add four (succ n)))
+        (add (mul (pow2 (add k eight)) (srLoad m q four)) (srLoad m d (succ n))))
+        (@eq_trans Nat (srLoad m d (add four (succ n))) (add (mul n256 (add (mul (pow2 k) h) l)) (m d))
+          (add (mul (pow2 (add k eight)) h) (srLoad m d (succ n)))
+          (@eq_congr Nat Nat (srLoad m (succ d) (add four n)) (add (mul (pow2 k) h) l)
+            (fun (v : Nat) => add (mul n256 v) (m d)) (ih (succ d))) (rzrStep k h l (m d))))
+
+theorem rzrLow (m : SpMap) (d y : Nat) : Eq Nat (srLoad (srStore m (add d four) four y) d four) (srLoad m d four) :=
+  bdLocal (srStore m (add d four) four y) m d four (fun (i : Nat) (u : Lt i four) =>
+    srStore_outside m (add d i) four (add d four) y (fun (j : Nat) (v : Lt j four) =>
+      lbMiss (add d i) (add (add d four) j) (fun (e : Eq Nat (add d i) (add (add d four) j)) =>
+        lt_irrefl (add (add d four) j) Falsity (e (fun (q : Nat) => Lt q (add (add d four) j))
+          (le_trans (succ (add d i)) (add d four) (add (add d four) j)
+            (add_le_add_l (succ i) four d u) (le_add_r (add d four) j))))))
+
+theorem rzrJoin (m : SpMap) (d x y : Nat) (lo : Eq Nat (srLoad m d four) x)
+    (hi : Eq Nat (srLoad m (add d four) four) y) :
+    Eq Nat (srLoad m d eight) (add (mul (pow2 (mul four eight)) y) x) :=
+  lo (fun (v : Nat) => Eq Nat (srLoad m d eight) (add (mul (pow2 (mul four eight)) y) v))
+    (hi (fun (v : Nat) => Eq Nat (srLoad m d eight) (add (mul (pow2 (mul four eight)) v) (srLoad m d four)))
+      (rzrSplit m four d))
+
+theorem rzRead (m : SpMap) (d x y : Nat) (hx : Lt x (pow2 (mul four eight))) (hy : Lt y (pow2 (mul four eight))) :
+    Eq Nat (srLoad (rzStore m d x y) d eight) (add (mul (pow2 (mul four eight)) y) x) :=
+  let l := srStore m d four x;
+  rzrJoin (rzStore m d x y) d x y
+    (@eq_trans Nat (srLoad (rzStore m d x y) d four) (srLoad l d four) x (rzrLow l d y) (brExact m four x d hx))
+    (brExact l four y (add d four) hy)
+
+theorem rzKeep (m : SpMap) (t d x y : Nat) (h : LbApart t d) :
+    Eq Nat (srLoad (rzStore m d x y) t eight) (srLoad m t eight) :=
+  let l := srStore m d four x;
+  bdLocal (rzStore m d x y) m t eight (fun (i : Nat) (u : Lt i eight) =>
+    let q := add t i;
+    @eq_trans Nat (rzStore m d x y q) (l q) (m q)
+      (srStore_outside l q four (add d four) y (fun (j : Nat) (v : Lt j four) =>
+        eq_symm (add_assoc d four j) (fun (p : Nat) => Same (beq q p) no)
+          (h i u (add four j) (add_le_add_l (succ j) four four v))))
+      (srStore_outside m q four d x (fun (j : Nat) (v : Lt j four) =>
+        h i u j (le_trans (succ j) four eight v (le_add_r four four)))))

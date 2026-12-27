@@ -1,0 +1,32 @@
+import AuditEarliest
+
+# Only the guarded side has to preserve its resident image. We compare
+# the two ticks in its current state, never assuming that erasing the
+# checks preserves any property of memory.
+def gvMachine (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit) (device : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) : SpStep :=
+  gdMachine b l plan p (gxRaw p device) irq (gxEnv p send)
+
+theorem gvResident (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (p : SxPermit) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (safe : forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p)
+    (c : SpConfig) (init : GdLoaded b l c) (n : Nat) :
+    GdLoaded b l (gvAfter (gvMachine b l plan p device irq send) c n) :=
+  let t := trMachine b l plan p (gxRaw p device) irq (gxEnv p send);
+  let s := gvMachine b l plan p device irq send;
+  symm SpHistory (spRun s n c) (spRun t n c) (gprSame b l plan tm p device irq send safe c init n)
+    (fun (h : SpHistory) => GdLoaded b l (shFinal h))
+    (svRun t (GdLoaded b l) (gprStep b l plan tm p device irq send safe) n c init)
+
+theorem gvOne (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (p : SxPermit) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (c : SpConfig) (h : GdLoaded b l c) : Eq SpTick (gvMachine b l plan p device irq send c)
+      (gvLinked b l p device irq send c) :=
+  let raw := gxRaw p device;
+  let env := gxEnv p send;
+  trans SpTick (gvMachine b l plan p device irq send c) (trMachine b l plan p raw irq env c)
+    (gvLinked b l p device irq send c) (gdOne b l plan p raw irq env c h) (trOne b l plan tm p raw irq env c)
+
+theorem gvBoth (c : SpConfig) (pass : Bit) (s s0 t t0 : SpTick)
+    (ls : Eq SpTick s s0) (lt : Eq SpTick t t0) (at : GvAt c pass s0 t0) : GvAt c pass s t :=
+  symm SpTick s s0 ls (fun (x : SpTick) => GvAt c pass x t) (symm SpTick t t0 lt (GvAt c pass s0) at)

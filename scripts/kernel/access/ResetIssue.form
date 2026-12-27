@@ -1,0 +1,53 @@
+import ResetDecode
+import ResetBounds
+import ResetLayout
+
+# Proofs over the linked machine transfer to RAM fetch by gprSame/trSame.
+# Isolate a single raw boundary without normalizing the complete image.
+def rzRun (l : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) : SpStep :=
+  siMachine gePC l p (gxRaw p dev) guOff (gxEnv p send)
+def RzAt (l : SiImage) (pc : Nat) (t : MeTag) (a : NList) : Prop :=
+  Eq SxSite (siCode l pc) (sxBoundary t a)
+def RzAllow (p : SxPermit) : Prop := forall (c : SpConfig) (a : Nat),
+  Le geBss a -> Le (add a four) geEnd -> Holds (p c yes a four)
+
+def rxiAt (ip : SpMap) (p : SxPermit) (dev : GxDevice) (pc : Nat) (r m w : SpMap) (s : SxSite) : SpTick :=
+  sxMachine (fun (i : Nat) => s) ip p (siRaw (gxRaw p dev))
+    guOff (fun (c : SpConfig) => spIdle) (guConfig pc r m w)
+
+def rxiExec (p : SxPermit) (pc : Nat) (r m w : SpMap) (t : MeTag) (a : NList) (o : GxOp) : SpTick :=
+  szSync pc nil (gxUse p (guConfig pc r m w) r m w t o) (spins t a)
+
+theorem rzIssue (l : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt)
+    (pc : Nat) (r m w : SpMap) (j : Nat) (u v : SpMap) (t : MeTag) (x : Nat) (xs : NList) (o : GxOp)
+    (site : RzAt l pc t (cons x xs)) (dec : Eq GxOp (dev pc nil r w t (cons x xs)) o)
+    (run : Eq SpTick (rxiExec p pc r m w t (cons x xs) o) (spEdge no t (cons x xs) zero (guConfig j u v w))) :
+    RzGo (rzRun l p dev send) pc r m w j u v :=
+  let c := guConfig pc r m w;
+  let d := guConfig j u v w;
+  let a := cons x xs;
+  let e := spEdge no t a zero d;
+  rzStep (rzRun l p dev send) c d t a
+    (symm SxSite (siCode l pc) (sxBoundary t a) site
+      (fun (s : SxSite) => Eq SpTick (rxiAt (siIp gePC l) p dev pc r m w s) e)
+      (symm GxOp (dev pc nil r w t a) o dec (fun (z : GxOp) => Eq SpTick (rxiExec p pc r m w t a z) e) run))
+
+theorem rzPut (p : SxPermit) (pc : Nat) (r m w : SpMap) (a : NList) (d v : Nat)
+    (ok : Holds (p (guConfig pc r m w) yes d four)) :
+    Eq SpTick (rxiExec p pc r m w me_d a (rzOut r w d v zero no))
+      (spEdge no me_d a zero (guConfig (succ pc) r (srStore m d four v) w)) :=
+  congr Bit SpTick (fun (pass : Bit) => szSync pc nil (pick SpResult pass
+    (gxCommit m me_d d zero (gxReply r w v zero no no no))
+    (spresult (spstate r m w) zero zero no yes no)) (spins me_d a))
+    (p (guConfig pc r m w) yes d four) yes ok
+
+theorem rzFirstHalf (p : SxPermit) (allow : RzAllow p) (c : SpConfig) (d : Nat) (h : RzArea d) :
+    Holds (p c yes d four) :=
+  allow c d (@and_left (Le geBss d) (Le (add d eight) geEnd) h) (rzLo d h)
+
+theorem rzSecondHalf (p : SxPermit) (allow : RzAllow p) (c : SpConfig) (d : Nat) (h : RzArea d) :
+    Holds (p c yes (add d four) four) :=
+  let a := Le geBss (add d four);
+  let b := Le (add (add d four) four) geEnd;
+  let both := rzHi d h;
+  allow c (add d four) (@and_left a b both) (@and_right a b both)

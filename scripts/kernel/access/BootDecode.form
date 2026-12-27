@@ -1,0 +1,48 @@
+import BootField
+import BootOpcode
+
+def gukH : NList -> Nat := listRec (fun (a : NList) => Nat) zero (fun (x : Nat) (a : NList) (v : Nat) => x)
+def gukT : NList -> NList := listRec (fun (a : NList) => NList) nil (fun (x : Nat) (a b : NList) => a)
+def gukRead (a : NList) : Nat := encU32 (gukH a) (gukH (gukT a)) (gukH (gukT (gukT a))) (gukH (gukT (gukT (gukT a))))
+def gukOk (r w : SpMap) (d v : Nat) : GxOp := gxOp zero d zero (fun (i : Nat) => gxReply r w v zero no no no)
+
+# Field availability follows from guBytes. Reject unsupported opcode and ModRM.
+def guDecode (r w : SpMap) (a : NList) : GxOp :=
+  let op := gukH a;
+  let b := gukT a;
+  let c := gukT b;
+  let bad := gxOp zero zero zero (fun (i : Nat) => gxReply r w zero zero no yes no);
+  pick GxOp (beq op ibfa) (gukOk r (upd w zero zero) zero zero)
+  (pick GxOp (beq op ibfc) (gukOk r (upd w one zero) zero zero)
+  (pick GxOp (beq op ibc7)
+    (pick GxOp (beq (gukH b) ib05) (gukOk r w (gukRead c) (gukRead (gukT (gukT (gukT (gukT c)))))) bad)
+  (pick GxOp (beq op ibbf) (gukOk (upd r four (gukRead b)) w zero zero)
+  (pick GxOp (beq op ib31)
+    (pick GxOp (beq (gukH b) ibf6) (gukOk (upd (upd (upd r three zero) ib09 zero) ib0a one) w zero zero) bad)
+  (pick GxOp (beq op ibb9) (gukOk (upd r one (gukRead b)) w zero zero) bad)))))
+
+theorem gukField (f : Nat -> GxOp) (x : N) (a : NList) (h : GuFit x) : Eq GxOp (f (gukRead (guWord x a))) (f (val x)) :=
+  @eq_subst Nat (gukRead (guWord x a)) (val x) (fun (v : Nat) => Eq GxOp (f (gukRead (guWord x a))) (f v)) (guValue x h) (eq_refl (f (gukRead (guWord x a))))
+
+theorem guDecoded (r w : SpMap) (z : GuOp) (safe : GuSafe z) : Eq GxOp (guDecode r w (guBytes z)) (guOp z r w) :=
+  guInd (fun (u : GuOp) => GuSafe u -> Eq GxOp (guDecode r w (guBytes u)) (guOp u r w))
+    (fun (h : GuSafe guCli) => eq_refl (guOp guCli r w))
+    (fun (h : GuSafe guCld) => eq_refl (guOp guCld r w))
+    (fun (d x : N) (h : GuSafe (guMov d x)) =>
+      let p := And (Le geBss (val d)) (Le (add (val d) four) geEnd);
+      let hd := @and_left (GuFit d) (And (GuFit x) p) h;
+      let hx := @and_left (GuFit x) p (@and_right (GuFit d) (And (GuFit x) p) h);
+      @eq_trans GxOp (guDecode r w (guBytes (guMov d x))) (gukOk r w (val d) (gukRead (guWord x nil))) (guOp (guMov d x) r w)
+        (gukField (fun (v : Nat) => gukOk r w v (gukRead (guWord x nil))) d (guWord x nil) hd)
+        (gukField (gukOk r w (val d)) x nil hx))
+    (fun (x : N) (h : GuFit x) => gukField (fun (v : Nat) => gukOk (upd r four v) w zero zero) x nil h)
+    (fun (h : GuSafe guXor) => eq_refl (guOp guXor r w))
+    (fun (x : N) (h : GuFit x) => gukField (fun (v : Nat) => gukOk (upd r one v) w zero zero) x nil h) z safe
+
+
+# In the issuer the only source of the operation is the byte sequence
+# read from RAM. The port does not get to index the proof's program.
+def guSetup : GxDevice := fun (pc : Nat) (stack : NList) (r w : SpMap) (t : MeTag) (a : NList) => guDecode r w a
+
+def guMachine (b : Nat) (l : SiImage) (p : SxPermit) (send : GxInterrupt) : SpStep :=
+  siMachine b l p (gxRaw p guSetup) guOff (gxEnv p send)

@@ -1,0 +1,66 @@
+import GlobalBus
+
+theorem gxDenied (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (src dst k : Nat)
+    (give : Nat -> GxReply) (h : Same (gxPass p c t src dst k) no) :
+    Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+      (spresult (spstate r m w) zero zero no yes no) :=
+  h (fun (d : Bit) => Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+    (pick SpResult d (gxCommit m t dst k (give (srLoad m src (meRead t k))))
+      (spresult (spstate r m w) zero zero no yes no))) (eq_refl (gxUse p c r m w t (gxOp src dst k give)))
+
+theorem gxAllowed (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (src dst k : Nat)
+    (give : Nat -> GxReply) (h : Same (gxPass p c t src dst k) yes) :
+    Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+      (gxCommit m t dst k (give (srLoad m src (meRead t k)))) :=
+  h (fun (d : Bit) => Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+    (pick SpResult d (gxCommit m t dst k (give (srLoad m src (meRead t k))))
+      (spresult (spstate r m w) zero zero no yes no))) (eq_refl (gxUse p c r m w t (gxOp src dst k give)))
+
+def gxrFault : SpResult -> Bit := spresultRec (fun (s : SpResult) => Bit)
+  (fun (s : SpState) (n d : Nat) (take fault retry : Bit) => fault)
+
+theorem gxrPass (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (src dst k : Nat)
+    (give : Nat -> GxReply)
+    (ok : Same (gxrFault (gxUse p c r m w t (gxOp src dst k give))) no) : Holds (gxPass p c t src dst k) :=
+  bit_split (gxPass p c t src dst k) Holds
+    (fun (h : Holds (gxPass p c t src dst k)) => decide)
+    (fun (h : Same (gxPass p c t src dst k) no) =>
+      let bad := gxDenied p c r m w t src dst k give h
+        (fun (s : SpResult) => Same (gxrFault s) no) ok;
+      holds_no (bad Holds decide) (Holds no))
+
+theorem gxrPermit (p : SxPermit) (c : SpConfig) (w : Bit) (a n : Nat)
+    (pos : Same (isZero n) no) (h : Holds (gxCan p c w a n)) : Holds (p c w a n) :=
+  pos (fun (d : Bit) => Holds (pick Bit d yes (p c w a n))) h
+
+theorem gxMoved (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (src dst k : Nat)
+    (give : Nat -> GxReply)
+    (ok : Same (gxrFault (gxUse p c r m w t (gxOp src dst k give))) no) :
+    And (Same (isZero (meRead t k)) no -> Holds (p c no src (meRead t k)))
+        (Same (isZero (meWrite t k)) no -> Holds (p c yes dst (meWrite t k))) :=
+  let h := gxrPass p c r m w t src dst k give ok;
+  let l := gxCan p c no src (meRead t k);
+  let q := gxCan p c yes dst (meWrite t k);
+  and_intro (fun (pos : Same (isZero (meRead t k)) no) =>
+    gxrPermit p c no src (meRead t k) pos (land_l l q h))
+    (fun (pos : Same (isZero (meWrite t k)) no) =>
+    gxrPermit p c yes dst (meWrite t k) pos (land_r l q h))
+
+theorem gxFaultAtomic (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (src dst k : Nat)
+    (give : Nat -> GxReply) (h : Holds (gxPass p c t src dst k))
+    (rr ww : SpMap) (out dest : Nat) (take retry : Bit)
+    (reply : Eq GxReply (give (srLoad m src (meRead t k))) (gxReply rr ww out dest take yes retry)) :
+    Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+      (spresult (spstate rr (srStore m dst (meWrite t k) out) ww) k dest take yes retry) :=
+  reply (fun (q : GxReply) => Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+    (gxCommit m t dst k q)) (gxAllowed p c r m w t src dst k give h)
+
+theorem gxRetry (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (src dst k : Nat)
+    (give : Nat -> GxReply) (h : Holds (gxPass p c t src dst k))
+    (rr ww : SpMap) (out dest : Nat) (take fault : Bit)
+    (reply : Eq GxReply (give (srLoad m src (meRead t k))) (gxReply rr ww out dest take fault yes)) :
+    Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+      (spresult (spstate rr (srStore m dst (meWrite t k) out) ww) k dest take fault yes) :=
+  reply (fun (q : GxReply) => Eq SpResult (gxUse p c r m w t (gxOp src dst k give))
+    (gxCommit m t dst k q)) (gxAllowed p c r m w t src dst k give h)
+

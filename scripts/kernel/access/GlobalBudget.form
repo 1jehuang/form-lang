@@ -1,0 +1,62 @@
+import GlobalActive
+import SystemHistory
+
+def gbuStop : SpConfig -> Bit := spconfigRec (fun (c : SpConfig) => Bit)
+  (fun (pc : Nat) (a : NList) (u : SpState) (b f : Bit) => b)
+
+def GbuDone (c : SpConfig) : Prop := Eq Bit (gbuStop c) yes
+
+theorem gbuIdle (s : SpStep) (h : GcActive s) : forall (c : SpConfig), GbuDone c -> spTerminal s c :=
+  sxConfigInd (fun (c : SpConfig) => GbuDone c -> spTerminal s c)
+    (fun (pc : Nat) (a : NList) (u : SpState) (b f : Bit) (e : Eq Bit b yes) =>
+      (@eq_symm Bit b yes e) (fun (v : Bit) => spTerminal s (spconfig pc a u v f)) (@eq_symm SpTick (s (spconfig pc a u yes f)) spIdle (@and_left (Eq SpTick (s (spconfig pc a u yes f)) spIdle) (GcEdge (s (spconfig pc a u no f))) (h pc a u f))))
+
+def GbuFull (n : Nat) (z : SpHistory) : Prop := Or (GbuDone (shFinal z)) (Eq Nat (spTicks z) n)
+
+theorem gbuComplete (s : SpStep) (h : GcActive s) : forall (n : Nat) (c : SpConfig), GbuFull n (spRun s n c) :=
+  natInd (fun (n : Nat) => forall (c : SpConfig), GbuFull n (spRun s n c))
+    (fun (c : SpConfig) => @or_inr (GbuDone c) (Eq Nat zero zero) (eq_refl zero))
+    (fun (n : Nat) (ih : forall (d : SpConfig), GbuFull n (spRun s n d)) =>
+      let P := fun (c : SpConfig) => GbuFull (succ n) (spRun s (succ n) c);
+      sxConfigInd P (fun (pc : Nat) (a : NList) (u : SpState) (b f : Bit) =>
+        let c := spconfig pc a u yes f;
+        let r := spconfig pc a u no f;
+        bitInd (fun (v : Bit) => P (spconfig pc a u v f))
+          (@eq_symm SpTick (s (spconfig pc a u yes f)) spIdle (@and_left (Eq SpTick (s (spconfig pc a u yes f)) spIdle) (GcEdge (s (spconfig pc a u no f))) (h pc a u f)) (fun (x : SpTick) => GbuFull (succ n) (spExtend s n c x))
+            (@or_inl (GbuDone c) (Eq Nat zero (succ n)) (eq_refl yes)))
+          (@and_right (Eq SpTick (s c) spIdle) (GcEdge (s r)) (h pc a u f) (fun (x : SpTick) => GbuFull (succ n) (spExtend s n r x))
+            (fun (q : Bit) (t : MeTag) (l : NList) (k : Nat) (d : SpConfig) =>
+              let z := spRun s n d;
+              ih d (GbuFull (succ n) (spMore r q t l k z))
+                (@or_inl (GbuDone (shFinal z)) (Eq Nat (succ (spTicks z)) (succ n)))
+                (fun (e : Eq Nat (spTicks z) n) => @or_inr (GbuDone (shFinal z)) (Eq Nat (succ (spTicks z)) (succ n))
+                  (@eq_congr Nat Nat (spTicks z) n succ e)))) b))
+
+theorem gbuShort (s : SpStep) : forall (n : Nat) (c : SpConfig), Le (spTicks (spRun s n c)) n :=
+  natInd (fun (n : Nat) => forall (c : SpConfig), Le (spTicks (spRun s n c)) n)
+    (fun (c : SpConfig) => le_zero zero)
+    (fun (n : Nat) (ih : forall (d : SpConfig), Le (spTicks (spRun s n d)) n) (c : SpConfig) =>
+      spTickInd (fun (x : SpTick) => Le (spTicks (spExtend s n c x)) (succ n)) (le_zero (succ n))
+        (fun (q : Bit) (t : MeTag) (l : NList) (k : Nat) (d : SpConfig) => ih d) (s c))
+
+theorem gbuResume (s : SpStep) (h : GcActive s) (m : Nat) : forall (z : SpHistory),
+    GbuDone (shFinal z) -> Eq SpHistory (shResume s m z) z :=
+  sdHistInd (fun (z : SpHistory) => GbuDone (shFinal z) -> Eq SpHistory (shResume s m z) z)
+    (fun (c : SpConfig) (e : GbuDone c) => spStable s c (gbuIdle s h c e) m)
+    (fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (z : SpHistory)
+      (ih : GbuDone (shFinal z) -> Eq SpHistory (shResume s m z) z) (e : GbuDone (shFinal z)) =>
+      @eq_congr SpHistory SpHistory (shResume s m z) z (spMore c q t a k) (ih e))
+
+def GbuStable (s : SpStep) : Prop := forall (n m : Nat) (c : SpConfig),
+  GbuDone (shFinal (spRun s n c)) -> Eq SpHistory (spRun s (add m n) c) (spRun s n c)
+
+theorem gbuStopped (s : SpStep) (h : GcActive s) : GbuStable s :=
+  fun (n m : Nat) (c : SpConfig) (e : GbuDone (shFinal (spRun s n c))) =>
+    shSplit s m n c (fun (z : SpHistory) => Eq SpHistory z (spRun s n c)) (gbuResume s h m (spRun s n c) e)
+
+def GbuBudget (s : SpStep) : Prop :=
+  And (forall (n : Nat) (c : SpConfig), GbuFull n (spRun s n c))
+    (And (forall (n : Nat) (c : SpConfig), Le (spTicks (spRun s n c)) n) (GbuStable s))
+
+theorem gbuAll (s : SpStep) (h : GcActive s) : GbuBudget s :=
+  and_intro (gbuComplete s h) (and_intro (gbuShort s) (gbuStopped s h))

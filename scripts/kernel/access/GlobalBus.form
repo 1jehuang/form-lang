@@ -1,0 +1,64 @@
+import SystemLowImage
+
+# Environment interface. A request names distinct source and destination
+# addresses (e.g. REP MOVS) and the completed count. Widths are fixed by the
+# linked event. Only an authorized read supplies data to the responder.
+# An explicit fault or restart may follow partial progress, but refusal
+# by the memory policy commits nothing. No callback receives the RAM map.
+def GxReply : Type := %type
+def gxReply : SpMap -> SpMap -> Nat -> Nat -> Bit -> Bit -> Bit -> GxReply := %ctor
+def gxReplyRec : forall (P : GxReply -> Type),
+  (forall (r w : SpMap) (out dest : Nat) (take fault retry : Bit), P (gxReply r w out dest take fault retry)) ->
+    forall (z : GxReply), P z := %rec
+
+def GxOp : Type := %type
+def gxOp : Nat -> Nat -> Nat -> (Nat -> GxReply) -> GxOp := %ctor
+def gxOpRec : forall (P : GxOp -> Type),
+  (forall (src dst k : Nat) (give : Nat -> GxReply), P (gxOp src dst k give)) -> forall (o : GxOp), P o := %rec
+
+def gxCan (p : SxPermit) (c : SpConfig) (w : Bit) (a n : Nat) : Bit :=
+  pick Bit (isZero n) yes (p c w a n)
+
+def gxPass (p : SxPermit) (c : SpConfig) (t : MeTag) (src dst k : Nat) : Bit :=
+  andB (gxCan p c no src (meRead t k)) (gxCan p c yes dst (meWrite t k))
+
+def gxCommit (m : SpMap) (t : MeTag) (dst k : Nat) : GxReply -> SpResult :=
+  gxReplyRec (fun (z : GxReply) => SpResult)
+    (fun (r w : SpMap) (out dest : Nat) (take fault retry : Bit) =>
+      spresult (spstate r (srStore m dst (meWrite t k) out) w) k dest take fault retry)
+
+def gxUse (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) : GxOp -> SpResult :=
+  gxOpRec (fun (o : GxOp) => SpResult) (fun (src dst k : Nat) (give : Nat -> GxReply) =>
+    pick SpResult (gxPass p c t src dst k)
+      (gxCommit m t dst k (give (srLoad m src (meRead t k))))
+      (spresult (spstate r m w) zero zero no yes no))
+
+def GxOutside (j : Nat) (p : SxPermit) : Prop := forall (c : SpConfig) (a n : Nat),
+  Holds (gxCan p c yes a n) -> SrOutside j a n
+
+def GxPublic (T : Type) : Type := Nat -> NList -> SpMap -> SpMap -> T
+def gxPublic (T : Type) (f : GxPublic T) : SpConfig -> T :=
+  spconfigRec (fun (c : SpConfig) => T) (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    spstateRec (fun (u : SpState) => T) (fun (r m w : SpMap) => f pc stack r w) s)
+
+def GxDevice : Type := GxPublic (MeTag -> NList -> GxOp)
+def gxRaw (p : SxPermit) (device : GxDevice) : SpEval := fun (c : SpConfig) (t : MeTag) (a : NList) =>
+  spconfigRec (fun (d : SpConfig) => SpResult) (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    spstateRec (fun (u : SpState) => SpResult) (fun (r m w : SpMap) =>
+      gxUse p c r m w t (device pc stack r w t a)) s) c
+
+def GxEvent : Type := %type
+def gxEvent : MeTag -> NList -> NList -> GxOp -> GxEvent := %ctor
+def gxEventRec : forall (P : GxEvent -> Type),
+  (forall (t : MeTag) (a stack : NList) (o : GxOp), P (gxEvent t a stack o)) -> forall (e : GxEvent), P e := %rec
+
+def gxDeliver (t : MeTag) (a stack : NList) : SpResult -> SpTick :=
+  spresultRec (fun (z : SpResult) => SpTick) (fun (s : SpState) (k dest : Nat) (take fault retry : Bit) =>
+    spEdge yes t a k (spconfig dest stack s fault fault))
+
+def GxInterrupt : Type := GxPublic GxEvent
+def gxEnv (p : SxPermit) (send : GxInterrupt) : SpEnv := fun (c : SpConfig) =>
+  spconfigRec (fun (d : SpConfig) => SpTick) (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    spstateRec (fun (u : SpState) => SpTick) (fun (r m w : SpMap) =>
+      gxEventRec (fun (e : GxEvent) => SpTick) (fun (t : MeTag) (a ret : NList) (o : GxOp) =>
+        gxDeliver t a ret (gxUse p c r m w t o)) (send pc stack r w)) s) c

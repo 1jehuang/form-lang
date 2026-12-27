@@ -1,0 +1,43 @@
+import GlobalRanges
+
+theorem gjkEither (x y : Bit) (G : Prop) (l : Holds x -> G) (r : Holds y -> G) : Holds (orB x y) -> G :=
+  bitInd (fun (b : Bit) => (Holds b -> G) -> Holds (orB b y) -> G)
+    (fun (f : Holds yes -> G) => f) (fun (f : Holds no -> G) => r) x l
+
+theorem gjkBand (lo hi a n : Nat) (lim : Le hi swBase) (h : Holds (gjBand lo hi a n)) : Le (add a n) swBase :=
+  le_trans (add a n) hi swBase (land_r (leb lo a) (leb (add a n) hi) h) lim
+
+theorem gjkUser (o : Ao) (w : Bit) (a n : Nat) (pos : Lt zero n) (h : Holds (abCheck o w a n)) : Le (add a n) swBase :=
+  let range := @and_left (axRange a n) (AbBytes o w a n) (abSound o w a n (succ (succ n)) pos h);
+  let G := Le (add a n) swBase;
+  range G (fun (f : Le asFloor a) (x : And (Lt a asTop) (And (Lt zero n) (Le (add a n) asTop))) =>
+    x G (fun (t : Lt a asTop) (y : And (Lt zero n) (Le (add a n) asTop)) =>
+      le_trans (add a n) asTop swBase (@and_right (Lt zero n) (Le (add a n) asTop) y) (lt_le asTop swBase acTop)))
+
+theorem gjkKernel (high size rw : Nat) (limit : Le (add high size) swBase) (w : Bit) (a n : Nat) :
+    Holds (gjKernel high size rw w a n) -> Le (add a n) swBase :=
+  let G := Le (add a n) swBase;
+  let cut := pick Nat w rw zero;
+  let floor := pow2_mono (add (mul two eight) six) (mul six seven);
+  gjkEither (gjBand cut asFloor a n) (gjBand (add high cut) (add high size) a n) G
+    (gjkBand cut asFloor a n floor) (gjkBand (add high cut) (add high size) a n limit)
+
+
+theorem gjCanonical (high size rw : Nat) (get : AjSelect) (limit : Le (add high size) swBase)
+    (c : SpConfig) (w : Bit) (a n : Nat)
+    (ok : Holds (gxPublic GpRequest (gjSystem high size rw get) c w a n)) (pos : Lt zero n) : Le (add a n) swBase :=
+  let G := Le (add a n) swBase;
+  let kernel := gjkKernel high size rw limit w a n;
+  let M := fun (d : SpConfig) => Holds (gxPublic GpRequest (gjSystem high size rw get) d w a n) -> G;
+  sxConfigInd M (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    szspstateInd (fun (u : SpState) => M (spconfig pc stack u stop bad))
+      (fun (r m world : SpMap) =>
+        let o := get pc r world w a n;
+        gjkEither (gjKernel high size rw w a n) (abCheck o w a n) G kernel (gjkUser o w a n pos)) s) c ok
+
+theorem gjLast (high size rw : Nat) (get : AjSelect) (limit : Le (add high size) swBase)
+    (c : SpConfig) (w : Bit) (a n : Nat)
+    (ok : Holds (gxPublic GpRequest (gjSystem high size rw get) c w a n)) (i : Nat) (inside : Lt i n) : Lt (add a i) swBase :=
+  let pos := le_trans (succ zero) (succ i) n (le_zero i) inside;
+  le_trans (succ (add a i)) (add a n) swBase (add_le_add_l (succ i) n a inside)
+    (gjCanonical high size rw get limit c w a n ok pos)

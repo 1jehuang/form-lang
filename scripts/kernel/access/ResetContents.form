@@ -1,0 +1,37 @@
+import ResetMap
+import ResetEntryWords
+import ResetBss
+
+# Every observed word is read back out of the one byte map. In particular
+# a pair of 32-bit stores is not replaced by a hypothetical atomic PTE.
+def RxContents (m : SpMap) : Prop := And (RzTables m) (And (RzSmall m) (RzLarge m))
+
+theorem rxReadAll (h boot text ro rw : NList) (m : SpMap) (sizes : GeSizes h boot text ro rw) :
+    RxContents (rzRam (guPageMap (geMap h boot text ro rw m))) :=
+  let x := geMap h boot text ro rw m;
+  let y := guPageMap x;
+  let z := rzRam y;
+  @and_intro (RzTables z) (And (RzSmall z) (RzLarge z))
+    (rzTables x (rzBss h boot text ro rw m sizes) (rzFrame y))
+    (@and_intro (RzSmall z) (RzLarge z) (rzLeavesOK y) (rzDirsOK y))
+
+theorem rxObserve (m : SpMap) (h : RxContents m) (i : Nat) (bound : Lt i rzPages) :
+    Eq Nat (srLoad m (rzCell rzSmall i) eight) (rzValue (rzLeafLo i) (rzLeafHi i)) :=
+  @and_left (RzSmall m) (RzLarge m) (@and_right (RzTables m) (And (RzSmall m) (RzLarge m)) h) i bound
+
+# Any executable leaf is read-only. This is the encoded low mapping;
+# direct-map leaf access is additionally restricted by the NX ancestors.
+theorem rxExecutable (m : SpMap) (h : RxContents m) (i : Nat) (bound : Lt i rzPages)
+    (exec : Eq Nat (rzLeafHi i) zero) :
+    And (Lt (rzPhys i) gjRw) (Eq Nat (srLoad m (rzCell rzSmall i) eight) (succ (rzPhys i))) :=
+  let x := rzPhys i;
+  let a := Lt x gjRw;
+  let b := Eq Nat (rzLow x) (succ x);
+  let rights := rzNoWX x exec;
+  let e := @and_right a b rights;
+  let v := srLoad m (rzCell rzSmall i) eight;
+  let start := rxObserve m h i bound;
+  @and_intro a (Eq Nat v (succ x)) (@and_left a b rights)
+    (@eq_trans Nat v (add zero (rzLow x)) (succ x)
+      (exec (fun (y : Nat) => Eq Nat v (rzValue (rzLow x) y)) start)
+      (@eq_trans Nat (add zero (rzLow x)) (rzLow x) (succ x) (zero_add (rzLow x)) e))

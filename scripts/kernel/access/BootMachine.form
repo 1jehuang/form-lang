@@ -1,0 +1,81 @@
+import BootIssue
+import BootBounds
+import BootRange
+import BootFinal
+import BootCases
+import BootRun
+import BootField
+import GlobalPort
+import GlobalBase
+
+# In protected mode the straight-line prefix runs with interrupts off
+# and the boot view of supervisor RAM. CR3 may be arbitrary. In particular
+# no existing page grant or initialized scratch table is a precondition.
+def guView : LoView := fun (i : Nat) => yes
+def guPermit (l : SiImage) (root : GxPublic Nat) : SxPermit :=
+  gmNow gePC l guView (gmSelect guView root)
+
+theorem guLink (i : SeImage) (front : GuFront i) (f : Nat -> GuOp) :
+    GuDispatch (guProgram f) (seLink gePC i) :=
+  fun (n : Nat) (h : Lt n ib11) => guSingle i (guProgram f n) n ((@and_left (GuEarly i) (RzFront i) front) f n h) gePC
+
+theorem guSteps (l : SiImage) (root : GxPublic Nat) (f : Nat -> GuOp) (send : GxInterrupt)
+    (entry : GuDispatch (guProgram f) l) (clear : Le (add gePC (sySize l)) geBss) :
+    GuLine (guMachine gePC l (guPermit l root) send) (guProgram f) ib11 :=
+  fun (i : Nat) (h : Lt i ib11) (r m w : SpMap) =>
+    guTick gePC l (guPermit l root) (guProgram f) send i r m w (entry i h) (guValid f i h)
+      (guWrites l clear (gmSelect guView root) (guConfig i r m w) (guProgram f i) (guValid f i h))
+
+def guStart (l : SiImage) (plan : LrActions) (root : GxPublic Nat)
+    (send : GxInterrupt) : SpStep :=
+  let p := guPermit l root;
+  gdMachine gePC l plan p (gxRaw p guSetup) guOff (gxEnv p send)
+
+def GuBoot (s : SpStep) (f : Nat -> GuOp) (r m w : SpMap) : Prop :=
+  let h := spRun s ib11 (guConfig zero r m w);
+  And (Eq SpHistory h (guLine (guProgram f) ib11 zero r m w))
+    (Eq SpConfig (shFinal h) (guConfig ib11 (guEntryRegs r) (guPageMap m) (guEntryWorld w)))
+
+theorem guReach (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (root : GxPublic Nat) (f : Nat -> GuOp) (send : GxInterrupt) (r m w : SpMap)
+    (entry : GuDispatch (guProgram f) l) (clear : Le (add gePC (sySize l)) geBss)
+    (init : GdLoaded gePC l (guConfig zero r m w)) : GuBoot (guStart l plan root send) f r m w :=
+  let p := guPermit l root;
+  let prog := guProgram f;
+  let dev := guSetup;
+  let c := guConfig zero r m w;
+  let raw := gxRaw p dev;
+  let env := gxEnv p send;
+  let h := spRun (guStart l plan root send) ib11 c;
+  let t := spRun (trMachine gePC l plan p raw guOff env) ib11 c;
+  let s := guMachine gePC l p send;
+  let run := guLine prog ib11 zero r m w;
+  let exact := trans SpHistory h t run
+    (gprSame gePC l plan tm p dev guOff send (gmText gePC l guView (gmSelect guView root)) c init ib11)
+    (trans SpHistory t (spRun s ib11 c) run (trSame gePC l plan tm p raw guOff env ib11 c)
+      (guBegin s prog ib11 (guSteps l root f send entry clear) r m w));
+  let goal := guConfig ib11 (guEntryRegs r) (guPageMap m) (guEntryWorld w);
+  @and_intro (Eq SpHistory h run) (Eq SpConfig (shFinal h) goal) exact
+    (symm SpHistory h run exact (fun (a : SpHistory) => Eq SpConfig (shFinal a) goal) (guFinal f r m w))
+
+# Start with the very same concrete ELF loader as the all-prefix theorem.
+def GuInstalled (s : Slab) (h boot ro rw : NList) : Prop :=
+  let q := slabPlan s;
+  let l := seLink gePC (slabEmit q (slabFields s));
+  forall (root : GxPublic Nat) (f : Nat -> GuOp) (send : GxInterrupt) (r m w : SpMap),
+    GuBoot (guStart l (lrActions q) root send) f r (geMap h boot (slabText s) ro rw m) w
+
+theorem guInstall (s : Slab) (port : GePort s) (h boot ro rw : NList) : GuInstalled s h boot ro rw :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let i := slabEmit q (slabFields s);
+  let l := seLink gePC i;
+  let G := GuInstalled s h boot ro rw;
+  port G (fun (k n : Nat) (done : SlabDone s k n) (extent : Eq Nat n geTextSize) (front : GuFront (slabImage s)) =>
+    geBasis done G (fun (same : Eq SeImage i (slabImage s)) (bytes : Eq NList (siText l) code)
+      (tm : TmMatch l (lrActions q)) (len : Eq Nat (siLength code) n) =>
+      let clear := guClear l code bytes (trans Nat (siLength code) n geTextSize len extent);
+      let first := symm SeImage i (slabImage s) same GuFront front;
+      fun (root : GxPublic Nat) (f : Nat -> GuOp) (send : GxInterrupt) (r m w : SpMap) =>
+        guReach l (lrActions q) tm root f send r (geMap h boot code ro rw m) w
+          (guLink i first f) clear (geLoaded h boot code ro rw l bytes r m w)))

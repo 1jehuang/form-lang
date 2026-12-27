@@ -1,0 +1,47 @@
+import ResetIssue
+import BootMachine
+import AuditMachine
+
+# A finite successful linked execution under the boot policy has the
+# *same* budget, all intermediate bills, and end state under unguarded
+# RAM fetch. The execution witness and the non-bad final bit are required;
+# existence of a safe replay is not presumed for other PCs or devices.
+def RxIssued (l : SiImage) (plan : LrActions) (root : GxPublic Nat) (dev : GxDevice) (send : GxInterrupt)
+    (c e : SpConfig) : Prop :=
+  let p := guPermit l root;
+  let s := gvMachine gePC l plan p dev guOff send;
+  let t := gvMachine gePC l plan gvAll dev guOff send;
+  let test := gvTest p (gvInspect (siCode l) dev guOff send);
+  forall (P : Prop), (forall (n : Nat), GvGood s t test c n -> Eq SpConfig (gvAfter s c n) e ->
+    Eq SpConfig (gvAfter t c n) e -> P) -> P
+
+theorem rxAccept (l : SiImage) (plan : LrActions) (tm : TmMatch l plan) (root : GxPublic Nat)
+    (dev : GxDevice) (send : GxInterrupt) (c e : SpConfig) (init : GdLoaded gePC l c)
+    (reach : RzRun (rzRun l (guPermit l root) dev send) c e) (clean : Same (gaBad e) no) :
+    RxIssued l plan root dev send c e :=
+  let p := guPermit l root;
+  let s := gvMachine gePC l plan p dev guOff send;
+  let t := gvMachine gePC l plan gvAll dev guOff send;
+  let test := gvTest p (gvInspect (siCode l) dev guOff send);
+  let u := rzRun l p dev send;
+  let raw := gxRaw p dev;
+  let env := gxEnv p send;
+  let mid := trMachine gePC l plan p raw guOff env;
+  let safe := gmText gePC l guView (gmSelect guView root);
+  let same := gprSame gePC l plan tm p dev guOff send safe c init;
+  fun (P : Prop) (take : forall (n : Nat), GvGood s t test c n -> Eq SpConfig (gvAfter s c n) e ->
+    Eq SpConfig (gvAfter t c n) e -> P) =>
+    reach P (fun (n : Nat) (post : Eq SpConfig (shFinal (spRun u n c)) e) =>
+      let joint := trans SpHistory (spRun s n c) (spRun mid n c) (spRun u n c) (same n)
+        (trSame gePC l plan tm p raw guOff env n c);
+      let bound := symm SpHistory (spRun s n c) (spRun u n c) joint (fun (z : SpHistory) => Eq SpConfig (shFinal z) e) post;
+      let kept := symm SpConfig (gvAfter s c n) e bound (fun (d : SpConfig) => Same (gaBad d) no) clean;
+      let law := gvHorizon gePC l plan tm p dev guOff send safe c init n;
+      let good := gvClean s t test c n law kept;
+      let eq := @and_left (GvEqual s t c n) (GvClear s test c n) good n (le_refl n);
+      take n good bound (eq (fun (z : SpHistory) => Eq SpConfig (shFinal z) e) bound))
+
+theorem rxAllow (l : SiImage) (root : GxPublic Nat) (clear : Le (add gePC (sySize l)) geBss) :
+    RzAllow (guPermit l root) :=
+  fun (c : SpConfig) (a : Nat) (lo : Le geBss a) (hi : Le (add a four) geEnd) =>
+    gutStore l clear (gmSelect guView root c) c a lo hi

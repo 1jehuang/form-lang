@@ -1,0 +1,40 @@
+import DecodeSafety
+import DecodeFrame
+import DecodeCompare
+import DecodeBudget
+
+theorem ddRuntime (d : DdFetch) (i : SeImage) (good : DdLoads d i)
+    (b : Nat) (plan : LrActions) (tm : TmMatch (seLink b i) plan)
+    (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop) :
+    GkCuts b (seLink b i) v p trace (DdRuntime d i b plan v p trace) :=
+  let l := seLink b i;
+  fun (safe : forall (j : Nat), Lt j (sySize l) -> GxOutside (add b j) p)
+      (lo : forall (j : Nat), Lt j gjRw -> GxOutside j p)
+      (hi : forall (j : Nat), Lt j gjRw -> GxOutside (add gjHigh j) p)
+      (hide : forall (j : Nat), (Holds (v j) -> Falsity) -> GxOutside j p)
+      (gate : LoGate v p) (read : LoRead v p) (right : forall (h : SpHistory), GaTrace p h -> trace h)
+      (device : GxDevice) (send : GxInterrupt) =>
+    let s := fun (irq : SpConfig -> Bit) => ddStream d b p device irq send;
+    let from := fun (irq : SpConfig -> Bit) => forall (c : SpConfig),
+      GdLoaded b l c -> DdFrom d i b plan p device irq send c;
+    let both := forall (enable : GxPublic Bit), GrCompare b l v (s (gxPublic Bit enable));
+    @and_intro (forall (irq : SpConfig -> Bit), And (DdGuarded (s irq) p v trace) (from irq)) both
+      (fun (irq : SpConfig -> Bit) =>
+        let history := spRun (s irq);
+        let events := forall (n : Nat) (c : SpConfig), And (GaTrace p (history n c)) (trace (history n c));
+        let fixed := forall (c : SpConfig), GkFrozen (s irq) c v;
+        let keep := ddFrame d b p device irq send;
+        @and_intro (DdGuarded (s irq) p v trace) (from irq)
+          (@and_intro (GbuBudget (s irq)) (And fixed events) (ddBudget d b p device irq send)
+            (@and_intro fixed events
+              (fun (c : SpConfig) =>
+                let invariant := fun (j : Nat) => SvPrefixes (s irq) (SvByte j c) c;
+                @and_intro (forall (j : Nat), Lt j gjRw -> And (invariant j) (invariant (add gjHigh j)))
+                    (forall (j : Nat), (Holds (v j) -> Falsity) -> invariant j)
+                  (fun (j : Nat) (lt : Lt j gjRw) => and_intro (keep j (lo j lt) c) (keep (add gjHigh j) (hi j lt) c))
+                  (fun (j : Nat) (no : Holds (v j) -> Falsity) => keep j (hide j no) c))
+              (fun (n : Nat) (c : SpConfig) =>
+                let log := ddEvents d b p device irq send n c;
+                @and_intro (GaTrace p (history n c)) (trace (history n c)) log (right (history n c) log))))
+          (ddRun d i good b plan tm p device irq send safe))
+      (fun (enable : GxPublic Bit) => ddCompare d i good b plan tm v p device enable send safe gate read)

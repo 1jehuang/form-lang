@@ -508,6 +508,11 @@ is a review tool. The native machine and model gates check separate Form
 claims under their stated premises, not a theorem about every byte covered
 by the digest or every possible guest execution.
 
+The [installed supervisor gate](OS-PROOF.md) additionally checks byte
+reconstruction, modeled startup and the exact first refusal of a permission
+test on the unguarded machine. It does not assume that every real syscall
+passes that test, or prove that none can fail it.
+
 Before publication the [print gate](../scripts/kprint/check.sh) checks the
 **actual linked bytes** with the pinned Form host. A fresh directory contains
 only the reviewed imports, proof templates, origin list and byte adapter.

@@ -1,0 +1,34 @@
+import GlobalEvent
+import SystemProtection
+
+# Trap can raise bad even when the evaluator reported no fault.
+theorem gacTrap (p : SxPermit) (c : SpConfig) (t : MeTag) (k : Nat) (m u : SpMap)
+    (ok : GaRecord p c t k no m u) : GaRecord p c t k yes m u :=
+  fun (P : Prop) (refuse : Holds yes -> Eq SpMap u m -> P)
+      (paid : forall (a b x : Nat), Holds (gxPass p c t a b k) ->
+        Eq SpMap u (srStore m b (meWrite t k) x) -> P) =>
+    ok P (fun (h : Holds no) => refuse holds_yes) paid
+
+theorem gaTransfer (p : SxPermit) (c : SpConfig) (pc : Nat) (stack : NList) (t : MeTag) (k : Nat)
+    (s : SpState) (d : Nat) (take fault retry : Bit)
+    (ok : GaRecord p c t k fault (gaRam c) (sfRam s)) :
+    GaEdge p c t k (spAdvance pc stack s d take fault retry t) :=
+  let P := GaEdge p c t k;
+  let R := fun (b : Bit) => GaRecord p c t k b (gaRam c) (sfRam s);
+  let ret := listRec (fun (l : NList) => SpConfig) (spconfig pc nil s yes no)
+    (fun (h : Nat) (l : NList) (r : SpConfig) => spconfig h l s no no);
+  let a := spconfig (succ pc) stack s no no;
+  let b := spconfig d stack s no no;
+  let call := spconfig d (cons (succ pc) stack) s no no;
+  let e := spconfig (pick Nat take d (succ pc)) stack s no no;
+  let f := spconfig pc stack s yes no;
+  let g := spconfig pc stack s yes yes;
+  let u := spconfig pc stack s no no;
+  let v := spControl a b call (ret stack) e f g t;
+  bitInd (fun (x : Bit) => R x -> P (pick SpConfig x g (pick SpConfig retry u v)))
+    (fun (z : R yes) => z)
+    (fun (z : R no) =>
+      szPick SpConfig P u v z (szControl P a b call (ret stack) e f g z z z
+        (siListInd (fun (l : NList) => P (ret l)) z
+          (fun (h : Nat) (l : NList) (ih : P (ret l)) => z) stack)
+        z z (gacTrap p c t k (gaRam c) (sfRam s) z) t) retry) fault ok

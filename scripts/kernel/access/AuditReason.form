@@ -1,0 +1,69 @@
+import AuditProbe
+
+def GvDenied (p : SxPermit) (c : SpConfig) (w : Bit) (a n : Nat) : Prop :=
+  And (Lt zero n) (Same (p c w a n) no)
+
+def GvReason (p : SxPermit) (c : SpConfig) (q : GvAsk) : Prop :=
+  forall (G : Prop), (forall (t : MeTag) (src dst k : Nat), Eq GvAsk q (gvTry t src dst k) ->
+    Or (GvDenied p c no src (meRead t k)) (GvDenied p c yes dst (meWrite t k)) -> G) -> G
+
+# The zero-width bypass cannot witness a denial, regardless of policy.
+theorem gvdOut (p : SxPermit) (c : SpConfig) (w : Bit) (a : Nat) :
+    forall (n : Nat), Same (gxCan p c w a n) no -> GvDenied p c w a n :=
+  natInd (fun (n : Nat) => Same (gxCan p c w a n) no -> GvDenied p c w a n)
+    (fun (h : Same yes no) => yes_ne_no h (GvDenied p c w a zero))
+    (fun (n : Nat) (ih : Same (gxCan p c w a n) no -> GvDenied p c w a n)
+      (h : Same (p c w a (succ n)) no) (G : Prop)
+      (f : Lt zero (succ n) -> Same (p c w a (succ n)) no -> G) => f decide h)
+
+theorem gvdIn (p : SxPermit) (c : SpConfig) (w : Bit) (a : Nat) :
+    forall (n : Nat), GvDenied p c w a n -> Same (gxCan p c w a n) no :=
+  natInd (fun (n : Nat) => GvDenied p c w a n -> Same (gxCan p c w a n) no)
+    (fun (h : GvDenied p c w a zero) => h (Same yes no)
+      (fun (l : Lt zero zero) (d : Same (p c w a zero) no) => holds_no l (Same yes no)))
+    (fun (n : Nat) (ih : GvDenied p c w a n -> Same (gxCan p c w a n) no)
+      (h : GvDenied p c w a (succ n)) => h (Same (p c w a (succ n)) no)
+        (fun (l : Lt zero (succ n)) (d : Same (p c w a (succ n)) no) => d))
+
+theorem gvdSplit (x y : Bit) : Same (andB x y) no -> Or (Same x no) (Same y no) :=
+  bitInd (fun (b : Bit) => Same (andB b y) no -> Or (Same b no) (Same y no))
+    (fun (h : Same y no) (G : Prop) (l : Same yes no -> G) (r : Same y no -> G) => r h)
+    (fun (h : Same no no) (G : Prop) (l : Same no no -> G) (r : Same y no -> G) => l h) x
+
+theorem gvdPair (p : SxPermit) (c : SpConfig) (a b m n : Nat)
+    (h : Same (andB (gxCan p c no a m) (gxCan p c yes b n)) no) :
+    Or (GvDenied p c no a m) (GvDenied p c yes b n) :=
+  fun (G : Prop) (l : GvDenied p c no a m -> G) (r : GvDenied p c yes b n -> G) =>
+    gvdSplit (gxCan p c no a m) (gxCan p c yes b n) h G
+      (fun (d : Same (gxCan p c no a m) no) => l (gvdOut p c no a m d))
+      (fun (d : Same (gxCan p c yes b n) no) => r (gvdOut p c yes b n d))
+
+theorem gvDenied (p : SxPermit) (c : SpConfig) (q : GvAsk) :
+    Same (gvPass p c q) no -> GvReason p c q :=
+  gvInd (fun (z : GvAsk) => Same (gvPass p c z) no -> GvReason p c z)
+    (fun (h : Same yes no) => yes_ne_no h (GvReason p c gvSkip))
+    (fun (t : MeTag) (a b k : Nat) (h : Same (gxPass p c t a b k) no) (G : Prop)
+      (f : forall (u : MeTag) (x y j : Nat), Eq GvAsk (gvTry t a b k) (gvTry u x y j) ->
+        Or (GvDenied p c no x (meRead u j)) (GvDenied p c yes y (meWrite u j)) -> G) =>
+      f t a b k (eq_refl (gvTry t a b k)) (gvdPair p c a b (meRead t k) (meWrite t k) h)) q
+
+theorem gvdLeft (x y : Bit) (h : Same x no) : Same (andB x y) no :=
+  h (fun (b : Bit) => Same (andB x y) (andB b y)) (eq_refl (andB x y))
+
+theorem gvdRight (x y : Bit) (h : Same y no) : Same (andB x y) no :=
+  bitInd (fun (b : Bit) => Same (andB b y) no) h (eq_refl no) x
+
+theorem gvdBack (p : SxPermit) (c : SpConfig) (a b m n : Nat)
+    (h : Or (GvDenied p c no a m) (GvDenied p c yes b n)) :
+    Same (andB (gxCan p c no a m) (gxCan p c yes b n)) no :=
+  h (Same (andB (gxCan p c no a m) (gxCan p c yes b n)) no)
+    (fun (d : GvDenied p c no a m) => gvdLeft (gxCan p c no a m) (gxCan p c yes b n) (gvdIn p c no a m d))
+    (fun (d : GvDenied p c yes b n) => gvdRight (gxCan p c no a m) (gxCan p c yes b n) (gvdIn p c yes b n d))
+
+theorem gvRefutes (p : SxPermit) (c : SpConfig) (q : GvAsk) (h : GvReason p c q) :
+    Same (gvPass p c q) no :=
+  h (Same (gvPass p c q) no)
+    (fun (t : MeTag) (a b k : Nat) (e : Eq GvAsk q (gvTry t a b k))
+      (d : Or (GvDenied p c no a (meRead t k)) (GvDenied p c yes b (meWrite t k))) =>
+      eq_symm e (fun (z : GvAsk) => Same (gvPass p c z) no)
+        (gvdBack p c a b (meRead t k) (meWrite t k) d))

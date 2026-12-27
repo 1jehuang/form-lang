@@ -1,0 +1,84 @@
+import GuardBranch
+import GuardPure
+import GuardSuccess
+import GuardSlot
+
+# gheThen passes the complete actual post-state to the next instruction.
+def gheState : SpResult -> SpState := spresultRec (fun (z : SpResult) => SpState)
+  (fun (s : SpState) (k d : Nat) (t f b : Bit) => s)
+def gheThen (z : SpResult) (P : SpState -> Prop) : Prop :=
+  Holds (gopOK z) -> P (gheState z)
+
+theorem gheStep (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m w : SpMap) (o : SoOp) (x k : Nat) (pure : GhPure o) (P : SpState -> Prop)
+    (h : P (spstate (goNext o x k zero r m) m w)) :
+    gheThen (sxOn p ip c pc stack (spstate r m w) x k (sxDispatch o)) P :=
+  let z := sxOn p ip c pc stack (spstate r m w) x k (sxDispatch o);
+  let i := ip (succ pc);
+  let a := goWrite o x k i r m;
+  let b := goNext o x k i r m;
+  let d := goNext o x k zero r m;
+  fun (ok : Holds (gopOK z)) =>
+    goCommitted p ip c pc stack r m w o x k ok (fun (u : SpResult) => P (gheState u) -> P (gheState z))
+      (fun (q : P (gheState z)) => q)
+      (pure x k i r m (P (spstate b a w))
+        (fun (ma : Eq SpMap a m) (rb : Eq SpMap b d) =>
+          ma (fun (v : SpMap) => P (spstate b v w) -> P (spstate b a w))
+            (fun (q : P (spstate b a w)) => q)
+            (rb (fun (v : SpMap) => P (spstate v m w) -> P (spstate b m w))
+              (fun (q : P (spstate b m w)) => q) h)))
+
+def gheRegs : SpState -> SpMap := spstateRec (fun (s : SpState) => SpMap)
+  (fun (r m w : SpMap) => r)
+
+def gheLast (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (same : Bit) (target k : Nat) (out m w : SpMap) (take : Bit) (R : Prop) (s : SpState) : Prop :=
+  let z := sxOn p ip c pc stack s target k (sxDispatch (goBranch same));
+  Holds (gopOK z) -> And R (Eq SpResult z (spresult (spstate out m w) k target take no no))
+
+theorem ghePair (R : Prop) (h : R) (z y : SpResult) (f : ghcSuccess z y) :
+    Holds (gopOK z) -> And R (Eq SpResult z y) :=
+  fun (ok : Holds (gopOK z)) => @and_intro R (Eq SpResult z y) h (f ok)
+
+theorem gheJump (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (target k : Nat) (r m w : SpMap) (same : Bit) (R : Prop) (h : R) :
+    (let u := goStep (goBranch same) target k zero r m;
+    gheLast p ip c pc stack same target k (goRegs u) m w (goTaken u) R (spstate r m w)) :=
+  bitInd (fun (b : Bit) => let u := goStep (goBranch b) target k zero r m;
+    gheLast p ip c pc stack b target k (goRegs u) m w (goTaken u) R (spstate r m w))
+    (ghePair R h (sxOn p ip c pc stack (spstate r m w) target k (sxDispatch so_I))
+      (goResult so_I target k (ip (succ pc)) r m w) (goCommitted p ip c pc stack r m w so_I target k))
+    (ghePair R h (sxOn p ip c pc stack (spstate r m w) target k (sxDispatch so_J))
+      (goResult so_J target k (ip (succ pc)) r m w) (goCommitted p ip c pc stack r m w so_J target k)) same
+
+# ghExit p ip c pc stack same lit slot target k r m w takes four gopOK
+# proofs in program order: k at pc, c at pc+1, D at pc+2, I/J at pc+3.
+# The reload is the supplied memory word, not assumed to encode a Boolean.
+def GhExit (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (same lit : Bit) (slot target k : Nat) (r m w : SpMap) : Prop :=
+  let a := goReload slot k r m;
+  let u := goTest same (goBool lit) target k a m;
+  let read := fun (v : SpState) => Eq Nat (gheRegs v zero) (goAt m (sxSlot slot r));
+  let last := fun (v : SpState) => gheLast p ip c (succ (succ (succ pc))) stack same target k (goRegs u) m w
+    (goJudge same (goBool lit) slot target k r m) (read v);
+  let cmp := fun (v : SpState) => fun (s : SpState) => gheThen (sxOn p ip c (succ (succ pc)) stack s zero k (sxDispatch so_D)) (last v);
+  let imm := fun (s : SpState) => gheThen (sxOn p ip c (succ pc) stack s (goBool lit) k (sxDispatch so_c)) (cmp s);
+  gheThen (sxOn p ip c pc stack (spstate r m w) slot k (sxDispatch so_k)) imm
+
+theorem ghExit (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (same lit : Bit) (slot target k : Nat) (r m w : SpMap) : GhExit p ip c pc stack same lit slot target k r m w :=
+  let a := goReload slot k r m;
+  let b := goNext so_c (goBool lit) k zero a m;
+  let d := goNext so_D zero k zero b m;
+  let u := goTest same (goBool lit) target k a m;
+  let read := fun (v : SpState) => Eq Nat (gheRegs v zero) (goAt m (sxSlot slot r));
+  let last := fun (v : SpState) => gheLast p ip c (succ (succ (succ pc))) stack same target k (goRegs u) m w
+    (goJudge same (goBool lit) slot target k r m) (read v);
+  let cmp := fun (v : SpState) => fun (s : SpState) => gheThen (sxOn p ip c (succ (succ pc)) stack s zero k (sxDispatch so_D)) (last v);
+  let imm := fun (s : SpState) => gheThen (sxOn p ip c (succ pc) stack s (goBool lit) k (sxDispatch so_c)) (cmp s);
+  let v := spstate a m w;
+  gheStep p ip c pc stack r m w so_k slot k ghPurek imm
+    (gheStep p ip c (succ pc) stack a m w so_c (goBool lit) k ghPurec (cmp v)
+      (gheStep p ip c (succ (succ pc)) stack b m w so_D zero k ghPureD (last v)
+        (gheJump p ip c (succ (succ (succ pc))) stack target k d m w same (read v)
+          (goIsReloaded slot k r m))))

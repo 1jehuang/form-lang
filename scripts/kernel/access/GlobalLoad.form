@@ -1,0 +1,39 @@
+import GlobalBytes
+
+def glInd : forall (C : NList -> Prop), C nil -> (forall (h : Nat) (t : NList), C t -> C (cons h t)) -> forall (l : NList), C l := %rec
+
+theorem glCons (x y : Nat) (s t : NList) (h : Eq Nat x y) (k : Eq NList s t) : Eq NList (cons x s) (cons y t) :=
+  h (fun (v : Nat) => Eq NList (cons x s) (cons v t)) (eq_congr (cons x) k)
+
+def glRange (b n : Nat) (m u : SpMap) : Prop := forall (i : Nat), Lt i n -> Eq Nat (m (add b i)) (u (add b i))
+
+theorem gbAgree (b n : Nat) (m u : SpMap) (agree : forall (i : Nat), Lt i n -> Eq Nat (m (add b i)) (u (add b i))) : Eq NList (gbRead b n m) (gbRead b n u) :=
+  let P := fun (k : Nat) => forall (x : Nat), glRange x k m u -> Eq NList (gbRead x k m) (gbRead x k u);
+  natInd P (fun (x : Nat) (h : glRange x zero m u) => eq_refl nil)
+    (fun (k : Nat) (ih : P k) (x : Nat) (h : glRange x (succ k) m u) =>
+      glCons (m x) (u x) (gbRead (succ x) k m) (gbRead (succ x) k u) (h zero holds_yes)
+        (ih (succ x) (fun (i : Nat) (lt : Lt i k) =>
+          @eq_symm Nat (add (succ x) i) (succ (add x i)) (bn_nat_succ_add x i)
+            (fun (z : Nat) => Eq Nat (m z) (u z)) (h (succ i) lt)))) n b agree
+
+theorem glMiss (r : SpMap) (x v j : Nat) (ne : Eq Nat x j -> Falsity) : Eq Nat (upd r x v j) (r j) :=
+  srMiss (beq x j) v (r j) (syNe x j ne)
+
+theorem gbMiss (b : Nat) (a : NList) (m : SpMap) (j : Nat) (out : SrOutside j b (siLength a)) : Eq Nat (gbLoad b a m j) (m j) :=
+  let P := fun (t : NList) => forall (x : Nat), SrOutside j x (siLength t) -> Eq Nat (gbLoad x t m j) (m j);
+  glInd P (fun (x : Nat) (h : SrOutside j x zero) => eq_refl (m j))
+    (fun (v : Nat) (t : NList) (ih : P t) (x : Nat) (h : SrOutside j x (succ (siLength t))) =>
+      @eq_trans Nat (gbLoad x (cons v t) m j) (gbLoad (succ x) t m j) (m j) (glMiss (gbLoad (succ x) t m) x v j (fun (e : Eq Nat x j) =>
+        holds_no (h zero holds_yes Holds (e (fun (z : Nat) => Holds (beq z x)) (beq_refl x)))))
+        (ih (succ x) (srOutside_tail j x (siLength t) h))) a b out
+
+theorem glTail (x v : Nat) (t : NList) (r : SpMap) (h : GbAt (succ x) t r) : GbAt x (cons v t) (upd r x v) :=
+  glCons (upd r x v x) v (gbRead (succ x) (siLength t) (upd r x v)) t (beq_refl x (fun (c : Bit) => Eq Nat (upd r x v x) (pick Nat c v (r x))) (eq_refl (upd r x v x)))
+    (@eq_trans NList (gbRead (succ x) (siLength t) (upd r x v)) (gbRead (succ x) (siLength t) r) t (gbAgree (succ x) (siLength t) (upd r x v) r (fun (i : Nat) (lt : Lt i (siLength t)) =>
+      glMiss r x v (add (succ x) i) (fun (e : Eq Nat x (add (succ x) i)) =>
+        lt_irrefl x Falsity (@eq_symm Nat x (add (succ x) i) e (fun (z : Nat) => Lt x z) (le_add_r (succ x) i))))) h)
+
+theorem gbExact (b : Nat) (a : NList) (m : SpMap) : GbAt b a (gbLoad b a m) :=
+  let P := fun (t : NList) => forall (x : Nat), GbAt x t (gbLoad x t m);
+  glInd P (fun (x : Nat) => eq_refl nil)
+    (fun (v : Nat) (t : NList) (ih : P t) (x : Nat) => glTail x v t (gbLoad (succ x) t m) (ih (succ x))) a b

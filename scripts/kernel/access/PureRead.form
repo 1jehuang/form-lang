@@ -1,0 +1,30 @@
+import PureBase
+import DecodeMemory
+
+# The only dynamic inputs are an address and memory. count and ports
+# will be fixed numerals in the deployed instance. The successor reads
+# the next independent prefix; it never consumes an address, operand,
+# frame table or previously linked instruction stream.
+def VpRest : Type := Nat -> Nat -> Nat -> SeImage
+def vpBoot (s : SeSite) (tail : VpRest) (r b : Nat) : SeImage :=
+  sePush s (tail r zero (siCount b (seBytes s)))
+def vpBody (s : SeSite) (tail : VpRest) (k b : Nat) : SeImage :=
+  let more := tail zero (vpNext k s) (siCount b (seBytes s));
+  sePush (vpFix k (vpHead more) s) more
+
+def vpRead (w d : DcDecode) (m : SpMap) : Nat -> VpRest :=
+  natRec (fun (n : Nat) => VpRest) (fun (r k b : Nat) => seEnd)
+    (fun (n : Nat) (tail : VpRest) (r k b : Nat) =>
+      natRec (fun (j : Nat) => SeImage)
+        (vpBody (vpDecode d zero (gbRead b ib0b m)) tail k b)
+        (fun (j : Nat) (default : SeImage) => vpBoot (w zero (gbRead b ib0c m)) tail j b) r)
+
+def VpReads (w d : DcDecode) : VpPred := fun (r k h : Nat) (i : SeImage) (n : Nat) =>
+  And (Eq Nat (vpHead i) h)
+    (DcSpan (vpDecode d) i -> forall (m : SpMap) (b : Nat),
+      GbAt b (seText i) m -> Eq SeImage (vpRead w d m n r k b) i)
+
+theorem vpEnd (w d : DcDecode) (k : Nat) : VpReads w d zero k zero seEnd zero :=
+  @and_intro (Eq Nat zero zero) (DcSpan (vpDecode d) seEnd -> forall (m : SpMap) (b : Nat),
+      GbAt b nil m -> Eq SeImage (vpRead w d m zero zero k b) seEnd)
+    (refl Nat zero) (fun (g : DcSpan (vpDecode d) seEnd) (m : SpMap) (b : Nat) (h : GbAt b nil m) => refl SeImage seEnd)

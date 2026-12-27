@@ -1,0 +1,98 @@
+import GlobalKernel
+import ElfMemory
+import ElfOrder
+import ElfGaps
+import SystemAssembly
+
+# Boot is not a hypothesis about a pre-existing RAM image. Load the real
+# program segments (including the zero-filled tail), then enter at site 0.
+def geStart (h boot code ro rw : NList) (r m w : SpMap) : SpConfig :=
+  gdBoot gePC code r (geData h boot ro rw m) w
+
+def GeEqual (h boot code ro rw : NList) (v : LoView) (m u : SpMap) : Prop :=
+  forall (j : Nat), Holds (v j) -> GeUnused h boot code ro rw j -> Eq Nat (m j) (u j)
+
+def GeBooted (h boot code ro rw : NList) (l : SiImage) (plan : LrActions)
+    (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop) : Prop :=
+  forall (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt)
+      (r m w : SpMap),
+    let s := gkStream gePC l plan p device enable send;
+    let start := fun (u : SpMap) => geStart h boot code ro rw r u w;
+    And (GkFrom gePC l plan v p trace device enable send (start m))
+      (forall (u : SpMap), GeEqual h boot code ro rw v m u -> forall (n : Nat),
+        LoVisible v (spRun s n (start m)) (spRun s n (start u)))
+
+theorem geLoaded (h boot code ro rw : NList) (l : SiImage) (bytes : Eq NList (siText l) code)
+    (r m w : SpMap) : GdLoaded gePC l (geStart h boot code ro rw r m w) :=
+  bytes (fun (a : NList) => GdLoaded gePC l (geStart h boot a ro rw r m w))
+    (gdInit gePC l r (geData h boot ro rw m) w)
+
+theorem geBooted (h boot code ro rw : NList) (l : SiImage) (plan : LrActions)
+    (bytes : Eq NList (siText l) code) (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop)
+    (checked : GkMachine gePC l plan v p trace) : GeBooted h boot code ro rw l plan v p trace :=
+  fun (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt)
+      (r m w : SpMap) =>
+    let s := gkStream gePC l plan p device enable send;
+    let from := forall (c : SpConfig), GdLoaded gePC l c -> GkFrom gePC l plan v p trace device enable send c;
+    let pair := GrCompare gePC l v s;
+    let results := @and_right (GbuBudget s) (And pair from) (checked device enable send);
+    let start := fun (u : SpMap) => geStart h boot code ro rw r u w;
+    let state := fun (u : SpMap) => spstate r (geMap h boot code ro rw u) w;
+    let init := fun (u : SpMap) => geLoaded h boot code ro rw l bytes r u w;
+    let quiet := forall (u : SpMap), GeEqual h boot code ro rw v m u -> forall (n : Nat),
+      LoVisible v (spRun s n (start m)) (spRun s n (start u));
+    @and_intro (GkFrom gePC l plan v p trace device enable send (start m)) quiet
+      (@and_right pair from results (start m) (init m))
+      (fun (u : SpMap) (eq : GeEqual h boot code ro rw v m u) =>
+        @and_left pair from results (start m) (start u) (init m) (init u)
+          (loCfg v zero nil (state m) (state u) no no (loState v r (geMap h boot code ro rw m)
+            (geMap h boot code ro rw u) w (gePair v h boot code ro rw m u eq))))
+
+def GeRoute (h boot code ro rw : NList) (l : SiImage) (plan : LrActions)
+    (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop) : Prop :=
+  And (GkMachine gePC l plan v p trace) (GeBooted h boot code ro rw l plan v p trace)
+
+theorem geRoute (h boot code ro rw : NList) (l : SiImage) (plan : LrActions)
+    (bytes : Eq NList (siText l) code) (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop)
+    (checked : GkMachine gePC l plan v p trace) : GeRoute h boot code ro rw l plan v p trace :=
+  @and_intro (GkMachine gePC l plan v p trace) (GeBooted h boot code ro rw l plan v p trace) checked
+    (geBooted h boot code ro rw l plan bytes v p trace checked)
+
+def GeFixed (h boot code ro rw : NList) (l : SiImage) (plan : LrActions) : Prop :=
+  forall (v : LoView) (get : AjSelect),
+    GeRoute h boot code ro rw l plan v (gpPermit gePC l v (gjStock gjRw get)) (GwTrace v get)
+
+theorem geFixed (h boot code ro rw : NList) (l : SiImage) (plan : LrActions)
+    (bytes : Eq NList (siText l) code) (tm : TmMatch l plan) : GeFixed h boot code ro rw l plan :=
+  fun (v : LoView) (get : AjSelect) =>
+    let choose := gjStock gjRw get;
+    let p := gpPermit gePC l v choose;
+    let tr := GwTrace v get;
+    geRoute h boot code ro rw l plan bytes v p tr (gkMachine gePC l plan tm v p tr
+      (gpText gePC l v choose) (gfLow gePC l v get) (gfHigh gePC l v get) (gpHidden gePC l v choose)
+      (gpGate gePC l v choose) (gpRead gePC l v choose) (gwTrace gePC l v get))
+
+# Obtain linked code, command stream and exact text length from a
+# SlabDone witness, rather than asking the caller to provide the join.
+def GeBasis (s : Slab) (n : Nat) (G : Prop) : Prop :=
+    let q := slabPlan s;
+    let code := slabText s;
+    let i := slabEmit q (slabFields s);
+    let l := seLink gePC i;
+    (Eq SeImage i (slabImage s) -> Eq NList (siText l) code -> TmMatch l (lrActions q) ->
+      Eq Nat (siLength code) n -> G) -> G
+
+theorem geBasis {s : Slab} {k n : Nat} (done : SlabDone s k n) (G : Prop) : GeBasis s n G :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let i := slabEmit q (slabFields s);
+  let l := seLink gePC i;
+  fun (next : Eq SeImage i (slabImage s) -> Eq NList (siText l) code -> TmMatch l (lrActions q) ->
+      Eq Nat (siLength code) n -> G) =>
+    done G (fun (has : SlabHas s k n) (built : And (Eq SeImage i (slabImage s)) (SlabProgram i q code k n)) =>
+      built G (fun (same : Eq SeImage i (slabImage s)) (program : SlabProgram i q code k n) =>
+        let span := symm SeImage i (slabImage s) same (fun (z : SeImage) => ScSpan z q code k n) (slabSpan s k n has);
+        let r := scReceipt i q code k n span;
+        let bytes := sjBytes i q code r (fun (a : NList) => Eq NList (siText l) a) (seLinkedText gePC i);
+        scMeasures i q code k n span G (fun (ticks : Eq Nat (tmTicks (lrActions q)) k) =>
+          next same bytes (tmFrom i q (sjPlan i q code r) gePC))))

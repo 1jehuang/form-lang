@@ -1,0 +1,44 @@
+import WindowProof
+import ByteEntry
+
+# Enter via the linked guard, not an arbitrary pgBytes stack frame.
+theorem btInto (s : SpStep) (p : SxPermit) (ip : SpMap) (b j : Nat) (l : NList) (r m w : SpMap)
+    (body : BtStep s p ip b j l r w) (ready : BtSetup s ip p (bqG b) j l r)
+    (hit : WbReached s ip (bqG b) j l r m w) : BtSize s ip (bqG b) j l r w (wzIn j l r m w) :=
+  let g := bqG b; let t := wpRegs (wcA r); let h := wbRam ip r m;
+  let c := wzIn j l r m w; let d := wbBody ip j l r m w;
+  let arg := WbArgs g r h; let keep := WbStack g ip j r h;
+  let next := And (BqRegs g t) (And arg keep);
+  let pair := @and_right (RzRun s c d) next hit;
+  let tip := @and_right (BqRegs g t) (And arg keep) pair;
+  btSizeChain s ip g j l r w c d (@and_left (RzRun s c d) next hit)
+    (body t h ready (btFrom g j ip r t h (@and_left (BqRegs g t) (And arg keep) pair)
+      (@and_left arg keep tip) (@and_right arg keep tip)))
+
+theorem btMode (s : SpStep) (p : SxPermit) (ip : SpMap) (b j : Nat) (l : NList) (r m w : SpMap)
+    (body : BtStep s p ip b j l r w) (fit : BqFit (bqG b)) (start : WcStart (wjBelow (bqG b)) r)
+    (right : BqRight p (bqG b)) (call : WbCall s ip (bqG b) j l r m w) : BtGuard s ip (bqG b) j l r m w :=
+  let g := bqG b; let a := wjBelow g; let take := notB (leb (r two) one);
+  let stop := Holds take -> WzStop s a j l r m w;
+  let go := Same take no -> WzGo s ip a j l r m w;
+  let resume := WzResume s ip a j l r;
+  let run := Same take no -> WbReached s ip g j l r m w;
+  let two := @and_left (WzTwo s ip a j l r m w) run call;
+  let cross := @and_right (WzTwo s ip a j l r m w) run call;
+  let ret := @and_right go resume (@and_right stop (And go resume) two);
+  let c := wzIn j l r m w;
+  btChoose take (BqDone s g j l r w c zero) (BtSize s ip g j l r w c)
+    (fun (h : Holds take) => bqBad s g j l r m w (@and_left stop (And go resume) two h))
+    (fun (h : Same take no) => btInto s p ip b j l r m w body
+      (and_intro fit (and_intro start (and_intro right ret))) (cross h))
+
+theorem btLaw (s : SpStep) (p : SxPermit) (ip : SpMap) (outer : WbLaw s p ip)
+    (code : BnCode s p ip) (size : Lt (ip (add bqInvokeAt ib03)) swBase)
+    (limit : PkLimit s p ip) : BtLaw s p ip :=
+  fun (allow : EiAllow p) (b j : Nat) (l : NList) (r m w : SpMap) =>
+    let g := bqG b;
+    fun (lo : Le gjRw b) (hi : Le (add (wjBelow g) ib38) geEnd)
+        (start : WcStart (wjBelow g) r) (words : WcWords r) (back : Eq Nat (srLoad m (r seven) eight) (ip j)) =>
+      let bottom := le_trans gjRw b g lo (le_add_r b ib38);
+      btMode s p ip b j l r m w (btEntry s p ip code size limit b j l r w (bqLow p allow b lo hi) words)
+        (wxFit g hi) start (bqHigh p allow g bottom hi) (outer allow g j l r m w bottom hi start words back)

@@ -1,0 +1,67 @@
+import GlobalRanges
+
+theorem gjaMono (i : Nat) : forall (d : Nat), Le (pow2 i) (pow2 (add i d)) :=
+  natInd (fun (d : Nat) => Le (pow2 i) (pow2 (add i d))) (le_refl (pow2 i))
+    (fun (d : Nat) (ih : Le (pow2 i) (pow2 (add i d))) =>
+      let x := pow2 (add i d);
+      le_trans (pow2 i) x (add x x) ih (le_add_r x x))
+
+theorem gjaOrder : Le asFloor asTop := gjaMono (add (mul two eight) six) (mul five five)
+
+theorem gjaOr (x y : Bit) (P : Prop) (l : Holds x -> P) (r : Holds y -> P) : Holds (orB x y) -> P :=
+  bit_split x (fun (b : Bit) => Holds (orB b y) -> P)
+    (fun (h : Holds x) (z : Holds yes) => l h) (fun (z : Same x no) => r)
+
+theorem gjaSeparate (high size rw : Nat) (get : AjSelect) (a n p : Nat)
+    (low : Holds (gjBand rw asFloor a n) -> SrOutside p a n)
+    (up : Holds (gjBand (add high rw) (add high size) a n) -> SrOutside p a n)
+    (user : forall (y : Nat), Holds (adRegion y) -> Same (beq p y) no) (c : SpConfig) :
+    Holds (gxPublic GpRequest (gjSystem high size rw get) c yes a n) -> SrOutside p a n :=
+  let P := fun (d : SpConfig) => Holds (gxPublic GpRequest (gjSystem high size rw get) d yes a n) -> SrOutside p a n;
+  sxConfigInd P (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    szspstateInd (fun (u : SpState) => P (spconfig pc stack u stop bad))
+      (fun (r m w : SpMap) =>
+        let o := get pc r w yes a n;
+        gjaOr (gjKernel high size rw yes a n) (abCheck o yes a n) (SrOutside p a n)
+          (gjaOr (gjBand rw asFloor a n) (gjBand (add high rw) (add high size) a n) (SrOutside p a n) low up)
+          (fun (h : Holds (abCheck o yes a n)) (i : Nat) (hi : Lt i n) =>
+            let y := add a i;
+            user y (land_l (adRegion y) (apGrant o yes (aiBase y)) (adSpan o yes a n h i hi)))) s) c
+
+theorem gjaNe (p y : Nat) (bad : Eq Nat p y -> Falsity) : Same (beq p y) no :=
+  bit_split (beq p y) (fun (v : Bit) => Same v no)
+    (fun (h : Holds (beq p y)) => bad (beq_sound p y h) (Same yes no))
+    (fun (h : Same (beq p y) no) (P : Bit -> Prop) (z : P no) => z)
+
+theorem gjaBefore (p b y : Nat) (h : Lt p b) (k : Le b y) : Same (beq p y) no :=
+  gjaNe p y (fun (e : Eq Nat p y) => not_lt_le y b (e (fun (x : Nat) => Lt x b) h) k Falsity)
+
+theorem gjaAfter (p b y : Nat) (h : Le b p) (k : Lt y b) : Same (beq p y) no :=
+  gjaNe p y (fun (e : Eq Nat p y) => not_lt_le y b k (e (Le b) h) Falsity)
+
+theorem gjaBand (p b t a n : Nat) (h : Lt p b) (ok : Holds (gjBand b t a n)) : SrOutside p a n :=
+  fun (i : Nat) (hi : Lt i n) => gjaBefore p b (add a i) h
+    (le_trans b a (add a i) (land_l (leb b a) (leb (add a n) t) ok) (le_add_r a i))
+
+theorem gjLow (high size rw : Nat) (get : AjSelect) (upper : Le asTop high) (lo : Le rw asFloor)
+    (c : SpConfig) (a n : Nat) (ok : Holds (gxPublic GpRequest (gjSystem high size rw get) c yes a n))
+    (j : Nat) (frozen : Lt j rw) : SrOutside j a n :=
+  let below := le_trans (succ j) rw asFloor frozen lo;
+  let bound := le_trans asFloor asTop high gjaOrder upper;
+  gjaSeparate high size rw get a n j (gjaBand j rw asFloor a n frozen)
+    (gjaBand j (add high rw) (add high size) a n
+      (le_trans (succ j) high (add high rw) (le_trans (succ j) asFloor high below bound) (le_add_r high rw)))
+    (fun (y : Nat) (h : Holds (adRegion y)) => gjaBefore j asFloor y below (land_l (leb asFloor y) (avTest y asTop) h)) c ok
+
+theorem gjHighAlias (high size rw : Nat) (get : AjSelect) (upper : Le asTop high) (lo : Le rw asFloor)
+    (c : SpConfig) (a n : Nat) (ok : Holds (gxPublic GpRequest (gjSystem high size rw get) c yes a n))
+    (j : Nat) (frozen : Lt j rw) : SrOutside (add high j) a n :=
+  let p := add high j;
+  let above := le_trans asTop high p upper (le_add_r high j);
+  gjaSeparate high size rw get a n p
+    (fun (h : Holds (gjBand rw asFloor a n)) (i : Nat) (hi : Lt i n) =>
+      gjaAfter p asFloor (add a i) (le_trans asFloor asTop p gjaOrder above)
+        (le_trans (succ (add a i)) (add a n) asFloor (add_le_add_l (succ i) n a hi)
+          (land_r (leb rw a) (leb (add a n) asFloor) h)))
+    (gjaBand p (add high rw) (add high size) a n (add_le_add_l (succ j) rw high frozen))
+    (fun (y : Nat) (h : Holds (adRegion y)) => gjaAfter p asTop y above (land_r (leb asFloor y) (avTest y asTop) h)) c ok

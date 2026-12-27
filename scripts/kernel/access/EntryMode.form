@@ -1,0 +1,43 @@
+import EntryUnit
+import SystemBits
+
+# Explicit live-state projection for Entry, after the two table loops.
+# World slots: IF, DF, EBX, CR0, CR3, CR4, GDTR, CS, SS, DS, ES, FS,
+# GS, FNINIT, MXCSR, TR, IDTR. Port traffic is logged at 32..57;
+# MSRs are pairs of 32-bit slots at 128+2*index. K operations model
+# successful privileged transitions, not hidden CPU reads or exceptions.
+def eeLow (x : Nat) : Nat := swAnd x (alLit 0xffffffff)
+def eeLo16 (x : Nat) : Nat := swAnd x (alLit 0xffff)
+def eeByte (x : Nat) : Nat := swAnd x ibff
+def eeAl (x b : Nat) : Nat := add (swAnd x (alLit 0xffffffffffffff00)) b
+def eeMsr (i : Nat) : Nat := add ib80 (add i i)
+def eeGet (r w : SpMap) : SpMap := let j := eeMsr (r one);
+  upd (upd r zero (eeLow (w j))) two (eeLow (w (succ j)))
+def eeSet (r w : SpMap) : SpMap := let j := eeMsr (r one);
+  upd (upd w j (eeLow (r zero))) (succ j) (eeLow (r two))
+def eeFlags (r : SpMap) (d x cf : Nat) : SpMap := upd (upd (upd r d x) ib09 cf) ib0a (bval (isZero x))
+def eeShr (r : SpMap) (d : Nat) : SpMap := eeFlags r d (swRight (r d) ib10) (bval (sbxLow (swRight (r d) ib0f)))
+def eeLog (w : SpMap) (j port x : Nat) : SpMap := upd (upd w j port) (succ j) (eeByte x)
+def eeRead (r w : SpMap) (a j : Nat) : GxOp := gxOp a zero zero
+  (fun (v : Nat) => gxReply r (upd w j v) zero zero no no no)
+def eePut (r w : SpMap) (a x : Nat) : GxOp := rzOut r w a x zero no
+
+# Each constructor determines both its little-endian encoding and its
+# action. The instruction table below only instantiates 32-bit fields
+# with GuFit witnesses. Stores use the tag width, truncating in srStore.
+def eeReg (op : Nat) (xs : NList) (f : SpMap -> SpMap) : EiUnit :=
+  eiUnit me_i op xs (fun (r w : SpMap) => rzMove (f r) w)
+def eePriv (op : Nat) (xs : NList) (f : SpMap -> SpMap -> SpMap) : EiUnit :=
+  eiUnit me_K op xs (fun (r w : SpMap) => rzMove r (f r w))
+def eeImm (op d : Nat) (x : N) : EiUnit :=
+  eeReg op (guWord x nil) (fun (r : SpMap) => upd r d (val x))
+def eeEax (x : N) : EiUnit := eeImm ibb8 zero x
+def eeEcx (x : N) : EiUnit := eeImm ibb9 one x
+def eeEdx (x : N) : EiUnit := eeImm ibba two x
+def eeEdi (x : N) : EiUnit := eeImm ibbf four x
+def eeOr (x : N) : EiUnit := eeReg ib0d (guWord x nil)
+  (fun (r : SpMap) => eeFlags r zero (swOr (r zero) (val x)) zero)
+def eeSeg (code j : Nat) : EiUnit := eePriv ib8e (cons code nil) (fun (r w : SpMap) => upd w j (eeLo16 (r zero)))
+def eeOut (j port : Nat) : EiUnit := eiUnit me_U ibe6 (cons port nil)
+  (fun (r w : SpMap) => rzMove r (eeLog w j port (r zero)))
+def eeMovAl (x : Nat) : EiUnit := eeReg ibb0 (cons x nil) (fun (r : SpMap) => upd r zero (eeAl (r zero) x))

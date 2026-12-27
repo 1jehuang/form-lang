@@ -1,0 +1,29 @@
+import GlobalResident
+
+def gdsTail (s : SpStep) (n : Nat) (c : SpConfig) : SpTick -> SpHistory :=
+  spTickRec (fun (u : SpTick) => SpHistory) (spEnd c)
+    (fun (q : Bit) (x : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c q x a k (spRun s n d))
+
+theorem gdSync (s t : SpStep) (I : SpConfig -> Prop) (keep : SvStep t I)
+    (agree : forall (c : SpConfig), I c -> Eq SpTick (s c) (t c)) (c : SpConfig) (init : I c) :
+    forall (n : Nat), Eq SpHistory (spRun s n c) (spRun t n c) :=
+  let M := fun (n : Nat) => forall (b : SpConfig), I b -> Eq SpHistory (spRun s n b) (spRun t n b);
+  fun (m : Nat) => natInd M (fun (b : SpConfig) (h : I b) => refl SpHistory (spEnd b))
+    (fun (n : Nat) (ih : M n) (b : SpConfig) (h : I b) =>
+      let f := gdsTail s n b;
+      let g := gdsTail t n b;
+      trans SpHistory (f (s b)) (f (t b)) (g (t b))
+        (agree b h (fun (u : SpTick) => Eq SpHistory (f (s b)) (f u)) (refl SpHistory (f (s b))))
+        (spTickInd (fun (u : SpTick) => Eq SpTick (t b) u -> Eq SpHistory (f u) (g u))
+          (fun (e : Eq SpTick (t b) spIdle) => refl SpHistory (spEnd b))
+          (fun (q : Bit) (x : MeTag) (a : NList) (k : Nat) (d : SpConfig) (e : SvEdge t b q x a k d) =>
+            ih d (keep b q x a k d e h)
+              (fun (r : SpHistory) => Eq SpHistory (spMore b q x a k (spRun s n d)) (spMore b q x a k r))
+              (refl SpHistory (spMore b q x a k (spRun s n d)))) (t b) (refl SpTick (t b)))) m c init
+
+theorem gdBoth (s t : SpStep) (I : SpConfig -> Prop) (keep : SvStep t I)
+    (agree : forall (c : SpConfig), I c -> Eq SpTick (s c) (t c)) (c : SpConfig) (init : I c) :
+    SvPrefixes s I c :=
+  fun (n : Nat) => gdSync s t I keep agree c init n
+    (fun (r : SpHistory) => I (shFinal r) -> I (shFinal (spRun s n c)))
+    (fun (h : I (shFinal (spRun s n c))) => h) (svRun t I keep n c init)

@@ -1,0 +1,57 @@
+import GuardIntake
+import GuardExit
+import GuardBetween
+import GuardResult
+import GuardReply
+
+# The bit returned to RAX must be the result of the real access plan at
+# the arguments transferred by S,V/W,Y/Z,C. Do not assume that a branch
+# tests the caller's current arguments: they can change during the call.
+def ghAtCall (o : Ao) (ld md : Bit) (x y z k target ip : Nat) (r m : SpMap) : Bit :=
+  ghUser o (goRegs (goCall ld md x y z k target ip r m))
+
+theorem ghEntitled (o : Ao) (ld md : Bit) (x y z k target ip : Nat) (r m : SpMap)
+    (ok : Holds (ghAtCall o ld md x y z k target ip r m)) :
+    GhLaw o (goValue yes x r m) (goValue ld y r m) (goValue md z r m) :=
+  ghLaw o (goValue yes x r m) (goValue ld y r m) (goValue md z r m)
+    (ghReply o ld md x y z k target ip r m Holds ok)
+
+# Agreement on just the saved result permits the err store, branch to a
+# shared label or an intervening restoration. Registers need not agree.
+def GhVerdict (value test good : Bit) (bound : Prop) : Prop := forall (P : Prop),
+  (Eq Bit test (pick Bit value good (notB good)) ->
+    (Same test good -> bound) -> (Same test (notB good) -> Holds (notB value)) -> P) -> P
+
+theorem ghWeigh (value test good : Bit) (bound : Prop) (granted : Holds value -> bound)
+    (obs : Eq Bit test (pick Bit value good (notB good))) : GhVerdict value test good bound :=
+  fun (P : Prop) (f : Eq Bit test (pick Bit value good (notB good)) ->
+    (Same test good -> bound) -> (Same test (notB good) -> Holds (notB value)) -> P) =>
+  f obs (fun (h : Same test good) => granted (ghrGrant value good (obs (fun (b : Bit) => Same b good) h)))
+    (fun (h : Same test (notB good)) => ghrDeny value good (obs (fun (b : Bit) => Same b (notB good)) h))
+
+theorem ghGuarded (o : Ao) (ld md : Bit) (x y z k target ip : Nat) (r m : SpMap)
+    (same lit : Bit) (slot dest : Nat) (q n s u : SpMap)
+    (reply : Eq Nat (q zero) (goBool (ghAtCall o ld md x y z k target ip r m)))
+    (keep : Eq Nat (goAt u (sxSlot slot s)) (goAt (goSpill slot k q n) (sxSlot slot q))) :
+    GhVerdict (ghAtCall o ld md x y z k target ip r m) (goJudge same (goBool lit) slot dest k s u)
+      (goTakenOn same lit) (GhLaw o (goValue yes x r m) (goValue ld y r m) (goValue md z r m)) :=
+  let v := ghAtCall o ld md x y z k target ip r m;
+  let good := goTakenOn same lit;
+  let a := goJudge same (goBool lit) slot dest k s u;
+  let b := goJudge same (goBool lit) slot dest k q (goSpill slot k q n);
+  ghWeigh v a good (GhLaw o (goValue yes x r m) (goValue ld y r m) (goValue md z r m))
+    (ghEntitled o ld md x y z k target ip r m)
+    (trans Bit a b (pick Bit v good (notB good))
+      (goAfterRegs same lit slot dest k q s (goSpill slot k q n) u keep)
+      (goOutcome same lit slot dest k q n v reply))
+
+# The forwarding case returns the reloaded word instead of branching.
+theorem ghForwarded (o : Ao) (ld md : Bit) (x y z k target ip : Nat) (r m : SpMap)
+    (slot : Nat) (q n : SpMap)
+    (reply : Eq Nat (q zero) (goBool (ghAtCall o ld md x y z k target ip r m))) :
+    Eq Nat (goReload slot k q (goSpill slot k q n) zero)
+      (goBool (aoUser o (succ (succ (goValue ld y r m))) (goValue yes x r m) (goValue ld y r m) (goValue md z r m))) :=
+  let v := ghAtCall o ld md x y z k target ip r m;
+  ghReply o ld md x y z k target ip r m
+    (fun (b : Bit) => Eq Nat (goReload slot k q (goSpill slot k q n) zero) (goBool b))
+    (goForward slot k q n v reply)

@@ -1,0 +1,74 @@
+import WalkResident
+import WalkAccess
+
+# This policy composes two facts normally separated at a call boundary:
+#   * the PTE really is resident now; a hypothetical page-in does not count;
+#   * even the full scan/fault contract succeeds, irrespective of allocation.
+# The bounds on all 4096 offsets exclude aliases of the reserved first 4 MiB.
+def gmPhys (m : SpMap) (root p i : Nat) : Nat :=
+  let mem := gmRead m;
+  add (awFrame alLit (mem (awNoCreate root mem p) zero)) i
+
+def GmPage (v : LoView) (root : Nat) (m : SpMap) (w : Bit) (p : Nat) : Prop :=
+  And (GmResident v root m w p) (forall (j : Nat), Lt j asPage ->
+    And (Le asFloor (gmPhys m root p j)) (Lt (gmPhys m root p j) gjPages))
+
+theorem gmPage (v : LoView) (root : Nat) (m : SpMap) (w : Bit) (p : Nat)
+    (ok : Holds (apGrant (gmQuery root (gmPeek v m)) w p)) : GmPage v root m w p :=
+  let h := gmResident v m root w p ok;
+  let s := awNoCreate root (gmRead m) p;
+  let x := gmRead m s zero;
+  let field := forall (j : Nat), Lt j asPage -> And (Le asFloor (gmPhys m root p j)) (Lt (gmPhys m root p j) gjPages);
+  @and_intro (GmResident v root m w p) field h (fun (j : Nat) =>
+    gmField w s x j (@and_right (LoSpan v (add s zero) eight) (GmUsable w s x) h))
+
+def GmRange (v : LoView) (root : Nat) (m : SpMap) (w : Bit) (a n : Nat) : Prop :=
+  And (forall (i : Nat), Lt i n -> GmPage v root m w (aiBase (add a i)))
+    (forall (pool : Nat) (fresh : AgAlloc),
+      AnRange (anPage pool (fun (p : Nat) => root) (fun (p : Nat) => gmRead m) fresh) w a n)
+
+theorem gmRange (v : LoView) (root : Nat) (m : SpMap) (w : Bit) (a n : Nat)
+    (pos : Lt zero n) (ok : Holds (abCheck (gmQuery root (gmPeek v m)) w a n)) : GmRange v root m w a n :=
+  let o := gmQuery root (gmPeek v m);
+  let runs := forall (pool : Nat) (fresh : AgAlloc),
+    AnRange (anPage pool (fun (p : Nat) => root) (fun (p : Nat) => gmRead m) fresh) w a n;
+  let visit := forall (i : Nat), Lt i n -> GmPage v root m w (aiBase (add a i));
+  abSound o w a n (succ (succ n)) pos ok (GmRange v root m w a n)
+    (fun (bounds : axRange a n) (bytes : AbBytes o w a n) => @and_intro visit runs
+      (fun (i : Nat) (h : Lt i n) => gmPage v root m w (aiBase (add a i)) (bytes i h))
+      (fun (pool : Nat) (fresh : AgAlloc) =>
+        let policy := anPage pool (fun (p : Nat) => root) (fun (p : Nat) => gmRead m) fresh;
+        @and_intro (axRange a n) (forall (i : Nat), Lt i n -> Holds (policy w (aiBase (add a i)))) bounds
+          (fun (i : Nat) (h : Lt i n) => let p := aiBase (add a i);
+            gmStrong v root m w p (gmResident v m root w p (bytes i h)) pool fresh)))
+
+def GmAccess (v : LoView) (root : GxPublic Nat) (c : SpConfig) (w : Bit) (a n : Nat) : Prop :=
+  And (GwAccess v (gmSelect v root c) c w a n)
+    (forall (i : Nat), Lt i n -> Holds (adRegion (add a i)) ->
+      GmRange v (gxPublic Nat root c) (gaRam c) w a n)
+
+theorem gmWidth (i : Nat) : forall (n : Nat), Lt i n -> Same (isZero n) no :=
+  natInd (fun (n : Nat) => Lt i n -> Same (isZero n) no)
+    (fun (h : Lt i zero) => holds_no h (Same (isZero zero) no))
+    (fun (n : Nat) (ih : Lt i n -> Same (isZero n) no) (h : Lt i (succ n)) => refl Bit no)
+
+theorem gmAccess (v : LoView) (root : GxPublic Nat) (c : SpConfig) (w : Bit) (a n : Nat)
+    (obs : GwAccess v (gmSelect v root c) c w a n) : GmAccess v root c w a n :=
+  let r := gxPublic Nat root c;
+  let m := gaRam c;
+  let get := gmSelect v root c;
+  let o := ajAt get c w a n;
+  let page := GmRange v r m w a n;
+  let check := forall (i : Nat), Lt i n -> Holds (adRegion (add a i)) -> page;
+  @and_intro (GwAccess v get c w a n) check obs (fun (i : Nat) (h : Lt i n) (inUser : Holds (adRegion (add a i))) =>
+    let j := add a i;
+    let grant := Holds (abCheck o w a n);
+    let bytes := LoSpan (adVisible o w) a n;
+    let inside := fun (x : Nat) => Holds (adRegion (add a x)) -> And grant bytes;
+    let limit := Lt zero n -> Le (add a n) swBase;
+    let all := forall (x : Nat), Lt x n -> And (Lt (add a x) swBase) (inside x);
+    let test := @and_right (LoSpan v a n) (And limit all) (obs (gmWidth i n h));
+    let oneByte := @and_right (Lt j swBase) (inside i) (@and_right limit all test i h);
+    let ok := @and_left grant bytes (oneByte inUser);
+    gmRange v r m w a n (le_trans one (succ i) n (le_zero i) h)
+      (gmAt v r m w a n c (fun (u : Ao) => Holds (abCheck u w a n)) ok))

@@ -1,0 +1,65 @@
+import WindowBase
+
+theorem ewlMiss (m : Nat) : forall (b j : Nat), Lt b j -> Eq Nat (seMatchIp m b j) m :=
+  natInd (fun (b : Nat) => forall (j : Nat), Lt b j -> Eq Nat (seMatchIp m b j) m)
+    (fun (j : Nat) => nat_cases j (fun (z : Nat) => Lt zero z -> Eq Nat (seMatchIp m zero z) m)
+      (fun (h : Lt zero zero) => holds_no h (Eq Nat zero m))
+      (fun (z : Nat) (h : Lt zero (succ z)) => refl Nat m))
+    (fun (b : Nat) (ih : forall (j : Nat), Lt b j -> Eq Nat (seMatchIp m b j) m) (j : Nat) =>
+      nat_cases j (fun (z : Nat) => Lt (succ b) z -> Eq Nat (seMatchIp m (succ b) z) m)
+        (fun (h : Lt (succ b) zero) => refl Nat m) ih)
+
+theorem ewlCount (b : Nat) : forall (a : NList), Eq Nat (siCount b a) (add b (siLength a)) :=
+  siListInd (fun (a : NList) => Eq Nat (siCount b a) (add b (siLength a))) (refl Nat b)
+    (fun (v : Nat) (a : NList) (ih : Eq Nat (siCount b a) (add b (siLength a))) =>
+      congr Nat Nat succ (siCount b a) (add b (siLength a)) ih)
+
+theorem ewlSites (p : SeImage) : forall (s : SeSite), Eq Nat (succ (ewSites p)) (ewSites (sePush s p)) :=
+  seSiteInd (fun (s : SeSite) => Eq Nat (succ (ewSites p)) (ewSites (sePush s p)))
+    (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => refl Nat (succ (ewSites p)))
+    (fun (t : MeTag) (a : NList) => refl Nat (succ (ewSites p)))
+
+def ewlGoal (i : SeImage) (k n b d : Nat) : Prop :=
+  Eq Nat (seLookup b i (add (add b n) d)) (succ k)
+
+theorem ewlStep (s : SeSite) (p : SeImage) (b j k : Nat) (h : Lt b j)
+    (e : Eq Nat (seLookup (siCount b (seBytes s)) p j) k) : Eq Nat (seLookup b (sePush s p) j) (succ k) :=
+  let r := seLookup (siCount b (seBytes s)) p j;
+  trans Nat (seLookup b (sePush s p) j) (succ r) (succ k) (ewlMiss (succ r) b j h) (congr Nat Nat succ r k e)
+
+theorem ewlPast (b n d : Nat) (h : Lt zero d) : Lt b (add (add b n) d) :=
+  le_trans (succ b) (succ (add b n)) (add (add b n) d)
+    (le_add_r b n) (add_le_add_l (succ zero) d (add b n) h)
+
+def ewlPre (w : SeImage) (d : Nat) (p : SeImage) : Prop := forall (b : Nat),
+  ewlGoal (seAppend p w) (ewSites p) (ewSize p) b d
+
+theorem ewlPrefix (s t : SeSite) (x : SeImage) (h : Lt zero (siLength (seBytes s))) :
+    forall (p : SeImage), ewlPre (sePush s (sePush t x)) (siLength (seBytes s)) p :=
+  let w := sePush s (sePush t x);
+  let d := siLength (seBytes s);
+  seInd (ewlPre w d)
+    (fun (b : Nat) => ewlStep s (sePush t x) b (add b d) zero (ewlPast b zero d h)
+      (ewlCount b (seBytes s) (fun (j : Nat) => Eq Nat (seLookup (siCount b (seBytes s)) (sePush t x) j) zero)
+        (seLookupStart (siCount b (seBytes s)) t x)))
+    (fun (a : SeSite) (p : SeImage) (ih : ewlPre w d p) (b : Nat) =>
+      let c := siCount b (seBytes a);
+      let q := sePush a p;
+      let r := seAppend p w;
+      let j := add (add b (ewSize q)) d;
+      ewlSites p a (fun (k : Nat) => ewlGoal (seAppend q w) k (ewSize q) b d)
+        (ewlStep a r b j (succ (ewSites p)) (ewlPast b (ewSize q) d h)
+          (siCountLaw b (seText p) (seBytes a)
+            (fun (z : Nat) => Eq Nat (seLookup c r (add z d)) (succ (ewSites p))) (ih c))))
+
+theorem ewTarget (i : SeImage) (s t : SeSite) (x : SeImage) (k n b : Nat)
+    (h : EwSlice i (sePush s (sePush t x)) k n) (positive : Lt zero (siLength (seBytes s))) :
+    Eq Nat (seLookup b i (add (add b n) (siLength (seBytes s)))) (succ k) :=
+  let w := sePush s (sePush t x);
+  let d := siLength (seBytes s);
+  h (ewlGoal i k n b d) (fun (p r : SeImage) (e : Eq SeImage i (seAppend p (seAppend w r)))
+      (u : Eq Nat (ewSites p) k) (v : Eq Nat (ewSize p) n) =>
+    @eq_symm SeImage i (seAppend p (seAppend w r)) e (fun (z : SeImage) => ewlGoal z k n b d)
+      (u (fun (j : Nat) => ewlGoal (seAppend p (seAppend w r)) j n b d)
+        (v (fun (m : Nat) => ewlGoal (seAppend p (seAppend w r)) (ewSites p) m b d)
+          (ewlPrefix s t (seAppend x r) positive p b))))

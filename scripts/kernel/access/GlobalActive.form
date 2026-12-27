@@ -1,0 +1,61 @@
+import GlobalBus
+
+def GcEdge (x : SpTick) : Prop := forall (P : SpTick -> Prop),
+  (forall (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig), P (spEdge q t a k d)) -> P x
+
+def GcActive (s : SpStep) : Prop := forall (pc : Nat) (stack : NList) (u : SpState) (bad : Bit),
+  And (Eq SpTick (s (spconfig pc stack u yes bad)) spIdle) (GcEdge (s (spconfig pc stack u no bad)))
+
+theorem gcDelivery (t : MeTag) (a ret : NList) (z : SpResult) : GcEdge (gxDeliver t a ret z) :=
+  szspresultInd (fun (v : SpResult) => GcEdge (gxDeliver t a ret v))
+    (fun (s : SpState) (k dest : Nat) (take fault retry : Bit) (P : SpTick -> Prop)
+      (h : forall (q : Bit) (b : MeTag) (l : NList) (n : Nat) (d : SpConfig), P (spEdge q b l n d)) =>
+      h yes t a k (spconfig dest ret s fault fault)) z
+
+def gcEventInd : forall (P : GxEvent -> Prop),
+  (forall (t : MeTag) (a stack : NList) (o : GxOp), P (gxEvent t a stack o)) -> forall (e : GxEvent), P e := %rec
+
+theorem gcEvent (p : SxPermit) (c : SpConfig) (r m w : SpMap) : forall (e : GxEvent),
+    GcEdge (gxEventRec (fun (x : GxEvent) => SpTick) (fun (t : MeTag) (a ret : NList) (o : GxOp) =>
+      gxDeliver t a ret (gxUse p c r m w t o)) e) :=
+  gcEventInd (fun (e : GxEvent) => GcEdge (gxEventRec (fun (x : GxEvent) => SpTick)
+    (fun (t : MeTag) (a ret : NList) (o : GxOp) => gxDeliver t a ret (gxUse p c r m w t o)) e))
+    (fun (t : MeTag) (a ret : NList) (o : GxOp) => gcDelivery t a ret (gxUse p c r m w t o))
+
+theorem gcEnv (p : SxPermit) (send : GxInterrupt) (pc : Nat) (stack : NList) (bad : Bit) :
+    forall (u : SpState), GcEdge (gxEnv p send (spconfig pc stack u no bad)) :=
+  szspstateInd (fun (u : SpState) => GcEdge (gxEnv p send (spconfig pc stack u no bad)))
+    (fun (r m w : SpMap) => gcEvent p (spconfig pc stack (spstate r m w) no bad) r m w (send pc stack r w))
+
+theorem gcEdge (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) : GcEdge (spEdge q t a k d) :=
+  fun (P : SpTick -> Prop) (h : forall (b : Bit) (v : MeTag) (l : NList) (n : Nat) (c : SpConfig), P (spEdge b v l n c)) => h q t a k d
+
+def gcMark : SpTick -> SpTick := spTickRec (fun (y : SpTick) => SpTick) spIdle
+  (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spEdge yes t a k d)
+
+theorem gcPick (b : Bit) (x y : SpTick) (hx : GcEdge x) (hy : GcEdge y) : GcEdge (pick SpTick b (gcMark x) y) :=
+  bitInd (fun (v : Bit) => GcEdge (pick SpTick v (gcMark x) y))
+    (hx (fun (z : SpTick) => GcEdge (gcMark z))
+      (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => gcEdge yes t a k d)) hy b
+
+def gcPost (pc : Nat) (stack : NList) (t : MeTag) (a : NList) : SpResult -> SpTick :=
+  spresultRec (fun (x : SpResult) => SpTick) (fun (s : SpState) (k target : Nat) (take fault retry : Bit) =>
+    spEdge no t a k (spAdvance pc stack s target take fault retry t))
+
+def gcRun (pc : Nat) (stack : NList) (f : MeTag -> NList -> SpResult) : SpIns -> SpTick :=
+  spinsRec (fun (x : SpIns) => SpTick) (fun (t : MeTag) (a : NList) => gcPost pc stack t a (f t a))
+
+theorem gcExec (pc : Nat) (stack : NList) (f : MeTag -> NList -> SpResult) :
+    forall (i : SpIns), GcEdge (gcRun pc stack f i) :=
+  szspinsInd (fun (i : SpIns) => GcEdge (gcRun pc stack f i)) (fun (t : MeTag) (a : NList) =>
+    szspresultInd (fun (z : SpResult) => GcEdge (gcPost pc stack t a z))
+      (fun (s : SpState) (k target : Nat) (take fault retry : Bit) =>
+        gcEdge no t a k (spAdvance pc stack s target take fault retry t)) (f t a))
+
+theorem gcActive (fetch : SpFetch) (exec : SpEval) (irq : SpConfig -> Bit) (p : SxPermit) (send : GxInterrupt) :
+    GcActive (spMachine fetch exec irq (gxEnv p send)) :=
+  fun (pc : Nat) (stack : NList) (u : SpState) (bad : Bit) =>
+    and_intro (refl SpTick spIdle)
+      (gcPick (irq (spconfig pc stack u no bad)) (gxEnv p send (spconfig pc stack u no bad))
+        (gcRun pc stack (exec (spconfig pc stack u no bad)) (fetch pc)) (gcEnv p send pc stack bad u)
+        (gcExec pc stack (exec (spconfig pc stack u no bad)) (fetch pc)))

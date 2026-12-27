@@ -1,0 +1,58 @@
+import InstalledReset
+import EntryResolve
+import EntryVisible
+
+# Success to the first compiled entry. The same checked slab supplies
+# the code, addresses, layout, bytes, accounting and RAM. The arbitrary
+# continuation never gets control during this prefix.
+def efAt (u d m : SpMap) : SpConfig := ecEnter u (ehRam (rxTables m)) d
+
+def EfCall (l : SiImage) (plan : LrActions) (root : GxPublic Nat)
+    (other : GxDevice) (send : GxInterrupt) (r m w : SpMap) : Prop :=
+  forall (G : Prop), (forall (u d : SpMap),
+    RxIssued l plan root (eeReset other) send (guConfig zero r m w) (efAt u d m) ->
+    EhFields u d w -> EhVisible (rxTables m) -> G) -> G
+
+theorem efBoot (i : SeImage) (plan : LrActions) (tm : TmMatch (seLink gePC i) plan)
+    (front : GuFront i) (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap)
+    (clear : Le (add gePC (sySize (seLink gePC i))) geBss) (ok : EiAllow (guPermit (seLink gePC i) root))
+    (init : GdLoaded gePC (seLink gePC i) (guConfig zero r m w)) (content : RxContents (rxTables m)) :
+    EfCall (seLink gePC i) plan root other send r m w :=
+  let l := seLink gePC i;
+  let p := guPermit l root;
+  let s := rzRun l p (eeReset other) send;
+  let c := guConfig zero r m w;
+  let x := rxTables m;
+  let y := guEntryWorld w;
+  let first := rxLinked i front p (eeDevice other) send (rxAllow l root clear) r m w;
+  let code := eeInvoke i (@and_right (GuEarly i) (RzFront i) front) p other send;
+  fun (G : Prop) (take : forall (u d : SpMap), RxIssued l plan root (eeReset other) send c (efAt u d m) ->
+      EhFields u d w -> EhVisible x -> G) =>
+    first G (fun (a : SpMap) (pre : RzRun s c (rxAt41 a m w)) (post : RxFinished a) =>
+      ehReady s p ok code a x y G (fun (u d : SpMap) (h : RzRun s (rxAt41 a m w) (efAt u d m)) (f : EhFields u d y) =>
+        let e := efAt u d m;
+        take u d (rxAccept l plan tm root (eeReset other) send c e init
+          (rzAppend s c (rxAt41 a m w) e pre h) (eq_refl no)) f (ehVisible x content)))
+
+def EfStarted (s : Slab) : Prop :=
+  let q := slabPlan s;
+  let l := seLink gePC (slabEmit q (slabFields s));
+  forall (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap),
+    EfCall l (lrActions q) root other send r (geMap geH geB (slabText s) geR geD m) w
+
+theorem installedEntry (s : Slab) (port : GePort s) : EfStarted s :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let i := slabEmit q (slabFields s);
+  let l := seLink gePC i;
+  let G := EfStarted s;
+  port G (fun (k n : Nat) (done : SlabDone s k n) (extent : Eq Nat n geTextSize) (front : GuFront (slabImage s)) =>
+    geBasis done G (fun (same : Eq SeImage i (slabImage s)) (bytes : Eq NList (siText l) code)
+        (tm : TmMatch l (lrActions q)) (len : Eq Nat (siLength code) n) =>
+      let total := trans Nat (siLength code) n geTextSize len extent;
+      let clear := guClear l code bytes total;
+      let first := symm SeImage i (slabImage s) same GuFront front;
+      fun (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap) =>
+        efBoot i (lrActions q) tm first root other send r (geMap geH geB code geR geD m) w clear
+          (eiPermissions l code bytes total root) (geLoaded geH geB code geR geD l bytes r m w)
+          (rxReadAll geH geB code geR geD m (rxSizes code total))))

@@ -1,5 +1,6 @@
 """Exercise access admission on the normal linked supervisor, never a toy map."""
 import hashlib
+import os
 import shutil
 import subprocess
 import tempfile
@@ -38,6 +39,10 @@ class AccessImage(unittest.TestCase):
             (self.root / name).symlink_to(ROOT / name)
         for name in ('Recipes.awk', 'QuoteModel.awk', 'Coverage.awk', 'Task.form', 'Architecture.form'):
             shutil.copyfile(KERNEL / name, self.src / name)
+        for row in (self.src / 'Architecture.form').read_text().splitlines():
+            if row.startswith('module '):
+                path = row.split()[1] + '.form'
+                shutil.copyfile(KERNEL / path, self.src / path)
         for path in self.inputs():
             if path.parent == self.src:
                 shutil.copyfile(KERNEL / path.name, path)
@@ -49,12 +54,14 @@ class AccessImage(unittest.TestCase):
     def gate(self, error=None, *, ledger=None, model=None, quote=None):
         result = subprocess.run(['bash', self.access / 'check.sh', self.elf, ledger or self.ledger,
                                  model or self.model, quote or self.quote], cwd=self.root,
-                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=480)
+                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=1800)
         self.assertEqual(result.returncode, 1 if error else 0, result.stdout)
         self.assertIn(error or 'units at 0x10000c', result.stdout)
         if not error:
             self.assertRegex(result.stdout, r'scheduler pass, [1-9][0-9]* linked transfers, 256 slots, no repeats')
             self.assertIn('scheduler service under persistent eligibility and cursor continuity', result.stdout)
+            self.assertRegex(result.stdout, r'[1-9][0-9]* userOk probes, [1-9][0-9]* callers')
+            self.assertIn('prefix RAM integrity', result.stdout)
             self.assertIn('loan protocol including nested shutdown', result.stdout)
             self.assertIn('loan lifetime, fresh and reused pairs, both rings at every modeled store, '
                           '113 linked instructions', result.stdout)
@@ -62,10 +69,135 @@ class AccessImage(unittest.TestCase):
                           'in both updates', result.stdout)
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
+            self.assertIn('installedOS applied at the same slabs', result.stdout)
+            self.assertIn('four compiled windows, pgLimit through both returns', result.stdout)
+            self.assertIn('including ports and frame charges, no site map', result.stdout)
+            self.assertIn('unguarded RAM-only entry through first compiled spill, paired least-refusal scan', result.stdout)
+            self.assertIn('pgBytes mode/size/range paths', result.stdout)
             self.assertIn('resident text and both rings after publication on one boot history '
                           'under decoded suffix grants and raw/IRQ contracts', result.stdout)
             self.assertIn('unpaired stable-table cursor derived from lookup, restore, re-entry and handoff',
                           result.stdout)
+
+    def _jt_emit(self, generator, *args, data=None, error=None):
+        run = subprocess.run(['awk', '-v', f'src={self.src}', '-f',
+                              self.access / (generator + '.awk'), *args],
+                             cwd=self.root, input=data, capture_output=True, text=True,
+                             env=dict(os.environ, LC_ALL='C'), timeout=60)
+        self.assertEqual(run.returncode, int(error is not None), run.stderr)
+        if error:
+            self.assertIn('guard linkage: ' + error, run.stderr)
+        return run.stdout
+
+    def _jt_check(self, unit, failed=None):
+        run = subprocess.run([self.root / 'form', '--check', unit + '.form'],
+                             cwd=self.root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, timeout=90)
+        if failed:
+            self.assertGreater(run.returncode, 0, run.stdout)
+            self.assertIn(f'declaration {failed} failed type checking', run.stdout)
+            self.assertNotRegex(run.stdout.lower(), 'budget|exhausted')
+        else:
+            self.assertEqual(run.returncode, 0, run.stdout)
+
+    def _jt_imports(self):
+        shutil.copyfile(self.src / "Words.form", self.root / "Words.form")
+        for path in self.access.glob('*.form'):
+            shutil.copyfile(path, self.root / path.name)
+        for path in self.quote.glob('*.form'):
+            if not path.name.startswith(('BoundPage', 'BoundUnit')):
+                shutil.copyfile(path, self.root / path.name)
+
+    def test_linked_guard_receipts(self):
+        self._jt_imports()
+        profile = self.src / 'Architecture.form'
+        source = self.src / 'Supervisor.form'
+        original = source.read_text()
+        self.addCleanup(source.write_text, original)
+        call = 'ok = call userOk source chunk 0'
+        guard = 'if ok == 0 goto failed'
+        pair = call + '\n' + guard
+        self.assertEqual(original.count(pair), 1)
+        model = self.root / 'guard.model'
+        text = self.model.read_text()
+        model.write_text(text)
+
+        def link(error=None):
+            return self._jt_emit('GuardLink', profile, self.ledger, model, error=error)
+
+        sites = link()
+        rows = [line.split() for line in sites.splitlines() if line.split()[1] == 'userText']
+        slot, = [r[0] for r in rows if r[3] == 'S']
+        target, = [r[0] for r in rows if r[3] == 'C']
+        page = max(int(p[9:-5]) for p in (self.quote / 'pages').read_text().splitlines()
+                   if int(p[9:-5]) <= int(slot))
+        name = f'BoundPage{page}.form'
+        shutil.copyfile(self.quote / name, self.root / name)
+
+        def image(records, failed=None):
+            inventory = (self.quote / 'pages', self.quote / 'expected', model)
+            self._jt_emit('SweepLink', profile, self.ledger, *inventory)
+            (self.root / 'guard.sites').write_text(records)
+            self._jt_emit('GuardImage', *inventory, 'guard.sites')
+            unit = f'SweepImage{page}'
+            self.assertIn('theorem giSite' + slot + ' ', (self.root / (unit + '.form')).read_text())
+            self._jt_check(unit, failed)
+
+        image(sites)
+        for change, error in [
+                (pair.replace('source', 'dst'), slot + ' expected S r 16'),
+                (call + '\ngoto failed', 'userText guard'),
+                (pair.replace('==', '!='), 'userText expected row'),
+                ('ok = 1\n' + guard, 'userText row')]:
+            with self.subTest(change=change):
+                source.write_text(original.replace(pair, change))
+                link(error)
+        source.write_text(original)
+        records = {r.split()[1]: r for r in text.splitlines() if r.startswith('site ')}
+        row = records[target].split()
+        row[5] = format(int(row[5], 16) + 1, 'x')
+        model.write_text(text.replace(records[target], ' '.join(row)))
+        link(target + ' expected C c')
+
+        # Move from source to dst in source, model operand AND observed encoding.
+        # giBytes must now pass. Only the original admitted page exposes the lie.
+        source.write_text(original.replace(pair, pair.replace('source', 'dst')))
+        row = records[slot].split()
+        self.assertEqual((row[5], row[7]), ('8', '488b7df8'))
+        row[5], row[7] = '10', '488b7df0'
+        model.write_text(text.replace(records[slot], ' '.join(row)))
+        image(link(), 'giSite' + slot)
+
+    def test_linked_elf_receipts(self):
+        self._jt_imports()
+        sizes = sorted(self.root.glob('BoundSize*.form'))
+
+        def extent(failed=None):
+            proof = self._jt_emit('ElfExtent', self.quote / 'units', *sizes)
+            (self.root / 'ElfExtent.form').write_text(proof)
+            self._jt_check('ElfExtent', failed)
+
+        extent()
+        # Regenerate the arithmetic witness with a stale total, not just stale syntax.
+        size = self.root / 'BoundSize1.form'
+        before = size.read_text()
+        line = next(r for r in before.splitlines() if r.startswith('def octets0 '))
+        size.write_text(before.replace(line, line.replace(':= ', ':= (add ib01 ') + ')'))
+        extent('geExtent')
+        size.write_text(before)
+
+        original = self.elf.read_bytes()
+        # ELF32 e_entry, then executable PT_LOAD p_filesz.
+        for offset in (None, 24, 52 + 32 + 16):
+            with self.subTest(offset=offset):
+                data = bytearray(original)
+                if offset is not None:
+                    data[offset] ^= 1
+                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '507992'],
+                                               input=data, timeout=10)
+                proof = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
+                (self.root / 'ElfPayload.form').write_text(proof)
+                self._jt_check('ElfPayload', 'geHeaders' if offset is not None else None)
 
     def test_current(self):
         self.gate()
@@ -351,7 +483,7 @@ class AccessImage(unittest.TestCase):
         for old, new, failure in (
                 ('theorem admittedAccess', 'theorem unrelated', 'missing access proof admittedAccess'),
                 ('theorem admittedLoans', 'theorem unrelated', 'missing access proof admittedLoans'),
-                ('printf " m%s",start[i]', 'printf " m%s",start[i<=2 ? 3-i : i]',
+                ('i=(image?2:1);i<=count;i++) printf " m%s",start[i]', 'i=(image?2:1);i<=count;i++) printf " m%s",start[!loans && i<=2 ? 3-i : i]',
                  'declaration admittedAccess failed type checking'),
                 ('body=substr(line,3)', swap, 'declaration admittedLoans failed type checking')):
             with self.subTest(failure=failure):

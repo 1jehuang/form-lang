@@ -1,0 +1,52 @@
+import ScopeBase
+
+def vsmAt (s : SpStep) (c : SpConfig) (i : Nat) (x : SpTick) : SpConfig :=
+  shFinal (spTickRec (fun (z : SpTick) => SpHistory) (spEnd c)
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c b t a k (spRun s i d)) x)
+
+theorem vsmIdle (s : SpStep) (c : SpConfig) (e : Eq SpTick (s c) spIdle) :
+    forall (i : Nat), Eq SpConfig c (gvAfter s c i) :=
+  natInd (fun (i : Nat) => Eq SpConfig c (gvAfter s c i)) (eq_refl c)
+    (fun (i : Nat) (ih : Eq SpConfig c (gvAfter s c i)) =>
+      e (fun (x : SpTick) => Eq SpConfig (vsmAt s c i x) (vsmAt s c i (s c))) (eq_refl (vsmAt s c i (s c))))
+
+theorem vsmShift (s : SpStep) (c : SpConfig) (i : Nat) :
+    Eq SpConfig (gvAfter s c (succ i)) (gvAfter s (gvAfter s c one) i) :=
+  spTickInd (fun (x : SpTick) => Eq SpTick (s c) x ->
+    Eq SpConfig (vsmAt s c i x) (gvAfter s (vsmAt s c zero x) i))
+    (fun (e : Eq SpTick (s c) spIdle) => vsmIdle s c e i)
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (e : Eq SpTick (s c) (spEdge b t a k d)) =>
+      eq_refl (gvAfter s d i)) (s c) (eq_refl (s c))
+
+def vsmEnd (s : SpStep) (f : SpConfig -> Bit) (c : SpConfig) (n j : Nat) : Prop :=
+  Lt j n -> Same (f (gvAfter s c j)) no
+
+theorem vsmStep (s : SpStep) (f : SpConfig -> Bit) (n j : Nat) (c : SpConfig)
+    (ih : forall (d : SpConfig), VsLeast s f d n j -> Eq Nat (vsScan s f n d) j)
+    (least : VsLeast s f c (succ n) (succ j)) : Eq Nat (vsScan s f (succ n) c) (succ j) :=
+  let d := gvAfter s c one;
+  let G := Eq Nat (vsScan s f (succ n) c) (succ j);
+  least G (fun (le : Le (succ j) (succ n)) (rest : And (GvClear s f c (succ j)) (vsmEnd s f c (succ n) (succ j))) =>
+    rest G (fun (ok : GvClear s f c (succ j)) (bad : vsmEnd s f c (succ n) (succ j)) =>
+      let tail := ih d (@and_intro (Le j n) (And (GvClear s f d j) (vsmEnd s f d n j)) le
+        (@and_intro (GvClear s f d j) (vsmEnd s f d n j)
+          (fun (i : Nat) (lt : Lt i j) => vsmShift s c i (fun (u : SpConfig) => Holds (f u)) (ok (succ i) lt))
+          (fun (lt : Lt j n) => vsmShift s c j (fun (u : SpConfig) => Same (f u) no) (bad lt))));
+      tail (fun (r : Nat) => Eq Nat (vsScan s f (succ n) c) (succ r))
+        (ok zero (le_zero j) (fun (b : Bit) => Eq Nat (vsScan s f (succ n) c) (pick Nat b (succ (vsScan s f n d)) zero))
+          (eq_refl (vsScan s f (succ n) c)))))
+
+theorem vsIndex (s : SpStep) (test : SpConfig -> Bit) (c : SpConfig) (n j : Nat)
+    (least : VsLeast s test c n j) : Eq Nat (vsScan s test n c) j :=
+  let P := fun (m i : Nat) => forall (d : SpConfig), VsLeast s test d m i -> Eq Nat (vsScan s test m d) i;
+  natInd (fun (m : Nat) => forall (i : Nat), P m i)
+    (fun (i : Nat) (d : SpConfig) (h : VsLeast s test d zero i) =>
+      le_antisymm zero i (le_zero i) (@and_left (Le i zero) (And (GvClear s test d i) (vsmEnd s test d zero i)) h))
+    (fun (m : Nat) (ih : forall (i : Nat), P m i) => natInd (P (succ m))
+      (fun (d : SpConfig) (h : VsLeast s test d (succ m) zero) =>
+        let G := Eq Nat (vsScan s test (succ m) d) zero;
+        h G (fun (le : Le zero (succ m)) (r : And (GvClear s test d zero) (vsmEnd s test d (succ m) zero)) =>
+          r G (fun (ok : GvClear s test d zero) (bad : vsmEnd s test d (succ m) zero) =>
+            bad (le_zero m) (fun (b : Bit) => Eq Nat (vsScan s test (succ m) d)
+              (pick Nat b (succ (vsScan s test m (gvAfter s d one))) zero)) (eq_refl (vsScan s test (succ m) d)))))
+      (fun (i : Nat) (prev : P (succ m) i) (d : SpConfig) => vsmStep s test m i d (ih i))) n j c least

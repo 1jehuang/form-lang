@@ -1,0 +1,42 @@
+import GlobalBusFrame
+import GlobalOperand
+import GlobalBusResult
+
+# A bill is not a successful memory reference. A failing attempt must
+# either have no RAM effect, or describe the *authorized* partial write.
+# A non-failing attempt must also witness the read source and destination.
+# Widths come from the tag in the same history, not a second access log.
+def gaRam : SpConfig -> SpMap := spconfigRec (fun (x : SpConfig) => SpMap)
+  (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => sfRam s)
+def gaBad : SpConfig -> Bit := spconfigRec (fun (x : SpConfig) => Bit)
+  (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => bad)
+
+def GaRecord (p : SxPermit) (c : SpConfig) (t : MeTag) (k : Nat) (fault : Bit) (m u : SpMap) : Prop :=
+  forall (P : Prop), (Holds fault -> Eq SpMap u m -> P) ->
+    (forall (src dst data : Nat), Holds (gxPass p c t src dst k) ->
+      Eq SpMap u (srStore m dst (meWrite t k) data) -> P) -> P
+
+def GaResult (p : SxPermit) (c : SpConfig) (t : MeTag) (m : SpMap) : SpResult -> Prop :=
+  spresultRec (fun (z : SpResult) => Prop)
+    (fun (s : SpState) (k d : Nat) (take fault retry : Bit) => GaRecord p c t k fault m (sfRam s))
+
+def GaEdge (p : SxPermit) (c : SpConfig) (t : MeTag) (k : Nat) (d : SpConfig) : Prop :=
+  GaRecord p c t k (gaBad d) (gaRam c) (gaRam d)
+
+def GaTick (p : SxPermit) (c : SpConfig) : SpTick -> Prop :=
+  spTickRec (fun (x : SpTick) => Prop) (Eq Bit yes yes)
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => GaEdge p c t k d)
+
+theorem gaReject (p : SxPermit) (c : SpConfig) (t : MeTag) (k : Nat) (m : SpMap) :
+    GaRecord p c t k yes m m :=
+  fun (P : Prop) (refuse : Holds yes -> Eq SpMap m m -> P)
+      (paid : forall (src dst data : Nat), Holds (gxPass p c t src dst k) ->
+        Eq SpMap m (srStore m dst (meWrite t k) data) -> P) => refuse holds_yes (refl SpMap m)
+
+theorem gaCommit (p : SxPermit) (c : SpConfig) (t : MeTag) (k : Nat) (fault : Bit) (m : SpMap)
+    (src dst data : Nat) (auth : Holds (gxPass p c t src dst k)) :
+    GaRecord p c t k fault m (srStore m dst (meWrite t k) data) :=
+  let u := srStore m dst (meWrite t k) data;
+  fun (P : Prop) (refuse : Holds fault -> Eq SpMap u m -> P)
+      (paid : forall (a b x : Nat), Holds (gxPass p c t a b k) ->
+        Eq SpMap u (srStore m b (meWrite t k) x) -> P) => paid src dst data auth (refl SpMap u)

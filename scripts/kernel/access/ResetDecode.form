@@ -1,0 +1,50 @@
+import ResetStep
+import BootIssue
+
+# Projection used in the 32-bit table loops. The only memory instructions
+# here are the two forms of four-byte store. Branch ordinals are linked
+# destinations for the indicated short displacements, not PC values.
+def rzOut (r w : SpMap) (dst v j : Nat) (taken : Bit) : GxOp :=
+  gxOp zero dst zero (fun (ignore : Nat) => gxReply r w v j taken no no)
+def rzJump (r w : SpMap) (j : Nat) (b : Bit) : GxOp := rzOut r w zero zero j b
+def rzMove (r w : SpMap) : GxOp := rzJump r w zero no
+def rzFail (r w : SpMap) : GxOp := gxOp zero zero zero (fun (ignore : Nat) => gxReply r w zero zero no yes no)
+
+# Only used on complete, linked raw records from the checked window.
+# Decode immediate data from the fetched bytes, and trap on an unsupported
+# ModRM or branch displacement. No table entries are read from the proof.
+def rzDecode (r w : SpMap) (a : NList) : GxOp :=
+  let op := gukH a;
+  let b := gukT a;
+  let m := gukH b;
+  let t := gukT b;
+  let h := gukH t;
+  let bad := rzFail r w;
+  let mov := fun (u : SpMap) => rzMove u w;
+  let raw := fun (x : Nat) => mov (upd r x (gukRead b));
+  let take := fun (b : Bit) (o : GxOp) => pick GxOp b o bad;
+  let lift := fun (v : Nat) (u : GxOp) (rest : GxOp) => pick GxOp (beq op v) u rest;
+  lift ib8d (take (andB (beq m ib46) (beq h one)) (mov (upd r zero (succ (r three)))))
+  (lift ibba (raw two)
+  (lift ib81 (pick GxOp (beq m ibfe) (mov (rzCmp r (gukRead t))) (take (beq m ibc6) (mov (rzAdd r three (gukRead t)))))
+  (lift ib72 (take (orB (beq m ib17) (beq m ib03)) (rzJump r w ib1c (rzBelow r)))
+  (lift ib73 (take (beq m ib04) (rzJump r w ib19 (notB (rzBelow r))))
+  (lift ib31 (take (beq m ibd2) (mov (rzZero r)))
+  (lift ibeb (take (beq m ib0b) (rzJump r w ib1c yes))
+  (lift ib83 (pick GxOp (andB (beq m ibc8) (beq h two)) (mov (rzOr r))
+    (take (andB (beq m ibc7) (beq h eight)) (mov (rzAdd r four eight))))
+  (lift ib89 (pick GxOp (beq m ib07) (rzOut r w (r four) (r zero) zero no)
+    (take (andB (beq m ib57) (beq h four)) (rzOut r w (add (r four) four) (r two) zero no)))
+  (lift ibe2 (pick GxOp (beq m ibc9) (rzJump (rzDec r) w ib11 (rzMore r))
+    (take (beq m ibed) (rzJump (rzDec r) w ib24 (rzMore r))))
+  (lift ibbf (raw four)
+  (lift ibb9 (raw one)
+  (lift ibb8 (raw zero)
+  (lift ibc7 (take (andB (beq m ib47) (beq h four)) (rzOut r w (add (r four) four) (gukRead (gukT t)) zero no))
+  (lift ib05 (mov (rzAdd r zero (gukRead b))) bad))))))))))))))
+
+# Continue with the supplied device outside this projection, never with
+# guessed semantics for the rest of the image.
+def rzDevice (other : GxDevice) : GxDevice :=
+  fun (pc : Nat) (stack : NList) (r w : SpMap) (t : MeTag) (a : NList) =>
+    pick GxOp (leb ib11 pc) (pick GxOp (leb ib29 pc) (other pc stack r w t a) (rzDecode r w a)) (guDecode r w a)

@@ -1,0 +1,52 @@
+import AuditAllow
+
+theorem gvBus (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (o : GxOp) :
+    GvAnswer p c (gvUse t o) (spstate r m w) zero (gxUse p c r m w t o) (gxUse gvAll c r m w t o) :=
+  gbfOpInd (fun (x : GxOp) => GvAnswer p c (gvUse t x) (spstate r m w) zero
+    (gxUse p c r m w t x) (gxUse gvAll c r m w t x))
+    (fun (src dst k : Nat) (give : Nat -> GxReply) =>
+      gvChoose p c (gvTry t src dst k) (spstate r m w) zero
+        (gxCommit m t dst k (give (srLoad m src (meRead t k)))) (gvOpen c t src dst k)) o
+
+theorem gvRaw (p : SxPermit) (device : GxDevice) (pc : Nat) (stack : NList) (r m w : SpMap)
+    (stop bad : Bit) (t : MeTag) (a : NList) :
+    (let c := spconfig pc stack (spstate r m w) stop bad;
+     GvAnswer p c (gvBoundary (device pc stack r w) t a) (spstate r m w) zero
+       (siRaw (gxRaw p device) c t a) (siRaw (gxRaw gvAll device) c t a)) :=
+  let s := spstate r m w;
+  let c := spconfig pc stack s stop bad;
+  let z := spresult s zero zero no yes no;
+  let P := fun (l : NList) => GvAnswer p c (gvBoundary (device pc stack r w) t l) s zero
+    (siRaw (gxRaw p device) c t l) (siRaw (gxRaw gvAll device) c t l);
+  siListInd P (@and_intro (Holds yes -> Eq SpResult z z) (Same yes no -> Eq SpResult z z)
+    (fun (h : Holds yes) => refl SpResult z) (fun (h : Same yes no) => refl SpResult z))
+    (fun (b : Nat) (l : NList) (ih : P l) => gvBus p c r m w t (device pc stack r w t (cons b l))) a
+
+theorem gvbLift (p : SxPermit) (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit)
+    (q : GvAsk) (t : MeTag) (a ret : NList) (x y : SpResult) :
+    (let c := spconfig pc stack s stop bad;
+     GvAnswer p c q s zero x y -> GvAt c (gvPass p c q)
+       (szAsync (gxDeliver t a ret x)) (szAsync (gxDeliver t a ret y))) :=
+  let c := spconfig pc stack s stop bad;
+  let b := gvPass p c q;
+  let z := spresult s zero zero no yes no;
+  let f := fun (u : SpResult) => szAsync (gxDeliver t a ret u);
+  let A := Holds b -> Eq SpResult x y;
+  let B := Same b no -> Eq SpResult x z;
+  fun (h : And A B) => @and_intro (Holds b -> Eq SpTick (f x) (f y)) (Same b no -> GvStopped c (f x))
+    (fun (e : Holds b) => congr SpResult SpTick f x y (@and_left A B h e))
+    (fun (e : Same b no) => symm SpResult x z (@and_right A B h e)
+      (fun (u : SpResult) => GvStopped c (f u))
+      (@and_intro (Eq SpState s s) (And (Holds yes) (Holds yes)) (refl SpState s)
+        (@and_intro (Holds yes) (Holds yes) holds_yes holds_yes)))
+
+theorem gvIrq (p : SxPermit) (send : GxInterrupt) (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) :
+    (let c := spconfig pc stack (spstate r m w) stop bad;
+     GvAt c (gvPass p c (gvArrival (send pc stack r w))) (szAsync (gxEnv p send c)) (szAsync (gxEnv gvAll send c))) :=
+  let s := spstate r m w;
+  let c := spconfig pc stack s stop bad;
+  let run := fun (d : SxPermit) => gxEventRec (fun (e : GxEvent) => SpTick)
+    (fun (t : MeTag) (a ret : NList) (o : GxOp) => gxDeliver t a ret (gxUse d c r m w t o));
+  gbfEventInd (fun (e : GxEvent) => GvAt c (gvPass p c (gvArrival e)) (szAsync (run p e)) (szAsync (run gvAll e)))
+    (fun (t : MeTag) (a ret : NList) (o : GxOp) => gvbLift p pc stack s stop bad (gvUse t o) t a ret
+      (gxUse p c r m w t o) (gxUse gvAll c r m w t o) (gvBus p c r m w t o)) (send pc stack r w)

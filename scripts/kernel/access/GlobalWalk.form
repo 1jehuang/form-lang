@@ -1,0 +1,40 @@
+import GlobalFrozen
+import GlobalEvent
+import AccessWalk
+import AccessPath
+
+# A non-filling query on the CURRENT byte RAM. Page-table observations
+# require all eight bytes visible, including straddling words. An omitted
+# word is a hole, never evidence of a present mapping. No pending or
+# hypothetical allocation, even for a successful previous probe.
+def gmRead (m : SpMap) : AvMem := fun (a d : Nat) => srLoad m (add a d) eight
+def gmPeek (v : LoView) (m : SpMap) : AvMem := fun (a d : Nat) =>
+  pick Nat (lguardSpan v (add a d) eight) (gmRead m a d) zero
+
+def gmKeep (x : Nat) : Bit :=
+  let frame := awFrame alLit x;
+  andB (leb asFloor frame) (leb (add frame asPage) gjPages)
+
+def gmFilter (mem : AvMem) (s : Nat) : Nat := pick Nat (gmKeep (mem s zero)) s zero
+
+def gmSlot (root : Nat) (mem : AvMem) (p create : Nat) : Nat :=
+  gmFilter mem (awSlot root mem p create)
+
+def gmQuery (root : Nat) (mem : AvMem) : Ao :=
+  ao (gmSlot root mem) (fun (p : Nat) => mem) (fun (p s x e : Nat) => zero)
+    (fun (p s x e : Nat) => mem)
+
+def GmSame (x y : AvMem) : Prop := forall (a d : Nat), Eq Nat (x a d) (y a d)
+
+def GmUsable (w : Bit) (s x : Nat) : Prop := And (Le gjHigh s)
+  (And (Le asPage x) (And (Holds (gmKeep x)) (Holds (ayFlag w x))))
+
+def GmResident (v : LoView) (root : Nat) (m : SpMap) (w : Bit) (p : Nat) : Prop :=
+  let s := awNoCreate root (gmRead m) p;
+  And (LoSpan v (add s zero) eight) (GmUsable w s (gmRead m s zero))
+
+# Only public context selects CR3. No snapshot or rights callback.
+def gmGet (v : LoView) (root : Nat) (m : SpMap) : AjSelect :=
+  fun (pc : Nat) (r world : SpMap) (w : Bit) (a n : Nat) => gmQuery root (gmPeek v m)
+def gmSelect (v : LoView) (root : GxPublic Nat) (c : SpConfig) : AjSelect :=
+  gmGet v (gxPublic Nat root c) (gaRam c)

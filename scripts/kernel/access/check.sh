@@ -57,15 +57,28 @@ awk -v loans=1 -f "$here/Install.awk" units > LoanImage.form
 # Split at XGrants to bound the size of each checker input. Both roots
 # close the contract over the same executable userOk in this directory.
 require_terms() {
-    local root_file=$1
+    local root_file=$1 log=$1.checked
     shift
-    "$root/form" --check "$root_file" > checked || { tail -4 checked >&2; exit 1; }
+    local job=${root_file%.form} size count
+    case $job in
+        CheckedKernel|InstalledPort|Admission|Tables|Start|Dispatch|Bare|Limit|Bytes|Syntax|Atlas|Whole|Provider[0-9]*)
+            # --proof-frame always produces the checked term tape, not
+            # just a replayed log. Bound its binary envelope independently.
+            "$root/form" --proof-frame "$root_file" "$job.terms" > "$log" || { tail -4 "$log" >&2; exit 1; }
+            size=$(wc -c < "$job.terms")
+            read -r count < <(od -An -N8 -tu8 "$job.terms")
+            [[ $count =~ ^[1-9][0-9]{0,5}$ ]]
+            (( count <= 524288 && size == count*16+8 ))
+            od -An -v -j8 -w16 -tu8 "$job.terms" | awk -v count="$count" -v job="$job" -f "$here/Frame.awk" "$log" - > "$job.shape"
+            ;;
+        *) "$root/form" --check "$root_file" > "$log" || { tail -4 "$log" >&2; exit 1; } ;;
+    esac
     awk -v names="$*" '
       $1=="checked" && $3=="by" && $4=="term" {got[$2]++}
       END {
         split(names, req)
         for (i in req) if (got[req[i]]!=1) {print "missing access proof " req[i] > "/dev/stderr"; exit 1}
-      }' checked
+      }' "$log"
 }
 # Check the trap call and all direct transfers in the scheduler, slot,
 # self, restore and handoff procedures against the same SeImage sites.
@@ -82,17 +95,38 @@ awk '
          END {exit !(flow==1)}' HandoffLaw.form || {
     echo 'Form: missing live scheduler binding' >&2; exit 1;
 }
-# One root per unit avoids exceeding the native term arena.
+# Close the *entire* direct transfer set and each userOk probe on the
+# same pages. Neither the work ledger nor the linked model gets to choose
+# the expected probe operands. Compare the independent inventories before
+# starting Form; the lists of term names are not certificates.
 awk -f "$here/SweepLink.awk" "$src/Architecture.form" "$work" pages expected "$model"
-[[ -s sweep.units ]]
-edges=0
-while read -r unit; do
-    [[ $unit =~ ^SweepImage[0-9]+$ ]]
-    mapfile -t names < "$unit.roots"
-    (( ${#names[@]} > 0 && ${#names[@]} % 2 == 0 ))
-    require_terms "$unit.form" sqSite "${names[@]}"
-    edges=$((edges + ${#names[@]} / 2))
-done < sweep.units
+awk -f "$here/EntryLink.awk" "$src/Entry.form" pages expected "$work" "$model"
+awk -v src="$src" -f "$here/GuardLink.awk" "$src/Architecture.form" "$work" "$model" > guard.sites
+awk -f "$here/GuardImage.awk" pages expected "$model" guard.sites
+read -r edges direct calls probes branches rawCalls extra < sweep.metrics
+[[ -z $extra && -s sweep.units ]]
+read -r jumps cond far exported extra < entry.metrics
+[[ -z $extra && -s entry.units ]]
+(( exported == rawCalls && jumps > 0 && cond > 0 && far == 1 ))
+rawBranches=$(( jumps + cond + far ))
+read -r checkedProbes callers modules fixed variable mode forwards decisions extra < guard.coverage
+[[ -z $extra ]]
+read -r operands added extra < guard.metrics
+[[ -z $extra ]]
+(( edges > 0 && direct == calls + branches + rawCalls && calls >= probes && probes > 0 ))
+(( probes == checkedProbes && probes == fixed + variable && probes == forwards + decisions ))
+(( callers >= modules && modules > 0 && operands > 0 ))
+(( added == $(wc -l < guard.units) ))
+awk -v expected="$operands" -v probes="$probes" '
+    NF!=7 || (NR>1 && $1<=last) {bad=1}
+    {last=$1}
+    $4!~/^[CIJH]$/ {n++}
+    $4=="m" {stores++}
+    END {exit (bad || n!=expected || stores<probes)}' guard.sites
+cat sweep.units guard.units entry.units > all.units
+awk 'NF!=1 || $1!~/^(Sweep|Entry)Image[0-9]+$/ || seen[$1]++ {exit 1}' all.units
+mapfile -t units < all.units
+(( ${#units[@]} > 0 ))
 # Check every linked instruction of both mutators, not just their seven
 # heap stores. Bind the call target, conditional branches and operands.
 awk -f "$here/LoanLink.awk" "$src/Architecture.form" "$work" pages expected "$model"
@@ -162,6 +196,11 @@ require_terms CapabilityRules.form cpAdd cpLe cpFits cpEqual cpRead cpWrite cpLa
 require_terms AccessTicket.form ls_acquire ls_transfer ls_release ls_exclusive ls_frame ls_history ls_stale \
     ls_no_double_release xbRead xbWrite xbMove xbReborrow xbScoped xbReject xbInterrupted xlScope xlRead \
     xlWrite xlNoWrite xlStale xlSpent xlRevoked xtAt xtClient
+# Call argument transfer, reply decoding, slot round-trip and the
+# direction of the final branch, including the forwarding case.
+require_terms GuardContract.form goRdi goRsi goRdx goIp goTarget goCommitted goSpillIp goCallIp \
+    goIsStored goIsReloaded goRound goAfterRegs goStores goBranchTaken goBranchDest goForward goOutcome \
+    goGrant goDeny ghIntake ghExit ghReply ghLaw ghGuarded ghForwarded
 require_terms AccessFutex.form xftScope xftTimeBody xftTime xftCompareBody xftCompare
 require_terms LoanImage.form slabMerge slabFinish sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
     lbBefore lbAfter lbObserve lbOverlap lbInside lbBounds lbLayout lbEffect lbPreserve lbFrame lbProtocol \
@@ -183,6 +222,154 @@ require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayM
     kaStart kaPreserve kaInvariant kaSim kaResident kaRun kaRx kaExact kaWrite kaAllows kaBound kaGap kaSeparate kaDenied \
     krPlaced krExact krTick krRuns krHistory kiFrom kiStock kiHistory kiSystem kiAdmit admittedAccess
 printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protection under raw/IRQ frames\n'
+# Generated only from the ELF that supplied the authenticated text. No
+# other ELF profile is silently accepted by this fixed-address proof.
+awk -f "$here/ElfExtent.awk" units BoundSize*.form > ElfExtent.form
+od -An -v -tx1 -N 507992 "$elf" | awk -f "$here/ElfPayload.awk" > ElfPayload.form
+# The same first-block and aggregate port types are used by all three
+# proof units. Do not pass independently chosen contents or an opaque
+# length across this cut. The extra input at slot zero is the real Entry
+# prologue, not a hypothesis that the machine can take a step.
+awk -v image=1 -f "$here/Install.awk" units > InstalledPort.form
+require_terms InstalledPort.form imWhole0 geExtent geFirstSize geFirstEntry guFrontPair gePack admittedPort
+kernel_terms=(geHeaders geMagic geHSize geBSize geRSize geDSize \
+    geOrder geInRam geContent gePair geUnused geLoaded geBasis geBooted geFixed geConclude geInstall geImage \
+    gmSameCheck gmSameWalk gmSameGrant gmPeeks gmPeeked gmRecover gmAccepted gmResident gmGate \
+    gmIdentity gmDirect gmHidden gmStrong gmField gmPage gmRange gmAccess gmRecord gmTrace gmCurrent \
+    guDecoded guValue guWidth guValid guWrites guTick guRun guClear guPlace guSteps guReach guFinal guInstall admittedGlobal \
+    gbCut gbFetch gbAgree gbMiss gbExact gbPair gdInit gdLoaded gdOne gdSync gdBoth gdResident \
+    gxFrameStep gxFrameRaw gxFrameIrq gxLowRaw gxLowIrq gxDenied gxAllowed gxMoved gxFaultAtomic gxRetry \
+    gpGate gpRead gpHidden gpText gjLow gjHighAlias gjCanonical gjFloor gjUpper gjLimit gjChecked gjEvery ggCheck gfLow gfHigh \
+    grRun grActive gbuAll grCompare gopLaw gaOrd gaUse gaIrq gaTransfer gaStep gaUnder gaAll gaTrace gwRights gwTrace \
+    gprRun gprSame gprTrace gprCompare gkFrom gkMachine \
+    gvWide gvOpen gvChoose gvBus gvRaw gvIrq gvOrdinary gvSync gvStep gvOne gvBoth gvPrefix gvHorizon \
+    gvMore gvStop gvEither gvClean gvDenied gvRefutes gvLegal gvBefore gvOutcome gvPublic gvPublicPass \
+    gvLaw gvLook gvTwin gvTransfer gvPair gvInstall gvBoot admittedErasure admittedEntry installedKernel)
+awk -v root=kernel -v required="${kernel_terms[*]}" -f "$here/Cut.awk" > CheckedKernel.form
+require_terms CheckedKernel.form "${kernel_terms[@]}"
+# The two inputs are both checked above. Assemble their actual application
+# in a fresh source module. Only drop unused declarations; the checker
+# checks the remaining bodies and Bind compares terms with the originals.
+awk -v apply=1 -f "$here/Install.awk" units > Apply.form
+awk -f "$here/Cut.awk" > Admission.form
+require_terms Admission.form installedKernel admittedPort installedImage
+# A second checked application has its own full reset closure. It uses
+# exactly the same subjects, proof arguments and ordered admittedPort.
+awk -v apply=reset -f "$here/Install.awk" units > ApplyReset.form
+awk -v root=reset -f "$here/Cut.awk" > Tables.form
+require_terms Tables.form rzEdge20 rzEdge22 rzEdge24 rzEdge26 rzEdge32 rzEdge40 rzEdge84 \
+    rzIssue rzDecode rzDevice rzFlags rzTinyStep rzWideStep rzInduct rzStart rzBuild rzAppend \
+    rzApart rzFilled rzUnchanged rzRead rzKeep rzFrame rzTables rzLeavesOK rzDirsOK rzBss rzNoWX \
+    rxReadAll rxExecutable rxLinked rxAccept rxLoad installedReset admittedPort installedTables
+# Privileged entry is executed up to the first compiled call. The
+# post-Entry laws consume the three slices of that exact same slab.
+start_terms=(eiPermissions eiIssue eeInvoke eeAt41 eeAt124 epDo41to77 epDo85to124 ea41to77 \
+    ejLong ejReturn ejCall erIter erRound erFillAll ecEnterStep etContents ehReady ehVisible efBoot installedEntry)
+awk -v root=start -v required="${start_terms[*]}" -f "$here/Cut.awk" > Start.form
+require_terms Start.form "${start_terms[@]}"
+dispatch_terms=(dcAll ddPlan dmPrefix dmOne dmRecover ddRecover ddLink ddAt ddOne ddRun \
+    ddEvents ddBudget ddCompare ddFrame ddRuntime ddRoutes installedDecoder wdWindows \
+    ewCalled ewTaken ewReject ewReturnIp ewJumpBoot ewStartBoot ewJumpOk ewStartOk \
+    ewJumpPages ewStartPages eoTick wdStarts wdCode wdEmit wdReturn \
+    wiBegin wjNested wzRefuse wzLaw wrRIP wrPair wbArgs wbStack wbReach wbLaw wbCode installedDispatch)
+awk -v root=dispatch -v required="${dispatch_terms[*]}" -f "$here/Cut.awk" > Dispatch.form
+require_terms Dispatch.form "${dispatch_terms[@]}"
+# Extract all 37 steps including both real returns, compare the Sys result
+# for arbitrary continuations, and require full-width byte bounds.
+limit_terms=(pjCode pkLimit pkSource pkAllowed pkYes pkFits pkBytes pkTooWide pjMeaning pjInstalled installedLimit)
+awk -v root=range -v required="${limit_terms[*]}" -f "$here/Cut.awk" > Limit.form
+require_terms Limit.form "${limit_terms[@]}"
+byte_terms=(bnCode btReturnAddr bqCall bqReturn btAfter btLength btEntry btLaw btBoth installedBytes)
+awk -v root=bytes -v required="${byte_terms[*]}" -f "$here/Cut.awk" > Bytes.form
+require_terms Bytes.form "${byte_terms[@]}"
+# Prove that the ordinary opcodes, the complete boot/handler prefix and
+# all stack charges are recoverable from the same physical text alone.
+awk -f "$here/Grammar.awk" "$model" units
+bare_terms=(vpPort vpBlank vpMain vpWhole vrRead vrLoads ddPlan ddRun ddRuntime \
+    vsIndex vsExact vsTwin vsReport vsLimit vsLegal vsAgree vsTraces vsLoaded vsMatch vsEqual vsAudit vsRuntime vsResume installedPure)
+awk -v root=physical -v required="${bare_terms[*]}" -f "$here/Cut.awk" > Bare.form
+require_terms Bare.form "${bare_terms[@]}"
+awk -v root=syntax -f "$here/Cut.awk" > Syntax.form
+require_terms Syntax.form vrSeal admittedSyntax
+# The joint proof is a genuine higher-order term, with all application
+# sites rechecked by Form. Bind supplies only identically typed checked
+# proof functions and the precise ordered subjects to that term.
+awk -f "$here/Windows.awk" units BoundSize*.form > InstalledWindows.form
+awk -v root=atlas -v required='ewGrow admittedWindows' -f "$here/Cut.awk" > Atlas.form
+require_terms Atlas.form ewGrow admittedWindows
+awk -v apply=os -f "$here/Install.awk" units > ApplyOS.form
+whole_terms=(wkSavedWord wkSteps wkLow wnTables wnCaller wkSeen wkAppend wkGo installedHandoff vhApply admittedPort publishedOS installedOS)
+awk -v root=whole -v required="${whole_terms[*]}" -f "$here/Cut.awk" > Whole.form
+require_terms Whole.form "${whole_terms[@]}"
+awk -f "$here/Providers.awk" units all.units > providers
+mapfile -t groups < providers
+(( ${#groups[@]} + 1 == $(wc -l < units) ))
+# Recheck the full declaration closure for the bound slab, its generator
+# and controls, all windows and all decoder rules. The complete unchanged
+# quotation was checked separately by check-model.sh. Join on failure too.
+check_chunk() {
+    local i unit f id
+    local -a names terms controls
+    for ((i=$1; i<${#groups[@]}; i+=3)); do
+        read -r -a controls <<<"${groups[i]}"
+        id=${controls[0]}
+        [[ $id =~ ^(0|[1-9][0-9]*)$ ]]
+        names=("vrBlock$id" "imBlock$id" "imPort$id" "imDone$id")
+        if [[ $id == 0 ]]; then
+            names+=(guNext guChain guEntry guPage guFirstPage guFirstBlock guFirst rzMaterial)
+        elif [[ $id == 862 || $id == 5643 || $id == 7494 || $id == 7963 ]]; then
+            names+=("ewPort$id")
+        fi
+        for unit in "${controls[@]:1}"; do
+            [[ $unit =~ ^(Sweep|Entry)Image[0-9]+$ ]]
+            [[ -s $unit.roots || -s $unit.guards ]]
+            names+=(sqSite)
+            for f in "$unit.roots" "$unit.guards"; do
+                [[ -f $f ]] || continue
+                mapfile -t terms < "$f"
+                (( ${#terms[@]} > 0 && ${#terms[@]} % 2 == 0 ))
+                names+=("${terms[@]}")
+            done
+        done
+        awk -v root=provider -v id="$id" -v required="${names[*]}" -f "$here/Cut.awk" > "Provider$id.form"
+        require_terms "Provider$id.form" "${names[@]}"
+    done
+}
+awk -v n="$direct" -v m="$operands" -v r="$rawBranches" '
+    $1~/^erBytes[0-9]+$/ {c++}
+    $1~/^erSite[0-9]+$/ {d++}
+    $1~/^sqEncoded[0-9]+$/ {b++}
+    $1~/^sqEdge[0-9]+$/ {e++}
+    $1~/^giBytes[0-9]+$/ {a++}
+    $1~/^giSite[0-9]+$/ {s++}
+    FILENAME=="all.units" {live[$1]=1; next}
+    FNR==1 {split(FILENAME,f,"[.]"); if (!live[f[1]]) bad=1}
+    NF!=1 || seen[$1]++ {bad=1}
+    {terms++}
+    END {exit (bad || n!=b || n!=e || m!=a || m!=s || r!=c || r!=d || terms!=2*(m+n+r))}' all.units SweepImage*.roots SweepImage*.guards EntryImage*.roots
+jobs=()
+for i in 0 1 2; do check_chunk "$i" & jobs+=("$!"); done
+result=0
+for pid in "${jobs[@]}"; do wait "$pid" || result=1; done
+(( result == 0 ))
+shapes=()
+while read -r id rest; do shapes+=("Provider$id.shape"); done < providers
+awk -f "$here/Bind.awk" units CheckedKernel.shape InstalledPort.shape Admission.shape Tables.shape \
+    Start.shape Dispatch.shape Bare.shape Limit.shape Bytes.shape Syntax.shape Atlas.shape Whole.shape "${shapes[@]}" > application
+[[ $(wc -l < application) == 3 ]]
+printf 'Form: installedImage applied at %d concrete slabs, %d arguments matched by term\n' "${#shapes[@]}" "$(( 2 * ${#shapes[@]} ))"
+printf 'Form: decoded entire resident text from RAM, including ports and frame charges, no site map\n'
+printf 'Form: installedOS applied at the same slabs; privileged startup through kernelStart, four compiled windows, pgLimit through both returns, pgBytes mode/size/range paths\n'
+printf 'Form: unguarded RAM-only entry through first compiled spill, paired least-refusal scan and prefix charges\n'
+printf 'Form: %d linked controls (%d calls, %d branches, %d raw calls, %d raw branches)\n' \
+    "$(( direct + rawBranches ))" "$calls" "$branches" "$rawCalls" "$rawBranches"
+printf 'Form: %d userOk probes, %d callers, %d modules; %d operands, %d decisions, %d forwarded\n' \
+    "$probes" "$callers" "$modules" "$operands" "$decisions" "$forwards"
+printf 'Form: current RAM decode for all ordinary encodings, guarded history equality and raw-port layout\n'
+printf 'Form: resident segments, prefix RAM integrity, access and two-run histories under the checked bus policy\n'
+printf 'Form: current RAM walks, resident rights per event and exact bootLeaf handoff after 17 events\n'
+printf 'Form: erased execution through bootLeaf; for every budget exact agreement or a first rejected access\n'
+printf 'Form: installedTables, byte readback of 1024 leaves and 1534 large entries, no writable executable leaf\n'
 printf 'Form: loan protocol including nested shutdown, disjoint RAM frame; trace lifting under simulation\n'
 printf 'Form: resident text and both rings after publication on one boot history under decoded suffix grants and raw/IRQ contracts\n'
 printf 'Form: loan lifetime, fresh and reused pairs, both rings at every modeled store, %d linked instructions\n' "$sites"

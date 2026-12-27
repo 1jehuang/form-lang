@@ -1,0 +1,37 @@
+import DecodeRun
+import GlobalKernel
+
+# Decoding a different image on every step (even a corrupt image) never
+# grants the individual instruction an unmediated RAM operation. This
+# fact has no matching-plan, well-formed-RAM, IRQ or reachability premise.
+def ddStream (d : DdFetch) (b : Nat) (p : SxPermit)
+    (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) : SpStep :=
+  ddMachine d b p (gxRaw p device) irq (gxEnv p send)
+
+theorem ddEvents (d : DdFetch) (b : Nat) (p : SxPermit)
+    (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (n : Nat) (c : SpConfig) :
+    GaTrace p (spRun (ddStream d b p device irq send) n c) :=
+  gaAll p (ddStream d b p device irq send)
+    (fun (q : SpConfig) => gaStep b (d b q) p device irq send q) n c
+
+def DdGuarded (s : SpStep) (p : SxPermit) (v : LoView) (trace : SpHistory -> Prop) : Prop :=
+  And (GbuBudget s) (And (forall (c : SpConfig), GkFrozen s c v)
+    (forall (n : Nat) (c : SpConfig), let h := spRun s n c;
+      And (GaTrace p h) (trace h)))
+
+# Safety above does not require the code to be initially present. Agreement
+# with the charged image and public two-run equality additionally use the
+# checkable loader fact. The second conclusion really runs both machines.
+def DdFrom (d : DdFetch) (i : SeImage) (b : Nat) (plan : LrActions) (p : SxPermit)
+    (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig) : Prop :=
+  DdSame d i b plan p (gxRaw p device) irq (gxEnv p send) c
+
+def DdRuntime (d : DdFetch) (i : SeImage) (b : Nat) (plan : LrActions)
+    (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop) : Prop :=
+  forall (device : GxDevice) (send : GxInterrupt),
+    let stream := fun (irq : SpConfig -> Bit) => ddStream d b p device irq send;
+    let l := seLink b i;
+    And (forall (irq : SpConfig -> Bit),
+           And (DdGuarded (stream irq) p v trace)
+             (forall (c : SpConfig), GdLoaded b l c -> DdFrom d i b plan p device irq send c))
+        (forall (enable : GxPublic Bit), GrCompare b l v (stream (gxPublic Bit enable)))

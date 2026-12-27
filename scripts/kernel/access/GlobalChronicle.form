@@ -1,0 +1,41 @@
+import GlobalEvent
+import SystemInvariant
+
+def gaStart : SpHistory -> SpConfig := spFold SpConfig (fun (c : SpConfig) => c)
+  (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => c)
+
+def GaTrace (p : SxPermit) : SpHistory -> Prop :=
+  spHistRec (fun (h : SpHistory) => Prop) (fun (c : SpConfig) => Eq Bit yes yes)
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (ih : Prop) =>
+      And (GaEdge p c t k (gaStart h)) ih)
+
+theorem gahStart (s : SpStep) : forall (n : Nat) (c : SpConfig), Eq SpConfig c (gaStart (spRun s n c)) :=
+  let M := fun (n : Nat) => forall (c : SpConfig), Eq SpConfig c (gaStart (spRun s n c));
+  natInd M (fun (c : SpConfig) => refl SpConfig c)
+    (fun (n : Nat) (ih : M n) (c : SpConfig) =>
+      let tail := spTickRec (fun (u : SpTick) => SpHistory) (spEnd c)
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore c q t a k (spRun s n d));
+      spTickInd (fun (u : SpTick) => Eq SpConfig c (gaStart (tail u))) (refl SpConfig c)
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => refl SpConfig c) (s c))
+
+theorem gaUnder (p : SxPermit) (step : SpStep) (I : SpConfig -> Prop)
+    (law : forall (c : SpConfig), I c -> GaTick p c (step c)) (keep : SvStep step I)
+    (n : Nat) (c : SpConfig) (init : I c) : GaTrace p (spRun step n c) :=
+  let M := fun (j : Nat) => forall (x : SpConfig), I x -> GaTrace p (spRun step j x);
+  natInd M (fun (x : SpConfig) (h : I x) => refl Bit yes)
+    (fun (j : Nat) (ih : M j) (x : SpConfig) (h : I x) =>
+      let tail := spTickRec (fun (u : SpTick) => SpHistory) (spEnd x)
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => spMore x q t a k (spRun step j d));
+      spTickInd (fun (u : SpTick) => Eq SpTick (step x) u -> GaTrace p (tail u))
+        (fun (e : Eq SpTick (step x) spIdle) => refl Bit yes)
+        (fun (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (e : SvEdge step x q t a k d) =>
+          @and_intro (GaEdge p x t k (gaStart (spRun step j d))) (GaTrace p (spRun step j d))
+            (gahStart step j d (GaEdge p x t k) (e (GaTick p x) (law x h)))
+            (ih d (keep x q t a k d e h))) (step x) (refl SpTick (step x))) n c init
+
+theorem gaAll (p : SxPermit) (step : SpStep) (law : forall (c : SpConfig), GaTick p c (step c))
+    (n : Nat) (c : SpConfig) : GaTrace p (spRun step n c) :=
+  gaUnder p step (fun (x : SpConfig) => Eq Bit yes yes)
+    (fun (x : SpConfig) (h : Eq Bit yes yes) => law x)
+    (fun (x : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+      (e : SvEdge step x q t a k d) (h : Eq Bit yes yes) => h) n c (refl Bit yes)

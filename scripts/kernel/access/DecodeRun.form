@@ -1,0 +1,61 @@
+import DecodeLoaded
+import GlobalRun
+
+# Instantiate separately with the footprint-guided reader and with
+# the decoder whose sole input besides placement is actual RAM.
+def DdFetch : Type := Nat -> SpConfig -> SiImage
+def DdLoads (d : DdFetch) (i : SeImage) : Prop :=
+  forall (b : Nat) (c : SpConfig), GdLoaded b (seLink b i) c -> Eq SiImage (d b c) (seLink b i)
+
+# No prelinked image, op plan or operand data flows into this interface.
+def ddMachine (d : DdFetch) (b : Nat) (p : SxPermit)
+    (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) : SpStep := fun (c : SpConfig) =>
+  siMachine b (d b c) p raw irq env c
+
+theorem ddOne (d : DdFetch) (i : SeImage) (good : DdLoads d i)
+    (b : Nat) (plan : LrActions) (tm : TmMatch (seLink b i) plan) (p : SxPermit)
+    (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) (h : GdLoaded b (seLink b i) c) :
+    Eq SpTick (ddMachine d b p raw irq env c) (trMachine b (seLink b i) plan p raw irq env c) :=
+  let l := seLink b i;
+  let read := d b c;
+  let step := fun (x : SiImage) => siMachine b x p raw irq env c;
+  let t := trMachine b l plan p raw irq env c;
+  trans SpTick (step read) (step l) t (congr SiImage SpTick step read l (good b c h))
+    (symm SpTick t (step l) (trOne b l plan tm p raw irq env c))
+
+# Same entire history, not just the current instruction or the endpoint.
+# The terminal state of every prefix still decodes to this linked image.
+def DdSame (d : DdFetch) (i : SeImage) (b : Nat) (plan : LrActions) (p : SxPermit)
+    (raw : SpEval) (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) : Prop :=
+  let l := seLink b i;
+  let run := ddMachine d b p raw irq env;
+  let metered := gdMachine b l plan p raw irq env;
+  forall (n : Nat), let h := spRun run n c;
+    And (Eq SpHistory h (spRun metered n c))
+      (And (Eq SiImage (d b (shFinal h)) l) (GdLoaded b l (shFinal h)))
+
+theorem ddRun (d : DdFetch) (i : SeImage) (good : DdLoads d i)
+    (b : Nat) (plan : LrActions) (tm : TmMatch (seLink b i) plan) (p : SxPermit)
+    (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (safe : forall (j : Nat), Lt j (sySize (seLink b i)) -> GxOutside (add b j) p)
+    (c : SpConfig) (init : GdLoaded b (seLink b i) c) :
+    DdSame d i b plan p (gxRaw p device) irq (gxEnv p send) c :=
+  let raw := gxRaw p device;
+  let env := gxEnv p send;
+  let l := seLink b i;
+  let s := ddMachine d b p raw irq env;
+  let t := trMachine b l plan p raw irq env;
+  let m := gdMachine b l plan p raw irq env;
+  let I := GdLoaded b l;
+  let keep := gprStep b l plan tm p device irq send safe;
+  let same := ddOne d i good b plan tm p raw irq env;
+  fun (n : Nat) =>
+    let h := spRun s n c;
+    let final := shFinal h;
+    let ok := gdBoth s t I keep same c init n;
+    let loaded := Eq SiImage (d b final) l;
+    @and_intro (Eq SpHistory h (spRun m n c)) (And loaded (I final))
+      (trans SpHistory h (spRun t n c) (spRun m n c) (gdSync s t I keep same c init n)
+        (symm SpHistory (spRun m n c) (spRun t n c)
+          (gdSync m t I keep (gdOne b l plan p raw irq env) c init n)))
+      (@and_intro loaded (I final) (good b final ok) ok)

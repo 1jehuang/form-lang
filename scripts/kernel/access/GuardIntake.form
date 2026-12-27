@@ -1,0 +1,55 @@
+import GuardInput
+import GuardPure
+import GuardSuccess
+
+# Project the entire output state, including RAM and world.
+def ghinState : SpResult -> SpState := spresultRec (fun (u : SpResult) => SpState)
+  (fun (s : SpState) (k d : Nat) (t f b : Bit) => s)
+
+# One actual instruction followed by its continuation under nonfault.
+def ghinThen (p : SxPermit) (ip : SpMap) (stack : NList) (k : Nat)
+    (c : SpConfig) (pc : Nat) (o : SoOp) (x : Nat) (P : SpState -> Prop) (s : SpState) : Prop :=
+  let u := sxOn p ip c pc stack s x k (sxDispatch o);
+  Holds (gopOK u) -> P (ghinState u)
+
+theorem ghinStep (p : SxPermit) (ip : SpMap) (stack : NList) (k : Nat)
+    (c : SpConfig) (pc : Nat) (o : SoOp) (x : Nat) (P : SpState -> Prop)
+    (r m w : SpMap) (pure : GhPure o) (h : P (spstate (goNext o x k zero r m) m w)) :
+    ghinThen p ip stack k c pc o x P (spstate r m w) :=
+  let i := ip (succ pc);
+  let u := sxOn p ip c pc stack (spstate r m w) x k (sxDispatch o);
+  let a := goNext o x k i r m;
+  let b := goWrite o x k i r m;
+  fun (ok : Holds (gopOK u)) =>
+  @eq_symm SpResult u (goResult o x k i r m w) (goCommitted p ip c pc stack r m w o x k ok)
+    (fun (v : SpResult) => P (ghinState v))
+    (pure x k i r m (P (spstate a b w))
+      (fun (mb : Eq SpMap b m) (ra : Eq SpMap a (goNext o x k zero r m)) =>
+        @eq_symm SpMap b m mb (fun (n : SpMap) => P (spstate a n w))
+          (@eq_symm SpMap a (goNext o x k zero r m) ra (fun (q : SpMap) => P (spstate q m w)) h)))
+
+# Four nonfault implications, with independent permit configurations and PCs.
+def GhIntake : Prop := forall (p : SxPermit) (ip : SpMap) (stack : NList)
+    (cs cl cm cc : SpConfig) (ps pl pm pcC : Nat) (ld md : Bit)
+    (x y z k target : Nat) (r m w : SpMap),
+  let end := fun (s : SpState) => ghcSuccess (sxOn p ip cc pcC stack s target k (sxDispatch so_C))
+    (goResult so_C target k (ip (succ pcC)) (goArguments ld md x y z k r m) m w);
+  let step := ghinThen p ip stack k;
+  step cs ps so_S x (step cl pl (goLen ld) y (step cm pm (goMode md) z end)) (spstate r m w)
+
+theorem ghIntake : GhIntake :=
+  fun (p : SxPermit) (ip : SpMap) (stack : NList)
+    (cs cl cm cc : SpConfig) (ps pl pm pcC : Nat) (ld md : Bit)
+    (x y z k target : Nat) (r m w : SpMap) =>
+  let a := goNext so_S x k zero r m;
+  let b := goNext (goLen ld) y k zero a m;
+  let d := goArguments ld md x y z k r m;
+  let end := fun (s : SpState) => ghcSuccess (sxOn p ip cc pcC stack s target k (sxDispatch so_C))
+    (goResult so_C target k (ip (succ pcC)) d m w);
+  let step := ghinThen p ip stack k;
+  let mode := step cm pm (goMode md) z end;
+  let run := ghinStep p ip stack k;
+  run cs ps so_S x (step cl pl (goLen ld) y mode) r m w ghPureS
+    (run cl pl (goLen ld) y mode a m w (bitInd (fun (l : Bit) => GhPure (goLen l)) ghPureV ghPureW ld)
+      (run cm pm (goMode md) z end b m w (bitInd (fun (l : Bit) => GhPure (goMode l)) ghPureY ghPureZ md)
+        (goCommitted p ip cc pcC stack d m w so_C target k)))

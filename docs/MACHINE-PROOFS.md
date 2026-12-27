@@ -2356,6 +2356,16 @@ all pinned tools. It also separates a result save from its call without
 changing any bytes. The resulting stand-alone save has no recipe for a
 complete source statement and must be rejected.
 
+### Installed execution from supervisor RAM
+
+The [joint supervisor proof](OS-PROOF.md) also checks a decoder without
+per-instruction metadata. It relates execution without the modeled
+permission guard to the guarded and metered runs up to the first refused
+request. For reset through the first compiled argument spill it proves
+that the unrestricted prefix actually succeeds. This is a separate,
+mandatory application on the same code, not an extra premise on the
+earlier guarded theorem.
+
 ### Supervisor user-buffer access
 
 The ordinary guest build also checks a **direct** policy. Instead of

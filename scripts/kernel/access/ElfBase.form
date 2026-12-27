@@ -1,0 +1,39 @@
+import GlobalResident
+import GlobalFrozen
+
+# The fixed-address ELF32 resident has four PT_LOADs. RX begins with the
+# 12-byte multiboot record. No relocation, section-order or page-rounding
+# convention is implicit here. Bytes in gaps retain their old values.
+def geHeader : Nat := alLit 0xff000
+def geRX : Nat := alLit 0x100000
+def gePC : Nat := alLit 0x10000c
+def geRO : Nat := alLit 0x179000
+def geRW : Nat := gjRw
+def geBss : Nat := alLit 0x17b058
+def geEnd : Nat := alLit 0x2fa030
+def geTextSize : Nat := alLit 0x782fc
+
+def geIn (b e j : Nat) : Bit := andB (leb b j) (avTest j e)
+def gePad (b e : Nat) (m : SpMap) : SpMap := fun (j : Nat) => pick Nat (geIn b e j) zero (m j)
+
+def geBefore (x : Nat) (a : NList) (y : Nat) : Prop := Le (add x (siLength a)) y
+
+def GeOrder (h boot code ro rw : NList) : Prop :=
+  And (geBefore geHeader h geRX) (And (geBefore geRX boot gePC)
+    (And (geBefore gePC code geRO) (And (geBefore geRO ro geRW)
+      (And (geBefore geRW rw geBss) (Le geBss geEnd)))))
+
+def geData (h boot ro rw : NList) (m : SpMap) : SpMap :=
+  gbLoad geRX boot (gbLoad geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd m))))
+
+def geMap (h boot code ro rw : NList) (m : SpMap) : SpMap := gbLoad gePC code (geData h boot ro rw m)
+
+def GeContent (h boot code ro rw : NList) (u : SpMap) : Prop :=
+  And (GbAt geHeader h u) (And (GbAt geRX boot u) (And (GbAt gePC code u)
+    (And (GbAt geRO ro u) (And (GbAt geRW rw u)
+      (forall (j : Nat), Le geBss j -> Lt j geEnd -> Eq Nat (u j) zero)))))
+
+def GeSizes (h boot code ro rw : NList) : Prop :=
+  And (Eq Nat (siLength h) (alLit 0x114)) (And (Eq Nat (siLength boot) (alLit 0xc))
+    (And (Eq Nat (siLength code) geTextSize) (And (Eq Nat (siLength ro) (alLit 0x1330))
+      (Eq Nat (siLength rw) (alLit 0x58)))))

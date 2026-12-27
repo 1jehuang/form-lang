@@ -20,6 +20,7 @@ function byte(n) {
 }
 # Require the architecture to bind exactly these plans and operands.
 # The ordered roles include calls on alternate, not only successful, paths.
+function slot(n) { return n<256?byte(n):"(iDigit " slot(int(n/256)) " " byte(n%256) ")" }
 function track(name,plan,callees) {
     plans[name]="flow " name " " plan
     roles[name]=callees
@@ -40,6 +41,13 @@ BEGIN {
     track("taskHandoff","arena bootRoot : j1 x1","kSwitch burstBytes bankReady kFinish kHalt")
 }
 FILENAME==ARGV[1] {
+    if ($1=="trust" || $1=="proc") {
+        if ($2 in kind) die("duplicate architecture name")
+        kind[$2]=$1
+        if ($1=="proc") for (i=5;i<=NF;i++) {
+            if (allowed[$2,$i]++) die("duplicate callee")
+        }
+    }
     if ($1=="module") mod=$2
     if ($1=="flow" && ($2 in plans)) {
         if (mod!="Task" || $0!=plans[$2]) die("wrong schedule flow " $2)
@@ -69,21 +77,29 @@ FILENAME==ARGV[2] {
         if (NF!=4 || $3!="module=1" || $4!~/^pc=[0-9]+$/) die("wrong raw export")
         pc=substr($4,4)+0
         if (pc>=length(tape) || (pc in symbol) || exported[$2]++) die("ambiguous raw export")
+        if (kind[$2]!="trust") die("unknown export")
         symbol[pc]=$2
     }
-    if ($1=="work") proc=$2
-    if ($1!="row" || (!(proc in plans) && proc!="kernelTrap")) next
+    if ($1=="work") {
+        proc=$2
+        if (kind[proc]!="proc" || ledger[proc]++) die("unexpected work")
+    }
+    if ($1!="row") next
     id=proc SUBSEP $2
     for (i=3;i<=NF;i++) {
         split($i,f,"=")
-        if (f[1]=="call" && ((proc in plans) || f[2]==schedule)) {
+        if (f[1]=="call") {
             if (proc in plans) calls[proc]=calls[proc] (calls[proc]?" ":"") f[2]
-            else entries++
+            else if (proc=="kernelTrap" && f[2]==schedule) entries++
+            if (id in call) die("duplicate call")
+            invoked[proc,f[2]]=1
             call[id]=f[2]
         }
-        if (!(proc in plans)) continue
+        if (f[1]=="ops") ops[id]=f[2]
+        if (f[1]=="effects") effects[id]=f[2]
         if (f[1]=="branch") {
             if (f[2]!~/^[0-9]+$/) die("invalid branch row")
+            if (id in branch) die("duplicate branch")
             branch[id]=f[2]
         }
         if (f[1]=="instructions") {
@@ -115,20 +131,33 @@ FILENAME==ARGV[5] && $1=="site" {
         if ($4!="-" || $5!=substr(tape,$10+1,1)) die("wrong raw instruction")
         if (($10 in symbol)) first[symbol[$10]]=i
         raw++
-        next
-    }
-    if ($9 in exported) die("raw name reused")
-    if (!($9 in first)) first[$9]=i
-    id=$9 SUBSEP $10
-    if ($9 in plans) {
+        if ($5!="c") next
+        # Entry tape ABI: boot and trap dispatch, in that order.
+        if (++rawCalls>2 || $6!="0" || $7!=0) die("unexpected raw call")
+        dest[i]=(rawCalls==1?"kernelStart":"kernelTrap")
+    } else {
+        if (kind[$9]!="proc") die("unknown procedure")
+        if (!($9 in first)) first[$9]=i
+        id=$9 SUBSEP $10
         if (!(id in width)) die("unpriced scheduler row")
+        if ($10+0<lastRow[$9]+0) die("unordered model row")
+        lastRow[$9]=$10
         if (!used[id]++) at[id]=i
-    } else if ($9!="kernelTrap" || !(id in call)) next
-    if ($5!~/^[cqj]$/) next
-    if ($5=="c" && id in call) dest[i]=call[id]
-    else if ($5!="c" && id in branch) { home[i]=$9; jump[i]=branch[id] }
-    else die("unexpected transfer")
-    if (covered[id]++) die("duplicate transfer")
+        if (substr(ops[id],used[id],1)!=$4 || substr(effects[id],used[id],1)!=$5) die("wrong row action at " i)
+        if ($5!~/^[cqj]$/) next
+        if ($5=="c" && id in call) {
+            dest[i]=call[id]
+            ordinary++
+            if (dest[i]=="userOk") probes++
+        } else if ($5!="c" && id in branch) {
+            home[i]=$9; jump[i]=branch[id]; branches++
+        } else die("unexpected transfer")
+        if (covered[id]++) die("duplicate transfer")
+        if (($9 in plans) || ($9=="kernelTrap" && $5=="c" && dest[i]==schedule)) {
+            scheduler[i]=1
+            ns++
+        }
+    }
     while (pi<np && beg[pi+1]<=i) pi++
     if (!pi) die("missing page")
     p=beg[pi]
@@ -161,12 +190,12 @@ function prove(i,n,  j,z,sz,d,ctor,expct,k,proof,out,observed,rebased) {
         if (!((home[i],j) in at)) die("missing local destination")
         z=at[home[i],j]
     }
-    if (to[i]!=z || !(i+1 in addr)) die("wrong target at " i)
+    if ((op[i]!="-" && to[i]!=z) || !(i+1 in addr)) die("wrong target at " i)
     sz=addr[i+1]-addr[i]
     d=addr[z]-addr[i+1]
     ctor="se_" op[i]
     if (tag[i]=="c") {
-        if (op[i]!="C" || sz!=5) die("not a near call")
+        if ((op[i]!="C" && op[i]!="-") || sz!=5) die("not a near call")
     } else if (sz==2) ctor=ctor "Short"
     else if (sz==(tag[i]=="q"?6:5)) ctor=ctor "Near"
     else die("bad jump size")
@@ -174,7 +203,7 @@ function prove(i,n,  j,z,sz,d,ctor,expct,k,proof,out,observed,rebased) {
     if (d < -(256^sz)/2 || d >= (256^sz)/2) die("displacement out of range")
     if (d<0) d+=256^sz
     if (seen[i]!~/^[0-9a-f]+$/ || length(seen[i])!=2*(addr[i+1]-addr[i])) die("bad observed instruction")
-    expct="(io" op[i] tag[i] " (" ctor " " byte(frame[i])
+    expct="(io" op[i] tag[i] " (" ctor " " slot(frame[i])
     rebased=substr(seen[i],1,length(seen[i])-2*sz)
     for (k=0;k<sz;k++) {
         expct=expct " " byte(d%256)
@@ -182,11 +211,12 @@ function prove(i,n,  j,z,sz,d,ctor,expct,k,proof,out,observed,rebased) {
         d=int(d/256)
     }
     expct=expct "))"
+    if (op[i]=="-") expct="(seRaw me_c " octets("e8" substr(rebased,3)) ")"
     proof="sqEdge" n
     out=unitOf[i]
     print "sqEncoded" n > (out ".roots")
     print proof > (out ".roots")
-    print "# site " i " -> " z (i in dest?" " dest[i]:"") > (out ".form")
+    print (scheduler[i]?"# site ":"# transfer ") i " -> " z (i in dest?" " dest[i]:"") > (out ".form")
     # Compare the displacement on literal bytes first. On a mismatch,
     # reducing an open 64-bit target function can exhaust the checker.
     # The second equality still checks the whole encoding (including
@@ -205,7 +235,17 @@ END {
         if (flow[p]!=1 || calls[p]!=roles[p] || !rows[p] || !(p in first)) die("incomplete guest or call inventory")
         for (i=0;i<rows[p];i++) if (used[p,i]+0!=width[p,i]) die("wrong schedule row length")
     }
-    for (id in call) if (!covered[id]) die("missing call")
+    if (rawCalls!=2) die("missing raw call")
+    for (p in kind) {
+        if (!(p in first) || (kind[p]=="proc"?!ledger[p]:!exported[p])) die("missing procedure " p)
+    }
+    for (id in width) if (used[id]+0!=width[id]) die("wrong row length")
+    for (id in allowed) if (!(id in invoked)) die("missing callee " id)
+    for (id in invoked) if (!(id in allowed)) die("unexpected callee " id)
+    for (id in call) if ((id in branch) || !covered[id]) die("missing call")
     for (id in branch) if (!covered[id]) die("missing branch")
-    for (n=1;n<=ne;n++) prove(edge[n],n)
+    # Preserve scheduler diagnostics when multiple edges share a target.
+    for (n=1;n<=ne;n++) if (scheduler[edge[n]]) prove(edge[n],n)
+    for (n=1;n<=ne;n++) if (!scheduler[edge[n]]) prove(edge[n],n)
+    print ns,ne,ordinary,probes,branches,rawCalls > "sweep.metrics"
 }

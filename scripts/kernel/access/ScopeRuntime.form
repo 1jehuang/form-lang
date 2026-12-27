@@ -1,0 +1,74 @@
+import ScopeSafety
+import ScopeLimit
+import ScopeKeep
+import ScopePair
+import DecodeRuntime
+
+# Derive, rather than assume, the actual least prefix of the machine
+# without permission checks. Reading an operand and then authorizing the
+# post-state would not establish this pre-state guarantee.
+theorem vsAudit (d : DdFetch) (i : SeImage) (b : Nat) (plan : LrActions) (v : LoView)
+    (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (guard : let l := seLink b i; let p := gmNow b l v (gmSelect v root);
+      DdGuarded (ddStream d b p dev irq send) p v (GmTrace v root))
+    (runs : let l := seLink b i; let p := gmNow b l v (gmSelect v root);
+      forall (c : SpConfig), GdLoaded b l c -> DdFrom d i b plan p dev irq send c) :
+    VsAudit d b (seLink b i) plan v root dev irq send :=
+  let l := seLink b i;
+  let p := gmNow b l v (gmSelect v root);
+  let s := ddStream d b p dev irq send;
+  let t := ddStream d b gvAll dev irq send;
+  let alt := gdMachine b l plan p (gxRaw p dev) irq (gxEnv p send);
+  let probe := vsProbe d b dev irq send;
+  let test := gvTest p probe;
+  let range := VsRange d b l v root p s t alt probe;
+  @and_intro (GbuBudget t) (forall (c : SpConfig) (n : Nat),
+      And (GaTrace gvAll (spRun t n c)) (range c n (vsScan t test n c)))
+    (ddBudget d b gvAll dev irq send)
+    (fun (c : SpConfig) (n : Nat) =>
+      let j := vsScan t test n c;
+      let exact := vsReport d b p dev irq send c n;
+      let eq := vsAgree s t test c n j exact;
+      let E := VsExact s t test c n j;
+      let L := VsLimit t test c n j;
+      let R := VsRight v root p s t probe c n j;
+      let T := VsTraces p (GmTrace v root) t c j;
+      let M := GdLoaded b l c -> VsLoaded d b l t alt c j;
+      @and_intro (GaTrace gvAll (spRun t n c)) (range c n j) (ddEvents d b gvAll dev irq send n c)
+        (@and_intro E (And L (And R (And T M))) exact
+          (@and_intro L (And R (And T M)) (vsLimit s t test c n j exact)
+            (@and_intro R (And T M) (vsLegal b l v root s t probe c n j exact)
+              (@and_intro T M (vsTraces s t p v (GmTrace v root) c j guard eq)
+                (fun (hc : GdLoaded b l c) => vsLoaded d i b plan p dev irq send c j (runs c hc) eq))))))
+
+theorem vsRuntime (d : DdFetch) (i : SeImage) (good : DdLoads d i) (b : Nat)
+    (plan : LrActions) (tm : TmMatch (seLink b i) plan) : VsRuntime d b (seLink b i) plan :=
+  fun (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (send : GxInterrupt) =>
+    let l := seLink b i;
+    let get := gmSelect v root;
+    let p := gmNow b l v get;
+    let gate := gmGate b l v root;
+    let safe := gmText b l v get;
+    let read := gmObserve b l v get;
+    let s := fun (irq : SpConfig -> Bit) => ddStream d b p dev irq send;
+    let trace := GmTrace v root;
+    let law := ddRuntime d i good b plan tm v p trace safe (gmIdentity b l v get) (gmDirect b l v get)
+      (gmHidden b l v get) gate read (gmTrace b l v root) dev send;
+    let bound := fun (irq : SpConfig -> Bit) => DdGuarded (s irq) p v trace;
+    let run := fun (irq : SpConfig -> Bit) => forall (c : SpConfig), GdLoaded b l c -> DdFrom d i b plan p dev irq send c;
+    let all := forall (irq : SpConfig -> Bit), And (bound irq) (run irq);
+    let visible := forall (en : GxPublic Bit), GrCompare b l v (s (gxPublic Bit en));
+    let first := @and_left all visible law;
+    let pairs := @and_right all visible law;
+    @and_intro (forall (irq : SpConfig -> Bit), VsAudit d b l plan v root dev irq send)
+        (forall (en : GxPublic Bit), VsCoupled d b l v p dev en send)
+      (fun (irq : SpConfig -> Bit) => vsAudit d i b plan v root dev irq send
+        (@and_left (bound irq) (run irq) (first irq)) (@and_right (bound irq) (run irq) (first irq)))
+      (fun (en : GxPublic Bit) (c e : SpConfig) (hc : GdLoaded b l c) (he : GdLoaded b l e)
+          (rel : LoCfg v c e) (n : Nat) =>
+        let irq := gxPublic Bit en;
+        let t := ddStream d b gvAll dev irq send;
+        let probe := vsProbe d b dev irq send;
+        let exact := vsReport d b p dev irq send;
+        let same := vsMatch d i b plan v p gate dev en send (@and_right (bound irq) (run irq) (first irq)) (pairs en);
+        vsEqual v (s irq) t p probe c e n (exact c n) (exact e n) (pairs en c e hc he rel) (same c e hc he rel))

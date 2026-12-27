@@ -1,0 +1,53 @@
+import ElfBase
+
+# Six-way conjunction in eliminator form.
+def GeUnused (h boot code ro rw : NList) (j : Nat) : Prop := forall (P : Prop),
+  (SrOutside j geHeader (siLength h) -> SrOutside j geRX (siLength boot) ->
+   SrOutside j gePC (siLength code) -> SrOutside j geRO (siLength ro) ->
+   SrOutside j geRW (siLength rw) -> Same (geIn geBss geEnd j) no -> P) -> P
+
+theorem gegStep (b : Nat) (a : NList) (m : SpMap) (j x : Nat)
+  (o : SrOutside j b (siLength a)) (e : Eq Nat (m j) x) : Eq Nat (gbLoad b a m j) x :=
+  @eq_trans Nat (gbLoad b a m j) (m j) x (gbMiss b a m j o) e
+
+theorem gegPair (b : Nat) (a : NList) (m u : SpMap) (j : Nat)
+  (p : SrOutside j b (siLength a) -> Eq Nat (m j) (u j)) : Eq Nat (gbLoad b a m j) (gbLoad b a u j) :=
+  gbPair (beq j) b a m u (fun (k : Nat) (e : Holds (beq j k)) =>
+    beq_sound j k e (fun (i : Nat) => SrOutside i b (siLength a) -> Eq Nat (m i) (u i)) p) j (beq_refl j)
+
+theorem gegPad (b e : Nat) (m u : SpMap) (j : Nat)
+  (p : Same (geIn b e j) no -> Eq Nat (m j) (u j)) : Eq Nat (gePad b e m j) (gePad b e u j) :=
+  gvPick zero (m j) (u j) (geIn b e j) p
+
+theorem geUnused (h boot code ro rw : NList) (m : SpMap) (j : Nat)
+  (outside : GeUnused h boot code ro rw j) : Eq Nat (geMap h boot code ro rw m j) (m j) :=
+  outside (Eq Nat (geMap h boot code ro rw m j) (m j))
+    (fun (H : SrOutside j geHeader (siLength h)) (B : SrOutside j geRX (siLength boot))
+      (C : SrOutside j gePC (siLength code)) (R : SrOutside j geRO (siLength ro))
+      (W : SrOutside j geRW (siLength rw)) (Z : Same (geIn geBss geEnd j) no) =>
+      gegStep gePC code (gbLoad geRX boot (gbLoad geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd m))))) j (m j) C
+        (gegStep geRX boot (gbLoad geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd m)))) j (m j) B
+          (gegStep geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd m))) j (m j) H
+            (gegStep geRO ro (gbLoad geRW rw (gePad geBss geEnd m)) j (m j) R
+              (gegStep geRW rw (gePad geBss geEnd m) j (m j) W
+                (pick_f Nat (geIn geBss geEnd j) zero (m j) Z))))))
+
+theorem gePair (v : LoView) (h boot code ro rw : NList) (m u : SpMap)
+  (same : forall (j : Nat), Holds (v j) -> GeUnused h boot code ro rw j -> Eq Nat (m j) (u j)) :
+  LoMem v (geMap h boot code ro rw m) (geMap h boot code ro rw u) :=
+  fun (j : Nat) (vis : Holds (v j)) =>
+    gegPair gePC code (gbLoad geRX boot (gbLoad geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd m))))) (gbLoad geRX boot (gbLoad geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd u))))) j
+      (fun (C : SrOutside j gePC (siLength code)) =>
+      gegPair geRX boot (gbLoad geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd m)))) (gbLoad geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd u)))) j
+        (fun (B : SrOutside j geRX (siLength boot)) =>
+        gegPair geHeader h (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd m))) (gbLoad geRO ro (gbLoad geRW rw (gePad geBss geEnd u))) j
+          (fun (H : SrOutside j geHeader (siLength h)) =>
+          gegPair geRO ro (gbLoad geRW rw (gePad geBss geEnd m)) (gbLoad geRW rw (gePad geBss geEnd u)) j
+            (fun (R : SrOutside j geRO (siLength ro)) =>
+            gegPair geRW rw (gePad geBss geEnd m) (gePad geBss geEnd u) j
+              (fun (W : SrOutside j geRW (siLength rw)) =>
+                gegPad geBss geEnd m u j
+                  (fun (Z : Same (geIn geBss geEnd j) no) => same j vis
+                    (fun (P : Prop) (k : SrOutside j geHeader (siLength h) -> SrOutside j geRX (siLength boot) ->
+                      SrOutside j gePC (siLength code) -> SrOutside j geRO (siLength ro) ->
+                      SrOutside j geRW (siLength rw) -> Same (geIn geBss geEnd j) no -> P) => k H B C R W Z)))))))

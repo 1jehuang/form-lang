@@ -1,0 +1,36 @@
+import AuditAllow
+
+theorem gvOrdinary (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m w : SpMap) (x k : Nat) (a : SxAction) :
+    GvAnswer p c (gvOrd r x k a) (spstate r m w) k
+      (sxOn p ip c pc stack (spstate r m w) x k a)
+      (sxOn gvAll ip c pc stack (spstate r m w) x k a) :=
+  let s := spstate r m w;
+  sfActionInd (fun (b : SxAction) => GvAnswer p c (gvOrd r x k b) s k
+    (sxOn p ip c pc stack s x k b) (sxOn gvAll ip c pc stack s x k b))
+    (fun (t : MeTag) (loc : SxAddr) (body : SxBody) =>
+      let j := loc x r;
+      let v := srLoad m j (meRead t k);
+      let go := sxChangeRec (fun (u : SxChange) => SpResult)
+        (fun (out : SpMap) (y dest : Nat) (take trap : Bit) =>
+          pick SpResult (andB (notB trap) (sxResume ip stack t v))
+            (spresult (spstate out (srStore m j (meWrite t k) y) w) k dest take no no)
+            (spresult s k zero no yes no)) (body x k (ip (succ pc)) r v);
+      gvChoose p c (gvTry t j j k) s k go (gvOpen c t j j k)) a
+
+theorem gvSync (p : SxPermit) (c : SpConfig) (pc : Nat) (stack : NList) (q : GvAsk)
+    (k : Nat) (t : MeTag) (a : NList) (z u : SpResult) (h : GvAnswer p c q (gvState c) k z u) :
+    GvAt c (gvPass p c q) (szSync pc stack z (spins t a)) (szSync pc stack u (spins t a)) :=
+  let f := fun (v : SpResult) => szSync pc stack v (spins t a);
+  let b := gvPass p c q;
+  let s := gvState c;
+  let fail := spresult s k zero no yes no;
+  let d := spAdvance pc stack s zero no yes no t;
+  h (GvAt c b (f z) (f u)) (fun (ok : Holds b -> Eq SpResult z u)
+      (bad : Same b no -> Eq SpResult z fail) =>
+    @and_intro (Holds b -> Eq SpTick (f z) (f u)) (Same b no -> GvStopped c (f z))
+      (fun (e : Holds b) => @eq_congr SpResult SpTick z u f (ok e))
+      (fun (e : Same b no) => symm SpResult z fail (bad e)
+        (fun (v : SpResult) => GvStopped c (f v))
+        (@and_intro (Eq SpState (gvState d) s) (And (GbuDone d) (Holds (gaBad d)))
+          (refl SpState s) (@and_intro (GbuDone d) (Holds (gaBad d)) holds_yes holds_yes))))

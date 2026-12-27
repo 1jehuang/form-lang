@@ -1,0 +1,34 @@
+import ScopeMatch
+import DecodeBudget
+
+# In this contract, t is the actual execution with permits erased.
+# The value j is computed from t alone and need not equal the horizon.
+def VsRight (v : LoView) (root : GxPublic Nat) (p : SxPermit) (s t : SpStep)
+    (probe : GvProbe) (c : SpConfig) (n j : Nat) : Prop :=
+  let x := gvAfter t c j;
+  And (GvBefore v root s t probe c j)
+    (Lt j n -> And (GvReason p x (probe x)) (GvAbort x (gvAfter s c n)))
+
+def VsRange (d : DdFetch) (b : Nat) (l : SiImage) (v : LoView) (root : GxPublic Nat)
+    (p : SxPermit) (s t alt : SpStep) (probe : GvProbe) (c : SpConfig) (n j : Nat) : Prop :=
+  let test := gvTest p probe;
+  And (VsExact s t test c n j) (And (VsLimit t test c n j)
+    (And (VsRight v root p s t probe c n j) (And (VsTraces p (GmTrace v root) t c j)
+      (GdLoaded b l c -> VsLoaded d b l t alt c j))))
+
+def VsAudit (d : DdFetch) (b : Nat) (l : SiImage) (plan : LrActions) (v : LoView)
+    (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) : Prop :=
+  let p := gmNow b l v (gmSelect v root);
+  let s := ddStream d b p dev irq send;
+  let t := ddStream d b gvAll dev irq send;
+  let alt := gdMachine b l plan p (gxRaw p dev) irq (gxEnv p send);
+  let probe := vsProbe d b dev irq send;
+  And (GbuBudget t) (forall (c : SpConfig) (n : Nat),
+    And (GaTrace gvAll (spRun t n c))
+      (VsRange d b l v root p s t alt probe c n (vsScan t (gvTest p probe) n c)))
+
+def VsRuntime (d : DdFetch) (b : Nat) (l : SiImage) (plan : LrActions) : Prop :=
+  forall (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (send : GxInterrupt),
+    let p := gmNow b l v (gmSelect v root);
+    And (forall (irq : SpConfig -> Bit), VsAudit d b l plan v root dev irq send)
+        (forall (en : GxPublic Bit), VsCoupled d b l v p dev en send)

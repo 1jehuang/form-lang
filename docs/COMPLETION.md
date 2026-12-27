@@ -152,6 +152,10 @@ requirements below.
     [Two histories](../scripts/kernel/machine/RefineAgreement.form) agree on the protected bytes under
     the same image and handoff assumptions. Idle and denied offers are not
     successful steps; full progress needs a separate readiness proof.
+  - [x] [Installed supervisor](OS-PROOF.md): reconstruct the emitted image
+    and frame charges from RAM without a per-site table. Reach the first
+    compiled argument spill from the modeled loader under the reset port
+    with interrupts off. Hardware loader and ISA refinement remain open.
 - [ ] M2.2 Compose CPU, byte RAM, paging, caches, faults and invalidation.
 - [ ] M2.3 Compile boot, trap, context and privilege procedures from Sys.
 - [ ] M2.4 Connect MMIO, CSR and port operations to checked lowering.
@@ -173,11 +177,19 @@ requirements below.
 - [ ] M2.8 Integrate timer and console drivers with boot, interrupts and failures.
 - [ ] M2.9 Implement block/virtio storage and model DMA containment.
 - [ ] M2.10 Verify syscall and tenant interfaces, quotas, cancellation, reset and recovery.
+  - [x] [Compiled buffer guard](OS-PROOF.md#what-the-compiled-buffer-guard-proves):
+    link the mode and length decisions, both pgLimit exits, and the stored
+    end to the exact interval law. Valid nonempty requests reach the page
+    checks; this does not establish the lifetime of every subsequent access.
 - [ ] M2.11 Carry both isolation tiers and noninterference through the whole binary.
   - [x] [Guarded two-run theorem](MACHINE-PROOFS.md#what-the-guarded-two-run-result-assumes):
     preserve public observations and modeled charges on every prefix, under
     the explicit read, raw and interrupt contracts. Keep the straddling-read
     counterexample. The actual enforcement of these contracts remains open.
+  - [x] [Erased execution](OS-PROOF.md#what-follows-without-a-successful-run-assumption):
+    compute and prove the least failed request, equality of both runs up to
+    that boundary and live grants on every preceding transfer. This does
+    not prove that all possible executions avoid refusal.
 - [ ] M2.12 Prove exact costs and lower bounds with a complete assumption ledger.
 - [ ] M2.13 Calibrate and validate in VMs and on supported hardware.
 - [ ] M2.14 Cross-check the Rust reference before any transition.

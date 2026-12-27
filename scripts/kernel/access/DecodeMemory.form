@@ -1,0 +1,36 @@
+import DecodeBase
+import GlobalFetch
+
+# No ordinary opcode, width, branch target, address or field payload is
+# saved here. The procedure's frame charge and raw boundary map remain
+# explicit. Reconstruct the ordinary lengths from at most eleven bytes
+# of the current RAM. Prefix correctness makes the lookahead immaterial.
+def DmMap : Type := %type
+def dmEnd : DmMap := %ctor
+def dmInstr : Nat -> DmMap -> DmMap := %ctor
+def dmPort : MeTag -> Nat -> DmMap -> DmMap := %ctor
+def dmRec : forall (P : DmMap -> Type), P dmEnd ->
+  (forall (k : Nat) (t : DmMap), P t -> P (dmInstr k t)) ->
+  (forall (tag : MeTag) (n : Nat) (t : DmMap), P t -> P (dmPort tag n t)) -> forall (s : DmMap), P s := %rec
+
+def dmStep : SeSite -> DmMap -> DmMap := seSiteRec (fun (s : SeSite) => DmMap -> DmMap)
+  (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => dmInstr k)
+  (fun (tag : MeTag) (a : NList) => dmPort tag (siLength a))
+def dmMap : SeImage -> DmMap := seRec (fun (i : SeImage) => DmMap) dmEnd
+  (fun (s : SeSite) (i : SeImage) (tail : DmMap) => dmStep s tail)
+def dmAdd (s : SeSite) (tail : Nat -> SeImage) (b : Nat) : SeImage :=
+  sePush s (tail (siCount b (seBytes s)))
+def dmRead (d : DcDecode) (m : SpMap) : DmMap -> Nat -> SeImage :=
+  dmRec (fun (u : DmMap) => Nat -> SeImage) (fun (b : Nat) => seEnd)
+    (fun (k : Nat) (t : DmMap) (tail : Nat -> SeImage) (b : Nat) => dmAdd (d k (gbRead b ib0b m)) tail b)
+    (fun (tag : MeTag) (n : Nat) (t : DmMap) (tail : Nat -> SeImage) (b : Nat) =>
+      dmAdd (seRaw tag (gbRead b n m)) tail b)
+
+def DmPrefix : Prop := forall (b : Nat) (x : NList) (n : Nat) (m : SpMap),
+  Le (siLength x) n -> GbAt b x m -> forall (P : Prop), (forall (t : NList), Eq NList (gbRead b n m) (siJoin x t) -> P) -> P
+
+def DmStep (d : DcDecode) : Prop := forall (s : SeSite) (t : DmMap) (m : SpMap) (b : Nat),
+  DcOne d s -> GbAt b (seBytes s) m -> Eq SeImage (dmRead d m (dmStep s t) b) (dmAdd s (dmRead d m t) b)
+
+def DmRecover (d : DcDecode) : Prop := forall (i : SeImage), DcSpan d i -> forall (m : SpMap) (b : Nat),
+  GbAt b (seText i) m -> Eq SeImage (dmRead d m (dmMap i) b) i

@@ -1,0 +1,64 @@
+import WindowBase
+
+theorem ewrTicks (p : SeImage) : forall (s : SeSite), Eq Nat (ewSites (sePush s p)) (succ (ewSites p)) :=
+  seSiteInd (fun (s : SeSite) => Eq Nat (ewSites (sePush s p)) (succ (ewSites p)))
+    (fun (o : SoOp) (f : Nat -> SpMap -> Nat) (k : Nat) (a : NList) => refl Nat (succ (ewSites p)))
+    (fun (t : MeTag) (a : NList) => refl Nat (succ (ewSites p)))
+
+theorem ewrStart (b : Nat) : forall (l : SiImage), Eq Nat (siIp b l zero) b :=
+  siInd (fun (l : SiImage) => Eq Nat (siIp b l zero) b) (refl Nat b)
+    (fun (s : SxSite) (l : SiImage) (h : Eq Nat (siIp b l zero) b) => siBase b s l)
+
+def ewrPC (r p : SeImage) : Prop := EwPc (seAppend p r) (ewSites p) (ewSize p)
+theorem ewrPc (r : SeImage) : forall (p : SeImage), ewrPC r p :=
+  seInd (ewrPC r) (fun (m : SpMap) (b : Nat) => ewrStart b (seResolve m r b))
+    (fun (s : SeSite) (p : SeImage) (ih : ewrPC r p) (m : SpMap) (b : Nat) =>
+      let ip := siCount b (seBytes s);
+      let l := seResolve m (seAppend p r) ip;
+      let z := sePlace ip m s;
+      let endIp := add b (ewSize (sePush s p));
+      @eq_symm Nat (ewSites (sePush s p)) (succ (ewSites p)) (ewrTicks p s)
+        (fun (k : Nat) => Eq Nat (siIp b (siPush z l) k) endIp)
+        (@eq_symm NList (siBytes z) (seBytes s) (sePlacedBytes ip m s)
+          (fun (a : NList) => Eq Nat (siIp (siCount b a) l (ewSites p)) endIp)
+          (trans Nat (siIp ip l (ewSites p)) (add ip (ewSize p)) endIp (ih m ip)
+            (siCountLaw b (seText p) (seBytes s)))))
+
+def ewrInside (r x : SeImage) : Prop := forall (m : SpMap) (b j : Nat), Lt j (ewSites x) ->
+  Eq SxSite (siCode (seResolve m (seAppend x r) b) j) (siCode (seResolve m x b) j)
+theorem ewrIn (r : SeImage) : forall (x : SeImage), ewrInside r x :=
+  seInd (ewrInside r) (fun (m : SpMap) (b j : Nat) (h : Lt j zero) =>
+    not_succ_le_zero j (Eq SxSite (siCode (seResolve m r b) j) (siCode siEnd j)) h)
+    (fun (s : SeSite) (x : SeImage) (ih : ewrInside r x) (m : SpMap) (b j : Nat) =>
+      let ip := siCount b (seBytes s);
+      let a := seResolve m (seAppend (sePush s x) r) b;
+      let c := seResolve m (sePush s x) b;
+      nat_cases j (fun (u : Nat) => Lt u (ewSites (sePush s x)) -> Eq SxSite (siCode a u) (siCode c u))
+        (fun (h : Lt zero (ewSites (sePush s x))) => refl SxSite (sePlace ip m s))
+        (fun (u : Nat) (h : Lt (succ u) (ewSites (sePush s x))) => ih m ip u (ewrTicks x s (Lt (succ u)) h)))
+
+def ewrRead (x r p : SeImage) : Prop := EwRead (seAppend p (seAppend x r)) x (ewSites p) (ewSize p)
+theorem ewrGet (x r : SeImage) : forall (p : SeImage), ewrRead x r p :=
+  seInd (ewrRead x r) (fun (m : SpMap) (b j : Nat) (h : Lt j (ewSites x)) =>
+    scZero j (fun (u : Nat) => Eq SxSite (siCode (seResolve m (seAppend x r) b) u)
+      (siCode (seResolve m x b) j)) (ewrIn r x m b j h))
+    (fun (s : SeSite) (p : SeImage) (ih : ewrRead x r p) (m : SpMap) (b j : Nat) (h : Lt j (ewSites x)) =>
+      let ip := siCount b (seBytes s);
+      let l := seResolve m (seAppend p (seAppend x r)) ip;
+      let a := siPush (sePlace ip m s) l;
+      let y := siCode (seResolve m x (add b (ewSize (sePush s p)))) j;
+      @eq_symm Nat (ewSites (sePush s p)) (succ (ewSites p)) (ewrTicks p s)
+        (fun (k : Nat) => Eq SxSite (siCode a (add k j)) y)
+        (@eq_symm Nat (add (succ (ewSites p)) j) (succ (add (ewSites p) j)) (siSuccAdd (ewSites p) j)
+          (fun (u : Nat) => Eq SxSite (siCode a u) y)
+          (siCountLaw b (seText p) (seBytes s) (fun (v : Nat) => Eq SxSite
+            (siCode l (add (ewSites p) j)) (siCode (seResolve m x v) j)) (ih m ip j h))))
+
+def ewrBoth (x i : SeImage) (k n : Nat) : Prop := And (EwPc i k n) (EwRead i x k n)
+theorem ewResolved (i x : SeImage) (k n : Nat) (h : EwSlice i x k n) : And (EwPc i k n) (EwRead i x k n) :=
+  h (ewrBoth x i k n) (fun (p r : SeImage) (e : Eq SeImage i (seAppend p (seAppend x r)))
+    (t : Eq Nat (ewSites p) k) (d : Eq Nat (ewSize p) n) =>
+    let a := seAppend p (seAppend x r);
+    @eq_symm SeImage i a e (fun (z : SeImage) => ewrBoth x z k n)
+      (t (fun (u : Nat) => ewrBoth x a u n) (d (ewrBoth x a (ewSites p))
+        (and_intro (ewrPc (seAppend x r) p) (ewrGet x r p)))))

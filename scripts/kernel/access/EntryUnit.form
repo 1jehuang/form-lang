@@ -1,0 +1,47 @@
+import ResetIssue
+import EntryAuthority
+
+# A linked record binds the nonempty encoding, machine tag and the
+# projected action. The interpreter refuses even a single differing
+# byte. One action still obtains its operand via the normal bus gate.
+def EiBody : Type := SpMap -> SpMap -> GxOp
+def EiUnit : Type := %type
+def eiUnit : MeTag -> Nat -> NList -> EiBody -> EiUnit := %ctor
+def eiRec : forall (P : EiUnit -> Type),
+  (forall (t : MeTag) (x : Nat) (a : NList) (f : EiBody), P (eiUnit t x a f)) -> forall (u : EiUnit), P u := %rec
+def eiInd : forall (P : EiUnit -> Prop),
+  (forall (t : MeTag) (x : Nat) (a : NList) (f : EiBody), P (eiUnit t x a f)) -> forall (u : EiUnit), P u := %rec
+
+def eiTag : EiUnit -> MeTag := eiRec (fun (u : EiUnit) => MeTag) (fun (t : MeTag) (x : Nat) (a : NList) (f : EiBody) => t)
+def eiText : EiUnit -> NList := eiRec (fun (u : EiUnit) => NList) (fun (t : MeTag) (x : Nat) (a : NList) (f : EiBody) => cons x a)
+def eiAct : EiUnit -> EiBody := eiRec (fun (u : EiUnit) => EiBody) (fun (t : MeTag) (x : Nat) (a : NList) (f : EiBody) => f)
+
+def eiSite (u : EiUnit) : SxSite := sxBoundary (eiTag u) (eiText u)
+def eiEq : NList -> NList -> Bit := listRec (fun (a : NList) => NList -> Bit)
+  (listRec (fun (b : NList) => Bit) yes (fun (h : Nat) (t : NList) (z : Bit) => no))
+  (fun (x : Nat) (s : NList) (e : NList -> Bit) => listRec (fun (b : NList) => Bit) no
+    (fun (y : Nat) (t : NList) (z : Bit) => andB (beq x y) (e t)))
+
+theorem eiSame : forall (a : NList), Holds (eiEq a a) :=
+  siListInd (fun (a : NList) => Holds (eiEq a a)) (eq_refl yes)
+    (fun (x : Nat) (s : NList) (h : Holds (eiEq s s)) =>
+      gutBoth (beq x x) (eiEq s s) (beq_complete x x (eq_refl x)) h)
+
+def eiFits (p : SxPermit) (c : SpConfig) (t : MeTag) : GxOp -> Bit := gxOpRec (fun (o : GxOp) => Bit)
+  (fun (a d k : Nat) (reply : Nat -> GxReply) => gxPass p c t a d k)
+def eiAfter (i : Nat) (m : SpMap) (t : MeTag) : GxOp -> SpConfig := gxOpRec (fun (o : GxOp) => SpConfig)
+  (fun (a d k : Nat) (give : Nat -> GxReply) => spresultRec (fun (u : SpResult) => SpConfig)
+    (fun (s : SpState) (b j : Nat) (taken fault retry : Bit) => spAdvance i nil s j taken fault retry t)
+    (gxCommit m t d k (give (srLoad m a (meRead t k)))))
+
+def EiLaw (s : SpStep) (p : SxPermit) (i : Nat) (u : EiUnit) : Prop :=
+  forall (r m w : SpMap),
+    Holds (eiFits p (guConfig i r m w) (eiTag u) (eiAct u r w)) ->
+    RzRun s (guConfig i r m w) (eiAfter i m (eiTag u) (eiAct u r w))
+
+def eiHere (u : EiUnit) (r w : SpMap) (a : NList) : GxOp :=
+  pick GxOp (eiEq (eiText u) a) (eiAct u r w) (rzFail r w)
+
+# All live addresses, including the six- and ten-byte descriptor loads.
+def EiAllow (p : SxPermit) : Prop :=
+  forall (c : SpConfig) (a n : Nat) (lo : Le gjRw a) (hi : Le (add a n) geEnd) (mode : Bit), Holds (p c mode a n)

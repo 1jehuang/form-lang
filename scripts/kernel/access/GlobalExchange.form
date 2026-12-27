@@ -1,0 +1,40 @@
+import GlobalEvent
+
+theorem gaUse (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag) (o : GxOp) :
+    GaResult p c t m (gxUse p c r m w t o) :=
+  let ok := GaResult p c t m;
+  gbfOpInd (fun (u : GxOp) => ok (gxUse p c r m w t u))
+    (fun (src dst k : Nat) (give : Nat -> GxReply) =>
+      let reply := give (srLoad m src (meRead t k));
+      let pass := gxPass p c t src dst k;
+      bitInd (fun (b : Bit) => (Holds b -> ok (gxCommit m t dst k reply)) ->
+        ok (pick SpResult b (gxCommit m t dst k reply) (spresult (spstate r m w) zero zero no yes no)))
+        (fun (h : Holds yes -> ok (gxCommit m t dst k reply)) => h holds_yes)
+        (fun (h : Holds no -> ok (gxCommit m t dst k reply)) => gaReject p c t zero m) pass
+        (fun (h : Holds pass) =>
+          gbfReplyInd (fun (z : GxReply) => ok (gxCommit m t dst k z))
+            (fun (x y : SpMap) (out dest : Nat) (take fault retry : Bit) =>
+              gaCommit p c t k fault m src dst out h) reply)) o
+
+theorem gaxDeliver (p : SxPermit) (c : SpConfig) (t : MeTag) (a ret : NList) : forall (z : SpResult),
+    GaResult p c t (gaRam c) z -> GaTick p c (gxDeliver t a ret z) :=
+  szspresultInd (fun (z : SpResult) => GaResult p c t (gaRam c) z -> GaTick p c (gxDeliver t a ret z))
+    (fun (s : SpState) (k d : Nat) (b f retry : Bit) (h : GaRecord p c t k f (gaRam c) (sfRam s)) => h)
+
+theorem gaIrq (p : SxPermit) (send : GxInterrupt) (c : SpConfig) : GaTick p c (gxEnv p send c) :=
+  gbfConfig (fun (x : SpConfig) => GaTick p x (gxEnv p send x))
+    (fun (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) =>
+      let c := spconfig pc stack (spstate r m w) stop bad;
+        gbfEventInd (fun (e : GxEvent) => GaTick p c (gxEventRec (fun (u : GxEvent) => SpTick)
+          (fun (t : MeTag) (a ret : NList) (o : GxOp) => gxDeliver t a ret (gxUse p c r m w t o)) e))
+          (fun (t : MeTag) (a ret : NList) (o : GxOp) =>
+            gaxDeliver p c t a ret (gxUse p c r m w t o) (gaUse p c r m w t o)) (send pc stack r w)) c
+
+theorem gaRaw (p : SxPermit) (device : GxDevice) (c : SpConfig) (t : MeTag) (a : NList) :
+    GaResult p c t (gaRam c) (siRaw (gxRaw p device) c t a) :=
+  gbfConfig (fun (x : SpConfig) => GaResult p x t (gaRam x) (siRaw (gxRaw p device) x t a))
+    (fun (pc : Nat) (stack : NList) (r m w : SpMap) (stop bad : Bit) =>
+      let x := spconfig pc stack (spstate r m w) stop bad;
+      let P := fun (l : NList) => GaResult p x t m (siRaw (gxRaw p device) x t l);
+      siListInd P (gaReject p x t zero m)
+        (fun (b : Nat) (l : NList) (ih : P l) => gaUse p x r m w t (device pc stack r w t (cons b l))) a) c

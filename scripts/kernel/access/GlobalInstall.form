@@ -1,0 +1,65 @@
+import GlobalBase
+import WalkTrace
+
+def GmCurrent (h boot code ro rw : NList) (l : SiImage) (plan : LrActions) : Prop :=
+  forall (v : LoView) (root : GxPublic Nat),
+    GeRoute h boot code ro rw l plan v (gmNow gePC l v (gmSelect v root)) (GmTrace v root)
+
+theorem gmCurrent (h boot code ro rw : NList) (l : SiImage) (plan : LrActions)
+    (bytes : Eq NList (siText l) code) (tm : TmMatch l plan) : GmCurrent h boot code ro rw l plan :=
+  fun (v : LoView) (root : GxPublic Nat) =>
+    let get := gmSelect v root;
+    let p := gmNow gePC l v get;
+    let tr := GmTrace v root;
+    geRoute h boot code ro rw l plan bytes v p tr (gkMachine gePC l plan tm v p tr
+      (gmText gePC l v get) (gmIdentity gePC l v get) (gmDirect gePC l v get) (gmHidden gePC l v get)
+      (gmGate gePC l v root) (gmObserve gePC l v get) (gmTrace gePC l v root))
+
+# Same ports and balanced join as the production machine receipt.
+def GeInstalled (s : Slab) (h boot ro rw : NList) : Prop :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let l := seLink gePC (slabEmit q (slabFields s));
+  let plan := lrActions q;
+  And (Eq NList (siText l) code) (And (GeOrder h boot code ro rw)
+    (And (forall (m : SpMap), GeContent h boot code ro rw (geMap h boot code ro rw m))
+      (And (GeFixed h boot code ro rw l plan) (GmCurrent h boot code ro rw l plan))))
+
+theorem geConclude (s : Slab) (h boot ro rw : NList)
+    (sizes : GeSizes h boot (slabText s) ro rw)
+    (bytes : Eq NList (siText (seLink gePC (slabEmit (slabPlan s) (slabFields s)))) (slabText s))
+    (tm : TmMatch (seLink gePC (slabEmit (slabPlan s) (slabFields s))) (lrActions (slabPlan s))) :
+    GeInstalled s h boot ro rw :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let l := seLink gePC (slabEmit q (slabFields s));
+  let plan := lrActions q;
+  let order := geOrder h boot code ro rw sizes;
+  let init := forall (m : SpMap), GeContent h boot code ro rw (geMap h boot code ro rw m);
+  let run := GeFixed h boot code ro rw l plan;
+  let start := GmCurrent h boot code ro rw l plan;
+  @and_intro (Eq NList (siText l) code) (And (GeOrder h boot code ro rw) (And init (And run start))) bytes
+    (@and_intro (GeOrder h boot code ro rw) (And init (And run start)) order
+      (@and_intro init (And run start) (fun (m : SpMap) => geContent h boot code ro rw m order)
+        (@and_intro run start (geFixed h boot code ro rw l plan bytes tm) (gmCurrent h boot code ro rw l plan bytes tm))))
+
+theorem geInstall {s : Slab} {k n : Nat} (done : SlabDone s k n) (extent : Eq Nat n geTextSize)
+    (h boot ro rw : NList) (hs : Eq Nat (siLength h) (alLit 0x114)) (bs : Eq Nat (siLength boot) (alLit 0xc))
+    (rs : Eq Nat (siLength ro) (alLit 0x1330)) (ds : Eq Nat (siLength rw) (alLit 0x58)) :
+    GeInstalled s h boot ro rw :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let i := slabEmit q (slabFields s);
+  let l := seLink gePC i;
+  let goal := GeInstalled s h boot ro rw;
+  let rSize := Eq Nat (siLength ro) (alLit 0x1330);
+  let dSize := Eq Nat (siLength rw) (alLit 0x58);
+  let tail := And rSize dSize;
+  let td := Eq Nat (siLength code) geTextSize;
+  let bd := Eq Nat (siLength boot) (alLit 0xc);
+  geBasis done goal (fun (same : Eq SeImage i (slabImage s)) (bytes : Eq NList (siText l) code)
+      (tm : TmMatch l (lrActions q)) (len : Eq Nat (siLength code) n) =>
+    geConclude s h boot ro rw
+      (@and_intro (Eq Nat (siLength h) (alLit 0x114)) (And bd (And td tail)) hs
+        (@and_intro bd (And td tail) bs (@and_intro td tail
+          (trans Nat (siLength code) n geTextSize len extent) (@and_intro rSize dSize rs ds)))) bytes tm)

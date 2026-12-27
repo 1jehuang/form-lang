@@ -1,0 +1,36 @@
+import GlobalRanges
+
+theorem gjxSplit (x y : Bit) (P : Prop) (l : Holds x -> P) (r : Holds y -> P) : Holds (orB x y) -> P :=
+  bitInd (fun (b : Bit) => (Holds b -> P) -> Holds (orB b y) -> P)
+    (fun (f : Holds yes -> P) => f) (fun (f : Holds no -> P) => r) x l
+
+theorem gjxExclude (high size rw : Nat) (upper : Le asTop high) (w : Bit) (a n i : Nat)
+    (inside : Lt i n) (user : Holds (adRegion (add a i))) (P : Prop) : Holds (gjKernel high size rw w a n) -> P :=
+  let j := add a i;
+  let cut := pick Nat w rw zero;
+  let low := gjBand cut asFloor a n;
+  let direct := gjBand (add high cut) (add high size) a n;
+  gjxSplit low direct P
+    (fun (h : Holds low) => lt_irrefl j P (le_trans (succ j) asFloor j
+      (le_trans (succ j) (add a n) asFloor (add_le_add_l (succ i) n a inside)
+        (land_r (leb cut a) (leb (add a n) asFloor) h))
+      (land_l (leb asFloor j) (avTest j asTop) user)))
+    (fun (h : Holds direct) => lt_irrefl j P (le_trans (succ j) asTop j
+      (land_r (leb asFloor j) (avTest j asTop) user)
+      (le_trans asTop high j upper (le_trans high (add high cut) j (le_add_r high cut)
+        (le_trans (add high cut) a j (land_l (leb (add high cut) a) (leb (add a n) (add high size)) h) (le_add_r a i))))))
+
+theorem gjChecked (high size rw : Nat) (get : AjSelect) (upper : Le asTop high) (c : SpConfig) (w : Bit) (a n : Nat)
+    (ok : Holds (gxPublic GpRequest (gjSystem high size rw get) c w a n)) (i : Nat) (inside : Lt i n)
+    (user : Holds (adRegion (add a i))) : Holds (ajPermit get c w a n) :=
+  let M := fun (d : SpConfig) => Holds (gxPublic GpRequest (gjSystem high size rw get) d w a n) -> Holds (ajPermit get d w a n);
+  sxConfigInd M (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+    szspstateInd (fun (u : SpState) => M (spconfig pc stack u stop bad)) (fun (r m world : SpMap) =>
+      let b := abCheck (get pc r world w a n) w a n;
+      gjxSplit (gjKernel high size rw w a n) b (Holds b)
+        (gjxExclude high size rw upper w a n i inside user (Holds b)) (fun (h : Holds b) => h)) s) c ok
+
+theorem gjEvery (high size rw : Nat) (get : AjSelect) (upper : Le asTop high) (c : SpConfig) (w : Bit) (a n : Nat)
+    (ok : Holds (gxPublic GpRequest (gjSystem high size rw get) c w a n)) (i : Nat) (inside : Lt i n)
+    (user : Holds (adRegion (add a i))) : LoSpan (adVisible (ajAt get c w a n) w) a n :=
+  adSpan (ajAt get c w a n) w a n (gjChecked high size rw get upper c w a n ok i inside user)

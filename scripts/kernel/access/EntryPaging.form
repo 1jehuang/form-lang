@@ -1,0 +1,440 @@
+import EntryBounds
+import EntryDispatch
+
+def EpPost : Type := SpMap -> SpMap -> SpMap -> SpState
+def epFrom (f : EpPost) : SpState -> SpState := spstateRec (fun (q : SpState) => SpState) f
+def epThen (f g : EpPost) : EpPost := fun (r m w : SpMap) => epFrom g (f r m w)
+
+def EpRun (s : SpStep) (i j : Nat) (f : EpPost) : Prop := forall (r m w : SpMap),
+  RzRun s (guConfig i r m w) (spconfig j nil (f r m w) no no)
+
+theorem epJoin {s : SpStep} {i j k : Nat} {f g : EpPost}
+    (first : EpRun s i j f) (last : EpRun s j k g) : EpRun s i k (epThen f g) :=
+  let M := fun (u : SpState) => RzRun s (spconfig j nil u no no) (spconfig k nil (epFrom g u) no no);
+  fun (r m w : SpMap) => rzAppend s (guConfig i r m w) (spconfig j nil (f r m w) no no)
+    (spconfig k nil (epThen f g r m w) no no) (first r m w) (szspstateInd M last (f r m w))
+
+# Issue wide immediate operations at symbolic fields so that register
+# projection does not force a closed unary expansion of a physical address.
+theorem epImm (s : SpStep) (p : SxPermit) (i op d : Nat) (x : N) (a : EiLaw s p i (eeImm op d x)) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate (upd r d (val x)) m w) :=
+  fun (r m w : SpMap) => a r m w (eq_refl yes)
+
+theorem epOr (s : SpStep) (p : SxPermit) (i : Nat) (x : N) (a : EiLaw s p i (eeOr x)) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate (eeFlags r zero (swOr (r zero) (val x)) zero) m w) :=
+  fun (r m w : SpMap) => a r m w (eq_refl yes)
+
+theorem epStack (s : SpStep) (p : SxPermit) (i : Nat) (x : N) (a : EiLaw s p i (eeStack x)) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate (upd r seven (val x)) m w) :=
+  fun (r m w : SpMap) => a r m w (eq_refl yes)
+
+theorem epMovei (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (f g : SpMap -> SpMap -> SpMap)
+    (a : EiLaw s p i (eiUnit me_i op xs (fun (r w : SpMap) => rzMove (f r w) (g r w)))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate (f r w) m (g r w)) :=
+  fun (r m w : SpMap) => a r m w (eq_refl yes)
+
+theorem epMoveK (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (f g : SpMap -> SpMap -> SpMap)
+    (a : EiLaw s p i (eiUnit me_K op xs (fun (r w : SpMap) => rzMove (f r w) (g r w)))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate (f r w) m (g r w)) :=
+  fun (r m w : SpMap) => a r m w (eq_refl yes)
+
+theorem epMoveU (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (f g : SpMap -> SpMap -> SpMap)
+    (a : EiLaw s p i (eiUnit me_U op xs (fun (r w : SpMap) => rzMove (f r w) (g r w)))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate (f r w) m (g r w)) :=
+  fun (r m w : SpMap) => a r m w (eq_refl yes)
+
+theorem epAccessD (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (addr : Nat) (j : Nat) (ok : forall (c : SpConfig), Holds (p c no addr six))
+    (a : EiLaw s p i (eiUnit me_D op xs (fun (r w : SpMap) => eeRead r w addr j))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate r m (upd w j (srLoad m addr six))) :=
+  fun (r m w : SpMap) => a r m w (gutBoth (p (guConfig i r m w) no addr six) yes (ok (guConfig i r m w)) (eq_refl yes))
+
+theorem epAccess4 (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (addr : Nat) (j : Nat) (ok : forall (c : SpConfig), Holds (p c no addr four))
+    (a : EiLaw s p i (eiUnit me_4 op xs (fun (r w : SpMap) => eeRead r w addr j))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate r m (upd w j (srLoad m addr four))) :=
+  fun (r m w : SpMap) => a r m w (gutBoth (p (guConfig i r m w) no addr four) yes (ok (guConfig i r m w)) (eq_refl yes))
+
+theorem epAccessh (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (addr : Nat) (x : SpMap -> Nat) (ok : forall (c : SpConfig), Holds (p c yes addr eight))
+    (a : EiLaw s p i (eiUnit me_h op xs (fun (r w : SpMap) => eePut r w addr (x r)))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate r (srStore m addr eight (x r)) w) :=
+  fun (r m w : SpMap) => a r m w (ok (guConfig i r m w))
+
+theorem epAccessb (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (addr : Nat) (x : SpMap -> Nat) (ok : forall (c : SpConfig), Holds (p c yes addr two))
+    (a : EiLaw s p i (eiUnit me_b op xs (fun (r w : SpMap) => eePut r w addr (x r)))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate r (srStore m addr two (x r)) w) :=
+  fun (r m w : SpMap) => a r m w (ok (guConfig i r m w))
+
+theorem epAccessa (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (addr : Nat) (x : SpMap -> Nat) (ok : forall (c : SpConfig), Holds (p c yes addr one))
+    (a : EiLaw s p i (eiUnit me_a op xs (fun (r w : SpMap) => eePut r w addr (x r)))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate r (srStore m addr one (x r)) w) :=
+  fun (r m w : SpMap) => a r m w (ok (guConfig i r m w))
+
+theorem epAccessT (s : SpStep) (p : SxPermit) (i op : Nat) (xs : NList)
+    (addr : Nat) (j : Nat) (ok : forall (c : SpConfig), Holds (p c no addr ib0a))
+    (a : EiLaw s p i (eiUnit me_T op xs (fun (r w : SpMap) => eeRead r w addr j))) :
+    EpRun s i (succ i) (fun (r m w : SpMap) => spstate r m (upd w j (srLoad m addr ib0a))) :=
+  fun (r m w : SpMap) => a r m w (gutBoth (p (guConfig i r m w) no addr ib0a) yes (ok (guConfig i r m w)) (eq_refl yes))
+
+def epM41 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0x630)) m w
+theorem epS41 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib29 ee41) : EpRun s ib29 ib2a epM41 :=
+  epImm s p ib29 ibb8 zero (alBits 0x630) a
+
+def epM42 : EpPost := fun (r m w : SpMap) => spstate r m (upd w five (r zero))
+theorem epS42 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib2a ee42) : EpRun s ib2a ib2b epM42 :=
+  epMoveK s p ib2a ib0f (cons ib22 (cons ibe0 nil))
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w five (r zero)) a
+
+def epM43 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0x17d000)) m w
+theorem epS43 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib2b ee43) : EpRun s ib2b ib2c epM43 :=
+  epImm s p ib2b ibb8 zero (alBits 0x17d000) a
+
+def epM44 : EpPost := fun (r m w : SpMap) => spstate r m (upd w four (r zero))
+theorem epS44 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib2c ee44) : EpRun s ib2c ib2d epM44 :=
+  epMoveK s p ib2c ib0f (cons ib22 (cons ibd8 nil))
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w four (r zero)) a
+
+def epM45 : EpPost := fun (r m w : SpMap) => spstate (upd r one (alLit 0xc0000080)) m w
+theorem epS45 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib2d ee45) : EpRun s ib2d ib2e epM45 :=
+  epImm s p ib2d ibb9 one (alBits 0xc0000080) a
+
+def epM46 : EpPost := fun (r m w : SpMap) => spstate (eeGet r w) m w
+theorem epS46 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib2e ee46) : EpRun s ib2e ib2f epM46 :=
+  epMoveK s p ib2e ib0f (cons ib32 nil)
+    (fun (r w : SpMap) => eeGet r w) (fun (r w : SpMap) => w) a
+
+def epM47 : EpPost := fun (r m w : SpMap) => spstate (eeFlags r zero (swOr (r zero) (alLit 0x901)) zero) m w
+theorem epS47 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib2f ee47) : EpRun s ib2f ib30 epM47 :=
+  epOr s p ib2f (alBits 0x901) a
+
+def epM48 : EpPost := fun (r m w : SpMap) => spstate r m (eeSet r w)
+theorem epS48 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib30 ee48) : EpRun s ib30 ib31 epM48 :=
+  epMoveK s p ib30 ib0f (cons ib30 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeSet r w) a
+
+def epM49 : EpPost := fun (r m w : SpMap) => spstate r m (upd w six (srLoad m (alLit 0x17b038) six))
+theorem epS49 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib31 ee49) : EpRun s ib31 ib32 epM49 :=
+  epAccessD s p ib31 ib0f (cons ib01 (cons ib15 (cons ib38 (cons ibb0 (cons ib17 (cons ib00 nil))))))
+    (alLit 0x17b038) six (eiAddr49 p ok) a
+
+def epM50 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeLow (w three))) m w
+theorem epS50 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib32 ee50) : EpRun s ib32 ib33 epM50 :=
+  epMoveK s p ib32 ib0f (cons ib20 (cons ibc0 nil))
+    (fun (r w : SpMap) => upd r zero (eeLow (w three))) (fun (r w : SpMap) => w) a
+
+def epM51 : EpPost := fun (r m w : SpMap) => spstate (eeFlags r zero (swAnd (r zero) (alLit 0xfffffff3)) zero) m w
+theorem epS51 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib33 ee51) : EpRun s ib33 ib34 epM51 :=
+  epMovei s p ib33 ib83 (cons ibe0 (cons ibf3 nil))
+    (fun (r w : SpMap) => eeFlags r zero (swAnd (r zero) (alLit 0xfffffff3)) zero) (fun (r w : SpMap) => w) a
+
+def epM52 : EpPost := fun (r m w : SpMap) => spstate (eeFlags r zero (swOr (r zero) (alLit 0x80010023)) zero) m w
+theorem epS52 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib34 ee52) : EpRun s ib34 ib35 epM52 :=
+  epOr s p ib34 (alBits 0x80010023) a
+
+def epM53 : EpPost := fun (r m w : SpMap) => spstate r m (upd w three (r zero))
+theorem epS53 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib35 ee53) : EpRun s ib35 ib36 epM53 :=
+  epMoveK s p ib35 ib0f (cons ib22 (cons ibc0 nil))
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w three (r zero)) a
+
+def epM54 : EpPost := fun (r m w : SpMap) => spstate r m (upd w seven eight)
+theorem epS54 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib36 ee54) : EpRun s ib36 ib37 epM54 :=
+  fun (r m w : SpMap) => a r m w (eq_refl yes)
+
+def epM55 : EpPost := fun (r m w : SpMap) => spstate r m (upd w two (eeLow (w two)))
+theorem epS55 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib37 ee55) : EpRun s ib37 ib38 epM55 :=
+  epMovei s p ib37 ib89 (cons ibdb nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w two (eeLow (w two))) a
+
+def epM56 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0x10)) m w
+theorem epS56 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib38 ee56) : EpRun s ib38 ib39 epM56 :=
+  epImm s p ib38 ibb8 zero (alBits 0x10) a
+
+def epM57 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib08 (eeLo16 (r zero)))
+theorem epS57 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib39 ee57) : EpRun s ib39 ib3a epM57 :=
+  epMoveK s p ib39 ib8e (cons ibd0 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w ib08 (eeLo16 (r zero))) a
+
+def epM58 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib09 (eeLo16 (r zero)))
+theorem epS58 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib3a ee58) : EpRun s ib3a ib3b epM58 :=
+  epMoveK s p ib3a ib8e (cons ibd8 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w ib09 (eeLo16 (r zero))) a
+
+def epM59 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib0a (eeLo16 (r zero)))
+theorem epS59 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib3b ee59) : EpRun s ib3b ib3c epM59 :=
+  epMoveK s p ib3b ib8e (cons ibc0 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w ib0a (eeLo16 (r zero))) a
+
+def epM60 : EpPost := fun (r m w : SpMap) => spstate (eeFlags r zero zero zero) m w
+theorem epS60 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib3c ee60) : EpRun s ib3c ib3d epM60 :=
+  epMovei s p ib3c ib31 (cons ibc0 nil)
+    (fun (r w : SpMap) => eeFlags r zero zero zero) (fun (r w : SpMap) => w) a
+
+def epM61 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib0b (eeLo16 (r zero)))
+theorem epS61 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib3d ee61) : EpRun s ib3d ib3e epM61 :=
+  epMoveK s p ib3d ib8e (cons ibe0 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w ib0b (eeLo16 (r zero))) a
+
+def epM62 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib0c (eeLo16 (r zero)))
+theorem epS62 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib3e ee62) : EpRun s ib3e ib3f epM62 :=
+  epMoveK s p ib3e ib8e (cons ibe8 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w ib0c (eeLo16 (r zero))) a
+
+def epM63 : EpPost := fun (r m w : SpMap) => spstate (upd r seven (alLit 0x1c6000)) m w
+theorem epS63 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib3f ee63) : EpRun s ib3f ib40 epM63 :=
+  epStack s p ib3f (alBits 0x1c6000) a
+
+def epM64 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib0d one)
+theorem epS64 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib40 ee64) : EpRun s ib40 ib41 epM64 :=
+  epMoveK s p ib40 ibdb (cons ibe3 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w ib0d one) a
+
+def epM65 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib0e (srLoad m (alLit 0x17b04c) four))
+theorem epS65 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib41 ee65) : EpRun s ib41 ib42 epM65 :=
+  epAccess4 s p ib41 ib0f (cons ibae (cons ib14 (cons ib25 (cons ib4c (cons ibb0 (cons ib17 (cons ib00 nil)))))))
+    (alLit 0x17b04c) ib0e (eiAddr65 p ok) a
+
+def epM66 : EpPost := fun (r m w : SpMap) => spstate r (srStore m (alLit 0x17c004) eight (r seven)) w
+theorem epS66 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib42 ee66) : EpRun s ib42 ib43 epM66 :=
+  epAccessh s p ib42 ib48 (cons ib89 (cons ib24 (cons ib25 (cons ib04 (cons ibc0 (cons ib17 (cons ib00 nil)))))))
+    (alLit 0x17c004) (fun (r : SpMap) => (r seven)) (eiAddr66 p ok) a
+
+def epM67 : EpPost := fun (r m w : SpMap) => spstate r (srStore m (alLit 0x17c066) two ib68) w
+theorem epS67 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib43 ee67) : EpRun s ib43 ib44 epM67 :=
+  epAccessb s p ib43 ib66 (cons ibc7 (cons ib04 (cons ib25 (cons ib66 (cons ibc0 (cons ib17 (cons ib00 (cons ib68 (cons ib00 nil)))))))))
+    (alLit 0x17c066) (fun (r : SpMap) => ib68) (eiAddr67 p ok) a
+
+def epM68 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0x17c000)) m w
+theorem epS68 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib44 ee68) : EpRun s ib44 ib45 epM68 :=
+  epImm s p ib44 ibb8 zero (alBits 0x17c000) a
+
+def epM69 : EpPost := fun (r m w : SpMap) => spstate r (srStore m (alLit 0x17b02a) two (r zero)) w
+theorem epS69 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib45 ee69) : EpRun s ib45 ib46 epM69 :=
+  epAccessb s p ib45 ib66 (cons ib89 (cons ib04 (cons ib25 (cons ib2a (cons ibb0 (cons ib17 (cons ib00 nil)))))))
+    (alLit 0x17b02a) (fun (r : SpMap) => (r zero)) (eiAddr69 p ok) a
+
+def epM70 : EpPost := fun (r m w : SpMap) => spstate (eeShr r zero) m w
+theorem epS70 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib46 ee70) : EpRun s ib46 ib47 epM70 :=
+  epMovei s p ib46 ibc1 (cons ibe8 (cons ib10 nil))
+    (fun (r w : SpMap) => eeShr r zero) (fun (r w : SpMap) => w) a
+
+def epM71 : EpPost := fun (r m w : SpMap) => spstate r (srStore m (alLit 0x17b02c) one (r zero)) w
+theorem epS71 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib47 ee71) : EpRun s ib47 ib48 epM71 :=
+  epAccessa s p ib47 ib88 (cons ib04 (cons ib25 (cons ib2c (cons ibb0 (cons ib17 (cons ib00 nil))))))
+    (alLit 0x17b02c) (fun (r : SpMap) => (r zero)) (eiAddr71 p ok) a
+
+def epM72 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0x28)) m w
+theorem epS72 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib48 ee72) : EpRun s ib48 ib49 epM72 :=
+  epImm s p ib48 ibb8 zero (alBits 0x28) a
+
+def epM73 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib0f (eeLo16 (r zero)))
+theorem epS73 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib49 ee73) : EpRun s ib49 ib4a epM73 :=
+  epMoveK s p ib49 ib0f (cons ib00 (cons ibd8 nil))
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => upd w ib0f (eeLo16 (r zero))) a
+
+def epM74 : EpPost := fun (r m w : SpMap) => spstate (upd r four (alLit 0x17c070)) m w
+theorem epS74 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib4a ee74) : EpRun s ib4a ib4b epM74 :=
+  epImm s p ib4a ibbf four (alBits 0x17c070) a
+
+def epM75 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0x100220)) m w
+theorem epS75 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib4b ee75) : EpRun s ib4b ib4c epM75 :=
+  epImm s p ib4b ibb8 zero (alBits 0x100220) a
+
+def epM76 : EpPost := fun (r m w : SpMap) => spstate (upd r one (alLit 0x21)) m w
+theorem epS76 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib4c ee76) : EpRun s ib4c ib4d epM76 :=
+  epImm s p ib4c ibb9 one (alBits 0x21) a
+
+def epM85 : EpPost := fun (r m w : SpMap) => spstate r m (upd w ib10 (srLoad m (alLit 0x17b042) ib0a))
+theorem epS85 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib55 ee85) : EpRun s ib55 ib56 epM85 :=
+  epAccessT s p ib55 ib0f (cons ib01 (cons ib1c (cons ib25 (cons ib42 (cons ibb0 (cons ib17 (cons ib00 nil)))))))
+    (alLit 0x17b042) ib10 (eiAddr85 p ok) a
+
+def epM86 : EpPost := fun (r m w : SpMap) => spstate (upd r one (alLit 0xc0000081)) m w
+theorem epS86 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib56 ee86) : EpRun s ib56 ib57 epM86 :=
+  epImm s p ib56 ibb9 one (alBits 0xc0000081) a
+
+def epM87 : EpPost := fun (r m w : SpMap) => spstate (eeFlags r zero zero zero) m w
+theorem epS87 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib57 ee87) : EpRun s ib57 ib58 epM87 :=
+  epMovei s p ib57 ib31 (cons ibc0 nil)
+    (fun (r w : SpMap) => eeFlags r zero zero zero) (fun (r w : SpMap) => w) a
+
+def epM88 : EpPost := fun (r m w : SpMap) => spstate (upd r two (alLit 0x130008)) m w
+theorem epS88 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib58 ee88) : EpRun s ib58 ib59 epM88 :=
+  epImm s p ib58 ibba two (alBits 0x130008) a
+
+def epM89 : EpPost := fun (r m w : SpMap) => spstate r m (eeSet r w)
+theorem epS89 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib59 ee89) : EpRun s ib59 ib5a epM89 :=
+  epMoveK s p ib59 ib0f (cons ib30 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeSet r w) a
+
+def epM90 : EpPost := fun (r m w : SpMap) => spstate (upd (upd r one (succ (r one))) ib0a zero) m w
+theorem epS90 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib5a ee90) : EpRun s ib5a ib5b epM90 :=
+  epMovei s p ib5a ibff (cons ibc1 nil)
+    (fun (r w : SpMap) => upd (upd r one (succ (r one))) ib0a zero) (fun (r w : SpMap) => w) a
+
+def epM91 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0x100430)) m w
+theorem epS91 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib5b ee91) : EpRun s ib5b ib5c epM91 :=
+  epImm s p ib5b ibb8 zero (alBits 0x100430) a
+
+def epM92 : EpPost := fun (r m w : SpMap) => spstate (rzZero r) m w
+theorem epS92 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib5c ee92) : EpRun s ib5c ib5d epM92 :=
+  epMovei s p ib5c ib31 (cons ibd2 nil)
+    (fun (r w : SpMap) => rzZero r) (fun (r w : SpMap) => w) a
+
+def epM93 : EpPost := fun (r m w : SpMap) => spstate r m (eeSet r w)
+theorem epS93 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib5d ee93) : EpRun s ib5d ib5e epM93 :=
+  epMoveK s p ib5d ib0f (cons ib30 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeSet r w) a
+
+def epM94 : EpPost := fun (r m w : SpMap) => spstate (upd r one (alLit 0xc0000084)) m w
+theorem epS94 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib5e ee94) : EpRun s ib5e ib5f epM94 :=
+  epImm s p ib5e ibb9 one (alBits 0xc0000084) a
+
+def epM95 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (alLit 0xffffffff)) m w
+theorem epS95 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib5f ee95) : EpRun s ib5f ib60 epM95 :=
+  epImm s p ib5f ibb8 zero (alBits 0xffffffff) a
+
+def epM96 : EpPost := fun (r m w : SpMap) => spstate r m (eeSet r w)
+theorem epS96 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib60 ee96) : EpRun s ib60 ib61 epM96 :=
+  epMoveK s p ib60 ib0f (cons ib30 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeSet r w) a
+
+def epM97 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib11)) m w
+theorem epS97 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib61 ee97) : EpRun s ib61 ib62 epM97 :=
+  epMovei s p ib61 ibb0 (cons ib11 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib11)) (fun (r w : SpMap) => w) a
+
+def epM98 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib20 ib20 (r zero))
+theorem epS98 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib62 ee98) : EpRun s ib62 ib63 epM98 :=
+  epMoveU s p ib62 ibe6 (cons ib20 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib20 ib20 (r zero)) a
+
+def epM99 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib11)) m w
+theorem epS99 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib63 ee99) : EpRun s ib63 ib64 epM99 :=
+  epMovei s p ib63 ibb0 (cons ib11 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib11)) (fun (r w : SpMap) => w) a
+
+def epM100 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib22 iba0 (r zero))
+theorem epS100 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib64 ee100) : EpRun s ib64 ib65 epM100 :=
+  epMoveU s p ib64 ibe6 (cons iba0 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib22 iba0 (r zero)) a
+
+def epM101 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib20)) m w
+theorem epS101 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib65 ee101) : EpRun s ib65 ib66 epM101 :=
+  epMovei s p ib65 ibb0 (cons ib20 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib20)) (fun (r w : SpMap) => w) a
+
+def epM102 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib24 ib21 (r zero))
+theorem epS102 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib66 ee102) : EpRun s ib66 ib67 epM102 :=
+  epMoveU s p ib66 ibe6 (cons ib21 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib24 ib21 (r zero)) a
+
+def epM103 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib28)) m w
+theorem epS103 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib67 ee103) : EpRun s ib67 ib68 epM103 :=
+  epMovei s p ib67 ibb0 (cons ib28 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib28)) (fun (r w : SpMap) => w) a
+
+def epM104 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib26 iba1 (r zero))
+theorem epS104 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib68 ee104) : EpRun s ib68 ib69 epM104 :=
+  epMoveU s p ib68 ibe6 (cons iba1 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib26 iba1 (r zero)) a
+
+def epM105 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib04)) m w
+theorem epS105 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib69 ee105) : EpRun s ib69 ib6a epM105 :=
+  epMovei s p ib69 ibb0 (cons ib04 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib04)) (fun (r w : SpMap) => w) a
+
+def epM106 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib28 ib21 (r zero))
+theorem epS106 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib6a ee106) : EpRun s ib6a ib6b epM106 :=
+  epMoveU s p ib6a ibe6 (cons ib21 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib28 ib21 (r zero)) a
+
+def epM107 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib02)) m w
+theorem epS107 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib6b ee107) : EpRun s ib6b ib6c epM107 :=
+  epMovei s p ib6b ibb0 (cons ib02 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib02)) (fun (r w : SpMap) => w) a
+
+def epM108 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib2a iba1 (r zero))
+theorem epS108 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib6c ee108) : EpRun s ib6c ib6d epM108 :=
+  epMoveU s p ib6c ibe6 (cons iba1 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib2a iba1 (r zero)) a
+
+def epM109 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib01)) m w
+theorem epS109 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib6d ee109) : EpRun s ib6d ib6e epM109 :=
+  epMovei s p ib6d ibb0 (cons ib01 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib01)) (fun (r w : SpMap) => w) a
+
+def epM110 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib2c ib21 (r zero))
+theorem epS110 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib6e ee110) : EpRun s ib6e ib6f epM110 :=
+  epMoveU s p ib6e ibe6 (cons ib21 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib2c ib21 (r zero)) a
+
+def epM111 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib01)) m w
+theorem epS111 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib6f ee111) : EpRun s ib6f ib70 epM111 :=
+  epMovei s p ib6f ibb0 (cons ib01 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib01)) (fun (r w : SpMap) => w) a
+
+def epM112 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib2e iba1 (r zero))
+theorem epS112 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib70 ee112) : EpRun s ib70 ib71 epM112 :=
+  epMoveU s p ib70 ibe6 (cons iba1 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib2e iba1 (r zero)) a
+
+def epM113 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ibfe)) m w
+theorem epS113 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib71 ee113) : EpRun s ib71 ib72 epM113 :=
+  epMovei s p ib71 ibb0 (cons ibfe nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ibfe)) (fun (r w : SpMap) => w) a
+
+def epM114 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib30 ib21 (r zero))
+theorem epS114 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib72 ee114) : EpRun s ib72 ib73 epM114 :=
+  epMoveU s p ib72 ibe6 (cons ib21 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib30 ib21 (r zero)) a
+
+def epM115 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ibff)) m w
+theorem epS115 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib73 ee115) : EpRun s ib73 ib74 epM115 :=
+  epMovei s p ib73 ibb0 (cons ibff nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ibff)) (fun (r w : SpMap) => w) a
+
+def epM116 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib32 iba1 (r zero))
+theorem epS116 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib74 ee116) : EpRun s ib74 ib75 epM116 :=
+  epMoveU s p ib74 ibe6 (cons iba1 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib32 iba1 (r zero)) a
+
+def epM117 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib34)) m w
+theorem epS117 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib75 ee117) : EpRun s ib75 ib76 epM117 :=
+  epMovei s p ib75 ibb0 (cons ib34 nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib34)) (fun (r w : SpMap) => w) a
+
+def epM118 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib34 ib43 (r zero))
+theorem epS118 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib76 ee118) : EpRun s ib76 ib77 epM118 :=
+  epMoveU s p ib76 ibe6 (cons ib43 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib34 ib43 (r zero)) a
+
+def epM119 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib9c)) m w
+theorem epS119 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib77 ee119) : EpRun s ib77 ib78 epM119 :=
+  epMovei s p ib77 ibb0 (cons ib9c nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib9c)) (fun (r w : SpMap) => w) a
+
+def epM120 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib36 ib40 (r zero))
+theorem epS120 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib78 ee120) : EpRun s ib78 ib79 epM120 :=
+  epMoveU s p ib78 ibe6 (cons ib40 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib36 ib40 (r zero)) a
+
+def epM121 : EpPost := fun (r m w : SpMap) => spstate (upd r zero (eeAl (r zero) ib2e)) m w
+theorem epS121 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib79 ee121) : EpRun s ib79 ib7a epM121 :=
+  epMovei s p ib79 ibb0 (cons ib2e nil)
+    (fun (r w : SpMap) => upd r zero (eeAl (r zero) ib2e)) (fun (r w : SpMap) => w) a
+
+def epM122 : EpPost := fun (r m w : SpMap) => spstate r m (eeLog w ib38 ib40 (r zero))
+theorem epS122 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib7a ee122) : EpRun s ib7a ib7b epM122 :=
+  epMoveU s p ib7a ibe6 (cons ib40 nil)
+    (fun (r w : SpMap) => r) (fun (r w : SpMap) => eeLog w ib38 ib40 (r zero)) a
+
+def epM123 : EpPost := fun (r m w : SpMap) => spstate (upd r four (w two)) m w
+theorem epS123 (s : SpStep) (p : SxPermit) (ok : EiAllow p) (a : EiLaw s p ib7b ee123) : EpRun s ib7b ib7c epM123 :=
+  epMovei s p ib7b ib48 (cons ib89 (cons ibdf nil))
+    (fun (r w : SpMap) => upd r four (w two)) (fun (r w : SpMap) => w) a

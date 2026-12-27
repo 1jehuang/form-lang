@@ -1,0 +1,70 @@
+import ScopeRuntime
+import ScopeClean
+
+# Every successfully completed metered prefix executes without the
+# software monitor. Every intermediate history, not just the requested
+# final register, has the same bytes, effects, charges and stopping point.
+def VsPassed (d : DdFetch) (b : Nat) (l : SiImage) (plan : LrActions) (v : LoView)
+    (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (c e : SpConfig) (n : Nat) : Prop :=
+  let p := gmNow b l v (gmSelect v root);
+  let s := ddStream d b p dev irq send;
+  let t := ddStream d b gvAll dev irq send;
+  let alt := gdMachine b l plan p (gxRaw p dev) irq (gxEnv p send);
+  let probe := vsProbe d b dev irq send;
+  let j := vsScan t (gvTest p probe) n c;
+  And (Eq Nat j n) (And (VsRange d b l v root p s t alt probe c n n)
+    (And (Eq SpConfig (gvAfter t c n) e) (And (GdLoaded b l e) (Eq SiImage (d b e) l))))
+
+def VsResume (d : DdFetch) (b : Nat) (l : SiImage) (plan : LrActions) : Prop :=
+  forall (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+      (c e : SpConfig) (n : Nat),
+    let p := gmNow b l v (gmSelect v root);
+    let alt := gdMachine b l plan p (gxRaw p dev) irq (gxEnv p send);
+    GdLoaded b l c -> Eq SpConfig (gvAfter alt c n) e -> Same (gaBad e) no ->
+      VsPassed d b l plan v root dev irq send c e n
+
+theorem vsResume (d : DdFetch) (i : SeImage) (good : DdLoads d i) (b : Nat) (plan : LrActions)
+    (tm : TmMatch (seLink b i) plan) (runtime : VsRuntime d b (seLink b i) plan) :
+    VsResume d b (seLink b i) plan :=
+  fun (v : LoView) (root : GxPublic Nat) (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+      (c e : SpConfig) (n : Nat) =>
+    let l := seLink b i;
+    let get := gmSelect v root;
+    let p := gmNow b l v get;
+    let s := ddStream d b p dev irq send;
+    let t := ddStream d b gvAll dev irq send;
+    let alt := gdMachine b l plan p (gxRaw p dev) irq (gxEnv p send);
+    let probe := vsProbe d b dev irq send;
+    let test := gvTest p probe;
+    let idx := vsScan t test;
+    let j := idx n c;
+    let x := gvAfter s c n;
+    let y := gvAfter alt c n;
+    let z := gvAfter t c n;
+    fun (init : GdLoaded b l c) (end : Eq SpConfig y e) (clean : Same (gaBad e) no) =>
+      let run := ddRun d i good b plan tm p dev irq send (gmText b l v get) c init n;
+      let eq := Eq SpHistory (spRun s n c) (spRun alt n c);
+      let loaded := GdLoaded b l x;
+      let code := Eq SiImage (d b x) l;
+      let h := @and_left eq (And code loaded) run;
+      let reached := @and_right eq (And code loaded) run;
+      let step := trans SpConfig x y e (congr SpHistory SpConfig shFinal (spRun s n c) (spRun alt n c) h) end;
+      let ok := symm SpConfig x e step (fun (u : SpConfig) => Same (gaBad u) no) clean;
+      let exact := vsReport d b p dev irq send c n;
+      let clear := vsClean s t test c n exact ok;
+      let agree := vsAgree s t test c n n (vsPassed s t test c n exact ok) n (le_refl n);
+      let trace := fun (q : SpConfig) (k : Nat) => GaTrace gvAll (spRun t k q);
+      let reach := VsRange d b l v root p s t alt probe;
+      let V := forall (q : SpConfig) (k : Nat), And (trace q k) (reach q k (idx k q));
+      let A := forall (u : SpConfig -> Bit), VsAudit d b l plan v root dev u send;
+      let B := forall (en : GxPublic Bit), VsCoupled d b l v p dev en send;
+      let scan := @and_left A B (runtime v root dev send) irq;
+      let checked := @and_right (trace c n) (reach c n j) (@and_right (GbuBudget t) V scan c n);
+      let matches := Eq SpConfig z e;
+      let seen := And (GdLoaded b l e) (Eq SiImage (d b e) l);
+      @and_intro (Eq Nat j n) (And (reach c n n) (And matches seen)) clear
+        (@and_intro (reach c n n) (And matches seen) (clear (reach c n) checked)
+          (@and_intro matches seen (agree (fun (a : SpHistory) => Eq SpConfig (shFinal a) e) step)
+            (step (fun (q : SpConfig) => And (GdLoaded b l q) (Eq SiImage (d b q) l))
+              (@and_intro loaded code (@and_right code loaded reached) (@and_left code loaded reached)))))

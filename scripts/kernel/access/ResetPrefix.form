@@ -1,0 +1,54 @@
+import ResetDecode
+import BootMachine
+
+# Check the dispatch boundary independently of any opcode coincidence.
+theorem rxyBoundary (other : GxDevice) (r w : SpMap) (a : NList) :
+    Eq GxOp (rzDevice other ib10 nil r w me_d a) (guDecode r w a) :=
+  refl GxOp (guDecode r w a)
+
+def RxyOk (p : SxPermit) : Prop := forall (c : SpConfig) (a : Nat), Le geBss a -> Le (add a four) geEnd -> Holds (p c yes a four)
+
+theorem rxyWrite (p : SxPermit) (ok : RxyOk p) (c : SpConfig) (z : GuOp) (safe : GuSafe z) : GuWrite p c z :=
+  let idle := fun (h : Eq Nat zero zero) => h;
+  let reg := fun (x : N) (h : GuFit x) => eq_refl zero;
+  guInd (fun (u : GuOp) => GuSafe u -> GuWrite p c u) idle idle
+    (fun (d x : N) (h : GuSafe (guMov d x)) =>
+      let a := Le geBss (val d);
+      let b := Le (add (val d) four) geEnd;
+      let bounds := @and_right (GuFit x) (And a b) (@and_right (GuFit d) (And (GuFit x) (And a b)) h);
+      ok c (val d) (@and_left a b bounds) (@and_right a b bounds)) reg idle reg z safe
+
+def rxyAt (ip : SpMap) (p : SxPermit) (other : GxDevice) (pc : Nat) (r m w : SpMap) (s : SxSite) : SpTick :=
+  sxMachine (fun (i : Nat) => s) ip p (siRaw (gxRaw p (rzDevice other)))
+    guOff (fun (c : SpConfig) => spIdle) (guConfig pc r m w)
+
+theorem rxyNo (a b : Nat) (h : Lt a b) : Eq Bit (leb b a) no :=
+  bitInd (fun (c : Bit) => Eq Bit (leb b a) c -> Eq Bit (leb b a) no)
+    (fun (e : Eq Bit (leb b a) yes) => not_lt_le a b h (@eq_subst Bit yes (leb b a) (fun (c : Bit) => Holds c) (@eq_symm Bit (leb b a) yes e) holds_yes) (Eq Bit (leb b a) no))
+    (fun (e : Eq Bit (leb b a) no) => e) (leb b a) (eq_refl (leb b a))
+theorem rxyLine (l : SiImage) (p : SxPermit) (other : GxDevice) (send : GxInterrupt) (f : Nat -> GuOp)
+    (entry : GuDispatch (guProgram f) l) (ok : RxyOk p) :
+    GuLine (siMachine gePC l p (gxRaw p (rzDevice other)) guOff (gxEnv p send)) (guProgram f) ib11 by term
+  fun (i : Nat) (h : Lt i ib11) (u v x : SpMap) =>
+    let z := guProgram f i;
+    let safe := guValid f i h;
+    let goal := guEffect i u v x z;
+    symm SxSite (siCode l i) (guSlot z) (entry i h)
+      (fun (a : SxSite) => Eq SpTick (rxyAt (siIp gePC l) p other i u v x a) goal)
+      (symm Bit (leb ib11 i) no (rxyNo i ib11 h)
+        (fun (b : Bit) => Eq SpTick (gubExec p i u v x z (pick GxOp b
+          (pick GxOp (leb ib29 i) (other i nil u x (guTag z) (guBytes z)) (rzDecode u x (guBytes z))) (guDecode u x (guBytes z)))) goal)
+        (symm GxOp (guDecode u x (guBytes z)) (guOp z u x) (guDecoded u x z safe)
+          (fun (o : GxOp) => Eq SpTick (gubExec p i u v x z o) goal)
+          (gubRun p i u v x z (rxyWrite p ok (guConfig i u v x) z safe))))
+theorem rzStart (l : SiImage) (p : SxPermit) (other : GxDevice) (send : GxInterrupt) (f : Nat -> GuOp)
+    (entry : GuDispatch (guProgram f) l) (ok : RxyOk p) (r m w : SpMap) :
+    RzRun (siMachine gePC l p (gxRaw p (rzDevice other)) guOff (gxEnv p send))
+      (guConfig zero r m w) (guConfig ib11 (guEntryRegs r) (guPageMap m) (guEntryWorld w)) by term
+  let s := siMachine gePC l p (gxRaw p (rzDevice other)) guOff (gxEnv p send);
+  let line := rxyLine l p other send f entry ok;
+  let c := guConfig zero r m w;
+  let d := guConfig ib11 (guEntryRegs r) (guPageMap m) (guEntryWorld w);
+  fun (P : Prop) (k : forall (n : Nat), Eq SpConfig (shFinal (spRun s n c)) d -> P) =>
+    k ib11 (symm SpHistory (spRun s ib11 c) (guLine (guProgram f) ib11 zero r m w)
+      (guBegin s (guProgram f) ib11 line r m w) (fun (a : SpHistory) => Eq SpConfig (shFinal a) d) (guFinal f r m w))

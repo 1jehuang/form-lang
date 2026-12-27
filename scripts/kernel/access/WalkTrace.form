@@ -1,0 +1,44 @@
+import GlobalStream
+import WalkRange
+
+# Each event talks about exactly the RAM preceding THAT event. A fault
+# either leaves RAM unchanged or has an authorized partial effect. A
+# zero-width operand never needs a fabricated successful PTE lookup.
+def GmEdge (v : LoView) (root : GxPublic Nat) (c : SpConfig) (t : MeTag) (k : Nat) (d : SpConfig) : Prop :=
+  forall (P : Prop), (Holds (gaBad d) -> Eq SpMap (gaRam d) (gaRam c) -> P) ->
+    (forall (src dst data : Nat), GmAccess v root c no src (meRead t k) -> GmAccess v root c yes dst (meWrite t k) ->
+      Eq SpMap (gaRam d) (srStore (gaRam c) dst (meWrite t k) data) -> P) -> P
+
+theorem gmRecord (b : Nat) (l : SiImage) (v : LoView) (root : GxPublic Nat)
+    (c : SpConfig) (t : MeTag) (k : Nat) (d : SpConfig)
+    (e : GaEdge (gmNow b l v (gmSelect v root)) c t k d) : GmEdge v root c t k d :=
+  let q := gmSelect v root;
+  let n := meRead t k;
+  let z := meWrite t k;
+  fun (P : Prop) (abort : Holds (gaBad d) -> Eq SpMap (gaRam d) (gaRam c) -> P)
+      (done : forall (src dst data : Nat), GmAccess v root c no src n -> GmAccess v root c yes dst z ->
+        Eq SpMap (gaRam d) (srStore (gaRam c) dst z data) -> P) =>
+    gmEdge b l v q c t k d e P abort (fun (src dst data : Nat)
+      (both : And (GwAccess v (q c) c no src n) (GwAccess v (q c) c yes dst z)) =>
+      let x := GwAccess v (q c) c no src n;
+      let y := GwAccess v (q c) c yes dst z;
+      done src dst data (gmAccess v root c no src n (@and_left x y both))
+        (gmAccess v root c yes dst z (@and_right x y both)))
+
+def GmTrace (v : LoView) (root : GxPublic Nat) : SpHistory -> Prop :=
+  spHistRec (fun (h : SpHistory) => Prop) (fun (c : SpConfig) => Eq Bit yes yes)
+    (fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory) (ih : Prop) =>
+      And (GmEdge v root c t k (gaStart h)) ih)
+
+theorem gmTrace (b : Nat) (l : SiImage) (v : LoView) (root : GxPublic Nat) :
+    forall (h : SpHistory), GaTrace (gmNow b l v (gmSelect v root)) h -> GmTrace v root h :=
+  let p := gmNow b l v (gmSelect v root);
+  let Q := fun (h : SpHistory) => GaTrace p h -> GmTrace v root h;
+  gawInd Q (fun (c : SpConfig) (ok : GaTrace p (spEnd c)) => ok)
+    (fun (c : SpConfig) (q : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
+        (ih : Q h) (ok : GaTrace p (spMore c q t a k h)) =>
+      let d := gaStart h;
+      let next := GmTrace v root h;
+      let right := GmEdge v root c t k d;
+      ok (And right next) (fun (e : GaEdge p c t k d) (tail : GaTrace p h) =>
+        @and_intro right next (gmRecord b l v root c t k d e) (ih tail)))

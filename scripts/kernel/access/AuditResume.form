@@ -1,0 +1,44 @@
+import AuditPrefix
+
+theorem gvrOne (s : SpStep) (c : SpConfig) (n : Nat) :
+    Eq SpHistory (shResume s one (spRun s n c)) (spRun s (succ n) c) :=
+  add_comm one n (fun (j : Nat) => Eq SpHistory (shResume s one (spRun s n c)) (spRun s j c))
+    (shSplit s one n c)
+
+theorem gvMore (s t : SpStep) (c : SpConfig) (n : Nat)
+    (exact : Eq SpHistory (spRun s n c) (spRun t n c))
+    (step : Eq SpTick (s (gvAfter s c n)) (t (gvAfter s c n))) :
+    Eq SpHistory (spRun s (succ n) c) (spRun t (succ n) c) :=
+  let h := spRun s n c;
+  let u := shFinal h;
+  let P := Eq SpHistory (spRun s (succ n) c);
+  gvrOne t c n P (exact (fun (z : SpHistory) => P (shResume t one z))
+    (step (fun (x : SpTick) => P (shSplice h (spExtend t zero u x)))
+      (@eq_symm SpHistory (shResume s one h) (spRun s (succ n) c) (gvrOne s c n))))
+
+theorem gvrTail (z : SpHistory) : forall (h : SpHistory),
+    Eq SpConfig (shFinal z) (shFinal (shSplice h z)) :=
+  sdHistInd (fun (h : SpHistory) => Eq SpConfig (shFinal z) (shFinal (shSplice h z)))
+    (fun (c : SpConfig) => eq_refl (shFinal z))
+    (fun (c : SpConfig) (b : Bit) (t : MeTag) (a : NList) (k : Nat) (h : SpHistory)
+      (ih : Eq SpConfig (shFinal z) (shFinal (shSplice h z))) => ih)
+
+theorem gvrHold (s : SpStep) (active : GcActive s) (u : SpConfig) (r : Nat) :
+    forall (x : SpTick), GvStopped u x -> GvAbort u (shFinal (spExtend s r u x)) :=
+  spTickInd (fun (x : SpTick) => GvStopped u x -> GvAbort u (shFinal (spExtend s r u x)))
+    (fun (f : Falsity) => f (GvAbort u u))
+    (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) (p : GvAbort u d) =>
+      let done := @and_left (GbuDone d) (Holds (gaBad d))
+        (@and_right (Eq SpState (gvState d) (gvState u)) (And (GbuDone d) (Holds (gaBad d))) p);
+      @eq_symm SpHistory (spRun s r d) (spEnd d) (spStable s d (gbuIdle s active d done) r)
+        (fun (z : SpHistory) => GvAbort u (shFinal z)) p)
+
+theorem gvStop (s : SpStep) (active : GcActive s) (c : SpConfig) (i n : Nat) (lt : Lt i n)
+    (fail : GvStopped (gvAfter s c i) (s (gvAfter s c i))) : GvAbort (gvAfter s c i) (gvAfter s c n) :=
+  let r := natSub n (succ i);
+  let h := spRun s i c;
+  let u := shFinal h;
+  let P := fun (j : Nat) => GvAbort u (gvAfter s c j);
+  sub_add_le (succ i) n lt P (succ_add i r P
+    (shSplit s (succ r) i c (fun (z : SpHistory) => GvAbort u (shFinal z))
+      (gvrTail (spRun s (succ r) u) h (GvAbort u) (gvrHold s active u r (s u) fail))))

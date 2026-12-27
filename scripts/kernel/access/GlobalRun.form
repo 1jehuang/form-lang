@@ -1,0 +1,77 @@
+import GlobalIssue
+import GlobalSplice
+import GlobalPolicy
+import GlobalBusFrame
+import GlobalBudget
+
+# Carry the loader witness across real edges, including faults, restarts
+# and interrupt delivery. The device may change registers arbitrarily;
+# all access to the shared byte map goes through gxUse.
+theorem grByte (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (p : SxPermit) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (j : Nat) (safe : GxOutside j p) (c : SpConfig) :
+    SvStep (trMachine b l plan p (gxRaw p device) irq (gxEnv p send)) (SvByte j c) :=
+  svByteStep b l plan tm p (gxRaw p device) irq (gxEnv p send) j (gxFrameStep j p safe)
+    (gxFrameRaw j p safe device) (gxFrameIrq j p safe irq send) c
+
+def GrFrame (s : SpStep) (p : SxPermit) (c : SpConfig) : Prop :=
+  forall (j : Nat), GxOutside j p -> SvPrefixes s (SvByte j c) c
+
+def GrRun (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) : Prop :=
+  let s := gdMachine b l plan p raw irq env;
+  And (GdSame b l plan p raw irq env c) (And (SvPrefixes s (GdResident b l) c) (GrFrame s p c))
+
+theorem gprStep (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (p : SxPermit) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (safe : forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p) :
+    SvStep (trMachine b l plan p (gxRaw p device) irq
+      (gxEnv p send)) (GdLoaded b l) :=
+  let t := trMachine b l plan p (gxRaw p device) irq (gxEnv p send);
+  fun (c : SpConfig) (q : Bit) (tag : MeTag) (a : NList) (k : Nat) (d : SpConfig)
+      (edge : SvEdge t c q tag a k d) (h : GdLoaded b l c) =>
+    gdLoaded b l c d h (fun (i : Nat) (hi : Lt i (sySize l)) =>
+      grByte b l plan tm p device irq send (add b i) (safe i hi) c c q tag a k d edge
+        (refl Nat (szByte (add b i) c)))
+
+theorem gprRun (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (p : SxPermit) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (safe : forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p)
+    (c : SpConfig) (init : GdLoaded b l c) :
+    GrRun b l plan p (gxRaw p device) irq
+      (gxEnv p send) c :=
+  let raw := gxRaw p device;
+  let env := gxEnv p send;
+  let s := gdMachine b l plan p raw irq env;
+  let t := trMachine b l plan p raw irq env;
+  let keep := gprStep b l plan tm p device irq send safe;
+  let step := gdOne b l plan p raw irq env;
+  let same := gdSync s t (GdLoaded b l) keep step c init;
+  let hl := gdBoth s t (GdLoaded b l) keep step c init;
+  let live := SvPrefixes s (GdResident b l) c;
+  let frame := GrFrame s p c;
+  @and_intro (GdSame b l plan p raw irq env c) (And live frame) same
+    (@and_intro live frame (fun (n : Nat) => gdResident b l (shFinal (spRun s n c)) (hl n))
+      (fun (j : Nat) (outside : GxOutside j p) (n : Nat) =>
+        @eq_symm SpHistory (spRun s n c) (spRun t n c) (same n) (fun (h : SpHistory) => SvByte j c (shFinal h))
+          (svRun t (SvByte j c) (grByte b l plan tm p device irq send j outside c) n c (refl Nat (szByte j c)))))
+
+theorem gprSame (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (p : SxPermit) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (safe : forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p)
+    (c : SpConfig) (init : GdLoaded b l c) :
+    GdSame b l plan p (gxRaw p device) irq
+      (gxEnv p send) c :=
+  let raw := gxRaw p device;
+  let env := gxEnv p send;
+  let s := gdMachine b l plan p raw irq env;
+  @and_left (GdSame b l plan p raw irq env c)
+    (And (SvPrefixes s (GdResident b l) c) (GrFrame s p c))
+    (gprRun b l plan tm p device irq send safe c init)
+
+theorem grRun (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (v : LoView) (choose : GpSelect) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (c : SpConfig) (init : GdLoaded b l c) :
+    GrRun b l plan (gpPermit b l v choose) (gxRaw (gpPermit b l v choose) device) irq
+      (gxEnv (gpPermit b l v choose) send) c :=
+  gprRun b l plan tm (gpPermit b l v choose) device irq send (gpText b l v choose) c init

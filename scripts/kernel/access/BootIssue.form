@@ -1,0 +1,43 @@
+import BootDecode
+
+# Both fetch and evaluation inspect only code pc at this configuration.
+def gubAt (ip : SpMap) (p : SxPermit) (pc : Nat) (r m w : SpMap) (s : SxSite) : SpTick :=
+  sxMachine (fun (i : Nat) => s) ip p (siRaw (gxRaw p guSetup))
+    guOff (fun (c : SpConfig) => spIdle) (guConfig pc r m w)
+
+def gubExec (p : SxPermit) (pc : Nat) (r m w : SpMap) (z : GuOp) (o : GxOp) : SpTick :=
+  let c := guConfig pc r m w;
+  let t := guTag z;
+  let a := guBytes z;
+  let run := fun (d : SpConfig) (u : MeTag) (xs : NList) => gxUse p c r m w t o;
+  szSync pc nil (siRaw run c t a) (spins t a)
+
+def gubStore (pc : Nat) (r m w : SpMap) (d x : N) (ok : Bit) : SpTick :=
+  spresultRec (fun (u : SpResult) => SpTick)
+    (fun (post : SpState) (k target : Nat) (taken fault retry : Bit) =>
+      spEdge no me_d (guBytes (guMov d x)) k (spAdvance pc nil post target taken fault retry me_d))
+    (pick SpResult ok (gxCommit m me_d (val d) zero (gxReply r w (val x) zero no no no))
+      (spresult (spstate r m w) zero zero no yes no))
+
+theorem gubRun (p : SxPermit) (pc : Nat) (r m w : SpMap) (z : GuOp) :
+    GuWrite p (guConfig pc r m w) z -> Eq SpTick (gubExec p pc r m w z (guOp z r w)) (guEffect pc r m w z) by term
+  guInd (fun (o : GuOp) => GuWrite p (guConfig pc r m w) o ->
+    Eq SpTick (gubExec p pc r m w o (guOp o r w)) (guEffect pc r m w o))
+    (fun (h : Eq Nat zero zero) => refl SpTick (guEffect pc r m w guCli))
+    (fun (h : Eq Nat zero zero) => refl SpTick (guEffect pc r m w guCld))
+    (fun (d x : N) (h : Holds (p (guConfig pc r m w) yes (val d) four)) =>
+      congr Bit SpTick (gubStore pc r m w d x) (p (guConfig pc r m w) yes (val d) four) yes h)
+    (fun (x : N) (h : Eq Nat zero zero) => refl SpTick (guEffect pc r m w (guEdi x)))
+    (fun (h : Eq Nat zero zero) => refl SpTick (guEffect pc r m w guXor))
+    (fun (x : N) (h : Eq Nat zero zero) => refl SpTick (guEffect pc r m w (guEcx x))) z
+
+theorem guTick (b : Nat) (l : SiImage) (p : SxPermit) (program : Nat -> GuOp) (send : GxInterrupt)
+    (pc : Nat) (r m w : SpMap) (site : Eq SxSite (siCode l pc) (guSlot (program pc)))
+    (safe : GuSafe (program pc)) (write : GuWrite p (guConfig pc r m w) (program pc)) :
+    Eq SpTick (guMachine b l p send (guConfig pc r m w)) (guEffect pc r m w (program pc)) by term
+  symm SxSite (siCode l pc) (guSlot (program pc)) site
+    (fun (s : SxSite) => Eq SpTick (gubAt (siIp b l) p pc r m w s) (guEffect pc r m w (program pc)))
+    (let z := program pc;
+      symm GxOp (guDecode r w (guBytes z)) (guOp z r w) (guDecoded r w z safe)
+        (fun (o : GxOp) => Eq SpTick (gubExec p pc r m w z o) (guEffect pc r m w z))
+        (gubRun p pc r m w z write))

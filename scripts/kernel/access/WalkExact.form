@@ -1,0 +1,49 @@
+import GlobalWalk
+
+theorem gmeSpec (lit : W64 -> Nat) (x y : AvMem) (same : GmSame x y) (p : Nat) :
+    forall (n a s r : Nat), Eq Nat (awSpec lit x p n a s r) (awSpec lit y p n a s r) :=
+  let goal := fun (n : Nat) => forall (a s r : Nat), Eq Nat (awSpec lit x p n a s r) (awSpec lit y p n a s r);
+  natInd goal (fun (a s r : Nat) => eq_refl zero)
+    (fun (n : Nat) (ih : goal n) (a s r : Nat) =>
+      let slot := awAddr lit p a s;
+      let bits := x slot (lit 0x0);
+      let lower := natSub s (lit 0x9);
+      let frame := awFrame lit bits;
+      let branch := awDecision lit p a s r slot bits;
+      let u := awSpec lit x p n frame lower;
+      let v := awSpec lit y p n frame lower;
+      let result := branch (u r) (u (lit 0x1));
+      same slot (lit 0x0) (fun (b : Nat) =>
+        let child := awSpec lit y p n (awFrame lit b) lower;
+        Eq Nat result (awDecision lit p a s r slot b (child r) (child (lit 0x1))))
+        (ih frame lower (lit 0x1) (fun (z : Nat) => Eq Nat result (branch (v r) z))
+          (ih frame lower r (fun (z : Nat) => Eq Nat result (branch z (u (lit 0x1)))) (eq_refl result))))
+
+theorem gmSameWalk (root : Nat) (x y : AvMem) (same : GmSame x y) (p : Nat) :
+    Eq Nat (awNoCreate root x p) (awNoCreate root y p) :=
+  gmeSpec alLit x y same p four (awFrame alLit root) (alLit 0x27) zero
+
+theorem gmeSlot (root : Nat) (x y : AvMem) (same : GmSame x y) (p : Nat) :
+    Eq Nat (awSlot root x p zero) (awSlot root y p zero) :=
+  let lhs := awSlot root x p zero;
+  (@eq_symm Nat (awSlot root y p zero) (awNoCreate root y p) (awSlotExact root y p)) (Eq Nat lhs)
+    (gmSameWalk root x y same p (Eq Nat lhs) (awSlotExact root x p))
+
+theorem gmeFilter (x y : AvMem) (same : GmSame x y) (s t : Nat) (h : Eq Nat s t) :
+    Eq Nat (gmFilter x s) (gmFilter y t) :=
+  h (fun (z : Nat) => Eq Nat (gmFilter x s) (gmFilter y z))
+    (same s zero (fun (b : Nat) => Eq Nat (gmFilter x s) (pick Nat (gmKeep b) s zero))
+      (eq_refl (gmFilter x s)))
+
+def gmeCase (w : Bit) (s b : Nat) : Bit := apCases s b zero (ayFlag w b) (ayFlag w b)
+
+theorem gmeGrant (x y : AvMem) (same : GmSame x y) (w : Bit) (s t : Nat) (h : Eq Nat s t) :
+    Eq Bit (gmeCase w s (x s zero)) (gmeCase w t (y t zero)) :=
+  h (fun (z : Nat) => Eq Bit (gmeCase w s (x s zero)) (gmeCase w z (y z zero)))
+    (same s zero (fun (b : Nat) => Eq Bit (gmeCase w s (x s zero)) (gmeCase w s b))
+      (eq_refl (gmeCase w s (x s zero))))
+
+theorem gmSameGrant (root : Nat) (x y : AvMem) (same : GmSame x y) (w : Bit) (p : Nat) :
+    Eq Bit (apGrant (gmQuery root x) w p) (apGrant (gmQuery root y) w p) :=
+  gmeGrant x y same w (gmSlot root x p zero) (gmSlot root y p zero)
+    (gmeFilter x y same (awSlot root x p zero) (awSlot root y p zero) (gmeSlot root x y same p))

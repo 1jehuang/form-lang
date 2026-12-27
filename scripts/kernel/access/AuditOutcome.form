@@ -1,0 +1,48 @@
+import AuditMachine
+import AuditRights
+
+# The common history ends at the exact state reached with the policy
+# erased. Every operand before that point is therefore authorized in
+# the pre-state of the *erased* run, not merely the checked run.
+def GvBefore (v : LoView) (root : GxPublic Nat) (s t : SpStep) (probe : GvProbe)
+    (c : SpConfig) (n : Nat) : Prop :=
+  And (GvEqual s t c n) (forall (i : Nat), Lt i n ->
+    let d := gvAfter t c i; GvLegal v root d (probe d))
+
+def GvOutcome (v : LoView) (root : GxPublic Nat) (p : SxPermit) (s t : SpStep) (probe : GvProbe)
+    (c : SpConfig) (n : Nat) : Prop :=
+  let ok := GvBefore v root s t probe c;
+  forall (G : Prop), (ok n -> G) -> (forall (i : Nat), Lt i n -> ok i ->
+    let d := gvAfter t c i;
+    GvReason p d (probe d) -> GvAbort d (gvAfter s c n) -> G) -> G
+
+theorem gvBefore (b : Nat) (l : SiImage) (v : LoView) (root : GxPublic Nat) (s t : SpStep) (probe : GvProbe)
+    (c : SpConfig) (n : Nat) (good : GvGood s t (gvTest (gmNow b l v (gmSelect v root)) probe) c n) :
+    GvBefore v root s t probe c n :=
+  let test := gvTest (gmNow b l v (gmSelect v root)) probe;
+  let ok := fun (d : SpConfig) => GvLegal v root d (probe d);
+  let same := @and_left (GvEqual s t c n) (GvClear s test c n) good;
+  let clear := @and_right (GvEqual s t c n) (GvClear s test c n) good;
+  @and_intro (GvEqual s t c n) (forall (i : Nat), Lt i n -> ok (gvAfter t c i)) same
+    (fun (i : Nat) (lt : Lt i n) => let d := gvAfter s c i;
+      same i (lt_le i n lt) (fun (h : SpHistory) => ok (shFinal h)) (gvLegal b l v root d (probe d) (clear i lt)))
+
+theorem gvOutcome (b : Nat) (l : SiImage) (v : LoView) (root : GxPublic Nat) (s t : SpStep) (probe : GvProbe)
+    (c : SpConfig) (n : Nat) (law : GvEither s t (gvTest (gmNow b l v (gmSelect v root)) probe) c n) :
+    GvOutcome v root (gmNow b l v (gmSelect v root)) s t probe c n :=
+  let p := gmNow b l v (gmSelect v root);
+  let test := gvTest p probe;
+  let done := GvGood s t test c;
+  let ok := GvBefore v root s t probe c;
+  let why := fun (d : SpConfig) => GvReason p d (probe d);
+  let stop := fun (d : SpConfig) => GvAbort d (gvAfter s c n);
+  fun (G : Prop) (all : ok n -> G) (failed : forall (i : Nat), Lt i n -> ok i ->
+      why (gvAfter t c i) -> stop (gvAfter t c i) -> G) =>
+    law G (fun (a : done n) => all (gvBefore b l v root s t probe c n a))
+      (fun (first : GvFirst s t test c n) => first G (fun (i : Nat) (lt : Lt i n) (h : done i)
+        (bad : Same (test (gvAfter s c i)) no) (aborted : stop (gvAfter s c i)) =>
+        let d := gvAfter s c i;
+        let eq := @and_left (GvEqual s t c i) (GvClear s test c i) h i (le_refl i);
+        failed i lt (gvBefore b l v root s t probe c i h)
+          (eq (fun (a : SpHistory) => why (shFinal a)) (gvDenied p d (probe d) bad))
+          (eq (fun (a : SpHistory) => stop (shFinal a)) aborted)))

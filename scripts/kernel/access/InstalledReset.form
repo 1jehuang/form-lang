@@ -1,0 +1,54 @@
+import ResetStart
+import ResetEdges
+import ResetAudit
+import ResetContents
+import ElfPayload
+
+# The exact same unguarded computation that issued CLI produces the
+# page tables. No assumptions about live RAM, scratch flags or permission
+# replies. The arbitrary continuation device cannot answer any boot step.
+def RxResult (l : SiImage) (plan : LrActions) (root : GxPublic Nat) (other : GxDevice)
+    (send : GxInterrupt) (r m w : SpMap) : Prop :=
+  forall (P : Prop), (forall (u : SpMap),
+    RxIssued l plan root (rzDevice other) send (guConfig zero r m w) (rxAt41 u m w) ->
+    RxFinished u -> RxContents (rxTables m) -> P) -> P
+
+theorem rxLoad (i : SeImage) (plan : LrActions) (tm : TmMatch (seLink gePC i) plan)
+    (front : GuFront i) (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap)
+    (clear : Le (add gePC (sySize (seLink gePC i))) geBss) (init : GdLoaded gePC (seLink gePC i) (guConfig zero r m w))
+    (content : RxContents (rxTables m)) : RxResult (seLink gePC i) plan root other send r m w :=
+  let l := seLink gePC i;
+  let p := guPermit l root;
+  let c := guConfig zero r m w;
+  let dev := rzDevice other;
+  let s := rzRun l p dev send;
+  let linked := rxLinked i front p other send (rxAllow l root clear) r m w;
+  fun (P : Prop) (take : forall (u : SpMap), RxIssued l plan root dev send c (rxAt41 u m w) ->
+      RxFinished u -> RxContents (rxTables m) -> P) =>
+    linked P (fun (u : SpMap) (run : RzRun s c (rxAt41 u m w)) (post : RxFinished u) =>
+      take u (rxAccept l plan tm root dev send c (rxAt41 u m w) init run (refl Bit no)) post content)
+
+def RxPrepared (s : Slab) : Prop :=
+  let q := slabPlan s;
+  let l := seLink gePC (slabEmit q (slabFields s));
+  forall (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap),
+    RxResult l (lrActions q) root other send r (geMap geH geB (slabText s) geR geD m) w
+
+theorem rxSizes (code : NList) (extent : Eq Nat (siLength code) geTextSize) : GeSizes geH geB code geR geD :=
+  and_intro geHSize (and_intro geBSize (and_intro extent (and_intro geRSize geDSize)))
+
+theorem installedReset (s : Slab) (port : GePort s) : RxPrepared s :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let i := slabEmit q (slabFields s);
+  let l := seLink gePC i;
+  let G := RxPrepared s;
+  port G (fun (k n : Nat) (done : SlabDone s k n) (extent : Eq Nat n geTextSize) (front : GuFront (slabImage s)) =>
+    geBasis done G (fun (same : Eq SeImage i (slabImage s)) (bytes : Eq NList (siText l) code)
+      (tm : TmMatch l (lrActions q)) (len : Eq Nat (siLength code) n) =>
+      let total := trans Nat (siLength code) n geTextSize len extent;
+      let clear := guClear l code bytes total;
+      let first := symm SeImage i (slabImage s) same GuFront front;
+      fun (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap) =>
+        rxLoad i (lrActions q) tm first root other send r (geMap geH geB code geR geD m) w clear
+          (geLoaded geH geB code geR geD l bytes r m w) (rxReadAll geH geB code geR geD m (rxSizes code total))))

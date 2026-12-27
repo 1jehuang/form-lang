@@ -1,0 +1,96 @@
+import EntryPreserve
+import EntryCall
+import EntryRound
+import EntryIndex
+import EntryFill
+
+# The handoff holds for every initial register map, world and RAM.
+# State this before pushing the actual return address; ecEnter performs
+# the push and changes RSP and the control stack together.
+def ehRam (m : SpMap) : SpMap := erFill (enTss m) erN
+def EhFields (a d w : SpMap) : Prop :=
+  And (Eq Nat (a seven) (alLit 0x1c6000))
+    (And (Eq Nat (a four) (eeLow (w two)))
+      (And (Eq Nat (d four) (alLit 0x17d000))
+        (And (Eq Nat (d five) (alLit 0x630)) (Eq Nat (d seven) eight))))
+
+def ehY (x : SpState) (v : SpMap) : SpState := ep85to124 v (erFill (elRam x) erN) (elDev x)
+
+theorem ehStack (r m w v : SpMap) (h : Eq Nat (v seven) (elRegs (ep41to77 r m w) seven)) :
+    Eq Nat (v seven) (alLit 0x1c6000) :=
+  @eq_trans Nat (v seven) (elRegs (ep41to77 r m w) seven) (alLit 0x1c6000) h (elStack r m w)
+
+theorem ehResult (r m w v : SpMap) (h : Eq Nat (v seven) (alLit 0x1c6000)) :
+    EhFields (elRegs (ehY (ep41to77 r m w) v)) (elDev (ehY (ep41to77 r m w) v)) w :=
+  let x := ep41to77 r m w;
+  let y := ehY x v;
+  let n := erFill (elRam x) erN;
+  let q := elDev x;
+  let u := elRegs y;
+  let d := elDev y;
+  let a := @eq_trans Nat (u seven) (v seven) (alLit 0x1c6000) (elRest v n q) h;
+  let b := @eq_trans Nat (u four) (q two) (eeLow (w two)) (elArg v n q) (elEb r m w);
+  let c := @eq_trans Nat (d four) (q four) (alLit 0x17d000) (elKeepCr3 v n q) (elCr3 r m w);
+  let e := @eq_trans Nat (d five) (q five) (alLit 0x630) (elKeepCr4 v n q) (elCr4 r m w);
+  let f := @eq_trans Nat (d seven) (q seven) eight (elKeepCS v n q) (elCode r m w);
+  and_intro a (and_intro b (and_intro c (and_intro e f)))
+
+theorem ehMemory (r m w v : SpMap) : Eq SpMap (elRam (ehY (ep41to77 r m w) v)) (ehRam m) :=
+  let x := ep41to77 r m w;
+  let n := erFill (elRam x) erN;
+  @eq_trans SpMap (elRam (ehY x v)) n (ehRam m) (elLast v n (elDev x))
+    (@eq_congr SpMap SpMap (elRam x) (enTss m) (fun (z : SpMap) => erFill z erN) (ea41to77 r m w))
+
+def EhReady (s : SpStep) (r m w : SpMap) : Prop := forall (P : Prop),
+  (forall (u d : SpMap), RzRun s (guConfig ib29 r m w) (ecEnter u (ehRam m) d) -> EhFields u d w -> P) -> P
+
+theorem ehFill (s : SpStep) (iter : ErIter s) (f : EpPost)
+    (start : ElFact Nat f (elR zero) (elC (alLit 0x100220)))
+    (dest : ElFact Nat f (elR four) (elC (alLit 0x17c070)))
+    (count : ElFact Nat f (elR one) (elC (alLit 0x21))) (r m w : SpMap) :
+    ErDone s (elRegs (f r m w)) (elRam (f r m w)) (elDev (f r m w)) :=
+  let x := f r m w;
+  erFillAll s iter (elRegs x) (elRam x) (elDev x)
+    (start r m w) (dest r m w) (count r m w)
+
+theorem ehRounds (s : SpStep) (p : SxPermit) (ok : EiAllow p) (code : EeInvoke s p) (r m w : SpMap) :
+    ErDone s (elRegs (ep41to77 r m w)) (elRam (ep41to77 r m w)) (elDev (ep41to77 r m w)) :=
+  let step := erRound s p ok
+    (eeAt77 s p code) (eeAt78 s p code) (eeAt79 s p code) (eeAt80 s p code)
+    (eeAt81 s p code) (eeAt82 s p code) (eeAt83 s p code) (eeAt84 s p code);
+  ehFill s (erIter s step) ep41to77 elEntry elGate elCounter r m w
+
+theorem ehAfter (s : SpStep) (p : SxPermit) (ok : EiAllow p) (code : EeInvoke s p)
+    (v n q : SpMap) (h : Eq Nat (v seven) (alLit 0x1c6000)) :
+    RzRun s (guConfig ib55 v n q) (ecEnter (elRegs (ep85to124 v n q)) (elRam (ep85to124 v n q)) (elDev (ep85to124 v n q))) :=
+  let y := ep85to124 v n q;
+  let a := elRegs y;
+  let d := elDev y;
+  let z := elRam y;
+  let stack := @eq_trans Nat (a seven) (v seven) (alLit 0x1c6000) (elRest v n q) h;
+  rzAppend s (guConfig ib55 v n q) (guConfig ib7c a z d) (ecEnter a z d)
+    (elChange s ib55 ib7c ep85to124 (epDo85to124 s p ok code) v n q)
+    (ecEnterStep s p ok (eeAt124 s p code) a z d stack)
+
+theorem ehReady (s : SpStep) (p : SxPermit) (ok : EiAllow p) (code : EeInvoke s p) (r m w : SpMap) : EhReady s r m w :=
+  let x := ep41to77 r m w;
+  let t := elRam x;
+  let u := elRegs x;
+  let q := elDev x;
+  let n := erFill t erN;
+  let c := guConfig ib29 r m w;
+  let a := guConfig ib4d u t q;
+  let init := elChange s ib29 ib4d ep41to77 (epDo41to77 s p ok code) r m w;
+  fun (P : Prop) (take : forall (v d : SpMap), RzRun s c (ecEnter v (ehRam m) d) -> EhFields v d w -> P) =>
+    ehRounds s p ok code r m w P (fun (v : SpMap) (loop : RzGo s ib4d u t q ib55 v n)
+        (off : Eq Nat (v zero) (erCode erN)) (end : Eq Nat (v four) (erBase erN))
+        (cnt : Eq Nat (v one) zero) (same : Eq Nat (v seven) (u seven)) =>
+      let stack := ehStack r m w v same;
+      let y := ehY x v;
+      let j := elRegs y;
+      let d := elDev y;
+      let b := guConfig ib55 v n q;
+      let all := rzAppend s c b (ecEnter j (elRam y) d) (rzAppend s c a b init loop)
+        (ehAfter s p ok code v n q stack);
+      take j d (ehMemory r m w v (fun (z : SpMap) => RzRun s c (ecEnter j z d)) all)
+        (ehResult r m w v stack))

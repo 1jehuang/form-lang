@@ -1,0 +1,63 @@
+import WindowLive
+
+# The two stacked frames occupy [g,g+176). Include both eight-byte
+# return words. j is the abstract caller PC; validate its concrete RIP.
+def wbBody (ip : SpMap) (j : Nat) (l : NList) (r m w : SpMap) : SpConfig :=
+  eoCfg (add wcPg ib07) (cons wcResume (cons j l)) (wpRegs (wcA r)) (wbRam ip r m) w
+
+def WbReached (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r m w : SpMap) : Prop :=
+  let q := wbRam ip r m;
+  And (RzRun s (wzIn j l r m w) (wbBody ip j l r m w))
+    (And (And (Eq Nat (wpRegs (wcA r) eight) (add g ib70)) (Eq Nat (wpRegs (wcA r) seven) g))
+      (And (WbArgs g r q) (WbStack g ip j r q)))
+
+def WbCall (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r m w : SpMap) : Prop :=
+  And (WzTwo s ip (wjBelow g) j l r m w)
+    (Same (notB (leb (r two) one)) no -> WbReached s ip g j l r m w)
+
+def WbLaw (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  EiAllow p -> forall (g j : Nat) (l : NList) (r m w : SpMap), Le gjRw g -> Le (add (wjBelow g) ib38) geEnd ->
+    WcStart (wjBelow g) r -> WcWords r -> Eq Nat (srLoad m (r seven) eight) (ip j) -> WbCall s ip g j l r m w
+
+theorem wbReach (s : SpStep) (p : SxPermit) (ip : SpMap) (pages : WdPages s p ip)
+    (fits : Lt (ip wcResume) swBase) (allow : EiAllow p)
+    (g j : Nat) (l : NList) (r m w : SpMap) (lo : Le gjRw g) (hi : Le (add (wjBelow g) ib38) geEnd)
+    (beg : WcStart (wjBelow g) r) (words : WcWords r) (rip : Eq Nat (srLoad m (r seven) eight) (ip j))
+    (go : WzGo s ip (wjBelow g) j l r m w) : WbReached s ip g j l r m w :=
+  let b := wjBelow g;
+  let ok := wxFit g hi;
+  let okb := wxTop b ok;
+  let sp := wuPg b r ok beg;
+  let into := RzRun s (wzIn j l r m w) (wzInside ip j l r m w);
+  let abi := And (Eq Nat (wcA r four) (r four))
+    (And (Eq Nat (wcA r three) zero) (And (Eq Nat (wcA r two) (r three)) (Eq Nat (wcA r one) (r two))));
+  let step := wpEnter s p ip pages (cons wcResume (cons j l)) (wcA r) (wcQ ip r m) w g okb sp (wxPages p allow g lo hi);
+  let past := @and_left into (And (Eq Nat (wcA r seven) b) abi) go;
+  and_intro (rzAppend s (wzIn j l r m w) (wzInside ip j l r m w) (wbBody ip j l r m w) past step)
+    (and_intro (wpStack g (wcA r) okb sp)
+      (and_intro (wbArgs g r (wcQ ip r m) okb sp words) (wbStack g ip j r m fits ok beg words rip)))
+
+theorem wbLaw (s : SpStep) (p : SxPermit) (ip : SpMap) (fits : Lt (ip wcResume) swBase)
+    (law : WzLaw s p ip) (pages : WdPages s p ip) : WbLaw s p ip :=
+  fun (allow : EiAllow p) (g j : Nat) (l : NList) (r m w : SpMap) (lo : Le gjRw g) (hi : Le (add (wjBelow g) ib38) geEnd)
+      (beg : WcStart (wjBelow g) r) (words : WcWords r) (rip : Eq Nat (srLoad m (r seven) eight) (ip j)) =>
+    let b := wjBelow g;
+    let both := law b j l r m w (wxFit g hi) beg (wxRights p allow g lo hi) words rip;
+    let test := notB (leb (r two) one);
+    let stop := Holds test -> WzStop s b j l r m w;
+    let reach := Same test no -> WzGo s ip b j l r m w;
+    let back := WzResume s ip b j l r;
+    let next := @and_left reach back (@and_right stop (And reach back) both);
+    @and_intro (WzTwo s ip b j l r m w) (Same test no -> WbReached s ip g j l r m w) both
+      (fun (h : Same test no) => wbReach s p ip pages fits allow g j l r m w lo hi beg words rip (next h))
+
+def WbCode (s : SpStep) (p : SxPermit) (ip : SpMap) : Prop :=
+  And (WdCode s p ip) (And (WzLaw s p ip) (WbLaw s p ip))
+
+theorem wbCode (s : SpStep) (p : SxPermit) (ip : SpMap) (fits : Lt (ip wcResume) swBase)
+    (code : WdCode s p ip) : WbCode s p ip :=
+  let args := @and_right (WdBoot s p ip) (And (WdOk s p ip) (WdPages s p ip)) code;
+  let start := wzLaw s p ip (@and_left (WdOk s p ip) (WdPages s p ip) args);
+  @and_intro (WdCode s p ip) (And (WzLaw s p ip) (WbLaw s p ip)) code
+    (@and_intro (WzLaw s p ip) (WbLaw s p ip) start (wbLaw s p ip fits start
+      (@and_right (WdOk s p ip) (WdPages s p ip) args)))

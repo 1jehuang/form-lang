@@ -1,0 +1,45 @@
+import InstalledPure
+import InstalledHandoff
+
+# A concrete successful execution without permit or program side tapes.
+# The existential index and machine words are shared across the handoff.
+# The loader may be given arbitrary pre-existing RAM and registers.
+def VhBegan (s : Slab) : Prop :=
+  let plan := lrActions (slabPlan s);
+  let l := seLink gePC (wdImage s);
+  let code := slabText s;
+  forall (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap),
+    let mem := geMap geH geB code geR geD m;
+    let c := geStart geH geB code geR geD r m w;
+    forall (G : Prop), (forall (n : Nat) (u d : SpMap),
+      VsPassed vrFetch gePC l plan guView root (eeReset other) guOff send c (wkLive u d mem) n ->
+      WkSeen u d mem w -> G) -> G
+
+theorem vhApply (s : Slab) (boot : WkBegan s) (raw : VrInstalled s) : VhBegan s :=
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let plan := lrActions (slabPlan s);
+  let code := slabText s;
+  let runs := forall (v : LoView), DdRuns vrFetch i plan v;
+  let both := And runs (VrAccess l plan);
+  let pair := @and_right (VrLoaded i) (And (VrBoot s i) both) raw;
+  let init := @and_left (VrBoot s i) both pair;
+  let live := @and_right runs (VrAccess l plan) (@and_right (VrBoot s i) both pair);
+  let resume := @and_right (VsRuntime vrFetch gePC l plan) (VsResume vrFetch gePC l plan) live;
+  fun (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap) =>
+    let mem := geMap geH geB code geR geD m;
+    let c := geStart geH geB code geR geD r m w;
+    let dev := eeReset other;
+    let p := guPermit l root;
+    let a := gvMachine gePC l plan p dev guOff send;
+    let b := gvMachine gePC l plan gvAll dev guOff send;
+    let test := gvTest p (gvInspect (siCode l) dev guOff send);
+    let loaded := @and_left (GdLoaded gePC l c) (Eq SiImage (vrFetch gePC c) l) (init r m w);
+    let passed := VsPassed vrFetch gePC l plan guView root dev guOff send c;
+    fun (G : Prop) (take : forall (n : Nat) (u d : SpMap), passed (wkLive u d mem) n -> WkSeen u d mem w -> G) =>
+      boot root other send r m w G (fun (u d : SpMap) (issued : RxIssued l plan root dev send c (wkLive u d mem))
+          (seen : WkSeen u d mem w) =>
+        let e := wkLive u d mem;
+        issued G (fun (n : Nat) (ok : GvGood a b test c n) (end : Eq SpConfig (gvAfter a c n) e)
+            (free : Eq SpConfig (gvAfter b c n) e) =>
+          take n u d (resume guView root dev guOff send c e n loaded end (eq_refl no)) seen))

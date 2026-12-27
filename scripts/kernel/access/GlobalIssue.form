@@ -1,0 +1,41 @@
+import GlobalResident
+
+def gdiFix (raw : SpEval) (a : NList) : SpEval :=
+  fun (d : SpConfig) (t : MeTag) (z : NList) => raw d t a
+
+theorem gdiBytes (raw : SpEval) (c : SpConfig) (t : MeTag) : forall (a : NList),
+    Eq SpResult (siRaw (gdiFix raw a) c t a) (siRaw raw c t a) :=
+  siListInd (fun (a : NList) => Eq SpResult (siRaw (gdiFix raw a) c t a) (siRaw raw c t a))
+    (refl SpResult (siRaw raw c t nil))
+    (fun (x : Nat) (a : NList) (ih : Eq SpResult (siRaw (gdiFix raw a) c t a) (siRaw raw c t a)) =>
+      refl SpResult (raw c t (cons x a)))
+
+def gdiInd : forall (C : TmSlot -> Prop), C tmMiss -> (forall (a : SxAction), C (tmRun a)) -> (forall (t : MeTag), C (tmRaw t)) -> forall (s : TmSlot), C s := %rec
+
+theorem gdiSlot (p : SxPermit) (ip : SpMap) (raw : SpEval) (c : SpConfig) (i : Nat)
+    (stack : NList) (s : SpState) (u : SxSite) : forall (v : TmSlot),
+    Eq SpResult (trApply p ip (gdiFix raw (siBytes u)) c i stack s u v) (trApply p ip raw c i stack s u v) :=
+  gdiInd (fun (v : TmSlot) => Eq SpResult (trApply p ip (gdiFix raw (siBytes u)) c i stack s u v)
+      (trApply p ip raw c i stack s u v))
+    (refl SpResult (siRaw raw c me_Z nil))
+    (fun (a : SxAction) => refl SpResult (trApply p ip raw c i stack s u (tmRun a)))
+    (fun (t : MeTag) => gdiBytes raw c t (siBytes u))
+
+theorem gdOne (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) (h : GdLoaded b l c) :
+    Eq SpTick (gdMachine b l plan p raw irq env c) (trMachine b l plan p raw irq env c) :=
+  sxConfigInd (fun (d : SpConfig) => GdLoaded b l d ->
+      Eq SpTick (gdMachine b l plan p raw irq env d) (trMachine b l plan p raw irq env d))
+    (fun (i : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      let d := spconfig i stack s stop bad;
+      let a := siBytes (siCode l i);
+      let issue := gdIssue b l plan p raw irq env d;
+      let run := fun (r : SpResult) => spMachine (trFetch l plan)
+        (fun (x : SpConfig) (t : MeTag) (z : NList) => r) irq env d;
+      let apply := fun (e : SpEval) => trApply p (siIp b l) e d i stack s (siCode l i) (tmExpected (tmLookup plan i));
+      fun (loaded : GdLoaded b l d) =>
+        trans SpTick (issue (gdCurrent b l d i)) (issue a) (trMachine b l plan p raw irq env d)
+          (@eq_congr NList SpTick (gdCurrent b l d i) a issue
+            (@and_right (GdLoaded b l d) (GbFetch b l (gdRam d)) (gdResident b l d loaded) i))
+          (@eq_congr SpResult SpTick (apply (gdiFix raw a)) (apply raw) run
+            (gdiSlot p (siIp b l) raw d i stack s (siCode l i) (tmExpected (tmLookup plan i))))) c h

@@ -1,0 +1,41 @@
+import GuardOps
+import GlobalOperand
+
+def ghcSuccess (z y : SpResult) : Prop := Holds (gopOK z) -> Eq SpResult z y
+
+theorem ghcPick (r m w : SpMap) (k : Nat) (z y : SpResult) (h : ghcSuccess z y) (b : Bit) :
+    ghcSuccess (pick SpResult b z (loFail r m w k)) y :=
+  bitInd (fun (v : Bit) => ghcSuccess (pick SpResult v z (loFail r m w k)) y) h
+    (fun (bad : Holds no) => holds_no bad (Eq SpResult (loFail r m w k) y)) b
+
+def ghcOut (m w : SpMap) (k a n : Nat) (u : SxChange) : SpResult :=
+  spresult (spstate (goRegs u) (srStore m a n (goData u)) w) k (goDest u) (goTaken u) no no
+
+theorem ghcEnd (r m w : SpMap) (k a n : Nat) (resume : Bit) : forall (u : SxChange),
+    ghcSuccess (loEnd r m w k a n resume u) (ghcOut m w k a n u) :=
+  sfChangeInd (fun (u : SxChange) => ghcSuccess (loEnd r m w k a n resume u) (ghcOut m w k a n u))
+    (fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+      let z := spresult (spstate out (srStore m a n v) w) k d take no no;
+      ghcPick r m w k z z (fun (ok : Holds yes) => refl SpResult z) (andB (notB trap) resume))
+
+theorem ghcAction (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m w : SpMap) (x k : Nat) : forall (a : SxAction),
+    ghcSuccess (sxOn p ip c pc stack (spstate r m w) x k a)
+      (ghcOut m w k (sfBase a x r) (meWrite (sxTag a) k) (goParts x k (ip (succ pc)) r m a)) :=
+  sfActionInd (fun (a : SxAction) => ghcSuccess (sxOn p ip c pc stack (spstate r m w) x k a)
+      (ghcOut m w k (sfBase a x r) (meWrite (sxTag a) k) (goParts x k (ip (succ pc)) r m a)))
+    (fun (t : MeTag) (loc : SxAddr) (body : SxBody) =>
+      let a := loc x r;
+      let v := srLoad m a (meRead t k);
+      let u := body x k (ip (succ pc)) r v;
+      let n := meWrite t k;
+      let b := sxResume ip stack t v;
+      ghcPick r m w k (loEnd r m w k a n b u) (ghcOut m w k a n u)
+        (ghcEnd r m w k a n b u) (sxAllows p c a t k))
+
+theorem goCommitted (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m w : SpMap) (o : SoOp) (x k : Nat) :
+    Holds (gopOK (sxOn p ip c pc stack (spstate r m w) x k (sxDispatch o))) ->
+    Eq SpResult (sxOn p ip c pc stack (spstate r m w) x k (sxDispatch o))
+      (goResult o x k (ip (succ pc)) r m w) :=
+  ghcAction p ip c pc stack r m w x k (sxDispatch o)

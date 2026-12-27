@@ -1,0 +1,122 @@
+# The full imports exceed the module and term arenas. Copy the entire
+# declaration closure (not interfaces or opaque assumptions). The native
+# checker checks every retained body, and the binder checks agreement
+# between jobs, including the independently checked image and port. Work in a fresh dir.
+function fail(why) {
+    print "kernel application: " why > "/dev/stderr"
+    exit 1
+}
+function visit(mod,    f,line,rc,name,saw,word) {
+    if (status[mod]==2) return
+    if (status[mod]) fail("cyclic import " mod)
+    f=mod ".form"
+    status[mod]=1
+    while ((rc=(getline line < f))>0) {
+        if (line ~ /^import [A-Za-z][A-Za-z0-9_]*$/) {
+            if (name) fail("late import in " mod)
+            visit(substr(line,8))
+            continue
+        }
+        if (line ~ /^(theorem|def) [A-Za-z][A-Za-z0-9_]*([ \t]|$)/) {
+            split(line,word," ")
+            name=word[2]
+            if (name!~/^[A-Za-z][A-Za-z0-9_]*$/ || name in body) fail("invalid or duplicate name " name)
+            order[++count]=name
+        } else if (line!~/^($|[ #\t])/) fail("unexpected line in " mod)
+        if (name) {
+            if (line ~ /%(type|ctor|rec)/) need[name]=1
+            body[name]=body[name] line "\n"
+        } else if (line !~ /^[ \t]*(#|$)/) fail("missing owner in " mod)
+    }
+    close(f)
+    if (rc<0) fail("unreadable " f)
+    status[mod]=2
+}
+BEGIN {
+    if (root=="physical") {
+        visit("InstalledPure")
+        slice="BareSlice"
+        c=split(required,want," ")
+        if (!c) fail("no requirements")
+        for (j=1;j<=c;j++) need[want[j]]=1
+    } else if (root=="syntax") {
+        visit("ApplySyntax")
+        slice="SyntaxSlice"
+        need["admittedSyntax"]=1
+    } else if (root=="atlas" || root=="bytes") {
+        if (root=="atlas") {
+            visit("InstalledWindows")
+            slice="AtlasSlice"
+        } else {
+            visit("InstalledBytes")
+            slice="BytesSlice"
+        }
+        c=split(required,want," ")
+        if (!c) fail("missing window requirements")
+        for (j=1;j<=c;j++) need[want[j]]=1
+    } else if (root=="provider") {
+        if (id!~/^(0|[1-9][0-9]*)$/) fail("provider name")
+        visit("Evidence" id)
+        slice="Evidence" id "Part"
+        c=split(required,want," ")
+        if (!c) fail("no requirements")
+        for (j=1;j<=c;j++) need[want[j]]=1
+    } else if (root=="reset") {
+        visit("ApplyReset")
+        slice="TableSlice"
+        need["installedTables"]=need["rxExecutable"]=1
+        need["rzEdge20"]=need["rzEdge22"]=need["rzEdge24"]=need["rzEdge26"]=1
+        need["rzEdge32"]=need["rzEdge40"]=need["rzEdge84"]=1
+    } else if (root=="kernel" || root=="start" || root=="dispatch" || root=="range" || root=="whole") {
+        if (root=="kernel") {
+            visit("InstalledKernel")
+            slice="BodySlice"
+        } else if (root=="start") {
+            visit("InstalledEntry")
+            slice="StartSlice"
+        } else if (root=="dispatch") {
+            visit("InstalledDispatch")
+            slice="DispatchSlice"
+        } else if (root=="range") {
+            visit("InstalledLimit")
+            slice="LimitSlice"
+        } else {
+            visit("ApplyOS")
+            slice="WholeSlice"
+        }
+        c=split(required,want," ")
+        if (!c) fail("no kernel requirements")
+        for (j=1;j<=c;j++) need[want[j]]=1
+    } else if (!root) {
+        visit("Apply")
+        slice="KernelSlice"
+        need["installedImage"]=1
+    } else fail("unknown root")
+    if (root!="atlas" && root!="bytes" && root!="dispatch" && root!="range" && root!="whole" && root!="provider" && root!="syntax" && root!="physical") need["geHeaders"]=need["geMagic"]=1
+    # Globals only refer to earlier globals. Exact-token selection may
+    # over-retain a name also used as a binder, but never drops a proof.
+    for (i=count;i>0;i--) {
+        name=order[i]
+        if (name in need) {
+            text=body[name]
+            gsub(/#[^\n]*/,"",text)
+            n=split(text,ids,/[^A-Za-z0-9_]+/)
+            for (j=1;j<=n;j++) if (ids[j] in body) need[ids[j]]=1
+        }
+    }
+    for (name in need) if (!(name in body)) fail("missing " name)
+    for (i=1;i<=count;i++) {
+        name=order[i]
+        if (!(name in need)) continue
+        if (!file || size+length(body[name])>52000) {
+            if (file) close(file)
+            mod=slice (++page)
+            file=mod ".form"
+            print "import " mod
+            size=0
+        }
+        printf "%s",body[name] > file
+        size+=length(body[name])
+    }
+    close(file)
+}

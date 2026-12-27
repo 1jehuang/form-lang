@@ -1,0 +1,42 @@
+import EntryReady
+import EntryTransport
+import EntryBytes
+
+# Inspect the memory after the hardware push, not a pre-CALL snapshot.
+def ehPushed (m : SpMap) : SpMap := srStore (ehRam m) (alLit 0x1c5ff8) eight (alLit 0x10020b)
+
+def EhGate (m : SpMap) (i : Nat) : Prop :=
+  And (Lt (erCode i) (alLit 0x100430))
+    (forall (j : Nat), Lt j ib10 -> Eq Nat (ehPushed m (add (erBase i) j))
+      (erGate (enTss m) (erBase i) (erCode i) (add (erBase i) j)))
+
+def EhVisible (m : SpMap) : Prop := And (RxContents (ehPushed m))
+  (And (Eq Nat (srLoad (ehPushed m) (alLit 0x1c5ff8) eight) (alLit 0x10020b))
+    (forall (i : Nat), Lt i erN -> EhGate m i))
+
+theorem ehByte (m : SpMap) (t : Nat) (lo : Le (alLit 0x17d000) t) (hi : Lt t (alLit 0x186000)) :
+    Eq Nat (ehPushed m t) (m t) :=
+  let ok := @and_intro (Le (alLit 0x17d000) t) (Lt t (alLit 0x186000)) lo hi;
+  let a := alLit 0x17c280;
+  let b := alLit 0x17d000;
+  let h := gjcGap (alBits 0x17c280) (alBits 0x17d000) (alBits 0xd80) a b (eq_refl a) (eq_refl b) decide;
+  @eq_trans Nat (ehPushed m t) (ehRam m t) (m t) (enHigh (ehRam m) t ok)
+    (@eq_trans Nat (ehRam m t) (enTss m t) (m t) (exFrame (enTss m) t (le_trans a b t h lo)) (enLow m t ok))
+
+theorem ehGate (m : SpMap) (i : Nat) (h : Lt i erN) : EhGate m i :=
+  let a := erBase i;
+  let x := enTss m;
+  @and_intro (Lt (erCode i) (alLit 0x100430))
+    (forall (j : Nat), Lt j ib10 -> Eq Nat (ehPushed m (add a j)) (erGate x a (erCode i) (add a j)))
+    (erTarget i h) (fun (j : Nat) (ok : Lt j ib10) =>
+      let t := add a j;
+      let lo := le_trans erIdt a t (le_add_r erIdt (mul i ib10)) (le_add_r a j);
+      let hi := le_trans (succ t) (add a ib10) (alLit 0x17c280) (add_le_add_l (succ j) ib10 a ok) (erFrame i h);
+      @eq_trans Nat (ehPushed m t) (ehRam m t) (erGate x a (erCode i) t)
+        (enIdt (ehRam m) t lo hi) (exWritten x i j h ok))
+
+theorem ehReturn (m : SpMap) : Eq Nat (srLoad (ehPushed m) (alLit 0x1c5ff8) eight) (alLit 0x10020b) :=
+  brRead (ehRam m) (alLit 0x1c5ff8) (alLit 0x10020b) (gufWidth (mul eight eight) (alBits 0x10020b) (eq_refl nz))
+
+theorem ehVisible (m : SpMap) (orig : RxContents m) : EhVisible m :=
+  and_intro (etContents m (ehPushed m) (ehByte m) orig) (and_intro (ehReturn m) (ehGate m))

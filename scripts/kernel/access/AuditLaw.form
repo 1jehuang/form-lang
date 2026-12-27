@@ -1,0 +1,49 @@
+import AuditOutcome
+import AuditTwin
+import GlobalBase
+import WalkResident
+
+# A horizon either agrees with execution without permission checks, or
+# the checked run has faulted at the earliest disallowed access. Both
+# alternatives retain the pre-state and the actual attempted addresses.
+def GvLaw (v : LoView) (root : GxPublic Nat) (p : SxPermit) (s t : SpStep) (probe : GvProbe)
+    (c : SpConfig) : Prop :=
+  forall (n : Nat), And (GvEither s t (gvTest p probe) c n) (GvOutcome v root p s t probe c n)
+
+theorem gvLaw (l : SiImage) (plan : LrActions) (tm : TmMatch l plan) (v : LoView) (root : GxPublic Nat)
+    (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt) (c : SpConfig) (init : GdLoaded gePC l c) :
+    (let p := gmNow gePC l v (gmSelect v root);
+    GvLaw v root p (gkStream gePC l plan p device enable send) (gkStream gePC l plan gvAll device enable send)
+      (gvInspect (siCode l) device (gxPublic Bit enable) send) c) :=
+  let get := gmSelect v root;
+  let p := gmNow gePC l v get;
+  let irq := gxPublic Bit enable;
+  let s := gkStream gePC l plan p device enable send;
+  let t := gkStream gePC l plan gvAll device enable send;
+  let probe := gvInspect (siCode l) device irq send;
+  fun (n : Nat) =>
+    let h := gvHorizon gePC l plan tm p device irq send (gmText gePC l v get) c init n;
+    @and_intro (GvEither s t (gvTest p probe) c n) (GvOutcome v root p s t probe c n)
+      h (gvOutcome gePC l v root s t probe c n h)
+
+def GvLook (v : LoView) (p : SxPermit) (s : SpStep) (probe : GvProbe) (c d : SpConfig) : Prop :=
+  And (forall (n : Nat), LoVisible v (spRun s n c) (spRun s n d))
+    (forall (i : Nat), let x := gvAfter s c i; let y := gvAfter s d i;
+      And (Eq GvAsk (probe x) (probe y)) (Eq Bit (gvTest p probe x) (gvTest p probe y)))
+
+theorem gvLook (l : SiImage) (plan : LrActions) (tm : TmMatch l plan) (v : LoView) (root : GxPublic Nat)
+    (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt) (c d : SpConfig)
+    (left : GdLoaded gePC l c) (right : GdLoaded gePC l d) (low : LoCfg v c d) :
+    (let p := gmNow gePC l v (gmSelect v root);
+    GvLook v p (gkStream gePC l plan p device enable send) (gvInspect (siCode l) device (gxPublic Bit enable) send) c d) :=
+  let get := gmSelect v root;
+  let p := gmNow gePC l v get;
+  let s := gkStream gePC l plan p device enable send;
+  let probe := gvInspect (siCode l) device (gxPublic Bit enable) send;
+  let gate := gmGate gePC l v root;
+  let vis := gprCompare gePC l plan tm v p device enable send (gmText gePC l v get) gate
+    (gmObserve gePC l v get) c d left right low;
+  let same := forall (i : Nat), let x := gvAfter s c i; let y := gvAfter s d i;
+    And (Eq GvAsk (probe x) (probe y)) (Eq Bit (gvTest p probe x) (gvTest p probe y));
+  @and_intro (forall (n : Nat), LoVisible v (spRun s n c) (spRun s n d)) same vis
+    (gvTwin v p gate (siCode l) device enable send s c d vis)

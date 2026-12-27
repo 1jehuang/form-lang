@@ -1,0 +1,67 @@
+import InstalledDecoder
+import PureExtent
+import PureWhole
+import ScopeResume
+
+# Execution can use this fetch instead of ANY linked program or frame map.
+# gdRam reads the evolving memory of this configuration, not the initial
+# image. The decoder and two lengths are constants of the admitted OS.
+def vrImage (b : Nat) (m : SpMap) : SeImage :=
+  vpRead vrDecode dcPhysical m vrCount vrPorts zero b
+def vrFetch : DdFetch := fun (b : Nat) (c : SpConfig) => seLink b (vrImage b (gdRam c))
+
+def VrLoaded (i : SeImage) : Prop := forall (b : Nat) (m : SpMap),
+  GbAt b (seText i) m -> Eq SeImage (vrImage b m) i
+
+theorem vrLoads (i : SeImage) (read : VrLoaded i) : DdLoads vrFetch i :=
+  fun (b : Nat) (c : SpConfig) (h : GdLoaded b (seLink b i) c) =>
+    congr SeImage SiImage (seLink b) (vrImage b (gdRam c)) i
+      (read b (gdRam c) (@eq_subst NList (siText (seLink b i)) (seText i)
+        (fun (a : NList) => GbAt b a (gdRam c)) (seLinkedText b i) h))
+
+def VrBoot (s : Slab) (i : SeImage) : Prop := forall (r m w : SpMap),
+  let c := geStart geH geB (slabText s) geR geD r m w;
+  let l := seLink gePC i;
+  And (GdLoaded gePC l c) (Eq SiImage (vrFetch gePC c) l)
+
+def VrAccess (l : SiImage) (plan : LrActions) : Prop :=
+  And (VsRuntime vrFetch gePC l plan) (VsResume vrFetch gePC l plan)
+
+def VrInstalled (s : Slab) : Prop :=
+  let i := slabEmit (slabPlan s) (slabFields s);
+  let plan := lrActions (slabPlan s);
+  And (VrLoaded i) (And (VrBoot s i) (And (forall (v : LoView), DdRuns vrFetch i plan v)
+    (VrAccess (seLink gePC i) plan)))
+
+theorem vrRead (s : Slab) (layout : VrExtent s)
+    (i : SeImage) (image : Eq SeImage i (slabImage s)) (good : DcSpan dcDecode i) : VrLoaded i :=
+  let piece := fun (j : SeImage) => VpPiece vrDecode j vrCount
+    (vpMark vrPorts zero zero) (vpMark zero vrLast zero);
+  let parse := @eq_symm SeImage i (slabImage s) image piece layout;
+  fun (b : Nat) (m : SpMap) (loaded : GbAt b (seText i) m) =>
+    vpWhole vrDecode dcPhysical i vrCount vrPorts vrLast parse good m b loaded
+
+theorem installedPure (s : Slab) (port : GePort s) (layout : VrExtent s) : VrInstalled s :=
+  let q := slabPlan s;
+  let plan := lrActions q;
+  let i := slabEmit q (slabFields s);
+  let l := seLink gePC i;
+  let code := slabText s;
+  let run := forall (v : LoView), DdRuns vrFetch i plan v;
+  let runs := And run (VrAccess l plan);
+  port (VrInstalled s) (fun (k n : Nat) (done : SlabDone s k n) (size : Eq Nat n geTextSize)
+      (entry : GuFront (slabImage s)) => geBasis done (VrInstalled s)
+    (fun (image : Eq SeImage i (slabImage s)) (bytes : Eq NList (siText l) code)
+        (tm : TmMatch l plan) (len : Eq Nat (siLength code) n) =>
+      let read := vrRead s layout i image (ddPlan q (slabFields s));
+      let dec := vrLoads i read;
+      let law := vsRuntime vrFetch i dec gePC plan tm;
+      @and_intro (VrLoaded i) (And (VrBoot s i) runs) read
+        (@and_intro (VrBoot s i) runs
+          (fun (r m w : SpMap) =>
+            let c := geStart geH geB code geR geD r m w;
+            let init := geLoaded geH geB code geR geD l bytes r m w;
+            @and_intro (GdLoaded gePC l c) (Eq SiImage (vrFetch gePC c) l) init (dec gePC c init))
+          (@and_intro run (VrAccess l plan) (ddRoutes vrFetch i dec plan tm)
+            (@and_intro (VsRuntime vrFetch gePC l plan) (VsResume vrFetch gePC l plan) law
+              (vsResume vrFetch i dec gePC plan tm law))))))

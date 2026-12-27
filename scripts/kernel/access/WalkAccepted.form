@@ -1,0 +1,36 @@
+import GlobalWalk
+
+def gmaPass (mem : AvMem) (w : Bit) (s : Nat) : Prop :=
+  let x := mem s zero;
+  Holds (apCases s x zero (ayFlag w x) (ayFlag w x))
+
+theorem gmaRead (mem : AvMem) (w : Bit) (s : Nat) (P : Prop)
+    (k : Le gjHigh s -> Le asPage (mem s zero) -> Holds (ayFlag w (mem s zero)) -> P) : gmaPass mem w s -> P :=
+  let x := mem s zero;
+  let m := beq (swAnd x (alLit 0x100)) zero;
+  let b := avTest x (alLit 0x1000);
+  let r := ayFlag w x;
+  axReject (avTest s gjHigh) (pick Bit b (pick Bit m no no) r) P
+    (fun (e : Eq Bit (avTest s gjHigh) no) (h : Holds (pick Bit b (pick Bit m no no) r)) =>
+      axReject b r P (fun (f : Eq Bit b no) => k (axLe s gjHigh e)
+        (alPage (fun (n : Nat) => Le n x) (axLe x (alLit 0x1000) f)))
+        (bitInd (fun (i : Bit) => Holds (pick Bit b (pick Bit i no no) r) -> Holds (pick Bit b no r))
+          (fun (u : Holds (pick Bit b no r)) => u) (fun (u : Holds (pick Bit b no r)) => u) m h))
+
+theorem gmaSlot (mem : AvMem) (w : Bit) (s : Nat) : gmaPass mem w (gmFilter mem s) -> GmUsable w s (mem s zero) :=
+  let x := mem s zero;
+  bitInd (fun (i : Bit) => gmaPass mem w (pick Nat i s zero) -> And (Le gjHigh s)
+    (And (Le asPage x) (And (Holds i) (Holds (ayFlag w x)))))
+    (gmaRead mem w s (And (Le gjHigh s) (And (Le asPage x) (And (Holds yes) (Holds (ayFlag w x)))))
+      (fun (a : Le gjHigh s) (b : Le asPage x) (c : Holds (ayFlag w x)) =>
+        @and_intro (Le gjHigh s) (And (Le asPage x) (And (Holds yes) (Holds (ayFlag w x)))) a
+          (@and_intro (Le asPage x) (And (Holds yes) (Holds (ayFlag w x))) b
+            (@and_intro (Holds yes) (Holds (ayFlag w x)) (@eq_refl Bit yes) c))))
+    (fun (h : gmaPass mem w zero) => holds_no h (And (Le gjHigh s) (And (Le asPage x) (And (Holds no) (Holds (ayFlag w x))))))
+    (gmKeep x)
+
+theorem gmAccepted (root : Nat) (mem : AvMem) (w : Bit) (p : Nat)
+    (grant : Holds (apGrant (gmQuery root mem) w p)) :
+    (let s := awNoCreate root mem p; GmUsable w s (mem s zero)) :=
+  awSlotExact root mem p (fun (s : Nat) => GmUsable w s (mem s zero))
+    (gmaSlot mem w (awSlot root mem p zero) grant)

@@ -1,0 +1,42 @@
+import GlobalBus
+
+theorem gxPublicEq (T : Type) (v : LoView) (f : GxPublic T) (c d : SpConfig) (rel : LoCfg v c d) :
+    Eq T (gxPublic T f c) (gxPublic T f d) :=
+  let P := fun (x y : SpConfig) => Eq T (gxPublic T f x) (gxPublic T f y);
+  rel P (fun (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit) (h : LoState v s u) =>
+    h (fun (x y : SpState) => P (spconfig pc stack x stop bad) (spconfig pc stack y stop bad))
+      (fun (r m n w : SpMap) (mem : LoMem v m n) => fun (Q : T -> Prop) (q : Q (f pc stack r w)) => q))
+
+theorem girDeliver (v : LoView) (t : MeTag) (a ret : NList) (x y : SpResult) (h : LoResult v x y) :
+    LoTick v (gxDeliver t a ret x) (gxDeliver t a ret y) :=
+  h (fun (i j : SpResult) => LoTick v (gxDeliver t a ret i) (gxDeliver t a ret j))
+    (fun (s u : SpState) (k dest : Nat) (take fault retry : Bit) (st : LoState v s u) =>
+      loEdge v yes t a k (spconfig dest ret s fault fault) (spconfig dest ret u fault fault)
+        (loCfg v dest ret s u fault fault st))
+
+def girRun (p : SxPermit) (c : SpConfig) (r m w : SpMap) : GxEvent -> SpTick :=
+  gxEventRec (fun (e : GxEvent) => SpTick) (fun (t : MeTag) (a ret : NList) (o : GxOp) =>
+    gxDeliver t a ret (gxUse p c r m w t o))
+
+def girInd : forall (P : GxEvent -> Prop),
+  (forall (t : MeTag) (a stack : NList) (o : GxOp), P (gxEvent t a stack o)) -> forall (e : GxEvent), P e := %rec
+
+theorem gxLowIrq (v : LoView) (p : SxPermit) (gate : LoGate v p) (read : LoRead v p)
+    (low : forall (c d : SpConfig) (rel : LoCfg v c d) (r m n w : SpMap) (mem : LoMem v m n)
+      (t : MeTag) (o : GxOp), LoResult v (gxUse p c r m w t o) (gxUse p d r n w t o))
+    (enabled : GxPublic Bit) (send : GxInterrupt) : LoIrq v (gxPublic Bit enabled) (gxEnv p send) :=
+  fun (c d : SpConfig) (rel : LoCfg v c d) =>
+  let irq := gxPublic Bit enabled;
+  let P := fun (x y : SpConfig) => LoTick v (gxEnv p send x) (gxEnv p send y);
+  fun (R : Prop) (k : Eq Bit (irq c) (irq d) -> (Holds (irq c) -> P c d) -> R) =>
+  k (gxPublicEq Bit v enabled c d rel) (fun (on : Holds (irq c)) =>
+    rel P (fun (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit) (h : LoState v s u) =>
+      let cfg := fun (x : SpState) => spconfig pc stack x stop bad;
+      h (fun (x y : SpState) => P (cfg x) (cfg y)) (fun (r m n w : SpMap) (mem : LoMem v m n) =>
+        let x := cfg (spstate r m w);
+        let y := cfg (spstate r n w);
+        let xy := loCfg v pc stack (spstate r m w) (spstate r n w) stop bad (loState v r m n w mem);
+        girInd (fun (e : GxEvent) => LoTick v (girRun p x r m w e) (girRun p y r n w e))
+          (fun (t : MeTag) (a ret : NList) (o : GxOp) =>
+            girDeliver v t a ret (gxUse p x r m w t o) (gxUse p y r n w t o) (low x y xy r m n w mem t o))
+          (send pc stack r w))))

@@ -1,0 +1,87 @@
+import GlobalWalk
+
+def gmrRel (f : AvMem) (x y : Nat) : Prop := Le gjHigh x -> (Eq Nat (f x zero) zero -> Falsity) -> Eq Nat x y
+
+theorem gmrId (f : AvMem) (x : Nat) : gmrRel f x x :=
+  fun (ok : Le gjHigh x) (seen : Eq Nat (f x zero) zero -> Falsity) => eq_refl x
+
+theorem gmrPick (f : AvMem) (x y u w : Nat) (h : gmrRel f x u) (k : gmrRel f y w) :
+    forall (b : Bit), gmrRel f (pick Nat b x y) (pick Nat b u w) :=
+  bitInd (fun (b : Bit) => gmrRel f (pick Nat b x y) (pick Nat b u w)) h k
+
+theorem gmrLeft (f : AvMem) (x y z : Nat) (h : gmrRel f x z) (k : gmrRel f y z) :
+    forall (b : Bit), gmrRel f (pick Nat b x y) z :=
+  bitInd (fun (b : Bit) => gmrRel f (pick Nat b x y) z) h k
+
+theorem gmrLow (f : AvMem) (x y : Nat) (hlo : Le x (alLit 0x27)) : gmrRel f x y :=
+  fun (ok : Le gjHigh x) (seen : Eq Nat (f x zero) zero -> Falsity) =>
+    lt_irrefl (alLit 0x27) (Eq Nat x y) (le_trans (succ (alLit 0x27)) gjHigh (alLit 0x27) decide (le_trans gjHigh x (alLit 0x27) ok hlo))
+
+theorem gmrHidden (f : AvMem) (p a s r t u w z : Nat) (hlo : Le s (alLit 0x27)) (miss : Eq Nat (f t zero) zero) :
+    gmrRel f (awDecision alLit p a s r t zero u w) z :=
+  let leaf := fun (ok : Le gjHigh t) (seen : Eq Nat (f t zero) zero -> Falsity) => seen miss (Eq Nat t z);
+  gmrLeft f (pick Nat (beq s (alLit 0xc)) (awLeaf alLit r t zero) s) zero z
+    (gmrLeft f (awLeaf alLit r t zero) s z (gmrLeft f t t z leaf leaf (beq r zero)) (gmrLow f s z hlo) (beq s (alLit 0xc)))
+    (gmrLow f zero z decide) (avTest a gjPages)
+
+theorem gmrBoth (f : AvMem) (p a s r t x u w i j : Nat) (h : gmrRel f u i) (k : gmrRel f w j) :
+    gmrRel f (awDecision alLit p a s r t x u w) (awDecision alLit p a s r t x i j) :=
+  let b := beq (swRight p s) zero;
+  let c := beq (swAnd x (alLit 0x7)) (alLit 0x7);
+  let d := beq (swAnd x (alLit 0x8000000000000081)) (alLit 0x1);
+  let e := beq x zero;
+  let l := beq s (alLit 0xc);
+  let leaf := awLeaf alLit r t x;
+  let y := pick Nat b w zero;
+  let z := pick Nat b j zero;
+  let q := pick Nat c u y;
+  let v := pick Nat c i z;
+  let m := pick Nat d q zero;
+  let n := pick Nat d v zero;
+  let g := pick Nat e s m;
+  let o := pick Nat e s n;
+  let hz := gmrId f zero;
+  gmrPick f (pick Nat l leaf g) zero (pick Nat l leaf o) zero
+    (gmrPick f leaf g leaf o (gmrId f leaf)
+      (gmrPick f s m s n (gmrId f s)
+        (gmrPick f q zero v zero (gmrPick f u y i z h (gmrPick f w zero j zero k hz b) c) hz d) e) l) hz (avTest a gjPages)
+
+theorem gmrGate (f : AvMem) (p a s r t x : Nat) (u w : Nat -> Nat) (i j : Nat)
+    (hlo : Le s (alLit 0x27)) (h : gmrRel f (u x) i) (k : gmrRel f (w x) j) :
+    forall (b : Bit), Eq Nat (f t zero) (pick Nat b x zero) ->
+      gmrRel f (awDecision alLit p a s r t (pick Nat b x zero) (u (pick Nat b x zero)) (w (pick Nat b x zero)))
+        (awDecision alLit p a s r t x i j) :=
+  let z := awDecision alLit p a s r t x i j;
+  let goal := fun (y : Nat) => Eq Nat (f t zero) y -> gmrRel f (awDecision alLit p a s r t y (u y) (w y)) z;
+  bitInd (fun (b : Bit) => goal (pick Nat b x zero))
+    (fun (hit : Eq Nat (f t zero) x) => gmrBoth f p a s r t x (u x) (w x) i j h k)
+    (gmrHidden f p a s r t (u zero) (w zero) z hlo)
+
+theorem gmrPeek (v : LoView) (m : SpMap) (t : Nat) :
+    Eq Nat (gmPeek v m t zero) (pick Nat (lguardSpan v (add t zero) eight) (gmRead m t zero) zero) :=
+  eq_refl (gmPeek v m t zero)
+
+theorem gmrSpec (v : LoView) (m : SpMap) (p : Nat) : forall (n a s r : Nat), Le s (alLit 0x27) ->
+    gmrRel (gmPeek v m) (awSpec alLit (gmPeek v m) p n a s r) (awSpec alLit (gmRead m) p n a s r) :=
+  let f := gmPeek v m;
+  let g := gmRead m;
+  let goal := fun (n : Nat) => forall (a s r : Nat), Le s (alLit 0x27) ->
+    gmrRel f (awSpec alLit f p n a s r) (awSpec alLit g p n a s r);
+  natInd goal (fun (a s r : Nat) (hlo : Le s (alLit 0x27)) => gmrId f zero)
+    (fun (n : Nat) (ih : goal n) (a s r : Nat) (hlo : Le s (alLit 0x27)) =>
+      let t := awAddr alLit p a s;
+      let x := g t zero;
+      let d := natSub s (alLit 0x9);
+      let bound := le_trans d s (alLit 0x27) (sub_le (alLit 0x9) s) hlo;
+      let child := fun (q y : Nat) => awSpec alLit f p n (awFrame alLit y) d q;
+      let frame := awFrame alLit x;
+      let next := awSpec alLit g p n frame d;
+      let lim := alLit 0x1;
+      gmrGate f p a s r t x (child r) (child lim) (next r) (next lim) hlo
+        (ih frame d r bound) (ih frame d lim bound) (lguardSpan v (add t zero) eight) (gmrPeek v m t))
+
+theorem gmRecover (v : LoView) (m : SpMap) (root p : Nat)
+    (ok : Le gjHigh (awNoCreate root (gmPeek v m) p))
+    (seen : Eq Nat (gmPeek v m (awNoCreate root (gmPeek v m) p) zero) zero -> Falsity) :
+    Eq Nat (awNoCreate root (gmPeek v m) p) (awNoCreate root (gmRead m) p) :=
+  gmrSpec v m p four (awFrame alLit root) (alLit 0x27) zero (le_refl (alLit 0x27)) ok seen

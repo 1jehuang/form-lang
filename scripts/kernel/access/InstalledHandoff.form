@@ -1,0 +1,97 @@
+import InstalledEntry
+import InstalledDispatch
+import WindowSpill
+import WindowLow
+import WindowResident
+import WindowResume
+
+# The initial RAM argument includes the ELF, not just the text. After
+# CALL, execute the compiler's own PUSH/MOV/SUB and incoming argument
+# save on the continuation of that same execution, with its return word.
+def wkRam (u m : SpMap) : SpMap := wkSaved u (ehPushed (rxTables m))
+def wkLive (u d m : SpMap) : SpConfig :=
+  eoCfg (add (alLit 0x3dd) ib04) (cons ib7d nil) (wkF u) (wkRam u m) d
+
+def WkProtected (u m : SpMap) : Prop :=
+  And (RxContents (wkRam u m))
+    (And (Eq Nat (srLoad (wkRam u m) (alLit 0x1c5ff8) eight) (alLit 0x10020b))
+      (And (forall (t : Nat), Lt t (alLit 0x1c5fe8) -> Eq Nat (wkRam u m t) (ehPushed (rxTables m) t))
+           (forall (t : Nat), Le (alLit 0x1c5ff8) t -> Eq Nat (wkRam u m t) (ehPushed (rxTables m) t))))
+
+theorem wkPreserve (u m : SpMap) (visible : EhVisible (rxTables m)) : WkProtected u m :=
+  let x := rxTables m;
+  let y := ehPushed x;
+  let ret := alLit 0x1c5ff8;
+  let saved := RxContents y;
+  let alive := Eq Nat (srLoad y ret eight) (alLit 0x10020b);
+  let tables := @and_left saved (And alive (forall (i : Nat), Lt i erN -> EhGate x i)) visible;
+  and_intro (wnTables u y tables) (and_intro
+    (trans Nat (srLoad (wkRam u m) ret eight) (srLoad y ret eight) (alLit 0x10020b)
+      (wnCaller u y) (ehReturn x)) (and_intro (wnProtect u y) (wnAfter u y)))
+
+def WkSeen (u d m w : SpMap) : Prop :=
+  And (WkProtected u m) (And (EhFields u d w) (And (EhVisible (rxTables m))
+    (And (Eq Nat (wkF u seven) (alLit 0x1c5f40)) (And (Eq Nat (wkF u eight) (alLit 0x1c5ff0))
+    (And (Eq Nat (wkF u four) (eeLow (w two)))
+         (Eq Nat (srLoad (wkRam u m) (alLit 0x1c5fe8) eight) (eeLow (w two))))))))
+
+theorem wkSeen (u d m w : SpMap) (fields : EhFields u d w) (visible : EhVisible (rxTables m)) :
+    WkSeen u d m w :=
+  let control := And (Eq Nat (d four) (alLit 0x17d000)) (And (Eq Nat (d five) (alLit 0x630)) (Eq Nat (d seven) eight));
+  let bx := eeLow (w two);
+  let word := Eq Nat (u four) bx;
+  let same := @and_left word control (@and_right (Eq Nat (u seven) (alLit 0x1c6000)) (And word control) fields);
+  let fits := symm Nat (u four) bx same (fun (n : Nat) => Lt n swBase) (wkLow (w two));
+  let read := wkSavedWord u (ehPushed (rxTables m)) fits;
+  and_intro (wkPreserve u m visible) (and_intro fields (and_intro visible (and_intro (wkSp u) (and_intro (wkBp u)
+    (and_intro (trans Nat (wkF u four) (u four) bx (wkArg u) same)
+      (trans Nat (srLoad (wkRam u m) (alLit 0x1c5fe8) eight) (u four) bx read same))))))
+
+def WkFlow (l : SiImage) (plan : LrActions) (root : GxPublic Nat) (other : GxDevice)
+    (send : GxInterrupt) (r m w : SpMap) : Prop :=
+  forall (G : Prop), (forall (u d : SpMap),
+    RxIssued l plan root (eeReset other) send (guConfig zero r m w) (wkLive u d m) ->
+    WkSeen u d m w -> G) -> G
+
+theorem wkGo (l : SiImage) (plan : LrActions) (tm : TmMatch l plan) (root : GxPublic Nat)
+    (other : GxDevice) (send : GxInterrupt) (r m w : SpMap)
+    (ok : EiAllow (guPermit l root)) (init : GdLoaded gePC l (guConfig zero r m w))
+    (entry : EfCall l plan root other send r m w)
+    (block : WbCode (rzRun l (guPermit l root) (eeReset other) send) (guPermit l root) (siIp gePC l)) :
+    WkFlow l plan root other send r m w :=
+  let p := guPermit l root;
+  let s := rzRun l p (eeReset other) send;
+  let c := guConfig zero r m w;
+  let ip := siIp gePC l;
+  let code := @and_left (WdCode s p ip) (And (WzLaw s p ip) (WbLaw s p ip)) block;
+  let steps := @and_left (WdBoot s p ip) (And (WdOk s p ip) (WdPages s p ip)) code;
+  fun (G : Prop) (take : forall (u d : SpMap), RxIssued l plan root (eeReset other) send c (wkLive u d m) ->
+        WkSeen u d m w -> G) =>
+    entry G (fun (u d : SpMap) (h : RxIssued l plan root (eeReset other) send c (efAt u d m))
+        (f : EhFields u d w) (v : EhVisible (rxTables m)) =>
+      let run := wkSteps s p ip ok steps (cons ib7d nil) u (ehPushed (rxTables m)) d;
+      take u d (wkAppend l plan tm root (eeReset other) send c (efAt u d m) init (wkLive u d m) h run (eq_refl no))
+        (wkSeen u d m w f v))
+
+def WkBegan (s : Slab) : Prop :=
+  let q := slabPlan s;
+  let l := seLink gePC (wdImage s);
+  forall (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap),
+    WkFlow l (lrActions q) root other send r (geMap geH geB (slabText s) geR geD m) w
+
+theorem installedHandoff (s : Slab) (port : GePort s) (entry : EfStarted s) (sites : WdInstalled s) : WkBegan s :=
+  let q := slabPlan s;
+  let code := slabText s;
+  let i := wdImage s;
+  let l := seLink gePC i;
+  let G := WkBegan s;
+  let all := @and_right (WdStarts i) (forall (p : SxPermit) (dev : GxDevice) (send : GxInterrupt),
+      WbCode (rzRun l p dev send) p (siIp gePC l)) (@and_right (DdInstalled s) (WdWindows s) sites);
+  port G (fun (k n : Nat) (done : SlabDone s k n) (extent : Eq Nat n geTextSize) (front : GuFront (slabImage s)) =>
+    geBasis done G (fun (same : Eq SeImage i (slabImage s)) (bytes : Eq NList (siText l) code)
+        (tm : TmMatch l (lrActions q)) (len : Eq Nat (siLength code) n) =>
+      let total := trans Nat (siLength code) n geTextSize len extent;
+      fun (root : GxPublic Nat) (other : GxDevice) (send : GxInterrupt) (r m w : SpMap) =>
+        wkGo l (lrActions q) tm root other send r (geMap geH geB code geR geD m) w
+          (eiPermissions l code bytes total root) (geLoaded geH geB code geR geD l bytes r m w)
+          (entry root other send r m w) (all (guPermit l root) (eeReset other) send)))

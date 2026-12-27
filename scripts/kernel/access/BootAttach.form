@@ -1,0 +1,37 @@
+import BootProgram
+import ResetLayout
+import SystemAssembly
+
+def GuHead (i : SeImage) (z : GuOp) (pc : Nat) : Prop :=
+  forall (base : Nat) (tail : SeImage), Eq SxSite (siCode (seLink base (seAppend i tail)) pc) (guSlot z)
+
+theorem guAttach (x y : SeImage) (z : GuOp) (pc : Nat) (h : GuHead x z pc) : GuHead (seAppend x y) z pc :=
+  fun (base : Nat) (tail : SeImage) => lcImageAssoc y tail x
+    (fun (i : SeImage) => Eq SxSite (siCode (seLink base i) pc) (guSlot z)) (h base (seAppend y tail))
+
+theorem guSingle (x : SeImage) (z : GuOp) (pc : Nat) (h : GuHead x z pc) (base : Nat) :
+    Eq SxSite (siCode (seLink base x) pc) (guSlot z) :=
+  lcImageNil x (fun (i : SeImage) => Eq SxSite (siCode (seLink base i) pc) (guSlot z)) (h base seEnd)
+
+theorem guPair (x y : Slab) (z : GuOp) (pc : Nat) (h : GuHead (slabImage x) z pc) :
+    GuHead (slabImage (slabPair x y)) z pc :=
+  guAttach (slabImage x) (slabImage y) z pc h
+
+# A capability for a complete entry prefix, valid under arbitrary linking
+# base and suffix. Appending any other module preserves it.
+def GuEarly (i : SeImage) : Prop :=
+  forall (f : Nat -> GuOp) (pc : Nat), Lt pc ib11 -> GuHead i (guProgram f pc) pc
+
+theorem guEarlyAppend (x y : SeImage) (h : GuEarly x) : GuEarly (seAppend x y) :=
+  fun (f : Nat -> GuOp) (n : Nat) (bound : Lt n ib11) =>
+    guAttach x y (guProgram f n) n (h f n bound)
+
+# Keep the page-selection fact and the exact reset site window together.
+def GuFront (i : SeImage) : Prop := And (GuEarly i) (RzFront i)
+theorem guFrontAppend (x y : SeImage) (h : GuFront x) : GuFront (seAppend x y) :=
+  @and_intro (GuEarly (seAppend x y)) (RzFront (seAppend x y))
+    (guEarlyAppend x y (@and_left (GuEarly x) (RzFront x) h))
+    (rzAddTail x y (@and_right (GuEarly x) (RzFront x) h))
+
+theorem guFrontPair (x y : Slab) (h : GuFront (slabImage x)) : GuFront (slabImage (slabPair x y)) :=
+  guFrontAppend (slabImage x) (slabImage y) h

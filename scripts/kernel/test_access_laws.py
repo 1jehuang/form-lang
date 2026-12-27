@@ -39,27 +39,9 @@ class AccessLaws(unittest.TestCase):
                 self.assertEqual(source.count(old), 1, (name, old))
             path.write_text(source.replace(old, new))
         mutant = check()
-        self.assertGreater(mutant.returncode, 0, mutant.stdout)
+        self.assertEqual(mutant.returncode, 1, mutant.stdout)
+        self.assertNotRegex(mutant.stdout.lower(), 'budget exhausted|exceeded.*budget|out of fuel')
         self.assertIn(f'declaration {declaration} failed type checking', mutant.stdout)
-
-    def test_boot_offset(self):
-        self.check_law('KernelArchitecture', 'kaStart',
-                       ('KernelArchitecture', 'spstate r (kfLoad b bytes m) w',
-                        'spstate r (kfLoad (succ b) bytes m) w'))
-
-    def test_fetch_offset(self):
-        self.check_law('KernelReadback', 'krTick',
-                       ('KernelReadback', 'krIns (erRam c) (siIp b l i)',
-                        'krIns (erRam c) (succ (siIp b l i))'))
-
-    def test_write_footprint(self):
-        self.check_law('EdgeRam', 'erOn',
-                       ('EdgeRam', 'srStore m base n v', 'srStore m (succ base) n v'))
-
-    def test_user_write_is_not_a_read(self):
-        self.check_law('KernelPolicy', 'kaWrite',
-                       ('KernelPolicy', 'probe yes a n -> rule yes a n :=',
-                        'probe yes a n -> rule no a n :='))
 
     def test_futex_straddle(self):
         # The second read now crosses the end of the 16-byte grant.
@@ -261,6 +243,158 @@ class AccessLaws(unittest.TestCase):
     def test_entry_write(self):
         self.check_law('Leaves', 'entry2',
                        ('Leaves', 'writebit = Pte_write_mask & perms;', 'writebit = Pte_write_mask & upper;'))
+
+    def test_mapped_byte(self):
+        self.check_law('GlobalLoad', 'gbMiss',
+                       ('GlobalBytes', 'upd (put (succ x)) x v', 'upd (put (succ x)) x zero'))
+
+    def test_mapped_address(self):
+        self.check_law('GlobalLoad', 'gbAgree',
+                       ('GlobalBytes', 'cons (m x) (r (succ x))', 'cons (m (succ x)) (r (succ x))'))
+
+    def test_peer(self):
+        self.check_law('GlobalVisibility', 'gbPair',
+                       ('GlobalVisibility', 'Eq Nat (m j) (u j)) : LoMem', 'Eq Nat (m j) (m j)) : LoMem'))
+
+    def test_interrupt(self):
+        self.check_law('GlobalActive', 'gcDelivery',
+                       ('GlobalBus', 'spEdge yes t a k', 'spEdge no t a k'))
+
+    def test_history(self):
+        self.check_law('GlobalChronicle', 'gaUnder',
+                       ('GlobalChronicle', 'GaEdge p c t k (gaStart h)', 'GaEdge p (gaStart h) t k c'))
+
+    def test_partial(self):
+        self.check_law('GlobalBusResult', 'gxFaultAtomic',
+                       ('GlobalBus', 'srStore m dst (meWrite t k) out', 'srStore m dst (succ (meWrite t k)) out'))
+
+    def test_raw(self):
+        self.check_law('GlobalBusRead', 'gxLowRaw',
+                       ('GlobalBus', 'device pc stack r w t a', 'device pc stack r m t a'))
+
+    def test_abi(self):
+        self.check_law('GuardInput', 'goRdi',
+                       ('GuardCode', 'goNext so_S x k', 'goNext so_S y k'))
+
+    def test_result(self):
+        self.check_law('GuardResult', 'goOutcome',
+                       ('GuardCode', 'target k (goReload slot k r m) m', 'target k r m'))
+
+    def test_branch(self):
+        self.check_law('GuardBranch', 'goBranchTaken',
+                       ('GuardCode', 'pick SoOp same so_I so_J', 'pick SoOp same so_J so_I'))
+
+    def test_segment(self):
+        self.check_law('ElfMemory', 'gemZero',
+                       ('ElfBase', 'pick Nat (geIn b e j) zero', 'pick Nat (geIn b e j) one'))
+
+    def test_boot_cli(self):
+        self.check_law('BootDecode', 'guDecoded',
+                       ('BootDecode', 'upd w zero zero', 'upd w zero one'))
+
+    def test_boot_modrm(self):
+        self.check_law('BootDecode', 'guDecoded',
+                       ('BootDecode', 'beq (gukH b) ib05', 'beq (gukH b) ibf6'))
+
+    def test_boot_program(self):
+        self.check_law('BootChain', 'guChain',
+                       ('BootProgram', 'guCons guCli', 'guCons guCld'))
+
+    def test_boot_issue(self):
+        self.check_law('BootIssue', 'gubRun',
+                       ('BootIssue', 'gxUse p c r m w t o', 'gxUse p c r m r t o'))
+
+    def test_walk_erasure(self):
+        self.check_law('WalkVisible', 'gmPeeks',
+                       ('GlobalWalk', '(gmRead m a d) zero', '(gmRead m a d) one'))
+
+    def test_walk_span(self):
+        self.check_law('WalkVisible', 'gmPeeks',
+                       ('GlobalWalk', 'lguardSpan v (add a d) eight', 'lguardSpan v (add a d) seven'))
+
+    def test_audit_dual(self):
+        self.check_law('AuditDevice', 'gvWide',
+                       ('AuditProbe', '(a n : Nat) => yes', '(a n : Nat) => no'))
+
+    def test_audit_operands(self):
+        self.check_law('AuditDevice', 'gvBus',
+                       ('AuditProbe', '=> gvTry t src dst k', '=> gvTry t dst src k'))
+
+    def test_audit_width(self):
+        self.check_law('AuditOrd', 'gvOrdinary',
+                       ('AuditProbe', 'gvTry (sxTag a) j j k', 'gvTry (sxTag a) j j zero'))
+
+    def test_audit_control(self):
+        self.check_law('AuditStep', 'gvStep',
+                       ('AuditProbe', 'pick GvAsk stop gvSkip', 'pick GvAsk bad gvSkip'))
+
+    def test_audit_irq(self):
+        self.check_law('AuditStep', 'gvStep',
+                       ('AuditProbe', 'send pc stack r w', 'send pc stack w r'))
+
+    def test_audit_prefix(self):
+        self.check_law('AuditTwin', 'gvTwin',
+                       ('AuditPrefix', 'shFinal (spRun s i c)', 'shFinal (spRun s (succ i) c)'))
+
+    def test_reset_leaf_backedge(self):
+        self.check_law('ResetSites', 'rxRun32',
+                       ('ResetDecode', 'w ib11 (rzMore r)', 'w ib12 (rzMore r)'))
+
+    def test_reset_wide_reissue(self):
+        self.check_law('ResetSites', 'rxRun40',
+                       ('ResetDecode', 'w ib24 (rzMore r)', 'w ib24 yes'))
+
+    def test_reset_high_source(self):
+        self.check_law('ResetSites', 'rxRun29',
+                       ('ResetDecode', 'four) (r two) zero no', 'four) (r zero) zero no'))
+
+    def test_reset_replay(self):
+        self.check_law('ResetTrace', 'spProjection',
+                       ('SystemPrefix', 'join c b t a k (r d)', 'join c b t a k (r c)'))
+
+    def test_reset_countdown(self):
+        self.check_law('ResetInduct', 'rziEntry',
+                       ('ResetModel', '(isZero n) stop top', '(isZero n) top stop'))
+
+    def test_reset_nx(self):
+        self.check_law('ResetSites', 'rxLiteral18',
+                       ('ResetDecode', 'lift ibba (raw two)', 'lift ibba (raw zero)'))
+
+    def test_reset_write_bit(self):
+        self.check_law('ResetSites', 'rxRun27',
+                       ('ResetDecode', '(mov (rzOr r))', '(mov r)'))
+
+    def test_reset_loop_stride(self):
+        self.check_law('ResetSites', 'rxRun31',
+                       ('ResetDecode', 'rzAdd r four eight', 'rzAdd r four four'))
+
+    def test_reset_stride(self):
+        self.check_law('ResetBounds', 'rzbCell',
+                       ('ResetBase', 'add b (mul i eight)', 'add b (mul i four)'))
+
+    def test_reset_high_offset(self):
+        self.check_law('ResetRead', 'rzRead',
+                       ('ResetBase', '(add d four) four y', '(add d three) four y'))
+
+
+    def test_boot_offset(self):
+        self.check_law('KernelArchitecture', 'kaStart',
+                       ('KernelArchitecture', 'spstate r (kfLoad b bytes m) w',
+                        'spstate r (kfLoad (succ b) bytes m) w'))
+
+    def test_fetch_offset(self):
+        self.check_law('KernelReadback', 'krTick',
+                       ('KernelReadback', 'krIns (erRam c) (siIp b l i)',
+                        'krIns (erRam c) (succ (siIp b l i))'))
+
+    def test_write_footprint(self):
+        self.check_law('EdgeRam', 'erOn',
+                       ('EdgeRam', 'srStore m base n v', 'srStore m (succ base) n v'))
+
+    def test_user_write_is_not_a_read(self):
+        self.check_law('KernelPolicy', 'kaWrite',
+                       ('KernelPolicy', 'probe yes a n -> rule yes a n :=',
+                        'probe yes a n -> rule no a n :='))
 
 
 if __name__ == '__main__':

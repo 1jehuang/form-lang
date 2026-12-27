@@ -1,0 +1,41 @@
+import GlobalEvent
+
+theorem gaoGate (P : SpResult -> Prop) (ok fail : SpResult) (b : Bit)
+    (grant : Holds b -> P ok) (deny : P fail) : P (pick SpResult b ok fail) :=
+  bitInd (fun (q : Bit) => (Holds q -> P ok) -> P (pick SpResult q ok fail))
+    (fun (f : Holds yes -> P ok) => f holds_yes)
+    (fun (f : Holds no -> P ok) => deny) b grant
+
+theorem gaoFinish (p : SxPermit) (c : SpConfig) (r m w : SpMap) (t : MeTag)
+    (j k : Nat) (resume : Bit) : forall (u : SxChange),
+    GaResult p c t m (pick SpResult (sxAllows p c j t k)
+      (sxChangeRec (fun (z : SxChange) => SpResult)
+        (fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+          pick SpResult (andB (notB trap) resume)
+            (spresult (spstate out (srStore m j (meWrite t k) v) w) k d take no no)
+            (spresult (spstate r m w) k zero no yes no)) u)
+      (spresult (spstate r m w) k zero no yes no)) :=
+  let P := GaResult p c t m;
+  let fail := spresult (spstate r m w) k zero no yes no;
+  let deny := gaReject p c t k m;
+  let ok := fun (out : SpMap) (v d : Nat) (take : Bit) =>
+    spresult (spstate out (srStore m j (meWrite t k) v) w) k d take no no;
+  let finish := fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+    pick SpResult (andB (notB trap) resume) (ok out v d take) fail;
+  sfChangeInd (fun (u : SxChange) => P (pick SpResult (sxAllows p c j t k)
+    (sxChangeRec (fun (z : SxChange) => SpResult) finish u) fail))
+    (fun (out : SpMap) (v d : Nat) (take trap : Bit) =>
+      gaoGate P (finish out v d take trap) fail (sxAllows p c j t k)
+        (fun (h : Holds (sxAllows p c j t k)) =>
+          sfPick P (ok out v d take) fail (gaCommit p c t k no m j j v h) deny
+            (andB (notB trap) resume)) deny)
+
+theorem gaOrd (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList)
+    (r m w : SpMap) (x k : Nat) (a : SxAction) :
+    GaResult p c (sxTag a) m (sxOn p ip c pc stack (spstate r m w) x k a) :=
+  sfActionInd (fun (z : SxAction) =>
+    GaResult p c (sxTag z) m (sxOn p ip c pc stack (spstate r m w) x k z))
+    (fun (t : MeTag) (loc : SxAddr) (body : SxBody) =>
+      let word := srLoad m (loc x r) (meRead t k);
+      gaoFinish p c r m w t (loc x r) k (sxResume ip stack t word)
+        (body x k (ip (succ pc)) r word)) a

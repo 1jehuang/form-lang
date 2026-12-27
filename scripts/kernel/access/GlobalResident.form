@@ -1,0 +1,47 @@
+import GlobalLoad
+import GlobalFetch
+import GlobalVisibility
+import SystemInvariant
+
+# The text mapping used for execution is the one in the running state.
+# The ordinal and decoded operand still come from the linked plan. A
+# mismatch is observable in the fetch and the raw-device request.
+def gdRam (c : SpConfig) : SpMap := fun (j : Nat) => szByte j c
+def gdBoot (b : Nat) (a : NList) (r m w : SpMap) : SpConfig :=
+  spconfig zero nil (spstate r (gbLoad b a m) w) no no
+
+def GdLoaded (b : Nat) (l : SiImage) (c : SpConfig) : Prop := GbAt b (siText l) (gdRam c)
+def GdResident (b : Nat) (l : SiImage) (c : SpConfig) : Prop :=
+  And (GdLoaded b l c) (GbFetch b l (gdRam c))
+
+def gdCurrent (b : Nat) (l : SiImage) (c : SpConfig) (i : Nat) : NList :=
+  gbRead (siIp b l i) (siLength (siBytes (siCode l i))) (gdRam c)
+
+def gdIssue (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) (a : NList) : SpTick :=
+  spMachine (fun (i : Nat) => tmBill a (tmLookup plan i))
+    (trEval l plan (siIp b l) p (fun (d : SpConfig) (t : MeTag) (z : NList) => raw d t a)) irq env c
+
+def gdMachine (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) : SpStep := fun (c : SpConfig) =>
+  spconfigRec (fun (x : SpConfig) => SpTick)
+    (fun (i : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      gdIssue b l plan p raw irq env c (gdCurrent b l c i)) c
+
+# Equality with the complete fetch/dispatch account, not just a
+# projection to successful accesses. The machine need not terminate.
+def GdSame (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit) (raw : SpEval)
+    (irq : SpConfig -> Bit) (env : SpEnv) (c : SpConfig) : Prop :=
+  forall (n : Nat), Eq SpHistory (spRun (gdMachine b l plan p raw irq env) n c)
+    (spRun (trMachine b l plan p raw irq env) n c)
+
+theorem gdInit (b : Nat) (l : SiImage) (r m w : SpMap) : GdLoaded b l (gdBoot b (siText l) r m w) :=
+  gbExact b (siText l) m
+
+theorem gdLoaded (b : Nat) (l : SiImage) (c d : SpConfig) (h : GdLoaded b l c)
+    (agree : forall (i : Nat), Lt i (sySize l) -> Eq Nat (szByte (add b i) d) (szByte (add b i) c)) : GdLoaded b l d :=
+  trans NList (gbRead b (sySize l) (gdRam d)) (gbRead b (sySize l) (gdRam c)) (siText l)
+    (gbAgree b (sySize l) (gdRam d) (gdRam c) agree) h
+
+theorem gdResident (b : Nat) (l : SiImage) (c : SpConfig) (h : GdLoaded b l c) : GdResident b l c :=
+  @and_intro (GdLoaded b l c) (GbFetch b l (gdRam c)) h (gbFetch b l (gdRam c) h)

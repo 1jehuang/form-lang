@@ -1,0 +1,57 @@
+import EntryUnit
+
+def eiiOp : forall (P : GxOp -> Prop),
+  (forall (a d k : Nat) (f : Nat -> GxReply), P (gxOp a d k f)) -> forall (o : GxOp), P o := %rec
+
+def eiiEnd (s : SpStep) (c : SpConfig) (x : SpTick) : SpConfig := shFinal (spExtend s zero c x)
+
+theorem eiiSync (s : SpStep) (c : SpConfig) (i : Nat) (t : MeTag) (a : NList) : forall (z : SpResult),
+    Eq SpConfig (eiiEnd s c (szSync i nil z (spins t a)))
+      (spresultRec (fun (u : SpResult) => SpConfig)
+        (fun (v : SpState) (k j : Nat) (b f r : Bit) => spAdvance i nil v j b f r t) z) :=
+  szspresultInd (fun (z : SpResult) => Eq SpConfig (eiiEnd s c (szSync i nil z (spins t a)))
+      (spresultRec (fun (u : SpResult) => SpConfig)
+        (fun (v : SpState) (k j : Nat) (b f r : Bit) => spAdvance i nil v j b f r t) z))
+    (fun (v : SpState) (k j : Nat) (b f r : Bit) => eq_refl (spAdvance i nil v j b f r t))
+
+theorem eiiExec (s : SpStep) (p : SxPermit) (i : Nat) (r m w : SpMap) (t : MeTag) (a : NList) :
+    forall (o : GxOp), Holds (eiFits p (guConfig i r m w) t o) ->
+    Eq SpConfig (eiiEnd s (guConfig i r m w) (rxiExec p i r m w t a o)) (eiAfter i m t o) :=
+  let c := guConfig i r m w;
+  eiiOp (fun (o : GxOp) => Holds (eiFits p c t o) ->
+    Eq SpConfig (eiiEnd s c (rxiExec p i r m w t a o)) (eiAfter i m t o))
+    (fun (x d k : Nat) (f : Nat -> GxReply) (h : Holds (gxPass p c t x d k)) =>
+      let z := gxCommit m t d k (f (srLoad m x (meRead t k)));
+      symm Bit (gxPass p c t x d k) yes h (fun (b : Bit) => Eq SpConfig
+        (eiiEnd s c (szSync i nil (pick SpResult b z (spresult (spstate r m w) zero zero no yes no)) (spins t a)))
+        (eiAfter i m t (gxOp x d k f))) (eiiSync s c i t a z))
+
+theorem eiiRaw (ip : SpMap) (p : SxPermit) (dev : GxDevice) (i : Nat) (r m w : SpMap) : forall (u : EiUnit),
+    Eq SpTick (rxiAt ip p dev i r m w (eiSite u))
+      (rxiExec p i r m w (eiTag u) (eiText u) (dev i nil r w (eiTag u) (eiText u))) :=
+  eiInd (fun (u : EiUnit) => Eq SpTick (rxiAt ip p dev i r m w (eiSite u))
+      (rxiExec p i r m w (eiTag u) (eiText u) (dev i nil r w (eiTag u) (eiText u))))
+    (fun (t : MeTag) (x : Nat) (a : NList) (f : EiBody) =>
+      eq_refl (rxiExec p i r m w t (cons x a) (dev i nil r w t (cons x a))))
+
+theorem eiIssue (l : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt) (i : Nat) (u : EiUnit)
+    (site : Eq SxSite (siCode l i) (eiSite u))
+    (use : forall (r w : SpMap), Eq GxOp (dev i nil r w (eiTag u) (eiText u)) (eiHere u r w (eiText u))) :
+    EiLaw (rzRun l p dev send) p i u :=
+  fun (r m w : SpMap) =>
+    let s := rzRun l p dev send;
+    let c := guConfig i r m w;
+    let t := eiTag u;
+    let a := eiText u;
+    let o := eiAct u r w;
+    let d := eiAfter i m t o;
+    let goal := fun (x : SpTick) => Eq SpConfig (eiiEnd s c x) d;
+    let op := fun (z : GxOp) => goal (rxiExec p i r m w t a z);
+    fun (h : Holds (eiFits p c t o)) (P : Prop) (g : forall (n : Nat), Eq SpConfig (shFinal (spRun s n c)) d -> P) =>
+      g one (symm SxSite (siCode l i) (eiSite u) site
+        (fun (b : SxSite) => goal (rxiAt (siIp gePC l) p dev i r m w b))
+        (symm SpTick (rxiAt (siIp gePC l) p dev i r m w (eiSite u))
+          (rxiExec p i r m w t a (dev i nil r w t a)) (eiiRaw (siIp gePC l) p dev i r m w u) goal
+          (symm GxOp (dev i nil r w t a) (eiHere u r w a) (use r w) op
+            (symm Bit (eiEq a a) yes (eiSame a) (fun (b : Bit) => op (pick GxOp b o (rzFail r w)))
+              (eiiExec s p i r m w t a o h)))))

@@ -1,0 +1,71 @@
+import ByteLink
+import ByteMeet
+import ByteCompare
+import ByteChoice
+import BytePay
+
+# Preserve the operand slots after spilling the nested result. A zero
+# result exits through two real RETs; no contract on pgLimit's result
+# or on pgBytes returning is taken from the environment.
+theorem btJoin (s : SpStep) (ip : SpMap) (g j : Nat) (l : NList) (r w : SpMap)
+    (c : SpConfig) (t m : SpMap) (slot : BtSlot g j ip r t m)
+    (run : RzRun s c (eoCfg bqMode (btList j l) t m w))
+    (read : Eq Nat (srLoad m (add g ib48) eight) (btPay r))
+    (nz : Eq Bit (beq (btPay r) zero) no) : BqValid s ip g j l r w c :=
+  let a := r four; let n := r three; let x := btPay r;
+  let args := BqArgs g m a n (r two); let stack := WbStack g ip j r m;
+  let keep := @and_right (BqRegs g t) (And args stack) slot;
+  let hit := pkAllowed a n (axPos x nz);
+  fun (P : Prop) (k : forall (u h : SpMap), RzRun s c (eoCfg bqMode (btList j l) u h w) ->
+      BqRegs g u -> BqArgs g h a n (r two) -> WbStack g ip j r h ->
+      Eq Nat (srLoad h (add g ib48) eight) (add a n) -> axRange a n -> P) =>
+    k t m run (@and_left (BqRegs g t) (And args stack) slot)
+      (@and_left args stack keep) (@and_right args stack keep)
+      (@eq_trans Nat (srLoad m (add g ib48) eight) x (add a n) read
+        (@and_right (axRange a n) (Eq Nat x (add a n)) hit))
+      (@and_left (axRange a n) (Eq Nat x (add a n)) hit)
+
+theorem btOut (s : SpStep) (p : SxPermit) (ip : SpMap) (g j : Nat) (l : NList) (r t m w : SpMap)
+    (pc x : Nat) (done : BqReturn s p ip pc x) (ready : BtSetup s ip p g j l r)
+    (slot : BtSlot g j ip r t m) (a : Nat) :
+    BqDone s g j l r w (eoCfg pc (btList j l) (phFlags t a zero) m w) x :=
+  let start := WcStart (wjBelow g) r; let right := BqRight p g;
+  let resume := WzResume s ip (wjBelow g) j l r;
+  let rest := @and_right (BqFit g) (And start (And right resume)) ready;
+  let last := @and_right start (And right resume) rest;
+  let args := BqArgs g m (r four) (r three) (r two); let stack := WbStack g ip j r m;
+  done g j l r (phFlags t a zero) m w (@and_left (BqFit g) (And start (And right resume)) ready)
+    (@and_left start (And right resume) rest) (@and_left right resume last)
+    (bqFlags g t a zero (@and_left (BqRegs g t) (And args stack) slot))
+    (@and_right args stack (@and_right (BqRegs g t) (And args stack) slot)) (@and_right right resume last)
+
+theorem btAfter (s : SpStep) (p : SxPermit) (ip : SpMap) (pc : Nat)
+    (o0 : EoLaw s p ip pc so_k ib28 ib70)
+    (o1 : EoLaw s p ip (add pc ib01) so_c zero ib70)
+    (o2 : EoLaw s p ip (add pc ib02) so_D zero ib70)
+    (o3 : EoLaw s p ip (add pc ib03) so_I bqZero ib70)
+    (fall : Eq Nat (add pc ib04) bqMode) (done : BqReturn s p ip bqZero zero)
+    (g j : Nat) (l : NList) (r t m w : SpMap)
+    (ready : BtSetup s ip p g j l r) (slot : BtSlot g j ip r t m)
+    (read : Eq Nat (srLoad m (add g ib48) eight) (btPay r)) :
+    BtPaid s ip g j l r w (eoCfg pc (btList j l) t m w) :=
+  let x := btPay r; let ls := btList j l; let c := eoCfg pc ls t m w;
+  let start := WcStart (wjBelow g) r; let right := BqRight p g;
+  let resume := WzResume s ip (wjBelow g) j l r;
+  let rest := @and_right (BqFit g) (And start (And right resume)) ready;
+  let reg := @and_left (BqRegs g t) (And (BqArgs g m (r four) (r three) (r two)) (WbStack g ip j r m)) slot;
+  let next := phFlags t x zero;
+  let branch := btCompare s p ip pc ib28 ib48 bqZero o0 o1 o2 o3 g ls t m w x
+    (@and_left (BqFit g) (And start (And right resume)) ready)
+    (@and_left right resume (@and_right start (And right resume) rest)) reg
+    (eq_refl ib70) (le_add_r ib48 ib30) read;
+  btBranch s c (beq x zero) bqZero (add pc ib04) ls next m w
+    (BqDone s g j l r w c zero) (BqValid s ip g j l r w c) branch
+    (fun (run : RzRun s c (eoCfg bqZero ls next m w)) (eq : Holds (beq x zero)) =>
+      bqChain s g j l r w c (eoCfg bqZero ls next m w) zero run
+        (btOut s p ip g j l r t m w bqZero zero done ready slot x))
+    (fun (run : RzRun s c (eoCfg (add pc ib04) ls next m w)) (ne : Eq Bit (beq x zero) no) =>
+      let args := BqArgs g m (r four) (r three) (r two); let stack := WbStack g ip j r m;
+      btJoin s ip g j l r w c next m
+        (and_intro (bqFlags g t x zero reg) (@and_right (BqRegs g t) (And args stack) slot))
+        (fall (fun (k : Nat) => RzRun s c (eoCfg k ls next m w)) run) read ne)

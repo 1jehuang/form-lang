@@ -1,0 +1,62 @@
+import AuditResume
+
+# Build the whole common prefix, not just a comparison at the supplied
+# horizon. On the other arm retain the least index, even after stopping.
+theorem gveExtend (P : Nat -> Prop) (n : Nat) (less : forall (i : Nat), Lt i n -> P i)
+    (last : P n) (i : Nat) (le : Le i n) : P i :=
+  lt_or_le i n (P i) (less i) (fun (ge : Le n i) => le_antisymm n i ge le P last)
+
+theorem gveZero (s t : SpStep) (test : SpConfig -> Bit) (c : SpConfig) : GvGood s t test c zero :=
+  @and_intro (GvEqual s t c zero) (GvClear s test c zero)
+    (fun (i : Nat) (le : Le i zero) => le_antisymm zero i (le_zero i) le
+      (fun (j : Nat) => Eq SpHistory (spRun s j c) (spRun t j c)) (eq_refl (spEnd c)))
+    (fun (i : Nat) (lt : Lt i zero) => not_succ_le_zero i (Holds (test (gvAfter s c i))) lt)
+
+theorem gveNext (s t : SpStep) (test : SpConfig -> Bit) (c : SpConfig) (n : Nat)
+    (good : GvGood s t test c n) (pass : Holds (test (gvAfter s c n)))
+    (step : Eq SpTick (s (gvAfter s c n)) (t (gvAfter s c n))) : GvGood s t test c (succ n) :=
+  let eq := @and_left (GvEqual s t c n) (GvClear s test c n) good;
+  let ok := @and_right (GvEqual s t c n) (GvClear s test c n) good;
+  @and_intro (GvEqual s t c (succ n)) (GvClear s test c (succ n))
+    (gveExtend (fun (i : Nat) => Eq SpHistory (spRun s i c) (spRun t i c)) (succ n)
+      eq (gvMore s t c n (eq n (le_refl n)) step))
+    (gveExtend (fun (i : Nat) => Holds (test (gvAfter s c i))) n ok pass)
+
+def GveFirst (s t : SpStep) (test : SpConfig -> Bit) (c : SpConfig) (n : Nat) (G : Prop) : Prop :=
+  forall (i : Nat), Lt i n -> GvGood s t test c i -> Same (test (gvAfter s c i)) no -> G
+
+theorem gveFind (s t : SpStep) (test : SpConfig -> Bit) (c : SpConfig) (pre : GvPrefix s t test c) :
+    forall (n : Nat) (G : Prop), (GvGood s t test c n -> G) -> GveFirst s t test c n G -> G :=
+  let P := fun (n : Nat) => forall (G : Prop), (GvGood s t test c n -> G) -> GveFirst s t test c n G -> G;
+  natInd P (fun (G : Prop) (ok : GvGood s t test c zero -> G) (bad : GveFirst s t test c zero G) =>
+    ok (gveZero s t test c))
+    (fun (n : Nat) (ih : P n) (G : Prop) (ok : GvGood s t test c (succ n) -> G)
+      (bad : GveFirst s t test c (succ n) G) =>
+      let u := gvAfter s c n;
+      ih G (fun (good : GvGood s t test c n) => bit_split (test u) (fun (b : Bit) => G)
+        (fun (pass : Holds (test u)) => ok (gveNext s t test c n good pass
+          (@and_left (Holds (test u) -> Eq SpTick (s u) (t u)) (Same (test u) no -> GvStopped u (s u)) (pre n) pass)))
+        (bad n (le_refl n) good))
+        (fun (i : Nat) (lt : Lt i n) => bad i (le_step (succ i) n lt)))
+
+theorem gvEither (s t : SpStep) (test : SpConfig -> Bit) (c : SpConfig) (active : GcActive s)
+    (pre : GvPrefix s t test c) (n : Nat) : GvEither s t test c n :=
+  let good := GvGood s t test c n;
+  let first := GvFirst s t test c n;
+  gveFind s t test c pre n (Or good first) (@or_inl good first)
+    (fun (i : Nat) (lt : Lt i n) (prefix : GvGood s t test c i) (nope : Same (test (gvAfter s c i)) no) =>
+      let u := gvAfter s c i;
+      let fail := @and_right (Holds (test u) -> Eq SpTick (s u) (t u)) (Same (test u) no -> GvStopped u (s u)) (pre i) nope;
+      @or_inr good first (fun (G : Prop) (use : forall (j : Nat), Lt j n -> GvGood s t test c j ->
+        Same (test (gvAfter s c j)) no -> GvAbort (gvAfter s c j) (gvAfter s c n) -> G) =>
+        use i lt prefix nope (gvStop s active c i n lt fail)))
+
+theorem gvClean (s t : SpStep) (test : SpConfig -> Bit) (c : SpConfig) (n : Nat)
+    (law : GvEither s t test c n) (clean : Same (gaBad (gvAfter s c n)) no) : GvGood s t test c n :=
+  let G := GvGood s t test c n;
+  let d := gvAfter s c n;
+  law G (fun (done : G) => done) (fun (first : GvFirst s t test c n) => first G
+    (fun (i : Nat) (lt : Lt i n) (before : GvGood s t test c i) (nope : Same (test (gvAfter s c i)) no)
+      (abort : GvAbort (gvAfter s c i) d) =>
+      let h := @and_right (Eq SpState (gvState d) (gvState (gvAfter s c i))) (And (GbuDone d) (Holds (gaBad d))) abort;
+      holds_no (clean Holds (@and_right (GbuDone d) (Holds (gaBad d)) h)) G))

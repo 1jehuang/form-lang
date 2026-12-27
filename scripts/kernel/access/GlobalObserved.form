@@ -1,0 +1,56 @@
+import GlobalRun
+import GlobalBusRead
+
+# Prefix comparison on the same machine with RAM-backed instruction fetch.
+theorem grActive (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit)
+    (raw : SpEval) (irq : SpConfig -> Bit) (send : GxInterrupt) :
+    GcActive (gdMachine b l plan p raw irq (gxEnv p send)) :=
+  fun (pc : Nat) (stack : NList) (u : SpState) (bad : Bit) =>
+    let c := spconfig pc stack u no bad;
+    let a := gdCurrent b l c pc;
+    let fetch := fun (i : Nat) => tmBill a (tmLookup plan i);
+    let exec := trEval l plan (siIp b l) p (fun (d : SpConfig) (t : MeTag) (z : NList) => raw d t a);
+    gcActive fetch exec irq p send pc stack u bad
+
+def GrCompare (b : Nat) (l : SiImage) (v : LoView) (s : SpStep) : Prop :=
+  forall (c d : SpConfig), GdLoaded b l c -> GdLoaded b l d -> LoCfg v c d ->
+    forall (n : Nat), LoVisible v (spRun s n c) (spRun s n d)
+
+def grStream (b : Nat) (l : SiImage) (plan : LrActions) (v : LoView) (choose : GpSelect)
+    (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt) : SpStep :=
+  let p := gpPermit b l v choose;
+  gdMachine b l plan p (gxRaw p device) (gxPublic Bit enable) (gxEnv p send)
+
+theorem grSame (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (v : LoView) (choose : GpSelect) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt)
+    (c : SpConfig) (init : GdLoaded b l c) :
+    GdSame b l plan (gpPermit b l v choose) (gxRaw (gpPermit b l v choose) device) irq
+      (gxEnv (gpPermit b l v choose) send) c :=
+  gprSame b l plan tm (gpPermit b l v choose) device irq send (gpText b l v choose) c init
+
+theorem gprCompare (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (v : LoView) (p : SxPermit) (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt)
+    (safe : forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p) (gate : LoGate v p) (read : LoRead v p) :
+    GrCompare b l v (gdMachine b l plan p (gxRaw p device) (gxPublic Bit enable) (gxEnv p send)) :=
+  let raw := gxRaw p device;
+  let irq := gxPublic Bit enable;
+  let env := gxEnv p send;
+  let s := gdMachine b l plan p raw irq env;
+  let t := trMachine b l plan p raw irq env;
+  let report := sqReport b l p raw irq env;
+  let same := gprSame b l plan tm p device irq send safe;
+  let seen := stObserved b l plan tm p raw irq env;
+  let low := loReport b l (siObserved b l) v p raw irq env gate read (gxLowRaw v p gate read device)
+    (gxLowIrq v p gate read (gxLow v p gate read) enable send);
+  fun (c d : SpConfig) (hc : GdLoaded b l c) (hd : GdLoaded b l d) (rel : LoCfg v c d) (n : Nat) =>
+    let back := fun (x : SpConfig) (h : GdLoaded b l x) =>
+      @eq_symm SpHistory (spRun s n x) (spRun report n x)
+        (trans SpHistory (spRun s n x) (spRun t n x) (spRun report n x) (same x h n) (seen n x));
+    back c hc (fun (a : SpHistory) => LoVisible v a (spRun s n d))
+      (back d hd (LoVisible v (spRun report n c)) (low n c d rel))
+
+theorem grCompare (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (v : LoView) (choose : GpSelect) (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt) :
+    GrCompare b l v (grStream b l plan v choose device enable send) :=
+  gprCompare b l plan tm v (gpPermit b l v choose) device enable send
+    (gpText b l v choose) (gpGate b l v choose) (gpRead b l v choose)

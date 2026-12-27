@@ -1,0 +1,57 @@
+import GlobalBus
+
+def gopOK : SpResult -> Bit := spresultRec (fun (z : SpResult) => Bit)
+  (fun (s : SpState) (k d : Nat) (take fault retry : Bit) => notB fault)
+
+theorem gopSplit (b d : Bit) : Holds (andB b d) -> And (Holds b) (Holds d) :=
+  bitInd (fun (u : Bit) => Holds (andB u d) -> And (Holds u) (Holds d))
+    (fun (h : Holds d) => @and_intro (Holds yes) (Holds d) (fun (P : Bit -> Prop) (q : P yes) => q) h)
+    (fun (h : Holds no) => holds_no h (And (Holds no) (Holds d))) b
+
+def GopSpan (p : SxPermit) (c : SpConfig) (b : Bit) (j n : Nat) : Prop :=
+  Same (isZero n) no -> Holds (p c b j n)
+
+theorem gopSpan (p : SxPermit) (c : SpConfig) (b : Bit) (j n : Nat) (h : Holds (gxCan p c b j n)) : GopSpan p c b j n :=
+  fun (nz : Same (isZero n) no) => nz (fun (u : Bit) => Holds (pick Bit u yes (p c b j n))) h
+
+def GopGrants (p : SxPermit) (c : SpConfig) (j : Nat) (t : MeTag) (k : Nat) : Prop :=
+  And (GopSpan p c no j (meRead t k)) (GopSpan p c yes j (meWrite t k))
+
+theorem gopFrom (p : SxPermit) (c : SpConfig) (j : Nat) (t : MeTag) (k : Nat)
+    (h : Holds (sxAllows p c j t k)) : GopGrants p c j t k :=
+  let n := meRead t k;
+  let m := meWrite t k;
+  gopSplit (gxCan p c no j n) (gxCan p c yes j m) h (GopGrants p c j t k)
+    (fun (a : Holds (gxCan p c no j n)) (b : Holds (gxCan p c yes j m)) =>
+      @and_intro (GopSpan p c no j n) (GopSpan p c yes j m) (gopSpan p c no j n a) (gopSpan p c yes j m b))
+
+theorem gopAllows (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : SxAction) :
+    Holds (gopOK (sxOn p ip c pc stack (spstate r m w) x k a)) -> Holds (sxAllows p c (sfBase a x r) (sxTag a) k) :=
+  fun (ok : Holds (gopOK (sxOn p ip c pc stack (spstate r m w) x k a))) =>
+  let b := (sxAllows p c (sfBase a x r) (sxTag a) k);
+  bitInd (fun (v : Bit) => Same b v -> Holds b)
+    (fun (q : Same b yes) => q)
+    (fun (q : Same b no) => holds_no (sxOn_denied p ip c pc stack r m w x k a q
+      (fun (y : SpResult) => Holds (gopOK y)) ok) (Holds b)) b
+    (fun (P : Bit -> Prop) (q : P b) => q)
+
+theorem gopGrants (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : SxAction) :
+    Holds (gopOK (sxOn p ip c pc stack (spstate r m w) x k a)) -> (GopGrants p c (sfBase a x r) (sxTag a) k) :=
+  fun (ok : Holds (gopOK (sxOn p ip c pc stack (spstate r m w) x k a))) => gopFrom p c (sfBase a x r) (sxTag a) k (gopAllows p ip c pc stack r m w x k a ok)
+
+# Either refused nonempty span refutes the conjunction of grants.
+theorem gopDeny (p : SxPermit) (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : SxAction) :
+    ((GopGrants p c (sfBase a x r) (sxTag a) k) -> Falsity) -> (Eq SpResult (sxOn p ip c pc stack (spstate r m w) x k a) (spresult (spstate r m w) k zero no yes no)) :=
+  fun (deny : (GopGrants p c (sfBase a x r) (sxTag a) k) -> Falsity) =>
+  let b := (sxAllows p c (sfBase a x r) (sxTag a) k);
+  bitInd (fun (v : Bit) => Same b v -> (Eq SpResult (sxOn p ip c pc stack (spstate r m w) x k a) (spresult (spstate r m w) k zero no yes no)))
+    (fun (q : Same b yes) => deny (gopFrom p c (sfBase a x r) (sxTag a) k q) (Eq SpResult (sxOn p ip c pc stack (spstate r m w) x k a) (spresult (spstate r m w) k zero no yes no)))
+    (sxOn_denied p ip c pc stack r m w x k a) b (fun (P : Bit -> Prop) (q : P b) => q)
+
+def GopLaw (p : SxPermit) : Prop := forall (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : SxAction),
+  And (Holds (gopOK (sxOn p ip c pc stack (spstate r m w) x k a)) -> Holds (sxAllows p c (sfBase a x r) (sxTag a) k)) (And (Holds (gopOK (sxOn p ip c pc stack (spstate r m w) x k a)) -> (GopGrants p c (sfBase a x r) (sxTag a) k)) (((GopGrants p c (sfBase a x r) (sxTag a) k) -> Falsity) -> (Eq SpResult (sxOn p ip c pc stack (spstate r m w) x k a) (spresult (spstate r m w) k zero no yes no))))
+
+theorem gopLaw (p : SxPermit) : GopLaw p :=
+  fun (ip : SpMap) (c : SpConfig) (pc : Nat) (stack : NList) (r m w : SpMap) (x k : Nat) (a : SxAction) =>
+    and_intro (gopAllows p ip c pc stack r m w x k a)
+      (and_intro (gopGrants p ip c pc stack r m w x k a) (gopDeny p ip c pc stack r m w x k a))

@@ -1,0 +1,64 @@
+import GlobalBus
+
+def grlReply : forall (P : GxReply -> Prop),
+  (forall (r w : SpMap) (out dest : Nat) (take fault retry : Bit), P (gxReply r w out dest take fault retry)) ->
+  forall (z : GxReply), P z := %rec
+
+def grlOp : forall (P : GxOp -> Prop),
+  (forall (src dst k : Nat) (give : Nat -> GxReply), P (gxOp src dst k give)) -> forall (o : GxOp), P o := %rec
+
+theorem grlCommit (v : LoView) (m n : SpMap) (mem : LoMem v m n) (t : MeTag) (dst k : Nat) :
+    forall (z : GxReply), LoResult v (gxCommit m t dst k z) (gxCommit n t dst k z) :=
+  grlReply (fun (z : GxReply) => LoResult v (gxCommit m t dst k z) (gxCommit n t dst k z))
+    (fun (r w : SpMap) (out dest : Nat) (take fault retry : Bit) =>
+      let put := fun (j : SpMap) => srStore j dst (meWrite t k) out;
+      loResult v (spstate r (put m) w) (spstate r (put n) w) k dest take fault retry
+        (loState v r (put m) (put n) w (loStore v m n dst (meWrite t k) out mem)))
+
+theorem grlPass (v : LoView) (p : SxPermit) (gate : LoGate v p) (c d : SpConfig) (rel : LoCfg v c d)
+    (t : MeTag) (src dst k : Nat) : Eq Bit (gxPass p c t src dst k) (gxPass p d t src dst k) :=
+  let r := meRead t k;
+  let w := meWrite t k;
+  let Q := fun (x y : Bit) => Eq Bit (gxPass p c t src dst k)
+    (andB (pick Bit (isZero r) yes x) (pick Bit (isZero w) yes y));
+  gate c d rel yes dst w (Q (p d no src r)) (gate c d rel no src r (fun (x : Bit) => Q x (p c yes dst w))
+    (eq_refl (gxPass p c t src dst k)))
+
+theorem grlSpan (v : LoView) (p : SxPermit) (read : LoRead v p) (c : SpConfig) (src width : Nat) :
+    Holds (gxCan p c no src width) -> LoSpan v src width :=
+  let P := fun (i : Nat) => Holds (gxCan p c no src i) -> LoSpan v src i;
+  natInd P (fun (z : Holds yes) => lguardEmpty v src)
+    (fun (i : Nat) (ih : P i) => read c src (succ i)) width
+
+theorem gxLow (v : LoView) (p : SxPermit) (gate : LoGate v p) (read : LoRead v p)
+    (c d : SpConfig) (rel : LoCfg v c d) (r m n w : SpMap) (mem : LoMem v m n) (t : MeTag) (o : GxOp) :
+    LoResult v (gxUse p c r m w t o) (gxUse p d r n w t o) :=
+  grlOp (fun (x : GxOp) => LoResult v (gxUse p c r m w t x) (gxUse p d r n w t x))
+    (fun (src dst k : Nat) (give : Nat -> GxReply) =>
+      let ok := gxPass p c t src dst k;
+      let word := fun (j : SpMap) => srLoad j src (meRead t k);
+      let end := fun (j : SpMap) (i : Nat) => gxCommit j t dst k (give i);
+      let go := fun (j : SpMap) (b : Bit) => pick SpResult b (end j (word j)) (loFail r j w zero);
+      grlPass v p gate c d rel t src dst k (fun (b : Bit) => LoResult v (go m ok) (go n b))
+        (bit_split ok (fun (b : Bit) => LoResult v (go m b) (go n b))
+          (fun (grant : Holds ok) =>
+            let span := grlSpan v p read c src (meRead t k)
+              (land_l (gxCan p c no src (meRead t k)) (gxCan p c yes dst (meWrite t k)) grant);
+            loLoad v m n src (meRead t k) mem span (fun (i : Nat) => LoResult v (end m (word m)) (end n i))
+              (grlCommit v m n mem t dst k (give (word m))))
+          (fun (deny : Same ok no) => loResult v (spstate r m w) (spstate r n w) zero zero no yes no
+            (loState v r m n w mem)))) o
+
+theorem gxLowRaw (v : LoView) (p : SxPermit) (gate : LoGate v p) (read : LoRead v p)
+    (device : GxDevice) : LoRaw v (gxRaw p device) :=
+  fun (c d : SpConfig) (rel : LoCfg v c d) (t : MeTag) (b : Nat) (a : NList) =>
+    let run := fun (x : SpConfig) => gxRaw p device x t (cons b a);
+    rel (fun (x y : SpConfig) => LoResult v (run x) (run y))
+      (fun (pc : Nat) (stack : NList) (s u : SpState) (stop bad : Bit) (same : LoState v s u) =>
+        let cfg := fun (i : SpState) => spconfig pc stack i stop bad;
+        same (fun (i j : SpState) => LoResult v (run (cfg i)) (run (cfg j)))
+          (fun (r m n w : SpMap) (mem : LoMem v m n) =>
+            let x := spstate r m w;
+            let y := spstate r n w;
+            gxLow v p gate read (cfg x) (cfg y) (loCfg v pc stack x y stop bad (loState v r m n w mem))
+              r m n w mem t (device pc stack r w t (cons b a))))

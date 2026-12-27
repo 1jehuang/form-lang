@@ -1,0 +1,77 @@
+import EntryIndex
+import ResetRead
+
+theorem exStore (m z : SpMap) (t : Nat) (e : Eq Nat (m t) (z t)) : forall (n a v : Nat),
+    Eq Nat (srStore m a n v t) (srStore z a n v t) :=
+  natInd (fun (n : Nat) => forall (a v : Nat), Eq Nat (srStore m a n v t) (srStore z a n v t))
+    (fun (a v : Nat) => e)
+    (fun (n : Nat) (ih : forall (a v : Nat), Eq Nat (srStore m a n v t) (srStore z a n v t)) (a v : Nat) =>
+      eq_congr (pick Nat (beq t a) (srByte v)) (ih (succ a) (srRest v)))
+
+theorem exGate (m z : SpMap) (t a v : Nat) (e : Eq Nat (m t) (z t)) :
+    Eq Nat (erGate m a v t) (erGate z a v t) :=
+  let l := fun (r : SpMap) => srStore r a two v;
+  let u := fun (r : SpMap) => srStore (l r) (add a two) four erWord;
+  exStore (u m) (u z) t (exStore (l m) (l z) t (exStore m z t e two a v) four (add a two) erWord)
+    two (add a six) (swRight v ib10)
+
+theorem exKeep (m : SpMap) (t a v : Nat) (h : SrOutside t a eight) : Eq Nat (erGate m a v t) (m t) :=
+  let l := srStore m a two v;
+  let u := srStore l (add a two) four erWord;
+  @eq_trans Nat (erGate m a v t) (u t) (m t)
+    (srStore_outside u t two (add a six) (swRight v ib10) (fun (j : Nat) (w : Lt j two) =>
+      eq_symm (add_assoc a six j) (fun (p : Nat) => Same (beq t p) no) (h (add six j) (add_le_add_l (succ j) two six w))))
+    (@eq_trans Nat (u t) (l t) (m t)
+      (srStore_outside l t four (add a two) erWord (fun (j : Nat) (w : Lt j four) =>
+        eq_symm (add_assoc a two j) (fun (p : Nat) => Same (beq t p) no)
+          (h (add two j) (le_trans (succ (add two j)) six eight (add_le_add_l (succ j) four two w) (le_add_r six two)))))
+      (srStore_outside m t two a v (fun (j : Nat) (w : Lt j two) => h j (le_trans (succ j) two eight w (le_add_r two six)))))
+
+theorem exGap (i k : Nat) (h : Lt i k) : Le (add (erBase i) ib10) (erBase k) :=
+  eq_symm (erwNext erIdt i) (fun (q : Nat) => Le q (erBase k))
+    (add_le_add_l (mul (succ i) ib10) (mul k ib10) erIdt (mul_le_mul_r ib10 (succ i) k h))
+
+theorem exPrior (m : SpMap) (n t : Nat) (h : forall (k : Nat), Lt k n -> Le (add (erBase k) ib10) t) :
+    Eq Nat (erFill m n t) (m t) :=
+  let f := erFill m;
+  let P := fun (j : Nat) => Le j n -> Eq Nat (f j t) (m t);
+  natInd P (fun (u : Le zero n) => eq_refl (m t))
+    (fun (k : Nat) (ih : P k) (u : Le (succ k) n) =>
+      @eq_trans Nat (f (succ k) t) (f k t) (m t)
+        (exKeep (f k) t (erBase k) (erCode k) (lbAfter t (erBase k)
+          (le_trans (add (erBase k) eight) (add (erBase k) ib10) t (le_add_r (add (erBase k) eight) eight) (h k u)) zero decide))
+        (ih (lt_le k n u))) n (le_refl n)
+
+theorem exFrame (m : SpMap) (t : Nat) (away : Le (alLit 0x17c280) t) : Eq Nat (erFill m erN t) (m t) :=
+  exPrior m erN t (fun (k : Nat) (u : Lt k erN) => le_trans (add (erBase k) ib10) (alLit 0x17c280) t (erFrame k u) away)
+
+theorem exTail (f : Nat -> SpMap) (n i t v : Nat) (ok : Lt i n) (base : Eq Nat (f (succ i) t) v)
+    (step : forall (k : Nat), Lt i k -> Eq Nat (f (succ k) t) (f k t)) : Eq Nat (f n t) v :=
+  let P := fun (k : Nat) => Eq Nat (f k t) v;
+  eq_trans (add_comm (succ i) (natSub n (succ i))) (sub_add_le (succ i) n ok) P
+    (natInd (fun (d : Nat) => P (add (succ i) d))
+      base
+      (fun (d : Nat) (ih : P (add (succ i) d)) =>
+        let k := add (succ i) d;
+        @eq_trans Nat (f (succ k) t) (f k t) v
+          (step k (le_add_r (succ i) d)) ih)
+      (natSub n (succ i)))
+
+theorem exAt (m : SpMap) (n i j : Nat) (ok : Lt i n) (inSlot : Lt j ib10) :
+    Eq Nat (erFill m n (add (erBase i) j)) (erGate m (erBase i) (erCode i) (add (erBase i) j)) :=
+  let f := erFill m;
+  let t := add (erBase i) j;
+  let v := erGate m (erBase i) (erCode i) t;
+  exTail f n i t v ok
+      (exGate (f i) m t (erBase i) (erCode i) (exPrior m i t (fun (k : Nat) (u : Lt k i) =>
+        le_trans (add (erBase k) ib10) (erBase i) t (exGap k i u) (le_add_r (erBase i) j))))
+      (fun (k : Nat) (later : Lt i k) =>
+        let a := erBase k;
+        let h := le_trans (succ t) (add (erBase i) ib10) a (add_le_add_l (succ j) ib10 (erBase i) inSlot) (exGap i k later);
+          (exKeep (f k) t a (erCode k) (fun (x : Nat) (w : Lt x eight) =>
+            lbMiss t (add a x) (fun (e : Eq Nat t (add a x)) => lt_irrefl (add a x) Falsity
+              (e (fun (q : Nat) => Lt q (add a x)) (le_trans (succ t) a (add a x) h (le_add_r a x)))))))
+
+theorem exWritten (m : SpMap) (i j : Nat) (ok : Lt i erN) (inSlot : Lt j ib10) :
+    Eq Nat (erFill m erN (add (erBase i) j)) (erGate m (erBase i) (erCode i) (add (erBase i) j)) :=
+  exAt m erN i j ok inSlot

@@ -1,0 +1,109 @@
+import GlobalStream
+
+# The claim concerns the one history produced by the RAM-fetching runner,
+# for arbitrary budgets. It does not postulate an already protected trace.
+def GkFrozen (s : SpStep) (c : SpConfig) (v : LoView) : Prop :=
+  let fixed := fun (j : Nat) => SvPrefixes s (SvByte j c) c;
+  And (forall (j : Nat), Lt j gjRw -> And (fixed j) (fixed (add gjHigh j)))
+    (forall (j : Nat), (Holds (v j) -> Falsity) -> fixed j)
+
+# Specializations share one induction over the resident machine. The
+# policy can consult the current configuration; it must prove the frame,
+# read and comparison laws and interpret a concrete access trace.
+def gkStream (b : Nat) (l : SiImage) (plan : LrActions) (p : SxPermit)
+    (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt) : SpStep :=
+  gdMachine b l plan p (gxRaw p device) (gxPublic Bit enable) (gxEnv p send)
+
+def GkCuts (b : Nat) (l : SiImage) (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop) (G : Prop) : Prop :=
+  (forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p) ->
+  (forall (j : Nat), Lt j gjRw -> GxOutside j p) ->
+  (forall (j : Nat), Lt j gjRw -> GxOutside (add gjHigh j) p) ->
+  (forall (j : Nat), (Holds (v j) -> Falsity) -> GxOutside j p) ->
+  LoGate v p -> LoRead v p -> (forall (h : SpHistory), GaTrace p h -> trace h) -> G
+
+def GkPrefix (l : SiImage) (trace : SpHistory -> Prop) (p : SxPermit) (s report : SpStep) (c : SpConfig) : Prop :=
+  forall (n : Nat),
+    let h := spRun s n c;
+    let d := shFinal h;
+    And (Eq SpHistory h (spRun report n c))
+      (And (trace h) (And (GaTrace p h)
+        (And (forall (G : Prop), SqFacts (siCode l) p s n c h G -> G)
+          (forall (more : Nat), ShExact (spRun s (add more n) c) h (spRun s more d)))))
+
+def GkFrom (b : Nat) (l : SiImage) (plan : LrActions) (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop)
+    (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt) (c : SpConfig) : Prop :=
+  let raw := gxRaw p device;
+  let irq := gxPublic Bit enable;
+  let env := gxEnv p send;
+  let s := gdMachine b l plan p raw irq env;
+  And (GrRun b l plan p raw irq env c)
+    (And (GkFrozen s c v) (GkPrefix l trace p s (sqReport b l p raw irq env) c))
+
+theorem gkFrom (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop) (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt)
+    (c : SpConfig) (init : GdLoaded b l c) :
+    GkCuts b l v p trace (GkFrom b l plan v p trace device enable send c) :=
+  fun (safe : forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p)
+      (low : forall (j : Nat), Lt j gjRw -> GxOutside j p)
+      (high : forall (j : Nat), Lt j gjRw -> GxOutside (add gjHigh j) p)
+      (other : forall (j : Nat), (Holds (v j) -> Falsity) -> GxOutside j p)
+      (gate : LoGate v p) (read : LoRead v p) (rights : forall (h : SpHistory), GaTrace p h -> trace h) =>
+  let raw := gxRaw p device;
+  let irq := gxPublic Bit enable;
+  let env := gxEnv p send;
+  let s := gdMachine b l plan p raw irq env;
+  let t := trMachine b l plan p raw irq env;
+  let r := sqReport b l p raw irq env;
+  let run := gprRun b l plan tm p device irq send safe c init;
+  let freeze := @and_right (GdSame b l plan p raw irq env c) (And (SvPrefixes s (GdResident b l) c) (GrFrame s p c)) run;
+  let frame := @and_right (SvPrefixes s (GdResident b l) c) (GrFrame s p c) freeze;
+  let fixed := fun (j : Nat) => SvPrefixes s (SvByte j c) c;
+  let both := forall (j : Nat), Lt j gjRw -> And (fixed j) (fixed (add gjHigh j));
+  let hidden := forall (j : Nat), (Holds (v j) -> Falsity) -> fixed j;
+  let prefix := GkPrefix l trace p s r c;
+  @and_intro (GrRun b l plan p raw irq env c) (And (GkFrozen s c v) prefix) run
+    (@and_intro (GkFrozen s c v) prefix
+      (@and_intro both hidden
+        (fun (j : Nat) (lo : Lt j gjRw) => @and_intro (fixed j) (fixed (add gjHigh j))
+          (frame j (low j lo)) (frame (add gjHigh j) (high j lo)))
+        (fun (j : Nat) (secret : Holds (v j) -> Falsity) => frame j (other j secret)))
+      (fun (n : Nat) =>
+        let h := spRun s n c;
+        let z := spRun r n c;
+        let legal := gprTrace b l plan tm p device irq send safe c init n;
+        let account := forall (G : Prop), SqFacts (siCode l) p s n c h G -> G;
+        let resume := forall (more : Nat), ShExact (spRun s (add more n) c) h (spRun s more (shFinal h));
+        let cost := And account resume;
+        let paid := And (GaTrace p h) cost;
+        @and_intro (Eq SpHistory h z) (And (trace h) paid)
+          (trans SpHistory h (spRun t n c) z (gprSame b l plan tm p device irq send safe c init n)
+            (stObserved b l plan tm p raw irq env n c))
+          (@and_intro (trace h) paid (rights h legal)
+            (@and_intro (GaTrace p h) cost legal
+              (@and_intro account resume (sqDerive (siCode l) p s n c)
+                (fun (more : Nat) => shExact (spRun s (add more n) c) h (spRun s more (shFinal h))
+                  (shSplit s more n c)))))))
+
+def GkMachine (b : Nat) (l : SiImage) (plan : LrActions) (v : LoView) (p : SxPermit)
+    (trace : SpHistory -> Prop) : Prop :=
+  forall (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt),
+    let s := gkStream b l plan p device enable send;
+    And (GbuBudget s) (And (GrCompare b l v s)
+      (forall (c : SpConfig), GdLoaded b l c -> GkFrom b l plan v p trace device enable send c))
+
+theorem gkMachine (b : Nat) (l : SiImage) (plan : LrActions) (tm : TmMatch l plan)
+    (v : LoView) (p : SxPermit) (trace : SpHistory -> Prop) :
+    GkCuts b l v p trace (GkMachine b l plan v p trace) :=
+  fun (safe : forall (i : Nat), Lt i (sySize l) -> GxOutside (add b i) p)
+      (low : forall (j : Nat), Lt j gjRw -> GxOutside j p)
+      (high : forall (j : Nat), Lt j gjRw -> GxOutside (add gjHigh j) p)
+      (other : forall (j : Nat), (Holds (v j) -> Falsity) -> GxOutside j p)
+      (gate : LoGate v p) (read : LoRead v p) (rights : forall (h : SpHistory), GaTrace p h -> trace h)
+      (device : GxDevice) (enable : GxPublic Bit) (send : GxInterrupt) =>
+    let s := gkStream b l plan p device enable send;
+    let from := forall (c : SpConfig), GdLoaded b l c -> GkFrom b l plan v p trace device enable send c;
+    @and_intro (GbuBudget s) (And (GrCompare b l v s) from)
+      (gbuAll s (grActive b l plan p (gxRaw p device) (gxPublic Bit enable) send))
+      (@and_intro (GrCompare b l v s) from (gprCompare b l plan tm v p device enable send safe gate read)
+        (fun (c : SpConfig) (init : GdLoaded b l c) =>
+          gkFrom b l plan tm v p trace device enable send c init safe low high other gate read rights))

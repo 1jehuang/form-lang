@@ -1,0 +1,45 @@
+import WindowOrdinary
+import ResetTrace
+
+# The entire tick, including the charge and control stack, not just
+# the effective address. Keep the concrete fuel in the history witness.
+def eoPost (pc : Nat) (stack : NList) (t : MeTag) : SpResult -> SpConfig :=
+  spresultRec (fun (v : SpResult) => SpConfig)
+    (fun (st : SpState) (k dest : Nat) (taken fault retry : Bit) =>
+      spAdvance pc stack st dest taken fault retry t)
+
+def eoExec (p : SxPermit) (ip : SpMap) (pc : Nat) (o : SoOp) (x k : Nat)
+    (stack : NList) (r m w : SpMap) : SpConfig :=
+  let a := sxDispatch o;
+  eoPost pc stack (sxTag a)
+    (sxOn p ip (eoCfg pc stack r m w) pc stack (spstate r m w) x k a)
+
+def EoLaw (s : SpStep) (p : SxPermit) (ip : SpMap) (pc : Nat) (o : SoOp) (x k : Nat) : Prop :=
+  forall (stack : NList) (r m w : SpMap),
+    RzRun s (eoCfg pc stack r m w) (eoExec p ip pc o x k stack r m w)
+
+theorem eoEdge (s : SpStep) (c d : SpConfig) (t : MeTag) (a : NList) (k : Nat)
+    (h : Eq SpTick (s c) (spEdge no t a k d)) : RzRun s c d :=
+  fun (P : Prop) (f : forall (n : Nat), Eq SpConfig (shFinal (spRun s n c)) d -> P) =>
+    f one (@eq_congr SpTick SpConfig (s c) (spEdge no t a k d)
+      (fun (x : SpTick) => shFinal (spExtend s zero c x)) h)
+
+theorem eoResult (s : SpStep) (c : SpConfig) (pc : Nat) (stack : NList) (t : MeTag) (a : NList) :
+    forall (u : SpResult), Eq SpTick (s c) (szSync pc stack u (spins t a)) -> RzRun s c (eoPost pc stack t u) :=
+  szspresultInd (fun (u : SpResult) => Eq SpTick (s c) (szSync pc stack u (spins t a)) ->
+        RzRun s c (eoPost pc stack t u))
+    (fun (v : SpState) (k j : Nat) (b f z : Bit) => eoEdge s c (spAdvance pc stack v j b f z t) t a k)
+
+theorem eoLaw (l : SiImage) (p : SxPermit) (dev : GxDevice) (send : GxInterrupt)
+    (pc : Nat) (o : SoOp) (x k : Nat) (a : NList) (at : EoAt l pc o x k a) :
+    EoLaw (rzRun l p dev send) p (siIp gePC l) pc o x k :=
+  fun (stack : NList) (r m w : SpMap) =>
+    let c := eoCfg pc stack r m w;
+    let v := sxOn p (siIp gePC l) c pc stack (spstate r m w) x k (sxDispatch o);
+    eoResult (rzRun l p dev send) c pc stack (sxTag (sxDispatch o)) a v
+      (eoTick l p dev send pc o x k a at stack r m w)
+
+theorem eoRun (s : SpStep) (p : SxPermit) (ip : SpMap) (pc : Nat) (o : SoOp) (x k : Nat)
+    (h : EoLaw s p ip pc o x k) (l : NList) (r m w : SpMap) (d : SpConfig)
+    (e : Eq SpConfig (eoExec p ip pc o x k l r m w) d) : RzRun s (eoCfg pc l r m w) d :=
+  e (RzRun s (eoCfg pc l r m w)) (h l r m w)

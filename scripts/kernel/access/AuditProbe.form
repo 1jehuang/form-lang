@@ -1,0 +1,60 @@
+import GlobalStream
+
+# Inspect the address computation on the path actually taken, before
+# either permission decision. No fabricated address on idle or on a
+# missing instruction. An interrupt preempts the normal instruction.
+def GvAsk : Type := %type
+def gvSkip : GvAsk := %ctor
+def gvTry : MeTag -> Nat -> Nat -> Nat -> GvAsk := %ctor
+def gvRec : forall (P : GvAsk -> Type), P gvSkip ->
+  (forall (t : MeTag) (src dst k : Nat), P (gvTry t src dst k)) -> forall (q : GvAsk), P q := %rec
+def gvInd : forall (P : GvAsk -> Prop), P gvSkip ->
+  (forall (t : MeTag) (src dst k : Nat), P (gvTry t src dst k)) -> forall (q : GvAsk), P q := %rec
+
+def gvAll : SxPermit := fun (c : SpConfig) (w : Bit) (a n : Nat) => yes
+def gvPass (p : SxPermit) (c : SpConfig) : GvAsk -> Bit :=
+  gvRec (fun (q : GvAsk) => Bit) yes (gxPass p c)
+def gvUse (t : MeTag) : GxOp -> GvAsk := gxOpRec (fun (o : GxOp) => GvAsk)
+  (fun (src dst k : Nat) (give : Nat -> GxReply) => gvTry t src dst k)
+def gvArrival : GxEvent -> GvAsk := gxEventRec (fun (x : GxEvent) => GvAsk)
+  (fun (t : MeTag) (a ret : NList) (o : GxOp) => gvUse t o)
+
+def gvOrd (r : SpMap) (x k : Nat) (a : SxAction) : GvAsk :=
+  let j := sfBase a x r;
+  gvTry (sxTag a) j j k
+
+def gvBoundary (port : MeTag -> NList -> GxOp) (t : MeTag) : NList -> GvAsk :=
+  listRec (fun (a : NList) => GvAsk) gvSkip
+    (fun (b : Nat) (l : NList) (ih : GvAsk) => gvUse t (port t (cons b l)))
+
+def gvSite (r : SpMap) (port : MeTag -> NList -> GxOp) : SxSite -> GvAsk :=
+  sxSiteRec (fun (x : SxSite) => GvAsk)
+    (fun (op : SoOp) (x k : Nat) (a : NList) => gvOrd r x k (sxDispatch op)) (gvBoundary port)
+
+def GvProbe : Type := SpConfig -> GvAsk
+def gvInspect (code : SxCode) (device : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) : GvProbe :=
+  fun (c : SpConfig) => spconfigRec (fun (x : SpConfig) => GvAsk)
+    (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) =>
+      spstateRec (fun (u : SpState) => GvAsk) (fun (r m w : SpMap) =>
+        pick GvAsk stop gvSkip (pick GvAsk (irq c) (gvArrival (send pc stack r w))
+          (gvSite r (device pc stack r w) (code pc)))) s) c
+
+def gvTest (p : SxPermit) (probe : GvProbe) (c : SpConfig) : Bit := gvPass p c (probe c)
+
+def GvAnswer (p : SxPermit) (c : SpConfig) (q : GvAsk) (s : SpState) (k : Nat) (paid free : SpResult) : Prop :=
+  And (Holds (gvPass p c q) -> Eq SpResult paid free)
+    (Same (gvPass p c q) no -> Eq SpResult paid (spresult s k zero no yes no))
+
+def gvState : SpConfig -> SpState := spconfigRec (fun (u : SpConfig) => SpState)
+  (fun (pc : Nat) (stack : NList) (s : SpState) (stop bad : Bit) => s)
+def GvAbort (c d : SpConfig) : Prop :=
+  And (Eq SpState (gvState d) (gvState c)) (And (GbuDone d) (Holds (gaBad d)))
+def GvStopped (c : SpConfig) : SpTick -> Prop := spTickRec (fun (u : SpTick) => Prop) Falsity
+  (fun (b : Bit) (t : MeTag) (a : NList) (k : Nat) (d : SpConfig) => GvAbort c d)
+
+def GvAt (c : SpConfig) (test : Bit) (paid free : SpTick) : Prop :=
+  And (Holds test -> Eq SpTick paid free) (Same test no -> GvStopped c paid)
+
+def gvLinked (b : Nat) (l : SiImage) (p : SxPermit) (device : GxDevice)
+    (irq : SpConfig -> Bit) (send : GxInterrupt) : SpStep :=
+  siMachine b l p (gxRaw p device) irq (gxEnv p send)

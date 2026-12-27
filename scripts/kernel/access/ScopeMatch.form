@@ -1,0 +1,45 @@
+import ScopeLaw
+import ScopeViews
+import DecodeCompare
+
+# Transport the two guarded observations to the concrete requests. The
+# requests use whatever the decoder finds in the RAM at *this* step.
+theorem vsLast (d : DdFetch) (i : SeImage) (b : Nat) (plan : LrActions) (p : SxPermit)
+    (dev : GxDevice) (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig)
+    (run : DdFrom d i b plan p dev irq send c) (n : Nat) :
+    Eq SiImage (d b (gvAfter (ddStream d b p dev irq send) c n)) (seLink b i) :=
+  let l := seLink b i;
+  let h := spRun (ddStream d b p dev irq send) n c;
+  let alt := gdMachine b l plan p (gxRaw p dev) irq (gxEnv p send);
+  let x := shFinal h;
+  let a := Eq SiImage (d b x) l;
+  let z := GdLoaded b l x;
+  @and_left a z (@and_right (Eq SpHistory h (spRun alt n c)) (And a z) (run n))
+
+def VsCoupled (d : DdFetch) (b : Nat) (l : SiImage) (v : LoView) (p : SxPermit)
+    (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt) : Prop :=
+  let irq := gxPublic Bit en;
+  let s := ddStream d b p dev irq send;
+  let t := ddStream d b gvAll dev irq send;
+  let probe := vsProbe d b dev irq send;
+  forall (c e : SpConfig), GdLoaded b l c -> GdLoaded b l e -> LoCfg v c e ->
+    forall (n : Nat), VsEqual v s t p probe c e n
+
+theorem vsMatch (d : DdFetch) (i : SeImage) (b : Nat) (plan : LrActions)
+    (v : LoView) (p : SxPermit) (gate : LoGate v p)
+    (dev : GxDevice) (en : GxPublic Bit) (send : GxInterrupt)
+    (runs : forall (c : SpConfig), GdLoaded b (seLink b i) c -> DdFrom d i b plan p dev (gxPublic Bit en) send c)
+    (both : GrCompare b (seLink b i) v (ddStream d b p dev (gxPublic Bit en) send))
+    (c e : SpConfig) (hc : GdLoaded b (seLink b i) c) (he : GdLoaded b (seLink b i) e)
+    (rel : LoCfg v c e) (n : Nat) :
+    (let s := ddStream d b p dev (gxPublic Bit en) send;
+     let x := gvAfter s c n;
+     let y := gvAfter s e n;
+     let probe := vsProbe d b dev (gxPublic Bit en) send;
+     And (Eq GvAsk (probe x) (probe y)) (Eq Bit (gvTest p probe x) (gvTest p probe y))) :=
+  let irq := gxPublic Bit en;
+  let s := ddStream d b p dev irq send;
+  let last := vsLast d i b plan p dev irq send;
+  vsViews d b (seLink b i) v p gate dev en send (gvAfter s c n) (gvAfter s e n)
+    (last c (runs c hc) n) (last e (runs e he) n)
+    (gvtFinal v (spRun s n c) (spRun s n e) (both c e hc he rel n))
