@@ -17,7 +17,7 @@ source_stamp() (
                   scripts/kernel/access/{*.form,*.awk,check.sh,inputs.sha256}
                   scripts/kernel/machine/{*.form,*.awk,check.sh}
                   scripts/kernel/{tenant,fip}/{*.form,*.sh,*.awk}
-                  scripts/kernel/tenant/launcher.sha256 scripts/kprint/inputs.sha256)
+                  scripts/kernel/fip/worker.py scripts/kernel/tenant/launcher.sha256 scripts/kprint/inputs.sha256)
     if [[ -d scripts/kernel/recipes ]]; then inputs+=(scripts/kernel/recipes/*.form); fi
     for name in bootstrap FormLang scripts scripts/kernel scripts/kprint scripts/kernel/{tenant,fip,machine,recipes,access}; do
         [[ ! -L $name ]] || exit 1
@@ -53,16 +53,19 @@ usage() {
 usage: form-os [VM options] [run] [[WEIGHT:]APP ...]
        form-os [VM options] call [WEIGHT:]SERVICE
        form-os [VM options] linux [bindings] -- /absolute/guest/command [args...]
+       form-os worker /absolute/pinned-jcode /absolute/private-volume
        form-os list | check
 VM options: --kvm | --tcg, --memory MiB, --ticks N, --wall-ms N, --output-bytes N, --report
 Native is the default. Up to 6 programs share one Form group. WEIGHT is 1..4.
 Pipe input on stdin. With a terminal, use --stdin and finish with EOF before boot.
 Linux mode starts a separate guest executable; the native group is /bin/fip there.
+Worker mode requires dedicated pipes and KVM. Trusted development jobs only.
 USAGE
 }
 usage_error() { printf 'form-os: %s\n' "$1" >&2; exit 64; }
 fail() { printf 'form-os: %s\n' "$1" >&2; exit 126; }
 if [[ ${1-} == --help ]]; then usage; exit 0; fi
+argc=$#
 vm=()
 input=()
 if [[ ! -t 0 ]]; then input=(--stdin); fi
@@ -96,6 +99,14 @@ if [[ $root == */.lake/serverless ]]; then
     where='checkout matched'
 fi
 case ${1-} in
+    worker)
+        (( $# == 3 && argc == 3 )) || usage_error 'worker takes only JCODE and VOLUME'
+        # The publisher embeds the pinned bootstrap. Descriptor 0 is never
+        # interpreted here. The child replaces itself with the checked host.
+        /usr/bin/env -i /usr/bin/python3 -IBS /dev/fd/3 "$$" "$boot" "$2" "$3" 3<<'WORKER'
+@WORKER@
+WORKER
+        exit $? ;;
     list|check)
         (( $# == 1 )) || usage_error 'unexpected arguments'
         if [[ $1 == list ]]; then

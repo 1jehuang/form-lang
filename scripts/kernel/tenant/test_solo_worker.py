@@ -71,6 +71,19 @@ def controls(top, launcher, cli, volume):
     volume.chmod(0o755)
     refused(top, cmd, 'public volume')
     volume.chmod(0o700)
+    unrelated = volume / 'other'
+    unrelated.write_bytes(b'not a volume')
+    refused(top, cmd, 'general-purpose directory')
+    assert unrelated.read_bytes() == b'not a volume'
+    unrelated.unlink()
+    alias = top / 'alias'
+    alias.symlink_to(volume, target_is_directory=True)
+    refused(top, [launcher, 'worker', cli, alias], 'indirect volume')
+    pending = volume / 'form.pending'
+    pending.symlink_to(wrong)
+    refused(top, cmd, 'indirect staging record')
+    assert pending.is_symlink()
+    pending.unlink()
     refused(top, cmd, 'non-pipe input', stdin=subprocess.DEVNULL)
     refused(top, cmd, 'non-pipe output', stdout=subprocess.DEVNULL)
     rd, wr = os.pipe()
@@ -79,7 +92,7 @@ def controls(top, launcher, cli, volume):
         sink.close()
         assert not receive(source, 1, TIMEOUT), 'reply on shared pipe'
     assert not any(volume.iterdir()), 'refusal changed the fresh volume'
-    print('PASS: worker flags, CLI pin, public volume and unsuitable pipes rejected', flush=True)
+    print('PASS: worker flags, CLI pin, unsuitable volumes and pipes rejected', flush=True)
 
 
 def machine(proc):

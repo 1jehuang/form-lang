@@ -138,7 +138,7 @@ class ProgramBytes(unittest.TestCase):
         evidence = pin([*files, MACHINE / 'check.sh'])
         for name in ('build.sh', 'fip/link.sh', 'tenant/build.sh'):
             self.assertIn(evidence, (MACHINE.parent / name).read_text(), name)
-        adapters = pin(MACHINE.parent / 'fip' / name for name in ('build.sh', 'link.sh', 'form-os.sh'))
+        adapters = pin(MACHINE.parent / 'fip' / name for name in ('build.sh', 'link.sh', 'form-os.sh', 'worker.py'))
         self.assertIn(adapters, (MACHINE.parent / 'build.sh').read_text())
 
     def test_rv_operand(self):

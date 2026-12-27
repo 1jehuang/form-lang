@@ -114,8 +114,11 @@ if $os; then
     # measured work report, host launcher and group together. Only canonical
     # hex, digits and the restricted display labels reach the template.
     cp -- "$here/form-os.sh" "$work/adapter"
-    [[ $(cd "$work" && sha256sum -- adapter) == '0f7eab3d8f7fbcca77e6bac3172f570acecaa8af43597c7315abc57a8e0a88d7  adapter' ]] ||
+    [[ $(cd "$work" && sha256sum -- adapter) == 'c213d420c87fbf3e8857a8d9b6a257bc66194a09722275c6cb94fadfdf666936  adapter' ]] ||
         fail 'changed OS adapter'
+    cp -- "$here/worker.py" "$work/worker.py"
+    [[ $(cd "$work" && sha256sum -- worker.py) == '78a9a62b2d9cb7f269a1f64ea75e05aa6b39100ce09d9d5bc4db7ebdd9342db4  worker.py' ]] ||
+        fail 'changed worker bootstrap'
     [[ $(cd "$here/../../.." && bash "$work/adapter" --sources) == "$sources" ]] ||
         fail 'checkout differs from supervisor inputs'
     mkdir "$work/boot"
@@ -125,10 +128,14 @@ if $os; then
     done
     cp -- "$work/form-fip" "$work/form-fip.work" "$work/form-fip.model" "$work/boot/"
     stamp=$(cd "$work/boot" && sha256sum -- form-kernel form-kernel.host.work form-kernel.host.model form-kernel.elf form-kernel.work form-kernel.model form-fip form-fip.work form-fip.model | sha256sum)
-    sed -e "s/@SOURCES@/$sources/g" -e "s/@STAMP@/${stamp%% *}/g" -e "s/@PROFILE@/${composed%% *}/g" \
+    # Embed the checked snapshot verbatim inside the quoted here-document.
+    # No unpinned checkout or Python module is consulted by the installed command.
+    (cd "$work" && sed -e "s/@SOURCES@/$sources/g" -e "s/@STAMP@/${stamp%% *}/g" -e "s/@PROFILE@/${composed%% *}/g" \
         -e "s/@STAGE@/${labels[stage]}/g" -e "s/@TOOL@/${labels[tool]}/g" \
         -e "s/@KEYS@/${labels[keys]}/g" -e "s/@REPLY@/${labels[reply]}/g" \
-        "$work/adapter" >"$work/form-os"
+        -e '/^@WORKER@$/ {r worker.py' -e 'd' -e '}' adapter >form-os)
+    sed -n "/3<<'WORKER'\$/,/^WORKER\$/p" "$work/form-os" | sed '1d;$d' | cmp -s - "$work/worker.py" ||
+        fail 'incomplete worker bootstrap'
     bash -n "$work/form-os"
     chmod 755 "$work/form-os"
 fi

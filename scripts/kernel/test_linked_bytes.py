@@ -4261,10 +4261,10 @@ os.execv(form, args)
             shutil.copyfile(item, self.work / item)
         adapters = src / 'fip'
         adapters.mkdir()
-        for name in ('build.sh', 'link.sh', 'form-os.sh'):
+        for name in ('build.sh', 'link.sh', 'form-os.sh', 'worker.py'):
             shutil.copyfile(CHECK.parent.parent / 'fip' / name, adapters / name)
         # The ordinary publication path inventories the FIP inputs as well
-        # as checking the three pinned shell adapters and model evidence.
+        # as checking the pinned adapters and model evidence.
         for pattern in ('*.form', '*.awk'):
             for item in (CHECK.parent.parent / 'fip').glob(pattern):
                 shutil.copyfile(item, adapters / item.name)
@@ -4307,6 +4307,11 @@ os.execv(form, args)
             reject('missing or mismatched form digest')
 
         manifest.write_bytes(original)
+        worker = adapters / 'worker.py'
+        approved = worker.read_bytes()
+        worker.write_bytes(approved.replace(b"'--kvm'", b"'--pair'"))
+        reject('missing or changed native OS adapters')
+        worker.write_bytes(approved)
         inventory = src / 'linked.sha256'
         links = inventory.read_bytes()
         inventory.unlink()
