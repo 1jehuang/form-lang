@@ -338,14 +338,21 @@ class AccessImage(unittest.TestCase):
     def test_composition(self):
         script = self.access / 'Install.awk'
         original = script.read_text()
+        # Keep the expected leaf indices explicit when swapping the first
+        # two receipts. With implicit indices, the wrong tree elaborates
+        # and comparison of the two whole linked programs can exhaust the
+        # checker before reaching the bad leaf. Require a type error here.
+        second = (self.quote / 'units').read_text().splitlines()[1]
+        self.assertRegex(second, r'^BoundUnit[1-9][0-9]*\.form$')
+        j = second[len('BoundUnit'):-len('.form')]
+        swap = (f'body=substr(line,3); sub("slabMerge m0 m{j}[)]", '
+                f'"@slabMerge u0 u{j} sites0 octets0 sites{j} octets{j} m{j} m0)", body)')
         for old, new, failure in (
                 ('theorem admittedAccess', 'theorem unrelated', 'missing access proof admittedAccess'),
                 ('theorem admittedLoans', 'theorem unrelated', 'missing access proof admittedLoans'),
                 ('printf " m%s",start[i]', 'printf " m%s",start[i<=2 ? 3-i : i]',
                  'declaration admittedAccess failed type checking'),
-                ('body=substr(line,3)',
-                 'body=substr(line,3); sub("m0 m" start[2] "[)]", "m" start[2] " m0)", body)',
-                 'declaration admittedLoans failed type checking')):
+                ('body=substr(line,3)', swap, 'declaration admittedLoans failed type checking')):
             with self.subTest(failure=failure):
                 self.assertEqual(original.count(old), 1)
                 script.write_text(original.replace(old, new))
