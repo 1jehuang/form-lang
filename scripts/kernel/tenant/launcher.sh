@@ -81,7 +81,14 @@ prove SoloJoin srWordLiterals srOrdinary srDirect srProgramChecked srChildChecke
 prove SoloBoot soloLayoutChecked soloSetupChecked soloBootCoreChecked soloPeerChecked soloBootChecked
 prove SoloBootPolicy soloNoScratch soloBootPolicyChecked
 prove SoloPipe spOpened spTaken spPolled spFed spRefused spRouted spHistory soloPipeChecked spAccepted spOne
-printf 'Form: checked dedicated KVM selector, options, route, boot, policy and private pipe histories\n'
+# Concrete private grant stores, including unaligned bases and address wrap.
+# This path uses no quotient, including in the guard against TCP fallthrough.
+prove OctetStoreCheck osLittleEndian osOffsets osW64Hit osWritten osShared osSpare osW64Apart osW64Back \
+    osCross osShifted osWrap
+prove OctetPipe osRawCollision ogReadBack ogWidth ogOutside ogPublished ogSeparate ogKeep \
+    ofStartAt ofCollision ofAway ogFrameRead ogStable ogDistinct ogSites ogStored ogOpened ogReadResult \
+    ogTaken ogFed ogIssued ogSuccess ogRefused ogRouted ogHistory octetPipeChecked ogOne ogInstall
+printf 'Form: checked dedicated KVM selector, options, route, boot, policy and byte-backed private pipe histories\n'
 prove LaunchCutScratch lcScratchChecked
 prove HandoffContextSave HCPublishChecked HCSaveChecked
 prove HandoffContext HCQueueChecked HCRestoreChecked HCActiveChecked HCContextChecked
@@ -517,6 +524,12 @@ awk -v layout=src/BankStorage.form -f src/bank-quote.awk \
 prove BankLinked biRun biBind biMap biBank biFork biSeal biPack biStandaloneSeal biStandalonePack \
     biOrigins biRegions biSyscall biTrap biNeutral biChain biReturns biLinks biPolicy biSizes{0..10}
 prove BankStorage bcSound bound{1..94} room{1..94}
+# Check the byte-backed input history at the actual monitor addresses.
+# The same profile supplies the bindings and the machine-checked plans.
+solo_sites() { awk -f src/solo-sites.awk src/BanksProfile.form -; }
+(set -o noclobber; solo_sites <form-kernel.nm >src/OctetLinked.form) || fail 'ambiguous private input sites'
+prove OctetLinked ogLinked
+nm -n form-kernel | solo_sites | cmp -s - src/OctetLinked.form || fail 'changed private input sites'
 check_inputs
 startup | cmp -s - src/SoloSelectCuts.form || fail 'changed startup quotation'
 sha256sum --check --strict --status products.sha256 || fail 'changed products'

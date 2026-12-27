@@ -4318,7 +4318,11 @@ os.execv(form, args)
         reject('missing or invalid source inventory')
         inventory.write_bytes(links)
         for name in ('solo-cuts.awk', 'SoloSelect.form', 'SoloOption.form', 'SoloRoute.form',
-                     'SoloBoot.form', 'SoloBootPolicy.form', 'SoloJoin.form', 'SoloPipe.form'):
+                     'SoloBoot.form', 'SoloBootPolicy.form', 'SoloJoin.form', 'SoloPipe.form',
+                     'OctetStoreBits.form', 'OctetStoreAdd.form', 'OctetStore.form', 'OctetStoreCheck.form',
+                     'OctetLayoutRaw.form',
+                     'OctetGrant.form', 'OctetFrame.form', 'OctetHost.form', 'OctetFeed.form',
+                     'OctetPipe.form', 'solo-sites.awk'):
             proof = src / 'tenant' / name
             data = proof.read_bytes()
             proof.unlink()

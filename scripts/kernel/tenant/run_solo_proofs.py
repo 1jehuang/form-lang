@@ -10,19 +10,23 @@ import hashlib
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_bank_worker import contract
-from test_solo_contract import ROOT, stage
+from test_solo_contract import ROOT, quote_sites, receipt, stage
 from test_solo_worker import worker
 
-ROOTS = ('SoloSelect', 'SoloOption', 'SoloPipe', 'SoloBootPolicy', 'SoloBoot', 'SoloJoin')
+ROOTS = ('SoloSelect', 'SoloOption', 'SoloPipe', 'SoloBootPolicy', 'SoloBoot', 'SoloJoin',
+         'OctetPipe', 'OctetStoreCheck', 'OctetLinked')
 
 
-def payload(src):
+def payload(src, launcher):
     stage(src)
+    symbols = subprocess.check_output(['/usr/bin/nm', '-n', launcher.parent / 'form-kernel'])
+    quote_sites(src, symbols)
     files = {}
 
     def visit(module):
@@ -61,18 +65,20 @@ def review(w, sources):
     assert result.strip() == 'verified', result[:300]
     print(f'Guest verified the compiler and {len(sources)} pinned sources', flush=True)
     for module in ROOTS:
-        receipt = f'checked {module[0].lower() + module[1:]}Checked by term'
+        expected = receipt(module)
         result = w.call('bash', command=f"./form --check {module}.form >check.log 2>&1 && "
-                        f"grep -Fx '{receipt}' check.log")
-        assert result.strip() == receipt, result[:300]
-        print('PASS guest:', receipt, flush=True)
+                        f"grep -Fx '{expected}' check.log")
+        assert result.strip() == expected, result[:300]
+        print('PASS guest:', expected, flush=True)
     w.call('edit', file_path='IngressFlow.form', edits=[
         dict(old_string='(pipe op a b n buf give)', new_string='(tcp op a b n buf give)')])
     # Only type-check the altered declaration, never execute it.
-    result = w.call('bash', command='rc=0\n./form --check SoloPipe.form >check.log 2>&1 || rc=$?\n'
-                    'test "$rc" = 1 && grep -F "declaration spRouted failed type checking" check.log')
-    assert 'declaration spRouted failed type checking' in result, result[:300]
-    print('PASS guest: changing pipe to TCP rejected by spRouted')
+    for root, theorem in (('SoloPipe', 'spRouted'), ('OctetPipe', 'ogRouted')):
+        failure = f'declaration {theorem} failed type checking'
+        result = w.call('bash', command=f'rc=0\n./form --check {root}.form >check.log 2>&1 || rc=$?\n'
+                        f'test "$rc" = 1 && grep -F "{failure}" check.log')
+        assert failure in result, result[:300]
+        print('PASS guest: changing pipe to TCP rejected by', theorem)
 
 
 def main(launcher, cli, suite):
@@ -81,7 +87,7 @@ def main(launcher, cli, suite):
         src, volume = top / 'src', top / 'volume'
         src.mkdir(mode=0o700)
         volume.mkdir(mode=0o700)
-        sources = payload(src)
+        sources = payload(src, launcher)
         with worker(top, launcher, cli, volume, suite) as (w, _):
             review(w, sources)
 

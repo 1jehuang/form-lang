@@ -29,12 +29,14 @@ The job client also pins the backend protocol helper before importing it.
 See [worker.py](../fip/worker.py) and [test_bank_worker.py](test_bank_worker.py)
 for both identities. A different release needs review, not a runtime override.
 
-The job sends the pinned compiler and the transitive inputs of six startup,
-boot and ingress proofs through Jcode `write` calls. Guest Bash verifies the
-bytes and runs `form --check`. Jcode `edit` then changes the private pipe
+The job sends the pinned compiler and the transitive inputs of the startup,
+boot and ingress proofs through Jcode `write` calls. It quotes the installed
+monitor's BSS addresses using `/usr/bin/nm`. Guest Bash verifies the bytes
+and runs `form --check`. Jcode `edit` then changes the private pipe
 route to TCP in a disposable source file. Type checking must reject that
-change at `spRouted`. The guest never executes the changed code. This is a
-real workload, **not** an alternative to independent publisher checks.
+change independently at `spRouted` and `ogRouted`. The guest never executes
+the changed code. This is a real workload, **not** an alternative to
+independent publisher checks.
 
 ## Connect a single-account runtime
 
@@ -97,8 +99,20 @@ positional headers and requires named native Form term receipts:
   are separately required. Given the stated local primitive contracts, only
   the ordinary volume and one VM with one CPU are needed up to first resume.
 * [SoloPipe](SoloPipe.form) excludes the host TCP alternatives across finite
-  input command histories after successful issue. It needs distinct buffers,
-  faithful memory effects and preservation of the grant by unrelated actions.
+  input command histories after successful issue. [OctetPipe](OctetPipe.form)
+  checks those plans again using mutable byte memory and bit observations,
+  not an assumed intact marker. The [32-bit store](OctetGrant.form) establishes
+  the marker. Neither 64-bit counter store can change it, even at an unaligned
+  or wrapping base. [OctetStore](OctetStore.form) allows overlapping loads to
+  see a mixture of old and new bytes.
+* The [site quotation](solo-sites.awk) checks the seven Egress bindings and
+  reads `ngGrants`, `ngPool` and `ngPoll` from the just-linked monitor.
+  `ogLinked` checks the input history at those addresses. The [host frame](OctetHost.form)
+  permits arbitrary writes in a 256-byte window at each of the stat and poll
+  bases, plus the guest read destination region. Form proves both windows miss
+  the marker. It still requires a separate guest mapping, faithful operations,
+  host writes confined to the stated frame, and preservation by unrelated
+  monitor actions. These input proofs require no quotient axiom.
 
 These roots do not prove total isolation, post-resume correctness, host path
 ownership, lack of timing channels, durability under power loss or a production

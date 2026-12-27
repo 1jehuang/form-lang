@@ -11,6 +11,46 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 # Mutate plans, not just pins. Require the specific failing declaration.
 CASES = {
+    # Modular byte memory, actual serving offsets and concrete grant transitions.
+    ('OctetStoreCheck', 'OctetStoreBits'): (
+        ('w Bit a b c d e f yes no))))))', 'w Bit c b a d e f yes no))))))', 'osRound'),
+    ),
+    ('OctetStoreCheck', 'OctetStoreAdd'): (
+        ('(pick Bit (osXor x y) c x)', '(pick Bit (osXor x y) no x)', 'osTake1'),
+    ),
+    ('OctetStoreCheck', 'OctetStore'): (
+        ('pick OSByte (osEq (osOffset i) z)', 'pick OSByte yes', 'osChosen'),
+        ('(osTwin Bit c no);', '(osTwin Bit c c);', 'osOffsets'),
+    ),
+    ('OctetStoreCheck', 'OctetStoreCheck'): (
+        ('0x8877665544332211', '0x8877665544332311', 'osShifted'),
+        ('0xffffffffffffffff v s', '0xfffffffffffffffe v s', 'osWrap'),
+    ),
+    ('OctetPipe', 'OctetGrant'): (
+        ('osPick W64 osUnpack p r (fun (i : OSIx) => pick OSByte (ogHigh i) (s r)',
+         'osPick W64 osUnpack p r (fun (i : OSIx) => pick OSByte (ogHigh i) osZero8', 'ogReadBack'),
+        ('(fun (a b c : Bit) => c)', '(fun (a b c : Bit) => a)', 'ogLiteral'),
+        ('osWPoke (ogAddr p i) v s', 'osWPoke (ogAddr p 0x1) v s', 'ogKeep'),
+    ),
+    ('OctetPipe', 'IngressFlow'): (
+        ('write32 p z (lit 0xffffffff)', 'write32 p z (lit 0xfffffffe)', 'ogIssued'),
+        ('(pipe op a b n buf give)', '(tcp op a b n buf give)', 'ogRouted'),
+        ('write64 p (lit 0x10) (lit 0x2)', 'write64 p (lit 0x10) (lit 0x3)', 'ogFed'),
+        ('(ret (lit 0x0))\n    (allow text', '(allow text ret)\n    (allow text', 'ogRefused'),
+    ),
+    ('OctetPipe', 'OctetFrame'): (
+        ('osSum (osUnpack base) (ofByte d)',
+         'osSum (osUnpack base) (osTwin OS32 (osTwin OS16 (osTwin OSByte d d) osZero16) osZero32)', 'ofAway'),
+    ),
+    ('OctetPipe', 'OctetHost'): (
+        ('OGOutside r poll -> PortNot (guest r)', 'OGOutside r r -> PortNot (guest r)', 'ogFrameRead'),
+    ),
+    ('OctetPipe', 'OctetFeed'): (
+        ('(k (load s p i) s)', '(k 0x0 s)', 'ogTaken'),
+        ('(k (store s p i v))', '(k s)', 'ogStored'),
+        ('(k (store s p i v))', '(k (store s p 0x0 v))', 'ogStored'),
+        ('(ogSet S store g) (ogOpenCall S frame info)', '(ogRejectStore S) (ogOpenCall S frame info)', 'ogOpened'),
+    ),
     ('SoloSelect', 'BanksProfile'): (
         ('(n 0x800) (n 0x0) (n 0x3)', '(n 0x800) (n 0x2) (n 0x3)', 'ssFirstChecked'),
         ('c1 v29 g14 ', 'c1 v29 g15 ', 'ssFirstChecked'),
@@ -101,6 +141,14 @@ CASES = {
 }
 
 
+def receipt(root):
+    if root == 'OctetLinked':
+        return 'checked ogLinked by term'
+    if root == 'OctetStoreCheck':
+        return 'checked osWrap by term'
+    return f'checked {root[0].lower() + root[1:]}Checked by term'
+
+
 def quote(directory):
     # The profile contains the actual v2 lambda terms. Requote after each
     # change rather than checking a stale generated module.
@@ -109,19 +157,57 @@ def quote(directory):
     (directory / 'SoloSelectCuts.form').write_bytes(result.stdout)
 
 
+def quote_sites(directory, symbols):
+    result = subprocess.run(['awk', '-f', 'solo-sites.awk', 'BanksProfile.form', '-'], cwd=directory,
+                            input=symbols, capture_output=True, check=True)
+    (directory / 'OctetLinked.form').write_bytes(result.stdout)
+
+
+def site_controls(directory, check):
+    # These are transport fixtures, not build evidence. In production and in
+    # the guest job the addresses come from the linked Form monitor itself.
+    data = (b'0000000000001000 B ngGrants\n0000000000002000 B ngPool\n'
+            b'0000000000003000 B ngPoll\n')
+    quote_sites(directory, data)
+    result = check('OctetLinked')
+    if result.returncode or 'checked ogLinked by term' not in result.stdout.splitlines():
+        raise AssertionError(result.stdout[-500:])
+    for origin, changed in [(b'2000', b'1000'), (b'3000', b'1000'), (b'2000', b'2001')]:
+        quote_sites(directory, data.replace(origin, changed))
+        result = check('OctetLinked')
+        if result.returncode != 1 or 'declaration ogLinked failed type checking' not in result.stdout:
+            raise AssertionError((origin, changed, result.stdout[-500:]))
+    profile = directory / 'BanksProfile.form'
+    original = profile.read_bytes()
+    for text, modified in [(data + data, original), (data.replace(b'ngPoll', b'other'), original),
+                           (data.replace(b'B ngPool', b'T ngPool'), original),
+                           (data, original.replace(b'Plan_ngOpen ngPool', b'Plan_ngOpen ngGrants'))]:
+        profile.write_bytes(modified)
+        try:
+            quote_sites(directory, text)
+        except subprocess.CalledProcessError as e:
+            if e.returncode != 1:
+                raise
+        else:
+            raise AssertionError('accepted a missing, ambiguous or misbound worker site')
+    profile.write_bytes(original)
+    (directory / 'OctetLinked.form').unlink()
+    print('PASS: rejected 3 invalid placements and 4 invalid BSS quotations')
+
+
 def stage(directory):
     for line in (HERE / 'launcher.sha256').read_text().splitlines():
         digest, name = line.split()
         source = ROOT / name
         target = directory / source.name
-        if source.suffix != '.form' and source.name != 'solo-cuts.awk':
+        if source.suffix != '.form' and source.name not in ('solo-cuts.awk', 'solo-sites.awk'):
             continue
         data = source.read_bytes()
         if hashlib.sha256(data).hexdigest() != digest or target.exists():
             raise ValueError(f'unreviewed or ambiguous input: {name}')
         target.write_bytes(data)
-    if (directory / 'SoloSelectCuts.form').exists():
-        raise ValueError('shadowed generated cuts')
+    if any((directory / n).exists() for n in ('SoloSelectCuts.form', 'OctetLinked.form')):
+        raise ValueError('shadowed generated proof')
     quote(directory)
 
 
@@ -155,10 +241,10 @@ def exercise(directory):
     stage(directory)
     for root in sorted({key[0] for key in CASES}):
         result = check(root)
-        receipt = f'checked {root[0].lower() + root[1:]}Checked by term'
-        if result.returncode or receipt not in result.stdout.splitlines():
+        if result.returncode or receipt(root) not in result.stdout.splitlines():
             raise AssertionError((root, result.stdout[-500:]))
     linkage(directory)
+    site_controls(directory, check)
     for (root, file), cases in CASES.items():
         path = directory / (file + '.form')
         before = path.read_text()
