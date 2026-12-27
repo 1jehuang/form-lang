@@ -1,0 +1,65 @@
+import Logic
+import Words
+
+# A universal effects check. Keep the ngGrants tag as state. Ordinary comparisons
+# explore BOTH successors, even for failed syscalls. Only ngAdd and ngRoute need
+# equality, at the exact tag just stored by ngPipe. No host result is assumed.
+# The arguments g, info, poll and buf denote the distinct grant, stat, pollfd and
+# guest data regions. The launcher's capacity check bounds the first three. The
+# caller supplies a separate guest mapping. These are not arbitrary host pointers.
+def SPTest : Type1 := W64 -> Prop
+def SPReturn : Type1 := W64 -> SPTest
+def SPWord (x y : W64) : Prop := forall (P : W64 -> Prop), P x -> P y
+def spLit (x : W64) : W64 := x
+def spTag : W64 := 0xffffffff
+def spNo : SPTest := fun (tag : W64) => False
+
+theorem spSelf (x : W64) : SPWord x x := fun (P : W64 -> Prop) (h : P x) => h
+theorem spPair {A B : Prop} (a : A) (b : B) : And A B := And_intro A B a b
+
+def spBoth (x y : W64) (a b : SPTest) : SPTest := fun (t : W64) => And (a t) (b t)
+def spEq (x y : W64) (a b : SPTest) : SPTest :=
+  fun (t : W64) => And (SPWord x y -> a t) (Not (SPWord x y) -> b t)
+def spRejectLoad (p i : W64) (k : SPReturn) : SPTest := spNo
+def spRejectStore (p i v : W64) (k : SPTest) : SPTest := spNo
+
+# Every accepted access gives the base, width (by handler) and offset. The only
+# operations touching bytes 0..3 of g are spMark and spLook. A store at a
+# different *starting* byte alone would not suffice to preserve the tag.
+def SPAt (base off p i : W64) : Prop := forall (P : W64 -> W64 -> Prop), P base off -> P p i
+theorem spAt (base off : W64) : SPAt base off base off := fun (P : W64 -> W64 -> Prop) (h : P base off) => h
+
+def spLook (g p i : W64) (k : SPReturn) : SPTest :=
+  fun (t : W64) => And (SPAt g 0x0 p i) (k t t)
+def spMark (g p i v : W64) (k : SPTest) : SPTest :=
+  fun (t : W64) => And (SPAt g 0x0 p i) (k v)
+def SPField (g p i : W64) : Prop := Or (SPAt g 0x8 p i) (SPAt g 0x10 p i)
+theorem spCount (g : W64) : SPField g g 0x8 := Or_inl (SPAt g 0x8 g 0x8) (SPAt g 0x10 g 0x8) (spAt g 0x8)
+theorem spPhase (g : W64) : SPField g g 0x10 := Or_inr (SPAt g 0x8 g 0x10) (SPAt g 0x10 g 0x10) (spAt g 0x10)
+def spGet (g p i : W64) (k : SPReturn) : SPTest :=
+  fun (t : W64) => And (SPField g p i) (forall (v : W64), k v t)
+def spSet (g p i v : W64) (k : SPTest) : SPTest :=
+  fun (t : W64) => And (SPField g p i) (k t)
+def spField (base off p i : W64) (k : SPReturn) : SPTest :=
+  fun (t : W64) => And (SPAt base off p i) (forall (v : W64), k v t)
+def spPollStore (poll p i v : W64) (k : SPTest) : SPTest :=
+  fun (t : W64) => And (SPWord poll p) (And (Or (SPAt 0x0 0x0 i v) (SPAt 0x4 0x1 i v)) (k t))
+
+# Linux x86-64 calls reachable while servicing the private input pipe. The
+# host is assumed to implement these calls, not to report a particular result.
+def SPSys (a b c d op x y z u call : W64) : Prop :=
+  forall (P : W64 -> W64 -> W64 -> W64 -> W64 -> Prop), P a b c d op -> P x y z u call
+theorem spSys (a b c d op : W64) : SPSys a b c d op a b c d op :=
+  fun (P : W64 -> W64 -> W64 -> W64 -> W64 -> Prop) (h : P a b c d op) => h
+def spCall (ok : Prop) (k : SPReturn) : SPTest := fun (t : W64) => And ok (forall (r : W64), k r t)
+def spReadCall (buf x y n u call : W64) : SPReturn -> SPTest :=
+  spCall (SPSys 0x0 buf n 0x0 0x0 x y n u call)
+def spPollCall (poll x y z u call : W64) : SPReturn -> SPTest :=
+  spCall (SPSys poll 0x1 0x0 0x0 0x7 x y z u call)
+def spOpenCall (info x y z u call : W64) : SPReturn -> SPTest :=
+  spCall (Or (SPSys 0x0 0x3 0x0 0x0 0x48 x y z u call) (SPSys 0x0 info 0x0 0x0 0x5 x y z u call))
+
+theorem spFlags (info : W64) : Or (SPSys 0x0 0x3 0x0 0x0 0x48 0x0 0x3 0x0 0x0 0x48) (SPSys 0x0 info 0x0 0x0 0x5 0x0 0x3 0x0 0x0 0x48) :=
+  Or_inl (SPSys 0x0 0x3 0x0 0x0 0x48 0x0 0x3 0x0 0x0 0x48) (SPSys 0x0 info 0x0 0x0 0x5 0x0 0x3 0x0 0x0 0x48) (spSys 0x0 0x3 0x0 0x0 0x48)
+theorem spStat (info : W64) : Or (SPSys 0x0 0x3 0x0 0x0 0x48 0x0 info 0x0 0x0 0x5) (SPSys 0x0 info 0x0 0x0 0x5 0x0 info 0x0 0x0 0x5) :=
+  Or_inr (SPSys 0x0 0x3 0x0 0x0 0x48 0x0 info 0x0 0x0 0x5) (SPSys 0x0 info 0x0 0x0 0x5 0x0 info 0x0 0x0 0x5) (spSys 0x0 info 0x0 0x0 0x5)

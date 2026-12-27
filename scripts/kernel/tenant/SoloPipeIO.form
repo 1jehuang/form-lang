@@ -1,0 +1,98 @@
+import SoloPipeBase
+import IngressFlow
+import IngressRead
+import EgressFlow
+
+# Arithmetic is uninterpreted. All comparisons in these subcalls explore
+# both outcomes, all loads and syscalls supply arbitrary results. Only the
+# return continuation and the effects (including addresses) constrain a path.
+def SPMath : Type1 := W64 -> W64 -> W64 -> W64
+
+def spOpen (m : SPMath) (g info p : W64) (k : SPReturn) : SPTest :=
+  Plan_ngOpen W64 SPTest spLit k spBoth spBoth
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    spRejectLoad spRejectLoad spRejectLoad spRejectLoad (spField info 0x18) spRejectLoad
+    spRejectStore spRejectStore spRejectStore (spSet g) (spOpenCall info) info p
+
+theorem spAll {A : Prop} (h : A) : forall (r : W64), A := fun (r : W64) => h
+
+theorem spOpened (m : SPMath) (g info t : W64) (k : SPReturn) (ok : forall (r : W64), k r t) :
+    spOpen m g info g k t :=
+  let denied := ok (m 0x2 0x0 0x65);
+  let opened := spPair (spPhase g) (ok 0x1);
+  let mode := spPair (spAt info 0x18) (spAll (spPair opened denied));
+  let stat := spPair (spStat info) (spAll (spPair mode denied));
+  spPair (spFlags info) (spAll (spPair denied (spPair stat denied)))
+
+def spTake (m : SPMath) (g buf n dst : W64) (k : SPReturn) : SPTest :=
+  Plan_ngRead W64 SPTest spLit k spBoth spBoth
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    spRejectLoad spRejectLoad spRejectLoad spRejectLoad spRejectLoad (spGet g)
+    spRejectStore spRejectStore spRejectStore (spSet g) (spReadCall buf) g n dst
+
+# Both read sizes on the clamping branch, including over-reports, EOF,
+# and errno. IngressReadChecked separately bounds c by the byte grant.
+def SPRead (m : SPMath) (g buf c t : W64) (k : SPReturn) : Prop :=
+  And (SPSys 0x0 buf c 0x0 0x0 0x0 buf c 0x0 0x0) (forall (r : W64),
+    And (And (And (SPField g g 0x10) (k (m 0x2 0x0 0x5) t)) (And (SPField g g 0x8) (k r t))) (k r t))
+
+theorem spReply (m : SPMath) (g t : W64) (k : SPReturn) (ok : forall (r : W64), k r t) :
+    forall (r : W64), And (And (And (SPField g g 0x10) (k (m 0x2 0x0 0x5) t))
+      (And (SPField g g 0x8) (k r t))) (k r t) :=
+  fun (r : W64) => spPair (spPair (spPair (spPhase g) (ok (m 0x2 0x0 0x5)))
+    (spPair (spCount g) (ok r))) (ok r)
+
+theorem spClamped (m : SPMath) (g buf n t : W64) (k : SPReturn) (ok : forall (r : W64), k r t) :
+    forall (left : W64), And (k 0x0 t) (And (SPRead m g buf left t k) (SPRead m g buf n t k)) :=
+  fun (left : W64) => spPair (ok 0x0) (spPair
+    (spPair (spSys 0x0 buf left 0x0 0x0) (spReply m g t k ok))
+    (spPair (spSys 0x0 buf n 0x0 0x0) (spReply m g t k ok)))
+
+theorem spTaken (m : SPMath) (g buf n t : W64) (k : SPReturn) (ok : forall (r : W64), k r t) :
+    spTake m g buf n buf k t :=
+  let bad := ok (m 0x2 0x0 0x16);
+  spPair bad (spPair bad (spPair bad (spPair (spCount g) (spClamped m g buf n t k ok))))
+
+def spPoll (m : SPMath) (poll fd events ms : W64) (k : SPReturn) : SPTest :=
+  Plan_ngReady W64 SPTest spLit k spBoth spBoth
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    spRejectLoad spRejectLoad spRejectLoad (spField poll 0x6) spRejectLoad spRejectLoad
+    spRejectStore spRejectStore (spPollStore poll) spRejectStore (spPollCall poll) poll fd events ms
+
+def SPPollBits (poll t bad : W64) (k : SPReturn) : Prop :=
+  And (SPAt poll 0x6 poll 0x6) (forall (bits : W64), And (k bad t) (And (k bits t) (k bad t)))
+
+theorem spRevents (t bad : W64) (k : SPReturn) (ok : forall (r : W64), k r t) :
+    forall (bits : W64), And (k bad t) (And (k bits t) (k bad t)) :=
+  fun (bits : W64) => spPair (ok bad) (spPair (ok bits) (ok bad))
+
+theorem spPollReply (poll t bad : W64) (k : SPReturn) (ok : forall (r : W64), k r t) :
+    forall (r : W64), And (k r t) (And (And (SPPollBits poll t bad k) (k bad t)) (k r t)) :=
+  let seen := spPair (spAt poll 0x6) (spRevents t bad k ok);
+  fun (r : W64) => spPair (ok r) (spPair (spPair seen (ok bad)) (ok r))
+
+theorem spPolled (m : SPMath) (poll t : W64) (k : SPReturn) (ok : forall (r : W64), k r t) :
+    spPoll m poll 0x0 0x1 0x0 k t :=
+  let fd := Or_inl (SPAt 0x0 0x0 0x0 0x0) (SPAt 0x4 0x1 0x0 0x0) (spAt 0x0 0x0);
+  let events := Or_inr (SPAt 0x0 0x0 0x4 0x1) (SPAt 0x4 0x1 0x4 0x1) (spAt 0x4 0x1);
+  let call := spPair (spSys poll 0x1 0x0 0x0 0x7) (spPollReply poll t (m 0x2 0x0 0x5) k ok);
+  spPair (spSelf poll) (spPair fd (spPair (spSelf poll) (spPair events call)))
+
+def spFeed (m : SPMath) (g info poll buf op a b n dst : W64) (k : SPReturn) : SPTest :=
+  Plan_ngFeed W64 SPTest spLit k spBoth spBoth
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    spRejectLoad spRejectLoad spRejectLoad spRejectLoad spRejectLoad (spGet g)
+    spRejectStore spRejectStore spRejectStore (spSet g)
+    (spOpen m g info) (spTake m g buf) (spPoll m poll) g op a b n dst
+
+theorem spFed (m : SPMath) (g info poll buf op a b n t : W64) (k : SPReturn)
+    (ok : forall (r : W64), k r t) : spFeed m g info poll buf op a b n buf k t :=
+  let denied := ok (m 0x2 0x0 0x65);
+  let stale := ok (m 0x2 0x0 0x9);
+  let bad := ok (m 0x2 0x0 0x16);
+  let claim := spPair (spPair (spPair (spOpened m g info t k ok) denied) denied) denied;
+  let ready := spPair (spCount g) (spAll (spPair (ok 0x1) (spPolled m poll t k ok)));
+  let close := spPair (spPhase g) (ok 0x0);
+  let control := spPair (spPair close (spPair ready bad)) bad;
+  let use := spPair (spPair (spPair (spTaken m g buf n t k ok) control) bad) stale;
+  spPair (spPhase g) (spAll (spPair (spPair claim denied) (spPair use stale)))

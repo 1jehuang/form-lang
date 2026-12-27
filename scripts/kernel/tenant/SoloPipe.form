@@ -1,0 +1,83 @@
+import SoloPipeIO
+
+# Interpret the TCP alternatives as False, not as failed host calls. A proof
+# therefore has to exclude reaching them, even on an error path. Both tests
+# compare a readback of the published marker with the constant itself.
+def spNetGrant (text : W64) (k : SPReturn) : SPTest := spNo
+def spNetIO (op a b n dst : W64) (k : SPReturn) : SPTest := spNo
+
+theorem spBranch {A : Prop} (ok : A) :
+    And (SPWord spTag spTag -> A) (Not (SPWord spTag spTag) -> False) :=
+  And_intro (SPWord spTag spTag -> A) (Not (SPWord spTag spTag) -> False)
+    (fun (e : SPWord spTag spTag) => ok) (fun (n : Not (SPWord spTag spTag)) => n (spSelf spTag))
+
+def spOffer (m : SPMath) (g text : W64) (next : SPTest) : SPTest :=
+  let ret := fun (v t : W64) => And (SPWord v 0x0) (next t);
+  Plan_ngAdd W64 SPTest spLit ret spEq spBoth
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    spRejectLoad spRejectLoad spRejectLoad spRejectLoad (spLook g) spRejectLoad
+    spRejectStore spRejectStore spRejectStore spRejectStore spNetGrant g text
+
+theorem spRefused (m : SPMath) (g text : W64) (next : SPTest) (ok : next spTag) :
+    spOffer m g text next spTag :=
+  spPair (spAt g 0x0) (spBranch (spPair (spSelf 0x0) ok))
+
+def spRoute (m : SPMath) (g info poll buf op a b n : W64) (k : SPReturn) : SPTest :=
+  Plan_ngRoute W64 SPTest spLit k spEq spBoth
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    spRejectLoad spRejectLoad spRejectLoad spRejectLoad (spLook g) spRejectLoad
+    spRejectStore spRejectStore spRejectStore spRejectStore
+    spNetIO (spFeed m g info poll buf) g op a b n buf
+
+theorem spRouted (m : SPMath) (g info poll buf op a b n : W64) (k : SPReturn)
+    (ok : forall (r : W64), k r spTag) : spRoute m g info poll buf op a b n k spTag :=
+  spPair (spAt g 0x0) (spBranch (spFed m g info poll buf op a b n spTag k ok))
+
+# The next command may depend on the preceding return. Every terminal prefix
+# must still have the marker. This is finite trace induction, not a progress
+# claim. Other monitor calls and the host must not mutate the private grant.
+def spEnd (t : W64) : Prop := SPWord spTag t
+def SPHistory (m : SPMath) (g info poll : W64) (run : SPTest) : Prop :=
+  forall (P : SPTest -> Prop), P spEnd ->
+    (forall (text : W64) (next : SPTest), P next -> P (spOffer m g text next)) ->
+    (forall (buf op a b n : W64) (k : SPReturn), (forall (v : W64), P (k v)) ->
+      P (spRoute m g info poll buf op a b n k)) -> P run
+
+theorem spHistory (m : SPMath) (g info poll : W64) (run : SPTest)
+    (h : SPHistory m g info poll run) : run spTag :=
+  h (fun (p : SPTest) => p spTag) (spSelf spTag) (spRefused m g) (spRouted m g info poll)
+
+# ngPipe can reject without activation. A successful return supplies the
+# initial state of the history by the plan's own write32, not by hypothesis.
+def SPIssue (run : SPTest) (r t : W64) : Prop :=
+  Or (SPWord r 0x0) (And (SPWord r 0x1) (run t))
+def spIssue (m : SPMath) (g cap : W64) (run : SPTest) : SPTest :=
+  Plan_ngPipe W64 SPTest spLit (SPIssue run) spBoth spBoth
+    (m 0x0) (m 0x1) (m 0x2) (m 0x3) (m 0x4) (m 0x5) (m 0x6) (m 0x7) (m 0x8)
+    spRejectLoad spRejectLoad spRejectLoad spRejectLoad (spLook g) spRejectLoad
+    spRejectStore spRejectStore (spMark g) (spSet g) g cap
+
+theorem soloPipeChecked (m : SPMath) (g info poll cap initial : W64) (run : SPTest)
+    (h : SPHistory m g info poll run) : spIssue m g cap run initial :=
+  let bad := Or_inl (SPWord 0x0 0x0) (And (SPWord 0x0 0x1) (run initial)) (spSelf 0x0);
+  let live := Or_inr (SPWord 0x1 0x0) (And (SPWord 0x1 0x1) (run spTag))
+    (spPair (spSelf 0x1) (spHistory m g info poll run h));
+  let stores := spPair (spCount g) (spPair (spPhase g) (spPair (spAt g 0x0) live));
+  spPair bad (spPair bad (spPair (spAt g 0x0) (spPair stores bad)))
+
+# In particular, a call returning 1 cannot satisfy the rejection alternative.
+def spLow (w : W64) : Prop :=
+  let lo := wLo Prop;
+  w Prop lo lo lo lo lo lo True False
+
+theorem spAccepted (run : SPTest) (t : W64) (h : SPIssue run 0x1 t) : run t :=
+  h (run t) (fun (no : SPWord 0x1 0x0) => no spLow True_intro (run t))
+    (fun (yes : And (SPWord 0x1 0x1) (run t)) => And_right (SPWord 0x1 0x1) (run t) yes)
+
+theorem spOne (m : SPMath) (g info poll buf op a b n : W64) :
+    SPHistory m g info poll (spRoute m g info poll buf op a b n (fun (v : W64) => spEnd)) :=
+  fun (P : SPTest -> Prop) (end : P spEnd)
+    (offer : forall (text : W64) (next : SPTest), P next -> P (spOffer m g text next))
+    (step : forall (buf op a b n : W64) (k : SPReturn), (forall (v : W64), P (k v)) ->
+      P (spRoute m g info poll buf op a b n k)) =>
+    step buf op a b n (fun (v : W64) => spEnd) (fun (v : W64) => end)
