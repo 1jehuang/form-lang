@@ -1,0 +1,101 @@
+import OctetOrder
+
+# The two sums produce the same digit. Their two outgoing carries have
+# the same total, so they agree in either the given or the opposite order.
+# Keeping both alternatives lets the next digit consume the actual carries.
+def OPAMatch (A : Type) (x : A) (i j : Bit) (y : A) (k l : Bit) : Prop :=
+  forall (P : A -> Bit -> Bit -> Prop), P x i j -> P x j i -> P y k l
+
+def OPAStep (A : Type) (op : OSOp A) (i j rev : Bit) (x y z : A) : Prop :=
+  let a := op x y i;
+  let b := op (osOut A a) z j;
+  let c := op y z (pick Bit rev j i);
+  let d := op x (osOut A c) (pick Bit rev i j);
+  OPAMatch A (osOut A b) (osCarry A a) (osCarry A b) (osOut A d) (osCarry A c) (osCarry A d)
+def OPALaw (A : Type) (op : OSOp A) : Prop :=
+  forall (i j rev : Bit) (x y z : A), OPAStep A op i j rev x y z
+
+theorem opaKeep (x i j : Bit) : OPAMatch Bit x i j x i j :=
+  fun (P : Bit -> Bit -> Bit -> Prop) (h : P x i j) (k : P x j i) => h
+theorem opaTurn (x i j : Bit) : OPAMatch Bit x i j x j i :=
+  fun (P : Bit -> Bit -> Bit -> Prop) (h : P x i j) (k : P x j i) => k
+
+# Only six incoming configurations: exchanging two equal carries is inert.
+# In each row osEach3 enumerates the operand bits, low index first.
+theorem opa1 : OPALaw Bit osAdd1 :=
+  let none := osEach3 (OPAStep Bit osAdd1 no no no)
+    (opaKeep no no no) (opaKeep yes no no) (opaKeep yes no no) (opaTurn no yes no)
+    (opaKeep yes no no) (opaKeep no no yes) (opaTurn no no yes) (opaKeep yes yes no);
+  let both := osEach3 (OPAStep Bit osAdd1 yes yes no)
+    (opaKeep no no yes) (opaTurn yes yes no) (opaKeep yes yes no) (opaKeep no yes yes)
+    (opaTurn yes no yes) (opaKeep no yes yes) (opaKeep no yes yes) (opaKeep yes yes yes);
+  osEach3 (fun (i j rev : Bit) => forall (x y z : Bit), OPAStep Bit osAdd1 i j rev x y z)
+    none
+    (osEach3 (OPAStep Bit osAdd1 yes no no)
+      (opaKeep yes no no) (opaTurn no yes no) (opaKeep no yes no) (opaKeep yes yes no)
+      (opaTurn no no yes) (opaKeep yes yes no) (opaKeep yes yes no) (opaKeep no yes yes))
+    (osEach3 (OPAStep Bit osAdd1 no yes no)
+      (opaKeep yes no no) (opaKeep no no yes) (opaKeep no no yes) (opaTurn yes yes no)
+      (opaKeep no no yes) (opaKeep yes no yes) (opaTurn yes no yes) (opaKeep no yes yes))
+    both none
+    (osEach3 (OPAStep Bit osAdd1 yes no yes)
+      (opaKeep yes no no) (opaTurn no yes no) (opaTurn no yes no) (opaTurn yes yes no)
+      (opaKeep no no yes) (opaTurn yes yes no) (opaKeep yes yes no) (opaKeep no yes yes))
+    (osEach3 (OPAStep Bit osAdd1 no yes yes)
+      (opaKeep yes no no) (opaKeep no no yes) (opaTurn no no yes) (opaKeep yes yes no)
+      (opaTurn no no yes) (opaTurn yes no yes) (opaTurn yes no yes) (opaKeep no yes yes))
+    both
+
+# Prove the high half for both possible orders of the low carries. The
+# low-half law supplies precisely the right digit and order for osWide.
+theorem opaWide (A : Type) (op : OSOp A) (law : OPALaw A op) : OPALaw (OSTwin A) (osWide A op) :=
+  fun (i j rev : Bit) (x y z : OSTwin A) =>
+    let a := op (osLo A x) (osLo A y) i;
+    let b := op (osOut A a) (osLo A z) j;
+    let p := op (osHi A x) (osHi A y) (osCarry A a);
+    let q := op (osOut A p) (osHi A z) (osCarry A b);
+    let left := osTwin A (osOut A b) (osOut A q);
+    let next := fun (lo : A) (k l : Bit) =>
+      let r := op (osHi A y) (osHi A z) k;
+      let s := op (osHi A x) (osOut A r) l;
+      OPAMatch (OSTwin A) left (osCarry A p) (osCarry A q) (osTwin A lo (osOut A s)) (osCarry A r) (osCarry A s);
+    let high := fun (flip : Bit) (P : OSTwin A -> Bit -> Bit -> Prop) =>
+      law (osCarry A a) (osCarry A b) flip (osHi A x) (osHi A y) (osHi A z)
+        (fun (hi : A) => P (osTwin A (osOut A b) hi));
+    law i j rev (osLo A x) (osLo A y) (osLo A z) next (high no) (high yes)
+
+theorem opa8 (A : Type) (op : OSOp A) (law : OPALaw A op) : OPALaw (OSEight A) (osOp8 A op) :=
+  opaWide (OSFour A) (osWide (OSTwin A) (osWide A op))
+    (opaWide (OSTwin A) (osWide A op) (opaWide A op law))
+theorem opa64 : OPALaw OSRaw osAdd64 :=
+  opa8 OSByte (osOp8 Bit osAdd1) (opa8 Bit osAdd1 opa1)
+
+theorem opAssoc (x y z : OSRaw) : Eq OSRaw (osSum (osSum x y) z) (osSum x (osSum y z)) :=
+  fun (P : OSRaw -> Prop) (h : P (osSum (osSum x y) z)) =>
+    opa64 no no no x y z (fun (d : OSRaw) (a b : Bit) => P d) h h
+
+# Subtract y from x+y and add it back with y on the left. Both inverse
+# laws identify the borrow with the corresponding carry.
+theorem opaFlip (x y : OSRaw) (P : OSRaw -> Bit -> Prop) :
+    P (osSum x y) (osCarry OSRaw (osAdd64 x y no)) -> P (osSum y x) (osCarry OSRaw (osAdd64 y x no)) :=
+  fun (h : P (osSum x y) (osCarry OSRaw (osAdd64 x y no))) =>
+    symm OSRaw x (osDistance y (osSum x y)) (osTakeRight x y)
+      (fun (d : OSRaw) => P (osSum y d) (osCarry OSRaw (osAdd64 y d no)))
+      (osGive64 y (osSum x y) no P (osTakeRight64 y x no (fun (d : OSRaw) (b : Bit) => P (osSum x y) b) h))
+theorem opComm (x y : OSRaw) : Eq OSRaw (osSum x y) (osSum y x) :=
+  fun (P : OSRaw -> Prop) => opaFlip x y (fun (d : OSRaw) (b : Bit) => P d)
+theorem opSwap (x y : OSRaw) : OPClean x y -> OPClean y x :=
+  opaFlip x y (fun (d : OSRaw) (b : Bit) => Eq Bit b no)
+
+# Two zero carries are invariant under either permutation. For the reverse
+# direction transport the implication back to the original pair.
+theorem opRight (x y z : OSRaw) : OPClean x y -> OPClean (osSum x y) z -> And (OPClean y z) (OPClean x (osSum y z)) :=
+  fun (h : OPClean x y) (k : OPClean (osSum x y) z) =>
+    opa64 no no no x y z (fun (d : OSRaw) (a b : Bit) => And (Eq Bit a no) (Eq Bit b no))
+      (And_intro (OPClean x y) (OPClean (osSum x y) z) h k)
+      (And_intro (OPClean (osSum x y) z) (OPClean x y) k h)
+theorem opLeft (x y z : OSRaw) : OPClean y z -> OPClean x (osSum y z) -> And (OPClean x y) (OPClean (osSum x y) z) :=
+  let pair := And_intro (OPClean x y) (OPClean (osSum x y) z);
+  opa64 no no no x y z (fun (d : OSRaw) (a b : Bit) =>
+    Eq Bit a no -> Eq Bit b no -> And (OPClean x y) (OPClean (osSum x y) z))
+    pair (fun (k : OPClean (osSum x y) z) (h : OPClean x y) => pair h k)

@@ -1,0 +1,91 @@
+import OctetOrder
+
+# Process x - y, y - x, x + 1 and y - (x + 1) in parallel. At each
+# boundary r and p are the first two borrows, d the pending literal one,
+# c the carry of the increment and b the last borrow. Exactly one of
+# r, d, c, b is set. In the r case p is clear as well. In particular
+# wrapping the increment (c) is distinct from exceeding y (b).
+def OPBorrowTest : Type := Bit -> Bit -> Bit -> Bit -> Bit -> Prop
+def OPBorrowState (r p d c b : Bit) : Prop :=
+  forall (P : OPBorrowTest), P yes no no no no -> (forall (q : Bit), P no q yes no no) ->
+    (forall (q : Bit), P no q no yes no) -> (forall (q : Bit), P no q no no yes) -> P r p d c b
+
+theorem opBorrowBelow : OPBorrowState yes no no no no :=
+  fun (P : OPBorrowTest) (l : P yes no no no no) (u : forall (q : Bit), P no q yes no no)
+    (c : forall (q : Bit), P no q no yes no) (b : forall (q : Bit), P no q no no yes) => l
+theorem opBorrowStart : OPBorrowState no no yes no no :=
+  fun (P : OPBorrowTest) (l : P yes no no no no) (u : forall (q : Bit), P no q yes no no)
+    (c : forall (q : Bit), P no q no yes no) (b : forall (q : Bit), P no q no no yes) => u no
+theorem opBorrowWrap (p : Bit) : OPBorrowState no p no yes no :=
+  fun (P : OPBorrowTest) (l : P yes no no no no) (u : forall (q : Bit), P no q yes no no)
+    (c : forall (q : Bit), P no q no yes no) (b : forall (q : Bit), P no q no no yes) => c p
+theorem opBorrowOver (p : Bit) : OPBorrowState no p no no yes :=
+  fun (P : OPBorrowTest) (l : P yes no no no no) (u : forall (q : Bit), P no q yes no no)
+    (c : forall (q : Bit), P no q no yes no) (b : forall (q : Bit), P no q no no yes) => b p
+
+def OPBorrowAt (A : Type) (plus sub : OSOp A) (unit : Bit -> A) (r p d c b : Bit) (x y : A) : Prop :=
+  let s := plus x (unit d) c;
+  OPBorrowState (osCarry A (sub y x r)) (osCarry A (sub x y p)) no
+    (osCarry A s) (osCarry A (sub (osOut A s) y b))
+def OPBorrowLaw (A : Type) (plus sub : OSOp A) (unit : Bit -> A) : Prop :=
+  forall (r p d c b : Bit), OPBorrowState r p d c b -> forall (x y : A), OPBorrowAt A plus sub unit r p d c b x y
+
+theorem opBorrowPair (C : Bit -> Bit -> Prop) (h0 : C no no) (h1 : C yes no) (h2 : C no yes) (h3 : C yes yes) :
+    forall (x y : Bit), C x y :=
+  bitInd (fun (x : Bit) => forall (y : Bit), C x y) (bitInd (C yes) h3 h1) (bitInd (C no) h2 h0)
+
+theorem opBorrowDigit : OPBorrowLaw Bit osAdd1 osSub1 (fun (i : Bit) => i) :=
+  let D := OPBorrowAt Bit osAdd1 osSub1 (fun (i : Bit) => i);
+  fun (r p d c b : Bit) (st : OPBorrowState r p d c b) =>
+    st (fun (a q i k t : Bit) => forall (x y : Bit), D a q i k t x y)
+      (opBorrowPair (D yes no no no no) opBorrowBelow (opBorrowOver yes) opBorrowBelow opBorrowBelow)
+      (fun (q : Bit) => opBorrowPair (D no q yes no no) (opBorrowOver q) (opBorrowWrap yes) opBorrowBelow (opBorrowWrap q))
+      (fun (q : Bit) => opBorrowPair (D no q no yes no) (opBorrowOver q) (opBorrowWrap yes) opBorrowBelow (opBorrowWrap q))
+      (fun (q : Bit) => opBorrowPair (D no q no no yes) (opBorrowOver q) (opBorrowOver yes) opBorrowBelow (opBorrowOver q))
+
+# Only the low half gets the literal. The high half gets all four flags
+# from the low half, including the carry from the actual osWide adder.
+def opBorrowTwin (A : Type) (unit : Bit -> A) (d : Bit) : OSTwin A := osTwin A (unit d) (unit no)
+theorem opBorrowWide (A : Type) (plus sub : OSOp A) (unit : Bit -> A) (law : OPBorrowLaw A plus sub unit) :
+    OPBorrowLaw (OSTwin A) (osWide A plus) (osWide A sub) (opBorrowTwin A unit) :=
+  fun (r p d c b : Bit) (st : OPBorrowState r p d c b) (x y : OSTwin A) =>
+    let l := osLo A x;
+    let m := osLo A y;
+    let s := plus l (unit d) c;
+    law (osCarry A (sub m l r)) (osCarry A (sub l m p)) no (osCarry A s) (osCarry A (sub (osOut A s) m b))
+      (law r p d c b st l m) (osHi A x) (osHi A y)
+
+def opBorrowUnit8 (A : Type) (unit : Bit -> A) : Bit -> OSEight A :=
+  opBorrowTwin (OSFour A) (opBorrowTwin (OSTwin A) (opBorrowTwin A unit))
+theorem opBorrow8 (A : Type) (plus sub : OSOp A) (unit : Bit -> A) (law : OPBorrowLaw A plus sub unit) :
+    OPBorrowLaw (OSEight A) (osOp8 A plus) (osOp8 A sub) (opBorrowUnit8 A unit) :=
+  opBorrowWide (OSFour A) (osWide (OSTwin A) (osWide A plus)) (osWide (OSTwin A) (osWide A sub))
+    (opBorrowTwin (OSTwin A) (opBorrowTwin A unit))
+    (opBorrowWide (OSTwin A) (osWide A plus) (osWide A sub) (opBorrowTwin A unit)
+      (opBorrowWide A plus sub unit law))
+
+theorem opBorrow64 (x y : OSRaw) :
+    OPBorrowState (osCarry OSRaw (osSub64 y x no)) (osCarry OSRaw (osSub64 x y no)) no
+      (osCarry OSRaw (osAdd64 x (osUnpack 0x1) no)) (osCarry OSRaw (osSub64 (osSum x (osUnpack 0x1)) y no)) :=
+  let digit := fun (i : Bit) => i;
+  opBorrow8 OSByte (osOp8 Bit osAdd1) (osOp8 Bit osSub1) (opBorrowUnit8 Bit digit)
+    (opBorrow8 Bit osAdd1 osSub1 digit opBorrowDigit) no no yes no no opBorrowStart x y
+
+theorem opWeak (x y : OSRaw) : OPLt x y -> OPLe x y :=
+  let reject := fun (q : Bit) (h : Eq Bit no yes) => holds_no h (Eq Bit q no);
+  opBorrow64 x y (fun (r p d c b : Bit) => Eq Bit r yes -> Eq Bit p no)
+    (fun (h : Eq Bit yes yes) => refl Bit no) reject reject reject
+
+theorem opStep (x y : OSRaw) : OPLt x y -> And (OPClean x (osUnpack 0x1)) (OPLe (osSum x (osUnpack 0x1)) y) :=
+  opBorrow64 x y (fun (r p d c b : Bit) => Eq Bit r yes -> And (Eq Bit c no) (Eq Bit b no))
+    (fun (h : Eq Bit yes yes) => And_intro (Eq Bit no no) (Eq Bit no no) (refl Bit no) (refl Bit no))
+    (fun (q : Bit) (h : Eq Bit no yes) => holds_no h (And (Eq Bit no no) (Eq Bit no no)))
+    (fun (q : Bit) (h : Eq Bit no yes) => holds_no h (And (Eq Bit yes no) (Eq Bit no no)))
+    (fun (q : Bit) (h : Eq Bit no yes) => holds_no h (And (Eq Bit no no) (Eq Bit yes no)))
+
+theorem opStrict (x y : OSRaw) : OPClean x (osUnpack 0x1) -> OPLe (osSum x (osUnpack 0x1)) y -> OPLt x y :=
+  opBorrow64 x y (fun (r p d c b : Bit) => Eq Bit d no -> Eq Bit c no -> Eq Bit b no -> Eq Bit r yes)
+    (fun (u k t : Eq Bit no no) => refl Bit yes)
+    (fun (q : Bit) (u : Eq Bit yes no) (k t : Eq Bit no no) => yes_ne_no u (Eq Bit no yes))
+    (fun (q : Bit) (u : Eq Bit no no) (k : Eq Bit yes no) (t : Eq Bit no no) => yes_ne_no k (Eq Bit no yes))
+    (fun (q : Bit) (u k : Eq Bit no no) (t : Eq Bit yes no) => yes_ne_no t (Eq Bit no yes)) (refl Bit no)

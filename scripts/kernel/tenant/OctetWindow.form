@@ -1,0 +1,49 @@
+import OctetOrder
+import OctetHost
+
+# Subtraction with no borrow supplies a witness of nonwrapping addition,
+# and conversely. Only the observed bits of arbitrary W64s are compared.
+theorem opGap (x y : OSRaw) (le : OPLe x y) : OPClean x (osDistance x y) :=
+  osGive64 x y no (fun (z : OSRaw) (c : Bit) => Eq Bit c no) le
+
+theorem opRise (x d : OSRaw) (safe : OPClean x d) : OPLe x (osSum x d) :=
+  osTake64 x d no (fun (z : OSRaw) (c : Bit) => Eq Bit c no) safe
+
+theorem opZero (x : OSRaw) : Eq OSRaw x (osSum x (osUnpack 0x0)) :=
+  ofStill64 x (fun (z : OSRaw) (c : Bit) => Eq OSRaw x z) (refl OSRaw x)
+
+theorem opIdle (x : OSRaw) : OPClean x (osUnpack 0x0) :=
+  ofStill64 x (fun (z : OSRaw) (c : Bit) => Eq Bit c no) (refl Bit no)
+
+theorem opRefl (x : OSRaw) : OPLe x x :=
+  symm OSRaw x (osSum x (osUnpack 0x0)) (opZero x) (OPLe x) (opRise x (osUnpack 0x0) (opIdle x))
+
+# A guest byte is authorized by its distance from the actual RAM base.
+# This definition also handles aliases represented by different W64 terms.
+def OPWindow (base size r : W64) : Prop :=
+  OPLt (osDistance (osUnpack base) (osUnpack r)) (osUnpack size)
+def OPRam (ram : W64) : W64 -> Prop := OPWindow ram 0x400000
+def OPSpan (ram buf n : W64) : Prop := forall (r : W64), OPWindow buf n r -> OPRam ram r
+
+theorem opIndex : forall (i : OSIx), OPLt (osOffset i) (osUnpack 0x8) :=
+  osOffsets (fun (i : OSIx) (x : OSRaw) => OPLt x (osUnpack 0x8))
+    (refl Bit yes) (refl Bit yes) (refl Bit yes) (refl Bit yes)
+    (refl Bit yes) (refl Bit yes) (refl Bit yes) (refl Bit yes)
+
+theorem opByte (p : W64) (i : OSIx) : OPWindow p 0x8 (osWAt p i) :=
+  let x := osUnpack p;
+  let y := osSum x (osOffset i);
+  osRound y (fun (z : OSRaw) => OPLt (osDistance x z) (osUnpack 0x8))
+    (osTake x (osOffset i) (fun (d : OSRaw) => OPLt d (osUnpack 0x8)) (opIndex i))
+
+# A write of the reply word runs in real mutable byte memory, not a
+# postulated frame. Every one of the eight addresses must be in RAM.
+theorem opOff (ram g p : W64) (fresh : OGGuest g (OPRam ram)) (fits : OPSpan ram p 0x8) :
+    OGOff p (ogAddr g 0x0) :=
+  fun (i j : OSIx) (e : SPWord (osWAt p i) (osWAt (ogAddr g 0x0) j)) =>
+    fresh j (e (OPRam ram) (fits (osWAt p i) (opByte p i)))
+
+theorem opStore (ram g p i v : W64) (fresh : OGGuest g (OPRam ram)) (fits : OPSpan ram (ogAddr p i) 0x8)
+    (s : OGMemory) (live : OGLive g s) : OGLive g (ogStore s p i v) :=
+  ogUnchanged s (ogAddr p i) (ogAddr g 0x0) v (opOff ram g (ogAddr p i) fresh fits)
+    (fun (w : W64) => OGSame w spTag) live

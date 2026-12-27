@@ -1,0 +1,138 @@
+import OctetAssoc
+import OctetBorrow
+import OctetWindow
+
+# Chain unsigned inequalities using the actual subtractions as gaps.
+# Two exact additions keep both carries clear when re-associated.
+theorem opChain (x y z : OSRaw) (xy : OPLe x y) (yz : OPLe y z) : OPLe x z :=
+  let a := osDistance x y;
+  let b := osDistance y z;
+  let ab := opRight x a b (opGap x y xy) (osGive x y (fun (v : OSRaw) => OPClean v b) (opGap y z yz));
+  let step := opRise x (osSum a b) (And_right (OPClean a b) (OPClean x (osSum a b)) ab);
+  let to := trans OSRaw z (osSum y b) (osSum (osSum x a) b) (osGive y z)
+    (congr OSRaw OSRaw (fun (v : OSRaw) => osSum v b) y (osSum x a) (osGive x y));
+  let done := trans OSRaw z (osSum (osSum x a) b) (osSum x (osSum a b)) to (opAssoc x a b);
+  symm OSRaw z (osSum x (osSum a b)) done (OPLe x) step
+
+theorem opEnd (x y z : OSRaw) (xy : OPLt x y) (yz : OPLe y z) : OPLt x z :=
+  let one := osUnpack 0x1;
+  opStep x y xy (OPLt x z) (fun (a : OPClean x one) (b : OPLe (osSum x one) y) =>
+    opStrict x z a (opChain (osSum x one) y z b yz))
+
+theorem opCut (x y z : W64) (xy : opLt x y) (yz : opLe y z) : opLe x z :=
+  opChain (osUnpack x) (osUnpack y) (osUnpack z) (opWeak (osUnpack x) (osUnpack y) xy) yz
+
+# Translation is monotone only up to an endpoint that does not wrap.
+theorem opPrefix (x i n : OSRaw) (safe : OPClean x n) (inside : OPLe i n) :
+    And (OPClean x i) (OPLe (osSum x i) (osSum x n)) :=
+  let d := osDistance i n;
+  let rest := osGive i n;
+  let step := opLeft x i d (opGap i n inside) (rest (OPClean x) safe);
+  step (And (OPClean x i) (OPLe (osSum x i) (osSum x n)))
+    (fun (a : OPClean x i) (b : OPClean (osSum x i) d) =>
+      let up := opRise (osSum x i) d b;
+      let moved := opAssoc x i d (OPLe (osSum x i)) up;
+      And_intro (OPClean x i) (OPLe (osSum x i) (osSum x n)) a
+        (symm OSRaw n (osSum i d) rest (fun (v : OSRaw) => OPLe (osSum x i) (osSum x v)) moved))
+
+theorem opOffset (x i n : OSRaw) (safe : OPClean x n) (inside : OPLt i n) :
+    OPLt (osSum x i) (osSum x n) :=
+  let one := osUnpack 0x1;
+  let goal := OPLt (osSum x i) (osSum x n);
+  opStep i n inside goal (fun (next : OPClean i one) (small : OPLe (osSum i one) n) =>
+    opPrefix x (osSum i one) n safe small goal
+      (fun (a : OPClean x (osSum i one)) (b : OPLe (osSum x (osSum i one)) (osSum x n)) =>
+        let left := opLeft x i one next a;
+        let clean := And_right (OPClean x i) (OPClean (osSum x i) one) left;
+        opStrict (osSum x i) (osSum x n) clean
+          (symm OSRaw (osSum (osSum x i) one) (osSum x (osSum i one)) (opAssoc x i one)
+            (fun (v : OSRaw) => OPLe v (osSum x n)) b)))
+
+def OPRoom (x n : OSRaw) : Prop := And (OPClean x n) (OPLe (osSum x n) (osUnpack 0x400000))
+
+theorem opSlice (x n off size : OSRaw) (room : OPRoom x n) (plus : OPClean off size)
+    (fits : OPLe (osSum off size) n) : OPRoom (osSum x off) size :=
+  let top := osUnpack 0x400000;
+  let goal := OPRoom (osSum x off) size;
+  room goal (fun (step : OPClean x n) (end : OPLe (osSum x n) top) =>
+    opPrefix x (osSum off size) n step fits goal
+      (fun (a : OPClean x (osSum off size)) (b : OPLe (osSum x (osSum off size)) (osSum x n)) =>
+        let left := opLeft x off size plus a;
+        let clean := And_right (OPClean x off) (OPClean (osSum x off) size) left;
+        let bound := opChain (osSum x (osSum off size)) (osSum x n) top b end;
+        And_intro (OPClean (osSum x off) size) (OPLe (osSum (osSum x off) size) top) clean
+          (symm OSRaw (osSum (osSum x off) size) (osSum x (osSum off size)) (opAssoc x off size)
+            (fun (v : OSRaw) => OPLe v top) bound)))
+
+# A byte at relative distance d from ram+x has distance x+d from ram,
+# even for modular host addition. No absolute RAM address is baked in.
+theorem opTranslate (ram x r : OSRaw) :
+    Eq OSRaw (osSum x (osDistance (osSum ram x) r)) (osDistance ram r) :=
+  let q := osSum ram x;
+  let d := osDistance q r;
+  let e := trans OSRaw r (osSum q d) (osSum ram (osSum x d)) (osGive q r) (opAssoc ram x d);
+  symm OSRaw r (osSum ram (osSum x d)) e (fun (v : OSRaw) => Eq OSRaw (osSum x d) (osDistance ram v))
+    (osTake ram (osSum x d))
+
+theorem opInside (ram x n r : OSRaw) (room : OPRoom x n) (hit : OPLt (osDistance (osSum ram x) r) n) :
+    OPLt (osDistance ram r) (osUnpack 0x400000) :=
+  let top := osUnpack 0x400000;
+  let d := osDistance (osSum ram x) r;
+  room (OPLt (osDistance ram r) top) (fun (step : OPClean x n) (end : OPLe (osSum x n) top) =>
+    opTranslate ram x r (fun (v : OSRaw) => OPLt v top)
+      (opEnd (osSum x d) (osSum x n) top (opOffset x d n step hit) end))
+
+theorem opNested (ram x off : W64) :
+    Eq OSRaw (osSum (osUnpack ram) (osSum (osUnpack x) (osUnpack off)))
+      (osUnpack (ogAddr (ogAddr ram x) off)) :=
+  let a := osUnpack ram;
+  let b := osUnpack x;
+  let c := osUnpack off;
+  let q := osSum a b;
+  let y := osSum a (osSum b c);
+  osRound q (fun (v : OSRaw) => Eq OSRaw y (osUnpack (osPack (osSum v c))))
+    (osRound (osSum q c) (Eq OSRaw y) (symm OSRaw (osSum q c) y (opAssoc a b c)))
+
+theorem opSpan (ram x off size n : W64) (whole : OPRoom (osUnpack x) (osUnpack 0x4030))
+    (clean : OPClean (osUnpack off) (osUnpack size))
+    (fits : OPLe (osSum (osUnpack off) (osUnpack size)) (osUnpack 0x4030)) (short : opLe n size) :
+    OPSpan ram (ogAddr (ogAddr ram x) off) n :=
+  let a := osUnpack ram;
+  let base := osSum (osUnpack x) (osUnpack off);
+  let room := opSlice (osUnpack x) (osUnpack 0x4030) (osUnpack off) (osUnpack size) whole clean fits;
+  fun (r : W64) =>
+    opNested ram x off (fun (p : OSRaw) => OPLt (osDistance p (osUnpack r)) (osUnpack n) -> OPRam ram r)
+      (fun (hit : OPLt (osDistance (osSum a base) (osUnpack r)) (osUnpack n)) =>
+        opInside a base (osUnpack size) (osUnpack r) room
+          (opEnd (osDistance (osSum a base) (osUnpack r)) (osUnpack n) (osUnpack size) hit short))
+
+# Saturating subtraction: if limit was smaller than the device record
+# size, subtraction yields zero. This case fits too, even before the
+# additional writable-suffix and twin checks can reject the request.
+def opSub (x y : OSRaw) : OSRaw :=
+  pick OSRaw (osCarry OSRaw (osSub64 y x no)) (osUnpack 0x0) (osDistance y x)
+def opSat (x y : W64) : W64 := osPack (opSub (osUnpack x) (osUnpack y))
+
+theorem opExact (x n : OSRaw) (le : OPLe n x) (limit : OPLe x (osUnpack 0x400000)) :
+    OPRoom (osDistance n x) n :=
+  let d := osDistance n x;
+  let top := osUnpack 0x400000;
+  let same := trans OSRaw x (osSum n d) (osSum d n) (osGive n x) (opComm n d);
+  And_intro (OPClean d n) (OPLe (osSum d n) top) (opSwap n d (opGap n x le))
+    (same (fun (z : OSRaw) => OPLe z top) limit)
+
+theorem opBounded (limit : W64) (high : opLe limit 0x400000) :
+    OPRoom (osUnpack (opSat limit 0x4030)) (osUnpack 0x4030) :=
+  let x := osUnpack limit;
+  let n := osUnpack 0x4030;
+  let z := osUnpack 0x0;
+  let b := osCarry OSRaw (osSub64 n x no);
+  let empty := And_intro (OPClean z n) (OPLe (osSum z n) (osUnpack 0x400000)) (refl Bit no) (refl Bit no);
+  osRound (opSub x n) (fun (v : OSRaw) => OPRoom v n)
+    (bitInd (fun (c : Bit) => Eq Bit b c -> OPRoom (pick OSRaw c z (osDistance n x)) n)
+      (fun (h : Eq Bit b yes) => empty) (fun (h : Eq Bit b no) => opExact x n h high) b (refl Bit b))
+
+theorem opDevice (limit p : W64) (high : opLe limit 0x400000) (slot : OGSame p (opSat limit 0x4030)) :
+    OPRoom (osUnpack p) (osUnpack 0x4030) :=
+  symm OSRaw (osUnpack p) (osUnpack (opSat limit 0x4030)) slot
+    (fun (x : OSRaw) => OPRoom x (osUnpack 0x4030)) (opBounded limit high)

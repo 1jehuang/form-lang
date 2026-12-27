@@ -1,0 +1,72 @@
+import OctetRange
+
+# The host supplies a fresh mapping for low RAM, disjoint from the
+# monitor's linked BSS. There is no grant, request, buffer or syscall in
+# that premise. The image gate specializes each endpoint and the grant.
+def OPFresh (ram lo end : W64) : Prop :=
+  forall (r : W64), opLe lo r -> opLt r end -> PortNot (OPRam ram r)
+
+def OPBss (g lo end : W64) : Prop :=
+  let base := osUnpack g;
+  let size := osUnpack 0x8;
+  And (opLe lo g) (And (OPClean base size) (OPLe (osSum base size) (osUnpack end)))
+
+theorem opTagByte (g : W64) (i : OSIx) :
+    Eq OSRaw (osSum (osUnpack g) (osOffset i)) (osUnpack (osWAt (ogAddr g 0x0) i)) :=
+  let a := osUnpack g;
+  let q := osSum a (osUnpack 0x0);
+  let x := osSum a (osOffset i);
+  trans OSRaw a q (osUnpack (osPack q)) (opZero a) (osRound q)
+    (fun (v : OSRaw) => Eq OSRaw x (osUnpack (osPack (osSum v (osOffset i))))) (osRound x)
+
+theorem opResident (g lo end : W64) (placed : OPBss g lo end) (i : OSIx) :
+    And (opLe lo (osWAt (ogAddr g 0x0) i)) (opLt (osWAt (ogAddr g 0x0) i) end) :=
+  let a := osUnpack g;
+  let d := osOffset i;
+  let n := osUnpack 0x8;
+  let q := osSum a d;
+  let high := OPLe (osSum a n) (osUnpack end);
+  let first := And_left (opLe lo g) (And (OPClean a n) high) placed;
+  let rest := And_right (opLe lo g) (And (OPClean a n) high) placed;
+  let clear := And_left (OPClean a n) high rest;
+  let last := And_right (OPClean a n) high rest;
+  let prefix := opPrefix a d n clear (opWeak d n (opIndex i));
+  let clean := And_left (OPClean a d) (OPLe q (osSum a n)) prefix;
+  let lower := opChain (osUnpack lo) a q first (opRise a d clean);
+  let upper := opEnd q (osSum a n) (osUnpack end) (opOffset a d n clear (opIndex i)) last;
+  opTagByte g i (fun (v : OSRaw) => And (OPLe (osUnpack lo) v) (OPLt v (osUnpack end)))
+    (And_intro (OPLe (osUnpack lo) q) (OPLt q (osUnpack end)) lower upper)
+
+theorem opMapped (ram g lo end : W64) (placed : OPBss g lo end) (fresh : OPFresh ram lo end) : OGGuest g (OPRam ram) :=
+  fun (i : OSIx) =>
+    let r := osWAt (ogAddr g 0x0) i;
+    opResident g lo end placed i (PortNot (OPRam ram r)) (fresh r)
+
+# Reduce bytewise freshness to the ordinary allocation contract: a
+# non-wrapping low RAM extent placed before or after the monitor BSS.
+def OPMapping (ram lo end : W64) : Prop :=
+  let base := osUnpack ram;
+  let size := osUnpack 0x400000;
+  And (OPClean base size) (Or (OPLe (osSum base size) (osUnpack lo)) (opLe end ram))
+
+theorem opConflict (x y : OSRaw) (lt : OPLt x y) (le : OPLe y x) : False :=
+  yes_ne_no (lt (fun (b : Bit) => Eq Bit b no) le)
+
+theorem opFresh (ram lo end : W64) (mapped : OPMapping ram lo end) : OPFresh ram lo end :=
+  let a := osUnpack ram;
+  let n := osUnpack 0x400000;
+  let t := osSum a n;
+  let before := OPLe t (osUnpack lo);
+  let after := opLe end ram;
+  let clear := And_left (OPClean a n) (Or before after) mapped;
+  let sides := And_right (OPClean a n) (Or before after) mapped;
+  fun (r : W64) (base : opLe lo r) (high : opLt r end) (hit : OPRam ram r) =>
+    let x := osUnpack r;
+    let d := osDistance a x;
+    let undo := symm OSRaw x (osSum a d) (osGive a x);
+    let step := opPrefix a d n clear (opWeak d n hit);
+    let low := undo (OPLe a) (opRise a d (And_left (OPClean a d) (OPLe (osSum a d) t) step));
+    let top := undo (fun (v : OSRaw) => OPLt v t) (opOffset a d n clear hit);
+    sides False
+      (fun (early : before) => opConflict x t top (opChain t (osUnpack lo) x early base))
+      (fun (late : after) => opConflict x (osUnpack end) high (opChain (osUnpack end) a x late low))
