@@ -16,12 +16,14 @@ MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'NvmIdentify', 'HdaRoute', 'CorePark', 'PadBus', 'PadReport',
            'HdaStream', 'HdaRings', 'WlanBuffer', 'NvmAdmin', 'NvmDoor',
            'PadRequest', 'PadMotion', 'CoreWake', 'IntelCopy', 'IntelQueue',
-           'WlanRx', 'PadSession', 'IntelBand', 'CoreSuspend', 'WlanDeliver')
-PROFILE = 'eb7da2f0592b9ef49d8b1fb8500c9b497ebef8cb20f90b59613c67f22b0f7e88'
-APPROVAL = '13b7fc16ac12e7febaff90243e7ab2de28a56e9d8e2bb960e605666bfa52ebaf'
-WORK = 'efbed181d42eaaa73e743e01cece9ceb6bcb57c8fed7c46410b362cd4546022f'
-ROWS = 2519  # Ordered work, including control labels.
-LINKED = 2316  # Closed claims for the emitted procedure and statement rows.
+           'WlanRx', 'PadSession', 'IntelBand', 'CoreSuspend', 'WlanDeliver',
+           'Dmar', 'Vtd')
+PROFILE = '7649c485df32aad2d62b88aed6e2e3fef3b40eacddb8a493d38338ce36c135c1'
+APPROVAL = '90c7aceb1f26d3d237f8c0b0a801571c7bb2c331ddb6d04e21c827da0656ef72'
+WORK = 'abbcfcea58cdf1faac960fc83b20ae9cce3ab809b5f532f167e5a3ff422fc0cb'
+ROWS = 2772  # Ordered work, including control labels.
+LINKED = 2557  # Closed claims for the emitted procedure and statement rows.
+RX = 'fcabc10c07094f3ac8b79e2096e240f03b2fdd5c8dcbbb02ffa69697928eaf35'
 
 
 def _receipts(profile, log):
@@ -33,7 +35,7 @@ def _receipts(profile, log):
             if kind == 'cut':
                 claim += '_' + args[0]
             facts.append(f'checked Arch{claim} by term'.encode())
-    require(len(set(facts)) == 121 and all(log.count(row) == 1 for row in facts),
+    require(len(set(facts)) == 144 and all(log.count(row) == 1 for row in facts),
             'missing hardware protocol receipt')
 
 
@@ -111,7 +113,9 @@ def build(root, work):
     # elfMap has already checked the program headers. Extract only the RX load.
     ph = unpack_from('<II6Q', before, 120)
     require(ph[:3] == (1, 5, 4096) and ph[5] == ph[6] != 0, 'bad device text')
-    return library, before[4096:4096 + ph[5]]
+    text = before[4096:4096 + ph[5]]
+    require(digest(text) == RX, 'unexpected linked device bytes')
+    return library, text
 
 
 VECTORS = dict.fromkeys((*MODULES, 'touch'), 0)

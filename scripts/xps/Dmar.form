@@ -1,0 +1,138 @@
+import DmarPlan
+system implements XpsIo
+# Intel VT-d rev 4.1, ACPI DMAR revision 1. Stable backed LE snapshot,
+# not a firmware pointer graph. No address taken from DMAR is dereferenced.
+# Internal: caller checked 64..65536 available bytes and nonwrapping span.
+proc dmSum p n
+local sum v
+sum = 0
+# cut scan p n sum
+scan:
+v = load8 p
+sum = sum + v
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+v = sum & 255
+return v
+end
+
+# Single-hop PCI endpoint only. Return 1 + requester ID, or zero on
+# malformed type, length, reserved, enumeration ID, device or function.
+proc dmEndpoint p
+local v bus dev fn
+v = load32 p
+if v != 0x0801 goto bad
+v = load8 p 4
+if v != 0 goto bad
+bus = load8 p 5
+dev = load8 p 6
+if 31 < dev goto bad
+fn = load8 p 7
+if 7 < fn goto bad
+bus = bus << 8
+dev = dev << 3
+v = bus | dev
+v = v | fn
+v = v + 1
+return v
+bad:
+return 0
+end
+
+# Internal: only DRHDs, segment zero, 4 KiB register sets. Require
+# strictly increasing bases and globally increasing explicit endpoint
+# IDs, including non-targets. A final INCLUDE_PCI_ALL has no scopes.
+# Keep parsing after a match: even a trailing RMRR invalidates the table.
+proc dmRoute p left target
+local base last found size flags v scopes id
+base = 0
+last = 0
+found = 0
+# cut scan p left target base last found
+scan:
+if left == 0 goto done
+if left < 16 goto bad
+# cut header p left target base last found
+header:
+v = load16 p
+if v != 0 goto bad
+size = load16 p 2
+if left < size goto bad
+flags = load32 p 4
+v = load64 p 8
+if v <= base goto bad
+if v < 0xf0000000 goto bad
+if 0xfedff000 < v goto bad
+base = v
+v = base & 4095
+if v != 0 goto bad
+if flags == 1 goto fallback
+if flags != 0 goto bad
+if size < 24 goto bad
+v = size & 7
+if v != 0 goto bad
+left = left - size
+scopes = size - 16
+p = p + 16
+# cut scope p left target base last found scopes
+scope:
+id = call dmEndpoint p
+if id <= last goto bad
+last = id
+if id != target goto next
+if found != 0 goto bad
+found = base
+# cut next p left target base last found scopes
+next:
+p = p + 8
+scopes = scopes - 8
+if scopes != 0 goto scope
+goto scan
+fallback:
+if size != 16 goto bad
+if left != 16 goto bad
+if found != 0 goto done
+return base
+done:
+return found
+bad:
+return 0
+end
+
+# Public. Caller binds the unique trusted ACPI table and stable PCI
+# topology. n is the exact backed table size. rid = bus:8/device:5/fn:3.
+# Return selected register base as data only, never authority for MMIO.
+proc dmSelect p n rid
+local v target
+if p == 0 goto bad
+if n < 64 goto bad
+if 65536 < n goto bad
+v = p + n
+if v < p goto bad
+if 65535 < rid goto bad
+v = load32 p
+if v != 0x52414d44 goto bad
+v = load32 p 4
+if v != n goto bad
+v = load8 p 8
+if v != 1 goto bad
+v = load8 p 36
+if v < 38 goto bad
+if 51 < v goto bad
+v = load8 p 37
+if 1 < v goto bad
+v = load16 p 38
+if v != 0 goto bad
+v = load64 p 40
+if v != 0 goto bad
+v = call dmSum p n
+if v != 0 goto bad
+p = p + 48
+n = n - 48
+target = rid + 1
+v = call dmRoute p n target
+return v
+bad:
+return 0
+end

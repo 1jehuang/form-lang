@@ -28,6 +28,8 @@
 #include "IntelBand.inc"
 #include "CoreSuspend.inc"
 #include "WlanDeliver.inc"
+#include "Dmar.inc"
+#include "Vtd.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -83,6 +85,8 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO IntelBand=", testIntelBand());
     failed |= row("IO CoreSuspend=", testCoreSuspend());
     failed |= row("IO WlanDeliver=", testWlanDeliver());
+    failed |= row("IO Dmar=", testDmar());
+    failed |= row("IO Vtd=", testVtd());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

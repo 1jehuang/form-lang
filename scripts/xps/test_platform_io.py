@@ -41,6 +41,8 @@ BAD = {
     'IntelBand': ('invalid:\nstore64 cert 0 24', 'invalid:\nstore64 cert used 24', 'xqBand_publish'),
     'CoreSuspend': ('store64 facs wake 24', 'store64 facs wake 16', 'pcArm_commit'),
     'WlanDeliver': ('if v != ap goto bad', 'if v == ap goto bad', 'iwrDeliver_bound'),
+    'Dmar': ('if id <= last goto bad', 'if id < last goto bad', 'dmRoute_scope'),
+    'Vtd': ('v = v | 2\nstore64 pt v 16', 'v = v | 3\nstore64 pt v 16', 'vtPrepare_leaves'),
 }
 
 
@@ -56,43 +58,80 @@ class Devices(unittest.TestCase):
         self.assertEqual(tuple(BAD), io.MODULES)
         for name, (before, after, target) in BAD.items():
             with self.subTest(module=name):
-                tmp = self.work / name
-                tmp.mkdir()
-                original = (io.HERE / 'XpsIo.form').read_text()
-                for unit in (*io.MODULES, *(n + 'Plan' for n in io.MODULES), 'XpsWords'):
-                    source = unit + '.form'
-                    data = (io.HERE / source).read_text()
-                    if name == unit:
-                        self.assertEqual(data.count(before), 1)
-                        data = data.replace(before, after)
-                    (tmp / source).write_text(data)
-                # The only imports here are unit -> unitPlan -> XpsWords.
-                h = sha256()
-                for unit in (name, name + 'Plan', 'XpsWords'):
-                    h.update(unit.encode() + b'\0' + (tmp / (unit + '.form')).read_bytes() + b'\0')
-                old, = [line for line in original.splitlines() if line.startswith(f'module {name} ')]
-                profile = original.replace(old, f'module {name} {h.hexdigest()}').encode()
-                self.assertNotEqual(io.digest(profile), io.PROFILE)
-                (tmp / 'XpsIo.form').write_bytes(profile)
-                key = '2:' + io.digest(profile) + ':' + io.APPROVAL + ' ' + ' '.join(io.MODULES)
-                out = tmp / 'units'
-                out.mkdir()
-                result = subprocess.run([ROOT / 'form', '--assembly-set', '--architecture', key,
-                                         tmp / (io.MODULES[0] + '.form'), out], cwd=tmp,
-                                        env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin', 'TMPDIR': str(tmp)},
-                                        capture_output=True, timeout=60)
-                log = result.stdout + result.stderr
-                self.assertEqual(result.returncode, 1, log[-512:])
-                self.assertIn(f'ArchFlow_{target} failed type checking'.encode(), log, log[-512:])
-                self.assertFalse(list(out.iterdir()))
+                self._reject(name, {name: (before, after)}, 'ArchFlow_' + target)
+
+    def test_rewritten_dma_plans(self):
+        # Change both the procedure and its corresponding plan. Require the
+        # independent law itself to fail, not just the approval key or flow.
+        cases = (
+            ('Dmar', 'dmNoReserved',
+             ('v = load16 p\nif v != 0', 'v = load16 p\nif v != 1'),
+             ('eq kind (lit 0x0) fields', 'eq kind (lit 0x1) fields')),
+            ('Dmar', 'dmNoRepeat',
+             ('if found != 0 goto bad', 'if found == 0 goto bad'),
+             ('eq found z (next base scopes) bad', 'eq found z bad (next base scopes)')),
+            ('Vtd', 'vtAuthority',
+             ('if out == 0 goto bad', 'if out != 0 goto bad'),
+             ('eq out z bad (commit out)', 'eq out z (commit out) bad')),
+            ('Vtd', 'vtNoOverlap',
+             ('v = dma + 0x7000', 'v = dma + 0x6000'),
+             ('lt tables (plus dma (lit 0x7000)) bad ok', 'lt tables (plus dma (lit 0x6000)) bad ok')),
+            ('Vtd', 'vtConfinement', BAD['Vtd'][:2],
+             ('(write (plus dma (lit 0x1000)))', '(bor (plus dma (lit 0x1000)) (lit 0x3))')),
+        )
+        for name, law, impl, plan in cases:
+            with self.subTest(law=law):
+                self._reject(name, {name: impl, name + 'Plan': plan}, law)
+
+    def _reject(self, name, changes, target):
+        tmp = Path(tempfile.mkdtemp(dir=self.work))
+        original = (io.HERE / 'XpsIo.form').read_text()
+        for unit in (*io.MODULES, *(n + 'Plan' for n in io.MODULES), 'XpsWords'):
+            source = unit + '.form'
+            data = (io.HERE / source).read_text()
+            if unit in changes:
+                before, after = changes[unit]
+                self.assertEqual(data.count(before), 1)
+                data = data.replace(before, after)
+            (tmp / source).write_text(data)
+        # The only imports here are unit -> unitPlan -> XpsWords.
+        h = sha256()
+        for unit in (name, name + 'Plan', 'XpsWords'):
+            h.update(unit.encode() + b'\0' + (tmp / (unit + '.form')).read_bytes() + b'\0')
+        old, = [line for line in original.splitlines() if line.startswith(f'module {name} ')]
+        profile = original.replace(old, f'module {name} {h.hexdigest()}').encode()
+        self.assertNotEqual(io.digest(profile), io.PROFILE)
+        (tmp / 'XpsIo.form').write_bytes(profile)
+        key = '2:' + io.digest(profile) + ':' + io.APPROVAL + ' ' + ' '.join(io.MODULES)
+        out = tmp / 'units'
+        out.mkdir()
+        result = subprocess.run([ROOT / 'form', '--assembly-set', '--architecture', key,
+                                 tmp / (io.MODULES[0] + '.form'), out], cwd=tmp,
+                                env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin', 'TMPDIR': str(tmp)},
+                                capture_output=True, timeout=60)
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 1, log[-512:])
+        self.assertIn(f'{target} failed type checking'.encode(), log, log[-512:])
+        self.assertFalse(list(out.iterdir()))
 
     def test_linked_instruction(self):
+        # Keep the ELF map and its entry intact. Alter the first procedure.
+        self._reject_byte(0, 1)
+
+    def test_linked_dma_permission(self):
+        # vtPrepare: change ACQ (slot 2) from device-write to read/write.
+        # The exact mov $2, or and store to PT+16 sequence occurs once.
+        acq = bytes.fromhex('48 c7 c1 02 00 00 00 48 09 c8 48 89 45 c8 '
+                            '48 8b 45 90 48 8b 4d c8 48 89 48 10')
+        self.assertEqual(self.text.count(acq), 1)
+        self._reject_byte(self.text.index(acq) + 3, 2519)
+
+    def _reject_byte(self, offset, row):
         q = self.work / 'quote'
         twin = self.work / 'drivers.elf'
         body = bytearray(twin.read_bytes())
         self.assertEqual(body[4096:4096+len(self.text)], self.text)
-        # Keep the ELF map and its entry intact; alter the first procedure.
-        body[4096] ^= 1
+        body[4096+offset] ^= 1
         bad = self.work / 'changed.elf'
         bad.write_bytes(body)
         result = subprocess.run(['bash', q / 'machine/check.sh', ROOT / 'form', 'linux', bad,
@@ -100,7 +139,7 @@ class Devices(unittest.TestCase):
                                 env={'LC_ALL': 'C', 'PATH': '/usr/bin:/bin', 'TMPDIR': str(self.work)},
                                 timeout=120)
         self.assertEqual(result.returncode, 1)
-        self.assertIn(b'Bound1 failed type checking', result.stdout + result.stderr)
+        self.assertIn(f'Bound{row} failed type checking'.encode(), result.stdout + result.stderr)
 
 
 if __name__ == '__main__':

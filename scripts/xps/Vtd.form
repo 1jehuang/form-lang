@@ -1,0 +1,186 @@
+import VtdPlan
+system implements XpsIo
+# Intel VT-d rev 4.1, legacy root/context tables, 39-bit second level.
+# These are private RAM builders only, never live tables or MMIO. The
+# trusted caller supplies the backing/ownership described in XPS-DMA.md.
+
+# Match a disabled unit's snapshot to the selected DRHD. VER 1.0, 39-bit
+# SAGAW, MGAW 39..52, ZLR, coherent walks, no scalable mode, idle GSTS
+# and FSTS. Internal checks, not device qualification or authorization.
+proc vtDevice cfg base
+local v cap
+v = load64 cfg
+if v != base goto bad
+v = load64 cfg 8
+if v != 0x10 goto bad
+cap = load64 cfg 16
+v = cap & 7
+if v == 7 goto bad
+v = cap & 0x400200
+if v != 0x400200 goto bad
+v = cap >> 16
+v = v & 63
+if v < 38 goto bad
+if 51 < v goto bad
+v = load64 cfg 24
+v = v & 0x80000000001
+if v != 1 goto bad
+v = load64 cfg 32
+if v != 0 goto bad
+v = load64 cfg 40
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Nonwrapping CPU intervals. Only the 5-page staging area is writable.
+proc vtApart out p n
+local limit
+if out < p goto before
+limit = p + n
+if out < limit goto bad
+return 1
+before:
+limit = out + 0x5000
+if p < limit goto bad
+return 1
+bad:
+return 0
+end
+
+# Disjoint 5-page translation and 7-page DMA grants in the low RAM
+# aperture [1 MiB, 2 GiB). Caller certifies RAM, no other aliases and
+# exclusive ownership of every whole page throughout the grant epoch.
+proc vtExtent tables dma
+local v
+if tables < 0x100000 goto bad
+if 0x7fffb000 < tables goto bad
+if dma < 0x100000 goto bad
+if 0x7fff9000 < dma goto bad
+v = tables | dma
+v = v & 4095
+if v != 0 goto bad
+if tables < dma goto before
+v = dma + 0x7000
+if tables < v goto bad
+return 1
+before:
+v = tables + 0x5000
+if dma < v goto bad
+return 1
+bad:
+return 0
+end
+
+# The caller's live allocation record, not a capability supplied by the
+# device. Require exact extents, requester and generation. Return the
+# borrowed staging address only after all checks, otherwise zero.
+proc vtGrant cfg rid epoch p n
+local v out tables dma
+v = load64 cfg 48
+if v != rid goto bad
+if epoch == 0 goto bad
+v = load64 cfg 56
+if v != epoch goto bad
+out = load64 cfg 64
+if out < 4096 goto bad
+if 0x7fffffffb000 < out goto bad
+v = out & 4095
+if v != 0 goto bad
+v = load64 cfg 80
+if v != 0x5000 goto bad
+v = load64 cfg 96
+if v != 0x7000 goto bad
+v = call vtApart out cfg 104
+if v != 1 goto bad
+v = call vtApart out p n
+if v != 1 goto bad
+tables = load64 cfg 72
+dma = load64 cfg 88
+v = call vtExtent tables dma
+if v != 1 goto bad
+return out
+bad:
+return 0
+end
+
+# Public. Both snapshots must be backed, immutable, and independently
+# trusted. No write on rejection. Success returns the root PA, not an
+# instruction to install it. Never reuse a prior result on failure.
+proc vtPrepare p n rid cfg bytes epoch
+local v base out tables dma off ptr pt upper bus slot
+if cfg == 0 goto bad
+if bytes != 104 goto bad
+v = cfg + bytes
+if v < cfg goto bad
+# cut authorize p n rid cfg epoch
+authorize:
+base = call dmSelect p n rid
+if base == 0 goto bad
+v = call vtDevice cfg base
+if v != 1 goto bad
+out = call vtGrant cfg rid epoch p n
+if out == 0 goto bad
+tables = load64 cfg 72
+dma = load64 cfg 88
+off = 0
+# cut wipe out tables dma rid off
+wipe:
+ptr = out + off
+store64 ptr 0
+off = off + 8
+if off < 0x5000 goto wipe
+# cut leaves out tables dma rid
+leaves:
+# IOVA pages 1 and 3 are submission queues (device read only). Pages
+# 2 and 4 are completions, 5 Identify, 6 and 7 Read data (write only).
+pt = out + 0x4000
+v = dma | 1
+store64 pt v 8
+v = dma + 0x1000
+v = v | 2
+store64 pt v 16
+v = dma + 0x2000
+v = v | 1
+store64 pt v 24
+v = dma + 0x3000
+v = v | 2
+store64 pt v 32
+v = dma + 0x4000
+v = v | 2
+store64 pt v 40
+v = dma + 0x5000
+v = v | 2
+store64 pt v 48
+v = dma + 0x6000
+v = v | 2
+store64 pt v 56
+# cut install out tables rid
+install:
+# One PD, PDPT, context and root entry. Domain 1, AW=1 (39 bits),
+# multi-level translation, no pass-through, root present written last.
+v = tables + 0x4000
+v = v | 3
+store64 out v 12288
+v = tables + 0x3000
+v = v | 3
+store64 out v 8192
+slot = rid & 255
+slot = slot << 4
+ptr = out + 0x1000
+ptr = ptr + slot
+store64 ptr 0x101 8
+v = tables + 0x2000
+v = v | 1
+store64 ptr v
+bus = rid >> 8
+bus = bus << 4
+ptr = out + bus
+upper = tables + 0x1000
+v = upper | 1
+store64 ptr v
+return tables
+bad:
+return 0
+end

@@ -1,0 +1,251 @@
+import XpsWords
+
+def Plan_dmSum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n : V) : R :=
+  scan p n (lit 0x0)
+
+def Plan_dmSum_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n sum : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  read8 p z (fun (byte : V) =>
+    let total := plus sum byte;
+    let left := sat n one;
+    eq left z (ret (band total (lit 0xff))) (scan (plus p one) left total))
+
+def Plan_dmEndpoint (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let pack := fun (bus dev fn : V) =>
+    plus (bor (bor (shl bus (lit 0x8)) (shl dev (lit 0x3))) fn) (lit 0x1);
+  let path := read8 p (lit 0x5) (fun (bus : V) =>
+    read8 p (lit 0x6) (fun (dev : V) => lt (lit 0x1f) dev bad
+      (read8 p (lit 0x7) (fun (fn : V) => lt (lit 0x7) fn bad (ret (pack bus dev fn))))));
+  let endpoint := read8 p (lit 0x4) (fun (id : V) => eq id z path bad);
+  read32 p z (fun (v : V) => eq v (lit 0x801) endpoint bad)
+
+def Plan_dmRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target : V) : R :=
+  let z := lit 0x0;
+  scan p left target z z z
+
+def Plan_dmRoute_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found : V) : R :=
+  eq left (lit 0x0) (ret found)
+    (lt left (lit 0x10) (ret (lit 0x0)) (header p left target base last found))
+
+# Validating the rest of a DRHD is only permitted after the type gate.
+def DmFields (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat band : V -> V -> V)
+    (read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found : V) : R :=
+  let z := lit 0x0;
+  let h := lit 0x10;
+  let bad := ret z;
+  let fields := fun (size flags addr : V) =>
+    let all := eq size h (eq left h (eq found z (ret addr) (ret found)) bad) bad;
+    let start := scope (plus p h) (sat left size) target addr last found (sat size h);
+    let explicit := eq flags z
+      (lt size (lit 0x18) bad (eq (band size (lit 0x7)) z start bad)) bad;
+    let select := eq flags (lit 0x1) all explicit;
+    lt base addr (lt addr (lit 0xf0000000) bad (lt (lit 0xfedff000) addr bad
+      (eq (band addr (lit 0xfff)) z select bad))) bad;
+  read16 p (lit 0x2) (fun (size : V) => lt left size bad
+    (read32 p (lit 0x4) (fun (flags : V) =>
+      read64 p (lit 0x8) (fun (addr : V) => fields size flags addr))))
+
+def Plan_dmRoute_header (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found : V) : R :=
+  let fields := DmFields V R lit ret eq lt plus sat band read16 read32 read64 scope
+    p left target base last found;
+  read16 p (lit 0x0) (fun (kind : V) => eq kind (lit 0x0) fields (ret (lit 0x0)))
+
+def Plan_dmRoute_scope (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found scopes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  endpoint p (fun (id : V) =>
+    let next := step p left target base id;
+    lt last id (eq id target
+      (eq found z (next base scopes) bad) (next found scopes)) bad)
+
+def Plan_dmRoute_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found scopes : V) : R :=
+  let addr := plus p (lit 0x8);
+  let leftInUnit := sat scopes (lit 0x8);
+  eq leftInUnit (lit 0x0) (scan addr left target base last found)
+    (scope addr left target base last found leftInUnit)
+
+def Plan_dmSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (route : V -> V -> V -> (V -> R) -> R)
+    (checksum : V -> V -> (V -> R) -> R)
+    (p n rid : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let walk := route (plus p (lit 0x30)) (sat n (lit 0x30)) (plus rid one)
+    (fun (address : V) => ret address);
+  let valid := checksum p n (fun (residue : V) => eq residue z walk bad);
+  let rest := read64 p (lit 0x28) (fun (v : V) => eq v z valid bad);
+  let reserved := read16 p (lit 0x26) (fun (v : V) => eq v z rest bad);
+  let flags := read8 p (lit 0x25) (fun (v : V) => lt one v bad reserved);
+  let haw := read8 p (lit 0x24) (fun (v : V) =>
+    lt v (lit 0x26) bad (lt (lit 0x33) v bad flags));
+  let revision := read8 p (lit 0x8) (fun (v : V) => eq v one haw bad);
+  let size := read32 p (lit 0x4) (fun (v : V) => eq v n revision bad);
+  let signature := read32 p z (fun (v : V) => eq v (lit 0x52414d44) size bad);
+  eq p z bad (lt n (lit 0x40) bad (lt (lit 0x10000) n bad
+    (lt (plus p n) p bad (lt (lit 0xffff) rid bad signature))))
+
+# A faithful read of a non-DRHD type (in particular RMRR) cannot reach
+# any subsequent field, scope or success, even after a prior match.
+def DmNoReserved : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found kind : V) (P : R -> Prop),
+  let z := lit 0x0;
+  (forall (k : V -> R), P (k kind) -> P (read16 p z k)) ->
+  (forall (a b : R), P b -> P (eq kind z a b)) ->
+  P (ret z) ->
+  P (Plan_dmRoute_header V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    endpoint scan header scope step p left target base last found)
+
+theorem dmNoReserved : DmNoReserved :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found kind : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let fields := DmFields V R lit ret eq lt plus sat band read16 read32 read64 scope
+    p left target base last found;
+  fun (read : forall (k : V -> R), P (k kind) -> P (read16 p z k))
+      (miss : forall (a b : R), P b -> P (eq kind z a b)) (denied : P (ret z)) =>
+    read (fun (t : V) => eq t z fields (ret z)) (miss fields (ret z) denied)
+
+# A second explicit match cannot overwrite a selected base, irrespective
+# of the order comparison. State the comparison and call semantics needed.
+def DmNoRepeat : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found scopes : V) (P : R -> Prop),
+  let z := lit 0x0;
+  (forall (k : V -> R), P (k target) -> P (endpoint p k)) ->
+  (forall (a b : R), P a -> P b -> P (lt last target a b)) ->
+  (forall (a b : R), P a -> P (eq target target a b)) ->
+  (forall (a b : R), P b -> P (eq found z a b)) ->
+  P (ret z) ->
+  P (Plan_dmRoute_scope V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    endpoint scan header scope step p left target base last found scopes)
+
+theorem dmNoRepeat : DmNoRepeat :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (endpoint : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (header : V -> V -> V -> V -> V -> V -> R)
+    (scope : V -> V -> V -> V -> V -> V -> V -> R)
+    (step : V -> V -> V -> V -> V -> V -> V -> R)
+    (p left target base last found scopes : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let next := fun (id addr : V) => step p left target base id addr scopes;
+  let assign := fun (id : V) => eq found z (next id base) bad;
+  let choose := fun (id : V) => eq id target (assign id) (next id found);
+  fun (call : forall (k : V -> R), P (k target) -> P (endpoint p k))
+      (order : forall (a b : R), P a -> P b -> P (lt last target a b))
+      (same : forall (a b : R), P a -> P (eq target target a b))
+      (busy : forall (a b : R), P b -> P (eq found z a b)) (denied : P bad) =>
+    call (fun (id : V) => lt last id (choose id) bad)
+      (order (choose target) bad
+        (same (assign target) (next target found) (busy (next target base) bad denied)) denied)

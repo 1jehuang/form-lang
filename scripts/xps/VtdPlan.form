@@ -1,0 +1,384 @@
+import XpsWords
+
+def Plan_vtDevice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cfg base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let field := fun (off value : V) (next : R) =>
+    read64 cfg off (fun (v : V) => eq v value next bad);
+  let idle := field (lit 0x20) z (field (lit 0x28) z (ret one));
+  let ecap := read64 cfg (lit 0x18) (fun (ec : V) =>
+    eq (band ec (lit 0x80000000001)) one idle bad);
+  let require := lit 0x400200;
+  let cap := read64 cfg (lit 0x10) (fun (c : V) =>
+    let width := band (shr c (lit 0x10)) (lit 0x3f);
+    eq (band c (lit 0x7)) (lit 0x7) bad
+      (eq (band c require) require
+        (lt width (lit 0x26) bad (lt (lit 0x33) width bad ecap)) bad));
+  field z base (field (lit 0x8) (lit 0x10) cap)
+
+def Plan_vtApart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (out p n : V) : R :=
+  let check := fun (end start : V) => lt start end (ret (lit 0x0)) (ret (lit 0x1));
+  lt out p (check (plus out (lit 0x5000)) p) (check (plus p n) out)
+
+def Plan_vtExtent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tables dma : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := ret (lit 0x1);
+  let low := lit 0x100000;
+  let separate := lt tables dma
+    (lt dma (plus tables (lit 0x5000)) bad ok)
+    (lt tables (plus dma (lit 0x7000)) bad ok);
+  let aligned := eq (band (bor tables dma) (lit 0xfff)) z separate bad;
+  lt tables low bad (lt (lit 0x7fffb000) tables bad
+    (lt dma low bad (lt (lit 0x7fff9000) dma bad aligned)))
+
+def Plan_vtGrant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> (V -> R) -> R)
+    (extent : V -> V -> (V -> R) -> R)
+    (cfg rid epoch p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let field := fun (off value : V) (next : R) =>
+    read64 cfg off (fun (v : V) => eq v value next bad);
+  let check := fun (out : V) =>
+    let physical := read64 cfg (lit 0x48) (fun (tables : V) =>
+      read64 cfg (lit 0x58) (fun (dma : V) =>
+        extent tables dma (fun (ok : V) => eq ok one (ret out) bad)));
+    let isolated := apart out cfg (lit 0x68) (fun (a : V) => eq a one
+      (apart out p n (fun (b : V) => eq b one physical bad)) bad);
+    let sizes := field (lit 0x50) (lit 0x5000) (field (lit 0x60) (lit 0x7000) isolated);
+    lt out (lit 0x1000) bad (lt (lit 0x7fffffffb000) out bad
+      (eq (band out (lit 0xfff)) z sizes bad));
+  field (lit 0x30) rid (eq epoch z bad
+    (field (lit 0x38) epoch (read64 cfg (lit 0x40) check)))
+
+def Plan_vtPrepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (p n rid cfg bytes epoch : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  eq cfg z bad (eq bytes (lit 0x68)
+    (lt (plus cfg bytes) cfg bad (authorize p n rid cfg epoch)) bad)
+
+def Plan_vtPrepare_authorize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (p n rid cfg epoch : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let commit := fun (out : V) => read64 cfg (lit 0x48) (fun (tables : V) =>
+    read64 cfg (lit 0x58) (fun (dma : V) => wipe out tables dma rid z));
+  let owner := grant cfg rid epoch p n (fun (out : V) => eq out z bad (commit out));
+  select p n rid (fun (base : V) => eq base z bad
+    (device cfg base (fun (status : V) => eq status (lit 0x1) owner bad)))
+
+def Plan_vtPrepare_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (out tables dma rid off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus out off) z z
+    (lt next (lit 0x5000) (wipe out tables dma rid next) (leaves out tables dma rid))
+
+def Plan_vtPrepare_leaves (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (out tables dma rid : V) : R :=
+  let entry := write64 (plus out (lit 0x4000));
+  let read := fun (addr : V) => bor addr (lit 0x1);
+  let write := fun (addr : V) => bor addr (lit 0x2);
+  entry (lit 0x8) (read dma)
+    (entry (lit 0x10) (write (plus dma (lit 0x1000)))
+    (entry (lit 0x18) (read (plus dma (lit 0x2000)))
+    (entry (lit 0x20) (write (plus dma (lit 0x3000)))
+    (entry (lit 0x28) (write (plus dma (lit 0x4000)))
+    (entry (lit 0x30) (write (plus dma (lit 0x5000)))
+    (entry (lit 0x38) (write (plus dma (lit 0x6000))) (install out tables rid)))))))
+
+def Plan_vtPrepare_install (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (out tables rid : V) : R :=
+  let z := lit 0x0;
+  let offset := fun (index : V) => shl index (lit 0x4);
+  let root := plus out (offset (shr rid (lit 0x8)));
+  let ctx := plus (plus out (lit 0x1000)) (offset (band rid (lit 0xff)));
+  let present := fun (off : V) => bor (plus tables off) (lit 0x1);
+  let both := fun (off : V) => bor (plus tables off) (lit 0x3);
+  write64 out (lit 0x3000) (both (lit 0x4000))
+    (write64 out (lit 0x2000) (both (lit 0x3000))
+    (write64 ctx (lit 0x8) (lit 0x101)
+    (write64 ctx z (present (lit 0x2000))
+    (write64 root z (present (lit 0x1000)) (ret tables)))))
+
+# A well-behaved comparison selects exactly one continuation. Callers can
+# take P to be 'no writes', 'success implies ...', or a trace invariant.
+def VtYes (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (a b : R) (P : R -> Prop), P a -> P (test a b)
+
+def VtNo (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (a b : R) (P : R -> Prop), P b -> P (test a b)
+
+def VtChoice (R : Type1) (test : R -> R -> R) : Prop :=
+  forall (Q : Prop), (VtYes R test -> Q) -> (VtNo R test -> Q) -> Q
+
+# Every authorize path either refuses without writing or reaches the
+# first table write through a nonzero route, device success AND nonzero
+# grant. Each read-only call must faithfully supply its observed result.
+def VtAuthority : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (p n rid cfg epoch base status out : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let missing := eq base z;
+  let ready := eq status (lit 0x1);
+  let denied := eq out z;
+  let start := read64 cfg (lit 0x48) (fun (tables : V) =>
+    read64 cfg (lit 0x58) (fun (dma : V) => wipe out tables dma rid z));
+  (forall (k : V -> R), P (k base) -> P (select p n rid k)) ->
+  (forall (k : V -> R), P (k status) -> P (device cfg base k)) ->
+  (forall (k : V -> R), P (k out) -> P (grant cfg rid epoch p n k)) ->
+  VtChoice R missing -> VtChoice R ready -> VtChoice R denied ->
+  P (ret z) ->
+  (VtNo R missing -> VtYes R ready -> VtNo R denied -> P start) ->
+  P (Plan_vtPrepare_authorize V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    select device grant authorize wipe leaves install p n rid cfg epoch)
+
+theorem vtAuthority : VtAuthority :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (p n rid cfg epoch base status out : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let missing := eq base z;
+  let ready := eq status one;
+  let denied := eq out z;
+  let start := fun (a : V) => read64 cfg (lit 0x48) (fun (tables : V) =>
+    read64 cfg (lit 0x58) (fun (dma : V) => wipe a tables dma rid z));
+  let check := fun (a : V) => eq a z bad (start a);
+  let owner := grant cfg rid epoch p n check;
+  let ok := fun (v : V) => eq v one owner bad;
+  let unit := fun (b : V) => device cfg b ok;
+  fun (route : forall (k : V -> R), P (k base) -> P (select p n rid k))
+      (hardware : forall (k : V -> R), P (k status) -> P (device cfg base k))
+      (claim : forall (k : V -> R), P (k out) -> P (grant cfg rid epoch p n k))
+      (first : VtChoice R missing) (second : VtChoice R ready) (third : VtChoice R denied)
+      (reject : P bad)
+      (commit : VtNo R missing -> VtYes R ready -> VtNo R denied -> P (start out)) =>
+    route (fun (b : V) => eq b z bad (unit b))
+      (first (P (missing bad (unit base)))
+        (fun (absent : VtYes R missing) => absent bad (unit base) P reject)
+        (fun (seen : VtNo R missing) => seen bad (unit base) P (hardware ok
+          (second (P (ok status))
+            (fun (fit : VtYes R ready) => fit owner bad P (claim check
+              (third (P (check out))
+                (fun (fail : VtYes R denied) => fail bad (start out) P reject)
+                (fun (live : VtNo R denied) => live bad (start out) P (commit seen fit live)))))
+            (fun (fail : VtNo R ready) => fail owner bad P reject)))))
+
+# Universal frame rule for the actual leaf phase. No closure hypothesis
+# is supplied for any other output address, slot, target or permission.
+# In particular, there is no blanket read/write or identity-map premise.
+def VtPreserves (R : Type1) (P : R -> Prop) (op : R -> R) : Prop :=
+  forall (tail : R), P tail -> P (op tail)
+
+def VtConfinement : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (out tables dma rid : V) (P : R -> Prop),
+  let put := write64 (plus out (lit 0x4000));
+  let allowed := VtPreserves R P;
+  allowed (put (lit 0x8) (bor dma (lit 0x1))) ->
+  allowed (put (lit 0x10) (bor (plus dma (lit 0x1000)) (lit 0x2))) ->
+  allowed (put (lit 0x18) (bor (plus dma (lit 0x2000)) (lit 0x1))) ->
+  allowed (put (lit 0x20) (bor (plus dma (lit 0x3000)) (lit 0x2))) ->
+  allowed (put (lit 0x28) (bor (plus dma (lit 0x4000)) (lit 0x2))) ->
+  allowed (put (lit 0x30) (bor (plus dma (lit 0x5000)) (lit 0x2))) ->
+  allowed (put (lit 0x38) (bor (plus dma (lit 0x6000)) (lit 0x2))) ->
+  P (install out tables rid) ->
+  P (Plan_vtPrepare_leaves V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    select device grant authorize wipe leaves install out tables dma rid)
+
+theorem vtConfinement : VtConfinement :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (authorize : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> R)
+    (install : V -> V -> V -> R)
+    (out tables dma rid : V) (P : R -> Prop) =>
+  let put := write64 (plus out (lit 0x4000));
+  let allowed := VtPreserves R P;
+  let asq := put (lit 0x8) (bor dma (lit 0x1));
+  let acq := put (lit 0x10) (bor (plus dma (lit 0x1000)) (lit 0x2));
+  let sq := put (lit 0x18) (bor (plus dma (lit 0x2000)) (lit 0x1));
+  let cq := put (lit 0x20) (bor (plus dma (lit 0x3000)) (lit 0x2));
+  let id := put (lit 0x28) (bor (plus dma (lit 0x4000)) (lit 0x2));
+  let data := put (lit 0x30) (bor (plus dma (lit 0x5000)) (lit 0x2));
+  let more := put (lit 0x38) (bor (plus dma (lit 0x6000)) (lit 0x2));
+  let end := install out tables rid;
+  let a := more end;
+  let b := data a;
+  let c := id b;
+  let d := cq c;
+  let e := sq d;
+  let f := acq e;
+  fun (h1 : allowed asq) (h2 : allowed acq) (h3 : allowed sq)
+      (h4 : allowed cq) (h5 : allowed id) (h6 : allowed data)
+      (h7 : allowed more) (tail : P end) =>
+    h1 f (h2 e (h3 d (h4 c (h5 b (h6 a (h7 end tail))))))
+
+# The two strict comparisons characterize overlap of nonempty,
+# nonwrapping half-open intervals. Whatever the other comparisons decide,
+# both orders of the physical ranges must then reject. Equality of an
+# end with the other start is adjacency, not a premise of this theorem.
+def VtBranch (V R : Type1) (P : R -> Prop) (test : V -> V -> R -> R -> R) : Prop :=
+  forall (a b : V) (x y : R), P x -> P y -> P (test a b x y)
+
+def VtNoOverlap : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tables dma : V) (P : R -> Prop),
+  VtBranch V R P eq -> VtBranch V R P lt ->
+  VtYes R (lt dma (plus tables (lit 0x5000))) ->
+  VtYes R (lt tables (plus dma (lit 0x7000))) ->
+  P (ret (lit 0x0)) ->
+  P (Plan_vtExtent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 tables dma)
+
+theorem vtNoOverlap : VtNoOverlap :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tables dma : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let good := ret (lit 0x1);
+  let low := lit 0x100000;
+  let left := lt dma (plus tables (lit 0x5000));
+  let right := lt tables (plus dma (lit 0x7000));
+  let either := lt tables dma (left bad good) (right bad good);
+  let bits := band (bor tables dma) (lit 0xfff);
+  let aligned := eq bits z either bad;
+  let below := lt (lit 0x7fff9000) dma bad aligned;
+  let range := lt dma low bad below;
+  let checked := lt (lit 0x7fffb000) tables bad range;
+  fun (choose : VtBranch V R P eq) (order : VtBranch V R P lt)
+      (l : VtYes R left) (r : VtYes R right) (deny : P bad) =>
+    let split := order tables dma (left bad good) (right bad good)
+      (l bad good P deny) (r bad good P deny);
+    let reject := choose bits z either bad split deny;
+    order tables low bad checked deny (order (lit 0x7fffb000) tables bad range deny
+      (order dma low bad below deny (order (lit 0x7fff9000) dma bad aligned deny reject)))
