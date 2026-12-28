@@ -28,31 +28,19 @@ def Plan_nxCursor (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (nxBox : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (dst m : V) : R :=
-    read64 m (lit 0x88) (fun (kind : V) =>
-    eq kind (lit 0x0) (ret (lit 0x1))
-    (read64 m (lit 0xc0) (fun (x : V) =>
+  let done := ret (lit 0x1);
+  let draw := fun (x y color : V) =>
+    nxBox dst x y (lit 0x8) (lit 0x8) (lit 0xa2534) (fun (a : V) =>
+    nxBox dst (plus x (lit 0x1)) (plus y (lit 0x1)) (lit 0x6) (lit 0x6) color (fun (b : V) => done));
+  read64 m (lit 0x88) (fun (kind : V) => eq kind (lit 0x0) done (
+    read64 m (lit 0xc0) (fun (x : V) =>
     read64 m (lit 0xc8) (fun (y : V) =>
     read64 m (lit 0xd0) (fun (v : V) =>
-    let color := (lit 0xffffff);
-    eq v (lit 0x0) (lt (lit 0x278) x (nxBox dst x y (lit 0x1) (lit 0x1) color (fun (ignored : V) =>
-    ret (lit 0x1)))
-    (lt (lit 0x188) y (nxBox dst x y (lit 0x1) (lit 0x1) color (fun (ignored2 : V) =>
-    ret (lit 0x1)))
-    (nxBox dst x y (lit 0x8) (lit 0x8) (lit 0xa2534) (fun (ignored3 : V) =>
-    let x2 := plus x (lit 0x1);
-    let y2 := plus y (lit 0x1);
-    nxBox dst x2 y2 (lit 0x6) (lit 0x6) color (fun (ignored4 : V) =>
-    ret (lit 0x1))))))
-    (let color2 := (lit 0xffbc8d);
-    lt (lit 0x278) x (nxBox dst x y (lit 0x1) (lit 0x1) color2 (fun (ignored5 : V) =>
-    ret (lit 0x1)))
-    (lt (lit 0x188) y (nxBox dst x y (lit 0x1) (lit 0x1) color2 (fun (ignored6 : V) =>
-    ret (lit 0x1)))
-    (nxBox dst x y (lit 0x8) (lit 0x8) (lit 0xa2534) (fun (ignored7 : V) =>
-    let x3 := plus x (lit 0x1);
-    let y3 := plus y (lit 0x1);
-    nxBox dst x3 y3 (lit 0x6) (lit 0x6) color2 (fun (ignored8 : V) =>
-    ret (lit 0x1)))))))))))
+      let vertical := fun (u color : V) => lt (lit 0x188) y
+        (draw u (sat y (lit 0x7)) color) (draw u y color);
+      let paint := fun (color : V) => lt (lit 0x278) x
+        (vertical (sat x (lit 0x7)) color) (vertical x color);
+      eq v (lit 0x0) (paint (lit 0xffffff)) (paint (lit 0xffbc8d)))))))
 
 def Plan_nxChrome (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -88,9 +76,12 @@ def Plan_nxChrome (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq mode (lit 0x3) (nxLabel w (lit 0x217) (lit 0x11) (lit 0x2b) (lit 0xffbc8d) (fun (ignored13 : V) =>
     nxLabel w (lit 0x1c) (lit 0x16d) (lit 0x29) (lit 0xffbc8d) (fun (ignored14 : V) =>
     totabs w m dst)))
-    (nxLabel w (lit 0x1ba) (lit 0x11) (lit 0x2c) (lit 0x57e6be) (fun (ignored15 : V) =>
-    nxLabel w (lit 0x1c) (lit 0x16d) (lit 0x26) (lit 0xaac1d6) (fun (ignored16 : V) =>
-    totabs w m dst)))))))))
+    (read64 m (lit 0x88) (fun (kind : V) =>
+    let controls := nxLabel w (lit 0x1c) (lit 0x16d) (lit 0x26) (lit 0xaac1d6) (fun (a : V) =>
+      totabs w m dst);
+    eq kind (lit 0x2)
+      (nxLabel w (lit 0x1de) (lit 0x11) (lit 0x34) (lit 0x57e6be) (fun (b : V) => controls))
+      (nxLabel w (lit 0x1ba) (lit 0x11) (lit 0x2c) (lit 0x57e6be) (fun (c : V) => controls))))))))))
 
 def Plan_nxChrome_tabs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -127,15 +118,10 @@ def Plan_nxFrame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (nxDrain : (V -> R) -> R)
     (nxPresent : V -> V -> (V -> R) -> R)
     (w m mode : V) : R :=
-    let dst := plus w (lit 0xc0000);
-    nxChrome w m dst mode (fun (ignored : V) =>
-    eq mode (lit 0x0) (nxCursor dst m (fun (ignored3 : V) =>
-    nxPresent m dst (fun (ok2 : V) =>
-    nxDrain (fun (ignored4 : V) =>
-    ret ok2))))
-    (nxPresent m dst (fun (ok : V) =>
-    nxDrain (fun (ignored2 : V) =>
-    ret ok))))
+  let dst := plus w (lit 0xc0000);
+  let commit := nxPresent m dst (fun (ok : V) => nxDrain (fun (a : V) => ret ok));
+  nxChrome w m dst mode (fun (b : V) => lt (lit 0x1) mode commit
+    (nxCursor dst m (fun (c : V) => commit)))
 
 # Exactly one presentation followed by a drain, returning the actual status.
 def NxDrainFrame : Prop :=
@@ -151,18 +137,11 @@ def NxDrainFrame : Prop :=
     (w m mode : V) (P : R -> Prop),
     P (let dst := plus w (lit 0xc0000);
        let commit := nxPresent m dst (fun (s : V) => nxDrain (fun (b : V) => ret s));
-       nxChrome w m dst mode (fun (a : V) => eq mode (lit 0x0)
-         (nxCursor dst m (fun (c : V) => commit)) commit)) ->
-    P (Plan_nxFrame V R lit ret
-    eq lt
-    plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64
-    write8 write16 write32 write64
-    nxChrome
-    nxCursor
-    nxDrain
-    nxPresent
-    w m mode)
+       nxChrome w m dst mode (fun (a : V) => lt (lit 0x1) mode commit
+         (nxCursor dst m (fun (c : V) => commit)))) ->
+    P (Plan_nxFrame V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nxChrome nxCursor nxDrain nxPresent w m mode)
 
 theorem nxDrainFrame : NxDrainFrame :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -177,5 +156,5 @@ theorem nxDrainFrame : NxDrainFrame :=
     (w m mode : V) (P : R -> Prop)
     (h : P (let dst := plus w (lit 0xc0000);
        let commit := nxPresent m dst (fun (s : V) => nxDrain (fun (b : V) => ret s));
-       nxChrome w m dst mode (fun (a : V) => eq mode (lit 0x0)
-         (nxCursor dst m (fun (c : V) => commit)) commit))) => h
+       nxChrome w m dst mode (fun (a : V) => lt (lit 0x1) mode commit
+         (nxCursor dst m (fun (c : V) => commit))))) => h

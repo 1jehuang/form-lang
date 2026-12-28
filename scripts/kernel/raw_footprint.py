@@ -622,6 +622,11 @@ EFI_GLOBALS = {'.globl fk_6_efiInvoke', '.globl fk_3_efiCopy',
 EFI_GDT = '.quad 0,0x00cf9b000000ffff,0x00cf93000000ffff'
 # Only extend the operand vocabulary for this mixed-mode profile.
 EFI_EFFECTS = EFFECTS.copy()
+add(64, 'i', '''xorl %r9d,%r9d
+movl $1,%r9d
+shlq $32,%r9
+orq %r9,%r8''', EFI_EFFECTS)
+add(64, 'q', 'jne efiFeatures', EFI_EFFECTS)
 add(64, "i", """movl $0x40000000,%eax
 cmpl $0x54474354,%ebx
 cmpl $0x43544743,%ecx
@@ -788,7 +793,9 @@ movq %rax,72(%rsp)""", DESK_EFFECTS)
 NATIVE = Path('scripts/xps/NativeEntry.form')
 NATIVE_GLOBALS = {'.globl fk_6_dsCall', '.globl fk_3_dsStart', '.globl fk_2_nxLaunch',
                   '.globl fk_0_nxHalt', '.globl fk_0_nxStatus', '.globl fk_0_nxData',
-                  '.globl fk_0_nxDrain', '.globl fk_0_nxTicks'}
+                  '.globl fk_0_nxDrain', '.globl fk_0_nxTicks', '.globl fk_0_nxAuxOn',
+                  '.globl fk_0_nxAuxNext', '.globl fk_0_nxAuxDefaults', '.globl fk_0_nxAuxId',
+                  '.globl fk_0_nxAuxReport'}
 NATIVE_EFFECTS = {}
 add(64, '8', 'movq packageAddress(%rip),%rdx', NATIVE_EFFECTS)
 add(64, 'A', 'call *%rdi', NATIVE_EFFECTS)
@@ -801,6 +808,7 @@ lfence
 rdtsc
 pause""", NATIVE_EFFECTS)
 add(64, 'N', 'movq %rsi,%rsp', NATIVE_EFFECTS)
+add(64, 'U', 'outb %al,$0x64\noutb %al,$0x60', NATIVE_EFFECTS)
 add(64, 'S', """subq $8,%rsp
 addq $8,%rsp
 subq $40,%rsp
@@ -823,7 +831,12 @@ xorl %r9d,%r9d
 movq %rsp,%rsi
 xorl %eax,%eax
 shl $32,%rdx
-or %rdx,%rax""", NATIVE_EFFECTS)
+or %rdx,%rax
+movl $0xa8,%eax
+movl $0xd4,%eax
+movl $0xf6,%eax
+movl $0xf2,%eax
+movl $0xf4,%eax""", NATIVE_EFFECTS)
 add(64, 'j', 'jmp nxStill', NATIVE_EFFECTS)
 add(64, 'o', """popq %rsi
 popq %rdi""", NATIVE_EFFECTS)
@@ -897,7 +910,7 @@ def quote(path, data):
     digest = hashlib.sha256(data).hexdigest()
     # Pin even otherwise valid substitutions and the exact placement of mode
     # switches, global declarations and the non-executable inline GDT.
-    if Path(path) == NATIVE and digest != '894b763a5c7581442818cfc425d00d8edc5e51660e1626309782c61971db66d2':
+    if Path(path) == NATIVE and digest != '4d01fa77aa84d5bf6c65ace645d2f72fcc1a36636f7a4a480043e56846868edf':
         raise ValueError(f'{path}: changed native boot bridge')
     if Path(path) == DESK and digest != 'c23319d1c464c919373d04375e950832ae208fa5e6a5a0ee8d5fd3c0a4935877':
         raise ValueError(f'{path}: changed desktop EFI bridge')
@@ -905,7 +918,7 @@ def quote(path, data):
         raise ValueError(f'{path}: changed XPS raw assembly')
     if keyboard and digest != 'f41a4e4485050ff67839232396d920287082ab42b916026d2d8eb7aff5344dcd':
         raise ValueError(f'{path}: changed supervisor assembly')
-    if efi and digest != '544c0ac0c1cee5fc3861c40a15baeb2b3a34a27b811aa3872151cb2f4ca9daf7':
+    if efi and digest != '9dbadd092a2376c41ea73e29fc215b8466260ec197aa1a36f988a9a55da08f51':
         raise ValueError(f'{path}: changed EFI assembly')
     if Path(path) == MOUNT and digest != 'e327bc8bd301e48e41ece9ee830806f331bbf9154f31f3c604c7c050b14c314c':
         raise ValueError(f'{path}: changed mount probe assembly')

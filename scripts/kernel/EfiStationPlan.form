@@ -1,0 +1,162 @@
+import Words
+
+# Mode 1 never follows a signature mismatch. Mode 2, regardless of CPU
+# label, needs an entire nonempty appended archive of exactly n bytes.
+def Plan_efiCarrier (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tcg n extent : V) : R :=
+  let header := lit 0x300058;
+  let bad := ret (lit 0x0);
+  let external := eq tcg (lit 0x1) (ret (lit 0x1)) bad;
+  let appended := eq extent (plus n header) (ret (lit 0x2)) bad;
+  eq extent header external (lt n (lit 0x6e) bad appended)
+
+def EfiCarrierLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tcg n extent : V)
+    (P : R -> Prop) (E N GE : V -> V -> Prop)
+    (test : forall (x y : V) (l r : R), (E x y -> P l) -> (N x y -> P r) -> P (eq x y l r))
+    (bound : forall (x y : V) (l r : R), P l -> (GE x y -> P r) -> P (lt x y l r))
+    (deny : P (ret (lit 0x0)))
+    (disk : E extent (lit 0x300058) -> E tcg (lit 0x1) -> P (ret (lit 0x1)))
+    (ram : N extent (lit 0x300058) -> GE n (lit 0x6e) -> E extent (plus n (lit 0x300058)) -> P (ret (lit 0x2))),
+  P (Plan_efiCarrier V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 tcg n extent)
+
+theorem efiCarrierChecked : EfiCarrierLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tcg n extent : V)
+    (P : R -> Prop) (E N GE : V -> V -> Prop)
+    (test : forall (x y : V) (l r : R), (E x y -> P l) -> (N x y -> P r) -> P (eq x y l r))
+    (bound : forall (x y : V) (l r : R), P l -> (GE x y -> P r) -> P (lt x y l r))
+    (deny : P (ret (lit 0x0)))
+    (disk : E extent (lit 0x300058) -> E tcg (lit 0x1) -> P (ret (lit 0x1)))
+    (ram : N extent (lit 0x300058) -> GE n (lit 0x6e) -> E extent (plus n (lit 0x300058)) -> P (ret (lit 0x2))) =>
+  let z := ret (lit 0x0);
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let fixed := lit 0x300058;
+  let total := plus n fixed;
+  let min := lit 0x6e;
+  let payload := eq extent total (ret two) z;
+  test extent fixed (eq tcg one (ret one) z) (lt n min z payload)
+    (fun (h : E extent fixed) => test tcg one (ret one) z (disk h) (fun (u : N tcg one) => deny))
+    (fun (h : N extent fixed) => bound n min z payload deny (fun (k : GE n min) =>
+      test extent total (ret two) z (ram h k) (fun (u : N extent total) => deny)))
+
+# The caller checked bundle+extent <= 4 GiB without wrap and efiOptions
+# produced the command and the loaded-image pointer.
+def Plan_efiInside (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base bundle n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let plain := read64 base (lit 0xa0) (fun (v : V) => eq v z (ret (lit 0x1)) bad);
+  let end := plus (plus bundle (lit 0x300058)) n;
+  let check := fun (p size : V) => let top := plus p size;
+    lt top p bad (lt top end bad plain);
+  let bounds := fun (image p : V) => eq p z bad (lt bundle p bad
+    (read64 image (lit 0x48) (check p)));
+  let source := read64 base (lit 0x110) (fun (image : V) => eq image z bad
+    (read64 image (lit 0x40) (bounds image)));
+  read8 base (lit 0x400) (fun (c : V) => eq c z source bad)
+
+def Plan_efiSilent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V) : R :=
+  let bad := ret (lit 0x0);
+  let same := fun (i word : W64) (k : R) => read64 p (lit i) (fun (v : V) => eq v (lit word) k bad);
+  let stop := read32 p (lit 0x50) (fun (v : V) => eq v (lit 0xfdebf490) (ret (lit 0x1)) bad);
+  let halt := same 0x30 0x31909001b0909004 (same 0x38 0x409090f8899090c0
+    (same 0x40 0x7ebac7b60f (same 0x48 0x90c0ffc2470fd039 stop)));
+  let send := same 0x18 0x9090d089d1899090 (same 0x20 0xe9ba909008e8c1
+    (same 0x28 0xb0fac39090fc0000 halt));
+  same 0x0 0x909001b0909003b0 (same 0x8 0x9090f8899090c031 (same 0x10 0xf889c39090f889c3 send))
+
+def Plan_efiDesk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (confirm copy inside : V -> V -> V -> (V -> R) -> R)
+    (silent : V -> (V -> R) -> R) (video : V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> V -> (V -> R) -> R)
+    (sys boot base bundle n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let pass := fun (next : R) (v : V) => eq v one next bad;
+  let ready := write64 base (lit 0xc8) (lit 0x2) (ret one);
+  let screen := video boot base (pass (confirm sys boot base (pass ready)));
+  let clear := fun (i : W64) => write64 base (lit i) z;
+  let detached := clear 0xd0 (clear 0xd8 (clear 0xe0 (clear 0xe8 screen)));
+  let ctx := plus base (lit 0x11000);
+  let dst := plus base (lit 0x111000);
+  let last := read16 dst (lit 0x4) (fun (v : V) => eq v (lit 0x3130) detached bad);
+  let newc := read32 dst z (fun (v : V) => eq v (lit 0x37303730) last bad);
+  let body := copy dst (plus bundle (lit 0x300058)) n (fun (ignored : V) =>
+    match ctx dst n (plus base (lit 0x80)) (pass newc));
+  let kernel := match ctx (lit 0x100000) (lit 0x300000) (plus base (lit 0xa8)) (pass body);
+  inside base bundle n (pass (silent (lit 0x1005b0) (pass kernel)))
+
+# By observation, the entire approval trace has the following shape,
+# including digest arguments and zeroing *both* words of each offer.
+def EfiDetachedLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (confirm copy inside : V -> V -> V -> (V -> R) -> R)
+    (silent : V -> (V -> R) -> R) (video : V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> V -> (V -> R) -> R)
+    (sys boot base bundle n : V)
+    (P : R -> Prop),
+  let z := lit 0x0;
+  let ok := lit 0x1;
+  let no := ret z;
+  let ctx := plus base (lit 0x11000);
+  let data := plus base (lit 0x111000);
+  let accepted := write64 base (lit 0xc8) (lit 0x2) (ret ok);
+  let ask := confirm sys boot base (fun (choice : V) => eq choice ok accepted no);
+  let publish := video boot base (fun (mode : V) => eq mode ok ask no);
+  let noPci := write64 base (lit 0xe0) z (write64 base (lit 0xe8) z publish);
+  let noVolume := write64 base (lit 0xd0) z (write64 base (lit 0xd8) z noPci);
+  let header := read32 data z (fun (lo : V) => eq lo (lit 0x37303730)
+    (read16 data (lit 0x4) (fun (hi : V) => eq hi (lit 0x3130) noVolume no)) no);
+  let staged := copy data (plus bundle (lit 0x300058)) n (fun (ignored : V) =>
+    match ctx data n (plus base (lit 0x80)) (fun (archive : V) => eq archive ok header no));
+  let check := match ctx (lit 0x100000) (lit 0x300000) (plus base (lit 0xa8))
+    (fun (core : V) => eq core ok staged no);
+  P (inside base bundle n (fun (bounds : V) => eq bounds ok
+    (silent (lit 0x1005b0) (fun (quiet : V) => eq quiet ok check no)) no)) ->
+  P (Plan_efiDesk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    confirm copy inside silent video match sys boot base bundle n)
+
+theorem efiDetachedChecked : EfiDetachedLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (confirm copy inside : V -> V -> V -> (V -> R) -> R)
+    (silent : V -> (V -> R) -> R) (video : V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> V -> (V -> R) -> R)
+    (sys boot base bundle n : V)
+    (P : R -> Prop) (h : P (Plan_efiDesk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      confirm copy inside silent video match sys boot base bundle n)) => h

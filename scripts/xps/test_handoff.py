@@ -58,6 +58,9 @@ BAD = {
     'AudioDevice': ('if v != 0x26688086', 'if v != 0x26698086', 'axDevice'),
     'NativeExit': ('if status != 0 goto stop', 'if status == 0 goto stop', 'nxRelinquish'),
     'NativePointer': ('store64 m absolute 144', 'store64 m absolute 136', 'nxPointer'),
+    'MousePort': ('n = 65536', 'n = 0', 'mpWait'),
+    'MouseSelect': ('slot = slot & 127', 'slot = slot & 255', 'msStep'),
+    'MousePacket': ('raw = 256 - raw', 'raw = 128 - raw', 'mmAxis'),
     'NativePanel': ('if n == 53 goto bad', 'if n == 54 goto bad', 'nxLabel_scan'),
     'NativeNote': ('left = left - 48', 'left = left - 47', 'nxLines_row'),
     'NativePaint': ('if selected == i', 'if selected != i', 'nxTab'),
@@ -71,7 +74,31 @@ BAD = {
 # Updating both sides of a flow check must not defeat the linked laws.
 UNSAFE = (
     ('NativeLoop', 'if v != 1 goto static', 'if v != 0 goto static',
-     'eq v (lit 0x1) (nxFrame w m (lit 0x1) (fun (ignored2', 'eq v (lit 0x0) (nxFrame w m (lit 0x1) (fun (ignored2', 'nxKeyboardGate'),
+     'eq v (lit 0x1) (mpStart m', 'eq v (lit 0x0) (mpStart m', 'nxKeyboardGate'),
+    ('NativeLoop', 'event & 0x2000', 'event & 0x1000',
+     'eq (band event (lit 0x2000)) z', 'eq (band event (lit 0x1000)) z', 'nxAuxIsolation'),
+    ('NativeLoop', 'event = load16 p 384', 'event = load16 p 386',
+     'read16 (plus m (shl i (lit 0x1))) (lit 0x180)',
+     'read16 (plus m (shl i (lit 0x1))) (lit 0x182)', 'nxReplayQueue'),
+    ('MousePort', 'v = status & 194', 'v = status & 192',
+     'band status (lit 0xc2)', 'band status (lit 0xc0)', 'mpReadyWindow'),
+    ('MousePort', 'n = n - 1', 'n = n - 0',
+     'let next := sat n (lit 0x1)', 'let next := sat n (lit 0x0)', 'mpReadyWindow'),
+    ('MousePort', 'v = call mpWait m 0', 'v = call mpWait m 3',
+     'mpWait m z (fun (standard', 'mpWait m (lit 0x3) (fun (standard', 'mpArmSequence'),
+    ('MousePort', 'call nxAuxReport\nv = call mpWait m 250',
+     'call nxAuxReport\nv = call mpWait m 254', 'mpWait m (lit 0xfa) (fun (ack3',
+     'mpWait m (lit 0xfe) (fun (ack3', 'mpArmSequence'),
+    ('MousePacket', 'top:\nreturn edge', 'top:\nreturn pos',
+     'lt edge pos (ret edge) (ret pos)', 'lt edge pos (ret pos) (ret pos)', 'mmAxisBounds'),
+    ('MousePacket', 'if down == old goto same', 'if down == 0 goto same',
+     'eq down old', 'eq down zero', 'mmPressEdge'),
+    ('MousePacket', 'v = flags & 192', 'v = flags & 128',
+     'band flags (lit 0xc0)', 'band flags (lit 0x80)', 'mmCompletePacket'),
+    ('MouseSelect', 'store64 m i 520', 'store64 m i 512',
+     'write64 m (lit 0x208) i', 'write64 m (lit 0x200) i', 'msCaretPrefix'),
+    ('MouseSelect', 'if v != 8 goto skip', 'if v != 7 goto skip',
+     'eq stage (lit 0x8)', 'eq stage (lit 0x7)', 'msCheckedButtons'),
     ('NvmClose', 'if v != 1 goto unsafe', 'if v != 0 goto unsafe',
      'eq v3 (lit 0x1)\n    (eq stage', 'eq v3 (lit 0x0)\n    (eq stage', 'nxPublishGate'),
     ('NvmClose', 'if stage != 8 goto done', 'if stage != 7 goto done',
@@ -98,7 +125,7 @@ class Handoff(unittest.TestCase):
         cls.text = handoff.checked_text(cls.elf)
 
     def test_repinned(self):
-        self.assertEqual(len(BAD), 59)
+        self.assertEqual(len(BAD), 62)
         self.assertEqual(tuple(BAD), handoff.MODULES)
         for name, (old, new, target) in BAD.items():
             with self.subTest(module=name):
@@ -161,18 +188,45 @@ class Handoff(unittest.TestCase):
         profile = (self.work / 'src/NativeBoot.form').read_text().splitlines()
         raw = [line.split()[1] for line in profile if line.startswith('trust ')]
         ordinary = [line.split()[1] for line in profile if line.startswith('proc ')]
-        self.assertEqual((len(raw), len(ordinary)), (10, 174))
+        self.assertEqual((len(raw), len(ordinary)), (15, 186))
         self.assertCountEqual(exports, [('raw', n) for n in raw] + [('work', n) for n in ordinary])
         self.assertIn(('raw', 'dsCall'), exports)
         self.assertIn(('work', 'nxRelinquish'), exports)
         self.assertIn(('work', 'nxReadPointer'), exports)
         self.assertEqual(calls['nxRelinquish'], ['dsCall', 'nxFinalMap', 'dsCall', 'nxLaunch', 'nxHalt'])
+        self.check_input(calls)
         self.check_direct(calls)
         for altered, stale in ((parts[::-1], report), (parts[:-1], report), (parts, report[:-1]),
                                (parts, report.replace(b'call=dsCall', b'call=dsStart', 1)),
                                (parts, report.replace(b'raw nxLaunch ', b'work nxLaunch '))):
             with self.assertRaisesRegex(ValueError, 'wrong boot assembly or work'):
                 efi._work('NativeBoot', altered, stale)
+
+    def check_input(self, calls):
+        # In particular the returning preview, confirmation screen and
+        # firmware APs have no call path to either port or the AUX writes.
+        input_calls = {
+            'mpWait': 'nxStatus nxData nxData', 'mpRoute': 'mpWait nxAuxNext mpWait',
+            'mpStart': ('mpWait nxAuxOn mpRoute nxAuxDefaults mpWait mpRoute nxAuxId '
+                        'mpWait mpWait mpRoute nxAuxReport mpWait'),
+            'nxInput': 'nxDispatch nxPoll', 'nxPoll': 'nxStatus nxData nxDispatch',
+            'nxDispatch': 'nxKey nxCommand mmByte', 'mmByte': 'mmMove',
+            'mmMove': 'mmAxis mmAxis msClick', 'msClick': 'nxTap msCaret msSlot',
+            'msSlot': 'msStep msStep', 'nxCommand': 'msStep msStep nxEdit',
+            'nxKey': '', 'nxTap': '', 'msStep': '', 'msCaret': '', 'mmAxis': '',
+        }
+        for proc, sites in input_calls.items():
+            self.assertEqual(calls[proc], sites.split(), proc)
+        targets = set(input_calls) | {'nxStatus', 'nxData', 'nxAuxOn', 'nxAuxNext',
+                                     'nxAuxDefaults', 'nxAuxId', 'nxAuxReport'}
+        for target in targets:
+            expected = [p for p, sites in input_calls.items() for q in sites.split() if q == target]
+            if target in ('mpStart', 'nxInput'):
+                expected.append('nxKernel')
+            if target == 'nxTap':
+                expected.append('nxPrompt')
+            self.assertCountEqual([p for p, sites in calls.items() for q in sites if q == target],
+                                  expected, target)
 
     def check_direct(self, calls):
         # Work rows are static call sites, not dynamic execution counts.
@@ -339,7 +393,7 @@ class Handoff(unittest.TestCase):
                               handoff.RAW_SIZE, handoff.ADAPTER)
         # Second ELF64 program header: relocated pointer and message bytes.
         ro = unpack_from('<Q', self.elf, 64 + 2 * 56 + 8)[0]
-        self.assertEqual(ro, 0x13000)
+        self.assertEqual(ro, 0x14000)
         for at in dict.fromkeys((4096, 4096 + handoff.RAW_SIZE, 0xa000, 0xa008,
                                  0xe000, 0xe008, ro, ro + 8)):
             changed = bytearray(self.elf)

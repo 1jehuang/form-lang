@@ -6,6 +6,7 @@
 #include "HandoffText.inc"
 #include "PointerAxis.inc"
 #include "ConsoleKey.inc"
+#include "MousePacket.inc"
 #include "LegacyGate.inc"
 #include "PanelInk.inc"
 #include "PanelNote.inc"
@@ -25,6 +26,7 @@ __attribute__((force_align_arg_pointer, noreturn)) void runVectors(void) {
     failed |= row("NX HandoffText=", testHandoffText());
     failed |= row("NX PointerAxis=", testPointerAxis());
     failed |= row("NX ConsoleKey=", testConsoleKey());
+    failed |= row("NX MousePacket=", testMousePacket());
     failed |= row("NX LegacyGate=", testLegacyGate());
     failed |= row("NX PanelInk=", testPanelInk());
     failed |= row("NX PanelNote=", testPanelNote());

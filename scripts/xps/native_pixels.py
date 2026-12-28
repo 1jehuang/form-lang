@@ -116,7 +116,10 @@ def render(geometry, cores, block, stage, mode, *, tab=0, slot=1, note='', pos=N
             text(28, 365, 'ENTER  LEAVE UEFI              Q  CANCEL', PEACH)
     elif mode == 'live':
         text(42, 17, 'FORM / NATIVE')
-        text(442, 17, 'KEYBOARD POLLED', MINT)
+        if cursor:
+            text(478, 17, 'KEYS + MOUSE', MINT)
+        else:
+            text(442, 17, 'KEYBOARD POLLED', MINT)
         text(28, 365, '1 2 3  SWITCH   ESC  HOME          Q  HALT', DIM)
     elif mode == 'static' and not legacy:
         text(42, 17, 'FORM / NATIVE')
@@ -155,6 +158,10 @@ def render(geometry, cores, block, stage, mode, *, tab=0, slot=1, note='', pos=N
             else:
                 text(40, 226, 'UNUSED OR OUT OF RANGE', PEACH)
             text(40, 309, 'LEFT / RIGHT  CHANGE SLOT', MINT)
+            if mode in ('live', 'halt') and cursor:
+                for start, caption in ((384, 'PREV'), (496, 'NEXT')):
+                    rect(start, 300, 98, 32, 0x22364a)
+                    text(start + 25, 309, caption, MINT)
         else:
             text(40, 226, 'NO CHECKED PRIMARY GPT', PEACH)
             metric(260, 'NVME READ STAGE', stage)
@@ -166,8 +173,14 @@ def render(geometry, cores, block, stage, mode, *, tab=0, slot=1, note='', pos=N
         rect(32 + 12*col, 167 + 18*row, 10, 2, MINT)
     else:
         raise ValueError('unknown tab')
-    if mode == 'preview' and cursor:
+    if mode in ('preview', 'live') and cursor:
         x, y, pressed = cursor
+        if not (0 <= x < 640 and 0 <= y < 400):
+            raise ValueError('hotspot outside reference display')
+        if x + 8 > 640:
+            x -= 7
+        if y + 8 > 400:
+            y -= 7
         rect(x, y, 8, 8, 0x0a2534)
         rect(x+1, y+1, 6, 6, PEACH if pressed else 0xffffff)
     return bytes(buf)

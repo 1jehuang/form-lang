@@ -1,0 +1,88 @@
+import EfiConsentPlan
+system implements EfiProfile
+
+# UEFI 2.11 section 12.3, EFI_SIMPLE_TEXT_INPUT_PROTOCOL. A stale key,
+# scan code (including Escape), failed callback or timeout never grants
+# exit. The caller supplied a backed input protocol and a 4-byte scratch.
+proc efiWaitKey con readkey delay key
+local polls status x
+polls = 1000
+# cut poll con readkey delay key polls
+poll:
+if polls == 0 goto bad
+polls = polls - 1
+store32 key 0
+status = call efiInvoke readkey con key 0 0 0
+if status == 0 goto got
+if status != 0x8000000000000006 goto bad
+status = call efiInvoke delay 20000 0 0 0 0
+if status != 0 goto bad
+goto poll
+got:
+x = load16 key
+if x != 0 goto bad
+x = load16 key 2
+return x
+bad:
+return 0
+end
+
+# NUL-terminated CHAR16: Form Arch RAM. No save. R then Enter to leave EFI. Esc cancels. CR LF
+proc efiWarning p
+store64 p 0x6d0072006f0046
+store64 p 0x63007200410020 8
+store64 p 0x41005200200068 16
+store64 p 0x4e0020002e004d 24
+store64 p 0x6100730020006f 32
+store64 p 0x20002e00650076 40
+store64 p 0x68007400200052 48
+store64 p 0x450020006e0065 56
+store64 p 0x7200650074006e 64
+store64 p 0x20006f00740020 72
+store64 p 0x7600610065006c 80
+store64 p 0x46004500200065 88
+store64 p 0x450020002e0049 96
+store64 p 0x63002000630073 104
+store64 p 0x650063006e0061 112
+store64 p 0xd002e0073006c 120
+store64 p 0xa 128
+return 0
+end
+
+# Only called after efiVideo checked the services table through +327.
+# This prompt is outside the options (1024..3072) and GOP scratch.
+proc efiConsent sys boot base
+local cin cout readkey put delay key line x clear
+cin = load64 sys 48
+if cin == 0 goto bad
+cout = load64 sys 64
+if cout == 0 goto bad
+readkey = load64 cin 8
+if readkey == 0 goto bad
+put = load64 cout 8
+if put == 0 goto bad
+delay = load64 boot 248
+if delay == 0 goto bad
+key = base + 3120
+x = call efiInvoke readkey cin key 0 0 0
+if x != 0x8000000000000006 goto bad
+line = base + 3136
+call efiWarning line
+x = call efiInvoke put cout line 0 0 0
+if x != 0 goto bad
+x = call efiWaitKey cin readkey delay key
+if x == 82 goto ask
+if x != 114 goto bad
+ask:
+x = call efiWaitKey cin readkey delay key
+if x != 13 goto bad
+# Only clear the firmware display after positive consent. The console
+# redraws an 80x25 box, not the text or logos outside that viewport.
+clear = load64 cout 48
+if clear == 0 goto bad
+x = call efiInvoke clear cout 0 0 0 0
+if x != 0 goto bad
+return 1
+bad:
+return 0
+end

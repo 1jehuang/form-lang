@@ -1,0 +1,115 @@
+import Words
+
+# Bounded retry with only the EFI_NOT_READY and successful delay edge
+# leading to another call. Scan-code events cannot supply a character.
+def Plan_efiWaitKey (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> R)
+    (con readkey delay key : V) : R :=
+  again con readkey delay key (lit 0x3e8)
+
+def Plan_efiWaitKey_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> R)
+    (con readkey delay key polls : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let got := read16 key z (fun (scan : V) => eq scan z (read16 key (lit 0x2) ret) bad);
+  let next := again con readkey delay key (sat polls (lit 0x1));
+  let retry := invoke delay (lit 0x4e20) z z z z (fun (v : V) => eq v z next bad);
+  eq polls z bad (write32 key z z (invoke readkey con key z z z (fun (s : V) =>
+    eq s z got (eq s (lit 0x8000000000000006) retry bad))))
+
+def Plan_efiWarning (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V) : R :=
+  let put := fun (o v : W64) => write64 p (lit o) (lit v);
+  let lf := put 0x80 0xa (ret (lit 0x0));
+  let cancel := put 0x68 0x63002000630073 (put 0x70 0x650063006e0061 (put 0x78 0xd002e0073006c lf));
+  let exit := put 0x50 0x7600610065006c (put 0x58 0x46004500200065 (put 0x60 0x450020002e0049 cancel));
+  let enter := put 0x38 0x450020006e0065 (put 0x40 0x7200650074006e (put 0x48 0x20006f00740020 exit));
+  let warn := put 0x20 0x6100730020006f (put 0x28 0x20002e00650076 (put 0x30 0x68007400200052 enter));
+  put 0x0 0x6d0072006f0046 (put 0x8 0x63007200410020 (put 0x10 0x41005200200068 (put 0x18 0x4e0020002e004d warn)))
+
+def Plan_efiConsent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> V -> V -> (V -> R) -> R)
+    (warn : V -> (V -> R) -> R) (sys boot base : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let key := plus base (lit 0xc30);
+  let text := plus base (lit 0xc40);
+  let ask := fun (input output fetch display stall : V) =>
+    let read := wait input fetch stall key;
+    let clean := read64 output (lit 0x30) (fun (clear : V) => eq clear z bad
+      (invoke clear output z z z z (fun (v : V) => eq v z (ret (lit 0x1)) bad)));
+    let confirm := read (fun (c : V) => eq c (lit 0xd) clean bad);
+    let choose := read (fun (c : V) => eq c (lit 0x52) confirm (eq c (lit 0x72) confirm bad));
+    let prompt := warn text (fun (ignored : V) => invoke display output text z z z
+      (fun (s : V) => eq s z choose bad));
+    invoke fetch input key z z z (fun (s : V) => eq s (lit 0x8000000000000006) prompt bad);
+  let field := fun (p i : V) (k : V -> R) => read64 p i (fun (v : V) => eq v z bad (k v));
+  field sys (lit 0x30) (fun (input : V) => field sys (lit 0x40) (fun (output : V) =>
+    field input (lit 0x8) (fun (fetch : V) => field output (lit 0x8) (fun (display : V) =>
+      field boot (lit 0xf8) (ask input output fetch display)))))
+
+# End-to-end observation under faithful event handlers. The rights to take
+# either accepted branch require an empty queue, successful OutputString,
+# R or r, a second carriage return and a successful ClearScreen, in order.
+def EfiConfirmLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> V -> V -> (V -> R) -> R)
+    (warn : V -> (V -> R) -> R) (sys boot base : V)
+    (P : R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let buf := plus base (lit 0xc30);
+  let msg := plus base (lit 0xc40);
+  let yes := ret (lit 0x1);
+  let grant := fun (i o f g t : V) =>
+    let accept := fun (clear : V) => invoke clear o z z z z (fun (s : V) => eq s z yes no);
+    let reset := read64 o (lit 0x30) (fun (p : V) => eq p z no (accept p));
+    let cr := wait i f t buf (fun (b : V) => eq b (lit 0xd) reset no);
+    let first := wait i f t buf (fun (a : V) => eq a (lit 0x52) cr (eq a (lit 0x72) cr no));
+    invoke f i buf z z z (fun (q : V) => eq q (lit 0x8000000000000006)
+      (warn msg (fun (ignored : V) => invoke g o msg z z z (fun (w : V) => eq w z first no))) no);
+  let endp := fun (i o f g : V) => read64 boot (lit 0xf8) (fun (t : V) => eq t z no (grant i o f g t));
+  let report := fun (i o f : V) => read64 o (lit 0x8) (fun (g : V) => eq g z no (endp i o f g));
+  let prompt := fun (i o : V) => read64 i (lit 0x8) (fun (f : V) => eq f z no (report i o f));
+  P (read64 sys (lit 0x30) (fun (i : V) => eq i z no
+    (read64 sys (lit 0x40) (fun (o : V) => eq o z no (prompt i o))))) ->
+  P (Plan_efiConsent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    invoke wait warn sys boot base)
+
+theorem efiConfirmChecked : EfiConfirmLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wait : V -> V -> V -> V -> (V -> R) -> R)
+    (warn : V -> (V -> R) -> R) (sys boot base : V)
+    (P : R -> Prop) (h : P (Plan_efiConsent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      invoke wait warn sys boot base)) => h

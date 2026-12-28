@@ -1,26 +1,9 @@
 import NativeLoopPlan
 system implements NativeBoot
-# Poll translated PC-AT only after the FADT check, one byte at a time.
-# Consume auxiliary bytes without interpreting them as key events.
-proc nxPoll m
-local status v data s event key
-status = call nxStatus
-v = status & 1
-if v == 0 goto none
-data = call nxData
-s = m + 264
-event = status << 8
-event = event | data
-key = call nxKey s event
-return key
-none:
-return 0
-end
-
 # Outside the notes tab, 1..3 select tabs, Q halts, arrows move
 # through GPT slots. ESC always leaves the editor before commands.
 proc nxCommand m key
-local tab slot addr v
+local tab addr v
 if key == 27 goto home
 tab = load64 m 216
 if tab == 2 goto edit
@@ -32,17 +15,13 @@ store64 m v 216
 return 1
 other:
 if tab != 1 goto skip
-slot = load64 m 224
 if key == 258 goto left
 if key != 259 goto skip
-slot = slot + 1
-goto move
+v = call msStep m 1
+return v
 left:
-slot = slot + 127
-move:
-slot = slot & 127
-store64 m slot 224
-return 1
+v = call msStep m 127
+return v
 edit:
 addr = m + 512
 v = call nxEdit addr key
@@ -56,10 +35,62 @@ skip:
 return 0
 end
 
+# One tagged byte at a time. AUX can request a repaint, never a keyboard
+# command or a halt. It cannot consume a pending keyboard prefix either.
+proc nxDispatch m event
+local s key v
+v = event & 0x2000
+if v != 0 goto mouse
+s = m + 264
+key = call nxKey s event
+if key == 0 goto none
+v = call nxCommand m key
+return v
+mouse:
+v = call mmByte m event
+if v != 1 goto none
+return 1
+none:
+return 0
+end
+
+proc nxPoll m
+local status v data event
+status = call nxStatus
+v = status & 1
+if v == 0 goto none
+data = call nxData
+event = status << 8
+event = event | data
+v = call nxDispatch m event
+return v
+none:
+return 0
+end
+
+# Empty the bounded startup queue before touching the controller again.
+proc nxInput m
+local i size p event v
+i = load64 m 368
+size = load64 m 360
+if size <= i goto port
+if 64 <= i goto port
+p = i << 1
+p = m + p
+event = load16 p 384
+i = i + 1
+store64 m i 368
+v = call nxDispatch m event
+return v
+port:
+v = call nxPoll m
+return v
+end
+
 # No EFI protocol is reachable here. Mode 3 presents system information
 # then halts; no attempt to discover legacy hardware by probing ports.
 proc nxKernel w
-local m v key x ready
+local m v x ready
 m = w + 0x70000
 v = load64 m 320
 if v == 2 goto audio
@@ -80,12 +111,11 @@ store64 m 2 336
 console:
 v = load64 m 72
 if v != 1 goto static
+call mpStart m
 call nxFrame w m 1
 # cut poll w m
 poll:
-key = call nxPoll m
-if key == 0 goto poll
-v = call nxCommand m key
+v = call nxInput m
 if v == 0 goto poll
 if v == 2 goto halt
 call nxFrame w m 1

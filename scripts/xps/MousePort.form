@@ -1,0 +1,100 @@
+import MousePortPlan
+system implements NativeBoot
+# Exclusive AT-compatible controller, stable OBF/AUX classification until
+# the data read, quiescent device in a PS/2 command state at handoff.
+# Called only on the advertised, post-exit path. No IRQ or MMIO operations.
+# target 256 means require OBF and IBF clear before writing. Otherwise
+# accept exactly one error-free AUX reply with the requested byte value.
+# Defer interleaved keyboard events (including prefix/error status) in
+# arrival order. Refuse on a full queue *before* consuming the next key.
+proc mpWait m target
+local n status v size p data event
+n = 65536
+# cut wait m target n
+wait:
+status = call nxStatus
+if status == 255 goto fail
+v = status & 1
+if v != 0 goto full
+if target != 256 goto retry
+v = status & 194
+if v == 0 goto ok
+goto retry
+full:
+v = status & 32
+if v == 0 goto key
+if target == 256 goto fail
+v = status & 192
+if v != 0 goto fail
+data = call nxData
+if data != target goto fail
+ok:
+return 1
+key:
+size = load64 m 360
+if 64 <= size goto fail
+data = call nxData
+event = status << 8
+event = event | data
+p = size << 1
+p = m + p
+store16 p event 384
+size = size + 1
+store64 m size 360
+retry:
+n = n - 1
+if n != 0 goto wait
+fail:
+return 0
+end
+
+# The controller routes exactly the next data-port byte to the second port.
+proc mpRoute m
+local v
+v = call mpWait m 256
+if v != 1 goto fail
+call nxAuxNext
+v = call mpWait m 256
+return v
+fail:
+return 0
+end
+
+# Forget firmware pointer capabilities, coordinates and button state.
+# A8 enables the port. F6 sets stream defaults. F2 must report standard
+# mouse ID zero (not a wheel or extended packet) before F4. Every device
+# command requires an AUX FA acknowledgement. No retry or reset on refusal.
+proc mpStart m
+local v
+store64 m 0 136
+store64 m 320 192
+store64 m 200 200
+store64 m 0 208
+store64 m 0 352
+store64 m 0 360
+store64 m 0 368
+v = call mpWait m 256
+if v != 1 goto fail
+call nxAuxOn
+v = call mpRoute m
+if v != 1 goto fail
+call nxAuxDefaults
+v = call mpWait m 250
+if v != 1 goto fail
+v = call mpRoute m
+if v != 1 goto fail
+call nxAuxId
+v = call mpWait m 250
+if v != 1 goto fail
+v = call mpWait m 0
+if v != 1 goto fail
+v = call mpRoute m
+if v != 1 goto fail
+call nxAuxReport
+v = call mpWait m 250
+if v != 1 goto fail
+store64 m 2 136
+return 1
+fail:
+return 0
+end

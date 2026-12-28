@@ -12,13 +12,13 @@ else:
     import efi_kernel as efi
 
 HERE = Path(__file__).resolve().parent
-PROFILE = 'd00339ebe24707ebb910033dc6cd03f196d606091211d0155c8931890bfd84e8'
-IMAGE = '2b84e76a51606f205b1ad5529872be3841e86e232a85f7d3784737721470c514'
-LINKED = 4812
-RX_SIZE = 71868
-RAW_SIZE = 189
-ADAPTER = '9d4520710b764a035ed98a4921313a0b2cee4577c4f2f4ae3d1b82e361c2864b'
-CODE = 'bfd8d18140efc534f4409f435206bec93e518d954abc6ba7a4be14c28668d95c'
+PROFILE = '8728c792a8816b62b8c2a3cbf709b48373e143d6c145effaa09d46891fcc912c'
+IMAGE = '9a7d7f65badb4f28b59ab73b00991374400a2d38f9267df4fc1ac465667cba9e'
+LINKED = 5052
+RX_SIZE = 75346
+RAW_SIZE = 229
+ADAPTER = '0cd689a9f42cdc9abc58bc43f7708c376ab28a0224dc9d39f3382963b7c569ce'
+CODE = 'c07361934cb6b3ff15e21f8893414fc89fd8f011c52bf98655da3ae209f1cf54'
 MODULES = ('NativeEntry', 'CoreMap', 'NvmIdentify', 'AcpiMap', 'MpRoster',
            'FrameTile', 'NvmPacket', 'GptRead', 'DeskText',
            'DeskNvm', 'DeskParts', 'DeskCpu', 'DeskRun',
@@ -32,7 +32,8 @@ MODULES = ('NativeEntry', 'CoreMap', 'NvmIdentify', 'AcpiMap', 'MpRoster',
            'NvmStart', 'NvmTransport', 'NvmOpen', 'NvmMedia',
            'NvmClose', 'AudioPort', 'AudioRing', 'AudioStream',
            'AudioPlay', 'AudioDevice', 'NativeExit',
-           'NativePointer', 'NativePanel', 'NativeNote',
+           'NativePointer', 'MousePort', 'MouseSelect', 'MousePacket',
+           'NativePanel', 'NativeNote',
            'NativePaint', 'NativeLoop', 'NativePrompt',
            'NativeMain',)
 REUSED = ('NvmAdmin', 'NvmDoor', 'NvmIo', 'HdaPcm', 'HdaStream', 'HdaRings',
@@ -91,6 +92,9 @@ MESSAGES = (
     b'PCI NVME READ STAGE',
     b'ENTER  RUN HDA OUTPUT TEST     Q  CANCEL',
     b'PCI HDA OUTPUT STAGE',
+    b'KEYS + MOUSE',
+    b'PREV',
+    b'NEXT',
 )
 LABELS = b''.join(s.ljust(64, b'\0') for s in MESSAGES)
 
@@ -120,19 +124,19 @@ def link(root, work):
 
 
 def checked_text(elf):
-    efi.require(elf[:6] == b'\x7fELF\x02\x01' and len(elf) >= 0x13008 + len(LABELS) and
+    efi.require(elf[:6] == b'\x7fELF\x02\x01' and len(elf) >= 0x14008 + len(LABELS) and
                 unpack_from('<QQ', elf, 24) == (0x401000, 64) and
                 unpack_from('<II6Q', elf, 120) ==
                 (1, 5, 4096, 0x401000, 0x401000, RX_SIZE, RX_SIZE, 4096) and
                 unpack_from('<II6Q', elf, 176) ==
-                (1, 4, 0x13000, 0x413000, 0x413000, 3336, 3336, 4096), 'wrong native twin')
+                (1, 4, 0x14000, 0x414000, 0x414000, 3528, 3528, 4096), 'wrong native twin')
     text = elf[4096:4096+RX_SIZE]
     efi.require(efi.digest(text[:RAW_SIZE]) == ADAPTER and efi.digest(text) == CODE,
                 'wrong native RX bytes')
     efi.require(efi.digest(LABELS) ==
-                'e23d0df030b46801ee2f79af7edac6d544a07f82823a7a3f4b7b61e061968729' and
-                unpack_from('<Q', elf, 0x13000) == (0x413008,) and
-                elf[0x13008:0x13008+len(LABELS)] == LABELS, 'wrong messages or relocation')
+                'a48c34fd965e726aedb776fe9ab0f10c590fbdc480a8e2cfa6e6ed5e31195cdf' and
+                unpack_from('<Q', elf, 0x14000) == (0x414008,) and
+                elf[0x14008:0x14008+len(LABELS)] == LABELS, 'wrong messages or relocation')
     return text
 
 
@@ -146,7 +150,7 @@ def application(root, work):
 
 
 VECTORS = dict.fromkeys(('HandoffMap', 'HandoffVideo', 'HandoffText', 'PointerAxis',
-                         'ConsoleKey', 'LegacyGate', 'PanelInk', 'PanelNote',
+                         'ConsoleKey', 'MousePacket', 'LegacyGate', 'PanelInk', 'PanelNote',
                          'PciRegion', 'PciPolicy', 'PciWindow', 'NvmReset', 'NvmStop', 'HdaReset', 'HdaLine', 'HdaSamples'), 0)
 
 

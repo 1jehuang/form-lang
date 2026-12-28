@@ -45,7 +45,7 @@ class Loader(unittest.TestCase):
         cls.loader = efi.loader(cls.root, cls.work)
 
     def test_work(self):
-        self.assertEqual(len(efi.MODULES), 63)
+        self.assertEqual(len(efi.MODULES), 65)
         parts = [(self.work / 'checked' / (module + '.s')).read_bytes() for module in efi.MODULES]
         report = (self.work / 'boot.work').read_bytes()
         efi._work('EfiProfile', parts, report)
@@ -335,8 +335,8 @@ class Loader(unittest.TestCase):
              'if status != 0 goto noVideo\ncall efiVideo boot base\nnoVideo:'),
             ('EfiLoad', 'efiLoad', 'call efiVideo boot base',
              'call efiVideo boot base\ncall efiVideo boot base'),
-            ('EfiLoad', 'efiLoad', 'call efiVideo boot base\nok = call efiEnd handle work base get leave systemTable',
-             'ok = call efiEnd handle work base get leave systemTable\ncall efiVideo boot base'),
+            ('EfiLoad', 'efiLoad', 'call efiVideo boot base\nclose:\nok = call efiEnd handle work base get leave systemTable',
+             'close:\nok = call efiEnd handle work base get leave systemTable\ncall efiVideo boot base'),
             ('EfiLoad', 'efiEnd', 'if ok == 0 goto before',
              'if ok == 0 goto before\ncall efiInvoke get 0 0 0 0 0'),
             ('EfiLoad', 'efiEnd', 'if ok == 0 goto stop',
@@ -486,7 +486,7 @@ class Loader(unittest.TestCase):
             ('DiskTree', 'dtTree', 'return 85', 'return 2'),
             ('EfiLoad', 'efiStage', '0x100000 src EfiImageBytes', '0x100000 src 0x100000'),
             ('EfiLoad', 'efiStage', 'src = src + EfiImageBytes', 'src = src + 0x100000'),
-            ('EfiLoad', 'efiLoad', 'expected = 0x300058', 'expected = 0x100058'),
+            ('EfiStation', 'efiCarrier', 'extent != 0x300058', 'extent != 0x100058'),
             ('EfiLoad', 'efiLoad', 'alloc 2 2 EfiImagePages', 'alloc 2 2 256'),
             ('EfiLoad', 'efiLoad', 'free ptr EfiImagePages', 'free ptr 256'),
             ('EfiLoad', 'efiLoad', 'if ok != 1 goto release', 'if ok == 1 goto release'),
@@ -1116,6 +1116,45 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiLoad', 'store64 base ptr 240', 'store64 base ptr 232'),
         ))
 
+    def test_embedded_transport(self):
+        self.reject_flows((
+            ('EfiLoad', 'efiLoad', 'call efiCarrier ptr len extent', 'call efiCarrier 1 len extent'),
+            ('EfiLoad', 'efiLoad', 'if mode != 2 goto external', 'if mode == 2 goto external'),
+            ('EfiLoad', 'efiLoad', 'store32 work mode 44', 'store32 work mode 40'),
+            ('EfiLoad', 'efiEnd', 'if status == 2 goto admit', 'if status == 2 goto stop'),
+            ('EfiStation', 'efiInside', 'if last < stop', 'if last <= stop'),
+            ('EfiStation', 'efiInside', 'v = load8 base 1024', 'v = load8 base 1025'),
+            ('EfiStation', 'efiSilent', '0x909001b0909003b0', '0x909001b0e9e603b0'),
+            ('EfiStation', 'efiDesk', 'store64 base 0 232', 'store64 base 0 224'),
+            ('EfiStation', 'efiDesk', 'rootMatch ctx dst n digest', 'rootMatch ctx dst 0 digest'),
+            ('EfiConsent', 'efiWaitKey_poll', 'polls = polls - 1', 'polls = polls - 0'),
+            ('EfiConsent', 'efiWaitKey_poll', 'if x != 0 goto bad', 'if x == 0 goto bad'),
+            ('EfiConsent', 'efiConsent', 'if x != 13 goto bad', 'if x != 27 goto bad'),
+            ('EfiConsent', 'efiConsent', 'clear = load64 cout 48', 'clear = load64 cout 40'),
+            ('EfiLoad', 'efiLoad', 'reason = EfiAborted', 'reason = EfiNoRoom'),
+        ))
+
+    def test_coordinated_embedded(self):
+        self.coordinated('EfiLoad', 'EfiPlan', (
+            ('efiGuardKeys', ('if status == 2 goto admit', 'if status == 1 goto admit'),
+             ('eq mode (lit 0x2) transfer', 'eq mode (lit 0x1) transfer')),
+        ))
+        self.coordinated('EfiStation', 'EfiStationPlan', (
+            ('efiCarrierChecked', ('if tcg != 1 goto bad', 'if tcg != 0 goto bad'),
+             ('eq tcg (lit 0x1)', 'eq tcg (lit 0x0)')),
+            ('efiDetachedChecked', ('store64 base 0 216', 'store64 base 0 208'),
+             ('clear 0xd8', 'clear 0xd0')),
+            ('efiDetachedChecked', ('rootMatch ctx 0x100000 0x300000 digest',
+                                    'rootMatch ctx 0x100000 0x200000 digest'),
+             ('0x300000) (plus base (lit 0xa8)) (pass', '0x200000) (plus base (lit 0xa8)) (pass')),
+        ))
+        self.coordinated('EfiConsent', 'EfiConsentPlan', (
+            ('efiConfirmChecked', ('if x != 13 goto bad', 'if x != 27 goto bad'),
+             ('eq c (lit 0xd)', 'eq c (lit 0x1b)')),
+            ('efiConfirmChecked', ('clear = load64 cout 48', 'clear = load64 cout 40'),
+             ('read64 output (lit 0x30)', 'read64 output (lit 0x28)')),
+        ))
+
     def test_coordinated_width(self):
         self.coordinated('EfiVideo', 'EfiVideoPlan', (
             ('physicalChecked', ('1 << bits', '2 << bits'),
@@ -1174,11 +1213,13 @@ class Loader(unittest.TestCase):
             ('efiWindowAdmission', ('store64 base status 200', 'store64 base status 160'),
              ('write64 base (lit 0xc8) source', 'write64 base (lit 0xa0) source')),
             ('efiWindowAdmission', ('if ok != 1 goto release', 'if ok != 2 goto release'),
-             ('eq valid one fetch release', 'eq valid two fetch release')),
-            ('efiWindowAdmission', ('expected = 0x300058', 'expected = 0x200058'),
-             ('eq extent (lit 0x300058)', 'eq extent (lit 0x200058)')),
-            ('efiWindowAdmission', ('expected = 0x300058', 'expected = 0x300030'),
-             ('eq extent (lit 0x300058)', 'eq extent (lit 0x300030)')),
+             ('eq valid one (eq mode', 'eq valid two (eq mode')),
+        ))
+        self.coordinated('EfiStation', 'EfiStationPlan', (
+            ('efiCarrierChecked', ('extent != 0x300058', 'extent != 0x200058'),
+             ('eq extent header external', 'eq extent (lit 0x200058) external')),
+            ('efiCarrierChecked', ('extent != 0x300058', 'extent != 0x300030'),
+             ('eq extent header external', 'eq extent (lit 0x300030) external')),
         ))
 
     def test_coordinated_map(self):

@@ -1,0 +1,212 @@
+import XpsWords
+
+def Plan_mmAxis (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prior raw sign invert edge : V) : R :=
+  let z := lit 0x0;
+  let step := fun (mag reverse : V) =>
+    let pos := plus prior mag;
+    eq reverse z (lt edge pos (ret edge) (ret pos)) (ret (sat prior mag));
+  lt edge prior (ret z)
+    (eq sign z (step raw invert) (step (sat (lit 0x100) raw) (bxor invert (lit 0x1))))
+
+def Plan_mmMove (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mmAxis : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (msClick : V -> (V -> R) -> R)
+    (m flags dx dy : V) : R :=
+  let zero := lit 0x0;
+  let redraw := ret (lit 0x1);
+  let down := band flags (lit 0x1);
+  read64 m (lit 0xc0) (fun (x : V) =>
+  read64 m (lit 0xc8) (fun (y : V) =>
+  mmAxis x dx (band flags (lit 0x10)) zero (lit 0x27f) (fun (u : V) =>
+  mmAxis y dy (band flags (lit 0x20)) (lit 0x1) (lit 0x18f) (fun (v : V) =>
+  read64 m (lit 0xd0) (fun (old : V) =>
+  write64 m (lit 0xc0) u (
+  write64 m (lit 0xc8) v (
+  write64 m (lit 0xd0) down (
+    eq down old (eq u x (eq v y (ret zero) redraw) redraw)
+      (eq down zero redraw (msClick m (fun (ignored : V) => redraw)))))))))))
+
+def Plan_mmByte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mmMove : V -> V -> V -> V -> (V -> R) -> R)
+    (m event : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let skip := ret z;
+  let disable := write64 m (lit 0x88) z (ret one);
+  read64 m (lit 0x88) (fun (kind : V) => eq kind two (
+    lt (lit 0xffff) event disable (
+    eq (band event (lit 0xe100)) (lit 0x2100) (
+      read8 m (lit 0x160) (fun (phase : V) =>
+      let data := band event (lit 0xff);
+      eq phase z (eq (band data (lit 0x8)) z disable
+        (write8 m (lit 0x161) data (write8 m (lit 0x160) one skip))) (
+      eq phase one (write8 m (lit 0x162) data (write8 m (lit 0x160) two skip)) (
+      eq phase two (write8 m (lit 0x160) z (
+        read8 m (lit 0x161) (fun (flags : V) => eq (band flags (lit 0xc0)) z
+          (read8 m (lit 0x162) (fun (dx : V) =>
+            mmMove m flags dx data (fun (v : V) => ret v))) skip))) disable)))) disable)) skip)
+
+# Interpret P as returning a coordinate <= edge. Saturating subtraction
+# preserves it. On the non-greater branch of an unsigned comparison with
+# edge, the tested value itself qualifies. No bound on the sum, incoming
+# position, direction or magnitude is needed for this range argument.
+def MmAxisBounds : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prior raw sign invert edge : V) (P : R -> Prop)
+    (zero : P (ret (lit 0x0))) (top : P (ret edge))
+    (sub : forall (x d : V), P (ret x) -> P (ret (sat x d)))
+    (choose : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (cap : forall (x : V) (a b : R), P a -> (P (ret x) -> P b) -> P (lt edge x a b)),
+    P (Plan_mmAxis V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 prior raw sign invert edge)
+
+theorem mmAxisBounds : MmAxisBounds :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prior raw sign invert edge : V) (P : R -> Prop)
+    (zero : P (ret (lit 0x0))) (top : P (ret edge))
+    (sub : forall (x d : V), P (ret x) -> P (ret (sat x d)))
+    (choose : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (cap : forall (x : V) (a b : R), P a -> (P (ret x) -> P b) -> P (lt edge x a b)) =>
+    let z := lit 0x0;
+    let forward := fun (p : V) => lt edge p (ret edge) (ret p);
+    let step := fun (d rev : V) => eq rev z (forward (plus prior d)) (ret (sat prior d));
+    let mag := sat (lit 0x100) raw;
+    let flip := bxor invert (lit 0x1);
+    cap prior (ret z) (eq sign z (step raw invert) (step mag flip)) zero
+      (fun (inside : P (ret prior)) =>
+       let safe := fun (d rev : V) =>
+         let p := plus prior d;
+         choose rev z (forward p) (ret (sat prior d))
+           (cap p (ret edge) (ret p) top (fun (h : P (ret p)) => h)) (sub prior d inside);
+       choose sign z (step raw invert) (step mag flip) (safe raw invert) (safe mag flip))
+
+# Both signed axes commit before button dispatch. Only a changed,
+# non-zero left bit can invoke msClick, not motion while held or release.
+def MmPressEdge : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mmAxis : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (msClick : V -> (V -> R) -> R)
+    (m flags dx dy : V) (P : R -> Prop),
+    P (let z := lit 0x0;
+       let one := lit 0x1;
+       let left := band flags one;
+       let changed := eq left z (ret one) (msClick m (fun (a : V) => ret one));
+       let xaxis := lit 0xc0;
+       let yaxis := lit 0xc8;
+       let button := lit 0xd0;
+       read64 m xaxis (fun (x : V) => read64 m yaxis (fun (y : V) =>
+         mmAxis x dx (band flags (lit 0x10)) z (lit 0x27f) (fun (u : V) =>
+         mmAxis y dy (band flags (lit 0x20)) one (lit 0x18f) (fun (v : V) =>
+         let motion := eq u x (eq v y (ret z) (ret one)) (ret one);
+         read64 m button (fun (last : V) =>
+           write64 m xaxis u (write64 m yaxis v (write64 m button left
+             (eq left last motion changed))))))))) ->
+    P (Plan_mmMove V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      mmAxis msClick m flags dx dy)
+
+theorem mmPressEdge : MmPressEdge :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mmAxis : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (msClick : V -> (V -> R) -> R)
+    (m flags dx dy : V) (P : R -> Prop)
+    (h : P (let z := lit 0x0;
+       let one := lit 0x1;
+       let left := band flags one;
+       let changed := eq left z (ret one) (msClick m (fun (a : V) => ret one));
+       let xaxis := lit 0xc0;
+       let yaxis := lit 0xc8;
+       let button := lit 0xd0;
+       read64 m xaxis (fun (x : V) => read64 m yaxis (fun (y : V) =>
+         mmAxis x dx (band flags (lit 0x10)) z (lit 0x27f) (fun (u : V) =>
+         mmAxis y dy (band flags (lit 0x20)) one (lit 0x18f) (fun (v : V) =>
+         let motion := eq u x (eq v y (ret z) (ret one)) (ret one);
+         read64 m button (fun (last : V) =>
+           write64 m xaxis u (write64 m yaxis v (write64 m button left
+             (eq left last motion changed)))))))))) => h
+
+# Abstract the three states as header, first displacement and commit.
+# Corrupt transport disables the pointer. Overflow consumes both payload
+# bytes and returns to the header state without publishing motion.
+def MmCompletePacket : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mmMove : V -> V -> V -> V -> (V -> R) -> R)
+    (m event : V) (P : R -> Prop),
+    P (let z := lit 0x0;
+       let one := lit 0x1;
+       let two := lit 0x2;
+       let none := ret z;
+       let stop := write64 m (lit 0x88) z (ret one);
+       let byte := band event (lit 0xff);
+       let phase := write8 m (lit 0x160);
+       let save := fun (addr next : V) => write8 m addr byte (phase next none);
+       let header := eq (band byte (lit 0x8)) z stop (save (lit 0x161) one);
+       let tail := phase z (read8 m (lit 0x161) (fun (h : V) =>
+         eq (band h (lit 0xc0)) z (read8 m (lit 0x162) (fun (x : V) =>
+           mmMove m h x byte (fun (r : V) => ret r))) none));
+       let frame := read8 m (lit 0x160) (fun (i : V) => eq i z header
+         (eq i one (save (lit 0x162) two) (eq i two tail stop)));
+       let valid := eq (band event (lit 0xe100)) (lit 0x2100) frame stop;
+       read64 m (lit 0x88) (fun (dev : V) => eq dev two (lt (lit 0xffff) event stop valid) none)) ->
+    P (Plan_mmByte V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      mmMove m event)
+
+theorem mmCompletePacket : MmCompletePacket :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mmMove : V -> V -> V -> V -> (V -> R) -> R)
+    (m event : V) (P : R -> Prop)
+    (h : P (let z := lit 0x0;
+       let one := lit 0x1;
+       let two := lit 0x2;
+       let none := ret z;
+       let stop := write64 m (lit 0x88) z (ret one);
+       let byte := band event (lit 0xff);
+       let phase := write8 m (lit 0x160);
+       let save := fun (addr next : V) => write8 m addr byte (phase next none);
+       let header := eq (band byte (lit 0x8)) z stop (save (lit 0x161) one);
+       let tail := phase z (read8 m (lit 0x161) (fun (h : V) =>
+         eq (band h (lit 0xc0)) z (read8 m (lit 0x162) (fun (x : V) =>
+           mmMove m h x byte (fun (r : V) => ret r))) none));
+       let frame := read8 m (lit 0x160) (fun (i : V) => eq i z header
+         (eq i one (save (lit 0x162) two) (eq i two tail stop)));
+       let valid := eq (band event (lit 0xe100)) (lit 0x2100) frame stop;
+       read64 m (lit 0x88) (fun (dev : V) => eq dev two (lt (lit 0xffff) event stop valid) none))) => h

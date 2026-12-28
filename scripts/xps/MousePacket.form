@@ -1,0 +1,90 @@
+import MousePacketPlan
+system implements NativeBoot
+# Standard PS/2 device ID 00. The two deltas are signed 9-bit values,
+# with their sign bits in the first byte, not in the low-byte payload.
+# Saturating subtraction and an upper clamp keep the hotspot in the panel.
+# Invert Y because the screen grows down. raw <= 255, edge <= 639.
+proc mmAxis prior raw sign invert edge
+local pos
+if edge < prior goto bad
+if sign == 0 goto move
+raw = 256 - raw
+invert = invert ^ 1
+move:
+if invert != 0 goto minus
+pos = prior + raw
+if edge < pos goto top
+return pos
+minus:
+pos = prior - raw
+return pos
+top:
+return edge
+bad:
+return 0
+end
+
+# The cursor is an overlay. A held or released button never activates
+# another control, even when the pointer crosses a tab during a drag.
+proc mmMove m flags dx dy
+local x y sx sy u v old down
+x = load64 m 192
+y = load64 m 200
+sx = flags & 16
+sy = flags & 32
+u = call mmAxis x dx sx 0 639
+v = call mmAxis y dy sy 1 399
+old = load64 m 208
+down = flags & 1
+store64 m u 192
+store64 m v 200
+store64 m down 208
+if down == old goto same
+if down == 0 goto redraw
+call msClick m
+redraw:
+return 1
+same:
+if u != x goto redraw
+if v != y goto redraw
+return 0
+end
+
+# Consume a complete 3-byte packet, including both bytes of an overflow
+# report. A transport error or lost framing disables the pointer rather
+# than guessing whether a payload byte is a header. Never reinterpret an
+# AUX byte as a key. The normal keyboard polling loop continues unchanged.
+proc mmByte m event
+local v phase data flags dx
+v = load64 m 136
+if v != 2 goto skip
+if 65535 < event goto disable
+v = event & 0xe100
+if v != 0x2100 goto disable
+phase = load8 m 352
+data = event & 255
+if phase == 0 goto header
+if phase == 1 goto first
+if phase != 2 goto disable
+store8 m 0 352
+flags = load8 m 353
+v = flags & 192
+if v != 0 goto skip
+dx = load8 m 354
+v = call mmMove m flags dx data
+return v
+header:
+v = data & 8
+if v == 0 goto disable
+store8 m data 353
+store8 m 1 352
+return 0
+first:
+store8 m data 354
+store8 m 2 352
+skip:
+return 0
+disable:
+store64 m 0 136
+return 1
+end

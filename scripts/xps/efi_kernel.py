@@ -14,9 +14,9 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 768 * 4096
-PROFILE = 'b11727c52d34ff8285472182d8cdf38e80a736e6f427befac9b413818d0664ea'
+PROFILE = '58a22cfd109144fd3c53bef58625a38828b83d9a2e0f68a6a5fbe0258c23fdfd'
 # Reviewed mathematical interface, not derived from the file being admitted.
-APPROVAL = '76341272459ef6bce1aa04b756c50e382c734992d7f70863a6af87436ae190df'
+APPROVAL = '8aad24faf91c810daaaff74542e6baea3a6b266e6a22119a682f2f4a1ef91a2d'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvGrant', 'NvController', 'RootGpt', 'BtMap', 'BtCatalog', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
            'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
@@ -24,7 +24,7 @@ MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue',
            'DiskRoster', 'DiskTop', 'DiskTree', 'DiskBoot', 'EfiVideo', 'PciPlace', 'PciProbe', 'PciRoute',
            'DiskGaps', 'DiskPrealloc', 'DiskSparse',
            'BtWarm', 'BtPivot', 'BtPage', 'BtSeek', 'BtServe',
-           'HomeOption', 'HomePath', 'HomeView', 'BoardRange', 'BoardPorts', 'BoardRoot', 'Board')
+           'HomeOption', 'HomePath', 'HomeView', 'BoardRange', 'BoardPorts', 'BoardRoot', 'Board', 'EfiStation', 'EfiConsent')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan',
         'EfiMapPlan', 'EfiCoverPlan', 'NvQueuePlan', 'NvGrantPlan', 'NvPlan', 'RootGptPlan',
         'BtBallot', 'BtMapFlow', 'BtAddPlan', 'BtLeafWidePlan', 'BtFindPlan', 'BtIndexPlan',
@@ -39,27 +39,28 @@ DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRa
         'DiskGapsPlan', 'DiskPreallocPlan', 'DiskSparsePlan',
         'BtWarmPlan', 'BtPivotPlan', 'BtPagePlan', 'BtSeekPlan', 'BtServePlan',
         'HomeOptionPlan', 'HomePathPlan', 'HomePathLaw', 'HomeViewPlan',
-        'BoardRangePlan', 'BoardPortsPlan', 'BoardRootPlan', 'BoardPlan')
+        'BoardRangePlan', 'BoardPortsPlan', 'BoardRootPlan', 'BoardPlan',
+        'EfiStationPlan', 'EfiConsentPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
-# firmware. The RIP-relative load at RVA 0x109a targets RVA 0x1c000.
+# firmware. The RIP-relative load at RVA 0x10ae targets RVA 0x1d000.
 # Trust the reviewed x64 firmware and bounded PCI port adapter, not the
 # instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = '66f7a5b6e24ea1b0b22fbc0411af8f808099fc58c2f089d0b41fc1aebaf1b318'
-RAW_SIZE = 428
-RX_SIZE = 108322
-RX_FILE = 0x1a800
-DATA_RVA = 0x1c000
-DATA_FILE = 0x1ac00
-LINKED = 7278
+ADAPTER = '935195e750d8aed0681d02792db7bcfa095e1f6cbadc6d45f7bc3410b455379a'
+RAW_SIZE = 452
+RX_SIZE = 111057
+RX_FILE = 0x1b200
+DATA_RVA = 0x1d000
+DATA_FILE = 0x1b600
+LINKED = 7450
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
-NATIVE_APPROVAL = 'ab09fb186e73e6384794114308f2f6883172181be58a4d9fa824c8f6737dfc31'
+NATIVE_APPROVAL = '632faaf246b44c0d2bec540744abf27b7d7b2a72d1d666cd8aac2004e3372a82'
 DESK_APPROVAL = '7be964d84f1dcf321e691018e5b0654ea42d4f87f93412eae35205cdf9ca68ea'
 WORK = {
-    'NativeBoot': 'd0efc2f5395f4170e78e80ecf965452924e7b0d7d942aaaf1fa51a2b5e0ea709',
+    'NativeBoot': '191cff3a5adf019053547ff0c087dd16d1592b64047959176a82fb81f0065a4e',
     'DeskFirmware': '5f07cc75a78d73229bbdef1d5220ac14f3d00e690931e69b37d1bb6b234257c3',
-    'EfiProfile': '7a3c40aea9c98523668ff537de6769beb220fd5cbc1ea2a31a45ca8f47ad513b',
+    'EfiProfile': '983dd0a61578a80b36a0f58c1ce73523e6fa50c0598769796226ec81e4195777',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',
@@ -124,7 +125,7 @@ def _text(elf):
 
 def _work(contract, parts, report):
     expected = {'EfiProfile': len(MODULES), 'RouteContract': 9, 'DeskFirmware': 15,
-                'NativeBoot': 59}.get(contract, 2)
+                'NativeBoot': 62}.get(contract, 2)
     require(len(parts) == expected and
             all(parts) and report and
             not any(b'\0' in x for x in (*parts, report)) and

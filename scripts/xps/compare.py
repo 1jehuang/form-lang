@@ -22,7 +22,7 @@ else:
 # The guest comparison is not an installability verdict. These limits hold
 # even if all paired workloads agree, and even if measurement fails early.
 BOUNDARY = dict(physical_boot=False, drop_in=False, drop_in_blockers=[
-    'EFI entry requires the QEMU TCG CPUID signature',
+    'external EFI media require the QEMU TCG CPUID signature; embedded Arch is RAM-only',
     'disk root imports a bounded read-only tree; root writes do not persist',
     'the supervisor lacks the physical laptop driver stack and native persistent root storage',
 ])

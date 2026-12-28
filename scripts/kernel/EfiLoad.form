@@ -8,6 +8,7 @@ system implements EfiProfile
 const EfiBad 0x8000000000000002
 const EfiUnsupported 0x8000000000000003
 const EfiNoRoom 0x8000000000000009
+const EfiAborted 0x8000000000000015
 # The checked low window is [1 MiB, 4 MiB), 768 UEFI pages. It includes
 # the zero-initialized region. Neither the entry nor the high arena moves.
 const EfiImageBytes 0x300000
@@ -124,6 +125,11 @@ key = load64 work EfiWork_key
 status = call efiInvoke leave handle key 0 0 0
 if status != 0 goto stop
 enter:
+# EFI writes a UINT32 version at +40. The caller's transport at +44
+# survives both map queries. No root probe, PCI or debug ports on RAM.
+status = load32 work 44
+if status == 2 goto admit
+if status != 1 goto stop
 status = call rootLoad base
 if status == 0 goto admit
 call efiFail status
@@ -141,15 +147,17 @@ end
 # AllocateAddress reserves the exact supervisor window. AllocateMaxAddress
 # places a contiguous 192 MiB arena below 3 GiB. Both calls use LoaderData.
 proc efiLoad handle systemTable bundle work
-local boot ok alloc free get leave len extent src expected status ptr base reason
+local boot ok alloc free get leave len extent src mode status ptr base reason
 reason = EfiNoRoom
 if handle == 0 goto bad
 len = load64 bundle EfiBundle_moduleSize
 if len == 0 goto bad
 if len > 0x4000000 goto bad
 extent = load64 bundle EfiBundle_extent
-expected = 0x300058
-if extent != expected goto bad
+ptr = load32 work 44
+mode = call efiCarrier ptr len extent
+if mode == 0 goto unsupported
+store32 work mode 44
 src = bundle + extent
 if src < bundle goto bad
 if src > 0x100000000 goto bad
@@ -188,6 +196,15 @@ store64 base ptr 240
 # Copy only well-formed loaded-image arguments while firmware owns them.
 ok = call efiOptions boot handle base
 if ok != 1 goto release
+if mode != 2 goto external
+# A complete, sealed /sbin/init system in the image itself. No fallback
+# in either direction, including on a missing GOP or a cancelled prompt.
+status = call efiDesk systemTable boot base bundle len
+if status == 1 goto close
+# This transaction was aborted, not a failure of AllocatePages.
+reason = EfiAborted
+goto release
+external:
 # A Linux boot manager can supply the RAM disk via LoadFile2. Finish
 # all file work before taking the final memory map and obtaining its key.
 ptr = base + 0x11000
@@ -201,6 +218,7 @@ call pciRoute boot base
 # Optional GOP discovery is the last protocol lookup. No firmware call
 # may invalidate the map key after efiEnd takes its final snapshot.
 call efiVideo boot base
+close:
 ok = call efiEnd handle work base get leave systemTable
 if ok != 2 goto release
 reason = EfiUnsupported
@@ -211,6 +229,8 @@ ptr = load64 work EfiWork_low
 call efiInvoke free ptr EfiImagePages 0 0 0
 noRoom:
 return reason
+unsupported:
+return EfiUnsupported
 bad:
 return EfiBad
 end

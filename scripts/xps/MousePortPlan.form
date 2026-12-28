@@ -1,0 +1,238 @@
+import XpsWords
+
+def Plan_mpWait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxData : (V -> R) -> R)
+    (nxStatus : (V -> R) -> R)
+    (towait : V -> V -> V -> R)
+    (m target : V) : R :=
+  towait m target (lit 0x10000)
+
+def Plan_mpWait_wait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxData : (V -> R) -> R)
+    (nxStatus : (V -> R) -> R)
+    (towait : V -> V -> V -> R)
+    (m target n : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let ok := ret (lit 0x1);
+  let next := sat n (lit 0x1);
+  let retry := eq next z fail (towait m target next);
+  nxStatus (fun (status : V) =>
+    let queue := read64 m (lit 0x168) (fun (size : V) =>
+      lt size (lit 0x40) (nxData (fun (data : V) =>
+        let event := bor (shl status (lit 0x8)) data;
+        let p := plus m (shl size (lit 0x1));
+        write16 p (lit 0x180) event
+          (write64 m (lit 0x168) (plus size (lit 0x1)) retry))) fail);
+    eq status (lit 0xff) fail (
+    eq (band status (lit 0x1)) z
+      (eq target (lit 0x100) (eq (band status (lit 0xc2)) z ok retry) retry)
+      (eq (band status (lit 0x20)) z queue (
+       eq target (lit 0x100) fail (
+       eq (band status (lit 0xc0)) z
+         (nxData (fun (data : V) => eq data target ok fail)) fail)))))
+
+def Plan_mpRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mpWait : V -> V -> (V -> R) -> R)
+    (nxAuxNext : (V -> R) -> R)
+    (m : V) : R :=
+  mpWait m (lit 0x100) (fun (v : V) =>
+    eq v (lit 0x1)
+      (nxAuxNext (fun (ignored : V) => mpWait m (lit 0x100) (fun (ready : V) => ret ready)))
+      (ret (lit 0x0)))
+
+def Plan_mpStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mpRoute : V -> (V -> R) -> R)
+    (mpWait : V -> V -> (V -> R) -> R)
+    (nxAuxDefaults : (V -> R) -> R)
+    (nxAuxId : (V -> R) -> R)
+    (nxAuxOn : (V -> R) -> R)
+    (nxAuxReport : (V -> R) -> R)
+    (m : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  write64 m (lit 0x88) z (
+  write64 m (lit 0xc0) (lit 0x140) (
+  write64 m (lit 0xc8) (lit 0xc8) (
+  write64 m (lit 0xd0) z (
+  write64 m (lit 0x160) z (
+  write64 m (lit 0x168) z (
+  write64 m (lit 0x170) z (
+  mpWait m (lit 0x100) (fun (ready : V) => eq ready one (
+  nxAuxOn (fun (a : V) =>
+  mpRoute m (fun (r1 : V) => eq r1 one (
+  nxAuxDefaults (fun (b : V) =>
+  mpWait m (lit 0xfa) (fun (ack1 : V) => eq ack1 one (
+  mpRoute m (fun (r2 : V) => eq r2 one (
+  nxAuxId (fun (c : V) =>
+  mpWait m (lit 0xfa) (fun (ack2 : V) => eq ack2 one (
+  mpWait m z (fun (standard : V) => eq standard one (
+  mpRoute m (fun (r3 : V) => eq r3 one (
+  nxAuxReport (fun (d : V) =>
+  mpWait m (lit 0xfa) (fun (ack3 : V) => eq ack3 one
+    (write64 m (lit 0x88) (lit 0x2) (ret one)) bad))) bad)) bad)) bad))) bad)) bad))) bad))) bad))))))))
+
+# A wait consumes one budget unit on every retry. No read unless OBF;
+# only an exact, clean AUX match can finish a reply wait successfully.
+# Keyboard bytes are retained with their own status, never taken as replies.
+def MpReadyWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxData : (V -> R) -> R)
+    (nxStatus : (V -> R) -> R)
+    (towait : V -> V -> V -> R)
+    (m target n : V) (P : R -> Prop),
+    P (let zero := lit 0x0;
+       let one := lit 0x1;
+       let rejected := ret zero;
+       let accepted := ret one;
+       let tick := sat n one;
+       let later := eq tick zero rejected (towait m target tick);
+       nxStatus (fun (s : V) =>
+         let clear := eq target (lit 0x100) (eq (band s (lit 0xc2)) zero accepted later) later;
+         let aux := eq target (lit 0x100) rejected
+           (eq (band s (lit 0xc0)) zero
+             (nxData (fun (v : V) => eq v target accepted rejected)) rejected);
+         let key := read64 m (lit 0x168) (fun (i : V) => lt i (lit 0x40)
+           (nxData (fun (d : V) => write16 (plus m (shl i one)) (lit 0x180)
+             (bor (shl s (lit 0x8)) d) (write64 m (lit 0x168) (plus i one) later))) rejected);
+         eq s (lit 0xff) rejected
+           (eq (band s one) zero clear (eq (band s (lit 0x20)) zero key aux)))) ->
+    P (Plan_mpWait_wait V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nxData nxStatus towait m target n)
+
+theorem mpReadyWindow : MpReadyWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxData : (V -> R) -> R)
+    (nxStatus : (V -> R) -> R)
+    (towait : V -> V -> V -> R)
+    (m target n : V) (P : R -> Prop)
+    (h : P (let zero := lit 0x0;
+       let one := lit 0x1;
+       let rejected := ret zero;
+       let accepted := ret one;
+       let tick := sat n one;
+       let later := eq tick zero rejected (towait m target tick);
+       nxStatus (fun (s : V) =>
+         let clear := eq target (lit 0x100) (eq (band s (lit 0xc2)) zero accepted later) later;
+         let aux := eq target (lit 0x100) rejected
+           (eq (band s (lit 0xc0)) zero
+             (nxData (fun (v : V) => eq v target accepted rejected)) rejected);
+         let key := read64 m (lit 0x168) (fun (i : V) => lt i (lit 0x40)
+           (nxData (fun (d : V) => write16 (plus m (shl i one)) (lit 0x180)
+             (bor (shl s (lit 0x8)) d) (write64 m (lit 0x168) (plus i one) later))) rejected);
+         eq s (lit 0xff) rejected
+           (eq (band s one) zero clear (eq (band s (lit 0x20)) zero key aux))))) => h
+
+# The second-port selector is itself gated, then a fresh readiness
+# observation is returned to guard the command byte.
+def MpGuardWrite : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mpWait : V -> V -> (V -> R) -> R)
+    (nxAuxNext : (V -> R) -> R)
+    (m : V) (P : R -> Prop),
+    P (let ready := mpWait m (lit 0x100);
+       ready (fun (v : V) => eq v (lit 0x1)
+         (nxAuxNext (fun (c : V) => ready (fun (s : V) => ret s))) (ret (lit 0x0)))) ->
+    P (Plan_mpRoute V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      mpWait nxAuxNext m)
+
+theorem mpGuardWrite : MpGuardWrite :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mpWait : V -> V -> (V -> R) -> R)
+    (nxAuxNext : (V -> R) -> R)
+    (m : V) (P : R -> Prop)
+    (h : P (let ready := mpWait m (lit 0x100);
+       ready (fun (v : V) => eq v (lit 0x1)
+         (nxAuxNext (fun (c : V) => ready (fun (s : V) => ret s))) (ret (lit 0x0))))) => h
+
+# Factor each transaction into a guarded command followed by one exact ACK.
+# No observer sees the live-pointer store on a refusal of any prerequisite.
+def MpArmSequence : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mpRoute : V -> (V -> R) -> R)
+    (mpWait : V -> V -> (V -> R) -> R)
+    (nxAuxDefaults : (V -> R) -> R)
+    (nxAuxId : (V -> R) -> R)
+    (nxAuxOn : (V -> R) -> R)
+    (nxAuxReport : (V -> R) -> R)
+    (m : V) (P : R -> Prop),
+    P (let z := lit 0x0;
+       let set := fun (offset value : V) (rest : R) => write64 m offset value rest;
+       let check := fun (work : (V -> R) -> R) (rest : R) =>
+         work (fun (v : V) => eq v (lit 0x1) rest (ret z));
+       let send := fun (command : (V -> R) -> R) (rest : R) =>
+         check (mpRoute m) (command (fun (x : V) => check (mpWait m (lit 0xfa)) rest));
+       let arm := set (lit 0x88) (lit 0x2) (ret (lit 0x1));
+       let identify := send nxAuxId (check (mpWait m z) (send nxAuxReport arm));
+       let start := check (mpWait m (lit 0x100))
+         (nxAuxOn (fun (x : V) => send nxAuxDefaults identify));
+       set (lit 0x88) z (set (lit 0xc0) (lit 0x140) (set (lit 0xc8) (lit 0xc8)
+         (set (lit 0xd0) z (set (lit 0x160) z (set (lit 0x168) z (set (lit 0x170) z start))))))) ->
+    P (Plan_mpStart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      mpRoute mpWait nxAuxDefaults nxAuxId nxAuxOn nxAuxReport m)
+
+theorem mpArmSequence : MpArmSequence :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mpRoute : V -> (V -> R) -> R)
+    (mpWait : V -> V -> (V -> R) -> R)
+    (nxAuxDefaults : (V -> R) -> R)
+    (nxAuxId : (V -> R) -> R)
+    (nxAuxOn : (V -> R) -> R)
+    (nxAuxReport : (V -> R) -> R)
+    (m : V) (P : R -> Prop)
+    (h : P (let z := lit 0x0;
+       let set := fun (offset value : V) (rest : R) => write64 m offset value rest;
+       let check := fun (work : (V -> R) -> R) (rest : R) =>
+         work (fun (v : V) => eq v (lit 0x1) rest (ret z));
+       let send := fun (command : (V -> R) -> R) (rest : R) =>
+         check (mpRoute m) (command (fun (x : V) => check (mpWait m (lit 0xfa)) rest));
+       let arm := set (lit 0x88) (lit 0x2) (ret (lit 0x1));
+       let identify := send nxAuxId (check (mpWait m z) (send nxAuxReport arm));
+       let start := check (mpWait m (lit 0x100))
+         (nxAuxOn (fun (x : V) => send nxAuxDefaults identify));
+       set (lit 0x88) z (set (lit 0xc0) (lit 0x140) (set (lit 0xc8) (lit 0xc8)
+         (set (lit 0xd0) z (set (lit 0x160) z (set (lit 0x168) z (set (lit 0x170) z start)))))))) => h

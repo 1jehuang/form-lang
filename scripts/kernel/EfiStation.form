@@ -1,0 +1,116 @@
+import EfiStationPlan
+system implements EfiProfile
+
+# EfiEntry supplies exactly 0 or 1. efiLoad has already checked 0 < n <=
+# 64 MiB. The original 3 MiB + header + receipts format *always* requires
+# the complete TCG identity. An embedded archive occupies exactly the tail.
+proc efiCarrier tcg n extent
+local size
+if extent != 0x300058 goto inside
+if tcg != 1 goto bad
+return 1
+inside:
+if n < 110 goto bad
+size = n + 0x300058
+if extent != size goto bad
+return 2
+bad:
+return 0
+end
+
+# EFI 2.11 Loaded Image protocol. efiOptions established the backed
+# 96-byte record at base+272 (pointer, not inline data). The fixed PE
+# prefix is trusted as in efiStage. Never take bytes beyond ImageSize.
+proc efiInside base bundle n
+local image p size last stop v
+v = load8 base 1024
+if v != 0 goto bad
+image = load64 base 272
+if image == 0 goto bad
+p = load64 image 64
+if p == 0 goto bad
+if bundle < p goto bad
+size = load64 image 72
+last = p + size
+if last < p goto bad
+stop = bundle + 0x300058
+stop = stop + n
+if last < stop goto bad
+v = load64 base 160
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# CPU-only console binding. Check ALL four adapter bodies, followed by
+# CLI's terminal halt loop, in the staged image itself. Do not rely on a
+# precomputed digest alone to distinguish a monitor transport from RAM.
+proc efiSilent p
+local v
+v = load64 p
+if v != 0x909001b0909003b0 goto bad
+v = load64 p 8
+if v != 0x9090f8899090c031 goto bad
+v = load64 p 16
+if v != 0xf889c39090f889c3 goto bad
+v = load64 p 24
+if v != 0x9090d089d1899090 goto bad
+v = load64 p 32
+if v != 0xe9ba909008e8c1 goto bad
+v = load64 p 40
+if v != 0xb0fac39090fc0000 goto bad
+v = load64 p 48
+if v != 0x31909001b0909004 goto bad
+v = load64 p 56
+if v != 0x409090f8899090c0 goto bad
+v = load64 p 64
+if v != 0x7ebac7b60f goto bad
+v = load64 p 72
+if v != 0x90c0ffc2470fd039 goto bad
+v = load32 p 80
+if v != 0xfdebf490 goto bad
+return 1
+bad:
+return 0
+end
+
+# Embedded plain newc only. Validate BOTH staged ranges before asking for
+# confirmation or leaving EFI. The 32-byte digest following a zero expanded
+# length binds the exact console supervisor on this transport only.
+proc efiDesk sys boot base bundle n
+local v ctx digest src dst
+v = call efiInside base bundle n
+if v != 1 goto bad
+v = call efiSilent 0x1005b0
+if v != 1 goto bad
+ctx = base + 0x11000
+digest = base + 168
+v = call rootMatch ctx 0x100000 0x300000 digest
+if v != 1 goto bad
+src = bundle + 0x300058
+dst = base + 0x111000
+call efiCopy dst src n
+digest = base + 128
+v = call rootMatch ctx dst n digest
+if v != 1 goto bad
+v = load32 dst
+if v != 0x37303730 goto bad
+v = load16 dst 4
+if v != 0x3130 goto bad
+# No attached volume, PCI configuration selector or mapped registers.
+store64 base 0 208
+store64 base 0 216
+store64 base 0 224
+store64 base 0 232
+v = call efiVideo boot base
+if v != 1 goto bad
+v = call efiConsent sys boot base
+if v != 1 goto bad
+# Tag 2 denotes a system tree (/sbin/init, sealed prefix, no job timer).
+# Unlike dtProbe this source has no disk, drive identity or boot options.
+store64 base 2 200
+return 1
+bad:
+return 0
+end

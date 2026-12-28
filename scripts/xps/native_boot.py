@@ -1,6 +1,6 @@
 """Networkless native x64 acceptance. Serial confirms preboot only.
 
-QMP is a private child-process pipe. All keystrokes and the entire display
+QMP is a private child-process pipe. All key and pointer input and the display
 belong to a disposable emulated machine, with no host console connection.
 """
 from hashlib import sha256
@@ -55,6 +55,13 @@ class Monitor:
     def key(self, k):
         self.cmd('send-key', keys=[dict(type='qcode', data=k)], **{'hold-time': 35})
 
+    def mouse(self, dx=0, dy=0, *, left=None):
+        events = [dict(type='rel', data=dict(axis=axis, value=delta))
+                  for axis, delta in (('x', dx), ('y', dy)) if delta]
+        if left is not None:
+            events.append(dict(type='btn', data=dict(button='left', down=left)))
+        self.cmd('input-send-event', events=events)
+
     def tape(self):
         p = self.d / 'boot.txt'
         if self.proc.poll() is not None:
@@ -106,7 +113,8 @@ def exercise(d, image, cores, block, fault, action):
            '-drive', 'file=probe.fat,format=raw,if=none,id=probe,readonly=on',
            '-device', 'virtio-blk-pci,drive=probe,bootindex=1']
     if action == 'no-8042':
-        cmd.extend(['-device', 'qemu-xhci,id=usb', '-device', 'usb-kbd,bus=usb.0'])
+        cmd.extend(['-device', 'qemu-xhci,id=usb', '-device', 'usb-kbd,bus=usb.0',
+                    '-device', 'usb-mouse,bus=usb.0'])
     if action == 'iommu':
         cmd.extend(['-device', 'intel-iommu'])
     if action in _WITH_CARD:
@@ -231,6 +239,67 @@ def check_delta(before, after, stage, block):
     return after.get('unit', (0, 0))[1] - before.get('unit', (0, 0))[1]
 
 
+def pointer_walk(m, expect):
+    """A real emulated PS/2 mouse after handoff. Check every full redraw."""
+    active = [dev for dev in m.cmd('query-mice') if dev['current']]
+    require(len(active) == 1 and not active[0]['absolute'] and
+            active[0]['name'] == 'QEMU PS/2 Mouse', 'expected the Q35 relative mouse')
+
+    def click(x, y, **screen):
+        for down in (True, False):
+            m.mouse(left=down)
+            expect(None, 'live', cursor=(x, y, down), **screen)
+
+    # A positive delta of 16 includes the scan-code byte for Q. AUX bytes
+    # must never halt the guest, change a tab by themselves or type text.
+    m.mouse(16, -4)
+    expect(None, 'live', cursor=(336, 196, 0))
+    m.mouse(-16, -116)
+    expect(None, 'live', cursor=(320, 80, 0))
+    click(320, 80, tab=1)
+    m.mouse(110, 110)
+    expect(None, 'live', tab=1, cursor=(430, 190, 0))
+    m.mouse(0, 120)
+    expect(None, 'live', tab=1, cursor=(430, 310, 0))
+    m.mouse(left=True)
+    expect(None, 'live', tab=1, slot=128, cursor=(430, 310, 1))
+    # Drag PREV across NEXT: no repeated action on held or released left.
+    m.mouse(112, 0)
+    expect(None, 'live', tab=1, slot=128, cursor=(542, 310, 1))
+    m.mouse(left=False)
+    expect(None, 'live', tab=1, slot=128, cursor=(542, 310, 0))
+    click(542, 310, tab=1, slot=1)
+    expect('right', 'live', tab=1, slot=2, cursor=(542, 310, 0))
+    m.mouse(-124, -120)
+    expect(None, 'live', tab=1, slot=2, cursor=(418, 190, 0))
+    m.mouse(0, -110)
+    expect(None, 'live', tab=1, slot=2, cursor=(418, 80, 0))
+    click(418, 80, tab=1, slot=2)  # The gutter between STORAGE and NOTES.
+    m.mouse(32, 0)
+    expect(None, 'live', tab=1, slot=2, cursor=(450, 80, 0))
+    click(450, 80, tab=2)
+    expect('f', 'live', tab=2, note='F', cursor=(450, 80, 0))
+    expect('r', 'live', tab=2, note='FR', cursor=(450, 80, 0))
+    m.mouse(-404, 76)
+    expect(None, 'live', tab=2, note='FR', cursor=(46, 156, 0))
+    click(46, 156, tab=2, note='FR', pos=1)
+    expect('o', 'live', tab=2, note='FOR', pos=2, cursor=(46, 156, 0))
+    m.mouse(100, 80)
+    expect(None, 'live', tab=2, note='FOR', pos=2, cursor=(146, 236, 0))
+    click(146, 236, tab=2, note='FOR')  # A blank row clamps to the length.
+    expect('m', 'live', tab=2, note='FORM', cursor=(146, 236, 0))
+    m.mouse(-250, -250)
+    expect(None, 'live', tab=2, note='FORM', cursor=(0, 0, 0))
+    # Keep each burst below the QEMU PS/2 queue depth. An unbroken
+    # 700-count input can leave the last delta queued until another event.
+    m.mouse(350, 250)
+    expect(None, 'live', tab=2, note='FORM', cursor=(350, 250, 0))
+    m.mouse(350, 250)
+    expect(None, 'live', tab=2, note='FORM', cursor=(639, 399, 0))
+    expect('esc', 'live', cursor=(639, 399, 0))
+    expect('q', 'halt')
+
+
 def interact(m, cores, block, fault, action):
     legacy = action != 'no-8042'
     stage = 0 if not block else {'none': 8, 'header': 5, 'entries': 7}[fault]
@@ -254,7 +323,7 @@ def interact(m, cores, block, fault, action):
     frames = []
     free = 0
 
-    def expect(key, mode, *, tab=0, slot=1, note='', pos=None):
+    def expect(key, mode, *, tab=0, slot=1, note='', pos=None, cursor=(320, 200, 0)):
         nonlocal free
         if key:
             m.key(key)
@@ -274,7 +343,7 @@ def interact(m, cores, block, fault, action):
             if want is None:
                 want = native_pixels.render(m.geometry, cores, visible_block, stage, mode, tab=tab,
                                             slot=slot, note=note, pos=pos, free=free, direct=direct,
-                                            audio=audio, legacy=legacy)
+                                            audio=audio, legacy=legacy, cursor=cursor)
             if frame == want:
                 frames.append(sha256(frame).hexdigest())
                 return
@@ -284,7 +353,7 @@ def interact(m, cores, block, fault, action):
                 want = None
         raise ValueError(f'no matching {mode} frame at step {len(frames)}')
 
-    require(direct or audio is not None or action in ('cancel', 'refuse', 'boot', 'no-8042'),
+    require(direct or audio is not None or action in ('cancel', 'refuse', 'boot', 'pointer', 'no-8042'),
             'unknown handoff scenario')
     if action != 'cancel':
         expect('p', 'preview')
@@ -323,7 +392,11 @@ def interact(m, cores, block, fault, action):
             stage = _EIO[action]
             read_fault(m, stage, block)
             require(block_stats(m, units, fault) == before, 'changed initial read counters')
-        if legacy:
+        if action == 'pointer':
+            require(stage == 8, 'missing checked primary GPT for pointer test')
+            expect('ret', 'live')
+            pointer_walk(m, expect)
+        elif legacy:
             expect('ret', 'live')
             expect('2', 'live', tab=1)
             if stage == 8:
@@ -346,8 +419,13 @@ def interact(m, cores, block, fault, action):
             expect('q', 'halt')
         else:
             # EFI used a virtual USB keyboard; the native image has no
-            # legacy keyboard to poll. Observe the separate halt path.
+            # legacy controller to poll. Even a USB click on the storage
+            # tab must leave the static notice alone.
             expect('ret', 'static')
+            m.mouse(0, -120, left=True)
+            expect(None, 'static')
+            m.mouse(left=False)
+            expect(None, 'static')
         after = block_stats(m, units, fault, failed_read=action in _EIO)
         transferred = check_delta(before, after, stage if direct else 0, block)
         operations = sum(after[n][0] - before[n][0] for n in units)
@@ -376,7 +454,7 @@ def check(directory):
              (1, 0, 'none', 'wrong-codec'),
              (1, 512, 'none', 'read-header'), (1, 4096, 'none', 'read-array'),
              (1, 512, 'none', 'high'), (1, 512, 'none', 'iommu'),
-             (1, 0, 'none', 'no-8042'))
+             (1, 0, 'none', 'no-8042'), (1, 512, 'none', 'pointer'))
     tests = [exercise(directory / f'native-{i}', image, *args) for i, args in enumerate(cases)]
     require(path.read_bytes() == image and Path(fw.OVMF).read_bytes() == firmware,
             'changed native PE or firmware')

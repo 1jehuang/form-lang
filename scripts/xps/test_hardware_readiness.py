@@ -57,6 +57,14 @@ class LoaderGate(unittest.TestCase):
             with self.assertRaises(ValueError):
                 h.check_efi_keys(lambda *args: result)
 
+    def test_embedded_cpu(self):
+        # None of these synthetic inputs is used to dispatch an instruction.
+        bits = (1 << 30, 0x80000001, 1 << 20, 1 << 11)
+        for mask in range(16):
+            rng, top, nx, syscall = (b if mask & (1 << i) else 0 for i, b in enumerate(bits))
+            self.assertEqual(h.embedded_cpu(rng, top, nx | syscall), int(mask == 15))
+            self.assertEqual(h.efi_reference(rng, 0, 0, 0, top, nx | syscall), 0)
+
     def test_refuse_non_witnesses(self):
         for bad in (h.TCG, list(h.TCG), (), (0, 0), (0, 0, 0, 0), (0, 0, 1 << 32),
                     (0, -1, 0), (False, 0, 0), (0, '0', 0)):

@@ -33,8 +33,10 @@ theorem efiWindowCopies : EfiWindowCopies :=
 # leave is the recoverable path only. Firmware owns non-returning transfers.
 def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R) (add mask : V -> V -> V)
-    (narrow read : V -> V -> (V -> R) -> R) (put : V -> V -> V -> R -> R)
+    (narrow read : V -> V -> (V -> R) -> R) (tag put : V -> V -> V -> R -> R)
     (probe : V -> V -> V -> V -> (V -> R) -> R)
+    (carrier : V -> V -> V -> (V -> R) -> R)
+    (desk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (call : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
     (options : V -> V -> V -> (V -> R) -> R)
@@ -48,7 +50,7 @@ def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let count := lit 0x300;
   let slot := lit 0x8;
   let highPages := lit 0xc000;
-  let allocate := fun (len firmware alloc free get exit : V) =>
+  let allocate := fun (len mode firmware alloc free get exit : V) =>
     let undo := read work z (fun (actual : V) =>
       call free actual count z z z (fun (status : V) => full));
     let accept := fun (base : V) =>
@@ -57,15 +59,18 @@ def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       # reservations are still returned, high then low, on this path.
       let unsupported := call free base highPages z z z (fun (a : V) =>
         read work z (fun (p : V) => call free p count z z z (fun (b : V) => ret (lit 0x8000000000000003))));
+      let next := leave handle work base get exit system (fun (b : V) => eq b (lit 0x2) unsupported both);
+      let aborted := call free base highPages z z z (fun (a : V) =>
+        read work z (fun (p : V) => call free p count z z z (fun (b : V) => ret (lit 0x8000000000000015))));
+      let inside := desk system firmware base bundle len (fun (ok : V) => eq ok (lit 0x1) next aborted);
       let ready := ramdisk firmware (add base (lit 0x11000)) (add base (lit 0x111000)) len
           (fun (ram : V) => probe firmware base len ram (fun (result : V) =>
             put base (lit 0xc8) result (route firmware base (fun (location : V) =>
-              video firmware base (fun (v : V) =>
-                leave handle work base get exit system (fun (b : V) => eq b (lit 0x2) unsupported both))))));
+              video firmware base (fun (v : V) => next)))));
       let run := stage base bundle len (fun (a : V) =>
         narrow work (lit 0x28) (fun (width : V) =>
           put base (lit 0xf0) width
-            (options firmware handle base (fun (v : V) => eq v (lit 0x1) ready both))));
+            (options firmware handle base (fun (v : V) => eq v (lit 0x1) (eq mode (lit 0x2) inside ready) both))));
       lt base (lit 0x400000) both (lt (lit 0xb4000000) base both
         (eq (mask base (lit 0xfff)) z run both));
     let high := put work slot (lit 0xbfffffff)
@@ -75,18 +80,19 @@ def EfiWindowTree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq s z (read work z (fun (p : V) => eq p low high undo)) full));
   let validated := fun (ptr sig need : V) (next : R) =>
     table ptr sig need (fun (v : V) => eq v z bad next);
-  let services := fun (len boot : V) =>
+  let services := fun (len mode boot : V) =>
     let require := fun (off : V) (k : V -> R) =>
       read boot off (fun (p : V) => eq p z bad (k p));
     validated boot (lit 0x56524553544f4f42) (lit 0xf0)
       (require (lit 0x28) (fun (a : V) => require (lit 0x30) (fun (f : V) =>
-        require (lit 0x38) (fun (g : V) => require (lit 0xe8) (allocate len boot a f g)))));
+        require (lit 0x38) (fun (g : V) => require (lit 0xe8) (allocate len mode boot a f g)))));
   let header := fun (len extent : V) =>
     let endPtr := add bundle extent;
-    let start := validated system (lit 0x5453595320494249) (lit 0x78)
-      (read system (lit 0x60) (services len));
-    eq extent (lit 0x300058) (lt endPtr bundle bad
-      (lt (lit 0x100000000) endPtr bad start)) bad;
+    let start := fun (m : V) => validated system (lit 0x5453595320494249) (lit 0x78)
+      (read system (lit 0x60) (services len m));
+    narrow work (lit 0x2c) (fun (receipt : V) => carrier receipt len extent (fun (m : V) =>
+      eq m z (ret (lit 0x8000000000000003)) (tag work (lit 0x2c) m
+        (lt endPtr bundle bad (lt (lit 0x100000000) endPtr bad (start m))))));
   eq handle z bad (read bundle z (fun (len : V) => eq len z bad
     (lt (lit 0x4000000) len bad (read bundle slot (header len)))))
 
@@ -97,16 +103,18 @@ def EfiWindowAdmission : Prop :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (probe : V -> V -> V -> V -> (V -> R) -> R)
+    (carrier : V -> V -> V -> (V -> R) -> R)
+    (desk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (invoke : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
     (options : V -> V -> V -> (V -> R) -> R)
     (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
     (stage table : V -> V -> V -> (V -> R) -> R)
     (video route : V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop),
-  P (EfiWindowTree V R lit ret eq lt plus band read32 read64 write64 probe leave invoke options ramdisk stage table video route handle system bundle work) ->
+  P (EfiWindowTree V R lit ret eq lt plus band read32 read64 write32 write64 probe carrier desk leave invoke options ramdisk stage table video route handle system bundle work) ->
   P (Plan_efiLoad V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    probe leave invoke options ramdisk stage table video route handle system bundle work)
+    probe carrier desk leave invoke options ramdisk stage table video route handle system bundle work)
 
 theorem efiWindowAdmission : EfiWindowAdmission :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -115,13 +123,15 @@ theorem efiWindowAdmission : EfiWindowAdmission :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (probe : V -> V -> V -> V -> (V -> R) -> R)
+    (carrier : V -> V -> V -> (V -> R) -> R)
+    (desk : V -> V -> V -> V -> V -> (V -> R) -> R)
     (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (invoke : V ->  V -> V -> V -> V -> V -> (V -> R) -> R)
     (options : V -> V -> V -> (V -> R) -> R)
     (ramdisk : V -> V -> V -> V -> (V -> R) -> R)
     (stage table : V -> V -> V -> (V -> R) -> R)
     (video route : V -> V -> (V -> R) -> R) (handle system bundle work : V) (P : R -> Prop)
-    (h : P (EfiWindowTree V R lit ret eq lt plus band read32 read64 write64 probe leave invoke options ramdisk stage table video route handle system bundle work)) => h
+    (h : P (EfiWindowTree V R lit ret eq lt plus band read32 read64 write32 write64 probe carrier desk leave invoke options ramdisk stage table video route handle system bundle work)) => h
 
 # Status 1 is the only result fit to accompany an exit key. For arbitrary
 # interpretations of the two checks, their two positive replies concern
@@ -225,9 +235,11 @@ def EfiGuardKeys : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (P : R -> Prop) (Invalid : R -> Prop)
     (before : P (ret (lit 0x0))) (deny : P (ret (lit 0x2)))
     (halt : Invalid (stop (fun (ignored : V) => ret (lit 0x0))))
-    (enter : P (admit base (fun (err : V) => eq err (lit 0x0)
-      (jump base (fun (x : V) => stop (fun (y : V) => ret (lit 0x0))))
-      (fail err (fun (x : V) => stop (fun (y : V) => ret (lit 0x0)))))))
+    (enter : P (read32 work (lit 0x2c) (fun (m : V) =>
+      let stopped := stop (fun (y : V) => ret (lit 0x0));
+      let run := jump base (fun (x : V) => stopped);
+      let disk := admit base (fun (err : V) => eq err (lit 0x0) run (fail err (fun (x : V) => stopped)));
+      eq m (lit 0x2) run (eq m (lit 0x1) disk stopped))))
     (onSuccess : forall (status : V) (a b : R), P a -> Invalid b -> P (eq status (lit 0x0) a b))
     (onStale : forall (status : V) (a b : R), P a -> Invalid b ->
       Invalid (eq status (lit 0x8000000000000002) a b))
@@ -254,9 +266,11 @@ theorem efiGuardKeys : EfiGuardKeys := fun (V R : Type1) (lit : W64 -> V) (ret :
     (P : R -> Prop) (Invalid : R -> Prop)
     (before : P (ret (lit 0x0))) (deny : P (ret (lit 0x2)))
     (halt : Invalid (stop (fun (ignored : V) => ret (lit 0x0))))
-    (enter : P (admit base (fun (err : V) => eq err (lit 0x0)
-      (jump base (fun (x : V) => stop (fun (y : V) => ret (lit 0x0))))
-      (fail err (fun (x : V) => stop (fun (y : V) => ret (lit 0x0)))))))
+    (enter : P (read32 work (lit 0x2c) (fun (m : V) =>
+      let stopped := stop (fun (y : V) => ret (lit 0x0));
+      let run := jump base (fun (x : V) => stopped);
+      let disk := admit base (fun (err : V) => eq err (lit 0x0) run (fail err (fun (x : V) => stopped)));
+      eq m (lit 0x2) run (eq m (lit 0x1) disk stopped))))
     (onSuccess : forall (status : V) (a b : R), P a -> Invalid b -> P (eq status (lit 0x0) a b))
     (onStale : forall (status : V) (a b : R), P a -> Invalid b ->
       Invalid (eq status (lit 0x8000000000000002) a b))
@@ -270,8 +284,9 @@ theorem efiGuardKeys : EfiGuardKeys := fun (V R : Type1) (lit : W64 -> V) (ret :
           invoke leave handle key (lit 0x0) (lit 0x0) (lit 0x0) k)) a)))) =>
   let z := lit 0x0;
   let late := stop (fun (x : V) => ret z);
-  let pass := admit base (fun (err : V) => eq err z
-    (jump base (fun (x : V) => late)) (fail err (fun (x : V) => late)));
+  let go := jump base (fun (x : V) => late);
+  let disk := admit base (fun (err : V) => eq err z go (fail err (fun (x : V) => late)));
+  let pass := read32 work (lit 0x2c) (fun (m : V) => eq m (lit 0x2) go (eq m (lit 0x1) disk late));
   let last := fun (s : V) => eq s z pass late;
   let again := snapshot get work (plus base (lit 0x1000)) system (fun (x : V) =>
     eq x z late (eq x (lit 0x1) (read64 work (lit 0x18) (fun (key : V) =>

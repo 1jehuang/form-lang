@@ -38,7 +38,7 @@ ASSEMBLY = {
 }
 NATIVE = '498b95515dea43d9109bd10818b6bdd95499704ce4f080079a5e73723891da98'
 # Bind the comparison to the reviewed test loader, not the returning scanner.
-EFI_ENTRY = 'ba9dcedd8cd2ca0a457c43e4074e4d442c4a595ecc4d2c3884db48063fe280b6'
+EFI_ENTRY = '576322de54c194ca217ee3edfece8c92be23e8108de3587fea1795610049b5a9'
 TCG = struct.unpack('<III', b'TCGTCGTCGTCG')
 
 
@@ -153,8 +153,8 @@ def efi_inputs(leaf, features):
     # EfiEntry changes EAX, not ECX, between CPUID instructions. Do not
     # assume an unimplemented vendor leaf ignores the incoming subleaf.
     vendor = leaf(0x40000000, features)[1:]
-    # Sample the remaining CPU capabilities separately even on a veto.
-    # The real loader does not proceed past a mismatching signature.
+    # EfiEntry checks the remaining CPU capabilities on both carriers.
+    # The TCG vendor veto applies only to the external boot transport.
     top, _, selector, _ = leaf(0x80000000, vendor[1])
     require(top >= 0x80000001, 'no extended features leaf')
     if top >= 0x80000008:
@@ -163,12 +163,16 @@ def efi_inputs(leaf, features):
     return features, vendor, top, extended
 
 
+def embedded_cpu(features, top, extended):
+    # Vendor-independent CPUID tests, not a paging, firmware or board check.
+    return int(bool(features & (1 << 30)) and top >= 0x80000001 and
+               extended & 0x100800 == 0x100800)
+
+
 def efi_reference(features, b, c0, d, top, extended):
-    # Model only the CPUID predicates. In particular this is not a check
+    # Model only the external carrier CPUID predicates. This is not a check
     # of firmware mappings, the paging mode, or the ability to boot.
-    return int(bool(features & (1 << 30)) and
-               struct.pack('<III', b, c0, d) == b'TCGTCGTCGTCG' and
-               top >= 0x80000001 and bool(extended & (1 << 20)) and bool(extended & (1 << 11)))
+    return int(embedded_cpu(features, top, extended) and (b, c0, d) == TCG)
 
 
 def check_efi_keys(gate):
@@ -308,7 +312,10 @@ def exercise(d, lib):
                nx=sum(e >> 20 & 1 for _, _, _, e in observations.values()),
                syscall=sum(e >> 11 & 1 for _, _, _, e in observations.values()),
                tcg_signature_matches=sum(v == TCG for _, v, _, _ in observations.values()),
-               cpuid_gate_passed=passed, cpuid_gate_refused=len(cores) - passed, form_vetoes=vetoes,
+               external_cpuid_passed=passed, external_cpuid_refused=len(cores) - passed,
+               external_form_vetoes=vetoes,
+               embedded_cpuid_passed=sum(embedded_cpu(f, top, e)
+                                          for f, _, top, e in observations.values()),
                physical_boot_attempted=False)
     return cores, apics, caches, len(cores) * len(cases), efi
 

@@ -46,20 +46,24 @@ class RawFootprint(unittest.TestCase):
         row = quote(NATIVE, data)
         self.assertEqual(row['exports'], dict(nxEntry=0, dsCall=13, dsStart=21, dsAp=32,
                                               nxLaunch=43, nxHalt=47, nxStatus=51, nxData=55, nxDrain=58,
-                                              nxTicks=61))
+                                              nxTicks=61, nxAuxOn=68, nxAuxNext=71, nxAuxDefaults=74,
+                                              nxAuxId=77, nxAuxReport=80))
         self.assertEqual(row['labels']['nxStill'], 49)
         self.assertEqual(row['labels']['deskCpu'], row['exports']['dsAp'])
         self.assertEqual(packed(row), hashlib.sha256(data).hexdigest().encode() +
-                         b'ppSii8iicSootSwiiiAStSwwwieiiAStppSiiicSootKiNcKKHjKiItiItKitKKKiiKt\0'
+                         b'ppSii8iicSootSwiiiAStSwwwieiiAStppSiiicSootKiNcKKHjKiItiItKitKKKiiKtiUtiUtiUtiUtiUt\0'
                          b'nxEntry\x002000dsCall\x006013dsStart\x003021dsAp\x001032nxLaunch\x002043'
-                         b'nxHalt\x000047nxStatus\x000051nxData\x000055nxDrain\x000058nxTicks\x000061\0'
+                         b'nxHalt\x000047nxStatus\x000051nxData\x000055nxDrain\x000058nxTicks\x000061'
+                         b'nxAuxOn\x000068nxAuxNext\x000071nxAuxDefaults\x000074nxAuxId\x000077nxAuxReport\x000080\0'
                          b'nxBoot\x004dsWorker\x002nxKernel\x001\0')
         for old, new in ((b'call fk_1_nxKernel', b'call fk_2_dsWorker'),
                          (b'movq %rsi,%rsp', b'movq %rsp,%rsi'), (b'cli', b'cld'),
                          (b'0x64', b'0x60'), (b'0x60', b'0x64'), (b'mfence', b'pause'),
                          (b'jmp nxStill', b'ret'), (b'hlt', b'ret'),
                          (b'rdtsc', b'pause'), (b'shl $32,%rdx', b'shl $31,%rdx'),
-                         (b'lfence', b'mfence'),
+                         (b'lfence', b'mfence'), (b'outb %al,$0x64', b'outb %al,$0x60'),
+                         (b'$0xa8', b'$0xa7'), (b'$0xd4', b'$0xd3'), (b'$0xf6', b'$0xf5'),
+                         (b'$0xf2', b'$0xf4'), (b'$0xf4', b'$0xf2'),
                          (b'3000000', b'0'), (b'call *%rdi', b'call *%rax')):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 quote(NATIVE, data.replace(old, new))
@@ -377,13 +381,19 @@ class RawFootprint(unittest.TestCase):
                            stdout=subprocess.DEVNULL)
             data = out.read_bytes()
         row = quote(EFI, data)
-        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiKiqiqiqiKiqiiqiKiwiKiiq8iicjiSoootSwiiiASt'
+        self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiiKiqiqiqiiKiqiiqiKiiiwiKiiq8iicjiSoootSwiiiASt'
                          'iiMtKHjKiiepCESpepkiKKKKiKiKiKiiJ'
                          'KiiiQtiiiiVi3tiiiiViiii5tKtKtiUUj')
-        self.assertEqual(row['exports']['efiInvoke'], 51)
-        self.assertEqual(row['instructions'][28:35], [
+        self.assertEqual(row['exports']['efiInvoke'], 55)
+        self.assertEqual(row['labels']['efiFeatures'], 26)
+        self.assertEqual(row['instructions'][16:26], [
+            'xorl %r9d,%r9d', 'movl $0x40000000,%eax', 'cpuid',
+            'cmpl $0x54474354,%ebx', 'jne efiFeatures', 'cmpl $0x43544743,%ecx',
+            'jne efiFeatures', 'cmpl $0x47435447,%edx', 'jne efiFeatures', 'movl $1,%r9d'])
+        self.assertEqual(row['instructions'][30:39], [
             'movl $36,%r8d', 'cmpl $0x80000008,%eax', 'jb efiWidth',
-            'movl $0x80000008,%eax', 'cpuid', 'movzbl %al,%r8d', 'movq %r8,40(%rsp)'])
+            'movl $0x80000008,%eax', 'cpuid', 'movzbl %al,%r8d', 'shlq $32,%r9',
+            'orq %r9,%r8', 'movq %r8,40(%rsp)'])
         self.assertNotIn('efiReadMap', row['exports'])
         self.assertTrue(packed(row).endswith(b'\0efiLoad\0004\0'))
         for old, new in [(b'movq %r9,32(%rsp)', b'movq %r9,24(%rsp)'),
@@ -402,6 +412,8 @@ class RawFootprint(unittest.TestCase):
             quote(EFI, data.replace(b'outw %ax,%dx', b'outl %eax,%dx'))
         # Same effects, different CPUID condition, destination or PCI operands.
         for old, new in [(b'movl $0x80000008,%eax', b'movl $0x80000001,%eax'),
+                         (b'xorl %r9d,%r9d', b'movl $1,%r9d'),
+                         (b'jne efiFeatures', b'jne efiUnsupported'),
                          (b'jb efiWidth', b'jb efiUnsupported'),
                          (b'movq %r8,40(%rsp)', b'movq %r9,32(%rsp)'),
                          (b'andl $0xfffffc,%eax', b'andl $0xffff00,%eax'),
@@ -436,6 +448,8 @@ class RawFootprint(unittest.TestCase):
             for old, new, repin in [(b'andl $4,%eax', b'andl $0,%eax', False),
                                     (b'andl $4,%eax', b'andl $0,%eax', True),
                                     (b'movl $36,%r8d', b'movl $52,%r8d', True),
+                                    (b'xorl %r9d,%r9d', b'movl $1,%r9d', True),
+                                    (b'shlq $32,%r9', b'shlq $31,%r9', True),
                                     (b'jb efiWidth', b'jb efiUnsupported', True),
                                     (b'cmpl $0x80000008', b'cmpl $0x80000001', True),
                                     (b'movl $0x80000008', b'movl $0x80000001', True),

@@ -1,0 +1,134 @@
+import XpsWords
+
+def Plan_msStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (m stride : V) : R :=
+  read64 m (lit 0xe0) (fun (slot : V) =>
+    write64 m (lit 0xe0) (band (plus slot stride) (lit 0x7f)) (ret (lit 0x1)))
+
+def Plan_msSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (msStep : V -> V -> (V -> R) -> R)
+    (m x y : V) : R :=
+  let no := ret (lit 0x0);
+  read64 m (lit 0x58) (fun (stage : V) => eq stage (lit 0x8)
+    (lt y (lit 0x12c) no (
+     lt (lit 0x14b) y no (
+     lt x (lit 0x180) no (
+     lt x (lit 0x1e2) (msStep m (lit 0x7f) (fun (prev : V) => ret prev)) (
+     lt x (lit 0x1f0) no (
+     lt (lit 0x251) x no (msStep m (lit 0x1) (fun (next : V) => ret next)))))))) no)
+
+def Plan_msCaret (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (m x y : V) : R :=
+  let no := ret (lit 0x0);
+  let move := fun (i : V) => write64 m (lit 0x208) i (ret (lit 0x1));
+  lt x (lit 0x20) no (
+  lt (lit 0x25f) x no (
+  lt y (lit 0x98) no (
+  lt (lit 0x14b) y no (
+  read64 m (lit 0x200) (fun (n : V) => lt (lit 0x1e0) n no (
+    quot (sat x (lit 0x20)) (lit 0xc) (fun (col : V) =>
+    quot (sat y (lit 0x98)) (lit 0x12) (fun (row : V) =>
+      let i := plus (mul row (lit 0x30)) col;
+      lt n i (move n) (move i)))))))))
+
+def Plan_msClick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (msCaret : V -> V -> V -> (V -> R) -> R)
+    (msSlot : V -> V -> V -> (V -> R) -> R)
+    (nxTap : V -> (V -> R) -> R)
+    (m : V) : R :=
+  nxTap m (fun (v : V) => eq v (lit 0x0)
+    (read64 m (lit 0xd8) (fun (tab : V) =>
+     read64 m (lit 0xc0) (fun (x : V) =>
+     read64 m (lit 0xc8) (fun (y : V) =>
+       eq tab (lit 0x1) (msSlot m x y (fun (s : V) => ret s))
+         (eq tab (lit 0x2) (msCaret m x y (fun (c : V) => ret c)) (ret v)))))) (ret v))
+
+# The storage controls are live only on a checked table. The 14-pixel
+# gap does nothing. Both outer bounds include the last painted pixel.
+def MsCheckedButtons : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (msStep : V -> V -> (V -> R) -> R)
+    (m x y : V) (P : R -> Prop),
+    P (let skip := ret (lit 0x0);
+       let step := fun (delta : V) => msStep m delta (fun (s : V) => ret s);
+       let right := lt x (lit 0x1f0) skip (lt (lit 0x251) x skip (step (lit 0x1)));
+       let buttons := lt x (lit 0x180) skip (lt x (lit 0x1e2) (step (lit 0x7f)) right);
+       let row := lt y (lit 0x12c) skip (lt (lit 0x14b) y skip buttons);
+       read64 m (lit 0x58) (fun (v : V) => eq v (lit 0x8) row skip)) ->
+    P (Plan_msSlot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      msStep m x y)
+
+theorem msCheckedButtons : MsCheckedButtons :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (msStep : V -> V -> (V -> R) -> R)
+    (m x y : V) (P : R -> Prop)
+    (h : P (let skip := ret (lit 0x0);
+       let step := fun (delta : V) => msStep m delta (fun (s : V) => ret s);
+       let right := lt x (lit 0x1f0) skip (lt (lit 0x251) x skip (step (lit 0x1)));
+       let buttons := lt x (lit 0x180) skip (lt x (lit 0x1e2) (step (lit 0x7f)) right);
+       let row := lt y (lit 0x12c) skip (lt (lit 0x14b) y skip buttons);
+       read64 m (lit 0x58) (fun (v : V) => eq v (lit 0x8) row skip))) => h
+
+# For arbitrary read and comparison handlers, expose the bounds checks
+# and the specific min(length, 48 * row + column) caret write. Neither
+# the length nor the text can be written by this procedure.
+def MsCaretPrefix : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (m x y : V) (P : R -> Prop),
+    P (let skip := ret (lit 0x0);
+       let set := fun (p : V) => write64 m (lit 0x208) p (ret (lit 0x1));
+       let hit := read64 m (lit 0x200) (fun (len : V) => lt (lit 0x1e0) len skip
+         (quot (sat x (lit 0x20)) (lit 0xc) (fun (col : V) =>
+          quot (sat y (lit 0x98)) (lit 0x12) (fun (row : V) =>
+          let pos := plus (mul row (lit 0x30)) col;
+          lt len pos (set len) (set pos)))));
+       lt x (lit 0x20) skip (lt (lit 0x25f) x skip
+         (lt y (lit 0x98) skip (lt (lit 0x14b) y skip hit)))) ->
+    P (Plan_msCaret V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 m x y)
+
+theorem msCaretPrefix : MsCaretPrefix :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (m x y : V) (P : R -> Prop)
+    (h : P (let skip := ret (lit 0x0);
+       let set := fun (p : V) => write64 m (lit 0x208) p (ret (lit 0x1));
+       let hit := read64 m (lit 0x200) (fun (len : V) => lt (lit 0x1e0) len skip
+         (quot (sat x (lit 0x20)) (lit 0xc) (fun (col : V) =>
+          quot (sat y (lit 0x98)) (lit 0x12) (fun (row : V) =>
+          let pos := plus (mul row (lit 0x30)) col;
+          lt len pos (set len) (set pos)))));
+       lt x (lit 0x20) skip (lt (lit 0x25f) x skip
+         (lt y (lit 0x98) skip (lt (lit 0x14b) y skip hit))))) => h

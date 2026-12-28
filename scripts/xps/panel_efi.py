@@ -10,10 +10,10 @@ else:
 
 
 HERE = Path(__file__).resolve().with_name('panel')
-_PROFILE = '110d783450b1ae65c33049aa8c85eb47dbf6bd1a64b3b9dbf5272f9268522ba2'
-_APPROVAL = 'dd8ce6c145eff11edb98bed26afa605825d13510a483c0259a541d5b02219570'
-_ORIGINAL = b'a51e9727837a905ac8b053c2096c2c3e8beea03737d3f7a80b75506ddf303a86'
-_FIXTURE = b'50bc93649940d655bd024e22d663acdfdca8e989a10026a8f8114123f0bf541f'
+_PROFILE = '15b1e5912230f82fe355b232c163ca75c54899e316e5b701c065100101a67773'
+_APPROVAL = '4fc351772324abdb1ec44971d6583cf55806486d51afeff987d142ffec51a717'
+_ORIGINAL = b'e2e870df39fb38fd26264e1e8daf3c021ccaf5b7dcfe85b4bbe1b38af56e76db'
+_FIXTURE = b'e0ca1b4638d96c5745fdf8e0de012e72987d50f9a7df10d9e86794ebb4ef07eb'
 _MODULES = ('WallAttach', 'WallMode')
 _PLANS = ('WallAttachPlan', 'WallModePlan')
 
@@ -29,12 +29,12 @@ def _copy():
     k.APPROVAL = _APPROVAL
     k.MODULES += _MODULES
     k.DEPS += _PLANS
-    # Only the fixture's RIP-relative load at 0x109a moves to the next data page.
-    k.ADAPTER = '6b04b0bd5f3f8513244d1db73981bfcd8d192d3eb9348e5b3acb589fde84bc88'
-    k.RX_SIZE, k.RX_FILE = 111180, 0x1b400
-    k.DATA_RVA, k.DATA_FILE = 0x1d000, 0x1b800
-    k.LINKED = 7455
-    k.WORK['EfiProfile'] = 'e81932f933cfa178462f08376b88c8ab6db33e3e7fd7b24d840d93f09b60996b'
+    # Both RX lengths now end on the same page. The ordinary adapter's
+    # RIP-relative load and the data RVA must match exactly.
+    k.RX_SIZE, k.RX_FILE = 113915, 0x1be00
+    k.DATA_FILE = 0x1c200
+    k.LINKED = 7627
+    k.WORK['EfiProfile'] = 'ed3f1b395ba36f676b1c1579fe39ba210e6ebac12a5d634574b6e3bcfd665d52'
     return k
 
 
