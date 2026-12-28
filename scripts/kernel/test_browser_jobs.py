@@ -1,9 +1,15 @@
-"""Offline Lynx navigation, HTML forms, HTTP errors and WebKit JavaScriptCore."""
+"""Offline Qt HTML navigation, Lynx forms, HTTP errors and JavaScriptCore."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
+
+import browser_guest
+from test_distro_boot import archive
+from test_openbox_image import native as isolated_linux
 
 KERNEL = Path(__file__).resolve().parents[2] / '.lake/serverless/form-kernel'
 PYTHON = '/usr/bin/python3'
@@ -60,6 +66,42 @@ EXPECTED = '''0 Reading room [1]Catalogue References 1. SITE/books/index
 
 
 class BrowserJobs(unittest.TestCase):
+    screenshots = None
+
+    def test_graphical_browser(self):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            base = Path(tmp).resolve()
+            root = base / 'root'
+            root.mkdir()
+            browser_guest.stage(root)
+            image = base / 'browser.cpio'
+            archive(root, image)
+            ref = isolated_linux(root)
+            result = browser_guest.guest(image)
+            for run in (ref, result):
+                self.assertEqual((run.returncode, run.stderr), (0, b''), run.stdout[:200])
+            self.assertEqual(result.stdout, ref.stdout)
+            length, payload = result.stdout.split(b'\n', 1)
+            frames = payload[:int(length)], payload[int(length):]
+            self.assertNotEqual(*frames)
+            for frame in frames:
+                self.assertTrue(frame.startswith(b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR'))
+                self.assertEqual(frame[16:24], (600).to_bytes(4, 'big') + (580).to_bytes(4, 'big'))
+                self.assertTrue(frame.endswith(b'IEND\xaeB`\x82'))
+
+            # The wrong URL still serves identical article content. The stale
+            # color changes only CSS, not the URL, document title or text.
+            for run, source in ((isolated_linux, root), (browser_guest.guest, image)):
+                for mode, status in (('wrong-link', 41), ('stale-color', 43)):
+                    reject = run(source, mode)
+                    self.assertEqual((reject.returncode, reject.stdout, reject.stderr),
+                                     (status, b'', b''), (run.__name__, mode))
+            if self.screenshots is not None:
+                self.screenshots.mkdir(mode=0o700)
+                for name, data in zip(('desktop.png', 'tools.png'), frames):
+                    with (self.screenshots / name).open('xb') as out:
+                        out.write(data)
+
     def run_job(self, args, env):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
             result = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL,
@@ -122,4 +164,8 @@ class BrowserJobs(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main()
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument('--screenshots', type=Path)
+    options, args = parser.parse_known_args()
+    BrowserJobs.screenshots = options.screenshots
+    unittest.main(argv=[sys.argv[0], *args])
