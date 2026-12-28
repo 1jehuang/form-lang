@@ -1,0 +1,90 @@
+import XpsWords
+def Plan_ndInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s q stride : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let ok := write64 s z z (write64 s (lit 0x8) q (write64 s (lit 0x10) stride
+    (write64 s (lit 0x18) z (write64 s (lit 0x20) z (write64 s (lit 0x28) one
+    (write64 s (lit 0x30) z (write64 s (lit 0x38) z (write64 s (lit 0x40) z
+    (write64 s (lit 0x48) z (ret one))))))))));
+  lt one q no (lt stride (lit 0x4) no (lt (lit 0x400) stride no
+    (eq (band (sat stride one) stride) z ok no)))
+
+def Plan_ndStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s cid : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let send := read64 s (lit 0x18) (fun (tail : V) =>
+    let next := band (plus tail one) (lit 0x3f);
+    read64 s (lit 0x8) (fun (q : V) => read64 s (lit 0x10) (fun (stride : V) =>
+      let offset := plus (mul (shl q one) stride) (lit 0x1000);
+      write64 s (lit 0x18) next (write64 s (lit 0x30) cid (write64 s z one
+        (ret (bor (shl offset (lit 0x20)) next)))))));
+  read64 s z (fun (mode : V) => eq mode z (lt (lit 0xffff) cid no send) no)
+
+def Plan_ndPoll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s e : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let fatal := write64 s z (lit 0x2) no;
+  let retire := fun (phase status q : V) =>
+    read64 s (lit 0x20) (fun (head : V) =>
+      let inc := plus head one;
+      let next := band inc (lit 0x3f);
+      let tag := bxor phase (shr inc (lit 0x6));
+      read64 s (lit 0x10) (fun (stride : V) =>
+        let offset := plus (mul (plus (shl q one) one) stride) (lit 0x1000);
+        let sc := band (shr status one) (lit 0xff);
+        let sct := band (shr status (lit 0x9)) (lit 0x7);
+        read32 e z (fun (result : V) =>
+          write64 s (lit 0x20) next (write64 s (lit 0x28) tag
+            (write64 s (lit 0x38) sc (write64 s (lit 0x40) sct
+            (write64 s (lit 0x48) result (write64 s z z
+              (ret (bor (shl offset (lit 0x20)) next))))))))));
+  let check := fun (i j : V) (ok : V -> R) =>
+    read64 s i (fun (x : V) => read16 e j (fun (y : V) => eq y x (ok x) fatal));
+  let inspect := read64 s (lit 0x28) (fun (phase : V) =>
+    read16 e (lit 0xe) (fun (status : V) =>
+      eq (band status one) phase
+        (check (lit 0x8) (lit 0xa) (fun (q : V) =>
+          check (lit 0x30) (lit 0xc) (fun (cid : V) =>
+            check (lit 0x18) (lit 0x8) (fun (tail : V) => retire phase status q)))) no));
+  read64 s z (fun (mode : V) => lt mode one no (lt one mode no inspect))
+
+# First equality is phase. Select its false branch: the entire trace
+# contains only the mode/phase/status reads and a zero return, no writes.
+def NdPending : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read16 read64 other : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (s e : V) (P : R -> Prop),
+  P (read64 s (lit 0x0) (fun (mode : V) =>
+    lt mode (lit 0x1) (ret (lit 0x0)) (lt (lit 0x1) mode (ret (lit 0x0))
+      (read64 s (lit 0x28) (fun (phase : V) =>
+        read16 e (lit 0xe) (fun (status : V) => ret (lit 0x0))))))) ->
+  P (Plan_ndPoll V R lit ret (fun (x y : V) (yes no : R) => no) lt
+    op op op op op op op op op other other other read16 other read64
+    write write write write s e)
+
+theorem ndPending : NdPending := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read16 read64 other : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (s e : V) (P : R -> Prop)
+  (h : P (read64 s (lit 0x0) (fun (mode : V) =>
+    lt mode (lit 0x1) (ret (lit 0x0)) (lt (lit 0x1) mode (ret (lit 0x0))
+      (read64 s (lit 0x28) (fun (phase : V) =>
+        read16 e (lit 0xe) (fun (status : V) => ret (lit 0x0)))))))) => h

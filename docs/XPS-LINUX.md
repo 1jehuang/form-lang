@@ -43,18 +43,18 @@ results and writes the ordered records. It is a test, not part of the proof.
 | Units | Implemented boundary | What a physical caller still owes |
 | --- | --- | --- |
 | CoreMap, CorePark | Parse enabled LAPIC and x2APIC IDs, coordinate parking and release of up to 64 CPUs, check topology on resume | Trusted ACPI bytes, serialized BSP, real AP acknowledgements, device drain, power entry and wake |
-| NvmIdentify, NvmIo | NVMe 1.4 queue geometry, active namespace format, 64-bit LBA and one/two-page PRPs for reads, writes and flush, completion phase/ID/status | Controller ownership, queues and controller readiness, coherent DMA, doorbells, errors and recovery |
-| PadBus, PadHid | [LPSS FIFO state](../scripts/xps/PadBus.md), HID-over-I²C register requests, descriptor checks and confident contacts for one specified packed layout | Address, timing, bus transport, interrupt handling and matching report layout |
+| NvmIdentify, NvmIo, NvmAdmin, NvmDoor | NVMe 1.4 Identify, feature and queue commands, 64-bit LBA and one/two-page data transfers, 64-entry SQ/CQ pairs, phase wrap and doorbell calculation | Exclusive ownership, controller enable and reset, coherent DMA, register access, ordering and fault recovery |
+| PadBus, PadHid, PadReport | [LPSS FIFO state](../scripts/xps/PadBus.md), HID-over-I²C register requests, one to five packed finger collections and confident contacts | Address, timing, bus transport, interrupt handling and a descriptor in this exact grammar |
 | IntelBlt | Linear XRGB8888 black fill batch on the documented Xe2/Xe3 command interface | Qualified engine, mapped buffers, submission, synchronization and scanout |
-| WlanData | Ordinary and QoS data frames to/from Ethernet II, infrastructure mode only | Associated MAC, receiver policy and protection, firmware, RF and hardware transport |
-| HdaRoute, HdaPcm | Direct HDA analog output verbs and matched responses, stereo 48 kHz PCM16 descriptor ring and refill decisions | Qualified codec path, DMA, timing, interrupts and actual output |
+| WlanData, WlanBuffer | Ordinary and QoS infrastructure data frames, bounded receive and transmit-buffer ownership on an initialized UEFI Simple Network interface | Association, receiver policy and protection, firmware, RF and hardware transport. An Ethernet-like interface does not imply Wi-Fi. |
+| HdaRoute, HdaPcm, HdaRings, HdaStream | Direct analog codec verbs, command/response ring accounting, 48 kHz stereo PCM16 periods and the register sequence for one output stream | Qualified codec path, controller setup, DMA, register access, timing, interrupts and actual output |
 
-The 29 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 46 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects; 11
+results. The Form plans bind the implemented branches and effects; 17
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 941 linked propositions over 14,643 bytes,
-separate from the 1,065 work rows. The caller verifies those bytes again
+machine checker discharges 1,567 linked propositions over 24,077 bytes,
+separate from the 1,758 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
 module while retaining the approved plans, and change the first instruction

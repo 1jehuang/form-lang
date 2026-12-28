@@ -25,6 +25,12 @@ BAD = {
     'HdaRoute': ('if reply != 17', 'if reply != 16', 'hcrNext'),
     'CorePark': ('if v != n goto bad\nstore64 s 2', 'if v == n goto bad\nstore64 s 2', 'pmSleep'),
     'PadBus': ('cmd = cmd | 1024', 'cmd = cmd | 512', 'pbiPump_request'),
+    'PadReport': ('if n < 93 goto bad', 'if n < 92 goto bad', 'prLayout'),
+    'HdaStream': ('store64 s 16384 32', 'store64 s 8192 32', 'hsStep'),
+    'HdaRings': ('flag = ext & 16', 'flag = ext & 32', 'huNext_classify'),
+    'WlanBuffer': ('if held != returned goto keep', 'if held == returned goto keep', 'wqRecycle'),
+    'NvmAdmin': ('eleven = 1\n', 'eleven = 3\n', 'naBuild_create'),
+    'NvmDoor': ('if v != phase goto wait', 'if v != phase goto fatal', 'ndPoll'),
 }
 
 

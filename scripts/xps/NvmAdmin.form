@@ -1,0 +1,87 @@
+import NvmAdminPlan
+system implements XpsIo
+# NVMe Base 1.4b NVM, LE, CC.MPS=0, round robin, IOSQES=6 IOCQES=4,
+# MQES >=63. Sole owner supplies private mapped free slot, unique CID and
+# distinct pinned coherent device pages (Identify 4096 bytes, Q1 CQ/SQ
+# each backed by a page) in the negotiated DMA aperture. Alignment ensures
+# even the highest u64 page has a representable last byte. Caller ensures
+# queue lifecycle, zero CQ before creation, barriers, doorbells and polling.
+proc naBuild sq slot kind nsid phys cid
+local tmp dest head ten eleven
+if sq == 0 goto bad
+tmp = sq & 4095
+if tmp != 0 goto bad
+if 63 < slot goto bad
+if 65535 < cid goto bad
+tmp = phys & 4095
+if tmp != 0 goto bad
+tmp = slot << 6
+dest = sq + tmp
+head = cid << 16
+eleven = 0
+if kind == 2 goto namespace
+if nsid != 0 goto bad
+if phys == 0 goto nodata
+if kind != 1 goto create
+ten = 1
+goto identify
+namespace:
+if phys == 0 goto bad
+if nsid == 0 goto bad
+if 4294967294 < nsid goto bad
+ten = 0
+identify:
+head = head | 6
+goto emit
+nodata:
+ten = 1
+if kind == 6 goto emit
+if kind == 7 goto drop
+if kind != 3 goto bad
+head = head | 9
+ten = 7
+goto emit
+drop:
+head = head | 4
+goto emit
+# cut create dest head nsid phys kind
+create:
+ten = 4128769
+if kind == 4 goto cq
+if kind != 5 goto bad
+head = head | 1
+eleven = 65543
+goto emit
+cq:
+head = head | 5
+eleven = 1
+# cut emit dest head nsid phys ten eleven
+emit:
+store32 dest head
+store32 dest nsid 4
+store64 dest 0 8
+store64 dest 0 16
+store64 dest phys 24
+store64 dest 0 32
+store32 dest ten 40
+store32 dest eleven 44
+store64 dest 0 48
+store64 dest 0 56
+return 1
+bad:
+return 0
+end
+
+# After successful Number of Queues completion only. Each zero-based
+# allocation grants at least one queue, 0xffff is outside QID capacity.
+proc naQueues result
+local tmp
+if 4294967295 < result goto bad
+tmp = result & 65535
+if tmp == 65535 goto bad
+tmp = result >> 16
+if tmp == 65535 goto bad
+return 1
+bad:
+return 0
+end

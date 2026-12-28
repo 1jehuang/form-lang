@@ -12,6 +12,12 @@
 #include "HdaRoute.inc"
 #include "CorePark.inc"
 #include "PadBus.inc"
+#include "PadReport.inc"
+#include "HdaStream.inc"
+#include "HdaRings.inc"
+#include "WlanBuffer.inc"
+#include "NvmAdmin.inc"
+#include "NvmDoor.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -51,6 +57,12 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO HdaRoute=", testHdaRoute());
     failed |= row("IO CorePark=", testCorePark());
     failed |= row("IO PadBus=", testPadBus());
+    failed |= row("IO PadReport=", testPadReport());
+    failed |= row("IO HdaStream=", testHdaStream());
+    failed |= row("IO HdaRings=", testHdaRings());
+    failed |= row("IO WlanBuffer=", testWlanBuffer());
+    failed |= row("IO NvmAdmin=", testNvmAdmin());
+    failed |= row("IO NvmDoor=", testNvmDoor());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

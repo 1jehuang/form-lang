@@ -1,0 +1,112 @@
+import NvmDoorPlan
+system implements XpsIo
+# NVMe Base 1.4b PCIe, niqQueues byte stride, depth 64, one SQ per CQ
+# with identical QID. Serial exclusive access, one outstanding, no async
+# commands or other producers. Fresh enabled empty queues, CQ zeroed.
+# Caller owns lifecycle/reset, transport/timeouts, check for fatal mode,
+# release before ringing SQ, acquire after observing phase, finish all
+# CQ reads before ringing CQ. Ring exactly once before another transition.
+# s: private aligned 80 bytes, little endian u64 fields at byte offsets:
+# 0 mode (0 idle, 1 busy, 2 poisoned until fresh init), 8 qid, 16 stride,
+# 24 SQ tail, 32 CQ head, 40 expected phase, 48 CID, 56 SC, 64 SCT,
+# 72 DW0. Last three valid only on retirement (DW0 per command semantics).
+# Nonzero backed nonwrapping pointers required. Init 1 OK, 0 invalid
+# (unchanged, do not use). Start/Poll return zero for no doorbell, else
+# high32 BAR0 byte offset, low32 value for a single 32-bit MMIO write.
+proc ndInit s q stride
+local t
+if 1 < q goto bad
+if stride < 4 goto bad
+if 1024 < stride goto bad
+t = stride - 1
+t = t & stride
+if t != 0 goto bad
+store64 s 0
+store64 s q 8
+store64 s stride 16
+store64 s 0 24
+store64 s 0 32
+store64 s 1 40
+store64 s 0 48
+store64 s 0 56
+store64 s 0 64
+store64 s 0 72
+return 1
+bad:
+return 0
+end
+
+# Only after successful SQE construction with this CID at current tail.
+proc ndStart s cid
+local t q stride addr
+t = load64 s
+if t != 0 goto bad
+if 65535 < cid goto bad
+t = load64 s 24
+t = t + 1
+t = t & 63
+q = load64 s 8
+stride = load64 s 16
+addr = q << 1
+addr = addr * stride
+addr = addr + 4096
+addr = addr << 32
+addr = addr | t
+store64 s t 24
+store64 s cid 48
+store64 s 1
+return addr
+bad:
+return 0
+end
+
+# e: disjoint stable coherent 16-byte CQE snapshot at current head.
+# Mismatched phase ignores all other fields. Matching phase and wrong
+# SQID, CID or SQHD poisons pair. Ordinary command errors still retire.
+proc ndPoll s e
+local t phase status q v tail cid head stride addr code result
+t = load64 s
+if t < 1 goto wait
+if 1 < t goto wait
+phase = load64 s 40
+status = load16 e 14
+v = status & 1
+if v != phase goto wait
+q = load64 s 8
+v = load16 e 10
+if v != q goto fatal
+cid = load64 s 48
+v = load16 e 12
+if v != cid goto fatal
+tail = load64 s 24
+v = load16 e 8
+if v != tail goto fatal
+head = load64 s 32
+head = head + 1
+t = head >> 6
+phase = phase ^ t
+head = head & 63
+stride = load64 s 16
+addr = q << 1
+addr = addr + 1
+addr = addr * stride
+addr = addr + 4096
+addr = addr << 32
+addr = addr | head
+code = status >> 1
+code = code & 255
+t = status >> 9
+t = t & 7
+result = load32 e
+store64 s head 32
+store64 s phase 40
+store64 s code 56
+store64 s t 64
+store64 s result 72
+store64 s 0
+return addr
+fatal:
+store64 s 2
+wait:
+return 0
+end

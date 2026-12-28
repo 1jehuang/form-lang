@@ -1,0 +1,135 @@
+import WlanBufferPlan
+system implements XpsIo
+# UEFI 2.10 sec 24.1.2 and 24.1.12-14, x64 little endian SNP.
+# https://uefi.org/specs/UEFI/2.10/24_Network_Protocols_SNP_PXE_BIS.html
+# m = stable readable Mode (656 bytes), not This. Caller selected and
+# configured the initialized link, refreshed status and serialized operations.
+# Ethernet-II only (including already connected WLAN presented this way).
+# Require unicast+broadcast enabled, known media and valid current MAC.
+# Profile assumes MaxPacketSize is payload MTU, no FCS, cap payload at 1500.
+# Return total frame ceiling, 4 absent, 0 unsupported or malformed.
+proc wqMode m
+local x mtu addr
+if m == 0 goto bad
+x = load32 m
+if x != 2 goto bad
+x = load32 m 4
+if x != 6 goto bad
+x = load32 m 8
+if x != 14 goto bad
+mtu = load32 m 12
+if mtu < 46 goto bad
+x = load32 m 28
+x = x & 5
+if x != 5 goto bad
+x = load8 m 648
+if x != 1 goto bad
+x = load8 m 651
+if x != 1 goto bad
+x = load8 m 652
+if x == 0 goto absent
+if x != 1 goto bad
+addr = load64 m 552
+addr = addr & 0xffffffffffff
+if addr == 0 goto bad
+x = addr & 1
+if x != 0 goto bad
+if 1500 < mtu goto capped
+x = mtu + 14
+return x
+capped:
+return 1514
+absent:
+return 4
+bad:
+return 0
+end
+
+# Receive result, HeaderSize and Protocol outputs omitted. n is output
+# BufferSize, cap its original value. Stable nonwrapping caller-owned span.
+# 1 accepted, 2 retry, 3 resize to n, 4 absent, 0 discard/error.
+# want is host order, explicitly configured IPv4, ARP or IPv6 only.
+proc wqReceive m buf cap n want status
+local limit x y
+if status == 0x8000000000000006 goto retry
+if status == 0x8000000000000005 goto small
+if status != 0 goto bad
+if buf == 0 goto bad
+if cap < n goto bad
+if n < 14 goto bad
+limit = call wqMode m
+if limit == 4 goto absent
+if limit < n goto bad
+# cut frame m buf want
+frame:
+if want == 2048 goto check
+if want == 2054 goto check
+if want != 34525 goto bad
+check:
+x = load8 buf 12
+y = load8 buf 13
+x = x << 8
+x = x | y
+if x != want goto bad
+x = load64 buf
+x = x & 0xffffffffffff
+if x == 0xffffffffffff goto accept
+y = load64 m 552
+y = y & 0xffffffffffff
+if x != y goto bad
+accept:
+return 1
+small:
+if cap < n goto resize
+goto bad
+resize:
+return 3
+retry:
+return 2
+absent:
+return 4
+bad:
+return 0
+end
+
+# Depth one, caller threads held (initially zero) per exclusive SNP instance.
+# HeaderSize zero, nonwrapping prepared n-byte frame, no overlap with RX.
+# Only 1 permits submission. 2 busy, 4 absent, 0 invalid.
+proc wqReady held m buf n
+local limit
+if held != 0 goto busy
+if buf == 0 goto bad
+if n < 14 goto bad
+limit = call wqMode m
+if limit == 4 goto absent
+if limit < n goto bad
+return 1
+busy:
+return 2
+absent:
+return 4
+bad:
+return 0
+end
+
+# After permitted Transmit, feed actual status and identical address once.
+# NOT_READY means retry, BUFFER_TOO_SMALL means fix frame. Under SNP
+# only success enqueues. Return new held, never overwrite an existing loan.
+proc wqSubmitted held buf status
+if held != 0 goto keep
+if status != 0 goto keep
+return buf
+keep:
+return held
+end
+
+# Apply each fresh GetStatus result once, even after loss of media.
+# returned = output TxBuf value, not address of output or interrupt flags.
+# No reuse, mutation or free until held becomes zero. No timeout release.
+proc wqRecycle held status returned
+if status != 0 goto keep
+if held != returned goto keep
+return 0
+keep:
+return held
+end

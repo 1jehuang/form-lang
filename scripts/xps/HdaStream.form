@@ -1,0 +1,281 @@
+import HdaStreamPlan
+system implements XpsIo
+# Intel HDA 1.0a 3.3.1, 3.3.35-43. First dedicated output, SSYNC clear,
+# active controller, unique routed tag, exclusive descriptor, single SDO,
+# 48 kHz stereo S16LE, byte CTL/STS accesses supported. Caller supplies
+# successful HdaPcm.hdBuild table with coherent primed buffers, no alias.
+# Caller owns timing, barriers, posted-write drains and reset dwell: wait
+# platform minimum after SRST assertion and before release, and space polls.
+# No controller reset, verbs, interrupts, MMIO, or DMA memory access here.
+# s: private aligned nonwrapping writable uint64_t[10], never edit externally.
+# [0] phase [1] BAR offset [2] bytes [3] 0 read / 1 write [4] payload
+# [5] descriptor base [6] BDL [7] tag byte [8] poll limit [9] remaining.
+# Return phase. ONLY 1..19 publish requests. Snapshot stable until completion.
+# hsStep consumes exactly one completion: zero extended read or successful
+# write (value ignored). Do not replay completions. 90 running (caller polls
+# STS/LPIB externally until hsStop), 91 stopped, 92 invalid, 93 busy,
+# 94 timeout, 95 FIFO/descriptor error. Stale request slots ignored otherwise.
+# On 94/95 retain DMA resources until independent quiescence is established.
+# Budget per wait incl first sample. Stop only from 90. Reinit only if idle.
+
+proc hsInit s gcap bdl tag budget
+local addr byteval base delta bits total bss iss oss
+if 65535 < gcap goto invalid
+oss = gcap >> 12
+if oss == 0 goto invalid
+iss = gcap >> 8
+iss = iss & 15
+bss = gcap >> 3
+bss = bss & 31
+total = iss + oss
+total = total + bss
+if 30 < total goto invalid
+if bdl == 0 goto invalid
+if 4294967168 < bdl goto invalid
+bits = bdl & 127
+if bits != 0 goto invalid
+if tag == 0 goto invalid
+if 15 < tag goto invalid
+if budget == 0 goto invalid
+delta = iss << 5
+base = delta + 128
+byteval = tag << 4
+store64 s base 40
+store64 s bdl 48
+store64 s byteval 56
+store64 s budget 64
+store64 s budget 72
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 0 24
+store64 s 0 32
+store64 s 1
+return 1
+invalid:
+store64 s 92
+return 92
+end
+
+proc hsStop s
+local addr limit base phase
+phase = load64 s
+if phase != 90 goto idle
+base = load64 s 40
+limit = load64 s 64
+store64 s limit 72
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 1 24
+store64 s 0 32
+store64 s 16
+return 16
+idle:
+return phase
+end
+
+proc hsStep s value
+local limit base phase addr bits tag bdl left
+phase = load64 s
+if phase == 0 goto idle
+if 19 < phase goto idle
+base = load64 s 40
+limit = load64 s 64
+if phase == 1 goto stage1
+if phase == 2 goto stage2
+if phase == 3 goto stage3
+if phase == 4 goto stage4
+if phase == 5 goto stage5
+if phase == 6 goto stage6
+if phase == 7 goto stage7
+if phase == 8 goto stage8
+if phase == 9 goto stage9
+if phase == 10 goto stage10
+if phase == 11 goto stage11
+if phase == 12 goto stage12
+if phase == 13 goto stage13
+if phase == 14 goto stage14
+if phase == 15 goto stage15
+if phase == 16 goto stage16
+if phase == 17 goto stage17
+if phase == 18 goto stage18
+store64 s 91
+return 91
+stage1:
+bits = value & 3
+if bits != 0 goto busy
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 1 24
+store64 s 1 32
+store64 s 2
+return 2
+stage2:
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 0 24
+store64 s 0 32
+store64 s 3
+return 3
+stage3:
+bits = value & 3
+if bits != 1 goto retry
+store64 s limit 72
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 1 24
+store64 s 0 32
+store64 s 4
+return 4
+stage4:
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 0 24
+store64 s 0 32
+store64 s 5
+return 5
+stage5:
+bits = value & 3
+if bits != 0 goto retry
+store64 s limit 72
+tag = load64 s 56
+addr = base + 2
+store64 s addr 8
+store64 s 1 16
+store64 s 1 24
+store64 s tag 32
+store64 s 6
+return 6
+stage6:
+addr = base + 3
+store64 s addr 8
+store64 s 1 16
+store64 s 1 24
+store64 s 28 32
+store64 s 7
+return 7
+stage7:
+addr = base + 8
+store64 s addr 8
+store64 s 4 16
+store64 s 1 24
+store64 s 16384 32
+store64 s 8
+return 8
+stage8:
+addr = base + 12
+store64 s addr 8
+store64 s 2 16
+store64 s 1 24
+store64 s 3 32
+store64 s 9
+return 9
+stage9:
+addr = base + 18
+store64 s addr 8
+store64 s 2 16
+store64 s 1 24
+store64 s 17 32
+store64 s 10
+return 10
+stage10:
+bdl = load64 s 48
+addr = base + 24
+store64 s addr 8
+store64 s 4 16
+store64 s 1 24
+store64 s bdl 32
+store64 s 11
+return 11
+stage11:
+addr = base + 28
+store64 s addr 8
+store64 s 4 16
+store64 s 1 24
+store64 s 0 32
+store64 s 12
+return 12
+stage12:
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 1 24
+store64 s 2 32
+store64 s 13
+return 13
+stage13:
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 0 24
+store64 s 0 32
+store64 s 14
+return 14
+stage14:
+bits = value & 3
+if bits != 2 goto retry
+store64 s limit 72
+addr = base + 3
+store64 s addr 8
+store64 s 1 16
+store64 s 0 24
+store64 s 0 32
+store64 s 15
+return 15
+stage15:
+bits = value & 24
+if bits != 0 goto fault
+store64 s 90
+return 90
+stage16:
+addr = base + 0
+store64 s addr 8
+store64 s 1 16
+store64 s 0 24
+store64 s 0 32
+store64 s 17
+return 17
+stage17:
+bits = value & 3
+if bits != 0 goto retry
+store64 s limit 72
+addr = base + 3
+store64 s addr 8
+store64 s 1 16
+store64 s 0 24
+store64 s 0 32
+store64 s 18
+return 18
+stage18:
+bits = value & 24
+if bits != 0 goto fault
+addr = base + 3
+store64 s addr 8
+store64 s 1 16
+store64 s 1 24
+store64 s 28 32
+store64 s 19
+return 19
+retry:
+left = load64 s 72
+if left < 2 goto expired
+left = left - 1
+store64 s left 72
+return phase
+expired:
+store64 s 94
+return 94
+busy:
+store64 s 93
+return 93
+fault:
+store64 s 95
+return 95
+idle:
+return phase
+end

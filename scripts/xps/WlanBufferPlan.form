@@ -1,0 +1,102 @@
+import XpsWords
+
+def Plan_wqMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (m : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let size := fun (mtu : V) => lt (lit 0x5dc) mtu (ret (lit 0x5ea)) (ret (plus mtu (lit 0xe)));
+  let mac := fun (mtu : V) => read64 m (lit 0x228) (fun (raw : V) =>
+    let addr := band raw (lit 0xffffffffffff);
+    eq addr z bad (eq (band addr one) z (size mtu) bad));
+  let media := fun (mtu : V) => read8 m (lit 0x28c) (fun (present : V) =>
+    eq present z (ret (lit 0x4)) (eq present one (mac mtu) bad));
+  let flag := fun (offset : V) (next : R) => read8 m offset (fun (v : V) => eq v one next bad);
+  let config := fun (mtu : V) => read32 m (lit 0x1c) (fun (filters : V) =>
+    eq (band filters (lit 0x5)) (lit 0x5) (flag (lit 0x288) (flag (lit 0x28b) (media mtu))) bad);
+  let limit := read32 m (lit 0xc) (fun (mtu : V) => lt mtu (lit 0x2e) bad (config mtu));
+  let field := fun (offset value : V) (next : R) => read32 m offset (fun (v : V) => eq v value next bad);
+  eq m z bad (field z (lit 0x2) (field (lit 0x4) (lit 0x6) (field (lit 0x8) (lit 0xe) limit)))
+
+def Plan_wqReceive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode : V -> (V -> R) -> R) (frame : V -> V -> V -> R)
+    (m buf cap n want status : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let ready := mode m (fun (limit : V) => eq limit (lit 0x4) (ret (lit 0x4))
+    (lt limit n bad (frame m buf want)));
+  let sizes := eq buf z bad (lt cap n bad (lt n (lit 0xe) bad ready));
+  eq status (lit 0x8000000000000006) (ret (lit 0x2))
+    (eq status (lit 0x8000000000000005) (lt cap n (ret (lit 0x3)) bad) (eq status z sizes bad))
+
+def Plan_wqReceive_frame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode : V -> (V -> R) -> R) (frame : V -> V -> V -> R)
+    (m buf want : V) : R :=
+  let bad := ret (lit 0x0);
+  let ok := ret (lit 0x1);
+  let mask := lit 0xffffffffffff;
+  let dest := read64 buf (lit 0x0) (fun (raw : V) =>
+    let addr := band raw mask;
+    eq addr mask ok (read64 m (lit 0x228) (fun (localmac : V) => eq addr (band localmac mask) ok bad)));
+  let check := read8 buf (lit 0xc) (fun (hi : V) => read8 buf (lit 0xd) (fun (lo : V) =>
+    eq (bor (shl hi (lit 0x8)) lo) want dest bad));
+  eq want (lit 0x800) check (eq want (lit 0x806) check (eq want (lit 0x86dd) check bad))
+
+def Plan_wqReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode : V -> (V -> R) -> R) (held m buf n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let ready := mode m (fun (limit : V) => eq limit (lit 0x4) (ret (lit 0x4))
+    (lt limit n bad (ret (lit 0x1))));
+  eq held z (eq buf z bad (lt n (lit 0xe) bad ready)) (ret (lit 0x2))
+
+def Plan_wqSubmitted (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held buf status : V) : R :=
+  eq held (lit 0x0) (eq status (lit 0x0) (ret buf) (ret held)) (ret held)
+
+def Plan_wqRecycle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held status returned : V) : R :=
+  let keep := ret held;
+  eq status (lit 0x0) (eq held returned (ret (lit 0x0)) keep) keep
+
+# For every branch interpreter, a failed poll or mismatched address
+# preserves the exact loan. Only the joint match reaches the zero return.
+def WqExact : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (held status returned : V) (P : R -> Prop),
+  P (eq status (lit 0x0) (eq held returned (ret (lit 0x0)) (ret held)) (ret held)) ->
+  P (Plan_wqRecycle V R lit ret eq lt op op op op op op op op op
+     read read read read read read write write write write held status returned)
+
+theorem wqExact : WqExact :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (held status returned : V) (P : R -> Prop)
+    (h : P (eq status (lit 0x0) (eq held returned (ret (lit 0x0)) (ret held)) (ret held))) => h
