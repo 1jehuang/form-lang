@@ -1,0 +1,185 @@
+import GatePC
+
+# The same ordered instructions have two encodings. Only the four output
+# forms vary. The semantics below are for the console encoding ONLY.
+# GatePC imports the publisher's EntryImage, BootImage and Octets.
+def CIProgram : Type2 := forall (T : Type1),
+    (XByte -> T -> T) -> (XByte -> T -> T) ->
+    (T -> T) -> (T -> T) -> (T -> T) -> (T -> T) ->
+    (T -> T) -> (T -> T) -> (T -> T) -> (T -> T) ->
+    (T -> T) -> (T -> T) -> (T -> T) -> (T -> T) ->
+    (T -> T) -> (T -> T) -> (T -> T) -> (T -> T) ->
+    T -> T -> T -> T
+
+def ciPut : CIProgram :=
+  fun (T : Type1) (al dx : XByte -> T -> T)
+      (send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt : T -> T)
+      (ret fall back : T) =>
+    al b03 (send (al b01 (send (zero (send (arg (send ret)))))))
+
+def ciBurst : CIProgram :=
+  fun (T : Type1) (al dx : XByte -> T -> T)
+      (send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt : T -> T)
+      (ret fall back : T) => arg (burst ret)
+
+def ciDebug : CIProgram :=
+  fun (T : Type1) (al dx : XByte -> T -> T)
+      (send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt : T -> T)
+      (ret fall back : T) =>
+    arg (send (count (len (send (shr (send (dx be9 (cld (stream ret)))))))))
+
+def ciHalt : CIProgram :=
+  fun (T : Type1) (al dx : XByte -> T -> T)
+      (send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt : T -> T)
+      (ret fall back : T) =>
+    cli (al b04 (send (al b01 (send (zero (send (arg (send
+      (zx (dx b7e (cmp (cmova (inc (exit fall))))))))))))))
+
+def ciStop : CIProgram :=
+  fun (T : Type1) (al dx : XByte -> T -> T)
+      (send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt : T -> T)
+      (ret fall back : T) => hlt back
+
+# Supply the actual next program to the empty fallthrough continuation.
+def ciLoop : CIProgram :=
+  fun (T : Type1) (al dx : XByte -> T -> T)
+      (send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt : T -> T)
+      (ret fall back : T) =>
+    ciHalt T al dx send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt ret
+      (ciStop T al dx send burst stream exit zero arg count len shr cld cli zx cmp cmova inc hlt ret fall back) back
+
+def ciEncode (send burst stream exit : XTape) (p : CIProgram) : XTape :=
+  fun (T : Type1) (k : XByte -> T -> T) (z : T) =>
+    p T (fun (b : XByte) => x2 bb0 b T k) (fun (b : XByte) => x5 bba b b00 b00 b00 T k)
+      (send T k) (burst T k) (stream T k) (exit T k)
+      (x2 b31 bc0 T k) (x2 b89 bf8 T k) (x2 b89 bd1 T k) (x2 b89 bd0 T k)
+      (x3 bc1 be8 b08 T k) (x1 bfc T k) (x1 bfa T k) (x4 b40 b0f bb6 bc7 T k)
+      (x2 b39 bd0 T k) (x3 b0f b47 bc2 T k) (x2 bff bc0 T k) (x1 bf4 T k)
+      (x1 bc3 T k z) z (x2 beb bfd T k z)
+
+def ciVM : CIProgram -> XTape :=
+  ciEncode (x2 be6 be9) (x2 be7 be8) (x2 bf3 b6e) (x2 be7 bf4)
+def ciNops : XTape := x2 b90 b90
+def ciConsole : CIProgram -> XTape := ciEncode ciNops ciNops ciNops ciNops
+
+# Projection of successful 64-bit instructions on the console path.
+# g,s,d,a,c = RDI,RSI,RDX,RAX,RCX. u,v = live CMP operands, i,f = IF,DF.
+# F frames memory, preserved registers and the port trace. ret observes
+# transfer through the caller's valid stack, fall the byte after kHalt,
+# back the short branch to next RIP - 3 after a context-preserving wake.
+def CIEnd (W F O : Type1) : Type1 := W -> W -> W -> W -> W -> W -> W -> F -> O
+def CIState (W F O : Type1) : Type1 := W -> W -> W -> W -> W -> W -> W -> W -> W -> F -> O
+def CIAction : Type2 := forall (W F O : Type1), (XByte -> W) -> (W -> XByte -> W) ->
+    (W -> W) -> (W -> W) -> (W -> W) -> (W -> W) -> (W -> W -> W -> W -> W) ->
+    (W -> O -> O) -> CIEnd W F O -> CIEnd W F O -> CIEnd W F O -> CIState W F O
+
+# byte embeds an octet, al writes only AL, narrow zero extends low 32,
+# low zero extends low 8, shr is SHR EAX,8, inc is INC EAX, above is
+# unsigned CMP/CMOVA selection. Two separate 90 instructions are identity.
+def ciRun (p : CIProgram) : CIAction :=
+  fun (W F O : Type1) (byte : XByte -> W) (al : W -> XByte -> W)
+      (narrow low shr inc : W -> W) (above : W -> W -> W -> W -> W)
+      (sleep : W -> O -> O) (ret fall back : CIEnd W F O) =>
+    let nop := fun (k : CIState W F O) => k;
+    let end := fun (k : CIEnd W F O) (g s d a c u v i f : W) => k g s d a c i f;
+    p (CIState W F O)
+      (fun (b : XByte) (k : CIState W F O) (g s d a c u v i f : W) => k g s d (al a b) c u v i f)
+      (fun (b : XByte) (k : CIState W F O) (g s d a c u v i f : W) => k g s (byte b) a c u v i f)
+      nop nop nop nop
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d (byte b00) c u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d (narrow g) c u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d a (narrow d) u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d (narrow d) c u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d (shr a) c u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d a c u v i (byte b00))
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d a c u v (byte b00) f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d (low g) c u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d a c a d i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d (above u v d a) c u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) => k g s d (inc a) c u v i f)
+      (fun (k : CIState W F O) (g s d a c u v i f : W) (r : F) => sleep i (k g s d a c u v i f r))
+      (end ret) (end fall) (end back)
+
+def ciReturned : CIAction :=
+  fun (W F O : Type1) (byte : XByte -> W) (al : W -> XByte -> W)
+      (narrow low shr inc : W -> W) (above : W -> W -> W -> W -> W)
+      (sleep : W -> O -> O) (ret fall back : CIEnd W F O) (g s d a c u v i f : W) =>
+    ret g s d (narrow g) c i f
+
+def ciCounted : CIAction :=
+  fun (W F O : Type1) (byte : XByte -> W) (al : W -> XByte -> W)
+      (narrow low shr inc : W -> W) (above : W -> W -> W -> W -> W)
+      (sleep : W -> O -> O) (ret fall back : CIEnd W F O) (g s d a c u v i f : W) =>
+    ret g s (byte be9) (shr (narrow d)) (narrow d) i (byte b00)
+
+def ciFell : CIAction :=
+  fun (W F O : Type1) (byte : XByte -> W) (al : W -> XByte -> W)
+      (narrow low shr inc : W -> W) (above : W -> W -> W -> W -> W)
+      (sleep : W -> O -> O) (ret fall back : CIEnd W F O) (g s d a c u v i f : W) =>
+    fall g s (byte b7e) (inc (above (low g) (byte b7e) (byte b7e) (low g))) c (byte b00) f
+
+def ciSlept : CIAction :=
+  fun (W F O : Type1) (byte : XByte -> W) (al : W -> XByte -> W)
+      (narrow low shr inc : W -> W) (above : W -> W -> W -> W -> W)
+      (sleep : W -> O -> O) (ret fall back : CIEnd W F O) (g s d a c u v i f : W) (r : F) =>
+    sleep i (back g s d a c i f r)
+
+def ciStopped : CIAction :=
+  fun (W F O : Type1) (byte : XByte -> W) (al : W -> XByte -> W)
+      (narrow low shr inc : W -> W) (above : W -> W -> W -> W -> W)
+      (sleep : W -> O -> O) (ret fall back : CIEnd W F O) (g s d a c u v i f : W) (r : F) =>
+    sleep (byte b00) (back g s (byte b7e) (inc (above (low g) (byte b7e) (byte b7e) (low g))) c (byte b00) f r)
+
+# The same predicate sees the approved original, encoded target and its
+# instruction semantics, then the two actual slices and the advertised ABI.
+def CISite (pc raw : XTape) (p : CIProgram) (abi : CIAction) (addr src dst : XTape) : Prop :=
+  forall (P : XTape -> XTape -> XTape -> CIAction -> Prop),
+    P pc raw (ciConsole p) (ciRun p) -> P addr src dst abi
+
+theorem ciSite (pc raw : XTape) (p : CIProgram) :
+    CISite pc raw p (ciRun p) pc raw (ciConsole p) :=
+  fun (P : XTape -> XTape -> XTape -> CIAction -> Prop) (h : P pc raw (ciConsole p) (ciRun p)) => h
+
+def ciPutAt : XTape -> XTape -> XTape -> Prop := CISite pcputByte entryputByte ciPut ciReturned
+def ciBurstAt : XTape -> XTape -> XTape -> Prop := CISite pcburstBytes entryburstBytes ciBurst ciReturned
+def ciDebugAt : XTape -> XTape -> XTape -> Prop := CISite pcdebugBytes entrydebugBytes ciDebug ciCounted
+def ciHaltAt : XTape -> XTape -> XTape -> Prop := CISite pckHalt entrykHalt ciHalt ciFell
+def ciStopAt : XTape -> XTape -> XTape -> Prop := CISite pcbootStop entrybootStop ciStop ciSlept
+def ciLoopAt : XTape -> XTape -> XTape -> Prop := CISite pckHalt (xJoin entrykHalt entrybootStop) ciLoop ciStopped
+
+theorem ciPutOK : ciPutAt (xQ bb0 b05 b10) (ciVM ciPut) (ciConsole ciPut) :=
+  ciSite pcputByte entryputByte ciPut
+theorem ciBurstOK : ciBurstAt (xQ bc1 b05 b10) (ciVM ciBurst) (ciConsole ciBurst) :=
+  ciSite pcburstBytes entryburstBytes ciBurst
+theorem ciDebugOK : ciDebugAt (xQ bc6 b05 b10) (ciVM ciDebug) (ciConsole ciDebug) :=
+  ciSite pcdebugBytes entrydebugBytes ciDebug
+theorem ciHaltOK : ciHaltAt (xQ bde b05 b10) (ciVM ciHalt) (ciConsole ciHalt) :=
+  ciSite pckHalt entrykHalt ciHalt
+theorem ciStopOK : ciStopAt (xQ b01 b06 b10) (ciVM ciStop) (ciConsole ciStop) :=
+  ciSite pcbootStop entrybootStop ciStop
+theorem ciLoopOK : ciLoopAt (xQ bde b05 b10) (ciVM ciLoop) (ciConsole ciLoop) :=
+  ciSite pckHalt (xJoin entrykHalt entrybootStop) ciLoop
+
+# No unconstrained bytes between sites. For ANY common prefix and suffix
+# (including bootStop), the only transition is this exact ordered pair.
+def ciWindow (put burst debug halt : XTape) : XTape :=
+  xJoin put (xJoin burst (xJoin debug halt))
+def ciFour (encode : CIProgram -> XTape) : XTape :=
+  ciWindow (encode ciPut) (encode ciBurst) (encode ciDebug) (encode ciHalt)
+def ciImage (l w r : XTape) : XTape := xJoin l (xJoin w r)
+def CIFrame (l r src dst : XTape) : Prop :=
+  forall (P : XTape -> XTape -> Prop),
+    P (ciImage l (ciWindow entryputByte entryburstBytes entrydebugBytes entrykHalt) r)
+      (ciImage l (ciFour ciConsole) r) -> P src dst
+theorem ciFrame (l r : XTape) :
+    CIFrame l r (ciImage l (ciFour ciVM) r) (ciImage l (ciFour ciConsole) r) :=
+  fun (P : XTape -> XTape -> Prop)
+      (h : P (ciImage l (ciFour ciVM) r) (ciImage l (ciFour ciConsole) r)) => h
+
+# Advancing once per byte reaches the same position, for any starting PC.
+def CIExtent (src dst : XTape) : Prop :=
+  forall (T : Type1) (next : T -> T) (start : T) (P : T -> Prop),
+    P (src T (fun (b : XByte) => next) start) -> P (dst T (fun (b : XByte) => next) start)
+theorem ciExtent : CIExtent (ciFour ciVM) (ciFour ciConsole) :=
+  fun (T : Type1) (next : T -> T) (start : T) (P : T -> Prop)
+      (h : P (ciFour ciVM T (fun (b : XByte) => next) start)) => h
