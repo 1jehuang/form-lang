@@ -1,0 +1,299 @@
+"""Open a disposable Form KVM Niri session in a local window (untrusted test tool)."""
+import argparse
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+import test_distro_boot as boot
+import test_niri_session as session
+
+WIDTH, HEIGHT = 1280, 800
+STRIDE = WIDTH * 4
+STRIP = struct.Struct('<HHI')
+EVENT = struct.Struct('<BBHH')
+KDL = session.KDL + '''
+layout { default-column-width { proportion 1.0; }; }
+binds {
+    Alt+1 { focus-workspace "one"; }
+    Alt+2 { focus-workspace "two"; }
+    Alt+Left { focus-column-left; }
+    Alt+Right { focus-column-right; }
+    Alt+Return { spawn "/open"; }
+    Alt+Q { close-window; }
+}
+'''
+TERMINAL = r'''set -eu
+cd "$HOME"
+export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8 EDITOR=nano
+export PS1='\[\e[1;36m\]form\[\e[0m\]:\w\$ '
+printf '\033[1;36mForm KVM    /    Niri + Waybar + Foot\033[m\n'
+printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
+printf 'Alt+Enter: new terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
+exec /usr/bin/bash --noprofile --norc -i
+'''
+TRIAL = 'xtest=+extension\n' + session.START + r'''
+start_foot /usr/bin/bash /terminal
+start_bar
+for ((i=0; i<300; i++)); do
+    kill -0 "$client" "$wm" "$bar"
+    if [[ -s /tmp/source ]] && read -r line </tmp/source &&
+       [[ $line == *'>one</span>'*'"tooltip": "one: 1 windows"}' ]] &&
+       [[ $(niri msg --json focused-window) == *'"app_id":"foot"'* ]] &&
+       [[ $(niri msg layers) == *'Namespace: "waybar"'* ]]; then break; fi
+    sleep .1
+done
+((i < 300)) || exit 51
+/display-probe & probe=$!
+status=0
+wait -n -p done "$probe" "$client" "$bar" "$wm" || status=$?
+case $done in
+    "$client") client=; kill "$probe"; wait "$probe" ;;
+    "$probe") kill "$client"; wait "$client" || :; client= ;;
+    *) exit 57 ;;
+esac
+probe=
+kill "$bar"; wait "$bar" || :; bar=
+''' + session.QUIT + 'exit "$status"\n'
+
+
+def stage(work):
+    root = work / 'root'
+    root.mkdir()
+    session.stage_session(root,
+        tools='nano ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split(),
+        libs=('libXtst.so.6', 'libXdamage.so.1', 'libz.so.1'),
+        assets=('/usr/share/terminfo/f/foot', '/usr/share/terminfo/x/xterm-256color'))
+    (root / 'trial.kdl').write_text(KDL)
+    (root / 'trial').write_text(TRIAL)
+    (root / 'terminal').write_text(TERMINAL)
+    (root / 'open').write_text('#!/usr/bin/bash\nLC_ALL=C.UTF-8 XCOMPOSEFILE=/empty TMPDIR=/tmp '
+                               'exec foot -c /empty -o workers=1 -o tweak.max-shm-pool-size-mb=0 '
+                               '-o csd.preferred=none /usr/bin/bash /terminal\n')
+    (root / 'open').chmod(0o755)
+    subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror',
+                    Path(__file__).with_name('niri_desktop_probe.c').resolve(),
+                    '-o', root / 'display-probe', '-lXtst', '-lXdamage', '-lX11', '-lz'],
+                   env=dict(boot.ENV, TMPDIR=str(work)), cwd=work, check=True, timeout=30)
+    image = work / 'desktop.cpio'
+    boot.archive(root, image)
+    return image
+
+
+class Screen:
+    """Incremental decoder. Never let the VM choose a surface size or a codec."""
+    def __init__(self):
+        self.pixels = bytearray(HEIGHT * STRIDE)
+        self.pending = bytearray()
+        self.frames = 0
+
+    def feed(self, data):
+        self.pending.extend(data)
+        while len(self.pending) >= STRIP.size:
+            y, rows, size = STRIP.unpack_from(self.pending)
+            if (not rows or y + rows > HEIGHT or (not self.frames and rows != HEIGHT)
+                    or not 0 < size <= rows * STRIDE + 8192):
+                raise ValueError('invalid display strip')
+            end = STRIP.size + size
+            if len(self.pending) < end:
+                break
+            stream = zlib.decompressobj()
+            pixels = stream.decompress(self.pending[STRIP.size:end], rows * STRIDE + 1)
+            if not stream.eof or stream.unused_data or len(pixels) != rows * STRIDE:
+                raise ValueError('invalid display payload')
+            self.pixels[y * STRIDE:(y + rows) * STRIDE] = pixels
+            del self.pending[:end]
+            self.frames += 1
+
+
+class Desktop:
+    def __init__(self, guest, writer):
+        self.guest = guest
+        self.writer = writer
+        self.screen = Screen()
+        self.events = bytearray()
+        self.log = b''
+        for pipe in (guest.stdout, guest.stderr):
+            os.set_blocking(pipe.fileno(), False)
+
+    def send(self, kind, code, x=0, y=0):
+        if not self.writer.closed and len(self.events) < 65536:
+            self.events.extend(EVENT.pack(kind, code, x, y))
+
+    def pump(self):
+        if len(self.events) >= 65536:
+            raise BufferError('desktop input queue full')
+        if self.events and not self.writer.closed:
+            try:
+                n = self.writer.write(self.events)
+                if n:
+                    del self.events[:n]
+            except BrokenPipeError:
+                self.writer.close()
+        for _ in range(8):
+            output = self.guest.stdout.read(65536)
+            if not output:
+                break
+            self.screen.feed(output)
+        err = self.guest.stderr.read(65536)
+        if err:
+            self.log = (self.log + err)[-8192:]
+        if output == b'' and err == b'' and self.guest.poll() is not None:
+            if self.screen.pending:
+                raise ValueError('incomplete display strip')
+            return self.guest.returncode
+        return None
+
+
+@contextmanager
+def launch(image):
+    cmd = [boot.KERNEL, '--kvm', '--memory', '3072', '--ticks', '360000', '--wall-ms', '3600000',
+           '--input-bytes', '16777216', '--output-bytes', '536870912', '--initramfs', image, '--', '/init']
+    reader, writer = os.pipe2(os.O_NONBLOCK)
+    with os.fdopen(reader, 'rb', buffering=0) as source, os.fdopen(writer, 'wb', buffering=0) as sink:
+        with subprocess.Popen(cmd, cwd=image.parent, env=boot.ENV, stdin=source,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as guest:
+            source.close()
+            try:
+                yield Desktop(guest, sink)
+            finally:
+                if guest.poll() is None:
+                    guest.kill()
+
+
+def viewer(desktop):
+    import cairo
+    import gi
+    gi.require_version('Gtk', '3.0')
+    gi.require_version('Gdk', '3.0')
+    from gi.repository import Gdk, GLib, Gtk
+
+    title = 'Form KVM | Niri (temporary, offline)'
+    window = Gtk.Window(title=title + ' | booting')
+    window.set_default_size(WIDTH, HEIGHT)
+    canvas = Gtk.DrawingArea()
+    window.add(canvas)
+    surface = cairo.ImageSurface.create_for_data(desktop.screen.pixels, cairo.FORMAT_RGB24,
+                                                 WIDTH, HEIGHT, STRIDE)
+    keys, buttons = set(), set()
+    pointer = (0, 0)
+    closing = None
+    result = None
+    error = None
+
+    def placement():
+        w, h = canvas.get_allocated_width(), canvas.get_allocated_height()
+        scale = min(w / WIDTH, h / HEIGHT)
+        return scale, (w - scale * WIDTH) / 2, (h - scale * HEIGHT) / 2
+
+    def draw(widget, cr):
+        scale, x, y = placement()
+        cr.set_source_rgb(0.08, 0.08, 0.08)
+        cr.paint()
+        cr.translate(x, y)
+        cr.scale(scale, scale)
+        cr.set_source_surface(surface)
+        cr.paint()
+
+    def key(widget, event):
+        code = event.hardware_keycode  # Linux evdev + 8, guest XKB us
+        down = event.type == Gdk.EventType.KEY_PRESS
+        if 8 <= code <= 255 and down != (code in keys):
+            (keys.add if down else keys.discard)(code)
+            desktop.send(1 if down else 2, code)
+        return True
+
+    def mouse(widget, event):
+        nonlocal pointer
+        scale, x, y = placement()
+        px, py = (event.x - x) / scale, (event.y - y) / scale
+        if not buttons and not (0 <= px < WIDTH and 0 <= py < HEIGHT):
+            return
+        pointer = (max(0, min(WIDTH-1, int(px))), max(0, min(HEIGHT-1, int(py))))
+        if event.type == Gdk.EventType.MOTION_NOTIFY:
+            desktop.send(3, 0, *pointer)
+        elif event.type == Gdk.EventType.SCROLL:
+            code = {Gdk.ScrollDirection.UP: 4, Gdk.ScrollDirection.DOWN: 5,
+                    Gdk.ScrollDirection.LEFT: 6, Gdk.ScrollDirection.RIGHT: 7}.get(event.direction)
+            if code:
+                desktop.send(4, code, *pointer)
+                desktop.send(5, code, *pointer)
+        elif event.type in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.BUTTON_RELEASE):
+            down = event.type == Gdk.EventType.BUTTON_PRESS
+            if 1 <= event.button <= 3 and down != (event.button in buttons):
+                (buttons.add if down else buttons.discard)(event.button)
+                desktop.send(4 if down else 5, event.button, *pointer)
+        return True
+
+    def release(widget, event):
+        while keys:
+            desktop.send(2, keys.pop())
+        while buttons:
+            desktop.send(5, buttons.pop(), *pointer)
+
+    def close(widget, event):
+        nonlocal closing
+        if closing is None:
+            desktop.writer.close()
+            closing = time.monotonic() + 10
+            window.hide()
+        return True
+
+    def update():
+        nonlocal result, error
+        try:
+            if closing is not None and time.monotonic() > closing:
+                raise TimeoutError('guest did not stop on display close')
+            before = desktop.screen.frames
+            surface.flush()
+            result = desktop.pump()
+            if not before and desktop.screen.frames:
+                window.set_title(title)
+                # Niri already composites a cursor into the guest pixels.
+                canvas.get_window().set_cursor(Gdk.Cursor.new_for_display(
+                    canvas.get_display(), Gdk.CursorType.BLANK_CURSOR))
+            if desktop.screen.frames != before:
+                surface.mark_dirty()
+                canvas.queue_draw()
+            if result is None:
+                return True
+        except Exception as exc:
+            error = exc
+        Gtk.main_quit()
+        return False
+
+    window.connect('delete-event', close)
+    window.connect('focus-out-event', release)
+    for signal in ('key-press-event', 'key-release-event'):
+        window.connect(signal, key)
+    canvas.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_PRESS_MASK |
+                      Gdk.EventMask.BUTTON_RELEASE_MASK | Gdk.EventMask.SCROLL_MASK)
+    for signal in ('motion-notify-event', 'button-press-event', 'button-release-event', 'scroll-event'):
+        canvas.connect(signal, mouse)
+    canvas.connect('draw', draw)
+    window.show_all()
+    GLib.timeout_add(8, update)
+    Gtk.main()
+    window.destroy()
+    if error:
+        raise error
+    if result != 0:
+        print(f'Form guest status {result}: {desktop.log[-1200:]!r}', file=sys.stderr)
+    return result
+
+
+def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        image = stage(Path(tmp).resolve())
+        with launch(image) as desktop:
+            return viewer(desktop)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
