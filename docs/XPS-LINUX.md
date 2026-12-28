@@ -62,9 +62,9 @@ of the linked image independently. Only the specific proof failures count.
 
 ## Desktop processes in both guests
 
-The normal comparison boots two additional, separate archives on each
-kernel. Both require pixel readback, a successful program exit and a
-single ordered completion record. Neither connects to an existing display.
+The normal comparison boots three separate desktop archives on each
+kernel. Each must read back its own pixels, exit successfully and report
+completion in order. None connects to an existing display.
 
 * **Wayland:** a client and a minimal compositor in separate processes use
   the packaged client/server libraries. The client creates a memfd after
@@ -75,11 +75,26 @@ single ordered completion record. Neither connects to an existing display.
   TCP and GLX disabled. After the server signals readiness, a libxcb client
   creates a window, paints two rectangles and checks all 768 pixels of the
   32×24 window. The tester supplies public US keyboard definitions only.
+* **GTK3 on X11:** a [GTK client](../scripts/xps/desktop_gtk.c) shows a
+  window, invokes a button action and checks the signals and all 2,048
+  pixels both before and after the change. This checks widget dispatch,
+  not a physical click. The paired guests take identical **plain** newc
+  bytes. The observed 137-entry, 61,354,496-byte input needed no dummy
+  entries or file padding. [Archive.form](../scripts/kernel/Archive.form)
+  page-aligns the in-memory data of regular files of at least 128 KiB
+  when the bounded allocation can accommodate the gaps. It keeps the
+  packed layout if the slack would take the allocation over its limit.
 
 These are software renderers, not evidence of accelerated display output,
 a full desktop session, working input hardware or general compatibility.
 Building these guests requires Clang and Arch packages `wayland`, `pixman`,
-`libxcb`, `xorg-server-xvfb`, `xorg-xkbcomp` and `xkeyboard-config`.
+`libxcb`, `xorg-server-xvfb`, `xorg-xkbcomp` and `xkeyboard-config`. GTK also
+uses `gtk3`, `pkgconf`, `noto-fonts` and ICU 78 including `icupkg` and `genrb`.
+The [guest packager](../scripts/xps/gtk_locale.py) retains an explicitly
+checked 85-resource English data set, not every installed locale. It
+checks the source, inventory, package bytes, SONAME and exported data.
+A distribution update can require review. No guest library is loaded by
+the packager, and it does not rewrite the host's ICU data.
 
 ## Reproduce without a host reboot
 
@@ -140,7 +155,7 @@ identical between the pair. Only `/vmlinuz-linux` changes. The second GPT
 partition stays empty. The entry selects `/init`, not a physical root. This
 checks the handoff, not support for every Linux command-line option.
 
-The main RAM disk is a fresh newc archive compressed with the packaged
+Except for the plain GTK carrier, the main RAM disk is fresh newc compressed with the packaged
 `zstd` tool in a single, checksummed, dictionary-free frame. The report
 records both digests and sizes. The Form loader checks the carrier first,
 then bounds the window, block lengths, entropy tables and match history.
@@ -508,17 +523,33 @@ python3 -B scripts/xps/test_volume_root.py
 
 This is the initramfs path, not the direct-disk boot above. It uses the
 normal checked kernel and a single regular [guest /init](../scripts/xps/volume_root.c)
-owned by UID 0. Set the boot entry’s `options` to exactly
-`root=UUID=<filesystem-uuid> rootfstype=btrfs rw`. Use the nonzero,
+owned by UID 0. The two accepted test entries have these exact `options`:
+
+```text
+root=UUID=<filesystem-uuid> rootfstype=btrfs rw
+root=UUID=<filesystem-uuid> rootfstype=btrfs rootflags=subvol=@ rw
+```
+
+Use the nonzero,
 hyphenated filesystem UUID, not a partition identifier. Hex digits may be
 upper or lower case. The boot manager prepends `initrd=\initramfs-linux.img`
 and one space for the external initramfs. Do not repeat that token in
 `options`. The [request parser](../scripts/kernel/CowLoad.form) requires
-the resulting 94 bytes before the NUL, including that exact prefix.
+94 or 113 bytes respectively before the NUL, including that exact prefix.
 The [kernel](../scripts/kernel/CowCommit.form) checks
 both halves against the validated superblocks on the designated second
 NVMe namespace. An explicit request cannot fall back to a RAM root or to
 the two-bank format. Namespace 1 stays a snapshot.
+
+The [named case](../scripts/xps/cow_subvolume.py) requires an exact
+non-default `@` child (tree 256), not an alias for the top-level tree 5.
+The root tree has 15 items. Form checks both root references and the
+parent's directory item and index. Only the root, extent, selected file
+and free-space trees move; the parent item and both copies of its leaf
+must stay byte-identical. The selector is part of the [checked request](../scripts/kernel/RootChoice.form),
+not something inferred from whichever tree is present. Omitting the
+selector on this medium or asking for it on the default-only medium
+must fail before running `/init`.
 
 The [small Btrfs volume](#linux-readable-btrfs-volume) supplies the children
 of `/` instead of an additional mount at `/persist`. The archive supplies
@@ -528,7 +559,8 @@ refused, but a name like `/tmpfile` is a root child. File operations still
 use the in-memory tree. A successful `fsync` on the test file commits the
 bounded snapshot. The limits include 32 entries, one 16 KiB metadata leaf,
 2 MiB of non-inline data and 2,047 bytes per relative path. This is not a
-general Btrfs driver, a writable `@` subvolume or a long-running login boot.
+general Btrfs driver: arbitrary installed subvolumes, snapshots, compressed
+writes and a long-running login boot are outside this profile.
 
 The guest checks mount identity, capacity and cross-filesystem rename
 refusals. It reverses a fresh marker from the disk, writes the answer
@@ -540,7 +572,9 @@ An independent Linux guest checks the filesystem and reads the exact
 inventory. A cold Form boot must read the reply, lose the volatile file
 and leave every disk byte unchanged. Bad options, mismatched UUID halves,
 wrong media, archive overlays and reserved names must fail before `/init`
-without changing the disk.
+without changing the disk. The named test also checks CRC-repaired
+parent and reference corruption. Linux runs `btrfs check --readonly` and
+mounts tree 5 and `@` separately, read-only, inside a disposable VM.
 
 ## Persistence on a disposable second namespace
 
@@ -857,8 +891,8 @@ arbitrary node generated. This avoids repeating all five fields in the
 the proof job size limit or dropping a proof.
 
 The [loaded-image proof](../scripts/kernel/machine/BindLoaded.form) checks
-all 5,120 read-only bytes in this build. After a 51-byte prefix it splits
-the remaining 5,069 bytes into adjacent ranges of 2,534 and 2,535 bytes.
+all 5,160 read-only bytes in this build. After a 51-byte prefix it splits
+the remaining 5,109 bytes into adjacent ranges of 2,554 and 2,555 bytes.
 The [instruction grammar](../scripts/kernel/access/Grammar.awk) names the
 suffix at adjacent calls within a page so that its remaining instruction
 count can be checked separately. Form still checks the complete quoted
@@ -874,9 +908,9 @@ checks the 23 short byte names against explicit byte constants. Changing
 a name’s value must fail even if a generated cell happens not to use it.
 Splitting the checks is not permission to omit a law.
 [Plain proof panels](../scripts/kernel/machine/BindPublish.form) prefer
-an early cut at a charged boundary only after 128 rows, except for
-the special first panel. This reduces fragmentation without changing
-the 144-row or 320-panel limits or the byte limits for either proof.
+a charged boundary at 141–144 rows, except for the special first panel.
+The build fits exactly 320 panels and 320 physical sectors without
+raising the 144-row panel limit or the byte limits for either proof.
 
 Before exiting boot services, the loader checks both allocations against
 that attempt's UEFI 2.11 x64 memory map. The 3 MiB supervisor window

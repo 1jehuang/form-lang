@@ -1,5 +1,6 @@
 """Desktop process fixtures, strictly for anonymous newc archives in the two guests."""
 from pathlib import Path
+import subprocess
 
 if __package__:
     from . import arch_userspace as arch
@@ -19,7 +20,8 @@ def _client(work, name, flags, *extra):
         HERE / ('desktop_' + name + '.c'), *flags, '-o', guest)
     guest.chmod(0o600)
     deps = arch._dependencies(run(work, 'readelf', '-Wld', guest).decode('ascii'))
-    files = arch._files(('/bin/sh', '/usr/bin/sleep', *extra, *deps))
+    files = arch._files(('/bin/sh', '/usr/bin/sleep', *extra, *deps),
+                        gtk_work=work if name == 'gtk' else None)
     files['/desktop'] = guest.read_bytes()
     return files
 
@@ -83,3 +85,38 @@ def x11(work):
     files = _client(work, 'xcb', ('-lxcb',), '/usr/bin/Xvfb', '/usr/bin/xkbcomp')
     return {'/init': _X_INIT, '/root': None, '/tmp': None,
             '/var/lib/xkb': None, **files, **_keyboard()}
+
+
+GTK = b'GTK3 display=:17 clicked=1 changed=1 64x32 initial=2048 updated=2048 ok'
+
+
+def _font():
+    path = Path('/usr/share/fonts/noto/NotoSans-Regular.ttf')
+    if (path.resolve(strict=True) != path or not path.is_file() or
+            not 0 < path.stat().st_size <= 1 << 20 or
+            arch._run('/usr/bin/pacman', '-Qqo', str(path)) != 'noto-fonts\n'):
+        raise ValueError('expected packaged Noto Sans')
+    for part in (path, *path.parents):
+        info = part.lstat()
+        if info.st_uid or info.st_mode & 0o022:
+            raise ValueError('untrusted font file')
+    config = (b'<?xml version="1.0"?><fontconfig><dir>/usr/share/fonts/noto</dir>'
+              b'<cachedir>/tmp/fonts</cachedir></fontconfig>')
+    return {str(path): path.read_bytes(), '/etc/fonts/fonts.conf': config}
+
+
+def gtk(work):
+    try:
+        return _gtk_files(work)
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
+        raise RuntimeError('GTK guest requires gtk3, pkgconf, icu 78, noto-fonts, '
+                           'xorg-server-xvfb, xorg-xkbcomp and xkeyboard-config: '
+                           f'{exc}') from exc
+
+
+def _gtk_files(work):
+    flags = run(work, 'pkg-config', '--cflags', '--libs', 'gtk+-3.0').decode('ascii').split()
+    files = _client(work, 'gtk', flags, '/usr/bin/Xvfb', '/usr/bin/xkbcomp')
+    env = b' LC_ALL=C GDK_BACKEND=x11 GDK_SCALE=1 DISPLAY=:17 FONTCONFIG_FILE=/etc/fonts/fonts.conf'
+    return {'/init': _X_INIT.replace(b' LC_ALL=C', env), '/root': None, '/tmp': None,
+            '/var/lib/xkb': None, **files, **_keyboard(), **_font()}

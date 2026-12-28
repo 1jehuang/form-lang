@@ -58,6 +58,12 @@ def _leaf(image, fsid, owner, address, generation):
 
 def inspect(image: bytes, *, split=False) -> Snapshot:
     """Use the alternate super only for observing a deliberately torn write."""
+    return _inspect(image, split=split, at=False)
+
+
+def _inspect(image, *, split, at):
+    owners = ((1, 2, 256, 10, 5) if at else _MOVED) + _KEEP
+    count = 15 if at else 12
     if type(image) is not bytes or len(image) != SIZE or image[:PAGE] != ANCHOR:
         raise ValueError('expected a designated Btrfs test namespace')
     primary = _super(image, PRIMARY)
@@ -68,14 +74,14 @@ def inspect(image: bytes, *, split=False) -> Snapshot:
     generation, address = unpack_from('<QQ', alternate, 72)
     root = _leaf(image, fsid, 1, address, generation)
     slots = {1: address}
-    if unpack_from('<I', root, 96)[0] != 12:
+    if unpack_from('<I', root, 96)[0] != count:
         raise ValueError('unexpected Btrfs root item count')
-    for i in range(12):
+    for i in range(count):
         owner, kind, key, pos, length = unpack_from('<QBQII', root, 101 + 25*i)
         if kind != 132:
             continue
-        if (owner in slots or owner not in _MOVED + _KEEP or key != 0 or length != 439
-                or pos < 12 * 25 or pos + length > LEAF - 101):
+        if (owner in slots or owner not in owners or key != 0 or length != 439
+                or pos < count * 25 or pos + length > LEAF - 101):
             raise ValueError('invalid Btrfs root item')
         epoch, leaf = unpack_from('<Q8xQ', root, 101 + pos + 160)
         # mkfs can reuse an older leaf (e.g. FS at epoch 6 under root 9).
@@ -84,9 +90,9 @@ def inspect(image: bytes, *, split=False) -> Snapshot:
             raise ValueError('unexpected Btrfs generation')
         _leaf(image, fsid, owner, leaf, epoch)
         slots[owner] = leaf
-    if set(slots) != set(_MOVED + _KEEP) or len(set(slots.values())) != len(slots):
+    if set(slots) != set(owners) or len(set(slots.values())) != len(slots):
         raise ValueError('unexpected Btrfs root set')
-    return Snapshot(fsid, generation, tuple(slots[k] for k in _MOVED + _KEEP))
+    return Snapshot(fsid, generation, tuple(slots[k] for k in owners))
 
 
 def _edits(before, after, allowed):

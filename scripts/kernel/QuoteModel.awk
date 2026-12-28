@@ -131,6 +131,11 @@ function bind(k,op,tag,owner,ord,   key,w) {
         key=owner SUBSEP ord
         if (!remaining) {
             if (!(key in program)) die("missing or repeated work row")
+            # Keep the kernel's paging witnesses local. Start a fresh unit
+            # at a source row before the first masks window, so changes to
+            # the archive loader don't re-cut all later pages. This is only
+            # a grouping decision: no site, byte or row is consumed here.
+            if (owner=="stackVector" && ord==12) restart[k]=1
             w=program[key]; delete program[key]
             prefix[k]=startOp[w]; suffix[k]=endOp[w]
             remaining=length(w); current=key; selected=w
@@ -192,7 +197,7 @@ function page(   i,s,n,h,text,plan,p,t,r,a,c,ctx,link,proof,fields,law) {
           "theorem imProtect" n ctx "SyText " link " := syFrom " link " (szFrom " link " (imRun" n " b l r))\n" \
           "theorem imDirect" n " : SgDirect " h " " p " := sgDirect " h " " p " imMatch" n "\n" \
           "theorem imVisible" n " : SgVisible " h " " p " := sgVisible " h " " p " imDirect" n "\n"
-    if (!file || size+length(proof)>98000) {
+    if (!file || restart[n] || size+length(proof)>98000) {
         closeUnit(); first=n
         file="BoundPage" n ".form"; size=0; print "import BoundDigits" > file
         print file > "pages"
@@ -237,7 +242,7 @@ FILENAME!="-" {
         section=section $i
         if (++width==bytes[row+0]) {
             width=0; site[++used]=rec[row+0]; row++
-            if ((used>=32 || length(section)>=300) && edge[row-1]) page()
+            if ((used>=32 || length(section)>=300 || restart[row]) && edge[row-1]) page()
         }
     }
 }

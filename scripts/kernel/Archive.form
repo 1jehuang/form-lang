@@ -470,6 +470,15 @@ local total base slots f limit p ok n len name stop data next x kind links out p
 if size >= 1073741824 goto bad
 total = size + 262256
 if total > 1073741824 goto bad
+# Each aligned payload consumes >= 131072 disjoint input bytes, so
+# sum of gaps <= 4095 * floor(size / 131072) <= size >> 5.
+# Keep the packed layout when the extra space cannot fit.
+if size < 131072 goto allocate
+x = size >> 5
+x = total + x
+if x > 1073741824 goto allocate
+total = x
+allocate:
 x = total + 0x200080
 base = call kAlloc x
 if base == 0 goto bad
@@ -576,7 +585,7 @@ slot = call archiveSlot base slots path
 x = load64 slot
 if x != 0 goto bad
 entries = entries + 1
-if kind == 32768 goto file
+if kind == 32768 goto regular
 if kind == 40960 goto symbolic
 if len != 0 goto bad
 if kind == 16384 goto marker
@@ -591,6 +600,15 @@ x = x * 32
 rec = base + 262224
 rec = rec - x
 goto publish
+regular:
+if len < 131072 goto file
+# Only the padded layout has total greater than the packed extent.
+x = limit - ptr
+x = x + 262256
+if total == x goto file
+out = out + 4095
+out = out & 0xfffffffffffff000
+goto file
 symbolic:
 if links != 1 goto bad
 file:

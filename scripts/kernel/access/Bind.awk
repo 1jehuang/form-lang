@@ -56,8 +56,8 @@ BEGIN {
     extra("Bridge","installedHandoff","@EfStarted v2 * [ @WdInstalled v3 * [ @WkBegan v4 * ] ] ] ]")
     jobs[++roots]="Syntax"; syntax=roots
     jobs[++roots]="Atlas"; atlas=roots
-    receipts=7; unit[1]=0; unit[2]=402; unit[3]=5209; unit[4]=5643; unit[5]=6109; unit[6]=101559; unit[7]=102020
-    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5209]="DjMasks"; ticket[5643]="WzCall"; ticket[6109]="DjPolicy"; ticket[101559]="WzRam"; ticket[102020]="WzTail"
+    receipts=7; unit[1]=0; unit[2]=402; unit[3]=5254; unit[4]=5688; unit[5]=6154; unit[6]=101604; unit[7]=102065
+    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5254]="DjMasks"; ticket[5688]="WzCall"; ticket[6154]="DjPolicy"; ticket[101604]="WzRam"; ticket[102065]="WzTail"
     for (i=1;i<=receipts;i++) jobs[++roots]="Receipt" unit[i]
     jobs[++roots]="Shore"; shore=roots
     jobs[++roots]="Jade"; jade=roots
@@ -98,8 +98,8 @@ BEGIN {
     argument("Zinc","ziLaw","@ZiLaw")
     argument("Zenith","zeLaw","@ZeLaw")
     jobs[++roots]="Zen"
-    windows=6; site[1]=402; site[2]=862; site[3]=5643; site[4]=6109; site[5]=7497; site[6]=7971
-    label[402]="FlRaw"; label[862]="EwBoot"; label[5643]="FlWalk"; label[6109]="FlFill"; label[7497]="TpPages"; label[7971]="BnOk"
+    windows=6; site[1]=402; site[2]=862; site[3]=5688; site[4]=6154; site[5]=7542; site[6]=8016
+    label[402]="FlRaw"; label[862]="EwBoot"; label[5688]="FlWalk"; label[6154]="FlFill"; label[7542]="TpPages"; label[8016]="BnOk"
 }
 function fail(why) {
     failed=1

@@ -479,7 +479,7 @@ prove ModelLapPast myFalse
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
-contract=54bae0604f4bcc24f7ee74a489ad64e4fe8c67886e7675adbf4faca8fa4da947
+contract=54d958f5b72e5fd24630f4cb9bd11ce0279801c1e35bdf532ac30db17eaf8a91
 profile=$(awk '$2=="src/BanksProfile.form" {print $1}' snapshot.sha256)
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
 [[ $profile =~ ^[0-9a-f]{64}$ && ${#modules[@]} == 48 ]] || fail 'bad profile'

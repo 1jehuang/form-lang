@@ -243,7 +243,7 @@ printf 'Form: loaded supervisor, RAM fetch histories and live userOk byte protec
 # Generated only from the ELF that supplied the authenticated text. No
 # other ELF profile is silently accepted by this fixed-address proof.
 awk -f "$here/ElfExtent.awk" units BoundSize*.form > ElfExtent.form
-od -An -v -tx1 -N 528472 "$elf" | awk -f "$here/ElfPayload.awk" > ElfPayload.form
+od -An -v -tx1 -N 532568 "$elf" | awk -f "$here/ElfPayload.awk" > ElfPayload.form
 # The same first-block and aggregate port types are used by all three
 # proof units. Do not pass independently chosen contents or an opaque
 # length across this cut. The extra input at slot zero is the real Entry
@@ -343,13 +343,13 @@ require_terms Draw.form "${draw_terms[@]}"
 wash_terms=(zzJump zzRaw zzByte zzPlus zkCode zaCode ukCode szCommit szFilled wzView installedWash)
 awk -v root=wash -v required="${wash_terms[*]}" -f "$here/Cut.awk" > Wash.form
 require_terms Wash.form "${wash_terms[@]}"
-spring_terms=(szErased xqErase xqBranch xqFormula xqMatch xqInitial xqResult wsShow zoClear wsReadback jn5961 jn834 jnAlloc jnTake jnWhole xqSupply installedSpring)
+spring_terms=(szErased xqErase xqBranch xqFormula xqMatch xqInitial xqResult wsShow zoClear wsReadback jn6006 jn834 jnAlloc jnTake jnWhole xqSupply installedSpring)
 awk -v root=spring -v required="${spring_terms[*]}" -f "$here/Cut.awk" > Spring.form
 require_terms Spring.form "${spring_terms[@]}"
-bend_terms=(xrCode xlCode xcCode bhFit101928 bhFit102012 beView installedBend)
+bend_terms=(xrCode xlCode xcCode bhFit101973 bhFit102057 beView installedBend)
 awk -v root=bend -v required="${bend_terms[*]}" -f "$here/Cut.awk" > Bend.form
 require_terms Bend.form "${bend_terms[@]}"
-brook_terms=(xhCode xtCode bhFit102129 bhFit102168 bhFit102198 bhFit102202 bgView installedBrook)
+brook_terms=(xhCode xtCode bhFit102174 bhFit102213 bhFit102243 bhFit102247 bgView installedBrook)
 awk -v root=brook -v required="${brook_terms[*]}" -f "$here/Cut.awk" > Brook.form
 require_terms Brook.form "${brook_terms[@]}"
 bay_terms=(bcFrame bcChain bcFull bhDebit bhCheck bhTriple bhFetch bhWrite bhSend bhGrow bhReject bhReuse bhFall bhStart bhAnswer bhFront bhTail bhLaw bySupply
@@ -360,7 +360,7 @@ wave_terms=(szDevice bhRooms wvCase wvEnough wvAdmit wvReal wvLo wvRoom wvPool w
 awk -v root=wave -v required="${wave_terms[*]}" -f "$here/Cut.awk" > Wave.form
 require_terms Wave.form "${wave_terms[@]}"
 receipts=()
-for id in 0 402 5209 5643 6109 101559 102020; do
+for id in 0 402 5254 5688 6154 101604 102065; do
     awk -v root=receipt -v id="$id" -v required="imBlock$id djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
     require_terms "Receipt$id.form" "imBlock$id" "djPort$id"
     receipts+=("Receipt$id.shape")
@@ -510,7 +510,7 @@ check_chunk() {
         names=("vrBlock$id" "imBlock$id" "imPort$id" "imDone$id")
         if [[ $id == 0 ]]; then
             names+=(guNext guChain guEntry guPage guFirstPage guFirstBlock guFirst rzMaterial)
-        elif [[ $id == 402 || $id == 862 || $id == 5643 || $id == 6109 || $id == 7497 || $id == 7971 ]]; then
+        elif [[ $id == 402 || $id == 862 || $id == 5688 || $id == 6154 || $id == 7542 || $id == 8016 ]]; then
             names+=("ewPort$id")
         fi
         for unit in "${controls[@]:1}"; do

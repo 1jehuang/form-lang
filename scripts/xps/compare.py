@@ -585,18 +585,21 @@ def _observer(work, pkg, name):
 def rendering(data, signature):
     """The caller must have read its pixels before reporting a successful exit."""
     lines = normalize(data).split(b'\n')
-    records = [line for line in lines if line.startswith((b'WAYLAND', b'X11', b'DESKTOP',
-                                                        b'FORM CONTROL DONE'))]
+    prefixes = (b'WAYLAND', b'X11', b'DESKTOP', b'FORM CONTROL DONE')
+    if signature == desktop.GTK:
+        prefixes += (b'GTK',)
+    records = [line for line in lines if line.startswith(prefixes)]
     expected = [signature, b'DESKTOP status=0', b'FORM CONTROL DONE']
     if records != expected or b'\n'.join(expected) + b'\n' not in normalize(data):
         raise ValueError(f'incomplete desktop observation: {records!r}')
-    return {'pixels': 2048 if signature == desktop.WAYLAND else 768,
-            'receipt': signature.decode('ascii')}
+    pixels = {desktop.WAYLAND: 2048, desktop.X11: 768, desktop.GTK: 2 * 64 * 32}
+    return {'pixels': pixels[signature], 'receipt': signature.decode('ascii')}
 
 
 DESKTOP = {
     'wayland': (desktop.wayland, desktop.WAYLAND),
     'x11': (desktop.x11, desktop.X11),
+    'gtk': (desktop.gtk, desktop.GTK),
 }
 
 
@@ -622,6 +625,9 @@ def _inputs(work, pkg):
 def carrier(name, files, work):
     archive = (linux_control.newc(files, groups=hard_init.GROUPS) if name == 'hardlinks'
                else linux_control.newc(files))
+    if name == 'gtk':
+        # Both boot paths validate plain newc when expanded is None.
+        return archive, None
     if name == 'arch':
         return linux_control.early_frame(work, archive)
     return linux_control.zstd(work, archive), archive
@@ -657,6 +663,8 @@ def check(work, pkg):
                 (name == 'arch' and (want['release'] != host or want['uid'] != 0))):
             raise RuntimeError(f'Linux control failed: {name} {want}')
         status, out, err, log = efi_guest.boot(work, loader, flat, initrd, expanded=archive)
+        if archive is None:
+            archive = initrd  # Plain carrier is itself the newc evidence.
         result = dict(initrd_sha256=efi_kernel.digest(initrd), initrd_bytes=len(initrd),
                       newc_sha256=efi_kernel.digest(archive), newc_bytes=len(archive),
                       linux=want, form_exit=status)
@@ -704,7 +712,7 @@ def check(work, pkg):
         if efi_kernel.digest(path.read_bytes()) != fingerprints[path.name]:
             raise RuntimeError(f'changed during comparison: {path.name}')
     return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
-                boot='OVMF, systemd-boot, Type #1, Zstandard newc (+ early cpio for Arch), direct Btrfs, one TCG vCPU',
+                boot='OVMF, systemd-boot, Type #1, Zstandard newc (+ early cpio for Arch), plain newc for GTK, direct Btrfs, one TCG vCPU',
                 images=fingerprints, uefi_workbench=uefi, cases=results, incompatibilities=failures,
                 qualification='blocked' if failures else 'guest tests only', **BOUNDARY,
                 untested=['physical EFI and secure boot policy', 'physical NVMe and installed Btrfs root, recovery and writes',

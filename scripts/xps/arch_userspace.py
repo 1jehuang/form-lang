@@ -50,10 +50,15 @@ def _run(*args):
     return subprocess.check_output(args, env={"LC_ALL": "C"}, text=True, timeout=5)
 
 
-def _dependencies(metadata):
+def _dependencies(metadata, *, owner=None):
     for which, directory in re.findall(r"\((RUNPATH|RPATH)\).*?\[(.*?)\]", metadata):
         # Some packaged tools name the same directory used below. No search
         # list, path expansion, or additional host lookup is introduced.
+        # A GTK dependency declares a private directory for optional
+        # plugins. The archive never looks up or includes those plugins.
+        if (owner == '/usr/lib/libtinysparql-3.0.so.0' and
+                (which, directory) == ('RUNPATH', '/usr/lib/tinysparql-3.0')):
+            continue
         if directory != PRIVATE and (which, directory) != ("RUNPATH", "/usr/lib"):
             raise ValueError(directory)
     for interp in re.findall(r"Requesting program interpreter: (.*?)\]", metadata):
@@ -65,22 +70,34 @@ def _dependencies(metadata):
         yield directory + "/" + _name(name)
 
 
-def _files(roots) -> dict[str, bytes]:
+def _files(roots, *, gtk_work=None) -> dict[str, bytes]:
     result = {}
     pending = dict.fromkeys(roots)
     remaining = MAX_BYTES
     while pending:
         guest, _ = pending.popitem()
         path = _host(guest)
-        if len(result) >= MAX_FILES or path.stat().st_size > remaining:
+        english = gtk_work is not None and guest == '/usr/lib/libicudata.so.78'
+        limit = MAX_BYTES if english else remaining
+        if len(result) >= MAX_FILES or path.stat().st_size > limit:
             raise ValueError("Arch guest input exceeds budget")
-        _run("/usr/bin/pacman", "-Qqo", str(path))
+        package = _run("/usr/bin/pacman", "-Qqo", str(path))
         data = path.read_bytes()
+        if english:
+            if package != 'icu\n':
+                raise ValueError('unexpected ICU package owner')
+            if __package__:
+                from . import gtk_locale
+            else:
+                import gtk_locale
+            data = gtk_locale.english(gtk_work, data)
+        if len(data) > remaining:
+            raise ValueError('Arch guest input exceeds budget')
         if not data.startswith(b"\x7fELF\x02\x01"):
             raise ValueError(path)
         result[guest] = data
         remaining -= len(data)
-        for dep in _dependencies(_run("/usr/bin/readelf", "-Wld", str(path))):
+        for dep in _dependencies(_run("/usr/bin/readelf", "-Wld", str(path)), owner=guest if gtk_work is not None else None):
             if dep not in result:
                 pending[dep] = None
     return result

@@ -97,7 +97,7 @@ function emit(unit,from,to,    file,src,line,j,pages,i,p,s,t,a,steps,m,proof,blo
             # These providers also carry large separate entry and branch
             # proofs. Use reduction on their short pages to avoid running
             # out of room for intermediate suffixes in the shared frame.
-            if (unit==0 || unit==6109 || unit==7497 || unit==7971) {
+            if (unit==0 || unit==6154 || unit==7542 || unit==8016) {
                 val="hcOkimText" p
                 print "theorem " val " : HcList imText" p " := decide" > file
             } else val=octets(line,file)

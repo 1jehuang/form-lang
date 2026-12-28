@@ -9,10 +9,10 @@ function want(id,name,k,d) { tag[id]=name; step[id]=k; offset[id]=d }
 BEGIN {
     want(402,"Raw",0,0)
     want(862,"Boot",126,513)
-    want(5643,"Limit",265,985)
-    want(6109,"Fill",0,0)
-    want(7497,"Pages",330,1413)
-    want(7971,"Ok",53,217)
+    want(5688,"Limit",265,985)
+    want(6154,"Fill",0,0)
+    want(7542,"Pages",330,1413)
+    want(8016,"Ok",53,217)
 }
 FILENAME==ARGV[1] {
     if (whole) fail()
@@ -77,8 +77,8 @@ function sizes(what,l,r,    m,v) {
 # Earlier entry and endpoint cuts remain required. Project them out
 # of the larger checked unit claims, never out of a second code tree.
 function prior(id) {
-    if (id==5643) return "(@and_left (PjSection u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) TkSlice) cut5643)"
-    if (id==7497) return "(@and_left (BnPages u7497) (TpWithin u7497 (alLit 0x1d49) (alLit 0x7fab) TpLoop) w7497)"
+    if (id==5688) return "(@and_left (PjSection u5688) (TpWithin u5688 (alLit 0x1638) (alLit 0x6132) TkSlice) cut5688)"
+    if (id==7542) return "(@and_left (BnPages u7542) (TpWithin u7542 (alLit 0x1d76) (alLit 0x806a) TpLoop) w7542)"
     return "w" id
 }
 # Several paths share most of the image. Keep the result type explicit
@@ -95,27 +95,27 @@ function shared(l,r,    m,k,a,b) {
     return k
 }
 function chart(id,    f) {
-    if (id==6109) f="cut6109"
-    else if (id==5643 || id==7497) f=substr(prior(id),1)
+    if (id==6154) f="cut6154"
+    else if (id==5688 || id==7542) f=substr(prior(id),1)
     else fail()
     sub(/@and_left/,"@and_right",f)
-    return "(" f " (slabImage " shared(1,n) ") " (id==7497 ? locate(id,1,n,2) : "outer" id) ")"
+    return "(" f " (slabImage " shared(1,n) ") " (id==7542 ? locate(id,1,n,2) : "outer" id) ")"
 }
 function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
     j=pos[id]
     if (j<l || j>r) fail()
     if (l==r) {
         if (side==2) return "(tpEmpty (slabImage u" id "))"
-        if (id!=7497 && id!=7971) return prior(id)
-        return "(@and_" (side?"right":"left") " (Ew" tag[id] " u" id ") (" (id==7497?"BnIn":"BnEnd") " u" id ") " prior(id) ")"
+        if (id!=7542 && id!=8016) return prior(id)
+        return "(@and_" (side?"right":"left") " (Ew" tag[id] " u" id ") (" (id==7542?"BnIn":"BnEnd") " u" id ") " prior(id) ")"
     }
     m=int((l+r)/2)
-    part=(id==5643 ? "pjTail5908" : "ew" tag[id])
+    part=(id==5688 ? "pjTail5953" : "ew" tag[id])
     mark=step[id]; width=offset[id]
     if (side==2) {part="(slabImage u" id ")";mark=0;width=0}
     else if (side) {
-        if (id==7497) {part="bnRest7843"; mark=337; width=1434}
-        else if (id==7971) {part="bnRest8027"; mark=47; width=194}
+        if (id==7542) {part="bnRest7879"; mark=337; width=1434}
+        else if (id==8016) {part="bnRest8063"; mark=47; width=194}
         else fail()
     }
     k=dim("sites",l,j-1)+mark
@@ -130,7 +130,7 @@ function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
 # limit the size of each native frame. The single tree, slab order and
 # measurements are shared by both applications in Bind.
 function dock(    i,id,image,k,s) {
-    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5209]="DjMasks"; ticket[5643]="WzCall"; ticket[6109]="DjPolicy"; ticket[101559]="WzRam"; ticket[102020]="WzTail"
+    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5254]="DjMasks"; ticket[5688]="WzCall"; ticket[6154]="DjPolicy"; ticket[101604]="WzRam"; ticket[102065]="WzTail"
     print "theorem djLeaf (s : Slab) (a : DjSlice (slabImage s)) (b : DjModes (slabImage s))"
     print "    (c : DjBuild (slabImage s)) (d : DjWrite (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro c d))"
     print "theorem wzLeaf (s : Slab) (z : ZzSlice (slabImage s)) (a : WzBoth (slabImage s)) (b : DjModes (slabImage s))"
@@ -165,7 +165,7 @@ function dock(    i,id,image,k,s) {
 }
 END {
     if (failed) exit 1
-    if (!whole || n!=265) fail()
+    if (!whole || n!=268) fail()
     print "import GlobalPort\nimport " (mode=="dock" ? "WashBook" : "FleetBook") "\nimport ChartNest\nimport WindowLocal\nimport ElfExtent"
     print "theorem ewGrow {k n : Nat} (a b : Slab) (x : SeImage) (span : SlabHas a k n) (j d : N) (h : EwSlice (slabImage b) x (val j) (val d)) (u v : N)"
     print "    (p : Eq Nat (add k (val j)) (val u)) (q : Eq Nat (add n (val d)) (val v)) : EwSlice (slabImage (slabPair a b)) x (val u) (val v) :="
@@ -192,21 +192,21 @@ END {
     for (i=1;i<=n;i++) {
         id=ids[i]
         if (!(id in tag)) continue
-        print "  (w" id " : " (id==862 ? "EwBoot" : id==402 ? "FlRaw" : id==5643 ? "FlWalk" : id==6109 ? "FlFill" : id==7971 ? "BnOk" : "Tp" tag[id]) " u" id ")"
-        if (id!=6109 && id!=402) proof[tag[id]]=locate(id,1,n,0)
+        print "  (w" id " : " (id==862 ? "EwBoot" : id==402 ? "FlRaw" : id==5688 ? "FlWalk" : id==6154 ? "FlFill" : id==8016 ? "BnOk" : "Tp" tag[id]) " u" id ")"
+        if (id!=6154 && id!=402) proof[tag[id]]=locate(id,1,n,0)
     }
     print "  : FlBook " tree(1,n) " :="
     image=shared(1,n)
-    path=locate(402,1,n,2); left=locate(5643,1,n,2); right=locate(6109,1,n,2)
+    path=locate(402,1,n,2); left=locate(5688,1,n,2); right=locate(6154,1,n,2)
     printf "%s",lets
-    print "  let outer5643 := " left ";"
-    print "  let outer6109 := " right ";"
-    print "  let cut5643 := @and_left (TpWalk u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) FlWindow) w5643;"
-    print "  let cut6109 := @and_left (TpFill u6109) (TpWithin u6109 (alLit 0x17dd) (alLit 0x6796) FeSlice) w6109;"
+    print "  let outer5688 := " left ";"
+    print "  let outer6154 := " right ";"
+    print "  let cut5688 := @and_left (TpWalk u5688) (TpWithin u5688 (alLit 0x1638) (alLit 0x6132) FlWindow) w5688;"
+    print "  let cut6154 := @and_left (TpFill u6154) (TpWithin u6154 (alLit 0x180a) (alLit 0x6855) FeSlice) w6154;"
     print "  flJoin " image " (and_intro (and_intro (and_intro " proof["Boot"] "\n    (and_intro " proof["Pages"] "\n      " proof["Ok"] "))\n    " proof["Limit"] ")"
-    print "    (and_intro " locate(7497,1,n,1) "\n      " locate(7971,1,n,1) "))"
-    print "    " chart(5643) "\n    " chart(6109) "\n    " chart(7497)
+    print "    (and_intro " locate(7542,1,n,1) "\n      " locate(8016,1,n,1) "))"
+    print "    " chart(5688) "\n    " chart(6154) "\n    " chart(7542)
     print "    (w402 (slabImage " image ") " path ")"
-    print "    (@and_right (TpWalk u5643) (TpWithin u5643 (alLit 0x160b) (alLit 0x6073) FlWindow) w5643 (slabImage " image ") outer5643)"
-    print "    (@and_right (TpFill u6109) (TpWithin u6109 (alLit 0x17dd) (alLit 0x6796) FeSlice) w6109 (slabImage " image ") outer6109)"
+    print "    (@and_right (TpWalk u5688) (TpWithin u5688 (alLit 0x1638) (alLit 0x6132) FlWindow) w5688 (slabImage " image ") outer5688)"
+    print "    (@and_right (TpFill u6154) (TpWithin u6154 (alLit 0x180a) (alLit 0x6855) FeSlice) w6154 (slabImage " image ") outer6154)"
 }

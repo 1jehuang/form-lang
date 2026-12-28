@@ -467,7 +467,7 @@ buffer guard below.
 
 [`vpRead`](../scripts/kernel/access/PureRead.form) uses RAM and a cursor.
 For this build the fixed [extent](../scripts/kernel/access/PureExtent.form)
-is 120,807 linked sites (514,264 modeled bytes) across [265 units](../scripts/kernel/access/ElfExtent.awk),
+is 121,803 linked sites (518,930 modeled bytes) across [268 units](../scripts/kernel/access/ElfExtent.awk),
 including an initial 477-site region (441 raw instructions
 and padding). It reads prefixes of up to 12 bytes there, and 11 for the
 ordinary [encoding grammar](../scripts/kernel/access/DecodeTree.form).
@@ -478,10 +478,10 @@ input to this decoder. The extent, starting address and grammars **are**
 inputs to the result. The theorem does not characterize arbitrary malformed
 x86, instruction fetch faults, speculative reads, or unmodeled branch targets.
 
-The image inventory counts 1,211 procedures, 4,113 calls, 512,533 translated
-bytes and 1,743 trusted bytes. It has 39,299 effect rows, 292 instruction
-proofs and 556 stack proofs. The expected final machine obligation count
-is 37,192.
+The image inventory counts 1,214 procedures, 4,146 calls, 517,199 translated
+bytes and 1,743 trusted bytes. It has 39,579 effect rows, 292 instruction
+proofs and 559 stack proofs. The expected final machine obligation count
+is 37,477 (including 5,360 stack charges across 320 proof sheets).
 
 The policies protect linked text and hidden bytes. The stock access test
 uses the visible view, the selected root and [current RAM](../scripts/kernel/access/WalkTrace.form),

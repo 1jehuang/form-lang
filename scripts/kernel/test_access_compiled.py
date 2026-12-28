@@ -754,8 +754,8 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
             'MsArgs': (
                 '(And : Prop -> Prop -> Prop) (srLoad : SpMap -> Nat -> Nat -> Nat) (alLit : W64 -> Nat) (eeLow'
                 ' : Nat -> Nat) (two four : Nat)',
-                'And (Eq Nat (srLoad x (alLit 0x1caff8) eight) (alLit 0x10020b)) (Eq Nat (srLoad x (alLit '
-                '0x1cafe8) eight) (eeLow (w two)))'),
+                'And (Eq Nat (srLoad x (alLit 0x1cbff8) eight) (alLit 0x10020b)) (Eq Nat (srLoad x (alLit '
+                '0x1cbfe8) eight) (eeLow (w two)))'),
             'erGate': (
                 '(srStore : SpMap -> Nat -> Nat -> Nat -> SpMap) (add swRight : Nat -> Nat -> Nat) (two four '
                 'six ib10 erWord : Nat)',
@@ -784,8 +784,9 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
             ('Root', 'msrSlot', 'msRoot', (
                 ('w four', 'r four'), ('w four', 'w two'))),
             ('Words', 'msArgs', 'MsArgs', (
-                ('0x1caff8', '0x1caff0'), ('0x10020b', '0x10020c'),
-                ('0x1cafe8', '0x1caff0'), ('w two', 'w four'))),
+                ('0x1cbff8', '0x1cbff0'), ('0x10020b', '0x10020c'),
+                ('0x1cbfe8', '0x1cbff0'), ('w two', 'w four'),
+                ('0x1cbff8', '0x1caff8'), ('0x1cbfe8', '0x1cafe8'))),
             ('Gates', 'msGates', 'erGate', (
                 ('m a two v', 'm a two a'), ('add a six', 'add a four'))),
             ('Cell', 'msTables', 'mtLow', (
@@ -4189,8 +4190,8 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
             ('Places', 'ypAt', 'YkLoad', (
                 ('zero ib70', 'ib70 ib70'), ('zero ib70', 'zero zero'))),
             ('Places', 'ykSites', 'theorem ykSites', (
-                ('ib0d) (seBytes rnOp7887)', 'ib0c) (seBytes rnOp7887)'),
-                ('ib23) (seBytes rfOp7928)', 'ib22) (seBytes rfOp7928)'))),
+                ('ib0d) (seBytes rnOp7923)', 'ib0c) (seBytes rnOp7923)'),
+                ('ib23) (seBytes rfOp7964)', 'ib22) (seBytes rfOp7964)'))),
             ('Here', 'ykMove', 'theorem ykMove', (
                 ('x y P e p', 'y x P e p'),)),
             ('Here', 'ykAt', 'theorem ykAt', (
@@ -6265,9 +6266,10 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
             ('QuayBlocks', 'qaFirst', 'qzZone', '(alLit : W64 -> Nat) (qzBetween : Nat -> Nat -> Nat -> Bit) '
              '(leb : Nat -> Nat -> Bit) (orB : Bit -> Bit -> Bit)',
              'orB (leb pc (alLit 0x34d)) (orB (qzBetween (alLit 0x3dd) (alLit 0x3e0) pc) '
-             '(orB (qzBetween (alLit 0x15c9) (alLit 0x1f6e) pc) (qzBetween (alLit 0x18d4e) (alLit 0x18f5c) pc)))',
+             '(orB (qzBetween (alLit 0x15f6) (alLit 0x1f9b) pc) (qzBetween (alLit 0x18d7b) (alLit 0x18f89) pc)))',
              [(hex(edge), hex(edge + delta)) for edge, delta in (
-                 (0x34d, -1), (0x3dd, 1), (0x3e0, -1), (0x15c9, 1), (0x1f6e, -1), (0x18d4e, 1), (0x18f5c, -1))]),
+                 (0x34d, -1), (0x3dd, 1), (0x3e0, -1), (0x15f6, 1), (0x1f9b, -1), (0x18d7b, 1), (0x18f89, -1))] + [
+                 ('0x15f6', '0x15c9'), ('0x1f9b', '0x1f6e'), ('0x18d7b', '0x18d4e'), ('0x18f89', '0x18f5c')]),
         ):
             for old, new in changes:
                 with self.subTest(proof=proof, owner=owner, site=old):
@@ -6415,12 +6417,14 @@ theorem ybOff (h t f : Nat) : Eq Nat (bcOff h t f) (pick Nat (phNe h zero) zero
         (self.work / 'ElfPayload.form').touch()
         # Check the other end of that page as well. The former distance
         # to the user floor is one page too long for this linked image.
-        self.pair('OvenPage', 'oxPage', 'theorem owFetch',
-                  '(alBits 0x282000)', '(alBits 0x283000)', reject='owFetch')
-        for old in ('0x976', '0x7ed', '0x92d', '0x7a4'):
+        for distance in ('0x282000', '0x283000'):
+            with self.subTest(distance=distance):
+                self.pair('OvenPage', 'oxPage', 'theorem owFetch',
+                          '(alBits 0x281000)', f'(alBits {distance})', reject='owFetch')
+        for old in ('0x976', '0x7ed', '0x92d', '0x7a4', '0x71c'):
             with self.subTest(old=old):
                 self.pair('OvenReach', 'oxReach', 'theorem oxReach',
-                          '(alBits 0x71c)', f'(alBits {old})')
+                          '(alBits 0x4e2)', f'(alBits {old})')
 
     def test_brook_seam(self):
         # A lookup beginning on the next slab must resolve to the immediate
@@ -6441,48 +6445,55 @@ theorem seamTarget (i : SeImage) (s t : SeSite) (x : SeImage) (k a b : Nat)
     def test_brook_edges(self):
         # Observe the displacement byte directly, not by normalizing a linked image.
         for slab, prefix, sites in (
-            ('Page', 'xr', [(101892, '4d'), (101900, '2b'), (101908, '09')]),
-            ('Link', 'xl', [(101924, '17'), (101927, '56'), (101935, '09')]),
-            ('Check', 'xc', [(101961, '04'), (101965, '26'), (101969, '0f'), (101977, 'e9'),
-                             (101981, 'd2'), (101985, 'c1'), (101997, '8c'), (102007, '64'),
-                             (102011, '69'), (102016, '3f')]),
+            ('Page', 'xr', [(101937, '4d'), (101945, '2b'), (101953, '09')]),
+            ('Link', 'xl', [(101969, '17'), (101972, '56'), (101980, '09')]),
+            ('Check', 'xc', [(102006, '04'), (102010, '26'), (102014, '0f'), (102022, 'e9'),
+                             (102026, 'd2'), (102030, 'c1'), (102042, '8c'), (102052, '64'),
+                             (102056, '69'), (102061, '3f')]),
             # Check call, reject PC, fallback, cycle, link call and bad link.
-            ('Take', 'xh', [(102128, '19'), (102133, '20'), (102137, 'fd'), (102147, '7f'),
-                            (102154, 'c8'), (102167, '17'), (102172, '7f')]),
+            ('Take', 'xh', [(102173, '19'), (102178, '20'), (102182, 'fd'), (102192, '7f'),
+                            (102199, 'c8'), (102212, '17'), (102217, '7f')]),
             # Commit, exhausted cursor, zero and low allocator calls.
-            ('Tail', 'xt', [(102179, '40'), (102183, '49'), (102197, 'a1'), (102201, 'a9')]),
+            ('Tail', 'xt', [(102224, '40'), (102228, '49'), (102242, 'e2'), (102246, 'a9')]),
         ):
             for site, byte in sites:
                 with self.subTest(site=site):
                     owner = f'{prefix}Op{site}'
                     proof = f'ybEdge{site}'
                     value = f'(gfTail (seBytes {owner}))'
-                    if site in (101961, 101965, 101969, 101977, 101981, 101985, 101997,
-                                102133, 102137, 102154):  # two-byte near Jcc opcode
+                    if site in (102006, 102010, 102014, 102022, 102026, 102030, 102042,
+                                102178, 102182, 102199):  # two-byte near Jcc opcode
                         value = f'(gfTail {value})'
+                    prior = '(fun (a b : Nat) => eq_refl ibe2) iba1 ib5f' if site == 102242 else f'eq_refl ib{byte}'
                     (self.work / 'YbEdge.form').write_text(
                         f'import Brook{slab}Text\nimport GlobalFetch\n\n'
-                        f'theorem {proof} : Eq Nat (gfHead {value}) ib{byte} := eq_refl ib{byte}\n')
-                    if site in (102197, 102201):
-                        high = 'ib5f' if site == 102197 else 'ibbd'
+                        f'theorem {proof} : Eq Nat (gfHead {value}) ib{byte} := {prior}\n')
+                    if site in (102242, 102246):
+                        high = 'ib5e' if site == 102242 else 'ibbd'
                         self.pair('YbEdge', proof, owner,
                                   f'se_C ib30 ib{byte} {high} ibf9 ibff so_C me_c '
                                   '(refl SoOp so_C) (refl MeTag me_c)',
                                   f'seRaw me_c (cons ibe8 (cons ib02 (cons {high} '
                                   '(cons ibf9 (cons ibff nil)))))')
+                        if site == 102242:
+                            self.pair('YbEdge', proof, owner,
+                                      'se_C ib30 ibe2 ib5e ibf9 ibff so_C me_c '
+                                      '(refl SoOp so_C) (refl MeTag me_c)',
+                                      'seRaw me_c (cons ibe8 (cons iba1 (cons ib5f '
+                                      '(cons ibf9 (cons ibff nil)))))')
                     else:
                         self.pair('YbEdge', proof, owner, 'ib' + byte, 'ib02')
 
     def test_brook_fields(self):
         for slab, prefix, site, old, new in (
-            ('Check', 'xc', 101947, 'ib08', 'ib10'),  # head
-            ('Check', 'xc', 101950, 'ib10', 'ib08'),  # cursor
-            ('Check', 'xc', 101953, 'ib18', 'ib10'),  # limit
-            ('Check', 'xc', 101956, 'ib20', 'ib18'),  # free
-            ('Take', 'xh', 102122, 'ib30', 'ib20'),  # frame
-            ('Take', 'xh', 102175, 'ib08', 'ib10'),  # publish next
-            ('Tail', 'xt', 102178, 'ib20', 'ib18'),  # debit free
-            ('Tail', 'xt', 102194, 'ib10', 'ib08'),  # advance cursor
+            ('Check', 'xc', 101992, 'ib08', 'ib10'),  # head
+            ('Check', 'xc', 101995, 'ib10', 'ib08'),  # cursor
+            ('Check', 'xc', 101998, 'ib18', 'ib10'),  # limit
+            ('Check', 'xc', 102001, 'ib20', 'ib18'),  # free
+            ('Take', 'xh', 102167, 'ib30', 'ib20'),  # frame
+            ('Take', 'xh', 102220, 'ib08', 'ib10'),  # publish next
+            ('Tail', 'xt', 102223, 'ib20', 'ib18'),  # debit free
+            ('Tail', 'xt', 102239, 'ib10', 'ib08'),  # advance cursor
         ):
             with self.subTest(site=site):
                 self.pair('Brook' + slab + 'Sites', f'{prefix}Field{site}',
@@ -6516,6 +6527,8 @@ theorem xwReady : Eq Bit (wsReady xwEmpty) yes := eq_refl yes
 theorem xwWitness : xrOut xwEmpty yes yes :=
   @and_intro (Eq Bit yes yes) (Eq Nat zero zero) (eq_refl yes) (eq_refl zero)
 theorem xwRip : Eq Nat (gfHead (gfTail (gfTail (gfTail (seBytes zaOp796))))) ib41 := eq_refl ib41
+theorem xwRipHigh : Eq Nat (gfHead (gfTail (gfTail (gfTail (gfTail (seBytes zaOp796)))))) ibb4 :=
+  (fun (prior : Nat) => eq_refl ibb4) iba4
 theorem xwRefill (s : SpStep) (ip : SpMap) (d : Nat) (w : SpMap) (c : SpConfig)
     (h : WvBad s ip d w c) (Q : Prop)
     (k : forall (y e : Nat) (l : NList) (r m : SpMap), DfAllowed y e -> DmMode e ->
@@ -6583,9 +6596,12 @@ theorem xwkAlloc (lit : W64 -> Av) (ret : Av -> Av)
         for module, proof, owner, old, new in (
             # The raw LEA changes just byte 3 of the observed encoding.
             ('XwControls', 'xwRip', 'zaOp796',
-             'se_P ib30 ib41 iba4 ib0c ib00 so_P me_e (refl SoOp so_P) (refl MeTag me_e)',
-             'seRaw me_e (cons ib48 (cons ib8d (cons ib05 (cons ib42 (cons iba4 (cons ib0c (cons ib00 nil)))))))'),
+             'se_P ib30 ib41 ibb4 ib0c ib00 so_P me_e (refl SoOp so_P) (refl MeTag me_e)',
+             'seRaw me_e (cons ib48 (cons ib8d (cons ib05 (cons ib42 (cons ibb4 (cons ib0c (cons ib00 nil)))))))'),
 
+            ('XwControls', 'xwRipHigh', 'zaOp796',
+             'se_P ib30 ib41 ibb4 ib0c ib00 so_P me_e (refl SoOp so_P) (refl MeTag me_e)',
+             'seRaw me_e (cons ib48 (cons ib8d (cons ib05 (cons ib41 (cons iba4 (cons ib0c (cons ib00 nil)))))))'),
             ('XwControls', 'xwGuard', 'SzOpen', 'yes a n', 'yes a a'),
             ('XwControls', 'xwCount', 'szCopy', 'r two', 'r one'),
             ('XwControls', 'xwRep', 'szOp', 'r one', 'r two'),
@@ -6685,9 +6701,9 @@ theorem xdCall (ip : SpMap) (pc dst : Nat) (l : NList) (r m w : SpMap) :
   refl SpConfig (dkInto ip pc dst l r m w)
 ''')
         for module, proof, owner, old, new in (
-            ('DeckMakeSites', 'rdmField5763', 'rdmOp5763', 'ib09', 'ib08'),
-            ('DeckFillSites', 'rdfField6203', 'rdfOp6203', 'ibe8', 'ibe0'),
-            ('DeckFillSites', 'rdfField6205', 'rdfOp6205', 'ibe8', 'ibe0'),
+            ('DeckMakeSites', 'rdmField5808', 'rdmOp5808', 'ib09', 'ib08'),
+            ('DeckFillSites', 'rdfField6248', 'rdfOp6248', 'ibe8', 'ibe0'),
+            ('DeckFillSites', 'rdfField6250', 'rdfOp6250', 'ibe8', 'ibe0'),
             ('DeckRight', 'dkRead', 'afRights', '0x3e', '0x3f'),
             ('DeckRight', 'dkWrite', 'afRights', '0xc', '0xd'),
             ('DeckRight', 'dkKey', 'afKey', '0x9', '0x8'),
@@ -6719,28 +6735,28 @@ theorem xdCall (ip : SpMap) (pc dst : Nat) (l : NList) (r m w : SpMap) :
 
     def test_flight_fields(self):
         for site, old, new in (
-            (5982, 'ibe8', 'ibe0'),  # root spill
-            (5987, 'ib27', 'ib26'),  # initial shift
-            (5996, 'ibe0', 'ib60'),  # shift count reload
-            (5998, 'ibd8', 'ibd0'),  # shifted value store
-            (6000, 'ibff', 'ibfe'),  # index mask
-            (6004, 'ib08', 'ib04'),  # slot stride
-            (6014, 'ibd0', 'ib60'),  # effective address store
-            (6016, 'ib0c', 'ib0b'),  # leaf test
-            (6021, 'ibc8', 'ibc0'),  # lookup result store
-            (6050, 'ibf0', 'ib60'),  # create argument
-            (6051, 'ib60 ib00', 'ib60 ib01'),  # create == 0
+            (6027, 'ibe8', 'ibe0'),  # root spill
+            (6032, 'ib27', 'ib26'),  # initial shift
+            (6041, 'ibe0', 'ib60'),  # shift count reload
+            (6043, 'ibd8', 'ibd0'),  # shifted value store
+            (6045, 'ibff', 'ibfe'),  # index mask
+            (6049, 'ib08', 'ib04'),  # slot stride
+            (6059, 'ibd0', 'ib60'),  # effective address store
+            (6061, 'ib0c', 'ib0b'),  # leaf test
+            (6066, 'ibc8', 'ibc0'),  # lookup result store
+            (6095, 'ibf0', 'ib60'),  # create argument
+            (6096, 'ib60 ib00', 'ib60 ib01'),  # create == 0
         ):
             with self.subTest(site=site):
-                module, prefix = ('FlightTurnSites', 'ft') if site >= 6050 else ('FlightSites', 'fc')
+                module, prefix = ('FlightTurnSites', 'ft') if site >= 6095 else ('FlightSites', 'fc')
                 self.pair(module, f'{prefix}Field{site}', f'{prefix}Op{site}', old, new)
 
     def test_flight_bytes(self):
         for site, owner, encoding, old, new in (
-            (5997, 'se_2', '48 d3 e8', 'ibe8', 'ibe0'),  # SHR -> SHL
-            (6001, 'se_B', '48 21 c8', 'ib21', 'ib09'),  # AND -> OR
-            (6020, 'se_qBase', '48 8b 00', 'ib48', 'ib40'),  # narrow read
-            (6024, 'se_D', '48 39 c8', 'ib39', 'ib01'),  # zero comparison
+            (6042, 'se_2', '48 d3 e8', 'ibe8', 'ibe0'),  # SHR -> SHL
+            (6046, 'se_B', '48 21 c8', 'ib21', 'ib09'),  # AND -> OR
+            (6065, 'se_qBase', '48 8b 00', 'ib48', 'ib40'),  # narrow read
+            (6069, 'se_D', '48 39 c8', 'ib39', 'ib01'),  # zero comparison
         ):
             with self.subTest(site=site):
                 expected = 'nil'
@@ -6796,51 +6812,50 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
 
     def test_trail_sites(self):
         for module, prefix, site, old, new in (
-            ('Slot', 'sn', 7856, 'ib04', 'ib00'),  # initial mask
-            ('Slot', 'sn', 7858, 'ibe0', 'ibd0'),  # mode
-            ('Slot', 'sn', 7859, 'ib02', 'ib01'),
-            ('Slot', 'sn', 7862, 'ib05', 'ib04'),
-            ('Slot', 'sn', 7868, 'ib07', 'ib05'),
-            ('Slot', 'sn', 7873, 'ibd0', 'ibc0'),  # cursor
-            ('Rim', 'rn', 7878, 'ibd0', 'ibc0'),  # walk argument
-            ('Refill', 'rf', 7917, 'ibd0', 'ibc8'),
-            ('Refill', 'rf', 7918, 'ibc8', 'ib00'),
-            ('Refill', 'rf', 7919, 'ibc0', 'ib00'),
-            ('Refill', 'rf', 7920, 'ibb0', 'ib00'),
-            ('Rights', 'ru', 7947, 'ibb8', 'ibb0'),  # required permissions
-            ('Rights', 'ru', 7951, 'ib10', 'ib20'),  # page stride
+            ('Slot', 'sn', 7892, 'ib04', 'ib00'),  # initial mask
+            ('Slot', 'sn', 7894, 'ibe0', 'ibd0'),  # mode
+            ('Slot', 'sn', 7895, 'ib02', 'ib01'),
+            ('Slot', 'sn', 7898, 'ib05', 'ib04'),
+            ('Slot', 'sn', 7904, 'ib07', 'ib05'),
+            ('Slot', 'sn', 7909, 'ibd0', 'ibc0'),  # cursor
+            ('Rim', 'rn', 7914, 'ibd0', 'ibc0'),  # walk argument
+            ('Refill', 'rf', 7953, 'ibd0', 'ibc8'),
+            ('Refill', 'rf', 7954, 'ibc8', 'ib00'),
+            ('Refill', 'rf', 7955, 'ibc0', 'ib00'),
+            ('Refill', 'rf', 7956, 'ibb0', 'ib00'),
+            ('Rights', 'ru', 7983, 'ibb8', 'ibb0'),  # required permissions
+            ('Rights', 'ru', 7987, 'ib10', 'ib20'),  # page stride
         ):
             with self.subTest(site=site):
                 self.pair(module + 'Sites', f'{prefix}Field{site}', f'{prefix}Op{site}', old, new)
 
     def test_trail_edges(self):
         # Pin the encoded displacements separately from the chart destinations.
-        # Proof identifiers retain the original ordinals. The scan calls
-        # are now at sites 7871 and 7912. Also reject each prior target.
+        # The scan calls at sites 7916 and 7957 retain their relative targets.
         for module, owner, encoding, old, new in (
-            ('RimText', 'rnOp7880', 'e8 50 df ff ff', 'ib50', 'ib00'),
-            ('RimText', 'rnOp7880', 'e8 50 df ff ff', 'ib50', 'ib2d'),
-            ('RefillText', 'rfOp7921', 'e8 84 e1 ff ff', 'ib84', 'ib00'),
-            ('RefillText', 'rfOp7921', 'e8 84 e1 ff ff', 'ib84', 'ib61'),
-            ('RightsText', 'ruOp7949', '0f 85 52 01 00 00', 'ib52', 'ib00'),
-            ('RightsText', 'ruOp7954', 'e9 8f fe ff ff', 'ib8f', 'ib00'),
-            # pgFill at 0x1068c8 targets pgTakeUser at 0x16a5ef. Reject
+            ('RimText', 'rnOp7916', 'e8 50 df ff ff', 'ib50', 'ib00'),
+            ('RimText', 'rnOp7916', 'e8 50 df ff ff', 'ib50', 'ib2d'),
+            ('RefillText', 'rfOp7957', 'e8 84 e1 ff ff', 'ib84', 'ib00'),
+            ('RefillText', 'rfOp7957', 'e8 84 e1 ff ff', 'ib84', 'ib61'),
+            ('RightsText', 'ruOp7985', '0f 85 52 01 00 00', 'ib52', 'ib00'),
+            ('RightsText', 'ruOp7990', 'e9 8f fe ff ff', 'ib8f', 'ib00'),
+            # pgFill at 0x106987 targets pgTakeUser at 0x16a6ae. Reject
             # the prior link, both parents, older allocators and the low-only call.
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ib6e ib3b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ib99 ib3b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ibe5 ib39 ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ibcc ib1d ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ib95 ib37 ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ib91 ib1b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ib7c ib1b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6188', 'e8 22 3d 06 00',
+            ('DeckFillText', 'rdfOp6233', 'e8 22 3d 06 00',
              'ib22 ib3d ib06 ib00', 'ib15 ibfc ibff ibff'),
         ):
             with self.subTest(owner=owner, mutation=new):
@@ -6852,7 +6867,7 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
                 mutation = 'nil'
                 for byte in reversed(new.split()):
                     mutation = f'(cons {byte} {mutation})'
-                if owner == 'rdfOp6188':
+                if owner == 'rdfOp6233':
                     # Keep the four operands together, but compare their first
                     # differing byte before full seBytes expansion. A mismatch
                     # on the expanded site can exhaust the checker instead.
@@ -6894,12 +6909,12 @@ theorem tcEdge : Eq NList (seBytes {owner}) {expected} :=
         (self.work / 'TcTarget.form').write_text('''import DeckFillText
 
 def tcRead : NList := cons ibe8 (cons ib22 (cons ib3d (cons ib06 (cons ib00 nil))))
-theorem tcMeasure : Eq NList (seBytes rdfOp6188) tcRead := refl NList tcRead
-theorem tcLink (xs : NList) (e : Eq NList tcRead xs) : Eq NList (seBytes rdfOp6188) xs :=
-  e (fun (ys : NList) => Eq NList (seBytes rdfOp6188) ys) tcMeasure
+theorem tcMeasure : Eq NList (seBytes rdfOp6233) tcRead := refl NList tcRead
+theorem tcLink (xs : NList) (e : Eq NList tcRead xs) : Eq NList (seBytes rdfOp6233) xs :=
+  e (fun (ys : NList) => Eq NList (seBytes rdfOp6233) ys) tcMeasure
 
 def tcExpected : NList := cons ibe8 (cons ib22 (cons ib3d (cons ib06 (cons ib00 nil))))
-theorem tcTarget : Eq NList (seBytes rdfOp6188) tcExpected :=
+theorem tcTarget : Eq NList (seBytes rdfOp6233) tcExpected :=
   (fun (prior : Nat) => tcLink tcExpected (refl NList tcExpected)) ib37
 ''')
         self.pair('TcTarget', 'tcTarget', 'tcExpected',
@@ -6907,8 +6922,8 @@ theorem tcTarget : Eq NList (seBytes rdfOp6188) tcExpected :=
 
     def test_trail_state(self):
         for module, proof, owner, old, new in (
-            ('ChartCall', 'tkStart', 'tkRest5975', 'sePush tkFirst', 'sePush tkSecond'),
-            ('ChartCall', 'tfStart', 'tfRest6156', 'sePush tfFirst', 'sePush tfSecond'),
+            ('ChartCall', 'tkStart', 'tkRest6020', 'sePush tkFirst', 'sePush tkSecond'),
+            ('ChartCall', 'tfStart', 'tfRest6201', 'sePush tfFirst', 'sePush tfSecond'),
             ('RampMode', 'ryFlagsCorrect', 'ryAllow', 'swAnd y', 'swAnd zero'),
             ('RampRead', 'ylAll', 'srLoad', '(m a)', '(m zero)'),
             ('RampStore', 'ryStore', 'srStore', 'srByte v', 'v'),
@@ -6929,16 +6944,16 @@ theorem tcTarget : Eq NList (seBytes rdfOp6188) tcExpected :=
         # The outer userOk guard must skip pgBytes for modes above one.
         (self.work / 'BcGuard.form').write_text(
             'import WindowCode\n\ntheorem bcInvalid :\n'
-            '    Eq NList (seBytes ewOp8043) (cons ib77 (cons ib22 nil)) :=\n'
+            '    Eq NList (seBytes ewOp8079) (cons ib77 (cons ib22 nil)) :=\n'
             '  refl NList (cons ib77 (cons ib22 nil))\n')
-        self.pair('BcGuard', 'bcInvalid', 'ewOp8043', 'ib22', 'ib00')
+        self.pair('BcGuard', 'bcInvalid', 'ewOp8079', 'ib22', 'ib00')
 
         # Pin rel32 bytes independently of target lookup and address arithmetic.
         for site, encoding, old, new in (
-            (7847, '0f 84 1b 03 00 00', 'ib1b', 'ib1c'),  # empty -> success
-            (7850, 'e8 e3 de ff ff', 'ibe3', 'ibe4'),  # CALL pgLimit
-            (7850, 'e8 e3 de ff ff', 'ibe3', 'ibc0'),  # former displacement
-            (7855, '0f 84 ff 02 00 00', 'ib02', 'ib03'),  # zero endpoint -> refusal
+            (7883, '0f 84 1b 03 00 00', 'ib1b', 'ib1c'),  # empty -> success
+            (7886, 'e8 e3 de ff ff', 'ibe3', 'ibe4'),  # CALL pgLimit
+            (7886, 'e8 e3 de ff ff', 'ibe3', 'ibc0'),  # former displacement
+            (7891, '0f 84 ff 02 00 00', 'ib02', 'ib03'),  # zero endpoint -> refusal
         ):
             with self.subTest(site=site):
                 expected = 'nil'
@@ -6953,21 +6968,21 @@ theorem tcTarget : Eq NList (seBytes rdfOp6188) tcExpected :=
 
     def test_pgbytes_body(self):
         for module, proof, owner, old, new in (
-            ('Sites', 'bnField7844', 'bnOp7844', 'ibe8', 'ib70'),  # length
-            ('Sites', 'bnField7848', 'bnOp7848', 'ibf8', 'ibe8'),  # address
-            ('Sites', 'bnField7849', 'bnOp7849', 'ibe8', 'ib70'),  # count
-            ('Sites', 'bnField7851', 'bnOp7851', 'ibd8', 'ib70'),  # spill
-            ('Sites', 'bnField7852', 'bnOp7852', 'ibd8', 'ib70'),  # endpoint reload
-            ('Sites', 'bnField8028', 'bnOp8028', 'ib01', 'ib00'),  # success
-            ('Sites', 'bnField8031', 'bnOp8031', 'ib70 ib00', 'ib70 ib01'),  # refusal
+            ('Sites', 'bnField7880', 'bnOp7880', 'ibe8', 'ib70'),  # length
+            ('Sites', 'bnField7884', 'bnOp7884', 'ibf8', 'ibe8'),  # address
+            ('Sites', 'bnField7885', 'bnOp7885', 'ibe8', 'ib70'),  # count
+            ('Sites', 'bnField7887', 'bnOp7887', 'ibd8', 'ib70'),  # spill
+            ('Sites', 'bnField7888', 'bnOp7888', 'ibd8', 'ib70'),  # endpoint reload
+            ('Sites', 'bnField8064', 'bnOp8064', 'ib01', 'ib00'),  # success
+            ('Sites', 'bnField8067', 'bnOp8067', 'ib70 ib00', 'ib70 ib01'),  # refusal
             ('Invoke', 'bqInvoke', 'bqSetup', 'four a', 'four n'),
             ('Invoke', 'bqInvoke', 'bqSetup', 'three n', 'three a'),
             ('Invoke', 'bqInvoke', 'eoPushIp', 'ip (succ pc)', 'ip pc'),
             ('Invoke', 'bqInvoke', 'eoPushIp', 'eoBase r', 'r seven'),
             ('Invoke', 'bqInvoke', 'eoInvoke', 'seven (eoBase r)', 'eight (eoBase r)'),
             ('Restores', 'bqrFinish', 'eoOut', 'eight old', 'zero old'),
-            ('Sites', 'bnField7845', 'bnOp7845', 'ib70 ib00', 'ib70 ib01'),  # zero length
-            ('Sites', 'bnField7853', 'bnOp7853', 'ib70 ib00', 'ib70 ib01'),  # zero endpoint
+            ('Sites', 'bnField7881', 'bnOp7881', 'ib70 ib00', 'ib70 ib01'),  # zero length
+            ('Sites', 'bnField7889', 'bnOp7889', 'ib70 ib00', 'ib70 ib01'),  # zero endpoint
         ):
             with self.subTest(owner=owner, site=old):
                 self.pair('Byte' + module, proof, owner, old, new)
@@ -6975,19 +6990,19 @@ theorem tcTarget : Eq NList (seBytes rdfOp6188) tcExpected :=
     def test_limit_sites(self):
         # Observe bytes before address arithmetic or sign extension can consume fuel.
         for site, encoding, old, new in (
-            (5915, '48 c7 c1 00 00 40 00', 'ib40', 'ib00'),  # floor
-            (5919, '48 b9 00 00 00 00 00 80 00 00', 'ib80', 'ib00'),  # top
-            (5926, '48 b8 00 00 00 00 00 80 00 00', 'ib80', 'ib00'),  # capacity
-            (5922, '48 8b 45 f0', 'ibf0', 'ib20'),  # count
-            (5933, '48 8b 4d e8', 'ibe8', 'ib20'),  # remaining room
-            (5934, '48 39 c8', 'ib39', 'ib01'),  # CMP -> ADD in se_D
-            (5937, '48 8b 4d f0', 'ibf0', 'ib20'),  # endpoint addend
-            (5943, '48 c7 c0 00 00 00 00', 'ib20 ib00', 'ib20 ib01'),
+            (5960, '48 c7 c1 00 00 40 00', 'ib40', 'ib00'),  # floor
+            (5964, '48 b9 00 00 00 00 00 80 00 00', 'ib80', 'ib00'),  # top
+            (5971, '48 b8 00 00 00 00 00 80 00 00', 'ib80', 'ib00'),  # capacity
+            (5967, '48 8b 45 f0', 'ibf0', 'ib20'),  # count
+            (5978, '48 8b 4d e8', 'ibe8', 'ib20'),  # remaining room
+            (5979, '48 39 c8', 'ib39', 'ib01'),  # CMP -> ADD in se_D
+            (5982, '48 8b 4d f0', 'ibf0', 'ib20'),  # endpoint addend
+            (5988, '48 c7 c0 00 00 00 00', 'ib20 ib00', 'ib20 ib01'),
             # Redirect each refusal edge independently.
-            (5917, '72 60', 'ib60', 'ib00'),
-            (5921, '73 4d', 'ib4d', 'ib00'),
-            (5925, '74 3d', 'ib3d', 'ib00'),
-            (5935, '77 15', 'ib15', 'ib00'),
+            (5962, '72 60', 'ib60', 'ib00'),
+            (5966, '73 4d', 'ib4d', 'ib00'),
+            (5970, '74 3d', 'ib3d', 'ib00'),
+            (5980, '77 15', 'ib15', 'ib00'),
         ):
             with self.subTest(site=site):
                 expected = 'nil'
@@ -6998,7 +7013,7 @@ theorem tcTarget : Eq NList (seBytes rdfOp6188) tcExpected :=
                     f'import PathSites\n\ntheorem {proof} :\n'
                     f'    Eq NList (seBytes pjOp{site}) {expected} :=\n'
                     f'  refl NList {expected}\n')
-                owner = 'se_D' if site == 5934 else f'pjOp{site}'
+                owner = 'se_D' if site == 5979 else f'pjOp{site}'
                 self.pair('LcControl', proof, owner, old, new)
 
     def test_limit_source(self):
@@ -7102,29 +7117,31 @@ theorem lcSource (lit : W64 -> Av) (ret : Av -> Ar)
         # Offsets exclude the 12-byte Multiboot header. Check one-byte
         # drift and the former linked entry points independently.
         for name, old, new in (
-            ('Pages', '0x8530', '0x8531'), ('Pages', '0x8530', '0x8553'),
-            ('Ok', '0x8889', '0x888a'), ('Ok', '0x8889', '0x88ac'),
+            ('Pages', '0x85ef', '0x85f0'), ('Pages', '0x85ef', '0x8530'),
+            ('Pages', '0x85ef', '0x8553'),
+            ('Ok', '0x8948', '0x8949'), ('Ok', '0x8948', '0x8889'),
+            ('Ok', '0x8948', '0x88ac'),
         ):
             with self.subTest(window=name):
                 self.pair('WindowAddress', 'ewaSlice' + name, 'EwTargets', old, new)
 
     def test_window_operands(self):
         for site, old, new in (
-            (7837, 'ib70', 'ib60'),  # pgBytes prologue
-            (8034, 'ib20', 'ib30'),  # userOk prologue
-            (8036, 'se_zByte ib20', 'se_zByte ib28'),  # actual FRAME imm8
-            (8040, 'ibe8', 'ibf0'),  # load operand
-            (8041, 'ib01', 'ib02'),  # comparison immediate
-            (8050, 'ibe0', 'ibe8'),  # result reload
-            (8052, 'se_y ib20 so_y me_t (refl SoOp so_y) (refl MeTag me_t)',
+            (7873, 'ib70', 'ib60'),  # pgBytes prologue
+            (8070, 'ib20', 'ib30'),  # userOk prologue
+            (8072, 'se_zByte ib20', 'se_zByte ib28'),  # actual FRAME imm8
+            (8076, 'ibe8', 'ibf0'),  # load operand
+            (8077, 'ib01', 'ib02'),  # comparison immediate
+            (8086, 'ibe0', 'ibe8'),  # result reload
+            (8088, 'se_y ib20 so_y me_t (refl SoOp so_y) (refl MeTag me_t)',
              'se_O ib20 so_O me_l (refl SoOp so_O) (refl MeTag me_l)'),  # RET -> LEAVE
         ):
             with self.subTest(site=site):
                 self.pair('WindowSites', f'esSmall{site}', f'ewOp{site}', old, new)
 
     def test_window_edges(self):
-        self.pair('WindowBranches', 'ewbJmpRead', 'ewOp8043', 'ib22', 'ib23')
-        self.pair('WindowBranches', 'ewbCallRead', 'ewOp8048', 'ib6b', 'ib6c')
+        self.pair('WindowBranches', 'ewbJmpRead', 'ewOp8079', 'ib22', 'ib23')
+        self.pair('WindowBranches', 'ewbCallRead', 'ewOp8084', 'ib6b', 'ib6c')
 
     def test_decode_laws(self):
         for proof, owner, old, new in (

@@ -97,6 +97,7 @@ def P_ccHeads (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (ctHead : V -> V -> V -> (V -> R) -> R)
+    (top : V -> (V -> R) -> R)
     (g : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
@@ -104,9 +105,11 @@ def P_ccHeads (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let pass := ccGate V R eq one fail;
   let at := fun (offset : W64) => plus g (lit offset);
   let check := fun (leaf row : W64) (rest : R) => ctHead g (at leaf) (at row) (pass rest);
+  let last := read64 g (lit 0x2080) (fun (owner : V) => eq owner (lit 0x5) (ret one)
+    (eq owner (lit 0x100) (check 0x7c000 0x2280 (top g ret)) fail));
   check 0x8000 0x2040 (check 0xc000 0x2080 (check 0x10000 0x20c0 (
   check 0x14000 0x2100 (check 0x18000 0x2140 (check 0x1c000 0x2180 (
-  check 0x20000 0x21c0 (check 0x24000 0x2200 (ret one))))))))
+  check 0x20000 0x21c0 (check 0x24000 0x2200 last)))))))
 
 # A displaced extent cannot advance the data cursor, even if lengths match.
 def CcAdjacent (V R : Type1) (eq : V -> V -> R -> R -> R)
@@ -240,9 +243,12 @@ def J_ccRuns (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let no := ret z;
   let finish := read64 g (lit 0x2800) (fun (base : V) =>
     read64 g (lit 0x2808) (fun (len : V) =>
-    let retain := read64 g (lit 0x78) (fun (used : V) =>
-      eq used (plus len (lit 0x28000))
+    let usage := fun (amount : V) => read64 g (lit 0x78) (fun (used : V) =>
+      eq used (plus len amount)
         (write64 g (lit 0x2400) base (write64 g (lit 0x2408) len yes)) no);
+    let retain := read64 g (lit 0x2080) (fun (owner : V) =>
+      eq owner (lit 0x5) (usage (lit 0x28000))
+        (eq owner (lit 0x100) (usage (lit 0x2c000)) no));
     valid base len (fun (ok : V) => eq ok one (eq next z retain yes) no)));
   eq left z finish (piece g spare next r (fun (ok : V) => eq ok one
     (scan g spare next (sat left one) (plus r (lit 0x80))) no))

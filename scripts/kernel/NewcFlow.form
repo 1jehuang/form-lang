@@ -148,19 +148,23 @@ def Plan_newcBoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (arena ptr size : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
   let cap := lit 0x40000000;
-  let total := plus size (lit 0x40070);
-  lt size cap (lt cap total bad
-    (kAllocOp (plus total (lit ncPrivate)) (fun (base : V) =>
+  let packed := plus size (lit 0x40070);
+  let padded := plus packed (shr size (lit 0x5));
+  let allocate := fun (total : V) =>
+    kAllocOp (plus total (lit ncPrivate)) (fun (base : V) =>
       let slots := plus base total;
       let start := fun (state : V) => jrecord ptr total base slots (plus slots (lit 0x20000))
         (plus ptr size) z z state (plus base (lit 0x40070)) ptr;
       eq base z bad (read64 arena (lit 0x80) (fun (cmd : V) => eq cmd z (start z)
-        (read64 (sat cmd (lit 0x338)) z (fun (source : V) => eq source (lit 0x2) (start (lit 0x1)) (start z)))))))) bad
+        (read64 (sat cmd (lit 0x338)) z (fun (source : V) => eq source (lit 0x2) (start (lit 0x1)) (start z))))));
+  lt size cap (lt cap packed bad (lt size (lit 0x20000) (allocate packed)
+    (lt cap padded (allocate packed) (allocate padded)))) bad
 
 def newcWithHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -181,6 +185,7 @@ def newcWithHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (ptr total base slots f limit files entries found out p : V) : R :=
   let z := lit 0x0;
@@ -231,13 +236,14 @@ def Plan_newcBoot_record (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (arena ptr total base slots f limit files entries found out p : V) : R :=
   lt (sat limit p) (lit 0x6e) (ret (lit 0x0))
     (newcWithHeader V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
     joinClose joinMember archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
-    jrecord jordinary jindexName jpublish ptr total base slots f limit files entries found out p)
+    jrecord jordinary jindexName jfile jpublish ptr total base slots f limit files entries found out p)
 
 def Plan_newcBoot_ordinary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -258,6 +264,7 @@ def Plan_newcBoot_ordinary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (arena ptr total base slots f limit files entries found out name stop n data len next : V) : R :=
   let z := lit 0x0;
@@ -274,6 +281,12 @@ def Plan_newcBoot_ordinary (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           let clean := archivePathOkOp out endp (fun (ok : V) => eq ok z bad index);
           eq kind (lit 0x4000) (eq count (lit 0x2) (read8 src z (fun (c : V) =>
             eq c (lit 0x2e) (write8 out one z index) clean)) clean) clean)))))))))
+
+# The mask applied to the biased address clears all twelve low bits.
+def ncPageMask : W64 := 0xfffffffffffff000
+def NcPageLaw : Prop := forall (biased : W64),
+  WSame (wAnd 0xfff (wAnd ncPageMask biased)) 0x0
+theorem NcPageChecked : NcPageLaw := fun (biased : W64) => wSelf 0x0
 
 def Plan_newcBoot_indexName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -294,6 +307,7 @@ def Plan_newcBoot_indexName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (arena ptr total base slots f limit files entries found out path name n data len next kind links : V) : R :=
   let z := lit 0x0;
@@ -304,27 +318,61 @@ def Plan_newcBoot_indexName (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       jpublish ptr total base slots f limit count (plus entries one) init dst path slot record next;
     let stride := lit 0x20;
     let marker := publish files found out (sat (plus base (lit 0x40050)) (mul (sat (plus entries one) files) stride));
-    let rec := plus (plus base (lit 0x50)) (mul files stride);
-    let check := fun (dst : V) =>
-      let emit := fun (seen : V) => publish (plus files one) seen dst rec;
-      let admitted := emit (sat path base);
-      let executable := read64 f (lit 0x8) (fun (mode : V) => eq (band mode (lit 0x49)) z bad admitted);
-      let selected := eq kind (lit 0xa000) admitted executable;
-      let skip := emit found;
-      let parent := eq kind (lit 0xa000)
-        (read32 name z (fun (word : V) => eq word (lit 0x6e696273) admitted skip)) skip;
-      eq found z (eq n (lit 0x5) (read32 name z (fun (word : V) => eq word (lit 0x74696e69) selected skip)) skip)
-        (eq found one (eq n (lit 0x5) parent (eq n (lit 0xa) (read64 name z (fun (prefix : V) => eq prefix (lit 0x696e692f6e696273)
-          (read8 name (lit 0x8) (fun (last : V) => eq last (lit 0x74) selected skip)) skip)) skip)) skip);
-    let endp := plus out len;
-    let link := rdLinkOp data len out (fun (ok : V) => eq ok z bad (check (plus endp one)));
-    let regular := eq len z (check out) (kCopyOp out data len (fun (ignored : V) => check endp));
-    let file := store rec (lit 0x8) (sat out base) (store rec (lit 0x10) len
-      (eq kind (lit 0xa000) link regular));
-    eq old z (eq kind (lit 0x8000) file
+    let fileAt := fun (dst : V) => jfile ptr total base slots f limit files (plus entries one) found dst path slot name n data len next kind;
+    let file := fileAt out;
+    let packed := plus (sat limit ptr) (lit 0x40070);
+    let aligned := band (plus out (lit 0xfff)) (lit ncPageMask);
+    let place := lt len (lit 0x20000) file (eq total packed file (fileAt aligned));
+    eq old z (eq kind (lit 0x8000) place
       (eq kind (lit 0xa000) (eq links one file bad)
         (eq len z (eq kind (lit 0x4000) marker (eq kind (lit 0x2000)
           (eq links one (newcDeviceOp name n f (fun (ok : V) => eq ok z bad marker)) bad) bad)) bad))) bad))
+
+def Plan_newcBoot_file (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (joinClose : V -> V -> (V -> R) -> R)
+    (joinMember : V -> V -> V -> (V -> R) -> R)
+    (archivePathOkOp : V -> V -> (V -> R) -> R)
+    (archiveSlotOp : V -> V -> V -> (V -> R) -> R)
+    (kAllocOp : V -> (V -> R) -> R)
+    (kCopyOp : V -> V -> V -> (V -> R) -> R)
+    (newcClearOp : V -> V -> (V -> R) -> R)
+    (newcDeviceOp : V -> V -> V -> (V -> R) -> R)
+    (newcHeaderOp : V -> V -> (V -> R) -> R)
+    (newcNameOp : V -> V -> (V -> R) -> R)
+    (rdLinkOp : V -> V -> V -> (V -> R) -> R)
+    (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (arena ptr total base slots f limit files entries found out path slot name n data len next kind : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let stride := lit 0x20;
+  let publish := fun (count init dst record : V) =>
+    jpublish ptr total base slots f limit count entries init dst path slot record next;
+  let rec := plus (plus base (lit 0x50)) (mul files stride);
+  let check := fun (dst : V) =>
+    let emit := fun (seen : V) => publish (plus files one) seen dst rec;
+    let admitted := emit (sat path base);
+    let executable := read64 f (lit 0x8) (fun (mode : V) => eq (band mode (lit 0x49)) z bad admitted);
+    let selected := eq kind (lit 0xa000) admitted executable;
+    let skip := emit found;
+    let parent := eq kind (lit 0xa000)
+      (read32 name z (fun (word : V) => eq word (lit 0x6e696273) admitted skip)) skip;
+    eq found z (eq n (lit 0x5) (read32 name z (fun (word : V) => eq word (lit 0x74696e69) selected skip)) skip)
+      (eq found one (eq n (lit 0x5) parent (eq n (lit 0xa) (read64 name z (fun (prefix : V) => eq prefix (lit 0x696e692f6e696273)
+        (read8 name (lit 0x8) (fun (last : V) => eq last (lit 0x74) selected skip)) skip)) skip)) skip);
+  let endp := plus out len;
+  let link := rdLinkOp data len out (fun (ok : V) => eq ok z bad (check (plus endp one)));
+  let regular := eq len z (check out) (kCopyOp out data len (fun (ignored : V) => check endp));
+  store rec (lit 0x8) (sat out base) (store rec (lit 0x10) len
+    (eq kind (lit 0xa000) link regular))
 
 # The source choice is independent of the path and of the selected init.
 # Even after init is found, an untagged stream cannot publish an owner.
@@ -402,6 +450,7 @@ def Plan_newcBoot_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (arena ptr total base slots f limit files entries found out path slot rec next : V) : R :=
   let z := lit 0x0;
@@ -443,6 +492,7 @@ def NewcShortLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (ptr total base slots f limit files entries found out p : V)
     (Safe : R -> Prop) (reject : Safe (ret (lit 0x0)))
@@ -450,7 +500,7 @@ def NewcShortLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   Safe (Plan_newcBoot_record V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
     joinClose joinMember archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
-    jrecord jordinary jindexName jpublish ptr ptr total base slots f limit files entries found out p)
+    jrecord jordinary jindexName jfile jpublish ptr ptr total base slots f limit files entries found out p)
 
 theorem NewcShort : NewcShortLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -471,6 +521,7 @@ theorem NewcShort : NewcShortLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V 
     (jrecord : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jordinary : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jindexName : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (jfile : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jpublish : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (ptr total base slots f limit files entries found out p : V)
     (Safe : R -> Prop) (reject : Safe (ret (lit 0x0)))
@@ -478,7 +529,7 @@ theorem NewcShort : NewcShortLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V 
   short (ret (lit 0x0)) (newcWithHeader V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 store
     joinClose joinMember archivePathOkOp archiveSlotOp kAllocOp kCopyOp newcClearOp newcDeviceOp newcHeaderOp newcNameOp rdLinkOp
-    jrecord jordinary jindexName jpublish ptr total base slots f limit files entries found out p) reject
+    jrecord jordinary jindexName jfile jpublish ptr total base slots f limit files entries found out p) reject
 
 # Both constructors converge on the same validation. Only the base passed
 # to that validator is allowed to become the supervisor's metadata source.

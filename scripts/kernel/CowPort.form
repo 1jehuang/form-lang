@@ -1,4 +1,5 @@
 import CowPortPlan
+import RootChoice
 
 system implements Architecture
 proc cqRun base size
@@ -101,6 +102,22 @@ step:
 i = i + 1
 row = row + 64
 if i < 9 goto scan
+# Row 9 is the system chunk. Recover the graph base without widening the cut.
+g = row - 8768
+bits = load64 g 8320
+if bits == 5 goto matched
+if bits != 256 goto bad
+bits = load64 g 8832
+if bits != 5 goto bad
+old = load64 g 8840
+if old < 0x1d00000 goto bad
+if old >= 0x1e00000 goto bad
+bits = old & 0x3fff
+if bits != 0 goto bad
+if old == a goto bad
+plan = load64 g 8856
+if plan != old goto bad
+matched:
 if hit != 1 goto bad
 goto writing
 datawrite:
@@ -145,5 +162,67 @@ store64 p bits 40
 store64 p 0 56
 return 1
 bad:
+return 0
+end
+
+# The mounted namespace is selected by the full boot command, not just
+# by the existence of a leaf numbered 256. A 24-byte private request
+# record holds UUID[16], then the required owner (5 or 256). Its contents
+# are not device state and expire before the first volumeRestore call.
+string vrSuffix " rootfstype=btrfs rw"
+string vrNamed " rootfstype=btrfs rootflags=subvol=@ rw"
+
+proc vrRequest cmd n dst
+local suffix x
+if n == 113 goto named
+suffix = addr vrSuffix
+x = call vrParse cmd n dst 94 suffix
+if x != 1 goto bad
+store64 dst 5 16
+return 1
+named:
+suffix = addr vrNamed
+x = call vrParse cmd n dst 113 suffix
+if x != 1 goto bad
+store64 dst 256 16
+return 1
+bad:
+return 0
+end
+
+# vrSelect checks the UUID, boot source and single-/init invariant. On
+# legacy boots there is no request record: never infer subvol=@ from
+# disk layout. Only read a tree record after a successful COW open.
+proc vrChosen total
+local choice info x g owner
+choice = call vrSelect total
+if choice == 0 goto bad
+info = call vdSource
+if info == 0 goto legacy
+if info == 0xfffffffffffffffb goto bad
+x = load64 info 208
+if x != 0x3230564e4d524f46 goto legacy
+if total < 64 goto bad
+if total > 0x400000 goto bad
+g = info + 0x40000
+x = load64 g 40
+if x != 0 goto bad
+g = load64 g 96
+if g == 0 goto bad
+owner = load64 g 8320
+if choice == 1 goto prior
+if choice != 2 goto bad
+x = addr volumeName
+x = load64 x 16
+if owner != x goto bad
+return 2
+prior:
+if owner != 5 goto bad
+legacy:
+if choice != 1 goto bad
+return 1
+bad:
+x = addr volumeLive
+store64 x 0 8
 return 0
 end

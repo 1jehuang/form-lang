@@ -159,7 +159,7 @@ class Receipts(unittest.TestCase):
                 compare.sockets(bad)
 
     def test_desktop(self):
-        for name, count in [('wayland', 2048), ('x11', 768)]:
+        for name, count in [('wayland', 2048), ('x11', 768), ('gtk', 4096)]:
             signature = compare.DESKTOP[name][1]
             end = b'\nDESKTOP status=0\nFORM CONTROL DONE\n'
             output = signature + end
@@ -168,9 +168,28 @@ class Receipts(unittest.TestCase):
             for bad in (output[1:], output[:-1], output + output, output + signature,
                         signature + b'\n' + output, end + signature, signature + b'\nother' + end,
                         signature + b' stale' + end, signature + end.replace(b'=0', b'=1'),
+                        output.replace(b'2048', b'2047') if name == 'gtk' else
                         output.replace(str(count).encode(), str(count - 1).encode())):
                 with self.assertRaises(ValueError):
                     parse(bad)
+
+    def test_gtk_receipt(self):
+        signature = b'GTK3 display=:17 clicked=1 changed=1 64x32 initial=2048 updated=2048 ok'
+        self.assertEqual(compare.DESKTOP['gtk'][1], signature)
+        output = signature + b'\nDESKTOP status=0\nFORM CONTROL DONE\n'
+        for field in (b'display=:17', b'clicked=1', b'changed=1', b'64x32',
+                      b'initial=2048', b'updated=2048'):
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                compare.rendering(output.replace(field, field[:-1] + b'0'), signature)
+        for extra in (b'GTK3 timeout', b'GTK3 updated pixels failed', compare.desktop.X11):
+            with self.assertRaises(ValueError):
+                compare.rendering(extra + b'\n' + output, signature)
+
+    def test_gtk_plain_carrier(self):
+        files = {'/init': b'fixture'}
+        archive = compare.linux_control.newc(files)
+        with patch.object(compare.linux_control, 'zstd', side_effect=AssertionError):
+            self.assertEqual(compare.carrier('gtk', files, None), (archive, None))
 
     def test_required_fields(self):
         done = b'FORM CONTROL DONE\n'

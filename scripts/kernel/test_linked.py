@@ -25,7 +25,7 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (25, 1236, 4113, 514276))
+                         (25, 1239, 4146, 518942))
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet', 'pinRoom', 'pinSpan', 'ptyOpen', 'bootCommand',
                          'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer', 'bvOperation',
@@ -34,6 +34,7 @@ class SupervisorLink(unittest.TestCase):
                          'vtStart', 'vtInfo', 'vtIO', 'vtSet', 'vtLetter', 'vtChar',
                          'vtNav', 'vtAction', 'vtPump', 'vdStart', 'vdCommit', 'vdWait',
                          'vdHide', 'vdMap', 'vdSlot',
+                         'vrChosen', 'vrParse', 'ccHeads', 'ctTop',
                          'cbOpen', 'ccGraph', 'ciRead', 'cqEncode', 'cvPublish', 'cvCommit'} <= p.starts.keys() - linked.RAW.keys())
         # Scalar and vector paths must not add a call frame to ordinary I/O.
         start = p.starts['fdIO']
@@ -71,7 +72,7 @@ class SupervisorLink(unittest.TestCase):
                                                 'ciAttrs', 'ctItem', 'ciTarget', 'ctItem', 'ciExtent'])
         self.assertEqual(self.calls('ciAttrs'), ['ciAttr'])
         self.assertEqual(self.calls('ciAttr'), ['ctItem', 'ctZero', 'ciUser', 'ciHash'])
-        self.assertEqual(self.calls('volumeMount'), ['devVolume', 'vrSelect', 'vmMap', 'nsAdd',
+        self.assertEqual(self.calls('volumeMount'), ['devVolume', 'vrChosen', 'vmMap', 'nsAdd',
                                                      'volumeRestore', 'vxRestore'])
         self.assertEqual(self.calls('vxRestore'), ['vdSource', 'vxOne'])
         self.assertEqual(self.calls('vxOne'), ['ciAttr', 'fsAt', 'nsVolume', 'fsName', 'cuKind',
@@ -79,9 +80,17 @@ class SupervisorLink(unittest.TestCase):
         self.assertEqual(self.calls('vxPut'), ['kCopy', 'xaInstall'])
 
     def test_writable_root_sites(self):
+        self.assertEqual(self.calls('vrChosen'), ['vrSelect', 'vdSource'])
         self.assertEqual(self.calls('vrSelect'), ['vrWants', 'imageUid', 'nsLen',
                                                   'vrRequest', 'vdSource', 'vrIdentity'])
-        self.assertEqual(self.calls('vrRequest'), ['kStrEq', 'vrUuid'])
+        self.assertEqual(self.calls('vrRequest'), ['vrParse', 'vrParse'])
+        self.assertEqual(self.calls('vrParse'), ['kStrEq', 'vrUuid'])
+        self.assertEqual(self.calls('ccGraph'), ['ccSeed', 'ccIndex', 'ccHeads', 'ccReloc',
+                                                 'ciRead', 'ccRuns', 'ckAux', 'kZero', 'cxExtent',
+                                                 'ccLedger', 'kZero', 'cxFree', 'ccLedger'])
+        # The optional ninth header precedes validation of the top-level @ link.
+        self.assertEqual(self.calls('ccHeads'), ['ctHead'] * 9 + ['ctTop'])
+        self.assertEqual(self.calls('ctTop'), ['ctItem'] * 4 + ['ctEqual'])
         self.assertEqual(self.calls('nsImport'), ['nsKind', 'nsAdd'])
         self.assertEqual(self.calls('volumeInstall'), ['kAlloc', 'volumeBytes', 'nsLen',
                                                        'nsImport', 'volumeStamp', 'kAlloc'])
@@ -89,13 +98,14 @@ class SupervisorLink(unittest.TestCase):
                                                    'kCopy', 'kZero', 'volumeShape', 'nsLen',
                                                    'volumeBytes', 'volumeBytes', 'volumeBytes'])
         # The root strings come after the former end of the named data. Bind
-        # the first new byte and the last NUL, not just the aligned size.
+        # both selector strings and the last NUL, not just the aligned size.
         _, strings, _ = linked.inventory(linked.HERE)
         named = b''.join(value + b'\0' for value in strings.values())
-        self.assertEqual(len(named), 5074)
-        self.assertTrue(named[4978:].startswith(b' rootfstype=btrfs rw\0'))
+        self.assertEqual(len(named), 5114)
+        self.assertEqual(named[4978:5039], b' rootfstype=btrfs rw\0'
+                                            b' rootfstype=btrfs rootflags=subvol=@ rw\0')
         ro = struct.unpack_from('<I', self.image, 52 + 2*32 + 4)[0]
-        for pos in (4978, len(named) - 1):
+        for pos in (4978, 4999, 5034, len(named) - 1):
             with self.subTest(offset=pos):
                 changed = bytearray(self.image)
                 changed[ro + pos] ^= 1

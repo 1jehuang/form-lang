@@ -23,9 +23,9 @@ def WholeKernel (a : Slab) : Prop := Slab
 def GeFirst (a s o : Slab) : Prop := Slab
 def SlabHas (a s o : Slab) : Prop := Slab
 '''
-UNITS = (0, 1, 402, 862, 5209, 5643, 6109, 7497, 7971, 101559, 102020)
-TICKETS = {0: 'WzRaw', 402: 'WzHeap', 5209: 'DjMasks', 5643: 'WzCall', 6109: 'DjPolicy', 101559: 'WzRam', 102020: 'WzTail'}
-WINDOWS = {402: 'FlRaw', 862: 'EwBoot', 5643: 'FlWalk', 6109: 'FlFill', 7497: 'TpPages', 7971: 'BnOk'}
+UNITS = (0, 1, 402, 862, 5254, 5688, 6154, 7542, 8016, 101604, 102065)
+TICKETS = {0: 'WzRaw', 402: 'WzHeap', 5254: 'DjMasks', 5688: 'WzCall', 6154: 'DjPolicy', 101604: 'WzRam', 102065: 'WzTail'}
+WINDOWS = {402: 'FlRaw', 862: 'EwBoot', 5688: 'FlWalk', 6154: 'FlFill', 7542: 'TpPages', 8016: 'BnOk'}
 for i in UNITS:
     COMMON += f'def JxSlot{i} (a : Slab) : Prop := Slab\n'
     COMMON += f'def VrSlot{i} (a : Slab) : Prop := Slab\n'
@@ -78,8 +78,8 @@ for job, arg, name, extra, result in PIECES:
     FUNCTIONS[job] = f'theorem {name} (a : Slab) (p : GePort a){more} : {result} a := p\n'
 KERNEL = FUNCTIONS['CheckedKernel']
 RESET = FUNCTIONS['Tables']
-TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair (slabPair u862 u5209) u5643)) (slabPair (slabPair (slabPair u6109 u7497) u7971) (slabPair u101559 u102020)))'
-INPUTS = '(u0 u1 u402 u862 u5209 u5643 u6109 u7497 u7971 u101559 u102020 : Slab)\n'
+TREE = '(slabPair (slabPair (slabPair (slabPair u0 u1) u402) (slabPair (slabPair u862 u5254) u5688)) (slabPair (slabPair (slabPair u6154 u7542) u8016) (slabPair u101604 u102065)))'
+INPUTS = '(u0 u1 u402 u862 u5254 u5688 u6154 u7542 u8016 u101604 u102065 : Slab)\n'
 SYNTAX = 'theorem admittedSyntax ' + INPUTS
 PROVIDERS = {}
 for i in UNITS:
@@ -104,7 +104,7 @@ JEWELS = {
 SECOND = PROVIDERS['Provider1']
 PORT = f'theorem admittedPort {INPUTS}  : GePort {TREE} := m0\n'
 ATLAS = (f'theorem admittedWindows {INPUTS}'
-        '  (r : FlRaw u402) (b : EwBoot u862) (t : FlWalk u5643) (f : FlFill u6109) (p : TpPages u7497) (o : BnOk u7971)\n'
+        '  (r : FlRaw u402) (b : EwBoot u862) (t : FlWalk u5688) (f : FlFill u6154) (p : TpPages u7542) (o : BnOk u8016)\n'
         f'  : FlBook {TREE} := b\n')
 RECEIPTS = {
     f'Receipt{i}': (f'def imBlock{i} : Slab := ftId\n'
@@ -112,7 +112,7 @@ RECEIPTS = {
     for i, pred in TICKETS.items()
 }
 SHORE = (f'theorem admittedDock {INPUTS}'
-         '  (h : WzRaw u0) (r : WzHeap u402) (m : DjMasks u5209) (e : WzCall u5643) (d : DjPolicy u6109) (a : WzRam u101559) (z : WzTail u102020)\n'
+         '  (h : WzRaw u0) (r : WzHeap u402) (m : DjMasks u5254) (e : WzCall u5688) (d : DjPolicy u6154) (a : WzRam u101604) (z : WzTail u102065)\n'
          f'  : WzLeaf {TREE} := m0\n')
 JOIN = ('theorem publishedOS (a : Slab) (p : GePort a) (w : FlBook a) (c : WzLeaf a) (g : VrExtent a) (j : JxViews a)\n'
         f'{DOMAINS}  : WholeOS a := w\n')
@@ -257,10 +257,10 @@ class AccessFrames(unittest.TestCase):
                   'Jade': JADE, 'Whole': self.whole, **PROVIDERS, **JEWELS, **WORLD, **FUSES}
         for job in JOBS:
             self.check_job(job, COMMON + bodies[job])
-        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5209 * @imBlock5643 * @imBlock6109 * @imBlock7497 * @imBlock7971 * @imBlock101559 * @imBlock102020 *'
-                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5209 * @imPort5643 * @imPort6109 * @imPort7497 * @imPort7971 * @imPort101559 * @imPort102020 *')
-        extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5643 * @ewPort6109 * @ewPort7497 * @ewPort7971 * *'
-        dock = ' @admittedDock' + args + ' @djPort0 * @djPort402 * @djPort5209 * @djPort5643 * @djPort6109 * @djPort101559 * @djPort102020 * *'
+        args = (' @imBlock0 * @imBlock1 * @imBlock402 * @imBlock862 * @imBlock5254 * @imBlock5688 * @imBlock6154 * @imBlock7542 * @imBlock8016 * @imBlock101604 * @imBlock102065 *'
+                ' @guFirst * @imPort1 * @imPort402 * @imPort862 * @imPort5254 * @imPort5688 * @imPort6154 * @imPort7542 * @imPort8016 * @imPort101604 * @imPort102065 *')
+        extra = ' @admittedWindows' + args + ' @ewPort402 * @ewPort862 * @ewPort5688 * @ewPort6154 * @ewPort7542 * @ewPort8016 * *'
+        dock = ' @admittedDock' + args + ' @djPort0 * @djPort402 * @djPort5254 * @djPort5688 * @djPort6154 * @djPort101604 * @djPort102065 * *'
         windows = extra
         extra += dock
         extra += ' @admittedSyntax' + ''.join(f' @imBlock{i} *' for i in UNITS)
@@ -268,8 +268,8 @@ class AccessFrames(unittest.TestCase):
         extra += ' @admittedJade' + ''.join(f' @imBlock{i} *' for i in UNITS)
         extra += ''.join(f' @jmUnit{i} *' for i in UNITS) + ' *'
         extra += ''.join(f' @{piece[2]} *' for piece in PIECES)
-        root = (' @slabPair @slabPair @slabPair @slabPair @imBlock0 * @imBlock1 * * @imBlock402 * * @slabPair @slabPair @imBlock862 * @imBlock5209 * * @imBlock5643 * * *'
-                ' @slabPair @slabPair @slabPair @imBlock6109 * @imBlock7497 * * @imBlock7971 * * @slabPair @imBlock101559 * @imBlock102020 * * * *\n')
+        root = (' @slabPair @slabPair @slabPair @slabPair @imBlock0 * @imBlock1 * * @imBlock402 * * @slabPair @slabPair @imBlock862 * @imBlock5254 * * @imBlock5688 * * *'
+                ' @slabPair @slabPair @slabPair @imBlock6154 * @imBlock7542 * * @imBlock8016 * * @slabPair @imBlock101604 * @imBlock102065 * * * *\n')
         host = ' @slabPair @slabPair @HimBlock0 * @HimBlock17 * * @HimBlock93 *'
         self.assertEqual(self.bind(), '@installedImage' + args + ' : @WholeKernel' + root +
                          '@installedTables' + args + ' : @RxPrepared' + root +
@@ -704,7 +704,7 @@ class AccessFrames(unittest.TestCase):
         for i, pred in TICKETS.items():
             job = f'Receipt{i}'
             source = RECEIPTS[job]
-            other = 5209 if i == 402 else 402
+            other = 5254 if i == 402 else 402
             self.command(*BIND,
                          *(j + '.shape' for j in JOBS if j != job), reject='expected ' + job)
             self.check_job(job, COMMON + source.split('theorem')[0])
@@ -723,9 +723,9 @@ class AccessFrames(unittest.TestCase):
         self.bind('missing dock')
         for old, new in [('SlabHas u1 ', 'SlabHas u0 '), ('WzLeaf', 'FlBook'),
                          ('slabPair u0 u1', 'slabPair u1 u0'),
-                         ('slabPair u101559 u102020', 'slabPair u102020 u101559'),
-                         ('WzRam u101559', 'WzCall u101559'),
-                         ('WzHeap u402) (m : DjMasks u5209', 'DjMasks u5209) (m : WzHeap u402')]:
+                         ('slabPair u101604 u102065', 'slabPair u102065 u101604'),
+                         ('WzRam u101604', 'WzCall u101604'),
+                         ('WzHeap u402) (m : DjMasks u5254', 'DjMasks u5254) (m : WzHeap u402')]:
             self.check_job('Shore', COMMON + SHORE.replace(old, new))
             self.bind('wrong window application')
         for v, (i, pred) in zip('hrmedaz', TICKETS.items(), strict=True):
@@ -781,12 +781,12 @@ class AccessFrames(unittest.TestCase):
         for old, new in [
             (' (r : FlRaw u402)', ''),
             ('FlRaw u402', 'FlRaw u862'),
-            (' (f : FlFill u6109)', ''),
-            ('FlFill u6109', 'FlWalk u6109'),
-            ('FlWalk u5643', 'FlWalk u7497'),
-            ('TpPages u7497', 'TpPages u7971'),
+            (' (f : FlFill u6154)', ''),
+            ('FlFill u6154', 'FlWalk u6154'),
+            ('FlWalk u5688', 'FlWalk u7542'),
+            ('TpPages u7542', 'TpPages u8016'),
             ('EwBoot u862', 'EwBoot u1'),
-            (' (o : BnOk u7971)', ''),
+            (' (o : BnOk u8016)', ''),
             ('SlabHas u1 ', 'SlabHas u0 '),
             ('  (m1 : SlabHas u1 sites1 octets1)', ''),
             ('slabPair u0 u1', 'slabPair u1 u0'),
@@ -957,12 +957,12 @@ class AccessFrames(unittest.TestCase):
         self.bind('missing installedDispatch')
 
     def test_drop_last(self):
-        self.check_job('Shore', COMMON + SHORE.replace(' (z : WzTail u102020)', ''))
+        self.check_job('Shore', COMMON + SHORE.replace(' (z : WzTail u102065)', ''))
         self.bind('wrong window application')
 
     def test_swap_final_port(self):
-        ports = '(a : WzRam u101559) (z : WzTail u102020)'
-        swapped = '(z : WzTail u102020) (a : WzRam u101559)'
+        ports = '(a : WzRam u101604) (z : WzTail u102065)'
+        swapped = '(z : WzTail u102065) (a : WzRam u101604)'
         self.check_job('Shore', COMMON + SHORE.replace(ports, swapped))
         self.bind('wrong window application')
 

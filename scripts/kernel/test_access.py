@@ -77,7 +77,7 @@ class AccessImage(unittest.TestCase):
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('installedOS applied at the same slabs', result.stdout)
-            self.assertIn('joinedOS applied at 38 launcher slabs and 265 guest slabs', result.stdout)
+            self.assertIn('joinedOS applied at 38 launcher slabs and 268 guest slabs', result.stdout)
             self.assertIn('mappedOS applied to the same launcher and guest; physical issue and tariff '
                           'histories through first refusal', result.stdout)
             self.assertIn('nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, '
@@ -276,7 +276,7 @@ class AccessImage(unittest.TestCase):
                 data = bytearray(original)
                 if offset is not None:
                     data[offset] ^= 1
-                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '528472'],
+                dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '532568'],
                                                input=data, timeout=10)
                 proof = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
                 (self.root / 'ElfPayload.form').write_text(proof)
@@ -465,7 +465,7 @@ class AccessImage(unittest.TestCase):
             shutil.copyfile(src, self.root / src.name)
         for f in self.quote.glob('BoundPage*.form'):
             (self.root / f.name).symlink_to(f)
-        dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '528472', self.elf], timeout=10)
+        dump = subprocess.check_output(['od', '-An', '-v', '-tx1', '-N', '532568', self.elf], timeout=10)
         payload = self._jt_emit('ElfPayload', data=dump.decode('ascii'))
         data = self.root / 'ElfPayload.form'
         data.write_text(payload)
@@ -734,7 +734,7 @@ class AccessImage(unittest.TestCase):
         # Quantify over actual exports in dependency order, so Form checks this
         # use of the application rule without loading 600+ units at once. A
         # symbol gets one parameter even if used in multiple argument trees.
-        # The largest checks substitute all 265 slabs and receipts: splitting
+        # The largest checks substitute all 268 slabs and receipts: splitting
         # inside those calls would miss the cross-slab argument order.
         positions = {}
         params = []

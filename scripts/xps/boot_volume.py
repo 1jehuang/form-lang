@@ -106,8 +106,12 @@ def _volume_options(selection) -> str:
         raise ValueError('expected a canonical nonzero Btrfs UUID')
     key = 'root=UUID='
     tail = ' rootfstype=btrfs rw'
+    at_tail = ' rootfstype=btrfs rootflags=subvol=@ rw'
     request = key + fsid + tail
     controls = {
+        'at': key + fsid + at_tail,
+        'atupper': key + fsid.upper() + at_tail,
+        'atbad': key + fsid + ' rootfstype=btrfs rootflags=subvol=X rw',
         'mount': request,
         'upper': key + fsid.upper() + tail,
         'hex': key + 'g' + fsid[1:] + tail,

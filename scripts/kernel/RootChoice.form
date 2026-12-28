@@ -1,0 +1,101 @@
+import Logic
+import Words
+
+# The two cases share the very same checked BLS grammar. Neither the
+# width nor the suffix is obtained from an untrusted storage record.
+def PVrRequest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parse : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (plain named cmd n dst : V) : R :=
+  let one := lit 0x1;
+  let bad := ret (lit 0x0);
+  let path := fun (width suffix owner : V) => parse cmd n dst width suffix (fun (ok : V) =>
+    eq ok one (write64 dst (lit 0x10) owner (ret one)) bad);
+  eq n (lit 0x71) (path (lit 0x71) named (lit 0x100)) (path (lit 0x5e) plain (lit 0x5))
+
+# For every trace interpretation, the named case can publish 256 only
+# after the exact named parse. Even the short case must pass its width
+# check in vrParse. The tag is outside the two complete UUID words.
+def VrRouteLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parse : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (plain named cmd n dst : V) (observe : R -> Prop),
+  observe (PVrRequest V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    parse plain named cmd n dst) ->
+  observe (eq n (lit 0x71)
+    (parse cmd n dst (lit 0x71) named (fun (rc : V) => eq rc (lit 0x1)
+      (write64 dst (lit 0x10) (lit 0x100) (ret (lit 0x1))) (ret (lit 0x0))))
+    (parse cmd n dst (lit 0x5e) plain (fun (rc : V) => eq rc (lit 0x1)
+      (write64 dst (lit 0x10) (lit 0x5) (ret (lit 0x1))) (ret (lit 0x0)))))
+
+theorem VrRouteChecked : VrRouteLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parse : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (plain named cmd n dst : V) (observe : R -> Prop)
+    (ok : observe (PVrRequest V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      parse plain named cmd n dst)) => ok
+
+# Interpret a request as an observed call and a read of the 24-byte
+# record. For the default mount give no premise about its contents.
+def vrOwner (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (choice scratch owner : V) (bad legacy mounted : R) : R :=
+  eq choice (lit 0x1) (eq owner (lit 0x5) legacy bad)
+    (eq choice (lit 0x2) (read scratch (lit 0x10) (fun (want : V) => eq owner want mounted bad)) bad)
+
+def VrOwnerLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (choice scratch owner : V) (bad legacy mounted : R)
+    (same : V -> V -> Prop) (P : R -> Prop),
+    (forall (x y : V) (t f : R), (same x y -> P t) -> ((same x y -> False) -> P f) -> P (eq x y t f)) ->
+    (forall (k : V -> R), (forall (want : V), P (k want)) -> P (read scratch (lit 0x10) k)) ->
+    P bad -> (same choice (lit 0x1) -> same owner (lit 0x5) -> P legacy) ->
+    (forall (want : V), same choice (lit 0x2) -> same owner want -> P mounted) ->
+    P (vrOwner V R lit eq read choice scratch owner bad legacy mounted)
+
+theorem VrOwnerChecked : VrOwnerLaw := fun (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (choice scratch owner : V) (bad legacy mounted : R)
+    (same : V -> V -> Prop) (P : R -> Prop)
+    (branch : forall (x y : V) (t f : R), (same x y -> P t) -> ((same x y -> False) -> P f) -> P (eq x y t f))
+    (get : forall (k : V -> R), (forall (want : V), P (k want)) -> P (read scratch (lit 0x10) k))
+    (stop : P bad) (old : same choice (lit 0x1) -> same owner (lit 0x5) -> P legacy)
+    (root : forall (want : V), same choice (lit 0x2) -> same owner want -> P mounted) =>
+  let test := fun (x y : V) (t : R) (h : same x y -> P t) =>
+    branch x y t bad h (fun (denied : same x y -> False) => stop);
+  let accept := fun (want : V) => eq owner want mounted bad;
+  let selected := read scratch (lit 0x10) accept;
+  branch choice (lit 0x1) (eq owner (lit 0x5) legacy bad) (eq choice (lit 0x2) selected bad)
+    (fun (prior : same choice (lit 0x1)) => test owner (lit 0x5) legacy (old prior))
+    (fun (asked : same choice (lit 0x1) -> False) => test choice (lit 0x2) selected
+      (fun (live : same choice (lit 0x2)) => get accept (fun (want : V) => test owner want mounted (root want live))))
+
+def PVrChosen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> (V -> R) -> R) (source : (V -> R) -> R)
+    (scratch live total : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := write64 live (lit 0x8) z (ret z);
+  select total (fun (choice : V) => eq choice z fail (
+    let legacy := eq choice one (ret one) fail;
+    source (fun (info : V) => eq info z legacy (eq info (lit 0xfffffffffffffffb) fail (
+      read64 info (lit 0xd0) (fun (tag : V) => eq tag (lit 0x3230564e4d524f46) (
+        lt total (lit 0x40) fail (lt (lit 0x400000) total fail (
+        let q := plus info (lit 0x40000);
+        read64 q (lit 0x28) (fun (err : V) => eq err z (
+        read64 q (lit 0x60) (fun (g : V) => eq g z fail (
+        read64 g (lit 0x2080) (fun (owner : V) =>
+          vrOwner V R lit eq read64 choice scratch owner fail legacy (ret (lit 0x2)))))
+        ) fail)))) legacy))))))

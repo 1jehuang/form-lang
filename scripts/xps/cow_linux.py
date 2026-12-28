@@ -14,13 +14,20 @@ import subprocess
 import tempfile
 
 if __package__:
-    from . import arch_userspace, cow_media, linux_control
+    from . import arch_userspace, cow_media, cow_subvolume, linux_control
 else:
-    import arch_userspace, cow_media, linux_control
+    import arch_userspace, cow_media, cow_subvolume, linux_control
 
 
 def initial(work, token, *, collision=None):
     """Only fixed regular-file names in our fresh mkfs root, never user paths."""
+    data = _initial(work, token, collision=collision)
+    cow_media.inspect(data)
+    return data
+
+
+def _initial(work, token, *, collision=None, at=False):
+    """Each fixture checks its own root graph before publishing these bytes."""
     if collision is not None and (type(collision) is not str or collision not in ('tmp', 'init')):
         raise ValueError('unknown reserved-name fixture')
     if type(token) is not bytes or not re.fullmatch(rb'[a-f0-9]{32}\n', token):
@@ -30,6 +37,10 @@ def initial(work, token, *, collision=None):
         root = d / 'root'
         root.mkdir()
         root.chmod(0o755)
+        if at:
+            root = root / '@'
+            root.mkdir()
+            root.chmod(0o755)
         name = 'marker' if collision is None else collision
         with (root / name).open('xb') as f:
             f.write(token)
@@ -42,7 +53,8 @@ def initial(work, token, *, collision=None):
             raise ValueError('expected an empty sparse file')
         cmd = ['/usr/bin/unshare', '--user', '--map-root-user', '--',
                '/usr/bin/mkfs.btrfs', '-q', '-K', '-s', '4096', '-n', '16384',
-               '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root', 'test.btrfs']
+               '-m', 'dup', '-d', 'single', '--csum', 'crc32c', '--rootdir', 'root',
+               *(('--subvol', '@') if at else ()), 'test.btrfs']
         subprocess.run(cmd, cwd=d, env={'LC_ALL': 'C', 'TMPDIR': str(d), 'PATH': '/usr/bin'},
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=60, check=True)
         if target.is_symlink() or not target.is_file() or not os.path.samestat(target.stat(), stat):
@@ -50,9 +62,7 @@ def initial(work, token, *, collision=None):
         with target.open('rb') as f:
             if any(f.read(cow_media.PAGE)):
                 raise ValueError('non-empty reserved page')
-            data = cow_media.ANCHOR + f.read(cow_media.SIZE - cow_media.PAGE + 1)
-        cow_media.inspect(data)
-        return data
+            return cow_media.ANCHOR + f.read(cow_media.SIZE - cow_media.PAGE + 1)
 
 
 # This script exists only in the Linux reference guest's initramfs. File
@@ -85,7 +95,8 @@ printf 'BTRFS EDITED\n'
 _INVENTORY = br'''btrfs check --readonly /dev/vda
 printf 'BTRFS CHECK OK\n'
 mount -n -t btrfs -o ro,nosuid,nodev,noexec,nodiscard /dev/vda /mnt
-printf 'BTRFS FILES\n'
+'''
+_FILES = br'''printf 'BTRFS FILES\n'
 for f in /mnt/* /mnt/.[!.]* /mnt/..?*; do
     test ! -L "$f"
     if test -e "$f"; then
@@ -95,6 +106,7 @@ for f in /mnt/* /mnt/.[!.]* /mnt/..?*; do
     fi
 done
 '''
+_INVENTORY += _FILES
 _UNMOUNT = br'''printf 'BTRFS END\n'
 umount -n /mnt
 printf 'FORM CONTROL DONE\n'
@@ -231,9 +243,12 @@ def _observe(work, data, files, *, exchange=False):
     return _check_image(work, data, archive, expected, exchange=exchange)
 
 
-def _check_image(work, data, archive, expected, *, exchange=False, data_bytes=0, prior_bytes=None):
+def _check_image(work, data, archive, expected, *, exchange=False, data_bytes=0, prior_bytes=None,
+                 subvolume=False):
     """Both fixed controls see only a fresh, private copy of a designated image."""
-    state = cow_media.inspect(data)
+    if subvolume and (exchange or data_bytes or prior_bytes is not None):
+        raise ValueError('read-only inline subvolume fixture only')
+    state = cow_subvolume.inspect(data) if subvolume else cow_media.inspect(data)
     kernel = linux_control._KERNEL
     if not kernel.is_file() or kernel.is_symlink() or not 0 < kernel.stat().st_size <= linux_control._LIMIT:
         raise ValueError('expected the installed Linux image')
@@ -269,7 +284,10 @@ def _check_image(work, data, archive, expected, *, exchange=False, data_bytes=0,
                     proc.kill()
                     proc.wait()
                     raise
-        _receipt(out, expected, exchange=exchange, data_bytes=data_bytes, prior_bytes=prior_bytes)
+        if subvolume:
+            cow_subvolume._receipt(out, expected, os.uname().release.encode())
+        else:
+            _receipt(out, expected, exchange=exchange, data_bytes=data_bytes, prior_bytes=prior_bytes)
         _same_disk(disk, saved)
         with disk.open('rb') as f:
             after = f.read(cow_media.SIZE + 1)

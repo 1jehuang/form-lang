@@ -11,7 +11,7 @@ payload() {
   local i kind off va pa files mem flags align
   # Includes each final NUL. The independent linked.inventory pass derives
   # this span from the source strings, not from segment alignment.
-  local -r named=5074
+  local -r named=5114
   cat "$src/Architecture.form"
   for i in 1 2 3; do
     read -r kind off va pa files mem flags align < <(

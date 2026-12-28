@@ -97,7 +97,9 @@ FNR==2 { if ($1!="text") fail("missing text"); count=$5; size=$3; next }
 {
     if ($1!="site" || NF!=10 || $2!=sites+0 || $8 !~ /^[0-9a-f]+$/ || length($8)%2 || length($8)>30) fail("invalid site")
     key=$9 SUBSEP $10
-    if ((used>=32 || bytes>=150) && (key!=prior || $9=="@raw")) demand()
+    # The stable cut before the masks window is still a source-row edge.
+    startMasks=($9=="stackVector" && $10==12)
+    if (used && (used>=32 || bytes>=150 || startMasks) && (key!=prior || $9=="@raw")) demand()
     sites++; used++; bytes+=length($8)/2; total+=length($8)/2; prior=key
 }
 END {

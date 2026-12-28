@@ -1,7 +1,9 @@
 import CowArenaBounds
-# Ten eight-byte entries after the aligned table start.
+# Ten eight-byte entries, plus the immutable top row for @.
 def cxLimit : W64 := 0x3050
 theorem cxPointerEnd : WSame (wOr 0x3000 0x50) cxLimit := wSelf 0x3050
+def cxAtLimit : W64 := 0x3058
+theorem cxAtPointerEnd : WSame (wOr 0x3000 0x58) cxAtLimit := wSelf 0x3058
 
 def cxCapacity : W64 := cawRows
 theorem cxEntryBound : WSame cxCapacity 0x20 := wSelf 0x20
@@ -28,7 +30,9 @@ def CxData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (refs : V -> V -> V -> R) (g p row left : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
-  eq left z (refs p (plus g (lit 0x3000)) (plus g (lit cxLimit))) (
+  let walk := fun (limit : V) => refs p (plus g (lit 0x3000)) (plus g limit);
+  eq left z (read64 g (lit 0x2080) (fun (owner : V) =>
+    eq owner (lit 0x100) (walk (lit cxAtLimit)) (walk (lit cxLimit)))) (
     read64 row z (fun (start : V) =>
     read64 row (lit 0x8) (fun (rounded : V) =>
     append p start (lit 0xa8) rounded (lit 0x35) (fun (item : V) =>
@@ -38,12 +42,13 @@ def CxData (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       write64 item (lit 0x8) generation (
       write64 item (lit 0x10) one (
       write8 item (lit 0x18) (lit 0xb2) (
-      write64 item (lit 0x19) (lit 0x5) (
+      read64 g (lit 0x2080) (fun (owner : V) =>
+      write64 item (lit 0x19) owner (
       read64 row (lit 0x10) (fun (inode : V) =>
       write64 item (lit 0x21) inode (
       write64 item (lit 0x29) z (
       write32 item (lit 0x31) one (
-      data g p (plus row (lit 0x20)) (sat left one))))))))))))))))
+      data g p (plus row (lit 0x20)) (sat left one)))))))))))))))))
 
 def CxRefs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -138,8 +143,11 @@ def CxFree (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let meta := plus g (lit 0x3008);
   let z := lit 0x0;
   let small := lit 0x800000;
+  let groups := fun (limit : V) =>
   space g p (fun (data : V) =>
   eq data z (ret z) (
     append p first meta (lit 0x1500000) small (fun (systemOk : V) =>
     eq systemOk z (ret z) (
-      append p meta (plus g (lit cxLimit)) (lit 0x1d00000) (lit 0x2000000) (fun (ok : V) => ret ok)))))
+      append p meta (plus g limit) (lit 0x1d00000) (lit 0x2000000) (fun (ok : V) => ret ok)))));
+  read64 g (lit 0x2080) (fun (owner : V) =>
+    eq owner (lit 0x100) (groups (lit cxAtLimit)) (groups (lit cxLimit)))
