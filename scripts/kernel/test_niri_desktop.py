@@ -102,20 +102,23 @@ class LiveDesktop(unittest.TestCase):
             return (80 + secrets.randbelow(128), 32 + secrets.randbelow(64), 160 + secrets.randbelow(80))
 
         def marker(rgb):
-            return r"printf '\e[48;2;%s;%s;%sm            \e[m\n'" % rgb
+            return r"printf '\e[48;2;%sm            \e[m\n'" % ';'.join(map(str, rgb))
 
         def visible(rgb):
-            return lambda screen: screen.crop((0, 50, 1280, 800)).tobytes().count(bytes(rgb)) > 1000
+            return lambda screen: screen.crop((16, 50, 148, 750)).tobytes().count(bytes(rgb)) > 1000
 
+        def header(rgb):
+            return lambda s: s.crop((380, 75, 1100, 135)).getcolors() == [(720 * 60, rgb)]
+
+        read_color = r'''printf '\e[48;2;%sm            \e[m\n' "$(<answer)"'''
         wait_for('Waybar and Foot', lambda s: s.getpixel((1000, 15)) == (18, 52, 86) and
                  s.getpixel((1000, 600)) == (36, 36, 36))
         wid = xdo('search', '--onlyvisible', '--name', '^Form KVM').strip().decode()
         xdo('windowfocus', '--sync', wid)
         if saved:
             # A fresh boot and image. The command contains no copy of the saved value.
-            fresh = (saved[0], *color()[1:])
-            enter(marker(('%s', *fresh[1:])) + ' "$(<answer)"')
-            wait_for('cold reopen', visible(fresh))
+            enter(read_color)
+            wait_for('cold reopen', visible(saved))
             enter('exit 23')
             self.assertEqual(window.wait(timeout=15), 23, window.stderr.read()[-2000:])
             return
@@ -130,11 +133,28 @@ class LiveDesktop(unittest.TestCase):
         enter('nano -I answer')
         wait_for('nano', lambda s: s.crop((20, 720, 1200, 780)).tobytes().count(b'\xff\xff\xff') > 2000)
         saved = color()
-        xdo('type', '--delay', '10', str(saved[0]))
+        xdo('type', '--delay', '10', ';'.join(map(str, saved)))
         xdo('key', '--delay', '120', 'ctrl+o', 'Return', 'ctrl+x')
         wait_for('shell after nano', visible(clicked))
-        enter(marker(('%s', *saved[1:])) + ' "$(<answer)"')
+        enter(read_color)
         wait_for('saved file contents', visible(saved))
+        xdo('key', 'alt+b')
+        wait_for('help viewer', header((24, 55, 86)))
+        xdo('key', '--delay', '100', 'Tab', 'Return')
+        wait_for('help link', header((0, 100, 94)))
+        xdo('key', 'ctrl+bracketleft')
+        wait_for('help back', header((24, 55, 86)))
+        xdo('key', 'alt+q')
+        wait_for('back to shell', visible(saved))
+        xdo('key', 'alt+2')
+        wait_for('workspace two', lambda s: not visible(saved)(s))
+        xdo('key', 'alt+Return')
+        wait_for('second terminal', lambda s: s.getpixel((1000, 600)) == (36, 36, 36))
+        checked = color()
+        enter('form --check /double.form && ' + marker(checked))
+        wait_for('Form checker', visible(checked))
+        xdo('key', 'alt+1')
+        wait_for('original shell', visible(saved))
         enter('exit 0')
         self.assertEqual(window.wait(timeout=15), 0, window.stderr.read()[-2000:])
         return saved

@@ -78,6 +78,10 @@ echo 'Build and run: /probe.form'
 result="Foot PTY: $((6 * 7 - $1))"
 printf '\n%s\n\033]2;%s\007' "$result" "$result"
 '''
+FOOT = r'''LC_ALL=C.UTF-8 XCOMPOSEFILE=/empty TMPDIR=/tmp \
+    exec foot -c /empty -o 'font=Liberation Mono:size=14' -o workers=1 \
+    -o tweak.max-shm-pool-size-mb=0 -o csd.preferred=none "$@"
+'''
 START = r'''set -eu
 umask 077
 mkdir "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
@@ -121,9 +125,7 @@ done
 # An empty workspace does not exercise a client or the one-window label.
 niri msg action focus-workspace one
 start_foot() {
-    LC_ALL=C.UTF-8 XCOMPOSEFILE=/empty TMPDIR=/tmp \
-        foot -c /empty -o 'font=Liberation Mono:size=14' -o workers=1 -o tweak.max-shm-pool-size-mb=0 \
-        -o csd.preferred=none "$@" >&2 & client=$!
+    /open-foot "$@" >&2 & client=$!
 }
 start_bar() {
     GDK_BACKEND=wayland GSETTINGS_BACKEND=memory waybar -c /bar.json -s /bar.css >/tmp/bar.log 2>&1 & bar=$!
@@ -255,6 +257,8 @@ def stage_session(root, *, tools=(), libs=(), assets=()):
     (root / 'auth').chmod(0o600)
     (root / 'init').write_text(INIT)
     (root / 'init').chmod(0o755)
+    (root / 'open-foot').write_text('#!/usr/bin/bash\n' + FOOT)
+    (root / 'open-foot').chmod(0o755)
 
 
 def stage(root):

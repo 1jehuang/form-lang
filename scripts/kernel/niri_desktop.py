@@ -11,6 +11,7 @@ import tempfile
 import time
 import zlib
 
+from browser_guest import stage_browser
 import test_distro_boot as boot
 import test_niri_session as session
 
@@ -25,7 +26,8 @@ binds {
     Alt+2 { focus-workspace "two"; }
     Alt+Left { focus-column-left; }
     Alt+Right { focus-column-right; }
-    Alt+Return { spawn "/open"; }
+    Alt+Return { spawn "/open-foot" "/usr/bin/bash" "/terminal"; }
+    Alt+B { spawn "form-help"; }
     Alt+Q { close-window; }
 }
 '''
@@ -40,10 +42,12 @@ else
     cd "$HOME"
     printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
 fi
-printf 'Alt+Enter: new terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
+printf 'Alt+B: help    Alt+Enter: terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
 exec /usr/bin/bash --noprofile --norc -i
 '''
-TRIAL = 'xtest=+extension\n' + session.START + r'''
+TRIAL = '''xtest=+extension
+export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+''' + session.START + r'''
 start_foot /usr/bin/bash /terminal
 start_bar
 for ((i=0; i<300; i++)); do
@@ -75,13 +79,12 @@ def stage(work):
         tools='nano ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split(),
         libs=('libXtst.so.6', 'libXdamage.so.1', 'libz.so.1'),
         assets=('/usr/share/terminfo/f/foot', '/usr/share/terminfo/x/xterm-256color'))
+    stage_browser(root)
+    example = Path(__file__).resolve().parents[2] / 'examples/double.form'
+    (root / 'double.form').write_bytes(example.read_bytes())
     (root / 'trial.kdl').write_text(KDL)
     (root / 'trial').write_text(TRIAL)
     (root / 'terminal').write_text(TERMINAL)
-    (root / 'open').write_text('#!/usr/bin/bash\nLC_ALL=C.UTF-8 XCOMPOSEFILE=/empty TMPDIR=/tmp '
-                               'exec foot -c /empty -o workers=1 -o tweak.max-shm-pool-size-mb=0 '
-                               '-o csd.preferred=none /usr/bin/bash /terminal\n')
-    (root / 'open').chmod(0o755)
     subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror',
                     Path(__file__).with_name('niri_desktop_probe.c').resolve(),
                     '-o', root / 'display-probe', '-lXtst', '-lXdamage', '-lX11', '-lz'],
@@ -150,7 +153,7 @@ class Desktop:
         if err:
             self.log = (self.log + err)[-8192:]
         if output == b'' and err == b'' and self.guest.poll() is not None:
-            if self.screen.pending:
+            if self.screen.pending or (not self.screen.frames and self.guest.returncode == 0):
                 raise ValueError('incomplete display strip')
             return self.guest.returncode
         return None
@@ -172,8 +175,9 @@ def volume_dir(value):
 
 @contextmanager
 def launch(image, volume=None):
+    input_limit = (16 << 20) // EVENT.size * EVENT.size
     cmd = [boot.KERNEL, '--kvm', '--memory', '3072', '--ticks', '360000', '--wall-ms', '3600000',
-           '--input-bytes', '16777216', '--output-bytes', '536870912', '--initramfs', image]
+           '--input-bytes', str(input_limit), '--output-bytes', '536870912', '--initramfs', image]
     if volume is not None:
         cmd.extend(['--volume', volume])
     cmd.extend(['--', '/init'])
@@ -319,6 +323,8 @@ def main():
     options = parser.parse_args()
     if os.geteuid() == 0:
         parser.error('run this tool as an ordinary user')
+    if not os.getenv('DISPLAY') and not os.getenv('WAYLAND_DISPLAY'):
+        parser.error('a local graphical session is required for the GTK window')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         image = stage(Path(tmp).resolve())
         with launch(image, options.volume) as desktop:
