@@ -55,6 +55,15 @@ def _shell(m):
     command('form --kind form /demo.form binary', 'checked doubled by affine',
             '/demo.form -> binary (32 form bytes)')
     compiler = command('wc -c binary', '32 binary')
+    command('git init -q')
+    command('cp /demo.form demo.form')
+    command('git add demo.form')
+    command('git commit -qm first')
+    command('git branch --show-current', 'main')
+    command('git log -1 --format=%an:%ae', 'Form Offline:offline@localhost')
+    command('git ls-remote .', "fatal: transport 'file' not allowed")
+    command('git show HEAD:demo.form >saved.form')
+    history = command('form --check saved.form', 'checked doubled by affine')
 
     def editor(row, prefix):
         wayland._wait(m, lambda image: text_screen.prefix(image, row, prefix), 'missing ' + prefix)
@@ -83,7 +92,7 @@ def _shell(m):
     saved = _screen(m, *([''] * 22), _LINE + 'cat note', answer, _LINE)
     wayland._line(m, 'exit')
     ended = _screen(m, _END)
-    return dict(compiled=compiler, nano_readback=saved, exit=ended)
+    return dict(compiled=compiler, git_readback=history, nano_readback=saved, exit=ended)
 
 
 def _session(work, image, callback, *, iommu):

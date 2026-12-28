@@ -26,7 +26,7 @@ else:
 
 WARNING = b'Form Arch RAM. No save. R then Enter to leave EFI. Esc cancels.'
 BANNER = 'Form Kernel / Arch Linux   |   RAM only, no network or disk'
-HELP = 'Try desk, nano note, form --check /demo.form or exit. Files disappear on exit.'
+HELP = 'Try desk, nano note, git init, form --check /demo.form or exit. RAM only.'
 PROMPT = 'form> '
 INIT = br'''#!/usr/bin/bash
 export PATH=/usr/bin:/bin LC_ALL=C TERM=linux INPUTRC=/dev/null HOME=/tmp
@@ -44,11 +44,25 @@ result = x + x
 
 theorem doubled : out1 = in0 + in0 by affine
 '''
+# Read by Git in both shells. No host identity, hooks or remote helpers.
+GIT = b'''[init]
+    defaultBranch = main
+    templateDir = /etc/git-template
+[user]
+    name = Form Offline
+    email = offline@localhost
+    useConfigOnly = true
+[protocol]
+    allow = never
+[core]
+    pager = cat
+'''
 
 
 def system(root, work):
     """Only public package-owned dependencies, fixed userland and the checked Form binary."""
-    tools = 'bash script ls cat uname sleep mkdir id head tail wc date grep sed sort rm cp mv'
+    tools = ('bash script ls cat uname sleep mkdir id head tail wc date grep sed sort rm cp mv '
+             'git diff touch find clear less sha256sum')
     files = arch_userspace._files(tuple('/usr/bin/' + name for name in tools.split()))
     for additions in (arch_userspace.nano_tools(), fb_foot.files(work)):
         efi.require(all(files[name] == additions[name] for name in files.keys() & additions.keys()),
@@ -58,6 +72,7 @@ def system(root, work):
     efi.require(efi.digest(compiler) == efi._inputs(root)[1], 'Form changed while packaging')
     files.update({'/usr/bin/form': compiler, '/bin/sh': linux_control.Link('/usr/bin/bash'),
                   '/sbin/init': INIT, '/demo.form': DEMO,
+                  '/etc/gitconfig': GIT, '/etc/git-template': None,
                   '/etc/console.rc': ("PS1='" + PROMPT + "'\n").encode()})
     return linux_control._member(files, console=False, direct=True)[0]
 

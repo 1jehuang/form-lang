@@ -11,7 +11,7 @@ _KEYS = {' ': 'spc', '\n': 'ret', '-': 'minus', '/': 'slash', '.': 'dot',
          '\\': 'backslash', '[': 'bracket_left', "'": 'apostrophe', ';': 'semicolon',
          '=': 'equal', '>': 'shift dot', ':': 'shift semicolon', '$': 'shift 4',
          '(': 'shift 9', ')': 'shift 0', '&': 'shift 7', '?': 'shift slash',
-         '"': 'shift apostrophe'}
+         '"': 'shift apostrophe', '%': 'shift 5'}
 
 
 def _line(m, line):
@@ -92,6 +92,7 @@ def exercise(m):
     # Shift and release, punctuation, a file, and the terminal's own TERM.
     _line(m, 'echo Xkb9:$TERM >result')
     _line(m, 'form --check /demo.form >/dev/null && echo checked >>result')
+    _line(m, 'git config user.email >>result')
     # Require Bash printf -> Foot SGR truecolor -> Wayland shm -> GOP. Plain
     # input echo, a stale prompt and a cursor-only repaint cannot satisfy this.
     _line(m, r"printf '\e[48;2;91;168;230m       \e[0m\n'")
@@ -106,7 +107,7 @@ def exercise(m):
         raise ValueError('desk: framebuffer changed outside the text console')
     command('echo $?', '0')
     command('test -n "$saved" && test "$saved" = "$(stty -g)" && echo restored', 'restored')
-    command('cat result', 'Xkb9:foot', 'checked')
+    command('cat result', 'Xkb9:foot', 'checked', 'offline@localhost')
     width, height = text_screen.geometry(initial)
     return dict(width=min(width, 1280), height=min(height, 800), truecolor=True,
                 keyboard='evdev-us', form_checked=True, stty_restored=True, vt_restored=True)
