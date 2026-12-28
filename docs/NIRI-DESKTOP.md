@@ -28,7 +28,19 @@ The guest uses a US keyboard and a fixed 1280×800 software display. Resize the
 host window to scale the view. Input is physical Linux keycodes, pointer motion,
 buttons and discrete wheel events inside the viewer. Host-reserved shortcuts
 may not reach it. There is no clipboard, IME, audio, GPU or device forwarding.
-The [help viewer](FORM-BROWSER.md) browses bundled pages, not the web.
+The [help viewer](FORM-BROWSER.md) browses bundled pages. For your own
+guest HTML, use the packaged **Lynx** text browser. Try this in Foot:
+
+```sh
+echo '<a href="notes.html">My notes</a>' > index.html
+echo '<h1>Guest notes</h1>' > notes.html
+lynx index.html
+```
+
+Press **Enter** to follow the link, **Left** to go back and **Q**, **Y**
+to quit. Edit `notes.html` with Nano and run `lynx -dump notes.html` to
+check the text. Running `lynx` with no arguments opens the bundled help.
+There is no access to the external web or a host browser profile.
 
 ## Optional private workspace
 
@@ -135,7 +147,8 @@ Xvfb with TCP disabled. Foot, Waybar and Form Help are Wayland clients.
 This uses the existing Jstack Niri test environment, including `/dev/kvm`,
 `form`, `.lake/serverless/{form-kernel,ToolService}`, GNU cpio, Xvfb, Niri,
 Waybar and its Jstack helper, Foot, Liberation fonts, Mesa software rendering,
-Nano, terminfo, Git and `sync` for a persistent session. The session stages `/usr/bin/git` with its shared
+Nano, terminfo, Git, Lynx, `script` and `sync` for a persistent session.
+The session stages `/usr/bin/git` with its shared
 libraries and only `description` and `info/exclude` from the public
 `/usr/share/git-core/templates` directory. The host also needs Python with
 PyGObject GTK 3 and Cairo, C/C++ toolchains, X11/XTest/XDamage and zlib
@@ -155,7 +168,11 @@ The first test suite needs `xdotool` and Pillow with XCB support. It starts a
 uses the user's display for automated typing or screen capture. It drives
 real keys through the window, checks fresh true-color shell responses and
 Foot SGR mouse press/release and wheel input, navigates help, switches
-workspaces and checks a Form example in another terminal. It commits a copy
+workspaces and checks a Form example in another terminal. Lynx must open
+the local start page, follow a relative link between two newly created
+pages and return to the first page with **Left**. Only this synthetic
+test records a private guest PTY to verify the navigation sequence.
+The viewer does not start a recording when launched normally. It commits a copy
 of `double.form`, inserts a random color comment in Nano, checks the modified
 status, renders the color from `git diff`, checks the program and commits the
 edit. A cold GUI boot must find both commits on `main`, the guest identity

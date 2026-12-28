@@ -328,14 +328,19 @@ python3 -B scripts/xps/arch_console.py --run
 ```
 
 * [Live Niri](docs/NIRI-DESKTOP.md) runs Waybar and Foot. Try `nano note`,
-  `form --check /double.form`, **Alt+Enter** for another terminal or **Alt+B**
-  for offline help. A dedicated `--volume` can keep files and local Git
-  history under `/persist`. The default session is temporary.
+  `form --check /double.form` or `lynx` for local HTML. **Alt+Enter** opens
+  another terminal and **Alt+B** opens graphical help. With a dedicated
+  `--volume`, type `save` to checkpoint files and Git history under
+  `/persist`. The default session is temporary.
 * [EFI Arch console](docs/XPS-ARCH.md) starts from firmware. Click **Start
   guest**, wait for the warning, then press **R** and **Enter**. Type `desk`
   for Wayland Foot or `form --check /demo.form` to try the compiler. All
   files here are temporary, including Git commits. **Esc** cancels at the
   firmware prompt.
+
+These windows open test shells. A [separate KVM test](docs/FORM-LOGIN.md)
+runs an interactive PAM session at the guest's existing UID and GID.
+Stock Arch `login` still fails when it tries to clear supplementary groups.
 
 [Form Workbench](docs/XPS-WORKBENCH.md) builds a returning x64 UEFI
 application without installing it. It exercises firmware processors,

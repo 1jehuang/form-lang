@@ -33,6 +33,7 @@ binds {
 '''
 TERMINAL = r'''set -eu
 export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8 EDITOR=nano
+export LYNX_CFG=/etc/lynx.cfg LYNX_LSS=/etc/lynx.lss
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=main
 export GIT_AUTHOR_NAME='Form Offline' GIT_AUTHOR_EMAIL=offline@localhost
@@ -47,6 +48,7 @@ else
     printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
 fi
 printf 'Local Git only: git init creates main. Commits use %s <%s>.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
+printf 'Local HTML: lynx page.html    Follow a link: Enter    Back: Left    Quit: q then y\n'
 printf 'Alt+B: help    Alt+Enter: terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
 exec /usr/bin/bash --noprofile --norc -i
 '''
@@ -95,7 +97,7 @@ kill "$bar"; wait "$bar" || :; bar=
 def stage(work, *, persistent=False):
     root = work / 'root'
     root.mkdir()
-    tools = 'nano git ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split()
+    tools = 'nano git lynx script ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split()
     if persistent:
         tools.append('sync')
     session.stage_session(root,
@@ -104,6 +106,10 @@ def stage(work, *, persistent=False):
         assets=('/usr/share/terminfo/f/foot', '/usr/share/terminfo/x/xterm-256color',
                 '/usr/share/git-core/templates/description', '/usr/share/git-core/templates/info/exclude'))
     stage_browser(root)
+    # Use a guest-only start page and config, never the host browser profile.
+    (root / 'etc/lynx.cfg').write_text('STARTFILE:file://localhost/usr/share/form-help/index.html\n'
+                                       'ACCEPT_ALL_COOKIES:FALSE\n')
+    (root / 'etc/lynx.lss').touch()
     example = Path(__file__).resolve().parents[2] / 'examples/double.form'
     (root / 'double.form').write_bytes(example.read_bytes())
     (root / 'trial.kdl').write_text(KDL)

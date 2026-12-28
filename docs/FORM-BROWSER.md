@@ -17,6 +17,13 @@ It is for these packaged pages, **not an online browser**. Qt's rich-text
 HTML subset is not a web DOM, does not run page JavaScript and is not a
 sandbox for arbitrary content. Do not use personal data or secrets.
 
+For HTML that you write inside the VM, run `lynx page.html` in Foot. The
+[interactive terminal exercise](NIRI-DESKTOP.md) uses packaged Lynx with
+guest-only configuration and a local start page. It follows a fresh
+relative link and checks that the destination, then the original page
+after **Left**, rendered on the guest PTY.
+This is separate from the Qt viewer and the isolated HTTP loopback test.
+
 ## Reproduce the rendering check
 
 Use the [normal Form application kernel](RESIDENT.md#linux-applications) with

@@ -223,6 +223,37 @@ class LiveDesktop(unittest.TestCase):
         xdo('key', 'alt+Return')
         wait_for('second terminal', lambda s: s.getpixel((1000, 600)) == (36, 36, 36))
         check('Form checker', 'form --check /double.form')
+        # Stock interactive Lynx in Foot, not a screenshot of a printed URL.
+        # Observe only this test PTY inside the disposable guest. Create both
+        # pages before recording, so the typed commands cannot satisfy the test.
+        check('Lynx local start page', "lynx -dump | grep -Fq 'Desktop shortcuts'")
+        index, article = secrets.token_hex(8), secrets.token_hex(8)
+        check('local web pages',
+              f"echo '<a href=next.html>{index}</a>' >/tmp/start.html && "
+              f"echo '<h1>{article}</h1>' >/tmp/next.html && "
+              "lynx -dump /tmp/start.html | grep -q next.html")
+        first, second, previous, shell = color(), color(), color(), color()
+
+        def watcher(token, rgb):
+            # Lynx can leave the cursor at the right side of the status
+            # line. Paint on a known empty row, not relative to that cursor.
+            # Require the most recent page, not just any earlier match in
+            # the transcript. In particular Left must render the index again.
+            return (f'while [[ $(grep -aoE "{index}|{article}" /tmp/render 2>/dev/null | tail -1) != {token} ]]; '
+                    'do (( SECONDS < limit )) || exit 1; sleep .1; done; '
+                    + r"printf '\e[4;1H'; " + marker(rgb) + '; ')
+
+        enter('(limit=$((SECONDS+90)); ' + watcher(index, first) + watcher(article, second) +
+              watcher(index, previous) + ') & '
+              "script -qefc 'lynx /tmp/start.html' /tmp/render && "
+              f'grep -aq {article} /tmp/render && ' + marker(shell))
+        wait_for('interactive Lynx index', visible(first))
+        xdo('key', 'Return')
+        wait_for('interactive Lynx relative link', visible(second))
+        xdo('key', 'Left')
+        wait_for('Lynx back to local index', visible(previous))
+        xdo('key', '--delay', '120', 'q', 'y')
+        wait_for('Lynx returned to the shell', visible(shell))
         # Probe only the local repository, never a network address.
         check('no remotes or Git transports',
               'remotes=$(git remote) && [[ -z $remotes ]] && ! git ls-remote . 2>/tmp/denied && '
@@ -240,6 +271,9 @@ class LiveDesktop(unittest.TestCase):
             root = image.parent / 'root'
             self.assertFalse((root / 'usr/bin/save').exists())
             git = live.session.public(Path('/usr/bin/git'))
+            lynx = live.session.public(Path('/usr/bin/lynx'))
+            self.assertTrue((root / 'usr/bin/lynx').read_bytes() == lynx.read_bytes())
+            self.assertEqual((root / 'etc/lynx.lss').read_bytes(), b'')
             self.assertTrue((root / 'usr/bin/git').read_bytes() == git.read_bytes())
             self.assertFalse((root / 'etc/gitconfig').exists())
             self.assertFalse((root / 'usr/lib/git-core').exists())
