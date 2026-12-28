@@ -1,6 +1,9 @@
 # Live Niri desktop in Form KVM
 
-From a graphical session on the prepared x86-64 Linux host, run as your ordinary user:
+From a graphical session on the prepared x86-64 Linux host, run as your
+ordinary user. On first use or after a kernel source change, first build
+the [checked launcher and ToolService](RESIDENT.md#linux-applications)
+with `scripts/kernel/build.sh form-kernel`. No installation or reboot is required.
 
 ```sh
 python3 -B scripts/kernel/niri_desktop.py
@@ -31,7 +34,9 @@ The [help viewer](FORM-BROWSER.md) browses bundled pages, not the web.
 
 The default guest is disposable. For a cold reopen, supply a dedicated,
 absolute, user-owned `0700` directory, not your home. It must be empty or
-contain only its existing `form.volume`. No symlinks. For example:
+contain its existing `form.volume` and at most an unfinished `form.pending`.
+No symlinks, hard links, public files or other contents. Both names are
+reserved for the monitor. For example:
 
 ```sh
 work=$(mktemp -d "${JCODE_SCRATCH_DIR:-/tmp}/niri-work.XXXXXXXX")
@@ -43,10 +48,20 @@ persists, not `$HOME`. The directory is **not** a host mount. The existing
 [volume contract](RESIDENT.md#job-limits-and-grants) applies: a 64 MiB
 snapshot including names, metadata, working files and all of `.git`, a stable
 private path and an exclusive writer. Keep repositories small.
-Successful syncs can publish earlier. A zero-status guest exit saves a final
-snapshot. A nonzero exit skips it but does not undo a sync. Keep the directory
+After writing your editor buffer, type **`save`** in Foot to checkpoint
+the entire workspace without leaving the desktop. This command is installed
+only with a volume. It syncs `/persist` and reports success only on an
+acknowledged snapshot. A zero-status guest exit saves a final snapshot.
+A nonzero exit skips it but does not undo a sync. Keep the directory
 for the next invocation, outside temporary space for longer-lived work. Never
 put secrets in this test image or the workspace.
+
+If a save fails, do not assume your latest changes are safe. An unfinished
+staging file next to a valid commit does not replace it. On the next launch
+the monitor takes the exclusive lock, validates the committed file and
+discards the staging file. The viewer refuses a pending file on its own.
+A damaged commit fails closed. This is **not** the [Btrfs test volume](DESKTOP-STORAGE.md)
+and is not attached to the [EFI RAM session](XPS-ARCH.md).
 
 ## Local Git in Foot
 
@@ -76,6 +91,7 @@ git diff -- double.form
 form --check double.form
 git add double.form
 git commit -m edited
+save
 exit 0
 ```
 
@@ -119,7 +135,7 @@ Xvfb with TCP disabled. Foot, Waybar and Form Help are Wayland clients.
 This uses the existing Jstack Niri test environment, including `/dev/kvm`,
 `form`, `.lake/serverless/{form-kernel,ToolService}`, GNU cpio, Xvfb, Niri,
 Waybar and its Jstack helper, Foot, Liberation fonts, Mesa software rendering,
-Nano, terminfo and Git. The session stages `/usr/bin/git` with its shared
+Nano, terminfo, Git and `sync` for a persistent session. The session stages `/usr/bin/git` with its shared
 libraries and only `description` and `info/exclude` from the public
 `/usr/share/git-core/templates` directory. The host also needs Python with
 PyGObject GTK 3 and Cairo, C/C++ toolchains, X11/XTest/XDamage and zlib
@@ -144,7 +160,11 @@ of `double.form`, inserts a random color comment in Nano, checks the modified
 status, renders the color from `git diff`, checks the program and commits the
 edit. A cold GUI boot must find both commits on `main`, the guest identity
 and a clean tree, check the working file, render the color from the committed
-blob without retyping it and return the typed exit status. Rejection cases
+blob without retyping it and return the typed exit status. It also saves a
+random checkpoint, changes the file again and deliberately exceeds 64 MiB.
+The failed save must leave an incomplete stage, not a success message.
+After exit 23 a third guest must read the last acknowledged value and the
+monitor must clean up the stage. Rejection cases
 include a local Git transport attempt (`git ls-remote .`), unsafe volume
 paths, malformed and short input, invalid strip bounds and excess decompressed
 output. The second suite retains native/KVM screenshot parity and its negative

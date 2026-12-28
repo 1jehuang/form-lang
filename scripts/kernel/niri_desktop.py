@@ -39,9 +39,9 @@ export GIT_AUTHOR_NAME='Form Offline' GIT_AUTHOR_EMAIL=offline@localhost
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export PS1='\[\e[1;36m\]form\[\e[0m\]:\w\$ '
 printf '\033[1;36mForm KVM    /    Niri + Waybar + Foot\033[m\n'
-if [[ -d /persist ]]; then
+if [[ -x /usr/bin/save && -d /persist ]]; then
     cd /persist
-    printf 'Offline, /persist workspace. Save files here, exit 0 to save the volume. Home is temporary.\n'
+    printf 'Offline, /persist workspace. Type save to checkpoint it, exit 0 to save and quit. Home is temporary.\n'
 else
     cd "$HOME"
     printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
@@ -49,6 +49,21 @@ fi
 printf 'Local Git only: git init creates main. Commits use %s <%s>.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
 printf 'Alt+B: help    Alt+Enter: terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
 exec /usr/bin/bash --noprofile --norc -i
+'''
+# Give sync a path: a bare sync cannot report a failed volume commit.
+# Only package this command for a granted volume, not a guest-created
+# directory named /persist. No marker file is needed in the user's tree.
+SAVE = r'''#!/usr/bin/bash
+if (( $# )); then
+    echo 'Usage: save (checkpoints all of /persist)' >&2
+    exit 64
+fi
+if [[ -d /persist ]] && /usr/bin/sync /persist; then
+    echo 'Saved /persist. Other directories and unsaved editor buffers are not included.'
+else
+    echo 'Could not confirm a /persist snapshot. Check the volume and space limit.' >&2
+    exit 1
+fi
 '''
 TRIAL = '''xtest=+extension
 export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
@@ -77,11 +92,14 @@ kill "$bar"; wait "$bar" || :; bar=
 ''' + session.QUIT + 'exit "$status"\n'
 
 
-def stage(work):
+def stage(work, *, persistent=False):
     root = work / 'root'
     root.mkdir()
+    tools = 'nano git ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split()
+    if persistent:
+        tools.append('sync')
     session.stage_session(root,
-        tools='nano git ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split(),
+        tools=tools,
         libs=('libXtst.so.6', 'libXdamage.so.1', 'libz.so.1'),
         assets=('/usr/share/terminfo/f/foot', '/usr/share/terminfo/x/xterm-256color',
                 '/usr/share/git-core/templates/description', '/usr/share/git-core/templates/info/exclude'))
@@ -91,6 +109,10 @@ def stage(work):
     (root / 'trial.kdl').write_text(KDL)
     (root / 'trial').write_text(TRIAL)
     (root / 'terminal').write_text(TERMINAL)
+    if persistent:
+        save = root / 'usr/bin/save'
+        save.write_text(SAVE)
+        save.chmod(0o755)
     subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror',
                     Path(__file__).with_name('niri_desktop_probe.c').resolve(),
                     '-o', root / 'display-probe', '-lXtst', '-lXdamage', '-lX11', '-lz'],
@@ -172,11 +194,26 @@ def volume_dir(value):
         st = path.lstat()
         if (path.is_absolute() and stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o700
                 and st.st_uid == os.getuid() and path.resolve(strict=True) == path and path != Path.home()
-                and all(p.name == 'form.volume' and not p.is_symlink() and p.is_file() for p in path.iterdir())):
+                and _workspace_files(path)):
             return path
     except OSError:
         pass
     raise argparse.ArgumentTypeError('use an absolute, dedicated, user-owned 0700 directory without symlinks')
+
+
+def _workspace_files(path):
+    # Vault validates the commit, locks the directory and discards an old
+    # staging file. Never open, rename or remove either file in the viewer.
+    names = set()
+    for item in path.iterdir():
+        if item.name not in ('form.volume', 'form.pending'):
+            return False
+        st = item.lstat()
+        if (not stat.S_ISREG(st.st_mode) or stat.S_IMODE(st.st_mode) != 0o600 or
+                st.st_uid != os.getuid() or st.st_nlink != 1 or st.st_size > (64 << 20) + 24):
+            return False
+        names.add(item.name)
+    return not names or 'form.volume' in names
 
 
 @contextmanager
@@ -332,7 +369,7 @@ def main():
     if not os.getenv('DISPLAY') and not os.getenv('WAYLAND_DISPLAY'):
         parser.error('a local graphical session is required for the GTK window')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
-        image = stage(Path(tmp).resolve())
+        image = stage(Path(tmp).resolve(), persistent=options.volume is not None)
         with launch(image, options.volume) as desktop:
             return viewer(desktop, options.volume is not None)
 

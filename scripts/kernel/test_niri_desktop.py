@@ -62,22 +62,54 @@ class LiveDesktop(unittest.TestCase):
                 for path in (link, shared, private_home, base, Path('.'), base / 'absent'):
                     with self.assertRaises(argparse.ArgumentTypeError):
                         live.volume_dir(path)
+            pending = dedicated / 'form.pending'
+            pending.touch(mode=0o600)
+            with self.assertRaises(argparse.ArgumentTypeError):
+                live.volume_dir(dedicated)  # No previous commit to recover.
+            committed = dedicated / 'form.volume'
+            committed.touch(mode=0o600)
+            self.assertEqual(live.volume_dir(dedicated), dedicated)
+            pending.chmod(0o644)
+            with self.assertRaises(argparse.ArgumentTypeError):
+                live.volume_dir(dedicated)
+            pending.unlink()
+            for link_to in (pending.hardlink_to, pending.symlink_to):
+                link_to(committed)
+                with self.assertRaises(argparse.ArgumentTypeError):
+                    live.volume_dir(dedicated)
+                pending.unlink()
+            (dedicated / 'other').touch(mode=0o600)
+            with self.assertRaises(argparse.ArgumentTypeError):
+                live.volume_dir(dedicated)
 
     def test_window(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp, \
                 display(Path(tmp).resolve()) as env:
             volume = Path(tmp).resolve() / 'volume'
             volume.mkdir(mode=0o700)
-            saved = None
-            for _ in range(2):
+            colors = checkpoint = None
+            for boot in range(2):
                 with subprocess.Popen([sys.executable, '-B', live.__file__, '--volume', volume],
                                       env=env, stderr=subprocess.PIPE, start_new_session=True) as window:
                     try:
-                        saved = self.exercise(window, env, saved)
+                        if boot == 0:
+                            colors = self.exercise(window, env, None)
+                        else:
+                            checkpoint = self.exercise(window, env, colors)
                     finally:
                         if window.poll() is None:
                             os.killpg(window.pid, signal.SIGKILL)
-                self.assertEqual([p.name for p in volume.iterdir()], ['form.volume'])
+                expected = {'form.volume', 'form.pending'} if boot else {'form.volume'}
+                self.assertEqual({p.name for p in volume.iterdir()}, expected)
+            self.assertGreater((volume / 'form.pending').stat().st_size, 1 << 20)
+            # The second session exited nonzero. Only the explicit checkpoint
+            # should survive, not the subsequent edit. Supply neither answer.
+            read = subprocess.run([live.boot.KERNEL, '--kvm', '--volume', live.volume_dir(volume), '--',
+                                   '/usr/bin/bash', '--noprofile', '--norc', '-c',
+                                   'read -r line </persist/progress && echo "$line"; exit 7'],
+                                  env=live.boot.ENV, cwd=tmp, input=b'', capture_output=True, timeout=30)
+            self.assertEqual((read.returncode, read.stdout), (7, checkpoint.encode() + b'\n'), read.stderr)
+            self.assertFalse((volume / 'form.pending').exists())
 
     def exercise(self, window, env, saved):
         def xdo(*args):
@@ -139,9 +171,18 @@ class LiveDesktop(unittest.TestCase):
             enter('git cat-file blob HEAD:double.form >/tmp/committed && '
                   '[[ $(</tmp/committed) == "$(<double.form)" ]] && read -r tag rgb </tmp/committed && ' + paint)
             wait_for('cold reopen of the edited blob and working file', visible(saved))
+            checkpoint = secrets.token_hex(12)
+            check('explicit workspace checkpoint',
+                  f'echo {checkpoint} >progress && save && echo later >progress')
+            # Force a real monitor refusal after many complete rows. An
+            # unconditional sync or a status-only stub must not look saved.
+            check('oversize checkpoint rejected',
+                  'for i in {0..64}; do head -c 1048576 /dev/zero >full$i || break; done; '
+                  '[[ -s full64 ]] && ! save >/tmp/log 2>&1 && '
+                  "grep -q 'Could not confirm' /tmp/log && ! grep -q 'Saved /persist' /tmp/log")
             enter('exit 23')
             self.assertEqual(window.wait(timeout=15), 23, window.stderr.read()[-2000:])
-            return
+            return checkpoint
         # These true-color blocks can only result from executing the command,
         # not the shell echo, cursor blink, clock, or a prerecorded screenshot.
         # One wheel step can produce several reports. Drain them before typing.
@@ -197,6 +238,7 @@ class LiveDesktop(unittest.TestCase):
             image = live.stage(Path(tmp).resolve())
             self.assertLess(image.stat().st_size, 1 << 30)
             root = image.parent / 'root'
+            self.assertFalse((root / 'usr/bin/save').exists())
             git = live.session.public(Path('/usr/bin/git'))
             self.assertTrue((root / 'usr/bin/git').read_bytes() == git.read_bytes())
             self.assertFalse((root / 'etc/gitconfig').exists())

@@ -45,8 +45,9 @@ TOOLS = '''<!doctype html><html><head><title>Tools</title></head>
 <tr><td bgcolor="#e0ede9"><tt>form --check /double.form</tt></td><td>Check two example proofs.</td></tr>
 </table>
 <p style="font-size:20px"><b>Before you exit</b></p>
-<p>Your home directory is temporary. With a volume configured, save files in
-<b>/persist</b> and type <b>exit 0</b> in the first shell to commit them.</p>
+<p>Home is temporary. With a volume, write files under <b>/persist</b> and
+type <b>save</b> to checkpoint them. Type <b>exit 0</b> in the first shell
+to save and quit.</p>
 <p>This guest uses a software display and a US keyboard. There is no outside
 network. Use sample data only, never credentials or personal files.</p>
 <p><a href="../index.html" style="color:#00645e"><b>Desktop shortcuts</b></a></p></td></tr>
