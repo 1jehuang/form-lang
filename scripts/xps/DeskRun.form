@@ -1,0 +1,88 @@
+import DeskRunPlan
+system implements DeskFirmware
+# Work shared read-only by all processors until the blocking join. Only
+# WhoAmI is used on APs. The identity cell belongs to each AP stack.
+# Distinct, stable MP indices 0..n-1 own disjoint bands and reply slots.
+proc dsBand w slot
+local n theme canvas answer addr
+n = load64 w 104
+if n <= slot goto bad
+theme = load64 w 128
+canvas = w + 0x10000
+answer = call ftBand canvas slot n theme
+addr = slot << 3
+addr = w + addr
+store64 addr answer 3072
+return answer
+bad:
+return 0
+end
+
+proc dsWorker w me
+local mp who result i bsp
+mp = load64 w 96
+who = load64 mp 48
+store64 me 64
+result = call dsCall who mp me 0 0 0
+if result != 0 goto bad
+i = load64 me
+bsp = load64 w 120
+if i == bsp goto bad
+result = call dsBand w i
+return result
+bad:
+return 0
+end
+
+proc dsAnswers w n
+local p left v sum
+p = w + 3072
+left = n
+sum = 0
+# cut scan n p left sum
+scan:
+v = load64 p
+if v == 0 goto bad
+if 128 < v goto bad
+sum = sum + v
+p = p + 8
+left = left - 1
+if left != 0 goto scan
+if sum != 128 goto bad
+return n
+bad:
+return 0
+end
+
+# No power-state guess: the firmware synchronously starts, joins and
+# returns APs to its idle state. Keep the validated map live throughout.
+proc dsRender w theme
+local mp n bsp p left start result
+mp = load64 w 96
+if mp == 0 goto bad
+n = load64 w 104
+if n == 0 goto bad
+if 64 < n goto bad
+store64 w theme 128
+p = w + 3072
+left = n
+# cut clear w mp n p left
+clear:
+store64 p 0
+p = p + 8
+left = left - 1
+if left != 0 goto clear
+if n == 1 goto paint
+start = load64 mp 16
+if start == 0 goto bad
+result = call dsStart start mp w
+if result != 0 goto bad
+paint:
+bsp = load64 w 120
+result = call dsBand w bsp
+if result == 0 goto bad
+result = call dsAnswers w n
+return result
+bad:
+return 0
+end

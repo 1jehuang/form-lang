@@ -1,0 +1,140 @@
+import DeskMainPlan
+system implements DeskFirmware
+# Poll only the firmware console; never access ports. 500 * 20ms of
+# requested stall time across commands. A finite poll count even if the
+# firmware clock stops; progress still depends on firmware returning.
+proc dsKey w
+local input readkey buf code key status stall boot
+input = load64 w 24
+if input == 0 goto exit
+readkey = load64 input 8
+if readkey == 0 goto exit
+buf = w + 144
+store64 buf 0
+status = call dsCall readkey input buf 0 0 0
+if status == 0 goto pressed
+if status != 0x8000000000000006 goto exit
+boot = load64 w 8
+stall = load64 boot 248
+if stall == 0 goto exit
+status = call dsCall stall 20000 0 0 0 0
+if status != 0 goto exit
+return 0
+pressed:
+code = load16 buf
+if code == 23 goto exit
+key = load16 buf 2
+if key < 65 goto other
+if 90 < key goto other
+key = key + 32
+other:
+return key
+exit:
+return 113
+end
+
+# At most 16 user operations per invocation, or return sooner with Q.
+proc dsMenu w
+local polls budget key value theme
+polls = 500
+budget = 16
+theme = 0
+# cut loop w polls budget theme
+loop:
+if polls == 0 goto done
+if budget == 0 goto done
+polls = polls - 1
+key = call dsKey w
+if key == 0 goto loop
+if key == 113 goto done
+budget = budget - 1
+if key == 100 goto disk
+if key == 112 goto parts
+if key == 118 goto video
+if key == 99 goto cpus
+call dsLine w 8 0 0
+goto loop
+disk:
+call dsReport w
+goto loop
+parts:
+call dsParts w 1
+goto loop
+video:
+theme = theme + 1
+theme = theme & 3
+call dsDisplay w theme
+goto loop
+cpus:
+value = call dsCpus w
+call dsLine w 1 1 value
+goto loop
+done:
+value = call dsRestore w
+call dsLine w 9 0 0
+return value
+end
+
+# w[0..0x70000) is this application's private EfiLoaderData allocation.
+# Never set EFI variables, relinquish boot services or enter an OS loader.
+proc dsSession w sys boot labels con
+local input value
+store64 w sys
+store64 w boot 8
+store64 w con 16
+input = load64 sys 48
+store64 w input 24
+store64 w labels 32
+store64 w 0 152
+store64 w 0 160
+value = call dsLine w 0 0 0
+if value != 1 goto bad
+call dsLine w 14 0 0
+value = call dsCpus w
+call dsLine w 1 1 value
+call dsReport w
+call dsDisplay w 0
+call dsLine w 8 0 0
+call dsLine w 15 0 0
+value = call dsMenu w
+return value
+bad:
+return 0
+end
+
+proc dsMain sys labels slot
+local ok boot con alloc free w v status result
+ok = call dsTable sys 0x5453595320494249 120
+if ok == 0 goto unsupported
+boot = load64 sys 96
+ok = call dsTable boot 0x56524553544f4f42 328
+if ok == 0 goto unsupported
+con = load64 sys 64
+if con == 0 goto unsupported
+alloc = load64 boot 40
+free = load64 boot 48
+if alloc == 0 goto unsupported
+if free == 0 goto unsupported
+store64 slot 0
+status = call dsCall alloc 0 2 112 slot 0
+if status != 0 goto exhausted
+w = load64 slot
+result = 0
+if w == 0 goto release
+v = w & 4095
+if v != 0 goto release
+v = w + 0x70000
+if v < w goto release
+result = call dsSession w sys boot labels con
+release:
+status = call dsCall free w 112 0 0 0
+if status != 0 goto failed
+if result != 1 goto failed
+return 0
+failed:
+return 0x8000000000000007
+exhausted:
+return 0x8000000000000009
+unsupported:
+return 0x8000000000000003
+end

@@ -26,7 +26,7 @@ def snapshot(d):
     # The publisher stamps compiler sources and the bootstrap image as
     # well as the executable. Never substitute an installed OS for this build.
     paths = [ROOT / p for p in ('form', 'bootstrap/form.sha256', 'bootstrap/host.txt',
-                                'bootstrap/native.elf')]
+                                'bootstrap/native.elf', 'scripts/kernel/fip/worker.py')]
     paths.extend((ROOT / 'bootstrap').glob('*.form'))
     paths.extend((ROOT / 'FormLang').glob('*.form'))
     for src in ('scripts/kernel', 'scripts/kprint'):

@@ -44,11 +44,14 @@ class HardInit(unittest.TestCase):
         arch = {'/bin/sh': b'inert'}
         with (patch.object(compare, '_images', return_value=(None, None)),
               patch.object(compare, 'PROBES', {}),
+              patch.object(compare, '_desktop', return_value=({}, None)) as desktops,
               patch.object(compare.arch_userspace, 'files', return_value=arch),
               patch.object(compare.arch_userspace, 'hard_files', create=True, return_value=arch) as closure,
               patch.object(hard_init.os, 'urandom', side_effect=[bytes.fromhex(TOKEN), bytes(16)]) as random,
               patch('subprocess.Popen', side_effect=AssertionError('unexpected command'))):
             files, parse = compare._inputs(None, None)[2]['hardlinks']
+            self.assertEqual([c.args for c in desktops.call_args_list],
+                             [(None, name) for name in compare.DESKTOP])
             closure.assert_called_once_with()
             random.assert_called_once_with(16)
             self.assertEqual(parse(REPORT)['held'], 'changed:' + TOKEN)

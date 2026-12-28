@@ -728,10 +728,65 @@ orq %rdx,%rax
 vpaddq %ymm2,%ymm1,%ymm0
 vzeroupper""", XPS_EFFECTS)
 
+# Returning EFI workbench only. Its callback and Microsoft x64 stack
+# slots are not authority for the supervisor or a guest process.
+DESK = Path('scripts/xps/DeskEntry.form')
+DESK_GLOBALS = {'.globl fk_6_dsCall', '.globl fk_3_dsStart', '.globl fk_2_dsWide'}
+DESK_EFFECTS = {}
+add(64, '8', """movq packageAddress(%rip),%rsi
+movq 32(%rsi),%rax
+movq 40(%rsi),%rax
+movq 48(%rsi),%rax
+movq 56(%rsi),%rax
+movq 64(%rsi),%rax
+movq 72(%rsi),%rax
+movq (%rsi),%rcx
+movq 8(%rsi),%rdx
+movq 16(%rsi),%r8
+movq 24(%rsi),%r9""", DESK_EFFECTS)
+add(64, 'A', 'call *%rdi', DESK_EFFECTS)
+add(64, 'S', """subq $8,%rsp
+addq $8,%rsp
+subq $40,%rsp
+addq $40,%rsp
+subq $56,%rsp
+addq $56,%rsp
+subq $88,%rsp
+addq $88,%rsp""", DESK_EFFECTS)
+add(64, 'c', """call fk_3_dsMain
+call fk_2_dsWorker""", DESK_EFFECTS)
+add(64, 'e', 'leaq deskCpu(%rip),%rdx', DESK_EFFECTS)
+add(64, 'i', """movq %rdx,%rdi
+movq %rsp,%rdx
+cld
+movq %r8,%r9
+movq %rcx,%r8
+movq %rsi,%rcx
+xorl %r8d,%r8d
+xorl %r9d,%r9d
+movq %rcx,%rdi
+movq %rsp,%rsi""", DESK_EFFECTS)
+add(64, 'o', """popq %rsi
+popq %rdi""", DESK_EFFECTS)
+add(64, 'p', """pushq %rdi
+pushq %rsi""", DESK_EFFECTS)
+add(64, 't', 'ret', DESK_EFFECTS)
+add(64, 'w', """movq %r9,32(%rsp)
+movq $3000000,32(%rsp)
+movq %rdx,40(%rsp)
+movq $0,48(%rsp)
+movq %rax,32(%rsp)
+movq %rax,40(%rsp)
+movq %rax,48(%rsp)
+movq %rax,56(%rsp)
+movq %rax,64(%rsp)
+movq %rax,72(%rsp)""", DESK_EFFECTS)
+
 
 def quote(path, data):
     efi = Path(path) == EFI
-    effects = {XPS_RAW: XPS_EFFECTS, EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
+    effects = {DESK: DESK_EFFECTS,
+               XPS_RAW: XPS_EFFECTS, EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
                NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS, ROUTE: ROUTE_EFFECTS,
                FORK: FORK_EFFECTS, RUN: RUN_EFFECTS, BUILDER: BUILDER_EFFECTS}.get(Path(path), EFFECTS)
@@ -752,6 +807,8 @@ def quote(path, data):
         elif Path(path) == FORK and section == '.text' and bits == 64 and line == '.globl fk_1_peerFork':
             continue
         elif Path(path) == XPS_RAW and section == ".text" and bits == 64 and line in XPS_GLOBALS:
+            continue
+        elif Path(path) == DESK and section == '.text' and bits == 64 and line in DESK_GLOBALS:
             continue
         elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line == EFI_GDT):
             continue
@@ -785,6 +842,8 @@ def quote(path, data):
     digest = hashlib.sha256(data).hexdigest()
     # Pin even otherwise valid substitutions and the exact placement of mode
     # switches, global declarations and the non-executable inline GDT.
+    if Path(path) == DESK and digest != 'c23319d1c464c919373d04375e950832ae208fa5e6a5a0ee8d5fd3c0a4935877':
+        raise ValueError(f'{path}: changed desktop EFI bridge')
     if Path(path) == XPS_RAW and digest != '4986a788d67c41e42e6ec7cd007f5ac2f3b6247c44ecd259e6dcbb5c7283714e':
         raise ValueError(f'{path}: changed XPS raw assembly')
     if keyboard and digest != 'f41a4e4485050ff67839232396d920287082ab42b916026d2d8eb7aff5344dcd':
@@ -812,6 +871,7 @@ def quote(path, data):
 
 
 TENANT = Path('scripts/kernel/tenant/TenantEntry.form')
+GRANT = Path('scripts/kernel/grant/GrantEntry.form')
 BANKS = Path('scripts/kernel/tenant/BanksProfile.form')
 
 
@@ -884,6 +944,36 @@ def notice_alias(path, data, canonical):
         raise ValueError(f'{path}: different notice adapter authority')
 
 
+def grant_alias(data, canonical):
+    # GrantEntry deliberately reuses TenantEntry. Check the actual text,
+    # instruction inventory, ABI and profile imports of *both* assemblies.
+    if canonical['path'] != str(TENANT):
+        raise ValueError('expected tenant adapter')
+    row = quote(GRANT, data)
+    if row != dict(canonical, path=str(GRANT)) or packed(row) != packed(canonical):
+        raise ValueError('different grant adapter authority')
+
+
+def desktop_bridge(directory, compiler):
+    # The shared procedures have only one definition. Use the production
+    # closure and check every peer before quoting our independent ABI row.
+    sys.path.insert(0, str(ROOT))
+    try:
+        from scripts.xps import workbench
+    finally:
+        sys.path.pop(0)
+    src = workbench.stage(ROOT, directory)
+    out = directory / 'desktop'
+    out.mkdir()
+    key = ('2:' + workbench.PROFILE + ':' + workbench.efi.DESK_APPROVAL +
+           ' ' + ' '.join(workbench.MODULES))
+    subprocess.run([compiler, '--assembly-set', '--architecture', key, src / DESK.name, out],
+                   cwd=src, check=True, stdout=subprocess.DEVNULL)
+    if {p.name for p in out.iterdir()} != {m + '.s' for m in workbench.MODULES}:
+        raise ValueError('wrong DeskFirmware assembly inventory')
+    return out / (DESK.stem + '.s')
+
+
 def collect(seed):
     rows = []
     with tempfile.TemporaryDirectory() as directory:
@@ -904,7 +994,7 @@ def collect(seed):
             if {p.name for p in batch.iterdir()} != {m + '.s' for m in identity.split()[1:]}:
                 raise ValueError('wrong BanksProfile assembly inventory')
         paths = list(sources(banks))
-        # Keep raw0..raw24 stable, including the boot and device probes.
+        # Keep raw0..raw25 stable, including the boot and device probes.
         # The final launcher module is still part of the same closed batch.
         paths.remove(EFI)
         paths.remove(BOOT)
@@ -916,13 +1006,19 @@ def collect(seed):
         paths.remove(ROUTE)
         paths.remove(BUILDER)
         paths.remove(XPS_RAW)
+        paths.remove(DESK)
+        paths.remove(GRANT)
         for path in NOTICE_ALIASES:
             paths.remove(path)
         if banks[-1:] != [FORK]:
             raise ValueError('missing final HostFork entry')
         for index, path in enumerate([*paths, *banks[:-1], EFI, BOOT, MOUNT,
-                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK, BUILDER, XPS_RAW]):
-            if path in banks and batch.exists():
+                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK, BUILDER, XPS_RAW, DESK]):
+            if path == DESK:
+                work = Path(directory) / 'workbench'
+                work.mkdir()
+                out = desktop_bridge(work, compiler)
+            elif path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:
                 out = Path(directory) / f'{index}.s'
@@ -935,6 +1031,11 @@ def collect(seed):
             row = quote(path, out.read_bytes())
             packed(row)
             rows.append(row)
+            if path == TENANT:
+                target = Path(directory) / 'GrantEntry.s'
+                subprocess.run([compiler, '--assembly', GRANT, target], cwd=ROOT,
+                               check=True, stdout=subprocess.DEVNULL)
+                grant_alias(target.read_bytes(), row)
             if path == NOTICE:
                 for alias in NOTICE_ALIASES:
                     target = Path(directory) / (alias.stem + '.s')

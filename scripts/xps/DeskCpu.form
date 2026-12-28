@@ -1,0 +1,119 @@
+import DeskCpuPlan
+system implements DeskFirmware
+# UEFI configuration table: find one ACPI 2.0 RSDP, not a legacy RSDT.
+proc dsRsdp sys
+local n p address v hi
+n = load64 sys 104
+if n == 0 goto bad
+if 1024 < n goto bad
+p = load64 sys 112
+if p == 0 goto bad
+v = n * 24
+v = p + v
+if v < p goto bad
+address = 0
+# cut scan n p address
+scan:
+v = load64 p
+if v != 0x11d3e4f18868e871 goto advance
+hi = load64 p 8
+if hi != 0x81883cc7800022bc goto advance
+if address != 0 goto bad
+address = load64 p 16
+if address == 0 goto bad
+advance:
+p = p + 24
+n = n - 1
+if n != 0 goto scan
+return address
+bad:
+return 0
+end
+
+# PI MP Services. Require a stable topology, all processors enabled, and
+# one GetProcessorInfo record per handle. No AP enable/disable operations.
+proc dsRecords w mp
+local number info total active n v rows i result
+number = load64 mp
+info = load64 mp 8
+if number == 0 goto bad
+if info == 0 goto bad
+total = w + 104
+active = w + 112
+store64 total 0
+store64 active 0
+result = call dsCall number mp total active 0 0
+if result != 0 goto bad
+n = load64 total
+if n == 0 goto bad
+if 64 < n goto bad
+v = load64 active
+if n != v goto bad
+rows = w + 4096
+i = 0
+# cut scan mp info rows n i
+scan:
+store64 rows 0
+store64 rows 0 8
+store64 rows 0 16
+store64 rows 0 24
+store64 rows 0 32
+store64 rows 0 40
+store64 rows 0 48
+store64 rows 0 56
+result = call dsCall info mp i rows 0 0
+if result != 0 goto bad
+rows = rows + 64
+i = i + 1
+if i < n goto scan
+return n
+bad:
+return 0
+end
+
+proc dsRoster w mp madt n
+local who me i v rows row aid len roster result
+who = load64 mp 48
+if who == 0 goto bad
+me = w + 120
+store64 me 64
+result = call dsCall who mp me 0 0 0
+if result != 0 goto bad
+i = load64 me
+if n <= i goto bad
+rows = w + 4096
+row = i << 6
+row = row + rows
+aid = load64 row
+len = load32 madt 4
+roster = w + 1024
+v = call cmMap madt len aid roster
+if v != n goto bad
+v = call mrAdmit rows n roster
+result = i + 1
+if result != v goto bad
+return n
+bad:
+return 0
+end
+
+# Reset the public handle before discovery. The MP result can never
+# authorize dispatch unless checked against the checksummed MADT.
+proc dsCpus w
+local sys p mp n madt v
+store64 w 0 96
+sys = load64 w
+p = call dsRsdp sys
+madt = call atMadt p
+if madt == 0 goto bad
+mp = call dsFind w 0x4f46a76e3fdda605 0x083d1b53f41229ad
+if mp == 0 goto bad
+n = call dsRecords w mp
+if n == 0 goto bad
+v = call dsRoster w mp madt n
+if v != n goto bad
+store64 w mp 96
+return n
+bad:
+return 0
+end

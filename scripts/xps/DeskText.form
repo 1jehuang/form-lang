@@ -1,0 +1,110 @@
+import DeskTextPlan
+system implements DeskFirmware
+# All services are EFI x64 UEFI 2.x calls at application TPL. The firmware
+# must provide stable readable headers, real protocols and callable entries.
+# Verify each table CRC without writing into the firmware's copy.
+proc dsTable p sig minimum
+local len v x
+if p == 0 goto bad
+v = p & 7
+if v != 0 goto bad
+v = p + 4096
+if v < p goto bad
+v = load64 p
+if v != sig goto bad
+v = load32 p 8
+v = v >> 16
+if v != 2 goto bad
+len = load32 p 12
+if len < minimum goto bad
+if 4096 < len goto bad
+v = load32 p 20
+if v != 0 goto bad
+x = call grCrc p len 16
+v = load32 p 16
+if x != v goto bad
+return 1
+bad:
+return 0
+end
+
+# LocateProtocol with a fresh reply cell and no registration cookie.
+proc dsFind w lo hi
+local boot procptr guid result status
+boot = load64 w 8
+procptr = load64 boot 320
+if procptr == 0 goto bad
+store64 w lo 40
+store64 w hi 48
+store64 w 0 56
+guid = w + 40
+result = w + 56
+status = call dsCall procptr guid 0 result 0 0
+if status != 0 goto bad
+result = load64 w 56
+return result
+bad:
+return 0
+end
+
+# Emit up to 20 decimal digits into reserved CHAR16 scratch in reverse,
+# and append the digits to dst. Returns first free byte.
+proc dsNumber w dst value
+local scratch pos temp n
+scratch = w + 768
+pos = scratch
+# cut digit dst value scratch pos
+digit:
+temp = value % 10
+temp = temp + 48
+store16 pos temp
+pos = pos + 2
+value = value / 10
+if value != 0 goto digit
+# cut emit dst scratch pos
+emit:
+pos = pos - 2
+n = load16 pos
+store16 dst n
+dst = dst + 2
+if pos != scratch goto emit
+return dst
+end
+
+# The image pins sixteen 64-byte, zero-padded ASCII messages. Reserve
+# 256 bytes per output line (63 + 20 + CR LF NUL UTF-16 characters).
+proc dsLine w index withNumber value
+local con output start src cursor v status n
+if 15 < index goto bad
+src = load64 w 32
+v = index << 6
+src = src + v
+cursor = w + 512
+n = 63
+# cut copy w withNumber value src cursor n
+copy:
+v = load8 src
+if v == 0 goto copied
+if n == 0 goto bad
+store16 cursor v
+cursor = cursor + 2
+src = src + 1
+n = n - 1
+goto copy
+copied:
+if withNumber == 0 goto finish
+cursor = call dsNumber w cursor value
+finish:
+store16 cursor 13
+store16 cursor 10 2
+store16 cursor 0 4
+start = w + 512
+con = load64 w 16
+output = load64 con 8
+if output == 0 goto bad
+status = call dsCall output con start 0 0 0
+if status != 0 goto bad
+return 1
+bad:
+return 0
+end

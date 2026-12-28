@@ -2,7 +2,7 @@
 
 **Not a drop-in replacement. Keep the installed kernel and recovery path.**
 This is a differential boot test, not an installer. It is separate from the
-[returning scanner](XPS-UEFI.md).
+[returning scanner](XPS-UEFI.md) and the [UEFI workbench](XPS-WORKBENCH.md).
 
 ## Why a successful comparison still rules out installation
 
@@ -126,7 +126,12 @@ of refusal. All four boots use TCG, not KVM.
 
 ## What runs
 
-In `compare.py` each side gets fresh files and a single-vCPU Q35 VM per boot.
+The separate `uefi_workbench` checks boot a returning EFI application on
+one or four vCPUs without requiring the TCG CPUID signature. The
+`firmware` case runs its ACPI, CPU roster, display band, NVMe packet and
+GPT controls on both kernels. The supervisor identity guard is unchanged.
+
+In the Linux/Form pairs each side gets fresh files and a single-vCPU Q35 VM per boot.
 The default is 512 MiB. A second display case uses 2,560 MiB to move the
 video aperture. For the paired initrd cases, OVMF starts systemd-boot
 on a disposable emulated NVMe namespace. The FAT partition contains one Boot Loader Specification Type #1

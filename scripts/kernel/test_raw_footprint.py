@@ -7,8 +7,9 @@ import sys
 import tempfile
 import unittest
 
-from raw_footprint import (BUILDER, DEVICE, EFI, GROUP, MOUNT, NOTICE, NOTICE_ALIASES, ROUTE, SOCKET, ROOT,
-                           XPS_RAW, audit, collect, notice_alias, packed, quote, stage_banks)
+from raw_footprint import (BUILDER, DESK, DEVICE, EFI, GROUP, MOUNT, NOTICE, NOTICE_ALIASES, ROUTE, SOCKET, ROOT,
+                           GRANT, TENANT, XPS_RAW, audit, collect, desktop_bridge, grant_alias, notice_alias,
+                           packed, quote, stage_banks)
 
 SEED = ROOT / 'form'
 
@@ -37,6 +38,46 @@ class RawFootprint(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected'):
             quote('other.form', b'fk_0_other:\nvmovdqu (%rdi),%ymm1\nret\n')
 
+    def test_returning_efi(self):
+        data = b''.join(line[8:] for line in (ROOT / DESK).read_bytes().splitlines(True)
+                        if line.startswith(b'machine ')).replace(b'@{DeskCell_size}', b'8')
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(desktop_bridge(Path(directory), SEED).read_bytes(), data)
+        row = quote(DESK, data)
+        self.assertEqual(row['exports'], dict(dsEntry=0, dsCall=12, dsStart=20, dsAp=31, dsWide=42))
+        self.assertEqual(row['labels']['deskCpu'], row['exports']['dsAp'])
+        self.assertEqual(packed(row), hashlib.sha256(data).hexdigest().encode() +
+                         b'ppSi8iicSootSwiiiAStSwwwieiiAStppSiiicSootS8w8w8w8w8w8w8888ASt\0'
+                         b'dsEntry\x002000dsCall\x006012dsStart\x003020dsAp\x001031dsWide\x002042\0'
+                         b'dsMain\x003dsWorker\x002\0')
+        for old, new in ((b'3000000', b'0'), (b'fk_2_dsWorker', b'fk_2_other'),
+                         (b'leaq deskCpu', b'leaq _start'), (b'movq %rdx,40', b'movq %rdx,32')):
+            with self.subTest(old=old):
+                self.assertEqual(data.count(old), 1)
+                with self.assertRaisesRegex(ValueError, 'unexpected'):
+                    quote(DESK, data.replace(old, new))
+        for old, new in ((b'$88', b'$56'), (b'fk_3_dsMain', b'fk_2_dsWorker'),
+                         (b'72(%rsi)', b'64(%rsi)')):
+            with self.subTest(old=old), self.assertRaisesRegex(ValueError, 'changed desktop EFI'):
+                quote(DESK, data.replace(old, new))
+        with self.assertRaisesRegex(ValueError, 'unexpected'):
+            quote(EFI, data)
+
+    def test_grant(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / 'GrantEntry.s'
+            subprocess.run([SEED, '--assembly', GRANT, target], cwd=ROOT, check=True,
+                           stdout=subprocess.DEVNULL)
+            data = target.read_bytes()
+        canonical = quote(TENANT, data)
+        grant_alias(data, canonical)
+        for other in (dict(canonical, path=str(GRANT)), dict(canonical, tape='x'),
+                      dict(canonical, exports={})):
+            with self.assertRaises(ValueError):
+                grant_alias(data, other)
+        with self.assertRaises(ValueError):
+            grant_alias(data.replace(b'syscall', b'ret', 1), canonical)
+
     def test_actual(self):
         rows = collect(SEED)
         catalog = (ROOT / 'bootstrap/architecture.form').read_text()
@@ -46,7 +87,8 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 26)
+        self.assertEqual(len(rows), 27)
+        self.assertEqual(rows[26]['path'], str(DESK))
         self.assertEqual(rows[25]['path'], str(XPS_RAW))
         self.assertEqual(rows[24]['path'], str(BUILDER))
         self.assertEqual(rows[23]['path'], 'scripts/kernel/HostFork.form')

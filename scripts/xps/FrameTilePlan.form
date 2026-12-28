@@ -1,0 +1,107 @@
+import XpsWords
+
+def Plan_ftBand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (palette paint : V -> V -> V -> V -> V -> V -> R)
+    (base slot n accent : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let next := plus slot (lit 0x1);
+  let start := quot (mul slot (lit 0x80)) n (fun (lo : V) =>
+    quot (mul next (lit 0x80)) n (fun (hi : V) =>
+      quot (mul next (lit 0xe0)) n (fun (w : V) =>
+        palette base (mul lo (lit 0x100)) (mul hi (lit 0x100)) (sat hi lo)
+          (plus w (lit 0x10)) (band (plus slot accent) (lit 0x3)))));
+  let valid := lt (lit 0x40) n bad (lt slot n (lt (lit 0x3) accent bad start) bad);
+  eq base z bad (lt (lit 0xfffffffffffe0000) base bad
+    (eq (band base (lit 0x3)) z (eq n z bad valid) bad))
+
+def Plan_ftBand_palette (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (palette paint : V -> V -> V -> V -> V -> V -> R)
+    (base i stop rows width key : V) : R :=
+  let go := paint base i stop rows width;
+  eq key (lit 0x0) (go (lit 0x39dccb))
+    (eq key (lit 0x1) (go (lit 0x64adff))
+      (eq key (lit 0x2) (go (lit 0xb396ff)) (go (lit 0xffbd62))))
+
+def Plan_ftBand_paint (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (palette paint : V -> V -> V -> V -> V -> V -> R)
+    (base i stop rows width color : V) : R :=
+  let x := band i (lit 0xff);
+  let emit := fun (pixel : V) => write32 (plus base (mul i (lit 0x4))) (lit 0x0) pixel
+    (paint base (plus i (lit 0x1)) stop rows width color);
+  let dark := emit (lit 0x91329);
+  let bright := emit color;
+  let bar := eq (band x (lit 0x7)) (lit 0x7) dark (lt x width bright (emit (lit 0x223551)));
+  let body := lt x (lit 0x10) dark (lt (lit 0xef) x dark bar);
+  eq i stop (ret rows) (lt (sat stop i) (lit 0x101) dark
+    (lt x (lit 0x5) dark (lt x (lit 0xb) bright body)))
+
+def Plan_ftMatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (first second : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let limit := lit 0xfffffffffffe0000;
+  let go := eq (band (bor first second) (lit 0x3)) z (scan first second z) fail;
+  eq first z fail (eq second z fail (lt limit first fail (lt limit second fail go)))
+
+def Plan_ftMatch_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (first second i : V) : R :=
+  let z := lit 0x0;
+  let mask := lit 0xffffff;
+  eq i (lit 0x20000) (ret (lit 0x1)) (read32 (plus first i) z (fun (a : V) =>
+    read32 (plus second i) z (fun (b : V) => eq (band a mask) (band b mask)
+      (scan first second (plus i (lit 0x4))) (ret z))))
+
+# Project palette entry onto base, half-open pixel interval and row receipt.
+# Pure quotient interpretation. Branches and arithmetic remain symbolic.
+def FtBandRange : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub mul mask div : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (enter : V -> V -> V -> V -> R) (base slot n accent : V) (P : R -> Prop),
+  P (eq base (lit 0x0) (ret (lit 0x0)) (lt (lit 0xfffffffffffe0000) base (ret (lit 0x0))
+      (eq (mask base (lit 0x3)) (lit 0x0) (eq n (lit 0x0) (ret (lit 0x0))
+        (lt (lit 0x40) n (ret (lit 0x0)) (lt slot n (lt (lit 0x3) accent (ret (lit 0x0))
+          (enter base (mul (div (mul slot (lit 0x80)) n) (lit 0x100))
+            (mul (div (mul (add slot (lit 0x1)) (lit 0x80)) n) (lit 0x100))
+            (sub (div (mul (add slot (lit 0x1)) (lit 0x80)) n) (div (mul slot (lit 0x80)) n))))
+          (ret (lit 0x0))))) (ret (lit 0x0))))) ->
+  P (Plan_ftBand V R lit ret eq lt add sub sub mul mask add add add add
+    (fun (a b : V) (k : V -> R) => k (div a b)) read read read read read
+    write write write write (fun (p i endp r w c : V) => enter p i endp r)
+    (fun (p i endp r w c : V) => enter p i endp r) base slot n accent)
+
+theorem ftBandRange : FtBandRange :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub mul mask div : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (enter : V -> V -> V -> V -> R) (base slot n accent : V) (P : R -> Prop)
+    (h : P (eq base (lit 0x0) (ret (lit 0x0)) (lt (lit 0xfffffffffffe0000) base (ret (lit 0x0))
+      (eq (mask base (lit 0x3)) (lit 0x0) (eq n (lit 0x0) (ret (lit 0x0))
+        (lt (lit 0x40) n (ret (lit 0x0)) (lt slot n (lt (lit 0x3) accent (ret (lit 0x0))
+          (enter base (mul (div (mul slot (lit 0x80)) n) (lit 0x100))
+            (mul (div (mul (add slot (lit 0x1)) (lit 0x80)) n) (lit 0x100))
+            (sub (div (mul (add slot (lit 0x1)) (lit 0x80)) n) (div (mul slot (lit 0x80)) n))))
+          (ret (lit 0x0))))) (ret (lit 0x0)))))) => h

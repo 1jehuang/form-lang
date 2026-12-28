@@ -248,6 +248,14 @@ claim is implied.
   recorded, but work in the environment has no implicit price.
   See the [kernel invocation](RESIDENT.md#inspect-kernel-work).
 
+The raw catalog has 27 distinct dispatch entries. Entry 26 is the
+[returning UEFI bridge](XPS-WORKBENCH.md). The independent inventory
+checks the GrantEntry and TenantEntry adapters against each other,
+including import arities, before representing their identical interface
+once. To check the catalog against current compiled sources, run
+`python3 -B scripts/kernel/test_raw_footprint.py ./form`. This checks
+raw text and interface commitments, not the behavior of arbitrary firmware.
+
 To export the whole plan, create an empty directory `out` and run
 `./form --assembly-set --architecture "2:$pin A B" A.form out`.
 The explicit v2 pin is required. Expect `out/A.s` and `out/B.s` and a work

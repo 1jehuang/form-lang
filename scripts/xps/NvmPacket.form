@@ -1,0 +1,114 @@
+import NvmPacketPlan
+system implements DeskFirmware
+# UEFI 2.11 13.15.2, x64 little endian, EDK2 MdePkg Protocol/NvmExpressPassthru.h.
+# NVMe 1.4 NVM command set. Caller owns backed private p[256], buf[bytes],
+# verifies IoAlign, active namespace, metadata-free format, size and LBA.
+# Only submit on 1, same NSID, NULL event. Timeout in 100ns units.
+proc npMake p kind nsid buf bytes lba
+local t queue opcode flags cdw
+if p == 0 goto bad
+t = p & 7
+if t != 0 goto bad
+t = p + 255
+if t < p goto bad
+if buf == 0 goto bad
+t = buf & 4095
+if t != 0 goto bad
+if p < buf goto below
+t = p - buf
+if t < bytes goto bad
+goto select
+below:
+t = buf - p
+if t < 256 goto bad
+select:
+if kind == 1 goto controller
+if nsid == 0 goto bad
+if 4294967294 < nsid goto bad
+if kind == 2 goto namespace
+if kind != 3 goto bad
+if bytes == 512 goto sector
+if bytes != 4096 goto bad
+sector:
+queue = 1
+opcode = 2
+flags = 28
+cdw = lba
+goto emit
+controller:
+if nsid != 0 goto bad
+cdw = 1
+goto identify
+namespace:
+cdw = 0
+identify:
+if bytes != 4096 goto bad
+if lba != 0 goto bad
+queue = 0
+opcode = 6
+flags = 4
+emit:
+store64 p 30000000
+store64 p buf 8
+store64 p bytes 16
+store64 p 0 24
+store64 p 0 32
+store8 p queue 36
+t = p + 64
+store64 p t 40
+t = p + 128
+store64 p t 48
+store64 p 0 56
+store64 p opcode 64
+store8 p flags 68
+store64 p nsid 72
+store32 p 0 80
+store32 p cdw 84
+t = cdw >> 32
+store32 p t 88
+store32 p 0 92
+store64 p 0 96
+store64 p 0 104
+store64 p 0 112
+store64 p 0 120
+store64 p 0 128
+store64 p 0 136
+store64 p 0 144
+store64 p 0 152
+store64 p 0 160
+store64 p 0 168
+store64 p 0 176
+store64 p 0 184
+store64 p 0 192
+store64 p 0 200
+store64 p 0 208
+store64 p 0 216
+store64 p 0 224
+store64 p 0 232
+store64 p 0 240
+store64 p 0 248
+return 1
+bad:
+return 0
+end
+
+# Only after blocking EFI_SUCCESS with the original expected byte count.
+proc npOk p bytes
+local t
+if p == 0 goto bad
+t = p & 7
+if t != 0 goto bad
+t = p + 255
+if t < p goto bad
+if bytes == 512 goto check
+if bytes != 4096 goto bad
+check:
+t = load32 p 16
+if t != bytes goto bad
+t = load16 p 142
+t = t & 65534
+if t != 0 goto bad
+return 1
+bad:
+return 0
+end

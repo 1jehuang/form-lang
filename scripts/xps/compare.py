@@ -13,10 +13,10 @@ import sys
 import tempfile
 
 if __package__:
-    from . import desktop, platform_io
+    from . import desktop, platform_io, workbench, firmware_boot
     from . import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 else:
-    import desktop, platform_io
+    import desktop, platform_io, workbench, firmware_boot
     import arch_userspace, boot_volume, chunk_fixture, chunk_linux, console_byte, console_edit, console_line, console_nano, efi_guest, efi_kernel, guest_build, hard_init, linux_control, root_media, root_probe, scanout
 
 # The guest comparison is not an installability verdict. These limits hold
@@ -273,6 +273,10 @@ def runtime(data):
     return _records(data, b'RUNTIME ', RUNTIME)
 
 
+def firmware(data):
+    return _records(data, b'FW ', workbench.VECTORS)
+
+
 def protocols(data):
     return _records(data, b'IO ', platform_io.VECTORS)
 
@@ -281,6 +285,7 @@ def protocols(data):
 # expected data files, host state or other substitutes for kernel behavior.
 POINTS = ('/sys', '/proc', '/run', '/newroot')
 PROBES = {
+    'firmware': (workbench.observer, (), firmware, workbench.VECTORS),
     'protocols': (platform_io.observer, (), protocols, platform_io.VECTORS),
     'abi': (efi_kernel.observer, POINTS, records, dict.fromkeys(KEYS, 0) | {'pid': 1}),
     'mounts': (efi_kernel.mount_observer, POINTS, mounts, MOUNTS),
@@ -639,6 +644,7 @@ def check(work, pkg):
     if fingerprints[boot_volume._BOOT.name] != boot_volume._DIGEST:
         raise RuntimeError('unreviewed systemd-boot image')
     loader, flat, cases = _inputs(work, pkg)
+    uefi = firmware_boot.check(work / 'firmware')
     results = {}
     failures = []
     for name, (files, parse) in cases.items():
@@ -699,7 +705,7 @@ def check(work, pkg):
             raise RuntimeError(f'changed during comparison: {path.name}')
     return dict(running_release=host, linux_cmdline=linux_control._CMDLINE,
                 boot='OVMF, systemd-boot, Type #1, Zstandard newc (+ early cpio for Arch), direct Btrfs, one TCG vCPU',
-                images=fingerprints, cases=results, incompatibilities=failures,
+                images=fingerprints, uefi_workbench=uefi, cases=results, incompatibilities=failures,
                 qualification='blocked' if failures else 'guest tests only', **BOUNDARY,
                 untested=['physical EFI and secure boot policy', 'physical NVMe and installed Btrfs root, recovery and writes',
                           'physical multicore, interrupts and power management',

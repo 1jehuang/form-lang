@@ -1,0 +1,160 @@
+import DeskNvmPlan
+system implements DeskFirmware
+# UEFI 2.11 NVM Express Pass Thru. Use the first firmware protocol and
+# first active namespace only. No firmware I/O until the explicit command
+# builder has accepted the full descriptor. Blocking transfers only.
+proc dsSubmit w kind id data bytes lba
+local io pass packet status ok
+io = load64 w 136
+if io == 0 goto bad
+pass = load64 io 8
+if pass == 0 goto bad
+packet = w + 256
+ok = call npMake packet kind id data bytes lba
+if ok != 1 goto bad
+status = call dsCall pass io id packet 0 0
+if status != 0 goto bad
+ok = call npOk packet bytes
+return ok
+bad:
+return 0
+end
+
+# UEFI 2.11 section 13.15.1: a direct non-RAID interface sets BOTH
+# Physical and Logical. Require NVM as well. No RAID array/member reads.
+# 4 KiB alignment sufficient, checked NVMe 1.4 identity on submission.
+proc dsNamespace w io
+local mode flags align bit next out status id
+mode = load64 io
+if mode == 0 goto bad
+flags = load32 mode
+flags = flags & 11
+if flags != 11 goto bad
+align = load32 mode 4
+if 4096 < align goto bad
+bit = align - 1
+bit = bit & align
+if bit != 0 goto bad
+next = load64 io 16
+if next == 0 goto bad
+out = w + 72
+store64 out 0xffffffff
+status = call dsCall next io out 0 0 0
+if status != 0 goto bad
+id = load32 out
+if id == 0xffffffff goto bad
+return id
+bad:
+return 0
+end
+
+proc dsIdentify w id
+local ctrl ns v bytes count
+ctrl = w + 0x2000
+ns = w + 0x3000
+v = call dsSubmit w 1 0 ctrl 4096 0
+if v != 1 goto bad
+v = call dsSubmit w 2 id ns 4096 0
+if v != 1 goto bad
+bytes = call niqSize ctrl 4096 ns 4096 id
+if bytes == 0 goto bad
+count = load64 ns
+store64 w bytes 80
+store64 w count 88
+return 1
+bad:
+return 0
+end
+
+# Every read uses one fresh page. Even 512-byte namespaces may impose
+# 4096-byte transfer alignment. No access beyond the admitted NSZE.
+proc dsRead w dst lba
+local bytes count id page v i p x
+bytes = load64 w 80
+count = load64 w 88
+if count <= lba goto bad
+id = load32 w 72
+page = w + 0x9000
+v = call dsSubmit w 3 id page bytes lba
+if v != 1 goto bad
+i = 0
+# cut copy dst page bytes i
+copy:
+p = page + i
+x = load64 p
+p = dst + i
+store64 p x
+i = i + 8
+if i < bytes goto copy
+return 1
+bad:
+return 0
+end
+
+# Array size is fixed at 128 * 128 bytes by grHeader. Initial LBA 2.
+proc dsArray w bytes
+local dst remaining lba v
+dst = w + 0x5000
+remaining = 16384
+lba = 2
+# cut block w bytes dst remaining lba
+block:
+if remaining < bytes goto bad
+v = call dsRead w dst lba
+if v != 1 goto bad
+dst = dst + bytes
+remaining = remaining - bytes
+lba = lba + 1
+if remaining != 0 goto block
+return 1
+bad:
+return 0
+end
+
+# The previous snapshot is always revoked before attempting a new read.
+# 0..7 describe the first failed step. Only 8 authorizes partition listing.
+proc dsDisk w
+local io id v bytes count header entries
+store64 w 0 152
+store64 w 0 136
+store64 w 0 80
+store64 w 0 88
+io = call dsFind w 0x42338edc52c78312 0xa588e3a51a1af298
+if io == 0 goto absent
+id = call dsNamespace w io
+if id == 0 goto unsupported
+store64 w io 136
+v = call dsIdentify w id
+if v != 1 goto unknown
+bytes = load64 w 80
+count = load64 w 88
+if count < 2 goto short
+header = w + 0x4000
+v = call dsRead w header 1
+if v != 1 goto readfail
+v = call grHeader header bytes count
+if v != 1 goto invalid
+v = call dsArray w bytes
+if v != 1 goto arrayfail
+entries = w + 0x5000
+v = call grArray entries 16384 header
+if v != 1 goto checksum
+store64 w 1 152
+return 8
+absent:
+return 0
+unsupported:
+return 1
+unknown:
+return 2
+short:
+return 3
+readfail:
+return 4
+invalid:
+return 5
+arrayfail:
+return 6
+checksum:
+return 7
+end

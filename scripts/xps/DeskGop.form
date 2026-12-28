@@ -1,0 +1,111 @@
+import DeskGopPlan
+system implements DeskFirmware
+# UEFI GOP 2.11. Fixed 256 x 128 rectangle at lower right. Neither
+# query nor change video modes. The target, 10 service arguments and
+# choice of transfer direction are fixed here, not in an opaque driver.
+proc dsBlt w gop buf operation x y
+local target args pos result
+target = load64 gop 16
+if target == 0 goto bad
+args = w + 832
+store64 args gop
+store64 args buf 8
+store64 args operation 16
+store64 args 0 24
+store64 args 0 32
+store64 args 0 40
+store64 args 0 48
+store64 args 256 56
+store64 args 128 64
+store64 args 1024 72
+pos = args + 24
+if operation == 1 goto ready
+if operation != 2 goto bad
+pos = args + 40
+ready:
+store64 pos x
+store64 pos y 8
+result = call dsWide target args
+if result != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Save screen pixels before painting and restore on exit. A missed
+# readback or failed call cannot be counted as verified rendering.
+proc dsRestore w
+local gop x y copy ok
+gop = load64 w 160
+if gop == 0 goto clear
+x = load64 w 168
+y = load64 w 176
+copy = w + 0x50000
+ok = call dsBlt w gop copy 2 x y
+if ok == 0 goto bad
+store64 w 0 160
+clear:
+return 1
+bad:
+return 0
+end
+
+proc dsWindow w gop x y
+local copy paint readback ok
+copy = w + 0x50000
+ok = call dsBlt w gop copy 1 x y
+if ok == 0 goto bad
+store64 w gop 160
+store64 w x 168
+store64 w y 176
+paint = w + 0x10000
+readback = w + 0x30000
+ok = call dsBlt w gop paint 2 x y
+if ok == 0 goto bad
+ok = call dsBlt w gop readback 1 x y
+if ok == 0 goto bad
+ok = call ftMatch paint readback
+return ok
+bad:
+return 0
+end
+
+proc dsVideo w
+local gop mode info size x y v
+gop = call dsFind w 0x4a3823dc9042a9de 0x6a5180d0de7afb96
+if gop == 0 goto bad
+mode = load64 gop 24
+if mode == 0 goto bad
+size = load64 mode 16
+if size < 36 goto bad
+info = load64 mode 8
+if info == 0 goto bad
+v = load32 info
+if v != 0 goto bad
+x = load32 info 4
+y = load32 info 8
+if x < 640 goto bad
+if y < 480 goto bad
+if 16384 < x goto bad
+if 16384 < y goto bad
+x = x - 256
+y = y - 128
+v = call dsWindow w gop x y
+return v
+bad:
+return 0
+end
+
+proc dsDisplay w theme
+local v workers
+v = call dsRestore w
+if v == 0 goto bad
+workers = call dsRender w theme
+call dsLine w 2 1 workers
+if workers == 0 goto bad
+v = call dsVideo w
+call dsLine w 3 1 v
+return v
+bad:
+return 0
+end

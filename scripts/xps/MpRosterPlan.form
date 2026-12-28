@@ -1,0 +1,112 @@
+import XpsWords
+
+def Plan_mrIndex (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (rows n map index : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let one := lit 0x1;
+  let p := plus rows (mul index (lit 0x40));
+  let check := fun (bsp : V) =>
+    lt bsp one fail (lt n bsp fail (read64 p z (fun (id : V) =>
+      lt (lit 0xffffffff) id fail (read32 p (lit 0x8) (fun (flags : V) =>
+        unique rows n map index bsp id flags z)))));
+  lt n one fail (lt (lit 0x40) n fail (lt index n (read64 map z check) fail))
+
+def Plan_mrIndex_unique (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (rows n map index bsp id flags i : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let one := lit 0x1;
+  let next := unique rows n map index bsp id flags (plus i one);
+  eq i n (scan n map bsp id flags one) (eq i index next
+    (read64 (plus rows (mul i (lit 0x40))) z (fun (other : V) => eq other id fail next)))
+
+def Plan_mrIndex_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (n map bsp id flags slot : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let one := lit 0x1;
+  let found := eq slot bsp (eq flags (lit 0x7) (ret slot) fail)
+                           (eq flags (lit 0x6) (ret slot) fail);
+  lt n slot fail (read32 (plus map (mul slot (lit 0x8))) z (fun (low : V) =>
+    eq low id found (scan n map bsp id flags (plus slot one))))
+
+def Plan_mrAdmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> R)
+    (rows n map : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let one := lit 0x1;
+  lt n one fail (lt (lit 0x40) n fail (read64 map z (fun (bsp : V) =>
+    walk rows n map bsp z z)))
+
+def Plan_mrAdmit_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> V -> V -> V -> (V -> R) -> R)
+    (walk : V -> V -> V -> V -> V -> V -> R)
+    (rows n map bsp i bootrow : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let one := lit 0x1;
+  let next := plus i one;
+  eq i n (ret bootrow) (lookup rows n map i (fun (slot : V) =>
+    eq slot z fail (eq slot bsp (walk rows n map bsp next next)
+                               (walk rows n map bsp next bootrow))))
+
+# Observe a symbolic APIC low word. Only exact role-specific flags return slot.
+def mrRoleGuard : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (n map bsp id flags slot low : V) (P : R -> Prop),
+  P (lt n slot (ret (lit 0x0)) (eq low id
+      (eq slot bsp (eq flags (lit 0x7) (ret slot) (ret (lit 0x0)))
+                   (eq flags (lit 0x6) (ret slot) (ret (lit 0x0))))
+      (scan n map bsp id flags (plus slot (lit 0x1))))) ->
+  P (Plan_mrIndex_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 (fun (a b : V) (k : V -> R) => k low) read64
+    write8 write16 write32 write64 unique scan n map bsp id flags slot)
+
+theorem mrRole : mrRoleGuard :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (n map bsp id flags slot low : V) (P : R -> Prop)
+    (h : P (lt n slot (ret (lit 0x0)) (eq low id
+      (eq slot bsp (eq flags (lit 0x7) (ret slot) (ret (lit 0x0)))
+                   (eq flags (lit 0x6) (ret slot) (ret (lit 0x0))))
+      (scan n map bsp id flags (plus slot (lit 0x1)))))) => h

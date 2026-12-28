@@ -1,0 +1,117 @@
+import AcpiMapPlan
+system implements DeskFirmware
+# ACPI 6.5 sections 5.2 (RSDP, XSDT, MADT), x86-64 little endian,
+# unaligned loads permitted. Caller supplies stable identity mapped readable
+# normal memory for headers and declared spans, not arbitrary hostile pointers.
+# No RSDT fallback. Validate outer MADT only, not interrupt records.
+# Internal checksum caller supplies 1..1048576 bytes without address wrap.
+proc atSum p n
+local s v
+s = 0
+# cut scan p n s
+scan:
+v = load8 p
+s = s + v
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+s = s & 255
+return s
+end
+
+proc atChecks p n
+local v
+v = call atSum p 20
+if v != 0 goto bad
+v = call atSum p n
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# XSDT or APIC after signature selection. Minimum at least 36.
+proc atSize p minimum
+local n v
+n = load32 p 4
+if n < minimum goto bad
+if 1048576 < n goto bad
+v = p + n
+if v < p goto bad
+v = call atSum p n
+if v != 0 goto bad
+return n
+bad:
+return 0
+end
+
+# Exactly n payload bytes in complete eight-byte slots. Inspect only
+# signatures of non-APIC entries. Even repeated identical APIC is fatal.
+proc atFind row n
+local p found v
+found = 0
+# cut scan row n found
+scan:
+if n == 0 goto done
+p = load64 row
+if p == 0 goto bad
+v = p + 36
+if v < p goto bad
+v = load32 p
+if v != 0x43495041 goto next
+if found != 0 goto bad
+found = p
+next:
+row = row + 8
+n = n - 8
+goto scan
+done:
+return found
+bad:
+return 0
+end
+
+proc atRoot x
+local v n row p
+if x == 0 goto bad
+v = x + 36
+if v < x goto bad
+v = load32 x
+if v != 0x54445358 goto bad
+n = call atSize x 36
+if n == 0 goto bad
+n = n - 36
+v = n & 7
+if v != 0 goto bad
+row = x + 36
+p = call atFind row n
+if p == 0 goto bad
+v = call atSize p 44
+if v == 0 goto bad
+return p
+bad:
+return 0
+end
+
+proc atMadt rsdp
+local n v x
+if rsdp == 0 goto bad
+v = rsdp + 36
+if v < rsdp goto bad
+v = load64 rsdp
+if v != 0x2052545020445352 goto bad
+v = load8 rsdp 15
+if v < 2 goto bad
+n = load32 rsdp 20
+if n < 36 goto bad
+if 1048576 < n goto bad
+v = rsdp + n
+if v < rsdp goto bad
+v = call atChecks rsdp n
+if v != 1 goto bad
+x = load64 rsdp 24
+v = call atRoot x
+return v
+bad:
+return 0
+end

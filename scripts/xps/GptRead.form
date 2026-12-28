@@ -1,0 +1,100 @@
+import GptReadPlan
+system implements DeskFirmware
+# UEFI 2.11 section 5.3, x86-64 little endian, unsigned 64-bit NSZE.
+# Caller pins stable, readable, nonwrapping buffers of the stated lengths.
+# Only the 92-byte v1 prefix and exact array CRC, not padding, PMBR,
+# secondary copy, entry semantics, authenticity or device provenance.
+# Internal CRC: n=92 or 16384 for GPT, 24..4096 for EFI tables;
+# hole=16 for headers, n otherwise.
+proc grCrc p n hole
+local i c b k m
+c = 0xffffffff
+i = 0
+# cut scan p n hole i c
+scan:
+if i == n goto done
+if i < hole goto fetch
+m = hole + 4
+if i < m goto zero
+fetch:
+m = p + i
+b = load8 m 0
+c = c ^ b
+zero:
+k = 8
+# cut bits p n hole i c k
+bits:
+if k == 0 goto next
+m = c & 1
+m = m * 0xedb88320
+c = c >> 1
+c = c ^ m
+k = k - 1
+goto bits
+next:
+i = i + 1
+goto scan
+done:
+c = c ^ 0xffffffff
+return c
+end
+
+proc grHeader p bytes count
+local span v a b first last limit crc
+span = 32
+if bytes == 512 goto check
+if bytes != 4096 goto bad
+span = 4
+# cut check p count span
+check:
+# Need 2*span + 4 blocks including at least one usable LBA.
+limit = span + span
+limit = limit + 4
+if count < limit goto bad
+v = load64 p 0
+if v != 0x5452415020494645 goto bad
+v = load64 p 8
+if v != 0x5c00010000 goto bad
+v = load32 p 20
+if v != 0 goto bad
+v = load64 p 24
+if v != 1 goto bad
+v = load64 p 32
+limit = count - 1
+if v != limit goto bad
+first = load64 p 40
+a = span + 2
+if first < a goto bad
+last = load64 p 48
+if last < first goto bad
+limit = limit - span
+if last < limit goto guid
+goto bad
+guid:
+a = load64 p 56
+b = load64 p 64
+v = a | b
+if v == 0 goto bad
+v = load64 p 72
+if v != 2 goto bad
+v = load64 p 80
+if v != 0x8000000080 goto bad
+crc = call grCrc p 92 16
+v = load32 p 16
+if crc != v goto bad
+return 1
+bad:
+return 0
+end
+
+# h still denotes the same admitted header block.
+proc grArray p bytes h
+local crc v
+if bytes != 16384 goto bad
+crc = call grCrc p bytes bytes
+v = load32 h 88
+if crc != v goto bad
+return 1
+bad:
+return 0
+end

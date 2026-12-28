@@ -139,15 +139,17 @@ class Loader(unittest.TestCase):
         cmd = ('bash', 'scripts/kernel/fip/form-os.sh', '--sources')
         expected = guest_build.run(guest_build.ROOT, *cmd)
         self.assertEqual(guest_build.run(self.root, *cmd), expected)
-        seed = self.root / 'bootstrap/native.elf'
-        saved = seed.read_bytes()
-        try:
-            seed.unlink()
-            with self.assertRaises(RuntimeError):
-                guest_build.run(self.root, *cmd)
-        finally:
-            seed.write_bytes(saved)
-        self.assertEqual(guest_build.run(self.root, *cmd), expected)
+        for name in ('bootstrap/native.elf', 'scripts/kernel/fip/worker.py'):
+            with self.subTest(source=name):
+                path = self.root / name
+                saved = path.read_bytes()
+                try:
+                    path.unlink()
+                    with self.assertRaises(RuntimeError):
+                        guest_build.run(self.root, *cmd)
+                finally:
+                    path.write_bytes(saved)
+                self.assertEqual(guest_build.run(self.root, *cmd), expected)
 
     def test_missing_evidence(self):
         path = self.k / 'machine/QuoteSource.awk'

@@ -313,6 +313,11 @@ The [Linux syscall policy](docs/LINUX-SYSCALLS.md) lists the supported x86-64 ro
 
 The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
 
+[Form Workbench](docs/XPS-WORKBENCH.md) builds a returning x64 UEFI
+application without installing it. It exercises firmware processors,
+video readback and read-only NVMe. The [Linux compatibility comparison](docs/XPS-LINUX.md)
+runs separately; neither qualifies the kernel for installation on a laptop.
+
 ### Native performance
 
 The [edit-distance benchmark](experiments/levenshtein/README.md) compares native x86-64 implementations that count the edits needed to turn one string into another. A measurement tells you which version ran faster on that workload. It can’t tell you whether a faster version exists.

@@ -54,7 +54,9 @@ LINKED = 7278
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
+DESK_APPROVAL = '7be964d84f1dcf321e691018e5b0654ea42d4f87f93412eae35205cdf9ca68ea'
 WORK = {
+    'DeskFirmware': '5f07cc75a78d73229bbdef1d5220ac14f3d00e690931e69b37d1bb6b234257c3',
     'EfiProfile': '7a3c40aea9c98523668ff537de6769beb220fd5cbc1ea2a31a45ca8f47ad513b',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
@@ -119,7 +121,7 @@ def _text(elf):
 
 
 def _work(contract, parts, report):
-    expected = {'EfiProfile': len(MODULES), 'RouteContract': 9}.get(contract, 2)
+    expected = {'EfiProfile': len(MODULES), 'RouteContract': 9, 'DeskFirmware': 15}.get(contract, 2)
     require(len(parts) == expected and
             all(parts) and report and
             not any(b'\0' in x for x in (*parts, report)) and
@@ -143,9 +145,9 @@ def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b'')
     run(root, 'bash', kernel / 'check-model.sh', '--preflight')
     out = work / 'checked'
     out.mkdir()
-    # Separate guest probes use their own profile pins. Only the firmware
-    # entrance to this kernel uses the EFI mathematical contract.
-    approval = ':' + APPROVAL if contract == 'EfiProfile' else ''
+    # Separate guest probes use their own profile pins. Both firmware
+    # entrances have distinct, externally approved mathematical contracts.
+    approval = {'EfiProfile': ':' + APPROVAL, 'DeskFirmware': ':' + DESK_APPROVAL}.get(contract, '')
     results = run(work, root / 'form', '--assembly-set', '--architecture',
                   '2:' + pin + approval + ' ' + ' '.join(modules), src / (modules[0] + '.form'), out)
     start = b'target=x86-64-system (not cycles)\n'
@@ -356,35 +358,42 @@ def _flat_image(image, boundaries):
 
 
 def check_pe(image, text, bundle):
+    _check_pe(image, text, bundle, RX_SIZE, RAW_SIZE, ADAPTER)
+
+
+def _check_pe(image, text, bundle, rx_size, raw_size, adapter):
     """Exactly RX, immutable bundle and one non-executable DIR64 relocation block."""
+    rx_file = (rx_size + 511) & ~511
+    data_rva = 4096 + ((rx_size + 4095) & ~4095)
+    data_file = 1024 + rx_file
     require(len(image) >= 1024 and image[:2] == b'MZ' and unpack_from('<I', image, 60) == (120,) and
             unpack_from('<4sHHIIIHH', image, 120) == (b'PE\0\0', 0x8664, 3, 0, 0, 0, 240, 0x22),
             'not the x64 PE twin')
     address = 0x140000000
-    require(len(text) == RX_SIZE and digest(text[:RAW_SIZE]) == ADAPTER, 'unexpected EFI code')
+    require(len(text) == rx_size and digest(text[:raw_size]) == adapter, 'unexpected EFI code')
     n = len(bundle) + 8
     size = (n + 511) & ~511
-    reloc = DATA_RVA + ((n + 4095) & ~4095)
+    reloc = data_rva + ((n + 4095) & ~4095)
     require(unpack_from('<H', image, 144) == (0x20b,) and
             unpack_from('<IIIIIQII', image, 148) ==
-            (RX_FILE, size + 512, 0, 4096, 4096, address, 4096, 512) and
+            (rx_file, size + 512, 0, 4096, 4096, address, 4096, 512) and
             unpack_from('<IIIHH', image, 200) == (reloc + 4096, 1024, 0, 10, 0x8160) and
             unpack_from('<II', image, 248) == (0, 16), 'unexpected EFI load geometry')
     require(image[256:384] == bytes(40) + pack('<II', reloc, 12) + bytes(80),
             'unexpected import, fixup or directory')
-    code = (b'.text', RX_SIZE, 4096, RX_FILE, 1024, 0x60000020)
-    data = (b'.rodata', n, DATA_RVA, size, DATA_FILE, 0x40000040)
-    fixup = (b'.reloc', 12, reloc, 512, DATA_FILE + size, 0x42000040)
+    code = (b'.text', rx_size, 4096, rx_file, 1024, 0x60000020)
+    data = (b'.rodata', n, data_rva, size, data_file, 0x40000040)
+    fixup = (b'.reloc', 12, reloc, 512, data_file + size, 0x42000040)
     for i, (name, used, rva, stored, pos, flags) in enumerate((code, data, fixup)):
         require(image[384+i*40:424+i*40] == pack('<8s4I12xI', name, used, rva, stored, pos, flags),
                 f'unexpected PE section {name}')
-    require(image[504:1024] == bytes(520) and image[1024:DATA_FILE] == text.ljust(RX_FILE, b'\xcc'),
+    require(image[504:1024] == bytes(520) and image[1024:data_file] == text.ljust(rx_file, b'\xcc'),
             'different executable bytes')
-    p = DATA_FILE + size
-    require(image[DATA_FILE:DATA_FILE+8] == pack('<Q', address + DATA_RVA + 8) and
-            image[DATA_FILE+8:DATA_FILE+n] == bundle and not any(image[DATA_FILE+n:p]),
+    p = data_file + size
+    require(image[data_file:data_file+8] == pack('<Q', address + data_rva + 8) and
+            image[data_file+8:data_file+n] == bundle and not any(image[data_file+n:p]),
             'payload pointer or kernel bundle drift')
-    require(image[p:] == pack('<IIHH', DATA_RVA, 12, 0xa000, 0) + bytes(500),
+    require(image[p:] == pack('<IIHH', data_rva, 12, 0xa000, 0) + bytes(500),
             'extra or misplaced relocations')
 
 
@@ -403,11 +412,15 @@ def application(d, checked_loader, flat, initrd, *, expanded=None):
         require(type(expanded) is bytes and 0 < len(expanded) <= 64 << 20, 'invalid expanded length')
         extra = pack('<Q', len(expanded)) + sha256(expanded).digest()
     bundle = pack('<QQ', len(initrd), 16 + LOW_BYTES + 72) + flat + sha256(initrd).digest() + extra
+    image = _coff(d, asm, bundle)
+    check_pe(image, text, bundle)
+    return image
+
+
+def _coff(d, asm, bundle):
     (d / 'boot.s').write_bytes(asm)
     (d / 'payload.bin').write_bytes(bundle)
     run(d, 'clang', '-target', 'x86_64-pc-win32', '-c', 'boot.s', '-o', 'boot.obj')
     run(d, 'lld-link', '/nodefaultlib', '/machine:x64', '/subsystem:efi_application',
         '/entry:_start', '/timestamp:0', '/section:.rodata,R', '/out:boot.efi', 'boot.obj')
-    image = (d / 'boot.efi').read_bytes()
-    check_pe(image, text, bundle)
-    return image
+    return (d / 'boot.efi').read_bytes()

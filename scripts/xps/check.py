@@ -17,6 +17,7 @@ import time
 import clients
 import hardware
 from guest_build import kernel_build
+from firmware_boot import media
 import native
 import scan
 import snapshot
@@ -327,17 +328,6 @@ def handoff(d, app, text, portable):
     return dict(architecture=EVENT, backends=backends, guests_public_only=True, shared_bytes=len(text),
                 relay_cases=len(cases) * len(backends), abi_checks=len(backends),
                 relay_sha256=hashes[0], kernel_sha256=hashes[2], abi_sha256=hashes[3])
-
-
-def media(d, image):
-    # mtools operates only on a new regular file in the private directory.
-    with (d / 'probe.fat').open('xb') as f:
-        f.truncate(32 << 20)
-    run(d, 'mformat', '-i', 'probe.fat', '-v', 'FORMPROBE', '::')
-    run(d, 'mmd', '-i', 'probe.fat', '::/EFI', '::/EFI/BOOT')
-    fallback = '::/EFI/BOOT/BOOTX64.EFI'
-    run(d, 'mcopy', '-i', 'probe.fat', 'Probe.efi', fallback)
-    require(run(d, 'mtype', '-i', 'probe.fat', fallback) == image, 'FAT readback drift')
 
 
 def boot(d, accel, mib):

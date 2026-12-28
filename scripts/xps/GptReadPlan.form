@@ -1,0 +1,112 @@
+import XpsWords
+def Plan_grCrc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (bits : V -> V -> V -> V -> V -> V -> R)
+    (p n hole : V) : R :=
+  scan p n hole (lit 0x0) (lit 0xffffffff)
+
+def Plan_grCrc_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (bits : V -> V -> V -> V -> V -> V -> R)
+    (p n hole i c : V) : R :=
+  let start := fun (x : V) => bits p n hole i x (lit 0x8);
+  let fetch := read8 (plus p i) (lit 0x0) (fun (b : V) => start (bxor c b));
+  eq i n (ret (bxor c (lit 0xffffffff)))
+    (lt i hole fetch (lt i (plus hole (lit 0x4)) (start c) fetch))
+
+def Plan_grCrc_bits (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (bits : V -> V -> V -> V -> V -> V -> R)
+    (p n hole i c k : V) : R :=
+  let one := lit 0x1;
+  eq k (lit 0x0) (scan p n hole (plus i one) c)
+    (bits p n hole i (bxor (shr c one) (mul (band c one) (lit 0xedb88320))) (sat k one))
+
+def Plan_grHeader (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> R)
+    (p bytes count : V) : R :=
+  eq bytes (lit 0x200) (check p count (lit 0x20))
+    (eq bytes (lit 0x1000) (check p count (lit 0x4)) (ret (lit 0x0)))
+
+def Plan_grHeader_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> R)
+    (p count span : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let fail := ret z;
+  let backup := sat count one;
+  let field := fun (off expected : V) (next : R) =>
+    read64 p off (fun (v : V) => eq v expected next fail);
+  let sum := crc p (lit 0x5c) (lit 0x10) (fun (c : V) =>
+    read32 p (lit 0x10) (fun (v : V) => eq c v (ret one) fail));
+  let entries := field (lit 0x48) two (field (lit 0x50) (lit 0x8000000080) sum);
+  let guid := read64 p (lit 0x38) (fun (a : V) => read64 p (lit 0x40) (fun (b : V) =>
+    eq (bor a b) z fail entries));
+  let usable := read64 p (lit 0x28) (fun (first : V) =>
+    lt first (plus span two) fail (read64 p (lit 0x30) (fun (last : V) =>
+      lt last first fail (lt last (sat backup span) guid fail))));
+  let locations := field (lit 0x18) one (field (lit 0x20) backup usable);
+  let reserved := read32 p (lit 0x14) (fun (v : V) => eq v z locations fail);
+  lt count (plus (plus span span) (lit 0x4)) fail
+    (field z (lit 0x5452415020494645) (field (lit 0x8) (lit 0x5c00010000) reserved))
+
+def Plan_grArray (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> V -> (V -> R) -> R)
+    (p bytes h : V) : R :=
+  let fail := ret (lit 0x0);
+  eq bytes (lit 0x4000) (crc p bytes bytes (fun (c : V) =>
+    read32 h (lit 0x58) (fun (v : V) => eq c v (ret (lit 0x1)) fail))) fail
+
+# Exact length gates CRC and header access. Only equality with offset 88 admits.
+def GrArrayGate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> V -> (V -> R) -> R)
+    (p bytes h : V) (P : R -> Prop),
+  P (eq bytes (lit 0x4000)
+      (crc p bytes bytes (fun (c : V) => read32 h (lit 0x58) (fun (v : V) =>
+        eq c v (ret (lit 0x1)) (ret (lit 0x0))))) (ret (lit 0x0))) ->
+  P (Plan_grArray V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 crc p bytes h)
+
+theorem grArrayGate : GrArrayGate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (crc : V -> V -> V -> (V -> R) -> R)
+    (p bytes h : V) (P : R -> Prop)
+    (proof : P (eq bytes (lit 0x4000)
+      (crc p bytes bytes (fun (c : V) => read32 h (lit 0x58) (fun (v : V) =>
+        eq c v (ret (lit 0x1)) (ret (lit 0x0))))) (ret (lit 0x0)))) => proof

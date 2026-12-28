@@ -1,0 +1,77 @@
+import MpRosterPlan
+system implements DeskFirmware
+# PI 1.8 Vol 2 MP Services GetProcessorInfo, x64 APIC IDs. Caller supplies
+# stable disjoint backed nonwrapping buffers: n zero-initialized 64-byte
+# records after successful calls (all enabled), admitted cmMap n+1 words
+# with unique APIC lows and one-based BSP slot. Index is zero-based.
+proc mrIndex rows n map index
+local off p id flags bsp i other slot low
+if n < 1 goto bad
+if 64 < n goto bad
+if index < n goto valid
+return 0
+valid:
+bsp = load64 map
+if bsp < 1 goto bad
+if n < bsp goto bad
+off = index * 64
+p = rows + off
+id = load64 p
+if 4294967295 < id goto bad
+flags = load32 p 8
+i = 0
+# cut unique rows n map index bsp id flags i
+unique:
+if i == n goto start
+if i == index goto next
+off = i * 64
+p = rows + off
+other = load64 p
+if other == id goto bad
+next:
+i = i + 1
+goto unique
+start:
+slot = 1
+# cut scan n map bsp id flags slot
+scan:
+if n < slot goto bad
+off = slot * 8
+p = map + off
+low = load32 p
+if low == id goto found
+slot = slot + 1
+goto scan
+found:
+if slot == bsp goto boot
+if flags != 6 goto bad
+return slot
+boot:
+if flags != 7 goto bad
+return slot
+bad:
+return 0
+end
+
+# n distinct matches in n slots imply coverage, including slot 64.
+proc mrAdmit rows n map
+local i bootrow bsp slot
+if n < 1 goto bad
+if 64 < n goto bad
+bsp = load64 map
+i = 0
+bootrow = 0
+# cut walk rows n map bsp i bootrow
+walk:
+if i == n goto done
+slot = call mrIndex rows n map i
+if slot == 0 goto bad
+i = i + 1
+if slot != bsp goto walk
+bootrow = i
+goto walk
+done:
+return bootrow
+bad:
+return 0
+end
