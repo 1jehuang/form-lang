@@ -5,10 +5,11 @@ All three are absolute paths to trusted inputs. HARNESS is Jcode's prebuilt
 src/bin/harness.rs (NoopProvider), never the JCODE guest payload. Linux x86-64,
 Python 3.11+, bubblewrap with user namespaces, libseccomp and /dev/kvm required.
 This exercises a portable publication, not checkout freshness or a model turn.
-All mutable state is in one disposable directory below TMPDIR.
+Only the disposable volume survives from the Registry run to the cold readback.
 """
 import ctypes
 import hashlib
+import json
 import mmap
 import os
 from pathlib import Path
@@ -26,6 +27,9 @@ ARTIFACTS = (
 )
 PRIVATE = ('HOME', 'JCODE_HOME', 'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME',
            'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR')
+WORKER = ('/image/form-os', 'worker', '/payload/jcode', '/volume')
+PROJECT = '/persist/project'
+FILES = {'sample.txt': b'alpha2\nbeta1\ngamma\n', 'added.txt': b'added\n'}
 
 
 def require(ok, message):
@@ -38,7 +42,38 @@ def digest(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def observe():
+def wait_for_vm(proc):
+    # Only inspect processes in this invocation's private PID namespace.
+    while proc.poll() is None:
+        for entry in Path('/proc').glob('[0-9]*'):
+            try:
+                if not os.readlink(entry / 'exe').endswith('/form-kernel'):
+                    continue
+                fds = {os.readlink(fd) for fd in (entry / 'fd').iterdir()}
+            except OSError:  # A child exited or closed a descriptor.
+                continue
+            if ('/dev/kvm' in fds and any('kvm-vm' in f for f in fds)
+                    and any('kvm-vcpu' in f for f in fds)):
+                return
+        time.sleep(0.01)
+    raise RuntimeError(f'no Form kernel with KVM VM and vCPU observed before exit {proc.returncode}')
+
+
+def readback(proc):
+    # The harness starts with a write. Never rerun it to test persistence.
+    # One read-only exec-worker hook consumes stdin and hashes both files in
+    # the guest. Keep the pipe open until the reply so EOF cannot cancel it.
+    request = dict(type='run_hook', id=1, working_dir=PROJECT, timeout_ms=8000,
+                   stdin_json='{}\n', command='IFS= read -r line && /usr/bin/sha256sum sample.txt added.txt')
+    proc.stdin.write(json.dumps(request).encode() + b'\n')
+    proc.stdin.flush()
+    reply = proc.stdout.readline(4096)
+    proc.stdin.close()
+    require(reply.endswith(b'\n') and not proc.stdout.read(1), 'expected one complete readback reply')
+    sys.stdout.buffer.write(reply)
+
+
+def observe(reopen):
     # Only reached inside the private PID/mount/network namespaces. No IP or
     # Unix socket creation even on loopback. Anonymous pipes remain available.
     sec = ctypes.CDLL('libseccomp.so.2')
@@ -53,27 +88,17 @@ def observe():
     sec.seccomp_release(ctx)
     require(not os.access('.', os.W_OK) and not Path('/persist').exists(),
             'expected a read-only host workspace without /persist')
-    seen = {}
-    with subprocess.Popen(['/harness', '--cwd', os.getcwd()], stdin=subprocess.DEVNULL) as proc:
-        while proc.poll() is None:
-            for entry in Path('/proc').glob('[0-9]*'):
-                try:
-                    if not os.readlink(entry / 'exe').endswith('/form-kernel'):
-                        continue
-                    fds = seen.setdefault(entry.name, set())
-                    for fd in (entry / 'fd').iterdir():
-                        fds.add(os.readlink(fd))
-                except OSError:  # A child exited or closed a descriptor.
-                    continue
-            time.sleep(0.01)
-        require(proc.returncode == 0, f'harness exited {proc.returncode}')
-    require(any('/dev/kvm' in fds and any('kvm-vm' in f for f in fds)
-                and any('kvm-vcpu' in f for f in fds) for fds in seen.values()),
-            'no Form kernel with KVM VM and vCPU observed')
+    cmd = WORKER if reopen else ['/harness', '--cwd', os.getcwd()]
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE if reopen else subprocess.DEVNULL,
+                          stdout=subprocess.PIPE if reopen else None) as proc:
+        wait_for_vm(proc)
+        if reopen:
+            readback(proc)
+        require(proc.wait() == 0, f'{cmd[0]} exited {proc.returncode}')
     require(not Path('/persist').exists(), 'host unexpectedly gained /persist')
 
 
-def check_result(work, text):
+def check_result(volume, text):
     # The official harness prints per-tool errors but still returns zero.
     for expected in ('Created sample.txt (2 lines)', '1\talpha\n    2\tbeta\n',
                      'Edited sample.txt: replaced 1 occurrence', 'applied 2 edits',
@@ -84,16 +109,25 @@ def check_result(work, text):
     for line in text.splitlines():
         if line.startswith(('[error]', 'Error:')):
             require(re.match(r'^(?:\[error\]|Error:) Unknown tool: (?:ls|invalid)\.', line), line)
-    require(not list((work / 'host').iterdir()), 'host workspace changed')
-    volume = work / 'volume' / 'form.volume'
-    require(not volume.is_symlink() and volume.is_file() and volume.stat().st_size < 65536,
+    image = volume / 'form.volume'
+    require(not image.is_symlink() and image.is_file() and image.stat().st_size < 65536,
             'missing or unexpected private Form volume')
-    data = volume.read_bytes()
-    require(data.startswith(b'FRMDISK1') and b'/persist/project/sample.txtalpha2\nbeta1\ngamma\n' in data
-            and b'/persist/project/added.txtadded\n' in data, 'wrong guest file contents')
+    # These markers alone also match a corrupt image or a longer file.
+    data = image.read_bytes()
+    markers = (f'{PROJECT}/{name}'.encode() + contents for name, contents in FILES.items())
+    require(data.startswith(b'FRMDISK1') and all(m in data for m in markers), 'missing volume markers')
 
 
-def run(work, adapter, guest, harness):
+def check_readback(text):
+    hashes = ''.join(f'{hashlib.sha256(data).hexdigest()}  {name}\n' for name, data in FILES.items())
+    outcome = dict(exit_code=0, stdout=hashes, stderr='', timed_out=False)
+    expected = dict(type='hook_result', id=1, outcome=outcome)
+    # Compare JSON types too: Python considers true == 1 and false == 0.
+    require(json.dumps(json.loads(text), sort_keys=True) == json.dumps(expected, sort_keys=True),
+            'reopened guest did not recover both exact files')
+
+
+def run(work, volume, adapter, guest, harness=None):
     # Bind only the portable image and specified binaries, not a checkout,
     # host home, account, credential store, runtime socket or host working tree.
     args = ['/usr/bin/bwrap', '--unshare-all', '--die-with-parent', '--new-session',
@@ -102,7 +136,7 @@ def run(work, adapter, guest, harness):
             '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib', '/lib64',
             '--proc', '/proc', '--dev', '/dev', '--dev-bind', '/dev/kvm', '/dev/kvm',
             '--ro-bind', Path(__file__).resolve(), '/solo.py',
-            '--ro-bind', harness, '/harness', '--ro-bind', guest, '/payload/jcode',
+            '--bind', volume, '/volume', '--ro-bind', guest, '/payload/jcode',
             '--ro-bind', adapter, '/image/form-os']
     for name in ARTIFACTS:
         src = adapter.parent / name
@@ -112,22 +146,28 @@ def run(work, adapter, guest, harness):
                LOGNAME='offline', JCODE_NO_TELEMETRY='1', JCODE_NO_UPDATE='1',
                JCODE_CHECK_UPDATES='false', JCODE_DISABLE_PRICING_REFRESH='1',
                JCODE_MEMORY_ENABLED='false', JCODE_AMBIENT_ENABLED='false',
-               JCODE_SWARM_ENABLED='false', JCODE_MCP_TOOLS='false',
-               JCODE_EXEC_WORKER='exec /image/form-os worker /payload/jcode /case/volume',
-               JCODE_EXEC_WORKDIR='/persist/project')
+               JCODE_SWARM_ENABLED='false', JCODE_MCP_TOOLS='false')
+    if harness is not None:
+        args.extend(['--ro-bind', harness, '/harness'])
+        env.update(JCODE_EXEC_WORKER='exec ' + ' '.join(WORKER), JCODE_EXEC_WORKDIR=PROJECT)
     for key in PRIVATE:
         (work / key.lower()).mkdir(mode=0o700)
         env[key] = '/case/' + key.lower()
     (work / 'host').mkdir(mode=0o700)
-    (work / 'volume').mkdir(mode=0o700)
+    stage = 'registry' if harness is not None else 'reopen'
     args.extend(['--bind', work, '/case', '--ro-bind', work / 'host', '/case/host',
                  '--symlink', env['TMPDIR'], '/tmp', '--chdir', '/case/host',
-                 '--', '/usr/bin/python3', '-IBS', '/solo.py'])
+                 '--', '/usr/bin/python3', '-IBS', '/solo.py', stage])
     result = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL,
                             capture_output=True, text=True, encoding='utf-8', timeout=90)
     try:
-        require(result.returncode == 0, f'isolated harness exited {result.returncode}')
-        check_result(work, result.stdout)
+        require(result.returncode == 0, f'isolated {stage} exited {result.returncode}')
+        require(not list((work / 'host').iterdir()), 'host workspace changed')
+        if harness is not None:
+            check_result(volume, result.stdout)
+        else:
+            require(not result.stderr, 'unexpected readback diagnostics')
+            check_readback(result.stdout)
     except RuntimeError:
         print(result.stderr[-2048:], result.stdout[-2048:], file=sys.stderr)
         raise
@@ -151,18 +191,26 @@ def main():
     os.umask(0o077)
     base = os.environ.get('TMPDIR') or os.environ.get('JCODE_SCRATCH_DIR') or '/tmp'
     with tempfile.TemporaryDirectory(prefix='form-registry-', dir=base) as folder:
-        legacy_ls = run(Path(folder).resolve(), adapter, guest, harness)
+        top = Path(folder).resolve()
+        volume = top / 'volume'
+        volume.mkdir(mode=0o700)
+        with tempfile.TemporaryDirectory(dir=top) as first:
+            legacy_ls = run(Path(first), volume, adapter, guest, harness)
+        # Reclaim all first-run state, including any leftover boot snapshot,
+        # before starting a new namespace without the host harness.
+        with tempfile.TemporaryDirectory(dir=top) as second:
+            run(Path(second), volume, adapter, guest)
     print('PASS host Jcode NoopProvider Registry -> Form KVM (VM + vCPU): '
           'write/read/edit/multiedit/patch/apply_patch, pwd=/persist/project, '
-          'batch read alpha2/beta1/gamma, both guest files persisted, host workspace empty')
+          'batch read alpha2/beta1/gamma, both files verified after cold KVM reopen, host workspaces empty')
     if legacy_ls:
         print('NOTE: legacy ls unavailable (including batch ls). Intentional invalid tool excluded.')
 
 
 if __name__ == '__main__':
     try:
-        if __file__ == '/solo.py' and len(sys.argv) == 1:
-            observe()
+        if __file__ == '/solo.py' and sys.argv[1:] in (['registry'], ['reopen']):
+            observe(sys.argv[1] == 'reopen')
         else:
             main()
     except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as exc:
