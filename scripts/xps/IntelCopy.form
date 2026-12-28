@@ -1,0 +1,100 @@
+import IntelCopyPlan
+system implements XpsIo
+# Panther Lake Xe3 BCS, Linux v6.18 drivers/gpu/drm/xe/xe_migrate.c
+# emit_copy and instructions/xe_gpu_commands.h: XY_FAST_COPY_BLT, not
+# XY_BLOCK_COPY_BLT (no block layout in this reference). Linear DW0,
+# both Tile4 selectors in DW1 as in Xe. Raw pitch, UC MOCS 3 at 23:20
+# per xe_mocs.c get_mocs_settings. MI_BATCH_BUFFER_END + MI_NOOP.
+# Caller guarantees backed nonwrapping disjoint CPU spans. Immutable pair
+# of five-u64 certificates (src then dst: GPU VA, bytes, width, height,
+# pitch) attests distinct physical allocations separate from batch, same
+# VM, linear uncompressed system RAM XRGB8888, readable src, writable dst,
+# PAT 2 WB per xe_pat.c xe_pat_init_early, correct synchronization.
+# No PTE inspection, submission or synchronization. Same full-width band
+# [y,y+rows) in each, page aligned. Return bytes or zero without stores.
+proc xbcCopy out cap pair len y rows
+local sb sn width sh pitch db dn dw dh dp se de left right delta tmp offset src dst su du dims stride flags
+if cap < 48 goto bad
+if len < 80 goto bad
+if out < 8 goto bad
+if pair < 8 goto bad
+tmp = out & 7
+if tmp != 0 goto bad
+tmp = pair & 7
+if tmp != 0 goto bad
+sb = load64 pair 0
+sn = load64 pair 8
+width = load64 pair 16
+sh = load64 pair 24
+pitch = load64 pair 32
+db = load64 pair 40
+dn = load64 pair 48
+dw = load64 pair 56
+dh = load64 pair 64
+dp = load64 pair 72
+if sb < 4096 goto bad
+if db < 4096 goto bad
+if 0x800000000000 < sb goto bad
+if 0x800000000000 < db goto bad
+tmp = sb | db
+tmp = tmp & 4095
+if tmp != 0 goto bad
+if 0x4000000 < sn goto bad
+if 0x4000000 < dn goto bad
+se = sb + sn
+de = db + dn
+if 0x800000000000 < se goto bad
+if 0x800000000000 < de goto bad
+# Saturating subtraction: min(left,right) must be zero, i.e.
+# se <= db or de <= sb, including adjacent allocations in either order.
+left = se - db
+right = de - sb
+delta = left - right
+tmp = left - delta
+if tmp != 0 goto bad
+if width < 16 goto bad
+if 4096 < width goto bad
+if dw != width goto bad
+tmp = width * 4
+if pitch != tmp goto bad
+if dp != pitch goto bad
+tmp = pitch & 63
+if tmp != 0 goto bad
+if 4096 < sh goto bad
+if 4096 < dh goto bad
+tmp = pitch * sh
+if sn < tmp goto bad
+tmp = pitch * dh
+if dn < tmp goto bad
+if rows < 1 goto bad
+tmp = sh - y
+if tmp < rows goto bad
+tmp = dh - y
+if tmp < rows goto bad
+offset = pitch * y
+tmp = offset & 4095
+if tmp != 0 goto bad
+src = sb + offset
+dst = db + offset
+su = src >> 32
+du = dst >> 32
+tmp = rows << 16
+dims = tmp | width
+stride = pitch | 0x300000
+flags = stride | 0xc3000000
+store32 out 0x50800008 0
+store32 out flags 4
+store32 out 0 8
+store32 out dims 12
+store32 out dst 16
+store32 out du 20
+store32 out 0 24
+store32 out stride 28
+store32 out src 32
+store32 out su 36
+store32 out 0x5000000 40
+store32 out 0 44
+return 48
+bad:
+return 0
+end

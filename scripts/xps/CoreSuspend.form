@@ -1,0 +1,121 @@
+import CoreSuspendPlan
+system implements XpsIo
+# ACPI 6.6 tables 5.13-15, private FACS shadow only. Not a power
+# control register, live firmware page or wake trampoline. Exclusive BSP.
+# CorePark state extended to 80 bytes. See XPS-LINUX.md for prerequisites.
+proc pcArm s epoch cfg dma devices
+local fadt facs address wake len v a b sig flags
+fadt = load64 cfg
+facs = load64 cfg 8
+address = load64 cfg 16
+wake = load64 cfg 24
+len = load64 cfg 32
+if wake < 4096 goto bad
+if 0x7ffffffff000 < wake goto bad
+v = wake & 4095
+if v != 0 goto bad
+if len == 0 goto bad
+if 4096 < len goto bad
+v = call cwFacs fadt 276
+if v == 0 goto bad
+if v != address goto bad
+a = address >> 12
+b = wake >> 12
+if a == b goto bad
+v = call cwAdmit facs 64
+if v != 1 goto bad
+sig = load32 facs 8
+flags = load32 facs 20
+# cut commit s epoch dma devices facs wake sig flags
+commit:
+v = call pmSleep s epoch dma devices
+if v != 1 goto bad
+store64 s facs 48
+store64 s wake 56
+store64 s sig 64
+store64 s flags 72
+store64 facs wake 24
+store32 facs 1 36
+return 1
+bad:
+return 0
+end
+
+# Check the saved backing identity and all 64 bytes before clearing.
+proc pcIntact s epoch
+local phase saved facs value match
+phase = load64 s
+if phase != 2 goto bad
+saved = load64 s 8
+if saved != epoch goto bad
+facs = load64 s 48
+if facs == 0 goto bad
+value = load32 facs
+if value != 1396916550 goto bad
+value = load32 facs 4
+if value != 64 goto bad
+value = load32 facs 8
+match = load64 s 64
+if value != match goto bad
+value = load64 facs 12
+if value != 0 goto bad
+value = load32 facs 20
+match = load64 s 72
+if value != match goto bad
+value = load64 facs 24
+match = load64 s 56
+if value != match goto bad
+value = load64 facs 32
+if value != 0x100000003 goto bad
+value = load64 facs 40
+if value != 0 goto bad
+value = load64 facs 48
+if value != 0 goto bad
+value = load64 facs 56
+if value != 0 goto bad
+return facs
+bad:
+return 0
+end
+
+# Internal, only after the release transition, not a live FACS store.
+proc pcClear s facs
+store64 facs 0 24
+store32 facs 0 36
+store64 s 0 48
+store64 s 0 56
+store64 s 0 64
+store64 s 0 72
+return 1
+end
+
+proc pcWake s epoch n fresh
+local facs v
+facs = call pcIntact s epoch
+if facs == 0 goto bad
+v = call pmResume s epoch n fresh
+if v != 1 goto bad
+v = call pcClear s facs
+return v
+bad:
+return 0
+end
+
+# Cancel only when the caller knows entry did NOT take place. Never
+# substitute this routine for resume in the presence of stale topology.
+proc pcCancel s epoch
+local facs v
+v = load64 s
+if v == 1 goto parking
+facs = call pcIntact s epoch
+if facs == 0 goto bad
+v = call pmAbort s epoch
+if v != 1 goto bad
+v = call pcClear s facs
+return v
+parking:
+v = call pmAbort s epoch
+return v
+bad:
+return 0
+end

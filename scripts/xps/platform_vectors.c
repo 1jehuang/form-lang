@@ -18,6 +18,16 @@
 #include "WlanBuffer.inc"
 #include "NvmAdmin.inc"
 #include "NvmDoor.inc"
+#include "PadRequest.inc"
+#include "PadMotion.inc"
+#include "CoreWake.inc"
+#include "IntelCopy.inc"
+#include "IntelQueue.inc"
+#include "WlanRx.inc"
+#include "PadSession.inc"
+#include "IntelBand.inc"
+#include "CoreSuspend.inc"
+#include "WlanDeliver.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -63,6 +73,16 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO WlanBuffer=", testWlanBuffer());
     failed |= row("IO NvmAdmin=", testNvmAdmin());
     failed |= row("IO NvmDoor=", testNvmDoor());
+    failed |= row("IO PadRequest=", testPadRequest());
+    failed |= row("IO PadMotion=", testPadMotion());
+    failed |= row("IO CoreWake=", testCoreWake());
+    failed |= row("IO IntelCopy=", testIntelCopy());
+    failed |= row("IO IntelQueue=", testIntelQueue());
+    failed |= row("IO WlanRx=", testWlanRx());
+    failed |= row("IO PadSession=", testPadSession());
+    failed |= row("IO IntelBand=", testIntelBand());
+    failed |= row("IO CoreSuspend=", testCoreSuspend());
+    failed |= row("IO WlanDeliver=", testWlanDeliver());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

@@ -1,0 +1,65 @@
+import IntelBandPlan
+system implements XpsIo
+# One measured Xe job. Never accept a caller-provided command stream.
+# All CPU spans are private, disjoint, stable and backed. Aligned queue
+# state is mutable; surface certificates are immutable. See IntelQueue
+# for queue, allocator, engine and cache assumptions. No physical I/O.
+proc xqApart page surface
+local addr bytes limit
+addr = load64 surface
+bytes = load64 surface 8
+if bytes == 0 goto bad
+if 0x4000000 < bytes goto bad
+if 0x7fffffffffff < addr goto bad
+if addr < page goto below
+limit = page + 4096
+if addr < limit goto bad
+return 1
+below:
+limit = addr + bytes
+if page < limit goto bad
+return 1
+bad:
+return 0
+end
+
+# The caller may publish only on 152. Failures invalidate the byte count;
+# the private scratch batch may have been rebuilt before queue rejection.
+proc xqBand out cert surfaces kind y rows
+local cpu gpu used other v
+store64 cert 0 24
+cpu = load64 cert
+gpu = load64 cert 8
+if cpu < 4096 goto bad
+if 0x7ffffffff000 < cpu goto bad
+if gpu < 4096 goto bad
+if 0x7ffffffff000 < gpu goto bad
+v = cpu | gpu
+v = v & 4095
+if v != 0 goto bad
+v = load64 cert 16
+if v != 4096 goto bad
+v = call xqApart gpu surfaces
+if v != 1 goto bad
+if kind == 1 goto clear
+if kind != 2 goto bad
+other = surfaces + 40
+v = call xqApart gpu other
+if v != 1 goto bad
+used = call xbcCopy cpu 4096 surfaces 80 y rows
+if used != 48 goto bad
+goto publish
+clear:
+used = call xbClear cpu 4096 surfaces 40 y rows
+if used != 72 goto bad
+# cut publish out cert used
+publish:
+store64 cert used 24
+v = call xqeBuild out 152 cert 56
+if v != 152 goto invalid
+return 152
+invalid:
+store64 cert 0 24
+bad:
+return 0
+end

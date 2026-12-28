@@ -1,0 +1,134 @@
+import PadMotionPlan
+system implements XpsIo
+# Memory only. HID over I2C 1.00, restricted PadReport grammar and PadHid
+# first confident tip only. Caller ensures same report source and layout,
+# exclusive stable backed LE RAM at s for 64 bytes. No device operations.
+# s: eight aligned u64 x,y,button,active,id,prevX,prevY,layout.
+# Initialize [320,200,0,0,0,0,0,0]. Inactive retains only x,y,button.
+# layout = rid8 | slots8<<8 | xmax16<<16 | ymax16<<32 (prLayout).
+# sample (ihInput): 1 reset, 2 lift, 3 contact. Lift/contact add button
+# bit 8. Contact adds id6<<16 | X16<<32 | Y16<<48. Other bits zero.
+# Return 0 invalid (unchanged), 1 inactive (reset clears button, lift
+# honors physical switch), 2 active. Integer deltas truncate per frame,
+# no subpixel carry, acceleration, multitouch gestures or rendering.
+proc ihMove s layout sample
+local v x y btn active ident px py old mx my cx cy cid delta
+if s == 0 goto bad
+v = s & 7
+if v != 0 goto bad
+if 18446744073709551551 < s goto bad
+v = layout >> 48
+if v != 0 goto bad
+v = layout & 255
+if v == 0 goto bad
+v = layout >> 8
+v = v & 255
+if v == 0 goto bad
+if 5 < v goto bad
+mx = layout >> 16
+mx = mx & 65535
+my = layout >> 32
+if mx == 0 goto bad
+if my == 0 goto bad
+x = load64 s 0
+if 639 < x goto bad
+y = load64 s 8
+if 399 < y goto bad
+btn = load64 s 16
+if 1 < btn goto bad
+active = load64 s 24
+if 1 < active goto bad
+ident = load64 s 32
+if 63 < ident goto bad
+px = load64 s 40
+py = load64 s 48
+old = load64 s 56
+if active == 0 goto idle
+v = old >> 48
+if v != 0 goto bad
+v = old & 255
+if v == 0 goto bad
+v = old >> 8
+v = v & 255
+if v == 0 goto bad
+if 5 < v goto bad
+v = old >> 16
+v = v & 65535
+if v == 0 goto bad
+if v < px goto bad
+v = old >> 32
+if v == 0 goto bad
+if v < py goto bad
+goto decode
+idle:
+v = ident | px
+v = v | py
+v = v | old
+if v != 0 goto bad
+decode:
+btn = 0
+if sample == 1 goto clear
+btn = sample >> 8
+btn = btn & 1
+if sample == 2 goto clear
+if sample == 258 goto clear
+v = sample & 4290838271
+if v != 3 goto bad
+cx = sample >> 32
+cx = cx & 65535
+cy = sample >> 48
+if mx < cx goto bad
+if my < cy goto bad
+cid = sample >> 16
+cid = cid & 63
+if old != layout goto commit
+if cid != ident goto commit
+if cx < px goto west
+delta = cx - px
+delta = delta * 640
+delta = delta / mx
+x = x + delta
+if x < 640 goto vertical
+x = 639
+goto vertical
+west:
+delta = px - cx
+delta = delta * 640
+delta = delta / mx
+x = x - delta
+vertical:
+if cy < py goto north
+delta = cy - py
+delta = delta * 400
+delta = delta / my
+y = y + delta
+if y < 400 goto commit
+y = 399
+goto commit
+north:
+delta = py - cy
+delta = delta * 400
+delta = delta / my
+y = y - delta
+commit:
+store64 s x 0
+store64 s y 8
+store64 s btn 16
+store64 s 1 24
+store64 s cid 32
+store64 s cx 40
+store64 s cy 48
+store64 s layout 56
+return 2
+bad:
+return 0
+# cut clear s btn
+clear:
+store64 s btn 16
+store64 s 0 24
+store64 s 0 32
+store64 s 0 40
+store64 s 0 48
+store64 s 0 56
+return 1
+end

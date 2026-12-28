@@ -1,0 +1,195 @@
+import PadSessionPlan
+system implements XpsIo
+# HID over I2C 1.00 enumeration (Microsoft HID I2C PnP sequence),
+# then level-triggered input. See PadSession.md for the two transports.
+# The state and packet stay private and pinned through each completion.
+# A fail-stop path releases all buttons. No retry on unknown bus state.
+proc tpStop s
+store64 s 0
+store64 s 0 40
+store64 s 0 144
+store64 s 0 152
+store64 s 0 160
+store64 s 0 168
+store64 s 0 176
+store64 s 0 184
+return 0
+end
+
+# Plan exactly one operation. Both representations refer to the same
+# prefix and receive area. op 255 denotes a pure interrupt-driven read.
+proc tpIssue s phase reg op nr
+local bus wr rd packet nw v
+bus = s + 192
+wr = s + 256
+rd = s + 400
+packet = s + 64
+nw = 0
+if op == 255 goto build
+nw = call ihRequest wr 4 reg op
+if nw == 0 goto bad
+# cut build s phase bus wr rd packet nw nr
+build:
+v = call hipPacket packet wr nw rd nr
+if v == 0 goto bad
+v = call pbiReset bus nw nr 4096
+if v != 1 goto bad
+store64 s phase
+return 1
+bad:
+v = call tpStop s
+return v
+end
+
+proc tpStart s reg backend
+local v
+if s == 0 goto invalid
+v = s & 7
+if v != 0 goto invalid
+v = s + 4496
+if v < s goto invalid
+store64 s 320 128
+store64 s 200 136
+v = call tpStop s
+if backend < 1 goto invalid
+if 2 < backend goto invalid
+store64 s backend 48
+v = call tpIssue s 1 reg 0 30
+return v
+invalid:
+return 0
+end
+
+proc tpDescribe s data
+local len report cmd maximum v
+maximum = call ihAdmit data 30
+if maximum == 0 goto bad
+len = load16 data 4
+if len < 93 goto bad
+if 289 < len goto bad
+report = load16 data 6
+cmd = load16 data 16
+if cmd == report goto bad
+store64 s maximum 8
+store64 s cmd 16
+store64 s report 24
+store64 s len 32
+v = call tpIssue s 2 cmd 8 0
+return v
+bad:
+v = call tpStop s
+return v
+end
+
+# Do not issue the report descriptor read until the device has
+# acknowledged RESET with a zero input length on its asserted IRQ.
+proc tpResetAck s data
+local n reg v
+v = load16 data
+if v != 0 goto bad
+reg = load64 s 24
+n = load64 s 32
+v = call tpIssue s 7 reg 0 n
+return v
+bad:
+v = call tpStop s
+return v
+end
+
+proc tpLayout s data
+local layout slots n maximum v
+n = load64 s 32
+layout = call prLayout data n
+if layout == 0 goto bad
+slots = layout >> 8
+slots = slots & 255
+v = slots * 5
+v = v + 7
+maximum = load64 s 8
+if maximum < v goto bad
+store64 s layout 40
+store64 s 8
+return 2
+bad:
+v = call tpStop s
+return v
+end
+
+proc tpInput s data
+local layout slots maximum rid sample state v
+layout = load64 s 40
+maximum = load64 s 8
+slots = layout >> 8
+slots = slots & 255
+rid = layout & 255
+sample = call ihInput data maximum maximum rid slots
+if sample < 2 goto bad
+state = s + 128
+v = call ihMove state layout sample
+if v == 0 goto bad
+store64 s 8
+return 2
+bad:
+v = call tpStop s
+return v
+end
+
+# 1 successful transfer, 2 asserted interrupt, 3 controller-specific
+# power settling delay elapsed. Any out-of-order or failed event stops.
+proc tpEvent s event
+local phase data v reg n
+phase = load64 s
+data = s + 400
+if phase == 3 goto settled
+if phase == 5 goto ackirq
+if phase == 8 goto inputirq
+if event != 1 goto bad
+v = load64 s 48
+if v == 1 goto complete
+if v != 2 goto bad
+v = load64 s 192
+if v != 2 goto bad
+# cut complete s phase data
+complete:
+if phase == 1 goto desc
+if phase == 2 goto power
+if phase == 4 goto reset
+if phase == 6 goto ack
+if phase == 7 goto report
+if phase != 9 goto bad
+v = call tpInput s data
+return v
+desc:
+v = call tpDescribe s data
+return v
+power:
+store64 s 3
+return 3
+settled:
+if event != 3 goto bad
+reg = load64 s 16
+v = call tpIssue s 4 reg 1 0
+return v
+reset:
+store64 s 5
+return 2
+ackirq:
+if event != 2 goto bad
+n = load64 s 8
+v = call tpIssue s 6 0 255 n
+return v
+ack:
+v = call tpResetAck s data
+return v
+report:
+v = call tpLayout s data
+return v
+inputirq:
+if event != 2 goto bad
+n = load64 s 8
+v = call tpIssue s 9 0 255 n
+return v
+bad:
+v = call tpStop s
+return v
+end

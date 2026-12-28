@@ -1,0 +1,81 @@
+import XpsWords
+
+def Plan_cwFacs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let size := lit 0x114;
+  let check := fun (a : V) => lt a (lit 0x1000) bad
+    (lt (lit 0xfffffffffffff) a bad
+      (eq (band a (lit 0x3f)) z (jump p size z a) bad));
+  let pointers := read32 p (lit 0x24) (fun (old : V) =>
+    read64 p (lit 0x84) (fun (a : V) => eq a z (check old)
+      (eq old z (check a) (eq old a (check a) bad))));
+  let flags := read32 p (lit 0x70) (fun (v : V) =>
+    eq (band v (lit 0xff300000)) z (lt (lit 0xbfffff) v bad pointers) bad);
+  let minor := read8 p (lit 0x83) (fun (v : V) =>
+    lt v (lit 0x5) bad (lt (lit 0x6) v bad flags));
+  let major := read8 p (lit 0x8) (fun (v : V) => eq v (lit 0x6) minor bad);
+  let extent := read32 p (lit 0x4) (fun (v : V) => eq v size major bad);
+  lt n size bad (eq p z bad (read32 p z (fun (v : V) => eq v (lit 0x50434146) extent bad)))
+
+def Plan_cwFacs_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (ptr left sum addr : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  eq left z (eq (band sum (lit 0xff)) z (ret addr) (ret z))
+    (read8 ptr z (fun (byte : V) => jump (plus ptr one) (sat left one) (plus sum byte) addr))
+
+def Plan_cwAdmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let size := lit 0x40;
+  let field := fun (off expected : V) (next : R) =>
+    read64 p off (fun (v : V) => eq v expected next bad);
+  let tail := field (lit 0x28) z (field (lit 0x30) z (field (lit 0x38) z (ret (lit 0x1))));
+  let wake := field (lit 0x18) z (field (lit 0x20) (lit 0x3) tail);
+  let flags := read32 p (lit 0x14) (fun (v : V) =>
+    lt v (lit 0x2) bad (lt (lit 0x3) v bad wake));
+  let extent := read32 p (lit 0x4) (fun (v : V) => eq v size (field (lit 0xc) z flags) bad);
+  lt n size bad (eq p z bad (read32 p z (fun (v : V) => eq v (lit 0x53434146) extent bad)))
+
+# One checksum step preserves candidate and consumes one byte, or at
+# exhaustion returns the candidate only on a zero low-byte residue.
+def CwChecksum : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (add sub mask : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (p count total candidate : V) (P : R -> Prop),
+  P (eq count (lit 0x0)
+      (eq (mask total (lit 0xff)) (lit 0x0) (ret candidate) (ret (lit 0x0)))
+      (read p (lit 0x0) (fun (byte : V) =>
+        jump (add p (lit 0x1)) (sub count (lit 0x1)) (add total byte) candidate))) ->
+  P (Plan_cwFacs_scan V R lit ret eq eq add sub add add mask add add add add
+    read read read read read read write write write write jump p count total candidate)
+
+theorem cwChecksum : CwChecksum :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (add sub mask : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R)
+    (p count total candidate : V) (P : R -> Prop)
+    (h : P (eq count (lit 0x0)
+      (eq (mask total (lit 0xff)) (lit 0x0) (ret candidate) (ret (lit 0x0)))
+      (read p (lit 0x0) (fun (byte : V) =>
+        jump (add p (lit 0x1)) (sub count (lit 0x1)) (add total byte) candidate)))) => h

@@ -14,12 +14,14 @@ else:
 HERE = Path(__file__).resolve().parent
 MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'NvmIdentify', 'HdaRoute', 'CorePark', 'PadBus', 'PadReport',
-           'HdaStream', 'HdaRings', 'WlanBuffer', 'NvmAdmin', 'NvmDoor')
-PROFILE = '3211cd857e725f7b0a3ece36e7582f72f4edf69e82d693dc7496fd39ae6c7913'
-APPROVAL = '84bd9d4eb5f4eab56c99dc926d6e1173fd737db513ba1585311632a0044acda2'
-WORK = 'c647b35ec4ce8adfee80f782cf75eb4edeb6150b5ef889011a61f4bc91832cb3'
-ROWS = 1758  # Ordered work, including control labels.
-LINKED = 1567  # Closed claims for the emitted procedure and statement rows.
+           'HdaStream', 'HdaRings', 'WlanBuffer', 'NvmAdmin', 'NvmDoor',
+           'PadRequest', 'PadMotion', 'CoreWake', 'IntelCopy', 'IntelQueue',
+           'WlanRx', 'PadSession', 'IntelBand', 'CoreSuspend', 'WlanDeliver')
+PROFILE = 'eb7da2f0592b9ef49d8b1fb8500c9b497ebef8cb20f90b59613c67f22b0f7e88'
+APPROVAL = '13b7fc16ac12e7febaff90243e7ab2de28a56e9d8e2bb960e605666bfa52ebaf'
+WORK = 'efbed181d42eaaa73e743e01cece9ceb6bcb57c8fed7c46410b362cd4546022f'
+ROWS = 2519  # Ordered work, including control labels.
+LINKED = 2316  # Closed claims for the emitted procedure and statement rows.
 
 
 def _receipts(profile, log):
@@ -31,7 +33,7 @@ def _receipts(profile, log):
             if kind == 'cut':
                 claim += '_' + args[0]
             facts.append(f'checked Arch{claim} by term'.encode())
-    require(len(set(facts)) == 79 and all(log.count(row) == 1 for row in facts),
+    require(len(set(facts)) == 121 and all(log.count(row) == 1 for row in facts),
             'missing hardware protocol receipt')
 
 

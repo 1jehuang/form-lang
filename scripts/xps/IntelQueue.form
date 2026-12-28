@@ -1,0 +1,98 @@
+import IntelQueuePlan
+system implements XpsIo
+# Linux v6.14 include/uapi/drm/xe_drm.h, x86_64 little endian.
+# Userland adapter only. Return 152 (56-byte exec then two 48-byte syncs)
+# or zero without writes. Exact slices; keep output stationary through ioctl.
+# Caller supplies backed writable private output and immutable certificate:
+# seven u64: batch CPU VA, GPU VA, mapped bytes, xbClear/xbcCopy result, width-one
+# copy queue ID, input binary syncobj handle, output binary syncobj handle.
+# Trusted allocator attests one coherent mapped page containing exactly the
+# successful clear (72 bytes) or copy (48) at offset zero, immutable until completion.
+# Require supported BCS, valid disjoint target, no hidden backing aliases,
+# same DRM file and VM, distinct underlying syncobjs, valid input fence.
+# No command parsing, mapping, ioctl, scheduling, fence or device operations.
+# Page size/alignment and lower 47 bits are conservative adapter restrictions.
+# For spans a:A,b:B multiply saturated (A-(b-a)) and (B-(a-b)).
+# Both positive iff overlapping; product bounded by A*B.
+proc xqeBuild out cap cert len
+local cpu gpu mapped used queue wait signal tmp left right syncs
+if cap != 152 goto bad
+if len != 56 goto bad
+if out < 4096 goto bad
+if 140737488355176 < out goto bad
+tmp = out & 7
+if tmp != 0 goto bad
+if cert < 4096 goto bad
+if 140737488355272 < cert goto bad
+tmp = cert & 7
+if tmp != 0 goto bad
+left = cert - out
+left = 152 - left
+right = out - cert
+right = 56 - right
+tmp = left * right
+if tmp != 0 goto bad
+cpu = load64 cert 0
+gpu = load64 cert 8
+mapped = load64 cert 16
+used = load64 cert 24
+queue = load64 cert 32
+wait = load64 cert 40
+signal = load64 cert 48
+if mapped != 4096 goto bad
+if used == 48 goto supported
+if used != 72 goto bad
+supported:
+if cpu < 4096 goto bad
+if 140737488351232 < cpu goto bad
+tmp = cpu & 4095
+if tmp != 0 goto bad
+if gpu < 4096 goto bad
+if 140737488351232 < gpu goto bad
+tmp = gpu & 4095
+if tmp != 0 goto bad
+left = cpu - out
+left = 152 - left
+right = out - cpu
+right = 4096 - right
+tmp = left * right
+if tmp != 0 goto bad
+left = cpu - cert
+left = 56 - left
+right = cert - cpu
+right = 4096 - right
+tmp = left * right
+if tmp != 0 goto bad
+if queue < 1 goto bad
+if 4294967295 < queue goto bad
+if wait < 1 goto bad
+if 4294967295 < wait goto bad
+if signal < 1 goto bad
+if 4294967295 < signal goto bad
+tmp = wait ^ signal
+if tmp < 1 goto bad
+syncs = out + 56
+store64 out 0 0
+store32 out queue 8
+store32 out 2 12
+store64 out syncs 16
+store64 out gpu 24
+store64 out 1 32
+store64 out 0 40
+store64 out 0 48
+store64 out 0 56
+store64 out 0 64
+store64 out wait 72
+store64 out 0 80
+store64 out 0 88
+store64 out 0 96
+store64 out 0 104
+store64 out 4294967296 112
+store64 out signal 120
+store64 out 0 128
+store64 out 0 136
+store64 out 0 144
+return 152
+bad:
+return 0
+end

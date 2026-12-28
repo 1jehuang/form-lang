@@ -42,19 +42,45 @@ results and writes the ordered records. It is a test, not part of the proof.
 
 | Units | Implemented boundary | What a physical caller still owes |
 | --- | --- | --- |
-| CoreMap, CorePark | Parse enabled LAPIC and x2APIC IDs, coordinate parking and release of up to 64 CPUs, check topology on resume | Trusted ACPI bytes, serialized BSP, real AP acknowledgements, device drain, power entry and wake |
+| CoreMap, CorePark, CoreWake, CoreSuspend | Parse LAPIC and x2APIC IDs; coordinate up to 64 CPUs; arm, cancel or resume against a private ACPI wake record | Trusted ACPI tables, CPU topology, acknowledgements, device drain, actual sleep entry and wake |
 | NvmIdentify, NvmIo, NvmAdmin, NvmDoor | NVMe 1.4 Identify, feature and queue commands, 64-bit LBA and one/two-page data transfers, 64-entry SQ/CQ pairs, phase wrap and doorbell calculation | Exclusive ownership, controller enable and reset, coherent DMA, register access, ordering and fault recovery |
-| PadBus, PadHid, PadReport | [LPSS FIFO state](../scripts/xps/PadBus.md), HID-over-I²C register requests, one to five packed finger collections and confident contacts | Address, timing, bus transport, interrupt handling and a descriptor in this exact grammar |
-| IntelBlt | Linear XRGB8888 black fill batch on the documented Xe2/Xe3 command interface | Qualified engine, mapped buffers, submission, synchronization and scanout |
-| WlanData, WlanBuffer | Ordinary and QoS infrastructure data frames, bounded receive and transmit-buffer ownership on an initialized UEFI Simple Network interface | Association, receiver policy and protection, firmware, RF and hardware transport. An Ethernet-like interface does not imply Wi-Fi. |
+| PadBus, PadHid, PadReport, PadRequest, PadMotion, PadSession | [Session](../scripts/xps/PadSession.md) from descriptor request through reset, report layout, interrupt reads and cursor deltas on EFI or [LPSS](../scripts/xps/PadBus.md) | Slave and register discovery, bus ownership, transport, timing, IRQ, mode selection and a matching device |
+| IntelBlt, IntelCopy, IntelQueue, IntelBand | Linear XRGB8888 clear or copy batch plus Xe execution and synchronization records | Certified engine and memory, queue, submission, fences and scanout |
+| WlanData, WlanBuffer, WlanRx, WlanDeliver | Data-frame conversion, UEFI network buffer accounting and an Intel AX210 receive path for one ordinary unicast frame | Firmware, transport, association, security, duplicate filtering and radio. Ethernet-like services alone do not imply Wi-Fi. |
 | HdaRoute, HdaPcm, HdaRings, HdaStream | Direct analog codec verbs, command/response ring accounting, 48 kHz stereo PCM16 periods and the register sequence for one output stream | Qualified codec path, controller setup, DMA, register access, timing, interrupts and actual output |
 
-The 46 integer SysV procedures operate on borrowed, stable, backed buffers.
+The following compositions run on memory supplied by the test caller:
+
+* **Suspend.** The ACPI 6.6 subset uses a 276-byte FADT and an idle
+  version-3 FACS with 64-bit wake support. It excludes reduced hardware
+  and Low Power S0 Idle. Extend the zeroed CorePark state to 80 bytes.
+  Give `pcArm` five words: FADT pointer, **private** 64-byte FACS copy,
+  FACS physical address, separate wake-page address, and length (1–4,096).
+  The BSP writes the extended wake vector and OSPM flag in the copy only
+  after park, epoch and drain checks. `pcWake` checks the armed record and
+  topology; `pcCancel` is for abandoned entry before actual sleep. Neither
+  authorizes writing a live FACS. ACPI namespace evaluation, physical
+  backing, wake code, synchronization and device restoration remain open.
+* **Blitter.** `xqBand` takes a private page, a seven-word queue record
+  and one or two linear surface descriptions. It prepares a 72-byte
+  clear or 48-byte Xe3 fast copy and a 152-byte exec/wait/signal packet.
+  Publish only on return 152. On error the used length is zero even if
+  the scratch batch changed. See [IntelCopy](../scripts/xps/IntelCopy.form)
+  for the Linux v6.18 command and cache assumptions and
+  [IntelQueue](../scripts/xps/IntelQueue.form) for the v6.14 Xe ABI.
+  These bytes were compared, not submitted to a GPU.
+* **Wi-Fi.** `iwrDeliver` checks the Linux v6.12 AX210 MQ v3 receive
+  descriptor subset and station/BSSID pair before converting an unpadded,
+  unfragmented FromDS data frame to Ethernet. It assumes a trusted,
+  associated link and an immutable receive buffer with trailers removed.
+  No firmware or radio was loaded or used.
+
+The 69 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects; 17
+results. The Form plans bind the implemented branches and effects; 28
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 1,567 linked propositions over 24,077 bytes,
-separate from the 1,758 work rows. The caller verifies those bytes again
+machine checker discharges 2,316 linked propositions over 35,812 bytes,
+separate from the 2,519 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
 module while retaining the approved plans, and change the first instruction

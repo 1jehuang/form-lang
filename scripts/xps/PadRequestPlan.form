@@ -1,0 +1,65 @@
+import XpsWords
+
+def Plan_hipPacket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcombined : V -> V -> V -> V -> V -> R)
+    (p wr nw rd nr : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let single := fun (flags len buf : V) =>
+    write64 p z one (write32 p (lit 0x8) flags (write32 p (lit 0xc) len
+      (write64 p (lit 0x10) buf (ret one))));
+  let span := fun (ptr len : V) (next : R) =>
+    eq ptr z bad (lt (plus ptr len) ptr bad next);
+  let reading := eq nr z bad (span rd nr (single one nr rd));
+  let writing := span wr nw (eq nr z (single z nw wr)
+    (span rd nr (jumpcombined p wr nw rd nr)));
+  eq p z bad (eq (band p (lit 0x7)) z
+    (lt (plus p (lit 0x40)) p bad (lt (lit 0x1000) nw bad
+      (lt (lit 0x1000) nr bad (eq nw z reading writing)))) bad)
+
+def Plan_hipPacket_combined (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcombined : V -> V -> V -> V -> V -> R)
+    (p wr nw rd nr : V) : R :=
+  write64 p (lit 0x0) (lit 0x2)
+    (write32 p (lit 0x8) (lit 0x0) (write32 p (lit 0xc) nw
+    (write64 p (lit 0x10) wr (write32 p (lit 0x18) (lit 0x1)
+    (write32 p (lit 0x1c) nr (write64 p (lit 0x20) rd (ret (lit 0x2))))))))
+
+# For arbitrary store observers, a combined cut emits exactly two
+# operations, first write then read, and returns their count.
+def HipRepeated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcombined : V -> V -> V -> V -> V -> R)
+    (p wr nw rd nr : V) (P : R -> Prop),
+  P (write64 p (lit 0x0) (lit 0x2)
+    (write32 p (lit 0x8) (lit 0x0) (write32 p (lit 0xc) nw
+    (write64 p (lit 0x10) wr (write32 p (lit 0x18) (lit 0x1)
+    (write32 p (lit 0x1c) nr (write64 p (lit 0x20) rd (ret (lit 0x2))))))))) ->
+  P (Plan_hipPacket_combined V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 jumpcombined p wr nw rd nr)
+
+theorem hipRepeated : HipRepeated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcombined : V -> V -> V -> V -> V -> R)
+    (p wr nw rd nr : V) (P : R -> Prop)
+    (h : P (write64 p (lit 0x0) (lit 0x2)
+    (write32 p (lit 0x8) (lit 0x0) (write32 p (lit 0xc) nw
+    (write64 p (lit 0x10) wr (write32 p (lit 0x18) (lit 0x1)
+    (write32 p (lit 0x1c) nr (write64 p (lit 0x20) rd (ret (lit 0x2)))))))))) => h

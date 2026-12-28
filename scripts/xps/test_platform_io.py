@@ -31,6 +31,16 @@ BAD = {
     'WlanBuffer': ('if held != returned goto keep', 'if held == returned goto keep', 'wqRecycle'),
     'NvmAdmin': ('eleven = 1\n', 'eleven = 3\n', 'naBuild_create'),
     'NvmDoor': ('if v != phase goto wait', 'if v != phase goto fatal', 'ndPoll'),
+    'PadRequest': ('store32 p 1 24', 'store32 p 0 24', 'hipPacket_combined'),
+    'PadMotion': ('clear:\nstore64 s btn 16', 'clear:\nstore64 s 1 16', 'ihMove_clear'),
+    'CoreWake': ('v = load64 p 12', 'v = load64 p 16', 'cwAdmit'),
+    'IntelCopy': ('store32 out dst 16', 'store32 out src 16', 'xbcCopy'),
+    'IntelQueue': ('store64 out 4294967296 112', 'store64 out 0 112', 'xqeBuild'),
+    'WlanRx': ('v = v & 4198147', 'v = v & 4198145', 'iwrRx'),
+    'PadSession': ('v = call tpIssue s 7 reg 0 n', 'v = call tpIssue s 7 reg 1 n', 'tpResetAck'),
+    'IntelBand': ('invalid:\nstore64 cert 0 24', 'invalid:\nstore64 cert used 24', 'xqBand_publish'),
+    'CoreSuspend': ('store64 facs wake 24', 'store64 facs wake 16', 'pcArm_commit'),
+    'WlanDeliver': ('if v != ap goto bad', 'if v == ap goto bad', 'iwrDeliver_bound'),
 }
 
 
