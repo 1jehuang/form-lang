@@ -25,8 +25,8 @@ from native import BANNER, HERE, require
 
 ROOT = HERE.parents[1]
 FORM = ROOT / 'form'
-EVENT = '2:eb48713d84ad1b03d0e037c74ae663e140d9802ad7bc24c4e8d08cb70594aed8 HandoffEntry Handoff'
-FIRMWARE = ('2:6bc7902e7d12580a8bc50aee5e41c72c8f18d28830589af4db3e74caa44962fb '
+EVENT = '2:7ce9bb7241fc3f007a358f694cdd283ff7496edaecbbff8ac1cbb6c882c1a297 HandoffEntry Handoff'
+FIRMWARE = ('2:0042be9e202d29c59769e0826f3f379150b192f141b25f5b1cf57e9b8773f62e '
             'ProbeEntry Probe MapEntry Map')
 OVMF = Path('/usr/share/edk2/x64/OVMF.4m.fd')
 

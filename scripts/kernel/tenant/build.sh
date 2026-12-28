@@ -16,14 +16,14 @@ cp "$here"/Tenant*.form "$here/quote.awk" "$here/../Words.form" "$work/src/"
 cp "$here"/../machine/{*.form,*.awk,check.sh} "$work/q/machine/"
 cd "$work/src"
 fail() { echo "Form tenant: $*" >&2; exit 1; }
-profile=09f14c0443088e00d5bfd11cffbb42dcf580290df24ffa9c91a64fe3fc5b33df
-contract=f710367f67353199d5b92e6cdc546a15e56f5c5f6469c71dfc1db4dd820f7fd7
+profile=61d6b075ad7c9e2ed9059563690cdb03d9e538a51b4a5842997abf401c7229b1
+contract=7a10b0631c250a35e9a8872da8baa7467e325ab5f24a83c2b1aaba94c37bf60f
 # The byte pin is additional, not an alternative to semantic checking.
 image=91797924e0369f1950171e9ac7bae626938c270e790af110b91a6bb0278658a5
 check_inputs() {
     local compiler proof adapter file gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == ed2f828aa4910bc297f8dbdef760583bdaecdf49ed5c3b652dbf3a372d4a1e8e* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 61ce64ba92f5d1e8ae461aa5475cfee955d0a895f8164ce25e44ae15dcdc3b8a* ]] || fail 'missing or changed work evidence'
     compiler=$(cd "$work" && sha256sum -- form)
     if ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "$compiler") &&
        ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "${compiler%% *}"); then
@@ -31,7 +31,7 @@ check_inputs() {
     fi
     cmp -s "$work/form" "$root/form" || fail 'compiler changed'
     proof=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${proof%% *} == c2ffa2073e5cec00ba0bef605d0b2462ea7a992341e7d2c1a015f58bd146dbf6 ]] || fail 'machine evidence changed'
+    [[ ${proof%% *} == 0a5e82701ff5a576a53619dee35ce3ad48cebb51e4538538548d81c98d1ae3c8 ]] || fail 'machine evidence changed'
     [[ $(sha256sum -- TenantProfile.form) == "$profile  TenantProfile.form" ]] || fail 'unreviewed architecture'
     adapter=$(sha256sum -- TenantImage.form quote.awk | sha256sum)
     [[ ${adapter%% *} == 72d75184d1581f8266d4a313ac4c2d3c0e67fa02528dbf4cd25539394001c879 ]] || fail 'image witness changed'

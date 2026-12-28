@@ -149,18 +149,30 @@ class InvariantAdmission(unittest.TestCase):
                  'ArchFlow_loanCarrier ArchResult_pgEntry ArchFlow_pgLimit ArchFlow_pgTake '
                  'ArchFlow_pgWalk ArchFlow_pgWalk_step ArchFlow_pgPermitted ArchFlow_pgFill '
                  'ArchFlow_pgBytes ArchFlow_pgBytes_scan ArchFlow_pgBytes_rights ArchFlow_pgBytes_transfer '
-                 'ArchFlow_userOk').split()
+                 'ArchFlow_userOk ArchLaw_clockFrame').split()
+        notices = []
+        for row in rows.splitlines():
+            if row.startswith('trust '):
+                _, name, arity, _, policies = row.split(maxsplit=4)
+                terms.extend((f'ArchReturn_{name}', f'ArchFail_{name}'))
+                notices.append(f'assume {name} {arity} {policies}\n')
         lines = {t: f'checked {t} by term\n' for t in terms}
-        log = ''.join(lines.values())
+        log = ''.join(lines.values()) + ''.join(notices)
         transcript.write_text(log)
         self.adapter('Induction', profile, transcript, receipt=True)
+        for bad in (log.removesuffix(notices[-1]), log + notices[0],
+                    log.replace(notices[0], notices[0].replace('ArchReady', 'Other')),
+                    log.replace(notices[0] + notices[1], notices[1] + notices[0])):
+            transcript.write_text(bad)
+            self.adapter('Induction', profile, transcript, receipt=True, reject='external assumption')
         for term in terms:
             with self.subTest(term=term):
                 for replacement in ('', lines[term] * 2, lines[term].replace('term', 'decide')):
                     transcript.write_text(log.replace(lines[term], replacement))
                     self.adapter('Induction', profile, transcript, receipt=True,
                                  reject='missing or repeated term ' + term)
-        for field in ('resource fxTime 1 read', 'external localShutdown LqShutdown', 'flow loanTake LoanTake',
+        for field in ('law clockFrame : PreservesData', 'resource fxTime 1 read',
+                      'external localShutdown LqShutdown', 'flow loanTake LoanTake',
                       'flow localPair PLP', 'cut localPair scan JLPs', 'cut localPair init JLPi',
                       'flow userOk P_userOk', 'cut pgBytes rights JPBr', 'cut pgWalk step JPWs'):
             with self.subTest(field=field):

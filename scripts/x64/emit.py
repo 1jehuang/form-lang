@@ -12,8 +12,8 @@ from form_objects import ROOT, checked_fixture
 USER = 'form_copy_from_user'
 # Do not derive a pin from the candidate. The two deliberately broken
 # fixup tables have their own profile, never accepted for the real leaf.
-USER_PIN = '2:8c47ef88abf1effffc825ebe2f542183bfc8cce7d65540ba064a0064230b665a form_copy_from_user'
-CONTROL_PIN = ('2:9b0e2ce5bdb5a413d976bb8d95a554d20344a618503d5b8acf95007af0e48777 '
+USER_PIN = '2:83cc0668334752737f97569bfde3abc9899e57d3de401764a4b0d14037ab8a02 form_copy_from_user'
+CONTROL_PIN = ('2:6a61445454dbbec34930e911f7bb14f6a7176c62b62b9568524391be9f2db532 '
                'form_copy_from_user_mut_notable form_copy_from_user_mut_land')
 
 

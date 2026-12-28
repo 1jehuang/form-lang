@@ -15,7 +15,7 @@ fail() { echo "FIP: $*" >&2; exit 1; }
 contract=
 declare -A replace=()
 if [[ $# == 3 && $3 == --scenario ]]; then
-    [[ $profile == a9d7ec375f24974cc11ad708348ada3f654fa170d73ad3e1a3137eba0622284e ]] || fail 'unknown fixture'
+    [[ $profile == 4e3cca7efe67328ec9c0e642d3541ccf1095f1c7c911eb8c9fdd451d74459bba ]] || fail 'unknown fixture'
 else
     [[ $# -ge 4 && $3 =~ ^[0-9a-f]{64}$ && $4 =~ ^[0-9a-f]{64}$ ]] || fail 'missing stock approval'
     stock=$3; key=$4; shift 4
@@ -45,11 +45,11 @@ check_inputs() {
     fi
     cmp -s "$root/form" "$work/form" || fail 'compiler changed'
     evidence=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-    [[ ${evidence%% *} == c2ffa2073e5cec00ba0bef605d0b2462ea7a992341e7d2c1a015f58bd146dbf6 ]] ||
+    [[ ${evidence%% *} == 0a5e82701ff5a576a53619dee35ce3ad48cebb51e4538538548d81c98d1ae3c8 ]] ||
         fail 'missing or changed machine evidence'
     local gate
     gate=$(sha256sum -- "$root/scripts/kernel/check-model.sh")
-    [[ $gate == ed2f828aa4910bc297f8dbdef760583bdaecdf49ed5c3b652dbf3a372d4a1e8e* ]] || fail 'missing or changed work evidence'
+    [[ $gate == 61ce64ba92f5d1e8ae461aa5475cfee955d0a895f8164ce25e44ae15dcdc3b8a* ]] || fail 'missing or changed work evidence'
     bash "$root/scripts/kernel/check-model.sh" --preflight
     policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
     [[ ${policy%% *} == c245711c1cf17331b944715b3016262f0bb7fdf62c22a33044d813bc6c5192dd ]] ||

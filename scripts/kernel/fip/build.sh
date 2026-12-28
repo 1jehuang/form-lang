@@ -25,8 +25,8 @@ work=$(mktemp -d "$out/.fip.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/src"
 cp "$here"/*.form "$work/src/"
-profile=ef4f30a0b0871c4ca68d1226fb1a0fbcbebe6f4f581c65607ddc7467c91067b3
-contract=a06fb8e79320f0b2821540e3259c44b18175b52ba545d20cc01784dc33825d2f
+profile=c59817677d0954e7ff8d8e58f7461e0f0fda706a3db1553d4756d98541368ac0
+contract=c34b7a555b7cb771bf542a5af6df82ce7b5e55bd3b91a314ce5b9f4ad97356f1
 original() (
     cd "$1"
     [[ $(sha256sum -- FipProfile.form) == "$profile  FipProfile.form" ]] || fail 'architecture digest mismatch'

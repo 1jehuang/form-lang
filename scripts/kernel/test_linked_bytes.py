@@ -3221,7 +3221,8 @@ int main(void) {
         rows = [line.split() for line in profile.decode().splitlines()]
         self.assertEqual(linked, [row[1] for row in rows if row[:1] == ['module']])
         self.assertEqual([row for row in rows if row[:1] == ['trust']],
-                         [['trust', 'bindIO', '4']])
+                         [['trust', 'bindIO', '4', 'assume', 'ArchReady', 'ArchAll',
+                           'ArchAll', 'ArchAny', 'ArchAny']])
         raw = []
         for stem in linked:
             unit = (CHECK.parent / (stem + '.form')).read_text()

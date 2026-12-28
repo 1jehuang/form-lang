@@ -1125,7 +1125,15 @@ def packed(row):
     name = re.search(r'^system implements (\w+)', path.read_text(), re.M)[1]
     profile = ((ROOT / BANKS) if name == 'BanksProfile' else path.with_name(name + '.form')).read_text()
     section = profile.split('\nmodule ' + path.stem + ' ')[1].split('\nmodule ')[0]
-    entries = re.findall(r'^trust (\w+) ([0-6])$', section, re.M)
+    # Keep the byte catalog independent of the assumed semantics. Validate
+    # every row, including duplicates, before quoting names and arities.
+    entries = []
+    for line in section.splitlines():
+        if line.startswith('trust '):
+            entry = re.fullmatch(r'trust (\w+) ([0-6]) assume(?: @?[A-Za-z_]\w{0,127}){5}', line, re.ASCII)
+            if not entry or entry[2] == '0' and '@' in line:
+                raise ValueError(f'{path}: invalid trust contract')
+            entries.append(entry.groups())
     if sorted(n for n, _ in entries) != sorted(row['exports']):
         raise ValueError(f'{path}: export inventory')
     data = row['sha256'] + row['tape'] + '\0'

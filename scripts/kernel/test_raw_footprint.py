@@ -554,6 +554,24 @@ class RawFootprint(unittest.TestCase):
                 self.assertIn(b'invalid, cyclic or excessive architecture flow', error)
                 self.assertFalse(out.exists())
 
+    def test_clock_frame_binding(self):
+        # Reject on the actual law, not on a profile checksum or missing peer.
+        directory = ROOT / 'scripts/kernel'
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp)
+            for name in ('Entry', 'Frame', 'EntryContract'):
+                shutil.copyfile(directory / (name + '.form'), stage / (name + '.form'))
+            profile = (directory / 'Architecture.form').read_text()
+            old = 'trust kClock 0 assume ArchReady ArchNone ArchNone '
+            self.assertEqual(profile.count(old), 1)
+            changed = 'trust kClock 0 assume ArchReady ArchNone ArchAll '
+            (stage / 'Architecture.form').write_text(profile.replace(old, changed))
+            out = stage / 'changed.s'
+            run = subprocess.run([SEED, '--assembly', 'Entry.form', out], cwd=stage, capture_output=True)
+            self.assertEqual(run.returncode, 1)
+            self.assertIn(b'declaration ArchLaw_clockFrame failed type checking', run.stderr)
+            self.assertFalse(out.exists())
+
     def test_keyboard_catalog_binding(self):
         # The CPU reads the same number of bytes if both ports are swapped.
         # Even an independently updated source closure must not allow that.
@@ -567,9 +585,11 @@ class RawFootprint(unittest.TestCase):
             source = stage / 'Entry.form'
             original = source.read_bytes()
             frame = (stage / 'Frame.form').read_bytes()
+            contract = (stage / 'EntryContract.form').read_bytes()
 
             def pin(code):
-                return hashlib.sha256(b'Entry\0' + code + b'\0Frame\0' + frame + b'\0').hexdigest().encode()
+                return hashlib.sha256(b'Entry\0' + code + b'\0Frame\0' + frame +
+                                      b'\0EntryContract\0' + contract + b'\0').hexdigest().encode()
 
             self.assertEqual(template.count(pin(original)), 1)
             for old, new in ((b'inb $0x60,%al', b'inb $0x64,%al'),

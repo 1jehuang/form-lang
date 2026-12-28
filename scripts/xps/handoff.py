@@ -12,7 +12,7 @@ else:
     import efi_kernel as efi
 
 HERE = Path(__file__).resolve().parent
-PROFILE = '8728c792a8816b62b8c2a3cbf709b48373e143d6c145effaa09d46891fcc912c'
+PROFILE = 'bb7a9f3816ed9b4af8aac007042a4274aa1c0e24b9fbdf0dc985fc3f63f8eb6a'
 IMAGE = '9a7d7f65badb4f28b59ab73b00991374400a2d38f9267df4fc1ac465667cba9e'
 LINKED = 5052
 RX_SIZE = 75346

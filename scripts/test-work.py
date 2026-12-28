@@ -241,7 +241,8 @@ class Work(unittest.TestCase):
     def test_raw(self):
         raw = ('machine .text\nmachine .globl fk_1_bump\nmachine fk_1_bump:\nmachine ret\n'
                'theorem identity (P : Prop) (h : P) : P := h',
-               'trust bump 1\nlaw identity : forall (P : Prop), P -> P')
+               'trust bump 1 assume ArchReady ArchNone ArchAll ArchAny ArchAny\n'
+               'law identity : forall (P : Prop), P -> P')
         caller = (TWICE[0], TWICE[1].replace('/-----', '/rwadm'))
         error = 'invalid, cyclic or excessive architecture flow'
         self.cost(self.seal(A=caller, B=raw), error)

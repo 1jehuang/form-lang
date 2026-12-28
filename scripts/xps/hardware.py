@@ -26,8 +26,8 @@ DEVICES = ('2:423be14273ca84f338df2ab7696ad25a57c9ac0379ec6380bbd93a27e636cba2:'
            '4350d9d7609c5180e785901ae48b54638f8fc0ed694f819609353808e2769899 Device')
 TAGS = ('host display thermal media portA portB portC portD aux accelerator usbA serial link '
         'usbB radio wireless controlA controlB bus chipset storage').split()
-HARDWARE = ('2:87f64f7af643875b0d1724d5bf44379d67c53e525114564007aac64552b8e52c:'
-            '7657eb77c86d65e3363429bf656941fcf9e13f5bb748d0f4db75ab8b22c72ca7 XpsRaw XpsQuery XpsWalk')
+HARDWARE = ('2:f4a95bc8d495807f305a913f12712dc3c42cefa33631f280b58a0d26edc604d1:'
+            '633ac6c069e2cc5a7f595a6058b9cd7b7bbd67a194d524405a107222ad98485a XpsRaw XpsQuery XpsWalk')
 # The assembly inputs and the entire relocation-free object are separate
 # admissions. Never load whatever the toolchain happens to have produced.
 ASSEMBLY = {

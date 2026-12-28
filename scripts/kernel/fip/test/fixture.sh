@@ -15,7 +15,7 @@ cp "$here"/*.form src/
 # Keep the exact runtime stanzas, including the statement of every law.
 sed '/^module FpDispatch /,$d' src/FipProfile.form >runtime
 cat runtime "$here/Scenario.profile" >src/FipProfile.form
-bash "$here/../link.sh" "$work" a9d7ec375f24974cc11ad708348ada3f654fa170d73ad3e1a3137eba0622284e --scenario
+bash "$here/../link.sh" "$work" 4e3cca7efe67328ec9c0e642d3541ccf1095f1c7c911eb8c9fdd451d74459bba --scenario
 # The C record inspector, unlike form-fip, is a native test oracle. Reuse
 # the same objects but keep the CRT's _start and our inspector's main.
 objcopy --redefine-sym _start=fip_test_start FpEntry.o entry.o

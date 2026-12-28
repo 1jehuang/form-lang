@@ -181,6 +181,8 @@ def Step {args}
         trust = 'trust extra 0\n'
         plan = plan.replace('proc tick', trust + 'proc tick') if before else plan + trust
         case(mixed, plan.replace('architecture 2', 'architecture 1'), name='B')
+        # A syntactically complete assumption still cannot authorize mixed modules.
+        plan = plan.replace(trust, 'trust extra 0 assume ArchReady ArchNone ArchNone ArchAny ArchAny\n')
         case(mixed, plan, name='B', pin=request(plan), reject=b'architecture 2 requires')
         case(run, plan, '--proof-frame', pin=request(plan), reject=b'architecture 2 requires')
 

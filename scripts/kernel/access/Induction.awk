@@ -8,6 +8,9 @@ function requireRow(m, text, term) {
 }
 function fail(m) { print "Form: invariant admission: " m > "/dev/stderr"; failed=1; exit 1 }
 BEGIN {
+    # The clock frame is a conditional theorem, not a proof of the raw body.
+    requireRow("Entry", "trust kClock 0 assume ArchReady ArchNone ArchNone ArchAny ArchAny", "ArchReturn_kClock")
+    requireRow("Entry", "law clockFrame : PreservesData ArchReturn_kClock", "ArchLaw_clockFrame")
     # Tie downstream semantic proofs to these exact in-profile flow names.
     requireRow("Pages", "result pgEntry Spec_pgEntry Result_pgEntry", "ArchResult_pgEntry")
     requireRow("Pages", "flow pgLimit P_pgLimit", "ArchFlow_pgLimit")
@@ -46,8 +49,18 @@ BEGIN {
 }
 FILENAME==ARGV[1] {
     if ($1=="module") owner=$2
+    if ($1=="trust") {
+        if (owner!="Entry" || NF!=9 || $4!="assume") fail("invalid external contract " $2)
+        need["ArchReturn_" $2]=1
+        need["ArchFail_" $2]=1
+        notice[++n]="assume " $2 " " $3 " " $5 " " $6 " " $7 " " $8 " " $9
+    }
     key=owner SUBSEP $0
     if (key in rows) seen[key]++
+    next
+}
+receipt && $1=="assume" {
+    if ($0!=notice[++m]) fail("unexpected external assumption " $2)
     next
 }
 $1=="checked" && $3=="by" && $4=="term" && NF==4 && ($2 in need) { got[$2]++ }
@@ -57,5 +70,6 @@ END {
         split(r,f,SUBSEP)
         fail("missing or repeated " f[1] " " f[2])
     }
+    if (receipt && m!=n) fail("missing external assumption")
     if (receipt) for (t in need) if (got[t]!=1) fail("missing or repeated term " t)
 }

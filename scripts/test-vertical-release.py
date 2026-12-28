@@ -44,7 +44,7 @@ theorem outputSize : At Out_size 32 := by rfl
     model = leaf / "Checked.form"
     model.write_text(f"""architecture 2
 module Vertical {closure}
-trust vertical 1
+trust vertical 1 assume ArchReady ArchNone ArchAll ArchAny ArchAny
 law outputSize : At Out_size 32
 """)
     pin = f"2:{hashlib.sha256(model.read_bytes()).hexdigest()} Vertical"

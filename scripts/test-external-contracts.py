@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Architecture 2 external contracts across the normal CLI publication paths."""
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURE = ROOT / 'examples/levenshtein'
+BODY = (FIXTURE / 'Vertical.form').read_text().split('\n', 1)[1]
+NAKED = 'trust vertical 1'
+SPEC = NAKED + ' assume ArchReady ArchNone ArchAll ArchAny ArchAny'
+LAW = (FIXTURE / 'VerticalBounds.form').read_text().split('\n', 3)[3]
+ID = ('proc identity x\nreturn x\nend\n', 'proc identity 1 -----/-----\nflow identity : ret x1\n')
+CALL = ('proc caller x\nx = call identity x\nreturn x\nend\n',
+        'proc caller 1 -----/----- identity\nflow caller : c1 x1 (fun (y : V) => ret y)\n')
+REPORTS = ('--model', '--cost')
+OUTPUTS = ('--assembly', '--proof-frame')
+
+
+def raw(spec=SPEC, body=BODY):
+    return body, spec + '\n' + LAW
+
+
+class Contracts(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+
+    def seal(self, **modules):
+        # Refresh source and profile seals so errors cannot be stale digests.
+        model = 'architecture 2\n'
+        for name, (body, declarations) in modules.items():
+            source = 'system implements VerticalBounds\n' + body
+            (self.work / f'{name}.form').write_text(source)
+            digest = sha256(f'{name}\0{source}\0'.encode()).hexdigest()
+            model += f'module {name} {digest}\n{declarations}'
+        (self.work / 'VerticalBounds.form').write_text(model)
+        self.pin = '2:' + sha256(model.encode()).hexdigest() + ' ' + ' '.join(modules)
+        self.source = self.work / (next(iter(modules)) + '.form')
+        self.assembly = {name + '.s' for name in modules}
+
+    def exercise(self, accepted, spec=None):
+        logs = {}
+        notices = ['assume vertical 1 ' + spec.split(' assume ')[1]] if accepted and spec else []
+        for mode in ('--check', *REPORTS, *OUTPUTS, '--assembly-set'):
+            # Assembly-set always requires a pin.
+            for pinned in ((True,) if mode == '--assembly-set' else (False, True)):
+                args = [compiler, mode]
+                if pinned:
+                    args += ['--architecture', self.pin]
+                args.append(self.source)
+                with TemporaryDirectory(dir=self.work) as folder:
+                    out = Path(folder) / 'artifact'
+                    if mode == '--assembly-set':
+                        args.append(folder)
+                    elif mode in OUTPUTS:
+                        args.append(out)
+                    log = self.invoke(args, accepted, notices)
+                    if not accepted:
+                        self.assertEqual(list(Path(folder).iterdir()), [])
+                        if mode in OUTPUTS:
+                            out.write_bytes(b'previous')
+                            self.invoke(args, False, [])
+                            self.assertEqual(out.read_bytes(), b'previous')
+                    elif mode == '--assembly-set':
+                        self.assertEqual({p.name for p in Path(folder).iterdir()}, self.assembly)
+                    elif mode in OUTPUTS:
+                        self.assertTrue(out.read_bytes())
+                    elif mode in REPORTS:
+                        self.assertIn('target=', log)
+                        if pinned:
+                            self.assertEqual(logs[mode], log)
+                    logs[mode] = log
+        return logs
+
+    def invoke(self, args, accepted, notices):
+        run = subprocess.run(args, cwd=self.work, env={}, capture_output=True, text=True, timeout=30)
+        log = run.stdout + run.stderr
+        self.assertEqual(run.returncode, 0 if accepted else 1, (args, log))
+        if not accepted:
+            self.assertNotIn('target=', log)
+        mode = args[1]
+        for stream, expected in ((run.stdout, mode not in REPORTS), (run.stderr, mode == '--model')):
+            lines = [line for line in stream.splitlines() if line.startswith('assume ')]
+            self.assertEqual(lines, notices if expected else [], args)
+        if notices and mode == '--assembly-set':
+            self.assertLess(run.stdout.index(notices[0]), run.stdout.index('target='))
+        return log
+
+    def test_bad_contract(self):
+        for spec in ('', NAKED, SPEC.replace(' assume', ''), SPEC.rsplit(' ', 1)[0],
+                     SPEC + ' ArchNever', SPEC.replace(' 1 ', ' 2 '),
+                     SPEC.replace('ArchReady', '@'), SPEC.replace('ArchNone', 'Arg.Bad'),
+                     SPEC.replace('ArchReady', 'x' * 129), SPEC.replace('ArchReady', '_'),
+                     SPEC.replace('ArchReady', 'Unknown'), SPEC.replace('ArchReady', 'outputSize'),
+                     SPEC.replace('ArchNone', 'ArchAny'), SPEC.replace('ArchAll', '@ArchAll'),
+                     SPEC.replace('ArchAny', 'ArchReady')):
+            with self.subTest(spec=spec):
+                self.seal(Vertical=raw(spec))
+                logs = self.exercise(False)
+                if spec == NAKED:
+                    self.assertIn('architecture 2 requires an external contract', logs['--check'])
+
+    def test_contract_key(self):
+        # Even if the profile hash is updated, changing an assumption must
+        # invalidate a separately reviewed key. The machine bytes are identical.
+        self.seal(Vertical=raw())
+        profile = self.work / 'VerticalBounds.form'
+        base = profile.read_text()
+
+        def sign(body, key):
+            text = body + f'contract {key}\n'
+            profile.write_text(text)
+            self.pin = f'2:{sha256(text.encode()).hexdigest()}:{key} Vertical'
+
+        sign(base, '0' * 64)
+        mismatch = r'architecture contract differs; computed SHA256: ([0-9a-f]{64})'
+        log = self.invoke([compiler, '--check', self.source], False, [])
+        self.assertRegex(log, mismatch)
+        key = re.search(mismatch, log)[1]
+        sign(base, key)
+        self.exercise(True, SPEC)
+        sign(base.replace('ArchNone', 'ArchAll'), key)
+        self.assertRegex(self.exercise(False)['--assembly-set'], mismatch)
+
+    def test_arguments_and_outcomes(self):
+        # Policy names deliberately overlap generated binders. All fields
+        # consume the actual argument. The two postconditions are distinct.
+        spec = NAKED + ' assume @a @r @w @p @q'
+        body = BODY + '''def a (u : ArchWord) : ArchPre := ArchReady
+def r (u : ArchWord) : ArchRegion := ArchNone
+def w (u : ArchWord) : ArchRegion := ArchAll
+def p (u : ArchWord) (s t : ArchMemory) (v : ArchWord) : Prop := forall (P : ArchWord -> Prop), P u -> P v
+def q (u : ArchWord) : ArchPost := ArchNever
+def Same (m n : ArchOutcome) : Prop := forall (P : ArchOutcome -> Prop), P m -> P n
+def Expected (u : ArchWord) : ArchOutcome := ArchAllows (a u) (r u) (w u) (p u)
+theorem exactReturn (u : ArchWord) : Same (Expected u) (Expected u) :=
+  fun (P : ArchOutcome -> Prop) (h : P (Expected u)) => h
+'''
+        for outcome in ('Return', 'Fail'):
+            law = f'law exactReturn : forall (u : ArchWord), Same (Expected u) (Arch{outcome}_vertical u)\n'
+            self.seal(Vertical=(body, spec + '\n' + LAW + law))
+            self.exercise(outcome == 'Return', spec)
+
+    def test_catalog(self):
+        self.seal(Vertical=raw(body=BODY.replace('(%rdi)', '(%rsi)')))
+        self.exercise(False)
+
+    def test_form_dependency(self):
+        self.seal(Caller=CALL)
+        self.exercise(False)
+        self.seal(Caller=CALL, Peer=ID)
+        self.exercise(True)
+
+    def test_uncalled_peer(self):
+        self.seal(Peer=ID, Vertical=raw())
+        self.exercise(True, SPEC)
+        self.seal(Peer=ID, Vertical=raw(SPEC.replace('ArchReady', 'Unknown')))
+        self.exercise(False)
+
+    def test_raw(self):
+        self.seal(Vertical=raw())
+        logs = self.exercise(True, SPEC)
+        for name in ('ArchFrame', 'ArchReturn_vertical', 'ArchFail_vertical'):
+            self.assertIn(f'checked {name} by term', logs['--proof-frame'])
+
+    def test_conditional_frame(self):
+        # This deliberately assumes no writes. It proves only an implication
+        # from the assumed outcome, not that Vertical's store satisfies it.
+        body = BODY + '''def Requires (u : ArchWord) (m : ArchMemory) : Prop := ArchSameAt m m u
+def Unchanged (o : ArchOutcome) : Prop := forall (a b : ArchMemory) (i j : ArchWord -> Prop) (v x : ArchWord), o a b i j v -> ArchSameAt a b x
+theorem preserves (u : ArchWord) : Unchanged (ArchAllows (Requires u) ArchNone ArchNone ArchAny) :=
+  fun (a b : ArchMemory) (i j : ArchWord -> Prop) (v x : ArchWord) (h : ArchAllows (Requires u) ArchNone ArchNone ArchAny a b i j v) => ArchFrame (Requires u) ArchNone ArchNone ArchAny a b i j v x h (fun (e : ArchOff) => e)
+'''
+        spec = SPEC.replace('ArchReady', '@Requires').replace('ArchAll', 'ArchNone')
+        for outcome in ('Return', 'Fail'):
+            law = f'law preserves : forall (u : ArchWord), Unchanged (Arch{outcome}_vertical u)\n'
+            for writes in ('ArchNone', 'ArchAll'):
+                decl = spec.replace('ArchNone ArchNone', 'ArchNone ' + writes)
+                self.seal(Vertical=(body, decl + '\n' + LAW + law))
+                logs = self.exercise(writes == 'ArchNone', decl)
+                self.assertIn('ArchLaw_preserves', logs['--check'])
+
+
+if __name__ == '__main__':
+    compiler = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else ROOT / 'form'
+    unittest.main()

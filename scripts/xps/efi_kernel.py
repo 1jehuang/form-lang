@@ -14,9 +14,9 @@ else:
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 768 * 4096
-PROFILE = '58a22cfd109144fd3c53bef58625a38828b83d9a2e0f68a6a5fbe0258c23fdfd'
+PROFILE = '826d3c0259f0e8b175eb7ceee45f9176488622a939a5001e03f1f8b8525c7fd1'
 # Reviewed mathematical interface, not derived from the file being admitted.
-APPROVAL = '8aad24faf91c810daaaff74542e6baea3a6b266e6a22119a682f2f4a1ef91a2d'
+APPROVAL = 'a6fa28b2db3efed95926200f8894ef70bb2403dfab7826475e6904f78bba3fe2'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvGrant', 'NvController', 'RootGpt', 'BtMap', 'BtCatalog', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
            'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
@@ -55,8 +55,8 @@ LINKED = 7450
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
-NATIVE_APPROVAL = '632faaf246b44c0d2bec540744abf27b7d7b2a72d1d666cd8aac2004e3372a82'
-DESK_APPROVAL = '7be964d84f1dcf321e691018e5b0654ea42d4f87f93412eae35205cdf9ca68ea'
+NATIVE_APPROVAL = '9aa7d66d143375c80aa1a70878d3c16c49ef12c4a966212fedc54c57d719b56c'
+DESK_APPROVAL = '71019b036a82921bff28b134db7e2710c044d559478cce964665b58fdbae1f0c'
 WORK = {
     'NativeBoot': '191cff3a5adf019053547ff0c087dd16d1592b64047959176a82fb81f0065a4e',
     'DeskFirmware': '5f07cc75a78d73229bbdef1d5220ac14f3d00e690931e69b37d1bb6b234257c3',
@@ -214,7 +214,7 @@ def loader(root, work):
 
 def observer(root, work):
     """Return the same guarded /init as inert data for both disposable guests."""
-    pin = '099bfbc2164c9ecddf695366d59e8a12a3864c5ef15821f334af05b0c0267de9'
+    pin = '41b79c06003f92b19d37f73d6fe0de942e9a4e3a1381675e3fc1e95f17409af0'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'BootContract', pin,
                    ('BootEntry', 'BootProbe'), ('XpsWords', 'SleepLayout', 'BootPlans'), 173)
     require(digest(elf) == '700989320e4e81fb82ea0cc75f08f947df591773168a33fa510cc7b4820bc5b4',
@@ -224,7 +224,7 @@ def observer(root, work):
 
 def mount_observer(root, work):
     """The statx adapter, data strings and syscall plans are part of the same ELF."""
-    pin = 'c31a4a0df288a33da34cfbd1902e25196c9bfb69ab694d95d8b6460973fa3902'
+    pin = 'f4593e02d70565a5020447e6d4f5e4188ebaa7f7d6bcc1d8e93eda0c30592a30'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'MountContract', pin,
                    ('MountEntry', 'MountProbe'), ('XpsWords', 'SleepLayout', 'MountPlans'), 340)
     require(digest(elf) == '82756046d7b9e428f212252add04b4219d88de81fb3b2d2aee01258e7bd62dee',
@@ -234,7 +234,7 @@ def mount_observer(root, work):
 
 def socket_observer(root, work):
     """Check the inert socket client once for both guests, including its send/receive adapters."""
-    pin = '366cb2467df664bee93b8086fe6378e4b45a0f1e65bc74cb2082e2d0a83a2082'
+    pin = '819342a71014fdd90e5f35480cc8a2b78b725b9fa45fc19a391b86e357f05dbb'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'SocketContract', pin,
                    ('SocketEntry', 'SocketProbe'), ('XpsWords', 'SleepLayout', 'SocketPlans'), 281)
     require(digest(elf) == '14c63a6cfac5ff07bf06449bf42edf8e66ef28e9cb16cfcf8242f7412ef491e5',
@@ -244,7 +244,7 @@ def socket_observer(root, work):
 
 def device_observer(root, work):
     """Return the machine-checked Device workload as inert bytes."""
-    pin = '8f6bcac42853e1fc726996527befa86304222e06406f29b7ed05b17fd264c322'
+    pin = 'ec0475047786bd97c9afbaa9937572e57edd7311a03316636d2f498a340cde26'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'DeviceContract', pin,
                    ('DeviceEntry', 'DeviceProbe'), ('XpsWords', 'SleepLayout', 'DevicePlans'), 221)
     require(digest(elf) == 'dc9efb317cbe972d6d61a8e789952a3750245f88fbd7a30f9124908fddb73aa6',
@@ -254,7 +254,7 @@ def device_observer(root, work):
 
 def notice_observer(root, work):
     """Return the machine-checked Notice workload as inert bytes."""
-    pin = 'b0f0bb6320dad28db488d1cadf66fa81a46669a813aa2d0fc0e8d726b4b9f7eb'
+    pin = 'ffa1109e3963f88e6796bec18e51781a8346a5c8d6b84a54175d50bb4f8f8ec8'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'NoticeContract', pin,
                    ('NoticeEntry', 'NoticeProbe'), ('XpsWords', 'SleepLayout', 'NoticePlans'), 177)
     require(digest(elf) == '658af0b670a1b3d2b9a8a9b6464a2a178e1d19efdfd8e2b33557ce9ad77d3881',
@@ -264,7 +264,7 @@ def notice_observer(root, work):
 
 def tty_observer(root, work):
     """Check raw Linux console identity and exact output spans beside /dev/null."""
-    pin = 'a4e3bfd3b8552f6fe192deb4f1953ff0635ba5105628927cecea4d0cdf93365f'
+    pin = '7158758a3df95fb9867833ec25193584b7fb7a6c7bb000d84c766430fecba96f'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'TtyContract', pin,
                    ('TtyEntry', 'TtyProbe'), ('XpsWords', 'SleepLayout', 'TtyPlans'), 288)
     require(digest(elf) == '4349a1fe0dfd0e9641024f42438e0dff5b2136c985e5012cf62bdc0246c257ec',
@@ -274,7 +274,7 @@ def tty_observer(root, work):
 
 def lock_observer(root, work):
     """Exercise descriptor limits, page locks and invalidation."""
-    pin = '5d5d7da72217a323006255fdeaf4c8727b42c292cc7d53f48254d93cbfcb6f8c'
+    pin = '0074958c77e9109a1264f2ca3780ed721b0066c7a7ddc9781d488f49c4812b38'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'LockContract', pin,
                    ('LockEntry', 'LockProbe'), ('XpsWords', 'SleepLayout', 'LockPlans'), 300)
     require(digest(elf) == '1879b4c2374d6059cb59c38e0be63860102158dec2efb2fe4bf0204b244f085d',
@@ -284,7 +284,7 @@ def lock_observer(root, work):
 
 def route_observer(root, work):
     """Return the checked netlink, notification, display, mount and evdev workload."""
-    pin = '760e8c085a125f40906f6e85c034db0f9cb1e96605bafebd4c85e89785ff8a15'
+    pin = '9c5b223a8ee5e9e6281fb25e61c41b5ce44977904d0b6554137975fbe7609fc9'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'RouteContract', pin,
                    ('RouteEntry', 'RouteProbe', 'WatchProbe', 'FrameProbe',
                     'MemberProbe', 'FileBindProbe', 'KeyProbe', 'AckProbe', 'FsProbe'),
@@ -297,7 +297,7 @@ def route_observer(root, work):
 
 def group_observer(root, work):
     """Return the machine-checked Group workload as inert bytes."""
-    pin = '49580bcac3b0ddf431ba258842b74991f09e33caafbd9738874f3fa22e9af662'
+    pin = '7551920bab50581503d0c248e0ac6087dcf53bd3d2b3601b4608deed16745294'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'GroupContract', pin,
                    ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 513)
     require(digest(elf) == '80ec1fe44fc9ccfdc5855d4f1b411880294abbbf3863b08e3f1160dbbc49b578',
@@ -323,7 +323,7 @@ def runtime_observer(root, work):
     sources = work / 'runtime'
     sources.mkdir()
     _runtime_sources(sources)
-    pin = 'eab42d3b8c5c5f55728253474cde5c82eb5c9a265ff114ebe9d3dec2e38f8b0d'
+    pin = 'cdc4e1d46b34450ad3a70c9917b8cf74cbdf03353d0f5339cf94a2703cf8d425'
     elf, _ = _link(root, work, sources, 'RuntimeContract', pin,
                    ('RuntimeEntry', 'RuntimeProbe'), ('XpsWords', 'SleepLayout', 'RuntimePlans'), 285)
     require(digest(elf) == 'a856d1d2eb827c24e983c8aedfb680290ec3768e4df4e74c3537f1827496f1e6',
