@@ -33,15 +33,20 @@ binds {
 '''
 TERMINAL = r'''set -eu
 export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8 EDITOR=nano
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=main
+export GIT_AUTHOR_NAME='Form Offline' GIT_AUTHOR_EMAIL=offline@localhost
+export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
 export PS1='\[\e[1;36m\]form\[\e[0m\]:\w\$ '
 printf '\033[1;36mForm KVM    /    Niri + Waybar + Foot\033[m\n'
 if [[ -d /persist ]]; then
     cd /persist
-    printf 'Offline, /persist workspace. Save files here, exit 0 to commit. Home is temporary.\n'
+    printf 'Offline, /persist workspace. Save files here, exit 0 to save the volume. Home is temporary.\n'
 else
     cd "$HOME"
     printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
 fi
+printf 'Local Git only: git init creates main. Commits use %s <%s>.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
 printf 'Alt+B: help    Alt+Enter: terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
 exec /usr/bin/bash --noprofile --norc -i
 '''
@@ -76,9 +81,10 @@ def stage(work):
     root = work / 'root'
     root.mkdir()
     session.stage_session(root,
-        tools='nano ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split(),
+        tools='nano git ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split(),
         libs=('libXtst.so.6', 'libXdamage.so.1', 'libz.so.1'),
-        assets=('/usr/share/terminfo/f/foot', '/usr/share/terminfo/x/xterm-256color'))
+        assets=('/usr/share/terminfo/f/foot', '/usr/share/terminfo/x/xterm-256color',
+                '/usr/share/git-core/templates/description', '/usr/share/git-core/templates/info/exclude'))
     stage_browser(root)
     example = Path(__file__).resolve().parents[2] / 'examples/double.form'
     (root / 'double.form').write_bytes(example.read_bytes())

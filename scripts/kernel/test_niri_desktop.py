@@ -98,8 +98,14 @@ class LiveDesktop(unittest.TestCase):
             xdo('type', '--delay', '6', command)
             xdo('key', 'Return')
 
+        used_colors = {saved}
+
         def color():
-            return (80 + secrets.randbelow(128), 32 + secrets.randbelow(64), 160 + secrets.randbelow(80))
+            while True:
+                rgb = (80 + secrets.randbelow(128), 32 + secrets.randbelow(64), 160 + secrets.randbelow(80))
+                if rgb not in used_colors:
+                    used_colors.add(rgb)
+                    return rgb
 
         def marker(rgb):
             return r"printf '\e[48;2;%sm            \e[m\n'" % ';'.join(map(str, rgb))
@@ -107,37 +113,62 @@ class LiveDesktop(unittest.TestCase):
         def visible(rgb):
             return lambda screen: screen.crop((16, 50, 148, 750)).tobytes().count(bytes(rgb)) > 1000
 
+        def check(label, command):
+            rgb = color()
+            enter(command + ' && ' + marker(rgb))
+            wait_for(label, visible(rgb))
+            return rgb
+
         def header(rgb):
             return lambda s: s.crop((380, 75, 1100, 135)).getcolors() == [(720 * 60, rgb)]
 
-        read_color = r'''printf '\e[48;2;%sm            \e[m\n' "$(<answer)"'''
+        # Read the color from the added comment, not from the test driver.
+        paint = r'''printf '\e[48;2;%sm            \e[m\n' "$rgb"'''
         wait_for('Waybar and Foot', lambda s: s.getpixel((1000, 15)) == (18, 52, 86) and
                  s.getpixel((1000, 600)) == (36, 36, 36))
         wid = xdo('search', '--onlyvisible', '--name', '^Form KVM').strip().decode()
         xdo('windowfocus', '--sync', wid)
         if saved:
-            # A fresh boot and image. The command contains no copy of the saved value.
-            enter(read_color)
-            wait_for('cold reopen', visible(saved))
+            # A fresh boot and image. No command contains the saved color.
+            check('cold branch, history and clean tree',
+                  r'''[[ $(git branch --show-current) == main && $(git log --format=%s) == $'edited\ninitial' ]]'''
+                  ' && state=$(git status --porcelain) && [[ -z $state ]] && form --check double.form')
+            check('interactive log and guest-local author and committer',
+                  "git log --oneline && [[ $(git log -1 --format='%an:%ae:%cn:%ce') == "
+                  "'Form Offline:offline@localhost:Form Offline:offline@localhost' ]]")
+            enter('git cat-file blob HEAD:double.form >/tmp/committed && '
+                  '[[ $(</tmp/committed) == "$(<double.form)" ]] && read -r tag rgb </tmp/committed && ' + paint)
+            wait_for('cold reopen of the edited blob and working file', visible(saved))
             enter('exit 23')
             self.assertEqual(window.wait(timeout=15), 23, window.stderr.read()[-2000:])
             return
         # These true-color blocks can only result from executing the command,
         # not the shell echo, cursor blink, clock, or a prerecorded screenshot.
-        ready, clicked = color(), color()
+        # One wheel step can produce several reports. Drain them before typing.
+        ready, clicked, scrolled = color(), color(), color()
         enter(r"printf '\e[?1000h\e[?1006h'; " + marker(ready) +
-              r"; read -rs -d m p; printf '\e[?1000l\e[?1006l'; [[ $p == $'\e[<0;'*M* ]] && " + marker(clicked))
+              r"; read -rs -d m p; [[ $p == $'\e[<0;'*M* ]] && " + marker(clicked) +
+              r"; read -rs -d M w; printf '\e[?1000l\e[?1006l'; while read -rs -t .1 -d M; do :; done; "
+              r"[[ $w == $'\e[<64;'* ]] && " + marker(scrolled))
         wait_for('typed challenge', visible(ready))
         xdo('mousemove', '--window', wid, '320', '360', 'click', '1')
         wait_for('Foot SGR mouse press and release', visible(clicked))
-        enter('nano -I answer')
+        xdo('click', '4')
+        wait_for('Foot SGR scroll up', visible(scrolled))
+        initial = check('initialize main and commit the demo',
+                        'git init && [[ $(git branch --show-current) == main && -f .git/info/exclude ]] && '
+                        'cp /double.form double.form && git add double.form && git commit -m initial')
+        enter('nano -I double.form')
         wait_for('nano', lambda s: s.crop((20, 720, 1200, 780)).tobytes().count(b'\xff\xff\xff') > 2000)
         saved = color()
-        xdo('type', '--delay', '10', ';'.join(map(str, saved)))
-        xdo('key', '--delay', '120', 'ctrl+o', 'Return', 'ctrl+x')
-        wait_for('shell after nano', visible(clicked))
-        enter(read_color)
-        wait_for('saved file contents', visible(saved))
+        xdo('type', '--delay', '10', '# ' + ';'.join(map(str, saved)))
+        xdo('key', '--delay', '120', 'Return', 'ctrl+o', 'Return', 'ctrl+x')
+        wait_for('shell after nano', visible(initial))
+        check('interactive status and diff', 'git status --short && git diff -- double.form')
+        enter("[[ $(git status --porcelain) == ' M double.form' ]] && "
+              "rgb=$(git diff -- double.form | sed -n 's/^+# //p') && " + paint)
+        wait_for('unstaged edit and color from git diff', visible(saved))
+        check('commit the checked edit', 'form --check double.form && git add double.form && git commit -m edited')
         xdo('key', 'alt+b')
         wait_for('help viewer', header((24, 55, 86)))
         xdo('key', '--delay', '100', 'Tab', 'Return')
@@ -150,9 +181,11 @@ class LiveDesktop(unittest.TestCase):
         wait_for('workspace two', lambda s: not visible(saved)(s))
         xdo('key', 'alt+Return')
         wait_for('second terminal', lambda s: s.getpixel((1000, 600)) == (36, 36, 36))
-        checked = color()
-        enter('form --check /double.form && ' + marker(checked))
-        wait_for('Form checker', visible(checked))
+        check('Form checker', 'form --check /double.form')
+        # Probe only the local repository, never a network address.
+        check('no remotes or Git transports',
+              'remotes=$(git remote) && [[ -z $remotes ]] && ! git ls-remote . 2>/tmp/denied && '
+              "grep -q 'transport .* not allowed' /tmp/denied")
         xdo('key', 'alt+1')
         wait_for('original shell', visible(saved))
         enter('exit 0')
@@ -163,6 +196,14 @@ class LiveDesktop(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             image = live.stage(Path(tmp).resolve())
             self.assertLess(image.stat().st_size, 1 << 30)
+            root = image.parent / 'root'
+            git = live.session.public(Path('/usr/bin/git'))
+            self.assertTrue((root / 'usr/bin/git').read_bytes() == git.read_bytes())
+            self.assertFalse((root / 'etc/gitconfig').exists())
+            self.assertFalse((root / 'usr/lib/git-core').exists())
+            templates = root / 'usr/share/git-core/templates'
+            self.assertEqual({str(p.relative_to(templates)) for p in templates.rglob('*') if p.is_file()},
+                             {'description', 'info/exclude'})
             for data, expected in [(b'', 0), (live.EVENT.pack(3, 0, live.WIDTH, 4), 65), (b'\x01', 65)]:
                 with self.subTest(data=data), live.launch(image) as desktop:
                     desktop.writer.write(data)
