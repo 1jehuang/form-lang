@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import stat
 import struct
 import subprocess
 import sys
@@ -29,11 +30,16 @@ binds {
 }
 '''
 TERMINAL = r'''set -eu
-cd "$HOME"
 export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8 EDITOR=nano
 export PS1='\[\e[1;36m\]form\[\e[0m\]:\w\$ '
 printf '\033[1;36mForm KVM    /    Niri + Waybar + Foot\033[m\n'
-printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
+if [[ -d /persist ]]; then
+    cd /persist
+    printf 'Offline, /persist workspace. Save files here, exit 0 to commit. Home is temporary.\n'
+else
+    cd "$HOME"
+    printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
+fi
 printf 'Alt+Enter: new terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
 exec /usr/bin/bash --noprofile --norc -i
 '''
@@ -150,10 +156,27 @@ class Desktop:
         return None
 
 
+def volume_dir(value):
+    """Only a dedicated directory, not the user's home or an arbitrary tree."""
+    path = Path(value)
+    try:
+        st = path.lstat()
+        if (path.is_absolute() and stat.S_ISDIR(st.st_mode) and stat.S_IMODE(st.st_mode) == 0o700
+                and st.st_uid == os.getuid() and path.resolve(strict=True) == path and path != Path.home()
+                and all(p.name == 'form.volume' and not p.is_symlink() and p.is_file() for p in path.iterdir())):
+            return path
+    except OSError:
+        pass
+    raise argparse.ArgumentTypeError('use an absolute, dedicated, user-owned 0700 directory without symlinks')
+
+
 @contextmanager
-def launch(image):
+def launch(image, volume=None):
     cmd = [boot.KERNEL, '--kvm', '--memory', '3072', '--ticks', '360000', '--wall-ms', '3600000',
-           '--input-bytes', '16777216', '--output-bytes', '536870912', '--initramfs', image, '--', '/init']
+           '--input-bytes', '16777216', '--output-bytes', '536870912', '--initramfs', image]
+    if volume is not None:
+        cmd.extend(['--volume', volume])
+    cmd.extend(['--', '/init'])
     reader, writer = os.pipe2(os.O_NONBLOCK)
     with os.fdopen(reader, 'rb', buffering=0) as source, os.fdopen(writer, 'wb', buffering=0) as sink:
         with subprocess.Popen(cmd, cwd=image.parent, env=boot.ENV, stdin=source,
@@ -166,14 +189,14 @@ def launch(image):
                     guest.kill()
 
 
-def viewer(desktop):
+def viewer(desktop, persistent):
     import cairo
     import gi
     gi.require_version('Gtk', '3.0')
     gi.require_version('Gdk', '3.0')
     from gi.repository import Gdk, GLib, Gtk
 
-    title = 'Form KVM | Niri (temporary, offline)'
+    title = 'Form KVM | Niri | offline | ' + ('/persist workspace' if persistent else 'temporary')
     window = Gtk.Window(title=title + ' | booting')
     window.set_default_size(WIDTH, HEIGHT)
     canvas = Gtk.DrawingArea()
@@ -283,16 +306,23 @@ def viewer(desktop):
     if error:
         raise error
     if result != 0:
-        print(f'Form guest status {result}: {desktop.log[-1200:]!r}', file=sys.stderr)
+        print(f'Form guest status {result}', file=sys.stderr)
+        if not desktop.screen.frames:
+            print(repr(desktop.log[-1200:]), file=sys.stderr)
     return result
 
 
 def main():
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--volume', type=volume_dir, metavar='DIR',
+                        help='store /persist in a dedicated private 0700 directory (default: disposable)')
+    options = parser.parse_args()
+    if os.geteuid() == 0:
+        parser.error('run this tool as an ordinary user')
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         image = stage(Path(tmp).resolve())
-        with launch(image) as desktop:
-            return viewer(desktop)
+        with launch(image, options.volume) as desktop:
+            return viewer(desktop, options.volume is not None)
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
 """Exercise the GTK window on its own private host Xvfb, never the user's display."""
+import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -29,13 +30,13 @@ def display(work):
                XDG_RUNTIME_DIR=str(work), GDK_BACKEND='x11', NO_AT_BRIDGE='1')
     with subprocess.Popen(['Xvfb', '-displayfd', '1', '-auth', auth, '-nolisten', 'tcp',
                            '-screen', '0', '1280x800x24', '-noreset'],
-                          env=env, stdout=subprocess.PIPE) as server:
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as server:
         try:
             if not select.select([server.stdout], [], [], 15)[0]:
                 raise TimeoutError('waiting for private Xvfb')
             number = server.stdout.readline().strip()
             if not number.isdigit():
-                raise RuntimeError('private Xvfb failed')
+                raise RuntimeError('private Xvfb failed', server.stderr.read()[-1000:])
             env['DISPLAY'] = ':' + number.decode()
             with patch.dict(os.environ, XAUTHORITY=str(auth)):
                 yield env
@@ -44,18 +45,41 @@ def display(work):
 
 
 class LiveDesktop(unittest.TestCase):
+    def test_volume_path(self):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            base = Path(tmp).resolve()
+            dedicated = base / 'dedicated'
+            dedicated.mkdir(mode=0o700)
+            self.assertEqual(live.volume_dir(dedicated), dedicated)
+            link = base / 'link'
+            link.symlink_to(dedicated)
+            private_home = base / 'home'
+            private_home.mkdir(mode=0o700)
+            shared = base / 'shared'
+            shared.mkdir()
+            shared.chmod(0o755)
+            with patch.dict(os.environ, HOME=str(private_home)):
+                for path in (link, shared, private_home, base, Path('.'), base / 'absent'):
+                    with self.assertRaises(argparse.ArgumentTypeError):
+                        live.volume_dir(path)
+
     def test_window(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp, \
-                display(Path(tmp).resolve()) as env, \
-                subprocess.Popen([sys.executable, '-B', live.__file__], env=env,
-                                 stderr=subprocess.PIPE, start_new_session=True) as window:
-            try:
-                self.exercise(window, env)
-            finally:
-                if window.poll() is None:
-                    os.killpg(window.pid, signal.SIGKILL)
+                display(Path(tmp).resolve()) as env:
+            volume = Path(tmp).resolve() / 'volume'
+            volume.mkdir(mode=0o700)
+            saved = None
+            for _ in range(2):
+                with subprocess.Popen([sys.executable, '-B', live.__file__, '--volume', volume],
+                                      env=env, stderr=subprocess.PIPE, start_new_session=True) as window:
+                    try:
+                        saved = self.exercise(window, env, saved)
+                    finally:
+                        if window.poll() is None:
+                            os.killpg(window.pid, signal.SIGKILL)
+                self.assertEqual([p.name for p in volume.iterdir()], ['form.volume'])
 
-    def exercise(self, window, env):
+    def exercise(self, window, env, saved):
         def xdo(*args):
             return subprocess.check_output(['xdotool', *args], env=env, timeout=10)
 
@@ -75,7 +99,7 @@ class LiveDesktop(unittest.TestCase):
             xdo('key', 'Return')
 
         def color():
-            return tuple(32 + secrets.randbelow(192) for _ in range(3))
+            return (80 + secrets.randbelow(128), 32 + secrets.randbelow(64), 160 + secrets.randbelow(80))
 
         def marker(rgb):
             return r"printf '\e[48;2;%s;%s;%sm            \e[m\n'" % rgb
@@ -87,6 +111,14 @@ class LiveDesktop(unittest.TestCase):
                  s.getpixel((1000, 600)) == (36, 36, 36))
         wid = xdo('search', '--onlyvisible', '--name', '^Form KVM').strip().decode()
         xdo('windowfocus', '--sync', wid)
+        if saved:
+            # A fresh boot and image. The command contains no copy of the saved value.
+            fresh = (saved[0], *color()[1:])
+            enter(marker(('%s', *fresh[1:])) + ' "$(<answer)"')
+            wait_for('cold reopen', visible(fresh))
+            enter('exit 23')
+            self.assertEqual(window.wait(timeout=15), 23, window.stderr.read()[-2000:])
+            return
         # These true-color blocks can only result from executing the command,
         # not the shell echo, cursor blink, clock, or a prerecorded screenshot.
         ready, clicked = color(), color()
@@ -103,8 +135,9 @@ class LiveDesktop(unittest.TestCase):
         wait_for('shell after nano', visible(clicked))
         enter(marker(('%s', *saved[1:])) + ' "$(<answer)"')
         wait_for('saved file contents', visible(saved))
-        enter('exit 23')
-        self.assertEqual(window.wait(timeout=15), 23, window.stderr.read()[-2000:])
+        enter('exit 0')
+        self.assertEqual(window.wait(timeout=15), 0, window.stderr.read()[-2000:])
+        return saved
 
     def test_input(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
