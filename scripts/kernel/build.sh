@@ -30,12 +30,12 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 0f77ff83ced7872f6057810b92873c0304869f7532a81db5bff5589fe88a835b ]] || {
+  [[ ${evidence%% *} == c2ffa2073e5cec00ba0bef605d0b2462ea7a992341e7d2c1a015f58bd146dbf6 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
   # Pin the entire work gate, including the models and all its adapters.
   work=$(sha256sum -- "$src/check-model.sh")
-  [[ $work == 9540c2f9743dded7e604c970a6bd19d3dcb8395ff4f0888bba116ae10e6e43a9* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
+  [[ $work == ed2f828aa4910bc297f8dbdef760583bdaecdf49ed5c3b652dbf3a372d4a1e8e* ]] || { echo 'Form Kernel: missing or changed work evidence' >&2; exit 1; }
   # Seal the launcher's exact proof closure as well as the publisher.
   # Independent roots must see the very same guest and host plans.
   if ! launcher=$(sha256sum -- scripts/kernel/tenant/{launcher.sh,launcher.sha256} | sha256sum) ||
@@ -53,12 +53,12 @@ check_inputs() (
   # The OS adapter will run on the host. Pin its template and publisher
   # separately from the Form profile and the resulting guest bytes.
   if ! adapters=$(cd "$src/fip" && sha256sum -- build.sh link.sh form-os.sh worker.py | sha256sum) ||
-     [[ ${adapters%% *} != 5082157107c0c18562b4939ed7d9d1756fcdadc79b8ca3dfa75548f702a58c7e ]]; then
+     [[ ${adapters%% *} != f5e444a955cee8a372ca80335ceb20889d7126a44c578f64d82f14e5e1c0c18d ]]; then
     echo 'Form Kernel: missing or changed native OS adapters' >&2; exit 1
   fi
   # Seal live page and scheduler declarations with their installed proofs.
   if ! access=$(cd "$src/access" && sha256sum -- *.form *.awk check.sh inputs.sha256 | sha256sum) ||
-     [[ ${access%% *} != e3a141c442fd9a72879a63ccd28e68c3efa3b4781dba307c8d122f2dd71a257f ]] ||
+     [[ ${access%% *} != 680d22bdbacf78ae9ca6f9878257998816aa3beb7ad0cbfdd0b9d6180ccbb754 ]] ||
      ! sha256sum --strict --check --status scripts/kernel/access/inputs.sha256; then
     echo 'Form Kernel: missing or changed access evidence' >&2; exit 1
   fi
@@ -144,7 +144,7 @@ build_abi() (
   # Both the host and the guest self-host check use this strict request.
   # Its second pin commits to declarations and the architecture, not the
   # current source hashes. Neither identity is computed during publication.
-  builder_arch='2:a8e620290d6d74b83611e70b35e0c9688df924b460eba6c520c8ba7c19ef50f2:2bf1b35cd27ea22eab3af995a4e9dfbe10f6835d57aba7e63610b52af3fcec52 BuildHost Build'
+  builder_arch='2:4fa2af298c2b15dca883d12b957499640fb70e351701243affa2f7088bb88942:9f3ab30818e1867811e1661ff14c5b57c894fa4435ed471195aaca902c5115ab BuildHost Build'
   "$root/form" --assembly-set --architecture "$builder_arch" "$src/BuildHost.form" . >Build.log || {
     tail -10 Build.log; exit 1;
   }

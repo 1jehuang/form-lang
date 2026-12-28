@@ -47,7 +47,7 @@ class CowCommitProofs(unittest.TestCase):
     def test_publication(self):
         fence = b'vdPost q 7 0\nif ok != 1 goto bad\n'
         self._controls('CowCommit', [
-            (b'cvBody_leaf', b'load64 row 24', b'load64 row 8'),
+            (b'cvBody_leaf', b'load64 row 8216', b'load64 row 8200'),
             (b'cvBody_leaf', b'if i != 8', b'if i != 3'),
             (b'cvBody_leaf', b'if i != 8', b'if i != 7'),
             (b'cvPublish', b'cpPage q p 0x4000 9', b'cpPage q p 16 9'),
@@ -79,11 +79,15 @@ class CowCommitProofs(unittest.TestCase):
     def test_port(self):
         self._controls('CowPort', [
             (b'cqEncode', b'if phase == 2 goto backup', b'if phase == 3 goto backup'),
-            (b'cqEncode_scan', b'if old == a goto bad', b'if old != a goto bad'),
+            # Reject overwrites of both an ordinary live block and the
+            # separate system block of a writable subvolume.
+            *((b'cqEncode_scan', b'if old == a goto bad\n' + follow,
+               b'if old != a goto bad\n' + follow)
+              for follow in (b'if extra == 0', b'plan = load64 g 8856')),
             (b'cqEncode_scan', b'if i < 9 goto scan', b'if i < 8 goto scan'),
             (b'cqEncode_scan', b'if i >= 4 goto step', b'if i >= 5 goto step'),
-            (b'cqEncode_scan', b'if i < 9 goto scan\nif hit != 1',
-             b'if i < 9 goto scan\nif hit == 1'),
+            (b'cqEncode_scan', b'matched:\nif hit != 1',
+             b'matched:\nif hit == 1'),
             *((b'cqEncode', label + b'if hit != 1', label + b'if hit == 1')
               for label in (b'dataread:\nhit = call cqData g page phase\n',
                             b'datawrite:\nhit = call cqData g page phase\n')),

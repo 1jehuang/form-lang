@@ -62,6 +62,17 @@ class CowLayoutProofs(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(b'checked cawChecked by term', result.stdout.splitlines())
         self.assertIn(b'checked cawAttrChecked by term', result.stdout.splitlines())
+        self.assertIn(b'checked cawCapacityChecked by term', result.stdout.splitlines())
+        for old, new in ((b'0x3c0000', b'0x3c1000'), (b'0x440000', b'0x43f000'),
+                         (b'0x880000', b'0x87f000'), (b'0x10c0000', b'0x10bf000'),
+                         (b'0x1140000', b'0x113f000'), (b'0x3ec000', b'0x3ed000')):
+            with self.subTest(limit=old):
+                self.assertEqual(original.count(old), 1)
+                arena.write_bytes(original.replace(old, new))
+                result = check()
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertRegex(result.stderr, rb'\ACowArenaBounds\.form:[0-9]+: declaration '
+                                 rb'cawCapacityChecked failed type checking\n\Z')
         for old, new in ((b'0xaa', b'0xa9'), (b'0x111d', b'0x111c'), (b'0x1000', b'0x1001')):
             with self.subTest(literal=old):
                 self.assertEqual(original.count(old), 1)
@@ -72,7 +83,7 @@ class CowLayoutProofs(unittest.TestCase):
                     b'declaration cawAttrChecked failed type checking\n'), result.stderr)
         for changes in (((b'0x43800', b'0x43801'),),
                         ((b'0x4800', b'0x47ff'),),
-                        ((b'0x800', b'0x801'),),
+                        ((b'0x800\n', b'0x801\n'),),
                         ((b'0x7ff', b'0x800'),),
                         ((b'0x808', b'0x809'),),
                         ((b'0x809', b'0x808'),),
@@ -131,7 +142,7 @@ class CowLayoutProofs(unittest.TestCase):
 
     def test_cow_record_capacity(self):
         self._reject('CowRecords', [
-            ('cuShape', 'if size > 0x200000', 'if size > 0x200001'),
+            ('cuShape', 'if size > 0x3c0000', 'if size > 0x3c0001'),
             ('cuDecode', 'ciHash base ok', 'ciHash name ok'),
             ('cuDecode', 'if size == 0 goto save', 'if size == 1 goto save'),
             ('CuDirChecked', 'if mode > 0x41ff goto bad', 'if mode > 0x4200 goto bad',
@@ -156,8 +167,8 @@ class CowLayoutProofs(unittest.TestCase):
              'def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x20840',
              'def CuRunSizeLaw : Prop := CuSpanBound 0x20000 0x2083f'),
             ('CuFileSizeChecked', 'span = len + 65', 'span = len + 64',
-             'def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x200840',
-             'def CuFileSizeLaw : Prop := CuSpanBound 0x200000 0x20083f'),
+             'def CuFileSizeLaw : Prop := CuSpanBound cawLimit cawFileSpan',
+             'def CuFileSizeLaw : Prop := CuSpanBound cawLimit 0x3c083f'),
             ('cuShape', 'if size > 2048', 'if size > 2049'),
             ('cuExport', 'if left > 32', 'if left > 33'),
             ('cuExport_again', 'if n > room', 'if n >= room'),
@@ -187,6 +198,7 @@ class CowLayoutProofs(unittest.TestCase):
         self._reject('CowPort', [
             ('cqOverlap', 'if b < f goto bad', 'if b < f goto good',
              'lt c e (lt b f no yes) yes', 'lt c e (lt b f yes yes) yes'),
+            ('cqRun', 'if size > 0x3c0000', 'if size > 0x3c1000'),
             ('cqRun', 'if base != 0 goto bad', 'if base != 1 goto bad'),
             ('cqRun', 'if top > 0x1500000', 'if top >= 0x1500000'),
             ('cqData', 'if a >= f', 'if a > f'),
@@ -195,7 +207,7 @@ class CowLayoutProofs(unittest.TestCase):
 
     def test_cow_header_geometry(self):
         self._reject('CowHeader', [
-            ('csGeometry', 'if x > 0x228000', 'if x > 0x229000'),
+            ('csGeometry', 'if x > 0x3ec000', 'if x > 0x3ed000'),
             ('csGeometry', 'x = x & 4095', 'x = x & 2047'),
             ('csSuper', 'ctCrc s 4096', 'ctCrc s 4095'),
             ('csDevice', 'if x != 0x5800000', 'if x != 0x5801000'),
@@ -214,7 +226,7 @@ class CowLayoutProofs(unittest.TestCase):
             ('ciExtent', 'addr & 4095', 'addr & 2047'),
             ('ciExtent', 'if x < addr', 'if x <= addr'),
             ('ciFile_shape', 'if size == 0 goto done', 'if size == 1 goto done'),
-            ('ciFile_shape', 'if 2097152 < size', 'if 2097153 < size'),
+            ('ciFile_shape', 'if 3932160 < size', 'if 3932161 < size'),
             ('ciWholeChecked', 'x = load64 q 37\nif x != 0', 'x = load64 q 37\nif x != 1',
              'eq offset (lit 0x0) next deny', 'eq offset (lit 0x1) next deny'),
             ('ciRoomChecked', 'return 2048', 'return 2047',
@@ -250,8 +262,8 @@ class CowLayoutProofs(unittest.TestCase):
             ('coBody', 'store64 q 0 37', 'store64 q 1 37'),
             ('coBody', 'len = size + 4095', 'len = size + 4094'),
             ('coBody', 'if size == 0 goto done', 'if size == 1 goto done'),
-            ('CoOversizeChecked', 'if 2097152 < n', 'if 2097153 < n',
-             'lt (lit 0x200000) size deny inspect', 'lt (lit 0x200001) size deny inspect'),
+            ('CoOversizeChecked', 'if 3932160 < n', 'if 3932161 < n',
+             'lt (lit cawLimit) size deny inspect', 'lt (lit 0x3c0001) size deny inspect'),
             ('CoForeignChecked', 'if owner != parent goto payload', 'if owner == parent goto payload',
              'eq owner parent (resume (plus total len)) (resume total)',
              'eq owner parent (resume total) (resume (plus total len))'),
@@ -276,7 +288,7 @@ class CowLayoutProofs(unittest.TestCase):
     def test_cow_layout_helpers(self):
         self._reject('CowItems', [('ctCrc', 'if n < 32', 'if n < 31')])
         self._reject('CowPlace', [('caRank_scan', 'if b < a', 'if b <= a')])
-        self._reject('CowRoots', [('crKey', 'if p < 300', 'if p < 299')])
+        self._reject('CowRoots', [('crKey', 'if p < x goto bad', 'if p <= x goto bad')])
 
     def test_cow_sector_reads(self):
         self._reject('CowLoad', [
@@ -314,6 +326,10 @@ class CowLayoutProofs(unittest.TestCase):
             ('vxRestore', 'if n > 8 goto bad', 'if n > 9 goto bad'),
             ('vxRestore', 'cursor = b + 16', 'cursor = b + 8'),
             ('vxRestore_again', 'cursor = cursor + 8', 'cursor = cursor + 4'),
+            ('cbOpen', 'kAlloc 0x880000', 'kAlloc 0x87f000'),
+            ('cbOpen', 'other = g + 0x440000', 'other = g + 0x43f000'),
+            ('cbFetch_leaf', 'a = load64 row 8200', 'a = load64 row 8216'),
+            ('cdSectors', 'if n > 0x3c0000', 'if n > 0x3c1000'),
             ('cdIO', 'a = a >> 12', 'a = a >> 9'),
             ('cdIO_page', 'cpPage q p a kind', 'cpPage q p a 8'),
             ('cdSectors_page', 'vdCrc p 4096', 'vdCrc p 4095'),
@@ -330,33 +346,40 @@ class CowLayoutProofs(unittest.TestCase):
     def test_cow_sector_publication(self):
         self._reject('CowCommit', [
             ('cvStage', 'ccRuns g spare next', 'ccRuns g g next'),
+            # The last copy borrows x, but p must still address the backup.
+            ('cvStage', 'call kCopy t x 65536', 'call kCopy t p 65536'),
             ('cvStage', 'cdCheck spare', 'cdCheck g'),
+            ('cvStage', 'call csSuper p 0x4000000', 'call csSuper spare 0x4000000'),
             ('cvAux', 'x = bytes >> 10', 'x = bytes >> 12'),
             ('cvAux', 'cdSectors g 1', 'cdSectors g 0'),
             ('cvBody', 'cdIO q spare 9', 'cdIO q g 9'),
             ('cvBeforeLeafChecked', 'cdIO q spare 9\nif ok != 1', 'cdIO q spare 9\nif ok == 1',
              'eq ok (lit 0x1) first stop', 'eq ok (lit 0x1) stop first'),
-            ('cvBody_leaf', 'addr = load64 row 24', 'addr = load64 row 8'),
+            ('cvBody_leaf', 'addr = load64 row 8216', 'addr = load64 row 8200'),
             ('cvPublish', 'store64 q 1 40', 'store64 q 0 40'),
-            ('cvCommit', 'x = load64 q 40', 'x = load64 q 104'),
+            ('cvCommit', 'x = load64 q 40\nif x != 0 goto bad\nx = load64 q 104',
+             'x = load64 q 104\nif x != 0 goto bad\nx = load64 q 104'),
         ])
 
     def test_cow_sector_runs(self):
         self._reject('CowGraph', [
-            ('ccAddress', 'a = 0x1300000', 'a = 0xd00000'),
-            ('ccAddress', 'if base >= 0xf00000', 'if base >= 0xd00000'),
+            ('ccAddress', 'a = 0x1140000', 'a = 0xd00000'),
+            ('ccAddress', 'if base >= 0x10c0000', 'if base >= 0xd00000'),
+            ('ccAddress', 'a = load64 g 9224', 'a = load64 g 9216'),
+            ('ccFreshChecked', 'if a >= 0x1140000 goto save', 'if a < 0x1140000 goto save',
+             'lt edge high (save high) (save edge)', 'lt edge high (save edge) (save high)'),
             ('ccAdjacentChecked', 'if base != a goto bad', 'if base == a goto bad',
              ':= eq seen required advance deny', ':= eq seen required deny advance'),
-            ('ccFileChecked', 'if size > 2097152', 'if size > 2097153',
-             'lt (lit 0x200000) size deny proceed', 'lt (lit 0x200001) size deny proceed'),
-            ('ccRoomChecked', 'cap = 0x200000', 'cap = 0x200001',
-             'lt (sat (lit 0x200000) used) span deny proceed',
-             'lt (sat (lit 0x200001) used) span deny proceed'),
+            ('ccFileChecked', 'if size > 3932160', 'if size > 3932161',
+             'lt (lit cawLimit) size deny proceed', 'lt (lit 0x3c0001) size deny proceed'),
+            ('ccRoomChecked', 'room = 0x3c0000 - used', 'room = 0x3c0001 - used',
+             'lt (sat (lit cawLimit) used) span deny proceed',
+             'lt (sat (lit 0x3c0001) used) span deny proceed'),
             ('ccPiece', 'if n >= 32', 'if n >= 33'),
             ('ccRuns', 'if left > 32', 'if left > 33'),
             ('ccRuns', 'b = g + 0x43800', 'b = g + 0x43000'),
             ('ccPiece', 'gen = span - size', 'gen = span - span'),
-            ('ccPiece', 'store64 p x 16', 'store64 p a 16'),
+            ('ccPiece', 'store64 p ino 16', 'store64 p addr 16'),
             ('ccPiece', 'store64 p gen 24', 'store64 p next 24'),
             ('ccRuns_scan', 'b = len + 163840', 'b = 163840'),
             ('ccGraph', 'ccRuns g g 0', 'ccRuns g g 1'),

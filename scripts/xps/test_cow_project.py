@@ -17,8 +17,9 @@ ENTRY = '/etc/form-control.sh'
 NORMAL = b'#!/bin/sh\n' + STAMP + b'echo FORM LIVE\n'
 TARGET = b'Reached target Form control target.\r\n'
 FINISH = b'FORM LIVE 17\r\nFORM CONTROL DONE\r\n'
+DATASET = sha256(bytes(3145695) + NOTE).hexdigest().encode()
 LINE = (b'FORM PROJECT SAVED ' + HEAD + b' ' + NOTE[:-1] + b' '
-        + sha256(NOTE).hexdigest().encode() + b'  note\r\n')
+        + sha256(NOTE).hexdigest().encode() + b'  note ' + DATASET + b'  dataset ' + DATASET + b'  -\r\n')
 REOPEN = LINE.replace(b'SAVED', b'REOPENED')
 
 
@@ -39,6 +40,9 @@ class Project(unittest.TestCase):
             self.assertEqual(tree[ENTRY].count(STAMP), 1)
             self.assertLess(tree[ENTRY].index(phase), tree[ENTRY].index(STAMP))
             self.assertNotIn(NOTE[:-1], repr(tree).encode())
+        self.assertIn(b'g add note dataset', write['/etc/form-project.sh'])
+        self.assertNotIn(b'/dev/zero', read['/etc/form-project.sh'])
+        self.assertIn(b'g cat-file blob HEAD:dataset', read['/etc/form-project.sh'])
         self.assertIn(b'g commit ', write['/etc/form-project.sh'])
         self.assertNotIn(b'g commit ', read['/etc/form-project.sh'])
         self.assertIn(b'test ! -e /etc/form-note', read['/etc/form-project.sh'])
@@ -61,6 +65,7 @@ class Project(unittest.TestCase):
             self.assertEqual(project._receipt(out, NOTE, expected), HEAD)
             for damaged in (out + line, out + b'FORM PROJECT FAILED\n', line + TARGET + FINISH,
                             TARGET + FINISH + line, out.replace(b'  note', b' note'),
+                            out.replace(DATASET, b'0' * 64, 1), out.replace(DATASET + b'  -', b'0' * 64 + b'  -'),
                             out.replace(HEAD, b'0' * 40), out.replace(HEAD, HEAD[:39]),
                             out.replace(NOTE[:-1], b'0' * 32), out.replace(b'FORM LIVE', b'LIVE'),
                             out.replace(sha256(NOTE).hexdigest().encode(), b'1' * 64),
@@ -88,7 +93,7 @@ class Project(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'changed'):
                 project._session(*call)
             boot.reset_mock()
-            for root.archive in (HEAD, NOTE):
+            for root.archive in (HEAD, NOTE, DATASET):
                 with self.assertRaisesRegex(ValueError, 'answer'):
                     project._session(*call)
             boot.assert_not_called()

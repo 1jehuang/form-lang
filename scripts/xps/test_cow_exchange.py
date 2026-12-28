@@ -43,7 +43,7 @@ class EditReceipt(unittest.TestCase):
                                    prior_bytes=prior, data_bytes=data)
 
         check(lines)
-        for bad in (None, False, 0, -4096, (2 << 20) + 4096, 12289):
+        for bad in (None, False, 0, -4096, cow.cow_sectors.LIMIT + 4096, 12289):
             for pair in ((bad, 20480), (12288, bad)):
                 with self.subTest(budgets=pair), self.assertRaises(ValueError):
                     check(lines, *pair)

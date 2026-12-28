@@ -8,7 +8,7 @@ else:
     import cow_sectors as cow
 
 
-CAP = 2 << 20
+CAP = 960 * 4096
 
 
 def decode(*sizes, mode=0x81a4, base=cow.BASE, offset=0):
@@ -31,7 +31,8 @@ def decode(*sizes, mode=0x81a4, base=cow.BASE, offset=0):
 
 class LargeSectors(unittest.TestCase):
     def test_file_limit(self):
-        for size, length in [(131073, 135168), (CAP - 1, CAP), (CAP, CAP)]:
+        for size, length in [(131073, 135168), (2097152, 2097152), (2097153, 2101248),
+                             (CAP - 1, CAP), (CAP, CAP)]:
             self.assertEqual(decode(size), ((cow.BASE, length, 257, size),))
         with self.assertRaisesRegex(ValueError, 'regular file mode or length'):
             decode(CAP + 1)
@@ -59,6 +60,22 @@ class LargeSectors(unittest.TestCase):
             decode(CAP, base=cow.BASE + 1)
         with self.assertRaisesRegex(ValueError, 'partial'):
             decode(CAP, offset=4096)
+
+    def test_displaced_extent(self):
+        low = decode(CAP)
+        high = decode(CAP, base=cow.END - CAP)
+        self.assertEqual(cow._placement((), low), (cow.BASE, CAP))
+        self.assertEqual(cow._placement(low, high), (cow.END - CAP, CAP))
+        self.assertEqual(cow._placement(high, low), (cow.BASE, CAP))
+        # A foreign run need not sit in either canonical window.
+        old = decode(4096, CAP - 4096, base=cow.BASE + (1 << 20))
+        edge = old[-1][0] + old[-1][1]
+        fresh = decode(cow.END - edge, base=edge)
+        self.assertEqual(cow._placement(old, fresh), (edge, cow.END - edge))
+        with self.assertRaisesRegex(ValueError, 'overlaps'):
+            cow._placement(old, high)
+        with self.assertRaisesRegex(ValueError, 'wrong fresh'):
+            cow._placement(old, decode(4096, base=edge + 4096))
 
 
 if __name__ == '__main__':

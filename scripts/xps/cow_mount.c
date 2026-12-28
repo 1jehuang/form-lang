@@ -36,8 +36,8 @@ static int metadata(int fd, const char *path, unsigned dev, int dir, unsigned ma
 
 static int space(const struct statfs *s, unsigned used)
 {
-    return s->f_type == MAGIC && s->f_bsize == 4096 && s->f_blocks == 512 &&
-        s->f_bfree == 512 - used && s->f_bavail == 512 - used &&
+    return s->f_type == MAGIC && s->f_bsize == 4096 && s->f_blocks == 960 &&
+        s->f_bfree == 960 - used && s->f_bavail == 960 - used &&
         s->f_files == 32 && s->f_ffree == 31 - !!used;
 }
 
@@ -165,11 +165,25 @@ int main(void)
     if (write(fd, data, sizeof data) != sizeof data) failure = __LINE__;
     else if (statfs("/persist", &fs) || !space(&fs, 2)) failure = __LINE__;
     else if (fstatfs(fd, &fs) || !space(&fs, 2)) failure = __LINE__;
+    else if (ftruncate(fd, 512 * 4096 + 1) || fstatfs(fd, &fs) || !space(&fs, 513)) failure = __LINE__;
+    else if (ftruncate(fd, 960 * 4096) || statfs(path, &fs) || !space(&fs, 960)) failure = __LINE__;
     CHECK(!unlink(path));
     CHECK(!fstat(fd, &st) && st.st_dev == 25);
     CHECK(!close(fd));
     if (failure) return failure;
     CHECK(stat(path, &st) == -1 && errno == ENOENT);
+    CHECK(!statfs("/persist", &fs) && space(&fs, 0));
+    /* An unnamed replacement must remain detached after EFBIG. Shrink
+       the same inode to the exact limit and publish it without copying. */
+    fd = open("/persist", O_TMPFILE | O_RDWR, 0600);
+    CHECK(fd >= 0 && !ftruncate(fd, 960 * 4096 + 1));
+    CHECK(linkat(fd, "", AT_FDCWD, path, AT_EMPTY_PATH) == -1 && errno == EFBIG);
+    CHECK(stat(path, &st) == -1 && errno == ENOENT);
+    CHECK(!fstat(fd, &st) && !st.st_nlink);
+    CHECK(!ftruncate(fd, 960 * 4096));
+    CHECK(!linkat(fd, "", AT_FDCWD, path, AT_EMPTY_PATH));
+    CHECK(!statfs(path, &fs) && space(&fs, 960));
+    CHECK(!unlink(path) && !close(fd));
     CHECK(!statfs("/persist", &fs) && space(&fs, 0));
     const char ok[] = "FORM BTRFS MOUNT OK\n";
     CHECK(write(1, ok, sizeof ok - 1) == sizeof ok - 1);

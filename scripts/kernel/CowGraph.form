@@ -148,25 +148,24 @@ bad:
 return 0
 end
 
-# The old SINGLE data run is at most 2 MiB within an 8 MiB group.
-# A fresh run at one of the two ends never needs an old sector.
+# Reserve the low window if the previous run is absent or starts beyond
+# it. Otherwise begin no earlier than BOTH the high window and the old
+# end. In particular, a foreign writer may have used the middle of the
+# group. cqRun checks the remaining suffix before any I/O. Every run
+# emitted from either full window can be replaced at maximum capacity.
 proc ccAddress g next src used
 local base a
 if used != 0 goto follow
 if next == 0 goto observe
 base = load64 g 9216
-if base == 0 goto first
-if base >= 0xf00000 goto first
-a = 0x1300000
-goto save
-first:
 a = 0xd00000
+if base == 0 goto save
+if base >= 0x10c0000 goto save
+a = load64 g 9224
+a = base + a
+if a >= 0x1140000 goto save
+a = 0x1140000
 goto save
-observe:
-a = load64 src 21
-save:
-store64 g a 10240
-return a
 follow:
 base = load64 g 10240
 a = base + used
@@ -177,38 +176,42 @@ done:
 return a
 bad:
 return 0
+observe:
+a = load64 src 21
+save:
+store64 g a 10240
+return a
 end
 
 # ciFile has checked each file extent or cuImport has bounded its source.
 # Retain full file identity and generation for the data references. The
 # read side binds the cache pointer here, before any I/O or VFS export.
 proc ccPiece g spare next r
-local size used span cap room n endoff src a dst gen p x
+local size used span room n endoff src dst tail p ino gen addr
 size = load64 r 56
 if size <= 2048 goto done
-if size > 2097152 goto bad
+if size > 3932160 goto bad
 used = load64 g 10248
-if used >= 0x200000 goto bad
+if used >= 0x3c0000 goto bad
 span = call ciAlloc size
-cap = 0x200000
-room = cap - used
+room = 0x3c0000 - used
 if span > room goto bad
 endoff = used + span
-if endoff > 0x200000 goto bad
+if endoff > 0x3c0000 goto bad
 n = load64 g 10256
 if n >= 32 goto bad
 src = load64 r 48
 if src == 0 goto bad
-a = call ccAddress g next src used
-if a == 0 goto bad
+addr = call ccAddress g next src used
+if addr == 0 goto bad
 dst = spare + 0x80000
 dst = dst + used
 if next == 0 goto observe
 call kCopy dst src size
-x = dst + size
+tail = dst + size
 gen = span - size
-call kZero x gen
-store64 r a 48
+call kZero tail gen
+store64 r addr 48
 gen = next
 goto record
 observe:
@@ -218,10 +221,10 @@ record:
 p = n << 5
 p = p + 10272
 p = g + p
-store64 p a
+store64 p addr
 store64 p span 8
-x = load64 r 24
-store64 p x 16
+ino = load64 r 24
+store64 p ino 16
 store64 p gen 24
 store64 g endoff 10248
 n = n + 1

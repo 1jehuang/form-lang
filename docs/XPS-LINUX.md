@@ -596,8 +596,8 @@ the snapshot. Disk records colliding with those paths or `/init` are
 refused, but a name like `/tmpfile` is a root child. File operations still
 use the in-memory tree. A successful `fsync` on the test file commits the
 bounded snapshot. The limits include 32 entries, one 16 KiB metadata leaf,
-2 MiB of non-inline data and 2,047 bytes per relative path. This is not a
-general Btrfs driver: arbitrary installed subvolumes, snapshots, compressed
+3.75 MiB of sector-rounded non-inline data and 2,047 bytes per relative path.
+This is not a general Btrfs driver: arbitrary installed subvolumes, snapshots, compressed
 writes and a long-running login boot are outside this profile.
 
 The guest checks mount identity, capacity and cross-filesystem rename
@@ -729,6 +729,10 @@ Linux headers with `statmount` by descriptor. Their executables run only
 in the guests. The test never accepts a disk path. Do not put its
 identification page on any existing filesystem.
 
+See [workspace sizing and recovery](DESKTOP-STORAGE.md) for the two data
+windows and the limits of the crash tests. This format is separate from the
+64 MiB [Niri monitor snapshot](NIRI-DESKTOP.md#optional-private-workspace).
+
 * This is a second namespace with a fixed single-device layout, 4 KiB
   sectors, 16 KiB leaves, CRC32C and duplicate metadata. The tree below
   `/persist` holds up to 32 entries in total, counting nested directories,
@@ -739,9 +743,10 @@ identification page on any existing filesystem.
   the extra NUL counted for subtree moves and the record size bounds.
   A link needs a nonempty target of at most 2,048 bytes without NUL and
   mode 0777. Regular files through 2,048 bytes
-  are inline; larger ones through 2 MiB use one uncompressed,
+  are inline. Larger ones through 3.75 MiB use one uncompressed,
   sector-rounded extent per file. All these extents together form one
-  contiguous run of at most 2 MiB in inode order, with zero EOF padding.
+  contiguous run of at most 960 four-KiB sectors in inode order, with zero
+  EOF padding.
   Directories have no payload. The root must belong to UID and GID 0.
   Child inodes can have distinct 32-bit UIDs and GIDs other than
   `0xffffffff`. The [private copy-on-write records](../scripts/kernel/CowRecords.form)
@@ -832,9 +837,16 @@ identification page on any existing filesystem.
   fit in one leaf. Both require a cold Form read and a Linux check. A ninth
   attribute or a 4,097-byte replacement must fail with `ENOSPC` and leave
   the previous values intact.
+* The [full workspace test](../scripts/xps/cow_workspace.py) saves all 960
+  sectors, rotates between disjoint generations and reads each back in a
+  fresh Form guest and in Linux. It injects an interrupted publication and
+  checks the old file, a one-byte overflow, sector rounding, corruption in
+  the last sector, repaired-checksum padding and a displaced live extent.
 * The project test boots a disposable systemd root twice. A service creates
   a guest-only `/home/guest` link to `/persist/project`, initializes an
-  offline Git repository there and commits a fresh note. A read-only Linux
+  offline Git repository there and commits a fresh note and a 3 MiB file.
+  Its compressible prefix keeps the Git object small. The worktree file
+  uses the full 3 MiB on disk. A read-only Linux
   guest checks the filesystem, Git objects, index, branch and file bytes.
   The second Form boot must reopen that commit without the expected note
   or commit ID in its root and leave the volume unchanged. This exercises
@@ -859,7 +871,7 @@ identification page on any existing filesystem.
   by 0:81. Form must report these distinct IDs before and after the edit.
   A Linux guest checks the complete updated tree, then a cold Form guest
   checks the IDs and reads the update through both links. The next guest
-  writes a full 2 MiB file through the chain. It uses numeric `chown`
+  writes a 2 MiB file through the chain. It uses numeric `chown`
   arguments to change just the group, just the user, both IDs and the
   ownership of a link without changing its target. Linux must confirm the
   entire inventory. A cold Form guest must recover the new IDs and file

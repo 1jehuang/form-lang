@@ -13,12 +13,12 @@ import unittest
 
 if __package__:
     from . import arch_userspace, compare, cow_faults, cow_linux, cow_media, guest_build
-    from . import cow_project, cow_sectors, cow_tree, cow_tree_faults, journal_guest, sector_faults
+    from . import cow_project, cow_sectors, cow_tree, cow_tree_faults, cow_workspace, journal_guest, sector_faults
     from . import cow_attrs_linux, link_layout
     from . import test_persist_media as vm
 else:
     import arch_userspace, compare, cow_faults, cow_linux, cow_media, guest_build
-    import cow_project, cow_sectors, cow_tree, cow_tree_faults, journal_guest, sector_faults
+    import cow_project, cow_sectors, cow_tree, cow_tree_faults, cow_workspace, journal_guest, sector_faults
     import cow_attrs_linux, link_layout
     import test_persist_media as vm
 
@@ -326,7 +326,7 @@ exit 7
     _unchanged(work, loader, flat, abort, second, 7, updated)
     oversize = _archive(work, br'''/usr/bin/cat /too-large > /persist/second
 printf 'FORM COW PREPARED\n'
-''', updated, **{'/too-large': secrets.token_bytes((2 << 20) + 1)})
+''', updated, **{'/too-large': secrets.token_bytes(cow_sectors.LIMIT + 1)})
     _unchanged(work, loader, flat, oversize, second, 126, _PREPARED)
     print('Abort and oversized file preserved generation', snap.generation, flush=True)
 
@@ -471,7 +471,7 @@ def _reassign_tree(work, loader, flat, before, previous, *, update=None):
     rows = _REASSIGNED_ROWS + digest + b'  /persist/run/session/latest\n'
     _unchanged(work, loader, flat, cold, after, 7, rows)
     cow_tree.verify_reassigned(work, after, update)
-    print('Guest owner changes, full regular run, cold Form and Linux:',
+    print('Guest owner changes, legacy 2 MiB run, cold Form and Linux:',
           snap.generation, sha256(after).hexdigest(), flush=True)
     return after
 
@@ -680,6 +680,7 @@ def live_sync(work, loader, flat):
 
 def exercise(work, loader, flat):
     mounted(work, loader, flat)
+    cow_workspace.exercise(work, loader, flat)
     rename(work, loader, flat)
     client = _save_client(work, 'attrs')
     attributes(work, loader, flat, client)

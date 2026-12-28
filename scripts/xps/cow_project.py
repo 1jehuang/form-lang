@@ -39,7 +39,11 @@ mkdir /persist/project
 cd "$HOME"
 g init -q --template= --initial-branch=main
 cat /etc/form-note > note
-g add note
+# Keep a compressible Git object alongside its actual, uncompressed 3 MiB
+# worktree file. Use a fresh challenge in the final 33 bytes, not a hole.
+head -c 3145695 /dev/zero > dataset
+cat note >> dataset
+g add note dataset
 g commit -q -m checkpoint
 sync note
 '''
@@ -49,6 +53,8 @@ cd "$HOME"
 '''
 _REPORT = br'''test -f note
 test ! -L note
+test -f dataset
+test ! -L dataset
 branch=$(g symbolic-ref HEAD)
 test "$branch" = refs/heads/main
 status=$(g status --porcelain=v1 --untracked-files=all)
@@ -58,7 +64,9 @@ subject=$(g log -1 --format=%s HEAD)
 test "$subject" = checkpoint
 payload=$(g cat-file blob HEAD:note)
 checksum=$(sha256sum note)
-printf '\nFORM PROJECT %s %s %s %s\n' "$1" "$head" "$payload" "$checksum"
+worktree=$(sha256sum dataset)
+committed=$(g cat-file blob HEAD:dataset | sha256sum)
+printf '\nFORM PROJECT %s %s %s %s %s %s\n' "$1" "$head" "$payload" "$checksum" "$worktree" "$committed"
 '''
 
 
@@ -96,8 +104,10 @@ def _receipt(output, value, prior):
         raise ValueError('invalid project receipt input')
     clean = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', output).replace(b'\r', b'')
     phase = b'SAVED' if prior is None else b'REOPENED'
+    dataset = sha256(cow_project_linux.dataset(value)).hexdigest().encode('ascii')
     match = re.search(rb'(?m)^FORM PROJECT ' + phase + rb' ([0-9a-f]{40}) ' + value[:-1]
-                      + b' ' + sha256(value).hexdigest().encode('ascii') + rb'  note\r?$', output)
+                      + b' ' + sha256(value).hexdigest().encode('ascii') + b'  note '
+                      + dataset + b'  dataset ' + dataset + rb'  -\r?$', output)
     if (not match or match[1] == b'0' * 40 or prior is not None and prior != match[1]
             or clean.count(b'FORM PROJECT') != 1
             or not 0 <= clean.find(b'Reached target Form control target.') < clean.find(b'FORM PROJECT')
@@ -112,7 +122,9 @@ def _session(work, loader, flat, files, image, value, prior=None):
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         d = Path(tmp)
         root = root_media.prepare_system(d, tree).by_uuid()
-        if (value[:-1] in root.archive) != (prior is None) or prior is not None and prior in root.archive:
+        digest = sha256(cow_project_linux.dataset(value)).hexdigest().encode('ascii')
+        if ((value[:-1] in root.archive) != (prior is None) or digest in root.archive or
+                prior is not None and prior in root.archive):
             raise ValueError('unexpected project answer on the system disk')
         result, after = vm._boot(d, loader, flat, None, image, tree=root)
         out, err, log = result
@@ -126,7 +138,8 @@ def _session(work, loader, flat, files, image, value, prior=None):
 
 
 def exercise(work, loader, flat):
-    tools = arch_userspace._files(('/usr/bin/git', '/usr/bin/mkdir', '/usr/bin/ln', '/usr/bin/sha256sum'))
+    tools = arch_userspace._files(('/usr/bin/git', '/usr/bin/mkdir', '/usr/bin/ln',
+                                  '/usr/bin/head', '/usr/bin/sha256sum'))
     files = compare.init_files({**arch_userspace.files(), **tools})
     marker, value = (secrets.token_hex(16).encode('ascii') + b'\n' for _ in range(2))
     initial = cow_linux.initial(work, marker)
@@ -139,5 +152,5 @@ def exercise(work, loader, flat):
         raise ValueError('missing project publication')
     cow_project_linux.verify(work, saved, marker, value, head)
     _session(work, loader, flat, files, saved, value, head)
-    print('Offline Git in guest home, Linux fsck and cold Form:', state.generation,
+    print('Offline Git with 3 MiB worktree and committed blob, Linux fsck and cold Form:', state.generation,
           sha256(saved).hexdigest(), flush=True)

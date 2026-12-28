@@ -72,7 +72,8 @@ static int test(void)
     unsigned long fs[15];
     char marker[34], expected[33], saved[34];
     CHECK(!CALL(statfs, "/", fs, 0));
-    CHECK(fs[0] == 0x9123683e && fs[1] == 4096 && fs[2] == 512 && fs[5] == 32 && fs[7] == 1);
+    CHECK(fs[0] == 0x9123683e && fs[1] == 4096 && fs[2] == 960 && fs[5] == 32 && fs[7] == 1);
+    CHECK(fs[3] == 960 && fs[4] == 960);
     CHECK(on_root("/", 1) && on_root("/marker", 0));
     CHECK(record("/marker", marker));
     CHECK(OPEN("/persist") == -ENOENT && OPEN("/tmp/volatile") == -ENOENT);

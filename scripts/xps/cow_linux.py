@@ -14,9 +14,9 @@ import subprocess
 import tempfile
 
 if __package__:
-    from . import arch_userspace, cow_media, cow_subvolume, linux_control
+    from . import arch_userspace, cow_media, cow_sectors, cow_subvolume, linux_control
 else:
-    import arch_userspace, cow_media, cow_subvolume, linux_control
+    import arch_userspace, cow_media, cow_sectors, cow_subvolume, linux_control
 
 
 def initial(work, token, *, collision=None):
@@ -185,7 +185,7 @@ def _receipt(out, expected, *, exchange=False, data_bytes=0, prior_bytes=None):
         raise ValueError('incomplete Linux Btrfs witness')
 
     def space(amount, section, *, final=False):
-        if type(amount) is not int or not 0 <= amount <= 2 << 20 or amount % 4096:
+        if type(amount) is not int or not 0 <= amount <= cow_sectors.LIMIT or amount % 4096:
             raise ValueError('invalid Btrfs data budget')
         summary = f'found {163840 + amount} bytes used, no error found'.encode('ascii')
         if amount:

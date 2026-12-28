@@ -125,6 +125,54 @@ theorem ccAdjacentChecked : CcAdjacentLaw := fun (V R : Type1) (eq : V -> V -> R
     (miss : forall (a b : R), P b -> P (eq seen required a b)) (veto : P deny) =>
     miss advance deny veto
 
+# The first extent chooses the whole run's base. This is the actual branch
+# used in P_ccAddress. Only the nonempty, low-start case needs the retained
+# length. cqRun separately checks the end of a potentially shortened suffix.
+def CcFresh (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus : V -> V -> V) (load : (V -> R) -> R) (old : V) (save : V -> R) : R :=
+  let low := save (lit cawLow);
+  let high := lit cawHigh;
+  let right := load (fun (n : V) => let edge := plus old n;
+    lt edge high (save high) (save edge));
+  eq old (lit 0x0) low (lt old (lit cawLowEnd) right low)
+
+# For any ordered interpretation of the comparisons and a stable old length,
+# it suffices to accept the empty case or a whole low window ending at/below
+# old, or a base at/above BOTH the previous end and cawHigh. No assumption
+# that a foreign run itself occupies one of the two canonical windows.
+def CcFreshLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (load : (V -> R) -> R) (old bytes : V) (save : V -> R)
+    (P : R -> Prop) (Le : V -> V -> Prop) (Empty : Prop)
+    (self : forall (v : V), Le v v)
+    (test : forall (x y : V) (a b : R), (Le x y -> P a) -> (Le y x -> P b) -> P (lt x y a b))
+    (zero : forall (a b : R), (Empty -> P a) -> P b -> P (eq old (lit 0x0) a b))
+    (read : forall (k : V -> R), P (k bytes) -> P (load k))
+    (blank : Empty -> P (save (lit cawLow)))
+    (left : Le (lit cawLowEnd) old -> P (save (lit cawLow)))
+    (right : forall (a : V), Le (lit cawHigh) a -> Le (plus old bytes) a -> P (save a)),
+    P (CcFresh V R lit eq lt plus load old save)
+
+theorem ccFreshChecked : CcFreshLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R) (plus : V -> V -> V)
+    (load : (V -> R) -> R) (old bytes : V) (save : V -> R)
+    (P : R -> Prop) (Le : V -> V -> Prop) (Empty : Prop)
+    (self : forall (v : V), Le v v)
+    (test : forall (x y : V) (a b : R), (Le x y -> P a) -> (Le y x -> P b) -> P (lt x y a b))
+    (zero : forall (a b : R), (Empty -> P a) -> P b -> P (eq old (lit 0x0) a b))
+    (read : forall (k : V -> R), P (k bytes) -> P (load k))
+    (blank : Empty -> P (save (lit cawLow)))
+    (left : Le (lit cawLowEnd) old -> P (save (lit cawLow)))
+    (right : forall (a : V), Le (lit cawHigh) a -> Le (plus old bytes) a -> P (save a)) =>
+  let low := save (lit cawLow);
+  let high := lit cawHigh;
+  let edge := plus old bytes;
+  let place := fun (n : V) => lt (plus old n) high (save high) (save (plus old n));
+  let suffix := read place (test edge high (save high) (save edge)
+    (right high (self high)) (fun (after : Le high edge) => right edge after (self edge)));
+  zero low (lt old (lit cawLowEnd) (load place) low) blank
+    (test old (lit cawLowEnd) (load place) low (fun (below : Le old (lit cawLowEnd)) => suffix) left)
+
 def P_ccAddress (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -133,9 +181,8 @@ def P_ccAddress (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (g next src used : V) : R :=
   let z := lit 0x0;
   let save := fun (a : V) => write64 g (lit 0x2800) a (ret a);
-  let first := save (lit 0xd00000);
-  let choose := read64 g (lit 0x2400) (fun (old : V) => eq old z first
-    (lt old (lit 0xf00000) (save (lit 0x1300000)) first));
+  let choose := read64 g (lit 0x2400) (fun (old : V) =>
+    CcFresh V R lit eq lt plus (read64 g (lit 0x2408)) old save);
   let start := eq next z (read64 src (lit 0x15) save) choose;
   eq used z start (read64 g (lit 0x2800) (fun (base : V) =>
     let a := plus base used;
@@ -145,30 +192,30 @@ def P_ccAddress (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 def CcFileGate (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
     (size : V) (deny proceed : R) : R :=
-  lt (lit 0x200000) size deny proceed
+  lt (lit cawLimit) size deny proceed
 
 def CcFileLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
     (size : V) (deny proceed : R) (P : R -> Prop)
-    (over : forall (a b : R), P a -> P (lt (lit 0x200000) size a b)) (veto : P deny),
+    (over : forall (a b : R), P a -> P (lt (lit cawLimit) size a b)) (veto : P deny),
     P (CcFileGate V R lit lt size deny proceed)
 
 theorem ccFileChecked : CcFileLaw := fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
     (size : V) (deny proceed : R) (P : R -> Prop)
-    (over : forall (a b : R), P a -> P (lt (lit 0x200000) size a b)) (veto : P deny) =>
+    (over : forall (a b : R), P a -> P (lt (lit cawLimit) size a b)) (veto : P deny) =>
     over deny proceed veto
 
 def CcRoomGate (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (used : V)
     (span : V) (deny proceed : R) : R :=
-  lt (sat (lit 0x200000) used) span deny proceed
+  lt (sat (lit cawLimit) used) span deny proceed
 
 def CcRoomLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (used : V)
     (span : V) (deny proceed : R) (P : R -> Prop)
-    (over : forall (a b : R), P a -> P (lt (sat (lit 0x200000) used) span a b)) (veto : P deny),
+    (over : forall (a b : R), P a -> P (lt (sat (lit cawLimit) used) span a b)) (veto : P deny),
     P (CcRoomGate V R lit lt sat used span deny proceed)
 
 theorem ccRoomChecked : CcRoomLaw := fun (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R) (sat : V -> V -> V) (used : V)
     (span : V) (deny proceed : R) (P : R -> Prop)
-    (over : forall (a b : R), P a -> P (lt (sat (lit 0x200000) used) span a b)) (veto : P deny) =>
+    (over : forall (a b : R), P a -> P (lt (sat (lit cawLimit) used) span a b)) (veto : P deny) =>
     over deny proceed veto
 
 def P_ccPiece (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -184,7 +231,7 @@ def P_ccPiece (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let yes := ret (lit 0x1);
   let no := ret z;
-  let cap := lit 0x200000;
+  let cap := lit cawLimit;
   read64 r (lit 0x38) (fun (size : V) =>
   lt (lit 0x800) size (
   CcFileGate V R lit lt size no (
@@ -198,7 +245,7 @@ def P_ccPiece (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   lt count (lit cawRows) (
   read64 r (lit 0x30) (fun (src : V) => eq src z no (
   address g next src used (fun (a : V) => eq a z no (
-  let dst := plus (plus spare (lit 0x80000)) used;
+  let dst := plus (plus spare (lit cawCache)) used;
   let p := plus g (plus (shl count (lit 0x5)) (lit cawRun));
   let record := fun (gen : V) =>
     write64 p z a (write64 p (lit 0x8) span (

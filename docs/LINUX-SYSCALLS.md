@@ -351,9 +351,10 @@ program's output stream and can expose arguments; use public inputs only.
   distinguish this attachment from the root. Unnamed files and open files
   that have lost their name retain the volume identity. `statfs` and
   `fstatfs` report the **snapshot limits**, not host or device capacity:
-  up to 32 names and 512 sectors of 4 KiB. Only named regular files over
-  2,048 bytes charge sectors, rounded up per file. Both free counts stop
-  at zero. The separate 16 KiB metadata leaf can still fill first.
+  up to 32 names and 960 sectors of 4 KiB (3.75 MiB). Only named regular
+  files over 2,048 bytes charge sectors, [rounded up per file](DESKTOP-STORAGE.md#what-fits).
+  Both free counts stop at zero. The separate 16 KiB metadata leaf can
+  still fill first.
   [Topology](../scripts/kernel/test_apiprobe.py) and [path mutations](../scripts/kernel/test_apipaths.py)
   check `statx`, `statfs`, mount queries, `/proc/self/mountinfo`,
   cross-device refusals and mount root protection. This is not a general

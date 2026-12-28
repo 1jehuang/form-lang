@@ -7,7 +7,7 @@ else:
     import cow_media as media
 
 PAGE, LEAF = media.PAGE, media.LEAF
-BASE, END, LIMIT = 0xd00000, 0x1500000, 2 << 20
+BASE, END, LIMIT = 0xd00000, 0x1500000, 960 * PAGE
 ROWS = (0, 1, 2, 3, 5, 7)
 OWNERS = media._MOVED + media._KEEP
 
@@ -193,6 +193,20 @@ def _publication(old, new, snap, epochs):
         raise ValueError('unexpected superblock publication or backup record')
 
 
+def _placement(old, new):
+    # The new extent must not intersect even one byte of the active run,
+    # regardless of which canonical window (if either) the old run used.
+    start, size = new[0][0], sum(row[1] for row in new)
+    if any(start < base + length and base < start + size for base, length, _, _ in old):
+        raise ValueError('replacement overlaps live data')
+    target = BASE
+    if old and old[0][0] < BASE + LIMIT:
+        target = max(END - LIMIT, old[-1][0] + old[-1][1])
+    if start != target or start + size > END:
+        raise ValueError('wrong fresh data run base')
+    return start, size
+
+
 def transition(before: bytes, after: bytes) -> media.Snapshot:
     """Check a successful six-row Form publication, including deletion of the last run."""
     start, old, _, prior = _parse(before)
@@ -211,10 +225,6 @@ def transition(before: bytes, after: bytes) -> media.Snapshot:
     allowed = [(a+s, LEAF) for a in fresh for s in media._STRIPES]
     allowed.extend(((media.PRIMARY, PAGE), (media.SECONDARY, PAGE)))
     if new:
-        # Each run is bounded by LIMIT, so this choice excludes all live sectors.
-        target = BASE if not old or old[0][0] >= BASE + LIMIT else END - LIMIT
-        if new[0][0] != target:
-            raise ValueError('wrong fresh data run base')
-        allowed.append((target, sum(row[1] for row in new)))
+        allowed.append(_placement(old, new))
     media._edits(before, after, allowed)
     return finish
