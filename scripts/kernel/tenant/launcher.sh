@@ -476,6 +476,9 @@ prove ModelLapWide mlCover mlWord mlSum mlPlace
 # Four altered ring statements, each shown to be false.
 prove ModelLapFalse mzBase mzWide mzHead
 prove ModelLapPast myFalse
+prove ModelLapAbove kyAbove
+# Six altered service premises, none of which implies the original.
+prove ModelCalmApart kzOneState kzNoServe kzWrongBase kzClosed kzSwapped kzWindow
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.

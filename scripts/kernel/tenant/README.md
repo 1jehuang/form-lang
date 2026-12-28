@@ -343,6 +343,14 @@ Read these limits with the theorems:
   (`mzWide`), a header eight bytes longer (`mzHead`) and an index allowed past
   the mask (`myFalse`). The checker ran out of budget on the altered proofs,
   which alone would not show that the statements are false.
+  `ModelLapAbove` adds that a ring placed at one base never satisfies the
+  placement statement for a higher base (`kyAbove`).
+* `ModelCalmApart` gives small worlds in which six altered premises of
+  `apCalmService` hold and the original does not: both states equal, no serving
+  facts, the wrong account base, the closed word and owner exchanged, the
+  accounts' outputs exchanged, and a later poll window. So each altered service
+  theorem would claim something different. This does not show that those
+  theorems are false.
 * `bmPrim`, `bmPoint` and `bmWhole` drop the premise that each guest request is
   well formed. If the two runs make different malformed requests, both are
   refused in the same way. They still assume that a live account's two runs ask
