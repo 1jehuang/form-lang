@@ -313,11 +313,35 @@ The [Linux syscall policy](docs/LINUX-SYSCALLS.md) lists the supported x86-64 ro
 
 The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
 
+### Try an interactive desktop or EFI boot
+
+Run as an ordinary user in a graphical session on a prepared x86-64 Arch
+host with KVM. Both commands open a **guest** window. Neither installs an
+OS, uses an existing home directory as guest input or changes the boot menu.
+
+```sh
+# After scripts/kernel/build.sh form-kernel, on the Jstack desktop test host:
+python3 -B scripts/kernel/niri_desktop.py
+
+# Separate KVM/OVMF guest. Builds and checks a fresh supervisor first:
+python3 -B scripts/xps/arch_console.py --run
+```
+
+* [Live Niri](docs/NIRI-DESKTOP.md) runs Waybar and Foot. Try `nano note`,
+  `form --check /double.form`, **Alt+Enter** for another terminal or **Alt+B**
+  for offline help. A dedicated `--volume` can keep files and local Git
+  history under `/persist`. The default session is temporary.
+* [EFI Arch console](docs/XPS-ARCH.md) starts from firmware. Click **Start
+  guest**, wait for the warning, then press **R** and **Enter**. Type `desk`
+  for Wayland Foot or `form --check /demo.form` to try the compiler. All
+  files here are temporary, including Git commits. **Esc** cancels at the
+  firmware prompt.
+
 [Form Workbench](docs/XPS-WORKBENCH.md) builds a returning x64 UEFI
 application without installing it. It exercises firmware processors,
 video readback and read-only NVMe. [Form Native](docs/XPS-NATIVE.md)
 leaves firmware services for a RAM console on its own stack. Isolated VM
-tests cover direct NVMe reads and file-captured HDA output.
+tests cover PS/2 mouse and keyboard input, direct NVMe reads and file-captured HDA output.
 The [Linux compatibility comparison](docs/XPS-LINUX.md) runs separately.
 None of these qualify the kernel for installation on a laptop.
 

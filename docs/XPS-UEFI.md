@@ -9,8 +9,8 @@ readiness.
 
 For the separate interactive application with MP Services, graphics and
 read-only NVMe, see [Form Workbench](XPS-WORKBENCH.md).
-For the separate supervisor boot and Arch Linux comparison, see
-[XPS Linux compatibility](XPS-LINUX.md).
+For the separate supervisor boots, see the [diskless Arch console](XPS-ARCH.md)
+and [external-media Linux comparison](XPS-LINUX.md).
 
 ## Reproduce
 
@@ -56,6 +56,11 @@ metadata and exercises private user-space buffers. It needs GNU binutils
 and private executable scratch space, not KVM, a firmware map, MMIO,
 raw storage, an EFI call, a reboot or a change to the boot menu. It is
 not a generic eligibility checker: unexpected reference state is an error.
+The reference XPS reported `embedded_cpuid_passed: 16` and
+`external_cpuid_refused: 16`. Both results concern CPU predicates only.
+The former is not an observation of firmware entry, memory reservation,
+keyboard, panel or interrupt support. The latter pertains to the external
+test transport, not the self-contained RAM console.
 
 The **separate reference-machine mode**, `python3 -B scripts/xps/check.py`
 with no flag, additionally collects private Linux observations, runs KVM
@@ -263,13 +268,15 @@ In particular:
   assembly inventory and hashes of all four outputs, then the complete
   shared object before loading it. The reference toolchain, these reviewed
   hashes and the correctness of the observations remain trusted.
-* **Test-loader exclusion.** The integer predicate for the CPUID tests in
+* **External transport exclusion.** The integer predicate for the external CPUID tests in
   the pinned [test entry](../scripts/kernel/EfiEntry.form) is compared with
   an independent reference on a synthetic passing case and its 192
   one-bit neighbors. Synthetic inputs never authorize vector operations.
   The diagnostic carries ECX from leaf 1 into the vendor query, as the
-  loader does, and repeats each sample while pinned. Measurements of later
-  leaves do not mean the real loader advanced past the signature check.
+  loader does, and repeats each sample while pinned. Both carriers require
+  RDRAND, the extended features leaf, NX and SYSCALL. The entry records
+  the vendor match separately. [Carrier selection](../scripts/kernel/EfiStation.form)
+  requires that match only for the fixed-length external transport.
   For each sampled leaf `0x40000000`, [xeVeto](../scripts/kernel/XpsVeto.form)
   uses a differing EBX, ECX or EDX bit to rule out the equal path in the
   [checked plan](../scripts/kernel/XpsQueryPlan.form) for any remaining

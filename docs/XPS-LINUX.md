@@ -1,26 +1,29 @@
 # Can Form boot Arch userspace on this XPS?
 
 **Not a drop-in replacement. Keep the installed kernel and recovery path.**
-This is a differential boot test, not an installer. It is separate from the
+For interactive use, try [Niri in KVM](NIRI-DESKTOP.md) or the separate
+[diskless EFI Arch console](XPS-ARCH.md). This page describes the
+external-media differential boot test. It is separate from the
 [returning scanner](XPS-UEFI.md), the [UEFI workbench](XPS-WORKBENCH.md)
 and the standalone [Form Native](XPS-NATIVE.md) kernel.
 
 ## Why a successful comparison still rules out installation
 
-There is a direct boot blocker before any userspace test matters.
-[EfiEntry.form](../scripts/kernel/EfiEntry.form) requires RDRAND and
-checks CPUID leaf `0x40000000` for `TCGTCGTCGTCG`. Otherwise it returns
-`EFI_UNSUPPORTED`. On the reference Dell XPS 14 DA14260, user-mode CPUID
-on all 16 logical CPUs reported RDRAND, NX and SYSCALL but **not** that
-TCG identity. This is an observed precondition failure, not a physical
-boot attempt. Do not remove the check: it protects a test-only handoff.
+[EfiEntry.form](../scripts/kernel/EfiEntry.form) checks RDRAND, NX and
+SYSCALL and records the exact `TCGTCGTCGTCG` match on CPUID leaf
+`0x40000000`. [Carrier selection](../scripts/kernel/EfiStation.form)
+still requires that identity for **every external transport**, including
+the initrd and disk cases below. Only the separately bounded embedded
+image can proceed without it. That image supplies both the supervisor
+and the Arch files in RAM. It has no disk fallback or persistent volume.
 
 To check just the reference hardware without running a VM or an EFI image,
 use `python3 -B scripts/xps/hardware.py` from a trusted checkout. The
 [diagnostic](XPS-UEFI.md) requires the reference CPU and PCI topology and
 access to all 16 logical CPUs. It pins only its own thread temporarily.
-On this XPS it checked a signature mismatch in Form on **each of 16**
-processors, alongside the positive feature checks. A zero process exit
+On the Dell XPS 14 DA14260 **all 16** logical processors satisfied the
+embedded CPUID predicate, and the diagnostic checked a signature mismatch
+in Form on **each of 16** for external media. A zero process exit
 means the observations and expected refusals checked out; the JSON still
 reports `drop_in: false` and `physical_boot: false`.
 
@@ -45,6 +48,7 @@ results and writes the ordered records. It is a test, not part of the proof.
 | --- | --- | --- |
 | CoreMap, CorePark, CoreWake, CoreSuspend | Parse LAPIC and x2APIC IDs; coordinate up to 64 CPUs; arm, cancel or resume against a private ACPI wake record | Trusted ACPI tables, CPU topology, acknowledgements, device drain, actual sleep entry and wake |
 | NvmIdentify, NvmIo, NvmAdmin, NvmDoor | NVMe 1.4 Identify, feature and queue commands, 64-bit LBA and one/two-page data transfers, 64-entry SQ/CQ pairs, phase wrap and doorbell calculation | Exclusive ownership, controller enable and reset, coherent DMA, register access, ordering and fault recovery |
+| Dmar, Vtd | [Select a segment-zero DRHD and stage five pages of legacy VT-d tables](XPS-DMA.md) for seven exclusive NVMe buffer pages | Verified topology and ownership, device quiescence, installation, invalidation, fault handling and revocation. No live translation is enabled. |
 | PadBus, PadHid, PadReport, PadRequest, PadMotion, PadSession | [Session](../scripts/xps/PadSession.md) from descriptor request through reset, report layout, interrupt reads and cursor deltas on EFI or [LPSS](../scripts/xps/PadBus.md) | Slave and register discovery, bus ownership, transport, timing, IRQ, mode selection and a matching device |
 | IntelBlt, IntelCopy, IntelQueue, IntelBand | Linear XRGB8888 clear or copy batch plus Xe execution and synchronization records | Certified engine and memory, queue, submission, fences and scanout |
 | WlanData, WlanBuffer, WlanRx, WlanDeliver | Data-frame conversion, UEFI network buffer accounting and an Intel AX210 receive path for one ordinary unicast frame | Firmware, transport, association, security, duplicate filtering and radio. Ethernet-like services alone do not imply Wi-Fi. |
@@ -76,16 +80,16 @@ The following compositions run on memory supplied by the test caller:
   associated link and an immutable receive buffer with trailers removed.
   No firmware or radio was loaded or used.
 
-The 69 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 78 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects; 28
+results. The Form plans bind the implemented branches and effects. The 33
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 2,316 linked propositions over 35,812 bytes,
-separate from the 2,519 work rows. The caller verifies those bytes again
+machine checker discharges 2,557 linked propositions over 39,518 bytes,
+separate from the 2,772 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
-module while retaining the approved plans, and change the first instruction
-of the linked image independently. Only the specific proof failures count.
+module while retaining the approved plans, challenge five DMA laws and
+alter the linked image independently. Only the specific proof failures count.
 
 ## Desktop processes in both guests
 
@@ -171,11 +175,11 @@ of refusal. All four boots use TCG, not KVM.
 The separate `uefi_workbench` checks boot a returning EFI application on
 one or four vCPUs without requiring the TCG CPUID signature. The
 `firmware` case runs its ACPI, CPU roster, display band, NVMe packet and
-GPT controls on both kernels. The supervisor identity guard is unchanged.
+GPT controls on both kernels. The external supervisor guard still applies.
 
-The `handoff` case runs 16 memory-only controls on both kernels. The
+The `handoff` case runs 17 memory-only controls on both kernels. The
 separate `uefi_native` tests check preboot cancellation and the RAM
-console after ExitBootServices, including direct NVMe reads, HDA output
+console after ExitBootServices, including PS/2 pointer input, direct NVMe reads, HDA output
 to a file-only audio backend, and hardware refusals. That kernel has no
 Linux ABI. Its device results do not grant the supervisor access to
 physical storage or audio.
@@ -971,7 +975,8 @@ returns `EFI_UNSUPPORTED`. After an unsuccessful exit attempt, a failure
 on retry stops the handoff. The checks do not evaluate AML, route physical
 interrupts, park extra processors or establish that a device really works.
 
-With the Linux EFI initrd vendor path present, the loader uses UEFI 2.11
+On the external transport with the Linux EFI initrd vendor path present,
+the loader uses UEFI 2.11
 LoadFile2 before ExitBootServices. It checks the returned path, status and
 exact length. After exit it compares the archive with the SHA-256 digest in
 the same boot package before handoff. This binds the fixture, not the
