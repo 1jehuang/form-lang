@@ -46,6 +46,33 @@ def prompt(image: bytes) -> dict:
     return _check(image, ('tty> ',))
 
 
+def _scanline(line, dy):
+    expected = bytearray(640 * 3)  # spaces and glyph margins stay black
+    if 1 <= dy <= 14:
+        for column, char in enumerate(line):
+            bits = _FONT[7 * (ord(char) - 32) + (dy - 1) // 2] - 48
+            for x in range(1, 6):
+                if bits & (32 >> x):
+                    p = 3 * (8 * column + x)
+                    expected[p:p + 3] = b'\xff' * 3
+    return expected
+
+
+def prefix(image, row, text):
+    """Only for synchronizing with external, version-dependent editor dialogs."""
+    if (not 0 <= row < 25 or not 0 < len(text) <= 80 or
+            not all(' ' <= c <= '~' for c in text)):
+        raise ValueError('invalid text prefix')
+    width, height = geometry(image)
+    base = len(image) - (height - 48 - row*16) * width * 3
+    n = len(text)*24
+    for dy in range(16):
+        start = base + dy*width*3
+        if image[start:start+n] != _scanline(text, dy)[:n]:
+            return False
+    return True
+
+
 def _check(image, lines):
     if hashlib.sha256(_FONT).hexdigest() != _FONT_SHA256:
         raise ValueError('terminal font reference changed')
@@ -54,14 +81,7 @@ def _check(image, lines):
     digest = hashlib.sha256()
     for y in range(400):
         line, dy = divmod(y, 16)
-        expected = bytearray(640 * 3)  # spaces and glyph margins stay black
-        if line < len(lines) and 1 <= dy <= 14:
-            for column, char in enumerate(lines[line]):
-                bits = _FONT[7 * (ord(char) - 32) + (dy - 1) // 2] - 48
-                for x in range(1, 6):
-                    if bits & (32 >> x):
-                        p = 3 * (8 * column + x)
-                        expected[p:p + 3] = b'\xff' * 3
+        expected = _scanline(lines[line] if line < len(lines) else '', dy)
         start = raster + (48 + y) * width * 3
         row = image[start:start + len(expected)]
         if row != expected:

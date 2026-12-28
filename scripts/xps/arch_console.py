@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Boot a self-contained Form + Arch RAM console on a private, read-only guest medium.
+
+No disk arguments, host share, boot entry, external network or EFI variables.
+By default check the complete handoff. --run presents this same VM in a window.
+"""
+import argparse
+from contextlib import contextmanager
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import time
+
+if __package__:
+    from . import arch_userspace, console_io, efi_kernel as efi, firmware_boot, guest_build
+    from . import fb_foot, linux_control, native_boot, text_screen
+else:
+    import arch_userspace, console_io, efi_kernel as efi, firmware_boot, guest_build
+    import fb_foot, linux_control, native_boot, text_screen
+
+
+WARNING = b'Form Arch RAM. No save. R then Enter to leave EFI. Esc cancels.'
+BANNER = 'Form Kernel / Arch Linux   |   RAM only, no network or disk'
+HELP = 'Try desk, nano note, form --check /demo.form or exit. Files disappear on exit.'
+PROMPT = 'form> '
+INIT = br'''#!/usr/bin/bash
+export PATH=/usr/bin:/bin LC_ALL=C TERM=linux INPUTRC=/dev/null HOME=/tmp
+export HISTFILE=/dev/null EDITOR=nano SHELL=/usr/bin/bash
+exec 0<>/dev/tty1 1<>/dev/tty0 2>&1 || exit 1
+[[ -t 0 && -t 1 ]] || exit 1
+cd /tmp || exit 1
+printf '\033[2J\033[H%s\n%s\n' 'BEGIN_BANNER' 'BEGIN_HELP'
+/usr/bin/script -qe /dev/null -- /usr/bin/bash --noprofile --rcfile /etc/console.rc -i
+printf '\033[2J\033[HSession ended. RAM files discarded on reset.\n'
+exit 0
+'''.replace(b'BEGIN_BANNER', BANNER.encode()).replace(b'BEGIN_HELP', HELP.encode())
+DEMO = b'''registers x result
+result = x + x
+
+theorem doubled : out1 = in0 + in0 by affine
+'''
+
+
+def system(root, work):
+    """Only public package-owned dependencies, fixed userland and the checked Form binary."""
+    tools = 'bash script ls cat uname sleep mkdir id head tail wc date grep sed sort rm cp mv'
+    files = arch_userspace._files(tuple('/usr/bin/' + name for name in tools.split()))
+    for additions in (arch_userspace.nano_tools(), fb_foot.files(work)):
+        efi.require(all(files[name] == additions[name] for name in files.keys() & additions.keys()),
+                    'different versions of a shared userland dependency')
+        files.update(additions)
+    compiler = (root / 'form').read_bytes()
+    efi.require(efi.digest(compiler) == efi._inputs(root)[1], 'Form changed while packaging')
+    files.update({'/usr/bin/form': compiler, '/bin/sh': linux_control.Link('/usr/bin/bash'),
+                  '/sbin/init': INIT, '/demo.form': DEMO,
+                  '/etc/console.rc': ("PS1='" + PROMPT + "'\n").encode()})
+    return linux_control._member(files, console=False, direct=True)[0]
+
+
+def bundle(console, archive):
+    """Disjoint from the fixed-length guest transport. Bind both objects as staged."""
+    efi.require(type(console) is bytes and len(console) == efi.LOW_BYTES, 'bad supervisor size')
+    efi.require(type(archive) is bytes and 110 <= len(archive) <= 64 << 20 and
+                archive.startswith(b'070701'), 'expected one plain system tree')
+    prefix = struct.pack('<QQ', len(archive), 16 + len(console) + 72 + len(archive))
+    return (prefix + console + sha256(archive).digest() + bytes(8) +
+            sha256(console).digest() + archive)
+
+
+def application(pkg, work):
+    """Consume one *complete* checked build. Never accept a replacement ELF path."""
+    root = pkg.parents[1]
+    inputs = efi._inputs(root)
+    proof, link, image = (work / f for f in ('console', 'firmware', 'image'))
+    for d in (proof, link, image):
+        d.mkdir()
+    original = efi.supervisor(pkg)
+    console = console_io.bind(root, proof, original)
+    text, asm = efi.loader(root, link)
+    payload = bundle(console, system(root, work))
+    pe = efi._coff(image, asm, payload)
+    efi.check_pe(pe, text, payload)
+    efi.require(efi._inputs(root) == inputs and efi.supervisor(pkg) == original,
+                'supervisor or evidence changed during firmware link')
+    return pe
+
+
+def qemu(*, accelerated=False, keyboard=True, iommu=False):
+    if any(type(x) is not bool for x in (accelerated, keyboard, iommu)):
+        raise ValueError('unsupported machine')
+    argv = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
+            '-machine', 'q35' if keyboard else 'q35,i8042=off',
+            '-accel', 'kvm' if accelerated else 'tcg,thread=single',
+            '-cpu', 'host' if accelerated else 'max,tcg-cpuid=off',
+            '-m', '512', '-smp', '1', '-bios', firmware_boot.OVMF,
+            '-nic', 'none', '-display', 'none', '-device', 'VGA',
+            '-qmp', 'stdio', '-serial', 'file:boot.txt', '-debugcon', 'file:debug.bin',
+            '-drive', 'file=probe.fat,format=raw,if=none,id=probe,readonly=on',
+            '-device', 'virtio-blk-pci,drive=probe,bootindex=1']
+    if not keyboard:
+        argv.extend(['-device', 'qemu-xhci,id=usb', '-device', 'usb-kbd,bus=usb.0'])
+    if iommu:
+        argv.extend(['-device', 'intel-iommu'])
+    return argv
+
+
+@contextmanager
+def guest(work, image, *, paused=False, **options):
+    """Private stdio QMP, read-only FAT and no host bindings. No fallback on failure."""
+    argv = qemu(**options)
+    if paused:
+        argv.append('-S')  # The user starts the VM, not a keyboard macro.
+    work.mkdir(mode=0o700)
+    (work / 'Probe.efi').write_bytes(image)
+    firmware_boot.media(work, image)
+    media = work / 'probe.fat'
+    before = sha256(media.read_bytes()).digest()
+    env = dict(LC_ALL='C', PATH='/usr/bin:/bin', HOME=str(work), TMPDIR=str(work))
+    # Use an anonymous RAM file, not a stream of multi-megabyte disk writes.
+    with os.fdopen(os.memfd_create('form-display'), 'rb') as screen, \
+            (work / 'qemu.log').open('xb') as err, subprocess.Popen(
+                argv, cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=err, pass_fds=(screen.fileno(),)) as child:
+        try:
+            monitor = native_boot.Monitor(child, work)
+            monitor.screen_fd = screen.fileno()
+            yield monitor
+            monitor.limit = time.monotonic() + 5
+            monitor.cmd('quit')
+            efi.require(child.wait(5) == 0, 'guest exited unexpectedly')
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                try:
+                    child.wait(3)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait()
+    efi.require(sha256(media.read_bytes()).digest() == before, 'read-only medium changed')
+    efi.require((work / 'debug.bin').stat().st_size == 0, 'unexpected monitor output')
+
+
+def frame(monitor):
+    fd = monitor.screen_fd
+    os.ftruncate(fd, 0)
+    monitor.cmd('screendump', filename=f'/proc/self/fd/{fd}')
+    size = os.fstat(fd).st_size
+    efi.require(0 < size <= 28 << 20, 'unexpected display size')
+    data = os.pread(fd, size, 0)
+    text_screen.geometry(data)
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run', action='store_true', help='use the guest interactively (requires GTK3 and KVM)')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='form-arch-', dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
+        work = Path(directory).resolve()
+        pkg = guest_build.kernel_build(work)
+        image = application(pkg, work)
+        if args.run:
+            if __package__:
+                from .arch_window import show
+            else:
+                from arch_window import show
+            with guest(work / 'live', image, accelerated=True, paused=True) as monitor:
+                show(monitor)
+        else:
+            if __package__:
+                from .test_arch_console import exercise
+            else:
+                from test_arch_console import exercise
+            print(json.dumps(exercise(work, image), sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()

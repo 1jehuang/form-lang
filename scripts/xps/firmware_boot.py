@@ -52,7 +52,8 @@ def disk(block, fault):
 def media(d, image):
     """Create only a fresh regular FAT file, never an ESP or NVRAM entry."""
     with (d / 'probe.fat').open('xb') as f:
-        f.truncate(32 << 20)
+        # Round up only for the self-contained Arch system with its userland.
+        f.truncate((32 if len(image) <= 30 << 20 else 80) << 20)
     run(d, 'mformat', '-i', 'probe.fat', '-v', 'FORMPROBE', '::')
     run(d, 'mmd', '-i', 'probe.fat', '::/EFI', '::/EFI/BOOT')
     fallback = '::/EFI/BOOT/BOOTX64.EFI'
