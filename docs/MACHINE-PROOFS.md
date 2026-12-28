@@ -2147,7 +2147,14 @@ binder checks actual terms, including its own law applications, before
 publication. This does **not** bootstrap trust from nothing. The
 seed that compiles and checks the binder, extraction of continuation
 plans, machine-code generation and host tools are still trust roots.
-The profile has one external trust entry, `trust bindIO 4`.
+The profile has one external assumption:
+
+```text
+trust bindIO 4 assume ArchReady ArchAll ArchAll ArchAny ArchAny
+```
+
+It permits reads and writes anywhere in caller-visible data and constrains
+neither the return nor the failure word. It imposes no runtime checks.
 [BindHost](../scripts/kernel/machine/BindHost.form) supplies the handwritten
 `_start` and syscall wrapper. `test_binder_trust_boundary` checks the trust
 list and that no other linked binder module contains `machine` directives.

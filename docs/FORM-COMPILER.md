@@ -315,6 +315,14 @@ calls it. This applies to checking, frame export, assembly and reporting.
 in one invocation. [`--model`](FORM-HOST.md#system-work) exposes the assembly
 bytes before the ledger, not a proof of external assembly or linking.
 
+Verified v2 replay checks each raw entry against the machine catalog and
+type-checks its five [contract predicates](FORM-LANGUAGE.md#external-contracts-v2) in the defining
+module. This checks the assumption's form, not the raw code's behavior.
+For each trusted entry in the whole profile, `--check`, `--proof-frame`,
+`--assembly` and `--assembly-set` print `assume NAME ARITY PRE READ WRITE RETURN FAIL`
+to stdout. `--model` sends these notices to stderr to preserve framed stdout.
+`--cost` still checks the contracts but prints only the work ledger.
+
 Each row contributes its local instructions plus its callee (if any)
 and one successor, or no successor at return. Postorder evaluation shares
 suffixes, not visits. Alternatives take the smaller lower and larger upper

@@ -411,7 +411,7 @@ checks its contributions against the shared table. The builder checks every root
   own templates (`ArchLocal_NAME`). For example, `-----/r----` lets a wrapper
   call `readSlot` but not load directly. `ArchProc_NAME` still checks the total.
   The production kernel profile requires both masks for every regular procedure.
-* `trust NAME ARITY` requires an actual `machine fk_<arity>_<name>:` entry
+* In v1 only, `trust NAME ARITY` requires an actual `machine fk_<arity>_<name>:` entry
   and a closure hash. Raw entries require explicit trust and count as `rwadm`.
   All raw instructions in that source remain trusted, not just the labels.
 * `law NAME : TYPE` generates `theorem ArchLaw_NAME : (TYPE) by term NAME`.
@@ -439,6 +439,50 @@ apply to the entire profile, even modules unused by the root being checked:
 * Never mix `trust` and `proc` in one module, in either order. A module with
   trusted entries must still require at least one `law`. Its raw primitives
   carry all five effects. A law about layout does not verify their code.
+
+#### External contracts (v2)
+
+Bare `trust NAME ARITY` is rejected. Write:
+
+```text
+trust NAME ARITY assume PRE READ WRITE RETURN FAIL
+```
+
+Each field names a predicate in the defining module. Prefix a name with `@`
+to pass **all** entry arguments in order as `ArchWord`s first (positive
+arity only). For example, `@StoredWord` takes `dst word count` in that order.
+`ArchMemory` maps `ArchWord` addresses to `ArchWord` values in caller-visible
+data, not the private ABI stack, registers or device state. The remaining
+predicate types and builtins are:
+
+* `PRE`: `ArchPre`, on initial memory. `ArchReady` always holds.
+* `READ`, `WRITE`: `ArchRegion`, on initial memory and address. `ArchNone`
+  permits no addresses and `ArchAll` permits every address.
+* `RETURN`, `FAIL`: separate `ArchPost` predicates on initial memory, final
+  memory and outcome word. `ArchAny` imposes no condition and `ArchNever`
+  rules out that outcome under the assumption.
+
+After the entry arguments, `ArchReturn_NAME` and `ArchFail_NAME` each give
+an `ArchOutcome` on the two memories, actual read and write sets, and word.
+`ArchAllows` requires the precondition, containment of both sets in their
+regions, unchanged data outside actual writes and the corresponding postcondition.
+Given such an outcome and evidence that an address lies outside `WRITE`,
+`ArchFrame` proves `ArchSameAt` there. For example, the
+[kernel profile](../scripts/kernel/Architecture.form) uses:
+
+```text
+trust kClock 0 assume ArchReady ArchNone ArchNone ArchAny ArchAny
+law clockFrame : PreservesData ArchReturn_kClock
+```
+
+[clockFrame](../scripts/kernel/EntryContract.form) proves that **if** the
+return satisfies this contract, every data address is unchanged. It neither
+proves the raw implementation satisfies the contract nor enforces it at runtime.
+An outcome relation does not guarantee that a call terminates.
+This prelude is local to v2 machine modules. Ordinary Form imports, invariant
+`external` transitions and the v1 `--unverified` example above are unchanged.
+
+#### Ordinary procedure models
 
 Form generates the comparison from the **implementation it is compiling**.
 For each ordinary procedure it compares the entry and cut bodies with the

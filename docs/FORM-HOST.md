@@ -71,10 +71,12 @@ measurement, not an audit duration, a speed guarantee or a proof of equivalence.
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
 
 ```text
-Form 0.7.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+Form 0.8.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-Form 0.7.0 adds `--model`, `--assembly-set` and mandatory v2 peer checks.
+Form 0.8.0 requires [explicit external contracts](FORM-LANGUAGE.md#external-contracts-v2)
+for raw entries in `architecture 2`. It keeps 0.7.0's `--model`,
+`--assembly-set` and mandatory v2 peer checks.
 The checkout accepts [bounded program contracts](FORM-LANGUAGE.md#set-one-budget-for-different-paths)
 and reports the file, line and declaration for errors in ordinary source,
 including imports. It retains 0.6.0's [cross-procedure work reports](#system-work)
@@ -82,12 +84,25 @@ and [checked kernel work bounds](MACHINE-PROOFS.md#linked-work-evidence).
 The version identifies the development kit, not a certification of the
 kernel, host or real hardware. Pin the compiler independently.
 
-Use the compiler and `bootstrap/` from one revision. The 0.6.0 executable
-can rebuild this host directly with `--rebuild OUT --reference form`
-in this checkout. The combined self-host bundle has room for 589,824 cells,
-up from 524,288 in 0.5.0. To start with 0.5.0 rather than
-[cold sources](FORM-COLD.md), first rebuild at `b9bfcfdf`, then use that
-intermediate to rebuild 0.6.0, then rebuild 0.7.0 as above. The intermediate is a bootstrap step only.
+Use the compiler and `bootstrap/` from one revision. For a clean start use
+[cold sources](FORM-COLD.md). The combined self-host bundle limit grew from
+589,824 to 598,016 cells without changing user limits. The published 0.7.0
+compiler also reads only 32,999 resource bytes, too few for this checkout.
+To start from that trusted tag instead, update only the two transport
+modules in a temporary copy and use the resulting intermediate for one
+rebuild. Compare the result to the reviewed checkout before use:
+
+```sh
+set -eu
+d=$(mktemp -d)
+git archive v0.7.0 form bootstrap | tar -xf - -C "$d"
+cp bootstrap/linux.form bootstrap/rebuild.form "$d/bootstrap/"
+(cd "$d" && ./form --rebuild ./intermediate)
+"$d/intermediate" --rebuild "$d/current" --reference form
+cmp "$d/current" form
+```
+
+From 0.5.0, first rebuild at `b9bfcfdf`, then rebuild 0.6.0 and 0.7.0 in order.
 
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
@@ -96,7 +111,7 @@ compatible fixes. Never replace released bytes.
 From a trusted, clean checkout of the reviewed commit, run
 `scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
 parent for the destination. Only after two archives match does it retain
-`form-0.7.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`form-0.8.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
 `sha256sum -c SHA256SUMS` checks integrity, not authenticity.
 
 ## Choose an output
@@ -144,7 +159,11 @@ are an exception to ordinary admission.
 
 Version 2 requires both effect bounds plus a `flow` or
 `result` model for every regular procedure. Put raw interfaces in separate
-modules with explicit `trust` declarations and required laws.
+modules with explicit `trust NAME ARITY assume PRE READ WRITE RETURN FAIL`
+declarations and required laws. On success the checker lists the assumptions
+of the whole profile separately from proved terms. `--model` sends them to
+stderr and `--cost` prints only the work ledger. A checked assumption is not
+proof that the raw instructions implement it.
 
 Use `--reference FILE` on ordinary builds for the same whole-file check.
 A successful build **can replace an output**. For fresh-only exports and

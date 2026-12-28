@@ -17,7 +17,7 @@ bare-metal RV64 ELF respectively.
 
 ## What Form accepts
 
-Form 0.7.0 checks declaration-only libraries as before. `--check` still
+Form 0.8.0 checks declaration-only libraries as before. `--check` still
 requires a declaration. For executable input, ordinary modes (including
 `--check`) require one of these links by default:
 
@@ -140,9 +140,9 @@ ISA charges, not processor cycles. The work report is not itself a proof.
 
 ## Language version and release
 
-Beside `form-0.7.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
+Beside `form-0.8.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
-`./form --version` reports Form 0.7.0. Version 0.5.0 introduced indexed Church
+`./form --version` reports Form 0.8.0. Version 0.5.0 introduced indexed Church
 data, result-driven inference and scoped `assumption` to the proof language.
 The explicit third-argument memory base for x86-64 leaves is also available:
 
@@ -288,6 +288,17 @@ ordered pin for `--cost` and `--model`. To emit the whole set at once, run
 `./form --assembly-set --architecture "$pin" A.form out` with that explicit
 pin and a fresh empty directory `out`. This checks the set before emitting
 one assembly file per module and reports the work for the set.
+
+Ordinary Form imports do not need a trust declaration. In version 2 each
+catalogued raw entry needs its own `trust NAME ARITY assume PRE READ WRITE RETURN FAIL`
+row in a separate machine module with at least one law. Bare `trust` is
+rejected. For example, `trust kClock 0 assume ArchReady ArchNone ArchNone ArchAny ArchAny`
+requires no precondition, permits no reads or writes of caller-visible data
+and puts no restriction on either the return or failure word. `ArchAll`
+allows all addresses and `ArchNever` rules out an outcome. Use `@Name`
+to pass all entry arguments to a predicate first, for positive arity.
+These are explicit assumptions, not proofs of the instructions or of
+termination. `--check` lists them as `assume` lines, not `checked` terms.
 
 A row's `call=` names the callee, not a second flat fee. `repeat=2:next`
 means `k` counts selections of row 2's fallthrough edge. For `symbolic`, no

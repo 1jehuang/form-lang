@@ -63,6 +63,13 @@ instructions depending on [register placement](docs/FORM-HOST.md#sysv-leaf-objec
 
 ### State what you still trust
 
+In this checkout, ordinary Form dependencies work as before. A checked
+system rejects a raw entry without an [explicit contract](docs/FORM-LANGUAGE.md#external-contracts-v2).
+For example, if a memory cell holds `10` and the kernel clock returns under
+its no-write contract, [Form proves](scripts/kernel/EntryContract.form) that
+the cell still holds `10`. The clock following that contract remains a
+reported assumption, not a proof about the hardware.
+
 The [snapshot model](docs/FORM-MATH.md#snapshot-cost) charges nothing for testing a condition. On a real processor, checking whether the registers are ready might cost more than the two instructions you save. That’s why the [assumptions travel with the proof](docs/FORM-MATH.md#transfer-a-cost-claim). A safety guarantee shouldn’t depend on a timing estimate.
 
 ## What's supported
