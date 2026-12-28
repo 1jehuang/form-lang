@@ -78,19 +78,19 @@ echo 'Build and run: /probe.form'
 result="Foot PTY: $((6 * 7 - $1))"
 printf '\n%s\n\033]2;%s\007' "$result" "$result"
 '''
-TRIAL = r'''set -eu
+START = r'''set -eu
 umask 077
 mkdir "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
 mkdir -m 1777 /tmp/.X11-unix
 cleanup() {
     set +e
-    for pid in ${bar:-} ${client:-} ${wm:-} "$x"; do kill "$pid"; wait "$pid"; done
+    for pid in ${probe:-} ${bar:-} ${client:-} ${wm:-} "$x"; do kill "$pid"; wait "$pid"; done
     for f in /tmp/joberr /tmp/bar.log /tmp/niri.log; do
         if [[ -f $f ]]; then cat "$f" >&2; fi
     done
 }
 Xvfb -displayfd 3 -auth /auth -nolisten tcp -screen 0 1280x800x24 -fp built-ins \
-    -noreset -extension XTEST 3>/tmp/display >&2 & x=$!
+    -noreset "${xtest:--extension}" XTEST 3>/tmp/display >&2 & x=$!
 trap cleanup EXIT
 for ((i=0; i<300; i++)); do
     kill -0 "$x"
@@ -120,11 +120,28 @@ for s in "$XDG_RUNTIME_DIR"/wayland-*; do
 done
 # An empty workspace does not exercise a client or the one-window label.
 niri msg action focus-workspace one
+start_foot() {
+    LC_ALL=C.UTF-8 XCOMPOSEFILE=/empty TMPDIR=/tmp \
+        foot -c /empty -o 'font=Liberation Mono:size=14' -o workers=1 -o tweak.max-shm-pool-size-mb=0 \
+        -o csd.preferred=none "$@" >&2 & client=$!
+}
+start_bar() {
+    GDK_BACKEND=wayland GSETTINGS_BACKEND=memory waybar -c /bar.json -s /bar.css >/tmp/bar.log 2>&1 & bar=$!
+}
+'''
+QUIT = r'''# Quit may close the IPC connection before the acknowledgement.
+if ! niri msg action quit --skip-confirmation 2>/tmp/quit; then
+    [[ $(</tmp/quit) == *'EOF while parsing a value at line 1 column 0'* ]] || exit 46
+fi
+wait "$wm"
+wm=
+[[ $(</tmp/niri.log) == *'quitting as requested'* ]] || exit 47
+kill -0 "$x"
+'''
+TRIAL = START + r'''
 delta=0
 if [[ ${1:-} == stale ]]; then delta=1; fi
-LC_ALL=C.UTF-8 XCOMPOSEFILE=/empty TMPDIR=/tmp \
-    foot -c /empty -o 'font=Liberation Mono:size=14' -o workers=1 -o tweak.max-shm-pool-size-mb=0 \
-    -o csd.preferred=none --hold /usr/bin/bash /terminal "$delta" >&2 & client=$!
+start_foot --hold /usr/bin/bash /terminal "$delta"
 for ((i=0; i<300; i++)); do
     kill -0 "$client" "$wm"
     if [[ -s /tmp/term-status ]] && read -r status </tmp/term-status; then
@@ -137,9 +154,8 @@ done
 ((i < 300)) || exit 51
 [[ $window == *'"title":"Foot PTY: 42"'* ]] || exit 52
 
-export GDK_BACKEND=wayland GSETTINGS_BACKEND=memory
 if [[ ${1:-} == frozen ]]; then export FREEZE=1; fi
-waybar -c /bar.json -s /bar.css >/tmp/bar.log 2>&1 & bar=$!
+start_bar
 # Wait for both the actual helper's JSON and a stable painted label.
 # The small rectangle excludes the animated glyph to the right of "one".
 capture() {
@@ -175,16 +191,7 @@ capture '>one</span>' back || exit 56
 kill "$bar" "$client"
 wait "$bar" || :; wait "$client" || :
 bar= client=
-# Quit may close the IPC connection before the acknowledgement.
-if ! niri msg action quit --skip-confirmation 2>/tmp/quit; then
-    [[ $(</tmp/quit) == *'EOF while parsing a value at line 1 column 0'* ]] || exit 46
-fi
-wait "$wm"
-wm=
-[[ $(</tmp/niri.log) == *'quitting as requested'* ]] || exit 47
-kill -0 "$x"
-cat /tmp/desktop.png
-'''
+''' + QUIT + 'cat /tmp/desktop.png\n'
 
 
 def public(path):
@@ -196,7 +203,7 @@ def public(path):
     return p
 
 
-def stage(root):
+def stage_session(root, *, tools=(), libs=(), assets=()):
     agent.stage_bundle(root)
     for d in ('var/lib/xkb', 'dev', 'proc'):
         (root / d).mkdir(parents=True)
@@ -223,11 +230,13 @@ def stage(root):
                                      '<cachedir>/tmp/cache</cachedir></fontconfig>')
     for asset in ASSETS:
         copy(XKB / asset)
+    for asset in assets:
+        copy(Path(asset))
     copy(Path('/usr/share/glvnd/egl_vendor.d/50_mesa.json'))
-    tools = 'mkdir sleep Xvfb xkbcomp niri foot waybar grim sha256sum'.split()
+    tools = 'mkdir sleep Xvfb xkbcomp niri foot waybar'.split() + list(tools)
     libs = '''jstack/waybar/niri-workspaces libEGL.so.1 libEGL_mesa.so.0 libGLX_mesa.so.0 libGL.so.1 dri/swrast_dri.so
               libX11.so.6 libX11-xcb.so.1 libXi.so.6 libXcursor.so.1 libXrandr.so.2
-              libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-server.so.0'''.split()
+              libxkbcommon.so.0 libxkbcommon-x11.so.0 libwayland-server.so.0'''.split() + list(libs)
     for path in ([Path('/usr/bin') / t for t in tools] + [Path('/usr/lib') / l for l in libs]):
         copy(path)
         deps = subprocess.check_output(['ldd', public(path)], env=boot.ENV, text=True, timeout=10)
@@ -244,14 +253,18 @@ def stage(root):
             copy(Path('/usr/lib') / lib.name if lib.parent in (Path('/lib'), Path('/lib64'), Path('/usr/lib64')) else lib)
     (root / 'auth').write_bytes(b'\xff\xff\0\0\0\0\0\x12MIT-MAGIC-COOKIE-1\0\x10' + secrets.token_bytes(16))
     (root / 'auth').chmod(0o600)
+    (root / 'init').write_text(INIT)
+    (root / 'init').chmod(0o755)
+
+
+def stage(root):
+    stage_session(root, tools=('grim', 'sha256sum'))
     job = agent.test_machine.FormApplications.TOOL_JOB
     (root / 'tool').write_text(job)
     (root / 'older').write_text(job.replace(' --no-serverless', ''))
     (root / 'trial.kdl').write_text(KDL)
     (root / 'terminal').write_text(TERMINAL)
     (root / 'trial').write_text(TRIAL)
-    (root / 'init').write_text(INIT)
-    (root / 'init').chmod(0o755)
 
 
 def native(root, *args):
