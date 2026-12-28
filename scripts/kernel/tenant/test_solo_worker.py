@@ -8,6 +8,7 @@ from contextlib import contextmanager, suppress
 import hashlib
 import os
 from pathlib import Path
+import resource
 import select
 import signal
 import subprocess
@@ -84,6 +85,18 @@ def controls(top, launcher, cli, volume):
     refused(top, cmd, 'indirect staging record')
     assert pending.is_symlink()
     pending.unlink()
+    pending.touch(mode=0o600)
+    pending.chmod(0o644)
+    refused(top, cmd, 'readable staging record')
+    pending.chmod(0o600)
+    duplicate = top / 'other-name'
+    duplicate.hardlink_to(pending)
+    refused(top, cmd, 'shared staging record')
+    duplicate.unlink()
+    os.truncate(pending, 67108889)
+    refused(top, cmd, 'oversized staging record')
+    assert pending.stat().st_size == 67108889
+    pending.unlink()
     refused(top, cmd, 'non-pipe input', stdin=subprocess.DEVNULL)
     refused(top, cmd, 'non-pipe output', stdout=subprocess.DEVNULL)
     rd, wr = os.pipe()
@@ -105,6 +118,11 @@ def machine(proc):
         state = dict(field.split(':', 1) for field in fields)
         assert state['NoNewPrivs'].strip() == '1', 'privilege gain not disabled'
         assert state['Seccomp'].strip() == '2', 'missing seccomp filter'
+        for kind, ceiling in ((resource.RLIMIT_CORE, 0), (resource.RLIMIT_CPU, 3600),
+                              (resource.RLIMIT_AS, 3 << 30), (resource.RLIMIT_NOFILE, 128),
+                              (resource.RLIMIT_FSIZE, 67108888)):
+            soft, hard = resource.prlimit(pid, kind)
+            assert 0 <= soft <= hard <= ceiling, (kind, soft, hard)
     return tree
 
 

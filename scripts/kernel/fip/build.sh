@@ -117,7 +117,7 @@ if $os; then
     [[ $(cd "$work" && sha256sum -- adapter) == 'c213d420c87fbf3e8857a8d9b6a257bc66194a09722275c6cb94fadfdf666936  adapter' ]] ||
         fail 'changed OS adapter'
     cp -- "$here/worker.py" "$work/worker.py"
-    [[ $(cd "$work" && sha256sum -- worker.py) == '3b42c587a9baa2d7fd87ab26fc8ad2d44dcaf8e35b066e0dfb192d3c89516633  worker.py' ]] ||
+    [[ $(cd "$work" && sha256sum -- worker.py) == 'f5d463866145f47ba81114e34999c3c4022d601b7964e239b7be484c0ef80a9a  worker.py' ]] ||
         fail 'changed worker bootstrap'
     [[ $(cd "$here/../../.." && bash "$work/adapter" --sources) == "$sources" ]] ||
         fail 'checkout differs from supervisor inputs'

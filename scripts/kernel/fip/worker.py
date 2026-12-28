@@ -9,6 +9,7 @@ import fcntl
 import hashlib
 import os
 from pathlib import Path
+import resource
 import signal
 import stat
 import struct
@@ -18,6 +19,8 @@ import sys
 # The reviewed portable Linux exec-worker from the paired acceptance suite.
 CLI = 'c0aa9524978bc40c74b01b3899c710aa960719ded759ec938040cbad24b059d3'
 CLI_SIZE = 225176240
+# Vault.form: maximum payload plus the record header, not a second payload.
+VOLUME_SIZE = 67108864 + 24
 TOOLS = ('/bin/bash', '/bin/sh', '/usr/bin/bash', '/usr/bin/cat', '/usr/bin/id',
          '/usr/bin/mkdir', '/usr/bin/printf', '/usr/bin/sleep', '/usr/bin/sync',
          '/usr/bin/ls', '/usr/bin/cp', '/usr/bin/mv', '/usr/bin/rm', '/usr/bin/grep',
@@ -37,6 +40,27 @@ START = ('umask 077; mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; '
 def require(condition):
     if not condition:
         raise ValueError('worker precondition')
+
+
+def ceiling(kind, limit):
+    # Never raise a caller's tighter soft limit, even if its hard limit permits it.
+    for prior in resource.getrlimit(kind):
+        if prior != resource.RLIM_INFINITY:
+            limit = min(limit, prior)
+    resource.setrlimit(kind, (limit, limit))
+
+
+def bind_parent(parent):
+    libc = c.CDLL(None)
+    # Arm before checking the parent. The Form watchdog repeats this for
+    # its own child in runGuard. No descriptor from the broker crosses exec.
+    require(libc.prctl(1, signal.SIGKILL, 0, 0, 0) == 0 and os.getppid() == parent)
+    os.closerange(3, 1 + max(map(int, os.listdir('/proc/self/fd'))))
+    ceiling(resource.RLIMIT_CORE, 0)
+    ceiling(resource.RLIMIT_NOFILE, 128)
+    ceiling(resource.RLIMIT_CPU, 3600)
+    ceiling(resource.RLIMIT_AS, 3 << 30)  # linked BSS, 1280 MiB guest, vCPU and loader
+    return libc
 
 
 def streams():
@@ -109,9 +133,9 @@ def landlock(libc, kernel, guest, cli, volume):
 def syscall_filter(sec):
     # The direct launch and its watchdog inherit the same allowlist, also
     # during setup. No socket, connect, ptrace, clone, or process_vm calls.
-    # Landlock limits files and execve. The kernel still validates KVM ioctls.
+    # Landlock limits files and execve. This is the ordinary KVM path only.
     allow = b'''read write open close stat fstat poll mmap munmap rt_sigaction rt_sigprocmask
-               rt_sigreturn ioctl pread64 pwrite64 getpid fork execve exit wait4 kill fcntl
+               rt_sigreturn pread64 pwrite64 getpid fork execve exit wait4 kill fcntl
                flock fsync readlink fchmod geteuid getppid prctl restart_syscall clock_gettime
                exit_group openat newfstatat unlinkat renameat pidfd_open close_range openat2'''
     sec.seccomp_init.restype = c.c_void_p
@@ -120,29 +144,43 @@ def syscall_filter(sec):
     for name in allow.split():
         nr = sec.seccomp_syscall_resolve_name(name)
         require(nr >= 0 and sec.seccomp_rule_add_exact(ctx, 0x7fff0000, nr, 0) == 0)
+    # libseccomp scmp_arg_cmp: compare the entire second syscall argument.
+    # Monitor, Vcpu and Policy need only these requests. No AP, MSI, peer,
+    # general device or terminal commands. Linux still validates the operands.
+    ioctl = sec.seccomp_syscall_resolve_name(b'ioctl')
+    require(ioctl >= 0)
+    for request in (0xae00, 0xae01, 0xae03, 0xae04, 0xc008ae05,  # KVM capabilities and VM
+                    0xae41, 0x4020ae46, 0x4008ae48, 0xae47,     # vCPU and memory
+                    0xae60, 0x4040ae77, 0x8400ae8e, 0x4400ae8f,  # timers and APIC
+                    0x4008ae90, 0x8138ae83, 0x4138ae84, 0x4090ae82, 0xae80):
+        eq = struct.pack('=IIQQ', 1, 4, request, 0)  # SCMP_CMP_EQ
+        require(sec.seccomp_rule_add_exact_array(ctx, 0x7fff0000, ioctl, 1, eq) == 0)
     require(sec.seccomp_load(ctx) == 0)
 
 
-def main(parent, boot, cli, volume):
-    require(os.uname().machine == 'x86_64' and os.geteuid() != 0)
-    libc = c.CDLL(None)
-    # Arm before checking the parent, covering loss during activation. The
-    # Form watchdog repeats the protocol for its own child in runGuard.
-    require(libc.prctl(1, signal.SIGKILL, 0, 0, 0) == 0 and os.getppid() == parent)
-    os.closerange(3, 1 + max(map(int, os.listdir('/proc/self/fd'))))
-    streams()
+def private_directory(volume):
     require(volume.is_absolute() and volume.resolve(strict=True) == volume)
     info = volume.stat()
     require(info.st_uid == os.geteuid() and info.st_mode == (stat.S_IFDIR | 0o700))
+
+
+def check_volume(volume):
+    private_directory(volume)
     # Never grant a general-purpose directory, even if its mode happens to fit.
     with os.scandir(volume) as entries:
-        require(all(e.name in ('form.volume', 'form.pending') and e.is_file(follow_symlinks=False)
-                    for e in entries))
-    require(cli.is_absolute())
-    os.umask(0o077)
-    os.chdir(boot)
+        for entry in entries:
+            require(entry.name in ('form.volume', 'form.pending'))
+            info = entry.stat(follow_symlinks=False)
+            require(info.st_uid == os.geteuid() and info.st_mode == (stat.S_IFREG | 0o600)
+                    and info.st_nlink == 1 and info.st_size <= VOLUME_SIZE)
+
+
+def launch(libc, boot, volume):
+    check_volume(volume)
+    # Apply only after copying the larger, pinned CLI. The monitor never
+    # needs to extend any host file beyond a single complete Vault record.
+    ceiling(resource.RLIMIT_FSIZE, VOLUME_SIZE)
     kernel, guest, copy = boot / 'form-kernel', boot / 'form-kernel.elf', boot / 'jcode'
-    snapshot(cli, copy)
     args = [str(kernel), '--kvm', '--cpus', '1', '--tasks', '64', '--memory', '1280',
             '--ticks', '360000', '--wall-ms', '3600000', '--input-bytes', '67108864',
             '--output-bytes', '67108864', '--volume', str(volume),
@@ -157,6 +195,18 @@ def main(parent, boot, cli, volume):
     landlock(libc, kernel, guest, copy, volume)
     syscall_filter(sec)
     os.execve(str(kernel), args, {})
+
+
+def main(parent, boot, cli, volume):
+    require(os.uname().machine == 'x86_64' and os.geteuid() != 0)
+    libc = bind_parent(parent)
+    streams()
+    check_volume(volume)
+    require(cli.is_absolute())
+    os.umask(0o077)
+    os.chdir(boot)
+    snapshot(cli, boot / 'jcode')
+    launch(libc, boot, volume)
 
 
 if __name__ == '__main__':
