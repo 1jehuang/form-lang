@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import struct
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -155,21 +156,37 @@ def frame(monitor):
     return data
 
 
+def interactive(work, image, show):
+    # Each session has its own QEMU, FAT and firmware state. Only the exact
+    # in-memory PE is reused. A restart never accepts a path or a cached ELF.
+    while True:
+        with tempfile.TemporaryDirectory(dir=work) as directory:
+            with guest(Path(directory) / 'live', image, accelerated=True, paused=True) as monitor:
+                if not show(monitor):
+                    return
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--run', action='store_true', help='use the guest interactively (requires GTK3 and KVM)')
     args = parser.parse_args()
+    if not os.access('/dev/kvm', os.R_OK | os.W_OK):
+        parser.error('this guest requires access to KVM')
+    if args.run:
+        if __package__:
+            from . import arch_window
+        else:
+            import arch_window
+        arch_window.require_display()
     with tempfile.TemporaryDirectory(prefix='form-arch-', dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
         work = Path(directory).resolve()
+        print('Building and checking a fresh Form supervisor. This can take tens of minutes.',
+              file=sys.stderr, flush=True)
         pkg = guest_build.kernel_build(work)
+        print('Checking the EFI link and packaging the Arch guest.', file=sys.stderr, flush=True)
         image = application(pkg, work)
         if args.run:
-            if __package__:
-                from .arch_window import show
-            else:
-                from arch_window import show
-            with guest(work / 'live', image, accelerated=True, paused=True) as monitor:
-                show(monitor)
+            interactive(work, image, arch_window.show)
         else:
             if __package__:
                 from .test_arch_console import exercise

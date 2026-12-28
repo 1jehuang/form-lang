@@ -1,11 +1,15 @@
 """Real EFI-boot tests (arch_console.py) and offline unit tests (unittest)."""
+from contextlib import contextmanager
 from hashlib import sha256
+import os
+from pathlib import Path
 import re
 import secrets
 import struct
+import tempfile
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 if __package__:
     from . import arch_console as console, arch_window, test_fb_foot as wayland, text_screen
@@ -210,6 +214,28 @@ class Console(unittest.TestCase):
         events = [call.kwargs['events'][0]['data'] for call in m.cmd.call_args_list]
         self.assertEqual([(event['key']['data'], event['down']) for event in events],
                          [('ctrl', True), ('x', True), ('x', False), ('ctrl', False)])
+
+    def test_restart(self):
+        image = b'private test image'
+        ended = []
+
+        @contextmanager
+        def run(directory, pe, *, accelerated, paused):
+            self.assertIs(pe, image)
+            self.assertTrue(accelerated and paused)
+            self.assertFalse(any(path.exists() for path in ended))
+            directory.mkdir()
+            (directory / 'probe.fat').write_bytes(pe)
+            yield directory
+            ended.append(directory)
+
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp, \
+                patch.object(console, 'guest', run):
+            show = Mock(side_effect=[True, False])
+            console.interactive(Path(tmp), image, show)
+            self.assertEqual([c.args[0] for c in show.call_args_list], ended)
+            self.assertEqual(len(ended), 2)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
     def test_viewport(self):
         body = b'P6\n800 600\n255\n' + bytes(3*800*600)

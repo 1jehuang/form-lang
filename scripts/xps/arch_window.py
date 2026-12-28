@@ -53,10 +53,17 @@ def viewport(ppm):
     return w, h, body
 
 
-def show(monitor):
+def require_display():
     import gi
     gi.require_version('Gtk', '3.0')
     gi.require_version('Gdk', '3.0')
+    from gi.repository import Gtk
+    if not Gtk.init_check()[0]:
+        raise SystemExit('No GTK display. Run --run from a graphical session.')
+
+
+def show(monitor):
+    require_display()
     from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
     if __package__:
         from . import arch_console as console
@@ -80,6 +87,7 @@ def show(monitor):
     last = None
     error = None
     running = False
+    restart = False
     timer = None
 
     def draw(widget, cr):
@@ -111,7 +119,7 @@ def show(monitor):
         tape = monitor.tape()
         if b'BdsDxe: failed to start' in tape:
             running = False
-            status.set_text('Firmware declined or cancelled the boot. Close this window.')
+            status.set_text('Firmware declined or cancelled the boot. Restart or close this window.')
             return
         # Before GOP selection the emulated VGA may still be in text mode.
         if console.WARNING not in tape:
@@ -129,8 +137,24 @@ def show(monitor):
             display.queue_draw()
 
     def begin(button):
-        nonlocal running, timer
-        button.set_sensitive(False)
+        nonlocal running, timer, restart
+        if timer is not None:
+            dialog = Gtk.MessageDialog(transient_for=window, modal=True,
+                                       message_type=Gtk.MessageType.QUESTION,
+                                       text='Discard this RAM session and restart?')
+            dialog.format_secondary_text('All guest files will be lost. The next boot needs fresh consent.')
+            dialog.add_button('Cancel', Gtk.ResponseType.CANCEL)
+            dialog.add_button('Discard and restart', Gtk.ResponseType.OK)
+            dialog.set_default_response(Gtk.ResponseType.CANCEL)
+            answer = dialog.run()
+            dialog.destroy()
+            if answer == Gtk.ResponseType.OK:
+                restart = True
+                window.destroy()
+            else:
+                display.grab_focus()
+            return
+        button.set_label('Restart…')
         display.grab_focus()
         status.set_text('Starting firmware. Wait for the confirmation prompt.')
         running = True
@@ -154,3 +178,4 @@ def show(monitor):
         GLib.source_remove(timer)
     if error is not None:
         raise error
+    return restart
