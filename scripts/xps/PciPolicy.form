@@ -1,0 +1,113 @@
+import PciPolicyPlan
+system implements NativeBoot
+# PCI Local Bus 3.0 type 0, PCIe 3.1 endpoint v2, PCI PM 1.2.
+# Assumed QEMU subset: NVMe or HDA, 32/64-bit plain memory BAR0,
+# zero or one each PM, MSI, MSI-X, PCIe. No other conventional caps.
+# Stable backed nonwrapping 256-byte LE RAM copy. Caller separately checks
+# BAR assignment, size, ranges, identity, quiescence, exclusive ownership,
+# no alias or IOMMU, DMA authorization and unchanged config through commit.
+# Structural list check only, not validation of payloads/table addresses.
+proc ppCommand h kind
+local cmd val mask off seen used ptr id ctl bits slot size
+val = load16 h
+if val == 65535 goto bad
+if val == 0 goto bad
+val = load8 h 14
+val = val & 127
+if val != 0 goto bad
+val = load32 h 8
+val = val >> 8
+if kind == 1 goto nvme
+if kind != 2 goto bad
+if val != 262912 goto bad
+goto bar
+nvme:
+if val != 67586 goto bad
+bar:
+val = load32 h 16
+mask = val & 15
+if mask == 0 goto low
+if mask != 4 goto bad
+mask = load32 h 20
+if mask == 4294967295 goto bad
+if mask != 0 goto header
+if val == 4 goto bad
+goto header
+low:
+if val == 0 goto bad
+if val == 4294967280 goto bad
+header:
+cmd = load16 h 4
+mask = cmd & 63616
+if mask != 0 goto bad
+val = load16 h 6
+mask = val & 16
+off = load8 h 52
+seen = 0
+used = 0
+if mask == 0 goto absent
+if off == 0 goto bad
+goto scan
+absent:
+if off != 0 goto bad
+# Four distinct permitted IDs bound the walk. used records occupied DWORDs.
+# cut scan h cmd off seen used
+scan:
+if off == 0 goto done
+if off < 64 goto bad
+if 252 < off goto bad
+mask = off & 3
+if mask != 0 goto bad
+ptr = h + off
+id = load8 ptr
+if 17 < id goto bad
+bits = 1 << id
+mask = seen & bits
+if mask != 0 goto bad
+seen = seen | bits
+ctl = load16 ptr 2
+if id == 1 goto pm
+if id == 5 goto msi
+if id == 17 goto msix
+if id != 16 goto bad
+mask = ctl & 255
+if mask != 2 goto bad
+size = 60
+goto mark
+pm:
+if 248 < off goto bad
+val = load16 ptr 4
+mask = val & 3
+if mask != 0 goto bad
+size = 8
+goto mark
+msix:
+mask = ctl & 32768
+if mask != 0 goto bad
+size = 12
+goto mark
+msi:
+mask = ctl & 1
+if mask != 0 goto bad
+val = ctl & 384
+val = val >> 5
+size = val + 12
+mark:
+val = off + size
+if 256 < val goto bad
+val = size >> 2
+bits = 1 << val
+bits = bits - 1
+slot = off >> 2
+bits = bits << slot
+mask = used & bits
+if mask != 0 goto bad
+used = used | bits
+off = load8 ptr 1
+goto scan
+done:
+val = cmd | 1030
+return val
+bad:
+return 0
+end

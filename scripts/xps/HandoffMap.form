@@ -1,0 +1,71 @@
+import HandoffMapPlan
+system implements NativeBoot
+# x64 UEFI 2.11 GetMemoryMap v1, little endian, identity mapped.
+# Caller guarantees stable readable ordinary RAM [p,p+size), no MMIO.
+# Disjointness away from arena assumed. Physical ceiling 2^52 exclusive.
+# Count type 7 only. Bound total by 2^42 KiB even for malformed maps.
+proc nxMap p size stride version arena
+local v ptr left seen total base pages stop kind attr high
+if version != 1 goto bad
+if p == 0 goto bad
+if size == 0 goto bad
+if 262144 < size goto bad
+if stride < 40 goto bad
+if 128 < stride goto bad
+v = stride & 7
+if v != 0 goto bad
+v = stride * 4096
+if v < size goto bad
+if arena == 0 goto bad
+v = arena & 4095
+if v != 0 goto bad
+if 4503599625273344 < arena goto bad
+ptr = p
+left = size
+seen = 0
+total = 0
+# cut scan ptr left stride arena seen total
+scan:
+if left == 0 goto done
+if left < stride goto bad
+base = load64 ptr 8
+v = base & 4095
+if v != 0 goto bad
+if 4503599627370495 < base goto bad
+pages = load64 ptr 24
+if pages == 0 goto bad
+if 1099511627776 < pages goto bad
+v = pages * 4096
+stop = base + v
+if 4503599627370496 < stop goto bad
+kind = load32 ptr 0
+if arena < stop goto checkEnd
+goto outside
+checkEnd:
+high = arena + 2097152
+if base < high goto overlap
+outside:
+if kind != 7 goto advance
+v = pages * 4
+total = total + v
+if 4398046511104 < total goto bad
+goto advance
+overlap:
+if seen != 0 goto bad
+if kind != 2 goto bad
+if arena < base goto bad
+if stop < high goto bad
+attr = load64 ptr 32
+v = attr & 9223372036854910976
+if v != 0 goto bad
+seen = 1
+advance:
+ptr = ptr + stride
+left = left - stride
+goto scan
+done:
+if seen == 0 goto bad
+return total
+bad:
+return 0
+end

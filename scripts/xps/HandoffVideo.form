@@ -1,0 +1,108 @@
+import HandoffVideoPlan
+system implements NativeBoot
+# UEFI 2.11 x64 GOP mode (40 bytes), Info v0 (36-byte prefix).
+# Caller backs non-null pointer arguments, stable data and private out.
+# Require aligned FB, full padded rows. Cap stride and height at 65536
+# so any byte offset in the image fits within 2^34. No mapping implied.
+proc nxVideo mode out
+local max idx info size base bytes ver w h fmt pitch temp limit need x y target
+if mode == 0 goto bad
+if out == 0 goto bad
+temp = out + 64
+if temp < out goto bad
+temp = mode + 40
+if temp < mode goto bad
+max = load32 mode 0
+idx = load32 mode 4
+if idx < max goto valid
+bad:
+return 0
+valid:
+info = load64 mode 8
+if info == 0 goto bad
+size = load64 mode 16
+if size < 36 goto bad
+temp = info + size
+if temp < info goto bad
+base = load64 mode 24
+if base == 0 goto bad
+temp = base & 3
+if temp != 0 goto bad
+bytes = load64 mode 32
+limit = base + bytes
+if limit < base goto bad
+ver = load32 info 0
+if ver != 0 goto bad
+w = load32 info 4
+if w < 640 goto bad
+h = load32 info 8
+if h < 400 goto bad
+if 65536 < h goto bad
+fmt = load32 info 12
+if 1 < fmt goto bad
+pitch = load32 info 32
+if pitch < w goto bad
+if 65536 < pitch goto bad
+need = pitch * h
+need = need << 2
+if bytes < need goto bad
+x = w - 640
+x = x >> 1
+y = h - 400
+y = y >> 1
+target = y * pitch
+target = target + x
+target = target << 2
+target = base + target
+store64 out base 0
+store64 out limit 8
+store64 out w 16
+store64 out h 24
+store64 out pitch 32
+store64 out fmt 40
+store64 out target 48
+store64 out 0 56
+return 1
+end
+
+# Descriptor unchanged since success. Normal mapped writable framebuffer,
+# private descriptor and readable 1024000-byte 00RRGGBB source disjoint.
+proc nxPresent out src
+local pitch fmt dst gap rows cols pixel red blue green
+if out == 0 goto bad
+if src == 0 goto bad
+gap = src + 1024000
+if gap < src goto bad
+pitch = load64 out 32
+fmt = load64 out 40
+dst = load64 out 48
+gap = pitch - 640
+gap = gap << 2
+rows = 400
+cols = 640
+# cut copy src dst gap fmt rows cols
+copy:
+pixel = load32 src 0
+if fmt == 1 goto put
+red = pixel >> 16
+blue = pixel & 255
+blue = blue << 16
+green = pixel & 65280
+pixel = red | blue
+pixel = pixel | green
+put:
+store32 dst pixel 0
+src = src + 4
+dst = dst + 4
+cols = cols - 1
+if cols != 0 goto copy
+rows = rows - 1
+if rows == 0 goto done
+dst = dst + gap
+cols = 640
+goto copy
+done:
+return 1
+bad:
+return 0
+end

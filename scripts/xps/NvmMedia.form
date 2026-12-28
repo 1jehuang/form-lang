@@ -1,0 +1,103 @@
+import NvmMediaPlan
+system implements NativeBoot
+# Sole native NVM I/O request constructor. Hard-code opcode Read and
+# NSID 1. The one-page bounce address is private and remains pinned.
+proc nmRequest x r cid w lba blocks
+local count bytes page
+count = load64 w 88
+bytes = load64 w 80
+page = x + 28672
+store64 r 2
+store64 r cid 8
+store64 r 1 16
+store64 r count 24
+store64 r lba 32
+store64 r blocks 40
+store64 r bytes 48
+store64 r page 56
+store64 r 4096 64
+return 1
+end
+
+# Caller chooses a disjoint aligned destination in the cached GPT. No
+# mapping is repurposed on error. Require opcode once more at publication.
+proc nmRead w x lba blocks dst
+local s sq cq tail cid r v page bytes copy p a
+s = x + 1920
+sq = x + 12288
+cq = x + 16384
+tail = load64 s 24
+cid = tail + 1
+r = x + 2048
+call nmRequest x r cid w lba blocks
+v = call nioBuild sq 64 tail r
+if v != 1 goto bad
+p = tail << 6
+p = sq + p
+v = load8 p
+if v != 2 goto bad
+v = call ntRun x s cq cid
+if v != 1 goto bad
+page = x + 28672
+bytes = load64 w 80
+bytes = bytes * blocks
+if 4096 < bytes goto bad
+copy = 0
+# cut move page bytes copy dst
+move:
+if bytes <= copy goto ok
+p = page + copy
+a = load64 p
+p = dst + copy
+store64 p a
+copy = copy + 8
+goto move
+ok:
+return 1
+bad:
+return 0
+end
+
+# Match dsDisk stages 3..8. Four complete page reads cover exactly the
+# 128x128 primary array admitted by grHeader, regardless of block size.
+proc nmFetch w x
+local bytes count head entries blocks lba dst n v
+bytes = load64 w 80
+count = load64 w 88
+if count < 2 goto short
+if bytes == 512 goto read
+if bytes != 4096 goto short
+# cut read w x bytes count
+read:
+head = w + 16384
+v = call nmRead w x 1 1 head
+if v != 1 goto missing
+v = call grHeader head bytes count
+if v != 1 goto invalid
+entries = w + 20480
+blocks = 4096 / bytes
+dst = entries
+lba = 2
+n = 4
+# cut pages w x head entries blocks dst lba n
+pages:
+v = call nmRead w x lba blocks dst
+if v != 1 goto failed
+lba = lba + blocks
+dst = dst + 4096
+n = n - 1
+if n != 0 goto pages
+v = call grArray entries 16384 head
+if v != 1 goto checksum
+return 8
+short:
+return 3
+missing:
+return 4
+invalid:
+return 5
+failed:
+return 6
+checksum:
+return 7
+end

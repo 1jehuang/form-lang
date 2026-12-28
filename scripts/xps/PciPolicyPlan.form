@@ -1,0 +1,71 @@
+import XpsWords
+def Plan_ppCommand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (h kind : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let header := read16 h (lit 0x4) (fun (cmd : V) =>
+    eq (band cmd (lit 0xf880)) z (read16 h (lit 0x6) (fun (status : V) =>
+      read8 h (lit 0x34) (fun (off : V) =>
+        let start := jump h cmd off z z;
+        eq (band status (lit 0x10)) z (eq off z start fail) (eq off z fail start)))) fail);
+  let bar := read32 h (lit 0x10) (fun (v : V) =>
+    let m := band v (lit 0xf);
+    eq m z (eq v z fail (eq v (lit 0xfffffff0) fail header))
+      (eq m (lit 0x4) (read32 h (lit 0x14) (fun (hi : V) =>
+        eq hi (lit 0xffffffff) fail (eq hi z (eq v (lit 0x4) fail header) header))) fail));
+  let device := read32 h (lit 0x8) (fun (rev : V) =>
+    let code := shr rev (lit 0x8);
+    eq kind (lit 0x1) (eq code (lit 0x10802) bar fail)
+      (eq kind (lit 0x2) (eq code (lit 0x40300) bar fail) fail));
+  read16 h z (fun (vendor : V) => eq vendor (lit 0xffff) fail (eq vendor z fail
+    (read8 h (lit 0xe) (fun (t : V) => eq (band t (lit 0x7f)) z device fail))))
+
+def Plan_ppCommand_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> V -> R)
+    (h cmd off seen used : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let ptr := plus h off;
+  let entry := read8 ptr z (fun (id : V) =>
+    let bit := shl one id;
+    let mark := fun (size : V) =>
+      let bits := shl (sat (shl one (shr size two)) one) (shr off two);
+      lt (lit 0x100) (plus off size) fail (eq (band used bits) z
+        (read8 ptr one (fun (next : V) => jump h cmd next (bor seen bit) (bor used bits))) fail);
+    let check := read16 ptr two (fun (ctl : V) =>
+      let pm := lt (lit 0xf8) off fail (read16 ptr (lit 0x4) (fun (state : V) =>
+        eq (band state (lit 0x3)) z (mark (lit 0x8)) fail));
+      let msi := eq (band ctl one) z (mark (plus (shr (band ctl (lit 0x180)) (lit 0x5)) (lit 0xc))) fail;
+      let msix := eq (band ctl (lit 0x8000)) z (mark (lit 0xc)) fail;
+      let express := eq (band ctl (lit 0xff)) two (mark (lit 0x3c)) fail;
+      eq id one pm (eq id (lit 0x5) msi (eq id (lit 0x11) msix (eq id (lit 0x10) express fail))));
+    lt (lit 0x11) id fail (eq (band seen bit) z check fail));
+  eq off z (ret (bor cmd (lit 0x406)))
+    (lt off (lit 0x40) fail (lt (lit 0xfc) off fail (eq (band off (lit 0x3)) z entry fail)))
+
+# Observe the terminal branch (comparison selects equality). The command
+# update is exact for every command, binary OR interpretation and postcondition.
+def PpResult (op : W64 -> W64 -> W64) (cmd : W64) : W64 :=
+  let yes := fun (a b t n : W64) => t;
+  let read := fun (a b : W64) (k : W64 -> W64) => k a;
+  let write := fun (a b c r : W64) => r;
+  Plan_ppCommand_scan W64 W64 (fun (x : W64) => x) (fun (x : W64) => x)
+    yes yes op op op op op op op op op
+    read read read read read read write write write write
+    (fun (a b c d e : W64) => a) 0x0 cmd 0x0 0x0 0x0
+
+def PpTerminal : Prop := forall (op : W64 -> W64 -> W64) (cmd : W64) (P : W64 -> Prop),
+  P (op cmd 0x406) -> P (PpResult op cmd)
+theorem ppTerminal : PpTerminal := fun (op : W64 -> W64 -> W64) (cmd : W64)
+  (P : W64 -> Prop) (h : P (op cmd 0x406)) => h

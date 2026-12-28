@@ -1,0 +1,123 @@
+import PointerAxisPlan
+system implements NativeBoot
+# UEFI 2.11 x64 sections 12.7 and 12.5. Caller provides stable validated
+# nonwrapping state/mode spans (absolute 32/56, simple 16/32) after success
+# and disjoint writable 24-byte result. No Z, pressure or acceleration.
+# Two-axis profile. Edge <=639, span <2^54 guarantees product <2^64.
+proc npaScale pos low high edge
+local width delta product pixel
+if high <= low goto bad
+width = high - low
+if 0x3fffffffffffff < width goto bad
+if high < pos goto top
+delta = pos - low
+product = delta * edge
+pixel = product / width
+return pixel
+top:
+return edge
+bad:
+return 640
+end
+
+proc nxAbsolute state mode result
+local low high pos x y flags buttons mask
+if state == 0 goto bad
+if mode == 0 goto bad
+if result == 0 goto bad
+low = load64 mode
+high = load64 mode 24
+pos = load64 state
+x = call npaScale pos low high 639
+if 639 < x goto bad
+low = load64 mode 8
+high = load64 mode 32
+pos = load64 state 8
+y = call npaScale pos low high 399
+if 399 < y goto bad
+flags = load32 mode 48
+if 3 < flags goto bad
+buttons = load32 state 24
+if 3 < buttons goto bad
+mask = flags & 1
+mask = mask + mask
+mask = mask + 1
+buttons = buttons & mask
+store64 result x
+store64 result y 8
+store64 result buttons 16
+return 1
+bad:
+return 0
+end
+
+# Policy v1: counts/mm, one pixel/mm rounded away from zero per report.
+# Require both resolutions nonzero. Prior coordinate <=edge, raw UINT32.
+proc npaMove prior raw res edge
+local mag step next
+if raw == 0 goto still
+if raw < 2147483648 goto positive
+mag = 4294967296 - raw
+mag = mag - 1
+step = mag / res
+step = step + 1
+next = prior - step
+return next
+positive:
+mag = raw - 1
+step = mag / res
+step = step + 1
+next = prior + step
+if edge < next goto top
+return next
+top:
+return edge
+still:
+return prior
+end
+
+# Ignore absent button state bytes. Reject noncanonical supported BOOLEANs.
+proc npaButton supported pressed
+if supported == 0 goto absent
+if 1 < supported goto bad
+return pressed
+absent:
+return 0
+bad:
+return 2
+end
+
+proc nxRelative state mode result
+local prior raw res x y cap val left right buttons
+if state == 0 goto bad
+if mode == 0 goto bad
+if result == 0 goto bad
+prior = load64 result
+if 639 < prior goto bad
+res = load64 mode
+if res == 0 goto bad
+raw = load32 state
+x = call npaMove prior raw res 639
+prior = load64 result 8
+if 399 < prior goto bad
+res = load64 mode 8
+if res == 0 goto bad
+raw = load32 state 4
+y = call npaMove prior raw res 399
+cap = load8 mode 24
+val = load8 state 12
+left = call npaButton cap val
+if 1 < left goto bad
+cap = load8 mode 25
+val = load8 state 13
+right = call npaButton cap val
+if 1 < right goto bad
+buttons = right + right
+buttons = buttons + left
+store64 result x
+store64 result y 8
+store64 result buttons 16
+return 1
+bad:
+return 0
+end

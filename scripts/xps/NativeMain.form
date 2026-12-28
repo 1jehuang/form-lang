@@ -1,0 +1,126 @@
+import NativeMainPlan
+system implements NativeBoot
+# Require a linear framebuffer below the low canonical limit that
+# does not overlap the allocated pages. The firmware supplies stable
+# mappings for the PE sections, LoaderData and the GOP aperture.
+proc nxSurface w m
+local gop mode base limit endp v
+gop = call dsFind w 0x4a3823dc9042a9de 0x6a5180d0de7afb96
+if gop == 0 goto bad
+mode = load64 gop 24
+v = call nxVideo mode m
+if v == 0 goto bad
+base = load64 m
+limit = load64 m 8
+if 0x800000000000 < limit goto bad
+if limit <= w goto done
+endp = w + 0x200000
+if base < endp goto bad
+done:
+return 1
+bad:
+return 0
+end
+
+proc nxKeyboard sys
+local p madt x v
+p = call dsRsdp sys
+madt = call atMadt p
+if madt == 0 goto absent
+x = load64 p 24
+v = call nxLegacy x
+return v
+absent:
+return 0
+end
+
+# Workbench service slots are reused only while boot services are live.
+# Keep mode, map, pointer and UI state in a separate page at +0x70000.
+proc nxSession w image sys bs labels con
+local m p n input v
+m = w + 0x70000
+p = m
+n = 128
+# cut reset w image sys bs labels con m p n
+reset:
+store64 p 0
+p = p + 8
+n = n - 1
+if n != 0 goto reset
+store64 w sys
+store64 w bs 8
+store64 w con 16
+input = load64 sys 48
+store64 w input 24
+store64 w labels 32
+store64 m image 64
+v = call dsLine w 0 0 0
+if v != 1 goto bad
+call dsLine w 14 0 0
+n = call dsCpus w
+store64 w n 104
+call dsLine w 1 1 n
+v = call dsRender w 0
+store64 m v 80
+call dsLine w 2 1 v
+v = call nxKeyboard sys
+store64 m v 72
+call dsLine w 3 1 v
+v = call dsReport w
+store64 m v 88
+v = call nxSurface w m
+if v != 1 goto bad
+call nxPointer w m
+v = call nxPrompt w m
+if v == 1 goto leave
+v = call nxCancel w
+return v
+leave:
+v = load64 m 320
+if v == 0 goto handoff
+v = call bbPrepare w v
+store64 m v 328
+# cut handoff w m
+handoff:
+call nxExit w m
+bad:
+return 0
+end
+
+proc nxBoot image sys labels slot
+local ok boot con alloc free w v status result
+if image == 0 goto unsupported
+ok = call dsTable sys 0x5453595320494249 120
+if ok == 0 goto unsupported
+boot = load64 sys 96
+ok = call dsTable boot 0x56524553544f4f42 328
+if ok == 0 goto unsupported
+con = load64 sys 64
+if con == 0 goto unsupported
+alloc = load64 boot 40
+free = load64 boot 48
+if alloc == 0 goto unsupported
+if free == 0 goto unsupported
+store64 slot 0
+status = call dsCall alloc 0 2 512 slot 0
+if status != 0 goto exhausted
+w = load64 slot
+result = 0
+if w == 0 goto release
+v = w & 4095
+if v != 0 goto release
+if 0x7fffffdff000 < w goto release
+result = call nxSession w image sys boot labels con
+# cut release free w result
+release:
+status = call dsCall free w 512 0 0 0
+if status != 0 goto failed
+if result != 1 goto failed
+return 0
+failed:
+return 0x8000000000000007
+exhausted:
+return 0x8000000000000009
+unsupported:
+return 0x8000000000000003
+end

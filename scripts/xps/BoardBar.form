@@ -1,0 +1,95 @@
+import BoardBarPlan
+system implements NativeBoot
+# Stable identity mapping, UC device windows and an independently known
+# DMA-identity platform are required. No address translation is inferred
+# from the absence of a DMAR. Exclude the entire ECAM span, loader arena
+# and video aperture from BAR0; firmware assignments must otherwise be
+# nonaliasing and remain unchanged over ExitBootServices.
+proc bbApart a limit b top
+if limit <= b goto ok
+if top <= a goto ok
+return 0
+ok:
+return 1
+end
+
+proc bbWindows w x base size
+local m fb last high top ecam n v
+m = w + 0x70000
+fb = load64 m
+last = load64 m 8
+high = w + 0x200000
+top = base + size
+ecam = load64 x 16
+n = load64 x 56
+n = n + 1
+n = n << 20
+n = n + ecam
+v = call bbApart ecam n w high
+if v == 0 goto bad
+v = call bbApart ecam n fb last
+if v == 0 goto bad
+v = call bbApart base top ecam n
+if v == 0 goto bad
+v = call bbApart base top w high
+if v == 0 goto bad
+v = call bbApart base top fb last
+return v
+bad:
+return 0
+end
+
+# Request a single BAR resource, keep a private copy and return the pool
+# allocation. A successful protocol supplies a backed descriptor list.
+proc bbResource x boot io
+local attr release ptr status list v dest
+attr = load64 io 128
+release = load64 boot 72
+if attr == 0 goto bad
+if release == 0 goto bad
+ptr = x + 328
+store64 ptr 0
+status = call dsCall attr io 0 0 ptr 0
+if status != 0 goto bad
+list = load64 ptr
+if list == 0 goto bad
+dest = x + 1024
+v = load8 list
+if v != 138 goto reject
+v = load16 list 1
+if v != 43 goto reject
+v = load64 list
+store64 dest v
+v = load64 list 8
+store64 dest v 8
+v = load64 list 16
+store64 dest v 16
+v = load64 list 24
+store64 dest v 24
+v = load64 list 32
+store64 dest v 32
+v = load64 list 40
+store64 dest v 40
+status = call dsCall release list 0 0 0 0
+if status != 0 goto bad
+return 1
+# cut reject list release
+reject:
+call dsCall release list 0 0 0 0
+bad:
+return 0
+end
+
+# Compute the assigned base for the proposed memory-enabled command in
+# RAM. This does not enable any function, nor authorize its use by itself.
+proc bbProposed x h kind
+local cmd r base
+cmd = call ppCommand h kind
+if cmd == 0 goto bad
+store16 h cmd 4
+r = x + 1024
+base = call nwBase h r kind
+return base
+bad:
+return 0
+end

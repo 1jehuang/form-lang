@@ -1,0 +1,67 @@
+import NvmOpenPlan
+system implements NativeBoot
+# A single-controller system with active NSID 1 on the NVM command set,
+# no RAID/remapping, shared namespace management or other driver. Require
+# the same 1.4, conventional, metadata-free profile as the EFI read path.
+proc noIdentify w x
+local ctrl ns size v count
+ctrl = x + 20480
+ns = x + 24576
+v = call ntAdmin x 1 0 ctrl
+if v == 0 goto bad
+v = call ntAdmin x 2 1 ns
+if v == 0 goto bad
+size = call niqSize ctrl 4096 ns 4096 1
+if size == 0 goto bad
+count = load64 ns
+store64 w size 80
+store64 w count 88
+return 1
+bad:
+return 0
+end
+
+proc noCreate x
+local q s sq cq v
+s = x + 1792
+q = x + 1920
+v = call ndInit q 1 4
+if v == 0 goto bad
+v = call ntAdmin x 3 0 0
+if v == 0 goto bad
+v = load64 s 72
+v = call naQueues v
+if v == 0 goto bad
+cq = x + 16384
+sq = x + 12288
+v = call ntAdmin x 4 0 cq
+if v == 0 goto bad
+v = call ntAdmin x 5 0 sq
+return v
+bad:
+return 0
+end
+
+# Success at this boundary means both pairs are ready. Later operations
+# never touch firmware's queue storage. Every failure keeps pages pinned.
+proc noOpen w x
+local bar rate v s
+bar = load64 x 32
+rate = load64 x 8
+v = call nbEnable x bar rate
+if v == 0 goto enable
+s = x + 1792
+v = call ndInit s 0 4
+if v == 0 goto enable
+v = call noIdentify w x
+if v == 0 goto identify
+v = call noCreate x
+if v == 0 goto create
+return 1
+enable:
+return 17
+identify:
+return 18
+create:
+return 19
+end

@@ -315,8 +315,11 @@ The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SE
 
 [Form Workbench](docs/XPS-WORKBENCH.md) builds a returning x64 UEFI
 application without installing it. It exercises firmware processors,
-video readback and read-only NVMe. The [Linux compatibility comparison](docs/XPS-LINUX.md)
-runs separately; neither qualifies the kernel for installation on a laptop.
+video readback and read-only NVMe. [Form Native](docs/XPS-NATIVE.md)
+leaves firmware services for a RAM console on its own stack. Isolated VM
+tests cover direct NVMe reads and file-captured HDA output.
+The [Linux compatibility comparison](docs/XPS-LINUX.md) runs separately.
+None of these qualify the kernel for installation on a laptop.
 
 ### Native performance
 

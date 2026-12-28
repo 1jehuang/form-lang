@@ -1,0 +1,78 @@
+import AudioStreamPlan
+system implements NativeBoot
+# Consume HdaStream's byte width, direction and payload fields. Allow
+# only a natural access inside the one dedicated descriptor selected
+# from GCAP. Wait between polls and dwell after asserting SRST.
+proc asAccess bar s
+local off base top size wr op value v
+off = load64 s 8
+base = load64 s 40
+if base < 128 goto bad
+if off < base goto bad
+top = base + 28
+if top < off goto bad
+size = load64 s 16
+wr = load64 s 24
+if 1 < wr goto bad
+if size == 4 goto four
+if size == 2 goto two
+if size != 1 goto bad
+op = 1
+goto transfer
+two:
+op = 2
+goto transfer
+four:
+op = 3
+# cut transfer bar s off wr op
+transfer:
+wr = wr * 3
+op = op + wr
+value = load64 s 32
+v = call apIo bar op off value
+call nxDrain
+return v
+bad:
+return 0xffffffffffffffff
+end
+
+proc asPump s bar rate phase
+local v r
+# cut loop s bar rate phase
+loop:
+if phase == 0 goto bad
+if 19 < phase goto done
+r = call asAccess bar s
+if 4294967295 < r goto bad
+v = call btWait rate 50
+if v != 1 goto bad
+phase = call hsStep s r
+goto loop
+done:
+return phase
+bad:
+return 0
+end
+
+# Four distinct 4 KiB BDLEs, single stream at tag 1. Descriptors and
+# PCM data are constant from the fence to confirmed stop. Nothing is
+# refilled, including across wrap. No software wall-clock guarantee.
+proc asStart x s bar rate
+local table pcm v gcap phase
+table = x + 12288
+pcm = x + 16384
+v = call hdFormat 2 16
+if v != 17 goto bad
+v = call hdBuild table table 128 pcm 16384
+if v != 4 goto bad
+v = call haFill pcm 16384
+if v != 1 goto bad
+call nxDrain
+gcap = load16 bar
+phase = call hsInit s gcap table 1 2000
+v = call asPump s bar rate phase
+if v != 90 goto bad
+return 1
+bad:
+return 0
+end

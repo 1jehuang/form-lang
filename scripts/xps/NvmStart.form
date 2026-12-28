@@ -1,0 +1,95 @@
+import NvmStartPlan
+system implements NativeBoot
+# NVMe 1.4 PCIe, DSTRD=0. Aligned accesses on an uncached identity
+# mapping. No firmware activity, in-flight commands or concurrent reset.
+# CAP.TO in half seconds bounds each ready transition here (minimum one
+# interval). A late clock or exhausted poll budget is a terminal error.
+proc nbLimit cap rate
+local ticks
+ticks = cap >> 24
+ticks = ticks & 255
+if ticks != 0 goto scale
+ticks = 1
+scale:
+ticks = ticks * 500000
+ticks = ticks * rate
+return ticks
+end
+
+# The reset sequencer can read CC/CSTS and publish only INTMS, CC, AQA,
+# ASQ and ACQ. Its verified action trace supplies the width and payload.
+proc nbOp bar action off value
+local v
+if action == 1 goto get
+if action == 3 goto pair
+if action != 2 goto bad
+if off == 12 goto mask
+if off == 20 goto control
+if off != 36 goto bad
+store32 bar value 36
+return 0
+mask:
+store32 bar value 12
+return 0
+control:
+store32 bar value 20
+return 0
+pair:
+if off == 40 goto sq
+if off != 48 goto bad
+store64 bar value 48
+return 0
+sq:
+store64 bar value 40
+return 0
+get:
+if off == 20 goto cc
+if off != 28 goto bad
+v = load32 bar 28
+return v
+cc:
+v = load32 bar 20
+return v
+bad:
+return 0xffffffffffffffff
+end
+
+proc nbEnable x bar rate
+local cap vs stride span s sq cq a start off val res v t
+cap = load64 bar
+vs = load32 bar 8
+stride = call niqQueues cap vs
+if stride != 4 goto bad
+span = call nbLimit cap rate
+s = x + 1536
+sq = x + 4096
+cq = x + 8192
+a = call nrInit s cap vs sq cq 3000000
+start = call nxTicks
+# cut loop bar rate span s a start
+loop:
+if a == 0 goto bad
+if a == 4 goto good
+off = load64 s
+val = load64 s 8
+if off != 28 goto newtime
+v = call btWait rate 50
+if v == 0 goto bad
+t = call nxTicks
+if t < start goto bad
+t = t - start
+if span < t goto bad
+goto transact
+newtime:
+start = call nxTicks
+# cut transact bar rate span s a start off val
+transact:
+res = call nbOp bar a off val
+call nxDrain
+a = call nrStep s res
+goto loop
+good:
+return 1
+bad:
+return 0
+end

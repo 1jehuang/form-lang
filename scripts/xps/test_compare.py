@@ -195,7 +195,8 @@ class Receipts(unittest.TestCase):
         done = b'FORM CONTROL DONE\n'
         for name, prefix in [('devices', 'DEVICE'), ('notices', 'NOTICE'),
                              ('tty', 'TTY'), ('locks', 'LOCK'),
-                             ('groups', 'GROUP'), ('routes', 'ROUTE'), ('runtime', 'RUNTIME')]:
+                             ('groups', 'GROUP'), ('routes', 'ROUTE'), ('runtime', 'RUNTIME'),
+                             ('firmware', 'FW'), ('handoff', 'NX'), ('protocols', 'IO')]:
             _, _, parse, expected = compare.PROBES[name]
             lines = [f'{prefix} {k}={v:016x}\n'.encode() for k, v in expected.items()]
             out = b''.join(lines)
@@ -299,6 +300,33 @@ class Receipts(unittest.TestCase):
                 self.assertIn(f'ArchFlow_{proof}'.encode(), res.stderr + res.stdout)
                 self.assertFalse((stage / 'bad.s').exists())
 
+    def test_group_notice_law(self):
+        # A matched change to the machine plan and probe must still fail
+        # at the independently stated notification predicate.
+        src = Path(efi.__file__).resolve().parent
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            stage = Path(tmp)
+            for name in ('GroupEntry', 'GroupProbe', 'GroupContract', 'GroupPlans',
+                         'SleepLayout', 'XpsWords'):
+                shutil.copy(src / (name + '.form'), stage)
+            for name, old, new in (
+                    ('GroupProbe.form', 'mask != 2 goto miss', 'mask != 3 goto miss'),
+                    ('GroupPlans.form', 'eq mask (lit 0x2) (raw', 'eq mask (lit 0x3) (raw')):
+                path = stage / name
+                data = path.read_text()
+                self.assertEqual(data.count(old), 1)
+                path.write_text(data.replace(old, new))
+            profile = stage / 'GroupContract.form'
+            old = closure(src, 'GroupProbe')
+            self.assertEqual(profile.read_text().count(old), 1)
+            profile.write_text(profile.read_text().replace(old, closure(stage, 'GroupProbe')))
+            pin = '2:' + efi.digest(profile.read_bytes()) + ' GroupEntry GroupProbe'
+            res = subprocess.run([src.parents[1] / 'form', '--assembly', '--architecture', pin,
+                                  'GroupProbe.form', 'bad.s'], cwd=stage, capture_output=True, timeout=30)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn(b'declaration groupNoticeGate failed type checking', res.stderr + res.stdout)
+            self.assertFalse((stage / 'bad.s').exists())
+
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
@@ -388,6 +416,11 @@ class Receipts(unittest.TestCase):
                 ('Route', 'FsProbe', '431 dupfd 6 0 0 0', '431 fd 6 0 0 0', 'fsObserve'),
                 ('Route', 'FsProbe', '432 fd 1 14 0 0', '432 fd 1 12 0 0', 'fsObserve'),
                 ('Route', 'FsProbe', 'if n < 2 goto bad', 'if n < 1 goto bad', 'fsPidOne'),
+                ('Group', 'GroupProbe', 'if tag != wd goto miss', 'if tag == wd goto miss', 'groupNotice'),
+                ('Group', 'GroupProbe', 'if mask != 2 goto miss', 'if mask != 3 goto miss', 'groupNotice'),
+                ('Group', 'GroupProbe',
+                 'key = addr kleave\nr = call record key 1\nif r != 0 goto refuse\nr = call groupNotice notify wd',
+                 'key = addr kleave\nr = call record key 1\nif r != 0 goto refuse\nr = call groupNotice wd notify', 'observe'),
                 ('Group', 'GroupProbe', 'pid != again', 'pid == again', 'pressure'),
                 ('Group', 'GroupProbe', 'busyCode = 0 -% 16', 'busyCode = 0 -% 2', 'delegateIds'),
                 ('Group', 'GroupProbe', 'fd text 1 0', 'fd text 0 0', 'migrate'),

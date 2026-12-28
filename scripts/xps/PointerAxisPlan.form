@@ -1,0 +1,125 @@
+import XpsWords
+def Plan_npaButton (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (supported pressed : V) : R :=
+  eq supported (lit 0x0) (ret (lit 0x0))
+    (lt (lit 0x1) supported (ret (lit 0x2)) (ret pressed))
+
+def Plan_npaMove (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prior raw res edge : V) : R :=
+  let one := lit 0x1;
+  eq raw (lit 0x0) (ret prior)
+    (lt raw (lit 0x80000000)
+      (quot (sat raw one) res (fun (q : V) =>
+        let x := plus prior (plus q one);
+        lt edge x (ret edge) (ret x)))
+      (quot (sat (sat (lit 0x100000000) raw) one) res (fun (q : V) =>
+        ret (sat prior (plus q one)))))
+
+def Plan_npaScale (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pos low high edge : V) : R :=
+  let fail := ret (lit 0x280);
+  let width := sat high low;
+  lt low high (lt (lit 0x3fffffffffffff) width fail
+    (lt high pos (ret edge) (quot (mul (sat pos low) edge) width (fun (v : V) => ret v)))) fail
+
+def Plan_nxAbsolute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scale : V -> V -> V -> V -> (V -> R) -> R)
+    (state mode result : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  eq state z fail (
+  eq mode z fail (
+  eq result z fail (
+  read64 mode z (fun (lowx : V) =>
+  read64 mode (lit 0x18) (fun (highx : V) =>
+  read64 state z (fun (px : V) =>
+  scale px lowx highx (lit 0x27f) (fun (x : V) =>
+  lt (lit 0x27f) x fail (
+  read64 mode (lit 0x8) (fun (lowy : V) =>
+  read64 mode (lit 0x20) (fun (highy : V) =>
+  read64 state (lit 0x8) (fun (py : V) =>
+  scale py lowy highy (lit 0x18f) (fun (y : V) =>
+  lt (lit 0x18f) y fail (
+  read32 mode (lit 0x30) (fun (flags : V) =>
+  lt (lit 0x3) flags fail (
+  read32 state (lit 0x18) (fun (bits : V) =>
+  lt (lit 0x3) bits fail (
+  let alt := band flags one;
+  let buttons := band bits (plus (plus alt alt) one);
+  write64 result z x (write64 result (lit 0x8) y (write64 result (lit 0x10) buttons (ret one))))))))))))))))))))
+
+def Plan_nxRelative (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (button : V -> V -> (V -> R) -> R)
+    (move : V -> V -> V -> V -> (V -> R) -> R)
+    (state mode result : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  eq state z fail (
+  eq mode z fail (
+  eq result z fail (
+  read64 result z (fun (px : V) =>
+  lt (lit 0x27f) px fail (
+  read64 mode z (fun (rx : V) =>
+  eq rx z fail (
+  read32 state z (fun (dx : V) =>
+  move px dx rx (lit 0x27f) (fun (x : V) =>
+  read64 result (lit 0x8) (fun (py : V) =>
+  lt (lit 0x18f) py fail (
+  read64 mode (lit 0x8) (fun (ry : V) =>
+  eq ry z fail (
+  read32 state (lit 0x4) (fun (dy : V) =>
+  move py dy ry (lit 0x18f) (fun (y : V) =>
+  read8 mode (lit 0x18) (fun (cl : V) =>
+  read8 state (lit 0xc) (fun (vl : V) =>
+  button cl vl (fun (left : V) =>
+  lt one left fail (
+  read8 mode (lit 0x19) (fun (cr : V) =>
+  read8 state (lit 0xd) (fun (vr : V) =>
+  button cr vr (fun (right : V) =>
+  lt one right fail (
+  let buttons := plus (plus right right) left;
+  write64 result z x (write64 result (lit 0x8) y (write64 result (lit 0x10) buttons (ret one))))))))))))))))))))))))))
+
+# For arbitrary CPS observations the scale plan rejects unordered endpoints
+# and oversized spans before division, and clips high samples directly.
+def NpaScaleGuard : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op sat mul : V -> V -> V)
+    (quot read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (pos low high edge : V) (P : R -> Prop),
+  P (lt low high (lt (lit 0x3fffffffffffff) (sat high low) (ret (lit 0x280))
+      (lt high pos (ret edge) (quot (mul (sat pos low) edge) (sat high low) (fun (v : V) => ret v))))
+    (ret (lit 0x280))) ->
+  P (Plan_npaScale V R lit ret eq lt op sat op mul op op op op op
+    quot read read read read read write write write write pos low high edge)
+
+theorem npaScaleGuard : NpaScaleGuard :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op sat mul : V -> V -> V)
+    (quot read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (pos low high edge : V) (P : R -> Prop)
+    (h : P (lt low high (lt (lit 0x3fffffffffffff) (sat high low) (ret (lit 0x280))
+      (lt high pos (ret edge) (quot (mul (sat pos low) edge) (sat high low) (fun (v : V) => ret v))))
+    (ret (lit 0x280)))) => h

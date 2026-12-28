@@ -1,0 +1,64 @@
+import XpsWords
+
+def Plan_nwBase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcheckbar : V -> V -> V -> V -> R)
+    (h r kind : V) : R :=
+  eq kind (lit 0x1) (jumpcheckbar h r (lit 0x10802) (lit 0x2000))
+    (eq kind (lit 0x2) (jumpcheckbar h r (lit 0x40300) (lit 0x4000)) (ret (lit 0x0)))
+
+def Plan_nwBase_checkbar (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcheckbar : V -> V -> V -> V -> R)
+    (h r cls minimum : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let need := fun (x y : V) (next : R) => eq x y next fail;
+  let reject := fun (x y : V) (next : R) => eq x y fail next;
+  let width := fun (base : V) => read64 r (lit 0x6) (fun (gran : V) =>
+    eq gran (lit 0x40)
+      (read64 h (lit 0x10) (fun (wide : V) => need wide (plus base (lit 0x4)) (ret base)))
+      (need gran (lit 0x20) (read32 h (lit 0x10) (fun (low : V) => need low base (ret base)))));
+  let span := fun (base size : V) =>
+    let mask := sat size (lit 0x1);
+    lt size minimum fail (lt (lit 0x40000000) size fail
+      (need (band size mask) z (need (band base mask) z
+        (read64 r (lit 0x16) (fun (top : V) =>
+          eq top (plus base mask) (width base) (need top mask (width base)))))));
+  let addr := read64 r (lit 0xe) (fun (base : V) =>
+    lt base (lit 0x100000) fail (need (shr base (lit 0x2f)) z (read64 r (lit 0x26) (span base))));
+  let translation := read64 r (lit 0x1e) (fun (v : V) => need v z addr);
+  let tag := read16 r (lit 0x2e) (fun (v : V) => need v (lit 0x79) translation);
+  let flags := read16 r (lit 0x4) (fun (v : V) => need v z tag);
+  let desc := read32 r z (fun (v : V) => need v (lit 0x2b8a) flags);
+  let classcode := read32 h (lit 0x8) (fun (v : V) => need (shr v (lit 0x8)) cls desc);
+  let header := read8 h (lit 0xe) (fun (v : V) => need (band v (lit 0x7f)) z classcode);
+  let command := read16 h (lit 0x4) (fun (v : V) => reject (band v (lit 0x2)) z header);
+  let valid := fun (v : V) (next : R) => reject v z (reject v (lit 0xffff) next);
+  let device := read16 h (lit 0x2) (fun (v : V) => valid v command);
+  read16 h z (fun (v : V) => valid v device)
+
+# Exact kind dispatch, class and minimum bound before any RAM read.
+def nwDispatch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R) (h r kind : V) (P : R -> Prop),
+  P (eq kind (lit 0x1) (jump h r (lit 0x10802) (lit 0x2000))
+      (eq kind (lit 0x2) (jump h r (lit 0x40300) (lit 0x4000)) (ret (lit 0x0)))) ->
+  P (Plan_nwBase V R lit ret eq lt op op op op op op op op op
+     read read read read read read write write write write jump h r kind)
+
+theorem nwDispatchLaw : nwDispatch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> R) (h r kind : V) (P : R -> Prop)
+    (proof : P (eq kind (lit 0x1) (jump h r (lit 0x10802) (lit 0x2000))
+      (eq kind (lit 0x2) (jump h r (lit 0x40300) (lit 0x4000)) (ret (lit 0x0))))) => proof

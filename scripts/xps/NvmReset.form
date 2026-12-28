@@ -1,0 +1,143 @@
+import NvmResetPlan
+system implements NativeBoot
+# NVMe Base 1.4, PCIe, exclusive coherent quiesced controller, MSI-X off,
+# platform masks interrupts throughout. No concurrent firmware, shutdown,
+# outstanding work or other reset. Old mappings remain valid through RDY=0.
+# Caller reserves distinct zeroed pinned 4K queue pages separate from state.
+# s is 128 private aligned writable bytes. Words: offset,value,next phase,
+# remaining total CSTS reads,ASQ,ACQ. Other words unused. VS 1.4.x only.
+# nrInit returns first action. Execute each action once in order with required
+# barriers. nrStep consumes zero-extended read32 or 0 write acknowledgment.
+# Signal transport failure with all ones. 0/4 terminal: ignore offset/value.
+# Caller paces polls and enforces CAP.TO deadlines separately, aborting with
+# transport failure. On error retain mappings until independently quiesced.
+proc nrInit s cap vs asq acq budget
+local m
+if budget == 0 goto bad
+m = vs >> 8
+if m != 260 goto bad
+m = cap & 65535
+if m < 63 goto bad
+m = cap >> 32
+m = m & 15
+if m != 0 goto bad
+m = cap >> 37
+m = m & 1
+if m == 0 goto bad
+m = cap >> 48
+m = m & 15
+if m != 0 goto bad
+if asq == 0 goto bad
+if acq == 0 goto bad
+if asq == acq goto bad
+if 140737488355327 < asq goto bad
+if 140737488355327 < acq goto bad
+m = asq & 4095
+if m != 0 goto bad
+m = acq & 4095
+if m != 0 goto bad
+store64 s budget 24
+store64 s asq 32
+store64 s acq 40
+store64 s 12
+store64 s 4294967295 8
+store64 s 1 16
+return 2
+bad:
+store64 s 0 16
+return 0
+end
+
+proc nrStep s response
+local p m left addr
+p = load64 s 16
+if p == 0 goto failed
+if p == 12 goto ready
+if 4294967294 < response goto bad
+if p == 2 goto config
+if p == 3 goto status
+if p == 5 goto status
+if p == 11 goto status
+if response != 0 goto bad
+if p == 1 goto getcc
+if p == 4 goto offpoll
+if p == 6 goto aqa
+if p == 7 goto sq
+if p == 8 goto cq
+if p == 9 goto enable
+if p == 10 goto onpoll
+goto bad
+getcc:
+store64 s 20
+store64 s 0 8
+store64 s 2 16
+return 1
+config:
+m = response & 1
+if m == 0 goto offpoll
+p = 3
+goto poll
+offpoll:
+p = 5
+goto poll
+onpoll:
+p = 11
+goto poll
+status:
+m = response & 2
+if m != 0 goto bad
+m = response & 1
+if p == 5 goto disabling
+if m == 0 goto poll
+if p == 11 goto finish
+store64 s 20
+store64 s 0 8
+store64 s 4 16
+return 2
+disabling:
+if m != 0 goto poll
+store64 s 12
+store64 s 4294967295 8
+store64 s 6 16
+return 2
+aqa:
+store64 s 36
+store64 s 4128831 8
+store64 s 7 16
+return 2
+sq:
+addr = load64 s 32
+store64 s 40
+store64 s addr 8
+store64 s 8 16
+return 3
+cq:
+addr = load64 s 40
+store64 s 48
+store64 s addr 8
+store64 s 9 16
+return 3
+# cut enable s
+enable:
+store64 s 20
+store64 s 4587521 8
+store64 s 10 16
+return 2
+poll:
+left = load64 s 24
+if left == 0 goto bad
+left = left - 1
+store64 s left 24
+store64 s 28
+store64 s 0 8
+store64 s p 16
+return 1
+finish:
+store64 s 12 16
+ready:
+return 4
+bad:
+store64 s 0 16
+failed:
+return 0
+end

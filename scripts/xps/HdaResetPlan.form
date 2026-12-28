@@ -1,0 +1,108 @@
+import XpsWords
+
+def Plan_hrInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s corb rirb budget : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let save := write64 s (lit 0x20) (sat budget (lit 0x1))
+    (write64 s (lit 0x28) corb (write64 s (lit 0x30) rirb
+      (write64 s z (lit 0x20) (write64 s (lit 0x8) z
+        (write64 s (lit 0x18) (lit 0x1) (ret (lit 0x6)))))));
+  write64 s (lit 0x18) z (write64 s (lit 0x10) z
+    (eq corb rirb bad (eq corb z bad (eq rirb z bad
+      (lt (lit 0xffffffff) corb bad (lt (lit 0xffffffff) rirb bad
+        (eq (band (bor corb rirb) (lit 0xfff)) z (eq budget z bad save) bad)))))))
+
+def hrOther (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op sat band bor : V -> V -> V)
+    (write : V -> V -> V -> R -> R) (s page budget : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let save := write s (lit 0x20) (sat budget (lit 0x1))
+    (write s (lit 0x28) page (write s (lit 0x30) page
+      (write s z (lit 0x20) (write s (lit 0x8) z
+        (write s (lit 0x18) (lit 0x1) (ret (lit 0x6)))))));
+  eq page z bad (eq page z bad (lt (lit 0xffffffff) page bad
+    (lt (lit 0xffffffff) page bad (eq (band (bor page page) (lit 0xfff)) z
+      (eq budget z bad save) bad))))
+
+# Under equal comparison (in particular identical page addresses),
+# invalidate phase and presence and return error without issuing an action.
+def HrRejectAlias : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op sat band bor : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (s page budget : V) (P : R -> Prop)
+    (same : forall (y n : R) (Q : R -> Prop), Q y -> Q (eq page page y n)),
+  P (write s (lit 0x18) (lit 0x0) (write s (lit 0x10) (lit 0x0) (ret (lit 0x0)))) ->
+  P (Plan_hrInit V R lit ret eq lt
+    op sat op op band bor op op op read read read read read read
+    write write write write s page page budget)
+
+theorem hrRejectAlias : HrRejectAlias :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op sat band bor : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (s page budget : V) (P : R -> Prop)
+    (same : forall (y n : R) (Q : R -> Prop), Q y -> Q (eq page page y n))
+    (h : P (write s (lit 0x18) (lit 0x0) (write s (lit 0x10) (lit 0x0) (ret (lit 0x0))))) => same (ret (lit 0x0)) (hrOther V R lit ret eq lt op sat band bor write s page budget)
+      (fun (r : R) => P (write s (lit 0x18) (lit 0x0) (write s (lit 0x10) (lit 0x0) r))) h
+
+def Plan_hrStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s response : V) : R :=
+  let bad := write64 s (lit 0x18) (lit 0x0) (ret (lit 0x0));
+  let emit := fun (next kind off value : V) =>
+    write64 s (lit 0x0) off (write64 s (lit 0x8) value (write64 s (lit 0x18) next (ret kind)));
+  read64 s (lit 0x18) (fun (phase : V) =>
+  eq phase (lit 0x0) bad (eq phase (lit 0x29) (ret (lit 0x8))
+  (read64 s (lit 0x20) (fun (left : V) => eq left (lit 0x0) bad
+  (write64 s (lit 0x20) (sat left (lit 0x1)) (
+    eq phase (lit 0x1) (emit (lit 0x2) (lit 0x4) (lit 0x4c) (lit 0x0)) (
+    eq phase (lit 0x2) (emit (lit 0x3) (lit 0x1) (lit 0x4c) (lit 0x0)) (
+    eq phase (lit 0x3) (eq (band response (lit 0x2)) (lit 0x0) (emit (lit 0x4) (lit 0x4) (lit 0x5c) (lit 0x0)) (emit (lit 0x3) (lit 0x1) (lit 0x4c) (lit 0x0))) (
+    eq phase (lit 0x4) (emit (lit 0x5) (lit 0x1) (lit 0x5c) (lit 0x0)) (
+    eq phase (lit 0x5) (eq (band response (lit 0x2)) (lit 0x0) (emit (lit 0x6) (lit 0x5) (lit 0xe) (lit 0x7fff)) (emit (lit 0x5) (lit 0x1) (lit 0x5c) (lit 0x0))) (
+    eq phase (lit 0x6) (emit (lit 0x7) (lit 0x6) (lit 0x8) (lit 0x0)) (
+    eq phase (lit 0x7) (emit (lit 0x8) (lit 0x3) (lit 0x8) (lit 0x0)) (
+    eq phase (lit 0x8) (eq (band response (lit 0x1)) (lit 0x0) (emit (lit 0x9) (lit 0x7) (lit 0x0) (lit 0xc8)) (emit (lit 0x8) (lit 0x3) (lit 0x8) (lit 0x0))) (
+    eq phase (lit 0x9) (emit (lit 0xa) (lit 0x6) (lit 0x8) (lit 0x1)) (
+    eq phase (lit 0xa) (emit (lit 0xb) (lit 0x3) (lit 0x8) (lit 0x0)) (
+    eq phase (lit 0xb) (eq (band response (lit 0x1)) (lit 0x1) (emit (lit 0xc) (lit 0x7) (lit 0x0) (lit 0x3e8)) (emit (lit 0xb) (lit 0x3) (lit 0x8) (lit 0x0))) (
+    eq phase (lit 0xc) (emit (lit 0xd) (lit 0x6) (lit 0x20) (lit 0x0)) (
+    eq phase (lit 0xd) (emit (lit 0xe) (lit 0x5) (lit 0xc) (lit 0x0)) (
+    eq phase (lit 0xe) (emit (lit 0xf) (lit 0x2) (lit 0xe) (lit 0x0)) (
+    eq phase (lit 0xf) (let presence := band response (lit 0x7fff); eq presence (lit 0x0) bad (write64 s (lit 0x10) presence (emit (lit 0x10) (lit 0x5) (lit 0xe) presence))) (
+    eq phase (lit 0x10) (emit (lit 0x11) (lit 0x1) (lit 0x4e) (lit 0x0)) (
+    eq phase (lit 0x11) (eq (band response (lit 0x40)) (lit 0x40) (emit (lit 0x12) (lit 0x1) (lit 0x5e) (lit 0x0)) bad) (
+    eq phase (lit 0x12) (eq (band response (lit 0x40)) (lit 0x40) (emit (lit 0x13) (lit 0x4) (lit 0x4e) (lit 0x2)) bad) (
+    eq phase (lit 0x13) (emit (lit 0x14) (lit 0x1) (lit 0x4e) (lit 0x0)) (
+    eq phase (lit 0x14) (eq (band response (lit 0x43)) (lit 0x42) (emit (lit 0x15) (lit 0x4) (lit 0x5e) (lit 0x2)) bad) (
+    eq phase (lit 0x15) (emit (lit 0x16) (lit 0x1) (lit 0x5e) (lit 0x0)) (
+    eq phase (lit 0x16) (eq (band response (lit 0x43)) (lit 0x42) (emit (lit 0x17) (lit 0x6) (lit 0x44) (lit 0x0)) bad) (
+    eq phase (lit 0x17) (read64 s (lit 0x28) (fun (corb : V) => (emit (lit 0x18) (lit 0x6) (lit 0x40) corb))) (
+    eq phase (lit 0x18) (emit (lit 0x19) (lit 0x6) (lit 0x54) (lit 0x0)) (
+    eq phase (lit 0x19) (read64 s (lit 0x30) (fun (rirb : V) => (emit (lit 0x1a) (lit 0x6) (lit 0x50) rirb))) (
+    eq phase (lit 0x1a) (emit (lit 0x1b) (lit 0x5) (lit 0x4a) (lit 0x8000)) (
+    eq phase (lit 0x1b) (emit (lit 0x1c) (lit 0x2) (lit 0x4a) (lit 0x0)) (
+    eq phase (lit 0x1c) (eq (band response (lit 0x80ff)) (lit 0x8000) (emit (lit 0x1d) (lit 0x5) (lit 0x4a) (lit 0x0)) (emit (lit 0x1c) (lit 0x2) (lit 0x4a) (lit 0x0))) (
+    eq phase (lit 0x1d) (emit (lit 0x1e) (lit 0x2) (lit 0x4a) (lit 0x0)) (
+    eq phase (lit 0x1e) (eq (band response (lit 0x80ff)) (lit 0x0) (emit (lit 0x1f) (lit 0x5) (lit 0x48) (lit 0x0)) (emit (lit 0x1e) (lit 0x2) (lit 0x4a) (lit 0x0))) (
+    eq phase (lit 0x1f) (emit (lit 0x20) (lit 0x5) (lit 0x58) (lit 0x8000)) (
+    eq phase (lit 0x20) (emit (lit 0x21) (lit 0x2) (lit 0x58) (lit 0x0)) (
+    eq phase (lit 0x21) (eq (band response (lit 0xff)) (lit 0x0) (emit (lit 0x22) (lit 0x5) (lit 0x5a) (lit 0x1)) (emit (lit 0x21) (lit 0x2) (lit 0x58) (lit 0x0))) (
+    eq phase (lit 0x22) (emit (lit 0x23) (lit 0x4) (lit 0x4d) (lit 0x1)) (
+    eq phase (lit 0x23) (emit (lit 0x24) (lit 0x4) (lit 0x5d) (lit 0x5)) (
+    eq phase (lit 0x24) (emit (lit 0x25) (lit 0x4) (lit 0x5c) (lit 0x3)) (
+    eq phase (lit 0x25) (emit (lit 0x26) (lit 0x1) (lit 0x5c) (lit 0x0)) (
+    eq phase (lit 0x26) (eq (band response (lit 0x7)) (lit 0x3) (emit (lit 0x27) (lit 0x4) (lit 0x4c) (lit 0x2)) (emit (lit 0x26) (lit 0x1) (lit 0x5c) (lit 0x0))) (
+    eq phase (lit 0x27) (emit (lit 0x28) (lit 0x1) (lit 0x4c) (lit 0x0)) (
+    eq phase (lit 0x28) (eq (band response (lit 0x3)) (lit 0x2) (emit (lit 0x29) (lit 0x8) (lit 0x0) (lit 0x0)) (emit (lit 0x28) (lit 0x1) (lit 0x4c) (lit 0x0))) (
+    bad))))))))))))))))))))))))))))))))))))))))))))))

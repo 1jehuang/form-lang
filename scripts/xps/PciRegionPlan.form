@@ -1,0 +1,112 @@
+import XpsWords
+
+def Plan_xcSum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (p n : V) : R :=
+  let z := lit 0x0;
+  jump p n z
+
+def Plan_xcSum_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (p n s : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let left := sat n one;
+  read8 p z (fun (v : V) => let a := plus s v;
+    eq left z (ret (band a (lit 0xff))) (jump (plus p one) left a))
+
+def Plan_xcFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (row n : V) : R :=
+  let z := lit 0x0;
+  jump row n z
+
+def Plan_xcFind_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (row n found : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let step := lit 0x8;
+  let more := jump (plus row step) (sat n step);
+  let probe := fun (p : V) => read32 p z (fun (tag : V) =>
+    eq tag (lit 0x52414d44) no (eq tag (lit 0x53525649) no
+      (eq tag (lit 0x54524f49) no (eq tag (lit 0x4746434d)
+        (eq found z (more p) no) (more found)))));
+  eq n z (ret found) (read64 row z (fun (p : V) =>
+    eq p z no (lt (plus p (lit 0x24)) p no (probe p))))
+
+def Plan_xcBase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (b : V) : R :=
+  let z := lit 0x0;
+  lt (lit 0x7fffffffffff) b (ret z)
+    (eq (band b (lit 0xfffffff)) z (ret b) (ret z))
+
+def Plan_xcDecode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (base : V -> (V -> R) -> R) (sum : V -> V -> (V -> R) -> R) (p : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let n := lit 0x3c;
+  let emit := read64 p (lit 0x2c) (fun (b : V) => base b (fun (v : V) => ret v));
+  let check := sum p n (fun (v : V) => eq v z emit no);
+  let tail := read32 p (lit 0x38) (fun (v : V) => eq v z check no);
+  let bus := read8 p (lit 0x36) (fun (v : V) => eq v z tail no);
+  let seg := read16 p (lit 0x34) (fun (v : V) => eq v z bus no);
+  let reserved := read64 p (lit 0x24) (fun (v : V) => eq v z seg no);
+  let rev := read8 p (lit 0x8) (fun (v : V) => eq v (lit 0x1) reserved no);
+  eq p z no (read32 p (lit 0x4) (fun (v : V) => eq v n (lt (plus p n) p no rev) no))
+
+def Plan_xcRegion (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (decode : V -> (V -> R) -> R) (find : V -> V -> (V -> R) -> R) (x : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let head := lit 0x24;
+  let row := plus x head;
+  let size := read32 x (lit 0x4) (fun (n : V) =>
+    let k := sat n head;
+    let scan := find row k (fun (p : V) => decode p (fun (v : V) => ret v));
+    lt n head no (lt (lit 0x100000) n no (lt (plus x n) x no
+      (eq (band k (lit 0x7)) z scan no))));
+  eq x z no (lt row x no (read32 x z (fun (v : V) => eq v (lit 0x54445358) size no)))
+
+# Window decision for every symbolic base and both branch outcomes.
+def XcWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op mask : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (b : V) (P : R -> Prop),
+  P (lt (lit 0x7fffffffffff) b (ret (lit 0x0))
+      (eq (mask b (lit 0xfffffff)) (lit 0x0) (ret b) (ret (lit 0x0)))) ->
+  P (Plan_xcBase V R lit ret eq lt op op op op mask op op op op
+    read read read read read read write write write write b)
+
+theorem xcWindow : XcWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op mask : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (b : V) (P : R -> Prop)
+    (h : P (lt (lit 0x7fffffffffff) b (ret (lit 0x0))
+      (eq (mask b (lit 0xfffffff)) (lit 0x0) (ret b) (ret (lit 0x0))))) => h

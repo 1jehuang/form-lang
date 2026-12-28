@@ -2,7 +2,8 @@
 
 **Not a drop-in replacement. Keep the installed kernel and recovery path.**
 This is a differential boot test, not an installer. It is separate from the
-[returning scanner](XPS-UEFI.md) and the [UEFI workbench](XPS-WORKBENCH.md).
+[returning scanner](XPS-UEFI.md), the [UEFI workbench](XPS-WORKBENCH.md)
+and the standalone [Form Native](XPS-NATIVE.md) kernel.
 
 ## Why a successful comparison still rules out installation
 
@@ -171,6 +172,13 @@ The separate `uefi_workbench` checks boot a returning EFI application on
 one or four vCPUs without requiring the TCG CPUID signature. The
 `firmware` case runs its ACPI, CPU roster, display band, NVMe packet and
 GPT controls on both kernels. The supervisor identity guard is unchanged.
+
+The `handoff` case runs 16 memory-only controls on both kernels. The
+separate `uefi_native` tests check preboot cancellation and the RAM
+console after ExitBootServices, including direct NVMe reads, HDA output
+to a file-only audio backend, and hardware refusals. That kernel has no
+Linux ABI. Its device results do not grant the supervisor access to
+physical storage or audio.
 
 In the Linux/Form pairs each side gets fresh files and a single-vCPU Q35 VM per boot.
 The default is 512 MiB. A second display case uses 2,560 MiB to move the

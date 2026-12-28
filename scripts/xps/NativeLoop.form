@@ -1,0 +1,99 @@
+import NativeLoopPlan
+system implements NativeBoot
+# Poll translated PC-AT only after the FADT check, one byte at a time.
+# Consume auxiliary bytes without interpreting them as key events.
+proc nxPoll m
+local status v data s event key
+status = call nxStatus
+v = status & 1
+if v == 0 goto none
+data = call nxData
+s = m + 264
+event = status << 8
+event = event | data
+key = call nxKey s event
+return key
+none:
+return 0
+end
+
+# Outside the notes tab, 1..3 select tabs, Q halts, arrows move
+# through GPT slots. ESC always leaves the editor before commands.
+proc nxCommand m key
+local tab slot addr v
+if key == 27 goto home
+tab = load64 m 216
+if tab == 2 goto edit
+if key == 81 goto halt
+if key < 49 goto other
+if 51 < key goto other
+v = key - 49
+store64 m v 216
+return 1
+other:
+if tab != 1 goto skip
+slot = load64 m 224
+if key == 258 goto left
+if key != 259 goto skip
+slot = slot + 1
+goto move
+left:
+slot = slot + 127
+move:
+slot = slot & 127
+store64 m slot 224
+return 1
+edit:
+addr = m + 512
+v = call nxEdit addr key
+return v
+home:
+store64 m 0 216
+return 1
+halt:
+return 2
+skip:
+return 0
+end
+
+# No EFI protocol is reachable here. Mode 3 presents system information
+# then halts; no attempt to discover legacy hardware by probing ports.
+proc nxKernel w
+local m v key x ready
+m = w + 0x70000
+v = load64 m 320
+if v == 2 goto audio
+if v != 1 goto console
+x = w + 0x72000
+ready = load64 m 328
+v = call ncVolume w x ready
+store64 m v 88
+store64 m 1 336
+goto console
+audio:
+x = w + 0x72000
+ready = load64 m 328
+v = call axPlay x ready
+store64 m v 344
+store64 m 2 336
+# cut console w m
+console:
+v = load64 m 72
+if v != 1 goto static
+call nxFrame w m 1
+# cut poll w m
+poll:
+key = call nxPoll m
+if key == 0 goto poll
+v = call nxCommand m key
+if v == 0 goto poll
+if v == 2 goto halt
+call nxFrame w m 1
+goto poll
+static:
+call nxFrame w m 3
+return 0
+halt:
+call nxFrame w m 2
+return 0
+end

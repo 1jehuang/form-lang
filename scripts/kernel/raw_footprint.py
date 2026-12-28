@@ -783,9 +783,62 @@ movq %rax,64(%rsp)
 movq %rax,72(%rsp)""", DESK_EFFECTS)
 
 
+# Additional raw surface for the native post-EBS path. Do not extend
+# the accepted vocabulary of the returning firmware application.
+NATIVE = Path('scripts/xps/NativeEntry.form')
+NATIVE_GLOBALS = {'.globl fk_6_dsCall', '.globl fk_3_dsStart', '.globl fk_2_nxLaunch',
+                  '.globl fk_0_nxHalt', '.globl fk_0_nxStatus', '.globl fk_0_nxData',
+                  '.globl fk_0_nxDrain', '.globl fk_0_nxTicks'}
+NATIVE_EFFECTS = {}
+add(64, '8', 'movq packageAddress(%rip),%rdx', NATIVE_EFFECTS)
+add(64, 'A', 'call *%rdi', NATIVE_EFFECTS)
+add(64, 'H', 'hlt', NATIVE_EFFECTS)
+add(64, 'I', """inb $0x64,%al
+inb $0x60,%al""", NATIVE_EFFECTS)
+add(64, 'K', """cli
+mfence
+lfence
+rdtsc
+pause""", NATIVE_EFFECTS)
+add(64, 'N', 'movq %rsi,%rsp', NATIVE_EFFECTS)
+add(64, 'S', """subq $8,%rsp
+addq $8,%rsp
+subq $40,%rsp
+addq $40,%rsp
+subq $56,%rsp
+addq $56,%rsp""", NATIVE_EFFECTS)
+add(64, 'c', """call fk_4_nxBoot
+call fk_2_dsWorker
+call fk_1_nxKernel""", NATIVE_EFFECTS)
+add(64, 'e', 'leaq deskCpu(%rip),%rdx', NATIVE_EFFECTS)
+add(64, 'i', """movq %rcx,%rdi
+movq %rdx,%rsi
+movq %rsp,%rcx
+cld
+movq %r8,%r9
+movq %rcx,%r8
+movq %rsi,%rcx
+xorl %r8d,%r8d
+xorl %r9d,%r9d
+movq %rsp,%rsi
+xorl %eax,%eax
+shl $32,%rdx
+or %rdx,%rax""", NATIVE_EFFECTS)
+add(64, 'j', 'jmp nxStill', NATIVE_EFFECTS)
+add(64, 'o', """popq %rsi
+popq %rdi""", NATIVE_EFFECTS)
+add(64, 'p', """pushq %rdi
+pushq %rsi""", NATIVE_EFFECTS)
+add(64, 't', 'ret', NATIVE_EFFECTS)
+add(64, 'w', """movq %r9,32(%rsp)
+movq $3000000,32(%rsp)
+movq %rdx,40(%rsp)
+movq $0,48(%rsp)""", NATIVE_EFFECTS)
+
+
 def quote(path, data):
     efi = Path(path) == EFI
-    effects = {DESK: DESK_EFFECTS,
+    effects = {DESK: DESK_EFFECTS, NATIVE: NATIVE_EFFECTS,
                XPS_RAW: XPS_EFFECTS, EFI: EFI_EFFECTS, BOOT: BOOT_EFFECTS, MOUNT: MOUNT_EFFECTS,
                SOCKET: SOCKET_EFFECTS, DEVICE: DEVICE_EFFECTS,
                NOTICE: NOTICE_EFFECTS, GROUP: NOTICE_EFFECTS, ROUTE: ROUTE_EFFECTS,
@@ -807,6 +860,8 @@ def quote(path, data):
         elif Path(path) == FORK and section == '.text' and bits == 64 and line == '.globl fk_1_peerFork':
             continue
         elif Path(path) == XPS_RAW and section == ".text" and bits == 64 and line in XPS_GLOBALS:
+            continue
+        elif Path(path) == NATIVE and section == '.text' and bits == 64 and line in NATIVE_GLOBALS:
             continue
         elif Path(path) == DESK and section == '.text' and bits == 64 and line in DESK_GLOBALS:
             continue
@@ -842,6 +897,8 @@ def quote(path, data):
     digest = hashlib.sha256(data).hexdigest()
     # Pin even otherwise valid substitutions and the exact placement of mode
     # switches, global declarations and the non-executable inline GDT.
+    if Path(path) == NATIVE and digest != '894b763a5c7581442818cfc425d00d8edc5e51660e1626309782c61971db66d2':
+        raise ValueError(f'{path}: changed native boot bridge')
     if Path(path) == DESK and digest != 'c23319d1c464c919373d04375e950832ae208fa5e6a5a0ee8d5fd3c0a4935877':
         raise ValueError(f'{path}: changed desktop EFI bridge')
     if Path(path) == XPS_RAW and digest != '4986a788d67c41e42e6ec7cd007f5ac2f3b6247c44ecd259e6dcbb5c7283714e':
@@ -954,24 +1011,26 @@ def grant_alias(data, canonical):
         raise ValueError('different grant adapter authority')
 
 
-def desktop_bridge(directory, compiler):
+def desktop_bridge(directory, compiler, native=False):
     # The shared procedures have only one definition. Use the production
     # closure and check every peer before quoting our independent ABI row.
     sys.path.insert(0, str(ROOT))
     try:
-        from scripts.xps import workbench
+        from scripts.xps import handoff, workbench
     finally:
         sys.path.pop(0)
-    src = workbench.stage(ROOT, directory)
+    builder, entry, approval = ((handoff, NATIVE, handoff.efi.NATIVE_APPROVAL) if native else
+                                (workbench, DESK, workbench.efi.DESK_APPROVAL))
+    src = builder.stage(ROOT, directory)
     out = directory / 'desktop'
     out.mkdir()
-    key = ('2:' + workbench.PROFILE + ':' + workbench.efi.DESK_APPROVAL +
-           ' ' + ' '.join(workbench.MODULES))
-    subprocess.run([compiler, '--assembly-set', '--architecture', key, src / DESK.name, out],
+    key = ('2:' + builder.PROFILE + ':' + approval +
+           ' ' + ' '.join(builder.MODULES))
+    subprocess.run([compiler, '--assembly-set', '--architecture', key, src / entry.name, out],
                    cwd=src, check=True, stdout=subprocess.DEVNULL)
-    if {p.name for p in out.iterdir()} != {m + '.s' for m in workbench.MODULES}:
-        raise ValueError('wrong DeskFirmware assembly inventory')
-    return out / (DESK.stem + '.s')
+    if {p.name for p in out.iterdir()} != {m + '.s' for m in builder.MODULES}:
+        raise ValueError('wrong EFI assembly inventory')
+    return out / (entry.stem + '.s')
 
 
 def collect(seed):
@@ -1007,17 +1066,18 @@ def collect(seed):
         paths.remove(BUILDER)
         paths.remove(XPS_RAW)
         paths.remove(DESK)
+        paths.remove(NATIVE)
         paths.remove(GRANT)
         for path in NOTICE_ALIASES:
             paths.remove(path)
         if banks[-1:] != [FORK]:
             raise ValueError('missing final HostFork entry')
         for index, path in enumerate([*paths, *banks[:-1], EFI, BOOT, MOUNT,
-                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK, BUILDER, XPS_RAW, DESK]):
-            if path == DESK:
-                work = Path(directory) / 'workbench'
+                                      SOCKET, DEVICE, NOTICE, GROUP, ROUTE, FORK, BUILDER, XPS_RAW, DESK, NATIVE]):
+            if path in (DESK, NATIVE):
+                work = Path(directory) / path.stem
                 work.mkdir()
-                out = desktop_bridge(work, compiler)
+                out = desktop_bridge(work, compiler, path == NATIVE)
             elif path in banks and batch.exists():
                 out = batch / (path.stem + '.s')
             else:

@@ -1,0 +1,77 @@
+import BoardOwnPlan
+system implements NativeBoot
+# Post-ExitBootServices only. A single owner on the BSP, no hotplug,
+# no other DMA principal, existing bus routing and assignment intact.
+# Read the actual 256-byte conventional config, not the cached command.
+proc boSnapshot cfg h
+local offset ptr val
+offset = 0
+# cut copy cfg h offset
+copy:
+ptr = cfg + offset
+val = load32 ptr
+ptr = h + offset
+store32 ptr val
+offset = offset + 4
+if offset < 256 goto copy
+return 1
+end
+
+proc boIdentity x h kind
+local a b
+b = load64 x
+if b != kind goto bad
+a = load32 h
+b = load64 x 48
+if a != b goto bad
+a = load32 h 8
+b = load64 x 64
+if a != b goto bad
+a = load32 h 44
+b = load64 x 72
+if a != b goto bad
+a = call bbProposed x h kind
+if a == 0 goto bad
+b = load64 x 32
+if a != b goto bad
+a = load16 h 4
+return a
+bad:
+return 0
+end
+
+# Use a 16-bit command update only, never acknowledge PCI status.
+# After a posted write always read back. Enable only on the explicit
+# direct path. The owner retains all mappings even on timeout or error.
+proc boCommit cfg cmd
+local v
+if cmd == 0 goto bad
+call nxDrain
+store16 cfg cmd 4
+call nxDrain
+v = load16 cfg 4
+if v != cmd goto bad
+return 1
+bad:
+return 0
+end
+
+proc boOwn x kind
+local cfg h cmd v
+cfg = load64 x 24
+h = x + 1280
+call boSnapshot cfg h
+cmd = call boIdentity x h kind
+v = call boCommit cfg cmd
+return v
+end
+
+# Only after positive independent shutdown, with all queues drained.
+proc boRelease x
+local cfg cmd v
+cfg = load64 x 24
+cmd = load16 cfg 4
+cmd = cmd & 65531
+v = call boCommit cfg cmd
+return v
+end

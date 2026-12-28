@@ -1,0 +1,63 @@
+import BoardTimePlan
+system implements NativeBoot
+# EFI Stall is available only during preparation, before acquiring the
+# final memory map. Require a readable, monotonic, constant-rate TSC on
+# the BSP for the whole session. Stall must delay at least the requested
+# time. Round up. A late return inflates delays; this is not a cycle bound.
+proc btRate boot
+local stall start stop status delta rate
+stall = load64 boot 248
+if stall == 0 goto bad
+start = call nxTicks
+status = call dsCall stall 5000 0 0 0 0
+stop = call nxTicks
+if status != 0 goto bad
+if stop <= start goto bad
+delta = stop - start
+if 500000000 < delta goto bad
+if delta < 500000 goto bad
+rate = delta + 4999
+rate = rate / 5000
+return rate
+bad:
+return 0
+end
+
+# Limit each individual hardware delay to 1 s. Cap work independently
+# so a stopped time source cannot leave a controller transaction live
+# indefinitely. Delay failure is not evidence of quiescence.
+proc btWait rate micros
+local span start now delta budget
+if rate == 0 goto bad
+if 100000 < rate goto bad
+if 1000000 < micros goto bad
+span = rate * micros
+start = call nxTicks
+budget = 16777216
+# cut tick start span budget
+tick:
+now = call nxTicks
+if now < start goto bad
+delta = now - start
+if span <= delta goto ok
+budget = budget - 1
+if budget != 0 goto tick
+bad:
+return 0
+ok:
+return 1
+end
+
+# Clear only caller-owned RAM, never a device register. Caller supplies
+# whole aligned words, backed and not yet in use for DMA.
+proc btClear p words
+# cut wipe p words
+wipe:
+if words == 0 goto done
+store64 p 0
+p = p + 8
+words = words - 1
+goto wipe
+done:
+return 1
+end

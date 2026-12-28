@@ -1,0 +1,108 @@
+import XpsWords
+def Plan_nxVideo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mode out : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let cw := lit 0x280;
+  let ch := lit 0x190;
+  eq mode z fail (eq out z fail (
+  lt (plus out (lit 0x40)) out fail (
+  lt (plus mode (lit 0x28)) mode fail (
+  read32 mode z (fun (maximum : V) =>
+  read32 mode (lit 0x4) (fun (idx : V) =>
+  lt idx maximum (
+  read64 mode (lit 0x8) (fun (info : V) =>
+  eq info z fail (
+  read64 mode (lit 0x10) (fun (size : V) =>
+  lt size (lit 0x24) fail (lt (plus info size) info fail (
+  read64 mode (lit 0x18) (fun (base : V) =>
+  eq base z fail (eq (band base (lit 0x3)) z (
+  read64 mode (lit 0x20) (fun (bytes : V) =>
+  let limit := plus base bytes;
+  lt limit base fail (
+  read32 info z (fun (ver : V) => eq ver z (
+  read32 info (lit 0x4) (fun (w : V) => lt w cw fail (
+  read32 info (lit 0x8) (fun (h : V) => lt h ch fail (
+  lt (lit 0x10000) h fail (
+  read32 info (lit 0xc) (fun (fmt : V) => lt (lit 0x1) fmt fail (
+  read32 info (lit 0x20) (fun (pitch : V) => lt pitch w fail (
+  lt (lit 0x10000) pitch fail (
+  lt bytes (shl (mul pitch h) (lit 0x2)) fail (
+  let x := shr (sat w cw) (lit 0x1);
+  let y := shr (sat h ch) (lit 0x1);
+  let target := plus base (shl (plus (mul y pitch) x) (lit 0x2));
+  write64 out z base (write64 out (lit 0x8) limit (
+  write64 out (lit 0x10) w (write64 out (lit 0x18) h (
+  write64 out (lit 0x20) pitch (write64 out (lit 0x28) fmt (
+  write64 out (lit 0x30) target (write64 out (lit 0x38) z (ret (lit 0x1))
+  ))))))))))))))))))) fail)))) fail)))))))) fail))))))
+
+def Plan_nxPresent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcopy : V -> V -> V -> V -> V -> V -> R)
+    (out src : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  eq out z fail (eq src z fail (lt (plus src (lit 0xfa000)) src fail (
+  read64 out (lit 0x20) (fun (pitch : V) =>
+  read64 out (lit 0x28) (fun (fmt : V) =>
+  read64 out (lit 0x30) (fun (dst : V) =>
+  jumpcopy src dst (shl (sat pitch (lit 0x280)) (lit 0x2)) fmt (lit 0x190) (lit 0x280)))))))
+
+def Plan_nxPresent_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcopy : V -> V -> V -> V -> V -> V -> R)
+    (src dst gap fmt rows cols : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let s := plus src (lit 0x4);
+  let d := plus dst (lit 0x4);
+  let r := sat rows one;
+  let c := sat cols one;
+  let next := eq c z (eq r z (ret one)
+    (jumpcopy s (plus d gap) gap fmt r (lit 0x280))) (jumpcopy s d gap fmt rows c);
+  read32 src z (fun (pixel : V) =>
+    eq fmt one (write32 dst z pixel next)
+      (write32 dst z (bor (bor (shr pixel (lit 0x10)) (shl (band pixel (lit 0xff)) (lit 0x10)))
+        (band pixel (lit 0xff00))) next))
+
+# Observe both pixel paths with the post-store continuation replaced by success.
+def NvxPixel : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcopy : V -> V -> V -> V -> V -> V -> R)
+    (src dst gap fmt rows cols : V) (P : R -> Prop),
+  P (read32 src (lit 0x0) (fun (pixel : V) =>
+    eq fmt (lit 0x1) (write32 dst (lit 0x0) pixel (ret (lit 0x1)))
+    (write32 dst (lit 0x0) (bor (bor (shr pixel (lit 0x10)) (shl (band pixel (lit 0xff)) (lit 0x10)))
+      (band pixel (lit 0xff00))) (ret (lit 0x1))))) ->
+  P (Plan_nxPresent_copy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16
+    (fun (d i v : V) (k : R) => write32 d i v (ret (lit 0x1))) write64
+    jumpcopy src dst gap fmt rows cols)
+
+theorem nvxPixel : NvxPixel :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpcopy : V -> V -> V -> V -> V -> V -> R)
+    (src dst gap fmt rows cols : V) (P : R -> Prop)
+    (h : P (read32 src (lit 0x0) (fun (pixel : V) =>
+    eq fmt (lit 0x1) (write32 dst (lit 0x0) pixel (ret (lit 0x1)))
+    (write32 dst (lit 0x0) (bor (bor (shr pixel (lit 0x10)) (shl (band pixel (lit 0xff)) (lit 0x10)))
+      (band pixel (lit 0xff00))) (ret (lit 0x1)))))) => h

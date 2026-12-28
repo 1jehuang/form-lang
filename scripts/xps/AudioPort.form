@@ -1,0 +1,78 @@
+import AudioPortPlan
+system implements NativeBoot
+# Intel HDA 1.0a. Only the legacy, dedicated output register subset of
+# a reset, exclusively owned controller. BAR0 is stable, uncached and
+# identity mapped with a checked extent of at least 16 KiB. Interrupts
+# masked, no concurrent access. All state is private aligned LoaderData.
+proc apIo bar op offset value
+local p bits d
+if 1087 < offset goto bad
+p = bar + offset
+if op == 1 goto rbyte
+if op == 4 goto wbyte
+bits = offset & 1
+if bits != 0 goto bad
+if op == 2 goto rword
+if op == 5 goto wword
+bits = offset & 3
+if bits != 0 goto bad
+if op == 3 goto rdword
+if op != 6 goto bad
+store32 p value
+return 0
+rbyte:
+d = load8 p
+return d
+wbyte:
+store8 p value
+return 0
+rword:
+d = load16 p
+return d
+wword:
+store16 p value
+return 0
+rdword:
+d = load32 p
+return d
+bad:
+return 0xffffffffffffffff
+end
+
+# Reset the link and its two rings. A single action is consumed exactly
+# once. No immediate commands, position DMA, DSP or unsolicited traffic.
+proc apReset x bar rate
+local s corb rirb op off v r bits
+s = x + 1536
+corb = x + 4096
+rirb = x + 8192
+op = call hrInit s corb rirb 4096
+# cut loop x bar rate s corb rirb op
+loop:
+if op == 0 goto bad
+if op == 8 goto ready
+off = load64 s
+v = load64 s 8
+if op == 7 goto dwell
+if 95 < off goto bad
+r = call apIo bar op off v
+call nxDrain
+if 4294967295 < r goto bad
+goto advance
+dwell:
+r = call btWait rate v
+if r != 1 goto bad
+r = 0
+# cut advance x bar rate s corb rirb r
+advance:
+op = call hrStep s r
+goto loop
+ready:
+bits = load64 s 16
+if bits != 1 goto bad
+s = x + 1792
+v = call huSet s 256 corb rirb
+return v
+bad:
+return 0
+end

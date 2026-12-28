@@ -1,0 +1,102 @@
+import LegacyGatePlan
+system implements NativeBoot
+# ACPI 6.6 sections 5.2.8, 5.2.9 tables 5.9-11. IA-PC x64 little endian,
+# unaligned reads, stable identity mappings after successful atMadt. Caller
+# guarantees XSDT, referenced headers and bounded FACP spans readable.
+# Validate only through Flags (116-byte minimum), checksum entire table.
+# Revision >=3 layout assumed, reject bit 20 even before ACPI 5.0.
+# Firmware advertisement only, not controller readiness or keyboard presence.
+# Internal sum requires nonwrapping 1..1048576 bytes.
+proc nlgSum p n
+local s v
+s = 0
+# cut scan p n s
+scan:
+v = load8 p
+s = s + v
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+s = s & 255
+return s
+end
+
+
+# XSDT or FACP after signature selection. Minimum at least 36.
+proc nlgSize p minimum
+local n v
+n = load32 p 4
+if n < minimum goto bad
+if 1048576 < n goto bad
+v = p + n
+if v < p goto bad
+v = call nlgSum p n
+if v != 0 goto bad
+return n
+bad:
+return 0
+end
+
+# Exactly n payload bytes in complete eight-byte slots. Inspect only
+# signatures of non-FACP entries. Even repeated identical FACP is fatal.
+proc nlgFind row n
+local p found v
+found = 0
+# cut scan row n found
+scan:
+if n == 0 goto done
+p = load64 row
+if p == 0 goto bad
+v = p + 36
+if v < p goto bad
+v = load32 p
+if v != 0x50434146 goto next
+if found != 0 goto bad
+found = p
+next:
+row = row + 8
+n = n - 8
+goto scan
+done:
+return found
+bad:
+return 0
+end
+
+proc nlgFlags p
+local v
+v = load8 p 8
+if v < 3 goto bad
+v = load32 p 112
+v = v & 0x100000
+if v != 0 goto bad
+v = load16 p 109
+v = v & 2
+if v == 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc nxLegacy x
+local v n row p
+if x == 0 goto bad
+v = x + 36
+if v < x goto bad
+v = load32 x
+if v != 0x54445358 goto bad
+n = call nlgSize x 36
+if n == 0 goto bad
+n = n - 36
+v = n & 7
+if v != 0 goto bad
+row = x + 36
+p = call nlgFind row n
+if p == 0 goto bad
+v = call nlgSize p 116
+if v == 0 goto bad
+v = call nlgFlags p
+return v
+bad:
+return 0
+end

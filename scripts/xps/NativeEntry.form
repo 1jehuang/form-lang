@@ -1,0 +1,115 @@
+import DeskLayout
+system implements NativeBoot
+# Boot manager calls (_start)(ImageHandle, SystemTable). Keep both inputs.
+# SysV argument 3 points to immutable strings; 4 to one private UINTN.
+# Before a launch, failure and cancellation return to the boot manager.
+machine .text
+machine .globl _start
+machine _start:
+machine fk_2_nxEntry:
+machine pushq %rdi
+machine pushq %rsi
+machine subq $@{DeskCell_size},%rsp
+machine movq %rcx,%rdi
+machine movq %rdx,%rsi
+machine movq packageAddress(%rip),%rdx
+machine movq %rsp,%rcx
+machine cld
+machine call fk_4_nxBoot
+machine addq $@{DeskCell_size},%rsp
+machine popq %rsi
+machine popq %rdi
+machine ret
+
+# (function, a, b, c, d, e). Reserve 32 bytes of home space and slot 5.
+machine .globl fk_6_dsCall
+machine fk_6_dsCall:
+machine subq $40,%rsp
+machine movq %r9,32(%rsp)
+machine movq %r8,%r9
+machine movq %rcx,%r8
+machine movq %rsi,%rcx
+machine call *%rdi
+machine addq $40,%rsp
+machine ret
+
+# PI StartupAllAPs(mp, callback, false, NULL, 3000000, work, NULL).
+# Blocking only: this entry never leaves a queued callback behind.
+machine .globl fk_3_dsStart
+machine fk_3_dsStart:
+machine subq $56,%rsp
+machine movq $3000000,32(%rsp)
+machine movq %rdx,40(%rsp)
+machine movq $0,48(%rsp)
+machine movq %rsi,%rcx
+machine leaq deskCpu(%rip),%rdx
+machine xorl %r8d,%r8d
+machine xorl %r9d,%r9d
+machine call *%rdi
+machine addq $56,%rsp
+machine ret
+
+# An AP needs one private UINTN for WhoAmI. No shared stack, service
+# table, mutable global, floating-point or vector operations in the AP.
+machine deskCpu:
+machine fk_1_dsAp:
+machine pushq %rdi
+machine pushq %rsi
+machine subq $@{DeskCell_size},%rsp
+machine movq %rcx,%rdi
+machine movq %rsp,%rsi
+machine cld
+machine call fk_2_dsWorker
+machine addq $@{DeskCell_size},%rsp
+machine popq %rsi
+machine popq %rdi
+machine ret
+
+# ExitBootServices succeeded. Integer-only, identity mappings retained,
+# no runtime calls. Switch to the exclusive high end of the loader arena.
+# No arbitrary jump target, permissive return or fall back to EFI.
+machine .globl fk_2_nxLaunch
+machine fk_2_nxLaunch:
+machine cli
+machine cld
+machine movq %rsi,%rsp
+machine call fk_1_nxKernel
+
+# Terminal path, also on a failed retry after partial firmware shutdown.
+machine .globl fk_0_nxHalt
+machine fk_0_nxHalt:
+machine cli
+machine mfence
+machine nxStill:
+machine hlt
+machine jmp nxStill
+
+# Read-only console, only when admitted. No data reads unless ready.
+machine .globl fk_0_nxStatus
+machine fk_0_nxStatus:
+machine pause
+machine xorl %eax,%eax
+machine inb $0x64,%al
+machine ret
+machine .globl fk_0_nxData
+machine fk_0_nxData:
+machine xorl %eax,%eax
+machine inb $0x60,%al
+machine ret
+machine .globl fk_0_nxDrain
+machine fk_0_nxDrain:
+machine mfence
+machine xorl %eax,%eax
+machine ret
+
+# Read the one CPU's timestamp counter between ordering barriers. The
+# timer is calibrated with boot services still live. No clock guarantee.
+machine .globl fk_0_nxTicks
+machine fk_0_nxTicks:
+machine mfence
+machine lfence
+machine rdtsc
+machine shl $32,%rdx
+machine or %rdx,%rax
+machine lfence
+machine ret

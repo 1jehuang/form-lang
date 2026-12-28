@@ -309,8 +309,27 @@ bad:
 return 0
 end
 
+# The entry and exit watches are distinct. Require a whole nameless
+# IN_MODIFY record for this descriptor before testing the state itself.
+proc groupNotice notify wd
+local buf tag mask at r
+buf = addr dataBuf
+r = call raw 0 notify buf 16 0
+if r != 16 goto miss
+tag = load32 buf
+if tag != wd goto miss
+at = buf + 4
+mask = load32 at
+if mask != 2 goto miss
+r = call raw 3 notify 0 0 0
+if r != 0 goto miss
+return 1
+miss:
+return 0
+end
+
 proc observe
-local notify wd buf tag mask at value key r path kind text ptr busyCode base p
+local notify wd value key r path kind text ptr busyCode base p
 value = call raw 39 0 0 0 0
 if value != 1 goto refuse
 key = addr kpid
@@ -378,16 +397,8 @@ if r != 1 goto refuse
 key = addr kenter
 r = call record key 1
 if r != 0 goto refuse
-buf = addr dataBuf
-r = call raw 0 notify buf 16 0
-if r != 16 goto refuse
-tag = load32 buf
-if tag != wd goto refuse
-at = buf + 4
-mask = load32 at
-if mask != 2 goto refuse
-r = call raw 3 notify 0 0 0
-if r != 0 goto refuse
+r = call groupNotice notify wd
+if r != 1 goto refuse
 key = addr knotified
 r = call record key 1
 if r != 0 goto refuse
@@ -446,12 +457,20 @@ r = call record key 1
 if r != 0 goto refuse
 r = call pressure
 if r != 1 goto refuse
+# Do not infer event visibility from wait4 or an empty membership list.
+notify = call raw 294 0 0 0 0
+if notify > 0x7fffffff goto refuse
+path = addr parentEvents
+wd = call raw 254 notify path 2 0
+if wd > 0x7fffffff goto refuse
 path = addr rootMembers
 r = call migrate path
 if r != 1 goto refuse
 key = addr kleave
 r = call record key 1
 if r != 0 goto refuse
+r = call groupNotice notify wd
+if r != 1 goto refuse
 path = addr selfPath
 text = addr needle
 store64 text 0xa2f3a3a300a

@@ -1,0 +1,69 @@
+import XpsWords
+def Plan_nxMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpscan : V -> V -> V -> V -> V -> V -> R)
+    (p size stride version arena : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let start := jumpscan p size stride arena z z;
+  let room := lt (lit 0xfffffffe00000) arena fail start;
+  let aligned := eq arena z fail (eq (band arena (lit 0xfff)) z room fail);
+  let count := lt (mul stride (lit 0x1000)) size fail aligned;
+  let width := lt stride (lit 0x28) fail (lt (lit 0x80) stride fail
+    (eq (band stride (lit 0x7)) z count fail));
+  eq version (lit 0x1) (eq p z fail (eq size z fail
+    (lt (lit 0x40000) size fail width))) fail
+
+def Plan_nxMap_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jumpscan : V -> V -> V -> V -> V -> V -> R)
+    (ptr left stride arena seen total : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let next := jumpscan (plus ptr stride) (sat left stride) stride arena;
+  let high := plus arena (lit 0x200000);
+  let entry := fun (base pages : V) =>
+    let stop := plus base (mul pages (lit 0x1000));
+    let sum := plus total (mul pages (lit 0x4));
+    lt (lit 0x10000000000000) stop fail (read32 ptr z (fun (kind : V) =>
+      let outside := eq kind (lit 0x7)
+        (lt (lit 0x40000000000) sum fail (next seen sum)) (next seen total);
+      let attrs := read64 ptr (lit 0x20) (fun (attr : V) =>
+        eq (band attr (lit 0x8000000000021000)) z (next (lit 0x1) total) fail);
+      let overlap := eq seen z (eq kind (lit 0x2)
+        (lt arena base fail (lt stop high fail attrs)) fail) fail;
+      lt arena stop (lt base high overlap outside) outside));
+  let descriptor := read64 ptr (lit 0x8) (fun (base : V) =>
+    eq (band base (lit 0xfff)) z (lt (lit 0xfffffffffffff) base fail
+      (read64 ptr (lit 0x18) (fun (pages : V) => eq pages z fail
+        (lt (lit 0x10000000000) pages fail (entry base pages))))) fail);
+  eq left z (eq seen z fail (ret total)) (lt left stride fail descriptor)
+
+# Observe the scan until its first 64-bit read: completion needs a witness,
+# and a partial tail fails before a read. Comparisons remain symbolic.
+def nmTail : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (ptr left stride arena seen total : V) (blocked : R) (P : R -> Prop),
+  P (eq left (lit 0x0) (eq seen (lit 0x0) (ret (lit 0x0)) (ret total))
+       (lt left stride (ret (lit 0x0)) blocked)) ->
+  P (Plan_nxMap_scan V R lit ret eq lt op op op op op op op op op
+    read read read read read (fun (a i : V) (k : V -> R) => blocked)
+    write write write write jump ptr left stride arena seen total)
+
+theorem nmTailLaw : nmTail :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> V -> V -> V -> R)
+    (ptr left stride arena seen total : V) (blocked : R) (P : R -> Prop)
+    (h : P (eq left (lit 0x0) (eq seen (lit 0x0) (ret (lit 0x0)) (ret total))
+       (lt left stride (ret (lit 0x0)) blocked))) => h

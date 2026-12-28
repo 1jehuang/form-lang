@@ -1,0 +1,75 @@
+import PciWindowPlan
+system implements NativeBoot
+# Admission only. Stable little-endian RAM snapshots h[64], r[48] from same
+# PCI function and BAR0 before EBS, readable without wrapping (unaligned x64).
+# Assume PCI type 0 layout, bit 7 multifunction allowed. Caller establishes
+# provenance, unchanged assignment, ownership, physical width and UC identity
+# mapping after EBS. A return value is not permission to access hardware.
+# UEFI 2.11 tables 14.10/11. Strict zero flags/checksum/translation subset.
+# Also accept edk2 PciBusDxe/PciIo.c GetBarAttributes Alignment in Max
+# only for the natural size mask. Limit to 1 GiB and low 47 address bits.
+proc nwBase h r kind
+local cls minimum vendor device cmd hdr code desc flags tag trans base size mask last top gran low wide tmp
+if kind == 1 goto nv
+if kind != 2 goto bad
+cls = 262912
+minimum = 16384
+goto checkbar
+nv:
+cls = 67586
+minimum = 8192
+checkbar:
+vendor = load16 h
+if vendor == 0 goto bad
+if vendor == 65535 goto bad
+device = load16 h 2
+if device == 0 goto bad
+if device == 65535 goto bad
+cmd = load16 h 4
+tmp = cmd & 2
+if tmp == 0 goto bad
+hdr = load8 h 14
+tmp = hdr & 127
+if tmp != 0 goto bad
+code = load32 h 8
+tmp = code >> 8
+if tmp != cls goto bad
+desc = load32 r
+if desc != 11146 goto bad
+flags = load16 r 4
+if flags != 0 goto bad
+tag = load16 r 46
+if tag != 121 goto bad
+trans = load64 r 30
+if trans != 0 goto bad
+base = load64 r 14
+if base < 1048576 goto bad
+tmp = base >> 47
+if tmp != 0 goto bad
+size = load64 r 38
+if size < minimum goto bad
+if 1073741824 < size goto bad
+mask = size - 1
+tmp = size & mask
+if tmp != 0 goto bad
+tmp = base & mask
+if tmp != 0 goto bad
+last = base + mask
+top = load64 r 22
+if top == last goto width
+if top != mask goto bad
+width:
+gran = load64 r 6
+if gran == 64 goto high
+if gran != 32 goto bad
+low = load32 h 16
+if low != base goto bad
+return base
+high:
+wide = load64 h 16
+tmp = base + 4
+if wide != tmp goto bad
+return base
+bad:
+return 0
+end

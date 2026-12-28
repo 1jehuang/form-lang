@@ -1,0 +1,64 @@
+static void nlgSeal(uint8_t *p, uint32_t n) {
+    memcpy(p + 4, &n, 4);
+    p[9] = 0;
+    uint8_t sum = 0;
+    for (uint32_t i = 0; i < n; ++i) sum += p[i];
+    p[9] = (uint8_t)(0 - sum);
+}
+
+static int testLegacyGate(void) {
+    extern uint64_t nxLegacy(uint64_t) __asm__("fk_1_nxLegacy");
+    uint8_t x[61] = {0}, f[276] = {0}, m[44] = {0};
+    uint64_t root = (uint64_t)(uintptr_t)x;
+    uint64_t fp = (uint64_t)(uintptr_t)f, mp = (uint64_t)(uintptr_t)m;
+    memcpy(x, "XSDT", 4);
+    memcpy(m, "APIC", 4);
+    memcpy(f, "FACP", 4);
+    x[8] = m[8] = 1;
+    nlgSeal(m, 44);
+    memcpy(x + 36, &mp, 8);
+    memcpy(x + 44, &fp, 8);
+    memcpy(x + 52, &fp, 8);
+    f[8] = 6;
+    f[109] = 2;
+    nlgSeal(f, 276);
+    nlgSeal(x, 52);
+    if (nxLegacy(root) != 1) return __LINE__;
+    if (nxLegacy(0) || nxLegacy(UINT64_MAX - 8)) return __LINE__;
+    x[9]++;
+    if (nxLegacy(root)) return __LINE__;
+    nlgSeal(x, 44);
+    if (nxLegacy(root)) return __LINE__;
+    nlgSeal(x, 60);
+    if (nxLegacy(root)) return __LINE__;
+    nlgSeal(x, 53);
+    if (nxLegacy(root)) return __LINE__;
+    x[0] = 'R';
+    nlgSeal(x, 52);
+    if (nxLegacy(root)) return __LINE__;
+    x[0] = 'X';
+    nlgSeal(x, 52);
+    f[275]++;
+    if (nxLegacy(root)) return __LINE__;
+    f[275] = 0;
+    f[114] = 16;
+    nlgSeal(f, 276);
+    if (nxLegacy(root)) return __LINE__;
+    f[114] = 32;
+    f[109] = 1;
+    nlgSeal(f, 276);
+    if (nxLegacy(root)) return __LINE__;
+    f[109] = 3;
+    f[8] = 2;
+    nlgSeal(f, 276);
+    if (nxLegacy(root)) return __LINE__;
+    f[8] = 3;
+    nlgSeal(f, 115);
+    if (nxLegacy(root)) return __LINE__;
+    nlgSeal(f, 116);
+    if (nxLegacy(root) != 1) return __LINE__;
+    uint32_t huge = 1048577;
+    memcpy(f + 4, &huge, 4);
+    if (nxLegacy(root)) return __LINE__;
+    return 0;
+}

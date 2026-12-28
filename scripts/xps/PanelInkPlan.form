@@ -1,0 +1,91 @@
+import XpsWords
+
+def Plan_nxBox (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (paint : V -> V -> V -> V -> V -> V -> R)
+    (dst x y width height rgb : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let w := lit 0x280;
+  let h := lit 0x190;
+  let offset := mul (plus (mul y w) x) (lit 0x4);
+  let start := paint width height rgb (plus dst offset) width (mul (sat w width) (lit 0x4));
+  let rows := lt h height fail (lt (sat h height) y fail start);
+  let cols := lt w width fail (lt (sat w width) x fail rows);
+  eq dst z fail (eq width z fail (eq height z fail (lt (lit 0xffffff) rgb fail cols)))
+
+def Plan_nxBox_paint (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (paint : V -> V -> V -> V -> V -> V -> R)
+    (width height rgb p left skip : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := plus p (lit 0x4);
+  let rows := sat height one;
+  let cols := sat left one;
+  write32 p z rgb (eq cols z
+    (eq rows z (ret one) (paint width rows rgb (plus next skip) width skip))
+    (paint width height rgb next cols skip))
+
+def Plan_nxDigits (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (measure emit : V -> V -> V -> V -> R)
+    (out value : V) : R :=
+  eq out (lit 0x0) (ret (lit 0x0)) (measure out value value (lit 0x1))
+
+def Plan_nxDigits_measure (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (measure emit : V -> V -> V -> V -> R)
+    (out value q count : V) : R :=
+  lt q (lit 0xa) (emit out value count count)
+    (quot q (lit 0xa) (fun (n : V) => measure out value n (plus count (lit 0x1))))
+
+def Plan_nxDigits_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (measure emit : V -> V -> V -> V -> R)
+    (out value count pos : V) : R :=
+  let i := sat pos (lit 0x1);
+  rem value (lit 0xa) (fun (d : V) =>
+    write8 (plus out i) (lit 0x0) (plus d (lit 0x30))
+      (eq i (lit 0x0) (ret count)
+        (quot value (lit 0xa) (fun (n : V) => emit out n count i))))
+
+# Exactly one word store per paint step followed by advance, row skip or success.
+def nkiPaintStep : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write store : V -> V -> V -> R -> R)
+    (paint : V -> V -> V -> V -> V -> V -> R)
+    (width height rgb p left skip : V) (P : R -> Prop),
+  P (store p (lit 0x0) rgb
+    (eq (sat left (lit 0x1)) (lit 0x0)
+      (eq (sat height (lit 0x1)) (lit 0x0) (ret (lit 0x1))
+        (paint width (sat height (lit 0x1)) rgb (plus (plus p (lit 0x4)) skip) width skip))
+      (paint width height rgb (plus p (lit 0x4)) (sat left (lit 0x1)) skip))) ->
+  P (Plan_nxBox_paint V R lit ret eq lt plus sat op op op op op op op
+    read read read read read read write write store write paint width height rgb p left skip)
+
+theorem nkiPaint : nkiPaintStep := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat op : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write store : V -> V -> V -> R -> R)
+    (paint : V -> V -> V -> V -> V -> V -> R)
+    (width height rgb p left skip : V) (P : R -> Prop)
+    (h : P (store p (lit 0x0) rgb
+    (eq (sat left (lit 0x1)) (lit 0x0)
+      (eq (sat height (lit 0x1)) (lit 0x0) (ret (lit 0x1))
+        (paint width (sat height (lit 0x1)) rgb (plus (plus p (lit 0x4)) skip) width skip))
+      (paint width height rgb (plus p (lit 0x4)) (sat left (lit 0x1)) skip)))) => h

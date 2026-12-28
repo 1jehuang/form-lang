@@ -1,0 +1,81 @@
+import AudioRingPlan
+system implements NativeBoot
+# One outstanding CAD 0 solicited verb. No RIRB wrap between polls;
+# controller writes a complete coherent entry before publishing the WP.
+# RIRBSTS.RINTFL is W1C. Acknowledge only a matched response; the next
+# command is never issued after a timeout, loss or foreign response.
+proc arSend bar s cmd
+local v rp wp
+v = load8 bar 77
+if v != 0 goto bad
+v = load8 bar 93
+if v != 0 goto bad
+rp = load16 bar 74
+v = call huQueue s rp cmd
+if v != 1 goto bad
+wp = load64 s 24
+call nxDrain
+store16 bar wp 72
+call nxDrain
+return 1
+bad:
+return 0
+end
+
+proc arWait bar s rate
+local n v wp bits
+n = 2000
+# cut read bar s rate n
+read:
+v = load8 bar 77
+if v != 0 goto bad
+bits = load8 bar 93
+if bits == 1 goto have
+if bits != 0 goto bad
+v = call btWait rate 50
+if v != 1 goto bad
+n = n - 1
+if n != 0 goto read
+bad:
+return 0
+have:
+wp = load16 bar 88
+wp = wp & 255
+call nxDrain
+v = call huNext s wp 0
+if v != 1 goto bad
+v = load64 s 32
+if v != wp goto bad
+store8 bar 1 93
+call nxDrain
+v = load8 bar 93
+if v != 0 goto bad
+return 1
+end
+
+# Steps 1..25 verify the codec and configure tag 1. Reuse 16..18
+# after stopping the output, muting and checking both DAC channels.
+proc arLine x step stop
+local bar s rate cmd v raw payload
+bar = load64 x 32
+rate = load64 x 8
+s = x + 1792
+# cut verb bar s rate step stop
+verb:
+cmd = call halVerb step 0 1
+if cmd == 0 goto bad
+v = call arSend bar s cmd
+if v != 1 goto bad
+v = call arWait bar s rate
+if v != 1 goto bad
+raw = load64 s 48
+payload = call hcrPayload raw
+step = call halNext step 1 payload
+if step == 0 goto bad
+if step == stop goto ok
+goto verb
+ok:
+return 1
+bad:
+return 0
+end

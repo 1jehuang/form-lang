@@ -1,0 +1,67 @@
+import NativeExitPlan
+system implements NativeBoot
+# The only allowed calls once the first exit is attempted are another
+# GetMemoryMap and ExitBootServices. Never reuse a rejected key, use an
+# EFI error path as a successful handoff, or free a partially owned arena.
+# 512 pages: service scratch 0..70000, header 70000..80000, map to c0000,
+# 640x400x4 back buffer to 1ba000, private stack growing down from 200000.
+proc nxFinalMap w m
+local get buffer len key step version status size stride kind total
+get = load64 m 304
+buffer = w + 0x80000
+len = m + 104
+key = m + 112
+step = m + 120
+version = m + 128
+store64 len 0x40000
+store64 key 0
+store64 step 0
+store64 version 0
+status = call dsCall get len buffer key step version
+if status != 0 goto bad
+size = load64 len
+stride = load64 step
+kind = load32 version
+total = call nxMap buffer size stride kind w
+store64 m total 96
+return total
+bad:
+return 0
+end
+
+proc nxRelinquish w m
+local image leave key status total top
+image = load64 m 64
+leave = load64 m 312
+key = load64 m 112
+status = call dsCall leave image key 0 0 0
+if status == 0 goto launch
+if status != 0x8000000000000002 goto stop
+total = call nxFinalMap w m
+if total == 0 goto stop
+key = load64 m 112
+status = call dsCall leave image key 0 0 0
+if status != 0 goto stop
+launch:
+top = w + 0x200000
+call nxLaunch w top
+stop:
+call nxHalt
+return 0
+end
+
+proc nxExit w m
+local bs get leave total
+bs = load64 w 8
+get = load64 bs 56
+leave = load64 bs 232
+if get == 0 goto bad
+if leave == 0 goto bad
+store64 m get 304
+store64 m leave 312
+total = call nxFinalMap w m
+if total == 0 goto bad
+call nxRelinquish w m
+bad:
+return 0
+end

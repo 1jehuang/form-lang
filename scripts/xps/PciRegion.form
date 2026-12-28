@@ -1,0 +1,111 @@
+import PciRegionPlan
+system implements NativeBoot
+# ACPI 6.5 XSDT, PCI Firmware Specification 3.3 MCFG revision 1.
+# x86-64 little endian, unaligned loads. Caller validated XSDT checksum
+# and spans. Stable readable identity mapped RAM for all table headers
+# and declared bodies. No ECAM access. Absence of known remapping tables
+# does NOT establish DMA identity or safety. Require independently known
+# no-IOMMU identity environment before use. Internal sum called with n=60.
+proc xcSum p n
+local s v
+s = 0
+# cut scan p n s
+scan:
+v = load8 p
+s = s + v
+p = p + 1
+n = n - 1
+if n != 0 goto scan
+s = s & 255
+return s
+end
+
+# Internal n is a multiple of eight, at most 1 MiB.
+proc xcFind row n
+local p found v
+found = 0
+# cut scan row n found
+scan:
+if n == 0 goto done
+p = load64 row
+if p == 0 goto bad
+v = p + 36
+if v < p goto bad
+v = load32 p
+if v == 0x52414d44 goto bad
+if v == 0x53525649 goto bad
+if v == 0x54524f49 goto bad
+if v != 0x4746434d goto next
+if found != 0 goto bad
+found = p
+next:
+row = row + 8
+n = n - 8
+goto scan
+done:
+return found
+bad:
+return 0
+end
+
+# Conservative 256 MiB alignment keeps the entire bus range below 2^47.
+proc xcBase b
+local v
+if 0x7fffffffffff < b goto bad
+v = b & 0xfffffff
+if v != 0 goto bad
+return b
+bad:
+return 0
+end
+
+# Only called on a selected MCFG. Exactly one allocation. Any end bus
+# byte is valid since the required start is zero.
+proc xcDecode p
+local v
+if p == 0 goto bad
+v = load32 p 4
+if v != 60 goto bad
+v = p + 60
+if v < p goto bad
+v = load8 p 8
+if v != 1 goto bad
+v = load64 p 36
+if v != 0 goto bad
+v = load16 p 52
+if v != 0 goto bad
+v = load8 p 54
+if v != 0 goto bad
+v = load32 p 56
+if v != 0 goto bad
+v = call xcSum p 60
+if v != 0 goto bad
+v = load64 p 44
+v = call xcBase v
+return v
+bad:
+return 0
+end
+
+proc xcRegion x
+local v n row
+if x == 0 goto bad
+v = x + 36
+if v < x goto bad
+v = load32 x
+if v != 0x54445358 goto bad
+n = load32 x 4
+if n < 36 goto bad
+if 1048576 < n goto bad
+v = x + n
+if v < x goto bad
+n = n - 36
+v = n & 7
+if v != 0 goto bad
+row = x + 36
+v = call xcFind row n
+v = call xcDecode v
+return v
+bad:
+return 0
+end

@@ -1,0 +1,106 @@
+import BoardIndexPlan
+system implements NativeBoot
+# UEFI 2.11 X64. LocateHandleBuffer(ByProtocol, PCI_IO) and HandleProtocol
+# at application TPL. No controller writes, attributes change or mapping
+# during discovery. Uniqueness is by class across the entire returned set.
+# x=w+0x72000. Scratch at x+0x100 for protocol GUID, count, handles,
+# interface, location and resources. x+0x200 is the transient PCI header.
+proc biSelect x boot rows n code
+local handle protocol guid dest h chosen io status read cls
+protocol = load64 boot 152
+if protocol == 0 goto bad
+if 256 < n goto bad
+guid = x + 256
+dest = x + 288
+h = x + 512
+chosen = 0
+# cut slot rows n code protocol guid dest h chosen
+slot:
+if n == 0 goto done
+handle = load64 rows
+if handle == 0 goto bad
+store64 dest 0
+status = call dsCall protocol handle guid dest 0 0
+if status != 0 goto bad
+io = load64 dest
+if io == 0 goto bad
+read = load64 io 48
+if read == 0 goto bad
+status = call dsCall read io 2 8 1 h
+if status != 0 goto bad
+cls = load32 h
+cls = cls >> 8
+if cls != code goto advance
+if chosen != 0 goto bad
+chosen = io
+# cut advance rows n code protocol guid dest h chosen
+advance:
+rows = rows + 8
+n = n - 1
+goto slot
+done:
+return chosen
+bad:
+return 0
+end
+
+proc biUnique x boot code
+local locate release guid cnt buf n h v status
+locate = load64 boot 312
+release = load64 boot 72
+if locate == 0 goto bad
+if release == 0 goto bad
+guid = x + 256
+cnt = x + 272
+buf = x + 280
+store64 guid 0x4ca568b84cf5b200
+store64 guid 0x9a02503f3eb2ec9e 8
+store64 cnt 0
+store64 buf 0
+status = call dsCall locate 2 guid 0 cnt buf
+if status != 0 goto bad
+n = load64 cnt
+h = load64 buf
+if h == 0 goto bad
+v = call biSelect x boot h n code
+status = call dsCall release h 0 0 0 0
+if status != 0 goto bad
+return v
+bad:
+return 0
+end
+
+# GetLocation returns four UINTNs. Bind to the single MCFG segment,
+# including its end bus; do not truncate or accept aliases in the BDF.
+proc biConfig x io
+local get seg bus dev fn status addr limit v
+get = load64 io 112
+if get == 0 goto bad
+seg = x + 296
+bus = x + 304
+dev = x + 312
+fn = x + 320
+status = call dsCall get io seg bus dev fn
+if status != 0 goto bad
+v = load64 seg
+if v != 0 goto bad
+# cut bound x bus dev fn
+bound:
+bus = load64 bus
+dev = load64 dev
+fn = load64 fn
+limit = load64 x 56
+if limit < bus goto bad
+if 31 < dev goto bad
+if 7 < fn goto bad
+addr = load64 x 16
+v = bus << 20
+addr = addr + v
+v = dev << 15
+addr = addr + v
+v = fn << 12
+addr = addr + v
+return addr
+bad:
+return 0
+end

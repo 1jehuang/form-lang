@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from raw_footprint import (BUILDER, DESK, DEVICE, EFI, GROUP, MOUNT, NOTICE, NOTICE_ALIASES, ROUTE, SOCKET, ROOT,
-                           GRANT, TENANT, XPS_RAW, audit, collect, desktop_bridge, grant_alias, notice_alias,
+                           GRANT, NATIVE, TENANT, XPS_RAW, audit, collect, desktop_bridge, grant_alias, notice_alias,
                            packed, quote, stage_banks)
 
 SEED = ROOT / 'form'
@@ -37,6 +37,32 @@ class RawFootprint(unittest.TestCase):
             quote(XPS_RAW, data.replace(b'jne xpsNoState\n', b''))
         with self.assertRaisesRegex(ValueError, 'unexpected'):
             quote('other.form', b'fk_0_other:\nvmovdqu (%rdi),%ymm1\nret\n')
+
+    def test_native_efi(self):
+        data = b''.join(line[8:] for line in (ROOT / NATIVE).read_bytes().splitlines(True)
+                        if line.startswith(b'machine ')).replace(b'@{DeskCell_size}', b'8')
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(desktop_bridge(Path(directory), SEED, True).read_bytes(), data)
+        row = quote(NATIVE, data)
+        self.assertEqual(row['exports'], dict(nxEntry=0, dsCall=13, dsStart=21, dsAp=32,
+                                              nxLaunch=43, nxHalt=47, nxStatus=51, nxData=55, nxDrain=58,
+                                              nxTicks=61))
+        self.assertEqual(row['labels']['nxStill'], 49)
+        self.assertEqual(row['labels']['deskCpu'], row['exports']['dsAp'])
+        self.assertEqual(packed(row), hashlib.sha256(data).hexdigest().encode() +
+                         b'ppSii8iicSootSwiiiAStSwwwieiiAStppSiiicSootKiNcKKHjKiItiItKitKKKiiKt\0'
+                         b'nxEntry\x002000dsCall\x006013dsStart\x003021dsAp\x001032nxLaunch\x002043'
+                         b'nxHalt\x000047nxStatus\x000051nxData\x000055nxDrain\x000058nxTicks\x000061\0'
+                         b'nxBoot\x004dsWorker\x002nxKernel\x001\0')
+        for old, new in ((b'call fk_1_nxKernel', b'call fk_2_dsWorker'),
+                         (b'movq %rsi,%rsp', b'movq %rsp,%rsi'), (b'cli', b'cld'),
+                         (b'0x64', b'0x60'), (b'0x60', b'0x64'), (b'mfence', b'pause'),
+                         (b'jmp nxStill', b'ret'), (b'hlt', b'ret'),
+                         (b'rdtsc', b'pause'), (b'shl $32,%rdx', b'shl $31,%rdx'),
+                         (b'lfence', b'mfence'),
+                         (b'3000000', b'0'), (b'call *%rdi', b'call *%rax')):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                quote(NATIVE, data.replace(old, new))
 
     def test_returning_efi(self):
         data = b''.join(line[8:] for line in (ROOT / DESK).read_bytes().splitlines(True)
@@ -87,7 +113,8 @@ class RawFootprint(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audit(bad, catalog)
         audit(rows, catalog)
-        self.assertEqual(len(rows), 27)
+        self.assertEqual(len(rows), 28)
+        self.assertEqual(rows[27]['path'], str(NATIVE))
         self.assertEqual(rows[26]['path'], str(DESK))
         self.assertEqual(rows[25]['path'], str(XPS_RAW))
         self.assertEqual(rows[24]['path'], str(BUILDER))

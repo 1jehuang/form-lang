@@ -1,0 +1,115 @@
+import XpsWords
+
+def Plan_nlgSum (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (p n : V) : R :=
+  let z := lit 0x0;
+  jump p n z
+
+def Plan_nlgSum_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (p n s : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let left := sat n one;
+  read8 p z (fun (v : V) => let a := plus s v;
+    eq left z (ret (band a (lit 0xff))) (jump (plus p one) left a))
+
+def Plan_nlgSize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sum : V -> V -> (V -> R) -> R) (p minimum : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  read32 p (lit 0x4) (fun (n : V) =>
+    let check := sum p n (fun (v : V) => eq v z (ret n) no);
+    lt n minimum no (lt (lit 0x100000) n no (lt (plus p n) p no check)))
+
+def Plan_nlgFind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (row n : V) : R :=
+  let z := lit 0x0;
+  jump row n z
+
+def Plan_nlgFind_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (jump : V -> V -> V -> R) (row n found : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let step := lit 0x8;
+  let more := jump (plus row step) (sat n step);
+  let probe := fun (p : V) => read32 p z (fun (tag : V) =>
+    eq tag (lit 0x50434146) (eq found z (more p) no) (more found));
+  eq n z (ret found) (read64 row z (fun (p : V) =>
+    eq p z no (lt (plus p (lit 0x24)) p no (probe p))))
+
+def Plan_nlgFlags (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let boot := read16 p (lit 0x6d) (fun (a : V) =>
+    eq (band a (lit 0x2)) z no (ret (lit 0x1)));
+  let hardware := read32 p (lit 0x70) (fun (f : V) =>
+    eq (band f (lit 0x100000)) z boot no);
+  read8 p (lit 0x8) (fun (rev : V) => lt rev (lit 0x3) no hardware)
+
+def Plan_nxLegacy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> V -> (V -> R) -> R) (flags : V -> (V -> R) -> R) (size : V -> V -> (V -> R) -> R) (x : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let head := lit 0x24;
+  let admit := fun (p : V) => eq p z no
+    (size p (lit 0x74) (fun (v : V) => eq v z no (flags p (fun (a : V) => ret a))));
+  let payload := fun (n : V) => let k := sat n head;
+    eq n z no (eq (band k (lit 0x7)) z (find (plus x head) k admit) no);
+  let table := read32 x z (fun (tag : V) =>
+    eq tag (lit 0x54445358) (size x head payload) no);
+  eq x z no (lt (plus x head) x no table)
+
+# Specialize the three reads independently, preserving arbitrary decisions.
+def nlgDecision : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op mask : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (p rev f a : V) (P : R -> Prop),
+  P (lt rev (lit 0x3) (ret (lit 0x0))
+    (eq (mask f (lit 0x100000)) (lit 0x0)
+      (eq (mask a (lit 0x2)) (lit 0x0) (ret (lit 0x0)) (ret (lit 0x1)))
+      (ret (lit 0x0)))) ->
+  P (Plan_nlgFlags V R lit ret eq lt op op op op mask op op op op
+    read read (fun (x i : V) (k : V -> R) => k rev)
+    (fun (x i : V) (k : V -> R) => k a)
+    (fun (x i : V) (k : V -> R) => k f) read
+    write write write write p)
+
+theorem nlgPolicy : nlgDecision :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (op mask : V -> V -> V)
+    (read : V -> V -> (V -> R) -> R) (write : V -> V -> V -> R -> R)
+    (p rev f a : V) (P : R -> Prop)
+    (h : P (lt rev (lit 0x3) (ret (lit 0x0))
+    (eq (mask f (lit 0x100000)) (lit 0x0)
+      (eq (mask a (lit 0x2)) (lit 0x0) (ret (lit 0x0)) (ret (lit 0x1)))
+      (ret (lit 0x0))))) => h

@@ -1,0 +1,137 @@
+import XpsWords
+
+def Plan_nxFinalMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dsCall : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nxMap : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (w m : V) : R :=
+    read64 m (lit 0x130) (fun (get : V) =>
+    let buffer := plus w (lit 0x80000);
+    let len := plus m (lit 0x68);
+    let key := plus m (lit 0x70);
+    let step := plus m (lit 0x78);
+    let version := plus m (lit 0x80);
+    write64 len (lit 0x0) (lit 0x40000)
+    (write64 key (lit 0x0) (lit 0x0)
+    (write64 step (lit 0x0) (lit 0x0)
+    (write64 version (lit 0x0) (lit 0x0)
+    (dsCall get len buffer key step version (fun (status : V) =>
+    eq status (lit 0x0)
+    (read64 len (lit 0x0) (fun (size : V) =>
+    read64 step (lit 0x0) (fun (stride : V) =>
+    read32 version (lit 0x0) (fun (kind : V) =>
+    nxMap buffer size stride kind w (fun (total : V) =>
+    write64 m (lit 0x60) total
+    (ret total)))))) (ret (lit 0x0))))))))
+
+def Plan_nxRelinquish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dsCall : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nxFinalMap : V -> V -> (V -> R) -> R)
+    (nxHalt : (V -> R) -> R)
+    (nxLaunch : V -> V -> (V -> R) -> R)
+    (w m : V) : R :=
+    read64 m (lit 0x40) (fun (image : V) =>
+    read64 m (lit 0x138) (fun (leave : V) =>
+    read64 m (lit 0x70) (fun (key : V) =>
+    dsCall leave image key (lit 0x0) (lit 0x0) (lit 0x0) (fun (status : V) =>
+    eq status (lit 0x0) (let top := plus w (lit 0x200000);
+    nxLaunch w top (fun (ignored : V) =>
+    nxHalt (fun (ignored2 : V) =>
+    ret (lit 0x0))))
+    (eq status (lit 0x8000000000000002)
+    (nxFinalMap w m (fun (total : V) =>
+    eq total (lit 0x0) (nxHalt (fun (ignored4 : V) =>
+    ret (lit 0x0)))
+    (read64 m (lit 0x70) (fun (key2 : V) =>
+    dsCall leave image key2 (lit 0x0) (lit 0x0) (lit 0x0) (fun (status2 : V) =>
+    eq status2 (lit 0x0)
+    (let top2 := plus w (lit 0x200000);
+    nxLaunch w top2 (fun (ignored6 : V) =>
+    nxHalt (fun (ignored7 : V) =>
+    ret (lit 0x0)))) (nxHalt (fun (ignored5 : V) =>
+    ret (lit 0x0)))))))) (nxHalt (fun (ignored3 : V) =>
+    ret (lit 0x0))))))))
+
+def Plan_nxExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxFinalMap : V -> V -> (V -> R) -> R)
+    (nxRelinquish : V -> V -> (V -> R) -> R)
+    (w m : V) : R :=
+    read64 w (lit 0x8) (fun (bs : V) =>
+    read64 bs (lit 0x38) (fun (get : V) =>
+    read64 bs (lit 0xe8) (fun (leave : V) =>
+    eq get (lit 0x0) (ret (lit 0x0))
+    (eq leave (lit 0x0) (ret (lit 0x0))
+    (write64 m (lit 0x130) get
+    (write64 m (lit 0x138) leave
+    (nxFinalMap w m (fun (total : V) =>
+    eq total (lit 0x0) (ret (lit 0x0))
+    (nxRelinquish w m (fun (ignored : V) =>
+    ret (lit 0x0)))))))))))
+
+# Launch only after EFI_SUCCESS. Exactly one stale-key retry, gated by a fresh map.
+def NxOneRetry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dsCall : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nxFinalMap : V -> V -> (V -> R) -> R)
+    (nxHalt : (V -> R) -> R)
+    (nxLaunch : V -> V -> (V -> R) -> R)
+    (w m : V) (P : R -> Prop),
+    P (let z := lit 0x0;
+       let abort := nxHalt (fun (h : V) => ret z);
+       let launch := nxLaunch w (plus w (lit 0x200000)) (fun (ok : V) => abort);
+       read64 m (lit 0x40) (fun (img : V) =>
+       read64 m (lit 0x138) (fun (f : V) =>
+       let attempt := fun (failed : V -> R) =>
+         read64 m (lit 0x70) (fun (k : V) =>
+         dsCall f img k z z z (fun (s : V) => eq s z launch (failed s)));
+       attempt (fun (status : V) => eq status (lit 0x8000000000000002)
+         (nxFinalMap w m (fun (n : V) => eq n z abort
+           (attempt (fun (err : V) => abort)))) abort)))) ->
+    P (Plan_nxRelinquish V R lit ret
+    eq lt
+    plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64
+    write8 write16 write32 write64
+    dsCall
+    nxFinalMap
+    nxHalt
+    nxLaunch
+    w m)
+
+theorem nxOneRetry : NxOneRetry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dsCall : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (nxFinalMap : V -> V -> (V -> R) -> R)
+    (nxHalt : (V -> R) -> R)
+    (nxLaunch : V -> V -> (V -> R) -> R)
+    (w m : V) (P : R -> Prop)
+    (h : P (let z := lit 0x0;
+       let abort := nxHalt (fun (h : V) => ret z);
+       let launch := nxLaunch w (plus w (lit 0x200000)) (fun (ok : V) => abort);
+       read64 m (lit 0x40) (fun (img : V) =>
+       read64 m (lit 0x138) (fun (f : V) =>
+       let attempt := fun (failed : V -> R) =>
+         read64 m (lit 0x70) (fun (k : V) =>
+         dsCall f img k z z z (fun (s : V) => eq s z launch (failed s)));
+       attempt (fun (status : V) => eq status (lit 0x8000000000000002)
+         (nxFinalMap w m (fun (n : V) => eq n z abort
+           (attempt (fun (err : V) => abort)))) abort))))) => h

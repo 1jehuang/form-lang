@@ -1,0 +1,91 @@
+import NvmTransportPlan
+system implements NativeBoot
+# Single outstanding. Only the four admitted 4-byte doorbells, and
+# the wrapped 64-entry indices. Coherent DMA, x86 UC BAR, no MSI/MSI-X.
+proc ntRing bar pair
+local offset val ptr v
+offset = pair >> 32
+if offset < 4096 goto bad
+if 4108 < offset goto bad
+v = offset & 3
+if v != 0 goto bad
+val = pair & 0xffffffff
+if 63 < val goto bad
+ptr = bar + offset
+call nxDrain
+store32 ptr val
+call nxDrain
+v = load32 bar 28
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Poll only the phase until ownership transfers. Complete the acquire
+# before consuming the SQID, CID, SQHD, status and command-specific result.
+# Never notify the device of a released entry on mismatch or timeout.
+proc ntWait bar s e rate
+local phase v n bell code
+phase = load64 s 40
+n = 100000
+# cut poll bar s e rate phase n
+poll:
+v = load16 e 14
+v = v & 1
+if v == phase goto ready
+v = load32 bar 28
+if v != 1 goto bad
+v = call btWait rate 20
+if v == 0 goto bad
+n = n - 1
+if n != 0 goto poll
+bad:
+return 0
+ready:
+call nxDrain
+bell = call ndPoll s e
+if bell == 0 goto bad
+v = call ntRing bar bell
+if v == 0 goto bad
+code = load64 s 56
+if code != 0 goto bad
+code = load64 s 64
+if code != 0 goto bad
+return 1
+end
+
+proc ntRun x s cq cid
+local bar bell v head e rate
+bar = load64 x 32
+bell = call ndStart s cid
+if bell == 0 goto bad
+v = call ntRing bar bell
+if v == 0 goto bad
+head = load64 s 32
+if 63 < head goto bad
+e = head << 4
+e = cq + e
+rate = load64 x 8
+v = call ntWait bar s e rate
+return v
+bad:
+return 0
+end
+
+# Depth 64, 4 KiB zeroed contiguous pages at x+1,2,3,4 pages. CID=slot+1
+# with one command outstanding. Only naBuild chooses admin opcodes.
+proc ntAdmin x kind nsid phys
+local s sq cq tail cid v
+s = x + 1792
+sq = x + 4096
+cq = x + 8192
+tail = load64 s 24
+cid = tail + 1
+v = call naBuild sq tail kind nsid phys cid
+if v != 1 goto bad
+v = call ntRun x s cq cid
+return v
+bad:
+return 0
+end

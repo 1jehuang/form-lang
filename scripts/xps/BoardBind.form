@@ -1,0 +1,94 @@
+import BoardBindPlan
+system implements NativeBoot
+# Prepare in the private 56 KiB slice starting at w+0x72000, below the
+# final EFI memory map. Header: kind, ticks/us, ECAM, config, BAR0,
+# span, vendor/device, last bus, revision/class, subsystem. All BDF and
+# BAR selection occurs on firmware replies. No PCI config writes here.
+proc bbManifest x sys
+local p v xs addr n row mc limit
+p = call dsRsdp sys
+v = call atMadt p
+if v == 0 goto bad
+xs = load64 p 24
+addr = call xcRegion xs
+if addr == 0 goto bad
+n = load32 xs 4
+n = n - 36
+row = xs + 36
+mc = call xcFind row n
+if mc == 0 goto bad
+limit = load8 mc 55
+store64 x addr 16
+store64 x limit 56
+return 1
+bad:
+return 0
+end
+
+proc bbBind w x boot io kind
+local v cfg h read base size r
+cfg = call biConfig x io
+if cfg == 0 goto bad
+v = call bbResource x boot io
+if v == 0 goto bad
+read = load64 io 48
+if read == 0 goto bad
+h = x + 512
+v = call dsCall read io 2 0 64 h
+if v != 0 goto bad
+base = call bbProposed x h kind
+if base == 0 goto reject
+r = x + 1024
+size = load64 r 38
+v = call bbWindows w x base size
+if v == 0 goto bad
+store64 x cfg 24
+store64 x base 32
+store64 x size 40
+v = load32 h
+store64 x v 48
+v = load32 h 8
+store64 x v 64
+v = load32 h 44
+store64 x v 72
+return 1
+bad:
+return 14
+reject:
+return 15
+end
+
+# Return 1 only after all prerequisites. Other statuses will be shown
+# by the native UI with no direct device operation. No fallback device.
+proc bbPrepare w kind
+local x boot sys v rate code io
+if kind == 1 goto storage
+if kind != 2 goto bad
+code = 0x040300
+goto setup
+storage:
+code = 0x010802
+# cut setup w kind code
+setup:
+if 0xffe00000 < w goto bad
+x = w + 0x72000
+call btClear x 7168
+store64 x kind
+boot = load64 w 8
+sys = load64 w
+v = call bbManifest x sys
+if v == 0 goto bad
+rate = call btRate boot
+if rate == 0 goto timing
+store64 x rate 8
+io = call biUnique x boot code
+if io == 0 goto absent
+v = call bbBind w x boot io kind
+return v
+bad:
+return 11
+timing:
+return 12
+absent:
+return 13
+end

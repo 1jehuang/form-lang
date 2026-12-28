@@ -1,0 +1,35 @@
+static int testPointerAxis(void) {
+    extern uint64_t nxAbsolute(uint64_t,uint64_t,uint64_t) __asm__("fk_3_nxAbsolute");
+    extern uint64_t nxRelative(uint64_t,uint64_t,uint64_t) __asm__("fk_3_nxRelative");
+    uint64_t state[4] = {600, 400, 0, 3};
+    uint64_t mode[7] = {100, 200, 0, 1100, 600, 0, 1};
+    uint64_t out[4] = {0, 0, 0, 12345};
+    uint64_t s = (uint64_t)(uintptr_t)state;
+    uint64_t m = (uint64_t)(uintptr_t)mode;
+    uint64_t r = (uint64_t)(uintptr_t)out;
+    if (nxAbsolute(0,m,r) || nxAbsolute(s,0,r) || nxAbsolute(s,m,0)) return __LINE__;
+    if (nxAbsolute(s,m,r)!=1 || out[0]!=319 || out[1]!=199 || out[2]!=3) return __LINE__;
+    state[0]=1; state[1]=UINT64_MAX; mode[6]=0;
+    if (nxAbsolute(s,m,r)!=1 || out[0] || out[1]!=399 || out[2]!=1) return __LINE__;
+    mode[0]=UINT64_MAX-10; mode[3]=state[0]=UINT64_MAX;
+    if (nxAbsolute(s,m,r)!=1 || out[0]!=639) return __LINE__;
+    mode[4]=mode[1];
+    if (nxAbsolute(s,m,r)) return __LINE__;
+    mode[4]=mode[1]+(UINT64_C(1)<<54);
+    if (nxAbsolute(s,m,r) || out[0]!=639 || out[1]!=399 || out[2]!=1) return __LINE__;
+    mode[0]=8; mode[1]=16; mode[3]=0x101;
+    state[0]=UINT64_C(0xffffffff00000001); state[1]=UINT64_C(0x10000000000);
+    out[0]=100; out[1]=100;
+    if (nxRelative(0,m,r) || nxRelative(s,0,r) || nxRelative(s,m,0)) return __LINE__;
+    if (nxRelative(s,m,r)!=1 || out[0]!=101 || out[1]!=99 || out[2]!=2) return __LINE__;
+    state[0]=UINT64_C(0x00000020fffffff7);
+    mode[3]=1;
+    if (nxRelative(s,m,r)!=1 || out[0]!=99 || out[1]!=101 || out[2]) return __LINE__;
+    state[0]=UINT64_C(0x800000007fffffff);
+    if (nxRelative(s,m,r)!=1 || out[0]!=639 || out[1]!=0) return __LINE__;
+    state[0]=UINT64_C(0x7fffffff80000000); state[1]=UINT64_C(2)<<32;
+    if (nxRelative(s,m,r)) return __LINE__;
+    state[1]=0; mode[1]=0;
+    if (nxRelative(s,m,r) || out[0]!=639 || out[1] || out[2] || out[3]!=12345) return __LINE__;
+    return 0;
+}

@@ -1,0 +1,131 @@
+import XpsWords
+
+def Plan_boSnapshot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocopy : V -> V -> V -> R)
+    (cfg h : V) : R :=
+    let offset := (lit 0x0);
+    tocopy cfg h offset
+
+def Plan_boSnapshot_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocopy : V -> V -> V -> R)
+    (cfg h offset : V) : R :=
+    let ptr := plus cfg offset;
+    read32 ptr (lit 0x0) (fun (val : V) =>
+    let ptr2 := plus h offset;
+    write32 ptr2 (lit 0x0) val
+    (let offset2 := plus offset (lit 0x4);
+    lt offset2 (lit 0x100)
+    (tocopy cfg h offset2) (ret (lit 0x1))))
+
+def Plan_boIdentity (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bbProposed : V -> V -> V -> (V -> R) -> R)
+    (x h kind : V) : R :=
+    read64 x (lit 0x0) (fun (b : V) =>
+    eq b kind
+    (read32 h (lit 0x0) (fun (a : V) =>
+    read64 x (lit 0x30) (fun (b2 : V) =>
+    eq a b2
+    (read32 h (lit 0x8) (fun (a2 : V) =>
+    read64 x (lit 0x40) (fun (b3 : V) =>
+    eq a2 b3
+    (read32 h (lit 0x2c) (fun (a3 : V) =>
+    read64 x (lit 0x48) (fun (b4 : V) =>
+    eq a3 b4
+    (bbProposed x h kind (fun (a4 : V) =>
+    eq a4 (lit 0x0) (ret (lit 0x0))
+    (read64 x (lit 0x20) (fun (b5 : V) =>
+    eq a4 b5
+    (read16 h (lit 0x4) (fun (a5 : V) =>
+    ret a5)) (ret (lit 0x0)))))) (ret (lit 0x0))))) (ret (lit 0x0))))) (ret (lit 0x0))))) (ret (lit 0x0)))
+
+def Plan_boCommit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxDrain : (V -> R) -> R)
+    (cfg cmd : V) : R :=
+    eq cmd (lit 0x0) (ret (lit 0x0))
+    (nxDrain (fun (ignored : V) =>
+    write16 cfg (lit 0x4) cmd
+    (nxDrain (fun (ignored2 : V) =>
+    read16 cfg (lit 0x4) (fun (v : V) =>
+    eq v cmd (ret (lit 0x1))
+    (ret (lit 0x0)))))))
+
+def Plan_boOwn (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (boCommit : V -> V -> (V -> R) -> R)
+    (boIdentity : V -> V -> V -> (V -> R) -> R)
+    (boSnapshot : V -> V -> (V -> R) -> R)
+    (x kind : V) : R :=
+    read64 x (lit 0x18) (fun (cfg : V) =>
+    let h := plus x (lit 0x500);
+    boSnapshot cfg h (fun (ignored : V) =>
+    boIdentity x h kind (fun (cmd : V) =>
+    boCommit cfg cmd (fun (v : V) =>
+    ret v))))
+
+def Plan_boRelease (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (boCommit : V -> V -> (V -> R) -> R)
+    (x : V) : R :=
+    read64 x (lit 0x18) (fun (cfg : V) =>
+    read16 cfg (lit 0x4) (fun (cmd : V) =>
+    let cmd2 := band cmd (lit 0xfffb);
+    boCommit cfg cmd2 (fun (v : V) =>
+    ret v)))
+
+# No configuration write on zero; fence, command-only update, fence and readback.
+def NxPciWidth : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxDrain : (V -> R) -> R)
+    (cfg cmd : V) (P : R -> Prop),
+    P (let z := lit 0x0;
+       let slot := lit 0x4;
+       let confirm := read16 cfg slot (fun (v : V) => eq v cmd (ret (lit 0x1)) (ret z));
+       eq cmd z (ret z) (nxDrain (fun (a : V) =>
+         write16 cfg slot cmd (nxDrain (fun (b : V) => confirm))))) ->
+    P (Plan_boCommit V R lit ret
+    eq lt
+    plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64
+    write8 write16 write32 write64
+    nxDrain
+    cfg cmd)
+
+theorem nxPciWidth : NxPciWidth :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nxDrain : (V -> R) -> R)
+    (cfg cmd : V) (P : R -> Prop)
+    (h : P (let z := lit 0x0;
+       let slot := lit 0x4;
+       let confirm := read16 cfg slot (fun (v : V) => eq v cmd (ret (lit 0x1)) (ret z));
+       eq cmd z (ret z) (nxDrain (fun (a : V) =>
+         write16 cfg slot cmd (nxDrain (fun (b : V) => confirm)))))) => h

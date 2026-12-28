@@ -1,0 +1,83 @@
+import NvmClosePlan
+system implements NativeBoot
+# Only request normal shutdown after the I/O pair has been drained and
+# deleted SQ before CQ. Reject non-progress within the independent budget
+# and a return to normal after shutdown processing has started.
+proc ncStop x
+local bar cc s v last rate n
+bar = load64 x 32
+rate = load64 x 8
+cc = load32 bar 20
+s = load32 bar 28
+v = call nzFinish cc s
+if v == 0 goto bad
+call nxDrain
+store32 bar v 20
+call nxDrain
+last = 1
+n = 50000
+# cut poll x bar rate last n
+poll:
+s = load32 bar 28
+if s < last goto bad
+v = call nzStopped s
+if v == 0 goto bad
+if v == 1 goto stopped
+last = s
+v = call btWait rate 100
+if v == 0 goto bad
+n = n - 1
+if n != 0 goto poll
+bad:
+return 0
+stopped:
+v = call boRelease x
+return v
+end
+
+proc ncClose x
+local s v
+s = x + 1920
+v = load64 s
+if v != 0 goto bad
+v = call ntAdmin x 6 0 0
+if v != 1 goto bad
+v = call ntAdmin x 7 0 0
+if v != 1 goto bad
+v = call ncStop x
+return v
+bad:
+return 0
+end
+
+# Only the post-exit controller may populate the direct snapshot. Clear
+# cached firmware geometry before inspecting admission. Never advertise
+# a successful read on a mismatched completion or failed shutdown.
+proc ncVolume w x prepared
+local v stage
+store64 w 0 152
+store64 w 0 80
+store64 w 0 88
+if prepared != 1 goto refuse
+v = call boOwn x 1
+if v != 1 goto denied
+v = call noOpen w x
+if v != 1 goto failed
+stage = call nmFetch w x
+v = call ncClose x
+if v != 1 goto unsafe
+if stage != 8 goto done
+store64 w 1 152
+done:
+return stage
+refuse:
+if prepared < 11 goto denied
+if 15 < prepared goto denied
+return prepared
+denied:
+return 16
+failed:
+return v
+unsafe:
+return 20
+end

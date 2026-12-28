@@ -1,0 +1,97 @@
+import AudioPlayPlan
+system implements NativeBoot
+# Observe twelve descriptor crossings via SDnLPIB. A bounded poll can
+# fail on a late sample; this is not a proof of time or sound. Assume
+# at most 4096 bytes advance between samples (no unseen laps). On an
+# apparent discontinuity still stop the stream but do not report success.
+proc ayWatch s bar rate
+local offset ctl n left prev now v bits
+offset = load64 s 40
+ctl = bar + offset
+n = 2000
+left = 12
+prev = 0
+# cut tick ctl rate n left prev
+tick:
+v = call btWait rate 1000
+if v != 1 goto bad
+bits = load8 ctl
+bits = bits & 3
+if bits != 2 goto bad
+bits = load8 ctl 3
+bits = bits & 24
+if bits != 0 goto bad
+now = load32 ctl 4
+v = call hdRefill prev now
+if 4 < v goto bad
+if v == 0 goto advance
+left = left - 1
+if left == 0 goto good
+# cut advance ctl rate n left now
+advance:
+prev = now
+n = n - 1
+if n != 0 goto tick
+bad:
+return 0
+good:
+return 1
+end
+
+# Stop DMA, verify both ring controls before dropping bus master.
+# On missing readback do not reuse pages or claim a clean shutdown.
+proc ayRings x bar rate
+local v n
+store8 bar 0 76
+call nxDrain
+n = 1000
+# cut first x bar rate n
+first:
+v = load8 bar 76
+if v == 0 goto other
+v = call btWait rate 50
+if v != 1 goto bad
+n = n - 1
+if n != 0 goto first
+bad:
+return 0
+other:
+store8 bar 0 92
+call nxDrain
+n = 1000
+# cut second x bar rate n
+second:
+v = load8 bar 92
+if v == 0 goto release
+v = call btWait rate 50
+if v != 1 goto bad
+n = n - 1
+if n != 0 goto second
+return 0
+release:
+v = call boRelease x
+return v
+end
+
+proc ayPlay x bar rate
+local s v phase seen muted
+s = x + 1920
+v = call asStart x s bar rate
+if v != 1 goto setup
+seen = call ayWatch s bar rate
+phase = call hsStop s
+v = call asPump s bar rate phase
+if v != 91 goto fail
+muted = call arLine x 16 19
+v = call ayRings x bar rate
+if v != 1 goto fail
+if muted != 1 goto fail
+if seen != 1 goto late
+return 30
+setup:
+return 27
+late:
+return 28
+fail:
+return 29
+end

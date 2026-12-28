@@ -54,8 +54,10 @@ LINKED = 7278
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
+NATIVE_APPROVAL = 'ab09fb186e73e6384794114308f2f6883172181be58a4d9fa824c8f6737dfc31'
 DESK_APPROVAL = '7be964d84f1dcf321e691018e5b0654ea42d4f87f93412eae35205cdf9ca68ea'
 WORK = {
+    'NativeBoot': 'd0efc2f5395f4170e78e80ecf965452924e7b0d7d942aaaf1fa51a2b5e0ea709',
     'DeskFirmware': '5f07cc75a78d73229bbdef1d5220ac14f3d00e690931e69b37d1bb6b234257c3',
     'EfiProfile': '7a3c40aea9c98523668ff537de6769beb220fd5cbc1ea2a31a45ca8f47ad513b',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
@@ -66,7 +68,7 @@ WORK = {
     'LockContract': 'd7901b0f566046658531612a920e9258adbf6458e28d4a1ef54d0849d89d7b88',
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
     'RouteContract': '86a696126c7ba041ccd89a0cfa16f1ef3a701f12bf1d6c004d3d7da68a170bc3',
-    'GroupContract': 'fc31ba9918d9187b328fecf6616ecef6f8f827e768ed1dcb512bfa89020fc826',
+    'GroupContract': '2144a05d53c130e9faf83b0148f786efa089ce5a149fef6ffe98be9329c8e607',
     'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
 }
 DATA = b'''
@@ -121,7 +123,8 @@ def _text(elf):
 
 
 def _work(contract, parts, report):
-    expected = {'EfiProfile': len(MODULES), 'RouteContract': 9, 'DeskFirmware': 15}.get(contract, 2)
+    expected = {'EfiProfile': len(MODULES), 'RouteContract': 9, 'DeskFirmware': 15,
+                'NativeBoot': 59}.get(contract, 2)
     require(len(parts) == expected and
             all(parts) and report and
             not any(b'\0' in x for x in (*parts, report)) and
@@ -145,9 +148,10 @@ def _link(root, work, src, contract, pin, modules, dependencies, rows, tail=b'')
     run(root, 'bash', kernel / 'check-model.sh', '--preflight')
     out = work / 'checked'
     out.mkdir()
-    # Separate guest probes use their own profile pins. Both firmware
+    # Separate guest probes use their own profile pins. The firmware
     # entrances have distinct, externally approved mathematical contracts.
-    approval = {'EfiProfile': ':' + APPROVAL, 'DeskFirmware': ':' + DESK_APPROVAL}.get(contract, '')
+    approval = {'EfiProfile': ':' + APPROVAL, 'DeskFirmware': ':' + DESK_APPROVAL,
+                'NativeBoot': ':' + NATIVE_APPROVAL}.get(contract, '')
     results = run(work, root / 'form', '--assembly-set', '--architecture',
                   '2:' + pin + approval + ' ' + ' '.join(modules), src / (modules[0] + '.form'), out)
     start = b'target=x86-64-system (not cycles)\n'
@@ -292,10 +296,10 @@ def route_observer(root, work):
 
 def group_observer(root, work):
     """Return the machine-checked Group workload as inert bytes."""
-    pin = '48f1fa212279c0b1136f72a84b8859d0bb1f98fb3ab005033804128aa1ed3795'
+    pin = '49580bcac3b0ddf431ba258842b74991f09e33caafbd9738874f3fa22e9af662'
     elf, _ = _link(root, work, Path(__file__).resolve().parent, 'GroupContract', pin,
-                   ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 497)
-    require(digest(elf) == '5d6d53b78a2c15f3b2d8a77ec41169bd3819e6b6cc16febc136cb8706e6de663',
+                   ('GroupEntry', 'GroupProbe'), ('XpsWords', 'SleepLayout', 'GroupPlans'), 513)
+    require(digest(elf) == '80ec1fe44fc9ccfdc5855d4f1b411880294abbbf3863b08e3f1160dbbc49b578',
             'unreviewed group probe ELF')
     return elf
 
