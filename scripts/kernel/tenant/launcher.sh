@@ -473,6 +473,9 @@ prove_model ModelLapBytes lpBytes lpBytesFar
 receipt ModelLapBytes lpBytesOld
 prove_model ModelLapPlace rgLays rgLaid rgKeptA rgKeptB
 prove ModelLapWide mlCover mlWord mlSum mlPlace
+# Four altered ring statements, each shown to be false.
+prove ModelLapFalse mzBase mzWide mzHead
+prove ModelLapPast myFalse
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.

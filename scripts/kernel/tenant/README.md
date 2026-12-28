@@ -338,6 +338,11 @@ Read these limits with the theorems:
 * `portCopy` stores whole words at any ring offset. `BankStorage` checks at the
   linked addresses that such a store ends before the next symbol, for each of
   the four output rings (`ringHeld1` to `ringHeld4`).
+  `ModelLapFalse` and `ModelLapPast` disprove four altered statements about
+  where a ring store lands: a base one byte later (`mzBase`), an unmasked index
+  (`mzWide`), a header eight bytes longer (`mzHead`) and an index allowed past
+  the mask (`myFalse`). The checker ran out of budget on the altered proofs,
+  which alone would not show that the statements are false.
 * `bmPrim`, `bmPoint` and `bmWhole` drop the premise that each guest request is
   well formed. If the two runs make different malformed requests, both are
   refused in the same way. They still assume that a live account's two runs ask
