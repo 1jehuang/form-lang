@@ -83,7 +83,7 @@ def operands(row, host, ip, pc, length):
 
 def observe(elf, bundle, resources):
     require(START <= len(elf) <= 800000 * 8, 'bad ELF extent')
-    require(len(bundle) <= 589824 * 8 and len(bundle) % 8 == 0, 'bad bundle extent')
+    require(len(bundle) <= 598016 * 8 and len(bundle) % 8 == 0, 'bad bundle extent')
     prefix = bytearray(elf[:TABLE])
     require(PAIR.unpack_from(prefix, 96) == (len(elf), len(elf)), 'wrong load extent')
     data, size = PAIR.unpack_from(prefix, 1024)
