@@ -158,6 +158,20 @@ theorem exactReturn (u : ArchWord) : Same (Expected u) (Expected u) :=
         self.seal(Caller=CALL, Peer=ID)
         self.exercise(True)
 
+    def test_external_call(self):
+        # The call and the callee must both check. A policy on data is
+        # not a proof that the caller can erase any machine effects.
+        caller = tuple(s.replace('identity', 'vertical') for s in CALL)
+        full = (caller[0], caller[1].replace('-----/-----', '-----/rwadm'))
+        self.seal(Caller=full, Vertical=raw(NAKED))
+        self.exercise(False)
+        log = self.invoke([compiler, '--check', self.source, '--unverified'], False, [])
+        self.assertIn('architecture 2 requires an external contract', log)
+        self.seal(Caller=full, Vertical=raw())
+        self.exercise(True, SPEC)
+        self.seal(Caller=caller, Vertical=raw())
+        self.assertIn('ArchProc_caller failed type checking', self.exercise(False)['--check'])
+
     def test_uncalled_peer(self):
         self.seal(Peer=ID, Vertical=raw())
         self.exercise(True, SPEC)
