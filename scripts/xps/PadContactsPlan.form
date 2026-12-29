@@ -1,0 +1,159 @@
+import XpsWords
+
+# I2C framing before the report-specific fields. A declared zero is a
+# reset acknowledgement, never a touch. Other lengths must be exactly 42.
+def Plan_psSample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parallel : V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (p n maximum preferred : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let frame := lit 0x2a;
+  let tag := read8 p (lit 0x2) (fun (id : V) => eq id (lit 0x3) (parallel p preferred) bad);
+  let header := read16 p z (fun (size : V) => eq size z (ret (lit 0x1))
+    (eq size frame (lt n size bad tag) bad));
+  eq p z bad (lt n (lit 0x2) bad (lt maximum n bad (lt maximum frame bad
+    (lt (lit 0x1000) maximum bad (lt (lit 0x6) preferred bad (lt (plus p n) p bad header))))))
+
+def PsBegin (V R : Type1) (lit : W64 -> V) (plus band shl : V -> V -> V)
+    (read8 : V -> V -> (V -> R) -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (p preferred count : V) : R :=
+  read8 p (lit 0x29) (fun (flags : V) =>
+    let button := shl (band flags (lit 0x1)) (lit 0x8);
+    scan (plus p (lit 0x3)) count preferred button (lit 0x0) (lit 0x2))
+
+def Plan_psSample_parallel (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parallel : V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (p preferred : V) : R :=
+  let start := PsBegin V R lit plus band shl read8 scan p preferred;
+  read8 p (lit 0x28) (fun (count : V) => lt (lit 0x5) count (ret (lit 0x0)) (start count))
+
+# Check coordinates of every record, not just the candidate. First
+# confident tip survives unless the previous frame's ID is present.
+def PsRecord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat band bor shl shr : V -> V -> V)
+    (read32 : V -> V -> (V -> R) -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (ptr left preferred button seen chosen flags ident bit : V) : R :=
+  let one := lit 0x1;
+  let active := lit 0x3;
+  let bad := ret (lit 0x0);
+  let next := scan (plus ptr (lit 0x7)) (sat left one) preferred button (bor seen bit);
+  let keep := next chosen;
+  read32 ptr one (fun (xy : V) =>
+    let pick := next (bor (bor (shl xy (lit 0x20)) (shl ident (lit 0x10))) active);
+    let select := eq chosen (lit 0x2) pick (eq ident preferred pick keep);
+    let tip := eq (band flags active) active select keep;
+    lt (lit 0x708) (band xy (lit 0xffff)) bad (lt (lit 0x377) (shr xy (lit 0x10)) bad tip))
+
+def Plan_psSample_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parallel : V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (ptr left preferred button seen chosen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let record := PsRecord V R lit ret eq lt plus sat band bor shl shr read32 scan
+    ptr left preferred button seen chosen;
+  eq left z (ret (bor chosen button)) (read8 ptr z (fun (flags : V) =>
+    let ident := band (shr flags (lit 0x2)) (lit 0x7);
+    let bit := shl (lit 0x1) ident;
+    lt (lit 0x5) ident bad (eq (band seen bit) z (record flags ident bit) bad)))
+
+def Plan_psSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sample : V -> V -> V -> V -> (V -> R) -> R)
+    (p n maximum index : V) : R :=
+  let bad := ret (lit 0x0);
+  let address := plus p (mul index (lit 0x7));
+  let slot := read64 address (lit 0x3) (fun (raw : V) =>
+    ret (bor (band raw (lit 0xffffffffffff1f)) (lit 0x8000000000000000)));
+  let checked := read8 p (lit 0x28) (fun (count : V) => lt index count slot bad);
+  sample p n maximum (lit 0x6) (fun (status : V) => lt status (lit 0x2) bad checked)
+
+# For any result predicate and faithful count read/comparison, a count
+# above five rejects before either reading the button or scanning slots.
+def PsFive : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parallel : V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (p preferred count : V) (P : R -> Prop),
+  (forall (k : V -> R), P (k count) -> P (read8 p (lit 0x28) k)) ->
+  (forall (a b : R), P a -> P (lt (lit 0x5) count a b)) ->
+  P (ret (lit 0x0)) ->
+  P (Plan_psSample_parallel V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 parallel scan p preferred)
+
+theorem psFive : PsFive :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parallel : V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (p preferred count : V) (P : R -> Prop) =>
+  let start := PsBegin V R lit plus band shl read8 scan p preferred;
+  let bad := ret (lit 0x0);
+  fun (read : forall (k : V -> R), P (k count) -> P (read8 p (lit 0x28) k))
+      (over : forall (a b : R), P a -> P (lt (lit 0x5) count a b)) (reject : P bad) =>
+    read (fun (n : V) => lt (lit 0x5) n bad (start n)) (over bad (start count) reject)
+
+# If another record remains and its three-bit ID was seen, that record
+# cannot read coordinates, advance or publish even an earlier good tip.
+def PsNoRepeat : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parallel : V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (ptr left preferred button seen chosen flags : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let ident := band (shr flags (lit 0x2)) (lit 0x7);
+  let mask := shl (lit 0x1) ident;
+  (forall (a b : R), P b -> P (eq left z a b)) ->
+  (forall (k : V -> R), P (k flags) -> P (read8 ptr z k)) ->
+  (forall (a b : R), P a -> P b -> P (lt (lit 0x5) ident a b)) ->
+  (forall (a b : R), P b -> P (eq (band seen mask) z a b)) ->
+  P (ret z) ->
+  P (Plan_psSample_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 parallel scan
+    ptr left preferred button seen chosen)
+
+theorem psNoRepeat : PsNoRepeat :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (parallel : V -> V -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (ptr left preferred button seen chosen flags : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let id := fun (f : V) => band (shr f (lit 0x2)) (lit 0x7);
+  let bit := fun (f : V) => shl (lit 0x1) (id f);
+  let record := PsRecord V R lit ret eq lt plus sat band bor shl shr read32 scan
+    ptr left preferred button seen chosen;
+  let accept := fun (f : V) => record f (id f) (bit f);
+  let fresh := fun (f : V) => eq (band seen (bit f)) z (accept f) bad;
+  let check := fun (f : V) => lt (lit 0x5) (id f) bad (fresh f);
+  fun (more : forall (a b : R), P b -> P (eq left z a b))
+      (read : forall (k : V -> R), P (k flags) -> P (read8 ptr z k))
+      (range : forall (a b : R), P a -> P b -> P (lt (lit 0x5) (id flags) a b))
+      (used : forall (a b : R), P b -> P (eq (band seen (bit flags)) z a b)) (reject : P bad) =>
+    more (ret (bor chosen button)) (read8 ptr z check)
+      (read check (range bad (fresh flags) reject (used (accept flags) bad reject)))

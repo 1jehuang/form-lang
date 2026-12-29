@@ -1,0 +1,96 @@
+import PadContactsPlan
+system implements XpsIo
+# Parallel input for the exact 06CB:D01D profile admitted by psLayout.
+# USB HID 1.11 6.2.2 and 8, Usage Tables 1.5 (01/09/0D), HID over
+# I2C 1.00 Input Register: little endian, length includes itself and ID.
+# Caller owns stable readable p[0..n) through all calls on one snapshot.
+# Require one complete frame (not hybrid), first count slots meaningful,
+# distinct IDs in 0..5, including lift/non-confident records. Constant
+# fields, unused slots, scan time and transport padding do not drive motion.
+# Preferred is the prior active ID, 6 for none. Keep that confident tip
+# across slot permutations, otherwise choose the first confident tip.
+# Same sample ABI as ihInput/ihMove: 0 invalid, 1 reset, 2 lift, 3 contact,
+# button bit 8, ID at 16, X at 32, Y at 48. Never publish a partial frame.
+proc psSample p n maximum preferred
+local v ptr left button seen chosen flags ident bit xy
+if p == 0 goto bad
+if n < 2 goto bad
+if maximum < n goto bad
+if maximum < 42 goto bad
+if 4096 < maximum goto bad
+if 6 < preferred goto bad
+v = p + n
+if v < p goto bad
+v = load16 p
+if v == 0 goto reset
+if v != 42 goto bad
+if n < v goto bad
+v = load8 p 2
+if v != 3 goto bad
+# cut parallel p preferred
+parallel:
+left = load8 p 40
+if 5 < left goto bad
+button = load8 p 41
+button = button & 1
+button = button << 8
+ptr = p + 3
+seen = 0
+chosen = 2
+# cut scan ptr left preferred button seen chosen
+scan:
+if left == 0 goto done
+flags = load8 ptr
+ident = flags >> 2
+ident = ident & 7
+if 5 < ident goto bad
+bit = 1 << ident
+v = seen & bit
+if v != 0 goto bad
+seen = seen | bit
+xy = load32 ptr 1
+v = xy & 65535
+if 1800 < v goto bad
+v = xy >> 16
+if 887 < v goto bad
+v = flags & 3
+if v != 3 goto next
+if chosen == 2 goto select
+if ident != preferred goto next
+select:
+chosen = xy << 32
+v = ident << 16
+chosen = chosen | v
+chosen = chosen | 3
+next:
+ptr = ptr + 7
+left = left - 1
+goto scan
+done:
+v = chosen | button
+return v
+reset:
+return 1
+bad:
+return 0
+end
+
+# Random access to every counted slot, not just the motion candidate.
+# Return 0 on invalid frame/index. Otherwise bit 63 present, bits 0,1
+# confidence/tip, 2..4 ID, 8..23 X, 24..39 Y, 40..55 tip pressure.
+# The extra byte read is inside even the last slot's frame (scan time).
+proc psSlot p n maximum index
+local sample count ptr raw
+sample = call psSample p n maximum 6
+if sample < 2 goto bad
+count = load8 p 40
+if count <= index goto bad
+ptr = index * 7
+ptr = p + ptr
+raw = load64 ptr 3
+raw = raw & 0x00ffffffffffff1f
+raw = raw | 0x8000000000000000
+return raw
+bad:
+return 0
+end
