@@ -1,0 +1,206 @@
+import WlanIrqPlan
+system implements XpsIo
+# SC/WH cold, no TOP reset. Private LE records only. No interrupt, PCI,
+# PRPH or BAR access. Linux v7.3.6 drivers/net/wireless/intel/iwlwifi:
+# pcie/gen1_2/trans.c iwl_pcie_set_interrupt_capa, iwl_pcie_conf_msix_hw,
+# iwl_pcie_map_{rx,non_rx}_causes, causes_list_{common,bz}, iwl-csr.h.
+# Take the unshared 16-entry geometry, but configure only the fallback
+# RX queue, not Linux's RSS queues. 0 auto-clears Q0. 15 handles non-RX
+# with MSIX_NON_AUTO_CLEAR_CAUSE. Indices 1..14 have no enabled source.
+#
+# d is a distinct, aligned, zeroed u64[44] owned for one nonzero epoch.
+# Keep private and serialize with scKick/scEvent, including ordered I/O.
+# d[0..3] = expected boot phase, epoch, in service, reserved. At d+32:
+# (u32 offset, u32 operation, u64 value), packed header = op<<32 | offset.
+# 1 BAR32, 4 UMAC PRPH32 (logical address, adapter adds SC offset),
+# 5 BAR8. Use only a fresh list, once and in order. A zero return refuses:
+# never replay or rearm. Halt the affected boot and quiesce externally on
+# faults, revocation, timeout or any failed action. Stale epochs don't write.
+# Reattest rights on every call: 1 exclusive D0 owner, MAC/PRPH live and RF
+# permitted, 2 allocated and routed MSI-X as above, 4 quiesced setup or
+# certified delivery and stable samples, 8 prior list complete with barriers,
+# 16 synchronized boot state and DMA, no other queued events or faults.
+
+# After reset, while disabled at the host, causes masked and clear. Return
+# 20 actions to complete before scKick phase 1. UREG_CHICK_MSIX_ENABLE
+# (iwl-prph.h), then byte IVARs, then active-low masks. Rebuild after reset.
+proc scIrqOpen d epoch rights vectors
+local v
+if d == 0 goto bad
+if epoch == 0 goto bad
+if rights != 31 goto bad
+if vectors != 16 goto bad
+v = load64 d 8
+if v != 0 goto bad
+# cut route d epoch
+route:
+store64 d 0x400a05c00 32
+store64 d 0x02000000 40
+store64 d 0x500002880 48
+store64 d 0 56
+# FH bit i -> IVAR(i - 16): D2S0, D2S1, S2D, FH_ERR.
+store64 d 0x500002890 64
+store64 d 0x8f 72
+store64 d 0x500002891 80
+store64 d 0x8f 88
+store64 d 0x500002893 96
+store64 d 0x8f 104
+store64 d 0x500002895 112
+store64 d 0x8f 120
+# HW bit i -> IVAR(i + 16). SC uses SW_ERR_BZ (5), never SW_ERR (25).
+# cut hardware d epoch
+hardware:
+store64 d 0x5000028a0 128
+store64 d 0x8f 136
+store64 d 0x5000028a1 144
+store64 d 0x8f 152
+store64 d 0x5000028a2 160
+store64 d 0x8f 168
+store64 d 0x5000028a3 176
+store64 d 0x8f 184
+store64 d 0x5000028a6 192
+store64 d 0x8f 200
+store64 d 0x5000028a7 208
+store64 d 0x8f 216
+store64 d 0x5000028a8 224
+store64 d 0x8f 232
+store64 d 0x5000028ba 240
+store64 d 0x8f 248
+store64 d 0x5000028bb 256
+store64 d 0x8f 264
+store64 d 0x5000028bd 272
+store64 d 0x8f 280
+store64 d 0x5000028be 288
+store64 d 0x8f 296
+store64 d 0x5000028a5 304
+store64 d 0x8f 312
+# internal.h iwl_enable_fw_load_int_ctx_info(false): ALIVE alone on HW,
+# not legacy D2S-only load. Keep mapped FH causes, including Q0 for RX.
+# cut arm d epoch
+arm:
+store64 d 0x10000280c 320
+store64 d 0xfffffffe 328
+store64 d 0x100002804 336
+store64 d 0xffd4fffe 344
+store64 d epoch 8
+store64 d 3
+return 20
+bad:
+return 0
+end
+
+# pcie/gen1_2/rx.c iwl_pcie_irq_{,rx_}msix_handler. Fresh serialized FH
+# (0x2800) and HW (0x2808) snapshots, not prefiltered by software masks.
+# Fail closed even on masked RF/CT kill, errors, combined or unknown bits.
+# 1 = isolated ALIVE. Complete TWO W1C actions before scKick phase 3,
+# cause 1. No data-queue bits may be acknowledged on the default vector.
+# 2 = dedicated Q0 delivery. No W1C list: Q0 already auto-cleared. Require
+# quiet snapshots too, since this subset excludes concurrent sources and
+# another pending packet. Call scEvent or the corresponding later RX step.
+proc scIrqTake d epoch rights vector fh hw
+local v phase
+if d == 0 goto bad
+if epoch == 0 goto bad
+v = load64 d 8
+if epoch != v goto bad
+if rights != 31 goto stop
+v = load64 d 16
+if v != 0 goto stop
+phase = load64 d
+if phase == 3 goto alive
+if phase < 4 goto stop
+if phase < 7 goto rx
+if phase == 9 goto rx
+if phase != 10 goto stop
+# cut rx d vector fh hw
+rx:
+if vector != 0 goto stop
+if fh != 0 goto stop
+if hw != 0 goto stop
+store64 d 1 16
+return 2
+# cut alive d vector fh hw
+alive:
+if vector != 15 goto stop
+if fh != 0 goto stop
+if hw != 1 goto stop
+store64 d 0x100002800 32
+store64 d 0 40
+store64 d 0x100002808 48
+store64 d 1 56
+store64 d 1 16
+return 1
+stop:
+store64 d 0
+bad:
+return 0
+end
+
+# Complete exactly one take, with the phase BEFORE dispatch and the actual
+# dispatch result. Caller certifies ALIVE ACK and credits, or queue drained
+# and recycled, before clearing AUTOMASK_ST (W1C, BIT(vector)). See
+# internal.h iwl_pcie_clear_irq and rx.c iwl_pcie_napi_poll_msix. Never
+# rearm on wait, spurious delivery or failed dispatch. Return record count.
+# Phases 7/8 do not take an IRQ: require PHY submission before phase 9.
+proc scIrqDone d epoch rights phase result
+local v next
+if d == 0 goto bad
+if epoch == 0 goto bad
+v = load64 d 8
+if epoch != v goto bad
+if rights != 31 goto stop
+v = load64 d 16
+if v != 1 goto stop
+v = load64 d
+if phase != v goto stop
+if phase == 3 goto credits
+if phase == 4 goto packet
+if phase == 5 goto submit
+if phase == 9 goto submit
+if phase == 6 goto reply
+if phase != 10 goto stop
+if result != 4 goto stop
+next = 0
+goto rearm
+reply:
+if result != 4 goto stop
+next = 9
+goto rearm
+submit:
+if result != 3 goto stop
+next = phase + 1
+# cut rearm d next
+rearm:
+store64 d 0x100002810 32
+store64 d 1 40
+store64 d 0 16
+store64 d next
+return 1
+credits:
+if result != 1 goto stop
+store64 d 0x100002810 32
+store64 d 0x8000 40
+store64 d 0 16
+store64 d 4
+return 1
+packet:
+if result != 2 goto stop
+# Only after the ALIVE packet: trans-gen2.c iwl_trans_pcie_gen2_fw_alive,
+# internal.h _iwl_enable_interrupts. Restore FH and HW (~0x6c0001ef) for
+# this profile, rearm Q0, then caller can publish the PNVM request.
+# cut enable d
+enable:
+store64 d 0x100002804 32
+store64 d 0xffd4fffe 40
+store64 d 0x10000280c 48
+store64 d 0x93fffe10 56
+store64 d 0x100002810 64
+store64 d 1 72
+store64 d 0 16
+store64 d 5
+return 3
+stop:
+store64 d 0
+bad:
+return 0
+end

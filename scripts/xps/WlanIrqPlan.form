@@ -1,0 +1,311 @@
+import XpsWords
+
+# Each action occupies two aligned words. Headers encode access width and
+# address, not a bare BAR offset. No reads or writes of device registers.
+def ScIrqRecord (V R : Type1) (lit : W64 -> V) (put : V -> V -> R -> R)
+    (at payload header value : W64) (rest : R) : R :=
+  put (lit at) (lit header) (put (lit payload) (lit value) rest)
+
+def Plan_scIrqOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (route hardware arm : V -> V -> R)
+    (d epoch rights vectors : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let fresh := read64 d (lit 0x8) (fun (v : V) => eq v z (route d epoch) no);
+  let full := eq vectors (lit 0x10) fresh no;
+  eq d z no (eq epoch z no (eq rights (lit 0x1f) full no))
+
+def Plan_scIrqOpen_route (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (route hardware arm : V -> V -> R)
+    (d epoch : V) : R :=
+  let emit := ScIrqRecord V R lit (write64 d);
+  let err := emit 0x70 0x78 0x500002895 0x8f (hardware d epoch);
+  let dma := emit 0x40 0x48 0x500002890 0x8f (emit 0x50 0x58 0x500002891 0x8f
+    (emit 0x60 0x68 0x500002893 0x8f err));
+  emit 0x20 0x28 0x400a05c00 0x2000000 (emit 0x30 0x38 0x500002880 0x0 dma)
+
+def Plan_scIrqOpen_hardware (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (route hardware arm : V -> V -> R)
+    (d epoch : V) : R :=
+  let ivar := fun (at value header : W64) => ScIrqRecord V R lit (write64 d) at value header 0x8f;
+  let sw := ivar 0x130 0x138 0x5000028a5 (arm d epoch);
+  let high := ivar 0x100 0x108 0x5000028bb (ivar 0x110 0x118 0x5000028bd
+    (ivar 0x120 0x128 0x5000028be sw));
+  let kill := ivar 0xc0 0xc8 0x5000028a6 (ivar 0xd0 0xd8 0x5000028a7
+    (ivar 0xe0 0xe8 0x5000028a8 (ivar 0xf0 0xf8 0x5000028ba high)));
+  ivar 0x80 0x88 0x5000028a0 (ivar 0x90 0x98 0x5000028a1
+    (ivar 0xa0 0xa8 0x5000028a2 (ivar 0xb0 0xb8 0x5000028a3 kill)))
+
+def Plan_scIrqOpen_arm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (route hardware arm : V -> V -> R)
+    (d epoch : V) : R :=
+  let emit := ScIrqRecord V R lit (write64 d);
+  let ready := write64 d (lit 0x8) epoch (write64 d (lit 0x0) (lit 0x3) (ret (lit 0x14)));
+  emit 0x140 0x148 0x10000280c 0xfffffffe (emit 0x150 0x158 0x100002804 0xffd4fffe ready)
+
+def Plan_scIrqTake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rx alive : V -> V -> V -> V -> R)
+    (d epoch rights vector fh hw : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let stop := write64 d z z no;
+  let q := rx d vector fh hw;
+  let deliver := read64 d z (fun (phase : V) =>
+    let late := eq phase (lit 0x9) q (eq phase (lit 0xa) q stop);
+    let next := lt phase (lit 0x4) stop (lt phase (lit 0x7) q late);
+    eq phase (lit 0x3) (alive d vector fh hw) next);
+  let idle := read64 d (lit 0x10) (fun (busy : V) => eq busy z deliver stop);
+  let live := eq rights (lit 0x1f) idle stop;
+  let owned := read64 d (lit 0x8) (fun (v : V) => eq epoch v live no);
+  eq d z no (eq epoch z no owned)
+
+def Plan_scIrqTake_rx (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rx alive : V -> V -> V -> V -> R)
+    (d vector fh hw : V) : R :=
+  let z := lit 0x0;
+  let stop := write64 d z z (ret z);
+  let poll := write64 d (lit 0x10) (lit 0x1) (ret (lit 0x2));
+  eq vector z (eq fh z (eq hw z poll stop) stop) stop
+
+def Plan_scIrqTake_alive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rx alive : V -> V -> V -> V -> R)
+    (d vector fh hw : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stop := write64 d z z (ret z);
+  let emit := ScIrqRecord V R lit (write64 d);
+  let grant := write64 d (lit 0x10) one (ret one);
+  let ack := emit 0x20 0x28 0x100002800 0x0 (emit 0x30 0x38 0x100002808 0x1 grant);
+  eq vector (lit 0xf) (eq fh z (eq hw one ack stop) stop) stop
+
+def Plan_scIrqDone (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rearm : V -> V -> R) (enable : V -> R)
+    (d epoch rights phase result : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let stop := write64 d z z no;
+  let retire := write64 d (lit 0x10) z (write64 d z (lit 0x4) (ret one));
+  let line := ScIrqRecord V R lit (write64 d) 0x20 0x28 0x100002810 0x8000 retire;
+  let credits := eq result one line stop;
+  let packet := eq result (lit 0x2) (enable d) stop;
+  let submit := eq result (lit 0x3) (rearm d (plus phase one)) stop;
+  let reply := fun (next : V) => eq result (lit 0x4) (rearm d next) stop;
+  let at := eq phase;
+  let last := at (lit 0x6) (reply (lit 0x9)) (at (lit 0xa) (reply z) stop);
+  let dispatch := at (lit 0x3) credits (at (lit 0x4) packet
+    (at (lit 0x5) submit (at (lit 0x9) submit last)));
+  let current := read64 d z (fun (v : V) => eq phase v dispatch stop);
+  let pending := read64 d (lit 0x10) (fun (busy : V) => eq busy one current stop);
+  let live := eq rights (lit 0x1f) pending stop;
+  let owned := read64 d (lit 0x8) (fun (v : V) => eq epoch v live no);
+  eq d z no (eq epoch z no owned)
+
+def Plan_scIrqDone_rearm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rearm : V -> V -> R) (enable : V -> R)
+    (d next : V) : R :=
+  let z := lit 0x0;
+  let done := write64 d (lit 0x10) z (write64 d z next (ret (lit 0x1)));
+  ScIrqRecord V R lit (write64 d) 0x20 0x28 0x100002810 0x1 done
+
+def Plan_scIrqDone_enable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rearm : V -> V -> R) (enable : V -> R)
+    (d : V) : R :=
+  let z := lit 0x0;
+  let emit := ScIrqRecord V R lit (write64 d);
+  let done := write64 d (lit 0x10) z (write64 d z (lit 0x5) (ret (lit 0x3)));
+  let clear := emit 0x40 0x48 0x100002810 0x1 done;
+  emit 0x20 0x28 0x100002804 0xffd4fffe (emit 0x30 0x38 0x10000280c 0x93fffe10 clear)
+
+# Three distinct invariants force both required mask records in order,
+# with no intervening action and only the specified continuation. State the
+# obligations as raw stores, independent of ScIrqRecord in the plans.
+def ScIrqOrder (R : Type1) (first second : R -> R) (tail trace : R) : Prop :=
+  forall (A B P : R -> Prop), A tail ->
+    (forall (k : R), A k -> B (second k)) ->
+    (forall (k : R), B k -> P (first k)) -> P trace
+
+theorem scIrqOrdered : forall (R : Type1) (f g : R -> R) (x : R),
+    ScIrqOrder R f g x (f (g x)) :=
+  fun (R : Type1) (f g : R -> R) (x : R) (A B P : R -> Prop) (end : A x)
+    (b : forall (k : R), A k -> B (g k)) (a : forall (k : R), B k -> P (f k)) =>
+    a (g x) (b x end)
+
+# The HW ALIVE-only mask precedes the single-queue FH mask. No dispatch
+# phase published until both have been recorded.
+def ScIrqCold : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (route hardware arm : V -> V -> R) (d epoch : V),
+  let put := write64 d;
+  let hw := fun (k : R) => put (lit 0x140) (lit 0x10000280c) (put (lit 0x148) (lit 0xfffffffe) k);
+  let fh := fun (k : R) => put (lit 0x150) (lit 0x100002804) (put (lit 0x158) (lit 0xffd4fffe) k);
+  ScIrqOrder R hw fh (put (lit 0x8) epoch (put (lit 0x0) (lit 0x3) (ret (lit 0x14))))
+    (Plan_scIrqOpen_arm V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 route hardware arm d epoch)
+
+theorem scIrqCold : ScIrqCold :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (route hardware arm : V -> V -> R) (d epoch : V) =>
+  let put := write64 d;
+  let pair := ScIrqRecord V R lit put;
+  scIrqOrdered R (pair 0x140 0x148 0x10000280c 0xfffffffe) (pair 0x150 0x158 0x100002804 0xffd4fffe)
+    (put (lit 0x8) epoch (put (lit 0x0) (lit 0x3) (ret (lit 0x14))))
+
+# Restore exactly the mapped SC causes before unmasking vector 0. In
+# particular, keep the pre-BZ SW_ERR bit masked and allow SW_ERR_BZ.
+def ScIrqLive : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rearm : V -> V -> R) (enable : V -> R) (d : V),
+  let put := write64 d;
+  let fh := fun (k : R) => put (lit 0x20) (lit 0x100002804) (put (lit 0x28) (lit 0xffd4fffe) k);
+  let hw := fun (k : R) => put (lit 0x30) (lit 0x10000280c) (put (lit 0x38) (lit 0x93fffe10) k);
+  let done := put (lit 0x10) (lit 0x0) (put (lit 0x0) (lit 0x5) (ret (lit 0x3)));
+  ScIrqOrder R fh hw (put (lit 0x40) (lit 0x100002810) (put (lit 0x48) (lit 0x1) done))
+    (Plan_scIrqDone_enable V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 rearm enable d)
+
+theorem scIrqLive : ScIrqLive :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rearm : V -> V -> R) (enable : V -> R) (d : V) =>
+  let put := write64 d;
+  let pair := ScIrqRecord V R lit put;
+  let done := put (lit 0x10) (lit 0x0) (put (lit 0x0) (lit 0x5) (ret (lit 0x3)));
+  scIrqOrdered R (pair 0x20 0x28 0x100002804 0xffd4fffe) (pair 0x30 0x38 0x10000280c 0x93fffe10)
+    (pair 0x40 0x48 0x100002810 0x1 done)
+
+# A comparison grants its equality witness only on the true arm. No
+# success trace (including W1Cs) is admissible without all three grants.
+def ScIrqChecks (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (vector fh hw line zero bits : V) (yes no trace : R) : Prop :=
+  forall (same : V -> V -> Prop) (P : R -> Prop),
+    (forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b)) ->
+    P no -> (same vector line -> same fh zero -> same hw bits -> P yes) -> P trace
+
+theorem scIrqChecked : forall (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (v f h line zero bits : V) (ok bad : R),
+  ScIrqChecks V R eq v f h line zero bits ok bad
+    (eq v line (eq f zero (eq h bits ok bad) bad) bad) :=
+  fun (V R : Type1) (eq : V -> V -> R -> R -> R) (v f h line zero bits : V) (ok bad : R)
+    (same : V -> V -> Prop) (P : R -> Prop)
+    (test : forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b))
+    (stop : P bad) (grant : same v line -> same f zero -> same h bits -> P ok) =>
+  let cause := eq h bits ok bad;
+  test v line (eq f zero cause bad) bad (fun (a : same v line) =>
+    test f zero cause bad (fun (b : same f zero) =>
+      test h bits ok bad (grant a b) stop) stop) stop
+
+# Vector 15 and exactly (FH=0, HW=1) authorize a zero FH W1C followed
+# by HW bit 0. No queue bit, other HW bit or automask clear is granted.
+def ScIrqAck : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rx alive : V -> V -> V -> V -> R) (d vector fh hw : V),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let put := write64 d;
+  let enter := put (lit 0x10) one (ret one);
+  let clear := put (lit 0x30) (lit 0x100002808) (put (lit 0x38) one enter);
+  ScIrqChecks V R eq vector fh hw (lit 0xf) z one
+    (put (lit 0x20) (lit 0x100002800) (put (lit 0x28) z clear)) (put z z (ret z))
+    (Plan_scIrqTake_alive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 rx alive d vector fh hw)
+
+theorem scIrqAck : ScIrqAck :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rx alive : V -> V -> V -> V -> R) (d vector fh hw : V) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let pair := ScIrqRecord V R lit (write64 d);
+  let enter := write64 d (lit 0x10) one (ret one);
+  let clear := pair 0x30 0x38 0x100002808 0x1 enter;
+  scIrqChecked V R eq vector fh hw (lit 0xf) z one
+    (pair 0x20 0x28 0x100002800 0x0 clear) (write64 d z z (ret z))
+
+# RX admits no pending cause bits. It reserves the poll without recording
+# either a cause ACK or an early vector rearm.
+def ScIrqQuiet : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rx alive : V -> V -> V -> V -> R) (d vector fh hw : V),
+  let z := lit 0x0;
+  ScIrqChecks V R eq vector fh hw z z z
+    (write64 d (lit 0x10) (lit 0x1) (ret (lit 0x2))) (write64 d z z (ret z))
+    (Plan_scIrqTake_rx V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 rx alive d vector fh hw)
+
+theorem scIrqQuiet : ScIrqQuiet :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rx alive : V -> V -> V -> V -> R) (d vector fh hw : V) =>
+  let z := lit 0x0;
+  scIrqChecked V R eq vector fh hw z z z
+    (write64 d (lit 0x10) (lit 0x1) (ret (lit 0x2))) (write64 d z z (ret z))
