@@ -74,3 +74,91 @@ theorem lpvVcpu : LpvVcpu :=
     (fun (no3 : N r (n 0x0)) => reject)))
     (fun (no2 : N x5 (n 0xf)) => reject))
     (fun (no1 : N x4 (n 0x0)) => exclusive final no1 lpvVcpuK1)
+# vrFeatures dispatch: KVM supplies ECX at offset 20 of each 40-byte
+# kvm_cpuid_entry2. Restrict leaf 1 and leaf 0x80000001 independently.
+# Never use a nonzero optional feature as evidence for RDRAND.
+def lpCpuUser (V R : Type1) (n : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (band : V -> V -> V) (rd : V -> V -> (V -> R) -> R)
+    (wr : V -> V -> V -> R -> R) (src dst : V) (fail next : R) : R :=
+  rd src (n 0x14) (fun (raw : V) =>
+    eq (band raw (n 0x40000000)) (n 0x0) fail
+      (wr dst (n 0x44) (band raw (n 0x40982201)) next))
+
+def lpCpuLong (V R : Type1) (n : W64 -> V) (band : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (src dst : V) (next : R) : R :=
+  rd src (n 0x14) (fun (raw : V) => wr dst (n 0x94) (band raw (n 0x1)) next)
+
+# For any read result, handlers admit only a refusal on the failed entropy
+# test or a write of the supported subset to the correct output entry.
+# Neither rule assumes that KVM actually offers all optional instructions.
+def LpvCpuMask : Prop := forall (V R : Type1) (n : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (src dst : V) (fail next : R) (P Q : R -> Prop)
+    (B L : V -> R -> Prop)
+    (userRead : forall (k : V -> R), (forall (v : V), B v (k v)) -> P (rd src (n 0x14) k))
+    (longRead : forall (k : V -> R), (forall (v : V), L v (k v)) -> Q (rd src (n 0x14) k))
+    (test : forall (v : V) (z : R), B v z -> B v (eq (band v (n 0x40000000)) (n 0x0) fail z))
+    (basic : forall (v : V), B v (wr dst (n 0x44) (band v (n 0x40982201)) next))
+    (long : forall (v : V), L v (wr dst (n 0x94) (band v (n 0x1)) next))
+    (Goal : Prop),
+    (P (lpCpuUser V R n eq band rd wr src dst fail next) ->
+     Q (lpCpuLong V R n band rd wr src dst next) -> Goal) -> Goal
+
+theorem lpvCpuMask : LpvCpuMask := fun (V R : Type1) (n : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (band : V -> V -> V)
+    (rd : V -> V -> (V -> R) -> R) (wr : V -> V -> V -> R -> R)
+    (src dst : V) (fail next : R) (P Q : R -> Prop)
+    (B L : V -> R -> Prop)
+    (userRead : forall (k : V -> R), (forall (v : V), B v (k v)) -> P (rd src (n 0x14) k))
+    (longRead : forall (k : V -> R), (forall (v : V), L v (k v)) -> Q (rd src (n 0x14) k))
+    (test : forall (v : V) (z : R), B v z -> B v (eq (band v (n 0x40000000)) (n 0x0) fail z))
+    (basic : forall (v : V), B v (wr dst (n 0x44) (band v (n 0x40982201)) next))
+    (long : forall (v : V), L v (wr dst (n 0x94) (band v (n 0x1)) next))
+    (Goal : Prop)
+    (both : P (lpCpuUser V R n eq band rd wr src dst fail next) ->
+            Q (lpCpuLong V R n band rd wr src dst next) -> Goal) =>
+  let emit := fun (v : V) => wr dst (n 0x44) (band v (n 0x40982201)) next;
+  both (userRead (fun (v : V) => eq (band v (n 0x40000000)) (n 0x0) fail (emit v))
+          (fun (v : V) => test v (emit v) (basic v)))
+       (longRead (fun (v : V) => wr dst (n 0x94) (band v (n 0x1)) next) long)
+
+def lpVcpuDispatch (V R : Type1) (n : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c1 : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (j1 : V -> V -> V -> V -> V -> V -> V -> R)
+    (j2 : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (j3 : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (j4 : V -> V -> V -> V -> V -> V -> V -> R)
+    (g1 g2 g3 : V) (cpu src dst count seen leaf flags id cores : V) : R :=
+  let one := n 0x1;
+  let fail := ret (n 0x0);
+  let record := fun (bit : V) => j3 cpu src dst count seen flags bit id cores;
+  let basic := read32 src (n 0xc) (fun (max : V) => lt max one fail
+    (write32 dst (n 0x14) one (read64 src (n 0x10) (fun (vendor : V) =>
+      write64 dst (n 0x18) vendor (read32 src (n 0x18) (fun (last : V) =>
+        write32 dst (n 0x20) last (record one)))))));
+  let edx := read32 src (n 0x18) (fun (raw : V) =>
+    let put := fun (v : V) => write32 dst (n 0x48) v (record (n 0x2));
+    let allowed := band raw (n 0x78bfbff);
+    eq (band raw (n 0x7000000)) (n 0x7000000)
+      (eq cores one (put allowed) (put (bor allowed (n 0x10000000)))) fail);
+  let ecx := lpCpuUser V R n eq band read32 write32 src dst fail edx;
+  let features := write32 dst (n 0x30) one (read32 src (n 0xc) (fun (sig : V) =>
+    write32 dst (n 0x3c) sig (read32 src (n 0x10) (fun (raw : V) =>
+      let put := fun (v : V) => write32 dst (n 0x40) v ecx;
+      let line := band raw (n 0xff00);
+      eq cores one (put line) (put (bor (bor line (shl id (n 0x18))) (shl cores (n 0x10))))))));
+  let last := n 0x80000001;
+  let extended := read32 src (n 0xc) (fun (max : V) => lt max last fail
+    (write32 dst (n 0x58) (n 0x80000000) (write32 dst (n 0x64) last (record (n 0x4)))));
+  let long := read32 src (n 0x18) (fun (raw : V) =>
+    let kept := band raw (n 0x20100800);
+    eq kept (n 0x20100800) (write32 dst (n 0x80) last (write32 dst (n 0x98) kept
+      (lpCpuLong V R n band read32 write32 src dst (record (n 0x8))))) fail);
+  eq leaf (n 0x0) basic (eq leaf one features (eq leaf (n 0x80000000) extended
+    (eq leaf last long (j4 cpu src dst count seen id cores))))

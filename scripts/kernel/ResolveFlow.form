@@ -99,7 +99,39 @@ def JNR_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let boundary := jSkip s buf work kind hops which floor n next first next ch (sat next first);
     eq ch z boundary (eq ch (lit 0x2f) boundary (jScan s buf work kind hops which floor n next first)))
 
-# A terminal dot or parent is invalid outside follow and mode 3.
+# Terminal dots resolve for ordinary lookups, mkdir and mode 3 only.
+# Both . and .. reach this guard after walking all preceding components.
+def ScopeDot (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (kind ch : V) (resume invalid : R) : R :=
+  lt kind (lit 0x2) resume (eq kind (lit 0x3) resume (eq ch (lit 0x0) invalid resume))
+
+# Even for arbitrary continuations, mkdir resumes (including a trailing
+# slash), whereas a terminal unlink/rename cannot select that continuation.
+def ScopeDotLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R) (ch : V) (resume invalid : R) (P Q : R -> Prop)
+    (make : forall (y n : R), P y -> P (lt (lit 0x1) (lit 0x2) y n))
+    (edit : forall (y n : R), Q n -> Q (lt (lit 0x2) (lit 0x2) y n))
+    (follow : forall (y n : R), Q n -> Q (eq (lit 0x2) (lit 0x3) y n))
+    (end : forall (y n : R), Q y -> Q (eq (lit 0x0) (lit 0x0) y n))
+    (ok : P resume) (deny : Q invalid) (Goal : Prop),
+    (P (ScopeDot V R lit eq lt (lit 0x1) ch resume invalid) ->
+     Q (ScopeDot V R lit eq lt (lit 0x2) (lit 0x0) resume invalid) -> Goal) -> Goal
+
+theorem ScopeDotChecked : ScopeDotLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R) (ch : V) (resume invalid : R) (P Q : R -> Prop)
+    (make : forall (y n : R), P y -> P (lt (lit 0x1) (lit 0x2) y n))
+    (edit : forall (y n : R), Q n -> Q (lt (lit 0x2) (lit 0x2) y n))
+    (follow : forall (y n : R), Q n -> Q (eq (lit 0x2) (lit 0x3) y n))
+    (end : forall (y n : R), Q y -> Q (eq (lit 0x0) (lit 0x0) y n))
+    (ok : P resume) (deny : Q invalid) (Goal : Prop)
+    (both : P (ScopeDot V R lit eq lt (lit 0x1) ch resume invalid) ->
+            Q (ScopeDot V R lit eq lt (lit 0x2) (lit 0x0) resume invalid) -> Goal) =>
+  let last := fun (c : V) => eq c (lit 0x0) invalid resume;
+  let tail := fun (k c : V) => eq k (lit 0x3) resume (last c);
+  both (make resume (tail (lit 0x1) ch) ok)
+    (edit resume (tail (lit 0x2) (lit 0x0))
+      (follow resume (last (lit 0x0)) (end invalid resume deny)))
+
 def JNR_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -125,8 +157,7 @@ def JNR_skip (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let ordinary := jAppend s buf work kind hops which floor n p first boundary separator size ch;
       let special := fun (used : V) =>
         let resume := jComponent s buf work kind hops which floor used p;
-        eq kind z resume (eq kind (lit 0x3) resume
-          (eq ch z (write64 s (lit 0x40) (lit 0x16) (ret z)) resume));
+        ScopeDot V R lit eq lt kind ch resume (write64 s (lit 0x40) (lit 0x16) (ret z));
       let ascend := edge buf n which z (fun (hit : V) =>
         eq hit z (up buf n special) (write64 s (lit 0x40) (lit 0x12) (ret z)));
       eq head period (eq size one (special n) (eq size (lit 0x2)

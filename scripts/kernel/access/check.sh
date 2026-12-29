@@ -33,7 +33,7 @@ himage=$(sha256sum < "$host")
 hreport=$(sha256sum < "$hwork")
 awk -v image="${himage%% *}" -v report="${hreport%% *}" '
   NR==1 {ok=($0=="form-model 1 " image " " report)}
-  NR==2 {ok=ok && $0=="text 401000 74043 0 16926"; exit}
+  NR==2 {ok=ok && $0=="text 401000 74107 0 16940"; exit}
   END {exit !(NR==2 && ok)}' "$hmodel" || {
     echo 'Form: wrong launcher or origin for access proof' >&2; exit 1;
 }

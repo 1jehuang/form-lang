@@ -153,14 +153,14 @@ class CompiledControls(unittest.TestCase):
         (self.work / 'ElfPayload.form').touch()
         for module, proof, owner, consumer, sites in (
             ('Back', 'lhCall', 'theorem lhCall', 'lhCall', (
-                ('jxBack (alBits 0x4094fb)', 'jxBack (alBits 0x4094f6)'),
+                ('jxBack (alBits 0x40953b)', 'jxBack (alBits 0x409536)'),
                 ('0x6f1)', '0x6f0)'), ('ibf9 ibff ibff lhbYes', 'ibf9 ibff ib00 lhbYes'))),
             ('Skip', 'lhBadJump', 'theorem lhBadJump', 'lhBadJump', (
-                ('jxLong (alBits 0x40948e)', 'jxLong (alBits 0x409488)'),
+                ('jxLong (alBits 0x4094ce)', 'jxLong (alBits 0x4094c8)'),
                 ('0xcb)', '0xcc)'))),
             ('Seat', 'lmSeat', 'theorem lmSeat', 'lmSeat', (('jxSum (alBits 0x401000)', 'jxSum (alBits 0x400000)'),)),
-            ('Slot', 'lmOpen', 'lhQ', 'lmOpen', (('0x1df0', '0x1df1'),)),
-            ('Raw', 'lmDest', 'lhRaw', 'lmOrd', (('0x1c5d', '0x1c5c'),)),
+            ('Slot', 'lmOpen', 'lhQ', 'lmOpen', (('0x1dfe', '0x1dff'),)),
+            ('Raw', 'lmDest', 'lhRaw', 'lmOrd', (('0x1c6b', '0x1c6a'),)),
             ('Fit', 'lmResume', 'theorem lhFit', 'lhFit', (('gufWidth swWidth', 'gufWidth eight'),)),
             ('Merge', 'lmMerge', 'theorem lmMerge', 'lmMerge', (
                 ('jxSum p j', 'jxSum p n'), ('jxSum d n', 'jxSum d j'),

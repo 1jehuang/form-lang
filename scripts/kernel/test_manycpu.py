@@ -22,7 +22,7 @@ PROBE = r'''
 _Static_assert(ATOMIC_INT_LOCK_FREE == 2, "shared counters");
 _Static_assert(sizeof(unsigned long) == 8 && ATOMIC_LONG_LOCK_FREE == 2, "x86-64 bitmap words");
 enum { MAX_CPUS = 96 };
-static unsigned count, guest;
+static unsigned count, guest, leaf1_ecx, extended_ecx;
 static unsigned long full[2], first_missing[2];
 static atomic_uint ready;
 static atomic_ulong seen[2], completed[2];
@@ -107,6 +107,12 @@ static void sample(void) {
     unsigned id = b >> 24;
     CHECK(id < count);
     if (count > 1) CHECK(((b >> 16) & 255) == count && (d & (1u << 28)));
+    // Check each sampled virtual CPU against the original boot CPU. The
+    // single-core probe also compares these values to the KVM input table.
+    CHECK(c == leaf1_ecx);
+    unsigned x, y, z;
+    __cpuid(0x80000001, x, y, c, z);
+    CHECK(c == extended_ecx);
     if (guest == 2) {
         // Vcpu.form leaves the scalar logical-count field and HTT clear.
         if (count == 1) CHECK(!((b >> 16) & 255) && !(d & (1u << 28)));
@@ -182,6 +188,13 @@ int main(int argc, char **argv) {
     CHECK(count >= 1 && count <= MAX_CPUS);
     for (unsigned w = 0; w < 2; ++w) full[w] = word(count, w);
     affinity();
+    if (guest) {
+        unsigned a, b, d;
+        __cpuid(1, a, b, leaf1_ecx, d);
+        __cpuid(0x80000001, a, b, extended_ecx, d);
+        CHECK((leaf1_ecx & bit_RDRND) && !(leaf1_ecx & ~0x40982201u));
+        CHECK(!(extended_ecx & ~1u));
+    }
     if (guest == 2) {
         sample();
         printf("manycpu %u abi ok\n", count);

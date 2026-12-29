@@ -49,7 +49,7 @@ function sites(p,line,   q,t,k,s,x,j) {
         if (j==k) {
             if (!sub(/ \(seEnd\)+$/,"",s)) fail("page tail " p)
         } else if (!sub(/ \($/,"",s)) fail("page element " x)
-        if (p>=7223 && p<8139) {part[x]=s; page[x]=p}
+        if (p>=7229 && p<8153) {part[x]=s; page[x]=p}
     }
     stop=p+k
     endPage[p]=stop
@@ -81,14 +81,14 @@ function tail(l,r,   p,t,j) {
 function point(x,u) { return spans(x-u,ip[x]-ip[u]) }
 function cut(u,x,r,   n,j,a,d,t,b) {
     n="lmSeq" x;j=point(x,u);a="lmBefore" x;d="lmAfter" x
-    if (x==7664) {
-        print "def " a " : SeImage := " view(7651,x) > file
-        print "theorem lmInner : EwSlice HimPage7651 " n " " point(x,7651) " :=" > file
-        print "  ewHere HimPage7651 " n " " a " seEnd " point(x,7651) > file
-        print "    (refl SeImage HimPage7651) (refl Nat " lit(x-7651) ") (refl Nat " lit(ip[x]-ip[7651]) ")" > file
+    if (x==7678) {
+        print "def " a " : SeImage := " view(7665,x) > file
+        print "theorem lmInner : EwSlice HimPage7665 " n " " point(x,7665) " :=" > file
+        print "  ewHere HimPage7665 " n " " a " seEnd " point(x,7665) > file
+        print "    (refl SeImage HimPage7665) (refl Nat " lit(x-7665) ") (refl Nat " lit(ip[x]-ip[7665]) ")" > file
         t=total(u,x,0);b=total(u,x,1)
         print "theorem lmPiece" x " : EwSlice (slabImage HimBlock" u ") " n " " j " :=" > file
-        print "  ewFix (ewBefore HextentPart7617 HimPage7651 " n " ib0d ib3d lmInner) " j " " t " " b > file
+        print "  ewFix (ewBefore HextentPart7631 HimPage7665 " n " ib0d ib3d lmInner) " j " " t " " b > file
         return
     }
     print "def " a " : SeImage := " tail(u,x) > file
@@ -108,14 +108,14 @@ function unit(u,   h,size,name,stage,fld,j,k,d,cn,ln,ms,ls) {
     print "import LaunchSizes" > file
     cn=total(u,limit[u],0);ln=total(u,limit[u],1)
     j="(lmSizes HimPort" u " " vec(k,d) " " cn " " ln ")"
-    if (u==7223) {
-        cut(u,7260,7264); cut(u,7664,7685)
-        fld="And (EwSlice (slabImage h) lmSeq7260 " point(7260,u) ") (EwSlice (slabImage h) lmSeq7664 " point(7664,u) ")"
-        j="and_intro " j " (and_intro lmPiece7260 lmPiece7664)"
-    } else if (u==7685) {
-        cut(u,7685,7718)
-        fld="EwSlice (slabImage h) lmSeq7685 zero zero"
-        j="and_intro " j " lmPiece7685"
+    if (u==7229) {
+        cut(u,7274,7278); cut(u,7678,7699)
+        fld="And (EwSlice (slabImage h) lmSeq7274 " point(7274,u) ") (EwSlice (slabImage h) lmSeq7678 " point(7678,u) ")"
+        j="and_intro " j " (and_intro lmPiece7274 lmPiece7678)"
+    } else if (u==7699) {
+        cut(u,7699,7732)
+        fld="EwSlice (slabImage h) lmSeq7699 zero zero"
+        j="and_intro " j " lmPiece7699"
     }
     if (fld!="") {
         print "def LmPart" u " (h : Slab) : Prop := " fld > types
@@ -127,9 +127,9 @@ function unit(u,   h,size,name,stage,fld,j,k,d,cn,ln,ms,ls) {
         ls=" (h : Slab) (m : " name " h) : "
         print "theorem lmSize" u ls "SlabHas h " spans(k,d) " := @and_left " ms " m" > types
         print "theorem lmPart" u ls "LmPart" u " h := @and_right " ms " m" > types
-        if (u==7223) {
-            print "theorem lmEarly" ls "EwSlice (slabImage h) lmSeq7260 " point(7260,u) " := @and_left " substr(fld,5) " (lmPart7223 h m)" > types
-            print "theorem lmLate" ls "EwSlice (slabImage h) lmSeq7664 " point(7664,u) " := @and_right " substr(fld,5) " (lmPart7223 h m)" > types
+        if (u==7229) {
+            print "theorem lmEarly" ls "EwSlice (slabImage h) lmSeq7274 " point(7274,u) " := @and_left " substr(fld,5) " (lmPart7229 h m)" > types
+            print "theorem lmLate" ls "EwSlice (slabImage h) lmSeq7678 " point(7678,u) " := @and_right " substr(fld,5) " (lmPart7229 h m)" > types
         }
     }
     print "theorem lmUnit" u " : " name " " h " := " j > file
@@ -145,7 +145,7 @@ function all(l,r) { return pos(l,limit[id[r]]) }
 function sizeProof(l,r,   a,b,m,x) {
     if (l==r) {
         x="m" id[l]
-        return id[l]==7223 || id[l]==7685 ? "(lmSize" id[l] " u" id[l] " " x ")" : x
+        return id[l]==7229 || id[l]==7699 ? "(lmSize" id[l] " u" id[l] " " x ")" : x
     }
     m=int((l+r)/2)
     a=sizeProof(l,m); b=sizeProof(m+1,r)
@@ -156,8 +156,8 @@ function sizeProof(l,r,   a,b,m,x) {
 function lift(l,r,t,    m,a,b,v,seq) {
     if (l==r) {
         if (id[l]>t || t>=limit[id[l]]) fail("missing interval")
-        if (t==7685) return "(lmPart7685 u7685 m7685)"
-        return "(lm" (t==7260?"Early":"Late") " u7223 m7223)"
+        if (t==7699) return "(lmPart7699 u7699 m7699)"
+        return "(lm" (t==7274?"Early":"Late") " u7229 m7229)"
     }
     m=int((l+r)/2)
     a=tree(l,m); b=tree(m+1,r); seq="lmSeq" t
@@ -170,16 +170,16 @@ function lift(l,r,t,    m,a,b,v,seq) {
 }
 function seated(t,    proof) {
     proof="(lmSeat i lmSeq" t " " pos(1,t) " " num(ip[t]) "\n      " lift(1,n,t) " decide)"
-    if (t==7685) proof="(lmOpen i lmSeq7685 " lit(ip[t]) " " proof ")"
+    if (t==7699) proof="(lmOpen i lmSeq7699 " lit(ip[t]) " " proof ")"
     return proof
 }
 function whole(   k,a,x,j) {
     k="HostCuts.form"
     print "import HostSelected\nimport LaunchBase\nimport SystemAssembly" > k
     print "def LmCuts (i : SeImage) : Prop :=" > k
-    print "  And (LhWindow i lmSeq7260 (alLit 0x1c5c) (alLit 0x408e09))" > k
-    print "    (And (LhWindow i lmSeq7664 lhQ (alLit 0x409476))" > k
-    print "         (LhWindow i lmSeq7685 (add lhQ ib15) (alLit 0x4094d0)))" > k
+    print "  And (LhWindow i lmSeq7274 (alLit 0x1c6a) (alLit 0x408e49))" > k
+    print "    (And (LhWindow i lmSeq7678 lhQ (alLit 0x4094b6))" > k
+    print "         (LhWindow i lmSeq7699 (add lhQ ib15) (alLit 0x409510)))" > k
     print "def LmHost (h : Slab) : Prop := forall (P : Prop)," > k
     print "  (forall (k n : Nat), SlabDone h k n -> LmCuts (slabImage h) -> P) -> P" > k
     close(k)
@@ -194,23 +194,23 @@ function whole(   k,a,x,j) {
     print "  let i := slabImage h;" > k
     print "  fun (P : Prop) (use : forall (k n : Nat), SlabDone h k n -> LmCuts i -> P) =>" > k
     print "    use " spans(rows,len) " (@slabFinish h " spans(rows,len) " " sizeProof(1,n) ")" > k
-    print "      (and_intro " seated(7260) "\n        (and_intro " seated(7664) "\n          " seated(7685) "))" > k
+    print "      (and_intro " seated(7274) "\n        (and_intro " seated(7678) "\n          " seated(7699) "))" > k
     close(k)
 }
 # Authenticate all three starts, then advance through the actual encoded
 # instruction widths. A target is resolved from the *predecessor*, so the
 # proof does not assume the last site of a cut has a following byte.
 function idx(t) {
-    if (t==7260) return "(alLit 0x1c5c)"
-    if (t<7264) return t==7261?"lhRaw":"(add lhRaw " lit(t-7261) ")"
-    return t==7664?"lhQ":"(add lhQ " lit(t-7664) ")"
+    if (t==7274) return "(alLit 0x1c6a)"
+    if (t<7278) return t==7275?"lhRaw":"(add lhRaw " lit(t-7275) ")"
+    return t==7678?"lhQ":"(add lhQ " lit(t-7678) ")"
 }
 function window(t) { return "(LhWindow i lmSeq" t " " idx(t) " " lit(ip[t]) ")" }
 function getCut(t,    a,b,c,d,p) {
-    a=window(7260); b=window(7664); c=window(7685); d="(And " b " " c ")"
+    a=window(7274); b=window(7678); c=window(7699); d="(And " b " " c ")"
     p=" " a " " d " h)"
-    if (t==7260) return "(@and_left" p
-    return "(@and_" (t==7664?"left":"right") " " b " " c " (@and_right" p ")"
+    if (t==7274) return "(@and_left" p
+    return "(@and_" (t==7678?"left":"right") " " b " " c " (@and_right" p ")"
 }
 function trip(t) {return idx(t) " " lit(ip[t]) " " lit(ip[t+1])}
 function args(t,r) {return "i lmOp" t " " rest(t,r) " " trip(t)}
@@ -218,25 +218,25 @@ function ask(t) { return "(lmLoc" t " i h)" }
 function jump(t,r,    u,proof) {
     u=t+1
     proof="(lhTarget i lmOp" t " lmOp" u " " rest(u,r) " " trip(t) " " ask(t) " (le_zero " lit(ip[u]-ip[t]-1) "))"
-    if (u==7261) proof="lmDest i " lit(ip[u]) " " proof
+    if (u==7275) proof="lmDest i " lit(ip[u]) " " proof
     print "theorem lmJump" u " (i : SeImage) (h : LmCuts i) : LhJump i " idx(u) " " lit(ip[u]) " :=" > path
     print "  " proof > path
 }
 function walk(l,r,    t,a,b,w,s,x) {
-    for (t=l;t<r && t<7717;t++) {
+    for (t=l;t<r && t<7731;t++) {
         a=ip[t]; b=ip[t+1]; x=rest(t,r)
         if (t==l) w=getCut(t)
         else {
             w="(lhNext " args(t-1,r) " " ask(t-1) ")"
-            if (t==7261) w="(lmRaw i lmSeq7261 " lit(a) " " w ")"
+            if (t==7275) w="(lmRaw i lmSeq7275 " lit(a) " " w ")"
         }
         s="lmOp" t
         print "theorem lmLoc" t " (i : SeImage) (h : LmCuts i) : LhLoc " args(t,r) " :=" > path
         print "  @and_intro " window(t) " (Eq Nat (siCount " lit(a) " (seBytes " s ")) " lit(b) ")" > path
         print "    " w > path
         print "    (jyWidth " s " " vec(a,b-a) " " num(b) " (refl Nat " lit(b-a) ") decide)" > path
-        if (t==7260 || t==7674 || t==7716) jump(t,r)
-        if (t!=7260 && t<=7712) {
+        if (t==7274 || t==7688 || t==7730) jump(t,r)
+        if (t!=7274 && t<=7726) {
             print "theorem lmAt" t " (i : SeImage) (h : LmCuts i) : LhPlaced i " s " " trip(t) " :=" > path
             print "  lhGet " args(t,r) " " ask(t) > path
         }
@@ -246,36 +246,36 @@ function at(t) {return "(lmAt" t " i h)"}
 # Associate pc offsets by the instruction groups in LodBook.
 function plus(p,t) { return t==0?p:(t==1?"(succ " p ")":"(add " p " " lit(t) ")") }
 function pcOf(q,t,    g) {
-    if (t<7675) return plus(q,t-7664)
-    g=(t<7682?7675:t<7689?7682:t<7692?7689:t<7696?7692:t<7710?7696:7710)
-    return plus(plus(plus(q,11),g-7675),t-g)
+    if (t<7689) return plus(q,t-7678)
+    g=(t<7696?7689:t<7703?7696:t<7706?7703:t<7710?7706:t<7724?7710:7724)
+    return plus(plus(plus(q,11),g-7689),t-g)
 }
 function ordinary(t,   r,v,f,p,g,u,fn,a) {
     if (op[t]!~/^[a-zA-Z0-9]$/) fail("not an ordinary loader site")
     g="so_" op[t]; r=hex(field[t]); v=lit(r)
     f="i lmOp" t " " trip(t) " " at(t) " " g
-    if (t==7668 || t==7695 || t==7709) {
-        u=(t==7668?7717:(t==7695?7261:7675));v=idx(u)
+    if (t==7682 || t==7709 || t==7723) {
+        u=(t==7682?7731:(t==7709?7275:7689));v=idx(u)
         if (r!=u) fail("loader jump " t)
-        if (t==7668) {fn="(jxSigned ibcb ib00 ib00 ib00)";p="lhBadJump"}
-        if (t==7695) {fn="(jxSigned ib0f ibf9 ibff ibff)";p="lhCall"}
-        if (t==7709) {fn="(jxSigned ib72 ibff ibff ibff)";p="lhLoop"}
+        if (t==7682) {fn="(jxSigned ibcb ib00 ib00 ib00)";p="lhBadJump"}
+        if (t==7709) {fn="(jxSigned ib0f ibf9 ibff ibff)";p="lhCall"}
+        if (t==7723) {fn="(jxSigned ib72 ibff ibff ibff)";p="lhLoop"}
     }
     a=fn ? "(m (" fn " b))" : v
     operand[t]=g " " v
-    if (t>7675) print "theorem lmPos" t " (q : Nat) : Eq Nat " plus("q",t-7664) " " pcOf("q",t) " := refl Nat " plus("q",t-7664) > path
+    if (t>7689) print "theorem lmPos" t " (q : Nat) : Eq Nat " plus("q",t-7678) " " pcOf("q",t) " := refl Nat " plus("q",t-7678) > path
     print "theorem lmExec" t " (i : SeImage) (h : LmCuts i) : LaxOp (lhCode i) " pcOf("lhQ",t) " " operand[t] " :=" > path
-    if (t>7675) print "  lmPos" t " lhQ (fun (p : Nat) => LaxOp (lhCode i) p " operand[t] ") (" > path
+    if (t>7689) print "  lmPos" t " lhQ (fun (p : Nat) => LaxOp (lhCode i) p " operand[t] ") (" > path
     print "  " (fn ? "lhResolve " f " " fn " " v " " lit(ip[u]) : "lhOp " f " " v) > path
     print "    (fun (m : SpMap) (b : Nat) => refl SxSite (sxOrd " g " " a " ib70 (seBytes lmOp" t ")))" > path
     if (fn) print "    " p " (lmJump" u " i h)" > path
-    if (t>7675) print "    )" > path
+    if (t>7689) print "    )" > path
 }
 function program(    t) {
     path="HostPath.form"
     print "import HostCuts\nimport LaunchRead\nimport LaunchOp\nimport LaunchTail\nimport LaunchLookup\nimport LaunchBack\nimport LaunchSkip\nimport LaunchRaw\nimport JadeWidth" > path
-    walk(7260,7264); walk(7664,7685); walk(7685,7718)
-    for (t=7664;t<=7712;t++) ordinary(t)
+    walk(7274,7278); walk(7678,7699); walk(7699,7732)
+    for (t=7678;t<=7726;t++) ordinary(t)
     close(path)
 }
 # The recipe module is checked byte-identical by the caller. Share the
@@ -304,7 +304,7 @@ FILENAME==ARGV[1] {
 }
 FILENAME==ARGV[2] {
     if (FNR==1) next
-    if (FNR==2) {if ($0!="text 401000 74043 0 16926") fail("launcher layout");next}
+    if (FNR==2) {if ($0!="text 401000 74107 0 16940") fail("launcher layout");next}
     if (NF!=10 || $1!="site" || $2!=rows+0 || hex($3)!=4198400+len) fail("launcher row " rows)
     ip[rows+0]=hex($3); op[rows+0]=$4; field[rows+0]=$6; bytes[rows+0]=$8
     len+=length($8)/2; rows++
@@ -337,16 +337,16 @@ FNR==1 {
 }
 END {
     if (bad) exit 1
-    if (!done || n!=38 || rows!=16926 || len!=74043) fail("incomplete launcher")
+    if (!done || n!=38 || rows!=16940 || len!=74107) fail("incomplete launcher")
     limit[id[n]]=rows
-    if (limit[7223]!=7685 || limit[7685]!=8139) fail("unexpected launcher split")
+    if (limit[7229]!=7699 || limit[7699]!=8153) fail("unexpected launcher split")
     ip[rows]=4198400+len
     stop=0
     while (stop in quoted) sites(stop,quoted[stop])
     if (stop!=rows) fail("missing linked launcher pages")
     slice="HostSelected.form"; types="HostSlots.form"
     print "import HostDigits" > slice
-    run(7260,7264); run(7664,7685); run(7685,7718)
+    run(7274,7278); run(7678,7699); run(7699,7732)
     close(slice)
     print "import AccessLiteral\nimport HostSelected\nimport WindowLocal" > types
     print "import SystemAssembly" > types

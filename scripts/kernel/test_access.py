@@ -721,14 +721,14 @@ class AccessImage(unittest.TestCase):
         # Keep the slab locations, widths and types fixed. Change only
         # bytes used by the actual execution proof, including the three
         # RAWs, the success check, both backwards transfers and the result.
-        for i, old, new in ((7261, 'icd1', 'icd2'), (7262, 'ica4', 'ica5'), (7263, 'icc3', 'icc2'),
-                            (7664, 'ibd8', 'ibd0'), (7668, 'ibcb', 'ibcc'), (7695, 'ib0f', 'ib0e'),
-                            (7709, 'ib72', 'ib73'), (7710, 'ib01', 'ib00')):
+        for i, old, new in ((7275, 'icd1', 'icd2'), (7276, 'ica4', 'ica5'), (7277, 'icc3', 'icc2'),
+                            (7678, 'ibd8', 'ibd0'), (7682, 'ibcb', 'ibcc'), (7709, 'ib0f', 'ib0e'),
+                            (7723, 'ib72', 'ib73'), (7724, 'ib01', 'ib00')):
             with self.subTest(site=i):
                 row, = (x for x in original.splitlines() if x.startswith(f'def lmOp{i} '))
                 self.assertEqual(row.count(old), 1)
                 selected.write_text(original.replace(row, row.replace(old, new)))
-                prove('lmCode' if i < 7264 else f'lmExec{i}')
+                prove('lmCode' if i < 7278 else f'lmExec{i}')
 
     def _native_join(self, folder, declarations, proof, goal):
         # Quantify over actual exports in dependency order, so Form checks this
