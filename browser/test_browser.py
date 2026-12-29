@@ -45,8 +45,10 @@ class BrowserTest(unittest.TestCase):
                     path.write_text(ast.literal_eval(stmt.value))
         self.assertFalse(paths, f"Missing Help literals: {list(paths)}")
 
-    def browse(self, *events, size="640x640", png=None, error=None):
-        cmd = [BROWSER, "--size", size, self.start, "--dump"]
+    def browse(self, *events, size="640x640", png=None, error=None, bundled=False):
+        cmd = [BROWSER, "--size", size, "--dump"]
+        if not bundled:
+            cmd.append(self.start)
         for event in events:
             cmd.extend(["--action", event])
         if png:
@@ -80,6 +82,43 @@ class BrowserTest(unittest.TestCase):
         colors = {rgb: count for count, rgb in crop.getcolors(w * h)}
         self.assertGreater(colors.get(color, 0), w * h // 2)
         self.assertGreater(colors.get((255, 255, 255), 0), 0)
+
+    def test_bundled_sighting_preview_card_and_query(self):
+        def run(*actions, size='960x720'):
+            page = self.browse('tab', 'tab', 'tab', 'enter', *actions, size=size, bundled=True)
+            self.assertEqual(page['message'], '')
+            return page
+
+        for size, rows in [('320x720', 3), ('960x720', 1)]:
+            form = run(size=size)
+            self.assertEqual(form['url'], '/sighting.html')
+            controls = {n['id']: n for n in form['nodes'] if n['tag'] == 'input'}
+            labels = {d['text']: d for d in form['draws'] if d['text']}
+            self.assertEqual(len({n['box'][1] for n in controls.values() if 'checked' in n
+                                  and n['id'] != 'flight'}), rows)
+            for key, text in [('garden', 'Garden'), ('woods', 'Woodland'), ('lake', 'Lakeshore')]:
+                x, y, w, h = controls[key]['box']
+                tx, ty, _, th = labels[text]['box']
+                self.assertLessEqual(x + w, tx)
+                self.assertEqual(y + h//2, ty + th//2)
+            chosen = run(click(labels['Lakeshore']), size=size)
+            self.assertEqual([n['id'] for n in chosen['nodes'] if n.get('checked')], ['lake'])
+
+        steps = ['tab', 'tab', 'replace:Red Kite', 'tab', 'tab', 'enter', 'tab', 'tab',
+                 'enter', 'tab', 'enter']
+        preview = run(*steps)
+        self.assertIn('Red Kite / Woodland / In flight', visible(preview))
+        self.assertEqual(next(n['fill'] for n in preview['nodes'] if n['id'] == 'note'), 0xDEF6ED)
+        steps += ['tab', 'enter']
+        card = run(*steps)
+        search = '?bird=Red+Kite&habitat=Woodland&flight=In+flight'
+        self.assertEqual((card['url'], card['title']), ('/card.html' + search, 'Red Kite / Sighting card'))
+        self.assertIn('Woodland / In flight', visible(card))
+        self.assertNotIn(search, visible(card))
+        reveal = ['tab', 'tab', 'enter']
+        self.assertIn(search, visible(run(*steps, *reveal)))
+        self.assertNotIn(search, visible(run(*steps, *reveal, 'enter')))
+        self.assertEqual(run(*steps, 'back', 'forward')['title'], card['title'])
 
     def test_help_tables_and_reflow(self):
         self.help_pages()

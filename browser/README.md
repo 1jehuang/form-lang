@@ -31,6 +31,21 @@ resize:320x640` to reflow the current DOM. For a selection, pass `--action
 select:X,Y --action extend:X,Y` or `--action select-all`. This exposes the
 text in JSON without accessing the system clipboard.
 
+On Start, open **Make a sighting card**. Type a sample bird, select a
+habitat and click the label **Seen in flight**. **Preview** updates the note
+in place. **Make card** submits a local GET form to a new document. Choose
+**Show query** to compare its encoded address with the text on the card.
+Try the same submission without a window:
+
+```sh
+browser/out/form-browser --action open:sighting.html --action tab --action tab \
+    --action 'replace:Red Kite' --action enter --dump
+```
+
+This uses the default Garden radio option. The resulting URL is
+`/card.html?bird=Red+Kite&habitat=Garden`. The page reads only the query,
+not the host file path. Navigating back reloads the original form defaults.
+
 On the [Form Niri desktop](../docs/NIRI-DESKTOP.md), **Alt+W** launches
 `/usr/bin/form-browser`. Press Tab and Enter to follow the guide link, then
 Ctrl+[ to return. **Alt+B** still launches the separate [Qt reference
@@ -60,15 +75,16 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
   display list. `Paint` and `Raster` rasterize boxes, glyph masks and images
   into packed XRGB. `Actions` handles focus, hit testing and edits. `Find`
   searches through styled and wrapped text within a block, folds ASCII case
-  and counts non-overlapping matches. Queries are limited to 128 UTF-8 bytes.
+  and counts non-overlapping matches. Find queries are limited to 128 UTF-8 bytes.
   Use `--action 'find:form browser'`, `--action find-next` or `--action find-prev`.
   `Expression`, `Bindings` and `Script` implement a small local-only JavaScript
   subset with variables, arithmetic, strings, DOM changes and click handlers.
   `Selection` snaps endpoints to UTF-8 scalars, highlights clipped runs and
   copies up to 65,535 bytes of document text, excluding control labels and
   field values. Reflow resets the selection. Only the UI can write to the
-  clipboard in response to user input. `Submit` serializes a bounded set of
-  GET forms. `Url` and `History`
+  clipboard in response to user input. `Choices` maintains radio groups and
+  checkbox state. `Submit` serializes GET forms. `Query` and `Percent` decode
+  local result parameters. `Url` and `History`
   resolve addresses and manage 64 entries per tab.
 * **C host:** window controls and input routing, jobs, navigation commits,
   resource access, renderer process management and IPC. SDL handles window
@@ -108,8 +124,30 @@ name and value too. Query-bearing requests cannot redirect to other origins.
 **Search text goes in the URL**, including history and dumps. Use sample
 values only. POST, file and password controls and form overrides are not
 supported. No cookies, proxy, saved credentials, online scripts, or
-authenticated browsing. Do not treat
-these policies as a complete security review.
+authenticated browsing. Do not treat these policies as a complete security review.
+
+## Page features and limits
+
+* **CSS selectors:** attribute presence, `=`, `~=`, `|=`, `^=`, `$=`, `*=` and
+  the ASCII case-insensitive `i` flag. Structural tests include `:first-child`,
+  `:last-child`, `:only-child` and `:empty`. Also supported: `:link`, `:enabled`,
+  `:disabled`, and live `:checked`. Disabled state checks the control's own
+  attribute. `[checked]` matches the markup even after a control is toggled.
+  A selector has at most 32 tests. Attribute literals are at most 128 bytes.
+* **Local scripts:** `getElementById` and a simple `querySelector` (one tag,
+  `.class` or `#id`), `textContent`, `value`, `checked`, `className`, and one-token
+  `classList.add/remove/toggle` statements. Use `onclick` or
+  `addEventListener('click', () => { ... })` on buttons and choices. A
+  zero-argument function handler can also use `this`. There are 64 registered
+  handler slots. Listeners run in order with separate locals and a shared
+  per-click work limit. This is not general DOM event propagation.
+* **Local GET results:** read `location.search` or use
+  `const p = new URLSearchParams(location.search);` and `p.get('bird')` or
+  `p.has('flight')`. The first matching value wins. An absent key yields
+  `null`, a bare key yields an empty string. `+` decodes to a space and
+  incomplete percent escapes stay literal. NUL and malformed UTF-8 bytes
+  become replacement characters. The interpreter supports `!`, `&&` and
+  `||` for simple fallbacks. It cannot set the address or request a URL.
 
 ## Check the implementation
 
@@ -129,8 +167,9 @@ GET requests and resource loading, not the public IPv4 socket filter.
 KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
 isolated Linux tree and the Form guest, with no Qt libraries in the tree.
 For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
--p 'test_[bfh]*.py' -v`. The last command in the block exercises the full Niri
-desktop, including the native browser's Start → Guide → Back pixels.
+-p 'test_[bfhs]*.py' -v`. The last command in the block exercises the full
+Niri desktop, including the native browser's Start → Guide → Back pixels,
+the scripted preview, the submitted card and its query disclosure.
 
 The Form compiler accepts at most 192 KiB per architecture. The browser is
 two complete architecture-v2 call graphs, not an unchecked extension to one:
@@ -161,6 +200,11 @@ effects and flows before changing any pin. Compare both without editing:
 an independent expression for clipping and four-byte addressing. The host
 must provide a valid, nonwrapping pixel span. `test_flow.py` also changes
 the stride to eight, generates fresh flow evidence and requires rejection.
+`queryHexDigit` in `Percent.form` checks the reflected hexadecimal digit
+decoder against three ASCII ranges, assuming unsigned comparison, wrapping
+subtraction and ordinary addition. A second fresh-profile mutation excludes
+uppercase F and must fail. This law is about a single digit, not the whole
+query parser or URL policy.
 This does **not** prove general memory safety, standards compatibility, the
 C adapter, libraries or OS isolation. Pixel and guest comparisons are tests.
 
