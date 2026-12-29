@@ -8,8 +8,8 @@
 extern uint64_t scClose(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scClose");
 
-/* Guest only. Step 0 supplies a synthetic usec clock. Step 1 supplies
- * full-enable readbacks. IRQ, queue synchronization and ownership are
+/* Guest only. Step 0 supplies a synthetic usec clock. Step 1 must read
+ * both masks back from the same window. IRQ, sync and ownership are
  * synthetic at every stage. No access to an actual mapping or device. */
 static int scCloseReplay(uint8_t *a, uint64_t epoch) {
     static const struct {
@@ -22,9 +22,10 @@ static int scCloseReplay(uint8_t *a, uint64_t epoch) {
         memcpy(saved,a+0xd000,sizeof saved);
         if (scClose(p,epoch+1,i,rights,x,y) || scClose(p,epoch,i+1,rights,x,y) ||
             memcmp(a+0xd000,saved,sizeof saved)) return __LINE__;
-        uint64_t action=scClose(p,epoch,i,rights,x,y);
+        uint64_t action=i==1 ? scFlushOpen(p,epoch,rights,(uintptr_t)scBar,0x4000)
+                             : scClose(p,epoch,i,rights,x,y);
         if (action!=steps[i].first || memcmp(a+0xde00,&next,sizeof next) ||
-            a[0xd000] || scClose(p,epoch,i,rights,x,y)) return __LINE__;
+            a[0xd000] || scClose(p,epoch,i,rights,x,y) || scCompareBar()) return __LINE__;
         int err=0;
         if (!i) err=scResetReplay(a,epoch,action);
         if (i==1) err=scDrainReplay(a,epoch,action);

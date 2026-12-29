@@ -1,4 +1,5 @@
 #include "sc_drain.h"
+#include "sc_fixture.h"
 
 /* Fork a private pending record in this test only. An active refusal
  * must invalidate it even after restoring the correct inputs. */
@@ -47,7 +48,7 @@ static int scDrainTimeout(uint64_t *a) {
 }
 
 static int testWlanDrain(void) {
-    static _Alignas(4096) uint64_t a[0xe000/8];
+    uint64_t *a=scFixture(2);
     uint64_t *boot=a+0xd000/8, *s=a+0xdc00/8, p=(uintptr_t)a;
     uint64_t epoch=UINT64_C(0x100000057), saved[6], zero[6]={0};
     /* Independent Q0 and BZ cause sets, not ALIVE-only or pre-BZ. */
@@ -71,6 +72,9 @@ static int testWlanDrain(void) {
         if (scDrainOpen(p,epoch,7,16,~fh^bit,~hw) ||
             scDrainOpen(p,epoch,7,16,~fh,~hw^bit)) return __LINE__;
     if (memcmp(s,zero,sizeof zero)) return __LINE__;
+    a[0xda08/8]=epoch;
+    a[0xda00/8]=4;
+    a[0xda40/8]=6;
     int r=scDrainReplay((uint8_t *)a,epoch,scDrainOpen(p,epoch,7,16,~fh,~hw));
     if (r) return r;
     if (scDrainOpen(p,epoch,7,16,~fh,~hw) || scDrainStep(p,epoch,127,4,0xa07824,0) ||

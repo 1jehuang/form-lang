@@ -58,21 +58,30 @@ permissions, synchronization, isolation and actual deadlines independently.
    ROM start, W1C acknowledgments, rearming and doorbells. [WlanPrph](../scripts/xps/WlanPrph.form)
    issues indirect UMAC selector/data pairs. Only RXQ0 and the unshared
    non-RX vector 15 are active. This path does not configure RSS.
-4. [WlanClose](../scripts/xps/WlanClose.form) orders a firmware reset handshake,
-   mask and synchronization checkpoints, bounded RFH idle polling and APM
-   stop. Here only RFH disable and status use indirect register transactions.
-   The other shutdown requests use synthetic completions. Quarantine the
-   arena on success **or** failure. Neither result permits DMA reuse.
+4. [WlanClose](../scripts/xps/WlanClose.form) stops submissions and orders
+   reset, drain and APM stop. [WlanHeld](../scripts/xps/WlanHeld.form) checks
+   the same completed aperture binding, halted epoch and active component.
+   [WlanAck](../scripts/xps/WlanAck.form) issues the reset request, samples
+   both causes, acknowledges them, samples IPC and rearms vector 15. Its
+   final step requires **external confirmation** of the rearm.
+5. [WlanFlush](../scripts/xps/WlanFlush.form) reads both full-enable masks
+   before switching to the shutdown masks. This subset refuses if either
+   changed after reset. It consumes a fresh GP sample before RFH disable
+   and each status read. The 100-credit bound is not a timing guarantee.
+   [WlanOff](../scripts/xps/WlanOff.form) executes the outstanding GP reads
+   and writes for APM stop. Delays, synchronization, real interrupt delivery
+   and posted-write completion are still external. Quarantine the arena on
+   success **or** failure. Neither result permits DMA reuse.
 
 ## What is checked
 
-The [normal build](../scripts/xps/platform_io.py) checks 159 flows, 162 cuts
-and 127 laws in 56 units and verifies the linked instructions. Both guest
+The [normal build](../scripts/xps/platform_io.py) checks 166 flows, 177 cuts
+and 149 laws in 60 units and verifies the linked instructions. Both guest
 callers require the exact checked code again in their final ELF. The tests
-challenge 56 repinned flows, 115 paired source/plan changes and eight
+challenge 60 repinned flows, 148 paired source/plan changes and twelve
 linked-byte changes. The expected named check must fail, not just a hash.
 
-The Linux and Form KVM observers matched all 57 rows. The [RAM oracle](../scripts/xps/sc_aperture.h)
+The Linux and Form KVM observers matched all 61 rows. The [RAM oracle](../scripts/xps/sc_aperture.h)
 compares the whole window and adjacent pages after every batch. It seeds
 repeated masks and rearm destinations with different bytes and inverts
 outputs before replaying an expired serial. These checks observe final

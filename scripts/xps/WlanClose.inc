@@ -1,10 +1,11 @@
 #include "sc_close.h"
+#include "sc_fixture.h"
 
 /* Isolate the inter-stage checks. The probe vectors and snapshot test
  * additionally enter here from the full controller in one intact arena. */
 static int testWlanClose(void) {
     const uint64_t epoch=UINT64_C(0x100000029);
-    static _Alignas(4096) uint64_t a[0xe000/8];
+    uint64_t *a=scFixture(0);
     uint64_t *s=a+0xd000/8, *cursor=a+0xde00/8, p=(uintptr_t)a;
     s[0]=13; s[1]=epoch; s[7]=0x200030003; s[18]=3;
     if (scClose(0,epoch,0,31,0,0) || scClose(p,0,0,31,0,0) || *cursor || s[0]!=13)

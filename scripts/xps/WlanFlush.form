@@ -1,0 +1,158 @@
+import WlanFlushPlan
+system implements XpsIo
+# Linux v7.3.6 iwlwifi/pcie, gen1_2/internal.h _iwl_disable_interrupts and
+# gen1_2/rx.c iwl_pcie_rx_stop. Internal to scFlush. Never use a recorded
+# address or operand as a pointer or a value to store. Decode the intact
+# six-word WlanDrain request to a closed operation set. No implicit waits.
+proc scFlushSelect s rights turn
+local stage left op addr value v
+stage = load64 s 24
+left = load64 s 32
+op = load64 s 16
+addr = load64 s
+value = load64 s 8
+if stage == 9 goto poll
+if left != 0 goto bad
+if turn != stage goto bad
+if op == 2 goto mask
+if rights != 127 goto bad
+if value != 0 goto bad
+if stage == 7 goto gp
+if stage != 8 goto bad
+if op != 6 goto bad
+if addr != 0xa07880 goto bad
+return 8
+# cut mask rights stage addr value
+mask:
+if rights != 7 goto bad
+if stage == 1 goto fh
+if stage != 2 goto bad
+if addr != 0x280c goto bad
+if value != 0x6c0001ef goto bad
+return 2
+fh:
+if addr != 0x2804 goto bad
+if value != 0x002b0001 goto bad
+return 1
+# cut poll rights turn left op addr value
+poll:
+if rights != 127 goto bad
+if left == 0 goto bad
+if 100 < left goto bad
+if value != 0 goto bad
+v = left << 4
+if op == 7 goto status
+v = v | 9
+if turn != v goto bad
+gp:
+if op != 1 goto bad
+if addr != 0x24 goto bad
+return 7
+status:
+v = v | 10
+if turn != v goto bad
+if addr != 0xa07824 goto bad
+return 9
+bad:
+return 0
+end
+
+# Issue exactly the selected operation. Fixed masks, raw GP dword or
+# checked UMAC pair. Feed the actual read, not a caller-supplied echo,
+# into the existing bounded drain state machine. Keep hardware error
+# samples intact for its fail-closed test. Internal to scFlush.
+proc scFlushIssue a epoch bar choice
+local v word
+if choice == 1 goto fh
+if choice == 2 goto hw
+if choice == 7 goto gp
+if choice == 8 goto disable
+if choice != 9 goto bad
+# cut status a epoch bar
+status:
+v = call scPrph bar 0x4000 31 7 0xa07824 0
+word = v >> 32
+if word != 1 goto bad
+word = v & 0xffffffff
+v = call scDrainStep a epoch 127 7 0xa07824 word
+return v
+# cut disable a epoch bar
+disable:
+v = call scPrph bar 0x4000 31 6 0xa07880 0
+if v != 1 goto bad
+v = call scDrainStep a epoch 127 6 0xa07880 0
+return v
+gp:
+word = load32 bar 0x24
+v = call scDrainStep a epoch 127 1 0x24 word
+return v
+fh:
+store32 bar 0x002b0001 0x2804
+v = call scDrainStep a epoch 7 2 0x2804 0x002b0001
+return v
+hw:
+store32 bar 0x6c0001ef 0x280c
+v = call scDrainStep a epoch 7 2 0x280c 0x6c0001ef
+return v
+bad:
+return 0
+end
+
+# Exclusive halted scClose serial 2 after completed scAck, same scPort
+# binding. Reattest WlanDrain rights (7 masks, 127 GP/UMAC) and all
+# WlanPrph assumptions across each GP and UMAC pair. Serialize stable
+# ordered UC accesses. The caller must confirm posted writes, deadline
+# and continuing ownership before advancing. Supply external checkpoints
+# and delays via scDrainStep, never here. No DMA release on any result.
+# turn: 1 FH, 2 HW, 7 GP before disable, 8 disable, then (credits << 4)
+# OR 9 for GP or 10 for status. Unique even for the hundredth poll.
+# Return the next scDrainStep action. Zero on preflight refusal leaves
+# the record intact. On any active fault quarantine rather than retry.
+proc scFlush a epoch rights bar bytes turn
+local v s
+v = call scHeld a epoch bar bytes 2
+if v != 1 goto bad
+v = load64 a 0xda08
+if v != epoch goto bad
+v = load64 a 0xda00
+if v != 4 goto bad
+v = load64 a 0xda40
+if v != 6 goto bad
+s = a + 0xdc00
+v = load64 s 40
+if v != epoch goto bad
+# cut issue a epoch rights bar turn s
+issue:
+v = call scFlushSelect s rights turn
+if v == 0 goto bad
+v = call scFlushIssue a epoch bar v
+return v
+bad:
+return 0
+end
+
+# Open drain through scClose only after confirmed reset and rearm. Linux
+# trans.c iwl_pcie_init_msix caches the complemented full-enable masks.
+# Here conservatively require both masks still read back exactly as issued
+# by scPortPnvm. If either changed, scDrainOpen refuses and scClose latches
+# the fault. Never derive a new topology from post-reset register values.
+proc scFlushOpen a epoch rights bar bytes
+local v fh hw
+if rights != 7 goto bad
+v = call scHeld a epoch bar bytes 1
+if v != 1 goto bad
+v = load64 a 0xda08
+if v != epoch goto bad
+v = load64 a 0xda00
+if v != 4 goto bad
+v = load64 a 0xda40
+if v != 6 goto bad
+# cut sample a epoch rights bar
+sample:
+fh = load32 bar 0x2804
+hw = load32 bar 0x280c
+v = call scClose a epoch 1 rights fh hw
+return v
+bad:
+return 0
+end

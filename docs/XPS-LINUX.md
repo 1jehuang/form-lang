@@ -83,12 +83,12 @@ The following compositions run on memory supplied by the test caller:
   associated link and an immutable receive buffer with trailers removed.
   No firmware or radio was loaded or used.
 
-The 159 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 166 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects. The 127
+results. The Form plans bind the implemented branches and effects. The 149
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 5,509 linked propositions over 85,796 bytes,
-separate from the 5,962 work rows. The caller verifies those bytes again
+machine checker discharges 5,781 linked propositions over 90,154 bytes,
+separate from the 6,255 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
 module while retaining approved plans, rewrite both source and plan to

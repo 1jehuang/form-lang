@@ -1,4 +1,5 @@
 #include "sc_reset.h"
+#include "sc_fixture.h"
 
 /* Fork one trusted guest snapshot. An active fault must latch a refusal:
  * no new record, no retry with good inputs, no second doorbell. */
@@ -16,8 +17,7 @@ static int scResetRefused(uint64_t *a, uint64_t rights, uint64_t now, uint64_t e
 }
 
 static int testWlanReset(void) {
-    /* Only the CPU control page is used. No firmware or real device. */
-    static _Alignas(4096) uint64_t a[0xe000/8];
+    uint64_t *a=scFixture(1);
     uint64_t *boot=a+0xd000/8, *s=a+0xda00/8, p=(uintptr_t)a;
     uint64_t epoch=UINT64_C(0x100000017), saved[8];
     const uint64_t empty[8]={0}, latest=UINT64_MAX-200000;
@@ -46,8 +46,14 @@ static int testWlanReset(void) {
     uint64_t action=scResetOpen(p,epoch,31,70000);
     const uint64_t irq[]={15,0,4};
     if (action!=1 || !scResetRefused(a,31,270001,1,irq,irq)) return __LINE__;
+    /* The controller ends at s[7]. The execution adapter owns s[8..11]. */
+    if (s[8]!=0x87654321) return __LINE__;
+    s[8]=0;
+    s[12]=0x87654321;
     int r=scResetReplay((uint8_t *)a,epoch,action);
     if (r) return r;
+    if (s[8]!=6 || s[12]!=0x87654321) return __LINE__;
+    s[8]=0x87654321;
     memcpy(saved,s,sizeof saved);
     if (scResetStep(p,epoch,31,70131,1,(uintptr_t)irq) || scResetOpen(p,epoch,31,70131) ||
         memcmp(s,saved,sizeof saved)) return __LINE__;

@@ -1,0 +1,159 @@
+import XpsWords
+
+def Plan_scHeld (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> R)
+    (a epoch bar bytes serial : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let live := toowner (plus a (lit 0xd000)) epoch bar serial;
+  let valid := eq epoch z no (eq serial z no (lt (lit 0x3) serial no live));
+  let distinct := apart a (lit 0x300000) bar (lit 0x4000)
+    (fun (v : V) => eq v (lit 0x1) valid no);
+  let pages := eq (band (bor a bar) (lit 0xfff)) z distinct no;
+  let window := eq bytes (lit 0x4000) pages no;
+  let csr := lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no window);
+  lt a (lit 0x1000) no (lt (lit 0x7fffffd00000) a no csr)
+
+def Plan_scHeld_owner (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> R)
+    (s epoch bar serial : V) : R :=
+  let field := fun (off want : V) (yes : R) => read64 s off
+    (fun (v : V) => eq v want yes (ret (lit 0x0)));
+  let active := field (lit 0xe00) serial (ret (lit 0x1));
+  let same := field (lit 0xf08) bar active;
+  let finished := field (lit 0xf00) (lit 0xe) same;
+  field (lit 0x8) epoch (field (lit 0x0) (lit 0x0) finished)
+
+# Admit only full, disjoint, page-aligned windows and valid serials before any load.
+def ScHeldWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> R)
+    (a epoch bar bytes serial : V)
+    (arena range size aligned disjoint selected : Prop) (P : R -> Prop),
+    (forall (yes no : R), (arena -> P yes) -> P no -> P (lt a (lit 0x1000) no
+        (lt (lit 0x7fffffd00000) a no yes))) ->
+    (forall (yes no : R), (range -> P yes) -> P no -> P (lt bar (lit 0x1000) no
+        (lt (lit 0x7fffffffc000) bar no yes))) ->
+    (forall (yes no : R), (size -> P yes) -> P no -> P (eq bytes (lit 0x4000) yes no)) ->
+    (forall (yes no : R), (aligned -> P yes) -> P no ->
+        P (eq (band (bor a bar) (lit 0xfff)) (lit 0x0) yes no)) ->
+    (forall (yes no : R), (disjoint -> P yes) -> P no ->
+        P (apart a (lit 0x300000) bar (lit 0x4000) (fun (x : V) => eq x (lit 0x1) yes no))) ->
+    (forall (yes no : R), (selected -> P yes) -> P no ->
+        P (eq epoch (lit 0x0) no (eq serial (lit 0x0) no (lt (lit 0x3) serial no yes)))) ->
+    (P (ret (lit 0x0))) ->
+    (arena -> range -> size -> aligned -> disjoint -> selected ->
+        P (toowner (plus a (lit 0xd000)) epoch bar serial)) ->
+    P (Plan_scHeld V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart toowner a epoch bar bytes serial)
+
+theorem scHeldWindow : ScHeldWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> R)
+    (a epoch bar bytes serial : V)
+    (arena range size aligned disjoint selected : Prop) (P : R -> Prop)
+    (private : forall (yes no : R), (arena -> P yes) -> P no -> P (lt a (lit 0x1000) no
+        (lt (lit 0x7fffffd00000) a no yes)))
+    (window : forall (yes no : R), (range -> P yes) -> P no -> P (lt bar (lit 0x1000) no
+        (lt (lit 0x7fffffffc000) bar no yes)))
+    (length : forall (yes no : R), (size -> P yes) -> P no -> P (eq bytes (lit 0x4000) yes no))
+    (pages : forall (yes no : R), (aligned -> P yes) -> P no ->
+        P (eq (band (bor a bar) (lit 0xfff)) (lit 0x0) yes no))
+    (separate : forall (yes no : R), (disjoint -> P yes) -> P no ->
+        P (apart a (lit 0x300000) bar (lit 0x4000) (fun (x : V) => eq x (lit 0x1) yes no)))
+    (valid : forall (yes no : R), (selected -> P yes) -> P no ->
+        P (eq epoch (lit 0x0) no (eq serial (lit 0x0) no (lt (lit 0x3) serial no yes))))
+    (quiet : P (ret (lit 0x0)))
+    (access : arena -> range -> size -> aligned -> disjoint -> selected ->
+        P (toowner (plus a (lit 0xd000)) epoch bar serial)) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let go := toowner (plus a (lit 0xd000)) epoch bar serial;
+    let select := eq epoch z no (eq serial z no (lt (lit 0x3) serial no go));
+    let split := apart a (lit 0x300000) bar (lit 0x4000) (fun (x : V) => eq x (lit 0x1) select no);
+    let page := eq (band (bor a bar) (lit 0xfff)) z split no;
+    let bytesOk := eq bytes (lit 0x4000) page no;
+    let csr := lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no bytesOk);
+    private csr no (fun (aOk : arena) =>
+      window bytesOk no (fun (bOk : range) =>
+        length page no (fun (nOk : size) =>
+          pages split no (fun (alignedOk : aligned) =>
+            separate select no (fun (apartOk : disjoint) =>
+              valid go no (access aOk bOk nOk alignedOk apartOk) quiet) quiet) quiet) quiet) quiet) quiet
+
+def HeldField (V R : Type1) (read : V -> V -> (V -> R) -> R)
+    (eq : V -> V -> R -> R -> R) (s off want : V) (P : R -> Prop) (fact : Prop) : Prop :=
+  forall (yes no : R), (fact -> P yes) -> P no ->
+    P (read s off (fun (v : V) => eq v want yes no))
+
+# All five private fields must match before authorizing the component.
+def ScHeldOwner : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> R)
+    (s epoch bar serial : V)
+    (owner halted issued mapped active : Prop) (P : R -> Prop),
+    (HeldField V R read64 eq s (lit 0x8) epoch P owner) ->
+    (HeldField V R read64 eq s (lit 0x0) (lit 0x0) P halted) ->
+    (HeldField V R read64 eq s (lit 0xf00) (lit 0xe) P issued) ->
+    (HeldField V R read64 eq s (lit 0xf08) bar P mapped) ->
+    (HeldField V R read64 eq s (lit 0xe00) serial P active) ->
+    (P (ret (lit 0x0))) ->
+    (owner -> halted -> issued -> mapped -> active -> P (ret (lit 0x1))) ->
+    P (Plan_scHeld_owner V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart toowner s epoch bar serial)
+
+theorem scHeldOwner : ScHeldOwner :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> R)
+    (s epoch bar serial : V)
+    (owner halted issued mapped active : Prop) (P : R -> Prop)
+    (own : HeldField V R read64 eq s (lit 0x8) epoch P owner)
+    (halt : HeldField V R read64 eq s (lit 0x0) (lit 0x0) P halted)
+    (count : HeldField V R read64 eq s (lit 0xf00) (lit 0xe) P issued)
+    (bind : HeldField V R read64 eq s (lit 0xf08) bar P mapped)
+    (turn : HeldField V R read64 eq s (lit 0xe00) serial P active)
+    (stop : P (ret (lit 0x0)))
+    (ok : owner -> halted -> issued -> mapped -> active -> P (ret (lit 0x1))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let yes := ret (lit 0x1);
+    let test := fun (off word : V) (k : R) => read64 s off (fun (v : V) => eq v word k no);
+    let live := test (lit 0xe00) serial yes;
+    let bound := test (lit 0xf08) bar live;
+    let full := test (lit 0xf00) (lit 0xe) bound;
+    own (test z z full) no (fun (o : owner) =>
+      halt full no (fun (h : halted) =>
+        count bound no (fun (i : issued) =>
+          bind live no (fun (b : mapped) => turn yes no (ok o h i b) stop) stop) stop) stop) stop

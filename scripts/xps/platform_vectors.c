@@ -58,6 +58,10 @@
 #include "WlanPrph.inc"
 #include "WlanCsr.inc"
 #include "WlanPort.inc"
+#include "WlanHeld.inc"
+#include "WlanAck.inc"
+#include "WlanFlush.inc"
+#include "WlanOff.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -143,6 +147,10 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO WlanPrph=", testWlanPrph());
     failed |= row("IO WlanCsr=", testWlanCsr());
     failed |= row("IO WlanPort=", testWlanPort());
+    failed |= row("IO WlanHeld=", testWlanHeld());
+    failed |= row("IO WlanAck=", testWlanAck());
+    failed |= row("IO WlanFlush=", testWlanFlush());
+    failed |= row("IO WlanOff=", testWlanOff());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

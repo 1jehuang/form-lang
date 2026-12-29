@@ -71,6 +71,10 @@ BAD = {
     'WlanPrph': ('store32 bar 0x03d07824 0x448', 'store32 bar 0x03a07824 0x448', 'scPrph_command'),
     'WlanCsr': ('store32 bar 0 0x11c', 'store32 bar 0 0x118', 'scCsrLoad_publish'),
     'WlanPort': ('v = call scCsrRing s bar 3', 'v = call scCsrRing s bar 2', 'scPortIssue'),
+    'WlanHeld': ('if v != serial goto bad', 'if v == serial goto bad', 'scHeld_owner'),
+    'WlanAck': ('store32 bar 0 0x2800', 'store64 bar 0 0x2800', 'scAck_clear'),
+    'WlanFlush': ('v = call scDrainStep a epoch 127 7 0xa07824 word', 'v = call scDrainStep a epoch 127 7 0xa07824 0', 'scFlushIssue_status'),
+    'WlanOff': ('store32 bar value 0x24', 'store64 bar value 0x24', 'scOff_emit'),
 }
 
 
@@ -430,6 +434,105 @@ class Devices(unittest.TestCase):
             ('WlanPort', 'scPortRouteFirst',
              ('v = call scPrph bar 0x4000 31 4 0xa05c00', 'v = call scPrph bar 0x4000 31 4 0xa05c04'),
              ('(lit 0xa05c00) (lit 0x2000000)\n    (fun (ok', '(lit 0xa05c04) (lit 0x2000000)\n    (fun (ok')),
+            ('WlanHeld', 'scHeldWindow',
+             ('v = call scDmaApart a 0x300000 bar 0x4000', 'v = call scDmaApart a 0x2ff000 bar 0x4000'),
+             ('let distinct := apart a (lit 0x300000)', 'let distinct := apart a (lit 0x2ff000)')),
+            ('WlanHeld', 'scHeldOwner',
+             ('if v != 14 goto bad', 'if v != 13 goto bad'),
+             ('let finished := field (lit 0xf00) (lit 0xe)', 'let finished := field (lit 0xf00) (lit 0xd)')),
+            ('WlanHeld', 'scHeldOwner',
+             ('v = load64 s 0xf08', 'v = load64 s 0x108'),
+             ('let same := field (lit 0xf08) bar', 'let same := field (lit 0x108) bar')),
+            ('WlanAck', 'scAckLease',
+             ('v = call scHeld a epoch bar 0x4000 1', 'v = call scHeld a epoch bar 0x4000 2'),
+             ('held a epoch bar (lit 0x4000) one (fun', 'held a epoch bar (lit 0x4000) (lit 0x2) (fun')),
+            ('WlanAck', 'scAckClock',
+             ('if now < limit goto live', 'if limit < now goto live'),
+             ('lt now previous fault (lt now limit live fault)', 'lt now previous fault (lt limit now live fault)')),
+            ('WlanAck', 'scAckRearm',
+             ('store32 bar 0x8000 0x2810', 'store32 bar 1 0x2810'),
+             ('let arm := write32 bar (lit 0x2810) (lit 0x8000)', 'let arm := write32 bar (lit 0x2810) (lit 0x1)')),
+            ('WlanAck', 'scAckRequest',
+             ('bits = load32 bar 0x2808', 'bits = load64 bar 0x2808'),
+             ('read32 bar (lit 0x2808) (sample a epoch rights now s one (lit 0xf) fh));', 'read64 bar (lit 0x2808) (sample a epoch rights now s one (lit 0xf) fh));')),
+            ('WlanAck', 'scAckClear',
+             ('if v != 0x100002808 goto fault', 'if v != 0x200002808 goto fault'),
+             ('field 0x30 0x100002808', 'field 0x30 0x200002808')),
+            ('WlanAck', 'scAckClear',
+             ('store32 bar 4 0x2808', 'store32 bar 1 0x2808'),
+             ('let hw := write32 bar (lit 0x2808) (lit 0x4)', 'let hw := write32 bar (lit 0x2808) (lit 0x1)')),
+            ('WlanAck', 'scAckSample',
+             ('expected = event + 1', 'expected = event + 2'),
+             ('eq v (plus event (lit 0x1)) next fault', 'eq v (plus event (lit 0x2)) next fault')),
+            ('WlanFlush', 'scFlushLease',
+             ('v = call scHeld a epoch bar bytes 2', 'v = call scHeld a epoch bar bytes 1'),
+             ('held a epoch bar bytes (lit 0x2) (fun (v : V) => eq v (lit 0x1) same bad)', 'held a epoch bar bytes (lit 0x1) (fun (v : V) => eq v (lit 0x1) same bad)')),
+            ('WlanFlush', 'scFlushAuthorize',
+             ('v = call scFlushSelect s rights turn', 'v = call scFlushSelect s rights rights'),
+             ('select s rights turn (fun (choice : V)', 'select s rights rights (fun (choice : V)')),
+            ('WlanFlush', 'scFlushStatus',
+             ('word = v & 0xffffffff', 'word = v & 0x7fffffff'),
+             ('(band raw (lit 0xffffffff)) (fun (v : V)', '(band raw (lit 0x7fffffff)) (fun (v : V)')),
+            ('WlanFlush', 'scFlushDisable',
+             ('v = call scPrph bar 0x4000 31 6 0xa07880 0', 'v = call scPrph bar 0x4000 31 6 0xa07880 1'),
+             ('(lit 0x6) addr z (fun (r : V)', '(lit 0x6) addr (lit 0x1) (fun (r : V)')),
+            ('WlanFlush', 'scFlushIo',
+             ('store32 bar 0x6c0001ef 0x280c', 'store32 bar 0x6c0001ef 0x2804'),
+             ('(out 0x280c 0x6c0001ef) sample', '(write32 bar (lit 0x2804) (lit 0x6c0001ef)\n    (resume 0x7 0x2 0x280c (lit 0x6c0001ef))) sample')),
+            ('WlanFlush', 'scFlushIo',
+             ('word = load32 bar 0x24', 'word = load64 bar 0x24'),
+             ('let gp := read32 bar (lit 0x24)', 'let gp := read64 bar (lit 0x24)')),
+            ('WlanFlush', 'scFlushMask',
+             ('if value != 0x002b0001 goto bad', 'if value != 0xffd4fffe goto bad'),
+             ('mask 0x2804 0x2b0001 0x1', 'mask 0x2804 0xffd4fffe 0x1')),
+            ('WlanFlush', 'scFlushPoll',
+             ('if 100 < left goto bad', 'if 101 < left goto bad'),
+             ('lt (lit 0x64) left bad', 'lt (lit 0x65) left bad')),
+            ('WlanFlush', 'scFlushPoll',
+             ('v = v | 10', 'v = v | 9'),
+             ('eq turn (key 0xa)', 'eq turn (key 0x9)')),
+            ('WlanFlush', 'scFlushTurn',
+             ('if turn != stage goto bad', 'if turn == stage goto bad'),
+             ('eq turn stage first bad', 'eq turn stage bad first')),
+            ('WlanFlush', 'scFlushOpen',
+             ('if v != 6 goto bad\n# cut sample', 'if v != 5 goto bad\n# cut sample'),
+             ('let ack := check 0xda40 (lit 0x6)', 'let ack := check 0xda40 (lit 0x5)')),
+            ('WlanFlush', 'scFlushReadback',
+             ('hw = load32 bar 0x280c', 'hw = load32 bar 0x2804'),
+             ('read32 bar (lit 0x280c) (fun (hw', 'read32 bar (lit 0x2804) (fun (hw')),
+            ('WlanOff', 'scOffLease',
+             ('v = call scHeld a epoch bar bytes 3', 'v = call scHeld a epoch bar bytes 2'),
+             ('(held a epoch bar bytes (lit 0x3) (fun (v', '(held a epoch bar bytes (lit 0x2) (fun (v')),
+            ('WlanOff', 'scOffLease',
+             ('if rights != 127 goto bad', 'if rights != 63 goto bad'),
+             ('eq rights (lit 0x7f) (held', 'eq rights (lit 0x3f) (held')),
+            ('WlanOff', 'scOffLease',
+             ('v = load64 s 16', 'v = load64 s 24'),
+             ('check 0x10 action', 'check 0x18 action')),
+            ('WlanOff', 'scOffRequest',
+             ('if 0xffffffff < value goto bad', 'if 0x1ffffffff < value goto bad'),
+             ('lt (lit 0xffffffff) value bad (emit', 'lt (lit 0x1ffffffff) value bad (emit')),
+            ('WlanOff', 'scOffRequest',
+             ('if action != 2 goto bad', 'if action != 3 goto bad'),
+             ('eq action (lit 0x2) (eq left', 'eq action (lit 0x3) (eq left')),
+            ('WlanOff', 'scOffWrite',
+             ('store32 bar value 0x24', 'store64 bar value 0x24'),
+             ('let issue := write32 bar (lit 0x24)', 'let issue := write64 bar (lit 0x24)')),
+            ('WlanOff', 'scOffWrite',
+             ('v = value & 0xb00000c0', 'v = value & 0xb0000040'),
+             ('eq (band value (lit 0xb00000c0)) (lit bits)', 'eq (band value (lit 0xb0000040)) (lit bits)')),
+            ('WlanOff', 'scOffWrite',
+             ('if stage == 4 goto reset', 'if stage == 3 goto reset'),
+             ('eq stage (lit 0x4) (allow 0xb0000040)', 'eq stage (lit 0x3) (allow 0xb0000040)')),
+            ('WlanOff', 'scOffRead',
+             ('value = load32 bar 0x24', 'value = load64 bar 0x24'),
+             ('let get := read32 bar (lit 0x24)', 'let get := read64 bar (lit 0x24)')),
+            ('WlanOff', 'scOffRead',
+             ('if 10 < left goto bad', 'if 11 < left goto bad'),
+             ('lt (lit 0xa) left bad get', 'lt (lit 0xb) left bad get')),
+            ('WlanOff', 'scOffRead',
+             ('v = call scStopStep a epoch rights 1 0x24 value', 'v = call scStopStep a epoch rights 1 0x24 0'),
+             ('let get := read32 bar (lit 0x24) (fun (v : V) =>\n    step a epoch rights (lit 0x1) (lit 0x24) v', 'let get := read32 bar (lit 0x24) (fun (v : V) =>\n    step a epoch rights (lit 0x1) (lit 0x24) z')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -516,6 +619,30 @@ class Devices(unittest.TestCase):
         latch = bytes.fromhex('48 c7 c1 0f 00 00 00 48 89 88 00 0f 00 00')
         self.assertEqual(self.text.count(latch), 1)
         self._reject_byte(self.text.index(latch) + 3, 5507)
+
+    def test_linked_sc_reset(self):
+        # scAck: redirect the shutdown request, keeping the doorbell word.
+        code = bytes.fromhex('48 8b 45 e0 48 c7 c1 03 00 00 00 89 88 30 01 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 13, 5582)
+
+    def test_linked_sc_mask(self):
+        # scFlushIssue: drop RXQ0 from the shutdown FH mask.
+        code = bytes.fromhex('48 8b 45 e8 48 c7 c1 01 00 2b 00 89 88 04 28 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 7, 5690)
+
+    def test_linked_sc_readback(self):
+        # scFlushOpen: change only the FH mask source displacement.
+        code = bytes.fromhex('48 8b 45 e0 8b 80 04 28 00 00 48 89 45 c8 48 8b 45 e0')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 6, 5730)
+
+    def test_linked_sc_off(self):
+        # scOff: redirect the APM GP store while retaining its guarded operand.
+        code = bytes.fromhex('48 8b 45 e0 48 8b 4d a8 89 48 24 48 8b 7d f8 48 8b 75 f0')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 10, 5764)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'

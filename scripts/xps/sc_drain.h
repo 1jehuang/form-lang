@@ -3,6 +3,11 @@
 
 #include "sc_aperture.h"
 
+extern uint64_t scFlushOpen(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
+    __asm__("fk_5_scFlushOpen");
+extern uint64_t scFlush(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
+    __asm__("fk_6_scFlush");
+
 /* Disposable guest only. Already opened by scDrainOpen in the same
  * halted epoch. No real IRQ synchronization, timing, I/O or DMA access. */
 extern uint64_t scDrainOpen(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
@@ -30,23 +35,26 @@ static int scDrainReplay(uint8_t *a, uint64_t epoch, uint64_t action) {
         if (action!=trace[i].action || memcmp(a+0xdc00,expected,sizeof expected))
             return __LINE__;
         uint32_t value=trace[i].value;
-        if (action==6 || action==7) {
-            /* Feed the checked PRPH read, not the injected sample, to
-             * the drain controller. Only guest RAM backs these ports. */
-            if (action==7) scSample(0x450,value);
-            uint64_t result=scPrph((uintptr_t)scBar,0x4000,31,action,trace[i].addr,operand);
+        if (action==3 || action==5) {
+            /* Only delays and synchronization remain external. */
+            action=scDrainStep((uintptr_t)a,epoch,trace[i].rights,action,trace[i].addr,value);
+        } else {
+            unsigned turn=trace[i].stage;
+            if (turn==9) turn=(trace[i].left<<4) | (action==7 ? 10 : 9);
+            if (action==1) scSample(0x24,value);
+            if (action==2) scWant[trace[i].addr/4]=value;
             if (action==6) {
-                if (result!=1) return __LINE__;
                 scWant[0x444/4]=0x03d07880;
                 scWant[0x44c/4]=0;
-            } else {
-                if (result!=(UINT64_C(0x100000000)|value)) return __LINE__;
-                scWant[0x448/4]=0x03d07824;
-                value=(uint32_t)result;
             }
-            if (scCompareBar()) return __LINE__;
+            if (action==7) {
+                scSample(0x450,value);
+                scBar[0x448/4]=0;
+                scWant[0x448/4]=0x03d07824;
+            }
+            action=scFlush((uintptr_t)a,epoch,trace[i].rights,(uintptr_t)scBar,0x4000,turn);
         }
-        action=scDrainStep((uintptr_t)a,epoch,trace[i].rights,action,trace[i].addr,value);
+        if (scCompareBar()) return __LINE__;
     }
     if (action!=4 || memcmp(a+0xdc00,done,sizeof done) ||
         memcmp(a+0xd000,owner,sizeof owner)) return __LINE__;

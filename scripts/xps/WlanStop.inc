@@ -1,4 +1,5 @@
 #include "sc_stop.h"
+#include "sc_fixture.h"
 
 /* Fork a trusted guest record to inject one fault. No active failure may
  * issue a request, re-open or resume with the formerly correct completion. */
@@ -15,8 +16,7 @@ static int scStopRefused(uint64_t *a, uint64_t rights, uint64_t event,
 }
 
 static int testWlanStop(void) {
-    /* Only the private control page is used. Guest-only simulated phases. */
-    static _Alignas(4096) uint64_t a[0xe000/8];
+    uint64_t *a=scFixture(3);
     uint64_t *boot=a+0xd000/8, *s=a+0xd800/8, p=(uintptr_t)a;
     uint64_t epoch=UINT64_C(0x100000017), saved[6], last[6];
     s[-1]=0x12345678;

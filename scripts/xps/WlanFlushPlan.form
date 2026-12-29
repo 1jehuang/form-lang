@@ -1,0 +1,706 @@
+import XpsWords
+
+def Plan_scFlushSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (s rights turn : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let decide := fun (stage left op addr value : V) =>
+    let gp := eq op (lit 0x1) (eq addr (lit 0x24) (ret (lit 0x7)) bad) bad;
+    let disable := eq op (lit 0x6) (eq addr (lit 0xa07880) (ret (lit 0x8)) bad) bad;
+    let route := eq stage (lit 0x7) gp (eq stage (lit 0x8) disable bad);
+    let access := eq rights (lit 0x7f) (eq value z route bad) bad;
+    let first := eq op (lit 0x2) (tomask rights stage addr value) access;
+    eq stage (lit 0x9) (topoll rights turn left op addr value)
+      (eq left z (eq turn stage first bad) bad);
+  read64 s (lit 0x18) (fun (stage : V) => read64 s (lit 0x20) (fun (left : V) =>
+    read64 s (lit 0x10) (fun (op : V) => read64 s z (fun (addr : V) =>
+      read64 s (lit 0x8) (decide stage left op addr)))))
+
+def Plan_scFlushSelect_mask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (rights stage addr value : V) : R :=
+  let bad := ret (lit 0x0);
+  let mask := fun (csr word number : W64) =>
+    eq addr (lit csr) (eq value (lit word) (ret (lit number)) bad) bad;
+  let hw := eq stage (lit 0x2) (mask 0x280c 0x6c0001ef 0x2) bad;
+  eq rights (lit 0x7) (eq stage (lit 0x1) (mask 0x2804 0x2b0001 0x1) hw) bad
+
+def Plan_scFlushSelect_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (rights turn left op addr value : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let key := fun (tag : W64) => bor (shl left (lit 0x4)) (lit tag);
+  let sample := eq addr (lit 0x24) (ret (lit 0x7)) bad;
+  let gp := eq turn (key 0x9) (eq op (lit 0x1) sample bad) bad;
+  let status := eq turn (key 0xa) (eq addr (lit 0xa07824) (ret (lit 0x9)) bad) bad;
+  let which := eq op (lit 0x7) status gp;
+  eq rights (lit 0x7f) (eq left z bad
+    (lt (lit 0x64) left bad (eq value z which bad))) bad
+
+def Plan_scFlushIssue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar choice : V) : R :=
+  let resume := fun (rights op csr : W64) (value : V) =>
+    next a epoch (lit rights) (lit op) (lit csr) value (fun (r : V) => ret r);
+  let out := fun (addr data : W64) => write32 bar (lit addr) (lit data)
+    (resume 0x7 0x2 addr (lit data));
+  let gp := read32 bar (lit 0x24) (resume 0x7f 0x1 0x24);
+  let query := eq choice (lit 0x9) (tostatus a epoch bar) (ret (lit 0x0));
+  let indirect := eq choice (lit 0x8) (todisable a epoch bar) query;
+  let sample := eq choice (lit 0x7) gp indirect;
+  let hw := eq choice (lit 0x2) (out 0x280c 0x6c0001ef) sample;
+  eq choice (lit 0x1) (out 0x2804 0x2b0001) hw
+
+def Plan_scFlushIssue_status (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar : V) : R :=
+  let z := lit 0x0;
+  let addr := lit 0xa07824;
+  let poll := fun (raw : V) => next a epoch (lit 0x7f) (lit 0x7) addr
+    (band raw (lit 0xffffffff)) (fun (v : V) => ret v);
+  prph bar (lit 0x4000) (lit 0x1f) (lit 0x7) addr z (fun (raw : V) =>
+    eq (shr raw (lit 0x20)) (lit 0x1) (poll raw) (ret z))
+
+def Plan_scFlushIssue_disable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar : V) : R :=
+  let z := lit 0x0;
+  let addr := lit 0xa07880;
+  let resume := next a epoch (lit 0x7f) (lit 0x6) addr z (fun (v : V) => ret v);
+  prph bar (lit 0x4000) (lit 0x1f) (lit 0x6) addr z (fun (r : V) =>
+    eq r (lit 0x1) resume (ret z))
+
+def Plan_scFlush (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toissue : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar bytes turn : V) : R :=
+  let bad := ret (lit 0x0);
+  let s := plus a (lit 0xdc00);
+  let check := fun (p off want : V) (k : R) => read64 p off (fun (v : V) => eq v want k bad);
+  let current := check s (lit 0x28) epoch (toissue a epoch rights bar turn s);
+  let confirmed := check a (lit 0xda40) (lit 0x6) current;
+  let reset := check a (lit 0xda00) (lit 0x4) confirmed;
+  let same := check a (lit 0xda08) epoch reset;
+  held a epoch bar bytes (lit 0x2) (fun (v : V) => eq v (lit 0x1) same bad)
+
+def Plan_scFlush_issue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toissue : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar turn s : V) : R :=
+  let z := lit 0x0;
+  select s rights turn (fun (choice : V) =>
+    eq choice z (ret z) (emit a epoch bar choice (fun (r : V) => ret r)))
+
+def Plan_scFlushOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosample : V -> V -> V -> V -> R)
+    (a epoch rights bar bytes : V) : R :=
+  let bad := ret (lit 0x0);
+  let check := fun (off : W64) (want : V) (k : R) => read64 a (lit off)
+    (fun (v : V) => eq v want k bad);
+  let ack := check 0xda40 (lit 0x6) (tosample a epoch rights bar);
+  let done := check 0xda00 (lit 0x4) ack;
+  let active := check 0xda08 epoch done;
+  let grant := held a epoch bar bytes (lit 0x1) (fun (v : V) => eq v (lit 0x1) active bad);
+  eq rights (lit 0x7) grant bad
+
+def Plan_scFlushOpen_sample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosample : V -> V -> V -> V -> R)
+    (a epoch rights bar : V) : R :=
+  read32 bar (lit 0x2804) (fun (fh : V) => read32 bar (lit 0x280c) (fun (hw : V) =>
+    close a epoch (lit 0x1) rights fh hw (fun (v : V) => ret v)))
+
+# A successful test supplies one fact to the accepting continuation.
+def FlushField (V R : Type1) (read : V -> V -> (V -> R) -> R)
+    (eq : V -> V -> R -> R -> R) (p off want : V) (P : R -> Prop) (fact : Prop) : Prop :=
+  forall (yes no : R), (fact -> P yes) -> P no ->
+    P (read p off (fun (v : V) => eq v want yes no))
+
+# No access without the same reset, confirmed rearm and active drain epoch.
+def ScFlushLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toissue : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar bytes turn : V)
+    (lease owned done ack active : Prop) (P : R -> Prop),
+    (forall (yes no : R), (lease -> P yes) -> P no ->
+        P (held a epoch bar bytes (lit 0x2) (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (FlushField V R read64 eq a (lit 0xda08) epoch P owned) ->
+    (FlushField V R read64 eq a (lit 0xda00) (lit 0x4) P done) ->
+    (FlushField V R read64 eq a (lit 0xda40) (lit 0x6) P ack) ->
+    (FlushField V R read64 eq (plus a (lit 0xdc00)) (lit 0x28) epoch P active) ->
+    (P (ret (lit 0x0))) ->
+    (lease -> owned -> done -> ack -> active ->
+        P (toissue a epoch rights bar turn (plus a (lit 0xdc00)))) ->
+    P (Plan_scFlush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    emit select held toissue a epoch rights bar bytes turn)
+
+theorem scFlushLease : ScFlushLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toissue : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar bytes turn : V)
+    (lease owned done ack active : Prop) (P : R -> Prop)
+    (window : forall (yes no : R), (lease -> P yes) -> P no ->
+        P (held a epoch bar bytes (lit 0x2) (fun (v : V) => eq v (lit 0x1) yes no)))
+    (owner : FlushField V R read64 eq a (lit 0xda08) epoch P owned)
+    (completed : FlushField V R read64 eq a (lit 0xda00) (lit 0x4) P done)
+    (posted : FlushField V R read64 eq a (lit 0xda40) (lit 0x6) P ack)
+    (current : FlushField V R read64 eq (plus a (lit 0xdc00)) (lit 0x28) epoch P active)
+    (reject : P (ret (lit 0x0)))
+    (live : lease -> owned -> done -> ack -> active ->
+        P (toissue a epoch rights bar turn (plus a (lit 0xdc00)))) =>
+    let no := ret (lit 0x0);
+    let s := plus a (lit 0xdc00);
+    let test := fun (p off expected : V) (k : R) => read64 p off (fun (v : V) => eq v expected k no);
+    let yes := toissue a epoch rights bar turn s;
+    let drain := test s (lit 0x28) epoch yes;
+    let confirmed := test a (lit 0xda40) (lit 0x6) drain;
+    let stage := test a (lit 0xda00) (lit 0x4) confirmed;
+    window (test a (lit 0xda08) epoch stage) no (fun (l : lease) =>
+      owner stage no (fun (o : owned) =>
+        completed confirmed no (fun (d : done) =>
+          posted drain no (fun (r : ack) => current yes no (live l o d r) reject) reject) reject) reject) reject
+
+# Only the successful selection for these rights and this turn can reach the issuer.
+def ScFlushAuthorize : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toissue : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar turn s : V)
+    (valid : V -> Prop) (P : R -> Prop),
+    (forall (k : V -> R) (no : R), (forall (x : V), valid x -> P (k x)) -> P no ->
+        P (select s rights turn (fun (x : V) => eq x (lit 0x0) no (k x)))) ->
+    (forall (x : V), valid x -> P (emit a epoch bar x (fun (r : V) => ret r))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scFlush_issue V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    emit select held toissue a epoch rights bar turn s)
+
+theorem scFlushAuthorize : ScFlushAuthorize :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toissue : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar turn s : V)
+    (valid : V -> Prop) (P : R -> Prop)
+    (decode : forall (k : V -> R) (no : R), (forall (x : V), valid x -> P (k x)) -> P no ->
+        P (select s rights turn (fun (x : V) => eq x (lit 0x0) no (k x))))
+    (issue : forall (x : V), valid x -> P (emit a epoch bar x (fun (r : V) => ret r)))
+    (reject : P (ret (lit 0x0))) =>
+    decode (fun (v : V) => emit a epoch bar v (fun (x : V) => ret x)) (ret (lit 0x0)) issue reject
+
+# A tagged UMAC status result supplies all 32 bits, including the real idle bit.
+def ScFlushStatus : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar : V)
+    (tagged : V -> Prop) (P : R -> Prop),
+    (forall (k : V -> R) (no : R), (forall (v : V), tagged v -> P (k v)) -> P no ->
+        P (prph bar (lit 0x4000) (lit 0x1f) (lit 0x7) (lit 0xa07824) (lit 0x0)
+          (fun (v : V) => eq (shr v (lit 0x20)) (lit 0x1) (k v) no))) ->
+    (forall (raw : V), tagged raw ->
+        P (next a epoch (lit 0x7f) (lit 0x7) (lit 0xa07824) (band raw (lit 0xffffffff))
+          (fun (r : V) => ret r))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scFlushIssue_status V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    next prph tostatus todisable a epoch bar)
+
+theorem scFlushStatus : ScFlushStatus :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar : V)
+    (tagged : V -> Prop) (P : R -> Prop)
+    (read : forall (k : V -> R) (no : R), (forall (v : V), tagged v -> P (k v)) -> P no ->
+        P (prph bar (lit 0x4000) (lit 0x1f) (lit 0x7) (lit 0xa07824) (lit 0x0)
+          (fun (v : V) => eq (shr v (lit 0x20)) (lit 0x1) (k v) no)))
+    (feed : forall (raw : V), tagged raw ->
+        P (next a epoch (lit 0x7f) (lit 0x7) (lit 0xa07824) (band raw (lit 0xffffffff))
+          (fun (r : V) => ret r)))
+    (reject : P (ret (lit 0x0))) =>
+    read (fun (v : V) => next a epoch (lit 0x7f) (lit 0x7) (lit 0xa07824)
+      (band v (lit 0xffffffff)) (fun (x : V) => ret x)) (ret (lit 0x0)) feed reject
+
+# Only successful issuance of the zero RFH configuration can start the poll.
+def ScFlushDisable : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar : V)
+    (issued : Prop) (P : R -> Prop),
+    (forall (yes no : R), (issued -> P yes) -> P no ->
+        P (prph bar (lit 0x4000) (lit 0x1f) (lit 0x6) (lit 0xa07880) (lit 0x0)
+          (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (issued -> P (next a epoch (lit 0x7f) (lit 0x6) (lit 0xa07880) (lit 0x0)
+        (fun (r : V) => ret r))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scFlushIssue_disable V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    next prph tostatus todisable a epoch bar)
+
+theorem scFlushDisable : ScFlushDisable :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar : V)
+    (issued : Prop) (P : R -> Prop)
+    (zero : forall (yes no : R), (issued -> P yes) -> P no ->
+        P (prph bar (lit 0x4000) (lit 0x1f) (lit 0x6) (lit 0xa07880) (lit 0x0)
+          (fun (v : V) => eq v (lit 0x1) yes no)))
+    (resume : issued -> P (next a epoch (lit 0x7f) (lit 0x6) (lit 0xa07880) (lit 0x0)
+        (fun (r : V) => ret r)))
+    (reject : P (ret (lit 0x0))) =>
+    zero (next a epoch (lit 0x7f) (lit 0x6) (lit 0xa07880) (lit 0x0)
+      (fun (r : V) => ret r)) (ret (lit 0x0)) resume reject
+
+# Only two fixed BAR stores and a GP dword read with exact controller replies.
+def ScFlushIo : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar choice : V) (P : R -> Prop),
+    (forall (n : W64) (yes no : R), P yes -> P no -> P (eq choice (lit n) yes no)) ->
+    (P (write32 bar (lit 0x2804) (lit 0x2b0001)
+        (next a epoch (lit 0x7) (lit 0x2) (lit 0x2804) (lit 0x2b0001) (fun (v : V) => ret v)))) ->
+    (P (write32 bar (lit 0x280c) (lit 0x6c0001ef)
+        (next a epoch (lit 0x7) (lit 0x2) (lit 0x280c) (lit 0x6c0001ef) (fun (v : V) => ret v)))) ->
+    (P (read32 bar (lit 0x24) (fun (sample : V) =>
+        next a epoch (lit 0x7f) (lit 0x1) (lit 0x24) sample (fun (v : V) => ret v)))) ->
+    (P (todisable a epoch bar)) ->
+    (P (tostatus a epoch bar)) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scFlushIssue V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    next prph tostatus todisable a epoch bar choice)
+
+theorem scFlushIo : ScFlushIo :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tostatus : V -> V -> V -> R)
+    (todisable : V -> V -> V -> R)
+    (a epoch bar choice : V) (P : R -> Prop)
+    (choose : forall (n : W64) (yes no : R), P yes -> P no -> P (eq choice (lit n) yes no))
+    (fh : P (write32 bar (lit 0x2804) (lit 0x2b0001)
+        (next a epoch (lit 0x7) (lit 0x2) (lit 0x2804) (lit 0x2b0001) (fun (v : V) => ret v))))
+    (hw : P (write32 bar (lit 0x280c) (lit 0x6c0001ef)
+        (next a epoch (lit 0x7) (lit 0x2) (lit 0x280c) (lit 0x6c0001ef) (fun (v : V) => ret v))))
+    (gp : P (read32 bar (lit 0x24) (fun (sample : V) =>
+        next a epoch (lit 0x7f) (lit 0x1) (lit 0x24) sample (fun (v : V) => ret v))))
+    (disable : P (todisable a epoch bar))
+    (poll : P (tostatus a epoch bar))
+    (reject : P (ret (lit 0x0))) =>
+    let resume := fun (r op off word : V) => next a epoch r op off word (fun (v : V) => ret v);
+    let out := fun (off word : V) => write32 bar off word (resume (lit 0x7) (lit 0x2) off word);
+    let low := out (lit 0x2804) (lit 0x2b0001);
+    let high := out (lit 0x280c) (lit 0x6c0001ef);
+    let snapshot := read32 bar (lit 0x24) (resume (lit 0x7f) (lit 0x1) (lit 0x24));
+    let no := ret (lit 0x0);
+    let read := tostatus a epoch bar;
+    let clear := todisable a epoch bar;
+    let status := eq choice (lit 0x9) read no;
+    let indirect := eq choice (lit 0x8) clear status;
+    let wait := eq choice (lit 0x7) snapshot indirect;
+    let last := choose 0x9 read no poll reject;
+    let periph := choose 0x8 clear status disable last;
+    let readOnly := choose 0x7 snapshot indirect gp periph;
+    choose 0x1 low (eq choice (lit 0x2) high wait) fh (choose 0x2 high wait hw readOnly)
+
+# Mask requests cannot cross stages, addresses or active-high stop operands.
+def ScFlushMask : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (rights stage addr value : V)
+    (owner low high : Prop) (P : R -> Prop),
+    (forall (yes no : R), (owner -> P yes) -> P no -> P (eq rights (lit 0x7) yes no)) ->
+    (forall (yes other no : R), (low -> P yes) -> P other -> P no ->
+        P (eq stage (lit 0x1) (eq addr (lit 0x2804) (eq value (lit 0x2b0001) yes no) no) other)) ->
+    (forall (yes no : R), (high -> P yes) -> P no ->
+        P (eq stage (lit 0x2) (eq addr (lit 0x280c) (eq value (lit 0x6c0001ef) yes no) no) no)) ->
+    (owner -> low -> P (ret (lit 0x1))) ->
+    (owner -> high -> P (ret (lit 0x2))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scFlushSelect_mask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tomask topoll rights stage addr value)
+
+theorem scFlushMask : ScFlushMask :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (rights stage addr value : V)
+    (owner low high : Prop) (P : R -> Prop)
+    (grant : forall (yes no : R), (owner -> P yes) -> P no -> P (eq rights (lit 0x7) yes no))
+    (fh : forall (yes other no : R), (low -> P yes) -> P other -> P no ->
+        P (eq stage (lit 0x1) (eq addr (lit 0x2804) (eq value (lit 0x2b0001) yes no) no) other))
+    (hw : forall (yes no : R), (high -> P yes) -> P no ->
+        P (eq stage (lit 0x2) (eq addr (lit 0x280c) (eq value (lit 0x6c0001ef) yes no) no) no))
+    (first : owner -> low -> P (ret (lit 0x1)))
+    (second : owner -> high -> P (ret (lit 0x2)))
+    (reject : P (ret (lit 0x0))) =>
+    let no := ret (lit 0x0);
+    let one := ret (lit 0x1);
+    let two := ret (lit 0x2);
+    let match := fun (off word : V) (k : R) => eq addr off (eq value word k no) no;
+    let other := eq stage (lit 0x2) (match (lit 0x280c) (lit 0x6c0001ef) two) no;
+    let masks := eq stage (lit 0x1) (match (lit 0x2804) (lit 0x2b0001) one) other;
+    grant masks no (fun (g : owner) =>
+      fh one other no (first g) (hw two no (second g) reject) reject) reject
+
+# A poll requires 1..100 credits, the right GP or status key and a zero read operand.
+def ScFlushPoll : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (rights turn left op addr value : V)
+    (budget status gp : Prop) (P : R -> Prop),
+    (forall (yes no : R), (budget -> P yes) -> P no ->
+        P (eq rights (lit 0x7f) (eq left (lit 0x0) no
+          (lt (lit 0x64) left no (eq value (lit 0x0) yes no))) no)) ->
+    (forall (yes no : R), P yes -> P no -> P (eq op (lit 0x7) yes no)) ->
+    (forall (yes no : R), (status -> P yes) -> P no ->
+        P (eq turn (bor (shl left (lit 0x4)) (lit 0xa)) (eq addr (lit 0xa07824) yes no) no)) ->
+    (forall (yes no : R), (gp -> P yes) -> P no ->
+        P (eq turn (bor (shl left (lit 0x4)) (lit 0x9))
+          (eq op (lit 0x1) (eq addr (lit 0x24) yes no) no) no)) ->
+    (budget -> status -> P (ret (lit 0x9))) ->
+    (budget -> gp -> P (ret (lit 0x7))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scFlushSelect_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tomask topoll rights turn left op addr value)
+
+theorem scFlushPoll : ScFlushPoll :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (rights turn left op addr value : V)
+    (budget status gp : Prop) (P : R -> Prop)
+    (admit : forall (yes no : R), (budget -> P yes) -> P no ->
+        P (eq rights (lit 0x7f) (eq left (lit 0x0) no
+          (lt (lit 0x64) left no (eq value (lit 0x0) yes no))) no))
+    (route : forall (yes no : R), P yes -> P no -> P (eq op (lit 0x7) yes no))
+    (prph : forall (yes no : R), (status -> P yes) -> P no ->
+        P (eq turn (bor (shl left (lit 0x4)) (lit 0xa)) (eq addr (lit 0xa07824) yes no) no))
+    (csr : forall (yes no : R), (gp -> P yes) -> P no ->
+        P (eq turn (bor (shl left (lit 0x4)) (lit 0x9))
+          (eq op (lit 0x1) (eq addr (lit 0x24) yes no) no) no))
+    (statusRead : budget -> status -> P (ret (lit 0x9)))
+    (gpRead : budget -> gp -> P (ret (lit 0x7)))
+    (reject : P (ret (lit 0x0))) =>
+    let no := ret (lit 0x0);
+    let tag := shl left (lit 0x4);
+    let ready := ret (lit 0x7);
+    let sample := ret (lit 0x9);
+    let check := eq turn (bor tag (lit 0x9))
+      (eq op (lit 0x1) (eq addr (lit 0x24) ready no) no) no;
+    let read := eq turn (bor tag (lit 0xa)) (eq addr (lit 0xa07824) sample no) no;
+    admit (eq op (lit 0x7) read check) no (fun (b : budget) =>
+      route read check (prph sample no (statusRead b) reject) (csr ready no (gpRead b) reject)) reject
+
+# Outside the poll require zero credits, the exact turn and a legal pre-disable pair.
+def ScFlushTurn : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (s rights turn : V)
+    (owner : V -> Prop) (grant : V -> V -> V -> Prop) (P : R -> Prop),
+    (forall (k : V -> V -> V -> V -> V -> R),
+        (forall (stage left op addr value : V), P (k stage left op addr value)) ->
+        P (read64 s (lit 0x18) (fun (stage : V) => read64 s (lit 0x20) (fun (left : V) =>
+          read64 s (lit 0x10) (fun (op : V) => read64 s (lit 0x0) (fun (addr : V) =>
+            read64 s (lit 0x8) (k stage left op addr))))))) ->
+    (forall (stage left : V) (poll yes no : R), P poll -> (owner stage -> P yes) -> P no ->
+        P (eq stage (lit 0x9) poll (eq left (lit 0x0) (eq turn stage yes no) no))) ->
+    (forall (op : V) (mask yes : R), P mask -> P yes -> P (eq op (lit 0x2) mask yes)) ->
+    (forall (stage op addr value : V) (pre off no : R),
+        (grant stage op addr -> P pre) -> (grant stage op addr -> P off) -> P no ->
+        P (eq rights (lit 0x7f) (eq value (lit 0x0)
+          (eq stage (lit 0x7) (eq op (lit 0x1) (eq addr (lit 0x24) pre no) no)
+            (eq stage (lit 0x8) (eq op (lit 0x6) (eq addr (lit 0xa07880) off no) no) no)) no) no)) ->
+    (forall (left op addr value : V), P (topoll rights turn left op addr value)) ->
+    (forall (stage addr value : V), owner stage -> P (tomask rights stage addr value)) ->
+    (forall (stage op addr : V), owner stage -> grant stage op addr -> P (ret (lit 0x7))) ->
+    (forall (stage op addr : V), owner stage -> grant stage op addr -> P (ret (lit 0x8))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scFlushSelect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tomask topoll s rights turn)
+
+theorem scFlushTurn : ScFlushTurn :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tomask : V -> V -> V -> V -> R)
+    (topoll : V -> V -> V -> V -> V -> V -> R)
+    (s rights turn : V)
+    (owner : V -> Prop) (grant : V -> V -> V -> Prop) (P : R -> Prop)
+    (fields : forall (k : V -> V -> V -> V -> V -> R),
+        (forall (stage left op addr value : V), P (k stage left op addr value)) ->
+        P (read64 s (lit 0x18) (fun (stage : V) => read64 s (lit 0x20) (fun (left : V) =>
+          read64 s (lit 0x10) (fun (op : V) => read64 s (lit 0x0) (fun (addr : V) =>
+            read64 s (lit 0x8) (k stage left op addr)))))))
+    (stageTest : forall (stage left : V) (poll yes no : R), P poll -> (owner stage -> P yes) -> P no ->
+        P (eq stage (lit 0x9) poll (eq left (lit 0x0) (eq turn stage yes no) no)))
+    (kind : forall (op : V) (mask yes : R), P mask -> P yes -> P (eq op (lit 0x2) mask yes))
+    (direct : forall (stage op addr value : V) (pre off no : R),
+        (grant stage op addr -> P pre) -> (grant stage op addr -> P off) -> P no ->
+        P (eq rights (lit 0x7f) (eq value (lit 0x0)
+          (eq stage (lit 0x7) (eq op (lit 0x1) (eq addr (lit 0x24) pre no) no)
+            (eq stage (lit 0x8) (eq op (lit 0x6) (eq addr (lit 0xa07880) off no) no) no)) no) no))
+    (poll : forall (left op addr value : V), P (topoll rights turn left op addr value))
+    (mask : forall (stage addr value : V), owner stage -> P (tomask rights stage addr value))
+    (read : forall (stage op addr : V), owner stage -> grant stage op addr -> P (ret (lit 0x7)))
+    (disable : forall (stage op addr : V), owner stage -> grant stage op addr -> P (ret (lit 0x8)))
+    (reject : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let pre := ret (lit 0x7);
+    let zero := ret (lit 0x8);
+    let gp := fun (op addr : V) => eq op (lit 0x1) (eq addr (lit 0x24) pre no) no;
+    let cfg := fun (op addr : V) => eq op (lit 0x6) (eq addr (lit 0xa07880) zero no) no;
+    let pair := fun (st op addr v : V) => eq rights (lit 0x7f) (eq v z
+      (eq st (lit 0x7) (gp op addr) (eq st (lit 0x8) (cfg op addr) no)) no) no;
+    let other := fun (st op addr v : V) => eq op (lit 0x2)
+      (tomask rights st addr v) (pair st op addr v);
+    let route := fun (st left op addr v : V) => eq st (lit 0x9)
+      (topoll rights turn left op addr v) (eq left z (eq turn st (other st op addr v) no) no);
+    fields route (fun (st left op addr v : V) =>
+      stageTest st left (topoll rights turn left op addr v) (other st op addr v) no
+        (poll left op addr v) (fun (good : owner st) =>
+          kind op (tomask rights st addr v) (pair st op addr v) (mask st addr v good)
+            (direct st op addr v pre zero no (read st op addr good) (disable st op addr good) reject)) reject)
+
+# Require completion of the reset adapter before the first mask read.
+def ScFlushOpen : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosample : V -> V -> V -> V -> R)
+    (a epoch rights bar bytes : V)
+    (exclusive same done confirmed : Prop) (P : R -> Prop),
+    (forall (yes no : R), (exclusive -> P yes) -> P no ->
+        P (eq rights (lit 0x7) (held a epoch bar bytes (lit 0x1)
+          (fun (v : V) => eq v (lit 0x1) yes no)) no)) ->
+    (FlushField V R read64 eq a (lit 0xda08) epoch P same) ->
+    (FlushField V R read64 eq a (lit 0xda00) (lit 0x4) P done) ->
+    (FlushField V R read64 eq a (lit 0xda40) (lit 0x6) P confirmed) ->
+    (P (ret (lit 0x0))) ->
+    (exclusive -> same -> done -> confirmed -> P (tosample a epoch rights bar)) ->
+    P (Plan_scFlushOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    close held tosample a epoch rights bar bytes)
+
+theorem scFlushOpen : ScFlushOpen :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosample : V -> V -> V -> V -> R)
+    (a epoch rights bar bytes : V)
+    (exclusive same done confirmed : Prop) (P : R -> Prop)
+    (grant : forall (yes no : R), (exclusive -> P yes) -> P no ->
+        P (eq rights (lit 0x7) (held a epoch bar bytes (lit 0x1)
+          (fun (v : V) => eq v (lit 0x1) yes no)) no))
+    (owner : FlushField V R read64 eq a (lit 0xda08) epoch P same)
+    (finish : FlushField V R read64 eq a (lit 0xda00) (lit 0x4) P done)
+    (posted : FlushField V R read64 eq a (lit 0xda40) (lit 0x6) P confirmed)
+    (reject : P (ret (lit 0x0)))
+    (ready : exclusive -> same -> done -> confirmed -> P (tosample a epoch rights bar)) =>
+    let no := ret (lit 0x0);
+    let read := fun (off word : V) (k : R) => read64 a off (fun (v : V) => eq v word k no);
+    let sample := tosample a epoch rights bar;
+    let ack := read (lit 0xda40) (lit 0x6) sample;
+    let reset := read (lit 0xda00) (lit 0x4) ack;
+    grant (read (lit 0xda08) epoch reset) no (fun (g : exclusive) =>
+      owner reset no (fun (o : same) => finish ack no (fun (d : done) =>
+        posted sample no (ready g o d) reject) reject) reject) reject
+
+# Pass both actual dword readbacks, in register order, directly to scClose.
+def ScFlushReadback : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosample : V -> V -> V -> V -> R)
+    (a epoch rights bar : V)
+    (observed : V -> V -> Prop) (P : R -> Prop),
+    (forall (k : V -> V -> R), (forall (fh hw : V), observed fh hw -> P (k fh hw)) ->
+        P (read32 bar (lit 0x2804) (fun (x : V) => read32 bar (lit 0x280c) (k x)))) ->
+    (forall (fh hw : V), observed fh hw ->
+        P (close a epoch (lit 0x1) rights fh hw (fun (v : V) => ret v))) ->
+    P (Plan_scFlushOpen_sample V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    close held tosample a epoch rights bar)
+
+theorem scFlushReadback : ScFlushReadback :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (close : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosample : V -> V -> V -> V -> R)
+    (a epoch rights bar : V)
+    (observed : V -> V -> Prop) (P : R -> Prop)
+    (read : forall (k : V -> V -> R), (forall (fh hw : V), observed fh hw -> P (k fh hw)) ->
+        P (read32 bar (lit 0x2804) (fun (x : V) => read32 bar (lit 0x280c) (k x))))
+    (drain : forall (fh hw : V), observed fh hw ->
+        P (close a epoch (lit 0x1) rights fh hw (fun (v : V) => ret v))) =>
+    read (fun (fh hw : V) => close a epoch (lit 0x1) rights fh hw (fun (x : V) => ret x)) drain
