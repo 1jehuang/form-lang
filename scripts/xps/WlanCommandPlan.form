@@ -1,0 +1,199 @@
+import XpsWords
+
+def Plan_iwcInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (post : V -> V -> V -> V -> V -> R)
+    (arena cap iova state ready : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let empty := read16 state (lit 0x2) (fun (wr : V) =>
+    read16 state z (fun (rd : V) => eq rd wr (select arena iova state wr) bad));
+  let fresh := read32 state (lit 0x4) (fun (phase : V) => eq phase z empty bad);
+  let apart := lt state (plus arena cap) (lt arena (plus state (lit 0x8)) bad fresh) fresh;
+  let low := lit 0x1000;
+  let cpu := lt state low bad (lt (lit 0x7ffffffffff8) state bad
+    (eq (band state (lit 0x7)) z apart bad));
+  let dma := lt iova low bad (lt (lit 0xffffffff6000) iova bad
+    (eq (band iova (lit 0xfff)) z cpu bad));
+  let span := lt arena low bad (lt (lit 0x7fffffff6000) arena bad dma);
+  eq ready (lit 0x7) (eq cap (lit 0xa000) span bad) bad
+
+def Plan_iwcInit_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (post : V -> V -> V -> V -> V -> R)
+    (arena iova state wr : V) : R :=
+  let slot := band wr (lit 0x7f);
+  let tfd := plus arena (shl slot (lit 0x8));
+  let tb := plus (shl slot (lit 0x6)) (lit 0x8000);
+  wipe state wr tfd (plus arena tb) (plus iova tb) (lit 0x0)
+
+def Plan_iwcInit_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (post : V -> V -> V -> V -> V -> R)
+    (state wr tfd tb target off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus tfd off) z z (lt next (lit 0x100)
+    (wipe state wr tfd tb target next) (post state wr tfd tb target))
+
+def Plan_iwcInit_post (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (post : V -> V -> V -> V -> V -> R)
+    (state wr tfd tb target : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let four := lit 0x4;
+  let next := band (plus wr one) (lit 0xffff);
+  let pending := write16 state two next (write32 state four one (ret one));
+  let descriptor := write64 tfd four target
+    (write16 tfd two (lit 0xc) (write16 tfd z one pending));
+  write16 tb z (lit 0x203) (write16 tb two (band wr (lit 0xff))
+    (write32 tb four four (write32 tb (lit 0x8) four descriptor)))
+
+def Plan_iwcReply (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> V -> V -> R)
+    (state packet n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let four := lit 0x4;
+  let collect := read16 packet (lit 0x6) (fun (ack : V) =>
+    read32 state four (fun (phase : V) => read16 state z (fun (rd : V) =>
+      read16 state (lit 0x2) (fun (wr : V) => claim state rd wr phase ack))));
+  let header := read16 packet four (fun (id : V) => eq id (lit 0x203) collect bad);
+  let inspect := read32 packet z (fun (flags : V) =>
+    eq (band flags (lit 0x183fc000)) z
+      (eq (plus (band flags (lit 0x3fff)) four) n header bad) bad);
+  let limit := plus packet n;
+  let apart := lt state limit (lt packet (plus state (lit 0x8)) bad inspect) inspect;
+  let low := lit 0x1000;
+  let span := lt packet low bad (lt (lit 0x7fffffffffff) packet bad
+    (lt (lit 0x800000000000) limit bad apart));
+  let cpu := lt state low bad (lt (lit 0x7ffffffffff8) state bad
+    (eq (band state (lit 0x7)) z span bad));
+  lt n (lit 0x8) bad (lt (lit 0x4003) n bad cpu)
+
+def Plan_iwcReply_claim (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> V -> V -> R)
+    (state rd wr phase ack : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let next := band (plus rd one) (lit 0xffff);
+  let retire := write16 state z wr (write32 state (lit 0x4) (lit 0x2) (ret one));
+  eq phase one (eq next wr (eq ack (band rd (lit 0xff)) retire bad) bad) bad
+
+# Interpret only the literals and AND in the actual selection flow. W64
+# selectors descend from bit 5 of a bit number to bit 0. Requiring zero
+# on 32..63, 16..31, 8..15 and 7 leaves at most seven low bits. This
+# holds for every input, not just counters appearing in the vectors.
+def IwcAnd (x mask : W64) : W64 :=
+  fun (X : Type) (a b c d e f : X -> X -> X) (t n : X) =>
+    mask X a b c d e f (x X a b c d e f t n) n
+
+def IwcSeven (s : W64) : Prop :=
+  forall (X : Type) (b c d e f : X -> X -> X) (t n : X) (P : X -> X -> X -> X -> Prop),
+    let lo := fun (x y : X) => x;
+    let hi := fun (x y : X) => y;
+    P n n n n -> P (s X hi b c d e f t n) (s X lo hi c d e f t n)
+      (s X lo lo hi d e f t n) (s X lo lo lo hi hi hi t n)
+
+# Same bounded slot for TFD and both TB addresses. For unsigned shifts,
+# the last descriptor starts at 0x7f00 and the last TB at 0x9fc0.
+def IwcSlots : Prop :=
+  forall (R : Type1) (ret : W64 -> R) (eq lt : W64 -> W64 -> R -> R -> R)
+    (plus sat wrap mul bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> R) -> R)
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> R -> R)
+    (select : W64 -> W64 -> W64 -> W64 -> R)
+    (wipe : W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> R)
+    (post : W64 -> W64 -> W64 -> W64 -> W64 -> R)
+    (arena iova state wr : W64) (P : R -> Prop),
+  (forall (s : W64), IwcSeven s ->
+    let offset := plus (shl s 0x6) 0x8000;
+    P (wipe state wr (plus arena (shl s 0x8)) (plus arena offset) (plus iova offset) 0x0)) ->
+  P (Plan_iwcInit_select W64 R (fun (x : W64) => x) ret eq lt
+    plus sat wrap mul IwcAnd bor bxor shl shr quot rem read8 read16 read32 read64
+    write8 write16 write32 write64 select wipe post arena iova state wr)
+
+theorem iwcSlots : IwcSlots :=
+  fun (R : Type1) (ret : W64 -> R) (eq lt : W64 -> W64 -> R -> R -> R)
+    (plus sat wrap mul bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> R) -> R)
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> R -> R)
+    (select : W64 -> W64 -> W64 -> W64 -> R)
+    (wipe : W64 -> W64 -> W64 -> W64 -> W64 -> W64 -> R)
+    (post : W64 -> W64 -> W64 -> W64 -> W64 -> R)
+    (arena iova state wr : W64) (P : R -> Prop)
+    (use : forall (s : W64), IwcSeven s ->
+      let offset := plus (shl s 0x6) 0x8000;
+      P (wipe state wr (plus arena (shl s 0x8)) (plus arena offset) (plus iova offset) 0x0)) =>
+  use (IwcAnd wr 0x7f) (fun (X : Type) (b c d e f : X -> X -> X) (t n : X)
+      (Q : X -> X -> X -> X -> Prop) (h : Q n n n n) => h)
+
+# For any faithful equality branch, a write requires pending phase, one
+# outstanding command modulo 2^16 and the entire echoed sequence. P can
+# describe a frame property with no permission to retire anything else.
+def IwcRetire : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> V -> V -> R)
+    (state rd wr phase ack : V) (same : V -> V -> Prop) (P : R -> Prop),
+  (forall (x y : V) (yes no : R), (same x y -> P yes) -> P no -> P (eq x y yes no)) ->
+  P (ret (lit 0x0)) ->
+  (same phase (lit 0x1) -> same (band (plus rd (lit 0x1)) (lit 0xffff)) wr ->
+    same ack (band rd (lit 0xff)) ->
+    P (write16 state (lit 0x0) wr (write32 state (lit 0x4) (lit 0x2) (ret (lit 0x1))))) ->
+  P (Plan_iwcReply_claim V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 claim state rd wr phase ack)
+
+theorem iwcRetire : IwcRetire :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> V -> V -> R)
+    (state rd wr phase ack : V) (same : V -> V -> Prop) (P : R -> Prop) =>
+  let one := lit 0x1;
+  let bad := ret (lit 0x0);
+  let next := band (plus rd one) (lit 0xffff);
+  let seq := band rd (lit 0xff);
+  let done := write16 state (lit 0x0) wr (write32 state (lit 0x4) (lit 0x2) (ret one));
+  let check := eq ack seq done bad;
+  fun (test : forall (x y : V) (yes no : R), (same x y -> P yes) -> P no -> P (eq x y yes no))
+      (reject : P bad) (commit : same phase one -> same next wr -> same ack seq -> P done) =>
+    test phase one (eq next wr check bad) bad (fun (pending : same phase one) =>
+      test next wr check bad (fun (single : same next wr) =>
+        test ack seq done bad (commit pending single) reject) reject) reject
