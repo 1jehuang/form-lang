@@ -271,6 +271,38 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.browse('find:   ')['status'], 'No match')
         self.browse('find:' + 'x'*129, error='action 1 failed')
 
+    def test_viewport_units_and_height_queries_recompute_on_resize(self):
+        self.start.write_text('''<style>
+            #box {width:25vmin; height:12.5vmax; margin:10vh 0 0 5vw; font-size:5vh}
+            @media (min-height: 400px) {#box {color:#2468ac}}
+            @media (max-height: 400px) {#box {background:#aceace}}
+            </style><div id=box></div>''')
+        for size, box, font, tall, short in [
+                ('800x400', [40, 40, 100, 100], 20, True, True),
+                ('320x640', [16, 64, 80, 80], 32, True, False),
+                ('640x320', [32, 32, 80, 80], 16, False, True)]:
+            with self.subTest(size=size):
+                page = self.browse('resize:' + size)
+                node = next(n for n in page['nodes'] if n['id'] == 'box')
+                self.assertEqual((node['box'], node['font']), (box, font))
+                self.assertEqual(node['ink'] == 0x2468ac, tall)
+                self.assertEqual(node['fill'] == 0xaceace, short)
+
+    def test_light_dark_chooses_valid_light_arm_and_keeps_fallbacks(self):
+        self.start.write_text('''<html><head><style>
+            html {background:light-dark(#eee,#222)}
+            body {font:16px/1.6 sans-serif; max-width:26em; margin:auto; padding:25vh 2em 2em}
+            p {color:LIGHT-DARK( rgb(10, 20, 30), rgb(210, 225, 240) )}
+            #keep {color:green; color:light-dark(red,bad); color:light-dark(red,blue,grey);
+                   color:light-dark(red); color:light-dark(,blue)}
+            </style></head><body><p id=main>Centered</p><p id=keep>Fallback</p></body></html>''')
+        page, image = self.frame()
+        self.assertEqual(image.getpixel((0, 0)), (238, 238, 238))
+        nodes = {n['id']: n for n in page['nodes'] if n['id']}
+        self.assertEqual(nodes['main']['ink'], 0x0a141e)
+        self.assertEqual(nodes['keep']['ink'], 0x008000)
+        self.assertEqual(nodes['main']['box'][:3], [112, 168, 416])
+
     def test_live_hover_cascade_ancestor_and_cleanup(self):
         self.start.write_text('''<style>
             section {background:#eeeeee}

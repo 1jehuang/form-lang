@@ -8,7 +8,7 @@ system implements Profile
 const csInvalid 0xffffffff
 const csAuto 0xfffffffe
 const csInherit 0xfffffffd
-string csUnits "px em rem % vw"
+string csUnits "px em rem % vw vh vmin vmax"
 proc csLength p unit
 local n c digit scale seen names
 n = 0
@@ -49,6 +49,9 @@ if c == 0 goto encode
 names = addr csUnits
 unit = call csWord p names
 if unit == 0 goto bad
+# Unit 6 is reserved for unitless line-height, weight and flex factors.
+if unit <= 5 goto encode
+unit = unit + 1
 encode:
 unit = unit << 24
 n = n | unit
@@ -189,6 +192,46 @@ c = c | 0x202020
 if c != 0x28626772 goto bad
 q = p + 4
 v = call csRgb q
+return v
+bad:
+return csInvalid
+end
+
+# The renderer currently uses a light color scheme. Require two valid
+# non-nested colors before choosing the light arm. Split only a private
+# stylesheet copy, never an attribute in the DOM. Ignore commas in rgb().
+string csSchemeFn "light-dark("
+proc csPaintValue p
+local key q a b stop comma v
+key = addr csSchemeFn
+q = p
+prefix:
+a = load8 key
+if a == 0 goto arms
+b = load8 q
+b = call brFold b
+if a != b goto ordinary
+q = q + 1
+key = key + 1
+goto prefix
+ordinary:
+v = call csColor p
+return v
+arms:
+stop = call brLen q
+if stop < 4 goto bad
+stop = q + stop
+stop = stop - 1
+v = load8 stop
+if v != 41 goto bad
+comma = call csStop q stop 44
+if comma >= stop goto bad
+a = call csTrim q comma
+b = comma + 1
+b = call csTrim b stop
+v = call csColor b
+if v == csInvalid goto bad
+v = call csColor a
 return v
 bad:
 return csInvalid
@@ -396,7 +439,7 @@ return v
 background:
 if i == 4 goto clear
 color:
-v = call csColor p
+v = call csPaintValue p
 if v != 0x1000001 goto done
 if key == Node_ink goto inherit
 done:
@@ -522,7 +565,7 @@ if v == csInvalid goto color
 width = v
 goto advance
 color:
-edge = call csColor p
+edge = call csPaintValue p
 if edge == csInvalid goto done
 advance:
 p = q

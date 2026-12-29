@@ -70,7 +70,7 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 
 * **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`
   and `Style` cascade declarations including inline styles, linked CSS and
-  width queries. Pages using `:hover` or `:focus` update their cascade on
+  width and height queries. Pages using `:hover` or `:focus` update their cascade on
   pointer or focus changes. `Layout`, `Lines`, `Tables` and `Flex` produce a retained
   display list. `Paint` and `Raster` rasterize boxes, glyph masks and images
   into packed XRGB. `Actions` handles focus, hit testing and edits. `Find`
@@ -128,6 +128,10 @@ authenticated browsing. Do not treat these policies as a complete security revie
 
 ## Page features and limits
 
+* **Responsive CSS:** `vw`, `vh`, `vmin` and `vmax` lengths follow the
+  viewport on resize. Media rules accept one min/max width or height test
+  in pixels. The browser uses a light scheme and picks the first color
+  from `light-dark()` when both arguments are supported plain colors.
 * **CSS selectors:** attribute presence, `=`, `~=`, `|=`, `^=`, `$=`, `*=` and
   the ASCII case-insensitive `i` flag. Structural tests include `:first-child`,
   `:last-child`, `:only-child` and `:empty`. Also supported: `:link`, `:enabled`,
@@ -205,6 +209,7 @@ decoder against three ASCII ranges, assuming unsigned comparison, wrapping
 subtraction and ordinary addition. A second fresh-profile mutation excludes
 uppercase F and must fail. This law is about a single digit, not the whole
 query parser or URL policy.
+
 This does **not** prove general memory safety, standards compatibility, the
 C adapter, libraries or OS isolation. Pixel and guest comparisons are tests.
 
