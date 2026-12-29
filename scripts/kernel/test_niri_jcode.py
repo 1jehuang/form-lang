@@ -71,7 +71,7 @@ def decoder(screen):
     return lambda shot: '\n'.join(''.join(map(match, row)) for row in lines(shot))
 
 
-def exercise(desktop, launcher=None, *, note=None, reopen=False):
+def exercise(desktop, launcher=None, *, note=None, reopen=False, replay=False):
     def pump():
         result = desktop.pump()
         if result is not None:
@@ -126,6 +126,46 @@ def exercise(desktop, launcher=None, *, note=None, reopen=False):
           '$JCODE_NO_TELEMETRY == 1 && $JCODE_NO_UPDATE == 1 ]] && '
           f"printf '{clear}{ATLAS}\\n\\e[1m{ATLAS}\\e[m\\n{marker(ready)}\\n'")
     decode = decoder(wait('disposable offline shell and glyphs', lambda s: visible(s, ready)))
+    if replay:
+        # The existing /srv loopback fixture, not a model, requests one bash
+        # tool call. It sends DONE only after seeing the compiler, executable
+        # and status markers. Run the resulting guest executable independently.
+        prompt = 'Build the local Form probe for Orbit' + secrets.token_hex(5)
+        shell('cd /tmp && export LMSTUDIO_BASE_URL=http://127.0.0.1:1234/v1 '
+              'LMSTUDIO_API_BASE=http://127.0.0.1:1234/v1')
+        shell('extra=; [[ $(jcode run --help) == *--no-serverless* ]] && extra=--no-serverless')
+        shell('/srv | (read -r start && [[ $start == READY ]] && '
+              'jcode run --no-update $extra --provider lmstudio -m local --tools bash --json '
+              f"'{prompt}' </dev/null >/dev/null && "
+              'read -r end && [[ $end == DONE ]] && ./unit)')
+        wait('Jcode tool built a runnable guest program', lambda s: 'FORM PROBE PASS' in decode(s))
+
+        # Playback can finish before the last streamed text is painted. Check
+        # the complete answer in the export. Clear the screen between checks:
+        # neither the shell echo nor the export can supply the tool intent.
+        player = 'jcode replay --no-selfdev --no-update'
+        session = '$HOME/.jcode/sessions/*.json'
+        shell(f"printf '{clear}'; {player} --export {session} | grep '\"text\"'")
+
+        def recorded(shot):
+            text = decode(shot)
+            return prompt in text and 'FORM GUEST' in text
+
+        wait('Jcode recorded the prompt and reply', recorded)
+        shell(f"printf '{clear}'; {player} {session}; printf '{marker(returned)} status=%d\\n' $?")
+
+        def transcript(shot):
+            if visible(shot, returned):
+                raise RuntimeError('Jcode replay exited before interaction')
+            text = decode(shot)
+            return prompt in text and 'Compile and execute' in text and 'bash' in text.lower()
+
+        wait('Jcode replay of the new tool turn', transcript)
+        key(US['q'])
+        wait('Jcode replay quit to Foot', lambda s: visible(s, returned) and
+             re.search(r'(?m) status=0 *$', decode(s)))
+        return
+
     if note is not None:
         def shown(label, *parts):
             def check(shot):
@@ -233,13 +273,13 @@ def shutdown(desktop):
 
 
 class JcodeDesktop(unittest.TestCase):
-    def run_guest(self, launcher=None):
+    def run_guest(self, launcher=None, *, replay=False):
         if 0 in (os.getuid(), os.geteuid()):
             self.fail('run as an ordinary user')
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             image = live.stage(Path(tmp).resolve())
             with live.launch(image) as desktop:
-                exercise(desktop, launcher)
+                exercise(desktop, launcher, replay=replay)
                 shutdown(desktop)
 
     def test_shortcut(self):
@@ -250,6 +290,9 @@ class JcodeDesktop(unittest.TestCase):
 
     def test_navigation(self):
         self.run_guest()
+
+    def test_tool_replay(self):
+        self.run_guest(replay=True)
 
     def test_memory_workspace(self):
         if 0 in (os.getuid(), os.geteuid()):

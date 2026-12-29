@@ -75,6 +75,40 @@ On the summary card the arrow keys move the highlight, not the page.
 This tests terminal interaction, not a model turn or a real sign-in.
 No model or credentials are supplied.
 
+## Run and replay an offline Jcode tool call
+
+In the first Foot of a **fresh disposable guest**, try the following. Use
+the guest only, not your host shell. The packaged Jcode runs a Bash tool,
+compiles the bundled `/probe.form`, links it and executes it. The endpoint
+is the guest's [fixed test service](../scripts/kernel/ToolService.form),
+not a model. It requests one specific build regardless of the prompt. This
+is a functional test of the tool path, not a verified build of the probe.
+
+```sh
+cd /tmp
+export LMSTUDIO_BASE_URL=http://127.0.0.1:1234/v1 LMSTUDIO_API_BASE=http://127.0.0.1:1234/v1
+extra=
+[[ $(jcode run --help) == *--no-serverless* ]] && extra=--no-serverless
+/srv | (read -r start && [[ $start == READY ]] &&
+  jcode run --no-update $extra --provider lmstudio -m local --tools bash --json \
+    'Build the local Form probe for Orbit' </dev/null >/dev/null &&
+  read -r end && [[ $end == DONE ]] && ./unit)
+```
+
+`FORM PROBE PASS` comes from rerunning the binary after the service accepts
+the tool result. To inspect the new session, run this in the same terminal:
+
+```sh
+jcode replay --no-selfdev --no-update --export $HOME/.jcode/sessions/*.json | grep '"text"'
+jcode replay --no-selfdev --no-update $HOME/.jcode/sessions/*.json
+```
+
+The export shows the request and the fixed reply `FORM GUEST`. The player
+shows the request and the Bash tool call. The final streamed reply may not
+stay visible in playback. Press **Q** to return to Foot. The session and
+build files disappear when the guest exits. No external service or host
+Jcode session is involved.
+
 ## Optional private workspace
 
 The default guest is disposable. For a cold reopen, supply a dedicated,
@@ -257,15 +291,19 @@ output. The second suite retains native/KVM screenshot parity and its negative
 controls.
 
 The Jcode tests use a new temporary home per boot and no network grant.
-The three launcher and navigation boots have no volume. They calibrate
+The four launcher, navigation and tool boots have no volume. They calibrate
 text recognition with normal and bold glyphs in the original Foot.
-Two separate boots check the shortcut and
-Waybar click, the ordinary Jcode welcome screen in the right-hand tile,
+Two separate boots check the shortcut and Waybar click, the ordinary
+Jcode welcome screen in the right-hand tile,
 its active tab and the return to the original terminal after **Alt+Q**.
 A third boot decodes the simulator's welcome, three-provider summary and
 selection cards from guest pixels. Nine screen checks require both directions
-of travel and both arrow reversals. No test accepts a login or imports
-provider credentials. Two more boots share a fresh test volume. The first
+of travel and both arrow reversals. A fourth boot drives the offline tool
+call above. After independent screen clears, the exported text must show
+the randomized prompt and reply, and the player must show the same prompt
+and tool intent, then quit with status zero on **Q**.
+No test accepts a login or imports provider credentials.
+Two more boots share a fresh test volume. The first
 exports a randomized note and runs `save`. The second must show the empty
 home counter, reimport the export and display the exact note on a keyword
 search. Its input never contains the random text. Closing the input pipe
