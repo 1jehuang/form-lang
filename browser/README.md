@@ -24,7 +24,8 @@ b=browser/out/form-browser
 ```
 
 The last snapshot shows **Robin: 1**. `--action` uses the same renderer and
-navigation path as the window. `--dump` emits JSON with the DOM, selected
+navigation path as the window. `--dump` emits JSON with the virtual or HTTPS
+URL, status, DOM, selected
 style values, document-space boxes and drawing operations. Pointer coordinates
 are viewport pixels. Use `--action resize:320x640` to reflow the current DOM.
 
@@ -53,7 +54,8 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
   into packed XRGB. `Actions` handles focus, hit testing, edits and search.
   `Expression`, `Bindings` and `Script` implement a small local-only JavaScript
   subset with variables, arithmetic, strings, DOM changes and click handlers.
-  `Url` and `History` resolve addresses and manage 64 entries per tab.
+  `Submit` serializes a bounded set of GET forms. `Url` and `History`
+  resolve addresses and manage 64 entries per tab.
 * **C host:** window controls and input routing, jobs, navigation commits,
   resource access, renderer process management and IPC. SDL handles window
   events. On Wayland, `presenter.c` submits shared-memory buffers and waits
@@ -83,7 +85,13 @@ browser/out/form-browser https://example.com/ --snapshot example.png
 
 The host requires DNS names, public IPv4 destinations on port 443, certificate
 and hostname checks, supported response types and same-origin stylesheets and
-images. It follows at most three redirects per resource. No cookies, proxy,
+images. It follows at most three redirects per resource. Simple same-origin
+GET forms support text and search fields, required checks and submit buttons.
+Enter in a text field omits the button. An explicit button sends its own
+name and value too. Query-bearing requests cannot redirect to other origins.
+**Search text goes in the URL**, including history and dumps. Use sample
+values only. POST, file and password controls and form overrides are not
+supported. No cookies, proxy,
 saved credentials, online scripts, or authenticated browsing. Do not treat
 these policies as a complete security review.
 

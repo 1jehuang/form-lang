@@ -20,6 +20,19 @@ static void quote(FILE *f, Word p, Word len) {
 }
 
 static void string(FILE *f, Word p) { quote(f, p, brLen(p)); }
+
+/* Only the trusted parent knows the committed address and policy status.
+ * Include these in the CLI report, not in the renderer's input data. */
+bool print_inspection(const Page *page, const char *data, size_t len) {
+    if (len < 3 || *data != '{') return false;
+    fputs("{\"url\":", stdout);
+    string(stdout, W(page->url));
+    fputs(",\"status\":", stdout);
+    string(stdout, W(page->info.status));
+    fputc(',', stdout);
+    return !ferror(stdout) && fwrite(data + 1, 1, len - 1, stdout) == len - 1;
+}
+
 static int index_of(const Doc *d, Word node) {
     return node ? (int)((node - d->nodes) / sizeof(Node)) : -1;
 }

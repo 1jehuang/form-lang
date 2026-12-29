@@ -175,7 +175,8 @@ static bool allowed_type(const char *type, unsigned kind) {
     return media_type(type, "image/png") || media_type(type, "image/jpeg");
 }
 
-static const char *response(CURL *curl, unsigned kind, const char *url, char *next) {
+static const char *response(CURL *curl, unsigned kind, const char *url, char *next,
+                            bool same_origin) {
     long status = 0;
     struct curl_header *header;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
@@ -184,8 +185,7 @@ static const char *response(CURL *curl, unsigned kind, const char *url, char *ne
             header->amount != 1 || !*header->value || strlen(header->value) >= URL_CAP ||
             !brResolve(W(url), W(header->value), W(next)) || !https_url(next))
             return "Invalid HTTPS redirect";
-        /* The host already checked the initial asset against the document. */
-        if (kind != OPEN && !brOrigin(W(url), W(next))) return "Cross-origin asset redirect";
+        if (same_origin && !brOrigin(W(url), W(next))) return "Cross-origin redirect blocked";
     } else {
         if (status != 200) return "Unsuccessful HTTP response";
         if (curl_easy_header(curl, "Content-Type", 0, CURLH_HEADER, -1, &header) != CURLHE_OK ||
@@ -206,6 +206,9 @@ static const char *fetch(Download *d, char *url, unsigned kind) {
 
     char current[URL_CAP];
     strcpy(current, url);
+    /* Bind every hop of a GET query, including reloads and history visits,
+     * even if an intermediate redirect strips the query. */
+    bool same_origin = kind != OPEN;
     d->limit = kind == OPEN ? INPUT_CAP : ASSET_CAP;
     for (unsigned hop = 0; ; hop++) {
         if (cancelled(access)) return "Request cancelled";
@@ -226,7 +229,8 @@ static const char *fetch(Download *d, char *url, unsigned kind) {
             CURL *curl = curl_easy_init();
             if (!curl) return "Cannot initialize HTTPS";
             CURLcode rc = transfer(curl, current, d);
-            error = rc == CURLE_OK ? response(curl, kind, current, next) : curl_easy_strerror(rc);
+            if (current[strcspn(current, "?#")] == '?') same_origin = true;
+            error = rc == CURLE_OK ? response(curl, kind, current, next, same_origin) : curl_easy_strerror(rc);
             curl_easy_cleanup(curl);
         }
         if (cancelled(access)) return "Request cancelled";

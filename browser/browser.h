@@ -26,7 +26,7 @@ typedef struct {
     unsigned op, a, b, len;
 } Command;
 typedef struct {
-    unsigned kind, top, bottom, cursor, editing, nodes, draws, bytes;
+    unsigned kind, top, bottom, cursor, editing, nodes, draws, bytes, submission;
     char title[MAX_TITLE], target[URL_CAP], status[MAX_TITLE];
 } Reply;
 
@@ -59,6 +59,7 @@ int renderer(void);
 bool restrict_renderer(bool *limited);
 Bitmap *decode_image(const unsigned char *bytes, size_t len, size_t *remaining);
 bool inspect(const Doc *doc);
+bool print_inspection(const Page *page, const char *data, size_t len);
 int gui(const char *home, int root, bool online, unsigned w, unsigned h);
 int run_browser(int argc, char **argv);
 Buffer resource(Access *access, char *url, unsigned kind, char *error);

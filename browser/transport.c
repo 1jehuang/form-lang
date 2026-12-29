@@ -107,7 +107,7 @@ static bool transaction(Page *p, Command cmd, const void *data, Access *access) 
             if (r.kind != INSPECT || r.bytes > MAX_DUMP) return false;
             void *dump = malloc(r.bytes);
             bool ok = dump && receive(p->fd, dump, r.bytes) &&
-                      fwrite(dump, 1, r.bytes, stdout) == r.bytes;
+                      print_inspection(p, dump, r.bytes);
             free(dump);
             return ok;
         }
@@ -125,6 +125,13 @@ static bool transaction(Page *p, Command cmd, const void *data, Access *access) 
         }
         if (!receive(p->fd, p->pixels, r.bytes)) return false;
         if (cmd.op != ACTIVATE && cmd.op != CLICK) r.target[0] = 0;
+        else if (r.submission) {
+            char resolved[URL_CAP];
+            if (!brFormTarget(W(p->url), W(r.target), W(resolved))) {
+                r.target[0] = 0;
+                label(r.status, MAX_TITLE, "Blocked form: invalid or cross-origin action");
+            } else strcpy(r.target, resolved);
+        }
         p->info = r;
         return true;
     }

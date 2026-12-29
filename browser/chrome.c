@@ -185,7 +185,9 @@ static void chrome(Window *w) {
     rect(w,0,bottom,w->width,STATUS,0,0xf7f9fc);
     rect(w,0,bottom,w->width,1,0,RULE);
     const char *message = *s->note ? s->note : s->job ? "Loading..." : !p ? "" :
-        *p->info.status ? p->info.status : p->url[0] == '/' ? "Local page" : "HTTPS   /   Read only";
+        *p->info.status ? p->info.status : p->url[0] == '/' ? "Local page" :
+        p->info.editing ? "HTTPS   /   Search text is sent in the URL. Use public data only." :
+        "HTTPS   /   Scripts off";
     text(w,13,bottom+7,w->width-139,12,*s->note ? 0xb13d34 : MUTED,false,message);
     char zoom[48];
     snprintf(zoom,sizeof zoom,"%d%%    /    Form",s->zoom);

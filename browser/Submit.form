@@ -1,0 +1,303 @@
+import Types
+system implements Profile
+
+string sfTags "input button select textarea object keygen fieldset form template datalist"
+string sfTypes "text search submit button reset"
+string sfType "type"
+string sfDisabled "disabled"
+
+# 0 inert, 1 text/search, 2 submit, 3 unsupported, 4 prune, 5 form.
+# Do not infer type from display: unsupported inputs can be unpainted.
+proc sfRole node
+local key tag kind value
+kind = load64 node Node_hidden
+if kind == 2 goto prune
+tag = load64 node Node_name
+key = addr sfTags
+tag = call csWord tag key
+if tag == 0 goto inert
+if tag == 8 goto form
+if tag > 8 goto prune
+key = addr sfDisabled
+value = call brAttr node key
+if value != 0 goto prune
+if tag == 7 goto inert
+if tag > 2 goto blocked
+key = addr sfType
+value = call brAttr node key
+if value == 0 goto implicit
+kind = load8 value
+if kind == 0 goto implicit
+key = addr sfTypes
+kind = call csWord value key
+if kind == 0 goto blocked
+if kind == 3 goto submit
+if kind > 3 goto inert
+if tag == 2 goto blocked
+implicit:
+return tag
+submit:
+return 2
+blocked:
+return 3
+prune:
+return 4
+form:
+return 5
+inert:
+return 0
+end
+
+# Only a live descendant of this document may activate its nearest form.
+proc sfOwner d node
+local root owner role
+root = load64 d Doc_root
+owner = 0
+up:
+node = load64 node Node_parent
+if node == 0 goto none
+if node == root goto done
+role = call sfRole node
+if role == 4 goto none
+if role != 5 goto up
+if owner != 0 goto up
+owner = node
+goto up
+done:
+return owner
+none:
+return 0
+end
+
+string sfOverrides "form formaction formmethod formenctype formtarget formnovalidate dirname"
+string sfAutocomplete "autocomplete"
+string sfHints "on off"
+string sfSensitive "password passwd pass pwd username pin otp secret token access_token api_key cc-number cc-csc"
+
+# No owner, transport or validation overrides. Decline fields bearing
+# credential names or specialized autofill hints even when typed as text.
+proc sfAllowed node name
+local key attr value hit
+key = addr sfSensitive
+hit = call csWord name key
+if hit != 0 goto no
+key = addr sfAutocomplete
+value = call brAttr node key
+if value == 0 goto attrs
+key = addr sfHints
+hit = call csWord value key
+if hit == 0 goto no
+attrs:
+key = addr sfOverrides
+attr = load64 node Node_attrs
+loop:
+if attr == 0 goto yes
+value = load64 attr Attr_name
+hit = call htmlFind value 0 key
+if hit != 0 goto no
+attr = load64 attr Attr_next
+goto loop
+yes:
+return 1
+no:
+return 0
+end
+
+string sfGet "get"
+string sfMethod "method"
+string sfAction "action"
+string sfEmpty ""
+
+# Check the raw reference before removing its old query. Explicit HTTPS
+# authorities use the resolver's no-userinfo grammar. The caller must still
+# resolve against the page and enforce same origin before navigating.
+proc sfTarget form
+local key p host q c
+key = addr sfMethod
+p = call brAttr form key
+if p == 0 goto action
+key = addr sfGet
+c = call brSame p key
+if c == 0 goto bad
+action:
+key = addr sfAction
+p = call brAttr form key
+if p != 0 goto check
+p = addr sfEmpty
+check:
+q = call buEnd p 0
+if q == 0 goto bad
+host = call buHttps p
+if host != 0 goto authority
+c = load8 p
+if c != 47 goto relative
+c = load8 p 1
+if c != 47 goto done
+host = p + 2
+authority:
+q = call buHost host
+if q == 0 goto bad
+goto done
+relative:
+q = call buPart p 47
+scan:
+if q == p goto done
+q = q - 1
+c = load8 q
+if c == 58 goto bad
+goto scan
+done:
+return p
+bad:
+return 0
+end
+
+string sfHex "0123456789ABCDEF"
+
+# UTF-8 bytewise application/x-www-form-urlencoded. Reserve the byte at
+# limit for the final NUL. A null value is an empty string.
+proc sfEncode q limit p
+local hex c t
+if p == 0 goto done
+hex = addr sfHex
+loop:
+c = load8 p
+if c == 0 goto done
+if q >= limit goto full
+if c == 32 goto space
+if c == 42 goto emit
+if c == 45 goto emit
+if c == 46 goto emit
+if c == 95 goto emit
+if c < 48 goto escape
+if c <= 57 goto emit
+t = c | 32
+if t < 97 goto escape
+if t <= 122 goto emit
+escape:
+t = limit - q
+if t < 3 goto full
+store8 q 37
+t = c >> 4
+t = hex + t
+t = load8 t
+store8 q t 1
+q = q + 2
+c = c & 15
+t = hex + c
+c = load8 t
+goto emit
+space:
+c = 43
+emit:
+store8 q c
+q = q + 1
+p = p + 1
+goto loop
+done:
+return q
+full:
+return 0
+end
+
+string sfName "name"
+string sfValue "value"
+string sfRequired "required"
+string sfReadonly "readonly"
+
+# Called on a button activation or Enter in a text/search input, never on
+# focus. Walk only the attached form subtree in tree order. out is a
+# distinct 4096-byte buffer. Only status 1 publishes a navigation target.
+proc brSubmit d node out
+local form role action frag stop q limit first cur child key name value ok missing
+store8 out 0
+if node == 0 goto none
+role = call sfRole node
+if role == 0 goto none
+if role > 3 goto none
+form = call sfOwner d node
+if form == 0 goto none
+action = call sfTarget form
+if action == 0 goto blocked
+limit = out + 4095
+stop = call buPart action 63
+q = call buPut out limit action stop 0
+if q == 0 goto blocked
+if q >= limit goto blocked
+frag = call buPart stop 35
+store8 q 63
+q = q + 1
+first = q
+missing = 0
+cur = form
+descend:
+child = load64 cur Node_first
+if child != 0 goto visit
+next:
+if cur == form goto finish
+child = load64 cur Node_next
+if child != 0 goto visit
+cur = load64 cur Node_parent
+goto next
+visit:
+cur = child
+role = call sfRole cur
+if role == 0 goto descend
+if role >= 4 goto next
+if role == 3 goto blocked
+key = addr sfName
+name = call brAttr cur key
+ok = call sfAllowed cur name
+if ok == 0 goto blocked
+value = load64 cur Node_value
+if role == 1 goto text
+if cur != node goto descend
+if value != 0 goto pair
+key = addr sfValue
+value = call brAttr cur key
+goto pair
+text:
+if value == 0 goto empty
+ok = load8 value
+if ok != 0 goto pair
+empty:
+key = addr sfRequired
+ok = call brAttr cur key
+if ok == 0 goto pair
+key = addr sfReadonly
+ok = call brAttr cur key
+if ok != 0 goto pair
+missing = 1
+pair:
+if name == 0 goto descend
+ok = load8 name
+if ok == 0 goto descend
+if q == first goto encode
+if q >= limit goto blocked
+store8 q 38
+q = q + 1
+encode:
+q = call sfEncode q limit name
+if q == 0 goto blocked
+if q >= limit goto blocked
+store8 q 61
+q = q + 1
+q = call sfEncode q limit value
+if q == 0 goto blocked
+goto descend
+finish:
+stop = call buEnd frag 0
+q = call buPut q limit frag stop 0
+if q == 0 goto blocked
+if missing != 0 goto required
+store8 q 0
+return 1
+none:
+return 0
+blocked:
+store8 out 0
+return 2
+required:
+store8 out 0
+return 3
+end

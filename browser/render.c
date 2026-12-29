@@ -160,17 +160,9 @@ static bool action(Doc *d, Command cmd) {
         d->focus = brHit(W(d), cmd.a, cmd.b);
         /* fall through */
     case ACTIVATE: {
-        Word focus = d->focus;
-        if (!focus || brAttr(focus, W("disabled"))) break;
-        const char *href = STR(brHref(focus));
-        if (href) {
-            if (strlen(href) >= sizeof r.target) label(r.status, MAX_TITLE, "Link too long");
-            else strcpy(r.target, *href ? href : "#");
-        } else if (!page.web && !brEditable(focus)) {
-            d->message = 0;
-            brFire(W(d), focus);
-            layout = true;
-        }
+        Word flags = brActivate(W(d), cmd.op == CLICK, page.web, W(r.target));
+        layout = flags & 1;
+        r.submission = !!(flags & 2);
         break;
     }
     case REPLACE: case INSERT: case ERASE:

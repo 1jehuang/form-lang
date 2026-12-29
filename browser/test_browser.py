@@ -197,6 +197,60 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("count=2", visible(counted))
         self.assertNotIn("idle", visible(counted))
 
+    def test_get_form_focus_encoding_history_and_submitter(self):
+        self.start.write_text('''<title>Search</title>
+          <form method="GeT" action="notes/results.html?old=1#birds">
+            <input type=search name="a b" required>
+            <input disabled name=ignored value=1><input readonly name=x value="1&amp;2">
+            <button name=go value="Find it">Go</button><button name=other>Other</button>
+          </form><input name=outside value=42>''')
+        (self.site / 'notes/results.html').write_text('''<title>Results</title>
+          <div style="height:500px"></div><p id=birds>Birds</p>''')
+        initial = self.browse()
+        field = next(n for n in initial['nodes'] if n['tag'] == 'input')
+        button = next(n for n in initial['nodes'] if n['tag'] == 'button')
+        focused = self.browse(click(field))
+        self.assertEqual(focused['url'], '/index.html')
+        self.assertEqual(focused['nodes'][focused['focus']]['tag'], 'input')
+        self.assertIn('required', self.browse('tab', 'enter')['message'])
+        prefix = '/notes/results.html?a+b=caf%C3%A9+%2B%2F%7E%F0%9F%90%A6&x=1%262'
+        edit = ['tab', 'replace:café +/~🐦']
+        self.assertEqual(self.browse(*edit, 'enter')['url'], prefix + '#birds')
+        sent = [*edit, click(button)]
+        for events in [sent, [*edit, 'tab', 'tab', 'enter'], [*sent, 'back', 'forward']]:
+            with self.subTest(events=events):
+                page = self.browse(*events, size='640x240')
+                self.assertEqual(page['url'], prefix + '&go=Find+it#birds')
+                self.assertGreater(page['scroll'], 0)
+        self.assertEqual(self.browse(*sent, 'back')['title'], 'Search')
+
+    def test_get_form_local_handler_and_default_action(self):
+        self.start.write_text('''<form><input id=q name=q value=first>
+            <button type=button onclick="document.title='Stay'">Stay</button>
+            <button onclick="document.getElementById('q').value='new value'">Submit</button>
+            </form>''')
+        self.assertEqual(self.browse('tab', 'tab', 'enter')['title'], 'Stay')
+        self.assertEqual(self.browse('open:?stale', 'shift-tab', 'enter')['url'],
+                         '/index.html?q=new+value')
+
+    def test_get_form_refusals_do_not_navigate(self):
+        for form, fields in [('method=post', ''), ('', '<input type=password>'),
+                             ('', '<input type=file>'), ('', '<input name=token>'),
+                             ('', '<input name=q autocomplete=current-password>'),
+                             ('', '<input name=x formaction="other.html">'),
+                             ('', '<input name=q value="' + '+' * 1400 + '">')]:
+            with self.subTest(form=form, fields=fields[:48]):
+                self.start.write_text(f'<form {form}>{fields}<input type=submit></form>')
+                page = self.browse('shift-tab', 'enter')
+                self.assertEqual(page['url'], '/index.html')
+                self.assertIn('Cannot submit', page['message'])
+        for action in ['https://example.invalid/', '../other.html', '//example.invalid']:
+            with self.subTest(action=action):
+                self.start.write_text(f'<form action="{action}"><input name=q value=hello></form>')
+                page = self.browse('tab', 'enter')
+                self.assertEqual(page['url'], '/index.html')
+                self.assertIn('Blocked form', page['status'])
+
     def test_ignored_and_rejected_scripts(self):
         for source, diagnostic in [
             ("document.title='bad'; let x = ;", "syntax error"),
