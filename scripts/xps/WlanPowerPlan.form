@@ -1,0 +1,251 @@
+import XpsWords
+
+def Plan_iwpOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s epoch rights : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let put := write64 s;
+  let start := put (lit 0x28) epoch (put (lit 0x20) z (put (lit 0x18) one
+    (put (lit 0x8) z (put z z (put (lit 0x10) one (ret one))))));
+  let fresh := read64 s (lit 0x28) (fun (v : V) => eq v z start bad);
+  eq s z bad (eq epoch z bad (eq rights (lit 0xf) fresh bad))
+
+def Plan_iwpValue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mac : V -> V -> R) (stage sample : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let bad := ret z;
+  let set := fun (mask : V) => ret (bor sample mask);
+  let bit := lit 0x400000;
+  let owner := band sample bit;
+  let poll := eq owner z (ret one) (ret two);
+  let wake := eq owner z bad (set (lit 0x80000));
+  let link := eq (band sample (lit 0x2000000)) z
+    (eq stage one (set bit) (eq stage two poll wake)) bad;
+  let at := eq stage;
+  let route := at one link (at two link (at (lit 0x3) (set (lit 0x20))
+    (at (lit 0x4) (set (lit 0x800000)) (at (lit 0x5) (set (lit 0xffff0000))
+    (at (lit 0x6) link (at (lit 0x7) (set two) (mac stage sample)))))));
+  let pattern := band sample (lit 0xfffffff0);
+  lt (lit 0xfffffffe) sample bad (eq pattern (lit 0xa5a5a5a0) bad
+    (eq pattern (lit 0x5a5a5a50) bad route))
+
+def Plan_iwpValue_mac (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mac : V -> V -> R) (stage sample : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let start := ret (bor sample (lit 0x200040));
+  let status := band sample (lit 0x100000);
+  let poll := eq status z (ret (lit 0x1)) (ret (lit 0x2));
+  eq (band sample (lit 0xbb000080)) (lit 0x8000000)
+    (eq stage (lit 0x8) start (eq stage (lit 0x9) poll bad)) bad
+
+def Plan_iwpStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (iwpValue : V -> V -> (V -> R) -> R)
+    (decode poll : V -> V -> V -> V -> R) (advance : V -> V -> R)
+    (s epoch rights event csr value : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let stop := write64 s (lit 0x10) z (ret z);
+  let check := fun (off expected : V) (next : R) =>
+    read64 s off (fun (v : V) => eq v expected next stop);
+  let again := write64 s (lit 0x8) z (write64 s (lit 0x10) one (ret one));
+  let action := read64 s (lit 0x18) (fun (stage : V) =>
+    read64 s (lit 0x20) (fun (left : V) =>
+      let waited := eq value (lit 0xa) (eq left z stop again) stop;
+      let written := eq event two (eq stage two stop (advance s stage)) stop;
+      let ack := check (lit 0x8) value (eq event (lit 0x3) waited written);
+      eq event one (decode s stage left value) ack));
+  let active := check (lit 0x28) epoch (check (lit 0x10) event (check z csr action));
+  eq s z (ret z) (eq rights (lit 0xf) (eq epoch z stop active) stop)
+
+def Plan_iwpStep_decode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (iwpValue : V -> V -> (V -> R) -> R)
+    (decode poll : V -> V -> V -> V -> R) (advance : V -> V -> R)
+    (s stage left value : V) : R :=
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let stop := write64 s (lit 0x10) z (ret z);
+  iwpValue stage value (fun (result : V) =>
+    let next := poll s stage left result;
+    let owner := lt (lit 0x5) left stop next;
+    let clock := lt (lit 0x9c4) left stop next;
+    let issue := write64 s (lit 0x8) result (write64 s (lit 0x10) two (ret two));
+    eq result z stop (eq stage two owner (eq stage (lit 0x9) clock issue)))
+
+def Plan_iwpStep_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (iwpValue : V -> V -> (V -> R) -> R)
+    (decode poll : V -> V -> V -> V -> R) (advance : V -> V -> R)
+    (s stage left result : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let action := fun (id : V) => write64 s (lit 0x10) id (ret id);
+  let stop := action z;
+  let miss := write64 s (lit 0x20) (sat left one)
+    (write64 s (lit 0x8) (lit 0xa) (action (lit 0x3)));
+  let hit := eq stage two (advance s stage) (eq stage (lit 0x9) (action (lit 0x4)) stop);
+  eq left z stop (eq result one miss (eq result two hit stop))
+
+def Plan_iwpStep_advance (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (iwpValue : V -> V -> (V -> R) -> R)
+    (decode poll : V -> V -> V -> V -> R) (advance : V -> V -> R)
+    (s stage : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  let read := fun (csr left : V) =>
+    put (lit 0x20) left (put (lit 0x18) (plus stage one) (put (lit 0x8) z
+      (put z csr (put (lit 0x10) one (ret one)))));
+  let gp := lit 0x24;
+  let at := eq stage;
+  at one (read z (lit 0x5)) (at (lit 0x2) (read (lit 0x88) z)
+    (at (lit 0x3) (read (lit 0x100) z) (at (lit 0x4) (read (lit 0x240) z)
+    (at (lit 0x5) (read z z) (at (lit 0x6) (read (lit 0x3c) z)
+    (at (lit 0x7) (read gp z) (at (lit 0x8) (read gp (lit 0x9c4)) stop)))))))
+
+# Continuation rule for faithful equality. Both matching and mismatching
+# arms must establish the invariant, given just the observed test result.
+def IwpBranch (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (same diff : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (a b : V) (yes no : R), (same a b -> P yes) -> (diff a b -> P no) -> P (eq a b yes no)
+
+# Only an admitted GP_CNTRL can request BZ access. A successful clock
+# observation additionally requires the polling stage and MAC_STATUS.
+def IwpClock : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mac : V -> V -> R) (stage sample : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let safe := same (band sample (lit 0xbb000080)) (lit 0x8000000);
+  let poll := same stage (lit 0x9);
+  let status := band sample (lit 0x100000);
+  IwpBranch V R eq same diff P -> P (ret (lit 0x0)) ->
+  (safe -> same stage (lit 0x8) -> P (ret (bor sample (lit 0x200040)))) ->
+  (safe -> poll -> same status (lit 0x0) -> P (ret (lit 0x1))) ->
+  (safe -> poll -> diff status (lit 0x0) -> P (ret (lit 0x2))) ->
+  P (Plan_iwpValue_mac V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 mac stage sample)
+
+theorem iwpClock : IwpClock :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (mac : V -> V -> R) (stage sample : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let flags := band sample (lit 0xbb000080);
+  let allow := lit 0x8000000;
+  let safe := same flags allow;
+  let init := lit 0x8;
+  let poll := lit 0x9;
+  let status := band sample (lit 0x100000);
+  let z := lit 0x0;
+  let bad := ret z;
+  let start := ret (bor sample (lit 0x200040));
+  let wait := ret (lit 0x1);
+  let ok := ret (lit 0x2);
+  let check := eq status z wait ok;
+  let inspect := eq stage poll check bad;
+  fun (test : IwpBranch V R eq same diff P) (fail : P bad)
+      (activate : safe -> same stage init -> P start)
+      (miss : safe -> same stage poll -> same status z -> P wait)
+      (hit : safe -> same stage poll -> diff status z -> P ok) =>
+    test flags allow (eq stage init start inspect) bad (fun (valid : safe) =>
+      test stage init start inspect (activate valid) (fun (other : diff stage init) =>
+        test stage poll check bad (fun (clock : same stage poll) =>
+          test status z wait ok (miss valid clock) (hit valid clock))
+          (fun (invalid : diff stage poll) => fail))) (fun (blocked : diff flags allow) => fail)
+
+# No credit means stop. Every miss charges one sample before the delay.
+# Only a positive, credited clock poll may publish terminal action 4.
+def IwpCredit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (iwpValue : V -> V -> (V -> R) -> R)
+    (decode poll : V -> V -> V -> V -> R) (advance : V -> V -> R)
+    (s stage left result : V) (same diff : V -> V -> Prop) (P : R -> Prop),
+  let credit := diff left (lit 0x0);
+  let positive := same result (lit 0x2);
+  let action := fun (id : V) => write64 s (lit 0x10) id (ret id);
+  IwpBranch V R eq same diff P -> P (action (lit 0x0)) ->
+  (credit -> same result (lit 0x1) -> P (write64 s (lit 0x20) (sat left (lit 0x1))
+    (write64 s (lit 0x8) (lit 0xa) (action (lit 0x3))))) ->
+  (credit -> positive -> same stage (lit 0x2) -> P (advance s stage)) ->
+  (credit -> positive -> same stage (lit 0x9) -> P (action (lit 0x4))) ->
+  P (Plan_iwpStep_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    iwpValue decode poll advance s stage left result)
+
+theorem iwpCredit : IwpCredit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (iwpValue : V -> V -> (V -> R) -> R)
+    (decode poll : V -> V -> V -> V -> R) (advance : V -> V -> R)
+    (s stage left result : V) (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let clock := lit 0x9;
+  let credit := diff left z;
+  let positive := same result two;
+  let action := fun (id : V) => write64 s (lit 0x10) id (ret id);
+  let stop := action z;
+  let delay := write64 s (lit 0x20) (sat left one) (write64 s (lit 0x8) (lit 0xa) (action (lit 0x3)));
+  let done := action (lit 0x4);
+  let next := advance s stage;
+  let ready := eq stage clock done stop;
+  let valid := eq stage two next ready;
+  let reply := eq result two valid stop;
+  fun (test : IwpBranch V R eq same diff P) (fail : P stop)
+      (wait : credit -> same result one -> P delay)
+      (owned : credit -> positive -> same stage two -> P next)
+      (active : credit -> positive -> same stage clock -> P done) =>
+    test left z stop (eq result one delay reply) (fun (empty : same left z) => fail)
+      (fun (room : credit) => test result one delay reply (wait room) (fun (hit : diff result one) =>
+        test result two valid stop (fun (ok : positive) =>
+          test stage two next ready (owned room ok) (fun (late : diff stage two) =>
+            test stage clock done stop (active room ok) (fun (other : diff stage clock) => fail)))
+          (fun (invalid : diff result two) => fail)))

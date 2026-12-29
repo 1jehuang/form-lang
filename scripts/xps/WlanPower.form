@@ -1,0 +1,213 @@
+import WlanPowerPlan
+system implements XpsIo
+# SC post-reset clock activation, private snapshots and proposed actions
+# only. No PCI, MMIO, PRPH, timers, DMA, interrupts or RF operations.
+# Linux v7.3.6 drivers/net/wireless/intel/iwlwifi/pcie/gen1_2/trans.c:
+# _iwl_trans_pcie_start_hw after iwl_trans_pcie_sw_reset and its delay.
+# Take only iwl_pcie_prepare_card_hw's fast iwl_pcie_set_hw_ready path.
+# No attempt to dislodge management ownership or recover from timeout.
+# Then iwl_pcie_apm_init (same CSR prefix as iwl_pcie_gen2_apm_init in
+# trans-gen2.c), iwl_pcie_apm_config and iwl_pcie_gen1_2_activate_nic.
+# cfg/sc.c: BZ+ GP_CNTRL bits, no BISR, PLL or APMG workaround. PCIe
+# capability reads for ASPM/LTR bookkeeping are external, as are the
+# preceding reset and all later interrupt, NIC and firmware setup.
+
+# Private, aligned, zeroed u64[6], serialized, never externally edited:
+# CSR offset, operand, action, stage, remaining poll samples, owner epoch.
+# Caller supplies a fresh nonzero epoch and reattests rights on each step:
+# bit 0 exclusive OS ownership, 1 powered D0 and accessible, 2 SC reset
+# complete including 10-20 ms delay, 3 DMA/IRQs quiescent and RF permitted.
+# Return action: 1 read32, 2 write32, 3 wait 10 us, 4 clock ready only,
+# 0 refuse. Only actions 1..3 publish requests. Stop on either terminal.
+proc iwpOpen s epoch rights
+local v
+if s == 0 goto bad
+if epoch == 0 goto bad
+if rights != 15 goto bad
+v = load64 s 40
+if v != 0 goto bad
+store64 s epoch 40
+store64 s 0 32
+store64 s 1 24
+store64 s 0 8
+store64 s 0
+store64 s 1 16
+return 1
+bad:
+return 0
+end
+
+# Internal read decoder. Offsets/masks from iwl-csr.h. Reject bad width,
+# all ones, and both iwl_trans_is_hw_error_value families (iwl-trans.h).
+# Result 0 rejects. Stages 2 and 9: 1 not yet, 2 observed. All others:
+# nonzero preserving RMW word, not a full-register constant.
+proc iwpValue stage sample
+local v
+if 0xfffffffe < sample goto bad
+v = sample & 0xfffffff0
+if v == 0xa5a5a5a0 goto bad
+if v == 0x5a5a5a50 goto bad
+if stage == 1 goto interface
+if stage == 2 goto interface
+if stage == 3 goto alive
+if stage == 4 goto chicken
+if stage == 5 goto hpet
+if stage == 6 goto interface
+if stage == 7 goto gio
+# cut mac stage sample
+mac:
+# Conservative SC policy: no reset, bus master disable status/request,
+# power-save bits 25:24 or ROM_START. Preserve bit 26 (RFKILL_WAKE_L1A_EN).
+# HW_RF_KILL_SW must be high per internal.h iwl_is_rfkill_set. Unlike
+# MLD's run_in_rfkill mode this pre-boot subset refuses a killed radio.
+v = sample & 0xbb000080
+if v != 0x08000000 goto bad
+if stage == 8 goto activate
+if stage != 9 goto bad
+# MAC_STATUS, not the legacy MAC_CLOCK_READY bit.
+v = sample & 0x00100000
+if v == 0 goto wait
+return 2
+activate:
+# BZ_MAC_ACCESS_REQ | MAC_INIT. Not ROM_START or the later access grab.
+v = sample | 0x00200040
+return v
+interface:
+v = sample & 0x02000000
+if v != 0 goto bad
+if stage == 1 goto own
+v = sample & 0x00400000
+if stage == 2 goto poll
+if v == 0 goto bad
+v = sample | 0x00080000
+return v
+poll:
+if v == 0 goto wait
+return 2
+own:
+v = sample | 0x00400000
+return v
+alive:
+v = sample | 0x20
+return v
+chicken:
+v = sample | 0x00800000
+return v
+hpet:
+v = sample | 0xffff0000
+return v
+gio:
+v = sample | 2
+return v
+wait:
+return 1
+bad:
+return 0
+end
+
+# Complete exactly one outstanding action, in order under the same lock.
+# event echoes the action and csr the offset (including the wait tag).
+# value is a fresh snapshot, exact completed write, or completed delay
+# in us. Report any failed access, wait or timeout as event 0. Keep the
+# lease and hardware state stable through each RMW. No rollback here.
+proc iwpStep s epoch rights event csr value
+local v stage left result next
+if s == 0 goto bad
+if rights != 15 goto stop
+if epoch == 0 goto stop
+v = load64 s 40
+if v != epoch goto stop
+v = load64 s 16
+if v != event goto stop
+v = load64 s
+if v != csr goto stop
+stage = load64 s 24
+left = load64 s 32
+if event == 1 goto decode
+v = load64 s 8
+if v != value goto stop
+if event == 3 goto waited
+if event != 2 goto stop
+if stage == 2 goto stop
+goto advance
+waited:
+if value != 10 goto stop
+if left == 0 goto stop
+store64 s 0 8
+store64 s 1 16
+return 1
+# cut decode s stage left value
+decode:
+result = call iwpValue stage value
+if result == 0 goto stop
+if stage == 2 goto owner
+if stage == 9 goto clock
+store64 s result 8
+store64 s 2 16
+return 2
+owner:
+if 5 < left goto stop
+goto poll
+clock:
+if 2500 < left goto stop
+# cut poll s stage left result
+poll:
+if left == 0 goto stop
+if result == 1 goto miss
+if result != 2 goto stop
+if stage == 2 goto advance
+if stage != 9 goto stop
+store64 s 4 16
+return 4
+miss:
+# iwl-io.c iwl_poll_bits_mask: 10 us after each miss, even the last.
+# Next read only if credit remains. No wall-clock guarantee.
+left = left - 1
+store64 s left 32
+store64 s 10 8
+store64 s 3 16
+return 3
+# cut advance s stage
+advance:
+next = stage + 1
+left = 0
+if stage == 1 goto take
+if stage == 2 goto mailbox
+if stage == 3 goto chicken
+if stage == 4 goto threshold
+if stage == 5 goto wake
+if stage == 6 goto link
+if stage == 7 goto request
+if stage != 8 goto stop
+left = 2500
+request:
+csr = 0x24
+goto read
+take:
+left = 5
+wake:
+csr = 0
+goto read
+mailbox:
+csr = 0x88
+goto read
+chicken:
+csr = 0x100
+goto read
+threshold:
+csr = 0x240
+goto read
+link:
+csr = 0x3c
+read:
+store64 s left 32
+store64 s next 24
+store64 s 0 8
+store64 s csr
+store64 s 1 16
+return 1
+stop:
+store64 s 0 16
+bad:
+return 0
+end
