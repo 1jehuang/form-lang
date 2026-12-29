@@ -1,0 +1,389 @@
+import XpsWords
+
+# Exact lookup is also the suffix check used to reject ambiguous command keys.
+def Plan_scVersion (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n key : V) : R :=
+  let z := lit 0x0;
+  let miss := ret z;
+  let valid := lt (plus p n) p miss (lt (lit 0xffff) key miss (scan p n key));
+  eq p z miss (eq n z miss (lt (lit 0x1000) n miss
+    (eq (band n (lit 0x3)) z valid miss)))
+
+def Plan_scVersion_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n key : V) : R :=
+  let z := lit 0x0;
+  let stride := lit 0x4;
+  let left := sat n stride;
+  let hit := read16 p (lit 0x2) (fun (pair : V) => ret (bor pair (lit 0x10000)));
+  read16 p z (fun (id : V) => eq id key hit
+    (eq left z (ret z) (scan (plus p stride) left key)))
+
+def Plan_scUnique (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R) (p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  eq n z bad (lt (lit 0x1000) n bad (eq (band n (lit 0x3)) z (scan p n) bad))
+
+def Plan_scUnique_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> R) (p n : V) : R :=
+  let z := lit 0x0;
+  let stride := lit 0x4;
+  let ptr := plus p stride;
+  let left := sat n stride;
+  eq n stride (ret (lit 0x1)) (read16 p z (fun (id : V) =>
+    lookup ptr left id (fun (match : V) => eq match z (scan ptr left) (ret z))))
+
+# A fresh bit per required metadata TLV. Only the command, loader and PNVM
+# spans are exposed to the caller. Version and CPU records gate admission.
+def Plan_scMeta (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> (V -> R) -> R)
+    (iml : V -> V -> V -> V -> R) (p kind off len out seen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let ptr := plus p off;
+  let fresh := fun (bit : V) (body : R) => eq (band seen bit) z body bad;
+  let mark := fun (bit : V) => ret (bor seen bit);
+  let version := fresh (lit 0x2) (eq len (lit 0xc)
+    (read64 p (lit 0x48) (fun (build : V) => read64 ptr z (fun (v : V) =>
+      eq v build (read32 ptr (lit 0x8) (fun (local : V) => eq local z (mark (lit 0x2)) bad)) bad))) bad);
+  let dual := fresh (lit 0x4) (eq len (lit 0x4)
+    (read32 ptr z (fun (cpus : V) => eq cpus (lit 0x2) (mark (lit 0x4)) bad)) bad);
+  let commands := fresh (lit 0x8) (unique ptr len (fun (ok : V) => eq ok z bad
+    (write64 out (lit 0x28) off (write64 out (lit 0x30) len (mark (lit 0x8))))));
+  let pnvm := fresh (lit 0x20) (lt len (lit 0x8) bad (eq (band len (lit 0x3)) z
+    (write64 out (lit 0x38) off (mark (lit 0x20))) bad));
+  let other := eq kind (lit 0x1) bad (eq kind (lit 0x2) bad (eq kind (lit 0x18) bad (ret seen)));
+  eq kind (lit 0x24) version (eq kind (lit 0x1b) dual (eq kind (lit 0x30) commands
+    (eq kind (lit 0x34) (iml off len out seen) (eq kind (lit 0x4a) pnvm other))))
+
+def Plan_scMeta_iml (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> (V -> R) -> R)
+    (iml : V -> V -> V -> V -> R) (off len out seen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let bit := lit 0x10;
+  let publish := write64 out (lit 0x18) off (write64 out (lit 0x20) len (ret (bor seen bit)));
+  eq (band seen bit) z (eq len z bad (lt (lit 0x8000) len bad
+    (eq (band len (lit 0x3)) z publish bad))) bad
+
+# Only the right nonempty run may end. Ordinary sections have a 4-byte
+# device address followed by at most 0x8000 bytes of data to transfer.
+def Plan_scSection (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> V -> V -> V -> R) (p off len out capacity part : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let eight := lit 0x8;
+  let ptr := plus p off;
+  let split := eq len eight (read32 ptr (lit 0x4) (fun (tail : V) => eq tail z
+    (read64 part z (fun (count : V) => eq count z bad (ret (plus part eight)))) bad)) bad;
+  let lmac := eq part out split bad;
+  let umac := eq part (plus out eight) split bad;
+  let append := read64 part z (fun (count : V) =>
+    read64 out z (fun (l : V) => read64 out eight (fun (u : V) =>
+      read64 out (lit 0x10) (fun (pages : V) =>
+        let slot := plus (shl (plus (plus l u) pages) (lit 0x4)) (lit 0x40);
+        emit out capacity part count slot off len))));
+  let classify := read32 ptr z (fun (tag : V) =>
+    eq tag (lit 0xffffcccc) lmac (eq tag (lit 0xaaaabbbb) umac append));
+  lt len eight bad (lt (lit 0x8004) len bad (eq (band len (lit 0x3)) z classify bad))
+
+def Plan_scSection_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> V -> V -> V -> R) (out capacity part count slot off len : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let entry := plus out slot;
+  let bump := write64 part z (plus count (lit 0x1)) (ret part);
+  let commit := write64 entry z (plus off (lit 0x4))
+    (write64 entry (lit 0x8) (sat len (lit 0x4)) bump);
+  lt count (lit 0x40) (lt capacity (plus slot (lit 0x10)) bad commit) bad
+
+def Plan_scUcode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta section : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (extent : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n out capacity : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let stop := plus p n;
+  let limit := plus out capacity;
+  let ok := header p n out capacity;
+  let apart := lt out stop (lt p limit bad ok) ok;
+  let bounds := lt stop p bad (lt limit out bad apart);
+  eq p z bad (eq out z bad (lt n (lit 0x58) bad
+    (lt (lit 0x800000) n bad (lt capacity (lit 0x40) bad bounds))))
+
+def Plan_scUcode_header (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta section : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (extent : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n out capacity : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let start := scan p n out capacity out (lit 0x58) (lit 0x1000) (lit 0x1);
+  let reset := write64 out z z (write64 out (lit 0x8) z (write64 out (lit 0x10) z start));
+  let api := read32 p (lit 0x48) (fun (major : V) => eq major (lit 0x6b) reset bad);
+  let magic := read32 p (lit 0x4) (fun (value : V) => eq value (lit 0xa4c5749) api bad);
+  read32 p z (fun (zero : V) => eq zero z magic bad)
+
+def Plan_scUcode_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta section : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (extent : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n out capacity part pos fuel seen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let ptr := plus p pos;
+  let h := lit 0x8;
+  let done := eq seen (lit 0x3f)
+    (read64 out z (fun (l : V) => eq l z bad
+      (read64 out h (fun (u : V) => eq u z bad
+        (read64 out (lit 0x10) (fun (pages : V) => eq pages z bad
+          (ret (plus (plus l u) pages)))))))) bad;
+  let record := read32 ptr z (fun (kind : V) => read32 ptr (lit 0x4) (fun (len : V) =>
+    extent p n out capacity part (plus pos h) fuel seen kind len));
+  eq pos n done (eq fuel z bad (lt (sat n pos) h bad record))
+
+# After the entire aligned record fits, dispatch the unpadded data length.
+def ScDispatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (sat : V -> V -> V)
+    (meta section : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n out capacity part off fuel seen kind len pos : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let remaining := sat fuel (lit 0x1);
+  let next := fun (run mask : V) => scan p n out capacity run pos remaining mask;
+  eq kind (lit 0x13)
+    (section p off len out capacity part (fun (run : V) => eq run z bad (next run seen)))
+    (meta p kind off len out seen (fun (mask : V) => eq mask z bad (next part mask)))
+
+def Plan_scUcode_extent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta section : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (extent : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n out capacity part off fuel seen kind len : V) : R :=
+  let padded := band (plus len (lit 0x3)) (lit 0xfffffffffffffffc);
+  let pos := plus off padded;
+  lt n pos (ret (lit 0x0)) (ScDispatch V R lit ret eq sat meta section scan
+    p n out capacity part off fuel seen kind len pos)
+
+# If the padded end is past the input, even an unknown TLV must fail.
+# No premise for a metadata/section call, a read or a store is needed.
+def ScTruncated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta section : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (extent : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n out capacity part off fuel seen kind len : V) (P : R -> Prop),
+  let end := plus off (band (plus len (lit 0x3)) (lit 0xfffffffffffffffc));
+  (forall (a b : R), P a -> P (lt n end a b)) -> P (ret (lit 0x0)) ->
+  P (Plan_scUcode_extent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    meta section header scan extent p n out capacity part off fuel seen kind len)
+
+theorem scTruncated : ScTruncated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (meta section : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (header : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (extent : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n out capacity part off fuel seen kind len : V) (P : R -> Prop) =>
+  let end := plus off (band (plus len (lit 0x3)) (lit 0xfffffffffffffffc));
+  let next := ScDispatch V R lit ret eq sat meta section scan p n out capacity part off fuel seen kind len end;
+  fun (short : forall (a b : R), P a -> P (lt n end a b)) (reject : P (ret (lit 0x0))) =>
+    short (ret (lit 0x0)) next reject
+
+# Handler rules supply a fact only in the arm that justifies it. For
+# example, the false arm of capacity < slot + 16 supplies the fit proof.
+def ScWhen (R : Type1) (test : R -> R -> R) (fact : Prop) : Prop :=
+  forall (a b : R) (P : R -> Prop), (fact -> P a) -> P b -> P (test a b)
+
+def ScUnless (R : Type1) (test : R -> R -> R) (fact : Prop) : Prop :=
+  forall (a b : R) (P : R -> Prop), P a -> (fact -> P b) -> P (test a b)
+
+# Either reject or emit exactly the data after the address and then bump
+# one count. Only the commit arm may assume both available resources.
+def ScEntry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> V -> V -> V -> R)
+    (out capacity part count slot off len : V) (P : R -> Prop) (free fits : Prop),
+  let z := lit 0x0;
+  let put := write64 (plus out slot);
+  ScWhen R (lt count (lit 0x40)) free ->
+  ScUnless R (lt capacity (plus slot (lit 0x10))) fits ->
+  P (ret z) ->
+  (free -> fits -> P (put z (plus off (lit 0x4))
+    (put (lit 0x8) (sat len (lit 0x4)) (write64 part z (plus count (lit 0x1)) (ret part))))) ->
+  P (Plan_scSection_emit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    emit out capacity part count slot off len)
+
+theorem scEntry : ScEntry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (emit : V -> V -> V -> V -> V -> V -> V -> R)
+    (out capacity part count slot off len : V) (P : R -> Prop) (free fits : Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let put := write64 (plus out slot);
+  let bump := write64 part z (plus count (lit 0x1)) (ret part);
+  let ok := put z (plus off (lit 0x4)) (put (lit 0x8) (sat len (lit 0x4)) bump);
+  let short := lt capacity (plus slot (lit 0x10));
+  fun (room : ScWhen R (lt count (lit 0x40)) free) (space : ScUnless R short fits)
+      (reject : P bad) (commit : free -> fits -> P ok) =>
+    room (short bad ok) bad P
+      (fun (available : free) => space bad ok P reject (commit available)) reject
+
+# IML has no address prefix. Only a fresh, aligned, nonempty bounded TLV
+# may publish the whole payload and mark the loader present.
+def ScLoader : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> (V -> R) -> R)
+    (iml : V -> V -> V -> V -> R) (off len out seen : V)
+    (P : R -> Prop) (fresh nonempty bounded aligned : Prop),
+  let z := lit 0x0;
+  let flag := lit 0x10;
+  ScWhen R (eq (band seen flag) z) fresh ->
+  ScUnless R (eq len z) nonempty ->
+  ScUnless R (lt (lit 0x8000) len) bounded ->
+  ScWhen R (eq (band len (lit 0x3)) z) aligned ->
+  P (ret z) ->
+  (fresh -> nonempty -> bounded -> aligned -> P (write64 out (lit 0x18) off
+    (write64 out (lit 0x20) len (ret (bor seen flag))))) ->
+  P (Plan_scMeta_iml V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    unique iml off len out seen)
+
+theorem scLoader : ScLoader :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (unique : V -> V -> (V -> R) -> R)
+    (iml : V -> V -> V -> V -> R) (off len out seen : V)
+    (P : R -> Prop) (fresh nonempty bounded aligned : Prop) =>
+  let z := lit 0x0;
+  let flag := lit 0x10;
+  let bad := ret z;
+  let ok := write64 out (lit 0x18) off (write64 out (lit 0x20) len (ret (bor seen flag)));
+  let valid := eq (band len (lit 0x3)) z;
+  let large := lt (lit 0x8000) len;
+  let empty := eq len z;
+  let ready := valid ok bad;
+  let sized := large bad ready;
+  fun (first : ScWhen R (eq (band seen flag) z) fresh) (size : ScUnless R empty nonempty)
+      (limit : ScUnless R large bounded) (multiple : ScWhen R valid aligned)
+      (reject : P bad) (publish : fresh -> nonempty -> bounded -> aligned -> P ok) =>
+    first (empty bad sized) bad P (fun (f : fresh) =>
+      size bad sized P reject (fun (n : nonempty) =>
+        limit bad ready P reject (fun (b : bounded) =>
+          multiple ok bad P (publish f n b) reject))) reject
+
+# If the current command/group matches, even version pair 0 returns a
+# present marker. This rule needs no premise about any later table entry.
+def ScHit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n key pair : V) (P : R -> Prop),
+  (forall (k : V -> R), P (k key) -> P (read16 p (lit 0x0) k)) ->
+  (forall (a b : R), P a -> P (eq key key a b)) ->
+  (forall (k : V -> R), P (k pair) -> P (read16 p (lit 0x2) k)) ->
+  P (ret (bor pair (lit 0x10000))) ->
+  P (Plan_scVersion_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan p n key)
+
+theorem scHit : ScHit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R) (p n key pair : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let mark := fun (value : V) => ret (bor value (lit 0x10000));
+  let hit := read16 p (lit 0x2) mark;
+  let left := sat n (lit 0x4);
+  let miss := eq left z (ret z) (scan (plus p (lit 0x4)) left key);
+  fun (id : forall (k : V -> R), P (k key) -> P (read16 p z k))
+      (same : forall (a b : R), P a -> P (eq key key a b))
+      (versions : forall (k : V -> R), P (k pair) -> P (read16 p (lit 0x2) k))
+      (found : P (mark pair)) =>
+    id (fun (value : V) => eq value key hit miss) (same hit miss (versions mark found))

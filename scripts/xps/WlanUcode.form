@@ -1,0 +1,256 @@
+import WlanUcodePlan
+system implements XpsIo
+# Intel SC/WH core 107, LE snapshot only. Wire references: Linux v7.3.6
+# iwlwifi/fw/file.h (iwl_tlv_ucode_header, iwl_ucode_tlv, iwl_fw_cmd_version),
+# iwl-drv.c (iwl_parse_tlv_firmware, iwl_store_ucode_sec). This is a stricter
+# self-load profile, not firmware authentication, DMA setup or a device kick.
+
+# Public. On a validated CMD_VERSIONS payload, look up group<<8 | command.
+# Return 0 for absent, else 0x10000 | notification<<8 | command version.
+# Exact wire key, no LONG_GROUP substitution or fallback for unknown versions.
+proc scVersion p n key
+local v
+if p == 0 goto miss
+if n == 0 goto miss
+if 4096 < n goto miss
+v = n & 3
+if v != 0 goto miss
+v = p + n
+if v < p goto miss
+if 65535 < key goto miss
+# cut scan p n key
+scan:
+v = load16 p
+if v == key goto hit
+p = p + 4
+n = n - 4
+if n != 0 goto scan
+miss:
+return 0
+hit:
+v = load16 p 2
+v = v | 65536
+return v
+end
+
+# Internal, backed TLV. Reject ambiguous keys, including conflicting version
+# pairs. At most 1024 records and 1024*1023/2 suffix key comparisons.
+proc scUnique p n
+local key v
+if n == 0 goto bad
+if 4096 < n goto bad
+v = n & 3
+if v != 0 goto bad
+# cut scan p n
+scan:
+if n == 4 goto ok
+key = load16 p
+p = p + 4
+n = n - 4
+v = call scVersion p n key
+if v != 0 goto bad
+goto scan
+ok:
+return 1
+bad:
+return 0
+end
+
+# Internal. Bit 0 keeps the success mask nonzero. Require singleton FW_VERSION,
+# NUM_OF_CPU, CMD_VERSIONS, IML and embedded PNVM_DATA (bits 1 through 5).
+# Skip unrelated records, never mix legacy or secure runtime formats with
+# SEC_RT. IML is a separate byte span, not a section with an address prefix.
+proc scMeta p kind off len out seen
+local ptr v build
+ptr = p + off
+if kind == 36 goto version
+if kind == 27 goto dual
+if kind == 48 goto commands
+if kind == 52 goto iml
+if kind == 74 goto pnvm
+if kind == 1 goto bad
+if kind == 2 goto bad
+if kind == 24 goto bad
+return seen
+version:
+v = seen & 2
+if v != 0 goto bad
+if len != 12 goto bad
+build = load64 p 72
+v = load64 ptr
+if v != build goto bad
+v = load32 ptr 8
+if v != 0 goto bad
+seen = seen | 2
+return seen
+dual:
+v = seen & 4
+if v != 0 goto bad
+if len != 4 goto bad
+v = load32 ptr
+if v != 2 goto bad
+seen = seen | 4
+return seen
+commands:
+v = seen & 8
+if v != 0 goto bad
+v = call scUnique ptr len
+if v == 0 goto bad
+store64 out off 40
+store64 out len 48
+seen = seen | 8
+return seen
+# cut iml off len out seen
+iml:
+v = seen & 16
+if v != 0 goto bad
+if len == 0 goto bad
+if 32768 < len goto bad
+v = len & 3
+if v != 0 goto bad
+store64 out off 24
+store64 out len 32
+seen = seen | 16
+return seen
+pnvm:
+v = seen & 32
+if v != 0 goto bad
+if len < 8 goto bad
+v = len & 3
+if v != 0 goto bad
+store64 out off 56
+seen = seen | 32
+return seen
+bad:
+return 0
+end
+
+# Internal. Linux v7.3.6 iwlwifi/pcie/ctxt-info.c iwl_pcie_init_fw_sec,
+# iwl-context-info.h iwl_context_info_dram_nonfseq. Three runs in file
+# order, <=64 x 32 KiB each. part points to the current count at out+0/8/16.
+# Only the two ordered separator addresses with a zero trailer change runs.
+# All other device addresses are opaque. Emit neither address nor separator.
+proc scSection p off len out capacity part
+local ptr tag v count slot entry
+if len < 8 goto bad
+if 32772 < len goto bad
+v = len & 3
+if v != 0 goto bad
+ptr = p + off
+tag = load32 ptr
+if tag == 0xffffcccc goto umac
+if tag == 0xaaaabbbb goto paging
+count = load64 part
+slot = load64 out
+v = load64 out 8
+slot = slot + v
+v = load64 out 16
+slot = slot + v
+slot = slot << 4
+slot = slot + 64
+# cut emit out capacity part count slot off len
+emit:
+if 64 <= count goto bad
+v = slot + 16
+if capacity < v goto bad
+entry = out + slot
+off = off + 4
+len = len - 4
+store64 entry off
+store64 entry len 8
+count = count + 1
+store64 part count
+return part
+umac:
+if part != out goto bad
+goto split
+paging:
+v = out + 8
+if part != v goto bad
+split:
+if len != 8 goto bad
+v = load32 ptr 4
+if v != 0 goto bad
+v = load64 part
+if v == 0 goto bad
+part = part + 8
+return part
+bad:
+return 0
+end
+
+# Public. Caller supplies the authenticated, immutable, uncompressed n bytes
+# and a disjoint private scratch buffer of capacity BYTES. On zero discard
+# scratch. On success return section count, excluding separators and IML.
+# Header: 8 LE u64s: LMAC/UMAC/paging counts, IML offset and bytes, command
+# versions offset and bytes, PNVM_DATA offset (u32 length at offset - 4).
+# Followed by count (u64 offset, u64 bytes) pairs. Offsets are relative to p.
+# Up to 3136 bytes of scratch, 8 MiB image and 4096 TLVs are local limits.
+proc scUcode p n out capacity
+local stop limit v part pos fuel seen ptr kind len off total
+if p == 0 goto bad
+if out == 0 goto bad
+if n < 88 goto bad
+if 8388608 < n goto bad
+if capacity < 64 goto bad
+stop = p + n
+if stop < p goto bad
+limit = out + capacity
+if limit < out goto bad
+if stop <= out goto header
+if p < limit goto bad
+# cut header p n out capacity
+header:
+v = load32 p
+if v != 0 goto bad
+v = load32 p 4
+if v != 0x0a4c5749 goto bad
+v = load32 p 72
+if v != 107 goto bad
+store64 out 0
+store64 out 0 8
+store64 out 0 16
+part = out
+pos = 88
+fuel = 4096
+seen = 1
+# cut scan p n out capacity part pos fuel seen
+scan:
+if pos == n goto done
+if fuel == 0 goto bad
+v = n - pos
+if v < 8 goto bad
+ptr = p + pos
+kind = load32 ptr
+len = load32 ptr 4
+off = pos + 8
+# cut extent p n out capacity part off fuel seen kind len
+extent:
+# Round the zero-extended u32 in 64 bits, even at 0xffffffff.
+v = len + 3
+v = v & 0xfffffffffffffffc
+pos = off + v
+if n < pos goto bad
+fuel = fuel - 1
+if kind == 19 goto section
+seen = call scMeta p kind off len out seen
+if seen == 0 goto bad
+goto scan
+section:
+part = call scSection p off len out capacity part
+if part == 0 goto bad
+goto scan
+done:
+if seen != 63 goto bad
+total = load64 out
+if total == 0 goto bad
+v = load64 out 8
+if v == 0 goto bad
+total = total + v
+v = load64 out 16
+if v == 0 goto bad
+total = total + v
+return total
+bad:
+return 0
+end
