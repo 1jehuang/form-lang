@@ -221,6 +221,7 @@ if i == 0 goto bad
 if i == 1 goto hidden
 if i == 2 goto inline
 if i == 4 goto inline
+if i == 5 goto flex
 if i <= 7 goto block
 if i == 11 goto item
 i = i - 4
@@ -231,6 +232,8 @@ inline:
 return 1
 block:
 return 2
+flex:
+return 12
 item:
 return 11
 bad:
@@ -620,7 +623,7 @@ return 0
 other:
 names = addr csOtherNames
 i = call csWord prop names
-if i == 0 goto done
+if i == 0 goto flex
 key = Node_fill
 if i == 1 goto value
 key = Node_radius
@@ -640,6 +643,9 @@ v = call csWord p names
 if v == 0 goto done
 call csEmit doc Node_cellspacing 0 priority
 return 0
+flex:
+call csFlexProperty doc prop p priority
+return 0
 margin:
 call csBox doc Node_mt p priority
 return 0
@@ -651,6 +657,209 @@ call csBorder doc p priority
 return 0
 font:
 call csFont doc p priority
+done:
+return 0
+end
+
+# Directions above 1 and wrapping request ordinary flow. Alignment values
+# 1 and 2 mean center and end on either axis. A start cross alignment (3)
+# differs from the initial stretch (0) even though both have zero offset.
+string csFlexKeys "row-gap column-gap flex-direction flex-wrap justify-content align-items flex-grow flex-basis gap flex flex-flow"
+string csDirections "row column row-reverse column-reverse"
+string csWrapping "nowrap wrap wrap-reverse"
+string csJustify "normal center flex-end space-between space-around space-evenly flex-start start left end right"
+string csItems "stretch center flex-end flex-start normal start end"
+string csFlexShort "initial none auto inherit"
+proc csFlexKeyword key p
+local names i
+names = addr csDirections
+if key == Node_direction goto parse
+names = addr csWrapping
+if key == Node_wrap goto parse
+names = addr csJustify
+if key == Node_justify goto justify
+names = addr csItems
+i = call csWord p names
+if i == 5 goto start
+if i == 6 goto cross
+if i == 7 goto endAlign
+goto result
+justify:
+i = call csWord p names
+if i >= 10 goto endAlign
+if i >= 7 goto start
+goto result
+parse:
+i = call csWord p names
+result:
+if i == 0 goto bad
+i = i - 1
+return i
+start:
+return 0
+cross:
+return 3
+endAlign:
+return 2
+bad:
+return csInvalid
+end
+
+# Store grow weights as hundredths. Basis accepts the same lengths as width
+# plus a distinct zero (9000, between the pixel and percentage ranges).
+proc csFlexValue key p
+local names i v t
+names = addr csCommonValues
+i = call csWord p names
+if i == 1 goto inherit
+if key < Node_direction goto gap
+if key == Node_grow goto grow
+if key != Node_basis goto keyword
+if i == 2 goto zero
+goto length
+grow:
+v = call csLength p 6
+t = v >> 24
+if t != 6 goto bad
+v = v & 0xffffff
+return v
+gap:
+if i == 3 goto zero
+length:
+v = call csLength p 1
+return v
+keyword:
+v = call csFlexKeyword key p
+return v
+inherit:
+return csInherit
+zero:
+return 0
+bad:
+return csInvalid
+end
+
+# A single number means grow with zero basis. Also accept grow [shrink]
+# [basis]. The shrink factor is syntax checked only: overfull lines fall
+# back before layout, so no negative free space is distributed here.
+proc csFlexShorthand doc p priority
+local names i grow basis q v
+names = addr csFlexShort
+i = call csWord p names
+if i == 0 goto numeric
+grow = 0
+basis = 0
+if i < 3 goto emit
+grow = 100
+if i == 3 goto emit
+grow = csInherit
+basis = csInherit
+goto emit
+numeric:
+q = call csNext p
+grow = call csFlexValue Node_grow p
+if grow == csInvalid goto single
+if grow == csInherit goto done
+basis = 9000
+v = load8 q
+if v == 0 goto emit
+p = call csNext q
+v = call csFlexValue Node_grow q
+if v == csInvalid goto pair
+if v == csInherit goto done
+v = load8 p
+if v == 0 goto emit
+goto length
+pair:
+v = load8 p
+if v != 0 goto done
+p = q
+goto length
+single:
+v = load8 q
+if v != 0 goto done
+grow = 100
+length:
+basis = call csFlexValue Node_basis p
+if basis == csInvalid goto done
+if basis == csInherit goto done
+emit:
+call csEmit doc Node_grow grow priority
+call csEmit doc Node_basis basis priority
+done:
+return 0
+end
+
+# flex-flow accepts direction and wrap in either order, resetting omitted
+# longhands. In particular a wrapped flow must not become a single row.
+proc csFlexFlow doc p priority
+local q c direction wrap
+q = call csNext p
+c = load8 q
+direction = call csFlexValue Node_direction p
+if direction == csInherit goto inherit
+if direction == csInvalid goto wrapFirst
+wrap = 0
+if c == 0 goto emit
+wrap = call csFlexKeyword Node_wrap q
+if wrap == csInvalid goto done
+goto emit
+wrapFirst:
+wrap = call csFlexKeyword Node_wrap p
+if wrap == csInvalid goto done
+direction = 0
+if c == 0 goto emit
+direction = call csFlexKeyword Node_direction q
+if direction == csInvalid goto done
+goto emit
+inherit:
+if c != 0 goto done
+wrap = csInherit
+emit:
+call csEmit doc Node_direction direction priority
+call csEmit doc Node_wrap wrap priority
+done:
+return 0
+end
+
+# First eight names map directly to adjacent Node fields. Shorthands emit
+# both declarations only after both values have parsed successfully.
+proc csFlexProperty doc prop p priority
+local names i key q a b
+names = addr csFlexKeys
+i = call csWord prop names
+if i == 0 goto done
+if i == 9 goto gap
+if i == 10 goto flex
+if i == 11 goto flow
+i = i - 1
+key = i * 8
+key = key + Node_rowGap
+a = call csFlexValue key p
+call csEmit doc key a priority
+return 0
+flex:
+call csFlexShorthand doc p priority
+return 0
+flow:
+call csFlexFlow doc p priority
+return 0
+gap:
+q = call csNext p
+a = call csFlexValue Node_rowGap p
+if a == csInvalid goto done
+b = load8 q
+if b != 0 goto second
+b = a
+goto emit
+second:
+if a == csInherit goto done
+b = call csFlexValue Node_columnGap q
+if b == csInvalid goto done
+if b == csInherit goto done
+emit:
+call csEmit doc Node_rowGap a priority
+call csEmit doc Node_columnGap b priority
 done:
 return 0
 end

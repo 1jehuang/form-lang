@@ -1,0 +1,538 @@
+import Types
+import LayoutTypes
+
+system implements Profile
+
+# A single flex line reuses the tail of the parent's layout frame. First
+# measure every item and reserve gaps, margins and box insets. Nothing is
+# emitted or moved until the whole line is known to fit this subset.
+string fxBlank " "
+const fxUnsupported 0xffffffff
+
+# The preferred width of an auto item is its unwrapped text width. Collapse
+# whitespace across inline style boundaries just as the line builder does.
+proc fxText doc line n
+local p q c used pending w t
+p = load64 n Node_text
+if p == 0 goto done
+t = load64 n Node_pre
+if t == 1 goto bad
+used = load64 line BrFlex_used
+pending = load64 line BrFlex_pending
+scan:
+c = load8 p
+if c == 0 goto save
+t = call lyWhite c
+if t == 0 goto word
+if pending != 0 goto skip
+pending = n
+skip:
+p = p + 1
+goto scan
+word:
+if used == 0 goto start
+if pending == 0 goto start
+t = addr fxBlank
+w = call brMeasure doc pending t 1
+used = used + w
+start:
+pending = 0
+q = p
+endWord:
+q = q + 1
+c = load8 q
+if c == 0 goto measure
+t = call lyWhite c
+if t == 0 goto endWord
+measure:
+t = q - p
+w = call brMeasure doc n p t
+used = used + w
+p = q
+goto scan
+save:
+store64 line used BrFlex_used
+store64 line pending BrFlex_pending
+done:
+return 1
+bad:
+return 0
+end
+
+proc fxBreak line
+local used widest
+used = load64 line BrFlex_used
+widest = load64 line BrFlex_widest
+if used <= widest goto clear
+store64 line used BrFlex_widest
+clear:
+store64 line 0 BrFlex_used
+store64 line 0 BrFlex_pending
+return 0
+end
+
+# Only auto bases need this pass. Explicit widths and zero bases can
+# contain arbitrary block content, including tables and nested flex lines.
+proc fxMeasure doc line parent
+local n kind t
+n = load64 parent Node_first
+scan:
+if n == 0 goto done
+kind = load64 n Node_display
+if kind == 0 goto next
+if kind == 1 goto inline
+if kind > 3 goto bad
+call fxBreak line
+if kind == 3 goto next
+t = load64 n Node_reqW
+if t != 0 goto bad
+t = call lyInset n
+if t != 0 goto bad
+t = load64 n Node_ml
+if t != 0 goto bad
+t = load64 n Node_mr
+if t != 0 goto bad
+goto children
+inline:
+t = load64 n Node_name
+if t != 0 goto children
+t = call fxText doc line n
+if t == 0 goto bad
+goto next
+children:
+t = call fxMeasure doc line n
+if t == 0 goto bad
+if kind == 1 goto next
+call fxBreak line
+next:
+n = load64 n Node_next
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+proc fxWidth flow line n column
+local request room t parent width inset doc
+room = load64 flow BrFlow_width
+inset = call lyInset n
+request = load64 n Node_reqW
+if column != 0 goto cross
+t = load64 n Node_basis
+if t == 0 goto content
+request = t
+width = 0
+if request == 9000 goto box
+goto explicit
+cross:
+if request != 0 goto explicit
+parent = load64 flow BrFlow_node
+t = load64 parent Node_items
+if t != 0 goto natural
+width = room - inset
+t = load64 n Node_ml
+width = width - t
+t = load64 n Node_mr
+width = width - t
+goto box
+content:
+if request == 0 goto natural
+explicit:
+width = call lySize request room 0
+goto box
+natural:
+t = load64 n Node_display
+if t == 12 goto unsupported
+store64 line 0 BrFlex_used
+store64 line 0 BrFlex_pending
+store64 line 0 BrFlex_widest
+doc = load64 flow BrFlow_doc
+t = call fxMeasure doc line n
+if t == 0 goto unsupported
+call fxBreak line
+width = load64 line BrFlex_widest
+box:
+t = load64 n Node_maxW
+if t == 0 goto border
+if width <= t goto border
+width = t
+border:
+width = width + inset
+return width
+unsupported:
+return fxUnsupported
+end
+
+# Ignore hidden nodes and inter-element whitespace, never anonymous text,
+# replaced elements or list markers. The latter need ordinary layout. An
+# auto-height column stacks natural heights, without flexing its children.
+proc fxCollect flow parent line
+local column item count n kind w t flags room total grow autos gap
+column = load64 parent Node_direction
+if column > 1 goto fallback
+t = load64 parent Node_wrap
+if t != 0 goto fallback
+item = line + BrFlex_size
+count = 0
+total = 0
+grow = 0
+autos = 0
+room = load64 flow BrFlow_width
+n = load64 parent Node_first
+scan:
+if n == 0 goto finish
+kind = call lyGridKind n
+if kind == 0 goto next
+if count >= 32 goto fallback
+if kind == 2 goto measure
+if kind == 12 goto measure
+if kind != 1 goto fallback
+t = load64 n Node_name
+if t == 0 goto fallback
+measure:
+w = call fxWidth flow line n column
+if w == fxUnsupported goto fallback
+store64 item n BrItem_node
+store64 item w BrItem_width
+t = load64 n Node_ml
+w = w + t
+t = load64 n Node_mr
+w = w + t
+if w > room goto fallback
+t = load64 n Node_grow
+flags = load64 n Node_flags
+flags = flags & 3
+if column != 0 goto vertical
+total = total + w
+grow = grow + t
+t = flags & 1
+autos = autos + t
+t = flags >> 1
+autos = autos + t
+goto advance
+vertical:
+if flags != 0 goto fallback
+flags = load64 parent Node_reqH
+if flags == 0 goto indefinite
+if t != 0 goto fallback
+t = load64 n Node_basis
+if t != 0 goto fallback
+goto advance
+indefinite:
+# A zero-percent basis resolves to content without a definite height.
+t = load64 n Node_basis
+if t == 9000 goto advance
+if t != 0 goto fallback
+advance:
+count = count + 1
+item = item + BrItem_size
+next:
+n = load64 n Node_next
+goto scan
+finish:
+if count == 0 goto fallback
+gap = load64 parent Node_columnGap
+gap = call lySize gap room 0
+if column != 0 goto columnGap
+t = count - 1
+t = t * gap
+total = total + t
+if total > room goto fallback
+goto ready
+columnGap:
+gap = load64 parent Node_rowGap
+t = load64 parent Node_reqH
+gap = call lySize gap t 0
+ready:
+store64 flow gap BrFlow_gap
+store64 line count BrFlex_count
+store64 line grow BrFlex_grow
+store64 line autos BrFlex_autos
+t = room - total
+store64 line t BrFlex_spare
+return 1
+fallback:
+return 0
+end
+
+# Divide remaining space by remaining weight, including the last pixel.
+# A total grow factor below one leaves residual space for justification.
+proc fxGrow line
+local count item grow spare n t weight share w limit
+count = load64 line BrFlex_count
+item = line + BrFlex_size
+grow = load64 line BrFlex_grow
+if grow == 0 goto done
+if grow >= 100 goto ready
+grow = 100
+ready:
+spare = load64 line BrFlex_spare
+scan:
+n = load64 item BrItem_node
+weight = load64 n Node_grow
+if weight == 0 goto next
+share = spare * weight
+share = share / grow
+grow = grow - weight
+spare = spare - share
+w = load64 item BrItem_width
+w = w + share
+limit = load64 n Node_maxW
+if limit == 0 goto save
+t = call lyInset n
+limit = limit + t
+if w > limit goto fallback
+save:
+store64 item w BrItem_width
+next:
+item = item + BrItem_size
+count = count - 1
+if count != 0 goto scan
+store64 line spare BrFlex_spare
+done:
+return 1
+fallback:
+return 0
+end
+
+# Offsets are relative to the packed positions, so all explicit gaps and
+# margins survive justification. The same function aligns a single item.
+proc fxOffset mode spare index count
+local t
+if mode == 0 goto zero
+if mode == 1 goto center
+if mode == 2 goto endAlign
+if mode == 4 goto around
+if mode == 5 goto evenly
+if count <= 1 goto zero
+count = count - 1
+goto distribute
+around:
+index = index * 2
+count = count * 2
+index = index + 1
+goto distribute
+evenly:
+index = index + 1
+count = count + 1
+distribute:
+t = spare * index
+t = t / count
+return t
+center:
+t = spare / 2
+return t
+endAlign:
+return spare
+zero:
+return 0
+end
+
+proc fxPosition flow parent line
+local item count index x column autos taken spare n t w left right flags mode dx
+item = line + BrFlex_size
+count = load64 line BrFlex_count
+index = 0
+x = load64 flow BrFlow_left
+column = load64 parent Node_direction
+autos = load64 line BrFlex_autos
+taken = 0
+spare = load64 line BrFlex_spare
+scan:
+n = load64 item BrItem_node
+w = load64 item BrItem_width
+t = load64 n Node_first
+if t == 0 goto position
+t = call lyInset n
+if w <= t goto fallback
+position:
+left = load64 n Node_ml
+right = load64 n Node_mr
+if column != 0 goto cross
+if autos != 0 goto margins
+mode = load64 parent Node_justify
+dx = call fxOffset mode spare index count
+goto save
+margins:
+flags = load64 n Node_flags
+t = flags & 1
+taken = taken + t
+dx = taken * spare
+dx = dx / autos
+t = flags >> 1
+t = t & 1
+taken = taken + t
+goto save
+cross:
+mode = load64 parent Node_items
+t = spare - w
+t = t - left
+t = t - right
+dx = call fxOffset mode t 0 1
+save:
+t = x + left
+t = t + dx
+store64 item t BrItem_x
+if column != 0 goto next
+x = x + left
+x = x + w
+x = x + right
+t = load64 flow BrFlow_gap
+x = x + t
+next:
+item = item + BrItem_size
+index = index + 1
+if index < count goto scan
+return 1
+fallback:
+return 0
+end
+
+# Lay each item out once. Temporarily blockify named inline items so that
+# the bounds of their inner text do not overwrite the flex border box.
+proc fxPlace flow parent line
+local doc item count column y bottom n kind x top w t
+item = line + BrFlex_size
+count = load64 line BrFlex_count
+column = load64 parent Node_direction
+doc = load64 flow BrFlow_doc
+y = load64 flow BrFlow_y
+bottom = y
+scan:
+n = load64 item BrItem_node
+x = load64 item BrItem_x
+w = load64 item BrItem_width
+top = load64 n Node_mt
+top = top + y
+t = call lyNext doc
+store64 item t BrItem_first
+kind = load64 n Node_display
+if kind != 1 goto block
+store64 n 2 Node_display
+block:
+t = call lyBlock doc n x top w 0
+store64 n kind Node_display
+store64 item t BrItem_draw
+t = load64 doc Doc_error
+if t != 0 goto done
+t = call lyNext doc
+store64 item t BrItem_stop
+t = load64 n Node_h
+top = top + t
+t = load64 n Node_mb
+top = top + t
+if top <= bottom goto advance
+bottom = top
+advance:
+if column == 0 goto next
+t = load64 flow BrFlow_gap
+y = top + t
+next:
+item = item + BrItem_size
+count = count - 1
+if count != 0 goto scan
+done:
+return bottom
+end
+
+# Move both halves of the retained geometry: descendant hit/scroll boxes
+# and the exact interval of paint records produced by this child.
+proc fxMoveNodes n dy
+local t
+t = load64 n Node_display
+if t == 0 goto done
+t = load64 n Node_y
+t = t + dy
+store64 n t Node_y
+n = load64 n Node_first
+scan:
+if n == 0 goto done
+call fxMoveNodes n dy
+n = load64 n Node_next
+goto scan
+done:
+return 0
+end
+
+proc fxMove item dy
+local p stop t
+if dy == 0 goto done
+t = load64 item BrItem_node
+call fxMoveNodes t dy
+p = load64 item BrItem_first
+stop = load64 item BrItem_stop
+scan:
+if p >= stop goto done
+t = load64 p Draw_y
+t = t + dy
+store64 p t Draw_y
+p = p + Draw_size
+goto scan
+done:
+return 0
+end
+
+proc fxAlign flow parent line bottom
+local item count index top h spare column mode n room t dy
+item = line + BrFlex_size
+count = load64 line BrFlex_count
+index = 0
+top = load64 flow BrFlow_y
+h = bottom - top
+t = load64 parent Node_reqH
+spare = t - h
+h = h + spare
+bottom = bottom + spare
+store64 flow bottom BrFlow_y
+column = load64 parent Node_direction
+scan:
+if column == 0 goto row
+mode = load64 parent Node_justify
+dy = call fxOffset mode spare index count
+goto move
+row:
+n = load64 item BrItem_node
+t = load64 n Node_mt
+room = h - t
+t = load64 n Node_mb
+room = room - t
+mode = load64 parent Node_items
+if mode != 0 goto offset
+t = load64 n Node_reqH
+if t != 0 goto next
+t = load64 item BrItem_draw
+call lyClose n t room
+goto next
+offset:
+t = load64 n Node_h
+room = room - t
+dy = call fxOffset mode room 0 1
+move:
+call fxMove item dy
+next:
+item = item + BrItem_size
+index = index + 1
+if index < count goto scan
+return 0
+end
+
+proc lyFlex flow parent
+local line t bottom
+line = flow + BrFlow_size
+t = call fxCollect flow parent line
+if t == 0 goto fallback
+t = call fxGrow line
+if t == 0 goto fallback
+t = call fxPosition flow parent line
+if t == 0 goto fallback
+bottom = call fxPlace flow parent line
+t = load64 flow BrFlow_doc
+t = load64 t Doc_error
+if t != 0 goto done
+call fxAlign flow parent line bottom
+done:
+return 1
+fallback:
+return 0
+end
