@@ -1,0 +1,337 @@
+import XpsWords
+
+def Plan_scDmaApart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a n b m : V) : R :=
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  lt a b (lt b (plus a n) no yes) (lt a (plus b m) no yes)
+
+def Plan_scDmaGrant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (ranges : V -> V -> V -> V -> V -> R)
+    (out grant epoch : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let field := fun (off : W64) (expect : V) (k : R) =>
+    read64 grant (lit off) (fun (v : V) => eq v expect k bad);
+  let base := fun (off lo hi : W64) (k : V -> R) =>
+    read64 grant (lit off) (fun (v : V) => lt v (lit lo) bad (lt (lit hi) v bad (k v)));
+  let addresses := base 0x28 0x100000 0x7fffb000 (fun (tables : V) =>
+    base 0x30 0x100000 0x7fd00000 (fun (pa : V) =>
+    base 0x38 0x1000 0x7fffffd00000 (fun (a : V) =>
+      let ready := ranges out grant tables pa a;
+      let iova := base 0x48 0x200000 0x3fc00000 (fun (d : V) =>
+        eq (band d (lit 0x1fffff)) z ready bad);
+      let bits := bor (bor (bor tables pa) a) out;
+      eq (band bits (lit 0xfff)) z (field 0x40 (lit 0x300000) iova) bad)));
+  field 0x0 (lit 0xa3) (field 0x8 epoch (field 0x10 (lit 0x71)
+    (field 0x18 (lit 0xe9de008cee690402) (field 0x20 (lit 0x12c89804f0efda) addresses))))
+
+def Plan_scDmaGrant_ranges (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (ranges : V -> V -> V -> V -> V -> R)
+    (out grant tables pa a : V) : R :=
+  let check := fun (x : V) (n : W64) (y : V) (m : W64) (k : R) =>
+    apart x (lit n) y (lit m) (fun (ok : V) => eq ok (lit 0x1) k (ret (lit 0x0)));
+  check tables 0x5000 pa 0x300000 (check out 0x5000 grant 0x50
+    (check out 0x5000 a 0x300000 (check grant 0x50 a 0x300000 (ret tables))))
+
+def Plan_scDmaLeaf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (page pa : V) : R :=
+  let addr := plus pa (shl page (lit 0xc));
+  let rd := ret (bor addr (lit 0x1));
+  let wr := ret (bor addr (lit 0x2));
+  let rw := ret (bor addr (lit 0x3));
+  let skip := ret (lit 0x0);
+  let images := lt page (lit 0x92) rd (lt page (lit 0xa0) skip (lt page (lit 0x300) rd skip));
+  let pool := lt page (lit 0x40) skip (lt page (lit 0x80) wr images);
+  let rings := lt page (lit 0x10) skip (lt page (lit 0x30) rd (lt page (lit 0x39) wr pool));
+  lt page (lit 0x2) rd (lt page (lit 0x3) rw (lt page (lit 0xd) rd rings))
+
+def Plan_scDma (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out bytes grant n epoch : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let start := fun (tables : V) => read64 grant (lit 0x30) (fun (pa : V) =>
+    read64 grant (lit 0x48) (fun (iova : V) => wipe out tables pa iova z));
+  let checked := authorize out grant epoch (fun (tables : V) => eq tables z bad (start tables));
+  let owner := eq (band grant (lit 0x7)) z (eq epoch z bad checked) bad;
+  let valid := fun (p : V) (high : W64) (k : R) =>
+    lt p (lit 0x1000) bad (lt (lit high) p bad k);
+  eq bytes (lit 0x5000) (eq n (lit 0x50)
+    (valid out 0x7fffffffb000 (valid grant 0x7fffffffffb0 owner)) bad) bad
+
+def Plan_scDma_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out tables pa iova off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus out off) z z
+    (lt next (lit 0x3000) (wipe out tables pa iova next) (fill out tables pa iova z))
+
+def Plan_scDma_fill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out tables pa iova page : V) : R :=
+  let slot := plus out (shl page (lit 0x3));
+  let next := plus page (lit 0x1);
+  leaf page pa (fun (entry : V) => write64 slot (lit 0x3000) entry
+    (lt next (lit 0x400) (fill out tables pa iova next) (link out tables iova)))
+
+def Plan_scDma_link (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out tables iova : V) : R :=
+  let pd := plus out (shr iova (lit 0x12));
+  let child := fun (off : W64) => bor (plus tables (lit off)) (lit 0x3);
+  write64 pd (lit 0x2000) (child 0x3000)
+    (write64 pd (lit 0x2008) (child 0x4000)
+    (write64 out (lit 0x1000) (child 0x2000)
+    (write64 out (lit 0x0) (child 0x1000) (ret tables))))
+
+# Compose the actual classifier into the fill step. For every comparison
+# interpretation faithful to 'below', it suffices to preserve P for just
+# the exact slot, target and permission in each half-open range. Even zero
+# entries need a CPU-only or padding witness. No unconstrained leaf oracle.
+def ScDmaNot (A : Prop) : Prop := A -> forall (Q : Prop), Q
+
+def ScDmaPolicy : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out tables pa iova page : V) (below : V -> Prop) (P : R -> Prop),
+  let low := fun (n : W64) => below (lit n);
+  let high := fun (n : W64) => ScDmaNot (low n);
+  let next := plus page (lit 0x1);
+  let tail := lt next (lit 0x400) (fill out tables pa iova next) (link out tables iova);
+  let put := fun (entry : V) => write64 (plus out (shl page (lit 0x3))) (lit 0x3000) entry tail;
+  let addr := plus pa (shl page (lit 0xc));
+  let rd := put (bor addr (lit 0x1));
+  let wr := put (bor addr (lit 0x2));
+  let rw := put (bor addr (lit 0x3));
+  let zero := put (lit 0x0);
+  let leaf := fun (i base : V) (k : V -> R) =>
+    Plan_scDmaLeaf V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 i base;
+  (forall (n : W64) (x y : R), (low n -> P x) -> (high n -> P y) -> P (lt page (lit n) x y)) ->
+  (low 0x2 -> P rd) ->
+  (high 0x2 -> low 0x3 -> P rw) ->
+  (high 0x3 -> low 0xd -> P rd) ->
+  (high 0xd -> low 0x10 -> P zero) ->
+  (high 0x10 -> low 0x30 -> P rd) ->
+  (high 0x30 -> low 0x39 -> P wr) ->
+  (high 0x39 -> low 0x40 -> P zero) ->
+  (high 0x40 -> low 0x80 -> P wr) ->
+  (high 0x80 -> low 0x92 -> P rd) ->
+  (high 0x92 -> low 0xa0 -> P zero) ->
+  (high 0xa0 -> low 0x300 -> P rd) ->
+  (high 0x300 -> P zero) ->
+  P (Plan_scDma_fill V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    authorize leaf wipe fill link out tables pa iova page)
+
+theorem scDmaPolicy : ScDmaPolicy :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out tables pa iova page : V) (below : V -> Prop) (P : R -> Prop) =>
+  let low := fun (n : W64) => below (lit n);
+  let high := fun (n : W64) => ScDmaNot (low n);
+  let next := plus page (lit 0x1);
+  let tail := lt next (lit 0x400) (fill out tables pa iova next) (link out tables iova);
+  let put := fun (entry : V) => write64 (plus out (shl page (lit 0x3))) (lit 0x3000) entry tail;
+  let addr := plus pa (shl page (lit 0xc));
+  let rd := put (bor addr (lit 0x1));
+  let wr := put (bor addr (lit 0x2));
+  let rw := put (bor addr (lit 0x3));
+  let zero := put (lit 0x0);
+  let test := fun (n : W64) => lt page (lit n);
+  let fw := test 0x300 rd zero;
+  let gap := test 0xa0 zero fw;
+  let stage := test 0x92 rd gap;
+  let rx := test 0x80 wr stage;
+  let spare := test 0x40 zero rx;
+  let status := test 0x39 wr spare;
+  let free := test 0x30 rd status;
+  let cpu := test 0x10 zero free;
+  let cmd := test 0xd rd cpu;
+  let info := test 0x3 rw cmd;
+  fun (split : forall (n : W64) (x y : R), (low n -> P x) -> (high n -> P y) -> P (test n x y))
+    (ctx : low 0x2 -> P rd)
+    (shared : high 0x2 -> low 0x3 -> P rw)
+    (command : high 0x3 -> low 0xd -> P rd)
+    (private : high 0xd -> low 0x10 -> P zero)
+    (rbd : high 0x10 -> low 0x30 -> P rd)
+    (completion : high 0x30 -> low 0x39 -> P wr)
+    (unused : high 0x39 -> low 0x40 -> P zero)
+    (pool : high 0x40 -> low 0x80 -> P wr)
+    (iml : high 0x80 -> low 0x92 -> P rd)
+    (reserved : high 0x92 -> low 0xa0 -> P zero)
+    (images : high 0xa0 -> low 0x300 -> P rd)
+    (padding : high 0x300 -> P zero) =>
+  let pFw := fun (a : high 0xa0) => split 0x300 rd zero (images a) padding;
+  let pGap := fun (a : high 0x92) => split 0xa0 zero fw (reserved a) pFw;
+  let pStage := fun (a : high 0x80) => split 0x92 rd gap (iml a) pGap;
+  let pRx := fun (a : high 0x40) => split 0x80 wr stage (pool a) pStage;
+  let pSpare := fun (a : high 0x39) => split 0x40 zero rx (unused a) pRx;
+  let pStatus := fun (a : high 0x30) => split 0x39 wr spare (completion a) pSpare;
+  let pFree := fun (a : high 0x10) => split 0x30 rd status (rbd a) pStatus;
+  let pCpu := fun (a : high 0xd) => split 0x10 zero free (private a) pFree;
+  let pCmd := fun (a : high 0x3) => split 0xd rd cpu (command a) pCpu;
+  let pInfo := fun (a : high 0x2) => split 0x3 rw cmd (shared a) pCmd;
+  split 0x2 rd info ctx pInfo
+
+# Under both strict overlap inequalities, the PA check must reject, no
+# matter which interval starts first. Instantiate the actual apart plan
+# inside the grant cut, so shortening either checked extent is observable.
+def ScDmaNoAlias : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ranges : V -> V -> V -> V -> V -> R)
+    (out grant tables pa a : V) (P : R -> Prop),
+  let apart := fun (x n y m : V) (k : V -> R) =>
+    Plan_scDmaApart V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 x n y m;
+  (forall (x y : R), P x -> P y -> P (lt tables pa x y)) ->
+  (forall (x y : R), P x -> P (lt pa (plus tables (lit 0x5000)) x y)) ->
+  (forall (x y : R), P x -> P (lt tables (plus pa (lit 0x300000)) x y)) ->
+  (forall (x y : R), P y -> P (eq (lit 0x0) (lit 0x1) x y)) ->
+  P (ret (lit 0x0)) ->
+  P (Plan_scDmaGrant_ranges V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart ranges out grant tables pa a)
+
+theorem scDmaNoAlias : ScDmaNoAlias :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ranges : V -> V -> V -> V -> V -> R)
+    (out grant tables pa a : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let left := lt pa (plus tables (lit 0x5000));
+  let right := lt tables (plus pa (lit 0x300000));
+  let cpu := fun (x : V) (n : W64) (y : V) (m : W64) (k : R) =>
+    Plan_scDmaApart V R lit (fun (ok : V) => eq ok one k bad) eq lt
+      plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 x (lit n) y (lit m);
+  let rest := cpu out 0x5000 grant 0x50
+    (cpu out 0x5000 a 0x300000 (cpu grant 0x50 a 0x300000 (ret tables)));
+  let fail := eq z one rest bad;
+  let pass := eq one one rest bad;
+  fun (order : forall (x y : R), P x -> P y -> P (lt tables pa x y))
+      (l : forall (x y : R), P x -> P (left x y))
+      (r : forall (x y : R), P x -> P (right x y))
+      (refuse : forall (x y : R), P y -> P (eq z one x y))
+      (deny : P bad) =>
+    let no := refuse rest bad deny;
+    order (left fail pass) (right fail pass) (l fail pass no) (r fail pass no)
+
+# Only the four named parent-to-child links may be added. No permission
+# to write any other slot, use a large page, or return any other address.
+def ScDmaPreserve (R : Type1) (P : R -> Prop) (op : R -> R) : Prop :=
+  forall (k : R), P k -> P (op k)
+
+def ScDmaLinks : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out tables iova : V) (P : R -> Prop),
+  let ok := ScDmaPreserve R P;
+  let pd := plus out (shr iova (lit 0x12));
+  ok (write64 pd (lit 0x2000) (bor (plus tables (lit 0x3000)) (lit 0x3))) ->
+  ok (write64 pd (lit 0x2008) (bor (plus tables (lit 0x4000)) (lit 0x3))) ->
+  ok (write64 out (lit 0x1000) (bor (plus tables (lit 0x2000)) (lit 0x3))) ->
+  ok (write64 out (lit 0x0) (bor (plus tables (lit 0x1000)) (lit 0x3))) ->
+  P (ret tables) ->
+  P (Plan_scDma_link V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    authorize leaf wipe fill link out tables iova)
+
+theorem scDmaLinks : ScDmaLinks :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (authorize : V -> V -> V -> (V -> R) -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (wipe fill : V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> R)
+    (out tables iova : V) (P : R -> Prop) =>
+  let ok := ScDmaPreserve R P;
+  let pd := plus out (shr iova (lit 0x12));
+  let first := write64 pd (lit 0x2000) (bor (plus tables (lit 0x3000)) (lit 0x3));
+  let second := write64 pd (lit 0x2008) (bor (plus tables (lit 0x4000)) (lit 0x3));
+  let directory := write64 out (lit 0x1000) (bor (plus tables (lit 0x2000)) (lit 0x3));
+  let top := write64 out (lit 0x0) (bor (plus tables (lit 0x1000)) (lit 0x3));
+  let done := ret tables;
+  let a := top done;
+  let b := directory a;
+  fun (pt0 : ok first) (pt1 : ok second) (lower : ok directory) (upper : ok top) (end : P done) =>
+    pt0 (second b) (pt1 b (lower a (upper done end)))

@@ -1,0 +1,164 @@
+import WlanDmaPlan
+system implements XpsIo
+# Intel VT-d rev 4.1, second-level translation (AW=2, 48-bit adjusted
+# width, 4 KiB pages). NOT a root/context/PASID table or an installer.
+# All helpers are internal. Nonempty, nonwrapping half-open intervals.
+proc scDmaApart a n b m
+local limit
+if a < b goto first
+limit = b + m
+if a < limit goto bad
+return 1
+first:
+limit = a + n
+if b < limit goto bad
+return 1
+bad:
+return 0
+end
+
+# Require the exact XPS 0000:00:14.3 dmar2 snapshot (sysfs intel-iommu
+# version 7:1, cap, ecap). CAP.SAGAW=4, MGAW=42, ZLR=1. ECAP.SLTS=1.
+# Fail closed without ZLR rather than add read access on write-only pages.
+# Fit both contiguous PA grants in [1 MiB, 2 GiB), independent of IOVA.
+proc scDmaGrant out grant epoch
+local v tables pa a iova
+v = load64 grant
+if v != 0xa3 goto bad
+v = load64 grant 8
+if v != epoch goto bad
+v = load64 grant 16
+if v != 0x71 goto bad
+v = load64 grant 24
+if v != 0xe9de008cee690402 goto bad
+v = load64 grant 32
+if v != 0x12c89804f0efda goto bad
+tables = load64 grant 40
+if tables < 0x100000 goto bad
+if 0x7fffb000 < tables goto bad
+pa = load64 grant 48
+if pa < 0x100000 goto bad
+if 0x7fd00000 < pa goto bad
+a = load64 grant 56
+if a < 4096 goto bad
+if 0x7fffffd00000 < a goto bad
+v = tables | pa
+v = v | a
+v = v | out
+v = v & 4095
+if v != 0 goto bad
+v = load64 grant 64
+if v != 0x300000 goto bad
+iova = load64 grant 72
+if iova < 0x200000 goto bad
+if 0x3fc00000 < iova goto bad
+v = iova & 0x1fffff
+if v != 0 goto bad
+# cut ranges out grant tables pa a
+ranges:
+v = call scDmaApart tables 0x5000 pa 0x300000
+if v != 1 goto bad
+v = call scDmaApart out 0x5000 grant 80
+if v != 1 goto bad
+v = call scDmaApart out 0x5000 a 0x300000
+if v != 1 goto bad
+v = call scDmaApart grant 80 a 0x300000
+if v != 1 goto bad
+return tables
+bad:
+return 0
+end
+
+# SC private scPrepare layout. See Linux v7.3.6 iwlwifi/pcie/ctxt-info-v2.c
+# iwl_pcie_ctxt_info_v2_alloc for the context fields, not the grant policy.
+# Index in 4 KiB pages. Leave CPU-only holes and all padding completely zero.
+proc scDmaLeaf page pa
+local entry
+entry = page << 12
+entry = pa + entry
+if page < 2 goto read
+if page < 3 goto shared
+if page < 13 goto read
+if page < 16 goto deny
+if page < 48 goto read
+if page < 57 goto write
+if page < 64 goto deny
+if page < 128 goto write
+if page < 146 goto read
+if page < 160 goto deny
+if page < 768 goto read
+deny:
+return 0
+# Context, scratch, commands, free RBDs, IML, PNVM and firmware slots.
+read:
+entry = entry | 1
+return entry
+# Completion/status and RX pool.
+write:
+entry = entry | 2
+return entry
+# Only the peripheral info / queue index page is bidirectional.
+shared:
+entry = entry | 3
+return entry
+end
+
+# Public scDma. out: five fresh, unpublished pages. Immutable trusted grant:
+# ten u64s RID, nonzero owner epoch, VER, CAP, ECAP, tables PA, arena PA,
+# arena CPU address, arena size, IOVA. Caller certifies matching device and
+# scPrepare arena/IOVA, exclusive contiguous RAM backing, no aliases or other
+# device access, quiescence, binding, visibility and invalidations. Never use
+# live tables. No hardware access. Return SL-PML4 PA or zero with no writes.
+proc scDma out bytes grant n epoch
+local tables pa iova off ptr page entry
+if bytes != 0x5000 goto bad
+if n != 80 goto bad
+if out < 4096 goto bad
+if 0x7fffffffb000 < out goto bad
+if grant < 4096 goto bad
+if 0x7fffffffffb0 < grant goto bad
+off = grant & 7
+if off != 0 goto bad
+if epoch == 0 goto bad
+tables = call scDmaGrant out grant epoch
+if tables == 0 goto bad
+pa = load64 grant 48
+iova = load64 grant 72
+off = 0
+# cut wipe out tables pa iova off
+wipe:
+ptr = out + off
+store64 ptr 0
+off = off + 8
+if off < 0x3000 goto wipe
+page = 0
+# cut fill out tables pa iova page
+fill:
+entry = call scDmaLeaf page pa
+off = page << 3
+ptr = out + off
+store64 ptr entry 12288
+page = page + 1
+if page < 1024 goto fill
+# cut link out tables iova
+link:
+# Both PTs fit in PD[1..511]. 2 MiB alignment makes iova >> 18 the
+# byte offset of the first PDE. PDPT[0] and PML4[0] are the only parents.
+off = iova >> 18
+ptr = out + off
+entry = tables + 0x3000
+entry = entry | 3
+store64 ptr entry 8192
+entry = tables + 0x4000
+entry = entry | 3
+store64 ptr entry 8200
+entry = tables + 0x2000
+entry = entry | 3
+store64 out entry 4096
+entry = tables + 0x1000
+entry = entry | 3
+store64 out entry
+return tables
+bad:
+return 0
+end
