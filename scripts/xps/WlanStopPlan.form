@@ -1,0 +1,375 @@
+import XpsWords
+
+def Plan_scStopOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a epoch rights : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let s := plus a (lit 0xd800);
+  let put := write64 s;
+  let start := put (lit 0x28) epoch (put (lit 0x20) z (put (lit 0x18) one
+    (put (lit 0x8) z (put z (lit 0x24) (put (lit 0x10) one (ret one))))));
+  let fresh := read64 s (lit 0x28) (fun (v : V) => eq v z start no);
+  let halted := read64 a (lit 0xd000) (fun (v : V) => eq v z fresh no);
+  let current := read64 a (lit 0xd008) (fun (v : V) => eq epoch v halted no);
+  eq a z no (eq epoch z no (eq rights (lit 0x7f) current no))
+
+def Plan_scStopStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (a epoch rights event csr value : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let s := plus a (lit 0xd800);
+  let stop := write64 s (lit 0x10) z no;
+  let echoed := read64 s (lit 0x10) (fun (v : V) => eq event v (reply s event value) stop);
+  let tagged := eq csr (lit 0x24) echoed stop;
+  let halted := read64 a (lit 0xd000) (fun (v : V) => eq v z tagged stop);
+  let allowed := eq rights (lit 0x7f) halted stop;
+  let owner := read64 s (lit 0x28) (fun (v : V) => eq epoch v allowed no);
+  let current := read64 a (lit 0xd008) (fun (v : V) => eq epoch v owner no);
+  eq a z no (eq epoch z no current)
+
+def Plan_scStopStep_reply (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s event value : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let four := lit 0x4;
+  let put := write64 s;
+  let action := fun (id : V) => put (lit 0x10) id (ret id);
+  let stop := action z;
+  let begin := put (lit 0x20) (lit 0xa) (put (lit 0x18) two (put (lit 0x8) z (action one)));
+  let settle := put (lit 0x18) (lit 0x5) (put (lit 0x8) (lit 0x2710) (action three));
+  let done := put (lit 0x8) z (action four);
+  read64 s (lit 0x18) (fun (stage : V) => read64 s (lit 0x20) (fun (left : V) =>
+    let write := eq stage one begin (eq stage four settle (eq stage (lit 0x6) done stop));
+    let ack := eq event three (wait s stage left value) (eq event two write stop);
+    let echo := read64 s (lit 0x8) (fun (v : V) => eq value v ack stop);
+    eq event one (sample s stage left value) echo))
+
+def Plan_scStopStep_wait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s stage left value : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  let read := put (lit 0x8) z (put (lit 0x10) one (ret one));
+  let again := eq value (lit 0xa) (eq left z stop read) stop;
+  let reset := put (lit 0x18) (lit 0x4) read;
+  let clear := put (lit 0x18) (lit 0x6) read;
+  let advance := eq stage (lit 0x3) reset (eq stage (lit 0x5) clear stop);
+  eq stage (lit 0x2) again (eq value (lit 0x2710) advance stop)
+
+def Plan_scStopStep_sample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s stage left value : V) : R :=
+  let z := lit 0x0;
+  let stop := write64 s (lit 0x10) z (ret z);
+  let request := eq (band value (lit 0xa00000c0)) (lit 0x20000040) (poll s left value) stop;
+  let route := eq stage (lit 0x2) (lt (lit 0xa) left stop request) (rmw s stage value);
+  let pattern := band value (lit 0xfffffff0);
+  lt (lit 0xfffffffe) value stop (eq pattern (lit 0xa5a5a5a0) stop
+    (eq pattern (lit 0x5a5a5a50) stop route))
+
+def Plan_scStopStep_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s left value : V) : R :=
+  let z := lit 0x0;
+  let three := lit 0x3;
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  let delay := fun (us : V) => put (lit 0x8) us (put (lit 0x10) three (ret three));
+  let miss := put (lit 0x20) (sat left (lit 0x1)) (delay (lit 0xa));
+  let hit := put (lit 0x20) z (put (lit 0x18) three (delay (lit 0x2710)));
+  eq left z stop (eq (band value (lit 0x10000000)) z miss hit)
+
+def Plan_scStopStep_rmw (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s stage value : V) : R :=
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let stop := write64 s (lit 0x10) z (ret z);
+  let issue := fun (word : V) => write64 s (lit 0x8) word (write64 s (lit 0x10) two (ret two));
+  let flags := band value (lit 0xb00000c0);
+  let request := eq flags (lit 0x40) (issue (bor value (lit 0x20000000))) stop;
+  let reset := eq flags (lit 0x30000040) (issue (bor value (lit 0x80000000))) stop;
+  let clear := eq (band value (lit 0xb0000080)) z (issue (band value (lit 0xffffffbf))) stop;
+  eq stage (lit 0x1) request (eq stage (lit 0x4) reset (eq stage (lit 0x6) clear stop))
+
+# Continuation rules. A branch must establish the invariant for either
+# possible result. A read can produce any value seen at that address.
+def ScStopBranch (V R : Type1) (eq : V -> V -> R -> R -> R)
+    (same diff : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (x y : V) (yes no : R), (same x y -> P yes) -> (diff x y -> P no) -> P (eq x y yes no)
+
+def ScStopRead (V R : Type1) (read : V -> V -> (V -> R) -> R)
+    (seen : V -> V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (p off : V) (k : V -> R), (forall (v : V), seen p off v -> P (k v)) -> P (read p off k)
+
+# A completion can reach the decoder only for a halted boot with both
+# nonzero epoch matches, all seven attestations and the pending action.
+def ScStopOwner : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (a epoch rights event csr value : V)
+    (same diff : V -> V -> Prop) (seen : V -> V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let s := plus a (lit 0xd800);
+  ScStopBranch V R eq same diff P -> ScStopRead V R read64 seen P ->
+  P (ret z) -> P (write64 s (lit 0x10) z (ret z)) ->
+  (forall (owner token phase action : V), diff epoch z ->
+    seen a (lit 0xd008) owner -> same epoch owner -> seen s (lit 0x28) token -> same epoch token ->
+    same rights (lit 0x7f) -> seen a (lit 0xd000) phase -> same phase z -> same csr (lit 0x24) ->
+    seen s (lit 0x10) action -> same event action -> P (reply s event value)) ->
+  P (Plan_scStopStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply wait sample poll rmw a epoch rights event csr value)
+
+theorem scStopOwner : ScStopOwner :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (a epoch rights event csr value : V)
+    (same diff : V -> V -> Prop) (seen : V -> V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let s := plus a (lit 0xd800);
+  let boot := lit 0xd008;
+  let lease := lit 0x28;
+  let mask := lit 0x7f;
+  let ctrl := lit 0xd000;
+  let gp := lit 0x24;
+  let key := lit 0x10;
+  let no := ret z;
+  let stop := write64 s key z no;
+  let run := reply s event value;
+  let echo := fun (v : V) => eq event v run stop;
+  let tagged := eq csr gp (read64 s key echo) stop;
+  let closed := fun (v : V) => eq v z tagged stop;
+  let allowed := eq rights mask (read64 a ctrl closed) stop;
+  let match := fun (v : V) => eq epoch v allowed no;
+  let active := fun (v : V) => eq epoch v (read64 s lease match) no;
+  fun (test : ScStopBranch V R eq same diff P) (load : ScStopRead V R read64 seen P)
+      (stale : P no) (fault : P stop)
+      (admit : forall (owner token phase action : V), diff epoch z ->
+        seen a boot owner -> same epoch owner -> seen s lease token -> same epoch token ->
+        same rights mask -> seen a ctrl phase -> same phase z -> same csr gp ->
+        seen s key action -> same event action -> P run) =>
+    test a z no (eq epoch z no (read64 a boot active)) (fun (h : same a z) => stale)
+      (fun (p : diff a z) => test epoch z no (read64 a boot active) (fun (h : same epoch z) => stale)
+        (fun (live : diff epoch z) => load a boot active (fun (o : V) (ho : seen a boot o) =>
+          test epoch o (read64 s lease match) no (fun (current : same epoch o) =>
+            load s lease match (fun (t : V) (ht : seen s lease t) =>
+              test epoch t allowed no (fun (held : same epoch t) =>
+                test rights mask (read64 a ctrl closed) stop (fun (ok : same rights mask) =>
+                  load a ctrl closed (fun (b : V) (hb : seen a ctrl b) =>
+                    test b z tagged stop (fun (halt : same b z) =>
+                      test csr gp (read64 s key echo) stop (fun (tag : same csr gp) =>
+                        load s key echo (fun (id : V) (hi : seen s key id) =>
+                          test event id run stop (admit o t b id live ho current ht held ok hb halt tag hi)
+                            (fun (h : diff event id) => fault))) (fun (h : diff csr gp) => fault))
+                      (fun (h : diff b z) => fault))) (fun (h : diff rights mask) => fault))
+                (fun (h : diff epoch t) => stale))) (fun (h : diff epoch o) => stale))))
+
+# Exhaustion stops. Only a credited status observation can request the
+# long wait. A missing status consumes exactly one sample before retry.
+def ScStopCredit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s left value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let status := band value (lit 0x10000000);
+  let delay := fun (us : V) => write64 s (lit 0x8) us (write64 s (lit 0x10) (lit 0x3) (ret (lit 0x3)));
+  ScStopBranch V R eq same diff P -> P (write64 s (lit 0x10) z (ret z)) ->
+  (diff left z -> same status z -> P (write64 s (lit 0x20) (sat left (lit 0x1)) (delay (lit 0xa)))) ->
+  (diff left z -> diff status z -> P (write64 s (lit 0x20) z
+    (write64 s (lit 0x18) (lit 0x3) (delay (lit 0x2710))))) ->
+  P (Plan_scStopStep_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply wait sample poll rmw s left value)
+
+theorem scStopCredit : ScStopCredit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s left value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let status := band value (lit 0x10000000);
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  let delay := fun (us : V) => put (lit 0x8) us (put (lit 0x10) (lit 0x3) (ret (lit 0x3)));
+  let retry := put (lit 0x20) (sat left (lit 0x1)) (delay (lit 0xa));
+  let settle := put (lit 0x20) z (put (lit 0x18) (lit 0x3) (delay (lit 0x2710)));
+  fun (test : ScStopBranch V R eq same diff P) (fault : P stop)
+      (miss : diff left z -> same status z -> P retry)
+      (hit : diff left z -> diff status z -> P settle) =>
+    test left z stop (eq status z retry settle) (fun (empty : same left z) => fault)
+      (fun (room : diff left z) => test status z retry settle (miss room) (hit room))
+
+# A short delay can only retry a nonempty poll. Each subsequent RMW
+# needs its own preceding stage and acknowledgement of a long delay.
+def ScStopWait : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s stage left value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let read := write64 s (lit 0x8) z (write64 s (lit 0x10) one (ret one));
+  let settled := same value (lit 0x2710);
+  ScStopBranch V R eq same diff P -> P (write64 s (lit 0x10) z (ret z)) ->
+  (same stage (lit 0x2) -> same value (lit 0xa) -> diff left z -> P read) ->
+  (same stage (lit 0x3) -> settled -> P (write64 s (lit 0x18) (lit 0x4) read)) ->
+  (same stage (lit 0x5) -> settled -> P (write64 s (lit 0x18) (lit 0x6) read)) ->
+  P (Plan_scStopStep_wait V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply wait sample poll rmw s stage left value)
+
+theorem scStopWait : ScStopWait :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s stage left value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let five := lit 0x5;
+  let short := lit 0xa;
+  let long := lit 0x2710;
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  let read := put (lit 0x8) z (put (lit 0x10) one (ret one));
+  let reset := put (lit 0x18) (lit 0x4) read;
+  let clear := put (lit 0x18) (lit 0x6) read;
+  let late := eq stage five clear stop;
+  let advance := eq stage three reset late;
+  let room := eq left z stop read;
+  fun (test : ScStopBranch V R eq same diff P) (fault : P stop)
+      (retry : same stage two -> same value short -> diff left z -> P read)
+      (drained : same stage three -> same value long -> P reset)
+      (cleared : same stage five -> same value long -> P clear) =>
+    test stage two (eq value short room stop) (eq value long advance stop)
+      (fun (early : same stage two) => test value short room stop (fun (ok : same value short) =>
+        test left z stop read (fun (h : same left z) => fault) (retry early ok))
+        (fun (h : diff value short) => fault))
+      (fun (later : diff stage two) => test value long advance stop (fun (ok : same value long) =>
+        test stage three reset late (fun (h : same stage three) => drained h ok)
+          (fun (other : diff stage three) => test stage five clear stop
+            (fun (h : same stage five) => cleared h ok) (fun (h : diff stage five) => fault)))
+        (fun (h : diff value long) => fault))
+
+# Only the reset stage with a fresh, still-disabled sample may request
+# SW_RESET. The other paths may only set DISABLE_REQ or clear MAC_INIT.
+def ScStopRmw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s stage value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let flags := band value (lit 0xb00000c0);
+  let write := fun (word : V) => write64 s (lit 0x8) word (write64 s (lit 0x10) two (ret two));
+  ScStopBranch V R eq same diff P -> P (write64 s (lit 0x10) z (ret z)) ->
+  (same stage (lit 0x1) -> same flags (lit 0x40) -> P (write (bor value (lit 0x20000000)))) ->
+  (same stage (lit 0x4) -> same flags (lit 0x30000040) -> P (write (bor value (lit 0x80000000)))) ->
+  (same stage (lit 0x6) -> same (band value (lit 0xb0000080)) z -> P (write (band value (lit 0xffffffbf)))) ->
+  P (Plan_scStopStep_rmw V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply wait sample poll rmw s stage value)
+
+theorem scStopRmw : ScStopRmw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> R) (wait sample : V -> V -> V -> V -> R)
+    (poll rmw : V -> V -> V -> R) (s stage value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let four := lit 0x4;
+  let six := lit 0x6;
+  let flags := band value (lit 0xb00000c0);
+  let initial := lit 0x40;
+  let disabled := lit 0x30000040;
+  let stale := band value (lit 0xb0000080);
+  let stop := write64 s (lit 0x10) z (ret z);
+  let write := fun (word : V) => write64 s (lit 0x8) word (write64 s (lit 0x10) two (ret two));
+  let request := write (bor value (lit 0x20000000));
+  let reset := write (bor value (lit 0x80000000));
+  let clear := write (band value (lit 0xffffffbf));
+  let last := eq stage six (eq stale z clear stop) stop;
+  let next := eq stage four (eq flags disabled reset stop) last;
+  fun (test : ScStopBranch V R eq same diff P) (fault : P stop)
+      (start : same stage one -> same flags initial -> P request)
+      (drained : same stage four -> same flags disabled -> P reset)
+      (idle : same stage six -> same stale z -> P clear) =>
+    test stage one (eq flags initial request stop) next (fun (h : same stage one) =>
+      test flags initial request stop (start h) (fun (v : diff flags initial) => fault))
+      (fun (later : diff stage one) => test stage four (eq flags disabled reset stop) last
+        (fun (h : same stage four) => test flags disabled reset stop (drained h)
+          (fun (v : diff flags disabled) => fault))
+        (fun (other : diff stage four) => test stage six (eq stale z clear stop) stop
+          (fun (h : same stage six) => test stale z clear stop (idle h) (fun (v : diff stale z) => fault))
+          (fun (h : diff stage six) => fault)))

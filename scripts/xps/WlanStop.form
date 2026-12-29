@@ -1,0 +1,170 @@
+import WlanStopPlan
+system implements XpsIo
+# SC/WH, Linux v7.3.6 drivers/net/wireless/intel/iwlwifi. cfg/sc.c
+# iwl_sc_mac_cfg, iwl-config.h: gen2 and >= BZ. Only the normal APM part
+# of pcie/gen1_2/trans-gen2.c _iwl_trans_pcie_gen2_stop_device:
+# iwl_pcie_gen2_apm_stop(false), including trans.c iwl_pcie_apm_stop_master
+# and iwl_trans_pcie_sw_reset(false). No direct I/O. Not the second reset,
+# ownership retake, MSI-X restoration, interrupt re-ACK or RF-kill rearm.
+# Nothing here unmaps, frees or authorizes reusing DMA memory. On success
+# OR failure quarantine it until independent quiescence and revocation
+# (including invalidations) are confirmed externally. No restart here.
+#
+# a is the private intact scPrepare arena, after scHalt. Serialize all
+# calls and each issued operation. At a+0xd800, initially zero CPU-only
+# u64[6]: CSR, operand, action, stage, poll samples left, nonreused epoch.
+# Reattest the external stop prefix on EVERY call: 1 exclusive D0 owner,
+# accessible CSR, 2 firmware reset handshake requested, 4 ACK received
+# (_iwl_trans_pcie_fw_reset_handshake), 8 interrupts and ICT disabled,
+# 16 IRQs and NAPI synchronized, 32 TX stopped, 64 RX stopped. No CPU
+# submissions, competing writers or other users through completion.
+# Return 1 read32, 2 write32, 3 delay in us, 4 APM transcript complete
+# only, 0 no request. Consume each fresh action 1..3 once, in order.
+proc scStopOpen a epoch rights
+local s v
+if a == 0 goto bad
+if epoch == 0 goto bad
+if rights != 127 goto bad
+v = load64 a 0xd008
+if epoch != v goto bad
+v = load64 a 0xd000
+if v != 0 goto bad
+s = a + 0xd800
+v = load64 s 40
+if v != 0 goto bad
+store64 s epoch 40
+store64 s 0 32
+store64 s 1 24
+store64 s 0 8
+store64 s 0x24
+store64 s 1 16
+return 1
+bad:
+return 0
+end
+
+# Supply the completed action and CSR_GP_CNTRL offset (also the delay
+# tag), plus a fresh read or exact write/delay operand echoed on success.
+# The adapter certifies ordering, barriers, stable locked RMW and actual
+# waits (10000 requests usleep_range(10000,20000)). Report a failed
+# access, revocation or missed deadline with event 0. Ignore stale epochs
+# without writing. Active faults latch refusal, never proceed to reset on
+# poll exhaustion, even though Linux only warns. No wall-clock guarantee.
+proc scStopStep a epoch rights event csr value
+local s v stage left word
+if a == 0 goto bad
+if epoch == 0 goto bad
+v = load64 a 0xd008
+if epoch != v goto bad
+s = a + 0xd800
+v = load64 s 40
+if epoch != v goto bad
+if rights != 127 goto stop
+v = load64 a 0xd000
+if v != 0 goto stop
+if csr != 0x24 goto stop
+v = load64 s 16
+if event != v goto stop
+# cut reply s event value
+reply:
+stage = load64 s 24
+left = load64 s 32
+if event == 1 goto sample
+v = load64 s 8
+if value != v goto stop
+if event == 3 goto wait
+if event != 2 goto stop
+# Only the first write starts the 100 us master-disable poll.
+if stage == 1 goto begin
+if stage == 4 goto settle
+if stage != 6 goto stop
+store64 s 0 8
+store64 s 4 16
+return 4
+begin:
+store64 s 10 32
+store64 s 2 24
+goto read
+settle:
+store64 s 5 24
+store64 s 10000 8
+store64 s 3 16
+return 3
+# cut wait s stage left value
+wait:
+if stage == 2 goto retry
+if value != 10000 goto stop
+if stage == 3 goto reset
+if stage != 5 goto stop
+store64 s 6 24
+goto read
+reset:
+store64 s 4 24
+goto read
+retry:
+if value != 10 goto stop
+if left == 0 goto stop
+read:
+store64 s 0 8
+store64 s 1 16
+return 1
+# cut sample s stage left value
+sample:
+# Width, all ones and iwl-trans.h iwl_trans_is_hw_error_value families.
+if 0xfffffffe < value goto stop
+v = value & 0xfffffff0
+if v == 0xa5a5a5a0 goto stop
+if v == 0x5a5a5a50 goto stop
+if stage != 2 goto rmw
+if 10 < left goto stop
+# Require MAC_INIT and retained DISABLE_REQ, no ROM_START or SW_RESET.
+v = value & 0xa00000c0
+if v != 0x20000040 goto stop
+# cut poll s left value
+poll:
+# iwl-io.h iwl_poll_bits: test DISABLE_STATUS, not our own request.
+# Policy: ten samples, 10 us after every miss including the last.
+if left == 0 goto stop
+v = value & 0x10000000
+if v == 0 goto miss
+store64 s 0 32
+store64 s 3 24
+store64 s 10000 8
+store64 s 3 16
+return 3
+miss:
+left = left - 1
+store64 s left 32
+store64 s 10 8
+store64 s 3 16
+return 3
+# cut rmw s stage value
+rmw:
+# iwl-csr.h BZ bits, iwl-io.h iwl_set_bit/iwl_clear_bit. Conservative
+# admission: never replay ROM_START or SW_RESET. Require an initially
+# clear stop pair, BOTH bits still high after the first long delay and
+# both low after reset. Preserve RF-kill state and all unrelated bits.
+v = value & 0xb00000c0
+if stage == 1 goto request
+if stage == 4 goto disable
+if stage != 6 goto stop
+v = value & 0xb0000080
+if v != 0 goto stop
+word = value & 0xffffffbf
+goto issue
+request:
+if v != 0x40 goto stop
+word = value | 0x20000000
+goto issue
+disable:
+if v != 0x30000040 goto stop
+word = value | 0x80000000
+issue:
+store64 s word 8
+store64 s 2 16
+return 2
+stop:
+store64 s 0 16
+bad:
+return 0
+end
