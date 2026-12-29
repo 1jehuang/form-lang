@@ -1,0 +1,77 @@
+import WlanOffPlan
+system implements XpsIo
+# SC/WH APM stop only, Linux v7.3.6 iwlwifi/iwl-csr.h and pcie/gen1_2/
+# trans.c, trans-gen2.c. Consume exactly one outstanding scStopOpen/Step
+# GP action during scClose serial 3. Reattest all seven WlanStop rights.
+# Serialize all calls. Require a nonreused epoch, intact private arena
+# and command (including all preserved RMW bits), no CPU/DMA aliases or
+# concurrent submissions. Caller holds exclusive D0 and the NIC lock,
+# keeping each RMW stable from sample through write. The backed UC BAR0
+# must provide ordered little-endian dwords. Barriers, posted-write
+# confirmation before acting on the return, fault containment and actual
+# deadlines are external, not proved by I/O.
+# For action 3 wait externally then call scStopStep directly. A rejected
+# preflight returns 0 without consuming the request. Actual samples go to
+# scStopStep including errors, preserving its fault latch. Quarantine on
+# any failure, never retry. Even 4 does not imply physical DMA quiescence
+# or permission to reuse memory.
+proc scOff a epoch rights bar bytes action
+local v s stage left value
+if rights != 127 goto bad
+v = call scHeld a epoch bar bytes 3
+if v != 1 goto bad
+s = a + 0xd800
+v = load64 s 40
+if v != epoch goto bad
+v = load64 s 16
+if v != action goto bad
+v = load64 s
+if v != 0x24 goto bad
+stage = load64 s 24
+left = load64 s 32
+value = load64 s 8
+# cut request a epoch rights bar action stage left value
+request:
+if action == 1 goto read
+if action != 2 goto bad
+if left != 0 goto bad
+if 0xffffffff < value goto bad
+# cut emit a epoch rights bar stage value
+emit:
+# SW_RESET, DISABLE_REQ, DISABLE_STATUS, ROM_START and MAC_INIT after
+# WlanStop's three RMWs. Only the final clear admits a zero operand.
+v = value & 0xb00000c0
+if stage == 1 goto disable
+if stage == 4 goto reset
+if stage != 6 goto bad
+if v != 0 goto bad
+goto issue
+disable:
+if v != 0x20000040 goto bad
+goto issue
+reset:
+if v != 0xb0000040 goto bad
+issue:
+store32 bar value 0x24
+v = call scStopStep a epoch rights 2 0x24 value
+return v
+read:
+if value != 0 goto bad
+# cut sample a epoch rights bar stage left
+sample:
+if stage == 2 goto poll
+if left != 0 goto bad
+if stage == 1 goto snapshot
+if stage == 4 goto snapshot
+if stage != 6 goto bad
+goto snapshot
+poll:
+if left == 0 goto bad
+if 10 < left goto bad
+snapshot:
+value = load32 bar 0x24
+v = call scStopStep a epoch rights 1 0x24 value
+return v
+bad:
+return 0
+end

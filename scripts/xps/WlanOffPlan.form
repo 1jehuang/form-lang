@@ -1,0 +1,302 @@
+import XpsWords
+
+# scHeld precedes even the private stop record reads. Use only the
+# record's actual stage, credit and operand, never a supplied address.
+def Plan_scOff (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar bytes action : V) : R :=
+  let bad := ret (lit 0x0);
+  let get := read64 (plus a (lit 0xd800));
+  let load := get (lit 0x18) (fun (stage : V) => get (lit 0x20) (fun (left : V) =>
+    get (lit 0x8) (fun (value : V) => request a epoch rights bar action stage left value)));
+  let check := fun (off : W64) (want : V) (ok : R) => get (lit off) (fun (v : V) => eq v want ok bad);
+  let owner := check 0x28 epoch (check 0x10 action (check 0x0 (lit 0x24) load));
+  eq rights (lit 0x7f) (held a epoch bar bytes (lit 0x3) (fun (v : V) => eq v (lit 0x1) owner bad)) bad
+
+def Plan_scOff_request (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar action stage left value : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let read := eq value z (sample a epoch rights bar stage left) bad;
+  let word := lt (lit 0xffffffff) value bad (emit a epoch rights bar stage value);
+  eq action (lit 0x1) read (eq action (lit 0x2) (eq left z word bad) bad)
+
+def Plan_scOff_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar stage value : V) : R :=
+  let bad := ret (lit 0x0);
+  let done := step a epoch rights (lit 0x2) (lit 0x24) value (fun (r : V) => ret r);
+  let issue := write32 bar (lit 0x24) value done;
+  let allow := fun (bits : W64) => eq (band value (lit 0xb00000c0)) (lit bits) issue bad;
+  eq stage (lit 0x1) (allow 0x20000040) (eq stage (lit 0x4) (allow 0xb0000040)
+    (eq stage (lit 0x6) (allow 0x0) bad))
+
+def Plan_scOff_sample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar stage left : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let get := read32 bar (lit 0x24) (fun (v : V) =>
+    step a epoch rights (lit 0x1) (lit 0x24) v (fun (r : V) => ret r));
+  let poll := eq left z bad (lt (lit 0xa) left bad get);
+  let rmw := eq stage (lit 0x1) get (eq stage (lit 0x4) get (eq stage (lit 0x6) get bad));
+  eq stage (lit 0x2) poll (eq left z rmw bad)
+
+# Continuation rules for faithful comparisons and observed matches only.
+# Instantiations are responsible for the meanings of the branch facts.
+def ScOffTest (V R : Type1) (test : V -> V -> R -> R -> R)
+    (hit miss : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (a b : V) (yes no : R), (hit a b -> P yes) -> (miss a b -> P no) -> P (test a b yes no)
+
+def ScOffMatch (V R : Type1) (get : V -> (V -> R) -> R)
+    (eq : V -> V -> R -> R -> R) (seen : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (key want : V) (yes no : R), (seen key want -> P yes) -> P no ->
+    P (get key (fun (v : V) => eq v want yes no))
+
+# Only the held third close serial and a matching GP request with full
+# rights can pass this record's stage, credit and operand to dispatch.
+def ScOffLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar bytes action : V) (same diff grant holds : V -> V -> Prop) (P : R -> Prop),
+  let s := plus a (lit 0xd800);
+  ScOffTest V R eq same diff P -> ScOffMatch V R (held a epoch bar bytes) eq grant P ->
+  ScOffMatch V R (read64 s) eq holds P -> P (ret (lit 0x0)) ->
+  (same rights (lit 0x7f) -> grant (lit 0x3) (lit 0x1) -> holds (lit 0x28) epoch ->
+    holds (lit 0x10) action -> holds (lit 0x0) (lit 0x24) ->
+    P (read64 s (lit 0x18) (fun (stage : V) => read64 s (lit 0x20) (fun (left : V) =>
+      read64 s (lit 0x8) (fun (value : V) => request a epoch rights bar action stage left value))))) ->
+  P (Plan_scOff V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 held step request emit sample
+    a epoch rights bar bytes action)
+
+theorem scOffLease : ScOffLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar bytes action : V) (same diff grant holds : V -> V -> Prop) (P : R -> Prop) =>
+  let s := plus a (lit 0xd800);
+  let z := lit 0x0;
+  let gp := lit 0x24;
+  let full := lit 0x7f;
+  let bad := ret z;
+  let fields := read64 s (lit 0x18) (fun (stage : V) => read64 s (lit 0x20) (fun (left : V) =>
+    read64 s (lit 0x8) (fun (value : V) => request a epoch rights bar action stage left value)));
+  let check := fun (off want : V) (ok : R) => read64 s off (fun (v : V) => eq v want ok bad);
+  let address := check z gp fields;
+  let current := check (lit 0x10) action address;
+  let owner := check (lit 0x28) epoch current;
+  let valid := held a epoch bar bytes (lit 0x3) (fun (r : V) => eq r (lit 0x1) owner bad);
+  fun (test : ScOffTest V R eq same diff P) (lock : ScOffMatch V R (held a epoch bar bytes) eq grant P)
+      (get : ScOffMatch V R (read64 s) eq holds P) (fail : P bad)
+      (ok : same rights full -> grant (lit 0x3) (lit 0x1) -> holds (lit 0x28) epoch ->
+        holds (lit 0x10) action -> holds z gp -> P fields) =>
+    test rights full valid bad (fun (auth : same rights full) =>
+      lock (lit 0x3) (lit 0x1) owner bad (fun (live : grant (lit 0x3) (lit 0x1)) =>
+        get (lit 0x28) epoch current bad (fun (who : holds (lit 0x28) epoch) =>
+          get (lit 0x10) action address bad (fun (op : holds (lit 0x10) action) =>
+            get z gp fields bad (ok auth live who op) fail) fail) fail) fail)
+      (fun (denied : diff rights full) => fail)
+
+# Reads require an empty operand. Writes accept neither a pending poll
+# nor a value that would be truncated. No other action reaches either cut.
+def ScOffRequest : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar action stage left value : V) (same diff below ge : V -> V -> Prop) (P : R -> Prop),
+  ScOffTest V R eq same diff P -> ScOffTest V R lt below ge P -> P (ret (lit 0x0)) ->
+  (same action (lit 0x1) -> same value (lit 0x0) -> P (sample a epoch rights bar stage left)) ->
+  (same action (lit 0x2) -> same left (lit 0x0) -> ge (lit 0xffffffff) value ->
+    P (emit a epoch rights bar stage value)) ->
+  P (Plan_scOff_request V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 held step request emit sample
+    a epoch rights bar action stage left value)
+
+theorem scOffRequest : ScOffRequest :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar action stage left value : V) (same diff below ge : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let cap := lit 0xffffffff;
+  let bad := ret z;
+  let load := sample a epoch rights bar stage left;
+  let store := emit a epoch rights bar stage value;
+  let read := eq value z load bad;
+  let word := lt cap value bad store;
+  let idle := eq left z word bad;
+  let write := eq action two idle bad;
+  fun (test : ScOffTest V R eq same diff P) (bound : ScOffTest V R lt below ge P) (fail : P bad)
+      (take : same action one -> same value z -> P load)
+      (put : same action two -> same left z -> ge cap value -> P store) =>
+    let exact := fun (x y : V) (ok : R) (yes : same x y -> P ok) =>
+      test x y ok bad yes (fun (other : diff x y) => fail);
+    test action one read write (fun (op : same action one) => exact value z load (take op))
+      (fun (other : diff action one) => exact action two idle (fun (op : same action two) =>
+        exact left z word (fun (none : same left z) => bound cap value bad store
+          (fun (wide : below cap value) => fail) (put op none))))
+
+# Three command shapes only. Write exactly the checked dword at GP and
+# echo that word to the same stop machine, returning its result unchanged.
+def ScOffWrite : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar stage value : V) (same diff : V -> V -> Prop) (P : R -> Prop),
+  let admit := fun (n bits : W64) => same stage (lit n) ->
+    same (band value (lit 0xb00000c0)) (lit bits) -> P (write32 bar (lit 0x24) value
+      (step a epoch rights (lit 0x2) (lit 0x24) value (fun (r : V) => ret r)));
+  ScOffTest V R eq same diff P -> P (ret (lit 0x0)) ->
+  admit 0x1 0x20000040 -> admit 0x4 0xb0000040 -> admit 0x6 0x0 ->
+  P (Plan_scOff_emit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 held step request emit sample
+    a epoch rights bar stage value)
+
+theorem scOffWrite : ScOffWrite :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar stage value : V) (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let bad := ret (lit 0x0);
+  let gp := lit 0x24;
+  let sent := write32 bar gp value (step a epoch rights (lit 0x2) gp value (fun (r : V) => ret r));
+  let flags := band value (lit 0xb00000c0);
+  let check := fun (bits : W64) => eq flags (lit bits) sent bad;
+  let clear := eq stage (lit 0x6) (check 0x0) bad;
+  let reset := eq stage (lit 0x4) (check 0xb0000040) clear;
+  let admit := fun (n bits : W64) => same stage (lit n) -> same flags (lit bits) -> P sent;
+  fun (test : ScOffTest V R eq same diff P) (fail : P bad)
+      (disable : admit 0x1 0x20000040) (swReset : admit 0x4 0xb0000040) (off : admit 0x6 0x0) =>
+    let choose := fun (n bits : W64) (rest : R) (ok : admit n bits) (later : P rest) =>
+      test stage (lit n) (check bits) rest (fun (at : same stage (lit n)) =>
+        test flags (lit bits) sent bad (ok at) (fun (wrong : diff flags (lit bits)) => fail))
+        (fun (other : diff stage (lit n)) => later);
+    choose 0x1 0x20000040 reset disable (choose 0x4 0xb0000040 clear swReset
+      (choose 0x6 0x0 bad off fail))
+
+# Only stage 2 admits polling and it needs 1..10 credits. Every admitted
+# read sends its actual GP dword to scStopStep, including device errors.
+def ScOffRead : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar stage left : V) (same diff below ge : V -> V -> Prop) (P : R -> Prop),
+  let io := read32 bar (lit 0x24) (fun (v : V) =>
+    step a epoch rights (lit 0x1) (lit 0x24) v (fun (r : V) => ret r));
+  let once := fun (n : W64) => same left (lit 0x0) -> same stage (lit n) -> P io;
+  ScOffTest V R eq same diff P -> ScOffTest V R lt below ge P -> P (ret (lit 0x0)) ->
+  (same stage (lit 0x2) -> diff left (lit 0x0) -> ge (lit 0xa) left -> P io) ->
+  once 0x1 -> once 0x4 -> once 0x6 ->
+  P (Plan_scOff_sample V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 held step request emit sample
+    a epoch rights bar stage left)
+
+theorem scOffRead : ScOffRead :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (emit sample : V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar stage left : V) (same diff below ge : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let ten := lit 0xa;
+  let gp := lit 0x24;
+  let bad := ret z;
+  let io := read32 bar gp (fun (v : V) => step a epoch rights (lit 0x1) gp v (fun (r : V) => ret r));
+  let credit := lt ten left bad io;
+  let poll := eq left z bad credit;
+  let clear := eq stage (lit 0x6) io bad;
+  let reset := eq stage (lit 0x4) io clear;
+  let disable := eq stage (lit 0x1) io reset;
+  let once := fun (n : W64) => same left z -> same stage (lit n) -> P io;
+  fun (test : ScOffTest V R eq same diff P) (bound : ScOffTest V R lt below ge P) (fail : P bad)
+      (retry : same stage two -> diff left z -> ge ten left -> P io)
+      (first : once 0x1) (second : once 0x4) (third : once 0x6) =>
+    let choose := fun (n : W64) (rest : R) (ok : same stage (lit n) -> P io) (later : P rest) =>
+      test stage (lit n) io rest ok (fun (other : diff stage (lit n)) => later);
+    test stage two poll (eq left z disable bad) (fun (at : same stage two) =>
+      test left z bad credit (fun (empty : same left z) => fail) (fun (live : diff left z) =>
+        bound ten left bad io (fun (over : below ten left) => fail) (retry at live)))
+      (fun (single : diff stage two) => test left z disable bad (fun (none : same left z) =>
+        choose 0x1 reset (first none) (choose 0x4 clear (second none) (choose 0x6 bad (third none) fail)))
+        (fun (pending : diff left z) => fail))
