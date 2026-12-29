@@ -1,0 +1,259 @@
+import Types
+system implements Profile
+string bpBody "body"
+string bpHtml "html"
+
+# Propagate the first html/body background to the canvas. Text and image
+# runs are still painted later in document order.
+proc brCanvas d
+local node n tag key fill ok
+node = load64 d Doc_nodes
+n = load64 d Doc_count
+loop:
+if n == 0 goto white
+tag = load64 node Node_name
+key = addr bpHtml
+ok = call brEq tag key
+if ok != 0 goto test
+key = addr bpBody
+ok = call brEq tag key
+if ok == 0 goto next
+test:
+fill = load64 node Node_fill
+if fill <= 0xffffff goto found
+next:
+node = node + Node_size
+n = n - 1
+goto loop
+white:
+return 0xffffff
+found:
+return fill
+end
+
+# Symmetric round-rect scanline inset. Radius is clamped before the loop.
+proc brInset radius distance
+local limit y x square
+if distance >= radius goto straight
+y = radius - distance
+y = y - 1
+y = y * y
+limit = radius * radius
+x = radius
+next:
+square = x * x
+square = square + y
+if square <= limit goto done
+x = x - 1
+goto next
+done:
+x = radius - x
+return x
+straight:
+return 0
+end
+
+proc brBand d r y radius border dist
+local node edge fill x w skip side rem right
+node = load64 r Draw_node
+edge = load64 node Node_edge
+fill = load64 node Node_fill
+x = load64 r Draw_x
+w = load64 r Draw_w
+skip = call brInset radius dist
+x = x + skip
+w = w - skip
+w = w - skip
+if border == 0 goto middle
+if edge > 0xffffff goto middle
+if dist < border goto solid
+rem = radius - border
+side = dist - border
+side = call brInset rem side
+side = side + border
+side = side - skip
+if side >= w goto solid
+call brFill d x y side 1 edge
+right = x + w
+right = right - side
+call brFill d right y side 1 edge
+x = x + side
+w = w - side
+w = w - side
+middle:
+if fill > 0xffffff goto done
+call brFill d x y w 1 fill
+done:
+return 0
+solid:
+call brFill d x y w 1 edge
+return 0
+end
+
+proc brBox d r
+local node x y w h radius border fill max pos dist bottom high endY
+node = load64 r Draw_node
+x = load64 r Draw_x
+y = load64 r Draw_y
+w = load64 r Draw_w
+h = load64 r Draw_h
+radius = load64 node Node_radius
+border = load64 node Node_border
+fill = load64 node Node_fill
+if border != 0 goto rounded
+if fill > 0xffffff goto done
+if radius != 0 goto rounded
+call brFill d x y w h fill
+goto done
+rounded:
+if radius <= 64 goto horizontal
+radius = 64
+horizontal:
+max = w >> 1
+if radius <= max goto vertical
+radius = max
+vertical:
+max = h >> 1
+if radius <= max goto clip
+radius = max
+clip:
+high = load64 d Doc_scroll
+bottom = load64 d Doc_height
+bottom = bottom + high
+endY = y + h
+pos = high - y
+y = y + pos
+loop:
+if y >= endY goto done
+if y >= bottom goto done
+dist = endY - y
+dist = dist - 1
+if dist < pos goto row
+dist = pos
+row:
+call brBand d r y radius border dist
+y = y + 1
+pos = pos + 1
+goto loop
+done:
+return 0
+end
+
+proc brDecorate d r node ink
+local x y w h face line
+face = load64 node Node_face
+x = load64 r Draw_x
+y = load64 r Draw_y
+w = load64 r Draw_w
+h = load64 r Draw_h
+line = face & 8
+if line == 0 goto strike
+line = h * 9
+line = line / 10
+line = y + line
+call brFill d x line w 1 ink
+strike:
+line = face & 16
+if line == 0 goto done
+line = h >> 1
+line = y + line
+call brFill d x line w 1 ink
+done:
+return 0
+end
+
+proc brRing d r color
+local x y w h side
+x = load64 r Draw_x
+y = load64 r Draw_y
+w = load64 r Draw_w
+h = load64 r Draw_h
+x = x - 1
+y = y - 1
+w = w + 2
+h = h + 2
+call brFill d x y w 1 color
+call brFill d x y 1 h color
+side = x + w
+side = side - 1
+call brFill d side y 1 h color
+side = y + h
+side = side - 1
+call brFill d x side w 1 color
+return 0
+end
+
+proc brPaintRun d r
+local node kind ink p n link hover focus disp
+node = load64 r Draw_node
+kind = load64 r Draw_kind
+link = load64 node Node_link
+hover = load64 d Doc_hover
+focus = load64 d Doc_focus
+if kind == 1 goto box
+if kind == 3 goto image
+if kind != 2 goto done
+ink = load64 node Node_ink
+if ink > 0xffffff goto done
+if link == 0 goto text
+if link != hover goto text
+disp = load64 link Node_display
+if disp == 9 goto text
+if disp == 10 goto text
+ink = 0x006e65
+text:
+p = load64 r Draw_data
+n = load64 r Draw_len
+call brText d node p n r ink
+call brDecorate d r node ink
+goto outline
+image:
+call brImage d r
+goto outline
+box:
+call brBox d r
+outline:
+if link == 0 goto done
+disp = load64 link Node_display
+if disp == 9 goto control
+if disp != 10 goto active
+control:
+if kind != 1 goto done
+if link != hover goto active
+call brRing d r 0x149e88
+active:
+if link != focus goto done
+call brRing d r 0x287bdb
+done:
+return 0
+end
+
+proc brPaint d
+local r n width height top bottom y h color error
+r = load64 d Doc_draws
+n = load64 d Doc_length
+width = load64 d Doc_width
+height = load64 d Doc_height
+top = load64 d Doc_scroll
+bottom = top + height
+color = call brCanvas d
+call brFill d 0 top width height color
+loop:
+if n == 0 goto done
+y = load64 r Draw_y
+if y >= bottom goto skip
+h = load64 r Draw_h
+h = h + y
+if h <= top goto skip
+call brPaintRun d r
+skip:
+r = r + Draw_size
+n = n - 1
+goto loop
+done:
+error = load64 d Doc_error
+if error != 0 goto fail
+return 1
+fail:
+return 0
+end

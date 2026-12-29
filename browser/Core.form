@@ -1,0 +1,198 @@
+import Types
+system implements Profile
+
+# The host owns one zero-filled, nonwrapping pool per navigation. Check
+# available space *before* rounding or advancing. No cross-page references.
+proc brAlloc d amount
+local used limit room rounded base
+used = load64 d Doc_used
+limit = load64 d Doc_limit
+if used > limit goto full
+room = limit - used
+if amount > room goto full
+if amount == 0 goto full
+rounded = amount + 7
+rounded = rounded & 0xfffffffffffffff8
+if rounded < amount goto full
+if rounded > room goto full
+limit = used + rounded
+store64 d limit Doc_used
+base = load64 d Doc_pool
+base = base + used
+return base
+full:
+store64 d 1 Doc_error
+return 0
+end
+
+# Borrowed strings passed to these procedures are zero terminated.
+proc brLen p
+local stop c
+if p == 0 goto empty
+stop = p
+next:
+c = load8 stop
+if c == 0 goto done
+stop = stop + 1
+goto next
+done:
+stop = stop - p
+return stop
+empty:
+return 0
+end
+
+proc brFold c
+if c < 65 goto other
+if c > 90 goto other
+c = c + 32
+other:
+return c
+end
+
+proc brCompare a b fold
+local x y
+if a == 0 goto no
+if b == 0 goto no
+next:
+x = load8 a
+y = load8 b
+if x == y goto same
+if fold == 0 goto no
+x = call brFold x
+y = call brFold y
+if x != y goto no
+same:
+if x == 0 goto yes
+a = a + 1
+b = b + 1
+goto next
+no:
+return 0
+yes:
+return 1
+end
+
+proc brEq a b
+local ok
+ok = call brCompare a b 0
+return ok
+end
+
+proc brSame a b
+local ok
+ok = call brCompare a b 1
+return ok
+end
+
+proc brAttr node key
+local attr value
+if node == 0 goto none
+attr = load64 node Node_attrs
+next:
+if attr == 0 goto none
+value = load64 attr Attr_name
+value = call brEq value key
+if value != 0 goto found
+attr = load64 attr Attr_next
+goto next
+found:
+value = load64 attr Attr_value
+return value
+none:
+return 0
+end
+
+proc brSpan d p len fold
+local start out c
+if len == 0xffffffffffffffff goto fail
+c = len + 1
+start = call brAlloc d c
+if start == 0 goto fail
+out = start
+next:
+if len == 0 goto done
+c = load8 p
+if fold == 0 goto emit
+c = call brFold c
+emit:
+store8 out c
+out = out + 1
+p = p + 1
+len = len - 1
+goto next
+done:
+store8 out 0
+return start
+fail:
+store64 d 1 Doc_error
+return 0
+end
+
+proc brCopy d p len
+local z
+z = call brSpan d p len 0
+return z
+end
+
+proc brLower d p len
+local z
+z = call brSpan d p len 1
+return z
+end
+
+# Packed result = byte consumption in high 32 bits and scalar in low 32.
+# Malformed input advances one byte. Reject overlong encodings, surrogates
+# and values above U+10ffff. Never speculatively read past the span.
+proc brUtf p stop
+local c count min v remain n
+if p >= stop goto empty
+c = load8 p
+if c < 128 goto ascii
+if c < 194 goto bad
+if c < 224 goto two
+if c < 240 goto three
+if c > 244 goto bad
+count = 4
+min = 65536
+v = c & 7
+goto more
+three:
+count = 3
+min = 2048
+v = c & 15
+goto more
+two:
+count = 2
+min = 128
+v = c & 31
+more:
+remain = stop - p
+if count > remain goto bad
+n = 1
+read:
+p = p + 1
+c = load8 p
+if c < 128 goto bad
+if c > 191 goto bad
+c = c & 63
+v = v << 6
+v = v | c
+n = n + 1
+if n < count goto read
+if v < min goto bad
+if v > 1114111 goto bad
+if v < 55296 goto pack
+if v <= 57343 goto bad
+pack:
+count = count << 32
+v = v | count
+return v
+ascii:
+c = c | 0x100000000
+return c
+bad:
+return 0x10000fffd
+empty:
+return 0
+end

@@ -1,0 +1,302 @@
+import Types
+system implements Profile
+
+# Data-only font port. Missing (face, px, scalar) keys append to the atlas
+# during layout. The host fills exactly those slots, then repeats layout
+# before presenting anything. No user callbacks while interpreting a page.
+# law rasterStride : BrowserOffset Glyph_size 48
+proc brGlyph d face font scalar
+local a map keys glyphs count key hash probe slot off idx glyph
+a = load64 d Doc_fonts
+map = load64 a Atlas_slots
+keys = load64 a Atlas_keys
+glyphs = load64 a Atlas_glyphs
+face = face & 7
+key = face << 8
+key = key | font
+key = key << 21
+key = key | scalar
+hash = key * 0x9e3779b97f4a7c15
+hash = hash >> 48
+probe = 0
+next:
+off = hash * 4
+slot = map + off
+idx = load32 slot
+if idx == 0 goto insert
+idx = idx - 1
+off = idx * 8
+off = off + keys
+off = load64 off
+if off == key goto hit
+hash = hash + 1
+hash = hash & 65535
+probe = probe + 1
+if probe < 256 goto next
+return 0
+insert:
+idx = load64 a Atlas_count
+if idx >= 16384 goto full
+count = idx + 1
+store64 a count Atlas_count
+store32 slot count
+off = idx * 8
+off = off + keys
+store64 off key
+glyph = idx * Glyph_size
+glyph = glyph + glyphs
+off = font >> 1
+store64 glyph off Glyph_advance
+return glyph
+hit:
+glyph = idx * Glyph_size
+glyph = glyph + glyphs
+return glyph
+full:
+return 0
+end
+
+# Document coordinates, unsigned. Every access to the framebuffer passes
+# through this check or is part of a row clipped by brFill. The surface is
+# a host allocation of width * height tightly packed native XRGB words.
+proc brPixel d x y
+local w h scroll p
+w = load64 d Doc_width
+if x >= w goto outside
+scroll = load64 d Doc_scroll
+if y < scroll goto outside
+y = y - scroll
+h = load64 d Doc_height
+if y >= h goto outside
+y = y * w
+x = x + y
+x = x * 4
+p = load64 d Doc_pixels
+p = p + x
+return p
+outside:
+return 0
+end
+
+proc brFill d x y w h rgb
+local width bottom scroll row p stop limit
+width = load64 d Doc_width
+limit = width - x
+if limit >= w goto clipY
+w = limit
+clipY:
+if w == 0 goto done
+scroll = load64 d Doc_scroll
+bottom = load64 d Doc_height
+bottom = bottom + scroll
+limit = bottom - y
+if limit >= h goto top
+h = limit
+top:
+bottom = y + h
+if scroll <= y goto paint
+y = scroll
+paint:
+if y >= bottom goto done
+row = call brPixel d x y
+if row == 0 goto done
+w = w * 4
+width = width * 4
+line:
+p = row
+stop = row + w
+fill:
+store32 p rgb
+p = p + 4
+if p < stop goto fill
+y = y + 1
+row = row + width
+if y < bottom goto line
+done:
+return 0
+end
+
+# Alpha blend the red/blue lanes together and the green lane separately.
+# Scale the two weights to a sum of 256, preserving black and white.
+proc brBlend p rgb alpha
+local old a b rb g k
+if alpha == 0 goto done
+if alpha == 255 goto solid
+old = load32 p
+k = alpha >> 7
+alpha = alpha + k
+k = 256 - alpha
+a = rgb & 0xff00ff
+b = old & 0xff00ff
+a = a * alpha
+b = b * k
+rb = a + b
+rb = rb >> 8
+rb = rb & 0xff00ff
+a = rgb & 0xff00
+b = old & 0xff00
+a = a * alpha
+b = b * k
+g = a + b
+g = g >> 8
+g = g & 0xff00
+rgb = rb | g
+solid:
+store32 p rgb
+done:
+return 0
+end
+
+# Glyph bearings are relative to the top of an em cell with 1024 added.
+# Remain in biased coordinates until the final clipped pixel address.
+proc brGlyphRow d x y p w rgb
+local i px a dst
+i = 0
+if y < 1024 goto done
+y = y - 1024
+loop:
+if i >= w goto done
+px = x + i
+if px < 1024 goto skip
+a = load8 p
+if a == 0 goto skip
+px = px - 1024
+dst = call brPixel d px y
+if dst == 0 goto skip
+call brBlend dst rgb a
+skip:
+p = p + 1
+i = i + 1
+goto loop
+done:
+return 0
+end
+
+proc brBlit d x y glyph ink
+local p w h off
+p = load64 glyph Glyph_bits
+w = load64 glyph Glyph_w
+h = load64 glyph Glyph_h
+off = load64 glyph Glyph_left
+x = x + off
+off = load64 glyph Glyph_top
+y = y + off
+row:
+if h == 0 goto done
+call brGlyphRow d x y p w ink
+p = p + w
+y = y + 1
+h = h - 1
+goto row
+done:
+return 0
+end
+
+# A single shared metrics loop for line breaking, painting and hit boxes.
+# A null draw requests measurement. Scalar advances are additive.
+proc brText d node p len draw ink
+local stop val n c glyph font face space delta cursor x y h w
+stop = p + len
+font = load64 node Node_font
+face = load64 node Node_face
+space = load64 node Node_space
+cursor = 0
+x = 0
+y = 0
+if draw == 0 goto loop
+x = load64 draw Draw_x
+y = load64 draw Draw_y
+h = load64 draw Draw_h
+h = h - font
+h = h >> 1
+y = y + h
+loop:
+if p >= stop goto done
+val = call brUtf p stop
+n = val >> 32
+p = p + n
+c = val & 0xffffffff
+glyph = call brGlyph d face font c
+if glyph == 0 goto failed
+delta = load64 glyph Glyph_advance
+if draw == 0 goto advance
+w = load64 d Doc_width
+h = x + cursor
+if h >= w goto done
+call brBlit d h y glyph ink
+advance:
+cursor = cursor + delta
+cursor = cursor + space
+goto loop
+failed:
+store64 d 5 Doc_error
+done:
+return cursor
+end
+
+proc brMeasure d node p len
+local result
+result = call brText d node p len 0 0
+return result
+end
+
+# Map clipped output coordinates back to the original image, not to a
+# rescaled crop. Images have straight alpha in the high byte of each word.
+proc brImageRow d r image x y src
+local width w sw pos sample off rgb alpha p
+width = load64 d Doc_width
+w = load64 r Draw_w
+sw = load64 image Bitmap_w
+pos = 0
+loop:
+if x >= width goto done
+if pos >= w goto done
+sample = pos * sw
+sample = sample / w
+off = sample * 4
+off = src + off
+rgb = load32 off
+alpha = rgb >> 24
+rgb = rgb & 0xffffff
+p = call brPixel d x y
+if p == 0 goto done
+call brBlend p rgb alpha
+pos = pos + 1
+x = x + 1
+goto loop
+done:
+return 0
+end
+
+proc brImage d r
+local image x y h w sh pos src row scroll bottom arg
+image = load64 r Draw_data
+if image == 0 goto done
+x = load64 r Draw_x
+y = load64 r Draw_y
+h = load64 r Draw_h
+w = load64 image Bitmap_w
+sh = load64 image Bitmap_h
+if w == 0 goto done
+if sh == 0 goto done
+src = load64 image Bitmap_pixels
+scroll = load64 d Doc_scroll
+bottom = load64 d Doc_height
+bottom = bottom + scroll
+pos = scroll - y
+y = y + pos
+loop:
+if pos >= h goto done
+if y >= bottom goto done
+row = pos * sh
+row = row / h
+row = row * w
+row = row * 4
+arg = src + row
+call brImageRow d r image x y arg
+pos = pos + 1
+y = y + 1
+goto loop
+done:
+return 0
+end

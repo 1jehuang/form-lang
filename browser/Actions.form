@@ -1,0 +1,289 @@
+import Types
+system implements Profile
+string baHref "href"
+string baId "id"
+string baName "name"
+string baScript "script"
+string baSrc "src"
+string baType "type"
+string baMime "text/javascript"
+string baOther "application/javascript"
+string baDisabled "disabled"
+string baReadOnly "readonly"
+string baMaxLength "maxlength"
+string baAnchor "a"
+string baInput "input"
+
+# Match the last painted box. Return an actionable ancestor, not the
+# anonymous text run hit by the cursor. Coordinates are viewport relative.
+proc brHit d x y
+local n r w h scroll node link
+w = load64 d Doc_width
+if x >= w goto miss
+h = load64 d Doc_height
+if y >= h goto miss
+scroll = load64 d Doc_scroll
+y = y + scroll
+n = load64 d Doc_length
+r = load64 d Doc_draws
+w = n * Draw_size
+r = r + w
+loop:
+if n == 0 goto miss
+n = n - 1
+r = r - Draw_size
+w = load64 r Draw_x
+if x < w goto loop
+h = load64 r Draw_w
+w = w + h
+if x >= w goto loop
+w = load64 r Draw_y
+if y < w goto loop
+h = load64 r Draw_h
+w = w + h
+if y >= w goto loop
+node = load64 r Draw_node
+link = load64 node Node_link
+return link
+miss:
+return 0
+end
+
+proc brScroll d pos
+local h limit
+limit = load64 d Doc_bottom
+h = load64 d Doc_height
+limit = limit - h
+if pos <= limit goto save
+pos = limit
+save:
+store64 d pos Doc_scroll
+store64 d 0 Doc_hover
+return pos
+end
+
+# Bring the first visible run of the selected link into the viewport.
+proc brReveal d r
+local top bottom y h
+if r == 0 goto done
+top = load64 d Doc_scroll
+bottom = load64 d Doc_height
+bottom = bottom + top
+y = load64 r Draw_y
+if y < top goto jump
+h = load64 r Draw_h
+h = h + y
+if h <= bottom goto done
+jump:
+y = y - 12
+call brScroll d y
+done:
+return 0
+end
+
+proc brFocusable r
+local node key disabled
+node = load64 r Draw_node
+node = load64 node Node_link
+if node == 0 goto no
+key = addr baDisabled
+disabled = call brAttr node key
+if disabled != 0 goto no
+return node
+no:
+return 0
+end
+
+# Iterate displayed runs instead of all elements, so hidden links never
+# receive keyboard focus. Adjacent fragments share one focus stop.
+proc brTab d reverse
+local focus r n node first prior pick after
+focus = load64 d Doc_focus
+r = load64 d Doc_draws
+n = load64 d Doc_length
+first = 0
+prior = 0
+after = 0
+loop:
+if n == 0 goto wrap
+node = call brFocusable r
+if node == 0 goto next
+if first != 0 goto test
+first = r
+test:
+if node == focus goto current
+if after != 0 goto select
+prior = r
+goto next
+current:
+if reverse == 0 goto forward
+if prior != 0 goto previous
+goto next
+forward:
+after = 1
+next:
+n = n - 1
+r = r + Draw_size
+goto loop
+wrap:
+if reverse != 0 goto previous
+r = first
+goto select
+previous:
+r = prior
+if r != 0 goto select
+r = first
+select:
+pick = 0
+if r == 0 goto save
+pick = call brFocusable r
+call brReveal d r
+save:
+store64 d pick Doc_focus
+return pick
+end
+
+proc brAnchor d name
+local node count key value ok y
+node = load64 d Doc_nodes
+count = load64 d Doc_count
+loop:
+if count == 0 goto absent
+key = addr baId
+value = call brAttr node key
+ok = call brEq value name
+if ok != 0 goto found
+key = addr baName
+value = call brAttr node key
+ok = call brEq value name
+if ok != 0 goto found
+node = node + Node_size
+count = count - 1
+goto loop
+found:
+y = load64 node Node_y
+call brScroll d y
+return 1
+absent:
+return 0
+end
+
+proc brHref node
+local name key ok
+if node == 0 goto none
+name = load64 node Node_name
+key = addr baAnchor
+ok = call brEq name key
+if ok == 0 goto none
+key = addr baHref
+ok = call brAttr node key
+return ok
+none:
+return 0
+end
+
+proc brEditable node
+local key ok disp
+if node == 0 goto no
+disp = load64 node Node_display
+if disp != 10 goto no
+key = addr baDisabled
+ok = call brAttr node key
+if ok != 0 goto no
+key = addr baReadOnly
+ok = call brAttr node key
+if ok != 0 goto no
+return 1
+no:
+return 0
+end
+
+# Text inputs keep a persistent UTF-8 value, never an alias to an incoming
+# event. op 0 appends, 1 erases one scalar, 2 replaces the selection.
+proc brEdit d p len op
+local node ok old n q c out total i
+node = load64 d Doc_focus
+ok = call brEditable node
+if ok == 0 goto no
+old = load64 node Node_value
+n = call brLen old
+if op == 1 goto erase
+if op != 2 goto join
+n = 0
+join:
+if len > 4096 goto no
+total = n + len
+if total > 4096 goto no
+i = total + 1
+out = call brAlloc d i
+if out == 0 goto no
+q = out
+i = 0
+copy:
+if i >= n goto append
+c = load8 old
+store8 q c
+q = q + 1
+old = old + 1
+i = i + 1
+goto copy
+append:
+if i >= total goto terminate
+c = load8 p
+store8 q c
+q = q + 1
+p = p + 1
+i = i + 1
+goto append
+terminate:
+store8 q 0
+goto save
+erase:
+if n == 0 goto no
+back:
+n = n - 1
+q = old + n
+c = load8 q
+c = c & 192
+if n == 0 goto cut
+if c == 128 goto back
+cut:
+out = call brCopy d old n
+if out == 0 goto no
+save:
+store64 node out Node_value
+return 1
+no:
+return 0
+end
+
+# Offline classic inline scripts only. Ignore data blocks (e.g. JSON-LD)
+# and never substitute inline text for an unavailable external script.
+proc brProgram node
+local key name test child
+key = addr baScript
+name = load64 node Node_name
+test = call brEq name key
+if test == 0 goto no
+key = addr baSrc
+test = call brAttr node key
+if test != 0 goto no
+key = addr baType
+name = call brAttr node key
+if name == 0 goto program
+test = load8 name
+if test == 0 goto program
+key = addr baMime
+test = call brSame name key
+if test != 0 goto program
+key = addr baOther
+test = call brSame name key
+if test == 0 goto no
+program:
+child = load64 node Node_first
+if child == 0 goto no
+test = load64 child Node_text
+return test
+no:
+return 0
+end
