@@ -4,9 +4,14 @@ system implements Profile
 
 string jsEmpty ""
 string jsIdAttr "id"
+string jsClassAttr "class"
 string jsClickAttr "onclick"
 string jsValueAttr "value"
+string jsDefaultOn "on"
 string jsHrefAttr "href"
+string jsTypeAttr "type"
+string jsSubmitType "submit"
+string jsResetType "reset"
 string jsInputTag "input"
 string jsTextareaTag "textarea"
 string jsButtonTag "button"
@@ -81,24 +86,47 @@ done:
 return ok
 end
 
-# A property registration overrides an inline attribute, but does not
-# itself make arbitrary elements interactive in the style and hit layers.
-proc jsClickable node
-local name key ok
+# Registering a handler does not make arbitrary elements interactive.
+# Keep legacy onclick assignments, but only accept new listeners where
+# activation can dispatch them (text fields focus and links navigate).
+proc jsClickable node listener
+local name key ok kind
 name = load64 node Node_name
 key = addr jsButtonTag
 ok = call brEq name key
 if ok != 0 goto yes
 ok = call jsField node
-if ok != 0 goto yes
-key = addr jsClickAttr
-ok = call brAttr node key
-if ok != 0 goto yes
+if ok != 0 goto field
 key = addr jsAnchorTag
 ok = call brEq name key
-if ok == 0 goto no
+if ok == 0 goto inline
 key = addr jsHrefAttr
 ok = call brAttr node key
+if ok == 0 goto inline
+if listener != 0 goto no
+goto yes
+inline:
+key = addr jsClickAttr
+ok = call brAttr node key
+if ok == 0 goto no
+goto yes
+field:
+if listener == 0 goto yes
+ok = load64 node Node_choice
+if ok != 0 goto yes
+key = addr jsInputTag
+ok = call brEq name key
+if ok == 0 goto no
+key = addr jsTypeAttr
+kind = call brAttr node key
+key = addr jsButtonTag
+ok = call brSame kind key
+if ok != 0 goto yes
+key = addr jsSubmitType
+ok = call brSame kind key
+if ok != 0 goto yes
+key = addr jsResetType
+ok = call brSame kind key
 if ok == 0 goto no
 yes:
 return 1
@@ -106,14 +134,18 @@ no:
 return 0
 end
 
+# Only onclick has a replaceable slot. Each listener always appends.
 proc jsClickSlot s node
 local p left target
 p = s + JSClicks_first
 left = load64 s JSState_clicks
 loop:
 if left == 0 goto miss
+target = load64 p JSClick_listener
+if target != 0 goto step
 target = load64 p JSClick_node
 if target == node goto found
+step:
 p = p + JSClick_size
 left = left - 1
 goto loop
@@ -123,14 +155,16 @@ miss:
 return 0
 end
 
-proc jsRegister s node source
+proc jsRegister s node source listener
 local slot count offset ok countNext
-ok = call jsClickable node
+ok = call jsClickable node listener
 if ok == 0 goto bad
-slot = call jsClickSlot s node
 count = load64 s JSState_clicks
 countNext = count
+if listener != 0 goto append
+slot = call jsClickSlot s node
 if slot != 0 goto save
+append:
 if count >= 64 goto full
 offset = count * JSClick_size
 slot = s + JSClicks_first
@@ -141,6 +175,7 @@ source = call jsSave s source
 if source == 0 goto bad
 store64 slot node JSClick_node
 store64 slot source JSClick_source
+store64 slot listener JSClick_listener
 store64 s countNext JSState_clicks
 return 1
 full:
@@ -149,25 +184,20 @@ bad:
 return 0
 end
 
-proc jsHandlerFor s node
+proc jsInline s node
 local slot p
-p = load64 node Node_hidden
-if p != 0 goto none
-slot = call jsClickSlot s node
-if slot == 0 goto inline
-p = load64 slot JSClick_source
-return p
-inline:
 p = addr jsClickAttr
 p = call brAttr node p
+if p == 0 goto done
+slot = call jsClickSlot s node
+if slot == 0 goto done
+p = load64 slot JSClick_source
+done:
 return p
-none:
-return 0
 end
 
-proc jsHasId s node id
-local key attr name ok
-key = addr jsIdAttr
+proc jsAttrSlot s node key
+local attr name ok
 attr = load64 node Node_attrs
 next:
 if attr == 0 goto miss
@@ -175,29 +205,237 @@ ok = call jsCharge s 1
 if ok == 0 goto miss
 name = load64 attr Attr_name
 ok = call brEq name key
-if ok != 0 goto compare
+if ok != 0 goto found
 attr = load64 attr Attr_next
 goto next
-compare:
-name = load64 attr Attr_value
-ok = call brEq name id
-return ok
+found:
+return attr
 miss:
 return 0
 end
 
-# Only the #id form of querySelector is available. IDs are case sensitive
-# and duplicate matches use the first attached element in document order.
-proc jsFindId s id selector
-local c doc node left ok
-if selector == 0 goto check
-c = load8 id
-if c != 35 goto miss
-id = id + 1
+proc jsClassValue s node
+local key p n ok
+key = addr jsClassAttr
+p = call jsAttrSlot s node key
+if p == 0 goto empty
+p = load64 p Attr_value
+n = call jsLength p 8192
+if n > 8192 goto full
+ok = call jsCharge s n
+if ok == 0 goto bad
+return p
+empty:
+ok = load64 s JSState_issue
+if ok != 0 goto bad
+p = addr jsEmpty
+return p
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# Publish only after the value and (if missing) attribute are allocated.
+# Replacing, rather than overwriting, preserves existing string bindings.
+proc jsSetClass s node value
+local key attr ok doc head n
+n = call jsLength value 8192
+if n > 8192 goto full
+ok = call jsCharge s n
+if ok == 0 goto bad
+key = addr jsClassAttr
+attr = call jsAttrSlot s node key
+ok = load64 s JSState_issue
+if ok != 0 goto bad
+value = call jsSave s value
+if value == 0 goto bad
+if attr != 0 goto replace
+doc = load64 s JSState_doc
+attr = call brAlloc doc Attr_size
+if attr == 0 goto bad
+head = load64 node Node_attrs
+store64 attr key Attr_name
+store64 attr head Attr_next
+store64 attr value Attr_value
+store64 node attr Node_attrs
+return 1
+replace:
+store64 attr value Attr_value
+return 1
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# Class names use the same byte boundaries as the style matcher. With an
+# output buffer, also copy nonmatching tokens separated by single spaces.
+# The result cannot be longer than the already checked input.
+proc jsClassTokens text token out
+local found dst start q c v n
+found = 0
+dst = out
+if out == 0 goto word
+store8 out 0
+word:
+c = load8 text
+if c == 0 goto done
+if c <= 32 goto space
+start = text
+q = token
+match:
+c = load8 text
+v = load8 q
+if c <= 32 goto boundary
+if c != v goto skip
+text = text + 1
+q = q + 1
+goto match
+skip:
+text = text + 1
+c = load8 text
+if c > 32 goto skip
+goto keep
+boundary:
+if v != 0 goto keep
+found = 1
+if out == 0 goto done
+goto word
+keep:
+if out == 0 goto word
+if dst == out goto copy
+store8 dst 32
+dst = dst + 1
+copy:
+n = text - start
+dst = call jsCopy dst start n
+goto word
+space:
+text = text + 1
+goto word
+done:
+return found
+end
+
+proc jsChangeClass s target rhs
+local node token mode n text size p out c found ok
+node = call jsReceiver s target
+if node == 0 goto bad
+token = call jsEval s rhs 0
+if token == 0 goto bad
+token = call jsStringOf s token
+if token == 0 goto bad
+n = call jsLength token 128
+if n == 0 goto bad
+if n > 128 goto full
+p = token
 check:
-c = call jsLength id 128
+c = load8 p
+if c == 0 goto scan
+if c <= 32 goto bad
+p = p + 1
+goto check
+scan:
+text = call jsClassValue s node
+if text == 0 goto bad
+size = call brLen text
+size = size + n
+size = size + 2
+out = call jsTemp s size
+if out == 0 goto bad
+found = call jsClassTokens text token out
+mode = load64 target JSExpr_b
+if found != 0 goto remove
+ok = mode & 1
+if ok == 0 goto done
+size = call brLen out
+p = out + size
+if size == 0 goto append
+store8 p 32
+p = p + 1
+append:
+call jsCopy p token n
+goto write
+remove:
+ok = mode & 2
+if ok == 0 goto done
+write:
+ok = call jsSetClass s node out
+return ok
+done:
+return 1
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# Tag and class queries accept one unescaped name, not compounds, pseudos
+# or selector lists. Both original ID lookups still match a literal ID.
+proc jsSimpleName p
+local c
+next:
+c = load8 p
+if c == 0 goto yes
+p = p + 1
+if c >= 128 goto next
+if c == 45 goto next
+if c == 95 goto next
+if c < 48 goto no
+if c <= 57 goto next
+c = c | 32
+if c < 97 goto no
+if c <= 122 goto next
+no:
+return 0
+yes:
+return 1
+end
+
+proc jsMatches s node name kind
+local p ok
+p = load64 node Node_name
+if p == 0 goto no
+if kind == 35 goto id
+if kind == 46 goto class
+ok = call brSame p name
+return ok
+id:
+p = addr jsIdAttr
+p = call jsAttrSlot s node p
+if p == 0 goto no
+p = load64 p Attr_value
+ok = call brEq p name
+return ok
+class:
+p = call jsClassValue s node
+if p == 0 goto no
+ok = call jsClassTokens p name 0
+return ok
+no:
+return 0
+end
+
+# Only text nodes can be appended after parsing. The first attached
+# matching element in the vector is therefore first in document order.
+proc jsFind s name selector
+local kind c doc node left ok
+kind = 35
+if selector == 0 goto check
+kind = load8 name
+if kind == 35 goto prefix
+if kind != 46 goto check
+prefix:
+name = name + 1
+check:
+c = call jsLength name 128
 if c == 0 goto miss
 if c > 128 goto miss
+if kind == 35 goto begin
+ok = call jsSimpleName name
+if ok == 0 goto miss
+begin:
 doc = load64 s JSState_doc
 node = load64 doc Doc_nodes
 left = load64 doc Doc_count
@@ -207,8 +445,10 @@ ok = call jsCharge s 1
 if ok == 0 goto miss
 c = load64 node Node_hidden
 if c == 2 goto skip
-ok = call jsHasId s node id
+ok = call jsMatches s node name kind
 if ok != 0 goto found
+ok = load64 s JSState_issue
+if ok != 0 goto miss
 skip:
 node = node + Node_size
 left = left - 1
@@ -238,6 +478,11 @@ if p != 0 goto done
 p = addr jsValueAttr
 p = call brAttr node p
 if p != 0 goto done
+p = load64 node Node_choice
+if p == 0 goto empty
+p = addr jsDefaultOn
+goto done
+empty:
 p = addr jsEmpty
 done:
 return p

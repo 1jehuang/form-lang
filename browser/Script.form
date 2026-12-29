@@ -6,7 +6,7 @@ system implements Profile
 # handler bodies) before executing anything. There are no script loops,
 # arbitrary calls, dynamic code or access to the host outside Bindings.
 # Statements are semicolon-separated declarations with initializers,
-# assignments, postfix increments/decrements or onclick registrations.
+# assignments, postfix increments/decrements, class changes or clicks.
 # Successful earlier statements survive a later runtime error.
 string jsSyntax "Unsupported script or syntax error"
 string jsRuntime "Script: invalid operation or missing target"
@@ -15,9 +15,12 @@ string jsLet "let"
 string jsConst "const"
 string jsVar "var"
 string jsFunction "function"
+string jsClickEvent "click"
 const JSLetStmt 1
 const JSConstStmt 2
 const JSClickStmt 3
+const JSListenStmt 4
+const JSClassStmt 5
 
 proc jsLimit s
 local msg
@@ -268,6 +271,33 @@ bad:
 return 0
 end
 
+# Listeners accept exactly a literal event name and a checked handler,
+# never dynamically constructed source, callback variables or options.
+proc jsListener s
+local ok c event key body
+ok = call jsEat s 40
+if ok == 0 goto bad
+c = call jsPeek s
+if c == 34 goto quote
+if c != 39 goto bad
+quote:
+event = call jsQuoted s c
+if event == 0 goto bad
+event = load64 event JSExpr_a
+key = addr jsClickEvent
+ok = call brEq event key
+if ok == 0 goto bad
+ok = call jsEat s 44
+if ok == 0 goto bad
+body = call jsHandler s
+if body == 0 goto bad
+ok = call jsEat s 41
+if ok == 0 goto bad
+return body
+bad:
+return 0
+end
+
 # Assignment operators: =, +=, -= and postfix ++ / -- statements. A null
 # RHS denotes the latter, so that ++ always coerces to an integer first.
 proc jsAssignment s stmt
@@ -315,20 +345,32 @@ goto finish
 assign:
 target = call jsRef s name 0
 if target == 0 goto bad
+op = call jsTargetKind target
+if op == 0 goto bad
+if op == JSClassStmt goto classes
+if op != 1 goto register
 store64 stmt target JSStmt_target
-ok = call jsWritable target
-if ok == 0 goto bad
-if ok == 2 goto register
 ok = call jsAssignment s stmt
 return ok
+classes:
+ok = call jsEat s 40
+if ok == 0 goto bad
+rhs = call jsExpr s 0 0
+if rhs == 0 goto bad
+ok = call jsEat s 41
+if ok == 0 goto bad
+goto finish
 register:
 if stop != 0 goto bad
 ok = load64 s JSState_owner
 if ok != 0 goto bad
+if op == JSListenStmt goto listen
 ok = call jsEat s 61
 if ok == 0 goto bad
-op = JSClickStmt
 rhs = call jsHandler s
+goto finish
+listen:
+rhs = call jsListener s
 finish:
 if rhs == 0 goto bad
 store64 stmt op JSStmt_op
@@ -376,9 +418,13 @@ if cur == 0 goto done
 op = load64 cur JSStmt_op
 target = load64 cur JSStmt_target
 rhs = load64 cur JSStmt_expr
-if op == JSClickStmt goto register
 if op <= JSConstStmt goto declare
+if op <= JSListenStmt goto register
+if op == JSClassStmt goto classes
 ok = call jsAssign s target op rhs
+goto check
+classes:
+ok = call jsChangeClass s target rhs
 goto check
 declare:
 op = op - JSLetStmt
@@ -387,7 +433,8 @@ goto check
 register:
 node = call jsReceiver s target
 if node == 0 goto bad
-ok = call jsRegister s node rhs
+op = op - JSClickStmt
+ok = call jsRegister s node rhs op
 check:
 if ok != 0 goto next
 bad:
@@ -408,7 +455,9 @@ store64 s doc JSState_doc
 store64 s owner JSState_owner
 store64 s src JSState_pos
 store64 s JSScratch_first JSState_used
+if owner != 0 goto prepare
 store64 s 131072 JSState_fuel
+prepare:
 store64 s 0 JSState_issue
 store64 s 0 JSState_arrow
 n = load64 s JSState_count
@@ -427,7 +476,8 @@ if issue == 0 goto report
 msg = issue
 goto report
 full:
-msg = addr jsExhausted
+call jsLimit s
+goto error
 report:
 store64 doc msg Doc_message
 return 0
@@ -441,17 +491,42 @@ ok = call jsRun doc source 0
 return ok
 end
 
+# Inline onclick has the first position, even when replaced by a property.
+# Otherwise the first property assignment establishes its position. Each
+# listener gets fresh locals and scratch, but they share the click's fuel.
 proc brFire doc node
-local s source ok
+local s source ok inline slot left result listener
 s = load64 doc Doc_state
 if s == 0 goto bad
 if node == 0 goto bad
-source = call jsHandlerFor s node
-if source == 0 goto none
+result = 1
+ok = load64 node Node_hidden
+if ok != 0 goto done
+store64 s 131072 JSState_fuel
+slot = s + JSClicks_first
+left = load64 s JSState_clicks
+inline = call jsInline s node
+source = inline
+if source != 0 goto run
+next:
+if left == 0 goto done
+left = left - 1
+ok = load64 slot JSClick_node
+source = load64 slot JSClick_source
+listener = load64 slot JSClick_listener
+slot = slot + JSClick_size
+if ok != node goto next
+if inline == 0 goto run
+if listener == 0 goto next
+run:
 ok = call jsRun doc source node
-return ok
-none:
-return 1
+result = result & ok
+ok = load64 s JSState_issue
+if ok != 0 goto done
+ok = load64 node Node_hidden
+if ok == 0 goto next
+done:
+return result
 bad:
 source = addr jsRuntime
 store64 doc source Doc_message

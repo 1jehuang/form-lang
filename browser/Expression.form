@@ -2,8 +2,8 @@ import Types
 import ScriptTypes
 system implements Profile
 
-# Tags below the ASCII arithmetic operators. The only runtime values are
-# signed bounded integers, immutable strings and opaque element references.
+# Tags below the ASCII arithmetic operators. Values are signed bounded
+# integers, booleans, immutable strings and opaque element references.
 const JSInt 1
 const JSString 2
 const JSElement 3
@@ -18,6 +18,12 @@ const JSOnClick 11
 const JSAsNumber 12
 const JSAsString 13
 const JSNegate 14
+const JSClassName 15
+const JSListen 16
+const JSClassList 17
+const JSChecked 18
+const JSBool 19
+const JSNot 20
 const JSMax 1000000000
 string jsDocumentWord "document"
 string jsThisWord "this"
@@ -26,7 +32,16 @@ string jsQueryWord "querySelector"
 string jsTitleWord "title"
 string jsTextWord "textContent"
 string jsInputWord "value"
+string jsCheckedWord "checked"
+string jsTrueWord "true"
+string jsFalseWord "false"
 string jsOnClickWord "onclick"
+string jsClassWord "className"
+string jsListenWord "addEventListener"
+string jsListWord "classList"
+string jsAddWord "add"
+string jsRemoveWord "remove"
+string jsToggleWord "toggle"
 string jsNumberWord "Number"
 string jsStringWord "String"
 string jsReserved "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null return super switch throw true try typeof var void while with yield await this document Number String"
@@ -236,6 +251,33 @@ bad:
 return 0
 end
 
+# classList is not itself a value. Retain only the requested operation:
+# bit 0 allows insertion when absent, bit 1 removal when present.
+proc jsListMember s base
+local method key ok mode x
+ok = call jsEat s 46
+if ok == 0 goto bad
+method = call jsWord s
+if method == 0 goto bad
+mode = 1
+key = addr jsAddWord
+ok = call brEq key method
+if ok != 0 goto done
+mode = 2
+key = addr jsRemoveWord
+ok = call brEq key method
+if ok != 0 goto done
+mode = 3
+key = addr jsToggleWord
+ok = call brEq key method
+if ok == 0 goto bad
+done:
+x = call jsMake s JSClassList base mode
+return x
+bad:
+return 0
+end
+
 proc jsMember s base
 local prop key ok op x
 prop = call jsWord s
@@ -248,10 +290,27 @@ op = JSInput
 key = addr jsInputWord
 ok = call brEq key prop
 if ok != 0 goto done
+op = JSChecked
+key = addr jsCheckedWord
+ok = call brEq key prop
+if ok != 0 goto done
 op = JSOnClick
 key = addr jsOnClickWord
 ok = call brEq key prop
+if ok != 0 goto done
+op = JSClassName
+key = addr jsClassWord
+ok = call brEq key prop
+if ok != 0 goto done
+op = JSListen
+key = addr jsListenWord
+ok = call brEq key prop
+if ok != 0 goto done
+key = addr jsListWord
+ok = call brEq key prop
 if ok == 0 goto bad
+x = call jsListMember s base
+return x
 done:
 x = call jsMake s op base 0
 return x
@@ -291,17 +350,27 @@ bad:
 return 0
 end
 
-proc jsWritable x
+# 0 is not assignable and 1 is a normal assignment. Higher values are
+# the statement-only JSClickStmt, JSListenStmt and JSClassStmt in Script.
+proc jsTargetKind x
 local op
 op = load64 x JSExpr_op
 if op == JSOnClick goto click
+if op == JSListen goto listen
+if op == JSClassList goto list
 if op == JSVariable goto yes
 if op == JSTitle goto yes
 if op == JSText goto yes
 if op == JSInput goto yes
+if op == JSChecked goto yes
+if op == JSClassName goto yes
 return 0
+list:
+return 5
+listen:
+return 4
 click:
-return 2
+return 3
 yes:
 return 1
 end
@@ -316,10 +385,21 @@ if ok != 0 goto number
 key = addr jsStringWord
 ok = call brEq key name
 if ok != 0 goto string
+key = addr jsTrueWord
+ok = call brEq key name
+if ok != 0 goto boolean
+key = addr jsFalseWord
+ok = call brEq key name
+if ok == 0 goto reference
+ok = 0
+boolean:
+x = call jsMake s JSBool ok 0
+return x
+reference:
 x = call jsRef s name depth
 if x == 0 goto bad
-ok = load64 x JSExpr_op
-if ok == JSOnClick goto bad
+ok = call jsTargetKind x
+if ok > 1 goto bad
 return x
 number:
 x = call jsCall s JSAsNumber depth
@@ -337,6 +417,7 @@ c = call jsPeek s
 if c == 40 goto group
 if c == 34 goto string
 if c == 39 goto string
+if c == 33 goto unary
 if c == 43 goto unary
 if c == 45 goto unary
 if c < 48 goto name
@@ -359,12 +440,16 @@ if ok == 0 goto bad
 return x
 unary:
 call jsEat s c
+if c == 33 goto operand
 x = load64 s JSState_pos
 ok = load8 x
 if ok == c goto bad
+operand:
 depth = depth + 1
 x = call jsExpr s 2 depth
 if x == 0 goto bad
+op = JSNot
+if c == 33 goto wrap
 op = JSAsNumber
 if c == 43 goto wrap
 op = JSNegate
@@ -452,14 +537,35 @@ bad:
 return 0
 end
 
+proc jsTruthy v
+local op a
+op = load64 v JSExpr_op
+a = load64 v JSExpr_a
+if op != JSString goto test
+a = load8 a
+test:
+if a == 0 goto no
+return 1
+no:
+return 0
+end
+
 proc jsStringOf s v
 local op a
 op = load64 v JSExpr_op
 a = load64 v JSExpr_a
 if op == JSString goto done
+if op == JSBool goto boolean
 if op != JSInt goto bad
 a = call jsDecimal s a
 done:
+return a
+boolean:
+if a == 0 goto false
+a = addr jsTrueWord
+return a
+false:
+a = addr jsFalseWord
 return a
 bad:
 return 0
@@ -483,6 +589,7 @@ proc jsNumberOf s v
 local op p stop c sign n
 op = load64 v JSExpr_op
 if op == JSInt goto done
+if op == JSBool goto boolean
 if op != JSString goto bad
 p = load64 v JSExpr_a
 p = call jsTrim p
@@ -510,6 +617,9 @@ c = load8 stop
 if c != 0 goto bad
 if sign != 45 goto emit
 n = 0 -% n
+goto emit
+boolean:
+n = load64 v JSExpr_a
 emit:
 v = call jsMake s JSInt n 0
 done:
@@ -649,7 +759,18 @@ local node p result
 node = call jsElementOf value
 if node == 0 goto bad
 if op == JSText goto text
+if op == JSClassName goto classes
+if op == JSChecked goto checked
 p = call jsInputValue node
+goto wrap
+checked:
+p = load64 node Node_choice
+if p == 0 goto bad
+p = p & 1
+result = call jsMake s JSBool p 0
+return result
+classes:
+p = call jsClassValue s node
 goto wrap
 text:
 p = call jsContents s node
@@ -666,13 +787,21 @@ if op == JSAsNumber goto number
 if op == JSNegate goto number
 if op == JSText goto member
 if op == JSInput goto member
+if op == JSClassName goto member
+if op == JSChecked goto member
+if op == JSNot goto invert
 p = call jsStringOf s x
 if p == 0 goto bad
 if op == JSAsString goto string
 flag = op - JSById
-node = call jsFindId s p flag
+node = call jsFind s p flag
 if node == 0 goto bad
 result = call jsMake s JSElement node 0
+return result
+invert:
+p = call jsTruthy x
+p = p ^ 1
+result = call jsMake s JSBool p 0
 return result
 string:
 result = call jsMake s JSString p 0
@@ -700,6 +829,7 @@ local op a b x y value
 if depth > 64 goto full
 op = load64 expr JSExpr_op
 if op <= JSString goto literal
+if op == JSBool goto literal
 a = load64 expr JSExpr_a
 if op == JSVariable goto variable
 if op == JSThis goto owner
@@ -765,13 +895,24 @@ proc jsWrite s target value
 local op slot locked p doc node ok
 op = load64 target JSExpr_op
 if op == JSVariable goto variable
+if op == JSChecked goto checked
 p = call jsStringOf s value
 if p == 0 goto bad
 if op == JSTitle goto title
 node = call jsReceiver s target
 if node == 0 goto bad
 if op == JSText goto text
+if op == JSClassName goto classes
 ok = call jsSetInput s node p
+return ok
+checked:
+node = call jsReceiver s target
+if node == 0 goto bad
+p = call jsTruthy value
+ok = call bcSet node p
+return ok
+classes:
+ok = call jsSetClass s node p
 return ok
 text:
 ok = call jsSetContents s node p
