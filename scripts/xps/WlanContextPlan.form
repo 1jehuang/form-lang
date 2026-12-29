@@ -1,0 +1,181 @@
+import XpsWords
+
+def Plan_scClear (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (towipe : V -> V -> R)
+    (a : V) : R :=
+  towipe a (lit 0x300000)
+
+def Plan_scClear_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (towipe : V -> V -> R)
+    (a left : V) : R :=
+  let z := lit 0x0;
+  let eight := lit 0x8;
+  let rest := sat left eight;
+  write64 a z z (eq rest z (ret (lit 0x1)) (towipe (plus a eight) rest))
+
+def Plan_scCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocopy : V -> V -> V -> R)
+    (dst src n : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  eq n z no (lt (lit 0x8000) n no
+    (eq (band n (lit 0x3)) z (tocopy dst src n) no))
+
+def Plan_scCopy_copy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocopy : V -> V -> V -> R)
+    (dst src n : V) : R :=
+  let z := lit 0x0;
+  let word := lit 0x4;
+  let left := sat n word;
+  read32 src z (fun (w : V) => write32 dst z w
+    (eq left z (ret (lit 0x1)) (tocopy (plus dst word) (plus src word) left)))
+
+def Plan_scGroup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (toslot : V -> V -> V -> V -> V -> V -> R)
+    (fw entries count dst iova table : V) : R :=
+  let no := ret (lit 0x0);
+  eq count (lit 0x0) no (lt (lit 0x40) count no (toslot fw entries count dst iova table))
+
+def Plan_scGroup_slot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (toslot : V -> V -> V -> V -> V -> V -> R)
+    (fw entries count dst iova table : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stride := lit 0x8000;
+  let left := sat count one;
+  let more := toslot fw (plus entries (lit 0x10)) left
+    (plus dst stride) (plus iova stride) (plus table (lit 0x8));
+  let publish := write64 table z iova (eq left z (ret one) more);
+  read64 entries z (fun (off : V) => read64 entries (lit 0x8) (fun (size : V) =>
+    copy dst (plus fw off) size (fun (ok : V) => eq ok one publish (ret z))))
+
+def Plan_scContext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobuild : V -> V -> V -> V -> R)
+    (a dma step ext : V) : R :=
+  eq (band ext (lit 0x130)) ext (tobuild a dma step ext) (ret (lit 0x0))
+
+def Plan_scContext_build (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobuild : V -> V -> V -> V -> R)
+    (a dma step ext : V) : R :=
+  let dev := fun (off : W64) => plus dma (lit off);
+  let scratch := plus a (lit 0x1000);
+  let board := write64 scratch (lit 0x30) (dev 0x10000)
+    (write64 scratch (lit 0x4c) step (ret (lit 0x1)));
+  let config := write16 scratch (lit 0x0) (lit 0x480)
+    (write16 scratch (lit 0x4) (lit 0x1af)
+    (write32 scratch (lit 0x8) (lit 0xf0000) (write32 scratch (lit 0xc) ext board)));
+  let common := write64 a (lit 0x58) (dev 0x1000)
+    (write32 a (lit 0x60) (lit 0x67c) config);
+  let rings := write64 a (lit 0x34) (dev 0x3000) (write64 a (lit 0x3c) (dev 0x30000)
+    (write16 a (lit 0x44) (lit 0x4) (write16 a (lit 0x46) (lit 0xd) common)));
+  write64 a (lit 0x8) (dev 0x2000) (write64 a (lit 0x10) (dev 0x38000)
+    (write64 a (lit 0x18) (dev 0x2800) (write64 a (lit 0x20) (dev 0x2c00) rings)))
+
+# Regardless of both directory words, a failed copy never publishes its slot.
+def ScNoStaleSlot : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (toslot : V -> V -> V -> V -> V -> V -> R)
+    (fw entries count dst iova table : V) (P : R -> Prop),
+    (P (ret (lit 0x0))) ->
+    (forall (off : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 entries off k)) ->
+    (forall (src len : V) (k : V -> R),
+       (forall (r : V), (forall (a b : R), P b -> P (eq r (lit 0x1) a b)) -> P (k r)) ->
+       P (copy dst src len k)) ->
+    P (Plan_scGroup_slot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    copy toslot fw entries count dst iova table)
+
+theorem scNoStaleSlot : ScNoStaleSlot :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (toslot : V -> V -> V -> V -> V -> V -> R)
+    (fw entries count dst iova table : V) (P : R -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (both : forall (off : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 entries off k))
+    (failed : forall (src len : V) (k : V -> R),
+       (forall (r : V), (forall (a b : R), P b -> P (eq r (lit 0x1) a b)) -> P (k r)) ->
+       P (copy dst src len k)) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let page := lit 0x8000;
+    let left := sat count one;
+    let publish := write64 table z iova (eq left z (ret one)
+      (toslot fw (plus entries (lit 0x10)) left (plus dst page) (plus iova page)
+        (plus table (lit 0x8))));
+    let reply := fun (r : V) => eq r one publish (ret z);
+    let entry := fun (off size : V) => copy dst (plus fw off) size reply;
+    both z (fun (off : V) => read64 entries (lit 0x8) (entry off))
+      (fun (off : V) => both (lit 0x8) (entry off)
+        (fun (size : V) => failed (plus fw off) size reply
+          (fun (r : V) (miss : forall (a b : R), P b -> P (eq r one a b)) =>
+            miss publish (ret z) reject)))
+
+# No unrecognized extension (in particular, external FSEQ) may reach build.
+def ScClockOnly : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobuild : V -> V -> V -> V -> R)
+    (a dma step ext : V) (P : R -> Prop),
+    (P (ret (lit 0x0))) ->
+    (forall (a b : R), P b -> P (eq (band ext (lit 0x130)) ext a b)) ->
+    P (Plan_scContext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tobuild a dma step ext)
+
+theorem scClockOnly : ScClockOnly :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobuild : V -> V -> V -> V -> R)
+    (a dma step ext : V) (P : R -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (unknown : forall (a b : R), P b -> P (eq (band ext (lit 0x130)) ext a b)) =>
+    unknown (tobuild a dma step ext) (ret (lit 0x0)) reject

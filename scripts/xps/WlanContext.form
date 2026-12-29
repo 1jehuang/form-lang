@@ -1,0 +1,101 @@
+import WlanContextPlan
+system implements XpsIo
+# Internal SC staging helpers. The caller owns an unpublished scSpace arena
+# and keeps the admitted firmware and CPU-only directory immutable. No MMIO.
+proc scClear a
+local left
+left = 0x300000
+# cut wipe a left
+wipe:
+store64 a 0
+a = a + 8
+left = left - 8
+if left != 0 goto wipe
+return 1
+end
+
+# Copy one backed, disjoint, word-aligned firmware span to a 32 KiB slot.
+proc scCopy dst src n
+local v
+if n == 0 goto bad
+if 32768 < n goto bad
+v = n & 3
+if v != 0 goto bad
+# cut copy dst src n
+copy:
+v = load32 src
+store32 dst v
+src = src + 4
+dst = dst + 4
+n = n - 4
+if n != 0 goto copy
+return 1
+bad:
+return 0
+end
+
+# entries = ordered (offset, bytes) from scUcode, already inside the image.
+# One LMAC, UMAC or paging partition. Only publish after the entire stage.
+proc scGroup fw entries count dst iova table
+local off size src ok
+if count == 0 goto bad
+if 64 < count goto bad
+# cut slot fw entries count dst iova table
+slot:
+off = load64 entries
+size = load64 entries 8
+src = fw + off
+ok = call scCopy dst src size
+if ok != 1 goto bad
+store64 table iova
+entries = entries + 16
+dst = dst + 32768
+iova = iova + 32768
+table = table + 8
+count = count - 1
+if count != 0 goto slot
+return 1
+bad:
+return 0
+end
+
+# Linux v7.3.6 iwlwifi/pcie/{iwl-context-info-v2.h,ctxt-info-v2.c}.
+# Write the packed context and scratch header to cleared private pages.
+# step is the two platform STEP mailboxes; ext allows only URM and clock
+# flags. The caller supplies coherent board configuration. No external
+# FSEQ, debug, top reset, IMR or power override in this cold-start subset.
+proc scContext a dma step ext
+local v scratch
+v = ext & 0x130
+if v != ext goto bad
+# cut build a dma step ext
+build:
+v = dma + 0x2000
+store64 a v 8
+v = dma + 0x38000
+store64 a v 16
+v = dma + 0x2800
+store64 a v 24
+v = dma + 0x2c00
+store64 a v 32
+v = dma + 0x3000
+store64 a v 52
+v = dma + 0x30000
+store64 a v 60
+store16 a 4 68
+store16 a 13 70
+v = dma + 0x1000
+store64 a v 88
+store32 a 1660 96
+scratch = a + 0x1000
+store16 scratch 0x480
+store16 scratch 431 4
+store32 scratch 0xf0000 8
+store32 scratch ext 12
+v = dma + 0x10000
+store64 scratch v 48
+store64 scratch step 76
+return 1
+bad:
+return 0
+end
