@@ -1,0 +1,588 @@
+import Types
+import LayoutTypes
+
+system implements Profile
+
+string lyBody "tbody"
+string lyHead "thead"
+string lyFoot "tfoot"
+string lySpan "colspan"
+string lyAlt "alt"
+string lyValue "value"
+string lyPlaceholder "placeholder"
+string lyImage "[image]"
+string lyButton "Button"
+
+# Skip only hidden nodes and inter-tag whitespace. Unexpected visible
+# children cause ordinary block flow rather than disappearing from a grid.
+proc lyGridKind n
+local k p t
+k = load64 n Node_display
+if k != 1 goto done
+p = load64 n Node_name
+if p != 0 goto done
+p = load64 n Node_text
+if p == 0 goto empty
+scan:
+t = load8 p
+if t == 0 goto empty
+t = call lyWhite t
+if t == 0 goto done
+p = p + 1
+goto scan
+empty:
+return 0
+done:
+return k
+end
+
+proc lySection n
+local name t
+name = load64 n Node_name
+t = addr lyBody
+t = call brEq name t
+if t != 0 goto yes
+t = addr lyHead
+t = call brEq name t
+if t != 0 goto yes
+t = addr lyFoot
+t = call brEq name t
+return t
+yes:
+return 1
+end
+
+proc lyColspan n
+local p t span
+p = addr lySpan
+p = call brAttr n p
+if p == 0 goto one
+span = 0
+scan:
+t = load8 p
+if t < 48 goto done
+if t > 57 goto done
+span = span * 10
+t = t - 48
+span = span + t
+if span > 64 goto one
+p = p + 1
+goto scan
+done:
+if span == 0 goto one
+return span
+one:
+return 1
+end
+
+proc lyScanRow flow row
+local n col count t span cols across
+n = load64 row Node_first
+col = flow + BrFlow_size
+count = 0
+scan:
+if n == 0 goto done
+t = call lyGridKind n
+if t == 0 goto next
+if t != 6 goto bad
+span = call lyColspan n
+across = span
+t = count + span
+if t > 64 goto bad
+cols = load64 flow BrFlow_cols
+grow:
+if count < cols goto use
+store64 col 0 BrColumn_width
+store64 col 0 BrColumn_cell
+cols = cols + 1
+store64 flow cols BrFlow_cols
+use:
+if across != 1 goto advance
+t = load64 col BrColumn_width
+if t != 0 goto advance
+t = load64 n Node_reqW
+store64 col t BrColumn_width
+advance:
+count = count + 1
+col = col + BrColumn_size
+span = span - 1
+if span != 0 goto grow
+next:
+n = load64 n Node_next
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+proc lyGridCheck flow group sections
+local n k t
+n = load64 group Node_first
+scan:
+if n == 0 goto done
+k = call lyGridKind n
+if k == 0 goto next
+if k == 5 goto row
+if sections == 0 goto bad
+t = call lySection n
+if t == 0 goto bad
+t = call lyGridCheck flow n 0
+if t == 0 goto bad
+goto next
+row:
+t = call lyScanRow flow n
+if t == 0 goto bad
+next:
+n = load64 n Node_next
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+# Resolve each column request once for all rows. Share leftover space
+# among auto columns and shrink oversubscribed grids proportionally.
+proc lyColumns flow room
+local col count autos total w share t limit
+col = flow + BrFlow_size
+count = load64 flow BrFlow_cols
+autos = 0
+total = 0
+measure:
+w = load64 col BrColumn_width
+if w == 0 goto auto
+w = call lySize w room 0
+if w != 0 goto size
+w = 1
+size:
+store64 col w BrColumn_width
+total = total + w
+goto next
+auto:
+autos = autos + 1
+next:
+col = col + BrColumn_size
+count = count - 1
+if count != 0 goto measure
+share = 1
+if autos == 0 goto scale
+share = room - total
+share = share / autos
+if share != 0 goto expand
+share = 1
+expand:
+t = share * autos
+total = total + t
+scale:
+col = flow + BrFlow_size
+count = load64 flow BrFlow_cols
+assign:
+w = load64 col BrColumn_width
+if w != 0 goto convert
+w = share
+convert:
+t = w * room
+t = t / total
+total = total - w
+count = count - 1
+limit = room - count
+if t <= limit goto minimum
+t = limit
+minimum:
+if t != 0 goto set
+t = 1
+set:
+store64 col t BrColumn_width
+room = room - t
+col = col + BrColumn_size
+if count != 0 goto assign
+return 0
+end
+
+# Defer each cell background's final height until all siblings are laid
+# out. This also keeps the row and cell fills behind nested content.
+proc lyEqualize flow height
+local col count n box
+col = flow + BrFlow_size
+count = load64 flow BrFlow_cols
+scan:
+n = load64 col BrColumn_cell
+if n == 0 goto next
+box = load64 col BrColumn_draw
+call lyClose n box height
+store64 col 0 BrColumn_cell
+next:
+col = col + BrColumn_size
+count = count - 1
+if count != 0 goto scan
+return 0
+end
+
+proc lyRow flow row x y width
+local doc gap box height col n t span w cell
+doc = load64 flow BrFlow_doc
+gap = load64 flow BrFlow_gap
+box = call lyBox doc row x y width
+height = load64 row Node_reqH
+col = flow + BrFlow_size
+n = load64 row Node_first
+scan:
+if n == 0 goto done
+t = load64 doc Doc_error
+if t != 0 goto done
+t = call lyGridKind n
+if t != 6 goto next
+span = call lyColspan n
+cell = col
+w = 0
+sum:
+t = load64 col BrColumn_width
+w = w + t
+col = col + BrColumn_size
+span = span - 1
+if span == 0 goto place
+w = w + gap
+goto sum
+place:
+t = call lyBlock doc n x y w 0
+store64 cell n BrColumn_cell
+store64 cell t BrColumn_draw
+x = x + w
+x = x + gap
+t = load64 n Node_h
+if height >= t goto next
+height = t
+next:
+n = load64 n Node_next
+goto scan
+done:
+call lyEqualize flow height
+call lyClose row box height
+y = y + height
+y = y + gap
+store64 flow y BrFlow_y
+return 0
+end
+
+proc lyGridRows flow group
+local n doc kind x y w gap box h
+doc = load64 flow BrFlow_doc
+gap = load64 flow BrFlow_gap
+x = load64 flow BrFlow_left
+x = x + gap
+w = load64 flow BrFlow_width
+w = w - gap
+w = w - gap
+n = load64 group Node_first
+scan:
+if n == 0 goto done
+kind = load64 doc Doc_error
+if kind != 0 goto done
+kind = call lyGridKind n
+if kind == 0 goto next
+y = load64 flow BrFlow_y
+if kind == 5 goto row
+box = call lyBox doc n x y w
+call lyGridRows flow n
+h = load64 flow BrFlow_y
+h = h - y
+h = h - gap
+call lyClose n box h
+goto next
+row:
+call lyRow flow n x y w
+next:
+n = load64 n Node_next
+goto scan
+done:
+return 0
+end
+
+proc lyTable flow n
+local cols gap room limits t
+store64 flow 0 BrFlow_cols
+t = call lyGridCheck flow n 1
+if t == 0 goto fallback
+cols = load64 flow BrFlow_cols
+if cols == 0 goto fallback
+room = load64 flow BrFlow_width
+if room < cols goto fallback
+gap = load64 n Node_cellspacing
+limits = cols + 1
+t = room - cols
+t = t / limits
+if gap <= t goto fit
+gap = t
+fit:
+store64 flow gap BrFlow_gap
+t = gap * limits
+room = room - t
+call lyColumns flow room
+t = load64 flow BrFlow_y
+t = t + gap
+store64 flow t BrFlow_y
+call lyGridRows flow n
+return 1
+fallback:
+return 0
+end
+
+# Inline replaced elements. A button borrows one normalized label from
+# the retained scratch tail, including text below nested inline markup.
+proc lyCaption n start out
+local p t ch
+p = load64 n Node_first
+scan:
+if p == 0 goto done
+t = load64 p Node_display
+if t == 0 goto next
+t = call lyCaption p start out
+out = t
+next:
+p = load64 p Node_next
+goto scan
+done:
+p = load64 n Node_name
+if p != 0 goto finish
+p = load64 n Node_text
+if p == 0 goto finish
+if start == 0 goto length
+text:
+ch = load8 p
+if ch == 0 goto finish
+p = p + 1
+t = call lyWhite ch
+if t == 0 goto write
+if out == start goto text
+t = out - 1
+t = load8 t
+if t == 32 goto text
+ch = 32
+write:
+store8 out ch
+out = out + 1
+goto text
+length:
+t = call brLen p
+out = out + t
+finish:
+return out
+end
+
+proc lyButtonLabel doc n
+local bytes p q t
+bytes = call lyCaption n 0 0
+if bytes == 0 goto none
+bytes = bytes + 1
+p = call lyReserve doc bytes
+if p == 0 goto none
+q = call lyCaption n p p
+if q == p goto none
+t = q - 1
+bytes = load8 t
+if bytes != 32 goto done
+q = t
+done:
+store8 q 0
+return p
+none:
+return 0
+end
+
+proc lyLabel doc n kind
+local p t
+if kind == 8 goto image
+if kind == 10 goto value
+p = call lyButtonLabel doc n
+if p != 0 goto done
+value:
+p = load64 n Node_value
+if p != 0 goto check
+t = addr lyValue
+p = call brAttr n t
+if p == 0 goto empty
+check:
+t = load8 p
+if t != 0 goto done
+empty:
+if kind == 9 goto button
+t = addr lyPlaceholder
+p = call brAttr n t
+return p
+button:
+p = addr lyButton
+return p
+image:
+p = load64 n Node_text
+if p != 0 goto done
+t = addr lyAlt
+p = call brAttr n t
+if p != 0 goto done
+p = addr lyImage
+done:
+return p
+end
+
+proc lyObjectWidth flow n kind bitmap label
+local w room t doc bytes h
+if bitmap != 0 goto image
+if kind == 10 goto input
+doc = load64 flow BrFlow_doc
+bytes = call brLen label
+w = call brMeasure doc n label bytes
+goto size
+input:
+w = load64 n Node_font
+w = w * 12
+goto size
+image:
+w = load64 bitmap Bitmap_w
+t = load64 n Node_reqH
+if t == 0 goto size
+h = load64 bitmap Bitmap_h
+w = w * t
+w = w / h
+size:
+t = call lyInset n
+w = w + t
+room = load64 flow BrFlow_width
+t = load64 n Node_ml
+room = room - t
+t = load64 n Node_mr
+room = room - t
+w = call lyWidth n room w
+return w
+end
+
+proc lyObjectHeight n bitmap width
+local h t
+h = load64 n Node_reqH
+if bitmap == 0 goto text
+if h != 0 goto done
+t = call lyInset n
+width = width - t
+t = load64 bitmap Bitmap_h
+h = width * t
+t = load64 bitmap Bitmap_w
+h = h / t
+if h != 0 goto done
+h = 1
+return h
+text:
+t = call lyHeight n
+if h >= t goto done
+h = t
+done:
+return h
+end
+
+# When a focused field overflows, keep the insertion end visible. Other
+# single-line labels are clipped at the last complete scalar that fits.
+proc lyLabelDraw doc n p x room h
+local stop bytes w kind q t
+if p == 0 goto done
+bytes = call brLen p
+stop = p + bytes
+w = call brMeasure doc n p bytes
+kind = load64 n Node_display
+if w <= room goto align
+if kind != 10 goto prefix
+t = load64 doc Doc_focus
+if t != n goto prefix
+t = load64 n Node_value
+if t != p goto prefix
+suffix:
+if p >= stop goto done
+bytes = call brUtf p stop
+bytes = bytes >> 32
+t = call brMeasure doc n p bytes
+p = p + bytes
+w = w - t
+if w > room goto suffix
+goto align
+prefix:
+stop = call lyCut doc n p stop room
+bytes = stop - p
+w = call brMeasure doc n p bytes
+align:
+if p >= stop goto done
+if kind != 9 goto paint
+t = room - w
+t = t / 2
+x = x + t
+paint:
+q = call lyRecord doc n x 0 w h
+bytes = stop - p
+store64 q 2 Draw_kind
+store64 q p Draw_data
+store64 q bytes Draw_len
+done:
+return 0
+end
+
+proc lyPlaceObject flow n bitmap label w h
+local doc x outer t total room draw edge
+doc = load64 flow BrFlow_doc
+t = load64 n Node_ml
+total = w + t
+t = load64 n Node_mr
+total = total + t
+call lyFit flow n total 1
+x = load64 flow BrFlow_left
+t = load64 flow BrFlow_used
+x = x + t
+t = load64 n Node_ml
+x = x + t
+edge = load64 n Node_border
+outer = edge * 2
+outer = outer + h
+t = load64 n Node_pt
+outer = outer + t
+t = load64 n Node_pb
+outer = outer + t
+call lyRecord doc n x 0 w outer
+x = x + edge
+t = load64 n Node_pl
+x = x + t
+t = call lyInset n
+room = w - t
+if bitmap == 0 goto text
+draw = call lyRecord doc n x 0 room h
+store64 draw 3 Draw_kind
+store64 draw bitmap Draw_data
+goto finish
+text:
+call lyLabelDraw doc n label x room h
+finish:
+t = load64 n Node_mt
+outer = outer + t
+t = load64 n Node_mb
+outer = outer + t
+call lyAdvance flow total outer
+store64 flow 1 BrFlow_soft
+return 0
+end
+
+proc lyObject flow n kind
+local bitmap label t w h
+bitmap = 0
+label = 0
+if kind != 8 goto text
+bitmap = load64 n Node_image
+if bitmap == 0 goto text
+t = load64 bitmap Bitmap_w
+if t == 0 goto text
+t = load64 bitmap Bitmap_h
+if t != 0 goto size
+text:
+bitmap = 0
+t = load64 flow BrFlow_doc
+label = call lyLabel t n kind
+size:
+w = call lyObjectWidth flow n kind bitmap label
+h = call lyObjectHeight n bitmap w
+call lyPlaceObject flow n bitmap label w h
+return 0
+end

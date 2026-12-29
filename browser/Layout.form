@@ -1,0 +1,451 @@
+import Types
+import LayoutTypes
+
+system implements Profile
+
+string lyOrdered "ol"
+
+# A monotone tree lets a new block borrow its depth's frame without saving
+# the caller. Validate the edges once, before following any child chains.
+proc lyEdge n child stop parent depth
+local t
+if child == 0 goto ok
+if child <= n goto bad
+if child >= stop goto bad
+t = child - n
+t = t % Node_size
+if t != 0 goto bad
+t = load64 child Node_parent
+if t != parent goto bad
+t = load64 child Node_depth
+if t != depth goto bad
+ok:
+return 1
+bad:
+return 0
+end
+
+proc lyClear doc
+local n count stop t p depth
+n = load64 doc Doc_nodes
+count = load64 doc Doc_count
+t = load64 doc Doc_cap
+if count > t goto bad
+if count == 0 goto bad
+t = load64 doc Doc_root
+if t != n goto bad
+stop = count * Node_size
+stop = n + stop
+scan:
+store64 n 0 Node_x
+store64 n 0 Node_y
+store64 n 0 Node_w
+store64 n 0 Node_h
+depth = load64 n Node_depth
+if depth > 64 goto bad
+p = load64 n Node_parent
+t = load64 n Node_next
+t = call lyEdge n t stop p depth
+if t == 0 goto bad
+depth = depth + 1
+t = load64 n Node_first
+t = call lyEdge n t stop n depth
+if t == 0 goto bad
+n = n + Node_size
+if n < stop goto scan
+return 1
+bad:
+return 0
+end
+
+# Scratch past the frames keeps small generated labels alive for the same
+# lifetime as the display list. A relayout never consumes the DOM pool.
+proc lyReserve doc bytes
+local work offset stop p
+work = load64 doc Doc_work
+offset = load64 work
+stop = offset + bytes
+if stop > 262080 goto full
+store64 work stop
+p = work + offset
+return p
+full:
+return 0
+end
+
+proc lyRecord doc n x y w h
+local count cap p
+count = load64 doc Doc_length
+cap = load64 doc Doc_capacity
+if count >= cap goto full
+p = load64 doc Doc_draws
+cap = count * Draw_size
+p = p + cap
+count = count + 1
+store64 doc count Doc_length
+store64 p 1 Draw_kind
+store64 p n Draw_node
+store64 p x Draw_x
+store64 p y Draw_y
+store64 p w Draw_w
+store64 p h Draw_h
+store64 p 0 Draw_data
+store64 p 0 Draw_len
+return p
+full:
+# The last record in work is a sink. Finish this item safely, then unwind.
+store64 doc 4 Doc_error
+p = load64 doc Doc_work
+p = p + 262080
+return p
+end
+
+proc lyBox doc n x y w
+local t
+store64 n x Node_x
+store64 n y Node_y
+store64 n w Node_w
+t = load64 n Node_fill
+if t != 0x1000000 goto paint
+t = load64 n Node_border
+if t != 0 goto paint
+t = load64 n Node_link
+if t == 0 goto skip
+paint:
+t = call lyRecord doc n x y w 0
+return t
+skip:
+return 0
+end
+
+proc lyClose n box h
+store64 n h Node_h
+if box == 0 goto done
+store64 box h Draw_h
+done:
+return 0
+end
+
+proc lyInset n
+local a t
+a = load64 n Node_border
+a = a * 2
+t = load64 n Node_pl
+a = a + t
+t = load64 n Node_pr
+a = a + t
+return a
+end
+
+proc lySize request room natural
+local t
+if request == 0 goto auto
+if request <= 10000 goto px
+t = request - 10000
+t = room * t
+t = t / 100
+return t
+px:
+return request
+auto:
+return natural
+end
+
+# The caller supplies a natural border width. Explicit block sizes refer
+# to content, table widths to the whole grid. Keep narrow views usable.
+proc lyWidth n room natural
+local request limit extra w t
+extra = call lyInset n
+t = load64 n Node_display
+if t != 4 goto size
+extra = 0
+size:
+request = load64 n Node_reqW
+w = call lySize request room natural
+if request == 0 goto clamp
+w = w + extra
+clamp:
+limit = load64 n Node_maxW
+if limit == 0 goto fit
+limit = limit + extra
+if w <= limit goto fit
+w = limit
+fit:
+if w <= room goto positive
+w = room
+positive:
+if w != 0 goto done
+w = 1
+done:
+return w
+end
+
+proc lyNumber doc ordinal
+local p digit
+p = call lyReserve doc 22
+if p == 0 goto full
+p = p + 21
+store8 p 0
+p = p - 1
+store8 p 46
+digits:
+digit = ordinal % 10
+digit = digit + 48
+p = p - 1
+store8 p digit
+ordinal = ordinal / 10
+if ordinal != 0 goto digits
+return p
+full:
+p = load64 doc Doc_work
+p = p + 8
+return p
+end
+
+proc lyMarker flow n ordinal
+local doc label p t x y h w bytes
+doc = load64 flow BrFlow_doc
+label = load64 doc Doc_work
+label = label + 8
+p = load64 n Node_parent
+if p == 0 goto ready
+p = load64 p Node_name
+t = addr lyOrdered
+t = call brEq p t
+if t == 0 goto ready
+label = call lyNumber doc ordinal
+ready:
+bytes = call brLen label
+w = call brMeasure doc n label bytes
+x = load64 flow BrFlow_left
+x = x - w
+x = x - 6
+y = load64 flow BrFlow_y
+h = call lyHeight n
+p = call lyRecord doc n x y w h
+store64 p 2 Draw_kind
+store64 p label Draw_data
+store64 p bytes Draw_len
+return 0
+end
+
+proc lyOpen doc n x y w
+local flow t edge
+flow = load64 n Node_depth
+flow = flow * 2048
+t = load64 doc Doc_work
+flow = flow + t
+flow = flow + 16
+edge = load64 n Node_border
+t = load64 n Node_pl
+x = x + t
+x = x + edge
+t = load64 n Node_pt
+y = y + t
+y = y + edge
+t = call lyInset n
+w = w - t
+if w != 0 goto ready
+w = 1
+ready:
+store64 flow doc BrFlow_doc
+store64 flow n BrFlow_node
+store64 flow x BrFlow_left
+store64 flow w BrFlow_width
+store64 flow y BrFlow_y
+store64 flow 0 BrFlow_margin
+store64 flow 0 BrFlow_ordinal
+store64 flow 0 BrFlow_decor
+call lyStart flow
+return flow
+end
+
+proc lyBlock doc n x y w ordinal
+local flow box kind top bottom h t
+box = call lyBox doc n x y w
+flow = call lyOpen doc n x y w
+top = load64 flow BrFlow_y
+kind = load64 n Node_display
+if kind != 11 goto content
+call lyMarker flow n ordinal
+call lyStart flow
+content:
+if kind != 4 goto normal
+t = call lyTable flow n
+if t != 0 goto done
+normal:
+call lyChildren flow n
+call lyFinish flow 0
+call lySettle flow
+done:
+bottom = load64 flow BrFlow_y
+h = bottom - top
+if kind != 11 goto minimum
+t = call lyHeight n
+if h >= t goto minimum
+h = t
+minimum:
+t = load64 n Node_reqH
+if h >= t goto inset
+h = t
+inset:
+t = top - y
+h = h + t
+t = load64 n Node_pb
+h = h + t
+t = load64 n Node_border
+h = h + t
+if kind != 7 goto close
+if h != 0 goto close
+h = 1
+close:
+call lyClose n box h
+return box
+end
+
+# Adjacent vertical margins collapse to their maximum. A pending margin
+# survives inter-element whitespace, but is settled by visible inline ink.
+proc lyChildBlock flow n
+local doc x y w room t m flags count
+doc = load64 flow BrFlow_doc
+call lyFinish flow 0
+y = load64 flow BrFlow_y
+m = load64 flow BrFlow_margin
+t = load64 n Node_mt
+if m >= t goto place
+m = t
+place:
+y = y + m
+x = load64 flow BrFlow_left
+room = load64 flow BrFlow_width
+t = load64 n Node_ml
+x = x + t
+room = room - t
+t = load64 n Node_mr
+room = room - t
+w = call lyWidth n room room
+flags = load64 n Node_flags
+t = flags & 1
+if t == 0 goto list
+t = room - w
+flags = flags & 2
+if flags == 0 goto align
+t = t / 2
+align:
+x = x + t
+list:
+count = load64 flow BrFlow_ordinal
+t = load64 n Node_display
+if t != 11 goto child
+count = count + 1
+store64 flow count BrFlow_ordinal
+child:
+call lyBlock doc n x y w count
+t = load64 n Node_h
+y = y + t
+store64 flow y BrFlow_y
+t = load64 n Node_mb
+store64 flow t BrFlow_margin
+call lyStart flow
+return 0
+end
+
+proc lyInline flow n
+local x y t old
+# An empty named anchor still has a scroll position.
+x = load64 flow BrFlow_left
+t = load64 flow BrFlow_used
+x = x + t
+y = load64 flow BrFlow_y
+t = load64 flow BrFlow_margin
+y = y + t
+store64 n x Node_x
+store64 n y Node_y
+old = load64 flow BrFlow_decor
+t = load64 n Node_fill
+if t != 0x1000000 goto decorate
+t = load64 n Node_border
+if t != 0 goto decorate
+# A transparent link still needs a continuous per-line hit area across
+# collapsed spaces between runs, e.g. <a><b>Read</b> more</a>.
+if old != 0 goto content
+t = load64 n Node_link
+if t != n goto content
+decorate:
+store64 flow n BrFlow_decor
+content:
+t = load64 n Node_name
+if t != 0 goto children
+call lyText flow n
+goto done
+children:
+call lyChildren flow n
+done:
+store64 flow old BrFlow_decor
+return 0
+end
+
+proc lyChildren flow parent
+local doc n kind t
+doc = load64 flow BrFlow_doc
+n = load64 parent Node_first
+scan:
+if n == 0 goto done
+t = load64 doc Doc_error
+if t != 0 goto done
+kind = load64 n Node_display
+if kind == 0 goto next
+if kind == 1 goto inline
+if kind == 3 goto newline
+if kind < 8 goto block
+if kind > 10 goto block
+call lyObject flow n kind
+goto next
+block:
+call lyChildBlock flow n
+goto next
+inline:
+call lyInline flow n
+goto next
+newline:
+call lySettle flow
+t = load64 flow BrFlow_y
+store64 n t Node_y
+t = call lyHeight n
+call lyFinish flow t
+next:
+n = load64 n Node_next
+goto scan
+done:
+return 0
+end
+
+proc brLayout doc
+local work n w t
+store64 doc 0 Doc_length
+store64 doc 0 Doc_bottom
+t = load64 doc Doc_error
+if t != 0 goto fail
+work = load64 doc Doc_work
+if work == 0 goto bad
+t = load64 doc Doc_draws
+if t == 0 goto bad
+n = load64 doc Doc_root
+if n == 0 goto bad
+t = call lyClear doc
+if t == 0 goto bad
+store64 work 135168
+# UTF-8 bullet in the second scratch word, before the frame array.
+store64 work 0xa280e2 8
+w = load64 doc Doc_width
+call lyBlock doc n 0 0 w 0
+t = load64 doc Doc_error
+if t != 0 goto fail
+t = load64 n Node_h
+store64 doc t Doc_bottom
+return 1
+bad:
+store64 doc 4 Doc_error
+fail:
+return 0
+end

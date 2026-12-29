@@ -1,0 +1,545 @@
+import Types
+import LayoutTypes
+
+system implements Profile
+
+string lySpace " "
+string lyTab "    "
+
+proc lyHeight n
+local h
+h = load64 n Node_line
+if h != 0 goto done
+h = load64 n Node_font
+h = h * 5
+h = h / 4
+done:
+return h
+end
+
+proc lyNext doc
+local a t
+a = load64 doc Doc_draws
+t = load64 doc Doc_length
+t = t * Draw_size
+a = a + t
+return a
+end
+
+proc lyStart flow
+local p
+p = load64 flow BrFlow_doc
+p = call lyNext p
+store64 flow p BrFlow_first
+store64 flow p BrFlow_origin
+store64 flow 0 BrFlow_used
+store64 flow 0 BrFlow_high
+store64 flow 0 BrFlow_pending
+store64 flow 0 BrFlow_soft
+store64 flow 0 BrFlow_wordX
+store64 flow 0 BrFlow_tall
+return 0
+end
+
+proc lySettle flow
+local m y
+m = load64 flow BrFlow_margin
+y = load64 flow BrFlow_y
+y = y + m
+store64 flow y BrFlow_y
+store64 flow 0 BrFlow_margin
+return 0
+end
+
+# Gather final inline bounds only after wrapping and alignment. In
+# particular an anchor with several nested style runs has one scroll box.
+proc lyBounds n x y w h
+local right bottom a b t
+right = x + w
+bottom = y + h
+scan:
+t = load64 n Node_h
+if t == 0 goto save
+a = load64 n Node_y
+b = a + t
+if a >= y goto top
+y = a
+top:
+if b <= bottom goto left
+bottom = b
+left:
+a = load64 n Node_x
+b = load64 n Node_w
+b = a + b
+if a >= x goto edge
+x = a
+edge:
+if b <= right goto save
+right = b
+save:
+w = right - x
+h = bottom - y
+store64 n x Node_x
+store64 n y Node_y
+store64 n w Node_w
+store64 n h Node_h
+n = load64 n Node_parent
+if n == 0 goto done
+t = load64 n Node_display
+if t == 1 goto scan
+done:
+return 0
+end
+
+# Center the whole margin box on a mixed-height line. The content draw
+# inside an input or image is inset from its own outer rectangle.
+proc lyOffset p n height h
+local kind top bottom t
+top = 0
+bottom = 0
+kind = load64 n Node_display
+if kind < 8 goto center
+if kind > 10 goto center
+top = load64 n Node_mt
+bottom = load64 n Node_mb
+kind = load64 p Draw_kind
+if kind == 1 goto center
+t = load64 n Node_border
+top = top + t
+bottom = bottom + t
+t = load64 n Node_pt
+top = top + t
+t = load64 n Node_pb
+bottom = bottom + t
+center:
+t = height - h
+t = t - top
+t = t - bottom
+t = t / 2
+top = top + t
+return top
+end
+
+# A decorated inline is one background per line, not a separate border
+# around each word. Extend the earlier box behind its intervening text.
+proc lyBackground prev p n
+local t u
+t = load64 p Draw_kind
+if t != 1 goto keep
+t = load64 n Node_display
+if t != 1 goto reset
+if prev == 0 goto new
+t = load64 prev Draw_node
+if t != n goto new
+t = load64 prev Draw_h
+u = load64 p Draw_h
+if t != u goto new
+t = load64 p Draw_x
+u = load64 p Draw_w
+t = t + u
+u = load64 prev Draw_x
+t = t - u
+store64 prev t Draw_w
+store64 p 0 Draw_kind
+keep:
+return prev
+new:
+return p
+reset:
+return 0
+end
+
+proc lyCommit flow stop used height
+local block t align dx p y x w h top n prev
+block = load64 flow BrFlow_node
+t = call lyHeight block
+if height >= t goto place
+height = t
+place:
+dx = 0
+align = load64 block Node_align
+if align == 0 goto line
+dx = load64 flow BrFlow_width
+dx = dx - used
+if align != 1 goto line
+dx = dx / 2
+line:
+prev = 0
+p = load64 flow BrFlow_first
+y = load64 flow BrFlow_y
+scan:
+if p >= stop goto done
+x = load64 p Draw_x
+x = x + dx
+w = load64 p Draw_w
+h = load64 p Draw_h
+n = load64 p Draw_node
+top = call lyOffset p n height h
+top = y + top
+store64 p x Draw_x
+store64 p top Draw_y
+prev = call lyBackground prev p n
+call lyBounds n x top w h
+p = p + Draw_size
+goto scan
+done:
+y = y + height
+store64 flow y BrFlow_y
+return 0
+end
+
+proc lyFinish flow minimum
+local h w stop doc origin
+h = load64 flow BrFlow_high
+if h >= minimum goto line
+h = minimum
+line:
+if h == 0 goto done
+w = load64 flow BrFlow_used
+doc = load64 flow BrFlow_doc
+stop = call lyNext doc
+call lyCommit flow stop w h
+origin = load64 flow BrFlow_origin
+call lyCompact doc origin
+done:
+call lyStart flow
+return 0
+end
+
+# A style boundary within a word is not a legal line break. If a later
+# segment no longer fits, finish the prefix and move this word to the new
+# line. Once moved it has wordX = 0, so no draw is moved twice.
+proc lyMoveWord flow
+local cut dx h w stop p x
+dx = load64 flow BrFlow_wordX
+if dx == 0 goto done
+cut = load64 flow BrFlow_word
+w = load64 flow BrFlow_prevW
+h = load64 flow BrFlow_prevH
+call lyCommit flow cut w h
+store64 flow cut BrFlow_first
+store64 flow 0 BrFlow_wordX
+w = load64 flow BrFlow_used
+w = w - dx
+store64 flow w BrFlow_used
+h = load64 flow BrFlow_tall
+store64 flow h BrFlow_high
+stop = load64 flow BrFlow_doc
+stop = call lyNext stop
+p = cut
+move:
+if p >= stop goto done
+x = load64 p Draw_x
+x = x - dx
+store64 p x Draw_x
+p = p + Draw_size
+goto move
+done:
+return 0
+end
+
+# Collapsed space is deferred until a following run fits. It cannot leave
+# a gap at a line edge, even across whitespace-only siblings.
+proc lyFit flow n width separate
+local doc used gap space t room
+call lySettle flow
+doc = load64 flow BrFlow_doc
+used = load64 flow BrFlow_used
+space = load64 flow BrFlow_pending
+t = load64 flow BrFlow_soft
+separate = separate | t
+store64 flow 0 BrFlow_pending
+store64 flow 0 BrFlow_soft
+if used == 0 goto done
+gap = 0
+if space == 0 goto test
+t = addr lySpace
+gap = call brMeasure doc space t 1
+separate = 1
+test:
+t = load64 n Node_pre
+if t == 2 goto ready
+room = load64 flow BrFlow_width
+t = used + gap
+t = t + width
+if t <= room goto ready
+if separate == 0 goto move
+call lyFinish flow 0
+return 0
+move:
+call lyMoveWord flow
+return 0
+ready:
+if separate == 0 goto done
+t = call lyNext doc
+store64 flow t BrFlow_word
+store64 flow used BrFlow_prevW
+t = load64 flow BrFlow_high
+store64 flow t BrFlow_prevH
+store64 flow 0 BrFlow_tall
+used = used + gap
+store64 flow used BrFlow_wordX
+store64 flow used BrFlow_used
+done:
+return 0
+end
+
+proc lyAdvance flow w h
+local t
+t = load64 flow BrFlow_used
+t = t + w
+store64 flow t BrFlow_used
+t = load64 flow BrFlow_high
+if t >= h goto word
+store64 flow h BrFlow_high
+word:
+t = load64 flow BrFlow_tall
+if t >= h goto done
+store64 flow h BrFlow_tall
+done:
+return 0
+end
+
+proc lyInk flow n data bytes w
+local doc x y h t p
+doc = load64 flow BrFlow_doc
+x = load64 flow BrFlow_left
+t = load64 flow BrFlow_used
+x = x + t
+y = load64 flow BrFlow_y
+h = call lyHeight n
+t = load64 flow BrFlow_decor
+if t == 0 goto text
+call lyRecord doc t x y w h
+text:
+p = call lyRecord doc n x y w h
+store64 p 2 Draw_kind
+store64 p data Draw_data
+store64 p bytes Draw_len
+call lyAdvance flow w h
+return 0
+end
+
+# Return the largest prefix fitting room without splitting a UTF-8 scalar.
+# Measurement is additive, so even one very long token takes linear work.
+proc lyCut doc n p stop room
+local size w
+scan:
+if p >= stop goto done
+size = call brUtf p stop
+size = size >> 32
+w = call brMeasure doc n p size
+if w > room goto done
+room = room - w
+p = p + size
+goto scan
+done:
+return p
+end
+
+proc lyPieces flow n p stop
+local doc room used q bytes w t
+doc = load64 flow BrFlow_doc
+scan:
+t = load64 doc Doc_error
+if t != 0 goto done
+used = load64 flow BrFlow_used
+room = load64 flow BrFlow_width
+room = room - used
+q = call lyCut doc n p stop room
+if q != p goto piece
+if used != 0 goto wrap
+# Even a glyph wider than the containing block must make progress.
+t = call brUtf p stop
+t = t >> 32
+q = p + t
+piece:
+bytes = q - p
+w = call brMeasure doc n p bytes
+call lyInk flow n p bytes w
+p = q
+if p >= stop goto done
+wrap:
+call lyFinish flow 0
+goto scan
+done:
+return 0
+end
+
+proc lyWord flow n p stop separate
+local doc bytes w t used room
+doc = load64 flow BrFlow_doc
+bytes = stop - p
+w = call brMeasure doc n p bytes
+call lyFit flow n w separate
+t = load64 n Node_pre
+if t == 2 goto whole
+used = load64 flow BrFlow_used
+room = load64 flow BrFlow_width
+room = room - used
+if w <= room goto whole
+call lyPieces flow n p stop
+return 0
+whole:
+call lyInk flow n p bytes w
+return 0
+end
+
+proc lyWhite ch
+if ch == 32 goto yes
+if ch == 9 goto yes
+if ch == 10 goto yes
+if ch == 12 goto yes
+if ch == 13 goto yes
+return 0
+yes:
+return 1
+end
+
+proc lyPre flow n p ch
+local q t
+q = p + 1
+if ch == 13 goto cr
+if ch == 10 goto newline
+if ch == 9 goto tab
+spaces:
+t = load8 q
+if t != 32 goto paint
+q = q + 1
+goto spaces
+paint:
+call lyWord flow n p q 1
+goto soft
+tab:
+p = addr lyTab
+t = p + 4
+call lyWord flow n p t 1
+soft:
+store64 flow 1 BrFlow_soft
+return q
+cr:
+t = load8 q
+if t != 10 goto newline
+q = q + 1
+newline:
+call lySettle flow
+t = call lyHeight n
+call lyFinish flow t
+return q
+end
+
+proc lyText flow n
+local doc p q ch t mode
+doc = load64 flow BrFlow_doc
+p = load64 n Node_text
+if p == 0 goto done
+mode = load64 n Node_pre
+scan:
+t = load64 doc Doc_error
+if t != 0 goto done
+ch = load8 p
+if ch == 0 goto done
+t = call lyWhite ch
+if t == 0 goto start
+if mode == 1 goto pre
+t = load64 flow BrFlow_pending
+if t != 0 goto skip
+store64 flow n BrFlow_pending
+skip:
+p = p + 1
+goto scan
+pre:
+p = call lyPre flow n p ch
+goto scan
+start:
+q = p
+word:
+q = q + 1
+ch = load8 q
+if ch == 0 goto paint
+t = call lyWhite ch
+if t == 0 goto word
+paint:
+call lyWord flow n p q 0
+p = q
+goto scan
+done:
+return 0
+end
+
+# Rejoin contiguous ranges from the same node, including a literal single
+# space. Keep collapsed or synthetic whitespace out of borrowed ranges.
+proc lyMerge a b
+local t u p q len
+t = load64 b Draw_kind
+if t != 2 goto no
+t = load64 a Draw_kind
+if t != 2 goto no
+t = load64 a Draw_node
+u = load64 b Draw_node
+if t != u goto no
+t = load64 a Draw_y
+u = load64 b Draw_y
+if t != u goto no
+p = load64 a Draw_data
+len = load64 a Draw_len
+t = p + len
+q = load64 b Draw_data
+if q == t goto merge
+u = t + 1
+if q != u goto no
+t = load8 t
+if t != 32 goto no
+merge:
+t = load64 b Draw_len
+q = q + t
+len = q - p
+store64 a len Draw_len
+t = load64 b Draw_x
+u = load64 b Draw_w
+t = t + u
+u = load64 a Draw_x
+t = t - u
+store64 a t Draw_w
+return 1
+no:
+return 0
+end
+
+# Reclaim temporary word records as each line settles. Start at origin
+# so that a prefix split off by lyMoveWord is compacted at the same time.
+proc lyCompact doc origin
+local p out stop prev t count at a b
+p = origin
+out = p
+stop = call lyNext doc
+scan:
+if p >= stop goto done
+t = load64 p Draw_kind
+if t == 0 goto next
+if out == origin goto keep
+prev = out - Draw_size
+t = call lyMerge prev p
+if t != 0 goto next
+keep:
+if out == p goto advance
+at = 0
+copy:
+a = p + at
+b = out + at
+t = load64 a
+store64 b t
+at = at + 8
+if at < Draw_size goto copy
+advance:
+out = out + Draw_size
+next:
+p = p + Draw_size
+goto scan
+done:
+t = load64 doc Doc_draws
+count = out - t
+count = count / Draw_size
+store64 doc count Doc_length
+return 0
+end
