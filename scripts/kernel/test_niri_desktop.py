@@ -119,6 +119,15 @@ class LiveDesktop(unittest.TestCase):
         def xdo(*args):
             return subprocess.check_output(['xdotool', *args], env=env, timeout=10)
 
+        # Under host load, delaying the release of a synthetic key can
+        # trigger guest auto-repeat (including extra letters in commands).
+        # Send each press/release together and pace only whole chords.
+        def keys(*chords):
+            for i, chord in enumerate(chords):
+                if i:
+                    time.sleep(.12)
+                xdo('key', '--delay', '0', chord)
+
         def wait_for(label, condition):
             deadline = time.monotonic() + 45
             while time.monotonic() < deadline:
@@ -131,8 +140,8 @@ class LiveDesktop(unittest.TestCase):
             self.fail('no visible response: ' + label)
 
         def enter(command):
-            xdo('type', '--delay', '6', command)
-            xdo('key', 'Return')
+            xdo('type', '--delay', '0', command)
+            keys('Return')
 
         used_colors = {saved}
 
@@ -211,12 +220,12 @@ class LiveDesktop(unittest.TestCase):
         check('900px column under the 20px panel',
               '''[[ $(niri msg --json focused-window) == *'"window_size":[900,1105]'* ]]'''
               ' && size=$(stty size) && cols=${size#* } && (( cols > 0 ))')
-        xdo('key', 'alt+f')
+        keys('alt+f')
         wait_for('maximized Foot', lambda s: s.getpixel((middle, 300)) == (0, 0, 0))
         check('1800px maximized column and resized PTY',
               '''[[ $(niri msg --json focused-window) == *'"window_size":[1800,1105]'* ]]'''
               ' && size=$(stty size) && (( ${size#* } == 2 * cols ))')
-        xdo('key', 'alt+f')
+        keys('alt+f')
         wait_for('restored column', lambda s: s.getpixel((middle, 300)) == cyan)
         initial = check('initialize main and commit the demo',
                         'git init && [[ $(git branch --show-current) == main && -f .git/info/exclude ]] && '
@@ -225,15 +234,15 @@ class LiveDesktop(unittest.TestCase):
         shortcuts = (0, live.HEIGHT - 55, middle, live.HEIGHT)
         wait_for('nano', lambda s: s.crop(shortcuts).tobytes().count(foreground) > 2000)
         saved = color()
-        xdo('type', '--delay', '10', '# ' + ';'.join(map(str, saved)))
-        xdo('key', '--delay', '120', 'Return', 'ctrl+o', 'Return', 'ctrl+x')
+        xdo('type', '--delay', '0', '# ' + ';'.join(map(str, saved)))
+        keys('Return', 'ctrl+o', 'Return', 'ctrl+x')
         wait_for('shell after nano', visible(initial))
         check('interactive status and diff', 'git status --short && git diff -- double.form')
         enter("[[ $(git status --porcelain) == ' M double.form' ]] && "
               "rgb=$(git diff -- double.form | sed -n 's/^+# //p') && " + paint)
         wait_for('unstaged edit and color from git diff', visible(saved))
         check('commit the checked edit', 'form --check double.form && git add double.form && git commit -m edited')
-        xdo('key', 'alt+b')
+        keys('alt+b')
         home = header((24, 55, 86))
         wait_for('split help viewer', lambda s: home(s) and visible(saved)(s))
         # Two real Wayland toplevels. Select each from the center of Waybar
@@ -244,11 +253,11 @@ class LiveDesktop(unittest.TestCase):
         check('tab selected the session PTY', '''[[ $(niri msg --json focused-window) == *'"app_id":"foot"'* ]]''')
         xdo('mousemove', '--window', wid, str(middle + 60), '10', 'click', '1')
         wait_for('Help tab reselected', active_tab(middle + 110))
-        xdo('key', '--delay', '100', 'Tab', 'Return')
+        keys('Tab', 'Return')
         wait_for('help link', header((0, 100, 94)))
-        xdo('key', 'ctrl+bracketleft')
+        keys('ctrl+bracketleft')
         wait_for('help back', home)
-        xdo('key', 'alt+q')
+        keys('alt+q')
         wait_for('back to shell', lambda s: visible(saved)(s) and not home(s))
         # The Form client (not the Qt reference) loads a local stylesheet,
         # its PNG and a link to the guide in a separate Wayland window.
@@ -258,18 +267,32 @@ class LiveDesktop(unittest.TestCase):
         def start_page(screen):
             return page_color(screen, (23, 56, 102)) > 70000
 
-        xdo('key', 'alt+w')
+        keys('alt+w')
         wait_for('Form browser', lambda s: start_page(s) and visible(saved)(s))
-        xdo('key', '--delay', '100', 'Tab', 'Return')
+        keys('Tab', 'Return')
         wait_for('Form browser guide', lambda s: not start_page(s) and
                  page_color(s, (236, 242, 251)) > 15000)
-        xdo('key', 'ctrl+bracketleft')
+        keys('ctrl+bracketleft')
         wait_for('Form browser back', start_page)
-        xdo('key', 'alt+q')
+        # Drive the actual packaged form through the guest keyboard. Only
+        # the preview listener applies the mint fill. The green ticket then
+        # requires a new document, with a separate query disclosure handler.
+        keys('Tab', 'Tab', 'Tab', 'Return')
+        wait_for('sighting form', lambda s: not start_page(s) and
+                 page_color(s, (237, 244, 255)) > 1400)
+        keys(*(['Tab'] * 6), 'space', 'Tab', 'space')
+        wait_for('scripted note preview', lambda s: page_color(s, (222, 246, 237)) > 7500)
+        keys('Tab', 'Return')
+        wait_for('GET result card', lambda s: page_color(s, (19, 77, 67)) > 30000)
+        keys('Tab', 'Tab', 'Return')
+        wait_for('show result query', lambda s: page_color(s, (236, 242, 251)) > 9000)
+        keys('shift+Tab', 'Return')
+        wait_for('Start from card', start_page)
+        keys('alt+q')
         wait_for('close browser', lambda s: visible(saved)(s) and not start_page(s))
-        xdo('key', 'alt+2')
+        keys('alt+2')
         wait_for('workspace two', lambda s: not visible(saved)(s))
-        xdo('key', 'alt+Return')
+        keys('alt+Return')
         wait_for('second terminal', terminal)
         check('Form checker', 'form --check /double.form')
         # Stock interactive Lynx in Foot, not a screenshot of a printed URL.
@@ -297,17 +320,17 @@ class LiveDesktop(unittest.TestCase):
               "script -qefc 'lynx /tmp/start.html' /tmp/render && "
               f'grep -aq {article} /tmp/render && ' + marker(shell))
         wait_for('interactive Lynx index', visible(first))
-        xdo('key', 'Return')
+        keys('Return')
         wait_for('interactive Lynx relative link', visible(second))
-        xdo('key', 'Left')
+        keys('Left')
         wait_for('Lynx back to local index', visible(previous))
-        xdo('key', '--delay', '120', 'q', 'y')
+        keys('q', 'y')
         wait_for('Lynx returned to the shell', visible(shell))
         # Probe only the local repository, never a network address.
         check('no remotes or Git transports',
               'remotes=$(git remote) && [[ -z $remotes ]] && ! git ls-remote . 2>/tmp/denied && '
               "grep -q 'transport .* not allowed' /tmp/denied")
-        xdo('key', 'alt+1')
+        keys('alt+1')
         wait_for('original shell', visible(saved))
         enter('exit 0')
         self.assertEqual(window.wait(timeout=15), 0, window.stderr.read()[-2000:])
