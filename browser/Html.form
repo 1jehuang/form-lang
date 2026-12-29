@@ -1,0 +1,905 @@
+import Types
+system implements Profile
+
+# A cursor is always in [source, stop]. Only owned strings and constants are
+# zero terminated. The DOM's parent links double as the open element stack.
+# The source reader treats '#' as a comment even in a string. brParse
+# installs that first byte in the document-owned copy.
+string htmlDocument "_document"
+# 0 ordinary, 1 void, 2 raw text, 3 title, 4 textarea, 5 preformatted.
+string htmlModes "area base basefont bgsound br col embed frame hr img input keygen link meta param source track wbr script=2 style=2 xmp=2 iframe=2 noembed=2 noframes=2 title=3 textarea=4 pre=5 listing=5"
+string htmlHidden "hidden"
+string htmlInput "input"
+string htmlValue "value"
+
+proc htmlSpace c
+if c == 32 goto yes
+if c == 9 goto yes
+if c == 10 goto yes
+if c == 12 goto yes
+if c == 13 goto yes
+return 0
+yes:
+return 1
+end
+
+proc htmlSkip p stop
+local c
+loop:
+if p >= stop goto done
+c = load8 p
+c = call htmlSpace c
+if c == 0 goto done
+p = p + 1
+goto loop
+done:
+return p
+end
+
+# Decimal values in constant dictionaries, not input numbers.
+proc htmlDecimal p
+local c x
+x = 0
+loop:
+c = load8 p
+if c < 48 goto done
+if c > 57 goto done
+x = x * 10
+x = x + c
+x = x - 48
+p = p + 1
+goto loop
+done:
+return x
+end
+
+# Look up a bounded reference name or a terminated tag (stop = 0) in a
+# space-delimited word list. Bare words mean 1, key=decimal gives a scalar.
+proc htmlFind p stop words
+local q c d
+entry:
+q = p
+match:
+c = load8 words
+if c == 0 goto check
+if c == 32 goto check
+if c == 61 goto check
+if q == stop goto skip
+d = load8 q
+if d != c goto skip
+q = q + 1
+words = words + 1
+goto match
+check:
+if q == stop goto hit
+if stop != 0 goto skip
+d = load8 q
+if d == 0 goto hit
+skip:
+if c == 0 goto miss
+words = words + 1
+if c == 32 goto entry
+c = load8 words
+goto skip
+hit:
+if c != 61 goto present
+words = words + 1
+d = call htmlDecimal words
+return d
+present:
+return 1
+miss:
+return 0
+end
+
+# Common HTML references, case sensitive. Unknown references stay literal.
+string htmlLegacy "amp=38 lt=60 gt=62 quot=34 nbsp=160 copy=169 reg=174 AMP=38 LT=60 GT=62 QUOT=34 COPY=169 REG=174"
+# Bucket strict names by length. Even malformed runs of '&' only scan the
+# dictionaries for plausible names (two to six alphanumeric characters).
+string htmlShort "le=8804 ge=8805 ne=8800 yen=165 deg=176 shy=173 zwj=8205 lrm=8206 rlm=8207"
+string htmlFour "apos=39 bull=8226 euro=8364 cent=162 sect=167 para=182 ensp=8194 emsp=8195 zwnj=8204 larr=8592 rarr=8594 uarr=8593 darr=8595 harr=8596 sup1=185 sup2=178 sup3=179 auml=228 euml=235 iuml=239 ouml=246 uuml=252 Auml=196 Ouml=214 Uuml=220"
+string htmlFive "ndash=8211 mdash=8212 lsquo=8216 rsquo=8217 ldquo=8220 rdquo=8221 laquo=171 raquo=187 trade=8482 pound=163 times=215 minus=8722 infin=8734 check=10003 szlig=223 aring=229"
+string htmlSix "hellip=8230 middot=183 plusmn=177 divide=247 thinsp=8201 hearts=9829 frac14=188 frac12=189 frac34=190 aacute=225 eacute=233 iacute=237 oacute=243 uacute=250 agrave=224 egrave=232 igrave=236 ograve=242 ugrave=249 ntilde=241 ccedil=231 Eacute=201"
+
+proc htmlNamed p stop
+local q c name x n
+q = p
+scan:
+if q >= stop goto resolve
+c = load8 q
+if c == 61 goto miss
+if c < 48 goto resolve
+if c <= 57 goto advance
+c = c | 32
+if c < 97 goto resolve
+if c > 122 goto resolve
+advance:
+q = q + 1
+n = q - p
+if n > 6 goto miss
+goto scan
+resolve:
+n = q - p
+if n < 2 goto miss
+name = addr htmlLegacy
+x = call htmlFind p q name
+if q >= stop goto pack
+c = load8 q
+if c != 59 goto pack
+if x != 0 goto semi
+name = addr htmlShort
+if n < 4 goto lookup
+name = addr htmlFour
+if n == 4 goto lookup
+name = addr htmlFive
+if n == 5 goto lookup
+name = addr htmlSix
+lookup:
+x = call htmlFind p q name
+semi:
+q = q + 1
+pack:
+if x == 0 goto miss
+n = q - p
+n = n << 32
+x = x | n
+return x
+miss:
+return 0
+end
+
+proc htmlDigit c
+if c < 48 goto bad
+if c <= 57 goto number
+c = c | 32
+if c < 97 goto bad
+if c > 102 goto bad
+c = c - 87
+return c
+number:
+c = c - 48
+return c
+bad:
+return 16
+end
+
+# HTML numeric references remap C1 controls via Windows-1252. Each entry
+# occupies six bytes including its separator (the final one is a nul).
+string htmlC1 "08364 00129 08218 00402 08222 08230 08224 08225 00710 08240 00352 08249 00338 00141 00381 00143 00144 08216 08217 08220 08221 08226 08211 08212 00732 08482 00353 08250 00339 00157 00382 00376"
+
+proc htmlScalar x
+local p
+if x == 0 goto invalid
+if x < 128 goto done
+if x < 160 goto remap
+if x < 55296 goto done
+if x < 57344 goto invalid
+if x > 1114111 goto invalid
+done:
+return x
+remap:
+p = addr htmlC1
+x = x - 128
+x = x * 6
+p = p + x
+x = call htmlDecimal p
+return x
+invalid:
+return 65533
+end
+
+# Return scalar | (consumed << 32), starting immediately after '&'. Freeze
+# the accumulator on overflow but consume the entire run of digits.
+proc htmlReference p stop
+local q c d first base x n
+if p >= stop goto miss
+c = load8 p
+if c != 35 goto named
+q = p + 1
+if q >= stop goto miss
+base = 10
+c = load8 q
+c = c | 32
+if c != 120 goto digits
+q = q + 1
+base = 16
+digits:
+first = q
+x = 0
+loop:
+if q >= stop goto pack
+c = load8 q
+if c == 59 goto semi
+d = call htmlDigit c
+if d >= base goto pack
+if x > 1114111 goto step
+x = x * base
+x = x + d
+step:
+q = q + 1
+goto loop
+semi:
+if q == first goto miss
+q = q + 1
+pack:
+if q == first goto miss
+x = call htmlScalar x
+n = q - p
+n = n << 32
+x = x | n
+return x
+named:
+x = call htmlNamed p stop
+return x
+miss:
+return 0
+end
+
+proc htmlEncode q x
+local c
+if x < 128 goto one
+if x < 2048 goto two
+if x < 65536 goto three
+c = x >> 18
+c = c | 240
+store8 q c
+q = q + 1
+c = x >> 12
+c = c & 63
+c = c | 128
+goto middle
+three:
+c = x >> 12
+c = c | 224
+middle:
+store8 q c
+q = q + 1
+c = x >> 6
+c = c & 63
+c = c | 128
+goto tail
+two:
+c = x >> 6
+c = c | 192
+tail:
+store8 q c
+q = q + 1
+x = x & 63
+x = x | 128
+one:
+store8 q x
+q = q + 1
+return q
+end
+
+# A supported reference never grows: even '&#0' has room for U+FFFD.
+proc htmlDecode doc p stop
+local n out q c x
+n = stop - p
+n = n + 1
+out = call brAlloc doc n
+if out == 0 goto fail
+q = out
+loop:
+if p >= stop goto done
+c = load8 p
+p = p + 1
+if c != 38 goto byte
+x = call htmlReference p stop
+if x == 0 goto byte
+n = x >> 32
+p = p + n
+x = x & 0xffffffff
+q = call htmlEncode q x
+goto loop
+byte:
+store8 q c
+q = q + 1
+goto loop
+done:
+store8 q 0
+return out
+fail:
+return 0
+end
+
+# Host allocates and zeroes the node vector once per navigation. Appending
+# via last preserves both sibling and array order without walking siblings.
+proc htmlNode doc parent name text
+local count cap nodes depth offset node last
+count = load64 doc Doc_count
+cap = load64 doc Doc_cap
+if count >= cap goto full
+nodes = load64 doc Doc_nodes
+if nodes == 0 goto full
+offset = count * Node_size
+node = nodes + offset
+if parent == 0 goto publish
+depth = load64 parent Node_depth
+if depth >= 64 goto full
+depth = depth + 1
+store64 node depth Node_depth
+store64 node parent Node_parent
+last = load64 parent Node_last
+if last == 0 goto first
+store64 last node Node_next
+goto link
+first:
+store64 parent node Node_first
+link:
+store64 parent node Node_last
+publish:
+store64 node name Node_name
+store64 node text Node_text
+count = count + 1
+store64 doc count Doc_count
+return node
+full:
+store64 doc 2 Doc_error
+return 0
+end
+
+proc htmlText doc parent p stop raw
+local n text node
+if raw == 0 goto decode
+n = stop - p
+text = call brCopy doc p n
+goto append
+decode:
+text = call htmlDecode doc p stop
+append:
+if text == 0 goto fail
+node = call htmlNode doc parent 0 text
+if node == 0 goto fail
+return text
+fail:
+return 0
+end
+
+# Recognize markup only at plausible tag starts. Ordinary comparisons like
+# 'a < b' and a dangling '<' remain part of one text run.
+proc htmlMarkup p stop
+local c q
+loop:
+if p >= stop goto done
+c = load8 p
+q = p + 1
+if c != 60 goto step
+if q >= stop goto step
+c = load8 q
+if c == 33 goto done
+if c == 47 goto done
+if c == 63 goto done
+c = c | 32
+if c < 97 goto step
+if c <= 122 goto done
+step:
+p = q
+goto loop
+done:
+return p
+end
+
+proc htmlNameEnd p stop
+local c
+loop:
+if p >= stop goto done
+c = load8 p
+if c == 47 goto done
+if c == 60 goto done
+if c == 61 goto done
+if c == 62 goto done
+c = call htmlSpace c
+if c != 0 goto done
+p = p + 1
+goto loop
+done:
+return p
+end
+
+# Unquoted values include slashes, as in href=/a/b. In a quoted value
+# neither an angle bracket nor the other quote character ends the token.
+proc htmlValueEnd p stop quote
+local c
+loop:
+if p >= stop goto done
+c = load8 p
+if c == quote goto done
+if quote != 0 goto step
+if c == 60 goto done
+if c == 62 goto done
+c = call htmlSpace c
+if c != 0 goto done
+step:
+p = p + 1
+goto loop
+done:
+return p
+end
+
+proc htmlReadValue doc attr p stop
+local c quote q value
+p = call htmlSkip p stop
+quote = 0
+q = p
+if p >= stop goto copy
+c = load8 p
+if c != 61 goto copy
+p = p + 1
+p = call htmlSkip p stop
+q = p
+if p >= stop goto copy
+c = load8 p
+if c == 34 goto quoted
+if c != 39 goto find
+quoted:
+quote = c
+p = p + 1
+find:
+q = call htmlValueEnd p stop quote
+copy:
+value = call htmlDecode doc p q
+if value == 0 goto fail
+store64 attr value Attr_value
+if quote == 0 goto done
+if q >= stop goto done
+q = q + 1
+done:
+return q
+fail:
+return 0
+end
+
+# Stop on '>', '/>', a recovered '<', or EOF. The local cap also bounds
+# duplicate detection. First occurrence wins, including boolean attributes.
+proc htmlAttrs doc node p stop
+local c q n name attr last prev count
+last = 0
+count = 0
+loop:
+p = call htmlSkip p stop
+if p >= stop goto done
+c = load8 p
+if c == 62 goto done
+if c == 60 goto done
+if c == 47 goto slash
+if c == 61 goto stray
+if count >= 256 goto full
+count = count + 1
+q = call htmlNameEnd p stop
+n = q - p
+name = call brLower doc p n
+if name == 0 goto fail
+attr = call brAlloc doc Attr_size
+if attr == 0 goto fail
+store64 attr name Attr_name
+p = call htmlReadValue doc attr q stop
+if p == 0 goto fail
+prev = call brAttr node name
+if prev != 0 goto loop
+if last == 0 goto first
+store64 last attr Attr_next
+goto append
+first:
+store64 node attr Node_attrs
+append:
+last = attr
+goto loop
+slash:
+q = p + 1
+if q >= stop goto stray
+c = load8 q
+if c == 62 goto done
+stray:
+p = p + 1
+goto loop
+done:
+return p
+full:
+store64 doc 2 Doc_error
+fail:
+return 0
+end
+
+# Skip a declaration or end tag, keeping any following start tag intact
+# when a '>' is missing. Quoted identifiers can contain angle brackets.
+proc htmlTagEnd p stop
+local c quote
+quote = 0
+loop:
+if p >= stop goto done
+c = load8 p
+if quote != 0 goto quoted
+if c == 60 goto done
+if c == 62 goto finish
+if c == 34 goto begin
+if c != 39 goto step
+begin:
+quote = c
+goto step
+quoted:
+if c != quote goto step
+quote = 0
+step:
+p = p + 1
+goto loop
+finish:
+p = p + 1
+done:
+return p
+end
+
+# p points to '!' or '?'. A comment can contain arbitrary '>' characters.
+proc htmlDeclaration p stop
+local c n dashes
+n = stop - p
+if n < 3 goto generic
+c = load8 p
+if c != 33 goto generic
+c = load8 p 1
+if c != 45 goto generic
+c = load8 p 2
+if c != 45 goto generic
+p = p + 3
+dashes = 2
+loop:
+if p >= stop goto done
+c = load8 p
+p = p + 1
+if c == 45 goto dash
+if dashes < 2 goto reset
+if c == 62 goto done
+if c != 33 goto reset
+if p >= stop goto done
+c = load8 p
+if c != 62 goto reset
+p = p + 1
+goto done
+dash:
+dashes = dashes + 1
+goto loop
+reset:
+dashes = 0
+goto loop
+generic:
+p = call htmlTagEnd p stop
+done:
+return p
+end
+
+# Compare an end-tag span with a lowercased element name without allocating.
+proc htmlMatches p stop name
+local c d
+loop:
+if p == stop goto check
+c = load8 p
+d = load8 name
+if d == 0 goto miss
+if c < 65 goto compare
+if c > 90 goto compare
+c = c + 32
+compare:
+if c != d goto miss
+name = name + 1
+p = p + 1
+goto loop
+check:
+d = load8 name
+if d != 0 goto miss
+return 1
+miss:
+return 0
+end
+
+# Ignore an unmatched end tag. A match also closes unterminated children.
+proc htmlClose parent p stop
+local q node up name hit
+p = call htmlSkip p stop
+q = call htmlNameEnd p stop
+node = parent
+loop:
+up = load64 node Node_parent
+if up == 0 goto miss
+name = load64 node Node_name
+hit = call htmlMatches p q name
+if hit != 0 goto found
+node = up
+goto loop
+found:
+return up
+miss:
+return parent
+end
+
+# Common optional end tags. Stop searches at the enclosing list or table,
+# so a nested item cannot close its container's outer item.
+string htmlHead "head"
+string htmlMetadata "base basefont bgsound link meta noframes noscript script style template title"
+string htmlStarts "address article aside blockquote details dialog div dl fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hgroup hr main menu nav ol p pre search section table ul li=2 dt=3 dd=3 tr=4 td=5 th=5 thead=6 tbody=6 tfoot=6 option=7"
+string htmlPara "p"
+string htmlParaFence "button table td th template"
+string htmlItem "li"
+string htmlItemFence "ul ol menu"
+string htmlTerm "dt dd"
+string htmlTermFence "dl"
+string htmlTable "table"
+string htmlRow "tr"
+string htmlCell "td th"
+string htmlCellFence "table tr"
+string htmlSection "thead tbody tfoot"
+string htmlOption "option"
+string htmlOptionFence "select datalist"
+
+proc htmlPop parent target fence
+local node up name found
+node = parent
+loop:
+up = load64 node Node_parent
+if up == 0 goto miss
+name = load64 node Node_name
+found = call htmlFind name 0 target
+if found != 0 goto close
+found = call htmlFind name 0 fence
+if found != 0 goto miss
+node = up
+goto loop
+close:
+return up
+miss:
+return parent
+end
+
+proc htmlImplied parent name
+local tag list hit kind target fence
+tag = load64 parent Node_name
+list = addr htmlHead
+hit = call brEq tag list
+if hit == 0 goto classify
+list = addr htmlMetadata
+hit = call htmlFind name 0 list
+if hit != 0 goto done
+parent = load64 parent Node_parent
+goto done
+classify:
+list = addr htmlStarts
+kind = call htmlFind name 0 list
+if kind == 0 goto done
+if kind > 3 goto table
+target = addr htmlPara
+fence = addr htmlParaFence
+parent = call htmlPop parent target fence
+if kind == 1 goto done
+if kind == 3 goto term
+target = addr htmlItem
+fence = addr htmlItemFence
+goto pop
+term:
+target = addr htmlTerm
+fence = addr htmlTermFence
+goto pop
+table:
+if kind == 5 goto cell
+if kind == 7 goto option
+fence = addr htmlTable
+target = addr htmlRow
+if kind == 4 goto pop
+target = addr htmlSection
+goto pop
+cell:
+target = addr htmlCell
+fence = addr htmlCellFence
+goto pop
+option:
+target = addr htmlOption
+fence = addr htmlOptionFence
+pop:
+parent = call htmlPop parent target fence
+done:
+return parent
+end
+
+proc htmlOpen doc parent p q
+local n name node
+n = q - p
+name = call brLower doc p n
+if name == 0 goto fail
+parent = call htmlImplied parent name
+node = call htmlNode doc parent name 0
+return node
+fail:
+return 0
+end
+
+proc htmlSetup node
+local name key x
+name = load64 node Node_name
+x = load64 node Node_attrs
+if x == 0 goto mode
+key = addr htmlHidden
+x = call brAttr node key
+if x == 0 goto input
+store64 node 1 Node_hidden
+input:
+key = addr htmlInput
+x = call brEq name key
+if x == 0 goto mode
+key = addr htmlValue
+x = call brAttr node key
+store64 node x Node_value
+mode:
+key = addr htmlModes
+x = call htmlFind name 0 key
+return x
+end
+
+# Skip only an initial line break after pre, listing or textarea.
+proc htmlFirstLine p stop
+local c
+if p >= stop goto done
+c = load8 p
+if c != 13 goto lf
+p = p + 1
+if p >= stop goto done
+c = load8 p
+lf:
+if c != 10 goto done
+p = p + 1
+done:
+return p
+end
+
+# Raw text and RCDATA are terminated only by the matching end tag. A
+# script comparison '<', or even '</scripted>', is ordinary source text.
+proc htmlRawEnd p stop name
+local c a b hit
+loop:
+if p >= stop goto done
+c = load8 p
+if c != 60 goto step
+a = p + 1
+if a >= stop goto step
+c = load8 a
+if c != 47 goto step
+a = a + 1
+b = call htmlNameEnd a stop
+if b >= stop goto step
+hit = call htmlMatches a b name
+if hit == 0 goto step
+c = load8 b
+if c == 62 goto done
+if c == 47 goto done
+c = call htmlSpace c
+if c != 0 goto done
+step:
+p = p + 1
+goto loop
+done:
+return p
+end
+
+proc htmlBody doc node p stop mode
+local name q raw text title
+name = load64 node Node_name
+q = call htmlRawEnd p stop name
+raw = 0
+if mode == 2 goto literal
+if mode != 4 goto append
+p = call htmlFirstLine p q
+goto append
+literal:
+raw = 1
+append:
+text = call htmlText doc node p q raw
+if text == 0 goto fail
+if mode == 4 goto value
+if mode != 3 goto finish
+title = load64 doc Doc_title
+if title != 0 goto finish
+store64 doc text Doc_title
+goto finish
+value:
+store64 node text Node_value
+finish:
+if q >= stop goto done
+q = q + 2
+q = call htmlTagEnd q stop
+done:
+return q
+fail:
+return 0
+end
+
+proc htmlScan doc parent p stop
+local q c node mode text
+loop:
+if p >= stop goto done
+q = call htmlMarkup p stop
+if q != p goto chars
+p = p + 1
+c = load8 p
+if c == 33 goto declaration
+if c == 63 goto declaration
+if c == 47 goto close
+q = call htmlNameEnd p stop
+node = call htmlOpen doc parent p q
+if node == 0 goto fail
+parent = load64 node Node_parent
+p = call htmlAttrs doc node q stop
+if p == 0 goto fail
+mode = call htmlSetup node
+if p >= stop goto enter
+c = load8 p
+if c == 47 goto empty
+if c == 60 goto enter
+p = p + 1
+enter:
+if mode == 1 goto loop
+if mode == 0 goto descend
+if mode == 5 goto pre
+p = call htmlBody doc node p stop mode
+if p == 0 goto fail
+goto loop
+pre:
+p = call htmlFirstLine p stop
+descend:
+parent = node
+goto loop
+empty:
+p = p + 2
+goto loop
+chars:
+text = call htmlText doc parent p q 0
+if text == 0 goto fail
+p = q
+goto loop
+declaration:
+p = call htmlDeclaration p stop
+goto loop
+close:
+p = p + 1
+parent = call htmlClose parent p stop
+p = call htmlTagEnd p stop
+goto loop
+done:
+return 1
+fail:
+return 0
+end
+
+# One fresh, zeroed document per navigation. The host applies the same
+# 1 MiB source limit. Arena exhaustion retains brAlloc's error code 1.
+proc brParse doc p len
+local stop name root c ok
+if doc == 0 goto fail
+c = load64 doc Doc_error
+if c != 0 goto fail
+c = load64 doc Doc_count
+if c != 0 goto bad
+if len > 1048576 goto bad
+stop = p + len
+if stop < p goto bad
+if len == 0 goto start
+if p == 0 goto bad
+if len < 3 goto start
+c = load8 p
+if c != 239 goto start
+c = load8 p 1
+if c != 187 goto start
+c = load8 p 2
+if c != 191 goto start
+p = p + 3
+start:
+name = addr htmlDocument
+name = call brCopy doc name 9
+if name == 0 goto fail
+store8 name 35
+root = call htmlNode doc 0 name 0
+if root == 0 goto fail
+store64 doc root Doc_root
+ok = call htmlScan doc root p stop
+return ok
+bad:
+store64 doc 2 Doc_error
+fail:
+return 0
+end

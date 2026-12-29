@@ -1,0 +1,165 @@
+"""Exercise proposed flow contracts against the real pinned Form checker."""
+
+import hashlib
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+if __package__:
+    from .flow import candidate
+else:
+    from flow import candidate
+
+
+FORM = pathlib.Path(__file__).resolve().parents[1] / "form"
+
+
+class FlowTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=os.getenv("JCODE_SCRATCH_DIR"))
+        self.addCleanup(temp.cleanup)
+        self.work = pathlib.Path(temp.name).resolve()
+
+    def source(self, stem, text):
+        path = self.work / f"{stem}.form"
+        path.write_text(text)
+        return path
+
+    def assemble(self, modules, profile, reject=None):
+        self.source("Model", profile)
+        inventory = " ".join(path.stem for path in modules)
+        pin = f"2:{hashlib.sha256(profile.encode()).hexdigest()} {inventory}"
+        with tempfile.TemporaryDirectory(dir=self.work) as out:
+            result = subprocess.run(
+                [FORM, "--assembly-set", "--architecture", pin, modules[0], out],
+                cwd=self.work, capture_output=True, text=True, timeout=45,
+            )
+            files = {p.name for p in pathlib.Path(out).iterdir()}
+            if reject:
+                self.assertEqual(result.returncode, 1, result)
+                self.assertIn(reject, result.stderr)
+                self.assertFalse(files)
+            else:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(files, {f"{path.stem}.s" for path in modules})
+
+    def test_joint_recursion_liveness_and_stale_cut(self):
+        types = self.source("Types", """layout Pair where
+  tag : 8; value : 8
+""")
+        private = self.source("PrivateTypes", "layout Stats where count : 8; last : 8\n")
+        root = self.source("Root", """system implements Model
+proc bounce p n
+local v
+if n == 0 goto base
+v = call scan p n
+v = v % n
+return v
+base:
+return n
+end
+""")
+        peer = self.source("Peer", """import Types
+import PrivateTypes
+system implements Model
+const Mask 0xA
+const Folded Mask ^ 3
+string Name "abc"
+space Spare 512
+proc scan p n
+local b x tmp unused
+tmp = addr Name
+call bounce tmp n
+b = addr Spare
+loop:
+if n <= 0 goto done
+x = load64 p Pair_value
+if x != 0 goto join
+x = call bounce p Folded
+join:
+store64 b x Stats_last
+n = n - 1
+p = p + Pair_size
+goto loop
+done:
+return b
+end
+""")
+        modules = [root, peer]
+        profile = candidate(modules)
+        self.assertIn("proc bounce 2 ---d-/rwad- scan\n", profile)
+        self.assertIn("proc scan 2 rwa--/rwad- bounce\nflow scan Name Spare :", profile)
+        self.assertIn("cut scan loop p n b :", profile)
+        self.assertIn("cut scan join p n b x :", profile)
+        self.assertEqual(profile.count("\ncut "), 2)
+        self.assemble(modules, profile)
+
+        def closure():
+            raw = b"Peer\0" + peer.read_bytes() + b"\0Types\0" + types.read_bytes() + b"\0"
+            return hashlib.sha256(raw + b"PrivateTypes\0" + private.read_bytes() + b"\0").hexdigest()
+
+        old = closure()
+        peer.write_text(peer.read_text().replace("n = n - 1", "n = n - 2"))
+        self.assemble(modules, profile, "architecture source closure differs")
+        # Refresh both byte pins, not the approved expression at the join.
+        self.assemble(modules, profile.replace(old, closure()), "ArchFlow_scan_join failed type checking")
+
+    def test_operators_and_short_joins(self):
+        caller = self.source("Caller", """system implements Model
+const Slot 2 2
+proc run p n
+local a b
+again:
+a = call tick
+b = a
+if a > n goto stop
+if b < 1 goto again
+if n >= 12 goto stop
+a = load8 p
+store8 p a
+a = load16 p Slot
+store16 p a Slot
+a = load32 p 4
+store32 p a 4
+a = a -% b
+a = a * n
+a = a / b
+a = a & 255
+a = a | 0x100
+a = a ^ b
+a = a << 1
+a = a >> 2
+a = a + a
+a = a + a
+return a
+stop:
+return b
+end
+proc tick
+local x
+x = call countdown 1
+return x
+end
+proc countdown n
+if n == 0 goto finish
+n = n - 1
+n = call countdown n
+return n
+finish:
+return n
+end
+""")
+        modules = [caller]
+        profile = candidate(modules)
+        self.assertIn("proc run 2 rw-d-/rw-d- tick\nflow run : j1 x1 x2\n", profile)
+        self.assertIn("wrap ", profile)
+        self.assertNotIn("cut run stop", profile)
+        self.assertIn("flow tick : c1 (n 0x1) ret\n", profile)
+        self.assertIn("proc countdown 1 -----/----- countdown\n", profile)
+        self.assemble(modules, profile)
+
+
+if __name__ == "__main__":
+    unittest.main()
