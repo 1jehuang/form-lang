@@ -1,0 +1,213 @@
+/* Platform adapter in the document process. No DOM or CSS framework: only
+ * Form owns parsing, styling, layout, paint, event targeting and script. */
+#include "font.h"
+#include <stdlib.h>
+#include <string.h>
+
+static struct {
+    Doc doc;
+    Node nodes[16384];
+    Draw draws[65536];
+    Word pool[2 * INPUT_CAP], rules[INPUT_CAP / 8];
+    Word work[32768], state[32768];
+    char css[INPUT_CAP + 1];
+    unsigned char bytes[ASSET_CAP + 1];
+    Fonts *fonts;
+    bool web;
+    Word match;
+} page;
+
+static bool fail(const char *reason) {
+    Reply r = {.kind = FAILURE};
+    label(r.status, sizeof r.status, reason);
+    send_all(1, &r, sizeof r);
+    return false;
+}
+
+static bool resize_page(Doc *d, unsigned w, unsigned h) {
+    if (w < MIN_WIDTH || h < MIN_HEIGHT || w > MAX_WIDTH || h > MAX_HEIGHT) return false;
+    void *pixels = realloc(PTR(void, d->pixels), (size_t)w * h * 4);
+    if (!pixels) return false;
+    d->pixels = W(pixels);
+    d->width = w;
+    d->height = h;
+    d->hover = 0;
+    return true;
+}
+
+/* Collect only image and CSS requests. No script-facing transport. The
+ * parent resolves each against the committed origin, not a supplied base. */
+static bool assets(Doc *d) {
+    size_t used = 0, budget = 32u << 20;
+    unsigned count = 0;
+    for (unsigned i = 0; i < d->count && count < 23; ++i) {
+        Node *n = &page.nodes[i];
+        const char *url = NULL;
+        Reply q = {0};
+        if (brEq(n->name, W("img"))) {
+            q.kind = IMAGE;
+            url = STR(brAttr(W(n), W("src")));
+        } else if (brEq(n->name, W("link")) &&
+                   brSame(brAttr(W(n), W("rel")), W("stylesheet"))) {
+            q.kind = STYLESHEET;
+            url = STR(brAttr(W(n), W("href")));
+        }
+        if (!url || !*url || strlen(url) >= sizeof q.target) continue;
+        ++count;
+        strcpy(q.target, url);
+        unsigned len = 0;
+        if (!send_all(1, &q, sizeof q) || !receive(0, &len, sizeof len) ||
+            len > ASSET_CAP || !receive(0, page.bytes, len)) return false;
+        if (!len) continue;
+        if (q.kind == IMAGE) {
+            n->image = W(decode_image(page.bytes, len, &budget));
+        } else if (len + 1 <= INPUT_CAP - used) {
+            memcpy(page.css + used, page.bytes, len);
+            used += len;
+            page.css[used++] = '\n';
+            d->sheet = W(page.css);
+        }
+    }
+    return true;
+}
+
+static bool open_document(Doc *d, Command cmd) {
+    page.web = cmd.op == WEB_DOCUMENT;
+    if (!resize_page(d, cmd.a, cmd.b) || cmd.len > INPUT_CAP ||
+        !receive(0, page.bytes, cmd.len)) return false;
+    page.bytes[cmd.len] = 0;
+    if (!brParse(W(d), W(page.bytes), cmd.len) || !assets(d)) return false;
+    if (!page.web) {
+        unsigned scripts = 0;
+        for (Word i = 0; i < d->count; ++i) {
+            Word src = brProgram(W(page.nodes + i));
+            if (!src) continue;
+            if (++scripts > 32) { d->message = W("Page script limit reached"); break; }
+            if (!brRun(W(d), src)) break;
+        }
+    }
+    return d->error == 0;
+}
+
+static bool reflow(Doc *d) {
+    /* CSS copies are temporary. Computed styles are values or DOM pointers,
+     * never borrowed rule strings. Clear the region before reuse by script. */
+    Word mark = d->used;
+    memset(page.rules, 0, sizeof page.rules);
+    if (!brStyle(W(d))) return false;
+    memset(page.pool + mark/8, 0, d->used - mark);
+    d->used = mark;
+    d->hover = 0;
+    page.match = 0;
+    for (unsigned pass = 0; pass < 5; ++pass) {
+        memset(page.work, 0, sizeof page.work);
+        if (!brLayout(W(d))) return false;
+        int changed = supply_glyphs(page.fonts);
+        if (changed < 0) return false;
+        if (!changed) {
+            brScroll(W(d), d->scroll);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool present(Doc *d, Reply *r) {
+    if (!brPaint(W(d))) return false;
+    if (page.match && page.match <= d->length)
+        brRing(W(d), W(&page.draws[page.match - 1]), 0xe38c12);
+    r->top = d->scroll;
+    r->bottom = d->bottom;
+    r->cursor = d->hover ? (brEditable(d->hover) ? 2 : 1) : 0;
+    r->editing = brEditable(d->focus);
+    r->nodes = d->count;
+    r->draws = d->length;
+    label(r->title, sizeof r->title, STR(d->title));
+    if (d->message) label(r->status, sizeof r->status, STR(d->message));
+    r->bytes = d->width * d->height * 4;
+    return send_all(1, r, sizeof *r) && send_all(1, PTR(void, d->pixels), r->bytes);
+}
+
+static bool action(Doc *d, Command cmd) {
+    Reply r = {0};
+    bool layout = false;
+    const char *s = (const char *)page.bytes;
+    if (cmd.len >= URL_CAP || !receive(0, page.bytes, cmd.len)) return false;
+    page.bytes[cmd.len] = 0;
+    switch (cmd.op) {
+    case DUMP: return inspect(d);
+    case RESIZE:
+        if (!resize_page(d, cmd.a, cmd.b)) return false;
+        layout = true;
+        break;
+    case TAB: brTab(W(d), cmd.a); break;
+    case SCROLL: brScroll(W(d), cmd.a); break;
+    case FRAGMENT:
+        if (!*s) brScroll(W(d), 0);
+        else brAnchor(W(d), W(s));
+        break;
+    case HOVER: {
+        Word hit = brHit(W(d), cmd.a, cmd.b);
+        if (d->hover == hit) {
+            r.kind = UNCHANGED;
+            return send_all(1, &r, sizeof r);
+        }
+        d->hover = hit;
+        label(r.status, sizeof r.status, STR(brHref(hit)));
+        break;
+    }
+    case CLICK:
+        d->focus = brHit(W(d), cmd.a, cmd.b);
+        /* fall through */
+    case ACTIVATE: {
+        Word focus = d->focus;
+        if (!focus || brAttr(focus, W("disabled"))) break;
+        const char *href = STR(brHref(focus));
+        if (href) {
+            if (strlen(href) >= sizeof r.target) label(r.status, MAX_TITLE, "Link too long");
+            else strcpy(r.target, *href ? href : "#");
+        } else if (!page.web && !brEditable(focus)) {
+            d->message = 0;
+            brFire(W(d), focus);
+            layout = true;
+        }
+        break;
+    }
+    case REPLACE: case INSERT: case ERASE:
+        layout = brEdit(W(d), W(s), cmd.len, cmd.op == ERASE ? 1 : cmd.op == REPLACE ? 2 : 0);
+        break;
+    case FIND:
+        page.match = brFind(W(d), W(s), cmd.a ? page.match : 0);
+        if (*s && !page.match) label(r.status, MAX_TITLE, "No match");
+        break;
+    default: return false;
+    }
+    if (layout && !reflow(d)) return false;
+    return !d->error && present(d, &r);
+}
+
+int renderer(void) {
+    Doc *d = &page.doc;
+    *d = (Doc){.nodes = W(page.nodes), .cap = sizeof page.nodes / sizeof(Node),
+               .pool = W(page.pool), .limit = sizeof page.pool,
+               .draws = W(page.draws), .capacity = sizeof page.draws / sizeof(Draw),
+               .rules = W(page.rules), .maxRules = sizeof page.rules,
+               .work = W(page.work), .state = W(page.state)};
+    page.fonts = open_fonts(d);
+    if (!page.fonts) { fail("Install the Liberation Sans and Mono fonts"); return 1; }
+    bool limited;
+    if (!restrict_renderer(&limited)) { fail("Cannot isolate the renderer"); return 1; }
+    Command cmd;
+    Reply initial = {0};
+    if (!receive(0, &cmd, sizeof cmd) || (cmd.op != OPEN && (cmd.op != WEB_DOCUMENT || !limited)) ||
+        !open_document(d, cmd) || !reflow(d) || !present(d, &initial)) goto error;
+    while (receive(0, &cmd, sizeof cmd)) if (!action(d, cmd)) goto error;
+    return 0;
+error: {
+        static const char *errors[] = {"Cannot render page", "Document memory limit",
+            "HTML limit exceeded", "Stylesheet limit exceeded", "Layout limit exceeded",
+            "Font atlas limit exceeded"};
+        fail(errors[d->error <= 5 ? d->error : 0]);
+        return 1;
+    }
+}

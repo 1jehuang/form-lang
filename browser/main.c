@@ -1,0 +1,182 @@
+#include "session.h"
+#include <curl/curl.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <png.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+const char *executable;
+
+static const char help[] =
+    "Usage: form-browser [--online] [--size WxH] [FILE.html | https://host/path]\n"
+    "       [--action EVENT ...] [--dump] [--snapshot FILE.png]\n\n"
+    "No arguments opens the bundled start page. Local links stay under the\n"
+    "initial directory. --online permits public HTTPS without credentials.\n"
+    "An explicit HTTPS start URL also enables online reading. Scripts run\n"
+    "only for local pages. Use trusted fixtures, not personal data.\n\n"
+    "Headless events: tab, shift-tab, enter, back, forward, reload, erase,\n"
+    "  open:URL, click:X,Y, hover:X,Y, resize:WxH, scroll:Y, type:TEXT,\n"
+    "  replace:TEXT, find:TEXT. Coordinates are in page viewport pixels.\n";
+
+bool snapshot(Page *p, const char *output) {
+    png_image image = {.version = PNG_IMAGE_VERSION, .width = p->w, .height = p->h,
+                       .format = PNG_FORMAT_BGRA};
+    size_t n = (size_t)p->w * p->h;
+    for (size_t i = 0; i < n; ++i) p->pixels[i] |= 0xff000000;
+    bool ok = png_image_write_to_file(&image, output, 0, p->pixels, 0, NULL);
+    if (!ok) fprintf(stderr, "snapshot: %s\n", image.message);
+    png_image_free(&image);
+    return ok;
+}
+
+static bool number(const char *s, unsigned *n, char sep, const char **rest) {
+    if (*s < '0' || *s > '9') return false;
+    char *tail;
+    unsigned long x = strtoul(s, &tail, 10);
+    if (*tail != sep || x > UINT_MAX) return false;
+    if (rest) *rest = tail + 1;
+    *n = x;
+    return true;
+}
+
+static bool pair(const char *s, unsigned *a, unsigned *b, char sep) {
+    return number(s, a, sep, &s) && number(s, b, 0, NULL) &&
+           (sep != 'x' || (*a >= MIN_WIDTH && *b >= MIN_HEIGHT &&
+                           *a <= MAX_WIDTH && *b <= MAX_HEIGHT));
+}
+
+typedef struct {
+    Tab tab;
+    int root;
+    bool online;
+    unsigned w, h;
+} Driver;
+
+static bool visit(Driver *d, unsigned action, const char *ref) {
+    char url[URL_CAP], error[MAX_TITLE] = {0};
+    if (!location(&d->tab, action, ref, url)) {
+        fputs("Invalid URL or history boundary\n", stderr);
+        return false;
+    }
+    if (same_document(&d->tab, action, url)) return fragment(&d->tab, action, url);
+    Access access = {.root = d->root, .online = d->online};
+    Page *next = load_page(&access, url, d->w, d->h, error);
+    if (!next) { fprintf(stderr, "%s\n", error); return false; }
+    if (commit(&d->tab, action, next)) return true;
+    close_page(next);
+    return false;
+}
+
+static bool step(Driver *d, const char *text) {
+    Page *p = d->tab.page;
+    Command c = {0};
+    const char *arg = strchr(text, ':');
+    if (arg) ++arg;
+    if (!strcmp(text, "back")) return visit(d, BACK, NULL);
+    if (!strcmp(text, "forward")) return visit(d, FORWARD, NULL);
+    if (!strcmp(text, "reload")) return visit(d, RELOAD, NULL);
+    if (!strncmp(text, "open:", 5)) return visit(d, VISIT, arg);
+    if (!strcmp(text, "tab")) c.op = TAB;
+    else if (!strcmp(text, "shift-tab")) { c.op = TAB; c.a = 1; }
+    else if (!strcmp(text, "enter")) c.op = ACTIVATE;
+    else if (!strcmp(text, "erase")) c.op = ERASE;
+    else if (!strncmp(text, "click:", 6) || !strncmp(text, "hover:", 6)) {
+        c.op = *text == 'c' ? CLICK : HOVER;
+        if (!pair(arg, &c.a, &c.b, ',')) return false;
+    } else if (!strncmp(text, "resize:", 7)) {
+        if (!pair(arg, &d->w, &d->h, 'x')) return false;
+        c = (Command){RESIZE, d->w, d->h, 0};
+    } else if (!strncmp(text, "scroll:", 7)) {
+        c.op = SCROLL;
+        if (!number(arg, &c.a, 0, NULL)) return false;
+    } else if (!strncmp(text, "type:", 5) || !strncmp(text, "replace:", 8) ||
+               !strncmp(text, "find:", 5)) {
+        c.op = *text == 't' ? INSERT : *text == 'r' ? REPLACE : FIND;
+        if (strlen(arg) >= URL_CAP) return false;
+        c.len = strlen(arg);
+    } else return false;
+    if (!event(p, c, arg)) return false;
+    return !*p->info.target || visit(d, VISIT, p->info.target);
+}
+
+static int local_root(const char *file, char *home) {
+    char path[PATH_MAX];
+    if (!realpath(file, path)) return -1;
+    char *name = strrchr(path, '/');
+    if (!name || strlen(name) >= URL_CAP || strpbrk(name, "?#")) { errno = EINVAL; return -1; }
+    strcpy(home, name);
+    *name = 0;
+    return open(*path ? path : "/", O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+}
+
+int run_browser(int argc, char **argv) {
+    Driver d = {.root = -1, .w = 1024, .h = 680};
+    const char *start = NULL, *output = NULL, *actions[256];
+    unsigned count = 0;
+    bool dump = false;
+    char bundle[PATH_MAX], home[URL_CAP];
+    for (int i = 1; i < argc; ++i) {
+        const char *arg = argv[i];
+        if (!strcmp(arg, "--help")) { fputs(help, stdout); return 0; }
+        if (!strcmp(arg, "--online")) d.online = true;
+        else if (!strcmp(arg, "--dump")) dump = true;
+        else if (!strcmp(arg, "--snapshot") && i + 1 < argc) output = argv[++i];
+        else if (!strcmp(arg, "--size") && i + 1 < argc) {
+            if (!pair(argv[++i], &d.w, &d.h, 'x')) goto usage;
+        } else if (!strcmp(arg, "--action") && i + 1 < argc && count < 256)
+            actions[count++] = argv[++i];
+        else if (*arg == '-' || start) goto usage;
+        else start = arg;
+    }
+    if (!start) {
+        const char *slash = strrchr(executable, '/');
+        if (!slash || snprintf(bundle, sizeof bundle, "%.*s/pages/index.html",
+            (int)(slash - executable), executable) >= (int)sizeof bundle) goto usage;
+        start = access(bundle, R_OK) == 0 ? bundle : "/usr/share/form-browser/index.html";
+    }
+    if (!strncasecmp(start, "https://", 8)) {
+        if (!brResolve(W("/"), W(start), W(home))) goto usage;
+        d.online = true;
+    } else {
+        d.root = local_root(start, home);
+        if (d.root < 0) { perror("Cannot open page directory"); return 1; }
+    }
+    int rc = 0;
+    if (dump || count || output) {
+        bool ok = visit(&d, VISIT, home);
+        for (unsigned i = 0; ok && i < count; ++i) {
+            ok = step(&d, actions[i]);
+            if (!ok) fprintf(stderr, "Browser action %u failed\n", i + 1);
+        }
+        if (ok && output) ok = snapshot(d.tab.page, output);
+        if (ok && (dump || !output)) ok = event(d.tab.page, (Command){.op=DUMP}, NULL);
+        close_page(d.tab.page);
+        if (!ok) rc = 1;
+    } else rc = gui(home, d.root, d.online, d.w, d.h);
+    if (d.root >= 0) close(d.root);
+    return rc;
+usage:
+    fputs(help, stderr);
+    return 2;
+}
+
+int main(int argc, char **argv) {
+    signal(SIGPIPE, SIG_IGN);
+    if (argc == 2 && !strcmp(argv[1], "--renderer")) _exit(renderer());
+    /* Preserve the protocol's stdin/stdout fd reservation even when the
+     * app was started by a compositor with closed standard descriptors. */
+    for (int i = 0; i < 3; ++i)
+        if (fcntl(i, F_GETFD) == -1 && open("/dev/null", O_RDWR) != i) return 1;
+    char path[PATH_MAX];
+    if (!realpath("/proc/self/exe", path) && !realpath(argv[0], path)) return 1;
+    executable = path;
+    if (curl_global_init(CURL_GLOBAL_DEFAULT)) return 1;
+    int rc = run_browser(argc, argv);
+    curl_global_cleanup();
+    return rc;
+}
