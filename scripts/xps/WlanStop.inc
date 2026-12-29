@@ -30,7 +30,9 @@ static int testWlanStop(void) {
     for (unsigned bit=1;bit<=128;bit*=2)
         if (scStopOpen(p,epoch,127^bit)) return __LINE__;
     if (scStopOpen(p,epoch-1,127) || scStopStep(p,epoch,127,1,0x24,0x40)) return __LINE__;
-    int r=scStopReplay((uint8_t *)a,epoch);
+    const uint64_t empty[6]={0};
+    if (memcmp(s,empty,sizeof empty)) return __LINE__;
+    int r=scStopReplay((uint8_t *)a,epoch,scStopOpen(p,epoch,127));
     if (r) return r;
     if (scStopOpen(p,epoch,127) || scStopStep(p,epoch,127,4,0x24,0) || s[2] ||
         scStopStep(p,epoch,127,2,0x24,0x0c000400)) return __LINE__;

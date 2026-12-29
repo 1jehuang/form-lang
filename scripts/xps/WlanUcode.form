@@ -58,7 +58,7 @@ end
 
 # Internal. Bit 0 keeps the success mask nonzero. Require singleton FW_VERSION,
 # NUM_OF_CPU, CMD_VERSIONS, IML and embedded PNVM_DATA (bits 1 through 5).
-# Skip unrelated records, never mix legacy or secure runtime formats with
+# Bit 6 records word 1 of ENABLED_CAPABILITIES. Never mix legacy or secure formats with
 # SEC_RT. IML is a separate byte span, not a section with an address prefix.
 proc scMeta p kind off len out seen
 local ptr v build
@@ -68,6 +68,7 @@ if kind == 27 goto dual
 if kind == 48 goto commands
 if kind == 52 goto iml
 if kind == 74 goto pnvm
+if kind == 30 goto caps
 if kind == 1 goto bad
 if kind == 2 goto bad
 if kind == 24 goto bad
@@ -120,6 +121,22 @@ v = len & 3
 if v != 0 goto bad
 store64 out off 56
 seen = seen | 32
+return seen
+# cut caps ptr len seen
+caps:
+# Linux v7.3.6 iwlwifi/fw/file.h: IWL_UCODE_TLV_ENABLED_CAPABILITIES
+# word 1 must advertise fragmented PNVM (32) and reset handshake (57).
+# Other words may arrive in any order. Reject ambiguous word 1 records.
+if len != 8 goto bad
+v = load32 ptr
+if v != 1 goto other
+v = seen & 64
+if v != 0 goto bad
+v = load32 ptr 4
+v = v & 0x02000001
+if v != 0x02000001 goto bad
+seen = seen | 64
+other:
 return seen
 bad:
 return 0
@@ -241,7 +258,7 @@ part = call scSection p off len out capacity part
 if part == 0 goto bad
 goto scan
 done:
-if seen != 63 goto bad
+if seen != 127 goto bad
 total = load64 out
 if total == 0 goto bad
 v = load64 out 8

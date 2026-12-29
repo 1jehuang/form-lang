@@ -14,9 +14,10 @@ static int testWlanUcode(void) {
         19,12,0x10000,0x44444444,0x55555555,
         19,8,0xaaaabbbb,0,
         19,8,0xffffffff,0x66666666,
+        30,8,1,0x02000001,             /* fragmented PNVM + FW reset handshake */
         74,8,0,0                       /* embedded payload opaque here */
     };
-    const uint64_t expected[] = {1,1,1,176,8,128,12,260,164,4,212,8,248,4};
+    const uint64_t expected[] = {1,1,1,176,8,128,12,276,164,4,212,8,248,4};
     static uint32_t fw[10240];
     uint64_t storage[396], *out=storage+1;
     uint64_t p=(uintptr_t)fw, dst=(uintptr_t)out;
@@ -49,19 +50,24 @@ static int testWlanUcode(void) {
         {27,0},{28,3},{29,1},{30,0},{31,11},{34,0xcccc0302},{36,0xffffffff},
         {38,0},{38,1},{38,2},{38,24},{39,7},{40,0xffffcccc},
         {42,0},{43,7},{46,0},{48,0xaaaabbbb},{49,1},{50,0},{51,11},
-        {55,0},{57,0xffffcccc},{58,1},{59,0},{61,0xaaaabbbb},{63,0},{64,7}
+        {55,0},{57,0xffffcccc},{58,1},{59,0},{61,0xaaaabbbb},{63,0},{64,7},{65,0},{65,2},
+        {66,0},{66,1},{66,0x02000000},{66,0x01000001},{67,0},{68,7}
     };
     for (size_t i=0; i<sizeof bad/sizeof bad[0]; ++i) {
         fw[bad[i][0]]=bad[i][1];
         if (scUcode(p,n,dst,cap)) return __LINE__;
         fw[bad[i][0]]=image[bad[i][0]];
     }
-    static const size_t singleton[]={22,27,30,42,63};
+    static const size_t singleton[]={22,27,30,42,63,67};
     for (size_t i=0; i<sizeof singleton/sizeof singleton[0]; ++i) {
         size_t at=singleton[i], length=image[at+1]+8;
         memcpy(fw+words,image+at,length);
         if (scUcode(p,n+length,dst,cap)) return __LINE__;
     }
+    /* Unrelated capability words don't satisfy or invalidate word 1. */
+    memcpy(fw+words,image+63,16);
+    fw[words+2]=2;
+    if (scUcode(p,n+16,dst,cap)!=3 || memcmp(expected,out,cap)) return __LINE__;
     fw[words]=0x1234;
     fw[words+1]=1;
     for (size_t more=1; more<12; ++more)
@@ -69,9 +75,9 @@ static int testWlanUcode(void) {
     if (scUcode(p,n+12,dst,cap)!=3) return __LINE__;
     fw[words+1]=0xffffffff;
     if (scUcode(p,n+8,dst,cap)) return __LINE__;
-    /* Eleven records in image. Empty unknown TLVs must still cost fuel. */
+    /* Twelve records in image. Empty unknown TLVs must still cost fuel. */
     memset(fw+words,0,sizeof fw-n);
-    size_t full=n+(4096-11)*8;
+    size_t full=n+(4096-12)*8;
     if (scUcode(p,full,dst,cap)!=3 || scUcode(p,full+8,dst,cap)) return __LINE__;
 
     /* Resize one record at a time, preserving the suffix and exact framing. */
@@ -93,9 +99,9 @@ static int testWlanUcode(void) {
        room in scratch so it is the per-run bound that must reject it. */
     memcpy(fw,image,38*4);
     memcpy(fw+38,image+42,16);
-    memcpy(fw+42,image+63,16);
+    memcpy(fw+42,image+63,32);
     for (unsigned extra=0; extra<=3; ++extra) {
-        size_t at=46;
+        size_t at=50;
         for (unsigned run=0; run<3; ++run) {
             if (run) {
                 memcpy(fw+at,image+(run==1 ? 46 : 55),16);
@@ -112,7 +118,7 @@ static int testWlanUcode(void) {
         if (!extra) {
             if (out[0]!=64 || out[1]!=64 || out[2]!=64) return __LINE__;
             for (unsigned i=0; i<192; ++i)
-                if (out[8+2*i]!=196+16*(i+i/64) || out[9+2*i]!=4) return __LINE__;
+                if (out[8+2*i]!=212+16*(i+i/64) || out[9+2*i]!=4) return __LINE__;
             if (scUcode(p,at*4,dst,3135)) return __LINE__;
         }
     }

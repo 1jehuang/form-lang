@@ -64,6 +64,9 @@ BAD = {
     'WlanNvm': ('v = load32 ptr 36', 'v = load32 ptr 40', 'scNvmInfo_slot'),
     'WlanStop': ('if rights != 127 goto stop', 'if rights != 63 goto stop', 'scStopStep'),
     'WlanProbe': ('target = dma + 0xb080', 'target = dma + 0xb040', 'scProbePost_post'),
+    'WlanReset': ('if bits != 4 goto stop', 'if bits != 1 goto stop', 'scResetStep_irq'),
+    'WlanDrain': ('if rights != 7 goto bad', 'if rights != 3 goto bad', 'scDrainOpen_arm'),
+    'WlanClose': ('if v != 13 goto bad', 'if v != 12 goto bad', 'scCloseRun'),
 }
 
 
@@ -270,6 +273,66 @@ class Devices(unittest.TestCase):
              ('store64 s 0x200030003 56', 'store64 s 0x200030002 56'),
              ('\n  let finish := write64 s (lit 0x38) (lit 0x200030003)',
               '\n  let finish := write64 s (lit 0x38) (lit 0x200030002)')),
+            ('WlanReset', 'scResetRequest',
+             ('limit = now + 200000', 'limit = now + 200001'),
+             ('let limit := plus now (lit 0x30d40)', 'let limit := plus now (lit 0x30d41)')),
+            ('WlanReset', 'scResetRequest',
+             ('store64 s 3 40', 'store64 s 1 40'),
+             ('let bell := put (lit 0x20) (lit 0x100000130) (put (lit 0x28) (lit 0x3)', 'let bell := put (lit 0x20) (lit 0x100000130) (put (lit 0x28) (lit 0x1)')),
+            ('WlanReset', 'scResetWindow',
+             ('if now < limit goto advance', 'if limit < now goto advance'),
+             ('lt now limit advance stop', 'lt limit now advance stop')),
+            ('WlanReset', 'scResetAck',
+             ('if bits != 4 goto stop', 'if bits != 1 goto stop'),
+             ('eq bits (lit 0x4) fh stop', 'eq bits (lit 0x1) fh stop')),
+            ('WlanReset', 'scResetIpc',
+             ('v = y & 0x70', 'v = y & 0x10'),
+             ('eq (band y (lit 0x70)) (lit 0x10)', 'eq (band y (lit 0x10)) (lit 0x10)')),
+            ('WlanReset', 'scResetIpc',
+             ('store64 s 0x8000 40', 'store64 s 1 40'),
+             ('let rearm := put (lit 0x20) (lit 0x100002810) (put (lit 0x28) (lit 0x8000)', 'let rearm := put (lit 0x20) (lit 0x100002810) (put (lit 0x28) (lit 0x1)')),
+            ('WlanReset', 'scResetFinish',
+             ('if y != 0x8000 goto stop', 'if y != 1 goto stop'),
+             ('let echo := eq y (lit 0x8000)', 'let echo := eq y (lit 0x1)')),
+            ('WlanReset', 'scResetOwner',
+             ('if rights != 31 goto stop', 'if rights != 29 goto stop'),
+             ('eq rights (lit 0x1f) halted stop', 'eq rights (lit 0x1d) halted stop')),
+            ('WlanReset', 'scResetOwner',
+             ('v = load64 s 8\nif epoch != v goto bad', 'v = load64 s 8\nif epoch == v goto bad'),
+             ('eq epoch v phase no', 'eq epoch v no phase')),
+            ('WlanDrain', 'scDrainArm',
+             ('if rights != 7 goto bad', 'if rights != 3 goto bad'),
+             ('eq rights (lit 0x7) (eq vectors', 'eq rights (lit 0x3) (eq vectors')),
+            ('WlanDrain', 'scDrainMask',
+             ('store64 s 0x6c0001ef 8', 'store64 s 0x6e0001cf 8'),
+             ('(lit 0x6c0001ef) (action', '(lit 0x6e0001cf) (action')),
+            ('WlanDrain', 'scDrainSync',
+             ('store64 s 63 8', 'store64 s 127 8'),
+             ('(check (lit 0x1f) (lit 0x5) (lit 0x3f))', '(check (lit 0x1f) (lit 0x5) (lit 0x7f))')),
+            ('WlanDrain', 'scDrainCredit',
+             ('v = value & 0x80000000', 'v = value & 0x40000000'),
+             ('eq (band value (lit 0x80000000)) z miss hit', 'eq (band value (lit 0x40000000)) z miss hit')),
+            ('WlanDrain', 'scDrainBudget',
+             ('store64 s 100 32', 'store64 s 101 32'),
+             ('let config := put (lit 0x20) (lit 0x64)', 'let config := put (lit 0x20) (lit 0x65)')),
+            ('WlanDrain', 'scDrainAccess',
+             ('v = value & 0xb03000c0', 'v = value & 0x303000c0'),
+             ('eq (band value (lit 0xb03000c0))', 'eq (band value (lit 0x303000c0))')),
+            ('WlanUcode', 'scCapabilities',
+             ('v = v & 0x02000001\nif v != 0x02000001', 'v = v & 0x00000001\nif v != 0x00000001'),
+             ('let mask := lit 0x2000001;\n  let match', 'let mask := lit 0x1;\n  let match')),
+            ('WlanClose', 'scCloseAck',
+             ('v = load64 a 0xda00', 'v = load64 a 0xda08'),
+             ('let ack := read64 a (lit 0xda00)', 'let ack := read64 a (lit 0xda08)')),
+            ('WlanClose', 'scCloseIdle',
+             ('if v != 9 goto bad', 'if v != 8 goto bad'),
+             ('eq v (lit 0x9) idle bad', 'eq v (lit 0x8) idle bad')),
+            ('WlanClose', 'scCloseDone',
+             ('if rights != 127 goto bad', 'if rights != 63 goto bad'),
+             ('eq rights (lit 0x7f) (read64', 'eq rights (lit 0x3f) (read64')),
+            ('WlanClose', 'scCloseLatch',
+             ('store64 s 5', 'store64 s 4'),
+             ('let fault := write64 s z (lit 0x5)', 'let fault := write64 s z (lit 0x4)')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -329,7 +392,14 @@ class Devices(unittest.TestCase):
         # scProbePost: Q0 command index 2 must match its descriptor and reply.
         command = bytes.fromhex('48 c7 c1 02 0c 02 00 89 08')
         self.assertEqual(self.text.count(command), 1)
-        self._reject_byte(self.text.index(command) + 5, 4740)
+        self._reject_byte(self.text.index(command) + 5, 4751)
+
+    def test_linked_sc_close_latch(self):
+        # scClose: an active failure must store 5 (fault), never 4 (success).
+        latch = bytes.fromhex('48 8b 45 c0 48 c7 c1 05 00 00 00 48 89 08 '
+                              '48 c7 c0 00 00 00 00 c9 c3')
+        self.assertEqual(self.text.count(latch), 1)
+        self._reject_byte(self.text.index(latch) + 7, 5111)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'

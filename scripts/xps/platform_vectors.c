@@ -51,6 +51,9 @@
 #include "WlanNvm.inc"
 #include "WlanStop.inc"
 #include "WlanProbe.inc"
+#include "WlanReset.inc"
+#include "WlanDrain.inc"
+#include "WlanClose.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -129,6 +132,9 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO WlanNvm=", testWlanNvm());
     failed |= row("IO WlanStop=", testWlanStop());
     failed |= row("IO WlanProbe=", testWlanProbe());
+    failed |= row("IO WlanReset=", testWlanReset());
+    failed |= row("IO WlanDrain=", testWlanDrain());
+    failed |= row("IO WlanClose=", testWlanClose());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

@@ -87,8 +87,11 @@ def reference(blob):
         item, = [(offset, size) for kind, offset, size in parts if kind == tag]
         return item
     iml, versions, pnvm = single(52), single(48), single(74)
-    require(any(kind == 30 and n == 8 and unpack_from('<I', blob, off)[0] == 1 and
-                blob[off+4] & 1 for kind, off, n in parts), 'missing fragmented PNVM capability')
+    caps = [unpack_from('<II', blob, off) for kind, off, n in parts if kind == 30 and n == 8]
+    words = [flags for index, flags in caps if index == 1]
+    required = (1 << (57 - 32)) | 1
+    require(len(caps) == sum(kind == 30 for kind, _, _ in parts) and len(words) == 1 and
+            words[0] & required == required, 'need fragmented PNVM and FW reset handshake')
     runs = [[]]
     for kind, off, size in parts:
         if kind != 19:
@@ -137,9 +140,9 @@ def replay(work):
             'firmware_sha256': IMAGE, 'driver_rx_sha256': platform_io.RX,
             'lmac': 29, 'umac': 20, 'paging': 24, 'command_versions': 242,
             'pnvm_skus': 8, 'descriptor_bytes': len(pad), 'host_owner': 'iwlwifi',
-            'simulated_irqs_per_sku': 7, 'simulated_init_complete': True,
+            'simulated_irqs_per_sku': 8, 'simulated_init_complete': True,
             'simulated_nvm_reply': 'v5, synthetic profiles only',
-            'simulated_shutdown': 'stop and APM reset transcript, synthetic acknowledgments',
+            'simulated_shutdown': 'FW reset, mask and sync, RFH idle, APM stop (synthetic)',
             'neutral_antenna_and_filters': 'test assumption, not an NVM observation',
             'live_dma': False, 'radio_started': False, 'physical_boot': False}
 

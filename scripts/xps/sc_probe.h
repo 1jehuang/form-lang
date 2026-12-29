@@ -1,7 +1,7 @@
 #ifndef XPS_SC_PROBE_H
 #define XPS_SC_PROBE_H
 
-#include "sc_stop.h"
+#include "sc_close.h"
 
 extern uint64_t scProbe(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scProbe");
@@ -58,7 +58,10 @@ static int scProbeReplay(uint8_t *a, uint64_t epoch, uint64_t dma, unsigned faul
                 memcmp(a+0xd400,before+0x400,512)) return __LINE__;
             if (phase==11 && (memcmp(a+0xb080,blank,sizeof cmd) ||
                 memcmp(a+0x3200,blank,sizeof tfd))) return __LINE__;
-            return scStopReplay(a,epoch);
+            /* Incomplete probes do not qualify for the normal close path. */
+            if (scClose(p,epoch,0,31,0,0) || a[0xde00]!=5 || a[0xda00] ||
+                a[0xdc10] || a[0xd810]) return __LINE__;
+            return 0;
         }
         if (phase==11) {
             if (n!=1 || a[0xd000]!=12 || memcmp(a+0xd038,issued,sizeof issued) ||
@@ -71,8 +74,8 @@ static int scProbeReplay(uint8_t *a, uint64_t epoch, uint64_t dma, unsigned faul
             return __LINE__;
     }
     if (scProbe(p,epoch,12,ready,gp,(uintptr_t)rx) || scProbe(p,epoch,13,ready,gp,0) ||
-        scHalt(p+0xd000,epoch+1) || a[0xd000]!=13 || scHalt(p+0xd000,epoch)) return __LINE__;
-    return scStopReplay(a,epoch);
+        scHalt(p+0xd000,epoch+1) || a[0xd000]!=13) return __LINE__;
+    return scCloseReplay(a,epoch);
 }
 
 #endif

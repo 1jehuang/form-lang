@@ -20,13 +20,14 @@ MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'Dmar', 'Vtd', 'PadContacts', 'PadSynaptics', 'WlanCard', 'WlanContext',
            'WlanUcode', 'WlanRfh', 'WlanMld', 'WlanBoot', 'WlanPower', 'WlanDma',
            'WlanKick', 'WlanBind', 'WlanCommand', 'WlanPnvm', 'WlanNotify',
-           'WlanIrq', 'WlanPhy', 'WlanDispatch', 'WlanNvm', 'WlanStop', 'WlanProbe')
-PROFILE = '6618fbc2b503be652ee986d18e848fc6e508e5c21e5446372cfdf18922519925'
-APPROVAL = '0d50a4239856b63af403067fbda1b5fe89352afbec444215a105584c53bdacf7'
-WORK = '8b3e8abe3f729a116091463e6508da9a766253dd1961518d5137849b677eff1a'
-ROWS = 5204  # Ordered work, including control labels.
-LINKED = 4836  # Closed claims for the emitted procedure and statement rows.
-RX = '1b97d0a8bc419b1b1e3b0e4913b57a174960424c6f26ad08d17130088f745d94'
+           'WlanIrq', 'WlanPhy', 'WlanDispatch', 'WlanNvm', 'WlanStop', 'WlanProbe',
+           'WlanReset', 'WlanDrain', 'WlanClose')
+PROFILE = 'df3217ed596116fc471666191675c94b0bf45f0ee1b32d061b4bc122f211a1a4'
+APPROVAL = '4216a6cd59716576eba97fa8110eb561c85f5997b31454a321c1d80f35b525e7'
+WORK = '0276896316be2559e6500e4b453e50908fb0b2c3481d34d6a4b5abcfc2d3a83a'
+ROWS = 5514  # Ordered work, including control labels.
+LINKED = 5112  # Closed claims for the emitted procedure and statement rows.
+RX = '118824523dbc990520970130f15ef0721f5b9f8bc76613289d5a3eb65895a2e4'
 
 
 def _receipts(profile, log):
@@ -38,7 +39,7 @@ def _receipts(profile, log):
             if kind == 'cut':
                 claim += '_' + args[0]
             facts.append(f'checked Arch{claim} by term'.encode())
-    require(len(facts) == len(set(facts)) == 354 and all(log.count(row) == 1 for row in facts),
+    require(len(facts) == len(set(facts)) == 396 and all(log.count(row) == 1 for row in facts),
             'missing hardware protocol receipt')
 
 

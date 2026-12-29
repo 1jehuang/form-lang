@@ -11,7 +11,7 @@ static const uint32_t scTestImage[] = {
     [1]=0x0a4c5749, [18]=107,0x1b444747,
     [22]=36,12,107,0x1b444747,0, 27,4,2,
     48,12,0x08630001,0x096300c1,0x01630cfe,
-    52,8,0xc0de0001,0xc0de0002, 30,8,1,1,
+    52,8,0xc0de0001,0xc0de0002, 30,8,1,0x02000001,
     19,8,0x200000,0xab00, 19,8,0x100000,0xab01,
     19,8,0xffffcccc,0, 19,8,0x80200000,0xab02,
     19,8,0xaaaabbbb,0, 19,8,0x1000000,0xab03,
@@ -56,6 +56,13 @@ static int testWlanBoot(void) {
         if (scPrepare(b,128,f,n,a,cap) || scArena[0xd000]) return __LINE__;
         fw[i]^=0x1000000;
     }
+    /* No firmware lease when the start or close capability is missing. */
+    const uint32_t masks[]={1,0x02000000};
+    for (unsigned i=0;i<2;++i) {
+        fw[42]=scTestImage[42]^masks[i];
+        if (scPrepare(b,128,f,n,a,cap) || scArena[0xd000]) return __LINE__;
+    }
+    fw[42]=scTestImage[42];
     fw[19]=fw[25]=0x12345678;
     if (scPrepare(b,128,f,n,a,cap) || scArena[0xd000]) return __LINE__;
     fw[19]=fw[25]=0x1b444747;
