@@ -1,0 +1,358 @@
+import XpsWords
+
+def Plan_scPnSku (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let suffix := read32 a (lit 0x8) (fun (x : V) => read32 b (lit 0x8) (fun (y : V) =>
+    eq x y (ret (lit 0x1)) bad));
+  read64 a z (fun (x : V) => read64 b z (fun (y : V) => eq x y suffix bad))
+
+def Plan_scPnPart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p n tag limit : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let four := lit 0x4;
+  let eight := lit 0x8;
+  let body := read32 p four (fun (len : V) =>
+    let size := plus len eight;
+    let marker := read32 p eight (fun (v : V) => eq v tag (ret size) bad);
+    let complete := lt n size bad marker;
+    lt len eight bad (lt limit (sat len four) bad (eq (band len (lit 0x3)) z complete bad)));
+  lt n (lit 0x10) bad (read32 p z (fun (kind : V) => eq kind (lit 0x13) body bad))
+
+def Plan_scPnRow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (part : V -> V -> V -> V -> (V -> R) -> R) (hw : V -> V -> R)
+    (p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let hardware := read64 p (lit 0x14) (fun (h : V) => eq h (lit 0xc0000003a) (hw p n) bad);
+  let sku := read64 p (lit 0x8) (fun (x : V) => read32 p (lit 0x10) (fun (y : V) =>
+    eq (bor x y) z bad hardware));
+  lt n (lit 0x54) bad (read64 p z (fun (h : V) => eq h (lit 0xc00000040) sku bad))
+
+# The end of row is determined by the two checked record sizes, including
+# both SEC_RT headers and markers. Payload sizes are recovered only later.
+def ScPnFragments (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (part : V -> V -> V -> V -> (V -> R) -> R) (p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let prefix := lit 0x34;
+  let first := plus p prefix;
+  let left := sat n prefix;
+  let pair := part first left (lit 0xcafedead) (lit 0x1000) (fun (a : V) => eq a z bad
+    (part (plus first a) (sat left a) (lit 0xdeadcafe) (lit 0x8000) (fun (b : V) =>
+      eq b z bad (ret (plus (plus a b) prefix)))));
+  read64 p (lit 0x28) (fun (h : V) => eq h (lit 0x40000003e) pair bad)
+
+def Plan_scPnRow_hw (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (part : V -> V -> V -> V -> (V -> R) -> R) (hw : V -> V -> R)
+    (p n : V) : R :=
+  let fragments := ScPnFragments V R lit ret eq plus sat read64 part p n;
+  read32 p (lit 0x1c) (fun (id : V) => eq id (lit 0x1130048) fragments (ret (lit 0x0)))
+
+def Plan_scPnPick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row same : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (check : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p n sku : V) : R :=
+  scan p p n sku (lit 0x8) (lit 0x0)
+
+def Plan_scPnPick_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row same : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (check : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (base p n sku left found : V) : R :=
+  let z := lit 0x0;
+  row p n (fun (size : V) => eq size z (ret z)
+    (check base p n sku left found size (plus p (lit 0x8)) base))
+
+# Selection is possible only at the end of the prefix duplicate check.
+def ScPnChoose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat : V -> V -> V)
+    (same : V -> V -> (V -> R) -> R) (scan : V -> V -> V -> V -> V -> V -> R)
+    (base p n sku left found size key : V) : R :=
+  let z := lit 0x0;
+  let bytes := sat n size;
+  let rows := sat left (lit 0x1);
+  let next := fun (selected : V) => eq rows z (eq bytes z (ret selected) (ret z))
+    (scan base (plus p size) bytes sku rows selected);
+  same key sku (fun (hit : V) => eq hit z (next found) (next p))
+
+def Plan_scPnPick_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row same : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (check : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (base p n sku left found size key prior : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let choose := ScPnChoose V R lit ret eq plus sat same scan base p n sku left found size key;
+  let next := fun (s : V) => check base p n sku left found size key (plus prior s);
+  eq prior p choose (row prior (sat p prior) (fun (s : V) => eq s z bad
+    (same (plus prior (lit 0x8)) key (fun (dup : V) => eq dup z (next s) bad))))
+
+def Plan_scPnvm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy select : V -> V -> V -> (V -> R) -> R)
+    (pick : V -> V -> V -> V -> V -> R) (stage : V -> V -> V -> V -> V -> V -> R)
+    (p n sku dst dma : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let stop := plus dst (lit 0xa000);
+  let limit := plus p n;
+  let tail := plus sku (lit 0xc);
+  let ok := pick p n sku dst dma;
+  let second := lt dst tail (lt sku stop bad ok) ok;
+  let apart := lt dst limit (lt p stop bad second) second;
+  let ranges := lt stop dst bad (lt limit p bad (lt tail sku bad apart));
+  let words := eq (band (bor (bor p dst) n) (lit 0x3)) z ranges bad;
+  let sizes := lt n (lit 0x2a0) bad (lt (lit 0x48260) n bad words);
+  let iova := lt (lit 0xffff6000) dma bad (eq (band dma (lit 0xfff)) z sizes bad);
+  eq p z bad (eq sku z bad (eq dst z bad (eq dma z bad iova)))
+
+def Plan_scPnvm_pick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy select : V -> V -> V -> (V -> R) -> R)
+    (pick : V -> V -> V -> V -> V -> R) (stage : V -> V -> V -> V -> V -> V -> R)
+    (p n sku dst dma : V) : R :=
+  let z := lit 0x0;
+  let four := lit 0x4;
+  select p n sku (fun (row : V) => eq row z (ret z)
+    (read32 row (lit 0x38) (fun (first : V) =>
+      let a := plus row (lit 0x40);
+      let na := sat first four;
+      let second := plus a na;
+      read32 second four (fun (len : V) => stage dst dma a na (plus second (lit 0xc)) (sat len four)))))
+
+def Plan_scPnvm_stage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy select : V -> V -> V -> (V -> R) -> R)
+    (pick : V -> V -> V -> V -> V -> R) (stage : V -> V -> V -> V -> V -> V -> R)
+    (dst dma a na b nb : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let one := lit 0x1;
+  let small := lit 0x1000;
+  let large := lit 0x2000;
+  let publish := write64 dst z (plus dma small)
+    (write64 dst (lit 0x8) (plus dma large) (ret (plus na nb)));
+  let second := copy (plus dst large) b nb (fun (ok : V) => eq ok one publish bad);
+  copy (plus dst small) a na (fun (ok : V) => eq ok one second bad)
+
+# State the required handler semantics locally. A read or call must deliver
+# its result. A passing comparison supplies its fact only to the true arm.
+def ScPnObserved (V R : Type1) (P : R -> Prop) (op : (V -> R) -> R) (value : V) : Prop :=
+  forall (k : V -> R), P (k value) -> P (op k)
+
+def ScPnGate (R : Type1) (P : R -> Prop) (test : R -> R -> R) (fact : Prop) : Prop :=
+  forall (yes no : R), (fact -> P yes) -> P no -> P (test yes no)
+
+# A match requires both the low 64 bits and the remaining 32 bits.
+def ScPnExact : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b x y u v : V) (P : R -> Prop) (low high : Prop),
+  let read := ScPnObserved V R P;
+  let z := lit 0x0;
+  let eight := lit 0x8;
+  read (read64 a z) x -> read (read64 b z) y ->
+  read (read32 a eight) u -> read (read32 b eight) v ->
+  ScPnGate R P (eq x y) low -> ScPnGate R P (eq u v) high ->
+  P (ret z) -> (low -> high -> P (ret (lit 0x1))) ->
+  P (Plan_scPnSku V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 a b)
+
+theorem scPnExact : ScPnExact :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a b x y u v : V) (P : R -> Prop) (low high : Prop) =>
+  let read := ScPnObserved V R P;
+  let z := lit 0x0;
+  let eight := lit 0x8;
+  let ok := ret (lit 0x1);
+  let bad := ret z;
+  let tail := fun (i j : V) => eq i j ok bad;
+  let last := fun (i : V) => read32 b eight (tail i);
+  let suffix := read32 a eight last;
+  let start := fun (i j : V) => eq i j suffix bad;
+  fun (rx : read (read64 a z) x) (ry : read (read64 b z) y)
+      (ru : read (read32 a eight) u) (rv : read (read32 b eight) v)
+      (lo : ScPnGate R P (eq x y) low) (hi : ScPnGate R P (eq u v) high)
+      (reject : P bad) (accept : low -> high -> P ok) =>
+    rx (fun (i : V) => read64 b z (start i)) (ry (start x)
+      (lo suffix bad (fun (matched : low) =>
+        ru last (rv (tail u) (hi ok bad (accept matched) reject))) reject))
+
+# A different MAC or RF ID stops before version or fragment inspection.
+def ScPnHardware : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (part : V -> V -> V -> V -> (V -> R) -> R) (hw : V -> V -> R)
+    (p n id : V) (P : R -> Prop),
+  ScPnObserved V R P (read32 p (lit 0x1c)) id ->
+  (forall (a b : R), P b -> P (eq id (lit 0x1130048) a b)) -> P (ret (lit 0x0)) ->
+  P (Plan_scPnRow_hw V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 part hw p n)
+
+theorem scPnHardware : ScPnHardware :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (part : V -> V -> V -> V -> (V -> R) -> R) (hw : V -> V -> R)
+    (p n id : V) (P : R -> Prop) =>
+  let target := lit 0x1130048;
+  let bad := ret (lit 0x0);
+  let rest := ScPnFragments V R lit ret eq plus sat read64 part p n;
+  fun (observe : ScPnObserved V R P (read32 p (lit 0x1c)) id)
+      (wrong : forall (a b : R), P b -> P (eq id target a b)) (reject : P bad) =>
+    observe (fun (value : V) => eq value target rest bad) (wrong rest bad reject)
+
+# A prior row with the same SKU invalidates the image even if another
+# row already matched the requested SKU. No continuation or success case.
+def ScPnDuplicate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row same : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (check : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (base p n sku left found size key prior step : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  (forall (a b : R), P b -> P (eq prior p a b)) ->
+  ScPnObserved V R P (row prior (sat p prior)) step ->
+  (forall (a b : R), P a -> P b -> P (eq step z a b)) ->
+  ScPnObserved V R P (same (plus prior (lit 0x8)) key) one ->
+  (forall (a b : R), P b -> P (eq one z a b)) -> P (ret z) ->
+  P (Plan_scPnPick_check V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    row same scan check base p n sku left found size key prior)
+
+theorem scPnDuplicate : ScPnDuplicate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (row same : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (check : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (base p n sku left found size key prior step : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let choose := ScPnChoose V R lit ret eq plus sat same scan base p n sku left found size key;
+  let inspect := row prior (sat p prior);
+  let compare := same (plus prior (lit 0x8)) key;
+  let again := fun (s : V) => check base p n sku left found size key (plus prior s);
+  let pass := fun (s d : V) => eq d z (again s) bad;
+  let advance := fun (s : V) => eq s z bad (compare (pass s));
+  fun (before : forall (a b : R), P b -> P (eq prior p a b))
+      (record : ScPnObserved V R P inspect step)
+      (both : forall (a b : R), P a -> P b -> P (eq step z a b))
+      (duplicate : ScPnObserved V R P compare one)
+      (hit : forall (a b : R), P b -> P (eq one z a b)) (reject : P bad) =>
+    before choose (inspect advance) (record advance
+      (both bad (compare (pass step)) reject
+        (duplicate (pass step) (hit (again step) bad reject))))
+
+# Neither DMA address is installed until both copies have succeeded.
+# Caller supplies the observed copy results. There is no write-closure
+# hypothesis for an arbitrary address, CPU pointer or descriptor size.
+def ScPnPublish : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy select : V -> V -> V -> (V -> R) -> R)
+    (pick : V -> V -> V -> V -> V -> R) (stage : V -> V -> V -> V -> V -> V -> R)
+    (dst dma a na b nb x y : V) (P : R -> Prop) (first second : Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  ScPnObserved V R P (copy (plus dst (lit 0x1000)) a na) x ->
+  ScPnObserved V R P (copy (plus dst (lit 0x2000)) b nb) y ->
+  ScPnGate R P (eq x one) first -> ScPnGate R P (eq y one) second ->
+  P (ret z) ->
+  (first -> second -> P (write64 dst z (plus dma (lit 0x1000))
+    (write64 dst (lit 0x8) (plus dma (lit 0x2000)) (ret (plus na nb))))) ->
+  P (Plan_scPnvm_stage V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    copy select pick stage dst dma a na b nb)
+
+theorem scPnPublish : ScPnPublish :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copy select : V -> V -> V -> (V -> R) -> R)
+    (pick : V -> V -> V -> V -> V -> R) (stage : V -> V -> V -> V -> V -> V -> R)
+    (dst dma a na b nb x y : V) (P : R -> Prop) (first second : Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let small := copy (plus dst (lit 0x1000)) a na;
+  let large := copy (plus dst (lit 0x2000)) b nb;
+  let addresses := write64 dst z (plus dma (lit 0x1000))
+    (write64 dst (lit 0x8) (plus dma (lit 0x2000)) (ret (plus na nb)));
+  let finish := fun (result : V) => eq result one addresses bad;
+  let more := large finish;
+  fun (initial : ScPnObserved V R P small x) (payload : ScPnObserved V R P large y)
+      (checkA : ScPnGate R P (eq x one) first) (checkB : ScPnGate R P (eq y one) second)
+      (reject : P bad) (publish : first -> second -> P addresses) =>
+    initial (fun (result : V) => eq result one more bad)
+      (checkA more bad (fun (done : first) => payload finish
+        (checkB addresses bad (publish done) reject)) reject)

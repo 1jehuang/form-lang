@@ -1,0 +1,179 @@
+import WlanPnvmPlan
+system implements XpsIo
+# Embedded SC/WH core-107 subset. References: Linux v7.3.6 iwlwifi
+# fw/pnvm.c iwl_pnvm_parse and iwl_pnvm_handle_section, fw/file.h TLVs,
+# fw/api/alive.h iwl_sku_id. Internal helpers operate on backed LE spans.
+
+# Compare all three ALIVE SKU words, including an all-zero third word.
+proc scPnSku a b
+local x y
+x = load64 a
+y = load64 b
+if x != y goto bad
+x = load32 a 8
+y = load32 b 8
+if x != y goto bad
+return 1
+bad:
+return 0
+end
+
+# Return a complete SEC_RT record size, not a data size. The two observed
+# address markers are discriminators only. No address from PNVM is followed.
+proc scPnPart p n tag limit
+local v len size
+if n < 16 goto bad
+v = load32 p
+if v != 19 goto bad
+len = load32 p 4
+if len < 8 goto bad
+v = len - 4
+if limit < v goto bad
+v = len & 3
+if v != 0 goto bad
+size = len + 8
+if n < size goto bad
+v = load32 p 8
+if v != tag goto bad
+return size
+bad:
+return 0
+end
+
+# Fixed prefix: SKU(12), HW_TYPE(12), PNVM_VERSION(4), each with its
+# own 8-byte header. Check the HW pair, not the opaque HW extension or
+# the PNVM version value. Both fragments must be present in this order.
+proc scPnRow p n
+local x y v a b
+if n < 84 goto bad
+v = load64 p
+if v != 0xc00000040 goto bad
+x = load64 p 8
+y = load32 p 16
+v = x | y
+if v == 0 goto bad
+v = load64 p 20
+if v != 0xc0000003a goto bad
+# cut hw p n
+hw:
+v = load32 p 28
+if v != 0x01130048 goto bad
+v = load64 p 40
+if v != 0x40000003e goto bad
+p = p + 52
+n = n - 52
+a = call scPnPart p n 0xcafedead 4096
+if a == 0 goto bad
+p = p + a
+n = n - a
+b = call scPnPart p n 0xdeadcafe 32768
+if b == 0 goto bad
+v = a + b
+v = v + 52
+return v
+bad:
+return 0
+end
+
+# Only a complete eight-row profile is admitted. Rewalk each validated
+# prefix to reject duplicate SKUs, including non-targets (at most 28
+# prior rows in total). No output writes until the last row is checked.
+proc scPnPick p n sku
+local base left found size prior key prev step v
+base = p
+left = 8
+found = 0
+# cut scan base p n sku left found
+scan:
+size = call scPnRow p n
+if size == 0 goto bad
+key = p + 8
+prior = base
+# cut check base p n sku left found size key prior
+check:
+if prior == p goto select
+v = p - prior
+step = call scPnRow prior v
+if step == 0 goto bad
+prev = prior + 8
+v = call scPnSku prev key
+if v != 0 goto bad
+prior = prior + step
+goto check
+select:
+v = call scPnSku key sku
+if v == 0 goto next
+found = p
+next:
+p = p + size
+n = n - size
+left = left - 1
+if left != 0 goto scan
+if n != 0 goto bad
+return found
+bad:
+return 0
+end
+
+# Public. Caller selects authenticated embedded PNVM_DATA with capability
+# IWL_UCODE_TLV_CAPA_FRAGMENTED_PNVM_IMG (32), keeps p[0..n) and the 12-byte
+# ALIVE SKU stable and owns cleared private dst[0..0xa000) at the matching
+# low 32-bit IOVA. No BIOS/external source, notifications, MMIO or power
+# policy. Linux v7.3.6 iwlwifi/pcie/ctxt-info-v2.c: iwl_pcie_load_payloads_segments
+# and iwl_pcie_set_pnvm_segments use a zero-padded list of LE64 addresses
+# and the sum of the payload lengths. Discard the subarena on failure.
+proc scPnvm p n sku dst dma
+local v stop limit tail row a na b nb ptr
+if p == 0 goto bad
+if sku == 0 goto bad
+if dst == 0 goto bad
+if dma == 0 goto bad
+if 0xffff6000 < dma goto bad
+v = dma & 4095
+if v != 0 goto bad
+# Eight rows of 76 bytes of framing plus 4..4096 and 4..32768 bytes.
+if n < 672 goto bad
+if 295520 < n goto bad
+v = p | dst
+v = v | n
+v = v & 3
+if v != 0 goto bad
+stop = dst + 0xa000
+if stop < dst goto bad
+limit = p + n
+if limit < p goto bad
+tail = sku + 12
+if tail < sku goto bad
+if limit <= dst goto second
+if p < stop goto bad
+second:
+if tail <= dst goto pick
+if sku < stop goto bad
+# cut pick p n sku dst dma
+pick:
+row = call scPnPick p n sku
+if row == 0 goto bad
+na = load32 row 56
+na = na - 4
+a = row + 64
+b = a + na
+nb = load32 b 4
+nb = nb - 4
+b = b + 12
+# cut stage dst dma a na b nb
+stage:
+ptr = dst + 0x1000
+v = call scCopy ptr a na
+if v != 1 goto bad
+ptr = dst + 0x2000
+v = call scCopy ptr b nb
+if v != 1 goto bad
+v = dma + 0x1000
+store64 dst v
+v = dma + 0x2000
+store64 dst v 8
+v = na + nb
+return v
+bad:
+return 0
+end
