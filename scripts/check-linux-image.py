@@ -157,27 +157,98 @@ def quote(templates):
         yield '  ' + ' ('.join(parts) + ' lNil' + ')' * (len(parts) - 1)
 
 
-def prove(root, templates):
+def check_terms(root, name, declarations, claims):
     with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
         work = Path(tmp)
         for src in (root / 'FormLang').glob('*.form'):
             shutil.copyfile(src, work / src.name)
-        (work / 'LinuxObserved.form').write_text('\n'.join(quote(templates)) + '\n')
-        shutil.copyfile(ROOT / 'scripts/LinuxImage.form', work / 'LinuxImage.form')
-        result = subprocess.run([root / 'form', '--check', 'LinuxImage.form'], cwd=work,
+        (work / f'{name}Observed.form').write_text('\n'.join(declarations) + '\n')
+        proof = f'{name}Image.form'
+        shutil.copyfile(ROOT / 'scripts' / proof, work / proof)
+        result = subprocess.run([root / 'form', '--check', proof], cwd=work,
                                 env={}, text=True, capture_output=True, timeout=240)
         if result.returncode or result.stderr:
             raise ValueError(f'Form refused host image: {(result.stdout + result.stderr)[-500:]}')
         lines = result.stdout.splitlines()
-        claims = ['emit_linux_module', 'emit_dispatch', 'emit_load_trap', 'emit_host_trap',
-                  'emit_store_trap', 'seenLoadTrap', 'seenStoreTrap', 'seenHostTrap',
-                  'seenDispatch', 'seenFall']
-        for kind in SHAPES:
-            claims.extend(['e_pack_' + kind, 'seenRun' + kind])
         require(all(re.fullmatch(r'checked [^ ]+ by term', line) for line in lines),
                 'unexpected proof receipt')
         for claim in claims:
             require(lines.count(f'checked {claim} by term') == 1, f'missing proof: {claim}')
+
+
+def prove(root, templates):
+    claims = ['emit_linux_module', 'emit_dispatch', 'emit_load_trap', 'emit_host_trap',
+              'emit_store_trap', 'seenLoadTrap', 'seenStoreTrap', 'seenHostTrap',
+              'seenDispatch', 'seenFall']
+    for kind in SHAPES:
+        claims.extend(['e_pack_' + kind, 'seenRun' + kind])
+    check_terms(root, 'Linux', quote(templates), claims)
+
+
+def architecture(bundle):
+    pos = 0
+    for slot in range(7, 63):
+        require(pos + PAIR.size <= len(bundle), 'missing profile checker')
+        ident, count = PAIR.unpack_from(bundle, pos)
+        pos += PAIR.size
+        end = pos + count * 8
+        require(ident == slot and not count % 4 and end <= len(bundle), 'bad profile bundle')
+        if slot == 62:
+            return list(ROW.iter_unpack(bundle[pos:end]))
+        pos = end
+
+
+def profile_layout(root, rows):
+    # Resolve actual labels, not the first occurrence of a pattern. Removing
+    # the relocation probes must recover the entire checked module unchanged.
+    labels = ('replay_profile', 'replay_byte', 'matched_profile')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        work = Path(tmp)
+        shutil.copytree(root / 'bootstrap', work / 'bootstrap')
+        source = work / 'bootstrap/architecture.form'
+        lines = source.read_bytes().splitlines(keepends=True)
+        at, = [i for i, line in enumerate(lines) if line.startswith(b'registers ')]
+        lines.insert(at + 1, ''.join(f'goto {label}\n' for label in labels).encode())
+        source.write_bytes(b''.join(lines))
+        probe = subprocess.run([root / 'form', '--rebuild', 'probe'], cwd=work, env={},
+                               capture_output=True, timeout=60)
+        require(not probe.returncode, 'cannot relocate profile checker')
+        tape = architecture((work / 'probe.isa').read_bytes())
+    require(tape[len(labels):] == rows, 'profile checker differs from source')
+    pcs = []
+    for i, (op, sign, dist, pad) in enumerate(tape[:len(labels)]):
+        require((op, sign, pad) == (7, 0, 0), 'bad profile relocation')
+        pcs.append(i + dist - len(labels))
+    entry, loop, done = pcs
+    require(0 <= entry and entry + 27 == loop and loop + 18 == done <= len(rows),
+            'incorrect profile replay layout')
+    return entry, loop, done
+
+
+def profile_quote(rows, pcs):
+    def word(n):
+        return f'(n{n % 2} {word(n // 2)})' if n else 'nz'
+
+    entry, loop, done = pcs
+    size, init = entry + 1, loop - 1
+    yield 'import ProgramImage'
+    # Expected distances depend on the actual module end, never on the
+    # jump operands that the proof will compare with them.
+    for name, value in [('LengthPC', size), ('InitPC', init), ('Halt', len(rows)),
+                        ('LengthDelta', len(rows) - size - 8), ('ByteDelta', len(rows) - loop - 8)]:
+        yield f'def seen{name} : N := {word(value)}'
+    for name, block in [('Lengths', rows[size:size + 9]), ('Init', rows[init:loop]),
+                        ('Compare', rows[loop:loop + 9]), ('Advance', rows[loop + 9:done])]:
+        term = 'prNil'
+        for row in reversed(block):
+            term = f"prCons (prRow {' '.join(map(word, row))}) ({term})"
+        yield f'def seen{name} : Program := {term}'
+
+
+def prove_profile(root, rows, pcs):
+    check_terms(root, 'Profile', profile_quote(rows, pcs),
+                ['seenLengthRows', 'seenInitRow', 'seenCompareRows', 'seenAdvanceRows',
+                 'seenLengthTarget', 'seenByteTarget', 'seenLengthReject', 'seenByteReject'])
 
 
 def main():
@@ -190,9 +261,11 @@ def main():
     pin = sha256(elf).hexdigest() + '  form\n'
     require((root / 'bootstrap/form.sha256').read_bytes() == pin.encode() and
             (root / 'form').read_bytes() == elf, 'not the pinned host')
-    templates, count = observe(elf, Path(str(args.image) + '.isa').read_bytes(),
-                               (root / 'bootstrap/host.txt').read_bytes())
+    bundle = Path(str(args.image) + '.isa').read_bytes()
+    templates, count = observe(elf, bundle, (root / 'bootstrap/host.txt').read_bytes())
     prove(root, templates)
+    rows = architecture(bundle)
+    prove_profile(root, rows, profile_layout(root, rows))
     print(f'Linux host: {count} slots, {len(templates)} Form-checked byte templates, 57 modules')
 
 

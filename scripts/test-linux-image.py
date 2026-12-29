@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Mutation controls for the reconstructed Linux image. Mutants are inert data."""
+import os
 from pathlib import Path
 import runpy
+import shutil
 import struct
+import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 gate = runpy.run_path(str(ROOT / 'scripts/check-linux-image.py'))
@@ -24,6 +28,36 @@ def flip(data, offset):
     trial = bytearray(data)
     trial[offset] ^= 1
     return trial
+
+
+def profile_mutants(tape, table):
+    # The unmodified compiler compiles all mutants. Each ELF still agrees
+    # with its own ISA and the slot templates. Never execute a mutant.
+    original = gate['architecture'](tape)
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        work = Path(tmp)
+        shutil.copytree(ROOT / 'bootstrap', work / 'bootstrap')
+        shutil.copy2(ROOT / 'form', work / 'form')
+        source = work / 'bootstrap/architecture.form'
+        text = source.read_text()
+        for goal, old, new in [
+            ('seenLengthRows', 'if [50006] != [16763]', 'if [50006] != [50006]'),
+            ('seenCompareRows', 'if [p] != [p + 1000000]', 'if [p] != [p + 1000001]'),
+            ('seenAdvanceRows', 'p = p + 1\nif p < 9000000 + [16763]',
+                                'p = p + 2\nif p < 9000000 + [16763]'),
+        ]:
+            if text.count(old) != 1:
+                raise AssertionError(f'expected one mutation site for {goal}')
+            source.write_text(text.replace(old, new))
+            subprocess.run(['./form', '--rebuild', goal], cwd=work, env={}, check=True)
+            bundle = (work / f'{goal}.isa').read_bytes()
+            observe((work / goal).read_bytes(), bundle, table)
+            rows = gate['architecture'](bundle)
+            if rows == original:
+                raise AssertionError(f'unchanged profile checker for {goal}')
+            pcs = gate['profile_layout'](work, rows)
+            reject(f'{goal} failed type checking', gate['prove_profile'], ROOT, rows, pcs)
+        reject('profile checker differs from source', gate['profile_layout'], work, original)
 
 
 def main(path):
@@ -107,7 +141,8 @@ def main(path):
     wrong = templates.copy()
     wrong['Li'] = flip(wrong['Li'], -1)
     reject('seenRunLi failed type checking', prove, ROOT, wrong)
-    print('PASS Linux host: layout, ISA, operands, padding and uniform JNZ drift rejected')
+    profile_mutants(tape, table)
+    print('PASS Linux host: layout, ISA, operands, padding, uniform JNZ and profile replay drift rejected')
 
 
 if __name__ == '__main__':

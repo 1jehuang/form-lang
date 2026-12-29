@@ -75,6 +75,17 @@ python3 -IB scripts/test-linux-image.py build/form3
    bad addresses and dispatch. Changing **every** `JZ` to `JNZ` preserves
    the field checks and uniformity but fails the Form proof. A change to
    just the last branch slot's padding fails the uniformity check.
+3. For [profile replay](FORM-LANGUAGE.md#checking-a-system-against-an-architecture),
+   relocation probes locate the comparison in module 62. Removing the probes
+   must recover the entire original module. [ProfileImage](../scripts/ProfileImage.form)
+   binds the length test, initial cursor, comparison, increment and both
+   failure targets to that rebuild. [ProfileReplay](../FormLang/ProfileReplay.form)
+   proves in the scalar ISA that a different length, or a differing byte at
+   any in-range position, forces the module return PC. An earlier mismatch
+   may already have stopped the scan. The proof starts at the respective
+   guards. It assumes the host supplied the lengths and unpacked spans at
+   the stated addresses. It does not prove file I/O, the packing devices,
+   the caller's handling of a return or the raw external implementations.
 
 The release, host pin, empty-`PATH` and distribution checks run readback on
 their own rebuilds. This evidence is specific to each image. The Python

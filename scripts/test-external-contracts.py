@@ -201,6 +201,35 @@ theorem exactReturn (u : ArchWord) : Same (Expected u) (Expected u) :=
                             ['assume vertical 1 ' + spec.split(' assume ')[1]])
                 root.write_text(base)
 
+    def test_profile_tail(self):
+        # Fill a whole 192 KiB profile without exceeding a single law's
+        # line budget. A late whitespace edit is still a different profile.
+        body, declarations = ID
+        for i in range(32):
+            body += f'theorem ident{i} (P : Prop) (h : P) : P := h\n'
+            declarations += f'law ident{i} : forall (P : Prop), P -> (P )\n'
+        self.seal(Vertical=raw(), Peer=(body, declarations), profiles={'Peer': 'OtherBounds'})
+        root = self.work / 'VerticalBounds.form'
+        peer = self.work / 'OtherBounds.form'
+        template = root.read_text()
+        args = [compiler, '--cost', self.source]
+        limit = 192 * 1024
+        for size in (limit - 1, limit, limit + 1):
+            with self.subTest(size=size):
+                pad, extra = divmod(size - len(template), 32)
+                text = template.replace('(P )', ' ' * pad + '(P )')
+                text = text.replace('(P )', ' ' * extra + '(P )', 1)
+                self.assertEqual(len(text), size)
+                root.write_text(text)
+                peer.write_text(text)
+                self.invoke(args, size <= limit, [])
+                if size <= limit:
+                    alternate = text[:-4] + ' P)\n'
+                    peer.write_text(alternate)
+                    self.invoke(args, False, [])
+                    root.write_text(alternate)
+                    self.invoke(args, True, [])
+
     def test_raw(self):
         self.seal(Vertical=raw())
         logs = self.exercise(True, SPEC)

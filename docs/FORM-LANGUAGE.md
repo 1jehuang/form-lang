@@ -571,6 +571,12 @@ a conventional pin with a footer or `--unverified` with a footer can report
 The architecture profile can contain up to 192 KiB (196,608 bytes),
 independent of the 128 KiB limit on an individual source module. Both
 explicit and implicit profile loading check the full profile before use.
+Within one invocation, Form keeps a copy of the root profile. It reopens
+each peer's declared profile and compares its length and every byte,
+including the footer, with that copy instead of hashing it again. Different
+filenames are fine, but even a whitespace change fails. This also applies
+when restoring the root for `--proof-frame`. No peer proof is skipped,
+and the copy is never reused by another invocation.
 
 The combined [kernel profile](../scripts/kernel/Architecture.form) spans
 128 modules. [Entry](../scripts/kernel/Entry.form) isolates 25 raw interfaces.

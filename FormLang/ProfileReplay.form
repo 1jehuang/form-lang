@@ -1,0 +1,269 @@
+import KernelHeadGuard
+
+# The freshly read and saved bytes are one million cells apart.
+def pgMillion : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n1 nz))))))))))))))))))))
+
+# The length and byte guards share the same two-sided difference test.
+def pgCompare (a b c d : ProgRow) (m : N) : Program :=
+  prCons a (prCons b (prCons c (prCons d (
+  prCons (prRow kw2 kw24 kw22 kw23) (
+  prCons (prRow kw2 kw25 kw23 kw22) (
+  prCons (prRow kw1 kw24 kw24 kw25) (
+  prCons (prRow kw6 kw24 kw0 kw2) (
+  prCons (prRow kw7 kw0 m kw0) prNil))))))))
+
+def pgCode (m : N) : Program :=
+  pgCompare (prRow kw3 kw22 kw0 kw0) (prRow kw0 kw23 pgMillion kw0)
+    (prRow kw1 kw23 kw0 kw23) (prRow kw3 kw23 kw23 kw0) m
+
+def pgAddr (s : ProgState) : N := prAdd (prRead s zero) pgMillion
+def pgEqual (s : ProgState) : Prop := Eq Nat (val (prLoad s (prRead s zero))) (val (prLoad s (pgAddr s)))
+def pgExit (s : ProgState) (pc : Nat) (P : KhPred) (Z : Prop) : Prop :=
+  forall (t : ProgState), P pc t -> khRam s t -> Eq N (prRead t zero) (prRead s zero) -> Z
+def pgContract (code : Program) (base reject : Nat) : Prop := forall (s : ProgState) (P : KhPred),
+  khClosed code base P -> P base s -> forall (Z : Prop),
+  pgExit s reject P Z -> pgExit s (add base kh9) P (pgEqual s -> Z) -> Z
+
+theorem pgForward (P : KhPred) (s : ProgState) (pc : Nat) (m : N) (fit : Holds (khFits m))
+    (h : khPost P (prScBranch pc s yes nz m)) : P (add pc (khMag m)) s :=
+  pick_t ProgStep (andB (khFits m) yes) (prGo (add pc (khMag m)) s brC) prStuck
+    (tb_holds_and (khFits m) yes fit decide) (khPost P) h
+
+def pgS1 (s : ProgState) : ProgState := prSet s kh22 (prLoad s (prRead s zero))
+def pgS2 (s : ProgState) : ProgState := prSet (pgS1 s) kh23 pgMillion
+def pgS3 (s : ProgState) : ProgState := prSet (pgS2 s) kh23 (pgAddr s)
+def pgS4 (s : ProgState) : ProgState := prSet (pgS3 s) kh23 (prLoad s (pgAddr s))
+def pgS5 (s : ProgState) : ProgState := prSet s kh24 (prSub (prRead s kh22) (prRead s kh23))
+def pgS6 (s : ProgState) : ProgState := prSet (pgS5 s) kh25 (prSub (prRead s kh23) (prRead s kh22))
+def pgS7 (s : ProgState) : ProgState := prSet (pgS6 s) kh24 (prAdd (prRead (pgS6 s) kh24) (prRead (pgS6 s) kh25))
+
+theorem pgCmp (r1 r2 r3 r4 : ProgRow) (base : Nat) (m : N) (fit : Holds (khFits m)) (s : ProgState) (P : KhPred)
+    (step : khClosed (pgCompare r1 r2 r3 r4 m) base P) (h : P (add base kh4) s) (Z : Prop)
+    (bad : P (add (add base kh8) (khMag m)) (pgS7 s) -> Z)
+    (ok : P (add base kh9) (pgS7 s) -> Eq Nat (val (prRead s kh22)) (val (prRead s kh23)) -> Z) : Z :=
+  let a := step kh4 s decide h;
+  let b := step kh5 (pgS5 s) decide a;
+  let c := step kh6 (pgS6 s) decide b;
+  khCaseRaw P (pgS7 s) (add base kh9) (add base kh8) (prRegs s kh22) (prRegs s kh23) Z
+    (step kh7 (pgS7 s) decide c) ok
+    (fun (miss : P (add base kh8) (pgS7 s)) => bad (pgForward P (pgS7 s) (add base kh8) m fit (step kh8 (pgS7 s) decide miss)))
+
+theorem pgGuard (base : Nat) (m : N) (fit : Holds (khFits m)) : pgContract (pgCode m) base (add (add base kh8) (khMag m)) :=
+  fun (s : ProgState) (P : KhPred) (step : khClosed (pgCode m) base P) (start : P base s) (Z : Prop)
+    (bad : pgExit s (add (add base kh8) (khMag m)) P Z) (ok : pgExit s (add base kh9) P (pgEqual s -> Z)) =>
+    let a := step kh0 s decide start;
+    let b := step kh1 (pgS1 s) decide a;
+    let c := step kh2 (pgS2 s) decide b;
+    let d := khLoadAt (pgS3 s) (pgAddr s) kh23 (P (add base kh4)) (step kh3 (pgS3 s) decide c);
+    let t := pgS7 (pgS4 s);
+    let ram := fun (i : N) => @eq_refl N (prMem s i);
+    let r := @eq_refl N (prRead s zero);
+    pgCmp (prRow kw3 kw22 kw0 kw0) (prRow kw0 kw23 pgMillion kw0)
+    (prRow kw1 kw23 kw0 kw23) (prRow kw3 kw23 kw23 kw0) base m fit (pgS4 s) P step d Z
+      (fun (h : P (add (add base kh8) (khMag m)) t) => bad t h ram r)
+      (fun (h : P (add base kh9) t) (e : Eq Nat (val (prRead (pgS4 s) kh22)) (val (prRead (pgS4 s) kh23))) =>
+        ok t h ram r (khRestore s (pgAddr s) (fun (j : N) => Eq Nat (val (prLoad s (prRead s zero))) (val j))
+          (khRestore s (prRead s zero) (fun (i : N) => Eq Nat (val i) (val (prRead (pgS4 s) kh23))) e)))
+
+# Tail: advance by exactly one, loop if below the frozen end, else fall through.
+def pcRoot : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))))))))))))))))))
+def pcSize : N := (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))
+def pcMag : N := (n1 (n0 (n0 (n0 (n1 nz)))))
+def pcNext (a : N) : N := prAdd a kw1
+def pcEnd (s : ProgState) : N := prAdd pcRoot (prLoad s pcSize)
+
+def pcCode : Program :=
+  prCons (prRow kw0 kw22 kw1 kw0) (
+  prCons (prRow kw1 kw0 kw0 kw22) (
+  prCons (prRow kw0 kw22 pcRoot kw0) (
+  prCons (prRow kw0 kw23 pcSize kw0) (
+  prCons (prRow kw3 kw23 kw23 kw0) (
+  prCons (prRow kw1 kw22 kw22 kw23) (
+  prCons (prRow kw2 kw23 kw22 kw0) (
+  prCons (prRow kw6 kw23 kw0 kw2) (
+  prCons (prRow kw7 kw1 pcMag kw0) prNil))))))))
+
+def pcContract (code : Program) (base : Nat) : Prop := forall (s : ProgState) (P : KhPred),
+  khClosed code (add base kh9) P -> P (add base kh9) s -> forall (Z : Prop),
+  (forall (t : ProgState), P base t -> khRam s t -> Eq N (prRead t zero) (pcNext (prRead s zero)) -> Z) ->
+  (forall (t : ProgState), P (add base kh18) t -> khRam s t -> Eq N (prRead t zero) (pcNext (prRead s zero)) ->
+    Le (val (pcEnd s)) (val (pcNext (prRead s zero))) -> Z) -> Z
+
+theorem pcClean (x y : N) : Eq N (prWord (prWord (prAdd x y))) (prAdd x y) :=
+  @eq_trans N (prWord (prWord (prAdd x y))) (prWord (prAdd x y)) (prAdd x y)
+    (prWordIdem (prAdd x y)) (prWordIdem (nadd (prWord x) (prWord y)))
+
+theorem pcLe (x y : N) (h : Holds (neq (khDiff x y) nz)) : Le (khV x) (khV y) :=
+  let e := @eq_trans Nat (khV (khDiff x y)) (val (khDiff x y)) zero
+    (loopNorm (prWord (prSub x y))) (neq_sound (khDiff x y) nz h);
+  khLe x y (@eq_symm Nat (khV (khDiff x y)) zero e (fun (i : Nat) => Le i zero) (le_refl zero))
+
+theorem pcStep (base : Nat) : pcContract pcCode base :=
+  fun (s : ProgState) (P : KhPred) (step : khClosed pcCode (add base kh9) P) (start : P (add base kh9) s)
+    (Z : Prop) (again : forall (t : ProgState), P base t -> khRam s t -> Eq N (prRead t zero) (pcNext (prRead s zero)) -> Z)
+    (done : forall (t : ProgState), P (add base kh18) t -> khRam s t -> Eq N (prRead t zero) (pcNext (prRead s zero)) ->
+      Le (val (pcEnd s)) (val (pcNext (prRead s zero))) -> Z) =>
+  let s1 := prSet s kh22 kw1;
+  let s2 := prSet s1 zero (pcNext (prRead s zero));
+  let s3 := prSet s2 kh22 pcRoot;
+  let s4 := prSet s3 kh23 pcSize;
+  let s5 := prSet s4 kh23 (prLoad s pcSize);
+  let s6 := prSet s5 kh22 (pcEnd s);
+  let x := pcEnd s;
+  let y := pcNext (prRead s zero);
+  let t := prSet s6 kh23 (prSub x y);
+  let h1 := step kh0 s decide start;
+  let h2 := step kh1 s1 decide h1;
+  let h3 := step kh2 s2 decide h2;
+  let h4 := step kh3 s3 decide h3;
+  let h5 := step kh4 s4 decide h4;
+  let h6 := khRestore s pcSize (fun (a : N) => P (add base kh15) (prSet s5 kh22 (prAdd pcRoot a))) (step kh5 s5 decide h5);
+  let ex := pcClean pcRoot (prLoad s pcSize);
+  let ey := pcClean (prRead s zero) kw1;
+  let h7 := ex (fun (a : N) => P (add base kh16) (prSet s6 kh23 (prSub a y)))
+    (ey (fun (a : N) => P (add base kh16) (prSet s6 kh23 (prSub (prRead s6 kh22) a))) (step kh6 s6 decide h6));
+  let b := neq (khDiff x y) nz;
+  let h8 := step kh7 t decide h7;
+  let mem := fun (a : N) => @eq_refl N (prMem s a);
+  bit_cases b Z
+    (fun (h : Holds b) => done t (pick_t Nat b (add base kh18) (add base kh17) h (fun (i : Nat) => P i t) h8) mem ey
+      (loopNorm (nadd (prWord (prRead s zero)) (prWord kw1)) (fun (i : Nat) => Le (val x) i)
+        (loopNorm (nadd (prWord pcRoot) (prWord (prLoad s pcSize))) (fun (i : Nat) => Le i (khV y)) (pcLe x y h))))
+    (fun (h : Same b no) =>
+      let back := pick_f Nat b (add base kh18) (add base kh17) h (fun (i : Nat) => P i t) h8;
+      again t (khJump P t (add base kh17) base pcMag decide decide (@eq_refl Nat (add base kh17)) (step kh8 t decide back)) mem ey)
+
+# Induct on the position of an arbitrary differing byte. The comparison
+# need not reach it: an earlier difference can already force rejection.
+def pgAt : Nat -> N -> N := natRec (fun (i : Nat) => N -> N)
+  (fun (x : N) => x) (fun (i : Nat) (f : N -> N) (x : N) => f (pcNext x))
+def pgSame (s : ProgState) (x : N) : Prop :=
+  Eq Nat (val (prLoad s x)) (val (prLoad s (prAdd x pgMillion)))
+def pgBefore (s : ProgState) (i : Nat) : Prop :=
+  Lt (add (val (prRead s zero)) i) (val (pcEnd s))
+
+theorem pgLoad (s t : ProgState) (ram : khRam s t) (x : N) : Eq N (prLoad t x) (prLoad s x) :=
+  @eq_congr N N (prMem t (prWord x)) (prMem s (prWord x)) prWord (ram (prWord x))
+theorem pgSaved (s t : ProgState) (ram : khRam s t) (x : N) (same : pgSame t x) : pgSame s x :=
+  let y := prAdd x pgMillion;
+  pgLoad s t ram y (fun (z : N) => Eq Nat (val (prLoad s x)) (val z))
+    (pgLoad s t ram x (fun (z : N) => Eq Nat (val z) (val (prLoad t y))) same)
+theorem pgEnd (s t : ProgState) (ram : khRam s t) : Eq N (pcEnd t) (pcEnd s) :=
+  @eq_congr N N (prLoad t pcSize) (prLoad s pcSize) (prAdd pcRoot) (pgLoad s t ram pcSize)
+
+# An increment grows by at most one even in the wrapping word semantics.
+theorem pgBound (s : ProgState) : Le (val (pcNext (prRead s zero))) (succ (val (prRead s zero))) :=
+  let x := prRead s zero;
+  let y := val (pcNext x);
+  let q := val (shrK pr64 (nadd (prWord x) (prWord kw1)));
+  let r := mul (pow2 pr64) q;
+  loopNorm (prRegs s zero) (fun (k : Nat) => Le y (succ k))
+    (@eq_symm Nat (succ (khV x)) (add y r) (prAddSplit x kw1) (Le y) (le_add_r y r))
+
+theorem pgAdvance (s : ProgState) (i : Nat) (h : pgBefore s (succ i)) :
+    Lt (add (val (pcNext (prRead s zero))) i) (val (pcEnd s)) :=
+  let x := val (prRead s zero);
+  let y := val (pcNext (prRead s zero));
+  let k := succ (add x i);
+  let l := succ_add i x (fun (j : Nat) => Le (add y i) j) (add_le_add_r y (succ x) (pgBound s) i);
+  le_trans (succ (add y i)) (succ k) (val (pcEnd s)) l h
+
+def pgSeek (base reject : Nat) (P : KhPred) (i : Nat) : Prop :=
+  forall (s : ProgState), P base s -> pgBefore s i -> forall (Z : Prop),
+  (forall (t : ProgState), P reject t -> Z) -> (pgSame s (pgAt i (prRead s zero)) -> Z) -> Z
+
+theorem pgScan (guard tail : Program) (base reject : Nat) (P : KhPred)
+    (check : pgContract guard base reject) (advance : pcContract tail base)
+    (g : khClosed guard base P) (c : khClosed tail (add base kh9) P) : forall (i : Nat), pgSeek base reject P i :=
+  natInd (pgSeek base reject P)
+    (fun (s : ProgState) (start : P base s) (h : pgBefore s zero) (Z : Prop)
+        (bad : forall (t : ProgState), P reject t -> Z) (ok : pgEqual s -> Z) =>
+      check s P g start Z
+        (fun (t : ProgState) (stop : P reject t) (ram : khRam s t) (r : Eq N (prRead t zero) (prRead s zero)) => bad t stop)
+        (fun (t : ProgState) (at : P (add base kh9) t) (ram : khRam s t) (r : Eq N (prRead t zero) (prRead s zero)) => ok))
+    (fun (i : Nat) (ih : pgSeek base reject P i) (s : ProgState) (start : P base s) (h : pgBefore s (succ i))
+        (Z : Prop) (bad : forall (t : ProgState), P reject t -> Z) (ok : pgSame s (pgAt (succ i) (prRead s zero)) -> Z) =>
+      check s P g start Z
+        (fun (t : ProgState) (stop : P reject t) (ram : khRam s t) (r : Eq N (prRead t zero) (prRead s zero)) => bad t stop)
+        (fun (t : ProgState) (at : P (add base kh9) t) (ram : khRam s t) (r : Eq N (prRead t zero) (prRead s zero))
+            (equal : pgEqual s) =>
+          let x := pcNext (prRead t zero);
+          let bound := @eq_symm N (pcEnd t) (pcEnd s) (pgEnd s t ram)
+            (fun (end : N) => Lt (add (val x) i) (val end))
+            (@eq_symm N (prRead t zero) (prRead s zero) r (fun (a : N) => Lt (add (val (pcNext a)) i) (val (pcEnd s)))
+              (pgAdvance s i h));
+          advance t P c at Z
+            (fun (v : ProgState) (more : P base v) (mem : khRam t v) (next : Eq N (prRead v zero) x) =>
+              let inside := @eq_symm N (pcEnd v) (pcEnd t) (pgEnd t v mem)
+                (fun (end : N) => Lt (add (val (prRead v zero)) i) (val end))
+                (@eq_symm N (prRead v zero) x next (fun (a : N) => Lt (add (val a) i) (val (pcEnd t))) bound);
+              ih v more inside Z bad (fun (same : pgSame v (pgAt i (prRead v zero))) =>
+                let saved := next (fun (a : N) => pgSame v (pgAt i a)) same;
+                ok (r (fun (a : N) => pgSame s (pgAt i (pcNext a)))
+                  (pgSaved s t ram (pgAt i x) (pgSaved t v mem (pgAt i x) saved)))))
+            (fun (v : ProgState) (done : P (add base kh18) v) (mem : khRam t v) (next : Eq N (prRead v zero) x)
+                (past : Le (val (pcEnd t)) (val x)) =>
+              not_lt_le (add (val x) i) (val (pcEnd t)) bound
+                (le_trans (val (pcEnd t)) (val x) (add (val x) i) past (le_add_r (val x) i)) Z)))
+
+# Separate length check before unpacking. The file service has returned
+# the fresh byte count at 50006 and the driver retained the size at 16763.
+def pgSize : N := (n0 (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))))))))))
+def pgLengths (m : N) : Program :=
+  pgCompare (prRow kw0 kw22 pgSize kw0) (prRow kw3 kw22 kw22 kw0)
+    (prRow kw0 kw23 pcSize kw0) (prRow kw3 kw23 kw23 kw0) m
+
+def PgReject (P : KhPred) (pc : Nat) : Prop := forall (Z : Prop), (forall (t : ProgState), P pc t -> Z) -> Z
+def PgLength (code : Program) (base reject : Nat) : Prop := forall (s : ProgState) (P : KhPred),
+  khClosed code base P -> P base s ->
+  Not (Eq Nat (val (prLoad s pgSize)) (val (prLoad s pcSize))) -> PgReject P reject
+
+theorem pgLength (base : Nat) (m : N) (fit : Holds (khFits m)) :
+    PgLength (pgLengths m) base (add (add base kh8) (khMag m)) :=
+  fun (s : ProgState) (P : KhPred) (step : khClosed (pgLengths m) base P) (start : P base s)
+      (diff : Not (Eq Nat (val (prLoad s pgSize)) (val (prLoad s pcSize)))) (Z : Prop)
+      (bad : forall (t : ProgState), P (add (add base kh8) (khMag m)) t -> Z) =>
+    let s1 := prSet s kh22 pgSize;
+    let s2 := prSet s1 kh22 (prLoad s pgSize);
+    let s3 := prSet s2 kh23 pcSize;
+    let s4 := prSet s3 kh23 (prLoad s pcSize);
+    let a := step kh0 s decide start;
+    let b := step kh1 s1 decide a;
+    let c := step kh2 s2 decide b;
+    let d := step kh3 s3 decide c;
+    pgCmp (prRow kw0 kw22 pgSize kw0) (prRow kw3 kw22 kw22 kw0)
+    (prRow kw0 kw23 pcSize kw0) (prRow kw3 kw23 kw23 kw0) base m fit s4 P step d Z (bad (pgS7 s4))
+      (fun (h : P (add base kh9) (pgS7 s4)) (e : Eq Nat (val (prRead s4 kh22)) (val (prRead s4 kh23))) =>
+        diff (khRestore s pcSize (fun (j : N) => Eq Nat (val (prLoad s pgSize)) (val j))
+          (khRestore s pgSize (fun (i : N) => Eq Nat (val i) (val (prRead s4 kh23))) e)) Z)
+
+# Start after the host unpack operation. A disagreement anywhere in the
+# two input spans forces the module return PC under the scalar ISA. No
+# successful run, fairness, timing or file-system behavior is assumed.
+def pgInit : Program := prCons (prRow kw0 kw0 pcRoot kw0) prNil
+def PgReplay (init guard tail : Program) (origin reject : Nat) : Prop :=
+  forall (s : ProgState) (P : KhPred), khClosed init origin P -> khClosed guard (succ origin) P ->
+  khClosed tail (add (succ origin) kh9) P -> P origin s -> forall (i : Nat),
+  Lt (add (val pcRoot) i) (val (pcEnd s)) -> Not (pgSame s (pgAt i pcRoot)) -> PgReject P reject
+
+theorem pgFirst (s : ProgState) : Eq N (prRead (prSet s zero pcRoot) zero) pcRoot := eq_refl pcRoot
+
+theorem pgFrom (base reject : Nat) (P : KhPred) (s t : ProgState) (x : N)
+    (mem : khRam s t) (r : Eq N (prRead t zero) x) (h : P base t) (i : Nat)
+    (scan : pgSeek base reject P i) (within : Lt (add (val x) i) (val (pcEnd s)))
+    (diff : Not (pgSame s (pgAt i x))) : PgReject P reject :=
+  let here := @eq_symm N (prRead t zero) x r (fun (a : N) => Lt (add (val a) i) (val (pcEnd s))) within;
+  let before := @eq_symm N (pcEnd t) (pcEnd s) (pgEnd s t mem)
+    (fun (a : N) => Lt (add (val (prRead t zero)) i) (val a)) here;
+  fun (Z : Prop) (bad : forall (v : ProgState), P reject v -> Z) =>
+    scan t h before Z bad (fun (same : pgSame t (pgAt i (prRead t zero))) =>
+      diff (pgSaved s t mem (pgAt i x) (r (fun (a : N) => pgSame t (pgAt i a)) same)) Z)
+
+theorem pgReplay (origin reject : Nat) (guard tail : Program)
+    (check : pgContract guard (succ origin) reject) (advance : pcContract tail (succ origin)) :
+    PgReplay pgInit guard tail origin reject :=
+  fun (s : ProgState) (P : KhPred) (init : khClosed pgInit origin P) (g : khClosed guard (succ origin) P)
+      (c : khClosed tail (add (succ origin) kh9) P) (start : P origin s) (i : Nat) =>
+    pgFrom (succ origin) reject P s (prSet s zero pcRoot) pcRoot
+      (fun (a : N) => @eq_refl N (prMem s a)) (pgFirst s) (init zero s decide start) i
+      (pgScan guard tail (succ origin) reject P check advance g c i)
