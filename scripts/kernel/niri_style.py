@@ -35,12 +35,18 @@ binds {
     Alt+Shift+F { fullscreen-window; }
     Alt+Space { toggle-overview; }
     Alt+Return { spawn "/open-foot" "/usr/bin/bash" "/terminal"; }
+    Alt+J { spawn "/open-foot" "jcode"; }
     Alt+B { spawn "form-help"; }
     Alt+Q { close-window; }
 }
 '''
 
 FOOT = '''#!/usr/bin/bash
+if [[ ${1-} == jcode ]]; then
+    cd "$HOME" || exit 1
+    export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8
+    set -- --title=Jcode --app-id=jcode /usr/bin/jcode --no-update --no-selfdev
+fi
 LC_ALL=C.UTF-8 XCOMPOSEFILE=/empty TMPDIR=/tmp exec foot -c /foot.ini "$@"
 '''
 
@@ -77,12 +83,12 @@ STYLE = '''
     box-shadow: none;
 }
 window#waybar { background: #000000; color: #888888; }
-#clock, #custom-workspaces, #custom-storage, #custom-terminal, #custom-help { padding: 0 9px; }
+#clock, #custom-workspaces, #custom-storage, #custom-terminal, #custom-jcode, #custom-help { padding: 0 9px; }
 #taskbar button { background: transparent; color: #888888; padding: 0 14px; }
 #taskbar button.active { color: #89dceb; box-shadow: inset 0 -1px #89dceb; }
 #custom-storage { color: #f9e2af; }
-#custom-terminal, #custom-help { color: #a6e3a1; }
-#taskbar button:hover, #custom-workspaces:hover, #custom-terminal:hover, #custom-help:hover {
+#custom-terminal, #custom-jcode, #custom-help { color: #a6e3a1; }
+#taskbar button:hover, #custom-workspaces:hover, #custom-terminal:hover, #custom-jcode:hover, #custom-help:hover {
     color: #cdd6f4;
     background: #24242e;
 }
@@ -96,7 +102,7 @@ def stage(root, persistent):
         'layer': 'top', 'position': 'top', 'height': 20, 'fixed-center': True,
         'modules-left': ['clock', 'custom/workspaces'],
         'modules-center': ['wlr/taskbar'],
-        'modules-right': ['custom/storage', 'custom/terminal', 'custom/help'],
+        'modules-right': ['custom/storage', 'custom/terminal', 'custom/jcode', 'custom/help'],
         'clock': {'format': '{:%a %d %b  %H:%M} UTC', 'tooltip': False},
         'custom/workspaces': {
             'exec': '/feed', 'return-type': 'json', 'format': '{}',
@@ -110,9 +116,11 @@ def stage(root, persistent):
         },
         'custom/storage': {'format': 'offline  /persist' if persistent else 'offline  temporary'},
         'custom/terminal': {'format': '+ Foot', 'on-click': '/open-foot /usr/bin/bash /terminal'},
+        'custom/jcode': {'format': 'Jcode', 'on-click': '/open-foot jcode'},
         'custom/help': {'format': 'Help', 'on-click': 'form-help'},
     }
     (root / 'bar.json').write_text(json.dumps(config))
     (root / 'bar.css').write_text(STYLE)
     (root / 'open-foot').write_text(FOOT)
+    (root / 'open-foot').chmod(0o755)
     (root / 'foot.ini').write_text(FOOT_INI)

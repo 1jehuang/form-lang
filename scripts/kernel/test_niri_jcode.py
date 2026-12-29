@@ -19,7 +19,7 @@ US = {c: start + i for start, row in ((10, '1234567890-='), (24, 'qwertyuiop[]')
                                      (38, "asdfghjkl;'"), (52, 'zxcvbnm,./'),
                                      (51, '\\'), (65, ' ')) for i, c in enumerate(row)}
 SHIFT = dict(zip('!@#$%^&*()_+{}:"<>?|', "1234567890-=[];',./\\", strict=True))
-TAB, RETURN, LSHIFT, LEFT, RIGHT = 23, 36, 50, 113, 114
+TAB, RETURN, LSHIFT, ALT, LEFT, RIGHT = 23, 36, 50, 64, 113, 114
 ATLAS = string.ascii_letters + string.digits + '/='
 COMMAND = '/usr/bin/jcode --no-update --no-selfdev --onboarding-sim'
 # The dedicated welcome layout hides the transient status notice. Check the
@@ -70,7 +70,7 @@ def decoder(screen):
     return lambda shot: '\n'.join(''.join(map(match, row)) for row in lines(shot))
 
 
-def exercise(desktop):
+def exercise(desktop, launcher):
     def pump():
         result = desktop.pump()
         if result is not None:
@@ -124,6 +124,28 @@ def exercise(desktop):
           '$JCODE_NO_TELEMETRY == 1 && $JCODE_NO_UPDATE == 1 ]] && '
           f"printf '{clear}{ATLAS}\\n\\e[1m{ATLAS}\\e[m\\n{marker(ready)}\\n'")
     decode = decoder(wait('disposable offline shell and glyphs', lambda s: visible(s, ready)))
+    if launcher:
+        # These launch the ordinary application, not the onboarding simulator.
+        # Do not type into its sign-in prompt. Only the compositor closes it.
+        if launcher == 'waybar':
+            # Center of Jcode, immediately left of Help on the fixed 20px bar.
+            for kind, button in ((3, 0), (4, 1), (5, 1)):
+                desktop.send(kind, button, live.WIDTH - 79, 10)
+        else:
+            key(ALT, US['j'])
+
+        def launched(shot):
+            right = decode(shot.crop((900, 0, live.WIDTH, live.HEIGHT)))
+            return (visible(shot, ready) and shot.getpixel((950, 19)) == cyan
+                    and 'Welcome to jcode' in right and all(s in right for s in CARDS[1]))
+
+        wait(launcher + ': ordinary Jcode tab', launched)
+        key(ALT, US['q'])
+        wait('original Foot focused', lambda s: visible(s, ready) and
+             s.getpixel((900, 19)) == s.getpixel((900, 300)) == cyan and
+             s.crop((920, 44, 1775, 1090)).getbbox() is None)
+        return
+
     # No script(1), replacement program, extra PTY, server fixture, or TUI log.
     # The status marker is printed only after the actual foreground app exits.
     shell(f"printf '{clear}'; {COMMAND}; printf '{marker(returned)} status=%d\\n' \"$?\"")
@@ -169,6 +191,8 @@ def exercise(desktop):
         key(LSHIFT, TAB)
         step(1)
 
+
+def shutdown(desktop):
     desktop.writer.close()  # Same clean desktop shutdown as LiveDesktop.test_input.
     deadline = time.monotonic() + 30
     while (result := desktop.pump()) is None:
@@ -180,13 +204,23 @@ def exercise(desktop):
 
 
 class JcodeDesktop(unittest.TestCase):
-    def test_navigation(self):
+    def run_guest(self, launcher=None):
         if 0 in (os.getuid(), os.geteuid()):
             self.fail('run as an ordinary user')
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             image = live.stage(Path(tmp).resolve())
             with live.launch(image) as desktop:
-                exercise(desktop)
+                exercise(desktop, launcher)
+                shutdown(desktop)
+
+    def test_shortcut(self):
+        self.run_guest('Alt+J')
+
+    def test_waybar(self):
+        self.run_guest('waybar')
+
+    def test_navigation(self):
+        self.run_guest()
 
 
 if __name__ == '__main__':

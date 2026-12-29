@@ -40,7 +40,7 @@ else
     printf 'Temporary home. Try nano hello.txt or form --check /double.form.\n'
 fi
 printf 'Git: local main, %s <%s>. Local HTML: lynx page.html.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
-printf '\033[92mAlt+\033[m Enter terminal   B help   1/2 workspace   F maximize   R resize   Space overview\n'
+printf '\033[92mAlt+\033[m Enter terminal   J Jcode   B help   1/2 workspace   F maximize   R resize   Space overview\n'
 printf 'Type exit 0 in the first shell to end the session.\n\n'
 exec /usr/bin/bash --noprofile --norc -i
 '''

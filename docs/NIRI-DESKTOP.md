@@ -27,12 +27,14 @@ on the left. Click that indicator for Niri's overview or scroll on it to
 switch workspaces. The centered tabs come from live Wayland windows via
 `wlr/taskbar`, not a list of launchers. Click a tab to focus its window or
 right-click to toggle maximization.
-The right side identifies the offline storage mode and has **+ Foot** and
-**Help** launchers. The storage label does not indicate whether edits are saved.
+The right side identifies the offline storage mode and has **+ Foot**,
+**Jcode** and **Help** launchers. The storage label does not indicate
+whether edits are saved.
 
 | Guest keys | Action |
 | --- | --- |
 | Alt+Enter | Open another Foot terminal |
+| Alt+J | Open the installed Jcode TUI in its own Foot window and Waybar tab |
 | Alt+1, Alt+2 | Switch Niri workspaces |
 | Alt+Shift+1, Alt+Shift+2 | Move the focused window to that workspace |
 | Alt+Left, Alt+Right | Focus the adjacent column |
@@ -60,9 +62,14 @@ Press **Enter** to follow the link, **Left** to go back and **Q**, **Y**
 to quit. Edit `notes.html` with Nano and run `lynx -dump notes.html` to
 check the text. Running `lynx` with no arguments opens the bundled help.
 There is no access to the external web or a host browser profile.
-The bundled Jcode CLI supports local commands such as `jcode --version` and
-`jcode memory stats`. To try the packaged interactive TUI in a disposable
-guest, run `jcode --no-update --no-selfdev --onboarding-sim` in Foot.
+**Alt+J** and the **Jcode** button start ordinary Jcode, not a demo. It opens
+in the guest's temporary home. Updates and telemetry are disabled. The
+first-run welcome screen is expected. Use **Alt+Q** to close that window
+without attempting sign-in. Local commands such as `jcode --version` and
+`jcode memory stats` also work from the shell.
+
+To rehearse navigation without a login, separately run
+`jcode --no-update --no-selfdev --onboarding-sim` in Foot.
 Use **Tab** and **Shift+Tab** to move between the synthetic welcome cards.
 On the summary card the arrow keys move the highlight, not the page.
 This tests terminal interaction, not a model turn or a real sign-in.
@@ -221,11 +228,14 @@ paths, malformed and short input, invalid strip bounds and excess decompressed
 output. The second suite retains native/KVM screenshot parity and its negative
 controls.
 
-The Jcode test uses a new temporary home, no persistent volume and no network
-grant. It calibrates text recognition with normal and bold glyphs in that
-same Foot, then decodes the welcome, three-provider summary and selection
-cards from guest pixels. Nine screen checks require both directions of travel
-and both arrow reversals. The test never accepts a login or import. Closing
+The Jcode tests use a new temporary home per boot, no persistent volume and
+no network grant. They calibrate text recognition with normal and bold
+glyphs in the original Foot. Two separate boots check the shortcut and
+Waybar click, the ordinary Jcode welcome screen in the right-hand tile,
+its active tab and the return to the original terminal after **Alt+Q**.
+A third boot decodes the simulator's welcome, three-provider summary and
+selection cards from guest pixels. Nine screen checks require both directions
+of travel and both arrow reversals. No test accepts a login or import. Closing
 the input pipe must shut down the desktop cleanly. The PTY test separately
 checks edge-triggered readiness on Linux, Form KVM and Form TCG. These are
 observations about this setup, not machine-checked isolation or timing proofs.
