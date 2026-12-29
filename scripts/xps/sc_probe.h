@@ -49,8 +49,8 @@ static int scProbeReplay(uint8_t *a, uint64_t epoch, uint64_t dma, unsigned faul
         if (scProbe(p,epoch+1,phase,ready,gp,sample) ||
             scProbe(p,epoch,phase==11 ? 12 : 11,ready,gp,sample) ||
             memcmp(before,a+0xd000,sizeof before)) return __LINE__;
-        uint64_t n=scProbe(p,epoch,phase,rights,status,sample);
         if (fault && (phase==12 || fault<=4)) {
+            uint64_t n=scProbe(p,epoch,phase,rights,status,sample);
             /* Active refusals halt without retiring HCMD or publishing NVM. */
             static const uint32_t blank[64]={0};
             if (n || a[0xd000] || scProbe(p,epoch,phase,ready,gp,sample) ||
@@ -63,17 +63,17 @@ static int scProbeReplay(uint8_t *a, uint64_t epoch, uint64_t dma, unsigned faul
                 a[0xdc10] || a[0xd810]) return __LINE__;
             return 0;
         }
+        int err=scBatch(a,epoch,phase+1,dma,phase==11 ? 1 : 0x100);
+        if (err) return 300+err;
         if (phase==11) {
-            if (n!=1 || a[0xd000]!=12 || memcmp(a+0xd038,issued,sizeof issued) ||
+            if (a[0xd000]!=12 || memcmp(a+0xd038,issued,sizeof issued) ||
                 memcmp(a+0xd100,armed,sizeof armed) || memcmp(a+0xb080,cmd,sizeof cmd) ||
                 memcmp(a+0x3200,tfd,sizeof tfd)) return __LINE__;
-        } else if (n!=0x100 || a[0xd000]!=13 || memcmp(a+0xd038,&retired,8) ||
+        } else if (a[0xd000]!=13 || memcmp(a+0xd038,&retired,8) ||
                    memcmp(a+0xd088,published,sizeof published) ||
                    memcmp(a+0xd100,rearm,sizeof rearm) || memcmp(a+0x39000,queue,sizeof queue) ||
                    memcmp(a+0x10450,refill,sizeof refill) || memcmp(a+0xd400,result,sizeof result))
             return __LINE__;
-        int err=scBatch(a,epoch,phase+1,dma);
-        if (err) return 300+err;
     }
     if (scProbe(p,epoch,12,ready,gp,(uintptr_t)rx) || scProbe(p,epoch,13,ready,gp,0) ||
         scHalt(p+0xd000,epoch+1) || a[0xd000]!=13) return __LINE__;

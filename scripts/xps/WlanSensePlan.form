@@ -1,0 +1,632 @@
+import XpsWords
+
+def Plan_scSenseLine (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V) : R :=
+  let none := ret (lit 0x10);
+  let q0 := ret (lit 0x0);
+  let late := eq step (lit 0x9) none (eq step (lit 0xc) none q0);
+  let rx := lt step (lit 0x6) none late;
+  lt (lit 0xd) step (ret (lit 0x11)) (eq step (lit 0x3) (ret (lit 0xf)) rx)
+
+def Plan_scSenseTake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready bar source : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let route := fun (gp : V) =>
+    let feed := todeliver a epoch step ready gp;
+    let quiet := eq step z (feed (lit 0x10)) (feed z);
+    eq source (lit 0x10) quiet (toirq a epoch step ready bar source gp);
+  read32 bar (lit 0x24) (fun (gp : V) =>
+    let valid := route gp;
+    let early := eq (band gp (lit 0x80)) z valid bad;
+    eq (band gp (lit 0xbb300040)) (lit 0x8300040) (lt (lit 0x2) step valid early) bad)
+
+def Plan_scSenseTake_irq (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready bar source gp : V) : R :=
+  let p := plus a (lit 0xdd00);
+  let feed := todeliver a epoch step ready gp p;
+  read32 bar (lit 0x2800) (fun (fh : V) => read32 bar (lit 0x2808) (fun (hw : V) =>
+    write64 p (lit 0x0) source (write64 p (lit 0x8) fh (write64 p (lit 0x10) hw feed))))
+
+def Plan_scSenseTake_deliver (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready gp arg : V) : R :=
+  let nvm := probe a epoch (sat step (lit 0x1)) ready gp arg (fun (v : V) => ret v);
+  let boot := dispatch a epoch step ready gp arg (fun (v : V) => ret v);
+  lt (lit 0xb) step nvm boot
+
+def Plan_scService (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch step grant bar source : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let run := tolease a (plus a (lit 0xd000)) epoch step grant bar source;
+  let active := eq epoch z no (lt (lit 0xd) step no run);
+  let ranges := apart a (lit 0x300000) bar (lit 0x4000) (fun (v : V) => eq v (lit 0x1) active no);
+  let aligned := eq (band (bor a bar) (lit 0xfff)) z ranges no;
+  let csr := lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no aligned);
+  lt a (lit 0x1000) no (lt (lit 0x7fffffd00000) a no csr)
+
+def Plan_scService_lease (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step grant bar source : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let fault := write64 s (lit 0xf00) (lit 0xf) (write64 s z z no);
+  let run := topermit a s epoch step grant bar source;
+  let check := fun (phase bound count : V) =>
+    let nvm := eq count (lit 0xc) (eq phase (sat step (lit 0x1)) run fault) fault;
+    let progress := lt (lit 0xb) step nvm (eq count step run fault);
+    let live := read64 s (lit 0x108) (fun (v : V) => eq v epoch progress fault);
+    let init := eq count z (eq phase (lit 0x1) run fault) fault;
+    eq step z (eq bound z init fault) (eq bound bar live fault);
+  let cursor := fun (phase : V) => read64 s (lit 0xf08) (fun (bound : V) =>
+    read64 s (lit 0x88) (check phase bound));
+  let mapped := fun (phase : V) => read64 s (lit 0x80) (fun (v : V) => eq v z fault (cursor phase));
+  let live := read64 s z (fun (phase : V) => eq phase z no (mapped phase));
+  let turn := read64 s (lit 0xf00) (fun (n : V) => eq n step live no);
+  read64 s (lit 0x8) (fun (v : V) => eq v epoch turn no)
+
+def Plan_scService_permit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step grant bar source : V) : R :=
+  let z := lit 0x0;
+  let fault := write64 s (lit 0xf00) (lit 0xf) (write64 s z z (ret z));
+  let allow := fun (word ready : W64) => eq grant (lit word) (line step (fun (n : V) =>
+    eq source n (toservice a s epoch step (lit ready) bar source) fault)) fault;
+  lt step (lit 0x9) (allow 0x21f1f 0x1f1f) (allow 0x31f1f 0x11f1f)
+
+def Plan_scService_service (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step ready bar source : V) : R :=
+  let z := lit 0x0;
+  let fault := write64 s (lit 0xf00) (lit 0xf) (write64 s z z (ret z));
+  let issue := fun (result : V) => port a epoch step (lit 0x1f) bar (lit 0x4000)
+    (fun (ok : V) => eq ok (lit 0x1) (ret result) fault);
+  take a epoch step ready bar source (fun (result : V) => eq result z fault (issue result))
+
+# Only the ALIVE transition can use vector 15. No notification has its own tag.
+def ScSenseRoutes : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V)
+    (fresh alive idle rx : Prop) (P : R -> Prop),
+    (forall (yes : R), (fresh -> P yes) -> P (ret (lit 0x11)) ->
+        P (lt (lit 0xd) step (ret (lit 0x11)) yes)) ->
+    (forall (yes next : R), (alive -> P yes) -> P next -> P (eq step (lit 0x3) yes next)) ->
+    (forall (none packet : R), (idle -> P none) -> (rx -> P packet) ->
+        P (lt step (lit 0x6) none (eq step (lit 0x9) none (eq step (lit 0xc) none packet)))) ->
+    (P (ret (lit 0x11))) ->
+    (fresh -> alive -> P (ret (lit 0xf))) ->
+    (fresh -> idle -> P (ret (lit 0x10))) ->
+    (fresh -> rx -> P (ret (lit 0x0))) ->
+    P (Plan_scSenseLine V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 step)
+
+theorem scSenseRoutes : ScSenseRoutes :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V)
+    (fresh alive idle rx : Prop) (P : R -> Prop)
+    (bound : forall (yes : R), (fresh -> P yes) -> P (ret (lit 0x11)) ->
+        P (lt (lit 0xd) step (ret (lit 0x11)) yes))
+    (line : forall (yes next : R), (alive -> P yes) -> P next -> P (eq step (lit 0x3) yes next))
+    (queue : forall (none packet : R), (idle -> P none) -> (rx -> P packet) ->
+        P (lt step (lit 0x6) none (eq step (lit 0x9) none (eq step (lit 0xc) none packet))))
+    (wrong : P (ret (lit 0x11)))
+    (nonrx : fresh -> alive -> P (ret (lit 0xf)))
+    (silent : fresh -> idle -> P (ret (lit 0x10)))
+    (q0 : fresh -> rx -> P (ret (lit 0x0))) =>
+    let quiet := ret (lit 0x10);
+    let irq := ret (lit 0xf);
+    let packet := ret (lit 0x0);
+    let event := lt step (lit 0x6) quiet (eq step (lit 0x9) quiet (eq step (lit 0xc) quiet packet));
+    bound (eq step (lit 0x3) irq event) (fun (b : fresh) =>
+      line irq event (nonrx b) (queue quiet packet (silent b) (q0 b))) wrong
+
+# Read GP once. Require the held BZ bit and reject ROM_START only before issue.
+def ScSenseGp : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready bar source : V)
+    (live : V -> Prop) (quiet irq : Prop) (P : R -> Prop),
+    (forall (k : V -> R) (no : R), (forall (v : V), live v -> P (k v)) -> P no ->
+        P (read32 bar (lit 0x24) (fun (v : V) => eq (band v (lit 0xbb300040)) (lit 0x8300040)
+          (lt (lit 0x2) step (k v) (eq (band v (lit 0x80)) (lit 0x0) (k v) no)) no))) ->
+    (forall (boot cmd take : R), (quiet -> P boot) -> (quiet -> P cmd) -> (irq -> P take) ->
+        P (eq source (lit 0x10) (eq step (lit 0x0) boot cmd) take)) ->
+    (forall (gp : V), live gp -> quiet -> P (todeliver a epoch step ready gp (lit 0x10))) ->
+    (forall (gp : V), live gp -> quiet -> P (todeliver a epoch step ready gp (lit 0x0))) ->
+    (forall (gp : V), live gp -> irq -> P (toirq a epoch step ready bar source gp)) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scSenseTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    dispatch probe toirq todeliver a epoch step ready bar source)
+
+theorem scSenseGp : ScSenseGp :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready bar source : V)
+    (live : V -> Prop) (quiet irq : Prop) (P : R -> Prop)
+    (read : forall (k : V -> R) (no : R), (forall (v : V), live v -> P (k v)) -> P no ->
+        P (read32 bar (lit 0x24) (fun (v : V) => eq (band v (lit 0xbb300040)) (lit 0x8300040)
+          (lt (lit 0x2) step (k v) (eq (band v (lit 0x80)) (lit 0x0) (k v) no)) no)))
+    (route : forall (boot cmd take : R), (quiet -> P boot) -> (quiet -> P cmd) -> (irq -> P take) ->
+        P (eq source (lit 0x10) (eq step (lit 0x0) boot cmd) take))
+    (open : forall (gp : V), live gp -> quiet -> P (todeliver a epoch step ready gp (lit 0x10)))
+    (command : forall (gp : V), live gp -> quiet -> P (todeliver a epoch step ready gp (lit 0x0)))
+    (capture : forall (gp : V), live gp -> irq -> P (toirq a epoch step ready bar source gp))
+    (refuse : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let none := lit 0x10;
+    let start := fun (v : V) => todeliver a epoch step ready v none;
+    let cmd := fun (v : V) => todeliver a epoch step ready v z;
+    let next := fun (v : V) => toirq a epoch step ready bar source v;
+    let handle := fun (v : V) => eq source none (eq step z (start v) (cmd v)) (next v);
+    read handle (ret z) (fun (v : V) (ok : live v) =>
+      route (start v) (cmd v) (next v) (open v ok) (command v ok) (capture v ok)) refuse
+
+# Capture raw FH then HW. Publish vector, FH and HW before passing their private address.
+def ScSenseSnapshot : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready bar source gp : V)
+    (observed : V -> V -> Prop) (haveVector haveFh haveBoth : R -> Prop) (P : R -> Prop),
+    (forall (k : V -> V -> R), (forall (fh hw : V), observed fh hw -> P (k fh hw)) ->
+        P (read32 bar (lit 0x2800) (fun (f : V) => read32 bar (lit 0x2808) (k f)))) ->
+    (forall (k : R), haveVector k -> P (write64 (plus a (lit 0xdd00)) (lit 0x0) source k)) ->
+    (forall (fh hw : V) (k : R), observed fh hw -> haveFh k ->
+        haveVector (write64 (plus a (lit 0xdd00)) (lit 0x8) fh k)) ->
+    (forall (fh hw : V) (k : R), observed fh hw -> haveBoth k ->
+        haveFh (write64 (plus a (lit 0xdd00)) (lit 0x10) hw k)) ->
+    (haveBoth (todeliver a epoch step ready gp (plus a (lit 0xdd00)))) ->
+    P (Plan_scSenseTake_irq V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    dispatch probe toirq todeliver a epoch step ready bar source gp)
+
+theorem scSenseSnapshot : ScSenseSnapshot :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready bar source gp : V)
+    (observed : V -> V -> Prop) (haveVector haveFh haveBoth : R -> Prop) (P : R -> Prop)
+    (raw : forall (k : V -> V -> R), (forall (fh hw : V), observed fh hw -> P (k fh hw)) ->
+        P (read32 bar (lit 0x2800) (fun (f : V) => read32 bar (lit 0x2808) (k f))))
+    (vector : forall (k : R), haveVector k -> P (write64 (plus a (lit 0xdd00)) (lit 0x0) source k))
+    (flow : forall (fh hw : V) (k : R), observed fh hw -> haveFh k ->
+        haveVector (write64 (plus a (lit 0xdd00)) (lit 0x8) fh k))
+    (hardware : forall (fh hw : V) (k : R), observed fh hw -> haveBoth k ->
+        haveFh (write64 (plus a (lit 0xdd00)) (lit 0x10) hw k))
+    (send : haveBoth (todeliver a epoch step ready gp (plus a (lit 0xdd00)))) =>
+    let p := plus a (lit 0xdd00);
+    let next := todeliver a epoch step ready gp p;
+    let last := fun (h : V) => write64 p (lit 0x10) h next;
+    let pair := fun (f h : V) => write64 p (lit 0x8) f (last h);
+    raw (fun (f h : V) => write64 p (lit 0x0) source (pair f h))
+      (fun (f h : V) (seen : observed f h) =>
+        vector (pair f h) (flow f h (last h) seen (hardware f h next seen send)))
+
+# Preserve the GP and argument exactly. Only the two NVM steps adjust the serial.
+def ScSenseFeed : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready gp arg : V)
+    (startup nvm : Prop) (P : R -> Prop),
+    (forall (yes no : R), (nvm -> P yes) -> (startup -> P no) -> P (lt (lit 0xb) step yes no)) ->
+    (nvm -> P (probe a epoch (sat step (lit 0x1)) ready gp arg (fun (v : V) => ret v))) ->
+    (startup -> P (dispatch a epoch step ready gp arg (fun (v : V) => ret v))) ->
+    P (Plan_scSenseTake_deliver V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    dispatch probe toirq todeliver a epoch step ready gp arg)
+
+theorem scSenseFeed : ScSenseFeed :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dispatch : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (probe : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> V -> V -> V -> V -> R)
+    (todeliver : V -> V -> V -> V -> V -> V -> R)
+    (a epoch step ready gp arg : V)
+    (startup nvm : Prop) (P : R -> Prop)
+    (select : forall (yes no : R), (nvm -> P yes) -> (startup -> P no) -> P (lt (lit 0xb) step yes no))
+    (post : nvm -> P (probe a epoch (sat step (lit 0x1)) ready gp arg (fun (v : V) => ret v)))
+    (dispatching : startup -> P (dispatch a epoch step ready gp arg (fun (v : V) => ret v))) =>
+    select (probe a epoch (sat step (lit 0x1)) ready gp arg (fun (v : V) => ret v))
+      (dispatch a epoch step ready gp arg (fun (v : V) => ret v)) post dispatching
+
+# Check both full spans before accessing even private state.
+def ScSenseWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch step grant bar source : V)
+    (arena aperture aligned disjoint fresh : Prop) (P : R -> Prop),
+    (forall (yes no : R), (arena -> P yes) -> P no ->
+        P (lt a (lit 0x1000) no (lt (lit 0x7fffffd00000) a no yes))) ->
+    (forall (yes no : R), (aperture -> P yes) -> P no ->
+        P (lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no yes))) ->
+    (forall (yes no : R), (aligned -> P yes) -> P no ->
+        P (eq (band (bor a bar) (lit 0xfff)) (lit 0x0) yes no)) ->
+    (forall (yes no : R), (disjoint -> P yes) -> P no ->
+        P (apart a (lit 0x300000) bar (lit 0x4000) (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (forall (yes no : R), (fresh -> P yes) -> P no ->
+        P (eq epoch (lit 0x0) no (lt (lit 0xd) step no yes))) ->
+    (P (ret (lit 0x0))) ->
+    (arena -> aperture -> aligned -> disjoint -> fresh ->
+        P (tolease a (plus a (lit 0xd000)) epoch step grant bar source)) ->
+    P (Plan_scService V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart port line take tolease topermit toservice a epoch step grant bar source)
+
+theorem scSenseWindow : ScSenseWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch step grant bar source : V)
+    (arena aperture aligned disjoint fresh : Prop) (P : R -> Prop)
+    (memory : forall (yes no : R), (arena -> P yes) -> P no ->
+        P (lt a (lit 0x1000) no (lt (lit 0x7fffffd00000) a no yes)))
+    (window : forall (yes no : R), (aperture -> P yes) -> P no ->
+        P (lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no yes)))
+    (pages : forall (yes no : R), (aligned -> P yes) -> P no ->
+        P (eq (band (bor a bar) (lit 0xfff)) (lit 0x0) yes no))
+    (split : forall (yes no : R), (disjoint -> P yes) -> P no ->
+        P (apart a (lit 0x300000) bar (lit 0x4000) (fun (v : V) => eq v (lit 0x1) yes no)))
+    (current : forall (yes no : R), (fresh -> P yes) -> P no ->
+        P (eq epoch (lit 0x0) no (lt (lit 0xd) step no yes)))
+    (refuse : P (ret (lit 0x0)))
+    (proceed : arena -> aperture -> aligned -> disjoint -> fresh ->
+        P (tolease a (plus a (lit 0xd000)) epoch step grant bar source)) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let check := tolease a (plus a (lit 0xd000)) epoch step grant bar source;
+    let serial := eq epoch z no (lt (lit 0xd) step no check);
+    let apartOk := apart a (lit 0x300000) bar (lit 0x4000) (fun (v : V) => eq v (lit 0x1) serial no);
+    let page := eq (band (bor a bar) (lit 0xfff)) z apartOk no;
+    let bounds := lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no page);
+    memory bounds no (fun (m : arena) =>
+      window page no (fun (w : aperture) =>
+        pages apartOk no (fun (p : aligned) =>
+          split serial no (fun (d : disjoint) => current check no (proceed m w p d) refuse)
+            refuse) refuse) refuse) refuse
+
+# Reattest the ordered access bit and match the IRQ class before any sample.
+def ScSensePermit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step grant bar source : V)
+    (matches start late : Prop) (P : R -> Prop),
+    (forall (onBoot onPhy no : R), (start -> P onBoot) -> (late -> P onPhy) -> P no ->
+        P (lt step (lit 0x9) (eq grant (lit 0x21f1f) onBoot no)
+          (eq grant (lit 0x31f1f) onPhy no))) ->
+    (forall (yes no : R), (matches -> P yes) -> P no ->
+        P (line step (fun (v : V) => eq source v yes no))) ->
+    (start -> matches -> P (toservice a s epoch step (lit 0x1f1f) bar source)) ->
+    (late -> matches -> P (toservice a s epoch step (lit 0x11f1f) bar source)) ->
+    (P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) ->
+    P (Plan_scService_permit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart port line take tolease topermit toservice a s epoch step grant bar source)
+
+theorem scSensePermit : ScSensePermit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step grant bar source : V)
+    (matches start late : Prop) (P : R -> Prop)
+    (tier : forall (onBoot onPhy no : R), (start -> P onBoot) -> (late -> P onPhy) -> P no ->
+        P (lt step (lit 0x9) (eq grant (lit 0x21f1f) onBoot no)
+          (eq grant (lit 0x31f1f) onPhy no)))
+    (vector : forall (yes no : R), (matches -> P yes) -> P no ->
+        P (line step (fun (v : V) => eq source v yes no)))
+    (boot : start -> matches -> P (toservice a s epoch step (lit 0x1f1f) bar source))
+    (phy : late -> matches -> P (toservice a s epoch step (lit 0x11f1f) bar source))
+    (quarantine : P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) =>
+    let z := lit 0x0;
+    let no := write64 s (lit 0xf00) (lit 0xf) (write64 s z z (ret z));
+    let access := fun (r : V) => toservice a s epoch step r bar source;
+    let select := fun (k : R) => line step (fun (v : V) => eq source v k no);
+    let first := access (lit 0x1f1f);
+    let last := access (lit 0x11f1f);
+    tier (select first) (select last) no
+      (fun (g : start) => vector first no (boot g) quarantine)
+      (fun (g : late) => vector last no (phy g) quarantine) quarantine
+
+# Only successful staging and issuance on the same aperture can return a nonzero count.
+def ScSenseIssue : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step ready bar source : V)
+    (staged : V -> Prop) (issued : Prop) (P : R -> Prop),
+    (forall (k : V -> R) (no : R), (forall (x : V), staged x -> P (k x)) -> P no ->
+        P (take a epoch step ready bar source (fun (v : V) => eq v (lit 0x0) no (k v)))) ->
+    (forall (yes no : R), (issued -> P yes) -> P no ->
+        P (port a epoch step (lit 0x1f) bar (lit 0x4000) (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (forall (x : V), staged x -> issued -> P (ret x)) ->
+    (P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) ->
+    P (Plan_scService_service V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart port line take tolease topermit toservice a s epoch step ready bar source)
+
+theorem scSenseIssue : ScSenseIssue :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step ready bar source : V)
+    (staged : V -> Prop) (issued : Prop) (P : R -> Prop)
+    (input : forall (k : V -> R) (no : R), (forall (x : V), staged x -> P (k x)) -> P no ->
+        P (take a epoch step ready bar source (fun (v : V) => eq v (lit 0x0) no (k v))))
+    (output : forall (yes no : R), (issued -> P yes) -> P no ->
+        P (port a epoch step (lit 0x1f) bar (lit 0x4000) (fun (v : V) => eq v (lit 0x1) yes no)))
+    (publish : forall (x : V), staged x -> issued -> P (ret x))
+    (quarantine : P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) =>
+    let z := lit 0x0;
+    let no := write64 s (lit 0xf00) (lit 0xf) (write64 s z z (ret z));
+    let run := fun (x : V) => port a epoch step (lit 0x1f) bar (lit 0x4000)
+      (fun (v : V) => eq v (lit 0x1) (ret x) no);
+    input run no (fun (x : V) (ok : staged x) => output (ret x) no (publish x ok) quarantine) quarantine
+
+# Check both cursors, nonzero mapping and the IRQ epoch. Stale calls have no stores.
+def ScSenseLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step grant bar source : V)
+    (owner turn running mapped bound : Prop) (P : R -> Prop),
+    (forall (yes no : R), (owner -> P yes) -> P no ->
+        P (read64 s (lit 0x8) (fun (v : V) => eq v epoch yes no))) ->
+    (forall (yes no : R), (turn -> P yes) -> P no ->
+        P (read64 s (lit 0xf00) (fun (v : V) => eq v step yes no))) ->
+    (forall (k : V -> R) (no : R), (forall (phase : V), running -> P (k phase)) -> P no ->
+        P (read64 s (lit 0x0) (fun (phase : V) => eq phase (lit 0x0) no (k phase)))) ->
+    (forall (yes no : R), (mapped -> P yes) -> P no ->
+        P (read64 s (lit 0x80) (fun (v : V) => eq v (lit 0x0) no yes))) ->
+    (forall (k : V -> V -> R), (forall (p count : V), P (k p count)) ->
+        P (read64 s (lit 0xf08) (fun (p : V) => read64 s (lit 0x88) (k p)))) ->
+    (forall (p count phase : V) (yes retry no : R), (bound -> P yes) -> P retry -> P no ->
+        P (eq step (lit 0x0) (eq p (lit 0x0) (eq count (lit 0x0)
+          (eq phase (lit 0x1) yes no) no) no) retry)) ->
+    (forall (p count phase : V) (yes no : R), (bound -> P yes) -> P no ->
+        P (eq p bar (read64 s (lit 0x108) (fun (v : V) => eq v epoch
+          (lt (lit 0xb) step (eq count (lit 0xc) (eq phase (sat step (lit 0x1)) yes no) no)
+            (eq count step yes no)) no)) no)) ->
+    (P (ret (lit 0x0))) ->
+    (P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) ->
+    (owner -> turn -> running -> mapped -> bound ->
+        P (topermit a s epoch step grant bar source)) ->
+    P (Plan_scService_lease V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart port line take tolease topermit toservice a s epoch step grant bar source)
+
+theorem scSenseLease : ScSenseLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (port : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (line : V -> (V -> R) -> R)
+    (take : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tolease : V -> V -> V -> V -> V -> V -> V -> R)
+    (topermit : V -> V -> V -> V -> V -> V -> V -> R)
+    (toservice : V -> V -> V -> V -> V -> V -> V -> R)
+    (a s epoch step grant bar source : V)
+    (owner turn running mapped bound : Prop) (P : R -> Prop)
+    (owned : forall (yes no : R), (owner -> P yes) -> P no ->
+        P (read64 s (lit 0x8) (fun (v : V) => eq v epoch yes no)))
+    (current : forall (yes no : R), (turn -> P yes) -> P no ->
+        P (read64 s (lit 0xf00) (fun (v : V) => eq v step yes no)))
+    (live : forall (k : V -> R) (no : R), (forall (phase : V), running -> P (k phase)) -> P no ->
+        P (read64 s (lit 0x0) (fun (phase : V) => eq phase (lit 0x0) no (k phase))))
+    (memory : forall (yes no : R), (mapped -> P yes) -> P no ->
+        P (read64 s (lit 0x80) (fun (v : V) => eq v (lit 0x0) no yes)))
+    (read : forall (k : V -> V -> R), (forall (p count : V), P (k p count)) ->
+        P (read64 s (lit 0xf08) (fun (p : V) => read64 s (lit 0x88) (k p))))
+    (start : forall (p count phase : V) (yes retry no : R), (bound -> P yes) -> P retry -> P no ->
+        P (eq step (lit 0x0) (eq p (lit 0x0) (eq count (lit 0x0)
+          (eq phase (lit 0x1) yes no) no) no) retry))
+    (again : forall (p count phase : V) (yes no : R), (bound -> P yes) -> P no ->
+        P (eq p bar (read64 s (lit 0x108) (fun (v : V) => eq v epoch
+          (lt (lit 0xb) step (eq count (lit 0xc) (eq phase (sat step (lit 0x1)) yes no) no)
+            (eq count step yes no)) no)) no))
+    (stale : P (ret (lit 0x0)))
+    (quarantine : P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0)))))
+    (accept : owner -> turn -> running -> mapped -> bound ->
+        P (topermit a s epoch step grant bar source)) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let fail := write64 s (lit 0xf00) (lit 0xf) (write64 s z z no);
+    let yes := topermit a s epoch step grant bar source;
+    let nvm := fun (ph n : V) => eq n (lit 0xc) (eq ph (sat step (lit 0x1)) yes fail) fail;
+    let boot := fun (ph n : V) => lt (lit 0xb) step (nvm ph n) (eq n step yes fail);
+    let resume := fun (ph p n : V) => eq p bar
+      (read64 s (lit 0x108) (fun (v : V) => eq v epoch (boot ph n) fail)) fail;
+    let pair := fun (ph p n : V) => eq step z
+      (eq p z (eq n z (eq ph (lit 0x1) yes fail) fail) fail) (resume ph p n);
+    let cursor := fun (ph : V) => read64 s (lit 0xf08) (fun (p : V) => read64 s (lit 0x88) (pair ph p));
+    let grantOk := fun (ph : V) => read64 s (lit 0x80) (fun (v : V) => eq v z fail (cursor ph));
+    let phase := read64 s z (fun (ph : V) => eq ph z no (grantOk ph));
+    let next := read64 s (lit 0xf00) (fun (v : V) => eq v step phase no);
+    owned next no (fun (o : owner) => current phase no (fun (t : turn) =>
+      live grantOk no (fun (ph : V) (r : running) =>
+        memory (cursor ph) fail (fun (m : mapped) =>
+          let pass := accept o t r m;
+          read (pair ph) (fun (p n : V) =>
+            start p n ph yes (resume ph p n) fail pass (again p n ph yes fail pass quarantine) quarantine))
+          quarantine) stale) stale) stale

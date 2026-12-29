@@ -75,6 +75,7 @@ BAD = {
     'WlanAck': ('store32 bar 0 0x2800', 'store64 bar 0 0x2800', 'scAck_clear'),
     'WlanFlush': ('v = call scDrainStep a epoch 127 7 0xa07824 word', 'v = call scDrainStep a epoch 127 7 0xa07824 0', 'scFlushIssue_status'),
     'WlanOff': ('store32 bar value 0x24', 'store64 bar value 0x24', 'scOff_emit'),
+    'WlanSense': ('fh = load32 bar 0x2800', 'fh = load64 bar 0x2800', 'scSenseTake_irq'),
 }
 
 
@@ -533,6 +534,45 @@ class Devices(unittest.TestCase):
             ('WlanOff', 'scOffRead',
              ('v = call scStopStep a epoch rights 1 0x24 value', 'v = call scStopStep a epoch rights 1 0x24 0'),
              ('let get := read32 bar (lit 0x24) (fun (v : V) =>\n    step a epoch rights (lit 0x1) (lit 0x24) v', 'let get := read32 bar (lit 0x24) (fun (v : V) =>\n    step a epoch rights (lit 0x1) (lit 0x24) z')),
+            ('WlanSense', 'scSenseRoutes',
+             ('if step == 12 goto none', 'if step == 13 goto none'),
+             ('eq step (lit 0xc) none q0', 'eq step (lit 0xd) none q0')),
+            ('WlanSense', 'scSenseGp',
+             ('v = gp & 0xbb300040', 'v = gp & 0xbb100040'),
+             ('eq (band gp (lit 0xbb300040)) (lit 0x8300040) (lt', 'eq (band gp (lit 0xbb100040)) (lit 0x8300040) (lt')),
+            ('WlanSense', 'scSenseGp',
+             ('if 2 < step goto live', 'if 1 < step goto live'),
+             ('lt (lit 0x2) step valid early', 'lt (lit 0x1) step valid early')),
+            ('WlanSense', 'scSenseSnapshot',
+             ('hw = load32 bar 0x2808', 'hw = load32 bar 0x2800'),
+             ('read32 bar (lit 0x2808) (fun (hw : V)', 'read32 bar (lit 0x2800) (fun (hw : V)')),
+            ('WlanSense', 'scSenseSnapshot',
+             ('store64 arg fh 8', 'store64 arg hw 8'),
+             ('(lit 0x8) fh (write64 p (lit 0x10) hw feed)', '(lit 0x8) hw (write64 p (lit 0x10) hw feed)')),
+            ('WlanSense', 'scSenseFeed',
+             ('phase = step - 1', 'phase = step - 2'),
+             ('let nvm := probe a epoch (sat step (lit 0x1))', 'let nvm := probe a epoch (sat step (lit 0x2))')),
+            ('WlanSense', 'scSenseWindow',
+             ('v = call scDmaApart a 0x300000 bar 0x4000', 'v = call scDmaApart a 0x1000 bar 0x4000'),
+             ('let ranges := apart a (lit 0x300000)', 'let ranges := apart a (lit 0x1000)')),
+            ('WlanSense', 'scSenseLease',
+             ('if bound != bar goto fault', 'if bound == bar goto fault'),
+             ('(eq bound bar live fault)', '(eq bound bar fault live)')),
+            ('WlanSense', 'scSenseLease',
+             ('if count != 12 goto fault', 'if count != 11 goto fault'),
+             ('let nvm := eq count (lit 0xc)', 'let nvm := eq count (lit 0xb)')),
+            ('WlanSense', 'scSensePermit',
+             ('if grant != 0x31f1f goto fault', 'if grant != 0x11f1f goto fault'),
+             ('(allow 0x31f1f 0x11f1f)', '(allow 0x11f1f 0x11f1f)')),
+            ('WlanSense', 'scSensePermit',
+             ('if source != v goto fault', 'if source == v goto fault'),
+             ('eq source n (toservice a s epoch step (lit ready) bar source) fault', 'eq source n fault (toservice a s epoch step (lit ready) bar source)')),
+            ('WlanSense', 'scSenseIssue',
+             ('if result == 0 goto fault', 'if result != 0 goto fault'),
+             ('eq result z fault (issue result)', 'eq result z (issue result) fault')),
+            ('WlanSense', 'scSenseIssue',
+             ('v = call scPort a epoch step 31 bar 0x4000', 'v = call scPort a epoch step 15 bar 0x4000'),
+             ('let issue := fun (result : V) => port a epoch step (lit 0x1f)', 'let issue := fun (result : V) => port a epoch step (lit 0xf)')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -616,9 +656,11 @@ class Devices(unittest.TestCase):
 
     def test_linked_sc_port_latch(self):
         # scPort: never publish the normal terminal cursor after a fault.
-        latch = bytes.fromhex('48 c7 c1 0f 00 00 00 48 89 88 00 0f 00 00')
+        # Include the success return before this latch, distinguishing scService.
+        latch = bytes.fromhex('48 c7 c0 01 00 00 00 c9 c3 48 8b 45 c8 '
+                              '48 c7 c1 0f 00 00 00 48 89 88 00 0f 00 00')
         self.assertEqual(self.text.count(latch), 1)
-        self._reject_byte(self.text.index(latch) + 3, 5507)
+        self._reject_byte(self.text.index(latch) + 16, 5507)
 
     def test_linked_sc_reset(self):
         # scAck: redirect the shutdown request, keeping the doorbell word.
@@ -643,6 +685,24 @@ class Devices(unittest.TestCase):
         code = bytes.fromhex('48 8b 45 e0 48 8b 4d a8 89 48 24 48 8b 7d f8 48 8b 75 f0')
         self.assertEqual(self.text.count(code), 1)
         self._reject_byte(self.text.index(code) + 10, 5764)
+
+    def test_linked_sc_service_gp(self):
+        # scSenseTake: change the GP displacement only.
+        code = bytes.fromhex('4c 89 4d d0 48 8b 45 d8 8b 40 24 48 89 45 c8 48 8b 45 c8')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 10, 5793)
+
+    def test_linked_sc_service_irq(self):
+        # scSenseTake: redirect the second raw cause read.
+        code = bytes.fromhex('48 89 45 b0 48 8b 45 d8 8b 80 08 28 00 00 48 89 45 a8 48 8b 45 f8')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 10, 5805)
+
+    def test_linked_sc_service_grant(self):
+        # scService: change the late grant comparison, not the basic grant.
+        code = bytes.fromhex('48 39 c8 72 21 48 8b 45 e0 48 c7 c1 1f 1f 03 00 48 39 c8')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 13, 5858)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'

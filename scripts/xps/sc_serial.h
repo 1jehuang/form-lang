@@ -55,18 +55,19 @@ static int scSerial(uint8_t *a, uint64_t epoch, uint64_t dma, const void *sku,
         memcpy(before,a+0xd000,sizeof before);
         if (scDispatch(p,epoch+1,i,ready,gp,arg) || scDispatch(p,epoch,i+1,ready,gp,arg) ||
             memcmp(before,a+0xd000,sizeof before)) return __LINE__;
-        uint64_t n=scDispatch(p,epoch,i,ready,gp,arg);
         if (i==fail) {
+            /* Retain the controller-only bad record and rights cases. */
+            uint64_t n=scDispatch(p,epoch,i,ready,gp,arg);
             if (n || a[0xd000] || a[0xd088]!=i || scDispatch(p,epoch,i,ready,gp,arg))
                 return __LINE__;
             if ((fault==16 || fault==17) &&
                 (a[0x39018] || memcmp(a+0xd120,before+0x120,320))) return __LINE__;
             return 0;
         }
-        if (n!=counts[i] || a[0xd000]!=phases[i] || a[0xd100]!=irq[i] ||
-            a[0xd088]!=i+1 || scDispatch(p,epoch,i,ready,gp,arg)) return __LINE__;
-        int err=scBatch(a,epoch,i,dma);
+        int err=scBatch(a,epoch,i,dma,counts[i]);
         if (err) return 1000+100*i+err;
+        if (a[0xd000]!=phases[i] || a[0xd100]!=irq[i] ||
+            a[0xd088]!=i+1 || scDispatch(p,epoch,i,ready,gp,arg)) return __LINE__;
         uint8_t *d=a+0xd120, *s=a+0xd040;
         if (i==3 && memcmp(d,w1c,sizeof w1c)) return __LINE__;
         if (i==4 && memcmp(s,bell,sizeof bell)) return __LINE__;

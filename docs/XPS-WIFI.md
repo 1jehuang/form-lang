@@ -47,12 +47,15 @@ permissions, synchronization, isolation and actual deadlines independently.
 1. `scPrepare` validates the board and firmware layout. [WlanClock](../scripts/xps/WlanClock.form)
    executes outstanding power reads and writes. `scBind` requires the matching
    power and DMA inputs. The timing and mapping grants are external.
-2. [WlanDispatch](../scripts/xps/WlanDispatch.form) produces twelve batches.
-   [WlanProbe](../scripts/xps/WlanProbe.form) adds the NVM request and reply.
-   [WlanPort](../scripts/xps/WlanPort.form) consumes each fresh batch in order,
-   pins the 16 KiB aperture and advances a private cursor at `a+0xdf00`.
-   After an active issue failure the cursor is terminal. A zero return never
-   authorizes continuing with later records.
+2. [WlanSense](../scripts/xps/WlanSense.form) provides the `scService` entry
+   for steps 0 through 13. It reads GP at `0x24` on every step. On interrupt
+   steps it also reads the raw FH and HW dwords at `0x2800` and `0x2808`,
+   in that order. The caller provides the delivered vector, not the cause
+   words. [WlanDispatch](../scripts/xps/WlanDispatch.form) produces twelve
+   batches and [WlanProbe](../scripts/xps/WlanProbe.form) adds the NVM request
+   and reply. [WlanPort](../scripts/xps/WlanPort.form) issues each successful
+   batch on the same 16 KiB aperture, advancing the cursor at `a+0xdf00`.
+   An active fault halts the epoch. Never advance on zero.
 3. [WlanCsr](../scripts/xps/WlanCsr.form) uses byte IVARs and dword masks,
    split low/high dwords for the context and IML pointers, CSR_FUNC_SCRATCH,
    ROM start, W1C acknowledgments, rearming and doorbells. [WlanPrph](../scripts/xps/WlanPrph.form)
@@ -73,15 +76,33 @@ permissions, synchronization, isolation and actual deadlines independently.
    and posted-write completion are still external. Quarantine the arena on
    success **or** failure. Neither result permits DMA reuse.
 
+## Calling `scService`
+
+| Steps | Source argument | Expected event |
+| --- | --- | --- |
+| 0, 1, 2, 4, 5, 9, 12 | 16 | No IRQ, caller certifies the 16-vector layout |
+| 3 | 15 | Isolated ALIVE, raw FH = 0 and HW = 1 |
+| 6, 7, 8, 10, 11, 13 | 0 | Dedicated RXQ0, both causes quiet after auto-clear |
+
+Quiet causes alone do **not** establish an interrupt. The caller must
+certify delivery, exclusive access, absence of competing events and a
+coherent completion through rearm. The grant is `0x21f1f` through step 8
+and `0x31f1f` thereafter. Bit 17 requires the entire ordered transaction,
+including visibility of ordinary DMA-buffer stores before the UC doorbell
+without an intervening synchronization call. Do not use this entry if that
+precondition cannot be met. It does not provide a barrier or flush posted
+writes. The ROM start bit must be clear before launch, not afterward.
+
 ## What is checked
 
-The [normal build](../scripts/xps/platform_io.py) checks 166 flows, 177 cuts
-and 149 laws in 60 units and verifies the linked instructions. Both guest
+The [normal build](../scripts/xps/platform_io.py) checks 169 flows, 182 cuts
+and 157 laws in 61 units and verifies the linked instructions. Both guest
 callers require the exact checked code again in their final ELF. The tests
-challenge 60 repinned flows, 148 paired source/plan changes and twelve
+challenge 61 repinned flows, 161 paired source/plan changes and 15
 linked-byte changes. The expected named check must fail, not just a hash.
 
-The Linux and Form KVM observers matched all 61 rows. The [RAM oracle](../scripts/xps/sc_aperture.h)
+Linux, Form KVM and a Form EFI boot in TCG matched all 62 observer rows
+with the same program. The [RAM oracle](../scripts/xps/sc_aperture.h)
 compares the whole window and adjacent pages after every batch. It seeds
 repeated masks and rearm destinations with different bytes and inverts
 outputs before replaying an expired serial. These checks observe final

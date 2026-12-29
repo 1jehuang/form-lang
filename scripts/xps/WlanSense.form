@@ -1,0 +1,143 @@
+import WlanSensePlan
+system implements XpsIo
+# SC-A0/WH-B0 c107, dedicated Q0, unshared non-RX vector 15. Internal.
+# Linux v7.3.6 iwlwifi/pcie/gen1_2/rx.c and the WlanIrq subset. Return
+# the required vector, 16 for no notification, 17 for an invalid step.
+proc scSenseLine step
+if 13 < step goto bad
+if step == 3 goto alive
+if step < 6 goto none
+if step == 9 goto none
+if step == 12 goto none
+return 0
+alive:
+return 15
+none:
+return 16
+bad:
+return 17
+end
+
+# Internal. Read the same locked GP for all stages. Additionally require
+# BZ_MAC_ACCESS_REQ. The caller still maintains NIC access and attests
+# fresh vector delivery, register stability and DMA visibility. Read raw
+# FH then HW even on auto-cleared Q0. No prefilter or implicit W1C. The
+# only IRQ argument is a private u64[3] in the CPU-only control page.
+proc scSenseTake a epoch step ready bar source
+local gp v arg fh hw phase
+gp = load32 bar 0x24
+v = gp & 0xbb300040
+if v != 0x08300040 goto bad
+# Reject an already started ROM before launch only. Do not assume that
+# ROM_START self-clears on later interrupt or command steps.
+if 2 < step goto live
+v = gp & 128
+if v != 0 goto bad
+live:
+if source != 16 goto irq
+arg = 0
+if step != 0 goto deliver
+arg = 16
+goto deliver
+# cut irq a epoch step ready bar source gp
+irq:
+fh = load32 bar 0x2800
+hw = load32 bar 0x2808
+arg = a + 0xdd00
+store64 arg source
+store64 arg fh 8
+store64 arg hw 16
+# cut deliver a epoch step ready gp arg
+deliver:
+if 11 < step goto probe
+v = call scDispatch a epoch step ready gp arg
+return v
+probe:
+phase = step - 1
+v = call scProbe a epoch phase ready gp arg
+return v
+bad:
+return 0
+end
+
+# One fresh input -> staged lists -> ordered issue, no intermediate
+# escape to the caller. Only for the coherent XPS profile: in addition
+# to all WlanDispatch and WlanProbe ready bits, grant bit 17 certifies
+# every WlanPort/Prph condition, including a stable 16 KiB UC BAR, held
+# register lock, fresh source, and release ordering of ordinary writes
+# to coherent DMA memory before the UC doorbell. No competing CPU, DMA
+# alias of private memory, weakly ordered mapping or stale interrupt.
+# If the platform requires an intervening sync, this entry is not valid.
+# Do not interleave manual calls to the component machines. Source 16
+# means no IRQ and a certified 16-vector topology. Never infer delivery
+# or identity from a cause register. Submit steps 0..13 exactly once
+# after scBind. Nonzero returns the issued list counts, not completion.
+# Confirm posted writes, faults and deadlines externally before advancing.
+# On active refusal halt and quarantine. No register access on stale calls.
+proc scService a epoch step grant bar source
+local s v bound count phase ready result
+if a < 0x1000 goto stale
+if 0x7fffffd00000 < a goto stale
+if bar < 0x1000 goto stale
+if 0x7fffffffc000 < bar goto stale
+v = a | bar
+v = v & 4095
+if v != 0 goto stale
+v = call scDmaApart a 0x300000 bar 0x4000
+if v != 1 goto stale
+if epoch == 0 goto stale
+if 13 < step goto stale
+s = a + 0xd000
+# cut lease a s epoch step grant bar source
+lease:
+v = load64 s 8
+if v != epoch goto stale
+v = load64 s 0xf00
+if v != step goto stale
+phase = load64 s
+if phase == 0 goto stale
+v = load64 s 128
+if v == 0 goto fault
+bound = load64 s 0xf08
+count = load64 s 136
+if step == 0 goto first
+if bound != bar goto fault
+v = load64 s 0x108
+if v != epoch goto fault
+if 11 < step goto nvm
+if count != step goto fault
+goto permit
+first:
+if bound != 0 goto fault
+if count != 0 goto fault
+if phase != 1 goto fault
+goto permit
+nvm:
+if count != 12 goto fault
+v = step - 1
+if phase != v goto fault
+# cut permit a s epoch step grant bar source
+permit:
+if step < 9 goto basic
+if grant != 0x31f1f goto fault
+ready = 0x11f1f
+goto route
+basic:
+if grant != 0x21f1f goto fault
+ready = 0x1f1f
+route:
+v = call scSenseLine step
+if source != v goto fault
+# cut service a s epoch step ready bar source
+service:
+result = call scSenseTake a epoch step ready bar source
+if result == 0 goto fault
+v = call scPort a epoch step 31 bar 0x4000
+if v != 1 goto fault
+return result
+fault:
+store64 s 15 0xf00
+store64 s 0
+stale:
+return 0
+end

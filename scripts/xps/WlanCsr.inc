@@ -4,6 +4,8 @@ extern uint64_t scCsrLoad(uint64_t,uint64_t) __asm__("fk_2_scCsrLoad");
 extern uint64_t scCsrRom(uint64_t,uint64_t) __asm__("fk_2_scCsrRom");
 extern uint64_t scCsrRing(uint64_t,uint64_t,uint64_t) __asm__("fk_3_scCsrRing");
 
+extern uint64_t scCsrIrq(uint64_t,uint64_t,uint64_t) __asm__("fk_3_scCsrIrq");
+
 static int testWlanCsr(void) {
     static _Alignas(4096) uint32_t bar[4096];
     static uint32_t expected[4096];
@@ -51,5 +53,12 @@ static int testWlanCsr(void) {
         if (i==2 || i==3) continue;
         if (scCsrRing(p,b,i) || memcmp(bar,expected,sizeof bar)) return __LINE__;
     }
+    /* In the integrated path the raw ALIVE sample already equals the W1C
+     * operands. Make both stores independently visible on different RAM. */
+    const uint64_t w1c[]={0x100002800,0,0x100002808,1};
+    memcpy(s+0x120/8,w1c,sizeof w1c);
+    expected[0x2800/4]=0;
+    expected[0x2808/4]=1;
+    if (scCsrIrq(p,b,3)!=1 || memcmp(bar,expected,sizeof bar)) return __LINE__;
     return 0;
 }

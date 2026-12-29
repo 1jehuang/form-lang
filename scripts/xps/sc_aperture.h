@@ -8,8 +8,8 @@ extern uint64_t scClock(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scClock");
 extern uint64_t scPort(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scPort");
-extern uint64_t scPrph(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
-    __asm__("fk_6_scPrph");
+extern uint64_t scService(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
+    __asm__("fk_6_scService");
 
 /* Include a full page of write canaries on each side. */
 static _Alignas(4096) uint32_t scWindow[0x6000/4];
@@ -26,11 +26,24 @@ static void scSample(unsigned offset, uint32_t value) {
 
 /* Independent oracle per dispatch/probe batch. Require both the staged
  * records (checked by the caller) and these final aperture bytes. */
-static int scBatch(uint8_t *a, uint64_t epoch, unsigned step, uint64_t dma) {
+static int scBatch(uint8_t *a, uint64_t epoch, unsigned step, uint64_t dma, uint64_t counts) {
     const uint64_t p=(uintptr_t)a, bar=(uintptr_t)scBar, next=step+1;
+    const uint64_t grant=step<9 ? 0x21f1f : 0x31f1f;
+    const unsigned vectors[]={16,16,16,15,16,16,0,0,0,16,0,0,16,0};
+    if (step>=sizeof vectors/sizeof *vectors) return __LINE__;
+    const uint64_t vector=vectors[step], irq[]={vector,0,step==3};
+    if (vector!=16) {
+        /* Simulated notification. Only the vector is passed. The driver
+         * must get both cause words from its own dword reads. */
+        scSample(0x2800,0);
+        scSample(0x2808,step==3);
+    }
+    /* Test ROM_START both retained and cleared after the launch. */
+    if (step==3 && (epoch&1)) scSample(0x24,0x08300040);
     uint8_t before[4096];
     memcpy(before,a+0xd000,sizeof before);
-    if (scPort(p,epoch+1,step,31,bar,0x4000) || scPort(p,epoch,step+1,31,bar,0x4000) ||
+    if (scService(p,epoch+1,step,grant,bar,vector) || scService(p,epoch,step+1,grant,bar,vector) ||
+        scPort(p,epoch+1,step,31,bar,0x4000) || scPort(p,epoch,step+1,31,bar,0x4000) ||
         memcmp(a+0xd000,before,sizeof before) || scCompareBar()) return __LINE__;
     switch (step) {
     case 0: {
@@ -61,7 +74,6 @@ static int scBatch(uint8_t *a, uint64_t epoch, unsigned step, uint64_t dma) {
         scWant[0x24/4]|=128;
         break;
     case 3:
-        scSample(0x24,0x08300040); /* ROM_START self-clear */
         scWant[0x2800/4]=0;
         scWant[0x2808/4]=1;
         break;
@@ -86,7 +98,9 @@ static int scBatch(uint8_t *a, uint64_t epoch, unsigned step, uint64_t dma) {
     default: return __LINE__;
     }
     const uint32_t iface=scBar[0], gp=scBar[0x24/4];
-    if (scPort(p,epoch,step,31,bar,0x4000)!=1 || scCompareBar() ||
+    if (scService(p,epoch,step,grant,bar,vector)!=counts || scCompareBar() ||
+        (vector!=16 && memcmp(a+0xdd00,irq,sizeof irq)) ||
+        (vector==16 && memcmp(a+0xdd00,before+0xd00,sizeof irq)) ||
         memcmp(a+0xdf00,&next,8) || memcmp(a+0xdf08,&bar,8)) return __LINE__;
     /* Invert every output byte, including IVARs and both HBUS ports.
      * Restore the two possible RMW inputs to their pre-issue values so
@@ -97,7 +111,8 @@ static int scBatch(uint8_t *a, uint64_t epoch, unsigned step, uint64_t dma) {
     for (size_t i=0;i<sizeof issued/sizeof *issued;++i) scBar[i]=scWant[i]=~issued[i];
     scSample(0,iface);
     scSample(0x24,gp);
-    if (scPort(p,epoch,step,31,bar,0x4000) || scCompareBar() ||
+    if (scService(p,epoch,step,grant,bar,vector) ||
+        scPort(p,epoch,step,31,bar,0x4000) || scCompareBar() ||
         memcmp(a+0xd000,before,sizeof before)) return __LINE__;
     memcpy(scBar,issued,sizeof issued);
     memcpy(scWant,issued,sizeof issued);
