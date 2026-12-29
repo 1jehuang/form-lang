@@ -23,7 +23,7 @@ POLICY = {
 EXECUTABLE = {'form-os', 'form-kernel', 'form-tenant', 'ssh-gate'}
 FILES = EXECUTABLE | set(POLICY) | {'form-kernel.elf', 'form-kernel.host.model', 'form-kernel.host.work',
                       'form-kernel.work', 'form-kernel.model', 'form-fip', 'form-fip.work',
-                      'form-fip.model', 'jcode', 'serve.py', 'volume.py', 'worker.py', 'form-sandbox'}
+                      'form-fip.model', 'jcode', 'serve.py', 'volume.py', 'checkpoint.py', 'worker.py', 'form-sandbox'}
 
 
 def check(ok):

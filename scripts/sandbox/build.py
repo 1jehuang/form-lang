@@ -76,8 +76,8 @@ def stage(kernel, cli, monitor, dest):
     check(before.endswith(f'Build inputs: {SOURCES} (checkout matched)\n'), 'not a fresh kernel build')
     files = {name: image / name for name in ARTIFACTS}
     files.update({name: HERE / 'host' / name for name in serve.POLICY})
-    files.update({'volume.py': HERE / 'volume.py', 'serve.py': HERE / 'serve.py',
-                  'worker.py': monitor, 'jcode': cli, 'ssh-gate': HERE / 'host/ssh-gate'})
+    files.update({name: HERE / name for name in ('volume.py', 'checkpoint.py', 'serve.py')})
+    files.update({'worker.py': monitor, 'jcode': cli, 'ssh-gate': HERE / 'host/ssh-gate'})
     for name, src in files.items():
         check(src.is_file() and not src.is_symlink(), 'missing or indirect input: ' + name)
         shutil.copyfile(src, dest / name)

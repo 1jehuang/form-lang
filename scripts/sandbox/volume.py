@@ -129,7 +129,9 @@ def transfer(src, dst, owner, generation):
 def restore(root, account, stage=None):
     private(root)
     with regular(root / 'checkpoint', 'rb', HEADER.size + MAX_VOLUME) as src:
-        tag, owner, generation, expected = HEADER.unpack(src.read(HEADER.size))
+        header = src.read(HEADER.size)
+        require(len(header) == HEADER.size)
+        tag, owner, generation, expected = HEADER.unpack(header)
         require(tag == MAGIC and owner == digest(account))
         if stage is None or generation == 0:
             actual = transfer(src, None, owner, generation)

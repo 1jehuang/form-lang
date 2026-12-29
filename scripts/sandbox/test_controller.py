@@ -14,6 +14,7 @@ from unittest.mock import patch
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import build
+import checkpoint
 import volume
 
 ACCOUNT, DEVICE = '1' * 64, '2' * 64
@@ -111,6 +112,39 @@ class State(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(stage.exists())
             self.assertFalse(any(tx.stage.iterdir()))
             self.assertEqual(tx.generation, 0)
+
+    async def test_recovery_requires_offline_matching_head(self):
+        target = self.base / 'backup'
+        with self.assertRaises(ValueError):
+            checkpoint.inspect(self.root, ACCOUNT)  # no genesis as a recovery point
+        async with self.tx() as tx:
+            with volume.regular(tx.stage / 'form.volume', 'xb', 0) as f:
+                f.write(DATA)
+            tx.commit()
+            with self.assertRaises(BlockingIOError):
+                checkpoint.inspect(self.root, ACCOUNT)
+        token = checkpoint.inspect(self.root, ACCOUNT)
+        with volume.session(self.root, DEVICE), self.assertRaises(BlockingIOError):
+            checkpoint.copy(self.root, ACCOUNT, token, target)
+        with self.assertRaises(ValueError):
+            checkpoint.copy(self.root, DEVICE, token, target)
+        with patch('checkpoint.shutil.copyfileobj', return_value=None), self.assertRaises(ValueError):
+            checkpoint.copy(self.root, ACCOUNT, token, target)
+        self.assertFalse(target.exists())
+        (self.root / 'publishing').write_bytes(b'partial')
+        self.assertEqual(checkpoint.copy(self.root, ACCOUNT, token, target), token)
+        self.assertEqual(checkpoint.inspect(target, ACCOUNT), token)
+        self.assertEqual((target / 'device').read_bytes(), b'')
+        self.assertFalse((target / 'publishing').exists())
+        with self.assertRaises(ValueError):
+            checkpoint.copy(self.root, ACCOUNT, token, target)
+        async with self.tx() as tx:
+            tx.commit()
+        latest = checkpoint.inspect(self.root, ACCOUNT)
+        with self.assertRaises(ValueError):
+            checkpoint.copy(target, ACCOUNT, latest, self.base / 'restored')
+        self.assertNotEqual(token, latest)
+        self.assertEqual(self.seq(), 2)
 
     @contextmanager
     def channel(self, expected=0):
