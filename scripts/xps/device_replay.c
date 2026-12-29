@@ -4,7 +4,7 @@
  * There is no real MMIO, DMA, IRQ delivery, RF traffic or HID input here. */
 #include "guest_vectors.h"
 #include "sc_attach.h"
-#include "sc_replay.h"
+#include "sc_serial.h"
 
 extern uint64_t scPrepare(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scPrepare");
@@ -12,7 +12,7 @@ extern uint64_t scVersion(uint64_t,uint64_t,uint64_t) __asm__("fk_3_scVersion");
 extern uint64_t psLayout(uint64_t,uint64_t) __asm__("fk_2_psLayout");
 
 static uint64_t board[16], iommu[3], directory[8+73*2];
-static uint32_t calibration[8][5];
+static uint32_t calibration[8][5], phy[3];
 static _Alignas(8) uint8_t image[2138140];
 static uint8_t pad[853];
 static _Alignas(4096) uint8_t arena[0x300000];
@@ -68,7 +68,7 @@ static int replay(void) {
     uint8_t extra;
     if (!receive(board,sizeof board) || !receive(iommu,sizeof iommu) ||
         !receive(directory,sizeof directory) || !receive(calibration,sizeof calibration) ||
-        !receive(image,sizeof image) || !receive(pad,sizeof pad) ||
+        !receive(phy,sizeof phy) || !receive(image,sizeof image) || !receive(pad,sizeof pad) ||
         invoke(0,0,(long)&extra,1)!=0) return __LINE__;
     if (psLayout((uintptr_t)pad,sizeof pad)!=0x037707080503) return __LINE__;
     for (unsigned i=0;i<8;++i) {
@@ -82,8 +82,8 @@ static int replay(void) {
         int err=partitions();
         if (err) return 1000+err;
         if (!scMapRadio(arena,board[15],board[12],iommu)) return __LINE__;
-        err=scEpisode(arena,board[15],board[12],image+c[0],image+c[1],c[2],
-                      image+c[3],c[4],0);
+        err=scSerial(arena,board[15],board[12],image+c[0],image+c[1],c[2],
+                      image+c[3],c[4],phy,0);
         if (err) return 2000+100*i+err;
     }
     return 0;

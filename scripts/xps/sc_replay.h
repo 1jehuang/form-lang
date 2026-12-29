@@ -6,13 +6,6 @@ extern uint64_t scKick(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
 extern uint64_t scEvent(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_5_scEvent");
 
-static void scComplete(uint8_t *a, unsigned idx, uint32_t id, const void *p, size_t n) {
-    uint16_t head=idx+1;
-    memcpy(a+0x40000+(id-1)*4096,p,n);
-    memcpy(a+0x30000+idx*4,&id,4);
-    memcpy(a+0x38000,&head,2);
-}
-
 static int scEpisode(uint8_t *a, uint64_t epoch, uint64_t dma, const void *sku,
                      const void *first, size_t n1, const void *second, size_t n2, int fault) {
     uint64_t arena=(uintptr_t)a, s=arena+0xd000, gp=0x08300040;

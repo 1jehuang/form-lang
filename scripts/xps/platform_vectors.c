@@ -45,6 +45,9 @@
 #include "WlanCommand.inc"
 #include "WlanPnvm.inc"
 #include "WlanNotify.inc"
+#include "WlanIrq.inc"
+#include "WlanPhy.inc"
+#include "WlanDispatch.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -117,6 +120,9 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO WlanCommand=", testWlanCommand());
     failed |= row("IO WlanPnvm=", testWlanPnvm());
     failed |= row("IO WlanNotify=", testWlanNotify());
+    failed |= row("IO WlanIrq=", testWlanIrq());
+    failed |= row("IO WlanPhy=", testWlanPhy());
+    failed |= row("IO WlanDispatch=", testWlanDispatch());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

@@ -62,7 +62,7 @@ def observe(work):
     descriptors = list(Path('/sys/bus/hid/devices').glob('0018:06CB:D01D.*/report_descriptor'))
     require(len(descriptors) == 1, 'expected one I2C touchpad descriptor')
     pad = pinned(descriptors[0].read_bytes(), 853, HID, 'Synaptics report descriptor')
-    # Everything AFTER the BAR length is a test input, not an MMIO read:
+    # In the 128-byte board record, fields after BAR length are simulated:
     # representative SC-A0 / WH-B0 CSR fields matching the Linux firmware
     # name, synthetic IOVA/STEP/clock flags and initial owner generation.
     board = config + pack('<3Q2I4Q', 0xa3, start, 16384, 0x480, 0x113100, 0x2000000, 0, 0, 1)
@@ -108,7 +108,11 @@ def reference(blob):
         sku = nested[i][1]
         (_, a, na), (_, b, nb) = nested[i+3:i+5]
         rows.append(pack('<5I', sku, a+4, na-4, b+4, nb-4))
-    return directory + b''.join(rows)
+    sku, sku_len = single(23)
+    cal, cal_len = single(22)
+    require(sku_len == 4 and cal_len == 12 and unpack_from('<I', blob, cal)[0] == 0,
+            'missing regular PHY calibration')
+    return directory + b''.join(rows) + blob[sku:sku+4] + blob[cal+4:cal+12]
 
 
 def replay(work):
@@ -133,6 +137,8 @@ def replay(work):
             'firmware_sha256': IMAGE, 'driver_rx_sha256': platform_io.RX,
             'lmac': 29, 'umac': 20, 'paging': 24, 'command_versions': 242,
             'pnvm_skus': 8, 'descriptor_bytes': len(pad), 'host_owner': 'iwlwifi',
+            'simulated_irqs_per_sku': 6, 'simulated_init_complete': True,
+            'neutral_antenna_and_filters': 'test assumption, not an NVM observation',
             'live_dma': False, 'radio_started': False, 'physical_boot': False}
 
 

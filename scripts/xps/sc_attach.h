@@ -8,6 +8,13 @@ extern uint64_t scBind(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scBind");
 static _Alignas(4096) uint64_t scTranslation[0x5000/8];
 
+static void scComplete(uint8_t *a, unsigned idx, uint32_t id, const void *p, size_t n) {
+    uint16_t head=idx+1;
+    memcpy(a+0x40000+(id-1)*4096,p,n);
+    memcpy(a+0x30000+idx*4,&id,4);
+    memcpy(a+0x38000,&head,2);
+}
+
 static int scPowerUp(uint64_t *s, uint64_t epoch) {
     static const uint32_t events[][3]={
         {1,0,0},{2,0,0x400000},{1,0,0x400000},

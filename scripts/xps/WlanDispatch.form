@@ -1,0 +1,148 @@
+import WlanDispatchPlan
+system implements XpsIo
+# Internal to scDispatch. The first five RFH loans cannot wrap the 8192
+# entry ring. Check that a dedicated RXQ0 vector covers exactly ONE fresh
+# completion, not merely the first of several. Caller supplies the ordered,
+# stable snapshot assumed by WlanIrq/WlanRfh through rearm. No actual I/O.
+proc scSingle a d epoch phase gp sample
+local vector fh hw v tail head result
+if sample == 0 goto bad
+vector = load64 sample
+fh = load64 sample 8
+hw = load64 sample 16
+v = call scIrqTake d epoch 31 vector fh hw
+if v != 2 goto bad
+tail = load16 a 0x39018
+head = load16 a 0x38000
+v = tail + 1
+if v != head goto bad
+# cut deliver a d epoch phase gp
+deliver:
+if phase < 7 goto early
+result = call scPhy a epoch phase 31 gp 1
+goto done
+early:
+result = call scEvent a epoch phase 31 gp
+# cut done d epoch phase result
+done:
+v = call scIrqDone d epoch 31 phase result
+if v == 0 goto bad
+if phase == 4 goto enable
+if v != 1 goto bad
+if phase == 5 goto post
+return 0x100
+post:
+return 0x101
+enable:
+if v != 3 goto bad
+return 0x301
+bad:
+return 0
+end
+
+# Internal. Use s+256..607 on the CPU-only control page for WlanIrq.
+# Steps 0..2: route, context, ROM. 3..5: ALIVE W1C, credits, rearm.
+# 6..8: ALIVE packet, PNVM, INIT ack. 9: PHY. 10..11: ack and complete.
+# Step 0 arg is the certified vector count. For IRQs it is a distinct
+# backed LE u64[3] (vector, FH, HW), fresh for this call only. Otherwise 0.
+proc scAction a epoch step gp arg
+local s d v phase vector fh hw
+s = a + 0xd000
+d = s + 256
+if step == 0 goto route
+if step == 3 goto alive
+if step < 6 goto control
+if step == 9 goto control
+if step < 9 goto early
+phase = step - 1
+goto rx
+early:
+phase = step - 2
+rx:
+v = call scSingle a d epoch phase gp arg
+return v
+# cut route s d epoch arg
+route:
+v = load64 s
+if v != 1 goto bad
+v = call scIrqOpen d epoch 31 arg
+if v != 20 goto bad
+return 0x1400
+# cut alive d epoch arg
+alive:
+if arg == 0 goto bad
+vector = load64 arg
+fh = load64 arg 8
+hw = load64 arg 16
+v = call scIrqTake d epoch 31 vector fh hw
+if v != 1 goto bad
+return 0x200
+# cut control a s d epoch step gp arg
+control:
+if arg != 0 goto bad
+if step == 9 goto phy
+if step == 5 goto rearm
+if step == 4 goto credit
+v = call scKick s epoch step 31 gp 0
+return v
+credit:
+v = call scKick s epoch 3 31 gp 1
+return v
+rearm:
+v = call scIrqDone d epoch 31 3 1
+if v != 1 goto bad
+return 0x100
+phy:
+v = call scPhy a epoch 7 31 gp 1
+if v != 2 goto bad
+return 1
+bad:
+return 0
+end
+
+# Public. Only after scBind, private intact arena, no other calls to the
+# component machines. Serial steps 0..11 exactly once per owner. ready
+# reattests WlanKick bits 0..4 and WlanIrq bits 8..12 on every step, with
+# bit 16 additionally required for WlanPhy neutral settings from step 9.
+# Caller executes D (high byte, a+0xd120) THEN S (low byte, a+0xd040)
+# records once in order before advancing. Phase 11 after the last rearm
+# is INIT_COMPLETE only. On fault discard both lists, quiesce and revoke
+# before reuse. Ignore stale epochs or serials: no new actions either way.
+proc scDispatch a epoch step ready gp arg
+local s v value
+if a == 0 goto stale
+if epoch == 0 goto stale
+if 11 < step goto stale
+s = a + 0xd000
+v = load64 s 8
+if epoch != v goto stale
+v = load64 s 136
+if step != v goto stale
+v = load64 s
+if v == 0 goto stale
+v = load64 s 128
+if v == 0 goto fault
+if 0xffffffff < gp goto fault
+v = gp & 0xbb100040
+if v != 0x08100040 goto fault
+# cut rights a s epoch step ready gp arg
+rights:
+if step < 9 goto basic
+if ready != 0x11f1f goto fault
+goto action
+basic:
+if ready != 0x1f1f goto fault
+action:
+value = call scAction a epoch step gp arg
+# cut publish s epoch step value
+publish:
+if value == 0 goto fault
+v = step + 1
+store64 s v 136
+return value
+fault:
+v = call scHalt s epoch
+return v
+stale:
+return 0
+end
