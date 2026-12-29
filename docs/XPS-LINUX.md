@@ -7,6 +7,32 @@ external-media differential boot test. It is separate from the
 [returning scanner](XPS-UEFI.md), the [UEFI workbench](XPS-WORKBENCH.md)
 and the standalone [Form Native](XPS-NATIVE.md) kernel.
 
+## What passed on the XPS 14 DA14260
+
+The 26-case virtual EFI comparison found no incompatibilities in the
+tested cases. The [protocol tests](#hardware-protocol-code-in-the-comparison)
+produced the same 63 rows on Linux, Form KVM and Form EFI under TCG.
+The direct disk test **rejected** `rw` on a disposable virtual disk as
+expected. No test booted Form on the physical laptop or used the installed
+Arch root as a guest boot disk.
+
+Three separate checks answer different questions about daily use:
+
+* **Can Form drive the radio?** Not yet. [SC/WH replay](XPS-WIFI.md) used
+  all eight calibration variants from the installed firmware, but guest RAM
+  stood in for the registers and the test supplied interrupts and replies.
+  Form still needs exclusive device ownership, live DMA isolation, hardware
+  initialization and recovery, association and protected traffic.
+* **Can a guest reach the web?** In a [separate KVM job](XPS-HTTPS.md),
+  guest curl verified TLS and received HTTP 200 from `example.com`. Linux
+  supplied DNS and TCP and kept control of Wi-Fi. The desktop stayed offline.
+* **Can I work in Jcode?** In [Foot on Niri](NIRI-DESKTOP.md#checks), the
+  packaged Jcode used its Bash tool to build and run a probe. The guest
+  replayed that session. Two other cold boots tested exporting a note,
+  saving it to a test volume and finding it by keyword after reimport.
+  A fixed guest service requested the build. No online model, provider
+  sign-in or personal home directory was involved.
+
 ## Why a successful comparison still rules out installation
 
 [EfiEntry.form](../scripts/kernel/EfiEntry.form) checks RDRAND, NX and
