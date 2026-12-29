@@ -17,6 +17,7 @@ static struct {
     bool web;
     Word anchor, extent;
     Match match;
+    char search[URL_CAP];
     char query[129];
 } page;
 
@@ -79,6 +80,10 @@ static bool open_document(Doc *d, Command cmd) {
     if (!resize_page(d, cmd.a, cmd.b) || cmd.len > INPUT_CAP ||
         !receive(0, page.bytes, cmd.len)) return false;
     page.bytes[cmd.len] = 0;
+    if (!page.web) {
+        if (!receive(0, page.search, sizeof page.search) || page.search[URL_CAP - 1]) return false;
+        d->search = W(page.search);
+    }
     if (!brParse(W(d), W(page.bytes), cmd.len) || !brControls(W(d)) || !assets(d)) return false;
     if (!page.web) {
         unsigned scripts = 0;

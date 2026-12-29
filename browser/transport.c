@@ -102,6 +102,12 @@ bool copy_selection(Page *p, bool field, char out[CLIP_CAP]) {
 
 static bool transaction(Page *p, Command cmd, const void *data, Access *access) {
     if (!send_all(p->fd, &cmd, sizeof cmd) || !send_all(p->fd, data, cmd.len)) return false;
+    /* OPEN is local only. Send just the virtual query, before any asset
+     * requests. Never expose the host directory, path or fragment to JS. */
+    if (cmd.op == OPEN) {
+        char search[URL_CAP] = {0};
+        if (!brSearch(W(p->url), W(search)) || !send_all(p->fd, search, sizeof search)) return false;
+    }
     for (unsigned i = 0; i <= 23; ++i) {
         Reply r;
         if (!receive(p->fd, &r, sizeof r)) return false;

@@ -447,6 +447,56 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(checked('tab', 'enter', 'enter'), list('acdef'))
         self.assertEqual(checked('tab', 'enter', 'reload'), list('bcdef'))
 
+    def test_local_results_search_params_history_and_text_only(self):
+        self.start.write_text('''<form action="notes/list.html?old=1#result">
+            <input name="bird name" required><input type=checkbox name=seen checked>
+            <input type=radio name=color checked value="Red &amp; Blue">
+            <button>Record</button></form>''')
+        (self.site / 'notes/list.html').write_text('''<p id=result>waiting</p>
+            <button id=read>Read again</button><script>
+              const params = new URLSearchParams(window.location.search);
+              const label = document.querySelector('#result');
+              label.textContent = params.get('bird name') + ':' + params.get('color');
+              document.title = location.search;
+              document.querySelector('#read').addEventListener('click', () => {
+                document.title = params.has('seen') + ':' + params.get('seen');
+                label.textContent = params.get('bird name');
+              });
+            </script>''')
+        sample = 'Héron + <b>翼</b> & = # %'
+        steps = ['tab', 'replace:' + sample, 'enter']
+        page = self.browse(*steps)
+        search = ('?bird+name=H%C3%A9ron+%2B+%3Cb%3E%E7%BF%BC%3C%2Fb%3E+%26+%3D+%23+%25'
+                  '&seen=on&color=Red+%26+Blue')
+        self.assertEqual(page['url'], '/notes/list.html' + search + '#result')
+        self.assertEqual((page['message'], page['title']), ('', search))
+        self.assertIn(sample + ':Red & Blue', [n['text'] for n in page['nodes']])
+        self.assertNotIn('b', [n['tag'] for n in page['nodes']])
+        again = self.browse(*steps, 'back', 'forward', 'reload', 'tab', 'enter')
+        self.assertEqual((again['message'], again['title']), ('', 'true:on'))
+        self.assertIn(sample, [n['text'] for n in again['nodes']])
+        self.assertEqual(self.browse(*steps, 'back')['url'], '/index.html')
+
+    def test_local_query_decoding_subsets_and_short_circuit(self):
+        self.start.write_text('''<script>
+            const p = new URLSearchParams(document.location.search);
+            document.title = p.get('x') + '|' + p.get('') + '|' + p.get('bare') + '|' +
+              p.has('bare') + '|' + p.has('missing') + '|' + String(p.get('missing')) + '|' +
+              (p.get('fallback') || 'default') + '|' + (false && missing.value || 2 + 3 * 4) +
+              '|' + new URLSearchParams('q=ok').get('q');
+            </script>''')
+        steps = ['open:?&&%78=A%2bB+%23%3D%26=x&x=second&=blank&bare&fallback=#skip?x=bad']
+        page = self.browse(*steps)
+        self.assertEqual((page['message'], page['title']),
+                         ('', 'A+B #=&=x|blank||true|false|null|default|14|ok'))
+        for suffix, expected in [('?', 'null'), ('#?x=fragment', 'null'),
+                                 ('?x=a%00b%ffc', 'a�b�c'), ('?x=%%4G%', '%%4G%'),
+                                 ('?x=%f0%9F%90%A6', '🐦'), ('?x=%42%4', 'B%4')]:
+            with self.subTest(suffix=suffix):
+                page = self.browse('open:/index.html' + suffix)
+                self.assertEqual(page['message'], '')
+                self.assertEqual(page['title'].split('|')[0], expected)
+
     def test_get_form_refusals_do_not_navigate(self):
         for form, fields in [('method=post', ''), ('', '<input type=password>'),
                              ('', '<input type=file>'), ('', '<input name=token>'),

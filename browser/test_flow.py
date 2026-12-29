@@ -210,6 +210,18 @@ end
         # not the proposal tool: even a new flow now fails admission.
         self.assemble(modules, candidate(modules), 'clippedAddress failed type checking')
 
+    def test_independent_query_hex_contract(self):
+        source = pathlib.Path(__file__).with_name('Percent.form').read_text()
+        percent = self.source('Percent', source.replace('system implements Profile',
+                                                        'system implements Model'))
+        modules = [percent]
+        self.assemble(modules, candidate(modules))
+        # Re-propose the entire flow after excluding F from the uppercase range.
+        body = percent.read_text()
+        self.assertIn('if d < 6 goto letter', body)
+        percent.write_text(body.replace('if d < 6 goto letter', 'if d < 5 goto letter'))
+        self.assemble(modules, candidate(modules), 'queryHexDigit failed type checking')
+
 
 if __name__ == "__main__":
     unittest.main()

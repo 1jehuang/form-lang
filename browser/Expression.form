@@ -3,7 +3,7 @@ import ScriptTypes
 system implements Profile
 
 # Tags below the ASCII arithmetic operators. Values are signed bounded
-# integers, booleans, immutable strings and opaque element references.
+# integers, booleans, null, immutable strings, query and element references.
 const JSInt 1
 const JSString 2
 const JSElement 3
@@ -24,8 +24,22 @@ const JSClassList 17
 const JSChecked 18
 const JSBool 19
 const JSNot 20
+const JSNull 21
+const JSSearch 22
+const JSParams 23
+const JSGet 24
+const JSHas 25
 const JSMax 1000000000
 string jsDocumentWord "document"
+string jsWindowWord "window"
+string jsLocationWord "location"
+string jsSearchWord "search"
+string jsNewWord "new"
+string jsParamsWord "URLSearchParams"
+string jsGetWord "get"
+string jsHasWord "has"
+string jsNullWord "null"
+string jsBlank ""
 string jsThisWord "this"
 string jsByIdWord "getElementById"
 string jsQueryWord "querySelector"
@@ -44,7 +58,7 @@ string jsRemoveWord "remove"
 string jsToggleWord "toggle"
 string jsNumberWord "Number"
 string jsStringWord "String"
-string jsReserved "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null return super switch throw true try typeof var void while with yield await this document Number String"
+string jsReserved "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null return super switch throw true try typeof var void while with yield await this document Number String window location URLSearchParams"
 
 proc jsMake s op a b
 local x
@@ -213,12 +227,37 @@ proc jsCall s op depth
 local ok arg x
 ok = call jsEat s 40
 if ok == 0 goto bad
+if op != JSParams goto argument
+ok = call jsEat s 41
+if ok == 0 goto argument
+x = addr jsBlank
+arg = call jsMake s JSString x 0
+if arg == 0 goto bad
+goto build
+argument:
 depth = depth + 1
 arg = call jsExpr s 0 depth
 if arg == 0 goto bad
 ok = call jsEat s 41
 if ok == 0 goto bad
+build:
 x = call jsMake s op arg 0
+return x
+bad:
+return 0
+end
+
+# Expose the search string as a read-only expression, never a Location
+# object, navigation setter or path. Accept window and document prefixes.
+proc jsSearch s
+local ok name key x
+ok = call jsEat s 46
+if ok == 0 goto bad
+name = call jsWord s
+key = addr jsSearchWord
+ok = call brEq name key
+if ok == 0 goto bad
+x = call jsMake s JSSearch 0 0
 return x
 bad:
 return 0
@@ -233,6 +272,9 @@ if name == 0 goto bad
 key = addr jsTitleWord
 ok = call brEq key name
 if ok != 0 goto title
+key = addr jsLocationWord
+ok = call brEq key name
+if ok != 0 goto search
 op = JSById
 key = addr jsByIdWord
 ok = call brEq key name
@@ -246,6 +288,9 @@ x = call jsCall s op depth
 return x
 title:
 x = call jsMake s JSTitle 0 0
+return x
+search:
+x = call jsSearch s
 return x
 bad:
 return 0
@@ -278,10 +323,18 @@ bad:
 return 0
 end
 
-proc jsMember s base
-local prop key ok op x
+proc jsMember s base depth
+local prop key ok op x arg
 prop = call jsWord s
 if prop == 0 goto bad
+op = JSGet
+key = addr jsGetWord
+ok = call brEq key prop
+if ok != 0 goto method
+op = JSHas
+key = addr jsHasWord
+ok = call brEq key prop
+if ok != 0 goto method
 op = JSText
 key = addr jsTextWord
 ok = call brEq key prop
@@ -311,6 +364,14 @@ ok = call brEq key prop
 if ok == 0 goto bad
 x = call jsListMember s base
 return x
+method:
+# Two children: evaluate the receiver first, then the key expression.
+x = call jsCall s op depth
+if x == 0 goto bad
+arg = load64 x JSExpr_a
+store64 x base JSExpr_a
+store64 x arg JSExpr_b
+return x
 done:
 x = call jsMake s op base 0
 return x
@@ -323,12 +384,38 @@ local key ok base
 key = addr jsDocumentWord
 ok = call brEq key name
 if ok != 0 goto doc
+key = addr jsLocationWord
+ok = call brEq key name
+if ok != 0 goto search
+key = addr jsWindowWord
+ok = call brEq key name
+if ok != 0 goto window
+key = addr jsNewWord
+ok = call brEq key name
+if ok != 0 goto construct
 key = addr jsThisWord
 ok = call brEq key name
 if ok != 0 goto owner
 ok = call jsAvailable name
 if ok == 0 goto bad
 base = call jsMake s JSVariable name 0
+goto member
+window:
+ok = call jsEat s 46
+if ok == 0 goto bad
+name = call jsWord s
+key = addr jsLocationWord
+ok = call brEq key name
+if ok == 0 goto bad
+search:
+base = call jsSearch s
+return base
+construct:
+name = call jsWord s
+key = addr jsParamsWord
+ok = call brEq key name
+if ok == 0 goto bad
+base = call jsCall s JSParams depth
 goto member
 owner:
 # Only inline and ordinary function handlers have an element receiver.
@@ -343,7 +430,7 @@ member:
 if base == 0 goto bad
 ok = call jsEat s 46
 if ok == 0 goto done
-base = call jsMember s base
+base = call jsMember s base depth
 done:
 return base
 bad:
@@ -385,6 +472,9 @@ if ok != 0 goto number
 key = addr jsStringWord
 ok = call brEq key name
 if ok != 0 goto string
+key = addr jsNullWord
+ok = call brEq key name
+if ok != 0 goto null
 key = addr jsTrueWord
 ok = call brEq key name
 if ok != 0 goto boolean
@@ -394,6 +484,9 @@ if ok == 0 goto reference
 ok = 0
 boolean:
 x = call jsMake s JSBool ok 0
+return x
+null:
+x = call jsMake s JSNull 0 0
 return x
 reference:
 x = call jsRef s name depth
@@ -446,7 +539,7 @@ ok = load8 x
 if ok == c goto bad
 operand:
 depth = depth + 1
-x = call jsExpr s 2 depth
+x = call jsExpr s 4 depth
 if x == 0 goto bad
 op = JSNot
 if c == 33 goto wrap
@@ -461,16 +554,22 @@ return 0
 end
 
 proc jsPriority op
+if op == 124 goto or
+if op == 38 goto and
 if op == 43 goto sum
 if op == 45 goto sum
 if op == 42 goto product
 if op == 47 goto product
 if op == 37 goto product
 return 0
-sum:
+or:
 return 1
-product:
+and:
 return 2
+sum:
+return 3
+product:
+return 4
 end
 
 # Precedence climbing. Only tighter operators recurse, giving left
@@ -487,7 +586,14 @@ if priority <= min goto done
 call jsEat s op
 next = load64 s JSState_pos
 c = load8 next
+if priority <= 2 goto double
 if c == op goto bad
+goto rhs
+double:
+if c != op goto bad
+next = next + 1
+store64 s next JSState_pos
+rhs:
 next = depth + 1
 right = call jsExpr s priority next
 if right == 0 goto bad
@@ -556,6 +662,7 @@ op = load64 v JSExpr_op
 a = load64 v JSExpr_a
 if op == JSString goto done
 if op == JSBool goto boolean
+if op == JSNull goto null
 if op != JSInt goto bad
 a = call jsDecimal s a
 done:
@@ -566,6 +673,9 @@ a = addr jsTrueWord
 return a
 false:
 a = addr jsFalseWord
+return a
+null:
+a = addr jsNullWord
 return a
 bad:
 return 0
@@ -590,6 +700,7 @@ local op p stop c sign n
 op = load64 v JSExpr_op
 if op == JSInt goto done
 if op == JSBool goto boolean
+if op == JSNull goto boolean
 if op != JSString goto bad
 p = load64 v JSExpr_a
 p = call jsTrim p
@@ -704,8 +815,39 @@ bad:
 return 0
 end
 
+# JSParams holds an immutable encoded string. No lookup ever mutates it or
+# grants access to any page other than this script's own search string.
+proc jsParamRead s op x y
+local t p key result
+t = load64 x JSExpr_op
+if t != JSParams goto bad
+p = load64 x JSExpr_a
+key = call jsStringOf s y
+if key == 0 goto bad
+p = call qpValue s p key
+t = load64 s JSState_issue
+if t != 0 goto bad
+if op == JSHas goto has
+if p == 0 goto missing
+result = call jsMake s JSString p 0
+return result
+missing:
+result = call jsMake s JSNull 0 0
+return result
+has:
+if p == 0 goto boolean
+p = 1
+boolean:
+result = call jsMake s JSBool p 0
+return result
+bad:
+return 0
+end
+
 proc jsBinary s op x y
 local a b value
+if op == JSGet goto query
+if op == JSHas goto query
 if op != 43 goto math
 a = load64 x JSExpr_op
 if a == JSString goto concat
@@ -716,6 +858,9 @@ value = call jsMath s op x y
 return value
 concat:
 value = call jsConcat s x y
+return value
+query:
+value = call jsParamRead s op x y
 return value
 end
 
@@ -793,6 +938,7 @@ if op == JSNot goto invert
 p = call jsStringOf s x
 if p == 0 goto bad
 if op == JSAsString goto string
+if op == JSParams goto params
 flag = op - JSById
 node = call jsFind s p flag
 if node == 0 goto bad
@@ -805,6 +951,9 @@ result = call jsMake s JSBool p 0
 return result
 string:
 result = call jsMake s JSString p 0
+return result
+params:
+result = call jsMake s JSParams p 0
 return result
 number:
 result = call jsNumberOf s x
@@ -830,19 +979,39 @@ if depth > 64 goto full
 op = load64 expr JSExpr_op
 if op <= JSString goto literal
 if op == JSBool goto literal
+if op == JSNull goto literal
 a = load64 expr JSExpr_a
 if op == JSVariable goto variable
 if op == JSThis goto owner
 if op == JSTitle goto title
+if op == JSSearch goto search
 depth = depth + 1
 x = call jsEval s a depth
 if x == 0 goto bad
+if op == JSGet goto binary
+if op == JSHas goto binary
 if op < 37 goto unary
+if op == 124 goto logical
+if op == 38 goto logical
+binary:
 b = load64 expr JSExpr_b
 y = call jsEval s b depth
 if y == 0 goto bad
 value = call jsBinary s op x y
 return value
+logical:
+# Both sides were parsed. Only evaluate the right side when needed.
+y = call jsTruthy x
+if op == 38 goto and
+if y != 0 goto left
+goto right
+and:
+if y == 0 goto left
+right:
+b = load64 expr JSExpr_b
+x = call jsEval s b depth
+left:
+return x
 unary:
 value = call jsUnary s op x
 return value
@@ -860,6 +1029,11 @@ value = call jsMake s JSElement a 0
 return value
 title:
 a = call jsTitleValue s
+goto wrap
+search:
+a = load64 s JSState_doc
+a = load64 a Doc_search
+wrap:
 value = call jsWrap s a
 return value
 full:
@@ -874,7 +1048,9 @@ proc jsStore s slot value
 local op data owner base
 op = load64 value JSExpr_op
 data = load64 value JSExpr_a
+if op == JSParams goto string
 if op != JSString goto store
+string:
 owner = load64 s JSState_owner
 if owner == 0 goto save
 base = load64 s JSState_base
@@ -915,6 +1091,10 @@ classes:
 ok = call jsSetClass s node p
 return ok
 text:
+ok = load64 value JSExpr_op
+if ok != JSNull goto set
+p = addr jsBlank
+set:
 ok = call jsSetContents s node p
 return ok
 title:

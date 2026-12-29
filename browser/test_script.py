@@ -189,6 +189,36 @@ class ScriptTest(unittest.TestCase):
                 self.assertEqual(page['message'], 'Unsupported script or syntax error')
                 self.assertEqual(page['title'], 'kept')
 
+    def test_search_is_read_only_and_query_objects_survive_handlers(self):
+        html = '''<button id=set>Set</button><button id=get>Read</button><script>
+            let params = new URLSearchParams();
+            document.title = String(params.get('a'));
+            document.querySelector('#set').onclick = () => {
+              params = new URLSearchParams('a=' + (2 + 1) + '&b=kept');
+            };
+            document.querySelector('#get').onclick = () => {
+              document.title += ':' + params.get('b') + ':' + params.get('a');
+            };
+            </script>'''
+        page = browse(html, 'tab', 'enter', 'tab', 'enter', 'enter')
+        self.assertEqual((page['message'], page['title']), ('', 'null:kept:3:kept:3'))
+        for statement in ["location.search = '?not-allowed'", 'document.title = location.href',
+                          'document.title = window.location.pathname', 'new Other()',
+                          "p.set('k','v')", 'p.get()', "p.has('a', 'b')", 'document.title = 0 | 2']:
+            with self.subTest(statement=statement):
+                page = browse(f'''<title>kept</title><script>
+                    const p = new URLSearchParams(location.search);
+                    document.title = 'changed'; {statement};</script>''')
+                self.assertEqual(page['message'], 'Unsupported script or syntax error')
+                self.assertEqual(page['title'], 'kept')
+
+    def test_query_lookups_are_bounded_and_short_circuit(self):
+        prefix = "<script>const p=new URLSearchParams('k=" + 'x'*8000 + "');"
+        page = browse(prefix + "document.title = 'yes' || p.get('k');" * 24 + '</script>')
+        self.assertEqual((page['message'], page['title']), ('', 'yes'))
+        page = browse(prefix + "document.title = p.has('k');" * 24 + '</script>')
+        self.assertEqual(page['message'], 'Script limit exceeded')
+
     def test_invalid_targets_and_tokens_stop_execution(self):
         for statement in ["document.querySelector('p.red').className = 'new'",
                           "document.querySelector('.red blue').className = 'new'",

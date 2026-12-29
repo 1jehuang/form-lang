@@ -1,0 +1,153 @@
+import Types
+import ScriptTypes
+system implements Profile
+
+# Local address -> location.search. The input is a resolved, bounded
+# virtual URL. Do not decode the path, fragments or any URL in the broker.
+# Only the query is copied to a separate 4096-byte IPC buffer.
+proc brSearch url out
+local start stop n limit p
+store8 out 0
+start = call buPart url 63
+n = load8 start
+if n != 63 goto done
+stop = call buPart start 35
+n = stop - start
+if n < 2 goto done
+limit = out + 4095
+p = call buPut out limit start stop 0
+if p == 0 goto bad
+store8 p 0
+done:
+return 1
+bad:
+return 0
+end
+
+# Decode one span after splitting on literal separators. A bad or short
+# percent escape leaves the '%' literal. Each iteration emits at most one
+# byte and consumes at least one. Keep a counted span through UTF-8 repair.
+proc qpBytes p stop dst
+local c n hi lo
+next:
+if p == stop goto done
+c = load8 p
+p = p + 1
+if c == 43 goto space
+if c != 37 goto emit
+n = stop - p
+if n < 2 goto emit
+hi = load8 p
+hi = call qpHex hi
+if hi == 16 goto emit
+lo = load8 p 1
+lo = call qpHex lo
+if lo == 16 goto emit
+hi = hi << 4
+c = hi | lo
+p = p + 2
+goto emit
+space:
+c = 32
+emit:
+store8 dst c
+dst = dst + 1
+goto next
+done:
+return dst
+end
+
+# Script strings are NUL-terminated UTF-8. Preserve all valid scalar bytes,
+# replacing each malformed byte and embedded NUL with U+FFFD. The caller
+# reserves 3 * source length + 1 bytes. Do not expose overlong strings.
+proc qpPiece s start stop raw out
+local bound p v n c size
+bound = call qpBytes start stop raw
+p = out
+next:
+if raw == bound goto done
+v = call brUtf raw bound
+if v == 0x10000fffd goto replace
+if v == 0x100000000 goto replace
+n = v >> 32
+copy:
+c = load8 raw
+store8 p c
+p = p + 1
+raw = raw + 1
+n = n - 1
+if n != 0 goto copy
+goto next
+replace:
+store8 p 239
+store8 p 191 1
+store8 p 189 2
+raw = raw + 1
+p = p + 3
+goto next
+done:
+size = p - out
+if size > 8192 goto full
+store8 p 0
+return out
+full:
+call jsLimit s
+return 0
+end
+
+# Read-only URLSearchParams.get/has: first matching pair, including bare
+# keys and empty values. Skip empty segments. Scratch is reused for every
+# name and for the returned value. A null result without an issue means
+# absence, distinct from a non-null pointer to the empty string.
+proc qpValue s text key
+local size raw out ok c name bound value p
+size = call brLen text
+if size == 0 goto missing
+ok = call jsCharge s size
+if ok == 0 goto missing
+raw = call jsTemp s size
+if raw == 0 goto missing
+size = size * 3
+size = size + 1
+out = call jsTemp s size
+if out == 0 goto missing
+c = load8 text
+if c == 63 goto skip
+next:
+c = load8 text
+if c == 0 goto missing
+if c == 38 goto skip
+name = text
+scan:
+c = load8 text
+if c == 0 goto bare
+if c == 38 goto bare
+if c == 61 goto pair
+text = text + 1
+goto scan
+pair:
+bound = text
+text = text + 1
+value = text
+seek:
+c = load8 text
+if c == 0 goto match
+if c == 38 goto match
+text = text + 1
+goto seek
+bare:
+bound = text
+value = text
+match:
+p = call qpPiece s name bound raw out
+if p == 0 goto missing
+ok = call brEq p key
+if ok == 0 goto next
+p = call qpPiece s value text raw out
+return p
+skip:
+text = text + 1
+goto next
+missing:
+return 0
+end
