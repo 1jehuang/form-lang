@@ -14,14 +14,16 @@
 #define MAX_WIDTH 4096u
 #define MAX_HEIGHT 3072u
 #define MAX_DUMP (8u * INPUT_CAP)
+#define CLIP_CAP 65536u
 #define MAX_TITLE 256
 #define MIN_WIDTH 160u
 #define MIN_HEIGHT 96u
 
 /* Only value messages and XRGB pixels cross the renderer boundary. */
 enum Operation { OPEN, RESIZE, SCROLL, TAB, ACTIVATE, CLICK, HOVER, FRAGMENT,
-                 INSERT, ERASE, REPLACE, DUMP, FIND, WEB_DOCUMENT };
-enum Response { FRAME, FAILURE, STYLESHEET, IMAGE, INSPECT, UNCHANGED };
+                 INSERT, ERASE, REPLACE, DUMP, FIND, WEB_DOCUMENT,
+                 PICK_TEXT, EXTEND_TEXT, ALL_TEXT, CLEAR_TEXT, COPY_TEXT, LINK_AT };
+enum Response { FRAME, FAILURE, STYLESHEET, IMAGE, INSPECT, UNCHANGED, TEXT_REPLY };
 typedef struct {
     unsigned op, a, b, len;
 } Command;
@@ -59,7 +61,8 @@ int renderer(void);
 bool restrict_renderer(bool *limited);
 Bitmap *decode_image(const unsigned char *bytes, size_t len, size_t *remaining);
 bool inspect(const Doc *doc);
-bool print_inspection(const Page *page, const char *data, size_t len);
+bool print_inspection(Page *page, const char *data, size_t len);
+bool copy_selection(Page *page, bool field, char out[CLIP_CAP]);
 int gui(const char *home, int root, bool online, unsigned w, unsigned h);
 int run_browser(int argc, char **argv);
 Buffer resource(Access *access, char *url, unsigned kind, char *error);

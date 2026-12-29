@@ -1,0 +1,315 @@
+import Types
+system implements Profile
+
+# Positions are ordered by retained draw index (one based), then byte
+# offset. Field values and button labels are not document text.
+proc slText r
+local node t
+t = load64 r Draw_kind
+if t != 2 goto no
+t = load64 r Draw_len
+if t == 0 goto no
+node = load64 r Draw_node
+t = load64 node Node_display
+if t == 9 goto no
+if t == 10 goto no
+t = load64 node Node_ink
+if t > 0xffffff goto no
+return node
+no:
+return 0
+end
+
+# Walk the winning run once. Advances include the same letter spacing as
+# paint, and the midpoint of each advance separates its two caret stops.
+proc slCaret d r x
+local node left base p stop n w t
+node = load64 r Draw_node
+left = load64 r Draw_x
+x = x - left
+base = load64 r Draw_data
+p = base
+stop = load64 r Draw_len
+stop = base + stop
+loop:
+if p >= stop goto done
+n = call brUtf p stop
+n = n >> 32
+w = call brMeasure d node p n
+t = x + x
+if t < w goto done
+p = p + n
+if x < w goto done
+x = x - w
+goto loop
+done:
+t = p - base
+return t
+end
+
+# Prefer the last painted containing run. Allow a little slack in line
+# gaps, weighting vertical distance more heavily than horizontal distance.
+proc brPick d x y
+local width top bottom list i r left right high low t dist best index pick
+width = load64 d Doc_width
+if x >= width goto miss
+bottom = load64 d Doc_height
+if y >= bottom goto miss
+t = call brHit d x y
+if t == 0 goto scan
+t = load64 t Node_display
+if t == 9 goto miss
+if t == 10 goto miss
+scan:
+top = load64 d Doc_scroll
+bottom = bottom + top
+y = y + top
+list = load64 d Doc_draws
+i = load64 d Doc_length
+best = 33
+index = 0
+pick = 0
+loop:
+if i == 0 goto finish
+t = i - 1
+r = t * Draw_size
+r = list + r
+t = call slText r
+if t == 0 goto next
+high = load64 r Draw_y
+if high >= bottom goto next
+low = load64 r Draw_h
+low = high + low
+if low <= top goto next
+left = load64 r Draw_x
+if left >= width goto next
+right = load64 r Draw_w
+right = left + right
+dist = high - y
+t = y + 1
+t = t - low
+dist = dist + t
+dist = dist * 4
+t = left - x
+dist = dist + t
+t = x - right
+dist = dist + t
+if dist >= best goto next
+best = dist
+index = i
+pick = r
+if best == 0 goto finish
+next:
+i = i - 1
+goto loop
+finish:
+if index == 0 goto miss
+t = call slCaret d pick x
+index = index << 32
+index = index | t
+return index
+miss:
+return 0
+end
+
+# A supplied endpoint can fall inside a scalar. Look back at most three
+# bytes for its lead and trim inward. Do not measure a partial UTF-8 prefix
+# as a string of replacement glyphs. Invalid bytes still advance singly.
+proc slEdge p len pos up
+local i q stop n next
+i = pos - 3
+stop = p + len
+scan:
+if i >= pos goto same
+q = p + i
+n = call brUtf q stop
+n = n >> 32
+next = i + n
+if next > pos goto inside
+i = next
+goto scan
+inside:
+if up == 0 goto lower
+return next
+lower:
+return i
+same:
+return pos
+end
+
+# Clip before touching the packed surface. Tint the existing paint rather
+# than changing the draw or repainting over decorations and glyph bearings.
+proc slTint d r a b
+local x y right bottom w h top node p t dst stop
+x = load64 r Draw_x
+w = load64 d Doc_width
+if x >= w goto done
+y = load64 r Draw_y
+top = load64 d Doc_scroll
+h = load64 d Doc_height
+h = top + h
+if y >= h goto done
+bottom = load64 r Draw_h
+bottom = y + bottom
+if bottom <= top goto done
+if bottom <= h goto clip
+bottom = h
+clip:
+if y >= top goto measure
+y = top
+measure:
+node = load64 r Draw_node
+p = load64 r Draw_data
+right = load64 r Draw_w
+t = load64 r Draw_len
+if b == t goto limit
+b = call slEdge p t b 0
+right = call brMeasure d node p b
+limit:
+right = x + right
+if right <= w goto start
+right = w
+start:
+if a == 0 goto row
+a = call slEdge p t a 1
+t = call brMeasure d node p a
+x = x + t
+row:
+if x >= right goto done
+t = right - x
+t = t * 4
+line:
+dst = call brPixel d x y
+if dst == 0 goto done
+stop = dst + t
+pixel:
+call brBlend dst 0x3186ec 94
+dst = dst + 4
+if dst < stop goto pixel
+y = y + 1
+if y < bottom goto line
+done:
+return 0
+end
+
+# Style boundaries can be inside a word. Join consecutive fragments of
+# long tokens even across wraps. Infer collapsed spaces from actual gaps
+# and paragraph breaks from nonoverlapping lines, not unequal font sizes.
+proc slGap prev r
+local a b t node
+if prev == 0 goto none
+a = load64 prev Draw_y
+b = load64 r Draw_y
+t = load64 prev Draw_h
+t = a + t
+if t <= b goto line
+t = load64 r Draw_h
+t = b + t
+if t <= a goto line
+a = load64 prev Draw_x
+t = load64 prev Draw_w
+a = a + t
+b = load64 r Draw_x
+if b <= a goto none
+return 32
+line:
+node = load64 prev Draw_node
+t = load64 r Draw_node
+if node != t goto newline
+a = load64 prev Draw_data
+t = load64 prev Draw_len
+a = a + t
+b = load64 r Draw_data
+if a == b goto none
+t = load64 node Node_pre
+if t == 1 goto newline
+return 32
+newline:
+return 10
+none:
+return 0
+end
+
+# A null output means paint. Saturating subtraction intersects the ordered
+# half-open range with each draw span. Neither sentinel is a draw pointer.
+proc slRange d from to out limit
+local i count list r key a b p stop val n t prev gap room
+if from <= to goto start
+t = from
+from = to
+to = t
+start:
+if from == 0 goto done
+if from == to goto done
+i = from >> 32
+i = i - 1
+list = load64 d Doc_draws
+count = load64 d Doc_length
+prev = 0
+loop:
+if i >= count goto done
+r = i * Draw_size
+r = list + r
+i = i + 1
+key = i << 32
+if key >= to goto done
+t = call slText r
+if t == 0 goto loop
+a = from - key
+b = to - key
+t = load64 r Draw_len
+if b <= t goto check
+b = t
+check:
+if a >= b goto loop
+if out != 0 goto copy
+call slTint d r a b
+goto loop
+copy:
+gap = call slGap prev r
+p = load64 r Draw_data
+stop = p + b
+p = p + a
+scalar:
+if p >= stop goto loop
+val = call brUtf p stop
+n = val >> 32
+p = p + n
+# Drop malformed bytes, including any partial scalar at either endpoint.
+if val == 0x10000fffd goto scalar
+val = val & 0xffffffff
+if val == 0 goto scalar
+room = limit - out
+if n > room goto done
+if gap == 0 goto emit
+if n == room goto done
+store8 out gap
+out = out + 1
+gap = 0
+emit:
+out = call htmlEncode out val
+prev = r
+goto scalar
+done:
+return out
+end
+
+proc brHighlight d from to
+call slRange d from to 0 0
+return 0
+end
+
+# Capacity includes the terminator. No output pointer survives the call.
+proc brSelected d from to buf cap
+local limit out len
+if cap == 0 goto empty
+if buf == 0 goto empty
+limit = cap - 1
+limit = buf + limit
+out = call slRange d from to buf limit
+store8 out 0
+len = out - buf
+return len
+empty:
+return 0
+end

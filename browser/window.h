@@ -28,8 +28,8 @@ typedef struct {
     Presenter *presenter;
     SDL_Cursor *pointer, *text, *arrow;
     int root, width, height, selected, count, mouse_x, mouse_y;
-    int mode, drag, nmarks;
-    bool quit, dirty, online, all, menu, select_input;
+    int mode, drag, nmarks, press_x, press_y;
+    bool quit, dirty, online, all, menu, select_input, pressed, selecting;
     const char *home;
     char input[URL_CAP], query[129], marks[MARKS][URL_CAP];
     size_t caret;

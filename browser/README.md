@@ -25,9 +25,11 @@ b=browser/out/form-browser
 
 The last snapshot shows **Robin: 1**. `--action` uses the same renderer and
 navigation path as the window. `--dump` emits JSON with the virtual or HTTPS
-URL, status, DOM, selected
-style values, document-space boxes and drawing operations. Pointer coordinates
-are viewport pixels. Use `--action resize:320x640` to reflow the current DOM.
+URL, status, DOM, style values, document-space boxes, drawing operations and
+selected text. Pointer coordinates are viewport pixels. Use `--action
+resize:320x640` to reflow the current DOM. For a selection, pass `--action
+select:X,Y --action extend:X,Y` or `--action select-all`. This exposes the
+text in JSON without accessing the system clipboard.
 
 On the [Form Niri desktop](../docs/NIRI-DESKTOP.md), **Alt+W** launches
 `/usr/bin/form-browser`. Press Tab and Enter to follow the guide link, then
@@ -38,6 +40,9 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 | --- | --- |
 | Ctrl+L, Enter | Enter an address, then navigate |
 | Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+1..8 | Open, close, cycle or select tabs |
+| Ctrl+click or middle click | Open a link in a new tab |
+| Drag, Ctrl+A, Ctrl+C | Select part or all of a page and copy text |
+| Ctrl+A then Ctrl+X, Ctrl+V | Cut the selected field value, paste in a field |
 | Tab, Shift+Tab, Enter | Focus the next or previous control, activate it |
 | Ctrl+[, Ctrl+], Ctrl+R, Esc | Back, Forward, Reload, Stop |
 | Ctrl+F, F3 | Find inside a text run and repeat |
@@ -54,7 +59,11 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
   into packed XRGB. `Actions` handles focus, hit testing, edits and search.
   `Expression`, `Bindings` and `Script` implement a small local-only JavaScript
   subset with variables, arithmetic, strings, DOM changes and click handlers.
-  `Submit` serializes a bounded set of GET forms. `Url` and `History`
+  `Selection` snaps endpoints to UTF-8 scalars, highlights clipped runs and
+  copies up to 65,535 bytes of document text, excluding control labels and
+  field values. Reflow resets the selection. Only the UI can write to the
+  clipboard in response to user input. `Submit` serializes a bounded set of
+  GET forms. `Url` and `History`
   resolve addresses and manage 64 entries per tab.
 * **C host:** window controls and input routing, jobs, navigation commits,
   resource access, renderer process management and IPC. SDL handles window
@@ -91,8 +100,8 @@ Enter in a text field omits the button. An explicit button sends its own
 name and value too. Query-bearing requests cannot redirect to other origins.
 **Search text goes in the URL**, including history and dumps. Use sample
 values only. POST, file and password controls and form overrides are not
-supported. No cookies, proxy,
-saved credentials, online scripts, or authenticated browsing. Do not treat
+supported. No cookies, proxy, saved credentials, online scripts, or
+authenticated browsing. Do not treat
 these policies as a complete security review.
 
 ## Check the implementation
@@ -103,7 +112,9 @@ python3 -B -Werror -m unittest discover -s browser -v
 python3 -B -Werror scripts/kernel/test_niri_desktop.py -v
 ```
 
-The browser tests use Pillow. `test_guest.py` also needs the built Form kernel,
+The browser tests use Pillow. The clipboard and mouse check uses a private
+Xvfb and skips if xvfb-run, xauth or xdotool are not installed.
+`test_guest.py` also needs the built Form kernel,
 KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
 isolated Linux tree and the Form guest, with no Qt libraries in the tree.
 For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser

@@ -33,6 +33,20 @@ static void dimensions(Window *w, Slot *s, unsigned *a, unsigned *b) {
     *b = pixels(viewport(w),s->zoom,MIN_HEIGHT,MAX_HEIGHT);
 }
 
+static void stop_gesture(Window *w) {
+    w->pressed = w->selecting = false;
+    w->drag = -1;
+}
+
+static void page_closed(Window *w) {
+    Slot *s = active(w);
+    stop_gesture(w);
+    close_page(s->tab.page);
+    s->tab.page = NULL;
+    label(s->note, MAX_TITLE, "Page closed. Press Ctrl+R to retry.");
+    w->dirty = true;
+}
+
 static bool issue(Window *w, Command cmd, const char *data) {
     Slot *s = active(w);
     if (!s->tab.page) return false;
@@ -42,9 +56,7 @@ static bool issue(Window *w, Command cmd, const char *data) {
         cmd.len = strlen(data);
     }
     if (!event(s->tab.page, cmd, data)) {
-        close_page(s->tab.page);
-        s->tab.page = NULL;
-        label(s->note, MAX_TITLE, "Page closed. Press Ctrl+R to retry.");
+        page_closed(w);
         return false;
     }
     if (cmd.op != HOVER) *s->note = 0;
@@ -59,6 +71,7 @@ static void fit(Window *w) {
 }
 
 static void leave(Window *w) {
+    stop_gesture(w);
     w->mode = PAGE_MODE;
     w->all = w->menu = w->select_input = false;
     w->dirty = true;
@@ -111,7 +124,11 @@ static void ready(Window *w) {
         } else *s->note = 0;
         free(j);
         s->job = NULL;
-        if (i == w->selected) fit(w);
+        if (i == w->selected) {
+            stop_gesture(w);
+            w->select_input = false;
+            fit(w);
+        }
         w->dirty = true;
     }
 }
@@ -265,6 +282,20 @@ static void scroll_page(Window *w, int64_t delta) {
     issue(w,(Command){SCROLL,(unsigned)pos,0,0},NULL);
 }
 
+static void copy_page(Window *w, bool cut) {
+    Page *p = active(w)->tab.page;
+    bool field = p->info.editing && w->select_input;
+    if (cut && !field) return;
+    char text[CLIP_CAP];
+    if (!copy_selection(p, field, text)) { page_closed(w); return; }
+    if (!*text) return;
+    if (SDL_SetClipboardText(text)) {
+        label(active(w)->note, MAX_TITLE, "Cannot write to clipboard");
+        return;
+    }
+    if (cut) insert(w, "");
+}
+
 static void keypress(Window *w, SDL_Keysym sym) {
     SDL_Keycode k = sym.sym;
     bool ctrl = sym.mod & KMOD_CTRL, alt = sym.mod & KMOD_ALT, shift = sym.mod & KMOD_SHIFT;
@@ -273,6 +304,7 @@ static void keypress(Window *w, SDL_Keysym sym) {
     w->dirty = true;
     if (k == SDLK_ESCAPE) {
         if (w->mode == PAGE_MODE && s->job) atomic_store(&s->job->cancel,true);
+        else if (w->mode == PAGE_MODE && !w->menu && p) issue(w,(Command){.op=CLEAR_TEXT},NULL);
         leave(w);
     } else if (ctrl && k == SDLK_q) w->quit = true;
     else if (ctrl && k == SDLK_w) close_tab(w,w->selected);
@@ -302,8 +334,11 @@ static void keypress(Window *w, SDL_Keysym sym) {
         if (k == SDLK_TAB) {
             w->select_input = false;
             issue(w,(Command){TAB,shift,0,0},NULL);
-        } else if (p->info.editing && ctrl && k == SDLK_a) w->select_input = true;
-        else if (p->info.editing && k == SDLK_BACKSPACE) {
+        } else if (ctrl && k == SDLK_a) {
+            if (p->info.editing) w->select_input = true;
+            else issue(w,(Command){.op=ALL_TEXT},NULL);
+        } else if (ctrl && (k == SDLK_c || k == SDLK_x)) copy_page(w,k == SDLK_x);
+        else if (p->info.editing && (k == SDLK_BACKSPACE || (w->select_input && k == SDLK_DELETE))) {
             issue(w,(Command){.op=w->select_input ? REPLACE : ERASE},"");
             w->select_input = false;
         } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) activate(w,(Command){.op=ACTIVATE});
@@ -326,6 +361,38 @@ static void drag_scroll(Window *w, int y) {
     if (pos > viewport(w)-h) pos = viewport(w)-h;
     Word target = (Word)pos * (p->info.bottom - p->h) / (viewport(w)-h);
     issue(w,(Command){SCROLL,target,0,0},NULL);
+}
+
+static bool content_point(Window *w, unsigned op, int x, int y, Command *cmd) {
+    Page *p = active(w)->tab.page;
+    if (!p || x < 0 || x >= view_width(w) || y < BAR || y >= BAR + viewport(w)) return false;
+    *cmd = (Command){op, (Word)x * p->w / view_width(w),
+                     (Word)(y-BAR) * p->h / viewport(w), 0};
+    return true;
+}
+
+/* Wait for release before activating a link. Dragging its text must never
+ * navigate. An intervening tab change, navigation or resize cancels it. */
+static void selection_move(Window *w, int x, int y) {
+    if (!w->pressed) return;
+    Command at;
+    if (!w->selecting) {
+        if (abs(x-w->press_x) < 4 && abs(y-w->press_y) < 4) return;
+        w->selecting = true;
+        if (!content_point(w,PICK_TEXT,w->press_x,w->press_y,&at) || !issue(w,at,NULL)) return;
+    }
+    if (content_point(w,EXTEND_TEXT,x,y,&at)) issue(w,at,NULL);
+}
+
+static void release(Window *w, int x, int y, int button) {
+    if (button != SDL_BUTTON_LEFT) return;
+    if (w->pressed) {
+        selection_move(w,x,y);
+        Command at;
+        if (w->pressed && !w->selecting && content_point(w,CLICK,x,y,&at)) activate(w,at);
+    }
+    stop_gesture(w);
+    w->dirty = true;
 }
 
 static void click(Window *w, int x, int y, int button) {
@@ -363,19 +430,26 @@ static void click(Window *w, int x, int y, int button) {
         else w->menu = true;
     } else if (p && y < BAR+viewport(w)) {
         if (x >= view_width(w)) {
+            if (button != SDL_BUTTON_LEFT) return;
             int h, top = thumb(w,&h);
             if (!h) return;
             w->drag = y >= top && y < top+h ? y-top : h/2;
             drag_scroll(w,y);
-        } else if (button == SDL_BUTTON_LEFT) {
-            unsigned px = (Word)x * p->w / view_width(w);
-            unsigned py = (Word)(y-BAR) * p->h / viewport(w);
-            activate(w,(Command){CLICK,px,py,0});
+        } else if (button == SDL_BUTTON_MIDDLE || (SDL_GetModState() & KMOD_CTRL)) {
+            Command at;
+            char url[URL_CAP];
+            if (content_point(w,LINK_AT,x,y,&at) && issue(w,at,NULL) && *p->info.target &&
+                location(&s->tab,VISIT,p->info.target,url)) new_tab(w,url);
+        } else {
+            w->press_x = x;
+            w->press_y = y;
+            w->pressed = true;
         }
     }
 }
 
 static void motion(Window *w, int x, int y) {
+    if (w->pressed) { selection_move(w,x,y); return; }
     if (w->drag >= 0) { drag_scroll(w,y); return; }
     Page *p = active(w)->tab.page;
     bool content = !w->menu && x >= 0 && x < view_width(w) && y >= BAR && y < BAR+viewport(w);
@@ -403,7 +477,9 @@ static void handle(Window *w, SDL_Event *e) {
     case SDL_QUIT: w->quit = true; break;
     case SDL_WINDOWEVENT:
         if (e->window.event == SDL_WINDOWEVENT_CLOSE) w->quit = true;
+        if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) stop_gesture(w);
         if (e->window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+            stop_gesture(w);
             int a,b;
             SDL_GetWindowSize(w->win,&a,&b);
             if (a >= 360 && b >= 240 && a <= (int)MAX_WIDTH && b <= (int)MAX_HEIGHT) {
@@ -416,8 +492,14 @@ static void handle(Window *w, SDL_Event *e) {
     case SDL_KEYDOWN: keypress(w,e->key.keysym); break;
     case SDL_TEXTINPUT: insert(w,e->text.text); break;
     case SDL_MOUSEBUTTONDOWN: click(w,e->button.x,e->button.y,e->button.button); break;
-    case SDL_MOUSEBUTTONUP: w->drag = -1; w->dirty = true; break;
-    case SDL_MOUSEMOTION: motion(w,e->motion.x,e->motion.y); break;
+    case SDL_MOUSEBUTTONUP: release(w,e->button.x,e->button.y,e->button.button); break;
+    case SDL_MOUSEMOTION: {
+        /* Coalesce adjacent motions, never across button/key events. */
+        SDL_Event next;
+        if (SDL_PeepEvents(&next,1,SDL_PEEKEVENT,SDL_FIRSTEVENT,SDL_LASTEVENT) != 1 ||
+            next.type != SDL_MOUSEMOTION) motion(w,e->motion.x,e->motion.y);
+        break;
+    }
     case SDL_MOUSEWHEEL:
         scroll_page(w,(int64_t)e->wheel.y * (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? 56 : -56));
         break;

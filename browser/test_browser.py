@@ -4,6 +4,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -196,6 +197,100 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(counted["title"], "Zoë")
         self.assertIn("count=2", visible(counted))
         self.assertNotIn("idle", visible(counted))
+
+    def selection_page(self):
+        self.start.write_text('''<title>Copy from page</title>
+            <p><a href="linked.html">Lemon</a> <b>café</b> 🐦</p><p>Hello <i>world</i>!</p>
+            <p><input id="name" value="seed">
+            <button onclick="document.title = document.getElementById('name').value">Show</button></p>''')
+        (self.site / 'linked.html').write_text('<title>Linked</title><p>Other page</p>')
+        page, image = self.frame()
+        runs = {d['text']: d['box'] for d in page['draws'] if d['kind'] == 2}
+        return page, image, runs
+
+    def test_drag_selection_in_both_directions_and_invalidation(self):
+        baseline, original, runs = self.selection_page()
+        x, y, w, h = runs['café']
+        sx, sy, *_ = runs['Lemon']
+        start, end = f'{sx},{sy+1}', f'{x+w},{y+h//2}'
+        for a, b in [(start, end), (end, start)]:
+            actions = [f'select:{a}', f'extend:{b}']
+            page, selected = self.frame(*actions)
+            self.assertEqual(page['url'], '/index.html')
+            self.assertEqual(page['selection'], 'Lemon café')
+            self.assertEqual(page['draws'], baseline['draws'])
+            self.assertNotEqual(selected.getpixel((x, y)), original.getpixel((x, y)))
+            self.assertEqual(selected.getpixel((x+w, y)), original.getpixel((x+w, y)))
+            cleared, image = self.frame(*actions, 'clear-selection')
+            self.assertEqual(cleared['selection'], '')
+            self.assertEqual(image, original)
+        self.assertEqual(self.browse('select-all')['selection'], 'Lemon café 🐦\nHello world!')
+        for event in ['tab', 'resize:320x180', 'click:400,180', 'open:linked.html']:
+            self.assertEqual(self.browse('select-all', event)['selection'], '', event)
+
+    def test_selection_scrolled_bounded_and_unicode_safe(self):
+        self.start.write_text('<div style="height:800px"></div><p>αβ🐦é</p>')
+        page = self.browse('scroll:780', size='320x120')
+        x, y, w, h = next(d['box'] for d in page['draws'] if d['text'])
+        y += h // 2 - page['scroll']
+        for i in range(x, x+w+1):
+            result = self.browse('scroll:780', f'select:{x},{y}', f'extend:{i},{y}', size='320x120')
+            self.assertTrue('αβ🐦é'.startswith(result['selection']))
+        self.assertEqual(result['selection'], 'αβ🐦é')
+        self.start.write_text('<p>' + '🐦' * 17000 + '</p>')
+        self.assertEqual(self.browse('select-all')['selection'], '🐦' * (65535 // 4))
+
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ('xvfb-run', 'xdotool', 'xauth')),
+                         'requires private Xvfb and xdotool')
+    def test_window_drag_copy_paste_and_links(self):
+        # Never send keys to the host display. Use real SDL input, an isolated
+        # clipboard and a page title set by our local Form script interpreter.
+        _, _, runs = self.selection_page()
+        x, y, w, h = runs['Lemon']
+        end = runs['café'][0] + runs['café'][2]
+        bar = 90
+        script = r'''
+            set -eu
+            "$1" --size 650x360 "$2" & pid=$!
+            trap 'kill "$pid" 2>/dev/null || :' EXIT
+            window() {
+                for i in {1..80}; do
+                    id=$(xdotool search --onlyvisible --pid "$pid" --name "^$1 [|] Form Browser$" | head -1)
+                    if test -n "$id"; then return 0; fi
+                    kill -0 "$pid" || return 1
+                    sleep .05
+                done
+                xdotool search --onlyvisible --pid "$pid" --name . getwindowname %@ >&2 || :
+                return 1
+            }
+            window 'Copy from page'
+            xdotool windowfocus "$id" mousemove --window "$id" "$3" "$4" mousedown 1 \
+                    mousemove --window "$id" "$5" "$4" mouseup 1
+            xdotool key --delay 60 ctrl+c Tab Tab ctrl+a ctrl+v Tab Return
+            window 'Lemon café'
+            xdotool mousemove --window "$id" "$6" "$4" click 2
+            window Linked
+            xdotool key ctrl+w
+            window 'Lemon café'
+            xdotool click 1
+            window Linked
+            xdotool key ctrl+bracketleft
+            window 'Copy from page'
+            xdotool key ctrl+q
+            wait "$pid"
+            trap - EXIT
+        '''
+        # Xvfb can exit after its launcher returns. Do not start GLX or a
+        # Mesa shader-cache writer that could race scratch teardown.
+        env = dict(PATH=os.environ['PATH'], LC_ALL='C.UTF-8', TMPDIR=str(self.work),
+                   HOME=str(self.work), SDL_VIDEODRIVER='x11', SDL_RENDER_DRIVER='software',
+                   MESA_SHADER_CACHE_DISABLE='true')
+        server = '-screen 0 1024x768x24 -nolisten tcp -extension GLX'
+        result = subprocess.run(['xvfb-run', '-a', '-s', server, 'bash', '-c', script, 'browser-test',
+                                 BROWSER, self.start, str(x + 1), str(bar + y + h//2),
+                                 str(end), str(x + w//2)], cwd=self.work, env=env,
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_get_form_focus_encoding_history_and_submitter(self):
         self.start.write_text('''<title>Search</title>

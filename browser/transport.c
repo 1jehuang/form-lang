@@ -89,6 +89,17 @@ static bool subresource(Page *p, Access *access, Reply *req) {
     return ok;
 }
 
+/* Only a user copy request or an explicit headless dump asks for text.
+ * No renderer-initiated command can read or write the system clipboard. */
+bool copy_selection(Page *p, bool field, char out[CLIP_CAP]) {
+    Command cmd = {.op = COPY_TEXT, .a = field};
+    Reply r;
+    if (!send_all(p->fd, &cmd, sizeof cmd) || !receive(p->fd, &r, sizeof r) ||
+        r.kind != TEXT_REPLY || r.bytes >= CLIP_CAP || !receive(p->fd, out, r.bytes)) return false;
+    out[r.bytes] = 0;
+    return true;
+}
+
 static bool transaction(Page *p, Command cmd, const void *data, Access *access) {
     if (!send_all(p->fd, &cmd, sizeof cmd) || !send_all(p->fd, data, cmd.len)) return false;
     for (unsigned i = 0; i <= 23; ++i) {
@@ -124,7 +135,7 @@ static bool transaction(Page *p, Command cmd, const void *data, Access *access) 
             p->h = height;
         }
         if (!receive(p->fd, p->pixels, r.bytes)) return false;
-        if (cmd.op != ACTIVATE && cmd.op != CLICK) r.target[0] = 0;
+        if (cmd.op != ACTIVATE && cmd.op != CLICK && cmd.op != LINK_AT) r.target[0] = 0;
         else if (r.submission) {
             char resolved[URL_CAP];
             if (!brFormTarget(W(p->url), W(r.target), W(resolved))) {

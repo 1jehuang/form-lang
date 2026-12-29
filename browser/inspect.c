@@ -23,12 +23,15 @@ static void string(FILE *f, Word p) { quote(f, p, brLen(p)); }
 
 /* Only the trusted parent knows the committed address and policy status.
  * Include these in the CLI report, not in the renderer's input data. */
-bool print_inspection(const Page *page, const char *data, size_t len) {
-    if (len < 3 || *data != '{') return false;
+bool print_inspection(Page *page, const char *data, size_t len) {
+    char selected[CLIP_CAP];
+    if (len < 3 || *data != '{' || !copy_selection(page, false, selected)) return false;
     fputs("{\"url\":", stdout);
     string(stdout, W(page->url));
     fputs(",\"status\":", stdout);
     string(stdout, W(page->info.status));
+    fputs(",\"selection\":", stdout);
+    string(stdout, W(selected));
     fputc(',', stdout);
     return !ferror(stdout) && fwrite(data + 1, 1, len - 1, stdout) == len - 1;
 }

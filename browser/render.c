@@ -14,7 +14,7 @@ static struct {
     unsigned char bytes[ASSET_CAP + 1];
     Fonts *fonts;
     bool web;
-    Word match;
+    Word match, anchor, extent;
 } page;
 
 static bool fail(const char *reason) {
@@ -98,7 +98,8 @@ static bool reflow(Doc *d) {
     memset(page.pool + mark/8, 0, d->used - mark);
     d->used = mark;
     d->hover = 0;
-    page.match = 0;
+    /* A relayout invalidates all retained draw indices. */
+    page.match = page.anchor = page.extent = 0;
     for (unsigned pass = 0; pass < 5; ++pass) {
         memset(page.work, 0, sizeof page.work);
         if (!brLayout(W(d))) return false;
@@ -114,6 +115,7 @@ static bool reflow(Doc *d) {
 
 static bool present(Doc *d, Reply *r) {
     if (!brPaint(W(d))) return false;
+    if (page.anchor && page.extent) brHighlight(W(d), page.anchor, page.extent);
     if (page.match && page.match <= d->length)
         brRing(W(d), W(&page.draws[page.match - 1]), 0xe38c12);
     r->top = d->scroll;
@@ -136,11 +138,44 @@ static bool action(Doc *d, Command cmd) {
     page.bytes[cmd.len] = 0;
     switch (cmd.op) {
     case DUMP: return inspect(d);
+    case COPY_TEXT: {
+        const char *text = (char *)page.bytes;
+        r.kind = TEXT_REPLY;
+        if (!cmd.a) {
+            r.bytes = brSelected(W(d), page.anchor, page.extent, W(text), CLIP_CAP);
+        } else if (brEditable(d->focus)) {
+            text = STR(PTR(Node, d->focus)->value);
+            Word n = brLen(W(text));
+            if (n < CLIP_CAP) r.bytes = n;
+        }
+        return r.bytes < CLIP_CAP && send_all(1, &r, sizeof r) && send_all(1, text, r.bytes);
+    }
+    case PICK_TEXT:
+        d->focus = d->hover = 0;
+        page.anchor = page.extent = brPick(W(d), cmd.a, cmd.b);
+        break;
+    case EXTEND_TEXT: {
+        Word at = brPick(W(d), cmd.a, cmd.b);
+        if (at && page.anchor) page.extent = at;
+        break;
+    }
+    case ALL_TEXT:
+        d->focus = d->hover = 0;
+        page.anchor = 1;
+        page.extent = UINT64_MAX;
+        break;
+    case CLEAR_TEXT: page.anchor = page.extent = 0; break;
+    case LINK_AT:
+        brLinkRef(W(d), brHit(W(d), cmd.a, cmd.b), W(r.target));
+        break;
     case RESIZE:
         if (!resize_page(d, cmd.a, cmd.b)) return false;
         layout = true;
         break;
-    case TAB: brTab(W(d), cmd.a); break;
+    case TAB:
+        page.anchor = page.extent = 0;
+        brTab(W(d), cmd.a);
+        break;
     case SCROLL: brScroll(W(d), cmd.a); break;
     case FRAGMENT:
         if (!*s) brScroll(W(d), 0);
@@ -157,6 +192,7 @@ static bool action(Doc *d, Command cmd) {
         break;
     }
     case CLICK:
+        page.anchor = page.extent = 0;
         d->focus = brHit(W(d), cmd.a, cmd.b);
         /* fall through */
     case ACTIVATE: {

@@ -21,7 +21,8 @@ static const char help[] =
     "only for local pages. Use trusted fixtures, not personal data.\n\n"
     "Headless events: tab, shift-tab, enter, back, forward, reload, erase,\n"
     "  open:URL, click:X,Y, hover:X,Y, resize:WxH, scroll:Y, type:TEXT,\n"
-    "  replace:TEXT, find:TEXT. Coordinates are in page viewport pixels.\n";
+    "  replace:TEXT, find:TEXT, select:X,Y, extend:X,Y, select-all,\n"
+    "  clear-selection. Coordinates are in page viewport pixels.\n";
 
 bool snapshot(Page *p, const char *output) {
     png_image image = {.version = PNG_IMAGE_VERSION, .width = p->w, .height = p->h,
@@ -85,7 +86,12 @@ static bool step(Driver *d, const char *text) {
     else if (!strcmp(text, "shift-tab")) { c.op = TAB; c.a = 1; }
     else if (!strcmp(text, "enter")) c.op = ACTIVATE;
     else if (!strcmp(text, "erase")) c.op = ERASE;
-    else if (!strncmp(text, "click:", 6) || !strncmp(text, "hover:", 6)) {
+    else if (!strcmp(text, "select-all")) c.op = ALL_TEXT;
+    else if (!strcmp(text, "clear-selection")) c.op = CLEAR_TEXT;
+    else if (!strncmp(text, "select:", 7) || !strncmp(text, "extend:", 7)) {
+        c.op = *text == 's' ? PICK_TEXT : EXTEND_TEXT;
+        if (!pair(arg, &c.a, &c.b, ',')) return false;
+    } else if (!strncmp(text, "click:", 6) || !strncmp(text, "hover:", 6)) {
         c.op = *text == 'c' ? CLICK : HOVER;
         if (!pair(arg, &c.a, &c.b, ',')) return false;
     } else if (!strncmp(text, "resize:", 7)) {
