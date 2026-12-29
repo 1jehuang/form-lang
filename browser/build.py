@@ -65,19 +65,23 @@ def assemble(directory):
     return [assembly / (name + '.s') for name in modules]
 
 
+def link(work, exe, extra=()):
+    sources = assemble(work)
+    flags = shlex.split(subprocess.check_output(
+        ['pkg-config', '--cflags', '--libs', *LIBS], text=True))
+    subprocess.run([os.getenv('CC', 'cc'), '-std=c11', '-D_GNU_SOURCE', '-O2',
+                    '-Wall', '-Wextra', '-Werror', '-fstack-protector-strong',
+                    '-Wl,-z,noexecstack,-z,relro,-z,now', '-I', work,
+                    *(HERE / (name + '.c') for name in PLATFORM), *sources, *extra, '-o', exe, *flags],
+                   check=True, env=dict(os.environ, TMPDIR=str(work)))
+
+
 def build(output=OUT):
     output.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='build-', dir=output) as tmp:
         work = Path(tmp)
-        sources = assemble(work)
-        flags = shlex.split(subprocess.check_output(
-            ['pkg-config', '--cflags', '--libs', *LIBS], text=True))
         exe = work / BINARY.name
-        subprocess.run([os.getenv('CC', 'cc'), '-std=c11', '-D_GNU_SOURCE', '-O2',
-                        '-Wall', '-Wextra', '-Werror', '-fstack-protector-strong',
-                        '-Wl,-z,noexecstack,-z,relro,-z,now', '-I', work,
-                        *(HERE / (name + '.c') for name in PLATFORM), *sources, '-o', exe, *flags],
-                       check=True, env=dict(os.environ, TMPDIR=tmp))
+        link(work, exe)
         pages = output / 'pages'
         pages.mkdir(exist_ok=True)
         files = [(HERE / 'pages' / name, name) for name in PAGES]

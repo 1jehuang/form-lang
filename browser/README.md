@@ -113,12 +113,16 @@ python3 -B -Werror scripts/kernel/test_niri_desktop.py -v
 ```
 
 The browser tests use Pillow. The clipboard and mouse check uses a private
-Xvfb and skips if xvfb-run, xauth or xdotool are not installed.
+Xvfb and skips if xvfb-run, xauth or xdotool are not installed. The HTTPS
+tests require the openssl command. A test-only link fixture supplies a
+private CA, fixed host mappings and preconnected Unix socket pairs instead
+of public DNS and TCP. It exercises libcurl TLS, hostname checks, redirects,
+GET requests and resource loading, not the public IPv4 socket filter.
 `test_guest.py` also needs the built Form kernel,
 KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
 isolated Linux tree and the Form guest, with no Qt libraries in the tree.
 For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
--p 'test_[bf]*.py' -v`. The last command in the block exercises the full Niri
+-p 'test_[bfh]*.py' -v`. The last command in the block exercises the full Niri
 desktop, including the native browser's Start → Guide → Back pixels.
 
 `build.py` verifies the SHA-256 pin of `Profile.form` and invokes the Form
