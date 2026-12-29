@@ -3,7 +3,7 @@ import CssTypes
 system implements Profile
 
 # All scratch belongs to the document. Bound both storage and the product
-# of selectors, ancestor visits, class bytes and declaration applications.
+# of selectors, tree visits, attribute bytes and declaration applications.
 proc csReserve doc bytes
 local book used cap room result error
 error = load64 doc Doc_error
@@ -134,6 +134,13 @@ if c == want goto done
 if want != 123 goto group
 if c == 59 goto done
 group:
+# A comma inside a malformed attribute must not start another selector.
+if want != 44 goto parens
+if c == 91 goto enter
+if c != 93 goto parens
+if level == 0 goto step
+goto leave
+parens:
 if c == 40 goto enter
 if c == 123 goto enter
 if c == 41 goto leave
@@ -243,22 +250,139 @@ store64 doc 3 Doc_error
 return 0
 end
 
-string csPseudos "root focus hover"
+# Attribute names and unquoted values use simple identifiers, not numbers.
+proc csIdentEnd p
+local q c
+q = p
+c = load8 q
+if c != 45 goto check
+q = q + 1
+c = load8 q
+check:
+if c < 48 goto scan
+if c <= 57 goto bad
+scan:
+q = call csNameEnd q
+c = q - p
+if c == 0 goto bad
+if c > 128 goto bad
+if c != 1 goto done
+c = load8 p
+if c == 45 goto bad
+done:
+return q
+bad:
+return 0
+end
+
+# A successful parse returns the byte after ']'. Only the first byte of the
+# operator is needed: zero means presence and '=' means exact equality.
+proc csReadAttr doc p attr
+local q n key op c quote start value fold
+p = p + 1
+p = call csSkip p
+q = call csIdentEnd p
+if q == 0 goto bad
+n = q - p
+key = call brLower doc p n
+if key == 0 goto bad
+p = call csSkip q
+op = load8 p
+value = 0
+fold = 0
+if op == 93 goto presence
+if op == 61 goto equal
+if op == 126 goto operator
+if op == 124 goto operator
+if op == 94 goto operator
+if op == 36 goto operator
+if op != 42 goto bad
+operator:
+p = p + 1
+c = load8 p
+if c != 61 goto bad
+equal:
+p = p + 1
+p = call csSkip p
+quote = load8 p
+if quote == 34 goto stringValue
+if quote == 39 goto stringValue
+start = p
+p = call csIdentEnd p
+if p == 0 goto bad
+n = p - start
+goto flag
+stringValue:
+p = p + 1
+start = p
+q = p
+scan:
+c = load8 p
+if c == 0 goto bad
+if c == 10 goto bad
+if c == 12 goto bad
+if c == 13 goto bad
+p = p + 1
+if c == quote goto closed
+if c != 92 goto byte
+# Compact escaped quotes and backslashes on the private stylesheet copy.
+c = load8 p
+p = p + 1
+if c == 34 goto byte
+if c == 39 goto byte
+if c != 92 goto bad
+byte:
+store8 q c
+q = q + 1
+goto scan
+closed:
+n = q - start
+if n > 128 goto bad
+flag:
+p = call csSkip p
+c = load8 p
+if c == 93 goto copy
+c = call brFold c
+if c != 105 goto bad
+fold = 1
+p = p + 1
+p = call csSkip p
+c = load8 p
+if c != 93 goto bad
+copy:
+value = call brSpan doc start n fold
+if value == 0 goto bad
+goto save
+presence:
+op = 0
+save:
+store64 attr key CsAttr_key
+store64 attr op CsAttr_op
+store64 attr value CsAttr_value
+store64 attr fold CsAttr_fold
+p = p + 1
+return p
+bad:
+return 0
+end
+
+string csPseudos "root focus hover first-child last-child only-child empty link disabled enabled checked"
 
 # Only pages with matching dynamic selector types need style invalidation
 # on focus or hover changes. Keep the two bits, not borrowed CSS strings.
 proc csWatch doc name
-local book bits key which
+local book bits key which mask
 key = addr csPseudos
 which = call csWord name key
 if which < 2 goto done
-which = which - 1
+if which > 3 goto done
+mask = which - 1
 book = load64 doc Doc_rules
 bits = load64 book CsBook_states
-bits = bits | which
+bits = bits | mask
 store64 book bits CsBook_states
 done:
-return 0
+return which
 end
 
 proc brWatching doc mask
@@ -282,6 +406,7 @@ if count >= 32 goto ignore
 c = load8 p
 if c == 0 goto ignore
 kind = c
+if c == 91 goto attribute
 if c == 46 goto class
 if c == 58 goto class
 if c == 35 goto id
@@ -292,6 +417,13 @@ if c == 42 goto star
 kind = 0
 rank = rank + 1
 goto word
+attribute:
+rank = rank + 64
+name = call csReserve doc CsAttr_size
+if name == 0 goto ignore
+p = call csReadAttr doc p name
+if p == 0 goto ignore
+goto add
 class:
 rank = rank + 64
 goto prefix
@@ -313,7 +445,8 @@ name = 0
 p = p + 1
 token:
 if kind != 58 goto add
-call csWatch doc name
+name = call csWatch doc name
+if name == 0 goto ignore
 add:
 test = call csReserve doc CsTest_size
 if test == 0 goto ignore
@@ -498,8 +631,8 @@ done:
 return 0
 end
 
-# IDs and whitespace-delimited class tokens compare case-sensitively.
-proc csClass doc text name
+# Class names and ~= both match whole whitespace-delimited tokens.
+proc csClass doc text name fold
 local n ok q c v
 n = call brLen text
 if n == 0 goto no
@@ -512,6 +645,9 @@ match:
 c = load8 text
 v = load8 q
 if c <= 32 goto boundary
+if fold == 0 goto compare
+c = call brFold c
+compare:
 if v != c goto skip
 text = text + 1
 q = q + 1
@@ -531,55 +667,219 @@ yes:
 return 1
 end
 
+# The pattern is already ASCII-folded for i. Charge suffix positioning and
+# each compared byte, including partial matches retried at the next offset.
+proc csValueMatch doc text value op fold
+local n len work ok p q c v
+if text == 0 goto no
+if op == 0 goto yes
+if op == 61 goto start
+if op == 124 goto start
+v = load8 value
+if v == 0 goto no
+if op == 126 goto token
+if op != 36 goto start
+n = call brLen text
+len = call brLen value
+work = n + len
+ok = call csSpend doc work
+if ok == 0 goto no
+if len > n goto no
+text = text + n
+text = text - len
+start:
+p = text
+q = value
+compare:
+ok = call csSpend doc 1
+if ok == 0 goto no
+c = load8 p
+v = load8 q
+if v == 0 goto boundary
+if c == 0 goto no
+if fold == 0 goto check
+c = call brFold c
+check:
+if c != v goto miss
+p = p + 1
+q = q + 1
+goto compare
+miss:
+if op != 42 goto no
+text = text + 1
+goto start
+boundary:
+if c == 0 goto yes
+if op == 61 goto no
+if op != 124 goto yes
+if c == 45 goto yes
+no:
+return 0
+yes:
+return 1
+token:
+ok = call csClass doc text value fold
+return ok
+end
+
+# Meter key comparisons too. A descendant selector can scan the same
+# ancestor's attribute list many times, even when the key isn't present.
+proc csLookup doc node key
+local attr name ok value
+attr = load64 node Node_attrs
+next:
+if attr == 0 goto none
+name = load64 attr Attr_name
+ok = call csValueMatch doc name key 61 0
+if ok != 0 goto found
+ok = load64 doc Doc_error
+if ok != 0 goto none
+attr = load64 attr Attr_next
+goto next
+found:
+value = load64 attr Attr_value
+return value
+none:
+return 0
+end
+
+# Walk only to the first element, skipping text, including whitespace.
+# For :empty even text counts, unless a script set it to the empty string.
+proc csChild doc child includeText
+local ok p
+next:
+if child == 0 goto done
+ok = call csSpend doc 1
+if ok == 0 goto done
+p = load64 child Node_name
+if p != 0 goto done
+if includeText == 0 goto skip
+p = load64 child Node_text
+if p == 0 goto skip
+p = load8 p
+if p != 0 goto done
+skip:
+child = load64 child Node_next
+goto next
+done:
+return child
+end
+
+string csRootName "html"
+string csLinkTags "a area"
+string csControlTags "button input select textarea fieldset optgroup option"
+string csHrefAttr "href"
+string csDisabledAttr "disabled"
+proc csPseudo doc node i
+local key tag cur ok
+tag = load64 node Node_name
+if i == 1 goto root
+cur = load64 doc Doc_focus
+if i == 2 goto compare
+if i == 3 goto hover
+if i == 4 goto first
+if i == 5 goto last
+if i == 6 goto first
+if i == 7 goto empty
+if i == 8 goto link
+if i == 11 goto checked
+if i > 10 goto no
+key = addr csControlTags
+ok = call csWord tag key
+if ok == 0 goto no
+key = addr csDisabledAttr
+cur = call csLookup doc node key
+if i == 10 goto absent
+goto present
+checked:
+# Activation invalidates layout even on web pages without script handlers.
+# [checked] still tests the initial markup, not the mutable state here.
+cur = load64 node Node_choice
+cur = cur & 1
+return cur
+link:
+key = addr csLinkTags
+ok = call csWord tag key
+if ok == 0 goto no
+key = addr csHrefAttr
+cur = call csLookup doc node key
+present:
+if cur != 0 goto yes
+goto no
+empty:
+cur = load64 node Node_first
+cur = call csChild doc cur 1
+goto absent
+first:
+cur = load64 node Node_parent
+cur = load64 cur Node_first
+cur = call csChild doc cur 0
+if cur != node goto no
+if i == 4 goto yes
+last:
+cur = load64 node Node_next
+cur = call csChild doc cur 0
+absent:
+if cur == 0 goto yes
+goto no
+root:
+key = addr csRootName
+ok = call brSame tag key
+return ok
+hover:
+cur = load64 doc Doc_hover
+ancestor:
+if cur == 0 goto no
+if cur == node goto yes
+ok = call csSpend doc 1
+if ok == 0 goto no
+cur = load64 cur Node_parent
+goto ancestor
+compare:
+if cur != node goto no
+yes:
+return 1
+no:
+return 0
+end
+
 string csIdAttr "id"
 string csClassAttr "class"
-string csRootName "html"
 proc csTestNode doc node test
-local kind name key text result i
+local kind name key text result op value fold
 kind = load64 test CsTest_kind
 name = load64 test CsTest_name
 if kind == 42 goto yes
 if kind == 35 goto id
 if kind == 46 goto class
 if kind == 58 goto pseudo
-tag:
+if kind == 91 goto attribute
 text = load64 node Node_name
 result = call brSame text name
 return result
 id:
 key = addr csIdAttr
-text = call brAttr node key
-result = call brEq text name
+text = call csLookup doc node key
+result = call csValueMatch doc text name 61 0
 return result
 class:
 key = addr csClassAttr
-text = call brAttr node key
-result = call csClass doc text name
+text = call csLookup doc node key
+result = call csClass doc text name 0
 return result
 pseudo:
-key = addr csPseudos
-i = call csWord name key
-if i == 0 goto no
-if i == 1 goto root
-text = load64 doc Doc_focus
-if i == 2 goto compare
-text = load64 doc Doc_hover
-ancestor:
-if text == 0 goto no
-if text == node goto yes
-result = call csSpend doc 1
-if result == 0 goto no
-text = load64 text Node_parent
-goto ancestor
-compare:
-if text != node goto no
+result = call csPseudo doc node name
+return result
+attribute:
+key = load64 name CsAttr_key
+op = load64 name CsAttr_op
+value = load64 name CsAttr_value
+fold = load64 name CsAttr_fold
+text = call csLookup doc node key
+result = call csValueMatch doc text value op fold
+return result
 yes:
 return 1
-root:
-name = addr csRootName
-goto tag
-no:
-return 0
 end
 
 # Match a chain of same-node and direct-parent tests as a unit. A descendant

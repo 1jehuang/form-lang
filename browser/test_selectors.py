@@ -1,0 +1,164 @@
+"""Exercise native CSS matching through the offline renderer and JSON dump."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+HERE = Path(__file__).resolve().parent
+BROWSER = Path(os.getenv('FORM_BROWSER', HERE / 'out/form-browser')).resolve()
+
+
+class SelectorTest(unittest.TestCase):
+    def render(self, html, *actions, limited=False):
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            path = Path(tmp).resolve() / 'index.html'
+            path.write_text(html, encoding='utf-8')
+            cmd = [BROWSER, '--size', '640x480', path, '--dump']
+            for action in actions:
+                cmd.extend(['--action', action])
+            env = {k: v for k, v in os.environ.items() if k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
+            result = subprocess.run(cmd, cwd=tmp, env=env, stdin=subprocess.DEVNULL,
+                                    capture_output=True, encoding='utf-8', timeout=10)
+        if limited:
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('Stylesheet limit exceeded', result.stderr)
+            self.assertFalse(result.stdout)
+            return
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return {n['id']: n for n in json.loads(result.stdout)['nodes'] if n['id']}
+
+    def test_attribute_names_values_and_quoted_delimiters(self):
+        nodes = self.render(r'''<style>
+            div {width:41px; height:18px; color:#102030}
+            section[ DATA-Mode = Read I ] > div[flag][data-label='Hi, ] > {x}'] {width:137px}
+            [flag=""] {height:26px}
+            [title="He said \"yes\""] {color:#137ace}
+            [missing=""], [title='he said "yes"'] {color:#ff0000}
+            </style><section data-mode=READ>
+            <div id=hit FLAG data-label='Hi, ] > {x}' title='He said &quot;yes&quot;'></div>
+            <div id=miss flag=on data-label='hi, ] > {x}'></div>
+            <div id=absent data-label='Hi, ] > {x}'></div></section>''')
+        self.assertEqual(nodes['hit']['box'][2:], [137, 26])
+        self.assertEqual(nodes['hit']['ink'], 0x137ACE)
+        for key in ('miss', 'absent'):
+            self.assertEqual(nodes[key]['box'][2:], [41, 18])
+            self.assertEqual(nodes[key]['ink'], 0x102030)
+
+    def test_tokens_language_and_substrings(self):
+        nodes = self.render('''<style>
+            div {width:50px; height:18px; color:#111111}
+            [words~=Blue i][lang|=en I] {color:#2468ac}
+            [path^='index' i][path$='.HTML' i][path*='aab' i] {width:117px}
+            [path^=''], [path$=''], [path*=''], [words~=''], [words~='blue green'],
+            [path^=index], [lang|=e] {height:90px}
+            </style>
+            <div id=hit words='red&#9;blue green' lang=EN-us path='Index/aaAb.html'></div>
+            <div id=whole words=blue lang=en></div>
+            <div id=partial words=bluer lang=en path='oIndex/aab.html'></div>
+            <div id=wrong words=blue lang=eng path='Index/aab.html.more'></div>
+            <div id=empty path='' words=''></div>''')
+        self.assertEqual(set(nodes), {'hit', 'whole', 'partial', 'wrong', 'empty'})
+        for key, node in nodes.items():
+            self.assertEqual(node['ink'], 0x2468AC if key in ('hit', 'whole') else 0x111111, key)
+            self.assertEqual(node['box'][2:], [117 if key == 'hit' else 50, 18], key)
+
+    def test_siblings_empty_and_scripted_text(self):
+        nodes = self.render('''<style>
+            div {width:40px; height:12px; color:#444444; background:#123123}
+            section > :first-child {width:75px}
+            section > :last-child {height:24px}
+            section > :only-child {color:#555555}
+            div:EMPTY {background:#abcdef}
+            </style>
+            <section>before <div id=a><!--comment--></div> between
+                <div id=b> </div><div id=c><span hidden></span></div> after</section>
+            <section>before <div id=single>old</div> after</section>
+            <section><span hidden></span><div id=hidden></div><i hidden></i></section>
+            <script>document.getElementById('single').textContent = '';</script>''')
+        for key, size in {'a': [75, 12], 'b': [40, 12], 'c': [40, 24],
+                          'single': [75, 24], 'hidden': [40, 12]}.items():
+            self.assertEqual(nodes[key]['box'][2:], size, key)
+            self.assertEqual(nodes[key]['ink'], 0x555555 if key == 'single' else 0x444444, key)
+            self.assertEqual(nodes[key]['fill'], 0x123123 if key in ('b', 'c') else 0xABCDEF, key)
+
+    def test_links_controls_and_dynamic_states(self):
+        page = '''<style>
+            * {color:#123456}
+            :link {color:#123abc}
+            :enabled {color:#008800}
+            :disabled {color:#880000}
+            a[href]:link:focus {color:#567890}
+            section:hover > a[href]:link {background:#12ab34}
+            </style><section><a id=link href='next.html'>Open</a><a id=plain>Plain</a></section>
+            <input id=on><button id=off disabled=false>Off</button>
+            <div id=neither href='fake' disabled>Other</div>'''
+        nodes = self.render(page)
+        for key, color in {'link': 0x123ABC, 'plain': 0x123456, 'on': 0x008800,
+                           'off': 0x880000, 'neither': 0x123456}.items():
+            self.assertEqual(nodes[key]['ink'], color, key)
+        self.assertEqual(self.render(page, 'tab')['link']['ink'], 0x567890)
+        x, y, w, h = nodes['link']['box']
+        hovered = self.render(page, f'hover:{x+w//2},{y+h//2}')
+        self.assertEqual(hovered['link']['fill'], 0x12AB34)
+
+    def test_live_checked_is_distinct_from_initial_attribute(self):
+        page = '''<style>
+            input {color:#112233; background:#ffffff}
+            input[checked] {color:#567890}
+            input:checked {background:#125634}
+            input:checked:focus {background:#345612}
+            </style><input id=c type=checkbox checked><input id=x type=radio name=r checked>
+            <input id=y type=radio name=r><input id=z checked>'''
+        initial = self.render(page)
+        self.assertEqual([initial[k]['fill'] for k in 'cxyz'],
+                         [0x125634, 0x125634, 0xffffff, 0xffffff])
+        after = self.render(page, 'tab', 'enter', 'tab', 'tab', 'enter', 'resize:360x380')
+        self.assertEqual([after[k]['ink'] for k in 'cxyz'],
+                         [0x567890, 0x567890, 0x112233, 0x567890])
+        self.assertEqual([after[k]['fill'] for k in 'cxyz'],
+                         [0xffffff, 0xffffff, 0x345612, 0xffffff])
+
+    def test_specificity_and_retrying_a_parent_chain(self):
+        node = self.render('''<style>
+            #chosen {color:#123456}
+            section[zone] > [panel] [tag]:only-child {width:142px; color:#ff0000}
+            .item {background:#111111}
+            [tag] {background:#222222; height:21px}
+            :last-child {height:24px}
+            div {background:#333333}
+            </style><section zone><div panel><div><div panel>
+            <div id=chosen tag class=item></div></div></div></div></section>''')['chosen']
+        self.assertEqual(node['ink'], 0x123456)
+        self.assertEqual(node['fill'], 0x222222)
+        self.assertEqual(node['box'][2:], [142, 24])
+
+    def test_malformed_and_overlong_selectors_do_not_apply(self):
+        bad = ['[]', '[=x]', '[a=]', '[a!=x]', '[a~ =x]', '[a=x ii]', '[a=x z]',
+               '[a=x]extra', '[a=x', '[a=x, div', '[digit=1]', '[a="x" junk]', ':first-child(x)',
+               ':unknown', '[a]' * 33, '[long="' + 'x' * 129 + '"]']
+        css = ''.join(selector + '{height:90px!important}' for selector in bad)
+        css += '[a]' * 32 + '{height:25px}'
+        css += '[ok="' + 'y' * 128 + '"]{width:109px}'
+        node = self.render('<style>' + css + '</style><div id=target a=x digit=1 long="' + 'x' * 129 +
+                           '" ok="' + 'y' * 128 + '"></div>')['target']
+        self.assertEqual(node['box'][2:], [109, 25])
+
+    def test_work_and_rule_limits(self):
+        # Count failed substring attempts, repeated reads on an ancestor and
+        # text siblings skipped per candidate, not only successful matches.
+        value = 'a' * 100000
+        self.render('<style>[data-v*="' + 'a' * 100 + 'b"]{color:red}</style>'
+                    '<div data-v="' + value + '"></div>', limited=True)
+        self.render('<style>[data-v$="z"] p {color:red}</style><main data-v="' + value +
+                    '">' + '<p>item</p>' * 90 + '</main>', limited=True)
+        self.render('<style>:first-child {color:red}</style><main>' + 'x<!---->' * 3000 +
+                    '<div></div>' * 3000 + '</main>', limited=True)
+        self.render('<style>' + '[data-v]{color:red}' * 513 + '</style>', limited=True)
+
+
+if __name__ == '__main__':
+    unittest.main()
