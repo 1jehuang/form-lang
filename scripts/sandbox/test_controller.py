@@ -119,6 +119,7 @@ class State(unittest.IsolatedAsyncioTestCase):
             image.mkdir()
             (image / 'form-sandbox').write_text(build.controller(HERE.parents[1]))
             shutil.copyfile(HERE / 'volume.py', image / 'volume.py')
+            (image / 'serve.py').write_text((HERE / 'serve.py').read_text() + '\nAPPROVAL = Path(__file__)\n')
             (image / 'form-os').write_text(STUB)
             (image / 'form-os').chmod(0o700)
         with subprocess.Popen([sys.executable, '-IBS', image / 'form-sandbox', self.root, ACCOUNT,
@@ -157,6 +158,15 @@ class State(unittest.IsolatedAsyncioTestCase):
             send(CALL)
             self.assertEqual(json.loads(p.stdout.readline())['output'], 'ok')
             self.assertEqual(self.seq(), 2)
+
+    def test_drain_blocks_next_warm_operation(self):
+        with self.channel(126) as (p, send):
+            send(PROBE)
+            self.assertEqual(json.loads(p.stdout.readline())['id'], 1)
+            (self.base / 'image/drain').symlink_to('absent')
+            send(CALL)
+            self.assertFalse(p.stdout.readline())
+            self.assertEqual(self.seq(), 1)
 
     def test_bad_results_never_publish(self):
         for mode in ('wrong', 'kind', 'background', 'short', 'extra', 'failed', 'pending', 'bad'):

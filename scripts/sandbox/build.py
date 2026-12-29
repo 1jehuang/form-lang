@@ -12,6 +12,9 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import serve
+
 # Native build inputs at 9c62213cc. Pin changes require requalification.
 SOURCES = 'c1da0b683733a202db2f9800e25f6a11844871645449e249d79860c852296907'
 COMPILER = 'd1e35f9bbc5892048eac05a1370fb5f6ef3923bf9e36a7ab6c71845a07d6e366'
@@ -72,8 +75,9 @@ def stage(kernel, cli, monitor, dest):
     before = run(image / 'form-os', 'check')
     check(before.endswith(f'Build inputs: {SOURCES} (checkout matched)\n'), 'not a fresh kernel build')
     files = {name: image / name for name in ARTIFACTS}
+    files.update({name: HERE / 'host' / name for name in serve.POLICY})
     files.update({'volume.py': HERE / 'volume.py', 'serve.py': HERE / 'serve.py',
-                  'worker.py': monitor, 'jcode': cli})
+                  'worker.py': monitor, 'jcode': cli, 'ssh-gate': HERE / 'host/ssh-gate'})
     for name, src in files.items():
         check(src.is_file() and not src.is_symlink(), 'missing or indirect input: ' + name)
         shutil.copyfile(src, dest / name)
@@ -81,7 +85,7 @@ def stage(kernel, cli, monitor, dest):
         check(sha(dest / name) == pin, 'unapproved ' + name)
     (dest / 'form-sandbox').write_text(controller(kernel))
     for path in dest.iterdir():
-        path.chmod(0o555 if path.name in ('form-os', 'form-kernel', 'form-tenant') else 0o444)
+        path.chmod(0o555 if path.name in serve.EXECUTABLE else 0o444)
     expected = before.replace('(checkout matched)', '(portable artifact; no checkout checked)')
     check(run(dest / 'form-os', 'check') == expected and run(image / 'form-os', 'check') == before,
           'kernel changed during publication')
@@ -99,6 +103,7 @@ def publish(kernel, cli, monitor, out):
         target.mkdir(mode=0o700)
         fingerprint = stage(kernel, cli, monitor, target)
         target.chmod(0o555)
+        serve.inventory(target, fingerprint, os.geteuid())
         run('mv', '-nT', '--', target, out)
         check(not target.exists(), 'destination already exists')
     return fingerprint

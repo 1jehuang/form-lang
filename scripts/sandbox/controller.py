@@ -16,6 +16,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 from volume import private, require, session, transaction
+from serve import enabled
 
 # @CHECKPOINT_TABLE@
 OPEN, MATCHED, READY, DURABLE, DEAD = range(5)
@@ -180,6 +181,9 @@ class Channel:
     async def run(self, frame):
         async with asyncio.timeout(DEADLINE), self.serial:
             async with transaction(self.root, self.account) as tx:
+                # A drain permits a VM already running to finish, not another
+                # launch on a warm channel or a request queued behind a writer.
+                enabled()
                 with tempfile.TemporaryDirectory(dir=self.scratch) as work:
                     answer = await guest(tx, work, frame)
             # Never cancel a partial transport write. Cancellation after this
