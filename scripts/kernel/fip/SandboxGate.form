@@ -1,0 +1,77 @@
+# Authorization to publish ONE request. The adapter generator reads exactly
+# the four sbRow applications below, in this order. Host observations are
+# inputs: the table cannot itself authenticate a receipt, waitpid or fsync.
+def SBPhase : Type1 := forall (T : Type), T -> T -> T -> T -> T -> T
+def sbOpen : SBPhase := fun (T : Type) (a b c d e : T) => a
+def sbMatched : SBPhase := fun (T : Type) (a b c d e : T) => b
+def sbReady : SBPhase := fun (T : Type) (a b c d e : T) => c
+def sbDurable : SBPhase := fun (T : Type) (a b c d e : T) => d
+def sbDead : SBPhase := fun (T : Type) (a b c d e : T) => e
+def sbRow (a b c d e s : SBPhase) : SBPhase :=
+  fun (T : Type) (v w x y z : T) => s T (a T v w x y z) (b T v w x y z)
+    (c T v w x y z) (d T v w x y z) (e T v w x y z)
+
+def sbReply : SBPhase -> SBPhase := sbRow sbMatched sbDead sbDead sbDead sbDead
+def sbExit : SBPhase -> SBPhase := sbRow sbDead sbReady sbDead sbDead sbDead
+def sbSync : SBPhase -> SBPhase := sbRow sbDead sbDead sbDurable sbDead sbDead
+def sbAbort : SBPhase -> SBPhase := sbRow sbDead sbDead sbDead sbDead sbDead
+
+# An arbitrary finite history, including malformed orders, duplicates and
+# cancellation followed by late guest replies. No client cooperation assumed.
+def SBLog : Type1 := forall (T : Type), T -> (T -> T) -> (T -> T) -> (T -> T) -> (T -> T) -> T
+def sbEmpty : SBLog := fun (T : Type) (n : T) (r x y c : T -> T) => n
+def sbR (l : SBLog) : SBLog := fun (T : Type) (n : T) (r x y c : T -> T) => r (l T n r x y c)
+def sbX (l : SBLog) : SBLog := fun (T : Type) (n : T) (r x y c : T -> T) => x (l T n r x y c)
+def sbY (l : SBLog) : SBLog := fun (T : Type) (n : T) (r x y c : T -> T) => y (l T n r x y c)
+def sbC (l : SBLog) : SBLog := fun (T : Type) (n : T) (r x y c : T -> T) => c (l T n r x y c)
+
+def SBRun (s : SBPhase) (l : SBLog) : Prop :=
+  forall (P : SBPhase -> SBLog -> Prop), P sbOpen sbEmpty ->
+    (forall (i : SBPhase) (h : SBLog), P i h -> P (sbReply i) (sbR h)) ->
+    (forall (i : SBPhase) (h : SBLog), P i h -> P (sbExit i) (sbX h)) ->
+    (forall (i : SBPhase) (h : SBLog), P i h -> P (sbSync i) (sbY h)) ->
+    (forall (i : SBPhase) (h : SBLog), P i h -> P (sbAbort i) (sbC h)) -> P s l
+
+# All non-dead states determine the ENTIRE event log. Only the canonical
+# reply -> exit prefix can authorize rename. Only that prefix followed by
+# a completed sync can authorize forwarding the terminal receipt.
+def SBExact (s : SBPhase) (l : SBLog) : Prop :=
+  forall (P : SBPhase -> SBLog -> Prop), P sbOpen sbEmpty -> P sbMatched (sbR sbEmpty) ->
+    P sbReady (sbX (sbR sbEmpty)) -> P sbDurable (sbY (sbX (sbR sbEmpty))) ->
+    (forall (h : SBLog), P sbDead h) -> P s l
+
+theorem sbStart : SBExact sbOpen sbEmpty :=
+  fun (P : SBPhase -> SBLog -> Prop) (a : P sbOpen sbEmpty) (b : P sbMatched (sbR sbEmpty))
+    (c : P sbReady (sbX (sbR sbEmpty))) (d : P sbDurable (sbY (sbX (sbR sbEmpty))))
+    (e : forall (h : SBLog), P sbDead h) => a
+
+theorem sbMatch (s : SBPhase) (l : SBLog) (ih : SBExact s l) : SBExact (sbReply s) (sbR l) :=
+  fun (P : SBPhase -> SBLog -> Prop) (a : P sbOpen sbEmpty) (b : P sbMatched (sbR sbEmpty))
+    (c : P sbReady (sbX (sbR sbEmpty))) (d : P sbDurable (sbY (sbX (sbR sbEmpty))))
+    (e : forall (h : SBLog), P sbDead h) =>
+  ih (fun (i : SBPhase) (h : SBLog) => P (sbReply i) (sbR h)) b (e (sbR (sbR sbEmpty)))
+    (e (sbR (sbX (sbR sbEmpty)))) (e (sbR (sbY (sbX (sbR sbEmpty))))) (fun (h : SBLog) => e (sbR h))
+
+theorem sbSeal (s : SBPhase) (l : SBLog) (ih : SBExact s l) : SBExact (sbExit s) (sbX l) :=
+  fun (P : SBPhase -> SBLog -> Prop) (a : P sbOpen sbEmpty) (b : P sbMatched (sbR sbEmpty))
+    (c : P sbReady (sbX (sbR sbEmpty))) (d : P sbDurable (sbY (sbX (sbR sbEmpty))))
+    (e : forall (h : SBLog), P sbDead h) =>
+  ih (fun (i : SBPhase) (h : SBLog) => P (sbExit i) (sbX h)) (e (sbX sbEmpty)) c
+    (e (sbX (sbX (sbR sbEmpty)))) (e (sbX (sbY (sbX (sbR sbEmpty))))) (fun (h : SBLog) => e (sbX h))
+
+theorem sbDeliver (s : SBPhase) (l : SBLog) (ih : SBExact s l) : SBExact (sbSync s) (sbY l) :=
+  fun (P : SBPhase -> SBLog -> Prop) (a : P sbOpen sbEmpty) (b : P sbMatched (sbR sbEmpty))
+    (c : P sbReady (sbX (sbR sbEmpty))) (d : P sbDurable (sbY (sbX (sbR sbEmpty))))
+    (e : forall (h : SBLog), P sbDead h) =>
+  ih (fun (i : SBPhase) (h : SBLog) => P (sbSync i) (sbY h)) (e (sbY sbEmpty)) (e (sbY (sbR sbEmpty)))
+    d (e (sbY (sbY (sbX (sbR sbEmpty))))) (fun (h : SBLog) => e (sbY h))
+
+theorem sbDrop (s : SBPhase) (l : SBLog) (ih : SBExact s l) : SBExact (sbAbort s) (sbC l) :=
+  fun (P : SBPhase -> SBLog -> Prop) (a : P sbOpen sbEmpty) (b : P sbMatched (sbR sbEmpty))
+    (c : P sbReady (sbX (sbR sbEmpty))) (d : P sbDurable (sbY (sbX (sbR sbEmpty))))
+    (e : forall (h : SBLog), P sbDead h) =>
+  ih (fun (i : SBPhase) (h : SBLog) => P (sbAbort i) (sbC h)) (e (sbC sbEmpty)) (e (sbC (sbR sbEmpty)))
+    (e (sbC (sbX (sbR sbEmpty)))) (e (sbC (sbY (sbX (sbR sbEmpty))))) (fun (h : SBLog) => e (sbC h))
+
+theorem sbExact (s : SBPhase) (l : SBLog) (run : SBRun s l) : SBExact s l :=
+  run SBExact sbStart sbMatch sbSeal sbDeliver sbDrop
