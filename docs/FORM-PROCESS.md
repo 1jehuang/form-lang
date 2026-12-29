@@ -98,6 +98,24 @@ no Form row. Pinning the runtime prefix does not prove its behavior.
 [VLink](../FormLang/VLink.form) supplies image assembly lemmas. These
 contracts do not establish validator acceptance for the production emitter.
 
+### Measuring profile replay
+
+Set `host` to the compiler path and `out` to a new, empty directory for
+each run. Use the same kernel sources, CPU and full approval string. Time
+the second command, not the full kernel build. Compare both the report and
+every assembly file.
+
+```sh
+pin=$(sed -n 's/^string modules "\(.*\)"$/\1/p' scripts/kernel/Build.form)
+env -i "$host" --assembly-set --architecture "$pin" scripts/kernel/Entry.form "$out" >"$out.log"
+```
+
+On one Core Ultra X9 388H logical CPU, the `d38664725` host took 107.20
+and 110.69 s, versus 82.43 and 83.02 s for `d995bbf33` (old, new, new,
+old). Mean wall time fell 24% and peak RSS rose by 892 KiB. All 128
+assembly files and the entire report, including 25 assumptions, matched
+byte for byte. These are observations for this workload, not timing bounds.
+
 ## File publication and reboot
 
 [Module 20](../bootstrap/files.form) uses host cells 50000–50004 for mode,
