@@ -44,25 +44,44 @@ def bridge(directory, modules, source=HERE):
     (directory / 'bridge.h').write_text('\n'.join(rows) + '\n')
 
 
+def component(source, contracts, assembly):
+    """Admit a whole v2 call closure. Never infer the profile from its sources."""
+    pin = (contracts / 'profile.pin').read_text().strip()
+    raw = (contracts / 'Profile.form').read_bytes()
+    fields = pin.split()
+    if (len(fields) < 2 or fields[0] != '2:' + sha256(raw).hexdigest() or
+            fields[1] != 'Core' or len(set(fields[1:])) != len(fields) - 1):
+        raise SystemExit(f'browser: invalid architecture or pin in {contracts}')
+    (source / 'Profile.form').write_bytes(raw)
+    assembly.mkdir()
+    result = subprocess.run([FORM, '--assembly-set', '--architecture', pin,
+                             source / 'Core.form', assembly],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode:
+        raise SystemExit(result.stdout[-700:] + f'\nForm rejected the profile in {contracts}')
+    return {name: assembly / (name + '.s') for name in fields[1:]}
+
+
+def combine(render, runtime):
+    if (render.keys() & runtime.keys() != {'Core'} or
+            render['Core'].read_bytes() != runtime['Core'].read_bytes()):
+        raise SystemExit('browser: expected only a byte-identical shared Core')
+    return render | runtime
+
+
 def assemble(directory):
+    # The per-profile limit is 192 KiB. Stage the sources just once so the
+    # two siblings see the same ABI. Only the private profile file changes.
     source = directory / 'form'
     source.mkdir()
     for path in HERE.glob('*.form'):
-        shutil.copyfile(path, source / path.name)
-    pin = (HERE / 'profile.pin').read_text().strip()
-    key, *modules = pin.split()
-    raw = (source / 'Profile.form').read_bytes()
-    if not modules or key != '2:' + sha256(raw).hexdigest():
-        raise SystemExit('browser: architecture differs from profile.pin')
-    assembly = directory / 'assembly'
-    assembly.mkdir()
-    result = subprocess.run([FORM, '--assembly-set', '--architecture', pin,
-                             source / (modules[0] + '.form'), assembly],
-                            stdout=subprocess.PIPE, text=True)
-    if result.returncode:
-        raise SystemExit(result.stdout[-700:] + '\nForm rejected the browser profile')
-    bridge(directory, modules, source)
-    return [assembly / (name + '.s') for name in modules]
+        if path.name != 'Profile.form':
+            shutil.copyfile(path, source / path.name)
+    render = component(source, HERE, directory / 'render')
+    runtime = component(source, HERE / 'runtime', directory / 'runtime')
+    objects = combine(render, runtime)
+    bridge(directory, objects, source)
+    return list(objects.values())
 
 
 def link(work, exe, extra=()):

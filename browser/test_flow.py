@@ -8,8 +8,10 @@ import tempfile
 import unittest
 
 if __package__:
+    from . import build
     from .flow import candidate
 else:
+    import build
     from flow import candidate
 
 
@@ -159,6 +161,38 @@ end
         self.assertIn("flow tick : c1 (n 0x1) ret\n", profile)
         self.assertIn("proc countdown 1 -----/----- countdown\n", profile)
         self.assemble(modules, profile)
+
+    def test_shared_core_is_compared_before_linking(self):
+        first = self.source('first', 'checked assembly')
+        second = self.source('second', 'checked assembly')
+        a = {'Core': first, 'Render': first}
+        b = {'Core': second, 'Runtime': second}
+        self.assertEqual(set(build.combine(a, b)), {'Core', 'Render', 'Runtime'})
+        for wrong in [{'Runtime': second}, dict(b, Render=first)]:
+            with self.assertRaisesRegex(SystemExit, 'shared Core'):
+                build.combine(a, wrong)
+        second.write_bytes(second.read_bytes() + b'!')
+        with self.assertRaisesRegex(SystemExit, 'shared Core'):
+            build.combine(a, b)
+
+    def test_private_component_rejects_stale_input(self):
+        contracts = self.work / 'runtime'
+        contracts.mkdir()
+        core = self.source('Core', 'system implements Profile\nproc twice x\nx = x + x\nreturn x\nend\n')
+        peer = self.source('Peer', 'system implements Profile\nproc answer\nlocal x\nx = call twice 21\nreturn x\nend\n')
+        profile = candidate([core, peer]).encode()
+        pin = '2:' + hashlib.sha256(profile).hexdigest() + ' Core Peer\n'
+        (contracts / 'profile.pin').write_text(pin)
+        (contracts / 'Profile.form').write_bytes(profile)
+        self.assertEqual(set(build.component(self.work, contracts, self.work / 'ok')), {'Core', 'Peer'})
+        peer.write_text(peer.read_text().replace('21', '22'))
+        with self.assertRaisesRegex(SystemExit, 'Form rejected'):
+            build.component(self.work, contracts, self.work / 'stale')
+        self.assertFalse(list((self.work / 'stale').iterdir()))
+        (contracts / 'Profile.form').write_bytes(profile + b'\n')
+        with self.assertRaisesRegex(SystemExit, 'invalid architecture or pin'):
+            build.component(self.work, contracts, self.work / 'mismatch')
+        self.assertFalse((self.work / 'mismatch').exists())
 
     def test_independent_pixel_contract(self):
         here = pathlib.Path(__file__).resolve().parent

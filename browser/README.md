@@ -129,15 +129,29 @@ For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
 -p 'test_[bfh]*.py' -v`. The last command in the block exercises the full Niri
 desktop, including the native browser's Start → Guide → Back pixels.
 
-`build.py` verifies the SHA-256 pin of `Profile.form` and invokes the Form
-compiler with `--assembly-set --architecture` before linking. `flow.py` is
-only an offline **proposal** tool. Review the source, inventory, effects and
-flow changes before changing a pin. To compare a proposal without editing it:
+The Form compiler accepts at most 192 KiB per architecture. The browser is
+two complete architecture-v2 call graphs, not an unchecked extension to one:
+
+* `profile.pin` and `Profile.form` cover parsing, styling, layout, rasterization,
+  editing, selection and find.
+* `runtime/profile.pin` and `runtime/Profile.form` cover scripts, default
+  actions, forms, addresses and history. All module sources live here in
+  `browser/`. Use `python3 -B browser/build.py` to check both sets.
+
+`build.py` takes one private source snapshot and stages each pinned sibling
+profile in turn. Both must pass `--assembly-set --architecture`. Only Core
+can occur in both sets and its assembly must match byte for byte before
+linking it once. The C adapter passes the same document layout to both.
+No unverified or external Form procedure replaces a cross-component call.
+`flow.py` is an offline **proposal** tool only. Review the source, inventory,
+effects and flows before changing any pin. Compare both without editing:
 
 ```sh
-( cd browser && read -r pin modules <profile.pin &&
-  for name in $modules; do printf '%s.form\n' "$name"; done |
-  xargs python3 -B flow.py | diff -u Profile.form - )
+( cd browser && for component in . runtime; do
+    read -r pin modules <"$component/profile.pin"
+    for name in $modules; do printf '%s.form\n' "$name"; done |
+      xargs python3 -B flow.py | diff -u "$component/Profile.form" - || exit 1
+  done )
 ```
 
 `clippedAddress` in `Raster.form` checks the reflected `brPixel` body against

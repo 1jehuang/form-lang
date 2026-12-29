@@ -1,16 +1,9 @@
 import Types
 system implements Profile
-string baHref "href"
 string baId "id"
 string baName "name"
-string baScript "script"
-string baSrc "src"
-string baType "type"
-string baMime "text/javascript"
-string baOther "application/javascript"
 string baDisabled "disabled"
 string baReadOnly "readonly"
-string baAnchor "a"
 
 # Match the last painted box in viewport coordinates. Hover needs the
 # original element, whereas activation uses its actionable ancestor.
@@ -224,91 +217,6 @@ absent:
 return 0
 end
 
-proc brHref node
-local name key ok
-if node == 0 goto none
-name = load64 node Node_name
-key = addr baAnchor
-ok = call brEq name key
-if ok == 0 goto none
-key = addr baHref
-ok = call brAttr node key
-return ok
-none:
-return 0
-end
-
-string baBadLink "Invalid or overlong link"
-string baRequired "Please fill in the required field."
-string baBlocked "Cannot submit this form. Only simple GET searches are supported."
-
-# Copy a link reference into a distinct 4096-byte caller buffer. Empty
-# hrefs retain the current path and query and scroll back to the top.
-proc brLinkRef d node out
-local p stop limit
-store8 out 0
-p = call brHref node
-if p == 0 goto none
-stop = call buEnd p 0
-if stop == 0 goto invalid
-if stop == p goto empty
-limit = out + 4095
-out = call buPut out limit p stop 0
-goto finish
-empty:
-store8 out 35
-out = out + 1
-finish:
-store8 out 0
-return 1
-invalid:
-p = addr baBadLink
-store64 d p Doc_message
-return 1
-none:
-return 0
-end
-
-# Activation returns bit 0 for a needed reflow, bit 1 for GET submission.
-# A field click only focuses. Enter or a submit button may request a visit.
-# Never let a failing local handler fall through to a network request.
-proc brActivate d pointer web out
-local node key ok flags
-flags = 0
-store8 out 0
-node = load64 d Doc_focus
-if node == 0 goto done
-key = addr baDisabled
-ok = call brAttr node key
-if ok != 0 goto done
-store64 d 0 Doc_message
-ok = call brLinkRef d node out
-if ok != 0 goto done
-ok = load64 node Node_display
-if ok != 10 goto button
-if pointer != 0 goto done
-goto submit
-button:
-if web != 0 goto submit
-flags = 1
-ok = call brFire d node
-if ok == 0 goto done
-submit:
-ok = call brSubmit d node out
-if ok == 0 goto done
-if ok == 1 goto visit
-key = addr baBlocked
-if ok != 3 goto explain
-key = addr baRequired
-explain:
-store64 d key Doc_message
-goto done
-visit:
-flags = flags | 2
-done:
-return flags
-end
-
 proc brEditable node
 local key ok disp
 if node == 0 goto no
@@ -381,39 +289,6 @@ save:
 store64 node out Node_value
 store64 d 0 Doc_message
 return 1
-no:
-return 0
-end
-
-# Offline classic inline scripts only. Ignore data blocks (e.g. JSON-LD)
-# and never substitute inline text for an unavailable external script.
-proc brProgram node
-local key name test child
-test = load64 node Node_hidden
-if test == 2 goto no
-key = addr baScript
-name = load64 node Node_name
-test = call brEq name key
-if test == 0 goto no
-key = addr baSrc
-test = call brAttr node key
-if test != 0 goto no
-key = addr baType
-name = call brAttr node key
-if name == 0 goto program
-test = load8 name
-if test == 0 goto program
-key = addr baMime
-test = call brSame name key
-if test != 0 goto program
-key = addr baOther
-test = call brSame name key
-if test == 0 goto no
-program:
-child = load64 node Node_first
-if child == 0 goto no
-test = load64 child Node_text
-return test
 no:
 return 0
 end
