@@ -12,25 +12,17 @@ import time
 import zlib
 
 from browser_guest import stage_browser
+import niri_style
 import test_distro_boot as boot
 import test_niri_session as session
 
-WIDTH, HEIGHT = 1280, 800
+# Match a 2880x1800 XPS at 1.6x in logical pixels. Winit creates a
+# 1280x800 logical X11 window, independent of the private Xvfb screen.
+WIDTH, HEIGHT = 1800, 1125
 STRIDE = WIDTH * 4
 STRIP = struct.Struct('<HHI')
 EVENT = struct.Struct('<BBHH')
-KDL = session.KDL + '''
-layout { default-column-width { proportion 1.0; }; }
-binds {
-    Alt+1 { focus-workspace "one"; }
-    Alt+2 { focus-workspace "two"; }
-    Alt+Left { focus-column-left; }
-    Alt+Right { focus-column-right; }
-    Alt+Return { spawn "/open-foot" "/usr/bin/bash" "/terminal"; }
-    Alt+B { spawn "form-help"; }
-    Alt+Q { close-window; }
-}
-'''
+KDL = session.KDL + niri_style.LAYOUT
 TERMINAL = r'''set -eu
 export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8 EDITOR=nano
 export LYNX_CFG=/etc/lynx.cfg LYNX_LSS=/etc/lynx.lss
@@ -38,18 +30,18 @@ export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=init.defaultBranch GIT_CONFIG_VALUE_0=main
 export GIT_AUTHOR_NAME='Form Offline' GIT_AUTHOR_EMAIL=offline@localhost
 export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
-export PS1='\[\e[1;36m\]form\[\e[0m\]:\w\$ '
-printf '\033[1;36mForm KVM    /    Niri + Waybar + Foot\033[m\n'
+export PS1='\[\e[96m\]form\[\e[0m\]:\w\$ '
+printf '\033[96mForm KVM\033[m   Niri / Waybar / Foot    \033[93moffline\033[m\n'
 if [[ -x /usr/bin/save && -d /persist ]]; then
     cd /persist
-    printf 'Offline, /persist workspace. Type save to checkpoint it, exit 0 to save and quit. Home is temporary.\n'
+    printf 'Type save to checkpoint /persist. Home is temporary.\n'
 else
     cd "$HOME"
-    printf 'Offline, temporary home. Try nano hello.txt or form --version.\n'
+    printf 'Temporary home. Try nano hello.txt or form --check /double.form.\n'
 fi
-printf 'Local Git only: git init creates main. Commits use %s <%s>.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
-printf 'Local HTML: lynx page.html    Follow a link: Enter    Back: Left    Quit: q then y\n'
-printf 'Alt+B: help    Alt+Enter: terminal    Alt+1/2: workspace    exit in first shell: end session\n\n'
+printf 'Git: local main, %s <%s>. Local HTML: lynx page.html.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
+printf '\033[92mAlt+\033[m Enter terminal   B help   1/2 workspace   F maximize   R resize   Space overview\n'
+printf 'Type exit 0 in the first shell to end the session.\n\n'
 exec /usr/bin/bash --noprofile --norc -i
 '''
 # Give sync a path: a bare sync cannot report a failed volume commit.
@@ -67,10 +59,11 @@ else
     exit 1
 fi
 '''
-TRIAL = '''xtest=+extension
+TRIAL = f'''xtest=+extension
+export WINIT_X11_SCALE_FACTOR={WIDTH / 1280}
 export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
-''' + session.START + r'''
-start_foot /usr/bin/bash /terminal
+''' + session.START.replace('1280x800', f'{WIDTH}x{HEIGHT}') + r'''
+start_foot --title='Foot / session' /usr/bin/bash /terminal
 start_bar
 for ((i=0; i<300; i++)); do
     kill -0 "$client" "$wm" "$bar"
@@ -106,6 +99,7 @@ def stage(work, *, persistent=False):
         assets=('/usr/share/terminfo/f/foot', '/usr/share/terminfo/x/xterm-256color',
                 '/usr/share/git-core/templates/description', '/usr/share/git-core/templates/info/exclude'))
     stage_browser(root)
+    niri_style.stage(root, persistent)
     # Use a guest-only start page and config, never the host browser profile.
     (root / 'etc/lynx.cfg').write_text('STARTFILE:file://localhost/usr/share/form-help/index.html\n'
                                        'ACCEPT_ALL_COOKIES:FALSE\n')
@@ -120,6 +114,7 @@ def stage(work, *, persistent=False):
         save.write_text(SAVE)
         save.chmod(0o755)
     subprocess.run(['cc', '-O2', '-Wall', '-Wextra', '-Werror',
+                    f'-DWIDTH={WIDTH}', f'-DHEIGHT={HEIGHT}',
                     Path(__file__).with_name('niri_desktop_probe.c').resolve(),
                     '-o', root / 'display-probe', '-lXtst', '-lXdamage', '-lX11', '-lz'],
                    env=dict(boot.ENV, TMPDIR=str(work)), cwd=work, check=True, timeout=30)

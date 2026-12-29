@@ -15,17 +15,36 @@ below Waybar. Try `form --check /double.form` (two affine proofs), `ls`, or
 The first terminal owns the session. Type `exit 0` there to shut down cleanly.
 Closing the viewer also ends the session, including any unsaved editor buffers.
 
+The first shell opens on the left. **Alt+B** puts Help alongside it in a
+second column. The black, gapless desktop uses a fixed **1800×1125** software
+display, the logical size of a 2880×1800 XPS panel at 1.6×. It does not drive
+the physical panel or render at its full pixel density. Resize the host
+window to scale the view. The guest uses its own [profile](../scripts/kernel/niri_style.py)
+and the staged Liberation Mono font, not a copy of a personal desktop.
+
+Waybar's 20px panel shows the guest UTC clock and Jstack workspace indicator
+on the left. Click that indicator for Niri's overview or scroll on it to
+switch workspaces. The centered tabs come from live Wayland windows via
+`wlr/taskbar`, not a list of launchers. Click a tab to focus its window or
+right-click to toggle maximization.
+The right side identifies the offline storage mode and has **+ Foot** and
+**Help** launchers. The storage label does not indicate whether edits are saved.
+
 | Guest keys | Action |
 | --- | --- |
 | Alt+Enter | Open another Foot terminal |
 | Alt+1, Alt+2 | Switch Niri workspaces |
+| Alt+Shift+1, Alt+Shift+2 | Move the focused window to that workspace |
 | Alt+Left, Alt+Right | Focus the adjacent column |
+| Alt+Shift+Left, Alt+Shift+Right | Move the focused column |
+| Alt+R | Cycle column widths: one third, half, two thirds |
+| Alt+F, Alt+Shift+F | Toggle a maximized column or a fullscreen window |
+| Alt+Space | Toggle Niri's overview |
 | Alt+B | Open Form Help, a local Qt Wayland HTML viewer |
 | Tab, Enter in help | Follow a link. Ctrl+[ and Ctrl+] go back and forward |
 | Alt+Q | Close the focused guest window |
 
-The guest uses a US keyboard and a fixed 1280×800 software display. Resize the
-host window to scale the view. Input is physical Linux keycodes, pointer motion,
+The guest uses a US keyboard. Input is physical Linux keycodes, pointer motion,
 buttons and discrete wheel events inside the viewer. Host-reserved shortcuts
 may not reach it. There is no clipboard, IME, audio, GPU or device forwarding.
 The [help viewer](FORM-BROWSER.md) browses bundled pages. For your own
@@ -41,6 +60,9 @@ Press **Enter** to follow the link, **Left** to go back and **Q**, **Y**
 to quit. Edit `notes.html` with Nano and run `lynx -dump notes.html` to
 check the text. Running `lynx` with no arguments opens the bundled help.
 There is no access to the external web or a host browser profile.
+The bundled Jcode CLI supports local commands such as `jcode --version` and
+`jcode memory stats`. No model or credentials are supplied. The interactive
+Jcode TUI is not part of this session's tested app set.
 
 ## Optional private workspace
 
@@ -129,7 +151,9 @@ X cookie. No host home, display socket, bus, credential, source tree or network
 endpoint is bound to the guest. The host GTK window uses the host display only
 for presentation and input. Its subprocess receives the fixture's clean
 environment. Inside the VM, Niri runs its winit backend on authenticated
-Xvfb with TCP disabled. Foot, Waybar and Form Help are Wayland clients.
+Xvfb with TCP disabled. The X11 scale factor sizes winit's initial 1280×800
+window to the guest screen. Startup checks the resulting Niri output mode.
+Foot, Waybar and Form Help are Wayland clients.
 
 * The ordinary `.lake/serverless/form-kernel --kvm` launcher runs one vCPU
   with 3072 MiB, 360000 ticks and a one-hour wall limit. Earlier limits win.
@@ -146,7 +170,8 @@ Xvfb with TCP disabled. Foot, Waybar and Form Help are Wayland clients.
 
 This uses the existing Jstack Niri test environment, including `/dev/kvm`,
 `form`, `.lake/serverless/{form-kernel,ToolService}`, GNU cpio, Xvfb, Niri,
-Waybar and its Jstack helper, Foot, Liberation fonts, Mesa software rendering,
+Waybar with `wlr/taskbar` and its Jstack helper, Foot with `[colors-dark]`
+support, Liberation fonts, Mesa software rendering,
 Nano, terminfo, Git, Lynx, `script` and `sync` for a persistent session.
 The session stages `/usr/bin/git` with its shared
 libraries and only `description` and `info/exclude` from the public
@@ -167,9 +192,12 @@ The first test suite needs `xdotool` and Pillow with XCB support. It starts a
 **second, independently authenticated Xvfb** for the GTK window. It never
 uses the user's display for automated typing or screen capture. It drives
 real keys through the window, checks fresh true-color shell responses and
-Foot SGR mouse press/release and wheel input, navigates help, switches
-workspaces and checks a Form example in another terminal. Lynx must open
-the local start page, follow a relative link between two newly created
+Foot SGR mouse press/release and wheel input, and checks Niri's 900×1105
+tile, the maximized 1800×1105 tile and a corresponding doubling of PTY
+columns. It selects the shell and Help using their centered tabs and checks
+keyboard input in both, switches workspaces and checks a Form example in
+another terminal. Lynx must open the local start page, follow a relative
+link between two newly created
 pages and return to the first page with **Left**. Only this synthetic
 test records a private guest PTY to verify the navigation sequence.
 The viewer does not start a recording when launched normally. It commits a copy

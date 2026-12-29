@@ -29,7 +29,7 @@ def display(work):
     env = dict(live.boot.ENV, XAUTHORITY=str(auth), HOME=str(work), TMPDIR=str(work),
                XDG_RUNTIME_DIR=str(work), GDK_BACKEND='x11', NO_AT_BRIDGE='1')
     with subprocess.Popen(['Xvfb', '-displayfd', '1', '-auth', auth, '-nolisten', 'tcp',
-                           '-screen', '0', '1280x800x24', '-noreset'],
+                           '-screen', '0', f'{live.WIDTH}x{live.HEIGHT}x24', '-noreset'],
                           env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as server:
         try:
             if not select.select([server.stdout], [], [], 15)[0]:
@@ -112,6 +112,10 @@ class LiveDesktop(unittest.TestCase):
             self.assertFalse((volume / 'form.pending').exists())
 
     def exercise(self, window, env, saved):
+        middle = live.WIDTH // 2
+        cyan = (137, 220, 235)
+        foreground = bytes.fromhex('cdd6f4')
+
         def xdo(*args):
             return subprocess.check_output(['xdotool', *args], env=env, timeout=10)
 
@@ -143,7 +147,7 @@ class LiveDesktop(unittest.TestCase):
             return r"printf '\e[48;2;%sm            \e[m\n'" % ';'.join(map(str, rgb))
 
         def visible(rgb):
-            return lambda screen: screen.crop((16, 50, 148, 750)).tobytes().count(bytes(rgb)) > 1000
+            return lambda screen: screen.crop((0, 20, 148, live.HEIGHT)).tobytes().count(bytes(rgb)) > 1000
 
         def check(label, command):
             rgb = color()
@@ -152,12 +156,19 @@ class LiveDesktop(unittest.TestCase):
             return rgb
 
         def header(rgb):
-            return lambda s: s.crop((380, 75, 1100, 135)).getcolors() == [(720 * 60, rgb)]
+            # Help opens in the right-hand column next to the first Foot.
+            return lambda s: s.crop((middle + 400, 40, middle + 800, 110)).getcolors() == [(400 * 70, rgb)]
+
+        def active_tab(x):
+            return lambda s: s.getpixel((x, 19)) == cyan  # underline on the 20px panel
+
+        def terminal(s):
+            return (s.getpixel((middle, 300)) == cyan and s.getpixel((320, 360)) == (0, 0, 0)
+                    and s.crop((0, 20, 800, 115)).tobytes().count(foreground) > 350)
 
         # Read the color from the added comment, not from the test driver.
         paint = r'''printf '\e[48;2;%sm            \e[m\n' "$rgb"'''
-        wait_for('Waybar and Foot', lambda s: s.getpixel((1000, 15)) == (18, 52, 86) and
-                 s.getpixel((1000, 600)) == (36, 36, 36))
+        wait_for('centered Waybar tab and half-width Foot', lambda s: active_tab(middle)(s) and terminal(s))
         wid = xdo('search', '--onlyvisible', '--name', '^Form KVM').strip().decode()
         xdo('windowfocus', '--sync', wid)
         if saved:
@@ -196,11 +207,23 @@ class LiveDesktop(unittest.TestCase):
         wait_for('Foot SGR mouse press and release', visible(clicked))
         xdo('click', '4')
         wait_for('Foot SGR scroll up', visible(scrolled))
+        # Check the compositor's geometry AND the PTY, not just a CSS color.
+        check('900px column under the 20px panel',
+              '''[[ $(niri msg --json focused-window) == *'"window_size":[900,1105]'* ]]'''
+              ' && size=$(stty size) && cols=${size#* } && (( cols > 0 ))')
+        xdo('key', 'alt+f')
+        wait_for('maximized Foot', lambda s: s.getpixel((middle, 300)) == (0, 0, 0))
+        check('1800px maximized column and resized PTY',
+              '''[[ $(niri msg --json focused-window) == *'"window_size":[1800,1105]'* ]]'''
+              ' && size=$(stty size) && (( ${size#* } == 2 * cols ))')
+        xdo('key', 'alt+f')
+        wait_for('restored column', lambda s: s.getpixel((middle, 300)) == cyan)
         initial = check('initialize main and commit the demo',
                         'git init && [[ $(git branch --show-current) == main && -f .git/info/exclude ]] && '
                         'cp /double.form double.form && git add double.form && git commit -m initial')
         enter('nano -I double.form')
-        wait_for('nano', lambda s: s.crop((20, 720, 1200, 780)).tobytes().count(b'\xff\xff\xff') > 2000)
+        shortcuts = (0, live.HEIGHT - 55, middle, live.HEIGHT)
+        wait_for('nano', lambda s: s.crop(shortcuts).tobytes().count(foreground) > 2000)
         saved = color()
         xdo('type', '--delay', '10', '# ' + ';'.join(map(str, saved)))
         xdo('key', '--delay', '120', 'Return', 'ctrl+o', 'Return', 'ctrl+x')
@@ -211,17 +234,26 @@ class LiveDesktop(unittest.TestCase):
         wait_for('unstaged edit and color from git diff', visible(saved))
         check('commit the checked edit', 'form --check double.form && git add double.form && git commit -m edited')
         xdo('key', 'alt+b')
-        wait_for('help viewer', header((24, 55, 86)))
+        home = header((24, 55, 86))
+        wait_for('split help viewer', lambda s: home(s) and visible(saved)(s))
+        # Two real Wayland toplevels. Select each from the center of Waybar
+        # and require the next keyboard input to reach the selected client.
+        wait_for('Help tab', active_tab(middle + 110))
+        xdo('mousemove', '--window', wid, str(middle - 120), '10', 'click', '1')
+        wait_for('Foot tab', active_tab(middle - 90))
+        check('tab selected the session PTY', '''[[ $(niri msg --json focused-window) == *'"app_id":"foot"'* ]]''')
+        xdo('mousemove', '--window', wid, str(middle + 60), '10', 'click', '1')
+        wait_for('Help tab reselected', active_tab(middle + 110))
         xdo('key', '--delay', '100', 'Tab', 'Return')
         wait_for('help link', header((0, 100, 94)))
         xdo('key', 'ctrl+bracketleft')
-        wait_for('help back', header((24, 55, 86)))
+        wait_for('help back', home)
         xdo('key', 'alt+q')
-        wait_for('back to shell', visible(saved))
+        wait_for('back to shell', lambda s: visible(saved)(s) and not home(s))
         xdo('key', 'alt+2')
         wait_for('workspace two', lambda s: not visible(saved)(s))
         xdo('key', 'alt+Return')
-        wait_for('second terminal', lambda s: s.getpixel((1000, 600)) == (36, 36, 36))
+        wait_for('second terminal', terminal)
         check('Form checker', 'form --check /double.form')
         # Stock interactive Lynx in Foot, not a screenshot of a printed URL.
         # Observe only this test PTY inside the disposable guest. Create both

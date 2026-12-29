@@ -15,7 +15,8 @@
 #include <unistd.h>
 #include <zlib.h>
 
-enum { WIDTH = 1280, HEIGHT = 800, STRIDE = WIDTH * 4 };
+/* WIDTH and HEIGHT come from the fixed viewer bounds, never the VM. */
+enum { STRIDE = WIDTH * 4 };
 /* Fixed-width little-endian records on the x86-64 guest. */
 struct event { uint8_t kind, code; uint16_t x, y; };
 struct strip { uint16_t y, rows; uint32_t size; };
