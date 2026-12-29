@@ -33,8 +33,12 @@ GUEST = ('HOME=/persist/project', 'USER=jcode', 'LOGNAME=jcode', 'SHELL=/bin/sh'
          'JCODE_NO_TELEMETRY=1', 'JCODE_NO_UPDATE=1')
 # This guest address selects the single read-only pipe. It is not a host socket.
 START = ('umask 077; mkdir -p "$HOME" "$XDG_RUNTIME_DIR"; '
-         'test ! -L "$HOME"; cd -P "$HOME"; test "$PWD" = "$HOME"; '
-         'exec /usr/local/bin/jcode --no-update server exec-worker </dev/tcp/127.0.0.2/1')
+         'test ! -L "$HOME"; cd -P "$HOME"; test "$PWD" = "$HOME"; ')
+# The gateway's workspace lives only in guest RAM and the guest volume. Do not
+# bind the host's /home, interpret a user path, or follow a persisted alias.
+WORKSPACE = ('mkdir -p /home; ln -s /persist/project /home/jcode; '
+             'export HOME=/home/jcode; cd "$HOME"; test "$(pwd -P)" = /persist/project; ')
+EXEC = 'exec /usr/local/bin/jcode --no-update server exec-worker </dev/tcp/127.0.0.2/1'
 
 
 def require(condition):
@@ -92,7 +96,7 @@ def snapshot(source, target):
         require(hashlib.file_digest(image, 'sha256').hexdigest() == CLI)
 
 
-def landlock(libc, kernel, guest, cli, volume):
+def landlock(libc, kernel, guest, cli, volume, tools):
     # Linux uapi/linux/landlock.h, ABI >= 6. No TCP rules, no access to any
     # other account, no rights to execute the guest or the CLI on the host.
     create, add, restrict = 444, 445, 446
@@ -119,7 +123,7 @@ def landlock(libc, kernel, guest, cli, volume):
         allow(cli, read)
         allow('/dev/kvm', read | write | device)
         allow(volume, listdir | read | write | remove | create_file)
-        for path in TOOLS:
+        for path in tools:
             allow(path, read)
         # Only the trusted system library trees are searched by the ELF binder.
         for path in ('/lib', '/lib64', '/usr/lib', '/usr/lib64'):
@@ -175,7 +179,7 @@ def check_volume(volume):
                     and info.st_nlink == 1 and info.st_size <= VOLUME_SIZE)
 
 
-def launch(libc, boot, volume):
+def launch(libc, boot, volume, workspace):
     check_volume(volume)
     # Apply only after copying the larger, pinned CLI. The monitor never
     # needs to extend any host file beyond a single complete Vault record.
@@ -185,19 +189,21 @@ def launch(libc, boot, volume):
             '--ticks', '360000', '--wall-ms', '3600000', '--input-bytes', '67108864',
             '--output-bytes', '67108864', '--volume', str(volume),
             '--elf', '/usr/local/bin/jcode', str(copy)]
-    for tool in TOOLS:
+    tools = TOOLS + (('/usr/bin/ln',) if workspace else ())
+    for tool in tools:
         args.extend(('--elf', tool, tool))
     for binding in GUEST:
         args.extend(('--env', binding))
-    args.extend(('--', '/bin/bash', '-euc', START))
+    args.extend(('--', '/bin/bash', '-euc', START + (WORKSPACE if workspace else '') + EXEC))
     sec = c.CDLL('libseccomp.so.2')
     require(libc.prctl(38, 1, 0, 0, 0) == 0)  # PR_SET_NO_NEW_PRIVS
-    landlock(libc, kernel, guest, copy, volume)
+    landlock(libc, kernel, guest, copy, volume, tools)
     syscall_filter(sec)
     os.execve(str(kernel), args, {})
 
 
-def main(parent, boot, cli, volume):
+def main(parent, boot, cli, volume, mode):
+    require(mode in ('worker', 'workspace-worker'))
     require(os.uname().machine == 'x86_64' and os.geteuid() != 0)
     libc = bind_parent(parent)
     streams()
@@ -206,12 +212,12 @@ def main(parent, boot, cli, volume):
     os.umask(0o077)
     os.chdir(boot)
     snapshot(cli, boot / 'jcode')
-    launch(libc, boot, volume)
+    launch(libc, boot, volume, mode == 'workspace-worker')
 
 
 if __name__ == '__main__':
     try:
-        main(int(sys.argv[1]), *(Path(arg) for arg in sys.argv[2:]))
+        main(int(sys.argv[1]), *(Path(arg) for arg in sys.argv[2:5]), sys.argv[5])
     except Exception:
         os.write(2, b'form-os: worker admission failed\n')
         os._exit(126)

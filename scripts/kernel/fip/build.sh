@@ -97,7 +97,7 @@ while (( $# )); do
 done
 # Never shadow a command, a fixed program or another installed name.
 declare -A taken=()
-for label in linux worker run call list check relay upper lower rot13 mask "${labels[@]}"; do
+for label in linux worker workspace-worker run call list check relay upper lower rot13 mask "${labels[@]}"; do
     [[ -z ${taken[$label]-} ]] || fail "duplicate or reserved application name: $label"
     taken[$label]=1
 done
@@ -114,10 +114,10 @@ if $os; then
     # measured work report, host launcher and group together. Only canonical
     # hex, digits and the restricted display labels reach the template.
     cp -- "$here/form-os.sh" "$work/adapter"
-    [[ $(cd "$work" && sha256sum -- adapter) == 'c213d420c87fbf3e8857a8d9b6a257bc66194a09722275c6cb94fadfdf666936  adapter' ]] ||
+    [[ $(cd "$work" && sha256sum -- adapter) == 'b54966911156cf5f68b8fc766274f1dcd75f0472cd4e88d9fa38081e36c3e899  adapter' ]] ||
         fail 'changed OS adapter'
     cp -- "$here/worker.py" "$work/worker.py"
-    [[ $(cd "$work" && sha256sum -- worker.py) == 'f5d463866145f47ba81114e34999c3c4022d601b7964e239b7be484c0ef80a9a  worker.py' ]] ||
+    [[ $(cd "$work" && sha256sum -- worker.py) == 'f4c9f94178b746540994f54c366824bb6a6313a854b99023a0602eb4c7de2d86  worker.py' ]] ||
         fail 'changed worker bootstrap'
     [[ $(cd "$here/../../.." && bash "$work/adapter" --sources) == "$sources" ]] ||
         fail 'checkout differs from supervisor inputs'

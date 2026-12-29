@@ -54,12 +54,13 @@ usage: form-os [VM options] [run] [[WEIGHT:]APP ...]
        form-os [VM options] call [WEIGHT:]SERVICE
        form-os [VM options] linux [bindings] -- /absolute/guest/command [args...]
        form-os worker /absolute/pinned-jcode /absolute/private-volume
+       form-os workspace-worker /absolute/pinned-jcode /absolute/private-volume
        form-os list | check
 VM options: --kvm | --tcg, --memory MiB, --ticks N, --wall-ms N, --output-bytes N, --report
 Native is the default. Up to 6 programs share one Form group. WEIGHT is 1..4.
 Pipe input on stdin. With a terminal, use --stdin and finish with EOF before boot.
 Linux mode starts a separate guest executable; the native group is /bin/fip there.
-Worker mode requires dedicated pipes and KVM. Trusted development jobs only.
+Both workers require dedicated pipes and KVM. Use the sandbox controller for hosted jobs.
 USAGE
 }
 usage_error() { printf 'form-os: %s\n' "$1" >&2; exit 64; }
@@ -99,11 +100,11 @@ if [[ $root == */.lake/serverless ]]; then
     where='checkout matched'
 fi
 case ${1-} in
-    worker)
+    worker|workspace-worker)
         (( $# == 3 && argc == 3 )) || usage_error 'worker takes only JCODE and VOLUME'
         # The publisher embeds the pinned bootstrap. Descriptor 0 is never
         # interpreted here. The child replaces itself with the checked host.
-        /usr/bin/env -i /usr/bin/python3 -IBS /dev/fd/3 "$$" "$boot" "$2" "$3" 3<<'WORKER'
+        /usr/bin/env -i /usr/bin/python3 -IBS /dev/fd/3 "$$" "$boot" "$2" "$3" "$1" 3<<'WORKER'
 @WORKER@
 WORKER
         exit $? ;;
