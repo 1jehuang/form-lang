@@ -1,0 +1,88 @@
+import WlanNvmPlan
+system implements XpsIo
+# SC/WH core 107, NVM_GET_INFO v1 reply v5 only. Linux v7.3.6 iwlwifi:
+# iwl-trans.h iwl_rx_packet, fw/api/cmdhdr.h iwl_cmd_header and
+# fw/api/nvm-reg.h iwl_nvm_get_info_rsp, IWL_NUM_CHANNELS_V3.
+# Caller holds a fresh immutable wrPacket loan for the pending Q0 index 2
+# request and a separate, backed, CPU-private 512-byte result. Serialized,
+# low canonical addresses, no other aliases. n excludes trailing RX padding.
+# Return 0 without writes or the profile count. Output LE32 words: count,
+# MAC SKU flags, TX mask, RX mask, LAR, NVM version, count opaque profiles,
+# then zeros. No address, board type, channel selection or TX permission.
+proc scNvmInfo p n out bytes
+local v flags header sku tx rx lar version count i off ptr
+if n != 496 goto bad
+if bytes != 512 goto bad
+if p < 4096 goto bad
+if 0x7ffffffffe10 < p goto bad
+if out < 4096 goto bad
+if 0x7ffffffffe00 < out goto bad
+v = out & 7
+if v != 0 goto bad
+v = p + n
+if v <= out goto read
+v = out + bytes
+if p < v goto bad
+read:
+flags = load32 p
+header = load32 p 4
+# cut inspect p out flags header
+inspect:
+# 488-byte payload + command header. Require RXQ0 and zero reserved
+# bits in len_n_flags, ignoring only the documented FH status bits.
+v = flags & 0x183fffff
+if v != 492 goto bad
+if header != 0x00020c02 goto bad
+# cut fields p out
+fields:
+# Conservative probe policy: nonempty OTP, at least one reserved address,
+# documented iwl_nvm_mac_sku_flags with a band, A/B masks sharing a chain,
+# Boolean LAR. These are admission checks, not a statement of RF legality.
+v = load32 p 8
+if v != 0 goto bad
+v = load8 p 15
+if v == 0 goto bad
+sku = load32 p 16
+v = sku & 0xffff3ec0
+if v != 0 goto bad
+v = sku & 3
+if v == 0 goto bad
+tx = load32 p 20
+if 3 < tx goto bad
+rx = load32 p 24
+if 3 < rx goto bad
+v = tx & rx
+if v == 0 goto bad
+lar = load32 p 28
+if 1 < lar goto bad
+version = load16 p 12
+count = load32 p 32
+# cut publish p out sku tx rx lar version count
+publish:
+if count == 0 goto bad
+if 115 < count goto bad
+store32 out sku 4
+store32 out tx 8
+store32 out rx 12
+store32 out lar 16
+store32 out version 20
+i = 0
+# cut slot p out count i
+slot:
+# All 122 result slots are initialized. Only the first count consume
+# a source word, ending at most at p+495. Publish the count last.
+off = i << 2
+v = 0
+if count <= i goto put
+ptr = p + off
+v = load32 ptr 36
+put:
+ptr = out + off
+store32 ptr v 24
+i = i + 1
+if i < 122 goto slot
+store32 out count
+return count
+bad:
+return 0
+end

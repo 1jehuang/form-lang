@@ -1,0 +1,218 @@
+import XpsWords
+
+def Plan_scNvmInfo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R) (p n out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let low := lit 0x1000;
+  let read := read32 p z (fun (flags : V) =>
+    read32 p (lit 0x4) (fun (header : V) => inspect p out flags header));
+  let apart := lt out (plus p n) (lt p (plus out bytes) bad read) read;
+  let aligned := eq (band out (lit 0x7)) z apart bad;
+  let dst := lt out low bad (lt (lit 0x7ffffffffe00) out bad aligned);
+  let src := lt p low bad (lt (lit 0x7ffffffffe10) p bad dst);
+  eq n (lit 0x1f0) (eq bytes (lit 0x200) src bad) bad
+
+def Plan_scNvmInfo_inspect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R) (p out flags header : V) : R :=
+  let bad := ret (lit 0x0);
+  let match := eq header (lit 0x20c02) (fields p out) bad;
+  eq (band flags (lit 0x183fffff)) (lit 0x1ec) match bad
+
+def Plan_scNvmInfo_fields (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R) (p out : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let three := lit 0x3;
+  let regulatory := fun (sku tx rx : V) => read32 p (lit 0x1c) (fun (lar : V) =>
+    lt (lit 0x1) lar bad (read16 p (lit 0xc) (fun (version : V) =>
+      read32 p (lit 0x20) (fun (count : V) => publish p out sku tx rx lar version count))));
+  let phy := fun (sku : V) => read32 p (lit 0x14) (fun (tx : V) => lt three tx bad
+    (read32 p (lit 0x18) (fun (rx : V) => lt three rx bad
+      (eq (band tx rx) z bad (regulatory sku tx rx)))));
+  let mac := read32 p (lit 0x10) (fun (sku : V) =>
+    eq (band sku (lit 0xffff3ec0)) z (eq (band sku three) z bad (phy sku)) bad);
+  let pool := read8 p (lit 0xf) (fun (size : V) => eq size z bad mac);
+  read32 p (lit 0x8) (fun (flags : V) => eq flags z pool bad)
+
+def Plan_scNvmInfo_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R)
+    (p out sku tx rx lar version count : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let profiles := slot p out count z;
+  let info := write32 out (lit 0x4) sku (write32 out (lit 0x8) tx
+    (write32 out (lit 0xc) rx (write32 out (lit 0x10) lar
+      (write32 out (lit 0x14) version profiles))));
+  eq count z bad (lt (lit 0x73) count bad info)
+
+def Plan_scNvmInfo_slot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R) (p out count i : V) : R :=
+  let z := lit 0x0;
+  let off := shl i (lit 0x2);
+  let next := plus i (lit 0x1);
+  let finish := write32 out z count (ret count);
+  let more := lt next (lit 0x7a) (slot p out count next) finish;
+  let put := fun (v : V) => write32 (plus out off) (lit 0x18) v more;
+  lt i count (read32 (plus p off) (lit 0x24) put) (put z)
+
+# At the envelope cut only the exact solicited reply with the correct
+# queue, extent and reserved bits may continue to the NVM fields.
+def ScNvmReply : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R)
+    (p out flags header : V) (same : V -> V -> Prop) (P : R -> Prop),
+  (forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b)) ->
+  P (ret (lit 0x0)) ->
+  (same (band flags (lit 0x183fffff)) (lit 0x1ec) ->
+   same header (lit 0x20c02) -> P (fields p out)) ->
+  P (Plan_scNvmInfo_inspect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    inspect fields publish slot p out flags header)
+
+theorem scNvmReply : ScNvmReply :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R)
+    (p out flags header : V) (same : V -> V -> Prop) (P : R -> Prop) =>
+  let bad := ret (lit 0x0);
+  let packet := band flags (lit 0x183fffff);
+  let length := lit 0x1ec;
+  let expected := lit 0x20c02;
+  fun (test : forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b))
+      (reject : P bad) (ok : same packet length -> same header expected -> P (fields p out)) =>
+    test packet length (eq header expected (fields p out) bad) bad
+      (fun (h : same packet length) => test header expected (fields p out) bad (ok h) reject) reject
+
+# First stores require both channel-count checks. The count itself is
+# not yet published and the first slot must start at zero.
+def ScNvmPublish : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R)
+    (p out sku tx rx lar version count : V) (P : R -> Prop) (Nonempty Fits : Prop),
+  let z := lit 0x0;
+  (forall (a b : R), P a -> (Nonempty -> P b) -> P (eq count z a b)) ->
+  (forall (a b : R), P a -> (Fits -> P b) -> P (lt (lit 0x73) count a b)) ->
+  P (ret z) ->
+  (Nonempty -> Fits -> P (write32 out (lit 0x4) sku (write32 out (lit 0x8) tx
+    (write32 out (lit 0xc) rx (write32 out (lit 0x10) lar
+      (write32 out (lit 0x14) version (slot p out count z))))))) ->
+  P (Plan_scNvmInfo_publish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    inspect fields publish slot p out sku tx rx lar version count)
+
+theorem scNvmPublish : ScNvmPublish :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R)
+    (p out sku tx rx lar version count : V) (P : R -> Prop) (Nonempty Fits : Prop) =>
+  let z := lit 0x0;
+  let max := lit 0x73;
+  let bad := ret z;
+  let stores := write32 out (lit 0x4) sku (write32 out (lit 0x8) tx
+    (write32 out (lit 0xc) rx (write32 out (lit 0x10) lar
+      (write32 out (lit 0x14) version (slot p out count z)))));
+  fun (lower : forall (a b : R), P a -> (Nonempty -> P b) -> P (eq count z a b))
+      (upper : forall (a b : R), P a -> (Fits -> P b) -> P (lt max count a b))
+      (deny : P bad) (ok : Nonempty -> Fits -> P stores) =>
+    lower bad (lt max count bad stores) deny
+      (fun (nz : Nonempty) => upper bad stores deny (ok nz))
+
+# One arbitrary loop step. An in-prefix read transfers its exact value
+# (any predicate Profile); a tail slot needs no read and must be zero.
+# In both cases advance by one, publishing count only on the final arm.
+def ScNvmSlot : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R)
+    (p out count i : V) (P : R -> Prop) (Active Tail : Prop) (Profile : V -> Prop),
+  let off := shl i (lit 0x2);
+  let next := plus i (lit 0x1);
+  let after := lt next (lit 0x7a) (slot p out count next) (write32 out (lit 0x0) count (ret count));
+  (forall (a b : R), (Active -> P a) -> (Tail -> P b) -> P (lt i count a b)) ->
+  (forall (k : V -> R), Active -> (forall (v : V), Profile v -> P (k v)) ->
+    P (read32 (plus p off) (lit 0x24) k)) ->
+  (forall (v : V), Active -> Profile v -> P (write32 (plus out off) (lit 0x18) v after)) ->
+  (Tail -> P (write32 (plus out off) (lit 0x18) (lit 0x0) after)) ->
+  P (Plan_scNvmInfo_slot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    inspect fields publish slot p out count i)
+
+theorem scNvmSlot : ScNvmSlot :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (inspect : V -> V -> V -> V -> R) (fields : V -> V -> R)
+    (publish : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (slot : V -> V -> V -> V -> R)
+    (p out count i : V) (P : R -> Prop) (Active Tail : Prop) (Profile : V -> Prop) =>
+  let off := shl i (lit 0x2);
+  let next := plus i (lit 0x1);
+  let after := lt next (lit 0x7a) (slot p out count next) (write32 out (lit 0x0) count (ret count));
+  let put := fun (v : V) => write32 (plus out off) (lit 0x18) v after;
+  let get := read32 (plus p off) (lit 0x24);
+  fun (split : forall (a b : R), (Active -> P a) -> (Tail -> P b) -> P (lt i count a b))
+      (read : forall (k : V -> R), Active -> (forall (v : V), Profile v -> P (k v)) -> P (get k))
+      (copy : forall (v : V), Active -> Profile v -> P (put v))
+      (zero : Tail -> P (put (lit 0x0))) =>
+    split (get put) (put (lit 0x0)) (fun (live : Active) =>
+      read put live (fun (v : V) => copy v live)) zero
