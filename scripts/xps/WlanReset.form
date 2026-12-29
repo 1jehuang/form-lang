@@ -1,0 +1,139 @@
+import WlanResetPlan
+system implements XpsIo
+# SC/WH normal stop, no TOP reset. Linux v7.3.6 iwlwifi, fw/file.h
+# IWL_UCODE_TLV_CAPA_FW_RESET_HANDSHAKE (57), pcie/gen1_2/trans-gen2.c
+# _iwl_trans_pcie_gen2_stop_device and _iwl_trans_pcie_fw_reset_handshake,
+# iwl-{csr,prph}.h. The SC doorbell is BAR32 CSR_DOORBELL_VECTOR, not
+# the older UMAC path. No direct hardware access. Do this BEFORE masking
+# interrupts. Even success does not establish quiescence or DMA safety.
+#
+# Only on an intact, private scPrepare arena a after successful scProbe,
+# its Q0 rearm and scHalt. Keep serialized. At a+0xda00 initially zero
+# CPU-only u64[8]: stage, nonreused epoch, absolute deadline, last time,
+# then up to two (u32 offset, u32 op=1, u64 value) BAR32 records. Consume
+# ONLY each newly returned list, once and in order. Return 1 = request,
+# 2 = two W1Cs, 3 = one vector rearm, 4 = complete, 0 = no list/refuse.
+# Stop at either terminal. On failure quarantine and quiesce externally.
+#
+# Reattest every call: 1 exclusive D0 with accessible CSRs, 2 started FW
+# with capability 57, 4 enabled unshared scIrqOpen routing and live masks,
+# 8 prior actions complete with barriers, 16 monotone us clock, stable
+# fresh delivery/samples, no other pending causes, users or faults. Before
+# ringing, arm the wait and exclude pre-existing RESET_DONE. Adapter must
+# enforce expiry even without delivery. One conservative 200 ms envelope
+# (FW_RESET_TIMEOUT = HZ/5) covers the whole exchange including rearm.
+proc scResetOpen a epoch rights now
+local s v limit
+if a == 0 goto bad
+if epoch == 0 goto bad
+v = load64 a 0xd008
+if epoch != v goto bad
+v = load64 a 0xd000
+if v != 0 goto bad
+v = load64 a 0xd038
+if v != 0x200030003 goto bad
+v = load64 a 0xd090
+if v == 0 goto bad
+if 115 < v goto bad
+s = a + 0xda00
+v = load64 s 8
+if v != 0 goto bad
+v = load64 s
+if v != 0 goto bad
+# cut request s epoch rights now
+request:
+if rights != 31 goto bad
+if 0xfffffffffffcf2bf < now goto bad
+limit = now + 200000
+store64 s epoch 8
+store64 s limit 16
+store64 s now 24
+store64 s 0x100000130 32
+store64 s 3 40
+store64 s 1
+return 1
+bad:
+return 0
+end
+
+# Echo the outstanding stage, or event 0 for timeout, failed access or
+# revocation. Stale epochs never write. Active failures latch stage 0
+# with the epoch retained, so neither a retry nor a late IRQ can reopen.
+# sample: disjoint immutable u64[3], respectively (vector, raw FH, raw HW),
+# (CSR_IPC_STATE, fresh read32 AFTER both W1Cs, 0), or (AUTOMASK_ST,
+# completed write value, 0). No polling or inference from masked bits.
+proc scResetStep a epoch rights now event sample
+local s v previous limit x y bits
+if a == 0 goto bad
+if epoch == 0 goto bad
+v = load64 a 0xd008
+if epoch != v goto bad
+s = a + 0xda00
+v = load64 s 8
+if epoch != v goto bad
+v = load64 s
+if v == 0 goto bad
+if v == 4 goto bad
+if event != v goto stop
+if rights != 31 goto stop
+v = load64 a 0xd000
+if v != 0 goto stop
+if sample == 0 goto stop
+previous = load64 s 24
+limit = load64 s 16
+# cut window s now previous limit event sample
+window:
+if now < previous goto stop
+if now < limit goto advance
+goto stop
+advance:
+store64 s now 24
+# cut decode s event sample
+decode:
+x = load64 sample
+y = load64 sample 8
+bits = load64 sample 16
+if event == 1 goto irq
+if event == 2 goto ipc
+# cut finish s event x y bits
+finish:
+if event != 3 goto stop
+if x != 0x2810 goto stop
+if y != 0x8000 goto stop
+if bits != 0 goto stop
+store64 s 4
+return 4
+# cut irq s x y bits
+irq:
+# trans.c iwl_pcie_map_non_rx_causes, rx.c iwl_pcie_irq_msix_handler:
+# vector 15 is NON_AUTO_CLEAR, unlike Q0. Only an isolated HW RESET_DONE,
+# never a combined error. Clear FH (no queue bits) then HW, not automask.
+if x != 15 goto stop
+if y != 0 goto stop
+if bits != 4 goto stop
+store64 s 0x100002800 32
+store64 s 0 40
+store64 s 0x100002808 48
+store64 s 4 56
+store64 s 2
+return 2
+# cut ipc s x y bits
+ipc:
+# rx.c iwl_trans_pcie_handle_reset_interrupt: SC additionally samples
+# RESET[5:4]. Only SW_READY here, excluding TOP_RESET_REQ and BT follower.
+# This mask also rejects both iwl_trans_is_hw_error_value families.
+if x != 0x110 goto stop
+if 0xffffffff < y goto stop
+v = y & 0x70
+if v != 0x10 goto stop
+if bits != 0 goto stop
+# internal.h iwl_pcie_clear_irq: W1C BIT(vector) after non-polling service.
+store64 s 0x100002810 32
+store64 s 0x8000 40
+store64 s 3
+return 3
+stop:
+store64 s 0
+bad:
+return 0
+end
