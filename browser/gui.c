@@ -458,13 +458,12 @@ static void motion(Window *w, int x, int y) {
     w->mouse_y = y;
     if (chrome) w->dirty = true;
     SDL_Cursor *cursor = w->arrow;
-    if (p && (content || p->info.cursor)) {
+    if (p && (content || p->info.hovering)) {
         unsigned px = content ? (Word)x*p->w/view_width(w) : p->w;
         unsigned py = content ? (Word)(y-BAR)*p->h/viewport(w) : p->h;
-        unsigned old = p->info.cursor;
         bool dirty = w->dirty;
         if (issue(w,(Command){HOVER,px,py,0},NULL)) {
-            if (!old && !p->info.cursor) w->dirty = dirty;
+            if (!p->updated) w->dirty = dirty;
             if (p->info.cursor) cursor = p->info.cursor == 2 ? w->text : w->pointer;
         }
     }
@@ -478,6 +477,7 @@ static void handle(Window *w, SDL_Event *e) {
     case SDL_WINDOWEVENT:
         if (e->window.event == SDL_WINDOWEVENT_CLOSE) w->quit = true;
         if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) stop_gesture(w);
+        if (e->window.event == SDL_WINDOWEVENT_LEAVE && !w->pressed && w->drag < 0) motion(w,-1,-1);
         if (e->window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
             stop_gesture(w);
             int a,b;

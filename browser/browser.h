@@ -28,7 +28,7 @@ typedef struct {
     unsigned op, a, b, len;
 } Command;
 typedef struct {
-    unsigned kind, top, bottom, cursor, editing, nodes, draws, bytes, submission;
+    unsigned kind, top, bottom, cursor, editing, nodes, draws, bytes, submission, hovering;
     char title[MAX_TITLE], target[URL_CAP], status[MAX_TITLE];
 } Reply;
 
@@ -49,6 +49,7 @@ typedef struct {
     pid_t pid;
     int fd;
     unsigned w, h;
+    bool updated;
     Reply info;
     char url[URL_CAP];
     uint32_t *pixels;

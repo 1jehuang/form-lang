@@ -97,7 +97,6 @@ static bool reflow(Doc *d) {
     if (!brStyle(W(d))) return false;
     memset(page.pool + mark/8, 0, d->used - mark);
     d->used = mark;
-    d->hover = 0;
     /* A relayout invalidates all retained draw indices. */
     page.match = page.anchor = page.extent = 0;
     for (unsigned pass = 0; pass < 5; ++pass) {
@@ -106,11 +105,33 @@ static bool reflow(Doc *d) {
         int changed = supply_glyphs(page.fonts);
         if (changed < 0) return false;
         if (!changed) {
-            brScroll(W(d), d->scroll);
+            brClamp(W(d), d->scroll);
             return true;
         }
     }
     return false;
+}
+
+/* A paint-only hover change should not lose a selection. Retain it only
+ * when both endpoints still denote the same spans after the CSS pass. */
+static Draw span(const Doc *d, Word pos) {
+    Word i = pos >> 32;
+    return i && i <= d->length ? page.draws[i-1] : (Draw){0};
+}
+
+static bool same_span(Draw a, Draw b) {
+    return a.node == b.node && a.kind == b.kind && a.data == b.data && a.len == b.len;
+}
+
+static bool restyle(Doc *d) {
+    Word a = page.anchor, b = page.extent;
+    Draw start = span(d, a), end = span(d, b);
+    if (!reflow(d)) return false;
+    if (same_span(start, span(d, a)) && same_span(end, span(d, b))) {
+        page.anchor = a;
+        page.extent = b;
+    }
+    return true;
 }
 
 static bool present(Doc *d, Reply *r) {
@@ -120,7 +141,9 @@ static bool present(Doc *d, Reply *r) {
         brRing(W(d), W(&page.draws[page.match - 1]), 0xe38c12);
     r->top = d->scroll;
     r->bottom = d->bottom;
-    r->cursor = d->hover ? (brEditable(d->hover) ? 2 : 1) : 0;
+    Word link = brLink(d->hover);
+    r->cursor = link ? (brEditable(link) ? 2 : 1) : 0;
+    r->hovering = d->hover != 0;
     r->editing = brEditable(d->focus);
     r->nodes = d->count;
     r->draws = d->length;
@@ -132,6 +155,7 @@ static bool present(Doc *d, Reply *r) {
 
 static bool action(Doc *d, Command cmd) {
     Reply r = {0};
+    Word old_focus = d->focus, old_hover = d->hover;
     bool layout = false;
     const char *s = (const char *)page.bytes;
     if (cmd.len >= URL_CAP || !receive(0, page.bytes, cmd.len)) return false;
@@ -150,20 +174,12 @@ static bool action(Doc *d, Command cmd) {
         }
         return r.bytes < CLIP_CAP && send_all(1, &r, sizeof r) && send_all(1, text, r.bytes);
     }
-    case PICK_TEXT:
-        d->focus = d->hover = 0;
-        page.anchor = page.extent = brPick(W(d), cmd.a, cmd.b);
-        break;
+    case ALL_TEXT: case PICK_TEXT: d->focus = d->hover = 0; break;
     case EXTEND_TEXT: {
         Word at = brPick(W(d), cmd.a, cmd.b);
         if (at && page.anchor) page.extent = at;
         break;
     }
-    case ALL_TEXT:
-        d->focus = d->hover = 0;
-        page.anchor = 1;
-        page.extent = UINT64_MAX;
-        break;
     case CLEAR_TEXT: page.anchor = page.extent = 0; break;
     case LINK_AT:
         brLinkRef(W(d), brHit(W(d), cmd.a, cmd.b), W(r.target));
@@ -182,13 +198,13 @@ static bool action(Doc *d, Command cmd) {
         else brAnchor(W(d), W(s));
         break;
     case HOVER: {
-        Word hit = brHit(W(d), cmd.a, cmd.b);
+        Word hit = brHover(W(d), cmd.a, cmd.b);
         if (d->hover == hit) {
             r.kind = UNCHANGED;
             return send_all(1, &r, sizeof r);
         }
         d->hover = hit;
-        label(r.status, sizeof r.status, STR(brHref(hit)));
+        label(r.status, sizeof r.status, STR(brHref(brLink(hit))));
         break;
     }
     case CLICK:
@@ -204,13 +220,20 @@ static bool action(Doc *d, Command cmd) {
     case REPLACE: case INSERT: case ERASE:
         layout = brEdit(W(d), W(s), cmd.len, cmd.op == ERASE ? 1 : cmd.op == REPLACE ? 2 : 0);
         break;
-    case FIND:
-        page.match = brFind(W(d), W(s), cmd.a ? page.match : 0);
-        if (*s && !page.match) label(r.status, MAX_TITLE, "No match");
-        break;
+    case FIND: d->hover = 0; break;
     default: return false;
     }
-    if (layout && !reflow(d)) return false;
+    if (layout) {
+        d->hover = 0;
+        if (!reflow(d)) return false;
+    } else if (brRestyle(W(d), old_focus, old_hover) && !restyle(d)) return false;
+    /* Resolve retained indices against the new geometry, not stale styles. */
+    if (cmd.op == PICK_TEXT) page.anchor = page.extent = brPick(W(d), cmd.a, cmd.b);
+    if (cmd.op == ALL_TEXT) { page.anchor = 1; page.extent = UINT64_MAX; }
+    if (cmd.op == FIND) {
+        page.match = brFind(W(d), W(s), cmd.a ? page.match : 0);
+        if (*s && !page.match) label(r.status, MAX_TITLE, "No match");
+    }
     return !d->error && present(d, &r);
 }
 

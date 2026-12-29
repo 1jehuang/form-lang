@@ -12,10 +12,10 @@ string baDisabled "disabled"
 string baReadOnly "readonly"
 string baAnchor "a"
 
-# Match the last painted box. Return an actionable ancestor, not the
-# anonymous text run hit by the cursor. Coordinates are viewport relative.
-proc brHit d x y
-local n r w h scroll node link
+# Match the last painted box in viewport coordinates. Hover needs the
+# original element, whereas activation uses its actionable ancestor.
+proc baPoint d x y
+local n r w h scroll node
 w = load64 d Doc_width
 if x >= w goto miss
 h = load64 d Doc_height
@@ -41,13 +41,63 @@ h = load64 r Draw_h
 w = w + h
 if y >= w goto loop
 node = load64 r Draw_node
-link = load64 node Node_link
-return link
+return node
 miss:
 return 0
 end
 
-proc brScroll d pos
+proc brLink node
+if node == 0 goto none
+node = load64 node Node_link
+none:
+return node
+end
+
+proc brHit d x y
+local node
+node = call baPoint d x y
+node = call brLink node
+return node
+end
+
+proc brHover d x y
+local node t
+node = call baPoint d x y
+if node == 0 goto done
+t = call brWatching d 2
+if t == 0 goto link
+t = load64 node Node_name
+if t != 0 goto done
+node = load64 node Node_parent
+done:
+return node
+link:
+node = call brLink node
+return node
+end
+
+proc brRestyle d oldFocus oldHover
+local focus hover change t
+change = 0
+focus = load64 d Doc_focus
+if focus == oldFocus goto pointer
+t = call brEditable focus
+if t != 0 goto needed
+t = call brEditable oldFocus
+if t != 0 goto needed
+change = 1
+pointer:
+hover = load64 d Doc_hover
+if hover == oldHover goto check
+change = change | 2
+check:
+t = call brWatching d change
+return t
+needed:
+return 1
+end
+
+proc brClamp d pos
 local h limit
 limit = load64 d Doc_bottom
 h = load64 d Doc_height
@@ -56,7 +106,12 @@ if pos <= limit goto save
 pos = limit
 save:
 store64 d pos Doc_scroll
+return pos
+end
+
+proc brScroll d pos
 store64 d 0 Doc_hover
+pos = call brClamp d pos
 return pos
 end
 

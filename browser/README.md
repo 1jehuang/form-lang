@@ -54,7 +54,8 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 
 * **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`
   and `Style` cascade declarations including inline styles, linked CSS and
-  width queries. `Layout`, `Lines`, `Tables` and `Flex` produce a retained
+  width queries. Pages using `:hover` or `:focus` update their cascade on
+  pointer or focus changes. `Layout`, `Lines`, `Tables` and `Flex` produce a retained
   display list. `Paint` and `Raster` rasterize boxes, glyph masks and images
   into packed XRGB. `Actions` handles focus, hit testing, edits and search.
   `Expression`, `Bindings` and `Script` implement a small local-only JavaScript

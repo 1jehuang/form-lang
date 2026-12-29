@@ -122,7 +122,11 @@ static bool transaction(Page *p, Command cmd, const void *data, Access *access) 
             free(dump);
             return ok;
         }
-        if (r.kind == UNCHANGED && cmd.op == HOVER) { p->info.target[0] = 0; return true; }
+        if (r.kind == UNCHANGED && cmd.op == HOVER) {
+            p->info.target[0] = 0;
+            p->updated = false;
+            return true;
+        }
         bool resize = cmd.op == RESIZE || access;
         unsigned width = resize ? cmd.a : p->w, height = resize ? cmd.b : p->h;
         if (r.kind != FRAME || width < MIN_WIDTH || width > MAX_WIDTH ||
@@ -144,6 +148,7 @@ static bool transaction(Page *p, Command cmd, const void *data, Access *access) 
             } else strcpy(r.target, resolved);
         }
         p->info = r;
+        p->updated = true;
         return true;
     }
     return false;

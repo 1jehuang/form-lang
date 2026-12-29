@@ -198,6 +198,46 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("count=2", visible(counted))
         self.assertNotIn("idle", visible(counted))
 
+    def test_live_hover_cascade_ancestor_and_cleanup(self):
+        self.start.write_text('''<style>
+            section {background:#eeeeee}
+            section:hover {background:#abcdef}
+            a:hover b {color:#ef2345; font-size:24px}
+            #plain:hover {color:#345678}
+            </style><section id=box><a href="next.html"><b id=label>Open</b></a>
+            <p id=plain>Details</p></section>''')
+        initial, frame = self.frame()
+        ids = {n['id']: n for n in initial['nodes'] if n['id']}
+        over_link, over_plain = [click(ids[key]).replace('click:', 'hover:')
+                                 for key in ('label', 'plain')]
+        hover, active = self.frame(over_link, over_link)
+        styled = {n['id']: n for n in hover['nodes'] if n['id']}
+        self.assertEqual(hover['status'], 'next.html')
+        self.assertEqual(styled['label']['ink'], 0xef2345)
+        self.assertGreater(styled['label']['box'][2], ids['label']['box'][2])
+        self.assertEqual(styled['box']['fill'], 0xabcdef)
+        self.assertIn((239, 35, 69), [rgb for _, rgb in active.getcolors(640 * 640)])
+        plain = self.browse(over_plain)
+        self.assertEqual(next(n['ink'] for n in plain['nodes'] if n['id'] == 'plain'), 0x345678)
+        for off in ('hover:640,640', 'scroll:10'):
+            restored, pixels = self.frame(over_link, off)
+            self.assertEqual((restored['draws'], pixels), (initial['draws'], frame))
+        self.assertEqual(self.browse('select-all', over_plain)['selection'], 'Open\nDetails')
+
+    def test_focus_changes_layout_and_field_clipping(self):
+        self.start.write_text('''<style>input {width:65px} input:focus {width:120px}
+            button:focus {background:#9abcef}</style>
+            <input id=f value="abcdefghijklmnopqrstuvwxyZ"><button id=b>Next</button>''')
+        normal, focused, moved = (self.browse(*steps) for steps in [[], ['tab'], ['tab','tab']])
+        def field(page):
+            return next(n for n in page['nodes'] if n['id'] == 'f')['box']
+        self.assertEqual(field(normal), field(moved))
+        self.assertEqual(field(focused)[2] - field(normal)[2], 55)
+        self.assertTrue(visible(focused).split()[0].endswith('Z'))
+        self.assertTrue(visible(moved).startswith('abc'))
+        self.assertEqual(moved['nodes'][moved['focus']]['fill'], 0x9abcef)
+        self.assertEqual(field(self.browse(click({'box': field(normal)}))), field(focused))
+
     def selection_page(self):
         self.start.write_text('''<title>Copy from page</title>
             <p><a href="linked.html">Lemon</a> <b>café</b> 🐦</p><p>Hello <i>world</i>!</p>
