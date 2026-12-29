@@ -1,0 +1,542 @@
+import XpsWords
+
+def Plan_scDrainOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arm : V -> V -> V -> V -> V -> V -> R) (a epoch rights vectors fh hw : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let s := plus a (lit 0xdc00);
+  let fresh := read64 s (lit 0x28) (fun (v : V) => eq v z (arm s epoch rights vectors fh hw) bad);
+  let halted := read64 a (lit 0xd000) (fun (v : V) => eq v z fresh bad);
+  let current := read64 a (lit 0xd008) (fun (v : V) => eq epoch v halted bad);
+  eq a z bad (eq epoch z bad current)
+
+def Plan_scDrainOpen_arm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arm : V -> V -> V -> V -> V -> V -> R) (s epoch rights vectors fh hw : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let put := write64 s;
+  let action := put (lit 0x10) (lit 0x2) (ret (lit 0x2));
+  let fhMask := put z (lit 0x2804) (put (lit 0x8) (lit 0x2b0001) action);
+  let start := put (lit 0x28) epoch (put (lit 0x20) z (put (lit 0x18) (lit 0x1) fhMask));
+  let profile := eq fh (lit 0xffd4fffe) (eq hw (lit 0x93fffe10) start bad) bad;
+  eq rights (lit 0x7) (eq vectors (lit 0x10) profile bad) bad
+
+def Plan_scDrainStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (a epoch rights event addr value : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let s := plus a (lit 0xdc00);
+  let stop := write64 s (lit 0x10) z bad;
+  let tag := read64 s z (fun (v : V) => eq addr v (reply s event rights value) stop);
+  let pending := read64 s (lit 0x10) (fun (v : V) => eq event v tag stop);
+  let halted := read64 a (lit 0xd000) (fun (v : V) => eq v z pending stop);
+  let token := read64 s (lit 0x28) (fun (v : V) => eq epoch v halted bad);
+  let owner := read64 a (lit 0xd008) (fun (v : V) => eq epoch v token bad);
+  eq a z bad (eq epoch z bad owner)
+
+def Plan_scDrainStep_reply (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s event rights value : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  read64 s (lit 0x18) (fun (stage : V) =>
+    let write := eq event (lit 0x5) (sync s stage rights value) (schedule s stage rights event);
+    let ack := eq event (lit 0x2) (mask s stage rights) write;
+    let echo := read64 s (lit 0x8) (fun (v : V) => eq value v ack stop);
+    let read := sample s stage rights event value;
+    eq event one read (eq event (lit 0x7) read echo))
+
+def Plan_scDrainStep_schedule (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights event : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  let gp := put z (lit 0x24) (put (lit 0x8) z (put (lit 0x10) one (ret one)));
+  let config := put (lit 0x20) (lit 0x64) (put (lit 0x18) (lit 0x9) gp);
+  let retry := read64 s (lit 0x20) (fun (left : V) => eq left z stop gp);
+  let delayed := eq event (lit 0x3) (eq stage (lit 0x9) retry stop) stop;
+  let next := eq event (lit 0x6) (eq stage (lit 0x8) config stop) delayed;
+  eq rights (lit 0x7f) next stop
+
+def Plan_scDrainStep_mask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights : V) : R :=
+  let z := lit 0x0;
+  let put := write64 s;
+  let action := fun (id : V) => put (lit 0x10) id (ret id);
+  let stop := action z;
+  let checkpoint := put (lit 0x18) (lit 0x3) (put z z (put (lit 0x8) (lit 0xf) (action (lit 0x5))));
+  let hardware := put (lit 0x18) (lit 0x2) (put z (lit 0x280c)
+    (put (lit 0x8) (lit 0x6c0001ef) (action (lit 0x2))));
+  let order := eq stage (lit 0x1) hardware (eq stage (lit 0x2) checkpoint stop);
+  eq rights (lit 0x7) order stop
+
+def Plan_scDrainStep_sync (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights value : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let put := write64 s;
+  let stop := put (lit 0x10) z (ret z);
+  let gp := put (lit 0x18) (lit 0x7) (put z (lit 0x24)
+    (put (lit 0x8) z (put (lit 0x10) one (ret one))));
+  let check := fun (old next want : V) => eq rights old
+    (put (lit 0x18) next (put (lit 0x8) want (ret (lit 0x5)))) stop;
+  let tx := eq stage (lit 0x6) (eq rights (lit 0x7f) gp stop) stop;
+  let napi := eq stage (lit 0x5) (check (lit 0x3f) (lit 0x6) (lit 0x7f)) tx;
+  let irqs := eq stage (lit 0x4) (check (lit 0x1f) (lit 0x5) (lit 0x3f)) napi;
+  let ict := eq stage (lit 0x3) (check (lit 0xf) (lit 0x4) (lit 0x1f)) irqs;
+  eq rights value ict stop
+
+def Plan_scDrainStep_sample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights event value : V) : R :=
+  let z := lit 0x0;
+  let put := write64 s;
+  let action := fun (id : V) => put (lit 0x10) id (ret id);
+  let stop := action z;
+  let read := put z (lit 0xa07824) (action (lit 0x7));
+  let disable := put (lit 0x18) (lit 0x8) (put z (lit 0xa07880) (put (lit 0x8) z (action (lit 0x6))));
+  let umac := eq stage (lit 0x7) disable (eq stage (lit 0x9) read stop);
+  let gp := eq (band value (lit 0xb03000c0)) (lit 0x300040) umac stop;
+  let ready := read64 s (lit 0x20) (fun (left : V) => poll s left value);
+  let route := eq event (lit 0x7) (eq stage (lit 0x9) ready stop) gp;
+  let bits := band value (lit 0xfffffff0);
+  let valid := eq bits (lit 0xa5a5a5a0) stop (eq bits (lit 0x5a5a5a50) stop route);
+  eq rights (lit 0x7f) (lt (lit 0xfffffffe) value stop valid) stop
+
+def Plan_scDrainStep_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s left value : V) : R :=
+  let z := lit 0x0;
+  let put := write64 s;
+  let action := fun (id : V) => put (lit 0x10) id (ret id);
+  let stop := action z;
+  let hit := put (lit 0x20) z (action (lit 0x4));
+  let wait := put (lit 0x8) (lit 0xa) (action (lit 0x3));
+  let miss := put (lit 0x20) (sat left (lit 0x1)) wait;
+  let decision := eq (band value (lit 0x80000000)) z miss hit;
+  eq left z stop (lt (lit 0x64) left stop decision)
+
+# Continuation rule for either comparison. Safety has to hold on both
+# branches, with a trace witness for the outcome used by that branch.
+def ScDrainBranch (V R : Type1) (op : V -> V -> R -> R -> R)
+    (yes no : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (x y : V) (a b : R), (yes x y -> P a) -> (no x y -> P b) -> P (op x y a b)
+
+# An FH-mask request needs the reset grant and both exact SC readbacks.
+# This profile masks Q0 and mapped FH causes, not the legacy all-ones ACK.
+def ScDrainArm : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arm : V -> V -> V -> V -> V -> V -> R) (s epoch rights vectors fh hw : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let put := write64 s;
+  let post := put z (lit 0x2804) (put (lit 0x8) (lit 0x2b0001)
+    (put (lit 0x10) (lit 0x2) (ret (lit 0x2))));
+  ScDrainBranch V R eq same diff P -> P (ret z) ->
+  (same rights (lit 0x7) -> same vectors (lit 0x10) -> same fh (lit 0xffd4fffe) ->
+    same hw (lit 0x93fffe10) -> P (put (lit 0x28) epoch
+      (put (lit 0x20) z (put (lit 0x18) (lit 0x1) post)))) ->
+  P (Plan_scDrainOpen_arm V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    arm s epoch rights vectors fh hw)
+
+theorem scDrainArm : ScDrainArm :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (arm : V -> V -> V -> V -> V -> V -> R) (s epoch rights vectors fh hw : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let grant := lit 0x7;
+  let n := lit 0x10;
+  let f := lit 0xffd4fffe;
+  let h := lit 0x93fffe10;
+  let no := ret z;
+  let put := write64 s;
+  let write := put z (lit 0x2804) (put (lit 0x8) (lit 0x2b0001) (put n two (ret two)));
+  let post := put (lit 0x28) epoch (put (lit 0x20) z (put (lit 0x18) (lit 0x1) write));
+  let pair := eq fh f (eq hw h post no) no;
+  fun (test : ScDrainBranch V R eq same diff P) (reject : P no)
+      (ok : same rights grant -> same vectors n -> same fh f -> same hw h -> P post) =>
+    test rights grant (eq vectors n pair no) no (fun (r : same rights grant) =>
+      test vectors n pair no (fun (v : same vectors n) =>
+        test fh f (eq hw h post no) no (fun (a : same fh f) =>
+          test hw h post no (ok r v a) (fun (b : diff hw h) => reject))
+          (fun (b : diff fh f) => reject)) (fun (b : diff vectors n) => reject))
+      (fun (b : diff rights grant) => reject)
+
+# FH completion posts the BZ HW mask. Only HW completion may issue the
+# first host checkpoint. Both branches still require the reset grant.
+def ScDrainMask : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let put := write64 s;
+  let send := fun (stage addr data id : V) => put (lit 0x18) stage (put z addr
+    (put (lit 0x8) data (put (lit 0x10) id (ret id))));
+  ScDrainBranch V R eq same diff P -> P (put (lit 0x10) z (ret z)) ->
+  (same rights (lit 0x7) -> same stage (lit 0x1) ->
+    P (send (lit 0x2) (lit 0x280c) (lit 0x6c0001ef) (lit 0x2))) ->
+  (same rights (lit 0x7) -> same stage (lit 0x2) ->
+    P (send (lit 0x3) z (lit 0xf) (lit 0x5))) ->
+  P (Plan_scDrainStep_mask V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply schedule mask sync sample poll s stage rights)
+
+theorem scDrainMask : ScDrainMask :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let first := lit 0x1;
+  let second := lit 0x2;
+  let grant := lit 0x7;
+  let put := write64 s;
+  let fire := fun (id : V) => put (lit 0x10) id (ret id);
+  let no := fire z;
+  let hw := put (lit 0x18) second (put z (lit 0x280c) (put (lit 0x8) (lit 0x6c0001ef) (fire second)));
+  let ict := put (lit 0x18) (lit 0x3) (put z z (put (lit 0x8) (lit 0xf) (fire (lit 0x5))));
+  let next := eq stage second ict no;
+  fun (test : ScDrainBranch V R eq same diff P) (fail : P no)
+      (masked : same rights grant -> same stage first -> P hw)
+      (cleared : same rights grant -> same stage second -> P ict) =>
+    test rights grant (eq stage first hw next) no (fun (r : same rights grant) =>
+      test stage first hw next (masked r) (fun (later : diff stage first) =>
+        test stage second ict no (cleared r) (fun (b : diff stage second) => fail)))
+      (fun (b : diff rights grant) => fail)
+
+# A checkpoint advances only one step with matching rights. In particular
+# GP access is unreachable from this cut before the last TX checkpoint.
+def ScDrainSync : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let put := write64 s;
+  let ask := fun (next want : V) => put (lit 0x18) next (put (lit 0x8) want (ret (lit 0x5)));
+  let gp := put (lit 0x18) (lit 0x7) (put z (lit 0x24) (put (lit 0x8) z
+    (put (lit 0x10) (lit 0x1) (ret (lit 0x1)))));
+  let gate := fun (at mask : V) (r : R) => same rights value -> same stage at -> same rights mask -> P r;
+  ScDrainBranch V R eq same diff P -> P (put (lit 0x10) z (ret z)) ->
+  gate (lit 0x3) (lit 0xf) (ask (lit 0x4) (lit 0x1f)) ->
+  gate (lit 0x4) (lit 0x1f) (ask (lit 0x5) (lit 0x3f)) ->
+  gate (lit 0x5) (lit 0x3f) (ask (lit 0x6) (lit 0x7f)) ->
+  gate (lit 0x6) (lit 0x7f) gp ->
+  P (Plan_scDrainStep_sync V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply schedule mask sync sample poll s stage rights value)
+
+theorem scDrainSync : ScDrainSync :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let i := lit 0x3;
+  let j := lit 0x4;
+  let k := lit 0x5;
+  let l := lit 0x6;
+  let ict := lit 0xf;
+  let irq := lit 0x1f;
+  let napi := lit 0x3f;
+  let tx := lit 0x7f;
+  let put := write64 s;
+  let no := put (lit 0x10) z (ret z);
+  let ask := fun (n want : V) => put (lit 0x18) n (put (lit 0x8) want (ret k));
+  let gp := put (lit 0x18) (lit 0x7) (put z (lit 0x24) (put (lit 0x8) z (put (lit 0x10) one (ret one))));
+  let check := fun (at need : V) (yes rest : R) => eq stage at (eq rights need yes no) rest;
+  let last := check l tx gp no;
+  let third := check k napi (ask l tx) last;
+  let second := check j irq (ask k napi) third;
+  let gate := fun (at need : V) (r : R) => same rights value -> same stage at -> same rights need -> P r;
+  fun (test : ScDrainBranch V R eq same diff P) (fail : P no)
+      (a : gate i ict (ask j irq)) (b : gate j irq (ask k napi))
+      (c : gate k napi (ask l tx)) (d : gate l tx gp) =>
+    test rights value (check i ict (ask j irq) second) no (fun (e : same rights value) =>
+      let step := fun (at need : V) (yes rest : R) (ok : gate at need yes) (other : P rest) =>
+        test stage at (eq rights need yes no) rest (fun (st : same stage at) =>
+          test rights need yes no (ok e st) (fun (v : diff rights need) => fail))
+          (fun (v : diff stage at) => other);
+      step i ict (ask j irq) second a (step j irq (ask k napi) third b
+        (step k napi (ask l tx) last c (step l tx gp no d fail))))
+      (fun (v : diff rights value) => fail)
+
+# A credited RFH sample may finish only on RXF_DMA_IDLE. Every miss
+# consumes one credit and requests exactly 10 us, with no implicit retry.
+def ScDrainCredit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s left value : V)
+    (same diff less le : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let put := write64 s;
+  let status := band value (lit 0x80000000);
+  let room := fun (r : Prop) => diff left z -> le left (lit 0x64) -> r;
+  ScDrainBranch V R eq same diff P -> ScDrainBranch V R lt less (fun (x y : V) => le y x) P ->
+  P (put (lit 0x10) z (ret z)) ->
+  room (same status z -> P (put (lit 0x20) (sat left (lit 0x1))
+    (put (lit 0x8) (lit 0xa) (put (lit 0x10) (lit 0x3) (ret (lit 0x3)))))) ->
+  room (diff status z -> P (put (lit 0x20) z (put (lit 0x10) (lit 0x4) (ret (lit 0x4))))) ->
+  P (Plan_scDrainStep_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply schedule mask sync sample poll s left value)
+
+theorem scDrainCredit : ScDrainCredit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s left value : V)
+    (same diff less le : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let limit := lit 0x64;
+  let status := band value (lit 0x80000000);
+  let put := write64 s;
+  let fire := fun (id : V) => put (lit 0x10) id (ret id);
+  let no := fire z;
+  let wait := put (lit 0x20) (sat left (lit 0x1)) (put (lit 0x8) (lit 0xa) (fire (lit 0x3)));
+  let done := put (lit 0x20) z (fire (lit 0x4));
+  let access := eq status z wait done;
+  fun (test : ScDrainBranch V R eq same diff P)
+      (bound : ScDrainBranch V R lt less (fun (x y : V) => le y x) P) (fail : P no)
+      (miss : diff left z -> le left limit -> same status z -> P wait)
+      (hit : diff left z -> le left limit -> diff status z -> P done) =>
+    test left z no (lt limit left no access) (fun (empty : same left z) => fail)
+      (fun (pos : diff left z) => bound limit left no access (fun (over : less limit left) => fail)
+        (fun (ok : le left limit) => test status z wait done (miss pos ok) (hit pos ok)))
+
+# Only the configuration ACK can initialize the budget. A delay ACK
+# can lead back to GP only after observing nonzero remaining credit.
+def ScDrainBudget : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights event : V)
+    (same diff : V -> V -> Prop) (seen : V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let put := write64 s;
+  let gp := put z (lit 0x24) (put (lit 0x8) z (put (lit 0x10) (lit 0x1) (ret (lit 0x1))));
+  ScDrainBranch V R eq same diff P ->
+  (forall (k : V -> R), (forall (v : V), seen v -> P (k v)) -> P (read64 s (lit 0x20) k)) ->
+  P (put (lit 0x10) z (ret z)) ->
+  (same rights (lit 0x7f) -> same event (lit 0x6) -> same stage (lit 0x8) ->
+    P (put (lit 0x20) (lit 0x64) (put (lit 0x18) (lit 0x9) gp))) ->
+  (forall (left : V), same rights (lit 0x7f) -> same event (lit 0x3) ->
+    same stage (lit 0x9) -> seen left -> diff left z -> P gp) ->
+  P (Plan_scDrainStep_schedule V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply schedule mask sync sample poll s stage rights event)
+
+theorem scDrainBudget : ScDrainBudget :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights event : V)
+    (same diff : V -> V -> Prop) (seen : V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let full := lit 0x7f;
+  let cfg := lit 0x6;
+  let delay := lit 0x3;
+  let setup := lit 0x8;
+  let run := lit 0x9;
+  let off := lit 0x20;
+  let put := write64 s;
+  let no := put (lit 0x10) z (ret z);
+  let gp := put z (lit 0x24) (put (lit 0x8) z (put (lit 0x10) one (ret one)));
+  let begin := put off (lit 0x64) (put (lit 0x18) run gp);
+  let nonempty := fun (v : V) => eq v z no gp;
+  let budget := read64 s off nonempty;
+  let check := eq event delay (eq stage run budget no) no;
+  let reply := eq event cfg (eq stage setup begin no) check;
+  fun (test : ScDrainBranch V R eq same diff P)
+      (load : forall (k : V -> R), (forall (v : V), seen v -> P (k v)) -> P (read64 s off k))
+      (fail : P no) (first : same rights full -> same event cfg -> same stage setup -> P begin)
+      (more : forall (v : V), same rights full -> same event delay -> same stage run -> seen v -> diff v z -> P gp) =>
+    test rights full reply no (fun (r : same rights full) =>
+      test event cfg (eq stage setup begin no) check (fun (ack : same event cfg) =>
+        test stage setup begin no (first r ack) (fun (h : diff stage setup) => fail))
+        (fun (h : diff event cfg) => test event delay (eq stage run budget no) no
+          (fun (e : same event delay) => test stage run budget no (fun (st : same stage run) =>
+            load nonempty (fun (v : V) (hv : seen v) => test v z no gp
+              (fun (empty : same v z) => fail) (more v r e st hv)))
+            (fun (h : diff stage run) => fail)) (fun (h : diff event delay) => fail)))
+      (fun (h : diff rights full) => fail)
+
+# All samples require the TX checkpoint and reject failure patterns.
+# A GP observation authorizes only a reset-safe configuration write or
+# status read. Only a UMAC observation in the poll stage reaches poll.
+def ScDrainAccess : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights event value : V)
+    (same diff less le : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let put := write64 s;
+  let bits := band value (lit 0xfffffff0);
+  let valid := fun (r : Prop) => same rights (lit 0x7f) -> le value (lit 0xfffffffe) ->
+    diff bits (lit 0xa5a5a5a0) -> diff bits (lit 0x5a5a5a50) -> r;
+  let live := fun (stageId : V) (r : R) => valid (diff event (lit 0x7) ->
+    same (band value (lit 0xb03000c0)) (lit 0x300040) -> same stage stageId -> P r);
+  ScDrainBranch V R eq same diff P -> ScDrainBranch V R lt less (fun (x y : V) => le y x) P ->
+  P (put (lit 0x10) z (ret z)) ->
+  live (lit 0x7) (put (lit 0x18) (lit 0x8) (put z (lit 0xa07880) (put (lit 0x8) z
+    (put (lit 0x10) (lit 0x6) (ret (lit 0x6)))))) ->
+  live (lit 0x9) (put z (lit 0xa07824) (put (lit 0x10) (lit 0x7) (ret (lit 0x7)))) ->
+  valid (same event (lit 0x7) -> same stage (lit 0x9) ->
+    P (read64 s (lit 0x20) (fun (left : V) => poll s left value))) ->
+  P (Plan_scDrainStep_sample V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply schedule mask sync sample poll s stage rights event value)
+
+theorem scDrainAccess : ScDrainAccess :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply schedule : V -> V -> V -> V -> R) (mask : V -> V -> V -> R)
+    (sync : V -> V -> V -> V -> R) (sample : V -> V -> V -> V -> V -> R)
+    (poll : V -> V -> V -> R) (s stage rights event value : V)
+    (same diff less le : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let full := lit 0x7f;
+  let max := lit 0xfffffffe;
+  let bits := band value (lit 0xfffffff0);
+  let a := lit 0xa5a5a5a0;
+  let b := lit 0x5a5a5a50;
+  let seven := lit 0x7;
+  let run := lit 0x9;
+  let flags := band value (lit 0xb03000c0);
+  let safe := lit 0x300040;
+  let put := write64 s;
+  let fire := fun (id : V) => put (lit 0x10) id (ret id);
+  let no := fire z;
+  let cfg := put (lit 0x18) (lit 0x8) (put z (lit 0xa07880) (put (lit 0x8) z (fire (lit 0x6))));
+  let read := put z (lit 0xa07824) (fire seven);
+  let observe := read64 s (lit 0x20) (fun (left : V) => poll s left value);
+  let command := eq stage seven cfg (eq stage run read no);
+  let gp := eq flags safe command no;
+  let route := eq event seven (eq stage run observe no) gp;
+  let checked := eq bits a no (eq bits b no route);
+  let valid := fun (r : Prop) => same rights full -> le value max -> diff bits a -> diff bits b -> r;
+  let live := fun (id : V) (r : R) => valid (diff event seven -> same flags safe -> same stage id -> P r);
+  fun (test : ScDrainBranch V R eq same diff P)
+      (bound : ScDrainBranch V R lt less (fun (x y : V) => le y x) P)
+      (fail : P no) (write : live seven cfg) (status : live run read)
+      (result : valid (same event seven -> same stage run -> P observe)) =>
+    let dispatch := fun (r : same rights full) (w : le value max) (x : diff bits a) (y : diff bits b) =>
+      test event seven (eq stage run observe no) gp (fun (e : same event seven) =>
+        test stage run observe no (result r w x y e) (fun (h : diff stage run) => fail))
+        (fun (e : diff event seven) => test flags safe command no (fun (f : same flags safe) =>
+          test stage seven cfg (eq stage run read no) (write r w x y e f)
+            (fun (h : diff stage seven) => test stage run read no (status r w x y e f)
+              (fun (h : diff stage run) => fail))) (fun (h : diff flags safe) => fail));
+    test rights full (lt max value no checked) no (fun (r : same rights full) =>
+      bound max value no checked (fun (h : less max value) => fail) (fun (w : le value max) =>
+        test bits a no (eq bits b no route) (fun (h : same bits a) => fail) (fun (x : diff bits a) =>
+          test bits b no route (fun (h : same bits b) => fail) (dispatch r w x))))
+      (fun (h : diff rights full) => fail)

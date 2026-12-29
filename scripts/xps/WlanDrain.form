@@ -1,0 +1,195 @@
+import WlanDrainPlan
+system implements XpsIo
+# SC/WH cold, Linux v7.3.6 drivers/net/wireless/intel/iwlwifi,
+# pcie/gen1_2/trans-gen2.c _iwl_trans_pcie_gen2_stop_device, between
+# _iwl_trans_pcie_fw_reset_handshake ACK and iwl_pcie_gen2_apm_stop.
+# Record protocol only. Never free, reuse or unmap DMA, even on success.
+# Serialize an intact scPrepare arena after scHalt. No more submissions,
+# IRQ rearming, competing writers or epoch reuse. CPU-private, initially
+# zero u64[6] at a+0xdc00: address, operand, action, stage, credits, epoch.
+#
+# Reattest on every call: 1 exclusive D0 owner, live ordered access, prior
+# actions completed with barriers, exact WlanIrq topology (16 MSI-X, only
+# Q0 on 0 auto-clear, unshared non-RX on 15, no RSS), 2 requested reset,
+# 4 received its ACK. fh/hw are the profile's full-enable mask readbacks,
+# not the ALIVE-only boot masks. trans.c iwl_pcie_conf_msix_hw maps Q0,
+# causes_list_common and causes_list_bz. iwl_pcie_init_msix complements
+# both registers. internal.h _iwl_disable_interrupts clears INT_ENABLED
+# externally then writes those init masks directly, not W1C or all ones.
+proc scDrainOpen a epoch rights vectors fh hw
+local s v
+if a == 0 goto bad
+if epoch == 0 goto bad
+v = load64 a 0xd008
+if epoch != v goto bad
+v = load64 a 0xd000
+if v != 0 goto bad
+s = a + 0xdc00
+v = load64 s 40
+if v != 0 goto bad
+# cut arm s epoch rights vectors fh hw
+arm:
+if rights != 7 goto bad
+if vectors != 16 goto bad
+if fh != 0xffd4fffe goto bad
+if hw != 0x93fffe10 goto bad
+store64 s epoch 40
+store64 s 0 32
+store64 s 1 24
+store64 s 0x2804
+store64 s 0x002b0001 8
+store64 s 2 16
+return 2
+bad:
+return 0
+end
+
+# Consume each fresh request once, in order. Echo action, address, and
+# exact operand (fresh u32 for reads). 1 CSR read, 2 CSR write, 3 delay
+# in us (status address tag), 4 RXF_IDLE observed, 5 external checkpoint
+# (zero address, new cumulative rights), 6 UMAC write, 7 UMAC read.
+# Adapter adds cfg/sc.c iwl_sc_mac_cfg offset 0x300000 to logical UMAC
+# addresses exactly once (iwl-io.h). Report any fault, revocation, missed
+# deadline or failed access with event 0. Active faults latch refusal.
+# Stale epochs return 0 without touching the current request.
+proc scDrainStep a epoch rights event addr value
+local s v stage left
+if a == 0 goto bad
+if epoch == 0 goto bad
+v = load64 a 0xd008
+if epoch != v goto bad
+s = a + 0xdc00
+v = load64 s 40
+if epoch != v goto bad
+v = load64 a 0xd000
+if v != 0 goto stop
+v = load64 s 16
+if event != v goto stop
+v = load64 s
+if addr != v goto stop
+# cut reply s event rights value
+reply:
+stage = load64 s 24
+if event == 1 goto sample
+if event == 7 goto sample
+v = load64 s 8
+if value != v goto stop
+if event == 2 goto mask
+if event == 5 goto sync
+# cut schedule s stage rights event
+schedule:
+if rights != 127 goto stop
+if event == 6 goto config
+if event != 3 goto stop
+if stage != 9 goto stop
+left = load64 s 32
+if left == 0 goto stop
+goto gp
+config:
+if stage != 8 goto stop
+store64 s 100 32
+store64 s 9 24
+gp:
+store64 s 0x24
+store64 s 0 8
+store64 s 1 16
+return 1
+# cut mask s stage rights
+mask:
+if rights != 7 goto stop
+if stage == 1 goto hardware
+if stage != 2 goto stop
+store64 s 3 24
+store64 s 0
+store64 s 15 8
+store64 s 5 16
+return 5
+hardware:
+store64 s 2 24
+store64 s 0x280c
+store64 s 0x6c0001ef 8
+store64 s 2 16
+return 2
+# cut sync s stage rights value
+sync:
+# Only after both masks and clearing software shadows: 8 disable ICT
+# and clear DEVICE_ENABLED, 16 synchronize IRQs, 32 synchronize NAPI,
+# 64 TX quiesced. Require a fresh ordered checkpoint for each, not a
+# single up-front promise. Keep TX storage quarantined rather than free.
+if rights != value goto stop
+if stage == 3 goto ict
+if stage == 4 goto irqs
+if stage == 5 goto napi
+if stage != 6 goto stop
+if rights != 127 goto stop
+store64 s 7 24
+goto gp
+ict:
+if rights != 15 goto stop
+store64 s 4 24
+store64 s 31 8
+return 5
+irqs:
+if rights != 31 goto stop
+store64 s 5 24
+store64 s 63 8
+return 5
+napi:
+if rights != 63 goto stop
+store64 s 6 24
+store64 s 127 8
+return 5
+# cut sample s stage rights event value
+sample:
+if rights != 127 goto stop
+# iwl-trans.h iwl_trans_is_hw_error_value, plus all ones and bad width.
+if 0xfffffffe < value goto stop
+v = value & 0xfffffff0
+if v == 0xa5a5a5a0 goto stop
+if v == 0x5a5a5a50 goto stop
+if event == 7 goto status
+# Before EACH UMAC action, require held BZ access (adapter acquired and
+# maintains it per trans.c _iwl_trans_pcie_grab_nic_access). iwl-csr.h:
+# MAC_INIT, MAC_STATUS, BZ_MAC_ACCESS_REQ, no ROM_START, master stop or
+# SW_RESET. No wake retry here. RF kill need not be clear for shutdown.
+v = value & 0xb03000c0
+if v != 0x00300040 goto stop
+if stage == 7 goto disable
+if stage != 9 goto stop
+store64 s 0xa07824
+store64 s 7 16
+return 7
+disable:
+# rx.c iwl_pcie_rx_stop, iwl-fh.h RFH_RXF_DMA_CFG_AX210 := 0.
+store64 s 8 24
+store64 s 0xa07880
+store64 s 0 8
+store64 s 6 16
+return 6
+status:
+if stage != 9 goto stop
+left = load64 s 32
+# cut poll s left value
+poll:
+# RFH_GEN_STATUS_AX210.RXF_DMA_IDLE, not SRAM_DMA_IDLE or RBD_FETCH_IDLE.
+# Policy for Linux's 1000 us timeout: 100 credits and a 10 us wait after
+# every miss, even the last. No further read at zero, no progress or
+# wall-clock claim. The adapter also enforces an actual deadline.
+if left == 0 goto stop
+if 100 < left goto stop
+v = value & 0x80000000
+if v == 0 goto miss
+store64 s 0 32
+store64 s 4 16
+return 4
+miss:
+left = left - 1
+store64 s left 32
+store64 s 10 8
+store64 s 3 16
+return 3
+stop:
+store64 s 0 16
+bad:
+return 0
+end
