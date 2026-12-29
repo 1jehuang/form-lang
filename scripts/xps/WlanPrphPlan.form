@@ -1,0 +1,204 @@
+import XpsWords
+
+def Plan_scPrph (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar bytes rights op addr value : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let grant := eq rights (lit 0x1f) (command bar op addr value) no;
+  let size := eq bytes (lit 0x4000) grant no;
+  let aligned := eq (band bar (lit 0xfff)) z size no;
+  lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no aligned)
+
+def Plan_scPrph_command (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar op addr value : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let data := write32 bar (lit 0x44c) value (ret (lit 0x1));
+  let issue := fun (target : V) => write32 bar (lit 0x444) target data;
+  let sample := read32 bar (lit 0x450) (fun (v : V) => ret (bor v (lit 0x100000000)));
+  let read := write32 bar (lit 0x448) (lit 0x3d07824) sample;
+  let status := eq op (lit 0x7) (eq addr (lit 0xa07824) read no) no;
+  let disable := eq addr (lit 0xa07880) (issue (lit 0x3d07880)) no;
+  let drain := eq value z (eq op (lit 0x6) disable status) no;
+  let msix := eq value (lit 0x2000000) (issue (lit 0x3d05c00)) no;
+  let pnvm := eq value (lit 0x100000) (issue (lit 0x3d05c04)) no;
+  let boot := eq addr (lit 0xa05c04) pnvm (eq addr (lit 0xa05c00) msix no);
+  eq op (lit 0x4) boot drain
+
+# Under faithful unsigned comparisons, the only continuation other than
+# bare refusal receives the original arguments and all five guard facts.
+# 0x7fffffffc000 + 0x4000 = 2^47, with an exclusive upper bound.
+def ScPrphWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar bytes rights op addr value : V)
+    (same le : V -> V -> Prop) (P : R -> Prop),
+  (forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b)) ->
+  (forall (x y : V) (a b : R), P a -> (le y x -> P b) -> P (lt x y a b)) ->
+  P (ret (lit 0x0)) ->
+  (le (lit 0x1000) bar -> le bar (lit 0x7fffffffc000) ->
+    same (band bar (lit 0xfff)) (lit 0x0) -> same bytes (lit 0x4000) ->
+    same rights (lit 0x1f) -> P (command bar op addr value)) ->
+  P (Plan_scPrph V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    command bar bytes rights op addr value)
+
+theorem scPrphWindow : ScPrphWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar bytes rights op addr value : V)
+    (same le : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let lo := lit 0x1000;
+  let hi := lit 0x7fffffffc000;
+  let bits := band bar (lit 0xfff);
+  let span := lit 0x4000;
+  let full := lit 0x1f;
+  let no := ret z;
+  let go := command bar op addr value;
+  let permit := eq rights full go no;
+  let size := eq bytes span permit no;
+  let page := eq bits z size no;
+  fun (test : forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b))
+      (bound : forall (x y : V) (a b : R), P a -> (le y x -> P b) -> P (lt x y a b))
+      (fail : P no) (ok : le lo bar -> le bar hi -> same bits z -> same bytes span ->
+        same rights full -> P go) =>
+    bound bar lo no (lt hi bar no page) fail (fun (l : le lo bar) =>
+      bound hi bar no page fail (fun (h : le bar hi) =>
+        test bits z size no (fun (a : same bits z) =>
+          test bytes span permit no (fun (n : same bytes span) =>
+            test rights full go no (ok l h a n) fail) fail) fail))
+
+# Erase comparison operands and write payloads, not events. Even allowing
+# either outcome of every comparison, the only nonempty traces are WADDR
+# then WDAT, or RADDR then RDAT. All four aligned dwords lie below
+# bar+0x454. The bit-32 tag carries the entire dword, not an idle bit.
+def ScPrphDwords : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (choose : R -> R -> R) (lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write64 : V -> V -> V -> R -> R) (put32 : V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar op addr value : V) (P : R -> Prop),
+  let eq := fun (x y : V) => choose;
+  let write32 := fun (base off data : V) => put32 base off;
+  (forall (a b : R), P a -> P b -> P (choose a b)) ->
+  P (ret (lit 0x0)) ->
+  P (put32 bar (lit 0x444) (put32 bar (lit 0x44c) (ret (lit 0x1)))) ->
+  P (put32 bar (lit 0x448)
+    (read32 bar (lit 0x450) (fun (v : V) => ret (bor v (lit 0x100000000))))) ->
+  P (Plan_scPrph_command V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    command bar op addr value)
+
+theorem scPrphDwords : ScPrphDwords :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (choose : R -> R -> R) (lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write64 : V -> V -> V -> R -> R) (put32 : V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar op addr value : V) (P : R -> Prop) =>
+  let no := ret (lit 0x0);
+  let put := put32 bar (lit 0x444) (put32 bar (lit 0x44c) (ret (lit 0x1)));
+  let get := put32 bar (lit 0x448)
+    (read32 bar (lit 0x450) (fun (v : V) => ret (bor v (lit 0x100000000))));
+  let guard := fun (r : R) => choose r no;
+  let boot := choose (guard put) (guard (guard put));
+  let drain := choose (guard put) (guard (guard get));
+  fun (test : forall (a b : R), P a -> P b -> P (choose a b))
+      (fail : P no) (write : P put) (read : P get) =>
+    let check := fun (r : R) (ok : P r) => test r no ok fail;
+    let send := check put write;
+    test boot (guard drain)
+      (test (guard put) (guard (guard put)) send (check (guard put) send))
+      (check drain (test (guard put) (guard (guard get)) send (check (guard get) (check get read))))
+
+# With equality evidence, each exact input triple authorizes just its
+# specific pair. These are the SC 24-bit translated selectors with both
+# dword size bits set. There is no direct RFH or already-translated input.
+def ScPrphAuthorize : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar op addr value : V)
+    (same : V -> V -> Prop) (P : R -> Prop),
+  let allow := fun (code logical operand : V) (r : R) =>
+    same op code -> same addr logical -> same value operand -> P r;
+  let send := fun (target : V) => write32 bar (lit 0x444) target
+    (write32 bar (lit 0x44c) value (ret (lit 0x1)));
+  (forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b)) ->
+  P (ret (lit 0x0)) ->
+  allow (lit 0x4) (lit 0xa05c00) (lit 0x2000000) (send (lit 0x3d05c00)) ->
+  allow (lit 0x4) (lit 0xa05c04) (lit 0x100000) (send (lit 0x3d05c04)) ->
+  allow (lit 0x6) (lit 0xa07880) (lit 0x0) (send (lit 0x3d07880)) ->
+  allow (lit 0x7) (lit 0xa07824) (lit 0x0) (write32 bar (lit 0x448) (lit 0x3d07824)
+    (read32 bar (lit 0x450) (fun (v : V) => ret (bor v (lit 0x100000000))))) ->
+  P (Plan_scPrph_command V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    command bar op addr value)
+
+theorem scPrphAuthorize : ScPrphAuthorize :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (command : V -> V -> V -> V -> R) (bar op addr value : V)
+    (same : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let four := lit 0x4;
+  let six := lit 0x6;
+  let seven := lit 0x7;
+  let chick := lit 0xa05c00;
+  let bell := lit 0xa05c04;
+  let cfg := lit 0xa07880;
+  let status := lit 0xa07824;
+  let msix := lit 0x2000000;
+  let pnvm := lit 0x100000;
+  let no := ret z;
+  let put := fun (t : V) => write32 bar (lit 0x444) t
+    (write32 bar (lit 0x44c) value (ret (lit 0x1)));
+  let irq := put (lit 0x3d05c00);
+  let ring := put (lit 0x3d05c04);
+  let stop := put (lit 0x3d07880);
+  let read := write32 bar (lit 0x448) (lit 0x3d07824)
+    (read32 bar (lit 0x450) (fun (v : V) => ret (bor v (lit 0x100000000))));
+  let route := eq value msix irq no;
+  let open := eq addr chick route no;
+  let notify := eq value pnvm ring no;
+  let boot := eq addr bell notify open;
+  let disable := eq addr cfg stop no;
+  let sample := eq addr status read no;
+  let poll := eq op seven sample no;
+  let drain := eq op six disable poll;
+  let allow := fun (code logical operand : V) (r : R) =>
+    same op code -> same addr logical -> same value operand -> P r;
+  fun (test : forall (x y : V) (a b : R), (same x y -> P a) -> P b -> P (eq x y a b))
+      (fail : P no) (enable : allow four chick msix irq) (kick : allow four bell pnvm ring)
+      (halt : allow six cfg z stop) (observe : allow seven status z read) =>
+    test op four boot (eq value z drain no) (fun (b : same op four) =>
+      test addr bell notify open (fun (a : same addr bell) =>
+        test value pnvm ring no (kick b a) fail)
+        (test addr chick route no (fun (a : same addr chick) =>
+          test value msix irq no (enable b a) fail) fail))
+      (test value z drain no (fun (v : same value z) =>
+        test op six disable poll (fun (w : same op six) =>
+          test addr cfg stop no (fun (a : same addr cfg) => halt w a v) fail)
+          (test op seven sample no (fun (r : same op seven) =>
+            test addr status read no (fun (a : same addr status) => observe r a v) fail) fail)) fail)
