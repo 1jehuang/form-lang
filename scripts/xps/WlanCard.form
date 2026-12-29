@@ -1,0 +1,79 @@
+import WlanCardPlan
+system implements XpsIo
+# The config snapshot, segment-zero RID and decoded resource must describe
+# the same function. Match this XPS, not all devices using iwlwifi. PCI 3.0
+# type 0, 64-bit non-prefetchable BAR0. Never probe size by writing a BAR.
+# A match on a running system does NOT grant access to the device.
+proc scPci cfg n rid base bytes
+local v
+if rid != 0xa3 goto bad
+if n != 64 goto bad
+if cfg == 0 goto bad
+if 0x7fffffffffc0 < cfg goto bad
+if bytes != 0x4000 goto bad
+if base < 0x100000 goto bad
+if 0xfffffffffc000 < base goto bad
+v = base & 0x3fff
+if v != 0 goto bad
+v = load32 cfg
+if v != 0xe4408086 goto bad
+v = load32 cfg 8
+if v != 0x02800001 goto bad
+v = load8 cfg 14
+v = v & 127
+if v != 0 goto bad
+v = load32 cfg 44
+if v != 0x41108086 goto bad
+v = load64 cfg 16
+v = v ^ 4
+if v != base goto bad
+return base
+bad:
+return 0
+end
+
+# Linux v7.3.6 iwlwifi/{iwl-csr.h,iwl-config.h,iwl-drv.c,pcie/gen1_2/trans.c}.
+# Independent CSR_HW_REV / CSR_HW_RF_ID observations, not the PCI revision.
+# SC step A and WH step B without CDB. Return scratch mac_id or zero.
+proc scSilicon rev radio
+local v
+if 0xffffffff < rev goto bad
+if 0xffffffff < radio goto bad
+v = rev & 0xffff
+if v != 0x480 goto bad
+v = radio & 0x10ffff00
+if v != 0x113100 goto bad
+return 0x480
+bad:
+return 0
+end
+
+# Private, exclusively backed, non-aliased CPU buffers in the low canonical
+# half. Device addresses are distinct from CPU addresses. The IOVA window
+# stays below 2 GiB (no 4 GiB crossings). No mappings are installed here.
+proc scSpace a capacity dma fw n
+local v
+if capacity != 0x300000 goto bad
+if a < 4096 goto bad
+if 0x7fffffd00000 < a goto bad
+if dma < 0x100000 goto bad
+if 0x7fd00000 < dma goto bad
+v = a | dma
+v = v & 4095
+if v != 0 goto bad
+if fw == 0 goto bad
+if n < 88 goto bad
+if 0x800000 < n goto bad
+v = fw + n
+if v < fw goto bad
+if 0x800000000000 < v goto bad
+if a < fw goto before
+if a < v goto bad
+return 1
+before:
+v = a + 0x300000
+if fw < v goto bad
+return 1
+bad:
+return 0
+end

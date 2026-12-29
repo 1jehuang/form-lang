@@ -1,0 +1,86 @@
+import XpsWords
+
+def Plan_scPci (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cfg n rid base bytes : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let bar := read64 cfg (lit 0x10) (fun (b : V) =>
+    eq (bxor b (lit 0x4)) base (ret base) no);
+  let sub := read32 cfg (lit 0x2c) (fun (id : V) => eq id (lit 0x41108086) bar no);
+  let typ := read8 cfg (lit 0xe) (fun (t : V) => eq (band t (lit 0x7f)) z sub no);
+  let classRev := read32 cfg (lit 0x8) (fun (c : V) => eq c (lit 0x2800001) typ no);
+  let device := read32 cfg z (fun (id : V) => eq id (lit 0xe4408086) classRev no);
+  let aligned := eq (band base (lit 0x3fff)) z device no;
+  let window := eq bytes (lit 0x4000) (lt base (lit 0x100000) no
+    (lt (lit 0xfffffffffc000) base no aligned)) no;
+  eq rid (lit 0xa3) (eq n (lit 0x40) (eq cfg z no
+    (lt (lit 0x7fffffffffc0) cfg no window)) no) no
+
+def Plan_scSilicon (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rev radio : V) : R :=
+  let no := ret (lit 0x0);
+  let sc := lit 0x480;
+  let max := lit 0xffffffff;
+  lt max rev no (lt max radio no (eq (band rev (lit 0xffff)) sc
+    (eq (band radio (lit 0x10ffff00)) (lit 0x113100) (ret sc) no) no))
+
+def Plan_scSpace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a capacity dma fw n : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let extent := lit 0x300000;
+  let limit := plus fw n;
+  let disjoint := lt a fw (lt fw (plus a extent) no yes) (lt a limit no yes);
+  let end := lt limit fw no (lt (lit 0x800000000000) limit no disjoint);
+  let image := eq fw z no (lt n (lit 0x58) no (lt (lit 0x800000) n no end));
+  let aligned := eq (band (bor a dma) (lit 0xfff)) z image no;
+  let device := lt dma (lit 0x100000) no (lt (lit 0x7fd00000) dma no aligned);
+  eq capacity extent (lt a (lit 0x1000) no (lt (lit 0x7fffffd00000) a no device)) no
+
+# Any interpretation that declines this WH step/non-CDB match must reject,
+# for both outcomes of each independent width and MAC check.
+def ScWrongRadio : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rev radio : V) (P : R -> Prop),
+    P (ret (lit 0x0)) ->
+    (forall (x y : V) (a b : R), P a -> P b -> P (lt x y a b)) ->
+    (forall (a b : R), P a -> P b -> P (eq (band rev (lit 0xffff)) (lit 0x480) a b)) ->
+    (forall (a b : R), P b -> P (eq (band radio (lit 0x10ffff00)) (lit 0x113100) a b)) ->
+    P (Plan_scSilicon V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 rev radio)
+
+theorem scWrongRadio : ScWrongRadio :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rev radio : V) (P : R -> Prop)
+    (reject : P (ret (lit 0x0)))
+    (size : forall (x y : V) (a b : R), P a -> P b -> P (lt x y a b))
+    (mac : forall (a b : R), P a -> P b -> P (eq (band rev (lit 0xffff)) (lit 0x480) a b))
+    (rf : forall (a b : R), P b -> P (eq (band radio (lit 0x10ffff00)) (lit 0x113100) a b)) =>
+    let no := ret (lit 0x0);
+    let max := lit 0xffffffff;
+    let sc := lit 0x480;
+    let wh := eq (band radio (lit 0x10ffff00)) (lit 0x113100) (ret sc) no;
+    let pair := eq (band rev (lit 0xffff)) sc wh no;
+    size max rev no (lt max radio no pair) reject
+      (size max radio no pair reject (mac wh no (rf (ret sc) no reject) reject))
