@@ -210,8 +210,6 @@ static void chrome(Window *w) {
 }
 
 bool present_window(Window *w) {
-    SDL_Surface *screen = SDL_GetWindowSurface(w->win);
-    if (!screen || w->width > screen->w || w->height > screen->h) return false;
     size_t n = (size_t)w->width * w->height * 4;
     if (n > w->allocated) {
         void *next = realloc(w->frame,n);
@@ -238,11 +236,7 @@ bool present_window(Window *w) {
         if (rc < 0 || w->canvas.error) return false;
         if (!rc) break;
     }
-    if (SDL_MUSTLOCK(screen) && SDL_LockSurface(screen)) return false;
-    int rc = SDL_ConvertPixels(w->width,w->height,SDL_PIXELFORMAT_RGB888,w->frame,
-                               w->width * 4,screen->format->format,screen->pixels,screen->pitch);
-    if (SDL_MUSTLOCK(screen)) SDL_UnlockSurface(screen);
-    if (rc || SDL_UpdateWindowSurface(w->win)) return false;
+    if (!submit_frame(w->presenter,w->frame,w->width,w->height)) return false;
     const char *title = p && *p->info.title ? p->info.title : "New tab";
     char full[MAX_TITLE+32];
     snprintf(full,sizeof full,"%s | Form Browser",title);

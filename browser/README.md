@@ -1,0 +1,131 @@
+# Form Browser
+
+This is an experimental browser with its own Form document engine. It is
+not a WebView. **Use public examples and disposable local test data only.**
+It is not ready for accounts or untrusted daily browsing.
+
+## Try it
+
+On x86-64 Linux, start in the repository root with the checkout's `./form`,
+Python 3, a C11 compiler, `pkg-config` and Liberation Sans and Mono fonts.
+`pkg-config --exists sdl2 wayland-client freetype2 libpng libjpeg libcurl`
+checks the development packages. No display is needed for inspection.
+
+```sh
+./browser/run                         # build and open Start
+./browser/run path/to/index.html       # restrict local files to this directory tree
+python3 -B browser/build.py            # build once for repeated commands
+b=browser/out/form-browser
+"$b" --size 640x480 --snapshot start.png
+"$b" --action tab --action enter --dump
+"$b" --action open:workshop.html --action tab --action tab \
+     --action replace:Robin --action tab --action enter --snapshot robin.png
+"$b" --help
+```
+
+The last snapshot shows **Robin: 1**. `--action` uses the same renderer and
+navigation path as the window. `--dump` emits JSON with the DOM, selected
+style values, document-space boxes and drawing operations. Pointer coordinates
+are viewport pixels. Use `--action resize:320x640` to reflow the current DOM.
+
+On the [Form Niri desktop](../docs/NIRI-DESKTOP.md), **Alt+W** launches
+`/usr/bin/form-browser`. Press Tab and Enter to follow the guide link, then
+Ctrl+[ to return. **Alt+B** still launches the separate [Qt reference
+viewer](../docs/FORM-BROWSER.md). The guest is offline.
+
+| Window keys | Action |
+| --- | --- |
+| Ctrl+L, Enter | Enter an address, then navigate |
+| Ctrl+T, Ctrl+W, Ctrl+Tab, Ctrl+1..8 | Open, close, cycle or select tabs |
+| Tab, Shift+Tab, Enter | Focus the next or previous control, activate it |
+| Ctrl+[, Ctrl+], Ctrl+R, Esc | Back, Forward, Reload, Stop |
+| Ctrl+F, F3 | Find inside a text run and repeat |
+| Ctrl+D, Ctrl+B | Toggle a bookmark, show session bookmarks |
+| Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, zoom out, reset |
+| Page Up/Down, Home, End | Scroll the document |
+
+## What runs where
+
+* **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`
+  and `Style` cascade declarations including inline styles, linked CSS and
+  width queries. `Layout`, `Lines`, `Tables` and `Flex` produce a retained
+  display list. `Paint` and `Raster` rasterize boxes, glyph masks and images
+  into packed XRGB. `Actions` handles focus, hit testing, edits and search.
+  `Expression`, `Bindings` and `Script` implement a small local-only JavaScript
+  subset with variables, arithmetic, strings, DOM changes and click handlers.
+  `Url` and `History` resolve addresses and manage 64 entries per tab.
+* **C host:** window controls and input routing, jobs, navigation commits,
+  resource access, renderer process management and IPC. SDL handles window
+  events. On Wayland, `presenter.c` submits shared-memory buffers and waits
+  for release before reuse. The renderer uses FreeType for glyph masks and
+  libpng/libjpeg for decoding. The host uses libcurl for HTTPS. None of
+  these libraries implements the DOM, page layout or scripting.
+* **Boundaries:** each new document gets a fresh renderer process. It loads
+  fixed fonts, restricts syscalls, then receives bytes. Requests for CSS and
+  images are resolved and checked by the parent. The renderer sends pixels
+  and bounded replies, not host pointers. A failed load does not commit a
+  new page. Documents are limited to 1 MiB, 16,384 nodes and 65,536 draws.
+  A page gets up to 24 requests and 8 MiB of response data, including
+  redirect bodies. The guest can run local fixtures under the guest RAM
+  limit when a finite `RLIMIT_AS` is unsupported. Web documents require the
+  per-process address-space limit.
+
+Local links start at the initial document's directory, not the host's `/`.
+The loader opens path components relative to that directory without following
+symlinks. Use a dedicated fixture directory. Local files are limited to HTML,
+CSS, PNG and JPEG. No network access is needed to run the examples or tests.
+On Linux, an explicit HTTPS start address, an address typed into the window
+or `--online` enables public HTTPS. For example:
+
+```sh
+browser/out/form-browser https://example.com/ --snapshot example.png
+```
+
+The host requires DNS names, public IPv4 destinations on port 443, certificate
+and hostname checks, supported response types and same-origin stylesheets and
+images. It follows at most three redirects per resource. No cookies, proxy,
+saved credentials, online scripts, or authenticated browsing. Do not treat
+these policies as a complete security review.
+
+## Check the implementation
+
+```sh
+python3 -B browser/build.py
+python3 -B -Werror -m unittest discover -s browser -v
+python3 -B -Werror scripts/kernel/test_niri_desktop.py -v
+```
+
+The browser tests use Pillow. `test_guest.py` also needs the built Form kernel,
+KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
+isolated Linux tree and the Form guest, with no Qt libraries in the tree.
+For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
+-p 'test_[bf]*.py' -v`. The last command in the block exercises the full Niri
+desktop, including the native browser's Start → Guide → Back pixels.
+
+`build.py` verifies the SHA-256 pin of `Profile.form` and invokes the Form
+compiler with `--assembly-set --architecture` before linking. `flow.py` is
+only an offline **proposal** tool. Review the source, inventory, effects and
+flow changes before changing a pin. To compare a proposal without editing it:
+
+```sh
+( cd browser && read -r pin modules <profile.pin &&
+  for name in $modules; do printf '%s.form\n' "$name"; done |
+  xargs python3 -B flow.py | diff -u Profile.form - )
+```
+
+`clippedAddress` in `Raster.form` checks the reflected `brPixel` body against
+an independent expression for clipping and four-byte addressing. The host
+must provide a valid, nonwrapping pixel span. `test_flow.py` also changes
+the stride to eight, generates fresh flow evidence and requires rejection.
+This does **not** prove general memory safety, standards compatibility, the
+C adapter, libraries or OS isolation. Pixel and guest comparisons are tests.
+
+## Compatibility limits
+
+The parser, selectors, cascade, line breaking and tables are subsets. Flex
+supports bounded single-line rows and columns, not arbitrary wrapping or
+shrinking. There is no general grid or positioning implementation, complex
+text shaping, full JavaScript, general web API surface, media playback,
+persistent site storage or production security assessment. The notebook's
+state lasts until reload or navigation. One public page rendering correctly
+is not a claim of compatibility with the wider web.

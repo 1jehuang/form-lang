@@ -1,6 +1,7 @@
 #pragma once
 #include "session.h"
 #include "font.h"
+#include "presenter.h"
 #include <SDL.h>
 
 enum { TABS = 8, MARKS = 16, STRIP = 38, BAR = 90, STATUS = 26, TRACK = 10 };
@@ -24,6 +25,7 @@ typedef struct {
 
 typedef struct {
     SDL_Window *win;
+    Presenter *presenter;
     SDL_Cursor *pointer, *text, *arrow;
     int root, width, height, selected, count, mouse_x, mouse_y;
     int mode, drag, nmarks;

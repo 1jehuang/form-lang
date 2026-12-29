@@ -1,4 +1,12 @@
-# Form Help: a graphical offline HTML browser
+# Form Browser and the Form Help reference viewer
+
+Press **Alt+W** for [Form Browser](../browser/README.md), the independent
+engine written in Form. Its start page links to a field guide and a
+scripted notebook. Use `./browser/run` in the checkout to launch it on
+Linux. The guest has no public network grant. The native browser and its
+tests do not use Qt to parse, lay out, script or render a document.
+
+## Form Help (Alt+B)
 
 In the [live Niri desktop](NIRI-DESKTOP.md), press **Alt+B**
 to open **Desktop shortcuts**. Select **Tools & limits** by clicking it or
@@ -17,7 +25,8 @@ It is for these packaged pages, **not an online browser**. Qt's rich-text
 HTML subset is not a web DOM, does not run page JavaScript and is not a
 sandbox for arbitrary content. Do not use personal data or secrets.
 
-For HTML that you write inside the VM, run `lynx page.html` in Foot. The
+For HTML that you write inside the VM, run `form-browser page.html` in Foot
+or use `lynx page.html` for a text-only view. The
 [interactive terminal exercise](NIRI-DESKTOP.md) uses packaged Lynx with
 guest-only configuration and a local start page. It follows a fresh
 relative link and checks that the destination, then the original page

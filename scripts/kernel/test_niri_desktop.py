@@ -250,6 +250,23 @@ class LiveDesktop(unittest.TestCase):
         wait_for('help back', home)
         xdo('key', 'alt+q')
         wait_for('back to shell', lambda s: visible(saved)(s) and not home(s))
+        # The Form client (not the Qt reference) loads a local stylesheet,
+        # its PNG and a link to the guide in a separate Wayland window.
+        def page_color(screen, rgb):
+            return screen.crop((middle, 115, live.WIDTH, live.HEIGHT)).tobytes().count(bytes(rgb))
+
+        def start_page(screen):
+            return page_color(screen, (23, 56, 102)) > 70000
+
+        xdo('key', 'alt+w')
+        wait_for('Form browser', lambda s: start_page(s) and visible(saved)(s))
+        xdo('key', '--delay', '100', 'Tab', 'Return')
+        wait_for('Form browser guide', lambda s: not start_page(s) and
+                 page_color(s, (236, 242, 251)) > 15000)
+        xdo('key', 'ctrl+bracketleft')
+        wait_for('Form browser back', start_page)
+        xdo('key', 'alt+q')
+        wait_for('close browser', lambda s: visible(saved)(s) and not start_page(s))
         xdo('key', 'alt+2')
         wait_for('workspace two', lambda s: not visible(saved)(s))
         xdo('key', 'alt+Return')

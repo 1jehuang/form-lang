@@ -442,6 +442,11 @@ int gui(const char *home, int root, bool online, unsigned width, unsigned height
     if (!w->win) goto done;
     SDL_SetWindowMinimumSize(w->win,360,240);
     SDL_SetWindowMaximumSize(w->win,MAX_WIDTH,MAX_HEIGHT);
+    w->presenter = open_presenter(w->win);
+    if (!w->presenter) goto done;
+    SDL_GetWindowSize(w->win,&w->width,&w->height);
+    if (w->width < 360 || w->height < 240 || w->width > (int)MAX_WIDTH ||
+        w->height > (int)MAX_HEIGHT) goto done;
     w->pointer = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND);
     w->text = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_IBEAM);
     w->arrow = SDL_GetDefaultCursor();
@@ -467,6 +472,7 @@ done:
     SDL_StopTextInput();
     if (w->pointer) SDL_FreeCursor(w->pointer);
     if (w->text) SDL_FreeCursor(w->text);
+    close_presenter(w->presenter);
     if (w->win) SDL_DestroyWindow(w->win);
     SDL_Quit();
     close_fonts(w->fonts);

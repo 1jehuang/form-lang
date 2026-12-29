@@ -14,10 +14,10 @@ HERE = Path(__file__).resolve().parent
 FORM = HERE.parent / 'form'
 OUT = HERE / 'out'
 BINARY = OUT / 'form-browser'
-LIBS = ('sdl2', 'freetype2', 'libpng', 'libjpeg', 'libcurl')
+LIBS = ('sdl2', 'wayland-client', 'freetype2', 'libpng', 'libjpeg', 'libcurl')
 PAGES = ('index.html', 'guide.html', 'workshop.html', 'reader.css')
 PLATFORM = ('main', 'session', 'transport', 'resource', 'isolate', 'font',
-            'image', 'inspect', 'render', 'chrome', 'gui')
+            'image', 'inspect', 'render', 'chrome', 'presenter', 'gui')
 
 
 def bridge(directory, modules, source=HERE):

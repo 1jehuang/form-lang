@@ -300,6 +300,8 @@ volume=$(mktemp -d)
 
 To run a set of programs together, [boot a Linux userspace image](docs/RESIDENT.md#boot-a-linux-userspace-image) with `--initramfs`. The [nested desktop example](docs/RESIDENT.md#run-the-nested-jstack-desktop) runs Niri, Waybar and Foot, has Jcode build and run a Form program with a local scripted provider, and compares the guest screenshot with Linux.
 
+Run `./browser/run` on Linux or press **Alt+W** on the [live Niri desktop](docs/NIRI-DESKTOP.md) to try the experimental [Form Browser](browser/README.md). The HTML, CSS, layout, painting and local script interpreter are written in Form. `./browser/run --snapshot page.png` renders the same start page without a display.
+
 With ordinary unpaired file bindings, `/dev/console` reads the stdin snapshot and writes to stdout. With `--initramfs`, only guest root can open it for I/O. Reads return EOF and writes go to stderr. `--report` merges both streams.
 
 See the [Arch bootstrap instructions](docs/RESIDENT.md#boot-and-check-the-arch-bootstrap) and [application limits](docs/RESIDENT.md#what-runs-and-what-is-checked). Use trusted programs and public data only. This is not a production isolation boundary.

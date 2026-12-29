@@ -160,6 +160,22 @@ end
         self.assertIn("proc countdown 1 -----/----- countdown\n", profile)
         self.assemble(modules, profile)
 
+    def test_independent_pixel_contract(self):
+        here = pathlib.Path(__file__).resolve().parent
+        self.source('Types', (here / 'Types.form').read_text())
+        modules = [self.source(name, (here / (name + '.form')).read_text().replace(
+                   'system implements Profile', 'system implements Model'))
+                   for name in ('Core', 'Raster')]
+        self.assemble(modules, candidate(modules))
+        raster = modules[-1]
+        body = raster.read_text()
+        self.assertIn('x = x * 4\np = load64 d Doc_pixels', body)
+        raster.write_text(body.replace('x = x * 4\np = load64 d Doc_pixels',
+                                       'x = x * 8\np = load64 d Doc_pixels'))
+        # Unlike stale-cut rejection this checks the independent theorem,
+        # not the proposal tool: even a new flow now fails admission.
+        self.assemble(modules, candidate(modules), 'clippedAddress failed type checking')
+
 
 if __name__ == "__main__":
     unittest.main()

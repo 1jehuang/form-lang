@@ -40,7 +40,7 @@ else
     printf 'Temporary home. Try nano hello.txt or form --check /double.form.\n'
 fi
 printf 'Git: local main, %s <%s>. Local HTML: lynx page.html.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
-printf '\033[92mAlt+\033[m Enter terminal   J Jcode   B help   1/2 workspace   F maximize   R resize   Space overview\n'
+printf '\033[92mAlt+\033[m Enter terminal   J Jcode   B help   W browser   1/2 workspace   F maximize   R resize   Space overview\n'
 printf 'Type exit 0 in the first shell to end the session.\n\n'
 exec /usr/bin/bash --noprofile --norc -i
 '''
@@ -62,6 +62,7 @@ fi
 TRIAL = f'''xtest=+extension
 export WINIT_X11_SCALE_FACTOR={WIDTH / 1280}
 export QT_QPA_PLATFORM=wayland QT_WAYLAND_DISABLE_WINDOWDECORATION=1
+export SDL_VIDEODRIVER=wayland
 ''' + session.START.replace('1280x800', f'{WIDTH}x{HEIGHT}') + r'''
 start_foot --title='Foot / session' /usr/bin/bash /terminal
 start_bar

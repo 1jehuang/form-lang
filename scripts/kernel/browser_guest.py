@@ -1,4 +1,4 @@
-"""Stage the offline Qt help viewer and its independent X11 pixel test."""
+"""Stage the native Form browser and the separate Qt reference viewer."""
 import os
 from pathlib import Path
 import re
@@ -6,6 +6,8 @@ import secrets
 import shlex
 import shutil
 import subprocess
+import sys
+import tempfile
 
 from test_displayapp import ASSETS, XKB
 from test_distro_boot import ENV, KERNEL, base_tree, copy_public
@@ -115,6 +117,14 @@ def stage_client(root, source, output, modules, plugins):
     binaries = [root / output]
     for name in plugins:
         binaries.append(stage_public(root, Path('/usr/lib/qt6/plugins') / name))
+    stage_libraries(root, binaries)
+    for name in ('LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf', 'LiberationMono-Regular.ttf'):
+        stage_public(root, Path('/usr/share/fonts/liberation') / name)
+    pages(root / 'usr/share/form-help')
+
+
+def stage_libraries(root, binaries):
+    """Only inspect locally built clients and fixed public system libraries."""
     for binary in binaries:
         deps = subprocess.check_output(['ldd', binary], env=ENV, text=True, timeout=10)
         for line in deps.splitlines():
@@ -127,15 +137,37 @@ def stage_client(root, source, output, modules, plugins):
             target = root / 'usr/lib' / path.name
             if not target.exists():
                 copy_public(path, target)
-    for name in ('LiberationSans-Regular.ttf', 'LiberationSans-Bold.ttf', 'LiberationMono-Regular.ttf'):
-        stage_public(root, Path('/usr/share/fonts/liberation') / name)
-    pages(root / 'usr/share/form-help')
+
+
+def stage_native(root, binary, *, niri=False):
+    exe = root / 'usr/bin/form-browser'
+    shutil.copyfile(binary, exe)
+    exe.chmod(0o755)
+    # Arch's SDL2 compatibility layer loads SDL3 at runtime.
+    sdl3 = Path('/usr/lib/libSDL3.so.0')
+    plugins = [sdl3] if sdl3.is_file() else []
+    if niri:
+        plugins.extend(Path('/usr/lib') / name for name in (
+            'libwayland-client.so.0', 'libwayland-cursor.so.0',
+            'libwayland-egl.so.1', 'libxkbcommon.so.0'))
+        shutil.copytree(binary.parent / 'pages', root / 'usr/share/form-browser')
+    stage_libraries(root, [exe, *(stage_public(root, path) for path in plugins)])
+    for family in ('Sans', 'Mono'):
+        for style in ('Regular', 'Bold', 'Italic', 'BoldItalic'):
+            stage_public(root, Path(f'/usr/share/fonts/liberation/Liberation{family}-{style}.ttf'))
+    if not (root / 'usr/share/form-help/index.html').exists():
+        pages(root / 'usr/share/form-help')
 
 
 def stage_browser(root):
-    """Add the interactive Wayland viewer to a staged Niri session, not the probe."""
+    """Keep the Qt reference on Alt+B. Alt+W uses the new native client."""
     stage_client(root, 'browser_guest_wayland.cpp', 'usr/bin/form-help', (),
                  ('platforms/libqwayland.so', 'wayland-shell-integration/libxdg-shell.so'))
+    build = Path(__file__).resolve().parents[2] / 'browser/build.py'
+    with tempfile.TemporaryDirectory(dir=root.parent) as tmp:
+        subprocess.run([sys.executable, '-IB', build, '--output', tmp], cwd=root,
+                       env=ENV, timeout=90, check=True, stdout=subprocess.DEVNULL)
+        stage_native(root, Path(tmp) / 'form-browser', niri=True)
 
 
 def stage(root):

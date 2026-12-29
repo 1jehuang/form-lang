@@ -37,6 +37,7 @@ binds {
     Alt+Return { spawn "/open-foot" "/usr/bin/bash" "/terminal"; }
     Alt+J { spawn "/open-foot" "jcode"; }
     Alt+B { spawn "form-help"; }
+    Alt+W { spawn "/usr/bin/form-browser"; }
     Alt+Q { close-window; }
 }
 '''

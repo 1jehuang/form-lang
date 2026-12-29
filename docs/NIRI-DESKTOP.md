@@ -42,15 +42,17 @@ whether edits are saved.
 | Alt+R | Cycle column widths: one third, half, two thirds |
 | Alt+F, Alt+Shift+F | Toggle a maximized column or a fullscreen window |
 | Alt+Space | Toggle Niri's overview |
+| Alt+W | Open [Form Browser](../browser/README.md), the native engine with tabs, a field guide and a notebook |
 | Alt+B | Open Form Help, a local Qt Wayland HTML viewer |
-| Tab, Enter in help | Follow a link. Ctrl+[ and Ctrl+] go back and forward |
+| Tab, Enter in either browser | Follow a link. Ctrl+[ and Ctrl+] go back and forward |
 | Alt+Q | Close the focused guest window |
 
 The guest uses a US keyboard. Input is physical Linux keycodes, pointer motion,
 buttons and discrete wheel events inside the viewer. Host-reserved shortcuts
 may not reach it. There is no clipboard, IME, audio, GPU or device forwarding.
 The [help viewer](FORM-BROWSER.md) browses bundled pages. For your own
-guest HTML, use the packaged **Lynx** text browser. Try this in Foot:
+guest HTML, run `form-browser index.html` from the directory containing
+your site or use the packaged **Lynx** text browser. Try this in Foot:
 
 ```sh
 echo '<a href="notes.html">My notes</a>' > index.html
@@ -226,7 +228,8 @@ for presentation and input. Its subprocess receives the fixture's clean
 environment. Inside the VM, Niri runs its winit backend on authenticated
 Xvfb with TCP disabled. The X11 scale factor sizes winit's initial 1280×800
 window to the guest screen. Startup checks the resulting Niri output mode.
-Foot, Waybar and Form Help are Wayland clients.
+Foot, Waybar, Form Browser and Form Help are Wayland clients. The browser
+presents its own XRGB frames using Wayland shared memory, without EGL.
 
 * The ordinary `.lake/serverless/form-kernel --kvm` launcher runs one vCPU
   with 3072 MiB, 360000 ticks and a one-hour wall limit. Earlier limits win.
@@ -251,6 +254,8 @@ libraries and only `description` and `info/exclude` from the public
 `/usr/share/git-core/templates` directory. The host also needs Python with
 PyGObject GTK 3 and Cairo, C/C++ toolchains, X11/XTest/XDamage and zlib
 headers and libraries, pkg-config, Qt 6 Widgets and the Qt Wayland plugins.
+The native browser build needs SDL2, wayland-client, FreeType, libpng,
+libjpeg and libcurl development files. The guest remains offline.
 Nothing is installed or fetched by the tool. It builds the user-space probes
 inside a private temporary directory.
 
@@ -270,8 +275,10 @@ real keys through the window, checks fresh true-color shell responses and
 Foot SGR mouse press/release and wheel input, and checks Niri's 900×1105
 tile, the maximized 1800×1105 tile and a corresponding doubling of PTY
 columns. It selects the shell and Help using their centered tabs and checks
-keyboard input in both, switches workspaces and checks a Form example in
-another terminal. Lynx must open the local start page, follow a relative
+keyboard input in both. It opens Form Browser with Alt+W, checks the start
+page, follows the guide link with Tab and Enter and verifies Back using
+guest pixels. It switches workspaces and checks a Form example in another
+terminal. Lynx must open the local start page, follow a relative
 link between two newly created
 pages and return to the first page with **Left**. Only this synthetic
 test records a private guest PTY to verify the navigation sequence.
