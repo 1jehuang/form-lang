@@ -1,5 +1,6 @@
-"""Exercise the packaged Jcode TUI in disposable Form KVM Niri, never host X11."""
+"""Exercise packaged Jcode via Foot in disposable Form KVM Niri, never host X11."""
 from functools import lru_cache
+import json
 import os
 from pathlib import Path
 import re
@@ -70,7 +71,7 @@ def decoder(screen):
     return lambda shot: '\n'.join(''.join(map(match, row)) for row in lines(shot))
 
 
-def exercise(desktop, launcher):
+def exercise(desktop, launcher=None, *, note=None, reopen=False):
     def pump():
         result = desktop.pump()
         if result is not None:
@@ -114,16 +115,44 @@ def exercise(desktop, launcher):
         return shot.crop((0, 20, 148, live.HEIGHT)).tobytes().count(rgb) > 1000
 
     # Same boot and executed-command signals as LiveDesktop.exercise, using
-    # Desktop.send and Screen directly. Never open a host display or a volume.
+    # Desktop.send and Screen directly. Never open a host display or home.
     cyan = (137, 220, 235)
     wait('Waybar and Foot', lambda s: s.getpixel((900, 19)) == s.getpixel((900, 300)) == cyan
          and s.crop((0, 20, 800, 115)).tobytes().count(bytes.fromhex('cdd6f4')) > 350)
     ready, returned = (bytes((red, *secrets.token_bytes(2))) for red in (93, 171))
     clear = r'\e[2J\e[H'
-    shell('[[ $HOME == /tmp/home && ! -e /persist && -t 0 && -t 1 && '
+    storage = '! -e /persist' if note is None else '$PWD == /persist && -x /usr/bin/save'
+    shell(f'[[ $HOME == /tmp/home && {storage} && -t 0 && -t 1 && '
           '$JCODE_NO_TELEMETRY == 1 && $JCODE_NO_UPDATE == 1 ]] && '
           f"printf '{clear}{ATLAS}\\n\\e[1m{ATLAS}\\e[m\\n{marker(ready)}\\n'")
     decode = decoder(wait('disposable offline shell and glyphs', lambda s: visible(s, ready)))
+    if note is not None:
+        def shown(label, *parts):
+            def check(shot):
+                text = decode(shot)
+                return all(part in text for part in parts)
+            wait(label, check)
+
+        if reopen:
+            # No input document, saved HOME or echo of the nonce. Only the
+            # workspace export can supply the random text on this boot.
+            shell('[[ ! -e /tmp/in && -s project.json ]] && jcode memory stats')
+            wait('fresh Jcode home', lambda s: re.search(
+                r'(?m)^ *Global memories. +0 *$', decode(s)))
+            shell('jcode memory import --scope global project.json && jcode memory search Orbit')
+            shown('Jcode found the saved note', 'Imported 1 memories',
+                  'Found 1 memories matching', note)
+        else:
+            stamp = '2026-12-19T16:00:00Z'
+            item = dict(id='foot', category='fact', scope='global', content=note,
+                        tags=['offline'], access_count=0, created_at=stamp, updated_at=stamp)
+            data = json.dumps([item], separators=(',', ':'))
+            shell(f"echo '{data}' >/tmp/in && jcode memory import --scope global /tmp/in")
+            shown('Jcode imported a local note', 'Imported 1 memories')
+            shell('jcode memory export project.json && save')
+            shown('Jcode export and workspace checkpoint', 'Exported 1 memories', 'Saved /persist')
+        return
+
     if launcher:
         # These launch the ordinary application, not the onboarding simulator.
         # Do not type into its sign-in prompt. Only the compositor closes it.
@@ -221,6 +250,20 @@ class JcodeDesktop(unittest.TestCase):
 
     def test_navigation(self):
         self.run_guest()
+
+    def test_memory_workspace(self):
+        if 0 in (os.getuid(), os.geteuid()):
+            self.fail('run as an ordinary user')
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            work = Path(tmp).resolve()
+            volume = work / 'private'
+            volume.mkdir(mode=0o700)
+            image = live.stage(work, persistent=True)
+            note = 'Orbit ' + secrets.token_hex(10)
+            for reopen in (False, True):
+                with live.launch(image, live.volume_dir(volume)) as desktop:
+                    exercise(desktop, note=note, reopen=reopen)
+                    shutdown(desktop)
 
 
 if __name__ == '__main__':

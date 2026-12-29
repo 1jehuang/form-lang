@@ -108,6 +108,34 @@ discards the staging file. The viewer refuses a pending file on its own.
 A damaged commit fails closed. This is **not** the [Btrfs test volume](DESKTOP-STORAGE.md)
 and is not attached to the [EFI RAM session](XPS-ARCH.md).
 
+## Bring a Jcode note across boots
+
+The desktop does not persist your Jcode home. You can explicitly export
+guest notes to a private workspace instead. In a new `--volume` session,
+try this in Foot with a fresh `project.json` filename:
+
+```sh
+echo '[{"id":"foot","category":"fact","scope":"global",
+  "content":"Orbit uses Form","tags":["offline"],"access_count":0,
+  "created_at":"2026-12-19T16:00:00Z","updated_at":"2026-12-19T16:00:00Z"}]' >/tmp/in
+jcode memory import --scope global /tmp/in
+jcode memory export project.json && save
+exit 0
+```
+
+Reopen the same `--volume` and run:
+
+```sh
+jcode memory stats
+jcode memory import --scope global project.json
+jcode memory search Orbit
+```
+
+Expect zero global memories before the import. Search should then show
+`Orbit uses Form`. This is local Jcode keyword search, not a model response.
+The JSON export contains the guest's notes in clear text. Use only test
+data, not a host profile, personal notes or credentials.
+
 ## Local Git in Foot
 
 In a fresh workspace, `git init` selects `main`. The Foot shell sets both the
@@ -228,14 +256,19 @@ paths, malformed and short input, invalid strip bounds and excess decompressed
 output. The second suite retains native/KVM screenshot parity and its negative
 controls.
 
-The Jcode tests use a new temporary home per boot, no persistent volume and
-no network grant. They calibrate text recognition with normal and bold
-glyphs in the original Foot. Two separate boots check the shortcut and
+The Jcode tests use a new temporary home per boot and no network grant.
+The three launcher and navigation boots have no volume. They calibrate
+text recognition with normal and bold glyphs in the original Foot.
+Two separate boots check the shortcut and
 Waybar click, the ordinary Jcode welcome screen in the right-hand tile,
 its active tab and the return to the original terminal after **Alt+Q**.
 A third boot decodes the simulator's welcome, three-provider summary and
 selection cards from guest pixels. Nine screen checks require both directions
-of travel and both arrow reversals. No test accepts a login or import. Closing
-the input pipe must shut down the desktop cleanly. The PTY test separately
+of travel and both arrow reversals. No test accepts a login or imports
+provider credentials. Two more boots share a fresh test volume. The first
+exports a randomized note and runs `save`. The second must show the empty
+home counter, reimport the export and display the exact note on a keyword
+search. Its input never contains the random text. Closing the input pipe
+must shut down each desktop cleanly. The PTY test separately
 checks edge-triggered readiness on Linux, Form KVM and Form TCG. These are
 observations about this setup, not machine-checked isolation or timing proofs.
