@@ -198,6 +198,40 @@ class BrowserTest(unittest.TestCase):
         self.assertIn("count=2", visible(counted))
         self.assertNotIn("idle", visible(counted))
 
+    def test_find_across_styles_and_wraps_in_both_directions(self):
+        self.start.write_text('''<p>Try a <b>BLUE</b>   bird here.</p>
+            <div style="height:450px"></div><p>Blue bird and blue bird.</p>
+            <p hidden>blue bird</p><p>blue</p><p>bird</p>''')
+        search = ['find:Blue  Bird']
+        for event, status, below in [('', '1 of 3', False), ('find-prev', '3 of 3', True),
+                                     ('find-next', '1 of 3', False), ('find-next', '2 of 3', True),
+                                     ('find-next', '3 of 3', True), ('find-next', '1 of 3', False)]:
+            if event:
+                search.append(event)
+            page = self.browse(*search, size='180x120')
+            self.assertEqual(page['status'], status)
+            self.assertEqual(page['scroll'] > 200, below)
+            self.assertEqual(page['selection'], '')
+        self.start.write_text('<p style="width:52px">café <i>blue</i>bird</p>')
+        self.assertEqual(self.browse('find:café bluebird')['status'], '1 of 1')
+        self.assertEqual(self.browse('find:missing')['status'], 'No match')
+
+    def test_find_exact_range_and_prefix_fallback(self):
+        self.start.write_text('<p style="font-family:monospace">ababaBAc abABac</p><p>' +
+                              ('x' * 512) + '</p>')
+        initial, original = self.frame()
+        match, highlighted = self.frame('find:ABABAC')
+        self.assertEqual(match['status'], '1 of 2')
+        self.assertEqual(match['draws'], initial['draws'])
+        x, y, w, _ = next(d['box'] for d in match['draws'] if d['text'] == 'ababaBAc abABac')
+        self.assertEqual(w % 15, 0)
+        unit = w // 15
+        tinted = [i for i in range(w) if original.getpixel((x+i,y)) != highlighted.getpixel((x+i,y))]
+        self.assertEqual(tinted, list(range(2 * unit, 8 * unit)))
+        self.assertEqual(self.browse('find:' + 'x'*128, 'find-prev')['status'], '4 of 4')
+        self.assertEqual(self.browse('find:   ')['status'], 'No match')
+        self.browse('find:' + 'x'*129, error='action 1 failed')
+
     def test_live_hover_cascade_ancestor_and_cleanup(self):
         self.start.write_text('''<style>
             section {background:#eeeeee}

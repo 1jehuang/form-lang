@@ -21,7 +21,7 @@ static const char help[] =
     "only for local pages. Use trusted fixtures, not personal data.\n\n"
     "Headless events: tab, shift-tab, enter, back, forward, reload, erase,\n"
     "  open:URL, click:X,Y, hover:X,Y, resize:WxH, scroll:Y, type:TEXT,\n"
-    "  replace:TEXT, find:TEXT, select:X,Y, extend:X,Y, select-all,\n"
+    "  replace:TEXT, find:TEXT, find-next, find-prev, select:X,Y, extend:X,Y, select-all,\n"
     "  clear-selection. Coordinates are in page viewport pixels.\n";
 
 bool snapshot(Page *p, const char *output) {
@@ -87,6 +87,8 @@ static bool step(Driver *d, const char *text) {
     else if (!strcmp(text, "enter")) c.op = ACTIVATE;
     else if (!strcmp(text, "erase")) c.op = ERASE;
     else if (!strcmp(text, "select-all")) c.op = ALL_TEXT;
+    else if (!strcmp(text, "find-next")) c = (Command){FIND, 1, 1, 0};
+    else if (!strcmp(text, "find-prev")) c = (Command){FIND, 2, 1, 0};
     else if (!strcmp(text, "clear-selection")) c.op = CLEAR_TEXT;
     else if (!strncmp(text, "select:", 7) || !strncmp(text, "extend:", 7)) {
         c.op = *text == 's' ? PICK_TEXT : EXTEND_TEXT;
@@ -103,7 +105,7 @@ static bool step(Driver *d, const char *text) {
     } else if (!strncmp(text, "type:", 5) || !strncmp(text, "replace:", 8) ||
                !strncmp(text, "find:", 5)) {
         c.op = *text == 't' ? INSERT : *text == 'r' ? REPLACE : FIND;
-        if (strlen(arg) >= URL_CAP) return false;
+        if (strlen(arg) >= URL_CAP || (c.op == FIND && strlen(arg) > 128)) return false;
         c.len = strlen(arg);
     } else return false;
     if (!event(p, c, arg)) return false;

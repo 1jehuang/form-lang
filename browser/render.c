@@ -1,6 +1,7 @@
 /* Platform adapter in the document process. No DOM or CSS framework: only
  * Form owns parsing, styling, layout, paint, event targeting and script. */
 #include "font.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,7 +15,9 @@ static struct {
     unsigned char bytes[ASSET_CAP + 1];
     Fonts *fonts;
     bool web;
-    Word match, anchor, extent;
+    Word anchor, extent;
+    Match match;
+    char query[129];
 } page;
 
 static bool fail(const char *reason) {
@@ -98,7 +101,8 @@ static bool reflow(Doc *d) {
     memset(page.pool + mark/8, 0, d->used - mark);
     d->used = mark;
     /* A relayout invalidates all retained draw indices. */
-    page.match = page.anchor = page.extent = 0;
+    page.match = (Match){0};
+    page.anchor = page.extent = 0;
     for (unsigned pass = 0; pass < 5; ++pass) {
         memset(page.work, 0, sizeof page.work);
         if (!brLayout(W(d))) return false;
@@ -126,19 +130,21 @@ static bool same_span(Draw a, Draw b) {
 static bool restyle(Doc *d) {
     Word a = page.anchor, b = page.extent;
     Draw start = span(d, a), end = span(d, b);
+    Match m = page.match;
+    Draw first = span(d, m.start), last = span(d, m.stop);
     if (!reflow(d)) return false;
     if (same_span(start, span(d, a)) && same_span(end, span(d, b))) {
         page.anchor = a;
         page.extent = b;
     }
+    if (same_span(first, span(d, m.start)) && same_span(last, span(d, m.stop))) page.match = m;
     return true;
 }
 
 static bool present(Doc *d, Reply *r) {
     if (!brPaint(W(d))) return false;
     if (page.anchor && page.extent) brHighlight(W(d), page.anchor, page.extent);
-    if (page.match && page.match <= d->length)
-        brRing(W(d), W(&page.draws[page.match - 1]), 0xe38c12);
+    if (page.match.start) brMatch(W(d), page.match.start, page.match.stop);
     r->top = d->scroll;
     r->bottom = d->bottom;
     Word link = brLink(d->hover);
@@ -148,7 +154,7 @@ static bool present(Doc *d, Reply *r) {
     r->nodes = d->count;
     r->draws = d->length;
     label(r->title, sizeof r->title, STR(d->title));
-    if (d->message) label(r->status, sizeof r->status, STR(d->message));
+    if (!*r->status && d->message) label(r->status, sizeof r->status, STR(d->message));
     r->bytes = d->width * d->height * 4;
     return send_all(1, r, sizeof *r) && send_all(1, PTR(void, d->pixels), r->bytes);
 }
@@ -231,8 +237,14 @@ static bool action(Doc *d, Command cmd) {
     if (cmd.op == PICK_TEXT) page.anchor = page.extent = brPick(W(d), cmd.a, cmd.b);
     if (cmd.op == ALL_TEXT) { page.anchor = 1; page.extent = UINT64_MAX; }
     if (cmd.op == FIND) {
-        page.match = brFind(W(d), W(s), cmd.a ? page.match : 0);
-        if (*s && !page.match) label(r.status, MAX_TITLE, "No match");
+        Word work[272];
+        if (cmd.b) s = page.query;
+        Word cursor = cmd.a && !strcmp(s, page.query) ? page.match.start : 0;
+        if (!cmd.b) label(page.query, sizeof page.query, s);
+        brFind(W(d), W(s), cursor, cmd.a == 2, W(&page.match), W(work));
+        if (*s && !page.match.start) label(r.status, MAX_TITLE, "No match");
+        if (page.match.start)
+            snprintf(r.status, MAX_TITLE, "%lu of %lu", page.match.current, page.match.count);
     }
     return !d->error && present(d, &r);
 }

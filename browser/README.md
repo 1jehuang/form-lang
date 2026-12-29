@@ -45,7 +45,7 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 | Ctrl+A then Ctrl+X, Ctrl+V | Cut the selected field value, paste in a field |
 | Tab, Shift+Tab, Enter | Focus the next or previous control, activate it |
 | Ctrl+[, Ctrl+], Ctrl+R, Esc | Back, Forward, Reload, Stop |
-| Ctrl+F, F3 | Find inside a text run and repeat |
+| Ctrl+F, F3, Shift+F3 | Find a phrase and step forward or backward through matches |
 | Ctrl+D, Ctrl+B | Toggle a bookmark, show session bookmarks |
 | Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, zoom out, reset |
 | Page Up/Down, Home, End | Scroll the document |
@@ -57,7 +57,10 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
   width queries. Pages using `:hover` or `:focus` update their cascade on
   pointer or focus changes. `Layout`, `Lines`, `Tables` and `Flex` produce a retained
   display list. `Paint` and `Raster` rasterize boxes, glyph masks and images
-  into packed XRGB. `Actions` handles focus, hit testing, edits and search.
+  into packed XRGB. `Actions` handles focus, hit testing and edits. `Find`
+  searches through styled and wrapped text within a block, folds ASCII case
+  and counts non-overlapping matches. Queries are limited to 128 UTF-8 bytes.
+  Use `--action 'find:form browser'`, `--action find-next` or `--action find-prev`.
   `Expression`, `Bindings` and `Script` implement a small local-only JavaScript
   subset with variables, arithmetic, strings, DOM changes and click handlers.
   `Selection` snaps endpoints to UTF-8 scalars, highlights clipped runs and

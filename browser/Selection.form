@@ -3,18 +3,27 @@ system implements Profile
 
 # Positions are ordered by retained draw index (one based), then byte
 # offset. Field values and button labels are not document text.
-proc slText r
+proc slInk r
 local node t
 t = load64 r Draw_kind
 if t != 2 goto no
 t = load64 r Draw_len
 if t == 0 goto no
 node = load64 r Draw_node
+t = load64 node Node_ink
+if t > 0xffffff goto no
+return node
+no:
+return 0
+end
+
+proc slText r
+local node t
+node = call slInk r
+if node == 0 goto no
 t = load64 node Node_display
 if t == 9 goto no
 if t == 10 goto no
-t = load64 node Node_ink
-if t > 0xffffff goto no
 return node
 no:
 return 0
@@ -139,7 +148,7 @@ end
 
 # Clip before touching the packed surface. Tint the existing paint rather
 # than changing the draw or repainting over decorations and glyph bearings.
-proc slTint d r a b
+proc slTint d r a b color
 local x y right bottom w h top node p t dst stop
 x = load64 r Draw_x
 w = load64 d Doc_width
@@ -183,7 +192,7 @@ dst = call brPixel d x y
 if dst == 0 goto done
 stop = dst + t
 pixel:
-call brBlend dst 0x3186ec 94
+call brBlend dst color 94
 dst = dst + 4
 if dst < stop goto pixel
 y = y + 1
@@ -232,7 +241,7 @@ end
 
 # A null output means paint. Saturating subtraction intersects the ordered
 # half-open range with each draw span. Neither sentinel is a draw pointer.
-proc slRange d from to out limit
+proc slRange d from to out limit find
 local i count list r key a b p stop val n t prev gap room
 if from <= to goto start
 t = from
@@ -253,7 +262,12 @@ r = list + r
 i = i + 1
 key = i << 32
 if key >= to goto done
+if find != 0 goto field
 t = call slText r
+goto checkRun
+field:
+t = call slInk r
+checkRun:
 if t == 0 goto loop
 a = from - key
 b = to - key
@@ -263,7 +277,11 @@ b = t
 check:
 if a >= b goto loop
 if out != 0 goto copy
-call slTint d r a b
+t = 0x3186ec
+if find == 0 goto tint
+t = 0xffa000
+tint:
+call slTint d r a b t
 goto loop
 copy:
 gap = call slGap prev r
@@ -295,7 +313,12 @@ return out
 end
 
 proc brHighlight d from to
-call slRange d from to 0 0
+call slRange d from to 0 0 0
+return 0
+end
+
+proc brMatch d from to
+call slRange d from to 0 0 1
 return 0
 end
 
@@ -306,7 +329,7 @@ if cap == 0 goto empty
 if buf == 0 goto empty
 limit = cap - 1
 limit = buf + limit
-out = call slRange d from to buf limit
+out = call slRange d from to buf limit 0
 store8 out 0
 len = out - buf
 return len

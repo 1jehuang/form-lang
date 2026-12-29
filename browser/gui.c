@@ -315,7 +315,7 @@ static void keypress(Window *w, SDL_Keysym sym) {
     else if (ctrl && k == SDLK_b) w->menu = !w->menu;
     else if ((ctrl && k == SDLK_l) || (alt && k == SDLK_d)) focus(w,ADDRESS_MODE);
     else if (ctrl && k == SDLK_f) focus(w,FIND_MODE);
-    else if (k == SDLK_F3 && *w->query) issue(w,(Command){FIND,1,0,0},w->query);
+    else if (k == SDLK_F3 && *w->query) issue(w,(Command){FIND,shift ? 2 : 1,0,0},w->query);
     else if (ctrl && k == SDLK_v) {
         char *clip = SDL_GetClipboardText();
         if (clip) insert(w,clip);

@@ -1,0 +1,202 @@
+import Types
+system implements Profile
+
+# Prefix-function search over the retained text, without materializing a
+# second copy of the page. The caller supplies 272 work words: 128 prefix
+# lengths, 128 recent packed positions and a 128-byte normalized pattern.
+# Only ASCII case is folded. UTF-8 bytes otherwise match literally.
+proc fsPattern text pattern
+local n c gap
+n = 0
+gap = 0
+loop:
+c = load8 text
+if c == 0 goto done
+text = text + 1
+if c <= 32 goto space
+if gap == 0 goto write
+store8 pattern 32
+pattern = pattern + 1
+n = n + 1
+gap = 0
+write:
+c = call brFold c
+store8 pattern c
+pattern = pattern + 1
+n = n + 1
+goto loop
+space:
+if n == 0 goto loop
+gap = 1
+goto loop
+done:
+return n
+end
+
+# For the first k matched bytes, prefix[k-1] is the longest proper
+# prefix that is also a suffix. Every mismatch strictly decreases k.
+proc fsStep prefix pattern k c
+local p t
+try:
+p = pattern + k
+t = load8 p
+if t == c goto hit
+if k == 0 goto done
+t = k - 1
+t = t * 8
+p = prefix + t
+k = load64 p
+goto try
+hit:
+k = k + 1
+done:
+return k
+end
+
+proc fsTable prefix pattern len
+local i k p c
+store64 prefix 0
+k = 0
+i = 1
+loop:
+if i >= len goto done
+p = pattern + i
+c = load8 p
+k = call fsStep prefix pattern k c
+p = i * 8
+p = prefix + p
+store64 p k
+i = i + 1
+goto loop
+done:
+return 0
+end
+
+# An inline style change or a soft wrap may split a word. Do not join
+# text in different blocks, table cells or independent form controls.
+proc fsBlock node
+local kind
+loop:
+kind = load64 node Node_display
+if kind != 1 goto done
+node = load64 node Node_parent
+if node != 0 goto loop
+done:
+return node
+end
+
+# Choose the first match after the cursor (last before for reverse),
+# retaining the wraparound candidate while counting the entire document.
+proc fsFound result cursor reverse start stop
+local n prev
+n = load64 result Match_count
+n = n + 1
+store64 result n Match_count
+prev = load64 result Match_start
+if prev == 0 goto save
+if reverse != 0 goto backward
+if prev > cursor goto done
+if start <= cursor goto done
+goto save
+backward:
+if start < cursor goto save
+if prev < cursor goto done
+save:
+store64 result start Match_start
+store64 result stop Match_stop
+store64 result n Match_current
+done:
+return 0
+end
+
+proc brFind doc text cursor reverse result work
+local len positions pattern list count i run block prev node p size k slot gap ch offset key pos t first
+store64 result 0 Match_start
+store64 result 0 Match_stop
+store64 result 0 Match_current
+store64 result 0 Match_count
+len = call brLen text
+if len == 0 goto miss
+if len > 128 goto miss
+positions = work + 1024
+pattern = positions + 1024
+len = call fsPattern text pattern
+if len == 0 goto miss
+call fsTable work pattern len
+list = load64 doc Doc_draws
+count = load64 doc Doc_length
+i = 0
+k = 0
+slot = 0
+prev = 0
+block = 0
+next:
+if i >= count goto finish
+run = i * Draw_size
+run = list + run
+i = i + 1
+node = call slInk run
+if node == 0 goto next
+key = i << 32
+p = load64 run Draw_data
+size = load64 run Draw_len
+offset = 0
+t = call fsBlock node
+if block == t goto join
+block = t
+k = 0
+gap = 0
+goto begin
+join:
+gap = call slGap prev run
+begin:
+prev = run
+if gap == 0 goto scan
+pos = key
+goto space
+scan:
+if offset >= size goto next
+t = p + offset
+ch = load8 t
+pos = key + offset
+offset = offset + 1
+if ch <= 32 goto space
+ch = call brFold ch
+goto consume
+space:
+if k == 0 goto scan
+t = pattern + k
+t = t - 1
+t = load8 t
+if t == 32 goto scan
+ch = 32
+consume:
+t = slot * 8
+t = positions + t
+store64 t pos
+slot = slot + 1
+slot = slot & 127
+k = call fsStep work pattern k ch
+if k < len goto scan
+t = slot + 128
+t = t - len
+t = t & 127
+t = t * 8
+t = positions + t
+first = load64 t
+pos = pos + 1
+call fsFound result cursor reverse first pos
+k = 0
+goto scan
+finish:
+first = load64 result Match_start
+if first == 0 goto miss
+t = first >> 32
+t = t - 1
+t = t * Draw_size
+run = list + t
+call brReveal doc run
+return first
+miss:
+return 0
+end
