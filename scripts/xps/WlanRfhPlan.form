@@ -1,0 +1,264 @@
+import XpsWords
+
+def Plan_wrInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe fill : V -> V -> V -> R) (q poolDma : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let fits := lt (plus q (lit 0x2a000)) q bad
+    (lt (plus poolDma (lit 0x40000)) poolDma bad (wipe q poolDma z));
+  eq q z bad (eq poolDma z bad (eq (band (bor q poolDma) (lit 0xfff)) z fits bad))
+
+def Plan_wrInit_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe fill : V -> V -> V -> R) (q poolDma off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus q off) z z (lt next (lit 0x2a000) (wipe q poolDma next) (fill q poolDma z))
+
+def Plan_wrInit_fill (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe fill : V -> V -> V -> R) (q poolDma off : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let s := plus q (lit 0x29000);
+  let ready := write64 s z poolDma (write64 s (lit 0x8) (lit 0xffffffffffffffff)
+    (write16 s (lit 0x1a) (lit 0x40) (write32 s (lit 0x1c) one (ret (lit 0x2000040)))));
+  let slot := plus q (shl off (lit 0x4));
+  let addr := plus poolDma (shl off (lit 0xc));
+  let id := plus off one;
+  write64 slot z id (write64 slot (lit 0x8) addr (lt id (lit 0x40) (fill q poolDma id) ready))
+
+def Plan_wrTake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> R) (q : V) : R :=
+  let z := lit 0x0;
+  let last := lit 0x1fff;
+  let s := plus q (lit 0x29000);
+  let bad := ret (lit 0x41);
+  let poison := write32 s (lit 0x1c) z bad;
+  let slot := fun (rp : V) => read32 (plus q (shl rp (lit 0x2))) (lit 0x20000) (claim s rp);
+  let outstanding := fun (head rp : V) => read16 s (lit 0x1a) (fun (wp : V) =>
+    let distance := fun (idx : V) => band (sat (plus idx (lit 0x2000)) rp) last;
+    let available := distance (band wp (lit 0x1ff8));
+    lt (lit 0x40) available poison (lt available (distance head) poison (slot rp)));
+  let inspect := fun (head : V) => read16 s (lit 0x18) (fun (rp : V) =>
+    lt last rp poison (eq head rp (ret z) (outstanding head rp)));
+  let poll := read16 q (lit 0x28000) (fun (head : V) => lt last head poison (inspect head));
+  eq q z bad (read32 s (lit 0x1c) (fun (ready : V) => eq ready (lit 0x1) poll bad))
+
+def Plan_wrTake_claim (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> R) (s rp id : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let poison := write32 s (lit 0x1c) z (ret (lit 0x41));
+  let mask := shl one (sat id one);
+  let next := band (plus rp one) (lit 0x1fff);
+  let take := fun (live : V) => write64 s (lit 0x8) (bxor live mask)
+    (write16 s (lit 0x18) next (ret id));
+  let check := read64 s (lit 0x8) (fun (live : V) => eq (band live mask) z poison (take live));
+  eq id z poison (lt (lit 0x40) id poison check)
+
+def Plan_wrRecycle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> R) (q id : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let last := lit 0x1fff;
+  let bad := ret z;
+  let s := plus q (lit 0x29000);
+  let index := sat id one;
+  let mask := shl one index;
+  let post := fun (live staged : V) => read16 s (lit 0x1a) (fun (wp : V) =>
+    let slot := plus q (shl wp (lit 0x4));
+    let next := band (plus wp one) last;
+    lt last wp bad (read64 s z (fun (pool : V) =>
+      write64 slot z id (write64 slot (lit 0x8) (plus pool (shl index (lit 0xc)))
+        (publish s next live (bor staged mask))))));
+  let loan := read64 s (lit 0x8) (fun (live : V) => read64 s (lit 0x10) (fun (staged : V) =>
+    eq (band (bor live staged) mask) z (post live staged) bad));
+  eq q z bad (eq id z bad (lt (lit 0x40) id bad
+    (read32 s (lit 0x1c) (fun (ready : V) => eq ready one loan bad))))
+
+def Plan_wrRecycle_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> R) (s wp live staged : V) : R :=
+  let z := lit 0x0;
+  let wait := write64 s (lit 0x10) staged (ret z);
+  let ring := write64 s (lit 0x8) (bor live staged)
+    (write64 s (lit 0x10) z (ret (bor wp (lit 0x2000000))));
+  write16 s (lit 0x1a) wp (eq (band wp (lit 0x7)) z ring wait)
+
+def Plan_wrPacket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> R) (pkt cap : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  eq pkt z bad (lt cap (lit 0x8) bad (read32 pkt z (fun (raw : V) => bound raw cap)))
+
+def Plan_wrPacket_bound (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> R) (raw cap : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let len := band raw (lit 0x3fff);
+  let total := plus len (lit 0x4);
+  let fits := lt (lit 0x1000) total bad (lt cap total bad (ret total));
+  eq (band raw (lit 0x183fc000)) z (lt len (lit 0x4) bad fits) bad
+
+# A comparison interpreter can transfer an arbitrary invariant P from
+# refusal and from a successful continuation under the test's pass fact.
+def WrUnless (R : Type1) (P : R -> Prop) (A : Prop) (test : R -> R -> R) : Prop :=
+  forall (deny pass : R), P deny -> (A -> P pass) -> P (test deny pass)
+
+# For any observed live bitmap, a loan changes exactly one bit and advances
+# the consumer, and requires nonzero, bounded, still-published RBID. The
+# only other effect admitted at this cut is clearing ready and returning 65.
+def WrLoan : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> R) (s rp id live : V) (P : R -> Prop)
+    (Nonzero InPool Published : Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bit := shl one (sat id one);
+  WrUnless R P Nonzero (eq id z) ->
+  WrUnless R P InPool (lt (lit 0x40) id) ->
+  (forall (k : V -> R), P (k live) -> P (read64 s (lit 0x8) k)) ->
+  WrUnless R P Published (eq (band live bit) z) ->
+  P (write32 s (lit 0x1c) z (ret (lit 0x41))) ->
+  (Nonzero -> InPool -> Published -> P (write64 s (lit 0x8) (bxor live bit)
+    (write16 s (lit 0x18) (band (plus rp one) (lit 0x1fff)) (ret id)))) ->
+  P (Plan_wrTake_claim V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+     quot rem read8 read16 read32 read64 write8 write16 write32 write64 claim s rp id)
+
+theorem wrLoan : WrLoan :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (claim : V -> V -> V -> R) (s rp id live : V) (P : R -> Prop)
+    (Nonzero InPool Published : Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bit := shl one (sat id one);
+  let fail := write32 s (lit 0x1c) z (ret (lit 0x41));
+  let lend := fun (m : V) => write64 s (lit 0x8) (bxor m bit)
+    (write16 s (lit 0x18) (band (plus rp one) (lit 0x1fff)) (ret id));
+  let test := fun (m : V) => eq (band m bit) z fail (lend m);
+  let check := read64 s (lit 0x8) test;
+  fun (first : WrUnless R P Nonzero (eq id z))
+      (limit : WrUnless R P InPool (lt (lit 0x40) id))
+      (observe : forall (k : V -> R), P (k live) -> P (read64 s (lit 0x8) k))
+      (held : WrUnless R P Published (eq (band live bit) z))
+      (reject : P fail) (ok : Nonzero -> InPool -> Published -> P (lend live)) =>
+    first fail (lt (lit 0x40) id fail check) reject (fun (nz : Nonzero) =>
+      limit fail check reject (fun (fits : InPool) =>
+        observe test (held fail (lend live) reject (ok nz fits))))
+
+# Commit only on an eight-descriptor boundary. The other arm may neither
+# add staged bits to the published set nor supply a nonzero doorbell.
+def WrBatch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> R) (s wp live staged : V) (P : R -> Prop) (Aligned : Prop),
+  let z := lit 0x0;
+  (forall (tail : R), P tail -> P (write16 s (lit 0x1a) wp tail)) ->
+  WrUnless R P Aligned (fun (a b : R) => eq (band wp (lit 0x7)) z b a) ->
+  P (write64 s (lit 0x10) staged (ret z)) ->
+  (Aligned -> P (write64 s (lit 0x8) (bor live staged)
+    (write64 s (lit 0x10) z (ret (bor wp (lit 0x2000000)))))) ->
+  P (Plan_wrRecycle_publish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+     quot rem read8 read16 read32 read64 write8 write16 write32 write64 publish s wp live staged)
+
+theorem wrBatch : WrBatch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (publish : V -> V -> V -> V -> R) (s wp live staged : V) (P : R -> Prop) (Aligned : Prop) =>
+  let z := lit 0x0;
+  let defer := write64 s (lit 0x10) staged (ret z);
+  let commit := write64 s (lit 0x8) (bor live staged)
+    (write64 s (lit 0x10) z (ret (bor wp (lit 0x2000000))));
+  let test := eq (band wp (lit 0x7)) z;
+  fun (save : forall (tail : R), P tail -> P (write16 s (lit 0x1a) wp tail))
+      (batch : WrUnless R P Aligned (fun (a b : R) => test b a))
+      (small : P defer) (full : Aligned -> P commit) =>
+    save (test commit defer) (batch defer commit small full)
+
+# No nonzero length without the queue/reserved-bit test, room for the
+# command header and BOTH size checks. Length includes the leading word.
+def WrBound : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> R) (raw cap : V) (P : R -> Prop) (Queue Header Page Fits : Prop),
+  let len := band raw (lit 0x3fff);
+  let n := plus len (lit 0x4);
+  WrUnless R P Queue (fun (a b : R) => eq (band raw (lit 0x183fc000)) (lit 0x0) b a) ->
+  WrUnless R P Header (lt len (lit 0x4)) ->
+  WrUnless R P Page (lt (lit 0x1000) n) ->
+  WrUnless R P Fits (lt cap n) ->
+  P (ret (lit 0x0)) -> (Queue -> Header -> Page -> Fits -> P (ret n)) ->
+  P (Plan_wrPacket_bound V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+     quot rem read8 read16 read32 read64 write8 write16 write32 write64 bound raw cap)
+
+theorem wrBound : WrBound :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> R) (raw cap : V) (P : R -> Prop) (Queue Header Page Fits : Prop) =>
+  let len := band raw (lit 0x3fff);
+  let n := plus len (lit 0x4);
+  let fail := ret (lit 0x0);
+  let actual := lt cap n fail (ret n);
+  let page := lt (lit 0x1000) n fail actual;
+  fun (queue : WrUnless R P Queue (fun (a b : R) => eq (band raw (lit 0x183fc000)) (lit 0x0) b a))
+      (min : WrUnless R P Header (lt len (lit 0x4)))
+      (max : WrUnless R P Page (lt (lit 0x1000) n))
+      (size : WrUnless R P Fits (lt cap n))
+      (deny : P fail) (ok : Queue -> Header -> Page -> Fits -> P (ret n)) =>
+    queue fail (lt len (lit 0x4) fail page) deny (fun (q : Queue) =>
+      min fail page deny (fun (h : Header) => max fail actual deny (fun (p : Page) =>
+        size fail (ret n) deny (ok q h p))))

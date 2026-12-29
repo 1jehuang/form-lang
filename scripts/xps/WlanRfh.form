@@ -1,0 +1,186 @@
+import WlanRfhPlan
+system implements XpsIo
+# SC/WH c107, default RX queue only. Linux v7.3.6 iwlwifi cfg/sc.c,
+# cfg/rf-wh.c, iwl-config.h (iwl_rf_wh aliases iwl_rf_fm). Assume EHT
+# ring profile: IWL_NUM_RBDS_EHT doubled by iwl_trans_get_num_rbds gives
+# 8192 slots, RX_QUEUE_CB_SIZE = 13. pcie/gen1_2/{internal.h,rx.c}:
+# iwl_rx_transfer_desc, iwl_rx_completion_desc_bz (4 bytes, NOT AX210's 32),
+# iwl_get_closed_rb_stts, iwl_pcie_get_rxb and iwl_pcie_rxq_inc_wr_ptr.
+#
+# Caller owns disjoint, backed, nonwrapping, little-endian regions. q is
+# a page-aligned CPU address. Device view: q+0 free ring (read), +0x20000
+# completion ring and +0x28000 status page (write). Never grant +0x29000,
+# the CPU-private final page: pool DMA base, published and staged RBID masks,
+# u16 consumer and producer, u32 ready. Pool: separate contiguous 64 x 4 KiB
+# device-write grant at poolDma. Caller checks all aliases, DMA extents and
+# authorization, zeroes the pool, configures the same 4 KiB size and binds
+# those addresses in context v2. This is a bounded initial credit window,
+# not a claim about throughput or firmware progress with 64 credits.
+#
+# Serialized after successful init. Caller provides coherent, ordered DMA,
+# release before publishing each nonzero init/recycle result exactly once
+# to HBUS_TARG_WRPTR (0x460) before any next operation, acquire of the
+# completion and packet data after head publication, stable through use.
+# Hardware must not lap or complete an RBID from an older posting after
+# reuse: the wire format has no generation. No MMIO or barriers here.
+
+# Quiesced, unpublished, no outstanding loans. Refuse before any write.
+proc wrInit q poolDma
+local v off ptr id addr s
+if q == 0 goto bad
+if poolDma == 0 goto bad
+v = q | poolDma
+v = v & 4095
+if v != 0 goto bad
+v = q + 0x2a000
+if v < q goto bad
+v = poolDma + 0x40000
+if v < poolDma goto bad
+off = 0
+# cut wipe q poolDma off
+wipe:
+ptr = q + off
+store64 ptr 0
+off = off + 8
+if off < 0x2a000 goto wipe
+off = 0
+# cut fill q poolDma off
+fill:
+v = off << 4
+ptr = q + v
+id = off + 1
+v = off << 12
+addr = poolDma + v
+store64 ptr id
+store64 ptr addr 8
+off = off + 1
+if off < 64 goto fill
+s = q + 0x29000
+store64 s poolDma
+store64 s 0xffffffffffffffff 8
+store16 s 64 26
+store32 s 1 28
+return 0x02000040
+bad:
+return 0
+end
+
+# 0 empty, 1..64 exclusive loan at poolCpu + ((id - 1) << 12), 65 fault.
+# Stop on any fault until a quiesced reset. The entire CD must encode an
+# in-range RBID, so fragments and nonzero reserved bits poison the queue.
+# In particular a continuation can never be mistaken for a new packet.
+proc wrTake q
+local s v head rp wp pending available slot id mask live
+if q == 0 goto bad
+s = q + 0x29000
+v = load32 s 28
+if v != 1 goto bad
+head = load16 q 0x28000
+if 8191 < head goto poison
+rp = load16 s 24
+if 8191 < rp goto poison
+if head == rp goto empty
+wp = load16 s 26
+v = wp & 8184
+v = v + 8192
+v = v - rp
+available = v & 8191
+if 64 < available goto poison
+v = head + 8192
+v = v - rp
+pending = v & 8191
+if available < pending goto poison
+v = rp << 2
+slot = q + v
+id = load32 slot 0x20000
+# cut claim s rp id
+claim:
+if id == 0 goto poison
+if 64 < id goto poison
+v = id - 1
+mask = 1 << v
+live = load64 s 8
+v = live & mask
+if v == 0 goto poison
+live = live ^ mask
+store64 s live 8
+v = rp + 1
+rp = v & 8191
+store16 s rp 24
+return id
+empty:
+return 0
+poison:
+store32 s 0 28
+bad:
+return 65
+end
+
+# Return one completed loan after the caller has finished reading it.
+# Never expose a staged ID to wrTake before a full eight-entry batch.
+# Zero on invalid release (no change) or staging, else queue-zero doorbell.
+proc wrRecycle q id
+local s v index mask live staged wp ptr pool addr
+if q == 0 goto bad
+if id == 0 goto bad
+if 64 < id goto bad
+s = q + 0x29000
+v = load32 s 28
+if v != 1 goto bad
+index = id - 1
+mask = 1 << index
+live = load64 s 8
+staged = load64 s 16
+v = live | staged
+v = v & mask
+if v != 0 goto bad
+wp = load16 s 26
+if 8191 < wp goto bad
+v = wp << 4
+ptr = q + v
+pool = load64 s
+v = index << 12
+addr = pool + v
+store64 ptr id
+store64 ptr addr 8
+staged = staged | mask
+v = wp + 1
+wp = v & 8191
+# cut publish s wp live staged
+publish:
+store16 s wp 26
+v = wp & 7
+if v != 0 goto wait
+v = live | staged
+store64 s v 8
+store64 s 0 16
+v = wp | 0x02000000
+return v
+wait:
+store64 s staged 16
+bad:
+return 0
+end
+
+# iwl-trans.h: iwl_rx_packet_len counts the four-byte command header but
+# NOT len_n_flags. Validate a single queue-zero packet within both one RB
+# and the caller's stable backed cap. Zero also rejects the end marker.
+# Returns total bytes including both headers, payload begins at pkt+8.
+proc wrPacket pkt cap
+local raw v len total
+if pkt == 0 goto bad
+if cap < 8 goto bad
+raw = load32 pkt
+# cut bound raw cap
+bound:
+v = raw & 0x183fc000
+if v != 0 goto bad
+len = raw & 0x3fff
+if len < 4 goto bad
+total = len + 4
+if 4096 < total goto bad
+if cap < total goto bad
+return total
+bad:
+return 0
+end
