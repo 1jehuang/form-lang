@@ -72,6 +72,8 @@ static int scProbeReplay(uint8_t *a, uint64_t epoch, uint64_t dma, unsigned faul
                    memcmp(a+0xd100,rearm,sizeof rearm) || memcmp(a+0x39000,queue,sizeof queue) ||
                    memcmp(a+0x10450,refill,sizeof refill) || memcmp(a+0xd400,result,sizeof result))
             return __LINE__;
+        int err=scBatch(a,epoch,phase+1,dma);
+        if (err) return 300+err;
     }
     if (scProbe(p,epoch,12,ready,gp,(uintptr_t)rx) || scProbe(p,epoch,13,ready,gp,0) ||
         scHalt(p+0xd000,epoch+1) || a[0xd000]!=13) return __LINE__;

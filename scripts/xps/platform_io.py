@@ -21,13 +21,14 @@ MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'WlanUcode', 'WlanRfh', 'WlanMld', 'WlanBoot', 'WlanPower', 'WlanDma',
            'WlanKick', 'WlanBind', 'WlanCommand', 'WlanPnvm', 'WlanNotify',
            'WlanIrq', 'WlanPhy', 'WlanDispatch', 'WlanNvm', 'WlanStop', 'WlanProbe',
-           'WlanReset', 'WlanDrain', 'WlanClose')
-PROFILE = 'df3217ed596116fc471666191675c94b0bf45f0ee1b32d061b4bc122f211a1a4'
-APPROVAL = '4216a6cd59716576eba97fa8110eb561c85f5997b31454a321c1d80f35b525e7'
-WORK = '0276896316be2559e6500e4b453e50908fb0b2c3481d34d6a4b5abcfc2d3a83a'
-ROWS = 5514  # Ordered work, including control labels.
-LINKED = 5112  # Closed claims for the emitted procedure and statement rows.
-RX = '118824523dbc990520970130f15ef0721f5b9f8bc76613289d5a3eb65895a2e4'
+           'WlanReset', 'WlanDrain', 'WlanClose', 'WlanClock', 'WlanPrph',
+           'WlanCsr', 'WlanPort')
+PROFILE = '681dd7fa5de98ee90d1cea9b421b08810ee9b1481dfe72669d1edccdb4151f6a'
+APPROVAL = 'e27599ebd266d258cb38f95248186e1800581847b5e049664c47cbd9081a3597'
+WORK = 'e702e2a855d1849f55938e9f0700bd31eed7f01398fbef8a5053288fbaf8400d'
+ROWS = 5962  # Ordered work, including control labels.
+LINKED = 5509  # Closed claims for the emitted procedure and statement rows.
+RX = 'd828fcd1b2f05d4bd349c025c18115ea64524c27e1364ff7d594334269822180'
 
 
 def _receipts(profile, log):
@@ -39,7 +40,7 @@ def _receipts(profile, log):
             if kind == 'cut':
                 claim += '_' + args[0]
             facts.append(f'checked Arch{claim} by term'.encode())
-    require(len(facts) == len(set(facts)) == 396 and all(log.count(row) == 1 for row in facts),
+    require(len(facts) == len(set(facts)) == 448 and all(log.count(row) == 1 for row in facts),
             'missing hardware protocol receipt')
 
 
@@ -73,7 +74,8 @@ def build(root, work):
     """Return the checked relocatable library and its resolved position-independent text.
 
     The caller must require the same contiguous RX bytes in its final product.
-    No firmware, PCI, I/O port, syscall or other machine adapter is in the library.
+    The SC routines use CPU loads and stores on a caller-supplied window.
+    No PCI mapping, port I/O, interrupt entry or firmware is supplied here.
     """
     inputs = _inputs(root)
     kernel = root / 'scripts/kernel'

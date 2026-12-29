@@ -67,6 +67,10 @@ BAD = {
     'WlanReset': ('if bits != 4 goto stop', 'if bits != 1 goto stop', 'scResetStep_irq'),
     'WlanDrain': ('if rights != 7 goto bad', 'if rights != 3 goto bad', 'scDrainOpen_arm'),
     'WlanClose': ('if v != 13 goto bad', 'if v != 12 goto bad', 'scCloseRun'),
+    'WlanClock': ('store32 p value', 'store64 p value', 'scClock_access'),
+    'WlanPrph': ('store32 bar 0x03d07824 0x448', 'store32 bar 0x03a07824 0x448', 'scPrph_command'),
+    'WlanCsr': ('store32 bar 0 0x11c', 'store32 bar 0 0x118', 'scCsrLoad_publish'),
+    'WlanPort': ('v = call scCsrRing s bar 3', 'v = call scCsrRing s bar 2', 'scPortIssue'),
 }
 
 
@@ -333,6 +337,99 @@ class Devices(unittest.TestCase):
             ('WlanClose', 'scCloseLatch',
              ('store64 s 5', 'store64 s 4'),
              ('let fault := write64 s z (lit 0x5)', 'let fault := write64 s z (lit 0x4)')),
+            ('WlanClock', 'scClockOffsets',
+             ('return 0x88', 'return 0x8c'),
+             ('(at (lit 0x3) (ret (lit 0x88))', '(at (lit 0x3) (ret (lit 0x8c))')),
+            ('WlanClock', 'scClockLease',
+             ('if rights != 15 goto bad', 'if rights != 7 goto bad'),
+             ('eq rights (lit 0xf) owner bad', 'eq rights (lit 0x7) owner bad')),
+            ('WlanClock', 'scClockTransfer',
+             ('store32 p value', 'store64 p value'),
+             ('write32 p z value (done value)', 'write64 p z value (done value)')),
+            ('WlanClock', 'scClockTransfer',
+             ('value = load32 p', 'value = load64 p'),
+             ('read32 p z (fun (v : V) => done v)', 'read64 p z (fun (v : V) => done v)')),
+            ('WlanClock', 'scClockWindow',
+             ('v = bar + 0x4000', 'v = bar + 0x3000'),
+             ('(lt s (plus bar size) bad next)', '(lt s (plus bar (lit 0x3000)) bad next)')),
+            ('WlanClock', 'scClockRequests',
+             ('if 0xffffffff < value goto bad', 'if 0x1ffffffff < value goto bad'),
+             ('lt (lit 0xffffffff) value bad (operand stage value)', 'lt (lit 0x1ffffffff) value bad (operand stage value)')),
+            ('WlanClock', 'scClockWrites',
+             ('v = value & 0xbb2000c0', 'v = value & 0xbb200040'),
+             ('let gp := check (lit 0xbb2000c0)', 'let gp := check (lit 0xbb200040)')),
+            ('WlanPrph', 'scPrphWindow',
+             ('if rights != 31 goto bad', 'if rights != 15 goto bad'),
+             ('eq rights (lit 0x1f) (command', 'eq rights (lit 0xf) (command')),
+            ('WlanPrph', 'scPrphWindow',
+             ('if 0x7fffffffc000 < bar', 'if 0x7fffffffd000 < bar'),
+             ('lt (lit 0x7fffffffc000) bar no aligned', 'lt (lit 0x7fffffffd000) bar no aligned')),
+            ('WlanPrph', 'scPrphDwords',
+             ('store32 bar value 0x44c', 'store64 bar value 0x44c'),
+             ('let data := write32 bar (lit 0x44c)', 'let data := write64 bar (lit 0x44c)')),
+            ('WlanPrph', 'scPrphDwords',
+             ('v = load32 bar 0x450', 'v = load64 bar 0x450'),
+             ('let sample := read32 bar (lit 0x450)', 'let sample := read64 bar (lit 0x450)')),
+            ('WlanPrph', 'scPrphDwords',
+             ('store32 bar 0x03d07824 0x448', 'store32 bar 0x03d07824 0x444'),
+             ('(lit 0x448) (lit 0x3d07824) sample', '(lit 0x444) (lit 0x3d07824) sample')),
+            ('WlanPrph', 'scPrphAuthorize',
+             ('if value != 0x02000000 goto bad', 'if value != 0x01000000 goto bad'),
+             ('eq value (lit 0x2000000) (issue', 'eq value (lit 0x1000000) (issue')),
+            ('WlanPrph', 'scPrphAuthorize',
+             ('store32 bar 0x03d05c04 0x444', 'store32 bar 0x03d05c00 0x444'),
+             ('issue (lit 0x3d05c04)', 'issue (lit 0x3d05c00)')),
+            ('WlanPrph', 'scPrphAuthorize',
+             ('store32 bar 0x03d07880 0x444', 'store32 bar 0x03a07880 0x444'),
+             ('issue (lit 0x3d07880)', 'issue (lit 0x3a07880)')),
+            ('WlanPrph', 'scPrphAuthorize',
+             ('if value != 0 goto bad', 'if value != 1 goto bad'),
+             ('eq value z (eq op (lit 0x6)', 'eq value (lit 0x1) (eq op (lit 0x6)')),
+            ('WlanCsr', 'scCsrSplit',
+             ('store32 bar 0 0x11c', 'store32 bar 0 0x118'),
+             ('out (lit 0x11c) z loader', 'out (lit 0x118) z loader')),
+            ('WlanCsr', 'scCsrSplit',
+             ('store32 bar dma 0x118', 'store64 bar dma 0x118'),
+             ('out (lit 0x118) dma', 'write64 bar (lit 0x118) dma')),
+            ('WlanCsr', 'scCsrStart',
+             ('v = gp & 0xbb1000c0', 'v = gp & 0xbb100040'),
+             ('eq (band gp (lit 0xbb1000c0)) (lit 0x8100040)\n    (write32', 'eq (band gp (lit 0xbb100040)) (lit 0x8100040)\n    (write32')),
+            ('WlanCsr', 'scCsrFirst',
+             ('store32 bar 1 0x2810', 'store32 bar 2 0x2810'),
+             ('(lit 0x1) (toring bar (lit 0x1))', '(lit 0x2) (toring bar (lit 0x1))')),
+            ('WlanCsr', 'scCsrDoor',
+             ('store32 bar bell 0x460', 'store32 bar bell 0x464'),
+             ('write32 bar (lit 0x460) bell (ret', 'write32 bar (lit 0x464) bell (ret')),
+            ('WlanCsr', 'scCsrIvars',
+             ('store8 bar 0x8f 0x28a5', 'store8 bar 0x8f 0x28a4'),
+             ('other 0x28a5 masks', 'other 0x28a4 masks')),
+            ('WlanCsr', 'scCsrIvars',
+             ('store8 bar 0x8f 0x28a5', 'store16 bar 0x8f 0x28a5'),
+             ('other 0x28a5 masks', 'write16 bar (lit 0x28a5) (lit 0x8f) masks')),
+            ('WlanCsr', 'scCsrRearm',
+             ('store32 bar bit 0x2810', 'store32 bar bit 0x2808'),
+             ('eq v bit\n    (write32 bar (lit 0x2810) bit (ret (lit 0x1))) (ret', 'eq v bit\n    (write32 bar (lit 0x2808) bit (ret (lit 0x1))) (ret')),
+            ('WlanPort', 'scPortWindow',
+             ('v = call scDmaApart a 0x300000 bar 0x4000', 'v = call scDmaApart a 0x1000 bar 0x4000'),
+             ('let distinct := apart a (lit 0x300000)', 'let distinct := apart a (lit 0x1000)')),
+            ('WlanPort', 'scPortLease',
+             ('if rights != 31 goto fault', 'if rights != 15 goto fault'),
+             ('let grant := eq rights (lit 0x1f)', 'let grant := eq rights (lit 0xf)')),
+            ('WlanPort', 'scPortLease',
+             ('if step != v goto stale', 'if step == v goto stale'),
+             ('eq step v grant stale', 'eq step v stale grant')),
+            ('WlanPort', 'scPortCursor',
+             ('if count != 12 goto fault', 'if count != 11 goto fault'),
+             ('eq count (lit 0xc) emit fail', 'eq count (lit 0xb) emit fail')),
+            ('WlanPort', 'scPortRetire',
+             ('store64 s next 0xf00', 'store64 s next 0xf08'),
+             ('(write64 s (lit 0xf00) next (ret one))', '(write64 s (lit 0xf08) next (ret one))')),
+            ('WlanPort', 'scPortPnvmOrder',
+             ('store32 bar 0x93fffe10 0x280c', 'store32 bar 0x93fffe11 0x280c'),
+             ('(lit 0x93fffe10) ack)', '(lit 0x93fffe11) ack)')),
+            ('WlanPort', 'scPortRouteFirst',
+             ('v = call scPrph bar 0x4000 31 4 0xa05c00', 'v = call scPrph bar 0x4000 31 4 0xa05c04'),
+             ('(lit 0xa05c00) (lit 0x2000000)\n    (fun (ok', '(lit 0xa05c04) (lit 0x2000000)\n    (fun (ok')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -400,6 +497,25 @@ class Devices(unittest.TestCase):
                               '48 c7 c0 00 00 00 00 c9 c3')
         self.assertEqual(self.text.count(latch), 1)
         self._reject_byte(self.text.index(latch) + 7, 5111)
+
+    def test_linked_sc_peripheral_read(self):
+        # scPrph: change the data port, keeping the selector store intact.
+        read = bytes.fromhex('89 88 48 04 00 00 48 8b 45 f8 8b 80 50 04 00 00')
+        self.assertEqual(self.text.count(read), 1)
+        self._reject_byte(self.text.index(read) + 12, 5227)
+
+    def test_linked_sc_split_address(self):
+        # scCsrLoad: alter only the upper dword store's displacement.
+        pair = bytes.fromhex('89 88 18 01 00 00 48 8b 45 f0 48 c7 c1 00 00 00 00 '
+                             '89 88 1c 01 00 00')
+        self.assertEqual(self.text.count(pair), 1)
+        self._reject_byte(self.text.index(pair) + 19, 5276)
+
+    def test_linked_sc_port_latch(self):
+        # scPort: never publish the normal terminal cursor after a fault.
+        latch = bytes.fromhex('48 c7 c1 0f 00 00 00 48 89 88 00 0f 00 00')
+        self.assertEqual(self.text.count(latch), 1)
+        self._reject_byte(self.text.index(latch) + 3, 5507)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'

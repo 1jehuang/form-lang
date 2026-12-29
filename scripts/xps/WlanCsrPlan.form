@@ -1,0 +1,444 @@
+import XpsWords
+
+# Private record checks precede all accesses to the aperture.
+def Plan_scCsrLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toimage : V -> V -> V -> R)
+    (topublish : V -> V -> V -> V -> V -> R)
+    (s bar : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let entry := fun (offset tag : W64) (yes : R) => read64 s (lit offset)
+    (fun (v : V) => eq v (lit tag) yes no);
+  let grant := read64 s (lit 0x10) (fun (d : V) =>
+    lt d (lit 0x200000) no (lt (lit 0x3fc00000) d no
+      (eq (band d (lit 0x1fffff)) z (toimage s bar d) no)));
+  entry 0x40 0x200000118 (entry 0x50 0x200000120 (entry 0x60 0x100000128
+    (entry 0x70 0x300000000 (entry 0x78 0x2 grant))))
+
+def Plan_scCsrLoad_image (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toimage : V -> V -> V -> R)
+    (topublish : V -> V -> V -> V -> V -> R)
+    (s bar dma : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let iml := plus dma (lit 0x80000);
+  let valid := fun (n : V) => read32 bar z (fun (w : V) =>
+    let high := band w (lit 0xfffffff0);
+    eq (band w (lit 0x2400000)) (lit 0x400000)
+      (eq high (lit 0xa5a5a5a0) no (eq high (lit 0x5a5a5a50) no
+        (topublish bar dma iml n w))) no);
+  let size := read64 s (lit 0x30) (fun (n : V) => eq n z no
+    (lt (lit 0x8000) n no (read64 s (lit 0x68) (fun (v : V) => eq v n (valid n) no))));
+  let base := read64 s (lit 0x58) (fun (v : V) => eq v iml size no);
+  read64 s (lit 0x48) (fun (v : V) => eq v dma base no)
+
+def Plan_scCsrLoad_publish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toimage : V -> V -> V -> R)
+    (topublish : V -> V -> V -> V -> V -> R)
+    (bar dma iml size word : V) : R :=
+  let z := lit 0x0;
+  let out := write32 bar;
+  let enable := out z (bor word (lit 0x2)) (ret (lit 0x1));
+  let count := out (lit 0x128) size enable;
+  let loader := out (lit 0x120) iml (out (lit 0x124) z count);
+  out (lit 0x118) dma (out (lit 0x11c) z loader)
+
+def Plan_scCsrRom (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tostart : V -> V -> R)
+    (s bar : V) : R :=
+  let no := ret (lit 0x0);
+  let field := fun (off tag : W64) (yes : R) => read64 s (lit off)
+    (fun (v : V) => eq v (lit tag) yes no);
+  let sample := read32 bar (lit 0x24) (fun (gp : V) => tostart bar gp);
+  field 0x40 0x10000002c (field 0x48 0x1010101 (field 0x50 0x300000024 (field 0x58 0x80 sample)))
+
+def Plan_scCsrRom_start (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tostart : V -> V -> R)
+    (bar gp : V) : R :=
+  let start := write32 bar (lit 0x24) (bor gp (lit 0x80)) (ret (lit 0x1));
+  eq (band gp (lit 0xbb1000c0)) (lit 0x8100040)
+    (write32 bar (lit 0x2c) (lit 0x1010101) start) (ret (lit 0x0))
+
+def Plan_scCsrRing (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tofirst : V -> R)
+    (toring : V -> V -> R)
+    (s bar bell : V) : R :=
+  let no := ret (lit 0x0);
+  let one := lit 0x1;
+  let q := read64 s (lit 0x128) (fun (v : V) => eq v one (tofirst bar) no);
+  let ack := read64 s (lit 0x120) (fun (v : V) => eq v (lit 0x100002810) q no);
+  let ring := toring bar bell;
+  let legal := eq bell (lit 0x2000040) ring (eq bell (lit 0x2) ring
+    (eq bell (lit 0x3) ring (eq bell one ack no)));
+  let same := read64 s (lit 0x48) (fun (v : V) => eq v bell legal no);
+  read64 s (lit 0x40) (fun (v : V) => eq v (lit 0x100000460) same no)
+
+def Plan_scCsrRing_first (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tofirst : V -> R)
+    (toring : V -> V -> R)
+    (bar : V) : R :=
+  write32 bar (lit 0x2810) (lit 0x1) (toring bar (lit 0x1))
+
+def Plan_scCsrRing_ring (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tofirst : V -> R)
+    (toring : V -> V -> R)
+    (bar bell : V) : R :=
+  write32 bar (lit 0x460) bell (ret (lit 0x1))
+
+def Plan_scCsrIvars (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar : V) : R :=
+  let masks := write32 bar (lit 0x280c) (lit 0xfffffffe)
+    (write32 bar (lit 0x2804) (lit 0xffd4fffe) (ret (lit 0x1)));
+  let other := fun (off : W64) => write8 bar (lit off) (lit 0x8f);
+  let tail := other 0x28ba (other 0x28bb (other 0x28bd (other 0x28be (other 0x28a5 masks))));
+  let common := other 0x28a6 (other 0x28a7 (other 0x28a8 tail));
+  let hw := other 0x28a0 (other 0x28a1 (other 0x28a2 (other 0x28a3 common)));
+  let fh := other 0x2890 (other 0x2891 (other 0x2893 (other 0x2895 hw)));
+  write8 bar (lit 0x2880) (lit 0x0) fh
+
+def Plan_scCsrIrq (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (torearm : V -> V -> V -> R)
+    (toalive : V -> V -> R)
+    (s bar step : V) : R :=
+  let route := eq step (lit 0x5) (torearm s bar (lit 0x8000)) (torearm s bar (lit 0x1));
+  eq step (lit 0x3) (toalive s bar) (read64 s (lit 0x120)
+    (fun (v : V) => eq v (lit 0x100002810) route (ret (lit 0x0))))
+
+def Plan_scCsrIrq_rearm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (torearm : V -> V -> V -> R)
+    (toalive : V -> V -> R)
+    (s bar bit : V) : R :=
+  read64 s (lit 0x128) (fun (v : V) => eq v bit
+    (write32 bar (lit 0x2810) bit (ret (lit 0x1))) (ret (lit 0x0)))
+
+def Plan_scCsrIrq_alive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (torearm : V -> V -> V -> R)
+    (toalive : V -> V -> R)
+    (s bar : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let field := fun (off tag : W64) (yes : R) => read64 s (lit off)
+    (fun (v : V) => eq v (lit tag) yes (ret z));
+  let w1c := write32 bar (lit 0x2800) z (write32 bar (lit 0x2808) one (ret one));
+  field 0x120 0x100002800 (field 0x128 0x0 (field 0x130 0x100002808 (field 0x138 0x1 w1c)))
+
+# P and the intermediate predicates describe an arbitrary accepting
+# handler for the listed CPU operations. They need not accept any other
+# store, width, order, address or operand. No claim about PCI completion.
+def CsrWrite (V R : Type1) (put : V -> V -> V -> R -> R) (a off value : V)
+    (pre post : R -> Prop) : Prop :=
+  forall (k : R), post k -> pre (put a off value k)
+
+# No native qword MMIO: context, IML, size, then preserving enable.
+def ScCsrSplit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toimage : V -> V -> V -> R)
+    (topublish : V -> V -> V -> V -> V -> R)
+    (bar dma iml size word : V)
+    (low high base endAddr count done : R -> Prop) (P : R -> Prop),
+    (done (ret (lit 0x1))) ->
+    (CsrWrite V R write32 bar (lit 0x0) (bor word (lit 0x2)) count done) ->
+    (CsrWrite V R write32 bar (lit 0x128) size endAddr count) ->
+    (CsrWrite V R write32 bar (lit 0x124) (lit 0x0) base endAddr) ->
+    (CsrWrite V R write32 bar (lit 0x120) iml high base) ->
+    (CsrWrite V R write32 bar (lit 0x11c) (lit 0x0) low high) ->
+    (CsrWrite V R write32 bar (lit 0x118) dma P low) ->
+    P (Plan_scCsrLoad_publish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    toimage topublish bar dma iml size word)
+
+theorem scCsrSplit : ScCsrSplit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toimage : V -> V -> V -> R)
+    (topublish : V -> V -> V -> V -> V -> R)
+    (bar dma iml size word : V)
+    (low high base endAddr count done : R -> Prop) (P : R -> Prop)
+    (accepted : done (ret (lit 0x1)))
+    (start : CsrWrite V R write32 bar (lit 0x0) (bor word (lit 0x2)) count done)
+    (length : CsrWrite V R write32 bar (lit 0x128) size endAddr count)
+    (imlHigh : CsrWrite V R write32 bar (lit 0x124) (lit 0x0) base endAddr)
+    (imlLow : CsrWrite V R write32 bar (lit 0x120) iml high base)
+    (dmaHigh : CsrWrite V R write32 bar (lit 0x11c) (lit 0x0) low high)
+    (dmaLow : CsrWrite V R write32 bar (lit 0x118) dma P low) =>
+    let z := lit 0x0;
+    let finish := ret (lit 0x1);
+    let enabled := write32 bar z (bor word (lit 0x2)) finish;
+    let sizeSet := write32 bar (lit 0x128) size enabled;
+    let upper := write32 bar (lit 0x124) z sizeSet;
+    let loader := write32 bar (lit 0x120) iml upper;
+    dmaLow (write32 bar (lit 0x11c) z loader)
+      (dmaHigh loader (imlLow upper (imlHigh sizeSet (length enabled (start finish accepted)))))
+
+# Only a live fresh GP comparison permits CSR_FUNC_SCRATCH and ROM_START.
+def ScCsrStart : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tostart : V -> V -> R)
+    (bar gp : V)
+    (live : Prop) (P : R -> Prop),
+    (forall (yes no : R), (live -> P yes) -> P no ->
+        P (eq (band gp (lit 0xbb1000c0)) (lit 0x8100040) yes no)) ->
+    (P (ret (lit 0x0))) ->
+    (live -> P (write32 bar (lit 0x2c) (lit 0x1010101)
+        (write32 bar (lit 0x24) (bor gp (lit 0x80)) (ret (lit 0x1))))) ->
+    P (Plan_scCsrRom_start V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tostart bar gp)
+
+theorem scCsrStart : ScCsrStart :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tostart : V -> V -> R)
+    (bar gp : V)
+    (live : Prop) (P : R -> Prop)
+    (sample : forall (yes no : R), (live -> P yes) -> P no ->
+        P (eq (band gp (lit 0xbb1000c0)) (lit 0x8100040) yes no))
+    (deny : P (ret (lit 0x0)))
+    (program : live -> P (write32 bar (lit 0x2c) (lit 0x1010101)
+        (write32 bar (lit 0x24) (bor gp (lit 0x80)) (ret (lit 0x1))))) =>
+    let launch := write32 bar (lit 0x24) (bor gp (lit 0x80)) (ret (lit 0x1));
+    sample (write32 bar (lit 0x2c) (lit 0x1010101) launch) (ret (lit 0x0)) program deny
+
+# The first command follows exactly one Q0 rearm.
+def ScCsrFirst : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tofirst : V -> R)
+    (toring : V -> V -> R)
+    (bar : V)
+    (armed : R -> Prop) (P : R -> Prop),
+    (armed (toring bar (lit 0x1))) ->
+    (CsrWrite V R write32 bar (lit 0x2810) (lit 0x1) P armed) ->
+    P (Plan_scCsrRing_first V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tofirst toring bar)
+
+theorem scCsrFirst : ScCsrFirst :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tofirst : V -> R)
+    (toring : V -> V -> R)
+    (bar : V)
+    (armed : R -> Prop) (P : R -> Prop)
+    (post : armed (toring bar (lit 0x1)))
+    (ack : CsrWrite V R write32 bar (lit 0x2810) (lit 0x1) P armed) =>
+    ack (toring bar (lit 0x1)) post
+
+# Doorbells use the checked word and HBUS_TARG_WRPTR, never a record address.
+def ScCsrDoor : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tofirst : V -> R)
+    (toring : V -> V -> R)
+    (bar bell : V)
+    (done : R -> Prop) (P : R -> Prop),
+    (done (ret (lit 0x1))) ->
+    (CsrWrite V R write32 bar (lit 0x460) bell P done) ->
+    P (Plan_scCsrRing_ring V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tofirst toring bar bell)
+
+theorem scCsrDoor : ScCsrDoor :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tofirst : V -> R)
+    (toring : V -> V -> R)
+    (bar bell : V)
+    (done : R -> Prop) (P : R -> Prop)
+    (posted : done (ret (lit 0x1)))
+    (release : CsrWrite V R write32 bar (lit 0x460) bell P done) =>
+    release (ret (lit 0x1)) posted
+
+# Byte Q0 and 16 byte non-RX routes before the exact ALIVE-only masks.
+def ScCsrIvars : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar : V)
+    (route masked ready : R -> Prop) (P : R -> Prop),
+    (ready (ret (lit 0x1))) ->
+    (CsrWrite V R write32 bar (lit 0x2804) (lit 0xffd4fffe) masked ready) ->
+    (CsrWrite V R write32 bar (lit 0x280c) (lit 0xfffffffe) route masked) ->
+    (CsrWrite V R write8 bar (lit 0x2890) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x2891) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x2893) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x2895) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a0) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a1) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a2) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a3) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a5) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a6) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a7) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28a8) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28ba) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28bb) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28bd) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x28be) (lit 0x8f) route route) ->
+    (CsrWrite V R write8 bar (lit 0x2880) (lit 0x0) P route) ->
+    P (Plan_scCsrIvars V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bar)
+
+theorem scCsrIvars : ScCsrIvars :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar : V)
+    (route masked ready : R -> Prop) (P : R -> Prop)
+    (ok : ready (ret (lit 0x1)))
+    (fh : CsrWrite V R write32 bar (lit 0x2804) (lit 0xffd4fffe) masked ready)
+    (hw : CsrWrite V R write32 bar (lit 0x280c) (lit 0xfffffffe) route masked)
+    (v90 : CsrWrite V R write8 bar (lit 0x2890) (lit 0x8f) route route)
+    (v91 : CsrWrite V R write8 bar (lit 0x2891) (lit 0x8f) route route)
+    (v93 : CsrWrite V R write8 bar (lit 0x2893) (lit 0x8f) route route)
+    (v95 : CsrWrite V R write8 bar (lit 0x2895) (lit 0x8f) route route)
+    (va0 : CsrWrite V R write8 bar (lit 0x28a0) (lit 0x8f) route route)
+    (va1 : CsrWrite V R write8 bar (lit 0x28a1) (lit 0x8f) route route)
+    (va2 : CsrWrite V R write8 bar (lit 0x28a2) (lit 0x8f) route route)
+    (va3 : CsrWrite V R write8 bar (lit 0x28a3) (lit 0x8f) route route)
+    (va5 : CsrWrite V R write8 bar (lit 0x28a5) (lit 0x8f) route route)
+    (va6 : CsrWrite V R write8 bar (lit 0x28a6) (lit 0x8f) route route)
+    (va7 : CsrWrite V R write8 bar (lit 0x28a7) (lit 0x8f) route route)
+    (va8 : CsrWrite V R write8 bar (lit 0x28a8) (lit 0x8f) route route)
+    (vba : CsrWrite V R write8 bar (lit 0x28ba) (lit 0x8f) route route)
+    (vbb : CsrWrite V R write8 bar (lit 0x28bb) (lit 0x8f) route route)
+    (vbd : CsrWrite V R write8 bar (lit 0x28bd) (lit 0x8f) route route)
+    (vbe : CsrWrite V R write8 bar (lit 0x28be) (lit 0x8f) route route)
+    (q0 : CsrWrite V R write8 bar (lit 0x2880) (lit 0x0) P route) =>
+    let finish := ret (lit 0x1);
+    let enable := write32 bar (lit 0x2804) (lit 0xffd4fffe) finish;
+    let masks := write32 bar (lit 0x280c) (lit 0xfffffffe) enable;
+    let put := fun (n : W64) => write8 bar (lit n) (lit 0x8f);
+    let z := put 0x28a5 masks;
+    let y := put 0x28be z;
+    let x := put 0x28bd y;
+    let w := put 0x28bb x;
+    let v := put 0x28ba w;
+    let u := put 0x28a8 v;
+    let t := put 0x28a7 u;
+    let s := put 0x28a6 t;
+    let r := put 0x28a3 s;
+    let j := put 0x28a2 r;
+    let h := put 0x28a1 j;
+    let g := put 0x28a0 h;
+    let f := put 0x2895 g;
+    let e := put 0x2893 f;
+    let d := put 0x2891 e;
+    let last := va5 masks (hw enable (fh finish ok));
+    let late := vba w (vbb x (vbd y (vbe z last)));
+    let next := va6 t (va7 u (va8 v late));
+    let common := va0 h (va1 j (va2 r (va3 s next)));
+    q0 (put 0x2890 d) (v90 d (v91 e (v93 f (v95 g common))))
+
+# No widened or unconditional W1C rearm.
+def ScCsrRearm : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (torearm : V -> V -> V -> R)
+    (toalive : V -> V -> R)
+    (s bar bit : V)
+    (fresh : Prop) (P : R -> Prop),
+    (forall (yes no : R), (fresh -> P yes) -> P no -> P (read64 s (lit 0x128)
+        (fun (v : V) => eq v bit yes no))) ->
+    (P (ret (lit 0x0))) ->
+    (fresh -> P (write32 bar (lit 0x2810) bit (ret (lit 0x1)))) ->
+    P (Plan_scCsrIrq_rearm V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    torearm toalive s bar bit)
+
+theorem scCsrRearm : ScCsrRearm :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (torearm : V -> V -> V -> R)
+    (toalive : V -> V -> R)
+    (s bar bit : V)
+    (fresh : Prop) (P : R -> Prop)
+    (field : forall (yes no : R), (fresh -> P yes) -> P no -> P (read64 s (lit 0x128)
+        (fun (v : V) => eq v bit yes no)))
+    (stale : P (ret (lit 0x0)))
+    (ack : fresh -> P (write32 bar (lit 0x2810) bit (ret (lit 0x1)))) =>
+    field (write32 bar (lit 0x2810) bit (ret (lit 0x1))) (ret (lit 0x0)) ack stale

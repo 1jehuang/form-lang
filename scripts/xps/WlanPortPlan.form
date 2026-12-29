@@ -1,0 +1,527 @@
+import XpsWords
+
+def Plan_scPortRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ivars : V -> (V -> R) -> R)
+    (open : V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tocompare : V -> V -> V -> V -> R)
+    (toenable : V -> R)
+    (s epoch bar : V) : R :=
+  let copy := plus s (lit 0x600);
+  open copy epoch (lit 0x1f) (lit 0x10) (fun (count : V) =>
+    eq count (lit 0x14) (tocompare s bar copy (lit 0x20)) (ret (lit 0x0)))
+
+def Plan_scPortRoute_compare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ivars : V -> (V -> R) -> R)
+    (open : V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tocompare : V -> V -> V -> V -> R)
+    (toenable : V -> R)
+    (s bar copy off : V) : R :=
+  let next := plus off (lit 0x8);
+  let same := lt next (lit 0x160) (tocompare s bar copy next) (toenable bar);
+  read64 (plus copy off) (lit 0x0) (fun (expected : V) =>
+    read64 (plus s off) (lit 0x100) (fun (given : V) => eq expected given same (ret (lit 0x0))))
+
+def Plan_scPortRoute_enable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ivars : V -> (V -> R) -> R)
+    (open : V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tocompare : V -> V -> V -> V -> R)
+    (toenable : V -> R)
+    (bar : V) : R :=
+  prph bar (lit 0x4000) (lit 0x1f) (lit 0x4) (lit 0xa05c00) (lit 0x2000000)
+    (fun (ok : V) => eq ok (lit 0x1) (ivars bar (fun (v : V) => ret v)) (ret (lit 0x0)))
+
+def Plan_scPortPnvm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (topost : V -> R)
+    (s bar : V) : R :=
+  let field := fun (off tag : W64) (yes : R) => read64 s (lit off)
+    (fun (v : V) => eq v (lit tag) yes (ret (lit 0x0)));
+  let bell := field 0x40 0x400a05c04 (field 0x48 0x100000 (topost bar));
+  let ack := field 0x140 0x100002810 (field 0x148 0x1 bell);
+  let hw := field 0x130 0x10000280c (field 0x138 0x93fffe10 ack);
+  field 0x120 0x100002804 (field 0x128 0xffd4fffe hw)
+
+def Plan_scPortPnvm_post (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (topost : V -> R)
+    (bar : V) : R :=
+  let request := prph bar (lit 0x4000) (lit 0x1f) (lit 0x4) (lit 0xa05c04) (lit 0x100000)
+    (fun (v : V) => ret v);
+  let ack := write32 bar (lit 0x2810) (lit 0x1) request;
+  write32 bar (lit 0x2804) (lit 0xffd4fffe) (write32 bar (lit 0x280c) (lit 0x93fffe10) ack)
+
+# The script couples each output phase to exactly one handler. A matched
+# old record on its own is not sufficient to issue a command.
+def Plan_scPortIssue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (irq : V -> V -> V -> (V -> R) -> R)
+    (load : V -> V -> (V -> R) -> R)
+    (ring : V -> V -> V -> (V -> R) -> R)
+    (rom : V -> V -> (V -> R) -> R)
+    (pnvm : V -> V -> (V -> R) -> R)
+    (route : V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> R)
+    (s epoch step bar : V) : R :=
+  let no := ret (lit 0x0);
+  let done := fun (x : V) => ret x;
+  let rearm := toirq s step bar;
+  let submit := fun (word : W64) => ring s bar (lit word) done;
+  read64 s (lit 0x0) (fun (phase : V) =>
+    let at := fun (index want : W64) (yes other : R) =>
+      eq step (lit index) (eq phase (lit want) yes no) other;
+    let other := lt step (lit 0xa) no (lt (lit 0xd) step no (eq phase step rearm no));
+    let nvm := at 0xc 0xc (submit 0x3) other;
+    let phy := at 0x8 0x7 rearm (at 0x9 0x9 (submit 0x2) nvm);
+    let init := at 0x6 0x5 (pnvm s bar done) (at 0x7 0x6 (submit 0x1) phy);
+    let alive := at 0x3 0x3 rearm (at 0x4 0x4 (submit 0x2000040) (at 0x5 0x4 rearm init));
+    let run := at 0x1 0x2 (load s bar done) (at 0x2 0x3 (rom s bar done) alive);
+    at 0x0 0x1 (route s epoch bar done) run)
+
+def Plan_scPortIssue_irq (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (irq : V -> V -> V -> (V -> R) -> R)
+    (load : V -> V -> (V -> R) -> R)
+    (ring : V -> V -> V -> (V -> R) -> R)
+    (rom : V -> V -> (V -> R) -> R)
+    (pnvm : V -> V -> (V -> R) -> R)
+    (route : V -> V -> V -> (V -> R) -> R)
+    (toirq : V -> V -> V -> R)
+    (s step bar : V) : R :=
+  irq s bar step (fun (v : V) => ret v)
+
+def Plan_scPort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (a epoch step rights bar bytes : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let live := toowner (plus a (lit 0xd000)) epoch step rights bar;
+  let valid := eq epoch z no (lt (lit 0xd) step no live);
+  let distinct := apart a (lit 0x300000) bar (lit 0x4000)
+    (fun (v : V) => eq v (lit 0x1) valid no);
+  let pages := eq (band (bor a bar) (lit 0xfff)) z distinct no;
+  let window := eq bytes (lit 0x4000) pages no;
+  let csr := lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no window);
+  lt a (lit 0x1000) no (lt (lit 0x7fffffd00000) a no csr)
+
+def Plan_scPort_owner (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s epoch step rights bar : V) : R :=
+  let z := lit 0x0;
+  let stale := ret z;
+  let fail := write64 s (lit 0xf00) (lit 0xf) (write64 s z z stale);
+  let live := toserial s epoch step bar;
+  let bound := read64 s (lit 0xf08) (fun (v : V) =>
+    eq step z (eq v z live fail) (eq v bar live fail));
+  let mapped := read64 s (lit 0x80) (fun (v : V) => eq v z fail bound);
+  let irq := read64 s (lit 0x108) (fun (v : V) => eq v epoch mapped fail);
+  let grant := eq rights (lit 0x1f) irq fail;
+  let turn := read64 s (lit 0xf00) (fun (v : V) => eq step v grant stale);
+  read64 s (lit 0x8) (fun (v : V) => eq epoch v turn stale)
+
+def Plan_scPort_serial (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s epoch step bar : V) : R :=
+  let z := lit 0x0;
+  let fail := write64 s (lit 0xf00) (lit 0xf) (write64 s z z (ret z));
+  let next := plus step (lit 0x1);
+  let emit := issue s epoch step bar (toissued s bar next);
+  read64 s (lit 0x88) (fun (count : V) =>
+    lt (lit 0xb) step (eq count (lit 0xc) emit fail) (eq count next emit fail))
+
+def Plan_scPort_issued (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s bar next v : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := write64 s (lit 0xf00) (lit 0xf) (write64 s z z (ret z));
+  let accept := write64 s (lit 0xf08) bar (write64 s (lit 0xf00) next (ret one));
+  eq v one accept fail
+
+# A read observation may justify a continuation only under the matching
+# guarded field. The memory map, provenance, lock and device state remain
+# obligations of the caller. No interpretation of V as host pointers here.
+def PortField (V R : Type1) (read : V -> V -> (V -> R) -> R)
+    (eq : V -> V -> R -> R -> R) (s off want : V) (P : R -> Prop) (fact : Prop) : Prop :=
+  forall (yes no : R), (fact -> P yes) -> P no ->
+    P (read s off (fun (v : V) => eq v want yes no))
+
+# Stale calls stay quiet. Issuance needs all six grants at once.
+def ScPortLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s epoch step rights bar : V)
+    (owned turn authorized routed mapped tied : Prop) (P : R -> Prop),
+    (forall (yes no : R), (owned -> P yes) -> P no -> P (read64 s (lit 0x8)
+        (fun (x : V) => eq epoch x yes no))) ->
+    (forall (yes no : R), (turn -> P yes) -> P no -> P (read64 s (lit 0xf00)
+        (fun (x : V) => eq step x yes no))) ->
+    (forall (yes no : R), (authorized -> P yes) -> P no -> P (eq rights (lit 0x1f) yes no)) ->
+    (PortField V R read64 eq s (lit 0x108) epoch P routed) ->
+    (forall (yes no : R), (mapped -> P yes) -> P no -> P (read64 s (lit 0x80)
+        (fun (x : V) => eq x (lit 0x0) no yes))) ->
+    (forall (yes no : R), (tied -> P yes) -> P no -> P (read64 s (lit 0xf08)
+        (fun (x : V) => eq step (lit 0x0) (eq x (lit 0x0) yes no) (eq x bar yes no)))) ->
+    (P (ret (lit 0x0))) ->
+    (P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) ->
+    (owned -> turn -> authorized -> routed -> mapped -> tied -> P (toserial s epoch step bar)) ->
+    P (Plan_scPort_owner V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart issue toowner toserial toissued s epoch step rights bar)
+
+theorem scPortLease : ScPortLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s epoch step rights bar : V)
+    (owned turn authorized routed mapped tied : Prop) (P : R -> Prop)
+    (take : forall (yes no : R), (owned -> P yes) -> P no -> P (read64 s (lit 0x8)
+        (fun (x : V) => eq epoch x yes no)))
+    (number : forall (yes no : R), (turn -> P yes) -> P no -> P (read64 s (lit 0xf00)
+        (fun (x : V) => eq step x yes no)))
+    (grant : forall (yes no : R), (authorized -> P yes) -> P no -> P (eq rights (lit 0x1f) yes no))
+    (irq : PortField V R read64 eq s (lit 0x108) epoch P routed)
+    (live : forall (yes no : R), (mapped -> P yes) -> P no -> P (read64 s (lit 0x80)
+        (fun (x : V) => eq x (lit 0x0) no yes)))
+    (tie : forall (yes no : R), (tied -> P yes) -> P no -> P (read64 s (lit 0xf08)
+        (fun (x : V) => eq step (lit 0x0) (eq x (lit 0x0) yes no) (eq x bar yes no))))
+    (quiet : P (ret (lit 0x0)))
+    (stop : P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0)))))
+    (ready : owned -> turn -> authorized -> routed -> mapped -> tied -> P (toserial s epoch step bar)) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let bad := write64 s (lit 0xf00) (lit 0xf) (write64 s z z no);
+    let go := toserial s epoch step bar;
+    let bind := read64 s (lit 0xf08) (fun (x : V) => eq step z (eq x z go bad) (eq x bar go bad));
+    let dma := read64 s (lit 0x80) (fun (x : V) => eq x z bad bind);
+    let line := read64 s (lit 0x108) (fun (x : V) => eq x epoch dma bad);
+    let allow := eq rights (lit 0x1f) line bad;
+    let cursor := read64 s (lit 0xf00) (fun (x : V) => eq step x allow no);
+    take cursor no (fun (owner : owned) =>
+      number allow no (fun (index : turn) =>
+        grant line bad (fun (rightsOk : authorized) =>
+          irq dma bad (fun (active : routed) =>
+            live bind bad (fun (table : mapped) =>
+              tie go bad (ready owner index rightsOk active table) stop) stop) stop) stop) quiet) quiet
+
+# The dispatch counter must cover the exact list. It freezes for both NVM stages.
+def ScPortCursor : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s epoch step bar : V)
+    (fresh : Prop) (P : R -> Prop),
+    (forall (yes no : R), (fresh -> P yes) -> P no -> P (read64 s (lit 0x88)
+        (fun (n : V) => lt (lit 0xb) step (eq n (lit 0xc) yes no) (eq n (plus step (lit 0x1)) yes no)))) ->
+    (fresh -> P (issue s epoch step bar (toissued s bar (plus step (lit 0x1))))) ->
+    (P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) ->
+    P (Plan_scPort_serial V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart issue toowner toserial toissued s epoch step bar)
+
+theorem scPortCursor : ScPortCursor :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s epoch step bar : V)
+    (fresh : Prop) (P : R -> Prop)
+    (count : forall (yes no : R), (fresh -> P yes) -> P no -> P (read64 s (lit 0x88)
+        (fun (n : V) => lt (lit 0xb) step (eq n (lit 0xc) yes no) (eq n (plus step (lit 0x1)) yes no))))
+    (go : fresh -> P (issue s epoch step bar (toissued s bar (plus step (lit 0x1)))))
+    (stop : P (write64 s (lit 0xf00) (lit 0xf) (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))) =>
+    let z := lit 0x0;
+    let advance := issue s epoch step bar (toissued s bar (plus step (lit 0x1)));
+    count advance (write64 s (lit 0xf00) (lit 0xf) (write64 s z z (ret z))) go stop
+
+# Only a successful issue can bind the aperture and retire the serial.
+def ScPortRetire : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s bar next v : V)
+    (issued : Prop) (faulted fixed : R -> Prop) (P : R -> Prop),
+    (forall (yes no : R), (issued -> P yes) -> P no -> P (eq v (lit 0x1) yes no)) ->
+    (forall (k : R), faulted k -> P (write64 s (lit 0xf00) (lit 0xf) k)) ->
+    (faulted (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0)))) ->
+    (issued -> forall (k : R), fixed k -> P (write64 s (lit 0xf08) bar k)) ->
+    (issued -> fixed (write64 s (lit 0xf00) next (ret (lit 0x1)))) ->
+    P (Plan_scPort_issued V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart issue toowner toserial toissued s bar next v)
+
+theorem scPortRetire : ScPortRetire :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (s bar next v : V)
+    (issued : Prop) (faulted fixed : R -> Prop) (P : R -> Prop)
+    (confirm : forall (yes no : R), (issued -> P yes) -> P no -> P (eq v (lit 0x1) yes no))
+    (latch : forall (k : R), faulted k -> P (write64 s (lit 0xf00) (lit 0xf) k))
+    (halt : faulted (write64 s (lit 0x0) (lit 0x0) (ret (lit 0x0))))
+    (bind : issued -> forall (k : R), fixed k -> P (write64 s (lit 0xf08) bar k))
+    (commit : issued -> fixed (write64 s (lit 0xf00) next (ret (lit 0x1)))) =>
+    let z := lit 0x0;
+    let undone := write64 s z z (ret z);
+    let pending := write64 s (lit 0xf00) next (ret (lit 0x1));
+    confirm (write64 s (lit 0xf08) bar pending) (write64 s (lit 0xf00) (lit 0xf) undone)
+      (fun (ok : issued) => bind ok pending (commit ok)) (latch undone halt)
+
+# No PNVM bell ahead of the two active-low masks and Q0 rearm.
+def ScPortPnvmOrder : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (topost : V -> R)
+    (bar : V)
+    (hw ack post : R -> Prop) (P : R -> Prop),
+    (forall (k : R), hw k -> P (write32 bar (lit 0x2804) (lit 0xffd4fffe) k)) ->
+    (forall (k : R), ack k -> hw (write32 bar (lit 0x280c) (lit 0x93fffe10) k)) ->
+    (forall (k : R), post k -> ack (write32 bar (lit 0x2810) (lit 0x1) k)) ->
+    (post (prph bar (lit 0x4000) (lit 0x1f) (lit 0x4) (lit 0xa05c04) (lit 0x100000)
+        (fun (x : V) => ret x))) ->
+    P (Plan_scPortPnvm_post V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    prph topost bar)
+
+theorem scPortPnvmOrder : ScPortPnvmOrder :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (topost : V -> R)
+    (bar : V)
+    (hw ack post : R -> Prop) (P : R -> Prop)
+    (fhMask : forall (k : R), hw k -> P (write32 bar (lit 0x2804) (lit 0xffd4fffe) k))
+    (hwMask : forall (k : R), ack k -> hw (write32 bar (lit 0x280c) (lit 0x93fffe10) k))
+    (q0 : forall (k : R), post k -> ack (write32 bar (lit 0x2810) (lit 0x1) k))
+    (door : post (prph bar (lit 0x4000) (lit 0x1f) (lit 0x4) (lit 0xa05c04) (lit 0x100000)
+        (fun (x : V) => ret x))) =>
+    let request := prph bar (lit 0x4000) (lit 0x1f) (lit 0x4) (lit 0xa05c04) (lit 0x100000)
+      (fun (x : V) => ret x);
+    let armed := write32 bar (lit 0x2810) (lit 0x1) request;
+    fhMask (write32 bar (lit 0x280c) (lit 0x93fffe10) armed) (hwMask armed (q0 request door))
+
+# No byte vector mapping until the exclusive MSI-X enable write was issued.
+def ScPortRouteFirst : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ivars : V -> (V -> R) -> R)
+    (open : V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tocompare : V -> V -> V -> V -> R)
+    (toenable : V -> R)
+    (bar : V)
+    (posted : Prop) (P : R -> Prop),
+    (forall (yes no : R), (posted -> P yes) -> P no ->
+        P (prph bar (lit 0x4000) (lit 0x1f) (lit 0x4) (lit 0xa05c00) (lit 0x2000000)
+          (fun (x : V) => eq x (lit 0x1) yes no))) ->
+    (posted -> P (ivars bar (fun (x : V) => ret x))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_scPortRoute_enable V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ivars open prph tocompare toenable bar)
+
+theorem scPortRouteFirst : ScPortRouteFirst :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ivars : V -> (V -> R) -> R)
+    (open : V -> V -> V -> V -> (V -> R) -> R)
+    (prph : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tocompare : V -> V -> V -> V -> R)
+    (toenable : V -> R)
+    (bar : V)
+    (posted : Prop) (P : R -> Prop)
+    (enable : forall (yes no : R), (posted -> P yes) -> P no ->
+        P (prph bar (lit 0x4000) (lit 0x1f) (lit 0x4) (lit 0xa05c00) (lit 0x2000000)
+          (fun (x : V) => eq x (lit 0x1) yes no)))
+    (route : posted -> P (ivars bar (fun (x : V) => ret x)))
+    (refuse : P (ret (lit 0x0))) =>
+    enable (ivars bar (fun (x : V) => ret x)) (ret (lit 0x0)) route refuse
+
+# Admit only full, disjoint, page-aligned windows and valid serials before any load.
+def ScPortWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (a epoch step rights bar bytes : V)
+    (arena range size aligned disjoint selected : Prop) (P : R -> Prop),
+    (forall (yes no : R), (arena -> P yes) -> P no -> P (lt a (lit 0x1000) no
+        (lt (lit 0x7fffffd00000) a no yes))) ->
+    (forall (yes no : R), (range -> P yes) -> P no -> P (lt bar (lit 0x1000) no
+        (lt (lit 0x7fffffffc000) bar no yes))) ->
+    (forall (yes no : R), (size -> P yes) -> P no -> P (eq bytes (lit 0x4000) yes no)) ->
+    (forall (yes no : R), (aligned -> P yes) -> P no ->
+        P (eq (band (bor a bar) (lit 0xfff)) (lit 0x0) yes no)) ->
+    (forall (yes no : R), (disjoint -> P yes) -> P no ->
+        P (apart a (lit 0x300000) bar (lit 0x4000) (fun (x : V) => eq x (lit 0x1) yes no))) ->
+    (forall (yes no : R), (selected -> P yes) -> P no ->
+        P (eq epoch (lit 0x0) no (lt (lit 0xd) step no yes))) ->
+    (P (ret (lit 0x0))) ->
+    (arena -> range -> size -> aligned -> disjoint -> selected ->
+        P (toowner (plus a (lit 0xd000)) epoch step rights bar)) ->
+    P (Plan_scPort V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart issue toowner toserial toissued a epoch step rights bar bytes)
+
+theorem scPortWindow : ScPortWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> R)
+    (toserial : V -> V -> V -> V -> R)
+    (toissued : V -> V -> V -> V -> R)
+    (a epoch step rights bar bytes : V)
+    (arena range size aligned disjoint selected : Prop) (P : R -> Prop)
+    (private : forall (yes no : R), (arena -> P yes) -> P no -> P (lt a (lit 0x1000) no
+        (lt (lit 0x7fffffd00000) a no yes)))
+    (window : forall (yes no : R), (range -> P yes) -> P no -> P (lt bar (lit 0x1000) no
+        (lt (lit 0x7fffffffc000) bar no yes)))
+    (length : forall (yes no : R), (size -> P yes) -> P no -> P (eq bytes (lit 0x4000) yes no))
+    (pages : forall (yes no : R), (aligned -> P yes) -> P no ->
+        P (eq (band (bor a bar) (lit 0xfff)) (lit 0x0) yes no))
+    (separate : forall (yes no : R), (disjoint -> P yes) -> P no ->
+        P (apart a (lit 0x300000) bar (lit 0x4000) (fun (x : V) => eq x (lit 0x1) yes no)))
+    (valid : forall (yes no : R), (selected -> P yes) -> P no ->
+        P (eq epoch (lit 0x0) no (lt (lit 0xd) step no yes)))
+    (quiet : P (ret (lit 0x0)))
+    (access : arena -> range -> size -> aligned -> disjoint -> selected ->
+        P (toowner (plus a (lit 0xd000)) epoch step rights bar)) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let go := toowner (plus a (lit 0xd000)) epoch step rights bar;
+    let serial := eq epoch z no (lt (lit 0xd) step no go);
+    let split := apart a (lit 0x300000) bar (lit 0x4000) (fun (x : V) => eq x (lit 0x1) serial no);
+    let page := eq (band (bor a bar) (lit 0xfff)) z split no;
+    let bytesOk := eq bytes (lit 0x4000) page no;
+    let csr := lt bar (lit 0x1000) no (lt (lit 0x7fffffffc000) bar no bytesOk);
+    private csr no (fun (aOk : arena) =>
+      window bytesOk no (fun (bOk : range) =>
+        length page no (fun (nOk : size) =>
+          pages split no (fun (alignedOk : aligned) =>
+            separate serial no (fun (apartOk : disjoint) =>
+              valid go no (access aOk bOk nOk alignedOk apartOk) quiet) quiet) quiet) quiet) quiet) quiet

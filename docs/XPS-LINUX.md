@@ -40,9 +40,10 @@ I²C touchpad, Wi-Fi, audio, suspend or multicore power management.
 The `protocols` case builds a freestanding library from
 [XpsIo.form](../scripts/xps/XpsIo.form) and checks the same code bytes in
 both guests. It does **not** connect any of those routines to the laptop.
-No assembly driver, firmware, host kernel module or device access is part
-of this library. The independent C caller supplies memory images, checks
-results and writes the ordered records. It is a test, not part of the proof.
+No handwritten assembly driver, bundled firmware or host kernel module is
+part of this library. The independent C caller supplies memory images,
+including private RAM for the SC register window. It checks results and
+writes the ordered records. It is a test, not part of the proof.
 
 | Units | Implemented boundary | What a physical caller still owes |
 | --- | --- | --- |
@@ -50,8 +51,10 @@ results and writes the ordered records. It is a test, not part of the proof.
 | NvmIdentify, NvmIo, NvmAdmin, NvmDoor | NVMe 1.4 Identify, feature and queue commands, 64-bit LBA and one/two-page data transfers, 64-entry SQ/CQ pairs, phase wrap and doorbell calculation | Exclusive ownership, controller enable and reset, coherent DMA, register access, ordering and fault recovery |
 | Dmar, Vtd | [Select a segment-zero DRHD and stage five pages of legacy VT-d tables](XPS-DMA.md) for seven exclusive NVMe buffer pages | Verified topology and ownership, device quiescence, installation, invalidation, fault handling and revocation. No live translation is enabled. |
 | PadBus, PadHid, PadReport, PadRequest, PadMotion, PadSession | [Session](../scripts/xps/PadSession.md) from descriptor request through reset, report layout, interrupt reads and cursor deltas on EFI or [LPSS](../scripts/xps/PadBus.md) | Slave and register discovery, bus ownership, transport, timing, IRQ, mode selection and a matching device |
+| PadSynaptics, PadContacts | Exact 853-byte `06CB:D01D` descriptor, mode command and parallel contact frames | Actual I²C transport, mode-switch completion and fresh input |
 | IntelBlt, IntelCopy, IntelQueue, IntelBand | Linear XRGB8888 clear or copy batch plus Xe execution and synchronization records | Certified engine and memory, queue, submission, fences and scanout |
 | WlanData, WlanBuffer, WlanRx, WlanDeliver | Data-frame conversion, UEFI network buffer accounting and an Intel AX210 receive path for one ordinary unicast frame | Firmware, transport, association, security, duplicate filtering and radio. Ethernet-like services alone do not imply Wi-Fi. |
+| Intel SC/WH radio | [Cold probe through NVM and stop](XPS-WIFI.md), including dword and byte operations on a supplied aperture | Exclusive D0 ownership, BAR mapping, DMA isolation, hardware synchronization, live firmware, RF policy and networking |
 | HdaRoute, HdaPcm, HdaRings, HdaStream | Direct analog codec verbs, command/response ring accounting, 48 kHz stereo PCM16 periods and the register sequence for one output stream | Qualified codec path, controller setup, DMA, register access, timing, interrupts and actual output |
 
 The following compositions run on memory supplied by the test caller:
@@ -74,22 +77,23 @@ The following compositions run on memory supplied by the test caller:
   for the Linux v6.18 command and cache assumptions and
   [IntelQueue](../scripts/xps/IntelQueue.form) for the v6.14 Xe ABI.
   These bytes were compared, not submitted to a GPU.
-* **Wi-Fi.** `iwrDeliver` checks the Linux v6.12 AX210 MQ v3 receive
+* **AX210 fixture, not the XPS radio.** `iwrDeliver` checks the Linux v6.12 AX210 MQ v3 receive
   descriptor subset and station/BSSID pair before converting an unpadded,
   unfragmented FromDS data frame to Ethernet. It assumes a trusted,
   associated link and an immutable receive buffer with trailers removed.
   No firmware or radio was loaded or used.
 
-The 78 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 159 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects. The 33
+results. The Form plans bind the implemented branches and effects. The 127
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 2,557 linked propositions over 39,518 bytes,
-separate from the 2,772 work rows. The caller verifies those bytes again
+machine checker discharges 5,509 linked propositions over 85,796 bytes,
+separate from the 5,962 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
-module while retaining the approved plans, challenge five DMA laws and
-alter the linked image independently. Only the specific proof failures count.
+module while retaining approved plans, rewrite both source and plan to
+challenge independent laws, and alter linked bytes separately. Only the
+specific proof failures count.
 
 ## Desktop processes in both guests
 

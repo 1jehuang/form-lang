@@ -144,7 +144,9 @@ def replay(work):
             'simulated_nvm_reply': 'v5, synthetic profiles only',
             'simulated_shutdown': 'FW reset, mask and sync, RFH idle, APM stop (synthetic)',
             'neutral_antenna_and_filters': 'test assumption, not an NVM observation',
-            'live_dma': False, 'radio_started': False, 'physical_boot': False}
+            'guest_aperture': {'backing': 'private RAM, not BAR0', 'bytes': 16384,
+                               'startup_batches_per_sku': 14, 'rfh_status_reads_per_sku': 2},
+            'live_mmio': False, 'live_dma': False, 'radio_started': False, 'physical_boot': False}
 
 
 def main():

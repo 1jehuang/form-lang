@@ -1,6 +1,8 @@
 #ifndef XPS_SC_DRAIN_H
 #define XPS_SC_DRAIN_H
 
+#include "sc_aperture.h"
+
 /* Disposable guest only. Already opened by scDrainOpen in the same
  * halted epoch. No real IRQ synchronization, timing, I/O or DMA access. */
 extern uint64_t scDrainOpen(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
@@ -27,7 +29,24 @@ static int scDrainReplay(uint8_t *a, uint64_t epoch, uint64_t action) {
                              trace[i].left,epoch};
         if (action!=trace[i].action || memcmp(a+0xdc00,expected,sizeof expected))
             return __LINE__;
-        action=scDrainStep((uintptr_t)a,epoch,trace[i].rights,action,trace[i].addr,trace[i].value);
+        uint32_t value=trace[i].value;
+        if (action==6 || action==7) {
+            /* Feed the checked PRPH read, not the injected sample, to
+             * the drain controller. Only guest RAM backs these ports. */
+            if (action==7) scSample(0x450,value);
+            uint64_t result=scPrph((uintptr_t)scBar,0x4000,31,action,trace[i].addr,operand);
+            if (action==6) {
+                if (result!=1) return __LINE__;
+                scWant[0x444/4]=0x03d07880;
+                scWant[0x44c/4]=0;
+            } else {
+                if (result!=(UINT64_C(0x100000000)|value)) return __LINE__;
+                scWant[0x448/4]=0x03d07824;
+                value=(uint32_t)result;
+            }
+            if (scCompareBar()) return __LINE__;
+        }
+        action=scDrainStep((uintptr_t)a,epoch,trace[i].rights,action,trace[i].addr,value);
     }
     if (action!=4 || memcmp(a+0xdc00,done,sizeof done) ||
         memcmp(a+0xd000,owner,sizeof owner)) return __LINE__;

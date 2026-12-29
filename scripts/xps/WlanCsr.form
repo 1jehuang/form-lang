@@ -1,0 +1,168 @@
+import WlanCsrPlan
+system implements XpsIo
+# Internal to scPort. Stable private s = a+0xd000 from the current owner.
+# bar is a disjoint, backed 16 KiB aperture. Never interpret a supplied
+# offset as a pointer. Linux v7.3.6 iwlwifi/{iwl-io.c,pcie/ctxt-info-v2.c}:
+# iwl_write64 is TWO ordered DWORD stores, low first. The checked grant
+# lies below 1 GiB. Recheck the complete list and the same DMA/IML extent
+# before issuing anything. The caller holds the register lock across RMW.
+proc scCsrLoad s bar
+local dma size iml v word
+v = load64 s 64
+if v != 0x200000118 goto bad
+v = load64 s 80
+if v != 0x200000120 goto bad
+v = load64 s 96
+if v != 0x100000128 goto bad
+v = load64 s 112
+if v != 0x300000000 goto bad
+v = load64 s 120
+if v != 2 goto bad
+dma = load64 s 16
+if dma < 0x200000 goto bad
+if 0x3fc00000 < dma goto bad
+v = dma & 0x1fffff
+if v != 0 goto bad
+# cut image s bar dma
+image:
+v = load64 s 72
+if v != dma goto bad
+iml = dma + 0x80000
+v = load64 s 88
+if v != iml goto bad
+size = load64 s 48
+if size == 0 goto bad
+if 32768 < size goto bad
+v = load64 s 104
+if v != size goto bad
+# Conservative fast-path ownership still held, no management claim.
+word = load32 bar
+v = word & 0x02400000
+if v != 0x00400000 goto bad
+v = word & 0xfffffff0
+if v == 0xa5a5a5a0 goto bad
+if v == 0x5a5a5a50 goto bad
+# cut publish bar dma iml size word
+publish:
+store32 bar dma 0x118
+store32 bar 0 0x11c
+store32 bar iml 0x120
+store32 bar 0 0x124
+store32 bar size 0x128
+v = word | 2
+store32 bar v
+return 1
+bad:
+return 0
+end
+
+# Locked fresh GP sample before programming CSR_FUNC_SCRATCH and ROM_START.
+# Refuse a repeated start, reset, RF kill, lost MAC or bus master stop.
+proc scCsrRom s bar
+local v gp
+v = load64 s 64
+if v != 0x10000002c goto bad
+v = load64 s 72
+if v != 0x01010101 goto bad
+v = load64 s 80
+if v != 0x300000024 goto bad
+v = load64 s 88
+if v != 128 goto bad
+gp = load32 bar 0x24
+# cut start bar gp
+start:
+v = gp & 0xbb1000c0
+if v != 0x08100040 goto bad
+store32 bar 0x01010101 0x2c
+v = gp | 128
+store32 bar v 0x24
+return 1
+bad:
+return 0
+end
+
+# Only one W1C interrupt record is allowed with a Q0 command bell. Check
+# the whole pair first. For the RFH credit write there is NO Q0 rearm.
+proc scCsrRing s bar bell
+local v
+v = load64 s 64
+if v != 0x100000460 goto bad
+v = load64 s 72
+if v != bell goto bad
+if bell == 0x2000040 goto ring
+if bell == 2 goto ring
+if bell == 3 goto ring
+if bell != 1 goto bad
+v = load64 s 0x120
+if v != 0x100002810 goto bad
+v = load64 s 0x128
+if v != 1 goto bad
+# cut first bar
+first:
+store32 bar 1 0x2810
+bell = 1
+# cut ring bar bell
+ring:
+store32 bar bell 0x460
+return 1
+bad:
+return 0
+end
+
+# WlanIrq unshared layout. Byte IVARs, distinct from DWORD cause masks.
+# Q0=0 auto-clear, non-RX=15 non-auto. No other IVARs are touched.
+proc scCsrIvars bar
+store8 bar 0 0x2880
+store8 bar 0x8f 0x2890
+store8 bar 0x8f 0x2891
+store8 bar 0x8f 0x2893
+store8 bar 0x8f 0x2895
+store8 bar 0x8f 0x28a0
+store8 bar 0x8f 0x28a1
+store8 bar 0x8f 0x28a2
+store8 bar 0x8f 0x28a3
+store8 bar 0x8f 0x28a6
+store8 bar 0x8f 0x28a7
+store8 bar 0x8f 0x28a8
+store8 bar 0x8f 0x28ba
+store8 bar 0x8f 0x28bb
+store8 bar 0x8f 0x28bd
+store8 bar 0x8f 0x28be
+store8 bar 0x8f 0x28a5
+store32 bar 0xfffffffe 0x280c
+store32 bar 0xffd4fffe 0x2804
+return 1
+end
+
+# Checked ALIVE (step 3), deferred vector 15 rearm (5), or Q0 rearm.
+# No read/modify/write on W1C registers. Only the new list is consumed.
+proc scCsrIrq s bar step
+local v bit
+if step == 3 goto alive
+v = load64 s 0x120
+if v != 0x100002810 goto bad
+bit = 1
+if step != 5 goto rearm
+bit = 0x8000
+# cut rearm s bar bit
+rearm:
+v = load64 s 0x128
+if v != bit goto bad
+store32 bar bit 0x2810
+return 1
+# cut alive s bar
+alive:
+v = load64 s 0x120
+if v != 0x100002800 goto bad
+v = load64 s 0x128
+if v != 0 goto bad
+v = load64 s 0x130
+if v != 0x100002808 goto bad
+v = load64 s 0x138
+if v != 1 goto bad
+store32 bar 0 0x2800
+store32 bar 1 0x2808
+return 1
+bad:
+return 0
+end

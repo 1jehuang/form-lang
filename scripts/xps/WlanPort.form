@@ -1,0 +1,202 @@
+import WlanPortPlan
+system implements XpsIo
+# SC-A0/WH-B0 c107. Internal helpers, only via scPort below. Never turn
+# a descriptor-supplied address into a pointer. Fixed writes per WlanCsr
+# and WlanPrph. The same exclusive register lock covers every batch.
+
+# Compare all 20 staged actions to a fresh WlanIrq routing image in the
+# unused CPU-only 352 bytes at a+0xd600. Compare before issuing CHICK.
+proc scPortRoute s epoch bar
+local copy off v w p
+copy = s + 0x600
+v = call scIrqOpen copy epoch 31 16
+if v != 20 goto bad
+off = 32
+# cut compare s bar copy off
+compare:
+p = copy + off
+v = load64 p
+p = s + off
+w = load64 p 256
+if v != w goto bad
+off = off + 8
+if off < 352 goto compare
+# cut enable bar
+enable:
+v = call scPrph bar 0x4000 31 4 0xa05c00 0x2000000
+if v != 1 goto bad
+v = call scCsrIvars bar
+return v
+bad:
+return 0
+end
+
+# Check both lists in full before any write. Only after the ALIVE packet,
+# lift masks and rearm Q0 before posting the embedded PNVM request.
+proc scPortPnvm s bar
+local v
+v = load64 s 0x120
+if v != 0x100002804 goto bad
+v = load64 s 0x128
+if v != 0xffd4fffe goto bad
+v = load64 s 0x130
+if v != 0x10000280c goto bad
+v = load64 s 0x138
+if v != 0x93fffe10 goto bad
+v = load64 s 0x140
+if v != 0x100002810 goto bad
+v = load64 s 0x148
+if v != 1 goto bad
+v = load64 s 64
+if v != 0x400a05c04 goto bad
+v = load64 s 72
+if v != 0x100000 goto bad
+# cut post bar
+post:
+store32 bar 0xffd4fffe 0x2804
+store32 bar 0x93fffe10 0x280c
+store32 bar 1 0x2810
+v = call scPrph bar 0x4000 31 4 0xa05c04 0x100000
+return v
+bad:
+return 0
+end
+
+# Every entry uses the post-dispatch phase, not the input phase. Two
+# transitions have equal phases but different serials (3 and 4 each).
+proc scPortIssue s epoch step bar
+local phase v
+phase = load64 s
+if step == 0 goto route
+if step == 1 goto context
+if step == 2 goto rom
+if step == 3 goto alive
+if step == 4 goto credits
+if step == 5 goto arm
+if step == 6 goto pnvm
+if step == 7 goto init
+if step == 8 goto reply
+if step == 9 goto phy
+if step == 12 goto probe
+if step < 10 goto bad
+if 13 < step goto bad
+if phase != step goto bad
+goto irq
+route:
+if phase != 1 goto bad
+v = call scPortRoute s epoch bar
+return v
+context:
+if phase != 2 goto bad
+v = call scCsrLoad s bar
+return v
+rom:
+if phase != 3 goto bad
+v = call scCsrRom s bar
+return v
+alive:
+if phase != 3 goto bad
+goto irq
+credits:
+if phase != 4 goto bad
+v = call scCsrRing s bar 0x2000040
+return v
+arm:
+if phase != 4 goto bad
+goto irq
+pnvm:
+if phase != 5 goto bad
+v = call scPortPnvm s bar
+return v
+init:
+if phase != 6 goto bad
+v = call scCsrRing s bar 1
+return v
+reply:
+if phase != 7 goto bad
+goto irq
+phy:
+if phase != 9 goto bad
+v = call scCsrRing s bar 2
+return v
+probe:
+if phase != 12 goto bad
+v = call scCsrRing s bar 3
+return v
+# cut irq s step bar
+irq:
+v = call scCsrIrq s bar step
+return v
+bad:
+return 0
+end
+
+# Consume exactly one fresh list, immediately after a successful scDispatch
+# (0..11) or scProbe (11,12 -> serial 12,13). Halt/quarantine on any active
+# fault. Zero never authorizes the next dispatch. A stale epoch, wrong serial
+# or invalid span performs no store. Intact, backed and unaliased arena and
+# BAR CPU window only. No firmware, table, code or stack aliases. Caller
+# keeps both mappings fixed, supplies hardware ordering and prevents DMA
+# to the private page. The issued cursor and BAR binding at a+0xdf00 are
+# initially zero. Cursors 14 and 15 are terminal. Never reuse a generation.
+#
+# rights must reattest all WlanPrph conditions including exclusive D0,
+# NIC access, ordered UC I/O, prior completions and the exact DMA, IRQ,
+# RF and phase grants of the producing call. Success = 1 batch issued,
+# NOT confirmation. Flush, synchronize and check fault, kill and timeout
+# conditions externally before advancing. No physical mapping is created.
+proc scPort a epoch step rights bar bytes
+local s v count next
+if a < 0x1000 goto stale
+if 0x7fffffd00000 < a goto stale
+if bar < 0x1000 goto stale
+if 0x7fffffffc000 < bar goto stale
+if bytes != 0x4000 goto stale
+v = a | bar
+v = v & 4095
+if v != 0 goto stale
+v = call scDmaApart a 0x300000 bar 0x4000
+if v != 1 goto stale
+if epoch == 0 goto stale
+if 13 < step goto stale
+s = a + 0xd000
+# cut owner s epoch step rights bar
+owner:
+v = load64 s 8
+if epoch != v goto stale
+v = load64 s 0xf00
+if step != v goto stale
+if rights != 31 goto fault
+v = load64 s 0x108
+if v != epoch goto fault
+v = load64 s 128
+if v == 0 goto fault
+v = load64 s 0xf08
+if step == 0 goto first
+if v != bar goto fault
+goto serial
+first:
+if v != 0 goto fault
+# cut serial s epoch step bar
+serial:
+next = step + 1
+count = load64 s 136
+if 11 < step goto nvm
+if count != next goto fault
+goto issue
+nvm:
+if count != 12 goto fault
+issue:
+v = call scPortIssue s epoch step bar
+# cut issued s bar next v
+issued:
+if v != 1 goto fault
+store64 s bar 0xf08
+store64 s next 0xf00
+return 1
+fault:
+store64 s 15 0xf00
+store64 s 0
+stale:
+return 0
+end

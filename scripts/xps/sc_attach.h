@@ -1,3 +1,5 @@
+#include "sc_aperture.h"
+
 /* Independent, synthetic hardware responses. The real-input test varies
  * PCI identity, IOMMU capabilities, firmware and HID descriptor, not CSRs,
  * ownership, memory mappings, power delivery or ROM execution. */
@@ -23,11 +25,20 @@ static int scPowerUp(uint64_t *s, uint64_t epoch) {
         {1,0x3c,0},{2,0x3c,2},{1,0x24,0x08000000},{2,0x24,0x08200040},
         {1,0x24,0x08200040},{3,0x24,10},{1,0x24,0x08300040}
     };
+    memset(scWindow,0xa5,sizeof scWindow);
+    memcpy(scOracle,scWindow,sizeof scWindow);
     uint64_t p=(uintptr_t)s, action=iwpOpen(p,epoch,15);
     for (size_t i=0;i<sizeof events/sizeof events[0];++i) {
         const uint32_t *e=events[i];
         if (action!=e[0] || s[0]!=e[1] || (action!=1 && s[1]!=e[2])) return 0;
-        action=iwpStep(p,epoch,15,e[0],e[1],e[2]);
+        if (action==3) {
+            action=iwpStep(p,epoch,15,3,e[1],e[2]); /* elapsed wait only */
+        } else {
+            if (action==1) scSample(e[1],e[2]);
+            else scWant[e[1]/4]=e[2];
+            action=scClock(p,epoch,15,(uintptr_t)scBar,0x4000,action);
+        }
+        if (scCompareBar()) return 0;
     }
     return action==4;
 }

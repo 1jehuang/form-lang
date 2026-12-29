@@ -65,6 +65,8 @@ static int scSerial(uint8_t *a, uint64_t epoch, uint64_t dma, const void *sku,
         }
         if (n!=counts[i] || a[0xd000]!=phases[i] || a[0xd100]!=irq[i] ||
             a[0xd088]!=i+1 || scDispatch(p,epoch,i,ready,gp,arg)) return __LINE__;
+        int err=scBatch(a,epoch,i,dma);
+        if (err) return 1000+100*i+err;
         uint8_t *d=a+0xd120, *s=a+0xd040;
         if (i==3 && memcmp(d,w1c,sizeof w1c)) return __LINE__;
         if (i==4 && memcmp(s,bell,sizeof bell)) return __LINE__;
