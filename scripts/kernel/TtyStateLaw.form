@@ -501,3 +501,42 @@ theorem PtyAdmitted : LPA :=
     let test := read64 h (lit 0x18) locked;
     master (fun (x : V) => eq x (lit 0x0) bad test) (fun (x : V) => online x bad test deny (fun (live : Live) =>
       lock locked (fun (y : V) => access y open bad (fun (can : Unlocked) => install check live can publish) deny)))
+
+# A slave close may wake the master only on the nonzero-to-zero
+# description transition. Master revocation wakes the slave after both
+# session fields and the live bit are cleared. Neither path consumes data.
+def PtyHangupShape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat : V -> V -> V)
+    (load : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R)
+    (detach : V -> (V -> R) -> R) (raise : V -> V -> (V -> R) -> R) (desc : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let done := ret z;
+  load desc (lit 0x8) (fun (h : V) => load desc (lit 0x18) (fun (kind : V) =>
+    let hup := fun (off : V) => load h off (fun (g : V) => store h off (plus g one) done);
+    let revoke := store h (lit 0x30) z (store h (lit 0x38) z (store h z z (hup (lit 0xe0))));
+    let master := raise h one (fun (a : V) => raise h (lit 0x12) (fun (b : V) =>
+      detach h (fun (c : V) => revoke)));
+    let slave := load h (lit 0x8) (fun (count : V) =>
+      let left := sat count one;
+      eq count z done (store h (lit 0x8) left (eq left z (hup (lit 0xf0)) done)));
+    eq kind (lit 0x14) master slave))
+
+def PtyHangupLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (detach : V -> (V -> R) -> R) (raise : V -> V -> (V -> R) -> R) (desc : V) (P : R -> Prop),
+  P (PtyHangupShape V R lit ret eq plus sat load store detach raise desc) ->
+  P (PPC10 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store detach raise desc)
+
+theorem PtyHangupChecked : PtyHangupLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (detach : V -> (V -> R) -> R) (raise : V -> V -> (V -> R) -> R) (desc : V) (P : R -> Prop)
+    (proof : P (PtyHangupShape V R lit ret eq plus sat load store detach raise desc)) => proof

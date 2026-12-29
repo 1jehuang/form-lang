@@ -1,5 +1,16 @@
 import TtySettingsFlow
 
+# Share repeated expanded words between access, publication and wake proofs.
+def TtySettingZero : W64 := 0x0
+def TtySettingOne : W64 := 0x1
+
+# A failed setter cannot wake a reader or writer. On success the peer
+# queue need not have been empty when the settings were changed.
+def TtySetWake (V R : Type1) (lit : W64 -> V) (ret : V -> R) (plus : V -> V -> V)
+    (load : V -> V -> (V -> R) -> R) (store : V -> V -> V -> R -> R) (h : V) : R :=
+  load h (lit 0xe0) (fun (rg : V) => store h (lit 0xe0) (plus rg (lit TtySettingOne))
+    (load h (lit 0xe8) (fun (wg : V) => store h (lit 0xe8) (plus wg (lit TtySettingOne)) (ret (lit TtySettingZero)))))
+
 # Safety eliminator for the actual ioctl plan. S holds before validation.
 # A n d holds only under a successful whole-range check of arg, width n,
 # direction d. No weakening or conversion between access modes is needed.
@@ -20,23 +31,24 @@ def LTA3 : Prop :=
     (S : R -> Prop) (A : V -> V -> R -> Prop)
     (choose : forall (tag : V) (a b : R), S a -> S b -> S (eq request tag a b))
     (grant : forall (n d : V) (op : R), A n d op ->
-      S (valid arg n d (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) op)))
-    (exported : A (lit 0x24) (lit 0x1)
-      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) => ret (lit 0x0))))
-    (rates : A (lit 0x2c) (lit 0x1)
+      S (valid arg n d (fun (ok : V) => eq ok (lit TtySettingZero) (ret (wrap (lit TtySettingZero) (lit 0xe))) op)))
+    (exported : A (lit 0x24) (lit TtySettingOne)
+      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) => ret (lit TtySettingZero))))
+    (rates : A (lit 0x2c) (lit TtySettingOne)
       (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) =>
-        write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret (lit 0x0))))))
-    (window : A (lit 0x8) (lit 0x1)
-      (read64 h (lit 0x68) (fun (v : V) => write64 arg (lit 0x0) v (ret (lit 0x0)))))
-    (rows : A (lit 0x4) (lit 0x1)
-      (visible h master (fun (v : V) => write32 arg (lit 0x0) v (ret (lit 0x0)))))
-    (resize : A (lit 0x8) (lit 0x0)
-      (read64 arg (lit 0x0) (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
-        eq v old (ret (lit 0x0)) (write64 h (lit 0x68) v
-          (raise h (lit 0x1c) (fun (r : V) => ret (lit 0x0))))))))
-    (delegate : S (set h request arg (fun (v : V) => ret v)))
+        write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret (lit TtySettingZero))))))
+    (window : A (lit 0x8) (lit TtySettingOne)
+      (read64 h (lit 0x68) (fun (v : V) => write64 arg (lit TtySettingZero) v (ret (lit TtySettingZero)))))
+    (rows : A (lit 0x4) (lit TtySettingOne)
+      (visible h master (fun (v : V) => write32 arg (lit TtySettingZero) v (ret (lit TtySettingZero)))))
+    (resize : A (lit 0x8) (lit TtySettingZero)
+      (read64 arg (lit TtySettingZero) (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
+        eq v old (ret (lit TtySettingZero)) (write64 h (lit 0x68) v
+          (raise h (lit 0x1c) (fun (r : V) => ret (lit TtySettingZero))))))))
+    (delegate : S (set h request arg (fun (v : V) => eq v (lit TtySettingZero)
+      (TtySetWake V R lit ret plus read64 write64 h) (ret v))))
     (discard : S (flush h master arg (fun (v : V) => ret v)))
-    (unknown : S (ret (wrap (lit 0x0) (lit 0x19)))),
+    (unknown : S (ret (wrap (lit TtySettingZero) (lit 0x19)))),
     S (PPS8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy flush raise set visible valid h master request arg)
 
 theorem TtyAccessChecked : LTA3 :=
@@ -54,23 +66,24 @@ theorem TtyAccessChecked : LTA3 :=
     (S : R -> Prop) (A : V -> V -> R -> Prop)
     (choose : forall (tag : V) (a b : R), S a -> S b -> S (eq request tag a b))
     (grant : forall (n d : V) (op : R), A n d op ->
-      S (valid arg n d (fun (ok : V) => eq ok (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) op)))
-    (exported : A (lit 0x24) (lit 0x1)
-      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) => ret (lit 0x0))))
-    (rates : A (lit 0x2c) (lit 0x1)
+      S (valid arg n d (fun (ok : V) => eq ok (lit TtySettingZero) (ret (wrap (lit TtySettingZero) (lit 0xe))) op)))
+    (exported : A (lit 0x24) (lit TtySettingOne)
+      (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) => ret (lit TtySettingZero))))
+    (rates : A (lit 0x2c) (lit TtySettingOne)
       (copy arg (plus h (lit 0x40)) (lit 0x24) (fun (v : V) =>
-        write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret (lit 0x0))))))
-    (window : A (lit 0x8) (lit 0x1)
-      (read64 h (lit 0x68) (fun (v : V) => write64 arg (lit 0x0) v (ret (lit 0x0)))))
-    (rows : A (lit 0x4) (lit 0x1)
-      (visible h master (fun (v : V) => write32 arg (lit 0x0) v (ret (lit 0x0)))))
-    (resize : A (lit 0x8) (lit 0x0)
-      (read64 arg (lit 0x0) (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
-        eq v old (ret (lit 0x0)) (write64 h (lit 0x68) v
-          (raise h (lit 0x1c) (fun (r : V) => ret (lit 0x0))))))))
-    (delegate : S (set h request arg (fun (v : V) => ret v)))
+        write32 arg (lit 0x24) (lit 0x9600) (write32 arg (lit 0x28) (lit 0x9600) (ret (lit TtySettingZero))))))
+    (window : A (lit 0x8) (lit TtySettingOne)
+      (read64 h (lit 0x68) (fun (v : V) => write64 arg (lit TtySettingZero) v (ret (lit TtySettingZero)))))
+    (rows : A (lit 0x4) (lit TtySettingOne)
+      (visible h master (fun (v : V) => write32 arg (lit TtySettingZero) v (ret (lit TtySettingZero)))))
+    (resize : A (lit 0x8) (lit TtySettingZero)
+      (read64 arg (lit TtySettingZero) (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
+        eq v old (ret (lit TtySettingZero)) (write64 h (lit 0x68) v
+          (raise h (lit 0x1c) (fun (r : V) => ret (lit TtySettingZero))))))))
+    (delegate : S (set h request arg (fun (v : V) => eq v (lit TtySettingZero)
+      (TtySetWake V R lit ret plus read64 write64 h) (ret v))))
     (discard : S (flush h master arg (fun (v : V) => ret v)))
-    (unknown : S (ret (wrap (lit 0x0) (lit 0x19)))) =>
+    (unknown : S (ret (wrap (lit TtySettingZero) (lit 0x19)))) =>
   let z := lit 0x0;
   let one := lit 0x1;
   let checked := fun (n dir : V) (body : R) =>
@@ -80,7 +93,8 @@ theorem TtyAccessChecked : LTA3 :=
   let change := read64 arg z (fun (v : V) => read64 h (lit 0x68) (fun (old : V) =>
     eq v old (ret z) (write64 h (lit 0x68) v (raise h (lit 0x1c) (fun (r : V) => ret z)))));
   let count := visible h master (fun (v : V) => write32 arg z v (ret z));
-  let put := set h request arg (fun (r : V) => ret r);
+  let put := set h request arg (fun (r : V) => eq r z
+    (TtySetWake V R lit ret plus read64 write64 h) (ret r));
   let drop := flush h master arg (fun (r : V) => ret r);
   let no := ret (wrap z (lit 0x19));
   let last := eq request (lit 0x541b) (checked (lit 0x4) one count) no;
@@ -125,32 +139,32 @@ def TtyPublish : Prop :=
     (h request arg : V)
     (S I O C L D T M P : R -> Prop)
     (permit : forall (body : R), I body -> S (lt (lit 0x5404) request
-      (valid arg (lit 0x2c) (lit 0x0)
-        (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))
-      (valid arg (lit 0x24) (lit 0x0)
-      (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))))
+      (valid arg (lit 0x2c) (lit TtySettingZero)
+        (fun (v : V) => eq v (lit TtySettingZero) (ret (wrap (lit TtySettingZero) (lit 0xe))) body))
+      (valid arg (lit 0x24) (lit TtySettingZero)
+      (fun (v : V) => eq v (lit TtySettingZero) (ret (wrap (lit TtySettingZero) (lit 0xe))) body))))
     (flags : forall (k : V -> R), (forall (x : V), O (k x)) ->
-      I (read32 arg (lit 0x0) (fun (x : V) => eq (band x (lit 0xffffba1f)) (lit 0x0)
-        (k x) (ret (wrap (lit 0x0) (lit 0x5f))))))
+      I (read32 arg (lit TtySettingZero) (fun (x : V) => eq (band x (lit 0xffffba1f)) (lit TtySettingZero)
+        (k x) (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (output : forall (a : R), C a -> O (read32 arg (lit 0x4) (fun (v : V) =>
-      eq (band v (lit 0xfffffffa)) (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+      eq (band v (lit 0xfffffffa)) (lit TtySettingZero) a (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (control : forall (a : R), L a -> C (read32 arg (lit 0x8) (fun (v : V) =>
-      eq (band v (lit 0xfffff3ff)) (lit 0xbf) a (eq (band v (lit 0xfffff3ff)) (lit 0xf00bf) a (ret (wrap (lit 0x0) (lit 0x5f)))))))
+      eq (band v (lit 0xfffff3ff)) (lit 0xbf) a (eq (band v (lit 0xfffff3ff)) (lit 0xf00bf) a (ret (wrap (lit TtySettingZero) (lit 0x5f)))))))
     (localFlags : forall (k : V -> R), (forall (v : V), D (k v)) ->
-      L (read32 arg (lit 0xc) (fun (v : V) => eq (band v (lit 0xffff7504)) (lit 0x0)
-        (k v) (ret (wrap (lit 0x0) (lit 0x5f))))))
+      L (read32 arg (lit 0xc) (fun (v : V) => eq (band v (lit 0xffff7504)) (lit TtySettingZero)
+        (k v) (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (line : forall (a : R), T a -> D (read8 arg (lit 0x10) (fun (v : V) =>
-      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+      eq v (lit TtySettingZero) a (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (timer : forall (a : R), M a -> T (read8 arg (lit 0x16) (fun (v : V) =>
-      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+      eq v (lit TtySettingZero) a (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (minimum : forall (a : R), P a -> M (read8 arg (lit 0x17) (fun (v : V) =>
-      lt (lit 0x1) v (ret (wrap (lit 0x0) (lit 0x5f))) a)))
+      lt (lit TtySettingOne) v (ret (wrap (lit TtySettingZero) (lit 0x5f))) a)))
     (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
     (inspect : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read32 h (lit 0x4c) k))
-    (release : forall (a : R), P a -> P (write64 h (lit 0x98) (lit 0x0) a))
-    (drop : forall (a : R), P a -> P (flush h (lit 0x0) (lit 0x0) (fun (r : V) => a)))
+    (release : forall (a : R), P a -> P (write64 h (lit 0x98) (lit TtySettingZero) a))
+    (drop : forall (a : R), P a -> P (flush h (lit TtySettingZero) (lit TtySettingZero) (fun (r : V) => a)))
     (mode : forall (x : V) (a : R), P a -> P (transition h (band x (lit 0x2)) (fun (r : V) => a)))
-    (commit : P (copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret (lit 0x0)))),
+    (commit : P (copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret (lit TtySettingZero)))),
     S (PPS7 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 copy flush transition valid h request arg)
 
 theorem TtyPublishChecked : TtyPublish :=
@@ -165,32 +179,32 @@ theorem TtyPublishChecked : TtyPublish :=
     (h request arg : V)
     (S I O C L D T M P : R -> Prop)
     (permit : forall (body : R), I body -> S (lt (lit 0x5404) request
-      (valid arg (lit 0x2c) (lit 0x0)
-        (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))
-      (valid arg (lit 0x24) (lit 0x0)
-      (fun (v : V) => eq v (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) body))))
+      (valid arg (lit 0x2c) (lit TtySettingZero)
+        (fun (v : V) => eq v (lit TtySettingZero) (ret (wrap (lit TtySettingZero) (lit 0xe))) body))
+      (valid arg (lit 0x24) (lit TtySettingZero)
+      (fun (v : V) => eq v (lit TtySettingZero) (ret (wrap (lit TtySettingZero) (lit 0xe))) body))))
     (flags : forall (k : V -> R), (forall (x : V), O (k x)) ->
-      I (read32 arg (lit 0x0) (fun (x : V) => eq (band x (lit 0xffffba1f)) (lit 0x0)
-        (k x) (ret (wrap (lit 0x0) (lit 0x5f))))))
+      I (read32 arg (lit TtySettingZero) (fun (x : V) => eq (band x (lit 0xffffba1f)) (lit TtySettingZero)
+        (k x) (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (output : forall (a : R), C a -> O (read32 arg (lit 0x4) (fun (v : V) =>
-      eq (band v (lit 0xfffffffa)) (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+      eq (band v (lit 0xfffffffa)) (lit TtySettingZero) a (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (control : forall (a : R), L a -> C (read32 arg (lit 0x8) (fun (v : V) =>
-      eq (band v (lit 0xfffff3ff)) (lit 0xbf) a (eq (band v (lit 0xfffff3ff)) (lit 0xf00bf) a (ret (wrap (lit 0x0) (lit 0x5f)))))))
+      eq (band v (lit 0xfffff3ff)) (lit 0xbf) a (eq (band v (lit 0xfffff3ff)) (lit 0xf00bf) a (ret (wrap (lit TtySettingZero) (lit 0x5f)))))))
     (localFlags : forall (k : V -> R), (forall (v : V), D (k v)) ->
-      L (read32 arg (lit 0xc) (fun (v : V) => eq (band v (lit 0xffff7504)) (lit 0x0)
-        (k v) (ret (wrap (lit 0x0) (lit 0x5f))))))
+      L (read32 arg (lit 0xc) (fun (v : V) => eq (band v (lit 0xffff7504)) (lit TtySettingZero)
+        (k v) (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (line : forall (a : R), T a -> D (read8 arg (lit 0x10) (fun (v : V) =>
-      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+      eq v (lit TtySettingZero) a (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (timer : forall (a : R), M a -> T (read8 arg (lit 0x16) (fun (v : V) =>
-      eq v (lit 0x0) a (ret (wrap (lit 0x0) (lit 0x5f))))))
+      eq v (lit TtySettingZero) a (ret (wrap (lit TtySettingZero) (lit 0x5f))))))
     (minimum : forall (a : R), P a -> M (read8 arg (lit 0x17) (fun (v : V) =>
-      lt (lit 0x1) v (ret (wrap (lit 0x0) (lit 0x5f))) a)))
+      lt (lit TtySettingOne) v (ret (wrap (lit TtySettingZero) (lit 0x5f))) a)))
     (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
     (inspect : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read32 h (lit 0x4c) k))
-    (release : forall (a : R), P a -> P (write64 h (lit 0x98) (lit 0x0) a))
-    (drop : forall (a : R), P a -> P (flush h (lit 0x0) (lit 0x0) (fun (r : V) => a)))
+    (release : forall (a : R), P a -> P (write64 h (lit 0x98) (lit TtySettingZero) a))
+    (drop : forall (a : R), P a -> P (flush h (lit TtySettingZero) (lit TtySettingZero) (fun (r : V) => a)))
     (mode : forall (x : V) (a : R), P a -> P (transition h (band x (lit 0x2)) (fun (r : V) => a)))
-    (commit : P (copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret (lit 0x0)))) =>
+    (commit : P (copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret (lit TtySettingZero)))) =>
   let z := lit 0x0;
   let bad := ret (wrap z (lit 0x5f));
   let publish := copy (plus h (lit 0x40)) arg (lit 0x24) (fun (r : V) => ret z);
@@ -209,7 +223,7 @@ theorem TtyPublishChecked : TtyPublish :=
   let change := fun (x y : V) => eq request (lit 0x402c542d) (discard x) (legacy x y);
   let changed := fun (x y : V) => branch request (lit 0x402c542d) (discard x) (legacy x y)
     (drop (apply x) (allowed x)) (guarded x y);
-  let min := fun (x y : V) => read8 arg (lit 0x17) (fun (v : V) => lt (lit 0x1) v bad (change x y));
+  let min := fun (x y : V) => read8 arg (lit 0x17) (fun (v : V) => lt (lit TtySettingOne) v bad (change x y));
   let time := fun (x y : V) => read8 arg (lit 0x16) (fun (v : V) => eq v z (min x y) bad);
   let cc := fun (x y : V) => read8 arg (lit 0x10) (fun (v : V) => eq v z (time x y) bad);
   let lf := fun (x : V) => read32 arg (lit 0xc) (fun (y : V) => eq (band y (lit 0xffff7504)) z (cc x y) bad);

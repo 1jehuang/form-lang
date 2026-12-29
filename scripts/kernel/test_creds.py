@@ -156,7 +156,10 @@ class Credentials(unittest.TestCase):
         good = frame.read_bytes()
         self.assertTrue(good)
         cases = [
-            ('ArchFlow_identityCall', b'n == 116 goto denied', b'n == 116 goto done', None),
+            # Unconditionally returning success must fail flow checking. Keep
+            # the setGroups block reachable so this is not just a CFG error.
+            ('ArchFlow_identityCall', b'if id != 0 goto denied\np = call imageUid\nif p != 0 goto denied',
+             b'if id != 0 goto done\np = call imageUid\nif p != 0 goto done', None),
             ('ArchFlow_identityCall', b'c = c & 0xffffffff\nrequest:', b'c = c & 0xffff\nrequest:', None),
             ('ArchFlow_identityCaps', b'userOk data len 1', b'userOk data len 0', None),
             ('ArchFlow_identityCaps', b'userOk header 4 1', b'userOk header 4 0', None),
@@ -167,6 +170,11 @@ class Credentials(unittest.TestCase):
             ('ArchFlow_identityEmpty', b'bits = bits | d', b'bits = bits | c', None),
             # Change the implementation AND its exact plan. Only the independent
             # authorization laws now distinguish these from a legitimate edit.
+            ('identityGroupsSafe', b'if id != 0 goto denied', b'if id != 1 goto denied',
+             (b'let groups := eq (band a (lit IdentityMask)) z empty',
+              b'let groups := eq (band a (lit IdentityMask)) (lit IdentityOne) empty')),
+            ('identityGroupsSafe', b'if p != 0 goto denied', b'if p != 1000 goto denied',
+             (b'eq uid z (ret z) denied', b'eq uid (lit 0x3e8) (ret z) denied')),
             ('identityNoGrant', b'saved == err goto done\nif saved !=',
              b'effective == err goto done\nif effective !=',
              (b'allow saved (ret z)', b'allow effective (ret z)')),

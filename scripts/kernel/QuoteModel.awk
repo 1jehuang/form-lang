@@ -136,6 +136,10 @@ function bind(k,op,tag,owner,ord,   key,w) {
             # the archive loader don't re-cut all later pages. This is only
             # a grouping decision: no site, byte or row is consumed here.
             if (owner=="stackVector" && ord==12) restart[k]=1
+            # Anchor the RAM-page and allocator proofs at fsProgram. Growth
+            # in the terminal paths must not cut the pgSpare/pgTakeUser
+            # boundary across two source units. Leave all size checks intact.
+            if (owner=="fsProgram" && ord==0) restart[k]=1
             w=program[key]; delete program[key]
             prefix[k]=startOp[w]; suffix[k]=endOp[w]
             remaining=length(w); current=key; selected=w

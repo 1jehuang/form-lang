@@ -46,7 +46,14 @@ theorem TtyReservationChecked : LTR2 :=
   le (sat limit u) size (ready u) (fun (ok : AtMost size (sat limit u)) =>
   load h (lit 0x70) (send u) (fun (a : V) => reserve u a n s valid ok))))))
 
-# Only raw mode or a delimiter publishes +144. Data, mark and total precede it, under capacity.
+# Only raw mode or a delimiter publishes +144 and wakes the slave.
+# Data, mark and total precede it, under capacity.
+def TtyCommitWake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus : V -> V -> V) (load : V -> V -> (V -> R) -> R)
+    (store : V -> V -> V -> R -> R) (h n : V) : R :=
+  store h (lit 0x90) n (load h (lit 0xe0) (fun (g : V) =>
+    store h (lit 0xe0) (plus g (lit 0x1)) (ret (lit 0x1))))
+
 # TtyPublicationLaw
 def LTP3 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -60,8 +67,8 @@ def LTP3 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (test : forall (a b : V) (r s : R), (Less a b -> P r) -> P s -> P (lt a b r s))
     (echoed : forall (k : V -> R), (forall (x : V), P (k x)) -> P (echo h c (lit 0x1) k))
     (fail : P (ret (lit 0x0))) (ok : P (ret (lit 0x1)))
-    (raw : forall (n : V), Same canon (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
-    (line : forall (n : V), Diff mark (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
+    (raw : forall (n : V), Same canon (lit 0x0) -> P (TtyCommitWake V R lit ret plus read64 write64 h n))
+    (line : forall (n : V), Diff mark (lit 0x0) -> P (TtyCommitWake V R lit ret plus read64 write64 h n))
     (slot : forall (u a p : V) (r : R), Less u (lit 0x1000) -> P r ->
       P (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x1000) c
         (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x2000) mark
@@ -81,8 +88,8 @@ theorem TtyPublicationChecked : LTP3 :=
     (test : forall (a b : V) (r s : R), (Less a b -> P r) -> P s -> P (lt a b r s))
     (echoed : forall (k : V -> R), (forall (x : V), P (k x)) -> P (echo h c (lit 0x1) k))
     (fail : P (ret (lit 0x0))) (ok : P (ret (lit 0x1)))
-    (raw : forall (n : V), Same canon (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
-    (line : forall (n : V), Diff mark (lit 0x0) -> P (write64 h (lit 0x90) n (ret (lit 0x1))))
+    (raw : forall (n : V), Same canon (lit 0x0) -> P (TtyCommitWake V R lit ret plus read64 write64 h n))
+    (line : forall (n : V), Diff mark (lit 0x0) -> P (TtyCommitWake V R lit ret plus read64 write64 h n))
     (slot : forall (u a p : V) (r : R), Less u (lit 0x1000) -> P r ->
       P (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x1000) c
         (write8 (plus p (band (plus a u) (lit 0xfff))) (lit 0x2000) mark
@@ -94,7 +101,7 @@ theorem TtyPublicationChecked : LTP3 :=
   let no := ret z;
   let usedStep := fun (u : V) =>
     let n := plus u one;
-    let publish := write64 h (lit 0x90) n yes;
+    let publish := TtyCommitWake V R lit ret plus read64 write64 h n;
     let commit := eq canon z publish (eq mark z yes publish);
     let put := fun (a p : V) =>
       let ptr := plus p (band (plus a u) (lit 0xfff));
@@ -107,7 +114,7 @@ theorem TtyPublicationChecked : LTP3 :=
     lt u lim (eq mark z (eq canon z room text) room) no;
   load h (lit 0x88) usedStep (fun (u : V) =>
     let n := plus u one;
-    let publish := write64 h (lit 0x90) n yes;
+    let publish := TtyCommitWake V R lit ret plus read64 write64 h n;
     let commit := eq canon z publish (eq mark z yes publish);
     let put := fun (a p : V) =>
       let ptr := plus p (band (plus a u) (lit 0xfff));
@@ -205,7 +212,7 @@ def LTWM : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (ptyInput : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (gonext : V -> V -> V -> V -> V -> V -> R)
-    (gofinish : V -> R)
+    (gofinish : V -> V -> V -> R)
     (desc h master buf n : V)
     (outFlags inFlags localFlags ok : V) (P : R -> Prop)
     (nonzero : forall (a b : R), P b -> P (eq n (lit 0x0) a b))
@@ -233,7 +240,7 @@ theorem TtyWriteMaskChecked : LTWM :=
     (ptyInput : V -> V -> (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
     (gonext : V -> V -> V -> V -> V -> V -> R)
-    (gofinish : V -> R)
+    (gofinish : V -> V -> V -> R)
     (desc h master buf n : V)
     (outFlags inFlags localFlags ok : V) (P : R -> Prop)
     (nonzero : forall (a b : R), P b -> P (eq n (lit 0x0) a b))
@@ -265,3 +272,48 @@ theorem TtyWriteMaskChecked : LTWM :=
   let inputOK := readIn inputTest (validIn locals unsupported localOK);
   nonzero (ret z) (read32 h (lit 0x44) outputTest)
     (readOut outputTest (validOut route unsupported (fromMaster slave input inputOK)))
+
+# A complete output atom (including echo) publishes its count before
+# waking the master. An unfinished atom must only continue. Positive
+# completion wakes the writer itself, never the opposite write counter.
+def PtyOutputShape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat band shr : V -> V -> V)
+    (load : V -> V -> (V -> R) -> R) (byte store : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> V -> R) (h packed size used pos master count : V)
+    (P : R -> R -> Prop) : Prop :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let wake := fun (off result : V) => load h off (fun (g : V) => store h off (plus g one) (ret result));
+  let commit := store h (lit 0x78) used (wake (lit 0xf0) one);
+  let slot := band pos (lit 0xfff);
+  let left := sat size one;
+  let more := again h (shr packed (lit 0x8)) left used (plus slot one);
+  let emit := load h (lit 0x28) (fun (data : V) =>
+    byte (plus data slot) z (band packed (lit 0xff)) (eq left z commit more));
+  P emit (eq master z (wake (lit 0xe8) count) (wake (lit 0xf8) count))
+
+def PtyOutputLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> V -> R) (echo valid : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> (V -> R) -> R) (next : V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> V -> R) (h packed size used pos master count : V) (P : R -> R -> Prop),
+  PtyOutputShape V R lit ret eq plus sat band shr load write8 store again h packed size used pos master count P ->
+  P (JPE2e V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store again h packed size used pos)
+    (JPW2f V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store
+    echo input valid next finish h master count)
+
+theorem PtyOutputChecked : PtyOutputLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> V -> V -> R) (echo valid : V -> V -> V -> (V -> R) -> R)
+    (input : V -> V -> (V -> R) -> R) (next : V -> V -> V -> V -> V -> V -> R)
+    (finish : V -> V -> V -> R) (h packed size used pos master count : V) (P : R -> R -> Prop)
+    (proof : PtyOutputShape V R lit ret eq plus sat band shr load write8 store again h packed size used pos master count P) => proof

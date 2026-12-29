@@ -174,6 +174,13 @@ BEGIN {
         visit("LandingWorld")
         slice="WorldSlice"
         need["joinedOS"]=1
+    } else if (root=="loans") {
+        visit("LoanImage")
+        slice="LoansSlice"
+        need["admittedLoans"]=1
+        c=split(required,want," ")
+        if (!c) fail("no loan requirements")
+        for (j=1;j<=c;j++) need[want[j]]=1
     } else if (root=="physical") {
         visit("InstalledPure")
         slice="BareSlice"
@@ -208,7 +215,7 @@ BEGIN {
             visit("InstalledFlight")
             slice="FlightSlice"
         } else if (root=="receipt") {
-            if (id!~/^(0|402|5254|5688|6154|101916|101916Tail)$/) fail("ticket name")
+            if (id!~/^(0|402|5254|5688|6154|102125|102125Tail)$/) fail("ticket name")
             visit("Ticket" id)
             slice="Receipt" id "Slab"
         } else if (root=="crate") {

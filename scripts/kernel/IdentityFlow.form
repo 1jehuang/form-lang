@@ -54,6 +54,71 @@ def JIGs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     read64 task z (fun (state : V) => eq state z miss
       (read64 task (lit 0x10) (fun (leader : V) => eq leader task member miss))))
 
+# Share frequent Church-encoded word literals across the dispatch and its
+# law. Expanding each use separately can exhaust the module action budget.
+def IdentityZero : W64 := 0x0
+def IdentityOne : W64 := 0x1
+def IdentityMask : W64 := 0xffffffff
+def IdentitySetGroups : W64 := 0x74
+
+# The first dispatch in identityCall. The continuation handles all other calls.
+def IdentityGroups (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R) (imageUid : (V -> R) -> R)
+    (frame : V) (rest : V -> V -> V -> R) : R :=
+  let z := lit IdentityZero;
+  let denied := ret (wrap z (lit IdentityOne));
+  read64 frame (lit 0x70) (fun (nr : V) =>
+  read64 frame (lit 0x48) (fun (a : V) =>
+  read64 frame (lit 0x50) (fun (b : V) =>
+    let empty := imageUid (fun (uid : V) => eq uid z (ret z) denied);
+    let groups := eq (band a (lit IdentityMask)) z empty denied;
+    eq nr (lit IdentitySetGroups) groups (rest nr a b))))
+
+# Given the three frame reads, a matching syscall number and the fixed image
+# identity, success requires both zeros. No rule for writes, list access or
+# other handlers is supplied, even for a non-null list pointer.
+def LISG : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (frame : V) (rest : V -> V -> V -> R) (owner count list : V) (P : R -> Prop)
+    (number : forall (k : V -> R), P (k (lit IdentitySetGroups)) -> P (read64 frame (lit 0x70) k))
+    (first : forall (k : V -> R), P (k count) -> P (read64 frame (lit 0x48) k))
+    (second : forall (k : V -> R), P (k list) -> P (read64 frame (lit 0x50) k))
+    (hit : forall (yes no : R), P yes -> P (eq (lit IdentitySetGroups) (lit IdentitySetGroups) yes no))
+    (Rel : V -> V -> Prop)
+    (branch : forall (x y : V) (yes no : R), (Rel x y -> P yes) -> P no -> P (eq x y yes no))
+    (no : P (ret (wrap (lit IdentityZero) (lit IdentityOne))))
+    (ok : Rel (band count (lit IdentityMask)) (lit IdentityZero) -> Rel owner (lit IdentityZero) -> P (ret (lit IdentityZero))),
+    P (IdentityGroups V R lit ret eq wrap band read64 (fun (k : V -> R) => k owner) frame rest)
+
+theorem identityGroupsSafe : LISG :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (wrap band : V -> V -> V)
+    (read64 : V -> V -> (V -> R) -> R)
+    (frame : V) (rest : V -> V -> V -> R) (owner count list : V) (P : R -> Prop)
+    (number : forall (k : V -> R), P (k (lit IdentitySetGroups)) -> P (read64 frame (lit 0x70) k))
+    (first : forall (k : V -> R), P (k count) -> P (read64 frame (lit 0x48) k))
+    (second : forall (k : V -> R), P (k list) -> P (read64 frame (lit 0x50) k))
+    (hit : forall (yes no : R), P yes -> P (eq (lit IdentitySetGroups) (lit IdentitySetGroups) yes no))
+    (Rel : V -> V -> Prop)
+    (branch : forall (x y : V) (yes no : R), (Rel x y -> P yes) -> P no -> P (eq x y yes no))
+    (no : P (ret (wrap (lit IdentityZero) (lit IdentityOne))))
+    (ok : Rel (band count (lit IdentityMask)) (lit IdentityZero) -> Rel owner (lit IdentityZero) -> P (ret (lit IdentityZero))) =>
+  let z := lit IdentityZero;
+  let nr := lit IdentitySetGroups;
+  let denied := ret (wrap z (lit IdentityOne));
+  let empty := eq owner z (ret z) denied;
+  let groups := fun (a : V) => eq (band a (lit IdentityMask)) z empty denied;
+  let choose := fun (n a b : V) => eq n nr (groups a) (rest n a b);
+  let args := fun (n a : V) => read64 frame (lit 0x50) (choose n a);
+  number (fun (n : V) => read64 frame (lit 0x48) (args n))
+    (first (args nr) (second (choose nr count) (hit (groups count) (rest nr count list)
+      (branch (band count (lit IdentityMask)) z empty denied
+        (fun (zero : Rel (band count (lit IdentityMask)) z) =>
+          branch owner z (ret z) denied (ok zero) no) no))))
+
 # identityCall
 def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -67,17 +132,15 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (copy : V -> V -> V -> (V -> R) -> R) (clear : V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (user : V -> V -> V -> (V -> R) -> R)
     (job lookup scan ids : V -> V -> V -> R) (previous : V -> R) (priority : V -> V -> R) (frame : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit IdentityZero;
+  let one := lit IdentityOne;
   let size := lit 0x10;
-  let mask := lit 0xffffffff;
+  let mask := lit IdentityMask;
   let limit := lit 0x7fffffff;
   let done := ret z;
   let invalid := ret (wrap z (lit 0x16));
   let fault := ret (wrap z (lit 0xe));
-  read64 frame (lit 0x70) (fun (nr : V) =>
-  read64 frame (lit 0x48) (fun (a : V) =>
-  read64 frame (lit 0x50) (fun (b : V) =>
+  IdentityGroups V R lit ret eq wrap band read64 imageUid frame (fun (nr a b : V) =>
     let ident := band a mask;
     let who := band b mask;
     let jobs := job nr ident b;
@@ -115,12 +178,11 @@ def PIC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let single := eq ident mask invalid (ask mask mask);
     let pair := ask b mask;
     let triple := read64 frame (lit 0x58) (fun (c : V) => ask b (band c mask));
-    let denied := ret (wrap z one);
     let capability := caps nr a b ret;
     dispatch 0x69 single (dispatch 0x6a single (dispatch 0x71 pair (dispatch 0x72 pair
-    (dispatch 0x74 denied (dispatch 0x75 triple (dispatch 0x77 triple
+    (dispatch 0x75 triple (dispatch 0x77 triple
     (dispatch 0x7a prev (dispatch 0x7b prev (dispatch 0x7d capability
-    (dispatch 0x7e capability rest)))))))))))))
+    (dispatch 0x7e capability rest))))))))))
 
 # identityCall / job
 def JICj (V R : Type1) (lit : W64 -> V) (ret : V -> R)

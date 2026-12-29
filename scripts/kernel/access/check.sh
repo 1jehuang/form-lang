@@ -220,7 +220,7 @@ require_terms GuardContract.form goRdi goRsi goRdx goIp goTarget goCommitted goS
     goIsStored goIsReloaded goRound goAfterRegs goStores goBranchTaken goBranchDest goForward goOutcome \
     goGrant goDeny ghIntake ghExit ghReply ghLaw ghGuarded ghForwarded
 require_terms AccessFutex.form xftScope xftTimeBody xftTime xftCompareBody xftCompare
-require_terms LoanImage.form slabMerge slabFinish sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
+loan_terms=(slabMerge slabFinish sdStopSafe sdSafe sdShutdown adPreserve adDrop alProtocol alFirst alReached alLift \
     lbBefore lbAfter lbObserve lbOverlap lbInside lbBounds lbLayout lbEffect lbPreserve lbFrame lbProtocol \
     liSpine liWordsDone liPublish liFresh liReuse llLayout llLeft llRight ltOutput liBoot \
     lcRead lcBlankRead lcTake lcBlocked lcDrop lxFarLeft lxFarRight lxTakeSpine lxDropSpine lxDispatch \
@@ -228,7 +228,11 @@ require_terms LoanImage.form slabMerge slabFinish sdStopSafe sdSafe sdShutdown a
     lfRun lfPrefix lfHigh lpObserve lpSingle lpSafe lpClear lpGrant lgWrite lgFrame lgStep lgCount lgCarrier \
     luAny luElse luClear luCount luRecord luClose luRow sgGuarded lyFrame \
     lzObserved lzLeft lzRight wcUse lzTicks lzWindow lyLifetime lyEvery lySystem \
-    erSelected kaStart kaSim kaRun kaRx lhSplice lhCut lhSystem lyAdmit admittedLoans
+    erSelected kaStart kaSim kaRun kaRx lhSplice lhCut lhSystem lyAdmit admittedLoans)
+# As for the installed kernel, retain the complete declaration closure
+# of the linked claim and every independently required intermediate term.
+awk -v root=loans -v required="${loan_terms[*]}" -f "$here/Cut.awk" > CheckedLoans.form
+require_terms CheckedLoans.form "${loan_terms[@]}"
 require_terms AccessClients.form xGrant xGrants xcSlice xrTake xtCheck xtLoad xtSafe xuSafe xConsume xClients
 require_terms AccessImage.form imWhole0 ahShape alFloor alTop amMask axExact ayMask azFirstPass azSecondReject \
     auSweep abBad abEmpty abSound abComplete adSpan xGrant xGrants atTape adLive ajLive awSlotExact akEffects \
@@ -346,10 +350,10 @@ require_terms Wash.form "${wash_terms[@]}"
 spring_terms=(szErased xqErase xqBranch xqFormula xqMatch xqInitial xqResult wsShow zoClear wsReadback jn6006 jn834 jnAlloc jnTake jnWhole xqSupply installedSpring)
 awk -v root=spring -v required="${spring_terms[*]}" -f "$here/Cut.awk" > Spring.form
 require_terms Spring.form "${spring_terms[@]}"
-bend_terms=(xrCode xlCode xcCode bhFit102002 bhFit102086 beView installedBend)
+bend_terms=(xrCode xlCode xcCode bhFit102211 bhFit102295 beView installedBend)
 awk -v root=bend -v required="${bend_terms[*]}" -f "$here/Cut.awk" > Bend.form
 require_terms Bend.form "${bend_terms[@]}"
-brook_terms=(xhCode xtCode bhFit102203 bhFit102242 bhFit102272 bhFit102276 bgView installedBrook)
+brook_terms=(xhCode xtCode bhFit102412 bhFit102451 bhFit102481 bhFit102485 bgView installedBrook)
 awk -v root=brook -v required="${brook_terms[*]}" -f "$here/Cut.awk" > Brook.form
 require_terms Brook.form "${brook_terms[@]}"
 bay_terms=(bcFrame bcChain bcFull bhDebit bhCheck bhTriple bhFetch bhWrite bhSend bhGrow bhReject bhReuse bhFall bhStart bhAnswer bhFront bhTail bhLaw bySupply
@@ -360,7 +364,7 @@ wave_terms=(szDevice bhRooms wvCase wvEnough wvAdmit wvReal wvLo wvRoom wvPool w
 awk -v root=wave -v required="${wave_terms[*]}" -f "$here/Cut.awk" > Wave.form
 require_terms Wave.form "${wave_terms[@]}"
 receipts=()
-for id in 0 402 5254 5688 6154 101916 101916Tail; do
+for id in 0 402 5254 5688 6154 102125 102125Tail; do
     block=${id%Tail}
     awk -v root=receipt -v id="$id" -v required="imBlock$block djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
     require_terms "Receipt$id.form" "imBlock$block" "djPort$id"

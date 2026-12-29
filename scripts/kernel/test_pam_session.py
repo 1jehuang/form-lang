@@ -1,4 +1,4 @@
-"""Arch PAM on Form KVM: fixed-identity PTY session and stock login limitation."""
+"""Arch PAM on Form KVM: fixed-identity PTY sessions and stock login."""
 import os
 from pathlib import Path
 import re
@@ -48,7 +48,7 @@ if [[ $1 != uid && $1 != gid ]]; then
     printf '%s\n' "$password" >&4
 fi
 unset password
-if [[ $1 == session || $1 == close ]]; then
+if [[ $1 == session || $1 == close || $1 == stock ]]; then
     expect $'\r\nauth\r\naccount\r\nopen_session\r\nREADY> ' 13
     printf '%s\n' 'shopt -q login_shell && /usr/bin/id && /usr/bin/tty && pwd && logout' >&4
 fi
@@ -59,6 +59,12 @@ IFS= read -r -t 15 -N 1024 tail <&3 || rc=$?
 exec 3<&- 4>&-
 status=0
 wait "$pid" || status=$?
+if [[ $1 == stock ]]; then
+    # The login parent no longer has a writable terminal on close. Require
+    # both callbacks in order, not just the shell status or a printed prompt.
+    mapfile -t events < /run/lifecycle
+    [[ ${#events[@]} == 2 && ${events[0]} == open_session && ${events[1]} == close_session ]] || exit 15
+fi
 printf '%s%s' "$transcript" "$tail"
 exit "$status"
 '''
@@ -124,7 +130,8 @@ EXPECTED = {
     'denied': ACCOUNT + b'refused open (14)\r\n',
     'close': SESSION + b'refused close (14)\r\n',
     'session': SESSION,
-    'stock': ACCOUNT + b'login: \r\nSession setup problem, abort.\r\n',
+    # Stock login runs in the separate guest already fixed at UID/GID 0.
+    'stock': SESSION.removesuffix(b'close_session\r\n').replace(b'1000(fixture)', b'0(fixture)'),
 }
 
 
@@ -144,6 +151,11 @@ def run_guest(root, case, password, digest):
     (etc / 'shadow').write_text(f'fixture:{digest}:1:0:99999:7::{expire}:\n')
     (etc / 'shadow').chmod(0o600)
     stack = PAM
+    if stock:
+        # Separate PAM_TYPE-only observer in the private guest. Neither
+        # credentials nor the host's PAM policy are passed to this helper.
+        (root / 'observe-session').write_text('echo "$PAM_TYPE" >> /run/lifecycle\n')
+        stack += 'session required pam_exec.so quiet /usr/bin/bash /observe-session\n'
     if case == 'denied':
         stack = stack.replace('session required', 'session requisite pam_deny.so\nsession required')
     if case == 'close':
@@ -155,6 +167,8 @@ def run_guest(root, case, password, digest):
     image = root.parent / 'root.cpio'
     archive(root, image, omit=root / ('session' if stock else 'usr/bin/login'))
     service.unlink()
+    if stock:
+        (root / 'observe-session').unlink()
     if case == 'close':
         (root / 'only-open').unlink()
     mode = ['--root', '--trace'] if stock else []
@@ -164,17 +178,20 @@ def run_guest(root, case, password, digest):
                             env=ENV, input=password, capture_output=True, timeout=40)
     image.unlink()
     output = result.stdout
-    status = 0 if case == 'session' else 1
+    status = 0 if case in ('session', 'stock') else 1
     ending = f'\nForm Kernel: exit {status:#x} \n'.encode()
     if stock:
-        # --trace interleaves syscall arguments and results with the one
-        # transcript write. Pin the precise limitation, not just any refusal.
-        denied = rb'sys 0x74 0x0 0x0 0x[0-9a-f]+ =0xffffffffffffffff '
-        size = hex(len(EXPECTED[case])).encode()
-        transcript = b' ' + size + b' ' + EXPECTED[case] + b'=' + size + b' '
+        # Require both the actual empty-list no-op and the entire transcript,
+        # including PAM open and close around a verified login shell.
+        cleared = rb'sys 0x74 0x0 0x0 0x[0-9a-f]+ =0x0 '
+        # Bash may split its final printf at line boundaries. Inner writes
+        # into the PTY have trace records too, but no console bytes.
+        writes = re.findall(rb'sys 0x1 0x1 0x[0-9a-f]+ (0x[0-9a-f]+) (.*?)=(0x[0-9a-f]+) ',
+                            output, re.DOTALL)
         match = (output.startswith(BANNER) and output.endswith(ending)
-                 and output.count(b'sys 0x74 ') == 1 and re.search(denied, output)
-                 and transcript in output and b'open_session' not in output)
+                 and output.count(b'sys 0x74 ') == 1 and re.search(cleared, output)
+                 and all(n == rc == hex(len(data)).encode() for n, data, rc in writes if data)
+                 and b''.join(data for _, data, _ in writes) == EXPECTED[case])
     else:
         match = output == BANNER + EXPECTED[case] + ending
     # Never include a potentially echoed secret in diagnostics.
@@ -197,7 +214,7 @@ def main():
             run_guest(root, case, password, digest)
     print('KVM: UID/GID mismatch, lock, expiry, session denial and failed close rejected')
     print('KVM: fixed UID/GID 1000 PAM session, login shell, id, tty, logout and close passed')
-    print('KVM: stock /usr/bin/login still blocked before session: setgroups(0, NULL) = -EPERM')
+    print('KVM: stock /usr/bin/login, fixed guest UID/GID 0, empty setgroups and PAM session passed')
 
 
 if __name__ == '__main__':

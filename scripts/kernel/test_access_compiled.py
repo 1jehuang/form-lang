@@ -6266,11 +6266,12 @@ theorem lcHere (y z : Nat) (m u : SpMap) (k : SpMap -> SpMap -> Prop)
             ('QuayBlocks', 'qaFirst', 'qzZone', '(alLit : W64 -> Nat) (qzBetween : Nat -> Nat -> Nat -> Bit) '
              '(leb : Nat -> Nat -> Bit) (orB : Bit -> Bit -> Bit)',
              'orB (leb pc (alLit 0x34d)) (orB (qzBetween (alLit 0x3dd) (alLit 0x3e0) pc) '
-             '(orB (qzBetween (alLit 0x15f6) (alLit 0x1f9b) pc) (qzBetween (alLit 0x18d98) (alLit 0x18fa6) pc)))',
+             '(orB (qzBetween (alLit 0x15f6) (alLit 0x1f9b) pc) (qzBetween (alLit 0x18e69) (alLit 0x19077) pc)))',
              [(hex(edge), hex(edge + delta)) for edge, delta in (
-                 (0x34d, -1), (0x3dd, 1), (0x3e0, -1), (0x15f6, 1), (0x1f9b, -1), (0x18d98, 1), (0x18fa6, -1))] + [
-                 ('0x15f6', '0x15c9'), ('0x1f9b', '0x1f6e'), ('0x18d98', '0x18d4e'), ('0x18fa6', '0x18f5c'),
-                 ('0x18d98', '0x18d7b'), ('0x18fa6', '0x18f89')]),
+                 (0x34d, -1), (0x3dd, 1), (0x3e0, -1), (0x15f6, 1), (0x1f9b, -1), (0x18e69, 1), (0x19077, -1))] + [
+                 ('0x15f6', '0x15c9'), ('0x1f9b', '0x1f6e'), ('0x18e69', '0x18d4e'), ('0x19077', '0x18f5c'),
+                 ('0x18e69', '0x18d7b'), ('0x19077', '0x18f89'),
+                 ('0x18e69', '0x18d98'), ('0x19077', '0x18fa6')]),
         ):
             for old, new in changes:
                 with self.subTest(proof=proof, owner=owner, site=old):
@@ -6422,10 +6423,10 @@ theorem ybOff (h t f : Nat) : Eq Nat (bcOff h t f) (pick Nat (phNe h zero) zero
             with self.subTest(distance=distance):
                 self.pair('OvenPage', 'oxPage', 'theorem owFetch',
                           '(alBits 0x281000)', f'(alBits {distance})', reject='owFetch')
-        for old in ('0x976', '0x7ed', '0x92d', '0x7a4', '0x71c', '0x4e2'):
+        for old in ('0x976', '0x7ed', '0x92d', '0x7a4', '0x71c', '0x4e2', '0x462'):
             with self.subTest(old=old):
                 self.pair('OvenReach', 'oxReach', 'theorem oxReach',
-                          '(alBits 0x462)', f'(alBits {old})')
+                          '(alBits 0x26)', f'(alBits {old})')
 
     def test_brook_seam(self):
         # A lookup beginning on the next slab must resolve to the immediate
@@ -6445,56 +6446,59 @@ theorem seamTarget (i : SeImage) (s t : SeSite) (x : SeImage) (k a b : Nat)
 
     def test_brook_edges(self):
         # Observe the displacement byte directly, not by normalizing a linked image.
+        # For the two calls back to low text, record the second displacement
+        # byte and the stale low pairs alongside the single-byte controls.
+        calls = {102480: ('ib5a', (('ib62', 'ib5e'), ('iba1', 'ib5f'))),
+                 102484: ('ibb9', (('ib29', 'ibbd'),))}
         for slab, prefix, sites in (
-            ('Page', 'xr', [(101966, '4d'), (101974, '2b'), (101982, '09')]),
-            ('Link', 'xl', [(101998, '17'), (102001, '56'), (102009, '09')]),
-            ('Check', 'xc', [(102035, '04'), (102039, '26'), (102043, '0f'), (102051, 'e9'),
-                             (102055, 'd2'), (102059, 'c1'), (102071, '8c'), (102081, '64'),
-                             (102085, '69'), (102090, '3f')]),
+            ('Page', 'xr', [(102175, '4d'), (102183, '2b'), (102191, '09')]),
+            ('Link', 'xl', [(102207, '17'), (102210, '56'), (102218, '09')]),
+            ('Check', 'xc', [(102244, '04'), (102248, '26'), (102252, '0f'), (102260, 'e9'),
+                             (102264, 'd2'), (102268, 'c1'), (102280, '8c'), (102290, '64'),
+                             (102294, '69'), (102299, '3f')]),
             # Check call, reject PC, fallback, cycle, link call and bad link.
-            ('Take', 'xh', [(102202, '19'), (102207, '20'), (102211, 'fd'), (102221, '7f'),
-                            (102228, 'c8'), (102241, '17'), (102246, '7f')]),
+            ('Take', 'xh', [(102411, '19'), (102416, '20'), (102420, 'fd'), (102430, '7f'),
+                            (102437, 'c8'), (102450, '17'), (102455, '7f')]),
             # Commit, exhausted cursor, zero and low allocator calls.
-            ('Tail', 'xt', [(102253, '40'), (102257, '49'), (102271, '62'), (102275, '29')]),
+            ('Tail', 'xt', [(102462, '40'), (102466, '49'), (102480, '74'), (102484, '3b')]),
         ):
             for site, byte in sites:
                 with self.subTest(site=site):
                     owner = f'{prefix}Op{site}'
                     proof = f'ybEdge{site}'
                     value = f'(gfTail (seBytes {owner}))'
-                    if site in (102035, 102039, 102043, 102051, 102055, 102059, 102071,
-                                102207, 102211, 102228):  # two-byte near Jcc opcode
+                    if site in (102244, 102248, 102252, 102260, 102264, 102268, 102280,
+                                102416, 102420, 102437):  # two-byte near Jcc opcode
                         value = f'(gfTail {value})'
-                    prior = '(fun (a b : Nat) => eq_refl ib62) iba1 ib5f' if site == 102271 else f'eq_refl ib{byte}'
+                    prior = f'eq_refl ib{byte}'
+                    mutations = [('ib' + byte, 'ib02')]
+                    if site in calls:
+                        high, stale = calls[site]
+                        # Retain mutation-only constants in the positive slice.
+                        saved = 'nil'
+                        for lo, hi in stale:
+                            saved = f'(cons {lo} (cons {hi} {saved}))'
+                        prior = f'(fun (old : NList) => {prior}) {saved}'
+                        encoded = (f'se_C ib30 ib{byte} {high} ibf9 ibff so_C me_c '
+                                   '(refl SoOp so_C) (refl MeTag me_c)')
+                        mutations = [(encoded, f'seRaw me_c (cons ibe8 (cons {lo} (cons {hi} '
+                                               '(cons ibf9 (cons ibff nil)))))')
+                                     for lo, hi in (('ib02', high), *stale)]
                     (self.work / 'YbEdge.form').write_text(
                         f'import Brook{slab}Text\nimport GlobalFetch\n\n'
                         f'theorem {proof} : Eq Nat (gfHead {value}) ib{byte} := {prior}\n')
-                    if site in (102271, 102275):
-                        high = 'ib5e' if site == 102271 else 'ibbd'
-                        self.pair('YbEdge', proof, owner,
-                                  f'se_C ib30 ib{byte} {high} ibf9 ibff so_C me_c '
-                                  '(refl SoOp so_C) (refl MeTag me_c)',
-                                  f'seRaw me_c (cons ibe8 (cons ib02 (cons {high} '
-                                  '(cons ibf9 (cons ibff nil)))))')
-                        if site == 102271:
-                            self.pair('YbEdge', proof, owner,
-                                      'se_C ib30 ib62 ib5e ibf9 ibff so_C me_c '
-                                      '(refl SoOp so_C) (refl MeTag me_c)',
-                                      'seRaw me_c (cons ibe8 (cons iba1 (cons ib5f '
-                                      '(cons ibf9 (cons ibff nil)))))')
-                    else:
-                        self.pair('YbEdge', proof, owner, 'ib' + byte, 'ib02')
+                    self.pair('YbEdge', proof, owner, *mutations[0], more=mutations[1:])
 
     def test_brook_fields(self):
         for slab, prefix, site, old, new in (
-            ('Check', 'xc', 102021, 'ib08', 'ib10'),  # head
-            ('Check', 'xc', 102024, 'ib10', 'ib08'),  # cursor
-            ('Check', 'xc', 102027, 'ib18', 'ib10'),  # limit
-            ('Check', 'xc', 102030, 'ib20', 'ib18'),  # free
-            ('Take', 'xh', 102196, 'ib30', 'ib20'),  # frame
-            ('Take', 'xh', 102249, 'ib08', 'ib10'),  # publish next
-            ('Tail', 'xt', 102252, 'ib20', 'ib18'),  # debit free
-            ('Tail', 'xt', 102268, 'ib10', 'ib08'),  # advance cursor
+            ('Check', 'xc', 102230, 'ib08', 'ib10'),  # head
+            ('Check', 'xc', 102233, 'ib10', 'ib08'),  # cursor
+            ('Check', 'xc', 102236, 'ib18', 'ib10'),  # limit
+            ('Check', 'xc', 102239, 'ib20', 'ib18'),  # free
+            ('Take', 'xh', 102405, 'ib30', 'ib20'),  # frame
+            ('Take', 'xh', 102458, 'ib08', 'ib10'),  # publish next
+            ('Tail', 'xt', 102461, 'ib20', 'ib18'),  # debit free
+            ('Tail', 'xt', 102477, 'ib10', 'ib08'),  # advance cursor
         ):
             with self.subTest(site=site):
                 self.pair('Brook' + slab + 'Sites', f'{prefix}Field{site}',
@@ -6840,26 +6844,14 @@ theorem xfWord (u v : SpMap) : Eq SpMap (fsWord u v) (upd u ib05 (srLoad v (u ib
             ('RefillText', 'rfOp7957', 'e8 84 e1 ff ff', 'ib84', 'ib61'),
             ('RightsText', 'ruOp7985', '0f 85 52 01 00 00', 'ib52', 'ib00'),
             ('RightsText', 'ruOp7990', 'e9 8f fe ff ff', 'ib8f', 'ib00'),
-            # pgFill at 0x106987 targets pgTakeUser at 0x16a72e. Reject
+            # pgFill at 0x106987 targets pgTakeUser at 0x16ab1c. Reject
             # the prior links, older allocators and the low-only call.
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ib22 ib3d ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ib6e ib3b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ib99 ib3b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ibe5 ib39 ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ibcc ib1d ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ib95 ib37 ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ib91 ib1b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ib7c ib1b ib06 ib00'),
-            ('DeckFillText', 'rdfOp6233', 'e8 a2 3d 06 00',
-             'iba2 ib3d ib06 ib00', 'ib15 ibfc ibff ibff'),
+            *(('DeckFillText', 'rdfOp6233', 'e8 90 41 06 00', 'ib90 ib41 ib06 ib00', stale)
+              for stale in ('iba2 ib3d ib06 ib00', 'ib22 ib3d ib06 ib00',
+                            'ib6e ib3b ib06 ib00', 'ib99 ib3b ib06 ib00',
+                            'ibe5 ib39 ib06 ib00', 'ibcc ib1d ib06 ib00',
+                            'ib95 ib37 ib06 ib00', 'ib91 ib1b ib06 ib00',
+                            'ib7c ib1b ib06 ib00', 'ib15 ibfc ibff ibff')),
         ):
             with self.subTest(owner=owner, mutation=new):
                 expected = 'nil'
@@ -6911,17 +6903,17 @@ theorem tcEdge : Eq NList (seBytes {owner}) {expected} :=
         # a type error rather than exhaustion normalizing the symbolic CALL.
         (self.work / 'TcTarget.form').write_text('''import DeckFillText
 
-def tcRead : NList := cons ibe8 (cons iba2 (cons ib3d (cons ib06 (cons ib00 nil))))
+def tcRead : NList := cons ibe8 (cons ib90 (cons ib41 (cons ib06 (cons ib00 nil))))
 theorem tcMeasure : Eq NList (seBytes rdfOp6233) tcRead := refl NList tcRead
 theorem tcLink (xs : NList) (e : Eq NList tcRead xs) : Eq NList (seBytes rdfOp6233) xs :=
   e (fun (ys : NList) => Eq NList (seBytes rdfOp6233) ys) tcMeasure
 
-def tcExpected : NList := cons ibe8 (cons iba2 (cons ib3d (cons ib06 (cons ib00 nil))))
+def tcExpected : NList := cons ibe8 (cons ib90 (cons ib41 (cons ib06 (cons ib00 nil))))
 theorem tcTarget : Eq NList (seBytes rdfOp6233) tcExpected :=
-  (fun (prior : Nat) => tcLink tcExpected (refl NList tcExpected)) ib37
+  (fun (a b : Nat) => tcLink tcExpected (refl NList tcExpected)) ib37 ib3d
 ''')
         self.pair('TcTarget', 'tcTarget', 'tcExpected',
-                  'ib3d', 'ib37')
+                  'ib41', 'ib37', more=(('ib41', 'ib3d'),))
 
     def test_trail_state(self):
         for module, proof, owner, old, new in (
@@ -7143,11 +7135,33 @@ theorem lcSource (lit : W64 -> Av) (ret : Av -> Ar)
                 self.pair('WindowSites', f'esSmall{site}', f'ewOp{site}', old, new)
 
     def test_window_volume_sync_call(self):
-        # Site 966 heads ewPre862. Use its actual encoder application, not
-        # a reconstruction of the generated BoundUnit862 or its adapters.
-        source = (self.work / 'Window862.form').read_text()
-        [(slot, operands)] = re.findall(r'(?m)^def ewPre862 : SeImage :=\s*\(sePush \(ioCc '
-                            r'\(se_C (\w+) ([^()\n]+)\)\)', source)
+        # kExit calls volumeSync at site 966, the head of ewPre862.
+        self.check_prefix_call('Window862', 'ewPre862', 0, 'ib18 ib88 ib03 ib00',
+                               ('ib2d ib87', 'ibf9 ib86'))
+
+    def test_window_finish_call(self):
+        # Later in the same kExit prefix, site 985 calls kFinish.
+        self.check_prefix_call('Window862', 'ewPre862', 985 - 966, 'ibe9 ib00 ib02 ib00',
+                               ('ib30 ib00',))
+
+    def test_brook_fs_node_call(self):
+        # fsProgram calls fsNode at site 102159, just after the argument load.
+        self.check_prefix_call('BrookPageCut', 'xrPre102125', 102159 - 102158, 'ib39 ibf6 ibf9 ibff',
+                               ('ib27 ibfa',))
+
+    def check_prefix_call(self, module, prefix, offset, expected, stale):
+        # Read the actual prefix encoder, not a reconstruction of its BoundUnit.
+        source = (self.work / f'{module}.form').read_text()
+        [body] = re.findall(rf'(?ms)^def {prefix} : SeImage :=\s*(.*?)\s+seEnd\)+$', source)
+        start, *sites = body.split('(sePush ')
+        self.assertEqual(start, '')
+        [(slot, operands)] = re.findall(r'^\(ioCc \(se_C (\w+) ([^()\n]+)\)\)$', sites[offset].strip())
+        a, b, c, d = expected.split()
+        saved = 'nil'
+        for pair in stale:
+            lo, hi = pair.split()
+            self.assertNotEqual(lo, a)
+            saved = f'(cons {lo} (cons {hi} {saved}))'
         args = ' '.join(f'(earlyRel (fun (a b c d : Nat) => {v}))' for v in 'abcd')
         (self.work / 'EarlyCall.form').write_text(f'''import SystemEncoding
 
@@ -7155,20 +7169,22 @@ def earlyRel (k : Nat -> Nat -> Nat -> Nat -> Nat) : Nat := k {operands}
 def earlyLow : Nat := earlyRel (fun (a b c d : Nat) => a)
 def earlyCall : SeSite := se_C {slot} {args} so_C me_c (refl SoOp so_C) (refl MeTag me_c)
 
-def earlyBytes : NList := cons ibe8 (cons ib2d (cons ib87 (cons ib03 (cons ib00 nil))))
+def earlyBytes : NList := cons ibe8 (cons {a} (cons {b} (cons {c} (cons {d} nil))))
 
 # Check the low byte first: comparing different symbolic addresses directly
 # can exhaust the checker instead of rejecting the displaced operand.
-# Keep both old byte constants in the slice for the denial below.
-theorem earlyOperand : Eq Nat earlyLow ib2d :=
-  (fun (prior : NList) => refl Nat ib2d) (cons ibf9 (cons ib86 nil))
+# Keep prior byte pairs in the slice for the denials below.
+theorem earlyOperand : Eq Nat earlyLow {a} :=
+  (fun (prior : NList) => refl Nat {a}) {saved}
 
 theorem earlyLink (ip : Nat) (m : SpMap) :
     Eq SxSite (sePlace ip m earlyCall)
-      (sxOrd so_C (m (encRel32 ip ib2d ib87 ib03 ib00)) ib20 earlyBytes) :=
-  (fun (low : Eq Nat earlyLow ib2d) => refl SxSite (sePlace ip m earlyCall)) earlyOperand
+      (sxOrd so_C (m (encRel32 ip {expected})) ib20 earlyBytes) :=
+  (fun (low : Eq Nat earlyLow {a}) => refl SxSite (sePlace ip m earlyCall)) earlyOperand
 ''')
-        self.pair('EarlyCall', 'earlyLink', 'earlyRel', 'ib2d ib87', 'ibf9 ib86', reject='earlyOperand')
+        current = f'{a} {b}'
+        self.pair('EarlyCall', 'earlyLink', 'earlyRel', current, stale[0],
+                  more=[(current, pair) for pair in stale[1:]], reject='earlyOperand')
 
     def test_window_edges(self):
         self.pair('WindowBranches', 'ewbJmpRead', 'ewOp8079', 'ib22', 'ib23')

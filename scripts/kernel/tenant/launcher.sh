@@ -482,7 +482,7 @@ prove ModelCalmApart kzOneState kzNoServe kzWrongBase kzClosed kzSwapped kzWindo
 
 # The independently pinned manifest, not the file being compiled, supplies
 # the profile digest. Module order is identical for compilation and link.
-contract=970b681d0da2cbb64ed8efd6a24484750f84bbfe1a1ef6f26d49f2b9436f2700
+contract=a11229daac711a33cc2d294931f4b00b264c45b17660c31cbfeccb0eb00f50ef
 profile=$(awk '$2=="src/BanksProfile.form" {print $1}' snapshot.sha256)
 mapfile -t modules < <(awk '$1=="module" {print $2}' src/BanksProfile.form)
 [[ $profile =~ ^[0-9a-f]{64}$ && ${#modules[@]} == 48 ]] || fail 'bad profile'

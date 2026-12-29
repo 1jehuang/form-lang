@@ -77,7 +77,7 @@ class AccessImage(unittest.TestCase):
             self.assertIn('capability arithmetic, scoped tickets', result.stdout)
             self.assertIn('RAM fetch histories and live userOk byte protection', result.stdout)
             self.assertIn('installedOS applied at the same slabs', result.stdout)
-            self.assertIn('joinedOS applied at 38 launcher slabs and 268 guest slabs', result.stdout)
+            self.assertIn('joinedOS applied at 38 launcher slabs and 270 guest slabs', result.stdout)
             self.assertIn('mappedOS applied to the same launcher and guest; physical issue and tariff '
                           'histories through first refusal', result.stdout)
             self.assertIn('nexusOS applied to the same pair; interleaved owner traces, switch-byte prices, '
@@ -734,7 +734,7 @@ class AccessImage(unittest.TestCase):
         # Quantify over actual exports in dependency order, so Form checks this
         # use of the application rule without loading 600+ units at once. A
         # symbol gets one parameter even if used in multiple argument trees.
-        # The largest checks substitute all 268 slabs and receipts: splitting
+        # The largest checks substitute all 270 slabs and receipts: splitting
         # inside those calls would miss the cross-slab argument order.
         positions = {}
         params = []
@@ -1378,7 +1378,7 @@ class AccessImage(unittest.TestCase):
                 f'"@slabMerge u0 u{j} sites0 octets0 sites{j} octets{j} m{j} m0)", body)')
         for old, new, failure in (
                 ('theorem admittedAccess', 'theorem unrelated', 'missing access proof admittedAccess'),
-                ('theorem admittedLoans', 'theorem unrelated', 'missing access proof admittedLoans'),
+                ('theorem admittedLoans', 'theorem unrelated', 'kernel application: missing admittedLoans'),
                 ('i=(image?2:1);i<=count;i++) printf " m%s",start[i]', 'i=(image?2:1);i<=count;i++) printf " m%s",start[!loans && i<=2 ? 3-i : i]',
                  'declaration admittedAccess failed type checking'),
                 ('body=substr(line,3)', swap, 'declaration admittedLoans failed type checking')):

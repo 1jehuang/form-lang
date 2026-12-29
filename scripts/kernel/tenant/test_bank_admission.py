@@ -1061,12 +1061,13 @@ class Admission(unittest.TestCase):
         # Each saved link in the launcher's plan must be the linked guest's.
         # Retain the former scheduler frame and stack limits as controls.
         for old, new in [('0x1cbec0', '0x1caec0'), ('0x1cc000', '0x1cb000'),
-                         ('0x1209c8', '0x120909'), ('0x120de2', '0x120d23'),
+                         ('0x120a81', '0x1209c8'), ('0x120e9b', '0x120de2'),
+                         ('0x120a81', '0x120909'), ('0x120e9b', '0x120d23'),
                          ('0x1cbf40', '0x1caf40'),
                          ('0x1cbec0', '0x1c9ec0'), ('0x1cc000', '0x1ca000'),
                          ('0x1cbec0', '0x1c6ec0'),
-                         ('0x1209c8', '0x120780'), ('0x120de2', '0x120b9a'),
-                         ('0x1209c8', '0x12072b'), ('0x120de2', '0x120b45'),
+                         ('0x120a81', '0x120780'), ('0x120e9b', '0x120b9a'),
+                         ('0x120a81', '0x12072b'), ('0x120e9b', '0x120b45'),
                          ('0x1cbf40', '0x1cbf50'), ('0x1cc000', '0x1c7000'), ('0x101780', '0x1004bd'),
                          ('(lit 0x38) (lit 0x1cbec0)', '(lit 0x30) (lit 0x1cbec0)')]:
             with self.subTest(link=old, stale=new):

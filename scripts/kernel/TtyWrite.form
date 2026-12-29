@@ -27,6 +27,10 @@ pos = pos + 1
 size = size - 1
 if size != 0 goto emit
 store64 h used 120
+# Includes echo. A second complete atom wakes an undrained master too.
+c = load64 h 240
+c = c + 1
+store64 h c 240
 return 1
 full:
 return 0
@@ -100,6 +104,10 @@ if canon == 0 goto publish
 if mark == 0 goto done
 publish:
 store64 h used 144
+# Uncommitted canonical input never wakes the slave.
+x = load64 h 224
+x = x + 1
+store64 h x 224
 done:
 return 1
 full:
@@ -220,8 +228,8 @@ x = load8 h 90
 if x == c goto stop
 x = load8 h 89
 if x != c goto signals
-store64 h 0 152
-return 1
+sig = 0
+goto resume
 stop:
 store64 h 1 152
 return 1
@@ -241,11 +249,18 @@ raiseIt:
 x = call ptyEcho h c 2
 if x == 0 goto blocked
 x = y & 128
-if x != 0 goto signalEcho
+if x != 0 goto resume
 store64 h 0 136
 store64 h 0 144
-signalEcho:
+resume:
+x = load64 h 152
+if x == 0 goto notify
 store64 h 0 152
+x = load64 h 232
+x = x + 1
+store64 h x 232
+notify:
+if sig == 0 goto ignored
 call ptyRaise h sig
 return 1
 map:
@@ -344,7 +359,18 @@ result:
 if x == 0 goto block
 i = i + 1
 if i < n goto next
+# Only positive writes reach finish. Delivery to the line discipline
+# wakes this writer. ptyReady still filters a full or stopped queue.
 finish:
+if master == 0 goto slaveWake
+x = load64 h 248
+x = x + 1
+store64 h x 248
+return i
+slaveWake:
+x = load64 h 232
+x = x + 1
+store64 h x 232
 return i
 block:
 if i != 0 goto finish

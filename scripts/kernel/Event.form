@@ -209,6 +209,8 @@ goto save
 # Serialized read events have their own generation, not the pipe layout.
 # Only proc mount tables can signal a transition.
 view:
+if kind == 20 goto masterArm
+if kind == 21 goto slaveArm
 if kind == 14 goto notice
 if kind != 22 goto invalid
 gen = call procEvent d 2
@@ -222,8 +224,19 @@ gen = gen -% 1
 store64 w gen 32
 store64 w 0 40
 goto save
+# PTY +32/+40 are the pair number and ring pointer, not generations.
+# Rebase to the master (+240/+248) or slave (+224/+232) wake pair.
+masterArm:
+q = load64 d 8
+q = q + 208
+goto armPair
+slaveArm:
+q = load64 d 8
+q = q + 192
+goto armPair
 edge:
 q = load64 d 8
+armPair:
 gen = load64 q 32
 gen = gen -% 1
 store64 w gen 32
@@ -286,16 +299,23 @@ bits = bits & mask
 if bits == 0 goto next
 r = mask & 0x80000000
 if r == 0 goto deliver
-q = load64 d 24
-if q != 13 goto recordEdge
+r = load64 d 24
+if r != 13 goto recordEdge
 # Masked exit and reap readiness are successive read generations.
 rg = bits
 wg = 0
 goto testRead
 recordEdge:
-if q == 22 goto mountEdge
-if q == 14 goto noticeEdge
+if r == 22 goto mountEdge
+if r == 14 goto noticeEdge
 q = load64 d 8
+if r == 20 goto masterEdge
+if r != 21 goto pairEdge
+q = q + 192
+goto pairEdge
+masterEdge:
+q = q + 208
+pairEdge:
 rg = load64 q 32
 wg = load64 q 40
 goto testRead

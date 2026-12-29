@@ -1,0 +1,177 @@
+import EventFlow
+import LeafLaw
+
+# Read only the registered description and its endpoint's generation pair.
+# The pair's address is relative to a 256-byte aligned header. OR agrees
+# with addition here because the header has no low byte. All other loads
+# (including the PTY number and ring pointer) and unsolicited stores fail.
+def PtyPairImage (R : Type) (bad : HandleObs R) (kind pair rg wg : W64)
+    (x y : W64) (k : W64 -> HandleObs R) : HandleObs R :=
+  let eq := HandleTest R;
+  eq x 0x2000 (eq y EvLit0x18 (k kind) (eq y EvLit0x8 (k 0x4000) bad))
+    (eq x pair (eq y LeafLit0x20 (k rg) (eq y LeafLit0x28 (k wg) bad)) bad)
+
+# ADD and MOD use the same cut. Keep both generation words symbolic,
+# including zero: each is armed with wrapping subtraction by one.
+def PtyArm (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R)
+    (sub : W64 -> W64 -> W64) (put : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
+    (rg wg kind pair : W64) : HandleObs R :=
+  let eq := HandleTest R;
+  let f := wAnd;
+  let deny := fun (x y : W64) (k : W64 -> HandleObs R) => bad;
+  let store := fun (x y z : W64) (next : HandleObs R) => bad;
+  let load := fun (x y : W64) (k : W64 -> HandleObs R) =>
+    eq x 0x3000 (eq y 0x4 (k 0x55) bad) (PtyPairImage R bad kind pair rg wg x y k);
+  JEC2s W64 (HandleObs R) (fun (x : W64) => x) ret eq eq wOr f sub f f wOr f f f
+    deny deny deny deny (fun (x y : W64) (k : W64 -> HandleObs R) => eq x 0x3000 (eq y EvLit0x0 (k 0x80002001) bad) bad)
+    load store store store put deny (fun (x : W64) (k : W64 -> HandleObs R) => bad) deny
+    (fun (x y z : W64) (k : W64 -> HandleObs R) => k LeafLit0x1)
+    (fun (a b c d e g h i : W64) => bad) (fun (a b c d e : W64) => bad)
+    0x3 0x3000 0x2000 kind 0x1000
+
+def PtyArmLaw : Prop := forall (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R)
+    (sub : W64 -> W64 -> W64) (put : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
+    (rg wg : W64) (P : HandleObs R -> Prop) (Goal : Prop),
+  let st := put 0x1000;
+  let arm := PtyArm R bad ret sub put rg wg;
+  P (st LeafLit0x20 (sub rg LeafLit0x1) (st LeafLit0x28 (sub wg LeafLit0x1) (st EvLit0x0 0x2000 (st EvLit0x8 0x3
+    (st EvLit0x10 (wOr 0x80002001 EvLit0x18) (st EvLit0x18 0x55 (ret EvLit0x0))))))) ->
+  (P (arm 0x14 0x40d0) -> P (arm 0x15 0x40c0) -> Goal) -> Goal
+
+theorem PtyArmChecked : PtyArmLaw :=
+  fun (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R)
+    (sub : W64 -> W64 -> W64) (put : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
+    (rg wg : W64) (P : HandleObs R -> Prop) (Goal : Prop) =>
+  let st := put 0x1000;
+  let arm := PtyArm R bad ret sub put rg wg;
+  fun (h : P (st LeafLit0x20 (sub rg LeafLit0x1) (st LeafLit0x28 (sub wg LeafLit0x1) (st EvLit0x0 0x2000 (st EvLit0x8 0x3
+    (st EvLit0x10 (wOr 0x80002001 EvLit0x18) (st EvLit0x18 0x55 (ret EvLit0x0))))))))
+    (join : P (arm 0x14 0x40d0) -> P (arm 0x15 0x40c0) -> Goal) => join h h
+
+# Keep the comparison symbolic, rather than reducing every mask, address
+# and wraparound case by computation. Project a scan step onto its three
+# observables: skip this slot, report the masked level, or report an edge
+# with BOTH current generations. Even the fallback cases remain abstract
+# loads and calls. This rules out observing the ordinary +32/+40 record
+# for a terminal or executing a store while probing a nested watch.
+def PtyEdgePath (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (plus band : V -> V -> V) (load mount : V -> V -> (V -> R) -> R)
+    (w d kind bits : V) (skip : R) (emit : V -> V -> V -> R) : R :=
+  let z := lit EvLit0x0;
+  let compare := fun (rd wr : V) =>
+    let hit := emit rd wr bits;
+    let output := eq (band bits (lit 0x4)) z skip
+      (load w (lit LeafLit0x28) (fun (seen : V) => eq seen wr skip hit));
+    eq (band bits (lit 0x2019)) z output
+      (load w (lit LeafLit0x20) (fun (seen : V) => eq seen rd output hit));
+  let sample := fun (p : V) => load p (lit LeafLit0x20) (fun (rg : V) => load p (lit LeafLit0x28) (compare rg));
+  let paired := load d (lit EvLit0x8) (fun (h : V) =>
+    let master := sample (plus h (lit 0xd0));
+    let slave := sample (plus h (lit 0xc0));
+    eq kind (lit 0x14) master (eq kind (lit 0x15) slave (sample h)));
+  let oneWay := fun (rg : V) => compare rg z;
+  let notice := load d (lit EvLit0x8) (fun (s : V) => load s (lit 0xe0) oneWay);
+  eq kind (lit 0xd) (compare bits z) (eq kind (lit EvLit0x16) (mount d (lit 0x2) oneWay)
+    (eq kind (lit EvLit0xe) notice paired))
+
+def PtyScanShape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat mul band : V -> V -> V)
+    (load : V -> V -> (V -> R) -> R) (ready : V -> (V -> R) -> R)
+    (mount : V -> V -> (V -> R) -> R) (emit : V -> V -> V -> R)
+    (tail : R) (index left base : V) (P : R -> R -> Prop) : Prop :=
+  let z := lit EvLit0x0;
+  let one := lit LeafLit0x1;
+  let w := plus base (mul index (lit 0x30));
+  let skip := eq (sat left one) z (ret z) tail;
+  let watch := fun (visit : V -> V -> R) => load w z (fun (d : V) => eq d z skip
+    (load w (lit EvLit0x10) (fun (mask : V) => eq mask z skip (visit d mask))));
+  let edge := PtyEdgePath V R lit eq plus band load mount w;
+  let direct := watch (fun (d m : V) => ready d (fun (raw : V) =>
+    let b := band raw m;
+    eq b z skip (eq (band m (lit 0x80000000)) z (emit z z b)
+      (load d (lit EvLit0x18) (fun (k : V) => edge d k b skip emit)))));
+  let probe := watch (fun (d m : V) => load d (lit EvLit0x18) (fun (k : V) => eq k (lit EvLit0x8) skip
+    (ready d (fun (raw : V) =>
+      let b := band raw m;
+      eq b z skip (eq (band m (lit 0x80000000)) z (ret one)
+        (edge d k b skip (fun (rg wg bits : V) => ret one)))))));
+  P direct probe
+
+def PtyScanLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R) (mount : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> R) (tail : R) (p out cap index left base : V) (P : R -> R -> Prop),
+  let z := lit EvLit0x0;
+  let w := plus base (mul index (lit 0x30));
+  PtyScanShape V R lit ret eq plus sat mul band load ready mount emit tail index left base P ->
+  P (JESl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 write64 ready mount valid
+    (fun (a b c e f g h i j : V) => tail)
+    (fun (a b c e f g h rg wg slot m bits : V) => emit rg wg bits)
+    p out cap index left base z z z)
+    (JEWl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 write64 ready mount
+    (fun (a b : V) => tail) w left)
+
+theorem PtyScanChecked : PtyScanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R) (mount : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (emit : V -> V -> V -> R) (tail : R) (p out cap index left base : V) (P : R -> R -> Prop)
+    (h : PtyScanShape V R lit ret eq plus sat mul band load ready mount emit tail index left base P) => h
+
+# No edge acknowledgment on a readiness probe or failed copy. On a
+# successful copy acknowledge both generations before disarming ONESHOT.
+# Project away only the parameters of the tail scan, not stores or calls.
+def PtyConsumeShape (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (plus sat wrap band : V -> V -> V)
+    (load mount : V -> V -> (V -> R) -> R) (put store : V -> V -> V -> R -> R)
+    (valid : V -> V -> V -> (V -> R) -> R) (tail : R)
+    (p out cap i left n rg wg w mask bits : V) : R :=
+  let z := lit EvLit0x0;
+  let one := lit LeafLit0x1;
+  let total := plus n one;
+  let progress := store p (lit EvLit0x8) i (eq total cap (ret total) (eq (sat left one) z (ret total) tail));
+  let once := eq (band mask (lit 0x40000000)) z progress (store w (lit EvLit0x10) z progress);
+  let ack := eq (band mask (lit 0x80000000)) z once (store w (lit LeafLit0x20) rg (store w (lit LeafLit0x28) wg once));
+  let after := load w z (fun (d : V) => load d (lit EvLit0x18) (fun (k : V) =>
+    eq k (lit EvLit0x16) (mount d one (fun (ignored : V) => ack)) ack));
+  let copied := put out z bits (load w (lit EvLit0x18) (fun (token : V) => store out (lit 0x4) token after));
+  let fault := eq n z (ret (wrap z (lit EvLit0xe))) (ret n);
+  eq cap z (ret one) (valid out (lit 0xc) one (fun (ok : V) => eq ok z fault copied))
+
+def PtyConsumeLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R) (mount : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (tail : R) (p out cap i left base n rg wg w mask bits : V) (P : R -> Prop),
+  P (PtyConsumeShape V R lit ret eq plus sat wrap band load mount write32 store valid tail
+      p out cap i left n rg wg w mask bits) ->
+  P (JESd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 load write8 write16 write32 store ready mount valid
+    (fun (a b c d e f g h j : V) => tail) deliver p out cap i left base n rg wg w mask bits)
+
+theorem PtyConsumeChecked : PtyConsumeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 load : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (ready : V -> (V -> R) -> R) (mount : V -> V -> (V -> R) -> R)
+    (valid : V -> V -> V -> (V -> R) -> R)
+    (deliver : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (tail : R) (p out cap i left base n rg wg w mask bits : V) (P : R -> Prop)
+    (proof : P (PtyConsumeShape V R lit ret eq plus sat wrap band load mount write32 store valid tail
+      p out cap i left n rg wg w mask bits)) => proof

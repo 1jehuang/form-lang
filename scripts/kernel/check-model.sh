@@ -14,7 +14,7 @@ inputs() (
 verify() {
   local work
   work=$(inputs)
-  [[ ${work%% *} == f4491a2aa1d58575b0902cf8bf750ef350b99b15b6785527e1c8c731a44cd6fb ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
+  [[ ${work%% *} == 430d34489a7ce9571ec58656abeee4fb5694976005c3d76be1092d0738cf7fd4 ]] || { echo 'Form: missing or changed work evidence' >&2; exit 1; }
 }
 verify
 bash "$src/check-recipes.sh"
