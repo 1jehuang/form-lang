@@ -22,15 +22,39 @@
 #include <wayland-server.h>
 #include <xkbcommon/xkbcommon.h>
 
-#define MAX_WIDTH 1280
-#define MAX_HEIGHT 800
+#define MAX_WIDTH 4096
+#define MAX_HEIGHT 2160
 static int fb, keys, vt, width, height, pitch, swap_rb;
-static uint32_t *saved;
+static uint32_t row[MAX_WIDTH];
+static struct saved_row {
+  uint32_t *prefix, fill;
+  int count;
+} *saved;
 static struct termios slave, console;
 static int active;
 static pid_t child;
 static volatile sig_atomic_t interrupted;
 static void stop(int sig) { interrupted = 1; }
+
+/* Exactly [left,right) on one validated scanline. A short transfer may
+ * split a pixel, but may never advance into the next row or its padding. */
+static int transfer(int writing, int y, int left, int right) {
+  uint8_t *p = (uint8_t *)(row + left);
+  size_t bytes = (right - left) * 4;
+  off_t offset = y * pitch + left * 4;
+  while (bytes) {
+    ssize_t n = writing ? pwrite(fb, p, bytes, offset)
+                        : pread(fb, p, bytes, offset);
+    if (n < 0 && errno == EINTR)
+      continue;
+    if (n <= 0)
+      return 0;
+    bytes -= n;
+    offset += n;
+    p += n;
+  }
+  return 1;
+}
 
 /* The outer script(1) may still be relaying VT input to our PTY. Both
  * cursors must be flushed so typing in Foot never executes in that shell. */
@@ -39,9 +63,17 @@ static int restore(void) {
     return 0;
   active = 0;
   int error = 0;
-  for (int y = 0; y < height; y++)
-    if (pwrite(fb, saved + y * width, width * 4, y * pitch) != width * 4)
-      error = 1;
+  if (saved) {
+    for (int y = 0; y < height; y++) {
+      const struct saved_row *s = &saved[y];
+      if (s->count)
+        memcpy(row, s->prefix, s->count * 4);
+      for (int x = s->count; x < width; x++)
+        row[x] = s->fill;
+      if (!transfer(1, y, 0, width))
+        error = 1;
+    }
+  }
   if (tcsetattr(vt, TCSAFLUSH, &console))
     error = 1;
   if (tcsetattr(0, TCSAFLUSH, &slave))
@@ -52,7 +84,8 @@ static int restore(void) {
 static void require(int ok, const char *what) {
   if (ok)
     return;
-  restore();
+  if (restore())
+    fprintf(stderr, "desk: terminal restore failed\n");
   if (child > 0) {
     kill(child, SIGTERM);
     waitpid(child, NULL, 0);
@@ -61,29 +94,42 @@ static void require(int ok, const char *what) {
   exit(1);
 }
 
-static void devices(void) {
-  struct fb_fix_screeninfo f;
-  struct fb_var_screeninfo v;
-  fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
-  require(fb >= 0 && !ioctl(fb, FBIOGET_FSCREENINFO, &f) &&
-              !memcmp(f.id, "FormFB", 7) && f.type == FB_TYPE_PACKED_PIXELS &&
-              f.visual == FB_VISUAL_TRUECOLOR &&
-              !ioctl(fb, FBIOGET_VSCREENINFO, &v) && v.xres >= 640 &&
-              v.xres <= 4096 && v.yres >= 480 && v.yres <= 2160 && !v.xoffset &&
-              !v.yoffset && v.bits_per_pixel == 32 && !v.grayscale &&
+static void geometry(struct fb_fix_screeninfo f, struct fb_var_screeninfo v) {
+  require(!memcmp(f.id, "FormFB", 7) && f.type == FB_TYPE_PACKED_PIXELS &&
+              f.visual == FB_VISUAL_TRUECOLOR && v.xres >= 640 &&
+              v.xres <= MAX_WIDTH && v.yres >= 480 && v.yres <= MAX_HEIGHT &&
+              !v.xoffset && !v.yoffset && v.bits_per_pixel == 32 && !v.grayscale &&
               !v.nonstd && !v.transp.length && !v.red.msb_right &&
               !v.green.msb_right && !v.blue.msb_right && v.red.length == 8 &&
               v.green.length == 8 && v.blue.length == 8 &&
               v.green.offset == 8 &&
               ((v.red.offset == 16 && !v.blue.offset) ||
                (v.blue.offset == 16 && !v.red.offset)) &&
-              f.line_length >= v.xres * 4 && f.line_length <= 16384 &&
+              f.line_length >= v.xres * 4 && f.line_length <= MAX_WIDTH * 4 &&
               f.line_length % 4 == 0 && f.smem_len == f.line_length * v.yres,
           "unsupported framebuffer");
-  width = v.xres < MAX_WIDTH ? (int)v.xres : MAX_WIDTH;
-  height = v.yres < MAX_HEIGHT ? (int)v.yres : MAX_HEIGHT;
+  width = v.xres;
+  height = v.yres;
   pitch = f.line_length;
   swap_rb = !v.red.offset;
+}
+
+/* No EDID size is available. Keep the former 12 pt at 96 dpi (16 px)
+ * minimum and scale the font, not the pixels, above an 1800x1125 desktop. */
+static int font_size(void) {
+  int horizontal = (16 * width + 900) / 1800;
+  int vertical = (16 * height + 562) / 1125;
+  int size = horizontal < vertical ? horizontal : vertical;
+  return size < 16 ? 16 : size;
+}
+
+static void devices(void) {
+  struct fb_fix_screeninfo f = {0};
+  struct fb_var_screeninfo v = {0};
+  fb = open("/dev/fb0", O_RDWR | O_CLOEXEC);
+  require(fb >= 0 && !ioctl(fb, FBIOGET_FSCREENINFO, &f) &&
+              !ioctl(fb, FBIOGET_VSCREENINFO, &v), "framebuffer unavailable");
+  geometry(f, v);
   int version;
   uint32_t bits = 0;
   keys = open("/dev/input/event0", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
@@ -95,15 +141,33 @@ static void devices(void) {
   vt = open("/dev/tty1", O_RDWR | O_CLOEXEC);
   require(vt >= 0 && !tcgetattr(vt, &console) && !tcgetattr(0, &slave),
           "expected interactive console");
-  saved = malloc(width * height * 4);
-  require(saved != NULL, "screen allocation failed");
-  for (int y = 0; y < height; y++)
-    require(pread(fb, saved + y * width, width * 4, y * pitch) == width * 4,
-            "screen read failed");
   struct termios raw = slave;
   cfmakeraw(&raw);
   require(!tcsetattr(0, TCSAFLUSH, &raw), "cannot suspend terminal echo");
   active = 1;
+}
+
+/* EFI normally clears everything around the 640x400 VT. Store each row's
+ * constant suffix once, but never assume black or discard reserved bits.
+ * Snapshot in the parent only. Publish nothing until every row is saved. */
+static void snapshot(void) {
+  struct saved_row *rows = calloc(height, sizeof *rows);
+  require(rows != NULL, "screen allocation failed");
+  for (int y = 0; y < height; y++) {
+    require(transfer(0, y, 0, width), "screen read failed");
+    struct saved_row *s = &rows[y];
+    s->fill = row[width - 1];
+    int n = width - 1;
+    while (n && row[n - 1] == s->fill)
+      n--;
+    if (n) {
+      s->prefix = malloc(n * 4);
+      require(s->prefix != NULL, "screen allocation failed");
+      memcpy(s->prefix, row, n * 4);
+      s->count = n;
+    }
+  }
+  saved = rows;
 }
 
 typedef struct wl_resource Resource;
@@ -238,18 +302,47 @@ static void role(ARGS, unsigned id, Resource *s) {
 static const struct xdg_wm_base_interface wm = {.destroy = destroy,
                                                 .get_xdg_surface = role};
 
-/* Foot renders opaque XRGB/ARGB rows at output scale one. Only write the
- * damaged band, respecting both independent strides and the GOP byte order. */
-static int first = MAX_HEIGHT, last;
+/* At buffer scale one both Wayland damage requests use panel pixels. Union
+ * the spans per row so a cursor and a distant edit don't repaint 20 MB. */
+static struct span { int left, right; } dirty[MAX_HEIGHT];
 static void damage(ARGS, int x, int y, int w, int h) {
-  if (r != surface || y < 0 || y >= height || h <= 0)
+  int64_t right = (int64_t)x + w, bottom = (int64_t)y + h;
+  if (r != surface || w <= 0 || h <= 0 || x >= width || y >= height ||
+      right <= 0 || bottom <= 0)
     return;
-  int end = h > height - y ? height : y + h;
-  if (y < first)
-    first = y;
-  if (end > last)
-    last = end;
+  if (x < 0)
+    x = 0;
+  if (y < 0)
+    y = 0;
+  if (right > width)
+    right = width;
+  for (; y < bottom && y < height; y++) {
+    struct span *d = &dirty[y];
+    if (!d->right || x < d->left)
+      d->left = x;
+    if (right > d->right)
+      d->right = right;
+  }
 }
+
+static void blit(const uint8_t *data, int stride) {
+  require(stride >= width * 4 && stride % 4 == 0, "invalid buffer stride");
+  require(data && (uintptr_t)data % 4 == 0, "unaligned buffer");
+  for (int y = 0; y < height; y++) {
+    struct span d = visible ? dirty[y] : (struct span){0, width};
+    if (!d.right)
+      continue;
+    const uint32_t *src = (const uint32_t *)(data + (size_t)y * stride);
+    for (int x = d.left; x < d.right; x++) {
+      uint32_t pixel = src[x] & 0xffffff;
+      row[x] = swap_rb ? ((pixel & 255) << 16 | (pixel & 0xff00) | pixel >> 16)
+                       : pixel;
+    }
+    require(transfer(1, y, d.left, d.right), "screen write failed");
+  }
+  memset(dirty, 0, sizeof dirty);
+}
+
 static void paint(void) {
   struct wl_shm_buffer *b = wl_shm_buffer_get(buffer);
   require(b && ready && wl_shm_buffer_get_width(b) == width &&
@@ -257,29 +350,9 @@ static void paint(void) {
               (wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_ARGB8888 ||
                wl_shm_buffer_get_format(b) == WL_SHM_FORMAT_XRGB8888),
           "unsupported Foot buffer");
-  int stride = wl_shm_buffer_get_stride(b);
-  require(stride >= width * 4 && stride % 4 == 0, "invalid buffer stride");
-  if (!visible || first >= last) {
-    first = 0;
-    last = height;
-  }
   wl_shm_buffer_begin_access(b);
-  const uint8_t *data = wl_shm_buffer_get_data(b);
-  require(data && (uintptr_t)data % 4 == 0, "unaligned buffer");
-  for (int y = first; y < last; y++) {
-    const uint32_t *src = (const uint32_t *)(data + (size_t)y * stride);
-    uint32_t row[MAX_WIDTH];
-    for (int x = 0; x < width; x++) {
-      uint32_t pixel = src[x] & 0xffffff;
-      row[x] = swap_rb ? ((pixel & 255) << 16 | (pixel & 0xff00) | pixel >> 16)
-                       : pixel;
-    }
-    require(pwrite(fb, row, width * 4, y * pitch) == width * 4,
-            "screen write failed");
-  }
+  blit(wl_shm_buffer_get_data(b), wl_shm_buffer_get_stride(b));
   wl_shm_buffer_end_access(b);
-  first = MAX_HEIGHT;
-  last = 0;
   if (!visible) {
     visible = 1;
     focus();
@@ -404,8 +477,9 @@ static void bind_global(struct wl_client *c, void *data, unsigned v,
 }
 
 static void launch(int fd) {
-  char socket[40];
+  char socket[40], font[48];
   snprintf(socket, sizeof socket, "WAYLAND_SOCKET=%d", fd);
+  snprintf(font, sizeof font, "Liberation Mono:pixelsize=%d", font_size());
   char *env[] = {socket,
                  "WAYLAND_DISPLAY=invalid",
                  "XDG_RUNTIME_DIR=/tmp",
@@ -423,10 +497,8 @@ static void launch(int fd) {
                  "INPUTRC=/dev/null",
                  "EDITOR=nano",
                  NULL};
-  char *args[] = {"foot",        "-c",     "/etc/desk/foot.ini",
-                  "-d",          "error",  "/usr/bin/bash",
-                  "--noprofile", "--norc", "-i",
-                  NULL};
+  char *args[] = {"foot", "-c", "/etc/desk/foot.ini", "-f", font, "-d", "error",
+                  "/usr/bin/bash", "--noprofile", "--norc", "-i", NULL};
   execve("/usr/bin/foot", args, env);
   _exit(127);
 }
@@ -447,6 +519,7 @@ int main(void) {
     launch(fd[1]);
   }
   close(fd[1]);
+  snapshot();
   display = wl_display_create();
   require(display && !wl_display_init_shm(display), "Wayland unavailable");
   for (size_t i = 0; i < sizeof globals / sizeof(*globals); i++) {

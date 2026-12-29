@@ -37,7 +37,7 @@ def _wait(m, check, what):
 
 
 def _outside(image):
-    """Include firmware pixels and all padding outside the 80x25 text area."""
+    """All visible pixels outside the 80x25 text area. P6 omits pitch padding."""
     width, height = text_screen.geometry(image)
     pixels = image[-width * height * 3:]
     return b''.join(pixels[3 * (y * width + (640 if 48 <= y < 448 else 0)):
@@ -49,13 +49,24 @@ def _visible(image):
     pixels = image[-width * height * 3:]
     bg = fb_foot.BACKGROUND
     # Require actual ink near the prompt as well as all four padded corners.
-    for y in (2, min(height, 800) - 3):
-        for x in (2, min(width, 1280) - 3):
+    for y in (2, height - 3):
+        for x in (2, width - 3):
             off = 3 * (width * y + x)
             if pixels[off:off + 3] != bg:
                 return False
     prompt = b''.join(pixels[y * 3 * width:y * 3 * width + 3 * 200] for y in range(48))
     return prompt.count(bg) < 200 * 48 - 200
+
+
+def _bottom_right(image, marker):
+    width, height = text_screen.geometry(image)
+    # Last row of cells, eight columns left of the right edge. Keep each
+    # scanline separate so two short runs cannot form a false marker.
+    # Seven normal 16 px glyphs are too narrow for the XPS-size witness.
+    if width >= 2880 and height >= 1800:
+        marker *= 2
+    ends = (len(image) - 3 * width * y for y in range(96))
+    return sum(marker in image[end - 3 * 224:end] for end in ends) >= 8
 
 
 def exercise(m):
@@ -95,19 +106,21 @@ def exercise(m):
     _line(m, 'git config user.email >>result')
     # Require Bash printf -> Foot SGR truecolor -> Wayland shm -> GOP. Plain
     # input echo, a stale prompt and a cursor-only repaint cannot satisfy this.
-    _line(m, r"printf '\e[48;2;91;168;230m       \e[0m\n'")
+    _line(m, r"printf '\e7\e[999;999H\e[8D\e[48;2;91;168;230m       \e[0m\e8\n'")
     marker = bytes((91, 168, 230)) * 40
-    painted = _wait(m, lambda image: _visible(image) and image.count(marker) >= 8,
-                    'missing truecolor response')
+    painted = _wait(m, lambda image: _visible(image) and _bottom_right(image, marker),
+                    'missing lower-right truecolor response')
     if marker in initial or painted == initial:
         raise ValueError('desk: no distinct client frame')
     _line(m, 'exit')
     restored = prompt('terminal was not restored')
+    width, height = text_screen.geometry(before)
+    if any(text_screen.geometry(i) != (width, height) for i in (initial, painted, restored)):
+        raise ValueError('desk: framebuffer geometry changed')
     if _outside(before) != _outside(restored):
         raise ValueError('desk: framebuffer changed outside the text console')
     command('echo $?', '0')
     command('test -n "$saved" && test "$saved" = "$(stty -g)" && echo restored', 'restored')
     command('cat result', 'Xkb9:foot', 'checked', 'offline@localhost')
-    width, height = text_screen.geometry(initial)
-    return dict(width=min(width, 1280), height=min(height, 800), truecolor=True,
+    return dict(width=width, height=height, truecolor=True,
                 keyboard='evdev-us', form_checked=True, stty_restored=True, vt_restored=True)

@@ -77,11 +77,31 @@ rendering, a touchpad, a general window manager or a graphical web browser.
 The [standalone native console](XPS-NATIVE.md) has a separate PS/2 pointer
 path and no Linux ABI.
 
+`desk` fills the **guest's current FormFB mode**. It does not change the
+firmware mode, read the host display or enlarge the 80x25 text console.
+Foot draws at native resolution. The font stays at 16 pixels on 640x480
+and 1280x800 and grows to 26 pixels on 2880x1800. This is a mode-based
+estimate, not a physical DPI measurement. At the XPS layout of 32 bits per
+pixel and a 12,288-byte pitch, only 11,520 bytes per row are visible. The
+server skips the remaining 768 bytes on reads, updates and restoration.
+
+The untrusted server saves the original visible words before drawing. It
+stores each row's repeated trailing color once, including any reserved bits.
+Foot still needs a full-size shared buffer. Repeated launches or other RAM
+files can exhaust the guest's finite allocation budget. A failed launch is
+an error, not a smaller desktop. Restarting discards all guest files.
+
 ## Checks and limits
 
 Without `--run`, the launcher builds the same image and runs the
 [automated KVM/OVMF checks](../scripts/xps/test_arch_console.py). No host
 graphical session is needed. The result is JSON on stdout, progress on stderr.
+
+To check pitched rows separately, run
+`python3 -B -m unittest scripts.xps.test_fb_geometry`. This compiles the same
+geometry, damage and restore code against synthetic memory and mocked I/O.
+It tests both pixel orders, independent client and panel strides, padding,
+short transfers and failures. A QEMU screen dump cannot show pitch padding.
 
 * **Checked by Form and the publisher:** the ordinary supervisor build,
   [console adapter byte binding](XPS-CONSOLE-IO.md), reviewed 65-module EFI
@@ -97,8 +117,9 @@ graphical session is needed. The result is JSON on stdout, progress on stderr.
   apply. A failed exit can leave the machine halted, not back in firmware.
   Digests bind the fixture, not its publisher. This is not Secure Boot.
 * **Observed in guests:** the test checks framebuffer pixels for the compiler,
-  Git history and a fresh Nano edit, a truecolor Foot response, file readback,
-  restored terminal state, silent output and unchanged block counters after
+  Git history and a fresh Nano edit, all four Foot corners, a lower-right
+  truecolor response, file readback, restored terminal state and surrounding
+  pixels, silent output and unchanged block counters after
   the prompt. It requires ten distinct refusal cases, including cancellation,
   missing 8042, an attempted external transport without the TCG identity and
   corrupted embedded fields. A hang is not a passing refusal.

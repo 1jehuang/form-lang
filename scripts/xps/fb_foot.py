@@ -16,8 +16,8 @@ _FONT = '/usr/share/fonts/liberation/LiberationMono-Regular.ttf'
 _TERM = '/usr/share/terminfo/f/foot'
 _SHELL = '/usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml'
 _LOCALE = '/usr/lib/locale/C.utf8/LC_CTYPE'
+# desk passes the validated mode's Liberation Mono pixel size with foot -f.
 _CONFIG = f'''[main]
-font=Liberation Mono:size=12
 pad=12x10
 workers=1
 resize-by-cells=no
