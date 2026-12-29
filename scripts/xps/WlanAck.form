@@ -1,0 +1,121 @@
+import WlanAckPlan
+system implements XpsIo
+# Linux v7.3.6 iwlwifi/pcie/gen1_2/{trans-gen2,rx}.c, iwl-csr.h.
+# Consume the WlanReset request already opened by scClose serial 0. Do not
+# also call scResetStep externally. Reserve initially zero private u64[4]
+# at a+0xda40: next step (6 done, 7 failed), then the three sample words.
+# Return step+1 after each success, 0 on refusal. Unheld, stale and duplicate
+# calls do not write. Quarantine on active failure, never recycle the epoch.
+#
+# Every call reattests WlanReset rights 31, including exclusive D0/NIC lock,
+# serialized, intact private pages, this same backed 16 KiB UC SC BAR, no
+# DMA aliases, ordered LE dwords and confirmed prior posted writes. At 0
+# arm the wait first, excluding stale RESET_DONE. At 1 require fresh vector
+# 15 delivery with stable causes. At 3 both W1Cs have completed. At 5 attest
+# rearm completion, not a readback of a W1C. Enforce the real deadline even
+# without an IRQ. Use the pending step with rights 0 on timeout or fault.
+# Issuance does not prove physical completion, quiescence or DMA safety.
+proc scAck a epoch rights bar now step
+local s v previous limit event x y bits p expected
+v = call scHeld a epoch bar 0x4000 1
+if v != 1 goto stale
+if 5 < step goto stale
+s = a + 0xda00
+v = load64 s 8
+if v != epoch goto stale
+v = load64 s 64
+if v != step goto stale
+if rights != 31 goto fault
+previous = load64 s 24
+limit = load64 s 16
+# cut window a epoch rights bar now step s previous limit
+window:
+if now < previous goto fault
+if now < limit goto live
+goto fault
+live:
+v = load64 s
+if v == 1 goto request
+if v == 2 goto clear
+if v != 3 goto fault
+# cut rearm a epoch rights bar now step s
+rearm:
+v = load64 s 32
+if v != 0x100002810 goto fault
+v = load64 s 40
+if v != 0x8000 goto fault
+if step == 5 goto confirm
+if step != 4 goto fault
+store32 bar 0x8000 0x2810
+store64 s now 24
+store64 s 5 64
+return 5
+confirm:
+event = 3
+x = 0x2810
+y = 0x8000
+bits = 0
+goto sample
+# cut request a epoch rights bar now step s previous limit
+request:
+v = load64 s 32
+if v != 0x100000130 goto fault
+v = load64 s 40
+if v != 3 goto fault
+if step == 1 goto irq
+if step != 0 goto fault
+# Before the first issue, previous is still scResetOpen's start time.
+if 0xfffffffffffcf2bf < previous goto fault
+v = previous + 200000
+if v != limit goto fault
+store32 bar 3 0x130
+store64 s now 24
+store64 s 1 64
+return 1
+irq:
+event = 1
+x = 15
+y = load32 bar 0x2800
+bits = load32 bar 0x2808
+goto sample
+# cut clear a epoch rights bar now step s
+clear:
+# Check both complete records before either W1C. No queued RX causes.
+v = load64 s 32
+if v != 0x100002800 goto fault
+v = load64 s 40
+if v != 0 goto fault
+v = load64 s 48
+if v != 0x100002808 goto fault
+v = load64 s 56
+if v != 4 goto fault
+if step == 3 goto ipc
+if step != 2 goto fault
+store32 bar 0 0x2800
+store32 bar 4 0x2808
+store64 s now 24
+store64 s 3 64
+return 3
+ipc:
+event = 2
+x = 0x110
+y = load32 bar 0x110
+bits = 0
+# cut sample a epoch rights now s event x y bits
+sample:
+p = s + 72
+store64 p x
+store64 p y 8
+store64 p bits 16
+v = call scResetStep a epoch rights now event p
+expected = event + 1
+if v != expected goto fault
+v = event << 1
+store64 s v 64
+return v
+fault:
+store64 s 0
+store64 s 7 64
+stale:
+return 0
+end

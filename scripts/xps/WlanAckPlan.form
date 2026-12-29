@@ -1,0 +1,570 @@
+import XpsWords
+
+# No private reads until scHeld has checked the binding to close serial 1.
+# A stale callback has no right even to invalidate the pending request.
+def Plan_scAck (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let s := plus a (lit 0xda00);
+  let stale := ret z;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) stale);
+  let clock := read64 s (lit 0x18) (fun (previous : V) =>
+    read64 s (lit 0x10) (window a epoch rights bar now step s previous));
+  let live := eq rights (lit 0x1f) clock fault;
+  let cursor := read64 s (lit 0x40) (fun (v : V) => eq v step live stale);
+  let owner := read64 s (lit 0x8) (fun (v : V) => eq v epoch cursor stale);
+  held a epoch bar (lit 0x4000) one (fun (v : V) => eq v one (lt (lit 0x5) step stale owner) stale)
+
+def Plan_scAck_window (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s previous limit : V) : R :=
+  let z := lit 0x0;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let live := read64 s z (fun (v : V) =>
+    eq v (lit 0x1) (request a epoch rights bar now step s previous limit)
+      (eq v (lit 0x2) (clear a epoch rights bar now step s)
+        (eq v (lit 0x3) (rearm a epoch rights bar now step s) fault)));
+  lt now previous fault (lt now limit live fault)
+
+# Each stage checks its whole list before either half of its exchange.
+# The even step stores dwords and advances the CPU cursor only. The odd
+# step takes a fresh sample or a completion attestation, never reissues.
+def Plan_scAck_rearm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s : V) : R :=
+  let z := lit 0x0;
+  let five := lit 0x5;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let next := write64 s (lit 0x18) now (write64 s (lit 0x40) five (ret five));
+  let arm := write32 bar (lit 0x2810) (lit 0x8000) next;
+  let echo := sample a epoch rights now s (lit 0x3) (lit 0x2810) (lit 0x8000) z;
+  let dispatch := eq step five echo (eq step (lit 0x4) arm fault);
+  let value := read64 s (lit 0x28) (fun (v : V) => eq v (lit 0x8000) dispatch fault);
+  read64 s (lit 0x20) (fun (v : V) => eq v (lit 0x100002810) value fault)
+
+def Plan_scAck_request (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s previous limit : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let next := write64 s (lit 0x18) now (write64 s (lit 0x40) one (ret one));
+  let ring := write32 bar (lit 0x130) (lit 0x3) next;
+  let fresh := eq (plus previous (lit 0x30d40)) limit ring fault;
+  let open := lt (lit 0xfffffffffffcf2bf) previous fault fresh;
+  let irq := read32 bar (lit 0x2800) (fun (fh : V) =>
+    read32 bar (lit 0x2808) (sample a epoch rights now s one (lit 0xf) fh));
+  let dispatch := eq step one irq (eq step z open fault);
+  let value := read64 s (lit 0x28) (fun (v : V) => eq v (lit 0x3) dispatch fault);
+  read64 s (lit 0x20) (fun (v : V) => eq v (lit 0x100000130) value fault)
+
+def Plan_scAck_clear (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s : V) : R :=
+  let z := lit 0x0;
+  let three := lit 0x3;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let next := write64 s (lit 0x18) now (write64 s (lit 0x40) three (ret three));
+  let hw := write32 bar (lit 0x2808) (lit 0x4) next;
+  let both := write32 bar (lit 0x2800) z hw;
+  let ipc := read32 bar (lit 0x110) (fun (v : V) =>
+    sample a epoch rights now s (lit 0x2) (lit 0x110) v z);
+  let dispatch := eq step three ipc (eq step (lit 0x2) both fault);
+  let field := fun (off tag : W64) (k : R) => read64 s (lit off)
+    (fun (v : V) => eq v (lit tag) k fault);
+  field 0x20 0x100002800 (field 0x28 0x0 (field 0x30 0x100002808 (field 0x38 0x4 dispatch)))
+
+def Plan_scAck_sample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights now s event x y bits : V) : R :=
+  let z := lit 0x0;
+  let p := plus s (lit 0x48);
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let cursor := shl event (lit 0x1);
+  let next := write64 s (lit 0x40) cursor (ret cursor);
+  let run := advance a epoch rights now event p (fun (v : V) =>
+    eq v (plus event (lit 0x1)) next fault);
+  write64 p z x (write64 p (lit 0x8) y (write64 p (lit 0x10) bits run))
+
+# A test may provide a witness on its success branch only. A checked
+# operation must return the exact expected word to supply such a witness.
+def ScAckGate (R : Type1) (test : R -> R -> R) (P : R -> Prop) (fact : Prop) : Prop :=
+  forall (yes no : R), (fact -> P yes) -> P no -> P (test yes no)
+
+def ScAckWord (V R : Type1) (get : (V -> R) -> R) (eq : V -> V -> R -> R -> R)
+    (want : V) (P : R -> Prop) (fact : Prop) : Prop :=
+  forall (yes no : R), (fact -> P yes) -> P no ->
+    P (get (fun (v : V) => eq v want yes no))
+
+# Even a fault write requires the held serial, a bounded current step and
+# matching owner. Only the full grant exposes the two clock words.
+def ScAckLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step : V)
+    (P : R -> Prop) (locked valid owner cursor grant : Prop),
+  let z := lit 0x0;
+  let s := plus a (lit 0xda00);
+  ScAckWord V R (held a epoch bar (lit 0x4000) (lit 0x1)) eq (lit 0x1) P locked ->
+  ScAckGate R (fun (yes no : R) => lt (lit 0x5) step no yes) P valid ->
+  ScAckWord V R (read64 s (lit 0x8)) eq epoch P owner ->
+  ScAckWord V R (read64 s (lit 0x40)) eq step P cursor ->
+  ScAckGate R (eq rights (lit 0x1f)) P grant -> P (ret z) ->
+  (locked -> valid -> owner -> cursor ->
+    P (write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z)))) ->
+  (locked -> valid -> owner -> cursor -> grant -> P (read64 s (lit 0x18)
+    (fun (t : V) => read64 s (lit 0x10) (window a epoch rights bar now step s t)))) ->
+  P (Plan_scAck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    held advance window rearm request clear sample a epoch rights bar now step)
+
+theorem scAckLease : ScAckLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step : V)
+    (P : R -> Prop) (locked valid owner cursor grant : Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let s := plus a (lit 0xda00);
+  let key := lit 0x8;
+  let off := lit 0x40;
+  let mask := lit 0x1f;
+  let stale := ret z;
+  let fault := write64 s z z (write64 s off (lit 0x7) stale);
+  let tick := read64 s (lit 0x18) (fun (t : V) =>
+    read64 s (lit 0x10) (window a epoch rights bar now step s t));
+  let allow := eq rights mask tick fault;
+  let serial := read64 s off (fun (v : V) => eq v step allow stale);
+  let lease := read64 s key (fun (v : V) => eq v epoch serial stale);
+  fun (hold : ScAckWord V R (held a epoch bar (lit 0x4000) one) eq one P locked)
+      (bound : ScAckGate R (fun (yes no : R) => lt (lit 0x5) step no yes) P valid)
+      (own : ScAckWord V R (read64 s key) eq epoch P owner)
+      (match : ScAckWord V R (read64 s off) eq step P cursor)
+      (permit : ScAckGate R (eq rights mask) P grant) (skip : P stale)
+      (stop : locked -> valid -> owner -> cursor -> P fault)
+      (run : locked -> valid -> owner -> cursor -> grant -> P tick) =>
+    hold (lt (lit 0x5) step stale lease) stale (fun (h : locked) =>
+      bound lease stale (fun (b : valid) => own serial stale (fun (o : owner) =>
+        match allow stale (fun (c : cursor) => permit tick fault (run h b o c) (stop h b o c))
+          skip) skip) skip) skip
+
+# No stage is dispatched without previous <= now < limit. The selected
+# continuation needs evidence of its exact pending stage in private RAM.
+def ScAckClock : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s previous limit : V)
+    (P : R -> Prop) (ordered early : Prop) (seen : V -> Prop) (same : V -> V -> Prop),
+  let z := lit 0x0;
+  ScAckGate R (fun (yes no : R) => lt now previous no yes) P ordered ->
+  ScAckGate R (lt now limit) P early ->
+  (forall (k : V -> R), (forall (v : V), seen v -> P (k v)) -> P (read64 s z k)) ->
+  (forall (x y : V), ScAckGate R (eq x y) P (same x y)) ->
+  P (write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z))) ->
+  (forall (v : V), ordered -> early -> seen v -> same v (lit 0x1) ->
+    P (request a epoch rights bar now step s previous limit)) ->
+  (forall (v : V), ordered -> early -> seen v -> same v (lit 0x2) ->
+    P (clear a epoch rights bar now step s)) ->
+  (forall (v : V), ordered -> early -> seen v -> same v (lit 0x3) ->
+    P (rearm a epoch rights bar now step s)) ->
+  P (Plan_scAck_window V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    held advance window rearm request clear sample a epoch rights bar now step s previous limit)
+
+theorem scAckClock : ScAckClock :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s previous limit : V)
+    (P : R -> Prop) (ordered early : Prop) (seen : V -> Prop) (same : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let first := request a epoch rights bar now step s previous limit;
+  let second := clear a epoch rights bar now step s;
+  let third := rearm a epoch rights bar now step s;
+  let last := fun (v : V) => eq v three third fault;
+  let rest := fun (v : V) => eq v two second (last v);
+  let dispatch := fun (v : V) => eq v one first (rest v);
+  let live := read64 s z dispatch;
+  fun (order : ScAckGate R (fun (yes no : R) => lt now previous no yes) P ordered)
+      (time : ScAckGate R (lt now limit) P early)
+      (load : forall (k : V -> R), (forall (v : V), seen v -> P (k v)) -> P (read64 s z k))
+      (test : forall (x y : V), ScAckGate R (eq x y) P (same x y)) (stop : P fault)
+      (ring : forall (v : V), ordered -> early -> seen v -> same v one -> P first)
+      (ack : forall (v : V), ordered -> early -> seen v -> same v two -> P second)
+      (arm : forall (v : V), ordered -> early -> seen v -> same v three -> P third) =>
+    order (lt now limit live fault) fault (fun (o : ordered) =>
+      time live fault (fun (e : early) => load dispatch (fun (v : V) (h : seen v) =>
+        test v one first (rest v) (ring v o e h)
+          (test v two second (last v) (ack v o e h)
+            (test v three third fault (arm v o e h) stop)))) stop) stop
+
+# The exact vector-15 rearm is a dword issue, not a Step. Only the
+# following serial may confirm the same record without touching the BAR.
+def ScAckRearm : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s : V) (P : R -> Prop) (tag value issue confirm : Prop),
+  let z := lit 0x0;
+  let five := lit 0x5;
+  ScAckWord V R (read64 s (lit 0x20)) eq (lit 0x100002810) P tag ->
+  ScAckWord V R (read64 s (lit 0x28)) eq (lit 0x8000) P value ->
+  ScAckGate R (eq step (lit 0x4)) P issue -> ScAckGate R (eq step five) P confirm ->
+  P (write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z))) ->
+  (tag -> value -> issue -> P (write32 bar (lit 0x2810) (lit 0x8000)
+    (write64 s (lit 0x18) now (write64 s (lit 0x40) five (ret five))))) ->
+  (tag -> value -> confirm -> P (sample a epoch rights now s (lit 0x3) (lit 0x2810) (lit 0x8000) z)) ->
+  P (Plan_scAck_rearm V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    held advance window rearm request clear sample a epoch rights bar now step s)
+
+theorem scAckRearm : ScAckRearm :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s : V) (P : R -> Prop) (tag value issue confirm : Prop) =>
+  let z := lit 0x0;
+  let four := lit 0x4;
+  let five := lit 0x5;
+  let line := lit 0x8000;
+  let csr := lit 0x2810;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let next := write64 s (lit 0x18) now (write64 s (lit 0x40) five (ret five));
+  let send := write32 bar csr line next;
+  let reply := sample a epoch rights now s (lit 0x3) csr line z;
+  let write := eq step four send fault;
+  let dispatch := eq step five reply write;
+  let operand := read64 s (lit 0x28) (fun (v : V) => eq v line dispatch fault);
+  fun (address : ScAckWord V R (read64 s (lit 0x20)) eq (lit 0x100002810) P tag)
+      (data : ScAckWord V R (read64 s (lit 0x28)) eq line P value)
+      (even : ScAckGate R (eq step four) P issue) (odd : ScAckGate R (eq step five) P confirm)
+      (stop : P fault) (arm : tag -> value -> issue -> P send)
+      (echo : tag -> value -> confirm -> P reply) =>
+    address operand fault (fun (t : tag) => data dispatch fault (fun (v : value) =>
+      odd reply write (echo t v) (even send fault (arm t v) stop)) stop) stop
+
+# A valid doorbell record admits only the bounded initial write or one
+# subsequent FH then HW read. The raw dwords go to the vector-15 sample.
+def ScAckRequest : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s previous limit : V)
+    (P : R -> Prop) (tag value issue delivered room exact : Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  ScAckWord V R (read64 s (lit 0x20)) eq (lit 0x100000130) P tag ->
+  ScAckWord V R (read64 s (lit 0x28)) eq (lit 0x3) P value ->
+  ScAckGate R (eq step z) P issue -> ScAckGate R (eq step one) P delivered ->
+  ScAckGate R (fun (yes no : R) => lt (lit 0xfffffffffffcf2bf) previous no yes) P room ->
+  ScAckGate R (eq (plus previous (lit 0x30d40)) limit) P exact ->
+  P (write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z))) ->
+  (tag -> value -> issue -> room -> exact -> P (write32 bar (lit 0x130) (lit 0x3)
+    (write64 s (lit 0x18) now (write64 s (lit 0x40) one (ret one))))) ->
+  (tag -> value -> delivered -> P (read32 bar (lit 0x2800) (fun (fh : V) =>
+    read32 bar (lit 0x2808) (fun (hw : V) => sample a epoch rights now s one (lit 0xf) fh hw)))) ->
+  P (Plan_scAck_request V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    held advance window rearm request clear sample a epoch rights bar now step s previous limit)
+
+theorem scAckRequest : ScAckRequest :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s previous limit : V)
+    (P : R -> Prop) (tag value issue delivered room exact : Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let word := lit 0x3;
+  let max := lit 0xfffffffffffcf2bf;
+  let end := plus previous (lit 0x30d40);
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let next := write64 s (lit 0x18) now (write64 s (lit 0x40) one (ret one));
+  let send := write32 bar (lit 0x130) word next;
+  let check := eq end limit send fault;
+  let bound := lt max previous fault check;
+  let cause := fun (fh : V) => read32 bar (lit 0x2808) (sample a epoch rights now s one (lit 0xf) fh);
+  let read := read32 bar (lit 0x2800) cause;
+  let write := eq step z bound fault;
+  let dispatch := eq step one read write;
+  let operand := read64 s (lit 0x28) (fun (v : V) => eq v word dispatch fault);
+  fun (address : ScAckWord V R (read64 s (lit 0x20)) eq (lit 0x100000130) P tag)
+      (data : ScAckWord V R (read64 s (lit 0x28)) eq word P value)
+      (even : ScAckGate R (eq step z) P issue) (odd : ScAckGate R (eq step one) P delivered)
+      (space : ScAckGate R (fun (yes no : R) => lt max previous no yes) P room)
+      (expiry : ScAckGate R (eq end limit) P exact) (stop : P fault)
+      (ring : tag -> value -> issue -> room -> exact -> P send)
+      (irq : tag -> value -> delivered -> P read) =>
+    address operand fault (fun (t : tag) => data dispatch fault (fun (v : value) =>
+      odd read write (irq t v) (even bound fault (fun (i : issue) =>
+        space check fault (fun (r : room) => expiry send fault (ring t v i r) stop) stop) stop))
+      stop) stop
+
+# Both W1C records, including the HW operand, are checked as full words
+# before the first FH write. IPC sampling belongs only to the next serial.
+def ScAckClear : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s : V) (P : R -> Prop)
+    (fh quiet hw reset issue complete : Prop),
+  let z := lit 0x0;
+  let three := lit 0x3;
+  ScAckWord V R (read64 s (lit 0x20)) eq (lit 0x100002800) P fh ->
+  ScAckWord V R (read64 s (lit 0x28)) eq z P quiet ->
+  ScAckWord V R (read64 s (lit 0x30)) eq (lit 0x100002808) P hw ->
+  ScAckWord V R (read64 s (lit 0x38)) eq (lit 0x4) P reset ->
+  ScAckGate R (eq step (lit 0x2)) P issue -> ScAckGate R (eq step three) P complete ->
+  P (write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z))) ->
+  (fh -> quiet -> hw -> reset -> issue -> P (write32 bar (lit 0x2800) z
+    (write32 bar (lit 0x2808) (lit 0x4)
+      (write64 s (lit 0x18) now (write64 s (lit 0x40) three (ret three)))))) ->
+  (fh -> quiet -> hw -> reset -> complete -> P (read32 bar (lit 0x110) (fun (v : V) =>
+    sample a epoch rights now s (lit 0x2) (lit 0x110) v z))) ->
+  P (Plan_scAck_clear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    held advance window rearm request clear sample a epoch rights bar now step s)
+
+theorem scAckClear : ScAckClear :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights bar now step s : V) (P : R -> Prop)
+    (fh quiet hw reset issue complete : Prop) =>
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let four := lit 0x4;
+  let ipc := lit 0x110;
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let next := write64 s (lit 0x18) now (write64 s (lit 0x40) three (ret three));
+  let send := write32 bar (lit 0x2800) z (write32 bar (lit 0x2808) four next);
+  let read := read32 bar ipc (fun (v : V) => sample a epoch rights now s two ipc v z);
+  let write := eq step two send fault;
+  let dispatch := eq step three read write;
+  let bits := read64 s (lit 0x38) (fun (v : V) => eq v four dispatch fault);
+  let second := read64 s (lit 0x30) (fun (v : V) => eq v (lit 0x100002808) bits fault);
+  let first := read64 s (lit 0x28) (fun (v : V) => eq v z second fault);
+  fun (fhTag : ScAckWord V R (read64 s (lit 0x20)) eq (lit 0x100002800) P fh)
+      (fhData : ScAckWord V R (read64 s (lit 0x28)) eq z P quiet)
+      (hwTag : ScAckWord V R (read64 s (lit 0x30)) eq (lit 0x100002808) P hw)
+      (hwData : ScAckWord V R (read64 s (lit 0x38)) eq four P reset)
+      (even : ScAckGate R (eq step two) P issue) (odd : ScAckGate R (eq step three) P complete)
+      (stop : P fault) (ack : fh -> quiet -> hw -> reset -> issue -> P send)
+      (state : fh -> quiet -> hw -> reset -> complete -> P read) =>
+    fhTag first fault (fun (f : fh) => fhData second fault (fun (q : quiet) =>
+      hwTag bits fault (fun (h : hw) => hwData dispatch fault (fun (r : reset) =>
+        odd read write (state f q h r) (even send fault (ack f q h r) stop)) stop) stop) stop) stop
+
+# Only the exact three words staged at s+72 are handed to scResetStep.
+# The cursor advances to twice the event only on an exact successor reply.
+def ScAckSample : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights now s event x y bits : V) (P Q : R -> Prop) (success : Prop),
+  let z := lit 0x0;
+  let p := plus s (lit 0x48);
+  let cursor := shl event (lit 0x1);
+  (forall (k : R), Q k -> P (write64 p z x (write64 p (lit 0x8) y (write64 p (lit 0x10) bits k)))) ->
+  ScAckWord V R (advance a epoch rights now event p) eq (plus event (lit 0x1)) Q success ->
+  Q (write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z))) ->
+  (success -> Q (write64 s (lit 0x40) cursor (ret cursor))) ->
+  P (Plan_scAck_sample V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    held advance window rearm request clear sample a epoch rights now s event x y bits)
+
+theorem scAckSample : ScAckSample :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (held : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (advance : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (rearm : V -> V -> V -> V -> V -> V -> V -> R)
+    (request : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (clear : V -> V -> V -> V -> V -> V -> V -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a epoch rights now s event x y bits : V) (P Q : R -> Prop) (success : Prop) =>
+  let z := lit 0x0;
+  let p := plus s (lit 0x48);
+  let fault := write64 s z z (write64 s (lit 0x40) (lit 0x7) (ret z));
+  let cursor := shl event (lit 0x1);
+  let done := write64 s (lit 0x40) cursor (ret cursor);
+  let expect := plus event (lit 0x1);
+  let run := advance a epoch rights now event p;
+  fun (save : forall (k : R), Q k ->
+        P (write64 p z x (write64 p (lit 0x8) y (write64 p (lit 0x10) bits k))))
+      (check : ScAckWord V R run eq expect Q success) (stop : Q fault)
+      (commit : success -> Q done) =>
+    save (run (fun (v : V) => eq v expect done fault)) (check done fault commit stop)
