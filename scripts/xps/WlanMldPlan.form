@@ -1,0 +1,188 @@
+import XpsWords
+
+def Plan_wmRx (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wdRx : V -> V -> V -> V -> (V -> R) -> R)
+    (wrPacket : V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> R) (clean : V -> V -> V -> V -> R)
+    (pkt cap out capacity : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let extent := fun (n : V) => read16 pkt (lit 0x8) (fun (len : V) =>
+    lt n (plus len (lit 0x48)) bad (size pkt n len out capacity));
+  let notify := fun (n : V) => read32 pkt (lit 0x4) (fun (hdr : V) =>
+    eq (band hdr (lit 0x8000ffff)) (lit 0x800000c1) (extent n) bad);
+  eq out z bad (wrPacket pkt cap (fun (n : V) => lt n (lit 0x69) bad (notify n)))
+
+def Plan_wmRx_size (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wdRx : V -> V -> V -> V -> (V -> R) -> R)
+    (wrPacket : V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> R) (clean : V -> V -> V -> V -> R)
+    (pkt n len out capacity : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let stripped := fun (m : V) => lt m (lit 0x21) bad
+    (lt (lit 0x5fe) m bad (clean pkt m out capacity));
+  let strip := read8 pkt (lit 0xa) (fun (flags : V) =>
+    let trailer := band flags (lit 0xf0);
+    eq trailer z (stripped len) (eq trailer (lit 0x20) (stripped (sat len (lit 0x4))) bad));
+  let extent := plus len (lit 0x48);
+  eq n extent strip (eq n (band (plus extent (lit 0x3)) (lit 0xfffffffc)) strip bad)
+
+def Plan_wmRx_clean (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wdRx : V -> V -> V -> V -> (V -> R) -> R)
+    (wrPacket : V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> R) (clean : V -> V -> V -> V -> R)
+    (pkt len out capacity : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let deliver := wdRx (plus pkt (lit 0x48)) len out capacity (fun (n : V) => ret n);
+  let header := read8 pkt (lit 0xb) (fun (hdr : V) => read16 pkt (lit 0x48) (fun (fc : V) =>
+    let pair := bor (shl hdr (lit 0x10)) (band fc (lit 0xcfff));
+    eq pair (lit 0xc0208) deliver (eq pair (lit 0xd0288) deliver bad)));
+  let status := read64 pkt (lit 0x14) (fun (raw : V) =>
+    eq (band raw (lit 0xff00000000408feb)) (lit 0x7f00000000000003) header bad);
+  read16 pkt (lit 0xc) (fun (phy : V) => eq (band phy (lit 0x20ff)) z status bad)
+
+# Input observations and decision rules for an arbitrary result predicate.
+# A successful test supplies A only on its accepting arm.
+def WmGate (R : Type1) (P : R -> Prop) (A : Prop) (test : R -> R -> R) : Prop :=
+  forall (yes no : R), (A -> P yes) -> P no -> P (test yes no)
+
+def WmAt (V R : Type1) (P : R -> Prop) (op : (V -> R) -> R) (value : V) : Prop :=
+  forall (k : V -> R), P (k value) -> P (op k)
+
+# Given a truthful packet-length call and the observed command and MPDU
+# length, only the complete notification can continue to trailer handling.
+def WmEnvelope : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wdRx : V -> V -> V -> V -> (V -> R) -> R)
+    (wrPacket : V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> R) (clean : V -> V -> V -> V -> R)
+    (pkt cap out capacity n hdr len : V) (P : R -> Prop)
+    (Buffer Minimum Notification Contained : Prop),
+  WmGate R P Buffer (fun (a b : R) => eq out (lit 0x0) b a) ->
+  WmAt V R P (wrPacket pkt cap) n ->
+  WmGate R P Minimum (fun (a b : R) => lt n (lit 0x69) b a) ->
+  WmAt V R P (read32 pkt (lit 0x4)) hdr ->
+  WmGate R P Notification (eq (band hdr (lit 0x8000ffff)) (lit 0x800000c1)) ->
+  WmAt V R P (read16 pkt (lit 0x8)) len ->
+  WmGate R P Contained (fun (a b : R) => lt n (plus len (lit 0x48)) b a) ->
+  P (ret (lit 0x0)) ->
+  (Buffer -> Minimum -> Notification -> Contained -> P (size pkt n len out capacity)) ->
+  P (Plan_wmRx V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    wdRx wrPacket size clean pkt cap out capacity)
+
+theorem wmEnvelope : WmEnvelope :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wdRx : V -> V -> V -> V -> (V -> R) -> R)
+    (wrPacket : V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> R) (clean : V -> V -> V -> V -> R)
+    (pkt cap out capacity n hdr len : V) (P : R -> Prop)
+    (Buffer Minimum Notification Contained : Prop) =>
+  let z := lit 0x0;
+  let fail := ret z;
+  let extent := fun (count m : V) => lt count (plus m (lit 0x48)) fail (size pkt count m out capacity);
+  let lengths := fun (count : V) => read16 pkt (lit 0x8) (extent count);
+  let opcode := fun (count h : V) => eq (band h (lit 0x8000ffff)) (lit 0x800000c1) (lengths count) fail;
+  let command := fun (count : V) => read32 pkt (lit 0x4) (opcode count);
+  let limit := fun (count : V) => lt count (lit 0x69) fail (command count);
+  fun (ptr : WmGate R P Buffer (fun (a b : R) => eq out z b a))
+      (observe : WmAt V R P (wrPacket pkt cap) n)
+      (min : WmGate R P Minimum (fun (a b : R) => lt n (lit 0x69) b a))
+      (readcmd : WmAt V R P (read32 pkt (lit 0x4)) hdr)
+      (notify : WmGate R P Notification (eq (band hdr (lit 0x8000ffff)) (lit 0x800000c1)))
+      (readlen : WmAt V R P (read16 pkt (lit 0x8)) len)
+      (room : WmGate R P Contained (fun (a b : R) => lt n (plus len (lit 0x48)) b a))
+      (reject : P fail)
+      (ok : Buffer -> Minimum -> Notification -> Contained -> P (size pkt n len out capacity)) =>
+    ptr (wrPacket pkt cap limit) fail (fun (dest : Buffer) =>
+      observe limit (min (command n) fail (fun (enough : Minimum) =>
+        readcmd (opcode n) (notify (lengths n) fail (fun (event : Notification) =>
+          readlen (extent n) (room (size pkt n len out capacity) fail (ok dest enough event) reject))
+          reject)) reject)) reject
+
+# Non-aggregated PHY and plain status/BA checks are mandatory before
+# either matching FC/header-length pair can feed exactly that MPDU to wdRx.
+def WmPlain : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wdRx : V -> V -> V -> V -> (V -> R) -> R)
+    (wrPacket : V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> R) (clean : V -> V -> V -> V -> R)
+    (pkt len out capacity phy status hdr fc : V) (P : R -> Prop)
+    (Single Plain Data Qos : Prop),
+  let pair := bor (shl hdr (lit 0x10)) (band fc (lit 0xcfff));
+  let pass := wdRx (plus pkt (lit 0x48)) len out capacity (fun (r : V) => ret r);
+  WmAt V R P (read16 pkt (lit 0xc)) phy ->
+  WmGate R P Single (eq (band phy (lit 0x20ff)) (lit 0x0)) ->
+  WmAt V R P (read64 pkt (lit 0x14)) status ->
+  WmGate R P Plain (eq (band status (lit 0xff00000000408feb)) (lit 0x7f00000000000003)) ->
+  WmAt V R P (read8 pkt (lit 0xb)) hdr ->
+  WmAt V R P (read16 pkt (lit 0x48)) fc ->
+  WmGate R P Data (eq pair (lit 0xc0208)) ->
+  WmGate R P Qos (eq pair (lit 0xd0288)) ->
+  P (ret (lit 0x0)) ->
+  (Single -> Plain -> Data -> P pass) -> (Single -> Plain -> Qos -> P pass) ->
+  P (Plan_wmRx_clean V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    wdRx wrPacket size clean pkt len out capacity)
+
+theorem wmPlain : WmPlain :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wdRx : V -> V -> V -> V -> (V -> R) -> R)
+    (wrPacket : V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> R) (clean : V -> V -> V -> V -> R)
+    (pkt len out capacity phy status hdr fc : V) (P : R -> Prop)
+    (Single Plain Data Qos : Prop) =>
+  let fail := ret (lit 0x0);
+  let pass := wdRx (plus pkt (lit 0x48)) len out capacity (fun (r : V) => ret r);
+  let pair := fun (h f : V) => bor (shl h (lit 0x10)) (band f (lit 0xcfff));
+  let accepts := fun (h f : V) => eq (pair h f) (lit 0xc0208) pass (eq (pair h f) (lit 0xd0288) pass fail);
+  let control := fun (h : V) => read16 pkt (lit 0x48) (accepts h);
+  let header := read8 pkt (lit 0xb) control;
+  let verified := fun (s : V) => eq (band s (lit 0xff00000000408feb)) (lit 0x7f00000000000003);
+  let verify := fun (s : V) => verified s header fail;
+  let check := read64 pkt (lit 0x14) verify;
+  let single := fun (p : V) => eq (band p (lit 0x20ff)) (lit 0x0) check fail;
+  fun (readphy : WmAt V R P (read16 pkt (lit 0xc)) phy)
+      (standalone : WmGate R P Single (eq (band phy (lit 0x20ff)) (lit 0x0)))
+      (readstatus : WmAt V R P (read64 pkt (lit 0x14)) status)
+      (plain : WmGate R P Plain (verified status))
+      (readhdr : WmAt V R P (read8 pkt (lit 0xb)) hdr)
+      (readfc : WmAt V R P (read16 pkt (lit 0x48)) fc)
+      (data : WmGate R P Data (eq (pair hdr fc) (lit 0xc0208)))
+      (qos : WmGate R P Qos (eq (pair hdr fc) (lit 0xd0288)))
+      (reject : P fail) (normal : Single -> Plain -> Data -> P pass)
+      (quality : Single -> Plain -> Qos -> P pass) =>
+    readphy single (standalone check fail (fun (alone : Single) =>
+      readstatus verify (plain header fail (fun (safe : Plain) =>
+        readhdr control (readfc (accepts hdr) (data pass (eq (pair hdr fc) (lit 0xd0288) pass fail)
+          (normal alone safe) (qos pass fail (quality alone safe) reject)))) reject)) reject)

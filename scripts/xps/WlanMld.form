@@ -1,0 +1,73 @@
+import WlanMldPlan
+system implements XpsIo
+# SC/WH c107 queue-zero RX_MPDU. Linux v7.3.6 iwlwifi fw/api/commands.h
+# REPLY_RX_MPDU_CMD, fw/api/rx.h iwl_rx_mpdu_desc and mld/rx.c
+# iwl_mld_rx_mpdu, iwl_mld_build_rx_skb. The c107 CMD_VERSIONS TLV
+# advertises group 0, command 0xc1, notification v9. The rx.h comment
+# lists versions through v8. We require the layout consumed by that MLD
+# decoder: 64 bytes (DW2..17, v3 tail). Not an independent v9 wire spec.
+#
+# Already admitted plaintext only. Caller enforces peer, BSSID, station,
+# duplicate and policy checks, holds a stable wrTake loan until return,
+# and provides nonwrapping backed pkt[cap] and disjoint out[capacity].
+# No keys, association or security processing. Return Ethernet bytes from
+# wdRx or zero with output untouched. No caller policy inferred from CRC.
+proc wmRx pkt cap out capacity
+local n v len extent trailer hdr fc frame
+if out == 0 goto bad
+n = call wrPacket pkt cap
+if n < 105 goto bad
+# Require the unsolicited sequence bit in our local subset, even though
+# some firmware notifications omit it. Ignore the low sequence bits.
+v = load32 pkt 4
+v = v & 0x8000ffff
+if v != 0x800000c1 goto bad
+len = load16 pkt 8
+extent = len + 72
+if n < extent goto bad
+# cut size pkt n len out capacity
+size:
+# Allow only exact size or external dword alignment, never feed alignment
+# bytes to wdRx. MFLG1 trailer length is in two-byte words. In this plain
+# subset a four-byte trailer must be the already checked FCS.
+extent = len + 72
+if n == extent goto strip
+v = extent + 3
+v = v & 0xfffffffc
+if n != v goto bad
+strip:
+trailer = load8 pkt 10
+trailer = trailer & 0xf0
+if trailer == 0 goto stripped
+if trailer != 0x20 goto bad
+len = len - 4
+stripped:
+if len < 33 goto bad
+if 1534 < len goto bad
+# cut clean pkt len out capacity
+clean:
+# amsdu_info zero, no PHY_AMPDU. The status and reorder words together
+# require CRC_OK and OVERRUN_OK, no key/ICV/MIC/replay/security/decrypted,
+# robust-management or duplicate flags, invalid BAID and no old sequence.
+v = load16 pkt 12
+v = v & 0x20ff
+if v != 0 goto bad
+v = load64 pkt 20
+v = v & 0xff00000000408feb
+if v != 0x7f00000000000003 goto bad
+# Exact MFLG2 header length (halfwords), no PAD or A-MSDU. Match it to
+# ordinary or QoS FromDS data. Only power-management and more-data vary.
+hdr = load8 pkt 11
+fc = load16 pkt 72
+fc = fc & 0xcfff
+v = hdr << 16
+v = v | fc
+if v == 0x0c0208 goto deliver
+if v != 0x0d0288 goto bad
+deliver:
+frame = pkt + 72
+v = call wdRx frame len out capacity
+return v
+bad:
+return 0
+end
