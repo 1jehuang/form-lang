@@ -1,0 +1,227 @@
+import WlanPhyPlan
+system implements XpsIo
+# SC/WH-B0 core 107. References below are Linux v7.3.6 iwlwifi.
+# Internal: only the first empty Q0 slot after iwcReply. Recheck the
+# scDmaGrant window. Both TBs fit [dma+0xb040,dma+0xb080), dword aligned,
+# exclusive end <= 0x3fc0b064. No 4 GiB crossing. HCMD read grant only:
+# require no first-TB writeback (this is not a data TX or PN operation).
+proc scPhyStage a sku triggers
+local s v dma off ptr tb tfd target
+s = a + 0xd000
+v = load64 s 56
+if v != 0x200010001 goto bad
+dma = load64 s 16
+if dma < 0x200000 goto bad
+if 0x3fc00000 < dma goto bad
+v = dma & 0x1fffff
+if v != 0 goto bad
+off = 0x3100
+# cut wipe a dma sku triggers off
+wipe:
+ptr = a + off
+store64 ptr 0
+off = off + 8
+if off < 0x3200 goto wipe
+# cut emit a dma sku triggers
+emit:
+# mld/mld.c iwl_mld_configure_trans + iwl-trans.c iwl_trans_send_cmd:
+# DEF_ID(PHY_CONFIGURATION_CMD), Q0 seq 1, wide header version ZERO
+# (fw/api/{commands,cmdhdr}.h).
+# mld/phy.c iwl_mld_send_phy_cfg_cmd, fw/api/config.h iwl_phy_cfg_cmd_v3:
+# PHY config, LE flow and event triggers, four neutral filter ids.
+tb = a + 0xb040
+store32 tb 0x1016a
+store32 tb 28 4
+store32 tb sku 8
+store64 tb triggers 12
+store64 tb 0 20
+store64 tb 0 28
+# pcie/gen1_2/{internal.h,tx-gen2.c} IWL_FIRST_TB_SIZE,
+# iwl_pcie_gen2_enqueue_hcmd, iwl_txq_gen2_set_tb. Two packed iwl_tfh_tb
+# (iwl-fh.h). TB1 points inside our slot, not into the firmware image.
+tfd = a + 0x3100
+target = dma + 0xb040
+store64 tfd target 4
+store16 tfd 20 2
+target = dma + 0xb054
+store64 tfd target 14
+store16 tfd 16 12
+store16 tfd 2
+s = a + 0xd000
+store64 s 0x100020001 56
+store32 s 0x460 64
+store32 s 1 68
+store64 s 2 72
+store64 s 9
+return 2
+bad:
+return 0
+end
+
+# Internal: same immutable, authenticated scPrepare image and directory.
+# c107 CMD_VERSIONS advertises LONG_GROUP 0x6a command v3, no version
+# entry for INIT_COMPLETE. iwl-drv.c iwl_parse_tlv_firmware and
+# iwl_set_default_calib, fw/{file,img}.h. Require this narrower profile:
+# exactly one PHY_SKU with TX and RX ANT_A|ANT_B, exactly one DEF_CALIB
+# for IWL_UCODE_REGULAR. Never use an address supplied by a TLV.
+proc scPhyPost a
+local s fw n off size p v left fuel sku cal kind len step triggers
+s = a + 0xd000
+fw = load64 s 24
+n = load64 s 32
+if fw == 0 goto bad
+if n < 88 goto bad
+if 8388608 < n goto bad
+v = fw + n
+if v < fw goto bad
+off = load64 a 0xe028
+size = load64 a 0xe030
+if off < 88 goto bad
+if n < off goto bad
+v = n - off
+if v < size goto bad
+p = fw + off
+# cut versions a fw n p size
+versions:
+v = call scVersion p size 0x16a
+if v != 0x10003 goto bad
+v = call scVersion p size 4
+if v != 0 goto bad
+v = call scVersion p size 0x104
+if v != 0 goto bad
+p = fw + 88
+left = n - 88
+fuel = 4096
+sku = 0
+cal = 0
+# cut scan a p left fuel sku cal
+scan:
+if left == 0 goto done
+if fuel == 0 goto bad
+if left < 8 goto bad
+kind = load32 p
+len = load32 p 4
+step = len + 3
+step = step & 0xfffffffffffffffc
+step = step + 8
+if left < step goto bad
+left = left - step
+fuel = fuel - 1
+# cut record a p left fuel sku cal kind len step
+record:
+if kind == 23 goto chains
+if kind != 22 goto next
+if cal != 0 goto bad
+if len != 12 goto bad
+v = load32 p 8
+if v != 0 goto bad
+cal = p + 12
+goto next
+chains:
+if sku != 0 goto bad
+if len != 4 goto bad
+sku = load32 p 8
+v = sku & 0xff0000
+if v != 0x330000 goto bad
+next:
+p = p + step
+goto scan
+done:
+if sku == 0 goto bad
+if cal == 0 goto bad
+triggers = load64 cal
+v = call scPhyStage a sku triggers
+return v
+bad:
+return 0
+end
+
+# Internal: one stable RFH loan. pcie/gen1_2/tx.c iwl_pcie_hcmd_complete
+# reclaims by sequence. Require the exact wide command id too. No
+# CMD_WANT_SKB in mld/hcmd.h, no INIT_COMPLETE payload callback in
+# mld/fw.c iwl_mld_run_fw_init_sequence. Check framing, not opaque data.
+# fw/notif-wait.c iwl_notification_wait permits both LEGACY and DEF_ID
+# for 0x04. Additionally require SEQ_RX_FRAME (fw/api/cmdhdr.h).
+proc scPhyRx a phase
+local s q id v p n word state
+s = a + 0xd000
+q = a + 0x10000
+id = call wrTake q
+if id == 0 goto wait
+if 64 < id goto bad
+v = id - 1
+v = v << 12
+p = a + 0x40000
+p = p + v
+n = call wrPacket p 4096
+if n == 0 goto bad
+word = load32 p 4
+state = load64 s 56
+# cut match s q id phase word state
+match:
+if phase == 9 goto ack
+if phase != 10 goto bad
+if state != 0x200020002 goto bad
+v = word & 0x8000feff
+if v != 0x80000004 goto bad
+v = call wrRecycle q id
+if v != 0 goto bad
+store64 s 11
+return 4
+ack:
+if state != 0x100020001 goto bad
+if word != 0x1016a goto bad
+v = call wrRecycle q id
+if v != 0 goto bad
+store64 s 0x200020002 56
+store64 s 10
+return 3
+wait:
+return 1
+bad:
+return 0
+end
+
+# Public, serialized after scEvent returns 4. Same private arena, epoch,
+# scKick ready bits and GP, ordered DMA, prior action acknowledged and
+# INIT_COMPLETE wait still armed. Strict subset: reply THEN unsolicited
+# notification, two isolated fresh packets, no other traffic. Five loans
+# since wrInit cannot fill the eight-entry publish batch. Halt on timeout.
+# neutral=1 must attest no NVM or user antenna narrowing (mld/mld.h
+# iwl_mld_get_valid_{tx,rx}_ant), all fwrt.phy_filters zero (fw/runtime.h
+# WPFC). Then iwl_mld_get_phy_config preserves the PHY_SKU. Never infer
+# the platform's filter or antenna policy from firmware metadata.
+# 0 reject, 1 empty, 2 post ONE action at s+64 (phase 7 -> 9, 8 is bind),
+# 3 PHY transport reclaimed (9 -> 10), 4 INIT_COMPLETE seen (10 -> 11).
+# No MMIO, radio, link, association or runtime configuration here.
+proc scPhy a epoch phase ready gp neutral
+local s v
+if a == 0 goto stale
+if phase == 7 goto current
+if phase == 9 goto current
+if phase != 10 goto stale
+current:
+s = a + 0xd000
+v = call scCurrent s epoch phase
+if v != 1 goto stale
+if ready != 31 goto fault
+if 0xffffffff < gp goto fault
+v = gp & 0xbb100040
+if v != 0x08100040 goto fault
+# cut grant a s epoch phase neutral
+grant:
+if neutral != 1 goto fault
+if phase == 7 goto post
+v = call scPhyRx a phase
+goto check
+post:
+v = call scPhyPost a
+check:
+if v == 0 goto fault
+return v
+fault:
+v = call scHalt s epoch
+return v
+stale:
+return 0
+end

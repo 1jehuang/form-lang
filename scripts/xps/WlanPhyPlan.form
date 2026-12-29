@@ -1,0 +1,417 @@
+import XpsWords
+
+def Plan_scPhyStage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (emit : V -> V -> V -> V -> R)
+    (a sku triggers : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let s := plus a (lit 0xd000);
+  let window := read64 s (lit 0x10) (fun (dma : V) =>
+    lt dma (lit 0x200000) bad (lt (lit 0x3fc00000) dma bad
+      (eq (band dma (lit 0x1fffff)) z (wipe a dma sku triggers (lit 0x3100)) bad)));
+  read64 s (lit 0x38) (fun (state : V) => eq state (lit 0x200010001) window bad)
+
+def Plan_scPhyStage_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (emit : V -> V -> V -> V -> R)
+    (a dma sku triggers off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus a off) z z (lt next (lit 0x3200)
+    (wipe a dma sku triggers next) (emit a dma sku triggers))
+
+def Plan_scPhyStage_emit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (emit : V -> V -> V -> V -> R)
+    (a dma sku triggers : V) : R :=
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let s := plus a (lit 0xd000);
+  let tfd := plus a (lit 0x3100);
+  let tb := plus a (lit 0xb040);
+  let action := write32 s (lit 0x40) (lit 0x460) (write32 s (lit 0x44) (lit 0x1)
+    (write64 s (lit 0x48) two (write64 s z (lit 0x9) (ret two))));
+  let pending := write64 s (lit 0x38) (lit 0x100020001) action;
+  let suffix := write64 tfd (lit 0xe) (plus dma (lit 0xb054))
+    (write16 tfd (lit 0xc) (lit 0x10) (write16 tfd z two pending));
+  let descriptor := write64 tfd (lit 0x4) (plus dma (lit 0xb040))
+    (write16 tfd two (lit 0x14) suffix);
+  let filters := write64 tb (lit 0x14) z (write64 tb (lit 0x1c) z descriptor);
+  let body := write32 tb (lit 0x8) sku (write64 tb (lit 0xc) triggers filters);
+  write32 tb z (lit 0x1016a) (write32 tb (lit 0x4) (lit 0x1c) body)
+
+def Plan_scPhyPost (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stage version : V -> V -> V -> (V -> R) -> R)
+    (versions : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a : V) : R :=
+  let s := plus a (lit 0xd000);
+  let bad := ret (lit 0x0);
+  let header := lit 0x58;
+  let dir := fun (fw n : V) => read64 a (lit 0xe028) (fun (off : V) =>
+    read64 a (lit 0xe030) (fun (size : V) => lt off header bad (lt n off bad
+      (lt (sat n off) size bad (versions a fw n (plus fw off) size)))));
+  read64 s (lit 0x18) (fun (fw : V) => read64 s (lit 0x20) (fun (n : V) =>
+    eq fw (lit 0x0) bad (lt n header bad (lt (lit 0x800000) n bad
+      (lt (plus fw n) fw bad (dir fw n))))))
+
+def Plan_scPhyPost_versions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stage version : V -> V -> V -> (V -> R) -> R)
+    (versions : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a fw n p size : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let header := lit 0x58;
+  let start := scan a (plus fw header) (sat n header) (lit 0x1000) z z;
+  let long := version p size (lit 0x104) (fun (v : V) => eq v z start bad);
+  let legacy := version p size (lit 0x4) (fun (v : V) => eq v z long bad);
+  version p size (lit 0x16a) (fun (v : V) => eq v (lit 0x10003) legacy bad)
+
+def Plan_scPhyPost_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stage version : V -> V -> V -> (V -> R) -> R)
+    (versions : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a p left fuel sku cal : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let eight := lit 0x8;
+  let send := read64 cal z (fun (pair : V) => stage a sku pair (fun (rc : V) => ret rc));
+  let done := eq sku z bad (eq cal z bad send);
+  let decode := read32 p z (fun (kind : V) => read32 p (lit 0x4) (fun (len : V) =>
+    let step := plus (band (plus len (lit 0x3)) (lit 0xfffffffffffffffc)) eight;
+    lt left step bad (record a p (sat left step) (sat fuel (lit 0x1)) sku cal kind len step)));
+  eq left z done (eq fuel z bad (lt left eight bad decode))
+
+def Plan_scPhyPost_record (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stage version : V -> V -> V -> (V -> R) -> R)
+    (versions : V -> V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (a p left fuel sku cal kind len step : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let next := scan a (plus p step) left fuel;
+  let cfg := read32 p (lit 0x8) (fun (v : V) =>
+    eq (band v (lit 0xff0000)) (lit 0x330000) (next v cal) bad);
+  let chains := eq sku z (eq len (lit 0x4) cfg bad) bad;
+  let regular := read32 p (lit 0x8) (fun (v : V) => eq v z (next sku (plus p (lit 0xc))) bad);
+  let defaults := eq cal z (eq len (lit 0xc) regular bad) bad;
+  eq kind (lit 0x17) chains (eq kind (lit 0x16) defaults (next sku cal))
+
+def Plan_scPhyRx (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (classify : V -> V -> V -> V -> V -> V -> R)
+    (a phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let s := plus a (lit 0xd000);
+  let q := plus a (lit 0x10000);
+  let loan := fun (id : V) =>
+    let p := plus (plus a (lit 0x40000)) (shl (sat id one) (lit 0xc));
+    let state := fun (word : V) => read64 s (lit 0x38) (classify s q id phase word);
+    packet p (lit 0x1000) (fun (n : V) => eq n z bad (read32 p (lit 0x4) state));
+  take q (fun (id : V) => eq id z (ret one) (lt (lit 0x40) id bad (loan id)))
+
+def Plan_scPhyRx_match (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (classify : V -> V -> V -> V -> V -> V -> R)
+    (s q id phase word state : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let retired := lit 0x200020002;
+  let recycle := fun (next : R) => release q id (fun (bell : V) => eq bell z next bad);
+  let retire := recycle (write64 s (lit 0x38) retired (write64 s z (lit 0xa) (ret (lit 0x3))));
+  let ack := eq state (lit 0x100020001) (eq word (lit 0x1016a) retire bad) bad;
+  let done := recycle (write64 s z (lit 0xb) (ret (lit 0x4)));
+  let notify := eq (band word (lit 0x8000feff)) (lit 0x80000004) done bad;
+  eq phase (lit 0x9) ack (eq phase (lit 0xa) (eq state retired notify bad) bad)
+
+def Plan_scPhy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (post : V -> (V -> R) -> R)
+    (rx : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> R)
+    (a epoch phase ready gp neutral : V) : R :=
+  let stale := ret (lit 0x0);
+  let s := plus a (lit 0xd000);
+  let fault := halt s epoch (fun (v : V) => ret v);
+  let power := eq (band gp (lit 0xbb100040)) (lit 0x8100040) (grant a s epoch phase neutral) fault;
+  let live := eq ready (lit 0x1f) (lt (lit 0xffffffff) gp fault power) fault;
+  let owner := current s epoch phase (fun (v : V) => eq v (lit 0x1) live stale);
+  eq a (lit 0x0) stale (eq phase (lit 0x7) owner
+    (eq phase (lit 0x9) owner (eq phase (lit 0xa) owner stale)))
+
+def Plan_scPhy_grant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (post : V -> (V -> R) -> R)
+    (rx : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> R)
+    (a s epoch phase neutral : V) : R :=
+  let fault := halt s epoch (fun (v : V) => ret v);
+  let check := fun (v : V) => eq v (lit 0x0) fault (ret v);
+  let step := eq phase (lit 0x7) (post a check) (rx a phase check);
+  eq neutral (lit 0x1) step fault
+
+# Slot-1 emission decomposes into three ordered obligations. In particular
+# a proof for the action alone does not permit a one-TB submission, using
+# the CPU address for TB1 or crossing into another command's 64-byte slot.
+def ScPhySplit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (emit : V -> V -> V -> V -> R)
+    (a dma sku triggers : V) (command descriptor publish : R -> Prop),
+  let z := lit 0x0;
+  let s := plus a (lit 0xd000);
+  let tb := plus a (lit 0xb040);
+  let tfd := plus a (lit 0x3100);
+  (forall (tail : R), descriptor tail -> command
+    (write32 tb z (lit 0x1016a) (write32 tb (lit 0x4) (lit 0x1c)
+      (write32 tb (lit 0x8) sku (write64 tb (lit 0xc) triggers
+        (write64 tb (lit 0x14) z (write64 tb (lit 0x1c) z tail))))))) ->
+  (forall (tail : R), publish tail -> descriptor
+    (write64 tfd (lit 0x4) (plus dma (lit 0xb040)) (write16 tfd (lit 0x2) (lit 0x14)
+      (write64 tfd (lit 0xe) (plus dma (lit 0xb054)) (write16 tfd (lit 0xc) (lit 0x10)
+        (write16 tfd z (lit 0x2) tail)))))) ->
+  publish (write64 s (lit 0x38) (lit 0x100020001)
+    (write32 s (lit 0x40) (lit 0x460) (write32 s (lit 0x44) (lit 0x1)
+      (write64 s (lit 0x48) (lit 0x2) (write64 s z (lit 0x9) (ret (lit 0x2))))))) ->
+  command (Plan_scPhyStage_emit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 wipe emit a dma sku triggers)
+
+theorem scPhySplit : ScPhySplit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (emit : V -> V -> V -> V -> R)
+    (a dma sku triggers : V) (command descriptor publish : R -> Prop) =>
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let s := plus a (lit 0xd000);
+  let tb := plus a (lit 0xb040);
+  let tfd := plus a (lit 0x3100);
+  let bytes := fun (tail : R) => write32 tb z (lit 0x1016a) (write32 tb (lit 0x4) (lit 0x1c)
+    (write32 tb (lit 0x8) sku (write64 tb (lit 0xc) triggers
+      (write64 tb (lit 0x14) z (write64 tb (lit 0x1c) z tail)))));
+  let pair := fun (tail : R) => write64 tfd (lit 0x4) (plus dma (lit 0xb040))
+    (write16 tfd two (lit 0x14) (write64 tfd (lit 0xe) (plus dma (lit 0xb054))
+      (write16 tfd (lit 0xc) (lit 0x10) (write16 tfd z two tail))));
+  let kick := write64 s (lit 0x38) (lit 0x100020001)
+    (write32 s (lit 0x40) (lit 0x460) (write32 s (lit 0x44) (lit 0x1)
+      (write64 s (lit 0x48) two (write64 s z (lit 0x9) (ret two)))));
+  fun (encode : forall (tail : R), descriptor tail -> command (bytes tail))
+      (point : forall (tail : R), publish tail -> descriptor (pair tail))
+      (ring : publish kick) => encode (pair kick) (point kick ring)
+
+# Two different positive exits. A faithful equality branch supplies
+# evidence of the matching phase, queue state and entire solicited header
+# or unsolicited INIT id before even the release of this particular loan.
+def ScPhyMatch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (classify : V -> V -> V -> V -> V -> V -> R)
+    (s q id phase word state : V) (same : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  (forall (x y : V) (yes no : R), (same x y -> P yes) -> P no -> P (eq x y yes no)) ->
+  P (ret z) ->
+  (same phase (lit 0x9) -> same state (lit 0x100020001) -> same word (lit 0x1016a) ->
+    P (release q id (fun (v : V) => eq v z
+      (write64 s (lit 0x38) (lit 0x200020002) (write64 s z (lit 0xa) (ret (lit 0x3)))) (ret z)))) ->
+  (same phase (lit 0xa) -> same state (lit 0x200020002) ->
+    same (band word (lit 0x8000feff)) (lit 0x80000004) ->
+    P (release q id (fun (v : V) => eq v z (write64 s z (lit 0xb) (ret (lit 0x4))) (ret z)))) ->
+  P (Plan_scPhyRx_match V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    packet release take classify s q id phase word state)
+
+theorem scPhyMatch : ScPhyMatch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (classify : V -> V -> V -> V -> V -> V -> R)
+    (s q id phase word state : V) (same : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let nine := lit 0x9;
+  let ten := lit 0xa;
+  let pending := lit 0x100020001;
+  let empty := lit 0x200020002;
+  let expected := lit 0x1016a;
+  let key := band word (lit 0x8000feff);
+  let init := lit 0x80000004;
+  let releaseAck := release q id (fun (v : V) => eq v z
+    (write64 s (lit 0x38) empty (write64 s z ten (ret (lit 0x3)))) bad);
+  let releaseInit := release q id (fun (v : V) => eq v z (write64 s z (lit 0xb) (ret (lit 0x4))) bad);
+  let ack := eq word expected releaseAck bad;
+  let notify := eq key init releaseInit bad;
+  fun (test : forall (x y : V) (yes no : R), (same x y -> P yes) -> P no -> P (eq x y yes no))
+      (stop : P bad)
+      (first : same phase nine -> same state pending -> same word expected -> P releaseAck)
+      (last : same phase ten -> same state empty -> same key init -> P releaseInit) =>
+    test phase nine (eq state pending ack bad) (eq phase ten (eq state empty notify bad) bad)
+      (fun (sent : same phase nine) => test state pending ack bad (fun (live : same state pending) =>
+        test word expected releaseAck bad (first sent live) stop) stop)
+      (test phase ten (eq state empty notify bad) bad (fun (seen : same phase ten) =>
+        test state empty notify bad (fun (free : same state empty) =>
+          test key init releaseInit bad (last seen free) stop) stop) stop)
+
+# A caller that cannot attest neutral overrides can only halt this epoch,
+# without reading firmware, posting the PHY command or taking another loan.
+def ScPhyNeutral : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (post : V -> (V -> R) -> R)
+    (rx : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> R)
+    (a s epoch phase neutral : V) (P : R -> Prop),
+  (forall (x y : R), P y -> P (eq neutral (lit 0x1) x y)) ->
+  P (halt s epoch (fun (v : V) => ret v)) ->
+  P (Plan_scPhy_grant V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    current halt post rx grant a s epoch phase neutral)
+
+theorem scPhyNeutral : ScPhyNeutral :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (post : V -> (V -> R) -> R)
+    (rx : V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> R)
+    (a s epoch phase neutral : V) (P : R -> Prop) =>
+  let error := halt s epoch (fun (v : V) => ret v);
+  let checked := fun (rc : V) => eq rc (lit 0x0) error (ret rc);
+  fun (unsupported : forall (x y : R), P y -> P (eq neutral (lit 0x1) x y)) (stop : P error) =>
+    unsupported (eq phase (lit 0x7) (post a checked) (rx a phase checked)) error stop
+
+# Even the initial slot wipe requires observed retired counters (1,1),
+# an in-window DMA base and alignment. The only non-reject continuation
+# receives the observed IOVA and starts at the selected descriptor.
+def ScPhyWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (emit : V -> V -> V -> V -> R)
+    (a sku triggers state dma : V) (same le : V -> V -> Prop) (P : R -> Prop),
+  let s := plus a (lit 0xd000);
+  (forall (k : V -> R), P (k state) -> P (read64 s (lit 0x38) k)) ->
+  (forall (k : V -> R), P (k dma) -> P (read64 s (lit 0x10) k)) ->
+  (forall (x y : V) (yes no : R), (same x y -> P yes) -> P no -> P (eq x y yes no)) ->
+  (forall (x y : V) (yes no : R), P yes -> (le y x -> P no) -> P (lt x y yes no)) ->
+  P (ret (lit 0x0)) ->
+  (same state (lit 0x200010001) -> le (lit 0x200000) dma -> le dma (lit 0x3fc00000) ->
+    same (band dma (lit 0x1fffff)) (lit 0x0) -> P (wipe a dma sku triggers (lit 0x3100))) ->
+  P (Plan_scPhyStage V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 wipe emit a sku triggers)
+
+theorem scPhyWindow : ScPhyWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> V -> V -> V -> R)
+    (emit : V -> V -> V -> V -> R)
+    (a sku triggers state dma : V) (same le : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let s := plus a (lit 0xd000);
+  let low := lit 0x200000;
+  let high := lit 0x3fc00000;
+  let retired := lit 0x200010001;
+  let bits := fun (d : V) => band d (lit 0x1fffff);
+  let begin := fun (d : V) => wipe a d sku triggers (lit 0x3100);
+  let aligned := fun (d : V) => eq (bits d) z (begin d) bad;
+  let window := fun (d : V) => lt d low bad (lt high d bad (aligned d));
+  let base := read64 s (lit 0x10) window;
+  fun (queue : forall (k : V -> R), P (k state) -> P (read64 s (lit 0x38) k))
+      (grant : forall (k : V -> R), P (k dma) -> P (read64 s (lit 0x10) k))
+      (test : forall (x y : V) (yes no : R), (same x y -> P yes) -> P no -> P (eq x y yes no))
+      (bound : forall (x y : V) (yes no : R), P yes -> (le y x -> P no) -> P (lt x y yes no))
+      (stop : P bad)
+      (ready : same state retired -> le low dma -> le dma high -> same (bits dma) z -> P (begin dma)) =>
+    queue (fun (v : V) => eq v retired base bad) (test state retired base bad
+      (fun (idle : same state retired) => grant window
+        (bound dma low bad (lt high dma bad (aligned dma)) stop (fun (lo : le low dma) =>
+          bound high dma bad (aligned dma) stop (fun (hi : le dma high) =>
+            test (bits dma) z (begin dma) bad (ready idle lo hi) stop)))) stop)
