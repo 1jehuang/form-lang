@@ -43,6 +43,21 @@ BAD = {
     'WlanDeliver': ('if v != ap goto bad', 'if v == ap goto bad', 'iwrDeliver_bound'),
     'Dmar': ('if id <= last goto bad', 'if id < last goto bad', 'dmRoute_scope'),
     'Vtd': ('v = v | 2\nstore64 pt v 16', 'v = v | 3\nstore64 pt v 16', 'vtPrepare_leaves'),
+    'PadContacts': ('v = seen & bit', 'v = seen | bit', 'psSample_scan'),
+    'PadSynaptics': ('store16 wr 0x0304 8', 'store16 wr 0x0204 8', 'psMode_program'),
+    'WlanCard': ('v = radio & 0x10ffff00', 'v = radio & 0xffff00', 'scSilicon'),
+    'WlanContext': ('store16 a 13 70', 'store16 a 12 70', 'scContext_build'),
+    'WlanUcode': ('off = off + 4', 'off = off + 8', 'scSection_emit'),
+    'WlanRfh': ('v = rp << 2', 'v = rp << 5', 'wrTake'),
+    'WlanMld': ('if trailer != 0x20 goto bad', 'if trailer != 0x40 goto bad', 'wmRx_size'),
+    'WlanBoot': ('if bell != 0x02000040', 'if bell != 0x02000048', 'scPrepare_publish'),
+    'WlanPower': ('if rights != 15 goto stop', 'if rights != 14 goto stop', 'iwpStep'),
+    'WlanDma': ('if page < 57 goto write', 'if page < 58 goto write', 'scDmaLeaf'),
+    'WlanKick': ('if cause != 1 goto fault', 'if cause != 0 goto fault', 'scKick_credits'),
+    'WlanBind': ('if tables == 0 goto bad', 'if tables != 0 goto bad', 'scBind_admit'),
+    'WlanCommand': ('store32 tb 4 8', 'store32 tb 2 8', 'iwcInit_post'),
+    'WlanPnvm': ('v = dma + 0x2000', 'v = dma + 0x1000', 'scPnvm_stage'),
+    'WlanNotify': ('if size == 0 goto bad', 'if size != 0 goto bad', 'scAlive_config'),
 }
 
 
@@ -83,6 +98,102 @@ class Devices(unittest.TestCase):
             with self.subTest(law=law):
                 self._reject(name, {name: impl, name + 'Plan': plan}, law)
 
+    def test_rewritten_xps_plans(self):
+        # Also rewrite the corresponding plan, retaining the checked law.
+        cases = (
+            ('WlanCommand', 'iwcSlots', ('slot = wr & 127', 'slot = wr & 255'), ('let slot := band wr (lit 0x7f)', 'let slot := band wr (lit 0xff)')),
+            ('WlanCommand', 'iwcRetire', ('expected = rd & 255', 'expected = rd & 127'), ('eq ack (band rd (lit 0xff)) retire bad', 'eq ack (band rd (lit 0x7f)) retire bad')),
+            ('WlanDma', 'scDmaPolicy', BAD['WlanDma'][:2],
+             ('lt page (lit 0x39) wr pool', 'lt page (lit 0x3a) wr pool')),
+            ('WlanDma', 'scDmaNoAlias',
+             ('scDmaApart tables 0x5000 pa 0x300000', 'scDmaApart tables 0x5000 pa 0x2ff000'),
+             ('check tables 0x5000 pa 0x300000', 'check tables 0x5000 pa 0x2ff000')),
+            ('WlanDma', 'scDmaLinks',
+             ('store64 ptr entry 8200', 'store64 ptr entry 8208'),
+             ('(lit 0x2008) (child 0x4000)', '(lit 0x2010) (child 0x4000)')),
+            ('PadContacts', 'psNoRepeat', BAD['PadContacts'][:2],
+             ('eq (band seen bit) z (record', 'eq (bor seen bit) z (record')),
+            ('PadContacts', 'psFive',
+             ('if 5 < left goto bad', 'if 6 < left goto bad'),
+             ('lt (lit 0x5) count (ret', 'lt (lit 0x6) count (ret')),
+            ('PadSynaptics', 'psSetMode', BAD['PadSynaptics'][:2],
+             ('let payload := write16 wr (lit 0x8) (lit 0x304)', 'let payload := write16 wr (lit 0x8) (lit 0x204)')),
+            ('PadSynaptics', 'psIdentity',
+             ('if v != 0xd01d06cb goto bad', 'if v != 0xd01e06cb goto bad'),
+             ('eq product (lit 0xd01d06cb) (registers', 'eq product (lit 0xd01e06cb) (registers')),
+            ('PadSynaptics', 'psExactOnly',
+             ('if layout != 0x037707080503 goto bad\n# cut program', 'if layout == 0x037707080503 goto bad\n# cut program'),
+             ('eq layout (lit 0x37707080503) (program s layout) bad', 'eq layout (lit 0x37707080503) bad (program s layout)')),
+            ('WlanPnvm', 'scPnExact',
+             ('y = load32 b 8', 'y = load32 b 4'),
+             ('read32 b (lit 0x8) (fun (y : V)', 'read32 b (lit 0x4) (fun (y : V)')),
+            ('WlanPnvm', 'scPnHardware',
+             ('if v != 0x01130048 goto bad', 'if v != 0x01130049 goto bad'),
+             ('eq id (lit 0x1130048) fragments', 'eq id (lit 0x1130049) fragments')),
+            ('WlanPnvm', 'scPnDuplicate',
+             ('if v != 0 goto bad\nprior = prior + step', 'if v == 0 goto bad\nprior = prior + step'),
+             ('eq dup z (next s) bad', 'eq dup z bad (next s)')),
+            ('WlanPnvm', 'scPnPublish', BAD['WlanPnvm'][:2],
+             ('write64 dst (lit 0x8) (plus dma large)', 'write64 dst (lit 0x8) (plus dma small)')),
+            ('WlanPower', 'iwpClock', ('v = sample & 0x00100000', 'v = sample & 1'), ('let status := band sample (lit 0x100000);\n  let poll := eq status', 'let status := band sample (lit 0x1);\n  let poll := eq status')),
+            ('WlanPower', 'iwpCredit', ('left = left - 1', 'left = left - 0'), ('(sat left one)\n    (write64 s', '(sat left (lit 0x0))\n    (write64 s')),
+            ('WlanRfh', 'wrLoan',
+             ('if v == 0 goto poison', 'if v != 0 goto poison'),
+             ('eq (band live mask) z poison (take live)', 'eq (band live mask) z (take live) poison')),
+            ('WlanRfh', 'wrBatch',
+             ('v = wp & 7', 'v = wp & 3'),
+             ('eq (band wp (lit 0x7)) z ring wait', 'eq (band wp (lit 0x3)) z ring wait')),
+            ('WlanRfh', 'wrBound',
+             ('if 4096 < total goto bad', 'if 8192 < total goto bad'),
+             ('lt (lit 0x1000) total bad', 'lt (lit 0x2000) total bad')),
+            ('WlanMld', 'wmEnvelope',
+             ('if n < extent goto bad', 'if extent < n goto bad'),
+             ('lt n (plus len (lit 0x48)) bad (size', 'lt (plus len (lit 0x48)) n bad (size')),
+            ('WlanMld', 'wmPlain',
+             ('v = v & 0xff00000000408feb', 'v = v & 0xff000000004087eb'),
+             ('band raw (lit 0xff00000000408feb)', 'band raw (lit 0xff000000004087eb)')),
+            ('WlanUcode', 'scTruncated',
+             ('v = v & 0xfffffffffffffffc', 'v = v & 0xfffffffc'),
+             ('let padded := band (plus len (lit 0x3)) (lit 0xfffffffffffffffc)',
+              'let padded := band (plus len (lit 0x3)) (lit 0xfffffffc)')),
+            ('WlanUcode', 'scEntry', BAD['WlanUcode'][:2],
+             ('write64 entry z (plus off (lit 0x4))', 'write64 entry z (plus off (lit 0x8))')),
+            ('WlanUcode', 'scLoader',
+             ('store64 out off 24', 'store64 out off 32'),
+             ('let publish := write64 out (lit 0x18) off', 'let publish := write64 out (lit 0x20) off')),
+            ('WlanUcode', 'scHit',
+             ('v = v | 65536', 'v = v | 0'),
+             ('fun (pair : V) => ret (bor pair (lit 0x10000))', 'fun (pair : V) => ret (bor pair (lit 0x0))')),
+            ('WlanCard', 'scWrongRadio', BAD['WlanCard'][:2],
+             ('(lit 0x10ffff00)) (lit 0x113100) (ret sc) no) no))',
+              '(lit 0xffff00)) (lit 0x113100) (ret sc) no) no))')),
+            ('WlanContext', 'scNoStaleSlot',
+             ('if ok != 1 goto bad\nstore64 table', 'if ok == 1 goto bad\nstore64 table'),
+             ('eq ok one publish (ret z)', 'eq ok one (ret z) publish')),
+            ('WlanContext', 'scClockOnly',
+             ('v = ext & 0x130', 'v = ext & 0x131'),
+             ('eq (band ext (lit 0x130)) ext (tobuild', 'eq (band ext (lit 0x131)) ext (tobuild')),
+            ('WlanBoot', 'scNoCredits', BAD['WlanBoot'][:2],
+             ('eq bell (lit 0x2000040)\n    (put', 'eq bell (lit 0x2000048)\n    (put')),
+            ('WlanKick', 'scNoAlive', BAD['WlanKick'][:2],
+             ('eq cause one (read64', 'eq cause (lit 0x0) (read64')),
+            ('WlanKick', 'scStaleHalt',
+             ('if epoch != v goto bad\nstore64 s', 'if epoch == v goto bad\nstore64 s'),
+             ('eq epoch v (write64 s z z no) no)))', 'eq epoch v no (write64 s z z no))))')),
+            ('WlanBind', 'scMapFirst', BAD['WlanBind'][:2],
+             ('eq tables z (ret z) (write64 s (lit 0x80) tables\n    (write64 s z (lit 0x1) (ret tables)))',
+              'eq tables z (write64 s (lit 0x80) tables\n    (write64 s z (lit 0x1) (ret tables))) (ret z)')),
+            ('WlanNotify', 'scNoSku', BAD['WlanNotify'][:2],
+             ('eq size (lit 0x0) (ret (lit 0x0))\n    (write64 a (lit 0x1010) dma (write32 a (lit 0x1018) size ring))',
+              'eq size (lit 0x0) (write64 a (lit 0x1010) dma (write32 a (lit 0x1018) size ring)) (ret (lit 0x0))')),
+            ('WlanNotify', 'scRetireOnce',
+             ('v = phase + 1', 'v = phase + 2'),
+             ('(plus phase (lit 0x1)) (ret rc);', '(plus phase (lit 0x2)) (ret rc);')),
+        )
+        for name, law, impl, plan in cases:
+            with self.subTest(module=name, law=law):
+                self._reject(name, {name: impl, name + 'Plan': plan}, law)
+
     def _reject(self, name, changes, target):
         tmp = Path(tempfile.mkdtemp(dir=self.work))
         original = (io.HERE / 'XpsIo.form').read_text()
@@ -111,7 +222,8 @@ class Devices(unittest.TestCase):
                                 capture_output=True, timeout=60)
         log = result.stdout + result.stderr
         self.assertEqual(result.returncode, 1, log[-512:])
-        self.assertIn(f'{target} failed type checking'.encode(), log, log[-512:])
+        self.assertTrue(f'{target} failed type checking'.encode() in log,
+                        f'{target}: {log[-512:]!r}')
         self.assertFalse(list(out.iterdir()))
 
     def test_linked_instruction(self):
@@ -125,6 +237,12 @@ class Devices(unittest.TestCase):
                             '48 8b 45 90 48 8b 4d c8 48 89 48 10')
         self.assertEqual(self.text.count(acq), 1)
         self._reject_byte(self.text.index(acq) + 3, 2519)
+
+    def test_linked_sc_identity(self):
+        # scPci: change 8086:e440 to 8086:e441 in the movabs immediate.
+        pci = bytes.fromhex('48 b9 86 80 40 e4 00 00 00 00')
+        self.assertEqual(self.text.count(pci), 1)
+        self._reject_byte(self.text.index(pci) + 4, 2890)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'

@@ -30,6 +30,21 @@
 #include "WlanDeliver.inc"
 #include "Dmar.inc"
 #include "Vtd.inc"
+#include "PadContacts.inc"
+#include "PadSynaptics.inc"
+#include "WlanCard.inc"
+#include "WlanContext.inc"
+#include "WlanUcode.inc"
+#include "WlanRfh.inc"
+#include "WlanMld.inc"
+#include "WlanBoot.inc"
+#include "WlanPower.inc"
+#include "WlanDma.inc"
+#include "WlanKick.inc"
+#include "WlanBind.inc"
+#include "WlanCommand.inc"
+#include "WlanPnvm.inc"
+#include "WlanNotify.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -87,6 +102,21 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO WlanDeliver=", testWlanDeliver());
     failed |= row("IO Dmar=", testDmar());
     failed |= row("IO Vtd=", testVtd());
+    failed |= row("IO PadContacts=", testPadContacts());
+    failed |= row("IO PadSynaptics=", testPadSynaptics());
+    failed |= row("IO WlanCard=", testWlanCard());
+    failed |= row("IO WlanContext=", testWlanContext());
+    failed |= row("IO WlanUcode=", testWlanUcode());
+    failed |= row("IO WlanRfh=", testWlanRfh());
+    failed |= row("IO WlanMld=", testWlanMld());
+    failed |= row("IO WlanBoot=", testWlanBoot());
+    failed |= row("IO WlanPower=", testWlanPower());
+    failed |= row("IO WlanDma=", testWlanDma());
+    failed |= row("IO WlanKick=", testWlanKick());
+    failed |= row("IO WlanBind=", testWlanBind());
+    failed |= row("IO WlanCommand=", testWlanCommand());
+    failed |= row("IO WlanPnvm=", testWlanPnvm());
+    failed |= row("IO WlanNotify=", testWlanNotify());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

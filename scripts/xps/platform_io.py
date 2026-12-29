@@ -17,13 +17,15 @@ MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'HdaStream', 'HdaRings', 'WlanBuffer', 'NvmAdmin', 'NvmDoor',
            'PadRequest', 'PadMotion', 'CoreWake', 'IntelCopy', 'IntelQueue',
            'WlanRx', 'PadSession', 'IntelBand', 'CoreSuspend', 'WlanDeliver',
-           'Dmar', 'Vtd')
-PROFILE = '7649c485df32aad2d62b88aed6e2e3fef3b40eacddb8a493d38338ce36c135c1'
-APPROVAL = '90c7aceb1f26d3d237f8c0b0a801571c7bb2c331ddb6d04e21c827da0656ef72'
-WORK = 'abbcfcea58cdf1faac960fc83b20ae9cce3ab809b5f532f167e5a3ff422fc0cb'
-ROWS = 2772  # Ordered work, including control labels.
-LINKED = 2557  # Closed claims for the emitted procedure and statement rows.
-RX = 'fcabc10c07094f3ac8b79e2096e240f03b2fdd5c8dcbbb02ffa69697928eaf35'
+           'Dmar', 'Vtd', 'PadContacts', 'PadSynaptics', 'WlanCard', 'WlanContext',
+           'WlanUcode', 'WlanRfh', 'WlanMld', 'WlanBoot', 'WlanPower', 'WlanDma',
+           'WlanKick', 'WlanBind', 'WlanCommand', 'WlanPnvm', 'WlanNotify')
+PROFILE = 'f89f10e081b434bce684926132284f79956ef91fbbcb2cd2030768c6f524a912'
+APPROVAL = 'a558cadb2ff3e4b7412d3644174f6b27302283d372b71b1e090107e05217a12d'
+WORK = '076c7d90f21c8c76188c81f4b5a7b4f29033b335cf671efcabbb9774df3ab1b7'
+ROWS = 4460  # Ordered work, including control labels.
+LINKED = 4151  # Closed claims for the emitted procedure and statement rows.
+RX = '63c29a6902bcd4e8fb98290506e7418f13343bab59993d6037e089c4c7ac3eec'
 
 
 def _receipts(profile, log):
@@ -35,7 +37,7 @@ def _receipts(profile, log):
             if kind == 'cut':
                 claim += '_' + args[0]
             facts.append(f'checked Arch{claim} by term'.encode())
-    require(len(set(facts)) == 144 and all(log.count(row) == 1 for row in facts),
+    require(len(facts) == len(set(facts)) == 281 and all(log.count(row) == 1 for row in facts),
             'missing hardware protocol receipt')
 
 
@@ -123,12 +125,21 @@ VECTORS = dict.fromkeys((*MODULES, 'touch'), 0)
 
 def observer(root, work):
     """Freestanding test fixture, called only by the two unprivileged VM runners."""
+    return _guest(root, work, 'platform_vectors.c')
+
+
+def replay(root, work):
+    """The same checked bytes, with the XPS snapshot consumer as the caller."""
+    return _guest(root, work, 'device_replay.c')
+
+
+def _guest(root, work, source):
     library, text = build(root, work)
     obj = work / 'drivers.o'
     require(library == obj.read_bytes(), 'device object changed')
     run(work, 'clang', '-target', 'x86_64-linux-gnu', '-O2', '-Wall', '-Wextra', '-Werror',
         '-fno-pie', '-nostdlib', '-ffreestanding', '-fno-stack-protector', '-fno-builtin',
-        '-mno-sse', '-mno-mmx', '-mno-red-zone', '-c', HERE / 'platform_vectors.c', '-o', 'vectors.o')
+        '-mno-sse', '-mno-mmx', '-mno-red-zone', '-c', HERE / source, '-o', 'vectors.o')
     exe = work / 'vectors.elf'
     run(work, 'ld', '--fatal-warnings', '-z', 'noexecstack', '-o', exe, obj, 'vectors.o')
     exe.chmod(0o600)
