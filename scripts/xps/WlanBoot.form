@@ -1,0 +1,127 @@
+import WlanBootPlan
+system implements XpsIo
+# Intel SC/WH-B0, Linux v7.3.6 iwlwifi/{fw/file.h,pcie/ctxt-info.c}.
+# Use only on a private directory just returned by scUcode on the same
+# immutable, authenticated c107 blob. The three partitions must fit the
+# 76 fixed 32 KiB slots [0xa0000,0x300000). Never truncate an image.
+proc scImages a dma fw dir
+local ptr size ok ndx low high pages dst iova table delta
+ptr = load64 dir 40
+ptr = fw + ptr
+size = load64 dir 48
+ok = call scVersion ptr size 1
+if ok != 0x10863 goto bad
+ok = call scVersion ptr size 0xc1
+if ok != 0x10963 goto bad
+ok = call scVersion ptr size 0xcfe
+if ok != 0x10163 goto bad
+ok = call scVersion ptr size 0x203
+if ok != 0 goto bad
+ptr = load64 dir 24
+ptr = fw + ptr
+size = load64 dir 32
+dst = a + 0x80000
+ok = call scCopy dst ptr size
+if ok != 1 goto bad
+low = load64 dir
+high = load64 dir 8
+pages = load64 dir 16
+ok = low + high
+ok = ok + pages
+if 76 < ok goto bad
+ndx = dir + 64
+dst = a + 0xa0000
+iova = dma + 0xa0000
+# cut lmac a fw ndx low high pages dst iova
+lmac:
+table = a + 0x127c
+ok = call scGroup fw ndx low dst iova table
+if ok != 1 goto bad
+delta = low << 4
+ndx = ndx + delta
+delta = low << 15
+dst = dst + delta
+iova = iova + delta
+table = a + 0x107c
+ok = call scGroup fw ndx high dst iova table
+if ok != 1 goto bad
+delta = high << 4
+ndx = ndx + delta
+delta = high << 15
+dst = dst + delta
+iova = iova + delta
+table = a + 0x147c
+ok = call scGroup fw ndx pages dst iova table
+return ok
+bad:
+return 0
+end
+
+# 128-byte board snapshot: PCI[64], RID, BAR0 start and size (u64),
+# CSR_HW_REV and CSR_HW_RF_ID (u32 each), IOVA base, STEP, extensions,
+# nonzero owner epoch (u64 each). Caller certifies system RAM, no aliases,
+# stable inputs, fresh exclusive private arena, trusted c107 firmware with
+# fragmented PNVM capability, matching SKU and platform data. No device
+# access. Zero => discard ALL arena contents even if a prior call succeeded.
+# Success: private control page at a+0xd000, directory at a+0xe000, no live
+# mappings. The CPU-only pages MUST NOT be mapped to the device.
+proc scPrepare board length fw n a capacity
+local rid bar bytes rev rf dma tmp step ext epoch dir q pool ctl bell
+if length != 128 goto bad
+if board == 0 goto bad
+if 0x7fffffffff80 < board goto bad
+rid = load64 board 64
+bar = load64 board 72
+bytes = load64 board 80
+tmp = call scPci board 64 rid bar bytes
+if tmp == 0 goto bad
+rev = load32 board 88
+rf = load32 board 92
+tmp = call scSilicon rev rf
+if tmp != 0x480 goto bad
+dma = load64 board 96
+epoch = load64 board 120
+if epoch == 0 goto bad
+tmp = call scSpace a capacity dma fw n
+if tmp != 1 goto bad
+if a < board goto first
+tmp = board + 128
+if a < tmp goto bad
+goto private
+first:
+tmp = a + 0x300000
+if board < tmp goto bad
+# cut private board fw n a dma epoch
+private:
+step = load64 board 104
+ext = load64 board 112
+tmp = call scClear a
+if tmp != 1 goto bad
+tmp = call scContext a dma step ext
+if tmp != 1 goto bad
+dir = a + 0xe000
+tmp = call scUcode fw n dir 4096
+if tmp == 0 goto bad
+tmp = load32 fw 76
+if tmp != 0x1b444747 goto bad
+tmp = call scImages a dma fw dir
+if tmp != 1 goto bad
+q = a + 0x10000
+pool = dma + 0x40000
+bell = call wrInit q pool
+# cut publish a dma epoch fw n dir bell
+publish:
+if bell != 0x02000040 goto bad
+ctl = a + 0xd000
+store64 ctl epoch 8
+store64 ctl dma 16
+store64 ctl fw 24
+store64 ctl n 32
+store64 ctl bell 40
+tmp = load64 dir 32
+store64 ctl tmp 48
+store64 ctl 1
+return ctl
+bad:
+return 0
+end
