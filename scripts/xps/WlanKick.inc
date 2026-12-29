@@ -16,7 +16,7 @@ static int testWlanKick(void) {
         memcmp(s+8,rom,sizeof rom) || s[0]!=3 || scKick(p,9,3,31,gp|128,1)!=1 ||
         memcmp(s+8,rfh,sizeof rfh) || s[0]!=4 || scKick(p,9,3,31,gp,1) || s[0]!=4 ||
         scHalt(p,9) || s[0]!=0 || s[16]!=0xface) return __LINE__;
-    const uint64_t changes[]={1<<6,1<<20,1<<27,1<<28,1<<29,1u<<31,1ULL<<32};
+    const uint64_t changes[]={1<<6,1<<20,1<<24,1<<25,1<<27,1<<28,1<<29,1u<<31,1ULL<<32};
     for (unsigned phase=1;phase<=3;++phase) {
         memset(s+8,0,64);
         for (unsigned j=0;j<sizeof changes/sizeof changes[0];++j) {

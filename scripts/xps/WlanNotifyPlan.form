@@ -1,0 +1,212 @@
+import XpsWords
+
+def Plan_scAlive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cal : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toconfig : V -> V -> V -> V -> R)
+    (a p n : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let s := plus a (lit 0xd000);
+  let area := lit 0x88000;
+  let select := fun (base : V) => read32 (sat base (lit 0x4)) z (fun (bytes : V) =>
+    read64 s (lit 0x10) (fun (dma : V) =>
+      cal base bytes (plus p (lit 0x7c)) (plus a area) (plus dma area)
+        (fun (size : V) => toconfig a s (plus dma area) size)));
+  let dir := read64 s (lit 0x18) (fun (fw : V) =>
+    read64 a (lit 0xe038) (fun (off : V) => select (plus fw off)));
+  let imr := read32 p (lit 0x94) (fun (on : V) => eq on z dir bad);
+  let active := read32 p (lit 0x8) (fun (flags : V) => eq flags (lit 0xcafe) imr bad);
+  let rx := read16 p (lit 0x6) (fun (seq : V) => eq (band seq (lit 0x8000)) z bad active);
+  eq n (lit 0xa0) (read16 p (lit 0x4) (fun (id : V) => eq id (lit 0x1) rx bad)) bad
+
+def Plan_scAlive_config (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cal : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toconfig : V -> V -> V -> V -> R)
+    (a s dma size : V) : R :=
+  let ring := write32 s (lit 0x40) (lit 0xa05c04) (write32 s (lit 0x44) (lit 0x4)
+    (write64 s (lit 0x48) (lit 0x100000) (ret (lit 0x2))));
+  eq size (lit 0x0) (ret (lit 0x0))
+    (write64 a (lit 0x1010) dma (write32 a (lit 0x1018) size ring))
+
+def Plan_scInit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (command : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (a p n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let s := plus a (lit 0xd000);
+  let state := plus s (lit 0x38);
+  let post := read16 state (lit 0x2) (fun (wp : V) => write32 s (lit 0x40) (lit 0x460)
+    (write32 s (lit 0x44) one (write64 s (lit 0x48) wp (ret (lit 0x3)))));
+  let cmd := read64 s (lit 0x10) (fun (dma : V) =>
+    command (plus a (lit 0x3000)) (lit 0xa000) (plus dma (lit 0x3000)) state (lit 0x7)
+      (fun (result : V) => eq result one post no));
+  let done := read32 p (lit 0x8) (fun (status : V) => eq status z cmd no);
+  let rx := read16 p (lit 0x6) (fun (seq : V) => eq (band seq (lit 0x8000)) z no done);
+  eq n (lit 0xc) (read16 p (lit 0x4) (fun (id : V) => eq id (lit 0xcfe) rx no)) no
+
+def Plan_scEvent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> (V -> R) -> R)
+    (alive : V -> V -> V -> (V -> R) -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (stage : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> (V -> R) -> R)
+    (release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (tohandle : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> V -> V -> R)
+    (a epoch phase ready gp : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stale := ret z;
+  let s := plus a (lit 0xd000);
+  let q := plus a (lit 0x10000);
+  let fault := halt s epoch (fun (r : V) => ret r);
+  let inspect := fun (id : V) =>
+    let p := plus (plus a (lit 0x40000)) (shl (sat id one) (lit 0xc));
+    packet p (lit 0x1000) (fun (n : V) => eq n z fault (tohandle a s epoch phase q id p n));
+  let poll := take q (fun (id : V) => eq id z (ret one) (lt (lit 0x40) id fault (inspect id)));
+  let power := eq (band gp (lit 0xbb100040)) (lit 0x8100040) poll fault;
+  let grant := eq ready (lit 0x1f) (lt (lit 0xffffffff) gp fault power) fault;
+  let owner := current s epoch phase (fun (v : V) => eq v one grant stale);
+  eq a z stale (lt phase (lit 0x4) stale (lt (lit 0x6) phase stale owner))
+
+def Plan_scEvent_handle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> (V -> R) -> R)
+    (alive : V -> V -> V -> (V -> R) -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (stage : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> (V -> R) -> R)
+    (release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (tohandle : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> V -> V -> R)
+    (a s epoch phase q id p n : V) : R :=
+  let fault := halt s epoch (fun (v : V) => ret v);
+  let ok := toretire s epoch phase q id;
+  let reclaimed := reply (plus s (lit 0x38)) p n (fun (v : V) =>
+    eq v (lit 0x1) (ok (lit 0x4)) fault);
+  let init := stage a p n (fun (v : V) => eq v (lit 0x3) (ok v) fault);
+  let sku := alive a p n (fun (v : V) => eq v (lit 0x2) (ok v) fault);
+  eq phase (lit 0x4) sku (eq phase (lit 0x5) init reclaimed)
+
+def Plan_scEvent_retire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> (V -> R) -> R)
+    (alive : V -> V -> V -> (V -> R) -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (stage : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> (V -> R) -> R)
+    (release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (tohandle : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> V -> V -> R)
+    (s epoch phase q id rc : V) : R :=
+  let fault := halt s epoch (fun (v : V) => ret v);
+  let next := write64 s (lit 0x0) (plus phase (lit 0x1)) (ret rc);
+  release q id (fun (bell : V) => eq bell (lit 0x0) next fault)
+
+# An absent/malformed SKU publishes neither scratch pointer nor doorbell.
+def ScNoSku : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cal : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toconfig : V -> V -> V -> V -> R)
+    (a s dma size : V) (P : R -> Prop),
+    (P (ret (lit 0x0))) ->
+    (forall (a b : R), P a -> P (eq size (lit 0x0) a b)) ->
+    P (Plan_scAlive_config V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    cal toconfig a s dma size)
+
+theorem scNoSku : ScNoSku :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cal : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (toconfig : V -> V -> V -> V -> R)
+    (a s dma size : V) (P : R -> Prop)
+    (stop : P (ret (lit 0x0)))
+    (reject : forall (a b : R), P a -> P (eq size (lit 0x0) a b)) =>
+    let kick := write32 s (lit 0x40) (lit 0xa05c04) (write32 s (lit 0x44) (lit 0x4)
+      (write64 s (lit 0x48) (lit 0x100000) (ret (lit 0x2))));
+    reject (ret (lit 0x0)) (write64 a (lit 0x1010) dma
+      (write32 a (lit 0x1018) size kick)) stop
+
+# One release of this exact lease precedes the only phase advance.
+def ScRetireOnce : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> (V -> R) -> R)
+    (alive : V -> V -> V -> (V -> R) -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (stage : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> (V -> R) -> R)
+    (release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (tohandle : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> V -> V -> R)
+    (s epoch phase q id rc : V) (P : R -> Prop),
+    (P (release q id (fun (word : V) => eq word (lit 0x0)
+      (write64 s (lit 0x0) (plus phase (lit 0x1)) (ret rc))
+      (halt s epoch (fun (v : V) => ret v))))) ->
+    P (Plan_scEvent_retire V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    reply alive current halt stage packet release take tohandle toretire s epoch phase q id rc)
+
+theorem scRetireOnce : ScRetireOnce :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reply : V -> V -> V -> (V -> R) -> R)
+    (alive : V -> V -> V -> (V -> R) -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (stage : V -> V -> V -> (V -> R) -> R)
+    (packet : V -> V -> (V -> R) -> R)
+    (release : V -> V -> (V -> R) -> R)
+    (take : V -> (V -> R) -> R)
+    (tohandle : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> V -> V -> R)
+    (s epoch phase q id rc : V) (P : R -> Prop)
+    (done : P (release q id (fun (word : V) => eq word (lit 0x0)
+      (write64 s (lit 0x0) (plus phase (lit 0x1)) (ret rc))
+      (halt s epoch (fun (v : V) => ret v))))) =>
+    done
