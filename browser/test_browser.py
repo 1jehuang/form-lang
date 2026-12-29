@@ -340,7 +340,7 @@ class BrowserTest(unittest.TestCase):
             window 'Copy from page'
             xdotool windowfocus "$id" mousemove --window "$id" "$3" "$4" mousedown 1 \
                     mousemove --window "$id" "$5" "$4" mouseup 1
-            xdotool key --delay 60 ctrl+c Tab Tab ctrl+a ctrl+v Tab Return
+            xdotool key --delay 60 ctrl+c Tab Tab ctrl+a ctrl+v Tab space
             window 'Lemon café'
             xdotool mousemove --window "$id" "$6" "$4" click 2
             window Linked
@@ -401,6 +401,51 @@ class BrowserTest(unittest.TestCase):
         self.assertEqual(self.browse('tab', 'tab', 'enter')['title'], 'Stay')
         self.assertEqual(self.browse('open:?stale', 'shift-tab', 'enter')['url'],
                          '/index.html?q=new+value')
+
+    def test_choices_labels_pixels_validation_and_submission(self):
+        self.start.write_text('''<form action="notes/list.html">
+          <p><input type=checkbox id=c name=seen required><label for=c>Observed</label></p>
+          <p><label><input id=a type=radio name=species value=Bluebird required>Bluebird</label>
+             <label><input id=b type=radio name=species value="Red Kite">Kite</label></p>
+          <input type=checkbox name=extra disabled checked><button id=save>Save</button>
+          </form>''')
+        (self.site / 'notes/list.html').write_text('<title>Stored</title>')
+        page, before = self.frame()
+        controls = {n['id']: n for n in page['nodes'] if n['id']}
+        labels = {d['text']: click(d) for d in page['draws'] if d['text']}
+        send = click(controls['save'])
+        self.assertEqual(controls['c']['box'][2:], [18, 18])
+        self.assertFalse(controls['c']['checked'])
+        self.assertIn('required', self.browse(send)['message'])
+        seen = labels['Observed']
+        updated, after = self.frame(seen)
+        self.assertEqual(updated['nodes'][updated['focus']]['id'], 'c')
+        self.assertTrue(updated['nodes'][updated['focus']]['checked'])
+        x, y, w, h = controls['c']['box']
+        area = (x+2, y+2, x+w-2, y+h-2)
+        self.assertEqual(len(before.crop(area).getcolors()), 1)
+        self.assertIn((34, 86, 199), [rgb for _, rgb in after.crop(area).getcolors()])
+        self.assertIn('required', self.browse(seen, send)['message'])
+        options = [seen, labels['Bluebird'], labels['Kite']]
+        chosen = self.browse(*options, 'resize:360x320')
+        self.assertEqual({n['id']: n['checked'] for n in chosen['nodes'] if 'checked' in n},
+                         {'c': True, 'a': False, 'b': True, '': True})
+        expected = '/notes/list.html?seen=on&species=Red+Kite'
+        self.assertEqual(self.browse(*options, send)['url'], expected)
+        keys = ['tab','enter','tab','tab','enter','tab','enter']
+        self.assertEqual(self.browse(*keys)['url'], expected)
+        self.assertIn('required', self.browse(*options, 'tab', 'shift-tab', seen, send)['message'])
+
+    def test_radio_defaults_and_groups_do_not_cross_forms(self):
+        self.start.write_text('''<form><input id=a type=radio name=color checked>
+          <input id=b type=radio name=color checked><input id=c type=radio name=Color checked>
+          <input type=radio id=d checked><input type=radio id=e checked></form>
+          <form><input id=f type=radio name=color checked></form>''')
+        def checked(*steps):
+            return [n['id'] for n in self.browse(*steps)['nodes'] if n.get('checked')]
+        self.assertEqual(checked(), list('bcdef'))
+        self.assertEqual(checked('tab', 'enter', 'enter'), list('acdef'))
+        self.assertEqual(checked('tab', 'enter', 'reload'), list('bcdef'))
 
     def test_get_form_refusals_do_not_navigate(self):
         for form, fields in [('method=post', ''), ('', '<input type=password>'),

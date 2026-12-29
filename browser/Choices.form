@@ -1,0 +1,119 @@
+import Types
+system implements Profile
+
+string bcInput "input"
+string bcTypes "checkbox radio"
+string bcType "type"
+string bcName "name"
+string bcChecked "checked"
+
+# A checked radio can only turn off when another radio in its group wins.
+# The group points directly at the old winner, so activation is constant work.
+proc bcToggle node
+local bits group prev
+bits = load64 node Node_choice
+if bits < 4 goto done
+if bits < 6 goto flip
+group = load64 node Node_group
+if group == 0 goto select
+prev = load64 group Radio_selected
+if prev == 0 goto save
+store64 prev 6 Node_choice
+save:
+store64 group node Radio_selected
+select:
+store64 node 7 Node_choice
+return 0
+flip:
+bits = bits ^ 1
+store64 node bits Node_choice
+done:
+return 0
+end
+
+# An unchecked required radio can be satisfied by an enabled peer. A
+# checkbox or a nameless radio is required independently of its neighbors.
+proc bcSatisfied node
+local group selected role
+group = load64 node Node_group
+if group == 0 goto no
+selected = load64 group Radio_selected
+if selected == 0 goto no
+role = call sfRole selected
+if role != 6 goto no
+return 1
+no:
+return 0
+end
+
+# Called once after parsing, before scripts or CSS. Radio names are
+# case-sensitive. Charge the worst possible string comparison for each
+# group examined, not just the number of controls, and never reinitialize
+# checkedness on later style passes.
+proc brControls doc
+local node n groups budget key value kind owner name cost group t
+groups = 0
+budget = 4194304
+node = load64 doc Doc_nodes
+n = load64 doc Doc_count
+scan:
+if n == 0 goto done
+key = addr bcInput
+value = load64 node Node_name
+t = call brEq value key
+if t == 0 goto next
+key = addr bcType
+value = call brAttr node key
+key = addr bcTypes
+kind = call csWord value key
+if kind == 0 goto next
+if kind == 2 goto radio
+store64 node 4 Node_choice
+goto initial
+radio:
+store64 node 6 Node_choice
+key = addr bcName
+name = call brAttr node key
+cost = call brLen name
+if cost == 0 goto initial
+cost = cost + 1
+owner = call sfOwner doc node
+group = groups
+find:
+if group == 0 goto create
+if budget < cost goto limit
+budget = budget - cost
+t = load64 group Radio_owner
+if t != owner goto advance
+t = load64 group Radio_name
+t = call brEq name t
+if t != 0 goto assign
+advance:
+group = load64 group Radio_next
+goto find
+create:
+group = call brAlloc doc Radio_size
+if group == 0 goto bad
+store64 group groups Radio_next
+store64 group owner Radio_owner
+store64 group name Radio_name
+store64 group 0 Radio_selected
+groups = group
+assign:
+store64 node group Node_group
+initial:
+key = addr bcChecked
+t = call brAttr node key
+if t == 0 goto next
+call bcToggle node
+next:
+node = node + Node_size
+n = n - 1
+goto scan
+done:
+return 1
+limit:
+store64 doc 2 Doc_error
+bad:
+return 0
+end

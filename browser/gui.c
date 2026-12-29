@@ -341,7 +341,8 @@ static void keypress(Window *w, SDL_Keysym sym) {
         else if (p->info.editing && (k == SDLK_BACKSPACE || (w->select_input && k == SDLK_DELETE))) {
             issue(w,(Command){.op=w->select_input ? REPLACE : ERASE},"");
             w->select_input = false;
-        } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) activate(w,(Command){.op=ACTIVATE});
+        } else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || (k == SDLK_SPACE && p->info.button))
+            activate(w,(Command){.op=ACTIVATE});
         else if (k == SDLK_UP) scroll_page(w,-40);
         else if (k == SDLK_DOWN) scroll_page(w,40);
         else if (k == SDLK_PAGEUP || (k == SDLK_SPACE && shift && !p->info.editing)) scroll_page(w,32-(int)p->h);

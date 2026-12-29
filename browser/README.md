@@ -44,6 +44,7 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 | Drag, Ctrl+A, Ctrl+C | Select part or all of a page and copy text |
 | Ctrl+A then Ctrl+X, Ctrl+V | Cut the selected field value, paste in a field |
 | Tab, Shift+Tab, Enter | Focus the next or previous control, activate it |
+| Space | Toggle a focused checkbox, select a radio option or press a button |
 | Ctrl+[, Ctrl+], Ctrl+R, Esc | Back, Forward, Reload, Stop |
 | Ctrl+F, F3, Shift+F3 | Find a phrase and step forward or backward through matches |
 | Ctrl+D, Ctrl+B | Toggle a bookmark, show session bookmarks |
@@ -99,7 +100,9 @@ browser/out/form-browser https://example.com/ --snapshot example.png
 The host requires DNS names, public IPv4 destinations on port 443, certificate
 and hostname checks, supported response types and same-origin stylesheets and
 images. It follows at most three redirects per resource. Simple same-origin
-GET forms support text and search fields, required checks and submit buttons.
+GET forms support text and search fields, checkboxes, radio groups,
+required checks and submit buttons. Click a wrapping label or an explicit
+`label for=...` to use its control. Checked values default to `on`.
 Enter in a text field omits the button. An explicit button sends its own
 name and value too. Query-bearing requests cannot redirect to other origins.
 **Search text goes in the URL**, including history and dumps. Use sample

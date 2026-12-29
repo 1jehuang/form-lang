@@ -28,7 +28,7 @@ typedef struct {
     unsigned op, a, b, len;
 } Command;
 typedef struct {
-    unsigned kind, top, bottom, cursor, editing, nodes, draws, bytes, submission, hovering;
+    unsigned kind, top, bottom, cursor, editing, nodes, draws, bytes, submission, hovering, button;
     char title[MAX_TITLE], target[URL_CAP], status[MAX_TITLE];
 } Reply;
 

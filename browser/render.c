@@ -79,7 +79,7 @@ static bool open_document(Doc *d, Command cmd) {
     if (!resize_page(d, cmd.a, cmd.b) || cmd.len > INPUT_CAP ||
         !receive(0, page.bytes, cmd.len)) return false;
     page.bytes[cmd.len] = 0;
-    if (!brParse(W(d), W(page.bytes), cmd.len) || !assets(d)) return false;
+    if (!brParse(W(d), W(page.bytes), cmd.len) || !brControls(W(d)) || !assets(d)) return false;
     if (!page.web) {
         unsigned scripts = 0;
         for (Word i = 0; i < d->count; ++i) {
@@ -151,6 +151,7 @@ static bool present(Doc *d, Reply *r) {
     r->cursor = link ? (brEditable(link) ? 2 : 1) : 0;
     r->hovering = d->hover != 0;
     r->editing = brEditable(d->focus);
+    r->button = d->focus && PTR(Node, d->focus)->display == 9;
     r->nodes = d->count;
     r->draws = d->length;
     label(r->title, sizeof r->title, STR(d->title));

@@ -60,6 +60,7 @@ bool inspect(const Doc *d) {
         fputs(",\"href\":", f); string(f, brHref(W(n)));
         fputs(",\"text\":", f); string(f, n->text);
         fputs(",\"value\":", f); string(f, n->value);
+        if (n->choice) fprintf(f, ",\"checked\":%s", n->choice & 1 ? "true" : "false");
         fprintf(f, ",\"parent\":%d,\"link\":%d,\"hidden\":%lu,\"display\":%lu,"
                    "\"ink\":%lu,\"fill\":%lu,\"font\":%lu,\"face\":%lu,\"box\":[%lu,%lu,%lu,%lu]}",
                 index_of(d, n->parent), index_of(d, n->link), n->hidden, n->display,
