@@ -32,11 +32,12 @@ class Contracts(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.work = Path(tmp.name)
 
-    def seal(self, **modules):
+    def seal(self, *, profiles=None, **modules):
         # Refresh source and profile seals so errors cannot be stale digests.
         model = 'architecture 2\n'
         for name, (body, declarations) in modules.items():
-            source = 'system implements VerticalBounds\n' + body
+            profile = (profiles or {}).get(name, 'VerticalBounds')
+            source = f'system implements {profile}\n' + body
             (self.work / f'{name}.form').write_text(source)
             digest = sha256(f'{name}\0{source}\0'.encode()).hexdigest()
             model += f'module {name} {digest}\n{declarations}'
@@ -177,6 +178,28 @@ theorem exactReturn (u : ArchWord) : Same (Expected u) (Expected u) :=
         self.exercise(True, SPEC)
         self.seal(Peer=ID, Vertical=raw(SPEC.replace('ArchReady', 'Unknown')))
         self.exercise(False)
+
+    def test_peer_profile_bytes(self):
+        # Seal both distinct implements lines into the same ordered plan.
+        body = BODY + 'def AnyPost : ArchPost := ArchAny\n'
+        self.seal(Peer=ID, Vertical=raw(body=body), profiles={'Vertical': 'OtherBounds'})
+        root = self.work / 'VerticalBounds.form'
+        peer = self.work / 'OtherBounds.form'
+        base = root.read_text()
+        peer.write_text(base)
+        self.exercise(True, SPEC)
+        for post in ('AnyPost', 'ArchNever'):
+            with self.subTest(post=post):
+                spec = SPEC.rsplit(' ', 1)[0] + ' ' + post
+                variant = base.replace(SPEC, spec)
+                self.assertEqual(len(variant) == len(base), post == 'AnyPost')
+                peer.write_text(variant)
+                self.exercise(False)
+                # The variant itself is valid when both roots agree.
+                root.write_text(variant)
+                self.invoke([compiler, '--check', self.work / 'Vertical.form'], True,
+                            ['assume vertical 1 ' + spec.split(' assume ')[1]])
+                root.write_text(base)
 
     def test_raw(self):
         self.seal(Vertical=raw())
