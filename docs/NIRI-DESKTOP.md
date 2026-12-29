@@ -61,8 +61,12 @@ to quit. Edit `notes.html` with Nano and run `lynx -dump notes.html` to
 check the text. Running `lynx` with no arguments opens the bundled help.
 There is no access to the external web or a host browser profile.
 The bundled Jcode CLI supports local commands such as `jcode --version` and
-`jcode memory stats`. No model or credentials are supplied. The interactive
-Jcode TUI is not part of this session's tested app set.
+`jcode memory stats`. To try the packaged interactive TUI in a disposable
+guest, run `jcode --no-update --no-selfdev --onboarding-sim` in Foot.
+Use **Tab** and **Shift+Tab** to move between the synthetic welcome cards.
+On the summary card the arrow keys move the highlight, not the page.
+This tests terminal interaction, not a model turn or a real sign-in.
+No model or credentials are supplied.
 
 ## Optional private workspace
 
@@ -186,6 +190,8 @@ inside a private temporary directory.
 ```sh
 python3 -B scripts/kernel/test_niri_desktop.py -v
 python3 -B scripts/kernel/test_niri_session.py -v
+python3 -B scripts/kernel/test_niri_jcode.py -v
+python3 -B scripts/kernel/test_pty_edge.py --kernel .lake/serverless/form-kernel
 ```
 
 The first test suite needs `xdotool` and Pillow with XCB support. It starts a
@@ -213,5 +219,13 @@ monitor must clean up the stage. Rejection cases
 include a local Git transport attempt (`git ls-remote .`), unsafe volume
 paths, malformed and short input, invalid strip bounds and excess decompressed
 output. The second suite retains native/KVM screenshot parity and its negative
-controls. These are observations about this setup, not machine-checked
-isolation or timing proofs.
+controls.
+
+The Jcode test uses a new temporary home, no persistent volume and no network
+grant. It calibrates text recognition with normal and bold glyphs in that
+same Foot, then decodes the welcome, three-provider summary and selection
+cards from guest pixels. Nine screen checks require both directions of travel
+and both arrow reversals. The test never accepts a login or import. Closing
+the input pipe must shut down the desktop cleanly. The PTY test separately
+checks edge-triggered readiness on Linux, Form KVM and Form TCG. These are
+observations about this setup, not machine-checked isolation or timing proofs.

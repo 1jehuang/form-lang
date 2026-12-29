@@ -1,0 +1,193 @@
+"""Exercise the packaged Jcode TUI in disposable Form KVM Niri, never host X11."""
+from functools import lru_cache
+import os
+from pathlib import Path
+import re
+import secrets
+import string
+import tempfile
+import time
+import unittest
+
+from PIL import Image
+
+import niri_desktop as live
+
+
+# niri_desktop.viewer sends XKB US hardware keycodes (evdev + 8).
+US = {c: start + i for start, row in ((10, '1234567890-='), (24, 'qwertyuiop[]'),
+                                     (38, "asdfghjkl;'"), (52, 'zxcvbnm,./'),
+                                     (51, '\\'), (65, ' ')) for i, c in enumerate(row)}
+SHIFT = dict(zip('!@#$%^&*()_+{}:"<>?|', "1234567890-=[];',./\\", strict=True))
+TAB, RETURN, LSHIFT, LEFT, RIGHT = 23, 36, 50, 113, 114
+ATLAS = string.ascii_letters + string.digits + '/='
+COMMAND = '/usr/bin/jcode --no-update --no-selfdev --onboarding-sim'
+# The dedicated welcome layout hides the transient status notice. Check the
+# visible body instead. Only the simulator supplies this three-provider set
+# to the empty guest home. Never submit a login or import a provider.
+CARDS = {
+    1: ('Log in to OpenAI', 'Yes', 'No'),
+    2: ('We found 3 existing logins', 'Import less', 'GitHub Copilot'),
+    3: ('Continue', 'OpenAI/Codex', 'GitHub Copilot', 'Yes', 'No'),
+}
+
+
+@lru_cache(maxsize=2048)
+def ink(cell):
+    """Binary mask relative to cell background, ignoring text color and polarity."""
+    lo, hi = min(cell), max(cell)
+    if hi - lo < 6:
+        return 0
+    threshold = (lo + hi + 1) // 2
+    bg = int(cell[0] >= threshold)
+    table = bytes([bg]) * threshold + bytes([1 - bg]) * (256 - threshold)
+    return int.from_bytes(cell.translate(table), 'little')
+
+
+def lines(screen):
+    # Stock 900x1105 Foot, Liberation Mono 11, no padding, under the 20px bar.
+    grey = screen.crop((0, 20, 900, 1125)).convert('L')
+    for y in range(0, 61 * 18, 18):
+        yield [ink(grey.crop((x, y, x + 9, y + 18)).tobytes()) for x in range(0, 900, 9)]
+
+
+def decoder(screen):
+    rows = lines(screen)
+    glyphs = {0: ' '}
+    for _ in range(2):  # Normal and bold, calibrated in this same Foot.
+        for mask, char in zip(next(rows), ATLAS):
+            if glyphs.setdefault(mask, char) != char:
+                raise RuntimeError('ambiguous glyph or unexpected Foot font/geometry')
+
+    @lru_cache(maxsize=2048)
+    def match(mask):
+        if mask in glyphs:
+            return glyphs[mask]
+        # Allow only a few antialiasing pixels to cross the threshold.
+        distance, char = min(((mask ^ g).bit_count(), c) for g, c in glyphs.items())
+        return char if distance <= 4 else '?'
+
+    return lambda shot: '\n'.join(''.join(map(match, row)) for row in lines(shot))
+
+
+def exercise(desktop):
+    def pump():
+        result = desktop.pump()
+        if result is not None:
+            raise RuntimeError(f'unexpected desktop exit {result}')
+
+    def key(*codes):
+        for code in codes:
+            desktop.send(1, code)
+        for code in reversed(codes):
+            desktop.send(2, code)
+        pump()
+        time.sleep(.008)
+
+    def shell(command):
+        for c in command:
+            if c.isupper() or c in SHIFT:
+                key(LSHIFT, US[SHIFT.get(c, c.lower())])
+            else:
+                key(US[c])
+        key(RETURN)
+
+    def wait(label, condition, timeout=45):
+        deadline = time.monotonic() + timeout
+        last = 0
+        while time.monotonic() < deadline:
+            pump()
+            if desktop.screen.frames > last:
+                last = desktop.screen.frames
+                shot = Image.frombytes('RGB', (live.WIDTH, live.HEIGHT),
+                                       bytes(desktop.screen.pixels), 'raw', 'BGRX')
+                if condition(shot):
+                    print('OK', label, flush=True)
+                    return shot
+            time.sleep(.01)
+        raise TimeoutError('no visible response: ' + label)
+
+    def marker(rgb):
+        return r'\e[48;2;%sm            \e[m' % ';'.join(map(str, rgb))
+
+    def visible(shot, rgb):
+        return shot.crop((0, 20, 148, live.HEIGHT)).tobytes().count(rgb) > 1000
+
+    # Same boot and executed-command signals as LiveDesktop.exercise, using
+    # Desktop.send and Screen directly. Never open a host display or a volume.
+    cyan = (137, 220, 235)
+    wait('Waybar and Foot', lambda s: s.getpixel((900, 19)) == s.getpixel((900, 300)) == cyan
+         and s.crop((0, 20, 800, 115)).tobytes().count(bytes.fromhex('cdd6f4')) > 350)
+    ready, returned = (bytes((red, *secrets.token_bytes(2))) for red in (93, 171))
+    clear = r'\e[2J\e[H'
+    shell('[[ $HOME == /tmp/home && ! -e /persist && -t 0 && -t 1 && '
+          '$JCODE_NO_TELEMETRY == 1 && $JCODE_NO_UPDATE == 1 ]] && '
+          f"printf '{clear}{ATLAS}\\n\\e[1m{ATLAS}\\e[m\\n{marker(ready)}\\n'")
+    decode = decoder(wait('disposable offline shell and glyphs', lambda s: visible(s, ready)))
+    # No script(1), replacement program, extra PTY, server fixture, or TUI log.
+    # The status marker is printed only after the actual foreground app exits.
+    shell(f"printf '{clear}'; {COMMAND}; printf '{marker(returned)} status=%d\\n' \"$?\"")
+
+    def step(n):
+        seen = set()
+
+        def painted(shot):
+            text = decode(shot)
+            if visible(shot, returned):
+                status = re.search(r'status=(\d+)', text)
+                code = status[1] if status else 'unknown'
+                panic = ' reader source not set' if 'reader source not set' in text else ''
+                raise RuntimeError(f'Jcode returned early: status={code}{panic}')
+            # If the installed UI changes, diagnose only these fixed labels.
+            # Never return raw terminal contents or read any application logs.
+            for label in ('Starting server', 'Welcome to jcode', 'Telemetry settings',
+                          *(s for card in CARDS.values() for s in card)):
+                if label in text:
+                    seen.add(label)
+            pages = [page for page, card in CARDS.items() if all(s in text for s in card)]
+            return pages == [n] and 'Welcome to jcode' in text
+
+        try:
+            wait(f'Onboarding card {n}: {CARDS[n][0]}', painted)
+        except TimeoutError as error:
+            raise TimeoutError(f'{error}. Observed labels: {sorted(seen)}') from None
+
+    step(1)
+    # Only simulator navigation, never Return or a prompt. Vary which neighbor
+    # must replace page 2. Require all reversals, not just a moving cursor.
+    # On card 2 the arrows move the highlight, not the page. Use the
+    # arrows returning from cards 1 and 3, where they do change pages.
+    choices = [((TAB,), 3, LEFT), ((LSHIFT, TAB), 1, RIGHT)]
+    secrets.SystemRandom().shuffle(choices)
+    for direction, target, back in choices:
+        key(TAB)
+        step(2)
+        key(*direction)
+        step(target)
+        key(back)
+        step(2)
+        key(LSHIFT, TAB)
+        step(1)
+
+    desktop.writer.close()  # Same clean desktop shutdown as LiveDesktop.test_input.
+    deadline = time.monotonic() + 30
+    while (result := desktop.pump()) is None:
+        if time.monotonic() > deadline:
+            raise TimeoutError('guest shutdown')
+        time.sleep(.01)
+    if result != 0:
+        raise RuntimeError(f'desktop close status {result}')
+
+
+class JcodeDesktop(unittest.TestCase):
+    def test_navigation(self):
+        if 0 in (os.getuid(), os.geteuid()):
+            self.fail('run as an ordinary user')
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            image = live.stage(Path(tmp).resolve())
+            with live.launch(image) as desktop:
+                exercise(desktop)
+
+
+if __name__ == '__main__':
+    unittest.main()
