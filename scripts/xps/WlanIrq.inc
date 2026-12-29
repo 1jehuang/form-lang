@@ -86,5 +86,14 @@ static int testWlanIrq(void) {
     }
     if (scIrqTake(p,9,31,0,0,0) || scIrqOpen(p,10,31,16) || memcmp(d,expect,sizeof d))
         return __LINE__;
+    /* Only an explicitly armed NVM completion can follow the boot gate. */
+    for (unsigned phase=11;phase<=14;++phase) {
+        d[0]=phase;
+        if (phase!=12) {
+            if (!scIrqRefused(d,0,31,0,0,0)) return __LINE__;
+        } else if (!scIrqRefused(d,0,31,15,0,0) || scIrqTake(p,9,31,0,0,0)!=2 ||
+                   !scIrqRefused(d,1,31,phase,3,0) || scIrqDone(p,9,31,phase,4)!=1 ||
+                   d[0] || d[2] || memcmp(d+4,live+2,sizeof line)) return __LINE__;
+    }
     return 0;
 }

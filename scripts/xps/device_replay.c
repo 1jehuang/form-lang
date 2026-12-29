@@ -5,6 +5,7 @@
 #include "guest_vectors.h"
 #include "sc_attach.h"
 #include "sc_serial.h"
+#include "sc_probe.h"
 
 extern uint64_t scPrepare(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scPrepare");
@@ -85,6 +86,9 @@ static int replay(void) {
         err=scSerial(arena,board[15],board[12],image+c[0],image+c[1],c[2],
                       image+c[3],c[4],phy,0);
         if (err) return 2000+100*i+err;
+        /* Only the request ABI comes from the installed firmware. */
+        err=scProbeReplay(arena,board[15],board[12],0);
+        if (err) return 3000+100*i+err;
     }
     return 0;
 }

@@ -137,7 +137,9 @@ def replay(work):
             'firmware_sha256': IMAGE, 'driver_rx_sha256': platform_io.RX,
             'lmac': 29, 'umac': 20, 'paging': 24, 'command_versions': 242,
             'pnvm_skus': 8, 'descriptor_bytes': len(pad), 'host_owner': 'iwlwifi',
-            'simulated_irqs_per_sku': 6, 'simulated_init_complete': True,
+            'simulated_irqs_per_sku': 7, 'simulated_init_complete': True,
+            'simulated_nvm_reply': 'v5, synthetic profiles only',
+            'simulated_shutdown': 'stop and APM reset transcript, synthetic acknowledgments',
             'neutral_antenna_and_filters': 'test assumption, not an NVM observation',
             'live_dma': False, 'radio_started': False, 'physical_boot': False}
 

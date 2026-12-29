@@ -1,0 +1,164 @@
+import WlanProbePlan
+system implements XpsIo
+# Linux v7.3.6 iwlwifi: mld/mld.c probes iwl_get_nvm between the first
+# iwl_mld_load_fw and stop. iwl-nvm-parse.c, fw/api/{commands,nvm-reg}.h:
+# NVM_GET_INFO (0x0c,2), v1 request, v5 response. This path establishes
+# no regulatory domain, MAC address, TX permission or association.
+# Internal, under the same immutable scPrepare firmware and BOOT lease.
+# Only the third command slot, after the PHY reply and INIT_COMPLETE.
+proc scProbePost a s d
+local v dma fw n off size p tb tfd target
+v = load64 s 56
+if v != 0x200020002 goto bad
+v = load64 d
+if v != 0 goto bad
+dma = load64 s 16
+if dma < 0x200000 goto bad
+if 0x3fc00000 < dma goto bad
+v = dma & 0x1fffff
+if v != 0 goto bad
+fw = load64 s 24
+n = load64 s 32
+off = load64 a 0xe028
+size = load64 a 0xe030
+if off < 88 goto bad
+if n < off goto bad
+v = n - off
+if v < size goto bad
+p = fw + off
+# cut version a s d dma p size
+version:
+v = call scVersion p size 0xc02
+if v != 0x10501 goto bad
+off = 0x3200
+# cut wipe a s d dma off
+wipe:
+p = a + off
+store64 p 0
+off = off + 8
+if off < 0x3300 goto wipe
+# cut post a s d dma
+post:
+# WIDE_ID header version zero, Q0 sequence 2. LE reserved DWORD zero.
+# pcie/gen1_2/tx-gen2.c: one 12-byte TB, wholly within the granted
+# HCMD read window. Arm the receiver before releasing the new doorbell.
+tb = a + 0xb080
+store32 tb 0x20c02
+store32 tb 4 4
+store32 tb 0 8
+tfd = a + 0x3200
+target = dma + 0xb080
+store64 tfd target 4
+store16 tfd 12 2
+store16 tfd 1
+store64 s 0x100030002 56
+store64 d 12
+store32 s 0x460 64
+store32 s 1 68
+store64 s 3 72
+store64 s 12
+return 1
+bad:
+return 0
+end
+
+# Immutable vector/FH/HW snapshot. Exactly one more completed frame after
+# the five boot packets. The sixth refill still cannot publish a batch.
+# Decode into a private, ungranted page. The copy is NOT valid unless the
+# loan, interrupt and HCMD all retire and phase 13 is published.
+proc scProbeRx a s d epoch sample
+local v vector fh hw q id p n out count
+v = load64 s 56
+if v != 0x100030002 goto bad
+v = load64 d
+if v != 12 goto bad
+vector = load64 sample
+fh = load64 sample 8
+hw = load64 sample 16
+v = call scIrqTake d epoch 31 vector fh hw
+if v != 2 goto bad
+v = load16 a 0x38000
+if v != 6 goto bad
+q = a + 0x10000
+id = call wrTake q
+if id == 0 goto bad
+if 64 < id goto bad
+# cut read a s d epoch q id
+read:
+v = id - 1
+v = v << 12
+p = a + 0x40000
+p = p + v
+n = call wrPacket p 4096
+if n != 496 goto bad
+out = a + 0xd400
+count = call scNvmInfo p n out 512
+# cut retire s d epoch q id count
+retire:
+if count == 0 goto bad
+v = call wrRecycle q id
+if v != 0 goto bad
+v = call scIrqDone d epoch 31 12 4
+if v != 1 goto bad
+store64 s 0x200030003 56
+store64 s count 144
+store64 s 13
+return 0x100
+bad:
+return 0
+end
+
+# Only on the intact, private scDispatch arena, after the 12th list was
+# consumed. Same ownership, barriers, GP and IRQ rights; 0x10000 here
+# certifies first-load regulatory preparation and no other command/traffic.
+# No input is a permission to transmit. All samples are stable, backed
+# and disjoint. 11 with sample=0 returns 1 command action, 12 with fresh
+# interrupt record returns 0x100 (one Q0 rearm). Consume as in scDispatch.
+# Read count at s+144 and result at a+0xd400 only in phase 13. Then close
+# with scHalt and quiesce, even on failed hardware action or timeout.
+proc scProbe a epoch phase ready gp sample
+local v s d result
+if a == 0 goto stale
+if phase == 11 goto live
+if phase != 12 goto stale
+live:
+s = a + 0xd000
+v = call scCurrent s epoch phase
+if v != 1 goto stale
+if ready != 0x11f1f goto fault
+if 0xffffffff < gp goto fault
+v = gp & 0xbb100040
+if v != 0x08100040 goto fault
+d = s + 256
+# cut held a s d epoch phase sample
+held:
+v = load64 s 128
+if v == 0 goto fault
+v = load64 s 136
+if v != 12 goto fault
+v = load64 s 144
+if v != 0 goto fault
+v = load64 d 8
+if v != epoch goto fault
+v = load64 d 16
+if v != 0 goto fault
+v = load32 a 0x39018
+if v != 0x450005 goto fault
+if phase == 12 goto receive
+if sample != 0 goto fault
+v = load16 a 0x38000
+if v != 5 goto fault
+result = call scProbePost a s d
+goto check
+receive:
+if sample == 0 goto fault
+result = call scProbeRx a s d epoch sample
+check:
+if result == 0 goto fault
+return result
+fault:
+v = call scHalt s epoch
+return v
+stale:
+return 0
+end

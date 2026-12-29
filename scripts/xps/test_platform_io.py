@@ -61,6 +61,9 @@ BAD = {
     'WlanIrq': ('store64 d 0x5000028a5 304', 'store64 d 0x5000028b9 304', 'scIrqOpen_hardware'),
     'WlanPhy': ('target = dma + 0xb054', 'target = dma + 0xb050', 'scPhyStage_emit'),
     'WlanDispatch': ('v = tail + 1', 'v = tail + 2', 'scSingle'),
+    'WlanNvm': ('v = load32 ptr 36', 'v = load32 ptr 40', 'scNvmInfo_slot'),
+    'WlanStop': ('if rights != 127 goto stop', 'if rights != 63 goto stop', 'scStopStep'),
+    'WlanProbe': ('target = dma + 0xb080', 'target = dma + 0xb040', 'scProbePost_post'),
 }
 
 
@@ -231,6 +234,42 @@ class Devices(unittest.TestCase):
              ('if value == 0 goto fault', 'if value != 0 goto fault'),
              ('eq value (lit 0x0) fault (write64 s (lit 0x88) (plus step (lit 0x1)) (ret value))',
               'eq value (lit 0x0) (write64 s (lit 0x88) (plus step (lit 0x1)) (ret value)) fault')),
+            ('WlanNvm', 'scNvmReply',
+             ('if header != 0x00020c02 goto bad', 'if header != 0x00010c02 goto bad'),
+             ('eq header (lit 0x20c02) (fields p out) bad', 'eq header (lit 0x10c02) (fields p out) bad')),
+            ('WlanNvm', 'scNvmPublish',
+             ('if 115 < count goto bad', 'if 116 < count goto bad'),
+             ('lt (lit 0x73) count bad info', 'lt (lit 0x74) count bad info')),
+            ('WlanNvm', 'scNvmSlot', BAD['WlanNvm'][:2],
+             ('read32 (plus p off) (lit 0x24) put', 'read32 (plus p off) (lit 0x28) put')),
+            ('WlanStop', 'scStopOwner', BAD['WlanStop'][:2],
+             ('eq rights (lit 0x7f) halted stop', 'eq rights (lit 0x3f) halted stop')),
+            ('WlanStop', 'scStopCredit',
+             ('v = value & 0x10000000', 'v = value & 0x20000000'),
+             ('eq (band value (lit 0x10000000)) z miss hit', 'eq (band value (lit 0x20000000)) z miss hit')),
+            ('WlanStop', 'scStopCredit',
+             ('left = left - 1', 'left = left - 0'),
+             ('let miss := put (lit 0x20) (sat left (lit 0x1))', 'let miss := put (lit 0x20) (sat left (lit 0x0))')),
+            ('WlanStop', 'scStopWait',
+             ('if value != 10000 goto stop', 'if value != 10 goto stop'),
+             ('eq value (lit 0x2710) advance stop', 'eq value (lit 0xa) advance stop')),
+            ('WlanStop', 'scStopRmw',
+             ('if v != 0x30000040 goto stop', 'if v != 0x20000040 goto stop'),
+             ('eq flags (lit 0x30000040) (issue', 'eq flags (lit 0x20000040) (issue')),
+            ('WlanStop', 'scStopRmw',
+             ('word = value & 0xffffffbf', 'word = value & 0xfffffffb'),
+             ('issue (band value (lit 0xffffffbf))', 'issue (band value (lit 0xfffffffb))')),
+            ('WlanProbe', 'scProbePair',
+             ('if v != 0x10501 goto bad', 'if v != 0x10401 goto bad'),
+             ('eq pair (lit 0x10501) (towipe', 'eq pair (lit 0x10401) (towipe')),
+            ('WlanProbe', 'scProbeEmpty',
+             ('if count == 0 goto bad', 'if count == 1 goto bad'),
+             ('eq count z bad (recycle', 'eq count (lit 0x1) bad (recycle')),
+            # The first retirement proof also binds the complete nonempty continuation.
+            ('WlanProbe', 'scProbeEmpty',
+             ('store64 s 0x200030003 56', 'store64 s 0x200030002 56'),
+             ('\n  let finish := write64 s (lit 0x38) (lit 0x200030003)',
+              '\n  let finish := write64 s (lit 0x38) (lit 0x200030002)')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -285,6 +324,12 @@ class Devices(unittest.TestCase):
         pci = bytes.fromhex('48 b9 86 80 40 e4 00 00 00 00')
         self.assertEqual(self.text.count(pci), 1)
         self._reject_byte(self.text.index(pci) + 4, 2890)
+
+    def test_linked_sc_nvm_sequence(self):
+        # scProbePost: Q0 command index 2 must match its descriptor and reply.
+        command = bytes.fromhex('48 c7 c1 02 0c 02 00 89 08')
+        self.assertEqual(self.text.count(command), 1)
+        self._reject_byte(self.text.index(command) + 5, 4740)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'
