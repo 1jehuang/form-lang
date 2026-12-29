@@ -14,7 +14,7 @@ static int scPortFails(const uint64_t *state, unsigned step, unsigned rights) {
 
 static int testWlanPort(void) {
     const uint64_t epoch=UINT64_C(0x100000007), p=(uintptr_t)scArena, b=(uintptr_t)scBar;
-    uint64_t s[512]={1,epoch,[16]=0x1000000,[17]=1}, *d=s+32;
+    uint64_t s[512]={1,epoch,[16]=0x1000000,[17]=1,[0xf08/8]=b}, *d=s+32;
     memset(scWindow,0xc7,sizeof scWindow);
     memcpy(scOracle,scWindow,sizeof scWindow);
     if (scIrqOpen((uintptr_t)d,epoch,31,16)!=20) return __LINE__;
@@ -33,12 +33,14 @@ static int testWlanPort(void) {
         d[j]^=1;
     }
     uint64_t *cursor=s+0xf00/8;
+    cursor[1]=0;
+    if (!scPortFails(s,0,31)) return __LINE__;
+    cursor[1]=b;
     for (unsigned i=0;i<14;++i) {
         /* No control phase zero can issue, even an otherwise valid list. */
         s[0]=0;
         s[17]=i<12 ? i+1 : 12;
         *cursor=i;
-        cursor[1]=i ? b : 0;
         if (!scPortFails(s,i,31)) return __LINE__;
     }
     s[0]=12; s[8]=0x100000460; s[9]=3; *cursor=12;

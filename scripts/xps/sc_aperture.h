@@ -4,8 +4,6 @@
 /* Only ever included by the two freestanding, disposable guest probes.
  * No passthrough. Compare CPU stores to private RAM, not hardware effects
  * such as interrupt delivery, W1C semantics or DMA transfer completion. */
-extern uint64_t scClock(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
-    __asm__("fk_6_scClock");
 extern uint64_t scPort(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scPort");
 extern uint64_t scService(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)

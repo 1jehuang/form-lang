@@ -62,6 +62,7 @@
 #include "WlanAck.inc"
 #include "WlanFlush.inc"
 #include "WlanOff.inc"
+#include "WlanWake.inc"
 #include "WlanSense.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
@@ -152,6 +153,7 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO WlanAck=", testWlanAck());
     failed |= row("IO WlanFlush=", testWlanFlush());
     failed |= row("IO WlanOff=", testWlanOff());
+    failed |= row("IO WlanWake=", testWlanWake());
     failed |= row("IO WlanSense=", testWlanSense());
     failed |= row("IO touch=", touch());
     finish(failed);

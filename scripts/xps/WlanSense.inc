@@ -31,6 +31,9 @@ static int testWlanSense(void) {
     s[6]=4096;
     s[16]=0x1000000;
     memset(a+0xdd00/8,0x77,24);
+    s[0xd78/8]=UINT64_C(0x0011310000000480);
+    scSample(0x28,0x480);
+    scSample(0x9c,0x113100);
     scSample(0x24,gp);
     for (unsigned i=0;i<14;++i) {
         unsigned grant=i<9 ? 0x21f1f : 0x31f1f;
@@ -40,7 +43,7 @@ static int testWlanSense(void) {
         s[32]=phase[i];
         s[33]=i ? epoch : 0;
         s[0xf00/8]=i;
-        s[0xf08/8]=i ? bar : 0;
+        s[0xf08/8]=bar;
         memcpy(saved,s,sizeof saved);
         if (scService(p,epoch+1,i,grant,bar,vector[i]) ||
             scService(p,epoch,i,grant,p+0x2ff000,vector[i]) ||
@@ -50,7 +53,25 @@ static int testWlanSense(void) {
         if (!scSenseFault(a,i,grant^0x20000,vector[i],gp,0) ||
             !scSenseFault(a,i,grant^0x10000,vector[i],gp,0) ||
             !scSenseFault(a,i,grant,vector[i]^1,gp,0)) return __LINE__;
-        if (i<3 && !scSenseFault(a,i,grant,vector[i],gp|128,0)) return __LINE__;
+        if (i<3) {
+            if (!scSenseFault(a,i,grant,vector[i],gp|128,0)) return __LINE__;
+            /* Even an ignored high bit changing after wake is a new identity.
+             * A mismatch must not dispatch or issue, even on step zero. */
+            for (unsigned j=0;j<2;++j) {
+                const unsigned off=j ? 0x9c : 0x28;
+                const uint32_t good=j ? 0x113100 : 0x480;
+                for (uint32_t bit=1;bit;bit<<=1) {
+                    scSample(off,good^bit);
+                    if (scService(p,epoch,i,grant,bar,16) || scCompareBar()) return __LINE__;
+                    scSample(off,good);
+                    if (scService(p,epoch,i,grant,bar,16) || scCompareBar() || s[0] ||
+                        s[0xf00/8]!=15) return __LINE__;
+                    s[0]=saved[0];
+                    s[0xf00/8]=i;
+                    if (memcmp(saved,s,sizeof saved)) return __LINE__;
+                }
+            }
+        }
         const unsigned guards[]={16,17,0xf08/8,33};
         for (size_t j=0;j<(i ? 4u : 3u);++j) {
             unsigned n=guards[j];

@@ -145,6 +145,7 @@ def replay(work):
             'simulated_shutdown': 'FW reset, mask and sync, RFH idle, APM stop (synthetic)',
             'neutral_antenna_and_filters': 'test assumption, not an NVM observation',
             'guest_aperture': {'backing': 'private RAM, not BAR0', 'bytes': 16384,
+                               'identity_pairs_per_sku': 5, 'power_actions_per_sku': 20,
                                'startup_batches_per_sku': 14, 'startup_gp_samples_per_sku': 14,
                                'startup_irq_pairs_per_sku': 7, 'reset_steps_per_sku': 6,
                                'mask_readbacks_per_sku': 2, 'rfh_status_reads_per_sku': 2,

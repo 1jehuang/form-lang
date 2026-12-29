@@ -1,0 +1,115 @@
+import WlanWakePlan
+system implements XpsIo
+# Intel SC-A0, direct WH-B0 non-CDB only. Linux v7.3.6 iwlwifi/
+# iwl-csr.h, pcie/drv.c and pcie/gen1_2/trans.c. Both CSRs are in the
+# powered, always-accessible register bank. No fallback to CRF_ID when
+# the RF type is missing. Keep all 64 bits, not just the match fields.
+# Internal, only under a checked lease. Zero is not a valid identity.
+proc scWakeId bar
+local rev rf v
+rev = load32 bar 0x28
+rf = load32 bar 0x9c
+v = call scSilicon rev rf
+if v != 0x480 goto bad
+v = rf << 32
+v = v | rev
+return v
+bad:
+return 0
+end
+
+# Internal. Complete exactly one outstanding power request. Only the
+# caller can certify elapsed time. A wait is never an MMIO transfer.
+proc scWakeDo p epoch bar action
+local v stage
+if action == 3 goto delay
+if action == 1 goto transfer
+if action != 2 goto bad
+transfer:
+v = call scClock p epoch 15 bar 0x4000 action
+return v
+delay:
+stage = load64 p 24
+if stage == 2 goto owner
+if stage != 9 goto bad
+v = call iwpStep p epoch 15 3 0x24 10
+return v
+owner:
+v = call iwpStep p epoch 15 3 0 10
+return v
+bad:
+return 0
+end
+
+# After scPrepare, before scBind. Use one intact private control page,
+# exclusively backed and inaccessible to DMA. Fresh epoch, single CPU,
+# no intervening edits or component calls. Keep the same exact 16 KiB
+# BAR0 mapping through shutdown. No aliases, including the firmware.
+# Each call reattests the four WlanPower rights plus bit 4: stable
+# little-endian UC window, correct function and register ordering. The
+# post-reset delay and all previous transfers must already be complete.
+# Start with serial=action=0. Then increment serial once per result and
+# echo the returned action (1 read, 2 write, 3 externally waited 10 us).
+# 4 = ready for table staging only. Stop on 4 or 0. Timeout, fault or
+# revocation: halt externally if not already halted, quarantine always.
+# Never infer physical effects from a store or a successful return.
+proc scWake a epoch serial rights bar action
+local s p v bound id result next
+if a < 4096 goto stale
+if 0x7fffffd00000 < a goto stale
+if bar < 4096 goto stale
+if 0x7fffffffc000 < bar goto stale
+v = a | bar
+v = v & 4095
+if v != 0 goto stale
+v = call scDmaApart a 0x300000 bar 0x4000
+if v != 1 goto stale
+# 14 RMW actions plus at most 2*(5+2500) polls and waits. Leave
+# ample space between the last possible next serial and terminal 8192.
+if 5024 < serial goto stale
+s = a + 0xd000
+v = call scCurrent s epoch 8
+if v != 1 goto stale
+p = s + 0xd40
+# cut lease s p epoch serial rights bar action
+lease:
+v = load64 p 48
+if v != serial goto stale
+if rights != 31 goto fault
+bound = load64 s 0xf08
+if serial == 0 goto begin
+if bound != bar goto fault
+result = call scWakeDo p epoch bar action
+goto finish
+# cut begin s p epoch bar action bound
+begin:
+if bound != 0 goto fault
+if action != 0 goto fault
+id = call scWakeId bar
+if id == 0 goto fault
+v = call iwpOpen p epoch 15
+if v != 1 goto fault
+store64 s bar 0xf08
+store64 p id 56
+store64 p 1 48
+return 1
+# cut finish s p serial bar result
+finish:
+if result == 0 goto fault
+if 4 < result goto fault
+if result == 4 goto confirm
+next = serial + 1
+store64 p next 48
+return result
+confirm:
+id = call scWakeId bar
+if id == 0 goto fault
+v = load64 p 56
+if v != id goto fault
+store64 p 0x2000 48
+return 4
+fault:
+store64 s 0
+stale:
+return 0
+end

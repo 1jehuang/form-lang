@@ -10,14 +10,20 @@ def Plan_scBind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (apart : V -> V -> V -> V -> (V -> R) -> R)
     (toown : V -> V -> V -> V -> V -> V -> R)
     (toadmit : V -> V -> R)
-    (a epoch power grant out bytes : V) : R :=
-  let no := ret (lit 0x0);
+    (a epoch bar grant out bytes : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
   let s := plus a (lit 0xd000);
   let lock := current s epoch (lit 0x8) (fun (ok : V) => eq ok (lit 0x1)
-    (toown a s epoch power grant out) no);
+    (toown a s epoch bar grant out) no);
+  let exclude := fun (p : V) (n : W64) (k : R) =>
+    apart p (lit n) bar (lit 0x4000) (fun (v : V) => eq v (lit 0x1) k no);
+  let split := exclude a 0x300000 (exclude grant 0x50 (exclude out 0x5000 lock));
+  let pages := band (bor (bor a bar) out) (lit 0xfff);
+  let aligned := eq pages z (eq (band grant (lit 0x7)) z split no) no;
   let room := fun (p ceiling : V) (next : R) => lt p (lit 0x1000) no (lt ceiling p no next);
-  let tables := eq bytes (lit 0x5000) (lt (lit 0x7fffffffb000) out no lock) no;
-  room a (lit 0x7fffffd00000) (room power (lit 0x7fffffffffd0)
+  let tables := eq bytes (lit 0x5000) (room out (lit 0x7fffffffb000) aligned) no;
+  room a (lit 0x7fffffd00000) (room bar (lit 0x7fffffffc000)
     (room grant (lit 0x7fffffffffb0) tables))
 
 def Plan_scBind_own (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -30,10 +36,11 @@ def Plan_scBind_own (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (apart : V -> V -> V -> V -> (V -> R) -> R)
     (toown : V -> V -> V -> V -> V -> V -> R)
     (toadmit : V -> V -> R)
-    (a s epoch power grant out : V) : R :=
+    (a s epoch bar grant out : V) : R :=
   let zero := lit 0x0;
   let no := ret zero;
   let one := lit 0x1;
+  let power := plus a (lit 0xdd40);
   let block := lit 0x5000;
   let build := map out block grant (lit 0x50) epoch (toadmit s);
   let free := fun (p n : V) (k : R) => apart out block p n (fun (v : V) => eq v one k no);
@@ -43,8 +50,10 @@ def Plan_scBind_own (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     read64 p (lit off) (fun (v : V) => eq v expected k no);
   let bus := read64 s (lit 0x10) (fun (addr : V) => field grant 0x48 addr stable);
   let cpu := field grant 0x38 a bus;
-  field power 0x28 epoch (field power 0x10 (lit 0x4)
-    (field power 0x18 (lit 0x9) (field power 0x0 (lit 0x24) cpu)))
+  let ready := field power 0x28 epoch (field power 0x10 (lit 0x4)
+    (field power 0x18 (lit 0x9) (field power 0x0 (lit 0x24) cpu)));
+  let identity := read64 power (lit 0x38) (fun (id : V) => eq id zero no ready);
+  field s 0xf08 bar (field power 0x30 (lit 0x2000) identity)
 
 def Plan_scBind_admit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -60,6 +69,187 @@ def Plan_scBind_admit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   eq tables z (ret z) (write64 s (lit 0x80) tables
     (write64 s z (lit 0x1) (ret tables)))
+
+# Distinct predicates index the stages. Each guard must pass its exact
+# success continuation or return zero, with no intervening effects.
+def ScBindGuard (R : Type1) (before after : R -> Prop) (guard : R -> R) : Prop :=
+  forall (k : R), after k -> before (guard k)
+
+# Before even scCurrent, bound and align the spans, then exclude all
+# three from the same complete BAR. Only phase 8 under this epoch can
+# transfer the validated arguments to the private wake check.
+def ScBindWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toown : V -> V -> V -> V -> V -> V -> R)
+    (toadmit : V -> V -> R)
+    (a epoch bar grant out bytes : V)
+    (start arena window record tables aligned private readable writable active : R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let state := plus a (lit 0xd000);
+  let span := fun (p : V) (top : W64) (k : R) => lt p (lit 0x1000) bad (lt (lit top) p bad k);
+  let size := fun (k : R) => eq bytes (lit 0x5000) (span out 0x7fffffffb000 k) bad;
+  let align := fun (k : R) => eq (band (bor (bor a bar) out) (lit 0xfff)) z
+    (eq (band grant (lit 0x7)) z k bad) bad;
+  let safe := fun (p : V) (n : W64) (k : R) => apart p (lit n) bar (lit 0x4000)
+    (fun (ok : V) => eq ok (lit 0x1) k bad);
+  let lease := fun (k : R) => current state epoch (lit 0x8) (fun (v : V) => eq v (lit 0x1) k bad);
+  ScBindGuard R start arena (span a 0x7fffffd00000) ->
+  ScBindGuard R arena window (span bar 0x7fffffffc000) ->
+  ScBindGuard R window record (span grant 0x7fffffffffb0) ->
+  ScBindGuard R record tables size ->
+  ScBindGuard R tables aligned align ->
+  ScBindGuard R aligned private (safe a 0x300000) ->
+  ScBindGuard R private readable (safe grant 0x50) ->
+  ScBindGuard R readable writable (safe out 0x5000) ->
+  ScBindGuard R writable active lease ->
+  active (toown a state epoch bar grant out) ->
+    start (Plan_scBind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      current map apart toown toadmit a epoch bar grant out bytes)
+
+theorem scBindWindow : ScBindWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toown : V -> V -> V -> V -> V -> V -> R)
+    (toadmit : V -> V -> R)
+    (a epoch bar grant out bytes : V)
+    (start arena window record tables aligned private readable writable active : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let state := plus a (lit 0xd000);
+  let span := fun (p : V) (top : W64) (k : R) => lt p (lit 0x1000) bad (lt (lit top) p bad k);
+  let size := fun (k : R) => eq bytes (lit 0x5000) (span out 0x7fffffffb000 k) bad;
+  let align := fun (k : R) => eq (band (bor (bor a bar) out) (lit 0xfff)) z
+    (eq (band grant (lit 0x7)) z k bad) bad;
+  let safe := fun (p : V) (n : W64) (k : R) => apart p (lit n) bar (lit 0x4000)
+    (fun (ok : V) => eq ok (lit 0x1) k bad);
+  let lease := fun (k : R) => current state epoch (lit 0x8) (fun (v : V) => eq v (lit 0x1) k bad);
+  fun (ram : ScBindGuard R start arena (span a 0x7fffffd00000))
+      (mmio : ScBindGuard R arena window (span bar 0x7fffffffc000))
+      (words : ScBindGuard R window record (span grant 0x7fffffffffb0))
+      (pages : ScBindGuard R record tables size)
+      (page : ScBindGuard R tables aligned align)
+      (splitA : ScBindGuard R aligned private (safe a 0x300000))
+      (splitG : ScBindGuard R private readable (safe grant 0x50))
+      (splitT : ScBindGuard R readable writable (safe out 0x5000))
+      (phase : ScBindGuard R writable active lease)
+      (finish : active (toown a state epoch bar grant out)) =>
+    let done := toown a state epoch bar grant out;
+    let k8 := lease done;
+    let k7 := safe out 0x5000 k8;
+    let k6 := safe grant 0x50 k7;
+    let k5 := safe a 0x300000 k6;
+    let k4 := align k5;
+    let k3 := size k4;
+    let k2 := span grant 0x7fffffffffb0 k3;
+    let k1 := span bar 0x7fffffffc000 k2;
+    ram k1 (mmio k2 (words k3 (pages k4
+      (page k5 (splitA k6 (splitG k7 (splitT k8 (phase done finish))))))))
+
+# Before grant reads, require the active BAR, terminal wake serial and
+# identity, and the iwpStep terminal fields from this arena only. Match
+# both CPU and DMA addresses and protect firmware and power before scDma.
+def ScBindWake : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toown : V -> V -> V -> V -> V -> V -> R)
+    (toadmit : V -> V -> R)
+    (a s epoch bar grant out : V)
+    (start bound terminal identified fresh ready last gp cpu dma stable separate : R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let record := plus a (lit 0xdd40);
+  let check := fun (p : V) (off : W64) (x : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v x k bad);
+  let known := fun (k : R) => read64 record (lit 0x38) (fun (v : V) => eq v z bad k);
+  let bus := fun (k : R) => read64 s (lit 0x10) (fun (v : V) => check grant 0x48 v k);
+  let keep := fun (p n : V) (k : R) => apart out (lit 0x5000) p n (fun (ok : V) => eq ok (lit 0x1) k bad);
+  let image := fun (k : R) => read64 s (lit 0x18) (fun (fw : V) =>
+    read64 s (lit 0x20) (fun (n : V) => keep fw n k));
+  ScBindGuard R start bound (check s 0xf08 bar) ->
+  ScBindGuard R bound terminal (check record 0x30 (lit 0x2000)) ->
+  ScBindGuard R terminal identified known ->
+  ScBindGuard R identified fresh (check record 0x28 epoch) ->
+  ScBindGuard R fresh ready (check record 0x10 (lit 0x4)) ->
+  ScBindGuard R ready last (check record 0x18 (lit 0x9)) ->
+  ScBindGuard R last gp (check record 0x0 (lit 0x24)) ->
+  ScBindGuard R gp cpu (check grant 0x38 a) ->
+  ScBindGuard R cpu dma bus ->
+  ScBindGuard R dma stable image ->
+  ScBindGuard R stable separate (keep record (lit 0x30)) ->
+  separate (map out (lit 0x5000) grant (lit 0x50) epoch (toadmit s)) ->
+    start (Plan_scBind_own V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      current map apart toown toadmit a s epoch bar grant out)
+
+theorem scBindWake : ScBindWake :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (map : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (toown : V -> V -> V -> V -> V -> V -> R)
+    (toadmit : V -> V -> R)
+    (a s epoch bar grant out : V)
+    (start bound terminal identified fresh ready last gp cpu dma stable separate : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let record := plus a (lit 0xdd40);
+  let check := fun (p : V) (off : W64) (x : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v x k bad);
+  let known := fun (k : R) => read64 record (lit 0x38) (fun (v : V) => eq v z bad k);
+  let bus := fun (k : R) => read64 s (lit 0x10) (fun (v : V) => check grant 0x48 v k);
+  let keep := fun (p n : V) (k : R) => apart out (lit 0x5000) p n (fun (ok : V) => eq ok (lit 0x1) k bad);
+  let image := fun (k : R) => read64 s (lit 0x18) (fun (fw : V) =>
+    read64 s (lit 0x20) (fun (n : V) => keep fw n k));
+  fun (same : ScBindGuard R start bound (check s 0xf08 bar))
+      (serial : ScBindGuard R bound terminal (check record 0x30 (lit 0x2000)))
+      (identity : ScBindGuard R terminal identified known)
+      (owner : ScBindGuard R identified fresh (check record 0x28 epoch))
+      (action : ScBindGuard R fresh ready (check record 0x10 (lit 0x4)))
+      (stage : ScBindGuard R ready last (check record 0x18 (lit 0x9)))
+      (csr : ScBindGuard R last gp (check record 0x0 (lit 0x24)))
+      (address : ScBindGuard R gp cpu (check grant 0x38 a))
+      (iova : ScBindGuard R cpu dma bus)
+      (firmware : ScBindGuard R dma stable image)
+      (power : ScBindGuard R stable separate (keep record (lit 0x30)))
+      (finish : separate (map out (lit 0x5000) grant (lit 0x50) epoch (toadmit s))) =>
+    let done := map out (lit 0x5000) grant (lit 0x50) epoch (toadmit s);
+    let k10 := keep record (lit 0x30) done;
+    let k9 := image k10;
+    let k8 := bus k9;
+    let k7 := check grant 0x38 a k8;
+    let k6 := check record 0x0 (lit 0x24) k7;
+    let k5 := check record 0x18 (lit 0x9) k6;
+    let k4 := check record 0x10 (lit 0x4) k5;
+    let k3 := check record 0x28 epoch k4;
+    let k2 := known k3;
+    let k1 := check record 0x30 (lit 0x2000) k2;
+    same k1 (serial k2 (identity k3 (owner k4
+      (action k5 (stage k6 (csr k7 (address k8 (iova k9 (firmware k10 (power done finish))))))))))
 
 # No mapping result, no table publication or transition to the kickable phase.
 def ScMapFirst : Prop :=

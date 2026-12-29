@@ -1,27 +1,47 @@
 import WlanBindPlan
 system implements XpsIo
-# Join the trusted post-reset power lease, scPrepare result and radio DMA
-# grant. Inputs are caller-owned, stable, mutually disjoint, and backed:
-# a exact prepared arena, power iwpStep terminal record, grant ten words,
-# out five unpublished translation pages. No installation, authorization
-# or invalidation is inferred from constructing page tables in private RAM.
-# On success only, return the table PA and enable phase 1. The caller
-# must still bind the requester, install, invalidate and reattest at scKick.
-proc scBind a epoch power grant out bytes
-local s v dma fw n tables
+# Join scPrepare, the completed WlanWake lease and the radio DMA grant.
+# Keep the prepared arena private and intact. Hold the same exclusive
+# 16 KiB CPU BAR mapping throughout. Never read or write the BAR here.
+# Grant: ten stable words. Out: five fresh unpublished translation pages.
+# Require backed RAM with no hidden aliases, as for scDma. Only after
+# success bind the requester, install, invalidate and reattest at scKick.
+proc scBind a epoch bar grant out bytes
+local s v power dma fw n tables
 if a < 4096 goto bad
 if 0x7fffffd00000 < a goto bad
-if power < 4096 goto bad
-if 0x7fffffffffd0 < power goto bad
+if bar < 4096 goto bad
+if 0x7fffffffc000 < bar goto bad
 if grant < 4096 goto bad
 if 0x7fffffffffb0 < grant goto bad
 if bytes != 0x5000 goto bad
+if out < 4096 goto bad
 if 0x7fffffffb000 < out goto bad
+v = a | bar
+v = v | out
+v = v & 4095
+if v != 0 goto bad
+v = grant & 7
+if v != 0 goto bad
+# Exclude the whole aperture from each CPU span before any dereference.
+v = call scDmaApart a 0x300000 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart grant 80 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart out 0x5000 bar 0x4000
+if v != 1 goto bad
 s = a + 0xd000
 v = call scCurrent s epoch 8
 if v != 1 goto bad
-# cut own a s epoch power grant out
+# cut own a s epoch bar grant out
 own:
+v = load64 s 0xf08
+if v != bar goto bad
+power = a + 0xdd40
+v = load64 power 48
+if v != 0x2000 goto bad
+v = load64 power 56
+if v == 0 goto bad
 v = load64 power 40
 if v != epoch goto bad
 v = load64 power 16
@@ -41,6 +61,7 @@ v = call scDmaApart out 0x5000 fw n
 if v != 1 goto bad
 v = call scDmaApart out 0x5000 power 48
 if v != 1 goto bad
+# scDma also excludes all of a and grant from out before writing tables.
 tables = call scDma out 0x5000 grant 80 epoch
 # cut admit s tables
 admit:

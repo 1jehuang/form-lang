@@ -44,14 +44,17 @@ The checked [DMA builder](../scripts/xps/WlanDma.form) constructs translation
 tables, not a live IOMMU domain. The caller must establish physical backing,
 permissions, synchronization, isolation and actual deadlines independently.
 
-1. `scPrepare` validates the board and firmware layout. [WlanClock](../scripts/xps/WlanClock.form)
-   executes outstanding power reads and writes. `scBind` requires the matching
-   power and DMA inputs. The timing and mapping grants are external.
+1. `scPrepare` validates the board snapshot and firmware layout. It does not
+   authorize register access. [WlanWake](../scripts/xps/WlanWake.form) checks
+   the silicon ID, binds the register window and drives [WlanClock](../scripts/xps/WlanClock.form).
+   [WlanBind](../scripts/xps/WlanBind.form) checks the completed power record
+   and stages translation tables. Timing and mapping grants are external.
 2. [WlanSense](../scripts/xps/WlanSense.form) provides the `scService` entry
-   for steps 0 through 13. It reads GP at `0x24` on every step. On interrupt
-   steps it also reads the raw FH and HW dwords at `0x2800` and `0x2808`,
-   in that order. The caller provides the delivered vector, not the cause
-   words. [WlanDispatch](../scripts/xps/WlanDispatch.form) produces twelve
+   for steps 0 through 13. It reads GP at `0x24` on every step. Before routing,
+   context publication and ROM start (steps 0, 1 and 2) it rechecks the full
+   silicon ID. On interrupt steps it reads the raw FH and HW dwords at
+   `0x2800` and `0x2808`, in that order. The caller provides the delivered
+   vector, not the cause words. [WlanDispatch](../scripts/xps/WlanDispatch.form) produces twelve
    batches and [WlanProbe](../scripts/xps/WlanProbe.form) adds the NVM request
    and reply. [WlanPort](../scripts/xps/WlanPort.form) issues each successful
    batch on the same 16 KiB aperture, advancing the cursor at `a+0xdf00`.
@@ -76,6 +79,39 @@ permissions, synchronization, isolation and actual deadlines independently.
    and posted-write completion are still external. Quarantine the arena on
    success **or** failure. Neither result permits DMA reuse.
 
+## Power and table handoff
+
+Call `scWake(a, epoch, serial, rights, bar, action)` only after reset and
+the external settling delay. Start with `serial = action = 0`. Use rights
+`31` on every call: the four [WlanPower](../scripts/xps/WlanPower.form)
+conditions plus a stable, ordered register mapping for the admitted PCI
+function. The 16 KiB window must be page aligned and disjoint from the arena.
+Keep it fixed through shutdown. A numeric address match cannot prove the
+physical mapping stayed the same.
+
+| Result | Caller action |
+| --- | --- |
+| 1 or 2 | Increment the serial and pass this result as `action` for a read or write |
+| 3 | Wait 10 µs externally, then increment the serial and pass `3` |
+| 4 | Stop calling `scWake`. Proceed to table staging only |
+| 0 | Do not advance. A stale call has no effect. Quarantine on an active failure |
+
+The driver reads `CSR_HW_REV` at `0x28` then `CSR_HW_RF_ID` at `0x9c` on
+entry and again on clock readiness. [WlanCard](../scripts/xps/WlanCard.form)
+checks 33 bits for SC-A/WH-B without CDB. The full pair must remain identical
+across all five samples, including the three prelaunch steps. A zero RF type
+is refused, even on boards where Linux could reconstruct it from CRF data.
+The driver assumes both CSRs are readable before activation. This is not
+evidence that the physical XPS exposes this direct-ID subset.
+
+`scBind(a, epoch, bar, grant, out, bytes)` now takes **the same window**, not
+a pointer to a caller-supplied power result. The private power record starts
+at `a+0xdd40`, followed by the serial at `+0xdd70` and ID at `+0xdd78`.
+`0x2000` is the terminal power serial. The binding at `+0xdf08` is mandatory
+even on the first `scService` call. Keep this entire control page private.
+Installing the staged tables, invalidating stale translations and confirming
+device isolation are caller duties before the first batch.
+
 ## Calling `scService`
 
 | Steps | Source argument | Expected event |
@@ -95,19 +131,26 @@ writes. The ROM start bit must be clear before launch, not afterward.
 
 ## What is checked
 
-The [normal build](../scripts/xps/platform_io.py) checks 169 flows, 182 cuts
-and 157 laws in 61 units and verifies the linked instructions. Both guest
+The [normal build](../scripts/xps/platform_io.py) checks 172 flows, 185 cuts
+and 165 laws in 62 units and verifies the linked instructions. Both guest
 callers require the exact checked code again in their final ELF. The tests
-challenge 61 repinned flows, 161 paired source/plan changes and 15
+challenge 62 repinned flows, 192 paired source/plan changes and 19
 linked-byte changes. The expected named check must fail, not just a hash.
 
-Linux, Form KVM and a Form EFI boot in TCG matched all 62 observer rows
-with the same program. The [RAM oracle](../scripts/xps/sc_aperture.h)
+The [power tests](../scripts/xps/WlanWake.inc) exercise the last allowed
+ownership and GP polls, both timeout paths, a changed ID on the final poll
+and a different window on a pending write. These counts are poll credits,
+not measured hardware timings. The [RAM oracle](../scripts/xps/sc_aperture.h)
 compares the whole window and adjacent pages after every batch. It seeds
 repeated masks and rearm destinations with different bytes and inverts
 outputs before replaying an expired serial. These checks observe final
 memory, **not** device ordering, write posting or W1C behavior. The matched
 flows constrain the CPU operation sequence separately.
+
+Linux, Form KVM and Form EFI in TCG matched all 63 observer rows using the
+same executable. The complete 26-case virtual EFI comparison reported no
+incompatibilities. The direct disk path refused `rw` on the disposable
+virtual disk. No guest booted the installed root.
 
 Open: a physical Form boot, PCI and interrupt ownership, UC mapping,
 hardware DMA containment and invalidation, device completion and recovery,

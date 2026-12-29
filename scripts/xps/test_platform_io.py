@@ -75,6 +75,7 @@ BAD = {
     'WlanAck': ('store32 bar 0 0x2800', 'store64 bar 0 0x2800', 'scAck_clear'),
     'WlanFlush': ('v = call scDrainStep a epoch 127 7 0xa07824 word', 'v = call scDrainStep a epoch 127 7 0xa07824 0', 'scFlushIssue_status'),
     'WlanOff': ('store32 bar value 0x24', 'store64 bar value 0x24', 'scOff_emit'),
+    'WlanWake': ('rf = load32 bar 0x9c', 'rf = load32 bar 0x98', 'scWakeId'),
     'WlanSense': ('fh = load32 bar 0x2800', 'fh = load64 bar 0x2800', 'scSenseTake_irq'),
 }
 
@@ -198,6 +199,33 @@ class Devices(unittest.TestCase):
             ('WlanKick', 'scStaleHalt',
              ('if epoch != v goto bad\nstore64 s', 'if epoch == v goto bad\nstore64 s'),
              ('eq epoch v (write64 s z z no) no)))', 'eq epoch v no (write64 s z z no))))')),
+            ('WlanBind', 'scBindWindow',
+             ('v = call scDmaApart a 0x300000 bar 0x4000', 'v = call scDmaApart a 0x1000 bar 0x4000'),
+             ('let split := exclude a 0x300000', 'let split := exclude a 0x1000')),
+            ('WlanBind', 'scBindWindow',
+             ('v = call scDmaApart grant 80 bar 0x4000', 'v = call scDmaApart grant 72 bar 0x4000'),
+             ('exclude grant 0x50', 'exclude grant 0x48')),
+            ('WlanBind', 'scBindWindow',
+             ('v = call scDmaApart out 0x5000 bar 0x4000', 'v = call scDmaApart out 0x4000 bar 0x4000'),
+             ('exclude out 0x5000 lock', 'exclude out 0x4000 lock')),
+            ('WlanBind', 'scBindWindow',
+             ('v = v & 4095', 'v = v & 255'),
+             ('let pages := band (bor (bor a bar) out) (lit 0xfff)', 'let pages := band (bor (bor a bar) out) (lit 0xff)')),
+            ('WlanBind', 'scBindWindow',
+             ('v = call scCurrent s epoch 8', 'v = call scCurrent s epoch 1'),
+             ('let lock := current s epoch (lit 0x8)', 'let lock := current s epoch (lit 0x1)')),
+            ('WlanBind', 'scBindWake',
+             ('v = load64 s 0xf08', 'v = load64 s 0xf00'),
+             ('field s 0xf08 bar', 'field s 0xf00 bar')),
+            ('WlanBind', 'scBindWake',
+             ('power = a + 0xdd40', 'power = a + 0xdd00'),
+             ('let power := plus a (lit 0xdd40)', 'let power := plus a (lit 0xdd00)')),
+            ('WlanBind', 'scBindWake',
+             ('if v != 0x2000 goto bad', 'if v != 0x1fff goto bad'),
+             ('field power 0x30 (lit 0x2000)', 'field power 0x30 (lit 0x1fff)')),
+            ('WlanBind', 'scBindWake',
+             ('if v == 0 goto bad', 'if v != 0 goto bad'),
+             ('eq id zero no ready', 'eq id zero ready no')),
             ('WlanBind', 'scMapFirst', BAD['WlanBind'][:2],
              ('eq tables z (ret z) (write64 s (lit 0x80) tables\n    (write64 s z (lit 0x1) (ret tables)))',
               'eq tables z (write64 s (lit 0x80) tables\n    (write64 s z (lit 0x1) (ret tables))) (ret z)')),
@@ -534,6 +562,72 @@ class Devices(unittest.TestCase):
             ('WlanOff', 'scOffRead',
              ('v = call scStopStep a epoch rights 1 0x24 value', 'v = call scStopStep a epoch rights 1 0x24 0'),
              ('let get := read32 bar (lit 0x24) (fun (v : V) =>\n    step a epoch rights (lit 0x1) (lit 0x24) v', 'let get := read32 bar (lit 0x24) (fun (v : V) =>\n    step a epoch rights (lit 0x1) (lit 0x24) z')),
+            ('WlanWake', 'scWakeIdentity',
+             ('rf = load32 bar 0x9c', 'rf = load32 bar 0x98'),
+             ('read32 bar (lit 0x9c) (fun (rf : V)', 'read32 bar (lit 0x98) (fun (rf : V)')),
+            ('WlanWake', 'scWakeIdentity',
+             ('rev = load32 bar 0x28', 'rev = load64 bar 0x28'),
+             ('read32 bar (lit 0x28) (fun (rev : V)', 'read64 bar (lit 0x28) (fun (rev : V)')),
+            ('WlanWake', 'scWakeIdentity',
+             ('v = call scSilicon rev rf', 'v = call scSilicon rf rev'),
+             ('silicon rev rf (fun (v : V) => eq v (lit 0x480)\n      (ret', 'silicon rf rev (fun (v : V) => eq v (lit 0x480)\n      (ret')),
+            ('WlanWake', 'scWakeIdentity',
+             ('if v != 0x480 goto bad', 'if v != 0 goto bad'),
+             ('(fun (v : V) => eq v (lit 0x480)\n      (ret', '(fun (v : V) => eq v (lit 0x0)\n      (ret')),
+            ('WlanWake', 'scWakeIdentity',
+             ('v = rf << 32', 'v = rf << 16'),
+             ('(ret (bor (shl rf (lit 0x20)) rev)) (ret', '(ret (bor (shl rf (lit 0x10)) rev)) (ret')),
+            ('WlanWake', 'scWakeAction',
+             ('v = call scClock p epoch 15 bar 0x4000 action', 'v = call scClock p epoch 15 bar 0x4000 2'),
+             ('let take := clock p epoch (lit 0xf) bar (lit 0x4000) action', 'let take := clock p epoch (lit 0xf) bar (lit 0x4000) (lit 0x2)')),
+            ('WlanWake', 'scWakeAction',
+             ('v = call iwpStep p epoch 15 3 0x24 10', 'v = call iwpStep p epoch 15 3 0 10'),
+             ('(waited 0x24) bad', '(waited 0x0) bad')),
+            ('WlanWake', 'scWakeWindow',
+             ('if 5024 < serial goto stale', 'if 8192 < serial goto stale'),
+             ('let order := lt (lit 0x13a0)', 'let order := lt (lit 0x2000)')),
+            ('WlanWake', 'scWakeWindow',
+             ('v = call scDmaApart a 0x300000 bar 0x4000', 'v = call scDmaApart a 0x300000 bar 0x1000'),
+             ('let separate := apart a (lit 0x300000) bar (lit 0x4000)', 'let separate := apart a (lit 0x300000) bar (lit 0x1000)')),
+            ('WlanWake', 'scWakeWindow',
+             ('p = s + 0xd40', 'p = s + 0xd00'),
+             ('let power := plus s (lit 0xd40)', 'let power := plus s (lit 0xd00)')),
+            ('WlanWake', 'scWakeLease',
+             ('if rights != 31 goto fault', 'if rights != 15 goto fault'),
+             ('let permit := eq rights (lit 0x1f)', 'let permit := eq rights (lit 0xf)')),
+            ('WlanWake', 'scWakeLease',
+             ('if bound != bar goto fault', 'if bound == bar goto fault'),
+             ('(eq v bar act stop)', '(eq v bar stop act)')),
+            ('WlanWake', 'scWakeLease',
+             ('if v != serial goto stale', 'if v == serial goto stale'),
+             ('eq v serial permit no', 'eq v serial no permit')),
+            ('WlanWake', 'scWakeStart',
+             ('store64 s bar 0xf08', 'store64 s id 0xf08'),
+             ('let publish := fun (id : V) => write64 s (lit 0xf08) bar\n    (write64', 'let publish := fun (id : V) => write64 s (lit 0xf08) id\n    (write64')),
+            ('WlanWake', 'scWakeStart',
+             ('if action != 0 goto fault', 'if action != 1 goto fault'),
+             ('eq bound z (eq action z read fail)', 'eq bound z (eq action one read fail)')),
+            ('WlanWake', 'scWakeReady',
+             ('if v != id goto fault', 'if v == id goto fault'),
+             ('eq v id latch fail', 'eq v id fail latch')),
+            ('WlanWake', 'scWakeReady',
+             ('store64 p 0x2000 48', 'store64 p 0x1fff 48'),
+             ('let latch := write64 p (lit 0x30) (lit 0x2000)', 'let latch := write64 p (lit 0x30) (lit 0x1fff)')),
+            ('WlanWake', 'scWakeReady',
+             ('next = serial + 1', 'next = serial + 2'),
+             ('let advance := write64 p (lit 0x30) (plus serial (lit 0x1))', 'let advance := write64 p (lit 0x30) (plus serial (lit 0x2))')),
+            ('WlanSense', 'scSenseGp',
+             ('arg = load64 a 0xdd78', 'arg = load64 a 0xdd70'),
+             ('read64 a (lit 0xdd78) (fun (prior : V) => eq prior id valid bad)', 'read64 a (lit 0xdd70) (fun (prior : V) => eq prior id valid bad)')),
+            ('WlanSense', 'scSenseGp',
+             ('if arg != v goto bad', 'if arg == v goto bad'),
+             ('eq prior id valid bad', 'eq prior id bad valid')),
+            ('WlanSense', 'scSenseLease',
+             ('if bar != bound goto fault', 'if bar == bound goto fault'),
+             ('eq bar bound init fault', 'eq bar bound fault init')),
+            ('WlanPort', 'scPortLease',
+             ('if v != bar goto fault', 'if v == bar goto fault'),
+             ('eq v bar live fail', 'eq v bar fail live')),
             ('WlanSense', 'scSenseRoutes',
              ('if step == 12 goto none', 'if step == 13 goto none'),
              ('eq step (lit 0xc) none q0', 'eq step (lit 0xd) none q0')),
@@ -628,31 +722,37 @@ class Devices(unittest.TestCase):
         self.assertEqual(self.text.count(pci), 1)
         self._reject_byte(self.text.index(pci) + 4, 2890)
 
+    def test_linked_sc_bind_wake(self):
+        # scBind: change the offset of the private terminal power record.
+        code = bytes.fromhex('48 8b 45 f8 48 c7 c1 40 dd 00 00 48 01 c8 48 89 45 b8')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 7, 3832)
+
     def test_linked_sc_nvm_sequence(self):
         # scProbePost: Q0 command index 2 must match its descriptor and reply.
         command = bytes.fromhex('48 c7 c1 02 0c 02 00 89 08')
         self.assertEqual(self.text.count(command), 1)
-        self._reject_byte(self.text.index(command) + 5, 4751)
+        self._reject_byte(self.text.index(command) + 5, 4774)
 
     def test_linked_sc_close_latch(self):
         # scClose: an active failure must store 5 (fault), never 4 (success).
         latch = bytes.fromhex('48 8b 45 c0 48 c7 c1 05 00 00 00 48 89 08 '
                               '48 c7 c0 00 00 00 00 c9 c3')
         self.assertEqual(self.text.count(latch), 1)
-        self._reject_byte(self.text.index(latch) + 7, 5111)
+        self._reject_byte(self.text.index(latch) + 7, 5134)
 
     def test_linked_sc_peripheral_read(self):
         # scPrph: change the data port, keeping the selector store intact.
         read = bytes.fromhex('89 88 48 04 00 00 48 8b 45 f8 8b 80 50 04 00 00')
         self.assertEqual(self.text.count(read), 1)
-        self._reject_byte(self.text.index(read) + 12, 5227)
+        self._reject_byte(self.text.index(read) + 12, 5250)
 
     def test_linked_sc_split_address(self):
         # scCsrLoad: alter only the upper dword store's displacement.
         pair = bytes.fromhex('89 88 18 01 00 00 48 8b 45 f0 48 c7 c1 00 00 00 00 '
                              '89 88 1c 01 00 00')
         self.assertEqual(self.text.count(pair), 1)
-        self._reject_byte(self.text.index(pair) + 19, 5276)
+        self._reject_byte(self.text.index(pair) + 19, 5299)
 
     def test_linked_sc_port_latch(self):
         # scPort: never publish the normal terminal cursor after a fault.
@@ -660,49 +760,67 @@ class Devices(unittest.TestCase):
         latch = bytes.fromhex('48 c7 c0 01 00 00 00 c9 c3 48 8b 45 c8 '
                               '48 c7 c1 0f 00 00 00 48 89 88 00 0f 00 00')
         self.assertEqual(self.text.count(latch), 1)
-        self._reject_byte(self.text.index(latch) + 16, 5507)
+        self._reject_byte(self.text.index(latch) + 16, 5527)
 
     def test_linked_sc_reset(self):
         # scAck: redirect the shutdown request, keeping the doorbell word.
         code = bytes.fromhex('48 8b 45 e0 48 c7 c1 03 00 00 00 89 88 30 01 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 13, 5582)
+        self._reject_byte(self.text.index(code) + 13, 5602)
 
     def test_linked_sc_mask(self):
         # scFlushIssue: drop RXQ0 from the shutdown FH mask.
         code = bytes.fromhex('48 8b 45 e8 48 c7 c1 01 00 2b 00 89 88 04 28 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 7, 5690)
+        self._reject_byte(self.text.index(code) + 7, 5710)
 
     def test_linked_sc_readback(self):
         # scFlushOpen: change only the FH mask source displacement.
         code = bytes.fromhex('48 8b 45 e0 8b 80 04 28 00 00 48 89 45 c8 48 8b 45 e0')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 6, 5730)
+        self._reject_byte(self.text.index(code) + 6, 5750)
 
     def test_linked_sc_off(self):
         # scOff: redirect the APM GP store while retaining its guarded operand.
         code = bytes.fromhex('48 8b 45 e0 48 8b 4d a8 89 48 24 48 8b 7d f8 48 8b 75 f0')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 10, 5764)
+        self._reject_byte(self.text.index(code) + 10, 5784)
+
+    def test_linked_sc_wake_rf(self):
+        # scWakeId: redirect the RF identity dword, leaving REV intact.
+        code = bytes.fromhex('8b 40 28 48 89 45 f0 48 8b 45 f8 8b 80 9c 00 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 13, 5804)
+
+    def test_linked_sc_wake_seal(self):
+        # scWake: alter the ready serial after the final identity check.
+        code = bytes.fromhex('48 c7 c1 00 20 00 00 48 89 48 30 48 c7 c0 04 00 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 4, 5878)
+
+    def test_linked_sc_service_identity(self):
+        # scSenseTake: compare against the wrong private record.
+        code = bytes.fromhex('48 8b 45 f8 48 8b 80 78 dd 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 7, 5902)
 
     def test_linked_sc_service_gp(self):
         # scSenseTake: change the GP displacement only.
         code = bytes.fromhex('4c 89 4d d0 48 8b 45 d8 8b 40 24 48 89 45 c8 48 8b 45 c8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 10, 5793)
+        self._reject_byte(self.text.index(code) + 10, 5893)
 
     def test_linked_sc_service_irq(self):
         # scSenseTake: redirect the second raw cause read.
         code = bytes.fromhex('48 89 45 b0 48 8b 45 d8 8b 80 08 28 00 00 48 89 45 a8 48 8b 45 f8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 10, 5805)
+        self._reject_byte(self.text.index(code) + 10, 5910)
 
     def test_linked_sc_service_grant(self):
         # scService: change the late grant comparison, not the basic grant.
         code = bytes.fromhex('48 39 c8 72 21 48 8b 45 e0 48 c7 c1 1f 1f 03 00 48 39 c8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 13, 5858)
+        self._reject_byte(self.text.index(code) + 13, 5963)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'
