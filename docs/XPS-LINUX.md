@@ -958,9 +958,11 @@ checks the 23 short byte names against explicit byte constants. Changing
 a name’s value must fail even if a generated cell happens not to use it.
 Splitting the checks is not permission to omit a law.
 [Plain proof panels](../scripts/kernel/machine/BindPublish.form) prefer
-a charged boundary at 141–144 rows, except for the special first panel.
-The build fits exactly 320 panels and 320 physical sectors without
-raising the 144-row panel limit or the byte limits for either proof.
+a charged boundary at 142–144 rows, except for the special first panel.
+On the supervisor with bounded peer selection, the earlier preference
+for 141–144 rows needed a 321st physical sector. Changing the preference
+keeps the same 320-panel and 320-sector limits, 144-row panel limit
+and byte limits for both proofs. No row or byte is omitted.
 
 Before exiting boot services, the loader checks both allocations against
 that attempt's UEFI 2.11 x64 memory map. The 3 MiB supervisor window

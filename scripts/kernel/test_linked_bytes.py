@@ -2570,10 +2570,10 @@ int main(void) {
                                       'ArchFlow_bpPack_loop'])
         trial('ArchFlow_bpPack_loop', ('BindPublish', 'store16 q 0x6120', 'store16 q 0x6220'))
         trial('ArchFlow_bpPack_loop', ('BindPublish', 'word != 0x38646220', 'word != 0x30646220'))
-        # Keep every earlier hint as a control; size excludes the first row.
-        for old in (99, 123, 127, 131):
-            trial('ArchFlow_bpRow', ('BindPublish', 'if size < 140 goto normal',
-                                    f'if size < {old} goto normal'))
+        # Keep every earlier hint and the next later hint as a control; size excludes the first row.
+        for hint in (99, 123, 127, 131, 140, 142):
+            trial('ArchFlow_bpRow', ('BindPublish', 'if size < 141 goto normal',
+                                    f'if size < {hint} goto normal'))
         trial('ArchFlow_bpRow', ('BindPublish', 'if size >= 143 goto flush',
                                 'if size >= 144 goto flush'))
         # The former plain split needed 257 sectors on the PID 1 image.

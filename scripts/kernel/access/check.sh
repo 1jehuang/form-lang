@@ -346,10 +346,10 @@ require_terms Wash.form "${wash_terms[@]}"
 spring_terms=(szErased xqErase xqBranch xqFormula xqMatch xqInitial xqResult wsShow zoClear wsReadback jn6006 jn834 jnAlloc jnTake jnWhole xqSupply installedSpring)
 awk -v root=spring -v required="${spring_terms[*]}" -f "$here/Cut.awk" > Spring.form
 require_terms Spring.form "${spring_terms[@]}"
-bend_terms=(xrCode xlCode xcCode bhFit101973 bhFit102057 beView installedBend)
+bend_terms=(xrCode xlCode xcCode bhFit102002 bhFit102086 beView installedBend)
 awk -v root=bend -v required="${bend_terms[*]}" -f "$here/Cut.awk" > Bend.form
 require_terms Bend.form "${bend_terms[@]}"
-brook_terms=(xhCode xtCode bhFit102174 bhFit102213 bhFit102243 bhFit102247 bgView installedBrook)
+brook_terms=(xhCode xtCode bhFit102203 bhFit102242 bhFit102272 bhFit102276 bgView installedBrook)
 awk -v root=brook -v required="${brook_terms[*]}" -f "$here/Cut.awk" > Brook.form
 require_terms Brook.form "${brook_terms[@]}"
 bay_terms=(bcFrame bcChain bcFull bhDebit bhCheck bhTriple bhFetch bhWrite bhSend bhGrow bhReject bhReuse bhFall bhStart bhAnswer bhFront bhTail bhLaw bySupply
@@ -360,9 +360,10 @@ wave_terms=(szDevice bhRooms wvCase wvEnough wvAdmit wvReal wvLo wvRoom wvPool w
 awk -v root=wave -v required="${wave_terms[*]}" -f "$here/Cut.awk" > Wave.form
 require_terms Wave.form "${wave_terms[@]}"
 receipts=()
-for id in 0 402 5254 5688 6154 101604 102065; do
-    awk -v root=receipt -v id="$id" -v required="imBlock$id djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
-    require_terms "Receipt$id.form" "imBlock$id" "djPort$id"
+for id in 0 402 5254 5688 6154 101916 101916Tail; do
+    block=${id%Tail}
+    awk -v root=receipt -v id="$id" -v required="imBlock$block djPort$id" -f "$here/Cut.awk" > "Receipt$id.form"
+    require_terms "Receipt$id.form" "imBlock$block" "djPort$id"
     receipts+=("Receipt$id.shape")
 done
 awk -v mode=dock -f "$here/Windows.awk" units BoundSize*.form > InstalledShore.form

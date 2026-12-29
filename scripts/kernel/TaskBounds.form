@@ -11,13 +11,13 @@ def LBE : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R)
+    (scan : V -> V -> R) (table : V)
     (P : R -> Prop) (Le : V -> V -> Prop)
     (read : forall (k : V -> R), (forall (n : V), P (k n)) -> P (bound k))
     (test : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
     (deny : P (ret (lit 0x0)))
     (start : forall (n : V), Le n (lit 0x100) -> P (scan n (lit 0x1))),
-  P (PTS5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan)
+  P (PTS5 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan table)
 
 theorem BoundEntry : LBE :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -26,7 +26,7 @@ theorem BoundEntry : LBE :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R)
+    (scan : V -> V -> R) (table : V)
     (P : R -> Prop) (Le : V -> V -> Prop)
     (read : forall (k : V -> R), (forall (n : V), P (k n)) -> P (bound k))
     (test : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
@@ -45,7 +45,7 @@ def LBS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R) (n i : V)
+    (scan : V -> V -> R) (table : V) (n i : V)
     (P : R -> Prop) (Less Le AtSlot State Same : V -> V -> Prop)
     (cap : Le n (lit 0x100)) (positive : Less (lit 0x0) i)
     (trans : Less i n -> Le n (lit 0x100) -> Less i (lit 0x100))
@@ -56,9 +56,14 @@ def LBS : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (load : forall (t : V) (k : V -> R), (forall (s : V), State t s -> P (k s)) -> P (read64 t (lit 0x0) k))
     (branch : forall (s : V) (a b : R), (Same s (lit 0x0) -> P a) -> P b -> P (eq s (lit 0x0) a b))
     (deny : P (ret (lit 0x0)))
+    (peakRead : forall (t s : V) (k : V -> R), AtSlot i t -> State t s -> Same s (lit 0x0) ->
+      (forall (old : V), P (k old)) -> P (read64 table (lit 0x18) k))
+    (peakTest : forall (old : V) (a b : R), (Less old i -> P a) -> (Le i old -> P b) -> P (lt old i a b))
+    (peakWrite : forall (old t s : V), Less old i -> Less (lit 0x0) i -> Less i n ->
+      AtSlot i t -> State t s -> Same s (lit 0x0) -> P (ret t) -> P (store table (lit 0x18) i (ret t)))
     (issue : forall (t s : V), Less (lit 0x0) i -> Less i n -> AtSlot i t -> State t s -> Same s (lit 0x0) -> P (ret t))
     (resume : Le n (lit 0x100) -> Less (lit 0x0) (plus i (lit 0x1)) -> P (scan n (plus i (lit 0x1)))),
-  P (JTS2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan n i)
+  P (JTS2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan table n i)
 
 theorem BoundStep : LBS :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -67,7 +72,7 @@ theorem BoundStep : LBS :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R) (n i : V)
+    (scan : V -> V -> R) (table : V) (n i : V)
     (P : R -> Prop) (Less Le AtSlot State Same : V -> V -> Prop)
     (cap : Le n (lit 0x100)) (positive : Less (lit 0x0) i)
     (trans : Less i n -> Le n (lit 0x100) -> Less i (lit 0x100))
@@ -78,17 +83,29 @@ theorem BoundStep : LBS :=
     (load : forall (t : V) (k : V -> R), (forall (s : V), State t s -> P (k s)) -> P (read64 t (lit 0x0) k))
     (branch : forall (s : V) (a b : R), (Same s (lit 0x0) -> P a) -> P b -> P (eq s (lit 0x0) a b))
     (deny : P (ret (lit 0x0)))
+    (peakRead : forall (t s : V) (k : V -> R), AtSlot i t -> State t s -> Same s (lit 0x0) ->
+      (forall (old : V), P (k old)) -> P (read64 table (lit 0x18) k))
+    (peakTest : forall (old : V) (a b : R), (Less old i -> P a) -> (Le i old -> P b) -> P (lt old i a b))
+    (peakWrite : forall (old t s : V), Less old i -> Less (lit 0x0) i -> Less i n ->
+      AtSlot i t -> State t s -> Same s (lit 0x0) -> P (ret t) -> P (store table (lit 0x18) i (ret t)))
     (issue : forall (t s : V), Less (lit 0x0) i -> Less i n -> AtSlot i t -> State t s -> Same s (lit 0x0) -> P (ret t))
     (resume : Le n (lit 0x100) -> Less (lit 0x0) (plus i (lit 0x1)) -> P (scan n (plus i (lit 0x1)))) =>
   let z := lit 0x0;
   let next := scan n (plus i (lit 0x1));
-  let choose := fun (t s : V) => eq s z (ret t) next;
+  let off := lit 0x18;
+  let update := fun (t old : V) => lt old i (store table off i (ret t)) (ret t);
+  let choose := fun (t s : V) => eq s z (read64 table off (update t)) next;
   let inspect := fun (t : V) => read64 t z (choose t);
   test (slot i inspect) (ret z) (fun (inside : Less i n) =>
     let physical := trans inside cap;
     lookup inspect positive inside physical (fun (t : V) (at : AtSlot i t) =>
       load t (choose t) (fun (s : V) (seen : State t s) =>
-        branch s (ret t) next (issue t s positive inside at seen) (resume cap (inc physical))))) deny
+        branch s (read64 table off (update t)) next (fun (free : Same s z) =>
+          let issued := issue t s positive inside at seen free;
+          peakRead t s (update t) at seen free (fun (old : V) =>
+            peakTest old (store table off i (ret t)) (ret t)
+              (fun (grow : Less old i) => peakWrite old t s grow positive inside at seen free issued)
+              (fun (keep : Le i old) => issued))) (resume cap (inc physical))))) deny
 
 # BoundForkLaw
 def LBF : Prop := forall (V R : Type1) (eq : V -> V -> R -> R -> R)
@@ -114,10 +131,10 @@ def LBOR : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R)
+    (scan : V -> V -> R) (table : V)
     (P : R -> Prop) (deny : P (ret (lit 0x0)))
     (equal : forall (x : V) (a b : R), P b -> P (lt x x a b)),
-  P (JTS2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan (lit 0x1) (lit 0x1))
+  P (JTS2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan table (lit 0x1) (lit 0x1))
 
 theorem BoundOnlyRoot : LBOR :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -126,13 +143,14 @@ theorem BoundOnlyRoot : LBOR :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R)
+    (scan : V -> V -> R) (table : V)
     (P : R -> Prop) (deny : P (ret (lit 0x0)))
     (equal : forall (x : V) (a b : R), P b -> P (lt x x a b)) =>
   let one := lit 0x1;
   let z := lit 0x0;
   equal one (slot one (fun (t : V) => read64 t z (fun (s : V) =>
-    eq s z (ret t) (scan one (plus one one))))) (ret z) deny
+    eq s z (read64 table (lit 0x18) (fun (old : V) =>
+      lt old one (store table (lit 0x18) one (ret t)) (ret t))) (scan one (plus one one))))) (ret z) deny
 
 # Every continuation below the classic ABI guard sees all other flags
 # untouched, and knows DETACHED and PIDFD were not supplied together.

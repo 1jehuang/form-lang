@@ -11,7 +11,7 @@ def PTS5 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R) : R :=
+    (scan : V -> V -> R) (table : V) : R :=
   bound (fun (n : V) => lt (lit 0x100) n (ret (lit 0x0)) (scan n (lit 0x1)))
 
 # taskSpare / scan
@@ -21,6 +21,67 @@ def JTS2s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
-    (scan : V -> V -> R) (n i : V) : R :=
+    (scan : V -> V -> R) (table n i : V) : R :=
   lt i n (slot i (fun (t : V) => read64 t (lit 0x0) (fun (state : V) =>
-    eq state (lit 0x0) (ret t) (scan n (plus i (lit 0x1)))))) (ret (lit 0x0))
+    eq state (lit 0x0)
+      (read64 table (lit 0x18) (fun (old : V) =>
+        lt old i (store table (lit 0x18) i (ret t)) (ret t)))
+      (scan n (plus i (lit 0x1)))))) (ret (lit 0x0))
+
+# P has no write rule. The vacancy read introduces Q, indexed by slot,
+# initial peak and current peak. Its only write advances strictly at +24.
+# Returning requires coverage of both indices; retry stops at the next cut.
+def TaskPeakLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R) (table n i : V)
+    (P : R -> Prop) (Q : V -> V -> V -> R -> Prop)
+    (Le Less : V -> V -> Prop)
+    (refl : forall (a : V), Le a a)
+    (weak : forall (a b : V), Less a b -> Le a b)
+    (test : forall (y z : R), P y -> P z -> P (lt i n y z))
+    (atSlot : forall (k : V -> R), (forall (t : V), P (k t)) -> P (slot i k))
+    (status : forall (t : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 t (lit 0x0) k))
+    (empty : forall (v : V) (y z : R), P y -> P z -> P (eq v (lit 0x0) y z))
+    (peak : forall (t : V) (k : V -> R), (forall (a : V), Q t a a (k a)) -> P (read64 table (lit 0x18) k))
+    (order : forall (t a : V) (y z : R), (Less a i -> Q t a a y) -> (Le i a -> Q t a a z) -> Q t a a (lt a i y z))
+    (advance : forall (t a : V) (r : R), Less a i -> Q t a i r -> Q t a a (store table (lit 0x18) i r))
+    (done : forall (t a b : V), Le a b -> Le i b -> Q t a b (ret t))
+    (skip : P (scan n (plus i (lit 0x1)))) (full : P (ret (lit 0x0))),
+  P (JTS2s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store slot bound scan table n i)
+
+theorem taskPeakChecked : TaskPeakLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R) (bound : (V -> R) -> R)
+    (scan : V -> V -> R) (table n i : V)
+    (P : R -> Prop) (Q : V -> V -> V -> R -> Prop)
+    (Le Less : V -> V -> Prop)
+    (refl : forall (a : V), Le a a)
+    (weak : forall (a b : V), Less a b -> Le a b)
+    (test : forall (y z : R), P y -> P z -> P (lt i n y z))
+    (atSlot : forall (k : V -> R), (forall (t : V), P (k t)) -> P (slot i k))
+    (status : forall (t : V) (k : V -> R), (forall (v : V), P (k v)) -> P (read64 t (lit 0x0) k))
+    (empty : forall (v : V) (y z : R), P y -> P z -> P (eq v (lit 0x0) y z))
+    (peak : forall (t : V) (k : V -> R), (forall (a : V), Q t a a (k a)) -> P (read64 table (lit 0x18) k))
+    (order : forall (t a : V) (y z : R), (Less a i -> Q t a a y) -> (Le i a -> Q t a a z) -> Q t a a (lt a i y z))
+    (advance : forall (t a : V) (r : R), Less a i -> Q t a i r -> Q t a a (store table (lit 0x18) i r))
+    (done : forall (t a b : V), Le a b -> Le i b -> Q t a b (ret t))
+    (skip : P (scan n (plus i (lit 0x1)))) (full : P (ret (lit 0x0))) =>
+  let off := lit 0x18;
+  let z := lit 0x0;
+  let next := scan n (plus i (lit 0x1));
+  let update := fun (t a : V) => lt a i (store table off i (ret t)) (ret t);
+  let inspect := fun (t v : V) => eq v z (read64 table off (update t)) next;
+  let visit := fun (t : V) => read64 t z (inspect t);
+  test (slot i visit) (ret z) (atSlot visit (fun (t : V) =>
+    status t (inspect t) (fun (v : V) => empty v (read64 table off (update t)) next
+      (peak t (update t) (fun (a : V) => order t a (store table off i (ret t)) (ret t)
+        (fun (h : Less a i) => advance t a (ret t) h (done t a i (weak a i h) (refl i)))
+        (fun (h : Le i a) => done t a a (refl a) h))) skip))) full

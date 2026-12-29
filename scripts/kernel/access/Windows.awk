@@ -130,7 +130,7 @@ function locate(id,l,r,side,   j,m,k,d,x,y,prev,part,mark,width) {
 # limit the size of each native frame. The single tree, slab order and
 # measurements are shared by both applications in Bind.
 function dock(    i,id,image,k,s) {
-    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5254]="DjMasks"; ticket[5688]="WzCall"; ticket[6154]="DjPolicy"; ticket[101604]="WzRam"; ticket[102065]="WzTail"
+    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5254]="DjMasks"; ticket[5688]="WzCall"; ticket[6154]="DjPolicy"; ticket[101916]="WzRam"
     print "theorem djLeaf (s : Slab) (a : DjSlice (slabImage s)) (b : DjModes (slabImage s))"
     print "    (c : DjBuild (slabImage s)) (d : DjWrite (slabImage s)) : DjLeaf s := and_intro a (and_intro b (and_intro c d))"
     print "theorem wzLeaf (s : Slab) (z : ZzSlice (slabImage s)) (a : WzBoth (slabImage s)) (b : DjModes (slabImage s))"
@@ -145,6 +145,11 @@ function dock(    i,id,image,k,s) {
         if (!(id in ticket)) continue
         s=s "\n    (w" id " (slabImage " image ") " locate(id,1,n,2) ")"
         k++
+        # Keep the second authority separate, at the same physical position.
+        if (id==101916) {
+            s=s "\n    (w101916Tail (slabImage " image ") " locate(id,1,n,2) ")"
+            k++
+        }
     }
     if (k!=7) fail()
     printf "theorem admittedDock ("
@@ -158,6 +163,7 @@ function dock(    i,id,image,k,s) {
         id=ids[i]
         if (!(id in ticket)) continue
         print "  (w" id " : " ticket[id] " u" id ")"
+        if (id==101916) print "  (w101916Tail : WzTail u101916)"
     }
     print "  : WzLeaf " tree(1,n) " :="
     printf "%s",lets

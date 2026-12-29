@@ -1086,6 +1086,23 @@ The monitor requires KVM interrupt delivery, immediate exit and XSAVE support. T
 on KVM register and interrupt semantics and Linux eventfd visibility. It is
 not general SMP, a fairness guarantee or a multicore hardware refinement proof.
 
+Peer selection scans a prefix, not the whole task table on every launch.
+[Reservation](../scripts/kernel/Clone.form) records the greatest slot it
+has reserved before returning a vacancy. A failed clone, reaping or reuse of
+a lower slot does not shrink the prefix. With a peak of zero there is no
+peer to launch. Otherwise [selection](../scripts/kernel/Twin.form) wraps
+at that inclusive peak, even for a non-power-of-two task limit. A peak
+above 255 is rejected. The main scheduler still scans 256 slots.
+
+[TaskPeakLaw](../scripts/kernel/TaskReserve.form) checks the reservation
+step; [TwinOwner](../scripts/kernel/TwinOwner.form) checks the launch plan
+at entry and at the scan step, assuming a stable prefix and serialized
+supervisor. These are not a global scheduling or progress proof. The KVM
+[reuse](../scripts/kernel/test_peer_peak.py) and
+[ceiling](../scripts/kernel/test_peer_ceiling.py) tests sample peer dispatch
+after low-slot reuse and at slot 255 under first-free allocation. APIC IDs
+identify CPUs, not task slots.
+
 The [worker test](../scripts/kernel/test_manycpu.py) needs a guest task slot
 for its leader as well as one per worker. It requests enough slots explicitly
 above the default 64. At 1–16 CPUs it spins at the start barrier. At wider

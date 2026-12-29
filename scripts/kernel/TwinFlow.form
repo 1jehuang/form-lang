@@ -49,16 +49,17 @@ def PTS8 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages : V) : R :=
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let done := ret z;
   let fail := halt (lit 0x7d) (fun (ignored : V) => done);
   read64 state z (fun (owner : V) => eq owner z (
   cpus (fun (n : V) => eq n one done (eq n z fail (lt (lit 0x60) n fail (
+  read64 taskMap (lit 0x18) (fun (high : V) => lt (lit 0xff) high fail (eq high z done (
   current (fun (self : V) => read64 state (lit 0x8) (fun (i : V) =>
-  scan state self i (lit 0x100) (sat n one) z))))))) fail)
+  scan state self i (plus high one) (sat n one) z high)))))))))) fail)
 
 def JTS3s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -67,23 +68,25 @@ def JTS3s (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages p self i left limit lane : V) : R :=
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap p self i left limit lane high : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let done := ret z;
   let fail := halt (lit 0x7d) (fun (ignored : V) => done);
-  let next := band (plus i one) (lit 0xff);
-  let remaining := sat left one;
-  let retry := fun (used : V) => eq remaining z done (scan p self next remaining limit used);
-  let skip := retry lane;
-  let page := plus pages (mul lane (lit 0x2000));
-  let ptr := plus p (mul lane (lit 0x8));
-  let more := plus lane one;
-  slot next (fun (t : V) => candidate t self (fun (root : V) => eq root z skip (
-  store page (lit 0x8) root (snapshot page t (fun (ignored : V) =>
-  store p (lit 0x8) next (store ptr (lit 0x10) t (store p z more (
-  door one page (fun (ack : V) => eq ack one (eq more limit done (retry more)) fail)))))))))
+  let indexed := fun (next : V) =>
+    let remaining := sat left one;
+    let retry := fun (used : V) => eq remaining z done (scan p self next remaining limit used high);
+    let skip := retry lane;
+    let page := plus pages (mul lane (lit 0x2000));
+    let ptr := plus p (mul lane (lit 0x8));
+    let more := plus lane one;
+    slot next (fun (t : V) => candidate t self (fun (root : V) => eq root z skip (
+    store page (lit 0x8) root (snapshot page t (fun (ignored : V) =>
+    store p (lit 0x8) next (store ptr (lit 0x10) t (store p z more (
+    door one page (fun (ack : V) => eq ack one (eq more limit done (retry more)) fail)))))))));
+  let inc := plus i one;
+  lt high inc (indexed z) (indexed inc)
 
 def PTJ (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)

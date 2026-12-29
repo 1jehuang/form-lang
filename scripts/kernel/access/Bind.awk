@@ -56,8 +56,8 @@ BEGIN {
     extra("Bridge","installedHandoff","@EfStarted v2 * [ @WdInstalled v3 * [ @WkBegan v4 * ] ] ] ]")
     jobs[++roots]="Syntax"; syntax=roots
     jobs[++roots]="Atlas"; atlas=roots
-    receipts=7; unit[1]=0; unit[2]=402; unit[3]=5254; unit[4]=5688; unit[5]=6154; unit[6]=101604; unit[7]=102065
-    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5254]="DjMasks"; ticket[5688]="WzCall"; ticket[6154]="DjPolicy"; ticket[101604]="WzRam"; ticket[102065]="WzTail"
+    receipts=7; unit[1]=0; unit[2]=402; unit[3]=5254; unit[4]=5688; unit[5]=6154; unit[6]=101916; unit[7]="101916Tail"
+    ticket[0]="WzRaw"; ticket[402]="WzHeap"; ticket[5254]="DjMasks"; ticket[5688]="WzCall"; ticket[6154]="DjPolicy"; ticket[101916]="WzRam"; ticket["101916Tail"]="WzTail"
     for (i=1;i<=receipts;i++) jobs[++roots]="Receipt" unit[i]
     jobs[++roots]="Shore"; shore=roots
     jobs[++roots]="Jade"; jade=roots
@@ -175,13 +175,15 @@ function perUnit(name,slot,whole,error,   i,u,closeT) {
 # Give the window composer the identical checked code leaves, measures
 # and one exact slice proof for each participating provider. Its result
 # and the separately checked physical grammar target the same tree.
-function atlasProof(theorem,book,count,order,labels,   i,id,u,closeT) {
+# The RAM and tail receipts are independent proofs about one code slab.
+function blockFor(id) { return id=="101916Tail" ? 101916 : id }
+function atlasProof(theorem,book,count,order,labels,   i,id,u,closeT,block) {
     for (i=1;i<=n;i++) u=u "@Slab [ "
     for (i=1;i<=n;i++) u=u domain(i,0) " [ "
     for (i=1;i<=count;i++) {
-        id=order[i]
-        if (!(id in pos)) fail("no window " id)
-        u=u "@" labels[id] " v" (2*n+i-pos[id]) " * [ "
+        id=order[i]; block=blockFor(id)
+        if (!(block in pos)) fail("no window " id)
+        u=u "@" labels[id] " v" (2*n+i-pos[block]) " * [ "
     }
     for (i=1;i<=2*n+count;i++) closeT=closeT " ]"
     if (typeOf(theorem)!=theorem " T " u "@" book " " tree(1,n,0,count) " *" closeT) fail("wrong window application")
@@ -296,8 +298,8 @@ function finish(   i,id,w) {
         atlasProof("admittedDock","WzLeaf",receipts,unit,ticket)
     } else if (job>atlas && job<shore) {
         id=unit[job-atlas]; w="djPort" id
-        if (found["imBlock" id]!=job || found[w]!=job) fail("missing receipt " id)
-        if (typeOf(w)!=w " T @" ticket[id] " @imBlock" id " *") fail("wrong receipt " id)
+        if (found["imBlock" blockFor(id)]!=job || found[w]!=job) fail("missing receipt " id)
+        if (typeOf(w)!=w " T @" ticket[id] " @imBlock" blockFor(id) " *") fail("wrong receipt " id)
     } else if (job<wholeJob) {
         if (found[exportName[job]]!=job) fail("missing " exportName[job])
     } else if (job==wholeJob) {

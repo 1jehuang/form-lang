@@ -3,11 +3,11 @@ import TwinFlow
 # Exact contextual refinement at entry and the recursive cut. Any observer P
 # of the specified traces also holds on the actual plans. Interpret eq as
 # word equality, read64 as faithful, halt as terminal, calls in CPS order.
-# Assume serialized supervisor, disjoint state/page/tasks, stable task table
+# Assume serialized supervisor, disjoint state/page/tasks, stable reserved prefix [0, high]
 # across enumeration and read-only candidate (LTA2), taskAt
 # injective on the 256 indices, returning valid nonzero tasks, snapshot copying without disturbing state.
 # scan denotes re-entry at the same cut: zero roots may recur only with
-# unchanged state pointer and self. No termination or AP visibility claim.
+# unchanged state pointer, self and high. No termination or AP visibility claim.
 
 def TwinOwnerTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -16,14 +16,16 @@ def TwinOwnerTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages : V) : R :=
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap : V) : R :=
   let stop := ret (lit 0x0);
   let reject := halt (lit 0x7d) (fun (ignored : V) => stop);
-  let beginScan := fun (n : V) => current (fun (self : V) => read64 state (lit 0x8)
-    (fun (cursor : V) => scan state self cursor (lit 0x100) (sat n (lit 0x1)) (lit 0x0)));
+  let beginScan := fun (n high : V) => current (fun (self : V) => read64 state (lit 0x8)
+    (fun (cursor : V) => scan state self cursor (plus high (lit 0x1)) (sat n (lit 0x1)) (lit 0x0) high));
+  let prefix := fun (n : V) => read64 taskMap (lit 0x18) (fun (high : V) =>
+    lt (lit 0xff) high reject (eq high (lit 0x0) stop (beginScan n high)));
   let idle := cpus (fun (n : V) => eq n (lit 0x1) stop (eq n (lit 0x0) reject
-    (lt (lit 0x60) n reject (beginScan n))));
+    (lt (lit 0x60) n reject (prefix n))));
   read64 state (lit 0x0) (fun (owner : V) => eq owner (lit 0x0) idle reject)
 
 def LTO2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -33,10 +35,10 @@ def LTO2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages : V) (P : R -> Prop),
-  P (TwinOwnerTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages) ->
-  P (PTS8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap : V) (P : R -> Prop),
+  P (TwinOwnerTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages taskMap) ->
+  P (PTS8 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages taskMap)
 
 theorem TwinOwnerChecked : LTO2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -46,9 +48,9 @@ theorem TwinOwnerChecked : LTO2 :=
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages : V) (P : R -> Prop)
-    (observe : P (TwinOwnerTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages)) => observe
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap : V) (P : R -> Prop)
+    (observe : P (TwinOwnerTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages taskMap)) => observe
 
 def TwinLaunchTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -57,24 +59,26 @@ def TwinLaunchTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages p self i left limit lane : V) : R :=
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap p self i left limit lane high : V) : R :=
   let zero := lit 0x0;
   let stop := ret zero;
   let reject := halt (lit 0x7d) (fun (ignored : V) => stop);
-  let idx := band (plus i (lit 0x1)) (lit 0xff);
-  let budget := sat left (lit 0x1);
-  let again := fun (count : V) => eq budget zero stop (scan p self idx budget limit count);
-  let mailbox := plus pages (mul lane (lit 0x2000));
-  let count := plus lane (lit 0x1);
-  let ring := door (lit 0x1) mailbox (fun (ack : V) => eq ack (lit 0x1)
-    (eq count limit stop (again count)) reject);
-  let publish := fun (task : V) => store p (lit 0x8) idx
-    (store (plus p (mul lane (lit 0x8))) (lit 0x10) task (store p zero count ring));
-  let launch := fun (task root : V) => store mailbox (lit 0x8) root
-    (snapshot mailbox task (fun (ignored : V) => publish task));
-  slot idx (fun (task : V) => candidate task self (fun (root : V) =>
-    eq root zero (again lane) (launch task root)))
+  let visit := fun (idx : V) =>
+    let budget := sat left (lit 0x1);
+    let again := fun (count : V) => eq budget zero stop (scan p self idx budget limit count high);
+    let mailbox := plus pages (mul lane (lit 0x2000));
+    let count := plus lane (lit 0x1);
+    let ring := door (lit 0x1) mailbox (fun (ack : V) => eq ack (lit 0x1)
+      (eq count limit stop (again count)) reject);
+    let publish := fun (task : V) => store p (lit 0x8) idx
+      (store (plus p (mul lane (lit 0x8))) (lit 0x10) task (store p zero count ring));
+    let launch := fun (task root : V) => store mailbox (lit 0x8) root
+      (snapshot mailbox task (fun (ignored : V) => publish task));
+    slot idx (fun (task : V) => candidate task self (fun (root : V) =>
+      eq root zero (again lane) (launch task root)));
+  let successor := plus i (lit 0x1);
+  lt high successor (visit zero) (visit successor)
 
 def LTL2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -83,10 +87,10 @@ def LTL2 : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages p self i left limit lane : V) (P : R -> Prop),
-  P (TwinLaunchTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages p self i left limit lane) ->
-  P (JTS3s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages p self i left limit lane)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap p self i left limit lane high : V) (P : R -> Prop),
+  P (TwinLaunchTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages taskMap p self i left limit lane high) ->
+  P (JTS3s V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages taskMap p self i left limit lane high)
 
 theorem TwinLaunchChecked : LTL2 :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -96,6 +100,6 @@ theorem TwinLaunchChecked : LTL2 :=
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (cpus : (V -> R) -> R) (halt slot : V -> (V -> R) -> R)
     (current : (V -> R) -> R) (candidate door snapshot : V -> V -> (V -> R) -> R)
-    (scan : V -> V -> V -> V -> V -> V -> R)
-    (state pages p self i left limit lane : V) (P : R -> Prop)
-    (observe : P (TwinLaunchTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages p self i left limit lane)) => observe
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (state pages taskMap p self i left limit lane high : V) (P : R -> Prop)
+    (observe : P (TwinLaunchTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store cpus halt slot current candidate door snapshot scan state pages taskMap p self i left limit lane high)) => observe
