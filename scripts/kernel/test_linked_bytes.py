@@ -111,7 +111,7 @@ class LinkedBytes(unittest.TestCase):
         self.assertEqual([(off, va, pa, size, span, flags)
                           for kind, off, va, pa, size, span, flags, _ in loads
                           if kind == 1 and va >= 0x100000], [
-            (0x1000, 0x100000, 0x100000, 0x7eb1e, 0x7eb1e, 5),
+            (0x1000, 0x100000, 0x100000, 0x7efda, 0x7efda, 5),
             (0x80000, 0x17f000, 0x17f000, 0x1428, 0x1428, 4),
             (0x82000, 0x181000, 0x181000, 0x58, 0x23a030, 6),
         ])

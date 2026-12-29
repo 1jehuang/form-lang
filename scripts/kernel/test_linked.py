@@ -25,7 +25,11 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (25, 1239, 4146, 518942))
+                         (25, 1239, 4147, 520154))
+        # Empty setgroups checks the image owner, not the supplied pointer.
+        self.assertEqual(self.calls('identityCall').count('imageUid'), 4)
+        self.assertEqual(self.calls('kExit'),
+                         ['volumeSync', 'putByte', 'kPuts', 'kHex', 'putByte', 'kFinish'])
         self.assertTrue({'kBegin', 'kFinish', 'imageUid', 'taskHandoff', 'fdInputCount',
                          'cpuCount', 'taskBound', 'stampSet', 'pinRoom', 'pinSpan', 'ptyOpen', 'bootCommand',
                          'fbAdmit', 'fbInfo', 'fbIO', 'fdIO', 'fdTransfer', 'bvOperation',
