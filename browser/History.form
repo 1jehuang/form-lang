@@ -1,0 +1,128 @@
+import Types
+system implements Profile
+
+# The host provides 262680 zeroed bytes: three words followed by 64 slots
+# of one scroll word and a 4096-byte URL. Positions are one-based, with
+# zero reserved for the empty history. Head is a zero-based ring offset.
+const bhistCount 0
+const bhistCursor 8
+const bhistHead 16
+const bhistSlots 24
+const bhistStride 4104
+
+proc bhistSlot nav pos
+local i
+i = load64 nav bhistHead
+pos = pos - 1
+i = i + pos
+i = i & 63
+i = i * bhistStride
+i = i + bhistSlots
+i = nav + i
+return i
+end
+
+# Check the URL bound before changing anything. Pushing after Back sets
+# count to cursor + 1, making the abandoned forward branch unreachable.
+proc brPush nav url
+local stop pos head slot c
+if nav == 0 goto bad
+stop = call buEnd url 0
+if stop == 0 goto bad
+if stop == url goto bad
+pos = load64 nav bhistCursor
+if pos > 64 goto bad
+if pos == 64 goto evict
+pos = pos + 1
+goto insert
+evict:
+head = load64 nav bhistHead
+head = head + 1
+head = head & 63
+store64 nav head bhistHead
+insert:
+slot = call bhistSlot nav pos
+store64 slot 0
+slot = slot + 8
+copy:
+c = load8 url
+store8 slot c
+if c == 0 goto done
+slot = slot + 1
+url = url + 1
+goto copy
+done:
+store64 nav pos bhistCursor
+store64 nav pos bhistCount
+return 1
+bad:
+return 0
+end
+
+# action 0 current, 1 back, 2 forward. Peeking never commits a move.
+proc bhistTarget nav action
+local pos count
+if nav == 0 goto miss
+pos = load64 nav bhistCursor
+if pos == 0 goto miss
+count = load64 nav bhistCount
+if count > 64 goto miss
+if pos > count goto miss
+if action == 0 goto found
+if action == 1 goto back
+if action != 2 goto miss
+if pos == count goto miss
+pos = pos + 1
+goto found
+back:
+pos = pos - 1
+found:
+return pos
+miss:
+return 0
+end
+
+# Borrowed until the next push. The host loads the candidate page before
+# calling brSave on the outgoing page and brMove to change the cursor.
+proc brPeek nav action
+local pos url
+pos = call bhistTarget nav action
+if pos == 0 goto miss
+url = call bhistSlot nav pos
+url = url + 8
+return url
+miss:
+return 0
+end
+
+proc brMove nav action
+local pos
+pos = call bhistTarget nav action
+if pos == 0 goto miss
+store64 nav pos bhistCursor
+return 1
+miss:
+return 0
+end
+
+proc brSave nav scroll
+local pos slot
+pos = call bhistTarget nav 0
+if pos == 0 goto miss
+slot = call bhistSlot nav pos
+store64 slot scroll
+return 1
+miss:
+return 0
+end
+
+proc brScrollAt nav
+local pos slot scroll
+pos = call bhistTarget nav 0
+if pos == 0 goto miss
+slot = call bhistSlot nav pos
+scroll = load64 slot
+return scroll
+miss:
+return 0
+end

@@ -1,0 +1,459 @@
+import Types
+import ScriptTypes
+system implements Profile
+
+# Trusted local scripts only. Parse the entire statement list (including
+# handler bodies) before executing anything. There are no script loops,
+# arbitrary calls, dynamic code or access to the host outside Bindings.
+# Statements are semicolon-separated declarations with initializers,
+# assignments, postfix increments/decrements or onclick registrations.
+# Successful earlier statements survive a later runtime error.
+string jsSyntax "Unsupported script or syntax error"
+string jsRuntime "Script: invalid operation or missing target"
+string jsExhausted "Script limit exceeded"
+string jsLet "let"
+string jsConst "const"
+string jsVar "var"
+string jsFunction "function"
+const JSLetStmt 1
+const JSConstStmt 2
+const JSClickStmt 3
+
+proc jsLimit s
+local msg
+msg = addr jsExhausted
+store64 s msg JSState_issue
+return 0
+end
+
+# The source size bounds scanning and the straight-line expression tree.
+# Charge DOM visits separately, since one lookup may scan the whole page.
+proc jsCharge s n
+local left
+left = load64 s JSState_fuel
+if left < n goto full
+left = left - n
+store64 s left JSState_fuel
+return 1
+full:
+left = call jsLimit s
+return left
+end
+
+proc jsTemp s n
+local used p
+if n > 262144 goto full
+n = n + 7
+n = n & 0xfffffffffffffff8
+used = load64 s JSState_used
+p = s + used
+used = used + n
+if used > 262144 goto full
+store64 s used JSState_used
+return p
+full:
+p = call jsLimit s
+return p
+end
+
+# Return max+1 on overflow. Callers pass only non-null strings.
+proc jsLength p max
+local n c q
+n = 0
+scan:
+q = p + n
+c = load8 q
+if c == 0 goto done
+n = n + 1
+if n <= max goto scan
+done:
+return n
+end
+
+proc jsCopy dst src n
+local c
+copy:
+if n == 0 goto done
+c = load8 src
+store8 dst c
+src = src + 1
+dst = dst + 1
+n = n - 1
+goto copy
+done:
+store8 dst 0
+return dst
+end
+
+proc jsSlice s start stop
+local n bytes p
+n = stop - start
+bytes = n + 1
+p = call jsTemp s bytes
+if p == 0 goto bad
+call jsCopy p start n
+return p
+bad:
+return 0
+end
+
+proc jsSave s p
+local doc n result
+doc = load64 s JSState_doc
+n = call brLen p
+result = call brCopy doc p n
+return result
+end
+
+# Skip both kinds of JS comments. A lookahead byte is only read after
+# seeing a nonzero current byte, so the source terminator suffices.
+proc jsComment p
+local c
+c = load8 p 1
+if c == 47 goto line
+if c != 42 goto none
+p = p + 2
+block:
+c = load8 p
+if c == 0 goto bad
+p = p + 1
+if c != 42 goto block
+c = load8 p
+if c != 47 goto block
+p = p + 1
+return p
+line:
+p = p + 1
+c = load8 p
+if c == 0 goto none
+if c == 10 goto none
+if c != 13 goto line
+none:
+return p
+bad:
+return 0
+end
+
+proc jsPeek s
+local p c q
+p = load64 s JSState_pos
+scan:
+c = load8 p
+if c == 32 goto space
+if c == 9 goto space
+if c == 10 goto space
+if c == 13 goto space
+if c != 47 goto done
+q = call jsComment p
+if q == 0 goto bad
+if q == p goto done
+p = q
+goto scan
+space:
+p = p + 1
+goto scan
+done:
+store64 s p JSState_pos
+return c
+bad:
+return 255
+end
+
+proc jsEat s expected
+local c p
+c = call jsPeek s
+if c != expected goto no
+p = load64 s JSState_pos
+p = p + 1
+store64 s p JSState_pos
+return 1
+no:
+return 0
+end
+
+proc jsInitial c
+if c == 95 goto yes
+if c == 36 goto yes
+c = c | 32
+if c < 97 goto no
+if c > 122 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+proc jsWord s
+local start p c ok n
+c = call jsPeek s
+ok = call jsInitial c
+if ok == 0 goto bad
+start = load64 s JSState_pos
+p = start
+scan:
+p = p + 1
+c = load8 p
+ok = call jsInitial c
+if ok != 0 goto scan
+if c < 48 goto done
+if c <= 57 goto scan
+done:
+n = p - start
+if n > 64 goto full
+store64 s p JSState_pos
+p = call jsSlice s start p
+return p
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+proc jsDeclaration name
+local p ok
+p = addr jsLet
+ok = call brEq p name
+if ok != 0 goto mutable
+p = addr jsVar
+ok = call brEq p name
+if ok != 0 goto mutable
+p = addr jsConst
+ok = call brEq p name
+if ok != 0 goto locked
+return 0
+mutable:
+return JSLetStmt
+locked:
+return JSConstStmt
+end
+
+# Only zero-argument, brace-delimited handlers. The saved span excludes
+# braces. A click gets a fresh local scope over the persistent globals.
+proc jsHandler s
+local p c arrow ok start body stop
+c = call jsPeek s
+arrow = 1
+if c == 40 goto args
+p = call jsWord s
+c = addr jsFunction
+ok = call brEq p c
+if ok == 0 goto bad
+arrow = 0
+args:
+ok = call jsEat s 40
+if ok == 0 goto bad
+ok = call jsEat s 41
+if ok == 0 goto bad
+if arrow == 0 goto open
+ok = call jsEat s 61
+if ok == 0 goto bad
+p = load64 s JSState_pos
+c = load8 p
+if c != 62 goto bad
+p = p + 1
+store64 s p JSState_pos
+open:
+ok = call jsEat s 123
+if ok == 0 goto bad
+start = load64 s JSState_pos
+store64 s arrow JSState_arrow
+body = call jsList s 125
+store64 s 0 JSState_arrow
+if body == 0 goto bad
+stop = load64 s JSState_pos
+call jsEat s 125
+p = call jsSlice s start stop
+return p
+bad:
+return 0
+end
+
+# Assignment operators: =, +=, -= and postfix ++ / -- statements. A null
+# RHS denotes the latter, so that ++ always coerces to an integer first.
+proc jsAssignment s stmt
+local op p c rhs
+op = call jsPeek s
+if op == 61 goto equal
+if op == 43 goto update
+if op != 45 goto bad
+update:
+p = load64 s JSState_pos
+c = load8 p 1
+p = p + 2
+store64 s p JSState_pos
+rhs = 0
+if c == op goto done
+if c != 61 goto bad
+goto value
+equal:
+call jsEat s 61
+value:
+rhs = call jsExpr s 0 0
+if rhs == 0 goto bad
+done:
+store64 stmt op JSStmt_op
+store64 stmt rhs JSStmt_expr
+return 1
+bad:
+return 0
+end
+
+proc jsStatement s stmt stop
+local name op target rhs ok
+name = call jsWord s
+if name == 0 goto bad
+op = call jsDeclaration name
+if op == 0 goto assign
+target = call jsWord s
+if target == 0 goto bad
+ok = call jsAvailable target
+if ok == 0 goto bad
+ok = call jsEat s 61
+if ok == 0 goto bad
+rhs = call jsExpr s 0 0
+goto finish
+assign:
+target = call jsRef s name 0
+if target == 0 goto bad
+store64 stmt target JSStmt_target
+ok = call jsWritable target
+if ok == 0 goto bad
+if ok == 2 goto register
+ok = call jsAssignment s stmt
+return ok
+register:
+if stop != 0 goto bad
+ok = load64 s JSState_owner
+if ok != 0 goto bad
+ok = call jsEat s 61
+if ok == 0 goto bad
+op = JSClickStmt
+rhs = call jsHandler s
+finish:
+if rhs == 0 goto bad
+store64 stmt op JSStmt_op
+store64 stmt target JSStmt_target
+store64 stmt rhs JSStmt_expr
+return 1
+bad:
+return 0
+end
+
+# A sentinel distinguishes an empty valid body from a parse failure.
+proc jsList s stop
+local head tail stmt c ok
+head = call jsTemp s JSStmt_size
+if head == 0 goto bad
+tail = head
+next:
+c = call jsPeek s
+if c == stop goto done
+if c == 59 goto separator
+stmt = call jsTemp s JSStmt_size
+if stmt == 0 goto bad
+ok = call jsStatement s stmt stop
+if ok == 0 goto bad
+store64 tail stmt JSStmt_next
+tail = stmt
+c = call jsPeek s
+if c == stop goto done
+if c != 59 goto bad
+separator:
+call jsEat s 59
+goto next
+done:
+store64 tail 0 JSStmt_next
+return head
+bad:
+return 0
+end
+
+proc jsExecute s cur
+local op target rhs ok node
+next:
+cur = load64 cur JSStmt_next
+if cur == 0 goto done
+op = load64 cur JSStmt_op
+target = load64 cur JSStmt_target
+rhs = load64 cur JSStmt_expr
+if op == JSClickStmt goto register
+if op <= JSConstStmt goto declare
+ok = call jsAssign s target op rhs
+goto check
+declare:
+op = op - JSLetStmt
+ok = call jsDeclare s target op rhs
+goto check
+register:
+node = call jsReceiver s target
+if node == 0 goto bad
+ok = call jsRegister s node rhs
+check:
+if ok != 0 goto next
+bad:
+return 0
+done:
+return 1
+end
+
+proc jsRun doc src owner
+local s n list ok msg issue
+msg = addr jsSyntax
+s = load64 doc Doc_state
+if s == 0 goto report
+if src == 0 goto report
+n = call jsLength src 16384
+if n > 16384 goto full
+store64 s doc JSState_doc
+store64 s owner JSState_owner
+store64 s src JSState_pos
+store64 s JSScratch_first JSState_used
+store64 s 131072 JSState_fuel
+store64 s 0 JSState_issue
+store64 s 0 JSState_arrow
+n = load64 s JSState_count
+store64 s n JSState_base
+list = call jsList s 0
+if list == 0 goto error
+ok = call jsExecute s list
+if owner == 0 goto check
+store64 s n JSState_count
+check:
+if ok != 0 goto done
+msg = addr jsRuntime
+error:
+issue = load64 s JSState_issue
+if issue == 0 goto report
+msg = issue
+goto report
+full:
+msg = addr jsExhausted
+report:
+store64 doc msg Doc_message
+return 0
+done:
+return 1
+end
+
+proc brRun doc source
+local ok
+ok = call jsRun doc source 0
+return ok
+end
+
+proc brFire doc node
+local s source ok
+s = load64 doc Doc_state
+if s == 0 goto bad
+if node == 0 goto bad
+source = call jsHandlerFor s node
+if source == 0 goto none
+ok = call jsRun doc source node
+return ok
+none:
+return 1
+bad:
+source = addr jsRuntime
+store64 doc source Doc_message
+return 0
+end

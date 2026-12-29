@@ -1,0 +1,630 @@
+import Types
+import CssTypes
+system implements Profile
+
+# Unitless line-height inherits as a multiplier. Its hundredths live in
+# Node_flags bits 8+, separate from the low auto-margin bits used by layout.
+proc csInheritedLine parent
+local value
+value = load64 parent Node_flags
+value = value >> 8
+if value == 0 goto fixed
+value = value | 0x6000000
+return value
+fixed:
+value = load64 parent Node_line
+return value
+end
+
+# The DOM stays immutable. Initialize every computed field on every pass,
+# including for hidden nodes and text nodes appended by the script runtime.
+proc csReset node parent
+local p stop v
+p = node + Node_link
+stop = node + Node_x
+clear:
+if p >= stop goto base
+store64 p 0
+p = p + 8
+goto clear
+base:
+store64 node 0 Node_maxW
+store64 node 0 Node_radius
+store64 node 0 Node_flags
+store64 node 1 Node_display
+store64 node 0x1000000 Node_fill
+store64 node 0x1000001 Node_edge
+if parent != 0 goto inherit
+store64 node 2 Node_display
+store64 node 16 Node_font
+store64 node 0x202124 Node_ink
+return 0
+inherit:
+v = load64 parent Node_link
+store64 node v Node_link
+v = load64 parent Node_ink
+store64 node v Node_ink
+v = load64 parent Node_font
+store64 node v Node_font
+v = load64 parent Node_face
+store64 node v Node_face
+v = load64 parent Node_space
+store64 node v Node_space
+v = load64 parent Node_line
+store64 node v Node_line
+v = load64 parent Node_pre
+store64 node v Node_pre
+v = load64 parent Node_align
+store64 node v Node_align
+return 0
+end
+
+# Exact case-insensitive lookup in a space-separated, lower-case vocabulary.
+# Zero denotes unknown. This also works on null attribute values.
+proc csWord text words
+local i p c w
+if text == 0 goto miss
+c = load8 text
+if c == 0 goto miss
+i = 1
+start:
+p = text
+match:
+w = load8 words
+c = load8 p
+if w <= 32 goto boundary
+if c < 65 goto compare
+if c > 90 goto compare
+c = c + 32
+compare:
+if c != w goto skip
+p = p + 1
+words = words + 1
+goto match
+boundary:
+if c == 0 goto hit
+advance:
+if w == 0 goto miss
+i = i + 1
+words = words + 1
+goto start
+skip:
+words = words + 1
+w = load8 words
+if w > 32 goto skip
+goto advance
+hit:
+return i
+miss:
+return 0
+end
+
+proc csSetFace node bits
+local v
+v = load64 node Node_face
+v = v | bits
+store64 node v Node_face
+return 0
+end
+
+proc csPad node y x
+store64 node y Node_pt
+store64 node y Node_pb
+store64 node x Node_pl
+store64 node x Node_pr
+return 0
+end
+
+proc csMargin node y x
+store64 node y Node_mt
+store64 node y Node_mb
+store64 node x Node_ml
+store64 node x Node_mr
+return 0
+end
+
+string csTextTags "b strong i em cite var dfn code tt kbd samp pre u ins s strike del small sub sup big mark"
+proc csTextDefault node name
+local names i font
+names = addr csTextTags
+i = call csWord name names
+if i == 0 goto done
+if i <= 2 goto bold
+if i <= 7 goto italic
+if i <= 12 goto mono
+if i <= 14 goto underline
+if i <= 17 goto strike
+if i == 22 goto mark
+font = load64 node Node_font
+if i == 21 goto big
+font = font * 5
+font = font / 6
+store64 node font Node_font
+return 0
+big:
+font = font * 6
+font = font / 5
+store64 node font Node_font
+return 0
+mark:
+store64 node 0xffff00 Node_fill
+store64 node 0 Node_ink
+return 0
+bold:
+call csSetFace node 1
+return 0
+italic:
+call csSetFace node 2
+return 0
+mono:
+call csSetFace node 4
+if i != 12 goto done
+store64 node 1 Node_pre
+return 0
+underline:
+call csSetFace node 8
+return 0
+strike:
+call csSetFace node 16
+done:
+return 0
+end
+
+string csHeadings "h1 h2 h3 h4 h5 h6"
+proc csHeading node level
+local factor font gap
+factor = 200
+if level == 1 goto scale
+factor = 150
+if level == 2 goto scale
+factor = 117
+if level == 3 goto scale
+factor = 100
+if level == 4 goto scale
+factor = 83
+if level == 5 goto scale
+factor = 67
+scale:
+font = load64 node Node_font
+font = font * factor
+font = font + 50
+font = font / 100
+store64 node font Node_font
+store64 node 2 Node_display
+call csSetFace node 1
+gap = font / 2
+call csMargin node gap 0
+return 0
+end
+
+string csBlocks "html body div main header footer section article nav aside address center form fieldset legend details summary figure figcaption blockquote dialog p pre ul ol menu dl dt dd hgroup search caption thead tbody tfoot"
+string csSpaced "p pre dl ul ol menu blockquote figure dd body center"
+proc csBlockDefault node name
+local names i
+names = addr csHeadings
+i = call csWord name names
+if i == 0 goto blocks
+call csHeading node i
+return 0
+blocks:
+names = addr csBlocks
+i = call csWord name names
+if i == 0 goto done
+store64 node 2 Node_display
+names = addr csSpaced
+i = call csWord name names
+if i == 0 goto done
+if i == 11 goto center
+if i == 10 goto body
+if i == 9 goto indent
+if i >= 7 goto quote
+call csMargin node 8 0
+if i < 4 goto done
+store64 node 32 Node_pl
+return 0
+quote:
+call csMargin node 12 32
+return 0
+indent:
+store64 node 32 Node_ml
+return 0
+body:
+call csMargin node 8 8
+return 0
+center:
+store64 node 1 Node_align
+done:
+return 0
+end
+
+string csInputType "type"
+string csButtonTypes "button submit reset text search"
+proc csControl node isButton
+local key attr names kind
+store64 node node Node_link
+store64 node 1 Node_border
+store64 node 0x8c939c Node_edge
+store64 node 4 Node_radius
+if isButton != 0 goto button
+key = addr csInputType
+attr = call brAttr node key
+if attr == 0 goto text
+kind = load8 attr
+if kind == 0 goto text
+names = addr csButtonTypes
+kind = call csWord attr names
+if kind == 0 goto hidden
+if kind <= 3 goto button
+text:
+store64 node 10 Node_display
+store64 node 0xffffff Node_fill
+call csPad node 6 8
+return 0
+button:
+store64 node 9 Node_display
+store64 node 0xf1f3f5 Node_fill
+store64 node 1 Node_align
+call csPad node 6 12
+return 0
+hidden:
+store64 node 0 Node_link
+store64 node 0 Node_display
+return 0
+end
+
+proc csCell node header
+local p display padding border
+store64 node 6 Node_display
+if header == 0 goto findTable
+store64 node 1 Node_align
+call csSetFace node 1
+findTable:
+p = node
+up:
+p = load64 p Node_parent
+if p == 0 goto done
+display = load64 p Node_display
+if display != 4 goto up
+padding = load64 p Node_cellpadding
+call csPad node padding padding
+border = load64 p Node_border
+if border == 0 goto done
+store64 node 1 Node_border
+done:
+return 0
+end
+
+string csSpecialTags "a br hr img li table tr td th button input textarea"
+string csHref "href"
+proc csSpecial node name
+local names i key href
+names = addr csSpecialTags
+i = call csWord name names
+if i == 0 goto done
+if i == 1 goto anchor
+if i == 2 goto line
+if i == 3 goto rule
+if i == 4 goto image
+if i == 5 goto item
+if i == 6 goto table
+if i == 7 goto row
+if i <= 9 goto cell
+if i == 10 goto button
+call csControl node 0
+return 0
+button:
+call csControl node 1
+return 0
+cell:
+i = i - 8
+call csCell node i
+return 0
+row:
+store64 node 5 Node_display
+return 0
+table:
+store64 node 4 Node_display
+store64 node 2 Node_cellpadding
+store64 node 2 Node_cellspacing
+return 0
+item:
+store64 node 11 Node_display
+return 0
+image:
+store64 node 8 Node_display
+return 0
+rule:
+store64 node 7 Node_display
+store64 node 1 Node_reqH
+store64 node 0xb8bec5 Node_fill
+call csMargin node 8 0
+return 0
+line:
+store64 node 3 Node_display
+return 0
+anchor:
+key = addr csHref
+href = call brAttr node key
+if href == 0 goto done
+store64 node node Node_link
+store64 node 0x0000ee Node_ink
+call csSetFace node 8
+done:
+return 0
+end
+
+# Presentational hints have lower priority than all author declarations.
+string csAttrWidth "width"
+string csAttrHeight "height"
+string csAttrPadding "cellpadding"
+string csAttrSpacing "cellspacing"
+string csAttrBorder "border"
+string csAttrBg "bgcolor"
+string csAttrColor "color"
+string csAttrAlign "align"
+string csAttrClick "onclick"
+string csAttrHidden "hidden"
+string csNonrender "head title base link meta style script template noscript source track param datalist"
+proc csHint node attr key
+local value n out
+value = call brAttr node attr
+if value == 0 goto done
+if key == Node_fill goto color
+if key == Node_ink goto color
+if key == Node_align goto align
+n = call csLength value 1
+goto write
+color:
+n = call csColor value
+goto write
+align:
+n = call csAlign value
+write:
+if n == 0xffffffff goto done
+out = node + key
+store64 out n
+done:
+return 0
+end
+
+proc csDefaults node name
+local key value display parent
+parent = load64 node Node_parent
+value = call csInheritedLine parent
+store64 node value Node_line
+call csTextDefault node name
+call csBlockDefault node name
+call csSpecial node name
+key = addr csAttrHidden
+value = call brAttr node key
+if value != 0 goto hidden
+key = addr csNonrender
+value = call csWord name key
+if value != 0 goto hidden
+display = load64 node Node_display
+if display == 0 goto hidden
+key = addr csAttrClick
+value = call brAttr node key
+if value == 0 goto hints
+store64 node node Node_link
+hints:
+key = addr csAttrWidth
+call csHint node key Node_reqW
+key = addr csAttrHeight
+call csHint node key Node_reqH
+key = addr csAttrAlign
+call csHint node key Node_align
+key = addr csAttrBg
+call csHint node key Node_fill
+key = addr csAttrColor
+call csHint node key Node_ink
+key = addr csAttrBorder
+call csHint node key Node_border
+if display != 4 goto done
+key = addr csAttrPadding
+call csHint node key Node_cellpadding
+key = addr csAttrSpacing
+call csHint node key Node_cellspacing
+done:
+return 1
+hidden:
+store64 node 0 Node_display
+return 0
+end
+
+# Resolve lengths only after cascading. Relative font sizes refer to the
+# parent, while em in other properties refers to the new computed font.
+proc csPixels doc node key value
+local unit n scale divisor book parent
+unit = value >> 24
+if unit == 0 goto raw
+n = value & 0xffffff
+scale = 1
+divisor = 100
+if unit == 1 goto scaleNow
+if unit == 3 goto rem
+if unit == 5 goto viewport
+if unit == 2 goto font
+if unit == 6 goto font
+if key == Node_reqW goto percentWidth
+divisor = 10000
+if key <= Node_line goto font
+if key == Node_reqH goto height
+viewport:
+divisor = 10000
+scale = load64 doc Doc_width
+goto scaleNow
+height:
+scale = load64 doc Doc_height
+goto scaleNow
+rem:
+book = load64 doc Doc_rules
+scale = load64 book CsBook_rootFont
+goto scaleNow
+font:
+scale = load64 node Node_font
+if key != Node_font goto scaleNow
+parent = load64 node Node_parent
+scale = load64 parent Node_font
+scaleNow:
+n = n * scale
+scale = divisor / 2
+n = n + scale
+n = n / divisor
+return n
+percentWidth:
+n = n + 50
+n = n / 100
+if n == 0 goto zero
+if n <= 100 goto percent
+n = 100
+percent:
+n = n + 10000
+return n
+zero:
+return 0
+raw:
+return value
+end
+
+proc csDimension doc node key cap
+local p value flags unit
+p = node + key
+value = load64 p
+if value == 0xfffffffe goto auto
+unit = value >> 24
+value = call csPixels doc node key value
+if key != Node_reqW goto clip
+if unit == 4 goto save
+clip:
+if value <= cap goto save
+value = cap
+save:
+store64 p value
+return value
+auto:
+store64 p 0
+flags = load64 node Node_flags
+if key != Node_ml goto right
+flags = flags | 1
+right:
+if key != Node_mr goto done
+flags = flags | 2
+done:
+store64 node flags Node_flags
+return 0
+end
+
+string csHtmlTag "html"
+proc csFinish doc node
+local font name html same book key value ink unit
+font = call csDimension doc node Node_font 96
+if font >= 8 goto root
+font = 8
+store64 node font Node_font
+root:
+name = load64 node Node_name
+html = addr csHtmlTag
+same = call brEq name html
+if same == 0 goto lengths
+book = load64 doc Doc_rules
+store64 book font CsBook_rootFont
+lengths:
+call csDimension doc node Node_space 64
+value = load64 node Node_line
+unit = value >> 24
+if unit != 6 goto line
+value = value & 0xffffff
+value = value << 8
+store64 node value Node_flags
+line:
+call csDimension doc node Node_line 512
+key = Node_reqW
+box:
+call csDimension doc node key 8192
+key = key + 8
+if key < Node_border goto box
+call csDimension doc node Node_border 64
+call csDimension doc node Node_cellpadding 512
+call csDimension doc node Node_cellspacing 512
+call csDimension doc node Node_maxW 8192
+call csDimension doc node Node_radius 4096
+ink = load64 node Node_ink
+value = load64 node Node_edge
+if value != 0x1000001 goto fill
+store64 node ink Node_edge
+fill:
+value = load64 node Node_fill
+if value != 0x1000001 goto done
+store64 node ink Node_fill
+done:
+return 0
+end
+
+# A computed value can be explicitly inherited, even on elements with a
+# different UA default. Merge face bits independently at their own ranks.
+proc csAssign node key value intrinsic
+local parent ptr bits mask keep
+parent = load64 node Node_parent
+if key < CsFace_size goto face
+if value != 0xfffffffd goto display
+if key == Node_line goto inheritedLine
+ptr = parent + key
+value = load64 ptr
+display:
+if key != Node_display goto field
+if value == 0 goto field
+# Replaced elements still need their dedicated layout and hit testing.
+if intrinsic < 8 goto field
+if intrinsic > 10 goto field
+value = intrinsic
+field:
+ptr = node + key
+store64 ptr value
+return 0
+inheritedLine:
+value = call csInheritedLine parent
+store64 node value Node_line
+return 0
+face:
+mask = 24
+if key == CsFace_decor goto merge
+bits = key / 8
+mask = 1 << bits
+merge:
+if value != 0xfffffffd goto combine
+value = load64 parent Node_face
+combine:
+value = value & mask
+keep = mask ^ 0xffffffffffffffff
+bits = load64 node Node_face
+bits = bits & keep
+bits = bits | value
+store64 node bits Node_face
+return 0
+end
+
+# Equal ranks replace the preceding declaration, preserving source order.
+proc csApply doc node decl rank intrinsic
+local book ranks slot key priority previous value ok
+book = load64 doc Doc_rules
+ranks = load64 book CsBook_ranks
+loop:
+if decl == 0 goto done
+ok = call csSpend doc 1
+if ok == 0 goto done
+key = load64 decl CsDecl_key
+slot = ranks + key
+previous = load64 slot
+priority = load64 decl CsDecl_priority
+priority = priority + rank
+if priority < previous goto next
+store64 slot priority
+value = load64 decl CsDecl_value
+call csAssign node key value intrinsic
+next:
+decl = load64 decl CsDecl_next
+goto loop
+done:
+return 0
+end

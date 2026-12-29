@@ -1,0 +1,403 @@
+import Types
+import ScriptTypes
+system implements Profile
+
+string jsEmpty ""
+string jsIdAttr "id"
+string jsClickAttr "onclick"
+string jsValueAttr "value"
+string jsHrefAttr "href"
+string jsInputTag "input"
+string jsTextareaTag "textarea"
+string jsButtonTag "button"
+string jsAnchorTag "a"
+string jsScriptTag "script"
+
+# Newer names shadow older ones during a click. Only declarations made in
+# that dispatch disappear on return. Assignments to globals persist.
+proc jsSlot s index
+local p offset
+offset = index * JSName_size
+p = s + JSNames_first
+p = p + offset
+return p
+end
+
+proc jsLookup s name base
+local i slot key ok
+i = load64 s JSState_count
+next:
+if i <= base goto miss
+i = i - 1
+slot = call jsSlot s i
+key = load64 slot JSName_name
+ok = call brEq key name
+if ok == 0 goto next
+return slot
+miss:
+return 0
+end
+
+proc jsDeclare s name locked expr
+local count owner base found value slot ok
+count = load64 s JSState_count
+if count >= 128 goto full
+owner = load64 s JSState_owner
+base = 0
+if owner == 0 goto check
+base = load64 s JSState_base
+check:
+found = call jsLookup s name base
+if found != 0 goto bad
+value = call jsEval s expr 0
+if value == 0 goto bad
+if owner != 0 goto bind
+name = call jsSave s name
+if name == 0 goto bad
+bind:
+slot = call jsSlot s count
+ok = call jsStore s slot value
+if ok == 0 goto bad
+store64 slot name JSName_name
+store64 slot locked JSName_locked
+count = count + 1
+store64 s count JSState_count
+return 1
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+proc jsField node
+local name key ok
+name = load64 node Node_name
+key = addr jsInputTag
+ok = call brEq name key
+if ok != 0 goto done
+key = addr jsTextareaTag
+ok = call brEq name key
+done:
+return ok
+end
+
+# A property registration overrides an inline attribute, but does not
+# itself make arbitrary elements interactive in the style and hit layers.
+proc jsClickable node
+local name key ok
+name = load64 node Node_name
+key = addr jsButtonTag
+ok = call brEq name key
+if ok != 0 goto yes
+ok = call jsField node
+if ok != 0 goto yes
+key = addr jsClickAttr
+ok = call brAttr node key
+if ok != 0 goto yes
+key = addr jsAnchorTag
+ok = call brEq name key
+if ok == 0 goto no
+key = addr jsHrefAttr
+ok = call brAttr node key
+if ok == 0 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+proc jsClickSlot s node
+local p left target
+p = s + JSClicks_first
+left = load64 s JSState_clicks
+loop:
+if left == 0 goto miss
+target = load64 p JSClick_node
+if target == node goto found
+p = p + JSClick_size
+left = left - 1
+goto loop
+found:
+return p
+miss:
+return 0
+end
+
+proc jsRegister s node source
+local slot count offset ok countNext
+ok = call jsClickable node
+if ok == 0 goto bad
+slot = call jsClickSlot s node
+count = load64 s JSState_clicks
+countNext = count
+if slot != 0 goto save
+if count >= 64 goto full
+offset = count * JSClick_size
+slot = s + JSClicks_first
+slot = slot + offset
+countNext = count + 1
+save:
+source = call jsSave s source
+if source == 0 goto bad
+store64 slot node JSClick_node
+store64 slot source JSClick_source
+store64 s countNext JSState_clicks
+return 1
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+proc jsHandlerFor s node
+local slot p
+p = load64 node Node_hidden
+if p != 0 goto none
+slot = call jsClickSlot s node
+if slot == 0 goto inline
+p = load64 slot JSClick_source
+return p
+inline:
+p = addr jsClickAttr
+p = call brAttr node p
+return p
+none:
+return 0
+end
+
+proc jsHasId s node id
+local key attr name ok
+key = addr jsIdAttr
+attr = load64 node Node_attrs
+next:
+if attr == 0 goto miss
+ok = call jsCharge s 1
+if ok == 0 goto miss
+name = load64 attr Attr_name
+ok = call brEq name key
+if ok != 0 goto compare
+attr = load64 attr Attr_next
+goto next
+compare:
+name = load64 attr Attr_value
+ok = call brEq name id
+return ok
+miss:
+return 0
+end
+
+# Only the #id form of querySelector is available. IDs are case sensitive
+# and duplicate matches use the first attached element in document order.
+proc jsFindId s id selector
+local c doc node left ok
+if selector == 0 goto check
+c = load8 id
+if c != 35 goto miss
+id = id + 1
+check:
+c = call jsLength id 128
+if c == 0 goto miss
+if c > 128 goto miss
+doc = load64 s JSState_doc
+node = load64 doc Doc_nodes
+left = load64 doc Doc_count
+next:
+if left == 0 goto miss
+ok = call jsCharge s 1
+if ok == 0 goto miss
+c = load64 node Node_hidden
+if c == 2 goto skip
+ok = call jsHasId s node id
+if ok != 0 goto found
+skip:
+node = node + Node_size
+left = left - 1
+goto next
+found:
+return node
+miss:
+return 0
+end
+
+proc jsTitleValue s
+local doc p
+doc = load64 s JSState_doc
+p = load64 doc Doc_title
+if p != 0 goto done
+p = addr jsEmpty
+done:
+return p
+end
+
+proc jsInputValue node
+local p
+p = call jsField node
+if p == 0 goto bad
+p = load64 node Node_value
+if p != 0 goto done
+p = addr jsValueAttr
+p = call brAttr node p
+if p != 0 goto done
+p = addr jsEmpty
+done:
+return p
+bad:
+return 0
+end
+
+proc jsSetInput s node value
+local ok n
+ok = call jsField node
+if ok == 0 goto bad
+n = call jsLength value 4096
+if n > 4096 goto full
+value = call jsSave s value
+if value == 0 goto bad
+store64 node value Node_value
+return 1
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# Tree order need not match array order after text insertion. The parser
+# and jsAppendText both keep parent links acyclic and depth <= 64.
+proc jsNextIn root node
+local child
+child = load64 node Node_first
+if child != 0 goto found
+up:
+child = load64 node Node_next
+if child != 0 goto found
+node = load64 node Node_parent
+if node != root goto up
+found:
+return child
+end
+
+# First measure the text of all descendants, then copy once. The return
+# value 8193 is an out-of-band failure, never a valid string length.
+proc jsGather s root out
+local cur total ok p n
+cur = load64 root Node_first
+total = 0
+next:
+if cur == 0 goto done
+ok = call jsCharge s 1
+if ok == 0 goto full
+p = load64 cur Node_name
+if p != 0 goto step
+p = load64 cur Node_text
+if p == 0 goto step
+n = call jsLength p 8192
+total = total + n
+if total > 8192 goto full
+if out == 0 goto step
+out = call jsCopy out p n
+step:
+cur = call jsNextIn root cur
+goto next
+done:
+return total
+full:
+call jsLimit s
+return 8193
+end
+
+proc jsContents s root
+local n bytes text copied
+n = call jsGather s root 0
+if n > 8192 goto bad
+bytes = n + 1
+text = call jsTemp s bytes
+if text == 0 goto bad
+store8 text 0
+copied = call jsGather s root text
+if copied != n goto bad
+return text
+bad:
+return 0
+end
+
+# New nodes use a zero-filled, previously unused vector slot. Do not
+# publish anything on a limit failure. Existing text can be reused even
+# when the node array is completely full.
+proc jsAppendText s root value
+local doc count cap depth offset node
+doc = load64 s JSState_doc
+count = load64 doc Doc_count
+cap = load64 doc Doc_cap
+if count >= cap goto full
+depth = load64 root Node_depth
+if depth >= 64 goto full
+value = call jsSave s value
+if value == 0 goto bad
+depth = depth + 1
+offset = count * Node_size
+node = load64 doc Doc_nodes
+node = node + offset
+store64 node root Node_parent
+store64 node depth Node_depth
+store64 node value Node_text
+count = count + 1
+store64 doc count Doc_count
+return node
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# Precharge both passes before changing links. Detach the old subtree,
+# including nested IDs and controls. No markup is ever parsed or executed
+# as a result of a textContent assignment.
+proc jsSetContents s root value
+local cur replacement name tag ok parent
+name = load64 root Node_name
+tag = addr jsScriptTag
+ok = call brEq name tag
+if ok != 0 goto bad
+replacement = 0
+cur = load64 root Node_first
+scan:
+if cur == 0 goto prepare
+ok = call jsCharge s 2
+if ok == 0 goto bad
+if replacement != 0 goto step
+name = load64 cur Node_name
+if name != 0 goto step
+parent = load64 cur Node_parent
+if parent == root goto reuse
+goto step
+reuse:
+replacement = cur
+step:
+cur = call jsNextIn root cur
+goto scan
+prepare:
+if replacement == 0 goto append
+value = call jsSave s value
+if value == 0 goto bad
+store64 replacement value Node_text
+goto detach
+append:
+replacement = call jsAppendText s root value
+if replacement == 0 goto bad
+detach:
+cur = load64 root Node_first
+hide:
+if cur == 0 goto install
+# 1 is the HTML hidden attribute. 2 means detached from the document.
+store64 cur 2 Node_hidden
+cur = call jsNextIn root cur
+goto hide
+install:
+store64 replacement 0 Node_hidden
+store64 replacement 0 Node_next
+store64 root replacement Node_first
+store64 root replacement Node_last
+return 1
+bad:
+return 0
+end

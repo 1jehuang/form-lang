@@ -1,0 +1,656 @@
+import Types
+import CssTypes
+system implements Profile
+
+# Declaration values are scalars. Lengths carry a unit in the high byte
+# and fixed-point hundredths in the low 24 bits until csFinish. Untagged
+# lengths are already pixels. Invalid values never enter the cascade.
+const csInvalid 0xffffffff
+const csAuto 0xfffffffe
+const csInherit 0xfffffffd
+string csUnits "px em rem % vw"
+proc csLength p unit
+local n c digit scale seen names
+n = 0
+scale = 0
+seen = 0
+next:
+c = load8 p
+if c == 46 goto dot
+if c < 48 goto suffix
+if c > 57 goto suffix
+seen = 1
+digit = c - 48
+if scale != 0 goto fraction
+if n >= 1000000 goto advance
+n = n * 10
+digit = digit * 100
+n = n + digit
+goto advance
+fraction:
+if scale > 10 goto advance
+digit = digit * scale
+n = n + digit
+if scale == 1 goto extra
+scale = 1
+goto advance
+extra:
+scale = 100
+goto advance
+dot:
+if scale != 0 goto bad
+scale = 10
+advance:
+p = p + 1
+goto next
+suffix:
+if seen == 0 goto bad
+if c == 0 goto encode
+names = addr csUnits
+unit = call csWord p names
+if unit == 0 goto bad
+encode:
+unit = unit << 24
+n = n | unit
+return n
+bad:
+return csInvalid
+end
+
+proc csHex p len
+local short value c digit
+short = 0
+value = 0
+if len == 3 goto small
+if len == 4 goto small
+if len == 6 goto next
+if len != 8 goto invalid
+goto next
+small:
+short = 1
+next:
+c = load8 p
+if c < 48 goto invalid
+if c <= 57 goto number
+c = c | 32
+if c < 97 goto invalid
+if c > 102 goto invalid
+digit = c - 87
+goto append
+number:
+digit = c - 48
+append:
+value = value << 4
+value = value | digit
+if short == 0 goto advance
+value = value << 4
+value = value | digit
+advance:
+p = p + 1
+len = len - 1
+if len != 0 goto next
+return value
+invalid:
+return 0x100000000
+end
+
+# The framebuffer has no partial alpha: accept zero or opaque alpha only.
+proc csHexColor p
+local n v alpha
+n = call brLen p
+v = call csHex p n
+if v > 0xffffffff goto invalid
+if n == 4 goto rgba
+if n != 8 goto done
+rgba:
+alpha = v & 255
+if alpha == 0 goto clear
+if alpha != 255 goto invalid
+v = v >> 8
+done:
+return v
+clear:
+return 0x1000000
+invalid:
+return csInvalid
+end
+
+proc csRgb p
+local c n v total
+n = 0
+v = 0
+next:
+p = call csSkip p
+total = 0
+c = load8 p
+if c < 48 goto invalid
+if c > 57 goto invalid
+digit:
+c = c - 48
+total = total * 10
+total = total + c
+if total > 255 goto invalid
+p = p + 1
+c = load8 p
+if c < 48 goto append
+if c <= 57 goto digit
+append:
+v = v << 8
+v = v | total
+n = n + 1
+p = call csSkip p
+c = load8 p
+p = p + 1
+if n == 3 goto close
+if c != 44 goto invalid
+goto next
+close:
+if c != 41 goto invalid
+c = load8 p
+if c != 0 goto invalid
+return v
+invalid:
+return csInvalid
+end
+
+string csColors "black silver gray grey white maroon red purple fuchsia green lime olive yellow navy blue teal aqua orange pink brown rebeccapurple cyan magenta lightgray lightgrey darkgray darkgrey tomato gold coral"
+string csRGBValues "000000 c0c0c0 808080 808080 ffffff 800000 ff0000 800080 ff00ff 008000 00ff00 808000 ffff00 000080 0000ff 008080 00ffff ffa500 ffc0cb a52a2a 663399 00ffff ff00ff d3d3d3 d3d3d3 a9a9a9 a9a9a9 ff6347 ffd700 ff7f50"
+string csExtraColors "transparent currentcolor"
+proc csColor p
+local c names i q n v
+c = load8 p
+if c == 35 goto hex
+names = addr csExtraColors
+i = call csWord p names
+if i == 1 goto clear
+if i == 2 goto current
+names = addr csColors
+i = call csWord p names
+if i == 0 goto rgb
+i = i - 1
+i = i * 7
+q = addr csRGBValues
+q = q + i
+v = call csHex q 6
+return v
+hex:
+q = p + 1
+v = call csHexColor q
+return v
+clear:
+return 0x1000000
+current:
+return 0x1000001
+rgb:
+n = call brLen p
+if n < 10 goto bad
+c = load32 p
+c = c | 0x202020
+if c != 0x28626772 goto bad
+q = p + 4
+v = call csRgb q
+return v
+bad:
+return csInvalid
+end
+
+string csAlignments "left center right start end justify"
+proc csAlign p
+local names i
+names = addr csAlignments
+i = call csWord p names
+if i == 0 goto bad
+if i == 5 goto right
+if i > 3 goto left
+i = i - 1
+return i
+right:
+return 2
+left:
+return 0
+bad:
+return csInvalid
+end
+
+string csDisplays "none inline block inline-block flex grid flow-root table table-row table-cell list-item"
+proc csDisplay p
+local names i
+names = addr csDisplays
+i = call csWord p names
+if i == 0 goto bad
+if i == 1 goto hidden
+if i == 2 goto inline
+if i == 4 goto inline
+if i <= 7 goto block
+if i == 11 goto item
+i = i - 4
+return i
+hidden:
+return 0
+inline:
+return 1
+block:
+return 2
+item:
+return 11
+bad:
+return csInvalid
+end
+
+string csWhitespace "normal pre pre-wrap pre-line break-spaces nowrap"
+proc csWhite p
+local names i
+names = addr csWhitespace
+i = call csWord p names
+if i == 0 goto bad
+if i == 1 goto normal
+if i == 6 goto nowrap
+return 1
+nowrap:
+return 2
+normal:
+return 0
+bad:
+return csInvalid
+end
+
+# A shorthand's words live in the private stylesheet copy. Keep function
+# calls like rgb(12, 34, 56) intact when splitting at whitespace.
+proc csNext p
+local c level
+level = 0
+loop:
+c = load8 p
+if c == 0 goto done
+if c == 40 goto enter
+if c == 41 goto leave
+if c > 32 goto advance
+if level != 0 goto advance
+store8 p 0
+p = p + 1
+p = call csSkip p
+return p
+enter:
+level = level + 1
+goto advance
+leave:
+level = level - 1
+advance:
+p = p + 1
+goto loop
+done:
+return p
+end
+
+string csMonoNames "monospace ui-monospace courier menlo consolas"
+proc csFontFamily p
+local names q c match
+names = addr csMonoNames
+word:
+q = p
+scan:
+c = load8 q
+if c <= 32 goto split
+if c == 44 goto split
+if c == 34 goto split
+if c == 39 goto split
+q = q + 1
+goto scan
+split:
+store8 q 0
+match = call csWord p names
+if match != 0 goto mono
+if c == 0 goto plain
+p = q + 1
+goto word
+mono:
+return 4
+plain:
+return 0
+end
+
+string csWeightNames "normal lighter bold bolder"
+proc csWeightValue p
+local names i v unit
+names = addr csWeightNames
+i = call csWord p names
+if i > 2 goto bold
+if i != 0 goto normal
+v = call csLength p 6
+unit = v >> 24
+if unit != 6 goto bad
+v = v & 0xffffff
+if v < 100 goto bad
+if v > 100000 goto bad
+if v < 60000 goto normal
+bold:
+return 1
+normal:
+return 0
+bad:
+return csInvalid
+end
+
+string csSlantNames "normal italic oblique"
+string csDecorNames "none underline line-through"
+proc csFontValue key p
+local names i v q bits
+if key == CsFace_family goto family
+if key == CsFace_slant goto slant
+if key == CsFace_decor goto decor
+v = call csWeightValue p
+return v
+family:
+v = call csFontFamily p
+return v
+slant:
+names = addr csSlantNames
+i = call csWord p names
+if i == 0 goto bad
+if i == 1 goto normal
+return 2
+decor:
+bits = 0
+names = addr csDecorNames
+part:
+q = call csNext p
+i = call csWord p names
+if i == 0 goto bad
+if i == 1 goto normal
+v = i - 1
+v = v * 8
+bits = bits | v
+p = q
+v = load8 p
+if v != 0 goto part
+return bits
+normal:
+return 0
+bad:
+return csInvalid
+end
+
+string csCommonValues "inherit auto normal none"
+proc csValue key p
+local names i v
+names = addr csCommonValues
+i = call csWord p names
+if i == 1 goto inherit
+if key < CsFace_size goto face
+if key == Node_ink goto color
+if key == Node_edge goto color
+if key == Node_fill goto background
+if key == Node_display goto display
+if key == Node_pre goto whitespace
+if key == Node_align goto align
+v = call csDimensionValue key p i
+return v
+inherit:
+return csInherit
+face:
+v = call csFontValue key p
+return v
+background:
+if i == 4 goto clear
+color:
+v = call csColor p
+if v != 0x1000001 goto done
+if key == Node_ink goto inherit
+done:
+return v
+clear:
+return 0x1000000
+display:
+v = call csDisplay p
+return v
+whitespace:
+v = call csWhite p
+return v
+align:
+v = call csAlign p
+return v
+end
+
+proc csDimensionValue key p i
+local unit v
+if i == 2 goto auto
+if i == 3 goto normal
+if i == 4 goto none
+unit = 1
+if key != Node_line goto length
+unit = 6
+length:
+v = call csLength p unit
+return v
+auto:
+if key == Node_reqW goto zero
+if key == Node_reqH goto zero
+if key < Node_mt goto bad
+if key > Node_ml goto bad
+return csAuto
+normal:
+if key == Node_space goto zero
+if key == Node_line goto zero
+goto bad
+none:
+if key != Node_maxW goto bad
+zero:
+return 0
+bad:
+return csInvalid
+end
+
+# A declaration is stored once, even for a selector list. Shorthands expand
+# to longhands here so later declarations can override individual sides.
+proc csEmit doc key value priority
+local item book tail
+if value == csInvalid goto done
+item = call csReserve doc CsDecl_size
+if item == 0 goto done
+store64 item 0 CsDecl_next
+store64 item key CsDecl_key
+store64 item value CsDecl_value
+store64 item priority CsDecl_priority
+book = load64 doc Doc_rules
+tail = load64 book CsBook_tail
+if tail == 0 goto first
+store64 tail item CsDecl_next
+goto append
+first:
+store64 book item CsBook_decl
+append:
+store64 book item CsBook_tail
+done:
+return 0
+end
+
+proc csBox doc key p priority
+local q c t r b l
+q = call csNext p
+t = call csValue key p
+if t == csInvalid goto done
+r = t
+b = t
+l = t
+c = load8 q
+if c == 0 goto emit
+p = call csNext q
+r = call csValue key q
+if r == csInvalid goto done
+l = r
+c = load8 p
+if c == 0 goto emit
+q = call csNext p
+b = call csValue key p
+if b == csInvalid goto done
+c = load8 q
+if c == 0 goto emit
+l = call csValue key q
+if l == csInvalid goto done
+emit:
+call csEmit doc key t priority
+key = key + 8
+call csEmit doc key r priority
+key = key + 8
+call csEmit doc key b priority
+key = key + 8
+call csEmit doc key l priority
+done:
+return 0
+end
+
+string csBorderStyles "none hidden solid dotted dashed double groove ridge inset outset"
+proc csBorder doc p priority
+local width edge styles hide q v
+width = 1
+edge = 0x1000001
+styles = addr csBorderStyles
+hide = 0
+loop:
+q = call csNext p
+v = call csWord p styles
+if v == 0 goto size
+if v > 2 goto advance
+hide = 1
+goto advance
+size:
+v = call csLength p 1
+if v == csInvalid goto color
+width = v
+goto advance
+color:
+edge = call csColor p
+if edge == csInvalid goto done
+advance:
+p = q
+v = load8 p
+if v != 0 goto loop
+if hide == 0 goto emit
+width = 0
+emit:
+call csEmit doc Node_border width priority
+call csEmit doc Node_edge edge priority
+done:
+return 0
+end
+
+# Optional style and weight, followed by size[/line-height] and family.
+proc csFont doc p priority
+local names i q bold italic size line family v slash
+names = addr csCommonValues
+i = call csWord p names
+if i == 1 goto inherit
+bold = 0
+italic = 0
+line = 0
+part:
+q = call csNext p
+v = load8 q
+if v == 0 goto done
+v = call csFontValue CsFace_slant p
+if v == csInvalid goto weight
+italic = v
+goto advance
+weight:
+v = call csFontValue CsFace_weight p
+if v == csInvalid goto dimensions
+bold = v
+advance:
+p = q
+goto part
+dimensions:
+slash = p
+scan:
+v = load8 slash
+if v == 0 goto fontSize
+if v == 47 goto height
+slash = slash + 1
+goto scan
+height:
+store8 slash 0
+slash = slash + 1
+line = call csValue Node_line slash
+if line == csInvalid goto done
+fontSize:
+size = call csLength p 1
+if size == csInvalid goto done
+family = call csFontFamily q
+goto emit
+inherit:
+bold = csInherit
+italic = csInherit
+size = csInherit
+line = csInherit
+family = csInherit
+emit:
+call csEmit doc CsFace_weight bold priority
+call csEmit doc CsFace_slant italic priority
+call csEmit doc Node_font size priority
+call csEmit doc Node_line line priority
+call csEmit doc CsFace_family family priority
+done:
+return 0
+end
+
+# The first vocabulary follows Node_display through Node_edge, in order.
+# Font-family uses an independent rank rather than replacing all face bits.
+string csNodeNames "display color background-color font-size font-family letter-spacing line-height white-space text-align width height margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left border-width border-color"
+string csFaceNames "font-weight font-style font-family text-decoration"
+string csOtherNames "background border-radius max-width border-spacing text-decoration-line margin padding border font border-collapse"
+string csCollapse "collapse"
+proc csProperty doc prop p priority
+local names i key v
+names = addr csFaceNames
+i = call csWord prop names
+if i != 0 goto face
+names = addr csNodeNames
+i = call csWord prop names
+if i == 0 goto other
+i = i - 1
+i = i * 8
+key = i + Node_display
+goto value
+face:
+i = i - 1
+key = i * 8
+value:
+v = call csValue key p
+call csEmit doc key v priority
+return 0
+other:
+names = addr csOtherNames
+i = call csWord prop names
+if i == 0 goto done
+key = Node_fill
+if i == 1 goto value
+key = Node_radius
+if i == 2 goto value
+key = Node_maxW
+if i == 3 goto value
+key = Node_cellspacing
+if i == 4 goto value
+key = CsFace_decor
+if i == 5 goto value
+if i == 6 goto margin
+if i == 7 goto padding
+if i == 8 goto border
+if i == 9 goto font
+names = addr csCollapse
+v = call csWord p names
+if v == 0 goto done
+call csEmit doc Node_cellspacing 0 priority
+return 0
+margin:
+call csBox doc Node_mt p priority
+return 0
+padding:
+call csBox doc Node_pt p priority
+return 0
+border:
+call csBorder doc p priority
+return 0
+font:
+call csFont doc p priority
+done:
+return 0
+end

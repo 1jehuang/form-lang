@@ -1,0 +1,821 @@
+import Types
+import ScriptTypes
+system implements Profile
+
+# Tags below the ASCII arithmetic operators. The only runtime values are
+# signed bounded integers, immutable strings and opaque element references.
+const JSInt 1
+const JSString 2
+const JSElement 3
+const JSVariable 4
+const JSThis 5
+const JSById 6
+const JSQuery 7
+const JSTitle 8
+const JSText 9
+const JSInput 10
+const JSOnClick 11
+const JSAsNumber 12
+const JSAsString 13
+const JSNegate 14
+const JSMax 1000000000
+string jsDocumentWord "document"
+string jsThisWord "this"
+string jsByIdWord "getElementById"
+string jsQueryWord "querySelector"
+string jsTitleWord "title"
+string jsTextWord "textContent"
+string jsInputWord "value"
+string jsOnClickWord "onclick"
+string jsNumberWord "Number"
+string jsStringWord "String"
+string jsReserved "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof let new null return super switch throw true try typeof var void while with yield await this document Number String"
+
+proc jsMake s op a b
+local x
+x = call jsTemp s JSExpr_size
+if x == 0 goto bad
+store64 x op JSExpr_op
+store64 x a JSExpr_a
+store64 x b JSExpr_b
+bad:
+return x
+end
+
+proc jsAvailable name
+local p q c d
+p = addr jsReserved
+word:
+q = name
+scan:
+c = load8 p
+d = load8 q
+if c == 0 goto check
+p = p + 1
+if c == 32 goto check
+if c != d goto skip
+q = q + 1
+goto scan
+check:
+if d == 0 goto reserved
+if c != 0 goto word
+return 1
+skip:
+c = load8 p
+if c == 0 goto free
+p = p + 1
+if c != 32 goto skip
+goto word
+free:
+return 1
+reserved:
+return 0
+end
+
+# Scan through the closing quote first so a short literal reserves only
+# its raw byte length. Escape decoding never increases that length.
+proc jsQuoteEnd p quote
+local c
+next:
+c = load8 p
+if c == quote goto done
+if c == 0 goto bad
+if c == 10 goto bad
+if c == 13 goto bad
+p = p + 1
+if c != 92 goto next
+c = load8 p
+if c == 0 goto bad
+p = p + 1
+goto next
+done:
+return p
+bad:
+return 0
+end
+
+proc jsEscape c
+if c == 34 goto plain
+if c == 39 goto plain
+if c == 92 goto plain
+if c == 47 goto plain
+if c == 110 goto lf
+if c == 114 goto cr
+if c == 116 goto tab
+return 0
+lf:
+return 10
+cr:
+return 13
+tab:
+return 9
+plain:
+return c
+end
+
+proc jsQuoted s quote
+local p stop n start dst c
+p = load64 s JSState_pos
+p = p + 1
+stop = call jsQuoteEnd p quote
+if stop == 0 goto bad
+n = stop - p
+if n > 8192 goto full
+n = n + 1
+start = call jsTemp s n
+if start == 0 goto bad
+dst = start
+next:
+if p == stop goto done
+c = load8 p
+p = p + 1
+if c != 92 goto emit
+c = load8 p
+p = p + 1
+c = call jsEscape c
+if c == 0 goto bad
+emit:
+store8 dst c
+dst = dst + 1
+goto next
+done:
+store8 dst 0
+p = p + 1
+store64 s p JSState_pos
+p = call jsMake s JSString start 0
+return p
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+proc jsDigits start stop
+local c n
+n = 0
+next:
+if start == stop goto done
+c = load8 start
+if c < 48 goto bad
+if c > 57 goto bad
+c = c - 48
+n = n * 10
+n = n + c
+if n > JSMax goto bad
+start = start + 1
+goto next
+done:
+return n
+bad:
+return 1000000001
+end
+
+proc jsLiteral s
+local start p c n
+start = load64 s JSState_pos
+p = start
+next:
+p = p + 1
+c = load8 p
+if c < 48 goto done
+if c <= 57 goto next
+done:
+n = p - start
+if n == 1 goto convert
+c = load8 start
+if c == 48 goto bad
+convert:
+n = call jsDigits start p
+if n > JSMax goto bad
+store64 s p JSState_pos
+n = call jsMake s JSInt n 0
+return n
+bad:
+return 0
+end
+
+proc jsCall s op depth
+local ok arg x
+ok = call jsEat s 40
+if ok == 0 goto bad
+depth = depth + 1
+arg = call jsExpr s 0 depth
+if arg == 0 goto bad
+ok = call jsEat s 41
+if ok == 0 goto bad
+x = call jsMake s op arg 0
+return x
+bad:
+return 0
+end
+
+proc jsDocument s depth
+local ok name key op x
+ok = call jsEat s 46
+if ok == 0 goto bad
+name = call jsWord s
+if name == 0 goto bad
+key = addr jsTitleWord
+ok = call brEq key name
+if ok != 0 goto title
+op = JSById
+key = addr jsByIdWord
+ok = call brEq key name
+if ok != 0 goto method
+op = JSQuery
+key = addr jsQueryWord
+ok = call brEq key name
+if ok == 0 goto bad
+method:
+x = call jsCall s op depth
+return x
+title:
+x = call jsMake s JSTitle 0 0
+return x
+bad:
+return 0
+end
+
+proc jsMember s base
+local prop key ok op x
+prop = call jsWord s
+if prop == 0 goto bad
+op = JSText
+key = addr jsTextWord
+ok = call brEq key prop
+if ok != 0 goto done
+op = JSInput
+key = addr jsInputWord
+ok = call brEq key prop
+if ok != 0 goto done
+op = JSOnClick
+key = addr jsOnClickWord
+ok = call brEq key prop
+if ok == 0 goto bad
+done:
+x = call jsMake s op base 0
+return x
+bad:
+return 0
+end
+
+proc jsRef s name depth
+local key ok base
+key = addr jsDocumentWord
+ok = call brEq key name
+if ok != 0 goto doc
+key = addr jsThisWord
+ok = call brEq key name
+if ok != 0 goto owner
+ok = call jsAvailable name
+if ok == 0 goto bad
+base = call jsMake s JSVariable name 0
+goto member
+owner:
+# Only inline and ordinary function handlers have an element receiver.
+# Arrows capture outer `this`, which is not available in this subset.
+ok = load64 s JSState_arrow
+if ok != 0 goto bad
+base = call jsMake s JSThis 0 0
+goto member
+doc:
+base = call jsDocument s depth
+member:
+if base == 0 goto bad
+ok = call jsEat s 46
+if ok == 0 goto done
+base = call jsMember s base
+done:
+return base
+bad:
+return 0
+end
+
+proc jsWritable x
+local op
+op = load64 x JSExpr_op
+if op == JSOnClick goto click
+if op == JSVariable goto yes
+if op == JSTitle goto yes
+if op == JSText goto yes
+if op == JSInput goto yes
+return 0
+click:
+return 2
+yes:
+return 1
+end
+
+proc jsNamed s depth
+local name key ok x
+name = call jsWord s
+if name == 0 goto bad
+key = addr jsNumberWord
+ok = call brEq key name
+if ok != 0 goto number
+key = addr jsStringWord
+ok = call brEq key name
+if ok != 0 goto string
+x = call jsRef s name depth
+if x == 0 goto bad
+ok = load64 x JSExpr_op
+if ok == JSOnClick goto bad
+return x
+number:
+x = call jsCall s JSAsNumber depth
+return x
+string:
+x = call jsCall s JSAsString depth
+return x
+bad:
+return 0
+end
+
+proc jsPrimary s depth
+local c x op ok
+c = call jsPeek s
+if c == 40 goto group
+if c == 34 goto string
+if c == 39 goto string
+if c == 43 goto unary
+if c == 45 goto unary
+if c < 48 goto name
+if c > 57 goto name
+x = call jsLiteral s
+return x
+name:
+x = call jsNamed s depth
+return x
+string:
+x = call jsQuoted s c
+return x
+group:
+call jsEat s 40
+depth = depth + 1
+x = call jsExpr s 0 depth
+if x == 0 goto bad
+ok = call jsEat s 41
+if ok == 0 goto bad
+return x
+unary:
+call jsEat s c
+x = load64 s JSState_pos
+ok = load8 x
+if ok == c goto bad
+depth = depth + 1
+x = call jsExpr s 2 depth
+if x == 0 goto bad
+op = JSAsNumber
+if c == 43 goto wrap
+op = JSNegate
+wrap:
+x = call jsMake s op x 0
+return x
+bad:
+return 0
+end
+
+proc jsPriority op
+if op == 43 goto sum
+if op == 45 goto sum
+if op == 42 goto product
+if op == 47 goto product
+if op == 37 goto product
+return 0
+sum:
+return 1
+product:
+return 2
+end
+
+# Precedence climbing. Only tighter operators recurse, giving left
+# associativity. Parentheses, unary operators and calls share one limit.
+proc jsExpr s min depth
+local left op priority next right c
+if depth > 24 goto full
+left = call jsPrimary s depth
+if left == 0 goto bad
+loop:
+op = call jsPeek s
+priority = call jsPriority op
+if priority <= min goto done
+call jsEat s op
+next = load64 s JSState_pos
+c = load8 next
+if c == op goto bad
+next = depth + 1
+right = call jsExpr s priority next
+if right == 0 goto bad
+left = call jsMake s op left right
+if left == 0 goto bad
+goto loop
+done:
+return left
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# Signed arithmetic uses two's complement in a Form word. Operands have
+# magnitude <= 10^9, so even their product fits before the range check.
+proc jsAbs n
+local sign
+sign = n >> 63
+if sign == 0 goto done
+n = 0 -% n
+done:
+return n
+end
+
+proc jsDecimal s n
+local p d sign
+p = call jsTemp s 16
+if p == 0 goto bad
+p = p + 15
+store8 p 0
+sign = n >> 63
+n = call jsAbs n
+next:
+d = n % 10
+d = d + 48
+p = p - 1
+store8 p d
+n = n / 10
+if n != 0 goto next
+if sign == 0 goto done
+p = p - 1
+store8 p 45
+done:
+return p
+bad:
+return 0
+end
+
+proc jsStringOf s v
+local op a
+op = load64 v JSExpr_op
+a = load64 v JSExpr_a
+if op == JSString goto done
+if op != JSInt goto bad
+a = call jsDecimal s a
+done:
+return a
+bad:
+return 0
+end
+
+proc jsTrim p
+local c
+next:
+c = load8 p
+if c == 32 goto step
+if c < 9 goto done
+if c > 13 goto done
+step:
+p = p + 1
+goto next
+done:
+return p
+end
+
+proc jsNumberOf s v
+local op p stop c sign n
+op = load64 v JSExpr_op
+if op == JSInt goto done
+if op != JSString goto bad
+p = load64 v JSExpr_a
+p = call jsTrim p
+sign = load8 p
+n = 0
+if sign == 0 goto emit
+if sign == 43 goto signed
+if sign != 45 goto begin
+signed:
+p = p + 1
+begin:
+stop = p
+scan:
+c = load8 stop
+if c < 48 goto convert
+if c > 57 goto convert
+stop = stop + 1
+goto scan
+convert:
+if stop == p goto bad
+n = call jsDigits p stop
+if n > JSMax goto bad
+stop = call jsTrim stop
+c = load8 stop
+if c != 0 goto bad
+if sign != 45 goto emit
+n = 0 -% n
+emit:
+v = call jsMake s JSInt n 0
+done:
+return v
+bad:
+return 0
+end
+
+proc jsConcat s x y
+local a b m n total out p
+a = call jsStringOf s x
+if a == 0 goto bad
+b = call jsStringOf s y
+if b == 0 goto bad
+m = call brLen a
+n = call brLen b
+total = m + n
+if total > 8192 goto full
+total = total + 1
+out = call jsTemp s total
+if out == 0 goto bad
+p = call jsCopy out a m
+call jsCopy p b n
+p = call jsMake s JSString out 0
+return p
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# Reject non-integral division rather than silently rounding it. The
+# remainder takes the dividend's sign, including when the divisor is < 0.
+proc jsQuotient op a b
+local x y n sign
+if b == 0 goto bad
+x = call jsAbs a
+y = call jsAbs b
+n = x % y
+sign = a >> 63
+if op == 37 goto signed
+if n != 0 goto bad
+n = x / y
+y = b >> 63
+sign = sign ^ y
+signed:
+if sign == 0 goto done
+n = 0 -% n
+done:
+return n
+bad:
+return 1000000001
+end
+
+proc jsMath s op x y
+local a b n magnitude
+x = call jsNumberOf s x
+if x == 0 goto bad
+y = call jsNumberOf s y
+if y == 0 goto bad
+a = load64 x JSExpr_a
+b = load64 y JSExpr_a
+if op == 43 goto plus
+if op == 45 goto minus
+if op == 42 goto times
+n = call jsQuotient op a b
+goto check
+plus:
+n = a + b
+goto check
+minus:
+n = a -% b
+goto check
+times:
+n = a * b
+check:
+magnitude = call jsAbs n
+if magnitude > JSMax goto bad
+n = call jsMake s JSInt n 0
+return n
+bad:
+return 0
+end
+
+proc jsBinary s op x y
+local a b value
+if op != 43 goto math
+a = load64 x JSExpr_op
+if a == JSString goto concat
+b = load64 y JSExpr_op
+if b == JSString goto concat
+math:
+value = call jsMath s op x y
+return value
+concat:
+value = call jsConcat s x y
+return value
+end
+
+# DOM strings enter the evaluator only after a bounded length check.
+proc jsWrap s p
+local n v
+if p == 0 goto bad
+n = call jsLength p 8192
+if n > 8192 goto full
+v = call jsMake s JSString p 0
+return v
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+proc jsElementOf value
+local op node hidden
+if value == 0 goto bad
+op = load64 value JSExpr_op
+if op != JSElement goto bad
+node = load64 value JSExpr_a
+hidden = load64 node Node_hidden
+if hidden == 2 goto bad
+return node
+bad:
+return 0
+end
+
+proc jsReceiver s target
+local expr value node
+expr = load64 target JSExpr_a
+value = call jsEval s expr 0
+node = call jsElementOf value
+return node
+end
+
+proc jsReadMember s op value
+local node p result
+node = call jsElementOf value
+if node == 0 goto bad
+if op == JSText goto text
+p = call jsInputValue node
+goto wrap
+text:
+p = call jsContents s node
+wrap:
+result = call jsWrap s p
+return result
+bad:
+return 0
+end
+
+proc jsUnary s op x
+local p flag node result
+if op == JSAsNumber goto number
+if op == JSNegate goto number
+if op == JSText goto member
+if op == JSInput goto member
+p = call jsStringOf s x
+if p == 0 goto bad
+if op == JSAsString goto string
+flag = op - JSById
+node = call jsFindId s p flag
+if node == 0 goto bad
+result = call jsMake s JSElement node 0
+return result
+string:
+result = call jsMake s JSString p 0
+return result
+number:
+result = call jsNumberOf s x
+if result == 0 goto bad
+if op == JSAsNumber goto done
+p = load64 result JSExpr_a
+p = 0 -% p
+result = call jsMake s JSInt p 0
+done:
+return result
+member:
+result = call jsReadMember s op x
+return result
+bad:
+return 0
+end
+
+# The evaluation bound also covers flat chains, whose parse recursion is
+# shallow but whose left-associated trees may otherwise be very deep.
+proc jsEval s expr depth
+local op a b x y value
+if depth > 64 goto full
+op = load64 expr JSExpr_op
+if op <= JSString goto literal
+a = load64 expr JSExpr_a
+if op == JSVariable goto variable
+if op == JSThis goto owner
+if op == JSTitle goto title
+depth = depth + 1
+x = call jsEval s a depth
+if x == 0 goto bad
+if op < 37 goto unary
+b = load64 expr JSExpr_b
+y = call jsEval s b depth
+if y == 0 goto bad
+value = call jsBinary s op x y
+return value
+unary:
+value = call jsUnary s op x
+return value
+literal:
+return expr
+variable:
+value = call jsLookup s a 0
+if value == 0 goto bad
+value = value + JSName_kind
+return value
+owner:
+a = load64 s JSState_owner
+if a == 0 goto bad
+value = call jsMake s JSElement a 0
+return value
+title:
+a = call jsTitleValue s
+value = call jsWrap s a
+return value
+full:
+call jsLimit s
+bad:
+return 0
+end
+
+# A handler's locals may borrow strings until dispatch finishes. Globals
+# must survive the next scratch reset, even when assigned from a local.
+proc jsStore s slot value
+local op data owner base
+op = load64 value JSExpr_op
+data = load64 value JSExpr_a
+if op != JSString goto store
+owner = load64 s JSState_owner
+if owner == 0 goto save
+base = load64 s JSState_base
+base = call jsSlot s base
+if slot >= base goto store
+save:
+data = call jsSave s data
+if data == 0 goto bad
+store:
+store64 slot op JSName_kind
+store64 slot data JSName_data
+return 1
+bad:
+return 0
+end
+
+proc jsWrite s target value
+local op slot locked p doc node ok
+op = load64 target JSExpr_op
+if op == JSVariable goto variable
+p = call jsStringOf s value
+if p == 0 goto bad
+if op == JSTitle goto title
+node = call jsReceiver s target
+if node == 0 goto bad
+if op == JSText goto text
+ok = call jsSetInput s node p
+return ok
+text:
+ok = call jsSetContents s node p
+return ok
+title:
+p = call jsSave s p
+if p == 0 goto bad
+doc = load64 s JSState_doc
+store64 doc p Doc_title
+return 1
+variable:
+slot = load64 target JSExpr_a
+slot = call jsLookup s slot 0
+if slot == 0 goto bad
+locked = load64 slot JSName_locked
+if locked != 0 goto bad
+ok = call jsStore s slot value
+return ok
+bad:
+return 0
+end
+
+proc jsAssign s target op rhs
+local value left ok
+if rhs == 0 goto increment
+value = call jsEval s rhs 0
+if value == 0 goto bad
+if op == 61 goto write
+left = call jsEval s target 0
+if left == 0 goto bad
+goto update
+increment:
+left = call jsEval s target 0
+if left == 0 goto bad
+left = call jsNumberOf s left
+if left == 0 goto bad
+value = call jsMake s JSInt 1 0
+if value == 0 goto bad
+update:
+value = call jsBinary s op left value
+if value == 0 goto bad
+write:
+ok = call jsWrite s target value
+return ok
+bad:
+return 0
+end

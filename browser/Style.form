@@ -1,0 +1,680 @@
+import Types
+import CssTypes
+system implements Profile
+
+# All scratch belongs to the document. Bound both storage and the product
+# of selectors, ancestor visits, class bytes and declaration applications.
+proc csReserve doc bytes
+local book used cap room result error
+error = load64 doc Doc_error
+if error != 0 goto failed
+book = load64 doc Doc_rules
+used = load64 book CsBook_used
+cap = load64 doc Doc_maxRules
+room = cap - used
+if bytes > room goto full
+result = book + used
+used = used + bytes
+store64 book used CsBook_used
+return result
+full:
+store64 doc 3 Doc_error
+failed:
+return 0
+end
+
+proc csSpend doc amount
+local book fuel
+book = load64 doc Doc_rules
+fuel = load64 book CsBook_fuel
+if amount > fuel goto exhausted
+fuel = fuel - amount
+store64 book fuel CsBook_fuel
+return 1
+exhausted:
+store64 doc 3 Doc_error
+return 0
+end
+
+# Tokenization edits only private brCopy results. The range end is always
+# a writable delimiter or the copy's terminating NUL.
+proc csSkip p
+local c
+loop:
+c = load8 p
+if c == 0 goto done
+if c > 32 goto done
+p = p + 1
+goto loop
+done:
+return p
+end
+
+proc csTrim p stop
+local q c
+store8 stop 0
+loop:
+if stop <= p goto done
+q = stop - 1
+c = load8 q
+if c > 32 goto done
+stop = q
+goto loop
+done:
+store8 stop 0
+p = call csSkip p
+return p
+end
+
+proc csQuoted p stop
+local quote c
+quote = load8 p
+p = p + 1
+scan:
+if p >= stop goto done
+c = load8 p
+p = p + 1
+if c == quote goto done
+if c != 92 goto scan
+if p >= stop goto done
+p = p + 1
+goto scan
+done:
+return p
+end
+
+proc csStrip p stop
+local c q prev
+loop:
+if p >= stop goto done
+c = load8 p
+if c == 34 goto quoted
+if c == 39 goto quoted
+if c != 47 goto step
+q = p + 1
+if q >= stop goto done
+c = load8 q
+if c != 42 goto step
+store8 p 32
+store8 q 32
+p = q + 1
+prev = 0
+comment:
+if p >= stop goto done
+c = load8 p
+store8 p 32
+p = p + 1
+if prev != 42 goto advance
+if c == 47 goto loop
+advance:
+prev = c
+goto comment
+quoted:
+p = call csQuoted p stop
+goto loop
+step:
+p = p + 1
+goto loop
+done:
+return 0
+end
+
+# Find an unquoted delimiter outside parentheses and nested rule blocks.
+# Stop at a semicolon too when scanning for a rule (e.g. @import).
+proc csStop p stop want
+local c level
+level = 0
+scan:
+if p >= stop goto done
+c = load8 p
+if c == 34 goto quoted
+if c == 39 goto quoted
+if level != 0 goto group
+if c == want goto done
+if want != 123 goto group
+if c == 59 goto done
+group:
+if c == 40 goto enter
+if c == 123 goto enter
+if c == 41 goto leave
+if c != 125 goto step
+leave:
+level = level - 1
+goto step
+enter:
+level = level + 1
+step:
+p = p + 1
+goto scan
+quoted:
+p = call csQuoted p stop
+goto scan
+done:
+return p
+end
+
+string csImportant "important"
+proc csDeclaration doc p stop
+local colon prop value bang word keyword same priority c
+colon = call csStop p stop 58
+if colon >= stop goto done
+prop = call csTrim p colon
+value = colon + 1
+priority = 0
+bang = call csStop value stop 33
+if bang == stop goto parse
+word = bang + 1
+word = call csTrim word stop
+keyword = addr csImportant
+same = call brSame word keyword
+if same == 0 goto done
+priority = 0x200000
+parse:
+value = call csTrim value bang
+c = load8 value
+if c == 0 goto done
+call csProperty doc prop value priority
+done:
+return 0
+end
+
+proc csDecls doc p stop
+local book semi list error
+book = load64 doc Doc_rules
+store64 book 0 CsBook_decl
+store64 book 0 CsBook_tail
+next:
+if p >= stop goto done
+semi = call csStop p stop 59
+call csDeclaration doc p semi
+error = load64 doc Doc_error
+if error != 0 goto done
+p = semi + 1
+goto next
+done:
+list = load64 book CsBook_decl
+return list
+end
+
+proc csNameEnd p
+local c
+next:
+c = load8 p
+if c >= 128 goto step
+if c == 45 goto step
+if c == 95 goto step
+if c < 48 goto done
+if c <= 57 goto step
+c = c | 32
+if c < 97 goto done
+if c > 122 goto done
+step:
+p = p + 1
+goto next
+done:
+return p
+end
+
+proc csAddRule doc test rank decl
+local n rule book last
+n = load64 doc Doc_ruleCount
+if n >= 512 goto full
+rule = call csReserve doc CsRule_size
+if rule == 0 goto done
+store64 rule 0 CsRule_next
+store64 rule test CsRule_test
+store64 rule rank CsRule_rank
+store64 rule decl CsRule_decl
+n = n + 1
+store64 doc n Doc_ruleCount
+book = load64 doc Doc_rules
+last = load64 book CsBook_last
+if last == 0 goto first
+store64 last rule CsRule_next
+goto append
+first:
+store64 book rule CsBook_first
+append:
+store64 book rule CsBook_last
+done:
+return 0
+full:
+store64 doc 3 Doc_error
+return 0
+end
+
+# Compile left-to-right, so the rightmost subject can be tested first.
+# With at most 32 tests, six bits per specificity component are sufficient.
+proc csSelector doc p decl
+local count prev step rank c kind q len name test
+count = 0
+prev = 0
+step = 0
+rank = 1
+next:
+if count >= 32 goto ignore
+c = load8 p
+if c == 0 goto ignore
+kind = c
+if c == 46 goto class
+if c == 58 goto class
+if c == 35 goto id
+if prev == 0 goto tag
+if step == 0 goto ignore
+tag:
+if c == 42 goto star
+kind = 0
+rank = rank + 1
+goto word
+class:
+rank = rank + 64
+goto prefix
+id:
+rank = rank + 4096
+prefix:
+p = p + 1
+word:
+q = call csNameEnd p
+len = q - p
+if len == 0 goto ignore
+if len > 128 goto ignore
+name = call brCopy doc p len
+if name == 0 goto ignore
+p = q
+goto token
+star:
+name = 0
+p = p + 1
+token:
+test = call csReserve doc CsTest_size
+if test == 0 goto ignore
+store64 test prev CsTest_prev
+store64 test step CsTest_step
+store64 test kind CsTest_kind
+store64 test name CsTest_name
+prev = test
+count = count + 1
+step = 0
+q = call csSkip p
+if q == p goto relation
+step = 2
+p = q
+relation:
+c = load8 p
+if c == 0 goto emit
+if c != 62 goto next
+step = 1
+p = p + 1
+p = call csSkip p
+goto next
+emit:
+call csAddRule doc test rank decl
+ignore:
+return 0
+end
+
+proc csList doc p stop decl
+local comma item error
+next:
+if p >= stop goto done
+comma = call csStop p stop 44
+item = call csTrim p comma
+call csSelector doc item decl
+error = load64 doc Doc_error
+if error != 0 goto done
+p = comma + 1
+goto next
+done:
+return 0
+end
+
+# A single min-width or max-width query in px. Other at-rules and nested
+# media are skipped, never treated as selectors in the outer sheet.
+string csMediaName "@media"
+string csMediaTypes "min-width max-width"
+proc csMedia doc p stop
+local open close colon names same q which value width unit
+open = call csStop p stop 40
+if open >= stop goto no
+p = call csTrim p open
+names = addr csMediaName
+same = call brSame p names
+if same == 0 goto no
+p = open + 1
+close = call csStop p stop 41
+if close >= stop goto no
+q = close + 1
+q = call csTrim q stop
+value = load8 q
+if value != 0 goto no
+colon = call csStop p close 58
+if colon >= close goto no
+p = call csTrim p colon
+names = addr csMediaTypes
+which = call csWord p names
+if which == 0 goto no
+p = colon + 1
+p = call csTrim p close
+value = call csLength p 1
+unit = value >> 24
+if unit != 1 goto no
+value = value & 0xffffff
+width = load64 doc Doc_width
+width = width * 100
+if which == 2 goto max
+if width < value goto no
+return 1
+max:
+if width > value goto no
+return 1
+no:
+return 0
+end
+
+proc csRules doc p stop
+local outer resume open body close next c ok decl error
+outer = 0
+resume = 0
+scan:
+error = load64 doc Doc_error
+if error != 0 goto done
+if p >= stop goto leave
+p = call csSkip p
+open = call csStop p stop 123
+if open >= stop goto leave
+c = load8 open
+body = open + 1
+next = body
+if c == 59 goto advance
+close = call csStop body stop 125
+next = close + 1
+c = load8 p
+if c == 64 goto atRule
+decl = call csDecls doc body close
+if decl == 0 goto advance
+call csList doc p open decl
+advance:
+p = next
+goto scan
+atRule:
+if outer != 0 goto advance
+ok = call csMedia doc p open
+if ok == 0 goto advance
+outer = stop
+resume = next
+p = body
+stop = close
+store8 stop 0
+goto scan
+leave:
+if outer == 0 goto done
+p = resume
+stop = outer
+outer = 0
+goto scan
+done:
+return 0
+end
+
+proc csSource doc source node intrinsic
+local len p stop decl book mark
+len = call brLen source
+if len == 0 goto done
+p = call brCopy doc source len
+if p == 0 goto done
+stop = p + len
+call csStrip p stop
+if node == 0 goto sheet
+# Inline declarations need no permanent rule or selector storage.
+book = load64 doc Doc_rules
+mark = load64 book CsBook_used
+decl = call csDecls doc p stop
+call csApply doc node decl 0x100000 intrinsic
+store64 book mark CsBook_used
+return 0
+sheet:
+call csRules doc p stop
+done:
+return 0
+end
+
+string csStyleName "style"
+proc csCollect doc node stop
+local style name isStyle child source error hidden
+source = load64 doc Doc_sheet
+call csSource doc source 0 0
+style = addr csStyleName
+scan:
+error = load64 doc Doc_error
+if error != 0 goto done
+if node >= stop goto done
+name = load64 node Node_name
+isStyle = call brEq name style
+if isStyle == 0 goto next
+hidden = load64 node Node_hidden
+if hidden == 2 goto next
+child = load64 node Node_first
+children:
+if child == 0 goto next
+source = load64 child Node_text
+call csSource doc source 0 0
+error = load64 doc Doc_error
+if error != 0 goto done
+child = load64 child Node_next
+goto children
+next:
+node = node + Node_size
+goto scan
+done:
+return 0
+end
+
+# IDs and whitespace-delimited class tokens compare case-sensitively.
+proc csClass doc text name
+local n ok q c v
+n = call brLen text
+if n == 0 goto no
+ok = call csSpend doc n
+if ok == 0 goto no
+word:
+text = call csSkip text
+q = name
+match:
+c = load8 text
+v = load8 q
+if c <= 32 goto boundary
+if v != c goto skip
+text = text + 1
+q = q + 1
+goto match
+skip:
+text = text + 1
+c = load8 text
+if c > 32 goto skip
+goto more
+boundary:
+if v == 0 goto yes
+more:
+if c != 0 goto word
+no:
+return 0
+yes:
+return 1
+end
+
+string csIdAttr "id"
+string csClassAttr "class"
+string csPseudos "root focus hover"
+string csRootName "html"
+proc csTestNode doc node test
+local kind name key text result i
+kind = load64 test CsTest_kind
+name = load64 test CsTest_name
+if kind == 42 goto yes
+if kind == 35 goto id
+if kind == 46 goto class
+if kind == 58 goto pseudo
+tag:
+text = load64 node Node_name
+result = call brSame text name
+return result
+id:
+key = addr csIdAttr
+text = call brAttr node key
+result = call brEq text name
+return result
+class:
+key = addr csClassAttr
+text = call brAttr node key
+result = call csClass doc text name
+return result
+pseudo:
+key = addr csPseudos
+i = call csWord name key
+if i == 0 goto no
+if i == 1 goto root
+text = load64 doc Doc_focus
+if i == 2 goto compare
+text = load64 doc Doc_hover
+compare:
+if text != node goto no
+yes:
+return 1
+root:
+name = addr csRootName
+goto tag
+no:
+return 0
+end
+
+# Match a chain of same-node and direct-parent tests as a unit. A descendant
+# step retries the *whole* next chain at successively higher ancestors. Taking
+# its nearest full match leaves the most room for all remaining chains.
+proc csMatches doc node test
+local current t retry parent step ok
+retry = 0
+chain:
+current = node
+t = test
+part:
+if current == 0 goto no
+parent = load64 current Node_parent
+if parent == 0 goto no
+ok = call csSpend doc 1
+if ok == 0 goto no
+ok = call csTestNode doc current t
+if ok == 0 goto miss
+step = load64 t CsTest_step
+t = load64 t CsTest_prev
+if t == 0 goto yes
+if step == 0 goto part
+current = parent
+if step == 1 goto part
+retry = 1
+node = current
+test = t
+goto chain
+miss:
+if retry == 0 goto no
+ok = load64 doc Doc_error
+if ok != 0 goto no
+node = load64 node Node_parent
+goto chain
+yes:
+return 1
+no:
+return 0
+end
+
+proc csElement doc node name
+local visible intrinsic book slot stop rule test matched decl rank key inline error
+visible = call csDefaults node name
+intrinsic = load64 node Node_display
+book = load64 doc Doc_rules
+slot = load64 book CsBook_ranks
+stop = slot + Node_size
+clear:
+store64 slot 0
+slot = slot + 8
+if slot < stop goto clear
+rule = load64 book CsBook_first
+rules:
+if rule == 0 goto localStyle
+test = load64 rule CsRule_test
+matched = call csMatches doc node test
+if matched == 0 goto next
+decl = load64 rule CsRule_decl
+rank = load64 rule CsRule_rank
+call csApply doc node decl rank intrinsic
+next:
+error = load64 doc Doc_error
+if error != 0 goto done
+rule = load64 rule CsRule_next
+goto rules
+localStyle:
+key = addr csStyleName
+inline = call brAttr node key
+if inline == 0 goto finish
+call csSource doc inline node intrinsic
+finish:
+call csFinish doc node
+if visible != 0 goto done
+store64 node 0 Node_display
+done:
+return 0
+end
+
+proc brStyle doc
+local error book cap size slot node count stop parent name hidden ink
+if doc == 0 goto failed
+error = load64 doc Doc_error
+if error != 0 goto failed
+store64 doc 0 Doc_ruleCount
+book = load64 doc Doc_rules
+if book == 0 goto bad
+cap = load64 doc Doc_maxRules
+size = CsBook_size + Node_size
+if size > cap goto bad
+store64 book size CsBook_used
+store64 book 0 CsBook_first
+store64 book 0 CsBook_last
+store64 book 8388608 CsBook_fuel
+store64 book 16 CsBook_rootFont
+slot = book + CsBook_size
+store64 book slot CsBook_ranks
+node = load64 doc Doc_nodes
+count = load64 doc Doc_count
+cap = load64 doc Doc_cap
+if node == 0 goto bad
+if count > cap goto bad
+size = count * Node_size
+stop = node + size
+call csCollect doc node stop
+loop:
+error = load64 doc Doc_error
+if error != 0 goto failed
+if node >= stop goto success
+parent = load64 node Node_parent
+call csReset node parent
+name = load64 node Node_name
+if name == 0 goto simple
+if parent == 0 goto simple
+call csElement doc node name
+goto check
+simple:
+ink = load64 node Node_ink
+store64 node ink Node_edge
+check:
+hidden = load64 node Node_hidden
+if hidden == 0 goto next
+store64 node 0 Node_display
+next:
+node = node + Node_size
+goto loop
+success:
+return 1
+bad:
+store64 doc 3 Doc_error
+failed:
+return 0
+end

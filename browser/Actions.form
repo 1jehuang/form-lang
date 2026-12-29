@@ -10,9 +10,7 @@ string baMime "text/javascript"
 string baOther "application/javascript"
 string baDisabled "disabled"
 string baReadOnly "readonly"
-string baMaxLength "maxlength"
 string baAnchor "a"
-string baInput "input"
 
 # Match the last painted box. Return an actionable ancestor, not the
 # anonymous text run hit by the cursor. Coordinates are viewport relative.
@@ -149,6 +147,8 @@ node = load64 d Doc_nodes
 count = load64 d Doc_count
 loop:
 if count == 0 goto absent
+value = load64 node Node_hidden
+if value == 2 goto skip
 key = addr baId
 value = call brAttr node key
 ok = call brEq value name
@@ -157,6 +157,7 @@ key = addr baName
 value = call brAttr node key
 ok = call brEq value name
 if ok != 0 goto found
+skip:
 node = node + Node_size
 count = count - 1
 goto loop
@@ -261,6 +262,8 @@ end
 # and never substitute inline text for an unavailable external script.
 proc brProgram node
 local key name test child
+test = load64 node Node_hidden
+if test == 2 goto no
 key = addr baScript
 name = load64 node Node_name
 test = call brEq name key
@@ -285,5 +288,67 @@ if child == 0 goto no
 test = load64 child Node_text
 return test
 no:
+return 0
+end
+
+# Case-insensitive ASCII search within the actual visible text fragments.
+# Search at most one pass, wrapping at the end. Return a display-list
+# index plus one (zero is not found), and reveal the matched run.
+proc brContains p n query len
+local a b x y i
+scan:
+if len > n goto no
+i = 0
+compare:
+if i == len goto yes
+a = p + i
+b = query + i
+x = load8 a
+y = load8 b
+x = call brFold x
+y = call brFold y
+if x != y goto next
+i = i + 1
+goto compare
+next:
+n = n - 1
+p = p + 1
+goto scan
+yes:
+return 1
+no:
+return 0
+end
+
+proc brFind d query index
+local draws count left r kind p n len ok
+len = call brLen query
+if len == 0 goto miss
+if len > 128 goto miss
+draws = load64 d Doc_draws
+count = load64 d Doc_length
+left = count
+loop:
+if left == 0 goto miss
+if index < count goto check
+index = 0
+check:
+r = index * Draw_size
+r = draws + r
+kind = load64 r Draw_kind
+if kind != 2 goto next
+p = load64 r Draw_data
+n = load64 r Draw_len
+ok = call brContains p n query len
+if ok != 0 goto hit
+next:
+index = index + 1
+left = left - 1
+goto loop
+hit:
+call brReveal d r
+index = index + 1
+return index
+miss:
 return 0
 end

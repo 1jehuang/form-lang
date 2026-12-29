@@ -1,0 +1,359 @@
+import Types
+system implements Profile
+string buScheme "https://"
+
+# All addresses are byte strings up to 4095 bytes. Never decode escapes:
+# in the virtual namespace a percent sign is just a filename character.
+proc buEnd p web
+local limit c
+if p == 0 goto bad
+limit = p + 4096
+next:
+c = load8 p
+if c == 0 goto done
+if c < 32 goto bad
+if c == 92 goto bad
+if c == 127 goto bad
+if web == 0 goto step
+if c == 32 goto bad
+step:
+p = p + 1
+if p < limit goto next
+bad:
+return 0
+done:
+return p
+end
+
+# Return the start of an explicit HTTPS authority, or zero.
+proc buHttps p
+local scheme a b
+scheme = addr buScheme
+next:
+a = load8 scheme
+if a == 0 goto done
+b = load8 p
+b = call brFold b
+if a != b goto bad
+p = p + 1
+scheme = scheme + 1
+goto next
+done:
+return p
+bad:
+return 0
+end
+
+# Find the end of a segment (47), path (63), or query (35).
+proc buPart p delim
+local c
+loop:
+c = load8 p
+if c == 0 goto done
+if c == 35 goto done
+if c == delim goto done
+if delim == 35 goto next
+if c == 63 goto done
+next:
+p = p + 1
+goto loop
+done:
+return p
+end
+
+# Only DNS labels, with a letter starting the final label. This excludes
+# numeric addresses (including hexadecimal forms), userinfo and ports.
+proc buHost p
+local stop n valid c
+stop = call buPart p 47
+n = stop - p
+if n > 253 goto bad
+n = 0
+valid = 0
+loop:
+if p == stop goto done
+c = load8 p
+if c == 46 goto dot
+if n == 63 goto bad
+if c == 45 goto dash
+if c < 48 goto bad
+if c <= 57 goto letter
+c = call brFold c
+if c < 97 goto bad
+if c > 122 goto bad
+letter:
+valid = 1
+count:
+n = n + 1
+next:
+p = p + 1
+goto loop
+dash:
+if n == 0 goto bad
+valid = 0
+goto count
+dot:
+if valid == 0 goto bad
+valid = 0
+n = 0
+goto next
+done:
+if valid == 0 goto bad
+p = p - n
+c = load8 p
+if c < 65 goto bad
+return stop
+bad:
+return 0
+end
+
+proc buDots p stop
+local n c
+n = stop - p
+if n == 0 goto none
+if n > 2 goto none
+c = load8 p
+if c != 46 goto none
+if n == 1 goto dots
+c = load8 p 1
+if c != 46 goto none
+dots:
+return n
+none:
+return 0
+end
+
+# A base is already absolute. Check that its reusable path is normalized
+# before copying any prefix. The result points just past the authority,
+# equal to the original pointer for a virtual address.
+proc buBase p
+local c path q start ok
+if p == 0 goto bad
+c = load8 p
+if c == 47 goto virtual
+ok = call buEnd p 1
+if ok == 0 goto bad
+q = call buHttps p
+if q == 0 goto bad
+path = call buHost q
+if path == 0 goto bad
+goto check
+virtual:
+ok = call buEnd p 0
+if ok == 0 goto bad
+path = p
+check:
+q = path
+next:
+c = load8 q
+if c != 47 goto done
+start = q + 1
+q = call buPart start 47
+ok = call buDots start q
+if ok != 0 goto bad
+if path != p goto next
+if start != q goto next
+c = load8 q
+if c == 47 goto bad
+done:
+return path
+bad:
+return 0
+end
+
+proc brOrigin a b
+local left right x y
+left = call buBase a
+if left == 0 goto no
+right = call buBase b
+if right == 0 goto no
+left = left - a
+right = right - b
+if left != right goto no
+next:
+if left == 0 goto yes
+x = load8 a
+y = load8 b
+x = call brFold x
+y = call brFold y
+if x != y goto no
+a = a + 1
+b = b + 1
+left = left - 1
+goto next
+yes:
+return 1
+no:
+return 0
+end
+
+# Limit always points to the last byte reserved for the terminator.
+proc buPut dst limit p stop fold
+local n left c
+n = stop - p
+left = limit - dst
+if n > left goto bad
+loop:
+if p == stop goto done
+c = load8 p
+if fold == 0 goto emit
+c = call brFold c
+emit:
+store8 dst c
+p = p + 1
+dst = dst + 1
+goto loop
+done:
+return dst
+bad:
+return 0
+end
+
+# Strip the last component, leaving the directory slash in place.
+proc buDir start p
+local prev c
+loop:
+if p == start goto done
+prev = p - 1
+c = load8 prev
+if c == 47 goto done
+p = prev
+goto loop
+done:
+return p
+end
+
+# Inherit the whole path and query for fragment-only or empty references,
+# just the path for a new query, and just the directory for a new path.
+proc buInherit dst limit path ref
+local c stop p
+c = load8 path
+if c != 47 goto kind
+path = path + 1
+kind:
+c = load8 ref
+if c == 0 goto fragment
+if c == 35 goto fragment
+stop = call buPart path 63
+if c == 63 goto copy
+stop = call buDir path stop
+# Never interpret another scheme as a relative filename.
+p = call buPart ref 47
+scan:
+if p == ref goto copy
+p = p - 1
+c = load8 p
+if c != 58 goto scan
+return 0
+fragment:
+stop = call buPart path 35
+copy:
+dst = call buPut dst limit path stop 0
+return dst
+end
+
+# At each segment boundary dst is just after a slash. A parent segment
+# pops at most one directory and cannot cross the virtual root. HTTPS
+# clamps at its root, retaining empty path components as real segments.
+proc buWalk root dst limit ref stop web
+local q after c dots
+next:
+q = call buPart ref 47
+c = load8 q
+after = q
+if c != 47 goto segment
+after = q + 1
+segment:
+if ref == q goto empty
+dots = call buDots ref q
+if dots == 0 goto emit
+if dots == 1 goto skip
+if dst == root goto top
+dst = dst - 1
+dst = call buDir root dst
+goto skip
+top:
+if web == 0 goto bad
+goto skip
+empty:
+if web == 0 goto skip
+emit:
+dst = call buPut dst limit ref after 0
+if dst == 0 goto bad
+skip:
+ref = after
+if c == 47 goto next
+dst = call buPut dst limit ref stop 0
+if dst == 0 goto bad
+store8 dst 0
+return 1
+bad:
+return 0
+end
+
+# Host, if present, has already been bounded to 253 bytes. Emit only
+# a literal scheme, a folded hostname and the slash before the root.
+proc buJoin out host path ref stop
+local web limit p q root dst c ok
+web = 0
+limit = out + 4095
+if host == 0 goto slash
+web = 1
+p = addr buScheme
+q = p + 8
+out = call buPut out limit p q 0
+out = call buPut out limit host path 1
+slash:
+store8 out 47
+root = out + 1
+c = load8 ref
+if c == 47 goto absolute
+dst = call buInherit root limit path ref
+if dst == 0 goto bad
+goto walk
+absolute:
+ref = ref + 1
+dst = root
+walk:
+ok = call buWalk root dst limit ref stop web
+return ok
+bad:
+return 0
+end
+
+# out is a distinct 4096-byte buffer. Its contents are valid on success.
+proc brResolve base ref out
+local path host web absolute stop c ok
+if out == 0 goto bad
+if ref == 0 goto bad
+path = call buBase base
+if path == 0 goto bad
+absolute = call buHttps ref
+if absolute != 0 goto remote
+web = 0
+host = 0
+if path == base goto relative
+web = 1
+host = base + 8
+relative:
+c = load8 ref
+if c != 47 goto inherit
+c = load8 ref 1
+if c != 47 goto inherit
+if web == 0 goto bad
+absolute = ref + 2
+remote:
+stop = call buEnd ref 1
+if stop == 0 goto bad
+path = call buHost absolute
+if path == 0 goto bad
+ok = call buJoin out absolute path path stop
+return ok
+inherit:
+stop = call buEnd ref web
+if stop == 0 goto bad
+ok = call buJoin out host path ref stop
+return ok
+bad:
+return 0
+end
