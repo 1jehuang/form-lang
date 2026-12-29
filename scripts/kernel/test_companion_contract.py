@@ -64,9 +64,9 @@ LAUNCH = (
     ('Pack', 'eq v17 (n 0x2e)', 'eq v17 (n 0x2f)'),
     # The plan and its proof both spell the capability guard. Anchor at the
     # plan terminator to mutate only the executable plan.
-    ('PeerBoot', 'lt (n 0x10) y (ret (n 0x0))\n'
+    ('PeerBoot', 'lt (n 0x60) y (ret (n 0x0))\n'
                  '      (eq y (n 0x1) (enter y) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3))))\n\n',
-                 'lt (n 0x11) y (ret (n 0x0))\n'
+                 'lt (n 0x61) y (ret (n 0x0))\n'
                  '      (eq y (n 0x1) (enter y) (c1 x1 (n 0xae03) (n 0x88) (n 0x0) (n 0x10) lpvPeerBootK3))))\n\n'),
     ('Relay', 'lt (n 0x4000) v14', 'lt (n 0x4001) v14'),
     ('Rtc', 'eq v6 (n 0x2)', 'eq v6 (n 0x1)'),
