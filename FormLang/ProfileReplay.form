@@ -98,6 +98,30 @@ theorem pcLe (x y : N) (h : Holds (neq (khDiff x y) nz)) : Le (khV x) (khV y) :=
     (loopNorm (prWord (prSub x y))) (neq_sound (khDiff x y) nz h);
   khLe x y (@eq_symm Nat (khV (khDiff x y)) zero e (fun (i : Nat) => Le i zero) (le_refl zero))
 
+# Keep the arithmetic branch symbolic rather than expanding the six
+# preceding register updates in every test of a normalized machine word.
+theorem pcBranch (base : Nat) (s s6 : ProgState) (P : KhPred)
+    (step : khClosed pcCode (add base kh9) P) (h6 : P (add base kh15) s6)
+    (mem : khRam s s6) (ex : Eq N (prRead s6 kh22) (pcEnd s))
+    (ey : Eq N (prRead s6 zero) (pcNext (prRead s zero)))
+    (Z : Prop) (again : forall (t : ProgState), P base t -> khRam s t -> Eq N (prRead t zero) (pcNext (prRead s zero)) -> Z)
+    (done : forall (t : ProgState), P (add base kh18) t -> khRam s t -> Eq N (prRead t zero) (pcNext (prRead s zero)) ->
+      Le (val (pcEnd s)) (val (pcNext (prRead s zero))) -> Z) : Z :=
+  let x := pcEnd s;
+  let y := pcNext (prRead s zero);
+  let t := prSet s6 kh23 (prSub x y);
+  let h7 := ex (fun (a : N) => P (add base kh16) (prSet s6 kh23 (prSub a y)))
+    (ey (fun (a : N) => P (add base kh16) (prSet s6 kh23 (prSub (prRead s6 kh22) a))) (step kh6 s6 decide h6));
+  let b := neq (khDiff x y) nz;
+  let h8 := step kh7 t decide h7;
+  bit_cases b Z
+    (fun (h : Holds b) => done t (pick_t Nat b (add base kh18) (add base kh17) h (fun (i : Nat) => P i t) h8) mem ey
+      (loopNorm (nadd (prWord (prRead s zero)) (prWord kw1)) (fun (i : Nat) => Le (val x) i)
+        (loopNorm (nadd (prWord pcRoot) (prWord (prLoad s pcSize))) (fun (i : Nat) => Le i (khV y)) (pcLe x y h))))
+    (fun (h : Same b no) =>
+      let back := pick_f Nat b (add base kh18) (add base kh17) h (fun (i : Nat) => P i t) h8;
+      again t (khJump P t (add base kh17) base pcMag decide decide (@eq_refl Nat (add base kh17)) (step kh8 t decide back)) mem ey)
+
 theorem pcStep (base : Nat) : pcContract pcCode base :=
   fun (s : ProgState) (P : KhPred) (step : khClosed pcCode (add base kh9) P) (start : P (add base kh9) s)
     (Z : Prop) (again : forall (t : ProgState), P base t -> khRam s t -> Eq N (prRead t zero) (pcNext (prRead s zero)) -> Z)
@@ -109,9 +133,6 @@ theorem pcStep (base : Nat) : pcContract pcCode base :=
   let s4 := prSet s3 kh23 pcSize;
   let s5 := prSet s4 kh23 (prLoad s pcSize);
   let s6 := prSet s5 kh22 (pcEnd s);
-  let x := pcEnd s;
-  let y := pcNext (prRead s zero);
-  let t := prSet s6 kh23 (prSub x y);
   let h1 := step kh0 s decide start;
   let h2 := step kh1 s1 decide h1;
   let h3 := step kh2 s2 decide h2;
@@ -120,18 +141,7 @@ theorem pcStep (base : Nat) : pcContract pcCode base :=
   let h6 := khRestore s pcSize (fun (a : N) => P (add base kh15) (prSet s5 kh22 (prAdd pcRoot a))) (step kh5 s5 decide h5);
   let ex := pcClean pcRoot (prLoad s pcSize);
   let ey := pcClean (prRead s zero) kw1;
-  let h7 := ex (fun (a : N) => P (add base kh16) (prSet s6 kh23 (prSub a y)))
-    (ey (fun (a : N) => P (add base kh16) (prSet s6 kh23 (prSub (prRead s6 kh22) a))) (step kh6 s6 decide h6));
-  let b := neq (khDiff x y) nz;
-  let h8 := step kh7 t decide h7;
-  let mem := fun (a : N) => @eq_refl N (prMem s a);
-  bit_cases b Z
-    (fun (h : Holds b) => done t (pick_t Nat b (add base kh18) (add base kh17) h (fun (i : Nat) => P i t) h8) mem ey
-      (loopNorm (nadd (prWord (prRead s zero)) (prWord kw1)) (fun (i : Nat) => Le (val x) i)
-        (loopNorm (nadd (prWord pcRoot) (prWord (prLoad s pcSize))) (fun (i : Nat) => Le i (khV y)) (pcLe x y h))))
-    (fun (h : Same b no) =>
-      let back := pick_f Nat b (add base kh18) (add base kh17) h (fun (i : Nat) => P i t) h8;
-      again t (khJump P t (add base kh17) base pcMag decide decide (@eq_refl Nat (add base kh17)) (step kh8 t decide back)) mem ey)
+  pcBranch base s s6 P step h6 (fun (a : N) => @eq_refl N (prMem s a)) ex ey Z again done
 
 # Induct on the position of an arbitrary differing byte. The comparison
 # need not reach it: an earlier difference can already force rejection.
