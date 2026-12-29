@@ -25,7 +25,7 @@ static int testWlanBoot(void) {
     memcpy(fw,scTestImage,sizeof scTestImage);
     uint64_t b=(uintptr_t)cfg, a=(uintptr_t)scArena, f=(uintptr_t)fw;
     size_t n=sizeof scTestImage, cap=0x300000;
-    const uint64_t ctl[] = {1,9,0x2000000,f,n,0x02000040,8};
+    const uint64_t ctl[] = {8,9,0x2000000,f,n,0x02000040,8};
     const uint64_t tables[] = {0x20b0000,0x20a0000,0x20b8000};
     if (scPrepare(b,128,f,n,a,cap)!=a+0xd000 ||
         memcmp(scArena+0xd000,ctl,sizeof ctl) ||

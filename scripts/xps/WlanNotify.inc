@@ -11,6 +11,7 @@ static int testWlanNotify(void) {
         uint64_t a=(uintptr_t)scArena;
         if (scPrepare((uintptr_t)scBoard,128,(uintptr_t)fw,sizeof fw,a,0x300000)!=a+0xd000)
             return __LINE__;
+        if (!scMapRadio(scArena,9,scBoard[12],scCap)) return __LINE__;
         int failed=scEpisode(scArena,9,scBoard[12],r+2,r+16,4,r+20,8,fault);
         if (failed) return failed+1000*(fault+1);
     }
