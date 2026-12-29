@@ -1,0 +1,104 @@
+import WlanKickPlan
+system implements XpsIo
+# Intel SC cold boot, Linux v7.3.6 iwlwifi/pcie/ctxt-info-v2.c,
+# gen1_2/{trans-gen2.c,rx.c} and iwl-csr.h. No host MMIO or port access.
+# Keep s = successful scPrepare return private and serialized. Epoch is
+# never reused. Ignore stale events, halt the active epoch on a real fault.
+proc scCurrent s epoch phase
+local v
+if s == 0 goto bad
+if epoch == 0 goto bad
+if phase == 0 goto bad
+v = load64 s 8
+if epoch != v goto bad
+v = load64 s
+if phase != v goto bad
+return 1
+bad:
+return 0
+end
+
+# Also use on timeout, reset, revocation, DMA or adapter I/O fault. The
+# caller must stop hardware and revoke mappings BEFORE reuse, even here.
+proc scHalt s epoch
+local v
+if s == 0 goto bad
+if epoch == 0 goto bad
+v = load64 s 8
+if epoch != v goto bad
+store64 s 0
+bad:
+return 0
+end
+
+# Each success returns the exact number of ordered (u32 BAR offset, u32
+# operation, u64 value) records at s+64, consumed ONCE before the next step.
+# 1=write32, 2=write64, 3=locked OR32. Discard old records even on error.
+# The serialized adapter supplies fresh reads, barriers and completion.
+# ready must certify: 1 exclusive D0 owner; 2 NIC init and MAC ready;
+# 4 exact coherent DMA grant live; 8 MSI-X and ALIVE wait armed;
+# 16 prior list acknowledged (phase 2 includes LTR/IML readiness).
+# GP: RF allowed, MAC status+init, no SW reset or bus-master stop.
+# cause is 0 until an acknowledged isolated MSI-X ALIVE, not the later
+# packet. Do not present the RFH producer until firmware configured the ring.
+proc scKick s epoch phase ready gp cause
+local v dma size addr bell
+v = call scCurrent s epoch phase
+if v != 1 goto stale
+if ready != 31 goto fault
+if 0xffffffff < gp goto fault
+v = gp & 0xb8100040
+if v != 0x08100040 goto fault
+if phase == 3 goto credits
+if cause != 0 goto fault
+v = gp & 128
+if v != 0 goto fault
+if phase == 2 goto rom
+if phase != 1 goto fault
+dma = load64 s 16
+size = load64 s 48
+if size == 0 goto fault
+if 32768 < size goto fault
+# cut load s dma size
+load:
+store32 s 0x118 64
+store32 s 2 68
+store64 s dma 72
+store32 s 0x120 80
+store32 s 2 84
+addr = dma + 0x80000
+store64 s addr 88
+store32 s 0x128 96
+store32 s 1 100
+store64 s size 104
+store32 s 0 112
+store32 s 3 116
+store64 s 2 120
+store64 s 2
+return 4
+# cut rom s
+rom:
+store32 s 0x2c 64
+store32 s 1 68
+store64 s 0x01010101 72
+store32 s 0x24 80
+store32 s 3 84
+store64 s 128 88
+store64 s 3
+return 2
+# cut credits s epoch cause
+credits:
+if cause != 1 goto fault
+bell = load64 s 40
+if bell != 0x02000040 goto fault
+store32 s 0x460 64
+store32 s 1 68
+store64 s bell 72
+store64 s 4
+return 1
+fault:
+v = call scHalt s epoch
+return v
+stale:
+return 0
+end

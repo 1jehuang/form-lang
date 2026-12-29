@@ -1,0 +1,177 @@
+import XpsWords
+
+def Plan_scCurrent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s epoch phase : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let active := read64 s z (fun (v : V) => eq phase v (ret (lit 0x1)) no);
+  let owned := read64 s (lit 0x8) (fun (v : V) => eq epoch v active no);
+  eq s z no (eq epoch z no (eq phase z no owned))
+
+def Plan_scHalt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s epoch : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  eq s z no (eq epoch z no (read64 s (lit 0x8) (fun (v : V) =>
+    eq epoch v (write64 s z z no) no)))
+
+def Plan_scKick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (toload : V -> V -> V -> R)
+    (torom : V -> R)
+    (tocredits : V -> V -> V -> R)
+    (s epoch phase ready gp cause : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fault := halt s epoch (fun (r : V) => ret r);
+  let iml := read64 s (lit 0x10) (fun (d : V) => read64 s (lit 0x30) (fun (n : V) =>
+    eq n z fault (lt (lit 0x8000) n fault (toload s d n))));
+  let prior := eq phase (lit 0x2) (torom s) (eq phase one iml fault);
+  let boot := eq cause z (eq (band gp (lit 0x80)) z prior fault) fault;
+  let dispatch := eq phase (lit 0x3) (tocredits s epoch cause) boot;
+  let powered := eq (band gp (lit 0xb8100040)) (lit 0x8100040) dispatch fault;
+  let grants := eq ready (lit 0x1f) (lt (lit 0xffffffff) gp fault powered) fault;
+  current s epoch phase (fun (ok : V) => eq ok one grants (ret z))
+
+def Plan_scKick_load (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (toload : V -> V -> V -> R)
+    (torom : V -> R)
+    (tocredits : V -> V -> V -> R)
+    (s dma size : V) : R :=
+  let write := fun (offset kind payload target mode : W64) (value : V) (rest : R) =>
+    write32 s (lit offset) (lit target) (write32 s (lit kind) (lit mode)
+      (write64 s (lit payload) value rest));
+  let done := write64 s (lit 0x0) (lit 0x2) (ret (lit 0x4));
+  let auto := write 0x70 0x74 0x78 0x0 0x3 (lit 0x2) done;
+  let len := write 0x60 0x64 0x68 0x128 0x1 size auto;
+  let iml := write 0x50 0x54 0x58 0x120 0x2 (plus dma (lit 0x80000)) len;
+  write 0x40 0x44 0x48 0x118 0x2 dma iml
+
+def Plan_scKick_rom (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (toload : V -> V -> V -> R)
+    (torom : V -> R)
+    (tocredits : V -> V -> V -> R)
+    (s : V) : R :=
+  let done := write64 s (lit 0x0) (lit 0x3) (ret (lit 0x2));
+  let rom := write32 s (lit 0x50) (lit 0x24) (write32 s (lit 0x54) (lit 0x3)
+    (write64 s (lit 0x58) (lit 0x80) done));
+  write32 s (lit 0x40) (lit 0x2c) (write32 s (lit 0x44) (lit 0x1)
+    (write64 s (lit 0x48) (lit 0x1010101) rom))
+
+def Plan_scKick_credits (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (toload : V -> V -> V -> R)
+    (torom : V -> R)
+    (tocredits : V -> V -> V -> R)
+    (s epoch cause : V) : R :=
+  let fault := halt s epoch (fun (r : V) => ret r);
+  let one := lit 0x1;
+  let issue := fun (bell : V) => write32 s (lit 0x40) (lit 0x460)
+    (write32 s (lit 0x44) one (write64 s (lit 0x48) bell
+    (write64 s (lit 0x0) (lit 0x4) (ret one))));
+  eq cause one (read64 s (lit 0x28) (fun (v : V) =>
+    eq v (lit 0x2000040) (issue v) fault)) fault
+
+# For any missing/combined cause the first doorbell is not even read.
+def ScNoAlive : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (toload : V -> V -> V -> R)
+    (torom : V -> R)
+    (tocredits : V -> V -> V -> R)
+    (s epoch cause : V) (P : R -> Prop),
+    (P (halt s epoch (fun (r : V) => ret r))) ->
+    (forall (a b : R), P b -> P (eq cause (lit 0x1) a b)) ->
+    P (Plan_scKick_credits V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    current halt toload torom tocredits s epoch cause)
+
+theorem scNoAlive : ScNoAlive :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : V -> V -> V -> (V -> R) -> R)
+    (halt : V -> V -> (V -> R) -> R)
+    (toload : V -> V -> V -> R)
+    (torom : V -> R)
+    (tocredits : V -> V -> V -> R)
+    (s epoch cause : V) (P : R -> Prop)
+    (stop : P (halt s epoch (fun (r : V) => ret r)))
+    (missing : forall (a b : R), P b -> P (eq cause (lit 0x1) a b)) =>
+    let stopNow := halt s epoch (fun (r : V) => ret r);
+    let credit := fun (v : V) => write32 s (lit 0x40) (lit 0x460)
+      (write32 s (lit 0x44) (lit 0x1) (write64 s (lit 0x48) v
+      (write64 s (lit 0x0) (lit 0x4) (ret (lit 0x1)))));
+    missing (read64 s (lit 0x28) (fun (v : V) =>
+      eq v (lit 0x2000040) (credit v) stopNow)) stopNow stop
+
+# Revocation delayed past the owning epoch cannot clear the new phase.
+def ScStaleHalt : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s epoch : V) (P : R -> Prop),
+    (P (ret (lit 0x0))) ->
+    (forall (x : V) (a b : R), P a -> P b -> P (eq x (lit 0x0) a b)) ->
+    (forall (k : V -> R), (forall (v : V),
+      (forall (a b : R), P b -> P (eq epoch v a b)) -> P (k v)) -> P (read64 s (lit 0x8) k)) ->
+    P (Plan_scHalt V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 s epoch)
+
+theorem scStaleHalt : ScStaleHalt :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s epoch : V) (P : R -> Prop)
+    (skip : P (ret (lit 0x0)))
+    (branch : forall (x : V) (a b : R), P a -> P b -> P (eq x (lit 0x0) a b))
+    (owner : forall (k : V -> R), (forall (v : V),
+      (forall (a b : R), P b -> P (eq epoch v a b)) -> P (k v)) -> P (read64 s (lit 0x8) k)) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let match := fun (v : V) => eq epoch v (write64 s z z no) no;
+    let test := read64 s (lit 0x8) match;
+    branch s no (eq epoch z no test) skip (branch epoch no test skip
+      (owner match (fun (v : V) (miss : forall (a b : R), P b -> P (eq epoch v a b)) =>
+        miss (write64 s z z no) no skip)))
