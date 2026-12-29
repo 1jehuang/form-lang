@@ -1,0 +1,485 @@
+import XpsWords
+
+# The selector never sees a pointer. Only the offset cut can admit a CSR.
+def Plan_scClockSelect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage left action value : V) : R :=
+  let z := lit 0x0;
+  let bad := ret (lit 0x4000);
+  let two := lit 0x2;
+  let route := offset stage;
+  let credit := eq left z bad route;
+  let poll := fun (max : V) => lt max left bad credit;
+  let normal := eq left z route bad;
+  let read := eq value z (eq stage two (poll (lit 0x5))
+    (eq stage (lit 0x9) (poll (lit 0x9c4)) normal)) bad;
+  let write := lt (lit 0xffffffff) value bad (operand stage value);
+  eq action (lit 0x1) read (eq action two (eq left z write bad) bad)
+
+def Plan_scClockSelect_operand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage value : V) : R :=
+  let bad := ret (lit 0x4000);
+  let check := fun (mask want : V) => eq (band value mask) want (offset stage) bad;
+  let set := fun (mask : V) => check mask mask;
+  let take := check (lit 0x2400000) (lit 0x400000);
+  let wake := check (lit 0x2480000) (lit 0x480000);
+  let gp := check (lit 0xbb2000c0) (lit 0x8200040);
+  let pattern := band value (lit 0xfffffff0);
+  let link := eq pattern (lit 0xa5a5a5a0) bad (eq pattern (lit 0x5a5a5a50) bad (set (lit 0x2)));
+  let at := eq stage;
+  at (lit 0x1) take (at (lit 0x3) (set (lit 0x20)) (at (lit 0x4) (set (lit 0x800000))
+    (at (lit 0x5) (set (lit 0xffff0000)) (at (lit 0x6) wake (at (lit 0x7) link
+    (at (lit 0x8) gp bad))))))
+
+def Plan_scClockSelect_offset (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage : V) : R :=
+  let at := eq stage;
+  let iface := ret (lit 0x0);
+  let gp := ret (lit 0x24);
+  let bad := ret (lit 0x4000);
+  at (lit 0x1) iface (at (lit 0x2) iface (at (lit 0x3) (ret (lit 0x88))
+    (at (lit 0x4) (ret (lit 0x100)) (at (lit 0x5) (ret (lit 0x240))
+    (at (lit 0x6) iface (at (lit 0x7) (ret (lit 0x3c)) (at (lit 0x8) gp
+    (at (lit 0x9) gp bad))))))))
+
+# No state dereference before validating both ranges and their separation.
+def Plan_scClock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar bytes action : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let size := lit 0x4000;
+  let next := lease s epoch rights bar action;
+  let apart := lt s bar (lt bar (plus s (lit 0x30)) bad next) (lt s (plus bar size) bad next);
+  let page := eq (band bar (lit 0xfff)) z apart bad;
+  let window := eq bytes size (eq bar z bad (lt (lit 0x7fffffffc000) bar bad page)) bad;
+  lt s (lit 0x1000) bad (lt (lit 0x7fffffffffd0) s bad (eq (band s (lit 0x7)) z window bad))
+
+def Plan_scClock_lease (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar action : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let get := read64 s;
+  let request := get (lit 0x18) (fun (stage : V) => get (lit 0x20) (fun (left : V) =>
+    get (lit 0x8) (fun (value : V) => select stage left action value
+      (fun (csr : V) => access s epoch rights bar action csr value))));
+  let current := get (lit 0x10) (fun (v : V) => eq v action request bad);
+  let owner := get (lit 0x28) (fun (v : V) => eq v epoch current bad);
+  eq epoch z bad (eq rights (lit 0xf) owner bad)
+
+def Plan_scClock_access (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar action csr value : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let p := plus bar csr;
+  let done := fun (v : V) => step s epoch rights action csr v (fun (r : V) => ret r);
+  let write := write32 p z value (done value);
+  let read := read32 p z (fun (v : V) => done v);
+  let io := eq action (lit 0x1) read (eq action (lit 0x2) write bad);
+  lt (lit 0x240) csr bad (read64 s z (fun (v : V) => eq v csr io bad))
+
+# Continuation rules for faithful comparisons and matching private loads.
+# The handlers supply facts only for the branch actually taken. No claim
+# about the origin of memory, physical completion or timing follows.
+def ScClockTest (V R : Type1) (test : V -> V -> R -> R -> R)
+    (hit miss : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (a b : V) (yes no : R), (hit a b -> P yes) -> (miss a b -> P no) -> P (test a b yes no)
+
+def ScClockMatch (V R : Type1) (read : V -> V -> (V -> R) -> R)
+    (eq : V -> V -> R -> R -> R) (s : V) (holds : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (off want : V) (yes no : R), (holds off want -> P yes) -> P no ->
+    P (read s off (fun (v : V) => eq v want yes no))
+
+# Every admitted offset requires the corresponding SC stage. In particular
+# only stages 8 and 9 reach GP_CNTRL. Unknown stages yield the refusal tag.
+def ScClockOffsets : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let allow := fun (n csr : W64) => same stage (lit n) -> P (ret (lit csr));
+  ScClockTest V R eq same diff P -> P (ret (lit 0x4000)) ->
+  allow 0x1 0x0 -> allow 0x2 0x0 -> allow 0x3 0x88 -> allow 0x4 0x100 ->
+  allow 0x5 0x240 -> allow 0x6 0x0 -> allow 0x7 0x3c -> allow 0x8 0x24 -> allow 0x9 0x24 ->
+  P (Plan_scClockSelect_offset V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 operand offset stage)
+
+theorem scClockOffsets : ScClockOffsets :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let allow := fun (n csr : W64) => same stage (lit n) -> P (ret (lit csr));
+  let at := fun (n csr : W64) => eq stage (lit n) (ret (lit csr));
+  let bad := ret (lit 0x4000);
+  let poll := at 0x9 0x24 bad;
+  let init := at 0x8 0x24 poll;
+  let link := at 0x7 0x3c init;
+  let wake := at 0x6 0x0 link;
+  let hpet := at 0x5 0x240 wake;
+  let gio := at 0x4 0x100 hpet;
+  let alive := at 0x3 0x88 gio;
+  let owner := at 0x2 0x0 alive;
+  fun (test : ScClockTest V R eq same diff P) (fail : P bad)
+      (a : allow 0x1 0x0) (b : allow 0x2 0x0) (c : allow 0x3 0x88) (d : allow 0x4 0x100)
+      (e : allow 0x5 0x240) (f : allow 0x6 0x0) (g : allow 0x7 0x3c)
+      (h : allow 0x8 0x24) (i : allow 0x9 0x24) =>
+    let choose := fun (n csr : W64) (rest : R) (here : allow n csr) (later : P rest) =>
+      test stage (lit n) (ret (lit csr)) rest here (fun (other : diff stage (lit n)) => later);
+    choose 0x1 0x0 owner a (choose 0x2 0x0 alive b (choose 0x3 0x88 gio c
+      (choose 0x4 0x100 hpet d (choose 0x5 0x240 wake e (choose 0x6 0x0 link f
+      (choose 0x7 0x3c init g (choose 0x8 0x24 poll h (choose 0x9 0x24 bad i fail))))))))
+
+# The selector is fed only from this record's stage, credit and operand,
+# following the nonzero epoch, full rights, owner and current-action checks.
+def ScClockLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar action : V) (same diff holds : V -> V -> Prop) (P : R -> Prop),
+  ScClockTest V R eq same diff P -> ScClockMatch V R read64 eq s holds P ->
+  P (ret (lit 0x0)) ->
+  (diff epoch (lit 0x0) -> same rights (lit 0xf) -> holds (lit 0x28) epoch ->
+   holds (lit 0x10) action -> P (read64 s (lit 0x18) (fun (stage : V) =>
+    read64 s (lit 0x20) (fun (left : V) => read64 s (lit 0x8) (fun (value : V) =>
+      select stage left action value (fun (csr : V) => access s epoch rights bar action csr value)))))) ->
+  P (Plan_scClock_lease V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    step select lease access s epoch rights bar action)
+
+theorem scClockLease : ScClockLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar action : V) (same diff holds : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let full := lit 0xf;
+  let bad := ret z;
+  let request := read64 s (lit 0x18) (fun (stage : V) => read64 s (lit 0x20) (fun (left : V) =>
+    read64 s (lit 0x8) (fun (value : V) => select stage left action value
+      (fun (csr : V) => access s epoch rights bar action csr value))));
+  let check := fun (off want : V) (ok : R) => read64 s off (fun (v : V) => eq v want ok bad);
+  let current := check (lit 0x10) action request;
+  let owner := check (lit 0x28) epoch current;
+  fun (test : ScClockTest V R eq same diff P) (get : ScClockMatch V R read64 eq s holds P)
+      (fail : P bad) (ok : diff epoch z -> same rights full -> holds (lit 0x28) epoch ->
+        holds (lit 0x10) action -> P request) =>
+    test epoch z bad (eq rights full owner bad) (fun (empty : same epoch z) => fail)
+      (fun (live : diff epoch z) => test rights full owner bad (fun (grant : same rights full) =>
+        get (lit 0x28) epoch current bad (fun (who : holds (lit 0x28) epoch) =>
+          get (lit 0x10) action request bad (ok live grant who) fail) fail)
+        (fun (denied : diff rights full) => fail))
+
+# A single dword access only at bar+csr, capped and matched to the
+# outstanding request. Pass the exact sample or written word to iwpStep
+# with unchanged lease, action and offset, returning its result unchanged.
+def ScClockTransfer : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar action csr value : V)
+    (same diff below ge holds : V -> V -> Prop) (P : R -> Prop),
+  let admit := fun (op : W64) (io : R) =>
+    ge (lit 0x240) csr -> holds (lit 0x0) csr -> same action (lit op) -> P io;
+  ScClockTest V R eq same diff P -> ScClockTest V R lt below ge P ->
+  ScClockMatch V R read64 eq s holds P -> P (ret (lit 0x0)) ->
+  admit 0x1 (read32 (plus bar csr) (lit 0x0) (fun (v : V) =>
+    step s epoch rights action csr v (fun (r : V) => ret r))) ->
+  admit 0x2 (write32 (plus bar csr) (lit 0x0) value
+    (step s epoch rights action csr value (fun (r : V) => ret r))) ->
+  P (Plan_scClock_access V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    step select lease access s epoch rights bar action csr value)
+
+theorem scClockTransfer : ScClockTransfer :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar action csr value : V)
+    (same diff below ge holds : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let cap := lit 0x240;
+  let bad := ret z;
+  let p := plus bar csr;
+  let send := fun (v : V) => step s epoch rights action csr v (fun (r : V) => ret r);
+  let load := read32 p z (fun (sample : V) => send sample);
+  let store := write32 p z value (send value);
+  let write := eq action (lit 0x2) store bad;
+  let io := eq action (lit 0x1) load write;
+  let check := read64 s z (fun (v : V) => eq v csr io bad);
+  let admit := fun (op : W64) (io : R) => ge cap csr -> holds z csr -> same action (lit op) -> P io;
+  fun (test : ScClockTest V R eq same diff P) (bound : ScClockTest V R lt below ge P)
+      (get : ScClockMatch V R read64 eq s holds P) (fail : P bad)
+      (one : admit 0x1 load) (two : admit 0x2 store) =>
+    bound cap csr bad check (fun (outside : below cap csr) => fail) (fun (fits : ge cap csr) =>
+      get z csr io bad (fun (valid : holds z csr) =>
+        test action (lit 0x1) load write (one fits valid) (fun (other : diff action (lit 0x1)) =>
+          test action (lit 0x2) store bad (two fits valid)
+            (fun (invalid : diff action (lit 0x2)) => fail))) fail)
+
+# Both possible range orderings force full separation before even the
+# private loads. The last valid base leaves room for the entire 16 KiB.
+def ScClockWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar bytes action : V) (same diff below ge : V -> V -> Prop) (P : R -> Prop),
+  let allow := fun (apart : Prop) => ge s (lit 0x1000) -> ge (lit 0x7fffffffffd0) s ->
+    same (band s (lit 0x7)) (lit 0x0) -> same bytes (lit 0x4000) -> diff bar (lit 0x0) ->
+    ge (lit 0x7fffffffc000) bar -> same (band bar (lit 0xfff)) (lit 0x0) -> apart ->
+    P (lease s epoch rights bar action);
+  ScClockTest V R eq same diff P -> ScClockTest V R lt below ge P -> P (ret (lit 0x0)) ->
+  allow (ge bar (plus s (lit 0x30))) -> allow (ge s (plus bar (lit 0x4000))) ->
+  P (Plan_scClock V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    step select lease access s epoch rights bar bytes action)
+
+theorem scClockWindow : ScClockWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (step : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (select : V -> V -> V -> V -> (V -> R) -> R)
+    (lease : V -> V -> V -> V -> V -> R)
+    (access : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch rights bar bytes action : V) (same diff below ge : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let min := lit 0x1000;
+  let top := lit 0x7fffffffffd0;
+  let limit := lit 0x7fffffffc000;
+  let size := lit 0x4000;
+  let word := band s (lit 0x7);
+  let page := band bar (lit 0xfff);
+  let endS := plus s (lit 0x30);
+  let endBar := plus bar size;
+  let next := lease s epoch rights bar action;
+  let first := lt bar endS bad next;
+  let last := lt s endBar bad next;
+  let apart := lt s bar first last;
+  let aligned := eq page z apart bad;
+  let fits := lt limit bar bad aligned;
+  let live := eq bar z bad fits;
+  let window := eq bytes size live bad;
+  let state := eq word z window bad;
+  let allow := fun (sep : Prop) => ge s min -> ge top s -> same word z -> same bytes size ->
+    diff bar z -> ge limit bar -> same page z -> sep -> P next;
+  fun (test : ScClockTest V R eq same diff P) (bound : ScClockTest V R lt below ge P)
+      (fail : P bad) (before : allow (ge bar endS)) (after : allow (ge s endBar)) =>
+    let check := fun (x y : V) (k : R) => bound x y bad k (fun (small : below x y) => fail);
+    let exact := fun (x y : V) (k : R) (ok : same x y -> P k) =>
+      test x y k bad ok (fun (other : diff x y) => fail);
+    check s min (lt top s bad state) (fun (a : ge s min) => check top s state (fun (b : ge top s) =>
+      exact word z window (fun (c : same word z) => exact bytes size live (fun (d : same bytes size) =>
+        test bar z bad fits (fun (zero : same bar z) => fail) (fun (e : diff bar z) =>
+          check limit bar aligned (fun (f : ge limit bar) => exact page z apart (fun (g : same page z) =>
+            bound s bar first last
+              (fun (lo : below s bar) => check bar endS next (before a b c d e f g))
+              (fun (hi : ge s bar) => check s endBar next (after a b c d e f g)))))))))
+
+# Read requests carry no operand and need a bounded positive credit on
+# polls only. No delay, terminal, wide value or poll credit can arm a write.
+def ScClockRequests : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage left action value : V)
+    (same diff below ge : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let poll := fun (n max : W64) => same action (lit 0x1) -> same value z ->
+    same stage (lit n) -> ge (lit max) left -> diff left z -> P (offset stage);
+  ScClockTest V R eq same diff P -> ScClockTest V R lt below ge P -> P (ret (lit 0x4000)) ->
+  poll 0x2 0x5 -> poll 0x9 0x9c4 ->
+  (same action (lit 0x1) -> same value z -> diff stage (lit 0x2) -> diff stage (lit 0x9) ->
+   same left z -> P (offset stage)) ->
+  (same action (lit 0x2) -> same left z -> ge (lit 0xffffffff) value -> P (operand stage value)) ->
+  P (Plan_scClockSelect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    operand offset stage left action value)
+
+theorem scClockRequests : ScClockRequests :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage left action value : V)
+    (same diff below ge : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let nine := lit 0x9;
+  let cap := lit 0xffffffff;
+  let bad := ret (lit 0x4000);
+  let route := offset stage;
+  let credit := eq left z bad route;
+  let poll := fun (max : V) => lt max left bad credit;
+  let normal := eq left z route bad;
+  let clock := eq stage nine (poll (lit 0x9c4)) normal;
+  let owner := eq stage two (poll (lit 0x5)) clock;
+  let read := eq value z owner bad;
+  let word := lt cap value bad (operand stage value);
+  let write := eq left z word bad;
+  let allow := fun (n max : V) => same action one -> same value z ->
+    same stage n -> ge max left -> diff left z -> P route;
+  fun (test : ScClockTest V R eq same diff P) (bound : ScClockTest V R lt below ge P)
+      (fail : P bad) (own : allow two (lit 0x5)) (mac : allow nine (lit 0x9c4))
+      (single : same action one -> same value z -> diff stage two -> diff stage nine ->
+        same left z -> P route)
+      (put : same action two -> same left z -> ge cap value -> P (operand stage value)) =>
+    let exact := fun (x y : V) (k : R) (ok : same x y -> P k) =>
+      test x y k bad ok (fun (other : diff x y) => fail);
+    let check := fun (max : V) (ok : ge max left -> diff left z -> P route) =>
+      bound max left bad credit (fun (over : below max left) => fail) (fun (fits : ge max left) =>
+        test left z bad route (fun (empty : same left z) => fail) (ok fits));
+    test action one read (eq action two write bad) (fun (a : same action one) =>
+      exact value z owner (fun (v : same value z) =>
+        test stage two (poll (lit 0x5)) clock (fun (b : same stage two) =>
+          check (lit 0x5) (own a v b)) (fun (b : diff stage two) =>
+            test stage nine (poll (lit 0x9c4)) normal (fun (c : same stage nine) =>
+              check (lit 0x9c4) (mac a v c)) (fun (c : diff stage nine) =>
+                exact left z route (single a v b c)))))
+      (fun (other : diff action one) => exact action two write (fun (a : same action two) =>
+        exact left z word (fun (l : same left z) => bound cap value bad (operand stage value)
+          (fun (wide : below cap value) => fail) (put a l))))
+
+# Only seven RMW stages can reach the address decoder on the write path.
+# Check the required set and clear bits, including RF and ownership gates.
+def ScClockWrites : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop),
+  let permit := fun (n mask bits : W64) => same stage (lit n) ->
+    same (band value (lit mask)) (lit bits) -> P (offset stage);
+  let pattern := band value (lit 0xfffffff0);
+  ScClockTest V R eq same diff P -> P (ret (lit 0x4000)) ->
+  permit 0x1 0x2400000 0x400000 -> permit 0x3 0x20 0x20 ->
+  permit 0x4 0x800000 0x800000 -> permit 0x5 0xffff0000 0xffff0000 ->
+  permit 0x6 0x2480000 0x480000 ->
+  (diff pattern (lit 0xa5a5a5a0) -> diff pattern (lit 0x5a5a5a50) -> permit 0x7 0x2 0x2) ->
+  permit 0x8 0xbb2000c0 0x8200040 ->
+  P (Plan_scClockSelect_operand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 operand offset stage value)
+
+theorem scClockWrites : ScClockWrites :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (operand : V -> V -> R) (offset : V -> R) (stage value : V)
+    (same diff : V -> V -> Prop) (P : R -> Prop) =>
+  let bad := ret (lit 0x4000);
+  let route := offset stage;
+  let flags := fun (m : W64) => band value (lit m);
+  let permit := fun (n m b : W64) => same stage (lit n) -> same (flags m) (lit b) -> P route;
+  let check := fun (m b : W64) => eq (flags m) (lit b) route bad;
+  let pattern := flags 0xfffffff0;
+  let a5 := lit 0xa5a5a5a0;
+  let x5 := lit 0x5a5a5a50;
+  let link := eq pattern x5 bad (check 0x2 0x2);
+  let safe := eq pattern a5 bad link;
+  let at := eq stage;
+  let gp := at (lit 0x8) (check 0xbb2000c0 0x8200040) bad;
+  let gio := at (lit 0x7) safe gp;
+  let wake := at (lit 0x6) (check 0x2480000 0x480000) gio;
+  let hpet := at (lit 0x5) (check 0xffff0000 0xffff0000) wake;
+  let chicken := at (lit 0x4) (check 0x800000 0x800000) hpet;
+  let alive := at (lit 0x3) (check 0x20 0x20) chicken;
+  fun (test : ScClockTest V R eq same diff P) (fail : P bad)
+      (a : permit 0x1 0x2400000 0x400000) (b : permit 0x3 0x20 0x20)
+      (c : permit 0x4 0x800000 0x800000) (d : permit 0x5 0xffff0000 0xffff0000)
+      (e : permit 0x6 0x2480000 0x480000)
+      (f : diff pattern a5 -> diff pattern x5 -> permit 0x7 0x2 0x2)
+      (g : permit 0x8 0xbb2000c0 0x8200040) =>
+    let allow := fun (m bits : W64) (ok : same (flags m) (lit bits) -> P route) =>
+      test (flags m) (lit bits) route bad ok (fun (badbits : diff (flags m) (lit bits)) => fail);
+    let choose := fun (n m bits : W64) (rest : R) (ok : permit n m bits) (later : P rest) =>
+      test stage (lit n) (check m bits) rest (fun (is : same stage (lit n)) =>
+        allow m bits (ok is)) (fun (other : diff stage (lit n)) => later);
+    let checked := test stage (lit 0x7) safe gp (fun (is : same stage (lit 0x7)) =>
+      test pattern a5 bad link (fun (err : same pattern a5) => fail) (fun (x : diff pattern a5) =>
+        test pattern x5 bad (check 0x2 0x2) (fun (err : same pattern x5) => fail)
+          (fun (y : diff pattern x5) => allow 0x2 0x2 (f x y is))))
+      (fun (other : diff stage (lit 0x7)) => choose 0x8 0xbb2000c0 0x8200040 bad g fail);
+    choose 0x1 0x2400000 0x400000 alive a (choose 0x3 0x20 0x20 chicken b
+      (choose 0x4 0x800000 0x800000 hpet c (choose 0x5 0xffff0000 0xffff0000 wake d
+      (choose 0x6 0x2480000 0x480000 gio e checked))))

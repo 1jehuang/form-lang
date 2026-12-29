@@ -1,0 +1,153 @@
+import WlanClockPlan
+system implements XpsIo
+# Linux v7.3.6 iwlwifi/iwl-csr.h and pcie/gen1_2/trans.c: readl/writel,
+# iwl_pcie_set_hw_ready (fast path), iwl_pcie_apm_init, iwl_pcie_apm_config
+# and iwl_pcie_gen1_2_activate_nic. Only the SC prefix in WlanPower.
+# Internal, pure. Return a fixed CSR byte offset or an out-of-window tag.
+# Reject malformed poll credits and require each preserving RMW's set bits.
+# The other bits must come from iwpStep, not a caller-supplied write word.
+proc scClockSelect stage left action value
+local v
+if action == 1 goto read
+if action != 2 goto bad
+if left != 0 goto bad
+if 0xffffffff < value goto bad
+# cut operand stage value
+operand:
+if stage == 1 goto take
+if stage == 3 goto alive
+if stage == 4 goto chicken
+if stage == 5 goto hpet
+if stage == 6 goto wake
+if stage == 7 goto link
+if stage != 8 goto bad
+# MAC_INIT and BZ access, retaining WlanPower's RF, reset and power gate.
+v = value & 0xbb2000c0
+if v != 0x08200040 goto bad
+goto offset
+take:
+v = value & 0x02400000
+if v != 0x00400000 goto bad
+goto offset
+alive:
+v = value & 0x20
+if v != 0x20 goto bad
+goto offset
+chicken:
+v = value & 0x00800000
+if v != 0x00800000 goto bad
+goto offset
+hpet:
+v = value & 0xffff0000
+if v != 0xffff0000 goto bad
+goto offset
+wake:
+v = value & 0x02480000
+if v != 0x00480000 goto bad
+goto offset
+link:
+# Setting bit 1 cannot change iwpValue's HW-error pattern test.
+v = value & 0xfffffff0
+if v == 0xa5a5a5a0 goto bad
+if v == 0x5a5a5a50 goto bad
+v = value & 2
+if v != 2 goto bad
+goto offset
+read:
+if value != 0 goto bad
+if stage == 2 goto owner
+if stage == 9 goto clock
+if left != 0 goto bad
+goto offset
+owner:
+if 5 < left goto bad
+goto credit
+clock:
+if 2500 < left goto bad
+credit:
+if left == 0 goto bad
+# cut offset stage
+offset:
+if stage == 1 goto interface
+if stage == 2 goto interface
+if stage == 3 goto mailbox
+if stage == 4 goto gio
+if stage == 5 goto threshold
+if stage == 6 goto interface
+if stage == 7 goto disable
+if stage == 8 goto gp
+if stage != 9 goto bad
+gp:
+return 0x24
+interface:
+return 0
+mailbox:
+return 0x88
+gio:
+return 0x100
+threshold:
+return 0x240
+disable:
+return 0x3c
+bad:
+return 0x4000
+end
+
+# One outstanding read (1) or write (2) of an intact, exclusively held
+# iwpOpen/iwpStep u64[6]. Reattest all four power rights and the same live
+# epoch. Caller guarantees the grant to this SC BAR0, backed 16 KiB UC,
+# ordered little-endian dword access, no physical aliases, exclusive D0
+# lock and stable state across each RMW. Physical completion, posted-write
+# ordering, fault containment and deadlines are platform preconditions,
+# not inferred from a store, from the numeric checks or from this return.
+# Returns iwpStep's next action. For 3, complete the external 10 us wait
+# and call iwpStep directly. Stop on 4 or 0. A rejected preflight returns
+# 0 without consuming the request. Quarantine on any active fault.
+proc scClock s epoch rights bar bytes action
+local v stage left value csr p
+if s < 4096 goto bad
+if 0x7fffffffffd0 < s goto bad
+v = s & 7
+if v != 0 goto bad
+if bytes != 0x4000 goto bad
+if bar == 0 goto bad
+if 0x7fffffffc000 < bar goto bad
+v = bar & 4095
+if v != 0 goto bad
+if s < bar goto before
+v = bar + 0x4000
+if s < v goto bad
+goto lease
+before:
+v = s + 48
+if bar < v goto bad
+# cut lease s epoch rights bar action
+lease:
+if epoch == 0 goto bad
+if rights != 15 goto bad
+v = load64 s 40
+if v != epoch goto bad
+v = load64 s 16
+if v != action goto bad
+stage = load64 s 24
+left = load64 s 32
+value = load64 s 8
+csr = call scClockSelect stage left action value
+# cut access s epoch rights bar action csr value
+access:
+if 0x240 < csr goto bad
+v = load64 s
+if v != csr goto bad
+p = bar + csr
+if action == 1 goto snapshot
+if action != 2 goto bad
+store32 p value
+goto complete
+snapshot:
+value = load32 p
+complete:
+v = call iwpStep s epoch rights action csr value
+return v
+bad:
+return 0
+end
