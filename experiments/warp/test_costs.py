@@ -145,6 +145,16 @@ class Economics(unittest.TestCase):
             with self.assertRaises(ValueError):
                 economics.summarize([self.report, other])
 
+    def test_padded_cuda_name(self):
+        self.row["engine"] = "cuda"
+        self.report["devices"] = {"cuda": {"processor": "NVIDIA L4\0\0    "}}
+        other = deepcopy(self.report)
+        other["devices"]["cuda"]["processor"] = "NVIDIA L4"
+        self.assertTrue(economics.holdout([self.report, other]))
+        other["devices"]["cuda"]["processor"] = "NVIDIA H200"
+        with self.assertRaises(ValueError):
+            economics.holdout([self.report, other])
+
     def test_holdout(self):
         other = deepcopy(self.report)
         times = other["results"][0]["wall_ns"]

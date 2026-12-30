@@ -264,8 +264,11 @@ class CUDA:
 
         self.units = attr("MULTIPROCESSOR_COUNT")
         sm = attr("COMPUTE_CAPABILITY_MAJOR") * 10 + attr("COMPUTE_CAPABILITY_MINOR")
+        # The binding can return a NUL-terminated name followed by both
+        # zeroes and spaces. Decode only the C string, not the whole buffer.
+        name = check(d.cuDeviceGetName(128, dev)).partition(b"\0")[0].decode()
         self.info = {
-            "processor": check(d.cuDeviceGetName(128, dev)).decode().rstrip("\0"),
+            "processor": name.rstrip(),
             "driver": check(d.cuDriverGetVersion()),
             "sm": sm,
             "units": self.units,

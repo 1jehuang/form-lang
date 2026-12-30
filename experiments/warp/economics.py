@@ -44,7 +44,9 @@ def collect(reports):
             # A mode without a team prefix means the configured team. Never
             # average e.g. 1 and 16 threads (or two different GPUs) as one.
             info = report.get("devices", {}).get(r["engine"], {})
-            device = (r["engine"], info.get("processor"), info.get("threads"))
+            # Original CUDA reports include the fixed-width name buffer.
+            processor = info.get("processor", "").rstrip(" \0")
+            device = (r["engine"], processor, info.get("threads"))
             if devices.setdefault(target, device) != device:
                 raise ValueError(f"{target}: mismatched devices or teams")
             sig = (
