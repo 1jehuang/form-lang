@@ -1,0 +1,151 @@
+"""Offline comparisons of the native boxes, display list and pixels with small models."""
+
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from PIL import Image, ImageChops
+
+
+HERE = Path(__file__).resolve().parent
+BROWSER = Path(os.getenv('FORM_BROWSER', HERE / 'out/form-browser')).resolve()
+HEIGHT = 192
+CENTER = '''<!doctype html><html dir="ltr"><head><style>
+    html,body { margin:0; padding:0; border:0; background:#fff }
+    #box { display:block; width:auto; max-width:320px; height:48px;
+           margin:0 auto; padding:0; border:0; background:#19ac73 }
+    </style></head><body><div id="box"></div></body></html>'''
+
+
+def render(root, html, width, *actions):
+    page, frame = root / 'index.html', root / 'frame.png'
+    page.write_text(html, encoding='utf-8')
+    frame.unlink(missing_ok=True)
+    cmd = [BROWSER, '--size', f'{width}x{HEIGHT}', page]
+    for action in actions:
+        cmd.extend(['--action', action])
+    dump = subprocess.check_output([*cmd, '--dump', '--snapshot', frame], timeout=15)
+    with Image.open(frame) as image:
+        return json.loads(dump), image.convert('RGB')
+
+
+def check_box(page, frame, box, expected):
+    index, = (i for i, n in enumerate(page['nodes']) if n['id'] == 'box')
+    draw, = (r for r in page['draws'] if r['node'] == index and r['kind'] == 1)
+    size = page['width'], page['height']
+    if size != expected.size or frame.size != expected.size:
+        raise AssertionError(f'viewport: {size}, image: {frame.size}, expected {expected.size}')
+    for label, actual in [('layout', page['nodes'][index]['box']), ('draw', draw['box'])]:
+        if actual != box:
+            raise AssertionError(f'{size} {label}: got {actual}, expected {box}')
+    diff = ImageChops.difference(frame, expected).getbbox()
+    if diff:
+        raise AssertionError(f'{size} pixels differ inside {diff}')
+
+
+def check_center(width, initial=None):
+    w = min(width, 320)
+    x = (width - w) // 2
+    expected = Image.new('RGB', (width, HEIGHT), 'white')
+    expected.paste('#19ac73', (x, 0, x + w, 48))
+    actions = [f'resize:{width}x{HEIGHT}'] if initial else []
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as directory:
+        page, frame = render(Path(directory), CENTER, initial or width, *actions)
+        check_box(page, frame, [x, 0, w, 48], expected)
+
+
+class RenderModelTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_center_even_odd_and_reflow(self):
+        for width in (160, 319, 320, 321, 322, 511, 1024, 4096):
+            with self.subTest(width=width):
+                check_center(width)
+                check_center(width, 240 if width > 320 else 1024)
+
+    def test_auto_margins_are_independent(self):
+        for left, right, x in [('0', '0', 0), ('0', 'auto', 0),
+                               ('auto', '0', 191), ('auto', 'auto', 95)]:
+            with self.subTest(left=left, right=right):
+                html = CENTER.replace('margin:0 auto', f'margin:0 {right} 0 {left}')
+                page, frame = render(self.root, html, 511)
+                expected = Image.new('RGB', (511, HEIGHT), 'white')
+                expected.paste('#19ac73', (x, 0, x + 320, 48))
+                check_box(page, frame, [x, 0, 320, 48], expected)
+
+    def test_percent_max_border_and_scroll(self):
+        html = '''<div id="box" style="width:65%;max-width:240px;height:250px;
+            margin:0 auto;padding:5px 7px 11px 13px;border:2px solid #123456;
+            background:#b8cae0"></div><div style="height:300px"></div>'''
+        for width in (241, 369, 370, 511):
+            w = min(width * 65 // 100, 240) + 24
+            x = (width - w) // 2
+            # Construct an unclipped document, then crop. Never use the
+            # renderer's own scroll or clip calculations as the oracle.
+            doc = Image.new('RGB', (width, 570), 'white')
+            doc.paste('#123456', (x, 0, x + w, 270))
+            doc.paste('#b8cae0', (x + 2, 2, x + w - 2, 268))
+            for scroll in (0, 1, 78, 269, 270, 900):
+                with self.subTest(width=width, scroll=scroll):
+                    page, frame = render(self.root, html, width, f'scroll:{scroll}')
+                    y = min(scroll, doc.height - HEIGHT)
+                    self.assertEqual(page['scroll'], y)
+                    check_box(page, frame, [x, 0, w, 270], doc.crop((0, y, width, y + HEIGHT)))
+
+    def test_exact_fit_then_wrap(self):
+        # Take glyph metrics as an input, not a property of the layout law.
+        # The separate words and single space fit unwrapped at this size.
+        style = '<style>div{font-size:16px;line-height:25px;text-align:center}</style>'
+        probe = '<div>Test</div><div>text</div><div>Test text</div>'
+        page, _ = render(self.root, style + probe, 320)
+        widths = {r['text']: r['box'][2] for r in page['draws'] if r['kind'] == 2}
+        fit = widths['Test text']
+        self.assertGreater(fit, widths['Test'] + widths['text'])
+        for w in (fit - 1, fit, fit + 1, fit + 2):
+            with self.subTest(width=w):
+                html = style + f'<div style="width:{w}px">Test text</div>'
+                page, _ = render(self.root, html, 320)
+                lines = ['Test', 'text'] if w < fit else ['Test text']
+                expected = [(s, [(w - widths[s]) // 2, i * 25, widths[s], 25])
+                            for i, s in enumerate(lines)]
+                self.assertEqual([(r['text'], r['box']) for r in page['draws']], expected)
+
+    def test_all_alpha_weights(self):
+        # The renderer packs red and blue together. Model three independent
+        # channels instead, with opposite gradients and both endpoint cases.
+        fg, bg = (242, 8, 75), (19, 190, 157)
+        image = Image.new('RGBA', (256, 20))
+        image.putdata([(*fg, a) for a in range(256)] * 20)
+        image.save(self.root / 'alpha.png')
+        html = '<body style="margin:0;background:#13be9d"><img src="alpha.png"></body>'
+        page, frame = render(self.root, html, 256)
+        self.assertEqual([r['box'] for r in page['draws'] if r['kind'] == 3], [[0, 0, 256, 20]])
+        expected = Image.new('RGB', (256, HEIGHT), bg)
+        for alpha in range(256):
+            weight = alpha + int(alpha >= 128)
+            rgb = tuple((a * weight + b * (256 - weight)) // 256 for a, b in zip(fg, bg))
+            expected.paste(rgb, (alpha, 0, alpha + 1, 20))
+        self.assertIsNone(ImageChops.difference(frame, expected).getbbox())
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--all-widths']:
+        limits = (HERE / 'browser.h').read_text()
+        lo, hi = (int(re.search(rf'^#define {key}_WIDTH (\d+)u$', limits, re.M)[1])
+                  for key in ('MIN', 'MAX'))
+        if lo > hi:
+            raise ValueError('empty viewport range')
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(check_center, range(lo, hi + 1)))
+        print(f'{hi - lo + 1} widths ({lo}..{hi} x {HEIGHT}): boxes, draws and pixels match')
+    else:
+        unittest.main()
