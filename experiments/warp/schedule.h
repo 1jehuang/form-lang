@@ -8,7 +8,9 @@ FN Job take_job(uint j, uint n, uint m, G const uint *ids, G const uint *tags,
                 G const uint *heads, uint cold) {
     Job a = {n,0,RAW,0,1};
     if (j >= m) return a;
-    a.id = m == n ? j : ids[j];
+    // A tag-buffer alias denotes an implicit identity queue. An explicit
+    // permutation may also schedule all n actors (online grouping).
+    a.id = ids == tags ? j : ids[j];
     a.tag = tags[a.id];
     if (cold) {
         uint h = heads[a.id];
@@ -23,6 +25,29 @@ FN Job take_job(uint j, uint n, uint m, G const uint *ids, G const uint *tags,
     return a;
 }
 FN uint runnable(uint t) { return FUEL(t) && PC(t) < LENGTH(t); }
+
+// Bin on device without transposing or moving private bytes. One dormant
+// bucket, five roles times eight possible nonempty turn counts. Each
+// reservation is a distinct rank within its bucket. Only a launch boundary
+// separates producers from consumers, never a global spin barrier.
+KERNEL reset_bins(G uint *hist) {
+    EACH(41) { hist[i] = 0; }
+}
+KERNEL classify(uint n, G const uint *tags, G uint *hist, G uint *ranks) {
+    EACH(n) {
+        uint t = tags[i], role = STATE(t) < 10 ? 0 : STATE(t)-9;
+        uint take = grant(LENGTH(t)-PC(t),FUEL(t));
+        uint bin = take ? 8*role+(take+31)/32 : 0;
+        ranks[i] = (ADD(hist+bin,1) << 6) | bin;
+    }
+}
+KERNEL reorder(uint n, G const uint *hist, G const uint *ranks, G uint *ids) {
+    EACH(n) {
+        uint bin = ranks[i] & 63, pos = ranks[i] >> 6;
+        for (uint k = 0; k < bin; ++k) pos += hist[k];
+        ids[pos] = i;
+    }
+}
 
 // Read-modify-write only the affected words, including unaligned yields.
 // Table entries 14*256 onward are the very same counter transitions in
@@ -169,12 +194,12 @@ KERNEL serve(INPUTS, uint cold, uint rounds, G uint *control, uint audit) {
 
 #ifdef CPU
 // Avoid an artificially serial CPU control: eight interleaved lookup chains
-// per core on the full counter fixture, with the same packed register ABI.
+// per core on the uniform counter fixture, with the same packed register ABI.
 KERNEL interleaved(uint n, G uint *tags, G uchar *pages, G const ushort *table) {
     EACH(n/8) {
         uint s[8];
         for (uint k = 0; k < 8; ++k) s[k] = STATE(tags[i*8+k]);
-        for (uint j = 0; j < 256; ++j) {
+        for (uint j = PC(tags[i*8]); j < 256; ++j) {
             #pragma GCC unroll 8
             for (uint k = 0; k < 8; ++k) {
                 uint at = (i*8+k)*256+j;

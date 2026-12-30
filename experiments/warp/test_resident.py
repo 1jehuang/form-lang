@@ -5,6 +5,7 @@ import numpy as np
 from cases import reference, sample
 from resident import (
     ALPHABET,
+    Buckets,
     Cold,
     Frames,
     Hot,
@@ -37,6 +38,15 @@ def regression(e, source):
         e.run([q.call])
         q.verify(data)
         hot.verify(expected)
+        if partial:
+            hot.put(physical)
+            bins = Buckets(hot)
+            q = Queue(hot, bins, audit=True, multiple=1)
+            e.run([*bins.build, q.call])
+            bins.verify(data[0])
+            q.verify(data)
+            hot.verify(expected)
+            del bins
         hot.put(physical)
         e.run([hot.sweep(32)] * 8)
         hot.verify(expected)

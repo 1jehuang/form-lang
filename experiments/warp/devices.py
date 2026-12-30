@@ -12,6 +12,9 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ABI = {
+    "reset_bins": "p",
+    "classify": "ippp",
+    "reorder": "ippp",
     "native": "ippp",
     "sweep": "iipppppii",
     "serve": "iipppppiipi",
@@ -267,7 +270,15 @@ class CUDA:
         self.module = check(d.cuModuleLoadData(code))
         self.kernels = {
             name: check(d.cuModuleGetFunction(self.module, name.encode()))
-            for name in ("serve", "sweep", "freeze", "thaw")
+            for name in (
+                "serve",
+                "sweep",
+                "freeze",
+                "thaw",
+                "reset_bins",
+                "classify",
+                "reorder",
+            )
         }
         self.q = check(d.cuStreamCreate(0))
         self.start = check(d.cuEventCreate(0))

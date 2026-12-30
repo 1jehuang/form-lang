@@ -101,7 +101,9 @@ class Hot:
             self.e.cpu
             and self.n % 8 == 0
             and np.all(reg[:, 0] < 10)
-            and np.all(reg[:, 1:] == [0, 256, 256])
+            and np.all(reg[:, 1] == reg[0, 1])
+            and np.all(reg[:, 2] == 256 - reg[0, 1])
+            and np.all(reg[:, 3] == 256)
         ):
             raise ValueError("ineligible counter specialization")
         return self.e.prepare(
@@ -141,6 +143,28 @@ class Selection:
         return tuple(x[self.index] for x in data)
 
 
+class Buckets:
+    """A full permutation of hot IDs produced inside the timed submission."""
+
+    def __init__(self, arena):
+        self.e, self.m = arena.e, arena.n
+        e, n = self.e, self.m
+        hist, ranks, self.ids = e.alloc(41 * 4), e.alloc(n * 4), e.alloc(n * 4)
+        self.build = [
+            e.prepare("reset_bins", 41, (hist,)),
+            e.prepare("classify", n, (n, arena.tags, hist, ranks)),
+            e.prepare("reorder", n, (n, hist, ranks, self.ids)),
+        ]
+
+    def verify(self, reg):
+        self.index = read(self.e, self.ids, self.m)
+        check_equal(np.sort(self.index), np.arange(self.m))
+        take = np.minimum(reg[:, 3] - reg[:, 1], reg[:, 2])
+        role = np.maximum(9, reg[:, 0]) - 9
+        bins = np.where(take, 8 * role + (take + 31) // 32, 0)
+        check_equal(bins[self.index], np.sort(bins))
+
+
 def worker_count(e, m, multiple=8):
     if e.cpu:
         return e.workers
@@ -168,7 +192,9 @@ class Queue:
         args = (
             arena.n,
             sel.m,
-            sel.ids,
+            arena.tags
+            if sel.m == arena.n and not isinstance(sel, Buckets)
+            else sel.ids,
             arena.tags,
             arena.pages,
             arena.heads if cold else arena.tags,
@@ -240,7 +266,7 @@ class Cold:
         args = (
             self.n,
             sel.m,
-            sel.ids,
+            self.tags if sel.m == self.n else sel.ids,
             self.tags,
             self.pages,
             self.heads,
