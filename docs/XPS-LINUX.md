@@ -12,7 +12,7 @@ and the standalone [Form Native](XPS-NATIVE.md) kernel.
 The 26-case virtual EFI comparison found no incompatibilities in the
 tested cases. The [protocol tests](#hardware-protocol-code-in-the-comparison)
 produced the same original 63 rows on Linux, Form KVM and Form EFI under TCG.
-The expanded 66-row library also passed a separate, RAM-only TCG observer.
+The expanded 68-row library also passed a separate, RAM-only TCG observer.
 The direct disk test **rejected** `rw` on a disposable virtual disk as
 expected. No test booted Form on the physical laptop or used the installed
 Arch root as a guest boot disk.
@@ -84,6 +84,7 @@ writes the ordered records. It is a test, not part of the proof.
 | IntelBlt, IntelCopy, IntelQueue, IntelBand | Linear XRGB8888 clear or copy batch plus Xe execution and synchronization records | Certified engine and memory, queue, submission, fences and scanout |
 | WlanData, WlanBuffer, WlanRx, WlanDeliver | Data-frame conversion, UEFI network buffer accounting and an Intel AX210 receive path for one ordinary unicast frame | Firmware, transport, association, security, duplicate filtering and radio. Ethernet-like services alone do not imply Wi-Fi. |
 | Intel SC/WH radio | [Cold probe through NVM and stop](XPS-WIFI.md), including direct silicon identification and clock activation on the same supplied aperture | Exclusive D0 ownership, BAR mapping, DMA isolation, hardware synchronization, live firmware, RF policy and networking |
+| WlanDomain, WlanUnit | [SC-only scalable root](../scripts/xps/WlanDomain.md) and [queued invalidation and activation](../scripts/xps/WlanUnit.md) for a handed-off cold unit | Exclusive dmar2 ownership including idle NVMe, verified cache visibility and physical invalidation. No bus-master grant. |
 | HdaRoute, HdaPcm, HdaRings, HdaStream | Direct analog codec verbs, command/response ring accounting, 48 kHz stereo PCM16 periods and the register sequence for one output stream | Qualified codec path, controller setup, DMA, register access, timing, interrupts and actual output |
 
 The following compositions run on memory supplied by the test caller:
@@ -112,12 +113,12 @@ The following compositions run on memory supplied by the test caller:
   associated link and an immutable receive buffer with trailers removed.
   No firmware or radio was loaded or used.
 
-The 204 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 229 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects. The 200
+results. The Form plans bind the implemented branches and effects. The 222
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 6,733 linked propositions over 104,087 bytes,
-separate from the 7,241 work rows. The caller verifies those bytes again
+machine checker discharges 7,365 linked propositions over 113,795 bytes,
+separate from the 7,874 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
 module while retaining approved plans, rewrite both source and plan to

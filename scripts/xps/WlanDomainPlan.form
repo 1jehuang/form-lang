@@ -1,0 +1,978 @@
+import XpsWords
+
+def Plan_scDomainRoom (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (a bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let bound := fun (p : V) (hi : W64) (k : R) => lt p (lit 0x1000) bad (lt (lit hi) p bad k);
+  let aligned := eq (band g (lit 0x7)) z (split a bar g out) bad;
+  let pages := eq (band (bor (bor a bar) out) (lit 0xfff)) z aligned bad;
+  eq bytes (lit 0x9000) (bound a 0x7fffffd00000 (bound bar 0x7fffffffc000
+    (bound g 0x7fffffffff60 (bound out 0x7fffffff7000 pages)))) bad
+
+def Plan_scDomainRoom_apart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (a bar g out : V) : R :=
+  let one := lit 0x1;
+  let check := fun (p : V) (n : W64) (q : V) (m : W64) (k : R) =>
+    apart p (lit n) q (lit m) (fun (v : V) => eq v one k (ret (lit 0x0)));
+  let tables := check out 0x9000 g 0xa0 (check out 0x9000 a 0x300000
+    (check g 0xa0 a 0x300000 (ret one)));
+  check a 0x300000 bar 0x4000 (check g 0xa0 bar 0x4000 (check out 0x9000 bar 0x4000 tables))
+
+def Plan_scDomainGrant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (a epoch bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let s := plus a (lit 0xd000);
+  let field := fun (p : V) (off : W64) (want : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v want k bad);
+  let pass := fun (k : R) (ok : V) => eq ok one k bad;
+  let active := fun (tables : V) (bus : V) => read64 s (lit 0x18) (fun (fw : V) =>
+    read64 s (lit 0x20) (fun (n : V) =>
+      let free := fun (p : V) (len : W64) (k : R) => apart p (lit len) fw n (pass k);
+      let admit := free out 0x9000 (free g 0xa0 (free bar 0x4000 (reserve g out epoch tables)));
+      space a (lit 0x300000) bus fw n (pass admit)));
+  let current := fun (tables : V) =>
+    let iova := read64 s (lit 0x10) (fun (bus : V) => field g 0x48 bus (active tables bus));
+    field s 0x8 epoch (field s 0xf08 bar (field s 0xf00 z (field g 0x38 a iova)));
+  let authorized := dma (plus out (lit 0x4000)) g epoch (fun (tables : V) =>
+    eq tables z bad (current tables));
+  eq epoch z bad (room a bar g out bytes (pass authorized))
+
+def Plan_scDomainGrant_reserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g out epoch tables : V) : R :=
+  let bad := ret (lit 0x0);
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 g (lit off) (fun (v : V) => eq v want k bad);
+  let disjoint := fun (root : V) => read64 g (lit 0x30) (fun (pa : V) =>
+    field 0x68 pa (apart root (lit 0x9000) pa (lit 0x300000) (fun (ok : V) =>
+      eq ok (lit 0x1) (cold g epoch root) bad)));
+  field 0x50 out (read64 g (lit 0x58) (fun (root : V) =>
+    let full := field 0x60 (lit 0x9000) (disjoint root);
+    let link := eq (plus root (lit 0x4000)) tables full bad;
+    lt root (lit 0x100000) bad (lt (lit 0x7fff7000) root bad link)))
+
+def Plan_scDomainGrant_cold (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g epoch root : V) : R :=
+  let z := lit 0x0;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 g (lit off) (fun (v : V) => eq v want k (ret z));
+  field 0x70 epoch (field 0x78 (lit 0x1f) (field 0x80 z (field 0x88 z (ret root))))
+
+def Plan_scDomain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (a epoch bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let stage := fun (root : V) => bind a epoch bar g (plus out (lit 0x4000)) (lit 0x5000)
+    (fun (tables : V) => eq tables z bad (wipe out root tables g epoch z));
+  let fresh := fun (root : V) => read64 g (lit 0x90) (fun (last : V) =>
+    let unbound := read64 (plus a (lit 0xd000)) (lit 0x80) (fun (old : V) => eq old z (stage root) bad);
+    let free := read64 g (lit 0x98) (fun (held : V) => eq held z unbound bad);
+    lt last epoch free bad);
+  grant a epoch bar g out bytes (fun (root : V) => eq root z bad (fresh root))
+
+def Plan_scDomain_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (out root tables g epoch off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus out off) z z (lt next (lit 0x4000)
+    (wipe out root tables g epoch next) (seal out root tables g epoch))
+
+def Plan_scDomain_seal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (out root tables g epoch : V) : R :=
+  let put := fun (off : W64) (v : V) => write64 out (lit off) v;
+  let rt := bor root (lit 0x400);
+  let hold := write64 g (lit 0x90) epoch (write64 g (lit 0x98) rt (ret rt));
+  let bus := put 0x8 (plus root (lit 0x1001)) hold;
+  let context := put 0x1460 (plus root (lit 0x2001)) bus;
+  let directory := put 0x2000 (plus root (lit 0x3001)) context;
+  put 0x3008 (lit 0x1) (put 0x3000 (bor tables (lit 0x89)) directory)
+
+def Plan_scDomainWord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (off root pa pd : V) : R :=
+  let link := fun (value : W64) => ret (plus root (lit value));
+  let at := fun (slot : W64) (yes : R) => eq off (lit slot) yes;
+  let last := eq off (plus pd (lit 0x8)) (link 0x8003) (ret (lit 0x0));
+  let directory := eq off pd (link 0x7003) last;
+  let parents := at 0x4000 (link 0x5003) (at 0x5000 (link 0x6003) directory);
+  let pasid := at 0x3000 (link 0x4089) (at 0x3008 (ret (lit 0x1)) parents);
+  let context := at 0x1460 (link 0x2001) (at 0x2000 (link 0x3001) pasid);
+  let page := shr (sat off (lit 0x7000)) (lit 0x3);
+  lt off (lit 0x7000) (at 0x8 (link 0x1001) context) (leaf page pa (fun (v : V) => ret v))
+
+def Plan_scDomainCheck (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (a epoch bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let field := fun (p : V) (off : W64) (want : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v want k bad);
+  let s := plus a (lit 0xd000);
+  let check := fun (root : V) =>
+    let rt := bor root (lit 0x400);
+    let verify := read64 g (lit 0x30) (fun (pa : V) => read64 g (lit 0x48) (fun (bus : V) =>
+      scan out root pa (plus (shr bus (lit 0x12)) (lit 0x6000)) rt z));
+    let active := field s 0x0 (lit 0x1) (field s 0x80 (plus root (lit 0x4000)) verify);
+    field g 0x90 epoch (field g 0x98 rt active);
+  grant a epoch bar g out bytes (fun (root : V) => eq root z bad (check root))
+
+def Plan_scDomainCheck_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (out root pa pd rt off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pass := lt next (lit 0x9000) (scan out root pa pd rt next) (ret rt);
+  word off root pa pd (fun (want : V) => read64 (plus out off) z (fun (v : V) =>
+    eq v want pass (ret z)))
+
+# Distinct predicates track the permissible action at each phase. No
+# commute, discard or substitution of a checked action is assumed.
+def ScDomainStep (R : Type1) (A B : R -> Prop) (op : R -> R) : Prop :=
+  forall (k : R), B k -> A (op k)
+
+# From a wiped 16 KiB prefix admit just DID=1, AW=2, PGTT=2 and the
+# path from bus zero's upper half to PASID zero through context 0x23.
+# Only after root presence may we consume this epoch and hold RTADDR.
+
+def ScDomainSeal : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (out root tables g epoch : V) (A B C D E F G H : R -> Prop),
+  let address := bor root (lit 0x400);
+  let step := ScDomainStep R;
+  let did := write64 out (lit 0x3008) (lit 0x1);
+  let ss := write64 out (lit 0x3000) (bor tables (lit 0x89));
+  let dir := write64 out (lit 0x2000) (plus root (lit 0x3001));
+  let ctx := write64 out (lit 0x1460) (plus root (lit 0x2001));
+  let upper := write64 out (lit 0x8) (plus root (lit 0x1001));
+  let consume := write64 g (lit 0x90) epoch;
+  let pin := write64 g (lit 0x98) address;
+  step A B did ->
+  step B C ss ->
+  step C D dir ->
+  step D E ctx ->
+  step E F upper ->
+  step F G consume ->
+  step G H pin ->
+  H (ret address) ->
+  A (Plan_scDomain_seal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    bind grant wipe seal out root tables g epoch)
+
+theorem scDomainSeal : ScDomainSeal :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (out root tables g epoch : V) (A B C D E F G H : R -> Prop) =>
+  let address := bor root (lit 0x400);
+  let step := ScDomainStep R;
+  let did := write64 out (lit 0x3008) (lit 0x1);
+  let ss := write64 out (lit 0x3000) (bor tables (lit 0x89));
+  let dir := write64 out (lit 0x2000) (plus root (lit 0x3001));
+  let ctx := write64 out (lit 0x1460) (plus root (lit 0x2001));
+  let upper := write64 out (lit 0x8) (plus root (lit 0x1001));
+  let consume := write64 g (lit 0x90) epoch;
+  let pin := write64 g (lit 0x98) address;
+  fun (h0 : step A B did) (h1 : step B C ss)
+      (h2 : step C D dir) (h3 : step D E ctx)
+      (h4 : step E F upper) (h5 : step F G consume)
+      (h6 : step G H pin)
+      (end : H (ret address)) =>
+    let k7 := ret address;
+    let k6 := pin k7;
+    let k5 := consume k6;
+    let k4 := upper k5;
+    let k3 := ctx k4;
+    let k2 := dir k3;
+    let k1 := ss k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 (h4 k5 (h5 k6 (h6 k7 end))))))
+
+# Canonical, nonwrapping ranges of the full sizes, exact byte count,
+# page-aligned tables/arena/BAR and naturally aligned owner record.
+
+def ScDomainBounds : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (a bar g out bytes : V) (A B C D E F G H : R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let span := fun (p : V) (high : W64) (k : R) =>
+    lt p (lit 0x1000) no (lt (lit high) p no k);
+  let step := ScDomainStep R;
+  let size := fun (k : R) => eq bytes (lit 0x9000) k no;
+  let arena := span a 0x7fffffd00000;
+  let window := span bar 0x7fffffffc000;
+  let owner := span g 0x7fffffffff60;
+  let image := span out 0x7fffffff7000;
+  let pages := fun (k : R) => eq (band (bor (bor a bar) out) (lit 0xfff)) z k no;
+  let words := fun (k : R) => eq (band g (lit 0x7)) z k no;
+  step A B size ->
+  step B C arena ->
+  step C D window ->
+  step D E owner ->
+  step E F image ->
+  step F G pages ->
+  step G H words ->
+  H (split a bar g out) ->
+  A (Plan_scDomainRoom V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart split a bar g out bytes)
+
+theorem scDomainBounds : ScDomainBounds :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (a bar g out bytes : V) (A B C D E F G H : R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let span := fun (p : V) (high : W64) (k : R) =>
+    lt p (lit 0x1000) no (lt (lit high) p no k);
+  let step := ScDomainStep R;
+  let size := fun (k : R) => eq bytes (lit 0x9000) k no;
+  let arena := span a 0x7fffffd00000;
+  let window := span bar 0x7fffffffc000;
+  let owner := span g 0x7fffffffff60;
+  let image := span out 0x7fffffff7000;
+  let pages := fun (k : R) => eq (band (bor (bor a bar) out) (lit 0xfff)) z k no;
+  let words := fun (k : R) => eq (band g (lit 0x7)) z k no;
+  fun (h0 : step A B size) (h1 : step B C arena)
+      (h2 : step C D window) (h3 : step D E owner)
+      (h4 : step E F image) (h5 : step F G pages)
+      (h6 : step G H words)
+      (end : H (split a bar g out)) =>
+    let k7 := split a bar g out;
+    let k6 := words k7;
+    let k5 := pages k6;
+    let k4 := image k5;
+    let k3 := owner k4;
+    let k2 := window k3;
+    let k1 := arena k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 (h4 k5 (h5 k6 (h6 k7 end))))))
+
+# No privilege to dereference an address is needed to separate all six
+# pairs. None may omit the prefix pages or the last grant word.
+
+def ScDomainSeparate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (a bar g out : V) (A B C D E F G : R -> Prop),
+  let clear := fun (x : V) (n : W64) (y : V) (m : W64) (k : R) =>
+    apart x (lit n) y (lit m) (fun (v : V) => eq v (lit 0x1) k (ret (lit 0x0)));
+  let step := ScDomainStep R;
+  let ramBar := clear a 0x300000 bar 0x4000;
+  let grantBar := clear g 0xa0 bar 0x4000;
+  let imageBar := clear out 0x9000 bar 0x4000;
+  let imageGrant := clear out 0x9000 g 0xa0;
+  let imageRam := clear out 0x9000 a 0x300000;
+  let grantRam := clear g 0xa0 a 0x300000;
+  step A B ramBar ->
+  step B C grantBar ->
+  step C D imageBar ->
+  step D E imageGrant ->
+  step E F imageRam ->
+  step F G grantRam ->
+  G (ret (lit 0x1)) ->
+  A (Plan_scDomainRoom_apart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart split a bar g out)
+
+theorem scDomainSeparate : ScDomainSeparate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (a bar g out : V) (A B C D E F G : R -> Prop) =>
+  let clear := fun (x : V) (n : W64) (y : V) (m : W64) (k : R) =>
+    apart x (lit n) y (lit m) (fun (v : V) => eq v (lit 0x1) k (ret (lit 0x0)));
+  let step := ScDomainStep R;
+  let ramBar := clear a 0x300000 bar 0x4000;
+  let grantBar := clear g 0xa0 bar 0x4000;
+  let imageBar := clear out 0x9000 bar 0x4000;
+  let imageGrant := clear out 0x9000 g 0xa0;
+  let imageRam := clear out 0x9000 a 0x300000;
+  let grantRam := clear g 0xa0 a 0x300000;
+  fun (h0 : step A B ramBar) (h1 : step B C grantBar)
+      (h2 : step C D imageBar) (h3 : step D E imageGrant)
+      (h4 : step E F imageRam) (h5 : step F G grantRam)
+      (end : G (ret (lit 0x1))) =>
+    let k6 := ret (lit 0x1);
+    let k5 := grantRam k6;
+    let k4 := imageRam k5;
+    let k3 := imageGrant k4;
+    let k2 := imageBar k3;
+    let k1 := grantBar k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 (h4 k5 (h5 k6 end)))))
+
+# No root unless the allocator attests this epoch, all and only the
+# required rights and neither a prior RTADDR nor active or fault state.
+
+def ScDomainCold : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g epoch root : V) (A B C D E : R -> Prop),
+  let test := fun (off : W64) (x : V) (k : R) => read64 g (lit off)
+    (fun (v : V) => eq v x k (ret (lit 0x0)));
+  let step := ScDomainStep R;
+  let live := test 0x70 epoch;
+  let exclusive := test 0x78 (lit 0x1f);
+  let vacant := test 0x80 (lit 0x0);
+  let idle := test 0x88 (lit 0x0);
+  step A B live ->
+  step B C exclusive ->
+  step C D vacant ->
+  step D E idle ->
+  E (ret root) ->
+  A (Plan_scDomainGrant_cold V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart dma room space reserve cold g epoch root)
+
+theorem scDomainCold : ScDomainCold :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g epoch root : V) (A B C D E : R -> Prop) =>
+  let test := fun (off : W64) (x : V) (k : R) => read64 g (lit off)
+    (fun (v : V) => eq v x k (ret (lit 0x0)));
+  let step := ScDomainStep R;
+  let live := test 0x70 epoch;
+  let exclusive := test 0x78 (lit 0x1f);
+  let vacant := test 0x80 (lit 0x0);
+  let idle := test 0x88 (lit 0x0);
+  fun (h0 : step A B live) (h1 : step B C exclusive)
+      (h2 : step C D vacant) (h3 : step D E idle)
+      (end : E (ret root)) =>
+    let k4 := ret root;
+    let k3 := idle k4;
+    let k2 := vacant k3;
+    let k1 := exclusive k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 end)))
+
+# The next permission may depend on a value returned by a call or read.
+def ScDomainTake (V R : Type1) (A : R -> Prop) (B : V -> R -> Prop)
+    (op : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), (forall (v : V), B v (k v)) -> A (op k)
+
+# No path to reservation except through the checked CPU spans, the exact
+# scDmaGrant, matching control fields, and complete firmware exclusion.
+
+def ScDomainSource : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (a epoch bar g out bytes : V) (start extent : R -> Prop) (authorized prepared private : V -> R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let state := plus a (lit 0xd000);
+  let yes := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let pre := fun (k : R) => eq epoch z no (room a bar g out bytes (yes k));
+  let profile := fun (k : V -> R) => dma (plus out (lit 0x4000)) g epoch
+    (fun (sl : V) => eq sl z no (k sl));
+  let field := fun (p : V) (off : W64) (x : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v x k no);
+  let owner := fun (k : R) => field state 0x8 epoch (field state 0xf08 bar
+    (field state 0xf00 z (field g 0x38 a k)));
+  let stable := fun (k : R) => read64 state (lit 0x10) (fun (bus : V) => field g 0x48 bus
+    (read64 state (lit 0x18) (fun (fw : V) => read64 state (lit 0x20) (fun (n : V) =>
+      let clear := fun (p : V) (m : W64) (next : R) => apart p (lit m) fw n (yes next);
+      let safe := clear out 0x9000 (clear g 0xa0 (clear bar 0x4000 k));
+      space a (lit 0x300000) bus fw n (yes safe)))));
+  ScDomainStep R start extent pre ->
+  ScDomainTake V R extent authorized profile ->
+  (forall (sl : V), ScDomainStep R (authorized sl) (prepared sl) owner) ->
+  (forall (sl : V), ScDomainStep R (prepared sl) (private sl) stable) ->
+  (forall (sl : V), private sl (reserve g out epoch sl)) ->
+  start (Plan_scDomainGrant V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart dma room space reserve cold a epoch bar g out bytes)
+
+theorem scDomainSource : ScDomainSource :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (a epoch bar g out bytes : V) (start extent : R -> Prop) (authorized prepared private : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let state := plus a (lit 0xd000);
+  let yes := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let pre := fun (k : R) => eq epoch z no (room a bar g out bytes (yes k));
+  let profile := fun (k : V -> R) => dma (plus out (lit 0x4000)) g epoch
+    (fun (sl : V) => eq sl z no (k sl));
+  let field := fun (p : V) (off : W64) (x : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v x k no);
+  let owner := fun (k : R) => field state 0x8 epoch (field state 0xf08 bar
+    (field state 0xf00 z (field g 0x38 a k)));
+  let stable := fun (k : R) => read64 state (lit 0x10) (fun (bus : V) => field g 0x48 bus
+    (read64 state (lit 0x18) (fun (fw : V) => read64 state (lit 0x20) (fun (n : V) =>
+      let clear := fun (p : V) (m : W64) (next : R) => apart p (lit m) fw n (yes next);
+      let safe := clear out 0x9000 (clear g 0xa0 (clear bar 0x4000 k));
+      space a (lit 0x300000) bus fw n (yes safe)))));
+  fun (valid : ScDomainStep R start extent pre)
+      (allow : ScDomainTake V R extent authorized profile)
+      (same : forall (sl : V), ScDomainStep R (authorized sl) (prepared sl) owner)
+      (safe : forall (sl : V), ScDomainStep R (prepared sl) (private sl) stable)
+      (ready : forall (sl : V), private sl (reserve g out epoch sl)) =>
+    let next := fun (sl : V) => reserve g out epoch sl;
+    let act := fun (sl : V) => owner (stable (next sl));
+    valid (profile act) (allow act (fun (sl : V) =>
+      same sl (stable (next sl)) (safe sl (next sl) (ready sl))))
+
+# Only allow the exact reserved VA and full low-RAM PA interval. The
+# second-stage address is the checked page-aligned root plus four pages.
+# A disjoint five-page suffix cannot authorize an overlapping prefix.
+
+def ScDomainBacking : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g out epoch tables : V) (start mapped : R -> Prop)
+    (loaded fits linked sized reserved : V -> R -> Prop),
+  let no := ret (lit 0x0);
+  let field := fun (offset : W64) (x : V) (k : R) =>
+    read64 g (lit offset) (fun (v : V) => eq v x k no);
+  let addr := read64 g (lit 0x58);
+  let low := fun (p : V) (k : R) => lt p (lit 0x100000) no (lt (lit 0x7fff7000) p no k);
+  let sl := fun (p : V) (k : R) => eq (plus p (lit 0x4000)) tables k no;
+  let full := field 0x60 (lit 0x9000);
+  let exclusive := fun (p : V) (k : R) => read64 g (lit 0x30) (fun (ram : V) =>
+    field 0x68 ram (apart p (lit 0x9000) ram (lit 0x300000)
+      (fun (v : V) => eq v (lit 0x1) k no)));
+  let step := ScDomainStep R;
+  step start mapped (field 0x50 out) ->
+  ScDomainTake V R mapped loaded addr ->
+  (forall (p : V), step (loaded p) (fits p) (low p)) ->
+  (forall (p : V), step (fits p) (linked p) (sl p)) ->
+  (forall (p : V), step (linked p) (sized p) full) ->
+  (forall (p : V), step (sized p) (reserved p) (exclusive p)) ->
+  (forall (p : V), reserved p (cold g epoch p)) ->
+  start (Plan_scDomainGrant_reserve V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart dma room space reserve cold g out epoch tables)
+
+theorem scDomainBacking : ScDomainBacking :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (dma : V -> V -> V -> (V -> R) -> R)
+    (room space : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g out epoch tables : V) (start mapped : R -> Prop)
+    (loaded fits linked sized reserved : V -> R -> Prop) =>
+  let no := ret (lit 0x0);
+  let field := fun (offset : W64) (x : V) (k : R) =>
+    read64 g (lit offset) (fun (v : V) => eq v x k no);
+  let addr := read64 g (lit 0x58);
+  let low := fun (p : V) (k : R) => lt p (lit 0x100000) no (lt (lit 0x7fff7000) p no k);
+  let sl := fun (p : V) (k : R) => eq (plus p (lit 0x4000)) tables k no;
+  let full := field 0x60 (lit 0x9000);
+  let exclusive := fun (p : V) (k : R) => read64 g (lit 0x30) (fun (ram : V) =>
+    field 0x68 ram (apart p (lit 0x9000) ram (lit 0x300000)
+      (fun (v : V) => eq v (lit 0x1) k no)));
+  let step := ScDomainStep R;
+  fun (va : step start mapped (field 0x50 out))
+      (pa : ScDomainTake V R mapped loaded addr)
+      (range : forall (p : V), step (loaded p) (fits p) (low p))
+      (child : forall (p : V), step (fits p) (linked p) (sl p))
+      (allocation : forall (p : V), step (linked p) (sized p) full)
+      (apartPA : forall (p : V), step (sized p) (reserved p) (exclusive p))
+      (next : forall (p : V), reserved p (cold g epoch p)) =>
+    let done := cold g epoch;
+    let safe := fun (p : V) => exclusive p (done p);
+    let suffix := fun (p : V) => sl p (full (safe p));
+    let run := fun (p : V) => low p (suffix p);
+    va (addr run) (pa run (fun (p : V) => range p (suffix p) (child p (full (safe p))
+      (allocation p (safe p) (apartPA p (done p) (next p))))))
+
+# Only a strictly newer epoch, no held RTADDR and no bound SC table can
+# reach the real scBind. A zero return from either call is terminal.
+
+def ScDomainFresh : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (a epoch bar g out bytes : V) (start : R -> Prop)
+    (owned newer free virgin : V -> R -> Prop) (staged : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let step := ScDomainStep R;
+  let take := ScDomainTake V R;
+  let open := fun (k : V -> R) => grant a epoch bar g out bytes (fun (p : V) => eq p z no (k p));
+  let age := fun (k : R) => read64 g (lit 0x90) (fun (v : V) => lt v epoch k no);
+  let empty := fun (x : V) (off : W64) (k : R) => read64 x (lit off) (fun (v : V) => eq v z k no);
+  let unheld := empty g 0x98;
+  let unbound := empty (plus a (lit 0xd000)) 0x80;
+  let build := fun (k : V -> R) => bind a epoch bar g (plus out (lit 0x4000)) (lit 0x5000)
+    (fun (sl : V) => eq sl z no (k sl));
+  take start owned open ->
+  (forall (p : V), step (owned p) (newer p) age) ->
+  (forall (p : V), step (newer p) (free p) unheld) ->
+  (forall (p : V), step (free p) (virgin p) unbound) ->
+  (forall (p : V), take (virgin p) (staged p) build) ->
+  (forall (p sl : V), staged p sl (wipe out p sl g epoch z)) ->
+  start (Plan_scDomain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    bind grant wipe seal a epoch bar g out bytes)
+
+theorem scDomainFresh : ScDomainFresh :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (a epoch bar g out bytes : V) (start : R -> Prop)
+    (owned newer free virgin : V -> R -> Prop) (staged : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let step := ScDomainStep R;
+  let take := ScDomainTake V R;
+  let open := fun (k : V -> R) => grant a epoch bar g out bytes (fun (p : V) => eq p z no (k p));
+  let age := fun (k : R) => read64 g (lit 0x90) (fun (v : V) => lt v epoch k no);
+  let empty := fun (x : V) (off : W64) (k : R) => read64 x (lit off) (fun (v : V) => eq v z k no);
+  let unheld := empty g 0x98;
+  let unbound := empty (plus a (lit 0xd000)) 0x80;
+  let build := fun (k : V -> R) => bind a epoch bar g (plus out (lit 0x4000)) (lit 0x5000)
+    (fun (sl : V) => eq sl z no (k sl));
+  fun (authorize : take start owned open)
+      (fresh : forall (p : V), step (owned p) (newer p) age)
+      (noRoot : forall (p : V), step (newer p) (free p) unheld)
+      (noTable : forall (p : V), step (free p) (virgin p) unbound)
+      (map : forall (p : V), take (virgin p) (staged p) build)
+      (stage : forall (p sl : V), staged p sl (wipe out p sl g epoch z)) =>
+    let suffix := fun (p sl : V) => wipe out p sl g epoch z;
+    let create := fun (p : V) => build (suffix p);
+    let live := fun (p : V) => unheld (unbound (create p));
+    authorize (fun (p : V) => age (live p)) (fun (p : V) => fresh p (live p)
+      (noRoot p (unbound (create p)) (noTable p (create p) (map p (suffix p) (stage p)))))
+
+def ScDomainNot (A : Prop) : Prop := A -> forall (Q : Prop), Q
+
+# Loop cut: exactly one full zero word, even on the last iteration.
+# The continuation advances by one word or closes the four-page prefix.
+
+def ScDomainWipe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (out root tables g epoch off : V) (more : Prop) (before after : R -> Prop),
+  let z := lit 0x0;
+  let clear := write64 (plus out off) z z;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x4000);
+  ScDomainStep R before after clear ->
+  (forall (x y : R), (more -> after x) -> (ScDomainNot more -> after y) -> after (pending x y)) ->
+  (more -> after (wipe out root tables g epoch next)) ->
+  (ScDomainNot more -> after (seal out root tables g epoch)) ->
+  before (Plan_scDomain_wipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    bind grant wipe seal out root tables g epoch off)
+
+theorem scDomainWipe : ScDomainWipe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> R)
+    (seal : V -> V -> V -> V -> V -> R)
+    (out root tables g epoch off : V) (more : Prop) (before after : R -> Prop) =>
+  let z := lit 0x0;
+  let clear := write64 (plus out off) z z;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x4000);
+  fun (zero : ScDomainStep R before after clear)
+      (step : forall (x y : R), (more -> after x) -> (ScDomainNot more -> after y) ->
+        after (pending x y))
+      (loop : more -> after (wipe out root tables g epoch next))
+      (done : ScDomainNot more -> after (seal out root tables g epoch)) =>
+    let go := wipe out root tables g epoch next;
+    let finish := seal out root tables g epoch;
+    zero (pending go finish) (step go finish loop done)
+
+# Readback outside the two PTs can recognize only the nine positive
+# words below. All unmatched qwords, including unreachable slots, must
+# compare against zero. Inside the PTs, call the very same checked leaf
+# policy on exactly this page and arena PA.
+
+def ScDomainWords : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (off root pa pd : V) (high : Prop) (here : V -> Prop) (P : R -> Prop),
+  let miss := fun (index : V) => ScDomainNot (here index);
+  let link := fun (child : W64) => ret (plus root (lit child));
+  let zero := ret (lit 0x0);
+  let pt := leaf (shr (sat off (lit 0x7000)) (lit 0x3)) pa (fun (v : V) => ret v);
+  (forall (x y : R), (high -> P x) -> (ScDomainNot high -> P y) ->
+        P (lt off (lit 0x7000) x y)) ->
+  (forall (index : V) (x y : R), (here index -> P x) ->
+        (miss index -> P y) -> P (eq off index x y)) ->
+  (here (lit 0x8) -> P (link 0x1001)) ->
+  (here (lit 0x1460) -> P (link 0x2001)) ->
+  (here (lit 0x2000) -> P (link 0x3001)) ->
+  (here (lit 0x3000) -> P (link 0x4089)) ->
+  (here (lit 0x3008) -> P (ret (lit 0x1))) ->
+  (here (lit 0x4000) -> P (link 0x5003)) ->
+  (here (lit 0x5000) -> P (link 0x6003)) ->
+  (here pd -> P (link 0x7003)) ->
+  (here (plus pd (lit 0x8)) -> P (link 0x8003)) ->
+  (miss (lit 0x8) -> miss (lit 0x1460) -> miss (lit 0x2000) ->
+        miss (lit 0x3000) -> miss (lit 0x3008) -> miss (lit 0x4000) ->
+        miss (lit 0x5000) -> miss pd -> miss (plus pd (lit 0x8)) -> P zero) ->
+  (ScDomainNot high -> P pt) ->
+  P (Plan_scDomainWord V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    leaf off root pa pd)
+
+theorem scDomainWords : ScDomainWords :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leaf : V -> V -> (V -> R) -> R)
+    (off root pa pd : V) (high : Prop) (here : V -> Prop) (P : R -> Prop) =>
+  let miss := fun (index : V) => ScDomainNot (here index);
+  let link := fun (child : W64) => ret (plus root (lit child));
+  let zero := ret (lit 0x0);
+  let pt := leaf (shr (sat off (lit 0x7000)) (lit 0x3)) pa (fun (v : V) => ret v);
+  fun (choose : forall (x y : R), (high -> P x) -> (ScDomainNot high -> P y) ->
+        P (lt off (lit 0x7000) x y))
+      (split : forall (index : V) (x y : R), (here index -> P x) ->
+        (miss index -> P y) -> P (eq off index x y))
+      (upper : here (lit 0x8) -> P (link 0x1001))
+      (ctx : here (lit 0x1460) -> P (link 0x2001))
+      (dir : here (lit 0x2000) -> P (link 0x3001))
+      (pasid : here (lit 0x3000) -> P (link 0x4089))
+      (did : here (lit 0x3008) -> P (ret (lit 0x1)))
+      (pml : here (lit 0x4000) -> P (link 0x5003))
+      (pdpt : here (lit 0x5000) -> P (link 0x6003))
+      (first : here pd -> P (link 0x7003))
+      (second : here (plus pd (lit 0x8)) -> P (link 0x8003))
+      (deny : miss (lit 0x8) -> miss (lit 0x1460) -> miss (lit 0x2000) ->
+        miss (lit 0x3000) -> miss (lit 0x3008) -> miss (lit 0x4000) ->
+        miss (lit 0x5000) -> miss pd -> miss (plus pd (lit 0x8)) -> P zero)
+      (data : ScDomainNot high -> P pt) =>
+    let q9 := zero;
+    let q8 := eq off (plus pd (lit 0x8)) (link 0x8003) q9;
+    let q7 := eq off pd (link 0x7003) q8;
+    let q6 := eq off (lit 0x5000) (link 0x6003) q7;
+    let q5 := eq off (lit 0x4000) (link 0x5003) q6;
+    let q4 := eq off (lit 0x3008) (ret (lit 0x1)) q5;
+    let q3 := eq off (lit 0x3000) (link 0x4089) q4;
+    let q2 := eq off (lit 0x2000) (link 0x3001) q3;
+    let q1 := eq off (lit 0x1460) (link 0x2001) q2;
+    let q0 := eq off (lit 0x8) (link 0x1001) q1;
+    choose q0 pt (fun (h : high) =>
+      split (lit 0x8) (link 0x1001) q1 upper (fun (m0 : miss (lit 0x8)) =>
+      split (lit 0x1460) (link 0x2001) q2 ctx (fun (m1 : miss (lit 0x1460)) =>
+      split (lit 0x2000) (link 0x3001) q3 dir (fun (m2 : miss (lit 0x2000)) =>
+      split (lit 0x3000) (link 0x4089) q4 pasid (fun (m3 : miss (lit 0x3000)) =>
+      split (lit 0x3008) (ret (lit 0x1)) q5 did (fun (m4 : miss (lit 0x3008)) =>
+      split (lit 0x4000) (link 0x5003) q6 pml (fun (m5 : miss (lit 0x4000)) =>
+      split (lit 0x5000) (link 0x6003) q7 pdpt (fun (m6 : miss (lit 0x5000)) =>
+      split pd (link 0x7003) q8 first (fun (m7 : miss pd) =>
+      split (plus pd (lit 0x8)) (link 0x8003) q9 second (fun (m8 : miss (plus pd (lit 0x8))) =>
+        deny m0 m1 m2 m3 m4 m5 m6 m7 m8)))))))))) data
+
+# A readback starts at word zero only under the exact owner, epoch,
+# reserved root, initial phase, bound PML4 and grant address geometry.
+
+def ScDomainTicket : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (a epoch bar g out bytes : V) (start : R -> Prop)
+    (valid fresh held first bound : V -> R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let step := ScDomainStep R;
+  let open := fun (k : V -> R) => grant a epoch bar g out bytes (fun (p : V) => eq p z bad (k p));
+  let test := fun (x : V) (n : W64) (want : V) (k : R) => read64 x (lit n)
+    (fun (v : V) => eq v want k bad);
+  let rt := fun (p : V) => bor p (lit 0x400);
+  let state := plus a (lit 0xd000);
+  let same := test g 0x90 epoch;
+  let root := fun (p : V) => test g 0x98 (rt p);
+  let active := test state 0x0 (lit 0x1);
+  let pml := fun (p : V) => test state 0x80 (plus p (lit 0x4000));
+  let verify := fun (p : V) => read64 g (lit 0x30) (fun (arena : V) =>
+    read64 g (lit 0x48) (fun (iova : V) =>
+      let pd := plus (shr iova (lit 0x12)) (lit 0x6000);
+      scan out p arena pd (rt p) z));
+  ScDomainTake V R start valid open ->
+  (forall (p : V), step (valid p) (fresh p) same) ->
+  (forall (p : V), step (fresh p) (held p) (root p)) ->
+  (forall (p : V), step (held p) (first p) active) ->
+  (forall (p : V), step (first p) (bound p) (pml p)) ->
+  (forall (p : V), bound p (verify p)) ->
+  start (Plan_scDomainCheck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant word scan a epoch bar g out bytes)
+
+theorem scDomainTicket : ScDomainTicket :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (a epoch bar g out bytes : V) (start : R -> Prop)
+    (valid fresh held first bound : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let step := ScDomainStep R;
+  let open := fun (k : V -> R) => grant a epoch bar g out bytes (fun (p : V) => eq p z bad (k p));
+  let test := fun (x : V) (n : W64) (want : V) (k : R) => read64 x (lit n)
+    (fun (v : V) => eq v want k bad);
+  let rt := fun (p : V) => bor p (lit 0x400);
+  let state := plus a (lit 0xd000);
+  let same := test g 0x90 epoch;
+  let root := fun (p : V) => test g 0x98 (rt p);
+  let active := test state 0x0 (lit 0x1);
+  let pml := fun (p : V) => test state 0x80 (plus p (lit 0x4000));
+  let verify := fun (p : V) => read64 g (lit 0x30) (fun (arena : V) =>
+    read64 g (lit 0x48) (fun (iova : V) =>
+      let pd := plus (shr iova (lit 0x12)) (lit 0x6000);
+      scan out p arena pd (rt p) z));
+  fun (auth : ScDomainTake V R start valid open)
+      (lease : forall (p : V), step (valid p) (fresh p) same)
+      (pin : forall (p : V), step (fresh p) (held p) (root p))
+      (phase : forall (p : V), step (held p) (first p) active)
+      (table : forall (p : V), step (first p) (bound p) (pml p))
+      (begin : forall (p : V), bound p (verify p)) =>
+    let ok := fun (p : V) => pml p (verify p);
+    let current := fun (p : V) => root p (active (ok p));
+    auth (fun (p : V) => same (current p)) (fun (p : V) => lease p (current p)
+      (pin p (active (ok p)) (phase p (ok p) (table p (verify p) (begin p)))))
+
+# Every scan step needs matching observed and expected values for this
+# slot before either continuation is possible. With a mismatch the sole
+# permitted effect is refusal. Only the terminal branch returns RTADDR.
+
+def ScDomainScan : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (out root pa pd rt off : V) (more : Prop)
+    (expected observed : V -> Prop) (same : V -> V -> Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let at := read64 (plus out off) z;
+  let lookup := word off root pa pd;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x9000);
+  let go := scan out root pa pd rt next;
+  (forall (k : V -> R), (forall (x : V), expected x -> P (k x)) -> P (lookup k)) ->
+  (forall (k : V -> R), (forall (v : V), observed v -> P (k v)) -> P (at k)) ->
+  (forall (v x : V) (t f : R), (same v x -> P t) -> P f -> P (eq v x t f)) ->
+  (forall (t f : R), (more -> P t) -> (ScDomainNot more -> P f) -> P (pending t f)) ->
+  P (ret z) ->
+  (forall (v x : V), observed v -> expected x -> same v x -> more -> P go) ->
+  (forall (v x : V), observed v -> expected x -> same v x -> ScDomainNot more -> P (ret rt)) ->
+  P (Plan_scDomainCheck_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant word scan out root pa pd rt off)
+
+theorem scDomainScan : ScDomainScan :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (out root pa pd rt off : V) (more : Prop)
+    (expected observed : V -> Prop) (same : V -> V -> Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let at := read64 (plus out off) z;
+  let lookup := word off root pa pd;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x9000);
+  let go := scan out root pa pd rt next;
+  fun (policy : forall (k : V -> R), (forall (x : V), expected x -> P (k x)) -> P (lookup k))
+      (load : forall (k : V -> R), (forall (v : V), observed v -> P (k v)) -> P (at k))
+      (check : forall (v x : V) (t f : R), (same v x -> P t) -> P f -> P (eq v x t f))
+      (step : forall (t f : R), (more -> P t) -> (ScDomainNot more -> P f) -> P (pending t f))
+      (deny : P (ret z))
+      (loop : forall (v x : V), observed v -> expected x -> same v x -> more -> P go)
+      (done : forall (v x : V), observed v -> expected x -> same v x -> ScDomainNot more -> P (ret rt)) =>
+    let accept := pending go (ret rt);
+    let test := fun (x v : V) => eq v x accept (ret z);
+    policy (fun (x : V) => at (test x)) (fun (x : V) (want : expected x) =>
+      load (test x) (fun (v : V) (actual : observed v) =>
+        check v x accept (ret z) (fun (ok : same v x) => step go (ret rt)
+          (loop v x actual want ok) (done v x actual want ok)) deny))

@@ -112,6 +112,16 @@ even on the first `scService` call. Keep this entire control page private.
 Installing the staged tables, invalidating stale translations and confirming
 device isolation are caller duties before the first batch.
 
+### Scalable translation, not bus mastering
+
+[WlanDomain](../scripts/xps/WlanDomain.md) builds a private nine-page
+scalable image restricted to SC. [WlanUnit](../scripts/xps/WlanUnit.md)
+checks the cold unit, table release, queue setup, invalidation and status
+before accepting translation enable. This profile requires every other
+requester on dmar2, including the XG10, to be quiescent. Nothing in this
+path changes PCI Command or confers permission to start radio DMA.
+The tests model register responses and coherent completion in private RAM.
+
 ## Calling `scService`
 
 | Steps | Source argument | Expected event |
@@ -131,10 +141,10 @@ writes. The ROM start bit must be clear before launch, not afterward.
 
 ## What is checked
 
-The [normal build](../scripts/xps/platform_io.py) checks 204 flows, 201 cuts
-and 200 laws in 65 units and verifies the linked instructions. Both guest
+The [normal build](../scripts/xps/platform_io.py) checks 229 flows, 215 cuts
+and 222 laws in 67 units and verifies the linked instructions. Both guest
 callers require the exact checked code again in their final ELF. The tests
-challenge 65 repinned flows, 230 paired source/plan changes and 24
+challenge 67 repinned flows, 257 paired source/plan changes and 27
 linked-byte changes. The expected named check must fail, not just a hash.
 
 The [power tests](../scripts/xps/WlanWake.inc) exercise the last allowed

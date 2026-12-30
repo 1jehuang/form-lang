@@ -15,6 +15,12 @@ additional laws constrain CPU access sequences, not the physical effect of
 an invalidation. The [vectors](../scripts/xps/VtdPort.inc) use private RAM.
 A linked-byte control changes the drain-writes bit of an IOTLB command.
 
+For the separate scalable SC profile see [WlanDomain](../scripts/xps/WlanDomain.md)
+and [WlanUnit](../scripts/xps/WlanUnit.md). They require **all of dmar2**,
+including storage, quiescent and handed off. Never install a per-device root
+while another requester needs that unit. No ownership transfer is attempted
+by the guest checks.
+
 ## Accepted inputs
 
 The reference is Intel *Virtualization Technology for Directed I/O*

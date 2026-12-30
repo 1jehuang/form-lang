@@ -1,0 +1,241 @@
+import WlanDomainPlan
+system implements XpsIo
+# Intel VT-d rev 4.1, sections 3.4.3, 3.10, 9.2, 9.4-6, 11.4.5.
+# SC only. Build in UNPUBLISHED RAM. Never read a BAR or a unit.
+# g is the exclusive allocator's private 20-word reservation, not device
+# data. See WlanDomain.md for physical backing, isolation and lifetime.
+
+# Bound and separate all CPU spans before any load. In particular, the
+# four leading hierarchy pages and the two mutable words count too.
+proc scDomainRoom a bar g out bytes
+local v
+if bytes != 0x9000 goto bad
+if a < 4096 goto bad
+if 0x7fffffd00000 < a goto bad
+if bar < 4096 goto bad
+if 0x7fffffffc000 < bar goto bad
+if g < 4096 goto bad
+if 0x7fffffffff60 < g goto bad
+if out < 4096 goto bad
+if 0x7fffffff7000 < out goto bad
+v = a | bar
+v = v | out
+v = v & 4095
+if v != 0 goto bad
+v = g & 7
+if v != 0 goto bad
+# cut apart a bar g out
+apart:
+v = call scDmaApart a 0x300000 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart g 160 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart out 0x9000 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart out 0x9000 g 160
+if v != 1 goto bad
+v = call scDmaApart out 0x9000 a 0x300000
+if v != 1 goto bad
+v = call scDmaApart g 160 a 0x300000
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Reuse scDmaGrant on exactly the trailing five pages. Match the full
+# RID, owner, IOMMU snapshot, SC arena, prepared IOVA and fixed window.
+proc scDomainGrant a epoch bar g out bytes
+local v sl tables s dma fw n root pa
+if epoch == 0 goto bad
+v = call scDomainRoom a bar g out bytes
+if v != 1 goto bad
+sl = out + 0x4000
+tables = call scDmaGrant sl g epoch
+if tables == 0 goto bad
+s = a + 0xd000
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s 0xf08
+if v != bar goto bad
+v = load64 s 0xf00
+if v != 0 goto bad
+v = load64 g 56
+if v != a goto bad
+dma = load64 s 16
+v = load64 g 72
+if v != dma goto bad
+fw = load64 s 24
+n = load64 s 32
+v = call scSpace a 0x300000 dma fw n
+if v != 1 goto bad
+v = call scDmaApart out 0x9000 fw n
+if v != 1 goto bad
+v = call scDmaApart g 160 fw n
+if v != 1 goto bad
+v = call scDmaApart bar 0x4000 fw n
+if v != 1 goto bad
+# cut reserve g out epoch tables
+reserve:
+v = load64 g 80
+if v != out goto bad
+root = load64 g 88
+if root < 0x100000 goto bad
+if 0x7fff7000 < root goto bad
+v = root + 0x4000
+if v != tables goto bad
+v = load64 g 96
+if v != 0x9000 goto bad
+pa = load64 g 48
+v = load64 g 104
+if v != pa goto bad
+v = call scDmaApart root 0x9000 pa 0x300000
+if v != 1 goto bad
+# cut cold g epoch root
+cold:
+v = load64 g 112
+if v != epoch goto bad
+v = load64 g 120
+if v != 31 goto bad
+v = load64 g 128
+if v != 0 goto bad
+v = load64 g 136
+if v != 0 goto bad
+return root
+bad:
+return 0
+end
+
+# Public, in place of scBind after scWake. No write on refusal. Both
+# successful staging and later failure quarantine the reservation. The
+# mutable allocator words are a high-water mark and a held root, not a
+# claim that hardware has installed this domain. No release operation.
+proc scDomain a epoch bar g out bytes
+local root v sl tables off ptr rt s
+root = call scDomainGrant a epoch bar g out bytes
+if root == 0 goto bad
+v = load64 g 144
+if epoch <= v goto bad
+v = load64 g 152
+if v != 0 goto bad
+s = a + 0xd000
+v = load64 s 128
+if v != 0 goto bad
+sl = out + 0x4000
+tables = call scBind a epoch bar g sl 0x5000
+if tables == 0 goto bad
+off = 0
+# cut wipe out root tables g epoch off
+wipe:
+ptr = out + off
+store64 ptr 0
+off = off + 8
+if off < 0x4000 goto wipe
+# cut seal out root tables g epoch
+seal:
+# Untagged DMA uses RID_PASID=0. DID=1, PGTT=010 (second stage only),
+# AW=010, P=1. No A/D, PWSNP, PASIDE, DTE, PRE, FPD or pass-through.
+store64 out 1 0x3008
+v = tables | 0x89
+store64 out v 0x3000
+v = root + 0x3001
+store64 out v 0x2000
+# Bus zero, upper half: DevFn 0xa3 uses slot 0x23 * 32. PDTS=0.
+v = root + 0x2001
+store64 out v 0x1460
+v = root + 0x1001
+store64 out v 8
+rt = root | 0x400
+store64 g epoch 144
+store64 g rt 152
+return rt
+bad:
+return 0
+end
+
+# Internal readback oracle: no pointer is ever chased. pd is the byte
+# offset of the first PDE within the complete allocation. scDmaLeaf is
+# the checked device permission policy, including all holes and padding.
+proc scDomainWord off root pa pd
+local page v
+if off < 0x7000 goto upper
+page = off - 0x7000
+page = page >> 3
+v = call scDmaLeaf page pa
+return v
+upper:
+if off == 8 goto bus
+if off == 0x1460 goto context
+if off == 0x2000 goto directory
+if off == 0x3000 goto pasid
+if off == 0x3008 goto domain
+if off == 0x4000 goto pml
+if off == 0x5000 goto pdpt
+if off == pd goto first
+v = pd + 8
+if off == v goto second
+return 0
+bus:
+v = root + 0x1001
+return v
+context:
+v = root + 0x2001
+return v
+directory:
+v = root + 0x3001
+return v
+pasid:
+v = root + 0x4089
+return v
+domain:
+return 1
+pml:
+v = root + 0x5003
+return v
+pdpt:
+v = root + 0x6003
+return v
+first:
+v = root + 0x7003
+return v
+second:
+v = root + 0x8003
+return v
+end
+
+# Public pre-service reattestation of the same stable reservation, also
+# across publication and TE with immutable, non-A/D tables and the device
+# still quiesced. Return RTADDR only if EVERY qword, even unreachable, is exact.
+# Does not perform synchronization, enable hardware or certify ownership.
+proc scDomainCheck a epoch bar g out bytes
+local root rt s v want pa pd off ptr
+root = call scDomainGrant a epoch bar g out bytes
+if root == 0 goto bad
+v = load64 g 144
+if v != epoch goto bad
+rt = root | 0x400
+v = load64 g 152
+if v != rt goto bad
+s = a + 0xd000
+v = load64 s
+if v != 1 goto bad
+want = root + 0x4000
+v = load64 s 128
+if v != want goto bad
+pa = load64 g 48
+pd = load64 g 72
+pd = pd >> 18
+pd = pd + 0x6000
+off = 0
+# cut scan out root pa pd rt off
+scan:
+want = call scDomainWord off root pa pd
+ptr = out + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 0x9000 goto scan
+return rt
+bad:
+return 0
+end

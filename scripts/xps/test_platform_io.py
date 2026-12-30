@@ -80,6 +80,8 @@ BAD = {
     'VtdPort': ('store32 bar 0x90030000 0xfc', 'store32 bar 0x90010000 0xfc', 'vpAfter'),
     'PadPort': ('store32 bar cmd 0x10', 'store64 bar cmd 0x10', 'ppEmit_send'),
     'PadLink': ('if v != 2 goto bad', 'if v != 0 goto bad', 'plStep_poll'),
+    'WlanDomain': ('v = tables | 0x89', 'v = tables | 0x109', 'scDomain_seal'),
+    'WlanUnit': ('store32 m 0x84000000 0x18', 'store32 m 0x44000000 0x18', 'scUnitIssue'),
 }
 
 
@@ -787,6 +789,76 @@ class Devices(unittest.TestCase):
             ('WlanSense', 'scSenseIssue',
              ('v = call scPort a epoch step 31 bar 0x4000', 'v = call scPort a epoch step 15 bar 0x4000'),
              ('let issue := fun (result : V) => port a epoch step (lit 0x1f)', 'let issue := fun (result : V) => port a epoch step (lit 0xf)')),
+            ('WlanDomain', 'scDomainBounds',
+             ('if 0x7fffffffff60 < g', 'if 0x7fffffffffb0 < g'),
+             ('bound g 0x7fffffffff60', 'bound g 0x7fffffffffb0')),
+            ('WlanDomain', 'scDomainSeparate',
+             ('scDmaApart out 0x9000 g 160', 'scDmaApart out 0x9000 g 80'),
+             ('check out 0x9000 g 0xa0', 'check out 0x9000 g 0x50')),
+            ('WlanDomain', 'scDomainSource',
+             ('scDmaApart g 160 fw n', 'scDmaApart g 80 fw n'),
+             ('free g 0xa0 (free bar', 'free g 0x50 (free bar')),
+            ('WlanDomain', 'scDomainBacking',
+             ('scDmaApart root 0x9000 pa', 'scDmaApart tables 0x9000 pa'),
+             ('apart root (lit 0x9000) pa', 'apart tables (lit 0x9000) pa')),
+            ('WlanDomain', 'scDomainCold',
+             ('if v != 31 goto bad', 'if v != 15 goto bad'),
+             ('field 0x78 (lit 0x1f)', 'field 0x78 (lit 0xf)')),
+            ('WlanDomain', 'scDomainCold',
+             ('v = load64 g 128', 'v = load64 g 136'),
+             ('field 0x80 z (field 0x88', 'field 0x88 z (field 0x88')),
+            ('WlanDomain', 'scDomainFresh',
+             ('if epoch <= v goto bad', 'if epoch < v goto bad'),
+             ('lt last epoch free bad', 'lt epoch last bad free')),
+            ('WlanDomain', 'scDomainFresh',
+             ('v = load64 g 152\nif v != 0', 'v = load64 g 152\nif v == 0'),
+             ('eq held z unbound bad', 'eq held z bad unbound')),
+            ('WlanDomain', 'scDomainWipe',
+             ('if off < 0x4000 goto wipe', 'if off < 0x3000 goto wipe'),
+             ('z z (lt next (lit 0x4000)', 'z z (lt next (lit 0x3000)')),
+            ('WlanDomain', 'scDomainSeal', BAD['WlanDomain'][:2],
+             ('put 0x3000 (bor tables (lit 0x89)', 'put 0x3000 (bor tables (lit 0x109)')),
+            ('WlanDomain', 'scDomainSeal',
+             ('store64 out v 0x1460', 'store64 out v 0x1440'),
+             ('put 0x1460 (plus root', 'put 0x1440 (plus root')),
+            ('WlanDomain', 'scDomainSeal',
+             ('store64 out v 8', 'store64 out v 0'),
+             ('put 0x8 (plus root', 'put 0x0 (plus root')),
+            ('WlanDomain', 'scDomainWords',
+             ('page = page >> 3', 'page = page >> 2'),
+             ('let page := shr (sat off (lit 0x7000)) (lit 0x3)',
+              'let page := shr (sat off (lit 0x7000)) (lit 0x2)')),
+            ('WlanDomain', 'scDomainTicket',
+             ('pd = pd >> 18', 'pd = pd >> 17'),
+             ('plus (shr bus (lit 0x12))', 'plus (shr bus (lit 0x11))')),
+            ('WlanDomain', 'scDomainScan',
+             ('if off < 0x9000 goto scan', 'if off < 0x8000 goto scan'),
+             ('let pass := lt next (lit 0x9000)', 'let pass := lt next (lit 0x8000)')),
+            ('WlanDomain', 'scDomainScan',
+             ('if v != want goto bad\noff', 'if v == want goto bad\noff'),
+             ('eq v want pass (ret z)', 'eq v want (ret z) pass')),
+            ('WlanUnit', 'scUnitBatch', ('call scUnitPut p 0x37 0', 'call scUnitPut p 0x17 0'),
+             ('(lit 0x37) z drain', '(lit 0x17) z drain')),
+            ('WlanUnit', 'scUnitWindow', ('if v != 0x402 goto bad', 'if v != 0x406 goto bad'),
+             ('let permit := field 0xa0 (lit 0x402)', 'let permit := field 0xa0 (lit 0x406)')),
+            ('WlanUnit', 'scUnitAuthority', ('if flags != 0x3ff goto bad', 'if flags != 0x1ff goto bad'),
+             ('(eq flags (lit 0x3ff) yes no);', '(eq flags (lit 0x1ff) yes no);')),
+            ('WlanUnit', 'scUnitQuiet', ('v = load32 m 0x34', 'v = load32 m 0x30'),
+             ('dword 0x34 0x0', 'dword 0x30 0x0')),
+            ('WlanUnit', 'scUnitCompletion', ('if status != tag goto bad', 'if status == tag goto bad'),
+             ('eq status tag (eq head tail (ret (lit 0x82)) no) no', 'eq status tag no (eq head tail (ret (lit 0x82)) no)')),
+            ('WlanUnit', 'scUnitSequence', BAD['WlanUnit'][:2],
+             ('eq st rtps (command 0x84000000 0x9)', 'eq st rtps (command 0x44000000 0x9)')),
+            ('WlanUnit', 'scUnitExtent', ('scDmaApart qpa 0x2000 root 0x9000', 'scDmaApart qpa 0x2000 root 0x8000'),
+             ('avoid 0x58 0x9000', 'avoid 0x58 0x8000')),
+            ('WlanUnit', 'scUnitDispatch', ('iqa = qpa | 0x800', 'iqa = qpa | 0x0'),
+             ('(u c m phase q qpa tag : V) : R :=\n  let z := lit 0x0;\n  let one := lit 0x1;\n  let no := ret z;\n  let iqa := bor qpa (lit 0x800);', '(u c m phase q qpa tag : V) : R :=\n  let z := lit 0x0;\n  let one := lit 0x1;\n  let no := ret z;\n  let iqa := bor qpa (lit 0x0);')),
+            ('WlanUnit', 'scUnitAdmission', ('store64 u 11 128', 'store64 u 10 128'),
+             ('let fault := eq phase z no (write64 u (lit 0x80) (lit 0xb) no)', 'let fault := eq phase z no (write64 u (lit 0x80) (lit 0xa) no)')),
+            ('WlanUnit', 'scUnitReadback', ('v = call scUnitExpect v phase 5 rt', 'v = call scUnitExpect v phase 6 rt'),
+             ('checked 0x20 0x5 rt', 'checked 0x20 0x6 rt')),
+            ('WlanUnit', 'scUnitRoute', ('base = call dmSelect p len 0xa3', 'base = call dmSelect p len 0xa2'),
+             ('routeBase p len (lit 0xa3) selected', 'routeBase p len (lit 0xa2) selected')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -970,6 +1042,24 @@ class Devices(unittest.TestCase):
         code = bytes.fromhex('48 39 c8 72 21 48 8b 45 e0 48 c7 c1 1f 1f 03 00 48 39 c8')
         self.assertEqual(self.text.count(code), 1)
         self._reject_byte(self.text.index(code) + 13, 5963)
+
+    def test_linked_sc_domain_pasid(self):
+        # scDomain: PASID 0 second-stage translation must be present.
+        code = bytes.fromhex('48 c7 c1 89 00 00 00 48 09 c8 48 89 45 c0')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 3, 6851)
+
+    def test_linked_sc_domain_context(self):
+        # scDomain: upper context slot for 00:14.3, not a nearby function.
+        code = bytes.fromhex('48 89 88 60 14 00 00 48 8b 45 c8')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 3, 6856)
+
+    def test_linked_sc_unit_enable(self):
+        # Inject one-shot SIRTP into the TE command, retaining QIE.
+        code = bytes.fromhex('48 b9 00 00 00 84 00 00 00 00 89 48 18 48 c7 c0 09 00 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 5, 7271)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'
