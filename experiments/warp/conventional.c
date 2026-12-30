@@ -82,11 +82,11 @@ uint decode(uint n, uint m, const uint *ids, const uint *tags, const uint *dir,
 // Strong CPU control: private, contiguous byte pages, one role dispatch per
 // actor, SIMD across map bytes and dynamic balancing of long counter chains.
 void native(uint n, uint *restrict tags, uchar *restrict pages,
-            const ushort *restrict table) {
+            const ushort *restrict table, uint quantum) {
     #pragma omp parallel for schedule(dynamic,128)
     for (uint i = 0; i < n; ++i) {
         uint t = tags[i], s = STATE(t), pc = PC(t), fuel = FUEL(t), len = LENGTH(t);
-        uint take = grant(len-pc,fuel);
+        uint take = grant(grant(len-pc,fuel),quantum);
         if (!take) continue;
         uchar *restrict p = pages+256*i+pc;
         if (s == 10) {

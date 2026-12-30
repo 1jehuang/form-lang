@@ -104,6 +104,13 @@ def regression(e, source):
     page[:] = 0xFF
     page[np.arange(len(page)), reg[:, 1]] = np.arange(len(page)) % 256
     exercise((reg, page))
+    # Both replies and the carried digit for every palette pair at every
+    # possible pre-state. A single-step packet would not test composition.
+    reg, page = sample("counter", 10 * 256)
+    digit, byte = np.divmod(np.arange(len(reg)), 256)
+    reg[:, 0], reg[:, 2] = digit, 2
+    page[:, 0], page[:, 1] = ALPHABET[byte & 15], ALPHABET[byte >> 4]
+    exercise((reg, page), modes=np.full(len(reg), 3))
     reg, page = sample("masks", 65536)
     reg[:, 0] = 10 + np.arange(65536) % 4
     exercise((reg, page), modes=np.where(np.arange(65536) == 65535, 0, 2))

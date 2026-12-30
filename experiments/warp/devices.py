@@ -17,7 +17,7 @@ ABI = {
     "reset_bins": "p",
     "classify": "ippp",
     "reorder": "ippp",
-    "native": "ippp",
+    "native": "ipppi",
     "sweep": "iipppppii",
     "serve": "iipppppiipi",
     "freeze": "ipppppppi",

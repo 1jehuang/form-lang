@@ -45,7 +45,7 @@ KERNEL mailbox(uint actors, uint depth, G uint *states, G uint *pages,
 #include <immintrin.h>
 #define LUT(...) _mm256_broadcastsi128_si256(_mm_setr_epi8(__VA_ARGS__))
 FN __m256i command32(__m256i *s, __m256i op) {
-    // wrap[keep[op] & state + bias[op]] with the offset chosen so that
+    // wrap[(keep[op] & state) + bias[op]] with the offset chosen so that
     // decrement never goes negative. Only newline and 'x' are non-digit replies.
     __m256i keep = LUT(0,0,0,0,0,0,0,0,0,0,-1,-1,0,-1,-1,-1);
     __m256i bias = LUT(1,2,3,4,5,6,7,8,9,10,2,0,1,1,1,1);

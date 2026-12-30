@@ -118,9 +118,9 @@ class Hot:
             "interleaved", self.n, (self.n, self.tags, self.pages, self.e.table)
         )
 
-    def native(self):
+    def native(self, quantum=256):
         return self.e.prepare(
-            "native", self.n, (self.n, self.tags, self.pages, self.e.table)
+            "native", self.n, (self.n, self.tags, self.pages, self.e.table, quantum)
         )
 
 
@@ -384,9 +384,15 @@ class Frames:
         e, n = self.e, self.n
         self.zstd = int(name == "zstd")
         self.dir, self.pages = e.alloc(8 * ((n + 255) // 256)), e.alloc(n * 256)
-        self.encode = e.prepare(
-            "encode", n, (n, hot.pages, self.dir, self.pages, self.zstd)
-        )
+        encode = e.prepare("encode", n, (n, hot.pages, self.dir, self.pages, self.zstd))
+
+        def checked():
+            size = encode()
+            if not 0 < size <= n * 256:
+                raise ValueError("codec refused frame")
+            return size
+
+        self.encode = checked
 
     def compact(self):
         size = self.e.result
