@@ -2,7 +2,13 @@
 
 Can a GPU service many independent, bounded Form actors more cheaply in time or space than a warm CPU runtime? This experiment measures the **same byte transitions** on both. It does not boot an OS on a GPU, accept guest code, or establish a hostile-tenant boundary.
 
-## First result: keep the work on device or use the CPU
+## Resident results: the CPU control matters
+
+With 65,536 actors and 16 messages each, the Arc B390 processed **52.3 million messages/s** in a single launch per batch. That beat the CPU version of the same ticket scheduler (23.6 million/s), but lost to an AVX2 implementation (179.2 million/s). These are verified, packed, 256-command messages with replies, not general-purpose sandboxes. The GPU did better on some suspend-to-reply workloads. The storage benefit came from the representation on **either** engine, not from the hardware.
+
+See [resident scheduling and results](RESIDENT.md) for end-to-end timings, selective wake, LZ4 and Zstandard controls, [paired raw reports](resident-arc.jsonl) for every sample and [rental comparison](HOSTED.md) for break-even prices. No NVIDIA execution or cloud cost win is claimed. The earlier pilot below used different controls and a simpler storage format.
+
+## First pilot: keep the work on device or use the CPU
 
 On this laptop, the GPU beat the best measured one-dispatch CPU control in **both** runs for only one of twelve cases: 65,536 already grouped, resident actors. It lost **every** one-dispatch comparison when we uploaded and downloaded all state. No sorting or layout conversion is charged in either GPU path. Do not extrapolate to an AWS instance.
 
