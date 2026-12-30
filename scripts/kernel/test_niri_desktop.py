@@ -3,6 +3,7 @@ import argparse
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import secrets
 import select
 import signal
@@ -81,6 +82,126 @@ class LiveDesktop(unittest.TestCase):
             (dedicated / 'other').touch(mode=0o600)
             with self.assertRaises(argparse.ArgumentTypeError):
                 live.volume_dir(dedicated)
+
+    def test_cold_checkpoint(self):
+        """No GUI, host Git environment, user data or network grant."""
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            self._checkpoint(Path(tmp).resolve())
+
+    def _checkpoint(self, work):
+        store = work / 'store'
+        store.mkdir(mode=0o700)
+        save = work / 'save'
+        save.write_text(live.SAVE)
+        save.chmod(0o700)
+        args = [live.boot.KERNEL, '--kvm', '--report', '--cpus', '1', '--memory', '1024',
+                '--ticks', '4500', '--wall-ms', '45000', '--output-bytes', '65536',
+                '--file', '/usr/bin/save', save, '--file', '/usr/bin/form',
+                Path(__file__).resolve().parents[2] / 'form']
+        for name in ('bin/bash', 'bin/git', 'bin/sync', 'bin/cat',
+                     'share/git-core/templates/description', 'share/git-core/templates/info/exclude'):
+            path = Path('/usr') / name
+            public = path.resolve(strict=True)
+            st = public.stat()
+            self.assertTrue(public.is_relative_to('/usr') and public.is_file() and st.st_uid == 0
+                            and st.st_mode & 4 and not st.st_mode & 0o6022, path)
+            args.extend(('--elf' if name.startswith('bin/') else '--file', path, public))
+        git = '\n'.join(s for s in live.TERMINAL.splitlines() if s.startswith('export GIT_'))
+        self.assertIn('export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=\n', git)
+
+        def boot(commands, status, volume=store):
+            script = f'set -eu\n{git}\nexport GIT_OPTIONAL_LOCKS=0 GIT_PAGER=\ncd /persist\n{commands}'
+            reply = subprocess.run([*args, '--volume', live.volume_dir(volume), '--', '/usr/bin/bash',
+                                    '--noprofile', '--norc', '-c', script], cwd=work, env=live.boot.ENV,
+                                   input=b'', capture_output=True, timeout=55)
+            self.assertEqual(reply.returncode, status, (reply.stdout, reply.stderr))
+            if status == 126:
+                self.assertEqual(reply.stdout, b'')
+                self.assertEqual(reply.stderr.strip(), b'form-kernel: invalid supervisor or archive')
+                return
+            self.assertEqual(reply.stderr, b'')
+            trailer = f'\nForm Kernel: exit {status:#x} \n'.encode()
+            self.assertTrue(reply.stdout.startswith(live.boot.BANNER) and reply.stdout.endswith(trailer))
+            return reply.stdout[len(live.boot.BANNER):-len(trailer)].decode('ascii')
+
+        def stage(path, data):
+            with path.open('xb') as f:
+                os.fchmod(f.fileno(), 0o600)
+                f.write(data)
+
+        tag = secrets.token_hex(12)
+        start = f'# desk {tag}\nregisters left right total\ntotal = left + right\n'
+        law = '\ntheorem checkpoint : out2 = in0 + in1'
+        base = start + law + ' by affine\n'
+        edit = start + 'total = total + left\n' + law + ' + in0 by affine\n'
+        broken = edit.replace('total + left', 'total + right')
+        checked = 'checked checkpoint by affine\n'
+
+        def commit(text, subject):
+            return f'''printf '%s' '{text}' >desk.form
+form --check desk.form
+git add desk.form
+git commit -q -m {subject}
+git log -1 --format=%H
+'''
+
+        oid = r'([a-f0-9]{40}|[a-f0-9]{64})\n'
+        seed = boot('git init -q project\ncd project\n' + commit(base, 'initial'), 0)
+        first = re.fullmatch(checked + oid, seed)
+        self.assertIsNotNone(first, seed)
+        image = store / 'form.volume'
+        old = image.read_bytes()
+        self.assertIn(base.encode(), old)
+        # The progress note follows Git's last possible implicit sync. Only
+        # save can publish it: a nonzero exit must discard the dirty draft.
+        output = boot('cd project\n' + commit(edit, 'edited') + f'''printf temporary >/tmp/transient
+echo {tag} >/persist/progress
+save
+echo unsaved >/persist/progress
+printf '%s' '{broken}' >desk.form
+echo unsaved >draft
+if failure=$(form --check desk.form 2>&1); then exit 41; else rc=$?; fi
+[[ -s draft && $(</persist/progress) == unsaved && $rc == 1 && $failure == 'theorem checkpoint failed' ]]
+exit 23
+''', 23)
+        saved = 'Saved /persist. Other directories and unsaved editor buffers are not included.\n'
+        second = re.fullmatch(checked + oid + re.escape(saved), output)
+        self.assertIsNotNone(second, output)
+        self.assertNotEqual(first[1], second[1])
+        current = image.read_bytes()
+        self.assertIn(edit.encode(), current)
+        self.assertNotIn(broken.encode(), current)
+
+        # A whole valid, older stage is more convincing than junk. Supply
+        # neither answer nor Git ID on the cold boot. Do not commit on exit.
+        pending = store / 'form.pending'
+        stage(pending, old)
+        cold = '''cat progress
+cd project
+[[ ! -e draft && ! -e /tmp/transient && $(git branch --show-current) == main ]]
+git fsck --no-progress
+state=$(git status --porcelain)
+[[ -z $state ]]
+git log --format='%H %s'
+git cat-file blob HEAD^:desk.form
+git cat-file blob HEAD:desk.form
+cat desk.form
+form --check desk.form
+exit 24
+'''
+        self.assertEqual(boot(cold, 24), f'{tag}\n{second[1]} edited\n{first[1]} initial\n'
+                         + base + edit + edit + checked)
+        self.assertFalse(os.path.lexists(pending))
+        self.assertEqual(image.read_bytes(), current)
+        bad = work / 'corrupt'
+        bad.mkdir(mode=0o700)
+        damaged = bytearray(current)
+        damaged[current.index(edit.encode()) + 2] ^= 1
+        stage(bad / image.name, damaged)
+        stage(bad / pending.name, old)
+        boot(cold, 126, bad)
+        self.assertEqual((bad / image.name).read_bytes(), damaged)
+        self.assertEqual((bad / pending.name).read_bytes(), old)
 
     def test_window(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp, \
