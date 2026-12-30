@@ -12,6 +12,8 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ABI = {
+    "mailbox": "iipppp",
+    "mailbox_simd": "iipp",
     "reset_bins": "p",
     "classify": "ippp",
     "reorder": "ippp",
@@ -27,7 +29,9 @@ ABI = {
 
 
 def compiler_source(body):
-    src = "\n".join((HERE / name).read_text() for name in ("resident.h", "schedule.h"))
+    src = "\n".join(
+        (HERE / name).read_text() for name in ("resident.h", "schedule.h", "mail.h")
+    )
     if src.count("/* FORM_ROWS */") != 1:
         raise ValueError("missing Form insertion point")
     return src.replace("/* FORM_ROWS */", body)
@@ -172,7 +176,7 @@ class OpenCL:
             self.cl.enqueue_copy(self.q, dst, src, byte_count=size).wait()
 
     def prepare(self, name, width, args, clear=None):
-        fn, block = self.kernels[name], 32 if name == "serve" else 128
+        fn, block = self.kernels[name], 32 if name in ("serve", "mailbox") else 128
         grid = ((width + block - 1) // block * block,)
         argv = tuple(
             np.uint32(a) if c == "i" else a
@@ -272,6 +276,7 @@ class CUDA:
             name: check(d.cuModuleGetFunction(self.module, name.encode()))
             for name in (
                 "serve",
+                "mailbox",
                 "sweep",
                 "freeze",
                 "thaw",
@@ -306,7 +311,7 @@ class CUDA:
 
     def prepare(self, name, width, args, clear=None):
         fn, block = self.kernels[name], 128
-        if name == "serve" and width % block:
+        if name in ("serve", "mailbox") and width % block:
             raise ValueError("four whole worker warps per block required")
         blocks = (width + block - 1) // block
         params = [

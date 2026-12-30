@@ -34,6 +34,7 @@ from resident import (
     layout,
     worker_count,
 )
+from stream import stream
 from test_resident import regression
 
 CASES = ("mixed", "grouped", "counter", "sparse", "source", "dense")
@@ -279,6 +280,7 @@ def measure(packet, engines, rounds, n, names=CASES):
     for e in engines:
         bind(e, packet)
         regression(e, image)
+        list(stream([e], 192, 3, 0))
         print(
             "PASS",
             e.name,
@@ -314,6 +316,19 @@ def measure(packet, engines, rounds, n, names=CASES):
                     e.name,
                     name,
                     "median us",
+                    row["median_us"],
+                    file=sys.stderr,
+                    flush=True,
+                )
+        if "counter" in names:
+            actors = n // 64 * 64
+            for row in stream(engines, actors, min(16, 2**20 // actors), rounds):
+                report["results"].append(row)
+                print(
+                    row["engine"],
+                    "mailbox",
+                    row["hot"]["completed"],
+                    "messages",
                     row["median_us"],
                     file=sys.stderr,
                     flush=True,

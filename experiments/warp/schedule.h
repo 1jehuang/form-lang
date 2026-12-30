@@ -68,6 +68,7 @@ FN uint counter(uint s, uint pc, uint end, G uint *p, uint stride,
     }
     return s;
 }
+#define TWO_COMMANDS (14*256+10*16)
 FN uint turn(Job a, uint quantum, G uint *pages, G const ushort *table, uint cold) {
     uint t = a.tag, pc = PC(t), len = LENGTH(t), fuel = FUEL(t), s = STATE(t);
     uint amount = grant(grant(len-pc, fuel), quantum);
@@ -78,7 +79,8 @@ FN uint turn(Job a, uint quantum, G uint *pages, G const ushort *table, uint col
         // A stateless map of an immutable, byte-checked base. The cursor
         // denotes the transformed prefix. Thaw charges the actual map work.
     } else if (cold && a.kind == PALETTE) {
-        s = counter(s,pc,end,pages+a.pos,1,table+14*256,4);
+        if ((pc|end) & 1) s = counter(s,pc,end,pages+a.pos,1,table+14*256,4);
+        else s = counter(s,pc/2,end/2,pages+a.pos,1,table+TWO_COMMANDS,8);
     } else if (cold && a.kind == SPARSE) {
         uint mask = pages[a.pos];
         for (uint b = pc/16; b*16 < end; ++b) {

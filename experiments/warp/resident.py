@@ -50,8 +50,16 @@ def bind(device, packet):
     if (replies >= 16).any():
         raise ValueError("counter alphabet is not closed")
     small = (small & 0xFF00) | replies
+    # Compose two genuine FIP steps. Low nibble runs first, and the next
+    # digit indexes the second operation. Save both replies, not just state.
+    b = np.arange(256)
+    lo = small[:, b & 15]
+    hi = small[lo >> 8, b >> 4]
+    pairs = (hi & 0xFF00) | ((hi & 15) << 4) | (lo & 15)
     device.cpu = device.name == "cpu"
-    device.table = upload(device, np.concatenate([table.ravel(), small.ravel()]))
+    device.table = upload(
+        device, np.concatenate([table.ravel(), small.ravel(), pairs.ravel()])
+    )
     device.alphabet = upload(device, np.concatenate([CODES, ALPHABET]))
     device.image = upload(device, np.frombuffer(image + image[:256], np.uint8))
     device.period = len(image)
