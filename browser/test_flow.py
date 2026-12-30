@@ -261,16 +261,35 @@ end
             build.component(self.work, contracts, assembly, require_contract=True)
         self.assertFalse(list(assembly.iterdir()))
 
-    def test_independent_render_contracts(self):
-        # Isolate semantic checking from both the contract key and source
-        # digests. Supply *new* flows and pins for each broken implementation.
-        # It has to be the named theorem that fails, before any assembly.
+    def render_modules(self):
         names = (build.HERE / 'profile.pin').read_text().split()[1:]
         for path in build.HERE.glob('*.form'):
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text().replace('system implements Profile',
                                                                'system implements Model'))
-        modules = [self.work / (name + '.form') for name in names]
+        return [self.work / (name + '.form') for name in names]
+
+    def test_gutter_balance_rejects_matching_wrong_model(self):
+        # Make *both* the model and all four uses take one third of the
+        # spare space. The local correspondence equations now agree, but
+        # two copies of the result no longer account for the spare pixels.
+        modules = self.render_modules()
+        for stem, count in [('Layout', 1), ('Lines', 2), ('Flex', 1)]:
+            path = self.work / (stem + '.form')
+            source = path.read_text()
+            self.assertEqual(source.count(' / 2\n'), count)
+            path.write_text(source.replace(' / 2\n', ' / 3\n'))
+        model = self.work / 'RenderModel.form'
+        source = model.read_text()
+        self.assertEqual(source.count('divide spare (n 0x2)'), 1)
+        model.write_text(source.replace('divide spare (n 0x2)', 'divide spare (n 0x3)'))
+        self.assemble(modules, candidate(modules), 'gutterBalance failed type checking')
+
+    def test_independent_render_contracts(self):
+        # Isolate semantic checking from both the contract key and source
+        # digests. Supply *new* flows and pins for each broken implementation.
+        # It has to be the named theorem that fails, before any assembly.
+        modules = self.render_modules()
         mutations = [
             ('Media', 'mediaBoundary', 'if scaled < limit goto no', 'if scaled <= limit goto no'),
             ('Defaults', 'cascadeWinner', 'if priority < previous', 'if priority <= previous'),

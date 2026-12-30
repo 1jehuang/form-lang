@@ -189,6 +189,12 @@ authenticated browsing. Do not treat these policies as a complete security revie
 
 ## Check the implementation
 
+The normal build checks [the rendering contracts](RENDER-PROOFS.md) in Form.
+The native output tests separately compare layout boxes, drawing commands
+and whole images with small independent models. To repeat the centering
+check at **every supported integer width**, run
+`python3 -B browser/test_render_model.py --all-widths` after building.
+
 ```sh
 python3 -B browser/build.py
 python3 -B -Werror -m unittest discover -s browser -v
@@ -205,7 +211,7 @@ GET requests and resource loading, not the public IPv4 socket filter.
 KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
 isolated Linux tree and the Form guest, with no Qt libraries in the tree.
 For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
--p 'test_[bfhst]*.py' -v`. The last command in the block exercises the full
+-p 'test_[bfhrst]*.py' -v`. The last command in the block exercises the full
 Niri desktop, including the native browser's Start → Guide → Back pixels,
 the scripted preview, the submitted card and its query disclosure.
 
@@ -213,7 +219,8 @@ The Form compiler accepts at most 192 KiB per architecture. The browser is
 two complete architecture-v2 call graphs, not an unchecked extension to one:
 
 * `profile.pin` and `Profile.form` cover parsing, styling, layout, rasterization,
-  editing, selection and find.
+  editing, selection and find. The render pin also requires a contract key
+  for the reviewed laws, static data and procedure plans in every module.
 * `runtime/profile.pin` and `runtime/Profile.form` cover scripts, default
   actions, menus, forms, addresses and history. All module sources live here in
   `browser/`. Use `python3 -B browser/build.py` to check both sets.
@@ -223,15 +230,13 @@ profile in turn. Both must pass `--assembly-set --architecture`. Only Core
 can occur in both sets and its assembly must match byte for byte before
 linking it once. The C adapter passes the same document layout to both.
 No unverified or external Form procedure replaces a cross-component call.
-`flow.py` is an offline **proposal** tool only. Review the source, inventory,
-effects and flows before changing any pin. Compare both without editing:
+`flow.py` is an offline **proposal** tool only. It cannot approve a contract.
+Review the source, inventory, effects, flows and laws before changing any pin.
+Compare both proposals with the reviewed profiles, including the render
+footer, without editing anything:
 
 ```sh
-( cd browser && for component in . runtime; do
-    read -r pin modules <"$component/profile.pin"
-    for name in $modules; do printf '%s.form\n' "$name"; done |
-      xargs python3 -B flow.py | diff -u "$component/Profile.form" - || exit 1
-  done )
+python3 -B -m unittest browser.test_flow.FlowTest.test_reviewed_profiles
 ```
 
 `clippedAddress` in `Raster.form` checks the reflected `brPixel` body against

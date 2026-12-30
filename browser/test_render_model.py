@@ -136,6 +136,39 @@ class RenderModelTest(unittest.TestCase):
             expected.paste(rgb, (alpha, 0, alpha + 1, 20))
         self.assertIsNone(ImageChops.difference(frame, expected).getbbox())
 
+    def test_clipped_image_keeps_source_coordinates(self):
+        # Unequal source and destination aspect ratios and a nonintegral
+        # horizontal scale make a stretched crop easy to distinguish.
+        image = Image.new('RGB', (3, 5))
+        image.putdata([(70 * x, 13, 60 * y) for y in range(5) for x in range(3)])
+        image.save(self.root / 'colors.png')
+        html = '''<body style="margin:0"><img width="91" height="305" src="colors.png">
+            <div style="height:300px"></div></body>'''
+        doc = Image.new('RGB', (256, 605), 'white')
+        for y in range(305):
+            for x in range(91):
+                doc.putpixel((x, y), image.getpixel((x * 3 // 91, y * 5 // 305)))
+        for top in (0, 63, 304, 305):
+            with self.subTest(top=top):
+                page, frame = render(self.root, html, 256, f'scroll:{top}')
+                self.assertEqual(page['scroll'], top)
+                expected = doc.crop((0, top, 256, top + HEIGHT))
+                self.assertIsNone(ImageChops.difference(frame, expected).getbbox())
+
+    def test_paint_and_hit_agree_at_scrolled_boundary(self):
+        html = '''<style>body{margin:0}a{display:block;height:42px;background:#001122}
+            #b{background:#33bbae} a{background:#ffaa00}</style>
+            <body><a id="a" href="#a"></a><a id="b" href="#b"></a>
+            <div style="height:300px"></div></body>'''
+        page, frame = render(self.root, html, 256, 'scroll:31')
+        self.assertEqual(page['scroll'], 31)
+        # The later equal-rank rule wins for a, but not over the ID rule.
+        for y, name, color in [(10, 'a', (255, 170, 0)), (11, 'b', (51, 187, 174))]:
+            with self.subTest(y=y):
+                self.assertEqual(frame.getpixel((14, y)), color)
+                clicked, _ = render(self.root, html, 256, 'scroll:31', f'click:14,{y}')
+                self.assertEqual(clicked['url'], '/index.html#' + name)
+
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--all-widths']:
