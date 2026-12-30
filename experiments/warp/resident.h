@@ -191,35 +191,75 @@ KERNEL freeze(uint n, G const uint *tags, G const uint *hot, G uint *heads,
 #endif
 }
 
-// Restore a dense set of only m requested pages. When m == n, identity order
-// needs no ID array. The immutable image is extended by 256 bytes at wrap.
-KERNEL thaw(uint n, uint m, G const uint *ids, G const uint *tags, G const uint *heads,
-            G const uint *pool, G const uchar *alphabet, G const uchar *image,
-            G uint *out, G uint *hot) {
-    EACH(m) {
-        uint id = m == n ? i : ids[i], tag = tags[id], h = heads[id], pos = OFFSET(h);
-        out[i] = tag;
-        if (KIND(h) == PUBLIC) {
-            for (uint j = 0; j < 64; ++j)
-                hot[HOT(i,j,m)] = image_word(image+pos, STATE(tag), 4*j, PC(tag));
-        } else if (KIND(h) == SPARSE) {
-            uint mask = pool[pos++];
-            for (uint b = 0; b < 16; ++b) {
-                uint live = (mask >> b) & 1;
-                for (uint k = 0; k < 4; ++k)
-                    hot[HOT(i,4*b+k,m)] = live ? pool[pos+k] : 0;
-                pos += 4*live;
-            }
-        } else if (KIND(h) == PALETTE) {
-            for (uint j = 0; j < 64; ++j) {
-                uint y = pool[pos+j/2] >> (16*(j&1)), x = 0;
-                for (uint k = 0; k < 4; ++k)
-                    x |= (uint)alphabet[256+((y >> (4*k)) & 15)] << (8*k);
-                hot[HOT(i,j,m)] = x;
-            }
-        } else {
-            uint words = KIND(h) == RAW ? 64 : (LENGTH(tag)+3)/4;
-            for (uint j = 0; j < 64; ++j) hot[HOT(i,j,m)] = j < words ? pool[pos+j] : 0;
-        }
+// Finish directly from a read-only snapshot into the reply buffer. A null
+// table specializes the same decoder to an exact restore without execution.
+#define TWO_COMMANDS (14*256+10*16)
+FN uint reply_word(uint x, uint at, uint pc, uint end, uint *s, G const ushort *table) {
+    if (!table || at >= end || at+4 <= pc || pc == end) return x;
+    if (*s >= 10) return partial_map(*s,x,at,pc,end);
+    for (uint k = 0; k < 4; ++k) {
+        if (at+k < pc || at+k >= end) continue;
+        uint shift = 8*k, pair = table[256*(*s)+((x >> shift) & 255)];
+        x = (x & ~(255u << shift)) | ((pair & 255) << shift);
+        *s = pair >> 8;
     }
+    return x;
 }
+
+// No writeback, ticket, temporary hot page or second dispatch. When m == n,
+// identity order needs no ID array. The base image has a 256-byte wrap suffix.
+#define RESTORE_ARGS uint n, uint m, G const uint *ids, G const uint *tags, \
+                     G const uint *heads, G const uint *pool, G const uchar *alphabet, \
+                     G const uchar *image, G uint *out, G uint *hot
+FN void restore_page(uint i, RESTORE_ARGS, G const ushort *table) {
+    uint id = m == n ? i : ids[i], tag = tags[id], h = heads[id], pos = OFFSET(h);
+    uint pc = PC(tag), s = STATE(tag), len = LENGTH(tag), fuel = FUEL(tag);
+    uint end = pc;
+    if (table) {
+        Debit d = debit(len-pc,fuel,grant(len-pc,fuel));
+        end = len-d.left;
+        fuel = d.credit;
+    }
+    if (KIND(h) == PUBLIC) {
+        for (uint j = 0; j < 64; ++j)
+            hot[HOT(i,j,m)] = image_word(image+pos, s, 4*j, end);
+    } else if (KIND(h) == SPARSE) {
+        uint mask = pool[pos++];
+        for (uint b = 0; b < 16; ++b) {
+            uint live = (mask >> b) & 1;
+            for (uint k = 0; k < 4; ++k) {
+                uint j = 4*b+k;
+                hot[HOT(i,j,m)] = live ? reply_word(pool[pos+k],4*j,pc,end,&s,table) : 0;
+            }
+            pos += 4*live;
+        }
+    } else if (KIND(h) == PALETTE) {
+        for (uint j = 0; j < 64; ++j) {
+            uint y = pool[pos+j/2] >> (16*(j&1)), x = 0;
+            // Compose four commands in palette coordinates. Unaligned edges
+            // instead run individual byte transitions after expansion.
+            uint whole = table && 4*j >= pc && 4*j+4 <= end;
+            if (whole) {
+                uint lo = table[TWO_COMMANDS+256*s+(y & 255)];
+                uint hi = table[TWO_COMMANDS+256*(lo >> 8)+((y >> 8) & 255)];
+                y = (lo & 255) | ((hi & 255) << 8);
+                s = hi >> 8;
+            }
+            for (uint k = 0; k < 4; ++k)
+                x |= (uint)alphabet[256+((y >> (4*k)) & 15)] << (8*k);
+            hot[HOT(i,j,m)] = whole ? x : reply_word(x,4*j,pc,end,&s,table);
+        }
+    } else {
+        uint words = KIND(h) == RAW ? 64 : (len+3)/4;
+        for (uint j = 0; j < 64; ++j)
+            hot[HOT(i,j,m)] = j < words ? reply_word(pool[pos+j],4*j,pc,end,&s,table) : 0;
+    }
+    out[i] = s | (end << 4) | (fuel << 13) | (len << 22);
+}
+KERNEL thaw(RESTORE_ARGS) {
+    EACH(m) { restore_page(i,n,m,ids,tags,heads,pool,alphabet,image,out,hot,0); }
+}
+KERNEL thaw_run(RESTORE_ARGS, G const ushort *table) {
+    EACH(m) { restore_page(i,n,m,ids,tags,heads,pool,alphabet,image,out,hot,table); }
+}
+#undef RESTORE_ARGS

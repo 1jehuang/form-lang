@@ -68,7 +68,6 @@ FN uint counter(uint s, uint pc, uint end, G uint *p, uint stride,
     }
     return s;
 }
-#define TWO_COMMANDS (14*256+10*16)
 FN uint turn(Job a, uint quantum, G uint *pages, G const ushort *table, uint cold) {
     uint t = a.tag, pc = PC(t), len = LENGTH(t), fuel = FUEL(t), s = STATE(t);
     uint amount = grant(grant(len-pc, fuel), quantum);
@@ -198,7 +197,21 @@ KERNEL serve(INPUTS, uint cold, uint rounds, G uint *control, uint audit) {
 // Avoid an artificially serial CPU control: eight interleaved lookup chains
 // per core on the uniform counter fixture, with the same packed register ABI.
 KERNEL interleaved(uint n, G uint *tags, G uchar *pages, G const ushort *table) {
-    EACH(n/8) {
+    EACH((n+7)/8) {
+        // Keep eight independent chains even when the selected set is ragged.
+        // Only the last partial tile needs a scalar cleanup.
+        if (8*i+8 > n) {
+            for (uint a = 8*i; a < n; ++a) {
+                uint s = STATE(tags[a]);
+                for (uint j = PC(tags[a]); j < 256; ++j) {
+                    uint pair = table[256*s+pages[256*a+j]];
+                    s = pair >> 8;
+                    pages[256*a+j] = (uchar)pair;
+                }
+                tags[a] = s | (256u << 4) | (256u << 22);
+            }
+            continue;
+        }
         uint s[8];
         for (uint k = 0; k < 8; ++k) s[k] = STATE(tags[i*8+k]);
         for (uint j = PC(tags[i*8]); j < 256; ++j) {

@@ -22,7 +22,7 @@ def contract(key):
         ("_restore_run", "_restore_interleaved")
     ):
         return "visible", "cold"
-    if key == "cold_pct_emit" or key.endswith("_wake_pct_run"):
+    if key.endswith(("cold_pct_emit", "_wake_pct_run")):
         return "visible_1pct", "selected"
     if key.endswith("_wake_one"):
         return "restore_one", None
@@ -31,7 +31,7 @@ def contract(key):
 
 def collect(reports):
     # Only pool repeated trials with identical work and generated code.
-    signatures, groups = {}, {}
+    signatures, devices, groups = {}, {}, {}
     for report in reports:
         charge = report.get("plan", {}).get("hourly_usd")
         if charge is not None and (not isfinite(charge) or charge <= 0):
@@ -41,6 +41,12 @@ def collect(reports):
         for r in report["results"]:
             case = r["case"]
             target = report.get("target", r["engine"])
+            # A mode without a team prefix means the configured team. Never
+            # average e.g. 1 and 16 threads (or two different GPUs) as one.
+            info = report.get("devices", {}).get(r["engine"], {})
+            device = (r["engine"], info.get("processor"), info.get("threads"))
+            if devices.setdefault(target, device) != device:
+                raise ValueError(f"{target}: mismatched devices or teams")
             sig = (
                 report["identity"],
                 r["input_sha256"],

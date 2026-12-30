@@ -64,6 +64,9 @@ def regression(e, source):
         out.put(tuple(np.full_like(a, 0xA5) for a in physical))
         e.run([cold.thaw(all_ids, out)])
         out.verify(physical)
+        e.run([cold.thaw(all_ids, out, finish=True)])
+        out.verify(expected)
+        cold.verify(data, source)
         if conventional and e.cpu:
             for codec in ("lz4", "zstd"):
                 frames = Frames(hot, codec)
@@ -89,12 +92,25 @@ def regression(e, source):
             buf = Hot(e, sel.m)
             e.run([cold.thaw(sel, buf)])
             buf.verify(layout(e, sel.subset(mid)))
+            e.run([cold.thaw(sel, buf, finish=True)])
+            buf.verify(layout(e, sel.subset(final)))
+            cold.verify(mid, source)
         q = Queue(cold, all_ids, audit=True, multiple=1)
         e.run([q.call])
         q.verify(mid)
         cold.verify(final, source)
         e.run([cold.thaw(all_ids, out)])
         out.verify(expected)
+
+    if e.cpu:
+        # Each possible tail after one complete interleaved tile, plus a
+        # selection too small for even one tile. Restore from an odd cursor.
+        for n in (1, *range(8, 16)):
+            data = reference(sample("counter", n), 33)
+            hot = Hot(e, n)
+            hot.put(layout(e, data))
+            e.run([hot.counter8(data)])
+            hot.verify(layout(e, reference(data, 256)))
 
     # Every byte transition at all four word positions, with high-bit neighbors.
     reg, page = sample("mixed", 4 * 14 * 256)

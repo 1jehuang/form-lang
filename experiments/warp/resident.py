@@ -107,7 +107,7 @@ class Hot:
         reg = data[0]
         if not (
             self.e.cpu
-            and self.n % 8 == 0
+            and len(reg) == self.n
             and np.all(reg[:, 0] < 10)
             and np.all(reg[:, 1] == reg[0, 1])
             and np.all(reg[:, 2] == 256 - reg[0, 1])
@@ -284,9 +284,11 @@ class Cold:
         )
         return self.e.prepare("sweep", sel.m, args)
 
-    def thaw(self, sel, out):
+    def thaw(self, sel, out, *, finish=False):
         if out.n != sel.m:
             raise ValueError("wrong restore capacity")
+        if finish and out.tags is self.tags:
+            raise ValueError("fused wake must preserve its checkpoint")
         args = (
             self.n,
             sel.m,
@@ -299,6 +301,8 @@ class Cold:
             out.tags,
             out.pages,
         )
+        if finish:
+            return self.e.prepare("thaw_run", sel.m, (*args, self.e.table))
         return self.e.prepare("thaw", sel.m, args)
 
     def verify(self, data, source):

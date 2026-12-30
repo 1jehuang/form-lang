@@ -117,6 +117,34 @@ class Economics(unittest.TestCase):
         with self.assertRaises(ValueError):
             economics.summarize([self.report])
 
+    def test_wake_contracts(self):
+        self.row["selected"] = {"completed": 3, "ids_sha256": "set-a"}
+        self.row["wall_ns"] = {
+            "t1_warp_wake_pct": [1, 1],  # restore only, no replies
+            "t1_warp_eight_wake_pct_run": [500, 600],
+            "t4_cold_pct_emit": [400, 400],
+            "fused_wake_pct_run": [350, 600],
+            "fused_restore_run": [3000, 3000],
+            "suspend_fused": [5000, 5000],
+        }
+        tiers = {r["contract"]: r for r in economics.summarize([self.report])}
+        self.assertEqual(tiers["visible_1pct"]["mode"], "t4_cold_pct_emit")
+        self.assertEqual(tiers["visible_1pct"]["completed_per_batch"], 3)
+        self.assertEqual(tiers["visible"]["completed_per_batch"], 5)
+        self.assertEqual(tiers["suspend"]["completed_per_batch"], 10)
+        other = deepcopy(self.report)
+        other["results"][0]["selected"]["ids_sha256"] = "set-b"
+        with self.assertRaises(ValueError):
+            economics.summarize([self.report, other])
+
+    def test_team_identity(self):
+        self.report["devices"] = {"cpu": {"threads": 16, "processor": "A"}}
+        for mismatch in ({"threads": 1}, {"processor": "B"}):
+            other = deepcopy(self.report)
+            other["devices"]["cpu"].update(mismatch)
+            with self.assertRaises(ValueError):
+                economics.summarize([self.report, other])
+
 
 if __name__ == "__main__":
     unittest.main()

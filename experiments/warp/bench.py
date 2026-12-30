@@ -106,7 +106,7 @@ class Trials:
             batches["hot_online"] = [*bins.build, Queue(dense, bins).call]
         if e.cpu:
             batches["hot_simd"] = [dense.native()]
-            if n % 8 == 0 and np.all(data[0][:, 0] < 10):
+            if case == "counter":
                 batches["hot_interleaved"] = [dense.counter8(data)]
         # An eager restore followed by a single fused completion is legal
         # if all that matters is a real suspension and a materialized reply.
@@ -120,6 +120,11 @@ class Trials:
             cold.freeze,
             cold.thaw(full, restored),
             finish,
+        ]
+        batches["suspend_fused"] = [
+            first,
+            cold.freeze,
+            cold.thaw(full, restored, finish=True),
         ]
         if e.cpu:
             for codec in ("lz4", "zstd"):
@@ -149,7 +154,7 @@ class Trials:
                 self.timed(name, batches[name], keep)
                 result = (
                     restored
-                    if name in ("suspend_warp", "suspend_lz4", "suspend_zstd")
+                    if name.startswith("suspend_") and name != "suspend_emit"
                     else dense
                 )
                 result.verify(expected)
@@ -187,7 +192,7 @@ class Trials:
             check_out.verify(physical)
         return arenas
 
-    def resume(self, arenas, mid, final):
+    def resume(self, arenas, mid, final, case):
         e, n = self.e, self.n
         full = Selection(e, n)
         a = arenas["warp"]
@@ -209,6 +214,7 @@ class Trials:
             "cold_tickets": [resume.call],
             "cold_once": [a.sweep(full)],
             "cold_tickets_emit": [resume.call, unpack],
+            "fused_restore_run": [a.thaw(full, out, finish=True)],
         }
         for name, c in arenas.items():
             modes[name + "_restore"] = [c.thaw(full, out)]
@@ -216,7 +222,7 @@ class Trials:
                 c.thaw(full, out),
                 out.native() if e.cpu else out.sweep(),
             ]
-            if e.cpu and n % 8 == 0 and np.all(mid[0][:, 0] < 10):
+            if e.cpu and case == "counter":
                 modes[name + "_restore_interleaved"] = [
                     c.thaw(full, out),
                     out.counter8(mid),
@@ -234,25 +240,44 @@ class Trials:
         ids = np.sort(rng.choice(n, max(1, n // 100), replace=False))
         some = Selection(e, n, ids)
         small = Hot(e, some.m)
-        expected_some = layout(e, some.subset(mid))
-        expected_done = layout(e, some.subset(final))
-        self.selected = work_counts(some.subset(mid), some.subset(final))
-        modes = {}
+        subset, done = some.subset(mid), some.subset(final)
+        expected_some, expected_done = layout(e, subset), layout(e, done)
+        self.selected = work_counts(subset, done)
+        self.selected["ids_sha256"] = sha256(ids.astype("<u4")).hexdigest()
+        modes = {"fused_wake_pct_run": [a.thaw(some, small, finish=True)]}
         for name, c in arenas.items():
             modes[name + "_wake_pct"] = [c.thaw(some, small)]
             modes[name + "_wake_pct_run"] = [
                 c.thaw(some, small),
                 small.native() if e.cpu else small.sweep(),
             ]
-        modes["cold_pct_emit"] = [Queue(a, some).call, a.thaw(some, small)]
-        for name, keep in trials(modes, self.rounds):
-            self.timed(name, modes[name], keep)
-            small.verify(expected_some if name.endswith("_pct") else expected_done)
-            if name == "cold_pct_emit":
-                reset()
+            if e.cpu and case == "counter":
+                modes[name + "_eight_wake_pct_run"] = [
+                    c.thaw(some, small),
+                    small.counter8(subset),
+                ]
+        # Don't bias small batches by requiring the full OpenMP team. Each
+        # size is warmed and timed separately, not chosen per trial. Keep
+        # the normal team unprefixed for compatibility with earlier records.
+        teams = [None]
         if e.cpu:
-            e.team(1)
+            teams = [e.threads, *(k for k in (8, 4, 2, 1) if k < e.threads)]
         try:
+            for team in teams:
+                prefix = ""
+                if e.cpu:
+                    e.team(team)
+                    if team != e.threads:
+                        prefix = f"t{team}_"
+                modes["cold_pct_emit"] = [Queue(a, some).call, a.thaw(some, small)]
+                for name, keep in trials(modes, self.rounds):
+                    self.timed(prefix + name, modes[name], keep)
+                    small.verify(
+                        expected_some if name.endswith("_pct") else expected_done
+                    )
+                    if name == "cold_pct_emit":
+                        reset()
+            # CPU sweep ends with one thread, also used for single wakes.
             one = Hot(e, 1)
             for r in range(-2, max(31, self.rounds)):
                 sel = Selection(e, n, rng.integers(n, size=1))
@@ -333,7 +358,7 @@ def measure(packet, engines, rounds, n, names=CASES):
                 runs = Trials(e, n, rounds)
                 runs.dispatch(data, mid, final, name)
                 arenas = runs.pack(mid, image, name == "source")
-                runs.resume(arenas, mid, final)
+                runs.resume(arenas, mid, final, name)
                 del arenas
                 row = {**metadata, **runs.record()}
                 report["results"].append(row)
