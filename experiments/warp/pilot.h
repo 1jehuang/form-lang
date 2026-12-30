@@ -8,6 +8,7 @@
 #define AT(i, column, width) ((column) * n + (i))
 #else
 #include <stdint.h>
+#include <string.h>
 #include <omp.h>
 typedef uint8_t uchar;
 typedef uint16_t ushort;
@@ -15,7 +16,7 @@ typedef uint32_t uint;
 typedef uint64_t ulong;
 #define KERNEL
 #define GLOBAL
-#define EACH _Pragma("omp parallel for schedule(static)") for (uint i = 0; i < n; ++i)
+#define EACH _Pragma("omp parallel for schedule(dynamic, (n < 4096 ? 1 : 64))") for (uint i = 0; i < n; ++i)
 #define AT(i, column, width) ((i) * (width) + (column))
 #define popcount __builtin_popcount
 int team(int threads) {
@@ -32,6 +33,34 @@ int team(int threads) {
 #endif
 
 /* FORM_GRANT */
+
+#ifndef __OPENCL_C_VERSION__
+// Stronger control for the full-counter fixture. All lanes start at pc=0
+// with fuel=length=quantum=256. Interleave independent recurrence chains
+// on each CPU core so a single table lookup doesn't serialize that core.
+void counter8(uint n, ulong *restrict regs, uchar *restrict page,
+              const ushort *restrict table) {
+    #pragma omp parallel for schedule(dynamic, 8)
+    for (uint i = 0; i < n; i += 8) {
+        uint state[8];
+        for (uint k = 0; k < 8; ++k) state[k] = regs[4*(i+k)];
+        for (uint j = 0; j < 256; ++j) {
+            #pragma GCC unroll 8
+            for (uint k = 0; k < 8; ++k) {
+                uint at = 256*(i+k) + j;
+                uint pair = table[256*state[k] + page[at]];
+                page[at] = (uchar)pair;
+                state[k] = pair >> 8;
+            }
+        }
+        for (uint k = 0; k < 8; ++k) {
+            regs[4*(i+k)] = state[k];
+            regs[4*(i+k)+1] = 256;
+            regs[4*(i+k)+2] = 0;
+        }
+    }
+}
+#endif
 
 #define REG(j) regs[AT(i, j, 4)]
 #define BYTE(j) page[AT(i, j, 256)]
@@ -68,9 +97,15 @@ KERNEL void pack(uint n, GLOBAL const ulong *regs, GLOBAL const uchar *page,
         dir[i] = (uint)(REG(0) | REG(1) << 4 | REG(2) << 13 | REG(3) << 22);
         uint mask = 0;
         for (uint b = 0; b < 16; ++b) {
+#ifdef __OPENCL_C_VERSION__
             uint any_byte = 0;
             for (uint k = 0; k < 16; ++k) any_byte |= BYTE(16*b + k);
-            if (any_byte) mask |= 1u << b;
+#else
+            ulong words[2];
+            memcpy(words, &BYTE(16*b), sizeof words);
+            ulong any_byte = words[0] | words[1];
+#endif
+            mask |= (uint)(any_byte != 0) << b;
         }
         dir[n + i] = mask;
 #ifdef __OPENCL_C_VERSION__
@@ -92,7 +127,11 @@ KERNEL void pack(uint n, GLOBAL const ulong *regs, GLOBAL const uchar *page,
 #endif
         for (uint b = 0; b < 16; ++b) {
             if (!(mask & (1u << b))) continue;
+#ifdef __OPENCL_C_VERSION__
             for (uint k = 0; k < 16; ++k) payload[16*pos + k] = BYTE(16*b + k);
+#else
+            memcpy(payload + 16*pos, &BYTE(16*b), 16);
+#endif
             ++pos;
         }
     }
@@ -109,8 +148,13 @@ KERNEL void restore(uint n, GLOBAL ulong *regs, GLOBAL uchar *page,
         REG(3) = tag >> 22;
         for (uint b = 0; b < 16; ++b) {
             uint live = (mask >> b) & 1;
+#ifdef __OPENCL_C_VERSION__
             for (uint k = 0; k < 16; ++k)
                 BYTE(16*b + k) = live ? payload[16*pos + k] : 0;
+#else
+            if (live) memcpy(&BYTE(16*b), payload + 16*pos, 16);
+            else memset(&BYTE(16*b), 0, 16);
+#endif
             pos += live;
         }
     }

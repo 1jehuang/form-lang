@@ -11,6 +11,7 @@ import os
 import subprocess as sp
 import sys
 import tempfile
+from hashlib import sha256
 from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
@@ -28,6 +29,12 @@ from cases import ORACLE, reference, same, sample, spans, validate
 
 def regression(e):
     np.testing.assert_array_equal(e.table, ORACLE[:, :, 0] * 256 + ORACLE[:, :, 1])
+    for row in ((14, 0, 1, 1), (0, 2, 1, 1), (0, 0, 257, 1), (0, 0, 1, 257)):
+        try:
+            validate(np.array([row], np.uint64), np.zeros((1, 256), np.uint8))
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted malformed state {row}")
     # Equal sum and endpoints do not imply disjoint ownership.
     try:
         spans(np.array([0, 1, 3], np.uint32), np.array([2, 1, 1], np.uint64), 4)
@@ -82,12 +89,12 @@ def trials(names, rounds):
             yield name, r >= 0
 
 
-def record(samples, key, start, event):
+def record(samples, key, start, events):
     elapsed = perf_counter_ns() - start
     samples.setdefault(key, []).append(elapsed)
-    if event is not None:
+    if events:
         samples.setdefault(key + "_kernel", []).append(
-            event.profile.end - event.profile.start
+            sum(ev.profile.end - ev.profile.start for ev in events)
         )
 
 
@@ -106,7 +113,14 @@ def dispatch(e, name, n, rounds):
     columns = gpu.layout(data)
     out = tuple(np.empty_like(a) for a in columns)
     samples = {}
-    for key, measured in trials(["cpu1", "cpu_team", "gpu", "gpu_copies"], rounds):
+    modes = ["cpu1", "cpu_team", "gpu", "gpu_copies"]
+    if name == "counter" and n % 8 == 0:
+        if np.any(data[0][:, 0] >= 10) or not np.all(data[0][:, 1:] == [0, 256, 256]):
+            raise ValueError("not eligible for full counter specialization")
+        modes.append("cpu_counter8")
+    if n == 65536:
+        modes.extend(["cpu_sliced", "gpu_sliced"])
+    for key, measured in trials(modes, rounds):
         device = key.startswith("gpu")
         a = gpu if device else cpu
         if not device:
@@ -119,13 +133,24 @@ def dispatch(e, name, n, rounds):
         else:
             a.load(columns if device else data)
             start = perf_counter_ns()
-            event = a.dispatch(256)
+            if key == "cpu_counter8":
+                event = a.run("counter8", a.table)
+            elif key.endswith("_sliced"):
+                event = a.dispatch(32, turns=8)
+            else:
+                event = a.dispatch(256)
         if measured:
             record(samples, key, start, event)
         actual = tuple(x.T for x in out) if key == "gpu_copies" else a.state()
         same(actual, expected)
     return report(
-        {"case": name, "actors": n, "commands": int(expected[0][:, 1].sum())}, samples
+        {
+            "case": name,
+            "actors": n,
+            "commands": int(expected[0][:, 1].sum()),
+            "input_sha256": sha256(data[0].tobytes() + data[1].tobytes()).hexdigest(),
+        },
+        samples,
     )
 
 

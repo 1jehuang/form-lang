@@ -14,6 +14,7 @@ class Engines:
         ptr = np.ctypeslib.ndpointer(flags=("C_CONTIGUOUS", "ALIGNED"))
         for name, args in [
             ("dispatch", [ptr, ctypes.c_uint]),
+            ("counter8", [ptr]),
             ("pack", [ptr] * 3),
             ("restore", [ptr] * 2),
         ]:
@@ -91,9 +92,10 @@ class Arena:
         self.read(self.page, physical[1])
 
     def state(self):
-        out = [np.empty((self.n, 4), np.uint64), np.empty((self.n, 256), np.uint8)]
-        if self.gpu:
-            out = [np.empty(a.T.shape, a.dtype) for a in out]
+        out = [
+            np.empty((w, self.n) if self.gpu else (self.n, w), dtype)
+            for w, dtype in [(4, np.uint64), (256, np.uint8)]
+        ]
         self.download(out)
         return tuple(a.T if self.gpu else a for a in out)
 
@@ -104,19 +106,33 @@ class Arena:
             else:
                 a.view(np.uint8).fill(0xA5)
 
-    def run(self, name, *args):
+    def run(self, name, *args, turns=1):
         if not self.gpu:
-            getattr(self.e.cpu, name)(self.n, self.regs, self.page, *args)
-            return None
-        event = self.e.kernels[name](
-            self.e.q, (self.n,), None, np.uint32(self.n), self.regs, self.page, *args
-        )
-        event.wait()
-        return event
+            for _ in range(turns):
+                getattr(self.e.cpu, name)(self.n, self.regs, self.page, *args)
+            return []
+        # In-order queue: a later turn must observe the preceding update.
+        events = [
+            self.e.kernels[name](
+                self.e.q,
+                (self.n,),
+                None,
+                np.uint32(self.n),
+                self.regs,
+                self.page,
+                *args,
+            )
+            for _ in range(turns)
+        ]
+        events[-1].wait()
+        return events
 
-    def dispatch(self, quantum):
+    def dispatch(self, quantum, turns=1):
         return self.run(
-            "dispatch", self.table, np.uint32(quantum) if self.gpu else quantum
+            "dispatch",
+            self.table,
+            np.uint32(quantum) if self.gpu else quantum,
+            turns=turns,
         )
 
     def pack(self):
