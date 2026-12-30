@@ -160,6 +160,29 @@ class Economics(unittest.TestCase):
         with self.assertRaises(ValueError):
             economics.holdout([self.report, other])
 
+    def test_split_trials(self):
+        self.report.update(target="CPU", rounds=11, plan={"hourly_usd": 3.6})
+        self.row["wall_ns"] = {
+            "hot_once": [1000] * 5 + [8000] * 6,
+            "hot_simd": [2000] * 5 + [1000] * 6,
+            "warp_wake_one": [100] * 15 + [500] * 16,
+        }
+        gpu = deepcopy(self.report)
+        gpu.update(target="L4", plan={"hourly_usd": 7.2})
+        gpu["results"][0]["engine"] = "cuda"
+        rows = {
+            (r["target"], r["contract"]): r
+            for r in economics.split_trials([self.report, gpu])
+        }
+        hot = rows["CPU", "hot"]
+        self.assertEqual((hot["mode"], hot["trials"]), ("hot_once", 6))
+        self.assertAlmostEqual(hot["usd_per_billion"], 0.8)
+        self.assertAlmostEqual(rows["L4", "hot"]["usd_per_billion"], 1.6)
+        self.assertEqual(rows["L4", "restore_one"]["trials"], 16)
+        self.assertEqual(rows["CPU", "restore_one"]["median_us"], 0.5)
+        with self.assertRaises(ValueError):
+            economics.split_trials([self.report, self.report])
+
 
 if __name__ == "__main__":
     unittest.main()

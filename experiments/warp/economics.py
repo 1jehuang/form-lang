@@ -77,7 +77,10 @@ def collect(reports):
 
 
 def summarize(reports, all_modes=False):
-    groups = collect(reports)
+    return _summarize(collect(reports), all_modes)
+
+
+def _summarize(groups, all_modes=False):
     rows = []
     for (case, tier, target, mode), (done, hourly, times) in groups.items():
         # Use the sum of wall time including stalls. Averages of individual
@@ -115,14 +118,38 @@ def holdout(reports):
         raise ValueError("holdout requires two matching reports, selection then test")
     train, test = reports
     collect(reports)  # Reject different inputs, kernels, teams and prices.
-    if collect([train]).keys() != collect([test]).keys():
+    return _score(collect([train]), collect([test]))
+
+
+def split_trials(reports):
+    """One run per worker: choose on the earlier half and price the remainder.
+
+    Unlike holdout(), this does not test sensitivity to machine or build.
+    Split each measured method separately, including the longer wake-one runs.
+    """
+    groups = collect(reports)
+    train, test = {}, {}
+    for key, (done, price, samples) in groups.items():
+        middle = len(samples) // 2
+        if not middle:
+            raise ValueError("split requires at least two trials per mode")
+        train[key] = (done, price, samples[:middle])
+        test[key] = (done, price, samples[middle:])
+    # A concatenation of separate builds is not an ordered within-run split.
+    if sum(len(collect([report])) for report in reports) != len(groups):
+        raise ValueError("repeated modes across reports, use --holdout instead")
+    return _score(train, test)
+
+
+def _score(train, test):
+    if train.keys() != test.keys():
         raise ValueError("holdout requires matching targets and modes")
 
     def key(row):
         return row["case"], row["contract"], row["target"], row["mode"]
 
-    selected = {key(r) for r in summarize([train])}
-    return [r for r in summarize([test], all_modes=True) if key(r) in selected]
+    selected = {key(r) for r in _summarize(train)}
+    return [r for r in _summarize(test, all_modes=True) if key(r) in selected]
 
 
 def main():
@@ -133,6 +160,11 @@ def main():
     selection.add_argument(
         "--holdout", action="store_true", help="select on report A and score only B"
     )
+    selection.add_argument(
+        "--split-trials",
+        action="store_true",
+        help="select on the first half of one run per worker, score the remainder",
+    )
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     reports = [
@@ -141,11 +173,15 @@ def main():
         for line in f.read_text().splitlines()
         if line.strip()
     ]
-    rows = holdout(reports) if args.holdout else summarize(reports, args.all_modes)
+    if args.holdout:
+        rows, label = holdout(reports), "A-selected mode"
+    elif args.split_trials:
+        rows, label = split_trials(reports), "early-selected mode"
+    else:
+        rows, label = summarize(reports, args.all_modes), "fixed mode"
     if args.json:
         print(json.dumps(rows, indent=2))
         return
-    label = "A-selected mode" if args.holdout else "fixed mode"
     print(
         f"case       contract       engine          {label:27}  median us    p95 us       /second   $/billion"
     )
