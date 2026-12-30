@@ -55,6 +55,6 @@ def check(directory, installed):
 
 if __name__ == '__main__':
     if not __debug__ or len(sys.argv) not in (1, 2):
-        raise SystemExit('usage: python3 -IBS test_sandbox_gate.py [FORM-OS]')
+        raise SystemExit('usage: python3 -IBS test_sandbox_gate.py [FORM-SANDBOX]')
     with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as work:
         check(Path(work), Path(sys.argv[1]) if len(sys.argv) == 2 else None)

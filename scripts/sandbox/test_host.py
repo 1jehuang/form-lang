@@ -25,6 +25,17 @@ def require(ok, label):
         raise RuntimeError(label)
 
 
+def verify_release(root, pin):
+    import serve
+    serve.inventory(root, pin, root.stat().st_uid)
+    # The harness uses the local equivalents to prepare and audit volumes and
+    # substitute only the privilege-dependent preflight. Never mix revisions.
+    for name in ('serve.py', 'volume.py', 'checkpoint.py'):
+        require((HERE / name).read_bytes() == (root / name).read_bytes(), 'fixture mismatch: ' + name)
+    for name in (*serve.POLICY, 'ssh-gate'):
+        require((HOST / name).read_bytes() == (root / name).read_bytes(), 'policy mismatch: ' + name)
+
+
 def key(path):
     subprocess.run(['/usr/bin/ssh-keygen', '-q', '-t', 'ed25519', '-C', '', '-N', '', '-f', path], check=True)
     return path.with_suffix('.pub').read_text().strip()
@@ -59,7 +70,7 @@ def verify_config(directory):
 
 
 class Fixture:
-    def __init__(self, directory, release=None, account=ACCOUNT):
+    def __init__(self, directory, release=None, account=ACCOUNT, state=None):
         self.directory = directory
         self.account = account
         self.release = release
@@ -78,7 +89,7 @@ class Fixture:
         (etc / 'group').write_text('root:x:0:\nsshd:x:33:\njcode:x:10001:\n')
         (etc / 'nsswitch.conf').write_text('passwd: files\ngroup: files\nshadow: files\nhosts: files\n')
         (etc / 'hosts').write_text('127.0.0.1 localhost\n')
-        source = (HOST / 'sshd_config').read_text().splitlines()
+        source = ((release or HOST) / 'sshd_config').read_text().splitlines()
         (ssh / 'sshd_config').write_text('\n'.join(
             'AuthorizedKeysFile /etc/ssh/authorized_keys' if l.startswith('AuthorizedKeysFile ') else l
             for l in source if not l.startswith('AuthorizedKeysCommand')) + '\n')
@@ -102,11 +113,14 @@ else:
     assert serve.device_identity(os.environ['SSH_USER_AUTH']) == ''' + repr(self.fingerprint) + '\n' + (
             '    serve.preflight = lambda: ' + repr(account) + '\n    sys.exit(serve.main())\n' if release else
             '    print("synthetic device admitted")\n'))
-        self.state = directory / 'state'
+        self.state = state or directory / 'state'
         if release:
             sys.path.insert(0, str(HERE))
             import volume
-            volume.initialize(self.state, account)
+            if state is None:
+                volume.initialize(self.state, account)
+            else:
+                volume.restore(self.state, account)
         else:
             self.state.mkdir(mode=0o700)
 
@@ -137,22 +151,25 @@ else:
                 '-o', 'ProxyCommand=' + line, 'jcode@127.0.0.1', original]
 
     @contextmanager
-    def channel(self, name, *, lost=False):
+    def channel(self, name, *, lost=False, refused=False):
         with subprocess.Popen(self.command(self.directory / name), bufsize=0,
                               env={'PATH': '/usr/bin:/bin', 'HOME': str(self.directory)},
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
             try:
                 yield proc
-                proc.stdin.close()
                 if lost:
                     require(proc.wait(18) == -9, 'expected test client loss')
+                elif refused:
+                    # Keep input open: client EOF must not cause the refusal.
+                    require(proc.wait(18) != 0 and not proc.stdout.read(1), 'request not refused')
                 else:
+                    proc.stdin.close()
                     require(proc.wait(18) == 0 and not proc.stdout.read(1), 'SSH worker shutdown failed')
             finally:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
-                if proc.returncode and not lost:
+                if proc.returncode and not lost and not refused:
                     print(proc.stderr.read()[-512:], file=sys.stderr)
 
 
