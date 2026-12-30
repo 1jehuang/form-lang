@@ -62,6 +62,7 @@ class HttpsTest(unittest.TestCase):
                     self.assertEqual(stream.readline(), f'GET {path} HTTP/1.1\r\n'.encode())
                     headers = parse_headers(stream)
                 self.assertEqual(headers['Host'], 'reader.test')
+                self.assertEqual(headers['User-Agent'], 'FormBrowser/experimental (+https://jcode.sh/form-lang)')
                 self.assertNotIn('Cookie', headers)
                 self.assertNotIn('Authorization', headers)
                 tls.sendall(reply)
@@ -136,6 +137,53 @@ class HttpsTest(unittest.TestCase):
             ('/via.png', redirect('https://other.test/logo.png')),
         ])
         self.assertEqual([d['text'] for d in doc['draws'] if d['text']], ['direct', 'redirected'])
+        self.assertIn('Some styles unavailable', doc['status'])
+
+    def test_missing_sheet_does_not_mask_field_or_find_status(self):
+        page = '''<link rel=stylesheet href="https://other.test/missing.css">
+            <p>Story</p><input type=search>'''
+        entry = [('/', response(page))]
+        self.assertEqual(self.browse(entry, 'find:story')['status'], '1 of 1')
+        # An empty status allows the chrome to show the search URL warning.
+        self.assertEqual(self.browse(entry, 'tab')['status'], '')
+
+    def test_only_potential_screen_sheets_are_requested(self):
+        html = '''<link rel=stylesheet href="dark.css" media="(prefers-color-scheme:dark)">
+            <link rel=stylesheet href="print.css" media=print>
+            <link rel=stylesheet href="disabled.css" disabled>
+            <link rel=stylesheet href="small.css" media="(max-width:480px)">
+            <p id=text>Chapter</p>'''
+        doc = self.browse([('/', response(html)),
+                           ('/small.css', response('p{color:#123456}', 'text/css'))],
+                          'resize:320x400')
+        self.assertEqual(next(n['ink'] for n in doc['nodes'] if n['id'] == 'text'), 0x123456)
+
+    def test_over_budget_web_styles_fall_back_as_a_whole(self):
+        # A large responsive sheet can hit the rule limit on load or after
+        # resize. No partial colors, repeated fetches or web scripts survive.
+        html = '''<title>Article</title><link rel=stylesheet href="app.css">
+            <script>document.title='Changed'</script><body><p hidden>Hidden</p>
+            <p id=copy>Reader</p><b style="display:none">Omitted</b>
+            <a href="/next" style="color:#123456">Continue</a>'''
+        first = 'p{color:white;background:#222}'
+        more = 'main{font-size:20px}' * 512
+        for css, actions in [(first + more, ()),
+                             (first + '@media(max-width:400px){' + more + '}',
+                              ('resize:320x480', 'resize:640x480'))]:
+            exchanges = [('/', response(html)), ('/app.css', response(css, 'text/css'))]
+            doc = self.browse(exchanges, *actions)
+            self.assertEqual(doc['title'], 'Article')
+            self.assertIn('Using basic layout', doc['status'])
+            self.assertEqual([d['text'] for d in doc['draws'] if d['text']], ['Reader', 'Continue'])
+            p = next(n for n in doc['nodes'] if n['id'] == 'copy')
+            self.assertEqual((p['ink'], p['fill']), (0x202124, 0x1000000))
+            self.assertEqual(next(n['ink'] for n in doc['nodes'] if n['tag'] == 'a'), 0x123456)
+            wide = self.browse(exchanges, *actions, 'resize:1280x680')
+            x, _, width, height = next(n['box'] for n in wide['nodes'] if n['id'] == 'copy')
+            self.assertEqual((x, width, height), (256, 768, 24))
+            next_page = self.browse(exchanges + [('/next', response('Next'))], *actions,
+                                    'tab', 'enter')
+            self.assertEqual((next_page['url'], next_page['status']), (ORIGIN + '/next', ''))
 
     def test_navigation_disclosure_click_keyboard_and_resize(self):
         page = '''<title>Reader</title><style>button[aria-expanded=true] { color:#18589a }</style>

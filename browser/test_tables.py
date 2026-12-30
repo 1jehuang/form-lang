@@ -30,6 +30,11 @@ def render(html, *actions):
 
 
 class TableTest(unittest.TestCase):
+    def test_small_missing_icon_preserves_real_alt_text(self):
+        _, draws, _ = render('''<img width=18 src="absent.png"><img width=28 alt="OK">
+                              <img width=18 alt="WW"><img width=18 alt=""><img src="other.png">''')
+        self.assertEqual([d['text'] for d in draws if d['text']], ['?', 'OK', 'W', '[image]'])
+
     def test_center_positions_grid_without_centering_cell_text(self):
         html = '''<center><table id=grid width="80%" cellspacing=0 cellpadding=0>
             <tr><td>Story</td><td align=right id=right>Rank</td></tr></table></center>

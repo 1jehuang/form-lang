@@ -17,7 +17,7 @@ static struct {
     char css[INPUT_CAP];
     unsigned char bytes[ASSET_CAP + 1];
     Fonts *fonts;
-    bool web;
+    bool web, basic, missing_css;
     Word anchor, extent;
     Match match;
     char search[URL_CAP];
@@ -47,34 +47,38 @@ static bool resize_page(Doc *d, unsigned w, unsigned h) {
 static bool assets(Doc *d) {
     size_t used = 0, budget = 32u << 20;
     unsigned count = 0;
-    for (unsigned i = 0; i < d->count && count < 23; ++i) {
+    for (unsigned i = 0; i < d->count; ++i) {
         Node *n = &page.nodes[i];
-        const char *url = NULL;
-        Reply q = {0};
+        const char *url;
+        unsigned kind;
         if (brEq(n->name, W("img"))) {
-            q.kind = IMAGE;
+            kind = IMAGE;
             url = STR(brAttr(W(n), W("src")));
         } else if (brEq(n->name, W("link")) &&
                    brSame(brAttr(W(n), W("rel")), W("stylesheet")) &&
                    brSheetMatches(W(d), W(n), 1)) {
-            q.kind = STYLESHEET;
+            kind = STYLESHEET;
             url = STR(brAttr(W(n), W("href")));
+        } else continue;
+        if (!url || !*url) continue;
+        if (count >= 23 || strlen(url) >= URL_CAP) {
+            if (kind == STYLESHEET) page.missing_css = true;
+            continue;
         }
-        if (!url || !*url || strlen(url) >= sizeof q.target) continue;
         ++count;
+        Reply q = {.kind = kind};
         strcpy(q.target, url);
         unsigned len = 0;
         if (!send_all(1, &q, sizeof q) || !receive(0, &len, sizeof len) ||
             len > ASSET_CAP || !receive(0, page.bytes, len)) return false;
-        if (!len) continue;
-        if (q.kind == IMAGE) {
-            n->image = W(decode_image(page.bytes, len, &budget));
-        } else if (len + 1 <= INPUT_CAP - used) {
+        if (kind == IMAGE) {
+            if (len) n->image = W(decode_image(page.bytes, len, &budget));
+        } else if (len && len + 1 <= INPUT_CAP - used) {
             page.sheets[i] = W(page.css + used);
             memcpy(page.css + used, page.bytes, len);
             used += len;
             page.css[used++] = 0;
-        }
+        } else page.missing_css = true;
     }
     return true;
 }
@@ -101,16 +105,29 @@ static bool open_document(Doc *d, Command cmd) {
     return d->error == 0;
 }
 
-static bool reflow(Doc *d) {
+static bool cascade(Doc *d) {
     /* CSS copies are temporary. Computed styles are values or DOM pointers,
      * never borrowed rule strings. Clear the region before reuse by script. */
     Word mark = d->used;
     memset(page.rules, 0, sizeof page.rules);
-    if (!brStyle(W(d))) return false;
-    /* Web pages have no script VM. Their disclosure table owns Doc_state. */
-    if (page.web) brMenus(W(d));
+    bool ok = brStyle(W(d), page.basic);
     memset(page.pool + mark/8, 0, d->used - mark);
     d->used = mark;
+    return ok;
+}
+
+static bool reflow(Doc *d) {
+    if (!cascade(d)) {
+        /* Abandon the entire over-budget stylesheet pass, never a suffix of
+         * it. Retry once per web document, without refetching any assets.
+         * Local tests, allocation failures and other errors still fail. */
+        if (!page.web || page.basic || d->error != 3) return false;
+        page.basic = true;
+        d->error = 0;
+        if (!cascade(d)) return false;
+    }
+    /* Web pages have no script VM. Their disclosure table owns Doc_state. */
+    if (page.web) brMenus(W(d));
     /* A relayout invalidates all retained draw indices. */
     page.match = (Match){0};
     page.anchor = page.extent = 0;
@@ -167,6 +184,13 @@ static bool present(Doc *d, Reply *r) {
     r->draws = d->length;
     label(r->title, sizeof r->title, STR(d->title));
     if (!*r->status && d->message) label(r->status, sizeof r->status, STR(d->message));
+    /* Keep link previews, find results and the normal editing warning. */
+    if (!*r->status && !r->editing && page.web) {
+        if (page.basic)
+            label(r->status, sizeof r->status, "Stylesheet limit reached. Using basic layout.");
+        else if (page.missing_css)
+            label(r->status, sizeof r->status, "HTTPS   /   Scripts off   /   Some styles unavailable");
+    }
     r->bytes = d->width * d->height * 4;
     return send_all(1, r, sizeof *r) && send_all(1, PTR(void, d->pixels), r->bytes);
 }

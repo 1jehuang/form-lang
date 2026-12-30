@@ -288,6 +288,21 @@ class BrowserTest(unittest.TestCase):
                 self.assertEqual(node['ink'] == 0x2468ac, tall)
                 self.assertEqual(node['fill'] == 0xaceace, short)
 
+    def test_percentage_height_needs_a_definite_parent(self):
+        self.start.write_text('''<html style="height:100%"><body style="margin:0">
+            <form><input type=submit id=auto style="height:100%" value="Go"></form>
+            <div style="height:80px"><div id=half style="height:50%"></div></div>
+            <div><div id=viewport style="height:25vh"></div></div>
+            <p id=story>First paragraph</p></body></html>''')
+        for height in (400, 640):
+            page = self.browse(f'resize:360x{height}')
+            boxes = {n['id'] or n['tag']: n['box'] for n in page['nodes']}
+            self.assertEqual(boxes['html'][3], height)
+            self.assertLess(boxes['auto'][3], 50)
+            self.assertEqual(boxes['half'][3], 40)
+            self.assertEqual(boxes['viewport'][3], height // 4)
+            self.assertLess(sum(boxes['story'][1::2]), height)
+
     def test_navigation_list_spacing_and_author_overrides(self):
         self.start.write_text('''<nav><ul>
             <li id=a><a href="#one">Chapter one</a></li><li id=b>Second</li><li hidden>Gone</li>

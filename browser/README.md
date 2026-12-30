@@ -68,9 +68,9 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 
 ## What runs where
 
-* **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`
-  and `Style` cascade declarations including inline styles, linked CSS and
-  width and height queries. Pages using `:hover` or `:focus` update their cascade on
+* **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`,
+  `Media` and `Style` cascade inline styles and eligible stylesheets in
+  document order. Pages using `:hover` or `:focus` update their cascade on
   pointer or focus changes. `Layout`, `Lines`, `Tables` and `Flex` produce a retained
   display list. `Paint` and `Raster` rasterize boxes, glyph masks and images
   into packed XRGB. `Actions` handles focus, hit testing and edits. `Find`
@@ -105,13 +105,32 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 Local links start at the initial document's directory, not the host's `/`.
 The loader opens path components relative to that directory without following
 symlinks. Use a dedicated fixture directory. Local files are limited to HTML,
-CSS, PNG and JPEG. No network access is needed to run the examples or tests.
+CSS, PNG and JPEG. The local examples and automated tests run offline.
+
+## Reading public pages
+
 On Linux, an explicit HTTPS start address, an address typed into the window
-or `--online` enables public HTTPS. For example:
+or `--online` enables public HTTPS. Try a tutorial at two widths:
 
 ```sh
-browser/out/form-browser https://example.com/ --snapshot example.png
+b=browser/out/form-browser
+"$b" --size 1024x680 https://docs.python.org/3/tutorial/ --snapshot tutorial.png
+"$b" --size 360x680 https://docs.python.org/3/tutorial/ --snapshot narrow.png
 ```
+
+The browser identifies itself as `FormBrowser/experimental`. It displays the
+HTML the server sends and never runs web scripts. Use a page's **Jump to
+content** link or Ctrl+F to get past long menus. Two status messages explain
+why a page may look different:
+
+* **Some styles unavailable** means a linked stylesheet was blocked, missing
+  or did not fit the resource budget. The other sheets still apply.
+* **Stylesheet limit reached. Using basic layout.** On HTTPS pages only, if
+  the cascade hits its processing limit, the browser retries once without
+  author stylesheets. It centers the body at up to 48em with 1.5 line spacing.
+  Inline styles and HTML `hidden` still apply. The document stays in this
+  layout on resize, without fetching the assets again. Content hidden only
+  by a discarded stylesheet can become visible. This is not article extraction.
 
 The host requires DNS names, public IPv4 destinations on port 443, certificate
 and hostname checks, supported response types and same-origin stylesheets and
@@ -128,10 +147,25 @@ authenticated browsing. Do not treat these policies as a complete security revie
 
 ## Page features and limits
 
-* **Responsive CSS:** `vw`, `vh`, `vmin` and `vmax` lengths follow the
-  viewport on resize. Media rules accept one min/max width or height test
-  in pixels. The browser uses a light scheme and picks the first color
-  from `light-dark()` when both arguments are supported plain colors.
+* **Responsive CSS:** `@media` and stylesheet `media` attributes support
+  `screen`, `all`, `only` with a media type, comma alternatives and `and`
+  combinations of min/max width or height in pixels and
+  `prefers-color-scheme: light`. Disabled, print-only and dark-only sheets
+  are skipped. Size-dependent sheets can apply after resize. The light
+  scheme selects the first of two supported plain colors in `light-dark()`.
+  `vw`, `vh`, `vmin` and `vmax` follow the viewport. A normal-flow percentage
+  height needs a definite parent height or the initial containing block.
+* **Navigation:** simple lists in navigation landmarks wrap into rows by
+  default. On HTTPS pages, `Menus` recognizes up to 64 explicit button/panel
+  pairs inside `nav` or `role=navigation`. Click or focus and press Enter to
+  toggle a `button` with `type=button`, `aria-expanded=true` or `false`, and
+  `aria-controls` naming the unique ID of the immediately following panel.
+  Opening a panel does not override `display:none` or run an event handler.
+* **Tables and labels:** automatic columns use bounded content measurements
+  so short ranks and icons can leave more room for text. Legacy centering
+  can center a table without centering its cells' text. Empty buttons can
+  use `aria-label`. Missing images use `alt` when supplied, otherwise
+  `[image]` or `?` if space is tight.
 * **CSS selectors:** attribute presence, `=`, `~=`, `|=`, `^=`, `$=`, `*=` and
   the ASCII case-insensitive `i` flag. Structural tests include `:first-child`,
   `:last-child`, `:only-child` and `:empty`. Also supported: `:link`, `:enabled`,
@@ -171,7 +205,7 @@ GET requests and resource loading, not the public IPv4 socket filter.
 KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
 isolated Linux tree and the Form guest, with no Qt libraries in the tree.
 For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
--p 'test_[bfhs]*.py' -v`. The last command in the block exercises the full
+-p 'test_[bfhst]*.py' -v`. The last command in the block exercises the full
 Niri desktop, including the native browser's Start → Guide → Back pixels,
 the scripted preview, the submitted card and its query disclosure.
 
@@ -181,7 +215,7 @@ two complete architecture-v2 call graphs, not an unchecked extension to one:
 * `profile.pin` and `Profile.form` cover parsing, styling, layout, rasterization,
   editing, selection and find.
 * `runtime/profile.pin` and `runtime/Profile.form` cover scripts, default
-  actions, forms, addresses and history. All module sources live here in
+  actions, menus, forms, addresses and history. All module sources live here in
   `browser/`. Use `python3 -B browser/build.py` to check both sets.
 
 `build.py` takes one private source snapshot and stages each pinned sibling
@@ -209,6 +243,12 @@ decoder against three ASCII ranges, assuming unsigned comparison, wrapping
 subtraction and ordinary addition. A second fresh-profile mutation excludes
 uppercase F and must fail. This law is about a single digit, not the whole
 query parser or URL policy.
+
+`mediaBoundary` in `Media.form` checks the reflected `cmWithin` comparison
+for inclusive minimum and maximum thresholds in hundredths of a pixel. It
+assumes unsigned comparisons and a viewport dimension small enough to multiply
+by 100 without overflow. Making the minimum exclusive must fail even with a
+fresh profile. This checks the comparison, not the entire media parser.
 
 This does **not** prove general memory safety, standards compatibility, the
 C adapter, libraries or OS isolation. Pixel and guest comparisons are tests.

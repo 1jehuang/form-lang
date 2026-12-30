@@ -137,6 +137,7 @@ static CURLcode transfer(CURL *curl, const char *url, Download *d) {
     if (rc != CURLE_OK) return rc; \
 } while (0)
     SET(URL, url);
+    SET(USERAGENT, "FormBrowser/experimental (+https://jcode.sh/form-lang)");
     SET(PROTOCOLS_STR, "https");
     SET(DISALLOW_USERNAME_IN_URL, 1L);
     SET(PROXY, "");
