@@ -1,0 +1,244 @@
+import XgLeaseMapPlan
+system implements XpsIo
+# Internal read-only checks for xgLease. No standalone authority.
+
+# Active-only structural revalidation. Do not call a cold domain grant,
+# dualRootCheck, or any installer after the external grant request.
+# Check both entire images against the grant-free word oracles. No live
+# table entry is ever used as a pointer. d and s match their private seals.
+proc xgLeaseWalk d
+local out root pa pd off ptr v want s
+out = load64 d 0xb0
+root = load64 d 0xb8
+pa = load64 d 0xe8
+pd = load64 d 0x248
+pd = pd >> 18
+pd = pd + 0x6000
+off = 0
+# cut radio d out root pa pd off
+radio:
+want = call scDomainWord off root pa pd
+ptr = out + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 0x9000 goto radio
+out = load64 d 0xc8
+root = load64 d 0xd0
+s = load64 d 0x110
+pd = load64 s 72
+pd = pd >> 18
+pd = pd + 0x6000
+off = 0
+# cut disk d out root s pd off
+disk:
+want = call xgDomainWord off root s pd
+ptr = out + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 0x8000 goto disk
+v = call dualRootRead d
+return v
+bad:
+return 0
+end
+
+# No SC service, wake, rebind or BAR read. Its private state must still
+# be in bound, stopped phase 1 under the original sealed reservation.
+proc xgLeaseStopped d epoch
+local a s v want
+a = load64 d 0xe0
+s = a + 0xd000
+v = load64 s
+if v != 1 goto bad
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s 0xf00
+if v != 0 goto bad
+want = load64 d 0x128
+v = load64 s 0xf08
+if v != want goto bad
+want = load64 d 0x248
+v = load64 s 16
+if v != want goto bad
+want = load64 d 0x1b8
+v = load64 s 24
+if v != want goto bad
+want = load64 d 0x1c8
+v = load64 s 32
+if v != want goto bad
+want = load64 d 0xb8
+want = want + 0x4000
+v = load64 s 128
+if v != want goto bad
+return 1
+bad:
+return 0
+end
+
+# Structural active path. Trust the immutable seals produced by dualRoot,
+# not the original cold rights or commands as present-tense evidence.
+proc xgLeaseActive d t epoch
+local v rt dst s
+v = call dualRootHeader d epoch
+if v != 1 goto bad
+dst = d + 0x800
+v = call dualRootSame dst d 0x440
+if v != 1 goto bad
+v = call dualRootSpace d
+if v != 1 goto bad
+dst = d + 0xc40
+s = load64 d 0x110
+v = call dualRootSame dst s 256
+if v != 1 goto bad
+rt = load64 d 0xa0
+rt = rt | 0x400
+v = load64 d 0x40
+if v != epoch goto bad
+v = load64 d 0x48
+if v != rt goto bad
+v = load64 d 0x500
+if v != epoch goto bad
+v = load64 d 0x508
+if v != rt goto bad
+v = load64 d 0x510
+if v != 0x12000 goto bad
+# cut image d t epoch rt
+image:
+v = load64 t 40
+if v != rt goto bad
+v = call dualUnitTables d t
+if v != 1 goto bad
+v = call dualUnitRoute d t
+if v != 1 goto bad
+v = call xgLeaseStopped d epoch
+if v != 1 goto bad
+v = call xgLeaseWalk d
+if v != 1 goto bad
+return rt
+bad:
+return 0
+end
+
+# Match all 256 bytes of the independently refreshed c header to sealed s
+# except the specific new control backing and the confirmed BME bit. The
+# independent SC header must match every byte. No PCI aperture is supplied.
+proc xgLeaseHeaders d c t
+local v s p q want
+p = d + 0x400
+q = t + 384
+v = call dualRootSame p q 64
+if v != 1 goto bad
+s = load64 d 0x110
+v = call dualRootSame s c 120
+if v != 1 goto bad
+want = load64 d 0x190
+want = want + 4096
+v = load64 c 120
+if v != want goto bad
+p = s + 128
+q = c + 128
+v = call dualRootSame p q 64
+if v != 1 goto bad
+p = s + 200
+q = c + 200
+v = call dualRootSame p q 56
+if v != 1 goto bad
+v = load16 c 196
+want = load64 t 168
+if v != want goto bad
+v = load64 c 192
+v = v & 0xfffffffbffffffff
+want = load64 s 192
+if v != want goto bad
+return 1
+bad:
+return 0
+end
+
+# Last cold check while both functions are still stopped. All later
+# calls, even final acknowledgement, use the active structural path.
+proc xgLeaseRoot d u t m epoch stage
+local v rt want
+if stage != 0 goto active
+rt = call dualUnitGrant d u t m epoch
+if rt == 0 goto bad
+return rt
+active:
+v = load64 t 8
+if v != d goto bad
+v = load64 t 16
+if v != u goto bad
+v = load64 t 24
+if v != m goto bad
+want = load64 d 0x170
+v = load64 t 48
+if v != want goto bad
+want = load64 d 0x178
+v = load64 t 56
+if v != want goto bad
+v = load64 t 64
+if v != 8192 goto bad
+rt = call xgLeaseActive d t epoch
+return rt
+bad:
+return 0
+end
+
+# Only after the entire RAM admission, including grant and publication.
+# Require persistent TES and the exact SW completion, not IQH alone.
+proc xgLeaseUnit t m rt
+local v q pa tag iqa
+v = call scUnitProfile m 10
+if v != 1 goto bad
+q = load64 t 48
+pa = load64 t 56
+tag = load64 t 120
+v = call scUnitImage q pa tag
+if v != 1 goto bad
+iqa = pa | 0x800
+v = call scUnitBack m 10 iqa rt
+if v != 1 goto bad
+v = call scUnitReply m q 10 128 tag
+if v != 130 goto bad
+v = call scUnitHealth m
+if v != 1 goto bad
+v = load32 m 0x1c
+if v != 0xc4000000 goto bad
+return 1
+bad:
+return 0
+end
+
+# Read only the independently authorized XG BAR. Check disabled before
+# a BME request and again at open. Require actual normal shutdown before
+# a revoke request and retain it through the final off acknowledgement.
+proc xgLeaseBar c t stage
+local bar cap vs v want
+bar = load64 c 96
+cap = load64 bar
+want = load64 t 328
+if cap != want goto bad
+vs = load32 bar 8
+want = load64 t 336
+if vs != want goto bad
+v = call xgStride cap vs
+if v == 0 goto bad
+if stage < 2 goto cold
+if stage < 7 goto done
+v = load32 bar 20
+if v != 0x464001 goto bad
+v = load32 bar 28
+if v != 9 goto bad
+return 1
+cold:
+v = load32 bar 20
+if v != 0 goto bad
+v = load32 bar 28
+if v != 0 goto bad
+done:
+return 1
+bad:
+return 0
+end

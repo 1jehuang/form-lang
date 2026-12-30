@@ -12,7 +12,7 @@ and the standalone [Form Native](XPS-NATIVE.md) kernel.
 The 26-case virtual EFI comparison found no incompatibilities in the
 tested cases. The [protocol tests](#hardware-protocol-code-in-the-comparison)
 produced the same original 63 rows on Linux, Form KVM and Form EFI under TCG.
-The expanded 76-row library also passed a separate, RAM-only TCG observer.
+The expanded 78-row library also passed a separate, RAM-only TCG observer.
 The direct disk test **rejected** `rw` on a disposable virtual disk as
 expected. No test booted Form on the physical laptop or used the installed
 Arch root as a guest boot disk.
@@ -87,6 +87,7 @@ writes the ordered records. It is a test, not part of the proof.
 | WlanDomain, WlanUnit | [SC-only scalable root](../scripts/xps/WlanDomain.md) and [queued invalidation and activation](../scripts/xps/WlanUnit.md) for a handed-off cold unit | Exclusive dmar2 ownership including idle NVMe, verified cache visibility and physical invalidation. No bus-master grant. |
 | XgGrant through XgDrive, XgDomain | [Kioxia XG10](XPS-XG10.md) controller, queue and read protocol and a [storage-only root](../scripts/xps/XgDomain.md) | Caller-supplied cold-state evidence, DMA grants and completion. No physical read, unlock or write. |
 | DualRoot, DualUnit | [Shared scalable root](../scripts/xps/DualRoot.md) and [cold activation](../scripts/xps/DualUnit.md) for the two requesters on dmar2 | The entire unit must be handed off first. Both endpoints stay stopped with bus mastering disabled. |
+| XgLeaseMap, XgLease | [One authorized XG10 read](../scripts/xps/XgLease.md) after joint activation, explicit consumption, normal shutdown and confirmed revoke | Independent owner supplies fresh evidence and performs any PCI command change. SC stays stopped. The RAM fixture does not authorize hardware access or release. |
 | HdaRoute, HdaPcm, HdaRings, HdaStream | Direct analog codec verbs, command/response ring accounting, 48 kHz stereo PCM16 periods and the register sequence for one output stream | Qualified codec path, controller setup, DMA, register access, timing, interrupts and actual output |
 
 The following compositions run on memory supplied by the test caller:
@@ -115,12 +116,12 @@ The following compositions run on memory supplied by the test caller:
   associated link and an immutable receive buffer with trailers removed.
   No firmware or radio was loaded or used.
 
-The 289 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 307 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects. The 306
+results. The Form plans bind the implemented branches and effects. The 331
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 8,848 linked propositions over 135,579 bytes,
-separate from the 9,373 work rows. The caller verifies those bytes again
+machine checker discharges 9,342 linked propositions over 142,751 bytes,
+separate from the 9,872 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
 module while retaining approved plans, rewrite both source and plan to

@@ -1,0 +1,807 @@
+import XpsWords
+
+# Architecture-2 handler plans. See XgLease.md for the transfer boundary.
+
+def Plan_xgLeaseWalk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d : V) : R :=
+  let begin := fun (out root pa pd : V) =>
+    radio d out root pa (plus (shr pd (lit 0x12)) (lit 0x6000)) (lit 0x0);
+  read64 d (lit 0xb0) (fun (out : V) => read64 d (lit 0xb8) (fun (root : V) =>
+    read64 d (lit 0xe8) (fun (pa : V) => read64 d (lit 0x248) (begin out root pa))))
+
+def Plan_xgLeaseWalk_radio (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d out root pa pd off : V) : R :=
+  let z := lit 0x0;
+  let begin := read64 d (lit 0xc8) (fun (x : V) => read64 d (lit 0xd0) (fun (r : V) =>
+    read64 d (lit 0x110) (fun (s : V) => read64 s (lit 0x48) (fun (io : V) =>
+      disk d x r s (plus (shr io (lit 0x12)) (lit 0x6000)) z))));
+  let next := plus off (lit 0x8);
+  let more := lt next (lit 0x9000) (radio d out root pa pd next) begin;
+  scDomainWord off root pa pd (fun (want : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v want more (ret z)))
+
+def Plan_xgLeaseWalk_disk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d out root s pd off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let more := lt next (lit 0x8000) (disk d out root s pd next) (dualRootRead d ret);
+  xgDomainWord off root s pd (fun (want : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v want more (ret z)))
+
+def Plan_xgLeaseStopped (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d epoch : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  read64 d (lit 0xe0) (fun (a : V) =>
+    let s := plus a (lit 0xd000);
+    let at := fun (off : W64) (x : V) (k : R) =>
+      read64 s (lit off) (fun (v : V) => eq v x k no);
+    let same := fun (src dst : W64) (k : R) => read64 d (lit src) (fun (x : V) => at dst x k);
+    let sl := read64 d (lit 0xb8) (fun (root : V) => at 0x80 (plus root (lit 0x4000)) (ret (lit 0x1)));
+    let layout := same 0x128 0xf08 (same 0x248 0x10 (same 0x1b8 0x18 (same 0x1c8 0x20 sl)));
+    at 0x0 (lit 0x1) (at 0x8 epoch (at 0xf00 z layout)))
+
+def Plan_xgLeaseActive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgLeaseWalk : V -> (V -> R) -> R)
+    (image : V -> V -> V -> V -> R)
+    (d t epoch : V) : R :=
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let field := fun (off : W64) (x : V) (k : R) =>
+    read64 d (lit off) (fun (v : V) => eq v x k no);
+  let root := read64 d (lit 0xa0) (fun (pa : V) =>
+    let rt := bor pa (lit 0x400);
+    let size := field 0x510 (lit 0x12000) (image d t epoch rt);
+    field 0x40 epoch (field 0x48 rt (field 0x500 epoch (field 0x508 rt size))));
+  let snapshot := read64 d (lit 0x110) (fun (s : V) =>
+    dualRootSame (plus d (lit 0xc40)) s (lit 0x100) (ok root));
+  let room := dualRootSpace d (ok snapshot);
+  let sealed := dualRootSame (plus d (lit 0x800)) d (lit 0x440) (ok room);
+  dualRootHeader d epoch (ok sealed)
+
+def Plan_xgLeaseActive_image (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgLeaseWalk : V -> (V -> R) -> R)
+    (image : V -> V -> V -> V -> R)
+    (d t epoch rt : V) : R :=
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let pages := xgLeaseWalk d (ok (ret rt));
+  let quiet := xgLeaseStopped d epoch (ok pages);
+  let bound := dualUnitTables d t (ok (dualUnitRoute d t (ok quiet)));
+  read64 t (lit 0x28) (fun (v : V) => eq v rt bound no)
+
+def Plan_xgLeaseHeaders (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (d c t : V) : R :=
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let disk := read64 d (lit 0x110) (fun (s : V) =>
+    let chunk := fun (off n : W64) (k : R) =>
+      dualRootSame (plus s (lit off)) (plus c (lit off)) (lit n) (ok k);
+    let header := read64 c (lit 0xc0) (fun (x : V) => read64 s (lit 0xc0) (fun (y : V) =>
+      eq (band x (lit 0xfffffffbffffffff)) y (ret (lit 0x1)) no));
+    let cmd := read16 c (lit 0xc4) (fun (x : V) => read64 t (lit 0xa8) (fun (y : V) => eq x y header no));
+    let tail := chunk 0x80 0x40 (chunk 0xc8 0x38 cmd);
+    let addr := read64 d (lit 0x190) (fun (pa : V) => read64 c (lit 0x78) (fun (v : V) =>
+      eq v (plus pa (lit 0x1000)) tail no));
+    dualRootSame s c (lit 0x78) (ok addr));
+  dualRootSame (plus d (lit 0x400)) (plus t (lit 0x180)) (lit 0x40) (ok disk)
+
+def Plan_xgLeaseRoot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitGrant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseActive : V -> V -> V -> (V -> R) -> R)
+    (d u t m epoch stage : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let at := fun (off : W64) (x : V) (k : R) =>
+    read64 t (lit off) (fun (v : V) => eq v x k no);
+  let same := fun (src dst : W64) (k : R) => read64 d (lit src) (fun (x : V) => at dst x k);
+  let active := at 0x40 (lit 0x2000) (xgLeaseActive d t epoch ret);
+  let bound := at 0x8 d (at 0x10 u (at 0x18 m (same 0x170 0x30 (same 0x178 0x38 active))));
+  let off := dualUnitGrant d u t m epoch (fun (rt : V) => eq rt z no (ret rt));
+  eq stage z off bound
+
+def Plan_xgLeaseUnit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitBack : V -> V -> V -> V -> (V -> R) -> R)
+    (scUnitHealth : V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (scUnitProfile : V -> V -> (V -> R) -> R)
+    (scUnitReply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (t m rt : V) : R :=
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let tes := read32 m (lit 0x1c) (fun (st : V) => eq st (lit 0xc4000000) yes no);
+  let health := scUnitHealth m (ok tes);
+  let check := fun (q pa tag : V) =>
+    let reply := scUnitReply m q (lit 0xa) (lit 0x80) tag (fun (r : V) => eq r (lit 0x82) health no);
+    let back := scUnitBack m (lit 0xa) (bor pa (lit 0x800)) rt (ok reply);
+    scUnitImage q pa tag (ok back);
+  let bound := read64 t (lit 0x30) (fun (q : V) => read64 t (lit 0x38) (fun (pa : V) =>
+    read64 t (lit 0x78) (check q pa)));
+  scUnitProfile m (lit 0xa) (ok bound)
+
+def Plan_xgLeaseBar (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (c t stage : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  read64 c (lit 0x60) (fun (bar : V) =>
+    let status := fun (cc st : W64) => read32 bar (lit 0x14) (fun (x : V) => eq x (lit cc)
+      (read32 bar (lit 0x1c) (fun (y : V) => eq y (lit st) yes no)) no);
+    let boundary := lt stage (lit 0x2) (status 0x0 0x0) (lt stage (lit 0x7) yes (status 0x464001 0x9));
+    let profile := fun (cap vs : V) => xgStride cap vs (fun (v : V) => eq v z no boundary);
+    let version := fun (cap : V) => read32 bar (lit 0x8) (fun (vs : V) =>
+      read64 t (lit 0x150) (fun (x : V) => eq vs x (profile cap vs) no));
+    read64 bar z (fun (cap : V) => read64 t (lit 0x148) (fun (x : V) => eq cap x (version cap) no)))
+
+# Trace laws. Each edge can change the required invariant. The
+# hypotheses apply to arbitrary continuations, not only this driver.
+def XgLeaseMapGuard (R : Type1) (P Q : R -> Prop) (check : R -> R) : Prop :=
+  forall (k : R), Q k -> P (check k)
+
+# Start SC at word zero, with the full physical payload span and the sealed SC PDE.
+def XgLeaseSource : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d : V) (P : R -> Prop),
+  let owner := fun (k : V -> V -> V -> V -> R) => read64 d (lit 0xb0) (fun (va : V) =>
+    read64 d (lit 0xb8) (fun (base : V) => read64 d (lit 0xe8) (fun (pa : V) => read64 d (lit 0x248) (k va base pa))));
+  let pde := fun (io : V) => plus (shr io (lit 0x12)) (lit 0x6000);
+  (forall (k : V -> V -> V -> V -> R), (forall (a b r i : V), P (k a b r i)) -> P (owner k)) ->
+  (forall (a b r i : V), P (radio d a b r (pde i) (lit 0x0))) ->
+  P (Plan_xgLeaseWalk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootRead scDomainWord xgDomainWord radio disk d)
+
+theorem xgLeaseSource : XgLeaseSource :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d : V) (P : R -> Prop) =>
+  let owner := fun (k : V -> V -> V -> V -> R) => read64 d (lit 0xb0) (fun (va : V) =>
+    read64 d (lit 0xb8) (fun (base : V) => read64 d (lit 0xe8) (fun (pa : V) => read64 d (lit 0x248) (k va base pa))));
+  let pde := fun (io : V) => plus (shr io (lit 0x12)) (lit 0x6000);
+  fun (read : forall (k : V -> V -> V -> V -> R), (forall (a b r i : V), P (k a b r i)) -> P (owner k))
+    (first : forall (a b r i : V), P (radio d a b r (pde i) (lit 0x0))) =>
+    read (fun (a b r i : V) => radio d a b r (pde i) (lit 0x0)) first
+
+# SC oracle then exact compare. Only the complete 9-page path can start the sealed XG walk.
+def XgLeaseRadioScan : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d out root pa pd off : V) (P : R -> Prop)
+    (equal more end : Prop),
+  let z := lit 0x0;
+  let compare := fun (k : R) => scDomainWord off root pa pd (fun (x : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v x k (ret z)));
+  let next := plus off (lit 0x8);
+  let again := radio d out root pa pd next;
+  let first := read64 d (lit 0xc8) (fun (a : V) => read64 d (lit 0xd0) (fun (r : V) =>
+    read64 d (lit 0x110) (fun (p : V) => read64 p (lit 0x48) (fun (i : V) =>
+      disk d a r p (plus (shr i (lit 0x12)) (lit 0x6000)) z))));
+  (forall (k : R), (equal -> P k) -> P (compare k)) ->
+  (forall (a b : R), (more -> P a) -> (end -> P b) -> P (lt next (lit 0x9000) a b)) ->
+  (equal -> more -> P again) ->
+  (equal -> end -> P first) ->
+  P (Plan_xgLeaseWalk_radio V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootRead scDomainWord xgDomainWord radio disk d out root pa pd off)
+
+theorem xgLeaseRadioScan : XgLeaseRadioScan :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d out root pa pd off : V) (P : R -> Prop)
+    (equal more end : Prop) =>
+  let z := lit 0x0;
+  let compare := fun (k : R) => scDomainWord off root pa pd (fun (x : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v x k (ret z)));
+  let next := plus off (lit 0x8);
+  let again := radio d out root pa pd next;
+  let first := read64 d (lit 0xc8) (fun (a : V) => read64 d (lit 0xd0) (fun (r : V) =>
+    read64 d (lit 0x110) (fun (p : V) => read64 p (lit 0x48) (fun (i : V) =>
+      disk d a r p (plus (shr i (lit 0x12)) (lit 0x6000)) z))));
+  fun (match : forall (k : R), (equal -> P k) -> P (compare k))
+    (bounds : forall (a b : R), (more -> P a) -> (end -> P b) -> P (lt next (lit 0x9000) a b))
+    (loop : equal -> more -> P again)
+    (other : equal -> end -> P first) =>
+    match (lt next (lit 0x9000) again first) (fun (ok : equal) => bounds again first (loop ok) (other ok))
+
+# XG oracle then exact compare. After all eight pages require the full joint root too.
+def XgLeaseDiskScan : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d out root s pd off : V) (P : R -> Prop)
+    (equal more end : Prop),
+  let z := lit 0x0;
+  let verify := fun (k : R) => xgDomainWord off root s pd (fun (x : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v x k (ret z)));
+  let next := plus off (lit 0x8);
+  let again := disk d out root s pd next;
+  let joint := dualRootRead d ret;
+  (forall (k : R), (equal -> P k) -> P (verify k)) ->
+  (forall (a b : R), (more -> P a) -> (end -> P b) -> P (lt next (lit 0x8000) a b)) ->
+  (equal -> more -> P again) ->
+  (equal -> end -> P joint) ->
+  P (Plan_xgLeaseWalk_disk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootRead scDomainWord xgDomainWord radio disk d out root s pd off)
+
+theorem xgLeaseDiskScan : XgLeaseDiskScan :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> V -> R)
+    (d out root s pd off : V) (P : R -> Prop)
+    (equal more end : Prop) =>
+  let z := lit 0x0;
+  let verify := fun (k : R) => xgDomainWord off root s pd (fun (x : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v x k (ret z)));
+  let next := plus off (lit 0x8);
+  let again := disk d out root s pd next;
+  let joint := dualRootRead d ret;
+  fun (match : forall (k : R), (equal -> P k) -> P (verify k))
+    (bounds : forall (a b : R), (more -> P a) -> (end -> P b) -> P (lt next (lit 0x8000) a b))
+    (loop : equal -> more -> P again)
+    (both : equal -> end -> P joint) =>
+    match (lt next (lit 0x8000) again joint) (fun (ok : equal) => bounds again joint (loop ok) (both ok))
+
+# Re-attest stopped SC state and its exact BAR, IOVA, firmware and SL binding without touching the SC BAR.
+def XgLeaseRadioState : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d epoch : V) (P : R -> Prop)
+    (bound : V -> Prop) (quiet : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let owner := fun (k : V -> R) => read64 d (lit 0xe0) (fun (a : V) => k (plus a (lit 0xd000)));
+  let field := fun (s : V) (off : W64) (x : V) (k : R) => read64 s (lit off) (fun (v : V) => eq v x k no);
+  let state := fun (s : V) (k : R) => field s 0x0 (lit 0x1) (field s 0x8 epoch (field s 0xf00 z k));
+  let pair := fun (s : V) (src dst : W64) (k : R) => read64 d (lit src) (fun (a : V) => field s dst a k);
+  let profile := fun (s : V) (k : R) => pair s 0x128 0xf08 (pair s 0x248 0x10 k);
+  let firmware := fun (s : V) (k : R) => pair s 0x1b8 0x18 (pair s 0x1c8 0x20 k);
+  let sl := fun (s : V) => read64 d (lit 0xb8) (fun (p : V) => field s 0x80 (plus p (lit 0x4000)) (ret (lit 0x1)));
+  (forall (k : V -> R), (forall (s : V), bound s -> P (k s)) -> P (owner k)) ->
+  (forall (s : V) (k : R), bound s -> (quiet -> P k) -> P (state s k)) ->
+  (forall (s : V), XgLeaseMapGuard R P P (profile s)) ->
+  (forall (s : V), XgLeaseMapGuard R P P (firmware s)) ->
+  (forall (s : V), bound s -> quiet -> P (sl s)) ->
+  P (Plan_xgLeaseStopped V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      d epoch)
+
+theorem xgLeaseRadioState : XgLeaseRadioState :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d epoch : V) (P : R -> Prop)
+    (bound : V -> Prop) (quiet : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let owner := fun (k : V -> R) => read64 d (lit 0xe0) (fun (a : V) => k (plus a (lit 0xd000)));
+  let field := fun (s : V) (off : W64) (x : V) (k : R) => read64 s (lit off) (fun (v : V) => eq v x k no);
+  let state := fun (s : V) (k : R) => field s 0x0 (lit 0x1) (field s 0x8 epoch (field s 0xf00 z k));
+  let pair := fun (s : V) (src dst : W64) (k : R) => read64 d (lit src) (fun (a : V) => field s dst a k);
+  let profile := fun (s : V) (k : R) => pair s 0x128 0xf08 (pair s 0x248 0x10 k);
+  let firmware := fun (s : V) (k : R) => pair s 0x1b8 0x18 (pair s 0x1c8 0x20 k);
+  let sl := fun (s : V) => read64 d (lit 0xb8) (fun (p : V) => field s 0x80 (plus p (lit 0x4000)) (ret (lit 0x1)));
+  fun (private : forall (k : V -> R), (forall (s : V), bound s -> P (k s)) -> P (owner k))
+    (sc : forall (s : V) (k : R), bound s -> (quiet -> P k) -> P (state s k))
+    (memory : forall (s : V), XgLeaseMapGuard R P P (profile s))
+    (source : forall (s : V), XgLeaseMapGuard R P P (firmware s))
+    (table : forall (s : V), bound s -> quiet -> P (sl s)) =>
+    let check := fun (s : V) => profile s (firmware s (sl s));
+    private (fun (s : V) => state s (check s)) (fun (s : V) (b : bound s) =>
+      sc s (check s) b (fun (q : quiet) => memory s (firmware s (sl s)) (source s (sl s) (table s b q))))
+
+# The cold evidence remains immutable. Both seals and complete separation precede any active walk.
+def XgLeasePreserved : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgLeaseWalk : V -> (V -> R) -> R)
+    (image : V -> V -> V -> V -> R)
+    (d t epoch : V) (P A B C D : R -> Prop),
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let header := fun (k : R) => dualRootHeader d epoch (ok k);
+  let grant := fun (k : R) => dualRootSame (plus d (lit 0x800)) d (lit 0x440) (ok k);
+  let apart := fun (k : R) => dualRootSpace d (ok k);
+  let cold := fun (k : R) => read64 d (lit 0x110) (fun (s : V) =>
+    dualRootSame (plus d (lit 0xc40)) s (lit 0x100) (ok k));
+  let field := fun (off : W64) (x : V) (k : R) => read64 d (lit off) (fun (v : V) => eq v x k no);
+  let joint := fun (r : V) => field 0x40 epoch (field 0x48 r (field 0x500 epoch
+    (field 0x508 r (field 0x510 (lit 0x12000) (image d t epoch r)))));
+  let done := read64 d (lit 0xa0) (fun (p : V) => joint (bor p (lit 0x400)));
+  XgLeaseMapGuard R P A header ->
+  XgLeaseMapGuard R A B grant ->
+  XgLeaseMapGuard R B C apart ->
+  XgLeaseMapGuard R C D cold ->
+  D done ->
+  P (Plan_xgLeaseActive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootHeader dualRootSame dualRootSpace dualUnitRoute dualUnitTables xgLeaseStopped
+      xgLeaseWalk image d t epoch)
+
+theorem xgLeasePreserved : XgLeasePreserved :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgLeaseWalk : V -> (V -> R) -> R)
+    (image : V -> V -> V -> V -> R)
+    (d t epoch : V) (P A B C D : R -> Prop) =>
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let header := fun (k : R) => dualRootHeader d epoch (ok k);
+  let grant := fun (k : R) => dualRootSame (plus d (lit 0x800)) d (lit 0x440) (ok k);
+  let apart := fun (k : R) => dualRootSpace d (ok k);
+  let cold := fun (k : R) => read64 d (lit 0x110) (fun (s : V) =>
+    dualRootSame (plus d (lit 0xc40)) s (lit 0x100) (ok k));
+  let field := fun (off : W64) (x : V) (k : R) => read64 d (lit off) (fun (v : V) => eq v x k no);
+  let joint := fun (r : V) => field 0x40 epoch (field 0x48 r (field 0x500 epoch
+    (field 0x508 r (field 0x510 (lit 0x12000) (image d t epoch r)))));
+  let done := read64 d (lit 0xa0) (fun (p : V) => joint (bor p (lit 0x400)));
+  fun (h0 : XgLeaseMapGuard R P A header)
+    (h1 : XgLeaseMapGuard R A B grant)
+    (h2 : XgLeaseMapGuard R B C apart)
+    (h3 : XgLeaseMapGuard R C D cold)
+    (finish : D done) =>
+    let k2 := cold done;
+    let k1 := apart k2;
+    let k0 := grant k1;
+    h0 k0 (h1 k1 (h2 k2 (h3 done finish)))
+
+# Bind the identical released joint RTADDR, both actual routes, stopped radio and both full walks.
+def XgLeaseBoth : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgLeaseWalk : V -> (V -> R) -> R)
+    (image : V -> V -> V -> V -> R)
+    (d t epoch rt : V) (P A B C D E : R -> Prop),
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let root := fun (k : R) => read64 t (lit 0x28) (fun (v : V) => eq v rt k no);
+  let releases := fun (k : R) => dualUnitTables d t (ok k);
+  let routes := fun (k : R) => dualUnitRoute d t (ok k);
+  let quiet := fun (k : R) => xgLeaseStopped d epoch (ok k);
+  let pages := fun (k : R) => xgLeaseWalk d (ok k);
+  let done := ret rt;
+  XgLeaseMapGuard R P A root ->
+  XgLeaseMapGuard R A B releases ->
+  XgLeaseMapGuard R B C routes ->
+  XgLeaseMapGuard R C D quiet ->
+  XgLeaseMapGuard R D E pages ->
+  E done ->
+  P (Plan_xgLeaseActive_image V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootHeader dualRootSame dualRootSpace dualUnitRoute dualUnitTables xgLeaseStopped
+      xgLeaseWalk image d t epoch rt)
+
+theorem xgLeaseBoth : XgLeaseBoth :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgLeaseWalk : V -> (V -> R) -> R)
+    (image : V -> V -> V -> V -> R)
+    (d t epoch rt : V) (P A B C D E : R -> Prop) =>
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let root := fun (k : R) => read64 t (lit 0x28) (fun (v : V) => eq v rt k no);
+  let releases := fun (k : R) => dualUnitTables d t (ok k);
+  let routes := fun (k : R) => dualUnitRoute d t (ok k);
+  let quiet := fun (k : R) => xgLeaseStopped d epoch (ok k);
+  let pages := fun (k : R) => xgLeaseWalk d (ok k);
+  let done := ret rt;
+  fun (h0 : XgLeaseMapGuard R P A root)
+    (h1 : XgLeaseMapGuard R A B releases)
+    (h2 : XgLeaseMapGuard R B C routes)
+    (h3 : XgLeaseMapGuard R C D quiet)
+    (h4 : XgLeaseMapGuard R D E pages)
+    (finish : E done) =>
+    let k3 := pages done;
+    let k2 := quiet k3;
+    let k1 := routes k2;
+    let k0 := releases k1;
+    h0 k0 (h1 k1 (h2 k2 (h3 k3 (h4 done finish))))
+
+# Exact SC, XG prefix, certified second-page PA, seven current leaves, and every PCI bit except the separately tested BME.
+def XgLeaseIdentity : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (d c t : V) (P : R -> Prop)
+    (sc : Prop) (sealed : V -> Prop),
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let radio := fun (k : R) => dualRootSame (plus d (lit 0x400)) (plus t (lit 0x180)) (lit 0x40) (ok k);
+  let disk := fun (k : V -> R) => read64 d (lit 0x110) (fun (s : V) => dualRootSame s c (lit 0x78) (ok (k s)));
+  let page := fun (k : R) => read64 d (lit 0x190) (fun (a : V) => read64 c (lit 0x78) (fun (x : V) =>
+    eq x (plus a (lit 0x1000)) k no));
+  let at := fun (s : V) (off size : W64) (k : R) => dualRootSame (plus s (lit off))
+    (plus c (lit off)) (lit size) (ok k);
+  let config := fun (k : R) => read16 c (lit 0xc4) (fun (v : V) => read64 t (lit 0xa8) (fun (x : V) => eq v x k no));
+  let rest := fun (s : V) => read64 c (lit 0xc0) (fun (v : V) => read64 s (lit 0xc0) (fun (x : V) =>
+    eq (band v (lit 0xfffffffbffffffff)) x (ret (lit 0x1)) no));
+  (forall (k : R), (sc -> P k) -> P (radio k)) ->
+  (forall (k : V -> R), (forall (s : V), sealed s -> P (k s)) -> P (disk k)) ->
+  XgLeaseMapGuard R P P page ->
+  (forall (s : V), XgLeaseMapGuard R P P (at s 0x80 0x40)) ->
+  (forall (s : V), XgLeaseMapGuard R P P (at s 0xc8 0x38)) ->
+  XgLeaseMapGuard R P P config ->
+  (forall (s : V), sc -> sealed s -> P (rest s)) ->
+  P (Plan_xgLeaseHeaders V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootSame d c t)
+
+theorem xgLeaseIdentity : XgLeaseIdentity :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (d c t : V) (P : R -> Prop)
+    (sc : Prop) (sealed : V -> Prop) =>
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let radio := fun (k : R) => dualRootSame (plus d (lit 0x400)) (plus t (lit 0x180)) (lit 0x40) (ok k);
+  let disk := fun (k : V -> R) => read64 d (lit 0x110) (fun (s : V) => dualRootSame s c (lit 0x78) (ok (k s)));
+  let page := fun (k : R) => read64 d (lit 0x190) (fun (a : V) => read64 c (lit 0x78) (fun (x : V) =>
+    eq x (plus a (lit 0x1000)) k no));
+  let at := fun (s : V) (off size : W64) (k : R) => dualRootSame (plus s (lit off))
+    (plus c (lit off)) (lit size) (ok k);
+  let config := fun (k : R) => read16 c (lit 0xc4) (fun (v : V) => read64 t (lit 0xa8) (fun (x : V) => eq v x k no));
+  let rest := fun (s : V) => read64 c (lit 0xc0) (fun (v : V) => read64 s (lit 0xc0) (fun (x : V) =>
+    eq (band v (lit 0xfffffffbffffffff)) x (ret (lit 0x1)) no));
+  fun (first : forall (k : R), (sc -> P k) -> P (radio k))
+    (same : forall (k : V -> R), (forall (s : V), sealed s -> P (k s)) -> P (disk k))
+    (backing : XgLeaseMapGuard R P P page)
+    (leaves : forall (s : V), XgLeaseMapGuard R P P (at s 0x80 0x40))
+    (pci : forall (s : V), XgLeaseMapGuard R P P (at s 0xc8 0x38))
+    (command : XgLeaseMapGuard R P P config)
+    (accept : forall (s : V), sc -> sealed s -> P (rest s)) =>
+    let tail := fun (s : V) => at s 0xc8 0x38 (config (rest s));
+    let compare := fun (s : V) => at s 0x80 0x40 (tail s);
+    let active := fun (s : V) => page (compare s);
+    first (disk active) (fun (r : sc) => same active (fun (s : V) (b : sealed s) =>
+      backing (compare s) (leaves s (tail s) (pci s (config (rest s)) (command (rest s) (accept s r b))))))
+
+# Only stage zero can invoke the cold grant. Later bind all independent addresses before structural revalidation.
+def XgLeaseNoSubstitute : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitGrant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseActive : V -> V -> V -> (V -> R) -> R)
+    (d u t m epoch stage : V) (P : R -> Prop)
+    (before after : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k no);
+  let grant := dualUnitGrant d u t m epoch (fun (rt : V) => eq rt z no (ret rt));
+  let identity := fun (k : R) => field 0x8 d (field 0x10 u (field 0x18 m k));
+  let iq := fun (a b : W64) (k : R) => read64 d (lit a) (fun (x : V) => field b x k);
+  let valid := field 0x40 (lit 0x2000) (xgLeaseActive d t epoch ret);
+  (forall (a b : R), (before -> P a) -> (after -> P b) -> P (eq stage z a b)) ->
+  (before -> P grant) ->
+  XgLeaseMapGuard R P P identity ->
+  XgLeaseMapGuard R P P (iq 0x170 0x30) ->
+  XgLeaseMapGuard R P P (iq 0x178 0x38) ->
+  (after -> P valid) ->
+  P (Plan_xgLeaseRoot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualUnitGrant xgLeaseActive d u t m epoch stage)
+
+theorem xgLeaseNoSubstitute : XgLeaseNoSubstitute :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitGrant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseActive : V -> V -> V -> (V -> R) -> R)
+    (d u t m epoch stage : V) (P : R -> Prop)
+    (before after : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k no);
+  let grant := dualUnitGrant d u t m epoch (fun (rt : V) => eq rt z no (ret rt));
+  let identity := fun (k : R) => field 0x8 d (field 0x10 u (field 0x18 m k));
+  let iq := fun (a b : W64) (k : R) => read64 d (lit a) (fun (x : V) => field b x k);
+  let valid := field 0x40 (lit 0x2000) (xgLeaseActive d t epoch ret);
+  fun (stageCase : forall (a b : R), (before -> P a) -> (after -> P b) -> P (eq stage z a b))
+    (initial : before -> P grant)
+    (pinned : XgLeaseMapGuard R P P identity)
+    (cpu : XgLeaseMapGuard R P P (iq 0x170 0x30))
+    (pa : XgLeaseMapGuard R P P (iq 0x178 0x38))
+    (checked : after -> P valid) =>
+    let second := iq 0x178 0x38 valid;
+    let first := iq 0x170 0x30 second;
+    stageCase grant (identity first) initial (fun (live : after) => pinned first (cpu second (pa valid (checked live))))
+
+# Require the exact DW queue, joint RTADDR, completed tag and health before accepting full GSTS with TES.
+def XgLeaseTranslation : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitBack : V -> V -> V -> V -> (V -> R) -> R)
+    (scUnitHealth : V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (scUnitProfile : V -> V -> (V -> R) -> R)
+    (scUnitReply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (t m rt : V) (P : R -> Prop)
+    (profile mapped completed healthy : Prop),
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let present := fun (k : R) => scUnitProfile m (lit 0xa) (ok k);
+  let tuple := fun (k : V -> V -> V -> R) => read64 t (lit 0x30) (fun (q : V) =>
+    read64 t (lit 0x38) (fun (a : V) => read64 t (lit 0x78) (k q a)));
+  let image := fun (q a x : V) (k : R) => scUnitImage q a x (ok k);
+  let back := fun (a : V) (k : R) => scUnitBack m (lit 0xa) (bor a (lit 0x800)) rt (ok k);
+  let reply := fun (q x : V) (k : R) => scUnitReply m q (lit 0xa) (lit 0x80) x
+    (fun (r : V) => eq r (lit 0x82) k no);
+  let health := fun (k : R) => scUnitHealth m (ok k);
+  let tes := read32 m (lit 0x1c) (fun (v : V) => eq v (lit 0xc4000000) (ret (lit 0x1)) no);
+  (forall (k : R), (profile -> P k) -> P (present k)) ->
+  (forall (k : V -> V -> V -> R), (forall (q a x : V), P (k q a x)) -> P (tuple k)) ->
+  (forall (q a x : V), XgLeaseMapGuard R P P (image q a x)) ->
+  (forall (a : V) (k : R), (mapped -> P k) -> P (back a k)) ->
+  (forall (q x : V) (k : R), (completed -> P k) -> P (reply q x k)) ->
+  (forall (k : R), (healthy -> P k) -> P (health k)) ->
+  (profile -> mapped -> completed -> healthy -> P tes) ->
+  P (Plan_xgLeaseUnit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scUnitBack scUnitHealth scUnitImage scUnitProfile scUnitReply t m rt)
+
+theorem xgLeaseTranslation : XgLeaseTranslation :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitBack : V -> V -> V -> V -> (V -> R) -> R)
+    (scUnitHealth : V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (scUnitProfile : V -> V -> (V -> R) -> R)
+    (scUnitReply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (t m rt : V) (P : R -> Prop)
+    (profile mapped completed healthy : Prop) =>
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let present := fun (k : R) => scUnitProfile m (lit 0xa) (ok k);
+  let tuple := fun (k : V -> V -> V -> R) => read64 t (lit 0x30) (fun (q : V) =>
+    read64 t (lit 0x38) (fun (a : V) => read64 t (lit 0x78) (k q a)));
+  let image := fun (q a x : V) (k : R) => scUnitImage q a x (ok k);
+  let back := fun (a : V) (k : R) => scUnitBack m (lit 0xa) (bor a (lit 0x800)) rt (ok k);
+  let reply := fun (q x : V) (k : R) => scUnitReply m q (lit 0xa) (lit 0x80) x
+    (fun (r : V) => eq r (lit 0x82) k no);
+  let health := fun (k : R) => scUnitHealth m (ok k);
+  let tes := read32 m (lit 0x1c) (fun (v : V) => eq v (lit 0xc4000000) (ret (lit 0x1)) no);
+  fun (known : forall (k : R), (profile -> P k) -> P (present k))
+    (get : forall (k : V -> V -> V -> R), (forall (q a x : V), P (k q a x)) -> P (tuple k))
+    (slots : forall (q a x : V), XgLeaseMapGuard R P P (image q a x))
+    (echo : forall (a : V) (k : R), (mapped -> P k) -> P (back a k))
+    (complete : forall (q x : V) (k : R), (completed -> P k) -> P (reply q x k))
+    (faults : forall (k : R), (healthy -> P k) -> P (health k))
+    (status : profile -> mapped -> completed -> healthy -> P tes) =>
+    let wait := fun (q x : V) => reply q x (health tes);
+    let step := fun (q a x : V) => image q a x (back a (wait q x));
+    known (tuple step) (fun (p : profile) => get step (fun (q a x : V) =>
+      slots q a x (back a (wait q x)) (echo a (wait q x) (fun (b : mapped) =>
+        complete q x (health tes) (fun (c : completed) => faults tes (status p b c))))))
+
+# Bind fresh CAP and VS to this BAR. Insist on disabled at grant/open and shutdown-complete at revoke/confirmation.
+def XgLeaseBoundary : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (c t stage : V) (P : R -> Prop)
+    (start service revoke : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let same := fun (x : V) (off : W64) (k : R) => read64 t (lit off) (fun (v : V) => eq x v k no);
+  let supported := fun (b : V) (k : R) => read64 b z (fun (x : V) => same x 0x148
+    (read32 b (lit 0x8) (fun (y : V) => same y 0x150 (xgStride x y (fun (s : V) => eq s z no k)))));
+  let check := fun (b : V) (cc st : W64) => read32 b (lit 0x14) (fun (v : V) => eq v (lit cc)
+    (read32 b (lit 0x1c) (fun (w : V) => eq w (lit st) yes no)) no);
+  (forall (k : V -> R), (forall (b : V), P (k b)) -> P (read64 c (lit 0x60) k)) ->
+  (forall (b : V), XgLeaseMapGuard R P P (supported b)) ->
+  (forall (a b : R), (start -> P a) -> P b -> P (lt stage (lit 0x2) a b)) ->
+  (forall (a b : R), (service -> P a) -> (revoke -> P b) -> P (lt stage (lit 0x7) a b)) ->
+  (forall (b : V), start -> P (check b 0x0 0x0)) ->
+  (service -> P yes) ->
+  (forall (b : V), revoke -> P (check b 0x464001 0x9)) ->
+  P (Plan_xgLeaseBar V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgStride c t stage)
+
+theorem xgLeaseBoundary : XgLeaseBoundary :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (c t stage : V) (P : R -> Prop)
+    (start service revoke : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let same := fun (x : V) (off : W64) (k : R) => read64 t (lit off) (fun (v : V) => eq x v k no);
+  let supported := fun (b : V) (k : R) => read64 b z (fun (x : V) => same x 0x148
+    (read32 b (lit 0x8) (fun (y : V) => same y 0x150 (xgStride x y (fun (s : V) => eq s z no k)))));
+  let check := fun (b : V) (cc st : W64) => read32 b (lit 0x14) (fun (v : V) => eq v (lit cc)
+    (read32 b (lit 0x1c) (fun (w : V) => eq w (lit st) yes no)) no);
+  fun (bar : forall (k : V -> R), (forall (b : V), P (k b)) -> P (read64 c (lit 0x60) k))
+    (version : forall (b : V), XgLeaseMapGuard R P P (supported b))
+    (ask : forall (a b : R), (start -> P a) -> P b -> P (lt stage (lit 0x2) a b))
+    (drop : forall (a b : R), (service -> P a) -> (revoke -> P b) -> P (lt stage (lit 0x7) a b))
+    (cold : forall (b : V), start -> P (check b 0x0 0x0))
+    (active : service -> P yes)
+    (stopped : forall (b : V), revoke -> P (check b 0x464001 0x9)) =>
+    let close := fun (b : V) => lt stage (lit 0x7) yes (check b 0x464001 0x9);
+    let sample := fun (b : V) => lt stage (lit 0x2) (check b 0x0 0x0) (close b);
+    bar (fun (b : V) => supported b (sample b)) (fun (b : V) => version b (sample b)
+      (ask (check b 0x0 0x0) (close b) (cold b) (drop yes (check b 0x464001 0x9) active (stopped b))))

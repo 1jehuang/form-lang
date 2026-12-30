@@ -1,0 +1,366 @@
+import XgLeasePlan
+system implements XpsIo
+# Joint dmar2 owner only, after the unique dualUnit result 10. No live
+# adapter. The sole public entry is xgLease. See XgLease.md for the
+# independent evidence and lifetime contract. Never write PCI or DRHD.
+
+# Fixed positive multiples of eight, inside the two private owner pages.
+proc xgLeaseBlank p n
+local off ptr v
+off = 0
+# cut scan p n off
+scan:
+ptr = p + off
+v = load64 ptr
+if v != 0 goto bad
+off = off + 8
+if off < n goto scan
+return 1
+bad:
+return 0
+end
+
+# Continue from the exact terminal serial and tick, not a new deadline.
+# No reuse on holds. Require the sealed unit tuple on every transaction.
+proc xgLeaseClock u t epoch serial now stage
+local v last prev
+if epoch == 0 goto bad
+v = load64 t
+if v != epoch goto bad
+v = call scUnitMatch u t 10
+if v != 1 goto bad
+v = load64 u 152
+if v != 128 goto bad
+v = load64 t 120
+if v == 0 goto bad
+if 0xffffffff < v goto bad
+prev = load64 u 136
+if prev < 10 goto bad
+last = load64 u 144
+if last < prev goto bad
+if stage == 0 goto tick
+v = load64 u 168
+if v <= prev goto bad
+prev = v
+v = load64 u 176
+if v <= last goto bad
+last = v
+# cut tick t serial now stage prev last
+tick:
+if serial != prev goto bad
+if 4095 < serial goto bad
+if now <= last goto bad
+v = load64 t 112
+if v <= now goto bad
+v = load64 t 128
+if v != stage goto bad
+v = load64 t 136
+if v != serial goto bad
+v = load64 t 144
+if v != now goto bad
+return 1
+bad:
+return 0
+end
+
+# One NSID 1 READ. Bind exact permitted page-six prefix in all spaces.
+# No endpoint access. c is the retired second owner page, never cold s.
+proc xgLeaseRange c t
+local v n endp lba want
+v = load64 t 288
+if v != 2 goto bad
+v = load64 t 296
+if v != 1 goto bad
+n = load64 t 312
+if n == 0 goto bad
+if 8 < n goto bad
+endp = 8001573552 - n
+lba = load64 t 304
+if endp < lba goto bad
+v = load64 t 320
+if v == 0 goto bad
+if 0x100000 < v goto bad
+want = n << 9
+v = load64 t 368
+if v != want goto bad
+v = load64 t 376
+if v != c goto bad
+want = load64 c 72
+want = want + 0x6000
+v = load64 t 344
+if v != want goto bad
+want = load64 c 56
+want = want + 0x6000
+v = load64 t 352
+if v != want goto bad
+want = load64 c 48
+want = want + 0x6000
+v = load64 t 360
+if v != want goto bad
+return 1
+bad:
+return 0
+end
+
+# Initially insist on room for all ten worst-case poll runs plus six
+# other calls. Clocks may jump: the absolute bound still applies per call.
+# Fresh zero private drive tail at both grant and open, no stale ticket.
+proc xgLeaseSeal u c t stage
+local v p q count limit
+if stage != 0 goto held
+p = u + 168
+v = call xgLeaseBlank p 120
+if v != 1 goto bad
+count = load64 t 320
+count = count * 10
+count = count + 5
+v = load64 t 136
+v = v + count
+if 4095 < v goto bad
+limit = load64 t 112
+v = load64 t 144
+v = limit - v
+if v <= count goto bad
+goto empty
+held:
+p = u + 192
+q = t + 288
+v = call dualRootSame p q 96
+if v != 1 goto bad
+if 1 < stage goto done
+empty:
+p = c + 256
+v = call xgLeaseBlank p 3840
+return v
+done:
+return 1
+bad:
+return 0
+end
+
+# Exact current transport phase, including the distinction between the
+# first ready state and ready after this lease has published its data.
+proc xgLeasePhase stage p
+if stage < 2 goto fresh
+if stage == 2 goto boot
+if stage == 3 goto ready
+if stage == 4 goto pending
+if stage == 5 goto ready
+if stage == 6 goto closing
+if p != 13 goto bad
+return 1
+fresh:
+if p != 0 goto bad
+return 1
+boot:
+if p < 1 goto bad
+if 6 < p goto bad
+return 1
+ready:
+if p != 7 goto bad
+return 1
+pending:
+if p != 8 goto bad
+return 1
+closing:
+if p < 9 goto bad
+if 12 < p goto bad
+return 1
+bad:
+return 0
+end
+
+# Exact owner authorization class. On-ack is tied to the unique first
+# request. Off-ack must name the immediately preceding clear request.
+# No xgDrive rights on either external request or the terminal ack.
+proc xgLeasePermit u t stage serial
+local flags cmd rights ack v
+v = load64 t 160
+if v != 0x402 goto bad
+flags = load64 t 152
+cmd = load64 t 168
+rights = load64 t 256
+ack = load64 t 272
+if stage == 0 goto request
+if stage == 8 goto cleared
+v = load64 u 136
+if ack != v goto bad
+if cmd != 0x406 goto bad
+if stage == 7 goto revoke
+if flags != 0x20ff goto bad
+if rights != 255 goto bad
+return 1
+revoke:
+if flags != 0x40ff goto bad
+goto external
+cleared:
+v = serial - 1
+if ack != v goto bad
+if flags != 0x80ff goto bad
+goto stopped
+request:
+if ack != 0 goto bad
+if flags != 0x10ff goto bad
+stopped:
+if cmd != 0x402 goto bad
+external:
+if rights != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# No receipt survives a transition out of stage 5. Require explicit
+# acknowledgement of the precise data prefix before close invalidates it.
+proc xgLeaseReceipt u c t stage
+local v p bytes
+p = load64 c 256
+v = load64 u 184
+if v != p goto bad
+v = load64 t 264
+if v != p goto bad
+v = call xgLeasePhase stage p
+if v != 1 goto bad
+bytes = 0
+if stage != 5 goto check
+bytes = load64 t 368
+check:
+v = load64 c 312
+if v != bytes goto bad
+v = load64 t 280
+if v != bytes goto bad
+return 1
+bad:
+return 0
+end
+
+# Only 1 holds an in-progress operation. Exact result 3 and byte count
+# required for data. Only a clean 4 in the close run reaches stopped.
+proc xgLeaseResult c t stage result
+local v want
+if result == 1 goto pending
+if stage == 2 goto ready
+if stage == 4 goto data
+if stage != 6 goto bad
+if result != 4 goto bad
+return 7
+ready:
+if result != 2 goto bad
+return 3
+data:
+if result != 3 goto bad
+want = load64 t 368
+v = load64 c 312
+if v != want goto bad
+return 5
+pending:
+v = stage & 1
+v = stage + v
+return v
+bad:
+return 0
+end
+
+# Stages 1,3,5 each submit exactly once. Stages 2,4,6 only advance.
+# Pass the actual owner rights, never a constant or the offline rights.
+# No transport or external action on a rejected or ambiguous receipt.
+proc xgLeaseAction c t epoch stage
+local rights op arg n v
+if stage == 0 goto outside
+if 6 < stage goto outside
+rights = load64 t 256
+op = 1
+arg = 0
+n = 0
+if stage == 1 goto open
+if stage == 3 goto read
+if stage != 5 goto run
+op = 3
+goto run
+open:
+op = 0
+arg = load64 t 320
+goto run
+read:
+op = load64 t 288
+arg = load64 t 304
+n = load64 t 312
+# cut run c t epoch stage rights op arg n
+run:
+v = call xgDrive c epoch rights op arg n
+v = call xgLeaseResult c t stage v
+return v
+outside:
+v = stage + 1
+return v
+end
+
+# Fail closed. Seal the immutable request before returning the first
+# BME request. Every hold consumes a fresh serial and strictly later tick.
+proc xgLeaseCommit u c t stage next
+local p q v
+if next == 0 goto bad
+p = load64 c 256
+v = call xgLeasePhase next p
+if v != 1 goto bad
+if stage != 0 goto save
+v = u + 192
+q = t + 288
+call dualRootCopy v q 96
+save:
+v = load64 t 136
+v = v + 1
+store64 u v 168
+v = load64 t 144
+store64 u v 176
+store64 u p 184
+store64 u next 160
+return next
+bad:
+return 0
+end
+
+# Public. No access after a terminal result. Only the precise returns
+# 1 and 8 request one external XG BME change. 9 is stopped and pinned,
+# NEVER a release right. 0: quarantine, no retry, fallback or owner action.
+proc xgLease d u m epoch serial now
+local t c stage v rt next
+v = call dualUnitArgs d u m
+if v != 1 goto absent
+v = load64 u 128
+if v != 10 goto absent
+stage = load64 u 160
+if 8 < stage goto absent
+t = u + 1024
+c = u + 4096
+v = call xgLeaseClock u t epoch serial now stage
+if v != 1 goto fault
+v = call xgLeasePermit u t stage serial
+if v != 1 goto fault
+v = call xgLeaseRange c t
+if v != 1 goto fault
+v = call xgLeaseSeal u c t stage
+if v != 1 goto fault
+v = call xgLeaseReceipt u c t stage
+if v != 1 goto fault
+rt = call xgLeaseRoot d u t m epoch stage
+if rt == 0 goto fault
+# cut checked d u m epoch t c stage rt
+checked:
+v = call dualUnitPublish t 10
+if v != 1 goto fault
+v = call xgLeaseHeaders d c t
+if v != 1 goto fault
+v = call xgLeaseUnit t m rt
+if v != 1 goto fault
+v = call xgLeaseBar c t stage
+if v != 1 goto fault
+next = call xgLeaseAction c t epoch stage
+v = call xgLeaseCommit u c t stage next
+if v == 0 goto fault
+return v
+fault:
+store64 u 255 160
+absent:
+return 0
+end

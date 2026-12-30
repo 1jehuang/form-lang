@@ -90,6 +90,8 @@ BAD = {
     'XgDomain': ('v = pa + 0x1002', 'v = pa + 0x1003', 'xgDomain_leaves'),
     'DualRoot': ('store64 out v 16', 'store64 out v 8', 'dualRootBuild_link'),
     'DualUnit': ('v = call dmSelect p len 0x100', 'v = call dmSelect p len 0xa3', 'dualUnitRoute'),
+    'XgLeaseMap': ('v = call scUnitBack m 10 iqa rt', 'v = call scUnitBack m 10 iqa iqa', 'xgLeaseUnit'),
+    'XgLease': ('v = call xgDrive c epoch rights op arg n', 'v = call xgDrive c epoch 255 op arg n', 'xgLeaseAction_run'),
 }
 
 
@@ -1169,6 +1171,86 @@ class Devices(unittest.TestCase):
              ('store64 u 11 128', 'store64 u 10 128'),
              ('let fault := eq phase z no (write64 u (lit 0x80) (lit 0xb) no)',
               'let fault := eq phase z no (write64 u (lit 0x80) (lit 0xa) no)')),
+            ('XgLeaseMap', 'xgLeaseSource',
+             ('pd = load64 d 0x248', 'pd = load64 d 0x348'),
+             ('read64 d (lit 0x248) (begin out root pa)', 'read64 d (lit 0x348) (begin out root pa)')),
+            ('XgLeaseMap', 'xgLeaseRadioScan',
+             ('if off < 0x9000 goto radio', 'if off < 0x8ff8 goto radio'),
+             ('lt next (lit 0x9000) (radio d out', 'lt next (lit 0x8ff8) (radio d out')),
+            ('XgLeaseMap', 'xgLeaseDiskScan',
+             ('if off < 0x8000 goto disk', 'if off < 0x7ff8 goto disk'),
+             ('lt next (lit 0x8000) (disk d out', 'lt next (lit 0x7ff8) (disk d out')),
+            ('XgLeaseMap', 'xgLeaseRadioState',
+             ('v = load64 s 0xf00', 'v = load64 s 0xf08'),
+             ('at 0xf00 z layout', 'at 0xf08 z layout')),
+            ('XgLeaseMap', 'xgLeasePreserved',
+             ('rt = load64 d 0xa0', 'rt = load64 d 0xd0'),
+             ('let root := read64 d (lit 0xa0)', 'let root := read64 d (lit 0xd0)')),
+            ('XgLeaseMap', 'xgLeaseBoth',
+             ('v = load64 t 40', 'v = load64 t 32'),
+             ('read64 t (lit 0x28) (fun (v : V) => eq v rt bound no)',
+              'read64 t (lit 0x20) (fun (v : V) => eq v rt bound no)')),
+            ('XgLeaseMap', 'xgLeaseIdentity',
+             ('v = call dualRootSame s c 120', 'v = call dualRootSame s c 88'),
+             ('dualRootSame s c (lit 0x78) (ok addr)', 'dualRootSame s c (lit 0x58) (ok addr)')),
+            ('XgLeaseMap', 'xgLeaseNoSubstitute',
+             ('if stage != 0 goto active', 'if stage != 1 goto active'),
+             ('eq stage z off bound', 'eq stage (lit 0x1) off bound')),
+            ('XgLeaseMap', 'xgLeaseTranslation',
+             BAD['XgLeaseMap'][:2],
+             ('scUnitBack m (lit 0xa) (bor pa (lit 0x800)) rt (ok reply)',
+              'scUnitBack m (lit 0xa) (bor pa (lit 0x800)) (bor pa (lit 0x800)) (ok reply)')),
+            ('XgLeaseMap', 'xgLeaseBoundary',
+             ('if v != 9 goto bad', 'if v != 5 goto bad'),
+             ('status 0x464001 0x9', 'status 0x464001 0x5')),
+            ('XgLease', 'xgLeaseOrigin',
+             ('off = 0\n# cut scan', 'off = 8\n# cut scan'),
+             ('scan p n (lit 0x0)\n\ndef Plan_', 'scan p n (lit 0x8)\n\ndef Plan_')),
+            ('XgLease', 'xgLeaseEveryZero',
+             ('off = off + 8', 'off = off + 16'),
+             ('let next := plus off (lit 0x8)', 'let next := plus off (lit 0x10)')),
+            ('XgLease', 'xgLeaseTerminal',
+             ('if v != 128 goto bad', 'if v != 96 goto bad'),
+             ('eq v (lit 0x80) tag no', 'eq v (lit 0x60) tag no')),
+            ('XgLease', 'xgLeaseFresh',
+             ('if v <= now goto bad', 'if v < now goto bad'),
+             ('lt now expiry fresh no', 'lt expiry now no fresh')),
+            ('XgLease', 'xgLeaseReadWindow',
+             ('v = load64 t 288\nif v != 2', 'v = load64 t 288\nif v != 1'),
+             ('at 0x120 (lit 0x2) (at 0x128', 'at 0x120 (lit 0x1) (at 0x128')),
+            ('XgLease', 'xgLeaseFrozen',
+             ('v = call dualRootSame p q 96', 'v = call dualRootSame p q 16'),
+             ('(lit 0x60)\n    (fun (v : V) => eq v one (lt one stage',
+              '(lit 0x10)\n    (fun (v : V) => eq v one (lt one stage')),
+            ('XgLease', 'xgLeasePaired',
+             ('if p != 8 goto bad', 'if p != 7 goto bad'),
+             ('eq stage (lit 0x4) (exact 0x8)', 'eq stage (lit 0x4) (exact 0x7)')),
+            ('XgLease', 'xgLeaseAuthority',
+             ('v = load64 t 160\nif v != 0x402', 'v = load64 t 160\nif v != 0x406'),
+             ('eq sc (lit 0x402) witness no', 'eq sc (lit 0x406) witness no')),
+            ('XgLease', 'xgLeaseConsume',
+             ('v = load64 t 280', 'v = load64 t 368'),
+             ('at t 0x118 n (ret', 'at t 0x170 n (ret')),
+            ('XgLease', 'xgLeaseOutcome',
+             ('if result != 3 goto bad', 'if result != 2 goto bad'),
+             ('eq result (lit 0x3) bytes no) stop', 'eq result (lit 0x2) bytes no) stop')),
+            ('XgLease', 'xgLeaseSingleAction',
+             ('op = 3\ngoto run', 'op = 2\ngoto run'),
+             ('send (lit 0x3) z z', 'send (lit 0x2) z z')),
+            ('XgLease', 'xgLeaseTransport',
+             BAD['XgLease'][:2],
+             ('xgDrive c epoch rights op arg n (fun (v : V)',
+              'xgDrive c epoch (lit 0xff) op arg n (fun (v : V)')),
+            ('XgLease', 'xgLeaseCommitSeal',
+             ('store64 u v 168', 'store64 u v 176'),
+             ('write64 u (lit 0xa8) (plus s (lit 0x1)) (read64',
+              'write64 u (lit 0xb0) (plus s (lit 0x1)) (read64')),
+            ('XgLease', 'xgLeaseOwner',
+             ('if v != 10 goto absent', 'if v != 9 goto absent'),
+             ('eq p (lit 0xa) state no', 'eq p (lit 0x9) state no')),
+            ('XgLease', 'xgLeaseDispatch',
+             ('v = call xgLeaseUnit t m rt', 'v = call xgLeaseUnit t m c'),
+             ('xgLeaseUnit t m rt (ok (xgLeaseBar', 'xgLeaseUnit t m c (ok (xgLeaseBar')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -1420,6 +1502,43 @@ class Devices(unittest.TestCase):
         code = bytes.fromhex('48 8b 45 b0 48 c7 c1 ff 07 00 00 48 39 c8 75 7a')
         self.assertEqual(self.text.count(code), 1)
         self._reject_byte(self.text.index(code) + 8, 8672)
+
+    def test_linked_lease_header(self):
+        # The sole allowed drift in the first PCI qword is XG BME. Do
+        # not silently mask a simultaneous change to the I/O enable bit.
+        code = bytes.fromhex('48 8b 45 e0 48 b9 ff ff ff ff fb ff ff ff 48 21 c8')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 10, 8981)
+
+    def test_linked_lease_direction(self):
+        # Owner authorization must designate READ, not another operation.
+        code = bytes.fromhex('20 01 00 00 48 89 45 e8 48 8b 45 e8 48 c7 c1 02 00 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 15, 9105)
+
+    def test_linked_lease_authority(self):
+        # An active service call requires the full fresh owner ticket.
+        code = bytes.fromhex('48 8b 45 d8 48 c7 c1 ff 20 00 00 48 39 c8 0f 85 b3')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 7, 9200)
+
+    def test_linked_lease_consumed(self):
+        # Shift only the load of the independently acknowledged byte count.
+        code = bytes.fromhex('48 39 c8 75 25 48 8b 45 e8 48 8b 80 18 01 00 00 48 89 45 d8')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 12, 9229)
+
+    def test_linked_lease_terminal(self):
+        # Only the joint installer's actual phase 10 is a handoff.
+        code = bytes.fromhex('48 8b 45 b0 48 c7 c1 0a 00 00 00 48 39 c8 0f 85 56 02 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 7, 9300)
+
+    def test_linked_lease_quarantine(self):
+        # A failed transition must invalidate the actual lease stage.
+        code = bytes.fromhex('48 8b 45 f0 48 c7 c1 ff 00 00 00 48 89 88 a0 00 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 14, 9341)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'

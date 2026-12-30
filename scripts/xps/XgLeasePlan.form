@@ -1,0 +1,1194 @@
+import XpsWords
+
+# Architecture-2 handler plans. See XgLease.md for the transfer boundary.
+
+def Plan_xgLeaseBlank (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (p n : V) : R :=
+  scan p n (lit 0x0)
+
+def Plan_xgLeaseBlank_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (p n off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let more := lt next n (scan p n next) (ret (lit 0x1));
+  read64 (plus p off) z (fun (v : V) => eq v z more (ret z))
+
+def Plan_xgLeaseClock (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitMatch : V -> V -> V -> (V -> R) -> R)
+    (tick : V -> V -> V -> V -> V -> V -> R)
+    (u t epoch serial now stage : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let active := fun (p l : V) => read64 u (lit 0xa8) (fun (s : V) => lt p s
+    (read64 u (lit 0xb0) (fun (x : V) => lt l x (tick t serial now stage s x) no)) no);
+  let time := read64 u (lit 0x88) (fun (p : V) => lt p (lit 0xa) no
+    (read64 u (lit 0x90) (fun (l : V) => lt l p no
+      (eq stage z (tick t serial now stage p l) (active p l)))));
+  let tag := read64 t (lit 0x78) (fun (v : V) => eq v z no (lt (lit 0xffffffff) v no time));
+  let head := read64 u (lit 0x98) (fun (v : V) => eq v (lit 0x80) tag no);
+  let seal := scUnitMatch u t (lit 0xa) (fun (v : V) => eq v (lit 0x1) head no);
+  eq epoch z no (read64 t z (fun (v : V) => eq v epoch seal no))
+
+def Plan_xgLeaseClock_tick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitMatch : V -> V -> V -> (V -> R) -> R)
+    (tick : V -> V -> V -> V -> V -> V -> R)
+    (t serial now stage prev last : V) : R :=
+  let no := ret (lit 0x0);
+  let at := fun (off : W64) (x : V) (k : R) =>
+    read64 t (lit off) (fun (v : V) => eq v x k no);
+  let fresh := at 0x80 stage (at 0x88 serial (at 0x90 now (ret (lit 0x1))));
+  let limit := read64 t (lit 0x70) (fun (expiry : V) => lt now expiry fresh no);
+  eq serial prev (lt (lit 0xfff) serial no (lt last now limit no)) no
+
+def Plan_xgLeaseRange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c t : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let at := fun (off : W64) (x : V) (k : R) =>
+    read64 t (lit off) (fun (v : V) => eq v x k no);
+  let page := fun (src dst : W64) (k : R) => read64 c (lit src) (fun (a : V) =>
+    at dst (plus a (lit 0x6000)) k);
+  let windows := page 0x48 0x158 (page 0x38 0x160 (page 0x30 0x168 (ret (lit 0x1))));
+  let budget := fun (n : V) => read64 t (lit 0x140) (fun (v : V) =>
+    eq v z no (lt (lit 0x100000) v no (at 0x170 (shl n (lit 0x9)) (at 0x178 c windows))));
+  let range := fun (n : V) => read64 t (lit 0x130) (fun (first : V) =>
+    lt (sat (lit 0x1dcee52b0) n) first no (budget n));
+  at 0x120 (lit 0x2) (at 0x128 (lit 0x1) (read64 t (lit 0x138) (fun (n : V) =>
+    eq n z no (lt (lit 0x8) n no (range n)))))
+
+def Plan_xgLeaseSeal (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (u c t stage : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let empty := xgLeaseBlank (plus c (lit 0x100)) (lit 0xf00) ret;
+  let held := dualRootSame (plus u (lit 0xc0)) (plus t (lit 0x120)) (lit 0x60)
+    (fun (v : V) => eq v one (lt one stage (ret one) empty) no);
+  let clock := fun (count : V) => read64 t (lit 0x70) (fun (endp : V) =>
+    read64 t (lit 0x90) (fun (now : V) => lt count (sat endp now) empty no));
+  let room := read64 t (lit 0x140) (fun (n : V) =>
+    let count := plus (mul n (lit 0xa)) (lit 0x5);
+    read64 t (lit 0x88) (fun (s : V) => lt (lit 0xfff) (plus s count) no (clock count)));
+  eq stage z (xgLeaseBlank (plus u (lit 0xa8)) (lit 0x78) (fun (v : V) => eq v one room no)) held
+
+def Plan_xgLeasePhase (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stage p : V) : R :=
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  let exact := fun (n : W64) => eq p (lit n) yes no;
+  let inside := fun (lo hi : W64) => lt p (lit lo) no (lt (lit hi) p no yes);
+  let stop := eq stage (lit 0x6) (inside 0x9 0xc) (exact 0xd);
+  let read := eq stage (lit 0x4) (exact 0x8) (eq stage (lit 0x5) (exact 0x7) stop);
+  lt stage (lit 0x2) (exact 0x0) (eq stage (lit 0x2) (inside 0x1 0x6)
+    (eq stage (lit 0x3) (exact 0x7) read))
+
+def Plan_xgLeasePermit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (u t stage serial : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let choose := fun (flags cmd rights ack : V) =>
+    let external := eq rights z yes no;
+    let stopped := eq cmd (lit 0x402) external no;
+    let request := eq ack z (eq flags (lit 0x10ff) stopped no) no;
+    let cleared := eq ack (sat serial (lit 0x1)) (eq flags (lit 0x80ff) stopped no) no;
+    let revoke := eq flags (lit 0x40ff) external no;
+    let drive := eq flags (lit 0x20ff) (eq rights (lit 0xff) yes no) no;
+    let active := read64 u (lit 0x88) (fun (s : V) => eq ack s
+      (eq cmd (lit 0x406) (eq stage (lit 0x7) revoke drive) no) no);
+    eq stage z request (eq stage (lit 0x8) cleared active);
+  let witness := read64 t (lit 0x98) (fun (f : V) => read64 t (lit 0xa8) (fun (x : V) =>
+    read64 t (lit 0x100) (fun (r : V) => read64 t (lit 0x110) (choose f x r))));
+  read64 t (lit 0xa0) (fun (sc : V) => eq sc (lit 0x402) witness no)
+
+def Plan_xgLeaseReceipt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeasePhase : V -> V -> (V -> R) -> R)
+    (u c t stage : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let at := fun (base : V) (off : W64) (x : V) (k : R) =>
+    read64 base (lit off) (fun (v : V) => eq v x k no);
+  let consume := fun (n : V) => at c 0x138 n (at t 0x118 n (ret (lit 0x1)));
+  let count := eq stage (lit 0x5) (read64 t (lit 0x170) consume) (consume z);
+  read64 c (lit 0x100) (fun (p : V) => at u 0xb8 p (at t 0x108 p
+    (xgLeasePhase stage p (fun (ok : V) => eq ok (lit 0x1) count no))))
+
+def Plan_xgLeaseResult (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c t stage result : V) : R :=
+  let no := ret (lit 0x0);
+  let bytes := read64 t (lit 0x170) (fun (want : V) => read64 c (lit 0x138) (fun (n : V) =>
+    eq n want (ret (lit 0x5)) no));
+  let exact := fun (x next : W64) => eq result (lit x) (ret (lit next)) no;
+  let stop := eq stage (lit 0x6) (exact 0x4 0x7) no;
+  let read := eq stage (lit 0x4) (eq result (lit 0x3) bytes no) stop;
+  let pending := ret (plus stage (band stage (lit 0x1)));
+  eq result (lit 0x1) pending (eq stage (lit 0x2) (exact 0x2 0x3) read)
+
+def Plan_xgLeaseAction (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgDrive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseResult : V -> V -> V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (c t epoch stage : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let external := ret (plus stage one);
+  let submit := read64 t (lit 0x100) (fun (rights : V) =>
+    let send := run c t epoch stage rights;
+    let read := read64 t (lit 0x120) (fun (op : V) => read64 t (lit 0x130) (fun (lba : V) =>
+      read64 t (lit 0x138) (send op lba)));
+    let start := read64 t (lit 0x140) (fun (budget : V) => send z budget z);
+    let advance := eq stage (lit 0x5) (send (lit 0x3) z z) (send one z z);
+    eq stage one start (eq stage (lit 0x3) read advance));
+  eq stage z external (lt (lit 0x6) stage external submit)
+
+def Plan_xgLeaseAction_run (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgDrive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseResult : V -> V -> V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (c t epoch stage rights op arg n : V) : R :=
+  xgDrive c epoch rights op arg n (fun (v : V) => xgLeaseResult c t stage v ret)
+
+def Plan_xgLeaseCommit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootCopy : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePhase : V -> V -> (V -> R) -> R)
+    (u c t stage next : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let save := fun (p : V) => read64 t (lit 0x88) (fun (s : V) =>
+    write64 u (lit 0xa8) (plus s (lit 0x1)) (read64 t (lit 0x90) (fun (now : V) =>
+      write64 u (lit 0xb0) now (write64 u (lit 0xb8) p (write64 u (lit 0xa0) next (ret next))))));
+  let seal := fun (p : V) => dualRootCopy (plus u (lit 0xc0)) (plus t (lit 0x120))
+    (lit 0x60) (fun (v : V) => save p);
+  eq next z no (read64 c (lit 0x100) (fun (p : V) => xgLeasePhase next p
+    (fun (v : V) => eq v (lit 0x1) (eq stage z (seal p) (save p)) no)))
+
+def Plan_xgLease (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseAction : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePermit : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRange : V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRoot : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (checked : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let fault := write64 u (lit 0xa0) (lit 0xff) no;
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k fault;
+  let t := plus u (lit 0x400);
+  let c := plus u (lit 0x1000);
+  let admit := fun (stage : V) =>
+    let root := xgLeaseRoot d u t m epoch stage (fun (rt : V) => eq rt z fault
+      (checked d u m epoch t c stage rt));
+    let fresh := xgLeaseSeal u c t stage (ok (xgLeaseReceipt u c t stage (ok root)));
+    let bound := xgLeasePermit u t stage serial (ok (xgLeaseRange c t (ok fresh)));
+    xgLeaseClock u t epoch serial now stage (ok bound);
+  let state := read64 u (lit 0xa0) (fun (stage : V) => lt (lit 0x8) stage no (admit stage));
+  let terminal := read64 u (lit 0x80) (fun (p : V) => eq p (lit 0xa) state no);
+  dualUnitArgs d u m (fun (valid : V) => eq valid (lit 0x1) terminal no)
+
+def Plan_xgLease_checked (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseAction : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePermit : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRange : V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRoot : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (checked : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch t c stage rt : V) : R :=
+  let z := lit 0x0;
+  let fault := write64 u (lit 0xa0) (lit 0xff) (ret z);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k fault;
+  let outcome := fun (v : V) => eq v z fault (ret v);
+  let commit := fun (next : V) => xgLeaseCommit u c t stage next outcome;
+  let perform := xgLeaseAction c t epoch stage commit;
+  let ready := xgLeaseUnit t m rt (ok (xgLeaseBar c t stage (ok perform)));
+  dualUnitPublish t (lit 0xa) (ok (xgLeaseHeaders d c t (ok ready)))
+
+# Trace laws. Each edge can change the required invariant. The
+# hypotheses apply to arbitrary continuations, not only this driver.
+def XgLeaseGuard (R : Type1) (P Q : R -> Prop) (check : R -> R) : Prop :=
+  forall (k : R), Q k -> P (check k)
+
+# The private zero check starts at byte zero.
+def XgLeaseOrigin : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (p n : V) (P : R -> Prop),
+  P (scan p n (lit 0x0)) ->
+  P (Plan_xgLeaseBlank V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan p n)
+
+theorem xgLeaseOrigin : XgLeaseOrigin :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (p n : V) (P : R -> Prop) =>
+  fun (start : P (scan p n (lit 0x0))) =>
+    start
+
+# One exact qword per step, fail on a nonzero word including the last.
+def XgLeaseEveryZero : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (p n off : V) (P : R -> Prop) (clean : Prop),
+  let z := lit 0x0;
+  let step := fun (k : R) => read64 (plus p off) z (fun (v : V) => eq v z k (ret z));
+  let at := plus off (lit 0x8);
+  let next := lt at n (scan p n at) (ret (lit 0x1));
+  (forall (k : R), (clean -> P k) -> P (step k)) ->
+  (clean -> P next) ->
+  P (Plan_xgLeaseBlank_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan p n off)
+
+theorem xgLeaseEveryZero : XgLeaseEveryZero :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> R)
+    (p n off : V) (P : R -> Prop) (clean : Prop) =>
+  let z := lit 0x0;
+  let step := fun (k : R) => read64 (plus p off) z (fun (v : V) => eq v z k (ret z));
+  let at := plus off (lit 0x8);
+  let next := lt at n (scan p n at) (ret (lit 0x1));
+  fun (read : forall (k : R), (clean -> P k) -> P (step k))
+    (again : clean -> P next) =>
+    read next again
+
+# No restart at zero or reusing TE authority: require sealed epoch, wait, and both monotone histories.
+def XgLeaseTerminal : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitMatch : V -> V -> V -> (V -> R) -> R)
+    (tick : V -> V -> V -> V -> V -> V -> R)
+    (u t epoch serial now stage : V) (P : R -> Prop)
+    (terminal fresh active : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let id := fun (k : R) => eq epoch z no (read64 t z (fun (x : V) => eq x epoch k no));
+  let same := fun (k : R) => scUnitMatch u t (lit 0xa) (fun (x : V) => eq x (lit 0x1) k no);
+  let waited := fun (k : R) => read64 u (lit 0x98) (fun (h : V) => eq h (lit 0x80)
+    (read64 t (lit 0x78) (fun (v : V) => eq v z no (lt (lit 0xffffffff) v no k))) no);
+  let history := fun (k : V -> V -> R) => read64 u (lit 0x88) (fun (s : V) => lt s (lit 0xa) no
+    (read64 u (lit 0x90) (fun (x : V) => lt x s no (k s x))));
+  let prior := fun (s x : V) (k : V -> V -> R) => read64 u (lit 0xa8) (fun (a : V) => lt s a
+    (read64 u (lit 0xb0) (fun (b : V) => lt x b (k a b) no)) no);
+  (forall (k : R), (terminal -> P k) -> P (id (same (waited k)))) ->
+  (forall (k : V -> V -> R), terminal -> (forall (a b : V), P (k a b)) -> P (history k)) ->
+  (forall (a b : R), (fresh -> P a) -> (active -> P b) -> P (eq stage z a b)) ->
+  (forall (a b : V) (k : V -> V -> R), active -> (forall (i j : V), P (k i j)) -> P (prior a b k)) ->
+  (forall (s x : V), terminal -> fresh -> P (tick t serial now stage s x)) ->
+  (forall (s x : V), terminal -> active -> P (tick t serial now stage s x)) ->
+  P (Plan_xgLeaseClock V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scUnitMatch tick u t epoch serial now stage)
+
+theorem xgLeaseTerminal : XgLeaseTerminal :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitMatch : V -> V -> V -> (V -> R) -> R)
+    (tick : V -> V -> V -> V -> V -> V -> R)
+    (u t epoch serial now stage : V) (P : R -> Prop)
+    (terminal fresh active : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let id := fun (k : R) => eq epoch z no (read64 t z (fun (x : V) => eq x epoch k no));
+  let same := fun (k : R) => scUnitMatch u t (lit 0xa) (fun (x : V) => eq x (lit 0x1) k no);
+  let waited := fun (k : R) => read64 u (lit 0x98) (fun (h : V) => eq h (lit 0x80)
+    (read64 t (lit 0x78) (fun (v : V) => eq v z no (lt (lit 0xffffffff) v no k))) no);
+  let history := fun (k : V -> V -> R) => read64 u (lit 0x88) (fun (s : V) => lt s (lit 0xa) no
+    (read64 u (lit 0x90) (fun (x : V) => lt x s no (k s x))));
+  let prior := fun (s x : V) (k : V -> V -> R) => read64 u (lit 0xa8) (fun (a : V) => lt s a
+    (read64 u (lit 0xb0) (fun (b : V) => lt x b (k a b) no)) no);
+  fun (grant : forall (k : R), (terminal -> P k) -> P (id (same (waited k))))
+    (tes : forall (k : V -> V -> R), terminal -> (forall (a b : V), P (k a b)) -> P (history k))
+    (split : forall (a b : R), (fresh -> P a) -> (active -> P b) -> P (eq stage z a b))
+    (resume : forall (a b : V) (k : V -> V -> R), active -> (forall (i j : V), P (k i j)) -> P (prior a b k))
+    (first : forall (s x : V), terminal -> fresh -> P (tick t serial now stage s x))
+    (live : forall (s x : V), terminal -> active -> P (tick t serial now stage s x)) =>
+    let step := tick t serial now stage;
+    let choose := fun (a b : V) => eq stage z (step a b) (prior a b step);
+    grant (history choose) (fun (ok : terminal) => tes choose ok (fun (a b : V) =>
+      split (step a b) (prior a b step) (first a b ok) (fun (on : active) =>
+        resume a b step on (fun (i j : V) => live i j ok on))))
+
+# Credits do not wrap. Strict time bounds and the exact per-call triple precede acceptance.
+def XgLeaseFresh : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitMatch : V -> V -> V -> (V -> R) -> R)
+    (tick : V -> V -> V -> V -> V -> V -> R)
+    (t serial now stage prev last : V) (P A B C D : R -> Prop),
+  let no := ret (lit 0x0);
+  let credit := fun (k : R) => eq serial prev (lt (lit 0xfff) serial no k) no;
+  let timely := fun (k : R) => lt last now (read64 t (lit 0x70) (fun (x : V) => lt now x k no)) no;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k no);
+  let action := field 0x80 stage;
+  let current := field 0x88 serial;
+  let done := field 0x90 now (ret (lit 0x1));
+  XgLeaseGuard R P A credit ->
+  XgLeaseGuard R A B timely ->
+  XgLeaseGuard R B C action ->
+  XgLeaseGuard R C D current ->
+  D done ->
+  P (Plan_xgLeaseClock_tick V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scUnitMatch tick t serial now stage prev last)
+
+theorem xgLeaseFresh : XgLeaseFresh :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitMatch : V -> V -> V -> (V -> R) -> R)
+    (tick : V -> V -> V -> V -> V -> V -> R)
+    (t serial now stage prev last : V) (P A B C D : R -> Prop) =>
+  let no := ret (lit 0x0);
+  let credit := fun (k : R) => eq serial prev (lt (lit 0xfff) serial no k) no;
+  let timely := fun (k : R) => lt last now (read64 t (lit 0x70) (fun (x : V) => lt now x k no)) no;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k no);
+  let action := field 0x80 stage;
+  let current := field 0x88 serial;
+  let done := field 0x90 now (ret (lit 0x1));
+  fun (h0 : XgLeaseGuard R P A credit)
+    (h1 : XgLeaseGuard R A B timely)
+    (h2 : XgLeaseGuard R B C action)
+    (h3 : XgLeaseGuard R C D current)
+    (finish : D done) =>
+    let k2 := current done;
+    let k1 := action k2;
+    let k0 := timely k1;
+    h0 k0 (h1 k1 (h2 k2 (h3 done finish)))
+
+# Require a single bounded READ, exact byte count, and the same permitted receive page in IOVA, VA and PA.
+def XgLeaseReadWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c t : V) (P : R -> Prop)
+    (only : Prop) (valid : V -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k no);
+  let read := fun (k : R) => field 0x120 (lit 0x2) (field 0x128 (lit 0x1) k);
+  let request := fun (k : V -> R) => read64 t (lit 0x138) (fun (n : V) => eq n z no
+    (lt (lit 0x8) n no (read64 t (lit 0x130) (fun (a : V) => lt (sat (lit 0x1dcee52b0) n) a no (k n)))));
+  let budget := fun (k : R) => read64 t (lit 0x140) (fun (b : V) => eq b z no (lt (lit 0x100000) b no k));
+  let extent := fun (n : V) (k : R) => field 0x170 (shl n (lit 0x9)) (field 0x178 c k);
+  let bind := fun (a b : W64) (k : R) => read64 c (lit a) (fun (base : V) => field b (plus base (lit 0x6000)) k);
+  let receive := bind 0x48 0x158 (bind 0x38 0x160 (bind 0x30 0x168 (ret (lit 0x1))));
+  (forall (k : R), (only -> P k) -> P (read k)) ->
+  (forall (k : V -> R), (forall (n : V), valid n -> P (k n)) -> P (request k)) ->
+  XgLeaseGuard R P P budget ->
+  (forall (n : V), only -> valid n -> XgLeaseGuard R P P (extent n)) ->
+  P receive ->
+  P (Plan_xgLeaseRange V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      c t)
+
+theorem xgLeaseReadWindow : XgLeaseReadWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c t : V) (P : R -> Prop)
+    (only : Prop) (valid : V -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k no);
+  let read := fun (k : R) => field 0x120 (lit 0x2) (field 0x128 (lit 0x1) k);
+  let request := fun (k : V -> R) => read64 t (lit 0x138) (fun (n : V) => eq n z no
+    (lt (lit 0x8) n no (read64 t (lit 0x130) (fun (a : V) => lt (sat (lit 0x1dcee52b0) n) a no (k n)))));
+  let budget := fun (k : R) => read64 t (lit 0x140) (fun (b : V) => eq b z no (lt (lit 0x100000) b no k));
+  let extent := fun (n : V) (k : R) => field 0x170 (shl n (lit 0x9)) (field 0x178 c k);
+  let bind := fun (a b : W64) (k : R) => read64 c (lit a) (fun (base : V) => field b (plus base (lit 0x6000)) k);
+  let receive := bind 0x48 0x158 (bind 0x38 0x160 (bind 0x30 0x168 (ret (lit 0x1))));
+  fun (media : forall (k : R), (only -> P k) -> P (read k))
+    (range : forall (k : V -> R), (forall (n : V), valid n -> P (k n)) -> P (request k))
+    (limit : XgLeaseGuard R P P budget)
+    (count : forall (n : V), only -> valid n -> XgLeaseGuard R P P (extent n))
+    (window : P receive) =>
+    let step := fun (n : V) => budget (extent n receive);
+    media (request step) (fun (op : only) => range step (fun (n : V) (ok : valid n) =>
+      limit (extent n receive) (count n op ok receive window)))
+
+# Reserve the complete fresh lease, then require the very same request, including CAP and VS.
+def XgLeaseFrozen : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (u c t stage : V) (P : R -> Prop)
+    (initial held : Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let clear := xgLeaseBlank (plus c (lit 0x100)) (lit 0xf00) ret;
+  let empty := fun (k : R) => xgLeaseBlank (plus u (lit 0xa8)) (lit 0x78) (fun (v : V) => eq v one k no);
+  let room := fun (k : R) => read64 t (lit 0x140) (fun (n : V) =>
+    let left := plus (mul n (lit 0xa)) (lit 0x5);
+    read64 t (lit 0x88) (fun (s : V) => lt (lit 0xfff) (plus s left) no
+      (read64 t (lit 0x70) (fun (x : V) => read64 t (lit 0x90) (fun (y : V) => lt left (sat x y) k no)))));
+  let sealed := fun (k : R) => dualRootSame (plus u (lit 0xc0)) (plus t (lit 0x120)) (lit 0x60)
+    (fun (v : V) => eq v one k no);
+  let active := lt one stage (ret one) clear;
+  (forall (a b : R), (initial -> P a) -> (held -> P b) -> P (eq stage z a b)) ->
+  (initial -> XgLeaseGuard R P P empty) ->
+  XgLeaseGuard R P P room ->
+  (held -> XgLeaseGuard R P P sealed) ->
+  P clear ->
+  P active ->
+  P (Plan_xgLeaseSeal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootSame xgLeaseBlank u c t stage)
+
+theorem xgLeaseFrozen : XgLeaseFrozen :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (u c t stage : V) (P : R -> Prop)
+    (initial held : Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let clear := xgLeaseBlank (plus c (lit 0x100)) (lit 0xf00) ret;
+  let empty := fun (k : R) => xgLeaseBlank (plus u (lit 0xa8)) (lit 0x78) (fun (v : V) => eq v one k no);
+  let room := fun (k : R) => read64 t (lit 0x140) (fun (n : V) =>
+    let left := plus (mul n (lit 0xa)) (lit 0x5);
+    read64 t (lit 0x88) (fun (s : V) => lt (lit 0xfff) (plus s left) no
+      (read64 t (lit 0x70) (fun (x : V) => read64 t (lit 0x90) (fun (y : V) => lt left (sat x y) k no)))));
+  let sealed := fun (k : R) => dualRootSame (plus u (lit 0xc0)) (plus t (lit 0x120)) (lit 0x60)
+    (fun (v : V) => eq v one k no);
+  let active := lt one stage (ret one) clear;
+  fun (branch : forall (a b : R), (initial -> P a) -> (held -> P b) -> P (eq stage z a b))
+    (private : initial -> XgLeaseGuard R P P empty)
+    (time : XgLeaseGuard R P P room)
+    (match : held -> XgLeaseGuard R P P sealed)
+    (zero : P clear)
+    (live : P active) =>
+    branch (empty (room clear)) (sealed active)
+      (fun (x : initial) => private x (room clear) (time clear zero))
+      (fun (y : held) => match y active live)
+
+# Only the indicated xgDrive phases can discharge each stage, including both distinct visits to phase 7.
+def XgLeasePaired : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stage p : V) (P : R -> Prop)
+    (fresh opening read waiting consume closing stopped : Prop),
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  let at := fun (n : W64) => eq p (lit n) yes no;
+  let pending := fun (a b : W64) => lt p (lit a) no (lt (lit b) p no yes);
+  let on := fun (n : W64) => eq stage (lit n);
+  (forall (a b : R), (fresh -> P a) -> P b -> P (lt stage (lit 0x2) a b)) ->
+  (forall (a b : R), (opening -> P a) -> P b -> P (on 0x2 a b)) ->
+  (forall (a b : R), (read -> P a) -> P b -> P (on 0x3 a b)) ->
+  (forall (a b : R), (waiting -> P a) -> P b -> P (on 0x4 a b)) ->
+  (forall (a b : R), (consume -> P a) -> P b -> P (on 0x5 a b)) ->
+  (forall (a b : R), (closing -> P a) -> (stopped -> P b) -> P (on 0x6 a b)) ->
+  (fresh -> P (at 0x0)) ->
+  (opening -> P (pending 0x1 0x6)) ->
+  (read -> P (at 0x7)) ->
+  (waiting -> P (at 0x8)) ->
+  (consume -> P (at 0x7)) ->
+  (closing -> P (pending 0x9 0xc)) ->
+  (stopped -> P (at 0xd)) ->
+  P (Plan_xgLeasePhase V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      stage p)
+
+theorem xgLeasePaired : XgLeasePaired :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stage p : V) (P : R -> Prop)
+    (fresh opening read waiting consume closing stopped : Prop) =>
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  let at := fun (n : W64) => eq p (lit n) yes no;
+  let pending := fun (a b : W64) => lt p (lit a) no (lt (lit b) p no yes);
+  let on := fun (n : W64) => eq stage (lit n);
+  fun (entry : forall (a b : R), (fresh -> P a) -> P b -> P (lt stage (lit 0x2) a b))
+    (boot : forall (a b : R), (opening -> P a) -> P b -> P (on 0x2 a b))
+    (send : forall (a b : R), (read -> P a) -> P b -> P (on 0x3 a b))
+    (poll : forall (a b : R), (waiting -> P a) -> P b -> P (on 0x4 a b))
+    (done : forall (a b : R), (consume -> P a) -> P b -> P (on 0x5 a b))
+    (stop : forall (a b : R), (closing -> P a) -> (stopped -> P b) -> P (on 0x6 a b))
+    (a : fresh -> P (at 0x0))
+    (b : opening -> P (pending 0x1 0x6))
+    (c : read -> P (at 0x7))
+    (d : waiting -> P (at 0x8))
+    (e : consume -> P (at 0x7))
+    (f : closing -> P (pending 0x9 0xc))
+    (g : stopped -> P (at 0xd)) =>
+    let last := on 0x6 (pending 0x9 0xc) (at 0xd);
+    let close := on 0x5 (at 0x7) last;
+    let io := on 0x4 (at 0x8) close;
+    let ready := on 0x3 (at 0x7) io;
+    let rest := stop (pending 0x9 0xc) (at 0xd) f g;
+    entry (at 0x0) (on 0x2 (pending 0x1 0x6) ready) a
+      (boot (pending 0x1 0x6) ready b (send (at 0x7) io c (poll (at 0x8) close d (done (at 0x7) last e rest))))
+
+# The SC command gates all four disjoint authority classes. Neither BME receipt confers drive rights.
+def XgLeaseAuthority : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (u t stage serial : V) (P : R -> Prop)
+    (off request cleared revoke service : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let radio := fun (k : R) => read64 t (lit 0xa0) (fun (v : V) => eq v (lit 0x402) k no);
+  let evidence := fun (k : V -> V -> V -> V -> R) => read64 t (lit 0x98) (fun (f : V) =>
+    read64 t (lit 0xa8) (fun (x : V) => read64 t (lit 0x100) (fun (r : V) => read64 t (lit 0x110) (k f x r))));
+  let stopped := fun (f x r a id : V) (mask : W64) => eq a id (eq f (lit mask)
+    (eq x (lit 0x402) (eq r z yes no) no) no) no;
+  let running := fun (x a : V) (k : R) => read64 u (lit 0x88) (fun (s : V) => eq a s (eq x (lit 0x406) k no) no);
+  let mode := fun (f r : V) (mask rights : W64) => eq f (lit mask) (eq r (lit rights) yes no) no;
+  (forall (k : R), (off -> P k) -> P (radio k)) ->
+  (forall (k : V -> V -> V -> V -> R), (forall (f x r a : V), P (k f x r a)) -> P (evidence k)) ->
+  (forall (a b : R), (request -> P a) -> P b -> P (eq stage z a b)) ->
+  (forall (a b : R), (cleared -> P a) -> P b -> P (eq stage (lit 0x8) a b)) ->
+  (forall (x a : V), XgLeaseGuard R P P (running x a)) ->
+  (forall (a b : R), (revoke -> P a) -> (service -> P b) -> P (eq stage (lit 0x7) a b)) ->
+  (forall (f x r a : V), off -> request -> P (stopped f x r a z 0x10ff)) ->
+  (forall (f x r a : V), off -> cleared -> P (stopped f x r a (sat serial (lit 0x1)) 0x80ff)) ->
+  (forall (f r : V), off -> revoke -> P (mode f r 0x40ff 0x0)) ->
+  (forall (f r : V), off -> service -> P (mode f r 0x20ff 0xff)) ->
+  P (Plan_xgLeasePermit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      u t stage serial)
+
+theorem xgLeaseAuthority : XgLeaseAuthority :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (u t stage serial : V) (P : R -> Prop)
+    (off request cleared revoke service : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let radio := fun (k : R) => read64 t (lit 0xa0) (fun (v : V) => eq v (lit 0x402) k no);
+  let evidence := fun (k : V -> V -> V -> V -> R) => read64 t (lit 0x98) (fun (f : V) =>
+    read64 t (lit 0xa8) (fun (x : V) => read64 t (lit 0x100) (fun (r : V) => read64 t (lit 0x110) (k f x r))));
+  let stopped := fun (f x r a id : V) (mask : W64) => eq a id (eq f (lit mask)
+    (eq x (lit 0x402) (eq r z yes no) no) no) no;
+  let running := fun (x a : V) (k : R) => read64 u (lit 0x88) (fun (s : V) => eq a s (eq x (lit 0x406) k no) no);
+  let mode := fun (f r : V) (mask rights : W64) => eq f (lit mask) (eq r (lit rights) yes no) no;
+  fun (quiet : forall (k : R), (off -> P k) -> P (radio k))
+    (sample : forall (k : V -> V -> V -> V -> R), (forall (f x r a : V), P (k f x r a)) -> P (evidence k))
+    (first : forall (a b : R), (request -> P a) -> P b -> P (eq stage z a b))
+    (last : forall (a b : R), (cleared -> P a) -> P b -> P (eq stage (lit 0x8) a b))
+    (live : forall (x a : V), XgLeaseGuard R P P (running x a))
+    (next : forall (a b : R), (revoke -> P a) -> (service -> P b) -> P (eq stage (lit 0x7) a b))
+    (ask : forall (f x r a : V), off -> request -> P (stopped f x r a z 0x10ff))
+    (ack : forall (f x r a : V), off -> cleared -> P (stopped f x r a (sat serial (lit 0x1)) 0x80ff))
+    (drop : forall (f r : V), off -> revoke -> P (mode f r 0x40ff 0x0))
+    (io : forall (f r : V), off -> service -> P (mode f r 0x20ff 0xff)) =>
+    let active := fun (f r : V) => eq stage (lit 0x7) (mode f r 0x40ff 0x0) (mode f r 0x20ff 0xff);
+    let finish := fun (f x r a : V) => stopped f x r a (sat serial (lit 0x1)) 0x80ff;
+    let after := fun (f x r a : V) => eq stage (lit 0x8) (finish f x r a) (running x a (active f r));
+    let select := fun (f x r a : V) => eq stage z (stopped f x r a z 0x10ff) (after f x r a);
+    quiet (evidence select) (fun (safe : off) => sample select (fun (f x r a : V) =>
+      let grant := next (mode f r 0x40ff 0x0) (mode f r 0x20ff 0xff) (drop f r safe) (io f r safe);
+      let owner := live x a (active f r) grant;
+      first (stopped f x r a z 0x10ff) (after f x r a) (ask f x r a safe)
+        (last (finish f x r a) (running x a (active f r)) (ack f x r a safe) owner)))
+
+# Trusted phase and protected shadow must both match. Consume exactly the published count at stage 5 only.
+def XgLeaseConsume : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeasePhase : V -> V -> (V -> R) -> R)
+    (u c t stage : V) (P : R -> Prop)
+    (paired : V -> Prop) (data empty : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (base : V) (off : W64) (x : V) (k : R) => read64 base (lit off) (fun (v : V) => eq v x k no);
+  let current := fun (k : V -> R) => read64 c (lit 0x100) (fun (p : V) =>
+    field u 0xb8 p (field t 0x108 p (xgLeasePhase stage p (fun (x : V) => eq x (lit 0x1) (k p) no))));
+  let valid := fun (n : V) => field c 0x138 n (field t 0x118 n (ret (lit 0x1)));
+  let consumed := read64 t (lit 0x170) valid;
+  (forall (k : V -> R), (forall (p : V), paired p -> P (k p)) -> P (current k)) ->
+  (forall (a b : R), (data -> P a) -> (empty -> P b) -> P (eq stage (lit 0x5) a b)) ->
+  (forall (p : V), paired p -> data -> P consumed) ->
+  (forall (p : V), paired p -> empty -> P (valid z)) ->
+  P (Plan_xgLeaseReceipt V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgLeasePhase u c t stage)
+
+theorem xgLeaseConsume : XgLeaseConsume :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeasePhase : V -> V -> (V -> R) -> R)
+    (u c t stage : V) (P : R -> Prop)
+    (paired : V -> Prop) (data empty : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (base : V) (off : W64) (x : V) (k : R) => read64 base (lit off) (fun (v : V) => eq v x k no);
+  let current := fun (k : V -> R) => read64 c (lit 0x100) (fun (p : V) =>
+    field u 0xb8 p (field t 0x108 p (xgLeasePhase stage p (fun (x : V) => eq x (lit 0x1) (k p) no))));
+  let valid := fun (n : V) => field c 0x138 n (field t 0x118 n (ret (lit 0x1)));
+  let consumed := read64 t (lit 0x170) valid;
+  fun (match : forall (k : V -> R), (forall (p : V), paired p -> P (k p)) -> P (current k))
+    (split : forall (a b : R), (data -> P a) -> (empty -> P b) -> P (eq stage (lit 0x5) a b))
+    (ack : forall (p : V), paired p -> data -> P consumed)
+    (idle : forall (p : V), paired p -> empty -> P (valid z)) =>
+    match (fun (p : V) => eq stage (lit 0x5) consumed (valid z)) (fun (p : V) (ok : paired p) =>
+      split consumed (valid z) (ack p ok) (idle p ok))
+
+# A pending reply holds polls or advances submissions once. Only the right phase and clean reply publish or stop.
+def XgLeaseOutcome : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c t stage result : V) (P : R -> Prop)
+    (pending ready read shutdown : Prop),
+  let no := ret (lit 0x0);
+  let advance := ret (plus stage (band stage (lit 0x1)));
+  let boot := eq result (lit 0x2) (ret (lit 0x3)) no;
+  let bytes := read64 t (lit 0x170) (fun (b : V) => read64 c (lit 0x138) (fun (v : V) =>
+    eq v b (ret (lit 0x5)) no));
+  let data := eq result (lit 0x3) bytes no;
+  let stopped := eq result (lit 0x4) (ret (lit 0x7)) no;
+  (forall (a b : R), (pending -> P a) -> P b -> P (eq result (lit 0x1) a b)) ->
+  (forall (a b : R), (ready -> P a) -> P b -> P (eq stage (lit 0x2) a b)) ->
+  (forall (a b : R), (read -> P a) -> P b -> P (eq stage (lit 0x4) a b)) ->
+  (forall (a : R), (shutdown -> P a) -> P (eq stage (lit 0x6) a no)) ->
+  (pending -> P advance) ->
+  (ready -> P boot) ->
+  (read -> P data) ->
+  (shutdown -> P stopped) ->
+  P (Plan_xgLeaseResult V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      c t stage result)
+
+theorem xgLeaseOutcome : XgLeaseOutcome :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c t stage result : V) (P : R -> Prop)
+    (pending ready read shutdown : Prop) =>
+  let no := ret (lit 0x0);
+  let advance := ret (plus stage (band stage (lit 0x1)));
+  let boot := eq result (lit 0x2) (ret (lit 0x3)) no;
+  let bytes := read64 t (lit 0x170) (fun (b : V) => read64 c (lit 0x138) (fun (v : V) =>
+    eq v b (ret (lit 0x5)) no));
+  let data := eq result (lit 0x3) bytes no;
+  let stopped := eq result (lit 0x4) (ret (lit 0x7)) no;
+  fun (hold : forall (a b : R), (pending -> P a) -> P b -> P (eq result (lit 0x1) a b))
+    (started : forall (a b : R), (ready -> P a) -> P b -> P (eq stage (lit 0x2) a b))
+    (io : forall (a b : R), (read -> P a) -> P b -> P (eq stage (lit 0x4) a b))
+    (close : forall (a : R), (shutdown -> P a) -> P (eq stage (lit 0x6) a no))
+    (once : pending -> P advance)
+    (queue : ready -> P boot)
+    (prefix : read -> P data)
+    (off : shutdown -> P stopped) =>
+    let stop := eq stage (lit 0x6) stopped no;
+    let done := eq stage (lit 0x4) data stop;
+    hold advance (eq stage (lit 0x2) boot done) once
+      (started boot done queue (io data stop prefix (close stopped off)))
+
+# Outside steps have no submit. Select one exact operation with the sampled owner rights, never a fabricated constant.
+def XgLeaseSingleAction : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgDrive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseResult : V -> V -> V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (c t epoch stage : V) (P : R -> Prop)
+    (external open read close poll : Prop) (allowed : V -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let request := ret (plus stage one);
+  let send := fun (r : V) => run c t epoch stage r;
+  let boot := fun (r : V) => read64 t (lit 0x140) (fun (n : V) => send r z n z);
+  let issue := fun (r : V) => read64 t (lit 0x120) (fun (op : V) => read64 t (lit 0x130)
+    (fun (a : V) => read64 t (lit 0x138) (send r op a)));
+  let delete := fun (r : V) => send r (lit 0x3) z z;
+  let await := fun (r : V) => send r one z z;
+  (forall (a b : R), (external -> P a) -> P b -> P (eq stage z a b)) ->
+  (forall (a b : R), (external -> P a) -> P b -> P (lt (lit 0x6) stage a b)) ->
+  (forall (k : V -> R), (forall (r : V), allowed r -> P (k r)) -> P (read64 t (lit 0x100) k)) ->
+  (forall (a b : R), (open -> P a) -> P b -> P (eq stage one a b)) ->
+  (forall (a b : R), (read -> P a) -> P b -> P (eq stage (lit 0x3) a b)) ->
+  (forall (a b : R), (close -> P a) -> (poll -> P b) -> P (eq stage (lit 0x5) a b)) ->
+  (external -> P request) ->
+  (forall (r : V), allowed r -> open -> P (boot r)) ->
+  (forall (r : V), allowed r -> read -> P (issue r)) ->
+  (forall (r : V), allowed r -> close -> P (delete r)) ->
+  (forall (r : V), allowed r -> poll -> P (await r)) ->
+  P (Plan_xgLeaseAction V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgDrive xgLeaseResult run c t epoch stage)
+
+theorem xgLeaseSingleAction : XgLeaseSingleAction :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgDrive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseResult : V -> V -> V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (c t epoch stage : V) (P : R -> Prop)
+    (external open read close poll : Prop) (allowed : V -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let request := ret (plus stage one);
+  let send := fun (r : V) => run c t epoch stage r;
+  let boot := fun (r : V) => read64 t (lit 0x140) (fun (n : V) => send r z n z);
+  let issue := fun (r : V) => read64 t (lit 0x120) (fun (op : V) => read64 t (lit 0x130)
+    (fun (a : V) => read64 t (lit 0x138) (send r op a)));
+  let delete := fun (r : V) => send r (lit 0x3) z z;
+  let await := fun (r : V) => send r one z z;
+  fun (before : forall (a b : R), (external -> P a) -> P b -> P (eq stage z a b))
+    (after : forall (a b : R), (external -> P a) -> P b -> P (lt (lit 0x6) stage a b))
+    (owner : forall (k : V -> R), (forall (r : V), allowed r -> P (k r)) -> P (read64 t (lit 0x100) k))
+    (start : forall (a b : R), (open -> P a) -> P b -> P (eq stage one a b))
+    (data : forall (a b : R), (read -> P a) -> P b -> P (eq stage (lit 0x3) a b))
+    (stop : forall (a b : R), (close -> P a) -> (poll -> P b) -> P (eq stage (lit 0x5) a b))
+    (idle : external -> P request)
+    (first : forall (r : V), allowed r -> open -> P (boot r))
+    (readOnly : forall (r : V), allowed r -> read -> P (issue r))
+    (last : forall (r : V), allowed r -> close -> P (delete r))
+    (sample : forall (r : V), allowed r -> poll -> P (await r)) =>
+    let closeRun := fun (r : V) => eq stage (lit 0x5) (delete r) (await r);
+    let readRun := fun (r : V) => eq stage (lit 0x3) (issue r) (closeRun r);
+    let select := fun (r : V) => eq stage one (boot r) (readRun r);
+    let drive := read64 t (lit 0x100) select;
+    before request (lt (lit 0x6) stage request drive) idle (after request drive idle
+      (owner select (fun (r : V) (a : allowed r) => start (boot r) (readRun r) (first r a)
+        (data (issue r) (closeRun r) (readOnly r a) (stop (delete r) (await r) (last r a) (sample r a))))))
+
+# Invoke real xgDrive exactly once on these arguments. Only its actual reply can be interpreted.
+def XgLeaseTransport : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgDrive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseResult : V -> V -> V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (c t epoch stage rights op arg n : V) (P : R -> Prop)
+    (completed : V -> Prop),
+  (forall (k : V -> R), (forall (v : V), completed v -> P (k v)) -> P (xgDrive c epoch rights op arg n k)) ->
+  (forall (v : V), completed v -> P (xgLeaseResult c t stage v ret)) ->
+  P (Plan_xgLeaseAction_run V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgDrive xgLeaseResult run c t epoch stage rights op arg n)
+
+theorem xgLeaseTransport : XgLeaseTransport :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgDrive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseResult : V -> V -> V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (c t epoch stage rights op arg n : V) (P : R -> Prop)
+    (completed : V -> Prop) =>
+  fun (invoke : forall (k : V -> R), (forall (v : V), completed v -> P (k v)) -> P (xgDrive c epoch rights op arg n k))
+    (finish : forall (v : V), completed v -> P (xgLeaseResult c t stage v ret)) =>
+    invoke (fun (v : V) => xgLeaseResult c t stage v ret) finish
+
+# Do not refresh a rejected action. On success validate the returned phase, seal exactly once and advance even on holds.
+def XgLeaseCommitSeal : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootCopy : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePhase : V -> V -> (V -> R) -> R)
+    (u c t stage next : V) (P : R -> Prop)
+    (initial held : Prop) (valid : V -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let phase := fun (k : V -> R) => read64 c (lit 0x100) (fun (p : V) => xgLeasePhase next p
+    (fun (v : V) => eq v (lit 0x1) (k p) no));
+  let seal := fun (k : R) => dualRootCopy (plus u (lit 0xc0)) (plus t (lit 0x120)) (lit 0x60) (fun (x : V) => k);
+  let serial := fun (k : R) => read64 t (lit 0x88) (fun (s : V) => write64 u (lit 0xa8) (plus s (lit 0x1)) k);
+  let tick := fun (k : R) => read64 t (lit 0x90) (fun (x : V) => write64 u (lit 0xb0) x k);
+  let commit := fun (p : V) => write64 u (lit 0xb8) p (write64 u (lit 0xa0) next (ret next));
+  (forall (k : R), P k -> P (eq next z no k)) ->
+  (forall (k : V -> R), (forall (p : V), valid p -> P (k p)) -> P (phase k)) ->
+  (forall (a b : R), (initial -> P a) -> (held -> P b) -> P (eq stage z a b)) ->
+  (initial -> XgLeaseGuard R P P seal) ->
+  XgLeaseGuard R P P serial ->
+  XgLeaseGuard R P P tick ->
+  (forall (p : V), valid p -> P (commit p)) ->
+  P (Plan_xgLeaseCommit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootCopy xgLeasePhase u c t stage next)
+
+theorem xgLeaseCommitSeal : XgLeaseCommitSeal :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootCopy : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePhase : V -> V -> (V -> R) -> R)
+    (u c t stage next : V) (P : R -> Prop)
+    (initial held : Prop) (valid : V -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let phase := fun (k : V -> R) => read64 c (lit 0x100) (fun (p : V) => xgLeasePhase next p
+    (fun (v : V) => eq v (lit 0x1) (k p) no));
+  let seal := fun (k : R) => dualRootCopy (plus u (lit 0xc0)) (plus t (lit 0x120)) (lit 0x60) (fun (x : V) => k);
+  let serial := fun (k : R) => read64 t (lit 0x88) (fun (s : V) => write64 u (lit 0xa8) (plus s (lit 0x1)) k);
+  let tick := fun (k : R) => read64 t (lit 0x90) (fun (x : V) => write64 u (lit 0xb0) x k);
+  let commit := fun (p : V) => write64 u (lit 0xb8) p (write64 u (lit 0xa0) next (ret next));
+  fun (success : forall (k : R), P k -> P (eq next z no k))
+    (match : forall (k : V -> R), (forall (p : V), valid p -> P (k p)) -> P (phase k))
+    (split : forall (a b : R), (initial -> P a) -> (held -> P b) -> P (eq stage z a b))
+    (first : initial -> XgLeaseGuard R P P seal)
+    (credit : XgLeaseGuard R P P serial)
+    (time : XgLeaseGuard R P P tick)
+    (save : forall (p : V), valid p -> P (commit p)) =>
+    let apply := fun (p : V) => serial (tick (commit p));
+    let advance := fun (p : V) => eq stage z (seal (apply p)) (apply p);
+    success (phase advance) (match advance (fun (p : V) (ok : valid p) =>
+      let recorded := credit (tick (commit p)) (time (commit p) (save p ok));
+      split (seal (apply p)) (apply p) (fun (start : initial) => first start (apply p) recorded)
+        (fun (live : held) => recorded)))
+
+# Admit only dualUnit terminal 10 and a live stage. Every gate can establish a fact needed by the very same checked continuation.
+def XgLeaseOwner : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseAction : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePermit : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRange : V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRoot : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (checked : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) (P : R -> Prop)
+    (tes : Prop) (live fresh permit range pinned receipt root : V -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let t := plus u (lit 0x400);
+  let c := plus u (lit 0x1000);
+  let fault := write64 u (lit 0xa0) (lit 0xff) no;
+  let yes := fun (k : R) (v : V) => eq v (lit 0x1) k fault;
+  let session := fun (k : R) => dualUnitArgs d u m (fun (v : V) => eq v (lit 0x1)
+    (read64 u (lit 0x80) (fun (x : V) => eq x (lit 0xa) k no)) no);
+  let state := fun (k : V -> R) => read64 u (lit 0xa0) (fun (s : V) => lt (lit 0x8) s no (k s));
+  let tick := fun (s : V) (k : R) => xgLeaseClock u t epoch serial now s (yes k);
+  let allow := fun (s : V) (k : R) => xgLeasePermit u t s serial (yes k);
+  let bound := fun (k : R) => xgLeaseRange c t (yes k);
+  let match := fun (s : V) (k : R) => xgLeaseSeal u c t s (yes k);
+  let consume := fun (s : V) (k : R) => xgLeaseReceipt u c t s (yes k);
+  let joint := fun (s : V) (k : V -> R) => xgLeaseRoot d u t m epoch s (fun (rt : V) => eq rt z fault (k rt));
+  (forall (k : R), (tes -> P k) -> P (session k)) ->
+  (forall (k : V -> R), (forall (s : V), live s -> P (k s)) -> P (state k)) ->
+  (forall (s : V) (k : R), (fresh s -> P k) -> P (tick s k)) ->
+  (forall (s : V) (k : R), (permit s -> P k) -> P (allow s k)) ->
+  (forall (k : R), (range t -> P k) -> P (bound k)) ->
+  (forall (s : V) (k : R), (pinned s -> P k) -> P (match s k)) ->
+  (forall (s : V) (k : R), (receipt s -> P k) -> P (consume s k)) ->
+  (forall (s : V) (k : V -> R), (forall (rt : V), root rt -> P (k rt)) -> P (joint s k)) ->
+  (forall (s rt : V), tes -> live s -> fresh s -> permit s -> range t -> pinned s -> receipt s -> root rt ->
+      P (checked d u m epoch t c s rt)) ->
+  P (Plan_xgLease V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualUnitArgs dualUnitPublish xgLeaseAction xgLeaseBar xgLeaseClock xgLeaseCommit
+      xgLeaseHeaders xgLeasePermit xgLeaseRange xgLeaseReceipt xgLeaseRoot xgLeaseSeal
+      xgLeaseUnit checked d u m epoch serial now)
+
+theorem xgLeaseOwner : XgLeaseOwner :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseAction : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePermit : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRange : V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRoot : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (checked : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) (P : R -> Prop)
+    (tes : Prop) (live fresh permit range pinned receipt root : V -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let t := plus u (lit 0x400);
+  let c := plus u (lit 0x1000);
+  let fault := write64 u (lit 0xa0) (lit 0xff) no;
+  let yes := fun (k : R) (v : V) => eq v (lit 0x1) k fault;
+  let session := fun (k : R) => dualUnitArgs d u m (fun (v : V) => eq v (lit 0x1)
+    (read64 u (lit 0x80) (fun (x : V) => eq x (lit 0xa) k no)) no);
+  let state := fun (k : V -> R) => read64 u (lit 0xa0) (fun (s : V) => lt (lit 0x8) s no (k s));
+  let tick := fun (s : V) (k : R) => xgLeaseClock u t epoch serial now s (yes k);
+  let allow := fun (s : V) (k : R) => xgLeasePermit u t s serial (yes k);
+  let bound := fun (k : R) => xgLeaseRange c t (yes k);
+  let match := fun (s : V) (k : R) => xgLeaseSeal u c t s (yes k);
+  let consume := fun (s : V) (k : R) => xgLeaseReceipt u c t s (yes k);
+  let joint := fun (s : V) (k : V -> R) => xgLeaseRoot d u t m epoch s (fun (rt : V) => eq rt z fault (k rt));
+  fun (identify : forall (k : R), (tes -> P k) -> P (session k))
+    (observe : forall (k : V -> R), (forall (s : V), live s -> P (k s)) -> P (state k))
+    (clockRule : forall (s : V) (k : R), (fresh s -> P k) -> P (tick s k))
+    (grant : forall (s : V) (k : R), (permit s -> P k) -> P (allow s k))
+    (request : forall (k : R), (range t -> P k) -> P (bound k))
+    (freeze : forall (s : V) (k : R), (pinned s -> P k) -> P (match s k))
+    (ack : forall (s : V) (k : R), (receipt s -> P k) -> P (consume s k))
+    (verify : forall (s : V) (k : V -> R), (forall (rt : V), root rt -> P (k rt)) -> P (joint s k))
+    (run : forall (s rt : V), tes -> live s -> fresh s -> permit s -> range t -> pinned s -> receipt s -> root rt ->
+      P (checked d u m epoch t c s rt)) =>
+    let invoke := fun (s : V) => checked d u m epoch t c s;
+    let pages := fun (s : V) => joint s (invoke s);
+    let valid := fun (s : V) => consume s (pages s);
+    let same := fun (s : V) => match s (valid s);
+    let media := fun (s : V) => bound (same s);
+    let authorized := fun (s : V) => allow s (media s);
+    let entryPoint := fun (s : V) => tick s (authorized s);
+    identify (state entryPoint) (fun (a : tes) => observe entryPoint (fun (s : V) (b : live s) =>
+      clockRule s (authorized s) (fun (e : fresh s) => grant s (media s) (fun (f : permit s) =>
+        request (same s) (fun (g : range t) => freeze s (valid s) (fun (h : pinned s) =>
+          ack s (pages s) (fun (i : receipt s) => verify s (invoke s) (fun (rt : V) =>
+            run s rt a b e f g h i))))))))
+
+# From the checked root to exactly one action. No commit success after failure, only quarantine on a zero result.
+def XgLeaseDispatch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseAction : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePermit : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRange : V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRoot : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (checked : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch t c stage rt : V) (P : R -> Prop)
+    (published identity tes status : Prop) (reply : V -> Prop),
+  let z := lit 0x0;
+  let reject := write64 u (lit 0xa0) (lit 0xff) (ret z);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k reject;
+  let release := fun (k : R) => dualUnitPublish t (lit 0xa) (ok k);
+  let headers := fun (k : R) => xgLeaseHeaders d c t (ok k);
+  let check := fun (k : R) => xgLeaseUnit t m rt (ok k);
+  let drive := fun (k : R) => xgLeaseBar c t stage (ok k);
+  let outcome := fun (next : V) => xgLeaseCommit u c t stage next (fun (v : V) => eq v z reject (ret v));
+  (forall (k : R), (published -> P k) -> P (release k)) ->
+  (forall (k : R), (identity -> P k) -> P (headers k)) ->
+  (forall (k : R), (tes -> P k) -> P (check k)) ->
+  (forall (k : R), (status -> P k) -> P (drive k)) ->
+  (forall (k : V -> R), published -> identity -> tes -> status ->
+      (forall (next : V), reply next -> P (k next)) -> P (xgLeaseAction c t epoch stage k)) ->
+  (forall (next : V), reply next -> P (outcome next)) ->
+  P (Plan_xgLease_checked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualUnitArgs dualUnitPublish xgLeaseAction xgLeaseBar xgLeaseClock xgLeaseCommit
+      xgLeaseHeaders xgLeasePermit xgLeaseRange xgLeaseReceipt xgLeaseRoot xgLeaseSeal
+      xgLeaseUnit checked d u m epoch t c stage rt)
+
+theorem xgLeaseDispatch : XgLeaseDispatch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseAction : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeasePermit : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRange : V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseRoot : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (checked : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch t c stage rt : V) (P : R -> Prop)
+    (published identity tes status : Prop) (reply : V -> Prop) =>
+  let z := lit 0x0;
+  let reject := write64 u (lit 0xa0) (lit 0xff) (ret z);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k reject;
+  let release := fun (k : R) => dualUnitPublish t (lit 0xa) (ok k);
+  let headers := fun (k : R) => xgLeaseHeaders d c t (ok k);
+  let check := fun (k : R) => xgLeaseUnit t m rt (ok k);
+  let drive := fun (k : R) => xgLeaseBar c t stage (ok k);
+  let outcome := fun (next : V) => xgLeaseCommit u c t stage next (fun (v : V) => eq v z reject (ret v));
+  fun (queue : forall (k : R), (published -> P k) -> P (release k))
+    (endpoints : forall (k : R), (identity -> P k) -> P (headers k))
+    (unit : forall (k : R), (tes -> P k) -> P (check k))
+    (controller : forall (k : R), (status -> P k) -> P (drive k))
+    (act : forall (k : V -> R), published -> identity -> tes -> status ->
+      (forall (next : V), reply next -> P (k next)) -> P (xgLeaseAction c t epoch stage k))
+    (save : forall (next : V), reply next -> P (outcome next)) =>
+    let action := xgLeaseAction c t epoch stage outcome;
+    queue (headers (check (drive action))) (fun (a : published) =>
+      endpoints (check (drive action)) (fun (b : identity) => unit (drive action) (fun (e : tes) =>
+        controller action (fun (f : status) => act outcome a b e f save))))

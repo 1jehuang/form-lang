@@ -162,6 +162,24 @@ fault and normal shutdown, until independent quiescence, DMA drain, BME
 revocation and translation teardown have been established. No automatic
 fallback, hot reset, media write, NVM flush or retry is performed.
 
+## One read after joint translation activation
+
+The separate [joint owner](../scripts/xps/XgLease.md) connects the terminal
+result of `dualUnit` to `xgDrive` for **one** bounded NSID 1 READ. The
+original cold records stay sealed. The owner rechecks the shared mapping,
+current evidence for both functions, queue completion, health and the
+specific authorized data range. It requires a fresh serial and timestamp
+for every call. A trusted external mediator, not this code, must perform
+and confirm any XG-only command transition. The radio remains stopped.
+
+In the [RAM vectors](../scripts/xps/XgLease.inc) the observer simulates the
+mediator and device, checks queue images and data, acknowledges consumption,
+drives normal shutdown and confirms bus mastering is off. Rejection tests
+change individual ticket fields independently of the caller clock and also
+challenge stale and expired clocks with a matching ticket. A failed lease
+cannot resume. Even final success keeps the reservation pinned. These are
+not real PCI changes, reads from a laptop or evidence of durable storage.
+
 ## Evidence
 
 The five matching `*Plan.form` roots in `scripts/xps` give the architecture-2
