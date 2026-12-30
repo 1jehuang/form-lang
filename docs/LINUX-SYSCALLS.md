@@ -98,6 +98,11 @@ program's output stream and can expose arguments; use public inputs only.
   not a live Linux seq_file: closing or reusing N does not retarget an
   already opened snapshot. Only canonical decimal names for current pidfds
   are recognized. Other descriptors, including pipes, have no such entry.
+  On the open snapshot, `fstat` and empty-path `newfstatat` and `statx`
+  report a regular file with mode 0444, one link, zero device number
+  (`st_rdev`) and zero size even when a read returns data. The synthetic
+  inode does not distinguish pidfds. This does not add pathname stat,
+  proc mount identity or general descriptor metadata.
   Generic fields, directory enumeration of these names, O_PATH access to
   the generated files and nonzero resolution scopes are not implemented.
   In a root image, the process modes of [clone3](../scripts/kernel/test_cgclone.py)

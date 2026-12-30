@@ -497,8 +497,13 @@ checks the special minus sign and decimal one for the absent leader.
 These conditional flow results rely on the stated directory, lookup,
 process-state and rendering operations. They do not establish an invariant
 for every possible task lifetime, PID reuse or arbitrary procfs input.
-[Lifecycle tests](../scripts/kernel/test_pidfdinfo.py) separately check
-fresh reads, short reads, descriptor reuse, notification and reap.
+The [descriptor cut](../scripts/kernel/StatFlow.form) of `statCall`
+selects mode 0444 on a regular file, zero size and zero `rdev` for a
+node-less kind-22 snapshot with no device path. The character fallback
+remains separate. This flow obligation fixes the branch and arguments to
+`finish`. It does not establish general inode or mount identity. The
+[lifecycle tests](../scripts/kernel/test_pidfdinfo.py) separately check
+metadata before reading, fresh and short reads, reuse, notification and reap.
 
 The [stamp commit](../scripts/kernel/StampAdvance.form) checks publication
 of a shared nanosecond count and the node's mtime pair. A tie requires a
@@ -531,15 +536,15 @@ x86, instruction fetch faults, speculative reads, or unmodeled branch targets.
 The image inventory counts 1,214 regular procedures, 4,157 calls (including
 the two entry callbacks), 518,411 translated bytes and 1,743 trusted entry
 bytes. The 520,154-byte total includes 12 bytes before the modeled extent
-at `0x10000c`. The model has 324 effect proofs covering 39,755 rows, 292
+at `0x10000c`. The model has 324 effect proofs covering 39,759 rows, 292
 instruction proofs and 552 stack proofs.
 
 The ordinary [Binder](../scripts/kernel/machine/BindMain.form) checked
-**37,627 linked machine propositions** and 3,217 proof arguments across
+**37,630 linked machine propositions** and 3,220 proof arguments across
 Form frames. The 5,371 stack charges cover two handoffs, 1,214 entries
 and 4,155 call sites in generated code. There are 319 joined proof sheets.
-An independent count of the generated files found 316 physical sectors,
-37,516 marked rows and 111 fixed entry and descriptor rows. The sheet and
+An independent count of the generated files found 317 physical sectors,
+37,519 marked rows and 111 fixed entry and descriptor rows. The sheet and
 sector limits remain 320 each. Nine additional [byte abbreviations](../scripts/kernel/machine/BoundRows.form)
 shorten the generated source. The spelling theorem and the [packing
 flow](../scripts/kernel/machine/BindPublishFlow.form) are checked separately.

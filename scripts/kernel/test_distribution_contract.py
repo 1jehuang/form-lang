@@ -62,6 +62,15 @@ class DistributionContracts(unittest.TestCase):
                                      f'declaration {expected} failed type checking\n'.encode())
                     self.assertEqual(frame.read_bytes(), good)
 
+    def test_fdinfo_metadata(self):
+        guard = 'if tmp != 22 goto finish'
+        mode = 'mode = 0x8124\nrdev = 0'
+        self.challenge('Stat', 'Architecture', 'StatFlow', [
+            (guard, 'if tmp != 21 goto finish', 'ArchFlow_statCall_descriptor', None),
+            (mode, 'mode = 0x21b6\nrdev = 0', 'ArchFlow_statCall_descriptor', None),
+            (mode, 'mode = 0x8124\nrdev = 0x501', 'ArchFlow_statCall_descriptor', None),
+        ])
+
     def test_terminal_directory(self):
         guard = 'if kind < 2 goto component'
         split = 'lt kind (lit 0x2) resume'

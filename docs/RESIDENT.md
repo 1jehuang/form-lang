@@ -860,7 +860,10 @@ package database and file operations without a host root fallback. Two
 roots also run a local dpkg lifecycle. Two others apply tmpfiles rules and
 create system accounts with sysusers. The comparison checks exact output
 against independent expectations, not just agreement between guests.
-These are specific guest workloads, not normal distribution boots.
+The separate [two-service comparison](DISTRIBUTIONS.md#service-manager-comparison)
+passed on the pinned Arch and openSUSE roots on all three backends. It
+requires a producer and consumer under PID 1 and manager status 23. These
+are specific guest workloads, not normal distribution boots.
 
 ### Boot and check the Arch bootstrap
 

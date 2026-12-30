@@ -1,4 +1,4 @@
-"""Compare only the Pid/NSpid projection of a child pidfd, not all of procfs."""
+"""Compare fdinfo file metadata and the Pid/NSpid projection, not all of procfs."""
 import os
 from pathlib import Path
 import subprocess
@@ -19,6 +19,7 @@ PROBE = r'''
 #include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -58,6 +59,20 @@ static int projection(const char *buf, size_t size, int pid) {
 
 static int read_view(int meta, int pid) {
     CHECK(meta >= 0 && fcntl(meta, F_GETFD) == FD_CLOEXEC);
+    /* read_virtual_file_fd checks the file type before it attempts a read. */
+    struct stat st, at;
+    struct statx x;
+    CHECK(!syscall(SYS_fstat, meta, &st));
+    CHECK(st.st_mode == (S_IFREG | 0444) && !st.st_rdev && !st.st_size);
+    CHECK(st.st_nlink == 1 && st.st_ino);
+    CHECK(!syscall(SYS_newfstatat, meta, "", &at, AT_EMPTY_PATH));
+    CHECK(at.st_mode == st.st_mode && at.st_ino == st.st_ino && at.st_dev == st.st_dev);
+    CHECK(at.st_nlink == 1 && !at.st_rdev && !at.st_size);
+    CHECK(!syscall(SYS_statx, meta, "", AT_EMPTY_PATH, STATX_BASIC_STATS, &x));
+    CHECK((x.stx_mask & STATX_BASIC_STATS) == STATX_BASIC_STATS);
+    CHECK(x.stx_mode == st.st_mode && x.stx_ino == st.st_ino && x.stx_nlink == 1);
+    CHECK(!x.stx_rdev_major && !x.stx_rdev_minor && !x.stx_size);
+    CHECK(syscall(SYS_fstat, meta, (void *)1) == -1 && errno == EFAULT);
     char buf[1024];
     size_t used = 0;
     for (;;) {

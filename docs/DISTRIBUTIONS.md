@@ -105,6 +105,24 @@ checked newc as for Form. Form runs the entry as its own PID 1 and must
 supply both the exit report and matching launcher status. This exercises
 two explicit oneshot units in container mode, not a normal multi-user boot.
 
+**Arch and openSUSE both passed** this comparison on Linux, Form KVM and
+Form TCG. The producer ran before the consumer and the manager exited
+with status 23 in all six runs. Two separate untraced openSUSE runs on
+Form also confirmed launcher status 23 and the final `exit 0x17` report.
+
+At commit `c4d229fab`, Arch passed, but the openSUSE manager could not
+spawn the producer. A separate diagnostic trace showed it opening fdinfo,
+calling `fstat` and closing the file without reading. The manager requires
+a regular file.
+The metadata probe passed on Linux and caught the character-device
+fallback on both Form backends. The [descriptor path](../scripts/kernel/Stat.form)
+now reports regular-file metadata for an anonymous proc snapshot.
+
+openSUSE still logged warnings about child identification, the command
+line, console handling and unsupported mounts. The units checked their
+own parent and transferred state despite those warnings. This test does
+not establish general service supervision or a normal system boot.
+
 ## Independent controls
 
 ```sh
@@ -144,7 +162,10 @@ ALPINE_MINIROOTFS="$roots/alpine-minirootfs-3.22.8-x86_64.tar.gz" \
 * The [pidfd test](../scripts/kernel/test_pidfdinfo.py) keeps a child alive
   on a pipe, reads the decimal identity through a duplicate and descriptor
   33, then checks notification, zombie state, exit 31 and fresh reads after
-  reap. Linux and Form agree on the two PID fields, not the rest of fdinfo.
+  reap. Before each read, it checks for a regular file (0444) with zero size
+  and zero `st_rdev` using `fstat`, empty-path `fstatat` and `statx`. These
+  operations must not consume the contents. Linux and Form agree on the two
+  PID fields, not the rest of fdinfo.
   In particular, Linux exposes a reused pipe without PID fields. Form
   returns `ENOENT` for that pipe. Only Form is required to keep an older
   unread snapshot intact through both descriptor closure and reap.
@@ -167,6 +188,20 @@ ALPINE_MINIROOTFS="$roots/alpine-minirootfs-3.22.8-x86_64.tar.gz" \
   EPYC-v1 / 768 MiB. These are emulated configurations with explicit TCG
   feature selections. They do not establish native Intel or AMD support.
 
+## Measured results
+
+Published Form OS image: `1b89915b8fb6c0c258856d352365c9193cb16279cbaac882afb909b796fdec44`.
+The eleven ordinary workloads each matched the independent expectations on
+Linux, Form KVM and Form TCG (33 comparisons). The two systemd service
+comparisons above are additional. The two diskless machine profiles, the
+Alpine EFI pair and the ABI and worker samples through 96 virtual CPUs
+passed separately.
+
+The complete comparison ran with host affinity limited to CPUs 0–3
+(`taskset -c 0-3`). An earlier Linux reference VM stopped in IO-APIC
+timer initialization before the Ubuntu workload. That run did not count
+as a match. The guest commands and acceptance criteria did not change.
+
 ## Proof and compatibility boundaries
 
 [OS-PROOF](OS-PROOF.md) separates the installed code and machine claims
@@ -180,21 +215,6 @@ claim is promoted by these runs.
 For actual service-manager, terminal and pacman cases see the separate
 [Arch checks](RESIDENT.md#boot-and-check-the-arch-bootstrap). Do not infer
 normal boot on openSUSE or a display/login session from the shell matrix.
-On the published image `53079737a51e62e0cb052fc834851c952dfa7ecc8bc0e947fbb9db2f1526d894`,
-all eleven workloads matched all three expectations (33 comparisons).
-A first run stopped in the reference Linux kernel during IO-APIC timer
-initialization, before the Ubuntu workload. A fresh complete run with
-host affinity limited to CPUs 0–3 passed without changing the VM or oracle.
-Both virtual machine profiles, the Alpine EFI pair and the many-CPU ABI
-and worker samples through 96 virtual CPUs passed separately.
-
-Arch passed the optional two-service comparison on all three backends.
-On openSUSE, Linux exited with status 23, but both Form backends reported
-`Bad file descriptor` spawning the executor and hit the tick limit. In a
-separate diagnostic trace, opening fdinfo now succeeded. The caller ran
-`fstat` and closed the file without reading. The anonymous snapshot gets
-character-device fallback metadata, but this manager checks for a regular
-file. This is a failed compatibility test, not a proof failure.
 See [ABI limits](LINUX-SYSCALLS.md) for other gaps. General hardware
 ownership, networking, power management, writable crash recovery, arbitrary
 init systems and production reliability remain open.
