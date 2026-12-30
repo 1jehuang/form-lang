@@ -19,49 +19,68 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
-def grant(work):
+def checked_rows(work, name, edit):
     # Form resolves imports only among regular siblings. Keep its exact library
     # prefix, without editing FormLang/ or leaving any generated files there.
-    src = work / "Grant.form"
+    src = work / f"{name}.form"
     shutil.copyfile(HERE / src.name, src)
     queue = [src]
     for path in queue:
         for line in path.read_text().splitlines():
             if line.startswith("import "):
-                name = line.split()[1] + ".form"
-                dest = work / name
+                dep = line.split()[1] + ".form"
+                dest = work / dep
                 if not dest.exists():
-                    shutil.copyfile(ROOT / "FormLang" / name, dest)
+                    shutil.copyfile(ROOT / "FormLang" / dep, dest)
                     queue.append(dest)
-    rows = work / "grant.bin"
+    rows = work / (name.lower() + ".bin")
     sp.run([FORM, "--kind", "form", src, rows], stdout=sp.DEVNULL, check=True)
-    # Replacing the grant with a second copy of excess must break grantCorrect.
-    bad = work / "BadGrant.form"
-    bad.write_text(
-        src.read_text().replace(
-            "granted = remaining - excess", "granted = remaining - allowance"
-        )
-    )
+    bad = work / f"Bad{name}.form"
+    bad.write_text(src.read_text().replace(*edit))
     check = sp.run([FORM, "--check", bad], check=False, capture_output=True)
     if (
         check.returncode != 1
-        or b"grantCorrect failed type checking" not in check.stderr
+        or f"{name.lower()}Correct failed type checking".encode() not in check.stderr
     ):
-        raise ValueError("Form did not reject a changed grant for the expected reason")
+        raise ValueError(f"Form did not reject a changed {name} for the expected reason")
+    return rows
 
+
+def subtractions(rows, count, word):
     # Tiny experimental lowering. The emitted records, not the source text,
     # select both native operands. Reject anything other than straight-line
     # saturating subtraction with fresh destinations and initialized inputs.
-    code = ["static inline ulong grant(ulong r0, ulong r1) {"]
-    registers = {0, 1}
+    code = []
     for op, dst, a, b in struct.iter_unpack("<4Q", rows.read_bytes()):
-        if op != 2 or dst != len(registers) or a not in registers or b not in registers:
-            raise ValueError("unexpected grant row")
-        code.append(f"  ulong r{dst} = r{a} > r{b} ? r{a} - r{b} : 0;")
-        registers.add(dst)
-    if len(registers) != 4:
-        raise ValueError("wrong grant ABI")
-    return "\n".join(code + ["  return r3;", "}"])
+        if op != 2 or dst != count + len(code) or a >= dst or b >= dst:
+            raise ValueError(f"unexpected {rows.name} row")
+        code.append(f"  {word} r{dst} = r{a} > r{b} ? r{a} - r{b} : 0;")
+    if len(code) != 2:
+        raise ValueError(f"wrong {rows.name} ABI")
+    return "\n".join(code)
+
+
+def grant(work, prefix="static inline", word="ulong"):
+    rows = checked_rows(
+        work, "Grant", ("granted = remaining - excess", "granted = remaining - allowance")
+    )
+    return (f"{prefix} {word} grant({word} r0, {word} r1) {{\n"
+            + subtractions(rows, 2, word) + "\n  return r3;\n}")
+
+
+def resident_inputs(work):
+    table, identity = checked_fip(work)
+    # Values are in 0..256 and no subtraction can increase them.
+    body = grant(work, "FN", "uint")
+    rows = checked_rows(work, "Debit", ("credit = fuel - taken", "credit = fuel - left"))
+    body += "\nFN Debit debit(uint r0, uint r1, uint r2) {\n"
+    body += subtractions(rows, 3, "uint") + "\n  Debit d = {r3, r4}; return d;\n}"
+    image = b"".join(
+        (FIP / f"{f}.form").read_bytes() for f in ("AppCase", "AppReply", "FpRun")
+    )
+    identity.update(grant_sha256=digest(work / "grant.bin"), debit_sha256=digest(rows),
+                    image_sha256=sha256(image).hexdigest())
+    return body, table.tobytes(), image, identity
 
 
 def transitions(binary):
@@ -88,13 +107,22 @@ def transitions(binary):
     return table
 
 
-def build(work):
+def checked_fip(work):
     if digest(FORM) != (ROOT / "bootstrap/form.sha256").read_text().split()[0]:
         raise ValueError("compiler does not match bootstrap/form.sha256")
-    body = grant(work)
     binary = work / "form-fip"
     sp.run(["bash", FIP / "build.sh", work], check=True, stdout=sp.DEVNULL)
     table = transitions(binary)
+    return table, {
+        "form_sha256": digest(FORM),
+        "fip_sha256": digest(binary),
+        "table_sha256": sha256(table.tobytes()).hexdigest(),
+    }
+
+
+def build(work):
+    table, identity = checked_fip(work)
+    body = grant(work)
     source = (HERE / "pilot.h").read_text().replace("/* FORM_GRANT */", body)
     lib = work / "pilot.so"
     sp.run(
@@ -123,10 +151,8 @@ def build(work):
         table,
         lib,
         {
-            "form_sha256": digest(FORM),
-            "fip_sha256": digest(binary),
+            **identity,
             "grant_sha256": digest(work / "grant.bin"),
-            "table_sha256": sha256(table.tobytes()).hexdigest(),
             "pilot_sha256": sha256(source.encode()).hexdigest(),
         },
     )

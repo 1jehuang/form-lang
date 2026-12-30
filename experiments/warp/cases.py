@@ -1,7 +1,6 @@
 """Independent byte oracle, deterministic workloads, and compact-image checks."""
 
 import numpy as np
-from build import FIP
 
 
 def step(s, b):
@@ -44,7 +43,7 @@ def validate(reg, page):
         raise ValueError("invalid actor state or page")
 
 
-def sample(name, n):
+def sample(name, n, source=None):
     rng = np.random.default_rng(20261230)
     reg = np.zeros((n, 4), np.uint64)
     reg[:, 2:] = 256
@@ -65,10 +64,13 @@ def sample(name, n):
             reg, page = reg[perm], page[perm]
     elif name == "source":
         reg[:, 0] = 10 + np.arange(n) % 4
-        src = b"".join(
-            (FIP / f"{f}.form").read_bytes() for f in ("AppCase", "AppReply", "FpRun")
-        )
-        page = np.resize(np.frombuffer(src, np.uint8), page.shape)
+        if source is None:
+            from build import FIP
+
+            source = b"".join(
+                (FIP / f"{f}.form").read_bytes() for f in ("AppCase", "AppReply", "FpRun")
+            )
+        page = np.resize(np.frombuffer(source, np.uint8), page.shape)
     elif name == "sparse":
         reg[:, 0] = 13
         page.reshape(n, 16, 16)[rng.random((n, 16)) < 0.75] = 0
