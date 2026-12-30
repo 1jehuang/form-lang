@@ -82,7 +82,7 @@ class UdpHandles(unittest.TestCase):
     def test_repinned_dispatch(self):
         cases = (
             ('Fd', 'Slot', 'fdDrop', 'HandleCloseChecked',
-             '16 goto udpClose', '17 goto udpClose', '0x10) (udpClose', '0x11) (udpClose'),
+             '16 goto udpClose', '17 goto udpClose', 'SlotLit0x10) (udpClose', '0x11) (udpClose'),
             ('Fd', 'FileIO', 'fdTransfer_start', 'HandleTransferChecked',
              '16 goto udpIO', '17 goto udpIO', '0x10) (route udp)', '0x11) (route udp)'),
             ('Poll', 'Poll', 'fdReady', 'HandleReadinessChecked',

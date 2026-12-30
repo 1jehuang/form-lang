@@ -225,7 +225,9 @@ class UnixMessages(unittest.TestCase):
                 filename = unit + '.form'
                 if unit != active:
                     profile.write_text(pinned)
-                    for source in (filename, 'MessageFlow.form'):
+                    # A healthy frame checks every peer. Do not carry the
+                    # last Local mutation into the MultiMsg positive control.
+                    for source in ('Local.form', 'MultiMsg.form', 'MessageFlow.form'):
                         shutil.copyfile(HERE / source, root / source)
                     valid = check(unit)
                     self.assertEqual(valid.returncode, 0, valid.stderr)

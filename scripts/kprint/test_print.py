@@ -26,6 +26,8 @@ EDITS = [
     ('possible alias through cursor', 0x110a, 0x78, 0xa8),
     ('intervening local overwrite', 0x112c, 0xd8, 0xf0),
     ('short branch bypasses definition', 0x152c, 0x2c, 0x0b),
+    ('old signal dispatch target', 0x17c5, 0x8e, 0xad),
+    ('old fault dispatch target', 0x1aed, 0x4d, 0x6c),
     ('back edge into instruction', 0x17dc, 0x9a, 0x9b),
     ('near back edge into instruction', 0x1867, 0x0c, 0x0d),
     ('uninitialized reload after taskSchedule', 0x17e9, 0xf8, 0xf0),
@@ -120,7 +122,7 @@ theorem unchangedSites : Holds (kjAdmission kSlices kSz kRows) := decide
 theorem siteRefused : Holds (notB (kjAdmission kSlices kSz kRows)) := decide
 ''')
     print('PASS: 95 callee bytes,', sum(len(r) - 3 + 21 for r in rows),
-          'caller/literal controls, 6 uses, 10 origins, 15 isolated edits')
+          'caller/literal controls, 6 uses, 10 origins,', len(EDITS), 'isolated edits')
 
 
 if __name__ == '__main__':

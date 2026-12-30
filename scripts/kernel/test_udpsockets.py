@@ -116,7 +116,9 @@ class UdpSockets(unittest.TestCase):
              '(lit 0x2) (udp frame ret) fallback', '(lit 0x1) (udp frame ret) fallback', 'UdpAdmission'),
             ('SockOpts', 'optionCall_datagram', 'if opt == 4 goto pending', 'if opt == 3 goto pending',
              'eq opt (lit 0x4) (pendingError', 'eq opt (lit 0x3) (pendingError', 'UdpOptionSafe'),
-            ('SockOpts', 'optionCall_datagram', 'if level != 1 goto unknown', 'if level != 2 goto unknown',
+            ('SockOpts', 'optionCall_datagram',
+             'datagram:\nvalue = 0\nif level != 1 goto unknown',
+             'datagram:\nvalue = 0\nif level != 2 goto unknown',
              'eq level (lit 0x1) (eq nr', 'eq level (lit 0x2) (eq nr', 'UdpOptionSafe'),
         ):
             for paired in (False, True):

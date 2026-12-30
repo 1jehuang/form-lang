@@ -67,7 +67,7 @@ not a deployed runtime interposer or an exhaustive enumeration of runs.
 
 The [launcher argument](../scripts/kernel/access/Host.awk) comes from the
 normal build's `form-kernel`, `.host.work` and `.host.model` products. It
-covers the 16,926 linked sites at `0x401000` in 38 units. The application
+covers 16,940 linked sites (74,107 bytes) at `0x401000` in 38 units. The application
 uses the actual instructions of [`vmLoad`](../scripts/kernel/Seal.form)
 from the return of `sealProfile` with result one. It is **not** a proof
 of reaching that cut or of `sealProfile` accepting precisely the intended
@@ -101,6 +101,17 @@ copied.
   prove Linux mapping, KVM setup, an x86 implementation of the model or
   loading an arbitrary ELF.
 
+[KVM CPU setup](../scripts/kernel/Vcpu.form) uses the supported CPUID
+entries, not the host CPUID instruction or a fixed v2 identity. The
+[dispatch plan and mask law](../scripts/kernel/tenant/LaunchCheckVcpu.form)
+check the two ECX paths under stated read, branch and store rules. Leaf 1
+requires RDRAND independently of the optional bits and stores the input
+masked by `40982201` (hex). Extended leaf `80000001` keeps only bit 0.
+These paths are tied to `vrFeatures` by the [launcher profile](../scripts/kernel/tenant/BanksProfile.form).
+This does not prove the KVM capability table, instruction behavior or
+agreement between physical processors. The loader result above begins at a
+different cut. [Guest probes](DISTRIBUTIONS.md) are execution evidence.
+
 ## What happens when two addresses refer to the same byte?
 
 [`mdRun`](../scripts/kernel/access/MirrorBase.form) executes the RAM decoder
@@ -114,7 +125,7 @@ The separate guard reads only visible table words. It tests the full
 virtual ranges **and** the translated ownership of every byte.
 
 * For a permitted issue, the masked resolution is the real one. Physical
-  targets are visible and below 3 GiB. Writes stay at or above `0x180000`.
+  targets are visible and below 3 GiB. Writes stay at or above `0x181000`.
   In the user interval the resident mapping evidence covers all 4096
   offsets and excludes the reserved low 4 MiB.
 * [`mnIssue`](../scripts/kernel/access/MotionStep.form) relates the issued
@@ -244,11 +255,11 @@ the spill, not a separately supplied table image.
   the 3 GiB direct mapping at `0xffff800000000000`. Both return the exact
   displacement. There are four reads below 4 MiB and three for the 1,534
   large pages above it. Combining permissions along the path gives present,
-  supervisor-only, writable exactly from physical `0x180000` on, executable
-  only at low addresses in `[0x100000,0x17e000)`. These are walk depths,
+  supervisor-only, writable exactly from physical `0x181000` on, executable
+  only at low addresses in `[0x100000,0x17f000)`. These are walk depths,
   not cycle counts.
 * [`oxReach`](../scripts/kernel/access/OvenReach.form) puts all linked
-  text in that executable range: the exclusive end is `0x17d8e4`.
+  text in that executable range: the exclusive end is `0x17efda`.
   [`OxText`](../scripts/kernel/access/OvenBase.form) gives the fetch
   result at every linked site through the walk, not just the initial PC.
   For each permitted operand byte we obtain the resident-user check or
@@ -411,9 +422,8 @@ The words used for the current transfer come from that controller.
   during that call. The proposal must read eight bytes from the leaf slot,
   pass the physical gate, advance the PC and deliver the return-time word.
   [The actual loads](../scripts/kernel/access/YokePlaces.form) at ordinals
-  7878 and 7919 (addresses `0x108621` and `0x1086db`) are checked against
-  the guest code windows. The site lemmas retain older names, but their
-  statements use the linked loop and refill offsets. The sampled
+  7923 and 7964 (addresses `0x1086e0` and `0x10879a`) are checked against
+  the guest code windows. The sampled
   root, slot and word must agree at return and at **every** tick from
   return through use. This does not demand uninterrupted stability between
   sample and return. The currently selected word gives the same physical
@@ -450,6 +460,46 @@ same value. Neither this test nor its proof assigns the set to a tenant.
 
 ## File metadata: source-level limits
 
+The [resolver cut](../scripts/kernel/ResolveFlow.form) uses `ScopeDot`
+for both dot components. `ScopeDotChecked` checks that mode 1 (mkdir)
+continues and that mode 2 (unlink or rename) with a zero terminal byte
+takes the refusal, given the indicated comparison rules and continuations.
+[Architecture](../scripts/kernel/Architecture.form) binds this to the
+`nsResolve` skip block. At the subsequent lookup cut, `ScopeLeafChecked`
+requires both a terminal byte after separators and mkdir mode to finish
+without inspecting the leaf. A parent must still be inspected. Neither
+result proves all lookup errors, the subsequent `fsMeta` result or Linux
+equivalence. [Native and guest tests](../scripts/kernel/test_mkdir_dot.py)
+distinguish those questions.
+
+The [fcntl range](../scripts/kernel/FdFlow.form) routes commands 5 through
+38 remaining at that branch. [RecordPolicyChecked](../scripts/kernel/RecordPolicy.form)
+requires a second guard admitting only 5 through 7 or 36 through 38. Its
+source-level obligations include the validated request span before the
+OFD PID read, the owner passed to the interval scan, conflict reporting
+and the choice between process and final-description cleanup. On the
+[flock cleanup path](../scripts/kernel/LocksFlow.form), `LockLastChecked`
+requires a zero reference count before invoking record cleanup. These are
+conditional results about the linked control-flow plans and their specified
+reads, branches and callees. They do not prove global reference-count
+correctness, interval-table invariants from arbitrary initial memory or
+scheduler liveness. [Ownership tests](../scripts/kernel/test_ofd_locks.py)
+exercise the close paths, including final disposal by a socket.
+
+For the pidfd view, [PBRegistrationChecked](../scripts/kernel/ProcBootLaw.form)
+requires registration of the descriptor directory on the common startup
+path. The [open plan](../scripts/kernel/SelfOpenLaw.form) checks the
+process descriptor kind before using its stored PID. It tests the result
+of `pdState` and passes a tagged PID, not a pointer, to the snapshot path.
+[CPNodeChecked](../scripts/kernel/ProcFileLaw.form) ties the two ordered
+field calls to that tag. [PiFieldChecked](../scripts/kernel/ProcIdentityLaw.form)
+checks the special minus sign and decimal one for the absent leader.
+These conditional flow results rely on the stated directory, lookup,
+process-state and rendering operations. They do not establish an invariant
+for every possible task lifetime, PID reuse or arbitrary procfs input.
+[Lifecycle tests](../scripts/kernel/test_pidfdinfo.py) separately check
+fresh reads, short reads, descriptor reuse, notification and reap.
+
 The [stamp commit](../scripts/kernel/StampAdvance.form) checks publication
 of a shared nanosecond count and the node's mtime pair. A tie requires a
 representable successor for strict advance. The previous count comes from
@@ -467,7 +517,7 @@ buffer guard below.
 
 [`vpRead`](../scripts/kernel/access/PureRead.form) uses RAM and a cursor.
 For this build the fixed [extent](../scripts/kernel/access/PureExtent.form)
-is 121,799 linked sites (518,930 modeled bytes) across [268 units](../scripts/kernel/access/ElfExtent.awk),
+is 122,054 linked sites (520,142 modeled bytes) across [270 units](../scripts/kernel/access/ElfExtent.awk),
 including an initial 477-site region (441 raw instructions
 and padding). It reads prefixes of up to 12 bytes there, and 11 for the
 ordinary [encoding grammar](../scripts/kernel/access/DecodeTree.form).
@@ -478,10 +528,22 @@ input to this decoder. The extent, starting address and grammars **are**
 inputs to the result. The theorem does not characterize arbitrary malformed
 x86, instruction fetch faults, speculative reads, or unmodeled branch targets.
 
-The image inventory counts 1,214 procedures, 4,146 calls, 517,199 translated
-bytes and 1,743 trusted bytes. It has 39,576 effect rows, 292 instruction
-proofs and 559 stack proofs. The final binder checked 37,475 linked
-machine propositions, including 5,360 stack charges across 320 proof sheets.
+The image inventory counts 1,214 regular procedures, 4,157 calls (including
+the two entry callbacks), 518,411 translated bytes and 1,743 trusted entry
+bytes. The 520,154-byte total includes 12 bytes before the modeled extent
+at `0x10000c`. The model has 324 effect proofs covering 39,755 rows, 292
+instruction proofs and 552 stack proofs.
+
+The ordinary [Binder](../scripts/kernel/machine/BindMain.form) checked
+**37,627 linked machine propositions** and 3,217 proof arguments across
+Form frames. The 5,371 stack charges cover two handoffs, 1,214 entries
+and 4,155 call sites in generated code. There are 319 joined proof sheets.
+An independent count of the generated files found 316 physical sectors,
+37,516 marked rows and 111 fixed entry and descriptor rows. The sheet and
+sector limits remain 320 each. Nine additional [byte abbreviations](../scripts/kernel/machine/BoundRows.form)
+shorten the generated source. The spelling theorem and the [packing
+flow](../scripts/kernel/machine/BindPublishFlow.form) are checked separately.
+Counting rows or predicting that the text fits does not admit the image.
 
 The policies protect linked text and hidden bytes. The stock access test
 uses the visible view, the selected root and [current RAM](../scripts/kernel/access/WalkTrace.form),
@@ -566,16 +628,16 @@ those operations directly. This intermediate step leaves the refill call.
 
 [The installed refill proof](../scripts/kernel/access/InstalledDraw.form)
 then handles the policy decision, both masks, `pgPermitted`, `pgEntry`,
-`pgFill` and the raw invalidation. The CALL at site 6188 (`0x1068c8`)
-adds [`0x63d22`](../scripts/kernel/access/DeckFillSites.form) to the
-return PC `0x1068cd` to reach site 102122 (`0x16a5ef`), the first
-instruction of `pgTakeUser`. The [landing](../scripts/kernel/access/Ticket102020.form)
-starts proof page 102122 immediately after the [return at site 102121](../scripts/kernel/access/BrookTakeCut.form).
+`pgFill` and the raw invalidation. The CALL at site 6233 (`0x106987`)
+adds [`0x64190`](../scripts/kernel/access/DeckFillSites.form) to the
+return PC `0x10698c` to reach site 102405 (`0x16ab1c`), the first
+instruction of `pgTakeUser`. The [landing](../scripts/kernel/access/Ticket102125Tail.form)
+starts proof page 102405 immediately after the [return at site 102404](../scripts/kernel/access/BrookTakeCut.form).
 This [seam](../scripts/kernel/access/PathSeam.form) lies inside one unit and one hardware page.
 The [seven helper receipts](../scripts/kernel/access/Windows.awk)
-are at units 0, 402, 5209, 5643, 6109, [101559](../scripts/kernel/access/Ticket101559.form)
-and 102020. The last unit supplies both the entry and the separate tail
-positions for `pgTakeUser`.
+cover units 0, 402, 5254, 5688, 6154 and [102125](../scripts/kernel/access/Ticket102125.form).
+The last unit has separate receipts for the RAM helpers and the
+`pgTakeUser` tail.
 The checked policy needs slot write permission and the specified invalidation
 and return operations. In this current-RAM model there is no translation
 cache; the stub is charged, not a claim about physical TLB behavior.

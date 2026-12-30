@@ -15,7 +15,7 @@ string pfProcMount "proc /proc proc ro,nosuid,nodev,noexec,noatime 0 0"
 string pfProcType "proc"
 string pfType "tmpfs"
 
-string pfCgroup "cgroup2"
+string pfNSp "NSpid:"
 string pfI3 "3 1 0:3 / /dev rw,nosuid,noatime - tmpfs tmpfs rw"
 string pfI4 "4 3 0:4 / /dev/shm rw,nosuid,nodev,noatime - tmpfs tmpfs rw"
 string pfI5 "5 1 0:5 / /run rw,nosuid,nodev,noatime - tmpfs tmpfs rw"
@@ -49,7 +49,7 @@ x = call procViewText h x
 if x == 0 goto bad
 x = call procByte h 9
 if x == 0 goto bad
-x = addr pfCgroup
+x = addr mtCgType
 x = call procViewText h x
 if x == 0 goto bad
 x = call procByte h 10
@@ -285,6 +285,8 @@ end
 proc procRenderNode h tag node
 local key v t r
 # Numeric proc tags end at PID_MAX + 32, below the file-stat band.
+# A descriptor-only view captures a PID, never an internal address.
+if tag >= 0x100000000 goto pidfd
 if tag >= 0x80000100 goto files
 if tag == 6 goto event
 if tag == 23 goto initStatus
@@ -311,6 +313,14 @@ v = call procRender h tag
 return v
 files:
 v = call procFilesRead h tag
+return v
+pidfd:
+t = tag - 0x100000000
+key = addr piPid
+v = call piLine h key t 3
+if v == 0 goto bad
+key = addr pfNSp
+v = call piLine h key t 3
 return v
 bad:
 return 0
@@ -400,16 +410,18 @@ store64 h desc 16
 done:
 return result
 denied:
-result = 0 -% 13
-return result
+result = 13
+goto negate
 full:
-result = 0 -% 23
-return result
+result = 23
+goto negate
 oom:
-result = 0 -% 12
-return result
+result = 12
+goto negate
 failed:
-result = 0 -% 5
+result = 5
+negate:
+result = 0 -% result
 return result
 end
 

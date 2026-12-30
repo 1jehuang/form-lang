@@ -8,9 +8,12 @@ def PselfOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (install : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (image : (V -> R) -> R) (find : V -> (V -> R) -> R)
-    (same : V -> V -> (V -> R) -> R)
-    (magic num canon flags scope : V) : R :=
+    (image : (V -> R) -> R)
+    (entry find : V -> (V -> R) -> R)
+    (same : V -> V -> (V -> R) -> R) (state : V -> (V -> R) -> R)
+    (render : V -> V -> V -> V -> (V -> R) -> R)
+    (child : V -> V -> (V -> R) -> R) (parse : V -> (V -> R) -> R)
+    (magic dir num canon flags scope : V) : R :=
   let z := lit 0x0;
   let fail := fun (n : W64) => ret (wrap z (lit n));
   let missing := fail 0x2;
@@ -25,7 +28,19 @@ def PselfOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let confined := eq (band scope (lit 0x19)) z cached (fail 0x12);
   let allowed := eq (band scope (lit 0x6)) z confined (fail 0x28);
   let follow := eq (band flags (lit 0x20000)) z allowed (fail 0x28);
-  same canon magic (fun (hit : V) => eq hit z (ret (lit 0x100))
+  let unsupported := fail 0x5f;
+  let snapshot := fun (pid : V) => render num z flags (plus pid (lit 0x100000000)) ret;
+  let identity := fun (fd : V) => read64 fd (lit 0x8) (fun (pid : V) =>
+    state pid (fun (alive : V) => eq alive z (snapshot z) (snapshot pid)));
+  let options := fun (fd : V) => eq (band flags (lit 0xc0)) (lit 0xc0) (fail 0x11)
+    (eq (band flags (lit 0x10000)) z
+      (eq (band flags (lit 0x200000)) z (eq scope z (identity fd) unsupported) unsupported)
+      (fail 0x14));
+  let inspect := fun (fd : V) => eq fd z missing
+    (read64 fd (lit 0x18) (fun (kind : V) => eq kind (lit 0xd) (options fd) missing));
+  let info := child dir canon (fun (name : V) => eq name z (ret (lit 0x100))
+    (parse name (fun (index : V) => entry index inspect)));
+  same canon magic (fun (hit : V) => eq hit z info
     (eq (band flags (lit 0xc0)) (lit 0xc0) (fail 0x11) follow))
 
 # Observe both arms, full policy precedence, the exact loads and every
@@ -34,7 +49,10 @@ def selfOpenTrace (V : Type1) (lit : W64 -> V)
     (band wrap peek : V -> V -> V) (magic slot canon flags scope hit name node result : V)
     (test : V -> V -> W64 -> W64 -> W64) (post : V -> W64)
     (select : W64 -> W64) (find : V -> W64 -> W64) (compare load : V -> V -> W64 -> W64)
-    (publish : V -> V -> V -> V -> V -> W64 -> W64) : W64 :=
+    (publish : V -> V -> V -> V -> V -> W64 -> W64)
+    (plus : V -> V -> V) (dir leaf index fd alive : V)
+    (child : V -> V -> W64 -> W64) (parse entry state : V -> W64 -> W64)
+    (render : V -> V -> V -> V -> W64 -> W64) : W64 :=
   let z := lit 0x0;
   let deny := fun (n : W64) => post (wrap z (lit n));
   let stale := deny 0x2;
@@ -48,29 +66,51 @@ def selfOpenTrace (V : Type1) (lit : W64 -> V)
   let plain := test scope z (safe flags (lit 0x10000) readOnly 0x14) (deny 0xb);
   let strict := safe scope (lit 0x6) (safe scope (lit 0x19) plain 0x12) 0x28;
   let follow := safe flags (lit 0x20000) strict 0x28;
-  compare canon magic (test hit z (post (lit 0x100))
+  let pid := peek fd (lit 0x8);
+  let report := fun (p : V) => render slot z flags (plus p (lit 0x100000000)) (post result);
+  let live := load fd (lit 0x8) (state pid (test alive z (report z) (report pid)));
+  let direct := test scope z live (deny 0x5f);
+  let path := safe flags (lit 0x10000) (safe flags (lit 0x200000) direct 0x5f) 0x14;
+  let access := test (band flags (lit 0xc0)) (lit 0xc0) (deny 0x11) path;
+  let typed := load fd (lit 0x18) (test (peek fd (lit 0x18)) (lit 0xd) access stale);
+  let lookup := parse leaf (entry index (test fd z stale typed));
+  let alternate := child dir canon (test leaf z (post (lit 0x100)) lookup);
+  compare canon magic (test hit z alternate
     (test (band flags (lit 0xc0)) (lit 0xc0) (deny 0x11) follow))
 
 def SelfOpenLaw : Prop := forall (V : Type1) (lit : W64 -> V)
     (band wrap peek : V -> V -> V) (magic slot canon flags scope hit name node result : V)
     (test : V -> V -> W64 -> W64 -> W64) (post : V -> W64)
     (select : W64 -> W64) (find : V -> W64 -> W64) (compare load : V -> V -> W64 -> W64)
-    (publish : V -> V -> V -> V -> V -> W64 -> W64) (P : W64 -> Prop),
+    (publish : V -> V -> V -> V -> V -> W64 -> W64)
+    (plus : V -> V -> V) (dir leaf index fd alive : V)
+    (child : V -> V -> W64 -> W64) (parse entry state : V -> W64 -> W64)
+    (render : V -> V -> V -> V -> W64 -> W64) (P : W64 -> Prop),
   P (selfOpenTrace V lit band wrap peek magic slot canon flags scope hit name node result
-    test post select find compare load publish) ->
+    test post select find compare load publish
+      plus dir leaf index fd alive child parse entry state render) ->
   let unused := fun (x y : V) (k : V -> W64) => 0x0;
   let store := fun (x y v : V) (r : W64) => 0x0;
-  P (PselfOpen V W64 lit post test test band band wrap band band band band band band
+  P (PselfOpen V W64 lit post test test plus band wrap band band band band band band
     unused unused unused unused unused (fun (x y : V) (k : V -> W64) => load x y (k (peek x y)))
     store store store store
     (fun (a b c d e : V) (k : V -> W64) => publish a b c d e (k result))
-    (fun (k : V -> W64) => select (k name)) (fun (x : V) (k : V -> W64) => find x (k node))
-    (fun (x y : V) (k : V -> W64) => compare x y (k hit)) magic slot canon flags scope)
+    (fun (k : V -> W64) => select (k name))
+    (fun (x : V) (k : V -> W64) => entry x (k fd)) (fun (x : V) (k : V -> W64) => find x (k node))
+    (fun (x y : V) (k : V -> W64) => compare x y (k hit))
+    (fun (x : V) (k : V -> W64) => state x (k alive))
+    (fun (a b c d : V) (k : V -> W64) => render a b c d (k result))
+    (fun (x y : V) (k : V -> W64) => child x y (k leaf))
+    (fun (x : V) (k : V -> W64) => parse x (k index)) magic dir slot canon flags scope)
 
 theorem SelfOpenChecked : SelfOpenLaw := fun (V : Type1) (lit : W64 -> V)
     (band wrap peek : V -> V -> V) (magic slot canon flags scope hit name node result : V)
     (test : V -> V -> W64 -> W64 -> W64) (post : V -> W64)
     (select : W64 -> W64) (find : V -> W64 -> W64) (compare load : V -> V -> W64 -> W64)
-    (publish : V -> V -> V -> V -> V -> W64 -> W64) (P : W64 -> Prop)
+    (publish : V -> V -> V -> V -> V -> W64 -> W64)
+    (plus : V -> V -> V) (dir leaf index fd alive : V)
+    (child : V -> V -> W64 -> W64) (parse entry state : V -> W64 -> W64)
+    (render : V -> V -> V -> V -> W64 -> W64) (P : W64 -> Prop)
     (h : P (selfOpenTrace V lit band wrap peek magic slot canon flags scope hit name node result
-      test post select find compare load publish)) => h
+      test post select find compare load publish
+      plus dir leaf index fd alive child parse entry state render)) => h

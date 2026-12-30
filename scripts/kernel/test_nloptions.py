@@ -118,7 +118,7 @@ class NlOptions(unittest.TestCase):
     def test_repinned(self):
         import test_machine
         harness = test_machine.FormApplications()
-        # _valid_frame checks the entire 114-module architecture. Reuse only
+        # _valid_frame checks the entire kernel architecture. Reuse only
         # its authenticated positive frame for byte-identical inputs here.
         harness.healthy_outputs = {}
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
@@ -143,7 +143,7 @@ class NlOptions(unittest.TestCase):
              'if opt == 13 goto nlCap', None, None),
             # Aliasing EXT_ACK must fail even though both options are flags.
             (b'ArchFlow_optionCall_select', 'cell = sock + 496', 'cell = sock + 432', None, None),
-            (b'ArchFlow_optionCall_select', 'if n < 4 goto nlShort', 'if n < 3 goto nlShort', None, None),
+            (b'ArchFlow_optionCall_select', 'if n >= 4 goto nlBool', 'if n >= 3 goto nlBool', None, None),
             (b'NlBufferSafe', 'nlChange:\nif n < 0x4 goto invalid', 'nlChange:\nif n < 3 goto invalid',
              'let four := lit 0x4;\n  let cap', 'let four := lit 0x3;\n  let cap'),
             (b'NlBufferSafe', 'nlChange:\nif n < 0x4 goto invalid\nok = call userOk buf 0x4 0',

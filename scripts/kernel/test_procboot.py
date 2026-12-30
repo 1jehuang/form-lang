@@ -96,18 +96,26 @@ class ProcBoot(unittest.TestCase):
         self.assertEqual(valid.returncode, 0, valid.stderr)
         good = frame.read_bytes()
         self.assertTrue(good)
+
+        # Both lookup routines have the same null guard. Pair each with
+        # its own continuation, leaving the sibling and both laws intact.
+        def null_guard(law, proc, continuation):
+            start = f'proc {proc} node\nlocal t v\nif node == '
+            tail = f' miss (read64 t (lit 0xb0) (fun (v : V) => eq v z miss {continuation}))'
+            return (law, start + '0', start + '1', ('eq node z' + tail, 'eq node (lit 0x1)' + tail))
+
         # Change executable and plan together, keeping the independent laws.
         for failed, old, new, pair in [
             ('PBRegistrationChecked', 'pbAuxv\nv = call nsAdd p 0x8100',
              'pbAuxv\nv = call nsAdd p 0x8124',
              ('pbAuxv (lit 0x8100)', 'pbAuxv (lit 0x8124)')),
-            ('PBRegistrationChecked', 'p = addr pbEnviron\nv = call nsAdd p 0x8100 p 0 0\nif v == 0',
-             'p = addr pbEnviron\nv = call nsAdd p 0x8100 p 0 0\nif v == 1',
+            ('PBRegistrationChecked', 'p = addr pbEnviron\nv = call nsAdd p 0x8100 p zero zero\nif v == zero',
+             'p = addr pbEnviron\nv = call nsAdd p 0x8100 p zero zero\nif v == 1',
              ('add pbEnviron (lit 0x8100) (lit 0x8) (s4)',
               'insert pbEnviron (lit 0x8100) pbEnviron z z (fun (v : V) => '
               'eq v (lit 0x1) miss (write64 t (lit 0x8) v s4))')),
-            ('PBMembershipChecked', 'node == 0', 'node == 1',
-             ('eq node z miss', 'eq node (lit 0x1) miss')),
+            null_guard('PBMembershipChecked', 'procTag', 's0'),
+            null_guard('PBFilesChecked', 'procFilesTag', 'maximum'),
             ('PBMembershipChecked', 'load64 t 120', 'load64 t 112',
              ('test (lit 0x78)', 'test (lit 0x70)')),
             ('ArchFlow_procTag', 'return 16', 'return 15', None),
@@ -124,6 +132,7 @@ class ProcBoot(unittest.TestCase):
                 digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: '
                                       rb'([0-9a-f]{64})\n', stale.stderr)
                 self.assertIsNotNone(digest, stale.stderr)
+                self.assertEqual(frame.read_bytes(), good)
                 updated, count = re.subn(rb'(?m)^module ProcBoot [0-9a-f]{64}$',
                                          b'module ProcBoot ' + digest[1], original)
                 self.assertEqual(count, 1)

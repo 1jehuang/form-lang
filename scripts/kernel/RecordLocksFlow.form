@@ -91,10 +91,13 @@ def PRC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (banks desc : V) : R :=
   let z := lit 0x0;
   let done := ret z;
+  let ofd := bor (shl desc (lit 0x20)) (lit 0xffffffff);
   read64 banks (lit 0x10) (fun (size : V) => eq size z done
-    (read64 desc z (fun (node : V) => eq node z done
-      (taskPid (fun (pid : V) =>
-        replaceRow node pid (lit 0x2) z (lit 0x8000000000000000) (fun (ignored : V) => done))))))
+    (read64 desc z (fun (node : V) =>
+      let release := fun (owner : V) =>
+        replaceRow node owner (lit 0x2) z (lit 0x8000000000000000) (fun (ignored : V) => done);
+      eq node z done (read64 desc (lit 0x20) (fun (refs : V) =>
+        eq refs z (release ofd) (taskPid (fun (pid : V) => release pid)))))))
 
 # Validate the descriptor before probing user memory. Nonzero whence always
 # reads the current position, even for end-relative and invalid requests.
@@ -107,28 +110,33 @@ def PRL (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
     (taskPid : (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (joffset : V -> V -> V -> V -> V -> V -> R)
-    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (banks desc op ptr : V) : R :=
   let z := lit 0x0;
   let invalid := ret (wrap z (lit 0x16));
   let badfd := ret (wrap z (lit 0x9));
+  let ofd := bor (shl desc (lit 0x20)) (lit 0xffffffff);
   let request := fun (node flags : V) =>
+    let parse := fun (cmd owner : V) => read16 ptr z (fun (kind : V) =>
+      let offset := joffset node cmd ptr flags kind owner;
+      let seek := read16 ptr (lit 0x2) (fun (origin : V) => eq origin z (offset z)
+        (read64 desc (lit 0x8) (fun (pos : V) => eq origin (lit 0x1) (offset pos)
+          (eq origin (lit 0x2) (read64 node (lit 0x10) (fun (size : V) => offset size))
+            invalid))));
+      lt (lit 0x2) kind invalid (eq cmd (lit 0x5) (eq kind (lit 0x2) invalid seek) seek));
+    let byDescription := read32 ptr (lit 0x18) (fun (supplied : V) =>
+      eq supplied z (parse (sat op (lit 0x1f)) ofd) invalid);
     userOk ptr (lit 0x20) z (fun (ok : V) => eq ok z (ret (wrap z (lit 0xe)))
-      (read16 ptr z (fun (kind : V) =>
-        let offset := joffset node op ptr flags kind;
-        let seek := read16 ptr (lit 0x2) (fun (origin : V) => eq origin z (offset z)
-          (read64 desc (lit 0x8) (fun (pos : V) => eq origin (lit 0x1) (offset pos)
-            (eq origin (lit 0x2) (read64 node (lit 0x10) (fun (size : V) => offset size))
-              invalid))));
-        lt (lit 0x2) kind invalid (eq op (lit 0x5) (eq kind (lit 0x2) invalid seek) seek))));
+      (lt (lit 0x7) op byDescription (taskPid (fun (pid : V) => parse op pid))));
   let checkFile := read64 desc (lit 0x10) (fun (flags : V) =>
     eq (band flags (lit 0x200000)) z
       (read64 desc z (fun (node : V) => eq node z badfd
         (read64 node (lit 0x20) (fun (mode : V) =>
           eq (band mode (lit 0xf000)) (lit 0x8000) (request node flags) badfd)))) badfd);
-  lt op (lit 0x5) invalid (lt (lit 0x7) op invalid checkFile)
+  let high := lt op (lit 0x24) invalid (lt (lit 0x26) op invalid checkFile);
+  lt op (lit 0x5) invalid (lt (lit 0x7) op high checkFile)
 
 # The exclusive limit may equal TOP. Neither start nor seek base may do so.
 # recordLock / offset
@@ -140,15 +148,15 @@ def JRLo (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
     (taskPid : (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (joffset : V -> V -> V -> V -> V -> V -> R)
-    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (banks node op ptr flags kind base : V) : R :=
+    (banks node op ptr flags kind pid base : V) : R :=
   let z := lit 0x0;
   let top := lit 0x8000000000000000;
   let overflow := ret (wrap z (lit 0x4b));
   let invalid := ret (wrap z (lit 0x16));
-  let rangeOf := jrange node op ptr flags kind;
+  let rangeOf := jrange node op ptr flags kind pid;
   lt base top (read64 ptr (lit 0x8) (fun (delta : V) =>
     let start := plus base delta;
     lt start top (read64 ptr (lit 0x10) (fun (len : V) =>
@@ -167,22 +175,21 @@ def JRLr (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
     (taskPid : (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (joffset : V -> V -> V -> V -> V -> V -> R)
-    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (banks node op ptr flags kind lo hi : V) : R :=
+    (banks node op ptr flags kind pid lo hi : V) : R :=
   let z := lit 0x0;
   let badfd := ret (wrap z (lit 0x9));
-  taskPid (fun (pid : V) =>
-    let search := read64 banks z (fun (p : V) => read64 banks (lit 0x10) (fun (size : V) =>
-      jscan node op ptr kind lo hi pid p (plus p size)));
-    let query := userOk ptr (lit 0x20) (lit 0x1) (fun (ok : V) =>
-      eq ok z (ret (wrap z (lit 0xe))) search);
-    let access := band flags (lit 0x3);
-    let acquire := eq access (lit 0x3) badfd (eq kind (lit 0x1)
-      (eq access z badfd search) (eq access (lit 0x1) badfd search));
-    eq op (lit 0x5) query (eq kind (lit 0x2)
-      (replaceRow node pid kind lo hi (fun (status : V) => ret status)) acquire))
+  let search := read64 banks z (fun (p : V) => read64 banks (lit 0x10) (fun (size : V) =>
+    jscan node op ptr kind lo hi pid p (plus p size)));
+  let query := userOk ptr (lit 0x20) (lit 0x1) (fun (ok : V) =>
+    eq ok z (ret (wrap z (lit 0xe))) search);
+  let access := band flags (lit 0x3);
+  let acquire := eq access (lit 0x3) badfd (eq kind (lit 0x1)
+    (eq access z badfd search) (eq access (lit 0x1) badfd search));
+  eq op (lit 0x5) query (eq kind (lit 0x2)
+    (replaceRow node pid kind lo hi (fun (status : V) => ret status)) acquire)
 
 # Conflict requires strict overlap, another owner and at least one writer.
 # Report an unbounded lock with zero length, and publish the owner last.
@@ -195,8 +202,8 @@ def JRLs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
     (taskPid : (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (joffset : V -> V -> V -> V -> V -> V -> R)
-    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (banks node op ptr kind lo hi pid p stop : V) : R :=
   let z := lit 0x0;

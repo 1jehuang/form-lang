@@ -97,6 +97,14 @@ ok = call procByte out 9
 if ok == 0 goto bad
 if kind == 1 goto creds
 if kind == 2 goto bits
+# The pidfd selector alone represents a reaped leader as -1. Zero
+# remains a plain decimal in every existing status field.
+if kind != 3 goto number
+if value != 0 goto number
+ok = call procByte out 45
+if ok == 0 goto bad
+value = 1
+number:
 ok = call procNumber out value
 goto finish
 creds:
@@ -237,7 +245,7 @@ end
 # Fail closed on a stale name rather than emulating an unlinked image.
 # 256 cannot be a descriptor or a negative errno. Only a non-match gets it.
 proc selfOpen num canon flags scope
-local name node v
+local name node v pid
 name = addr statExe
 v = call kStrEq canon name
 if v == 0 goto other
@@ -265,27 +273,59 @@ v = v & 0xf000
 if v != 0x8000 goto missing
 v = call bvOpen num node flags 0 name
 return v
+# pidfd metadata uses a separate tag band. Only an immediate, canonical
+# descriptor number in this task may reach the bounded proc snapshot.
 other:
+name = addr pbFdInfo
+name = call statChild name canon
+if name == 0 goto ordinary
+v = call statNumber name
+node = call fdEntry v
+if node == 0 goto missing
+v = load64 node 24
+if v != 13 goto missing
+v = flags & 0xc0
+if v == 0xc0 goto exists
+v = flags & 0x10000
+if v != 0 goto notdir
+v = flags & 0x200000
+if v != 0 goto unsupported
+if scope != 0 goto unsupported
+# pdState includes zombies. A reaped pidfd has no remaining identity.
+pid = load64 node 8
+v = call pdState pid
+if v != 0 goto captured
+pid = 0
+captured:
+pid = pid + 0x100000000
+v = call procFile num 0 flags pid
+return v
+unsupported:
+v = 95
+goto negate
+ordinary:
 return 256
 exists:
-v = 0 -% 17
-return v
+v = 17
+goto negate
 looped:
-v = 0 -% 40
-return v
+v = 40
+goto negate
 crossing:
-v = 0 -% 18
-return v
+v = 18
+goto negate
 retry:
-v = 0 -% 11
-return v
+v = 11
+goto negate
 notdir:
-v = 0 -% 20
-return v
+v = 20
+goto negate
 busy:
-v = 0 -% 26
-return v
+v = 26
+goto negate
 missing:
-v = 0 -% 2
+v = 2
+negate:
+v = 0 -% v
 return v
 end

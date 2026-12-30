@@ -16,6 +16,15 @@ and every larger unsigned number (including the x32 bit), return raw
 `-ENOSYS` (-38). Some supported handlers also refuse particular arguments.
 The return value, flags, and side effects matter as much as routing.
 
+The [distribution comparisons](DISTRIBUTIONS.md) exercise selected paths
+with unmodified userspace. In particular, `mkdir` and `mkdirat` on a
+resolved terminal `.` or `..` now return `EEXIST`. Resolution still
+checks intervening components. A final slash does not make mkdir follow
+an existing symlink: a file, a dangling link and a looping link all give
+`EEXIST` there. The same names as parents can give `ENOTDIR`, `ENOENT`
+and `ELOOP`. Terminal-dot errors for `rename` and `unlinkat` still differ
+from Linux. See the [errno and state controls](../scripts/kernel/test_mkdir_dot.py).
+
 ## Diagnosing a program
 
 After [building the guest](RESIDENT.md#linux-applications), try
@@ -82,6 +91,15 @@ program's output stream and can expose arguments; use public inputs only.
   checking the complete output span and rejecting stale identities.
   Optional request bits are ignored. A zombie leader remains identifiable
   until reap. No core-dump data is returned.
+  [Opening `/proc/self/fdinfo/N`](../scripts/kernel/test_pidfdinfo.py)
+  for a process descriptor captures two lines, `Pid:` and `NSpid:`, with
+  the same decimal value. A fresh open after reap reports -1 for both.
+  There is no nested PID namespace. This is a read-only snapshot at open,
+  not a live Linux seq_file: closing or reusing N does not retarget an
+  already opened snapshot. Only canonical decimal names for current pidfds
+  are recognized. Other descriptors, including pipes, have no such entry.
+  Generic fields, directory enumeration of these names, O_PATH access to
+  the generated files and nonzero resolution scopes are not implemented.
   In a root image, the process modes of [clone3](../scripts/kernel/test_cgclone.py)
   can place a child in an existing group with `CLONE_INTO_CGROUP`. The
   directory descriptor must still identify a registered group. These
@@ -227,6 +245,18 @@ program's output stream and can expose arguments; use public inputs only.
   erase (`J K`, modes 0–2). Backspace on output moves the cursor without
   deleting a character. This is not a full terminal emulator. There is no
   VT switching, arbitrary termios or controlling terminal with job control.
+* **Byte-range locks.** On regular files, [fcntl](../scripts/kernel/RecordLocks.form)
+  supports `F_GETLK`, `F_SETLK`, `F_SETLKW` and their `F_OFD_*` counterparts.
+  An OFD request requires `l_pid = 0`. A conflict with a description lock
+  reports `l_pid = -1`, not the process that asked for the lock. Traditional
+  locks are process-owned and released on close of a descriptor for that
+  file. Description locks follow dup, fork and queued `SCM_RIGHTS` references
+  until unlocked or the last reference goes away. Whole-file `flock` locks
+  are separate. The active table holds at most 512 intervals. A replacement
+  that exceeds capacity fails with `ENOLCK` without publishing the scratch
+  table. Blocking conflicts use the kernel's retry path. This is not a
+  deadlock detector or a fairness guarantee. See the [paired ownership
+  tests](../scripts/kernel/test_ofd_locks.py).
 * **Proc descriptors.** A canonical `/proc/self/fd/N` can [reopen](../scripts/kernel/test_procfdopen.py)
   a supported live linked node with an independent cursor. The original
   descriptor must still resolve and normal open checks apply. A matching

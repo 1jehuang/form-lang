@@ -30,7 +30,9 @@ class ApiProc(unittest.TestCase):
         head, tail = file.split('proc procTagLive ')
         marker = 'string pvShared '
         _, rows = tail.split(marker)
-        source = HOST + body('ProcEmit') + head + marker + rows
+        # procApi shares the mount marker with the API filesystem code.
+        cgtype, = (s for s in body('ApiMount').splitlines() if s.startswith('string mtCgType '))
+        source = HOST + body('ProcEmit') + cgtype + '\n' + head + marker + rows
         source += """
 space archiveState 40
 space volumeLive 8
@@ -139,7 +141,7 @@ r = addr source
             ('ProcFile', 'ProcApiChecked', pairs, pairs.replace('if x == 0 goto bad', 'if x != 0 goto bad'),
              ('eq x (lit PFWord0) no next', 'eq x (lit PFWord0) next no')),
             ('ProcFile', 'ProcApiChecked', pairs,
-             pairs.replace('pfCgroup', '@').replace('pfPts', 'pfCgroup').replace('@', 'pfPts'),
+             pairs.replace('mtCgType', '@').replace('pfPts', 'mtCgType').replace('@', 'pfPts'),
              ('row pfCgroup (tab (last pfPts', 'row pfPts (tab (last pfCgroup')),
             ('ProcFile', 'ProcApiChecked', 'x != 0 goto ordinary', 'x != 1 goto ordinary',
              ('eq uid (lit PFWord0)', 'eq uid (lit PFWord1)')),

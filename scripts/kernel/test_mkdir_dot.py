@@ -59,10 +59,11 @@ int main(void) {
     CHECK(d >= 0 && !mkdirat(d, "real", 0700) && !mkdirat(d, "real/deep", 0700));
     CHECK(!mkdirat(d, "empty", 0700) && !mkdirat(d, "spare", 0700));
     CHECK(!symlinkat("real/deep", d, "jump"));
+    CHECK(!symlinkat("missing", d, "dangling") && !symlinkat("cycle", d, "cycle"));
     int f = openat(d, "file", O_CREAT | O_EXCL | O_RDWR, 0600);
     CHECK(f >= 0 && write(f, "x", 1) == 1);
     const char *watch[] = {"..", ".", "base", "base/empty", "base/spare", "base/real",
-                           "base/real/deep", "base/jump", "base/file"};
+                           "base/real/deep", "base/jump", "base/file", "base/dangling", "base/cycle"};
     struct stat before[COUNT(watch)], st;
     for (size_t i = 0; i < COUNT(watch); ++i) CHECK(!lstat(watch[i], &before[i]));
 
@@ -94,8 +95,15 @@ int main(void) {
     int up_dst = code(renameat(d, "spare", d, "jump/.."));
     int remove_up = code(unlinkat(d, "jump/..", AT_REMOVEDIR));
     int remove_dot = code(unlinkat(d, "empty/.", 0));
-    int file_slash = code(MK("base/file/"));
-    int link_slash = code(AT(d, "jump/"));
+    CASE(MK("base/file/"), EEXIST);
+    CASE(AT(d, "jump/"), EEXIST);
+    CASE(AT(d, "dangling///"), EEXIST);
+    CASE(MK("base/cycle/"), EEXIST);
+    CASE(AT(d, "dangling/child/"), ENOENT);
+    CASE(AT(d, "cycle/child/"), ELOOP);
+    CASE(AT(d, "file/child/"), ENOTDIR);
+    CASE(AT(d, "file//"), EEXIST);
+    CASE(AT(d, "real//"), EEXIST);
 
     for (size_t i = 0; i < COUNT(watch); ++i) {
         CHECK(!lstat(watch[i], &st));
@@ -121,18 +129,17 @@ int main(void) {
     CASE(directory(d, "real/new/leaf"), 0);
     CASE(fstatat(d, "new", &st, AT_SYMLINK_NOFOLLOW), ENOENT);
     CHECK(!close(f) && !close(d));
-    printf("edit=%d,%d,%d,%d,%d,%d slash=%d,%d\n", src, dst, up_src, up_dst,
-           remove_up, remove_dot, file_slash, link_slash);
+    printf("edit=%d,%d,%d,%d,%d,%d\n", src, dst, up_src, up_dst, remove_up, remove_dot);
     return bad;
 }
 '''
 
 # Existing differences: Form rejects every terminal dot edit with EINVAL,
-# and a trailing slash on a file or final symlink with ENOTDIR. Pin these
-# separately. All other errno and postcondition records must match Linux.
-LAYOUT = b'edit=%d,%d,%d,%d,%d,%d slash=%d,%d\n'
-LINUX_CONTROLS = LAYOUT % ((errno.EBUSY,) * 4 + (errno.ENOTEMPTY, errno.EISDIR) + (errno.EEXIST,) * 2)
-FORM_CONTROLS = LAYOUT % ((errno.EINVAL,) * 6 + (errno.ENOTDIR,) * 2)
+# unlike Linux. Pin those edit errors separately. Every mkdir and mkdirat
+# errno and postcondition above must now match Linux, including final links.
+LAYOUT = b'edit=%d,%d,%d,%d,%d,%d\n'
+LINUX_CONTROLS = LAYOUT % ((errno.EBUSY,) * 4 + (errno.ENOTEMPTY, errno.EISDIR))
+FORM_CONTROLS = LAYOUT % ((errno.EINVAL,) * 6)
 
 
 class MkdirDot(unittest.TestCase):

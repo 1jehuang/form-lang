@@ -2572,6 +2572,9 @@ int main(void) {
             ('BoundRows', 'BoundRows', 'def W : XByte := b10', 'def W : XByte := b11', 'bpSpelling'),
             ('BoundRows', 'BoundRows', 'def a : XByte := b15', 'def a : XByte := b75', 'bpSpelling'),
             ('BoundRows', 'BoundRows', 'def j : XByte := bd8', 'def j : XByte := bd0', 'bpSpelling'),
+            *[('BoundRows', 'BoundRows', f'def {symbol} : XByte := b{byte}',
+               f'def {symbol} : XByte := b00', 'bpSpelling')
+              for symbol, byte in zip('klmnopqrs', '17 14 fe fb 55 ec 83 02 09'.split(), strict=True)],
             ('RecheckQuotas', 'RecheckQuotas', 'bpvBook bAppend bpSpelling',
              'bpvBook bAppend bAppend', 'endorsedQuotas'),
         ])
@@ -2583,6 +2586,14 @@ int main(void) {
                                       'ArchFlow_bpPack_loop'])
         trial('ArchFlow_bpPack_loop', ('BindPublish', 'store16 q 0x6120', 'store16 q 0x6220'))
         trial('ArchFlow_bpPack_loop', ('BindPublish', 'word != 0x38646220', 'word != 0x30646220'))
+        # Both ends of the extra one-byte spellings, including the common
+        # advance. Check the input token as well as the emitted identifier.
+        for old, new in [('word != 0x37316220', 'word != 0x36316220'),
+                         ('store16 q 0x6b20', 'store16 q 0x6c20'),
+                         ('word != 0x39306220', 'word != 0x38306220'),
+                         ('store16 q 0x7320', 'store16 q 0x7220'),
+                         ('shortByte:\nq = q + 2', 'shortByte:\nq = q + 3')]:
+            trial('ArchFlow_bpPack_loop', ('BindPublish', old, new))
         # Keep every earlier hint and the next later hint as a control; size excludes the first row.
         for hint in (99, 123, 127, 131, 140, 142):
             trial('ArchFlow_bpRow', ('BindPublish', 'if size < 141 goto normal',

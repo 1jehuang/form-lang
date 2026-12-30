@@ -108,6 +108,41 @@ class Refinement(unittest.TestCase):
              'b02 i (xLit W M O e xEight)', 'scPositive'),
         ], roots=('RequireVoyageLaw', 'RequireShelfStrings'))
 
+    def test_record_ownership(self):
+        # These change only the interpretation being proved. Independent
+        # executable mutations are in test_distribution_contract.py.
+        edits = [
+            ('lt op (lit 0x24)', 'lt op (lit 0x23)'),
+            ('lt (lit 0x26) op', 'lt (lit 0x27) op'),
+            ('lt op (lit 0x5) invalid', 'lt op (lit 0x4) invalid'),
+            ('(lt (lit 0x7) op high checkFile)', '(lt (lit 0x8) op high checkFile)'),
+            ('lt (lit 0x7) op byDescription', 'lt (lit 0x6) op byDescription'),
+            ('parse op pid', 'parse op ofd'),
+            ('sat op (lit 0x1f)', 'sat op (lit 0x1e)'),
+            ('eq supplied z (parse', 'eq supplied (lit 0x1) (parse'),
+            ('read32 ptr (lit 0x18)', 'read64 ptr (lit 0x18)'),
+            ('read32 ptr (lit 0x18)', 'read32 ptr (lit 0x14)'),
+            ('userOk ptr (lit 0x20) z', 'userOk ptr (lit 0x18) z'),
+            ('(lit 0xffffffff);\n  let request', '(lit 0xfffffffe);\n  let request'),
+            ('(shl desc (lit 0x20)) (lit 0xffffffff);\n  let request',
+             '(shl desc (lit 0x1f)) (lit 0xffffffff);\n  let request'),
+            ('(lit 0xffffffff);\n  read64 banks', '(lit 0xfffffffe);\n  read64 banks'),
+            ('read64 desc (lit 0x20) (fun (refs', 'read64 desc (lit 0x18) (fun (refs'),
+            ('eq refs z (release', 'eq refs (lit 0x1) (release'),
+            ('(pid : V) => release pid', '(pid : V) => release ofd'),
+            ('jrange node op ptr flags kind pid;', 'jrange node op ptr flags kind node;'),
+            ('lo hi pid p (plus p size)', 'lo hi node p (plus p size)'),
+            ('write32 ptr (lit 0x18) owner', 'write64 ptr (lit 0x18) owner'),
+            ('write32 ptr (lit 0x18) owner', 'write32 ptr (lit 0x18) pid'),
+            ('write32 ptr (lit 0x18) owner', 'write32 ptr (lit 0x14) owner'),
+            ('eq owner pid skip (overlap owner)', 'eq owner node skip (overlap owner)'),
+        ]
+        plan = (K / 'RecordLocksFlow.form').read_text()
+        for before, _ in edits:
+            self.assertEqual(plan.count(before), 1, before)
+        self.controls(K, [('RecordPolicy', 'RecordLocksFlow', before, after, 'RecordPolicyChecked')
+                          for before, after in edits], roots=('RecordPolicy',))
+
     def test_policies(self):
         self.controls(K, [
             ('AdapterPolicy', 'AdapterFlow', 'fill dst z bytes', 'fill dst bytes z', 'adapterPolicyChecked'),

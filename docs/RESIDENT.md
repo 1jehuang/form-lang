@@ -249,10 +249,10 @@ mathematical declarations, top-level data and profile requirements. Refreshing
 source hashes alone cannot authorize a different plan or a weaker theorem.
 Every module must carry a named law. The compiler checks the whole set in one
 `--assembly-set` invocation rooted at `Entry.form`, including unused peers.
-The guest profile names **128 modules and 959 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
+The guest profile names **128 modules and 1,048 law requirements**. The [launcher stage](../scripts/kernel/tenant/launcher.sh)
 uses a separate `--assembly-set` rooted at `RunHost.form` with the v2
 [BanksProfile](../scripts/kernel/tenant/BanksProfile.form) inventory of
-**48 modules and 123 law requirements**. These are counts of `module` and
+**48 modules and 137 law requirements**. These are counts of `module` and
 `law` rows, not counts of all proofs or of raw interfaces.
 Even a re-pinned v1 profile fails. [Entry](../scripts/kernel/Entry.form)
 declares `system implements Architecture`, while
@@ -332,8 +332,8 @@ frequency or arguments. The strict v2 profile also requires:
   including the linked clear/count windows. These do not follow merely
   from counting architecture obligations.
 
-The guest profile requires **5,380 direct witnesses**: 2,388 effect bounds
-for 1,194 procedures, 1,184 entry plans, 767 cut plans, 1,022 laws, ten
+The guest profile requires **5,470 direct witnesses**: 2,428 effect bounds
+for 1,214 procedures, 1,204 entry plans, 771 cut plans, 1,048 laws, ten
 result equations, three resource checks, one initial-state proof and five
 preservation proofs. This counts obligations from rows, not generated
 packing definitions, the five intermediate combinations or the derived
@@ -586,8 +586,8 @@ python3 -B -Werror scripts/kprint/test_print.py .lake/serverless/form-kernel.elf
 
 The independent checker reads the pinned `.form` files, not generated assembly.
 See the [inventory test](../scripts/kernel/test_linked.py) for the checked-out image.
-The inventory has 1,219 procedure starts (25 raw and 1,194 regular),
-4,070 calls and 509,578 text bytes. The checker accounts for the entire
+The inventory has 1,239 procedure starts (25 raw and 1,214 regular),
+4,157 calls and 520,154 text bytes. The checker accounts for the entire
 generated body after the **1,743-byte trusted
 Entry** (including boot code and header), all regular procedures, every call
 including the two boot/trap callbacks, and every local branch target. It checks
@@ -597,6 +597,13 @@ The raw part is exact-byte pinned with an explicit trusted address inventory.
 The checker accepts both short and near branches only to the required labels.
 This is translation validation for this image, **not** a general compiler
 proof, an x86 semantics proof or hardware attestation.
+
+The [stack price regression](../scripts/kernel/test_linked.py) uses the
+reconstructed frames and call graph to estimate the two root prices before
+publication. It measures 178 words for `kernelStart` and 224 for `kernelTrap`
+against the unchanged 225-word limit. This is not an observed stack depth
+or a proof. The [Binder](../scripts/kernel/machine/BindLedger.form) still
+checks its own stack price inequalities on the actual image.
 
 For each of six calls to `kPuts`, a backwards walk through every predecessor
 requires an immutable string definition. It checks the linked terminators and
@@ -843,6 +850,17 @@ Form checks the actual control-flow plans and conditional laws for the format,
 header bounds, name terminators, cursor advance, node installation and boot
 success. These rely on the specified memory, arithmetic, branch and callee
 contracts; they do not prove Linux equivalence or make untrusted images safe.
+
+### Compare distribution roots
+
+The [offline distribution checks](DISTRIBUTIONS.md) compare the same
+pinned Alpine, Debian, Ubuntu, openSUSE and Arch userspaces in Linux,
+Form KVM and Form TCG guests. They exercise the distribution shell,
+package database and file operations without a host root fallback. Two
+roots also run a local dpkg lifecycle. Two others apply tmpfiles rules and
+create system accounts with sysusers. The comparison checks exact output
+against independent expectations, not just agreement between guests.
+These are specific guest workloads, not normal distribution boots.
 
 ### Boot and check the Arch bootstrap
 
@@ -1108,7 +1126,8 @@ for its leader as well as one per worker. It requests enough slots explicitly
 above the default 64. At 1–16 CPUs it spins at the start barrier. At wider
 settings it yields until all workers are ready: a spin can starve thread
 creation on an oversubscribed host. The full test requires every requested
-APIC identity, per-thread TLS and FP state, joins and children. The separate
+APIC identity, consistent filtered CPUID features, per-thread TLS and
+FP state, joins and children. The separate
 `--abi-only` check exercises the affinity and CPUID interface without those
 workers. Neither test measures simultaneous physical core availability.
 

@@ -4,6 +4,11 @@ import RecordLocksFlow
 # B/G unsigned below and at least. Budget is the end sentinel, not an
 # ordering test: interpreting it as capacity requires aligned bounded cursors.
 # No generic store, append, replacement or recursive step is assumed safe.
+# The initial command guard admits either 5..7 or 36..38. Keep its evidence
+# through the user probe. A second comparison selects the owner, without
+# assuming any relation between the abstract B and G observations.
+# Only an OFD request reads l_pid, and only after validating the span.
+# Capture the owner before the offset cut and preserve it through range.
 def LRecordPolicy : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -16,8 +21,8 @@ def LRecordPolicy : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
     (taskPid : (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (joffset : V -> V -> V -> V -> V -> V -> R)
-    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (banks desc node op ptr flags kind base lo hi pid state src spare p stop dst bound : V)
     (S : R -> Prop) (E N B G : V -> V -> Prop)
@@ -48,15 +53,31 @@ def LRecordPolicy : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (overflow : S (ret (wrap (lit 0x0) (lit 0x4b))))
     (probe : forall (mode : V) (k : V -> R), (forall (v : V), S (k v)) -> S (userOk ptr (lit 0x20) mode k))
     (identify : forall (k : V -> R), (forall (v : V), S (k v)) -> S (taskPid k))
-    (offsetSafe : forall (file bits request originBase valid : V), G op (lit 0x5) -> G (lit 0x7) op -> N
-        valid (lit 0x0) -> G (lit 0x2) request -> S (joffset file op ptr bits request originBase))
+    (offsetSafe : forall (file bits request originBase valid who : V), G op (lit 0x5) -> G (lit 0x7) op -> N
+        valid (lit 0x0) -> G (lit 0x2) request -> S (joffset file op ptr bits request who originBase))
+    (word : forall (valid : V) (k : V -> R), N valid (lit 0x0) -> B (lit 0x7) op ->
+        (forall (X : Prop), (G (lit 0x7) op -> X) -> (G op (lit 0x24) -> G (lit 0x26) op -> X) -> X) ->
+        (forall (v : V), S (k v)) -> S (read32 ptr (lit 0x18) k))
+    (ofdSafe : forall (file bits request originBase valid supplied : V), B (lit 0x7) op ->
+        (forall (X : Prop), (G (lit 0x7) op -> X) -> (G op (lit 0x24) -> G (lit 0x26) op -> X) -> X) ->
+        N valid (lit 0x0) -> E supplied (lit 0x0) -> G (lit 0x2) request ->
+        S (joffset file (sat op (lit 0x1f)) ptr bits request
+          (bor (shl desc (lit 0x20)) (lit 0xffffffff)) originBase))
+    (emptyClose : forall (size : V), E size (lit 0x0) -> S (ret (lit 0x0)))
+    (noNode : forall (file : V), E file (lit 0x0) -> S (ret (lit 0x0)))
+    (liveClose : forall (size file refs : V), N size (lit 0x0) -> N file (lit 0x0) -> N refs (lit 0x0) ->
+        S (taskPid (fun (who : V) => replaceRow file who (lit 0x2) (lit 0x0)
+          (lit 0x8000000000000000) (fun (ignored : V) => ret (lit 0x0)))))
+    (finalClose : forall (size file refs : V), N size (lit 0x0) -> N file (lit 0x0) -> E refs (lit 0x0) ->
+        S (replaceRow file (bor (shl desc (lit 0x20)) (lit 0xffffffff)) (lit 0x2) (lit 0x0)
+          (lit 0x8000000000000000) (fun (ignored : V) => ret (lit 0x0))))
     (toEnd : forall (delta : V), B base (lit 0x8000000000000000) -> B (plus base delta) (lit
-        0x8000000000000000) -> S (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)))
+        0x8000000000000000) -> S (jrange node op ptr flags kind pid (plus base delta) (lit 0x8000000000000000)))
     (forward : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> G (lit
-        0x8000000000000000) (plus (plus base delta) len) -> S (jrange node op ptr flags kind (plus base
+        0x8000000000000000) (plus (plus base delta) len) -> S (jrange node op ptr flags kind pid (plus base
         delta) (plus (plus base delta) len)))
     (reverse : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> B (plus (plus base
-        delta) len) (lit 0x8000000000000000) -> S (jrange node op ptr flags kind (plus (plus base delta)
+        delta) len) (lit 0x8000000000000000) -> S (jrange node op ptr flags kind pid (plus (plus base delta)
         len) (plus base delta)))
     (search : forall (who first size : V), S (jscan node op ptr kind lo hi who first (plus first size)))
     (unlock : forall (who : V), N op (lit 0x5) -> E kind (lit 0x2) -> S (replaceRow node who kind lo hi (fun
@@ -86,17 +107,106 @@ def LRecordPolicy : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       S (JRRs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 alloc copyRow appendRow nextBank banks node pid kind lo hi state src
         spare p stop dst bound) ->
+      S (PRC3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid banks desc) ->
       S (PRL V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks desc op ptr) ->
       S (JRLo V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
-        flags kind base) ->
+        flags kind pid base) ->
       S (JRLr V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
-        flags kind lo hi) ->
+        flags kind pid lo hi) ->
       S (JRLs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr kind
         lo hi pid p stop) -> Q), Q
+
+# Prove whence and kind validation once for either command family. The
+# caller must justify the exact owner-bearing offset continuation.
+def recordParse (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read16 read64 : V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R) (desc ptr : V)
+    (node flags op pid : V) : R :=
+     let z := lit 0x0;
+     let two := lit 0x2;
+     let inv := ret (wrap z (lit 0x16));
+     let originStep := fun (file : V) (offset : V -> R) (origin pos : V) =>
+       eq origin (lit 0x1) (offset pos) (eq origin two (read64 file (lit 0x10)
+         (fun (endPos : V) => offset endPos)) inv);
+     let seek := fun (file : V) (offset : V -> R) => read16 ptr two (fun (origin : V) =>
+       eq origin z (offset z) (read64 desc (lit 0x8) (originStep file offset origin)));
+     let checkKind := fun (cmd request : V) (next : R) => lt two request inv
+       (eq cmd (lit 0x5) (eq request two inv next) next);
+     let parse := fun (file bits cmd who : V) => read16 ptr z (fun (request : V) =>
+       checkKind cmd request (seek file (joffset file cmd ptr bits request who)));
+     parse node flags op pid
+
+def LRecordParse : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read16 read64 : V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R) (desc ptr : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (load : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 x y k))
+    (half : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read16 x y k))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16))))
+    (file bits cmd who : V)
+    (enter : forall (request originBase : V), G (lit 0x2) request ->
+      S (joffset file cmd ptr bits request who originBase)),
+     let parse := recordParse V R lit ret eq lt wrap read16 read64 joffset desc ptr;
+     S (parse file bits cmd who)
+
+theorem recordParseSafe : LRecordParse :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read16 read64 : V -> V -> (V -> R) -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R) (desc ptr : V)
+    (S : R -> Prop) (E N B G : V -> V -> Prop)
+    (test : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (load : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read64 x y k))
+    (half : forall (x y : V) (k : V -> R), (forall (v : V), S (k v)) -> S (read16 x y k))
+    (invalid : S (ret (wrap (lit 0x0) (lit 0x16)))) =>
+     let z := lit 0x0;
+     let two := lit 0x2;
+     let inv := ret (wrap z (lit 0x16));
+     let originStep := fun (file : V) (offset : V -> R) (origin pos : V) =>
+       eq origin (lit 0x1) (offset pos) (eq origin two (read64 file (lit 0x10)
+         (fun (endPos : V) => offset endPos)) inv);
+     let seek := fun (file : V) (offset : V -> R) => read16 ptr two (fun (origin : V) =>
+       eq origin z (offset z) (read64 desc (lit 0x8) (originStep file offset origin)));
+     let checkKind := fun (cmd request : V) (next : R) => lt two request inv
+       (eq cmd (lit 0x5) (eq request two inv next) next);
+     fun (file bits cmd who : V)
+         (enter : forall (request originBase : V), G two request ->
+           S (joffset file cmd ptr bits request who originBase)) =>
+       half ptr z (fun (request : V) => checkKind cmd request
+         (seek file (joffset file cmd ptr bits request who))) (fun (request : V) =>
+         let offset := joffset file cmd ptr bits request who;
+         let next := seek file offset;
+         less two request inv (eq cmd (lit 0x5) (eq request two inv next) next)
+           (fun (out : B two request) => invalid) (fun (typeOK : G two request) =>
+             let jump := fun (originBase : V) => enter request originBase typeOK;
+             let seekSafe := half ptr two (fun (origin : V) =>
+               eq origin z (offset z) (read64 desc (lit 0x8) (originStep file offset origin)))
+               (fun (origin : V) =>
+                 let step := originStep file offset origin;
+                 let endStep := read64 file (lit 0x10) (fun (endPos : V) => offset endPos);
+                 test origin z (offset z) (read64 desc (lit 0x8) step)
+                   (fun (absolute : E origin z) => jump z)
+                   (fun (relative : N origin z) => load desc (lit 0x8) step (fun (pos : V) =>
+                     test origin (lit 0x1) (offset pos) (eq origin two endStep inv)
+                       (fun (here : E origin (lit 0x1)) => jump pos)
+                       (fun (other : N origin (lit 0x1)) => test origin two endStep inv
+                         (fun (endRel : E origin two) => load file (lit 0x10)
+                           (fun (endPos : V) => offset endPos) jump)
+                         (fun (unknown : N origin two) => invalid)))));
+             test cmd (lit 0x5) (eq request two inv next) next
+               (fun (query : E cmd (lit 0x5)) => test request two inv next
+                 (fun (unlocking : E request two) => invalid) (fun (ok : N request two) => seekSafe))
+               (fun (setting : N cmd (lit 0x5)) => seekSafe)))
 
 theorem RecordPolicyChecked : LRecordPolicy := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -110,8 +220,8 @@ theorem RecordPolicyChecked : LRecordPolicy := fun (V R : Type1) (lit : W64 -> V
     (replaceRow : V -> V -> V -> V -> V -> (V -> R) -> R)
     (taskPid : (V -> R) -> R)
     (userOk : V -> V -> V -> (V -> R) -> R)
-    (joffset : V -> V -> V -> V -> V -> V -> R)
-    (jrange : V -> V -> V -> V -> V -> V -> V -> R)
+    (joffset : V -> V -> V -> V -> V -> V -> V -> R)
+    (jrange : V -> V -> V -> V -> V -> V -> V -> V -> R)
     (jscan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
     (banks desc node op ptr flags kind base lo hi pid state src spare p stop dst bound : V)
     (S : R -> Prop) (E N B G : V -> V -> Prop)
@@ -142,15 +252,31 @@ theorem RecordPolicyChecked : LRecordPolicy := fun (V R : Type1) (lit : W64 -> V
     (overflow : S (ret (wrap (lit 0x0) (lit 0x4b))))
     (probe : forall (mode : V) (k : V -> R), (forall (v : V), S (k v)) -> S (userOk ptr (lit 0x20) mode k))
     (identify : forall (k : V -> R), (forall (v : V), S (k v)) -> S (taskPid k))
-    (offsetSafe : forall (file bits request originBase valid : V), G op (lit 0x5) -> G (lit 0x7) op -> N
-        valid (lit 0x0) -> G (lit 0x2) request -> S (joffset file op ptr bits request originBase))
+    (offsetSafe : forall (file bits request originBase valid who : V), G op (lit 0x5) -> G (lit 0x7) op -> N
+        valid (lit 0x0) -> G (lit 0x2) request -> S (joffset file op ptr bits request who originBase))
+    (word : forall (valid : V) (k : V -> R), N valid (lit 0x0) -> B (lit 0x7) op ->
+        (forall (X : Prop), (G (lit 0x7) op -> X) -> (G op (lit 0x24) -> G (lit 0x26) op -> X) -> X) ->
+        (forall (v : V), S (k v)) -> S (read32 ptr (lit 0x18) k))
+    (ofdSafe : forall (file bits request originBase valid supplied : V), B (lit 0x7) op ->
+        (forall (X : Prop), (G (lit 0x7) op -> X) -> (G op (lit 0x24) -> G (lit 0x26) op -> X) -> X) ->
+        N valid (lit 0x0) -> E supplied (lit 0x0) -> G (lit 0x2) request ->
+        S (joffset file (sat op (lit 0x1f)) ptr bits request
+          (bor (shl desc (lit 0x20)) (lit 0xffffffff)) originBase))
+    (emptyClose : forall (size : V), E size (lit 0x0) -> S (ret (lit 0x0)))
+    (noNode : forall (file : V), E file (lit 0x0) -> S (ret (lit 0x0)))
+    (liveClose : forall (size file refs : V), N size (lit 0x0) -> N file (lit 0x0) -> N refs (lit 0x0) ->
+        S (taskPid (fun (who : V) => replaceRow file who (lit 0x2) (lit 0x0)
+          (lit 0x8000000000000000) (fun (ignored : V) => ret (lit 0x0)))))
+    (finalClose : forall (size file refs : V), N size (lit 0x0) -> N file (lit 0x0) -> E refs (lit 0x0) ->
+        S (replaceRow file (bor (shl desc (lit 0x20)) (lit 0xffffffff)) (lit 0x2) (lit 0x0)
+          (lit 0x8000000000000000) (fun (ignored : V) => ret (lit 0x0))))
     (toEnd : forall (delta : V), B base (lit 0x8000000000000000) -> B (plus base delta) (lit
-        0x8000000000000000) -> S (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)))
+        0x8000000000000000) -> S (jrange node op ptr flags kind pid (plus base delta) (lit 0x8000000000000000)))
     (forward : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> G (lit
-        0x8000000000000000) (plus (plus base delta) len) -> S (jrange node op ptr flags kind (plus base
+        0x8000000000000000) (plus (plus base delta) len) -> S (jrange node op ptr flags kind pid (plus base
         delta) (plus (plus base delta) len)))
     (reverse : forall (delta len : V), B (plus base delta) (lit 0x8000000000000000) -> B (plus (plus base
-        delta) len) (lit 0x8000000000000000) -> S (jrange node op ptr flags kind (plus (plus base delta)
+        delta) len) (lit 0x8000000000000000) -> S (jrange node op ptr flags kind pid (plus (plus base delta)
         len) (plus base delta)))
     (search : forall (who first size : V), S (jscan node op ptr kind lo hi who first (plus first size)))
     (unlock : forall (who : V), N op (lit 0x5) -> E kind (lit 0x2) -> S (replaceRow node who kind lo hi (fun
@@ -180,14 +306,16 @@ theorem RecordPolicyChecked : LRecordPolicy := fun (V R : Type1) (lit : W64 -> V
       S (JRRs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 alloc copyRow appendRow nextBank banks node pid kind lo hi state src
         spare p stop dst bound) ->
+      S (PRC3 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+        write8 write16 write32 write64 replaceRow taskPid banks desc) ->
       S (PRL V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks desc op ptr) ->
       S (JRLo V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
-        flags kind base) ->
+        flags kind pid base) ->
       S (JRLr V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr
-        flags kind lo hi) ->
+        flags kind pid lo hi) ->
       S (JRLs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
         write8 write16 write32 write64 replaceRow taskPid userOk joffset jrange jscan banks node op ptr kind
         lo hi pid p stop) -> Q) =>
@@ -506,345 +634,199 @@ theorem RecordPolicyChecked : LRecordPolicy := fun (V R : Type1) (lit : W64 -> V
         dst (lit 0x28)) bound)))
     (fun (yes : E dst bound) => full)
     (fun (space : N dst bound) => (copySafe  more space)))))))))
-    (less op (lit 0x5) (ret (wrap (lit 0x0) (lit 0x16))) (lt (lit 0x7) op (ret (wrap (lit 0x0) (lit 0x16)))
-        (read64 desc (lit 0x10) (fun (bits : V) => (eq (band bits (lit 0x200000)) (lit 0x0) (read64 desc
-        (lit 0x0) (fun (file : V) => (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit
-        0x20) (fun (mode : V) => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0)
-        (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun
-        (request : V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq
-        request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq
-        origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V)
-        => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file
-        (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
-        0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
-        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
-        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
-        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit
-        0x0) (lit 0x9))))))))) (ret (wrap (lit 0x0) (lit 0x9)))))))
-    (fun (yes : B op (lit 0x5)) => invalid)
-    (fun (lower : G op (lit 0x5)) => (less (lit 0x7) op (ret (wrap (lit 0x0) (lit 0x16))) (read64 desc (lit
-        0x10) (fun (bits : V) => (eq (band bits (lit 0x200000)) (lit 0x0) (read64 desc (lit 0x0) (fun (file
-        : V) => (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun (mode : V)
-        => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) =>
-        (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt
-        (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret
-        (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
-        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
-        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
-        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))
-        (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request
-        (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits
-        request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr
-        bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit
-        0x9))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))
-    (fun (yes : B (lit 0x7) op) => invalid)
-    (fun (upper : G (lit 0x7) op) => (load desc (lit 0x10) (fun (bits : V) => (eq (band bits (lit 0x200000))
-        (lit 0x0) (read64 desc (lit 0x0) (fun (file : V) => (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit
-        0x9))) (read64 file (lit 0x20) (fun (mode : V) => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk
-        ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe)))
-        (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16)))
-        (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun
-        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
-        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
-        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
-        (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
-        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
-        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
-        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
-        0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))))) (ret (wrap (lit 0x0) (lit 0x9)))))
-    (fun (bits : V) => (test (band bits (lit 0x200000)) (lit 0x0) (read64 desc (lit 0x0) (fun (file : V) =>
-        (eq file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun (mode : V) => (eq
-        (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid
-        (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2)
-        request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit
-        0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op
-        ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
-        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
-        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit
-        0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64
-        desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq
-        origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request
-        size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))))) (ret
-        (wrap (lit 0x0) (lit 0x9)))
-    (fun (yes : E (band bits (lit 0x200000)) (lit 0x0)) => (load desc (lit 0x0) (fun (file : V) => (eq file
-        (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun (mode : V) => (eq (band mode
-        (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid (lit 0x0)
-        (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request
-        (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit
-        0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits
-        request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op
-        ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file
-        op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun
-        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
-        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
-        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
-        (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9))))))))
-    (fun (file : V) => (test file (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 file (lit 0x20) (fun
-        (mode : V) => (eq (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid
-        : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request :
-        V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2)
-        (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
-        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
-        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
-        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))
-        (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request
-        (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits
-        request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr
-        bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit
-        0x9))))))
-    (fun (yes : E file (lit 0x0)) => bad)
-    (fun (no : N file (lit 0x0)) => (load file (lit 0x20) (fun (mode : V) => (eq (band mode (lit 0xf000))
-        (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap
-        (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request (ret (wrap
-        (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16)))
-        (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request
-        (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits
-        request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr
-        bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin :
-        V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun
-        (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2)
-        (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit
-        0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit 0x0) (lit 0x9)))))
-    (fun (mode : V) => (test (band mode (lit 0xf000)) (lit 0x8000) (userOk ptr (lit 0x20) (lit 0x0) (fun
-        (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun
-        (request : V) => (lt (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq
-        request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq
-        origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V)
-        => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file
-        (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
-        0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
-        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
-        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
-        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))))))))) (ret (wrap (lit
-        0x0) (lit 0x9)))
-    (fun (yes : E (band mode (lit 0xf000)) (lit 0x8000)) => (probe (lit 0x0) (fun (valid : V) => (eq valid
-        (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2)
-        request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit
-        0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op
-        ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
-        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
-        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit
-        0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64
-        desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq
-        origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request
-        size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))))))) (fun (valid : V) => (test valid (lit 0x0)
-        (ret (wrap (lit 0x0) (lit 0xe))) (read16 ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request
-        (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit
-        0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits
-        request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op
-        ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file
-        op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun
-        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
-        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
-        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
-        (lit 0x0) (lit 0x16))))))))))))))
-    (fun (yes : E valid (lit 0x0)) => fault)
-    (fun (checked : N valid (lit 0x0)) => (half ptr (lit 0x0) (fun (request : V) => (lt (lit 0x2) request
-        (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0) (lit
-        0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits
-        request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op
-        ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file
-        op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2) (fun
-        (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit
-        0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit
-        0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap
-        (lit 0x0) (lit 0x16)))))))))))))
-    (fun (request : V) => (less (lit 0x2) request (ret (wrap (lit 0x0) (lit 0x16))) (eq op (lit 0x5) (eq
-        request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq
-        origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V)
-        => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file
-        (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit
-        0x16))))))))))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
-        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
-        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
-        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))))
-    (fun (yes : B (lit 0x2) request) => invalid)
-    (fun (typeOK : G (lit 0x2) request) => (test op (lit 0x5) (eq request (lit 0x2) (ret (wrap (lit 0x0)
-        (lit 0x16))) (read16 ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr
-        bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file
-        op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset
-        file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))) (read16 ptr (lit 0x2)
-        (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc
-        (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin
-        (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret
-        (wrap (lit 0x0) (lit 0x16))))))))))
-    (fun (yes : E op (lit 0x5)) => (test request (lit 0x2) (ret (wrap (lit 0x0) (lit 0x16))) (read16 ptr
-        (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset file op ptr bits request (lit 0x0))
-        (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos)
-        (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request
-        size))) (ret (wrap (lit 0x0) (lit 0x16))))))))))
-    (fun (yes : E request (lit 0x2)) => invalid)
-    (fun (no : N request (lit 0x2)) => (half ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0)
-        (joffset file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin
-        (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun
-        (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))
-    (fun (origin : V) => (test origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc
-        (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin
-        (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret
-        (wrap (lit 0x0) (lit 0x16)))))))
-    (fun (yes : E origin (lit 0x0)) => (offsetSafe file bits request (lit 0x0) valid lower upper checked
-        typeOK))
-    (fun (no : N origin (lit 0x0)) => (load desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
-        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
-        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))
-    (fun (pos : V) => (test origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2)
-        (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit
-        0x0) (lit 0x16))))
-    (fun (yes : E origin (lit 0x1)) => (offsetSafe file bits request pos valid lower upper checked typeOK))
-    (fun (no : N origin (lit 0x1)) => (test origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
-        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))
-    (fun (yes : E origin (lit 0x2)) => (load file (lit 0x10) (fun (size : V) => (joffset file op ptr bits
-        request size))
-    (fun (size : V) => (offsetSafe file bits request size valid lower upper checked typeOK))))
-    (fun (no : N origin (lit 0x2)) => invalid)))))))))))))
-    (fun (no : N op (lit 0x5)) => (half ptr (lit 0x2) (fun (origin : V) => (eq origin (lit 0x0) (joffset
-        file op ptr bits request (lit 0x0)) (read64 desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1)
-        (joffset file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V)
-        => (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))))))))
-    (fun (origin : V) => (test origin (lit 0x0) (joffset file op ptr bits request (lit 0x0)) (read64 desc
-        (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin
-        (lit 0x2) (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret
-        (wrap (lit 0x0) (lit 0x16)))))))
-    (fun (yes : E origin (lit 0x0)) => (offsetSafe file bits request (lit 0x0) valid lower upper checked
-        typeOK))
-    (fun (no : N origin (lit 0x0)) => (load desc (lit 0x8) (fun (pos : V) => (eq origin (lit 0x1) (joffset
-        file op ptr bits request pos) (eq origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
-        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16))))))
-    (fun (pos : V) => (test origin (lit 0x1) (joffset file op ptr bits request pos) (eq origin (lit 0x2)
-        (read64 file (lit 0x10) (fun (size : V) => (joffset file op ptr bits request size))) (ret (wrap (lit
-        0x0) (lit 0x16))))
-    (fun (yes : E origin (lit 0x1)) => (offsetSafe file bits request pos valid lower upper checked typeOK))
-    (fun (no : N origin (lit 0x1)) => (test origin (lit 0x2) (read64 file (lit 0x10) (fun (size : V) =>
-        (joffset file op ptr bits request size))) (ret (wrap (lit 0x0) (lit 0x16)))
-    (fun (yes : E origin (lit 0x2)) => (load file (lit 0x10) (fun (size : V) => (joffset file op ptr bits
-        request size))
-    (fun (size : V) => (offsetSafe file bits request size valid lower upper checked typeOK))))
-    (fun (no : N origin (lit 0x2)) => invalid)))))))))))))))))))))
-    (fun (no : N (band mode (lit 0xf000)) (lit 0x8000)) => bad)))))))))
-    (fun (no : N (band bits (lit 0x200000)) (lit 0x0)) => bad))))))))
+    (let z := lit 0x0;
+     let ofd := bor (shl desc (lit 0x20)) (lit 0xffffffff);
+     let release := fun (file who : V) => replaceRow file who (lit 0x2) z
+       (lit 0x8000000000000000) (fun (ignored : V) => ret z);
+     let byRefs := fun (file refs : V) => eq refs z (release file ofd)
+       (taskPid (fun (who : V) => release file who));
+     let byFile := fun (file : V) => eq file z (ret z) (read64 desc (lit 0x20) (byRefs file));
+     load banks (lit 0x10) (fun (size : V) => eq size z (ret z) (read64 desc z byFile))
+       (fun (size : V) => test size z (ret z) (read64 desc z byFile) (emptyClose size)
+         (fun (active : N size z) => load desc z byFile (fun (file : V) =>
+           test file z (ret z) (read64 desc (lit 0x20) (byRefs file)) (noNode file)
+             (fun (present : N file z) => load desc (lit 0x20) (byRefs file) (fun (refs : V) =>
+               test refs z (release file ofd) (taskPid (fun (who : V) => release file who))
+                 (finalClose size file refs active present) (liveClose size file refs active present)))))))
+    (let z := lit 0x0;
+     let inv := ret (wrap z (lit 0x16));
+     let ebad := ret (wrap z (lit 0x9));
+     let efault := ret (wrap z (lit 0xe));
+     let ofd := bor (shl desc (lit 0x20)) (lit 0xffffffff);
+     let normal := sat op (lit 0x1f);
+     let allowed := forall (X : Prop), (G (lit 0x7) op -> X) ->
+       (G op (lit 0x24) -> G (lit 0x26) op -> X) -> X;
+     # The parser is shared, but each owner has its own admissible offset cut.
+     let parse := recordParse V R lit ret eq lt wrap read16 read64 joffset desc ptr;
+     let parseSafe := recordParseSafe V R lit ret eq lt wrap read16 read64 joffset desc ptr
+       S E N B G test less load half invalid;
+     let byDescription := fun (file bits supplied : V) =>
+       eq supplied z (parse file bits normal ofd) inv;
+     let choose := fun (file bits : V) => lt (lit 0x7) op
+       (read32 ptr (lit 0x18) (byDescription file bits))
+       (taskPid (fun (who : V) => parse file bits op who));
+     let probeRequest := fun (file bits : V) => userOk ptr (lit 0x20) z
+       (fun (valid : V) => eq valid z efault (choose file bits));
+     let checkMode := fun (file bits mode : V) => eq (band mode (lit 0xf000)) (lit 0x8000)
+       (probeRequest file bits) ebad;
+     let checkNode := fun (bits file : V) => eq file z ebad (read64 file (lit 0x20) (checkMode file bits));
+     let checkFlags := fun (bits : V) => eq (band bits (lit 0x200000)) z
+       (read64 desc z (checkNode bits)) ebad;
+     let checkFile := read64 desc (lit 0x10) checkFlags;
+     let checkSafe := fun (lower : G op (lit 0x5)) (bounded : allowed) =>
+       let requestSafe := fun (file bits : V) =>
+         probe z (fun (valid : V) => eq valid z efault (choose file bits)) (fun (valid : V) =>
+           test valid z efault (choose file bits) (fun (failed : E valid z) => fault)
+             (fun (checked : N valid z) => less (lit 0x7) op
+               (read32 ptr (lit 0x18) (byDescription file bits))
+               (taskPid (fun (who : V) => parse file bits op who))
+               (fun (high : B (lit 0x7) op) =>
+                 word valid (byDescription file bits) checked high bounded (fun (supplied : V) =>
+                   test supplied z (parse file bits normal ofd) inv
+                     (fun (zero : E supplied z) => parseSafe file bits normal ofd
+                       (fun (request originBase : V) =>
+                         ofdSafe file bits request originBase valid supplied high bounded checked zero))
+                     (fun (nonzero : N supplied z) => invalid)))
+               (fun (upper : G (lit 0x7) op) =>
+                 identify (fun (who : V) => parse file bits op who) (fun (who : V) =>
+                   parseSafe file bits op who (fun (request originBase : V) =>
+                     offsetSafe file bits request originBase valid who lower upper checked)))));
+       load desc (lit 0x10) checkFlags (fun (bits : V) =>
+         test (band bits (lit 0x200000)) z (read64 desc z (checkNode bits)) ebad
+           (fun (usable : E (band bits (lit 0x200000)) z) => load desc z (checkNode bits) (fun (file : V) =>
+             test file z ebad (read64 file (lit 0x20) (checkMode file bits)) (fun (absent : E file z) => bad)
+               (fun (present : N file z) => load file (lit 0x20) (checkMode file bits) (fun (mode : V) =>
+                 test (band mode (lit 0xf000)) (lit 0x8000) (probeRequest file bits) ebad
+                   (fun (regular : E (band mode (lit 0xf000)) (lit 0x8000)) => requestSafe file bits)
+                   (fun (other : N (band mode (lit 0xf000)) (lit 0x8000)) => bad)))))
+           (fun (path : N (band bits (lit 0x200000)) z) => bad));
+     let upper := lt (lit 0x26) op inv checkFile;
+     let high := lt op (lit 0x24) inv upper;
+     less op (lit 0x5) inv (lt (lit 0x7) op high checkFile) (fun (small : B op (lit 0x5)) => invalid)
+       (fun (lower : G op (lit 0x5)) => less (lit 0x7) op high checkFile
+         (fun (large : B (lit 0x7) op) => less op (lit 0x24) inv upper
+           (fun (gap : B op (lit 0x24)) => invalid)
+           (fun (loOK : G op (lit 0x24)) => less (lit 0x26) op inv checkFile
+             (fun (past : B (lit 0x26) op) => invalid)
+             (fun (hiOK : G (lit 0x26) op) => checkSafe lower (fun (X : Prop)
+               (low : G (lit 0x7) op -> X) (ofdCmd : G op (lit 0x24) -> G (lit 0x26) op -> X) =>
+                 ofdCmd loOK hiOK))))
+         (fun (hiOK : G (lit 0x7) op) => checkSafe lower (fun (X : Prop)
+           (low : G (lit 0x7) op -> X) (ofdCmd : G op (lit 0x24) -> G (lit 0x26) op -> X) => low hiOK))))
     (less base (lit 0x8000000000000000) (read64 ptr (lit 0x8) (fun (delta : V) => (lt (plus base delta) (lit
         0x8000000000000000) (read64 ptr (lit 0x10) (fun (len : V) => (eq len (lit 0x0) (jrange node op ptr
-        flags kind (plus base delta) (lit 0x8000000000000000)) (lt len (lit 0x8000000000000000) (lt (lit
+        flags kind pid (plus base delta) (lit 0x8000000000000000)) (lt len (lit 0x8000000000000000) (lt (lit
         0x8000000000000000) (plus (plus base delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op
-        ptr flags kind (plus base delta) (plus (plus base delta) len))) (lt (plus (plus base delta) len)
-        (lit 0x8000000000000000) (jrange node op ptr flags kind (plus (plus base delta) len) (plus base
+        ptr flags kind pid (plus base delta) (plus (plus base delta) len))) (lt (plus (plus base delta) len)
+        (lit 0x8000000000000000) (jrange node op ptr flags kind pid (plus (plus base delta) len) (plus base
         delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))) (ret (wrap (lit 0x0) (lit 0x16)))))) (ret (wrap (lit
         0x0) (lit 0x4b)))
     (fun (baseOK : B base (lit 0x8000000000000000)) => (load ptr (lit 0x8) (fun (delta : V) => (lt (plus
         base delta) (lit 0x8000000000000000) (read64 ptr (lit 0x10) (fun (len : V) => (eq len (lit 0x0)
-        (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)) (lt len (lit
+        (jrange node op ptr flags kind pid (plus base delta) (lit 0x8000000000000000)) (lt len (lit
         0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base delta) len) (ret (wrap (lit 0x0)
-        (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus base delta) len))) (lt
-        (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags kind (plus (plus
+        (lit 0x4b))) (jrange node op ptr flags kind pid (plus base delta) (plus (plus base delta) len))) (lt
+        (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags kind pid (plus (plus
         base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))) (ret (wrap (lit 0x0) (lit
         0x16)))))
     (fun (delta : V) => (less (plus base delta) (lit 0x8000000000000000) (read64 ptr (lit 0x10) (fun (len :
-        V) => (eq len (lit 0x0) (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000))
+        V) => (eq len (lit 0x0) (jrange node op ptr flags kind pid (plus base delta) (lit 0x8000000000000000))
         (lt len (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base delta) len) (ret
-        (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus base
+        (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind pid (plus base delta) (plus (plus base
         delta) len))) (lt (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags
-        kind (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))) (ret
+        kind pid (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))) (ret
         (wrap (lit 0x0) (lit 0x16)))
     (fun (startOK : B (plus base delta) (lit 0x8000000000000000)) => (load ptr (lit 0x10) (fun (len : V) =>
-        (eq len (lit 0x0) (jrange node op ptr flags kind (plus base delta) (lit 0x8000000000000000)) (lt len
+        (eq len (lit 0x0) (jrange node op ptr flags kind pid (plus base delta) (lit 0x8000000000000000)) (lt len
         (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base delta) len) (ret (wrap (lit
-        0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus base delta) len)))
-        (lt (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags kind (plus (plus
+        0x0) (lit 0x4b))) (jrange node op ptr flags kind pid (plus base delta) (plus (plus base delta) len)))
+        (lt (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op ptr flags kind pid (plus (plus
         base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))))
-    (fun (len : V) => (test len (lit 0x0) (jrange node op ptr flags kind (plus base delta) (lit
+    (fun (len : V) => (test len (lit 0x0) (jrange node op ptr flags kind pid (plus base delta) (lit
         0x8000000000000000)) (lt len (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus (plus base
-        delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus
+        delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind pid (plus base delta) (plus
         (plus base delta) len))) (lt (plus (plus base delta) len) (lit 0x8000000000000000) (jrange node op
-        ptr flags kind (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))
+        ptr flags kind pid (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0) (lit 0x16)))))
     (fun (yes : E len (lit 0x0)) => (toEnd delta baseOK startOK))
     (fun (no : N len (lit 0x0)) => (less len (lit 0x8000000000000000) (lt (lit 0x8000000000000000) (plus
-        (plus base delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base
+        (plus base delta) len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind pid (plus base
         delta) (plus (plus base delta) len))) (lt (plus (plus base delta) len) (lit 0x8000000000000000)
-        (jrange node op ptr flags kind (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0)
+        (jrange node op ptr flags kind pid (plus (plus base delta) len) (plus base delta)) (ret (wrap (lit 0x0)
         (lit 0x16))))
     (fun (yes : B len (lit 0x8000000000000000)) => (less (lit 0x8000000000000000) (plus (plus base delta)
-        len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind (plus base delta) (plus (plus
+        len) (ret (wrap (lit 0x0) (lit 0x4b))) (jrange node op ptr flags kind pid (plus base delta) (plus (plus
         base delta) len))
     (fun (yes : B (lit 0x8000000000000000) (plus (plus base delta) len)) => overflow)
     (fun (within : G (lit 0x8000000000000000) (plus (plus base delta) len)) => (forward delta len startOK
         within))))
     (fun (no : G len (lit 0x8000000000000000)) => (less (plus (plus base delta) len) (lit
-        0x8000000000000000) (jrange node op ptr flags kind (plus (plus base delta) len) (plus base delta))
+        0x8000000000000000) (jrange node op ptr flags kind pid (plus (plus base delta) len) (plus base delta))
         (ret (wrap (lit 0x0) (lit 0x16)))
     (fun (below : B (plus (plus base delta) len) (lit 0x8000000000000000)) => (reverse delta len startOK
         below))
     (fun (no : G (plus (plus base delta) len) (lit 0x8000000000000000)) => invalid)))))))))
     (fun (no : G (plus base delta) (lit 0x8000000000000000)) => invalid)))))
     (fun (no : G base (lit 0x8000000000000000)) => overflow))
-    (identify (fun (who : V) => (eq op (lit 0x5) (userOk ptr (lit 0x20) (lit 0x1) (fun (valid : V) => (eq
-        valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read64 banks (lit 0x0) (fun (first : V) => (read64
-        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first
-        size))))))))) (eq kind (lit 0x2) (replaceRow node who kind lo hi (fun (status : V) => ret status))
-        (eq (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9))) (eq kind (lit 0x1) (eq (band
-        flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V)
-        => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first
-        size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit
-        0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi
-        who first (plus first size)))))))))))) (fun (who : V) => (test op (lit 0x5) (userOk ptr (lit 0x20)
+    (test op (lit 0x5) (userOk ptr (lit 0x20)
         (lit 0x1) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read64 banks
         (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo
-        hi who first (plus first size))))))))) (eq kind (lit 0x2) (replaceRow node who kind lo hi (fun
+        hi pid first (plus first size))))))))) (eq kind (lit 0x2) (replaceRow node pid kind lo hi (fun
         (status : V) => ret status)) (eq (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9)))
         (eq kind (lit 0x1) (eq (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64
         banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr
-        kind lo hi who first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit
+        kind lo hi pid first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit
         0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size :
-        V) => (jscan node op ptr kind lo hi who first (plus first size))))))))))
+        V) => (jscan node op ptr kind lo hi pid first (plus first size))))))))))
     (fun (yes : E op (lit 0x5)) => (probe (lit 0x1) (fun (valid : V) => (eq valid (lit 0x0) (ret (wrap (lit
         0x0) (lit 0xe))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size :
-        V) => (jscan node op ptr kind lo hi who first (plus first size)))))))) (fun (valid : V) => (test
+        V) => (jscan node op ptr kind lo hi pid first (plus first size)))))))) (fun (valid : V) => (test
         valid (lit 0x0) (ret (wrap (lit 0x0) (lit 0xe))) (read64 banks (lit 0x0) (fun (first : V) => (read64
-        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size))))))
+        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first (plus first size))))))
     (fun (yes : E valid (lit 0x0)) => fault)
     (fun (checked : N valid (lit 0x0)) => (load banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10)
-        (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size)))))
-    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first
+        (fun (size : V) => (jscan node op ptr kind lo hi pid first (plus first size)))))
+    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first
         (plus first size)))
-    (fun (size : V) => (search who first size ))))))))))
-    (fun (setting : N op (lit 0x5)) => (test kind (lit 0x2) (replaceRow node who kind lo hi (fun (status :
+    (fun (size : V) => (search pid first size ))))))))))
+    (fun (setting : N op (lit 0x5)) => (test kind (lit 0x2) (replaceRow node pid kind lo hi (fun (status :
         V) => ret status)) (eq (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9))) (eq kind
         (lit 0x1) (eq (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit
         0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi
-        who first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit
+        pid first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit
         0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) =>
-        (jscan node op ptr kind lo hi who first (plus first size)))))))))
-    (fun (release : E kind (lit 0x2)) => (unlock who setting release))
+        (jscan node op ptr kind lo hi pid first (plus first size)))))))))
+    (fun (release : E kind (lit 0x2)) => (unlock pid setting release))
     (fun (no : N kind (lit 0x2)) => (test (band flags (lit 0x3)) (lit 0x3) (ret (wrap (lit 0x0) (lit 0x9)))
         (eq kind (lit 0x1) (eq (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64
         banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr
-        kind lo hi who first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit
+        kind lo hi pid first (plus first size))))))) (eq (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit
         0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size :
-        V) => (jscan node op ptr kind lo hi who first (plus first size))))))))
+        V) => (jscan node op ptr kind lo hi pid first (plus first size))))))))
     (fun (yes : E (band flags (lit 0x3)) (lit 0x3)) => bad)
     (fun (no : N (band flags (lit 0x3)) (lit 0x3)) => (test kind (lit 0x1) (eq (band flags (lit 0x3)) (lit
         0x0) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit
-        0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size))))))) (eq (band
+        0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first (plus first size))))))) (eq (band
         flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit 0x9))) (read64 banks (lit 0x0) (fun (first : V)
-        => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first
+        => (read64 banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first (plus first
         size)))))))
     (fun (yes : E kind (lit 0x1)) => (test (band flags (lit 0x3)) (lit 0x0) (ret (wrap (lit 0x0) (lit 0x9)))
         (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node
-        op ptr kind lo hi who first (plus first size))))))
+        op ptr kind lo hi pid first (plus first size))))))
     (fun (yes : E (band flags (lit 0x3)) (lit 0x0)) => bad)
     (fun (no : N (band flags (lit 0x3)) (lit 0x0)) => (load banks (lit 0x0) (fun (first : V) => (read64
-        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size)))))
-    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first
+        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first (plus first size)))))
+    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first
         (plus first size)))
-    (fun (size : V) => (search who first size ))))))))
+    (fun (size : V) => (search pid first size ))))))))
     (fun (no : N kind (lit 0x1)) => (test (band flags (lit 0x3)) (lit 0x1) (ret (wrap (lit 0x0) (lit 0x9)))
         (read64 banks (lit 0x0) (fun (first : V) => (read64 banks (lit 0x10) (fun (size : V) => (jscan node
-        op ptr kind lo hi who first (plus first size))))))
+        op ptr kind lo hi pid first (plus first size))))))
     (fun (yes : E (band flags (lit 0x3)) (lit 0x1)) => bad)
     (fun (no : N (band flags (lit 0x3)) (lit 0x1)) => (load banks (lit 0x0) (fun (first : V) => (read64
-        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first (plus first size)))))
-    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi who first
+        banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first (plus first size)))))
+    (fun (first : V) => (load banks (lit 0x10) (fun (size : V) => (jscan node op ptr kind lo hi pid first
         (plus first size)))
-    (fun (size : V) => (search who first size )))))))))))))))))
+    (fun (size : V) => (search pid first size )))))))))))))))
     (test p stop (eq op (lit 0x5) (write16 ptr (lit 0x0) (lit 0x2) (ret (lit 0x0))) (replaceRow node pid
         kind lo hi (fun (status : V) => ret status))) (read64 p (lit 0x0) (fun (file : V) => (eq file node
         (read64 p (lit 0x8) (fun (owner : V) => (eq owner pid (jscan node op ptr kind lo hi pid (plus p (lit

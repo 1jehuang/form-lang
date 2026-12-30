@@ -25,7 +25,18 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (25, 1239, 4147, 520154))
+                         (25, 1239, 4157, 520154))
+        # The common proc bootstrap registers fdinfo. File counters still
+        # have their own root-only registration and separate tag dispatch.
+        self.assertEqual(self.calls('procBoot')[:3], ['nsDir'] * 3)
+        self.assertEqual(self.calls('procFilesBoot'), ['nsDir'] + ['nsAdd'] * 3)
+        self.assertEqual(self.calls('selfOpen')[-5:],
+                         ['statChild', 'statNumber', 'fdEntry', 'pdState', 'procFile'])
+        self.assertEqual(self.calls('procRenderNode')[-3:], ['procFilesRead', 'piLine', 'piLine'])
+        # The last shared reference can be held only by an in-flight fd.
+        self.assertEqual(self.calls('flockDrop'), ['recordClose'])
+        self.assertEqual(self.calls('msgDrop'), ['loanDrop', 'flockDrop', 'eventForget', 'pipeClose'])
+        self.assertEqual(self.calls('recordClose'), ['taskPid', 'rlReplace'])
         # Empty setgroups checks the image owner, not the supplied pointer.
         self.assertEqual(self.calls('identityCall').count('imageUid'), 4)
         self.assertEqual(self.calls('kExit'),
@@ -63,6 +74,37 @@ class SupervisorLink(unittest.TestCase):
         start = p.starts[name]
         end = min((pc for pc in p.starts.values() if pc > start), default=len(p.text))
         return [callee for pc, callee, _ in sorted(p.calls) if start <= pc < end]
+
+    def test_stack_prices(self):
+        # Early measurement, not a proof. Link.check matched every aligned frame
+        # and Link.finish checked the call targets. BindLedger charges words.
+        procs, _, _ = linked.inventory(linked.HERE)
+        frame = {name: 2 + linked.align(len(p.slots), 2) for name, p in procs.items()}
+        self.assertEqual(len(linked.RAW), 25)
+        price = dict.fromkeys(linked.RAW, 1)
+        price.update(kIdle=25, getEntropy=2)
+        price.update(frame)
+        cap = 225
+        for name, arity in {'spWalk': 5, 'elfObject': 3, 'eventReady': 1, 'evScan': 3}.items():
+            self.assertEqual(len(procs[name].args), arity, name)
+        discounts = {('spWalk', 'spWalk'), ('elfObject', 'elfObject'), ('eventReady', 'evScan')}
+        edges = [(owner, target) for owner in procs for target in self.calls(owner)]
+        self.assertEqual(len(edges) + 2, len(self.program.calls))  # plus the two entry calls
+        for _ in range(len(procs) + 1):
+            before = price.copy()
+            for owner, target in edges:
+                fee = price[target]
+                if (owner, target) in discounts:
+                    fee = max(0, fee - 42)
+                self.assertLessEqual(fee, cap, f'{owner} -> {target} stack price (words)')
+                price[owner] = max(price[owner], frame[owner] + fee)
+            if price == before:
+                break
+        else:
+            self.fail('stack prices did not converge')
+        for root in ('kernelStart', 'kernelTrap'):
+            with self.subTest(root=root):
+                self.assertLessEqual(price[root], cap, f'{root} stack price (words)')
 
     def test_persistent_attribute_sites(self):
         # Child attributes lie between the reference and the optional extent.

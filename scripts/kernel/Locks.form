@@ -11,6 +11,12 @@ space flockOwners 4096
 # Called on final fdDrop before reuse, or explicitly by LOCK_UN/conversion.
 proc flockDrop desc
 local p stop owner
+# fdDrop and in-flight SCM_RIGHTS disposal have already stored zero.
+# flock conversions and LOCK_UN must not erase independent byte locks.
+owner = load64 desc 32
+if owner != 0 goto table
+call recordClose desc
+table:
 p = addr flockOwners
 stop = p + 4096
 scan:
@@ -76,21 +82,23 @@ done:
 return 0
 conflict:
 if nb == 0 goto retry
-err = 0 -% 11
-return err
+err = 11
+goto error
 retry:
 return 0xfffffffffffff000
 full:
-err = 0 -% 37
-return err
+err = 37
+goto error
 invalid:
-err = 0 -% 22
-return err
+err = 22
+goto error
 badfd:
-err = 0 -% 9
-return err
+err = 9
+goto error
 unsupported:
-err = 0 -% 95
+err = 95
+error:
+err = 0 -% err
 return err
 end
 
@@ -325,14 +333,16 @@ if x != total goto fail
 pass:
 return 0
 invalid:
-x = 0 -% 22
+x = 22
+error:
+x = 0 -% x
 return x
 retry:
-x = 0 -% 11
-return x
+x = 11
+goto error
 fail:
-x = 0 -% 12
-return x
+x = 12
+goto error
 end
 
 # Preserve the zero-quota policy and flags-first validation. Only the

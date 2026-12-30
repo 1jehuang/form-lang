@@ -16,6 +16,32 @@ def FdFlowWord0x0 : W64 := 0x0
 def FdLit0x0 : W64 := 0x0
 def FdLit0x1 : W64 := 0x1
 
+# Share these bounds across the code plan and the law.
+def FdOfdLast : W64 := 0x26
+
+# Keep the outer fcntl dispatch bounded. recordLock separately refuses
+# 8..35 before user memory access and distinguishes process and OFD owners.
+def LockRange (V R : Type1) (lit : W64 -> V) (lt : V -> V -> R -> R -> R)
+    (cmd : V) (invalid run : R) : R :=
+  lt cmd (lit FdFlowWord0x5) invalid (lt (lit FdOfdLast) cmd invalid run)
+
+def LockRangeLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (lt : V -> V -> R -> R -> R) (cmd : V) (invalid run : R)
+    (S : R -> Prop) (B G : V -> V -> Prop)
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (bad : S invalid) (route : G cmd (lit FdFlowWord0x5) -> G (lit FdOfdLast) cmd -> S run),
+    S (LockRange V R lit lt cmd invalid run)
+
+theorem LockRangeChecked : LockRangeLaw := fun (V R : Type1) (lit : W64 -> V)
+    (lt : V -> V -> R -> R -> R) (cmd : V) (invalid run : R)
+    (S : R -> Prop) (B G : V -> V -> Prop)
+    (less : forall (x y : V) (a b : R), (B x y -> S a) -> (G x y -> S b) -> S (lt x y a b))
+    (bad : S invalid) (route : G cmd (lit FdFlowWord0x5) -> G (lit FdOfdLast) cmd -> S run) =>
+  less cmd (lit FdFlowWord0x5) invalid (lt (lit FdOfdLast) cmd invalid run)
+    (fun (low : B cmd (lit FdFlowWord0x5)) => bad)
+    (fun (start : G cmd (lit FdFlowWord0x5)) => less (lit FdOfdLast) cmd invalid run
+      (fun (high : B (lit FdOfdLast) cmd) => bad) (route start))
+
 # dup2 permits identity. dup3 requires a distinct target and at most O_CLOEXEC.
 # fdControl
 def PFC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -55,8 +81,8 @@ def PFC3 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let pipeSize := read64 desc (lit 0x18) (fun (kind : V) =>
     eq kind (lit FdFlowWord0x5) capacity (eq kind (lit 0x6) capacity
       (eq kind (lit FdFlowWord0x17) capacity (ret (wrap z (lit FdFlowWord0x9))))));
-  let locks := eq arg (lit 0x408) pipeSize (eq arg (lit 0x409) seals (eq arg (lit 0x40a) seals (lt arg (lit FdFlowWord0x5) invalid
-    (lt (lit 0x7) arg invalid (recordLock desc arg value finish)))));
+  let locks := eq arg (lit 0x408) pipeSize (eq arg (lit 0x409) seals (eq arg (lit 0x40a) seals
+    (LockRange V R lit lt arg invalid (recordLock desc arg value finish))));
   eq op (lit FdFlowWord0x20) (allocate z z)
     (eq op (lit 0x21) (eq arg num (ret num) (replace z))
     (eq op (lit 0x124) dupThree (slotOf num (fun (slot : V) =>

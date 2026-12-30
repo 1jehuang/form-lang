@@ -1,13 +1,46 @@
 import Words
 
+# fdDrop and msgDrop call this after decrementing the last reference.
+# A flock conversion or explicit LOCK_UN still has a live reference.
+def LockLast (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
+    (read : V -> V -> (V -> R) -> R) (close : V -> (V -> R) -> R)
+    (desc : V) (scan : R) : R :=
+  read desc (lit 0x20) (fun (refs : V) =>
+    eq refs (lit 0x0) (close desc (fun (ignored : V) => scan)) scan)
+
+def LockLastLaw : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (close : V -> (V -> R) -> R) (desc : V) (scan : R) (S : R -> Prop)
+    (D : V -> R -> Prop)
+    (refs : forall (k : V -> R), (forall (n : V), D n (k n)) -> S (read desc (lit 0x20) k))
+    (E N : V -> Prop)
+    (test : forall (n : V) (a b : R), (E n -> S a) -> (N n -> S b) -> D n (eq n (lit 0x0) a b))
+    (last : forall (n : V), E n -> S (close desc (fun (ignored : V) => scan)))
+    (live : forall (n : V), N n -> S scan),
+    S (LockLast V R lit eq read close desc scan)
+
+theorem LockLastChecked : LockLastLaw := fun (V R : Type1) (lit : W64 -> V)
+    (eq : V -> V -> R -> R -> R) (read : V -> V -> (V -> R) -> R)
+    (close : V -> (V -> R) -> R) (desc : V) (scan : R) (S : R -> Prop)
+    (D : V -> R -> Prop)
+    (refs : forall (k : V -> R), (forall (n : V), D n (k n)) -> S (read desc (lit 0x20) k))
+    (E N : V -> Prop)
+    (test : forall (n : V) (a b : R), (E n -> S a) -> (N n -> S b) -> D n (eq n (lit 0x0) a b))
+    (last : forall (n : V), E n -> S (close desc (fun (ignored : V) => scan)))
+    (live : forall (n : V), N n -> S scan) =>
+  let clean := close desc (fun (ignored : V) => scan);
+  refs (fun (n : V) => eq n (lit 0x0) clean scan)
+    (fun (n : V) => test n clean scan (last n) (live n))
+
 # flockDrop
 def PFD4 (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (close : V -> (V -> R) -> R)
     (scan : V -> V -> V -> R) (owners desc : V) : R :=
-  scan desc owners (plus owners (lit 0x1000))
+  LockLast V R lit eq read64 close desc (scan desc owners (plus owners (lit 0x1000)))
 
 # Release by description, not vnode. A stale mode is harmless in a vacant slot.
 # flockDrop / scan
@@ -16,6 +49,7 @@ def JFDs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (close : V -> (V -> R) -> R)
     (scan : V -> V -> V -> R) (owners desc slot limit : V) : R :=
   let z := lit 0x0;
   let nextSlot := plus slot (lit 0x10);
