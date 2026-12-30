@@ -8,6 +8,26 @@ import unittest
 from pathlib import Path
 
 import image
+import timing
+
+
+class EventTimes(unittest.TestCase):
+    def test_in_order_chain(self):
+        stamps = [(0, 5), (8, 12), (12, 13), (14, 21), (21, 23)]
+        r = timing.profile(stamps, 2, 25)
+        self.assertTrue(r["span_valid"])
+        self.assertEqual((r["os_us"], r["compile_us"], r["handoff_us"]), (0.009, 0.007, 0.003))
+        self.assertEqual((r["device_us"], r["raw_span_us"]), (0.019, 0.023))
+
+    def test_bad_clocks(self):
+        r = timing.profile([(0, 5), (108, 112)], 2, 15)
+        self.assertFalse(r["span_valid"])
+        self.assertEqual((r["device_us"], r["raw_span_us"]), (0.009, 0.112))
+        overlap = timing.profile([(0, 5), (4, 9), (12, 16)], 3, 20)
+        self.assertFalse(overlap["span_valid"])
+        for stamps, slices in [([(9, 2)], 1), ([(0, 21)], 1), ([(0, 5)], 2)]:
+            with self.assertRaises(ValueError):
+                timing.profile(stamps, slices, 20)
 
 
 class ApplianceImage(unittest.TestCase):
