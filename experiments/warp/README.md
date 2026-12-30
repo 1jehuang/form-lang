@@ -2,6 +2,35 @@
 
 Can a GPU service many independent, bounded Form actors more cheaply in time or space than a warm CPU runtime? This experiment measures the **same byte transitions** on both. It does not boot an OS on a GPU, accept guest code, or establish a hostile-tenant boundary.
 
+## First result: keep the work on device or use the CPU
+
+On this laptop, the GPU beat the best measured one-dispatch CPU control in **both** runs for only one of twelve cases: 65,536 already grouped, resident actors. It lost **every** one-dispatch comparison when we uploaded and downloaded all state. No sorting or layout conversion is charged in either GPU path. Do not extrapolate to an AWS instance.
+
+Two fresh builds of the same experiment (source at `1b77906a5`), 2026-12-30 UTC. Dell XPS 14 DA14260, Intel Core Ultra X9 388H (16 cores), Intel Arc B390 integrated GPU, OpenCL driver 26.40.40196, GCC 16.2.1, Form 0.8.0. [Raw measurements](arc-b390.jsonl) include every sample, including slow ones. Each cell is **run A / run B median wall time in milliseconds**, 11 trials in each run. CPU is the lowest median among single-thread, team and, where applicable, the interleaved counter control, not a per-trial minimum.
+
+| Actors | Workload | CPU | GPU resident | GPU with copies |
+|---:|:---|---:|---:|---:|
+| 64 | Mixed | 0.046 / 0.082 | 0.199 / 0.328 | 0.366 / 1.227 |
+| 4,096 | Mixed | 0.562 / 0.786 | 0.373 / 0.970 | 0.976 / 9.494 |
+| 65,536 | Mixed | 3.441 / 3.813 | 1.351 / 10.974 | 13.509 / 24.195 |
+| 65,536 | Same work, grouped | 3.797 / 3.472 | **1.050 / 1.815** | 7.496 / 16.519 |
+| 65,536 | Counter | 4.705 / 4.201 | 8.723 / 5.178 | 12.322 / 19.226 |
+| 65,536 | Source maps | 4.862 / 4.144 | 3.059 / 4.447 | 14.927 / 17.272 |
+
+Grouping the same 5,591,435 commands nearly halved **device** time in both runs (0.760 to 0.385 ms and 0.795 to 0.404 ms). For the grouped batch the **wall** advantage over CPU was 3.62× and 1.91×, but individual GPU wall samples ranged from 0.746 to 17.973 ms. The one-minute system load ranged from 14 to 20 at the measurement boundaries. This is not a tail-latency guarantee. In the separate eight-slice test the grouped GPU batch took 3.187 / 2.371 ms versus 10.712 / 17.942 ms for eight CPU-team calls. That measures repeated scheduling as well as computation.
+
+### Idle-state experiment, 65,536 actors
+
+Wide state is 18 MiB and dense state with packed registers is 16.25 MiB. Both engines produced exactly the same occupied sizes in both runs. Pack and restore columns are GPU wall times in ms, not just device event times.
+
+| Contents | Encoded size | vs dense packed | vs valid bytes + tag | Pack A / B | Restore A / B |
+|:---|---:|---:|---:|---:|---:|
+| Synthetic sparse | 4.751 MiB | 70.8% smaller | 70.8% smaller | 4.720 / 3.814 | 0.861 / 1.036 |
+| Mixed, variable length | 9.217 MiB | 43.3% smaller | 11.7% larger | 4.249 / 15.122 | 0.781 / 1.046 |
+| Dense Form source | 16.750 MiB | 3.1% larger | 3.1% larger | 11.076 / 12.348 | 1.827 / 2.622 |
+
+The sparse saving comes from the format, not the GPU. The CPU packed dense source in 4.324 / 4.349 ms. For these inputs, store actual lengths before investing in compression. The next useful test is whether pre-placement survives actor churn without spending the savings on regrouping.
+
 ## Reproduce
 
 From a trusted full Form checkout on x86-64 Linux, use the checked-in `form`, Bash, GNU binutils, coreutils, awk, GCC with OpenMP, `uv` and a real little-endian OpenCL GPU with an OpenCL C 1.2 compiler. No KVM, root access, cloud account or GPU simulator is used. The script selects the first available GPU, prints its name, and fails rather than falling back to CPU OpenCL. All actors and input data are public or synthetic. Use an executable scratch filesystem.
