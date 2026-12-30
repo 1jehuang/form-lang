@@ -1,0 +1,122 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["modal==1.6.2", "numpy==2.5.5"]
+# ///
+"""Offline cost and preflight checks. No accounts, networks or rented workers."""
+
+import io
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
+from decimal import Decimal
+from unittest.mock import Mock, patch
+
+import cloud
+import economics
+
+RATES = {
+    "cpu_hour_cost": "0.04730",
+    "mem_gib_hour_cost": "0.00800",
+    "gpu_hour_cost_rtx6000": "3.03",
+    "gpu_hour_cost_h200": "4.54",
+    "gpu_hour_cost_l4": "0.80",
+}
+
+
+class Preflight(unittest.TestCase):
+    def test_quote(self):
+        plan = cloud.quote(RATES, list(cloud.TARGETS))
+        self.assertEqual(cloud.estimate(plan, 180), Decimal("0.48093"))
+        self.assertEqual(plan["RTX-PRO-6000"]["hourly_usd"], 3.1726)
+        for targets in ([], ["L4", "L4"]):
+            with self.assertRaises(ValueError):
+                cloud.quote(RATES, targets)
+        for value in ("0", "NaN", "-1", "Infinity"):
+            with self.assertRaises(ValueError):
+                cloud.quote({**RATES, "cpu_hour_cost": value}, ["CPU"])
+
+    def test_no_launch(self):
+        app, fn = Mock(), Mock()
+        with (
+            patch.object(cloud.modal.Workspace, "from_context") as ws,
+            patch.object(cloud, "prepare", return_value=(app, fn)),
+            patch("build.resident_inputs", return_value=()) as build,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            rates = ws.return_value.billing.rates
+            rates.return_value = RATES
+            with patch("sys.argv", ["cloud.py"]):
+                cloud.main()
+            for flags in (
+                ["--run"],
+                ["--max-estimate-usd", "1"],
+                ["--run", "--max-estimate-usd", "NaN"],
+                ["--run", "--max-estimate-usd", "0.1"],
+            ):
+                with (
+                    self.assertRaises(SystemExit),
+                    patch("sys.argv", ["cloud.py", *flags]),
+                ):
+                    cloud.main()
+            build.assert_not_called()
+            rates.side_effect = (RATES, {**RATES, "gpu_hour_cost_l4": "0.81"})
+            with (
+                self.assertRaises(SystemExit),
+                patch("sys.argv", ["cloud.py", "--run", "--max-estimate-usd", "1"]),
+            ):
+                cloud.main()
+            build.assert_called_once()
+            app.run.assert_not_called()
+            fn.remote.assert_not_called()
+
+
+class Economics(unittest.TestCase):
+    def setUp(self):
+        self.row = {
+            "engine": "cpu",
+            "case": "mixed",
+            "actors": 100,
+            "hot": {"completed": 10},
+            "cold": {"completed": 5},
+            "selected": {"completed": 0},
+            "input_sha256": "fixture",
+            "wall_ns": {
+                "hot_once": [1000, 9000],
+                "hot_simd": [4000, 4000],
+                "cold_once": [500, 500],
+                "cold_tickets_emit": [3000, 3000],
+                "warp_wake_pct_run": [1, 1],
+                "warp_wake_one": [50] * 31,
+            },
+        }
+        self.report = {"identity": "same", "rounds": 2, "results": [self.row]}
+
+    def test_sustained_and_priced(self):
+        self.assertTrue(
+            all(
+                r["usd_per_billion"] is None for r in economics.summarize([self.report])
+            )
+        )
+        self.report["plan"] = {"hourly_usd": 3.60}
+        tiers = {r["contract"]: r for r in economics.summarize([self.report])}
+        self.assertEqual(tiers["hot"]["mode"], "hot_simd")
+        self.assertEqual(tiers["hot"]["per_second"], 2_500_000)
+        self.assertAlmostEqual(tiers["hot"]["usd_per_billion"], 0.4)
+        self.assertEqual(tiers["compact"]["completed_per_batch"], 5)
+        self.assertAlmostEqual(tiers["visible"]["usd_per_billion"], 0.6)
+        self.assertEqual(tiers["restore_one"]["completed_per_batch"], 1)
+        self.assertNotIn("visible_1pct", tiers)
+
+    def test_incompatible(self):
+        other = deepcopy(self.report)
+        other["results"][0]["input_sha256"] = "unrelated"
+        with self.assertRaises(ValueError):
+            economics.summarize([self.report, other])
+        self.row["wall_ns"]["hot_once"] = [1234]
+        with self.assertRaises(ValueError):
+            economics.summarize([self.report])
+
+
+if __name__ == "__main__":
+    unittest.main()
