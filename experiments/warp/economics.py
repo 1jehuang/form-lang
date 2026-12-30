@@ -130,6 +130,16 @@ def split_trials(reports):
     Split each measured method separately, including the longer wake-one runs.
     """
     groups = collect(reports)
+    # A concatenation of separate builds is not an ordered within-run split.
+    if sum(len(collect([report])) for report in reports) != len(groups):
+        raise ValueError("repeated modes across reports, use --holdout instead")
+    return price_groups(groups, split=True)
+
+
+def price_groups(groups, split=False):
+    """Score fixed methods after grouping verified samples, optionally held out."""
+    if not split:
+        return _summarize(groups)
     train, test = {}, {}
     for key, (done, price, samples) in groups.items():
         middle = len(samples) // 2
@@ -137,9 +147,6 @@ def split_trials(reports):
             raise ValueError("split requires at least two trials per mode")
         train[key] = (done, price, samples[:middle])
         test[key] = (done, price, samples[middle:])
-    # A concatenation of separate builds is not an ordered within-run split.
-    if sum(len(collect([report])) for report in reports) != len(groups):
-        raise ValueError("repeated modes across reports, use --holdout instead")
     return _score(train, test)
 
 

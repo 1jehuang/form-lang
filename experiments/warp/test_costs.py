@@ -11,6 +11,7 @@ from copy import deepcopy
 from decimal import Decimal
 from unittest.mock import Mock, patch
 
+import c8a
 import cloud
 import economics
 
@@ -192,6 +193,29 @@ class Economics(unittest.TestCase):
         self.assertEqual(rows["CPU", "restore_one"]["median_us"], 0.5)
         with self.assertRaises(ValueError):
             economics.split_trials([self.report, self.report])
+
+    def test_guest_holdout_selects_team_before_scoring(self):
+        self.report.update(numpy="same", plan={"hourly_usd": 5.0})
+        self.report["devices"] = {"cpu": {"threads": 48}}
+        self.report["target"] = "C8a-t48"
+        self.row["wall_ns"] = {"hot_once": [1000, 6000]}
+        large = deepcopy(self.report)
+        large["target"] = "C8a-t96"
+        large["devices"]["cpu"]["threads"] = 96
+        large["results"][0]["wall_ns"] = {"hot_once": [2000, 1500]}
+        gpu = deepcopy(self.report)
+        gpu.update(target=c8a.RTX, plan={"hourly_usd": 2.5})
+        gpu["results"][0].update(engine="cuda", wall_ns={"hot_once": [1000, 2000]})
+        reports = [self.report, large, gpu]
+        (full,) = c8a.compare(reports)
+        (test,) = c8a.compare(reports, split=True)
+        self.assertEqual(full[2]["mode"], "t96:hot_once")
+        self.assertEqual(test[2]["mode"], "t48:hot_once")
+        self.assertAlmostEqual(test[4], 6)
+        self.assertAlmostEqual(test[5], 15 / c8a.QUOTE)
+        large["plan"]["hourly_usd"] = 10.0
+        with self.assertRaises(ValueError):
+            list(c8a.compare(reports))
 
 
 if __name__ == "__main__":

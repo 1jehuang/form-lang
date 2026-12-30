@@ -4,6 +4,8 @@ Can a GPU service many independent, bounded Form actors more cheaply in time or 
 
 ## Rented hardware: keep state on the GPU
 
+On the [96-core Just Rust machine](C8A.md) the best tested CPU team was 72 threads for mixed suspension, at **53.66M replies/s**. The recorded RTX PRO 6000 did 487.24M/s, 9.08× the throughput and 13.30× the work per dollar at the refreshed quote. This compares one queue in a shared guest against a resident GPU, not exclusive bare-metal throughput. Copying the entire state in and out favored the CPU instead.
+
 On Modal, the **RTX PRO 6000 delivered 12.47× as many mixed suspend-to-reply completions per dollar** as the optimized 16-core CPU, with state already resident. Using bounded ticket scheduling for that same end-to-end test, the RTX still delivered 7.17× the CPU's completions per dollar. L4 was cheapest for all six 1% wake batches. The CPU was cheapest for every single-page restore and beat every GPU when the tested path moved all state onto and off the device for each batch.
 
 These are small Form byte handlers, not AI-agent sessions. See the [rented results and limits](RENTED.md), [raw CPU and CUDA measurements](modal-2026-12-30.jsonl) and [pricing and launcher](HOSTED.md). Read the results without renting anything: `python3 economics.py modal-2026-12-30.jsonl` from this directory.
