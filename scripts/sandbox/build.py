@@ -98,9 +98,10 @@ def stage(kernel, cli, monitor, dest):
 
 def publish(kernel, cli, monitor, out):
     check(not out.exists() and not out.is_symlink(), 'destination must be new')
-    with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-        target = Path(tmp) / 'release'
-        target.mkdir(mode=0o700)
+    # A cross-parent rename changes '..' and requires write access to the
+    # directory itself on Linux. Seal first, then rename within one parent.
+    with tempfile.TemporaryDirectory(dir=out.parent, prefix='.release-') as tmp:
+        target = Path(tmp)
         fingerprint = stage(kernel, cli, monitor, target)
         target.chmod(0o555)
         serve.inventory(target, fingerprint, os.geteuid())

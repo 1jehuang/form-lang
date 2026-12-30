@@ -23,10 +23,11 @@ class Host(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
 
-    def sample(self):
+    def sample(self, root=None):
         # Synthetic inventory with the real policy. No executable payloads.
-        root = self.base / 'release'
-        root.mkdir()
+        if root is None:
+            root = self.base / 'release'
+            root.mkdir()
         for name in serve.FILES:
             src = HERE / 'host' / name
             dst = root / name
@@ -37,6 +38,26 @@ class Host(unittest.TestCase):
         sums.chmod(0o444)
         root.chmod(0o555)
         return root, build.sha(sums)
+
+    def test_publish_sealed_without_overwriting_a_racing_destination(self):
+        def stage(_kernel, _cli, _monitor, target):
+            self.assertEqual(target.parent, self.base)
+            return self.sample(target)[1]
+
+        out = self.base / 'published'
+        with patch.object(build, 'stage', stage):
+            pin = build.publish(None, None, None, out)
+        serve.inventory(out, pin, os.geteuid())
+        other = self.base / 'competing'
+
+        def race(*args):
+            other.mkdir()
+            return stage(*args)
+
+        with patch.object(build, 'stage', race), self.assertRaises(ValueError):
+            build.publish(None, None, None, other)
+        self.assertEqual(list(other.iterdir()), [])
+        self.assertEqual(set(self.base.iterdir()), {out, other})
 
     def test_overlay_is_disabled_and_bound(self):
         release, pin = self.sample()
