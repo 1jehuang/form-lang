@@ -1,0 +1,1160 @@
+import XpsWords
+
+# Every procedure and cut has a corresponding architecture-2 plan.
+# Calls and reads are continuation handlers, not assumptions that a
+# snapshot is authentic. The laws below quantify over these handlers.
+
+def Plan_xgDomainRoom (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (s bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let span := fun (p : V) (hi : W64) (k : R) => lt p (lit 0x1000) bad (lt (lit hi) p bad k);
+  let aligned := eq (band g (lit 0x7)) z (split s bar g out) bad;
+  let pages := eq (band (bor (bor s bar) out) (lit 0xfff)) z aligned bad;
+  eq bytes (lit 0x8000) (span s 0x7ffffffff000 (span bar 0x7fffffffc000
+    (span g 0x7fffffffff60 (span out 0x7fffffff8000 pages)))) bad
+
+def Plan_xgDomainRoom_apart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (s bar g out : V) : R :=
+  let one := lit 0x1;
+  let sep := fun (p : V) (n : W64) (q : V) (m : W64) (k : R) =>
+    apart p (lit n) q (lit m) (fun (v : V) => eq v one k (ret (lit 0x0)));
+  let ram := sep g 0xa0 s 0x1000 (sep out 0x8000 s 0x1000 (sep out 0x8000 g 0xa0 (ret one)));
+  sep s 0x1000 bar 0x4000 (sep g 0xa0 bar 0x4000 (sep out 0x8000 bar 0x4000 ram))
+
+def Plan_xgDomainGrant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let pass := fun (k : R) (ok : V) => eq ok (lit 0x1) k bad;
+  let ram := read64 s (lit 0x38) (fun (a : V) =>
+    let sep := fun (p : V) (n : W64) (k : R) => apart p (lit n) a (lit 0x7000) (pass k);
+    sep out 0x8000 (sep g 0xa0 (same s epoch g out z)));
+  let window := read64 s (lit 0x60) (fun (v : V) => eq v bar ram bad);
+  room s bar g out bytes (pass (preflight s epoch (pass window)))
+
+def Plan_xgDomainGrant_match (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch g out off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let more := lt next (lit 0x50) (same s epoch g out next) (reserve s epoch g out);
+  read64 (plus s off) z (fun (want : V) => read64 (plus g off) z (fun (v : V) =>
+    eq v want more (ret z)))
+
+def Plan_xgDomainGrant_reserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch g out : V) : R :=
+  let bad := ret (lit 0x0);
+  let field := fun (p : V) (off : W64) (want : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v want k bad);
+  let extent := fun (root : V) =>
+    let sep := fun (p : V) (size : W64) (k : R) => apart root (lit 0x8000) p (lit size)
+      (fun (ok : V) => eq ok (lit 0x1) k bad);
+    let protect := fun (off size : W64) (k : R) => read64 s (lit off) (fun (p : V) => sep p size k);
+    let outside := protect 0x78 0x1000 (protect 0x58 0x4000 (cold g epoch root));
+    read64 s (lit 0x30) (fun (pa : V) => field g 0x68 pa (sep pa 0x7000 outside));
+  field g 0x50 out (read64 g (lit 0x58) (fun (root : V) =>
+    let full := field g 0x60 (lit 0x8000) (extent root);
+    let link := field s 0x28 (plus root (lit 0x4000)) full;
+    lt root (lit 0x100000) bad (lt (lit 0x7fff8000) root bad link)))
+
+def Plan_xgDomainGrant_cold (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g epoch root : V) : R :=
+  let z := lit 0x0;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 g (lit off) (fun (v : V) => eq v want k (ret z));
+  field 0x70 epoch (field 0x78 (lit 0x1f) (field 0x80 z (field 0x88 z (ret root))))
+
+def Plan_xgDomain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (s epoch bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let stage := fun (root : V) => read64 s (lit 0x30) (fun (pa : V) =>
+    read64 s (lit 0x48) (fun (iova : V) => wipe out root pa iova g epoch z));
+  let free := fun (root : V) => read64 g (lit 0x98) (fun (v : V) => eq v z (stage root) bad);
+  let fresh := fun (root : V) => read64 g (lit 0x90) (fun (v : V) => lt v epoch (free root) bad);
+  grant s epoch bar g out bytes (fun (root : V) => eq root z bad (fresh root))
+
+def Plan_xgDomain_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root pa iova g epoch off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus out off) z z (lt next (lit 0x8000)
+    (wipe out root pa iova g epoch next) (leaves out root pa iova g epoch))
+
+def Plan_xgDomain_leaves (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root pa iova g epoch : V) : R :=
+  let leaf := fun (slot entry : W64) => write64 out (lit slot) (plus pa (lit entry));
+  let data := leaf 0x7028 0x5002 (leaf 0x7030 0x6002 (link out root iova g epoch));
+  let receive := leaf 0x7018 0x3002 (leaf 0x7020 0x4002 data);
+  let queue := leaf 0x7008 0x1002 (leaf 0x7010 0x2001 receive);
+  write64 out (lit 0x7000) (bor pa (lit 0x1)) queue
+
+def Plan_xgDomain_link (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root iova g epoch : V) : R :=
+  let rt := bor root (lit 0x400);
+  let hold := write64 g (lit 0x90) epoch (write64 g (lit 0x98) rt (ret rt));
+  let child := fun (slot entry : W64) => write64 out (lit slot) (plus root (lit entry));
+  let bus := child 0x1000 0x2001 (child 0x10 0x1001 hold);
+  let pasid := child 0x3000 0x4089 (child 0x2000 0x3001 bus);
+  let did := write64 out (lit 0x3008) (lit 0x2) pasid;
+  let parents := child 0x5000 0x6003 (child 0x4000 0x5003 did);
+  let pde := plus out (shr iova (lit 0x12));
+  write64 pde (lit 0x6000) (plus root (lit 0x7003)) parents
+
+def Plan_xgDomainWord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (off root s pd : V) : R :=
+  let zero := ret (lit 0x0);
+  let entry := fun (x : W64) => ret (plus root (lit x));
+  let at := fun (x : W64) (yes : R) => eq off (lit x) yes;
+  let pde := eq off pd (entry 0x7003) zero;
+  let parents := at 0x4000 (entry 0x5003) (at 0x5000 (entry 0x6003) pde);
+  let pasid := at 0x3000 (entry 0x4089) (at 0x3008 (ret (lit 0x2)) parents);
+  let context := at 0x1000 (entry 0x2001) (at 0x2000 (entry 0x3001) pasid);
+  let pt := lit 0x7000;
+  let leaf := read64 (plus s (sat off pt)) (lit 0x80) (fun (v : V) => ret v);
+  lt off pt (at 0x10 (entry 0x1001) context) (lt off (lit 0x7038) leaf zero)
+
+def Plan_xgDomainCheck (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (s epoch bar g out bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 g (lit off) (fun (v : V) => eq v want k bad);
+  let held := fun (root : V) =>
+    let rt := bor root (lit 0x400);
+    let start := read64 s (lit 0x48) (fun (iova : V) =>
+      scan out root s (plus (shr iova (lit 0x12)) (lit 0x6000)) rt z);
+    field 0x90 epoch (field 0x98 rt start);
+  grant s epoch bar g out bytes (fun (root : V) => eq root z bad (held root))
+
+def Plan_xgDomainCheck_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (out root s pd rt off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pass := lt next (lit 0x8000) (scan out root s pd rt next) (ret rt);
+  word off root s pd (fun (want : V) => read64 (plus out off) z (fun (v : V) =>
+    eq v want pass (ret z)))
+
+# A step may change an arbitrary trace predicate. A sampled result
+# additionally determines the next predicate. In particular these rules
+# do not grant arbitrary calls, writes or permutations of transitions.
+def XgdStep (R : Type1) (A B : R -> Prop) (op : R -> R) : Prop :=
+  forall (k : R), B k -> A (op k)
+
+def XgdTake (V R : Type1) (A : R -> Prop) (B : V -> R -> Prop)
+    (op : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), (forall (v : V), B v (k v)) -> A (op k)
+
+def XgdNot (A : Prop) : Prop := A -> forall (Q : Prop), Q
+
+# Exact size, low nonwrapping CPU bounds and alignment are necessary
+# before the first interval call, and hence before the first read.
+def XgDomainBounds : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (s bar g out bytes : V) (A B C D E F G H : R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let inside := fun (p : V) (high : W64) (k : R) =>
+    lt p (lit 0x1000) no (lt (lit high) p no k);
+  let step := XgdStep R;
+  let size := fun (k : R) => eq bytes (lit 0x8000) k no;
+  let control := inside s 0x7ffffffff000;
+  let window := inside bar 0x7fffffffc000;
+  let owner := inside g 0x7fffffffff60;
+  let image := inside out 0x7fffffff8000;
+  let pages := fun (k : R) => eq (band (bor (bor s bar) out) (lit 0xfff)) z k no;
+  let words := fun (k : R) => eq (band g (lit 0x7)) z k no;
+  step A B size ->
+  step B C control ->
+  step C D window ->
+  step D E owner ->
+  step E F image ->
+  step F G pages ->
+  step G H words ->
+  H (split s bar g out) ->
+  A (Plan_xgDomainRoom V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart split s bar g out bytes)
+
+theorem xgDomainBounds : XgDomainBounds :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (s bar g out bytes : V) (A B C D E F G H : R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let inside := fun (p : V) (high : W64) (k : R) =>
+    lt p (lit 0x1000) no (lt (lit high) p no k);
+  let step := XgdStep R;
+  let size := fun (k : R) => eq bytes (lit 0x8000) k no;
+  let control := inside s 0x7ffffffff000;
+  let window := inside bar 0x7fffffffc000;
+  let owner := inside g 0x7fffffffff60;
+  let image := inside out 0x7fffffff8000;
+  let pages := fun (k : R) => eq (band (bor (bor s bar) out) (lit 0xfff)) z k no;
+  let words := fun (k : R) => eq (band g (lit 0x7)) z k no;
+  fun (h0 : step A B size)
+      (h1 : step B C control)
+      (h2 : step C D window)
+      (h3 : step D E owner)
+      (h4 : step E F image)
+      (h5 : step F G pages)
+      (h6 : step G H words)
+      (done : H (split s bar g out)) =>
+    let k7 := split s bar g out;
+    let k6 := words k7;
+    let k5 := pages k6;
+    let k4 := image k5;
+    let k3 := owner k4;
+    let k2 := window k3;
+    let k1 := control k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 (h4 k5 (h5 k6 (h6 k7 done))))))
+
+# All six pairs, including the root prefix and mutable hold words.
+def XgDomainApart : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (s bar g out : V) (A B C D E F G : R -> Prop),
+  let clear := fun (p : V) (n : W64) (q : V) (m : W64) (k : R) =>
+    apart p (lit n) q (lit m) (fun (v : V) => eq v (lit 0x1) k (ret (lit 0x0)));
+  let step := XgdStep R;
+  let controlBar := clear s 0x1000 bar 0x4000;
+  let ownerBar := clear g 0xa0 bar 0x4000;
+  let imageBar := clear out 0x8000 bar 0x4000;
+  let ownerControl := clear g 0xa0 s 0x1000;
+  let imageControl := clear out 0x8000 s 0x1000;
+  let imageOwner := clear out 0x8000 g 0xa0;
+  step A B controlBar ->
+  step B C ownerBar ->
+  step C D imageBar ->
+  step D E ownerControl ->
+  step E F imageControl ->
+  step F G imageOwner ->
+  G (ret (lit 0x1)) ->
+  A (Plan_xgDomainRoom_apart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart split s bar g out)
+
+theorem xgDomainApart : XgDomainApart :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (split : V -> V -> V -> V -> R)
+    (s bar g out : V) (A B C D E F G : R -> Prop) =>
+  let clear := fun (p : V) (n : W64) (q : V) (m : W64) (k : R) =>
+    apart p (lit n) q (lit m) (fun (v : V) => eq v (lit 0x1) k (ret (lit 0x0)));
+  let step := XgdStep R;
+  let controlBar := clear s 0x1000 bar 0x4000;
+  let ownerBar := clear g 0xa0 bar 0x4000;
+  let imageBar := clear out 0x8000 bar 0x4000;
+  let ownerControl := clear g 0xa0 s 0x1000;
+  let imageControl := clear out 0x8000 s 0x1000;
+  let imageOwner := clear out 0x8000 g 0xa0;
+  fun (h0 : step A B controlBar)
+      (h1 : step B C ownerBar)
+      (h2 : step C D imageBar)
+      (h3 : step D E ownerControl)
+      (h4 : step E F imageControl)
+      (h5 : step F G imageOwner)
+      (done : G (ret (lit 0x1))) =>
+    let k6 := ret (lit 0x1);
+    let k5 := imageOwner k6;
+    let k4 := imageControl k5;
+    let k3 := ownerControl k4;
+    let k2 := imageBar k3;
+    let k1 := ownerBar k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 (h4 k5 (h5 k6 done)))))
+
+# Require the real BME-off preflight for this epoch and control page.
+# Match the caller's BAR window and exclude the payload before reading g.
+def XgDomainPreflight : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch bar g out bytes : V) (A B C D E : R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let step := XgdStep R;
+  let windows := fun (k : R) => room s bar g out bytes (ok k);
+  let stopped := fun (k : R) => preflight s epoch (ok k);
+  let mapped := fun (k : R) => read64 s (lit 0x60) (fun (v : V) => eq v bar k no);
+  let exclusive := fun (k : R) => read64 s (lit 0x38) (fun (a : V) =>
+    apart out (lit 0x8000) a (lit 0x7000) (ok (apart g (lit 0xa0) a (lit 0x7000) (ok k))));
+  step A B windows ->
+  step B C stopped ->
+  step C D mapped ->
+  step D E exclusive ->
+  E (same s epoch g out z) ->
+  A (Plan_xgDomainGrant V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart room preflight same reserve cold s epoch bar g out bytes)
+
+theorem xgDomainPreflight : XgDomainPreflight :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch bar g out bytes : V) (A B C D E : R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let step := XgdStep R;
+  let windows := fun (k : R) => room s bar g out bytes (ok k);
+  let stopped := fun (k : R) => preflight s epoch (ok k);
+  let mapped := fun (k : R) => read64 s (lit 0x60) (fun (v : V) => eq v bar k no);
+  let exclusive := fun (k : R) => read64 s (lit 0x38) (fun (a : V) =>
+    apart out (lit 0x8000) a (lit 0x7000) (ok (apart g (lit 0xa0) a (lit 0x7000) (ok k))));
+  fun (h0 : step A B windows)
+      (h1 : step B C stopped)
+      (h2 : step C D mapped)
+      (h3 : step D E exclusive)
+      (done : E (same s epoch g out z)) =>
+    let k4 := same s epoch g out z;
+    let k3 := exclusive k4;
+    let k2 := mapped k3;
+    let k1 := stopped k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 done)))
+
+# The allocator must attest this epoch, exclusive cold ownership and
+# noncoherent publication. No prior RTADDR, active status or fault.
+def XgDomainCold : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g epoch root : V) (A B C D E : R -> Prop),
+  let z := lit 0x0;
+  let require := fun (off : W64) (want : V) (k : R) =>
+    read64 g (lit off) (fun (v : V) => eq v want k (ret z));
+  let step := XgdStep R;
+  let issued := require 0x70 epoch;
+  let rights := require 0x78 (lit 0x1f);
+  let noRoot := require 0x80 z;
+  let idle := require 0x88 z;
+  step A B issued ->
+  step B C rights ->
+  step C D noRoot ->
+  step D E idle ->
+  E (ret root) ->
+  A (Plan_xgDomainGrant_cold V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart room preflight same reserve cold g epoch root)
+
+theorem xgDomainCold : XgDomainCold :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (g epoch root : V) (A B C D E : R -> Prop) =>
+  let z := lit 0x0;
+  let require := fun (off : W64) (want : V) (k : R) =>
+    read64 g (lit off) (fun (v : V) => eq v want k (ret z));
+  let step := XgdStep R;
+  let issued := require 0x70 epoch;
+  let rights := require 0x78 (lit 0x1f);
+  let noRoot := require 0x80 z;
+  let idle := require 0x88 z;
+  fun (h0 : step A B issued)
+      (h1 : step B C rights)
+      (h2 : step C D noRoot)
+      (h3 : step D E idle)
+      (done : E (ret root)) =>
+    let k4 := ret root;
+    let k3 := idle k4;
+    let k2 := noRoot k3;
+    let k1 := rights k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 done)))
+
+# Exact ordered permissions for the contiguous pages, with no frame
+# premise for an eighth slot, other target, alternate access or extra write.
+# On an aligned PA, adding the page offset and flags cannot carry.
+def XgDomainLeaves : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root pa iova g epoch : V) (A B C D E F G H : R -> Prop),
+  let slot := fun (off : W64) => write64 out (lit off);
+  let step := XgdStep R;
+  let asq := slot 0x7000 (bor pa (lit 0x1));
+  let acq := slot 0x7008 (plus pa (lit 0x1002));
+  let sq := slot 0x7010 (plus pa (lit 0x2001));
+  let cq := slot 0x7018 (plus pa (lit 0x3002));
+  let identify := slot 0x7020 (plus pa (lit 0x4002));
+  let first := slot 0x7028 (plus pa (lit 0x5002));
+  let second := slot 0x7030 (plus pa (lit 0x6002));
+  step A B asq ->
+  step B C acq ->
+  step C D sq ->
+  step D E cq ->
+  step E F identify ->
+  step F G first ->
+  step G H second ->
+  H (link out root iova g epoch) ->
+  A (Plan_xgDomain_leaves V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant wipe leaves link out root pa iova g epoch)
+
+theorem xgDomainLeaves : XgDomainLeaves :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root pa iova g epoch : V) (A B C D E F G H : R -> Prop) =>
+  let slot := fun (off : W64) => write64 out (lit off);
+  let step := XgdStep R;
+  let asq := slot 0x7000 (bor pa (lit 0x1));
+  let acq := slot 0x7008 (plus pa (lit 0x1002));
+  let sq := slot 0x7010 (plus pa (lit 0x2001));
+  let cq := slot 0x7018 (plus pa (lit 0x3002));
+  let identify := slot 0x7020 (plus pa (lit 0x4002));
+  let first := slot 0x7028 (plus pa (lit 0x5002));
+  let second := slot 0x7030 (plus pa (lit 0x6002));
+  fun (h0 : step A B asq)
+      (h1 : step B C acq)
+      (h2 : step C D sq)
+      (h3 : step D E cq)
+      (h4 : step E F identify)
+      (h5 : step F G first)
+      (h6 : step G H second)
+      (done : H (link out root iova g epoch)) =>
+    let k7 := link out root iova g epoch;
+    let k6 := second k7;
+    let k5 := first k6;
+    let k4 := identify k5;
+    let k3 := cq k4;
+    let k2 := sq k3;
+    let k1 := acq k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 (h4 k5 (h5 k6 (h6 k7 done))))))
+
+# Only one PD slot, PASID 0 and bus 1 lower context 0. This forces the
+# precise noncoherent second-stage encoding, distinct DID 2 and root-last
+# ordering, followed by epoch consumption and hold at scalable RTADDR.
+def XgDomainLinks : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root iova g epoch : V) (A B C D E F G H I J K : R -> Prop),
+  let address := bor root (lit 0x400);
+  let slot := fun (off : W64) => write64 out (lit off);
+  let step := XgdStep R;
+  let table := write64 (plus out (shr iova (lit 0x12))) (lit 0x6000) (plus root (lit 0x7003));
+  let pdpt := slot 0x5000 (plus root (lit 0x6003));
+  let pml := slot 0x4000 (plus root (lit 0x5003));
+  let did := slot 0x3008 (lit 0x2);
+  let second := slot 0x3000 (plus root (lit 0x4089));
+  let directory := slot 0x2000 (plus root (lit 0x3001));
+  let context := slot 0x1000 (plus root (lit 0x2001));
+  let bus := slot 0x10 (plus root (lit 0x1001));
+  let consume := write64 g (lit 0x90) epoch;
+  let hold := write64 g (lit 0x98) address;
+  step A B table ->
+  step B C pdpt ->
+  step C D pml ->
+  step D E did ->
+  step E F second ->
+  step F G directory ->
+  step G H context ->
+  step H I bus ->
+  step I J consume ->
+  step J K hold ->
+  K (ret address) ->
+  A (Plan_xgDomain_link V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant wipe leaves link out root iova g epoch)
+
+theorem xgDomainLinks : XgDomainLinks :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root iova g epoch : V) (A B C D E F G H I J K : R -> Prop) =>
+  let address := bor root (lit 0x400);
+  let slot := fun (off : W64) => write64 out (lit off);
+  let step := XgdStep R;
+  let table := write64 (plus out (shr iova (lit 0x12))) (lit 0x6000) (plus root (lit 0x7003));
+  let pdpt := slot 0x5000 (plus root (lit 0x6003));
+  let pml := slot 0x4000 (plus root (lit 0x5003));
+  let did := slot 0x3008 (lit 0x2);
+  let second := slot 0x3000 (plus root (lit 0x4089));
+  let directory := slot 0x2000 (plus root (lit 0x3001));
+  let context := slot 0x1000 (plus root (lit 0x2001));
+  let bus := slot 0x10 (plus root (lit 0x1001));
+  let consume := write64 g (lit 0x90) epoch;
+  let hold := write64 g (lit 0x98) address;
+  fun (h0 : step A B table)
+      (h1 : step B C pdpt)
+      (h2 : step C D pml)
+      (h3 : step D E did)
+      (h4 : step E F second)
+      (h5 : step F G directory)
+      (h6 : step G H context)
+      (h7 : step H I bus)
+      (h8 : step I J consume)
+      (h9 : step J K hold)
+      (done : K (ret address)) =>
+    let k10 := ret address;
+    let k9 := hold k10;
+    let k8 := consume k9;
+    let k7 := bus k8;
+    let k6 := context k7;
+    let k5 := directory k6;
+    let k4 := second k5;
+    let k3 := did k4;
+    let k2 := pml k3;
+    let k1 := pdpt k2;
+    h0 k1 (h1 k2 (h2 k3 (h3 k4 (h4 k5 (h5 k6 (h6 k7 (h7 k8 (h8 k9 (h9 k10 done)))))))))
+
+# Relate the actual allocator root to the preflight SL pointer, both
+# complete extents and exclusion of the control PA and BAR aperture.
+# The continuation must hold for every approved root, not one witness.
+def XgDomainReserve : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch g out : V) (start mapped : R -> Prop)
+    (loaded bounded linked sized held separate safe : V -> R -> Prop),
+  let no := ret (lit 0x0);
+  let step := XgdStep R;
+  let require := fun (q : V) (off : W64) (x : V) (k : R) =>
+    read64 q (lit off) (fun (v : V) => eq v x k no);
+  let base := read64 g (lit 0x58);
+  let range := fun (p : V) (k : R) => lt p (lit 0x100000) no (lt (lit 0x7fff8000) p no k);
+  let pml := fun (p : V) => require s 0x28 (plus p (lit 0x4000));
+  let size := require g 0x60 (lit 0x8000);
+  let outside := fun (p q : V) (len : W64) (k : R) => apart p (lit 0x8000) q (lit len)
+    (fun (ok : V) => eq ok (lit 0x1) k no);
+  let payload := fun (p : V) (k : R) => read64 s (lit 0x30) (fun (pa : V) =>
+    require g 0x68 pa (outside p pa 0x7000 k));
+  let state := fun (p : V) (k : R) => read64 s (lit 0x78) (fun (pa : V) => outside p pa 0x1000 k);
+  let bar := fun (p : V) (k : R) => read64 s (lit 0x58) (fun (pa : V) => outside p pa 0x4000 k);
+  step start mapped (require g 0x50 out) ->
+  XgdTake V R mapped loaded base ->
+  (forall (p : V), step (loaded p) (bounded p) (range p)) ->
+  (forall (p : V), step (bounded p) (linked p) (pml p)) ->
+  (forall (p : V), step (linked p) (sized p) size) ->
+  (forall (p : V), step (sized p) (held p) (payload p)) ->
+  (forall (p : V), step (held p) (separate p) (state p)) ->
+  (forall (p : V), step (separate p) (safe p) (bar p)) ->
+  (forall (p : V), safe p (cold g epoch p)) ->
+  start (Plan_xgDomainGrant_reserve V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart room preflight same reserve cold s epoch g out)
+
+theorem xgDomainReserve : XgDomainReserve :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch g out : V) (start mapped : R -> Prop)
+    (loaded bounded linked sized held separate safe : V -> R -> Prop) =>
+  let no := ret (lit 0x0);
+  let step := XgdStep R;
+  let require := fun (q : V) (off : W64) (x : V) (k : R) =>
+    read64 q (lit off) (fun (v : V) => eq v x k no);
+  let base := read64 g (lit 0x58);
+  let range := fun (p : V) (k : R) => lt p (lit 0x100000) no (lt (lit 0x7fff8000) p no k);
+  let pml := fun (p : V) => require s 0x28 (plus p (lit 0x4000));
+  let size := require g 0x60 (lit 0x8000);
+  let outside := fun (p q : V) (len : W64) (k : R) => apart p (lit 0x8000) q (lit len)
+    (fun (ok : V) => eq ok (lit 0x1) k no);
+  let payload := fun (p : V) (k : R) => read64 s (lit 0x30) (fun (pa : V) =>
+    require g 0x68 pa (outside p pa 0x7000 k));
+  let state := fun (p : V) (k : R) => read64 s (lit 0x78) (fun (pa : V) => outside p pa 0x1000 k);
+  let bar := fun (p : V) (k : R) => read64 s (lit 0x58) (fun (pa : V) => outside p pa 0x4000 k);
+  fun (va : step start mapped (require g 0x50 out))
+      (pa : XgdTake V R mapped loaded base)
+      (fit : forall (p : V), step (loaded p) (bounded p) (range p))
+      (sl : forall (p : V), step (bounded p) (linked p) (pml p))
+      (full : forall (p : V), step (linked p) (sized p) size)
+      (ram : forall (p : V), step (sized p) (held p) (payload p))
+      (cpu : forall (p : V), step (held p) (separate p) (state p))
+      (window : forall (p : V), step (separate p) (safe p) (bar p))
+      (next : forall (p : V), safe p (cold g epoch p)) =>
+    let finish := cold g epoch;
+    let k6 := fun (p : V) => bar p (finish p);
+    let k5 := fun (p : V) => state p (k6 p);
+    let k4 := fun (p : V) => payload p (k5 p);
+    let k3 := fun (p : V) => size (k4 p);
+    let k2 := fun (p : V) => pml p (k3 p);
+    let run := fun (p : V) => range p (k2 p);
+    va (base run) (pa run (fun (p : V) => fit p (k2 p) (sl p (k3 p)
+      (full p (k4 p) (ram p (k5 p) (cpu p (k6 p) (window p (finish p) (next p))))))))
+
+# A nonzero grant result, strictly increasing epoch and empty hold are
+# mandatory before using the granted PA and IOVA at the first wipe.
+def XgDomainFresh : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (s epoch bar g out bytes : V) (start : R -> Prop)
+    (owned fresh empty : V -> R -> Prop) (physical : V -> V -> R -> Prop)
+    (ready : V -> V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let take := XgdTake V R;
+  let open := fun (k : V -> R) => grant s epoch bar g out bytes (fun (p : V) => eq p z no (k p));
+  let newer := fun (k : R) => read64 g (lit 0x90) (fun (v : V) => lt v epoch k no);
+  let free := fun (k : R) => read64 g (lit 0x98) (fun (v : V) => eq v z k no);
+  let addr := read64 s (lit 0x30);
+  let bus := read64 s (lit 0x48);
+  take start owned open ->
+  (forall (p : V), XgdStep R (owned p) (fresh p) newer) ->
+  (forall (p : V), XgdStep R (fresh p) (empty p) free) ->
+  (forall (p : V), take (empty p) (physical p) addr) ->
+  (forall (p a : V), take (physical p a) (ready p a) bus) ->
+  (forall (p a i : V), ready p a i (wipe out p a i g epoch z)) ->
+  start (Plan_xgDomain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant wipe leaves link s epoch bar g out bytes)
+
+theorem xgDomainFresh : XgDomainFresh :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (s epoch bar g out bytes : V) (start : R -> Prop)
+    (owned fresh empty : V -> R -> Prop) (physical : V -> V -> R -> Prop)
+    (ready : V -> V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let take := XgdTake V R;
+  let open := fun (k : V -> R) => grant s epoch bar g out bytes (fun (p : V) => eq p z no (k p));
+  let newer := fun (k : R) => read64 g (lit 0x90) (fun (v : V) => lt v epoch k no);
+  let free := fun (k : R) => read64 g (lit 0x98) (fun (v : V) => eq v z k no);
+  let addr := read64 s (lit 0x30);
+  let bus := read64 s (lit 0x48);
+  fun (permit : take start owned open)
+      (age : forall (p : V), XgdStep R (owned p) (fresh p) newer)
+      (idle : forall (p : V), XgdStep R (fresh p) (empty p) free)
+      (ram : forall (p : V), take (empty p) (physical p) addr)
+      (dma : forall (p a : V), take (physical p a) (ready p a) bus)
+      (begin : forall (p a i : V), ready p a i (wipe out p a i g epoch z)) =>
+    let first := fun (p a i : V) => wipe out p a i g epoch z;
+    let choose := fun (p a : V) => bus (first p a);
+    let image := fun (p : V) => addr (choose p);
+    let check := fun (p : V) => free (image p);
+    permit (fun (p : V) => newer (check p)) (fun (p : V) => age p (check p)
+      (idle p (image p) (ram p (choose p) (fun (a : V) => dma p a (first p a) (begin p a)))))
+
+# Readback repeats ownership validation and requires the consumed epoch
+# and exact held RTADDR. Begin at word zero, not the first present slot.
+def XgDomainHeld : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (s epoch bar g out bytes : V) (start : R -> Prop)
+    (owned current held : V -> R -> Prop) (ready : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let take := XgdTake V R;
+  let open := fun (k : V -> R) => grant s epoch bar g out bytes (fun (p : V) => eq p z no (k p));
+  let address := fun (p : V) => bor p (lit 0x400);
+  let age := fun (k : R) => read64 g (lit 0x90) (fun (v : V) => eq v epoch k no);
+  let pin := fun (p : V) (k : R) => read64 g (lit 0x98) (fun (v : V) => eq v (address p) k no);
+  let bus := read64 s (lit 0x48);
+  let slot := fun (i : V) => plus (shr i (lit 0x12)) (lit 0x6000);
+  take start owned open ->
+  (forall (p : V), XgdStep R (owned p) (current p) age) ->
+  (forall (p : V), XgdStep R (current p) (held p) (pin p)) ->
+  (forall (p : V), take (held p) (ready p) bus) ->
+  (forall (p i : V), ready p i (scan out p s (slot i) (address p) z)) ->
+  start (Plan_xgDomainCheck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant word scan s epoch bar g out bytes)
+
+theorem xgDomainHeld : XgDomainHeld :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (s epoch bar g out bytes : V) (start : R -> Prop)
+    (owned current held : V -> R -> Prop) (ready : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let take := XgdTake V R;
+  let open := fun (k : V -> R) => grant s epoch bar g out bytes (fun (p : V) => eq p z no (k p));
+  let address := fun (p : V) => bor p (lit 0x400);
+  let age := fun (k : R) => read64 g (lit 0x90) (fun (v : V) => eq v epoch k no);
+  let pin := fun (p : V) (k : R) => read64 g (lit 0x98) (fun (v : V) => eq v (address p) k no);
+  let bus := read64 s (lit 0x48);
+  let slot := fun (i : V) => plus (shr i (lit 0x12)) (lit 0x6000);
+  fun (permit : take start owned open)
+      (same : forall (p : V), XgdStep R (owned p) (current p) age)
+      (root : forall (p : V), XgdStep R (current p) (held p) (pin p))
+      (dma : forall (p : V), take (held p) (ready p) bus)
+      (begin : forall (p i : V), ready p i (scan out p s (slot i) (address p) z)) =>
+    let first := fun (p i : V) => scan out p s (slot i) (address p) z;
+    let check := fun (p : V) => bus (first p);
+    let heldRoot := fun (p : V) => pin p (check p);
+    permit (fun (p : V) => age (heldRoot p)) (fun (p : V) => same p (heldRoot p)
+      (root p (check p) (dma p (first p) (begin p))))
+
+# A comparison selects the continuation for its observed fact. A read
+# or a read-only call supplies the corresponding observed value.
+def XgdBranch (R : Type1) (P : R -> Prop) (test : R -> R -> R) (fact : Prop) : Prop :=
+  forall (x y : R), (fact -> P x) -> (XgdNot fact -> P y) -> P (test x y)
+
+def XgdSample (V R : Type1) (P : R -> Prop) (op : (V -> R) -> R) (value : V) : Prop :=
+  forall (k : V -> R), P (k value) -> P (op k)
+
+# Each iteration clears exactly one qword. Only the end of the complete
+# eight-page allocation can lead to leaf installation.
+def XgDomainWipe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root pa iova g epoch off : V) (more : Prop) (before after : R -> Prop),
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x8000);
+  XgdStep R before after (write64 (plus out off) z z) ->
+  XgdBranch R after pending more ->
+  (more -> after (wipe out root pa iova g epoch next)) ->
+  (XgdNot more -> after (leaves out root pa iova g epoch)) ->
+  before (Plan_xgDomain_wipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant wipe leaves link out root pa iova g epoch off)
+
+theorem xgDomainWipe : XgDomainWipe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> R)
+    (leaves : V -> V -> V -> V -> V -> V -> R)
+    (link : V -> V -> V -> V -> V -> R)
+    (out root pa iova g epoch off : V) (more : Prop) (before after : R -> Prop) =>
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x8000);
+  fun (clear : XgdStep R before after (write64 (plus out off) z z))
+      (limit : XgdBranch R after pending more)
+      (advance : more -> after (wipe out root pa iova g epoch next))
+      (close : XgdNot more -> after (leaves out root pa iova g epoch)) =>
+    let again := wipe out root pa iova g epoch next;
+    let finish := leaves out root pa iova g epoch;
+    clear (pending again finish) (limit again finish advance close)
+
+# A single mismatch between control and reservation prevents admission.
+# Advance through all ten words, never into the allocator-only suffix.
+def XgDomainMirror : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch g out off : V) (want got : V)
+    (equal more : Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x50);
+  let expected := read64 (plus s off) z;
+  let actual := read64 (plus g off) z;
+  XgdSample V R P expected want ->
+  XgdSample V R P actual got ->
+  XgdBranch R P (eq got want) equal ->
+  XgdBranch R P pending more ->
+  (XgdNot equal -> P (ret z)) ->
+  (equal -> more -> P (same s epoch g out next)) ->
+  (equal -> XgdNot more -> P (reserve s epoch g out)) ->
+  P (Plan_xgDomainGrant_match V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart room preflight same reserve cold s epoch g out off)
+
+theorem xgDomainMirror : XgDomainMirror :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (room : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (preflight : V -> V -> (V -> R) -> R)
+    (same : V -> V -> V -> V -> V -> R)
+    (reserve : V -> V -> V -> V -> R)
+    (cold : V -> V -> V -> R)
+    (s epoch g out off : V) (want got : V)
+    (equal more : Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x50);
+  let expected := read64 (plus s off) z;
+  let actual := read64 (plus g off) z;
+  fun (spec : XgdSample V R P expected want)
+      (read : XgdSample V R P actual got)
+      (compare : XgdBranch R P (eq got want) equal)
+      (limit : XgdBranch R P pending more)
+      (reject : XgdNot equal -> P (ret z))
+      (advance : equal -> more -> P (same s epoch g out next))
+      (close : equal -> XgdNot more -> P (reserve s epoch g out)) =>
+    let again := same s epoch g out next;
+    let finish := reserve s epoch g out;
+    let pass := pending again finish;
+    let check := fun (x v : V) => eq v x pass (ret z);
+    spec (fun (x : V) => actual (check x)) (read (check want)
+      (compare pass (ret z) (fun (yes : equal) => limit again finish (advance yes) (close yes)) reject))
+
+# The exact oracle and actual staged word must agree before advancing
+# or returning RTADDR, even for unreachable words and the final qword.
+def XgDomainScan : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (out root s pd rt off : V) (want got : V)
+    (equal more : Prop) (P : R -> Prop),
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x8000);
+  let expected := word off root s pd;
+  let actual := read64 (plus out off) z;
+  XgdSample V R P expected want ->
+  XgdSample V R P actual got ->
+  XgdBranch R P (eq got want) equal ->
+  XgdBranch R P pending more ->
+  (XgdNot equal -> P (ret z)) ->
+  (equal -> more -> P (scan out root s pd rt next)) ->
+  (equal -> XgdNot more -> P (ret rt)) ->
+  P (Plan_xgDomainCheck_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    grant word scan out root s pd rt off)
+
+theorem xgDomainScan : XgDomainScan :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (grant : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (word : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> R)
+    (out root s pd rt off : V) (want got : V)
+    (equal more : Prop) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let pending := lt next (lit 0x8000);
+  let expected := word off root s pd;
+  let actual := read64 (plus out off) z;
+  fun (spec : XgdSample V R P expected want)
+      (read : XgdSample V R P actual got)
+      (compare : XgdBranch R P (eq got want) equal)
+      (limit : XgdBranch R P pending more)
+      (reject : XgdNot equal -> P (ret z))
+      (advance : equal -> more -> P (scan out root s pd rt next))
+      (close : equal -> XgdNot more -> P (ret rt)) =>
+    let again := scan out root s pd rt next;
+    let finish := ret rt;
+    let pass := pending again finish;
+    let check := fun (x v : V) => eq v x pass (ret z);
+    spec (fun (x : V) => actual (check x)) (read (check want)
+      (compare pass (ret z) (fun (yes : equal) => limit again finish (advance yes) (close yes)) reject))
+
+# Only the listed upper slots may be nonzero. The last page is
+# partitioned into seven independently granted expectations and zeros.
+# A zero oracle needs all misses (or proven padding), not just P zero.
+def XgDomainWords : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (off root s pd : V) (upper fresh : Prop)
+    (here : V -> Prop) (P : R -> Prop),
+  let zero := ret (lit 0x0);
+  let child := fun (value : W64) => ret (plus root (lit value));
+  let miss := fun (slot : V) => XgdNot (here slot);
+  let expected := read64 (plus s (sat off (lit 0x7000))) (lit 0x80) (fun (v : V) => ret v);
+  XgdBranch R P (lt off (lit 0x7000)) upper ->
+  XgdBranch R P (lt off (lit 0x7038)) fresh ->
+  (forall (slot : V), XgdBranch R P (eq off slot) (here slot)) ->
+  (upper -> here (lit 0x10) -> P (child 0x1001)) ->
+  (upper -> here (lit 0x1000) -> P (child 0x2001)) ->
+  (upper -> here (lit 0x2000) -> P (child 0x3001)) ->
+  (upper -> here (lit 0x3000) -> P (child 0x4089)) ->
+  (upper -> here (lit 0x3008) -> P (ret (lit 0x2))) ->
+  (upper -> here (lit 0x4000) -> P (child 0x5003)) ->
+  (upper -> here (lit 0x5000) -> P (child 0x6003)) ->
+  (upper -> here pd -> P (child 0x7003)) ->
+  (upper -> miss (lit 0x10) -> miss (lit 0x1000) -> miss (lit 0x2000) ->
+        miss (lit 0x3000) -> miss (lit 0x3008) -> miss (lit 0x4000) -> miss (lit 0x5000) ->
+        miss pd -> P zero) ->
+  (XgdNot upper -> fresh -> P expected) ->
+  (XgdNot upper -> XgdNot fresh -> P zero) ->
+  P (Plan_xgDomainWord V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    off root s pd)
+
+theorem xgDomainWords : XgDomainWords :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (off root s pd : V) (upper fresh : Prop)
+    (here : V -> Prop) (P : R -> Prop) =>
+  let zero := ret (lit 0x0);
+  let child := fun (value : W64) => ret (plus root (lit value));
+  let miss := fun (slot : V) => XgdNot (here slot);
+  let expected := read64 (plus s (sat off (lit 0x7000))) (lit 0x80) (fun (v : V) => ret v);
+  fun (prefix : XgdBranch R P (lt off (lit 0x7000)) upper)
+      (boundary : XgdBranch R P (lt off (lit 0x7038)) fresh)
+      (choose : forall (slot : V), XgdBranch R P (eq off slot) (here slot))
+      (bus : upper -> here (lit 0x10) -> P (child 0x1001))
+      (context : upper -> here (lit 0x1000) -> P (child 0x2001))
+      (directory : upper -> here (lit 0x2000) -> P (child 0x3001))
+      (pasid : upper -> here (lit 0x3000) -> P (child 0x4089))
+      (did : upper -> here (lit 0x3008) -> P (ret (lit 0x2)))
+      (pml : upper -> here (lit 0x4000) -> P (child 0x5003))
+      (pdpt : upper -> here (lit 0x5000) -> P (child 0x6003))
+      (table : upper -> here pd -> P (child 0x7003))
+      (unused : upper -> miss (lit 0x10) -> miss (lit 0x1000) -> miss (lit 0x2000) ->
+        miss (lit 0x3000) -> miss (lit 0x3008) -> miss (lit 0x4000) -> miss (lit 0x5000) ->
+        miss pd -> P zero)
+      (leaf : XgdNot upper -> fresh -> P expected)
+      (padding : XgdNot upper -> XgdNot fresh -> P zero) =>
+    let q8 := zero;
+    let q7 := eq off pd (child 0x7003) q8;
+    let q6 := eq off (lit 0x5000) (child 0x6003) q7;
+    let q5 := eq off (lit 0x4000) (child 0x5003) q6;
+    let q4 := eq off (lit 0x3008) (ret (lit 0x2)) q5;
+    let q3 := eq off (lit 0x3000) (child 0x4089) q4;
+    let q2 := eq off (lit 0x2000) (child 0x3001) q3;
+    let q1 := eq off (lit 0x1000) (child 0x2001) q2;
+    let q0 := eq off (lit 0x10) (child 0x1001) q1;
+    let pt := lt off (lit 0x7038) expected zero;
+    prefix q0 pt
+      (fun (hi : upper) => choose (lit 0x10) (child 0x1001) q1 (bus hi)
+          (fun (n0 : miss (lit 0x10)) => choose (lit 0x1000) (child 0x2001) q2 (context hi)
+          (fun (n1 : miss (lit 0x1000)) => choose (lit 0x2000) (child 0x3001) q3 (directory hi)
+          (fun (n2 : miss (lit 0x2000)) => choose (lit 0x3000) (child 0x4089) q4 (pasid hi)
+          (fun (n3 : miss (lit 0x3000)) => choose (lit 0x3008) (ret (lit 0x2)) q5 (did hi)
+          (fun (n4 : miss (lit 0x3008)) => choose (lit 0x4000) (child 0x5003) q6 (pml hi)
+          (fun (n5 : miss (lit 0x4000)) => choose (lit 0x5000) (child 0x6003) q7 (pdpt hi)
+          (fun (n6 : miss (lit 0x5000)) => choose pd (child 0x7003) q8 (table hi)
+          (fun (n7 : miss pd) => unused hi n0 n1 n2 n3 n4 n5 n6 n7)))))))))
+      (fun (lo : XgdNot upper) => boundary expected zero (leaf lo) (padding lo))

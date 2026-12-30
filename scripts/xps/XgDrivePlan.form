@@ -1,0 +1,654 @@
+import XpsWords
+
+def Plan_xgBegin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s phase : V) : R :=
+  read64 s (lit 0x120) (fun (budget : V) => write64 s (lit 0x128) budget
+    (write64 s (lit 0x100) phase (ret (lit 0x1))))
+
+def Plan_xgAwait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s : V) : R :=
+  let one := lit 0x1;
+  read64 s (lit 0x128) (fun (left : V) => lt left (lit 0x2) (ret (lit 0x0))
+    (write64 s (lit 0x128) (sat left one) (ret one)))
+
+def Plan_xgShutdown (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (s : V) : R :=
+  let no := ret (lit 0x0);
+  let cc := lit 0x464001;
+  read64 s (lit 0x60) (fun (bar : V) =>
+    let begin := xgBegin s (lit 0xb) ret;
+    let check := read32 bar (lit 0x14) (fun (v : V) => eq v cc begin no);
+    read32 bar (lit 0x1c) (fun (v : V) => eq v (lit 0x1) (write32 bar (lit 0x14) cc check) no))
+
+def Plan_xgStop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s phase : V) : R :=
+  let no := ret (lit 0x0);
+  let one := lit 0x1;
+  let wait := xgAwait s ret;
+  let running := eq phase (lit 0xb) wait no;
+  let started := write64 s (lit 0x100) (lit 0xc) wait;
+  let done := write64 s (lit 0x100) (lit 0xd) (ret (lit 0x4));
+  let status := read64 s (lit 0x60) (fun (bar : V) => read32 bar (lit 0x1c)
+    (fun (v : V) => eq v (lit 0x9) done (eq v (lit 0x5) started (eq v one running no))));
+  xgRegisters s (lit 0x464001) (fun (ok : V) => eq ok one status no)
+
+def Plan_xgNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naQueues : V -> (V -> R) -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgCtrl : V -> V -> (V -> R) -> R)
+    (xgNamespace : V -> V -> (V -> R) -> R)
+    (xgShutdown : V -> (V -> R) -> R)
+    (tosubmit : V -> V -> V -> R)
+    (s phase : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let issue := tosubmit s phase phase;
+  let checked := fun (v : V) => eq v one issue no;
+  let identify := fun (op : V -> V -> (V -> R) -> R) (page : W64) =>
+    read64 s (lit 0x38) (fun (a : V) => read64 s (lit 0x110) (fun (vs : V) =>
+      op (plus a (lit page)) vs checked));
+  let queues := read64 s (lit 0x1c8) (fun (n : V) => naQueues n checked);
+  let ready := write64 s (lit 0x100) (lit 0x7) (ret (lit 0x2));
+  let close := eq phase (lit 0x9) (tosubmit s phase (lit 0x7))
+    (eq phase (lit 0xa) (xgShutdown s ret) no);
+  let create := eq phase (lit 0x4) queues (eq phase (lit 0x5) issue (eq phase (lit 0x6) ready close));
+  eq phase one issue (eq phase (lit 0x2) (identify xgCtrl 0x4000)
+    (eq phase (lit 0x3) (identify xgNamespace 0x5000) create))
+
+def Plan_xgNext_submit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naQueues : V -> (V -> R) -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgCtrl : V -> V -> (V -> R) -> R)
+    (xgNamespace : V -> V -> (V -> R) -> R)
+    (xgShutdown : V -> (V -> R) -> R)
+    (tosubmit : V -> V -> V -> R)
+    (s phase kind : V) : R :=
+  let one := lit 0x1;
+  xgAdmin s kind (fun (v : V) => eq v one (xgBegin s (plus phase one) ret) (ret (lit 0x0)))
+
+def Plan_xgStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgNext : V -> V -> (V -> R) -> R)
+    (xgPoll : V -> V -> (V -> R) -> R)
+    (topoll : V -> V -> V -> R)
+    (s phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let inspect := eq phase (lit 0x8) (topoll s phase (lit 0x3)) (topoll s phase one);
+  read64 s (lit 0x60) (fun (bar : V) => read32 bar (lit 0x1c) (fun (v : V) =>
+    let enabling := eq v z (xgAwait s ret) (eq v one (xgNext s phase ret) no);
+    eq phase one enabling (eq v one inspect no)))
+
+def Plan_xgStep_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgNext : V -> V -> (V -> R) -> R)
+    (xgPoll : V -> V -> (V -> R) -> R)
+    (topoll : V -> V -> V -> R)
+    (s phase line : V) : R :=
+  let data := read64 s (lit 0x130) (fun (bytes : V) => write64 s (lit 0x138) bytes
+    (write64 s (lit 0x100) (lit 0x7) (ret (lit 0x3))));
+  let retire := eq phase (lit 0x8) data (xgNext s phase ret);
+  xgPoll s line (fun (v : V) => eq v (lit 0x2) (xgAwait s ret)
+    (eq v (lit 0x1) retire (ret (lit 0x0))))
+
+def Plan_xgRun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let live := tolive s phase op arg n;
+  let empty := fun (k : R) => eq arg z (eq n z k no) no;
+  let request := eq op (lit 0x2) live (eq op (lit 0x3) (empty live) no);
+  let poll := eq op (lit 0x1) (empty (lt (lit 0xa) phase (xgStop s phase ret) live)) no;
+  eq phase (lit 0x7) request poll
+
+def Plan_xgRun_live (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) : R :=
+  let no := ret (lit 0x0);
+  let one := lit 0x1;
+  let pending := fun (stage : W64) (v : V) => eq v one (xgBegin s (lit stage) ret) no;
+  let send := eq op (lit 0x2) (xgRead s arg n (pending 0x8)) (xgAdmin s (lit 0x6) (pending 0x9));
+  let request := read64 s (lit 0x60) (fun (bar : V) =>
+    read32 bar (lit 0x1c) (fun (v : V) => eq v one send no));
+  let route := eq op one (xgStep s phase ret) request;
+  xgRegisters s (lit 0x460001) (fun (ok : V) => eq ok one route no)
+
+def Plan_xgDrive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s epoch rights op arg n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let fault := write64 s (lit 0x100) (lit 0xff) no;
+  let open := eq op z (eq n z (xgOpen s arg (toresult s)) fault) fault;
+  let run := fun (phase : V) => xgSame s (fun (v : V) => eq v one
+    (xgRun s phase op arg n (toresult s)) fault);
+  let active := fun (phase : V) => write64 s (lit 0x138) z
+    (xgGrant s epoch rights (fun (ok : V) => eq ok one (eq phase z open (run phase)) fault));
+  let inspect := read64 s (lit 0x100) (fun (phase : V) => lt (lit 0xc) phase no (active phase));
+  lt s (lit 0x1000) no (lt (lit 0x7ffffffff000) s no (eq (band s (lit 0xfff)) z inspect no))
+
+def Plan_xgDrive_result (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s v : V) : R :=
+  let z := lit 0x0;
+  eq v z (write64 s (lit 0x100) (lit 0xff) (ret z)) (ret v)
+
+# Pending uses exactly one credit. The last pending observation fails
+# without any write or submission. No busy loop in the public step.
+def XgNoRetryTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s : V) : R :=
+  let spend := fun (n : V) => write64 s (lit 0x128) (sat n (lit 0x1)) (ret (lit 0x1));
+  read64 s (lit 0x128) (fun (n : V) => lt n (lit 0x2) (ret (lit 0x0)) (spend n))
+
+def XgNoRetry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s : V) (P : R -> Prop),
+    P (XgNoRetryTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s) ->
+    P (Plan_xgAwait V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s)
+
+theorem xgNoRetry : XgNoRetry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s : V) (P : R -> Prop)
+    (h : P (XgNoRetryTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s)) => h
+
+# Only the normal shutdown readback and CSTS=9 produce stopped. No
+# rollback from processing to idle, no credit replenishment or unmap.
+def XgStoppedTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s phase : V) : R :=
+  let fail := ret (lit 0x0);
+  let advance := fun (state : W64) (k : R) => write64 s (lit 0x100) (lit state) k;
+  let progress := fun (v : V) =>
+    let idle := eq v (lit 0x1) (eq phase (lit 0xb) (xgAwait s ret) fail) fail;
+    let waiting := eq v (lit 0x5) (advance 0xc (xgAwait s ret)) idle;
+    eq v (lit 0x9) (advance 0xd (ret (lit 0x4))) waiting;
+  xgRegisters s (lit 0x464001) (fun (ok : V) => eq ok (lit 0x1)
+    (read64 s (lit 0x60) (fun (b : V) => read32 b (lit 0x1c) progress)) fail)
+
+def XgStopped : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s phase : V) (P : R -> Prop),
+    P (XgStoppedTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAwait xgRegisters s phase) ->
+    P (Plan_xgStop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAwait xgRegisters s phase)
+
+theorem xgStopped : XgStopped :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s phase : V) (P : R -> Prop)
+    (h : P (XgStoppedTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAwait xgRegisters s phase)) => h
+
+# After the matching completion, require the controller before namespace,
+# then geometry before negotiation, then the allocation before creation.
+# Delete SQ before CQ, request shutdown only after both have retired.
+def XgAdminOrderTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naQueues : V -> (V -> R) -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgCtrl : V -> V -> (V -> R) -> R)
+    (xgNamespace : V -> V -> (V -> R) -> R)
+    (xgShutdown : V -> (V -> R) -> R)
+    (tosubmit : V -> V -> V -> R)
+    (s phase : V) : R :=
+  let fail := ret (lit 0x0);
+  let submit := tosubmit s phase phase;
+  let guard := fun (valid : V) => eq valid (lit 0x1) submit fail;
+  let ctrl := read64 s (lit 0x38) (fun (a : V) => read64 s (lit 0x110)
+    (fun (version : V) => xgCtrl (plus a (lit 0x4000)) version guard));
+  let ns := read64 s (lit 0x38) (fun (a : V) => read64 s (lit 0x110)
+    (fun (version : V) => xgNamespace (plus a (lit 0x5000)) version guard));
+  let allocate := read64 s (lit 0x1c8) (fun (result : V) => naQueues result guard);
+  let admit := write64 s (lit 0x100) (lit 0x7) (ret (lit 0x2));
+  let stage := fun (p : W64) => eq phase (lit p);
+  let deleted := stage 0x9 (tosubmit s phase (lit 0x7)) (stage 0xa (xgShutdown s ret) fail);
+  stage 0x1 submit (stage 0x2 ctrl (stage 0x3 ns
+    (stage 0x4 allocate (stage 0x5 submit (stage 0x6 admit deleted)))))
+
+def XgAdminOrder : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naQueues : V -> (V -> R) -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgCtrl : V -> V -> (V -> R) -> R)
+    (xgNamespace : V -> V -> (V -> R) -> R)
+    (xgShutdown : V -> (V -> R) -> R)
+    (tosubmit : V -> V -> V -> R)
+    (s phase : V) (P : R -> Prop),
+    P (XgAdminOrderTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      naQueues xgAdmin xgBegin xgCtrl xgNamespace xgShutdown tosubmit s phase) ->
+    P (Plan_xgNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      naQueues xgAdmin xgBegin xgCtrl xgNamespace xgShutdown tosubmit s phase)
+
+theorem xgAdminOrder : XgAdminOrder :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naQueues : V -> (V -> R) -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgCtrl : V -> V -> (V -> R) -> R)
+    (xgNamespace : V -> V -> (V -> R) -> R)
+    (xgShutdown : V -> (V -> R) -> R)
+    (tosubmit : V -> V -> V -> R)
+    (s phase : V) (P : R -> Prop)
+    (h : P (XgAdminOrderTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      naQueues xgAdmin xgBegin xgCtrl xgNamespace xgShutdown tosubmit s phase)) => h
+
+# No length receipt for pending or failed work, or for admin commands.
+def XgCompletedReadTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgNext : V -> V -> (V -> R) -> R)
+    (xgPoll : V -> V -> (V -> R) -> R)
+    (topoll : V -> V -> V -> R)
+    (s phase line : V) : R :=
+  let publish := fun (len : V) => write64 s (lit 0x138) len
+    (write64 s (lit 0x100) (lit 0x7) (ret (lit 0x3)));
+  let read := read64 s (lit 0x130) publish;
+  let finished := eq phase (lit 0x8) read (xgNext s phase ret);
+  let decide := fun (rc : V) => eq rc (lit 0x2) (xgAwait s ret)
+    (eq rc (lit 0x1) finished (ret (lit 0x0)));
+  xgPoll s line decide
+
+def XgCompletedRead : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgNext : V -> V -> (V -> R) -> R)
+    (xgPoll : V -> V -> (V -> R) -> R)
+    (topoll : V -> V -> V -> R)
+    (s phase line : V) (P : R -> Prop),
+    P (XgCompletedReadTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAwait xgNext xgPoll topoll s phase line) ->
+    P (Plan_xgStep_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAwait xgNext xgPoll topoll s phase line)
+
+theorem xgCompletedRead : XgCompletedRead :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAwait : V -> (V -> R) -> R)
+    (xgNext : V -> V -> (V -> R) -> R)
+    (xgPoll : V -> V -> (V -> R) -> R)
+    (topoll : V -> V -> V -> R)
+    (s phase line : V) (P : R -> Prop)
+    (h : P (XgCompletedReadTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAwait xgNext xgPoll topoll s phase line)) => h
+
+# Only phase 7 accepts a request. Every pending state takes exactly
+# one advance, not a second READ, a new budget, or an early close.
+def XgSerialTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) : R :=
+  let fail := ret (lit 0x0);
+  let next := tolive s phase op arg n;
+  let stop := xgStop s phase ret;
+  let step := lt (lit 0xa) phase stop next;
+  let none := fun (k : R) => eq arg (lit 0x0) (eq n (lit 0x0) k fail) fail;
+  eq phase (lit 0x7)
+    (eq op (lit 0x2) next (eq op (lit 0x3) (none next) fail))
+    (eq op (lit 0x1) (none step) fail)
+
+def XgSerial : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) (P : R -> Prop),
+    P (XgSerialTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAdmin xgBegin xgRead xgRegisters xgStep xgStop tolive s phase op arg n) ->
+    P (Plan_xgRun V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAdmin xgBegin xgRead xgRegisters xgStep xgStop tolive s phase op arg n)
+
+theorem xgSerial : XgSerial :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) (P : R -> Prop)
+    (h : P (XgSerialTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAdmin xgBegin xgRead xgRegisters xgStep xgStop tolive s phase op arg n)) => h
+
+# No issue until live CC, queue readbacks and healthy CSTS. A read or
+# delete starts a new wait only on successful submission.
+def XgLiveOnlyTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) : R :=
+  let fail := ret (lit 0x0);
+  let accepted := fun (p : W64) (v : V) => eq v (lit 0x1) (xgBegin s (lit p) ret) fail;
+  let read := xgRead s arg n (accepted 0x8);
+  let close := xgAdmin s (lit 0x6) (accepted 0x9);
+  let issue := read64 s (lit 0x60) (fun (b : V) => read32 b (lit 0x1c)
+    (fun (status : V) => eq status (lit 0x1) (eq op (lit 0x2) read close) fail));
+  xgRegisters s (lit 0x460001) (fun (ok : V) => eq ok (lit 0x1)
+    (eq op (lit 0x1) (xgStep s phase ret) issue) fail)
+
+def XgLiveOnly : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) (P : R -> Prop),
+    P (XgLiveOnlyTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAdmin xgBegin xgRead xgRegisters xgStep xgStop tolive s phase op arg n) ->
+    P (Plan_xgRun_live V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAdmin xgBegin xgRead xgRegisters xgStep xgStop tolive s phase op arg n)
+
+theorem xgLiveOnly : XgLiveOnly :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgAdmin : V -> V -> (V -> R) -> R)
+    (xgBegin : V -> V -> (V -> R) -> R)
+    (xgRead : V -> V -> V -> (V -> R) -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (xgStep : V -> V -> (V -> R) -> R)
+    (xgStop : V -> V -> (V -> R) -> R)
+    (tolive : V -> V -> V -> V -> V -> R)
+    (s phase op arg n : V) (P : R -> Prop)
+    (h : P (XgLiveOnlyTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgAdmin xgBegin xgRead xgRegisters xgStep xgStop tolive s phase op arg n)) => h
+
+# A terminal state performs no further accesses beyond the phase. All
+# other paths revoke the old length, require the full grant and, after
+# open, compare to the original lease. Any failed gate poisons the owner.
+def XgOwnerTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s epoch rights op arg n : V) : R :=
+  let zero := lit 0x0;
+  let no := ret zero;
+  let poison := write64 s (lit 0x100) (lit 0xff) no;
+  let pass := fun (k : R) (v : V) => eq v (lit 0x1) k poison;
+  let fresh := eq op zero (eq n zero (xgOpen s arg (toresult s)) poison) poison;
+  let route := fun (p : V) =>
+    let same := xgSame s (pass (xgRun s p op arg n (toresult s)));
+    let grant := xgGrant s epoch rights (pass (eq p zero fresh same));
+    lt (lit 0xc) p no (write64 s (lit 0x138) zero grant);
+  let state := read64 s (lit 0x100) route;
+  let aligned := eq (band s (lit 0xfff)) zero state no;
+  lt s (lit 0x1000) no (lt (lit 0x7ffffffff000) s no aligned)
+
+def XgOwner : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s epoch rights op arg n : V) (P : R -> Prop),
+    P (XgOwnerTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgGrant xgOpen xgRun xgSame toresult s epoch rights op arg n) ->
+    P (Plan_xgDrive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgGrant xgOpen xgRun xgSame toresult s epoch rights op arg n)
+
+theorem xgOwner : XgOwner :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s epoch rights op arg n : V) (P : R -> Prop)
+    (h : P (XgOwnerTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgGrant xgOpen xgRun xgSame toresult s epoch rights op arg n)) => h
+
+# Every downstream transport error latches the same terminal state.
+def XgQuarantineTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s v : V) : R :=
+  let stop := write64 s (lit 0x100) (lit 0xff) (ret (lit 0x0));
+  eq v (lit 0x0) stop (ret v)
+
+def XgQuarantine : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s v : V) (P : R -> Prop),
+    P (XgQuarantineTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgGrant xgOpen xgRun xgSame toresult s v) ->
+    P (Plan_xgDrive_result V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgGrant xgOpen xgRun xgSame toresult s v)
+
+theorem xgQuarantine : XgQuarantine :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgGrant : V -> V -> V -> (V -> R) -> R)
+    (xgOpen : V -> V -> (V -> R) -> R)
+    (xgRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSame : V -> (V -> R) -> R)
+    (toresult : V -> V -> R)
+    (s v : V) (P : R -> Prop)
+    (h : P (XgQuarantineTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgGrant xgOpen xgRun xgSame toresult s v)) => h

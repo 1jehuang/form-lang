@@ -141,10 +141,10 @@ writes. The ROM start bit must be clear before launch, not afterward.
 
 ## What is checked
 
-The [normal build](../scripts/xps/platform_io.py) checks 229 flows, 215 cuts
-and 222 laws in 67 units and verifies the linked instructions. Both guest
+The [normal build](../scripts/xps/platform_io.py) checks 289 flows, 254 cuts
+and 306 laws in 75 units and verifies the linked instructions. Both guest
 callers require the exact checked code again in their final ELF. The tests
-challenge 67 repinned flows, 257 paired source/plan changes and 27
+challenge 75 repinned flows, 358 paired source/plan changes and 35
 linked-byte changes. The expected named check must fail, not just a hash.
 
 The [power tests](../scripts/xps/WlanWake.inc) exercise the last allowed

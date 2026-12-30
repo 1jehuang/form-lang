@@ -1,0 +1,480 @@
+import DualRootPlan
+system implements XpsIo
+# Intel VT-d rev 4.1, sections 3.10, 9.2, 9.4-6, 9.8, 11.4.5.
+# Only dualRoot and dualRootCheck are public. One owner, both BME off,
+# no other authority. Private RAM only. See DualRoot.md for the joint
+# grant, stable backing, release and quarantine contract. Never patch,
+# merge with or switch a live root. No PCI or unit access.
+
+# d is a private 4 KiB allocator page. Check the original cold snapshots,
+# exact RIDs, and all fourteen lengths before using any indirect pointer.
+proc dualRootHeader d epoch
+local v
+if d < 4096 goto bad
+if 0x7ffffffff000 < d goto bad
+v = d & 4095
+if v != 0 goto bad
+if epoch == 0 goto bad
+v = load64 d
+if v != epoch goto bad
+v = load64 d 8
+if v != 255 goto bad
+v = load64 d 16
+if v != 0xa3 goto bad
+v = load64 d 24
+if v != 0x100 goto bad
+v = load64 d 32
+if v != 0x402 goto bad
+v = load64 d 40
+if v != 0x402 goto bad
+v = load64 d 48
+if v != 0 goto bad
+v = load64 d 56
+if v != 0 goto bad
+# cut sizes d
+sizes:
+v = load64 d 0x80
+if v != d goto bad
+v = load64 d 0x90
+if v != 4096 goto bad
+v = load64 d 0xa8
+if v != 4096 goto bad
+v = load64 d 0xc0
+if v != 0x9000 goto bad
+v = load64 d 0xd8
+if v != 0x8000 goto bad
+v = load64 d 0xf0
+if v != 0x300000 goto bad
+v = load64 d 0x108
+if v != 0x7000 goto bad
+v = load64 d 0x120
+if v != 4096 goto bad
+# cut rest d
+rest:
+v = load64 d 0x138
+if v != 0x4000 goto bad
+v = load64 d 0x150
+if v != 0x4000 goto bad
+v = load64 d 0x168
+if v != 4096 goto bad
+v = load64 d 0x180
+if v != 0x2000 goto bad
+v = load64 d 0x198
+if v != 0x2000 goto bad
+v = load64 d 0x1b0
+if v < 64 goto bad
+if 65536 < v goto bad
+v = load64 d 0x1c8
+if v < 88 goto bad
+if 0x800000 < v goto bad
+return 1
+bad:
+return 0
+end
+
+# All bases are page-aligned. Header bounded n to 1..8 MiB in bytes.
+# Check each starting address before adding n, so ends cannot wrap.
+proc dualRootSpan p limit
+local a pa n v
+a = load64 p
+if a < 4096 goto bad
+if 0x7ffffffff000 < a goto bad
+pa = load64 p 8
+if pa < 0x100000 goto bad
+if limit <= pa goto bad
+v = a | pa
+v = v & 4095
+if v != 0 goto bad
+n = load64 p 16
+v = a + n
+if 0x800000000000 < v goto bad
+v = pa + n
+if limit < v goto bad
+return 1
+bad:
+return 0
+end
+
+# All earlier records have been bounded. Check both address spaces
+# independently, even for read-only snapshots and inactive apertures.
+proc dualRootApart q p
+local a b n m v
+# cut pair q p
+pair:
+if q == p goto done
+n = load64 p 16
+m = load64 q 16
+a = load64 p
+b = load64 q
+v = call scDmaApart a n b m
+if v != 1 goto bad
+a = load64 p 8
+b = load64 q 8
+v = call scDmaApart a n b m
+if v != 1 goto bad
+q = q + 24
+goto pair
+done:
+return 1
+bad:
+return 0
+end
+
+# Walk [0x80,0x1d0) in triples. Only the two BARs and the DRHD are
+# apertures. RAM including IQ, completion, u and c stays below 2 GiB.
+proc dualRootSpace d
+local off p first limit v
+first = d + 0x80
+off = 0x80
+# cut extent d first off
+extent:
+p = d + off
+limit = 0x80000000
+if off < 0x128 goto check
+if 0x158 < off goto check
+limit = 0x40000000000
+# cut check d first off p limit
+check:
+v = call dualRootSpan p limit
+if v != 1 goto bad
+v = call dualRootApart first p
+if v != 1 goto bad
+off = off + 24
+if off < 0x1d0 goto extent
+return 1
+bad:
+return 0
+end
+
+# Same authoritative DMAR, two independent endpoint selections. The
+# certified unit PA cannot be zero. Never turn this result into a VA.
+proc dualRootRoute d
+local p n base v
+p = load64 d 0x1a0
+n = load64 d 0x1b0
+base = load64 d 0x160
+v = call dmSelect p n 0xa3
+if v != base goto bad
+v = call dmSelect p n 0x100
+if v != base goto bad
+return 1
+bad:
+return 0
+end
+
+# Bind every SC extent to its existing grant or snapshot, including
+# the PA of the entire prefix, and require an exact BME-off command.
+proc dualRootSC d epoch
+local cfg base a s bar g out v want
+cfg = d + 0x400
+base = load64 d 0x130
+v = call scPci cfg 64 0xa3 base 0x4000
+if v != base goto bad
+v = load16 cfg 4
+if v != 0x402 goto bad
+a = load64 d 0xe0
+s = a + 0xd000
+v = load64 s 24
+want = load64 d 0x1b8
+if v != want goto bad
+v = load64 s 32
+want = load64 d 0x1c8
+if v != want goto bad
+bar = load64 d 0x128
+g = d + 0x200
+out = load64 d 0xb0
+v = load64 g 48
+want = load64 d 0xe8
+if v != want goto bad
+v = call scDomainGrant a epoch bar g out 0x9000
+want = load64 d 0xb8
+if v != want goto bad
+return 1
+bad:
+return 0
+end
+
+# The XG control page supplies the independent CPU and PCI snapshots.
+# xgDomainGrant also checks the first ten words and BME-off preflight.
+proc dualRootXG d epoch
+local s bar g out v want
+s = load64 d 0x110
+v = load16 s 196
+if v != 0x402 goto bad
+v = load64 s 120
+want = load64 d 0x118
+if v != want goto bad
+v = load64 s 56
+want = load64 d 0xf8
+if v != want goto bad
+v = load64 s 48
+want = load64 d 0x100
+if v != want goto bad
+v = load64 s 88
+want = load64 d 0x148
+if v != want goto bad
+bar = load64 d 0x140
+g = d + 0x300
+out = load64 d 0xc8
+v = call xgDomainGrant s epoch bar g out 0x8000
+want = load64 d 0xd0
+if v != want goto bad
+return 1
+bad:
+return 0
+end
+
+# After Header. No indirect reads until the complete VA/PA separation.
+proc dualRootAdmit d epoch
+local v
+v = call dualRootSpace d
+if v != 1 goto bad
+v = call dualRootRoute d
+if v != 1 goto bad
+v = call dualRootSC d epoch
+if v != 1 goto bad
+v = call dualRootXG d epoch
+if v != 1 goto bad
+v = load64 d 0xa0
+v = v | 0x400
+return v
+bad:
+return 0
+end
+
+# No held or previously released image, no reused epoch. The entire
+# private seal area starts empty, not a snapshot supplied by a consumer.
+proc dualRootFresh d epoch
+local v off ptr
+v = load64 d 0x40
+if epoch <= v goto bad
+v = load64 d 0x48
+if v != 0 goto bad
+v = load64 d 0x290
+if epoch <= v goto bad
+v = load64 d 0x298
+if v != 0 goto bad
+v = load64 d 0x390
+if epoch <= v goto bad
+v = load64 d 0x398
+if v != 0 goto bad
+v = load64 d 0x500
+if v != 0 goto bad
+v = load64 d 0x508
+if v != 0 goto bad
+v = load64 d 0x510
+if v != 0 goto bad
+off = 0x800
+# cut empty d off
+empty:
+ptr = d + off
+v = load64 ptr
+if v != 0 goto bad
+off = off + 8
+if off < 0xd40 goto empty
+return 1
+bad:
+return 0
+end
+
+# Both source roots are private uninstalled artifacts of ONE cold owner.
+# There is no handoff to the standalone policies. Neither RTADDR escapes.
+proc dualRootStage d epoch
+local a s bar g out v
+a = load64 d 0xe0
+bar = load64 d 0x128
+g = d + 0x200
+out = load64 d 0xb0
+v = call scDomain a epoch bar g out 0x9000
+if v == 0 goto bad
+s = load64 d 0x110
+bar = load64 d 0x140
+g = d + 0x300
+out = load64 d 0xc8
+v = call xgDomain s epoch bar g out 0x8000
+if v == 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Recheck every source word and the exact holds. Never accept a table
+# pointer as an address. The two independent checkers reject padding too.
+proc dualRootSources d epoch
+local a s bar g out v want
+a = load64 d 0xe0
+bar = load64 d 0x128
+g = d + 0x200
+out = load64 d 0xb0
+v = call scDomainCheck a epoch bar g out 0x9000
+want = load64 d 0xb8
+want = want | 0x400
+if v != want goto bad
+s = load64 d 0x110
+bar = load64 d 0x140
+g = d + 0x300
+out = load64 d 0xc8
+v = call xgDomainCheck s epoch bar g out 0x8000
+want = load64 d 0xd0
+want = want | 0x400
+if v != want goto bad
+return 1
+bad:
+return 0
+end
+
+# The only new hardware image is a THIRD fresh page. Keep both sources
+# intact. Contexts through leaves remain unshared. Bus 0 upper half and
+# bus 1 lower half only. No copy of a device-supplied entry or pointer.
+proc dualRootBuild d
+local out off ptr v
+out = load64 d 0x98
+off = 0
+# cut wipe d out off
+wipe:
+ptr = out + off
+store64 ptr 0
+off = off + 8
+if off < 4096 goto wipe
+# cut link d out
+link:
+v = load64 d 0xb8
+v = v + 0x1001
+store64 out v 8
+v = load64 d 0xd0
+v = v + 0x1001
+store64 out v 16
+return 1
+end
+
+# Independently check all 512 qwords against the two already checked
+# source root slots, including all absent halves and reserved bits.
+proc dualRootRead d
+local out off ptr sc xg want v
+out = load64 d 0x98
+ptr = load64 d 0xb0
+sc = load64 ptr 8
+ptr = load64 d 0xc8
+xg = load64 ptr 16
+off = 0
+# cut scan out sc xg off
+scan:
+want = 0
+if off == 8 goto upper
+if off != 16 goto compare
+want = xg
+goto compare
+upper:
+want = sc
+# cut compare out sc xg off want
+compare:
+ptr = out + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 4096 goto scan
+return 1
+bad:
+return 0
+end
+
+# Private shadow of the consumed header, grants, PCI snapshots and XG
+# preflight fields. Never write the external release certificate here.
+proc dualRootCopy dst src n
+local off ptr v
+off = 0
+# cut copy dst src n off
+copy:
+ptr = src + off
+v = load64 ptr
+ptr = dst + off
+store64 ptr v
+off = off + 8
+if off < n goto copy
+return 1
+end
+
+proc dualRootSame dst src n
+local off ptr v want
+off = 0
+# cut match dst src n off
+match:
+ptr = src + off
+v = load64 ptr
+ptr = dst + off
+want = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < n goto match
+return 1
+bad:
+return 0
+end
+
+# Public build-once path. Even a successful result grants no permission
+# to publish, activate or release memory. Quarantine on every failure.
+proc dualRoot d epoch
+local v rt dst s
+v = call dualRootHeader d epoch
+if v != 1 goto bad
+v = call dualRootFresh d epoch
+if v != 1 goto bad
+rt = call dualRootAdmit d epoch
+if rt == 0 goto bad
+v = call dualRootStage d epoch
+if v != 1 goto bad
+v = call dualRootSources d epoch
+if v != 1 goto bad
+call dualRootBuild d
+v = call dualRootRead d
+if v != 1 goto bad
+# cut hold d epoch rt
+hold:
+store64 d epoch 0x40
+store64 d rt 0x48
+dst = d + 0x800
+call dualRootCopy dst d 0x440
+dst = d + 0xc40
+s = load64 d 0x110
+call dualRootCopy dst s 0x100
+return rt
+bad:
+return 0
+end
+
+# Public read-only reattestation. Require external release of all 18
+# pages, the exact same sealed reservation, both BME-off snapshots and
+# complete readback. No mutation of release evidence, state or images.
+proc dualRootCheck d epoch
+local v rt dst s
+v = call dualRootHeader d epoch
+if v != 1 goto bad
+dst = d + 0x800
+v = call dualRootSame dst d 0x440
+if v != 1 goto bad
+v = load64 d 0x40
+if v != epoch goto bad
+rt = load64 d 0x48
+if rt == 0 goto bad
+v = load64 d 0x500
+if v != epoch goto bad
+v = load64 d 0x508
+if v != rt goto bad
+v = load64 d 0x510
+if v != 0x12000 goto bad
+# cut verify d epoch rt
+verify:
+v = call dualRootAdmit d epoch
+if v != rt goto bad
+dst = d + 0xc40
+s = load64 d 0x110
+v = call dualRootSame dst s 0x100
+if v != 1 goto bad
+v = call dualRootSources d epoch
+if v != 1 goto bad
+v = call dualRootRead d
+if v != 1 goto bad
+return rt
+bad:
+return 0
+end

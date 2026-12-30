@@ -1,0 +1,404 @@
+import XpsWords
+
+def Plan_xgPci (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s base command : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let cfg := plus s (lit 0xc0);
+  let cmd := read16 cfg (lit 0x4) (fun (x : V) =>
+    eq (band x (lit 0x407)) command (ret (lit 0x1)) no);
+  let bar := read64 cfg (lit 0x10) (fun (x : V) => eq (bxor x (lit 0x4)) base cmd no);
+  let sub := read32 cfg (lit 0x2c) (fun (x : V) => eq x (lit 0x17f1e0f) bar no);
+  let typ := read8 cfg (lit 0xe) (fun (x : V) => eq (band x (lit 0x7f)) z sub no);
+  let rev := read32 cfg (lit 0x8) (fun (x : V) => eq x (lit 0x1080201) typ no);
+  let id := read32 cfg z (fun (x : V) => eq x (lit 0x311e0f) rev no);
+  let align := eq (band base (lit 0x3fff)) z id no;
+  let room := lt base (lit 0x100000) no (lt (lit 0xfffffffffc000) base no align);
+  let field := fun (off val : W64) (k : R) =>
+    read64 s (lit off) (fun (x : V) => eq x (lit val) k no);
+  field 0x0 0x100 (field 0x50 0x30 (field 0x68 0x4000 (field 0x70 0x4000
+    (field 0xb8 0x40 room))))
+
+def Plan_xgLeaves (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s pa : V) : R :=
+  let check := fun (off : W64) (entry : V) (k : R) =>
+    read64 s (lit off) (fun (raw : V) => eq raw entry k (ret (lit 0x0)));
+  let leaf := fun (off d : W64) => check off (plus pa (lit d));
+  check 0x80 (bor pa (lit 0x1)) (leaf 0x88 0x1002 (leaf 0x90 0x2001
+    (leaf 0x98 0x3002 (leaf 0xa0 0x4002 (leaf 0xa8 0x5002
+    (leaf 0xb0 0x6002 (ret (lit 0x1))))))))
+
+def Plan_xgRam (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaves : V -> V -> (V -> R) -> R)
+    (toapart : V -> V -> V -> V -> V -> R)
+    (s base pa : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let span := fun (p : V) (top : W64) (k : R) => lt p (lit 0x100000) no (lt (lit top) p no k);
+  read64 s (lit 0x28) (fun (sl : V) => span sl 0x7fffc000
+    (read64 s (lit 0x78) (fun (cpu : V) => span cpu 0x7ffff000 (span pa 0x7fff9000
+      (eq (band (bor (bor sl cpu) pa) (lit 0xfff)) z (toapart s base pa sl cpu) no)))))
+
+def Plan_xgRam_apart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaves : V -> V -> (V -> R) -> R)
+    (toapart : V -> V -> V -> V -> V -> R)
+    (s base pa sl cpu : V) : R :=
+  let apart := fun (x : V) (n : W64) (y : V) (m : W64) (k : R) =>
+    scDmaApart x (lit n) y (lit m) (fun (ok : V) => eq ok (lit 0x1) k (ret (lit 0x0)));
+  let aperture := apart base 0x4000 cpu 0x1000 (apart base 0x4000 sl 0x4000
+    (apart base 0x4000 pa 0x7000 (xgLeaves s pa ret)));
+  apart cpu 0x1000 sl 0x4000 (apart cpu 0x1000 pa 0x7000 (apart sl 0x4000 pa 0x7000 aperture))
+
+def Plan_xgCheck (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgPci : V -> V -> V -> (V -> R) -> R)
+    (xgRam : V -> V -> V -> (V -> R) -> R)
+    (towindows : V -> V -> R)
+    (s epoch command : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let iova := read64 s (lit 0x48) (fun (p : V) =>
+    lt p (lit 0x200000) no (lt (lit 0x3fe00000) p no
+      (eq (band p (lit 0x1fffff)) z (towindows s command) no)));
+  let field := fun (off : W64) (value : V) (k : R) =>
+    read64 s (lit off) (fun (v : V) => eq v value k no);
+  let domain := field 0x8 epoch (field 0x10 (lit 0x71)
+    (field 0x18 (lit 0xe9de008cee690402) (field 0x20 (lit 0x12c89804f0efda)
+      (field 0x40 (lit 0x7000) iova))));
+  lt s (lit 0x1000) no (lt (lit 0x7ffffffff000) s no
+    (eq (band s (lit 0xfff)) z (eq epoch z no domain) no))
+
+def Plan_xgCheck_windows (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgPci : V -> V -> V -> (V -> R) -> R)
+    (xgRam : V -> V -> V -> (V -> R) -> R)
+    (towindows : V -> V -> R)
+    (s command : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let phys := read64 s (lit 0x58) (fun (base : V) =>
+    xgPci s base command (fun (ok : V) => eq ok (lit 0x1)
+      (read64 s (lit 0x30) (fun (pa : V) => xgRam s base pa ret)) no));
+  let apart := fun (x : V) (n : W64) (y : V) (m : W64) (k : R) =>
+    scDmaApart x (lit n) y (lit m) (fun (ok : V) => eq ok (lit 0x1) k no);
+  let span := fun (p : V) (top : W64) (k : R) => lt p (lit 0x1000) no (lt (lit top) p no k);
+  read64 s (lit 0x38) (fun (a : V) => span a 0x7fffffff9000
+    (read64 s (lit 0x60) (fun (bar : V) => span bar 0x7fffffffc000
+      (eq (band (bor a bar) (lit 0xfff)) z
+        (apart s 0x1000 a 0x7000 (apart s 0x1000 bar 0x4000 (apart a 0x7000 bar 0x4000 phys))) no))))
+
+def Plan_xgPreflight (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch : V) : R :=
+  xgCheck s epoch (lit 0x402) ret
+
+def Plan_xgGrant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch rights : V) : R :=
+  eq rights (lit 0xff) (xgCheck s epoch (lit 0x406) ret) (ret (lit 0x0))
+
+# Complete route and configuration trace. In this and subsequent trace
+# laws the predicate is arbitrary, including one distinguishing reads,
+# offsets, widths, values and order. Each refusal has zero result.
+def XgExactRouteTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s base command : V) : R :=
+  let fail := ret (lit 0x0);
+  let c := plus s (lit 0xc0);
+  let check := fun (op : V -> V -> (V -> R) -> R) (ptr : V) (off value : W64) (k : R) =>
+    op ptr (lit off) (fun (v : V) => eq v (lit value) k fail);
+  let fields := check read64 s;
+  let word := check read32 c;
+  let access := read64 c (lit 0x10) (fun (bar : V) => eq (bxor bar (lit 0x4)) base
+    (read16 c (lit 0x4) (fun (cmd : V) => eq (band cmd (lit 0x407)) command
+      (ret (lit 0x1)) fail)) fail);
+  let pci := word 0x0 0x311e0f (word 0x8 0x1080201 (read8 c (lit 0xe) (fun (kind : V) =>
+    eq (band kind (lit 0x7f)) (lit 0x0) (word 0x2c 0x17f1e0f access) fail)));
+  fields 0x0 0x100 (fields 0x50 0x30 (fields 0x68 0x4000 (fields 0x70 0x4000
+    (fields 0xb8 0x40 (lt base (lit 0x100000) fail (lt (lit 0xfffffffffc000) base fail
+      (eq (band base (lit 0x3fff)) (lit 0x0) pci fail)))))))
+
+def XgExactRoute : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s base command : V) (P : R -> Prop),
+    P (XgExactRouteTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s base command) ->
+    P (Plan_xgPci V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s base command)
+
+theorem xgExactRoute : XgExactRoute :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s base command : V) (P : R -> Prop)
+    (h : P (XgExactRouteTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s base command)) => h
+
+# Sequential entry readbacks for ASQ, ACQ, IOSQ, IOCQ, both Identifies
+# and READ. No acceptance of a widened permission or a skipped page.
+def XgDirectionsTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s pa : V) : R :=
+  let need := fun (index : W64) (expected : V) (k : R) =>
+    read64 s (lit index) (fun (x : V) => eq x expected k (ret (lit 0x0)));
+  let result := ret (lit 0x1);
+  let data := need 0xb0 (plus pa (lit 0x6002)) result;
+  let ids := need 0xa0 (plus pa (lit 0x4002)) (need 0xa8 (plus pa (lit 0x5002)) data);
+  let io := need 0x90 (plus pa (lit 0x2001)) (need 0x98 (plus pa (lit 0x3002)) ids);
+  need 0x80 (bor pa (lit 0x1)) (need 0x88 (plus pa (lit 0x1002)) io)
+
+def XgDirections : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s pa : V) (P : R -> Prop),
+    P (XgDirectionsTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s pa) ->
+    P (Plan_xgLeaves V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s pa)
+
+theorem xgDirections : XgDirections :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s pa : V) (P : R -> Prop)
+    (h : P (XgDirectionsTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s pa)) => h
+
+# Check every pair of the four physical spans before examining leaves.
+def XgNoPhysicalAliasTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaves : V -> V -> (V -> R) -> R)
+    (toapart : V -> V -> V -> V -> V -> R)
+    (s base pa sl cpu : V) : R :=
+  let require := fun (k : R) (v : V) => eq v (lit 0x1) k (ret (lit 0x0));
+  let page := lit 0x1000;
+  let four := lit 0x4000;
+  let seven := lit 0x7000;
+  let mmio := scDmaApart base four;
+  let ram := scDmaApart cpu page;
+  let checks := mmio cpu page (require (mmio sl four (require (mmio pa seven
+    (require (xgLeaves s pa ret))))));
+  ram sl four (require (ram pa seven (require (scDmaApart sl four pa seven (require checks)))))
+
+def XgNoPhysicalAlias : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaves : V -> V -> (V -> R) -> R)
+    (toapart : V -> V -> V -> V -> V -> R)
+    (s base pa sl cpu : V) (P : R -> Prop),
+    P (XgNoPhysicalAliasTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDmaApart xgLeaves toapart s base pa sl cpu) ->
+    P (Plan_xgRam_apart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDmaApart xgLeaves toapart s base pa sl cpu)
+
+theorem xgNoPhysicalAlias : XgNoPhysicalAlias :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaves : V -> V -> (V -> R) -> R)
+    (toapart : V -> V -> V -> V -> V -> R)
+    (s base pa sl cpu : V) (P : R -> Prop)
+    (h : P (XgNoPhysicalAliasTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDmaApart xgLeaves toapart s base pa sl cpu)) => h
+
+# No CPU window access until the requester epoch, exact dmar2 profile,
+# seven-page reservation and one 2 MiB-aligned IOVA region are checked.
+def XgTranslationTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgPci : V -> V -> V -> (V -> R) -> R)
+    (xgRam : V -> V -> V -> (V -> R) -> R)
+    (towindows : V -> V -> R)
+    (s epoch command : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret zero;
+  let require := fun (off value : W64) (k : R) =>
+    read64 s (lit off) (fun (v : V) => eq v (lit value) k fail);
+  let address := fun (v : V) => lt v (lit 0x200000) fail (lt (lit 0x3fe00000) v fail
+    (eq (band v (lit 0x1fffff)) zero (towindows s command) fail));
+  let unit := require 0x10 0x71 (require 0x18 0xe9de008cee690402
+    (require 0x20 0x12c89804f0efda (require 0x40 0x7000 (read64 s (lit 0x48) address))));
+  let owner := eq epoch zero fail (read64 s (lit 0x8) (fun (n : V) => eq n epoch unit fail));
+  lt s (lit 0x1000) fail (lt (lit 0x7ffffffff000) s fail (eq (band s (lit 0xfff)) zero owner fail))
+
+def XgTranslation : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgPci : V -> V -> V -> (V -> R) -> R)
+    (xgRam : V -> V -> V -> (V -> R) -> R)
+    (towindows : V -> V -> R)
+    (s epoch command : V) (P : R -> Prop),
+    P (XgTranslationTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDmaApart xgPci xgRam towindows s epoch command) ->
+    P (Plan_xgCheck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDmaApart xgPci xgRam towindows s epoch command)
+
+theorem xgTranslation : XgTranslation :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDmaApart : V -> V -> V -> V -> (V -> R) -> R)
+    (xgPci : V -> V -> V -> (V -> R) -> R)
+    (xgRam : V -> V -> V -> (V -> R) -> R)
+    (towindows : V -> V -> R)
+    (s epoch command : V) (P : R -> Prop)
+    (h : P (XgTranslationTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDmaApart xgPci xgRam towindows s epoch command)) => h
+
+# BME off for staging, no authority to drive hardware.
+def XgNoMasterTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch : V) : R :=
+  xgCheck s epoch (lit 0x402) (fun (v : V) => ret v)
+
+def XgNoMaster : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch : V) (P : R -> Prop),
+    P (XgNoMasterTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgCheck s epoch) ->
+    P (Plan_xgPreflight V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgCheck s epoch)
+
+theorem xgNoMaster : XgNoMaster :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch : V) (P : R -> Prop)
+    (h : P (XgNoMasterTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgCheck s epoch)) => h
+
+# Active admission requires all eight rights and the distinct BME-on check.
+def XgActiveOnlyTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch rights : V) : R :=
+  let active := xgCheck s epoch (lit 0x406) (fun (v : V) => ret v);
+  eq rights (lit 0xff) active (ret (lit 0x0))
+
+def XgActiveOnly : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch rights : V) (P : R -> Prop),
+    P (XgActiveOnlyTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgCheck s epoch rights) ->
+    P (Plan_xgGrant V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgCheck s epoch rights)
+
+theorem xgActiveOnly : XgActiveOnly :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgCheck : V -> V -> V -> (V -> R) -> R)
+    (s epoch rights : V) (P : R -> Prop)
+    (h : P (XgActiveOnlyTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgCheck s epoch rights)) => h

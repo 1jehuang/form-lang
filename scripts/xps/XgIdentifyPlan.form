@@ -1,0 +1,257 @@
+import XpsWords
+
+def Plan_xgStride (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cap vs : V) : R :=
+  let no := ret (lit 0x0);
+  let high := shr cap (lit 0x20);
+  let d := band high (lit 0xf);
+  let stride := lt (lit 0x8) d no (ret (shl (lit 0x4) d));
+  let pages := lt (band cap (lit 0xffff)) (lit 0x3f) no
+    (eq (band high (lit 0xf0020)) (lit 0x20) stride no);
+  lt (lit 0xffffffff) vs no (eq (shr vs (lit 0x8)) (lit 0x104) pages
+    (eq (shr vs (lit 0x10)) (lit 0x2) pages no))
+
+def Plan_xgCtrl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p vs : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let nn := read32 p (lit 0x204) (fun (n : V) =>
+    eq n z no (eq n (lit 0xffffffff) no (ret one)));
+  let sizes := read16 p (lit 0x200) (fun (v : V) => eq v (lit 0x4466) nn no);
+  let kind := read8 p (lit 0x6f) (fun (v : V) => lt one v no sizes);
+  let limit := read8 p (lit 0x4d) (fun (v : V) => lt (lit 0x13) v no kind);
+  let version := read32 p (lit 0x50) (fun (v : V) => eq v vs limit no);
+  let field := fun (off value : W64) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v (lit value) k no);
+  let fw := field 0x40 0x3130313730323231 version;
+  let blank := field 0x30 0x2020202020202020 (field 0x38 0x2020202020202020 fw);
+  let model := field 0x18 0x4445532030314758 (field 0x20 0x204149584f494b20
+    (field 0x28 0x2020424736393034 blank));
+  read32 p z (fun (v : V) => eq v (lit 0x1e0f1e0f) model no)
+
+def Plan_xgNamespace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p vs : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let fmt := fun (last raw : V) =>
+    let low := band raw (lit 0xf);
+    let high := shr (band raw (lit 0x60)) (lit 0x1);
+    let ext := lt (lit 0x3f) last no (eq (band raw (lit 0x90)) z
+      (toformat p last (bor low high)) no);
+    eq (shr vs (lit 0x10)) (lit 0x2) ext (lt (lit 0xf) last no (toformat p last raw));
+  let entry := read8 p (lit 0x19) (fun (last : V) => read8 p (lit 0x1a) (fmt last));
+  let clear := fun (off : W64) (k : R) => read8 p (lit off) (fun (v : V) => eq v z k no);
+  let attrs := read8 p (lit 0x18) (fun (v : V) =>
+    eq (band v (lit 0x1)) z (clear 0x1d (clear 0x1e entry)) no);
+  read64 p z (fun (count : V) => eq count (lit 0x1dcee52b0)
+    (read64 p (lit 0x8) (fun (n : V) => eq n count
+      (read64 p (lit 0x10) (fun (u : V) => lt count u no attrs)) no)) no)
+
+def Plan_xgNamespace_format (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p last fmt : V) : R :=
+  let no := ret (lit 0x0);
+  let row := plus p (shl fmt (lit 0x2));
+  lt last fmt no (read32 row (lit 0x80) (fun (x : V) =>
+    eq (band x (lit 0xfcffffff)) (lit 0x90000) (ret (lit 0x1)) no))
+
+# The selected stride comes from hardware only after the version, depth,
+# NVM command-set and page checks have all succeeded.
+def XgQueueProfileTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cap vs : V) : R :=
+  let reject := ret (lit 0x0);
+  let upper := shr cap (lit 0x20);
+  let number := band upper (lit 0xf);
+  let accept := ret (shl (lit 0x4) number);
+  let geometry := lt (band cap (lit 0xffff)) (lit 0x3f) reject
+    (eq (band upper (lit 0xf0020)) (lit 0x20) (lt (lit 0x8) number reject accept) reject);
+  let newer := eq (shr vs (lit 0x10)) (lit 0x2) geometry reject;
+  lt (lit 0xffffffff) vs reject (eq (shr vs (lit 0x8)) (lit 0x104) geometry newer)
+
+def XgQueueProfile : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cap vs : V) (P : R -> Prop),
+    P (XgQueueProfileTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      cap vs) ->
+    P (Plan_xgStride V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      cap vs)
+
+theorem xgQueueProfile : XgQueueProfile :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cap vs : V) (P : R -> Prop)
+    (h : P (XgQueueProfileTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      cap vs)) => h
+
+# Controller identity, version and mandatory queue capabilities. The
+# explicit expected ASCII fields are a qualification policy, not samples.
+def XgIdentityTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p vs : V) : R :=
+  let no := ret (lit 0x0);
+  let max := lit 0xffffffff;
+  let accept := ret (lit 0x1);
+  let expected := fun (op : V -> V -> (V -> R) -> R) (off : W64) (v : V) (k : R) =>
+    op p (lit off) (fun (x : V) => eq x v k no);
+  let atMost := fun (off val : W64) (k : R) => read8 p (lit off)
+    (fun (x : V) => lt (lit val) x no k);
+  let ns := read32 p (lit 0x204) (fun (x : V) => eq x (lit 0x0) no (eq x max no accept));
+  let q := expected read16 0x200 (lit 0x4466) ns;
+  let caps := expected read32 0x50 vs (atMost 0x4d 0x13 (atMost 0x6f 0x1 q));
+  let chunk := expected read64;
+  let fr := chunk 0x40 (lit 0x3130313730323231) caps;
+  let space := lit 0x2020202020202020;
+  expected read32 0x0 (lit 0x1e0f1e0f)
+    (chunk 0x18 (lit 0x4445532030314758) (chunk 0x20 (lit 0x204149584f494b20)
+      (chunk 0x28 (lit 0x2020424736393034) (chunk 0x30 space (chunk 0x38 space fr)))))
+
+def XgIdentity : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p vs : V) (P : R -> Prop),
+    P (XgIdentityTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      p vs) ->
+    P (Plan_xgCtrl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      p vs)
+
+theorem xgIdentity : XgIdentity :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p vs : V) (P : R -> Prop)
+    (h : P (XgIdentityTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      p vs)) => h
+
+# Exact namespace size, capacity and attribute checks before using either
+# encoding of the selected LBA format. No fallback to a different row.
+def XgGeometryTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p vs : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret zero;
+  let byte := fun (off : W64) => read8 p (lit off);
+  let select := byte 0x19 (fun (last : V) => byte 0x1a (fun (raw : V) =>
+    let decode := bor (band raw (lit 0xf)) (shr (band raw (lit 0x60)) (lit 0x1));
+    let classic := lt (lit 0xf) last fail (toformat p last raw);
+    eq (shr vs (lit 0x10)) (lit 0x2)
+      (lt (lit 0x3f) last fail (eq (band raw (lit 0x90)) zero (toformat p last decode) fail)) classic));
+  let dedicated := byte 0x1e (fun (nmic : V) => eq nmic zero select fail);
+  let plain := byte 0x1d (fun (dps : V) => eq dps zero dedicated fail);
+  let thick := byte 0x18 (fun (flags : V) => eq (band flags (lit 0x1)) zero plain fail);
+  let capacity := fun (n : V) => read64 p (lit 0x8) (fun (cap : V) => eq cap n
+    (read64 p (lit 0x10) (fun (used : V) => lt n used fail thick)) fail);
+  read64 p zero (fun (x : V) => eq x (lit 0x1dcee52b0) (capacity x) fail)
+
+def XgGeometry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p vs : V) (P : R -> Prop),
+    P (XgGeometryTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      toformat p vs) ->
+    P (Plan_xgNamespace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      toformat p vs)
+
+theorem xgGeometry : XgGeometry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p vs : V) (P : R -> Prop)
+    (h : P (XgGeometryTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      toformat p vs)) => h
+
+# Only a bounded selected LBAF with zero metadata and LBADS=9 passes.
+def XgFormatTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p last fmt : V) : R :=
+  let zero := ret (lit 0x0);
+  let valid := fun (entry : V) => eq (band entry (lit 0xfcffffff)) (lit 0x90000)
+    (ret (lit 0x1)) zero;
+  lt last fmt zero (read32 (plus p (shl fmt (lit 0x2))) (lit 0x80) valid)
+
+def XgFormat : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p last fmt : V) (P : R -> Prop),
+    P (XgFormatTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      toformat p last fmt) ->
+    P (Plan_xgNamespace_format V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      toformat p last fmt)
+
+theorem xgFormat : XgFormat :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toformat : V -> V -> V -> R)
+    (p last fmt : V) (P : R -> Prop)
+    (h : P (XgFormatTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      toformat p last fmt)) => h

@@ -21,6 +21,14 @@ including storage, quiescent and handed off. Never install a per-device root
 while another requester needs that unit. No ownership transfer is attempted
 by the guest checks.
 
+The [XG10](XPS-XG10.md) has its own [storage-only domain](../scripts/xps/XgDomain.md).
+When both XG10 and SC need translation, [DualRoot](../scripts/xps/DualRoot.md)
+builds a **separate joint image** with two distinct domains. The checked
+[DualUnit](../scripts/xps/DualUnit.md) transactions accept that joint image
+only. Do not install the two single-device roots in succession. The RAM
+vectors exercise status and completion paths without changing a device.
+Success is not a transfer of endpoint ownership or a DMA grant.
+
 ## Accepted inputs
 
 The reference is Intel *Virtualization Technology for Directed I/O*

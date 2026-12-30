@@ -1,0 +1,278 @@
+import DualUnitPlan
+system implements XpsIo
+# Joint SC + XG cold activation, Intel VT-d rev 4.1. The only public entry
+# is dualUnit, after dualRoot and independent table release. No standalone
+# installation rights. Both BME off throughout. See DualUnit.md.
+
+# Check independent arguments before touching any record. Never derive a
+# register VA or writable state pointer from the untrusted contents of d.
+proc dualUnitArgs d u m
+local v
+if d < 4096 goto bad
+if 0x7ffffffff000 < d goto bad
+if u < 4096 goto bad
+if 0x7fffffffe000 < u goto bad
+if m < 4096 goto bad
+if 0x7ffffffff000 < m goto bad
+v = d | u
+v = v | m
+v = v & 4095
+if v != 0 goto bad
+v = call scDmaApart d 4096 u 8192
+if v != 1 goto bad
+v = call scDmaApart d 4096 m 4096
+if v != 1 goto bad
+v = call scDmaApart u 8192 m 4096
+if v != 1 goto bad
+v = load64 d 0x188
+if v != u goto bad
+v = load64 d 0x158
+if v != m goto bad
+return 1
+bad:
+return 0
+end
+
+# Strict credits and time window, exact current commands for BOTH functions.
+# Bit 10 is joint-only. Require IQ publication starting at phase 1, and
+# fresh independent translation authority only after the wait, through TES.
+proc dualUnitTicket u c epoch serial now phase
+local v last expiry flags
+if 4095 < serial goto bad
+if serial < phase goto bad
+last = load64 u 144
+if now <= last goto bad
+expiry = load64 c 112
+if expiry <= now goto bad
+v = load64 c 120
+if v == 0 goto bad
+if 0xffffffff < v goto bad
+v = load64 c
+if v != epoch goto bad
+v = load64 c 128
+if v != phase goto bad
+v = load64 c 136
+if v != serial goto bad
+v = load64 c 144
+if v != now goto bad
+v = load64 c 160
+if v != 0x402 goto bad
+v = load64 c 168
+if v != 0x402 goto bad
+# cut rights u c phase serial last
+rights:
+flags = load64 c 152
+if phase == 0 goto fresh
+if phase < 8 goto published
+if flags != 0x7ff goto bad
+return 1
+published:
+if flags != 0x5ff goto bad
+return 1
+fresh:
+if flags != 0x4ff goto bad
+if serial != 0 goto bad
+if last != 0 goto bad
+v = load64 u 152
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Independent release witness for every byte of the three disjoint
+# reservations, including the two never-installed source root pages.
+proc dualUnitTables d c
+local v pa
+v = load64 c 104
+if v != 0x12000 goto bad
+pa = load64 d 0xa0
+v = load64 c 176
+if v != pa goto bad
+v = load64 c 184
+if v != 0x1000 goto bad
+pa = load64 d 0xb8
+v = load64 c 192
+if v != pa goto bad
+v = load64 c 200
+if v != 0x9000 goto bad
+pa = load64 d 0xd0
+v = load64 c 208
+if v != pa goto bad
+v = load64 c 216
+if v != 0x8000 goto bad
+return 1
+bad:
+return 0
+end
+
+# No stale publication at cold entry. Thereafter require the four exact
+# 256-bit slots and cleared coherent status DWORD to have been released.
+# Called only after validation of both contiguous queue pages.
+proc dualUnitPublish c phase
+local v qpa
+if phase == 0 goto empty
+qpa = load64 c 56
+v = load64 c 224
+if v != qpa goto bad
+v = load64 c 232
+if v != 128 goto bad
+qpa = qpa + 4096
+v = load64 c 240
+if v != qpa goto bad
+v = load64 c 248
+if v != 4 goto bad
+return 1
+empty:
+v = load64 c 224
+if v != 0 goto bad
+v = load64 c 232
+if v != 0 goto bad
+v = load64 c 240
+if v != 0 goto bad
+v = load64 c 248
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Bind the independent ticket to the sealed DMAR span and common DRHD.
+# Select each segment-zero requester from that same snapshot, not a BAR.
+proc dualUnitRoute d c
+local p len base v
+p = load64 c 72
+v = load64 d 0x1a0
+if v != p goto bad
+len = load64 c 80
+v = load64 d 0x1b0
+if v != len goto bad
+base = load64 c 32
+if base == 0 goto bad
+v = load64 d 0x160
+if v != base goto bad
+v = load64 c 88
+if v != 0xa3 goto bad
+v = load64 c 96
+if v != 0x100 goto bad
+v = call dmSelect p len 0xa3
+if v != base goto bad
+v = call dmSelect p len 0x100
+if v != base goto bad
+return 1
+bad:
+return 0
+end
+
+# Recheck the released image, both separate sources and all 14 spans
+# on every transition, including holds and the terminal observation.
+# Return only the value from dualRootCheck, never either private RTADDR.
+proc dualUnitGrant d u c m epoch
+local rt v want
+rt = call dualRootCheck d epoch
+if rt == 0 goto bad
+want = load64 d 0xa0
+want = want | 0x400
+if rt != want goto bad
+v = load64 c 40
+if v != rt goto bad
+v = load64 c 8
+if v != d goto bad
+v = load64 c 16
+if v != u goto bad
+v = load64 c 24
+if v != m goto bad
+want = load64 d 0x170
+v = load64 c 48
+if v != want goto bad
+want = load64 d 0x178
+v = load64 c 56
+if v != want goto bad
+v = load64 c 64
+if v != 0x2000 goto bad
+v = call dualUnitTables d c
+if v != 1 goto bad
+v = call dualUnitRoute d c
+if v != 1 goto bad
+return rt
+bad:
+return 0
+end
+
+# The shared checked register and descriptor primitives are grant-free.
+# No scUnit, scUnitRun or single-device ticket. Use the same joint rt for
+# readback and the only possible RTADDR write. No direct register access.
+proc dualUnitRun u c m phase rt
+local q qpa tag iqa last reply next v
+v = call scUnitProfile m phase
+if v != 1 goto bad
+q = load64 c 48
+qpa = load64 c 56
+tag = load64 c 120
+if phase == 0 goto sample
+v = call scUnitImage q qpa tag
+if v != 1 goto bad
+# cut sample u c m phase rt q qpa tag
+sample:
+iqa = qpa | 0x800
+v = call scUnitBack m phase iqa rt
+if v != 1 goto bad
+last = load64 u 152
+reply = call scUnitReply m q phase last tag
+if reply == 0 goto bad
+v = call scUnitHealth m
+if v != 1 goto bad
+next = call scUnitIssue m phase iqa rt reply
+if next == 0 goto bad
+if phase == 0 goto prepare
+v = reply & 0xe0
+store64 u v 152
+return next
+prepare:
+call scUnitBuild q qpa tag
+call scUnitSeal u c
+return 1
+bad:
+return 0
+end
+
+# Public. u and m are separately certified and pinned by the joint owner.
+# Fresh ticket at c = u+4096. First serial zero, increment even on holds.
+# 0 = stop, 1..9 = next phase, 10 = TES observed (NOT DMA permission).
+# Never re-enter after 0 or 10. Keep everything pinned on both outcomes.
+proc dualUnit d u m epoch serial now
+local c phase rt v next
+v = call dualUnitArgs d u m
+if v != 1 goto stale
+if epoch == 0 goto stale
+phase = load64 u 128
+if 9 < phase goto stale
+v = load64 u 136
+if v != serial goto stale
+if phase == 0 goto live
+v = load64 u
+if v != epoch goto stale
+# cut live d u m epoch serial now phase
+live:
+c = u + 4096
+v = call dualUnitTicket u c epoch serial now phase
+if v != 1 goto fault
+v = call scUnitMatch u c phase
+if v != 1 goto fault
+rt = call dualUnitGrant d u c m epoch
+if rt == 0 goto fault
+v = call dualUnitPublish c phase
+if v != 1 goto fault
+next = call dualUnitRun u c m phase rt
+if next == 0 goto fault
+v = serial + 1
+store64 u v 136
+store64 u now 144
+store64 u next 128
+return next
+fault:
+if phase == 0 goto stale
+store64 u 11 128
+stale:
+return 0
+end

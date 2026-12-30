@@ -1,0 +1,591 @@
+import XpsWords
+
+def Plan_xgBell (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s line bell cursor : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let off := shr bell (lit 0x20);
+  let ring := read64 s (lit 0x60) (fun (bar : V) =>
+    let ready := fun (k : R) => read32 bar (lit 0x1c) (fun (v : V) => eq v one k no);
+    ready (write32 (plus bar off) z cursor (ready (ret one))));
+  let exact := read64 s (lit 0x118) (fun (stride : V) =>
+    eq off (plus (mul stride line) (lit 0x1000)) ring no);
+  let within := lt off (lit 0x1000) no (lt (lit 0x1c00) off no
+    (eq (band off (lit 0x3)) z exact no));
+  lt (lit 0x3) line no (lt (lit 0x3f) cursor no
+    (eq (band bell (lit 0xffffffff)) cursor within no))
+
+def Plan_xgKick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndStart : V -> V -> (V -> R) -> R)
+    (xgBell : V -> V -> V -> V -> (V -> R) -> R)
+    (s q cid line : V) : R :=
+  let z := lit 0x0;
+  ndStart q cid (fun (bell : V) => eq bell z (ret z)
+    (read64 q (lit 0x18) (fun (tail : V) => xgBell s line bell tail ret)))
+
+def Plan_xgSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s q : V) : R :=
+  let bad := ret (lit 0x40);
+  let check := fun (off : W64) (k : R) => read64 s (lit off) (fun (v : V) => eq v (lit 0x0) k bad);
+  let slot := read64 q (lit 0x18) (fun (tail : V) => lt (lit 0x3f) tail bad
+    (read64 q (lit 0x20) (fun (v : V) => eq v tail (ret tail) bad)));
+  check 0x180 (check 0x1d0 slot)
+
+def Plan_xgAdmin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naBuild : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (tobuild : V -> V -> V -> V -> V -> V -> V -> R)
+    (s kind : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let q := plus s (lit 0x180);
+  let choose := fun (tail sq iova : V) =>
+    let post := tobuild s q sq tail kind;
+    let page := fun (off : W64) => plus iova (lit off);
+    let empty := post z z;
+    let noData := eq kind (lit 0x3) empty (eq kind (lit 0x6) empty (eq kind (lit 0x7) empty no));
+    let queues := eq kind (lit 0x4) (post z (page 0x3000))
+      (eq kind (lit 0x5) (post z (page 0x2000)) noData);
+    eq kind (lit 0x1) (post z (page 0x4000)) (eq kind (lit 0x2) (post (lit 0x1) (page 0x5000)) queues);
+  xgSlot s q (fun (tail : V) => lt (lit 0x3f) tail no
+    (read64 s (lit 0x38) (fun (sq : V) => read64 s (lit 0x48) (choose tail sq))))
+
+def Plan_xgAdmin_build (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naBuild : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (tobuild : V -> V -> V -> V -> V -> V -> V -> R)
+    (s q sq tail kind nsid dma : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let cid := plus tail one;
+  naBuild sq tail kind nsid dma cid (fun (v : V) => eq v one (xgKick s q cid z ret) (ret z))
+
+def Plan_xgRequest (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (r cid dma lba blocks : V) : R :=
+  let field := fun (off : W64) => write64 r (lit off);
+  let page := field 0x38 dma (field 0x40 (lit 0x1000) (ret (lit 0x1)));
+  let span := field 0x20 lba (field 0x28 blocks (field 0x30 (lit 0x200) page));
+  field 0x0 (lit 0x2) (field 0x8 cid (field 0x10 (lit 0x1) (field 0x18 (lit 0x1dcee52b0) span)))
+
+def Plan_xgVerify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p cid dma lba blocks : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let check := fun (off : W64) (want : V) (k : R) => read64 p (lit off)
+    (fun (v : V) => eq v want k (ret z));
+  let head := bor (shl cid (lit 0x10)) (lit 0x100000002);
+  let count := check 0x30 (sat blocks one) (check 0x38 z (ret one));
+  let fields := check 0x18 dma (check 0x20 z (check 0x28 lba count));
+  check 0x0 head (check 0x8 z (check 0x10 z fields))
+
+def Plan_xgRead (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s lba blocks : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let q := plus s (lit 0x1d0);
+  let slot := xgSlot s q (fun (tail : V) => lt (lit 0x3f) tail no
+    (read64 s (lit 0x38) (fun (a : V) => read64 s (lit 0x48) (fun (iova : V) =>
+      tosend s q (plus a (lit 0x2000)) tail (plus tail (lit 0x1)) (plus s (lit 0x220))
+        (plus iova (lit 0x6000)) lba blocks))));
+  eq blocks z no (lt (lit 0x8) blocks no (lt (sat (lit 0x1dcee52b0) blocks) lba no slot))
+
+def Plan_xgRead_send (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s q sq tail cid r dma lba blocks : V) : R :=
+  let one := lit 0x1;
+  let pass := fun (k : R) (v : V) => eq v one k (ret (lit 0x0));
+  let ring := xgKick s q cid (lit 0x2) ret;
+  let track := write64 s (lit 0x130) (shl blocks (lit 0x9)) ring;
+  let inspect := xgVerify (plus sq (shl tail (lit 0x6))) cid dma lba blocks (pass track);
+  let build := nioBuild sq (lit 0x40) tail r (pass inspect);
+  xgRequest r cid dma lba blocks (pass build)
+
+def Plan_xgPoll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndPoll : V -> V -> (V -> R) -> R)
+    (xgBell : V -> V -> V -> V -> (V -> R) -> R)
+    (toinspect : V -> V -> V -> V -> R)
+    (s line : V) : R :=
+  read64 s (lit 0x38) (fun (a : V) =>
+    let use := fun (q cq : W64) => toinspect s line (plus s (lit q)) (plus a (lit cq));
+    eq line (lit 0x1) (use 0x180 0x1000) (eq line (lit 0x3) (use 0x1d0 0x3000) (ret (lit 0x0))))
+
+def Plan_xgPoll_inspect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndPoll : V -> V -> (V -> R) -> R)
+    (xgBell : V -> V -> V -> V -> (V -> R) -> R)
+    (toinspect : V -> V -> V -> V -> R)
+    (s line q cq : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let busy := fun (k : R) => read64 q z (fun (v : V) => eq v one k no);
+  let pending := busy (ret (lit 0x2));
+  let clear := fun (off : W64) (k : R) => read64 q (lit off) (fun (v : V) => eq v z k no);
+  let poll := fun (e phase : V) => ndPoll q e (fun (bell : V) =>
+    let ack := read64 q (lit 0x20) (fun (cursor : V) => xgBell s line bell cursor ret);
+    let status := read16 e (lit 0xe) (fun (v : V) => eq v phase (clear 0x38 (clear 0x40 ack)) no);
+    eq bell z pending status);
+  busy (read64 q (lit 0x20) (fun (head : V) => lt (lit 0x3f) head no
+    (read64 q (lit 0x28) (fun (phase : V) => lt one phase no
+      (poll (plus cq (shl head (lit 0x4))) phase)))))
+
+# Only one dword at the exact admitted line and index. Both status
+# samples must be healthy, never infer success from the store alone.
+def XgDoorRangeTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s line bell cursor : V) : R :=
+  let fail := ret (lit 0x0);
+  let offset := shr bell (lit 0x20);
+  let publish := read64 s (lit 0x60) (fun (b : V) =>
+    let readStatus := read32 b (lit 0x1c);
+    let ok := readStatus (fun (after : V) => eq after (lit 0x1) (ret (lit 0x1)) fail);
+    let store := write32 (plus b offset) (lit 0x0) cursor ok;
+    readStatus (fun (before : V) => eq before (lit 0x1) store fail));
+  let target := read64 s (lit 0x118) (fun (d : V) =>
+    eq offset (plus (mul d line) (lit 0x1000)) publish fail);
+  let aligned := eq (band offset (lit 0x3)) (lit 0x0) target fail;
+  let extent := lt offset (lit 0x1000) fail (lt (lit 0x1c00) offset fail aligned);
+  let index := eq (band bell (lit 0xffffffff)) cursor extent fail;
+  lt (lit 0x3) line fail (lt (lit 0x3f) cursor fail index)
+
+def XgDoorRange : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s line bell cursor : V) (P : R -> Prop),
+    P (XgDoorRangeTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s line bell cursor) ->
+    P (Plan_xgBell V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s line bell cursor)
+
+theorem xgDoorRange : XgDoorRange :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s line bell cursor : V) (P : R -> Prop)
+    (h : P (XgDoorRangeTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s line bell cursor)) => h
+
+# No use of a slot while either pair is busy or poisoned, nor while
+# the selected pair has unacknowledged work. Failure is out of range.
+def XgExclusiveTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s q : V) : R :=
+  let no := ret (lit 0x40);
+  let valid := fun (x : V) => read64 q (lit 0x20) (fun (head : V) => eq head x (ret x) no);
+  let available := read64 q (lit 0x18) (fun (x : V) => lt (lit 0x3f) x no (valid x));
+  read64 s (lit 0x180) (fun (a : V) => eq a (lit 0x0)
+    (read64 s (lit 0x1d0) (fun (io : V) => eq io (lit 0x0) available no)) no)
+
+def XgExclusive : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s q : V) (P : R -> Prop),
+    P (XgExclusiveTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s q) ->
+    P (Plan_xgSlot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s q)
+
+theorem xgExclusive : XgExclusive :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s q : V) (P : R -> Prop)
+    (h : P (XgExclusiveTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s q)) => h
+
+# The two Identify buffers and the two I/O queues occupy separate
+# explicitly selected device addresses. Only three zero-data kinds.
+def XgAdminPagesTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naBuild : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (tobuild : V -> V -> V -> V -> V -> V -> V -> R)
+    (s kind : V) : R :=
+  let zero := lit 0x0;
+  let reject := ret zero;
+  let pair := plus s (lit 0x180);
+  let onSlot := fun (t : V) => read64 s (lit 0x38) (fun (a : V) =>
+    read64 s (lit 0x48) (fun (base : V) =>
+      let emit := tobuild s pair a t kind;
+      let empty := emit zero zero;
+      let pick := fun (k : W64) (yes no : R) => eq kind (lit k) yes no;
+      let control := pick 0x3 empty (pick 0x6 empty (pick 0x7 empty reject));
+      let queue := pick 0x4 (emit zero (plus base (lit 0x3000)))
+        (pick 0x5 (emit zero (plus base (lit 0x2000))) control);
+      pick 0x1 (emit zero (plus base (lit 0x4000)))
+        (pick 0x2 (emit (lit 0x1) (plus base (lit 0x5000))) queue)));
+  xgSlot s pair (fun (t : V) => lt (lit 0x3f) t reject (onSlot t))
+
+def XgAdminPages : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naBuild : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (tobuild : V -> V -> V -> V -> V -> V -> V -> R)
+    (s kind : V) (P : R -> Prop),
+    P (XgAdminPagesTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      naBuild xgKick xgSlot tobuild s kind) ->
+    P (Plan_xgAdmin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      naBuild xgKick xgSlot tobuild s kind)
+
+theorem xgAdminPages : XgAdminPages :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (naBuild : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (tobuild : V -> V -> V -> V -> V -> V -> V -> R)
+    (s kind : V) (P : R -> Prop)
+    (h : P (XgAdminPagesTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      naBuild xgKick xgSlot tobuild s kind)) => h
+
+# Every field of the one NVM I/O request, independent of caller data.
+def XgReadOnlyTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (r cid dma lba blocks : V) : R :=
+  let ns := lit 0x1;
+  let result := ret (lit 0x1);
+  let addr := write64 r (lit 0x38) dma (write64 r (lit 0x40) (lit 0x1000) result);
+  let size := write64 r (lit 0x28) blocks (write64 r (lit 0x30) (lit 0x200) addr);
+  let range := write64 r (lit 0x18) (lit 0x1dcee52b0) (write64 r (lit 0x20) lba size);
+  write64 r (lit 0x0) (lit 0x2) (write64 r (lit 0x8) cid (write64 r (lit 0x10) ns range))
+
+def XgReadOnly : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (r cid dma lba blocks : V) (P : R -> Prop),
+    P (XgReadOnlyTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      r cid dma lba blocks) ->
+    P (Plan_xgRequest V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      r cid dma lba blocks)
+
+theorem xgReadOnly : XgReadOnly :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (r cid dma lba blocks : V) (P : R -> Prop)
+    (h : P (XgReadOnlyTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      r cid dma lba blocks)) => h
+
+# Reject a non-READ or any other mismatch across the full encoded slot.
+def XgSqeImageTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p cid dma lba blocks : V) : R :=
+  let zero := lit 0x0;
+  let exact := fun (off : W64) (x : V) (k : R) =>
+    read64 p (lit off) (fun (v : V) => eq v x k (ret zero));
+  let gap := fun (off : W64) => exact off zero;
+  let nlb := sat blocks (lit 0x1);
+  let words := exact 0x28 lba (exact 0x30 nlb (gap 0x38 (ret (lit 0x1))));
+  let prps := exact 0x18 dma (gap 0x20 words);
+  let noMeta := gap 0x8 (gap 0x10 prps);
+  exact 0x0 (bor (shl cid (lit 0x10)) (lit 0x100000002)) noMeta
+
+def XgSqeImage : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p cid dma lba blocks : V) (P : R -> Prop),
+    P (XgSqeImageTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      p cid dma lba blocks) ->
+    P (Plan_xgVerify V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      p cid dma lba blocks)
+
+theorem xgSqeImage : XgSqeImage :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p cid dma lba blocks : V) (P : R -> Prop)
+    (h : P (XgSqeImageTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      p cid dma lba blocks)) => h
+
+# Check the count first. Then NSZE minus count bounds SLBA, including
+# above 32 bits. Exactly one fixed 4 KiB data IOVA and the reserved IOSQ.
+def XgReadBoundTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s lba blocks : V) : R :=
+  let no := ret (lit 0x0);
+  let q := plus s (lit 0x1d0);
+  let use := fun (slot : V) => read64 s (lit 0x38) (fun (ram : V) =>
+    read64 s (lit 0x48) (fun (iova : V) =>
+      let cid := plus slot (lit 0x1);
+      let r := plus s (lit 0x220);
+      let data := plus iova (lit 0x6000);
+      tosend s q (plus ram (lit 0x2000)) slot cid r data lba blocks));
+  let available := xgSlot s q (fun (t : V) => lt (lit 0x3f) t no (use t));
+  let range := lt (sat (lit 0x1dcee52b0) blocks) lba no available;
+  eq blocks (lit 0x0) no (lt (lit 0x8) blocks no range)
+
+def XgReadBound : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s lba blocks : V) (P : R -> Prop),
+    P (XgReadBoundTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nioBuild xgKick xgRequest xgSlot xgVerify tosend s lba blocks) ->
+    P (Plan_xgRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nioBuild xgKick xgRequest xgSlot xgVerify tosend s lba blocks)
+
+theorem xgReadBound : XgReadBound :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s lba blocks : V) (P : R -> Prop)
+    (h : P (XgReadBoundTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nioBuild xgKick xgRequest xgSlot xgVerify tosend s lba blocks)) => h
+
+# A single kick only after building and verifying the same descriptor,
+# slot, transfer and CID. The pending length is not the public receipt.
+def XgPublishReadTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s q sq tail cid r dma lba blocks : V) : R :=
+  let no := ret (lit 0x0);
+  let entry := plus sq (shl tail (lit 0x6));
+  let kick := write64 s (lit 0x130) (shl blocks (lit 0x9)) (xgKick s q cid (lit 0x2) ret);
+  let check := xgVerify entry cid dma lba blocks (fun (valid : V) => eq valid (lit 0x1) kick no);
+  let encode := nioBuild sq (lit 0x40) tail r (fun (ok : V) => eq ok (lit 0x1) check no);
+  xgRequest r cid dma lba blocks (fun (built : V) => eq built (lit 0x1) encode no)
+
+def XgPublishRead : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s q sq tail cid r dma lba blocks : V) (P : R -> Prop),
+    P (XgPublishReadTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nioBuild xgKick xgRequest xgSlot xgVerify tosend s q sq tail cid r dma lba blocks) ->
+    P (Plan_xgRead_send V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nioBuild xgKick xgRequest xgSlot xgVerify tosend s q sq tail cid r dma lba blocks)
+
+theorem xgPublishRead : XgPublishRead :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nioBuild : V -> V -> V -> V -> (V -> R) -> R)
+    (xgKick : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRequest : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgSlot : V -> V -> (V -> R) -> R)
+    (xgVerify : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tosend : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (s q sq tail cid r dma lba blocks : V) (P : R -> Prop)
+    (h : P (XgPublishReadTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nioBuild xgKick xgRequest xgSlot xgVerify tosend s q sq tail cid r dma lba blocks)) => h
+
+# A zero doorbell remains pending only in busy mode. No CQ doorbell on
+# command error, phase mismatch or poison. One ack for a clean result.
+def XgRetireTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndPoll : V -> V -> (V -> R) -> R)
+    (xgBell : V -> V -> V -> V -> (V -> R) -> R)
+    (toinspect : V -> V -> V -> V -> R)
+    (s line q cq : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret zero;
+  let require := fun (off : W64) (value : V) (k : R) =>
+    read64 q (lit off) (fun (v : V) => eq v value k fail);
+  let wait := require 0x0 (lit 0x1) (ret (lit 0x2));
+  let finish := fun (e phase word : V) =>
+    let ack := read64 q (lit 0x20) (fun (n : V) => xgBell s line word n ret);
+    let good := require 0x38 zero (require 0x40 zero ack);
+    eq word zero wait (read16 e (lit 0xe) (fun (raw : V) => eq raw phase good fail));
+  let entry := fun (i : V) => plus cq (shl i (lit 0x4));
+  let poll := fun (e : V) => read64 q (lit 0x28) (fun (phase : V) =>
+    lt (lit 0x1) phase fail (ndPoll q e (finish e phase)));
+  require 0x0 (lit 0x1) (read64 q (lit 0x20) (fun (h : V) => lt (lit 0x3f) h fail (poll (entry h))))
+
+def XgRetire : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndPoll : V -> V -> (V -> R) -> R)
+    (xgBell : V -> V -> V -> V -> (V -> R) -> R)
+    (toinspect : V -> V -> V -> V -> R)
+    (s line q cq : V) (P : R -> Prop),
+    P (XgRetireTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      ndPoll xgBell toinspect s line q cq) ->
+    P (Plan_xgPoll_inspect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      ndPoll xgBell toinspect s line q cq)
+
+theorem xgRetire : XgRetire :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndPoll : V -> V -> (V -> R) -> R)
+    (xgBell : V -> V -> V -> V -> (V -> R) -> R)
+    (toinspect : V -> V -> V -> V -> R)
+    (s line q cq : V) (P : R -> Prop)
+    (h : P (XgRetireTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      ndPoll xgBell toinspect s line q cq)) => h

@@ -1,0 +1,977 @@
+import XpsWords
+
+def Plan_dualUnitArgs (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (d u m : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let span := fun (a : V) (top : W64) (k : R) =>
+    lt a (lit 0x1000) no (lt (lit top) a no k);
+  let separate := fun (a : V) (n : W64) (b : V) (len : W64) (k : R) =>
+    apart a (lit n) b (lit len) (fun (x : V) => eq x (lit 0x1) k no);
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 d (lit off) (fun (v : V) => eq v want k no);
+  let bound := field 0x188 u (field 0x158 m (ret (lit 0x1)));
+  let room := separate d 0x1000 u 0x2000
+    (separate d 0x1000 m 0x1000 (separate u 0x2000 m 0x1000 bound));
+  let aligned := eq (band (bor (bor d u) m) (lit 0xfff)) z room no;
+  span d 0x7ffffffff000 (span u 0x7fffffffe000 (span m 0x7ffffffff000 aligned))
+
+def Plan_dualUnitTicket (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rights : V -> V -> V -> V -> V -> R)
+    (u c epoch serial now phase : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (v : V) => eq v want k no);
+  let current := fun (prev : V) =>
+    let both := field 0xa0 (lit 0x402) (field 0xa8 (lit 0x402) (rights u c phase serial prev));
+    field 0x0 epoch (field 0x80 phase (field 0x88 serial (field 0x90 now both)));
+  let cookie := fun (prev : V) => read64 c (lit 0x78) (fun (t : V) =>
+    eq t z no (lt (lit 0xffffffff) t no (current prev)));
+  let clock := read64 u (lit 0x90) (fun (prev : V) => lt prev now
+    (read64 c (lit 0x70) (fun (limit : V) => lt now limit (cookie prev) no)) no);
+  lt (lit 0xfff) serial no (lt serial phase no clock)
+
+def Plan_dualUnitTicket_rights (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rights : V -> V -> V -> V -> V -> R)
+    (u c phase serial last : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let yes := ret (lit 0x1);
+  let idle := read64 u (lit 0x98) (fun (head : V) => eq head z yes no);
+  read64 c (lit 0x98) (fun (flags : V) =>
+    let cold := eq flags (lit 0x4ff) (eq serial z (eq last z idle no) no) no;
+    let active := lt phase (lit 0x8) (eq flags (lit 0x5ff) yes no)
+      (eq flags (lit 0x7ff) yes no);
+    eq phase z cold active)
+
+def Plan_dualUnitTables (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d c : V) : R :=
+  let no := ret (lit 0x0);
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let released := fun (off addr size n : W64) (k : R) =>
+    read64 d (lit off) (fun (pa : V) => field addr pa (field size (lit n) k));
+  let disk := released 0xd0 0xd0 0xd8 0x8000 (ret (lit 0x1));
+  let radio := released 0xb8 0xc0 0xc8 0x9000 disk;
+  field 0x68 (lit 0x12000) (released 0xa0 0xb0 0xb8 0x1000 radio)
+
+def Plan_dualUnitPublish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c phase : V) : R :=
+  let z := lit 0x0;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k (ret z));
+  let ranges := fun (q n status len : V) => field 0xe0 q (field 0xe8 n
+    (field 0xf0 status (field 0xf8 len (ret (lit 0x1)))));
+  let active := read64 c (lit 0x38) (fun (pa : V) =>
+    ranges pa (lit 0x80) (plus pa (lit 0x1000)) (lit 0x4));
+  eq phase z (ranges z z z z) active
+
+def Plan_dualUnitRoute (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (d c : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let at := fun (record : V) (off : W64) (want : V) (k : R) =>
+    read64 record (lit off) (fun (x : V) => eq x want k no);
+  let routes := fun (p len base : V) =>
+    let visit := fun (rid : W64) (k : R) =>
+      select p len (lit rid) (fun (x : V) => eq x base k no);
+    let both := visit 0xa3 (visit 0x100 (ret (lit 0x1)));
+    at c 0x58 (lit 0xa3) (at c 0x60 (lit 0x100) both);
+  let target := fun (p len : V) => read64 c (lit 0x20) (fun (base : V) =>
+    eq base z no (at d 0x160 base (routes p len base)));
+  read64 c (lit 0x48) (fun (p : V) => at d 0x1a0 p
+    (read64 c (lit 0x50) (fun (len : V) => at d 0x1b0 len (target p len))))
+
+def Plan_dualUnitGrant (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (check : V -> V -> (V -> R) -> R)
+    (route : V -> V -> (V -> R) -> R)
+    (tables : V -> V -> (V -> R) -> R)
+    (d u c m epoch : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let same := fun (src dst : W64) (k : R) =>
+    read64 d (lit src) (fun (v : V) => field dst v k);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let admit := fun (rt : V) =>
+    let selected := tables d c (ok (route d c (ok (ret rt))));
+    let queue := same 0x170 0x30 (same 0x178 0x38 (field 0x40 (lit 0x2000) selected));
+    field 0x28 rt (field 0x8 d (field 0x10 u (field 0x18 m queue)));
+  check d epoch (fun (rt : V) => eq rt z no (read64 d (lit 0xa0) (fun (pa : V) =>
+    eq rt (bor pa (lit 0x400)) (admit rt) no)))
+
+def Plan_dualUnitRun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (back : V -> V -> V -> V -> (V -> R) -> R)
+    (build : V -> V -> V -> (V -> R) -> R)
+    (health : V -> (V -> R) -> R)
+    (image : V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> V -> (V -> R) -> R)
+    (reply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (seal : V -> V -> (V -> R) -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (u c m phase rt : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let inputs := read64 c (lit 0x30) (fun (q : V) => read64 c (lit 0x38) (fun (qpa : V) =>
+    read64 c (lit 0x78) (fun (tag : V) =>
+      let go := sample u c m phase rt q qpa tag;
+      eq phase z go (image q qpa tag (fun (v : V) => eq v (lit 0x1) go no)))));
+  profile m phase (fun (v : V) => eq v (lit 0x1) inputs no)
+
+def Plan_dualUnitRun_sample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (back : V -> V -> V -> V -> (V -> R) -> R)
+    (build : V -> V -> V -> (V -> R) -> R)
+    (health : V -> (V -> R) -> R)
+    (image : V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> V -> (V -> R) -> R)
+    (reply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (seal : V -> V -> (V -> R) -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (u c m phase rt q qpa tag : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let iqa := bor qpa (lit 0x800);
+  let prepare := build q qpa tag (fun (x : V) => seal u c (fun (y : V) => ret one));
+  let save := fun (answer next : V) =>
+    let remember := write64 u (lit 0x98) (band answer (lit 0xe0)) (ret next);
+    eq next z no (eq phase z prepare remember);
+  let dispatch := fun (answer : V) =>
+    let send := issue m phase iqa rt answer (save answer);
+    eq answer z no (health m (fun (v : V) => eq v one send no));
+  let collect := read64 u (lit 0x98) (fun (h : V) => reply m q phase h tag dispatch);
+  back m phase iqa rt (fun (v : V) => eq v one collect no)
+
+def Plan_dualUnit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (args : V -> V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (publish : V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ticket : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (live : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let state := read64 u (lit 0x80) (fun (phase : V) =>
+    let go := live d u m epoch serial now phase;
+    let active := read64 u z (fun (e : V) => eq e epoch go no);
+    let fresh := read64 u (lit 0x88) (fun (s : V) => eq s serial (eq phase z go active) no);
+    lt (lit 0x9) phase no fresh);
+  args d u m (fun (v : V) => eq v (lit 0x1) (eq epoch z no state) no)
+
+def Plan_dualUnit_live (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (args : V -> V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (publish : V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ticket : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (live : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now phase : V) : R :=
+  let z := lit 0x0;
+  let c := plus u (lit 0x1000);
+  let no := ret z;
+  let fault := eq phase z no (write64 u (lit 0x80) (lit 0xb) no);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k fault;
+  let commit := fun (next : V) => write64 u (lit 0x88) (plus serial (lit 0x1))
+    (write64 u (lit 0x90) now (write64 u (lit 0x80) next (ret next)));
+  let advance := fun (rt : V) => run u c m phase rt (fun (v : V) => eq v z fault (commit v));
+  let bound := grant d u c m epoch (fun (rt : V) => eq rt z fault (publish c phase (ok (advance rt))));
+  ticket u c epoch serial now phase (ok (match u c phase (ok bound)))
+
+# Ordered effect rules. P and Q need not coincide: each guard may
+# establish a capability required by the very next action. No assumption
+# of success or of physical hardware behavior is made by these laws.
+def DualUnitEdge (R : Type1) (P Q : R -> Prop) (act : R -> R) : Prop :=
+  forall (k : R), Q k -> P (act k)
+
+# Consume the independent total and each exact span in order. Either
+# subreservation alone, or an aggregate count alone, is insufficient.
+def DualUnitRelease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d c : V) (P A B C D : R -> Prop),
+  let no := ret (lit 0x0);
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let pair := fun (src dst size n : W64) (k : R) => read64 d (lit src) (fun (base : V) =>
+    field dst base (field size (lit n) k));
+  let total := field 0x68 (lit 0x12000);
+  let joint := pair 0xa0 0xb0 0xb8 0x1000;
+  let sc := pair 0xb8 0xc0 0xc8 0x9000;
+  let xg := pair 0xd0 0xd0 0xd8 0x8000;
+  let done := ret (lit 0x1);
+  DualUnitEdge R P A total ->
+  DualUnitEdge R A B joint ->
+  DualUnitEdge R B C sc ->
+  DualUnitEdge R C D xg ->
+  D done ->
+  P (Plan_dualUnitTables V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 d c)
+
+theorem dualUnitRelease : DualUnitRelease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d c : V) (P A B C D : R -> Prop) =>
+  let no := ret (lit 0x0);
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let pair := fun (src dst size n : W64) (k : R) => read64 d (lit src) (fun (base : V) =>
+    field dst base (field size (lit n) k));
+  let total := field 0x68 (lit 0x12000);
+  let joint := pair 0xa0 0xb0 0xb8 0x1000;
+  let sc := pair 0xb8 0xc0 0xc8 0x9000;
+  let xg := pair 0xd0 0xd0 0xd8 0x8000;
+  let done := ret (lit 0x1);
+  fun (count : DualUnitEdge R P A total)
+    (root : DualUnitEdge R A B joint)
+    (radio : DualUnitEdge R B C sc)
+    (disk : DualUnitEdge R C D xg)
+    (pass : D done) =>
+    let both := sc (xg done);
+    count (joint both) (root both (radio (xg done) (disk done pass)))
+
+# No d field may be used before the three complete CPU ranges, alignment
+# and all three disjointness checks. Neither u nor m is loaded from d.
+def DualUnitBounds : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (d u m : V) (P A B C D E F G H : R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let range := fun (base : V) (end : W64) (k : R) =>
+    lt base (lit 0x1000) no (lt (lit end) base no k);
+  let aligned := fun (k : R) => eq (band (bor (bor d u) m) (lit 0xfff)) z k no;
+  let disjoint := fun (a : V) (size : W64) (b : V) (len : W64) (k : R) =>
+    apart a (lit size) b (lit len) (fun (v : V) => eq v (lit 0x1) k no);
+  let records := disjoint d 0x1000 u 0x2000;
+  let unit := disjoint d 0x1000 m 0x1000;
+  let state := disjoint u 0x2000 m 0x1000;
+  let field := fun (off : W64) (expected : V) (k : R) =>
+    read64 d (lit off) (fun (x : V) => eq x expected k no);
+  let pass := field 0x158 m (ret (lit 0x1));
+  DualUnitEdge R P A (range d 0x7ffffffff000) ->
+  DualUnitEdge R A B (range u 0x7fffffffe000) ->
+  DualUnitEdge R B C (range m 0x7ffffffff000) ->
+  DualUnitEdge R C D aligned ->
+  DualUnitEdge R D E records ->
+  DualUnitEdge R E F unit ->
+  DualUnitEdge R F G state ->
+  DualUnitEdge R G H (field 0x188 u) ->
+  H pass ->
+  P (Plan_dualUnitArgs V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    apart d u m)
+
+theorem dualUnitBounds : DualUnitBounds :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (d u m : V) (P A B C D E F G H : R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let range := fun (base : V) (end : W64) (k : R) =>
+    lt base (lit 0x1000) no (lt (lit end) base no k);
+  let aligned := fun (k : R) => eq (band (bor (bor d u) m) (lit 0xfff)) z k no;
+  let disjoint := fun (a : V) (size : W64) (b : V) (len : W64) (k : R) =>
+    apart a (lit size) b (lit len) (fun (v : V) => eq v (lit 0x1) k no);
+  let records := disjoint d 0x1000 u 0x2000;
+  let unit := disjoint d 0x1000 m 0x1000;
+  let state := disjoint u 0x2000 m 0x1000;
+  let field := fun (off : W64) (expected : V) (k : R) =>
+    read64 d (lit off) (fun (x : V) => eq x expected k no);
+  let pass := field 0x158 m (ret (lit 0x1));
+  fun (grant : DualUnitEdge R P A (range d 0x7ffffffff000))
+    (pair : DualUnitEdge R A B (range u 0x7fffffffe000))
+    (window : DualUnitEdge R B C (range m 0x7ffffffff000))
+    (pages : DualUnitEdge R C D aligned)
+    (du : DualUnitEdge R D E records)
+    (dm : DualUnitEdge R E F unit)
+    (um : DualUnitEdge R F G state)
+    (private : DualUnitEdge R G H (field 0x188 u))
+    (mapped : H pass) =>
+    let same := field 0x188 u pass;
+    let room := records (unit (state same));
+    let check := range m 0x7ffffffff000 (aligned room);
+    let spans := du (unit (state same)) (dm (state same) (um same (private pass mapped)));
+    grant (range u 0x7fffffffe000 check) (pair check (window (aligned room) (pages room spans)))
+
+# Freshness is external, with these precise in-code checks on credit,
+# strict time bounds, a nonzero DWORD tag, and both current commands.
+def DualUnitWindow : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rights : V -> V -> V -> V -> V -> R)
+    (u c epoch serial now phase : V) (P : R -> Prop)
+    (later : V -> Prop) (timely valid offSC offXG : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let budget := fun (k : R) => lt (lit 0xfff) serial no (lt serial phase no k);
+  let tick := fun (k : V -> R) => read64 u (lit 0x90) (fun (t : V) => lt t now (k t) no);
+  let expiry := fun (k : R) => read64 c (lit 0x70) (fun (t : V) => lt now t k no);
+  let cookie := fun (k : R) => read64 c (lit 0x78) (fun (v : V) =>
+    eq v z no (lt (lit 0xffffffff) v no k));
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let owner := fun (k : R) => field 0x0 epoch (field 0x80 phase (field 0x88 serial (field 0x90 now k)));
+  let radio := field 0xa0 (lit 0x402);
+  let disk := field 0xa8 (lit 0x402);
+  DualUnitEdge R P P budget ->
+  (forall (k : V -> R), (forall (t : V), later t -> P (k t)) -> P (tick k)) ->
+  (forall (k : R), (timely -> P k) -> P (expiry k)) ->
+  (forall (k : R), (valid -> P k) -> P (cookie k)) ->
+  DualUnitEdge R P P owner ->
+  (forall (k : R), (offSC -> P k) -> P (radio k)) ->
+  (forall (k : R), (offXG -> P k) -> P (disk k)) ->
+  (forall (t : V), later t -> timely -> valid -> offSC -> offXG -> P (rights u c phase serial t)) ->
+  P (Plan_dualUnitTicket V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    rights u c epoch serial now phase)
+
+theorem dualUnitWindow : DualUnitWindow :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rights : V -> V -> V -> V -> V -> R)
+    (u c epoch serial now phase : V) (P : R -> Prop)
+    (later : V -> Prop) (timely valid offSC offXG : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let budget := fun (k : R) => lt (lit 0xfff) serial no (lt serial phase no k);
+  let tick := fun (k : V -> R) => read64 u (lit 0x90) (fun (t : V) => lt t now (k t) no);
+  let expiry := fun (k : R) => read64 c (lit 0x70) (fun (t : V) => lt now t k no);
+  let cookie := fun (k : R) => read64 c (lit 0x78) (fun (v : V) =>
+    eq v z no (lt (lit 0xffffffff) v no k));
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let owner := fun (k : R) => field 0x0 epoch (field 0x80 phase (field 0x88 serial (field 0x90 now k)));
+  let radio := field 0xa0 (lit 0x402);
+  let disk := field 0xa8 (lit 0x402);
+  fun (bounded : DualUnitEdge R P P budget)
+    (clock : forall (k : V -> R), (forall (t : V), later t -> P (k t)) -> P (tick k))
+    (until : forall (k : R), (timely -> P k) -> P (expiry k))
+    (tag : forall (k : R), (valid -> P k) -> P (cookie k))
+    (ticket : DualUnitEdge R P P owner)
+    (sc : forall (k : R), (offSC -> P k) -> P (radio k))
+    (xg : forall (k : R), (offXG -> P k) -> P (disk k))
+    (pass : forall (t : V), later t -> timely -> valid -> offSC -> offXG -> P (rights u c phase serial t)) =>
+    let both := fun (t : V) => radio (disk (rights u c phase serial t));
+    let body := fun (t : V) => expiry (cookie (owner (both t)));
+    bounded (tick body) (clock body (fun (t : V) (fresh : later t) =>
+      let k := rights u c phase serial t;
+      until (cookie (owner (both t))) (fun (live : timely) =>
+        tag (owner (both t)) (fun (usable : valid) => ticket (both t)
+          (sc (disk k) (fun (stopped : offSC) => xg k (pass t fresh live usable stopped)))))))
+
+# Exact, disjoint ticket classes. One sample, no authority rollover from
+# an offline subgrant. No queue claim on entry or TE until post-wait.
+def DualUnitAuthority : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rights : V -> V -> V -> V -> V -> R)
+    (u c phase serial last : V) (P : R -> Prop)
+    (initial queued enable : Prop),
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := ret z;
+  let cleared := read64 u (lit 0x98) (fun (head : V) => eq head z yes no);
+  let fresh := eq serial z (eq last z cleared no) no;
+  let cold := fun (f : V) => eq f (lit 0x4ff) fresh no;
+  let visible := fun (f : V) => eq f (lit 0x5ff) yes no;
+  let armed := fun (f : V) => eq f (lit 0x7ff) yes no;
+  (forall (k : V -> R), (forall (f : V), P (k f)) -> P (read64 c (lit 0x98) k)) ->
+  (forall (x y : R), (initial -> P x) -> P y -> P (eq phase z x y)) ->
+  (forall (x y : R), (queued -> P x) -> (enable -> P y) -> P (lt phase (lit 0x8) x y)) ->
+  (forall (f : V), initial -> P (cold f)) ->
+  (forall (f : V), queued -> P (visible f)) ->
+  (forall (f : V), enable -> P (armed f)) ->
+  P (Plan_dualUnitTicket_rights V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    rights u c phase serial last)
+
+theorem dualUnitAuthority : DualUnitAuthority :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (rights : V -> V -> V -> V -> V -> R)
+    (u c phase serial last : V) (P : R -> Prop)
+    (initial queued enable : Prop) =>
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := ret z;
+  let cleared := read64 u (lit 0x98) (fun (head : V) => eq head z yes no);
+  let fresh := eq serial z (eq last z cleared no) no;
+  let cold := fun (f : V) => eq f (lit 0x4ff) fresh no;
+  let visible := fun (f : V) => eq f (lit 0x5ff) yes no;
+  let armed := fun (f : V) => eq f (lit 0x7ff) yes no;
+  fun (read : forall (k : V -> R), (forall (f : V), P (k f)) -> P (read64 c (lit 0x98) k))
+    (start : forall (x y : R), (initial -> P x) -> P y -> P (eq phase z x y))
+    (split : forall (x y : R), (queued -> P x) -> (enable -> P y) -> P (lt phase (lit 0x8) x y))
+    (empty : forall (f : V), initial -> P (cold f))
+    (published : forall (f : V), queued -> P (visible f))
+    (granted : forall (f : V), enable -> P (armed f)) =>
+    let active := fun (f : V) => lt phase (lit 0x8) (visible f) (armed f);
+    read (fun (f : V) => eq phase z (cold f) (active f)) (fun (f : V) =>
+      start (cold f) (active f) (empty f) (split (visible f) (armed f) (published f) (granted f)))
+
+# Cold admits only an empty queue release. Otherwise both the fixed
+# descriptor span and the isolated status word must be covered.
+def DualUnitVisibility : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c phase : V) (P A B : R -> Prop)
+    (initial issued : Prop),
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k (ret z));
+  let slots := fun (pa n : V) (k : R) => field 0xe0 pa (field 0xe8 n k);
+  let status := fun (pa n : V) => field 0xf0 pa (field 0xf8 n yes);
+  let clear := slots z z (status z z);
+  let wait := fun (p : V) => status (plus p (lit 0x1000)) (lit 0x4);
+  (forall (x y : R), (initial -> P x) -> (issued -> P y) -> P (eq phase z x y)) ->
+  (initial -> P clear) ->
+  (forall (k : V -> R), issued -> (forall (pa : V), A (k pa)) -> P (read64 c (lit 0x38) k)) ->
+  (forall (pa : V), DualUnitEdge R A B (slots pa (lit 0x80))) ->
+  (forall (pa : V), B (wait pa)) ->
+  P (Plan_dualUnitPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 c phase)
+
+theorem dualUnitVisibility : DualUnitVisibility :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c phase : V) (P A B : R -> Prop)
+    (initial issued : Prop) =>
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k (ret z));
+  let slots := fun (pa n : V) (k : R) => field 0xe0 pa (field 0xe8 n k);
+  let status := fun (pa n : V) => field 0xf0 pa (field 0xf8 n yes);
+  let clear := slots z z (status z z);
+  let wait := fun (p : V) => status (plus p (lit 0x1000)) (lit 0x4);
+  fun (split : forall (x y : R), (initial -> P x) -> (issued -> P y) -> P (eq phase z x y))
+    (empty : initial -> P clear)
+    (read : forall (k : V -> R), issued -> (forall (pa : V), A (k pa)) -> P (read64 c (lit 0x38) k))
+    (ring : forall (pa : V), DualUnitEdge R A B (slots pa (lit 0x80)))
+    (completion : forall (pa : V), B (wait pa)) =>
+    let pair := fun (p : V) => slots p (lit 0x80) (wait p);
+    split clear (read64 c (lit 0x38) pair) empty (fun (active : issued) =>
+      read pair active (fun (p : V) => ring p (wait p) (completion p)))
+
+# Bind both requester checks to precisely one nonzero unit and one DMAR.
+# The two independent selection obligations cannot discharge each other.
+def DualUnitRoutes : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (d c : V) (P : R -> Prop)
+    (routed : V -> V -> V -> V -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (a : V) (off : W64) (want : V) (k : R) =>
+    read64 a (lit off) (fun (x : V) => eq x want k no);
+  let same := fun (ticket grant : W64) (k : V -> R) => read64 c (lit ticket) (fun (x : V) =>
+    field d grant x (k x));
+  let unit := fun (k : V -> R) => read64 c (lit 0x20) (fun (base : V) =>
+    eq base z no (field d 0x160 base (k base)));
+  let sc := lit 0xa3;
+  let xg := lit 0x100;
+  let route := fun (p n base rid : V) (k : R) =>
+    select p n rid (fun (actual : V) => eq actual base k no);
+  let done := ret (lit 0x1);
+  (forall (k : V -> R), (forall (p : V), P (k p)) -> P (same 0x48 0x1a0 k)) ->
+  (forall (k : V -> R), (forall (n : V), P (k n)) -> P (same 0x50 0x1b0 k)) ->
+  (forall (k : V -> R), (forall (b : V), P (k b)) -> P (unit k)) ->
+  DualUnitEdge R P P (field c 0x58 sc) ->
+  DualUnitEdge R P P (field c 0x60 xg) ->
+  (forall (p n b : V) (k : R), (routed p n b sc -> P k) -> P (route p n b sc k)) ->
+  (forall (p n b : V) (k : R), (routed p n b xg -> P k) -> P (route p n b xg k)) ->
+  (forall (p n b : V), routed p n b sc -> routed p n b xg -> P done) ->
+  P (Plan_dualUnitRoute V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    select d c)
+
+theorem dualUnitRoutes : DualUnitRoutes :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (select : V -> V -> V -> (V -> R) -> R)
+    (d c : V) (P : R -> Prop)
+    (routed : V -> V -> V -> V -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (a : V) (off : W64) (want : V) (k : R) =>
+    read64 a (lit off) (fun (x : V) => eq x want k no);
+  let same := fun (ticket grant : W64) (k : V -> R) => read64 c (lit ticket) (fun (x : V) =>
+    field d grant x (k x));
+  let unit := fun (k : V -> R) => read64 c (lit 0x20) (fun (base : V) =>
+    eq base z no (field d 0x160 base (k base)));
+  let sc := lit 0xa3;
+  let xg := lit 0x100;
+  let route := fun (p n base rid : V) (k : R) =>
+    select p n rid (fun (actual : V) => eq actual base k no);
+  let done := ret (lit 0x1);
+  fun (table : forall (k : V -> R), (forall (p : V), P (k p)) -> P (same 0x48 0x1a0 k))
+    (size : forall (k : V -> R), (forall (n : V), P (k n)) -> P (same 0x50 0x1b0 k))
+    (base : forall (k : V -> R), (forall (b : V), P (k b)) -> P (unit k))
+    (radio : DualUnitEdge R P P (field c 0x58 sc))
+    (disk : DualUnitEdge R P P (field c 0x60 xg))
+    (first : forall (p n b : V) (k : R), (routed p n b sc -> P k) -> P (route p n b sc k))
+    (second : forall (p n b : V) (k : R), (routed p n b xg -> P k) -> P (route p n b xg k))
+    (pass : forall (p n b : V), routed p n b sc -> routed p n b xg -> P done) =>
+    let both := fun (p n b : V) => route p n b sc (route p n b xg done);
+    let requests := fun (p n b : V) => field c 0x58 sc (field c 0x60 xg (both p n b));
+    let drhd := fun (p n : V) => unit (requests p n);
+    table (fun (p : V) => same 0x50 0x1b0 (drhd p)) (fun (p : V) =>
+      size (drhd p) (fun (n : V) => base (requests p n) (fun (b : V) =>
+        radio (field c 0x60 xg (both p n b)) (disk (both p n b)
+          (first p n b (route p n b xg done) (fun (a : routed p n b sc) =>
+            second p n b done (pass p n b a)))))))
+
+# The returned scalar must be the nonzero DualRootCheck result itself,
+# cross-checked against the joint PA and the independent ticket. Restrict
+# the continuation to the same state, aperture, IQ and completion pages.
+def DualUnitRoot : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (check : V -> V -> (V -> R) -> R)
+    (route : V -> V -> (V -> R) -> R)
+    (tables : V -> V -> (V -> R) -> R)
+    (d u c m epoch : V) (P : R -> Prop)
+    (held bound : V -> Prop) (released directed : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let checked := fun (k : V -> R) => check d epoch (fun (rt : V) => eq rt z no (k rt));
+  let joint := fun (rt : V) (k : R) => read64 d (lit 0xa0) (fun (pa : V) =>
+    eq rt (bor pa (lit 0x400)) (field 0x28 rt k) no);
+  let owner := fun (k : R) => field 0x8 d (field 0x10 u (field 0x18 m k));
+  let span := fun (src dst : W64) (k : R) => read64 d (lit src) (fun (ptr : V) => field dst ptr k);
+  let size := field 0x40 (lit 0x2000);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let clean := fun (k : R) => tables d c (ok k);
+  let unit := fun (k : R) => route d c (ok k);
+  (forall (k : V -> R), (forall (rt : V), held rt -> P (k rt)) -> P (checked k)) ->
+  (forall (rt : V) (k : R), (bound rt -> P k) -> P (joint rt k)) ->
+  DualUnitEdge R P P owner ->
+  DualUnitEdge R P P (span 0x170 0x30) ->
+  DualUnitEdge R P P (span 0x178 0x38) ->
+  DualUnitEdge R P P size ->
+  (forall (k : R), (released -> P k) -> P (clean k)) ->
+  (forall (k : R), (directed -> P k) -> P (unit k)) ->
+  (forall (rt : V), held rt -> bound rt -> released -> directed -> P (ret rt)) ->
+  P (Plan_dualUnitGrant V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    check route tables d u c m epoch)
+
+theorem dualUnitRoot : DualUnitRoot :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (check : V -> V -> (V -> R) -> R)
+    (route : V -> V -> (V -> R) -> R)
+    (tables : V -> V -> (V -> R) -> R)
+    (d u c m epoch : V) (P : R -> Prop)
+    (held bound : V -> Prop) (released directed : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let field := fun (off : W64) (want : V) (k : R) =>
+    read64 c (lit off) (fun (x : V) => eq x want k no);
+  let checked := fun (k : V -> R) => check d epoch (fun (rt : V) => eq rt z no (k rt));
+  let joint := fun (rt : V) (k : R) => read64 d (lit 0xa0) (fun (pa : V) =>
+    eq rt (bor pa (lit 0x400)) (field 0x28 rt k) no);
+  let owner := fun (k : R) => field 0x8 d (field 0x10 u (field 0x18 m k));
+  let span := fun (src dst : W64) (k : R) => read64 d (lit src) (fun (ptr : V) => field dst ptr k);
+  let size := field 0x40 (lit 0x2000);
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let clean := fun (k : R) => tables d c (ok k);
+  let unit := fun (k : R) => route d c (ok k);
+  fun (verify : forall (k : V -> R), (forall (rt : V), held rt -> P (k rt)) -> P (checked k))
+    (exact : forall (rt : V) (k : R), (bound rt -> P k) -> P (joint rt k))
+    (identity : DualUnitEdge R P P owner)
+    (cpu : DualUnitEdge R P P (span 0x170 0x30))
+    (physical : DualUnitEdge R P P (span 0x178 0x38))
+    (pair : DualUnitEdge R P P size)
+    (release : forall (k : R), (released -> P k) -> P (clean k))
+    (select : forall (k : R), (directed -> P k) -> P (unit k))
+    (pass : forall (rt : V), held rt -> bound rt -> released -> directed -> P (ret rt)) =>
+    let tail := fun (rt : V) => clean (unit (ret rt));
+    let queue := fun (rt : V) => span 0x178 0x38 (size (tail rt));
+    let rest := fun (rt : V) => owner (span 0x170 0x30 (queue rt));
+    verify (fun (rt : V) => joint rt (rest rt)) (fun (rt : V) (h : held rt) =>
+      exact rt (rest rt) (fun (j : bound rt) =>
+        let proof := release (unit (ret rt)) (fun (r : released) => select (ret rt) (pass rt h j r));
+        identity (span 0x170 0x30 (queue rt)) (cpu (queue rt)
+          (physical (size (tail rt)) (pair (tail rt) proof)))))
+
+# The checked unit profile precedes all dispatch. The non-cold path must
+# revalidate every descriptor, using the same VA, PA and wait tag.
+def DualUnitImage : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (back : V -> V -> V -> V -> (V -> R) -> R)
+    (build : V -> V -> V -> (V -> R) -> R)
+    (health : V -> (V -> R) -> R)
+    (image : V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> V -> (V -> R) -> R)
+    (reply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (seal : V -> V -> (V -> R) -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (u c m phase rt : V) (P : R -> Prop)
+    (supported ready : Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let tested := fun (k : R) => profile m phase (ok k);
+  let read := fun (k : V -> V -> V -> R) => read64 c (lit 0x30) (fun (q : V) =>
+    read64 c (lit 0x38) (fun (pa : V) => read64 c (lit 0x78) (k q pa)));
+  let gate := fun (q pa t : V) (k : R) => eq phase z k (image q pa t (ok k));
+  (forall (k : R), (supported -> P k) -> P (tested k)) ->
+  (forall (k : V -> V -> V -> R), (forall (q pa t : V), P (k q pa t)) -> P (read k)) ->
+  (forall (q pa t : V) (k : R), (ready -> P k) -> P (gate q pa t k)) ->
+  (forall (q pa t : V), supported -> ready -> P (sample u c m phase rt q pa t)) ->
+  P (Plan_dualUnitRun V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    back build health image issue profile reply seal sample u c m phase rt)
+
+theorem dualUnitImage : DualUnitImage :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (back : V -> V -> V -> V -> (V -> R) -> R)
+    (build : V -> V -> V -> (V -> R) -> R)
+    (health : V -> (V -> R) -> R)
+    (image : V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> V -> (V -> R) -> R)
+    (reply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (seal : V -> V -> (V -> R) -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (u c m phase rt : V) (P : R -> Prop)
+    (supported ready : Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let ok := fun (k : R) (x : V) => eq x (lit 0x1) k no;
+  let tested := fun (k : R) => profile m phase (ok k);
+  let read := fun (k : V -> V -> V -> R) => read64 c (lit 0x30) (fun (q : V) =>
+    read64 c (lit 0x38) (fun (pa : V) => read64 c (lit 0x78) (k q pa)));
+  let gate := fun (q pa t : V) (k : R) => eq phase z k (image q pa t (ok k));
+  fun (unit : forall (k : R), (supported -> P k) -> P (tested k))
+    (ticket : forall (k : V -> V -> V -> R), (forall (q pa t : V), P (k q pa t)) -> P (read k))
+    (guard : forall (q pa t : V) (k : R), (ready -> P k) -> P (gate q pa t k))
+    (pass : forall (q pa t : V), supported -> ready -> P (sample u c m phase rt q pa t)) =>
+    let run := fun (q pa t : V) => sample u c m phase rt q pa t;
+    let next := fun (q pa t : V) => gate q pa t (run q pa t);
+    unit (read next) (fun (s : supported) => ticket next (fun (q pa t : V) =>
+      guard q pa t (run q pa t) (pass q pa t s)))
+
+# Readback, reply and health in that order. The sole issue primitive
+# receives the identical joint RTADDR, DW=1 queue and validated reply.
+# Only an accepted cold sample may build and then seal the batch.
+def DualUnitDispatch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (back : V -> V -> V -> V -> (V -> R) -> R)
+    (build : V -> V -> V -> (V -> R) -> R)
+    (health : V -> (V -> R) -> R)
+    (image : V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> V -> (V -> R) -> R)
+    (reply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (seal : V -> V -> (V -> R) -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (u c m phase rt q qpa tag : V) (P : R -> Prop)
+    (mapped quiet : Prop) (valid : V -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let dw := bor qpa (lit 0x800);
+  let readback := fun (k : R) => back m phase dw rt (fun (v : V) => eq v one k no);
+  let collect := fun (k : V -> R) => read64 u (lit 0x98) (fun (h : V) =>
+    reply m q phase h tag (fun (v : V) => eq v z no (k v)));
+  let clean := fun (k : R) => health m (fun (v : V) => eq v one k no);
+  let cold := build q qpa tag (fun (x : V) => seal u c (fun (y : V) => ret one));
+  let commit := fun (v next : V) => eq next z no (eq phase z cold
+    (write64 u (lit 0x98) (band v (lit 0xe0)) (ret next)));
+  (forall (k : R), (mapped -> P k) -> P (readback k)) ->
+  (forall (k : V -> R), (forall (v : V), valid v -> P (k v)) -> P (collect k)) ->
+  (forall (k : R), (quiet -> P k) -> P (clean k)) ->
+  (forall (v : V), mapped -> valid v -> quiet -> P (issue m phase dw rt v (commit v))) ->
+  P (Plan_dualUnitRun_sample V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    back build health image issue profile reply seal sample u c m phase rt q qpa tag)
+
+theorem dualUnitDispatch : DualUnitDispatch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (back : V -> V -> V -> V -> (V -> R) -> R)
+    (build : V -> V -> V -> (V -> R) -> R)
+    (health : V -> (V -> R) -> R)
+    (image : V -> V -> V -> (V -> R) -> R)
+    (issue : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> V -> (V -> R) -> R)
+    (reply : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (seal : V -> V -> (V -> R) -> R)
+    (sample : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (u c m phase rt q qpa tag : V) (P : R -> Prop)
+    (mapped quiet : Prop) (valid : V -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let dw := bor qpa (lit 0x800);
+  let readback := fun (k : R) => back m phase dw rt (fun (v : V) => eq v one k no);
+  let collect := fun (k : V -> R) => read64 u (lit 0x98) (fun (h : V) =>
+    reply m q phase h tag (fun (v : V) => eq v z no (k v)));
+  let clean := fun (k : R) => health m (fun (v : V) => eq v one k no);
+  let cold := build q qpa tag (fun (x : V) => seal u c (fun (y : V) => ret one));
+  let commit := fun (v next : V) => eq next z no (eq phase z cold
+    (write64 u (lit 0x98) (band v (lit 0xe0)) (ret next)));
+  fun (echo : forall (k : R), (mapped -> P k) -> P (readback k))
+    (response : forall (k : V -> R), (forall (v : V), valid v -> P (k v)) -> P (collect k))
+    (faults : forall (k : R), (quiet -> P k) -> P (clean k))
+    (pass : forall (v : V), mapped -> valid v -> quiet -> P (issue m phase dw rt v (commit v))) =>
+    let send := fun (v : V) => issue m phase dw rt v (commit v);
+    let checked := fun (v : V) => clean (send v);
+    echo (collect checked) (fun (bound : mapped) => response checked (fun (v : V) (answer : valid v) =>
+      faults (send v) (pass v bound answer)))
+
+# No continuation for stale serial, zero epoch or terminal state. An
+# active entry additionally requires the already sealed owner epoch.
+def DualUnitEntry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (args : V -> V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (publish : V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ticket : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (live : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) (P : R -> Prop)
+    (known : Prop) (current : V -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let spans := fun (k : R) => args d u m (fun (x : V) => eq x (lit 0x1) (eq epoch z no k) no);
+  let id := fun (phase : V) (k : R) => eq phase z k (read64 u z (fun (e : V) => eq e epoch k no));
+  let admit := fun (phase : V) (k : R) => lt (lit 0x9) phase no
+    (read64 u (lit 0x88) (fun (s : V) => eq s serial (id phase k) no));
+  (forall (k : R), (known -> P k) -> P (spans k)) ->
+  (forall (k : V -> R), (forall (phase : V), P (k phase)) -> P (read64 u (lit 0x80) k)) ->
+  (forall (phase : V) (k : R), (current phase -> P k) -> P (admit phase k)) ->
+  (forall (phase : V), known -> current phase -> P (live d u m epoch serial now phase)) ->
+  P (Plan_dualUnit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    args grant publish run ticket match live d u m epoch serial now)
+
+theorem dualUnitEntry : DualUnitEntry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (args : V -> V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (publish : V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ticket : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (live : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) (P : R -> Prop)
+    (known : Prop) (current : V -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let spans := fun (k : R) => args d u m (fun (x : V) => eq x (lit 0x1) (eq epoch z no k) no);
+  let id := fun (phase : V) (k : R) => eq phase z k (read64 u z (fun (e : V) => eq e epoch k no));
+  let admit := fun (phase : V) (k : R) => lt (lit 0x9) phase no
+    (read64 u (lit 0x88) (fun (s : V) => eq s serial (id phase k) no));
+  fun (private : forall (k : R), (known -> P k) -> P (spans k))
+    (state : forall (k : V -> R), (forall (phase : V), P (k phase)) -> P (read64 u (lit 0x80) k))
+    (fresh : forall (phase : V) (k : R), (current phase -> P k) -> P (admit phase k))
+    (step : forall (phase : V), known -> current phase -> P (live d u m epoch serial now phase)) =>
+    let body := fun (phase : V) => live d u m epoch serial now phase;
+    let check := fun (phase : V) => admit phase (body phase);
+    private (read64 u (lit 0x80) check) (fun (allowed : known) => state check (fun (phase : V) =>
+      fresh phase (body phase) (step phase allowed)))
+
+# Public transaction rule. A single current ticket, matching seal, joint
+# root and queue release are necessary to call the run primitive. Pass the
+# exact checked root, not the caller's raw address. Active errors latch 11.
+def DualUnitAdmission : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (args : V -> V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (publish : V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ticket : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (live : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now phase : V) (P : R -> Prop)
+    (current sealed visible : Prop) (joint : V -> Prop),
+  let z := lit 0x0;
+  let c := plus u (lit 0x1000);
+  let no := ret z;
+  let reject := eq phase z no (write64 u (lit 0x80) (lit 0xb) no);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k reject;
+  let authorized := fun (k : R) => ticket u c epoch serial now phase (ok k);
+  let same := fun (k : R) => match u c phase (ok k);
+  let verified := fun (k : V -> R) => grant d u c m epoch (fun (rt : V) => eq rt z reject (k rt));
+  let released := fun (k : R) => publish c phase (ok k);
+  let save := fun (next : V) => write64 u (lit 0x88) (plus serial (lit 0x1))
+    (write64 u (lit 0x90) now (write64 u (lit 0x80) next (ret next)));
+  let outcome := fun (next : V) => eq next z reject (save next);
+  (forall (k : R), (current -> P k) -> P (authorized k)) ->
+  (forall (k : R), (sealed -> P k) -> P (same k)) ->
+  (forall (k : V -> R), (forall (rt : V), joint rt -> P (k rt)) -> P (verified k)) ->
+  (forall (k : R), (visible -> P k) -> P (released k)) ->
+  (forall (rt : V), current -> sealed -> joint rt -> visible -> P (run u c m phase rt outcome)) ->
+  P (Plan_dualUnit_live V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    args grant publish run ticket match live d u m epoch serial now phase)
+
+theorem dualUnitAdmission : DualUnitAdmission :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (args : V -> V -> V -> (V -> R) -> R)
+    (grant : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (publish : V -> V -> (V -> R) -> R)
+    (run : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (ticket : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (live : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now phase : V) (P : R -> Prop)
+    (current sealed visible : Prop) (joint : V -> Prop) =>
+  let z := lit 0x0;
+  let c := plus u (lit 0x1000);
+  let no := ret z;
+  let reject := eq phase z no (write64 u (lit 0x80) (lit 0xb) no);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k reject;
+  let authorized := fun (k : R) => ticket u c epoch serial now phase (ok k);
+  let same := fun (k : R) => match u c phase (ok k);
+  let verified := fun (k : V -> R) => grant d u c m epoch (fun (rt : V) => eq rt z reject (k rt));
+  let released := fun (k : R) => publish c phase (ok k);
+  let save := fun (next : V) => write64 u (lit 0x88) (plus serial (lit 0x1))
+    (write64 u (lit 0x90) now (write64 u (lit 0x80) next (ret next)));
+  let outcome := fun (next : V) => eq next z reject (save next);
+  fun (owner : forall (k : R), (current -> P k) -> P (authorized k))
+    (check : forall (k : R), (sealed -> P k) -> P (same k))
+    (root : forall (k : V -> R), (forall (rt : V), joint rt -> P (k rt)) -> P (verified k))
+    (queue : forall (k : R), (visible -> P k) -> P (released k))
+    (step : forall (rt : V), current -> sealed -> joint rt -> visible -> P (run u c m phase rt outcome)) =>
+    let go := fun (rt : V) => run u c m phase rt outcome;
+    let ready := fun (rt : V) => released (go rt);
+    owner (same (verified ready)) (fun (a : current) => check (verified ready) (fun (b : sealed) =>
+      root ready (fun (rt : V) (j : joint rt) => queue (go rt) (step rt a b j))))

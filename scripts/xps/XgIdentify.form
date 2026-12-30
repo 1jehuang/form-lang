@@ -1,0 +1,109 @@
+import XgIdentifyPlan
+system implements XpsIo
+# NVM Express Base 1.4b and compatible 2.x PCIe controllers with NVM
+# selected (CC.CSS=0), 4 KiB pages and 64-entry contiguous queues. Four
+# doorbells must fit in BAR0 page 1. This is a gate, not a VS prediction.
+proc xgStride cap vs
+local v
+if 0xffffffff < vs goto bad
+v = vs >> 8
+if v == 0x104 goto pages
+v = vs >> 16
+if v != 2 goto bad
+pages:
+v = cap & 65535
+if v < 63 goto bad
+v = cap >> 32
+v = v & 0xf0020
+if v != 32 goto bad
+v = cap >> 32
+v = v & 15
+if 8 < v goto bad
+v = 4 << v
+return v
+bad:
+return 0
+end
+
+# Internal. Fresh successful Identify Controller, 4096 coherent bytes.
+# Require exact space-padded model and firmware, VID and SSVID consistent
+# with PCI. Do not read a serial, guess an OUI or select by controller ID.
+proc xgCtrl p vs
+local v
+v = load32 p
+if v != 0x1e0f1e0f goto bad
+v = load64 p 24
+if v != 0x4445532030314758 goto bad
+v = load64 p 32
+if v != 0x204149584f494b20 goto bad
+v = load64 p 40
+if v != 0x2020424736393034 goto bad
+v = load64 p 48
+if v != 0x2020202020202020 goto bad
+v = load64 p 56
+if v != 0x2020202020202020 goto bad
+v = load64 p 64
+if v != 0x3130313730323231 goto bad
+v = load32 p 80
+if v != vs goto bad
+# MDTS=0 or 1..19 includes a full page with MPSMIN=0. Require standard
+# SQES/CQES, no indication of a non-I/O controller and NN admitting 1.
+v = load8 p 77
+if 19 < v goto bad
+v = load8 p 111
+if 1 < v goto bad
+v = load16 p 512
+if v != 0x4466 goto bad
+v = load32 p 516
+if v == 0 goto bad
+if v == 0xffffffff goto bad
+return 1
+bad:
+return 0
+end
+
+# Internal. Fresh successful Identify Namespace (CNS=0, NSID=1). Require
+# a dedicated non-thin namespace, full capacity, no PI or metadata,
+# LBADS=9. Ignore only RP in the selected LBAF. Reject extended FLBAS
+# on 1.4, decode the upper two index bits (6:5) on compatible 2.x.
+proc xgNamespace p vs
+local v count last fmt high
+count = load64 p
+if count != 8001573552 goto bad
+v = load64 p 8
+if v != count goto bad
+v = load64 p 16
+if count < v goto bad
+v = load8 p 24
+v = v & 1
+if v != 0 goto bad
+v = load8 p 29
+if v != 0 goto bad
+v = load8 p 30
+if v != 0 goto bad
+last = load8 p 25
+fmt = load8 p 26
+v = vs >> 16
+if v == 2 goto extended
+if 15 < last goto bad
+goto format
+extended:
+if 63 < last goto bad
+v = fmt & 0x90
+if v != 0 goto bad
+high = fmt & 0x60
+high = high >> 1
+fmt = fmt & 15
+fmt = fmt | high
+# cut format p last fmt
+format:
+if last < fmt goto bad
+v = fmt << 2
+v = p + v
+v = load32 v 128
+v = v & 0xfcffffff
+if v != 0x90000 goto bad
+return 1
+bad:
+return 0
+end

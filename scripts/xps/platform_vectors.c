@@ -69,6 +69,10 @@
 #include "PadLink.inc"
 #include "WlanDomain.inc"
 #include "WlanUnit.inc"
+#include "XgDrive.inc"
+#include "XgDomain.inc"
+#include "DualRoot.inc"
+#include "DualUnit.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -165,6 +169,14 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO PadLink=", testPadLink());
     failed |= row("IO WlanDomain=", testWlanDomain());
     failed |= row("IO WlanUnit=", testWlanUnit());
+    failed |= row("IO XgGrant=", testXgGrant());
+    failed |= row("IO XgIdentify=", testXgIdentify());
+    failed |= row("IO XgControl=", testXgControl());
+    failed |= row("IO XgQueue=", testXgQueue());
+    failed |= row("IO XgDrive=", testXgDrive());
+    failed |= row("IO XgDomain=", testXgDomain());
+    failed |= row("IO DualRoot=", testDualRoot());
+    failed |= row("IO DualUnit=", testDualUnit());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

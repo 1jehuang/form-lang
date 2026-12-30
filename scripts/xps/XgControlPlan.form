@@ -1,0 +1,380 @@
+import XpsWords
+
+def Plan_xgReserve (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosave : V -> V -> V -> R)
+    (towipe : V -> V -> R)
+    (s a : V) : R :=
+  tosave s a (lit 0x0)
+
+def Plan_xgReserve_save (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosave : V -> V -> V -> R)
+    (towipe : V -> V -> R)
+    (s a off : V) : R :=
+  let p := plus s off;
+  let next := plus off (lit 0x8);
+  read64 p (lit 0x0) (fun (v : V) => write64 p (lit 0x280) v
+    (lt next (lit 0x80) (tosave s a next) (towipe a (lit 0x0))))
+
+def Plan_xgReserve_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosave : V -> V -> V -> R)
+    (towipe : V -> V -> R)
+    (a off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  write64 (plus a off) z z (lt next (lit 0x7000) (towipe a next) (ret (lit 0x1)))
+
+def Plan_xgSame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocheck : V -> V -> R)
+    (s : V) : R :=
+  tocheck s (lit 0x0)
+
+def Plan_xgSame_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocheck : V -> V -> R)
+    (s off : V) : R :=
+  let z := lit 0x0;
+  let p := plus s off;
+  let next := plus off (lit 0x8);
+  read64 p z (fun (x : V) => read64 p (lit 0x280) (fun (y : V) => eq x y
+    (lt next (lit 0x80) (tocheck s next) (ret (lit 0x1))) (ret z)))
+
+def Plan_xgRegisters (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s cc : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  read64 s (lit 0x60) (fun (bar : V) => read64 s (lit 0x48) (fun (iova : V) =>
+    let check := fun (op : V -> V -> (V -> R) -> R) (off : W64) (x : V) (k : R) =>
+      op bar (lit off) (fun (v : V) => eq v x k no);
+    let queue := check read32 0x24 (lit 0x3f003f) (check read64 0x28 iova
+      (check read64 0x30 (plus iova (lit 0x1000)) (ret one)));
+    let mask := read32 bar (lit 0xc) (fun (v : V) => eq (band v one) one queue no);
+    let config := check read32 0x14 cc mask;
+    let version := read64 s (lit 0x110) (fun (vs : V) => check read32 0x8 vs config);
+    read64 s (lit 0x108) (fun (cap : V) => check read64 0x0 cap version)))
+
+def Plan_xgEnable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s bar : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let cc := lit 0x460001;
+  let match := fun (off : W64) (x : V) (k : R) =>
+    read32 bar (lit off) (fun (v : V) => eq v x k no);
+  let status := read32 bar (lit 0x1c) (fun (v : V) => lt one v no (ret one));
+  let enable := write32 bar (lit 0x14) cc (match 0x14 cc status);
+  let confirm := xgRegisters s z (fun (ok : V) => eq ok one (match 0x1c z enable) no);
+  read64 s (lit 0x48) (fun (iova : V) =>
+    let queues := write64 bar (lit 0x28) iova
+      (write64 bar (lit 0x30) (plus iova (lit 0x1000)) confirm);
+    match 0x14 z (match 0x1c z (write32 bar (lit 0xc) (lit 0xffffffff)
+      (write32 bar (lit 0x24) (lit 0x3f003f) queues))))
+
+def Plan_xgOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndInit : V -> V -> V -> (V -> R) -> R)
+    (xgEnable : V -> V -> (V -> R) -> R)
+    (xgReserve : V -> V -> (V -> R) -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (toinit : V -> V -> V -> V -> V -> V -> R)
+    (s budget : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let start := read64 s (lit 0x60) (fun (bar : V) =>
+    let cold := fun (off : W64) (k : R) => read32 bar (lit off) (fun (v : V) => eq v z k no);
+    read64 bar z (fun (cap : V) => read32 bar (lit 0x8) (fun (vs : V) =>
+      xgStride cap vs (fun (stride : V) => eq stride z no
+        (cold 0x14 (cold 0x1c (toinit s budget bar cap vs stride)))))));
+  eq budget z no (lt (lit 0x100000) budget no start)
+
+def Plan_xgOpen_init (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndInit : V -> V -> V -> (V -> R) -> R)
+    (xgEnable : V -> V -> (V -> R) -> R)
+    (xgReserve : V -> V -> (V -> R) -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (toinit : V -> V -> V -> V -> V -> V -> R)
+    (s budget bar cap vs stride : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let pass := fun (k : R) (ok : V) => eq ok one k no;
+  let live := xgEnable s bar (pass (write64 s (lit 0x100) one (ret one)));
+  let wipe := read64 s (lit 0x38) (fun (a : V) => xgReserve s a (pass live));
+  let set := fun (off : W64) => write64 s (lit off);
+  let save := set 0x108 cap (set 0x110 vs (set 0x118 stride
+    (set 0x120 budget (set 0x128 budget wipe))));
+  let init := fun (off : W64) (q : V) (k : R) => ndInit (plus s (lit off)) q stride (pass k);
+  init 0x180 z (init 0x1d0 one save)
+
+# Compare each new grant word to its private snapshot. Refusal is terminal
+# to the caller and cannot examine another word or reach the aperture.
+def XgLeaseWordTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocheck : V -> V -> R)
+    (s off : V) : R :=
+  let p := plus s off;
+  let step := plus off (lit 0x8);
+  let advance := lt step (lit 0x80) (tocheck s step) (ret (lit 0x1));
+  read64 p (lit 0x0) (fun (fresh : V) => read64 p (lit 0x280) (fun (saved : V) =>
+    eq fresh saved advance (ret (lit 0x0))))
+
+def XgLeaseWord : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocheck : V -> V -> R)
+    (s off : V) (P : R -> Prop),
+    P (XgLeaseWordTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      tocheck s off) ->
+    P (Plan_xgSame_check V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      tocheck s off)
+
+theorem xgLeaseWord : XgLeaseWord :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tocheck : V -> V -> R)
+    (s off : V) (P : R -> Prop)
+    (h : P (XgLeaseWordTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      tocheck s off)) => h
+
+# Every step stores exactly one zero word. No new iteration at the end
+# of the seventh page, and no skip when moving between queues.
+def XgClearQueuesTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosave : V -> V -> V -> R)
+    (towipe : V -> V -> R)
+    (a off : V) : R :=
+  let step := plus off (lit 0x8);
+  let continue := lt step (lit 0x7000) (towipe a step) (ret (lit 0x1));
+  write64 (plus a off) (lit 0x0) (lit 0x0) continue
+
+def XgClearQueues : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosave : V -> V -> V -> R)
+    (towipe : V -> V -> R)
+    (a off : V) (P : R -> Prop),
+    P (XgClearQueuesTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      tosave towipe a off) ->
+    P (Plan_xgReserve_wipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      tosave towipe a off)
+
+theorem xgClearQueues : XgClearQueues :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosave : V -> V -> V -> R)
+    (towipe : V -> V -> R)
+    (a off : V) (P : R -> Prop)
+    (h : P (XgClearQueuesTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      tosave towipe a off)) => h
+
+# AQA, ASQ and ACQ are read only after the immutable controller and
+# interrupt checks. Success requires the exact queue reservation.
+def XgQueueReadbackTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s cc : V) : R :=
+  let fail := ret (lit 0x0);
+  let pass := ret (lit 0x1);
+  let expect := fun (x : V) (k : R) (v : V) => eq v x k fail;
+  read64 s (lit 0x60) (fun (b : V) => read64 s (lit 0x48) (fun (addr : V) =>
+    let tail := read64 b (lit 0x30) (expect (plus addr (lit 0x1000)) pass);
+    let pair := read64 b (lit 0x28) (expect addr tail);
+    let depth := read32 b (lit 0x24) (expect (lit 0x3f003f) pair);
+    let quiet := read32 b (lit 0xc) (fun (mask : V) => eq (band mask (lit 0x1)) (lit 0x1) depth fail);
+    let mode := read32 b (lit 0x14) (expect cc quiet);
+    let same := fun (off : W64) (op : V -> V -> (V -> R) -> R) (reg : W64) (k : R) =>
+      read64 s (lit off) (fun (x : V) => op b (lit reg) (expect x k));
+    same 0x108 read64 0x0 (same 0x110 read32 0x8 mode)))
+
+def XgQueueReadback : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s cc : V) (P : R -> Prop),
+    P (XgQueueReadbackTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s cc) ->
+    P (Plan_xgRegisters V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s cc)
+
+theorem xgQueueReadback : XgQueueReadback :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s cc : V) (P : R -> Prop)
+    (h : P (XgQueueReadbackTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      s cc)) => h
+
+# Sole CC.EN store follows cold checks, contiguous admin queue writes,
+# complete register readback and a final disabled status. Recheck CC/CSTS.
+def XgBeforeEnableTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s bar : V) : R :=
+  let zero := lit 0x0;
+  let fail := ret zero;
+  let cold := fun (at : W64) (k : R) => read32 bar (lit at) (fun (x : V) => eq x zero k fail);
+  let result := read32 bar (lit 0x1c) (fun (status : V) => lt (lit 0x1) status fail (ret (lit 0x1)));
+  let verify := read32 bar (lit 0x14) (fun (x : V) => eq x (lit 0x460001) result fail);
+  let on := cold 0x1c (write32 bar (lit 0x14) (lit 0x460001) verify);
+  let ready := xgRegisters s zero (fun (ok : V) => eq ok (lit 0x1) on fail);
+  let pair := fun (addr : V) => write64 bar (lit 0x28) addr
+    (write64 bar (lit 0x30) (plus addr (lit 0x1000)) ready);
+  read64 s (lit 0x48) (fun (first : V) => cold 0x14 (cold 0x1c
+    (write32 bar (lit 0xc) (lit 0xffffffff) (write32 bar (lit 0x24) (lit 0x3f003f) (pair first)))))
+
+def XgBeforeEnable : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s bar : V) (P : R -> Prop),
+    P (XgBeforeEnableTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgRegisters s bar) ->
+    P (Plan_xgEnable V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgRegisters s bar)
+
+theorem xgBeforeEnable : XgBeforeEnable :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgRegisters : V -> V -> (V -> R) -> R)
+    (s bar : V) (P : R -> Prop)
+    (h : P (XgBeforeEnableTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgRegisters s bar)) => h
+
+# Reserve both pairs with one stride before wiping RAM and enabling.
+def XgReservationTrace (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndInit : V -> V -> V -> (V -> R) -> R)
+    (xgEnable : V -> V -> (V -> R) -> R)
+    (xgReserve : V -> V -> (V -> R) -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (toinit : V -> V -> V -> V -> V -> V -> R)
+    (s budget bar cap vs stride : V) : R :=
+  let yes := lit 0x1;
+  let reject := ret (lit 0x0);
+  let gate := fun (k : R) (rc : V) => eq rc yes k reject;
+  let publish := write64 s (lit 0x100) yes (ret yes);
+  let enable := xgEnable s bar (gate publish);
+  let reserve := read64 s (lit 0x38) (fun (p : V) => xgReserve s p (gate enable));
+  let credit := write64 s (lit 0x120) budget (write64 s (lit 0x128) budget reserve);
+  let record := write64 s (lit 0x108) cap (write64 s (lit 0x110) vs
+    (write64 s (lit 0x118) stride credit));
+  let io := ndInit (plus s (lit 0x1d0)) yes stride (gate record);
+  ndInit (plus s (lit 0x180)) (lit 0x0) stride (gate io)
+
+def XgReservation : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndInit : V -> V -> V -> (V -> R) -> R)
+    (xgEnable : V -> V -> (V -> R) -> R)
+    (xgReserve : V -> V -> (V -> R) -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (toinit : V -> V -> V -> V -> V -> V -> R)
+    (s budget bar cap vs stride : V) (P : R -> Prop),
+    P (XgReservationTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      ndInit xgEnable xgReserve xgStride toinit s budget bar cap vs stride) ->
+    P (Plan_xgOpen_init V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      ndInit xgEnable xgReserve xgStride toinit s budget bar cap vs stride)
+
+theorem xgReservation : XgReservation :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ndInit : V -> V -> V -> (V -> R) -> R)
+    (xgEnable : V -> V -> (V -> R) -> R)
+    (xgReserve : V -> V -> (V -> R) -> R)
+    (xgStride : V -> V -> (V -> R) -> R)
+    (toinit : V -> V -> V -> V -> V -> V -> R)
+    (s budget bar cap vs stride : V) (P : R -> Prop)
+    (h : P (XgReservationTrace V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      ndInit xgEnable xgReserve xgStride toinit s budget bar cap vs stride)) => h

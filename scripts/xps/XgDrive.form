@@ -1,0 +1,225 @@
+import XgDrivePlan
+system implements XpsIo
+# Internal. Only a new command or normal shutdown replenishes the poll
+# budget. Pending on the last sample is a fault, not a fresh deadline.
+proc xgBegin s phase
+local budget
+budget = load64 s 288
+store64 s budget 296
+store64 s phase 256
+return 1
+end
+
+proc xgAwait s
+local left
+left = load64 s 296
+if left < 2 goto bad
+left = left - 1
+store64 s left 296
+return 1
+bad:
+return 0
+end
+
+# After deleting I/O SQ then CQ with no outstanding work, request normal
+# shutdown. Do not reset, unmap, clear BME, or release on SHST complete.
+proc xgShutdown s
+local bar v
+bar = load64 s 96
+v = load32 bar 28
+if v != 1 goto bad
+store32 bar 0x464001 20
+v = load32 bar 20
+if v != 0x464001 goto bad
+v = call xgBegin s 11
+return v
+bad:
+return 0
+end
+
+proc xgStop s phase
+local bar v
+v = call xgRegisters s 0x464001
+if v != 1 goto bad
+bar = load64 s 96
+v = load32 bar 28
+if v == 9 goto complete
+if v == 5 goto started
+if v != 1 goto bad
+if phase != 11 goto bad
+goto wait
+started:
+store64 s 12 256
+wait:
+v = call xgAwait s
+return v
+complete:
+store64 s 13 256
+return 4
+bad:
+return 0
+end
+
+# Called only on RDY or one acknowledged successful admin completion.
+# Phase 1..5 selects the NEXT naBuild kind. Gate each transition using
+# the acquired response, including Number of Queues before Create CQ.
+proc xgNext s phase
+local a vs p v kind next
+if phase == 1 goto issue
+if phase == 2 goto controller
+if phase == 3 goto namespace
+if phase == 4 goto allocation
+if phase == 5 goto issue
+if phase == 6 goto ready
+if phase == 9 goto delete
+if phase != 10 goto bad
+v = call xgShutdown s
+return v
+controller:
+a = load64 s 56
+vs = load64 s 272
+p = a + 16384
+v = call xgCtrl p vs
+if v != 1 goto bad
+goto issue
+namespace:
+a = load64 s 56
+vs = load64 s 272
+p = a + 20480
+v = call xgNamespace p vs
+if v != 1 goto bad
+goto issue
+allocation:
+v = load64 s 456
+v = call naQueues v
+if v != 1 goto bad
+issue:
+kind = phase
+goto submit
+delete:
+kind = 7
+# cut submit s phase kind
+submit:
+v = call xgAdmin s kind
+if v != 1 goto bad
+next = phase + 1
+v = call xgBegin s next
+return v
+ready:
+store64 s 7 256
+return 2
+bad:
+return 0
+end
+
+# Only a successful READ completion publishes the pending byte count.
+# A caller may consume that prefix of page 6 before the next operation.
+proc xgStep s phase
+local bar status line v bytes
+bar = load64 s 96
+status = load32 bar 28
+if phase == 1 goto enabling
+if status != 1 goto bad
+line = 1
+if phase != 8 goto poll
+line = 3
+# cut poll s phase line
+poll:
+v = call xgPoll s line
+if v == 2 goto wait
+if v != 1 goto bad
+if phase != 8 goto advance
+bytes = load64 s 304
+store64 s bytes 312
+store64 s 7 256
+return 3
+enabling:
+if status == 0 goto wait
+if status != 1 goto bad
+advance:
+v = call xgNext s phase
+return v
+wait:
+v = call xgAwait s
+return v
+bad:
+return 0
+end
+
+# Pending states take only a fresh poll. Ready takes only READ or close.
+proc xgRun s phase op arg n
+local v bar
+if phase == 7 goto ready
+if op != 1 goto bad
+if arg != 0 goto bad
+if n != 0 goto bad
+if 10 < phase goto stopping
+goto live
+ready:
+if op == 2 goto live
+if op != 3 goto bad
+if arg != 0 goto bad
+if n != 0 goto bad
+# cut live s phase op arg n
+live:
+v = call xgRegisters s 0x460001
+if v != 1 goto bad
+if op != 1 goto request
+v = call xgStep s phase
+return v
+request:
+bar = load64 s 96
+v = load32 bar 28
+if v != 1 goto bad
+if op != 2 goto close
+v = call xgRead s arg n
+if v != 1 goto bad
+v = call xgBegin s 8
+return v
+close:
+v = call xgAdmin s 6
+if v != 1 goto bad
+v = call xgBegin s 9
+return v
+stopping:
+v = call xgStop s phase
+return v
+bad:
+return 0
+end
+
+# Sole public transport. Supply the same private page throughout, with
+# fresh header evidence and all rights on every operation. Never invoke
+# helpers independently or reinitialize this page while mappings are live.
+# op 0 open(budget,0), 1 advance(0,0), 2 READ(slba,blocks), 3 close(0,0).
+# Results 0 fault, 1 pending, 2 ready, 3 data, 4 stopped. Every fault on
+# an active owner latches 255. Pin on EVERY return until separately drained.
+proc xgDrive s epoch rights op arg n
+local phase v
+if s < 4096 goto absent
+if 0x7ffffffff000 < s goto absent
+v = s & 4095
+if v != 0 goto absent
+phase = load64 s 256
+if 12 < phase goto absent
+store64 s 0 312
+v = call xgGrant s epoch rights
+if v != 1 goto fault
+if phase == 0 goto open
+v = call xgSame s
+if v != 1 goto fault
+v = call xgRun s phase op arg n
+goto result
+open:
+if op != 0 goto fault
+if n != 0 goto fault
+v = call xgOpen s arg
+# cut result s v
+result:
+if v == 0 goto fault
+return v
+fault:
+store64 s 255 256
+absent:
+return 0
+end

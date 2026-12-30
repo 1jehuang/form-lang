@@ -1,0 +1,222 @@
+import XgQueuePlan
+system implements XpsIo
+# Internal. Low 32 bits of ndStart/ndPoll must match the new cursor,
+# high bits the selected doorbell. Never read a doorbell. UC accesses,
+# coherent ordered WB DMA, no intervening sync required on this platform.
+proc xgBell s line bell cursor
+local stride off v bar p
+if 3 < line goto bad
+if 63 < cursor goto bad
+v = bell & 0xffffffff
+if v != cursor goto bad
+off = bell >> 32
+if off < 4096 goto bad
+if 0x1c00 < off goto bad
+v = off & 3
+if v != 0 goto bad
+stride = load64 s 280
+v = stride * line
+v = v + 4096
+if off != v goto bad
+bar = load64 s 96
+v = load32 bar 28
+if v != 1 goto bad
+p = bar + off
+store32 p cursor
+v = load32 bar 28
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+proc xgKick s q cid line
+local bell tail v
+bell = call ndStart q cid
+if bell == 0 goto bad
+tail = load64 q 24
+v = call xgBell s line bell tail
+return v
+bad:
+return 0
+end
+
+# One command total. Neither pair may be busy or poisoned. Return a
+# depth-64 free slot, or the out-of-range sentinel 64 before any SQ store.
+proc xgSlot s q
+local tail v
+v = load64 s 384
+if v != 0 goto bad
+v = load64 s 464
+if v != 0 goto bad
+tail = load64 q 24
+if 63 < tail goto bad
+v = load64 q 32
+if v != tail goto bad
+return tail
+bad:
+return 64
+end
+
+# The only admin kinds: Identify Controller/Namespace, Number of Queues,
+# Create CQ/SQ and Delete SQ/CQ. Each occupies exactly one ASQ slot.
+proc xgAdmin s kind
+local q sq tail cid nsid iova dma v
+q = s + 384
+tail = call xgSlot s q
+if 63 < tail goto bad
+sq = load64 s 56
+iova = load64 s 72
+nsid = 0
+if kind == 1 goto controller
+if kind == 2 goto namespace
+if kind == 4 goto cq
+if kind == 5 goto iosq
+if kind == 3 goto nodata
+if kind == 6 goto nodata
+if kind != 7 goto bad
+nodata:
+dma = 0
+goto build
+controller:
+dma = iova + 16384
+goto build
+namespace:
+nsid = 1
+dma = iova + 20480
+goto build
+cq:
+dma = iova + 12288
+goto build
+iosq:
+dma = iova + 8192
+# cut build s q sq tail kind nsid dma
+build:
+cid = tail + 1
+v = call naBuild sq tail kind nsid dma cid
+if v != 1 goto bad
+v = call xgKick s q cid 0
+return v
+bad:
+return 0
+end
+
+# Compose nioBuild rather than using a second NVM command encoder.
+# There is no caller-controlled opcode, NSID, capacity or PRP selection.
+proc xgRequest r cid dma lba blocks
+store64 r 2
+store64 r cid 8
+store64 r 1 16
+store64 r 8001573552 24
+store64 r lba 32
+store64 r blocks 40
+store64 r 512 48
+store64 r dma 56
+store64 r 4096 64
+return 1
+end
+
+# Require all 64 bytes of the actual freshly encoded IOSQE, including
+# opcode READ (02h), NSID 1 and no flags, metadata or second page.
+proc xgVerify p cid dma lba blocks
+local v want
+want = cid << 16
+want = want | 0x100000002
+v = load64 p
+if v != want goto bad
+v = load64 p 8
+if v != 0 goto bad
+v = load64 p 16
+if v != 0 goto bad
+v = load64 p 24
+if v != dma goto bad
+v = load64 p 32
+if v != 0 goto bad
+v = load64 p 40
+if v != lba goto bad
+want = blocks - 1
+v = load64 p 48
+if v != want goto bad
+v = load64 p 56
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc xgRead s lba blocks
+local v q tail cid a sq r dma p
+if blocks == 0 goto bad
+if 8 < blocks goto bad
+v = 8001573552 - blocks
+if v < lba goto bad
+q = s + 464
+tail = call xgSlot s q
+if 63 < tail goto bad
+cid = tail + 1
+a = load64 s 56
+sq = a + 8192
+r = s + 544
+dma = load64 s 72
+dma = dma + 24576
+# cut send s q sq tail cid r dma lba blocks
+send:
+v = call xgRequest r cid dma lba blocks
+if v != 1 goto bad
+v = call nioBuild sq 64 tail r
+if v != 1 goto bad
+p = tail << 6
+p = sq + p
+v = call xgVerify p cid dma lba blocks
+if v != 1 goto bad
+v = blocks << 9
+store64 s v 304
+v = call xgKick s q cid 2
+return v
+bad:
+return 0
+end
+
+# 0 terminal, 1 retired and acknowledged, 2 phase pending. ndPoll reads
+# the phase before other fields and poisons mismatched SQID/CID/SQHD.
+# Acquire before reading any other CQE or DMA bytes is an external x86
+# ordering precondition. Also reject nonzero status bits outside SC/SCT.
+proc xgPoll s line
+local a q cq head phase e bell v
+a = load64 s 56
+if line == 1 goto admin
+if line != 3 goto bad
+q = s + 464
+cq = a + 12288
+goto inspect
+admin:
+q = s + 384
+cq = a + 4096
+# cut inspect s line q cq
+inspect:
+v = load64 q
+if v != 1 goto bad
+head = load64 q 32
+if 63 < head goto bad
+phase = load64 q 40
+if 1 < phase goto bad
+e = head << 4
+e = cq + e
+bell = call ndPoll q e
+if bell == 0 goto pending
+v = load16 e 14
+if v != phase goto bad
+v = load64 q 56
+if v != 0 goto bad
+v = load64 q 64
+if v != 0 goto bad
+head = load64 q 32
+v = call xgBell s line bell head
+return v
+pending:
+v = load64 q
+if v != 1 goto bad
+return 2
+bad:
+return 0
+end

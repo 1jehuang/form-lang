@@ -1,0 +1,178 @@
+import XgGrantPlan
+system implements XpsIo
+# XPS 0000:01:00.0 below 00:06.0. Stable PCI type 0 header snapshot
+# from the same owner as the decoded BAR and mapping. Demand a 64-bit
+# non-prefetchable BAR0, IO off, MSE on, INTx disabled. The external
+# mediator enables BME only AFTER isolation. Never size by writing a BAR.
+proc xgPci s base command
+local v cfg
+v = load64 s
+if v != 0x100 goto bad
+v = load64 s 80
+if v != 0x30 goto bad
+v = load64 s 104
+if v != 0x4000 goto bad
+v = load64 s 112
+if v != 0x4000 goto bad
+v = load64 s 184
+if v != 64 goto bad
+if base < 0x100000 goto bad
+if 0xfffffffffc000 < base goto bad
+v = base & 0x3fff
+if v != 0 goto bad
+cfg = s + 192
+v = load32 cfg
+if v != 0x00311e0f goto bad
+v = load32 cfg 8
+if v != 0x01080201 goto bad
+v = load8 cfg 14
+v = v & 127
+if v != 0 goto bad
+v = load32 cfg 44
+if v != 0x017f1e0f goto bad
+v = load64 cfg 16
+v = v ^ 4
+if v != base goto bad
+v = load16 cfg 4
+v = v & 0x407
+if v != command goto bad
+return 1
+bad:
+return 0
+end
+
+# Exact fresh second-level entry readbacks, not addresses to dereference.
+# VT-d 4.1, 4 KiB leaves, no A/D, ZLR=1. Only submission pages readable.
+proc xgLeaves s pa
+local entry v
+entry = pa | 1
+v = load64 s 128
+if v != entry goto bad
+entry = pa + 0x1002
+v = load64 s 136
+if v != entry goto bad
+entry = pa + 0x2001
+v = load64 s 144
+if v != entry goto bad
+entry = pa + 0x3002
+v = load64 s 152
+if v != entry goto bad
+entry = pa + 0x4002
+v = load64 s 160
+if v != entry goto bad
+entry = pa + 0x5002
+v = load64 s 168
+if v != entry goto bad
+entry = pa + 0x6002
+v = load64 s 176
+if v != entry goto bad
+return 1
+bad:
+return 0
+end
+
+# Private physical backing: state, 4-page SL hierarchy and 7-page arena.
+# scDmaApart is only a pure interval predicate. Do not use the SC root.
+proc xgRam s base pa
+local v sl cpu
+sl = load64 s 40
+if sl < 0x100000 goto bad
+if 0x7fffc000 < sl goto bad
+cpu = load64 s 120
+if cpu < 0x100000 goto bad
+if 0x7ffff000 < cpu goto bad
+if pa < 0x100000 goto bad
+if 0x7fff9000 < pa goto bad
+v = sl | cpu
+v = v | pa
+v = v & 4095
+if v != 0 goto bad
+# cut apart s base pa sl cpu
+apart:
+v = call scDmaApart cpu 4096 sl 0x4000
+if v != 1 goto bad
+v = call scDmaApart cpu 4096 pa 0x7000
+if v != 1 goto bad
+v = call scDmaApart sl 0x4000 pa 0x7000
+if v != 1 goto bad
+v = call scDmaApart base 0x4000 cpu 4096
+if v != 1 goto bad
+v = call scDmaApart base 0x4000 sl 0x4000
+if v != 1 goto bad
+v = call scDmaApart base 0x4000 pa 0x7000
+if v != 1 goto bad
+v = call xgLeaves s pa
+return v
+bad:
+return 0
+end
+
+# Internal. Read only the supplied control page. Check the XPS dmar2
+# snapshot, epoch, exact extents and a single isolated PT. No BAR, PCI
+# hardware, live table or DMA page reads. A match cannot acquire rights.
+proc xgCheck s epoch command
+local v base pa a bar iova
+if s < 4096 goto bad
+if 0x7ffffffff000 < s goto bad
+v = s & 4095
+if v != 0 goto bad
+if epoch == 0 goto bad
+v = load64 s 8
+if v != epoch goto bad
+v = load64 s 16
+if v != 0x71 goto bad
+v = load64 s 24
+if v != 0xe9de008cee690402 goto bad
+v = load64 s 32
+if v != 0x12c89804f0efda goto bad
+v = load64 s 64
+if v != 0x7000 goto bad
+iova = load64 s 72
+if iova < 0x200000 goto bad
+if 0x3fe00000 < iova goto bad
+v = iova & 0x1fffff
+if v != 0 goto bad
+# cut windows s command
+windows:
+a = load64 s 56
+if a < 4096 goto bad
+if 0x7fffffff9000 < a goto bad
+bar = load64 s 96
+if bar < 4096 goto bad
+if 0x7fffffffc000 < bar goto bad
+v = a | bar
+v = v & 4095
+if v != 0 goto bad
+v = call scDmaApart s 4096 a 0x7000
+if v != 1 goto bad
+v = call scDmaApart s 4096 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart a 0x7000 bar 0x4000
+if v != 1 goto bad
+base = load64 s 88
+v = call xgPci s base command
+if v != 1 goto bad
+pa = load64 s 48
+v = call xgRam s base pa
+return v
+bad:
+return 0
+end
+
+# Public, for staging only. BME off, leaves proposed, not active.
+proc xgPreflight s epoch
+local v
+v = call xgCheck s epoch 0x402
+return v
+end
+
+# Public. Require fresh attestation of all eight obligations on each
+# operation. Read back BME on and the matching active leaf snapshots.
+proc xgGrant s epoch rights
+local v
+if rights != 255 goto bad
+v = call xgCheck s epoch 0x406
+return v
+bad:
+return 0
+end

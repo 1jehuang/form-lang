@@ -1,0 +1,139 @@
+import XgControlPlan
+system implements XpsIo
+# Internal. Copy the immutable 16-word grant prefix, then clear all seven
+# pages, including every CQ phase tag. Controller disabled and quiescent.
+proc xgReserve s a
+local off p v
+off = 0
+# cut save s a off
+save:
+p = s + off
+v = load64 p
+store64 p v 640
+off = off + 8
+if off < 128 goto save
+off = 0
+# cut wipe a off
+wipe:
+p = a + off
+store64 p 0
+off = off + 8
+if off < 0x7000 goto wipe
+return 1
+end
+
+# No later operation can redirect a pointer, grant or epoch even to a
+# different well-formed one. Recheck before any active device access.
+proc xgSame s
+local off p x y
+off = 0
+# cut check s off
+check:
+p = s + off
+x = load64 p
+y = load64 p 640
+if x != y goto bad
+off = off + 8
+if off < 128 goto check
+return 1
+bad:
+return 0
+end
+
+# Require live register readbacks on the same UC mapping. The controller
+# must implement INTMS bit zero with MSI/MSI-X disabled. All interrupts
+# also masked externally. Use the IOVA, never a CPU or physical address.
+proc xgRegisters s cc
+local bar iova expected v
+bar = load64 s 96
+iova = load64 s 72
+expected = load64 s 264
+v = load64 bar
+if v != expected goto bad
+expected = load64 s 272
+v = load32 bar 8
+if v != expected goto bad
+v = load32 bar 20
+if v != cc goto bad
+v = load32 bar 12
+v = v & 1
+if v != 1 goto bad
+v = load32 bar 36
+if v != 0x3f003f goto bad
+v = load64 bar 40
+if v != iova goto bad
+expected = iova + 4096
+v = load64 bar 48
+if v != expected goto bad
+return 1
+bad:
+return 0
+end
+
+# No reset, ownership transfer or interrupt setup. Require an externally
+# authenticated cold handoff, CC=0 and CSTS=0. Read back before CC.EN.
+proc xgEnable s bar
+local iova v
+iova = load64 s 72
+v = load32 bar 20
+if v != 0 goto bad
+v = load32 bar 28
+if v != 0 goto bad
+store32 bar 0xffffffff 12
+store32 bar 0x3f003f 36
+store64 bar iova 40
+v = iova + 4096
+store64 bar v 48
+v = call xgRegisters s 0
+if v != 1 goto bad
+v = load32 bar 28
+if v != 0 goto bad
+store32 bar 0x460001 20
+v = load32 bar 20
+if v != 0x460001 goto bad
+v = load32 bar 28
+if 1 < v goto bad
+return 1
+bad:
+return 0
+end
+
+# Private offsets: phase 256, CAP/VS/stride 264..280, budget and remaining
+# samples 288/296, requested/returned bytes 304/312, nd state 384 and 464,
+# nioBuild input 544. RAM-only reservations, never returned to firmware.
+proc xgOpen s budget
+local bar a cap vs stride v q
+if budget == 0 goto bad
+if 0x100000 < budget goto bad
+bar = load64 s 96
+cap = load64 bar
+vs = load32 bar 8
+stride = call xgStride cap vs
+if stride == 0 goto bad
+v = load32 bar 20
+if v != 0 goto bad
+v = load32 bar 28
+if v != 0 goto bad
+# cut init s budget bar cap vs stride
+init:
+q = s + 384
+v = call ndInit q 0 stride
+if v != 1 goto bad
+q = s + 464
+v = call ndInit q 1 stride
+if v != 1 goto bad
+store64 s cap 264
+store64 s vs 272
+store64 s stride 280
+store64 s budget 288
+store64 s budget 296
+a = load64 s 56
+v = call xgReserve s a
+if v != 1 goto bad
+v = call xgEnable s bar
+if v != 1 goto bad
+store64 s 1 256
+return 1
+bad:
+return 0
+end

@@ -1,0 +1,250 @@
+import XgDomainPlan
+system implements XpsIo
+# VT-d rev. 4.1, sections 3.4.3, 3.10, 9.2, 9.4-6, 9.8, 11.4.5.
+# Only 0000:01:00.0 on an exclusively owned cold unit. No SC context.
+# Unpublished RAM, never hardware. See XgDomain.md for allocator and
+# noncoherent visibility obligations. Only xgDomain and xgDomainCheck
+# are public. A zero result invalidates any prior result.
+
+# Reject CPU window conflicts before the first snapshot read. g is the
+# fixed 160-byte allocator record. s is the XgGrant control page.
+proc xgDomainRoom s bar g out bytes
+local v
+if bytes != 0x8000 goto bad
+if s < 4096 goto bad
+if 0x7ffffffff000 < s goto bad
+if bar < 4096 goto bad
+if 0x7fffffffc000 < bar goto bad
+if g < 4096 goto bad
+if 0x7fffffffff60 < g goto bad
+if out < 4096 goto bad
+if 0x7fffffff8000 < out goto bad
+v = s | bar
+v = v | out
+v = v & 4095
+if v != 0 goto bad
+v = g & 7
+if v != 0 goto bad
+# cut apart s bar g out
+apart:
+v = call scDmaApart s 4096 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart g 160 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart out 0x8000 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart g 160 s 4096
+if v != 1 goto bad
+v = call scDmaApart out 0x8000 s 4096
+if v != 1 goto bad
+v = call scDmaApart out 0x8000 g 160
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Reuse XgGrant's BME-off path. Test the independently reserved first
+# ten allocator words against the control page, not just a matching RID.
+proc xgDomainGrant s epoch bar g out bytes
+local v a off ptr want root pa cpu base
+v = call xgDomainRoom s bar g out bytes
+if v != 1 goto bad
+v = call xgPreflight s epoch
+if v != 1 goto bad
+v = load64 s 96
+if v != bar goto bad
+a = load64 s 56
+v = call scDmaApart out 0x8000 a 0x7000
+if v != 1 goto bad
+v = call scDmaApart g 160 a 0x7000
+if v != 1 goto bad
+off = 0
+# cut match s epoch g out off
+match:
+ptr = s + off
+want = load64 ptr
+ptr = g + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 80 goto match
+# cut reserve s epoch g out
+reserve:
+v = load64 g 80
+if v != out goto bad
+root = load64 g 88
+if root < 0x100000 goto bad
+if 0x7fff8000 < root goto bad
+want = root + 0x4000
+v = load64 s 40
+if v != want goto bad
+v = load64 g 96
+if v != 0x8000 goto bad
+pa = load64 s 48
+v = load64 g 104
+if v != pa goto bad
+# xgPreflight checks the four SL pages. Also exclude aliases with the
+# four-page prefix: arena, CPU-only control page and decoded BAR0.
+v = call scDmaApart root 0x8000 pa 0x7000
+if v != 1 goto bad
+cpu = load64 s 120
+v = call scDmaApart root 0x8000 cpu 4096
+if v != 1 goto bad
+base = load64 s 88
+v = call scDmaApart root 0x8000 base 0x4000
+if v != 1 goto bad
+# cut cold g epoch root
+cold:
+v = load64 g 112
+if v != epoch goto bad
+v = load64 g 120
+if v != 31 goto bad
+v = load64 g 128
+if v != 0 goto bad
+v = load64 g 136
+if v != 0 goto bad
+return root
+bad:
+return 0
+end
+
+# Public: build once. No stores on refusal. The caller must retain the
+# immutable snapshots, exclusive backing and durable high-water mark.
+proc xgDomain s epoch bar g out bytes
+local root v pa iova off ptr rt
+root = call xgDomainGrant s epoch bar g out bytes
+if root == 0 goto bad
+v = load64 g 144
+if epoch <= v goto bad
+v = load64 g 152
+if v != 0 goto bad
+pa = load64 s 48
+iova = load64 s 72
+off = 0
+# cut wipe out root pa iova g epoch off
+wipe:
+ptr = out + off
+store64 ptr 0
+off = off + 8
+if off < 0x8000 goto wipe
+# cut leaves out root pa iova g epoch
+leaves:
+# Exactly seven aligned pages: ASQ, ACQ, SQ, CQ, Identify, PRP1, PRP2.
+v = pa | 1
+store64 out v 0x7000
+v = pa + 0x1002
+store64 out v 0x7008
+v = pa + 0x2001
+store64 out v 0x7010
+v = pa + 0x3002
+store64 out v 0x7018
+v = pa + 0x4002
+store64 out v 0x7020
+v = pa + 0x5002
+store64 out v 0x7028
+v = pa + 0x6002
+store64 out v 0x7030
+# cut link out root iova g epoch
+link:
+# One 2 MiB-aligned IOVA in [2 MiB,1 GiB). No superpage or A/D.
+off = iova >> 18
+ptr = out + off
+v = root + 0x7003
+store64 ptr v 0x6000
+v = root + 0x6003
+store64 out v 0x5000
+v = root + 0x5003
+store64 out v 0x4000
+# RID_PASID=0. DID=2, AW=2, PGTT=2, P=1. No first stage, PASIDE,
+# DTE, PRE, FPD or snoop overrides. Bus 1, lower context 0 only.
+store64 out 2 0x3008
+v = root + 0x4089
+store64 out v 0x3000
+v = root + 0x3001
+store64 out v 0x2000
+v = root + 0x2001
+store64 out v 0x1000
+v = root + 0x1001
+store64 out v 16
+rt = root | 0x400
+store64 g epoch 144
+store64 g rt 152
+return rt
+bad:
+return 0
+end
+
+# Exact CPU readback oracle. The seven leaf expectations are those
+# independently verified by xgPreflight. No table pointer is followed.
+proc xgDomainWord off root s pd
+local v ptr
+if off < 0x7000 goto upper
+if 0x7038 <= off goto absent
+v = off - 0x7000
+ptr = s + v
+v = load64 ptr 128
+return v
+upper:
+if off == 16 goto bus
+if off == 0x1000 goto context
+if off == 0x2000 goto directory
+if off == 0x3000 goto pasid
+if off == 0x3008 goto did
+if off == 0x4000 goto pml
+if off == 0x5000 goto pdpt
+if off == pd goto table
+absent:
+return 0
+bus:
+v = root + 0x1001
+return v
+context:
+v = root + 0x2001
+return v
+directory:
+v = root + 0x3001
+return v
+pasid:
+v = root + 0x4089
+return v
+did:
+return 2
+pml:
+v = root + 0x5003
+return v
+pdpt:
+v = root + 0x6003
+return v
+table:
+v = root + 0x7003
+return v
+end
+
+# Public and read-only. Same reservation, BME still off. Reject even
+# an unreachable, nonzero padding word. Not a visibility barrier.
+proc xgDomainCheck s epoch bar g out bytes
+local root rt v pd off want ptr
+root = call xgDomainGrant s epoch bar g out bytes
+if root == 0 goto bad
+v = load64 g 144
+if v != epoch goto bad
+rt = root | 0x400
+v = load64 g 152
+if v != rt goto bad
+pd = load64 s 72
+pd = pd >> 18
+pd = pd + 0x6000
+off = 0
+# cut scan out root s pd rt off
+scan:
+want = call xgDomainWord off root s pd
+ptr = out + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 0x8000 goto scan
+return rt
+bad:
+return 0
+end
