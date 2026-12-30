@@ -64,6 +64,9 @@
 #include "WlanOff.inc"
 #include "WlanWake.inc"
 #include "WlanSense.inc"
+#include "VtdPort.inc"
+#include "PadPort.inc"
+#include "PadLink.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -155,6 +158,9 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO WlanOff=", testWlanOff());
     failed |= row("IO WlanWake=", testWlanWake());
     failed |= row("IO WlanSense=", testWlanSense());
+    failed |= row("IO VtdPort=", testVtdPort());
+    failed |= row("IO PadPort=", testPadPort());
+    failed |= row("IO PadLink=", testPadLink());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

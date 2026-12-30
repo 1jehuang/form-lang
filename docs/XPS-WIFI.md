@@ -131,10 +131,10 @@ writes. The ROM start bit must be clear before launch, not afterward.
 
 ## What is checked
 
-The [normal build](../scripts/xps/platform_io.py) checks 172 flows, 185 cuts
-and 165 laws in 62 units and verifies the linked instructions. Both guest
+The [normal build](../scripts/xps/platform_io.py) checks 204 flows, 201 cuts
+and 200 laws in 65 units and verifies the linked instructions. Both guest
 callers require the exact checked code again in their final ELF. The tests
-challenge 62 repinned flows, 192 paired source/plan changes and 19
+challenge 65 repinned flows, 230 paired source/plan changes and 24
 linked-byte changes. The expected named check must fail, not just a hash.
 
 The [power tests](../scripts/xps/WlanWake.inc) exercise the last allowed
@@ -147,7 +147,12 @@ outputs before replaying an expired serial. These checks observe final
 memory, **not** device ordering, write posting or W1C behavior. The matched
 flows constrain the CPU operation sequence separately.
 
-Linux, Form KVM and Form EFI in TCG matched all 63 observer rows using the
+The legacy VT-d port must refuse the SC VER/CAP/ECAP tuple in an otherwise
+admissible synthetic cold fixture without modifying its state or pages. The
+Synaptics descriptor passes through a simulated LPSS session. Input Mode 3
+is written, not read back. No live HID or radio transaction is involved.
+
+Linux, Form KVM and Form EFI in TCG matched the original 63 rows using the
 same executable. The complete 26-case virtual EFI comparison reported no
 incompatibilities. The direct disk path refused `rw` on the disposable
 virtual disk. No guest booted the installed root.

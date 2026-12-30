@@ -11,12 +11,53 @@ extern uint64_t scPrepare(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_scPrepare");
 extern uint64_t scVersion(uint64_t,uint64_t,uint64_t) __asm__("fk_3_scVersion");
 extern uint64_t psLayout(uint64_t,uint64_t) __asm__("fk_2_psLayout");
+extern uint64_t vtPortOpen(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
+    __asm__("fk_6_vtPortOpen");
+extern uint64_t vtPort(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
+    __asm__("fk_6_vtPort");
 
 static uint64_t board[16], iommu[3], directory[8+73*2];
 static uint32_t calibration[8][5], phy[3];
 static _Alignas(8) uint8_t image[2138140];
 static uint8_t pad[853];
 static _Alignas(4096) uint8_t arena[0x300000];
+
+/* Use the snapshot itself for every simulated report-descriptor transfer.
+ * The controller, HID registers, IRQs and contact frames are synthetic. */
+static void psBuildReport(uint8_t *report) {
+    memcpy(report,pad,sizeof pad);
+}
+#include "PadLink.inc"
+
+/* The SC translation image is not a legacy root. First admit a synthetic
+ * cold unit, then change only VER/CAP/ECAP to the snapshot. Neither case
+ * has a grant to issue commands. No address from the snapshot is followed. */
+static int legacyExclusion(void) {
+    static _Alignas(4096) uint8_t pages[6][4096];
+    static uint8_t saved[sizeof pages];
+    uint8_t table[64]={'D','M','A','R',64,[8]=1,[36]=38,[50]=16,[52]=1,[58]=0xd9,0xfe};
+    unsigned sum=0;
+    for (size_t i=0;i<sizeof table;++i) sum+=table[i];
+    table[9]=(uint8_t)-sum;
+    uint64_t cfg[20]={0xfed90000,0x10,UINT64_C(0xc0000022660202),0xf01,0,0,0x21b,91,
+                      (uintptr_t)pages,0x100000,0x5000,0x105000,0x7000,(uintptr_t)pages[5]};
+    uint64_t trial[20];
+    memcpy(trial,cfg,sizeof cfg);
+    memset(pages,0xa5,sizeof pages);
+    if (vtPortOpen((uintptr_t)table,sizeof table,0x21b,(uintptr_t)trial,sizeof trial,91)!=1 ||
+        trial[14]!=1 || trial[15]!=0x100000) return __LINE__;
+    memcpy(saved,pages,sizeof pages);
+    if (vtPort((uintptr_t)trial,sizeof trial,91,0,(uintptr_t)pages[5],4096) ||
+        trial[14]!=8 || memcmp(saved,pages,sizeof pages)) return __LINE__;
+    /* A fresh fixture: even a stray table clear must be visible. */
+    memset(pages,0xa5,sizeof pages);
+    memcpy(saved,pages,sizeof pages);
+    memcpy(cfg+1,iommu,sizeof iommu);
+    memcpy(trial,cfg,sizeof cfg);
+    if (vtPortOpen((uintptr_t)table,sizeof table,0x21b,(uintptr_t)trial,sizeof trial,91) ||
+        memcmp(trial,cfg,sizeof cfg) || memcmp(saved,pages,sizeof pages)) return __LINE__;
+    return 0;
+}
 
 static int receive(void *p, size_t n) {
     while (n) {
@@ -72,6 +113,10 @@ static int replay(void) {
         !receive(phy,sizeof phy) || !receive(image,sizeof image) || !receive(pad,sizeof pad) ||
         invoke(0,0,(long)&extra,1)!=0) return __LINE__;
     if (psLayout((uintptr_t)pad,sizeof pad)!=0x037707080503) return __LINE__;
+    int port=legacyExclusion();
+    if (port) return 5000+port;
+    int link=testPadLink();
+    if (link) return 6000+link;
     for (unsigned i=0;i<8;++i) {
         const uint32_t *c=calibration[i];
         if (!span(c[0],12) || !span(c[1],c[2]) || !span(c[3],c[4]) ||

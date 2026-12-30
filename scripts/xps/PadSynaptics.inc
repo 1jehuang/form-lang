@@ -135,14 +135,18 @@ static int psCycle(unsigned backend, enum psCase fault, uint8_t *report) {
     return psStopped(s,0);
 }
 
-static int testPadSynaptics(void) {
-    static uint8_t storage[855];
-    uint8_t *report = storage+1;
-    uint64_t p = (uintptr_t)report;
+static void psBuildReport(uint8_t *report) {
     memcpy(report,psPrefix,sizeof psPrefix);
     for (size_t i=0; i<5; ++i)
         memcpy(report+sizeof psPrefix+i*sizeof psFinger,psFinger,sizeof psFinger);
     memcpy(report+sizeof psPrefix+5*sizeof psFinger,psSuffix,sizeof psSuffix);
+}
+
+static int testPadSynaptics(void) {
+    static uint8_t storage[855];
+    uint8_t *report = storage+1;
+    uint64_t p = (uintptr_t)report;
+    psBuildReport(report);
     if (psLayout(p,853) != UINT64_C(0x037707080503) || psLayout(p,852) || psLayout(p,854) ||
         psLayout(0,853) || psLayout(UINT64_MAX-100,853)) return __LINE__;
     /* Every byte matters, even in vendor Report ID collections. */

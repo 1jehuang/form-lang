@@ -8,6 +8,13 @@ performs PCI, MMIO or firmware calls. [Form Native](XPS-NATIVE.md) still
 rejects DMAR for its identity-DMA path. Do not use a successful return to
 bypass that check or enable bus mastering.
 
+A separate [VT-d port](../scripts/xps/VtdPort.md) reruns the builder and
+implements installation and global invalidations for a cold, coherent,
+exclusively handed-off legacy unit. It never enables bus mastering. Its nine
+additional laws constrain CPU access sequences, not the physical effect of
+an invalidation. The [vectors](../scripts/xps/VtdPort.inc) use private RAM.
+A linked-byte control changes the drain-writes bit of an IOTLB command.
+
 ## Accepted inputs
 
 The reference is Intel *Virtualization Technology for Directed I/O*

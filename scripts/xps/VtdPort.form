@@ -1,0 +1,298 @@
+import VtdPortPlan
+system implements XpsIo
+# Intel VT-d 4.1 D51397-016, sections 6.5-6.9 and 11.2-11.4. One
+# exclusively handed-off, cold, empty unit. Only vtPortOpen and vtPort
+# are protocols. Never consume user/device records or dereference DMAR PAs.
+
+proc vpRecord s bytes
+local v
+if bytes != 160 goto bad
+if s < 4096 goto bad
+if 0x7fffffffff60 < s goto bad
+v = s & 7
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc vpWindow s bar
+local v
+if bar < 4096 goto bad
+if 0x7ffffffff000 < bar goto bad
+v = bar & 4095
+if v != 0 goto bad
+v = call scDmaApart s 160 bar 4096
+return v
+bad:
+return 0
+end
+
+# Additional restrictions on top of vtDevice: C=1, IRO=15, no other
+# ECAP features. Require DRD+DWD, one fault register at 0x220, 39-bit
+# walk only. Leave just ND, CM, MGAW and ZLR to vtDevice/host policy.
+# In particular no RWBF, protected regions or enhanced command interface.
+proc vpProfile s
+local v
+v = load64 s 24
+if v != 0xf01 goto bad
+v = load64 s 16
+v = v & 0xffffffffff80ff78
+if v != 0xc0000022000200 goto bad
+return 1
+bad:
+return 0
+end
+
+# Protect the whole extended record, the mapped page and both snapshots.
+# vtPrepare independently checks the two input spans and the grant.
+proc vpPrivate s bar p n
+local v out
+v = call vpWindow s bar
+if v != 1 goto bad
+v = call scDmaApart p n s 160
+if v != 1 goto bad
+v = call scDmaApart p n bar 4096
+if v != 1 goto bad
+out = load64 s 64
+v = call vtApart out s 160
+if v != 1 goto bad
+v = call vtApart out bar 4096
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Private RAM only. The 104-byte vtPrepare record is followed by the
+# expected CPU window address, then six fresh zero words. No store on
+# refusal. Return 1 only after reselecting, building and sealing the PA.
+proc vtPortOpen p n rid s bytes epoch
+local v bar cap width root base
+v = call vpRecord s bytes
+if v != 1 goto bad
+if p < 4096 goto bad
+if n < 64 goto bad
+if 65536 < n goto bad
+v = p + n
+if v < p goto bad
+bar = load64 s 104
+v = call vpPrivate s bar p n
+if v != 1 goto bad
+v = call vpProfile s
+if v != 1 goto bad
+v = load8 p 37
+if v != 0 goto bad
+cap = load64 s 16
+cap = cap >> 16
+cap = cap & 63
+width = load8 p 36
+if cap < width goto bad
+# cut fresh p n rid s epoch bar
+fresh:
+v = load64 s 112
+if v != 0 goto bad
+v = load64 s 120
+if v != 0 goto bad
+v = load64 s 128
+if v != 0 goto bad
+v = load64 s 136
+if v != 0 goto bad
+v = load64 s 144
+if v != 0 goto bad
+v = load64 s 152
+if v != 0 goto bad
+# cut stage p n rid s epoch bar
+stage:
+root = call vtPrepare p n rid s 104 epoch
+if root == 0 goto bad
+base = load64 s
+store64 s root 120
+store64 s epoch 128
+store64 s 64 136
+store64 s bar 144
+store64 s base 152
+store64 s 1 112
+return 1
+bad:
+return 0
+end
+
+# Do not touch the implementation-specific IOTLB register until the
+# fresh VER/CAP/ECAP observations agree with the admitted configuration.
+proc vpMatch s bar root
+local base dma v w
+base = load64 s 152
+v = call vtDevice s base
+if v != 1 goto bad
+v = call vpProfile s
+if v != 1 goto bad
+dma = load64 s 88
+v = call vtExtent root dma
+if v != 1 goto bad
+v = load32 bar
+if v != 0x10 goto bad
+w = load64 s 16
+v = load64 bar 8
+if v != w goto bad
+v = load64 bar 16
+if v != 0xf01 goto bad
+return 1
+bad:
+return 0
+end
+
+# Phases 1..3. Ignore undefined actual granularities before the first
+# invalidation. The idle checks include both pending bits. Never read
+# write-only GCMD. Exact GSTS excludes QIES, IRES and concurrent changes.
+proc vpBefore bar root phase g c t
+local v
+v = c & 0xe7ffffffffffffff
+if v != 0 goto bad
+v = t & 0xf9ffffff
+if v != 0 goto bad
+if phase == 3 goto set
+if g != 0 goto bad
+if phase == 1 goto bind
+if phase != 2 goto bad
+store32 bar 0x40000000 0x18
+return 3
+bind:
+store64 bar root 0x20
+return 2
+set:
+if g == 0 goto wait
+if g != 0x40000000 goto bad
+store64 bar 0xa000000000000000 0x28
+return 4
+wait:
+return 8
+bad:
+return 0
+end
+
+# Phases 4..6. Require ICC=0, CIRG=CAIG=01 before the global IOTLB
+# invalidation. Write IVT, IIRG=01, DR and DW in the aligned high dword
+# only: the low 32 bits are RsvdP. No IVA write. Require IVT=0 and
+# IIRG=IAIG=01, DR+DW readback before TE. No fallback to untranslated DMA.
+proc vpAfter bar phase g c t
+local v
+if phase == 4 goto context
+if c != 0x2800000000000000 goto bad
+if phase == 5 goto drain
+if phase != 6 goto bad
+if t != 0x12030000 goto bad
+if g == 0x40000000 goto wait
+if g != 0xc0000000 goto bad
+return 7
+context:
+if g != 0x40000000 goto bad
+v = t & 0xf9ffffff
+if v != 0 goto bad
+v = c & 0xe7ffffffffffffff
+if v == 0xa000000000000000 goto wait
+if c != 0x2800000000000000 goto bad
+store32 bar 0x90030000 0xfc
+return 5
+drain:
+if g != 0x40000000 goto bad
+v = t & 0xf9ffffff
+if v == 0x90030000 goto wait
+if t != 0x12030000 goto bad
+store32 bar 0x80000000 0x18
+return 6
+wait:
+return 8
+bad:
+return 0
+end
+
+# A full sample per batch. Drop CCMD.FM and SID (write-only). Require
+# FECTL.IM=1, IP=0 and a completely quiet FSTS, even its unspecified FRI.
+# RTADDR is empty at entry, then must always equal the sealed legacy root.
+proc vpStep bar root phase
+local g r c t v
+g = load32 bar 0x1c
+r = load64 bar 0x20
+c = load64 bar 0x28
+c = c & 0xfffffffc0000ffff
+t = load32 bar 0xfc
+v = load32 bar 0x38
+if v != 0x80000000 goto bad
+v = load32 bar 0x34
+if v != 0 goto bad
+if phase == 1 goto cold
+if r != root goto bad
+if phase < 4 goto early
+v = call vpAfter bar phase g c t
+return v
+cold:
+if r != 0 goto bad
+early:
+v = call vpBefore bar root phase g c t
+return v
+bad:
+return 0
+end
+
+# Each batch requires the same exclusive lease and ALL seven attestations
+# in VtdPort.md, including publication and I/O barriers, quiescence, and a
+# live independent deadline. At most one MMIO store per call. Return 1
+# pending, 2 confirmed translation only, 0 stop. A stale or malformed
+# outer call is quiet. Active failures latch 8. On ANY zero, even stale,
+# quarantine externally: keep BME off, freeze the unit, hold every page.
+# Never clear faults, retry a command, turn off TE or free the grant here.
+proc vtPort s bytes epoch rights bar span
+local v phase root fuel next
+v = call vpRecord s bytes
+if v != 1 goto stale
+if epoch == 0 goto stale
+v = load64 s 128
+if epoch != v goto stale
+phase = load64 s 112
+if phase < 1 goto stale
+if 6 < phase goto stale
+# cut owner s epoch rights bar span phase
+owner:
+if rights != 127 goto fault
+if span != 4096 goto fault
+v = load64 s 56
+if v != epoch goto fault
+v = load64 s 104
+if v != bar goto fault
+v = load64 s 144
+if v != bar goto fault
+root = load64 s 120
+v = load64 s 72
+if v != root goto fault
+fuel = load64 s 136
+if fuel == 0 goto fault
+if 64 < fuel goto fault
+# cut issue s bar root phase fuel
+issue:
+v = call vpWindow s bar
+if v != 1 goto fault
+v = call vpMatch s bar root
+if v != 1 goto fault
+v = call vpStep bar root phase
+# cut retire s phase fuel v
+retire:
+if v == 8 goto busy
+next = phase + 1
+if v != next goto fault
+store64 s next 112
+if next == 7 goto done
+return 1
+done:
+return 2
+busy:
+if phase < 3 goto fault
+if fuel <= 1 goto fault
+fuel = fuel - 1
+store64 s fuel 136
+return 1
+fault:
+store64 s 8 112
+stale:
+return 0
+end

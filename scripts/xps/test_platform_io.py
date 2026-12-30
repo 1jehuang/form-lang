@@ -77,6 +77,9 @@ BAD = {
     'WlanOff': ('store32 bar value 0x24', 'store64 bar value 0x24', 'scOff_emit'),
     'WlanWake': ('rf = load32 bar 0x9c', 'rf = load32 bar 0x98', 'scWakeId'),
     'WlanSense': ('fh = load32 bar 0x2800', 'fh = load64 bar 0x2800', 'scSenseTake_irq'),
+    'VtdPort': ('store32 bar 0x90030000 0xfc', 'store32 bar 0x90010000 0xfc', 'vpAfter'),
+    'PadPort': ('store32 bar cmd 0x10', 'store64 bar cmd 0x10', 'ppEmit_send'),
+    'PadLink': ('if v != 2 goto bad', 'if v != 0 goto bad', 'plStep_poll'),
 }
 
 
@@ -98,6 +101,46 @@ class Devices(unittest.TestCase):
         # Change both the procedure and its corresponding plan. Require the
         # independent law itself to fail, not just the approval key or flow.
         cases = (
+            ('VtdPort', 'vpSeal',
+             ('store64 s root 120', 'store64 s epoch 120'),
+             ('write64 s (lit 0x78) root (write64 s (lit 0x80) epoch fuel)',
+              'write64 s (lit 0x78) epoch (write64 s (lit 0x80) epoch fuel)')),
+            ('VtdPort', 'vpLegacy',
+             ('v = v & 0xffffffffff80ff78', 'v = v & 0xffffffffff80ff68'),
+             ('band v (lit 0xffffffffff80ff78)', 'band v (lit 0xffffffffff80ff68)')),
+            ('VtdPort', 'vpLease',
+             ('if rights != 127 goto fault', 'if rights != 63 goto fault'),
+             ('eq rights (lit 0x7f) (eq span', 'eq rights (lit 0x3f) (eq span')),
+            ('VtdPort', 'vpIssue',
+             ('v = call vpMatch s bar root\nif v != 1', 'v = call vpMatch s bar root\nif v == 1'),
+             ('match s bar root (require command)',
+              'match s bar root (fun (v : V) => eq v (lit 0x1) fail command)')),
+            ('VtdPort', 'vpIdentity',
+             ('v = load64 bar 16\nif v != 0xf01', 'v = load64 bar 16\nif v != 0xf00'),
+             ('eq ec (lit 0xf01) (ret one) bad', 'eq ec (lit 0xf00) (ret one) bad')),
+            ('VtdPort', 'vpSample',
+             ('v = load32 bar 0x34', 'v = load32 bar 0x30'),
+             ('let quiet := read32 bar (lit 0x34)', 'let quiet := read32 bar (lit 0x30)')),
+            ('VtdPort', 'vpSample',
+             ('if r != root goto bad', 'if r == root goto bad'),
+             ('eq r root (lt phase (lit 0x4) early late) bad',
+              'eq r root bad (lt phase (lit 0x4) early late)')),
+            ('VtdPort', 'vpInstall',
+             ('store64 bar 0xa000000000000000 0x28', 'store64 bar 0xc000000000000000 0x28'),
+             ('let global := write64 bar (lit 0x28) (lit 0xa000000000000000)',
+              'let global := write64 bar (lit 0x28) (lit 0xc000000000000000)')),
+            ('VtdPort', 'vpInvalidate', BAD['VtdPort'][:2],
+             ('let flush := write32 bar (lit 0xfc) (lit 0x90030000)',
+              'let flush := write32 bar (lit 0xfc) (lit 0x90010000)')),
+            ('VtdPort', 'vpInvalidate',
+             ('if t != 0x12030000 goto bad\nstore32 bar', 'if t != 0x10030000 goto bad\nstore32 bar'),
+             ('eq t drained te bad', 'eq t (lit 0x10030000) te bad')),
+            ('VtdPort', 'vpInvalidate',
+             ('if g != 0xc0000000 goto bad', 'if g != 0x80000000 goto bad'),
+             ('eq g (lit 0xc0000000) (ret (lit 0x7))', 'eq g (lit 0x80000000) (ret (lit 0x7))')),
+            ('VtdPort', 'vpRetire',
+             ('if fuel <= 1 goto fault', 'if fuel <= 0 goto fault'),
+             ('lt one fuel count fail', 'lt (lit 0x0) fuel count fail')),
             ('Dmar', 'dmNoReserved',
              ('v = load16 p\nif v != 0', 'v = load16 p\nif v != 1'),
              ('eq kind (lit 0x0) fields', 'eq kind (lit 0x1) fields')),
@@ -143,6 +186,83 @@ class Devices(unittest.TestCase):
             ('PadSynaptics', 'psExactOnly',
              ('if layout != 0x037707080503 goto bad\n# cut program', 'if layout == 0x037707080503 goto bad\n# cut program'),
              ('eq layout (lit 0x37707080503) (program s layout) bad', 'eq layout (lit 0x37707080503) bad (program s layout)')),
+            ('PadPort', 'ppWire', BAD['PadPort'][:2],
+             ('(write32 bar (lit 0x10) cmd (permit', '(write64 bar (lit 0x10) cmd (permit')),
+            ('PadPort', 'ppLease',
+             ('if rights != 31 goto denied', 'if rights != 30 goto denied'),
+             ('eq rights (lit 0x1f) (eq epoch z no spans)', 'eq rights (lit 0x1e) (eq epoch z no spans)')),
+            ('PadPort', 'ppRanges',
+             ('ppApart d 128 s 4496', 'ppApart d 128 s 4304'),
+             ('split s session (split bar page final)', 'split s (lit 0x10d0) (split bar page final)')),
+            ('PadPort', 'ppCredit',
+             ('fuel = fuel - 1', 'fuel = fuel - 0'),
+             ('write64 d credit (sat fuel one) save', 'write64 d credit (sat fuel z) save')),
+            ('PadPort', 'ppExpiry',
+             ('if v != 1 goto quarantine', 'if v == 1 goto quarantine'),
+             ('(eq v one repair halt)', '(eq v one halt repair)')),
+            ('PadPort', 'ppIdentity',
+             ('if v != 0x44570140 goto bad', 'if v != 0x44570141 goto bad'),
+             ('eq id (lit 0x44570140) version no', 'eq id (lit 0x44570141) version no')),
+            ('PadPort', 'ppTimingGate',
+             ('if low < v goto bad', 'if v < low goto bad'),
+             ('lt low (plus tx (lit 0x2)) no timer', 'lt (plus tx (lit 0x2)) low no timer')),
+            ('PadPort', 'ppDisabled',
+             ('proc ppSetup d bar\nlocal v\nv = load32 bar 0x9c', 'proc ppSetup d bar\nlocal v\nv = load32 bar 0x6c'),
+             ('read32 bar (lit 0x9c) (fun (v : V) => eq v one wait', 'read32 bar (lit 0x6c) (fun (v : V) => eq v one wait')),
+            ('PadPort', 'ppRate',
+             ('con = 0x65', 'con = 0x45'),
+             ('(choose 0x1c 0x65)', '(choose 0x1c 0x45)')),
+            ('PadPort', 'ppReadback',
+             ('store32 counts low 4', 'store32 counts high 4'),
+             ('write32 counts four low', 'write32 counts four high')),
+            ('PadPort', 'ppReceive',
+             ('store8 ptr data 128', 'store8 ptr data 129'),
+             ('write8 (plus bus i) (lit 0x80) v next', 'write8 (plus bus i) (lit 0x81) v next')),
+            ('PadPort', 'ppIndex',
+             ('cmd = load32 ptr 144', 'cmd = load32 ptr 148'),
+             ('(lit 0x90) (credit i n)', '(lit 0x94) (credit i n)')),
+            ('PadPort', 'ppSnapshot',
+             ('tx = load32 bar 0x74', 'tx = load32 bar 0x78'),
+             ('let last := fun (raw rx : V) => read32 bar (lit 0x74)', 'let last := fun (raw rx : V) => read32 bar (lit 0x78)')),
+            ('PadPort', 'ppDispatch',
+             ('call pbiPump bus raw tx rx', 'call pbiPump bus raw rx tx'),
+             ('(pbiPump bus raw tx rx (fun (v : V) =>\n    eq v', '(pbiPump bus raw rx tx (fun (v : V) =>\n    eq v')),
+            ('PadPort', 'ppStopGate',
+             ('v = load32 bar 0x60', 'v = load32 bar 0x54'),
+             ('\n  let ack := read32 bar (lit 0x60)', '\n  let ack := read32 bar (lit 0x54)')),
+            ('PadPort', 'ppSuccess',
+             ('store64 bus 2', 'store64 bus 1'),
+             ('let publish := write64 bus z two', 'let publish := write64 bus z one')),
+            ('PadPort', 'ppFirstCause',
+             ('src = load32 bar 0x80', 'src = load32 bar 0x54'),
+             ('read32 bar (lit 0x80) (record raw)', 'read32 bar (lit 0x54) (record raw)')),
+            ('PadPort', 'ppCancel',
+             ('store32 bar 3 0x6c', 'store32 bar 1 0x6c'),
+             ('let cancel := write32 bar (lit 0x6c) (lit 0x3)', 'let cancel := write32 bar (lit 0x6c) one')),
+            ('PadPort', 'ppQuiet',
+             ('store64 d 8\nreturn 0', 'store64 d 8\nreturn 2'),
+             ('let close := write64 d z (lit 0x8) (ret z)', 'let close := write64 d z (lit 0x8) (ret (lit 0x2))')),
+            ('PadPort', 'ppBegin',
+             ('store32 bar 0 0x30', 'store32 bar 1 0x30'),
+             ('let disable := write32 bar (lit 0x30) z', 'let disable := write32 bar (lit 0x30) one')),
+            ('PadPort', 'ppBurst',
+             ('if 16 < rx goto bad', 'if 17 < rx goto bad'),
+             ('lt (lit 0x10) rx (ret (lit 0x0))', 'lt (lit 0x11) rx (ret (lit 0x0))')),
+            ('PadPort', 'ppActive',
+             ('if phase == 5 goto emit', 'if phase == 3 goto emit'),
+             ('let pump := eq phase (lit 0x5)', 'let pump := eq phase (lit 0x3)')),
+            ('PadLink', 'plLease',
+             ('if rights != 31 goto bad', 'if rights != 30 goto bad'),
+             ('eq rights (lit 0x1f) (eq epoch', 'eq rights (lit 0x1e) (eq epoch')),
+            ('PadLink', 'plOrder',
+             ('if event != want goto bad', 'if event == want goto bad'),
+             ('eq event want advance reject', 'eq event want reject advance')),
+            ('PadLink', 'plCompletion', BAD['PadLink'][:2],
+             ('eq status (lit 0x2) deliver', 'eq status (lit 0x0) deliver')),
+            ('PadLink', 'plQuarantine',
+             ('store64 s 4 4632', 'store64 s 0 4632'),
+             ('stop s (fun (v : V) => write64 s (lit 0x1218) (lit 0x4)',
+              'stop s (fun (v : V) => write64 s (lit 0x1218) (lit 0x0)')),
             ('WlanPnvm', 'scPnExact',
              ('y = load32 b 8', 'y = load32 b 4'),
              ('read32 b (lit 0x8) (fun (y : V)', 'read32 b (lit 0x4) (fun (y : V)')),
@@ -715,6 +835,35 @@ class Devices(unittest.TestCase):
                             '48 8b 45 90 48 8b 4d c8 48 89 48 10')
         self.assertEqual(self.text.count(acq), 1)
         self._reject_byte(self.text.index(acq) + 3, 2519)
+
+    def test_linked_vtd_port(self):
+        # vpAfter: clear DW in the high-half store to IOTLB_REG.
+        cmd = bytes.fromhex('48 b9 00 00 03 90 00 00 00 00 89 88 fc 00 00 00')
+        self.assertEqual(self.text.count(cmd), 1)
+        self._reject_byte(self.text.index(cmd) + 4, 6127)
+
+    def test_linked_pad_port_data(self):
+        # Redirect the posted dword without changing either RAW read.
+        tx = bytes.fromhex('48 8b 45 e8 48 8b 4d c8 89 48 10 48 8b 45 e8 8b 40 34')
+        self.assertEqual(self.text.count(tx), 1)
+        self._reject_byte(self.text.index(tx) + 10, 6434)
+        # Redirect the receive dword without changing its data check.
+        rx = bytes.fromhex('48 8b 45 f0 8b 40 10 48 89 45 d8 48 8b 45 d8 48 b9 00 f7 ff ff')
+        self.assertEqual(self.text.count(rx), 1)
+        self._reject_byte(self.text.index(rx) + 6, 6450)
+
+    def test_linked_pad_port_abort(self):
+        # TX_ABRT_SOURCE displacement, not the following CLR_TX_ABRT.
+        code = bytes.fromhex('48 8b 45 f0 8b 80 80 00 00 00 48 89 45 e0 48 8b 45 f8 48 8b 40 78')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 6, 6559)
+
+    def test_linked_pad_link_completion(self):
+        # plStep: only port result 2 may send the completion to psEvent.
+        code = bytes.fromhex('48 8b 45 c8 48 c7 c1 02 00 00 00 48 39 c8 75 52 '
+                             '48 8b 7d f8 48 c7 c6 01 00 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 7, 6722)
 
     def test_linked_sc_identity(self):
         # scPci: change 8086:e440 to 8086:e441 in the movabs immediate.

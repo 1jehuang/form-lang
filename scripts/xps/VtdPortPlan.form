@@ -1,0 +1,902 @@
+import XpsWords
+
+def Plan_vpRecord (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s bytes : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let aligned := eq (band s (lit 0x7)) z (ret (lit 0x1)) bad;
+  eq bytes (lit 0xa0) (lt s (lit 0x1000) bad (lt (lit 0x7fffffffff60) s bad aligned)) bad
+
+def Plan_vpWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (s bar : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let page := lit 0x1000;
+  let safe := apart s (lit 0xa0) bar page (fun (v : V) => ret v);
+  lt bar page bad (lt (lit 0x7ffffffff000) bar bad (eq (band bar (lit 0xfff)) z safe bad))
+
+def Plan_vpProfile (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s : V) : R :=
+  let bad := ret (lit 0x0);
+  let cap := read64 s (lit 0x10) (fun (v : V) =>
+    eq (band v (lit 0xffffffffff80ff78)) (lit 0xc0000022000200) (ret (lit 0x1)) bad);
+  read64 s (lit 0x18) (fun (v : V) => eq v (lit 0xf01) cap bad)
+
+def Plan_vpPrivate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (apart : V -> V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (tables : V -> V -> V -> (V -> R) -> R)
+    (s bar p n : V) : R :=
+  let one := lit 0x1;
+  let bad := ret (lit 0x0);
+  let require := fun (next : R) (v : V) => eq v one next bad;
+  let area := read64 s (lit 0x40) (fun (out : V) =>
+    tables out s (lit 0xa0) (require (tables out bar (lit 0x1000) (require (ret one)))));
+  let separate := apart p n s (lit 0xa0) (require (apart p n bar (lit 0x1000) (require area)));
+  window s bar (require separate)
+
+def Plan_vtPortOpen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (private : V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tofresh : V -> V -> V -> V -> V -> V -> R)
+    (tostage : V -> V -> V -> V -> V -> V -> R)
+    (p n rid s bytes epoch : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let require := fun (next : R) (v : V) => eq v (lit 0x1) next bad;
+  let live := read64 s (lit 0x68) (fun (bar : V) =>
+    let fits := read64 s (lit 0x10) (fun (cap : V) =>
+      read8 p (lit 0x24) (fun (width : V) =>
+        lt (band (shr cap (lit 0x10)) (lit 0x3f)) width bad (tofresh p n rid s epoch bar)));
+    let flags := read8 p (lit 0x25) (fun (v : V) => eq v z fits bad);
+    private s bar p n (require (profile s (require flags))));
+  let size := lt n (lit 0x40) bad (lt (lit 0x10000) n bad (lt (plus p n) p bad live));
+  record s bytes (require (lt p (lit 0x1000) bad size))
+
+def Plan_vtPortOpen_fresh (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (private : V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tofresh : V -> V -> V -> V -> V -> V -> R)
+    (tostage : V -> V -> V -> V -> V -> V -> R)
+    (p n rid s epoch bar : V) : R :=
+  let z := lit 0x0;
+  let empty := fun (off : W64) (next : R) =>
+    read64 s (lit off) (fun (v : V) => eq v z next (ret z));
+  empty 0x70 (empty 0x78 (empty 0x80 (empty 0x88 (empty 0x90 (empty 0x98
+    (tostage p n rid s epoch bar))))))
+
+def Plan_vtPortOpen_stage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (private : V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tofresh : V -> V -> V -> V -> V -> V -> R)
+    (tostage : V -> V -> V -> V -> V -> V -> R)
+    (p n rid s epoch bar : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let seal := fun (root : V) => read64 s z (fun (base : V) =>
+    let start := write64 s (lit 0x70) one (ret one);
+    let bind := write64 s (lit 0x90) bar (write64 s (lit 0x98) base start);
+    let fuel := write64 s (lit 0x88) (lit 0x40) bind;
+    write64 s (lit 0x78) root (write64 s (lit 0x80) epoch fuel));
+  prepare p n rid s (lit 0x68) epoch (fun (root : V) => eq root z (ret z) (seal root))
+
+def Plan_vpMatch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (profile : V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (extent : V -> V -> (V -> R) -> R)
+    (s bar root : V) : R :=
+  let one := lit 0x1;
+  let bad := ret (lit 0x0);
+  let require := fun (next : R) (v : V) => eq v one next bad;
+  let ext := read64 bar (lit 0x10) (fun (ec : V) => eq ec (lit 0xf01) (ret one) bad);
+  let cap := read64 s (lit 0x10) (fun (want : V) => read64 bar (lit 0x8)
+    (fun (seen : V) => eq seen want ext bad));
+  let ver := read32 bar (lit 0x0) (fun (v : V) => eq v (lit 0x10) cap bad);
+  let pages := read64 s (lit 0x58) (fun (dma : V) => extent root dma (require ver));
+  read64 s (lit 0x98) (fun (base : V) => device s base (require (profile s (require pages))))
+
+def Plan_vpBefore (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar root phase g c t : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let set := write32 bar (lit 0x18) (lit 0x40000000) (ret (lit 0x3));
+  let bind := write64 bar (lit 0x20) root (ret (lit 0x2));
+  let first := eq g z (eq phase (lit 0x1) bind (eq phase (lit 0x2) set bad)) bad;
+  let global := write64 bar (lit 0x28) (lit 0xa000000000000000) (ret (lit 0x4));
+  let ready := eq g z (ret (lit 0x8)) (eq g (lit 0x40000000) global bad);
+  let action := eq phase (lit 0x3) ready first;
+  let idle := eq (band t (lit 0xf9ffffff)) z action bad;
+  eq (band c (lit 0xe7ffffffffffffff)) z idle bad
+
+def Plan_vpAfter (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar phase g c t : V) : R :=
+  let bad := ret (lit 0x0);
+  let pending := ret (lit 0x8);
+  let set := lit 0x40000000;
+  let ack := lit 0x2800000000000000;
+  let drained := lit 0x12030000;
+  let control := band t (lit 0xf9ffffff);
+  let flush := write32 bar (lit 0xfc) (lit 0x90030000) (ret (lit 0x5));
+  let ctx := eq (band c (lit 0xe7ffffffffffffff)) (lit 0xa000000000000000) pending
+    (eq c ack flush bad);
+  let context := eq g set (eq control (lit 0x0) ctx bad) bad;
+  let te := write32 bar (lit 0x18) (lit 0x80000000) (ret (lit 0x6));
+  let enable := eq g set (eq control (lit 0x90030000) pending (eq t drained te bad)) bad;
+  let status := eq g set pending (eq g (lit 0xc0000000) (ret (lit 0x7)) bad);
+  let verify := eq phase (lit 0x6) (eq t drained status bad) bad;
+  eq phase (lit 0x4) context (eq c ack (eq phase (lit 0x5) enable verify) bad)
+
+def Plan_vpStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (after : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (before : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (bar root phase : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let done := fun (v : V) => ret v;
+  read32 bar (lit 0x1c) (fun (g : V) => read64 bar (lit 0x20) (fun (r : V) =>
+    read64 bar (lit 0x28) (fun (raw : V) => read32 bar (lit 0xfc) (fun (t : V) =>
+      let c := band raw (lit 0xfffffffc0000ffff);
+      let early := before bar root phase g c t done;
+      let late := after bar phase g c t done;
+      let live := eq r root (lt phase (lit 0x4) early late) bad;
+      let bound := eq phase (lit 0x1) (eq r z early bad) live;
+      let quiet := read32 bar (lit 0x34) (fun (f : V) => eq f z bound bad);
+      read32 bar (lit 0x38) (fun (m : V) => eq m (lit 0x80000000) quiet bad)))))
+
+def Plan_vtPort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s bytes epoch rights bar span : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let stale := ret z;
+  let active := read64 s (lit 0x70) (fun (phase : V) =>
+    lt phase one stale (lt (lit 0x6) phase stale (toowner s epoch rights bar span phase)));
+  let live := read64 s (lit 0x80) (fun (v : V) => eq epoch v active stale);
+  record s bytes (fun (v : V) => eq v one (eq epoch z stale live) stale)
+
+def Plan_vtPort_owner (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s epoch rights bar span phase : V) : R :=
+  let z := lit 0x0;
+  let fail := write64 s (lit 0x70) (lit 0x8) (ret z);
+  let field := fun (off : W64) (want : V) (next : R) =>
+    read64 s (lit off) (fun (v : V) => eq v want next fail);
+  let bound := read64 s (lit 0x78) (fun (root : V) =>
+    field 0x48 root (read64 s (lit 0x88) (fun (fuel : V) =>
+      eq fuel z fail (lt (lit 0x40) fuel fail (toissue s bar root phase fuel)))));
+  let tied := field 0x38 epoch (field 0x68 bar (field 0x90 bar bound));
+  eq rights (lit 0x7f) (eq span (lit 0x1000) tied fail) fail
+
+def Plan_vtPort_issue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s bar root phase fuel : V) : R :=
+  let fail := write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0));
+  let require := fun (next : R) (v : V) => eq v (lit 0x1) next fail;
+  let command := step bar root phase (toretire s phase fuel);
+  window s bar (require (match s bar root (require command)))
+
+def Plan_vtPort_retire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s phase fuel v : V) : R :=
+  let one := lit 0x1;
+  let fail := write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0));
+  let pending := ret one;
+  let count := write64 s (lit 0x88) (sat fuel one) pending;
+  let wait := lt phase (lit 0x3) fail (lt one fuel count fail);
+  let next := plus phase one;
+  let status := eq next (lit 0x7) (ret (lit 0x2)) pending;
+  let advance := eq v next (write64 s (lit 0x70) next status) fail;
+  eq v (lit 0x8) wait advance
+
+# Handler laws on the actual checked plans. P is arbitrary (for example,
+# a trace invariant). An observation rule supplies one sampled value.
+# A guard rule can pass its fact only to the guarded continuation.
+def VpObserve (V R : Type1) (P : R -> Prop) (op : (V -> R) -> R) (value : V) : Prop :=
+  forall (k : V -> R), P (k value) -> P (op k)
+
+def VpGuard (R : Type1) (P : R -> Prop) (test : R -> R -> R) (fact : Prop) : Prop :=
+  forall (yes no : R), (fact -> P yes) -> P no -> P (test yes no)
+
+def VpField (V R : Type1) (P : R -> Prop) (op : (V -> R) -> R)
+    (eq : V -> V -> R -> R -> R) (expected : V) (fact : Prop) : Prop :=
+  VpGuard R P (fun (yes no : R) => op (fun (v : V) => eq v expected yes no)) fact
+
+# The root comes from vtPrepare with the exact RID, epoch and 104-byte
+# record. No blanket write premise: the only publication is that same PA,
+# epoch, wait budget, CPU window and selected DRHD, with phase 1 last.
+def VpSeal : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (private : V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tofresh : V -> V -> V -> V -> V -> V -> R)
+    (tostage : V -> V -> V -> V -> V -> V -> R)
+    (p n rid s epoch bar : V)
+    (root base : V) (live : Prop) (P : R -> Prop),
+    (VpObserve V R P (prepare p n rid s (lit 0x68) epoch) root) ->
+    (VpObserve V R P (read64 s (lit 0x0)) base) ->
+    (VpGuard R P (fun (yes no : R) => eq root (lit 0x0) no yes) live) ->
+    (P (ret (lit 0x0))) ->
+    (live -> P (write64 s (lit 0x78) root (write64 s (lit 0x80) epoch
+      (write64 s (lit 0x88) (lit 0x40) (write64 s (lit 0x90) bar
+      (write64 s (lit 0x98) base (write64 s (lit 0x70) (lit 0x1) (ret (lit 0x1))))))))) ->
+    P (Plan_vtPortOpen_stage V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    private profile record prepare tofresh tostage p n rid s epoch bar)
+
+theorem vpSeal : VpSeal :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (private : V -> V -> V -> V -> (V -> R) -> R)
+    (profile : V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (tofresh : V -> V -> V -> V -> V -> V -> R)
+    (tostage : V -> V -> V -> V -> V -> V -> R)
+    (p n rid s epoch bar : V)
+    (root base : V) (live : Prop) (P : R -> Prop)
+    (build : VpObserve V R P (prepare p n rid s (lit 0x68) epoch) root)
+    (seen : VpObserve V R P (read64 s (lit 0x0)) base)
+    (nz : VpGuard R P (fun (yes no : R) => eq root (lit 0x0) no yes) live)
+    (deny : P (ret (lit 0x0)))
+    (issue : live -> P (write64 s (lit 0x78) root (write64 s (lit 0x80) epoch
+      (write64 s (lit 0x88) (lit 0x40) (write64 s (lit 0x90) bar
+      (write64 s (lit 0x98) base (write64 s (lit 0x70) (lit 0x1) (ret (lit 0x1))))))))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let bad := ret z;
+    let publish := fun (r b : V) => write64 s (lit 0x78) r (write64 s (lit 0x80) epoch
+      (write64 s (lit 0x88) (lit 0x40) (write64 s (lit 0x90) bar
+      (write64 s (lit 0x98) b (write64 s (lit 0x70) one (ret one))))));
+    let commit := fun (r : V) => read64 s z (publish r);
+    build (fun (r : V) => eq r z bad (commit r)) (nz (commit root) bad
+      (fun (ok : live) => seen (publish root) (issue ok)) deny)
+
+# The extra capability checks are conjunctive. In particular neither
+# absent drains nor a second possible IOTLB offset can reach success.
+def VpLegacy : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s : V)
+    (coherent legacy : Prop) (P : R -> Prop),
+    (VpField V R P (read64 s (lit 0x18)) eq (lit 0xf01) coherent) ->
+    (VpGuard R P (fun (yes no : R) => read64 s (lit 0x10) (fun (c : V) =>
+      eq (band c (lit 0xffffffffff80ff78)) (lit 0xc0000022000200) yes no)) legacy) ->
+    (P (ret (lit 0x0))) ->
+    (coherent -> legacy -> P (ret (lit 0x1))) ->
+    P (Plan_vpProfile V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 s)
+
+theorem vpLegacy : VpLegacy :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s : V)
+    (coherent legacy : Prop) (P : R -> Prop)
+    (ext : VpField V R P (read64 s (lit 0x18)) eq (lit 0xf01) coherent)
+    (caps : VpGuard R P (fun (yes no : R) => read64 s (lit 0x10) (fun (c : V) =>
+      eq (band c (lit 0xffffffffff80ff78)) (lit 0xc0000022000200) yes no)) legacy)
+    (deny : P (ret (lit 0x0)))
+    (admit : coherent -> legacy -> P (ret (lit 0x1))) =>
+    let bad := ret (lit 0x0);
+    let good := ret (lit 0x1);
+    let check := read64 s (lit 0x10) (fun (c : V) =>
+      eq (band c (lit 0xffffffffff80ff78)) (lit 0xc0000022000200) good bad);
+    ext check bad (fun (a : coherent) => caps good bad (admit a) deny) deny
+
+# Active owner gate: the only continuation past a failed attestation is
+# terminal quarantine. The issue continuation gets the same observed PA
+# and positive, bounded fuel without sampling a new window or epoch.
+def VpLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s epoch rights bar span phase : V)
+    (root fuel : V) (granted full fresh tied sealed same positive bounded : Prop) (P : R -> Prop),
+    (VpGuard R P (eq rights (lit 0x7f)) granted) ->
+    (VpGuard R P (eq span (lit 0x1000)) full) ->
+    (VpField V R P (read64 s (lit 0x38)) eq epoch fresh) ->
+    (VpField V R P (read64 s (lit 0x68)) eq bar tied) ->
+    (VpField V R P (read64 s (lit 0x90)) eq bar sealed) ->
+    (VpObserve V R P (read64 s (lit 0x78)) root) ->
+    (VpField V R P (read64 s (lit 0x48)) eq root same) ->
+    (VpObserve V R P (read64 s (lit 0x88)) fuel) ->
+    (VpGuard R P (fun (yes no : R) => eq fuel (lit 0x0) no yes) positive) ->
+    (VpGuard R P (fun (yes no : R) => lt (lit 0x40) fuel no yes) bounded) ->
+    (P (write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0)))) ->
+    (granted -> full -> fresh -> tied -> sealed -> same -> positive -> bounded ->
+      P (toissue s bar root phase fuel)) ->
+    P (Plan_vtPort_owner V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    match record step window toowner toissue toretire s epoch rights bar span phase)
+
+theorem vpLease : VpLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s epoch rights bar span phase : V)
+    (root fuel : V) (granted full fresh tied sealed same positive bounded : Prop) (P : R -> Prop)
+    (allow : VpGuard R P (eq rights (lit 0x7f)) granted)
+    (page : VpGuard R P (eq span (lit 0x1000)) full)
+    (ticket : VpField V R P (read64 s (lit 0x38)) eq epoch fresh)
+    (map : VpField V R P (read64 s (lit 0x68)) eq bar tied)
+    (echo : VpField V R P (read64 s (lit 0x90)) eq bar sealed)
+    (base : VpObserve V R P (read64 s (lit 0x78)) root)
+    (identity : VpField V R P (read64 s (lit 0x48)) eq root same)
+    (credit : VpObserve V R P (read64 s (lit 0x88)) fuel)
+    (nz : VpGuard R P (fun (yes no : R) => eq fuel (lit 0x0) no yes) positive)
+    (limit : VpGuard R P (fun (yes no : R) => lt (lit 0x40) fuel no yes) bounded)
+    (fault : P (write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0))))
+    (issue : granted -> full -> fresh -> tied -> sealed -> same -> positive -> bounded ->
+      P (toissue s bar root phase fuel)) =>
+    let z := lit 0x0;
+    let bad := write64 s (lit 0x70) (lit 0x8) (ret z);
+    let run := fun (r f : V) => toissue s bar r phase f;
+    let budget := fun (r f : V) => lt (lit 0x40) f bad (run r f);
+    let live := fun (r f : V) => eq f z bad (budget r f);
+    let count := fun (r : V) => read64 s (lit 0x88) (live r);
+    let bond := fun (r : V) => read64 s (lit 0x48) (fun (v : V) => eq v r (count r) bad);
+    let pa := read64 s (lit 0x78) bond;
+    let window := read64 s (lit 0x90) (fun (v : V) => eq v bar pa bad);
+    let check := read64 s (lit 0x68) (fun (v : V) => eq v bar window bad);
+    let owner := read64 s (lit 0x38) (fun (v : V) => eq v epoch check bad);
+    allow (eq span (lit 0x1000) owner bad) bad (fun (a : granted) =>
+      page owner bad (fun (b : full) => ticket check bad (fun (c : fresh) =>
+        map window bad (fun (d : tied) => echo pa bad (fun (e : sealed) =>
+          base bond (identity (count root) bad (fun (f : same) =>
+            credit (live root) (nz (budget root fuel) bad (fun (g : positive) =>
+              limit (run root fuel) bad (issue a b c d e f g) fault) fault)) fault)) fault) fault)
+        fault) fault) fault
+
+# A mapping check and a live device match are both necessary. Either
+# rejection latches the terminal state rather than returning to polling.
+def VpIssue : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s bar root phase fuel : V)
+    (mapped compatible : Prop) (P : R -> Prop),
+    (VpField V R P (window s bar) eq (lit 0x1) mapped) ->
+    (VpField V R P (match s bar root) eq (lit 0x1) compatible) ->
+    (P (write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0)))) ->
+    (mapped -> compatible -> P (step bar root phase (toretire s phase fuel))) ->
+    P (Plan_vtPort_issue V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    match record step window toowner toissue toretire s bar root phase fuel)
+
+theorem vpIssue : VpIssue :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s bar root phase fuel : V)
+    (mapped compatible : Prop) (P : R -> Prop)
+    (bound : VpField V R P (window s bar) eq (lit 0x1) mapped)
+    (seen : VpField V R P (match s bar root) eq (lit 0x1) compatible)
+    (fault : P (write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0))))
+    (run : mapped -> compatible -> P (step bar root phase (toretire s phase fuel))) =>
+    let bad := write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0));
+    let send := step bar root phase (toretire s phase fuel);
+    let check := match s bar root (fun (v : V) => eq v (lit 0x1) send bad);
+    bound check bad (fun (ok : mapped) => seen send bad (run ok) fault) fault
+
+# Restrict live probes to VER, CAP and ECAP on the passed mapping. Their
+# exact observed matches and all three private checks guard success.
+def VpIdentity : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (profile : V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (extent : V -> V -> (V -> R) -> R)
+    (s bar root : V)
+    (base dma cap : V) (selected fits pages ver same ext : Prop) (P : R -> Prop),
+    (VpObserve V R P (read64 s (lit 0x98)) base) ->
+    (VpField V R P (device s base) eq (lit 0x1) selected) ->
+    (VpField V R P (profile s) eq (lit 0x1) fits) ->
+    (VpObserve V R P (read64 s (lit 0x58)) dma) ->
+    (VpField V R P (extent root dma) eq (lit 0x1) pages) ->
+    (VpField V R P (read32 bar (lit 0x0)) eq (lit 0x10) ver) ->
+    (VpObserve V R P (read64 s (lit 0x10)) cap) ->
+    (VpField V R P (read64 bar (lit 0x8)) eq cap same) ->
+    (VpField V R P (read64 bar (lit 0x10)) eq (lit 0xf01) ext) ->
+    (P (ret (lit 0x0))) ->
+    (selected -> fits -> pages -> ver -> same -> ext -> P (ret (lit 0x1))) ->
+    P (Plan_vpMatch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    profile device extent s bar root)
+
+theorem vpIdentity : VpIdentity :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (profile : V -> (V -> R) -> R)
+    (device : V -> V -> (V -> R) -> R)
+    (extent : V -> V -> (V -> R) -> R)
+    (s bar root : V)
+    (base dma cap : V) (selected fits pages ver same ext : Prop) (P : R -> Prop)
+    (pa : VpObserve V R P (read64 s (lit 0x98)) base)
+    (unit : VpField V R P (device s base) eq (lit 0x1) selected)
+    (shape : VpField V R P (profile s) eq (lit 0x1) fits)
+    (grant : VpObserve V R P (read64 s (lit 0x58)) dma)
+    (apart : VpField V R P (extent root dma) eq (lit 0x1) pages)
+    (version : VpField V R P (read32 bar (lit 0x0)) eq (lit 0x10) ver)
+    (snapshot : VpObserve V R P (read64 s (lit 0x10)) cap)
+    (live : VpField V R P (read64 bar (lit 0x8)) eq cap same)
+    (extra : VpField V R P (read64 bar (lit 0x10)) eq (lit 0xf01) ext)
+    (deny : P (ret (lit 0x0)))
+    (admit : selected -> fits -> pages -> ver -> same -> ext -> P (ret (lit 0x1))) =>
+    let one := lit 0x1;
+    let bad := ret (lit 0x0);
+    let good := ret one;
+    let ok := fun (yes : R) (v : V) => eq v one yes bad;
+    let end := read64 bar (lit 0x10) (fun (e : V) => eq e (lit 0xf01) good bad);
+    let agree := fun (c : V) => read64 bar (lit 0x8) (fun (v : V) => eq v c end bad);
+    let hw := read64 s (lit 0x10) agree;
+    let start := read32 bar (lit 0x0) (fun (v : V) => eq v (lit 0x10) hw bad);
+    let claim := fun (d : V) => extent root d (ok start);
+    let span := read64 s (lit 0x58) claim;
+    let check := profile s (ok span);
+    pa (fun (b : V) => device s b (ok check)) (unit check bad (fun (a : selected) =>
+      shape span bad (fun (b : fits) => grant claim (apart start bad (fun (c : pages) =>
+        version hw bad (fun (d : ver) => snapshot agree (live end bad (fun (e : same) =>
+          extra good bad (admit a b c d e) deny) deny)) deny) deny)) deny) deny)
+
+# The exact GSTS and both command observations (except CCMD's WO fields)
+# reach the sequencer only behind IM=1, IP=0, a fresh zero FSTS and the
+# right root. An empty root is only sufficient in the first phase.
+def VpSample : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (after : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (before : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (bar root phase : V)
+    (g r raw t : V) (masked quiet first empty bound : Prop) (P : R -> Prop),
+    (VpObserve V R P (read32 bar (lit 0x1c)) g) ->
+    (VpObserve V R P (read64 bar (lit 0x20)) r) ->
+    (VpObserve V R P (read64 bar (lit 0x28)) raw) ->
+    (VpObserve V R P (read32 bar (lit 0xfc)) t) ->
+    (VpField V R P (read32 bar (lit 0x38)) eq (lit 0x80000000) masked) ->
+    (VpField V R P (read32 bar (lit 0x34)) eq (lit 0x0) quiet) ->
+    (VpGuard R P (eq phase (lit 0x1)) first) ->
+    (VpGuard R P (eq r (lit 0x0)) empty) ->
+    (VpGuard R P (eq r root) bound) ->
+    (forall (a b : R), P a -> P b -> P (lt phase (lit 0x4) a b)) ->
+    (P (ret (lit 0x0))) ->
+    (masked -> quiet -> first -> empty ->
+      P (before bar root phase g (band raw (lit 0xfffffffc0000ffff)) t (fun (v : V) => ret v))) ->
+    (masked -> quiet -> bound ->
+      P (before bar root phase g (band raw (lit 0xfffffffc0000ffff)) t (fun (v : V) => ret v))) ->
+    (masked -> quiet -> bound ->
+      P (after bar phase g (band raw (lit 0xfffffffc0000ffff)) t (fun (v : V) => ret v))) ->
+    P (Plan_vpStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    after before bar root phase)
+
+theorem vpSample : VpSample :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (after : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (before : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (bar root phase : V)
+    (g r raw t : V) (masked quiet first empty bound : Prop) (P : R -> Prop)
+    (status : VpObserve V R P (read32 bar (lit 0x1c)) g)
+    (addr : VpObserve V R P (read64 bar (lit 0x20)) r)
+    (ctx : VpObserve V R P (read64 bar (lit 0x28)) raw)
+    (tlb : VpObserve V R P (read32 bar (lit 0xfc)) t)
+    (irq : VpField V R P (read32 bar (lit 0x38)) eq (lit 0x80000000) masked)
+    (clear : VpField V R P (read32 bar (lit 0x34)) eq (lit 0x0) quiet)
+    (init : VpGuard R P (eq phase (lit 0x1)) first)
+    (cold : VpGuard R P (eq r (lit 0x0)) empty)
+    (same : VpGuard R P (eq r root) bound)
+    (split : forall (a b : R), P a -> P b -> P (lt phase (lit 0x4) a b))
+    (deny : P (ret (lit 0x0)))
+    (start : masked -> quiet -> first -> empty ->
+      P (before bar root phase g (band raw (lit 0xfffffffc0000ffff)) t (fun (v : V) => ret v)))
+    (early : masked -> quiet -> bound ->
+      P (before bar root phase g (band raw (lit 0xfffffffc0000ffff)) t (fun (v : V) => ret v)))
+    (late : masked -> quiet -> bound ->
+      P (after bar phase g (band raw (lit 0xfffffffc0000ffff)) t (fun (v : V) => ret v))) =>
+    let z := lit 0x0;
+    let bad := ret z;
+    let done := fun (v : V) => ret v;
+    let clean := fun (v : V) => band v (lit 0xfffffffc0000ffff);
+    let begin := fun (x y u : V) => before bar root phase x (clean y) u done;
+    let end := fun (x y u : V) => after bar phase x (clean y) u done;
+    let fork := fun (x y u : V) => lt phase (lit 0x4) (begin x y u) (end x y u);
+    let route := fun (x a y u : V) => eq phase (lit 0x1)
+      (eq a z (begin x y u) bad) (eq a root (fork x y u) bad);
+    let safe := fun (x a y u : V) => read32 bar (lit 0x34)
+      (fun (f : V) => eq f z (route x a y u) bad);
+    let sample := fun (x a y u : V) => read32 bar (lit 0x38)
+      (fun (m : V) => eq m (lit 0x80000000) (safe x a y u) bad);
+    let fourth := fun (x a y : V) => read32 bar (lit 0xfc) (sample x a y);
+    let third := fun (x a : V) => read64 bar (lit 0x28) (fourth x a);
+    let second := fun (x : V) => read64 bar (lit 0x20) (third x);
+    let a := begin g raw t;
+    let b := end g raw t;
+    let pair := fork g raw t;
+    status second (addr (third g) (ctx (fourth g r) (tlb (sample g r raw)
+      (irq (safe g r raw t) bad (fun (m : masked) =>
+        clear (route g r raw t) bad (fun (f : quiet) =>
+          init (eq r z a bad) (eq r root pair bad)
+            (fun (i : first) => cold a bad (start m f i) deny)
+            (same pair bad (fun (ok : bound) => split a b (early m f ok) (late m f ok)) deny))
+          deny) deny))))
+
+# No preservation premise for any other MMIO write. Issuing SRTP needs
+# both idle command interfaces, zero GSTS and phase 2. Global CCMD needs
+# both idle interfaces, phase 3 and the exact RTPS status.
+def VpInstall : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar root phase g c t : V)
+    (ccIdle ioIdle cold loaded one two three : Prop) (P : R -> Prop),
+    (VpGuard R P (eq (band c (lit 0xe7ffffffffffffff)) (lit 0x0)) ccIdle) ->
+    (VpGuard R P (eq (band t (lit 0xf9ffffff)) (lit 0x0)) ioIdle) ->
+    (VpGuard R P (eq g (lit 0x0)) cold) ->
+    (VpGuard R P (eq g (lit 0x40000000)) loaded) ->
+    (VpGuard R P (eq phase (lit 0x1)) one) ->
+    (VpGuard R P (eq phase (lit 0x2)) two) ->
+    (VpGuard R P (eq phase (lit 0x3)) three) ->
+    (P (ret (lit 0x0))) ->
+    (ccIdle -> ioIdle -> three -> cold -> P (ret (lit 0x8))) ->
+    (ccIdle -> ioIdle -> cold -> one -> P (write64 bar (lit 0x20) root (ret (lit 0x2)))) ->
+    (ccIdle -> ioIdle -> cold -> two ->
+      P (write32 bar (lit 0x18) (lit 0x40000000) (ret (lit 0x3)))) ->
+    (ccIdle -> ioIdle -> three -> loaded ->
+      P (write64 bar (lit 0x28) (lit 0xa000000000000000) (ret (lit 0x4)))) ->
+    P (Plan_vpBefore V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bar root phase g c t)
+
+theorem vpInstall : VpInstall :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar root phase g c t : V)
+    (ccIdle ioIdle cold loaded one two three : Prop) (P : R -> Prop)
+    (cc : VpGuard R P (eq (band c (lit 0xe7ffffffffffffff)) (lit 0x0)) ccIdle)
+    (io : VpGuard R P (eq (band t (lit 0xf9ffffff)) (lit 0x0)) ioIdle)
+    (zero : VpGuard R P (eq g (lit 0x0)) cold)
+    (rtps : VpGuard R P (eq g (lit 0x40000000)) loaded)
+    (first : VpGuard R P (eq phase (lit 0x1)) one)
+    (second : VpGuard R P (eq phase (lit 0x2)) two)
+    (third : VpGuard R P (eq phase (lit 0x3)) three)
+    (deny : P (ret (lit 0x0)))
+    (wait : ccIdle -> ioIdle -> three -> cold -> P (ret (lit 0x8)))
+    (address : ccIdle -> ioIdle -> cold -> one -> P (write64 bar (lit 0x20) root (ret (lit 0x2))))
+    (submit : ccIdle -> ioIdle -> cold -> two ->
+      P (write32 bar (lit 0x18) (lit 0x40000000) (ret (lit 0x3))))
+    (invalidate : ccIdle -> ioIdle -> three -> loaded ->
+      P (write64 bar (lit 0x28) (lit 0xa000000000000000) (ret (lit 0x4)))) =>
+    let z := lit 0x0;
+    let bad := ret z;
+    let pending := ret (lit 0x8);
+    let addr := write64 bar (lit 0x20) root (ret (lit 0x2));
+    let srtp := write32 bar (lit 0x18) (lit 0x40000000) (ret (lit 0x3));
+    let inv := write64 bar (lit 0x28) (lit 0xa000000000000000) (ret (lit 0x4));
+    let last := eq phase (lit 0x2) srtp bad;
+    let start := eq phase (lit 0x1) addr last;
+    let reset := eq g z start bad;
+    let cmd := eq g (lit 0x40000000) inv bad;
+    let check := eq g z pending cmd;
+    let route := eq phase (lit 0x3) check reset;
+    cc (eq (band t (lit 0xf9ffffff)) z route bad) bad (fun (a : ccIdle) =>
+      io route bad (fun (b : ioIdle) => third check reset
+        (fun (k : three) => zero pending cmd (wait a b k) (rtps inv bad (invalidate a b k) deny))
+        (zero start bad (fun (d : cold) => first addr last (address a b d)
+          (second srtp bad (submit a b d) deny)) deny)) deny) deny
+
+# Invalidate IOTLB only after actual global CC completion. Only the exact
+# global-and-drained IOTLB completion behind that CC completion can lead
+# to TE. Confirmation additionally requires phase 6 and TES+RTPS together.
+def VpInvalidate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar phase g c t : V)
+    (four five six set active ccDone ioDone ioIdle ccBusy ioBusy : Prop) (P : R -> Prop),
+    (VpGuard R P (eq phase (lit 0x4)) four) ->
+    (VpGuard R P (eq phase (lit 0x5)) five) ->
+    (VpGuard R P (eq phase (lit 0x6)) six) ->
+    (VpGuard R P (eq g (lit 0x40000000)) set) ->
+    (VpGuard R P (eq g (lit 0xc0000000)) active) ->
+    (VpGuard R P (eq c (lit 0x2800000000000000)) ccDone) ->
+    (VpGuard R P (eq t (lit 0x12030000)) ioDone) ->
+    (VpGuard R P (eq (band t (lit 0xf9ffffff)) (lit 0x0)) ioIdle) ->
+    (VpGuard R P (eq (band c (lit 0xe7ffffffffffffff)) (lit 0xa000000000000000)) ccBusy) ->
+    (VpGuard R P (eq (band t (lit 0xf9ffffff)) (lit 0x90030000)) ioBusy) ->
+    (P (ret (lit 0x0))) ->
+    (four -> set -> ioIdle -> ccBusy -> P (ret (lit 0x8))) ->
+    (ccDone -> five -> set -> ioBusy -> P (ret (lit 0x8))) ->
+    (ccDone -> six -> ioDone -> set -> P (ret (lit 0x8))) ->
+    (four -> set -> ioIdle -> ccDone ->
+      P (write32 bar (lit 0xfc) (lit 0x90030000) (ret (lit 0x5)))) ->
+    (ccDone -> five -> set -> ioDone ->
+      P (write32 bar (lit 0x18) (lit 0x80000000) (ret (lit 0x6)))) ->
+    (ccDone -> six -> ioDone -> active -> P (ret (lit 0x7))) ->
+    P (Plan_vpAfter V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bar phase g c t)
+
+theorem vpInvalidate : VpInvalidate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar phase g c t : V)
+    (four five six set active ccDone ioDone ioIdle ccBusy ioBusy : Prop) (P : R -> Prop)
+    (context : VpGuard R P (eq phase (lit 0x4)) four)
+    (drain : VpGuard R P (eq phase (lit 0x5)) five)
+    (verify : VpGuard R P (eq phase (lit 0x6)) six)
+    (rtps : VpGuard R P (eq g (lit 0x40000000)) set)
+    (tes : VpGuard R P (eq g (lit 0xc0000000)) active)
+    (caig : VpGuard R P (eq c (lit 0x2800000000000000)) ccDone)
+    (iaig : VpGuard R P (eq t (lit 0x12030000)) ioDone)
+    (empty : VpGuard R P (eq (band t (lit 0xf9ffffff)) (lit 0x0)) ioIdle)
+    (icc : VpGuard R P (eq (band c (lit 0xe7ffffffffffffff)) (lit 0xa000000000000000)) ccBusy)
+    (ivt : VpGuard R P (eq (band t (lit 0xf9ffffff)) (lit 0x90030000)) ioBusy)
+    (deny : P (ret (lit 0x0)))
+    (waitC : four -> set -> ioIdle -> ccBusy -> P (ret (lit 0x8)))
+    (waitI : ccDone -> five -> set -> ioBusy -> P (ret (lit 0x8)))
+    (waitT : ccDone -> six -> ioDone -> set -> P (ret (lit 0x8)))
+    (flush : four -> set -> ioIdle -> ccDone ->
+      P (write32 bar (lit 0xfc) (lit 0x90030000) (ret (lit 0x5))))
+    (enable : ccDone -> five -> set -> ioDone ->
+      P (write32 bar (lit 0x18) (lit 0x80000000) (ret (lit 0x6))))
+    (confirm : ccDone -> six -> ioDone -> active -> P (ret (lit 0x7))) =>
+    let z := lit 0x0;
+    let bad := ret z;
+    let hold := ret (lit 0x8);
+    let good := ret (lit 0x7);
+    let tlb := write32 bar (lit 0xfc) (lit 0x90030000) (ret (lit 0x5));
+    let te := write32 bar (lit 0x18) (lit 0x80000000) (ret (lit 0x6));
+    let status := eq g (lit 0x40000000);
+    let cc := eq c (lit 0x2800000000000000);
+    let io := eq t (lit 0x12030000);
+    let ctl := band t (lit 0xf9ffffff);
+    let checkC := eq (band c (lit 0xe7ffffffffffffff)) (lit 0xa000000000000000) hold (cc tlb bad);
+    let start := eq ctl z checkC bad;
+    let checkI := eq ctl (lit 0x90030000) hold (io te bad);
+    let end := eq g (lit 0xc0000000) good bad;
+    let checkT := status hold end;
+    let final := eq phase (lit 0x6) (io checkT bad) bad;
+    let live := eq phase (lit 0x5) (status checkI bad) final;
+    context (status start bad) (cc live bad)
+      (fun (a : four) => rtps start bad (fun (b : set) => empty checkC bad
+        (fun (d : ioIdle) => icc hold (cc tlb bad) (waitC a b d)
+          (caig tlb bad (flush a b d) deny)) deny) deny)
+      (caig live bad (fun (a : ccDone) => drain (status checkI bad) final
+        (fun (b : five) => rtps checkI bad (fun (d : set) => ivt hold (io te bad)
+          (waitI a b d) (iaig te bad (enable a b d) deny)) deny)
+        (verify (io checkT bad) bad (fun (b : six) => iaig checkT bad
+          (fun (d : ioDone) => rtps hold end (waitT a b d)
+            (tes good bad (confirm a b d) deny)) deny) deny)) deny)
+
+# A busy observation spends one credit without advancing the phase,
+# and exhaustion is terminal. Only a single successor can be published.
+# The sole confirming return follows the write of terminal phase 7.
+def VpRetire : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s phase fuel v : V)
+    (waiting pollable more successor terminal : Prop) (P : R -> Prop),
+    (VpGuard R P (eq v (lit 0x8)) waiting) ->
+    (VpGuard R P (fun (yes no : R) => lt phase (lit 0x3) no yes) pollable) ->
+    (VpGuard R P (lt (lit 0x1) fuel) more) ->
+    (VpGuard R P (eq v (plus phase (lit 0x1))) successor) ->
+    (forall (yes no : R), (terminal -> P (write64 s (lit 0x70) (plus phase (lit 0x1)) yes)) ->
+      P (write64 s (lit 0x70) (plus phase (lit 0x1)) no) ->
+      P (write64 s (lit 0x70) (plus phase (lit 0x1)) (eq (plus phase (lit 0x1)) (lit 0x7) yes no))) ->
+    (P (write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0)))) ->
+    (waiting -> pollable -> more -> P (write64 s (lit 0x88) (sat fuel (lit 0x1)) (ret (lit 0x1)))) ->
+    (successor -> P (write64 s (lit 0x70) (plus phase (lit 0x1)) (ret (lit 0x1)))) ->
+    (successor -> terminal -> P (write64 s (lit 0x70) (plus phase (lit 0x1)) (ret (lit 0x2)))) ->
+    P (Plan_vtPort_retire V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    match record step window toowner toissue toretire s phase fuel v)
+
+theorem vpRetire : VpRetire :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (match : V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R)
+    (step : V -> V -> V -> (V -> R) -> R)
+    (window : V -> V -> (V -> R) -> R)
+    (toowner : V -> V -> V -> V -> V -> V -> R)
+    (toissue : V -> V -> V -> V -> V -> R)
+    (toretire : V -> V -> V -> V -> R)
+    (s phase fuel v : V)
+    (waiting pollable more successor terminal : Prop) (P : R -> Prop)
+    (hold : VpGuard R P (eq v (lit 0x8)) waiting)
+    (poll : VpGuard R P (fun (yes no : R) => lt phase (lit 0x3) no yes) pollable)
+    (credit : VpGuard R P (lt (lit 0x1) fuel) more)
+    (stepOk : VpGuard R P (eq v (plus phase (lit 0x1))) successor)
+    (publish : forall (yes no : R), (terminal -> P (write64 s (lit 0x70) (plus phase (lit 0x1)) yes)) ->
+      P (write64 s (lit 0x70) (plus phase (lit 0x1)) no) ->
+      P (write64 s (lit 0x70) (plus phase (lit 0x1)) (eq (plus phase (lit 0x1)) (lit 0x7) yes no)))
+    (fault : P (write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0))))
+    (spend : waiting -> pollable -> more -> P (write64 s (lit 0x88) (sat fuel (lit 0x1)) (ret (lit 0x1))))
+    (send : successor -> P (write64 s (lit 0x70) (plus phase (lit 0x1)) (ret (lit 0x1))))
+    (finish : successor -> terminal -> P (write64 s (lit 0x70) (plus phase (lit 0x1)) (ret (lit 0x2)))) =>
+    let one := lit 0x1;
+    let bad := write64 s (lit 0x70) (lit 0x8) (ret (lit 0x0));
+    let pending := ret one;
+    let confirmed := ret (lit 0x2);
+    let wait := write64 s (lit 0x88) (sat fuel one) pending;
+    let available := lt one fuel wait bad;
+    let next := plus phase one;
+    let update := write64 s (lit 0x70) next (eq next (lit 0x7) confirmed pending);
+    hold (lt phase (lit 0x3) bad available) (eq v next update bad)
+      (fun (a : waiting) => poll available bad (fun (b : pollable) =>
+        credit wait bad (spend a b) fault) fault)
+      (stepOk update bad (fun (a : successor) => publish confirmed pending (finish a) (send a)) fault)

@@ -1,0 +1,608 @@
+import PadPortPlan
+system implements XpsIo
+# PadBus.md v1 plus this LPSS register profile. Internal procedures require
+# ppStep's lease. No physical mapping or competing master. CPU-only, stable,
+# non-aliased RAM and a clocked, reset-released, little-endian UC page with
+# ordered 32-bit accesses and same-component readback flushing posted writes.
+# Require standard DW_apb_i2c offsets, encoded parameters, DMA_CR, SDA_HOLD,
+# ENABLE_STATUS, self-clearing ENABLE.ABORT, explicit STOP/RESTART, hold on
+# TX empty, empty FIFOs on disable, sticky STOP and TX_ABRT until acknowledged,
+# STOP visible only after the final RX byte. Hardware timing is a precondition.
+
+# Only after all three nonwrapping spans have been checked.
+proc ppApart a n b m
+local v
+if a < b goto before
+v = b + m
+if a < v goto bad
+return 1
+before:
+v = a + n
+if b < v goto bad
+return 1
+bad:
+return 0
+end
+
+# Include the session header, not just the embedded PadBus.
+proc ppWindow d bus bar
+local s v
+if d < 4096 goto bad
+if 0x7fffffffff80 < d goto bad
+if bus < 0x10c0 goto bad
+if 0x7fffffffef30 < bus goto bad
+if bar < 4096 goto bad
+if 0x7ffffffff000 < bar goto bad
+v = d | bus
+v = v & 7
+if v != 0 goto bad
+v = bar & 4095
+if v != 0 goto bad
+s = bus - 192
+v = call ppApart d 128 s 4496
+if v != 1 goto bad
+v = call ppApart d 128 bar 4096
+if v != 1 goto bad
+v = call ppApart s 4496 bar 4096
+return v
+bad:
+return 0
+end
+
+# The address is unshifted and not a reserved seven-bit address. The board
+# qualifies these counts for its clock and spike filter. Reject truncation,
+# empty TX hold and hold extending beyond the selected low count minus two.
+proc ppTiming d
+local v low hold
+v = load64 d 32
+if v < 8 goto bad
+if 119 < v goto bad
+v = load64 d 40
+if v < 1 goto bad
+if 2 < v goto bad
+v = load64 d 48
+if v < 6 goto bad
+if 65535 < v goto bad
+low = load64 d 56
+if low < 8 goto bad
+if 65535 < low goto bad
+hold = load64 d 64
+if 0xffffff < hold goto bad
+v = hold & 65535
+if v == 0 goto bad
+v = v + 2
+if low < v goto bad
+v = load64 d 72
+if v == 0 goto bad
+if 1000000 < v goto bad
+return 1
+bad:
+return 0
+end
+
+# Guard every indexed pump access even before a possible hostile RX count.
+proc ppBounds bus
+local nw nr issued got v
+v = load64 bus
+if v != 1 goto bad
+nw = load64 bus 40
+if 64 < nw goto bad
+nr = load64 bus 48
+if 4096 < nr goto bad
+v = nw + nr
+if v == 0 goto bad
+v = load64 bus 16
+if nw < v goto bad
+issued = load64 bus 24
+if nr < issued goto bad
+got = load64 bus 32
+if issued < got goto bad
+v = issued - got
+if 16 < v goto bad
+return 1
+bad:
+return 0
+end
+
+proc ppFresh bus
+local s v
+s = bus - 192
+v = load64 s 48
+if v != 2 goto bad
+v = load64 s
+if v == 0 goto bad
+if v == 3 goto bad
+if v == 5 goto bad
+if v == 8 goto bad
+if 10 < v goto bad
+v = call ppBounds bus
+if v != 1 goto bad
+v = load64 bus 8
+if v != 0 goto bad
+v = load64 bus 16
+if v != 0 goto bad
+v = load64 bus 24
+if v != 0 goto bad
+v = load64 bus 32
+if v != 0 goto bad
+v = load64 bus 56
+if v == 0 goto bad
+if 4096 < v goto bad
+return 1
+bad:
+return 0
+end
+
+# TFNF and TFE only. Reject both controller activity and nonempty FIFOs.
+proc ppIdle bar
+local v
+v = load32 bar 0x70
+if v != 6 goto bad
+v = load32 bar 0x74
+if v != 0 goto bad
+v = load32 bar 0x78
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ppStart d bus bar now
+local v
+v = load64 d 88
+if now < v goto bad
+v = call ppTiming d
+if v != 1 goto bad
+v = call ppFresh bus
+if v != 1 goto bad
+# Require 32-bit APB, fast-capable master, DMA, encoded 16/16 depths.
+v = load32 bar 0xfc
+if v != 0x44570140 goto bad
+v = load32 bar 0xf8
+if v < 0x3131312a goto bad
+if v == 0xffffffff goto bad
+v = load32 bar 0xf4
+v = v & 0xffffcb
+if v != 0x0f0fca goto bad
+v = load32 bar 0x34
+v = v & 0xfffff8eb
+if v != 0 goto bad
+v = call ppIdle bar
+if v != 1 goto bad
+# cut disable d bus bar now
+disable:
+store64 d now 80
+store64 d now 88
+store64 d 16384 96
+store64 d bus 104
+store64 d 0 112
+store64 d 0 120
+store64 d 1
+store32 bar 0 0x30
+store32 bar 0 0x6c
+v = load32 bar 0x9c
+return 1
+bad:
+return 0
+end
+
+# Disabled only. Program the selected SCL pair and verify the readback
+# before enabling. Other speed registers are not part of this transfer.
+proc ppProgram d bar
+local addr speed high low hold counts con v
+addr = load64 d 32
+speed = load64 d 40
+high = load64 d 48
+low = load64 d 56
+hold = load64 d 64
+if speed == 1 goto standard
+counts = bar + 0x1c
+con = 0x65
+goto set
+standard:
+counts = bar + 0x14
+con = 0x63
+# cut set bar addr high low hold counts con
+set:
+store32 bar 0 0x88
+store32 bar 0 0x38
+store32 bar 0 0x3c
+store32 bar con
+store32 bar addr 4
+store32 counts high
+store32 counts low 4
+store32 bar hold 0x7c
+v = load32 bar 0x30
+if v != 0 goto bad
+v = load32 bar 0x88
+if v != 0 goto bad
+v = load32 bar 0x38
+if v != 0 goto bad
+v = load32 bar 0x3c
+if v != 0 goto bad
+v = load32 bar
+if v != con goto bad
+v = load32 bar 4
+if v != addr goto bad
+v = load32 counts
+if v != high goto bad
+v = load32 counts 4
+if v != low goto bad
+v = load32 bar 0x7c
+if v != hold goto bad
+store32 bar 1 0x6c
+v = load32 bar 0x6c
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# First wait for a positive disable acknowledgement. Clear stale causes
+# only when idle. Do not erase TX_ABRT_SOURCE on a stale abort.
+proc ppSetup d bar
+local v
+v = load32 bar 0x9c
+if v == 1 goto wait
+if v != 0 goto bad
+v = load32 bar 0x6c
+if v != 0 goto bad
+v = call ppIdle bar
+if v != 1 goto bad
+v = load32 bar 0x34
+v = v & 0xfffff8eb
+if v != 0 goto bad
+v = load32 bar 0x40
+v = load32 bar 0x34
+v = v & 0xffffffef
+if v != 0 goto bad
+v = call ppTiming d
+if v != 1 goto bad
+v = call ppProgram d bar
+if v != 1 goto bad
+store64 d 2
+wait:
+return 1
+bad:
+return 0
+end
+
+# One physical submission per call. No new pump snapshot until every
+# accepted word has reached IC_DATA_CMD. RAW is rechecked on BOTH sides
+# of each store. A new STOP prevents another submission.
+proc ppEmit d bus bar
+local count i ptr cmd v
+count = load64 bus 8
+if 16 < count goto bad
+i = load64 d 112
+if count <= i goto bad
+ptr = i * 4
+ptr = bus + ptr
+cmd = load32 ptr 144
+if 0x7ff < cmd goto bad
+v = load32 bar 0x74
+if 16 <= v goto bad
+v = load32 bar 0x70
+v = v & 0xffffffc2
+if v != 2 goto bad
+# cut send d bar i count cmd
+send:
+v = load32 bar 0x34
+v = v & 0xfffffaeb
+if v != 0 goto bad
+store32 bar cmd 0x10
+v = load32 bar 0x34
+v = v & 0xfffff8eb
+if v != 0 goto bad
+i = i + 1
+store64 d i 112
+if i == count goto done
+store64 d 5
+return 1
+done:
+store64 d 3
+return 1
+bad:
+return 0
+end
+
+# Snapshot RXFLR once. Only the low byte and optional FIRST_DATA_BYTE
+# indicator are defined in this register profile on reads.
+proc ppDrain bus bar rx
+local i data v ptr
+if 16 < rx goto bad
+i = 0
+# cut byte bus bar rx i
+byte:
+if i == rx goto done
+data = load32 bar 0x10
+v = data & 0xfffff700
+if v != 0 goto bad
+ptr = bus + i
+store8 ptr data 128
+i = i + 1
+goto byte
+done:
+return 1
+bad:
+return 0
+end
+
+# pbiPump already saw STOP and all requested bytes. Withhold its phase 2
+# from the session until the disable acknowledgement and idle observation.
+proc ppStop d bus bar
+local v
+store64 bus 0
+v = load32 bar 0x74
+if v != 0 goto bad
+v = load32 bar 0x78
+if v != 0 goto bad
+v = load32 bar 0x34
+v = v & 0xfffffaeb
+if v != 0x200 goto bad
+v = load32 bar 0x60
+store32 bar 0 0x6c
+v = load32 bar 0x9c
+store64 d 4
+return 1
+bad:
+return 0
+end
+
+# If STOP arrives during collection we present it on the NEXT poll,
+# when final RX and TX levels are visible. ppEmit cannot post past STOP.
+proc ppPoll d bus bar
+local raw rx tx v
+raw = load32 bar 0x34
+v = raw & 0xfffff8eb
+if v != 0 goto bad
+rx = load32 bar 0x78
+v = call ppDrain bus bar rx
+if v != 1 goto bad
+tx = load32 bar 0x74
+v = load32 bar 0x34
+v = v & 0xfffff8eb
+if v != 0 goto bad
+# cut pump d bus bar raw tx rx
+pump:
+store64 d 0 112
+v = call pbiPump bus raw tx rx
+if v == 2 goto stop
+if v != 1 goto bad
+v = load64 bus 8
+if v == 0 goto wait
+v = call ppEmit d bus bar
+return v
+stop:
+v = call ppStop d bus bar
+return v
+wait:
+return 1
+bad:
+return 0
+end
+
+# The only publication of result 2. STOP was consumed, no late error,
+# the posted disable completed and the controller is empty and idle.
+proc ppFinish d bus bar
+local v
+v = load32 bar 0x9c
+if v == 1 goto wait
+if v != 0 goto bad
+v = load32 bar 0x6c
+if v != 0 goto bad
+v = call ppIdle bar
+if v != 1 goto bad
+v = load32 bar 0x34
+v = v & 0xfffffaeb
+if v != 0 goto bad
+v = load64 bus
+if v != 0 goto bad
+store64 bus 2
+store64 d 0
+return 2
+wait:
+return 1
+bad:
+return 0
+end
+
+proc ppLive d bus bar phase
+local v
+if phase == 1 goto setup
+if phase == 4 goto finish
+v = load32 bar 0x6c
+if v != 1 goto bad
+v = load32 bar 0x9c
+if phase == 2 goto enable
+if v != 1 goto bad
+v = call ppBounds bus
+if v != 1 goto bad
+if phase == 5 goto emit
+v = call ppPoll d bus bar
+return v
+emit:
+v = call ppEmit d bus bar
+return v
+enable:
+if v == 0 goto wait
+if v != 1 goto bad
+v = call ppIdle bar
+if v != 1 goto bad
+v = load32 bar 0x34
+v = v & 0xffffffef
+if v != 0 goto bad
+store64 d 3
+wait:
+return 1
+setup:
+v = call ppSetup d bar
+return v
+finish:
+v = call ppFinish d bus bar
+return v
+bad:
+return 0
+end
+
+# Record the first RAW:SOURCE pair before any CLR_TX_ABRT read.
+proc ppCause d bar
+local raw src v
+raw = load32 bar 0x34
+v = raw & 0x40
+if v == 0 goto none
+src = load32 bar 0x80
+v = load64 d 120
+if v != 0 goto clear
+v = raw << 32
+v = v | src
+store64 d v 120
+clear:
+v = load32 bar 0x54
+return 1
+none:
+return 0
+end
+
+proc ppDisable d bar
+local v
+store32 bar 0 0x6c
+v = load32 bar 0x9c
+store64 d 7
+return 1
+end
+
+# Abandon any unposted batch. If an active, enabled master is holding
+# the bus, request a hardware ABORT before disabling. No retries of data.
+proc ppRecover d bus bar now
+local v
+store64 bus 5
+store64 bus 0 8
+store64 d now 80
+store64 d now 88
+store64 d 4096 96
+v = call ppCause d bar
+if v != 0 goto disable
+v = load32 bar 0x6c
+if v != 1 goto disable
+v = load32 bar 0x9c
+if v != 1 goto disable
+v = load32 bar 0x70
+v = v & 0x20
+if v == 0 goto disable
+store32 bar 3 0x6c
+v = load32 bar 0x6c
+store64 d 6
+return 1
+disable:
+v = call ppDisable d bar
+return v
+end
+
+proc ppRepair d bar phase
+local v
+if phase == 7 goto disabled
+v = load32 bar 0x6c
+v = v & 2
+if v != 0 goto wait
+v = call ppCause d bar
+v = call ppDisable d bar
+return v
+disabled:
+v = load32 bar 0x9c
+if v != 0 goto wait
+v = load32 bar 0x6c
+if v != 0 goto wait
+v = call ppIdle bar
+if v != 1 goto wait
+v = call ppCause d bar
+v = load32 bar 0x40
+v = load32 bar 0x34
+v = v & 0xffffffef
+if v != 0 goto wait
+store64 d 8
+return 0
+wait:
+return 1
+end
+
+# No absolute deadline addition. Budget decreases even for a stopped
+# clock. Recovery has its own 10 ms / 4096-call cap and never succeeds.
+proc ppTick d phase now
+local prev start elapsed limit fuel
+prev = load64 d 88
+if now < prev goto bad
+start = load64 d 80
+elapsed = now - start
+if phase < 6 goto live
+limit = 10000
+goto check
+live:
+limit = load64 d 72
+check:
+if limit <= elapsed goto bad
+fuel = load64 d 96
+if fuel == 0 goto bad
+fuel = fuel - 1
+store64 d fuel 96
+store64 d now 88
+return 1
+bad:
+return 0
+end
+
+# Only public entry. d is exclusively held aligned u64[16], bus=session+192.
+# Start zeroed except d[1..9]: nonzero epoch, UC page, page bytes (4096),
+# slave, speed (1 standard, 2 fast), HCNT, LCNT, SDA_HOLD, timeout us.
+# Keep all pointers and inputs unchanged. Reattest on every call: rights
+# 1 exclusive D0 lease and correct controller, 2 ordered UC register profile,
+# 4 qualified target/clock/timing, 8 private RAM and no DMA, 16 monotone
+# microseconds, adequate service and all prior effects complete. No concurrent
+# IRQ handler, other accessor, power transition, buffer edits or alias.
+# 1 poll again even in recovery. 2 deliver one completion to the session.
+# 0 stop, never reuse or release on this result: phase 8 observed disabled
+# after recovery, phase 9 timed out, any other failure requires external
+# containment too. An invalid grant cannot even authorize a disable store.
+proc ppStep d bus bar epoch rights now
+local v phase bound
+if rights != 31 goto denied
+if epoch == 0 goto denied
+v = call ppWindow d bus bar
+if v != 1 goto denied
+v = load64 d 8
+if v != epoch goto denied
+v = load64 d 16
+if v != bar goto denied
+v = load64 d 24
+if v != 4096 goto denied
+phase = load64 d
+if 7 < phase goto denied
+bound = load64 d 104
+if phase == 0 goto fresh
+if bound != bus goto denied
+# cut advance d bus bar phase now
+advance:
+v = call ppTick d phase now
+if phase < 6 goto live
+if v != 1 goto quarantine
+v = call ppRepair d bar phase
+return v
+live:
+if v != 1 goto recover
+v = call ppLive d bus bar phase
+if v != 0 goto result
+recover:
+v = call ppRecover d bus bar now
+result:
+return v
+fresh:
+if bound == 0 goto start
+if bound != bus goto denied
+start:
+v = call ppStart d bus bar now
+return v
+quarantine:
+store64 d 9
+denied:
+return 0
+end

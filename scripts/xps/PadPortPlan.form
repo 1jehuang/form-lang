@@ -1,0 +1,1869 @@
+import XpsWords
+
+def Plan_ppApart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (a n b m : V) : R :=
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x1);
+  lt a b (lt b (plus a n) no yes) (lt a (plus b m) no yes)
+
+def Plan_ppWindow (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppApart : V -> V -> V -> V -> (V -> R) -> R)
+    (d bus bar : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let s := sat bus (lit 0xc0);
+  let page := lit 0x1000;
+  let session := lit 0x1190;
+  let final := ppApart s session bar page (fun (v : V) => ret v);
+  let split := fun (x n : V) (yes : R) => ppApart d (lit 0x80) x n (fun (v : V) =>
+    eq v (lit 0x1) yes no);
+  let distinct := split s session (split bar page final);
+  let aligned := eq (band (bor d bus) (lit 0x7)) z (eq (band bar (lit 0xfff)) z distinct no) no;
+  let span := fun (x lo hi : V) (yes : R) => lt x lo no (lt hi x no yes);
+  span d page (lit 0x7fffffffff80) (span bus (lit 0x10c0) (lit 0x7fffffffef30)
+    (span bar page (lit 0x7ffffffff000) aligned))
+
+def Plan_ppTiming (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let max := lit 0xffff;
+  let timer := read64 d (lit 0x48) (fun (v : V) => eq v z no
+    (lt (lit 0xf4240) v no (ret (lit 0x1))));
+  let sda := fun (low : V) => read64 d (lit 0x40) (fun (hold : V) =>
+    let tx := band hold max;
+    lt (lit 0xffffff) hold no (eq tx z no (lt low (plus tx (lit 0x2)) no timer)));
+  let period := read64 d (lit 0x38) (fun (lo : V) =>
+    lt lo (lit 0x8) no (lt max lo no (sda lo)));
+  let range := fun (off min upper : W64) (yes : R) => read64 d (lit off) (fun (x : V) =>
+    lt x (lit min) no (lt (lit upper) x no yes));
+  range 0x20 0x8 0x77 (range 0x28 0x1 0x2 (range 0x30 0x6 0xffff period))
+
+def Plan_ppBounds (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bus : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let reads := fun (nr : V) => read64 bus (lit 0x18) (fun (issued : V) => lt nr issued no
+    (read64 bus (lit 0x20) (fun (got : V) => lt issued got no
+      (lt (lit 0x10) (sat issued got) no (ret one)))));
+  let transfer := fun (nw nr : V) => eq (plus nw nr) z no
+    (read64 bus (lit 0x10) (fun (sent : V) => lt nw sent no (reads nr)));
+  let sizes := read64 bus (lit 0x28) (fun (nw : V) => lt (lit 0x40) nw no
+    (read64 bus (lit 0x30) (fun (nr : V) => lt (lit 0x1000) nr no (transfer nw nr))));
+  read64 bus z (fun (phase : V) => eq phase one sizes no)
+
+def Plan_ppFresh (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppBounds : V -> (V -> R) -> R)
+    (bus : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let budget := read64 bus (lit 0x38) (fun (left : V) => eq left z no
+    (lt (lit 0x1000) left no (ret one)));
+  let empty := fun (off : W64) (yes : R) => read64 bus (lit off) (fun (v : V) => eq v z yes no);
+  let counters := empty 0x8 (empty 0x10 (empty 0x18 (empty 0x20 budget)));
+  let valid := ppBounds bus (fun (v : V) => eq v one counters no);
+  let s := sat bus (lit 0xc0);
+  let active := read64 s z (fun (p : V) => eq p z no (eq p (lit 0x3) no
+    (eq p (lit 0x5) no (eq p (lit 0x8) no (lt (lit 0xa) p no valid)))));
+  read64 s (lit 0x30) (fun (backend : V) => eq backend (lit 0x2) active no)
+
+def Plan_ppIdle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bar : V) : R :=
+  let check := fun (off expected : W64) (yes : R) => read32 bar (lit off) (fun (v : V) =>
+    eq v (lit expected) yes (ret (lit 0x0)));
+  check 0x70 0x6 (check 0x74 0x0 (check 0x78 0x0 (ret (lit 0x1))))
+
+def Plan_ppStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppFresh : V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (todisable : V -> V -> V -> V -> R)
+    (d bus bar now : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let one := lit 0x1;
+  let ready := ppIdle bar (fun (v : V) => eq v one (todisable d bus bar now) no);
+  let clear := read32 bar (lit 0x34) (fun (raw : V) => eq (band raw (lit 0xfffff8eb)) z ready no);
+  let profile := read32 bar (lit 0xf4) (fun (p : V) =>
+    eq (band p (lit 0xffffcb)) (lit 0xf0fca) clear no);
+  let version := read32 bar (lit 0xf8) (fun (x : V) =>
+    lt x (lit 0x3131312a) no (eq x (lit 0xffffffff) no profile));
+  let identify := read32 bar (lit 0xfc) (fun (id : V) => eq id (lit 0x44570140) version no);
+  let transfer := ppFresh bus (fun (v : V) => eq v one identify no);
+  let admit := ppTiming d (fun (v : V) => eq v one transfer no);
+  read64 d (lit 0x58) (fun (last : V) => lt now last no admit)
+
+def Plan_ppStart_disable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppFresh : V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (todisable : V -> V -> V -> V -> R)
+    (d bus bar now : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let drain := read32 bar (lit 0x9c) (fun (v : V) => ret one);
+  let disable := write32 bar (lit 0x30) z (write32 bar (lit 0x6c) z drain);
+  let put := fun (off : W64) (v : V) => write64 d (lit off) v;
+  let reset := put 0x68 bus (put 0x70 z (put 0x78 z (put 0x0 one disable)));
+  put 0x50 now (put 0x58 now (put 0x60 (lit 0x4000) reset))
+
+def Plan_ppProgram (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toset : V -> V -> V -> V -> V -> V -> V -> R)
+    (d bar : V) : R :=
+  let select := fun (addr speed high low hold : V) =>
+    let choose := fun (pair con : W64) => toset bar addr high low hold (plus bar (lit pair)) (lit con);
+    eq speed (lit 0x1) (choose 0x14 0x63) (choose 0x1c 0x65);
+  read64 d (lit 0x20) (fun (addr : V) => read64 d (lit 0x28) (fun (speed : V) =>
+    read64 d (lit 0x30) (fun (high : V) => read64 d (lit 0x38) (fun (low : V) =>
+      read64 d (lit 0x40) (select addr speed high low)))))
+
+def Plan_ppProgram_set (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toset : V -> V -> V -> V -> V -> V -> V -> R)
+    (bar addr high low hold counts con : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let four := lit 0x4;
+  let expect := fun (p off expected : V) (yes : R) => read32 p off (fun (v : V) =>
+    eq v expected yes (ret z));
+  let enable := write32 bar (lit 0x6c) one (expect bar (lit 0x6c) one (ret one));
+  let sda := expect bar (lit 0x7c) hold enable;
+  let scl := expect counts z high (expect counts four low sda);
+  let target := expect bar z con (expect bar four addr scl);
+  let off := fun (reg : W64) => expect bar (lit reg) z;
+  let verify := off 0x30 (off 0x88 (off 0x38 (off 0x3c target)));
+  let clock := write32 counts z high (write32 counts four low (write32 bar (lit 0x7c) hold verify));
+  let master := write32 bar z con (write32 bar four addr clock);
+  write32 bar (lit 0x88) z (write32 bar (lit 0x38) z (write32 bar (lit 0x3c) z master))
+
+def Plan_ppSetup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppProgram : V -> V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (d bar : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let wait := ret one;
+  let commit := ppProgram d bar (fun (v : V) => eq v one (write64 d z (lit 0x2) wait) no);
+  let qualify := ppTiming d (fun (v : V) => eq v one commit no);
+  let raw := fun (mask : W64) (yes : R) => read32 bar (lit 0x34) (fun (v : V) =>
+    eq (band v (lit mask)) z yes no);
+  let clear := raw 0xfffff8eb (read32 bar (lit 0x40) (fun (v : V) => raw 0xffffffef qualify));
+  let idle := ppIdle bar (fun (v : V) => eq v one clear no);
+  let off := read32 bar (lit 0x6c) (fun (v : V) => eq v z idle no);
+  read32 bar (lit 0x9c) (fun (v : V) => eq v one wait (eq v z off no))
+
+def Plan_ppEmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosend : V -> V -> V -> V -> V -> R)
+    (d bus bar : V) : R :=
+  let no := ret (lit 0x0);
+  let size := lit 0x10;
+  let ready := fun (i n cmd : V) => read32 bar (lit 0x70) (fun (v : V) =>
+    eq (band v (lit 0xffffffc2)) (lit 0x2) (tosend d bar i n cmd) no);
+  let credit := fun (i n cmd : V) => lt (lit 0x7ff) cmd no
+    (read32 bar (lit 0x74) (fun (tx : V) => lt tx size (ready i n cmd) no));
+  let command := fun (i n : V) => lt i n
+    (read32 (plus bus (mul i (lit 0x4))) (lit 0x90) (credit i n)) no;
+  read64 bus (lit 0x8) (fun (n : V) => lt size n no
+    (read64 d (lit 0x70) (fun (i : V) => command i n)))
+
+def Plan_ppEmit_send (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosend : V -> V -> V -> V -> V -> R)
+    (d bar i count cmd : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := plus i one;
+  let mark := fun (phase : W64) => write64 d z (lit phase) (ret one);
+  let publish := write64 d (lit 0x70) next (eq next count (mark 0x3) (mark 0x5));
+  let permit := fun (mask : W64) (yes : R) => read32 bar (lit 0x34) (fun (v : V) =>
+    eq (band v (lit mask)) z yes (ret z));
+  permit 0xfffffaeb (write32 bar (lit 0x10) cmd (permit 0xfffff8eb publish))
+
+def Plan_ppDrain (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobyte : V -> V -> V -> V -> R)
+    (bus bar rx : V) : R :=
+  lt (lit 0x10) rx (ret (lit 0x0)) (tobyte bus bar rx (lit 0x0))
+
+def Plan_ppDrain_byte (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobyte : V -> V -> V -> V -> R)
+    (bus bar rx i : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := tobyte bus bar rx (plus i one);
+  let put := fun (v : V) => write8 (plus bus i) (lit 0x80) v next;
+  eq i rx (ret one) (read32 bar (lit 0x10) (fun (data : V) =>
+    eq (band data (lit 0xfffff700)) z (put data) (ret z)))
+
+def Plan_ppStop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d bus bar : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let down := write64 d z (lit 0x4) (ret (lit 0x1));
+  let flush := read32 bar (lit 0x9c) (fun (v : V) => down);
+  let ack := read32 bar (lit 0x60) (fun (v : V) => write32 bar (lit 0x6c) z flush);
+  let stop := read32 bar (lit 0x34) (fun (raw : V) =>
+    eq (band raw (lit 0xfffffaeb)) (lit 0x200) ack no);
+  let empty := fun (reg : W64) (yes : R) => read32 bar (lit reg) (fun (v : V) => eq v z yes no);
+  write64 bus z z (empty 0x74 (empty 0x78 stop))
+
+def Plan_ppPoll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pbiPump : V -> V -> V -> V -> (V -> R) -> R)
+    (ppDrain : V -> V -> V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppStop : V -> V -> V -> (V -> R) -> R)
+    (topump : V -> V -> V -> V -> V -> V -> R)
+    (d bus bar : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let rawAt := fun (k : V -> R) => read32 bar (lit 0x34) (fun (v : V) =>
+    eq (band v (lit 0xfffff8eb)) z (k v) no);
+  let last := fun (raw rx : V) => read32 bar (lit 0x74) (fun (tx : V) =>
+    rawAt (fun (late : V) => topump d bus bar raw tx rx));
+  rawAt (fun (raw : V) => read32 bar (lit 0x78) (fun (rx : V) =>
+    ppDrain bus bar rx (fun (v : V) => eq v (lit 0x1) (last raw rx) no)))
+
+def Plan_ppPoll_pump (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pbiPump : V -> V -> V -> V -> (V -> R) -> R)
+    (ppDrain : V -> V -> V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppStop : V -> V -> V -> (V -> R) -> R)
+    (topump : V -> V -> V -> V -> V -> V -> R)
+    (d bus bar raw tx rx : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let take := fun (v : V) => ret v;
+  let emit := ppEmit d bus bar take;
+  let stop := ppStop d bus bar take;
+  let batch := read64 bus (lit 0x8) (fun (n : V) => eq n z (ret one) emit);
+  write64 d (lit 0x70) z (pbiPump bus raw tx rx (fun (v : V) =>
+    eq v (lit 0x2) stop (eq v one batch (ret z))))
+
+def Plan_ppFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (d bus bar : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let no := ret z;
+  let publish := write64 bus z two (write64 d z z (ret two));
+  let held := read64 bus z (fun (v : V) => eq v z publish no);
+  let clean := read32 bar (lit 0x34) (fun (raw : V) => eq (band raw (lit 0xfffffaeb)) z held no);
+  let idle := ppIdle bar (fun (v : V) => eq v one clean no);
+  let off := read32 bar (lit 0x6c) (fun (v : V) => eq v z idle no);
+  read32 bar (lit 0x9c) (fun (v : V) => eq v one (ret one) (eq v z off no))
+
+def Plan_ppLive (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppBounds : V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppFinish : V -> V -> V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppPoll : V -> V -> V -> (V -> R) -> R)
+    (ppSetup : V -> V -> (V -> R) -> R)
+    (d bus bar phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let no := ret z;
+  let take := fun (v : V) => ret v;
+  let pump := eq phase (lit 0x5) (ppEmit d bus bar take) (ppPoll d bus bar take);
+  let valid := ppBounds bus (fun (v : V) => eq v one pump no);
+  let publish := write64 d z (lit 0x3) (ret one);
+  let raw := read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xffffffef)) z publish no);
+  let idle := ppIdle bar (fun (v : V) => eq v one raw no);
+  let status := read32 bar (lit 0x9c) (fun (v : V) => eq phase two
+    (eq v z (ret one) (eq v one idle no)) (eq v one valid no));
+  let enabled := read32 bar (lit 0x6c) (fun (v : V) => eq v one status no);
+  eq phase one (ppSetup d bar take) (eq phase (lit 0x4) (ppFinish d bus bar take) enabled)
+
+def Plan_ppCause (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d bar : V) : R :=
+  let z := lit 0x0;
+  let off := lit 0x78;
+  let ack := read32 bar (lit 0x54) (fun (v : V) => ret (lit 0x1));
+  let record := fun (raw src : V) => read64 d off (fun (prior : V) => eq prior z
+    (write64 d off (bor (shl raw (lit 0x20)) src) ack) ack);
+  read32 bar (lit 0x34) (fun (raw : V) => eq (band raw (lit 0x40)) z (ret z)
+    (read32 bar (lit 0x80) (record raw)))
+
+def Plan_ppDisable (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d bar : V) : R :=
+  let z := lit 0x0;
+  let down := write64 d z (lit 0x7) (ret (lit 0x1));
+  write32 bar (lit 0x6c) z (read32 bar (lit 0x9c) (fun (v : V) => down))
+
+def Plan_ppRecover (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppCause : V -> V -> (V -> R) -> R)
+    (ppDisable : V -> V -> (V -> R) -> R)
+    (d bus bar now : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let down := ppDisable d bar (fun (v : V) => ret v);
+  let wait := write64 d z (lit 0x6) (ret one);
+  let cancel := write32 bar (lit 0x6c) (lit 0x3) (read32 bar (lit 0x6c) (fun (v : V) => wait));
+  let active := read32 bar (lit 0x70) (fun (v : V) => eq (band v (lit 0x20)) z down cancel);
+  let enabled := fun (off : W64) (yes : R) => read32 bar (lit off) (fun (v : V) => eq v one yes down);
+  let stop := ppCause d bar (fun (v : V) => eq v z (enabled 0x6c (enabled 0x9c active)) down);
+  let reset := write64 d (lit 0x50) now (write64 d (lit 0x58) now
+    (write64 d (lit 0x60) (lit 0x1000) stop));
+  write64 bus z (lit 0x5) (write64 bus (lit 0x8) z reset)
+
+def Plan_ppRepair (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppCause : V -> V -> (V -> R) -> R)
+    (ppDisable : V -> V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (d bar phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let wait := ret one;
+  let off := ppCause d bar (fun (v : V) => ppDisable d bar (fun (result : V) => ret result));
+  let abort := read32 bar (lit 0x6c) (fun (v : V) => eq (band v (lit 0x2)) z off wait);
+  let close := write64 d z (lit 0x8) (ret z);
+  let clean := read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xffffffef)) z close wait);
+  let ack := ppCause d bar (fun (v : V) => read32 bar (lit 0x40) (fun (v : V) => clean));
+  let idle := ppIdle bar (fun (v : V) => eq v one ack wait);
+  let disabled := fun (reg : W64) (yes : R) => read32 bar (lit reg) (fun (v : V) => eq v z yes wait);
+  eq phase (lit 0x7) (disabled 0x9c (disabled 0x6c idle)) abort
+
+def Plan_ppTick (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d phase now : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let time := lit 0x58;
+  let credit := lit 0x60;
+  let save := write64 d time now (ret one);
+  let pay := read64 d credit (fun (fuel : V) => eq fuel z no
+    (write64 d credit (sat fuel one) save));
+  let stamp := fun (start : V) =>
+    let within := fun (limit : V) => lt (sat now start) limit pay no;
+    lt phase (lit 0x6) (read64 d (lit 0x48) within) (within (lit 0x2710));
+  read64 d time (fun (prev : V) => lt now prev no (read64 d (lit 0x50) stamp))
+
+def Plan_ppStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppLive : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRecover : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRepair : V -> V -> V -> (V -> R) -> R)
+    (ppStart : V -> V -> V -> V -> (V -> R) -> R)
+    (ppTick : V -> V -> V -> (V -> R) -> R)
+    (ppWindow : V -> V -> V -> (V -> R) -> R)
+    (toadvance : V -> V -> V -> V -> V -> R)
+    (d bus bar epoch rights now : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let start := ppStart d bus bar now (fun (v : V) => ret v);
+  let bound := fun (phase : V) => read64 d (lit 0x68) (fun (b : V) => eq phase z
+    (eq b z start (eq b bus start no)) (eq b bus (toadvance d bus bar phase now) no));
+  let state := read64 d z (fun (phase : V) => lt (lit 0x7) phase no (bound phase));
+  let match := fun (off : W64) (wanted : V) (yes : R) => read64 d (lit off) (fun (v : V) =>
+    eq v wanted yes no);
+  let binding := match 0x8 epoch (match 0x10 bar (match 0x18 (lit 0x1000) state));
+  let spans := ppWindow d bus bar (fun (v : V) => eq v (lit 0x1) binding no);
+  eq rights (lit 0x1f) (eq epoch z no spans) no
+
+def Plan_ppStep_advance (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppLive : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRecover : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRepair : V -> V -> V -> (V -> R) -> R)
+    (ppStart : V -> V -> V -> V -> (V -> R) -> R)
+    (ppTick : V -> V -> V -> (V -> R) -> R)
+    (ppWindow : V -> V -> V -> (V -> R) -> R)
+    (toadvance : V -> V -> V -> V -> V -> R)
+    (d bus bar phase now : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let take := fun (v : V) => ret v;
+  let halt := write64 d z (lit 0x9) (ret z);
+  let fault := ppRecover d bus bar now take;
+  let live := ppLive d bus bar phase (fun (v : V) => eq v z fault (ret v));
+  let repair := ppRepair d bar phase take;
+  ppTick d phase now (fun (v : V) => lt phase (lit 0x6)
+    (eq v one live fault) (eq v one repair halt))
+
+# A write needs the no-STOP, no-fault grant. A cursor update additionally
+# requires the write and a second fault-free RAW read, in that order.
+def PpWire : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosend : V -> V -> V -> V -> V -> R)
+    (d bar i count cmd : V)
+    (ready sent clean : Prop) (P : R -> Prop),
+    (forall (yes no : R), (ready -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) (lit 0x0) yes no))) ->
+    (forall (after : R), ready -> (sent -> P after) -> P (write32 bar (lit 0x10) cmd after)) ->
+    (forall (yes no : R), sent -> (clean -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) yes no))) ->
+    (ready -> sent -> clean -> P (write64 d (lit 0x70) (plus i (lit 0x1))
+      (eq (plus i (lit 0x1)) count
+        (write64 d (lit 0x0) (lit 0x3) (ret (lit 0x1)))
+        (write64 d (lit 0x0) (lit 0x5) (ret (lit 0x1)))))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppEmit_send V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tosend d bar i count cmd)
+
+theorem ppWire : PpWire :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosend : V -> V -> V -> V -> V -> R)
+    (d bar i count cmd : V)
+    (ready sent clean : Prop) (P : R -> Prop)
+    (grant : forall (yes no : R), (ready -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) (lit 0x0) yes no)))
+    (issue : forall (after : R), ready -> (sent -> P after) -> P (write32 bar (lit 0x10) cmd after))
+    (flush : forall (yes no : R), sent -> (clean -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) yes no)))
+    (progress : ready -> sent -> clean -> P (write64 d (lit 0x70) (plus i (lit 0x1))
+      (eq (plus i (lit 0x1)) count
+        (write64 d (lit 0x0) (lit 0x3) (ret (lit 0x1)))
+        (write64 d (lit 0x0) (lit 0x5) (ret (lit 0x1))))))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let next := plus i (lit 0x1);
+    let phase := fun (k : W64) => write64 d z (lit k) (ret (lit 0x1));
+    let advance := write64 d (lit 0x70) next (eq next count (phase 0x3) (phase 0x5));
+    let check := read32 bar (lit 0x34) (fun (v : V) =>
+      eq (band v (lit 0xfffff8eb)) z advance no);
+    grant (write32 bar (lit 0x10) cmd check) no (fun (g : ready) =>
+      issue check g (fun (s : sent) => flush advance no s (progress g s) bad)) bad
+
+# No dereference for a stale grant. Even a first start needs valid spans,
+# epoch, page and extent. Continuations additionally require the same bus.
+def PpLease : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppLive : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRecover : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRepair : V -> V -> V -> (V -> R) -> R)
+    (ppStart : V -> V -> V -> V -> (V -> R) -> R)
+    (ppTick : V -> V -> V -> (V -> R) -> R)
+    (ppWindow : V -> V -> V -> (V -> R) -> R)
+    (toadvance : V -> V -> V -> V -> V -> R)
+    (d bus bar epoch rights now : V)
+    (owner separate sealed fresh active : Prop) (P : R -> Prop),
+    (forall (yes no : R), (owner -> P yes) -> P no ->
+      P (eq rights (lit 0x1f) (eq epoch (lit 0x0) no yes) no)) ->
+    (forall (yes no : R), owner -> (separate -> P yes) -> P no ->
+      P (ppWindow d bus bar (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (forall (yes no : R), separate -> (sealed -> P yes) -> P no ->
+      P (read64 d (lit 0x8) (fun (e : V) => eq e epoch
+        (read64 d (lit 0x10) (fun (b : V) => eq b bar
+          (read64 d (lit 0x18) (fun (n : V) => eq n (lit 0x1000) yes no)) no)) no))) ->
+    (forall (k : V -> R) (no : R), sealed -> (forall (v : V), P (k v)) -> P no ->
+      P (read64 d (lit 0x0) (fun (v : V) => lt (lit 0x7) v no (k v)))) ->
+    (forall (p : V) (begin next no : R), (fresh -> P begin) -> (active -> P next) -> P no ->
+      P (read64 d (lit 0x68) (fun (b : V) => eq p (lit 0x0)
+        (eq b (lit 0x0) begin (eq b bus begin no)) (eq b bus next no)))) ->
+    (owner -> separate -> sealed -> fresh -> P (ppStart d bus bar now (fun (v : V) => ret v))) ->
+    (forall (p : V), owner -> separate -> sealed -> active -> P (toadvance d bus bar p now)) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppLive ppRecover ppRepair ppStart ppTick ppWindow toadvance d bus bar epoch rights now)
+
+theorem ppLease : PpLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppLive : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRecover : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRepair : V -> V -> V -> (V -> R) -> R)
+    (ppStart : V -> V -> V -> V -> (V -> R) -> R)
+    (ppTick : V -> V -> V -> (V -> R) -> R)
+    (ppWindow : V -> V -> V -> (V -> R) -> R)
+    (toadvance : V -> V -> V -> V -> V -> R)
+    (d bus bar epoch rights now : V)
+    (owner separate sealed fresh active : Prop) (P : R -> Prop)
+    (grant : forall (yes no : R), (owner -> P yes) -> P no ->
+      P (eq rights (lit 0x1f) (eq epoch (lit 0x0) no yes) no))
+    (window : forall (yes no : R), owner -> (separate -> P yes) -> P no ->
+      P (ppWindow d bus bar (fun (v : V) => eq v (lit 0x1) yes no)))
+    (identity : forall (yes no : R), separate -> (sealed -> P yes) -> P no ->
+      P (read64 d (lit 0x8) (fun (e : V) => eq e epoch
+        (read64 d (lit 0x10) (fun (b : V) => eq b bar
+          (read64 d (lit 0x18) (fun (n : V) => eq n (lit 0x1000) yes no)) no)) no)))
+    (phase : forall (k : V -> R) (no : R), sealed -> (forall (v : V), P (k v)) -> P no ->
+      P (read64 d (lit 0x0) (fun (v : V) => lt (lit 0x7) v no (k v))))
+    (turn : forall (p : V) (begin next no : R), (fresh -> P begin) -> (active -> P next) -> P no ->
+      P (read64 d (lit 0x68) (fun (b : V) => eq p (lit 0x0)
+        (eq b (lit 0x0) begin (eq b bus begin no)) (eq b bus next no))))
+    (start : owner -> separate -> sealed -> fresh -> P (ppStart d bus bar now (fun (v : V) => ret v)))
+    (service : forall (p : V), owner -> separate -> sealed -> active -> P (toadvance d bus bar p now))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let open := ppStart d bus bar now (fun (v : V) => ret v);
+    let later := fun (p : V) => toadvance d bus bar p now;
+    let bind := fun (p : V) => read64 d (lit 0x68) (fun (b : V) => eq p z
+      (eq b z open (eq b bus open no)) (eq b bus (later p) no));
+    let mode := read64 d z (fun (v : V) => lt (lit 0x7) v no (bind v));
+    let size := read64 d (lit 0x18) (fun (n : V) => eq n (lit 0x1000) mode no);
+    let page := read64 d (lit 0x10) (fun (b : V) => eq b bar size no);
+    let lease := read64 d (lit 0x8) (fun (e : V) => eq e epoch page no);
+    let spans := ppWindow d bus bar (fun (v : V) => eq v (lit 0x1) lease no);
+    grant spans no (fun (o : owner) => window lease no o (fun (a : separate) =>
+      identity mode no a (fun (s : sealed) => phase bind no s (fun (p : V) =>
+        turn p open (later p) no (start o a s) (service p o a s) bad) bad) bad) bad) bad
+
+# Validate alignment and both ends before comparing each whole pair,
+# including all 192 bytes of the session header and the entire UC page.
+def PpRanges : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppApart : V -> V -> V -> V -> (V -> R) -> R)
+    (d bus bar : V)
+    (ranges aligned ds db : Prop) (P : R -> Prop),
+    (forall (yes no : R), (ranges -> P yes) -> P no ->
+      P (lt d (lit 0x1000) no (lt (lit 0x7fffffffff80) d no
+        (lt bus (lit 0x10c0) no (lt (lit 0x7fffffffef30) bus no
+          (lt bar (lit 0x1000) no (lt (lit 0x7ffffffff000) bar no yes))))))) ->
+    (forall (yes no : R), (aligned -> P yes) -> P no ->
+      P (eq (band (bor d bus) (lit 0x7)) (lit 0x0)
+        (eq (band bar (lit 0xfff)) (lit 0x0) yes no) no)) ->
+    (forall (yes no : R), ranges -> aligned -> (ds -> P yes) -> P no ->
+      P (ppApart d (lit 0x80) (sat bus (lit 0xc0)) (lit 0x1190) (fun (v : V) =>
+        eq v (lit 0x1) yes no))) ->
+    (forall (yes no : R), ranges -> aligned -> (db -> P yes) -> P no ->
+      P (ppApart d (lit 0x80) bar (lit 0x1000) (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (ranges -> aligned -> ds -> db -> P (ppApart (sat bus (lit 0xc0)) (lit 0x1190)
+      bar (lit 0x1000) (fun (v : V) => ret v))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppWindow V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppApart d bus bar)
+
+theorem ppRanges : PpRanges :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppApart : V -> V -> V -> V -> (V -> R) -> R)
+    (d bus bar : V)
+    (ranges aligned ds db : Prop) (P : R -> Prop)
+    (bounds : forall (yes no : R), (ranges -> P yes) -> P no ->
+      P (lt d (lit 0x1000) no (lt (lit 0x7fffffffff80) d no
+        (lt bus (lit 0x10c0) no (lt (lit 0x7fffffffef30) bus no
+          (lt bar (lit 0x1000) no (lt (lit 0x7ffffffff000) bar no yes)))))))
+    (pages : forall (yes no : R), (aligned -> P yes) -> P no ->
+      P (eq (band (bor d bus) (lit 0x7)) (lit 0x0)
+        (eq (band bar (lit 0xfff)) (lit 0x0) yes no) no))
+    (first : forall (yes no : R), ranges -> aligned -> (ds -> P yes) -> P no ->
+      P (ppApart d (lit 0x80) (sat bus (lit 0xc0)) (lit 0x1190) (fun (v : V) =>
+        eq v (lit 0x1) yes no)))
+    (second : forall (yes no : R), ranges -> aligned -> (db -> P yes) -> P no ->
+      P (ppApart d (lit 0x80) bar (lit 0x1000) (fun (v : V) => eq v (lit 0x1) yes no)))
+    (third : ranges -> aligned -> ds -> db -> P (ppApart (sat bus (lit 0xc0)) (lit 0x1190)
+      bar (lit 0x1000) (fun (v : V) => ret v)))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let s := sat bus (lit 0xc0);
+    let end := ppApart s (lit 0x1190) bar (lit 0x1000) (fun (v : V) => ret v);
+    let page := ppApart d (lit 0x80) bar (lit 0x1000) (fun (v : V) => eq v (lit 0x1) end no);
+    let all := ppApart d (lit 0x80) s (lit 0x1190) (fun (v : V) => eq v (lit 0x1) page no);
+    let check := eq (band (bor d bus) (lit 0x7)) z (eq (band bar (lit 0xfff)) z all no) no;
+    bounds check no (fun (r : ranges) => pages all no (fun (a : aligned) =>
+      first page no r a (fun (f : ds) => second end no r a (third r a f) bad) bad) bad) bad
+
+# Pay for every admitted call, even when the clock has not advanced.
+# The active and recovery windows are selected independently.
+def PpCredit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d phase now : V)
+    (monotone timely : Prop) (credit : V -> Prop) (P : R -> Prop),
+    (forall (yes no : R), (monotone -> P yes) -> P no ->
+      P (read64 d (lit 0x58) (fun (prev : V) => lt now prev no yes))) ->
+    (forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 d (lit 0x50) k)) ->
+    (forall (start : V) (yes no : R), monotone -> (timely -> P yes) -> P no ->
+      P (lt phase (lit 0x6)
+        (read64 d (lit 0x48) (fun (cap : V) => lt (sat now start) cap yes no))
+        (lt (sat now start) (lit 0x2710) yes no))) ->
+    (forall (k : V -> R) (no : R), (forall (n : V), credit n -> P (k n)) -> P no ->
+      P (read64 d (lit 0x60) (fun (n : V) => eq n (lit 0x0) no (k n)))) ->
+    (forall (n : V), monotone -> timely -> credit n ->
+      P (write64 d (lit 0x60) (sat n (lit 0x1)) (write64 d (lit 0x58) now (ret (lit 0x1))))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppTick V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 d phase now)
+
+theorem ppCredit : PpCredit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d phase now : V)
+    (monotone timely : Prop) (credit : V -> Prop) (P : R -> Prop)
+    (clock : forall (yes no : R), (monotone -> P yes) -> P no ->
+      P (read64 d (lit 0x58) (fun (prev : V) => lt now prev no yes)))
+    (interval : forall (k : V -> R), (forall (x : V), P (k x)) -> P (read64 d (lit 0x50) k))
+    (limit : forall (start : V) (yes no : R), monotone -> (timely -> P yes) -> P no ->
+      P (lt phase (lit 0x6)
+        (read64 d (lit 0x48) (fun (cap : V) => lt (sat now start) cap yes no))
+        (lt (sat now start) (lit 0x2710) yes no)))
+    (fuel : forall (k : V -> R) (no : R), (forall (n : V), credit n -> P (k n)) -> P no ->
+      P (read64 d (lit 0x60) (fun (n : V) => eq n (lit 0x0) no (k n))))
+    (step : forall (n : V), monotone -> timely -> credit n ->
+      P (write64 d (lit 0x60) (sat n (lit 0x1)) (write64 d (lit 0x58) now (ret (lit 0x1)))))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let save := fun (n : V) => write64 d (lit 0x60) (sat n (lit 0x1))
+      (write64 d (lit 0x58) now (ret (lit 0x1)));
+    let pay := read64 d (lit 0x60) (fun (n : V) => eq n z no (save n));
+    let time := fun (x : V) => lt phase (lit 0x6)
+      (read64 d (lit 0x48) (fun (cap : V) => lt (sat now x) cap pay no))
+      (lt (sat now x) (lit 0x2710) pay no);
+    clock (read64 d (lit 0x50) time) no (fun (m : monotone) =>
+      interval time (fun (x : V) => limit x pay no m (fun (t : timely) =>
+        fuel save no (fun (n : V) => step n m t) bad) bad)) bad
+
+# An expired active call can only recover. Expired recovery cannot
+# access the controller, claim success or recursively renew its deadline.
+def PpExpiry : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppLive : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRecover : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRepair : V -> V -> V -> (V -> R) -> R)
+    (ppStart : V -> V -> V -> V -> (V -> R) -> R)
+    (ppTick : V -> V -> V -> (V -> R) -> R)
+    (ppWindow : V -> V -> V -> (V -> R) -> R)
+    (toadvance : V -> V -> V -> V -> V -> R)
+    (d bus bar phase now : V)
+    (working repairing paid : Prop) (P : R -> Prop),
+    (forall (k : V -> R), (forall (x : V), P (k x)) -> P (ppTick d phase now k)) ->
+    (forall (run mend : R), (working -> P run) -> (repairing -> P mend) ->
+      P (lt phase (lit 0x6) run mend)) ->
+    (forall (x : V) (yes no : R), (paid -> P yes) -> P no -> P (eq x (lit 0x1) yes no)) ->
+    (forall (fault : R), working -> paid -> P fault ->
+      P (ppLive d bus bar phase (fun (v : V) => eq v (lit 0x0) fault (ret v)))) ->
+    (working -> P (ppRecover d bus bar now (fun (v : V) => ret v))) ->
+    (repairing -> paid -> P (ppRepair d bar phase (fun (v : V) => ret v))) ->
+    (repairing -> P (write64 d (lit 0x0) (lit 0x9) (ret (lit 0x0)))) ->
+    P (Plan_ppStep_advance V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppLive ppRecover ppRepair ppStart ppTick ppWindow toadvance d bus bar phase now)
+
+theorem ppExpiry : PpExpiry :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppLive : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRecover : V -> V -> V -> V -> (V -> R) -> R)
+    (ppRepair : V -> V -> V -> (V -> R) -> R)
+    (ppStart : V -> V -> V -> V -> (V -> R) -> R)
+    (ppTick : V -> V -> V -> (V -> R) -> R)
+    (ppWindow : V -> V -> V -> (V -> R) -> R)
+    (toadvance : V -> V -> V -> V -> V -> R)
+    (d bus bar phase now : V)
+    (working repairing paid : Prop) (P : R -> Prop)
+    (sample : forall (k : V -> R), (forall (x : V), P (k x)) -> P (ppTick d phase now k))
+    (choose : forall (run mend : R), (working -> P run) -> (repairing -> P mend) ->
+      P (lt phase (lit 0x6) run mend))
+    (permit : forall (x : V) (yes no : R), (paid -> P yes) -> P no -> P (eq x (lit 0x1) yes no))
+    (service : forall (fault : R), working -> paid -> P fault ->
+      P (ppLive d bus bar phase (fun (v : V) => eq v (lit 0x0) fault (ret v))))
+    (cancel : working -> P (ppRecover d bus bar now (fun (v : V) => ret v)))
+    (recover : repairing -> paid -> P (ppRepair d bar phase (fun (v : V) => ret v)))
+    (halt : repairing -> P (write64 d (lit 0x0) (lit 0x9) (ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let take := fun (v : V) => ret v;
+    let stop := write64 d z (lit 0x9) (ret z);
+    let cancelIO := ppRecover d bus bar now take;
+    let run := ppLive d bus bar phase (fun (v : V) => eq v z cancelIO (ret v));
+    let mend := ppRepair d bar phase take;
+    let first := fun (v : V) => eq v one run cancelIO;
+    let later := fun (v : V) => eq v one mend stop;
+    sample (fun (v : V) => lt phase (lit 0x6) (first v) (later v)) (fun (v : V) =>
+      choose (first v) (later v)
+        (fun (w : working) => permit v run cancelIO
+          (fun (p : paid) => service cancelIO w p (cancel w)) (cancel w))
+        (fun (r : repairing) => permit v mend stop (recover r) (halt r)))
+
+# No mask/disable path without a fresh prepared transfer, correct
+# register identity, supported dimensions and an idle nonfaulting controller.
+def PpIdentity : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppFresh : V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (todisable : V -> V -> V -> V -> R)
+    (d bus bar now : V)
+    (timing transfer component geometry healthy idle : Prop) (P : R -> Prop),
+    (forall (yes no : R), P yes -> P no ->
+      P (read64 d (lit 0x58) (fun (v : V) => lt now v no yes))) ->
+    (forall (yes no : R), (timing -> transfer -> P yes) -> P no ->
+      P (ppTiming d (fun (v : V) => eq v (lit 0x1)
+        (ppFresh bus (fun (t : V) => eq t (lit 0x1) yes no)) no))) ->
+    (forall (yes no : R), timing -> transfer -> (component -> P yes) -> P no ->
+      P (read32 bar (lit 0xfc) (fun (id : V) => eq id (lit 0x44570140)
+        (read32 bar (lit 0xf8) (fun (v : V) => lt v (lit 0x3131312a) no
+          (eq v (lit 0xffffffff) no yes))) no))) ->
+    (forall (yes no : R), (geometry -> P yes) -> P no ->
+      P (read32 bar (lit 0xf4) (fun (v : V) =>
+        eq (band v (lit 0xffffcb)) (lit 0xf0fca) yes no))) ->
+    (forall (yes no : R), (healthy -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) yes no))) ->
+    (forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (timing -> transfer -> component -> geometry -> healthy -> idle ->
+      P (todisable d bus bar now)) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppStart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppFresh ppIdle ppTiming todisable d bus bar now)
+
+theorem ppIdentity : PpIdentity :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppFresh : V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (todisable : V -> V -> V -> V -> R)
+    (d bus bar now : V)
+    (timing transfer component geometry healthy idle : Prop) (P : R -> Prop)
+    (clock : forall (yes no : R), P yes -> P no ->
+      P (read64 d (lit 0x58) (fun (v : V) => lt now v no yes)))
+    (qualified : forall (yes no : R), (timing -> transfer -> P yes) -> P no ->
+      P (ppTiming d (fun (v : V) => eq v (lit 0x1)
+        (ppFresh bus (fun (t : V) => eq t (lit 0x1) yes no)) no)))
+    (identity : forall (yes no : R), timing -> transfer -> (component -> P yes) -> P no ->
+      P (read32 bar (lit 0xfc) (fun (id : V) => eq id (lit 0x44570140)
+        (read32 bar (lit 0xf8) (fun (v : V) => lt v (lit 0x3131312a) no
+          (eq v (lit 0xffffffff) no yes))) no)))
+    (params : forall (yes no : R), (geometry -> P yes) -> P no ->
+      P (read32 bar (lit 0xf4) (fun (v : V) =>
+        eq (band v (lit 0xffffcb)) (lit 0xf0fca) yes no)))
+    (raw : forall (yes no : R), (healthy -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) yes no)))
+    (quiet : forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no)))
+    (start : timing -> transfer -> component -> geometry -> healthy -> idle ->
+      P (todisable d bus bar now))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let one := lit 0x1;
+    let yes := todisable d bus bar now;
+    let quietBus := ppIdle bar (fun (v : V) => eq v one yes no);
+    let clean := read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) z quietBus no);
+    let size := read32 bar (lit 0xf4) (fun (v : V) =>
+      eq (band v (lit 0xffffcb)) (lit 0xf0fca) clean no);
+    let version := read32 bar (lit 0xf8) (fun (v : V) => lt v (lit 0x3131312a) no
+      (eq v (lit 0xffffffff) no size));
+    let id := read32 bar (lit 0xfc) (fun (x : V) => eq x (lit 0x44570140) version no);
+    let ready := ppFresh bus (fun (v : V) => eq v one id no);
+    let admit := ppTiming d (fun (v : V) => eq v one ready no);
+    clock admit no (qualified id no (fun (t : timing) (f : transfer) =>
+      identity size no t f (fun (c : component) => params clean no (fun (g : geometry) =>
+        raw quietBus no (fun (h : healthy) => quiet yes no (start t f c g h) bad) bad) bad) bad) bad) bad
+
+# Each selected input must pass its own untruncated interval check,
+# and the low 16 hold bits are constrained by that very LCNT.
+def PpTimingGate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d : V)
+    (valid : W64 -> W64 -> W64 -> Prop) (pair budget : Prop) (P : R -> Prop),
+    (forall (off lo hi : W64) (yes no : R), (valid off lo hi -> P yes) -> P no ->
+      P (read64 d (lit off) (fun (v : V) => lt v (lit lo) no (lt (lit hi) v no yes)))) ->
+    (forall (yes no : R), (pair -> P yes) -> P no ->
+      P (read64 d (lit 0x38) (fun (low : V) => lt low (lit 0x8) no (lt (lit 0xffff) low no
+        (read64 d (lit 0x40) (fun (word : V) => lt (lit 0xffffff) word no
+          (eq (band word (lit 0xffff)) (lit 0x0) no
+            (lt low (plus (band word (lit 0xffff)) (lit 0x2)) no yes)))))))) ->
+    (forall (yes no : R), (budget -> P yes) -> P no ->
+      P (read64 d (lit 0x48) (fun (v : V) => eq v (lit 0x0) no (lt (lit 0xf4240) v no yes)))) ->
+    (valid 0x20 0x8 0x77 -> valid 0x28 0x1 0x2 -> valid 0x30 0x6 0xffff ->
+      pair -> budget -> P (ret (lit 0x1))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppTiming V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 d)
+
+theorem ppTimingGate : PpTimingGate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d : V)
+    (valid : W64 -> W64 -> W64 -> Prop) (pair budget : Prop) (P : R -> Prop)
+    (range : forall (off lo hi : W64) (yes no : R), (valid off lo hi -> P yes) -> P no ->
+      P (read64 d (lit off) (fun (v : V) => lt v (lit lo) no (lt (lit hi) v no yes))))
+    (counts : forall (yes no : R), (pair -> P yes) -> P no ->
+      P (read64 d (lit 0x38) (fun (low : V) => lt low (lit 0x8) no (lt (lit 0xffff) low no
+        (read64 d (lit 0x40) (fun (word : V) => lt (lit 0xffffff) word no
+          (eq (band word (lit 0xffff)) (lit 0x0) no
+            (lt low (plus (band word (lit 0xffff)) (lit 0x2)) no yes))))))))
+    (interval : forall (yes no : R), (budget -> P yes) -> P no ->
+      P (read64 d (lit 0x48) (fun (v : V) => eq v (lit 0x0) no (lt (lit 0xf4240) v no yes))))
+    (accept : valid 0x20 0x8 0x77 -> valid 0x28 0x1 0x2 -> valid 0x30 0x6 0xffff ->
+      pair -> budget -> P (ret (lit 0x1)))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let yes := ret (lit 0x1);
+    let limit := read64 d (lit 0x48) (fun (v : V) => eq v z no (lt (lit 0xf4240) v no yes));
+    let sda := fun (low : V) => read64 d (lit 0x40) (fun (word : V) =>
+      let tx := band word (lit 0xffff);
+      lt (lit 0xffffff) word no (eq tx z no (lt low (plus tx (lit 0x2)) no limit)));
+    let low := read64 d (lit 0x38) (fun (v : V) => lt v (lit 0x8) no (lt (lit 0xffff) v no (sda v)));
+    let high := read64 d (lit 0x30) (fun (v : V) => lt v (lit 0x6) no (lt (lit 0xffff) v no low));
+    let speed := read64 d (lit 0x28) (fun (v : V) => lt v (lit 0x1) no (lt (lit 0x2) v no high));
+    range 0x20 0x8 0x77 speed no (fun (a : valid 0x20 0x8 0x77) =>
+      range 0x28 0x1 0x2 high no (fun (b : valid 0x28 0x1 0x2) =>
+        range 0x30 0x6 0xffff low no (fun (c : valid 0x30 0x6 0xffff) =>
+          counts limit no (fun (p : pair) => interval yes no (accept a b c p) bad) bad) bad) bad) bad
+
+# Do not clear a fault or program a controller while a disable
+# is pending. Recheck the unmasked causes after the destructive clear.
+def PpDisabled : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppProgram : V -> V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (d bar : V)
+    (disabled idle safe cleared qualified : Prop) (P : R -> Prop),
+    (forall (yes wait no : R), (disabled -> P yes) -> P wait -> P no ->
+      P (read32 bar (lit 0x9c) (fun (v : V) => eq v (lit 0x1) wait
+        (eq v (lit 0x0) (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x0) yes no)) no)))) ->
+    (forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (forall (yes no : R), (safe -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) yes no))) ->
+    (forall (yes no : R), disabled -> idle -> safe -> (cleared -> P yes) -> P no ->
+      P (read32 bar (lit 0x40) (fun (ignored : V) => read32 bar (lit 0x34) (fun (v : V) =>
+        eq (band v (lit 0xffffffef)) (lit 0x0) yes no)))) ->
+    (forall (yes no : R), (qualified -> P yes) -> P no ->
+      P (ppTiming d (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (disabled -> idle -> safe -> cleared -> qualified ->
+      P (ppProgram d bar (fun (v : V) => eq v (lit 0x1)
+        (write64 d (lit 0x0) (lit 0x2) (ret (lit 0x1))) (ret (lit 0x0))))) ->
+    (P (ret (lit 0x1))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppSetup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppIdle ppProgram ppTiming d bar)
+
+theorem ppDisabled : PpDisabled :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppProgram : V -> V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (d bar : V)
+    (disabled idle safe cleared qualified : Prop) (P : R -> Prop)
+    (ack : forall (yes wait no : R), (disabled -> P yes) -> P wait -> P no ->
+      P (read32 bar (lit 0x9c) (fun (v : V) => eq v (lit 0x1) wait
+        (eq v (lit 0x0) (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x0) yes no)) no))))
+    (empty : forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no)))
+    (status : forall (yes no : R), (safe -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) yes no)))
+    (clear : forall (yes no : R), disabled -> idle -> safe -> (cleared -> P yes) -> P no ->
+      P (read32 bar (lit 0x40) (fun (ignored : V) => read32 bar (lit 0x34) (fun (v : V) =>
+        eq (band v (lit 0xffffffef)) (lit 0x0) yes no))))
+    (inputs : forall (yes no : R), (qualified -> P yes) -> P no ->
+      P (ppTiming d (fun (v : V) => eq v (lit 0x1) yes no)))
+    (program : disabled -> idle -> safe -> cleared -> qualified ->
+      P (ppProgram d bar (fun (v : V) => eq v (lit 0x1)
+        (write64 d (lit 0x0) (lit 0x2) (ret (lit 0x1))) (ret (lit 0x0)))))
+    (pending : P (ret (lit 0x1)))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let no := ret z;
+    let wait := ret one;
+    let commit := ppProgram d bar (fun (v : V) => eq v one (write64 d z (lit 0x2) wait) no);
+    let valid := ppTiming d (fun (v : V) => eq v one commit no);
+    let verify := read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xffffffef)) z valid no);
+    let reset := read32 bar (lit 0x40) (fun (v : V) => verify);
+    let raw := read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) z reset no);
+    let ready := ppIdle bar (fun (v : V) => eq v one raw no);
+    ack ready wait no (fun (a : disabled) => empty raw no (fun (i : idle) =>
+      status reset no (fun (s : safe) => clear valid no a i s (fun (c : cleared) =>
+        inputs commit no (program a i s c) bad) bad) bad) bad) pending bad
+
+# HCNT, LCNT and SDA_HOLD come from distinct board fields. Only
+# the two fixed SCL pairs with the corresponding master-mode CON can be selected.
+def PpRate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toset : V -> V -> V -> V -> V -> V -> V -> R)
+    (d bar : V)
+    (loaded : W64 -> V -> Prop) (standard fast : Prop) (P : R -> Prop),
+    (forall (off : W64) (k : V -> R), (forall (v : V), loaded off v -> P (k v)) ->
+      P (read64 d (lit off) k)) ->
+    (forall (speed : V) (ss fs : R), loaded 0x28 speed -> (standard -> P ss) ->
+      (fast -> P fs) -> P (eq speed (lit 0x1) ss fs)) ->
+    (forall (a h l x : V), standard -> loaded 0x20 a -> loaded 0x30 h ->
+      loaded 0x38 l -> loaded 0x40 x -> P (toset bar a h l x (plus bar (lit 0x14)) (lit 0x63))) ->
+    (forall (a h l x : V), fast -> loaded 0x20 a -> loaded 0x30 h ->
+      loaded 0x38 l -> loaded 0x40 x -> P (toset bar a h l x (plus bar (lit 0x1c)) (lit 0x65))) ->
+    P (Plan_ppProgram V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    toset d bar)
+
+theorem ppRate : PpRate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toset : V -> V -> V -> V -> V -> V -> V -> R)
+    (d bar : V)
+    (loaded : W64 -> V -> Prop) (standard fast : Prop) (P : R -> Prop)
+    (field : forall (off : W64) (k : V -> R), (forall (v : V), loaded off v -> P (k v)) ->
+      P (read64 d (lit off) k))
+    (mode : forall (speed : V) (ss fs : R), loaded 0x28 speed -> (standard -> P ss) ->
+      (fast -> P fs) -> P (eq speed (lit 0x1) ss fs))
+    (slow : forall (a h l x : V), standard -> loaded 0x20 a -> loaded 0x30 h ->
+      loaded 0x38 l -> loaded 0x40 x -> P (toset bar a h l x (plus bar (lit 0x14)) (lit 0x63)))
+    (quick : forall (a h l x : V), fast -> loaded 0x20 a -> loaded 0x30 h ->
+      loaded 0x38 l -> loaded 0x40 x -> P (toset bar a h l x (plus bar (lit 0x1c)) (lit 0x65))) =>
+    let ss := fun (a h l x : V) => toset bar a h l x (plus bar (lit 0x14)) (lit 0x63);
+    let fs := fun (a h l x : V) => toset bar a h l x (plus bar (lit 0x1c)) (lit 0x65);
+    let choose := fun (a s h l x : V) => eq s (lit 0x1) (ss a h l x) (fs a h l x);
+    let hold := fun (a s h l : V) => read64 d (lit 0x40) (choose a s h l);
+    let low := fun (a s h : V) => read64 d (lit 0x38) (hold a s h);
+    let high := fun (a s : V) => read64 d (lit 0x30) (low a s);
+    let rate := fun (a : V) => read64 d (lit 0x28) (high a);
+    field 0x20 rate (fun (a : V) (ra : loaded 0x20 a) =>
+      field 0x28 (high a) (fun (s : V) (rs : loaded 0x28 s) =>
+        field 0x30 (low a s) (fun (h : V) (rh : loaded 0x30 h) =>
+          field 0x38 (hold a s h) (fun (l : V) (rl : loaded 0x38 l) =>
+            field 0x40 (choose a s h l) (fun (x : V) (rx : loaded 0x40 x) =>
+              mode s (ss a h l x) (fs a h l x) rs
+                (fun (m : standard) => slow a h l x m ra rh rl rx)
+                (fun (m : fast) => quick a h l x m ra rh rl rx))))))
+
+# Require the entire disabled programming image followed by nine
+# matching dword reads before enabling. A mismatched read only rejects.
+def PpReadback : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toset : V -> V -> V -> V -> V -> V -> V -> R)
+    (bar addr high low hold counts con : V)
+    (staged : Prop) (same : V -> W64 -> V -> Prop) (P : R -> Prop),
+    (forall (next : R), (staged -> P next) ->
+      P (write32 bar (lit 0x88) (lit 0x0) (write32 bar (lit 0x38) (lit 0x0)
+        (write32 bar (lit 0x3c) (lit 0x0) (write32 bar (lit 0x0) con
+          (write32 bar (lit 0x4) addr (write32 counts (lit 0x0) high
+            (write32 counts (lit 0x4) low (write32 bar (lit 0x7c) hold next))))))))) ->
+    (forall (p : V) (off : W64) (want : V) (yes no : R), staged ->
+      (same p off want -> P yes) -> P no -> P (read32 p (lit off) (fun (v : V) => eq v want yes no))) ->
+    (staged -> same bar 0x30 (lit 0x0) -> same bar 0x88 (lit 0x0) ->
+      same bar 0x38 (lit 0x0) -> same bar 0x3c (lit 0x0) -> same bar 0x0 con ->
+      same bar 0x4 addr -> same counts 0x0 high -> same counts 0x4 low -> same bar 0x7c hold ->
+      P (write32 bar (lit 0x6c) (lit 0x1) (read32 bar (lit 0x6c) (fun (v : V) =>
+        eq v (lit 0x1) (ret (lit 0x1)) (ret (lit 0x0)))))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppProgram_set V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    toset bar addr high low hold counts con)
+
+theorem ppReadback : PpReadback :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (toset : V -> V -> V -> V -> V -> V -> V -> R)
+    (bar addr high low hold counts con : V)
+    (staged : Prop) (same : V -> W64 -> V -> Prop) (P : R -> Prop)
+    (program : forall (next : R), (staged -> P next) ->
+      P (write32 bar (lit 0x88) (lit 0x0) (write32 bar (lit 0x38) (lit 0x0)
+        (write32 bar (lit 0x3c) (lit 0x0) (write32 bar (lit 0x0) con
+          (write32 bar (lit 0x4) addr (write32 counts (lit 0x0) high
+            (write32 counts (lit 0x4) low (write32 bar (lit 0x7c) hold next)))))))))
+    (verify : forall (p : V) (off : W64) (want : V) (yes no : R), staged ->
+      (same p off want -> P yes) -> P no -> P (read32 p (lit off) (fun (v : V) => eq v want yes no)))
+    (activate : staged -> same bar 0x30 (lit 0x0) -> same bar 0x88 (lit 0x0) ->
+      same bar 0x38 (lit 0x0) -> same bar 0x3c (lit 0x0) -> same bar 0x0 con ->
+      same bar 0x4 addr -> same counts 0x0 high -> same counts 0x4 low -> same bar 0x7c hold ->
+      P (write32 bar (lit 0x6c) (lit 0x1) (read32 bar (lit 0x6c) (fun (v : V) =>
+        eq v (lit 0x1) (ret (lit 0x1)) (ret (lit 0x0))))))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let no := ret z;
+    let check := fun (p : V) (off : W64) (want : V) (yes : R) =>
+      read32 p (lit off) (fun (v : V) => eq v want yes no);
+    let arm := write32 bar (lit 0x6c) one (check bar 0x6c one (ret one));
+    let sda := check bar 0x7c hold arm;
+    let lc := check counts 0x4 low sda;
+    let hc := check counts 0x0 high lc;
+    let tar := check bar 0x4 addr hc;
+    let config := check bar 0x0 con tar;
+    let tx := check bar 0x3c z config;
+    let rx := check bar 0x38 z tx;
+    let dma := check bar 0x88 z rx;
+    program (check bar 0x30 z dma) (fun (w : staged) =>
+      verify bar 0x30 z dma no w (fun (i : same bar 0x30 z) =>
+        verify bar 0x88 z rx no w (fun (m : same bar 0x88 z) =>
+          verify bar 0x38 z tx no w (fun (r : same bar 0x38 z) =>
+            verify bar 0x3c z config no w (fun (t : same bar 0x3c z) =>
+              verify bar 0x0 con tar no w (fun (c : same bar 0x0 con) =>
+                verify bar 0x4 addr hc no w (fun (a : same bar 0x4 addr) =>
+                  verify counts 0x0 high lc no w (fun (h : same counts 0x0 high) =>
+                    verify counts 0x4 low sda no w (fun (l : same counts 0x4 low) =>
+                      verify bar 0x7c hold arm no w (activate w i m r t c a h l) bad)
+                    bad) bad) bad) bad) bad) bad) bad) bad)
+
+# One nonterminal iteration reads one dword from DATA_CMD,
+# rejects undefined bits and commits one byte at the next snapshot slot.
+def PpReceive : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobyte : V -> V -> V -> V -> R)
+    (bus bar rx i : V)
+    (more : Prop) (defined : V -> Prop) (P : R -> Prop),
+    (forall (stop pop : R), P stop -> (more -> P pop) -> P (eq i rx stop pop)) ->
+    (P (ret (lit 0x1))) ->
+    (forall (k : V -> R) (no : R), more -> (forall (v : V), defined v -> P (k v)) -> P no ->
+      P (read32 bar (lit 0x10) (fun (v : V) => eq (band v (lit 0xfffff700)) (lit 0x0) (k v) no))) ->
+    (forall (v : V), more -> defined v -> P (write8 (plus bus i) (lit 0x80) v
+      (tobyte bus bar rx (plus i (lit 0x1))))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppDrain_byte V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tobyte bus bar rx i)
+
+theorem ppReceive : PpReceive :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobyte : V -> V -> V -> V -> R)
+    (bus bar rx i : V)
+    (more : Prop) (defined : V -> Prop) (P : R -> Prop)
+    (branch : forall (stop pop : R), P stop -> (more -> P pop) -> P (eq i rx stop pop))
+    (finish : P (ret (lit 0x1)))
+    (pop : forall (k : V -> R) (no : R), more -> (forall (v : V), defined v -> P (k v)) -> P no ->
+      P (read32 bar (lit 0x10) (fun (v : V) => eq (band v (lit 0xfffff700)) (lit 0x0) (k v) no)))
+    (keep : forall (v : V), more -> defined v -> P (write8 (plus bus i) (lit 0x80) v
+      (tobyte bus bar rx (plus i (lit 0x1)))))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let no := ret z;
+    let put := fun (x : V) => write8 (plus bus i) (lit 0x80) x (tobyte bus bar rx (plus i one));
+    let take := read32 bar (lit 0x10) (fun (v : V) => eq (band v (lit 0xfffff700)) z (put v) no);
+    branch (ret one) take finish (fun (m : more) => pop put no m (fun (x : V) => keep x m) bad)
+
+# No batch load without a bounded count and a strictly smaller
+# cursor. Only that dword, in range and with TX space, may reach the send cut.
+def PpIndex : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosend : V -> V -> V -> V -> V -> R)
+    (d bus bar : V)
+    (batch : V -> Prop) (inside : V -> V -> Prop) (allowed : V -> Prop) (space : Prop) (P : R -> Prop),
+    (forall (k : V -> R) (no : R), (forall (n : V), batch n -> P (k n)) -> P no ->
+      P (read64 bus (lit 0x8) (fun (n : V) => lt (lit 0x10) n no (k n)))) ->
+    (forall (n : V) (k : V -> R) (no : R), (forall (i : V), inside i n -> P (k i)) -> P no ->
+      P (read64 d (lit 0x70) (fun (i : V) => lt i n (k i) no))) ->
+    (forall (n i : V) (k : V -> R) (no : R), batch n -> inside i n ->
+      (forall (cmd : V), allowed cmd -> P (k cmd)) -> P no ->
+      P (read32 (plus bus (mul i (lit 0x4))) (lit 0x90) (fun (cmd : V) => lt (lit 0x7ff) cmd no (k cmd)))) ->
+    (forall (yes no : R), (space -> P yes) -> P no ->
+      P (read32 bar (lit 0x74) (fun (tx : V) => lt tx (lit 0x10)
+        (read32 bar (lit 0x70) (fun (s : V) => eq (band s (lit 0xffffffc2)) (lit 0x2) yes no)) no))) ->
+    (forall (n i cmd : V), batch n -> inside i n -> allowed cmd -> space -> P (tosend d bar i n cmd)) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppEmit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tosend d bus bar)
+
+theorem ppIndex : PpIndex :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tosend : V -> V -> V -> V -> V -> R)
+    (d bus bar : V)
+    (batch : V -> Prop) (inside : V -> V -> Prop) (allowed : V -> Prop) (space : Prop) (P : R -> Prop)
+    (length : forall (k : V -> R) (no : R), (forall (n : V), batch n -> P (k n)) -> P no ->
+      P (read64 bus (lit 0x8) (fun (n : V) => lt (lit 0x10) n no (k n))))
+    (index : forall (n : V) (k : V -> R) (no : R), (forall (i : V), inside i n -> P (k i)) -> P no ->
+      P (read64 d (lit 0x70) (fun (i : V) => lt i n (k i) no)))
+    (word : forall (n i : V) (k : V -> R) (no : R), batch n -> inside i n ->
+      (forall (cmd : V), allowed cmd -> P (k cmd)) -> P no ->
+      P (read32 (plus bus (mul i (lit 0x4))) (lit 0x90) (fun (cmd : V) => lt (lit 0x7ff) cmd no (k cmd))))
+    (room : forall (yes no : R), (space -> P yes) -> P no ->
+      P (read32 bar (lit 0x74) (fun (tx : V) => lt tx (lit 0x10)
+        (read32 bar (lit 0x70) (fun (s : V) => eq (band s (lit 0xffffffc2)) (lit 0x2) yes no)) no)))
+    (send : forall (n i cmd : V), batch n -> inside i n -> allowed cmd -> space -> P (tosend d bar i n cmd))
+    (bad : P (ret (lit 0x0))) =>
+    let no := ret (lit 0x0);
+    let put := fun (n i cmd : V) => tosend d bar i n cmd;
+    let ready := fun (n i cmd : V) => read32 bar (lit 0x70) (fun (s : V) =>
+      eq (band s (lit 0xffffffc2)) (lit 0x2) (put n i cmd) no);
+    let credit := fun (n i cmd : V) => read32 bar (lit 0x74) (fun (tx : V) =>
+      lt tx (lit 0x10) (ready n i cmd) no);
+    let peek := fun (n i : V) => read32 (plus bus (mul i (lit 0x4))) (lit 0x90)
+      (fun (v : V) => lt (lit 0x7ff) v no (credit n i v));
+    let test := fun (n : V) => read64 d (lit 0x70) (fun (i : V) => lt i n (peek n i) no);
+    length test no (fun (n : V) (b : batch n) => index n (peek n) no
+      (fun (i : V) (a : inside i n) => word n i (credit n i) no b a
+        (fun (v : V) (c : allowed v) => room (put n i v) no (send n i v b a c) bad) bad) bad) bad
+
+# TX level must be sampled after a successful drain of exactly
+# RXFLR slots. Bracket collection with RAW reads, presenting only the first.
+def PpSnapshot : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pbiPump : V -> V -> V -> V -> (V -> R) -> R)
+    (ppDrain : V -> V -> V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppStop : V -> V -> V -> (V -> R) -> R)
+    (topump : V -> V -> V -> V -> V -> V -> R)
+    (d bus bar : V)
+    (clean drained sampled : V -> Prop) (P : R -> Prop),
+    (forall (k : V -> R) (no : R), (forall (v : V), clean v -> P (k v)) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) (k v) no))) ->
+    (forall (r : V) (k : V -> R) (no : R), clean r ->
+      (forall (n : V), drained n -> P (k n)) -> P no ->
+      P (read32 bar (lit 0x78) (fun (n : V) =>
+        ppDrain bus bar n (fun (v : V) => eq v (lit 0x1) (k n) no)))) ->
+    (forall (n : V) (k : V -> R), drained n -> (forall (tx : V), sampled tx -> P (k tx)) ->
+      P (read32 bar (lit 0x74) k)) ->
+    (forall (r n tx last : V), clean r -> drained n -> sampled tx -> clean last ->
+      P (topump d bus bar r tx n)) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppPoll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    pbiPump ppDrain ppEmit ppStop topump d bus bar)
+
+theorem ppSnapshot : PpSnapshot :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pbiPump : V -> V -> V -> V -> (V -> R) -> R)
+    (ppDrain : V -> V -> V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppStop : V -> V -> V -> (V -> R) -> R)
+    (topump : V -> V -> V -> V -> V -> V -> R)
+    (d bus bar : V)
+    (clean drained sampled : V -> Prop) (P : R -> Prop)
+    (raw : forall (k : V -> R) (no : R), (forall (v : V), clean v -> P (k v)) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffff8eb)) (lit 0x0) (k v) no)))
+    (receive : forall (r : V) (k : V -> R) (no : R), clean r ->
+      (forall (n : V), drained n -> P (k n)) -> P no ->
+      P (read32 bar (lit 0x78) (fun (n : V) =>
+        ppDrain bus bar n (fun (v : V) => eq v (lit 0x1) (k n) no))))
+    (transmit : forall (n : V) (k : V -> R), drained n -> (forall (tx : V), sampled tx -> P (k tx)) ->
+      P (read32 bar (lit 0x74) k))
+    (submit : forall (r n tx last : V), clean r -> drained n -> sampled tx -> clean last ->
+      P (topump d bus bar r tx n))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let report := fun (r n t last : V) => topump d bus bar r t n;
+    let late := fun (r n t : V) => read32 bar (lit 0x34) (fun (v : V) =>
+      eq (band v (lit 0xfffff8eb)) z (report r n t v) no);
+    let level := fun (r n : V) => read32 bar (lit 0x74) (late r n);
+    let pull := fun (r : V) => read32 bar (lit 0x78) (fun (n : V) =>
+      ppDrain bus bar n (fun (v : V) => eq v (lit 0x1) (level r n) no));
+    raw pull no (fun (r : V) (a : clean r) => receive r (level r) no a
+      (fun (n : V) (b : drained n) => transmit n (late r n) b
+        (fun (t : V) (c : sampled t) => raw (report r n t) no
+          (fun (v : V) => submit r n t v a b c) bad)) bad) bad
+
+# Only the real pump can authorize STOP. Failed, aborted
+# or expired snapshots cannot emit a command. An empty batch is not a write.
+def PpDispatch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pbiPump : V -> V -> V -> V -> (V -> R) -> R)
+    (ppDrain : V -> V -> V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppStop : V -> V -> V -> (V -> R) -> R)
+    (topump : V -> V -> V -> V -> V -> V -> R)
+    (d bus bar raw tx rx : V)
+    (done active nonempty : Prop) (P : R -> Prop),
+    (forall (next : R), P next -> P (write64 d (lit 0x70) (lit 0x0) next)) ->
+    (forall (stop batch no : R), (done -> P stop) -> (active -> P batch) -> P no ->
+      P (pbiPump bus raw tx rx (fun (v : V) => eq v (lit 0x2) stop (eq v (lit 0x1) batch no)))) ->
+    (forall (emit : R), active -> (nonempty -> P emit) ->
+      P (read64 bus (lit 0x8) (fun (n : V) => eq n (lit 0x0) (ret (lit 0x1)) emit))) ->
+    (active -> nonempty -> P (ppEmit d bus bar (fun (v : V) => ret v))) ->
+    (done -> P (ppStop d bus bar (fun (v : V) => ret v))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppPoll_pump V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    pbiPump ppDrain ppEmit ppStop topump d bus bar raw tx rx)
+
+theorem ppDispatch : PpDispatch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pbiPump : V -> V -> V -> V -> (V -> R) -> R)
+    (ppDrain : V -> V -> V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppStop : V -> V -> V -> (V -> R) -> R)
+    (topump : V -> V -> V -> V -> V -> V -> R)
+    (d bus bar raw tx rx : V)
+    (done active nonempty : Prop) (P : R -> Prop)
+    (reset : forall (next : R), P next -> P (write64 d (lit 0x70) (lit 0x0) next))
+    (pump : forall (stop batch no : R), (done -> P stop) -> (active -> P batch) -> P no ->
+      P (pbiPump bus raw tx rx (fun (v : V) => eq v (lit 0x2) stop (eq v (lit 0x1) batch no))))
+    (size : forall (emit : R), active -> (nonempty -> P emit) ->
+      P (read64 bus (lit 0x8) (fun (n : V) => eq n (lit 0x0) (ret (lit 0x1)) emit)))
+    (post : active -> nonempty -> P (ppEmit d bus bar (fun (v : V) => ret v)))
+    (finish : done -> P (ppStop d bus bar (fun (v : V) => ret v)))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let no := ret z;
+    let next := ppEmit d bus bar (fun (v : V) => ret v);
+    let end := ppStop d bus bar (fun (v : V) => ret v);
+    let issue := read64 bus (lit 0x8) (fun (n : V) => eq n z (ret one) next);
+    let run := pbiPump bus raw tx rx (fun (v : V) => eq v (lit 0x2) end (eq v one issue no));
+    reset run (pump end issue no finish (fun (a : active) => size next a (post a)) bad)
+
+# Hide the pump result first. Only an empty pair of FIFOs
+# and re-observed fault-free STOP can authorize CLR_STOP_DET and disable.
+def PpStopGate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d bus bar : V)
+    (hidden empty stopped : Prop) (P : R -> Prop),
+    (forall (next : R), (hidden -> P next) -> P (write64 bus (lit 0x0) (lit 0x0) next)) ->
+    (forall (yes no : R), (empty -> P yes) -> P no ->
+      P (read32 bar (lit 0x74) (fun (tx : V) => eq tx (lit 0x0)
+        (read32 bar (lit 0x78) (fun (rx : V) => eq rx (lit 0x0) yes no)) no))) ->
+    (forall (yes no : R), (stopped -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) (lit 0x200) yes no))) ->
+    (hidden -> empty -> stopped ->
+      P (read32 bar (lit 0x60) (fun (v : V) => write32 bar (lit 0x6c) (lit 0x0)
+        (read32 bar (lit 0x9c) (fun (v : V) => write64 d (lit 0x0) (lit 0x4) (ret (lit 0x1))))))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppStop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 d bus bar)
+
+theorem ppStopGate : PpStopGate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d bus bar : V)
+    (hidden empty stopped : Prop) (P : R -> Prop)
+    (mask : forall (next : R), (hidden -> P next) -> P (write64 bus (lit 0x0) (lit 0x0) next))
+    (levels : forall (yes no : R), (empty -> P yes) -> P no ->
+      P (read32 bar (lit 0x74) (fun (tx : V) => eq tx (lit 0x0)
+        (read32 bar (lit 0x78) (fun (rx : V) => eq rx (lit 0x0) yes no)) no)))
+    (status : forall (yes no : R), (stopped -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) (lit 0x200) yes no)))
+    (consume : hidden -> empty -> stopped ->
+      P (read32 bar (lit 0x60) (fun (v : V) => write32 bar (lit 0x6c) (lit 0x0)
+        (read32 bar (lit 0x9c) (fun (v : V) => write64 d (lit 0x0) (lit 0x4) (ret (lit 0x1)))))))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let wait := write64 d z (lit 0x4) (ret (lit 0x1));
+    let flush := read32 bar (lit 0x9c) (fun (v : V) => wait);
+    let ack := read32 bar (lit 0x60) (fun (v : V) => write32 bar (lit 0x6c) z flush);
+    let stop := read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) (lit 0x200) ack no);
+    let rx := read32 bar (lit 0x78) (fun (n : V) => eq n z stop no);
+    let tx := read32 bar (lit 0x74) (fun (n : V) => eq n z rx no);
+    mask tx (fun (h : hidden) => levels stop no (fun (e : empty) =>
+      status ack no (consume h e) bad) bad)
+
+# Acknowledged disable, quiet controller, no late error,
+# and the held result are all required before completion is visible.
+def PpSuccess : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (d bus bar : V)
+    (disabled idle healthy held : Prop) (P : R -> Prop),
+    (forall (yes no : R), (disabled -> P yes) -> P no ->
+      P (read32 bar (lit 0x9c) (fun (v : V) => eq v (lit 0x1) (ret (lit 0x1))
+        (eq v (lit 0x0) (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x0) yes no)) no)))) ->
+    (forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (forall (yes no : R), (healthy -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) (lit 0x0) yes no))) ->
+    (forall (yes no : R), (held -> P yes) -> P no ->
+      P (read64 bus (lit 0x0) (fun (v : V) => eq v (lit 0x0) yes no))) ->
+    (disabled -> idle -> healthy -> held ->
+      P (write64 bus (lit 0x0) (lit 0x2) (write64 d (lit 0x0) (lit 0x0) (ret (lit 0x2))))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppIdle d bus bar)
+
+theorem ppSuccess : PpSuccess :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (d bus bar : V)
+    (disabled idle healthy held : Prop) (P : R -> Prop)
+    (ack : forall (yes no : R), (disabled -> P yes) -> P no ->
+      P (read32 bar (lit 0x9c) (fun (v : V) => eq v (lit 0x1) (ret (lit 0x1))
+        (eq v (lit 0x0) (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x0) yes no)) no))))
+    (quiet : forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no)))
+    (status : forall (yes no : R), (healthy -> P yes) -> P no ->
+      P (read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) (lit 0x0) yes no)))
+    (state : forall (yes no : R), (held -> P yes) -> P no ->
+      P (read64 bus (lit 0x0) (fun (v : V) => eq v (lit 0x0) yes no)))
+    (publish : disabled -> idle -> healthy -> held ->
+      P (write64 bus (lit 0x0) (lit 0x2) (write64 d (lit 0x0) (lit 0x0) (ret (lit 0x2)))))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let no := ret z;
+    let two := lit 0x2;
+    let done := write64 bus z two (write64 d z z (ret two));
+    let pending := read64 bus z (fun (v : V) => eq v z done no);
+    let raw := read32 bar (lit 0x34) (fun (v : V) => eq (band v (lit 0xfffffaeb)) z pending no);
+    let empty := ppIdle bar (fun (v : V) => eq v (lit 0x1) raw no);
+    ack empty no (fun (a : disabled) => quiet raw no (fun (i : idle) =>
+      status pending no (fun (h : healthy) => state done no (publish a i h) bad) bad) bad) bad
+
+# Read TX_ABRT_SOURCE before the clearing read, preserving
+# the first RAW:SOURCE observation, including a zero source word.
+def PpFirstCause : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d bar : V)
+    (aborted sampled : V -> Prop) (fresh retained : Prop) (P : R -> Prop),
+    (forall (k : V -> R), (forall (r : V), aborted r -> P (k r)) ->
+      P (read32 bar (lit 0x34) (fun (r : V) => eq (band r (lit 0x40)) (lit 0x0) (ret (lit 0x0)) (k r)))) ->
+    (forall (r : V) (k : V -> R), aborted r -> (forall (s : V), sampled s -> P (k s)) ->
+      P (read32 bar (lit 0x80) k)) ->
+    (forall (save keep : R), (fresh -> P save) -> (retained -> P keep) ->
+      P (read64 d (lit 0x78) (fun (v : V) => eq v (lit 0x0) save keep))) ->
+    (forall (r s : V) (next : R), aborted r -> sampled s -> fresh ->
+      (retained -> P next) -> P (write64 d (lit 0x78) (bor (shl r (lit 0x20)) s) next)) ->
+    (forall (r s : V), aborted r -> sampled s -> retained ->
+      P (read32 bar (lit 0x54) (fun (v : V) => ret (lit 0x1)))) ->
+    P (Plan_ppCause V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 d bar)
+
+theorem ppFirstCause : PpFirstCause :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (d bar : V)
+    (aborted sampled : V -> Prop) (fresh retained : Prop) (P : R -> Prop)
+    (raw : forall (k : V -> R), (forall (r : V), aborted r -> P (k r)) ->
+      P (read32 bar (lit 0x34) (fun (r : V) => eq (band r (lit 0x40)) (lit 0x0) (ret (lit 0x0)) (k r))))
+    (source : forall (r : V) (k : V -> R), aborted r -> (forall (s : V), sampled s -> P (k s)) ->
+      P (read32 bar (lit 0x80) k))
+    (prior : forall (save keep : R), (fresh -> P save) -> (retained -> P keep) ->
+      P (read64 d (lit 0x78) (fun (v : V) => eq v (lit 0x0) save keep)))
+    (record : forall (r s : V) (next : R), aborted r -> sampled s -> fresh ->
+      (retained -> P next) -> P (write64 d (lit 0x78) (bor (shl r (lit 0x20)) s) next))
+    (ack : forall (r s : V), aborted r -> sampled s -> retained ->
+      P (read32 bar (lit 0x54) (fun (v : V) => ret (lit 0x1)))) =>
+    let clear := read32 bar (lit 0x54) (fun (v : V) => ret (lit 0x1));
+    let save := fun (r s : V) => write64 d (lit 0x78) (bor (shl r (lit 0x20)) s) clear;
+    let choose := fun (r s : V) => read64 d (lit 0x78) (fun (v : V) =>
+      eq v (lit 0x0) (save r s) clear);
+    let capture := fun (r : V) => read32 bar (lit 0x80) (choose r);
+    raw capture (fun (r : V) (a : aborted r) => source r (choose r) a
+      (fun (s : V) (b : sampled s) => prior (save r s) clear
+        (fun (f : fresh) => record r s clear a b f (ack r s a b)) (ack r s a b)))
+
+# Abandon data first. A software ABORT requires absence of
+# a hardware abort, requested and acknowledged enable and an active master.
+def PpCancel : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppCause : V -> V -> (V -> R) -> R)
+    (ppDisable : V -> V -> (V -> R) -> R)
+    (d bus bar now : V)
+    (discarded clear enabled active : Prop) (P : R -> Prop),
+    (forall (next : R), (discarded -> P next) ->
+      P (write64 bus (lit 0x0) (lit 0x5) (write64 bus (lit 0x8) (lit 0x0)
+        (write64 d (lit 0x50) now (write64 d (lit 0x58) now (write64 d (lit 0x60) (lit 0x1000) next)))))) ->
+    (forall (yes no : R), discarded -> (clear -> P yes) -> P no ->
+      P (ppCause d bar (fun (v : V) => eq v (lit 0x0) yes no))) ->
+    (forall (yes no : R), (enabled -> P yes) -> P no ->
+      P (read32 bar (lit 0x6c) (fun (v : V) => eq v (lit 0x1)
+        (read32 bar (lit 0x9c) (fun (s : V) => eq s (lit 0x1) yes no)) no))) ->
+    (forall (yes no : R), (active -> P yes) -> P no ->
+      P (read32 bar (lit 0x70) (fun (v : V) => eq (band v (lit 0x20)) (lit 0x0) no yes))) ->
+    (discarded -> clear -> enabled -> active -> P (write32 bar (lit 0x6c) (lit 0x3)
+      (read32 bar (lit 0x6c) (fun (v : V) => write64 d (lit 0x0) (lit 0x6) (ret (lit 0x1)))))) ->
+    (discarded -> P (ppDisable d bar (fun (v : V) => ret v))) ->
+    P (Plan_ppRecover V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppCause ppDisable d bus bar now)
+
+theorem ppCancel : PpCancel :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppCause : V -> V -> (V -> R) -> R)
+    (ppDisable : V -> V -> (V -> R) -> R)
+    (d bus bar now : V)
+    (discarded clear enabled active : Prop) (P : R -> Prop)
+    (fail : forall (next : R), (discarded -> P next) ->
+      P (write64 bus (lit 0x0) (lit 0x5) (write64 bus (lit 0x8) (lit 0x0)
+        (write64 d (lit 0x50) now (write64 d (lit 0x58) now (write64 d (lit 0x60) (lit 0x1000) next))))))
+    (cause : forall (yes no : R), discarded -> (clear -> P yes) -> P no ->
+      P (ppCause d bar (fun (v : V) => eq v (lit 0x0) yes no)))
+    (request : forall (yes no : R), (enabled -> P yes) -> P no ->
+      P (read32 bar (lit 0x6c) (fun (v : V) => eq v (lit 0x1)
+        (read32 bar (lit 0x9c) (fun (s : V) => eq s (lit 0x1) yes no)) no)))
+    (master : forall (yes no : R), (active -> P yes) -> P no ->
+      P (read32 bar (lit 0x70) (fun (v : V) => eq (band v (lit 0x20)) (lit 0x0) no yes)))
+    (abort : discarded -> clear -> enabled -> active -> P (write32 bar (lit 0x6c) (lit 0x3)
+      (read32 bar (lit 0x6c) (fun (v : V) => write64 d (lit 0x0) (lit 0x6) (ret (lit 0x1))))))
+    (stop : discarded -> P (ppDisable d bar (fun (v : V) => ret v))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let off := ppDisable d bar (fun (v : V) => ret v);
+    let pending := write64 d z (lit 0x6) (ret one);
+    let send := write32 bar (lit 0x6c) (lit 0x3) (read32 bar (lit 0x6c) (fun (v : V) => pending));
+    let busy := read32 bar (lit 0x70) (fun (v : V) => eq (band v (lit 0x20)) z off send);
+    let ack := read32 bar (lit 0x9c) (fun (v : V) => eq v one busy off);
+    let on := read32 bar (lit 0x6c) (fun (v : V) => eq v one ack off);
+    let first := ppCause d bar (fun (v : V) => eq v z on off);
+    fail first (fun (f : discarded) => cause on off f (fun (c : clear) =>
+      request busy off (fun (e : enabled) => master send off (abort f c e) (stop f)) (stop f)) (stop f))
+
+# Acknowledging recovery is never a data success. Check
+# disable, idle, ABRT capture and clear, and then verify RAW before latching 8.
+def PpQuiet : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppCause : V -> V -> (V -> R) -> R)
+    (ppDisable : V -> V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (d bar phase : V)
+    (disabled idle captured clean aborted : Prop) (P : R -> Prop),
+    (forall (down abort : R), P down -> P abort -> P (eq phase (lit 0x7) down abort)) ->
+    (forall (yes no : R), (aborted -> P yes) -> P no ->
+      P (read32 bar (lit 0x6c) (fun (x : V) => eq (band x (lit 0x2)) (lit 0x0) yes no))) ->
+    (aborted -> P (ppCause d bar (fun (v : V) => ppDisable d bar (fun (x : V) => ret x)))) ->
+    (forall (yes no : R), (disabled -> P yes) -> P no ->
+      P (read32 bar (lit 0x9c) (fun (v : V) => eq v (lit 0x0)
+        (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x0) yes no)) no))) ->
+    (forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (forall (next : R), disabled -> idle -> (captured -> P next) ->
+      P (ppCause d bar (fun (v : V) => next))) ->
+    (forall (yes no : R), captured -> (clean -> P yes) -> P no ->
+      P (read32 bar (lit 0x40) (fun (v : V) => read32 bar (lit 0x34) (fun (r : V) =>
+        eq (band r (lit 0xffffffef)) (lit 0x0) yes no)))) ->
+    (disabled -> idle -> captured -> clean -> P (write64 d (lit 0x0) (lit 0x8) (ret (lit 0x0)))) ->
+    (P (ret (lit 0x1))) ->
+    P (Plan_ppRepair V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppCause ppDisable ppIdle d bar phase)
+
+theorem ppQuiet : PpQuiet :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppCause : V -> V -> (V -> R) -> R)
+    (ppDisable : V -> V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (d bar phase : V)
+    (disabled idle captured clean aborted : Prop) (P : R -> Prop)
+    (mode : forall (down abort : R), P down -> P abort -> P (eq phase (lit 0x7) down abort))
+    (waitAbort : forall (yes no : R), (aborted -> P yes) -> P no ->
+      P (read32 bar (lit 0x6c) (fun (x : V) => eq (band x (lit 0x2)) (lit 0x0) yes no)))
+    (disable : aborted -> P (ppCause d bar (fun (v : V) => ppDisable d bar (fun (x : V) => ret x))))
+    (waitOff : forall (yes no : R), (disabled -> P yes) -> P no ->
+      P (read32 bar (lit 0x9c) (fun (v : V) => eq v (lit 0x0)
+        (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x0) yes no)) no)))
+    (quiet : forall (yes no : R), (idle -> P yes) -> P no ->
+      P (ppIdle bar (fun (v : V) => eq v (lit 0x1) yes no)))
+    (cause : forall (next : R), disabled -> idle -> (captured -> P next) ->
+      P (ppCause d bar (fun (v : V) => next)))
+    (clear : forall (yes no : R), captured -> (clean -> P yes) -> P no ->
+      P (read32 bar (lit 0x40) (fun (v : V) => read32 bar (lit 0x34) (fun (r : V) =>
+        eq (band r (lit 0xffffffef)) (lit 0x0) yes no))))
+    (failed : disabled -> idle -> captured -> clean -> P (write64 d (lit 0x0) (lit 0x8) (ret (lit 0x0))))
+    (poll : P (ret (lit 0x1))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let wait := ret one;
+    let end := write64 d z (lit 0x8) (ret z);
+    let raw := read32 bar (lit 0x34) (fun (r : V) => eq (band r (lit 0xffffffef)) z end wait);
+    let ack := read32 bar (lit 0x40) (fun (v : V) => raw);
+    let save := ppCause d bar (fun (v : V) => ack);
+    let empty := ppIdle bar (fun (v : V) => eq v one save wait);
+    let state := read32 bar (lit 0x6c) (fun (x : V) => eq x z empty wait);
+    let off := read32 bar (lit 0x9c) (fun (v : V) => eq v z state wait);
+    let stop := ppCause d bar (fun (v : V) => ppDisable d bar (fun (x : V) => ret x));
+    let abort := read32 bar (lit 0x6c) (fun (x : V) => eq (band x (lit 0x2)) z stop wait);
+    mode off abort
+      (waitOff empty wait (fun (d0 : disabled) => quiet save wait (fun (i : idle) =>
+        cause ack d0 i (fun (c : captured) => clear end wait c (failed d0 i c) poll)) poll) poll)
+      (waitAbort stop wait disable poll)
+
+# Seal the caller and both clocks before the first
+# controller stores. Polling never enables an interrupt source.
+def PpBegin : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppFresh : V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (todisable : V -> V -> V -> V -> R)
+    (d bus bar now : V)
+    (bound masked disabled : Prop) (P : R -> Prop),
+    (forall (next : R), (bound -> P next) -> P (write64 d (lit 0x50) now
+      (write64 d (lit 0x58) now (write64 d (lit 0x60) (lit 0x4000)
+        (write64 d (lit 0x68) bus (write64 d (lit 0x70) (lit 0x0)
+          (write64 d (lit 0x78) (lit 0x0) (write64 d (lit 0x0) (lit 0x1) next)))))))) ->
+    (forall (next : R), bound -> (masked -> P next) -> P (write32 bar (lit 0x30) (lit 0x0) next)) ->
+    (forall (next : R), masked -> (disabled -> P next) -> P (write32 bar (lit 0x6c) (lit 0x0) next)) ->
+    (disabled -> P (read32 bar (lit 0x9c) (fun (v : V) => ret (lit 0x1)))) ->
+    P (Plan_ppStart_disable V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppFresh ppIdle ppTiming todisable d bus bar now)
+
+theorem ppBegin : PpBegin :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppFresh : V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppTiming : V -> (V -> R) -> R)
+    (todisable : V -> V -> V -> V -> R)
+    (d bus bar now : V)
+    (bound masked disabled : Prop) (P : R -> Prop)
+    (seal : forall (next : R), (bound -> P next) -> P (write64 d (lit 0x50) now
+      (write64 d (lit 0x58) now (write64 d (lit 0x60) (lit 0x4000)
+        (write64 d (lit 0x68) bus (write64 d (lit 0x70) (lit 0x0)
+          (write64 d (lit 0x78) (lit 0x0) (write64 d (lit 0x0) (lit 0x1) next))))))))
+    (mask : forall (next : R), bound -> (masked -> P next) -> P (write32 bar (lit 0x30) (lit 0x0) next))
+    (disable : forall (next : R), masked -> (disabled -> P next) -> P (write32 bar (lit 0x6c) (lit 0x0) next))
+    (flush : disabled -> P (read32 bar (lit 0x9c) (fun (v : V) => ret (lit 0x1)))) =>
+    let z := lit 0x0;
+    let wait := read32 bar (lit 0x9c) (fun (v : V) => ret (lit 0x1));
+    let stop := write32 bar (lit 0x6c) z wait;
+    seal (write32 bar (lit 0x30) z stop) (fun (b : bound) =>
+      mask stop b (fun (m : masked) => disable wait m flush))
+
+# The RX loop can only enter at zero with a bounded FIFO level.
+def PpBurst : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobyte : V -> V -> V -> V -> R)
+    (bus bar rx : V)
+    (fits : Prop) (P : R -> Prop),
+    (forall (yes no : R), (fits -> P yes) -> P no -> P (lt (lit 0x10) rx no yes)) ->
+    (fits -> P (tobyte bus bar rx (lit 0x0))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppDrain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    tobyte bus bar rx)
+
+theorem ppBurst : PpBurst :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (tobyte : V -> V -> V -> V -> R)
+    (bus bar rx : V)
+    (fits : Prop) (P : R -> Prop)
+    (limit : forall (yes no : R), (fits -> P yes) -> P no -> P (lt (lit 0x10) rx no yes))
+    (start : fits -> P (tobyte bus bar rx (lit 0x0)))
+    (bad : P (ret (lit 0x0))) =>
+    limit (tobyte bus bar rx (lit 0x0)) (ret (lit 0x0)) start bad
+
+# An accepted batch may only continue through ppEmit, never a
+# fresh drain. Both paths require enable acknowledgement and intact bounds.
+def PpActive : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppBounds : V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppFinish : V -> V -> V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppPoll : V -> V -> V -> (V -> R) -> R)
+    (ppSetup : V -> V -> (V -> R) -> R)
+    (d bus bar phase : V)
+    (setup finishing running enabled bounded pending fresh : Prop) (P : R -> Prop),
+    (forall (configure done next : R), (setup -> P configure) -> (finishing -> P done) ->
+      (running -> P next) -> P (eq phase (lit 0x1) configure (eq phase (lit 0x4) done next))) ->
+    (setup -> P (ppSetup d bar (fun (v : V) => ret v))) ->
+    (finishing -> P (ppFinish d bus bar (fun (v : V) => ret v))) ->
+    (forall (k : V -> R) (next no : R), running -> (forall (v : V), P (k v)) ->
+      (enabled -> P next) -> P no -> P (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x1)
+        (read32 bar (lit 0x9c) (fun (y : V) => eq phase (lit 0x2) (k y) (eq y (lit 0x1) next no))) no))) ->
+    (forall (v : V) (no : R), P no -> P (eq v (lit 0x0) (ret (lit 0x1)) (eq v (lit 0x1)
+      (ppIdle bar (fun (x : V) => eq x (lit 0x1) (read32 bar (lit 0x34) (fun (r : V) =>
+        eq (band r (lit 0xffffffef)) (lit 0x0)
+          (write64 d (lit 0x0) (lit 0x3) (ret (lit 0x1))) no)) no)) no))) ->
+    (forall (yes no : R), (bounded -> P yes) -> P no ->
+      P (ppBounds bus (fun (v : V) => eq v (lit 0x1) yes no))) ->
+    (forall (post poll : R), (pending -> P post) -> (fresh -> P poll) -> P (eq phase (lit 0x5) post poll)) ->
+    (running -> enabled -> bounded -> pending -> P (ppEmit d bus bar (fun (v : V) => ret v))) ->
+    (running -> enabled -> bounded -> fresh -> P (ppPoll d bus bar (fun (v : V) => ret v))) ->
+    (P (ret (lit 0x0))) ->
+    P (Plan_ppLive V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ppBounds ppEmit ppFinish ppIdle ppPoll ppSetup d bus bar phase)
+
+theorem ppActive : PpActive :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppBounds : V -> (V -> R) -> R)
+    (ppEmit : V -> V -> V -> (V -> R) -> R)
+    (ppFinish : V -> V -> V -> (V -> R) -> R)
+    (ppIdle : V -> (V -> R) -> R)
+    (ppPoll : V -> V -> V -> (V -> R) -> R)
+    (ppSetup : V -> V -> (V -> R) -> R)
+    (d bus bar phase : V)
+    (setup finishing running enabled bounded pending fresh : Prop) (P : R -> Prop)
+    (phaseGate : forall (configure done next : R), (setup -> P configure) -> (finishing -> P done) ->
+      (running -> P next) -> P (eq phase (lit 0x1) configure (eq phase (lit 0x4) done next)))
+    (configure : setup -> P (ppSetup d bar (fun (v : V) => ret v)))
+    (finish : finishing -> P (ppFinish d bus bar (fun (v : V) => ret v)))
+    (live : forall (k : V -> R) (next no : R), running -> (forall (v : V), P (k v)) ->
+      (enabled -> P next) -> P no -> P (read32 bar (lit 0x6c) (fun (x : V) => eq x (lit 0x1)
+        (read32 bar (lit 0x9c) (fun (y : V) => eq phase (lit 0x2) (k y) (eq y (lit 0x1) next no))) no)))
+    (ready : forall (v : V) (no : R), P no -> P (eq v (lit 0x0) (ret (lit 0x1)) (eq v (lit 0x1)
+      (ppIdle bar (fun (x : V) => eq x (lit 0x1) (read32 bar (lit 0x34) (fun (r : V) =>
+        eq (band r (lit 0xffffffef)) (lit 0x0)
+          (write64 d (lit 0x0) (lit 0x3) (ret (lit 0x1))) no)) no)) no)))
+    (valid : forall (yes no : R), (bounded -> P yes) -> P no ->
+      P (ppBounds bus (fun (v : V) => eq v (lit 0x1) yes no)))
+    (route : forall (post poll : R), (pending -> P post) -> (fresh -> P poll) -> P (eq phase (lit 0x5) post poll))
+    (emit : running -> enabled -> bounded -> pending -> P (ppEmit d bus bar (fun (v : V) => ret v)))
+    (collect : running -> enabled -> bounded -> fresh -> P (ppPoll d bus bar (fun (v : V) => ret v)))
+    (bad : P (ret (lit 0x0))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let no := ret z;
+    let take := fun (v : V) => ret v;
+    let post := ppEmit d bus bar take;
+    let poll := ppPoll d bus bar take;
+    let choose := eq phase (lit 0x5) post poll;
+    let safe := ppBounds bus (fun (v : V) => eq v one choose no);
+    let arm := write64 d z (lit 0x3) (ret one);
+    let clear := read32 bar (lit 0x34) (fun (r : V) => eq (band r (lit 0xffffffef)) z arm no);
+    let idle := ppIdle bar (fun (x : V) => eq x one clear no);
+    let first := fun (v : V) => eq v z (ret one) (eq v one idle no);
+    let status := read32 bar (lit 0x9c) (fun (y : V) => eq phase (lit 0x2) (first y) (eq y one safe no));
+    let check := read32 bar (lit 0x6c) (fun (x : V) => eq x one status no);
+    phaseGate (ppSetup d bar take) (ppFinish d bus bar take) check configure finish
+      (fun (r : running) => live first safe no r (fun (v : V) => ready v no bad)
+        (fun (a : enabled) => valid choose no (fun (b : bounded) =>
+          route post poll (emit r a b) (collect r a b)) bad) bad)

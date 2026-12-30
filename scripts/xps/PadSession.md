@@ -5,6 +5,10 @@ report and motion routines. It does not discover devices, call firmware,
 read a controller or send desktop events. The two backends encode the same
 transaction. **Submit it on one backend only.**
 
+This is the generic session. For the exact XPS `06CB:D01D` layout on
+LPSS, use [PadLink](PadLink.md) instead. It drives the controller and
+the product-specific `psEvent` session, including the Input Mode write.
+
 ## State and events
 
 Use one exclusive, stable, eight-byte-aligned 4,496-byte RAM block per

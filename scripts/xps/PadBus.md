@@ -44,3 +44,83 @@ states latch until reset. No partial-result consumption on failure.
 pbiReadFlags proves the symbolic command observation at the request cut.
 Architecture flows tie all cuts to source. The full cross-poll invariant,
 controller behavior, snapshot coherence and hardware integration are not proved.
+
+## LPSS register transport (PadPort profile v1)
+
+For a pending backend-2 session transfer, [PadPort.form](PadPort.form)
+implements the [PadBus](PadBus.md) snapshot contract with actual 32-bit
+register accesses. Its only external entry is
+`ppStep(d, session + 192, bar, epoch, rights, now_us)`. Do **not** also
+call `pbiPump`, submit a firmware packet or issue any helper directly.
+When using a session wrapper, let that wrapper make the call and deliver
+its result. Each call returns:
+
+* `1`: poll again on the same lease, including while aborting or disabling.
+* `2`: deliver exactly one completion. The pump saw STOP and all bytes,
+  and the driver then confirmed disable, empty FIFOs, idle and no late
+  fault. Reuse the port only after the session has prepared a new request.
+* `0`: fail the session and release input. Do not replay a partial write,
+  consume response data, release the mapping or restart on this result.
+  Retain ownership through independent containment or recovery. A denied
+  call might not have touched the controller at all.
+
+Use a private zeroed, 8-byte-aligned `u64 d[16]`, distinct from the entire
+4,496-byte session and from the controller's page-aligned 4 KiB UC mapping.
+Fill words 1 through 9 once: nonzero lease epoch, `bar`, 4096, unshifted
+slave (8 through 119), speed (1 standard or 2 fast), HCNT (6 through
+65535), LCNT (8 through 65535), 24-bit SDA_HOLD (TX bits 15:0 between 1
+and LCNT minus 2), transaction timeout (1 through 1,000,000 microseconds).
+The board must validate actual clock, counts, filter, stretching and hold
+requirements. Numeric ranges are not electrical qualification. Keep the
+whole state stationary, serialized, inaccessible to DMA and free of all
+aliases, including physical aliases. Scratch, session and page must lie
+in the lower 47-bit address range, not in page zero.
+
+Reattest `rights = 31` each poll: 1 exclusive D0 lease for the intended
+controller, 2 ordered UC register profile, 4 qualified target and timing,
+8 private RAM and no DMA, 16 monotone microseconds, adequate polling and
+prior accesses complete. No competing firmware, handler, other master,
+power change or edits between calls. Require a clocked, out-of-reset,
+initially idle controller, routing and power already established. Assume
+little-endian ordered dword accesses and posted writes flushed by same-device
+readback. Require DW_apb_i2c type `0x44570140`, version at least `0x3131312a`
+(excluding all ones), encoded 16/16 FIFOs, 32-bit APB, fast-capable master,
+DMA_CR, programmed-register readback, ENABLE_STATUS, self-clearing ABORT,
+empty FIFOs on disable, idle STATUS `0x06`, and the raw cause, explicit
+STOP/RESTART and bus-hold behavior in PadBus v1. In particular require
+sticky STOP and TX_ABRT until acknowledged, STOP only after final data,
+coherent levels, and DATA_CMD reads containing just the byte and optional
+FIRST_DATA_BYTE (bit 11). Unknown RAW bits and FIFO errors fail closed.
+These preconditions rule out a competing reader, spurious STOP and a
+controller that silently drops, duplicates or reorders commands or data.
+
+The driver masks interrupts, disables and waits, clears stale causes,
+programs and verifies target, timing, polling thresholds and master mode,
+then enables and confirms. It drains at most 16 bytes before sampling TX.
+A STOP arriving during collection is deferred to the next snapshot,
+not combined with an incomplete drain. Each poll posts at most one
+command, completing the pending batch before another snapshot. A RAW
+check precedes and follows each store. Abort capture precedes the clearing
+read. A held active master can require a separate software abort before
+disable. A lost grant never authorizes an emergency store.
+
+The transaction has 16,384 follow-up polls and the configured elapsed
+window, plus PadBus's independent budget of at most 4,096 snapshots.
+Recovery gets a separate 4,096 polls and 10,000 microseconds. Equality
+with a time limit is expiry. A stalled clock still spends poll credit.
+These are admission bounds, **not** wall-clock or device-cycle guarantees.
+No progress can be inferred if a register access itself stalls. The
+caller must bound the time between polls and contain a nonresponding bus.
+
+Words 0 and 10 through 15 are private. For diagnostics `d[0]` is 0 ready,
+1 waiting to program, 2 waiting for enable, 3 collecting, 4 finishing,
+5 posting a held batch, 6 waiting for abort, 7 waiting for disable after
+failure, 8 failed with disabled/idle observed, 9 recovery expired. Neither
+8 nor 9 authorizes reuse. `d[15]` retains the first captured abort as
+`(RAW_INTR_STAT << 32) | TX_ABRT_SOURCE` during recovery.
+
+The checked architecture flows and laws cover symbolic register accesses,
+guards and transitions. The linked proof checks instruction slices against
+this build. The guest vectors use private RAM, not a physical LPSS device.
+Hardware behavior, board discovery, physical mapping, interrupt delivery,
+electrical timing and whole-session liveness remain external obligations.

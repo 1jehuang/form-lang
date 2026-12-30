@@ -1,0 +1,76 @@
+import PadLinkPlan
+system implements XpsIo
+# One event at a time on the exact 06CB:D01D LPSS path. The session,
+# bus, controller state and mapped page are exclusive through recovery.
+# See PadLink.md for the RAM layout, lease and event preconditions.
+proc plStep s bar epoch rights now event
+local v bound limit want reg d bus
+if s < 4096 goto invalid
+if 0x7fffffffedd8 < s goto invalid
+v = s & 7
+if v != 0 goto invalid
+if bar < 4096 goto bad
+if 0x7ffffffff000 < bar goto bad
+v = bar & 4095
+if v != 0 goto bad
+bound = s + 4648
+if bound <= bar goto lease
+limit = bar + 4096
+if s < limit goto invalid
+# cut lease s bar epoch rights now event
+lease:
+if rights != 31 goto bad
+if epoch == 0 goto bad
+v = load64 s 4504
+if v != epoch goto bad
+v = load64 s 4512
+if v != bar goto bad
+v = load64 s 4520
+if v != 4096 goto bad
+v = load64 s 4640
+if now < v goto bad
+store64 s now 4640
+want = load64 s 4632
+# cut dispatch s bar epoch rights now event want
+dispatch:
+if want == 0 goto start
+if event != want goto bad
+if event == 1 goto poll
+if event == 2 goto signal
+if event != 3 goto bad
+signal:
+v = call psEvent s event
+goto publish
+start:
+if event != 4 goto bad
+v = load64 s 4496
+if v != 0 goto bad
+reg = load64 s 4624
+v = call tpStart s reg 2
+goto publish
+# A poll never attests a transfer. Only the port's successful, disabled
+# return can deliver event 1 to the product-specific session.
+# cut poll s bar epoch rights now
+poll:
+d = s + 4496
+bus = s + 192
+v = call ppStep d bus bar epoch rights now
+if v == 1 goto pending
+if v != 2 goto bad
+v = call psEvent s 1
+# cut publish s v
+publish:
+if v == 0 goto bad
+if 3 < v goto bad
+store64 s v 4632
+return v
+pending:
+return 1
+# Never reuse a failed link, even when the controller is already idle.
+# cut bad s
+bad:
+v = call tpStop s
+store64 s 4 4632
+invalid:
+return 0
+end

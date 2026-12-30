@@ -11,7 +11,8 @@ and the standalone [Form Native](XPS-NATIVE.md) kernel.
 
 The 26-case virtual EFI comparison found no incompatibilities in the
 tested cases. The [protocol tests](#hardware-protocol-code-in-the-comparison)
-produced the same 63 rows on Linux, Form KVM and Form EFI under TCG.
+produced the same original 63 rows on Linux, Form KVM and Form EFI under TCG.
+The expanded 66-row library also passed a separate, RAM-only TCG observer.
 The direct disk test **rejected** `rw` on a disposable virtual disk as
 expected. No test booted Form on the physical laptop or used the installed
 Arch root as a guest boot disk.
@@ -68,7 +69,7 @@ The `protocols` case builds a freestanding library from
 both guests. It does **not** connect any of those routines to the laptop.
 No handwritten assembly driver, bundled firmware or host kernel module is
 part of this library. The independent C caller supplies memory images,
-including private RAM for the SC register window. It checks results and
+including private RAM for the SC, LPSS and VT-d register windows. It checks results and
 writes the ordered records. It is a test, not part of the proof.
 
 | Units | Implemented boundary | What a physical caller still owes |
@@ -78,6 +79,8 @@ writes the ordered records. It is a test, not part of the proof.
 | Dmar, Vtd | [Select a segment-zero DRHD and stage five pages of legacy VT-d tables](XPS-DMA.md) for seven exclusive NVMe buffer pages | Verified topology and ownership, device quiescence, installation, invalidation, fault handling and revocation. No live translation is enabled. |
 | PadBus, PadHid, PadReport, PadRequest, PadMotion, PadSession | [Session](../scripts/xps/PadSession.md) from descriptor request through reset, report layout, interrupt reads and cursor deltas on EFI or [LPSS](../scripts/xps/PadBus.md) | Slave and register discovery, bus ownership, transport, timing, IRQ, mode selection and a matching device |
 | PadSynaptics, PadContacts | Exact 853-byte `06CB:D01D` descriptor, mode command and parallel contact frames | Actual I²C transport, mode-switch completion and fresh input |
+| VtdPort | [Install a cold legacy VT-d root](../scripts/xps/VtdPort.md) with status checks and global invalidations | Exclusive quiescent handoff, coherent memory, ordering, fault monitoring and teardown. Not the SC unit. |
+| PadPort, PadLink | [LPSS register transport](../scripts/xps/PadBus.md) and [06CB:D01D activation](../scripts/xps/PadLink.md) through Input Mode 3, motion and button release | Qualified pin routing and timings, exclusive D0, ordered mapping, IRQ, real reports and recovery |
 | IntelBlt, IntelCopy, IntelQueue, IntelBand | Linear XRGB8888 clear or copy batch plus Xe execution and synchronization records | Certified engine and memory, queue, submission, fences and scanout |
 | WlanData, WlanBuffer, WlanRx, WlanDeliver | Data-frame conversion, UEFI network buffer accounting and an Intel AX210 receive path for one ordinary unicast frame | Firmware, transport, association, security, duplicate filtering and radio. Ethernet-like services alone do not imply Wi-Fi. |
 | Intel SC/WH radio | [Cold probe through NVM and stop](XPS-WIFI.md), including direct silicon identification and clock activation on the same supplied aperture | Exclusive D0 ownership, BAR mapping, DMA isolation, hardware synchronization, live firmware, RF policy and networking |
@@ -109,12 +112,12 @@ The following compositions run on memory supplied by the test caller:
   associated link and an immutable receive buffer with trailers removed.
   No firmware or radio was loaded or used.
 
-The 172 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 204 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects. The 165
+results. The Form plans bind the implemented branches and effects. The 200
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 5,980 linked propositions over 93,222 bytes,
-separate from the 6,461 work rows. The caller verifies those bytes again
+machine checker discharges 6,733 linked propositions over 104,087 bytes,
+separate from the 7,241 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
 `python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
 module while retaining approved plans, rewrite both source and plan to
