@@ -107,6 +107,8 @@ static bool reflow(Doc *d) {
     Word mark = d->used;
     memset(page.rules, 0, sizeof page.rules);
     if (!brStyle(W(d))) return false;
+    /* Web pages have no script VM. Their disclosure table owns Doc_state. */
+    if (page.web) brMenus(W(d));
     memset(page.pool + mark/8, 0, d->used - mark);
     d->used = mark;
     /* A relayout invalidates all retained draw indices. */

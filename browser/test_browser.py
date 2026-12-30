@@ -288,6 +288,38 @@ class BrowserTest(unittest.TestCase):
                 self.assertEqual(node['ink'] == 0x2468ac, tall)
                 self.assertEqual(node['fill'] == 0xaceace, short)
 
+    def test_navigation_list_spacing_and_author_overrides(self):
+        self.start.write_text('''<nav><ul>
+            <li id=a><a href="#one">Chapter one</a></li><li id=b>Second</li><li hidden>Gone</li>
+            <li id=forced style="display:list-item">Third</li></ul></nav>
+            <div role=navigation><ol><li id=left>Index</li><li id=right>Tools</li></ol></div>
+            <ul><li id=plain>Plain</li></ul>
+            <nav><ul style="display:flex"><li id=flex>Flex</li></ul></nav>''')
+        page = self.browse()
+        ids = {n['id']: n for n in page['nodes'] if n['id']}
+        for first, following in [('a', 'b'), ('left', 'right')]:
+            x, y, w, _ = ids[first]['box']
+            self.assertEqual(ids[following]['box'][:2], [x+w+8, y])
+        self.assertNotIn('Gone', visible(page))
+        for key in ['forced', 'plain', 'flex']:
+            self.assertEqual(ids[key]['display'], 11)
+        small = self.browse('resize:160x480')
+        tight = {n['id']: n['box'] for n in small['nodes'] if n['id']}
+        self.assertEqual(tight['a'][0], tight['b'][0])
+        self.assertLess(tight['a'][1], tight['b'][1])
+        self.assertEqual(page['draws'], self.browse('resize:160x480', 'resize:640x640')['draws'])
+
+    def test_inline_margins_separate_links_not_hit_areas(self):
+        self.start.write_text('''<b style="margin-right:7px"><a href="first.html">First</a></b><a
+            style="margin-left:5px" href="next.html">Next</a>''')
+        (self.site / 'next.html').write_text('Next page')
+        page = self.browse()
+        a, b = [n for n in page['nodes'] if n['tag'] == 'a']
+        x, y, w, h = a['box']
+        self.assertEqual(b['box'][:2], [x+w+12, y])
+        self.assertEqual(self.browse(f'click:{x+w+6},{y+h//2}')['url'], '/index.html')
+        self.assertEqual(self.browse(click(b))['url'], '/next.html')
+
     def test_screen_styles_ignore_dark_print_and_disabled_sheets(self):
         (self.site / 'dark.css').write_text('html, body {background:#222}')
         (self.site / 'day.css').write_text('body {background:white; color:black}')

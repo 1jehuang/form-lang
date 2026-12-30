@@ -1,0 +1,262 @@
+import Types
+system implements Profile
+
+string bmNav "nav"
+string bmRole "role"
+string bmNavigation "navigation"
+string bmButton "button"
+string bmType "type"
+string bmDisabled "disabled"
+string bmAriaDisabled "aria-disabled"
+string bmAriaHidden "aria-hidden"
+string bmExpanded "aria-expanded"
+string bmControls "aria-controls"
+string bmPanels "div ul ol menu section"
+string bmId "id"
+string bmStates "false true"
+string bmTrue "true"
+string bmFalse "false"
+
+# HTTPS documents never run scripts. Borrow the first 257 of the host's
+# 32768 zeroed Doc_state words: end pointer, then at most 64 records of
+# (button, panel, id, expanded attribute). Rebuild on every style pass.
+const BMPanel 8
+const BMId 16
+const BMExpanded 24
+const BMSize 32
+
+# A button inside hidden or replaced content is not a usable controller.
+# Check all ancestors, including those above the navigation landmark.
+proc bmInNav node
+local nav key value t
+nav = 0
+up:
+key = addr bmDisabled
+t = call brAttr node key
+if t != 0 goto no
+key = addr bmAriaDisabled
+value = call brAttr node key
+key = addr bmTrue
+t = call brSame value key
+if t != 0 goto no
+key = addr bmAriaHidden
+value = call brAttr node key
+key = addr bmTrue
+t = call brSame value key
+if t != 0 goto no
+node = load64 node Node_parent
+if node == 0 goto done
+t = load64 node Node_display
+if t == 0 goto no
+if t == 3 goto no
+if t < 8 goto landmark
+if t <= 10 goto no
+landmark:
+if nav != 0 goto up
+key = addr bmNav
+value = load64 node Node_name
+nav = call brEq value key
+if nav != 0 goto up
+key = addr bmRole
+value = call brAttr node key
+key = addr bmNavigation
+nav = call brSame value key
+goto up
+done:
+return nav
+no:
+return 0
+end
+
+# Only cross HTML whitespace text siblings, never other elements or words.
+proc bmSibling node
+local p c
+next:
+node = load64 node Node_next
+if node == 0 goto done
+p = load64 node Node_text
+if p == 0 goto done
+scan:
+c = load8 p
+if c == 0 goto next
+p = p + 1
+if c == 32 goto scan
+if c == 9 goto scan
+if c == 10 goto scan
+if c == 12 goto scan
+if c == 13 goto scan
+return 0
+done:
+return node
+end
+
+proc bmPair node slot
+local key value t id p panel attr
+t = load64 node Node_display
+if t != 9 goto no
+key = addr bmButton
+value = load64 node Node_name
+t = call brEq value key
+if t == 0 goto no
+key = addr bmType
+value = call brAttr node key
+key = addr bmButton
+t = call brSame value key
+if t == 0 goto no
+key = addr bmControls
+id = call brAttr node key
+if id == 0 goto no
+t = load8 id
+if t == 0 goto no
+p = id
+token:
+if t <= 32 goto no
+p = p + 1
+t = load8 p
+if t != 0 goto token
+panel = call bmSibling node
+if panel == 0 goto no
+t = load64 panel Node_display
+if t == 0 goto no
+key = addr bmPanels
+value = load64 panel Node_name
+t = call csWord value key
+if t == 0 goto no
+key = addr bmId
+value = call brAttr panel key
+t = call brEq value id
+if t == 0 goto no
+key = addr bmExpanded
+attr = load64 node Node_attrs
+search:
+if attr == 0 goto no
+value = load64 attr Attr_name
+t = call brEq value key
+if t != 0 goto check
+attr = load64 attr Attr_next
+goto search
+check:
+value = load64 attr Attr_value
+key = addr bmStates
+t = call csWord value key
+if t == 0 goto no
+store64 slot node
+store64 slot panel BMPanel
+store64 slot id BMId
+store64 slot attr BMExpanded
+return 1
+no:
+return 0
+end
+
+# A single document scan rejects duplicate IDs, even on hidden elements.
+# Each ID is compared at most 64 times. Never rescan the DOM per button.
+proc bmUnique doc first stop
+local node n key id slot t
+node = load64 doc Doc_nodes
+n = load64 doc Doc_count
+key = addr bmId
+scan:
+if n == 0 goto done
+id = call brAttr node key
+if id == 0 goto next
+slot = first
+check:
+if slot == stop goto next
+t = load64 slot BMPanel
+if t == node goto advance
+t = load64 slot BMId
+t = call brEq id t
+if t == 0 goto advance
+store64 slot 0
+advance:
+slot = slot + BMSize
+goto check
+next:
+node = node + Node_size
+n = n - 1
+goto scan
+done:
+return 0
+end
+
+# Called after brStyle on web pages only. Never force a panel visible:
+# opening it simply leaves the next cascade's display value untouched.
+proc brMenus doc
+local state first stop node n left t slot key value
+state = load64 doc Doc_state
+if state == 0 goto done
+first = state + 8
+stop = first
+left = 64
+node = load64 doc Doc_nodes
+n = load64 doc Doc_count
+scan:
+if n == 0 goto ready
+t = call bmPair node stop
+if t == 0 goto next
+stop = stop + BMSize
+left = left - 1
+if left == 0 goto ready
+next:
+node = node + Node_size
+n = n - 1
+goto scan
+ready:
+store64 state stop
+if first == stop goto done
+call bmUnique doc first stop
+slot = first
+key = addr bmFalse
+apply:
+node = load64 slot
+if node == 0 goto advance
+# In document order, an outer disclosure may already hide this controller.
+t = call bmInNav node
+if t == 0 goto reject
+value = load64 slot BMExpanded
+value = load64 value Attr_value
+t = call brSame value key
+if t == 0 goto advance
+node = load64 slot BMPanel
+store64 node 0 Node_display
+goto advance
+reject:
+store64 slot 0
+advance:
+slot = slot + BMSize
+if slot < stop goto apply
+done:
+return 0
+end
+
+# The focused control may have disappeared during resize. Only toggle a
+# live button from this style pass. Constants survive reflow without any
+# new document allocation and are visible to CSS attribute selectors.
+proc bmToggle doc node
+local slot stop t attr value key
+t = load64 node Node_h
+if t == 0 goto no
+slot = load64 doc Doc_state
+if slot == 0 goto no
+stop = load64 slot
+slot = slot + 8
+next:
+if slot >= stop goto no
+t = load64 slot
+if t == node goto toggle
+slot = slot + BMSize
+goto next
+toggle:
+attr = load64 slot BMExpanded
+value = load64 attr Attr_value
+key = addr bmTrue
+t = call brSame value key
+if t == 0 goto save
+key = addr bmFalse
+save:
+store64 attr key Attr_value
+return 1
+no:
+return 0
+end

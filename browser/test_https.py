@@ -137,6 +137,95 @@ class HttpsTest(unittest.TestCase):
         ])
         self.assertEqual([d['text'] for d in doc['draws'] if d['text']], ['direct', 'redirected'])
 
+    def test_navigation_disclosure_click_keyboard_and_resize(self):
+        page = '''<title>Reader</title><style>button[aria-expanded=true] { color:#18589a }</style>
+            <form action="/never"><nav><ul><li>
+            <button type=button id=toggle aria-expanded=false aria-controls=links
+                    onclick="document.title='Script'"><span>Products</span></button>
+            <div id=links><a href="/item" id=item>Notebook</a></div>
+            </li></ul></nav></form><a href="/after" id=after>After</a>'''
+        entry = [('/menus', response(page))]
+        closed = self.browse(entry, 'tab', 'tab')
+        self.assertEqual(closed['nodes'][closed['focus']]['id'], 'after')
+        self.assertNotIn('Notebook', [d['text'] for d in closed['draws']])
+        x, y, w, h = next(n['box'] for n in closed['nodes'] if n['id'] == 'toggle')
+        click = f'click:{x + w // 2},{y + h // 2}'
+        for opening, closing in [(('tab', 'enter'), click), ((click,), 'enter')]:
+            with self.subTest(opening=opening):
+                doc = self.browse(entry, *opening, 'resize:400x520', 'tab')
+                self.assertEqual(doc['title'], 'Reader')
+                self.assertEqual(doc['url'], ORIGIN + '/menus')
+                self.assertEqual(doc['nodes'][doc['focus']]['id'], 'item')
+                self.assertIn('Notebook', [d['text'] for d in doc['draws']])
+                self.assertEqual(next(n['ink'] for n in doc['nodes'] if n['id'] == 'toggle'), 0x18589a)
+                doc = self.browse(entry, *opening, closing, 'resize:400x520')
+                self.assertEqual(doc['nodes'][doc['focus']]['id'], 'toggle')
+                self.assertNotIn('Notebook', [d['text'] for d in doc['draws']])
+
+    def test_navigation_disclosure_initially_expanded(self):
+        page = '''<div role=navigation><button type=button aria-expanded=true
+            aria-controls=tools>Tools</button><ul id=tools><li>Editor</li></ul>
+            <button type=button aria-expanded=false aria-controls=help>Help</button>
+            <section id=help>Guide</section></div>'''
+        entry = [('/', response(page))]
+        for events, expected in [((), ['Editor']), (('tab', 'enter'), []),
+                                 (('tab', 'tab', 'enter'), ['Editor', 'Guide'])]:
+            with self.subTest(events=events):
+                doc = self.browse(entry, *events)
+                self.assertEqual([d['text'] for d in doc['draws'] if d['text'] in ('Editor', 'Guide')],
+                                 expected)
+
+    def test_navigation_disclosure_requires_unambiguous_adjacent_pair(self):
+        page = '''<button type=button aria-expanded=false aria-controls=outside>X</button>
+            <div id=outside>Outside</div><nav>
+            <button aria-expanded=false aria-controls=implicit>X</button><div id=implicit>Implicit</div>
+            <button type=submit aria-expanded=false aria-controls=send>X</button><div id=send>Send</div>
+            <button type=button aria-expanded=mixed aria-controls=bad>X</button><div id=bad>Bad</div>
+            <button type=button aria-controls=absent>X</button><div id=absent>Absent</div>
+            <button type=button aria-expanded=false>X</button><div id=missing>Missing</div>
+            <button type=button aria-expanded=false aria-controls="">X</button><div id="">Empty</div>
+            <button type=button aria-expanded=false aria-controls="a b">X</button><div id="a b">List</div>
+            <button type=button aria-expanded=false aria-controls=case>X</button><div id=Case>Case</div>
+            <button type=button aria-expanded=false aria-controls=dup>X</button><div id=dup>Duplicate</div>
+            <button type=button aria-expanded=false aria-controls=far>X</button><i></i><div id=far>Far</div>
+            <button type=button aria-expanded=false aria-controls=gap>X</button>word<div id=gap>Gap</div>
+            <button type=button aria-expanded=false aria-controls=text>X</button><p id=text>Paragraph</p>
+            </nav><div hidden id=dup></div>'''
+        doc = self.browse([('/', response(page))])
+        drawn = {d['text'] for d in doc['draws']}
+        self.assertFalse({'Outside', 'Implicit', 'Send', 'Bad', 'Absent', 'Missing', 'Empty', 'List', 'Case',
+                          'Duplicate', 'Far', 'Gap', 'Paragraph'} - drawn)
+
+    def test_navigation_disclosure_never_forces_visibility(self):
+        page = '''<style>#css, #off { display:none }
+            @media (max-width:500px) { #responsive { display:none } }</style><nav>
+            <button type=button disabled aria-expanded=false aria-controls=a>X</button><div id=a>A</div>
+            <button type=button hidden aria-expanded=false aria-controls=b>X</button><div id=b>B</div>
+            <button type=button id=off aria-expanded=false aria-controls=c>X</button><div id=c>C</div>
+            <button type=button aria-expanded=false aria-controls=hid>X</button><div id=hid hidden>H</div>
+            <button type=button aria-expanded=false aria-controls=css>X</button><div id=css>D</div>
+            <button type=button id=responsive aria-expanded=false aria-controls=live>X</button>
+            <div id=live>Live</div>
+            <button type=button aria-disabled=true aria-expanded=false aria-controls=e>X</button><div id=e>E</div>
+            <button type=button aria-hidden=true aria-expanded=false aria-controls=f>X</button><div id=f>F</div>
+            </nav>'''
+        entry = [('/', response(page))]
+        events = ('tab', 'enter', 'tab', 'enter', 'tab', 'resize:400x480')
+        narrow = self.browse(entry, *events)
+        self.assertEqual(narrow['nodes'][narrow['focus']]['id'], 'responsive')
+        self.assertIn('Live', [d['text'] for d in narrow['draws']])
+        doc = self.browse(entry, *events, 'enter', 'resize:640x480')
+        self.assertEqual([d['text'] for d in doc['draws'] if d['text'] and d['text'] != 'X'],
+                         ['A', 'B', 'C', 'E', 'F'])
+
+    def test_navigation_disclosure_limit_leaves_excess_panels_readable(self):
+        panels = ('div', 'ul', 'ol', 'menu', 'section')
+        page = '<nav>' + ''.join(
+            f'<button type=button aria-expanded=false aria-controls=p{i}>X</button>'
+            f'<{tag} id=p{i}>Item{i}</{tag}>' for i, tag in enumerate(panels * 13)) + '</nav>'
+        doc = self.browse([('/', response(page))])
+        self.assertEqual([n['id'] for n in doc['nodes'] if n['id'] and n['display']], ['p64'])
+
     def test_get_query_on_wire_and_fragment_only_in_browser(self):
         page = '''<form method="get" action="../find?stale#match">
             <input name="q"><button name="go" value="ok">Search</button></form>'''
