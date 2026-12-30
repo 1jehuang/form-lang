@@ -109,10 +109,30 @@ def summarize(reports, all_modes=False):
     return list(best.values())
 
 
+def holdout(reports):
+    """Choose on the first complete build and score only the second one."""
+    if len(reports) != 2:
+        raise ValueError("holdout requires two matching reports, selection then test")
+    train, test = reports
+    collect(reports)  # Reject different inputs, kernels, teams and prices.
+    if collect([train]).keys() != collect([test]).keys():
+        raise ValueError("holdout requires matching targets and modes")
+
+    def key(row):
+        return row["case"], row["contract"], row["target"], row["mode"]
+
+    selected = {key(r) for r in summarize([train])}
+    return [r for r in summarize([test], all_modes=True) if key(r) in selected]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("files", type=Path, nargs="+")
-    ap.add_argument("--all-modes", action="store_true")
+    selection = ap.add_mutually_exclusive_group()
+    selection.add_argument("--all-modes", action="store_true")
+    selection.add_argument(
+        "--holdout", action="store_true", help="select on report A and score only B"
+    )
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     reports = [
@@ -121,12 +141,13 @@ def main():
         for line in f.read_text().splitlines()
         if line.strip()
     ]
-    rows = summarize(reports, args.all_modes)
+    rows = holdout(reports) if args.holdout else summarize(reports, args.all_modes)
     if args.json:
         print(json.dumps(rows, indent=2))
         return
+    label = "A-selected mode" if args.holdout else "fixed mode"
     print(
-        "case       contract       engine          best fixed mode             median us    p95 us       /second   $/billion"
+        f"case       contract       engine          {label:27}  median us    p95 us       /second   $/billion"
     )
     for r in sorted(
         rows,

@@ -145,6 +145,21 @@ class Economics(unittest.TestCase):
             with self.assertRaises(ValueError):
                 economics.summarize([self.report, other])
 
+    def test_holdout(self):
+        other = deepcopy(self.report)
+        times = other["results"][0]["wall_ns"]
+        times.update(hot_once=[10, 10], hot_simd=[20000, 20000])
+        result = economics.holdout([self.report, other])
+        hot = next(r for r in result if r["contract"] == "hot")
+        self.assertEqual(hot["mode"], "hot_simd")
+        self.assertEqual(hot["trials"], 2)
+        self.assertEqual(hot["per_second"], 500_000)
+        with self.assertRaises(ValueError):
+            economics.holdout([self.report])
+        del times["hot_simd"]
+        with self.assertRaises(ValueError):
+            economics.holdout([self.report, other])
+
 
 if __name__ == "__main__":
     unittest.main()
