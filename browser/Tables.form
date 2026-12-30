@@ -10,8 +10,10 @@ string lySpan "colspan"
 string lyAlt "alt"
 string lyValue "value"
 string lyPlaceholder "placeholder"
+string lyAriaLabel "aria-label"
 string lyImage "[image]"
 string lyButton "Button"
+string lyTableSpace " "
 
 # Skip only hidden nodes and inter-tag whitespace. Unexpected visible
 # children cause ordinary block flow rather than disappearing from a grid.
@@ -75,8 +77,106 @@ one:
 return 1
 end
 
+# Measure unwrapped lines, sharing flex's collapsed whitespace and font
+# metrics. Do not lay anything out here. Nested tables and flex containers
+# are opaque, so a descendant grid is never probed again by its ancestors.
+proc lyCellContent flow line parent
+local doc room n kind w t widest work saved
+doc = load64 flow BrFlow_doc
+room = load64 flow BrFlow_width
+n = load64 parent Node_first
+scan:
+if n == 0 goto done
+kind = load64 n Node_display
+if kind == 0 goto next
+if kind == 1 goto inline
+if kind < 8 goto block
+if kind > 10 goto block
+# Discard any temporary button caption after measuring the object.
+work = load64 doc Doc_work
+saved = load64 work
+w = call lyObjectBox flow n kind 0
+store64 work saved
+t = load64 line BrFlex_used
+if t == 0 goto object
+w = w + t
+t = load64 line BrFlex_pending
+if t == 0 goto object
+widest = addr lyTableSpace
+t = call brMeasure doc t widest 1
+w = w + t
+object:
+store64 line 0 BrFlex_pending
+goto margins
+block:
+call fxBreak line
+if kind == 3 goto next
+w = room
+if kind == 4 goto size
+if kind == 12 goto size
+t = load64 n Node_reqW
+if t != 0 goto size
+widest = load64 line BrFlex_widest
+store64 line 0 BrFlex_widest
+call lyCellContent flow line n
+call fxBreak line
+w = load64 line BrFlex_widest
+store64 line widest BrFlex_widest
+t = call lyInset n
+w = w + t
+size:
+w = call lyWidth n room w
+margins:
+t = load64 n Node_ml
+w = w + t
+t = load64 n Node_mr
+w = w + t
+store64 line w BrFlex_used
+if kind < 8 goto finish
+if kind <= 10 goto next
+finish:
+call fxBreak line
+goto next
+inline:
+t = load64 n Node_name
+if t == 0 goto text
+call lyCellContent flow line n
+goto next
+text:
+t = call fxText doc line n
+if t != 0 goto next
+# Preformatted content has no collapsed-text estimate.
+store64 line room BrFlex_used
+next:
+n = load64 n Node_next
+goto scan
+done:
+return 0
+end
+
+# A temporary line after all 64 columns still fits the depth's 2048 bytes:
+# 168 + 64 * 24 + 56 = 1760. No draw records are live during this pass.
+proc lyCellWidth flow n
+local line w t
+line = flow + BrFlow_size
+t = BrColumn_size * 64
+line = line + t
+store64 line 0 BrFlex_used
+store64 line 0 BrFlex_pending
+store64 line 0 BrFlex_widest
+call lyCellContent flow line n
+call fxBreak line
+w = load64 line BrFlex_widest
+if w != 0 goto inset
+w = 1
+inset:
+t = call lyInset n
+w = w + t
+return w
+end
+
 proc lyScanRow flow row
-local n col count t span cols across
+local n col count t span cols across w
 n = load64 row Node_first
 col = flow + BrFlow_size
 count = 0
@@ -94,6 +194,7 @@ grow:
 if count < cols goto use
 store64 col 0 BrColumn_width
 store64 col 0 BrColumn_cell
+store64 col 0 BrColumn_draw
 cols = cols + 1
 store64 flow cols BrFlow_cols
 use:
@@ -101,7 +202,15 @@ if across != 1 goto advance
 t = load64 col BrColumn_width
 if t != 0 goto advance
 t = load64 n Node_reqW
+if t == 0 goto auto
 store64 col t BrColumn_width
+goto advance
+auto:
+# Until lyRow starts, draw holds the widest non-spanning auto cell.
+w = call lyCellWidth flow n
+t = load64 col BrColumn_draw
+if w <= t goto advance
+store64 col w BrColumn_draw
 advance:
 count = count + 1
 col = col + BrColumn_size
@@ -142,14 +251,67 @@ bad:
 return 0
 end
 
-# Resolve each column request once for all rows. Share leftover space
-# among auto columns and shrink oversubscribed grids proportionally.
+# Grow auto columns in proportion to their preferences. When they do not
+# fit, first freeze columns that need at most an equal share. Each repeat
+# settles at least one of the 64 columns. Split what remains evenly among
+# the still oversized columns, which must wrap. room >= autos > 0 here.
+proc lyAutoColumns flow room autos need
+local col count w share before t
+if need <= room goto distribute
+refine:
+before = autos
+share = room / autos
+col = flow + BrFlow_size
+count = load64 flow BrFlow_cols
+scan:
+t = load64 col BrColumn_width
+if t != 0 goto next
+w = load64 col BrColumn_draw
+if w > share goto next
+store64 col w BrColumn_width
+room = room - w
+autos = autos - 1
+next:
+col = col + BrColumn_size
+count = count - 1
+if count != 0 goto scan
+if autos < before goto refine
+need = 0
+distribute:
+col = flow + BrFlow_size
+count = load64 flow BrFlow_cols
+assign:
+t = load64 col BrColumn_width
+if t != 0 goto advance
+if need == 0 goto equal
+t = load64 col BrColumn_draw
+w = room * t
+w = w / need
+need = need - t
+goto set
+equal:
+w = room / autos
+set:
+store64 col w BrColumn_width
+room = room - w
+autos = autos - 1
+advance:
+col = col + BrColumn_size
+count = count - 1
+if count != 0 goto assign
+return 0
+end
+
+# Resolve requests once for all rows. An unmeasured column (only seen
+# inside spans) gets a neutral share. Keep explicit requests intact if
+# there is at least a pixel per auto column, otherwise scale to fit.
 proc lyColumns flow room
-local col count autos total w share t limit
+local col count autos total w need t limit
 col = flow + BrFlow_size
 count = load64 flow BrFlow_cols
 autos = 0
 total = 0
+need = 0
 measure:
 w = load64 col BrColumn_width
 if w == 0 goto auto
@@ -162,26 +324,31 @@ total = total + w
 goto next
 auto:
 autos = autos + 1
+w = load64 col BrColumn_draw
+if w != 0 goto add
+t = load64 flow BrFlow_cols
+w = room / t
+store64 col w BrColumn_draw
+add:
+need = need + w
 next:
 col = col + BrColumn_size
 count = count - 1
 if count != 0 goto measure
-share = 1
 if autos == 0 goto scale
-share = room - total
-share = share / autos
-if share != 0 goto expand
-share = 1
-expand:
-t = share * autos
-total = total + t
+t = room - total
+if t < autos goto shrink
+call lyAutoColumns flow t autos need
+return 0
+shrink:
+total = total + autos
 scale:
 col = flow + BrFlow_size
 count = load64 flow BrFlow_cols
 assign:
 w = load64 col BrColumn_width
 if w != 0 goto convert
-w = share
+w = 1
 convert:
 t = w * room
 t = t / total
@@ -414,6 +581,12 @@ t = addr lyPlaceholder
 p = call brAttr n t
 return p
 button:
+t = addr lyAriaLabel
+p = call brAttr n t
+if p == 0 goto generic
+t = load8 p
+if t != 0 goto done
+generic:
 p = addr lyButton
 return p
 image:
@@ -571,7 +744,7 @@ store64 flow 1 BrFlow_soft
 return 0
 end
 
-proc lyObject flow n kind
+proc lyObjectBox flow n kind place
 local bitmap label t w h
 bitmap = 0
 label = 0
@@ -588,7 +761,16 @@ t = load64 flow BrFlow_doc
 label = call lyLabel t n kind
 size:
 w = call lyObjectWidth flow n kind bitmap label
+if place == 0 goto measure
 h = call lyObjectHeight n bitmap w
 call lyPlaceObject flow n bitmap label w h
 return 0
+measure:
+return w
+end
+
+proc lyObject flow n kind
+local t
+t = call lyObjectBox flow n kind 1
+return t
 end
