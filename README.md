@@ -318,6 +318,8 @@ printf '++?\n' | "$os" call counter             # 122
 
 The separate [tenant stream monitor](scripts/kernel/tenant/README.md) requires independent endpoints and a trusted parent. It is not an execution sandbox.
 
+The [Jcode sandbox runbook](scripts/sandbox/README.md) describes a disabled single-account KVM candidate, its offline release tests and stopped-volume recovery. It is not a production qualification.
+
 The [Linux syscall policy](docs/LINUX-SYSCALLS.md) lists the supported x86-64 routes and important limits. Form Kernel is not a Linux replacement. The kernel checks the exact set and the refusal path. Running ordinary Linux binaries does not mean every flag, device or operating-system service is implemented. Unless denied by a per-thread syscall filter, unlisted numbers return `-ENOSYS`.
 
 The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
