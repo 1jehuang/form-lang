@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 system implements Profile
 
 # Data-only font port. Missing (face, px, scalar) keys append to the atlas
@@ -334,3 +335,218 @@ theorem clippedAddress : PixelContract :=
     (d x y : V) (P : R -> Prop)
     (h : P (ArchBody_brPixel V R n ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64 d x y)) => h
+
+# Clip a document rectangle before forming any pixel pointer. Intersect
+# width with [x, viewportWidth), using saturating subtraction outside.
+def clipHorizontal (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pixel : V -> V -> V -> (V -> R) -> R)
+    (clipY paint : V -> V -> V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> R)
+    (fill : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R)
+    (doc x y w h rgb : V) : R :=
+  read64 doc (n 0x48) (fun (stride : V) =>
+    let room := sat stride x;
+    let use := fun (width : V) => clipY doc x y width h rgb stride;
+    lt room w (use room) (use w))
+
+# law clipColumns : Conforms ArchSig_brFill clipHorizontal ArchBody_brFill
+theorem clipColumns : Conforms ArchSig_brFill clipHorizontal ArchBody_brFill :=
+  renderRefl ArchSig_brFill clipHorizontal
+
+# Empty columns skip all reads. The vertical interval starts at max(y, top)
+# and ends at y + min(h, bottom - y). A reversed interval paints nothing.
+def clipVertical (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pixel : V -> V -> V -> (V -> R) -> R)
+    (clipY paint : V -> V -> V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> R)
+    (fill : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R)
+    (doc x y w h rgb stride : V) : R :=
+  eq w (n 0x0) done (read64 doc (n 0x78) (fun (top : V) =>
+    read64 doc (n 0x50) (fun (height : V) =>
+      let room := sat (plus height top) y;
+      let use := fun (rows : V) =>
+        let begin := fun (first : V) => paint doc x first w rgb stride (plus y rows);
+        lt y top (begin top) (begin y);
+      lt room h (use room) (use h))))
+
+# law clipRows : Conforms ArchSig_brFill_clipY clipVertical ArchBody_brFill_clipY
+theorem clipRows : Conforms ArchSig_brFill_clipY clipVertical ArchBody_brFill_clipY :=
+  renderRefl ArchSig_brFill_clipY clipVertical
+
+# Only a nonempty interval and a valid first address start a row. A span
+# uses four bytes per visible pixel and the full unclipped surface pitch.
+def firstSpan (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pixel : V -> V -> V -> (V -> R) -> R)
+    (clipY paint : V -> V -> V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> R)
+    (fill : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R)
+    (doc x first w rgb stride endY : V) : R :=
+  let bytes := fun (pixels : V) => mul pixels (n 0x4);
+  lt first endY (pixel doc x first (fun (base : V) =>
+    eq base (n 0x0) done (line first (bytes w) rgb (bytes stride) endY base))) done
+
+# law firstPixel : Conforms ArchSig_brFill_paint firstSpan ArchBody_brFill_paint
+theorem firstPixel : Conforms ArchSig_brFill_paint firstSpan ArchBody_brFill_paint :=
+  renderRefl ArchSig_brFill_paint firstSpan
+
+# Each row starts at its own base, with an exclusive byte limit.
+def rowRange (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pixel : V -> V -> V -> (V -> R) -> R)
+    (clipY paint : V -> V -> V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> R)
+    (fill : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R)
+    (y bytes rgb pitch endY base : V) : R :=
+  fill y bytes rgb pitch endY base base (plus base bytes)
+
+# law fillSpan : Conforms ArchSig_brFill_line rowRange ArchBody_brFill_line
+theorem fillSpan : Conforms ArchSig_brFill_line rowRange ArchBody_brFill_line :=
+  renderRefl ArchSig_brFill_line rowRange
+
+# One aligned store, then either another column, another row, or stop.
+# This is a step equation, assuming the host supplies a nonwrapping span.
+def nextPixel (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pixel : V -> V -> V -> (V -> R) -> R)
+    (clipY paint : V -> V -> V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> R)
+    (fill : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R)
+    (y bytes rgb pitch endY base p stop : V) : R :=
+  let next := plus p (n 0x4);
+  let row := plus y (n 0x1);
+  let advance := lt row endY (line row bytes rgb pitch endY (plus base pitch)) done;
+  write32 p (n 0x0) rgb (lt next stop (fill y bytes rgb pitch endY base next stop) advance)
+
+# law fillStep : Conforms ArchSig_brFill_fill nextPixel ArchBody_brFill_fill
+theorem fillStep : Conforms ArchSig_brFill_fill nextPixel ArchBody_brFill_fill :=
+  renderRefl ArchSig_brFill_fill nextPixel
+
+def finishSpan (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pixel : V -> V -> V -> (V -> R) -> R)
+    (clipY paint : V -> V -> V -> V -> V -> V -> V -> R)
+    (line : V -> V -> V -> V -> V -> V -> R)
+    (fill : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R) : R :=
+  ret (n 0x0)
+
+# law fillEnd : Conforms ArchSig_brFill_done finishSpan ArchBody_brFill_done
+theorem fillEnd : Conforms ArchSig_brFill_done finishSpan ArchBody_brFill_done :=
+  renderRefl ArchSig_brFill_done finishSpan
+
+# The two endpoints require no framebuffer read. For interior 8-bit alpha
+# the complementary integer weights sum to 256. Specify the two packed
+# mask groups here. The output test compares against separate channels.
+def packedCoverage (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (p rgb alpha : V) : R :=
+  let zero := n 0x0;
+  let done := ret zero;
+  let store := fun (color : V) => write32 p zero color done;
+  let weight := plus alpha (shr alpha (n 0x7));
+  let mix := fun (old mask : V) =>
+    let front := mul (band rgb mask) weight;
+    let back := mul (band old mask) (sat (n 0x100) weight);
+    band (shr (plus front back) (n 0x8)) mask;
+  eq alpha zero done (eq alpha (n 0xff) (store rgb)
+    (read32 p zero (fun (old : V) => store (bor (mix old (n 0xff00ff)) (mix old (n 0xff00))))))
+
+# law coverageBlend : Conforms ArchSig_brBlend packedCoverage ArchBody_brBlend
+theorem coverageBlend : Conforms ArchSig_brBlend packedCoverage ArchBody_brBlend :=
+  renderRefl ArchSig_brBlend packedCoverage
+
+# A measured and a visible painted scalar both advance by glyph advance
+# plus letter spacing. A missing glyph records failure. A clipped origin
+# stops painting, not measurement. Decoding and glyph metrics are inputs.
+def textStep (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (decode : Read V R) (lookup : V -> V -> V -> V -> (V -> R) -> R)
+    (blit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (doc p draw ink stop font face space cursor x y : V) : R :=
+  let done := ret cursor;
+  let missing := write64 doc (n 0x40) (n 0x5) done;
+  let origin := plus x cursor;
+  lt p stop (decode p stop (fun (packed : V) =>
+    let next := plus p (shr packed (n 0x20));
+    lookup doc face font (band packed (n 0xffffffff)) (fun (glyph : V) =>
+      eq glyph (n 0x0) missing (read64 glyph (n 0x28) (fun (advance : V) =>
+        let pen := plus (plus cursor advance) space;
+        let resume := again doc next draw ink stop font face space pen x y;
+        let paint := blit doc origin y glyph ink (fun (unused : V) => resume);
+        eq draw (n 0x0) resume
+          (read64 doc (n 0x48) (fun (width : V) => lt origin width paint done))))))) done
+
+# law glyphAdvance : Conforms ArchSig_brText_loop textStep ArchBody_brText_loop
+theorem glyphAdvance : Conforms ArchSig_brText_loop textStep ArchBody_brText_loop :=
+  renderRefl ArchSig_brText_loop textStep
+
+# Measurement uses the same text loop with a null draw and ink.
+def unpaintedText (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (text : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (doc node p bytes : V) : R :=
+  text doc node p bytes (n 0x0) (n 0x0) ret
+
+# law measureOnly : Conforms ArchSig_brMeasure unpaintedText ArchBody_brMeasure
+theorem measureOnly : Conforms ArchSig_brMeasure unpaintedText ArchBody_brMeasure :=
+  renderRefl ArchSig_brMeasure unpaintedText
+
+# Vertical nearest-neighbor sampling uses the full destination height,
+# not the visible part. The source pitch is four times the bitmap width.
+def imageY (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (row : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (done : R) (doc p image x y h sw sh i base bottom : V) : R :=
+  let next := again doc p image x (plus y (n 0x1)) h sw sh (plus i (n 0x1)) base bottom;
+  let use := fun (index : V) =>
+    let source := plus base (mul (mul index sw) (n 0x4));
+    row doc p image x y source (fun (unused : V) => next);
+  lt i h (lt y bottom (quot (mul i sh) h use) done) done
+
+# law sampleRow : Conforms ArchSig_brImage_loop imageY ArchBody_brImage_loop
+theorem sampleRow : Conforms ArchSig_brImage_loop imageY ArchBody_brImage_loop :=
+  renderRefl ArchSig_brImage_loop imageY
+
+# A visible destination pixel samples floor(i * sourceWidth / width).
+# Blend only into a non-null clipped address, using straight alpha.
+def imageX (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pixel blend : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (doc x y base limit w sw i : V) : R :=
+  let zero := n 0x0;
+  let done := ret zero;
+  let next := again doc (plus x (n 0x1)) y base limit w sw (plus i (n 0x1));
+  let use := fun (index : V) => read32 (plus base (mul index (n 0x4))) zero (fun (rgba : V) =>
+    pixel doc x y (fun (dest : V) => eq dest zero done
+      (blend dest (band rgba (n 0xffffff)) (shr rgba (n 0x18)) (fun (unused : V) => next))));
+  lt x limit (lt i w (quot (mul i sw) w use) done) done
+
+# law sampleColumn : Conforms ArchSig_brImageRow_loop imageX ArchBody_brImageRow_loop
+theorem sampleColumn : Conforms ArchSig_brImageRow_loop imageX ArchBody_brImageRow_loop :=
+  renderRefl ArchSig_brImageRow_loop imageX

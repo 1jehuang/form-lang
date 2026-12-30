@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 system implements Profile
 string baId "id"
 string baName "name"
@@ -346,3 +347,57 @@ return 1
 no:
 return 0
 end
+
+# Only a point inside the viewport starts a hit test. Convert y to
+# document coordinates once and start at the end of the retained list.
+def pointToDocument (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (back : V -> V -> V -> V -> R) (miss : R)
+    (doc x y : V) : R :=
+  read64 doc (n 0x48) (fun (width : V) => lt x width
+    (read64 doc (n 0x50) (fun (height : V) => lt y height
+      (read64 doc (n 0x78) (fun (scroll : V) =>
+        read64 doc (n 0x68) (fun (count : V) => read64 doc (n 0x58) (fun (base : V) =>
+          back x (plus y scroll) count (plus base (mul count (n 0x40))))))) miss)) miss)
+
+# law viewportHit : Conforms ArchSig_baPoint pointToDocument ArchBody_baPoint
+theorem viewportHit : Conforms ArchSig_baPoint pointToDocument ArchBody_baPoint :=
+  renderRefl ArchSig_baPoint pointToDocument
+
+# Iterate back to front. A hit includes the start of each axis but not
+# the far edge, so two adjacent boxes never share their boundary pixel.
+def hitRectangle (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (back : V -> V -> V -> V -> R) (miss : R)
+    (x y count end : V) : R :=
+  let p := sat end (n 0x40);
+  let next := back x y (sat count (n 0x1)) p;
+  let inside := fun (point a b : V) (hit : R) =>
+    read64 p a (fun (origin : V) => lt point origin next
+      (read64 p b (fun (size : V) => lt point (plus origin size) hit next)));
+  eq count (n 0x0) miss
+    (inside x (n 0x10) (n 0x20) (inside y (n 0x18) (n 0x28) (read64 p (n 0x8) ret)))
+
+# law hitBounds : Conforms ArchSig_baPoint_loop hitRectangle ArchBody_baPoint_loop
+theorem hitBounds : Conforms ArchSig_baPoint_loop hitRectangle ArchBody_baPoint_loop :=
+  renderRefl ArchSig_baPoint_loop hitRectangle
+
+# Clamp the offset to max(0, documentBottom - viewportHeight). The
+# stored value and the reported one must be identical.
+def clampScroll (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (doc wanted : V) : R :=
+  let set := fun (y : V) => write64 doc (n 0x78) y (ret y);
+  read64 doc (n 0x70) (fun (bottom : V) => read64 doc (n 0x50) (fun (height : V) =>
+    let limit := sat bottom height;
+    lt limit wanted (set limit) (set wanted)))
+
+# law scrollRange : Conforms ArchSig_brClamp clampScroll ArchBody_brClamp
+theorem scrollRange : Conforms ArchSig_brClamp clampScroll ArchBody_brClamp :=
+  renderRefl ArchSig_brClamp clampScroll

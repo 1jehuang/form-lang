@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 system implements Profile
 string bpBody "body"
 string bpHtml "html"
@@ -322,3 +323,81 @@ return 1
 fail:
 return 0
 end
+
+# Fill the whole scrolled viewport with the canvas color before visiting
+# the display list in document coordinates.
+def clearSurface (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (canvas : V -> (V -> R) -> R) (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (run : Read V R) (loop skip : V -> V -> V -> V -> V -> R)
+    (doc : V) : R :=
+  read64 doc (n 0x58) (fun (first : V) => read64 doc (n 0x68) (fun (count : V) =>
+    read64 doc (n 0x48) (fun (w : V) => read64 doc (n 0x50) (fun (h : V) =>
+      read64 doc (n 0x78) (fun (top : V) =>
+        let begin := loop doc first count top (plus top h);
+        canvas doc (fun (color : V) => fill doc (n 0x0) top w h color (fun (unused : V) => begin)))))))
+
+# law paintStart : Conforms ArchSig_brPaint clearSurface ArchBody_brPaint
+theorem paintStart : Conforms ArchSig_brPaint clearSurface ArchBody_brPaint :=
+  renderRefl ArchSig_brPaint clearSurface
+
+# The culling tests are strictly y < bottom and top < y + height.
+# Touching an edge is not enough. A completed frame reports any error.
+def visibleRun (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (canvas : V -> (V -> R) -> R) (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (run : Read V R) (loop skip : V -> V -> V -> V -> V -> R)
+    (doc p count top bottom : V) : R :=
+  let zero := n 0x0;
+  let done := read64 doc (n 0x40) (fun (err : V) => eq err zero (ret (n 0x1)) (ret zero));
+  let next := skip doc p count top bottom;
+  let emit := run doc p (fun (unused : V) => next);
+  eq count zero done (read64 p (n 0x18) (fun (y : V) =>
+    lt y bottom (read64 p (n 0x28) (fun (h : V) => lt top (plus h y) emit next)) next))
+
+# law paintVisibility : Conforms ArchSig_brPaint_loop visibleRun ArchBody_brPaint_loop
+theorem paintVisibility : Conforms ArchSig_brPaint_loop visibleRun ArchBody_brPaint_loop :=
+  renderRefl ArchSig_brPaint_loop visibleRun
+
+# Consume exactly one 64-byte display record, whether culled or painted.
+def advanceRun (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (canvas : V -> (V -> R) -> R) (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (run : Read V R) (loop skip : V -> V -> V -> V -> V -> R)
+    (doc p count top bottom : V) : R :=
+  loop doc (plus p (n 0x40)) (sat count (n 0x1)) top bottom
+
+# law paintOrder : Conforms ArchSig_brPaint_skip advanceRun ArchBody_brPaint_skip
+theorem paintOrder : Conforms ArchSig_brPaint_skip advanceRun ArchBody_brPaint_skip :=
+  renderRefl ArchSig_brPaint_skip advanceRun
+
+# Dispatch an opaque square-cornered borderless rectangle directly to
+# fill with exactly the recorded coordinates. Transparent fills without
+# a border do nothing. Borders and rounded corners take the band path.
+def boxPath (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (fill bandRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (rounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (vertical clip : V -> V -> V -> V -> V -> V -> R)
+    (loop : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R) (doc p : V) : R :=
+  read64 p (n 0x8) (fun (node : V) =>
+    read64 p (n 0x10) (fun (x : V) => read64 p (n 0x18) (fun (y : V) =>
+      read64 p (n 0x20) (fun (w : V) => read64 p (n 0x28) (fun (h : V) =>
+        read64 node (n 0x140) (fun (radius : V) => read64 node (n 0xe0) (fun (border : V) =>
+          read64 node (n 0x58) (fun (rgb : V) =>
+            let bands := rounded doc p y w h radius border;
+            let solid := fill doc x y w h rgb (fun (unused : V) => done);
+            eq border (n 0x0) (lt (n 0xffffff) rgb done
+              (eq radius (n 0x0) solid bands)) bands))))))))
+
+# law solidBox : Conforms ArchSig_brBox boxPath ArchBody_brBox
+theorem solidBox : Conforms ArchSig_brBox boxPath ArchBody_brBox :=
+  renderRefl ArchSig_brBox boxPath

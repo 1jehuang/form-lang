@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 import LayoutTypes
 
 system implements Profile
@@ -552,3 +553,49 @@ return 1
 fallback:
 return 0
 end
+
+# Zero-based item i of count m, 0 <= i < m <= 32. Justification adds an
+# offset to the packed position, without rounding each individual gap.
+# Around: (2i+1)/2m, evenly: (i+1)/(m+1), between: i/(m-1) for m > 1.
+def packedOffset (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (mode spare i count : V) : R :=
+  let zero := n 0x0;
+  let one := n 0x1;
+  let twice := fun (x : V) => mul x (n 0x2);
+  let part := fun (a b : V) => quot (mul spare a) b ret;
+  let around := part (plus (twice i) one) (twice count);
+  let evenly := part (plus i one) (plus count one);
+  let between := lt one count (part i (sat count one)) (ret zero);
+  eq mode zero (ret zero) (eq mode one (halfSpace V R n quot spare ret)
+    (eq mode (n 0x2) (ret spare) (eq mode (n 0x4) around (eq mode (n 0x5) evenly between))))
+
+# law justifyContent : Conforms ArchSig_fxOffset packedOffset ArchBody_fxOffset
+theorem justifyContent : Conforms ArchSig_fxOffset packedOffset ArchBody_fxOffset :=
+  renderRefl ArchSig_fxOffset packedOffset
+
+# Distribute from remaining space and weight. A zero weight consumes no
+# space. Abort the flex path, without storing, on an exceeded max-width.
+def weightedGrowth (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : V -> (V -> R) -> R) (scan next : V -> V -> V -> V -> V -> R)
+    (line count item total spare : V) : R :=
+  let zero := n 0x0;
+  let advance := next line count item;
+  read64 item zero (fun (node : V) => read64 node (n 0x180) (fun (weight : V) =>
+    eq weight zero (advance total spare)
+      (quot (mul spare weight) total (fun (share : V) =>
+        read64 item (n 0x8) (fun (base : V) =>
+          let w := plus base share;
+          let accept := write64 item (n 0x8) w (advance (sat total weight) (sat spare share));
+          read64 node (n 0x138) (fun (cap : V) =>
+            eq cap zero accept (inset node (fun (extra : V) =>
+              lt (plus cap extra) w (ret zero) accept))))))))
+
+# law flexShare : Conforms ArchSig_fxGrow_scan weightedGrowth ArchBody_fxGrow_scan
+theorem flexShare : Conforms ArchSig_fxGrow_scan weightedGrowth ArchBody_fxGrow_scan :=
+  renderRefl ArchSig_fxGrow_scan weightedGrowth

@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 import LayoutTypes
 
 system implements Profile
@@ -787,3 +788,44 @@ local t
 t = call lyObjectBox flow n kind 1
 return t
 end
+
+# At a refinement step freeze only automatic columns whose measured
+# preference fits the equal share, including exact fits.
+def satisfiedColumn (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (refine : V -> V -> V -> R) (scan next : V -> V -> V -> V -> V -> V -> V -> R)
+    (assign advance : V -> V -> V -> V -> V -> R)
+    (flow room autos col count share before : V) : R :=
+  let keep := next flow room autos col count share before;
+  read64 col (n 0x0) (fun (fixed : V) => eq fixed (n 0x0)
+    (read64 col (n 0x10) (fun (need : V) => lt share need keep
+      (write64 col (n 0x0) need
+        (next flow (sat room need) (sat autos (n 0x1)) col count share before)))) keep)
+
+# law freezeColumn : Conforms ArchSig_lyAutoColumns_scan satisfiedColumn ArchBody_lyAutoColumns_scan
+theorem freezeColumn : Conforms ArchSig_lyAutoColumns_scan satisfiedColumn ArchBody_lyAutoColumns_scan :=
+  renderRefl ArchSig_lyAutoColumns_scan satisfiedColumn
+
+# Given a positive auto count and remaining demand, allocate proportionally.
+# With no demand use an equal share. Carry both remainders to the next
+# column, leaving fixed widths untouched.
+def remainingShare (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (refine : V -> V -> V -> R) (scan next : V -> V -> V -> V -> V -> V -> V -> R)
+    (assign advance : V -> V -> V -> V -> V -> R)
+    (room autos need col count : V) : R :=
+  let save := fun (remaining w : V) => write64 col (n 0x0) w
+    (advance (sat room w) (sat autos (n 0x1)) remaining col count);
+  let even := quot room autos (save need);
+  let proportional := read64 col (n 0x10) (fun (weight : V) =>
+    quot (mul room weight) need (save (sat need weight)));
+  read64 col (n 0x0) (fun (fixed : V) => eq fixed (n 0x0)
+    (eq need (n 0x0) even proportional) (advance room autos need col count))
+
+# law columnShare : Conforms ArchSig_lyAutoColumns_assign remainingShare ArchBody_lyAutoColumns_assign
+theorem columnShare : Conforms ArchSig_lyAutoColumns_assign remainingShare ArchBody_lyAutoColumns_assign :=
+  renderRefl ArchSig_lyAutoColumns_assign remainingShare

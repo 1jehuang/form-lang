@@ -44,12 +44,18 @@ def bridge(directory, modules, source=HERE):
     (directory / 'bridge.h').write_text('\n'.join(rows) + '\n')
 
 
-def component(source, contracts, assembly):
+def component(source, contracts, assembly, *, require_contract=False):
     """Admit a whole v2 call closure. Never infer the profile from its sources."""
     pin = (contracts / 'profile.pin').read_text().strip()
     raw = (contracts / 'Profile.form').read_bytes()
     fields = pin.split()
-    if (len(fields) < 2 or fields[0] != '2:' + sha256(raw).hexdigest() or
+    expected = '2:' + sha256(raw).hexdigest()
+    if require_contract:
+        # Never let a fresh source pin silently drop the independently
+        # reviewed mathematical contract. Form checks the key against both
+        # the footer and the laws, plans and static data of every module.
+        expected += ':[0-9a-f]{64}'
+    if (len(fields) < 2 or not re.fullmatch(expected, fields[0]) or
             fields[1] != 'Core' or len(set(fields[1:])) != len(fields) - 1):
         raise SystemExit(f'browser: invalid architecture or pin in {contracts}')
     (source / 'Profile.form').write_bytes(raw)
@@ -77,7 +83,7 @@ def assemble(directory):
     for path in HERE.glob('*.form'):
         if path.name != 'Profile.form':
             shutil.copyfile(path, source / path.name)
-    render = component(source, HERE, directory / 'render')
+    render = component(source, HERE, directory / 'render', require_contract=True)
     runtime = component(source, HERE / 'runtime', directory / 'runtime')
     objects = combine(render, runtime)
     bridge(directory, objects, source)

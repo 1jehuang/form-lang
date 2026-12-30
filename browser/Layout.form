@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 import LayoutTypes
 
 system implements Profile
@@ -469,3 +470,340 @@ store64 doc 4 Doc_error
 fail:
 return 0
 end
+
+# A natural distance is generated from zero by single pixel steps. This
+# encoding lets us use induction without making word overflow a theorem.
+def Distance (V : Type1) (z : V) (s : V -> V) (x : V) : Prop :=
+  forall (P : V -> Prop), P z -> (forall (i : V), P i -> P (s i)) -> P x
+
+# Prove the even and odd cases together by carrying the next case as well.
+theorem pixelPairs (V : Type1) (z : V) (s : V -> V) (x : V) (finite : Distance V z s x)
+    (P : V -> Prop) (even : P z) (odd : P (s z))
+    (step : forall (i : V), P i -> P (s (s i))) : P x :=
+  let pair := fun (i : V) => forall (Q : Prop), (P i -> P (s i) -> Q) -> Q;
+  finite pair (fun (Q : Prop) (k : P z -> P (s z) -> Q) => k even odd)
+    (fun (i : V) (prev : pair i) (Q : Prop) (k : P (s i) -> P (s (s i)) -> Q) =>
+      prev Q (fun (a : P i) (b : P (s i)) => k b (step i a)))
+    (P x) (fun (here : P x) (next : P (s x)) => here)
+
+def SamePixel (V : Type1) (a b : V) : Prop := forall (P : V -> Prop), P a -> P b
+
+# Independent of our machine's width: for the natural-number interpretation
+# of quotient, the unused space is twice the left gutter or one more.
+# Only assume the base/step equations of division by two and doubling.
+def BalancedSplit : Prop :=
+  forall (V : Type1) (n : RenderWord -> V) (s twice : V -> V) (div : V -> V -> V),
+    let z := n 0x0;
+    let q := fun (x : V) => div x (n 0x2);
+    let left := fun (x : V) => halfSpace V V n
+      (fun (a b : V) (k : V -> V) => k (div a b)) x (fun (t : V) => t);
+    SamePixel V z (q z) -> SamePixel V z (q (s z)) ->
+    (forall (i : V), SamePixel V (s (q i)) (q (s (s i)))) ->
+    SamePixel V z (twice z) -> (forall (i : V), SamePixel V (s (s (twice i))) (twice (s i))) ->
+    forall (x : V), Distance V z s x ->
+      forall (P : V -> Prop), P (twice (left x)) -> P (s (twice (left x))) -> P x
+
+# law gutterBalance : BalancedSplit
+theorem gutterBalance : BalancedSplit :=
+  fun (V : Type1) (n : RenderWord -> V) (s twice : V -> V) (div : V -> V -> V) =>
+    let z := n 0x0;
+    let q := fun (x : V) => div x (n 0x2);
+    let split := fun (x a : V) => forall (P : V -> Prop), P a -> P (s a) -> P x;
+    fun (q0 : SamePixel V z (q z)) (q1 : SamePixel V z (q (s z)))
+        (q2 : forall (i : V), SamePixel V (s (q i)) (q (s (s i))))
+        (d0 : SamePixel V z (twice z))
+        (ds : forall (i : V), SamePixel V (s (s (twice i))) (twice (s i)))
+        (x : V) (finite : Distance V z s x) =>
+      let at := fun (i k : V) => split i (twice k);
+      pixelPairs V z s x finite (fun (i : V) => at i (q i))
+        (q0 (at z) (d0 (split z) (fun (P : V -> Prop) (a : P z) (b : P (s z)) => a)))
+        (q1 (at (s z)) (d0 (split (s z)) (fun (P : V -> Prop) (a : P z) (b : P (s z)) => b)))
+        (fun (i : V) (ih : at i (q i)) =>
+          q2 i (at (s (s i))) (ds (q i) (split (s (s i)))
+            (fun (P : V -> Prop) => ih (fun (v : V) => P (s (s v))))))
+
+# Border boxes pay two border widths and the two independently computed
+# paddings. Field offsets are fixed by the model, not read from the proc.
+def sideTotal (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (node : V) : R :=
+  read64 node (n 0xe0) (fun (border : V) =>
+    read64 node (n 0xd8) (fun (left : V) =>
+      read64 node (n 0xc8) (fun (right : V) =>
+        ret (plus (plus (mul border (n 0x2)) left) right))))
+
+# law horizontalInsets : Conforms ArchSig_lyInset sideTotal ArchBody_lyInset
+theorem horizontalInsets : Conforms ArchSig_lyInset sideTotal ArchBody_lyInset :=
+  renderRefl ArchSig_lyInset sideTotal
+
+# Zero denotes auto. The tagged percentage is an integer from 1 through
+# 100 above the 10000 marker, applied to available room with floor division.
+def requestedSize (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (request room natural : V) : R :=
+  let tag := n 0x2710;
+  let percent := quot (mul room (sat request tag)) (n 0x64) ret;
+  eq request (n 0x0) (ret natural) (lt tag request percent (ret request))
+
+# law resolveWidth : Conforms ArchSig_lySize requestedSize ArchBody_lySize
+theorem resolveWidth : Conforms ArchSig_lySize requestedSize ArchBody_lySize :=
+  renderRefl ArchSig_lySize requestedSize
+
+# The four width equations cover entry through return. Only tables use
+# the whole grid as their specified width, so their extra inset is zero.
+def contentOrGrid (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (node room natural : V) : R :=
+  let withInset := size node room natural;
+  inset node (fun (sides : V) => read64 node (n 0x48) (fun (display : V) =>
+    eq display (n 0x4) (withInset (n 0x0)) (withInset sides)))
+
+# law sizingMode : Conforms ArchSig_lyWidth contentOrGrid ArchBody_lyWidth
+theorem sizingMode : Conforms ArchSig_lyWidth contentOrGrid ArchBody_lyWidth :=
+  renderRefl ArchSig_lyWidth contentOrGrid
+
+# A natural size already includes the insets. Add them only to an explicit size.
+def borderRequest (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (node room natural extra : V) : R :=
+  let bound := clamp node room extra;
+  read64 node (n 0x90) (fun (request : V) =>
+    resolve request room natural (fun (w : V) =>
+      eq request (n 0x0) (bound w) (bound (plus w extra))))
+
+# law borderWidth : Conforms ArchSig_lyWidth_size borderRequest ArchBody_lyWidth_size
+theorem borderWidth : Conforms ArchSig_lyWidth_size borderRequest ArchBody_lyWidth_size :=
+  renderRefl ArchSig_lyWidth_size borderRequest
+
+# A nonzero max-width limits the content, not the outer box.
+def maximumContent (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (node room extra w : V) : R :=
+  let keep := fit room w;
+  read64 node (n 0x138) (fun (maximum : V) =>
+    let cap := plus maximum extra;
+    eq maximum (n 0x0) keep (lt cap w (fit room cap) keep))
+
+# law maxWidth : Conforms ArchSig_lyWidth_clamp maximumContent ArchBody_lyWidth_clamp
+theorem maxWidth : Conforms ArchSig_lyWidth_clamp maximumContent ArchBody_lyWidth_clamp :=
+  renderRefl ArchSig_lyWidth_clamp maximumContent
+
+# Form's narrow-view policy is max(1, min(available, requested)).
+def positiveWidth (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (room w : V) : R :=
+  let positive := fun (v : V) => eq v (n 0x0) (ret (n 0x1)) (ret v);
+  lt room w (positive room) (positive w)
+
+# law fitWidth : Conforms ArchSig_lyWidth_fit positiveWidth ArchBody_lyWidth_fit
+theorem fitWidth : Conforms ArchSig_lyWidth_fit positiveWidth ArchBody_lyWidth_fit :=
+  renderRefl ArchSig_lyWidth_fit positiveWidth
+
+# Join nonnegative vertical margins by maximum after flushing the line.
+def verticalJoin (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (finish : Read V R) (width : V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
+    (place : V -> V -> V -> V -> V -> R) (list : V -> V -> V -> V -> V -> V -> R)
+    (child : V -> V -> V -> V -> V -> V -> V -> R)
+    (flow node : V) : R :=
+  read64 flow (n 0x0) (fun (doc : V) => finish flow (n 0x0) (fun (unused : V) =>
+    read64 flow (n 0x20) (fun (y : V) => read64 flow (n 0x28) (fun (previous : V) =>
+      read64 node (n 0xa0) (fun (top : V) =>
+        let at := place flow node doc y;
+        lt previous top (at top) (at previous))))))
+
+# law blockMargin : Conforms ArchSig_lyChildBlock verticalJoin ArchBody_lyChildBlock
+theorem blockMargin : Conforms ArchSig_lyChildBlock verticalJoin ArchBody_lyChildBlock :=
+  renderRefl ArchSig_lyChildBlock verticalJoin
+
+# Measure inside both fixed margins. Auto bits 1 and 2 give four cases:
+# a fixed left margin keeps the start, left-only auto consumes the slack,
+# both auto use halfSpace. Preserve width and the collapsed vertical origin.
+def normalPosition (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (finish : Read V R) (width : V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
+    (place : V -> V -> V -> V -> V -> R) (list : V -> V -> V -> V -> V -> V -> R)
+    (child : V -> V -> V -> V -> V -> V -> V -> R)
+    (flow node doc y gap : V) : R :=
+  read64 flow (n 0x10) (fun (origin : V) => read64 flow (n 0x18) (fun (available : V) =>
+    read64 node (n 0xb8) (fun (left : V) => read64 node (n 0xa8) (fun (right : V) =>
+      let room := sat (sat available left) right;
+      width node room room (fun (w : V) => read64 node (n 0x148) (fun (flags : V) =>
+        let x := plus origin left;
+        let at := fun (u : V) => list flow node doc u (plus y gap) w;
+        let offset := fun (dx : V) => at (plus x dx);
+        let spare := sat room w;
+        eq (band flags (n 0x1)) (n 0x0) (at x)
+          (eq (band flags (n 0x2)) (n 0x0) (offset spare)
+            (halfSpace V R n quot spare offset))))))))
+
+# law blockPlacement : Conforms ArchSig_lyChildBlock_place normalPosition ArchBody_lyChildBlock_place
+theorem blockPlacement : Conforms ArchSig_lyChildBlock_place normalPosition ArchBody_lyChildBlock_place :=
+  renderRefl ArchSig_lyChildBlock_place normalPosition
+
+# Numbering a list item must not move or resize the box.
+def listPosition (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (finish : Read V R) (width : V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
+    (place : V -> V -> V -> V -> V -> R) (list : V -> V -> V -> V -> V -> V -> R)
+    (child : V -> V -> V -> V -> V -> V -> V -> R)
+    (flow node doc x y w : V) : R :=
+  let draw := child flow node doc x y w;
+  read64 flow (n 0x30) (fun (count : V) => read64 node (n 0x48) (fun (display : V) =>
+    let next := plus count (n 0x1);
+    eq display (n 0xb) (write64 flow (n 0x30) next (draw next)) (draw count)))
+
+# law listPlacement : Conforms ArchSig_lyChildBlock_list listPosition ArchBody_lyChildBlock_list
+theorem listPlacement : Conforms ArchSig_lyChildBlock_list listPosition ArchBody_lyChildBlock_list :=
+  renderRefl ArchSig_lyChildBlock_list listPosition
+
+# Pass the computed rectangle to the child. Advance by its actual height,
+# retaining its bottom margin for the next sibling.
+def placeAndAdvance (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (finish : Read V R) (width : V -> V -> V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
+    (place : V -> V -> V -> V -> V -> R) (list : V -> V -> V -> V -> V -> V -> R)
+    (child : V -> V -> V -> V -> V -> V -> V -> R)
+    (flow node doc x y w ordinal : V) : R :=
+  let restart := start flow (fun (unused : V) => ret (n 0x0));
+  block doc node x y w ordinal (fun (box : V) =>
+    read64 node (n 0x118) (fun (height : V) =>
+      write64 flow (n 0x20) (plus y height)
+        (read64 node (n 0xb0) (fun (bottom : V) => write64 flow (n 0x28) bottom restart))))
+
+# law blockDispatch : Conforms ArchSig_lyChildBlock_child placeAndAdvance ArchBody_lyChildBlock_child
+theorem blockDispatch : Conforms ArchSig_lyChildBlock_child placeAndAdvance ArchBody_lyChildBlock_child :=
+  renderRefl ArchSig_lyChildBlock_child placeAndAdvance
+
+# The DOM always gets the computed x, y and width. An opaque, bordered,
+# linked or hover-sensitive box gets the same geometry in the display list.
+def retainBox (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (watch : Read V R) (record : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (doc node x y w : V) : R :=
+  let zero := n 0x0;
+  let emit := record doc node x y w zero ret;
+  let hover := watch doc (n 0x2) (fun (active : V) => eq active zero (ret zero) emit);
+  let linked := read64 node (n 0x40) (fun (link : V) => eq link zero hover emit);
+  let outline := read64 node (n 0xe0) (fun (edge : V) => eq edge zero linked emit);
+  let paint := read64 node (n 0x58) (fun (fill : V) => eq fill (n 0x1000000) outline emit);
+  write64 node (n 0x100) x (write64 node (n 0x108) y (write64 node (n 0x110) w paint))
+
+# law boxGeometry : Conforms ArchSig_lyBox retainBox ArchBody_lyBox
+theorem boxGeometry : Conforms ArchSig_lyBox retainBox ArchBody_lyBox :=
+  renderRefl ArchSig_lyBox retainBox
+
+# Final height agrees between the node and its optional retained rectangle.
+def retainHeight (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (node box height : V) : R :=
+  let done := ret (n 0x0);
+  write64 node (n 0x118) height
+    (eq box (n 0x0) done (write64 box (n 0x28) height done))
+
+# law boxHeight : Conforms ArchSig_lyClose retainHeight ArchBody_lyClose
+theorem boxHeight : Conforms ArchSig_lyClose retainHeight ArchBody_lyClose :=
+  renderRefl ArchSig_lyClose retainHeight
+
+# The retained box and the child layout frame start from the same
+# rectangle. A list marker changes neither its origin nor its width.
+def sharedRectangle (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (box open : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (marker : V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
+    (flex table children finish : Read V R) (settle height : V -> (V -> R) -> R)
+    (close : V -> V -> V -> (V -> R) -> R)
+    (content normal done minimum inset : V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> R)
+    (doc node x y w ordinal : V) : R :=
+  box doc node x y w (fun (draw : V) => open doc node x y w (fun (flow : V) =>
+    read64 flow (n 0x20) (fun (top : V) => read64 node (n 0x48) (fun (kind : V) =>
+      let begin := content node y flow draw kind top;
+      let mark := marker flow node ordinal (fun (label : V) => start flow (fun (p : V) => begin));
+      eq kind (n 0xb) mark begin))))
+
+# law openBlock : Conforms ArchSig_lyBlock sharedRectangle ArchBody_lyBlock
+theorem openBlock : Conforms ArchSig_lyBlock sharedRectangle ArchBody_lyBlock :=
+  renderRefl ArchSig_lyBlock sharedRectangle
+
+# This renderer treats requested height as a lower bound on natural
+# content height, not as a general CSS overflow implementation.
+def minimumContent (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (box open : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (marker : V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
+    (flex table children finish : Read V R) (settle height : V -> (V -> R) -> R)
+    (close : V -> V -> V -> (V -> R) -> R)
+    (content normal done minimum inset : V -> V -> V -> V -> V -> V -> R)
+    (commit : V -> V -> V -> R)
+    (node y draw kind top natural : V) : R :=
+  let size := inset node y draw kind top;
+  read64 node (n 0x98) (fun (request : V) =>
+    lt natural request (size request) (size natural))
+
+# law heightPolicy : Conforms ArchSig_lyBlock_minimum minimumContent ArchBody_lyBlock_minimum
+theorem heightPolicy : Conforms ArchSig_lyBlock_minimum minimumContent ArchBody_lyBlock_minimum :=
+  renderRefl ArchSig_lyBlock_minimum minimumContent
+
+# Full lists signal error and return the scratch sink. Otherwise append a
+# single box record with the node and all four coordinates, no text data.
+def displayRecord (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (doc node x y w h : V) : R :=
+  let zero := n 0x0;
+  let full := write64 doc (n 0x40) (n 0x4)
+    (read64 doc (n 0xb8) (fun (work : V) => ret (plus work (n 0x3ffc0))));
+  let append := fun (count base : V) =>
+    let p := plus base (mul count (n 0x40));
+    let put := fun (key : RenderWord) => write64 p (n key);
+    let empty := put 0x30 zero (put 0x38 zero (ret p));
+    let geometry := put 0x10 x (put 0x18 y (put 0x20 w (put 0x28 h empty)));
+    write64 doc (n 0x68) (plus count (n 0x1)) (put 0x0 (n 0x1) (put 0x8 node geometry));
+  read64 doc (n 0x68) (fun (count : V) => read64 doc (n 0x60) (fun (capacity : V) =>
+    lt count capacity (read64 doc (n 0x58) (append count)) full))
+
+# law recordGeometry : Conforms ArchSig_lyRecord displayRecord ArchBody_lyRecord
+theorem recordGeometry : Conforms ArchSig_lyRecord displayRecord ArchBody_lyRecord :=
+  renderRefl ArchSig_lyRecord displayRecord

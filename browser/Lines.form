@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 import LayoutTypes
 
 system implements Profile
@@ -547,3 +548,126 @@ count = count / Draw_size
 store64 doc count Doc_length
 return 0
 end
+
+# law lineSpaces : Conforms ArchSig_lyWhite spaceSet ArchBody_lyWhite
+theorem lineSpaces : Conforms ArchSig_lyWhite spaceSet ArchBody_lyWhite :=
+  renderRefl ArchSig_lyWhite spaceSet
+
+# law lineSpaceHit : Conforms ArchSig_lyWhite_yes spaceHit ArchBody_lyWhite_yes
+theorem lineSpaceHit : Conforms ArchSig_lyWhite_yes spaceHit ArchBody_lyWhite_yes :=
+  renderRefl ArchSig_lyWhite_yes spaceHit
+
+# Explicit line height wins. The normal fallback is floor(5 * font / 4).
+def defaultLeading (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (node : V) : R :=
+  let normal := read64 node (n 0x60) (fun (font : V) => quot (mul font (n 0x5)) (n 0x4) ret);
+  read64 node (n 0x78) (fun (h : V) => eq h (n 0x0) normal (ret h))
+
+# law lineHeight : Conforms ArchSig_lyHeight defaultLeading ArchBody_lyHeight
+theorem lineHeight : Conforms ArchSig_lyHeight defaultLeading ArchBody_lyHeight :=
+  renderRefl ArchSig_lyHeight defaultLeading
+
+# Center the item including its top and bottom insets. Saturating
+# subtraction prevents an oversized item moving above the line.
+def centerLineItem (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (center : V -> V -> V -> V -> R) (line h top bottom : V) : R :=
+  let spare := sat (sat (sat line h) top) bottom;
+  halfSpace V R n quot spare (fun (dy : V) => ret (plus top dy))
+
+# law verticalOffset : Conforms ArchSig_lyOffset_center centerLineItem ArchBody_lyOffset_center
+theorem verticalOffset : Conforms ArchSig_lyOffset_center centerLineItem ArchBody_lyOffset_center :=
+  renderRefl ArchSig_lyOffset_center centerLineItem
+
+# Left, center and right shift by zero, half or all of the free width.
+def alignLine (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (minimum : V -> (V -> R) -> R) (offset : V -> V -> V -> V -> (V -> R) -> R)
+    (background : V -> V -> V -> (V -> R) -> R)
+    (bounds : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (place : V -> V -> V -> V -> V -> R) (line : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (flow stop used height block : V) : R :=
+  let shift := line flow stop height;
+  read64 block (n 0x88) (fun (align : V) => eq align (n 0x0) (shift (n 0x0))
+    (read64 flow (n 0x18) (fun (room : V) =>
+      let spare := sat room used;
+      eq align (n 0x1) (halfSpace V R n quot spare (fun (dx : V) => shift dx)) (shift spare))))
+
+# law lineAlignment : Conforms ArchSig_lyCommit_place alignLine ArchBody_lyCommit_place
+theorem lineAlignment : Conforms ArchSig_lyCommit_place alignLine ArchBody_lyCommit_place :=
+  renderRefl ArchSig_lyCommit_place alignLine
+
+# A committed run and the bounds used by anchors share one position.
+# At the end of a line only the vertical cursor advances.
+def alignedRun (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (minimum : V -> (V -> R) -> R) (offset : V -> V -> V -> V -> (V -> R) -> R)
+    (background : V -> V -> V -> (V -> R) -> R)
+    (bounds : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (place : V -> V -> V -> V -> V -> R) (line : V -> V -> V -> V -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (flow stop height dx p y previous : V) : R :=
+  let advance := write64 flow (n 0x20) (plus y height) (ret (n 0x0));
+  lt p stop (read64 p (n 0x10) (fun (x : V) =>
+    read64 p (n 0x20) (fun (w : V) => read64 p (n 0x28) (fun (h : V) =>
+      read64 p (n 0x8) (fun (node : V) => offset p node height h (fun (dy : V) =>
+        let left := plus x dx;
+        let top := plus y dy;
+        let resume := fun (prev : V) => scan flow stop height dx (plus p (n 0x40)) y prev;
+        let union := fun (prev : V) => bounds node left top w h (fun (unused : V) => resume prev);
+        write64 p (n 0x10) left (write64 p (n 0x18) top (background previous p node union))))))))
+    advance
+
+# law lineGeometry : Conforms ArchSig_lyCommit_scan alignedRun ArchBody_lyCommit_scan
+theorem lineGeometry : Conforms ArchSig_lyCommit_scan alignedRun ArchBody_lyCommit_scan :=
+  renderRefl ArchSig_lyCommit_scan alignedRun
+
+# A run that exactly fits stays on the line. On overflow break at an
+# available boundary, otherwise move the previous word. No wrap in mode 2.
+def lineBreak (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (settle : V -> (V -> R) -> R) (measure : V -> V -> V -> V -> (V -> R) -> R)
+    (finish : Read V R) (move next : V -> (V -> R) -> R)
+    (test : V -> V -> V -> V -> V -> V -> V -> R) (ready : V -> V -> V -> V -> V -> R)
+    (done : R) (space : V)
+    (flow node width separate doc used gap : V) : R :=
+  let keep := ready flow separate doc used gap;
+  let end := fun (unused : V) => ret (n 0x0);
+  let overflow := eq separate (n 0x0) (move flow end) (finish flow (n 0x0) end);
+  let required := plus (plus used gap) width;
+  read64 node (n 0x80) (fun (mode : V) => eq mode (n 0x2) keep
+    (read64 flow (n 0x18) (fun (room : V) => lt room required overflow keep)))
+
+# law wordFit : Conforms ArchSig_lyFit_test lineBreak ArchBody_lyFit_test
+theorem wordFit : Conforms ArchSig_lyFit_test lineBreak ArchBody_lyFit_test :=
+  renderRefl ArchSig_lyFit_test lineBreak
+
+# The emergency break only advances by one whole decoded scalar, debiting
+# the same number of bytes from the measured run. Assumes brUtf progress.
+def prefixStep (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (decode : Read V R) (measure : V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R) (doc node p stop room : V) : R :=
+  let cut := ret p;
+  lt p stop (decode p stop (fun (scalar : V) =>
+    let bytes := shr scalar (n 0x20);
+    measure doc node p bytes (fun (w : V) =>
+      lt room w cut (scan doc node (plus p bytes) stop (sat room w))))) cut
+
+# law scalarFit : Conforms ArchSig_lyCut_scan prefixStep ArchBody_lyCut_scan
+theorem scalarFit : Conforms ArchSig_lyCut_scan prefixStep ArchBody_lyCut_scan :=
+  renderRefl ArchSig_lyCut_scan prefixStep

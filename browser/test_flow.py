@@ -185,6 +185,11 @@ end
         (contracts / 'profile.pin').write_text(pin)
         (contracts / 'Profile.form').write_bytes(profile)
         self.assertEqual(set(build.component(self.work, contracts, self.work / 'ok')), {'Core', 'Peer'})
+        # A conventional, correctly hashed runtime-style profile cannot
+        # replace the sealed render profile, even when its own flows pass.
+        with self.assertRaisesRegex(SystemExit, 'invalid architecture or pin'):
+            build.component(self.work, contracts, self.work / 'downgrade', require_contract=True)
+        self.assertFalse((self.work / 'downgrade').exists())
         peer.write_text(peer.read_text().replace('21', '22'))
         with self.assertRaisesRegex(SystemExit, 'Form rejected'):
             build.component(self.work, contracts, self.work / 'stale')
@@ -196,7 +201,8 @@ end
 
     def test_independent_pixel_contract(self):
         here = pathlib.Path(__file__).resolve().parent
-        self.source('Types', (here / 'Types.form').read_text())
+        for name in ('Types', 'RenderModel'):
+            self.source(name, (here / (name + '.form')).read_text())
         modules = [self.source(name, (here / (name + '.form')).read_text().replace(
                    'system implements Profile', 'system implements Model'))
                    for name in ('Core', 'Raster')]
@@ -222,20 +228,75 @@ end
         percent.write_text(body.replace('if d < 6 goto letter', 'if d < 5 goto letter'))
         self.assemble(modules, candidate(modules), 'queryHexDigit failed type checking')
 
-    def test_independent_media_boundary_contract(self):
-        # Use the actual rendering closure. Even fresh byte pins and flows
-        # cannot make the minimum exclusive at the exact viewport width.
+    def test_reviewed_profiles(self):
+        for contracts in (build.HERE, build.HERE / 'runtime'):
+            with self.subTest(component=contracts.name):
+                pin, *names = (contracts / 'profile.pin').read_text().split()
+                plan = candidate([build.HERE / (name + '.form') for name in names])
+                if contracts == build.HERE:
+                    key = pin.split(':')[2]
+                    self.assertRegex(key, r'^[0-9a-f]{64}$')
+                    plan += f'contract {key}\n'
+                self.assertEqual((contracts / 'Profile.form').read_text(), plan)
+                self.assertEqual(pin.split(':')[1], hashlib.sha256(plan.encode()).hexdigest())
+
+    def test_render_key_rejects_missing_law_after_repin(self):
+        # Dropping just one proof requirement still leaves other valid laws
+        # in Layout. A new byte digest cannot authorize the smaller job.
+        pin, *names = (build.HERE / 'profile.pin').read_text().split()
+        profile = (build.HERE / 'Profile.form').read_text()
+        for path in build.HERE.glob('*.form'):
+            if path.stem != 'Profile':
+                self.source(path.stem, path.read_text())
+        law, = (line for line in profile.splitlines(True) if line.startswith('law blockPlacement '))
+        reduced = profile.replace(law, '')
+        contracts = self.work / 'contracts'
+        contracts.mkdir()
+        (contracts / 'Profile.form').write_text(reduced)
+        digest = hashlib.sha256(reduced.encode()).hexdigest()
+        key = pin.split(':')[2]
+        (contracts / 'profile.pin').write_text(f"2:{digest}:{key} {' '.join(names)}\n")
+        assembly = self.work / 'out'
+        with self.assertRaisesRegex(SystemExit, 'architecture contract differs'):
+            build.component(self.work, contracts, assembly, require_contract=True)
+        self.assertFalse(list(assembly.iterdir()))
+
+    def test_independent_render_contracts(self):
+        # Isolate semantic checking from both the contract key and source
+        # digests. Supply *new* flows and pins for each broken implementation.
+        # It has to be the named theorem that fails, before any assembly.
         names = (build.HERE / 'profile.pin').read_text().split()[1:]
         for path in build.HERE.glob('*.form'):
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text().replace('system implements Profile',
                                                                'system implements Model'))
         modules = [self.work / (name + '.form') for name in names]
-        media = self.work / 'Media.form'
-        source = media.read_text()
-        self.assertIn('if scaled < limit goto no', source)
-        media.write_text(source.replace('if scaled < limit goto no', 'if scaled <= limit goto no'))
-        self.assemble(modules, candidate(modules), 'mediaBoundary failed type checking')
+        mutations = [
+            ('Media', 'mediaBoundary', 'if scaled < limit goto no', 'if scaled <= limit goto no'),
+            ('Defaults', 'cascadeWinner', 'if priority < previous', 'if priority <= previous'),
+            ('Layout', 'blockPlacement', 't = t / 2', 't = t / 3'),
+            ('Layout', 'maxWidth', 'if w <= limit goto fit', 'if w >= limit goto fit'),
+            ('Layout', 'blockDispatch', 'lyBlock doc n x y w count', 'lyBlock doc n y x w count'),
+            ('Layout', 'recordGeometry', 'store64 p w Draw_w', 'store64 p h Draw_w'),
+            ('Lines', 'wordFit', 'if t <= room goto ready', 'if t < room goto ready'),
+            ('Flex', 'justifyContent', 't = spare / 2', 't = spare / 3'),
+            ('Tables', 'freezeColumn', 'if w > share', 'if w >= share'),
+            ('Raster', 'fillStep', 'p = p + 4', 'p = p + 8'),
+            ('Raster', 'coverageBlend', 'alpha = alpha + k', 'alpha = alpha - k'),
+            ('Raster', 'glyphAdvance', 'cursor = cursor + space', 'cursor = cursor + font'),
+            ('Paint', 'paintVisibility', 'if h <= top goto skip', 'if h < top goto skip'),
+            ('Actions', 'hitBounds', 'if x >= w goto loop', 'if x > w goto loop'),
+        ]
+        for stem, law, original, broken in mutations:
+            with self.subTest(law=law):
+                path = self.work / (stem + '.form')
+                source = path.read_text()
+                self.assertEqual(source.count(original), 1)
+                try:
+                    path.write_text(source.replace(original, broken))
+                    self.assemble(modules, candidate(modules), f'{law} failed type checking')
+                finally:
+                    path.write_text(source)
 
 
 if __name__ == "__main__":

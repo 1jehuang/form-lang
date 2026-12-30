@@ -1,4 +1,5 @@
 import Types
+import RenderModel
 import CssTypes
 system implements Profile
 
@@ -680,3 +681,132 @@ goto loop
 done:
 return 0
 end
+
+# Inherit unitless line height as a multiplier, excluding both auto-margin
+# bits. Otherwise use the computed line height in pixels.
+def inheritedLine (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (parent : V) : R :=
+  read64 parent (n 0x148) (fun (flags : V) =>
+    let factor := shr flags (n 0x8);
+    eq factor (n 0x0) (read64 parent (n 0x78) ret)
+      (ret (bor factor (n 0x6000000))))
+
+# law inheritLineHeight : Conforms ArchSig_csInheritedLine inheritedLine ArchBody_csInheritedLine
+theorem inheritLineHeight : Conforms ArchSig_csInheritedLine inheritedLine ArchBody_csInheritedLine :=
+  renderRefl ArchSig_csInheritedLine inheritedLine
+
+# Legacy table centering sets both margins, never inherited text alignment.
+def horizontalAuto (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (table : V) : R :=
+  let auto := n 0xfffffffe;
+  write64 table (n 0xb8) auto (write64 table (n 0xa8) auto (ret (n 0x0)))
+
+# law tableCentering : Conforms ArchSig_csCenterTable horizontalAuto ArchBody_csCenterTable
+theorem tableCentering : Conforms ArchSig_csCenterTable horizontalAuto ArchBody_csCenterTable :=
+  renderRefl ArchSig_csCenterTable horizontalAuto
+
+# vw/vh, vmin and vmax select width/height, the smaller or the larger
+# dimension respectively. Retain hundredths of a percent until scaling.
+def viewportUnit (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (viewport height : V -> V -> V -> R) (font : V -> V -> V -> V -> R)
+    (scale : V -> V -> V -> R) (percent : V -> R)
+    (doc unit value : V) : R :=
+  let divisor := n 0x2710;
+  let vertical := height doc value divisor;
+  eq unit (n 0x7) vertical (read64 doc (n 0x48) (fun (w : V) =>
+    let horizontal := scale value w divisor;
+    lt unit (n 0x8) horizontal (read64 doc (n 0x50) (fun (h : V) =>
+      eq unit (n 0x8) (lt h w vertical horizontal) (lt w h vertical horizontal)))))
+
+# law viewportAxis : Conforms ArchSig_csPixels_viewport viewportUnit ArchBody_csPixels_viewport
+theorem viewportAxis : Conforms ArchSig_csPixels_viewport viewportUnit ArchBody_csPixels_viewport :=
+  renderRefl ArchSig_csPixels_viewport viewportUnit
+
+# Round to the nearest whole CSS pixel, with half pixels rounding up.
+# Divisors are positive and the scaled numerator must fit a word.
+def nearestPixel (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (viewport height : V -> V -> V -> R) (font : V -> V -> V -> V -> R)
+    (scale : V -> V -> V -> R) (percent : V -> R)
+    (value basis divisor : V) : R :=
+  quot divisor (n 0x2) (fun (bias : V) =>
+    quot (plus (mul value basis) bias) divisor ret)
+
+# law cssRounding : Conforms ArchSig_csPixels_scaleNow nearestPixel ArchBody_csPixels_scaleNow
+theorem cssRounding : Conforms ArchSig_csPixels_scaleNow nearestPixel ArchBody_csPixels_scaleNow :=
+  renderRefl ArchSig_csPixels_scaleNow nearestPixel
+
+# Convert auto to a zero fixed length and set only the corresponding flag.
+# An inherited untagged flex length is already in computed units.
+def dimensionMode (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (pixels : V -> V -> V -> V -> V -> V -> V -> R) (percent : V -> V -> V -> V -> V -> R)
+    (save : V -> V -> R) (right : V -> V -> V -> R)
+    (doc node key cap : V) : R :=
+  let zero := n 0x0;
+  let slot := plus node key;
+  let auto := write64 slot zero zero (read64 node (n 0x148) (fun (flags : V) =>
+    let commit := right node key;
+    eq key (n 0xb8) (commit (bor flags (n 0x1))) (commit flags)));
+  read64 slot zero (fun (value : V) =>
+    let unit := shr value (n 0x18);
+    let compute := pixels doc node key cap slot value unit;
+    eq value (n 0xfffffffe) auto (lt key (n 0x150) compute
+      (eq unit zero (save slot value) compute)))
+
+# law autoMarginLeft : Conforms ArchSig_csDimension dimensionMode ArchBody_csDimension
+theorem autoMarginLeft : Conforms ArchSig_csDimension dimensionMode ArchBody_csDimension :=
+  renderRefl ArchSig_csDimension dimensionMode
+
+def saveAutoFlags (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (pixels : V -> V -> V -> V -> V -> V -> V -> R) (percent : V -> V -> V -> V -> V -> R)
+    (save : V -> V -> R) (right : V -> V -> V -> R)
+    (node key flags : V) : R :=
+  let commit := fun (bits : V) => write64 node (n 0x148) bits (ret (n 0x0));
+  eq key (n 0xa8) (commit (bor flags (n 0x2))) (commit flags)
+
+# law autoMarginRight : Conforms ArchSig_csDimension_right saveAutoFlags ArchBody_csDimension_right
+theorem autoMarginRight : Conforms ArchSig_csDimension_right saveAutoFlags ArchBody_csDimension_right :=
+  renderRefl ArchSig_csDimension_right saveAutoFlags
+
+# Once charged, the later declaration wins ties on the combined priority
+# and selector rank for its property. Losing declarations do not assign.
+def competeForProperty (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (spend : Read V R) (assign : V -> V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> R) (doc node decl rank intrinsic ranks : V) : R :=
+  let zero := n 0x0;
+  let done := ret zero;
+  let next := read64 decl zero (fun (p : V) => again doc node p rank intrinsic ranks);
+  let compare := read64 decl (n 0x8) (fun (key : V) =>
+    let slot := plus ranks key;
+    read64 slot zero (fun (old : V) => read64 decl (n 0x18) (fun (priority : V) =>
+      let score := plus priority rank;
+      let apply := read64 decl (n 0x10) (fun (value : V) =>
+        assign node key value intrinsic (fun (result : V) => next));
+      lt score old next (write64 slot zero score apply))));
+  eq decl zero done (spend doc (n 0x1) (fun (ok : V) => eq ok zero done compare))
+
+# law cascadeWinner : Conforms ArchSig_csApply_loop competeForProperty ArchBody_csApply_loop
+theorem cascadeWinner : Conforms ArchSig_csApply_loop competeForProperty ArchBody_csApply_loop :=
+  renderRefl ArchSig_csApply_loop competeForProperty
