@@ -124,17 +124,20 @@ KERNEL sweep(INPUTS, uint cold, uint quantum) {
 // group. One ticket covers two 32-actor cohorts. Never skip a collective for
 // a ragged tail, an inert lane or a lane whose peer is still runnable.
 #ifdef __CUDACC__
-#define WORKERS uint lane = threadIdx.x & 31, worker = INDEX/32;
+#define WORKERS uint lane = threadIdx.x & 31;
+#define WORKER_ID (INDEX/32)
 #define CLAIM __syncwarp(); uint p = lane == 0 ? ADD(control,1) : 0; p = __shfl_sync(~0u,p,0);
 #define JOIN __syncwarp();
 #define LANES
 #elif defined(__OPENCL_C_VERSION__)
-#define WORKERS __local uint ticket; uint lane = get_local_id(0), worker = get_group_id(0);
+#define WORKERS __local uint ticket; uint lane = get_local_id(0);
+#define WORKER_ID get_group_id(0)
 #define CLAIM if (!lane) ticket = ADD(control,1); barrier(CLK_LOCAL_MEM_FENCE); uint p = ticket;
 #define JOIN barrier(CLK_LOCAL_MEM_FENCE);
 #define LANES
 #else
-#define WORKERS _Pragma("omp parallel") { uint worker = omp_get_thread_num(), lane = 0;
+#define WORKERS _Pragma("omp parallel") { uint lane = 0;
+#define WORKER_ID omp_get_thread_num()
 #define CLAIM uint p = ADD(control,1);
 #define JOIN
 #define LANES for (lane = 0; lane < 32; ++lane)
@@ -168,6 +171,7 @@ FN uint service_pair(uint j, INPUTS, uint cold, uint rounds, uint audit) {
 KERNEL serve(INPUTS, uint cold, uint rounds, G uint *control, uint audit) {
     uint pairs = (m+63)/64;
     WORKERS
+    uint worker = WORKER_ID;
     for (;;) {
         CLAIM
         if (p >= pairs) {

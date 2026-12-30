@@ -13,6 +13,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ABI = {
     "mailbox": "iipppp",
+    "mailbox_grid": "iippp",
     "mailbox_simd": "iipp",
     "reset_bins": "p",
     "classify": "ippp",
@@ -278,6 +279,7 @@ class CUDA:
             for name in (
                 "serve",
                 "mailbox",
+                "mailbox_grid",
                 "sweep",
                 "freeze",
                 "thaw",

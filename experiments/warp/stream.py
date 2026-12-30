@@ -49,7 +49,6 @@ def stream(engines, n, depth, rounds):
     (initial, commands), (final, replies) = messages(n, depth)
     identity = sha256(commands).hexdigest()
     for e in engines:
-        names = ["mail_tickets", "mail_simd"] if e.cpu else ["mail_tickets"]
         workers = worker_count(e, n)
         states = e.alloc(initial.nbytes)
         pages = e.alloc(commands.nbytes)
@@ -60,21 +59,25 @@ def stream(engines, n, depth, rounds):
                 workers * 32,
                 (n, depth, states, pages, e.table, control),
                 control,
-            )
+            ),
+            "mail_grid": e.prepare(
+                "mailbox_grid", n, (n, depth, states, pages, e.table)
+            ),
         }
         if e.cpu:
             calls["mail_simd"] = e.prepare("mailbox_simd", n, (n, depth, states, pages))
         wall, device = {}, {}
+        names = list(calls)
+        # Both ticket and direct kernels use the same word layout.
         layouts = {
-            name: (
-                tiled(commands, name == "mail_simd"),
-                tiled(replies, name == "mail_simd"),
-            )
-            for name in names
+            simd: (tiled(commands, simd), tiled(replies, simd))
+            for simd in (False, True)
+            if not simd or e.cpu
         }
         for r in range(-1, rounds):
-            for name in names if r % 2 else names[::-1]:
-                payload, wanted = layouts[name]
+            first = r % len(names)
+            for name in names[first:] + names[:first]:
+                payload, wanted = layouts[name == "mail_simd"]
                 e.write(states, initial)
                 e.write(pages, payload)
                 elapsed, gpu = e.run([calls[name]])

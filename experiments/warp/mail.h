@@ -5,7 +5,6 @@
 KERNEL mailbox(uint actors, uint depth, G uint *states, G uint *pages,
                G const ushort *table, G uint *control) {
     WORKERS
-    (void)worker;
     for (;;) {
         CLAIM
         if (p >= actors/64) break;
@@ -35,6 +34,41 @@ KERNEL mailbox(uint actors, uint depth, G uint *states, G uint *pages,
 #ifdef CPU
     }
 #endif
+}
+
+// Uniform-depth control: one owner per actor, no fetch-add or idle lanes
+// within an admitted tile. Like the SIMD control this fuses the fixed turns.
+// The next state is already a table row offset in bits 8..11. Stage all
+// ten rows once per GPU block *before* the bounds test on a ragged grid.
+KERNEL mailbox_grid(uint n, uint depth, G uint *states, G uint *pages,
+                    G const ushort *table) {
+#ifdef __CUDACC__
+    __shared__ ushort pairs[10*256];
+    for (uint k = threadIdx.x; k < 10*256; k += blockDim.x)
+        pairs[k] = table[TWO_COMMANDS+k];
+    __syncthreads();
+#elif defined(__OPENCL_C_VERSION__)
+    __local ushort pairs[10*256];
+    for (uint k = get_local_id(0); k < 10*256; k += get_local_size(0))
+        pairs[k] = table[TWO_COMMANDS+k];
+    barrier(CLK_LOCAL_MEM_FENCE);
+#else
+    const ushort *pairs = table+TWO_COMMANDS;
+#endif
+    EACH(n) {
+        uint row = states[i] << 8;
+        G uint *p = pages+(i/64)*depth*32*64+i%64;
+        for (uint j = 0; j < depth*32; ++j) {
+            uint x = p[64*j];
+            uint a = pairs[row | (x & 255)];
+            uint b = pairs[(a & 0xf00) | ((x >> 8) & 255)];
+            uint c = pairs[(b & 0xf00) | ((x >> 16) & 255)];
+            uint d = pairs[(c & 0xf00) | (x >> 24)];
+            p[64*j] = (a & 255) | ((b & 255) << 8) | ((c & 255) << 16) | (d << 24);
+            row = d & 0xf00;
+        }
+        states[i] = row >> 8;
+    }
 }
 
 #ifdef CPU
