@@ -1,6 +1,6 @@
 # Form Warp: choosing a rented GPU
 
-**Use Modal Functions for the comparison.** First choice for a single general-purpose run: one 96 GB RTX PRO 6000 Blackwell. The L4 is the low-cost control and the H200 is the bandwidth control. Include the CPU worker or we learn nothing about comparative cost. These are candidates, not a measured cloud ranking. This checkout does not provision EC2, change quotas, deploy an app, or launch any Modal compute by default.
+**[Measured results](RENTED.md):** one run each on the CPU, RTX PRO 6000 Blackwell, L4 and H200 completed on 2026-12-30. All four apps stopped. Replay the [records](modal-2026-12-30.jsonl) locally with `python3 economics.py modal-2026-12-30.jsonl`. The rates below explain the original hardware selection. This checkout does not provision EC2, change quotas, deploy an app, or launch any Modal compute by default.
 
 ## Price and availability check, 2026-12-30 UTC
 

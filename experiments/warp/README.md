@@ -2,11 +2,17 @@
 
 Can a GPU service many independent, bounded Form actors more cheaply in time or space than a warm CPU runtime? This experiment measures the **same byte transitions** on both. It does not boot an OS on a GPU, accept guest code, or establish a hostile-tenant boundary.
 
-## Resident results: CPU for small wakes, GPU for some large resumes
+## Rented hardware: keep state on the GPU
+
+On Modal, the **RTX PRO 6000 delivered 12.47× as many mixed suspend-to-reply completions per dollar** as the optimized 16-core CPU, with state already resident. Using bounded ticket scheduling for that same end-to-end test, the RTX still delivered 7.17× the CPU's completions per dollar. L4 was cheapest for all six 1% wake batches. The CPU was cheapest for every single-page restore and beat every GPU when the tested path moved all state onto and off the device for each batch.
+
+These are small Form byte handlers, not AI-agent sessions. See the [rented results and limits](RENTED.md), [raw CPU and CUDA measurements](modal-2026-12-30.jsonl) and [pricing and launcher](HOSTED.md). Read the results without renting anything: `python3 economics.py modal-2026-12-30.jsonl` from this directory.
+
+## Laptop resident results: CPU for small wakes, GPU for some large resumes
 
 With 65,536 actors and 16 messages each, the tuned Arc B390 processed **137.0 million messages/s** against **247.3 million/s** for AVX2 on the Core Ultra X9 388H. These are verified, packed, 256-command messages with replies, not general-purpose sandboxes. The Arc won all six 1% wake comparisons against a fixed 16-thread CPU team but only the counter case once smaller teams were allowed. For a full mixed batch it delivered **19.16 vs 8.42 million completions/s** from checkpoint to materialized reply. Both engines used the same compact representation.
 
-See [resident scheduling and results](RESIDENT.md) for held-out timings, selective wake, LZ4 and Zstandard controls, [tuned](resident-tuned-arc.jsonl) and [original](resident-arc.jsonl) paired reports for every sample, and [rental comparison](HOSTED.md) for break-even prices. No NVIDIA execution or cloud cost win is claimed. The earlier pilot below used different controls and a simpler storage format.
+See [resident scheduling and results](RESIDENT.md) for held-out timings, selective wake, LZ4 and Zstandard controls and the [tuned](resident-tuned-arc.jsonl) and [original](resident-arc.jsonl) laptop reports for every sample. The earlier pilot below used different controls and a simpler storage format.
 
 ## First pilot: keep the work on device or use the CPU
 

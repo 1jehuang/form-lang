@@ -1,6 +1,6 @@
 # Form Warp: resident scheduling and mutable cold storage
 
-[Initial pilot](README.md) · [Tuned trials](resident-tuned-arc.jsonl) · [Original trials](resident-arc.jsonl) · [Rental prices, quotas and launcher](HOSTED.md)
+[Initial pilot](README.md) · [Tuned trials](resident-tuned-arc.jsonl) · [Original trials](resident-arc.jsonl) · [Rented CPU and CUDA results](RENTED.md) · [Rental prices and launcher](HOSTED.md)
 
 ## Follow-up: give both engines a specialized path
 
