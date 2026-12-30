@@ -1,0 +1,205 @@
+import Types
+system implements Profile
+
+# Query lengths are hundredths of a pixel. Test the inclusive edges without
+# rounding a fractional threshold to the nearest whole pixel.
+proc cmWithin kind px limit
+local scaled
+scaled = px * 100
+if kind == 2 goto maximum
+if scaled < limit goto no
+return 1
+maximum:
+if scaled > limit goto no
+return 1
+no:
+return 0
+end
+
+# The same light screen is used by light-dark() in Css. During prefetch
+# doc = 0: retain valid size-dependent sheets even if they don't match until
+# the user resizes. Never turn an unknown feature into an unconditional rule.
+string cmFeatures "min-width max-width min-height max-height prefers-color-scheme"
+string cmLight "light"
+proc cmFeature doc p
+local stop close colon names which value extent unit ok
+value = load8 p
+if value != 40 goto no
+p = p + 1
+stop = call brLen p
+stop = p + stop
+close = call csStop p stop 41
+if close >= stop goto no
+value = close + 1
+if value != stop goto no
+colon = call csStop p close 58
+if colon >= close goto no
+p = call csTrim p colon
+names = addr cmFeatures
+which = call csWord p names
+if which == 0 goto no
+p = colon + 1
+p = call csTrim p close
+if which == 5 goto scheme
+value = call csLength p 1
+unit = value >> 24
+if unit != 1 goto no
+if doc == 0 goto yes
+value = value & 0xffffff
+extent = load64 doc Doc_width
+if which <= 2 goto test
+extent = load64 doc Doc_height
+which = which - 2
+test:
+ok = call cmWithin which extent value
+return ok
+scheme:
+names = addr cmLight
+ok = call brSame p names
+return ok
+yes:
+return 1
+no:
+return 0
+end
+
+string cmDevices "screen all"
+string cmAnd "and"
+string cmOnly "only"
+proc cmQuery doc p
+local q key ok c
+c = load8 p
+if c == 40 goto feature
+q = call csNext p
+key = addr cmOnly
+ok = call brSame p key
+if ok == 0 goto device
+p = q
+q = call csNext p
+device:
+key = addr cmDevices
+ok = call csWord p key
+if ok == 0 goto no
+more:
+p = q
+c = load8 p
+if c == 0 goto yes
+q = call csNext p
+key = addr cmAnd
+ok = call brSame p key
+if ok == 0 goto no
+p = q
+feature:
+q = call csNext p
+ok = call cmFeature doc p
+if ok != 0 goto more
+no:
+return 0
+yes:
+return 1
+end
+
+# Comma alternatives are independent. Only mutate a private, terminated copy.
+proc cmList doc p stop
+local comma item ok
+next:
+if p >= stop goto no
+comma = call csStop p stop 44
+item = call csTrim p comma
+ok = call cmQuery doc item
+if ok != 0 goto yes
+p = comma + 1
+goto next
+yes:
+return 1
+no:
+return 0
+end
+
+string cmRule "@media"
+proc csMedia doc p stop
+local key q c ok
+store8 stop 0
+q = p + 1
+q = call csNameEnd q
+c = load8 q
+if c == 40 goto split
+if c > 32 goto no
+split:
+store8 q 0
+key = addr cmRule
+ok = call brSame p key
+store8 q c
+if ok == 0 goto no
+ok = call cmList doc q stop
+return ok
+no:
+return 0
+end
+
+string cmMedia "media"
+string cmDisabled "disabled"
+string cmType "type"
+string cmCss "text/css"
+proc brSheetMatches doc node loading
+local key attr n p stop ok
+key = addr cmDisabled
+attr = call brAttr node key
+if attr != 0 goto no
+key = addr cmType
+attr = call brAttr node key
+if attr == 0 goto media
+n = load8 attr
+if n == 0 goto media
+key = addr cmCss
+ok = call brSame attr key
+if ok == 0 goto no
+media:
+key = addr cmMedia
+attr = call brAttr node key
+n = call brLen attr
+if n == 0 goto yes
+p = call brCopy doc attr n
+if p == 0 goto no
+stop = p + n
+call csStrip p stop
+p = call csSkip p
+if p == stop goto yes
+if loading == 0 goto match
+doc = 0
+match:
+ok = call cmList doc p stop
+return ok
+yes:
+return 1
+no:
+return 0
+end
+
+# law mediaBoundary : MediaBoundary
+# For unsigned comparisons and a viewport small enough for px * 100, a
+# minimum fails only below the threshold and a maximum only above it.
+def MediaWord : Type1 := forall (X : Type), (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> (X -> X -> X) -> X -> X -> X
+
+def MediaBoundary : Prop :=
+  forall (V R : Type1) (n : MediaWord -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kind px limit : V) (P : R -> Prop),
+    let within := fun (x y : V) => lt x y (ret (n 0x0)) (ret (n 0x1));
+    let screen := mul px (n 0x64);
+    P (eq kind (n 0x2) (within limit screen) (within screen limit)) ->
+    P (ArchBody_cmWithin V R n ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 kind px limit)
+
+theorem mediaBoundary : MediaBoundary :=
+  fun (V R : Type1) (n : MediaWord -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kind px limit : V) (P : R -> Prop)
+    (h : P (ArchBody_cmWithin V R n ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 kind px limit)) => h

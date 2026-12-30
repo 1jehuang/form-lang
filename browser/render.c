@@ -5,13 +5,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { NODE_CAP = 16384 };
+
 static struct {
     Doc doc;
-    Node nodes[16384];
+    Node nodes[NODE_CAP];
+    Word sheets[NODE_CAP];
     Draw draws[65536];
     Word pool[2 * INPUT_CAP], rules[INPUT_CAP / 8];
     Word work[32768], state[32768];
-    char css[INPUT_CAP + 1];
+    char css[INPUT_CAP];
     unsigned char bytes[ASSET_CAP + 1];
     Fonts *fonts;
     bool web;
@@ -52,7 +55,8 @@ static bool assets(Doc *d) {
             q.kind = IMAGE;
             url = STR(brAttr(W(n), W("src")));
         } else if (brEq(n->name, W("link")) &&
-                   brSame(brAttr(W(n), W("rel")), W("stylesheet"))) {
+                   brSame(brAttr(W(n), W("rel")), W("stylesheet")) &&
+                   brSheetMatches(W(d), W(n), 1)) {
             q.kind = STYLESHEET;
             url = STR(brAttr(W(n), W("href")));
         }
@@ -66,10 +70,10 @@ static bool assets(Doc *d) {
         if (q.kind == IMAGE) {
             n->image = W(decode_image(page.bytes, len, &budget));
         } else if (len + 1 <= INPUT_CAP - used) {
+            page.sheets[i] = W(page.css + used);
             memcpy(page.css + used, page.bytes, len);
             used += len;
-            page.css[used++] = '\n';
-            d->sheet = W(page.css);
+            page.css[used++] = 0;
         }
     }
     return true;
@@ -260,7 +264,7 @@ int renderer(void) {
     *d = (Doc){.nodes = W(page.nodes), .cap = sizeof page.nodes / sizeof(Node),
                .pool = W(page.pool), .limit = sizeof page.pool,
                .draws = W(page.draws), .capacity = sizeof page.draws / sizeof(Draw),
-               .rules = W(page.rules), .maxRules = sizeof page.rules,
+               .rules = W(page.rules), .maxRules = sizeof page.rules, .sheet = W(page.sheets),
                .work = W(page.work), .state = W(page.state)};
     page.fonts = open_fonts(d);
     if (!page.fonts) { fail("Install the Liberation Sans and Mono fonts"); return 1; }

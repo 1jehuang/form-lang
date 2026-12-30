@@ -490,53 +490,8 @@ done:
 return 0
 end
 
-# A single min/max width or height query in px. Other at-rules and nested
-# media are skipped, never treated as selectors in the outer sheet.
-string csMediaName "@media"
-string csMediaTypes "min-width max-width min-height max-height"
-proc csMedia doc p stop
-local open close colon names same q which value extent unit
-open = call csStop p stop 40
-if open >= stop goto no
-p = call csTrim p open
-names = addr csMediaName
-same = call brSame p names
-if same == 0 goto no
-p = open + 1
-close = call csStop p stop 41
-if close >= stop goto no
-q = close + 1
-q = call csTrim q stop
-value = load8 q
-if value != 0 goto no
-colon = call csStop p close 58
-if colon >= close goto no
-p = call csTrim p colon
-names = addr csMediaTypes
-which = call csWord p names
-if which == 0 goto no
-p = colon + 1
-p = call csTrim p close
-value = call csLength p 1
-unit = value >> 24
-if unit != 1 goto no
-value = value & 0xffffff
-extent = load64 doc Doc_width
-if which <= 2 goto test
-extent = load64 doc Doc_height
-which = which - 2
-test:
-extent = extent * 100
-if which == 2 goto max
-if extent < value goto no
-return 1
-max:
-if extent > value goto no
-return 1
-no:
-return 0
-end
-
+# Unsupported at-rules and nested media are skipped, never treated as
+# selectors in the outer sheet.
 proc csRules doc p stop
 local outer resume open body close next c ok decl error
 outer = 0
@@ -605,20 +560,30 @@ return 0
 end
 
 string csStyleName "style"
+# The host supplies one zero-initialized sheet slot per node (Doc_cap).
+# Keep style and link in document order and tokenize each source separately.
 proc csCollect doc node stop
-local style name isStyle child source error hidden
-source = load64 doc Doc_sheet
-call csSource doc source 0 0
+local style name isStyle child source error hidden slot match
+slot = load64 doc Doc_sheet
 style = addr csStyleName
 scan:
 error = load64 doc Doc_error
 if error != 0 goto done
 if node >= stop goto done
+source = load64 slot
+if source != 0 goto check
 name = load64 node Node_name
 isStyle = call brEq name style
 if isStyle == 0 goto next
+check:
 hidden = load64 node Node_hidden
 if hidden == 2 goto next
+match = call brSheetMatches doc node 0
+if match == 0 goto next
+if source == 0 goto embedded
+call csSource doc source 0 0
+goto next
+embedded:
 child = load64 node Node_first
 children:
 if child == 0 goto next
@@ -630,6 +595,7 @@ child = load64 child Node_next
 goto children
 next:
 node = node + Node_size
+slot = slot + 8
 goto scan
 done:
 return 0
@@ -971,6 +937,8 @@ if error != 0 goto failed
 store64 doc 0 Doc_ruleCount
 book = load64 doc Doc_rules
 if book == 0 goto bad
+slot = load64 doc Doc_sheet
+if slot == 0 goto bad
 cap = load64 doc Doc_maxRules
 size = CsBook_size + Node_size
 if size > cap goto bad

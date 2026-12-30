@@ -288,6 +288,62 @@ class BrowserTest(unittest.TestCase):
                 self.assertEqual(node['ink'] == 0x2468ac, tall)
                 self.assertEqual(node['fill'] == 0xaceace, short)
 
+    def test_screen_styles_ignore_dark_print_and_disabled_sheets(self):
+        (self.site / 'dark.css').write_text('html, body {background:#222}')
+        (self.site / 'day.css').write_text('body {background:white; color:black}')
+        # Non-screen styles must not consume the bounded requests ahead of
+        # the usable sheet. A dark-only sheet must not recolor the canvas.
+        self.start.write_text('<html><head>' +
+            '<link rel=stylesheet media=print href="dark.css">' * 24 + '''
+            <link rel=stylesheet media="only screen and (prefers-color-scheme: light)" href="day.css">
+            <link rel=stylesheet media="(PREFERS-COLOR-SCHEME: dark)" href="dark.css">
+            <link rel=stylesheet disabled href="dark.css">
+            <style media="print, (prefers-color-scheme:dark)">body {background:#333}</style>
+            <style type="text/plain">body {color:white}</style>
+            </head><body><h1>Read this</h1></body></html>''')
+        page, image = self.frame()
+        self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
+        heading = next(n for n in page['nodes'] if n['tag'] == 'h1')
+        self.assertEqual(heading['ink'], 0)
+        x, y, w, h = heading['box']
+        colors = image.crop((x, y, x + w, y + h)).getcolors(w * h)
+        self.assertIn((0, 0, 0), [rgb for _, rgb in colors])
+
+    def test_link_and_style_order_and_media_survive_resize(self):
+        (self.site / 'base.css').write_text('p {color:#012345; background:#abc} /* unfinished')
+        (self.site / 'small.css').write_text('p {color:#123456; background:#def}')
+        self.start.write_text('''<style>p {color:red}</style>
+            <link rel=stylesheet href="base.css">
+            <style media="screen">p {background:#cde}</style>
+            <link rel=stylesheet media="print, SCREEN and (max-width: 400px)" href="small.css">
+            <style media="(min-width: 400px) and (min-height: 220px)">
+              @media (prefers-color-scheme: light) { p {background:#456} }
+            </style><p>Sample</p>''')
+        for steps, ink, fill in [([], 0x012345, 0x445566),
+                                 (['resize:399x220'], 0x123456, 0xddeeff),
+                                 (['resize:400x220'], 0x123456, 0x445566),
+                                 (['resize:320x220', 'resize:480x219'], 0x012345, 0xccddee)]:
+            with self.subTest(steps=steps):
+                page = self.browse(*steps)
+                p = next(n for n in page['nodes'] if n['tag'] == 'p')
+                self.assertEqual((p['ink'], p['fill']), (ink, fill))
+
+    def test_media_conditions_reject_partial_matches(self):
+        bad = ['print', 'only', 'screen and', 'screen junk', '(max-width: 639.99px)',
+               '(min-width:640.01px)', 'screen and (orientation: landscape)',
+               '(prefers-color-scheme: light) trailing', '(prefers-color-scheme:lightx)',
+               '(min-width:20px) and (prefers-color-scheme:dark)', 'not screen']
+        wrong = ''.join('@media ' + q + '{p {color:red}}' for q in bad)
+        self.start.write_text('''<style>
+            @media print, only screen and (min-width:640px) and (max-height:640px) {
+              p {color:#112233}
+            }
+            @media(prefers-color-scheme:light) {p {background:#abcdef}}
+            @supports (color:red) {p {color:red}}
+            ''' + wrong + '</style><p>Sample</p>')
+        p = next(n for n in self.browse()['nodes'] if n['tag'] == 'p')
+        self.assertEqual((p['ink'], p['fill']), (0x112233, 0xabcdef))
+
     def test_light_dark_chooses_valid_light_arm_and_keeps_fallbacks(self):
         self.start.write_text('''<html><head><style>
             html {background:light-dark(#eee,#222)}

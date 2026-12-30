@@ -222,6 +222,21 @@ end
         percent.write_text(body.replace('if d < 6 goto letter', 'if d < 5 goto letter'))
         self.assemble(modules, candidate(modules), 'queryHexDigit failed type checking')
 
+    def test_independent_media_boundary_contract(self):
+        # Use the actual rendering closure. Even fresh byte pins and flows
+        # cannot make the minimum exclusive at the exact viewport width.
+        names = (build.HERE / 'profile.pin').read_text().split()[1:]
+        for path in build.HERE.glob('*.form'):
+            if path.stem != 'Profile':
+                self.source(path.stem, path.read_text().replace('system implements Profile',
+                                                               'system implements Model'))
+        modules = [self.work / (name + '.form') for name in names]
+        media = self.work / 'Media.form'
+        source = media.read_text()
+        self.assertIn('if scaled < limit goto no', source)
+        media.write_text(source.replace('if scaled < limit goto no', 'if scaled <= limit goto no'))
+        self.assemble(modules, candidate(modules), 'mediaBoundary failed type checking')
+
 
 if __name__ == "__main__":
     unittest.main()
