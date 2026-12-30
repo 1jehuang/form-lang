@@ -42,7 +42,9 @@ def checked_rows(work, name, edit):
         check.returncode != 1
         or f"{name.lower()}Correct failed type checking".encode() not in check.stderr
     ):
-        raise ValueError(f"Form did not reject a changed {name} for the expected reason")
+        raise ValueError(
+            f"Form did not reject a changed {name} for the expected reason"
+        )
     return rows
 
 
@@ -62,24 +64,34 @@ def subtractions(rows, count, word):
 
 def grant(work, prefix="static inline", word="ulong"):
     rows = checked_rows(
-        work, "Grant", ("granted = remaining - excess", "granted = remaining - allowance")
+        work,
+        "Grant",
+        ("granted = remaining - excess", "granted = remaining - allowance"),
     )
-    return (f"{prefix} {word} grant({word} r0, {word} r1) {{\n"
-            + subtractions(rows, 2, word) + "\n  return r3;\n}")
+    return (
+        f"{prefix} {word} grant({word} r0, {word} r1) {{\n"
+        + subtractions(rows, 2, word)
+        + "\n  return r3;\n}"
+    )
 
 
 def resident_inputs(work):
     table, identity = checked_fip(work)
     # Values are in 0..256 and no subtraction can increase them.
     body = grant(work, "FN", "uint")
-    rows = checked_rows(work, "Debit", ("credit = fuel - taken", "credit = fuel - left"))
+    rows = checked_rows(
+        work, "Debit", ("credit = fuel - taken", "credit = fuel - left")
+    )
     body += "\nFN Debit debit(uint r0, uint r1, uint r2) {\n"
     body += subtractions(rows, 3, "uint") + "\n  Debit d = {r3, r4}; return d;\n}"
     image = b"".join(
         (FIP / f"{f}.form").read_bytes() for f in ("AppCase", "AppReply", "FpRun")
     )
-    identity.update(grant_sha256=digest(work / "grant.bin"), debit_sha256=digest(rows),
-                    image_sha256=sha256(image).hexdigest())
+    identity.update(
+        grant_sha256=digest(work / "grant.bin"),
+        debit_sha256=digest(rows),
+        image_sha256=sha256(image).hexdigest(),
+    )
     return body, table.tobytes(), image, identity
 
 

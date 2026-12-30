@@ -68,7 +68,8 @@ def sample(name, n, source=None):
             from build import FIP
 
             source = b"".join(
-                (FIP / f"{f}.form").read_bytes() for f in ("AppCase", "AppReply", "FpRun")
+                (FIP / f"{f}.form").read_bytes()
+                for f in ("AppCase", "AppReply", "FpRun")
             )
         page = np.resize(np.frombuffer(source, np.uint8), page.shape)
     elif name == "sparse":
