@@ -2,11 +2,11 @@
 
 Can a GPU service many independent, bounded Form actors more cheaply in time or space than a warm CPU runtime? This experiment measures the **same byte transitions** on both. It does not boot an OS on a GPU, accept guest code, or establish a hostile-tenant boundary.
 
-## Resident results: the CPU control matters
+## Resident results: CPU for small wakes, GPU for some large resumes
 
-With 65,536 actors and 16 messages each, the Arc B390 processed **52.3 million messages/s** in a single launch per batch. That beat the CPU version of the same ticket scheduler (23.6 million/s), but lost to an AVX2 implementation (179.2 million/s). These are verified, packed, 256-command messages with replies, not general-purpose sandboxes. The GPU did better on some suspend-to-reply workloads. The storage benefit came from the representation on **either** engine, not from the hardware.
+With 65,536 actors and 16 messages each, the tuned Arc B390 processed **137.0 million messages/s** against **247.3 million/s** for AVX2 on the Core Ultra X9 388H. These are verified, packed, 256-command messages with replies, not general-purpose sandboxes. The Arc won all six 1% wake comparisons against a fixed 16-thread CPU team but only the counter case once smaller teams were allowed. For a full mixed batch it delivered **19.16 vs 8.42 million completions/s** from checkpoint to materialized reply. Both engines used the same compact representation.
 
-See [resident scheduling and results](RESIDENT.md) for end-to-end timings, selective wake, LZ4 and Zstandard controls, [paired raw reports](resident-arc.jsonl) for every sample and [rental comparison](HOSTED.md) for break-even prices. No NVIDIA execution or cloud cost win is claimed. The earlier pilot below used different controls and a simpler storage format.
+See [resident scheduling and results](RESIDENT.md) for held-out timings, selective wake, LZ4 and Zstandard controls, [tuned](resident-tuned-arc.jsonl) and [original](resident-arc.jsonl) paired reports for every sample, and [rental comparison](HOSTED.md) for break-even prices. No NVIDIA execution or cloud cost win is claimed. The earlier pilot below used different controls and a simpler storage format.
 
 ## First pilot: keep the work on device or use the CPU
 

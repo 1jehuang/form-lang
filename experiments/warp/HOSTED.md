@@ -31,6 +31,8 @@ uv run --python 3.12 --with cuda-bindings==13.5.1 --with nvidia-cuda-nvrtc-cu12=
 
 The last command builds the checked inputs and uses NVIDIA NVRTC to generate actual sm_89, sm_90 and sm_120 binaries locally. Compilation is not execution. CUDA kernels are ordinary bounded launches, not the driver's persistence mode. They do not assume a grid-wide barrier, concurrent residency of every block, device-side launches or a CPU-mapped doorbell. On a real GPU the driver path records device name, memory, SM, driver, number of multiprocessors and the kernel execution timeout attribute. A Function has its own timeout, independent of the GPU watchdog. No permanent kernel, uninterrupted allocation, live inventory or cold start is promised by the API.
 
+The resident follow-up (`1104da316`) also compiled offline for all three architectures. It includes `thaw_run` and `mailbox_grid` alongside the ticket kernels. `mailbox_grid` uses 5,120 bytes of shared memory per block and one barrier. The 1% CPU controls include smaller warmed OpenMP teams. A `t1_` result still pays for the **whole** allocated CPU worker. No assumed discount or unmeasured parallel replication of small requests enters the cost calculation.
+
 ## Only after authorizing paid work
 
 ```sh
