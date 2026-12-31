@@ -173,9 +173,11 @@ class Appliance:
             transfers.append(event)
         return host
 
-    def place(self, ram, noise, slot, args, raw, uploads):
+    def place(self, ram, noise, slot, args, raw, uploads, *, stream_length=None):
         q = self.q
-        page = image.archive_header(self.app.size, args, len(raw))
+        length = len(raw) if stream_length is None else stream_length
+        check(len(raw) in (0, length), "partial initial stream")
+        page = image.archive_header(self.app.size, args, length, stream=stream_length is not None)
         start = image.MODULE + len(page) + self.app.size
         base = slot * image.RAM
         check(
@@ -186,7 +188,7 @@ class Appliance:
         cl.enqueue_copy(q, ram, self.kernel, dst_offset=base, byte_count=image.MODULE)
         # Only input boundaries cross the bus. No job or ELF bytes are
         # uploaded to the compiler. The guest writes its input arena itself.
-        header = image.multiboot(start - image.MODULE + len(raw))
+        header = image.multiboot(start - image.MODULE + length)
 
         def send(target, offset, data):
             # Retain the events (and their host data) until the terminal fence.

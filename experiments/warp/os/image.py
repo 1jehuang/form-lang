@@ -127,9 +127,14 @@ def load_kernel(elf):
     return boot, rw
 
 
-def archive_header(app_length, args, length):
+def archive_header(app_length, args, length, *, stream=False):
     # Pack.form v1, one immutable /init, no environment, live devices or files.
-    require(0 <= length <= 1024 * 1036 and len(args) <= 7, "guest input limit")
+    # Only the resident relay reserves several separately bounded requests.
+    limit = 1024 * 1036
+    if stream:
+        require(args == ["relay"] and app_length > 0, "unexpected stream guest")
+        limit = (2 << 20) - 4096 - app_length
+    require(0 <= length <= limit and len(args) <= 7, "guest input limit")
     argv = ["/init", *args]
     head = bytearray(4096)
     table = 64 + len(argv) * 8

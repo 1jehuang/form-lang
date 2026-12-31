@@ -143,6 +143,13 @@ class ApplianceImage(unittest.TestCase):
         for bad in (-1, n + 1):
             with self.assertRaisesRegex(ValueError, "input limit"):
                 image.archive_header(len(app), ["relay"], bad)
+        maximum = (2 << 20) - 4096 - len(app)
+        stream = image.archive_header(len(app), ["relay"], maximum, stream=True)
+        self.assertEqual(struct.unpack_from("<Q", stream, 8)[0], 2 << 20)
+        self.assertEqual(stream[16:], header[16:])
+        for args, size in [(["upper"], 1), (["relay"], -1), (["relay"], maximum + 1)]:
+            with self.assertRaises(ValueError):
+                image.archive_header(len(app), args, size, stream=True)
 
     def test_cpu_os(self):
         # Exercise the same ELF through the unchanged VM supervisor, never
