@@ -340,19 +340,30 @@ python3 -B scripts/xps/arch_console.py --run
 
 * [Live Niri](docs/NIRI-DESKTOP.md) runs Waybar and Foot. Try `nano note`,
   `form --check /double.form` or `lynx` for local HTML. **Alt+Enter** opens
-  another terminal and **Alt+B** opens graphical help. With a dedicated
-  `--volume`, type `save` to checkpoint files and Git history under
-  `/persist`. The default session is temporary.
+  another terminal, **Alt+J** opens Jcode and **Alt+B** opens help.
+  The default session is temporary.
+  With a [private `--volume`](docs/NIRI-DESKTOP.md#optional-private-workspace),
+  type `save` to checkpoint files and Git history under `/persist`.
+  The host can use OpenGL to display the guest's software-rendered frames.
+  [Playback and page import](docs/NIRI-DESKTOP.md#optional-page-import-and-audio)
+  require explicit grants. `--audio` enables playback only. `--https` lets
+  **Ctrl+Alt+H** import one page through a separate guest, not a general
+  network connection. It cannot be combined with `--volume`.
 * [EFI Arch console](docs/XPS-ARCH.md) starts from firmware. Click **Start
-  guest**, wait for the warning, then press **R** and **Enter**. Type `niri-desk`
-  for Niri and Foot (**Alt+Enter** opens a terminal, **F12** returns to text),
-  `desk` for a single terminal or `form --check /demo.form` for Form. All
-  files here are temporary, including Git commits. **Esc** cancels at the
-  firmware prompt.
+  guest** and wait for the warning. **T** runs a preflight and returns to
+  firmware after a keypress. Restart the guest for a fresh prompt. To boot,
+  press **R** then **Enter**. **Esc** cancels. Try `niri-desk` for Niri and
+  Foot (**F12** returns to text), `desk` for a single terminal or
+  `form --check /demo.form` for Form. Even Git commits here are temporary.
 
 These windows open test shells. A [separate KVM test](docs/FORM-LOGIN.md)
 runs an interactive PAM session at the guest's existing UID and GID.
 Stock Arch `login` still fails when it tries to clear supplementary groups.
+
+For a separate [file-backed Btrfs project](docs/XPS-STORAGE.md), run
+`python3 -B scripts/xps/btrfs_session.py --new "$HOME/form-notes"` with a
+new directory. At `form>` only `exit` publishes a generation, not `sync`.
+Omit `--new` to reopen it. This is not a Niri volume or the installed root.
 
 [Form Workbench](docs/XPS-WORKBENCH.md) builds a returning x64 UEFI
 application without installing it. It exercises firmware processors,
