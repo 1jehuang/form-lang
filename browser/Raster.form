@@ -201,6 +201,41 @@ done:
 return 0
 end
 
+# In ASCII fixed-pitch text, measure a cell by subtracting consecutive
+# rounded edges. The source offset, not the start of this invocation,
+# sets the phase. Thus a cut, a word and the full run agree. Do not
+# assign a fixed-pitch width to a potentially variable fallback glyph.
+proc brCellStep pitch index
+local left right
+left = index * pitch
+left = left + 50
+right = left + pitch
+left = left / 100
+right = right / 100
+right = right - left
+return right
+end
+
+proc brAdjusted node after bytes hinted
+local pitch base index value
+if bytes != 1 goto native
+pitch = load64 node Node_pitch
+if pitch == 0 goto native
+base = load64 node Node_text
+if base == 0 goto native
+index = after - base
+index = index - 1
+# Synthetic space and tab strings have no offset in the source text.
+# Never dereference this difference, and bound the multiply by the pool.
+if index <= 16777216 goto step
+index = 0
+step:
+value = call brCellStep pitch index
+return value
+native:
+return hinted
+end
+
 # A single shared metrics loop for line breaking, painting and hit boxes.
 # A null draw requests measurement. Scalar advances are additive.
 proc brText d node p len draw ink
@@ -228,6 +263,7 @@ c = val & 0xffffffff
 glyph = call brGlyph d face font c
 if glyph == 0 goto failed
 delta = load64 glyph Glyph_advance
+delta = call brAdjusted node p n delta
 if draw == 0 goto advance
 w = load64 d Doc_width
 h = x + cursor
@@ -486,29 +522,109 @@ def packedCoverage (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : B
 theorem coverageBlend : Conforms ArchSig_brBlend packedCoverage ArchBody_brBlend :=
   renderRefl ArchSig_brBlend packedCoverage
 
-# A measured and a visible painted scalar both advance by glyph advance
+def edgeDifference (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pitch index : V) : R :=
+  let floor := fun (x : V) => quot x (n 0x64);
+  let left := plus (mul index pitch) (n 0x32);
+  floor left (fun (a : V) => floor (plus left pitch) (fun (b : V) => ret (sat b a)))
+
+# law cellEdges : Conforms ArchSig_brCellStep edgeDifference ArchBody_brCellStep
+theorem cellEdges : Conforms ArchSig_brCellStep edgeDifference ArchBody_brCellStep :=
+  renderRefl ArchSig_brCellStep edgeDifference
+
+# Interpret the reflected advance itself. Only addition, subtraction,
+# multiplication and the quotient continuation occur in this procedure.
+def actualCell (V : Type1) (n : RenderWord -> V) (plus sub mul div : V -> V -> V)
+    (pitch i : V) : V :=
+  let branch := fun (a b yes no : V) => no;
+  let quotient := fun (a b : V) (k : V -> V) => k (div a b);
+  let write := fun (p offset value result : V) => result;
+  ArchBody_brCellStep V V n (fun (x : V) => x) branch branch
+    plus sub sub mul plus plus plus plus plus
+    quotient quotient quotient quotient quotient quotient write write write write pitch i
+
+def CellEq (V : Type1) (a b : V) : Prop := forall (P : V -> Prop), P a -> P b
+def CellSpan (V : Type1) (next : V -> V) (start stop : V) : Prop :=
+  forall (P : V -> Prop), P start -> (forall (i : V), P i -> P (next i)) -> P stop
+
+# No drift for any contiguous run of cells, not only a fixed sample.
+# Assume the nonwrapping arithmetic progression of the biased numerator,
+# cancellation on nondecreasing edges, and a pen advanced once per cell.
+def GridContract : Prop :=
+  forall (V : Type1) (n : RenderWord -> V) (plus sub mul div : V -> V -> V)
+      (pitch start : V) (next pen : V -> V),
+    let raw := fun (i : V) => plus (mul i pitch) (n 0x32);
+    let edge := fun (i : V) => div (raw i) (n 0x64);
+    let step := actualCell V n plus sub mul div pitch;
+    (forall (i : V), CellEq V (raw (next i)) (plus (raw i) pitch)) ->
+    (forall (i : V), CellEq V (edge (next i))
+      (plus (edge i) (sub (edge (next i)) (edge i)))) ->
+    CellEq V (edge start) (pen start) ->
+    (forall (i : V), CellEq V (plus (pen i) (step i)) (pen (next i))) ->
+    forall (stop : V), CellSpan V next start stop -> CellEq V (edge stop) (pen stop)
+
+# law gridSum : GridContract
+theorem gridSum : GridContract :=
+  fun (V : Type1) (n : RenderWord -> V) (plus sub mul div : V -> V -> V)
+      (pitch start : V) (next pen : V -> V) =>
+    let raw := fun (i : V) => plus (mul i pitch) (n 0x32);
+    let edge := fun (i : V) => div (raw i) (n 0x64);
+    let step := actualCell V n plus sub mul div pitch;
+    fun (shift : forall (i : V), CellEq V (raw (next i)) (plus (raw i) pitch))
+        (cancel : forall (i : V), CellEq V (edge (next i))
+          (plus (edge i) (sub (edge (next i)) (edge i))))
+        (base : CellEq V (edge start) (pen start))
+        (move : forall (i : V), CellEq V (plus (pen i) (step i)) (pen (next i)))
+        (stop : V) (span : CellSpan V next start stop) =>
+      span (fun (i : V) => CellEq V (edge i) (pen i)) base
+        (fun (i : V) (ih : CellEq V (edge i) (pen i)) (P : V -> Prop) (h : P (edge (next i))) =>
+          move i P (ih (fun (x : V) => P (plus x (step i)))
+            (shift i (fun (r : V) => P (plus (edge i) (sub (div r (n 0x64)) (edge i))))
+              (cancel i P h))))
+
+def sourceAdvance (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (cell : Read V R) (node after bytes hinted : V) : R :=
+  let native := ret hinted;
+  let zero := n 0x0;
+  eq bytes (n 0x1) (read64 node (n 0x1f8) (fun (pitch : V) =>
+    eq pitch zero native (read64 node (n 0x30) (fun (base : V) =>
+      let index := sat (sat after base) (n 0x1);
+      eq base zero native (lt (n 0x1000000) index (cell pitch zero ret) (cell pitch index ret)))))) native
+
+# law cellChoice : Conforms ArchSig_brAdjusted sourceAdvance ArchBody_brAdjusted
+theorem cellChoice : Conforms ArchSig_brAdjusted sourceAdvance ArchBody_brAdjusted :=
+  renderRefl ArchSig_brAdjusted sourceAdvance
+
+# A measured and a visible painted scalar both advance by the same metric
 # plus letter spacing. A missing glyph records failure. A clipped origin
 # stops painting, not measurement. Decoding and glyph metrics are inputs.
 def textStep (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
-    (decode : Read V R) (lookup : V -> V -> V -> V -> (V -> R) -> R)
+    (decode : Read V R) (lookup adjust : V -> V -> V -> V -> (V -> R) -> R)
     (blit : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (again : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
-    (doc p draw ink stop font face space cursor x y : V) : R :=
+    (again : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (doc node p draw ink stop font face space cursor x y : V) : R :=
   let done := ret cursor;
   let missing := write64 doc (n 0x40) (n 0x5) done;
   let origin := plus x cursor;
   lt p stop (decode p stop (fun (packed : V) =>
     let next := plus p (shr packed (n 0x20));
     lookup doc face font (band packed (n 0xffffffff)) (fun (glyph : V) =>
-      eq glyph (n 0x0) missing (read64 glyph (n 0x28) (fun (advance : V) =>
+      eq glyph (n 0x0) missing (read64 glyph (n 0x28) (fun (hinted : V) =>
+        adjust node next (shr packed (n 0x20)) hinted (fun (advance : V) =>
         let pen := plus (plus cursor advance) space;
-        let resume := again doc next draw ink stop font face space pen x y;
+        let resume := again doc node next draw ink stop font face space pen x y;
         let paint := blit doc origin y glyph ink (fun (unused : V) => resume);
         eq draw (n 0x0) resume
-          (read64 doc (n 0x48) (fun (width : V) => lt origin width paint done))))))) done
+          (read64 doc (n 0x48) (fun (width : V) => lt origin width paint done)))))))) done
 
 # law glyphAdvance : Conforms ArchSig_brText_loop textStep ArchBody_brText_loop
 theorem glyphAdvance : Conforms ArchSig_brText_loop textStep ArchBody_brText_loop :=

@@ -48,7 +48,14 @@ Fonts *open_fonts(Doc *doc) {
     if (!f->face[0]) { close_fonts(f); return NULL; }
     if (!load_font(f, 8, "/usr/share/fonts/TTF/DejaVuSans.ttf"))
         load_font(f, 8, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf");
-    f->requests = (Atlas){ W(f->slots), W(f->keys), W(f->glyphs), 0 };
+    f->requests = (Atlas){ .slots = W(f->slots), .keys = W(f->keys), .glyphs = W(f->glyphs) };
+    FT_Face mono = f->face[4];
+    if (mono && FT_IS_FIXED_WIDTH(mono) && mono->units_per_EM &&
+        !FT_Load_Char(mono, '0', FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING)) {
+        FT_Pos advance = mono->glyph->metrics.horiAdvance;
+        if (advance > 0 && advance <= 2 * mono->units_per_EM)
+            f->requests.mono = (advance * 1000 + mono->units_per_EM / 2) / mono->units_per_EM;
+    }
     doc->fonts = W(&f->requests);
     return f;
 }

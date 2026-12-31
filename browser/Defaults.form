@@ -43,6 +43,9 @@ store64 node 0 Node_maxCh
 store64 node 100 Node_shrink
 store64 node 0 Node_overflow
 store64 node 0 Node_fit
+store64 node 0 Node_pitch
+store64 node 0 Node_tighten
+store64 node 1600 Node_font100
 store64 node 1 Node_display
 store64 node 0x1000000 Node_fill
 store64 node 0x1000001 Node_edge
@@ -58,6 +61,12 @@ v = load64 parent Node_ink
 store64 node v Node_ink
 v = load64 parent Node_font
 store64 node v Node_font
+v = load64 parent Node_font100
+store64 node v Node_font100
+v = load64 parent Node_tighten
+store64 node v Node_tighten
+v = load64 parent Node_pitch
+store64 node v Node_pitch
 v = load64 parent Node_face
 store64 node v Node_face
 v = load64 parent Node_space
@@ -595,14 +604,117 @@ done:
 return value
 end
 
+# Preserve hundredths for fixed-pitch text. Untagged sizes are inherited
+# unless a UA rule (headings, small, big) changed the rounded mask size.
+proc csFineSize doc node raw pixels
+local unit scale divisor t v
+unit = raw >> 24
+v = raw & 0xffffff
+if unit == 0 goto inherited
+if unit == 1 goto bound
+if unit == 3 goto root
+scale = load64 node Node_font100
+divisor = 100
+if unit == 2 goto convert
+if unit != 4 goto integer
+divisor = 10000
+goto convert
+root:
+t = load64 doc Doc_rules
+scale = load64 t CsBook_rootFont
+v = v * scale
+goto bound
+convert:
+v = v * scale
+t = divisor >> 1
+v = v + t
+v = v / divisor
+goto bound
+inherited:
+t = load64 node Node_parent
+t = load64 t Node_font
+if t != pixels goto integer
+v = load64 node Node_font100
+goto bound
+integer:
+v = pixels * 100
+bound:
+if v < 800 goto low
+if v > 9600 goto high
+return v
+low:
+return 800
+high:
+return 9600
+end
+
+# A fractional or tracked monospaced run uses the installed face's
+# unhinted zero advance, rounded once per cumulative edge in Raster.
+# Integer grid requests retain the platform hinted advance as before.
+proc csPitch doc node raw font
+local fine value t unit tight cell
+fine = call csFineSize doc node raw font
+store64 node fine Node_font100
+store64 node 0 Node_pitch
+value = load64 node Node_space
+if value < 0x100000000 goto face
+store64 node 0 Node_space
+unit = value >> 24
+tight = value & 0xffffff
+if unit != 0x102 goto save
+tight = tight * fine
+tight = tight + 50
+tight = tight / 100
+save:
+store64 node tight Node_tighten
+face:
+t = load64 node Node_face
+t = t & 4
+if t == 0 goto done
+tight = load64 node Node_tighten
+if tight != 0 goto metric
+t = fine % 100
+if t == 0 goto done
+metric:
+t = load64 doc Doc_fonts
+if t == 0 goto done
+t = load64 t Atlas_mono
+if t == 0 goto done
+cell = fine * t
+cell = cell + 500
+cell = cell / 1000
+cell = cell - tight
+if cell >= 100 goto apply
+cell = 100
+apply:
+store64 node cell Node_pitch
+done:
+return 0
+end
+
+# Same round-to-nearest rule for the full character measure. An integer
+# grid falls through to lyCh for the hinted advance on each layout pass.
+proc csFineCh units pitch
+local width
+width = units * pitch
+width = width + 5000
+width = width / 10000
+if width <= 8192 goto done
+width = 8192
+done:
+return width
+end
+
 string csHtmlTag "html"
 proc csFinish doc node
-local font name html same book key value ink unit
+local font name html same book key value ink unit raw
+raw = load64 node Node_font
 font = call csDimension doc node Node_font 96
 if font >= 8 goto root
 font = 8
 store64 node font Node_font
 root:
+call csPitch doc node raw font
 name = load64 node Node_name
 html = addr csHtmlTag
 same = call brEq name html
@@ -638,6 +750,12 @@ value = load64 node Node_maxW
 unit = value >> 24
 if unit != 10 goto maximum
 value = value & 0xffffff
+unit = load64 node Node_pitch
+if unit == 0 goto hinted
+value = call csFineCh value unit
+store64 node value Node_maxW
+goto radius
+hinted:
 store64 node value Node_maxCh
 store64 node 0 Node_maxW
 goto radius
@@ -666,7 +784,11 @@ proc csAssign node key value intrinsic
 local parent ptr bits mask keep
 parent = load64 node Node_parent
 if key < CsFace_size goto face
-if value != 0xfffffffd goto display
+if value == 0xfffffffd goto inherit
+if key != Node_space goto display
+store64 node 0 Node_tighten
+goto display
+inherit:
 if key == Node_line goto inheritedLine
 ptr = parent + key
 value = load64 ptr
@@ -727,6 +849,39 @@ goto loop
 done:
 return 0
 end
+
+def cellBound (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (length pitch : V) : R :=
+  let cap := n 0x2000;
+  quot (plus (mul length pitch) (n 0x1388)) (n 0x2710) (fun (w : V) =>
+    lt cap w (ret cap) (ret w))
+
+# law gridMeasure : Conforms ArchSig_csFineCh cellBound ArchBody_csFineCh
+theorem gridMeasure : Conforms ArchSig_csFineCh cellBound ArchBody_csFineCh :=
+  renderRefl ArchSig_csFineCh cellBound
+
+def fixedCell (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (size : V -> V -> V -> V -> (V -> R) -> R)
+    (face : V -> V -> V -> R) (metric : V -> V -> V -> V -> R) (done : R)
+    (doc node fine tighten : V) : R :=
+  let zero := n 0x0;
+  let minimum := n 0x64;
+  let save := fun (width : V) => write64 node (n 0x1f8) width done;
+  read64 doc (n 0x98) (fun (atlas : V) => eq atlas zero done
+    (read64 atlas (n 0x20) (fun (ratio : V) => eq ratio zero done
+      (quot (plus (mul fine ratio) (n 0x1f4)) (n 0x3e8) (fun (w : V) =>
+        let step := sat w tighten;
+        lt step minimum (save minimum) (save step))))))
+
+# law fixedPitch : Conforms ArchSig_csPitch_metric fixedCell ArchBody_csPitch_metric
+theorem fixedPitch : Conforms ArchSig_csPitch_metric fixedCell ArchBody_csPitch_metric :=
+  renderRefl ArchSig_csPitch_metric fixedCell
 
 # CSS content height for the supported definite border-box case is the
 # nonnegative remainder after removing both borders and vertical padding.

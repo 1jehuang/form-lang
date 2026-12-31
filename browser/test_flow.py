@@ -274,6 +274,20 @@ end
                                                                'system implements Model'))
         return [self.work / (name + '.form') for name in names]
 
+    def test_grid_sum_rejects_matching_wrong_edge_bias(self):
+        # The implementation and its local equation still agree. The
+        # span theorem independently fixes the half-pixel threshold.
+        modules = self.render_modules()
+        path = self.work / 'Raster.form'
+        body = path.read_text()
+        for old, new in [('left = left + 50', 'left = left + 49'),
+                         ('let left := plus (mul index pitch) (n 0x32)',
+                          'let left := plus (mul index pitch) (n 0x31)')]:
+            self.assertEqual(body.count(old), 1)
+            body = body.replace(old, new)
+        path.write_text(body)
+        self.assemble(modules, candidate(modules), 'gridSum failed type checking')
+
     def test_gutter_balance_rejects_matching_wrong_model(self):
         # Make *both* the model and all four uses take one third of the
         # spare space. The local correspondence equations now agree, but
@@ -327,6 +341,10 @@ end
             ('Tables', 'freezeColumn', 'if w > share', 'if w >= share'),
             ('Raster', 'fillStep', 'p = p + 4', 'p = p + 8'),
             ('Raster', 'coverageBlend', 'alpha = alpha + k', 'alpha = alpha - k'),
+            ('Defaults', 'fixedPitch', 'cell = cell - tight', 'cell = cell + tight'),
+            ('Defaults', 'gridMeasure', 'width = width + 5000', 'width = width + 500'),
+            ('Raster', 'cellChoice', 'index = index - 1', 'index = index - 2'),
+            ('Raster', 'cellEdges', 'right = right - left', 'right = right + left'),
             ('Raster', 'glyphAdvance', 'cursor = cursor + space', 'cursor = cursor + font'),
             ('Paint', 'paintVisibility', 'if h <= top goto skip', 'if h < top goto skip'),
             ('Actions', 'hitBounds', 'if x >= w goto loop', 'if x > w goto loop'),

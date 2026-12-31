@@ -21,7 +21,7 @@ class OverflowTest(unittest.TestCase):
     def test_no_wrap_scroll_preserves_peer_and_full_text(self):
         text = 'A string of exact UTF-8 text, with café in the middle and a tail.'
         style = '''<style>* {box-sizing:border-box} div {display:flex;gap:10px;width:250px}
-            pre {white-space:nowrap;overflow-x:auto;font:16px monospace;line-height:36px;
+            pre {white-space:nowrap;overflow-x:auto;font:14.4px monospace;line-height:36px;
                  margin:0;padding:0;min-width:180px;background:#fff;color:#111}
             button {width:60px;margin:0;padding:0;background:#abcdef;border:0}
             </style>'''
@@ -84,6 +84,8 @@ class OverflowTest(unittest.TestCase):
                 self.assertEqual(nodes['c']['box'][2:], [width, 70])
                 self.assertEqual(nodes['d']['box'][2:], [width, 26])
                 self.assertEqual(nodes['row']['reach'], 4 * width + 24 - container)
+                moved = self.browse(f'resize:{size}x310', 'pan-right:20,4')
+                self.assertEqual(by_id(moved)['row']['pan'], min(64, nodes['row']['reach']))
 
     def test_clipped_bitmap_sampling_tab_reveal_and_hit(self):
         # Every column has a distinct color, so rescaling a clipped crop or

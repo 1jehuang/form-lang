@@ -108,6 +108,45 @@ class RenderModelTest(unittest.TestCase):
         run, = (d for d in page['draws'] if d['text'] == '000000000000')
         self.assertEqual(boxes['measure'][0], run['box'][2])
 
+    def test_fixed_grid_consecutive_edges(self):
+        # Liberation Mono's design advance is 600 thousandths of an em.
+        # Don't train the oracle on a run measured by the engine itself.
+        text = 'abcdefghijklmnopqrst' * 10
+        for size, tracking, pitch in [('14.4px', 'normal', 864), ('.95rem', 'normal', 912),
+                                      ('2.5rem', '-.02em', 2320), ('90%', '-.4px', 824)]:
+            html = f'''<style>div {{font-family:monospace; font-size:{size};
+                letter-spacing:{tracking};line-height:48px}}</style><div>{text}</div>'''
+            for width in (181, 256, 633, 1933):
+                with self.subTest(size=size, width=width):
+                    page, _ = render(self.root, html, width)
+                    pos = 0
+                    runs = [r for r in page['draws'] if r['kind'] == 2]
+                    self.assertEqual(''.join(r['text'] for r in runs), text)
+                    for i, run in enumerate(runs):
+                        first = (pos * pitch + 50) // 100
+                        pos += len(run['text'])
+                        end = (pos * pitch + 50) // 100
+                        self.assertEqual(run['box'], [0, i * 48, end-first, 48])
+                        self.assertLessEqual(end-first, width)
+                        if pos < len(text):
+                            self.assertGreater(((pos+1)*pitch+50)//100 - first, width)
+                    self.assertEqual(sum(r['box'][2] for r in runs), (len(text)*pitch+50)//100)
+
+    def test_fractional_mono_spaces_and_ch(self):
+        words = 'a b cd efghi jk lmno p q rst u v w x y z'
+        html = f'''<style>body{{margin:0;font-family:monospace;font-size:.9rem}}
+            main {{display:flex;flex-direction:column;align-items:center}}
+            #a {{max-width:60ch}} #b {{font-size:inherit;white-space:nowrap}}
+            </style><body><main><div id=a>{'0'*60}</div><div id=b>{words}</div></main></body>'''
+        page, _ = render(self.root, html, 900)
+        for ident, text in [('a', '0'*60), ('b', words)]:
+            node, = (n for n in page['nodes'] if n['id'] == ident)
+            run, = (r for r in page['draws'] if r['text'] == text)
+            width = (len(text)*864+50)//100
+            self.assertEqual(node['box'][2], width)
+            self.assertEqual(run['box'], node['box'])
+            self.assertEqual(run['box'][0], (900-width)//2)
+
     def test_auto_margins_are_independent(self):
         for left, right, x in [('0', '0', 0), ('0', 'auto', 0),
                                ('auto', '0', 191), ('auto', 'auto', 95)]:
