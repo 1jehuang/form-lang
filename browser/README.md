@@ -336,27 +336,18 @@ block exercises the full Niri desktop, including the native browser's
 Start → Guide → Back pixels,
 the scripted preview, the submitted card and its query disclosure.
 
-The Form compiler accepts at most 192 KiB per architecture. The browser has
-three complete architecture-v2 call graphs:
+The browser uses one `architecture 2` call graph for parsing, cascade,
+layout, rasterization, controls, scripts, forms, URLs and history. `profile.pin`
+requires both the digest of `Profile.form` and a separate contract key covering
+the reviewed laws, static data and plans in **every** module. `build.py` takes
+one private snapshot and uses `--assembly-set --architecture` once. Core has
+one owner. There are no trusted machine calls or substitute peer bodies in
+this graph. Form checks the full inventory before writing assembly. This
+check does not extend to the C platform adapter, assembler or native linker.
 
-* `profile.pin` and `Profile.form` cover HTML, layout, horizontal clipping,
-  rasterization, editing, selection and find.
-* `cascade/profile.pin` and `cascade/Profile.form` cover stylesheets, media,
-  matching and computed styles. Both this pin and the render pin require a
-  contract key for the reviewed laws, static data and plans in every module.
-* `runtime/profile.pin` and `runtime/Profile.form` cover scripts, default
-  actions, menus, forms, addresses and history. All module sources live here in
-  `browser/`. Use `python3 -B browser/build.py` to check all three sets.
-
-`build.py` takes one private source snapshot and stages each pinned sibling
-profile in turn. Each must pass `--assembly-set --architecture`. Only Core
-can occur in more than one set and its assembly must match byte for byte before
-linking it once. The C adapter uses the same document layout in all three.
-No unverified or external Form procedure replaces a cross-component call.
 `flow.py` is an offline **proposal** tool only. It cannot approve a contract.
 Review the source, inventory, effects, flows and laws before changing any pin.
-Compare the proposals with the reviewed profiles, including the render and
-cascade footers, without editing anything:
+Compare the proposal with the reviewed profile without editing anything:
 
 ```sh
 python3 -B -m unittest browser.test_flow.FlowTest.test_reviewed_profiles

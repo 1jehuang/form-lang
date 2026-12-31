@@ -162,42 +162,31 @@ end
         self.assertIn("proc countdown 1 -----/----- countdown\n", profile)
         self.assemble(modules, profile)
 
-    def test_shared_core_is_compared_before_linking(self):
-        first = self.source('first', 'checked assembly')
-        second = self.source('second', 'checked assembly')
-        a = {'Core': first, 'Render': first}
-        b = {'Core': second, 'Runtime': second}
-        self.assertEqual(set(build.combine(a, b)), {'Core', 'Render', 'Runtime'})
-        for wrong in [{'Runtime': second}, dict(b, Render=first)]:
-            with self.assertRaisesRegex(SystemExit, 'shared Core'):
-                build.combine(a, wrong)
-        second.write_bytes(second.read_bytes() + b'!')
-        with self.assertRaisesRegex(SystemExit, 'shared Core'):
-            build.combine(a, b)
+    def test_single_sealed_closure(self):
+        pin = (build.HERE / 'profile.pin').read_text().strip()
+        raw = (build.HERE / 'Profile.form').read_bytes()
+        approved, inventory = pin.split(' ', 1)
+        for name, altered, data in (
+                ('duplicate', pin + ' Core', raw),
+                ('downgrade', approved.rsplit(':', 1)[0] + ' ' + inventory, raw),
+                ('mismatch', pin, raw + b'\n')):
+            contracts = self.work / name
+            contracts.mkdir()
+            (contracts / 'profile.pin').write_text(altered)
+            (contracts / 'Profile.form').write_bytes(data)
+            with self.assertRaisesRegex(SystemExit, 'invalid architecture or pin'):
+                build.component(self.work, contracts, contracts / 'out')
+            self.assertFalse((contracts / 'out').exists())
 
-    def test_private_component_rejects_stale_input(self):
-        contracts = self.work / 'runtime'
-        contracts.mkdir()
-        core = self.source('Core', 'system implements Profile\nproc twice x\nx = x + x\nreturn x\nend\n')
-        peer = self.source('Peer', 'system implements Profile\nproc answer\nlocal x\nx = call twice 21\nreturn x\nend\n')
-        profile = candidate([core, peer]).encode()
-        pin = '2:' + hashlib.sha256(profile).hexdigest() + ' Core Peer\n'
-        (contracts / 'profile.pin').write_text(pin)
-        (contracts / 'Profile.form').write_bytes(profile)
-        self.assertEqual(set(build.component(self.work, contracts, self.work / 'ok')), {'Core', 'Peer'})
-        # A conventional, correctly hashed runtime-style profile cannot
-        # replace the sealed render profile, even when its own flows pass.
-        with self.assertRaisesRegex(SystemExit, 'invalid architecture or pin'):
-            build.component(self.work, contracts, self.work / 'downgrade', require_contract=True)
-        self.assertFalse((self.work / 'downgrade').exists())
-        peer.write_text(peer.read_text().replace('21', '22'))
-        with self.assertRaisesRegex(SystemExit, 'Form rejected'):
-            build.component(self.work, contracts, self.work / 'stale')
-        self.assertFalse(list((self.work / 'stale').iterdir()))
-        (contracts / 'Profile.form').write_bytes(profile + b'\n')
-        with self.assertRaisesRegex(SystemExit, 'invalid architecture or pin'):
-            build.component(self.work, contracts, self.work / 'mismatch')
-        self.assertFalse((self.work / 'mismatch').exists())
+    def test_stale_runtime_peer_aborts_entire_set(self):
+        # A runtime change now blocks admission of Core, layout and CSS too.
+        self.copy_sources()
+        peer = self.work / 'History.form'
+        peer.write_bytes(peer.read_bytes() + b'# stale\n')
+        assembly = self.work / 'assembly'
+        with self.assertRaisesRegex(SystemExit, 'architecture source closure differs'):
+            build.component(self.work, build.HERE, assembly)
+        self.assertFalse(list(assembly.iterdir()))
 
     def test_independent_pixel_contract(self):
         here = pathlib.Path(__file__).resolve().parent
@@ -229,30 +218,31 @@ end
         self.assemble(modules, candidate(modules), 'queryHexDigit failed type checking')
 
     def test_reviewed_profiles(self):
-        for contracts in (build.HERE, build.HERE / 'cascade', build.HERE / 'runtime'):
-            with self.subTest(component=contracts.name):
-                pin, *names = (contracts / 'profile.pin').read_text().split()
-                plan = candidate([build.HERE / (name + '.form') for name in names])
-                if contracts != build.HERE / 'runtime':
-                    key = pin.split(':')[2]
-                    self.assertRegex(key, r'^[0-9a-f]{64}$')
-                    plan += f'contract {key}\n'
-                self.assertEqual((contracts / 'Profile.form').read_text(), plan)
-                self.assertEqual(pin.split(':')[1], hashlib.sha256(plan.encode()).hexdigest())
+        pin, *names = (build.HERE / 'profile.pin').read_text().split()
+        version, digest, key = pin.split(':')
+        self.assertEqual(version, '2')
+        self.assertRegex(key, r'^[0-9a-f]{64}$')
+        self.assertEqual(names.count('Core'), 1)
+        plan = candidate([build.HERE / (name + '.form') for name in names])
+        plan += f'contract {key}\n'
+        self.assertEqual((build.HERE / 'Profile.form').read_text(), plan)
+        self.assertEqual(digest, hashlib.sha256(plan.encode()).hexdigest())
 
-    def test_render_key_rejects_missing_law_after_repin(self):
-        # A new byte digest cannot authorize a smaller mathematical job,
-        # even if the affected module still has other valid laws.
+    def copy_sources(self):
         for path in build.HERE.glob('*.form'):
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text())
-        for owner, theorem in [(build.HERE, 'blockPlacement'), (build.HERE / 'cascade', 'cascadeWinner')]:
-            with self.subTest(theorem=theorem):
-                self.check_reduced_profile(owner, theorem)
 
-    def check_reduced_profile(self, owner, theorem):
-        pin, *names = (owner / 'profile.pin').read_text().split()
-        profile = (owner / 'Profile.form').read_text()
+    def test_render_key_rejects_missing_law_after_repin(self):
+        # A refreshed source digest cannot authorize a smaller mathematical job.
+        self.copy_sources()
+        for theorem in ('blockPlacement', 'cascadeWinner'):
+            with self.subTest(theorem=theorem):
+                self.check_reduced_profile(theorem)
+
+    def check_reduced_profile(self, theorem):
+        pin, *names = (build.HERE / 'profile.pin').read_text().split()
+        profile = (build.HERE / 'Profile.form').read_text()
         law, = (line for line in profile.splitlines(True) if line.startswith(f'law {theorem} '))
         reduced = profile.replace(law, '')
         contracts = self.work / theorem
@@ -263,11 +253,11 @@ end
         (contracts / 'profile.pin').write_text(f"2:{digest}:{key} {' '.join(names)}\n")
         assembly = contracts / 'out'
         with self.assertRaisesRegex(SystemExit, 'architecture contract differs'):
-            build.component(self.work, contracts, assembly, require_contract=True)
+            build.component(self.work, contracts, assembly)
         self.assertFalse(list(assembly.iterdir()))
 
-    def render_modules(self, contracts=build.HERE):
-        names = (contracts / 'profile.pin').read_text().split()[1:]
+    def render_modules(self):
+        names = (build.HERE / 'profile.pin').read_text().split()[1:]
         for path in build.HERE.glob('*.form'):
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text().replace('system implements Profile',
@@ -309,8 +299,11 @@ end
         # digests. Supply *new* flows and pins for each broken implementation.
         # It has to be the named theorem that fails, before any assembly.
         modules = self.render_modules()
-        cascade = self.render_modules(build.HERE / 'cascade')
         mutations = [
+            ('Url', 'submissionOrigin', 'call brOrigin base out', 'call brOrigin base base'),
+            ('Query', 'fragmentExcluded', 'stop = call buPart start 35', 'stop = call buPart start 63'),
+            ('Script', 'noScriptOwner', 'call jsRun doc source 0', 'call jsRun doc source 1'),
+            ('Menus', 'menuWhitespace', 'if c == 12 goto scan', 'if c == 11 goto scan'),
             ('Media', 'mediaBoundary', 'if scaled < limit goto no', 'if scaled <= limit goto no'),
             ('Defaults', 'cascadeWinner', 'if priority < previous', 'if priority <= previous'),
             ('Style', 'siblingFilter', 'csValueMatch doc p tag 61 0', 'csValueMatch doc p tag 94 0'),
@@ -361,7 +354,8 @@ end
                 self.assertEqual(source.count(original), 1)
                 try:
                     path.write_text(source.replace(original, broken))
-                    owner = cascade if path in cascade else modules
+                    # Check the changed module first. Keep every real peer.
+                    owner = [path, *(m for m in modules if m != path)]
                     self.assemble(owner, candidate(owner), f'{law} failed type checking')
                 finally:
                     path.write_text(source)

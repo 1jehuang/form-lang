@@ -45,19 +45,17 @@ def bridge(directory, modules, source=HERE):
     (directory / 'bridge.h').write_text('\n'.join(rows) + '\n')
 
 
-def component(source, contracts, assembly, *, require_contract=False):
+def component(source, contracts, assembly):
     """Admit a whole v2 call closure. Never infer the profile from its sources."""
     pin = (contracts / 'profile.pin').read_text().strip()
     raw = (contracts / 'Profile.form').read_bytes()
     fields = pin.split()
-    expected = '2:' + sha256(raw).hexdigest()
-    if require_contract:
-        # Never let a fresh source pin silently drop the independently
-        # reviewed mathematical contract. Form checks the key against both
-        # the footer and the laws, plans and static data of every module.
-        expected += ':[0-9a-f]{64}'
+    # A new source hash cannot replace the reviewed contract or admit an
+    # unproved foreign call. Form checks the key, footer and ordered closure.
+    expected = '2:' + sha256(raw).hexdigest() + ':[0-9a-f]{64}'
     if (len(fields) < 2 or not re.fullmatch(expected, fields[0]) or
-            fields[1] != 'Core' or len(set(fields[1:])) != len(fields) - 1):
+            fields[1] != 'Core' or len(set(fields[1:])) != len(fields) - 1 or
+            any(line.startswith(b'trust ') for line in raw.splitlines())):
         raise SystemExit(f'browser: invalid architecture or pin in {contracts}')
     (source / 'Profile.form').write_bytes(raw)
     assembly.mkdir()
@@ -69,25 +67,14 @@ def component(source, contracts, assembly, *, require_contract=False):
     return {name: assembly / (name + '.s') for name in fields[1:]}
 
 
-def combine(first, second):
-    if (first.keys() & second.keys() != {'Core'} or
-            first['Core'].read_bytes() != second['Core'].read_bytes()):
-        raise SystemExit('browser: expected only a byte-identical shared Core')
-    return first | second
-
-
 def assemble(directory):
-    # The per-profile limit is 192 KiB. Stage the sources just once so the
-    # two siblings see the same ABI. Only the private profile file changes.
+    # One private snapshot, one checked call graph, one emission per module.
     source = directory / 'form'
     source.mkdir()
     for path in HERE.glob('*.form'):
         if path.name != 'Profile.form':
             shutil.copyfile(path, source / path.name)
-    render = component(source, HERE, directory / 'render', require_contract=True)
-    cascade = component(source, HERE / 'cascade', directory / 'cascade', require_contract=True)
-    runtime = component(source, HERE / 'runtime', directory / 'runtime')
-    objects = combine(combine(render, cascade), runtime)
+    objects = component(source, HERE, directory / 'assembly')
     bridge(directory, objects, source)
     return list(objects.values())
 
