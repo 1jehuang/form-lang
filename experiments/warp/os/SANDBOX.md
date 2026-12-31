@@ -1,5 +1,7 @@
 # Where should the sandbox run?
 
+**Native follow-up:** [live Arc residency vs grouped KVM](stream/README.md) replaces GPU interpretation and amortizes boot on both sides. Preloaded KVM still had higher verified throughput in all 14 configurations. The live GPU path used less process CPU, and a separate preboot-template control won some small cases. The GPU OS numbers below are for the **interpreter**, not this native path.
+
 **Keep tenant execution on the CPU.** With the same inputs, real Form supervisor and FIP, and two fresh independent compilers, KVM took 31–63 ms on the laptop. Restoring a prebooted Form VM on the Arc took 461–1,153 ms, **14.7–18.3× longer** at matched sizes. The GPU compiler itself took only 0.44–1.91 ms in those restores. The dominant cost was interpreting the OS on the GPU.
 
 The useful research direction is a trusted, bounded accelerator behind a CPU sandbox. Keep the CPU verifier and do not give a tenant the render device. There is no measured cost or isolation case for replacing the current service, or even for adding a GPU to ordinary hosted builds on these results alone.

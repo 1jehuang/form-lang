@@ -2,9 +2,11 @@
 
 This pilot runs the stock Form supervisor and its FIP `/init` on a restricted GPU virtual machine. It is separate from the parent directory's byte-handler measurements. One OpenCL work item owns one virtual CPU, 128 MiB of RAM, registers, page translations, an entropy input and guarded output. VMs can share the immutable instruction and address tables. A compilation uses one VM, **not** one per function.
 
-**Keep the CPU sandbox.** On the Arc B390 laptop, even after a clean GPU-resident boot checkpoint and bulk stdout copies, the actual Form OS on GPU took **461–1,153 ms** per checked batch. Running the same supervisor and FIP on KVM with the same two independent compilers took **31–63 ms**. See the [matched experiment, real hosted CPU control and cost thresholds](SANDBOX.md). The earlier single-boot measurements below are retained as a baseline.
+**Keep the CPU sandbox.** The [native Arc follow-up](stream/README.md) runs the Form supervisor and FIP scheduler across post-boot arrivals without interpreting instructions. At four guests and 32 small posts it reached **136.56 verified batches/s vs 149.66 for preloaded KVM**, using 6.83% less process CPU per batch. Both paths use GPU Warp and independent CPU verification. The prebooted reset control is distinct from live residency.
 
-## Boundary and execution
+The `pilot.py` interpreter described below remains the differential baseline. After a clean boot checkpoint and bulk stdout copies, it took **461–1,153 ms** per checked batch versus **31–63 ms** for KVM. See the [original matched experiment, hosted CPU control and cost thresholds](SANDBOX.md).
+
+## Interpreter boundary and execution
 
 1. Use a trusted local publisher and stock checkout. `image.py` checks the current build inventory, stock FIP profile and the publisher's nine-file stamp. It copies the checked bytes, validates both ELFs' load segments, work reports, instruction bytes and direct transfers, and lowers **all** linked supervisor and FIP sites. `entry.py` accepts only pinned machine entry windows. The tape is a static instruction table with branch destinations, not a recorded execution. The local publisher record is a trust anchor, not a signature for downloaded files.
 2. `pilot.py` uses the Just Rust lab's pinned Form bootstrap and isolated transition checker. [Handoff.form](../Handoff.form) binds the two saturating length differences to the emitted rows. Both must be zero. The compiler uses [Grant](../Grant.form) and [Debit](../Debit.form) for evaluation. `warp-verify` forces new checks, including rejected operand mutants. These proofs are about the Form images. They **do not prove** the Python decoder, OpenCL translation, hardware or emulation equivalent to a native boot.
