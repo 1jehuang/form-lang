@@ -25,7 +25,9 @@ class SupervisorLink(unittest.TestCase):
     def test_inventory(self):
         p = self.program
         self.assertEqual((len(linked.RAW), len(p.starts), len(p.calls), len(p.text)),
-                         (25, 1239, 4157, 520154))
+                         (25, 1239, 4156, 520154))
+        self.assertEqual(self.calls('kernelTrap').count('taskSelf'), 1)
+        self.assertEqual(self.calls('kernelTrap').count('signalDispatch'), 2)
         # The common proc bootstrap registers fdinfo. File counters still
         # have their own root-only registration and separate tag dispatch.
         self.assertEqual(self.calls('procBoot')[:3], ['nsDir'] * 3)

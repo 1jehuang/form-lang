@@ -250,18 +250,23 @@ def modrm(reg, base, disp):
 
 
 class Link:
-    def __init__(self, text):
+    def __init__(self, text, *, base=TEXT, start=ENTRY_END, raw=RAW,
+                 calls=((0x206, 'kernelStart', 1), (0x4b8, 'kernelTrap', 1))):
+        # An ordinary-only system can supply an empty initial map and
+        # check the entire region rather than assuming a kernel prelude.
         self.text = text
-        self.pc = ENTRY_END
-        self.starts = {name: off for name, (_, off) in RAW.items()}
-        self.calls = [(0x206, 'kernelStart', 1), (0x4b8, 'kernelTrap', 1)]
+        self.base = base
+        self.raw = raw
+        self.pc = start
+        self.starts = {name: off for name, (_, off) in raw.items()}
+        self.calls = list(calls)
         self.labels = {}
         self.branches = []
         self.sites = {}
 
     def take(self, code):
         actual = self.text[self.pc:self.pc + len(code)]
-        require(actual == code, f'{TEXT + self.pc:#x}: wanted {code.hex()}, found {actual.hex()}')
+        require(actual == code, f'{self.base + self.pc:#x}: wanted {code.hex()}, found {actual.hex()}')
         self.pc += len(code)
 
     def home(self, slot, reg, store=False):
@@ -329,7 +334,7 @@ class Link:
                 return
         elif op == 'addr' and len(args) == 1:
             address = globals_[args[0]]
-            self.take(b'\x48\x8d\x05' + struct.pack('<i', address - TEXT - self.pc - 7))
+            self.take(b'\x48\x8d\x05' + struct.pack('<i', address - self.base - self.pc - 7))
         elif len(args) == 2 and args[0] in BINARY:
             self.operand(op, 0)
             self.operand(args[1], 1)
@@ -375,9 +380,9 @@ class Link:
     def finish(self, procs):
         require(self.pc == len(self.text), 'unaccounted executable bytes')
         for site, callee, n in self.calls:
-            arity = RAW[callee][0] if callee in RAW else len(procs[callee].args)
+            arity = self.raw[callee][0] if callee in self.raw else len(procs[callee].args)
             call = b'\xe8' + struct.pack('<i', self.starts[callee] - site - 5)
-            require(arity == n and self.text.startswith(call, site), f'wrong call to {callee} at {TEXT+site:#x}')
+            require(arity == n and self.text.startswith(call, site), f'wrong call to {callee} at {self.base+site:#x}')
 
 
 def literal_calls(procs, strings):
