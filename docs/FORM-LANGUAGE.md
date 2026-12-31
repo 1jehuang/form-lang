@@ -568,7 +568,7 @@ a conventional pin with a footer or `--unverified` with a footer can report
 `requires verified laws`. The checks also gate `--model`, `--proof-frame`,
 `--assembly`, `--assembly-set` and `--cost` before output.
 
-The architecture profile can contain up to 192 KiB (196,608 bytes),
+The architecture profile can contain up to 640 KiB (655,360 bytes),
 independent of the 128 KiB limit on an individual source module. Both
 explicit and implicit profile loading check the full profile before use.
 Within one invocation, Form keeps a copy of the root profile. It reopens

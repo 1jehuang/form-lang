@@ -316,9 +316,9 @@ def architecture_cases(tmp):
     sized = strict + 'law other : forall (a b : W64), WSame a a\n'
     sized += results.replace(start, f'module C {peer_hash}\n').replace('pick', 'fetch')
     # Keep the former boundary as a valid case alongside the current cap.
-    limit = 192 * 1024
+    limit = 640 * 1024
     template = sized
-    for size in (136 * 1024, limit):
+    for size in (136 * 1024, 192 * 1024, limit):
         sized = template.replace('WSame a', 'WSame' + ' ' * (size - len(template)) + ' a', 1)
         assert len(sized.encode()) == size
         pin = '2:' + digest(sized) + ' A C'

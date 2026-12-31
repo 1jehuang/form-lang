@@ -43,8 +43,8 @@ def profile_mutants(tape, table):
         for goal, old, new in [
             ('seenLengthRows', 'if [50006] != [16763]', 'if [50006] != [50006]'),
             ('seenCompareRows', 'if [p] != [p + 1000000]', 'if [p] != [p + 1000001]'),
-            ('seenAdvanceRows', 'p = p + 1\nif p < 9000000 + [16763]',
-                                'p = p + 2\nif p < 9000000 + [16763]'),
+            ('seenAdvanceRows', 'p = p + 1\nif p < 8540000 + [16763]',
+                                'p = p + 2\nif p < 8540000 + [16763]'),
         ]:
             if text.count(old) != 1:
                 raise AssertionError(f'expected one mutation site for {goal}')

@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-LIMIT = 192 * 1024
+LIMIT = 640 * 1024
 
 
 def main():

@@ -202,10 +202,10 @@ theorem exactReturn (u : ArchWord) : Same (Expected u) (Expected u) :=
                 root.write_text(base)
 
     def test_profile_tail(self):
-        # Fill a whole 192 KiB profile without exceeding a single law's
+        # Fill a whole 640 KiB profile without exceeding a single law's
         # line budget. A late whitespace edit is still a different profile.
         body, declarations = ID
-        for i in range(32):
+        for i in range(96):
             body += f'theorem ident{i} (P : Prop) (h : P) : P := h\n'
             declarations += f'law ident{i} : forall (P : Prop), P -> (P )\n'
         self.seal(Vertical=raw(), Peer=(body, declarations), profiles={'Peer': 'OtherBounds'})
@@ -213,10 +213,10 @@ theorem exactReturn (u : ArchWord) : Same (Expected u) (Expected u) :=
         peer = self.work / 'OtherBounds.form'
         template = root.read_text()
         args = [compiler, '--cost', self.source]
-        limit = 192 * 1024
+        limit = 640 * 1024
         for size in (limit - 1, limit, limit + 1):
             with self.subTest(size=size):
-                pad, extra = divmod(size - len(template), 32)
+                pad, extra = divmod(size - len(template), 96)
                 text = template.replace('(P )', ' ' * pad + '(P )')
                 text = text.replace('(P )', ' ' * extra + '(P )', 1)
                 self.assertEqual(len(text), size)
