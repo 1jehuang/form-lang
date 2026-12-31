@@ -1,0 +1,152 @@
+import Types
+import RenderModel
+import CssTypes
+system implements Profile
+
+# One rank band is wider than 32 id tests. Normal author layers run from
+# 1 through 63, followed by unlayered styles at 64. Important declarations
+# reverse that order. In either group the inline bonus is 64 bands.
+proc clPriority layer important
+local offset
+offset = layer * 0x40000
+if important == 0 goto normal
+offset = 0x5000000 - offset
+normal:
+return offset
+end
+
+# Reopening a layer does not move it. Anonymous blocks have no name and
+# always get a fresh position. The name borrows a terminated sheet token.
+proc clOrder doc name
+local book head cur order text same
+book = load64 doc Doc_rules
+head = load64 book CsBook_layers
+order = 1
+if head == 0 goto add
+order = load64 head CsLayer_order
+order = order + 1
+if name == 0 goto add
+cur = head
+scan:
+if cur == 0 goto add
+text = load64 cur CsLayer_name
+if text == 0 goto next
+same = call csValueMatch doc text name 61 0
+if same != 0 goto found
+same = load64 doc Doc_error
+if same != 0 goto fail
+next:
+cur = load64 cur CsLayer_next
+goto scan
+found:
+order = load64 cur CsLayer_order
+return order
+add:
+if order >= 64 goto full
+cur = call csReserve doc CsLayer_size
+if cur == 0 goto fail
+store64 cur head CsLayer_next
+store64 cur name CsLayer_name
+store64 cur order CsLayer_order
+store64 book cur CsBook_layers
+return order
+full:
+store64 doc 3 Doc_error
+fail:
+return 0
+end
+
+string clKeyword "@layer"
+# Top-level blocks and ordering statements. Do not consume the header of
+# another rule (in particular, @media) on a miss. Dotted names and nested
+# layers are outside the supported subset.
+proc clHeader doc p stop block
+local q c key ok name comma order
+c = load8 p
+if c != 64 goto no
+store8 stop 0
+q = p + 1
+q = call csNameEnd q
+c = load8 q
+if c > 32 goto no
+store8 q 0
+key = addr clKeyword
+ok = call brSame p key
+store8 q c
+if ok == 0 goto no
+p = call csSkip q
+if p < stop goto entry
+if block == 0 goto no
+order = call clOrder doc 0
+return order
+entry:
+comma = call csStop p stop 44
+if block == 0 goto parse
+if comma != stop goto no
+parse:
+name = call csTrim p comma
+q = call csIdentEnd name
+if q == 0 goto no
+c = load8 q
+if c != 0 goto no
+order = call clOrder doc name
+if order == 0 goto no
+if comma == stop goto done
+p = comma + 1
+goto entry
+done:
+return order
+no:
+return 0
+end
+
+string clWhere "where"
+# Only a complete :where(...) selector is expanded. The outer list has
+# already been split at top-level commas. Each valid branch gets the
+# universal selector rank, even an ID. Never apply a partial selector.
+proc clSelector doc p decl
+local c name q key ok stop close comma item
+c = load8 p
+if c != 58 goto ordinary
+name = p + 1
+q = call csNameEnd name
+c = load8 q
+if c != 40 goto ordinary
+store8 q 0
+key = addr clWhere
+ok = call brSame name key
+store8 q 40
+if ok == 0 goto ordinary
+p = q + 1
+stop = call brLen p
+stop = p + stop
+close = call csStop p stop 41
+if close >= stop goto done
+q = close + 1
+if q != stop goto done
+next:
+if p >= close goto done
+comma = call csStop p close 44
+item = call csTrim p comma
+call csSelector doc item decl 1
+ok = load64 doc Doc_error
+if ok != 0 goto done
+p = comma + 1
+goto next
+ordinary:
+call csSelector doc p decl 0
+done:
+return 0
+end
+
+# The important band must use the reverse of the same layer number.
+def layerScore (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R) (layer important : V) : R :=
+  let distance := mul layer (n 0x40000);
+  eq important (n 0x0) (ret distance) (ret (sat (n 0x5000000) distance))
+
+# law layerOrder : Conforms ArchSig_clPriority layerScore ArchBody_clPriority
+theorem layerOrder : Conforms ArchSig_clPriority layerScore ArchBody_clPriority :=
+  renderRefl ArchSig_clPriority layerScore

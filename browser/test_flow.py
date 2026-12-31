@@ -300,6 +300,7 @@ end
             ('Media', 'mediaBoundary', 'if scaled < limit goto no', 'if scaled <= limit goto no'),
             ('Defaults', 'cascadeWinner', 'if priority < previous', 'if priority <= previous'),
             ('Style', 'siblingFilter', 'csValueMatch doc p tag 61 0', 'csValueMatch doc p tag 94 0'),
+            ('Layer', 'layerOrder', 'offset = 0x5000000 - offset', 'offset = 0x5000000 + offset'),
             ('Defaults', 'innerBoxHeight', 'sides = sides * 2', 'sides = sides * 1'),
             ('Layout', 'sizingMode', 'if t == 0 goto size', 'if t != 0 goto size'),
             ('Layout', 'heightFloor', 't = load64 n Node_minH', 't = load64 n Node_reqH'),

@@ -136,6 +136,39 @@ class SelectorTest(unittest.TestCase):
         x, y, w, h = link['box']
         self.assertEqual(self.render(page, f'hover:{x+w//2},{y+h//2}')['link']['fill'], 0x111111)
 
+    def test_layered_where_and_unlayered_specificity(self):
+        nodes = self.render('''<style>
+            @layer foundation {
+                :where(h1, h2, h3) {line-height:1.3; margin:0}
+                #title {font-size:56px}
+            }
+            main > section:first-of-type h1 {font-size:40px; margin-bottom:8px}
+            h2 {color:#012345}
+            :where(#weak, :unsupported) {color:red; background:#def}
+            :where(#weak) span {background:red}
+            @media (max-width:640px) { :where(#weak) {height:42px} }
+            </style><main><section><h1 id=title>Demo</h1>
+            <h2 id=weak><span id=span>Test</span></h2></section></main>''')
+        self.assertEqual(nodes['title']['box'], [0, 0, 640, 52])
+        self.assertEqual(nodes['weak']['box'][1::2], [60, 42])
+        self.assertEqual(nodes['weak']['ink'], 0x012345)
+        self.assertEqual(nodes['weak']['fill'], 0xddeeff)
+        self.assertNotEqual(nodes['span']['fill'], 0xff0000)
+
+    def test_reopened_layer_order_and_importance(self):
+        nodes = self.render('''<style>@layer a, b;
+            @layer b {div {color:blue; background:blue!important; height:26px}}
+            </style><style>
+            @layer a {#demo {color:red; background:red!important; height:40px}}
+            div {background:#000!important; height:12px}
+            @layer {#inline {width:99px!important; height:90px}}
+            </style><div id=demo></div><div id=inline style="width:43px!important;height:20px"></div>''')
+        self.assertEqual(nodes['demo']['ink'], 0x0000ff)
+        self.assertEqual(nodes['demo']['fill'], 0xff0000)
+        self.assertEqual(nodes['demo']['box'][3], 12)
+        self.assertEqual(nodes['inline']['box'][2:], [43, 20])
+        self.render('<style>' + '@layer {}' * 64 + '</style><div></div>', limited=True)
+
     def test_links_controls_and_dynamic_states(self):
         page = '''<style>
             * {color:#123456}

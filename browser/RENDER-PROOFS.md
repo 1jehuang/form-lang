@@ -1,7 +1,7 @@
 # Which rendering claims does Form check?
 
 The [render profile](Profile.form) and [cascade profile](cascade/Profile.form)
-contain **70 distinct named laws across 15 modules**. Both check the same
+contain **71 distinct named laws across 16 modules**. Both check the same
 `Core`, linked once after a byte comparison. Form checks each profile before
 producing its assembly. A law can constrain a
 single calculation, a call boundary or one step of a loop. This is not a
@@ -60,7 +60,7 @@ checks its own choice of side. No Firefox install is needed to run the tests.
 
 ## Why a centered column could still render incorrectly
 
-A universal \* rule selecting border-box sizing means that 24 px of padding
+A universal `*` rule selecting border-box sizing means that 24 px of padding
 on each side is **inside** an 860 px maximum. Applying a content-box model
 instead produced a centered 908 px box. Equal gutters could not detect that
 mistake. The sizing mode now selects the inset policy before resolving the
@@ -80,7 +80,7 @@ alone verifies a general CSS cascade.
 | Source | Examples of constraints on the actual code |
 | --- | --- |
 | `Core`, `Html`, `Lines` | ASCII folding and the same five whitespace bytes in the HTML and line scanners |
-| `Css`, `Defaults`, `Style`, `Media` | Alignment keywords, inheritance of line height, viewport axes, pixel rounding, inclusive thresholds, equal-rank cascade order and stylesheet budget charging |
+| `Css`, `Defaults`, `Style`, `Media`, `Layer` | Normal and reversed layer priority, alignment keywords, inheritance of line height, viewport axes, pixel rounding, inclusive thresholds, equal-rank cascade order and stylesheet budget charging |
 | `Layout`, `Tables`, `Flex` | Insets, percentage and maximum widths, nonnegative margin collapse, minimum height policy, column freezing and allocation steps, weighted growth and justification offsets |
 | `Lines`, `Raster` | Exact-fit line breaks, whole-scalar cuts, line alignment, run positions and a shared advance for measuring and painting a glyph |
 | `Raster`, `Paint` | Framebuffer address, clipped spans and pixel steps, packed integer alpha blend, source sampling, canvas initialization, vertical culling, draw order and solid rectangle dispatch |

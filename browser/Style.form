@@ -178,6 +178,9 @@ same = call brSame word keyword
 if same == 0 goto done
 priority = 0x200000
 parse:
+word = load64 doc Doc_rules
+word = load64 word CsBook_layer
+priority = call clPriority word priority
 value = call csTrim value bang
 c = load8 value
 if c == 0 goto done
@@ -388,7 +391,7 @@ end
 
 # Compile left-to-right, so the rightmost subject can be tested first.
 # With at most 32 tests, six bits per specificity component are sufficient.
-proc csSelector doc p decl
+proc csSelector doc p decl weak
 local count prev step rank c kind q len name test
 count = 0
 prev = 0
@@ -483,6 +486,9 @@ p = p + 1
 p = call csSkip p
 goto next
 emit:
+if weak == 0 goto register
+rank = 1
+register:
 call csAddRule doc test rank decl
 ignore:
 return 0
@@ -494,7 +500,7 @@ next:
 if p >= stop goto done
 comma = call csStop p stop 44
 item = call csTrim p comma
-call csSelector doc item decl
+call clSelector doc item decl
 error = load64 doc Doc_error
 if error != 0 goto done
 p = comma + 1
@@ -503,10 +509,11 @@ done:
 return 0
 end
 
-# Unsupported at-rules and nested media are skipped, never treated as
-# selectors in the outer sheet.
+# Unsupported and nested at-rules are skipped. A layer is closed before
+# processing the next rule, including the next linked stylesheet.
 proc csRules doc p stop
-local outer resume open body close next c ok decl error
+local outer resume open body close next c ok decl error book
+book = load64 doc Doc_rules
 outer = 0
 resume = 0
 scan:
@@ -519,7 +526,7 @@ if open >= stop goto leave
 c = load8 open
 body = open + 1
 next = body
-if c == 59 goto advance
+if c == 59 goto statement
 close = call csStop body stop 125
 next = close + 1
 c = load8 p
@@ -530,10 +537,20 @@ call csList doc p open decl
 advance:
 p = next
 goto scan
+statement:
+if outer != 0 goto advance
+call clHeader doc p open 0
+goto advance
 atRule:
 if outer != 0 goto advance
+ok = call clHeader doc p open 1
+if ok == 0 goto media
+store64 book ok CsBook_layer
+goto enterRule
+media:
 ok = call csMedia doc p open
 if ok == 0 goto advance
+enterRule:
 outer = stop
 resume = next
 p = body
@@ -542,6 +559,7 @@ store8 stop 0
 goto scan
 leave:
 if outer == 0 goto done
+store64 book 64 CsBook_layer
 p = resume
 stop = outer
 outer = 0
@@ -563,7 +581,7 @@ if node == 0 goto sheet
 book = load64 doc Doc_rules
 mark = load64 book CsBook_used
 decl = call csDecls doc p stop
-call csApply doc node decl 0x100000 intrinsic
+call csApply doc node decl 0x1000000 intrinsic
 store64 book mark CsBook_used
 return 0
 sheet:
@@ -1026,6 +1044,8 @@ store64 book size CsBook_used
 store64 book 0 CsBook_first
 store64 book 0 CsBook_last
 store64 book 0 CsBook_states
+store64 book 0 CsBook_layers
+store64 book 64 CsBook_layer
 store64 book 8388608 CsBook_fuel
 store64 book 16 CsBook_rootFont
 slot = book + CsBook_size

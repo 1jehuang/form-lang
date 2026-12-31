@@ -243,6 +243,10 @@ authenticated browsing. Do not treat these policies as a complete security revie
   the ASCII case-insensitive `i` flag. Structural tests include `:first-child`,
   `:last-child`, `:only-child`, `:empty`, `:first-of-type`, `:last-of-type`,
   `:only-of-type` and `:not()` around a single supported simple pseudo-class.
+  A whole `:where(...)` selector list has zero specificity. Top-level
+  `@layer` blocks and ordering statements support up to 63 flat layers,
+  with reversed precedence for important declarations. Nested rules,
+  dotted layer names and `:where(...)` inside complex selectors are skipped.
   Also supported: `:link`, `:enabled`,
   `:disabled`, and live `:checked`. Disabled state checks the control's own
   attribute. `[checked]` matches the markup even after a control is toggled.
