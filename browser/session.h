@@ -18,12 +18,15 @@ bool same_document(Tab *tab, unsigned action, const char *url);
 typedef struct {
     Tab tab;
     int root;
-    bool online, mobile;
+    bool online, mobile, agent, bundled, acted, stopped;
     unsigned w, h;
     char error[MAX_TITLE];
 } Driver;
 
 bool pair(const char *s, unsigned *a, unsigned *b, char sep);
+bool mobile_dimensions(const char *spec, unsigned *w, unsigned *h);
 bool visit(Driver *d, unsigned action, const char *ref);
+bool dispatch(Driver *d, Command cmd, const void *data);
 bool step(Driver *d, const char *text);
 int mobile_session(Driver *d, const char *home);
+int agent_session(Driver *d, const char *home);

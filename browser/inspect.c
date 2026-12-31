@@ -1,11 +1,11 @@
 /* Machine-readable engine inspection. No platform pointers are exported. */
-#include "browser.h"
+#include "agent.h"
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static void quote(FILE *f, Word p, Word len) {
+void json_quote(FILE *f, Word p, Word len) {
     Word stop = p + len;
     fputc('"', f);
     while (p < stop) {
@@ -19,7 +19,7 @@ static void quote(FILE *f, Word p, Word len) {
     fputc('"', f);
 }
 
-static void string(FILE *f, Word p) { quote(f, p, brLen(p)); }
+static void string(FILE *f, Word p) { json_quote(f, p, brLen(p)); }
 
 /* Only the trusted parent knows the committed address and policy status.
  * Include these in the CLI report, not in the renderer's input data. */
@@ -73,7 +73,7 @@ bool inspect(const Doc *d) {
         if (i) fputc(',', f);
         fprintf(f, "{\"kind\":%lu,\"node\":%d,\"box\":[%lu,%lu,%lu,%lu],\"text\":",
                 r->kind, index_of(d, r->node), r->x, r->y, r->w, r->h);
-        quote(f, r->data, r->kind == 2 ? r->len : 0);
+        json_quote(f, r->data, r->kind == 2 ? r->len : 0);
         fputc('}', f);
         if (ftell(f) > MAX_DUMP) goto fail;
     }

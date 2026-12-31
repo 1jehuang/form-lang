@@ -16,7 +16,7 @@ OUT = HERE / 'out'
 BINARY = OUT / 'form-browser'
 LIBS = ('sdl2', 'wayland-client', 'freetype2', 'libpng', 'libjpeg', 'libcurl')
 PAGES = ('index.html', 'guide.html', 'workshop.html', 'sighting.html', 'card.html', 'reader.css')
-PLATFORM = ('main', 'mobile', 'session', 'transport', 'resource', 'isolate', 'font',
+PLATFORM = ('main', 'mobile', 'agent', 'observe', 'session', 'transport', 'resource', 'isolate', 'font',
             'image', 'inspect', 'render', 'chrome', 'presenter', 'gui')
 
 
@@ -37,7 +37,8 @@ def bridge(directory, modules, source=HERE):
         rows.append(f'_Static_assert(sizeof({name}) == {8 * len(fields)}, "{name} layout");')
     for module in modules:
         for line in (source / (module + '.form')).read_text().splitlines():
-            if line.startswith('proc br'):
+            # Project the same label association used by Form hit testing.
+            if line.startswith(('proc br', 'proc baLabeled ')):
                 _, name, *args = line.partition('#')[0].split()
                 signature = ', '.join(['Word'] * len(args)) or 'void'
                 rows.append(f'Word {name}({signature});')

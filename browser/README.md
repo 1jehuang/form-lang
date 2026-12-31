@@ -18,6 +18,7 @@ python3 -B browser/build.py            # build once for repeated commands
 b=browser/out/form-browser
 "$b" --size 640x480 --snapshot start.png
 "$b" --action tab --action enter --dump
+printf 'open:workshop.html\nobserve\nquit\n' | "$b" --agent
 "$b" --action open:workshop.html --action tab --action tab \
      --action replace:Robin --action tab --action enter --snapshot robin.png
 "$b" --help
@@ -66,6 +67,15 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 | Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, zoom out, reset |
 | Page Up/Down, Home, End | Scroll the document |
 
+## Persistent headless tab
+
+`browser/out/form-browser --agent` (alias `--headless`) keeps a live tab on
+stdin/stdout. It returns JSON with rendered text, labeled controls and their
+current values. Use `fill REF TEXT`, `focus REF` and `click REF` with references
+from the current revision. No viewport is painted until `screenshot` asks for
+a PNG of the **same** state. Unlike `--dump`, this is a bounded, paged view,
+not a DOM export. See [the agent protocol and runnable example](AGENT.md).
+
 ## Jcode Mobile
 
 `browser/out/form-browser --mobile` drives **one** live laptop tab on
@@ -76,7 +86,11 @@ account bridge, not this binary, must authenticate access. The Cloud machine
 and processes running as that account are trusted. Use only public pages and
 disposable example data. This is not a private or authenticated browser.
 
-The first UTF-8 line is `start:390x660` optionally followed by a space and
+For an independent semantic tab through that same account connection, send
+`agent:390x660` as the **first** line and then use the [agent protocol](AGENT.md).
+This never takes over a phone view and does not add a network endpoint.
+
+For the phone viewer, the first UTF-8 line is `start:390x660` optionally followed by a space and
 an absolute HTTPS address. Without one it loads the bundled Start page.
 Only shipped files in `pages/` are accessible. Only those local examples
 can run scripts. Subsequent lines consist of the displayed absolute scroll
@@ -244,7 +258,7 @@ GET requests and resource loading, not the public IPv4 socket filter.
 KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
 isolated Linux tree and the Form guest, with no Qt libraries in the tree.
 For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
--p 'test_[bfhrst]*.py' -v`. The last command in the block exercises the full
+-p 'test_[abfhmrst]*.py' -v`. The last command in the block exercises the full
 Niri desktop, including the native browser's Start → Guide → Back pixels,
 the scripted preview, the submitted card and its query disclosure.
 

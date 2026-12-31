@@ -16,9 +16,11 @@ from PIL import Image
 
 if __package__:
     from . import build
+    from .test_agent import item, ref, reply
     from .test_mobile import read_frame
 else:
     import build
+    from test_agent import item, ref, reply
     from test_mobile import read_frame
 
 
@@ -131,6 +133,54 @@ class HttpsTest(unittest.TestCase):
         self.assertIn('Some styles unavailable', page['status'])
         self.assertEqual((failed['url'], failed['flags']), (page['url'], 8))
         self.assertEqual(failed['pixels'].tobytes(), page['pixels'].tobytes())
+
+    def test_agent_one_shot_get_and_no_replay(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.work / 'reader.test.crt', self.work / 'reader.test.key')
+        page = '''<title>Public</title><script>document.title='Executed'</script>
+            <nav><button type=button aria-expanded=false aria-controls=links
+               onclick="document.title='Clicked'">Menu</button><div id=links>
+               <a href="/item">Item</a></div></nav>
+            <form action="https://other.test/submit"><button>Blocked</button></form>
+            <form action="/find"><input type=search name=q placeholder=Term><button>Find</button></form>'''
+        with ExitStack() as stack:
+            # The fixture exits 99 on any unplanned fetch, even of an optional asset.
+            pairs = [tuple(stack.enter_context(s) for s in socket.socketpair()) for _ in range(2)]
+            fds = [client.fileno() for client, _ in pairs]
+            env = dict(os.environ, HTTPS_FIXTURE_FDS=' '.join(map(str, fds)),
+                       HTTPS_FIXTURE_CA=str(self.work / 'reader.test.crt'))
+            with subprocess.Popen([self.browser, '--agent', ORIGIN + '/start'], cwd=self.work,
+                    env=env, pass_fds=fds, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+                try:
+                    for client, _ in pairs:
+                        client.close()
+                    self.serve(context, pairs[0][1], '/start', response(page))
+                    state = reply(p)
+                    self.assertFalse(item(state, 'Menu')['expanded'])
+                    self.assertNotIn('Item', state['text'])
+                    state = reply(p, 'click ' + ref(state, 'Menu'))
+                    self.assertEqual(state['title'], 'Public')
+                    self.assertTrue(item(state, 'Menu')['expanded'])
+                    self.assertEqual(item(state, 'Item')['href'], '/item')
+                    state = reply(p, 'click ' + ref(state, 'Blocked'))
+                    self.assertIn('cross-origin', state['status'])
+                    self.assertEqual(state['url'], ORIGIN + '/start')
+                    state = reply(p, 'fill ' + ref(state, 'Term') + ' Red Kite')
+                    reply(p, 'screenshot')
+                    self.assertEqual(reply(p, 'observe'), state)
+                    p.stdin.write(('click ' + ref(state, 'Find') + '\n').encode())
+                    p.stdin.flush()
+                    self.serve(context, pairs[1][1], '/find?q=Red+Kite', response('<p>Found</p>'))
+                    result = reply(p)
+                    self.assertEqual(result['url'], ORIGIN + '/find?q=Red+Kite')
+                    self.assertEqual(result['text'], 'Found')
+                    self.assertEqual(reply(p, 'screenshot'), reply(p, 'screenshot'))
+                    self.assertEqual(reply(p, 'observe'), result)
+                    p.communicate(b'quit\n', timeout=5)
+                    self.assertEqual(p.returncode, 0)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
 
     def test_redirect_assets_and_disabled_scripts(self):
         page = '''<title>Reader</title><link rel="stylesheet" href="theme.css">

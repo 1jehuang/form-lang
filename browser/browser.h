@@ -10,6 +10,7 @@
 #define STR(a) PTR(char, a)
 #define URL_CAP 4096
 #define INPUT_CAP (1024u * 1024u)
+#define NODE_CAP 16384u
 #define ASSET_CAP (2u * INPUT_CAP)
 #define MAX_WIDTH 4096u
 #define MAX_HEIGHT 3072u
@@ -20,10 +21,13 @@
 #define MIN_HEIGHT 96u
 
 /* Only value messages and XRGB pixels cross the renderer boundary. */
+#define DEFER_PAINT (1u << 31) /* Only on the initial OPEN or WEB_DOCUMENT. */
 enum Operation { OPEN, RESIZE, SCROLL, TAB, ACTIVATE, CLICK, HOVER, FRAGMENT,
                  INSERT, ERASE, REPLACE, DUMP, FIND, WEB_DOCUMENT,
-                 PICK_TEXT, EXTEND_TEXT, ALL_TEXT, CLEAR_TEXT, COPY_TEXT, LINK_AT };
-enum Response { FRAME, FAILURE, STYLESHEET, IMAGE, INSPECT, UNCHANGED, TEXT_REPLY };
+                 PICK_TEXT, EXTEND_TEXT, ALL_TEXT, CLEAR_TEXT, COPY_TEXT, LINK_AT,
+                 OBSERVE, CAPTURE, CLICK_REF, FOCUS_REF, FILL_REF };
+enum Response { FRAME, FAILURE, STYLESHEET, IMAGE, INSPECT, UNCHANGED, TEXT_REPLY,
+                STATE, REFUSED, OBSERVATION };
 typedef struct {
     unsigned op, a, b, len;
 } Command;
@@ -39,7 +43,7 @@ typedef struct {
 
 typedef struct {
     int root;
-    bool online, bundled;
+    bool online, bundled, deferred;
     atomic_bool *cancel;
     unsigned requests;
     size_t bytes;
@@ -49,7 +53,7 @@ typedef struct {
     pid_t pid;
     int fd;
     unsigned w, h;
-    bool updated;
+    bool updated, deferred, refused;
     Reply info;
     char url[URL_CAP];
     uint32_t *pixels;

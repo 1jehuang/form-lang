@@ -101,7 +101,10 @@ bool copy_selection(Page *p, bool field, char out[CLIP_CAP]) {
 }
 
 static bool transaction(Page *p, Command cmd, const void *data, Access *access) {
-    if (!send_all(p->fd, &cmd, sizeof cmd) || !send_all(p->fd, data, cmd.len)) return false;
+    Command request = cmd;
+    if (access && p->deferred) request.op |= DEFER_PAINT;
+    p->refused = false;
+    if (!send_all(p->fd, &request, sizeof request) || !send_all(p->fd, data, cmd.len)) return false;
     /* OPEN is local only. Send just the virtual query, before any asset
      * requests. Never expose the host directory, path or fragment to JS. */
     if (cmd.op == OPEN) {
@@ -133,19 +136,32 @@ static bool transaction(Page *p, Command cmd, const void *data, Access *access) 
             p->updated = false;
             return true;
         }
+        if (r.kind == REFUSED && p->deferred && !r.bytes &&
+            (cmd.op == CLICK_REF || cmd.op == FOCUS_REF || cmd.op == FILL_REF)) {
+            p->refused = true;
+            return true;
+        }
         bool resize = cmd.op == RESIZE || access;
         unsigned width = resize ? cmd.a : p->w, height = resize ? cmd.b : p->h;
-        if (r.kind != FRAME || width < MIN_WIDTH || width > MAX_WIDTH ||
-            height < MIN_HEIGHT || height > MAX_HEIGHT || r.bytes != width * height * 4) return false;
-        if (resize) {
-            uint32_t *ptr = realloc(p->pixels, r.bytes);
-            if (!ptr) return false;
-            p->pixels = ptr;
-            p->w = width;
-            p->h = height;
+        if (width < MIN_WIDTH || width > MAX_WIDTH || height < MIN_HEIGHT || height > MAX_HEIGHT)
+            return false;
+        if (p->deferred && cmd.op != CAPTURE) {
+            if (r.kind != STATE || r.bytes) return false;
+        } else {
+            if (r.kind != FRAME || r.bytes != width * height * 4) return false;
+            if (resize || cmd.op == CAPTURE) {
+                uint32_t *ptr = realloc(p->pixels, r.bytes);
+                if (!ptr) return false;
+                p->pixels = ptr;
+            }
+            if (!receive(p->fd, p->pixels, r.bytes)) return false;
+            /* Reading pixels must not replace status, focus or a find result. */
+            if (cmd.op == CAPTURE) return true;
         }
-        if (!receive(p->fd, p->pixels, r.bytes)) return false;
-        if (cmd.op != ACTIVATE && cmd.op != CLICK && cmd.op != LINK_AT) r.target[0] = 0;
+        p->w = width;
+        p->h = height;
+        if (cmd.op != ACTIVATE && cmd.op != CLICK && cmd.op != CLICK_REF && cmd.op != LINK_AT)
+            r.target[0] = 0;
         else if (r.submission) {
             char resolved[URL_CAP];
             if (!brFormTarget(W(p->url), W(r.target), W(resolved))) {
@@ -167,6 +183,7 @@ bool event(Page *page, Command cmd, const void *data) {
 Page *load_page(Access *access, const char *url, unsigned w, unsigned h, char *error) {
     Page *p = calloc(1, sizeof *p);
     if (!p) { label(error, MAX_TITLE, "Out of memory"); return NULL; }
+    p->deferred = access->deferred;
     label(p->url, sizeof p->url, url);
     Buffer html = resource(access, p->url, OPEN, error);
     if (!html.data) { free(p); return NULL; }

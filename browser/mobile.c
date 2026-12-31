@@ -9,7 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
-static bool dimensions(const char *spec, unsigned *w, unsigned *h) {
+bool mobile_dimensions(const char *spec, unsigned *w, unsigned *h) {
     return pair(spec, w, h, 'x') && *w <= 1024 && *h <= 1280;
 }
 
@@ -78,7 +78,7 @@ static bool start(Driver *d, const char *home, char *line) {
     if (strncmp(line, "start:", 6)) return false;
     char *url = strchr(line, ' ');
     if (url) *url++ = 0;
-    if (!dimensions(line + 6, &d->w, &d->h)) return false;
+    if (!mobile_dimensions(line + 6, &d->w, &d->h)) return false;
     if (!url) return visit(d, VISIT, home);
     if (strncasecmp(url, "https://", 8) || strlen(url) >= URL_CAP) return false;
     if (visit(d, VISIT, url)) return true;
@@ -104,7 +104,7 @@ static bool action(Driver *d, const char *line) {
         !strcmp(cmd, "reload") || !strcmp(cmd, "find-next") || !strcmp(cmd, "find-prev") ||
         (!strncmp(cmd, "find:", 5) && strlen(cmd + 5) <= 128) ||
         (!strncasecmp(cmd, "open:https://", 13) && !strncmp(cmd, "open:", 5) && strlen(cmd + 5) < URL_CAP) ||
-        (!strncmp(cmd, "resize:", 7) && dimensions(cmd + 7, &a, &b)) ||
+        (!strncmp(cmd, "resize:", 7) && mobile_dimensions(cmd + 7, &a, &b)) ||
         (!strncmp(cmd, "click:", 6) && pair(cmd + 6, &a, &b, ',') && a < p->w && b < p->h) ||
         (p->info.editing && (!strcmp(cmd, "enter") ||
                              (!strncmp(cmd, "replace:", 8) && strlen(cmd + 8) < URL_CAP)));
@@ -130,6 +130,13 @@ int mobile_session(Driver *d, const char *home) {
         line[n] = 0;
         alarm(45);
         d->error[0] = 0;
+        /* Negotiate once, before opening the tab. No attaching to another
+         * client, changing the bundled root, or switching a running view. */
+        if (!d->tab.page && !strncmp(line, "agent:", 6)) {
+            if (!mobile_dimensions(line + 6, &d->w, &d->h)) return 1;
+            d->agent = true;
+            return agent_session(d, home);
+        }
         if (!(d->tab.page ? action(d, line) : start(d, home, line)) || !frame(d)) return 1;
     }
 }

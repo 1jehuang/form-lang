@@ -15,11 +15,16 @@ const char *executable;
 static const char help[] =
     "Usage: form-browser [--online] [--size WxH] [FILE.html | https://host/path]\n"
     "       [--action EVENT ...] [--dump] [--snapshot FILE.png]\n"
+    "       form-browser --agent [--online] [--size WxH] [FILE.html | https://host/path]\n"
     "       form-browser --mobile   (one private stdio session, bundled Start + public HTTPS)\n\n"
     "No arguments opens the bundled start page. Local links stay under the\n"
     "initial directory. --online permits public HTTPS without credentials.\n"
     "An explicit HTTPS start URL also enables online reading. Scripts run\n"
     "only for local pages. Use trusted fixtures, not personal data.\n\n"
+    "--agent (or --headless): one live tab, JSON observations over stdio.\n"
+    "  observe [OFFSET|viewport], click REF, focus REF, fill REF TEXT,\n"
+    "  selection, screenshot, quit. Use refs from the latest revision.\n"
+    "  One event per line. Only screenshot returns PNG bytes after its JSON line.\n"
     "Headless events: tab, shift-tab, enter, back, forward, reload, erase,\n"
     "  open:URL, click:X,Y, hover:X,Y, resize:WxH, scroll:Y, type:TEXT,\n"
     "  replace:TEXT, find:TEXT, find-next, find-prev, select:X,Y, extend:X,Y, select-all,\n"
@@ -56,14 +61,15 @@ bool visit(Driver *d, unsigned action, const char *ref) {
     char url[URL_CAP];
     if (!location(&d->tab, action, ref, url)) {
         label(d->error, sizeof d->error, "Invalid URL or history boundary");
-        if (!d->mobile) fprintf(stderr, "%s\n", d->error);
+        if (!d->mobile && !d->agent) fprintf(stderr, "%s\n", d->error);
         return false;
     }
     if (same_document(&d->tab, action, url)) return fragment(&d->tab, action, url);
-    Access access = {.root = d->root, .online = d->online, .bundled = d->mobile};
+    Access access = {.root = d->root, .online = d->online, .bundled = d->bundled,
+                     .deferred = d->agent};
     Page *next = load_page(&access, url, d->w, d->h, d->error);
     if (!next) {
-        if (!d->mobile) fprintf(stderr, "%s\n", d->error);
+        if (!d->mobile && !d->agent) fprintf(stderr, "%s\n", d->error);
         return false;
     }
     if (commit(&d->tab, action, next)) return true;
@@ -71,8 +77,16 @@ bool visit(Driver *d, unsigned action, const char *ref) {
     return false;
 }
 
-bool step(Driver *d, const char *text) {
+bool dispatch(Driver *d, Command cmd, const void *data) {
     Page *p = d->tab.page;
+    if (!event(p, cmd, data)) { d->stopped = true; return false; }
+    if (p->refused) return false;
+    /* Even a failed follow-up visit may have changed the old document. */
+    d->acted = true;
+    return !*p->info.target || visit(d, VISIT, p->info.target);
+}
+
+bool step(Driver *d, const char *text) {
     Command c = {0};
     const char *arg = strchr(text, ':');
     if (arg) ++arg;
@@ -95,8 +109,10 @@ bool step(Driver *d, const char *text) {
         c.op = *text == 'c' ? CLICK : HOVER;
         if (!pair(arg, &c.a, &c.b, ',')) return false;
     } else if (!strncmp(text, "resize:", 7)) {
-        if (!pair(arg, &d->w, &d->h, 'x')) return false;
-        c = (Command){RESIZE, d->w, d->h, 0};
+        if (!pair(arg, &c.a, &c.b, 'x')) return false;
+        c.op = RESIZE;
+        d->w = c.a;
+        d->h = c.b;
     } else if (!strncmp(text, "scroll:", 7)) {
         c.op = SCROLL;
         if (!number(arg, &c.a, 0, NULL)) return false;
@@ -106,8 +122,7 @@ bool step(Driver *d, const char *text) {
         if (strlen(arg) >= URL_CAP || (c.op == FIND && strlen(arg) > 128)) return false;
         c.len = strlen(arg);
     } else return false;
-    if (!event(p, c, arg)) return false;
-    return !*p->info.target || visit(d, VISIT, p->info.target);
+    return dispatch(d, c, arg);
 }
 
 static int local_root(const char *file, char *home) {
@@ -131,6 +146,7 @@ int run_browser(int argc, char **argv) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--help")) { fputs(help, stdout); return 0; }
         if (!strcmp(arg, "--online")) d.online = true;
+        else if (!strcmp(arg, "--agent") || !strcmp(arg, "--headless")) d.agent = true;
         else if (!strcmp(arg, "--dump")) dump = true;
         else if (!strcmp(arg, "--snapshot") && i + 1 < argc) output = argv[++i];
         else if (!strcmp(arg, "--size") && i + 1 < argc) {
@@ -140,20 +156,22 @@ int run_browser(int argc, char **argv) {
         else if (*arg == '-' || start) goto usage;
         else start = arg;
     }
+    if (d.agent && (dump || count || output)) goto usage;
+    d.bundled = d.mobile || (d.agent && !start);
     if (!start) {
         const char *slash = strrchr(executable, '/');
         if (!slash || snprintf(bundle, sizeof bundle, "%.*s/pages/index.html",
             (int)(slash - executable), executable) >= (int)sizeof bundle) goto usage;
         start = access(bundle, R_OK) == 0 ? bundle : "/usr/share/form-browser/index.html";
     }
-    if (d.mobile) {
+    if (d.bundled) {
         /* Never realpath an index symlink into a different root. */
         if (start != bundle) strcpy(bundle, start);
         *strrchr(bundle, '/') = 0;
         d.root = open(bundle, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
         if (d.root < 0) return 1;
         strcpy(home, "/index.html");
-        d.online = true;
+        if (d.mobile) d.online = true;
     } else if (!strncasecmp(start, "https://", 8)) {
         if (!brResolve(W("/"), W(start), W(home))) goto usage;
         d.online = true;
@@ -162,8 +180,8 @@ int run_browser(int argc, char **argv) {
         if (d.root < 0) { perror("Cannot open page directory"); return 1; }
     }
     int rc = 0;
-    if (d.mobile) {
-        rc = mobile_session(&d, home);
+    if (d.mobile || d.agent) {
+        rc = d.mobile ? mobile_session(&d, home) : agent_session(&d, home);
         close_page(d.tab.page);
     } else if (dump || count || output) {
         bool ok = visit(&d, VISIT, home);

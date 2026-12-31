@@ -1,11 +1,10 @@
 /* Platform adapter in the document process. No DOM or CSS framework: only
  * Form owns parsing, styling, layout, paint, event targeting and script. */
 #include "font.h"
+#include "agent.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-enum { NODE_CAP = 16384 };
 
 static struct {
     Doc doc;
@@ -17,7 +16,7 @@ static struct {
     char css[INPUT_CAP];
     unsigned char bytes[ASSET_CAP + 1];
     Fonts *fonts;
-    bool web, basic, missing_css;
+    bool web, basic, missing_css, deferred;
     Word anchor, extent;
     Match match;
     char search[URL_CAP];
@@ -33,9 +32,11 @@ static bool fail(const char *reason) {
 
 static bool resize_page(Doc *d, unsigned w, unsigned h) {
     if (w < MIN_WIDTH || h < MIN_HEIGHT || w > MAX_WIDTH || h > MAX_HEIGHT) return false;
-    void *pixels = realloc(PTR(void, d->pixels), (size_t)w * h * 4);
-    if (!pixels) return false;
-    d->pixels = W(pixels);
+    if (!page.deferred) {
+        void *pixels = realloc(PTR(void, d->pixels), (size_t)w * h * 4);
+        if (!pixels) return false;
+        d->pixels = W(pixels);
+    }
     d->width = w;
     d->height = h;
     d->hover = 0;
@@ -169,10 +170,15 @@ static bool restyle(Doc *d) {
     return true;
 }
 
-static bool present(Doc *d, Reply *r) {
+static bool raster(Doc *d, Reply *r) {
     if (!brPaint(W(d))) return false;
     if (page.anchor && page.extent) brHighlight(W(d), page.anchor, page.extent);
     if (page.match.start) brMatch(W(d), page.match.start, page.match.stop);
+    r->bytes = d->width * d->height * 4;
+    return send_all(1, r, sizeof *r) && send_all(1, PTR(void, d->pixels), r->bytes);
+}
+
+static bool present(Doc *d, Reply *r) {
     r->top = d->scroll;
     r->bottom = d->bottom;
     Word link = brLink(d->hover);
@@ -191,8 +197,9 @@ static bool present(Doc *d, Reply *r) {
         else if (page.missing_css)
             label(r->status, sizeof r->status, "HTTPS   /   Scripts off   /   Some styles unavailable");
     }
-    r->bytes = d->width * d->height * 4;
-    return send_all(1, r, sizeof *r) && send_all(1, PTR(void, d->pixels), r->bytes);
+    if (!page.deferred) return raster(d, r);
+    r->kind = STATE;
+    return send_all(1, r, sizeof *r);
 }
 
 static bool action(Doc *d, Command cmd) {
@@ -204,6 +211,16 @@ static bool action(Doc *d, Command cmd) {
     page.bytes[cmd.len] = 0;
     switch (cmd.op) {
     case DUMP: return inspect(d);
+    case OBSERVE: return page.deferred && observe(d, cmd.a, &page.match);
+    case CAPTURE: {
+        if (!page.deferred) return false;
+        d->pixels = W(malloc(d->width * d->height * 4));
+        if (!d->pixels) return false;
+        bool ok = raster(d, &r);
+        free(PTR(void, d->pixels));
+        d->pixels = 0;
+        return ok;
+    }
     case COPY_TEXT: {
         const char *text = (char *)page.bytes;
         r.kind = TEXT_REPLY;
@@ -249,12 +266,31 @@ static bool action(Doc *d, Command cmd) {
         label(r.status, sizeof r.status, STR(brHref(brLink(hit))));
         break;
     }
+    case CLICK_REF: case FOCUS_REF: case FILL_REF: {
+        if (!page.deferred) return false;
+        Draw *draw = reference_draw(d, cmd.a);
+        Word node = draw ? brFocusable(W(draw)) : 0;
+        if (!node || (cmd.op == FILL_REF && !brEditable(node))) {
+            r.kind = REFUSED;
+            return send_all(1, &r, sizeof r);
+        }
+        page.anchor = page.extent = 0;
+        brReveal(W(d), W(draw));
+        d->focus = node;
+        if (cmd.op == FOCUS_REF) break;
+        if (cmd.op == FILL_REF) {
+            layout = brEdit(W(d), W(s), cmd.len, 2);
+            break;
+        }
+        goto activate;
+    }
     case CLICK:
         page.anchor = page.extent = 0;
         d->focus = brHit(W(d), cmd.a, cmd.b);
         /* fall through */
-    case ACTIVATE: {
-        Word flags = brActivate(W(d), cmd.op == CLICK, page.web, W(r.target));
+    case ACTIVATE:
+    activate: {
+        Word flags = brActivate(W(d), cmd.op != ACTIVATE, page.web, W(r.target));
         layout = flags & 1;
         r.submission = !!(flags & 2);
         break;
@@ -298,7 +334,10 @@ int renderer(void) {
     if (!restrict_renderer(&limited)) { fail("Cannot isolate the renderer"); return 1; }
     Command cmd;
     Reply initial = {0};
-    if (!receive(0, &cmd, sizeof cmd) || (cmd.op != OPEN && (cmd.op != WEB_DOCUMENT || !limited)) ||
+    if (!receive(0, &cmd, sizeof cmd)) goto error;
+    page.deferred = (cmd.op & DEFER_PAINT) != 0;
+    cmd.op &= ~DEFER_PAINT;
+    if ((cmd.op != OPEN && (cmd.op != WEB_DOCUMENT || !limited)) ||
         !open_document(d, cmd) || !reflow(d) || !present(d, &initial)) goto error;
     while (receive(0, &cmd, sizeof cmd)) if (!action(d, cmd)) goto error;
     return 0;
