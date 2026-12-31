@@ -2,6 +2,7 @@
 
 import os
 import sys
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
@@ -88,6 +89,16 @@ def seed():
         0,
     ]
     return os.urandom(1024) + bytes(cmos)
+
+
+@dataclass(frozen=True)
+class CleanBoot:
+    # Device buffers only. No serialized images, user state, output or code
+    # caches. Same public test process and boot entropy, never another tenant.
+    size: int
+    start: int
+    state: tuple
+    steps: int
 
 
 class Appliance:
@@ -187,6 +198,67 @@ class Appliance:
         send(noise, slot * 1040, seed())
         return start
 
+    def clean_boot(self, size):
+        check(0 < size <= 1024 * 1036, "invalid clean boot length")
+        t0 = perf_counter_ns()
+        q = self.q
+        state = tuple(
+            cl.Buffer(self.ctx, MF.READ_WRITE, b.size)
+            for b in (self.vm, self.ram, self.noise, self.log)
+        )
+        regs, ram, noise, log = state
+        for buf in (regs, log):
+            cl.enqueue_fill_buffer(q, buf, np.uint32(0), 0, buf.size)
+        out = cl.Buffer(self.ctx, MF.READ_WRITE, 64)
+        cl.enqueue_fill_buffer(q, out, np.uint8(0xA5), 0, out.size)
+        uploads = []
+        start = self.place(ram, noise, 0, ["relay"], bytes(size), uploads)
+        for _ in range(48):
+            last = self.boot(
+                q,
+                (1,),
+                (1,),
+                regs,
+                ram,
+                self.code,
+                self.map,
+                noise,
+                out,
+                np.uint32(0),
+                log,
+                self.app,
+                np.uint32(SLICE),
+            )
+        q.flush()
+        last.wait()
+        words = self.read(regs, len(FIELDS) * 4).view("<u4")
+        r = dict(zip(FIELDS, map(int, words), strict=True))
+        limits = dict(line.split()[1:] for line in (GUEST / "limits.h").read_text().splitlines())
+        check(
+            r["user"] == r["boots"] == 1
+            and not any(
+                r[name]
+                for name in (
+                    "done",
+                    "error",
+                    "written",
+                    "pending",
+                    "schedule",
+                    "turns",
+                    "syscalls",
+                    "dispatches",
+                    "exit_seen",
+                    "stage",
+                    "flags",
+                )
+            )
+            and limits["FPSCHEDULE"] == f"{r['pc']}u"
+            and np.all(self.read(out, 64) == 0xA5),
+            f"missing pristine scheduler entry: {r}",
+        )
+        print("boot to fpSchedule", size, r, (perf_counter_ns() - t0) / 1e6, "ms", flush=True)
+        return CleanBoot(size, start, state, r["steps"])
+
     def islands(self):
         fixtures = [
             (["upper", "mask"], b"alpha 2026", 0, b"ALPHA ####"),
@@ -245,7 +317,7 @@ class Appliance:
             )
         print(f"{n} concurrent Form guests, private RAM and guarded replies matched")
 
-    def submit(self, args, raw, batch=None, *, slices=48):
+    def submit(self, args, raw, batch=None, *, slices=48, clean=None):
         q = self.q
         t0 = perf_counter_ns()
         cap = len(batch.request) if batch is not None else max(32, len(raw))
@@ -275,9 +347,21 @@ class Appliance:
             cl.enqueue_fill_buffer(q, batch.dst, np.uint8(0xA5), 0, batch.reply.size)
         out = cl.Buffer(self.ctx, MF.READ_WRITE, cap + 64)
         cl.enqueue_fill_buffer(q, out, np.uint8(0xA5), 0, cap + 64)
-        cl.enqueue_fill_buffer(q, self.vm, np.uint32(0), 0, self.vm.size)
-        uploads, downloads = [], []
-        start = self.place(self.ram, self.noise, 0, args, raw, uploads)
+        uploads, downloads, restores = [], [], []
+        if clean is None:
+            cl.enqueue_fill_buffer(q, self.vm, np.uint32(0), 0, self.vm.size)
+            start = self.place(self.ram, self.noise, 0, args, raw, uploads)
+        else:
+            check(
+                batch is not None and args == ["relay"] and cap == len(raw) == clean.size,
+                "clean boot is bound to one relay length",
+            )
+            start = clean.start
+            for dst, src in zip(
+                (self.vm, self.ram, self.noise, self.log), clean.state, strict=True
+            ):
+                restores.append(cl.enqueue_copy(q, dst, src, byte_count=dst.size))
+            uploads.append(cl.enqueue_copy(q, self.ram, raw, dst_offset=start, is_blocking=False))
         release = cl.UserEvent(self.ctx)
         events = []
         try:
@@ -361,12 +445,16 @@ class Appliance:
             events.extend((admitted, compiled, last))
         report.update(timing.profile(stamps(events), slices, chain_wall))
         report["upload_us"] = sum(timing.durations(stamps(uploads))) / 1000
+        report["restore_us"] = sum(timing.durations(stamps(restores))) / 1000
         report["release_us"] = release_cpu / 1000
         report["submit_thread_us"] = service_cpu / 1000
         report["process_us"] = service_process / 1000
         report["buffers"] = (
             self.resident_bytes + out.size + (batch.dst.size if batch is not None else 0)
         )
+        if clean is not None:
+            report["buffers"] += sum(b.size for b in clean.state)
+            report["resumed_steps"] = report["steps"] - clean.steps
         report["trace_text"] = (
             self.read(self.log, min(report["trace"], 1024), downloads).tobytes()
             if report["trace"]
@@ -384,7 +472,8 @@ class Appliance:
         report["download_us"] = sum(timing.durations(stamps(downloads))) / 1000
         report["wall_us"] = (perf_counter_ns() - t0) / 1000
         check(
-            report["upload_us"] + report["device_us"] + report["download_us"] <= report["wall_us"],
+            report["restore_us"] + report["upload_us"] + report["device_us"] + report["download_us"]
+            <= report["wall_us"],
             f"OpenCL event time exceeds enclosing wall: {report}",
         )
         if not report["done"] or report["error"]:
@@ -539,13 +628,56 @@ def workload(vm, jobs):
     )
 
 
-def bench(vm, jobs):
+def exercise_restore(vm, batch):
+    original = batch.request
+    full = vm.compile(batch, slices=128)
+    compare.verify(batch.jobs, batch.objects)
+    clean = vm.clean_boot(len(original))
+    try:
+        vm.submit(["relay"], original[:-1], batch, clean=clean)
+    except ValueError as exc:
+        check("relay length" in str(exc), "wrong restore length rejection")
+    else:
+        raise ValueError("restored the wrong input shape")
+    # Use the exact same arenas, not three allocations: changed success,
+    # final-entry failure with full erasure, then the original valid batches.
+    batch.request = original.replace(b"29 * b", b"25 * b", 1)
+    check(batch.request != original, "missing restore variation")
+    vm.compile(batch, clean=clean, slices=128)
+    check(image.digest(batch.objects) != compare.ANSWERS[batch.jobs][1], "reused stale answer")
+    bad = drive.Batch(vm.engine, [cases.source(f"{batch.width - 2}-i")], batch.width)
+    batch.request = original[:-1036] + bad.request
+    result, _ = vm.submit(["relay"], batch.request, batch, clean=clean, slices=128)
+    check(
+        result["flags"] == 1 and batch.status[-1, 0] == 4 and not np.any(batch.status[:-1, 0]),
+        "missing restored tail rollback",
+    )
+    batch.request = original
+    return clean, full
+
+
+def bench(vm, jobs, *, restore=False):
     batch = workload(vm, jobs)
     n = batch.width
+    clean = None
+    if restore:
+        clean, full = exercise_restore(vm, batch)
     samples = []
     for trial in range(4):
-        result = vm.compile(batch, slices=128)
+        result = vm.compile(batch, slices=128, clean=clean)
         compare.verify(jobs, batch.objects)
+        if restore:
+            for key in (
+                "steps",
+                "traps",
+                "syscalls",
+                "faults",
+                "schedule",
+                "turns",
+                "dispatches",
+                "trace_text",
+            ):
+                check(result[key] == full[key], f"restored guest changed {key}")
         samples.append(result)
         print(jobs, n, "warmup" if trial == 0 else f"trial {trial}", result, flush=True)
     print(
@@ -562,6 +694,7 @@ def bench(vm, jobs):
                 "compile_us",
                 "handoff_us",
                 "upload_us",
+                "restore_us",
                 "download_us",
                 "wall_us",
                 "cpu_compile_us",
@@ -594,8 +727,8 @@ def main():
         verify_compiler(vm)
     elif mode == "verify-capacity":
         verify_capacity(vm)
-    elif mode == "warp-bench":
-        bench(vm, width)
+    elif mode in ("warp-bench", "warp-restore"):
+        bench(vm, width, restore=mode == "warp-restore")
     elif mode == "warp-pairs":
         import pairs
 

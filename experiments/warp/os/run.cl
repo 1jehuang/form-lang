@@ -29,6 +29,9 @@ static inline void execute(VMARGS, CODE, VMIO, global const uchar *app, uint lim
     }
     ++s->slices;
     for (uint k = 0; k < limit && !s->error && !s->done; ++k) {
+        // Only the clean-boot benchmark supplies a zero output capacity.
+        // Stop before fpSchedule, not after any turn or input syscall.
+        if (!cap && s->pc == FPSCHEDULE) return;
         uint pc = s->pc;
         if (pc >= SITE_COUNT || (pc >= U_OFFSET) != s->user) DIE(BAD_IP);
         Site t = code[pc];
@@ -172,7 +175,7 @@ kernel void boot(global uchar *records, RAM, CODE, VMIO, global const uchar *app
     noise += slot * 130;
     out += slot * (cap + 64);
     logbuf += slot * TRACE_CAP;
-    if (vm->done || vm->error) return;
+    if (vm->done || vm->error || (!cap && vm->pc == FPSCHEDULE)) return;
     VM state = *vm;
     execute(&state, ram, code, map, noise, out, cap, logbuf, app, limit);
     *vm = state;

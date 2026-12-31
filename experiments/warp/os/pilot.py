@@ -170,7 +170,15 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "mode",
-        choices=("warp-verify", "warp-bench", "warp-batch", "warp-pairs", "smoke", "cubin"),
+        choices=(
+            "warp-verify",
+            "warp-bench",
+            "warp-restore",
+            "warp-batch",
+            "warp-pairs",
+            "smoke",
+            "cubin",
+        ),
     )
     ap.add_argument("width", nargs="?", type=int, default=1025)
     ap.add_argument("--images", type=Path, default=image.ROOT / ".lake/serverless")
@@ -214,7 +222,7 @@ def main():
                         "verify-capacity",
                     )
                 ]
-            elif args.mode == "warp-bench":
+            elif args.mode in ("warp-bench", "warp-restore"):
                 jobs = [(args.mode, count) for count in (1, 256, 1024)]
             else:
                 jobs = [(args.mode, args.width)]
