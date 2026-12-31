@@ -180,6 +180,22 @@ challenge stale and expired clocks with a matching ticket. A failed lease
 cannot resume. Even final success keeps the reservation pinned. These are
 not real PCI changes, reads from a laptop or evidence of durable storage.
 
+### Mediating the command word in private RAM
+
+[The owner wrapper](../scripts/xps/XgMediation.md) calls the actual
+lease. Only its grant and revoke results, with a separate matching right,
+can change bit 2 of the command word in a **private RAM copy** of the
+header. An aligned 16-bit store leaves the adjacent status untouched.
+The wrapper reads the command back and checks the full 64-byte delta.
+This does not replace the next independent acknowledgment or authorize
+release. A failed readback can mean the store already happened. Stop and
+quarantine rather than retrying.
+
+[The observer](../scripts/xps/XgMediation.inc) supplies independent
+rights, checks both changes with nonzero status bytes and completes the
+single read through shutdown. This tests the decision and write sequence,
+not real PCI configuration access, ordering or ownership of the XPS.
+
 ## Evidence
 
 The five matching `*Plan.form` roots in `scripts/xps` give the architecture-2

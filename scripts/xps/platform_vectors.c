@@ -74,6 +74,7 @@
 #include "DualRoot.inc"
 #include "DualUnit.inc"
 #include "XgLease.inc"
+#include "XgMediation.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -180,6 +181,7 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO DualUnit=", testDualUnit());
     failed |= row("IO XgLeaseMap=", testXgLeaseMap());
     failed |= row("IO XgLease=", testXgLease());
+    failed |= row("IO XgMediation=", testXgMediation());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

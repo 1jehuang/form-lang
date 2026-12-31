@@ -1,0 +1,133 @@
+import XgMediationPlan
+system implements XpsIo
+# Private RAM only. xgMediate is the sole entry in this owner profile.
+# No configuration pointer, physical endpoint or acknowledgement output.
+# See XgMediation.md for trusted transfer and independent evidence.
+
+# The stopped radio's sampled command must be exact. Use the same XG
+# identity predicate as the cold preflight, and match all 64 bytes to
+# the fresh lease header, including command, status and reserved bytes.
+proc xgMediateFrame u
+local c p q base cmd v
+v = load16 u 1412
+if v != 0x402 goto bad
+c = u + 4096
+p = u + 512
+base = load64 c 88
+cmd = load16 p 4
+v = call xgPci c base cmd
+if v != 1 goto bad
+q = c + 192
+v = call dualRootSame p q 64
+return v
+bad:
+return 0
+end
+
+# One independent capability for each change, never a reusable flag.
+# Bind the entire lease ticket and endpoint. No residual authority on
+# ordinary calls, including both confirmations.
+proc xgMediateRight u stage
+local a t p q v
+a = u + 1536
+if stage == 0 goto grant
+if stage == 7 goto revoke
+v = call xgLeaseBlank a 520
+return v
+grant:
+v = load64 a 512
+if v != 0x10406 goto bad
+goto bind
+revoke:
+v = load64 a 512
+if v != 0x20402 goto bad
+bind:
+t = u + 1024
+v = call dualRootSame a t 448
+if v != 1 goto bad
+p = u + 512
+q = a + 448
+v = call dualRootSame q p 64
+return v
+bad:
+return 0
+end
+
+# After the immediate command readback, require that exactly BME changed
+# across the whole image relative to the still-immutable input header.
+proc xgMediateDelta u
+local x y p q v
+x = load64 u 512
+y = load64 u 4288
+x = x ^ 0x400000000
+if x != y goto bad
+p = u + 520
+q = u + 4296
+v = call dualRootSame p q 56
+return v
+bad:
+return 0
+end
+
+# Busy before any dispatch. Only the continuation of this actual lease
+# call can issue a command. Keep the mirror at 255 on any uncertainty,
+# even if the lease has advanced or the single store has already issued.
+proc xgMediate d u m epoch serial now
+local stage next v p old want
+v = call dualUnitArgs d u m
+if v != 1 goto absent
+v = load64 u 128
+if v != 10 goto absent
+stage = load64 u 288
+if stage == 9 goto absent
+if stage == 255 goto absent
+if 8 < stage goto fault
+store64 u 254 288
+v = load64 u 160
+if v != stage goto fault
+v = call xgMediateFrame u
+if v != 1 goto fault
+v = call xgMediateRight u stage
+if v != 1 goto fault
+# cut vetted d u m epoch serial now stage
+vetted:
+next = call xgLease d u m epoch serial now
+if next == 0 goto fault
+if 9 < next goto fault
+v = load64 u 160
+if v != next goto fault
+v = load64 u 288
+if v != 254 goto fault
+if next == 1 goto grant
+if next == 8 goto revoke
+if stage == 0 goto fault
+if stage == 7 goto fault
+goto commit
+grant:
+if stage != 0 goto fault
+old = 0x402
+want = 0x406
+goto change
+revoke:
+if stage != 7 goto fault
+old = 0x406
+want = 0x402
+change:
+p = u + 512
+v = load16 p 4
+if v != old goto fault
+store16 p want 4
+v = load16 p 4
+if v != want goto fault
+v = call xgMediateDelta u
+if v != 1 goto fault
+commit:
+v = load64 u 288
+if v != 254 goto fault
+store64 u next 288
+return next
+fault:
+store64 u 255 288
+absent:
+return 0
+end

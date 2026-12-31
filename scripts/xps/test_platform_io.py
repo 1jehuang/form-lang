@@ -92,6 +92,8 @@ BAD = {
     'DualUnit': ('v = call dmSelect p len 0x100', 'v = call dmSelect p len 0xa3', 'dualUnitRoute'),
     'XgLeaseMap': ('v = call scUnitBack m 10 iqa rt', 'v = call scUnitBack m 10 iqa iqa', 'xgLeaseUnit'),
     'XgLease': ('v = call xgDrive c epoch rights op arg n', 'v = call xgDrive c epoch 255 op arg n', 'xgLeaseAction_run'),
+    'XgMediation': ('store16 p want 4', 'store32 p want 4',
+                    'xgMediate_vetted'),
 }
 
 
@@ -1251,6 +1253,51 @@ class Devices(unittest.TestCase):
             ('XgLease', 'xgLeaseDispatch',
              ('v = call xgLeaseUnit t m rt', 'v = call xgLeaseUnit t m c'),
              ('xgLeaseUnit t m rt (ok (xgLeaseBar', 'xgLeaseUnit t m c (ok (xgLeaseBar')),
+            ('XgMediation', 'xgMediateSingleStore',
+             ('store16 p want 4', 'store16 p want 6'),
+             ('write16 p (lit 0x4) (lit want) back', 'write16 p (lit 0x6) (lit want) back')),
+            ('XgMediation', 'xgMediateSingleStore',
+             ('next = call xgLease d u m epoch serial now',
+              'next = call xgLease d u m epoch serial serial'),
+             ('xgLease d u m epoch serial now step', 'xgLease d u m epoch serial serial step')),
+            ('XgMediation', 'xgMediateSingleStore',
+             ('if v != old goto fault', 'if v == old goto fault'),
+             ('eq v (lit old) issue fault', 'eq v (lit old) fault issue')),
+            ('XgMediation', 'xgMediateSingleStore',
+             ('want = 0x402', 'want = 0x406'),
+             ('change 0x406 0x402', 'change 0x406 0x406')),
+            ('XgMediation', 'xgMediateAuthority',
+             ('if v != 0x20402 goto bad', 'if v != 0x10406 goto bad'),
+             ('(right 0x20402) none', '(right 0x10406) none')),
+            ('XgMediation', 'xgMediateAuthority',
+             ('v = call xgLeaseBlank a 520', 'v = call xgLeaseBlank a 512'),
+             ('let none := xgLeaseBlank a (lit 0x208) ret;',
+              'let none := xgLeaseBlank a (lit 0x200) ret;')),
+            ('XgMediation', 'xgMediateIdentity',
+             ('v = load16 u 1412', 'v = load16 u 1414'),
+             ('read16 u (lit 0x584) (fun (v : V)', 'read16 u (lit 0x586) (fun (v : V)')),
+            ('XgMediation', 'xgMediateAuthority',
+             ('v = call dualRootSame a t 448', 'v = call dualRootSame a t 288'),
+             ('let ticket := dualRootSame a (plus u (lit 0x400)) (lit 0x1c0)',
+              'let ticket := dualRootSame a (plus u (lit 0x400)) (lit 0x120)')),
+            ('XgMediation', 'xgMediateOnlyBme',
+             ('x = x ^ 0x400000000', 'x = x ^ 0x1000400000000'),
+             ('eq (bxor x (lit 0x400000000)) y tail', 'eq (bxor x (lit 0x1000400000000)) y tail')),
+            ('XgMediation', 'xgMediateExclusive',
+             ('store64 u 254 288', 'store64 u 0 288'),
+             ('write64 u slot (lit 0xfe) held', 'write64 u slot (lit 0x0) held')),
+            ('XgMediation', 'xgMediateSingleStore',
+             BAD['XgMediation'][:2],
+             ('write16 p (lit 0x4) (lit want) back', 'write32 p (lit 0x4) (lit want) back')),
+            ('XgMediation', 'xgMediateSingleStore',
+             ('if next == 1 goto grant', 'if stage == 1 goto grant'),
+             ('eq next one grant', 'eq stage one grant')),
+            ('XgMediation', 'xgMediateSingleStore',
+             ('if next == 8 goto revoke', 'if next == 7 goto revoke'),
+             ('eq next (lit 0x8) revoke', 'eq next (lit 0x7) revoke')),
+            ('XgMediation', 'xgMediateSingleStore',
+             ('if v != want goto fault', 'if v != want goto commit'),
+             ('eq v (lit want) checked fault', 'eq v (lit want) checked commit')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -1539,6 +1586,25 @@ class Devices(unittest.TestCase):
         code = bytes.fromhex('48 8b 45 f0 48 c7 c1 ff 00 00 00 48 89 88 a0 00 00 00')
         self.assertEqual(self.text.count(code), 1)
         self._reject_byte(self.text.index(code) + 14, 9341)
+
+    def test_linked_mediation(self):
+        # Mutate a single byte in the linked executable, not in the input
+        # assembly. The post-store read must be the *second* load of +4.
+        for row, offset, encoded in [
+            (9366, 9, '48 8b 45 c8 48 c7 c1 06 04 01 00 48 39 c8'),  # grant right
+            (9369, 9, '48 8b 45 c8 48 c7 c1 02 04 02 00 48 39 c8'),  # revoke right
+            (9383, 10, '48 8b 45 f0 48 b9 00 00 00 00 04 00 00 00 48 31 c8'),  # BME delta
+            (9410, 9, '4c 8b 45 d8 4c 8b 4d d0 e8 62 f9 ff ff'),  # xgLease rel32
+            (9425, 3, '48 c7 c0 06 04 00 00 48 89 45 a0'),  # grant value
+            (9429, 3, '48 c7 c0 02 04 00 00 48 89 45 a0'),  # revoke value
+            (9433, 8, '48 8b 45 b0 48 8b 4d a0 66 89 48 04'),  # word store prefix
+            (9434, 12, '66 89 48 04 48 8b 45 b0 48 0f b7 40 04'),  # readback offset
+            (9443, 7, '48 8b 45 f0 48 c7 c1 ff 00 00 00 48 89 88 20 01 00 00'),  # quarantine
+        ]:
+            with self.subTest(row=row):
+                code = bytes.fromhex(encoded)
+                self.assertEqual(self.text.count(code), 1)
+                self._reject_byte(self.text.index(code) + offset, row)
 
     def _reject_byte(self, offset, row):
         q = self.work / 'quote'

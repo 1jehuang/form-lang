@@ -27,13 +27,13 @@ MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'WlanDomain', 'WlanUnit',
            'XgGrant', 'XgIdentify', 'XgControl', 'XgQueue',
            'XgDrive', 'XgDomain',
-           'DualRoot', 'DualUnit', 'XgLeaseMap', 'XgLease')
-PROFILE = '3c1e2e369c22cd76cf44f16b02e6066dc5c4020756d4a7ea8e9dc253403df52a'
-APPROVAL = 'da2cf4576c6cd6b447dffc9e96497ed214c49e4d37feca6d427f786fd13413f5'
-WORK = 'c7e4413252c31c7f11fd4fe29559f6f8d7e390fe1940a269acb8b8671bc1d660'
-ROWS = 9872  # Ordered work, including control labels.
-LINKED = 9342  # Closed claims for the emitted procedure and statement rows.
-RX = 'd2ad446d728cc479b25acf1e8ef0c789a39e33dc4a51821f0c47e5672d31f3c6'
+           'DualRoot', 'DualUnit', 'XgLeaseMap', 'XgLease', 'XgMediation')
+PROFILE = '0973d80e56c0fc90204ed1f6fb9b29788869eb2b91bbefc7a95964d5c2d228a6'
+APPROVAL = '559d3aa7af15933e2212a823e6efc5fda237a153a66565b84ba263330b277192'
+WORK = '418f2ab8a21a3816b7f1a0408940a59aadfdd7f206142237ad6a0685e4937870'
+ROWS = 9976  # Ordered work, including control labels.
+LINKED = 9444  # Closed claims for the emitted procedure and statement rows.
+RX = '03747447065fdbd235b64a15bd9898775aae65dfbf1210e05f61376b01e0e38c'
 
 
 def _receipts(profile, log):
@@ -45,7 +45,7 @@ def _receipts(profile, log):
             if kind == 'cut':
                 claim += '_' + args[0]
             facts.append(f'checked Arch{claim} by term'.encode())
-    require(len(facts) == len(set(facts)) == 899 and all(log.count(row) == 1 for row in facts),
+    require(len(facts) == len(set(facts)) == 909 and all(log.count(row) == 1 for row in facts),
             'missing hardware protocol receipt')
 
 
