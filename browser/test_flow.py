@@ -300,6 +300,15 @@ end
         # It has to be the named theorem that fails, before any assembly.
         modules = self.render_modules()
         mutations = [
+            ('Png', 'pngBigEndian', 'b = x >> 24', 'b = x >> 23'),
+            ('PngOut', 'pngBitLimit', 'if n > limit goto fail', 'if n >= limit goto fail'),
+            ('Inflate', 'deflateBitLimit', 'if next > limit goto bad', 'if next >= limit goto bad'),
+            ('Inflate', 'deflateWindow', 'if distance > i goto bad', 'if distance >= i goto bad'),
+            ('Inflate', 'adlerTrailer', 'b = b + a', 'b = b + x'),
+            ('PngPass', 'bitmapCapacity', 'if n > capacity goto bad', 'if n >= capacity goto bad'),
+            ('PngColor', 'transferRoot', 'if b >= a goto done', 'if b > a goto done'),
+            ('PngIn', 'paethComposition', 'if pa > pb goto up', 'if pa >= pb goto up'),
+            ('PngIn', 'paethComposition', 'y = b - a', 'y = a - b'),
             ('Url', 'submissionOrigin', 'call brOrigin base out', 'call brOrigin base base'),
             ('Query', 'fragmentExcluded', 'stop = call buPart start 35', 'stop = call buPart start 63'),
             ('Script', 'noScriptOwner', 'call jsRun doc source 0', 'call jsRun doc source 1'),

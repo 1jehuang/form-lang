@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 FORM = HERE.parent / 'form'
 OUT = HERE / 'out'
 BINARY = OUT / 'form-browser'
-LIBS = ('sdl2', 'wayland-client', 'freetype2', 'libpng', 'libjpeg', 'libwebp', 'libcurl')
+LIBS = ('sdl2', 'wayland-client', 'freetype2', 'libjpeg', 'libwebp', 'libcurl')
 PAGES = ('index.html', 'guide.html', 'workshop.html', 'sighting.html', 'card.html', 'reader.css')
 PLATFORM = ('main', 'mobile', 'agent', 'observe', 'form_plan', 'session', 'transport', 'resource', 'isolate', 'font',
             'image', 'inspect', 'render', 'chrome', 'presenter', 'gui')

@@ -1,0 +1,320 @@
+import RenderModel
+system implements Profile
+
+# PNG: 8-bit RGBA, Up filter, one zlib stream in one IDAT.
+# Scratch: 320 packed codes, CRC table at 2048, one delta row at 4096.
+proc poCheck work p n
+local table c
+table = work + 2048
+c = call pnCrc table p n
+p = p + n
+call pnWrite32 p c
+return 0
+end
+
+# Store canonical code reversed for DEFLATE. Low byte is the bit count.
+proc poCode p x width tail extra
+local z b
+z = tail << width
+b = width + extra
+loop:
+width = width - 1
+tail = x & 1
+tail = tail << width
+z = z | tail
+x = x >> 1
+if width != 0 goto loop
+z = z << 8
+z = z + b
+store32 p z
+return 0
+end
+
+proc poTables work
+local i p x n b k t
+p = work + 2048
+call pnTable p
+p = work
+i = 0
+byte:
+x = i + 257
+t = call poCode p x 9 0 0
+p = p + 4
+i = i + 1
+if i < 256 goto byte
+store32 work 2
+store32 work 0x108 1020
+# Codes 256..319 here represent 1..64 additional pixels at distance 4.
+# Derive length symbol and extra bits from length minus 3 (RFC 1951).
+i = 4
+run:
+x = i - 3
+k = x
+n = 0
+scale:
+if k < 8 goto short
+k = k >> 1
+n = n + 1
+goto scale
+short:
+b = k << n
+x = x - b
+b = n * 4
+b = b + k
+b = b + 37
+n = n + 1
+if b == 64 goto longest
+t = call poCode p b 7 x n
+goto advance
+longest:
+t = call poCode p 8 5 x n
+advance:
+p = p + 4
+i = i + 4
+if i <= 256 goto run
+return 0
+end
+
+proc poPush work acc sym
+local p code bits shift
+p = sym << 2
+p = work + p
+code = load32 p
+bits = code & 255
+code = code - bits
+shift = acc & 255
+code = code << shift
+acc = acc + code
+acc = acc + bits
+return acc
+end
+
+# limit excludes the 20-byte trailer, so the 8-byte store is in bounds.
+# Every append leaves the next partial byte zero above the used bits.
+proc poWrite out pos limit token
+local p b n
+n = token & 255
+n = pos + n
+if n > limit goto fail
+p = pos >> 3
+p = out + p
+b = load8 p
+pos = pos & 7
+token = token >> 8
+token = token << pos
+token = token | b
+store64 p token
+return n
+fail:
+return 0
+end
+
+# Subtract all three channels independently using guard bits in 16-bit lanes.
+proc poUp p prev w row
+local mask a b t
+mask = 0xff00ff00ff
+if p != prev goto pixel
+mask = 0
+pixel:
+a = load32 p
+b = load32 prev
+t = a << 24
+a = a | t
+a = a | 0x10001000100
+t = b << 24
+b = b | t
+b = b & mask
+a = a - b
+a = a & 0xff00ff00ff
+store64 row a
+row = row + 8
+p = p + 4
+prev = prev + 4
+w = w - 1
+if w != 0 goto pixel
+return row
+end
+
+# pixels is a little-endian XRGB32 array. All three buffers are disjoint.
+# Literals cost <=29 bits/pixel (+6 in row one). A match adds <=13 bits
+# for at least one more pixel. Bound: ceil((684 + 9h + 29wh + 6w)/8) + 20.
+proc brPngBound w h
+local t bits
+if w == 0 goto fail
+if h == 0 goto fail
+if w > 4096 goto fail
+if h > 4096 goto fail
+t = w * h
+if t > 12582912 goto fail
+bits = t * 29
+t = w * 6
+bits = bits + t
+t = h * 9
+bits = bits + t
+bits = bits + 691
+bits = bits >> 3
+bits = bits + 20
+return bits
+fail:
+return 0
+end
+
+# Accept smaller buffers too if the actual compressed image fits. Leave
+# enough room for the fixed header and the final, speculative 8-byte write.
+proc brPng pixels w h out cap work
+local t q p prev stride pos row stop alpha s1 s2 r g b n c sum weight bits
+if pixels == 0 goto fail
+if out == 0 goto fail
+if work == 0 goto fail
+t = call brPngBound w h
+if t == 0 goto fail
+if cap < 105 goto fail
+if cap <= 67108864 goto bounded
+cap = 67108864
+bounded:
+cap = cap - 20
+cap = cap << 3
+t = call poTables work
+store64 out 0x0a1a0a0d474e5089
+store64 out 0x524448490d000000 8
+p = out + 16
+t = call pnWrite32 p w
+p = out + 20
+t = call pnWrite32 p h
+store32 out 0x608 24
+store8 out 0 28
+p = out + 12
+t = call poCheck work p 17
+store32 out 0x54414449 37
+store16 out 0x0178 41
+# Final dynamic block, 333 header bits. Code lengths: 0:2, 1..254:9,
+# 255:8, 256..283:7, 284:5. Distance 4 alone uses one zero bit.
+# Code-length alphabet 1,2,5,7,8,9,16,17 each has width 3.
+store64 out 0xc000301b6037c3e5 43
+store64 out 0xef7bdef7bdef7630 51
+store64 out 0xdef7bdef7bdef7bd 59
+store64 out 0xbdef7bdef7bdef7b 67
+store64 out 0x3def7bc6ef7bdef7 75
+store64 out 0x74 83
+pos = 677
+stride = w << 2
+prev = pixels
+alpha = 255
+s1 = 1
+s2 = 0
+scan:
+row = work + 4096
+stop = call poUp pixels prev w row
+pos = call poWrite out pos cap 0x18109
+if pos == 0 goto fail
+s1 = s1 + 2
+s2 = s2 + s1
+pixel:
+c = load64 row
+row = row + 8
+n = 1
+match:
+if row == stop goto emit
+if n == 65 goto emit
+t = load64 row
+if c != t goto emit
+n = n + 1
+row = row + 8
+goto match
+emit:
+r = c >> 16
+r = r & 255
+g = c >> 32
+b = c & 255
+bits = call poPush work 0 r
+bits = call poPush work bits g
+bits = call poPush work bits b
+bits = call poPush work bits alpha
+if n == 1 goto write
+t = n + 254
+bits = call poPush work bits t
+write:
+pos = call poWrite out pos cap bits
+if pos == 0 goto fail
+# Adler-32 for n copies: sum prefix weights and the arithmetic progression.
+sum = r + g
+weight = r + sum
+sum = sum + b
+weight = weight + sum
+sum = sum + alpha
+weight = weight + sum
+t = n - 1
+t = t * sum
+t = t << 1
+weight = weight + t
+t = s1 << 2
+weight = weight + t
+weight = weight * n
+s2 = s2 + weight
+sum = sum * n
+s1 = s1 + sum
+if row < stop goto pixel
+s1 = s1 % 65521
+s2 = s2 % 65521
+prev = pixels
+pixels = pixels + stride
+alpha = 0
+h = h - 1
+if h != 0 goto scan
+pos = call poWrite out pos cap 0x1207
+if pos == 0 goto fail
+pos = pos + 7
+pos = pos >> 3
+p = out + pos
+s2 = s2 << 16
+s2 = s2 | s1
+t = call pnWrite32 p s2
+q = out + 33
+bits = pos - 37
+t = call pnWrite32 q bits
+q = out + 37
+bits = bits + 4
+t = call poCheck work q bits
+store64 p 0x444e454900000000 8
+store32 p 0x826042ae 16
+pos = pos + 20
+return pos
+fail:
+return 0
+end
+
+# Position and limit are in bits. Reject before reading the partial byte.
+def appendToken (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (buf pos limit token : V) : R :=
+  let zero := n 0x0;
+  let endBit := plus pos (band token (n 0xff));
+  let ptr := plus buf (shr pos (n 0x3));
+  let data := shl (shr token (n 0x8)) (band pos (n 0x7));
+  lt limit endBit (ret zero) (read8 ptr zero (fun (prior : V) =>
+    write64 ptr zero (bor data prior) (ret endBit)))
+
+# law pngBitLimit : Conforms ArchSig_poWrite appendToken ArchBody_poWrite
+theorem pngBitLimit : Conforms ArchSig_poWrite appendToken ArchBody_poWrite :=
+  renderRefl ArchSig_poWrite appendToken
+
+# At most 29 bits per pixel, 6 extra per first-row pixel and 9 per row.
+def snapshotBudget (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (bad : R) (width height : V) : R :=
+  let zero := n 0x0;
+  let side := n 0x1000;
+  let count := mul width height;
+  let pixels := plus (mul count (n 0x1d)) (mul width (n 0x6));
+  let bits := plus pixels (mul height (n 0x9));
+  let bytes := shr (plus bits (n 0x2b3)) (n 0x3);
+  eq width zero bad (eq height zero bad (lt side width bad (lt side height bad
+    (lt (n 0xc00000) count bad (ret (plus bytes (n 0x14)))))))
+
+# law pngFrameBudget : Conforms ArchSig_brPngBound snapshotBudget ArchBody_brPngBound
+theorem pngFrameBudget : Conforms ArchSig_brPngBound snapshotBudget ArchBody_brPngBound :=
+  renderRefl ArchSig_brPngBound snapshotBudget

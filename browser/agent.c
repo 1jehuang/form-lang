@@ -3,7 +3,6 @@
 #include "agent.h"
 #include "session.h"
 #include <limits.h>
-#include <png.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -101,21 +100,16 @@ static bool report(Agent *a, Driver *d, unsigned offset) {
 
 static bool screenshot(Page *p, unsigned revision) {
     if (!event(p, (Command){.op = CAPTURE}, NULL)) return false;
-    png_image image = {.version = PNG_IMAGE_VERSION, .width = p->w, .height = p->h,
-                       .format = PNG_FORMAT_BGRA, .flags = PNG_IMAGE_FLAG_FAST};
-    for (size_t i = 0; i < (size_t)p->w * p->h; ++i) p->pixels[i] |= 0xff000000;
-    size_t n = PNG_IMAGE_PNG_SIZE_MAX(image);
-    unsigned char *png = malloc(n);
-    bool ok = png && png_image_write_to_memory(&image, png, &n, 0, p->pixels, 0, NULL);
-    png_image_free(&image);
+    Buffer image = encode_frame(p->pixels, p->w, p->h);
+    bool ok = image.data != NULL;
     free(p->pixels);
     p->pixels = NULL;
     if (ok) {
         printf("{\"ok\":true,\"revision\":%u,\"width\":%u,\"height\":%u,\"png_bytes\":%zu}\n",
-               revision, p->w, p->h, n);
-        ok = !ferror(stdout) && !fflush(stdout) && send_all(1, png, n);
+               revision, p->w, p->h, image.len);
+        ok = !ferror(stdout) && !fflush(stdout) && send_all(1, image.data, image.len);
     }
-    free(png);
+    free(image.data);
     return ok;
 }
 

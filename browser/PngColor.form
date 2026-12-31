@@ -1,0 +1,145 @@
+import PngTypes
+import RenderModel
+system implements Profile
+
+# Map a PNG gAMA sample to the browser's 8-bit display response (gamma 2.2).
+# Solve only the 255 half-step thresholds, not a power per pixel. Unsigned
+# Q31 values in [0,1] keep products <= 2^62. Newton starts above the root.
+proc piRoot x
+local a b
+if x == 0 goto zero
+x = x << 31
+a = 0x80000000
+loop:
+b = x / a
+b = b + a
+b = b >> 1
+if b >= a goto done
+a = b
+goto loop
+done:
+return a
+zero:
+return 0
+end
+
+# x^(gamma*2.2), exponent in Q24. Compute fractional and integral parts
+# independently, using successive square roots and successive squares.
+proc piPower x exponent
+local bit t root value
+value = 0x80000000
+bit = 0x800000
+root = x
+fraction:
+root = call piRoot root
+t = exponent & bit
+if t == 0 goto skip
+value = value * root
+value = value >> 31
+skip:
+bit = bit >> 1
+if bit != 0 goto fraction
+exponent = exponent >> 24
+whole:
+if exponent == 0 goto done
+t = exponent & 1
+if t == 0 goto square
+value = value * x
+value = value >> 31
+square:
+x = x * x
+x = x >> 31
+exponent = exponent >> 1
+goto whole
+done:
+return value
+end
+
+# A zero table is identity on 8-bit data. With no declared transfer,
+# assume display encoding up through 8 bits and linear samples for 16.
+proc piTable meta table
+local bits gamma exponent max i x pos stop
+bits = load64 meta Pi_bits
+gamma = load64 meta Pi_gamma
+max = 255
+if bits != 16 goto small
+max = 65535
+if gamma != 0 goto start
+gamma = 100000
+goto start
+small:
+store64 meta 0 Pi_table
+if gamma == 0 goto done
+if gamma == 45455 goto done
+start:
+store64 meta table Pi_table
+exponent = gamma * 22
+exponent = exponent << 24
+exponent = exponent / 1000000
+store8 table 0
+table = table + 1
+pos = 1
+i = 0
+level:
+x = i + i
+x = x + 1
+x = x << 31
+x = x / 510
+if gamma == 45455 goto scale
+x = call piPower x exponent
+scale:
+stop = x * max
+stop = stop + 0x7fffffff
+stop = stop >> 31
+fill:
+if pos >= stop goto next
+store8 table i
+table = table + 1
+pos = pos + 1
+goto fill
+next:
+i = i + 1
+if i < 255 goto level
+last:
+if pos > max goto done
+store8 table 255
+table = table + 1
+pos = pos + 1
+goto last
+done:
+return 0
+end
+
+# Straight alpha is always linear. Test transparency keys on the original
+# samples, before any precision reduction or transfer operation.
+proc piShade table rgb shift mask
+local c out n p
+n = 3
+out = 0
+loop:
+c = rgb & mask
+p = table + c
+c = load8 p
+n = n - 1
+p = 2 - n
+p = p << 3
+c = c << p
+out = out | c
+rgb = rgb >> shift
+if n != 0 goto loop
+return out
+end
+
+# An integer square-root step never recurs with a larger estimate.
+def rootIteration (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (again : V -> V -> R) (radicand hi : V) : R :=
+  quot radicand hi (fun (lo : V) =>
+    let mid := shr (plus lo hi) (n 0x1);
+    lt mid hi (again radicand mid) (ret hi))
+
+# law transferRoot : Conforms ArchSig_piRoot_loop rootIteration ArchBody_piRoot_loop
+theorem transferRoot : Conforms ArchSig_piRoot_loop rootIteration ArchBody_piRoot_loop :=
+  renderRefl ArchSig_piRoot_loop rootIteration

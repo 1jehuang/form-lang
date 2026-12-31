@@ -1,0 +1,174 @@
+import PngTypes
+import RenderModel
+system implements Profile
+
+# PNG Adam7: x origin, y origin, column step and row step (low byte first).
+# Pass zero is the ordinary full image. Empty passes have no filter byte.
+proc piGrid pass
+if pass == 0 goto plain
+if pass == 1 goto first
+if pass == 2 goto second
+if pass == 3 goto third
+if pass == 4 goto fourth
+if pass == 5 goto fifth
+if pass == 6 goto sixth
+return 0x02010100
+plain:
+return 0x01010000
+first:
+return 0x08080000
+second:
+return 0x08080004
+third:
+return 0x08040400
+fourth:
+return 0x04040002
+fifth:
+return 0x04020200
+sixth:
+return 0x02020001
+end
+
+# A single pass plan drives both the exact inflate size and placement.
+proc piPlan meta
+local w h pixels pass p grid x y dx dy cols rows size n t
+w = load64 meta Pi_width
+h = load64 meta Pi_height
+pixels = load64 meta Pi_channels
+t = load64 meta Pi_bits
+pixels = pixels * t
+t = pixels + 7
+t = t >> 3
+store64 meta t Pi_bpp
+pass = load64 meta Pi_interlace
+p = meta + Pi_size
+n = 0
+loop:
+grid = call piGrid pass
+x = grid & 255
+if x >= w goto next
+y = grid >> 8
+y = y & 255
+if y >= h goto next
+dx = grid >> 16
+dx = dx & 255
+dy = grid >> 24
+cols = w - x
+cols = cols - 1
+cols = cols / dx
+cols = cols + 1
+rows = h - y
+rows = rows - 1
+rows = rows / dy
+rows = rows + 1
+size = cols * pixels
+size = size + 7
+size = size >> 3
+store64 p cols PiPass_columns
+store64 p rows PiPass_rows
+store64 p size PiPass_bytes
+t = y * w
+t = t + x
+t = t << 2
+store64 p t PiPass_start
+t = dx << 2
+store64 p t PiPass_step
+t = dy * w
+t = t << 2
+store64 p t PiPass_advance
+size = size + 1
+size = size * rows
+n = n + size
+p = p + PiPass_size
+next:
+if pass == 0 goto done
+pass = pass + 1
+if pass <= 7 goto loop
+done:
+store64 meta p Pi_passes
+return n
+end
+
+proc piDimension w h capacity
+local n
+if w == 0 goto bad
+if h == 0 goto bad
+if w > 4096 goto bad
+if h > 4096 goto bad
+n = w * h
+n = n * 4
+if n > 33554432 goto bad
+if n > capacity goto bad
+return n
+bad:
+return 0
+end
+
+# Allocation is separate from writing: check the header before requesting
+# workspace, then recheck capacity against this same header on entry.
+proc brPngBytes src len capacity
+local x p w h
+if len < 33 goto bad
+if len > 2097152 goto bad
+x = load64 src
+if x != 0x0a1a0a0d474e5089 goto bad
+x = load32 src 8
+if x != 0x0d000000 goto bad
+x = load32 src 12
+if x != 0x52444849 goto bad
+p = src + 16
+w = call pnRead32 p
+p = p + 4
+h = call pnRead32 p
+x = call piDimension w h capacity
+return x
+bad:
+return 0
+end
+
+# 1 KiB for plans, 64 KiB transfer table, 1 KiB CRC table, 4 KiB
+# inflater, input-sized IDAT copy and at most 2*7*4096 extra bytes for
+# partial last bytes and filter selectors. A 16-bit pixel uses <=8 bytes.
+proc brPngWork len capacity bits
+if len > 2097152 goto bad
+if capacity > 33554432 goto bad
+if bits != 16 goto total
+capacity = capacity + capacity
+total:
+capacity = capacity + len
+capacity = capacity + 131072
+return capacity
+bad:
+return 0
+end
+
+# Cap both dimensions before multiplying, then respect the remaining bytes.
+def decodeBudget (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (reject : R) (w h available : V) : R :=
+  let zero := n 0x0;
+  let max := n 0x1000;
+  let bytes := mul (mul w h) (n 0x4);
+  eq w zero reject (eq h zero reject (lt max w reject (lt max h reject
+    (lt (n 0x2000000) bytes reject (lt available bytes reject (ret bytes))))))
+
+# law bitmapCapacity : Conforms ArchSig_piDimension decodeBudget ArchBody_piDimension
+theorem bitmapCapacity : Conforms ArchSig_piDimension decodeBudget ArchBody_piDimension :=
+  renderRefl ArchSig_piDimension decodeBudget
+
+# Only high-depth samples can need two raw bytes per output channel.
+def decodeWorkspace (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (length pixels bits : V) : R :=
+  let size := fun (data : V) => ret (plus (plus data length) (n 0x20000));
+  let bad := ret (n 0x0);
+  lt (n 0x200000) length bad (lt (n 0x2000000) pixels bad
+    (eq bits (n 0x10) (size (plus pixels pixels)) (size pixels)))
+
+# law pngScratch : Conforms ArchSig_brPngWork decodeWorkspace ArchBody_brPngWork
+theorem pngScratch : Conforms ArchSig_brPngWork decodeWorkspace ArchBody_brPngWork :=
+  renderRefl ArchSig_brPngWork decodeWorkspace

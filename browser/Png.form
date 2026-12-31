@@ -1,0 +1,100 @@
+import RenderModel
+system implements Profile
+
+# The CRC covers exactly the chunk type and payload, not its length field.
+# IEEE reversed polynomial. Build 256 entries in caller-owned memory once.
+proc pnTable table
+local i x left bit
+i = 0
+byte:
+x = i
+left = 8
+step:
+bit = x & 1
+bit = bit * 0xedb88320
+x = x >> 1
+x = x ^ bit
+left = left - 1
+if left != 0 goto step
+store32 table x
+table = table + 4
+i = i + 1
+if i < 256 goto byte
+return 0
+end
+
+proc pnCrc table p n
+local c b k
+c = 0xffffffff
+loop:
+if n == 0 goto done
+b = load8 p
+b = b ^ c
+b = b & 255
+b = b << 2
+k = table + b
+b = load32 k
+c = c >> 8
+c = c ^ b
+p = p + 1
+n = n - 1
+goto loop
+done:
+c = c ^ 0xffffffff
+return c
+end
+
+proc pnRead32 p
+local v x i
+v = 0
+i = 0
+loop:
+x = load8 p
+v = v << 8
+v = v + x
+p = p + 1
+i = i + 1
+if i < 4 goto loop
+return v
+end
+
+proc pnWrite32 p x
+local b
+b = x >> 24
+store8 p b
+b = x >> 16
+store8 p b 1
+b = x >> 8
+store8 p b 2
+store8 p x 3
+return 0
+end
+
+# PNG lengths, dimensions and checksums all use network byte order.
+def networkWord (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R) (dst word : V) : R :=
+  let byte := fun (i shift : RenderWord) => write8 dst (n i) (shr word (n shift));
+  byte 0x0 0x18 (byte 0x1 0x10 (byte 0x2 0x8 (write8 dst (n 0x3) word (ret (n 0x0)))))
+
+# law pngBigEndian : Conforms ArchSig_pnWrite32 networkWord ArchBody_pnWrite32
+theorem pngBigEndian : Conforms ArchSig_pnWrite32 networkWord ArchBody_pnWrite32 :=
+  renderRefl ArchSig_pnWrite32 networkWord
+
+# Reflect the table index and advance by one byte per polynomial step.
+def crcOctet (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (again : V -> V -> V -> V -> R) (table src count crc : V) : R :=
+  let zero := n 0x0;
+  let next := n 0x1;
+  eq count zero (ret (bxor crc (n 0xffffffff))) (read8 src zero (fun (b : V) =>
+    let slot := band (bxor b crc) (n 0xff);
+    read32 (plus table (shl slot (n 0x2))) zero (fun (entry : V) =>
+      again table (plus src next) (sat count next) (bxor (shr crc (n 0x8)) entry))))
+
+# law pngCrcByte : Conforms ArchSig_pnCrc_loop crcOctet ArchBody_pnCrc_loop
+theorem pngCrcByte : Conforms ArchSig_pnCrc_loop crcOctet ArchBody_pnCrc_loop :=
+  renderRefl ArchSig_pnCrc_loop crcOctet

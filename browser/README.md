@@ -8,7 +8,7 @@ It is not ready for accounts or untrusted daily browsing.
 
 On x86-64 Linux, start in the repository root with the checkout's `./form`,
 Python 3, a C11 compiler, `pkg-config` and Liberation Sans and Mono fonts.
-`pkg-config --exists sdl2 wayland-client freetype2 libpng libjpeg libwebp libcurl`
+`pkg-config --exists sdl2 wayland-client freetype2 libjpeg libwebp libcurl`
 checks the development packages. No display is needed for inspection.
 
 ```sh
@@ -166,13 +166,18 @@ The C adapter and transport are tested, not covered by the renderer proofs.
   clipboard in response to user input. `Choices` maintains radio groups and
   checkbox state. `Submit` serializes GET forms. `Query` and `Percent` decode
   local result parameters. `Url` and `History`
-  resolve addresses and manage 64 entries per tab.
+  resolve addresses and manage 64 entries per tab. `PngOut` encodes opaque
+  screenshots and Mobile strips. `Inflate`, `PngPass`, `PngColor` and `PngIn`
+  decode static PNGs, including indexed color, transparency keys, Adam7 and
+  16-bit samples. The display transfer approximates gamma 2.2 with a fixed-point
+  lookup table. There is no ICC profile engine or animation playback.
 * **C host:** window controls and input routing, jobs, navigation commits,
   resource access, renderer process management and IPC. SDL handles window
   events. On Wayland, `presenter.c` submits shared-memory buffers and waits
   for release before reuse. The renderer uses FreeType for local font metrics,
-  glyph masks and static path icons, and libpng/libjpeg/libwebp for bitmap
-  decoding. The host uses libcurl for HTTPS. None of these libraries
+  glyph masks and static path icons, and libjpeg/libwebp for those bitmap
+  formats. The host uses libcurl for HTTPS. An indirect dependency such as
+  FreeType can itself still load libpng. None of these libraries
   implements the DOM, page layout or scripting.
 * **Boundaries:** each new document gets a fresh renderer process. It loads
   fixed fonts, restricts syscalls, then receives bytes. Requests for CSS and

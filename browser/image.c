@@ -9,7 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <jpeglib.h>
-#include <png.h>
 #include <webp/decode.h>
 
 static Bitmap *allocate(unsigned w, unsigned h, size_t available) {
@@ -20,17 +19,17 @@ static Bitmap *allocate(unsigned w, unsigned h, size_t available) {
 }
 
 static Bitmap *png(const unsigned char *bytes, size_t len, size_t cap) {
-    png_image info = {.version = PNG_IMAGE_VERSION};
-    Bitmap *b = NULL;
-    if (png_image_begin_read_from_memory(&info, bytes, len)) {
-        info.format = PNG_FORMAT_BGRA;
-        b = allocate(info.width, info.height, cap);
-        if (b && !png_image_finish_read(&info, NULL, b + 1, 0, NULL)) {
-            free(b);
-            b = NULL;
-        }
+    size_t pixels = brPngBytes(W(bytes), len, cap);
+    if (!pixels) return NULL;
+    size_t need = brPngWork(len, pixels, bytes[24]);
+    if (!need) return NULL;
+    Bitmap *b = malloc(sizeof(*b) + pixels);
+    void *work = malloc(need);
+    if (!work || !b || brReadPng(W(bytes), len, W(b), pixels, W(work)) != 1) {
+        free(b);
+        b = NULL;
     }
-    png_image_free(&info);
+    free(work);
     return b;
 }
 
@@ -285,7 +284,7 @@ static Bitmap *icon(const unsigned char *bytes, size_t len, size_t cap) {
 
 Bitmap *decode_image(const unsigned char *bytes, size_t len, size_t *remaining) {
     Bitmap *b = NULL;
-    if (len >= 8 && !png_sig_cmp(bytes, 0, 8)) b = png(bytes, len, *remaining);
+    if (len && bytes[0] == 0x89) b = png(bytes, len, *remaining);
     else if (len >= 2 && bytes[0] == 255 && bytes[1] == 216) b = jpeg(bytes, len, *remaining);
     /* libwebp also accepts bare VP8 chunks. Require a WebP container. */
     else if (len >= 12 && !memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "WEBP", 4))

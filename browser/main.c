@@ -4,7 +4,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <png.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,14 +31,27 @@ static const char help[] =
     "  replace:TEXT, find:TEXT, find-next, find-prev, select:X,Y, extend:X,Y, select-all,\n"
     "  clear-selection. Coordinates are in page viewport pixels.\n";
 
+/* The platform supplies only disjoint storage and the output stream. */
+Buffer encode_frame(const uint32_t *pixels, unsigned width, unsigned height) {
+    size_t cap = brPngBound(width, height);
+    Buffer result = {0};
+    if (!cap || !pixels) return result;
+    unsigned char *out = malloc(cap), *work = malloc(36864);
+    if (out && work) result.len = brPng(W(pixels), width, height, W(out), cap, W(work));
+    free(work);
+    if (result.len && result.len <= cap) result.data = out;
+    else { free(out); result.len = 0; }
+    return result;
+}
+
 bool snapshot(Page *p, const char *output) {
-    png_image image = {.version = PNG_IMAGE_VERSION, .width = p->w, .height = p->h,
-                       .format = PNG_FORMAT_BGRA};
-    size_t n = (size_t)p->w * p->h;
-    for (size_t i = 0; i < n; ++i) p->pixels[i] |= 0xff000000;
-    bool ok = png_image_write_to_file(&image, output, 0, p->pixels, 0, NULL);
-    if (!ok) fprintf(stderr, "snapshot: %s\n", image.message);
-    png_image_free(&image);
+    Buffer image = encode_frame(p->pixels, p->w, p->h);
+    if (!image.data) { fputs("snapshot: encoding failed\n", stderr); return false; }
+    FILE *file = fopen(output, "wb");
+    bool ok = file && fwrite(image.data, 1, image.len, file) == image.len;
+    if (file && fclose(file)) ok = false;
+    if (!ok) perror("snapshot");
+    free(image.data);
     return ok;
 }
 

@@ -7,6 +7,25 @@ A law can constrain a single calculation, a call
 boundary or one step of a loop. This is not a
 proof of CSS conformance, of any particular page, or of the final executable.
 
+## PNG input and snapshots
+
+The same architecture includes 12 codec laws. For example, `bitmapCapacity`
+checks dimension and byte limits, `deflateWindow` the back-reference guard,
+and `pngBitLimit` the check before a packed output store. `paethComposition`
+applies the reflected predictor to the actual reflected distance calculation,
+not a postulated callback. It checks the choice and tie order against the
+three independent distances under saturating subtraction. Changing either
+procedure and proposing fresh flows must still fail that theorem.
+
+These are not proofs that arbitrary PNGs decompress safely or that the
+encoder and decoder are inverses. `test_png.py` independently constructs
+scanlines, covers all legal color/depth combinations and interlacing, checks
+guard regions and rejection, and reads native screenshots with Pillow. The
+CLI, persistent agent and Mobile all use the same encoder. The fast Up-filter
+and repeated-pixel code favors speed and bounded scratch over compression
+ratio. Decode scratch is released after each image. Its upper bound is
+128 KiB plus the input and one output-sized region (two for 16-bit input).
+
 ## Example: a centered block
 
 For a normal block with `width:auto; max-width:320px; margin:0 auto`, a

@@ -1,0 +1,489 @@
+import RenderModel
+system implements Profile
+# RFC 1950/1951 for PNG. Disjoint src[len], dst[want], work[4 KiB].
+# work: payload base, bit cursor, bit limit, window, then CL order at 32,
+# CL lengths at 64, lengths at 96, CL tree at 512, fixed/dynamic at 1024/2048.
+# A 32-bit lookahead may touch the Adler trailer, never consume its bits.
+proc ziRead w n
+local pos limit next p x mask
+pos = load64 w 8
+limit = load64 w 16
+next = pos + n
+if next > limit goto bad
+store64 w next 8
+p = load64 w 0
+x = pos >> 3
+p = p + x
+x = load32 p
+pos = pos & 7
+x = x >> pos
+mask = 1 << n
+mask = mask - 1
+x = x & mask
+return x
+bad:
+return 65536
+end
+
+# Canonical tree: 16 halfword counts, 16 sort cursors, up to 288 symbols.
+proc ziTree t lens n strict
+local i p k q c slots total
+store64 t 0
+store64 t 0 8
+store64 t 0 16
+store64 t 0 24
+i = 0
+count:
+p = lens + i
+k = load8 p
+if k > 15 goto bad
+k = k << 1
+q = t + k
+c = load16 q
+c = c + 1
+store16 q c
+i = i + 1
+if i < n goto count
+total = 0
+slots = 1
+i = 2
+levels:
+q = t + i
+c = load16 q
+slots = slots << 1
+if c > slots goto bad
+slots = slots - c
+store16 q total 32
+total = total + c
+i = i + 2
+if i < 32 goto levels
+if slots == 0 goto valid
+# Only a single one-bit symbol or an unused distance alphabet can be short.
+if strict != 0 goto bad
+c = load16 t 2
+if c != total goto bad
+valid:
+i = 0
+sort:
+p = lens + i
+k = load8 p
+if k == 0 goto skip
+k = k << 1
+q = t + k
+c = load16 q 32
+p = c << 1
+p = t + p
+store16 p i 64
+c = c + 1
+store16 q c 32
+skip:
+i = i + 1
+if i < n goto sort
+return 1
+bad:
+return 0
+end
+
+# At each level subtract the leaves before descending to the next level.
+proc ziCode w t
+local pos limit p x code offset k b count
+pos = load64 w 8
+limit = load64 w 16
+if pos >= limit goto bad
+p = load64 w 0
+x = pos >> 3
+p = p + x
+x = load32 p
+b = pos & 7
+x = x >> b
+code = 0
+offset = 0
+k = 2
+bit:
+b = x & 1
+x = x >> 1
+code = code << 1
+code = code + b
+p = t + k
+count = load16 p
+if code < count goto found
+code = code - count
+offset = offset + count
+k = k + 2
+if k < 32 goto bit
+bad:
+return 65536
+found:
+k = k >> 1
+pos = pos + k
+if pos > limit goto bad
+store64 w pos 8
+offset = offset + code
+offset = offset << 1
+p = t + offset
+code = load16 p 64
+return code
+end
+
+# Expand the combined literal/length and distance length sequence.
+proc ziLengths w lens n nc
+local cl tree i p k value ok sym last reps bits more
+cl = w + 64
+tree = w + 512
+store64 cl 0
+store64 cl 0 8
+store64 cl 0 16
+# 16 17 18 0 8 7 9 6 10 5 11 4 12 3 13 2 14 1 15
+store64 w 0x0609070800121110 32
+store64 w 0x020d030c040b050a 40
+store32 w 0x0f010e 48
+i = 0
+order:
+value = call ziRead w 3
+if value > 7 goto bad
+p = w + i
+k = load8 p 32
+p = cl + k
+store8 p value
+i = i + 1
+if i < nc goto order
+ok = call ziTree tree cl 19 1
+if ok == 0 goto bad
+i = 0
+last = 0
+read:
+sym = call ziCode w tree
+if sym > 18 goto bad
+if sym >= 16 goto repeat
+last = sym
+reps = 1
+goto emit
+repeat:
+reps = 3
+bits = 2
+if sym != 16 goto zeros
+if i == 0 goto bad
+goto extra
+zeros:
+last = 0
+bits = 3
+if sym == 17 goto extra
+reps = 11
+bits = 7
+extra:
+more = call ziRead w bits
+reps = reps + more
+k = i + reps
+if k > n goto bad
+emit:
+p = lens + i
+store8 p last
+i = i + 1
+reps = reps - 1
+if reps != 0 goto emit
+if i < n goto read
+value = load8 lens 256
+if value == 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc ziTables w t fixed
+local lens i p value h nl nd nc n ok
+lens = w + 96
+if fixed == 0 goto dynamic
+nl = 288
+nd = 32
+i = 0
+fill:
+value = 0x0808080808080808
+if i < 144 goto put
+value = 0x0909090909090909
+if i < 256 goto put
+value = 0x0707070707070707
+if i < 280 goto put
+value = 0x0808080808080808
+if i < 288 goto put
+value = 0x0505050505050505
+put:
+p = lens + i
+store64 p value
+i = i + 8
+if i < 320 goto fill
+goto build
+dynamic:
+h = call ziRead w 14
+if h > 16383 goto bad
+nl = h & 31
+nl = nl + 257
+if nl > 286 goto bad
+nd = h >> 5
+nd = nd & 31
+nd = nd + 1
+nc = h >> 10
+nc = nc + 4
+n = nl + nd
+ok = call ziLengths w lens n nc
+if ok == 0 goto bad
+build:
+ok = call ziTree t lens nl 0
+if ok == 0 goto bad
+t = t + 640
+lens = lens + nl
+ok = call ziTree t lens nd 0
+return ok
+bad:
+return 0
+end
+
+# Extra-bit groups of four lengths or two distances, before adding 3 or 1.
+proc ziExpand w c shift
+local k unit mask base x
+k = c >> shift
+if k > 1 goto extra
+return c
+extra:
+k = k - 1
+unit = 1 << shift
+mask = unit - 1
+base = c & mask
+base = base + unit
+base = base << k
+x = call ziRead w k
+x = x + base
+return x
+end
+
+# Forward byte copies also implement overlapping LZ77 matches.
+proc ziCopy src dst n
+local x
+loop:
+if n == 0 goto done
+x = load8 src
+store8 dst x
+src = src + 1
+dst = dst + 1
+n = n - 1
+goto loop
+done:
+return 0
+end
+
+proc ziStored w dst want i
+local off limit p n inv next
+limit = load64 w 16
+limit = limit >> 3
+off = load64 w 8
+off = off + 7
+off = off >> 3
+p = load64 w 0
+p = p + off
+off = off + 4
+if off > limit goto bad
+n = load16 p
+inv = load16 p 2
+inv = inv + n
+if inv != 65535 goto bad
+off = off + n
+if off > limit goto bad
+next = i + n
+if next > want goto bad
+off = off << 3
+store64 w off 8
+p = p + 4
+dst = dst + i
+call ziCopy p dst n
+return next
+bad:
+return 0xffffffff
+end
+
+proc ziBlock w t dst want i
+local dt window sym p n next distance src
+dt = t + 640
+window = load64 w 24
+read:
+sym = call ziCode w t
+if sym >= 256 goto nonliteral
+if i >= want goto bad
+p = dst + i
+store8 p sym
+i = i + 1
+goto read
+nonliteral:
+if sym == 256 goto done
+if sym > 285 goto bad
+n = 258
+if sym == 285 goto match
+sym = sym - 257
+n = call ziExpand w sym 2
+n = n + 3
+if n > 257 goto bad
+match:
+next = i + n
+if next > want goto bad
+sym = call ziCode w dt
+if sym > 29 goto bad
+distance = call ziExpand w sym 1
+distance = distance + 1
+if distance > window goto bad
+if distance > i goto bad
+p = dst + i
+src = p - distance
+call ziCopy src p n
+i = next
+goto read
+done:
+return i
+bad:
+return 0xffffffff
+end
+
+# With at most 65 MiB even the unreduced sum of sums is below 2^60.
+proc ziAdler p n trailer
+local a b x check
+a = 1
+b = 0
+loop:
+if n == 0 goto finish
+x = load8 p
+a = a + x
+b = b + a
+p = p + 1
+n = n - 1
+goto loop
+finish:
+a = a % 65521
+b = b % 65521
+b = b << 16
+a = a + b
+check = call pnRead32 trailer
+if a != check goto bad
+return 1
+bad:
+return 0
+end
+
+proc brInflate src len dst want work
+local cmf flg temp window h last t ready i ok
+if len < 8 goto bad
+if len > 2097152 goto bad
+if want > 68157440 goto bad
+cmf = load8 src
+flg = load8 src 1
+if cmf > 120 goto bad
+temp = cmf & 15
+if temp != 8 goto bad
+temp = flg & 32
+if temp != 0 goto bad
+temp = cmf << 8
+temp = temp + flg
+temp = temp % 31
+if temp != 0 goto bad
+temp = cmf >> 4
+window = 256 << temp
+src = src + 2
+len = len - 6
+temp = len << 3
+store64 work src
+store64 work 0 8
+store64 work temp 16
+store64 work window 24
+i = 0
+ready = 0
+block:
+h = call ziRead work 3
+if h >= 6 goto bad
+last = h & 1
+if h < 2 goto stored
+if h < 4 goto fixed
+t = work + 2048
+ok = call ziTables work t 0
+if ok == 0 goto bad
+goto coded
+fixed:
+t = work + 1024
+if ready != 0 goto coded
+ready = call ziTables work t 1
+if ready == 0 goto bad
+coded:
+i = call ziBlock work t dst want i
+goto more
+stored:
+i = call ziStored work dst want i
+more:
+if i > want goto bad
+if last == 0 goto block
+if i != want goto bad
+temp = load64 work 8
+temp = temp + 7
+temp = temp >> 3
+if temp != len goto bad
+src = src + len
+ok = call ziAdler dst want src
+return ok
+bad:
+return 0
+end
+
+# The bit cursor cannot advance into the checksum trailer.
+def readPayload (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R) (work width : V) : R :=
+  let zero := n 0x0;
+  let cursor := n 0x8;
+  let mask := sat (shl (n 0x1) width) (n 0x1);
+  read64 work cursor (fun (pos : V) => read64 work (n 0x10) (fun (limit : V) =>
+    let finish := plus pos width;
+    lt limit finish (ret (n 0x10000)) (write64 work cursor finish
+      (read64 work zero (fun (base : V) => read32 (plus base (shr pos (n 0x3))) zero
+        (fun (bits : V) => ret (band (shr bits (band pos (n 0x7))) mask)))))))
+
+# law deflateBitLimit : Conforms ArchSig_ziRead readPayload ArchBody_ziRead
+theorem deflateBitLimit : Conforms ArchSig_ziRead readPayload ArchBody_ziRead :=
+  renderRefl ArchSig_ziRead readPayload
+
+# A match may overlap its prefix, never precede it or exceed the window.
+def matchBounds (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (decode : Read V R) (expand copy : V -> V -> V -> (V -> R) -> R)
+    (again : V -> V -> V -> V -> V -> V -> V -> R)
+    (match : V -> V -> V -> V -> V -> V -> V -> V -> R) (bad : R)
+    (work tree dst bound size distTree window len : V) : R :=
+  let finish := plus size len;
+  let ptr := plus dst size;
+  let one := n 0x1;
+  lt bound finish bad (decode work distTree (fun (code : V) =>
+    lt (n 0x1d) code bad (expand work code one (fun (offset : V) =>
+      let distance := plus offset one;
+      lt window distance bad (lt size distance bad (copy (sat ptr distance) ptr len
+        (fun (ignored : V) => again work tree dst bound finish distTree window)))))))
+
+# law deflateWindow : Conforms ArchSig_ziBlock_match matchBounds ArchBody_ziBlock_match
+theorem deflateWindow : Conforms ArchSig_ziBlock_match matchBounds ArchBody_ziBlock_match :=
+  renderRefl ArchSig_ziBlock_match matchBounds
+
+# Accumulate the running prefix sums. Compare both residues to the trailer.
+def adlerCheck (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (network : V -> (V -> R) -> R) (again : V -> V -> V -> V -> V -> R)
+    (p count trailer a b : V) : R :=
+  let one := n 0x1;
+  let zero := n 0x0;
+  let reduce := fun (x : V) => rem x (n 0xfff1);
+  let check := reduce a (fun (low : V) => reduce b (fun (high : V) =>
+    network trailer (fun (expected : V) =>
+      eq (plus low (shl high (n 0x10))) expected (ret one) (ret zero))));
+  eq count zero check (read8 p zero (fun (v : V) =>
+    let sum := plus a v;
+    again (plus p one) (sat count one) trailer sum (plus b sum)))
+
+# law adlerTrailer : Conforms ArchSig_ziAdler_loop adlerCheck ArchBody_ziAdler_loop
+theorem adlerTrailer : Conforms ArchSig_ziAdler_loop adlerCheck ArchBody_ziAdler_loop :=
+  renderRefl ArchSig_ziAdler_loop adlerCheck

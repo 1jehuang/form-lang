@@ -75,5 +75,6 @@ Buffer resource(Access *access, char *url, unsigned kind, char *error);
 Page *load_page(Access *access, const char *url, unsigned w, unsigned h, char *error);
 void close_page(Page *page);
 bool event(Page *page, Command cmd, const void *data);
+Buffer encode_frame(const uint32_t *pixels, unsigned width, unsigned height);
 bool snapshot(Page *page, const char *output);
 extern const char *executable;

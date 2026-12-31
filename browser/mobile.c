@@ -3,7 +3,6 @@
 #include "session.h"
 #include <arpa/inet.h>
 #include <limits.h>
-#include <png.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,7 +32,6 @@ static bool paint_strip(Page *p, uint32_t *pixels, unsigned first, unsigned rows
         memcpy(pixels + (size_t)(at - first) * p->w, p->pixels, bytes);
     }
     if (!scroll_to(p, top) || p->info.bottom != bottom) return false;
-    for (size_t i = 0; i < (size_t)rows * p->w; ++i) pixels[i] |= 0xff000000;
     return true;
 }
 
@@ -50,27 +48,23 @@ static bool frame(Driver *d) {
     size_t count = (size_t)rows * p->w;
     uint32_t *pixels = malloc(count * sizeof *pixels);
     if (!pixels) return false;
-    png_image image = {.version = PNG_IMAGE_VERSION, .width = p->w, .height = rows,
-                       .format = PNG_FORMAT_BGRA, .flags = PNG_IMAGE_FLAG_FAST};
-    size_t n = PNG_IMAGE_PNG_SIZE_MAX(image);
-    unsigned char *png = malloc(n);
-    bool ok = png && paint_strip(p, pixels, first, rows) &&
-              png_image_write_to_memory(&image, png, &n, 0, pixels, 0, NULL) && n <= 16u << 20;
+    Buffer image = {0};
+    if (paint_strip(p, pixels, first, rows)) image = encode_frame(pixels, p->w, rows);
     free(pixels);
-    png_image_free(&image);
+    bool ok = image.data && image.len <= 16u << 20;
     if (ok) {
         Word nav = W(d->tab.history);
         unsigned flags = (brPeek(nav, BACK) ? 1 : 0) | (brPeek(nav, FORWARD) ? 2 : 0) |
                          (info.editing ? 4 : 0) | (*d->error ? 8 : 0);
         const char *status = *d->error ? d->error : info.status;
         size_t a = strlen(p->url), b = strlen(info.title), c = strlen(status);
-        uint32_t header[] = {flags, p->w, h, top, bottom, first, rows, a, b, c, n};
+        uint32_t header[] = {flags, p->w, h, top, bottom, first, rows, a, b, c, image.len};
         for (size_t i = 0; i < sizeof header / sizeof *header; ++i) header[i] = htonl(header[i]);
         ok = send_all(1, "FMB1", 4) && send_all(1, header, sizeof header) &&
              send_all(1, p->url, a) && send_all(1, info.title, b) &&
-             send_all(1, status, c) && send_all(1, png, n);
+             send_all(1, status, c) && send_all(1, image.data, image.len);
     }
-    free(png);
+    free(image.data);
     return ok;
 }
 

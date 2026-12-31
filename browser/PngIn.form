@@ -1,0 +1,519 @@
+import PngTypes
+import Types
+import RenderModel
+system implements Profile
+
+# The enclosing span has at least n + 12 bytes. Check the reserved bit,
+# four ASCII letters and the complete CRC before interpreting any payload.
+proc piChunk table p n
+local tag i x crc check q
+p = p + 4
+tag = load32 p
+x = tag & 0x200000
+if x != 0 goto bad
+i = 0
+byte:
+q = p + i
+x = load8 q
+x = x | 32
+if x < 97 goto bad
+if x > 122 goto bad
+i = i + 1
+if i < 4 goto byte
+n = n + 4
+crc = call pnCrc table p n
+q = p + n
+check = call pnRead32 q
+if crc != check goto bad
+return tag
+bad:
+return 0
+end
+
+# PNG permits reduced depths only for gray and indexed pixels.
+proc piChannels mode bits
+if bits == 8 goto full
+if bits == 16 goto full
+if bits == 4 goto low
+if bits == 2 goto low
+if bits != 1 goto bad
+low:
+if mode == 0 goto single
+if mode == 3 goto single
+bad:
+return 0
+full:
+if mode == 2 goto rgb
+if mode == 4 goto ga
+if mode == 6 goto rgba
+if bits == 8 goto low
+if mode != 0 goto bad
+single:
+return 1
+rgb:
+return 3
+ga:
+return 2
+rgba:
+return 4
+end
+
+# tRNS gray and RGB keys are big-endian halfwords, even for 8-bit data.
+proc piKey p n limit
+local x v
+v = 0
+loop:
+x = load8 p
+if x != 0 goto bad
+x = load8 p 1
+if x >= limit goto bad
+v = v << 8
+v = v + x
+p = p + 2
+n = n - 2
+if n != 0 goto loop
+return v
+bad:
+return 0xffffffff
+end
+
+# Form subtraction saturates, so exactly one difference can be nonzero.
+proc piDiff a b
+local x y
+x = a - b
+y = b - a
+x = x + y
+return x
+end
+
+proc piPaeth a b c
+local pa pb pc x y
+pa = call piDiff b c
+pb = call piDiff a c
+x = a + b
+y = c + c
+pc = call piDiff x y
+if pa > pb goto up
+if pa > pc goto corner
+return a
+up:
+if pb > pc goto corner
+return b
+corner:
+return c
+end
+
+# p points at the filter byte. prev is the previous row's data or zero.
+proc piRestore p prev n bpp
+local f i q a b c x
+f = load8 p
+if f == 0 goto done
+if f > 4 goto bad
+p = p + 1
+i = 0
+loop:
+a = 0
+b = 0
+c = 0
+if i < bpp goto leftDone
+q = p - bpp
+a = load8 q
+leftDone:
+if prev == 0 goto choose
+q = prev + i
+b = load8 q
+if i < bpp goto choose
+q = q - bpp
+c = load8 q
+choose:
+if f == 1 goto add
+if f == 2 goto up
+if f == 4 goto paeth
+a = a + b
+a = a >> 1
+goto add
+up:
+a = b
+goto add
+paeth:
+a = call piPaeth a b c
+add:
+x = load8 p
+x = x + a
+store8 p x
+p = p + 1
+i = i + 1
+if i < n goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+# At most six bytes per RGB color, in network order.
+proc piRaw p n
+local v x
+v = 0
+loop:
+x = load8 p
+v = v << 8
+v = v | x
+p = p + 1
+n = n - 1
+if n != 0 goto loop
+return v
+end
+
+proc piRow meta pass p dst
+local key mode bits width step mask scale i bit q x rgb alpha n shift table stride
+key = load64 meta Pi_key
+mode = load64 meta Pi_mode
+bits = load64 meta Pi_bits
+table = load64 meta Pi_table
+width = load64 pass PiPass_columns
+step = load64 pass PiPass_step
+mask = 1 << bits
+mask = mask - 1
+shift = 8
+stride = 1
+scale = 255 / mask
+scale = scale * 0x010101
+if bits != 16 goto begin
+shift = 16
+stride = 2
+scale = 0x100010001
+begin:
+i = 0
+pixel:
+alpha = 255
+if mode == 4 goto gray
+if mode == 2 goto color
+if mode == 6 goto color
+if bits == 16 goto gray
+# Packed samples begin at the most significant bit of each row.
+bit = i * bits
+q = bit >> 3
+q = p + q
+x = load8 q
+bit = bit & 7
+bit = 8 - bit
+bit = bit - bits
+x = x >> bit
+x = x & mask
+if mode == 3 goto indexed
+rgb = x * scale
+if x != key goto emit
+alpha = 0
+goto emit
+indexed:
+if x >= key goto bad
+q = load64 meta Pi_palette
+n = x * 3
+q = q + n
+rgb = call piRaw q 3
+n = load64 meta Pi_alphas
+if x >= n goto emit
+q = load64 meta Pi_alpha
+q = q + x
+alpha = load8 q
+goto emit
+gray:
+x = call piRaw p stride
+rgb = x * scale
+p = p + stride
+if mode == 4 goto withAlpha
+if x != key goto emit
+alpha = 0
+goto emit
+color:
+n = stride * 3
+rgb = call piRaw p n
+p = p + n
+if mode == 6 goto withAlpha
+if rgb != key goto emit
+alpha = 0
+goto emit
+withAlpha:
+alpha = call piRaw p stride
+p = p + stride
+if bits != 16 goto emit
+alpha = alpha + 128
+alpha = alpha / 257
+emit:
+if table == 0 goto pack
+x = 1 << shift
+x = x - 1
+rgb = call piShade table rgb shift x
+pack:
+alpha = alpha << 24
+rgb = rgb | alpha
+store32 dst rgb
+dst = dst + step
+i = i + 1
+if i < width goto pixel
+return 1
+bad:
+return 0
+end
+
+proc piUnpack meta raw dest
+local pass stop stride bpp prev out count advance ok
+pass = meta + Pi_size
+stop = load64 meta Pi_passes
+bpp = load64 meta Pi_bpp
+next:
+if pass == stop goto done
+stride = load64 pass PiPass_bytes
+prev = 0
+out = load64 pass PiPass_start
+out = out + dest
+count = load64 pass PiPass_rows
+advance = load64 pass PiPass_advance
+row:
+ok = call piRestore raw prev stride bpp
+if ok == 0 goto bad
+prev = raw + 1
+ok = call piRow meta pass prev out
+if ok == 0 goto bad
+raw = prev + stride
+out = out + advance
+count = count - 1
+if count != 0 goto row
+pass = pass + PiPass_size
+goto next
+done:
+return 1
+bad:
+return 0
+end
+
+# Static PNG only. Ancillary animation payloads are not executed. Color
+# management here means gAMA and sRGB, not arbitrary ICC profile execution.
+proc piChunks src len meta idat crc
+local bits mode channels limit n size tag data x q phase packed pal colors trns alphas key gamma srgb
+bits = load64 meta Pi_bits
+mode = load64 meta Pi_mode
+channels = load64 meta Pi_channels
+limit = 1 << bits
+gamma = 0
+srgb = 0
+src = src + 33
+len = len - 33
+phase = 0
+packed = 0
+pal = 0
+colors = 0
+trns = 0
+alphas = 0
+key = 0xffffffffffffffff
+chunk:
+if len < 12 goto bad
+n = call pnRead32 src
+size = n + 12
+if size > len goto bad
+tag = call piChunk crc src n
+if tag == 0 goto bad
+data = src + 8
+src = src + size
+len = len - size
+if tag == 0x54414449 goto idat
+if phase != 1 goto classify
+phase = 2
+classify:
+if tag == 0x444e4549 goto iend
+if tag == 0x45544c50 goto plte
+if tag == 0x534e5274 goto transparency
+if tag == 0x414d4167 goto transfer
+if tag == 0x42475273 goto display
+x = tag & 32
+if x == 0 goto bad
+goto chunk
+transfer:
+if phase != 0 goto bad
+if pal != 0 goto bad
+if n != 4 goto bad
+if gamma != 0 goto bad
+gamma = call pnRead32 data
+if gamma == 0 goto bad
+if gamma > 0x7fffffff goto bad
+goto chunk
+display:
+if phase != 0 goto bad
+if pal != 0 goto bad
+if n != 1 goto bad
+if srgb != 0 goto bad
+x = load8 data
+if x > 3 goto bad
+srgb = 1
+goto chunk
+plte:
+if phase != 0 goto bad
+if pal != 0 goto bad
+if trns != 0 goto bad
+if mode == 0 goto bad
+if mode == 4 goto bad
+if n == 0 goto bad
+if n > 768 goto bad
+x = n % 3
+if x != 0 goto bad
+pal = data
+colors = n / 3
+if mode != 3 goto chunk
+if colors > limit goto bad
+key = colors
+goto chunk
+transparency:
+if phase != 0 goto bad
+if trns != 0 goto bad
+if mode >= 4 goto bad
+trns = data
+if mode != 3 goto colorKey
+if n == 0 goto bad
+if n > colors goto bad
+alphas = n
+goto chunk
+colorKey:
+x = channels << 1
+if n != x goto bad
+if bits == 16 goto fullKey
+key = call piKey data n limit
+if key == 0xffffffff goto bad
+goto chunk
+fullKey:
+key = call piRaw data n
+goto chunk
+idat:
+if phase == 2 goto bad
+phase = 1
+if mode != 3 goto copy
+if pal == 0 goto bad
+# The disjoint IDAT payloads together cannot exceed the capped source.
+copy:
+if n == 0 goto chunk
+x = load8 data
+q = idat + packed
+store8 q x
+data = data + 1
+packed = packed + 1
+n = n - 1
+goto copy
+iend:
+if n != 0 goto bad
+if len != 0 goto bad
+if packed < 8 goto bad
+if srgb == 0 goto finish
+gamma = 45455
+finish:
+store64 meta key Pi_key
+store64 meta pal Pi_palette
+store64 meta trns Pi_alpha
+store64 meta alphas Pi_alphas
+store64 meta gamma Pi_gamma
+return packed
+bad:
+return 0
+end
+
+# Disjoint spans: src[len], dest[Bitmap_size + capacity], and
+# work[brPngWork(len, capacity, source depth)]. Publish only after final row.
+proc brReadPng src len dest capacity work
+local width height bits mode channels n tag x q interlace packed table crc zip idat raw pixels size
+if src == 0 goto bad
+if dest == 0 goto bad
+if work == 0 goto bad
+if capacity > 33554432 goto bad
+x = call brPngBytes src len capacity
+if x == 0 goto bad
+crc = work + 66560
+call pnTable crc
+q = src + 8
+tag = call piChunk crc q 13
+if tag != 0x52444849 goto bad
+q = src + 16
+width = call pnRead32 q
+q = q + 4
+height = call pnRead32 q
+bits = load8 src 24
+mode = load8 src 25
+channels = call piChannels mode bits
+if channels == 0 goto bad
+x = load16 src 26
+if x != 0 goto bad
+interlace = load8 src 28
+if interlace > 1 goto bad
+store64 work width Pi_width
+store64 work height Pi_height
+store64 work bits Pi_bits
+store64 work mode Pi_mode
+store64 work channels Pi_channels
+store64 work interlace Pi_interlace
+zip = crc + 1024
+idat = zip + 4096
+raw = idat + len
+packed = call piChunks src len work idat crc
+if packed == 0 goto bad
+n = call piPlan work
+size = call brPngWork len capacity bits
+size = size - len
+size = size - 71680
+if n > size goto bad
+x = call brInflate idat packed raw n zip
+if x != 1 goto bad
+table = work + 1024
+call piTable work table
+pixels = dest + Bitmap_size
+x = call piUnpack work raw pixels
+if x == 0 goto bad
+store64 dest pixels Bitmap_pixels
+store64 dest width Bitmap_w
+store64 dest height Bitmap_h
+return 1
+bad:
+return 0
+end
+
+# Filter 3 uses the floor of the mean. Missing neighbors are supplied as zero.
+def pngFilter (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (paeth : V -> V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> V -> V -> V -> R)
+    (prev choose : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (add : V -> V -> V -> V -> V -> V -> V -> R)
+    (p prior bytes bpp filter i left above corner : V) : R :=
+  let put := add p prior bytes bpp filter i;
+  let avg := shr (plus left above) (n 0x1);
+  eq filter (n 0x1) (put left) (eq filter (n 0x2) (put above)
+    (eq filter (n 0x4) (paeth left above corner (fun (v : V) => put v)) (put avg)))
+
+# law scanlinePredictor : Conforms ArchSig_piRestore_choose pngFilter ArchBody_piRestore_choose
+theorem scanlinePredictor : Conforms ArchSig_piRestore_choose pngFilter ArchBody_piRestore_choose :=
+  renderRefl ArchSig_piRestore_choose pngFilter
+
+# Inline the actual absolute-distance procedure at each call site. With
+# saturating subtraction this is Paeth's distance to (a + b - c), with
+# the mandated tie priority left, above, diagonal. No premise about piDiff.
+def paethSpec (V R : Type1) (ret : V -> R) (lt : Branch V R)
+    (plus sat : V -> V -> V) (a b c : V) : R :=
+  let dist := fun (x y : V) => plus (sat x y) (sat y x);
+  let left := dist b c;
+  let above := dist a c;
+  let corner := dist (plus a b) (plus c c);
+  let pick := fun (d x : V) => lt corner d (ret c) (ret x);
+  lt above left (pick above b) (pick left a)
+
+def PngPrediction : Prop := forall (V R : Type1) (n : RenderWord -> V)
+    (ret : V -> R) (eq lt : Branch V R) (plus sat op : V -> V -> V)
+    (r : Read V R) (w : Write V R) (a b c : V) (P : R -> Prop),
+  let diff := fun (x y : V) (k : V -> R) => ArchBody_piDiff V R n k eq lt
+    plus sat op op op op op op op r r r r r r w w w w x y;
+  P (paethSpec V R ret lt plus sat a b c) ->
+  P (ArchBody_piPaeth V R n ret eq lt plus sat op op op op op op op
+    r r r r r r w w w w diff a b c)
+
+# law paethComposition : PngPrediction
+theorem paethComposition : PngPrediction :=
+  fun (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+      (plus sat op : V -> V -> V) (r : Read V R) (w : Write V R)
+      (a b c : V) (P : R -> Prop) (h : P (paethSpec V R ret lt plus sat a b c)) => h
