@@ -53,6 +53,15 @@ static const char *local_file(Download *d, const char *url, unsigned kind) {
     size_t n = strcspn(url + 1, "?#");
     memcpy(path, url + 1, n);
     path[n] = 0;
+    if (d->access->bundled) {
+        /* Neither extra files in the build directory nor a new extension
+         * supported by the desktop loader become readable by the phone. */
+        static const char *const allowed[] = {"index.html", "guide.html", "workshop.html",
+            "sighting.html", "card.html", "reader.css", "mark.png"};
+        size_t i = 0;
+        while (i < sizeof allowed / sizeof *allowed && strcmp(path, allowed[i])) ++i;
+        if (i == sizeof allowed / sizeof *allowed) return "Not a bundled page";
+    }
 
     /* O_NOFOLLOW applies only to the last component of each openat. */
     int root = d->access->root, dir = root;

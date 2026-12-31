@@ -66,6 +66,39 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 | Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, zoom out, reset |
 | Page Up/Down, Home, End | Scroll the document |
 
+## Jcode Mobile
+
+`browser/out/form-browser --mobile` drives **one** live laptop tab on
+inherited stdin/stdout. No desktop capture, display, network listener,
+clipboard or path argument is involved. Run the laptop helper from the
+matching Jcode Mobile checkout (`python3 -IB scripts/form_browser.py`). Its
+account bridge, not this binary, must authenticate access. The Cloud machine
+and processes running as that account are trusted. Use only public pages and
+disposable example data. This is not a private or authenticated browser.
+
+The first UTF-8 line is `start:390x660` optionally followed by a space and
+an absolute HTTPS address. Without one it loads the bundled Start page.
+Only shipped files in `pages/` are accessible. Only those local examples
+can run scripts. Subsequent lines consist of the displayed absolute scroll
+offset, one space and one of `scroll`, `click:X,Y`, `resize:WxH`,
+`open:https://…`, `back`, `forward`, `reload`, `find:TEXT`, `find-next`,
+`find-prev` or (in a focused field) `replace:TEXT` or `enter`. Use LF,
+no embedded control bytes. Wait for a complete reply before the next event.
+Malformed commands end the session, as do EOF and five idle minutes.
+A failed visit returns a status without discarding the previous tab.
+
+Each reply is `FMB1`, then 11 big-endian unsigned 32-bit words: flags
+(1 back, 2 forward, 4 editing, 8 failed), viewport width and height,
+scroll, document height, first raster row, row count and four byte lengths
+for URL, title, status and PNG. These four payloads follow in order, without
+terminators. The phone viewport spans 160–1024 by 96–1280 CSS pixels. The
+RGBA PNG includes up to one extra viewport above and below the current one
+so the phone can scroll locally. Every row is painted by Form at the original
+viewport size. A tap supplies the currently visible offset, not the last
+requested one. `python3 -B -m unittest browser.test_mobile` compares crops
+with the ordinary CLI and exercises input, refusal, history and resize.
+The C adapter and transport are tested, not covered by the renderer proofs.
+
 ## What runs where
 
 * **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`,

@@ -39,7 +39,7 @@ typedef struct {
 
 typedef struct {
     int root;
-    bool online;
+    bool online, bundled;
     atomic_bool *cancel;
     unsigned requests;
     size_t bytes;

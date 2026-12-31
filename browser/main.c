@@ -14,7 +14,8 @@ const char *executable;
 
 static const char help[] =
     "Usage: form-browser [--online] [--size WxH] [FILE.html | https://host/path]\n"
-    "       [--action EVENT ...] [--dump] [--snapshot FILE.png]\n\n"
+    "       [--action EVENT ...] [--dump] [--snapshot FILE.png]\n"
+    "       form-browser --mobile   (one private stdio session, bundled Start + public HTTPS)\n\n"
     "No arguments opens the bundled start page. Local links stay under the\n"
     "initial directory. --online permits public HTTPS without credentials.\n"
     "An explicit HTTPS start URL also enables online reading. Scripts run\n"
@@ -45,35 +46,32 @@ static bool number(const char *s, unsigned *n, char sep, const char **rest) {
     return true;
 }
 
-static bool pair(const char *s, unsigned *a, unsigned *b, char sep) {
+bool pair(const char *s, unsigned *a, unsigned *b, char sep) {
     return number(s, a, sep, &s) && number(s, b, 0, NULL) &&
            (sep != 'x' || (*a >= MIN_WIDTH && *b >= MIN_HEIGHT &&
                            *a <= MAX_WIDTH && *b <= MAX_HEIGHT));
 }
 
-typedef struct {
-    Tab tab;
-    int root;
-    bool online;
-    unsigned w, h;
-} Driver;
-
-static bool visit(Driver *d, unsigned action, const char *ref) {
-    char url[URL_CAP], error[MAX_TITLE] = {0};
+bool visit(Driver *d, unsigned action, const char *ref) {
+    char url[URL_CAP];
     if (!location(&d->tab, action, ref, url)) {
-        fputs("Invalid URL or history boundary\n", stderr);
+        label(d->error, sizeof d->error, "Invalid URL or history boundary");
+        if (!d->mobile) fprintf(stderr, "%s\n", d->error);
         return false;
     }
     if (same_document(&d->tab, action, url)) return fragment(&d->tab, action, url);
-    Access access = {.root = d->root, .online = d->online};
-    Page *next = load_page(&access, url, d->w, d->h, error);
-    if (!next) { fprintf(stderr, "%s\n", error); return false; }
+    Access access = {.root = d->root, .online = d->online, .bundled = d->mobile};
+    Page *next = load_page(&access, url, d->w, d->h, d->error);
+    if (!next) {
+        if (!d->mobile) fprintf(stderr, "%s\n", d->error);
+        return false;
+    }
     if (commit(&d->tab, action, next)) return true;
     close_page(next);
     return false;
 }
 
-static bool step(Driver *d, const char *text) {
+bool step(Driver *d, const char *text) {
     Page *p = d->tab.page;
     Command c = {0};
     const char *arg = strchr(text, ':');
@@ -128,7 +126,8 @@ int run_browser(int argc, char **argv) {
     unsigned count = 0;
     bool dump = false;
     char bundle[PATH_MAX], home[URL_CAP];
-    for (int i = 1; i < argc; ++i) {
+    d.mobile = argc == 2 && !strcmp(argv[1], "--mobile");
+    for (int i = 1; !d.mobile && i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--help")) { fputs(help, stdout); return 0; }
         if (!strcmp(arg, "--online")) d.online = true;
@@ -147,7 +146,15 @@ int run_browser(int argc, char **argv) {
             (int)(slash - executable), executable) >= (int)sizeof bundle) goto usage;
         start = access(bundle, R_OK) == 0 ? bundle : "/usr/share/form-browser/index.html";
     }
-    if (!strncasecmp(start, "https://", 8)) {
+    if (d.mobile) {
+        /* Never realpath an index symlink into a different root. */
+        if (start != bundle) strcpy(bundle, start);
+        *strrchr(bundle, '/') = 0;
+        d.root = open(bundle, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (d.root < 0) return 1;
+        strcpy(home, "/index.html");
+        d.online = true;
+    } else if (!strncasecmp(start, "https://", 8)) {
         if (!brResolve(W("/"), W(start), W(home))) goto usage;
         d.online = true;
     } else {
@@ -155,7 +162,10 @@ int run_browser(int argc, char **argv) {
         if (d.root < 0) { perror("Cannot open page directory"); return 1; }
     }
     int rc = 0;
-    if (dump || count || output) {
+    if (d.mobile) {
+        rc = mobile_session(&d, home);
+        close_page(d.tab.page);
+    } else if (dump || count || output) {
         bool ok = visit(&d, VISIT, home);
         for (unsigned i = 0; ok && i < count; ++i) {
             ok = step(&d, actions[i]);

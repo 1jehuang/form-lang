@@ -16,8 +16,10 @@ from PIL import Image
 
 if __package__:
     from . import build
+    from .test_mobile import read_frame
 else:
     import build
+    from test_mobile import read_frame
 
 
 ORIGIN = 'https://reader.test'
@@ -103,6 +105,32 @@ class HttpsTest(unittest.TestCase):
             return
         self.assertEqual(proc.returncode, 0, err)
         return json.loads(out)
+
+    def test_mobile_uses_isolated_web_renderer_and_public_url_checks(self):
+        (self.work / 'pages').mkdir(exist_ok=True)
+        (self.work / 'pages/index.html').write_text('<title>Start</title>')
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.work / 'reader.test.crt', self.work / 'reader.test.key')
+        client, server = socket.socketpair()
+        env = dict(os.environ, HTTPS_FIXTURE_FDS=str(client.fileno()),
+                   HTTPS_FIXTURE_CA=str(self.work / 'reader.test.crt'))
+        with client, server, subprocess.Popen([self.browser, '--mobile'], cwd=self.work, env=env,
+                pass_fds=[client.fileno()], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+            client.close()
+            p.stdin.write(b'start:320x400 https://reader.test/page\n')
+            p.stdin.flush()
+            self.serve(context, server, '/page', response('''<title>Public</title>
+                <script>document.title='Executed'</script>
+                <link rel="stylesheet" href="https://other.test/theme.css">
+                <a href="file:///private.html">No local files</a>'''))
+            out, _ = p.communicate(b'0 open:https://user@reader.test/\n', timeout=10)
+        self.assertEqual(p.returncode, 0)
+        stream = BytesIO(out)
+        page, failed = read_frame(stream), read_frame(stream)
+        self.assertEqual((page['url'], page['title']), (ORIGIN + '/page', 'Public'))
+        self.assertIn('Some styles unavailable', page['status'])
+        self.assertEqual((failed['url'], failed['flags']), (page['url'], 8))
+        self.assertEqual(failed['pixels'].tobytes(), page['pixels'].tobytes())
 
     def test_redirect_assets_and_disabled_scripts(self):
         page = '''<title>Reader</title><link rel="stylesheet" href="theme.css">
