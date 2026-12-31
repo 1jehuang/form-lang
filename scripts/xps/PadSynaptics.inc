@@ -56,7 +56,9 @@ extern uint64_t psEvent(uint64_t,uint64_t) __asm__("fk_2_psEvent");
 /* PadSession.inc supplies only the simulated transport and its RAM.
  * All addresses, handshakes and contact samples below are synthetic. */
 enum psCase { psGood, psVid, psPid, psSize, psMaximum, psAlias, psMismatch,
-              psWriteFailure, psDuplicate, psReset, psNoStop };
+              psWriteFailure, psDuplicate, psReset, psNoStop, psPendingGet };
+static const uint8_t psQuery[] = {0x36,0x12,0x34,2,0x37,0x12};
+static const uint8_t psReply[] = {4,0,4,3};
 
 static int psStopped(uint64_t s, unsigned event) {
     if (psEvent(s,event) || tpsWord(0) || tpsWord(40)) return __LINE__;
@@ -99,15 +101,19 @@ static int psCycle(unsigned backend, enum psCase fault, uint8_t *report) {
     if (fault == psMismatch) report[852] ^= 1;
     if (err) return err;
     if (fault == psMismatch) return psStopped(s,1);
-    if (psEvent(s,1) != 1 || tpsWord(0) != 10 ||
-        tpsWord(40) != UINT64_C(0x037707080503)) return __LINE__;
+    if (psEvent(s,1) != 1 || tpsWord(0) != 10 || tpsWord(40)) return __LINE__;
     if (fault == psNoStop) {
         if ((err = tpsBus(mode,10,0,0,1))) return err;
         return psStopped(s,1);
     }
     if (fault == psWriteFailure) return psStopped(s,0);
     if ((err = tpsTransfer(backend,mode,10,0,0))) return err;
-    if (psEvent(s,1) != 2 || psEvent(s,2) != 1) return __LINE__;
+    if (psEvent(s,1) != 1 || tpsWord(0) != 11 || tpsWord(40) ||
+        (uint32_t)tpsWord(400) != UINT32_MAX) return __LINE__;
+    if (fault == psPendingGet) return 0;
+    if ((err = tpsTransfer(backend,psQuery,6,psReply,4))) return err;
+    if (psEvent(s,1) != 2 || tpsWord(0) != 8 ||
+        tpsWord(40) != UINT64_C(0x037707080503) || psEvent(s,2) != 1) return __LINE__;
     if ((err = tpsTransfer(backend,0,0,press,64))) return err;
     if (psEvent(s,1) != 2 || tpsWord(128) != 320 || tpsWord(136) != 200 ||
         tpsWord(144) != 1 || tpsWord(152) != 1 || tpsWord(160) != 3 ||

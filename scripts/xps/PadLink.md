@@ -37,15 +37,17 @@ read, consume the eight motion words at `s+128` as in PadSession.
 ## Wire profile and limits
 
 [PadSynaptics](PadSynaptics.form) applies Microsoft's HID over I²C 1.00
-descriptor, power, reset and `SET_REPORT` rules. After reset acknowledgement
-it requires all 853 descriptor bytes. USB HID 1.11 §6.2.2 and HID Usage
-Tables 1.5 identify the Configuration collection, usage `0D:52`, Report ID
-4. Microsoft's Windows Precision Touchpad Configuration Collection defines
-Input Mode **3**. The single write is `commandLE 34 03 dataLE 04 00 04 03`.
-Successful transport is not feature readback. Assume the device honors
-the command and supplies fresh parallel frames. Mouse or malformed input
-stops the link. [PadContacts](PadContacts.form) decodes the 42-byte ID 3
-frame and [PadMotion](PadMotion.form) updates the cursor and button.
+descriptor, power and reset rules. After reset acknowledgement it requires
+all 853 descriptor bytes. The selected Configuration collection declares
+Input Mode (usage `0D:52`) as feature Report ID 4. A completed `SET_REPORT`
+now returns **1** to poll a [combined `GET_REPORT`](PadConfirm.md), not
+**2** to await input. Only the exact reply `04 00 04 03` after successful
+transfer and disable publishes the layout and arms the first input IRQ.
+
+The reply confirms a reported value, not when the physical mode changes.
+Assume fresh parallel frames once the device is ready. Mouse or malformed
+input stops the link. [PadContacts](PadContacts.form) decodes the 42-byte
+ID 3 frame and [PadMotion](PadMotion.form) updates the cursor and button.
 
 The [Form laws](PadLinkPlan.form) cover the lease, outstanding-event
 dispatch, port completion and quarantine cuts under their stated read,

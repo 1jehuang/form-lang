@@ -1,0 +1,787 @@
+import XpsWords
+
+# Flow plans for the RAM-only Cadence/SCP transaction in SdwId.md.
+# Distinct arithmetic, access widths, comparisons and external continuations
+# keep every observable transition visible to the architecture checker.
+
+def Plan_sdwScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (ping count : V) : R :=
+  let z := lit 0x0;
+  let two := lit 0x2;
+  let bad := ret z;
+  let start := scan (shr ping two) (lit 0x1) z count;
+  let attached := eq (band ping (lit 0x555554)) ping start bad;
+  eq count z bad (lt two count bad attached)
+
+def Plan_sdwScan_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (rest dev slots left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let advance := scan (shr rest (lit 0x2)) (plus dev one);
+  let pack := advance (bor (shl slots (lit 0x4)) dev) (sat left one);
+  let current := eq (band rest one) z (advance slots left) (eq left z (ret z) pack);
+  eq rest z (eq left z (ret slots) (ret z)) current
+
+def Plan_sdwTag (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (roster : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let dev := band roster (lit 0xf);
+  let first := lt roster (lit 0x10000) (ret (bor dev (lit 0x20))) (ret dev);
+  let link := lt roster (lit 0x100) (ret (bor dev (lit 0x30))) first;
+  lt (lit 0xfffff) roster bad (eq dev z bad (lt (lit 0xb) dev bad link))
+
+def Plan_sdwIssue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (s roster book : V) : R :=
+  let z := lit 0x0;
+  sdwTag roster (fun (tag : V) =>
+    let addr := shl (band tag (lit 0xf)) (lit 0x18);
+    let word := fun (off cmd : W64) => write32 s (lit off) (bor addr (lit cmd));
+    let publish := write64 s (lit 0x10) roster (write64 s (lit 0x18) book (write64 s z tag (ret tag)));
+    let clear := write64 s (lit 0x38) z (write64 s (lit 0x40) z (write64 s (lit 0x48) z publish));
+    let burst := word 0x20 0x20005000 (word 0x24 0x20005100 (word 0x28 0x20005200
+      (word 0x2c 0x20005300 (word 0x30 0x20005400 (word 0x34 0x20005500 clear)))));
+    eq tag z (ret z) burst)
+
+def Plan_sdwReply (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : V -> V -> V -> R)
+    (s irq fifo : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let six := lit 0x6;
+  let start := collect (plus s (lit 0x38)) six z;
+  let count := eq (band fifo (lit 0x3f)) six start bad;
+  let ready := band irq (lit 0xfffffffffffffff5);
+  eq ready (lit 0x80000004) (lt (lit 0xffffffff) fifo bad count) bad
+
+def Plan_sdwReply_collect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : V -> V -> V -> R)
+    (p left id : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := sat left one;
+  read32 p z (fun (word : V) =>
+    let value := bor (shl id (lit 0x8)) (shr word (lit 0x8));
+    let accept := eq next z (ret value) (collect (plus p (lit 0x4)) next value);
+    eq (band word (lit 0xffff00ff)) one accept (ret z))
+
+def Plan_sdwBind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind : V -> V -> V -> R)
+    (link dev id book : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let slot := fun (n : W64) => bind dev book (lit n);
+  let single := eq (band id (lit 0xfffff0ffffffffff)) (lit 0x3001fa424501) (slot 0x1) bad;
+  let pair := eq id (lit 0x3201fa355701) (slot 0x10) (eq id (lit 0x3301fa355701) (slot 0x100) bad);
+  let last := eq id (lit 0x3001fa355701) (slot 0x1000) (eq id (lit 0x3101fa355701) (slot 0x10000) bad);
+  let profile := eq link z single (eq link (lit 0x2) pair (eq link (lit 0x3) last bad));
+  eq dev z bad (lt (lit 0xb) dev bad (lt (lit 0xfffff) book bad profile))
+
+def Plan_sdwBind_bind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind : V -> V -> V -> R)
+    (dev book bit : V) : R :=
+  let z := lit 0x0;
+  let used := band (mul bit (lit 0xf)) book;
+  eq used z (ret (bor book (mul bit dev))) (ret z)
+
+def Plan_sdwCover (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s book : V) : R :=
+  let one := lit 0x1;
+  let status := fun (dev : V) => shl one (shl dev one);
+  let digit := fun (off : W64) => band (shr book (lit off)) (lit 0xf);
+  let check := fun (off : W64) (bits : V) (k : R) =>
+    read32 s (lit off) (fun (v : V) => eq v bits k (ret (lit 0x0)));
+  let end := check 0x5c (bor (status (digit 0xc)) (status (shr book (lit 0x10)))) (ret one);
+  let pair := check 0x58 (bor (status (digit 0x4)) (status (digit 0x8))) end;
+  check 0x50 (status (band book (lit 0xf))) pair
+
+def Plan_sdwStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwScan : V -> V -> (V -> R) -> R)
+    (s epoch ping0 ping2 ping3 : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let save := fun (a b c : V) =>
+    let roster := bor (bor a (shl b (lit 0x4))) (shl c (lit 0xc));
+    let burst := sdwIssue s roster z ret;
+    write64 s (lit 0x8) epoch (write32 s (lit 0x50) ping0
+      (write32 s (lit 0x58) ping2 (write32 s (lit 0x5c) ping3 burst)));
+  let addresses := fun (ping : V) (n : W64) (k : V -> R) =>
+    sdwScan ping (lit n) (fun (d : V) => eq d z bad (k d));
+  let collect := addresses ping0 0x1 (fun (a : V) => addresses ping2 0x2 (fun (b : V) =>
+    addresses ping3 0x2 (save a b)));
+  let begin := write64 s z (lit 0xff) (write64 s (lit 0x18) z (eq epoch z bad collect));
+  let fresh := read64 s z (fun (v : V) => eq v z begin bad);
+  lt s (lit 0x1000) bad (lt (lit 0x7fffffffffa0) s bad (eq (band s (lit 0x7)) z fresh bad))
+
+def Plan_sdwTake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwBind : V -> V -> V -> V -> (V -> R) -> R)
+    (sdwCover : V -> V -> (V -> R) -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwReply : V -> V -> V -> (V -> R) -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (accept : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch tag irq fifo ping : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let poison := lit 0xff;
+  let link := shr tag (lit 0x4);
+  let addr := plus s (shl link (lit 0x2));
+  let match := fun (book roster : V) =>
+    let run := accept s irq fifo roster book link (band tag (lit 0xf));
+    let held := read32 addr (lit 0x50) (fun (v : V) => eq v ping run bad);
+    sdwTag roster (fun (v : V) => eq v tag held bad);
+  let enter := fun (want book : V) =>
+    let saved := read64 s (lit 0x10) (match book);
+    let live := read64 s (lit 0x8) (fun (v : V) => eq v epoch saved bad);
+    write64 s (lit 0x18) z (eq tag want (eq epoch z bad live) bad);
+  let state := read64 s z (fun (want : V) =>
+    let claim := write64 s z poison (read64 s (lit 0x18) (enter want));
+    eq want z bad (eq want poison bad (eq want (lit 0x100) bad claim)));
+  lt s (lit 0x1000) bad (lt (lit 0x7fffffffffa0) s bad (eq (band s (lit 0x7)) z state bad))
+
+def Plan_sdwTake_accept (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwBind : V -> V -> V -> V -> (V -> R) -> R)
+    (sdwCover : V -> V -> (V -> R) -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwReply : V -> V -> V -> (V -> R) -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (accept : V -> V -> V -> V -> V -> V -> V -> R)
+    (s irq fifo roster book link dev : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let done := lit 0x100;
+  let rest := shr roster (lit 0x4);
+  let advance := fun (next : V) =>
+    let publish := write64 s (lit 0x10) z (write64 s (lit 0x18) next (write64 s z done (ret done)));
+    let cover := sdwCover s next (fun (v : V) => eq v (lit 0x1) publish bad);
+    eq next z bad (eq rest z cover (sdwIssue s rest next ret));
+  sdwReply s irq fifo (fun (id : V) => eq id z bad (sdwBind link dev id book advance))
+
+# Independent trace laws. The intermediate predicates can differ. For
+# example the first check can establish a range required by the next. All
+# handlers, including distinct widths for loads and stores, stay abstract.
+def SdwGuard (R : Type1) (P Q : R -> Prop) (step : R -> R) : Prop :=
+  forall (k : R), Q k -> P (step k)
+
+def SdwPath (R : Type1) (first second : R -> R) (finish actual : R) : Prop :=
+  forall (P Q T : R -> Prop),
+    SdwGuard R P Q first -> SdwGuard R Q T second -> T finish -> P actual
+
+theorem SdwPathIntro (R : Type1) (first second : R -> R) (finish : R) :
+    SdwPath R first second finish (first (second finish)) :=
+  fun (P Q T : R -> Prop) (a : SdwGuard R P Q first) (b : SdwGuard R Q T second)
+    (c : T finish) => a (second finish) (b finish c)
+
+# Reject 0, >2, enumeration, alert, reserved and high status bits before scanning.
+def SdwPing : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (ping count : V),
+  let no := ret (lit 0x0);
+  let size := fun (k : R) => eq count (lit 0x0) no (lt (lit 0x2) count no k);
+  let clean := fun (k : R) => eq (band ping (lit 0x555554)) ping k no;
+  let first := scan (shr ping (lit 0x2)) (lit 0x1) (lit 0x0) count;
+  SdwPath R size clean first (Plan_sdwScan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan ping count)
+
+theorem sdwPing : SdwPing :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (ping count : V) =>
+  let no := ret (lit 0x0);
+  let size := fun (k : R) => eq count (lit 0x0) no (lt (lit 0x2) count no k);
+  let clean := fun (k : R) => eq (band ping (lit 0x555554)) ping k no;
+  let first := scan (shr ping (lit 0x2)) (lit 0x1) (lit 0x0) count;
+  SdwPathIntro R size clean first
+
+# Skip unattached, prepend each new nibble once, and require exact exhaustion.
+def SdwPack : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (rest dev slots left : V)
+    (P : R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let next := scan (shr rest (lit 0x2)) (plus dev one);
+  let finished := eq left z (ret slots) no;
+  P finished ->
+  P (next slots left) ->
+  P (eq left z no (next (bor (shl slots (lit 0x4)) dev) (sat left one))) ->
+  (forall (a b : R), P a -> P b -> P (eq (band rest one) z a b)) ->
+  (forall (k : R), P finished -> P k -> P (eq rest z finished k)) ->
+  P (Plan_sdwScan_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan rest dev slots left)
+
+theorem sdwPack : SdwPack :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (rest dev slots left : V)
+    (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let next := scan (shr rest (lit 0x2)) (plus dev one);
+  let finished := eq left z (ret slots) no;
+  fun (end : P finished)
+    (skip : P (next slots left))
+    (append : P (eq left z no (next (bor (shl slots (lit 0x4)) dev) (sat left one))))
+    (choose : (forall (a b : R), P a -> P b -> P (eq (band rest one) z a b)))
+    (loop : (forall (k : R), P finished -> P k -> P (eq rest z finished k))) =>
+    let yes := eq left z no (next (bor (shl slots (lit 0x4)) dev) (sat left one));
+    loop (eq (band rest one) z (next slots left) yes) end (choose (next slots left) yes skip append)
+
+# Only a nonzero device through 11, with links selected by remaining roster width.
+def SdwUnicast : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (roster : V),
+  let no := ret (lit 0x0);
+  let d := band roster (lit 0xf);
+  let width := fun (k : R) => lt (lit 0xfffff) roster no k;
+  let unicast := fun (k : R) => eq d (lit 0x0) no (lt (lit 0xb) d no k);
+  let link := lt roster (lit 0x100) (ret (bor d (lit 0x30)))
+    (lt roster (lit 0x10000) (ret (bor d (lit 0x20))) (ret d));
+  SdwPath R width unicast link (Plan_sdwTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+       roster)
+
+theorem sdwUnicast : SdwUnicast :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (roster : V) =>
+  let no := ret (lit 0x0);
+  let d := band roster (lit 0xf);
+  let width := fun (k : R) => lt (lit 0xfffff) roster no k;
+  let unicast := fun (k : R) => eq d (lit 0x0) no (lt (lit 0xb) d no k);
+  let link := lt roster (lit 0x100) (ret (bor d (lit 0x30)))
+    (lt roster (lit 0x10000) (ret (bor d (lit 0x20))) (ret d));
+  SdwPathIntro R width unicast link
+
+# Advance one invariant per exact 32-bit READ, then clear RX and publish tag last.
+def SdwBurst : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (s roster book : V)
+    (P : R -> Prop) (A B C D E F G H : V -> R -> Prop),
+  let z := lit 0x0;
+  let read := fun (t : V) (off command : W64) =>
+    write32 s (lit off) (bor (shl (band t (lit 0xf)) (lit 0x18)) (lit command));
+  let wipe := fun (k : R) => write64 s (lit 0x38) z (write64 s (lit 0x40) z (write64 s (lit 0x48) z k));
+  let finish := fun (t : V) => write64 s (lit 0x10) roster
+    (write64 s (lit 0x18) book (write64 s z t (ret t)));
+  let start := fun (k : V -> R) => sdwTag roster (fun (t : V) => eq t z (ret z) (k t));
+  (forall (k : V -> R), (forall (t : V), A t (k t)) -> P (start k)) ->
+  (forall (t : V), SdwGuard R (A t) (B t) (read t 0x20 0x20005000)) ->
+  (forall (t : V), SdwGuard R (B t) (C t) (read t 0x24 0x20005100)) ->
+  (forall (t : V), SdwGuard R (C t) (D t) (read t 0x28 0x20005200)) ->
+  (forall (t : V), SdwGuard R (D t) (E t) (read t 0x2c 0x20005300)) ->
+  (forall (t : V), SdwGuard R (E t) (F t) (read t 0x30 0x20005400)) ->
+  (forall (t : V), SdwGuard R (F t) (G t) (read t 0x34 0x20005500)) ->
+  (forall (t : V), SdwGuard R (G t) (H t) wipe) ->
+  (forall (t : V), H t (finish t)) ->
+  P (Plan_sdwIssue V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sdwTag s roster book)
+
+theorem sdwBurst : SdwBurst :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (s roster book : V)
+    (P : R -> Prop) (A B C D E F G H : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let read := fun (t : V) (off command : W64) =>
+    write32 s (lit off) (bor (shl (band t (lit 0xf)) (lit 0x18)) (lit command));
+  let wipe := fun (k : R) => write64 s (lit 0x38) z (write64 s (lit 0x40) z (write64 s (lit 0x48) z k));
+  let finish := fun (t : V) => write64 s (lit 0x10) roster
+    (write64 s (lit 0x18) book (write64 s z t (ret t)));
+  let start := fun (k : V -> R) => sdwTag roster (fun (t : V) => eq t z (ret z) (k t));
+  fun (route : (forall (k : V -> R), (forall (t : V), A t (k t)) -> P (start k)))
+    (r0 : (forall (t : V), SdwGuard R (A t) (B t) (read t 0x20 0x20005000)))
+    (r1 : (forall (t : V), SdwGuard R (B t) (C t) (read t 0x24 0x20005100)))
+    (r2 : (forall (t : V), SdwGuard R (C t) (D t) (read t 0x28 0x20005200)))
+    (r3 : (forall (t : V), SdwGuard R (D t) (E t) (read t 0x2c 0x20005300)))
+    (r4 : (forall (t : V), SdwGuard R (E t) (F t) (read t 0x30 0x20005400)))
+    (r5 : (forall (t : V), SdwGuard R (F t) (G t) (read t 0x34 0x20005500)))
+    (clear : (forall (t : V), SdwGuard R (G t) (H t) wipe))
+    (publish : (forall (t : V), H t (finish t))) =>
+    let g := fun (t : V) => wipe (finish t);
+    let f := fun (t : V) => read t 0x34 0x20005500 (g t);
+    let e := fun (t : V) => read t 0x30 0x20005400 (f t);
+    let d := fun (t : V) => read t 0x2c 0x20005300 (e t);
+    let c := fun (t : V) => read t 0x28 0x20005200 (d t);
+    let b := fun (t : V) => read t 0x24 0x20005100 (c t);
+    route (fun (t : V) => read t 0x20 0x20005000 (b t)) (fun (t : V) =>
+      r0 t (b t) (r1 t (c t) (r2 t (d t) (r3 t (e t) (r4 t (f t) (r5 t (g t)
+        (clear t (finish t) (publish t))))))))
+
+# Only a clean watermark with six responses can examine the first response word.
+def SdwCompletion : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : V -> V -> V -> R)
+    (s irq fifo : V),
+  let no := ret (lit 0x0);
+  let irqOk := fun (k : R) => eq (band irq (lit 0xfffffffffffffff5)) (lit 0x80000004) k no;
+  let size := fun (k : R) => lt (lit 0xffffffff) fifo no (eq (band fifo (lit 0x3f)) (lit 0x6) k no);
+  let start := collect (plus s (lit 0x38)) (lit 0x6) (lit 0x0);
+  SdwPath R irqOk size start (Plan_sdwReply V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      collect s irq fifo)
+
+theorem sdwCompletion : SdwCompletion :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : V -> V -> V -> R)
+    (s irq fifo : V) =>
+  let no := ret (lit 0x0);
+  let irqOk := fun (k : R) => eq (band irq (lit 0xfffffffffffffff5)) (lit 0x80000004) k no;
+  let size := fun (k : R) => lt (lit 0xffffffff) fifo no (eq (band fifo (lit 0x3f)) (lit 0x6) k no);
+  let start := collect (plus s (lit 0x38)) (lit 0x6) (lit 0x0);
+  SdwPathIntro R irqOk size start
+
+# The sampled word determines both admission and the byte appended, high byte first.
+def SdwAck : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : V -> V -> V -> R)
+    (p left id : V)
+    (P : R -> Prop) (Seen Ack : V -> R -> Prop),
+  let z := lit 0x0;
+  let n := sat left (lit 0x1);
+  let ack := fun (w : V) (k : R) => eq (band w (lit 0xffff00ff)) (lit 0x1) k (ret z);
+  let data := fun (w : V) => bor (shl id (lit 0x8)) (shr w (lit 0x8));
+  let next := fun (w : V) => eq n z (ret (data w)) (collect (plus p (lit 0x4)) n (data w));
+  (forall (k : V -> R), (forall (w : V), Seen w (k w)) -> P (read32 p z k)) ->
+  (forall (w : V), SdwGuard R (Seen w) (Ack w) (ack w)) ->
+  (forall (w : V), Ack w (next w)) ->
+  P (Plan_sdwReply_collect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      collect p left id)
+
+theorem sdwAck : SdwAck :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (collect : V -> V -> V -> R)
+    (p left id : V)
+    (P : R -> Prop) (Seen Ack : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let n := sat left (lit 0x1);
+  let ack := fun (w : V) (k : R) => eq (band w (lit 0xffff00ff)) (lit 0x1) k (ret z);
+  let data := fun (w : V) => bor (shl id (lit 0x8)) (shr w (lit 0x8));
+  let next := fun (w : V) => eq n z (ret (data w)) (collect (plus p (lit 0x4)) n (data w));
+  fun (sample : (forall (k : V -> R), (forall (w : V), Seen w (k w)) -> P (read32 p z k)))
+    (ok : (forall (w : V), SdwGuard R (Seen w) (Ack w) (ack w)))
+    (accept : (forall (w : V), Ack w (next w))) =>
+    sample (fun (w : V) => ack w (next w)) (fun (w : V) => ok w (next w) (accept w))
+
+# Five approved link/identity bindings. Mask only the four singleton UID bits.
+def SdwIdentity : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind : V -> V -> V -> R)
+    (link dev id book : V),
+  let z := lit 0x0;
+  let no := ret z;
+  let addr := fun (k : R) => eq dev z no (lt (lit 0xb) dev no (lt (lit 0xfffff) book no k));
+  let codec := fun (k : R) => eq link z (eq (band id (lit 0xfffff0ffffffffff))
+    (lit 0x3001fa424501) (bind dev book (lit 0x1)) no) k;
+  let pair := fun (a b x y : W64) => eq id (lit a) (bind dev book (lit x))
+    (eq id (lit b) (bind dev book (lit y)) no);
+  let amps := eq link (lit 0x2) (pair 0x3201fa355701 0x3301fa355701 0x10 0x100)
+    (eq link (lit 0x3) (pair 0x3001fa355701 0x3101fa355701 0x1000 0x10000) no);
+  SdwPath R addr codec amps (Plan_sdwBind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bind link dev id book)
+
+theorem sdwIdentity : SdwIdentity :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind : V -> V -> V -> R)
+    (link dev id book : V) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let addr := fun (k : R) => eq dev z no (lt (lit 0xb) dev no (lt (lit 0xfffff) book no k));
+  let codec := fun (k : R) => eq link z (eq (band id (lit 0xfffff0ffffffffff))
+    (lit 0x3001fa424501) (bind dev book (lit 0x1)) no) k;
+  let pair := fun (a b x y : W64) => eq id (lit a) (bind dev book (lit x))
+    (eq id (lit b) (bind dev book (lit y)) no);
+  let amps := eq link (lit 0x2) (pair 0x3201fa355701 0x3301fa355701 0x10 0x100)
+    (eq link (lit 0x3) (pair 0x3001fa355701 0x3101fa355701 0x1000 0x10000) no);
+  SdwPathIntro R addr codec amps
+
+# Either publish exactly the fresh nibble or reject a duplicate. No merge on collision.
+def SdwFresh : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind : V -> V -> V -> R)
+    (dev book bit : V)
+    (P : R -> Prop),
+  let z := lit 0x0;
+  let occupied := band (mul bit (lit 0xf)) book;
+  P (ret (bor book (mul bit dev))) ->
+  P (ret z) ->
+  (forall (a b : R), P a -> P b -> P (eq occupied z a b)) ->
+  P (Plan_sdwBind_bind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      bind dev book bit)
+
+theorem sdwFresh : SdwFresh :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bind : V -> V -> V -> R)
+    (dev book bit : V)
+    (P : R -> Prop) =>
+  let z := lit 0x0;
+  let occupied := band (mul bit (lit 0xf)) book;
+  fun (vacant : P (ret (bor book (mul bit dev))))
+    (collision : P (ret z))
+    (guard : (forall (a b : R), P a -> P b -> P (eq occupied z a b))) =>
+    guard (ret (bor book (mul bit dev))) (ret z) vacant collision
+
+# The five route nibbles must regenerate the three original PING masks exactly.
+def SdwCoverage : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s book : V),
+  let bit := fun (x : V) => shl (lit 0x1) (shl x (lit 0x1));
+  let at := fun (i : W64) => bit (band (shr book (lit i)) (lit 0xf));
+  let match := fun (off : W64) (want : V) (k : R) => read32 s (lit off)
+    (fun (v : V) => eq v want k (ret (lit 0x0)));
+  let last := match 0x5c (bor (at 0xc) (bit (shr book (lit 0x10)))) (ret (lit 0x1));
+  SdwPath R (match 0x50 (bit (band book (lit 0xf)))) (match 0x58 (bor (at 0x4) (at 0x8))) last (Plan_sdwCover V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+       s book)
+
+theorem sdwCoverage : SdwCoverage :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (s book : V) =>
+  let bit := fun (x : V) => shl (lit 0x1) (shl x (lit 0x1));
+  let at := fun (i : W64) => bit (band (shr book (lit i)) (lit 0xf));
+  let match := fun (off : W64) (want : V) (k : R) => read32 s (lit off)
+    (fun (v : V) => eq v want k (ret (lit 0x0)));
+  let last := match 0x5c (bor (at 0xc) (bit (shr book (lit 0x10)))) (ret (lit 0x1));
+  SdwPathIntro R (match 0x50 (bit (band book (lit 0xf)))) (match 0x58 (bor (at 0x4) (at 0x8))) last
+
+# A fresh state, nonzero epoch and ordered 1+2+2 scans precede any issue.
+def SdwDiscover : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwScan : V -> V -> (V -> R) -> R)
+    (s epoch ping0 ping2 ping3 : V)
+    (P Open : R -> Prop) (A : V -> R -> Prop) (B : V -> V -> R -> Prop)
+    (C : V -> V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let begin := fun (k : R) =>
+    let reserve := write64 s z (lit 0xff) (write64 s (lit 0x18) z (eq epoch z no k));
+    let fresh := read64 s z (fun (v : V) => eq v z reserve no);
+    lt s (lit 0x1000) no (lt (lit 0x7fffffffffa0) s no (eq (band s (lit 0x7)) z fresh no));
+  let obtain := fun (ping : V) (n : W64) (k : V -> R) =>
+    sdwScan ping (lit n) (fun (v : V) => eq v z no (k v));
+  let start := fun (a b c : V) =>
+    let routes := bor (bor a (shl b (lit 0x4))) (shl c (lit 0xc));
+    write64 s (lit 0x8) epoch (write32 s (lit 0x50) ping0 (write32 s (lit 0x58) ping2
+      (write32 s (lit 0x5c) ping3 (sdwIssue s routes z ret))));
+  SdwGuard R P Open begin ->
+  (forall (k : V -> R), (forall (a : V), A a (k a)) -> Open (obtain ping0 0x1 k)) ->
+  (forall (a : V) (k : V -> R), (forall (b : V), B a b (k b)) -> A a (obtain ping2 0x2 k)) ->
+  (forall (a b : V) (k : V -> R), (forall (c : V), C a b c (k c)) -> B a b (obtain ping3 0x2 k)) ->
+  (forall (a b c : V), C a b c (start a b c)) ->
+  P (Plan_sdwStart V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sdwIssue sdwScan s epoch ping0 ping2 ping3)
+
+theorem sdwDiscover : SdwDiscover :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwScan : V -> V -> (V -> R) -> R)
+    (s epoch ping0 ping2 ping3 : V)
+    (P Open : R -> Prop) (A : V -> R -> Prop) (B : V -> V -> R -> Prop)
+    (C : V -> V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let begin := fun (k : R) =>
+    let reserve := write64 s z (lit 0xff) (write64 s (lit 0x18) z (eq epoch z no k));
+    let fresh := read64 s z (fun (v : V) => eq v z reserve no);
+    lt s (lit 0x1000) no (lt (lit 0x7fffffffffa0) s no (eq (band s (lit 0x7)) z fresh no));
+  let obtain := fun (ping : V) (n : W64) (k : V -> R) =>
+    sdwScan ping (lit n) (fun (v : V) => eq v z no (k v));
+  let start := fun (a b c : V) =>
+    let routes := bor (bor a (shl b (lit 0x4))) (shl c (lit 0xc));
+    write64 s (lit 0x8) epoch (write32 s (lit 0x50) ping0 (write32 s (lit 0x58) ping2
+      (write32 s (lit 0x5c) ping3 (sdwIssue s routes z ret))));
+  fun (open : SdwGuard R P Open begin)
+    (one : (forall (k : V -> R), (forall (a : V), A a (k a)) -> Open (obtain ping0 0x1 k)))
+    (two : (forall (a : V) (k : V -> R), (forall (b : V), B a b (k b)) -> A a (obtain ping2 0x2 k)))
+    (three : (forall (a b : V) (k : V -> R), (forall (c : V), C a b c (k c)) -> B a b (obtain ping3 0x2 k)))
+    (issue : (forall (a b c : V), C a b c (start a b c))) =>
+    let last := fun (a b : V) => obtain ping3 0x2 (start a b);
+    let pair := fun (a : V) => obtain ping2 0x2 (last a);
+    open (obtain ping0 0x1 pair) (one pair (fun (a : V) =>
+      two a (last a) (fun (b : V) => three a b (start a b) (issue a b))))
+
+# Claim and invalidate before checking the tag, epoch, recomputed route and current PING.
+def SdwReceipt : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwBind : V -> V -> V -> V -> (V -> R) -> R)
+    (sdwCover : V -> V -> (V -> R) -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwReply : V -> V -> V -> (V -> R) -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (accept : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch tag irq fifo ping : V)
+    (P : R -> Prop) (Active : V -> R -> Prop) (Owned : V -> V -> R -> Prop)
+    (Held : V -> R -> Prop) (Bound : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let claim := fun (k : V -> R) =>
+    let check := read64 s z (fun (w : V) => eq w z no (eq w (lit 0xff) no (eq w (lit 0x100) no (k w))));
+    lt s (lit 0x1000) no (lt (lit 0x7fffffffffa0) s no (eq (band s (lit 0x7)) z check no));
+  let invalidate := fun (k : V -> R) => write64 s z (lit 0xff) (read64 s (lit 0x18)
+    (fun (m : V) => write64 s (lit 0x18) z (k m)));
+  let exact := fun (w : V) (k : R) => eq tag w (eq epoch z no (read64 s (lit 0x8)
+    (fun (v : V) => eq v epoch k no))) no;
+  let link := shr tag (lit 0x4);
+  let current := fun (k : V -> R) => read64 s (lit 0x10) (fun (r : V) =>
+    sdwTag r (fun (v : V) => eq v tag (read32 (plus s (shl link (lit 0x2))) (lit 0x50)
+      (fun (x : V) => eq x ping (k r) no)) no));
+  let matched := fun (m r : V) => accept s irq fifo r m link (band tag (lit 0xf));
+  (forall (k : V -> R), (forall (w : V), Active w (k w)) -> P (claim k)) ->
+  (forall (w : V) (k : V -> R), (forall (m : V), Owned w m (k m)) -> Active w (invalidate k)) ->
+  (forall (w m : V), SdwGuard R (Owned w m) (Held m) (exact w)) ->
+  (forall (m : V) (k : V -> R), (forall (r : V), Bound m r (k r)) -> Held m (current k)) ->
+  (forall (m r : V), Bound m r (matched m r)) ->
+  P (Plan_sdwTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sdwBind sdwCover sdwIssue sdwReply sdwTag accept s epoch tag irq fifo ping)
+
+theorem sdwReceipt : SdwReceipt :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwBind : V -> V -> V -> V -> (V -> R) -> R)
+    (sdwCover : V -> V -> (V -> R) -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwReply : V -> V -> V -> (V -> R) -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (accept : V -> V -> V -> V -> V -> V -> V -> R)
+    (s epoch tag irq fifo ping : V)
+    (P : R -> Prop) (Active : V -> R -> Prop) (Owned : V -> V -> R -> Prop)
+    (Held : V -> R -> Prop) (Bound : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let claim := fun (k : V -> R) =>
+    let check := read64 s z (fun (w : V) => eq w z no (eq w (lit 0xff) no (eq w (lit 0x100) no (k w))));
+    lt s (lit 0x1000) no (lt (lit 0x7fffffffffa0) s no (eq (band s (lit 0x7)) z check no));
+  let invalidate := fun (k : V -> R) => write64 s z (lit 0xff) (read64 s (lit 0x18)
+    (fun (m : V) => write64 s (lit 0x18) z (k m)));
+  let exact := fun (w : V) (k : R) => eq tag w (eq epoch z no (read64 s (lit 0x8)
+    (fun (v : V) => eq v epoch k no))) no;
+  let link := shr tag (lit 0x4);
+  let current := fun (k : V -> R) => read64 s (lit 0x10) (fun (r : V) =>
+    sdwTag r (fun (v : V) => eq v tag (read32 (plus s (shl link (lit 0x2))) (lit 0x50)
+      (fun (x : V) => eq x ping (k r) no)) no));
+  let matched := fun (m r : V) => accept s irq fifo r m link (band tag (lit 0xf));
+  fun (active : (forall (k : V -> R), (forall (w : V), Active w (k w)) -> P (claim k)))
+    (lock : (forall (w : V) (k : V -> R), (forall (m : V), Owned w m (k m)) -> Active w (invalidate k)))
+    (epochOk : (forall (w m : V), SdwGuard R (Owned w m) (Held m) (exact w)))
+    (bind : (forall (m : V) (k : V -> R), (forall (r : V), Bound m r (k r)) -> Held m (current k)))
+    (run : (forall (m r : V), Bound m r (matched m r))) =>
+    let check := fun (w m : V) => exact w (current (matched m));
+    active (fun (w : V) => invalidate (check w)) (fun (w : V) => lock w (check w)
+      (fun (m : V) => epochOk w m (current (matched m)) (bind m (matched m) (run m))))
+
+# Consume one valid ID, then either remove one route or publish only after coverage.
+def SdwTerminal : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwBind : V -> V -> V -> V -> (V -> R) -> R)
+    (sdwCover : V -> V -> (V -> R) -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwReply : V -> V -> V -> (V -> R) -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (accept : V -> V -> V -> V -> V -> V -> V -> R)
+    (s irq fifo roster book link dev : V)
+    (P : R -> Prop) (Decoded Updated : V -> R -> Prop)
+    (Pending End : V -> R -> Prop),
+  let z := lit 0x0;
+  let no := ret z;
+  let rest := shr roster (lit 0x4);
+  let decode := fun (k : V -> R) => sdwReply s irq fifo (fun (v : V) => eq v z no (k v));
+  let update := fun (id : V) (k : V -> R) => sdwBind link dev id book (fun (n : V) => eq n z no (k n));
+  let more := fun (n : V) => sdwIssue s rest n ret;
+  let finish := fun (n : V) => sdwCover s n (fun (v : V) => eq v (lit 0x1)
+    (write64 s (lit 0x10) z (write64 s (lit 0x18) n (write64 s z (lit 0x100) (ret (lit 0x100))))) no);
+  (forall (k : V -> R), (forall (v : V), Decoded v (k v)) -> P (decode k)) ->
+  (forall (v : V) (k : V -> R), (forall (n : V), Updated n (k n)) -> Decoded v (update v k)) ->
+  (forall (n : V) (a b : R), End n a -> Pending n b -> Updated n (eq rest z a b)) ->
+  (forall (n : V), Pending n (more n)) ->
+  (forall (n : V), End n (finish n)) ->
+  P (Plan_sdwTake_accept V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      sdwBind sdwCover sdwIssue sdwReply sdwTag accept s irq fifo roster book link dev)
+
+theorem sdwTerminal : SdwTerminal :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (sdwBind : V -> V -> V -> V -> (V -> R) -> R)
+    (sdwCover : V -> V -> (V -> R) -> R)
+    (sdwIssue : V -> V -> V -> (V -> R) -> R)
+    (sdwReply : V -> V -> V -> (V -> R) -> R)
+    (sdwTag : V -> (V -> R) -> R)
+    (accept : V -> V -> V -> V -> V -> V -> V -> R)
+    (s irq fifo roster book link dev : V)
+    (P : R -> Prop) (Decoded Updated : V -> R -> Prop)
+    (Pending End : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let rest := shr roster (lit 0x4);
+  let decode := fun (k : V -> R) => sdwReply s irq fifo (fun (v : V) => eq v z no (k v));
+  let update := fun (id : V) (k : V -> R) => sdwBind link dev id book (fun (n : V) => eq n z no (k n));
+  let more := fun (n : V) => sdwIssue s rest n ret;
+  let finish := fun (n : V) => sdwCover s n (fun (v : V) => eq v (lit 0x1)
+    (write64 s (lit 0x10) z (write64 s (lit 0x18) n (write64 s z (lit 0x100) (ret (lit 0x100))))) no);
+  fun (reply : (forall (k : V -> R), (forall (v : V), Decoded v (k v)) -> P (decode k)))
+    (store : (forall (v : V) (k : V -> R), (forall (n : V), Updated n (k n)) -> Decoded v (update v k)))
+    (choose : (forall (n : V) (a b : R), End n a -> Pending n b -> Updated n (eq rest z a b)))
+    (next : (forall (n : V), Pending n (more n)))
+    (done : (forall (n : V), End n (finish n))) =>
+    let step := fun (n : V) => eq rest z (finish n) (more n);
+    reply (fun (v : V) => update v step) (fun (v : V) => store v step
+      (fun (n : V) => choose n (finish n) (more n) (done n) (next n)))

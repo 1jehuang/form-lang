@@ -16,6 +16,8 @@ extern uint64_t vtPortOpen(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t
 extern uint64_t vtPort(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t)
     __asm__("fk_6_vtPort");
 
+#include "sc_runtime.h"
+
 static uint64_t board[16], iommu[3], directory[8+73*2];
 static uint32_t calibration[8][5], phy[3];
 static _Alignas(8) uint8_t image[2138140];
@@ -121,7 +123,7 @@ static int replay(void) {
         const uint32_t *c=calibration[i];
         if (!span(c[0],12) || !span(c[1],c[2]) || !span(c[3],c[4]) ||
             c[2]>4096 || c[4]>32768) return __LINE__;
-        /* Fresh synthetic ownership epoch, one per embedded SKU. */
+        /* Probe epoch i+1. Runtime uses i+4097 and its own arena. */
         board[15]=i+1;
         if (scPrepare((uintptr_t)board,128,(uintptr_t)image,sizeof image,
                       (uintptr_t)arena,sizeof arena)!=(uintptr_t)arena+0xd000) return __LINE__;
@@ -134,6 +136,8 @@ static int replay(void) {
         /* Only the request ABI comes from the installed firmware. */
         err=scProbeReplay(arena,board[15],board[12],0);
         if (err) return 3000+100*i+err;
+        err=scRuntimeReplay(arena,board,image,sizeof image,iommu,image+c[0],phy);
+        if (err) return 4000+100*i+err;
     }
     return 0;
 }

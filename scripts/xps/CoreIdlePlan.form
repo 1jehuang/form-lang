@@ -1,0 +1,594 @@
+import XpsWords
+
+# Architecture 2 plans over the owner-supplied snapshots and CorePark.
+def Plan_ciFadt (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dmSum : V -> V -> (V -> R) -> R)
+    (p len : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let size := lit 0x114;
+  let check := fun (x : V) (k : R) (v : V) => eq v x k bad;
+  let sum := dmSum p size (check z (ret (lit 0x1)));
+  let flags := read32 p (lit 0x70) (fun (v : V) =>
+    let cache := eq (band v (lit 0xc00000)) (lit 0xc00000) bad sum;
+    eq (band v (lit 0xff200000)) (lit 0x200000) cache bad);
+  let reserved := read8 p (lit 0x6f) (check z flags);
+  let minor := read8 p (lit 0x83) (fun (v : V) =>
+    lt v (lit 0x5) bad (lt (lit 0x6) v bad reserved));
+  let major := read8 p (lit 0x8) (check (lit 0x6) minor);
+  let length := read32 p (lit 0x4) (check size major);
+  let header := read32 p z (check (lit 0x50434146) length);
+  lt len size bad (eq p z bad (lt (plus p size) p bad header))
+
+def Plan_ciSample (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> V -> V -> R)
+    (s epoch t phase : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let want := eq phase z (bound s t phase (plus epoch (lit 0x1))) (bound s t phase epoch);
+  let same := read64 s (lit 0x8) (fun (v : V) => eq v epoch want bad);
+  eq t z bad (read64 s z (fun (v : V) => eq v phase same bad))
+
+def Plan_ciSample_bound (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> V -> V -> R)
+    (s t phase want : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let check := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k bad);
+  let quiet := check 0x18 (lit 0x3f) (check 0x20 z (check 0x28 z (ret (lit 0x1))));
+  let ticket := read64 t (lit 0x10) (fun (serial : V) =>
+    let consume := write64 s (lit 0x30) serial quiet;
+    let room := lt (plus serial (sat (lit 0x3) phase)) serial bad consume;
+    read64 s (lit 0x30) (fun (last : V) => lt last serial room bad));
+  eq want z bad (check 0x0 want (check 0x8 phase ticket))
+
+def Plan_ciBegin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciFadt : V -> V -> (V -> R) -> R)
+    (ciSample : V -> V -> V -> V -> (V -> R) -> R)
+    (pmBegin : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s n saved p len t : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let pass := fun (k : R) (v : V) => eq v (lit 0x1) k bad;
+  let park := fun (armed seq : V) =>
+    let seal := fun (e : V) => write64 s (lit 0x38) armed (write64 s (lit 0x40) seq
+      (write64 s (lit 0x48) z (ret e)));
+    read64 t (lit 0x20) (fun (dma : V) => read64 t (lit 0x28) (fun (busy : V) =>
+      pmBegin s n saved dma busy (fun (e : V) => eq e z bad (seal e))));
+  let ready := read64 t (lit 0x30) (fun (armed : V) =>
+    let count := read64 t (lit 0x40) (fun (seq : V) =>
+      eq seq (lit 0xffffffffffffffff) bad (read64 s (lit 0x40) (fun (old : V) =>
+        lt seq old bad (park armed seq))));
+    eq armed z bad (read64 t (lit 0x38) (fun (v : V) => eq v z count bad)));
+  let sample := read64 s (lit 0x8) (fun (e : V) => ciSample s e t z (pass ready));
+  ciFadt p len (pass sample)
+
+def Plan_ciAbort (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pmAbort : V -> V -> (V -> R) -> R)
+    (s epoch : V) : R :=
+  read64 s (lit 0x0) (fun (phase : V) =>
+    eq phase (lit 0x1) (pmAbort s epoch ret) (ret (lit 0x0)))
+
+def Plan_ciEnter (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciAbort : V -> V -> (V -> R) -> R)
+    (ciSample pmSleep : V -> V -> V -> V -> (V -> R) -> R)
+    (s epoch t : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sleep := read64 t (lit 0x20) (fun (dma : V) => read64 t (lit 0x28) (fun (busy : V) =>
+    pmSleep s epoch dma busy ret));
+  let event := read64 t (lit 0x38) (fun (pending : V) => read64 t (lit 0x40) (fun (seq : V) =>
+    let release := write64 s (lit 0x40) seq (write64 s (lit 0x48) pending (ret (lit 0x2)));
+    let cancel := ciAbort s epoch (fun (v : V) => eq v one release bad);
+    read64 s (lit 0x40) (fun (old : V) => lt seq old bad
+      (eq seq old (eq pending z sleep cancel) cancel))));
+  let armed := read64 s (lit 0x38) (fun (mask : V) =>
+    read64 t (lit 0x30) (fun (v : V) => eq v mask event bad));
+  ciSample s epoch t one (fun (v : V) => eq v one armed bad)
+
+def Plan_ciWake (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciSample pmResume : V -> V -> V -> V -> (V -> R) -> R)
+    (s epoch t n fresh : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let resume := fun (pending seq : V) =>
+    let release := write64 s (lit 0x40) seq (write64 s (lit 0x48) pending (ret one));
+    let check := pmResume s epoch n fresh (fun (v : V) => eq v one release bad);
+    read64 s (lit 0x18) (fun (v : V) => eq v fresh bad check);
+  let wake := fun (mask : V) => read64 t (lit 0x38) (fun (pending : V) =>
+    let event := read64 t (lit 0x40) (fun (seq : V) => read64 s (lit 0x40) (fun (old : V) =>
+      lt old seq (resume pending seq) bad));
+    eq pending z bad (eq (band pending mask) pending event bad));
+  let armed := read64 s (lit 0x38) (fun (mask : V) =>
+    read64 t (lit 0x30) (fun (v : V) => eq v mask (wake mask) bad));
+  ciSample s epoch t (lit 0x2) (fun (v : V) => eq v one armed bad)
+
+def Plan_ciFinish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciSample : V -> V -> V -> V -> (V -> R) -> R)
+    (pmFinish : V -> V -> (V -> R) -> R)
+    (s epoch t : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let finish := read64 t (lit 0x40) (fun (seq : V) =>
+    let thaw := write64 s (lit 0x38) z (write64 s (lit 0x40) seq (ret one));
+    let gate := pmFinish s epoch (fun (v : V) => eq v one thaw bad);
+    read64 s (lit 0x40) (fun (old : V) => lt seq old bad gate));
+  let drained := read64 t (lit 0x38) (fun (v : V) => eq v z finish bad);
+  let normal := read64 t (lit 0x30) (fun (v : V) => eq v z drained bad);
+  ciSample s epoch t (lit 0x3) (fun (v : V) => eq v one normal bad)
+
+# Trace rules for arbitrary handlers. Each step must preserve its stated
+# invariant for any continuation, including the refusal edge.
+def CiStep (R : Type1) (Before After : R -> Prop) (gate : R -> R) : Prop :=
+  forall (k : R), After k -> Before (gate k)
+
+# A bare pmAbort also accepts phase 2. The S0 path must never do that.
+def CiParkOnly : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pmAbort : V -> V -> (V -> R) -> R)
+    (s epoch : V) (P Park : R -> Prop),
+  CiStep R P Park (fun (k : R) => read64 s (lit 0x0) (fun (v : V) =>
+    eq v (lit 0x1) k (ret (lit 0x0)))) ->
+  Park (pmAbort s epoch ret) ->
+  P (Plan_ciAbort V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 pmAbort s epoch)
+
+theorem ciParkOnly : CiParkOnly :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pmAbort : V -> V -> (V -> R) -> R)
+    (s epoch : V) (P Park : R -> Prop)
+    (gate : CiStep R P Park (fun (k : R) => read64 s (lit 0x0) (fun (v : V) =>
+      eq v (lit 0x1) k (ret (lit 0x0)))))
+    (release : Park (pmAbort s epoch ret)) => gate (pmAbort s epoch ret) release
+
+# The following rules let observations be passed forward to later gates.
+def CiPair (V R : Type1) (Before : R -> Prop) (After : V -> V -> R -> Prop)
+    (observe : (V -> V -> R) -> R) : Prop :=
+  forall (k : V -> V -> R), (forall (a b : V), After a b (k a b)) -> Before (observe k)
+
+def CiTriple (V R : Type1) (Before : R -> Prop) (After : V -> V -> V -> R -> Prop)
+    (observe : (V -> V -> V -> R) -> R) : Prop :=
+  forall (k : V -> V -> V -> R), (forall (a b c : V), After a b c (k a b c)) -> Before (observe k)
+
+# Admit a bounded, supported LPS0 header only after its exact 276-byte checksum.
+def CiLps0 : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dmSum : V -> V -> (V -> R) -> R)
+    (p len : V) (P Header Flags : R -> Prop),
+  let z := lit 0x0;
+  let size := lit 0x114;
+  let bad := ret z;
+  let word := fun (off x : W64) (k : R) => read32 p (lit off) (fun (v : V) => eq v (lit x) k bad);
+  let byte := fun (off x : W64) (k : R) => read8 p (lit off) (fun (v : V) => eq v (lit x) k bad);
+  let minor := fun (k : R) => read8 p (lit 0x83) (fun (v : V) => lt v (lit 0x5) bad (lt (lit 0x6) v bad k));
+  let header := fun (k : R) => lt len size bad (eq p z bad (lt (plus p size) p bad
+    (word 0x0 0x50434146 (word 0x4 0x114 (byte 0x8 0x6 (minor (byte 0x6f 0x0 k)))))));
+  let policy := fun (k : R) => read32 p (lit 0x70) (fun (f : V) =>
+    eq (band f (lit 0xff200000)) (lit 0x200000)
+      (eq (band f (lit 0xc00000)) (lit 0xc00000) bad k) bad);
+  let sum := dmSum p size (fun (v : V) => eq v z (ret (lit 0x1)) bad);
+  CiStep R P Header header ->
+  CiStep R Header Flags policy ->
+  Flags sum ->
+  P (Plan_ciFadt V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    dmSum p len)
+
+theorem ciLps0 : CiLps0 :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dmSum : V -> V -> (V -> R) -> R)
+    (p len : V) (P Header Flags : R -> Prop) =>
+  let z := lit 0x0;
+  let size := lit 0x114;
+  let bad := ret z;
+  let word := fun (off x : W64) (k : R) => read32 p (lit off) (fun (v : V) => eq v (lit x) k bad);
+  let byte := fun (off x : W64) (k : R) => read8 p (lit off) (fun (v : V) => eq v (lit x) k bad);
+  let minor := fun (k : R) => read8 p (lit 0x83) (fun (v : V) => lt v (lit 0x5) bad (lt (lit 0x6) v bad k));
+  let header := fun (k : R) => lt len size bad (eq p z bad (lt (plus p size) p bad
+    (word 0x0 0x50434146 (word 0x4 0x114 (byte 0x8 0x6 (minor (byte 0x6f 0x0 k)))))));
+  let policy := fun (k : R) => read32 p (lit 0x70) (fun (f : V) =>
+    eq (band f (lit 0xff200000)) (lit 0x200000)
+      (eq (band f (lit 0xc00000)) (lit 0xc00000) bad k) bad);
+  let sum := dmSum p size (fun (v : V) => eq v z (ret (lit 0x1)) bad);
+  fun (parse : CiStep R P Header header)
+    (capable : CiStep R Header Flags policy)
+    (check : Flags sum) =>
+    parse (policy sum) (capable sum check)
+
+# Only a current ledger and matching phase can reach the ticket, at next epoch for RUN alone.
+def CiEpoch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> V -> V -> R)
+    (s epoch t phase : V) (P Current Begin Active : R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let current := fun (k : R) => eq t z bad (read64 s z (fun (ph : V) => eq ph phase
+    (read64 s (lit 0x8) (fun (e : V) => eq e epoch k bad)) bad));
+  let start := bound s t phase (plus epoch (lit 0x1));
+  let live := bound s t phase epoch;
+  CiStep R P Current current ->
+  (forall (a b : R), Begin a -> Active b -> Current (eq phase z a b)) ->
+  Begin start ->
+  Active live ->
+  P (Plan_ciSample V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    bound s epoch t phase)
+
+theorem ciEpoch : CiEpoch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> V -> V -> R)
+    (s epoch t phase : V) (P Current Begin Active : R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let current := fun (k : R) => eq t z bad (read64 s z (fun (ph : V) => eq ph phase
+    (read64 s (lit 0x8) (fun (e : V) => eq e epoch k bad)) bad));
+  let start := bound s t phase (plus epoch (lit 0x1));
+  let live := bound s t phase epoch;
+  fun (check : CiStep R P Current current)
+    (select : forall (a b : R), Begin a -> Active b -> Current (eq phase z a b))
+    (next : Begin start)
+    (same : Active live) =>
+    check (eq phase z start live) (select start live next same)
+
+# Reject replay or overflow before consumption. Then require all owners, zero DMA and no busy device.
+def CiOneShot : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> V -> V -> R)
+    (s t phase want : V) (P Bound Spent : R -> Prop) (Seen Fresh : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k bad);
+  let identity := fun (k : R) => eq want z bad (field 0x0 want (field 0x8 phase k));
+  let pair := fun (k : V -> V -> R) => read64 t (lit 0x10) (fun (n : V) => read64 s (lit 0x30) (k n));
+  let recent := fun (n last : V) (k : R) => lt last n (lt (plus n (sat (lit 0x3) phase)) n bad k) bad;
+  let spend := fun (n : V) (k : R) => write64 s (lit 0x30) n k;
+  let all := field 0x18 (lit 0x3f) (field 0x20 z (field 0x28 z (ret (lit 0x1))));
+  CiStep R P Bound identity ->
+  CiPair V R Bound Seen pair ->
+  (forall (n last : V), CiStep R (Seen n last) (Fresh n last) (recent n last)) ->
+  (forall (n last : V), CiStep R (Fresh n last) Spent (spend n)) ->
+  Spent all ->
+  P (Plan_ciSample_bound V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    bound s t phase want)
+
+theorem ciOneShot : CiOneShot :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bound : V -> V -> V -> V -> R)
+    (s t phase want : V) (P Bound Spent : R -> Prop) (Seen Fresh : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let field := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v x k bad);
+  let identity := fun (k : R) => eq want z bad (field 0x0 want (field 0x8 phase k));
+  let pair := fun (k : V -> V -> R) => read64 t (lit 0x10) (fun (n : V) => read64 s (lit 0x30) (k n));
+  let recent := fun (n last : V) (k : R) => lt last n (lt (plus n (sat (lit 0x3) phase)) n bad k) bad;
+  let spend := fun (n : V) (k : R) => write64 s (lit 0x30) n k;
+  let all := field 0x18 (lit 0x3f) (field 0x20 z (field 0x28 z (ret (lit 0x1))));
+  fun (bind : CiStep R P Bound identity)
+    (sample : CiPair V R Bound Seen pair)
+    (advance : forall (n last : V), CiStep R (Seen n last) (Fresh n last) (recent n last))
+    (consume : forall (n last : V), CiStep R (Fresh n last) Spent (spend n))
+    (quiet : Spent all) =>
+    let step := fun (n last : V) => recent n last (spend n all);
+    bind (pair step) (sample step (fun (n last : V) =>
+      advance n last (spend n all) (consume n last all quiet)))
+
+# Both admissions precede park. Bind nonempty routes and the event baseline only on actual pmBegin success.
+def CiArm : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciFadt : V -> V -> (V -> R) -> R)
+    (ciSample : V -> V -> V -> V -> (V -> R) -> R)
+    (pmBegin : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s n saved p len t : V) (P Acpi Owner : R -> Prop)
+    (Armed Park : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let bad := ret z;
+  let check := fun (k : R) (x : V) => eq x (lit 0x1) k bad;
+  let table := fun (k : R) => ciFadt p len (check k);
+  let sample := fun (k : R) => read64 s (lit 0x8) (fun (e : V) => ciSample s e t z (check k));
+  let arm := fun (k : V -> V -> R) => read64 t (lit 0x30) (fun (a : V) => eq a z bad
+    (read64 t (lit 0x38) (fun (x : V) => eq x z (read64 t (lit 0x40) (k a)) bad)));
+  let fresh := fun (c : V) (k : R) => eq c (lit 0xffffffffffffffff) bad
+    (read64 s (lit 0x40) (fun (old : V) => lt c old bad k));
+  let publish := fun (a c e : V) => write64 s (lit 0x38) a (write64 s (lit 0x40) c
+    (write64 s (lit 0x48) z (ret e)));
+  let begin := fun (a c : V) => read64 t (lit 0x20) (fun (d : V) => read64 t (lit 0x28) (fun (b : V) =>
+    pmBegin s n saved d b (fun (e : V) => eq e z bad (publish a c e))));
+  CiStep R P Acpi table ->
+  CiStep R Acpi Owner sample ->
+  CiPair V R Owner Armed arm ->
+  (forall (a c : V), CiStep R (Armed a c) (Park a c) (fresh c)) ->
+  (forall (a c : V), Park a c (begin a c)) ->
+  P (Plan_ciBegin V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ciFadt ciSample pmBegin s n saved p len t)
+
+theorem ciArm : CiArm :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciFadt : V -> V -> (V -> R) -> R)
+    (ciSample : V -> V -> V -> V -> (V -> R) -> R)
+    (pmBegin : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (s n saved p len t : V) (P Acpi Owner : R -> Prop)
+    (Armed Park : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let check := fun (k : R) (x : V) => eq x (lit 0x1) k bad;
+  let table := fun (k : R) => ciFadt p len (check k);
+  let sample := fun (k : R) => read64 s (lit 0x8) (fun (e : V) => ciSample s e t z (check k));
+  let arm := fun (k : V -> V -> R) => read64 t (lit 0x30) (fun (a : V) => eq a z bad
+    (read64 t (lit 0x38) (fun (x : V) => eq x z (read64 t (lit 0x40) (k a)) bad)));
+  let fresh := fun (c : V) (k : R) => eq c (lit 0xffffffffffffffff) bad
+    (read64 s (lit 0x40) (fun (old : V) => lt c old bad k));
+  let publish := fun (a c e : V) => write64 s (lit 0x38) a (write64 s (lit 0x40) c
+    (write64 s (lit 0x48) z (ret e)));
+  let begin := fun (a c : V) => read64 t (lit 0x20) (fun (d : V) => read64 t (lit 0x28) (fun (b : V) =>
+    pmBegin s n saved d b (fun (e : V) => eq e z bad (publish a c e))));
+  fun (admit : CiStep R P Acpi table)
+    (owner : CiStep R Acpi Owner sample)
+    (routes : CiPair V R Owner Armed arm)
+    (count : forall (a c : V), CiStep R (Armed a c) (Park a c) (fresh c))
+    (commit : forall (a c : V), Park a c (begin a c)) =>
+    let go := fun (a c : V) => fresh c (begin a c);
+    let issue := routes go (fun (a c : V) => count a c (begin a c) (commit a c));
+    admit (sample (arm go)) (owner (arm go) issue)
+
+# Only an unchanged count AND empty latch can call pmSleep. Otherwise cancel, never authorize idle.
+def CiNoLostWake : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciAbort : V -> V -> (V -> R) -> R)
+    (ciSample pmSleep : V -> V -> V -> V -> (V -> R) -> R)
+    (s epoch t : V) (P Owner Armed Sleep : R -> Prop)
+    (Seen : V -> V -> V -> R -> Prop) (Cancel : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sample := fun (k : R) => ciSample s epoch t one (fun (v : V) => eq v one k bad);
+  let routes := fun (k : R) => read64 s (lit 0x38) (fun (a : V) => read64 t (lit 0x30) (fun (x : V) => eq x a k bad));
+  let observe := fun (k : V -> V -> V -> R) => read64 t (lit 0x38) (fun (p : V) =>
+    read64 t (lit 0x40) (fun (c : V) => read64 s (lit 0x40) (k p c)));
+  let decide := fun (p c old : V) (yes no : R) => lt c old bad (eq c old (eq p z yes no) no);
+  let sleep := read64 t (lit 0x20) (fun (d : V) => read64 t (lit 0x28) (fun (b : V) => pmSleep s epoch d b ret));
+  let release := fun (p c : V) => ciAbort s epoch (fun (v : V) => eq v one
+    (write64 s (lit 0x40) c (write64 s (lit 0x48) p (ret (lit 0x2)))) bad);
+  CiStep R P Owner sample ->
+  CiStep R Owner Armed routes ->
+  CiTriple V R Armed Seen observe ->
+  (forall (p c old : V) (yes no : R), Sleep yes -> Cancel p c no -> Seen p c old (decide p c old yes no)) ->
+  Sleep sleep ->
+  (forall (p c : V), Cancel p c (release p c)) ->
+  P (Plan_ciEnter V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ciAbort ciSample pmSleep s epoch t)
+
+theorem ciNoLostWake : CiNoLostWake :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciAbort : V -> V -> (V -> R) -> R)
+    (ciSample pmSleep : V -> V -> V -> V -> (V -> R) -> R)
+    (s epoch t : V) (P Owner Armed Sleep : R -> Prop)
+    (Seen : V -> V -> V -> R -> Prop) (Cancel : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sample := fun (k : R) => ciSample s epoch t one (fun (v : V) => eq v one k bad);
+  let routes := fun (k : R) => read64 s (lit 0x38) (fun (a : V) => read64 t (lit 0x30) (fun (x : V) => eq x a k bad));
+  let observe := fun (k : V -> V -> V -> R) => read64 t (lit 0x38) (fun (p : V) =>
+    read64 t (lit 0x40) (fun (c : V) => read64 s (lit 0x40) (k p c)));
+  let decide := fun (p c old : V) (yes no : R) => lt c old bad (eq c old (eq p z yes no) no);
+  let sleep := read64 t (lit 0x20) (fun (d : V) => read64 t (lit 0x28) (fun (b : V) => pmSleep s epoch d b ret));
+  let release := fun (p c : V) => ciAbort s epoch (fun (v : V) => eq v one
+    (write64 s (lit 0x40) c (write64 s (lit 0x48) p (ret (lit 0x2)))) bad);
+  fun (owner : CiStep R P Owner sample)
+    (armed : CiStep R Owner Armed routes)
+    (see : CiTriple V R Armed Seen observe)
+    (branch : forall (p c old : V) (yes no : R), Sleep yes -> Cancel p c no -> Seen p c old (decide p c old yes no))
+    (idle : Sleep sleep)
+    (cancel : forall (p c : V), Cancel p c (release p c)) =>
+    let step := fun (p c old : V) => decide p c old sleep (release p c);
+    let chosen := see step (fun (p c old : V) => branch p c old sleep (release p c) idle (cancel p c));
+    owner (routes (observe step)) (armed (observe step) chosen)
+
+# A current ticket, covered fresh causes and successful topology barrier must precede recording a wake.
+def CiWakeGate : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciSample pmResume : V -> V -> V -> V -> (V -> R) -> R)
+    (s epoch t n fresh : V) (P Owner : R -> Prop)
+    (Seen : V -> V -> R -> Prop) (Cause : V -> R -> Prop) (Event Map : V -> V -> R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sample := fun (k : R) => ciSample s epoch t (lit 0x2) (fun (x : V) => eq x one k bad);
+  let armed := fun (k : V -> V -> R) => read64 s (lit 0x38) (fun (a : V) =>
+    read64 t (lit 0x30) (fun (x : V) => eq x a (read64 t (lit 0x38) (k a)) bad));
+  let covered := fun (a p : V) (k : R) => eq p z bad (eq (band p a) p k bad);
+  let later := fun (k : V -> R) => read64 t (lit 0x40) (fun (c : V) =>
+    read64 s (lit 0x40) (fun (old : V) => lt old c (k c) bad));
+  let topology := fun (k : R) => read64 s (lit 0x18) (fun (x : V) => eq x fresh bad
+    (pmResume s epoch n fresh (fun (v : V) => eq v one k bad)));
+  let record := fun (p c : V) => write64 s (lit 0x40) c (write64 s (lit 0x48) p (ret one));
+  CiStep R P Owner sample ->
+  CiPair V R Owner Seen armed ->
+  (forall (a p : V), CiStep R (Seen a p) (Cause p) (covered a p)) ->
+  (forall (p : V) (k : V -> R), (forall (c : V), Event p c (k c)) -> Cause p (later k)) ->
+  (forall (p c : V), CiStep R (Event p c) (Map p c) topology) ->
+  (forall (p c : V), Map p c (record p c)) ->
+  P (Plan_ciWake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ciSample pmResume s epoch t n fresh)
+
+theorem ciWakeGate : CiWakeGate :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciSample pmResume : V -> V -> V -> V -> (V -> R) -> R)
+    (s epoch t n fresh : V) (P Owner : R -> Prop)
+    (Seen : V -> V -> R -> Prop) (Cause : V -> R -> Prop) (Event Map : V -> V -> R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sample := fun (k : R) => ciSample s epoch t (lit 0x2) (fun (x : V) => eq x one k bad);
+  let armed := fun (k : V -> V -> R) => read64 s (lit 0x38) (fun (a : V) =>
+    read64 t (lit 0x30) (fun (x : V) => eq x a (read64 t (lit 0x38) (k a)) bad));
+  let covered := fun (a p : V) (k : R) => eq p z bad (eq (band p a) p k bad);
+  let later := fun (k : V -> R) => read64 t (lit 0x40) (fun (c : V) =>
+    read64 s (lit 0x40) (fun (old : V) => lt old c (k c) bad));
+  let topology := fun (k : R) => read64 s (lit 0x18) (fun (x : V) => eq x fresh bad
+    (pmResume s epoch n fresh (fun (v : V) => eq v one k bad)));
+  let record := fun (p c : V) => write64 s (lit 0x40) c (write64 s (lit 0x48) p (ret one));
+  fun (owner : CiStep R P Owner sample)
+    (routes : CiPair V R Owner Seen armed)
+    (subset : forall (a p : V), CiStep R (Seen a p) (Cause p) (covered a p))
+    (new : forall (p : V) (k : V -> R), (forall (c : V), Event p c (k c)) -> Cause p (later k))
+    (same : forall (p c : V), CiStep R (Event p c) (Map p c) topology)
+    (save : forall (p c : V), Map p c (record p c)) =>
+    let run := fun (p c : V) => topology (record p c);
+    let step := fun (a p : V) => covered a p (later (run p));
+    let checked := fun (p : V) => new p (run p) (fun (c : V) => same p c (record p c) (save p c));
+    owner (armed step) (routes step (fun (a p : V) => subset a p (later (run p)) (checked p)))
+
+# No thaw before RELEASE evidence, restored routes, handled events, and the complete AP barrier.
+def CiThaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciSample : V -> V -> V -> V -> (V -> R) -> R)
+    (pmFinish : V -> V -> (V -> R) -> R)
+    (s epoch t : V) (P Owner Normal : R -> Prop)
+    (Ready Done : V -> R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sample := fun (k : R) => ciSample s epoch t (lit 0x3) (fun (x : V) => eq x one k bad);
+  let restored := fun (k : R) => read64 t (lit 0x30) (fun (a : V) => eq a z
+    (read64 t (lit 0x38) (fun (p : V) => eq p z k bad)) bad);
+  let fresh := fun (k : V -> R) => read64 t (lit 0x40) (fun (c : V) =>
+    read64 s (lit 0x40) (fun (old : V) => lt c old bad (k c)));
+  let all := fun (k : R) => pmFinish s epoch (fun (v : V) => eq v one k bad);
+  let thaw := fun (c : V) => write64 s (lit 0x38) z (write64 s (lit 0x40) c (ret one));
+  CiStep R P Owner sample ->
+  CiStep R Owner Normal restored ->
+  (forall (k : V -> R), (forall (c : V), Ready c (k c)) -> Normal (fresh k)) ->
+  (forall (c : V), CiStep R (Ready c) (Done c) all) ->
+  (forall (c : V), Done c (thaw c)) ->
+  P (Plan_ciFinish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    ciSample pmFinish s epoch t)
+
+theorem ciThaw : CiThaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ciSample : V -> V -> V -> V -> (V -> R) -> R)
+    (pmFinish : V -> V -> (V -> R) -> R)
+    (s epoch t : V) (P Owner Normal : R -> Prop)
+    (Ready Done : V -> R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let sample := fun (k : R) => ciSample s epoch t (lit 0x3) (fun (x : V) => eq x one k bad);
+  let restored := fun (k : R) => read64 t (lit 0x30) (fun (a : V) => eq a z
+    (read64 t (lit 0x38) (fun (p : V) => eq p z k bad)) bad);
+  let fresh := fun (k : V -> R) => read64 t (lit 0x40) (fun (c : V) =>
+    read64 s (lit 0x40) (fun (old : V) => lt c old bad (k c)));
+  let all := fun (k : R) => pmFinish s epoch (fun (v : V) => eq v one k bad);
+  let thaw := fun (c : V) => write64 s (lit 0x38) z (write64 s (lit 0x40) c (ret one));
+  fun (owner : CiStep R P Owner sample)
+    (quiet : CiStep R Owner Normal restored)
+    (events : forall (k : V -> R), (forall (c : V), Ready c (k c)) -> Normal (fresh k))
+    (barrier : forall (c : V), CiStep R (Ready c) (Done c) all)
+    (unseal : forall (c : V), Done c (thaw c)) =>
+    let close := fun (c : V) => all (thaw c);
+    let complete := events close (fun (c : V) => barrier c (thaw c) (unseal c));
+    owner (restored (fresh close)) (quiet (fresh close) complete)

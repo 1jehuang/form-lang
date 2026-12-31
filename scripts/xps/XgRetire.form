@@ -1,0 +1,400 @@
+import XgRetirePlan
+system implements XpsIo
+# After the actual mediated 9 only. One private RAM transaction per call.
+# No PCI, controller command, SC service, translation disable or release.
+# Intel VT-d D51397-019, sections 6.2.2.1, 6.5.2-4, 9.2. See XgRetire.md.
+
+# A different DWORD from the activation wait. No residual transport rights.
+# Reserve the worst case: disconnect, publish, eight observations. Later
+# calls still need fresh serials and strict ticks before the old expiry.
+proc xgRetirePermit u t phase serial now
+local v tag flags last room a
+v = load64 t 160
+if v != 0x402 goto bad
+v = load64 t 168
+if v != 0x402 goto bad
+v = load64 t 256
+if v != 0 goto bad
+last = serial - 1
+v = load64 t 272
+if v != last goto bad
+tag = load64 t 448
+if tag == 0 goto bad
+if 0xffffffff < tag goto bad
+v = load64 t 120
+if v == tag goto bad
+flags = load64 t 152
+if phase != 0 goto held
+if flags != 0x100ff goto bad
+if 4086 < serial goto bad
+room = load64 t 112
+room = room - now
+if room <= 9 goto bad
+a = u + 304
+v = call xgLeaseBlank a 16
+if v != 1 goto bad
+a = t + 456
+v = call xgLeaseBlank a 48
+return v
+held:
+v = load64 u 304
+if v != tag goto bad
+if phase == 1 goto publish
+if flags != 0x400ff goto bad
+return 1
+publish:
+if flags != 0x200ff goto bad
+return 1
+bad:
+return 0
+end
+
+# After disconnect require a NEW noncoherent clean of the changed joint
+# page and publication of precisely slots 4..7 and their cleared DWORD.
+proc xgRetireVisible t
+local v pa want
+want = load64 t 176
+v = load64 t 456
+if v != want goto bad
+v = load64 t 464
+if v != 4096 goto bad
+pa = load64 t 56
+want = pa + 128
+v = load64 t 472
+if v != want goto bad
+v = load64 t 480
+if v != 128 goto bad
+want = pa + 4224
+v = load64 t 488
+if v != want goto bad
+v = load64 t 496
+if v != 4 goto bad
+return 1
+bad:
+return 0
+end
+
+# Check the untouched seventeen source pages, including the now unreachable
+# XG subtree, without either cold grant or a pointer from any live entry.
+proc xgRetirePages d
+local out root arg pd off ptr v want
+out = load64 d 0xb0
+root = load64 d 0xb8
+arg = load64 d 0xe8
+pd = load64 d 0x248
+pd = pd >> 18
+pd = pd + 0x6000
+off = 0
+# cut radio d out root arg pd off
+radio:
+want = call scDomainWord off root arg pd
+ptr = out + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 0x9000 goto radio
+out = load64 d 0xc8
+root = load64 d 0xd0
+arg = load64 d 0x110
+pd = load64 arg 72
+pd = pd >> 18
+pd = pd + 0x6000
+off = 0
+# cut disk out root arg pd off
+disk:
+want = call xgDomainWord off root arg pd
+ptr = out + off
+v = load64 ptr
+if v != want goto bad
+off = off + 8
+if off < 0x8000 goto disk
+return 1
+bad:
+return 0
+end
+
+# Exactly one present half: bus 0 upper, still the stopped SC image.
+proc xgRetireOnlySc d
+local joint want v p
+joint = load64 d 0x98
+v = load64 joint
+if v != 0 goto bad
+want = load64 d 0xb8
+want = want + 0x1001
+v = load64 joint 8
+if v != want goto bad
+p = joint + 16
+v = call xgLeaseBlank p 4080
+return v
+bad:
+return 0
+end
+
+# The active image has changed. Never temporarily restore the old slot to
+# pass a cold check. Keep the original hold, both routes and both seals.
+proc xgRetireMap d u t m epoch phase
+local v p s rt want
+v = call dualRootHeader d epoch
+if v != 1 goto bad
+p = d + 0x800
+v = call dualRootSame p d 0x440
+if v != 1 goto bad
+v = call dualRootSpace d
+if v != 1 goto bad
+p = d + 0xc40
+s = load64 d 0x110
+v = call dualRootSame p s 256
+if v != 1 goto bad
+v = load64 t 8
+if v != d goto bad
+v = load64 t 16
+if v != u goto bad
+v = load64 t 24
+if v != m goto bad
+want = load64 d 0x170
+v = load64 t 48
+if v != want goto bad
+want = load64 d 0x178
+v = load64 t 56
+if v != want goto bad
+v = load64 t 64
+if v != 8192 goto bad
+# cut held d t epoch phase
+held:
+rt = load64 d 0xa0
+rt = rt | 0x400
+v = load64 t 40
+if v != rt goto bad
+v = load64 d 0x40
+if v != epoch goto bad
+v = load64 d 0x48
+if v != rt goto bad
+v = load64 d 0x500
+if v != epoch goto bad
+v = load64 d 0x508
+if v != rt goto bad
+v = load64 d 0x510
+if v != 0x12000 goto bad
+v = call dualUnitTables d t
+if v != 1 goto bad
+v = call dualUnitRoute d t
+if v != 1 goto bad
+v = call xgLeaseStopped d epoch
+if v != 1 goto bad
+v = call xgRetirePages d
+if v != 1 goto bad
+if phase == 0 goto both
+v = call xgRetireOnlySc d
+if v != 1 goto bad
+v = call xgRetireVisible t
+return v
+both:
+v = call dualRootRead d
+return v
+bad:
+return 0
+end
+
+# The original stopped transport, no outstanding data receipt, no mediated
+# command capability, retained shutdown and exact current endpoint samples.
+proc xgRetireClosed d u t
+local c v
+c = u + 4096
+v = call dualUnitPublish t 10
+if v != 1 goto bad
+v = call xgLeaseSeal u c t 9
+if v != 1 goto bad
+v = call xgLeaseReceipt u c t 9
+if v != 1 goto bad
+v = call xgLeaseHeaders d c t
+if v != 1 goto bad
+v = call xgMediateFrame u
+if v != 1 goto bad
+v = call xgMediateRight u 9
+if v != 1 goto bad
+v = call xgLeaseBar c t 9
+return v
+bad:
+return 0
+end
+
+# Build a second four-slot batch. The existing builder offsets its wait
+# by 4096 from the supplied subrange, not the original queue base.
+# Read the old bus-1 lower half, clear only that aligned qword, read back.
+proc xgRetireDrop d q pa tag
+local batch phys joint want v
+batch = q + 128
+phys = pa + 128
+v = call scUnitBuild batch phys tag
+if v != 1 goto bad
+v = call scUnitImage batch phys tag
+if v != 1 goto bad
+v = load32 q 4224
+if v != 0 goto bad
+joint = load64 d 0x98
+want = load64 d 0xd0
+want = want + 0x1001
+v = load64 joint 16
+if v != want goto bad
+store64 joint 0 16
+v = load64 joint 16
+if v != 0 goto bad
+v = call xgRetireOnlySc d
+return v
+bad:
+return 0
+end
+
+# After the sole IQT store, and again AFTER each wait/head observation.
+# Never treat a posted tail, fetched descriptor or old SW as execution.
+proc xgRetireBack t m
+local q pa tag v want
+v = load64 m 0x88
+if v != 256 goto bad
+v = call scUnitProfile m 10
+if v != 1 goto bad
+q = load64 t 48
+pa = load64 t 56
+tag = load64 t 120
+v = call scUnitImage q pa tag
+if v != 1 goto bad
+v = load32 q 4096
+if v != tag goto bad
+want = pa | 0x800
+v = load64 m 0x90
+if v != want goto bad
+want = load64 t 40
+v = load64 m 0x20
+if v != want goto bad
+v = load32 m 0x1c
+if v != 0xc4000000 goto bad
+v = call scUnitHealth m
+return v
+bad:
+return 0
+end
+
+# Only phases 2..9 reach this decision, with a sealed nonzero tag. Zero
+# status is pending even at the tail. The eighth miss is terminal failure.
+proc xgRetireResult phase last head status tag
+local v
+if last < 128 goto bad
+v = last & 31
+if v != 0 goto bad
+if head < last goto bad
+if 256 < head goto bad
+v = head & 31
+if v != 0 goto bad
+if status == 0 goto pending
+if status != tag goto bad
+if head != 256 goto bad
+return 10
+# cut pending phase
+pending:
+if 8 < phase goto bad
+v = phase + 1
+return v
+bad:
+return 0
+end
+
+# One disposition per call. Only phase 1 may publish. Neither the cold
+# IQT nor this doorbell is ever replayed on a pending or refused poll.
+proc xgRetireRun d u t m phase
+local q pa tag rt batch phys last head status v
+q = load64 t 48
+pa = load64 t 56
+tag = load64 t 448
+rt = load64 t 40
+if phase == 0 goto prepare
+batch = q + 128
+phys = pa + 128
+v = call scUnitImage batch phys tag
+if v != 1 goto bad
+last = load64 u 312
+if phase == 1 goto publish
+status = load32 q 4224
+head = load64 m 0x80
+v = call xgRetireBack t m
+if v != 1 goto bad
+v = call xgRetireResult phase last head status tag
+if v == 0 goto bad
+store64 u head 312
+return v
+publish:
+if last != 128 goto bad
+v = call xgLeaseUnit t m rt
+if v != 1 goto bad
+v = load32 q 4224
+if v != 0 goto bad
+store64 m 256 0x88
+v = call xgRetireBack t m
+if v != 1 goto bad
+return 2
+prepare:
+v = call xgLeaseUnit t m rt
+if v != 1 goto bad
+v = call xgRetireDrop d q pa tag
+if v != 1 goto bad
+store64 u tag 304
+store64 u 128 312
+return 1
+bad:
+return 0
+end
+
+# Sole entry after joint activation 10 and mediated normal close 9. Keep
+# the lease and its mirror terminal. Transfer only the protected clock.
+# 1: publish externally, 2: posted, 3..9: pending, 10: fenced, still pinned.
+# Every zero means stop, no retry, rollback, regrant or reclamation.
+proc xgRetire d u m epoch serial now
+local t phase stage next v
+v = call dualUnitArgs d u m
+if v != 1 goto absent
+v = load64 u 128
+if v != 10 goto absent
+phase = load64 u 296
+if phase == 10 goto absent
+if phase == 255 goto absent
+if 9 < phase goto fault
+store64 u 254 296
+v = load64 u 160
+if v != 9 goto fault
+v = load64 u 288
+if v != 9 goto fault
+t = u + 1024
+stage = phase + 16
+v = call xgLeaseClock u t epoch serial now stage
+if v != 1 goto fault
+v = call xgRetirePermit u t phase serial now
+if v != 1 goto fault
+v = call xgRetireMap d u t m epoch phase
+if v != 1 goto fault
+v = call xgRetireClosed d u t
+if v != 1 goto fault
+# cut armed d u t m phase serial now
+armed:
+v = load64 u 296
+if v != 254 goto fault
+next = call xgRetireRun d u t m phase
+if next == 0 goto fault
+if next == 10 goto complete
+if 8 < phase goto fault
+v = phase + 1
+if next != v goto fault
+goto commit
+complete:
+if phase < 2 goto fault
+commit:
+v = load64 u 296
+if v != 254 goto fault
+v = serial + 1
+store64 u v 168
+store64 u now 176
+store64 u next 296
+return next
+fault:
+store64 u 255 296
+absent:
+return 0
+end

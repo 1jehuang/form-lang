@@ -1,0 +1,141 @@
+import WlanAntennaPlan
+system implements XpsIo
+# SC-A/WH-B c107. Internal to scRuntime, not a TX permission or a data
+# command. Linux v7.3.6 iwlwifi mld/{mld.h,phy.c,fw.c}, fw/api/config.h.
+# The first cold probe could use both chains. The second load must apply
+# both *independent* NVM masks before releasing its PHY descriptor. Require
+# the existing two-chain SKU, no user override and zero WPFC filters.
+proc scAntPhy a s
+local v tx rx mask sku
+v = load64 s 144
+if v == 0 goto bad
+if 115 < v goto bad
+tx = load32 s 0x400
+if v != tx goto bad
+tx = load32 s 0x408
+rx = load32 s 0x40c
+if 3 < tx goto bad
+if 3 < rx goto bad
+v = tx & rx
+if v == 0 goto bad
+# scPhyPost revalidates PHY_SKU, v3 and regular DEF_CALIB, and stages
+# slot 1 only. No device fetch until the ordered bell from scPort.
+v = call scPhyPost a
+if v != 2 goto bad
+# cut project a tx rx
+project:
+sku = load32 a 0xb048
+v = sku & 0xff0000
+if v != 0x330000 goto bad
+mask = tx << 16
+v = rx << 20
+mask = mask | v
+mask = mask | 0xff00ffff
+sku = sku & mask
+store32 a sku 0xb048
+return 1
+bad:
+return 0
+end
+
+# Only after the runtime INIT_COMPLETE, never in the probe epoch.
+# Recheck the selected TX chain against the issued PHY and the immutable
+# CMD_VERSIONS table. Q0 slot 2 is still empty on this separate load.
+proc scAntPost a s d
+local v tx dma fw n off size p tb tfd target
+v = load64 s 56
+if v != 0x200020002 goto bad
+v = load64 d
+if v != 0 goto bad
+v = load64 s 152
+if v == 0 goto bad
+tx = load32 s 0x408
+if tx == 0 goto bad
+if 3 < tx goto bad
+v = load32 a 0xb048
+v = v >> 16
+v = v & 15
+if v != tx goto bad
+dma = load64 s 16
+if dma < 0x200000 goto bad
+if 0x3fc00000 < dma goto bad
+v = dma & 0x1fffff
+if v != 0 goto bad
+# cut image a s d dma tx
+image:
+fw = load64 s 24
+n = load64 s 32
+off = load64 a 0xe028
+size = load64 a 0xe030
+if off < 88 goto bad
+if n < off goto bad
+v = n - off
+if v < size goto bad
+p = fw + off
+# cut version a s d dma tx p size
+version:
+v = call scVersion p size 0x198
+if v != 0x10001 goto bad
+off = 0x3200
+# cut wipe a s d dma tx off
+wipe:
+p = a + off
+store64 p 0
+off = off + 8
+if off < 0x3300 goto wipe
+# cut post a s d dma tx
+post:
+# iwl-trans.c iwl_trans_send_cmd converts command 0x98 to DEF_ID.
+# fw/api/{commands,cmdhdr}.h: wide header, seq=2, length=4, hdr ver=0.
+# Single LE32 valid mask, one 12-byte TB per pcie/gen1_2/tx-gen2.c.
+tb = a + 0xb080
+store32 tb 0x20198
+store32 tb 4 4
+store32 tb tx 8
+tfd = a + 0x3200
+target = dma + 0xb080
+store64 tfd target 4
+store16 tfd 12 2
+store16 tfd 1
+store64 s 0x100030002 56
+store64 d 12
+store32 s 0x460 64
+store32 s 1 68
+store64 s 3 72
+store64 s 12
+return 1
+bad:
+return 0
+end
+
+# Exactly the sixth isolated completion. mld/hcmd.h requests no SKB,
+# pcie/gen1_2/tx.c reclaims by sequence. Additionally require the wide
+# id. Validate framing, not an invented status field in the opaque body.
+# Leave phase and HCMD pending until scIrqDone also succeeds.
+proc scAntRx a s
+local v q id p n
+v = load64 s 56
+if v != 0x100030002 goto bad
+q = a + 0x10000
+id = call wrTake q
+if id == 0 goto bad
+if 64 < id goto bad
+v = id - 1
+v = v << 12
+p = a + 0x40000
+p = p + v
+n = call wrPacket p 4096
+if n == 0 goto bad
+# cut match a q id p
+match:
+v = load32 p 4
+if v != 0x20198 goto bad
+v = call wrRecycle q id
+if v != 0 goto bad
+# Zero is also the invalid-release sentinel. Require the actual advance.
+v = load32 a 0x39018
+if v != 0x460006 goto bad
+return 4
+bad:
+return 0
+end

@@ -1,0 +1,63 @@
+import PadConfirmPlan
+system implements XpsIo
+# Internal to psEvent on the exclusive, pinned PadSession block. Phase is
+# the saved transfer phase, not a caller assertion. The event/backend/STOP
+# gate has succeeded. See PadConfirm.md for the wire and device assumptions.
+proc psConfirm s phase
+local cmd reg wr rd packet bus v
+if phase == 11 goto received
+if phase != 10 goto bad
+# SET_REPORT completed. GET_REPORT (HID over I2C 1.00): type 3, ID 4,
+# opcode 2, no extended ID. Poison every expected reply byte, including
+# the zero high length byte, before preparing a single combined transfer.
+# cut request s
+request:
+cmd = load64 s 16
+reg = load64 s 56
+wr = s + 256
+rd = s + 400
+store16 wr cmd
+store16 wr 0x0234 2
+store16 wr reg 4
+store32 rd 0xffffffff
+# cut submit s wr rd
+submit:
+packet = s + 64
+bus = s + 192
+v = call hipPacket packet wr 6 rd 4
+if v != 2 goto bad
+v = call pbiReset bus 6 4 4096
+if v != 1 goto bad
+store64 s 11
+return 1
+# Do not confuse a valid-looking buffer with a completed transfer. Check
+# the LPSS sent, issued and received counts, or the EFI read operation's
+# length (the EFI caller must still attest full, successful completion).
+# cut received s
+received:
+v = load64 s 48
+if v == 1 goto efi
+if v != 2 goto bad
+v = load64 s 208
+if v != 6 goto bad
+v = load64 s 216
+if v != 4 goto bad
+v = load64 s 224
+if v != 4 goto bad
+goto verify
+efi:
+v = load32 s 92
+if v != 4 goto bad
+# cut verify s
+verify:
+# LE16 inclusive length, Report ID, Input Mode. Only this exact word
+# publishes the checked layout and arms the first input interrupt.
+v = load32 s 400
+if v != 0x03040004 goto bad
+store64 s 0x037707080503 40
+store64 s 8
+return 2
+bad:
+v = call tpStop s
+return 0
+end

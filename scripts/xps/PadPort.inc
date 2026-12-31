@@ -83,6 +83,16 @@ static int ppTestGrants(void) {
     s[6] = 1;
     if (!ppDenied()) return __LINE__;
     s[6] = 2;
+    /* The newly admitted phase allows precisely a combined 6 + 4. */
+    s[0] = 11;
+    s[29] = 6;
+    if (!ppDenied()) return __LINE__;
+    s[29] = 2;
+    s[30] = 4;
+    if (!ppDenied()) return __LINE__;
+    s[0] = 12;
+    s[29] = 6;
+    if (!ppDenied() || !ppBoot(2)) return __LINE__;
     const unsigned slots[] = {0,24,25,26,27,28,29,30,31};
     for (size_t i=0;i<sizeof slots/sizeof slots[0];i++) {
         unsigned k = slots[i];

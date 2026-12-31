@@ -1,0 +1,279 @@
+import WlanRuntimePlan
+system implements XpsIo
+# Linux v7.3.6 iwlwifi mld/mld.c and mld/fw.c. After the probe has
+# stopped, iwl_mld_start_fw loads a NEW firmware instance with known NVM.
+# Do not append commands to the probe or release/recycle its DMA arena.
+# Internal. Only the old CPU-private control page is read. Its intact
+# completed close, same board, immutable firmware and quarantine are
+# caller obligations. Matching virtual addresses alone cannot prove them.
+proc scRunSeed a s epoch bar note
+local old prior v w saved count src dst
+old = load64 note 16
+prior = load64 note 24
+if prior == 0 goto bad
+if prior == epoch goto bad
+if old < 4096 goto bad
+if 0x7fffffd00000 < old goto bad
+v = old & 4095
+if v != 0 goto bad
+v = call scDmaApart old 0x300000 a 0x300000
+if v != 1 goto bad
+v = call scDmaApart old 0x300000 bar 0x4000
+if v != 1 goto bad
+v = call scDmaApart old 0x300000 note 32
+if v != 1 goto bad
+saved = old + 0xd000
+# cut closed s bar saved prior
+closed:
+v = load64 saved 8
+if v != prior goto bad
+v = load64 saved
+if v != 0 goto bad
+v = load64 saved 0xe00
+if v != 4 goto bad
+v = load64 saved 0xf00
+if v != 14 goto bad
+v = load64 saved 0xf08
+if v != bar goto bad
+v = load64 saved 56
+if v != 0x200030003 goto bad
+v = load64 saved 152
+if v != 0 goto bad
+v = load64 saved 0xd78
+if v == 0 goto bad
+w = load64 s 0xd78
+if v != w goto bad
+# cut image s saved prior
+image:
+v = load64 saved 24
+w = load64 s 24
+if v != w goto bad
+v = load64 saved 32
+w = load64 s 32
+if v != w goto bad
+v = load64 saved 16
+w = load64 s 16
+v = call scDmaApart v 0x300000 w 0x300000
+if v != 1 goto bad
+v = load64 saved 128
+w = load64 s 128
+v = call scDmaApart v 0x5000 w 0x5000
+if v != 1 goto bad
+# cut copy s saved prior
+copy:
+count = load64 saved 144
+if count == 0 goto bad
+if 115 < count goto bad
+v = load32 saved 0x400
+if v != count goto bad
+src = saved + 0x400
+dst = s + 0x400
+v = call scCopy dst src 512
+if v != 1 goto bad
+# Carry over the real normalized record. A nonzero count excludes scProbe.
+store64 s count 144
+store64 s prior 152
+return 1
+bad:
+return 0
+end
+
+# Conservative single envelope: strictly under two seconds for the whole
+# prefix starting at PHY submission, not a fresh timeout on each call.
+# HOST_COMPLETE_TIMEOUT (pcie/gen1_2/tx.c) and MLD_INIT_COMPLETE_TIMEOUT
+# (mld/fw.c) are each 2*HZ. Require monotone microseconds, no wrap.
+proc scRunClock s step note
+local now prior limit v
+now = load64 note 8
+prior = load64 s 152
+if step == 9 goto start
+if prior == 0 goto bad
+v = load64 note 16
+if v != 0 goto bad
+v = load64 note 24
+if v != 0 goto bad
+v = load64 s 160
+limit = load64 s 168
+# cut window s now v limit
+window:
+if now < v goto bad
+if limit <= now goto bad
+store64 s now 160
+return 1
+# cut start s now prior
+start:
+if prior != 0 goto bad
+if 0xffffffffffe17b7f < now goto bad
+limit = now + 2000000
+store64 s limit 168
+store64 s now 160
+return 1
+bad:
+return 0
+end
+
+# Internal, after matching step, phase and one pending loan. Only Q0 is
+# armed. Read both raw causes even though the vector auto-clears. Preserve
+# the existing PHY reply/INIT_COMPLETE parser and IRQ result matching.
+proc scRunRx a s epoch step bar
+local d phase fh hw v result
+d = s + 256
+phase = step - 1
+v = load64 d
+if v != phase goto bad
+fh = load32 bar 0x2800
+hw = load32 bar 0x2808
+v = call scIrqTake d epoch 31 0 fh hw
+if v != 2 goto bad
+if phase == 12 goto ant
+result = call scPhyRx a phase
+goto retire
+ant:
+result = call scAntRx a s
+# cut retire s d epoch phase result
+retire:
+v = call scIrqDone d epoch 31 phase result
+if v != 1 goto bad
+if phase != 12 goto rearm
+store64 s 0x200030003 56
+store64 s 13
+rearm:
+return 0x100
+bad:
+return 0
+end
+
+# Internal. Consume exactly 3->4->5->6 RX completions on a fresh Q0. No
+# pending loan before a doorbell. A sixth recycle cannot fill a batch.
+proc scRunStep a s epoch step bar note
+local v phase count q head d
+v = load32 a 0x3901c
+if v != 1 goto bad
+phase = load64 s
+count = load64 s 136
+q = load32 a 0x39018
+head = load16 a 0x38000
+if step == 9 goto phy
+v = step - 1
+if phase != v goto bad
+if 11 < step goto late
+if count != step goto bad
+if step == 11 goto complete
+if q != 0x430003 goto bad
+if head != 4 goto bad
+goto irq
+complete:
+if q != 0x440004 goto bad
+if head != 5 goto bad
+goto irq
+# cut late a s epoch step bar count q head
+late:
+if count != 12 goto bad
+if q != 0x450005 goto bad
+if step == 13 goto ack
+if head != 5 goto bad
+d = s + 256
+v = call scAntPost a s d
+return v
+ack:
+if head != 6 goto bad
+# cut irq a s epoch step bar
+irq:
+v = call scRunRx a s epoch step bar
+return v
+# cut phy a s epoch bar note phase count q head
+phy:
+if phase != 7 goto bad
+if count != 9 goto bad
+if q != 0x430003 goto bad
+if head != 3 goto bad
+v = load64 s 144
+if v != 0 goto bad
+v = call scRunSeed a s epoch bar note
+if v != 1 goto bad
+v = call scAntPhy a s
+return v
+bad:
+return 0
+end
+
+# Public, see WlanRuntime.md. Fresh scPrepare/Wake/Bind and scService
+# 0..8 only. Then call here for serials 9..13, not scService or scProbe.
+# note = immutable u64[4] (source, monotone us, old arena, old epoch).
+# Last two words only on 9, then both zero. Source=16 for posts, 0 for
+# exclusive Q0 IRQ delivery. Null note on the current serial aborts, e.g.
+# on timeout without an IRQ. Stale epoch/serial performs no writes or I/O.
+# Grant 0x61f1f replaces the first-load neutral bit with runtime bit 18.
+# Same exclusivity, live GP, ordered UC and DMA rules as scService. Check
+# posted completion and expiry externally. Never advance on zero. Active
+# faults latch halt and quarantine, not permission to reuse or retry.
+proc scRuntime a epoch step grant bar note
+local s v source result
+if a < 4096 goto stale
+if 0x7fffffd00000 < a goto stale
+v = a & 4095
+if v != 0 goto stale
+if epoch == 0 goto stale
+if step < 9 goto stale
+if 13 < step goto stale
+s = a + 0xd000
+v = load64 s 8
+if v != epoch goto stale
+v = load64 s 0xf00
+if v != step goto stale
+v = load64 s
+if v == 0 goto stale
+# cut lease a s epoch step grant bar note
+lease:
+if grant != 0x61f1f goto fault
+if bar < 4096 goto fault
+if 0x7fffffffc000 < bar goto fault
+v = bar & 4095
+if v != 0 goto fault
+v = call scDmaApart a 0x300000 bar 0x4000
+if v != 1 goto fault
+v = load64 s 0xf08
+if v != bar goto fault
+v = load64 s 128
+if v == 0 goto fault
+v = load64 s 0x108
+if v != epoch goto fault
+v = load64 s 0x110
+if v != 0 goto fault
+# cut ticket a s epoch step bar note
+ticket:
+if note < 4096 goto fault
+if 0x7fffffffffe0 < note goto fault
+v = note & 7
+if v != 0 goto fault
+v = call scDmaApart note 32 a 0x300000
+if v != 1 goto fault
+v = call scDmaApart note 32 bar 0x4000
+if v != 1 goto fault
+# cut sample a s epoch step bar note
+sample:
+source = load64 note
+v = call scSenseLine step
+if v != source goto fault
+v = call scRunClock s step note
+if v != 1 goto fault
+v = load32 bar 0x24
+v = v & 0xbb300040
+if v != 0x08300040 goto fault
+result = call scRunStep a s epoch step bar note
+# cut issue a s epoch step bar result
+issue:
+if result == 0 goto fault
+if 11 < step goto port
+v = step + 1
+store64 s v 136
+port:
+v = call scPort a epoch step 31 bar 0x4000
+if v != 1 goto fault
+return result
+fault:
+store64 s 15 0xf00
+store64 s 0
+stale:
+return 0
+end

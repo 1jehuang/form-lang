@@ -32,6 +32,7 @@
 #include "Vtd.inc"
 #include "PadContacts.inc"
 #include "PadSynaptics.inc"
+#include "PadConfirm.inc"
 #include "WlanCard.inc"
 #include "WlanContext.inc"
 #include "WlanUcode.inc"
@@ -75,6 +76,11 @@
 #include "DualUnit.inc"
 #include "XgLease.inc"
 #include "XgMediation.inc"
+#include "WlanAntenna.inc"
+#include "WlanRuntime.inc"
+#include "CoreIdle.inc"
+#include "SdwId.inc"
+#include "XgRetire.inc"
 
 /* Verify the I2C command, returned descriptor, input read and resulting
  * single confident contact as one operation through the real library. */
@@ -133,6 +139,7 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO Dmar=", testDmar());
     failed |= row("IO Vtd=", testVtd());
     failed |= row("IO PadContacts=", testPadContacts());
+    failed |= row("IO PadConfirm=", testPadConfirm());
     failed |= row("IO PadSynaptics=", testPadSynaptics());
     failed |= row("IO WlanCard=", testWlanCard());
     failed |= row("IO WlanContext=", testWlanContext());
@@ -182,6 +189,11 @@ __attribute__((force_align_arg_pointer, noreturn)) void _start(void) {
     failed |= row("IO XgLeaseMap=", testXgLeaseMap());
     failed |= row("IO XgLease=", testXgLease());
     failed |= row("IO XgMediation=", testXgMediation());
+    failed |= row("IO WlanAntenna=", testWlanAntenna());
+    failed |= row("IO WlanRuntime=", testWlanRuntime());
+    failed |= row("IO CoreIdle=", testCoreIdle());
+    failed |= row("IO SdwId=", testSdwId());
+    failed |= row("IO XgRetire=", testXgRetire());
     failed |= row("IO touch=", touch());
     finish(failed);
 }

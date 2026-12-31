@@ -1,0 +1,188 @@
+import CoreIdlePlan
+system implements XpsIo
+# Serialized BSP, private CorePark prefix. No S3 vector, PM register or
+# firmware call. See CoreIdle.md for the owner, wake-lock and input contract.
+# ACPI 6.6 sections 5.2.9 and 5.6.4.3. Bounded FADT snapshot only.
+proc ciFadt p len
+local v flags
+if len < 276 goto bad
+if p == 0 goto bad
+v = p + 276
+if v < p goto bad
+v = load32 p
+if v != 0x50434146 goto bad
+v = load32 p 4
+if v != 276 goto bad
+v = load8 p 8
+if v != 6 goto bad
+v = load8 p 131
+if v < 5 goto bad
+if 6 < v goto bad
+v = load8 p 111
+if v != 0 goto bad
+flags = load32 p 112
+v = flags & 0xff200000
+if v != 0x200000 goto bad
+v = flags & 0xc00000
+if v == 0xc00000 goto bad
+v = call dmSum p 276
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Internal. A ticket is bound to the current phase and the transition's
+# epoch (next epoch at RUN). Consume its strictly increasing serial even
+# on later refusal. Reserve room for the remaining success path.
+proc ciSample s epoch t phase
+local v want serial last left next
+if t == 0 goto bad
+v = load64 s
+if v != phase goto bad
+v = load64 s 8
+if v != epoch goto bad
+want = epoch
+if phase != 0 goto bound
+want = epoch + 1
+# cut bound s t phase want
+bound:
+if want == 0 goto bad
+v = load64 t
+if v != want goto bad
+v = load64 t 8
+if v != phase goto bad
+serial = load64 t 16
+last = load64 s 48
+if serial <= last goto bad
+left = 3 - phase
+next = serial + left
+if next < serial goto bad
+store64 s serial 48
+v = load64 t 24
+if v != 63 goto bad
+v = load64 t 32
+if v != 0 goto bad
+v = load64 t 40
+if v != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Return new epoch or zero. Keep the checked map frozen through finish.
+proc ciBegin s n saved p len t
+local v old armed seq dma busy e
+v = call ciFadt p len
+if v != 1 goto bad
+old = load64 s 8
+v = call ciSample s old t 0
+if v != 1 goto bad
+armed = load64 t 48
+if armed == 0 goto bad
+v = load64 t 56
+if v != 0 goto bad
+seq = load64 t 64
+if seq == 0xffffffffffffffff goto bad
+v = load64 s 64
+if seq < v goto bad
+dma = load64 t 32
+busy = load64 t 40
+e = call pmBegin s n saved dma busy
+if e == 0 goto bad
+store64 s armed 56
+store64 s seq 64
+store64 s 0 72
+return e
+bad:
+return 0
+end
+
+# Unlike raw pmAbort, never bypass topology validation after entry.
+proc ciAbort s epoch
+local phase v
+phase = load64 s
+if phase != 1 goto bad
+v = call pmAbort s epoch
+return v
+bad:
+return 0
+end
+
+# Final check under the wake lock. A latched or intervening event forces
+# RELEASE (2), even if its pending bit has already cleared. Only 1 is IDLE.
+proc ciEnter s epoch t
+local v armed pending seq old dma busy
+v = call ciSample s epoch t 1
+if v != 1 goto bad
+armed = load64 s 56
+v = load64 t 48
+if v != armed goto bad
+pending = load64 t 56
+seq = load64 t 64
+old = load64 s 64
+if seq < old goto bad
+if seq != old goto cancel
+if pending != 0 goto cancel
+dma = load64 t 32
+busy = load64 t 40
+v = call pmSleep s epoch dma busy
+return v
+cancel:
+v = call ciAbort s epoch
+if v != 1 goto bad
+store64 s seq 64
+store64 s pending 72
+return 2
+bad:
+return 0
+end
+
+# Accept only fresh, nonempty causes covered by the same armed sources.
+# Keep IDLE on topology mismatch. No alias to the original as a fresh map.
+proc ciWake s epoch t n fresh
+local v armed pending seq old
+v = call ciSample s epoch t 2
+if v != 1 goto bad
+armed = load64 s 56
+v = load64 t 48
+if v != armed goto bad
+pending = load64 t 56
+if pending == 0 goto bad
+v = pending & armed
+if v != pending goto bad
+seq = load64 t 64
+old = load64 s 64
+if seq <= old goto bad
+v = load64 s 24
+if v == fresh goto bad
+v = call pmResume s epoch n fresh
+if v != 1 goto bad
+store64 s seq 64
+store64 s pending 72
+return 1
+bad:
+return 0
+end
+
+# After either release, keep submissions frozen until all APs have fenced
+# late parks, wake routes are restored, and the owner confirms safe thaw.
+proc ciFinish s epoch t
+local v seq old
+v = call ciSample s epoch t 3
+if v != 1 goto bad
+v = load64 t 48
+if v != 0 goto bad
+v = load64 t 56
+if v != 0 goto bad
+seq = load64 t 64
+old = load64 s 64
+if seq < old goto bad
+v = call pmFinish s epoch
+if v != 1 goto bad
+store64 s 0 56
+store64 s seq 64
+return 1
+bad:
+return 0
+end

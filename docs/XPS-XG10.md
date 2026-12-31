@@ -196,6 +196,17 @@ rights, checks both changes with nonzero status bytes and completes the
 single read through shutdown. This tests the decision and write sequence,
 not real PCI configuration access, ordering or ownership of the XPS.
 
+### Retiring the storage translation in private RAM
+
+After `xgMediate` returns 9 on normal shutdown, the owner must separately
+authorize [retirement](../scripts/xps/XgRetire.md). `xgRetire` clears only
+the XG10 entry in the joint root and requires a fresh publication before
+issuing a batch of context, PASID and IOTLB invalidations with a fenced
+wait. The stopped SC path stays present. Success requires the new completion
+tag, exact queue head and healthy readbacks within eight observations. A
+timeout or fault quarantines the reservation. Even success keeps translation
+enabled and all backing pinned. It does not authorize physical teardown.
+
 ## Evidence
 
 The five matching `*Plan.form` roots in `scripts/xps` give the architecture-2

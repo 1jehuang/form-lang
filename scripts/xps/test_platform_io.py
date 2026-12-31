@@ -44,6 +44,7 @@ BAD = {
     'Dmar': ('if id <= last goto bad', 'if id < last goto bad', 'dmRoute_scope'),
     'Vtd': ('v = v | 2\nstore64 pt v 16', 'v = v | 3\nstore64 pt v 16', 'vtPrepare_leaves'),
     'PadContacts': ('v = seen & bit', 'v = seen | bit', 'psSample_scan'),
+    'PadConfirm': ('if v != 0x03040004 goto bad', 'if v != 0x00040004 goto bad', 'psConfirm_verify'),
     'PadSynaptics': ('store16 wr 0x0304 8', 'store16 wr 0x0204 8', 'psMode_program'),
     'WlanCard': ('v = radio & 0x10ffff00', 'v = radio & 0xffff00', 'scSilicon'),
     'WlanContext': ('store16 a 13 70', 'store16 a 12 70', 'scContext_build'),
@@ -94,6 +95,11 @@ BAD = {
     'XgLease': ('v = call xgDrive c epoch rights op arg n', 'v = call xgDrive c epoch 255 op arg n', 'xgLeaseAction_run'),
     'XgMediation': ('store16 p want 4', 'store32 p want 4',
                     'xgMediate_vetted'),
+    'WlanAntenna': ('store32 tb 0x20198', 'store32 tb 0x20199', 'scAntPost_post'),
+    'WlanRuntime': ('if limit <= now goto bad', 'if limit < now goto bad', 'scRunClock_window'),
+    'CoreIdle': ('if pending != 0 goto cancel', 'if pending == 0 goto cancel', 'ciEnter'),
+    'SdwId': ('v = base | 0x20005000', 'v = base | 0x30005000', 'sdwIssue'),
+    'XgRetire': ('store64 joint 0 16', 'store64 joint 0 8', 'xgRetireDrop'),
 }
 
 
@@ -192,6 +198,44 @@ class Devices(unittest.TestCase):
             ('PadContacts', 'psFive',
              ('if 5 < left goto bad', 'if 6 < left goto bad'),
              ('lt (lit 0x5) count (ret', 'lt (lit 0x6) count (ret')),
+            ('PadConfirm', 'psModePhase',
+             ('if phase == 11 goto received', 'if phase == 10 goto received'),
+             ('eq phase (lit 0xb) (received s)', 'eq phase (lit 0xa) (received s)')),
+            ('PadConfirm', 'psGetMode',
+             ('store16 wr 0x0234 2', 'store16 wr 0x0334 2'),
+             ('write16 wr (lit 0x2) (lit 0x234)\n      (write16 wr (lit 0x4) reg invalidate)',
+              'write16 wr (lit 0x2) (lit 0x334)\n      (write16 wr (lit 0x4) reg invalidate)')),
+            ('PadConfirm', 'psGetMode',
+             ('store32 rd 0xffffffff', 'store32 rd 0x03040004'),
+             ('let invalidate := write32 rd (lit 0x0) (lit 0xffffffff)',
+              'let invalidate := write32 rd (lit 0x0) (lit 0x3040004)')),
+            ('PadConfirm', 'psCombined',
+             ('v = call hipPacket packet wr 6 rd 4', 'v = call hipPacket packet wr 6 rd 3'),
+             ('rd (lit 0x4) (fun (n : V) => eq n (lit 0x2) bus bad)',
+              'rd (lit 0x3) (fun (n : V) => eq n (lit 0x2) bus bad)')),
+            ('PadConfirm', 'psCombined',
+             ('store64 s 11', 'store64 s 8'),
+             ('let pending := write64 s z (lit 0xb)', 'let pending := write64 s z (lit 0x8)')),
+            ('PadConfirm', 'psReadCount',
+             ('v = load64 s 224', 'v = load64 s 216'),
+             ('let drained := count (lit 0xe0)', 'let drained := count (lit 0xd8)')),
+            ('PadConfirm', 'psReadback', BAD['PadConfirm'][:2],
+             ('eq reply (lit 0x3040004) ready bad', 'eq reply (lit 0x40004) ready bad')),
+            ('PadConfirm', 'psReadback',
+             ('store64 s 8', 'store64 s 9'),
+             ('let armed := write64 s z (lit 0x8)', 'let armed := write64 s z (lit 0x9)')),
+            ('PadSynaptics', 'psFeaturePath',
+             ('if phase == 11 goto confirm', 'if phase == 10 goto confirm'),
+             ('eq phase (lit 0xb) owned other', 'eq phase (lit 0xa) owned other')),
+            ('PadSynaptics', 'psFeaturePath',
+             ('v = load64 s 192\nif v != 2 goto bad', 'v = load64 s 192\nif v != 1 goto bad'),
+             ('eq status two ok bad', 'eq status one ok bad')),
+            ('PadSynaptics', 'psFeaturePath',
+             ('v = call psConfirm s phase', 'v = call psConfirm s 11'),
+             ('let next := feature s phase', 'let next := feature s (lit 0xb)')),
+            ('PadPort', 'ppQueryShape',
+             ('v = load64 bus 48\nif v != 4 goto bad', 'v = load64 bus 48\nif v != 3 goto bad'),
+             ('eq nr (lit 0x4) (valid bus) no', 'eq nr (lit 0x3) (valid bus) no')),
             ('PadSynaptics', 'psSetMode', BAD['PadSynaptics'][:2],
              ('let payload := write16 wr (lit 0x8) (lit 0x304)', 'let payload := write16 wr (lit 0x8) (lit 0x204)')),
             ('PadSynaptics', 'psIdentity',
@@ -199,7 +243,7 @@ class Devices(unittest.TestCase):
              ('eq product (lit 0xd01d06cb) (registers', 'eq product (lit 0xd01e06cb) (registers')),
             ('PadSynaptics', 'psExactOnly',
              ('if layout != 0x037707080503 goto bad\n# cut program', 'if layout == 0x037707080503 goto bad\n# cut program'),
-             ('eq layout (lit 0x37707080503) (program s layout) bad', 'eq layout (lit 0x37707080503) bad (program s layout)')),
+             ('eq layout (lit 0x37707080503) (program s) bad', 'eq layout (lit 0x37707080503) bad (program s)')),
             ('PadPort', 'ppWire', BAD['PadPort'][:2],
              ('(write32 bar (lit 0x10) cmd (permit', '(write64 bar (lit 0x10) cmd (permit')),
             ('PadPort', 'ppLease',
@@ -1298,6 +1342,163 @@ class Devices(unittest.TestCase):
             ('XgMediation', 'xgMediateSingleStore',
              ('if v != want goto fault', 'if v != want goto commit'),
              ('eq v (lit want) checked fault', 'eq v (lit want) checked commit')),
+            ('WlanAntenna', 'scAntSelect',
+             ('v = rx << 20', 'v = rx << 16'),
+             ('(shl rx (lit 0x14));\n  let mask', '(shl rx (lit 0x10));\n  let mask')),
+            ('WlanAntenna', 'scAntVersion',
+             ('v = call scVersion p size 0x198', 'v = call scVersion p size 0x98'),
+             ('version p size (lit 0x198) (fun (pair', 'version p size (lit 0x98) (fun (pair')),
+            ('WlanAntenna', 'scAntEmit', BAD['WlanAntenna'][:2],
+             ('write32 tb z (lit 0x20198)', 'write32 tb z (lit 0x20199)')),
+            ('WlanAntenna', 'scAntRetire',
+             ('if v != 0x20198 goto bad', 'if v != 0x30198 goto bad'),
+             ('eq header (lit 0x20198) release no', 'eq header (lit 0x30198) release no')),
+            ('WlanRuntime', 'scRunClosed',
+             ('if v != 4 goto bad', 'if v != 3 goto bad'),
+             ('let done := was 0xe00 (lit 0x4)', 'let done := was 0xe00 (lit 0x3)')),
+            ('WlanRuntime', 'scRunCopy',
+             ('scCopy dst src 512', 'scCopy dst src 504'),
+             ('(lit 0x200) (fun (v : V) => eq v one pub', '(lit 0x1f8) (fun (v : V) => eq v one pub')),
+            ('WlanRuntime', 'scRunStart',
+             ('limit = now + 2000000', 'limit = now + 2000001'),
+             ('let commit := write64 s (lit 0xa8) (plus now (lit 0x1e8480))',
+              'let commit := write64 s (lit 0xa8) (plus now (lit 0x1e8481))')),
+            ('WlanRuntime', 'scRunExpired', BAD['WlanRuntime'][:2],
+             ('lt now limit ok no', 'lt limit now no ok')),
+            ('WlanRuntime', 'scRunFinish',
+             ('store64 s 13\nrearm:', 'store64 s 14\nrearm:'),
+             ('write64 s z (lit 0xd) rearm', 'write64 s z (lit 0xe) rearm')),
+            ('WlanRuntime', 'scRunSingle',
+             ('if head != 6 goto bad', 'if head != 7 goto bad'),
+             ('let ack := eq head (lit 0x6)', 'let ack := eq head (lit 0x7)')),
+            ('WlanRuntime', 'scRunTimeout',
+             ('scRunClock s step note\nif v != 1', 'scRunClock s step note\nif v == 1'),
+             ('eq v (lit 0x1) live fault', 'eq v (lit 0x1) fault live')),
+            ('WlanRuntime', 'scRunIssue',
+             ('scPort a epoch step 31 bar', 'scPort a epoch step 30 bar'),
+             ('let port := issue a epoch step (lit 0x1f)', 'let port := issue a epoch step (lit 0x1e)')),
+            ('CoreIdle', 'ciLps0',
+             ('if v != 0x200000 goto bad', 'if v != 0 goto bad'),
+             ('eq (band v (lit 0xff200000)) (lit 0x200000)', 'eq (band v (lit 0xff200000)) z')),
+            ('CoreIdle', 'ciEpoch',
+             ('want = epoch + 1', 'want = epoch + 0'),
+             ('eq phase z (bound s t phase (plus epoch (lit 0x1))',
+              'eq phase z (bound s t phase (plus epoch (lit 0x0))')),
+            ('CoreIdle', 'ciOneShot',
+             ('if serial <= last goto bad', 'if serial < last goto bad'),
+             ('lt last serial room bad', 'lt serial last bad room')),
+            ('CoreIdle', 'ciOneShot',
+             ('if v != 63 goto bad', 'if v != 62 goto bad'),
+             ('check 0x18 (lit 0x3f)', 'check 0x18 (lit 0x3e)')),
+            ('CoreIdle', 'ciArm',
+             ('v = call ciSample s old t 0', 'v = call ciSample s old t 1'),
+             ('ciSample s e t z (pass ready)', 'ciSample s e t (lit 0x1) (pass ready)')),
+            ('CoreIdle', 'ciParkOnly',
+             ('if phase != 1 goto bad', 'if phase != 2 goto bad'),
+             ('eq phase (lit 0x1) (pmAbort', 'eq phase (lit 0x2) (pmAbort')),
+            ('CoreIdle', 'ciNoLostWake', BAD['CoreIdle'][:2],
+             ('eq pending z sleep cancel', 'eq pending z cancel sleep')),
+            ('CoreIdle', 'ciNoLostWake',
+             ('if seq != old goto cancel', 'if seq == old goto cancel'),
+             ('eq seq old (eq pending z sleep cancel) cancel', 'eq seq old cancel (eq pending z sleep cancel)')),
+            ('CoreIdle', 'ciWakeGate',
+             ('v = pending & armed', 'v = pending | armed'),
+             ('eq (band pending mask) pending event', 'eq (bor pending mask) pending event')),
+            ('CoreIdle', 'ciWakeGate',
+             ('if v == fresh goto bad', 'if v != fresh goto bad'),
+             ('eq v fresh bad check', 'eq v fresh check bad')),
+            ('CoreIdle', 'ciThaw',
+             ('v = call pmFinish s epoch\nif v != 1', 'v = call pmFinish s epoch\nif v == 1'),
+             ('eq v one thaw bad', 'eq v one bad thaw')),
+            ('SdwId', 'sdwPing',
+             ('v = ping & 0x555554', 'v = ping & 0x555555'),
+             ('let attached := eq (band ping (lit 0x555554))', 'let attached := eq (band ping (lit 0x555555))')),
+            ('SdwId', 'sdwPack',
+             ('slots = slots << 4', 'slots = slots << 3'),
+             ('let pack := advance (bor (shl slots (lit 0x4))', 'let pack := advance (bor (shl slots (lit 0x3))')),
+            ('SdwId', 'sdwUnicast',
+             ('if 11 < dev goto bad\nif roster', 'if 12 < dev goto bad\nif roster'),
+             ('lt (lit 0xb) dev bad link', 'lt (lit 0xc) dev bad link')),
+            ('SdwId', 'sdwBurst', BAD['SdwId'][:2],
+             ('word 0x20 0x20005000', 'word 0x20 0x30005000')),
+            ('SdwId', 'sdwCompletion',
+             ('v = irq & 0xfffffffffffffff5', 'v = irq & 0xfffffffffffffef5'),
+             ('let ready := band irq (lit 0xfffffffffffffff5)', 'let ready := band irq (lit 0xfffffffffffffef5)')),
+            ('SdwId', 'sdwAck',
+             ('v = word & 0xffff00ff', 'v = word & 0xffff00fd'),
+             ('eq (band word (lit 0xffff00ff)) one', 'eq (band word (lit 0xffff00fd)) one')),
+            ('SdwId', 'sdwIdentity',
+             ('if id == 0x3201fa355701', 'if id == 0x3201fa355601'),
+             ('eq id (lit 0x3201fa355701)', 'eq id (lit 0x3201fa355601)')),
+            ('SdwId', 'sdwFresh',
+             ('mask = bit * 15', 'mask = bit * 14'),
+             ('let used := band (mul bit (lit 0xf))', 'let used := band (mul bit (lit 0xe))')),
+            ('SdwId', 'sdwCoverage',
+             ('v = load32 s 92', 'v = load32 s 88'),
+             ('let end := check 0x5c', 'let end := check 0x58')),
+            ('SdwId', 'sdwDiscover',
+             ('c = call sdwScan ping3 2', 'c = call sdwScan ping3 1'),
+             ('addresses ping3 0x2', 'addresses ping3 0x1')),
+            ('SdwId', 'sdwReceipt',
+             ('if v != ping goto bad\n# cut accept', 'if v == ping goto bad\n# cut accept'),
+             ('eq v ping run bad', 'eq v ping bad run')),
+            ('SdwId', 'sdwTerminal',
+             ('store64 s next 24', 'store64 s book 24'),
+             ('write64 s (lit 0x18) next (write64 s z done', 'write64 s (lit 0x18) book (write64 s z done')),
+            ('XgRetire', 'xgRetireAuthority',
+             ('if flags != 0x200ff goto bad', 'if flags != 0x100ff goto bad'),
+             ('allow 0x200ff', 'allow 0x100ff')),
+            ('XgRetire', 'xgRetireReclean',
+             ('want = pa + 4224', 'want = pa + 4096'),
+             ('at 0x1e8 (plus pa (lit 0x1080))', 'at 0x1e8 (plus pa (lit 0x1000))')),
+            ('XgRetire', 'xgRetireSource',
+             ('pd = load64 d 0x248', 'pd = load64 d 0x240'),
+             ('read64 d (lit 0x248) (start out root arg)', 'read64 d (lit 0x240) (start out root arg)')),
+            ('XgRetire', 'xgRetireRadio',
+             ('if off < 0x9000 goto radio', 'if off < 0x8000 goto radio'),
+             ('lt next (lit 0x9000) (radio', 'lt next (lit 0x8000) (radio')),
+            ('XgRetire', 'xgRetireDisk',
+             ('if off < 0x8000 goto disk', 'if off < 0x7000 goto disk'),
+             ('lt next (lit 0x8000) (disk', 'lt next (lit 0x7000) (disk')),
+            ('XgRetire', 'xgRetireAbsent',
+             ('v = call xgLeaseBlank p 4080', 'v = call xgLeaseBlank p 4072'),
+             ('let rest := xgLeaseBlank (plus j (lit 0x10)) (lit 0xff0)',
+              'let rest := xgLeaseBlank (plus j (lit 0x10)) (lit 0xfe8)')),
+            ('XgRetire', 'xgRetireBinding',
+             ('v = call dualRootSame p d 0x440', 'v = call dualRootSame p d 0x438'),
+             ('d (lit 0x440) (ok ranges)', 'd (lit 0x438) (ok ranges)')),
+            ('XgRetire', 'xgRetireJoint',
+             ('v = call xgRetireVisible t', 'v = call xgRetireVisible d'),
+             ('ok (xgRetireVisible t ret)', 'ok (xgRetireVisible d ret)')),
+            ('XgRetire', 'xgRetireShutdown',
+             ('v = call xgLeaseReceipt u c t 9', 'v = call xgLeaseReceipt u c t 5'),
+             ('xgLeaseReceipt u c t stopped (ok image)', 'xgLeaseReceipt u c t (lit 0x5) (ok image)')),
+            ('XgRetire', 'xgRetireDisconnect', BAD['XgRetire'][:2],
+             ('write64 joint (lit 0x10) z echo', 'write64 joint (lit 0x8) z echo')),
+            ('XgRetire', 'xgRetireDisconnect',
+             ('v = call scUnitBuild batch phys tag', 'v = call scUnitBuild batch pa tag'),
+             ('scUnitBuild batch phys tag (ok', 'scUnitBuild batch pa tag (ok')),
+            ('XgRetire', 'xgRetireHealth',
+             ('if v != 0xc4000000 goto bad', 'if v != 0x44000000 goto bad'),
+             ('eq v (lit 0xc4000000) (scUnitHealth', 'eq v (lit 0x44000000) (scUnitHealth')),
+            ('XgRetire', 'xgRetireFence',
+             ('if head != 256 goto bad', 'if head != 128 goto bad'),
+             ('eq head tail (ret (lit 0xa))', 'eq head (lit 0x80) (ret (lit 0xa))')),
+            ('XgRetire', 'xgRetireBound',
+             ('if 8 < phase goto bad', 'if 9 < phase goto bad'),
+             ('lt (lit 0x8) phase (ret (lit 0x0))', 'lt (lit 0x9) phase (ret (lit 0x0))')),
+            ('XgRetire', 'xgRetireDispatch',
+             ('store64 m 256 0x88', 'store64 m 224 0x88'),
+             ('write64 m (lit 0x88) (lit 0x100)', 'write64 m (lit 0x88) (lit 0xe0)')),
+            ('XgRetire', 'xgRetireOwner',
+             ('v = load64 u 288\nif v != 9', 'v = load64 u 288\nif v != 8'),
+             ('eq v (lit 0x9) clock fault', 'eq v (lit 0x8) clock fault')),
+            ('XgRetire', 'xgRetireQuarantine',
+             ('if next == 0 goto fault', 'if next == 0 goto absent'),
+             ('eq next z fault (eq next', 'eq next z (ret z) (eq next')),
+            ('XgRetire', 'xgRetireQuarantine',
+             ('v = phase + 1\nif next != v', 'v = phase + 0\nif next != v'),
+             ('eq next (plus phase (lit 0x1)) commit', 'eq next (plus phase (lit 0x0)) commit')),
         )
         for name, law, impl, plan in cases:
             with self.subTest(module=name, law=law):
@@ -1351,68 +1552,68 @@ class Devices(unittest.TestCase):
         # vpAfter: clear DW in the high-half store to IOTLB_REG.
         cmd = bytes.fromhex('48 b9 00 00 03 90 00 00 00 00 89 88 fc 00 00 00')
         self.assertEqual(self.text.count(cmd), 1)
-        self._reject_byte(self.text.index(cmd) + 4, 6127)
+        self._reject_byte(self.text.index(cmd) + 4, 6169)
 
     def test_linked_pad_port_data(self):
         # Redirect the posted dword without changing either RAW read.
         tx = bytes.fromhex('48 8b 45 e8 48 8b 4d c8 89 48 10 48 8b 45 e8 8b 40 34')
         self.assertEqual(self.text.count(tx), 1)
-        self._reject_byte(self.text.index(tx) + 10, 6434)
+        self._reject_byte(self.text.index(tx) + 10, 6481)
         # Redirect the receive dword without changing its data check.
         rx = bytes.fromhex('48 8b 45 f0 8b 40 10 48 89 45 d8 48 8b 45 d8 48 b9 00 f7 ff ff')
         self.assertEqual(self.text.count(rx), 1)
-        self._reject_byte(self.text.index(rx) + 6, 6450)
+        self._reject_byte(self.text.index(rx) + 6, 6497)
 
     def test_linked_pad_port_abort(self):
         # TX_ABRT_SOURCE displacement, not the following CLR_TX_ABRT.
         code = bytes.fromhex('48 8b 45 f0 8b 80 80 00 00 00 48 89 45 e0 48 8b 45 f8 48 8b 40 78')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 6, 6559)
+        self._reject_byte(self.text.index(code) + 6, 6606)
 
     def test_linked_pad_link_completion(self):
         # plStep: only port result 2 may send the completion to psEvent.
         code = bytes.fromhex('48 8b 45 c8 48 c7 c1 02 00 00 00 48 39 c8 75 52 '
                              '48 8b 7d f8 48 c7 c6 01 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 7, 6722)
+        self._reject_byte(self.text.index(code) + 7, 6769)
 
     def test_linked_sc_identity(self):
         # scPci: change 8086:e440 to 8086:e441 in the movabs immediate.
         pci = bytes.fromhex('48 b9 86 80 40 e4 00 00 00 00')
         self.assertEqual(self.text.count(pci), 1)
-        self._reject_byte(self.text.index(pci) + 4, 2890)
+        self._reject_byte(self.text.index(pci) + 4, 2932)
 
     def test_linked_sc_bind_wake(self):
         # scBind: change the offset of the private terminal power record.
         code = bytes.fromhex('48 8b 45 f8 48 c7 c1 40 dd 00 00 48 01 c8 48 89 45 b8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 7, 3832)
+        self._reject_byte(self.text.index(code) + 7, 3874)
 
     def test_linked_sc_nvm_sequence(self):
         # scProbePost: Q0 command index 2 must match its descriptor and reply.
         command = bytes.fromhex('48 c7 c1 02 0c 02 00 89 08')
         self.assertEqual(self.text.count(command), 1)
-        self._reject_byte(self.text.index(command) + 5, 4774)
+        self._reject_byte(self.text.index(command) + 5, 4816)
 
     def test_linked_sc_close_latch(self):
         # scClose: an active failure must store 5 (fault), never 4 (success).
         latch = bytes.fromhex('48 8b 45 c0 48 c7 c1 05 00 00 00 48 89 08 '
                               '48 c7 c0 00 00 00 00 c9 c3')
         self.assertEqual(self.text.count(latch), 1)
-        self._reject_byte(self.text.index(latch) + 7, 5134)
+        self._reject_byte(self.text.index(latch) + 7, 5176)
 
     def test_linked_sc_peripheral_read(self):
         # scPrph: change the data port, keeping the selector store intact.
         read = bytes.fromhex('89 88 48 04 00 00 48 8b 45 f8 8b 80 50 04 00 00')
         self.assertEqual(self.text.count(read), 1)
-        self._reject_byte(self.text.index(read) + 12, 5250)
+        self._reject_byte(self.text.index(read) + 12, 5292)
 
     def test_linked_sc_split_address(self):
         # scCsrLoad: alter only the upper dword store's displacement.
         pair = bytes.fromhex('89 88 18 01 00 00 48 8b 45 f0 48 c7 c1 00 00 00 00 '
                              '89 88 1c 01 00 00')
         self.assertEqual(self.text.count(pair), 1)
-        self._reject_byte(self.text.index(pair) + 19, 5299)
+        self._reject_byte(self.text.index(pair) + 19, 5341)
 
     def test_linked_sc_port_latch(self):
         # scPort: never publish the normal terminal cursor after a fault.
@@ -1420,186 +1621,248 @@ class Devices(unittest.TestCase):
         latch = bytes.fromhex('48 c7 c0 01 00 00 00 c9 c3 48 8b 45 c8 '
                               '48 c7 c1 0f 00 00 00 48 89 88 00 0f 00 00')
         self.assertEqual(self.text.count(latch), 1)
-        self._reject_byte(self.text.index(latch) + 16, 5527)
+        self._reject_byte(self.text.index(latch) + 16, 5569)
 
     def test_linked_sc_reset(self):
         # scAck: redirect the shutdown request, keeping the doorbell word.
         code = bytes.fromhex('48 8b 45 e0 48 c7 c1 03 00 00 00 89 88 30 01 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 13, 5602)
+        self._reject_byte(self.text.index(code) + 13, 5644)
 
     def test_linked_sc_mask(self):
         # scFlushIssue: drop RXQ0 from the shutdown FH mask.
         code = bytes.fromhex('48 8b 45 e8 48 c7 c1 01 00 2b 00 89 88 04 28 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 7, 5710)
+        self._reject_byte(self.text.index(code) + 7, 5752)
 
     def test_linked_sc_readback(self):
         # scFlushOpen: change only the FH mask source displacement.
         code = bytes.fromhex('48 8b 45 e0 8b 80 04 28 00 00 48 89 45 c8 48 8b 45 e0')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 6, 5750)
+        self._reject_byte(self.text.index(code) + 6, 5792)
 
     def test_linked_sc_off(self):
         # scOff: redirect the APM GP store while retaining its guarded operand.
         code = bytes.fromhex('48 8b 45 e0 48 8b 4d a8 89 48 24 48 8b 7d f8 48 8b 75 f0')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 10, 5784)
+        self._reject_byte(self.text.index(code) + 10, 5826)
 
     def test_linked_sc_wake_rf(self):
         # scWakeId: redirect the RF identity dword, leaving REV intact.
         code = bytes.fromhex('8b 40 28 48 89 45 f0 48 8b 45 f8 8b 80 9c 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 13, 5804)
+        self._reject_byte(self.text.index(code) + 13, 5846)
 
     def test_linked_sc_wake_seal(self):
         # scWake: alter the ready serial after the final identity check.
         code = bytes.fromhex('48 c7 c1 00 20 00 00 48 89 48 30 48 c7 c0 04 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 4, 5878)
+        self._reject_byte(self.text.index(code) + 4, 5920)
 
     def test_linked_sc_service_identity(self):
         # scSenseTake: compare against the wrong private record.
         code = bytes.fromhex('48 8b 45 f8 48 8b 80 78 dd 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 7, 5902)
+        self._reject_byte(self.text.index(code) + 7, 5944)
 
     def test_linked_sc_service_gp(self):
         # scSenseTake: change the GP displacement only.
         code = bytes.fromhex('4c 89 4d d0 48 8b 45 d8 8b 40 24 48 89 45 c8 48 8b 45 c8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 10, 5893)
+        self._reject_byte(self.text.index(code) + 10, 5935)
 
     def test_linked_sc_service_irq(self):
         # scSenseTake: redirect the second raw cause read.
         code = bytes.fromhex('48 89 45 b0 48 8b 45 d8 8b 80 08 28 00 00 48 89 45 a8 48 8b 45 f8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 10, 5910)
+        self._reject_byte(self.text.index(code) + 10, 5952)
 
     def test_linked_sc_service_grant(self):
         # scService: change the late grant comparison, not the basic grant.
         code = bytes.fromhex('48 39 c8 72 21 48 8b 45 e0 48 c7 c1 1f 1f 03 00 48 39 c8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 13, 5963)
+        self._reject_byte(self.text.index(code) + 13, 6005)
 
     def test_linked_sc_domain_pasid(self):
         # scDomain: PASID 0 second-stage translation must be present.
         code = bytes.fromhex('48 c7 c1 89 00 00 00 48 09 c8 48 89 45 c0')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 3, 6851)
+        self._reject_byte(self.text.index(code) + 3, 6898)
 
     def test_linked_sc_domain_context(self):
         # scDomain: upper context slot for 00:14.3, not a nearby function.
         code = bytes.fromhex('48 89 88 60 14 00 00 48 8b 45 c8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 3, 6856)
+        self._reject_byte(self.text.index(code) + 3, 6903)
 
     def test_linked_sc_unit_enable(self):
         # Inject one-shot SIRTP into the TE command, retaining QIE.
         code = bytes.fromhex('48 b9 00 00 00 84 00 00 00 00 89 48 18 48 c7 c0 09 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 5, 7271)
+        self._reject_byte(self.text.index(code) + 5, 7318)
 
     def test_linked_xg_read_opcode(self):
         # xgRequest: change the READ opcode immediate in the descriptor.
         code = bytes.fromhex('4c 89 45 d8 48 8b 45 f8 48 c7 c1 02 00 00 00 48 89 08 '
                              '48 8b 45 f8 48 8b 4d f0 48 89 48 08')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 11, 7778)
+        self._reject_byte(self.text.index(code) + 11, 7825)
 
     def test_linked_xg_domain_acq(self):
         # XgDomain: grant an illicit device read of the admin completion page.
         acq = bytes.fromhex('48 89 88 00 70 00 00 48 8b 45 b8 48 c7 c1 02 10 00 00')
         self.assertEqual(self.text.count(acq), 1)
-        self._reject_byte(self.text.index(acq) + 14, 8161)
+        self._reject_byte(self.text.index(acq) + 14, 8208)
 
     def test_linked_xg_domain_present(self):
         # Clear the PASID-table P bit immediately after DID 2.
         present = bytes.fromhex('48 c7 c1 02 00 00 00 48 89 88 08 30 00 00 '
                                 '48 8b 45 c8 48 c7 c1 89 40 00 00')
         self.assertEqual(self.text.count(present), 1)
-        self._reject_byte(self.text.index(present) + 21, 8182)
+        self._reject_byte(self.text.index(present) + 21, 8229)
 
     def test_linked_xg_domain_root(self):
         # Move only the bus-1 lower-half root store by one byte.
         bus = bytes.fromhex('48 89 48 10 48 8b 45 c8 48 c7 c1 00 04 00 00')
         self.assertEqual(self.text.count(bus), 1)
-        self._reject_byte(self.text.index(bus) + 3, 8189)
+        self._reject_byte(self.text.index(bus) + 3, 8236)
 
     def test_linked_dual_root_radio(self):
         # Move only the bus-0 upper store. The next load is the XG table PA.
         code = bytes.fromhex('48 89 48 08 48 8b 45 f8 48 8b 80 d0 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 3, 8513)
+        self._reject_byte(self.text.index(code) + 3, 8560)
 
     def test_linked_dual_root_disk(self):
         # Move only the bus-1 lower store in the new root.
         code = bytes.fromhex('48 8b 45 f0 48 8b 4d d8 48 89 48 10 48 c7 c0 01 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 11, 8516)
+        self._reject_byte(self.text.index(code) + 11, 8563)
 
     def test_linked_dual_root_release(self):
         # Corrupt the external release-length comparison, not the load.
         code = bytes.fromhex('48 8b 80 10 05 00 00 48 89 45 e8 48 8b 45 e8 48 c7 c1 00 20 01 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 19, 8604)
+        self._reject_byte(self.text.index(code) + 19, 8651)
 
     def test_linked_dual_unit_authority(self):
         # Drop queue-publication bit 8 from the late TE ticket comparison.
         code = bytes.fromhex('48 8b 45 b0 48 c7 c1 ff 07 00 00 48 39 c8 75 7a')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 8, 8672)
+        self._reject_byte(self.text.index(code) + 8, 8719)
 
     def test_linked_lease_header(self):
         # The sole allowed drift in the first PCI qword is XG BME. Do
         # not silently mask a simultaneous change to the I/O enable bit.
         code = bytes.fromhex('48 8b 45 e0 48 b9 ff ff ff ff fb ff ff ff 48 21 c8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 10, 8981)
+        self._reject_byte(self.text.index(code) + 10, 9028)
 
     def test_linked_lease_direction(self):
         # Owner authorization must designate READ, not another operation.
         code = bytes.fromhex('20 01 00 00 48 89 45 e8 48 8b 45 e8 48 c7 c1 02 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 15, 9105)
+        self._reject_byte(self.text.index(code) + 15, 9152)
 
     def test_linked_lease_authority(self):
         # An active service call requires the full fresh owner ticket.
         code = bytes.fromhex('48 8b 45 d8 48 c7 c1 ff 20 00 00 48 39 c8 0f 85 b3')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 7, 9200)
+        self._reject_byte(self.text.index(code) + 7, 9247)
 
     def test_linked_lease_consumed(self):
         # Shift only the load of the independently acknowledged byte count.
         code = bytes.fromhex('48 39 c8 75 25 48 8b 45 e8 48 8b 80 18 01 00 00 48 89 45 d8')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 12, 9229)
+        self._reject_byte(self.text.index(code) + 12, 9276)
 
     def test_linked_lease_terminal(self):
         # Only the joint installer's actual phase 10 is a handoff.
         code = bytes.fromhex('48 8b 45 b0 48 c7 c1 0a 00 00 00 48 39 c8 0f 85 56 02 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 7, 9300)
+        self._reject_byte(self.text.index(code) + 7, 9347)
 
     def test_linked_lease_quarantine(self):
         # A failed transition must invalidate the actual lease stage.
         code = bytes.fromhex('48 8b 45 f0 48 c7 c1 ff 00 00 00 48 89 88 a0 00 00 00')
         self.assertEqual(self.text.count(code), 1)
-        self._reject_byte(self.text.index(code) + 14, 9341)
+        self._reject_byte(self.text.index(code) + 14, 9388)
 
     def test_linked_mediation(self):
         # Mutate a single byte in the linked executable, not in the input
         # assembly. The post-store read must be the *second* load of +4.
         for row, offset, encoded in [
-            (9366, 9, '48 8b 45 c8 48 c7 c1 06 04 01 00 48 39 c8'),  # grant right
-            (9369, 9, '48 8b 45 c8 48 c7 c1 02 04 02 00 48 39 c8'),  # revoke right
-            (9383, 10, '48 8b 45 f0 48 b9 00 00 00 00 04 00 00 00 48 31 c8'),  # BME delta
-            (9410, 9, '4c 8b 45 d8 4c 8b 4d d0 e8 62 f9 ff ff'),  # xgLease rel32
-            (9425, 3, '48 c7 c0 06 04 00 00 48 89 45 a0'),  # grant value
-            (9429, 3, '48 c7 c0 02 04 00 00 48 89 45 a0'),  # revoke value
-            (9433, 8, '48 8b 45 b0 48 8b 4d a0 66 89 48 04'),  # word store prefix
-            (9434, 12, '66 89 48 04 48 8b 45 b0 48 0f b7 40 04'),  # readback offset
-            (9443, 7, '48 8b 45 f0 48 c7 c1 ff 00 00 00 48 89 88 20 01 00 00'),  # quarantine
+            (9413, 9, '48 8b 45 c8 48 c7 c1 06 04 01 00 48 39 c8'),  # grant right
+            (9416, 9, '48 8b 45 c8 48 c7 c1 02 04 02 00 48 39 c8'),  # revoke right
+            (9430, 10, '48 8b 45 f0 48 b9 00 00 00 00 04 00 00 00 48 31 c8'),  # BME delta
+            (9457, 9, '4c 8b 45 d8 4c 8b 4d d0 e8 62 f9 ff ff'),  # xgLease rel32
+            (9472, 3, '48 c7 c0 06 04 00 00 48 89 45 a0'),  # grant value
+            (9476, 3, '48 c7 c0 02 04 00 00 48 89 45 a0'),  # revoke value
+            (9480, 8, '48 8b 45 b0 48 8b 4d a0 66 89 48 04'),  # word store prefix
+            (9481, 12, '66 89 48 04 48 8b 45 b0 48 0f b7 40 04'),  # readback offset
+            (9490, 7, '48 8b 45 f0 48 c7 c1 ff 00 00 00 48 89 88 20 01 00 00'),  # quarantine
+        ]:
+            with self.subTest(row=row):
+                code = bytes.fromhex(encoded)
+                self.assertEqual(self.text.count(code), 1)
+                self._reject_byte(self.text.index(code) + offset, row)
+
+    def test_linked_pad_confirm(self):
+        # Bound rows preceding PadConfirm.
+        prior = 2622
+        for index, offset, encoded in [
+            (9, 4, '48 c7 c1 34 02 00 00 66 89 48 02'),  # GET_REPORT -> SET_REPORT
+            (35, 6, '48 c7 c1 04 00 04 03 48 39 c8'),  # Mode 3 -> 2
+        ]:
+            with self.subTest(row=prior + index):
+                code = bytes.fromhex(encoded)
+                self.assertEqual(self.text.count(code), 1)
+                self._reject_byte(self.text.index(code) + offset, prior + index)
+
+    def test_linked_sc_antenna_opcode(self):
+        # Change TX_ANT_CONFIGURATION_CMD, keeping its group and sequence.
+        code = bytes.fromhex('48 c7 c1 98 01 02 00 89 08 48 8b 45 a0 48 c7 c1 04 00 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 3, 9555)
+
+    def test_linked_sc_runtime_grant(self):
+        # Require the runtime grant, not first-load neutral settings.
+        code = bytes.fromhex('48 c7 c1 1f 1f 06 00 48 39 c8 0f 85 e6 02 00 00')
+        self.assertEqual(self.text.count(code), 1)
+        self._reject_byte(self.text.index(code) + 5, 9767)
+
+    def test_linked_core_idle(self):
+        # Flip the owner mask or one control-flow decision at a time.
+        for row, offset, encoded in [
+            (9864, 7, '48 8b 45 d8 48 c7 c1 3f 00 00 00 48 39 c8 75 41 48 8b 45 e8'),  # all owners
+            (9899, 14, '48 8b 45 e8 48 c7 c1 01 00 00 00 48 39 c8 75 17 48 8b 7d f8 48 8b 75 f0 e8 1a e2 fd ff'),  # park-only abort
+            (9916, 14, '48 8b 45 d0 48 c7 c1 00 00 00 00 48 39 c8 75 37 48 8b 45 e8 48 8b 40 20'),  # pending wake
+            (9942, 11, '48 8b 45 b8 48 8b 4d b0 48 39 c8 76 63 48 8b 45 f8 48 8b 40 18'),  # new wake count
+        ]:
+            with self.subTest(row=row):
+                code = bytes.fromhex(encoded)
+                self.assertEqual(self.text.count(code), 1)
+                self._reject_byte(self.text.index(code) + offset, row)
+
+    def test_linked_soundwire(self):
+        # Repeat DEVID_1 instead of reading DEVID_0, drop the ACK bit,
+        # or substitute 3556 for 3557 in the UID 2 comparison.
+        base = 9969  # Number of linked propositions preceding SdwId.
+        for row, offset, encoded in [
+            (42, 4, '48 c7 c1 00 50 00 20 48 09 c8'),
+            (72, 2, '48 b9 ff 00 ff ff 00 00 00 00'),
+            (96, 3, '48 b9 01 57 35 fa 01 32 00 00'),
+        ]:
+            with self.subTest(row=base + row):
+                code = bytes.fromhex(encoded)
+                self.assertEqual(self.text.count(code), 1)
+                self._reject_byte(self.text.index(code) + offset, base + row)
+
+    def test_linked_xg_retire(self):
+        # Move the joint bus-1 lower store. Then shorten the sole IQT post.
+        for row, offset, encoded in [
+            (10392, 14, '48 8b 45 c8 48 c7 c1 00 00 00 00 48 89 48 10 48 8b 45 c8 48 8b 40 10'),
+            (10470, 8, '48 8b 45 e0 48 c7 c1 00 01 00 00 48 89 88 88 00 00 00'),
         ]:
             with self.subTest(row=row):
                 code = bytes.fromhex(encoded)

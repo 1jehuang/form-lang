@@ -1,0 +1,272 @@
+import SdwIdPlan
+system implements XpsIo
+# XPS, Intel SoundWire links 0/2/3. Cadence v6.18 READ-only identification.
+# RAM only. See SdwId.md for the pinned sources, 96-byte state, exclusive
+# adapter contract, receipt ordering and abort policy. Only call sdwStart
+# and sdwTake. Helpers require the private state established by their caller.
+
+# PING status: two bits/device. Allow only unattached or attached 1..11,
+# never enumeration device 0. Pack exactly count attached device nibbles.
+proc sdwScan ping count
+local rest dev slots left v
+if count == 0 goto bad
+if 2 < count goto bad
+v = ping & 0x555554
+if v != ping goto bad
+rest = ping >> 2
+dev = 1
+slots = 0
+left = count
+# cut scan rest dev slots left
+scan:
+if rest == 0 goto finish
+v = rest & 1
+if v == 0 goto advance
+if left == 0 goto bad
+left = left - 1
+slots = slots << 4
+slots = slots | dev
+advance:
+rest = rest >> 2
+dev = dev + 1
+goto scan
+finish:
+if left != 0 goto bad
+return slots
+bad:
+return 0
+end
+
+# Roster nibbles, low first: link 0, then two each on links 2 and 3.
+# Tags are link:dev, not hardware transaction identifiers.
+proc sdwTag roster
+local dev tag
+if 0xfffff < roster goto bad
+dev = roster & 15
+if dev == 0 goto bad
+if 11 < dev goto bad
+if roster < 0x100 goto last
+if roster < 0x10000 goto middle
+return dev
+middle:
+tag = dev | 0x20
+return tag
+last:
+tag = dev | 0x30
+return tag
+bad:
+return 0
+end
+
+# Six unpaged SCP_DEVID reads, no SSP sync, no arbitrary address or opcode.
+# Clear all reply words. Publish the tag only after the complete RAM burst.
+proc sdwIssue s roster book
+local tag base v
+tag = call sdwTag roster
+if tag == 0 goto bad
+base = tag & 15
+base = base << 24
+v = base | 0x20005000
+store32 s v 32
+v = base | 0x20005100
+store32 s v 36
+v = base | 0x20005200
+store32 s v 40
+v = base | 0x20005300
+store32 s v 44
+v = base | 0x20005400
+store32 s v 48
+v = base | 0x20005500
+store32 s v 52
+store64 s 0 56
+store64 s 0 64
+store64 s 0 72
+store64 s roster 16
+store64 s book 24
+store64 s tag
+return tag
+bad:
+return 0
+end
+
+# Require IRQ and RX_WL. Permit only TXE and RX_NE as additional flags.
+# Six ordered words, each ACK without NACK, no unspecified response bits.
+proc sdwReply s irq fifo
+local p left id word v
+v = irq & 0xfffffffffffffff5
+if v != 0x80000004 goto bad
+if 0xffffffff < fifo goto bad
+v = fifo & 63
+if v != 6 goto bad
+p = s + 56
+left = 6
+id = 0
+# cut collect p left id
+collect:
+word = load32 p
+v = word & 0xffff00ff
+if v != 1 goto bad
+id = id << 8
+v = word >> 8
+id = id | v
+left = left - 1
+if left == 0 goto done
+p = p + 4
+goto collect
+done:
+return id
+bad:
+return 0
+end
+
+# Map nibbles, low first: 4245, 3557 UID 2, UID 3, UID 0, UID 1.
+# Only the singleton's UID is unconstrained. Never replace an occupied slot.
+proc sdwBind link dev id book
+local v bit mask
+if dev == 0 goto bad
+if 11 < dev goto bad
+if 0xfffff < book goto bad
+if link == 0 goto single
+if link == 2 goto pair
+if link != 3 goto bad
+bit = 0x1000
+if id == 0x3001fa355701 goto bind
+bit = 0x10000
+if id == 0x3101fa355701 goto bind
+goto bad
+pair:
+bit = 0x10
+if id == 0x3201fa355701 goto bind
+bit = 0x100
+if id == 0x3301fa355701 goto bind
+goto bad
+single:
+v = id & 0xfffff0ffffffffff
+if v != 0x3001fa424501 goto bad
+bit = 1
+# cut bind dev book bit
+bind:
+mask = bit * 15
+v = mask & book
+if v != 0 goto bad
+v = bit * dev
+v = book | v
+return v
+bad:
+return 0
+end
+
+# Reconstruct all three PING masks from the completed binding. This catches
+# missing slots and address aliasing even at the final publication boundary.
+proc sdwCover s book
+local dev shift bits v
+dev = book & 15
+shift = dev << 1
+bits = 1 << shift
+v = load32 s 80
+if v != bits goto bad
+dev = book >> 4
+dev = dev & 15
+shift = dev << 1
+bits = 1 << shift
+dev = book >> 8
+dev = dev & 15
+shift = dev << 1
+v = 1 << shift
+bits = bits | v
+v = load32 s 88
+if v != bits goto bad
+dev = book >> 12
+dev = dev & 15
+shift = dev << 1
+bits = 1 << shift
+dev = book >> 16
+shift = dev << 1
+v = 1 << shift
+bits = bits | v
+v = load32 s 92
+if v != bits goto bad
+return 1
+bad:
+return 0
+end
+
+proc sdwStart s epoch ping0 ping2 ping3
+local v a b c roster
+if s < 4096 goto bad
+if 0x7fffffffffa0 < s goto bad
+v = s & 7
+if v != 0 goto bad
+v = load64 s
+if v != 0 goto bad
+store64 s 255
+store64 s 0 24
+if epoch == 0 goto bad
+a = call sdwScan ping0 1
+if a == 0 goto bad
+b = call sdwScan ping2 2
+if b == 0 goto bad
+c = call sdwScan ping3 2
+if c == 0 goto bad
+b = b << 4
+c = c << 12
+roster = a | b
+roster = roster | c
+store64 s epoch 8
+store32 s ping0 80
+store32 s ping2 88
+store32 s ping3 92
+v = call sdwIssue s roster 0
+return v
+bad:
+return 0
+end
+
+# One matched completion for the pending tag. Fail closed before examining
+# any data. 0x100 is terminal, never a command. Never use a partial book.
+proc sdwTake s epoch tag irq fifo ping
+local v want roster book link dev p id next
+if s < 4096 goto bad
+if 0x7fffffffffa0 < s goto bad
+v = s & 7
+if v != 0 goto bad
+want = load64 s
+if want == 0 goto bad
+if want == 255 goto bad
+if want == 256 goto bad
+store64 s 255
+book = load64 s 24
+store64 s 0 24
+if tag != want goto bad
+if epoch == 0 goto bad
+v = load64 s 8
+if v != epoch goto bad
+roster = load64 s 16
+v = call sdwTag roster
+if v != tag goto bad
+link = tag >> 4
+dev = tag & 15
+p = link << 2
+p = s + p
+v = load32 p 80
+if v != ping goto bad
+# cut accept s irq fifo roster book link dev
+accept:
+id = call sdwReply s irq fifo
+if id == 0 goto bad
+next = call sdwBind link dev id book
+if next == 0 goto bad
+roster = roster >> 4
+if roster == 0 goto complete
+v = call sdwIssue s roster next
+return v
+complete:
+v = call sdwCover s next
+if v != 1 goto bad
+store64 s 0 16
+store64 s next 24
+store64 s 256
+return 256
+bad:
+return 0
+end

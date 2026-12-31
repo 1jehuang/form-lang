@@ -1,0 +1,306 @@
+import XpsWords
+
+# Only a completed feature write can issue the new request. Only a
+# completed feature read can reach the transfer-accounting gate.
+def Plan_psConfirm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s phase : V) : R :=
+  let bad := stop s (fun (v : V) => ret (lit 0x0));
+  eq phase (lit 0xb) (received s) (eq phase (lit 0xa) (request s) bad)
+
+def Plan_psConfirm_request (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s : V) : R :=
+  let wr := plus s (lit 0x100);
+  let rd := plus s (lit 0x190);
+  let invalidate := write32 rd (lit 0x0) (lit 0xffffffff) (submit s wr rd);
+  read64 s (lit 0x10) (fun (cmd : V) => read64 s (lit 0x38) (fun (reg : V) =>
+    write16 wr (lit 0x0) cmd (write16 wr (lit 0x2) (lit 0x234)
+      (write16 wr (lit 0x4) reg invalidate))))
+
+def Plan_psConfirm_submit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s wr rd : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := stop s (fun (v : V) => ret z);
+  let pending := write64 s z (lit 0xb) (ret one);
+  let bus := reset (plus s (lit 0xc0)) (lit 0x6) (lit 0x4) (lit 0x1000)
+    (fun (status : V) => eq status one pending bad);
+  packet (plus s (lit 0x40)) wr (lit 0x6) rd (lit 0x4) (fun (n : V) => eq n (lit 0x2) bus bad)
+
+def Plan_psConfirm_received (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s : V) : R :=
+  let bad := stop s (fun (v : V) => ret (lit 0x0));
+  let four := lit 0x4;
+  let count := fun (off want : V) (yes : R) =>
+    read64 s off (fun (n : V) => eq n want yes bad);
+  let efi := read32 s (lit 0x5c) (fun (n : V) => eq n four (verify s) bad);
+  let drained := count (lit 0xe0) four (verify s);
+  let issued := count (lit 0xd8) four drained;
+  let sent := count (lit 0xd0) (lit 0x6) issued;
+  read64 s (lit 0x30) (fun (kind : V) => eq kind (lit 0x1) efi (eq kind (lit 0x2) sent bad))
+
+def Plan_psConfirm_verify (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s : V) : R :=
+  let z := lit 0x0;
+  let bad := stop s (fun (v : V) => ret z);
+  let armed := write64 s z (lit 0x8) (ret (lit 0x2));
+  let ready := write64 s (lit 0x28) (lit 0x37707080503) armed;
+  read32 s (lit 0x190) (fun (reply : V) => eq reply (lit 0x3040004) ready bad)
+
+# Eliminate an observed test on a register or call result. A successful
+# continuation receives the evidence for that particular comparison.
+def PsObserved (V R : Type1) (eq : V -> V -> R -> R -> R) (x want : V)
+    (P : R -> Prop) (holds : Prop) : Prop :=
+  forall (yes no : R), (holds -> P yes) -> P no -> P (eq x want yes no)
+
+def PsCount (V R : Type1) (read : V -> V -> (V -> R) -> R)
+    (eq : V -> V -> R -> R -> R) (s off want : V) (P : R -> Prop) (holds : Prop) : Prop :=
+  forall (yes no : R), (holds -> P yes) -> P no ->
+    P (read s off (fun (n : V) => eq n want yes no))
+
+# No phase can bypass the two-way split. In particular SET completion
+# cannot read a response and a repeated GET completion cannot issue SET.
+def PsModePhase : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s phase : V) (get set : Prop) (P : R -> Prop),
+    PsObserved V R eq phase (lit 0xb) P get ->
+    PsObserved V R eq phase (lit 0xa) P set ->
+    (get -> P (received s)) -> (set -> P (request s)) ->
+    P (stop s (fun (v : V) => ret (lit 0x0))) ->
+    P (Plan_psConfirm V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      packet reset stop request submit received verify s phase)
+
+theorem psModePhase : PsModePhase :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s phase : V) (get set : Prop) (P : R -> Prop)
+    (readDone : PsObserved V R eq phase (lit 0xb) P get)
+    (writeDone : PsObserved V R eq phase (lit 0xa) P set)
+    (check : get -> P (received s)) (issue : set -> P (request s))
+    (deny : P (stop s (fun (v : V) => ret (lit 0x0)))) =>
+  let bad := stop s (fun (v : V) => ret (lit 0x0));
+  readDone (received s) (eq phase (lit 0xa) (request s) bad) check
+    (writeDone (request s) bad issue deny)
+
+# For arbitrary descriptor-derived registers, neither an ID extension nor
+# the SET payload belongs in the prefix. All four reply bytes are poisoned.
+def PsGetMode : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s cmd reg : V) (P : R -> Prop),
+    let wr := plus s (lit 0x100);
+    let rd := plus s (lit 0x190);
+    (forall (k : V -> R), P (k cmd) -> P (read64 s (lit 0x10) k)) ->
+    (forall (k : V -> R), P (k reg) -> P (read64 s (lit 0x38) k)) ->
+    P (write16 wr (lit 0x0) cmd
+        (write16 wr (lit 0x2) (lit 0x234)
+        (write16 wr (lit 0x4) reg
+        (write32 rd (lit 0x0) (lit 0xffffffff) (submit s wr rd))))) ->
+    P (Plan_psConfirm_request V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      packet reset stop request submit received verify s)
+
+theorem psGetMode : PsGetMode :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s cmd reg : V) (P : R -> Prop) =>
+  let wr := plus s (lit 0x100);
+  let rd := plus s (lit 0x190);
+  let clear := write32 rd (lit 0x0) (lit 0xffffffff) (submit s wr rd);
+  let issue := fun (c r : V) => write16 wr (lit 0x0) c
+    (write16 wr (lit 0x2) (lit 0x234) (write16 wr (lit 0x4) r clear));
+  fun (command : forall (k : V -> R), P (k cmd) -> P (read64 s (lit 0x10) k))
+      (address : forall (k : V -> R), P (k reg) -> P (read64 s (lit 0x38) k))
+      (emit : P (issue cmd reg)) =>
+    command (fun (c : V) => read64 s (lit 0x38) (issue c)) (address (issue cmd) emit)
+
+# Packet and pump must agree on both lengths. Only two EFI operations
+# and a freshly reset pump allow publication, and that result is pending.
+def PsCombined : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s wr rd n status : V) (pair fresh : Prop) (P : R -> Prop),
+    (forall (k : V -> R), P (k n) -> P (packet (plus s (lit 0x40)) wr (lit 0x6) rd (lit 0x4) k)) ->
+    PsObserved V R eq n (lit 0x2) P pair ->
+    (pair -> forall (k : V -> R), P (k status) ->
+      P (reset (plus s (lit 0xc0)) (lit 0x6) (lit 0x4) (lit 0x1000) k)) ->
+    PsObserved V R eq status (lit 0x1) P fresh ->
+    (pair -> fresh -> P (write64 s (lit 0x0) (lit 0xb) (ret (lit 0x1)))) ->
+    P (stop s (fun (v : V) => ret (lit 0x0))) ->
+    P (Plan_psConfirm_submit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      packet reset stop request submit received verify s wr rd)
+
+theorem psCombined : PsCombined :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s wr rd n status : V) (pair fresh : Prop) (P : R -> Prop)
+    (make : forall (k : V -> R), P (k n) -> P (packet (plus s (lit 0x40)) wr (lit 0x6) rd (lit 0x4) k))
+    (two : PsObserved V R eq n (lit 0x2) P pair)
+    (init : pair -> forall (k : V -> R), P (k status) ->
+      P (reset (plus s (lit 0xc0)) (lit 0x6) (lit 0x4) (lit 0x1000) k))
+    (one : PsObserved V R eq status (lit 0x1) P fresh)
+    (pending : pair -> fresh -> P (write64 s (lit 0x0) (lit 0xb) (ret (lit 0x1))))
+    (deny : P (stop s (fun (v : V) => ret (lit 0x0)))) =>
+  let bad := stop s (fun (v : V) => ret (lit 0x0));
+  let wait := write64 s (lit 0x0) (lit 0xb) (ret (lit 0x1));
+  let publish := fun (v : V) => eq v (lit 0x1) wait bad;
+  let bus := reset (plus s (lit 0xc0)) (lit 0x6) (lit 0x4) (lit 0x1000) publish;
+  make (fun (v : V) => eq v (lit 0x2) bus bad)
+    (two bus bad (fun (p : pair) => init p publish (one wait bad (pending p) deny)) deny)
+
+# A completed LPSS transfer still requires all three accounting fields.
+# EFI requires its 32-bit read count, never an LPSS counter in its place.
+def PsReadCount : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s kind : V) (efi native full sent issued drained : Prop) (P : R -> Prop),
+    (forall (k : V -> R), P (k kind) -> P (read64 s (lit 0x30) k)) ->
+    PsObserved V R eq kind (lit 0x1) P efi -> PsObserved V R eq kind (lit 0x2) P native ->
+    PsCount V R read32 eq s (lit 0x5c) (lit 0x4) P full ->
+    PsCount V R read64 eq s (lit 0xd0) (lit 0x6) P sent ->
+    PsCount V R read64 eq s (lit 0xd8) (lit 0x4) P issued ->
+    PsCount V R read64 eq s (lit 0xe0) (lit 0x4) P drained ->
+    (efi -> full -> P (verify s)) -> (native -> sent -> issued -> drained -> P (verify s)) ->
+    P (stop s (fun (v : V) => ret (lit 0x0))) ->
+    P (Plan_psConfirm_received V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      packet reset stop request submit received verify s)
+
+theorem psReadCount : PsReadCount :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s kind : V) (efi native full sent issued drained : Prop) (P : R -> Prop)
+    (backend : forall (k : V -> R), P (k kind) -> P (read64 s (lit 0x30) k))
+    (first : PsObserved V R eq kind (lit 0x1) P efi) (second : PsObserved V R eq kind (lit 0x2) P native)
+    (length : PsCount V R read32 eq s (lit 0x5c) (lit 0x4) P full)
+    (prefix : PsCount V R read64 eq s (lit 0xd0) (lit 0x6) P sent)
+    (reads : PsCount V R read64 eq s (lit 0xd8) (lit 0x4) P issued)
+    (bytes : PsCount V R read64 eq s (lit 0xe0) (lit 0x4) P drained)
+    (viaEFI : efi -> full -> P (verify s)) (viaBus : native -> sent -> issued -> drained -> P (verify s))
+    (deny : P (stop s (fun (v : V) => ret (lit 0x0)))) =>
+  let bad := stop s (fun (v : V) => ret (lit 0x0));
+  let ok := verify s;
+  let four := lit 0x4;
+  let firmware := read32 s (lit 0x5c) (fun (v : V) => eq v four ok bad);
+  let rx := read64 s (lit 0xe0) (fun (v : V) => eq v four ok bad);
+  let tx := read64 s (lit 0xd8) (fun (v : V) => eq v four rx bad);
+  let bus := read64 s (lit 0xd0) (fun (v : V) => eq v (lit 0x6) tx bad);
+  let lpss := fun (v : V) => eq v (lit 0x2) bus bad;
+  backend (fun (v : V) => eq v (lit 0x1) firmware (lpss v))
+    (first firmware (lpss kind) (fun (e : efi) => length ok bad (viaEFI e) deny)
+      (second bus bad (fun (n : native) => prefix tx bad (fun (w : sent) =>
+        reads rx bad (fun (r : issued) => bytes ok bad (viaBus n w r) deny) deny) deny) deny))
+
+# The faithful comparison gives substitutivity for the whole observed word,
+# not a test on just the mode byte. The mismatch continuation needs only
+# tpStop followed by zero: no stores to arm IRQs or keep the layout.
+def PsSameReply (V : Type1) (x y : V) : Prop := forall (Q : V -> Prop), Q x -> Q y
+
+def PsReadback : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s word : V) (P : R -> Prop),
+    (forall (k : V -> R), P (k word) -> P (read32 s (lit 0x190) k)) ->
+    PsObserved V R eq word (lit 0x3040004) P (PsSameReply V word (lit 0x3040004)) ->
+    (PsSameReply V word (lit 0x3040004) -> P (write64 s (lit 0x28) (lit 0x37707080503)
+      (write64 s (lit 0x0) (lit 0x8) (ret (lit 0x2))))) ->
+    P (stop s (fun (v : V) => ret (lit 0x0))) ->
+    P (Plan_psConfirm_verify V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      packet reset stop request submit received verify s)
+
+theorem psReadback : PsReadback :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (packet : V -> V -> V -> V -> V -> (V -> R) -> R) (reset : V -> V -> V -> V -> (V -> R) -> R)
+    (stop : V -> (V -> R) -> R) (request : V -> R) (submit : V -> V -> V -> R)
+    (received verify : V -> R) (s word : V) (P : R -> Prop)
+    (read : forall (k : V -> R), P (k word) -> P (read32 s (lit 0x190) k))
+    (match : PsObserved V R eq word (lit 0x3040004) P (PsSameReply V word (lit 0x3040004)))
+    (publish : PsSameReply V word (lit 0x3040004) -> P (write64 s (lit 0x28) (lit 0x37707080503)
+      (write64 s (lit 0x0) (lit 0x8) (ret (lit 0x2)))))
+    (deny : P (stop s (fun (v : V) => ret (lit 0x0)))) =>
+  let bad := stop s (fun (v : V) => ret (lit 0x0));
+  let armed := write64 s (lit 0x28) (lit 0x37707080503)
+      (write64 s (lit 0x0) (lit 0x8) (ret (lit 0x2)));
+  read (fun (v : V) => eq v (lit 0x3040004) armed bad) (match armed bad publish deny)

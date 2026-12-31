@@ -74,8 +74,31 @@ def Plan_ppFresh (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (ppBounds : V -> (V -> R) -> R)
-    (bus : V) : R :=
+    (ppBounds : V -> (V -> R) -> R) (query valid : V -> R) (bus : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let permitted := fun (p : V) => lt (lit 0xb) p no (eq p (lit 0xb) (query bus) (valid bus));
+  let s := sat bus (lit 0xc0);
+  let active := read64 s z (fun (p : V) => eq p z no (eq p (lit 0x3) no
+    (eq p (lit 0x5) no (eq p (lit 0x8) no (permitted p)))));
+  read64 s (lit 0x30) (fun (backend : V) => eq backend (lit 0x2) active no)
+
+def Plan_ppFresh_query (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppBounds : V -> (V -> R) -> R) (query valid : V -> R) (bus : V) : R :=
+  let no := ret (lit 0x0);
+  read64 bus (lit 0x28) (fun (nw : V) => eq nw (lit 0x6)
+    (read64 bus (lit 0x30) (fun (nr : V) => eq nr (lit 0x4) (valid bus) no)) no)
+
+def Plan_ppFresh_valid (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ppBounds : V -> (V -> R) -> R) (query valid : V -> R) (bus : V) : R :=
   let z := lit 0x0;
   let no := ret z;
   let one := lit 0x1;
@@ -83,11 +106,7 @@ def Plan_ppFresh (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt (lit 0x1000) left no (ret one)));
   let empty := fun (off : W64) (yes : R) => read64 bus (lit off) (fun (v : V) => eq v z yes no);
   let counters := empty 0x8 (empty 0x10 (empty 0x18 (empty 0x20 budget)));
-  let valid := ppBounds bus (fun (v : V) => eq v one counters no);
-  let s := sat bus (lit 0xc0);
-  let active := read64 s z (fun (p : V) => eq p z no (eq p (lit 0x3) no
-    (eq p (lit 0x5) no (eq p (lit 0x8) no (lt (lit 0xa) p no valid)))));
-  read64 s (lit 0x30) (fun (backend : V) => eq backend (lit 0x2) active no)
+  ppBounds bus (fun (v : V) => eq v one counters no)
 
 def Plan_ppIdle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -1867,3 +1886,36 @@ theorem ppActive : PpActive :=
       (fun (r : running) => live first safe no r (fun (v : V) => ready v no bad)
         (fun (a : enabled) => valid choose no (fun (b : bounded) =>
           route post poll (emit r a b) (collect r a b)) bad) bad)
+
+# A phase-11 query cannot proceed to ppBounds on a size mismatch.
+def PpQueryShape : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bounds : V -> (V -> R) -> R) (query valid : V -> R) (bus : V) (prefix count : Prop) (P : R -> Prop),
+    (forall (a b : R), (prefix -> P a) -> P b ->
+      P (read64 bus (lit 0x28) (fun (nw : V) => eq nw (lit 0x6) a b))) ->
+    (forall (a b : R), (count -> P a) -> P b ->
+      P (read64 bus (lit 0x30) (fun (nr : V) => eq nr (lit 0x4) a b))) ->
+    (prefix -> count -> P (valid bus)) -> P (ret (lit 0x0)) ->
+    P (Plan_ppFresh_query V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 bounds query valid bus)
+
+theorem ppQueryShape : PpQueryShape :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bounds : V -> (V -> R) -> R) (query valid : V -> R) (bus : V) (prefix count : Prop) (P : R -> Prop)
+    (wr : forall (a b : R), (prefix -> P a) -> P b ->
+      P (read64 bus (lit 0x28) (fun (nw : V) => eq nw (lit 0x6) a b)))
+    (rd : forall (a b : R), (count -> P a) -> P b ->
+      P (read64 bus (lit 0x30) (fun (nr : V) => eq nr (lit 0x4) a b)))
+    (allow : prefix -> count -> P (valid bus)) (deny : P (ret (lit 0x0))) =>
+  let no := ret (lit 0x0);
+  let yes := valid bus;
+  let size := read64 bus (lit 0x30) (fun (v : V) => eq v (lit 0x4) yes no);
+  wr size no (fun (w : prefix) => rd yes no (allow w) deny) deny

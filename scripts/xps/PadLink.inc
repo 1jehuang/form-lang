@@ -8,6 +8,7 @@ static _Alignas(4096) uint64_t plState[4648/8 + 1];
 static _Alignas(4096) uint32_t plBar[1024];
 static uint64_t plTime;
 enum plCase { plGood, plVendor, plProduct, plFeature, plEarlyIRQ, plAbort,
+              plGetIRQ, plGetAbort, plGetLength, plGetId, plGetMouse,
               plMouse, plDuplicate, plStale, plRevoke, plBackwards, plCancel };
 
 static uint64_t plCall(unsigned event) {
@@ -32,15 +33,17 @@ static int plTransfer(const uint8_t *wr, unsigned nw, const uint8_t *rd, unsigne
                       unsigned expected, int abortMode) {
     uint64_t *d = plState+4496/8;
     uint64_t bus = (uintptr_t)plState+192, phase = plState[0];
+    int feature = phase == 10 || phase == 11;
     int delayed = 0, aborted = 0;
     if (d[0] || plState[4632/8] != 1 || plState[192/8] != 1) return __LINE__;
     for (unsigned i=0; i<4096; ++i) {
         if (ppFeed(d,bus,plBar,wr,nw,rd,nr)) return __LINE__;
-        if (phase == 10 && d[0] == 4 && !delayed) {
+        if (feature && d[0] == 4 && !delayed) {
             delayed = 1;
             plBar[0x9c/4] = 1;  /* STOP observed but not yet disabled */
         }
-        if (abortMode && d[0] == 3 && plBar[1022] == nw && !aborted) {
+        /* Abort in place of STOP, even with an exact four-byte reply in RAM. */
+        if (abortMode && d[0] == 3 && (plBar[0x34/4] & 0x200) && !aborted) {
             aborted = 1;
             plBar[0x34/4] = 0x40;
             plBar[0x80/4] = 1;
@@ -48,6 +51,7 @@ static int plTransfer(const uint8_t *wr, unsigned nw, const uint8_t *rd, unsigne
         uint64_t result = plCall(1);
         if (d[0] && result) {
             if (result != 1 || plState[0] != phase || plState[4632/8] != 1 ||
+                (feature && plState[40/8]) ||
                 (d[0] == 4 && plState[192/8])) return __LINE__;
             continue;
         }
@@ -55,7 +59,7 @@ static int plTransfer(const uint8_t *wr, unsigned nw, const uint8_t *rd, unsigne
             plBar[0x6c/4] || plBar[0x9c/4] || plBar[0x04/4] != 0x2c) return __LINE__;
         if (abortMode) {
             if (!aborted || d[0] != 8 || d[15] != UINT64_C(0x4000000001)) return __LINE__;
-        } else if (d[0] || (phase == 10 && !delayed)) return __LINE__;
+        } else if (d[0] || (feature && !delayed)) return __LINE__;
         if (!result) return plStopped();
         if (plState[4632/8] != result || plState[4648/8] != 0xcc) return __LINE__;
         return 0;
@@ -69,6 +73,8 @@ static int plCycle(enum plCase fault) {
     static const uint8_t addr[] = {0xa1,1}, desc[] = {0xa2,1};
     static const uint8_t power[] = {0xa5,2,0,8}, reset[] = {0xa5,2,0,1};
     static const uint8_t mode[] = {0xa5,2,0x34,3,0xa6,3,4,0,4,3};
+    static const uint8_t query[] = {0xa5,2,0x34,2,0xa6,3};
+    uint8_t reply[] = {4,0,4,3};
     static const uint8_t ack[64] = {0,0,0xef};
     static const uint8_t mouse[64] = {6,0,2,1,5,0xff};  /* mode not honored */
     uint8_t hid[30] = {30,0,0,1,0x55,3,0xa2,1,0xa3,1,64,0,0,0,0,0,
@@ -96,11 +102,19 @@ static int plCycle(enum plCase fault) {
         report[652] ^= 1;
         return plTransfer(desc,2,report,853,0,0);
     }
-    if (plTransfer(desc,2,report,853,1,0) || plState[0] != 10 ||
-        plState[40/8] != UINT64_C(0x037707080503)) return __LINE__;
+    if (plTransfer(desc,2,report,853,1,0) || plState[0] != 10 || plState[40/8]) return __LINE__;
     if (fault == plEarlyIRQ) return plCall(2) ? __LINE__ : plStopped();
     if (fault == plAbort) return plTransfer(mode,10,0,0,0,1);
-    if (plTransfer(mode,10,0,0,2,0) || plState[0] != 8) return __LINE__;
+    if (plTransfer(mode,10,0,0,1,0) || plState[0] != 11 || plState[40/8] ||
+        (uint32_t)plState[400/8] != UINT32_MAX) return __LINE__;
+    if (fault == plGetIRQ) return plCall(2) ? __LINE__ : plStopped();
+    if (fault == plGetAbort) return plTransfer(query,6,reply,4,0,1);
+    if (fault == plGetLength) reply[1] = 1;
+    if (fault == plGetId) reply[2] = 6;
+    if (fault == plGetMouse) reply[3] = 0;
+    if (fault >= plGetLength && fault <= plGetMouse) return plTransfer(query,6,reply,4,0,0);
+    if (plTransfer(query,6,reply,4,2,0) || plState[0] != 8 ||
+        plState[40/8] != UINT64_C(0x037707080503)) return __LINE__;
     if (plCall(2) != 1) return __LINE__;
     if (fault == plMouse) return plTransfer(0,0,mouse,64,0,0);
     if (plTransfer(0,0,press,64,2,0)) return __LINE__;

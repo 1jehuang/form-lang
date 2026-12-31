@@ -1,0 +1,1487 @@
+import XpsWords
+
+# Checked architecture-2 plans. Only xgRetire is a public entry. See XgRetire.md.
+
+def Plan_xgRetirePermit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (u t phase serial now : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let field := fun (off : W64) (want : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v want k no);
+  let blank := xgLeaseBlank (plus u (lit 0x130)) (lit 0x10) (fun (v : V) => eq v one
+    (xgLeaseBlank (plus t (lit 0x1c8)) (lit 0x30) ret) no);
+  let room := lt (lit 0xff6) serial no (read64 t (lit 0x70) (fun (expiry : V) =>
+    lt (lit 0x9) (sat expiry now) blank no));
+  let classify := fun (tag flags : V) =>
+    let allow := fun (mask : W64) => eq flags (lit mask) (ret one) no;
+    let held := read64 u (lit 0x130) (fun (v : V) => eq v tag
+      (eq phase one (allow 0x200ff) (allow 0x400ff)) no);
+    eq phase z (eq flags (lit 0x100ff) room no) held;
+  let cookie := read64 t (lit 0x1c0) (fun (tag : V) => eq tag z no (lt (lit 0xffffffff) tag no
+    (read64 t (lit 0x78) (fun (old : V) => eq old tag no (read64 t (lit 0x98) (classify tag))))));
+  field 0xa0 (lit 0x402) (field 0xa8 (lit 0x402) (field 0x100 z (field 0x110 (sat serial one) cookie)))
+
+def Plan_xgRetireVisible (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (t : V) : R :=
+  let no := ret (lit 0x0);
+  let at := fun (off : W64) (want : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v want k no);
+  let batch := read64 t (lit 0x38) (fun (pa : V) =>
+    let status := at 0x1e8 (plus pa (lit 0x1080)) (at 0x1f0 (lit 0x4) (ret (lit 0x1)));
+    at 0x1d8 (plus pa (lit 0x80)) (at 0x1e0 (lit 0x80) status));
+  read64 t (lit 0xb0) (fun (root : V) => at 0x1c8 root (at 0x1d0 (lit 0x1000) batch))
+
+def Plan_xgRetirePages (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (d : V) : R :=
+  let start := fun (out root arg io : V) =>
+    radio d out root arg (plus (shr io (lit 0x12)) (lit 0x6000)) (lit 0x0);
+  read64 d (lit 0xb0) (fun (out : V) => read64 d (lit 0xb8) (fun (root : V) =>
+    read64 d (lit 0xe8) (fun (arg : V) => read64 d (lit 0x248) (start out root arg))))
+
+def Plan_xgRetirePages_radio (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (d out root arg pd off : V) : R :=
+  let z := lit 0x0;
+  let diskImage := read64 d (lit 0xc8) (fun (outX : V) => read64 d (lit 0xd0) (fun (rootX : V) =>
+    read64 d (lit 0x110) (fun (s : V) => read64 s (lit 0x48) (fun (io : V) =>
+      disk outX rootX s (plus (shr io (lit 0x12)) (lit 0x6000)) z))));
+  let next := plus off (lit 0x8);
+  let more := lt next (lit 0x9000) (radio d out root arg pd next) diskImage;
+  scDomainWord off root arg pd (fun (want : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v want more (ret z)))
+
+def Plan_xgRetirePages_disk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (out root arg pd off : V) : R :=
+  let z := lit 0x0;
+  let next := plus off (lit 0x8);
+  let more := lt next (lit 0x8000) (disk out root arg pd next) (ret (lit 0x1));
+  xgDomainWord off root arg pd (fun (want : V) =>
+    read64 (plus out off) z (fun (v : V) => eq v want more (ret z)))
+
+def Plan_xgRetireOnlySc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (d : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  read64 d (lit 0x98) (fun (j : V) =>
+    let rest := xgLeaseBlank (plus j (lit 0x10)) (lit 0xff0) ret;
+    let upper := read64 d (lit 0xb8) (fun (pa : V) => read64 j (lit 0x8) (fun (v : V) =>
+      eq v (plus pa (lit 0x1001)) rest no));
+    read64 j z (fun (v : V) => eq v z upper no))
+
+def Plan_xgRetireMap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (xgRetirePages : V -> (V -> R) -> R)
+    (xgRetireVisible : V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> R)
+    (d u t m epoch phase : V) : R :=
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let field := fun (off : W64) (want : V) (k : R) => read64 t (lit off) (fun (v : V) => eq v want k no);
+  let same := fun (off dst : W64) (k : R) => read64 d (lit off) (fun (v : V) => field dst v k);
+  let iq := same 0x170 0x30 (same 0x178 0x38 (field 0x40 (lit 0x2000) (held d t epoch phase)));
+  let args := field 0x8 d (field 0x10 u (field 0x18 m iq));
+  let prefix := read64 d (lit 0x110) (fun (s : V) =>
+    dualRootSame (plus d (lit 0xc40)) s (lit 0x100) (ok args));
+  let ranges := dualRootSpace d (ok prefix);
+  dualRootHeader d epoch (ok (dualRootSame (plus d (lit 0x800)) d (lit 0x440) (ok ranges)))
+
+def Plan_xgRetireMap_held (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (xgRetirePages : V -> (V -> R) -> R)
+    (xgRetireVisible : V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> R)
+    (d t epoch phase : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let at := fun (off : W64) (want : V) (k : R) => read64 d (lit off) (fun (v : V) => eq v want k no);
+  let changed := xgRetireOnlySc d (ok (xgRetireVisible t ret));
+  let joint := eq phase z (dualRootRead d ret) changed;
+  let pages := xgLeaseStopped d epoch (ok (xgRetirePages d (ok joint)));
+  let route := dualUnitTables d t (ok (dualUnitRoute d t (ok pages)));
+  read64 d (lit 0xa0) (fun (pa : V) =>
+    let rt := bor pa (lit 0x400);
+    let release := at 0x500 epoch (at 0x508 rt (at 0x510 (lit 0x12000) route));
+    read64 t (lit 0x28) (fun (v : V) => eq v rt (at 0x40 epoch (at 0x48 rt release)) no))
+
+def Plan_xgRetireClosed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgMediateFrame : V -> (V -> R) -> R)
+    (xgMediateRight : V -> V -> (V -> R) -> R)
+    (d u t : V) : R :=
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k (ret (lit 0x0));
+  let stopped := lit 0x9;
+  let c := plus u (lit 0x1000);
+  let blank := xgMediateRight u stopped (ok (xgLeaseBar c t stopped ret));
+  let image := xgLeaseHeaders d c t (ok (xgMediateFrame u (ok blank)));
+  let terminal := xgLeaseSeal u c t stopped (ok (xgLeaseReceipt u c t stopped (ok image)));
+  dualUnitPublish t (lit 0xa) (ok terminal)
+
+def Plan_xgRetireDrop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitBuild : V -> V -> V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (d q pa tag : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let batch := plus q (lit 0x80);
+  let phys := plus pa (lit 0x80);
+  let remove := read64 d (lit 0x98) (fun (joint : V) =>
+    let echo := read64 joint (lit 0x10) (fun (v : V) => eq v z (xgRetireOnlySc d ret) no);
+    let issue := write64 joint (lit 0x10) z echo;
+    read64 d (lit 0xd0) (fun (disk : V) => read64 joint (lit 0x10) (fun (v : V) =>
+      eq v (plus disk (lit 0x1001)) issue no)));
+  let cleared := read32 q (lit 0x1080) (fun (v : V) => eq v z remove no);
+  scUnitBuild batch phys tag (ok (scUnitImage batch phys tag (ok cleared)))
+
+def Plan_xgRetireBack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitHealth : V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (scUnitProfile : V -> V -> (V -> R) -> R)
+    (t m : V) : R :=
+  let no := ret (lit 0x0);
+  let ok := fun (k : R) (v : V) => eq v (lit 0x1) k no;
+  let expect := fun (off : W64) (want : V) (k : R) => read64 m (lit off) (fun (v : V) => eq v want k no);
+  let gsts := read32 m (lit 0x1c) (fun (v : V) => eq v (lit 0xc4000000) (scUnitHealth m ret) no);
+  let root := read64 t (lit 0x28) (fun (rt : V) => expect 0x20 rt gsts);
+  let check := fun (q pa tag : V) =>
+    let iq := expect 0x90 (bor pa (lit 0x800)) root;
+    scUnitImage q pa tag (ok (read32 q (lit 0x1000) (fun (v : V) => eq v tag iq no)));
+  let original := read64 t (lit 0x30) (fun (q : V) => read64 t (lit 0x38) (fun (pa : V) =>
+    read64 t (lit 0x78) (check q pa)));
+  expect 0x88 (lit 0x100) (scUnitProfile m (lit 0xa) (ok original))
+
+def Plan_xgRetireResult (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pending : V -> R)
+    (phase last head status tag : V) : R :=
+  let z := lit 0x0;
+  let no := ret z;
+  let tail := lit 0x100;
+  let exact := eq status tag (eq head tail (ret (lit 0xa)) no) no;
+  let aligned := fun (x : V) (k : R) => eq (band x (lit 0x1f)) z k no;
+  let poll := aligned head (eq status z (pending phase) exact);
+  lt last (lit 0x80) no (aligned last (lt head last no (lt tail head no poll)))
+
+def Plan_xgRetireResult_pending (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pending : V -> R)
+    (phase : V) : R :=
+  lt (lit 0x8) phase (ret (lit 0x0)) (ret (plus phase (lit 0x1)))
+
+def Plan_xgRetireRun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (xgRetireBack : V -> V -> (V -> R) -> R)
+    (xgRetireDrop : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireResult : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (d u t m phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let no := ret z;
+  let ok := fun (k : R) (v : V) => eq v one k no;
+  let batch := lit 0x80;
+  let slot := lit 0x138;
+  let issue := write64 m (lit 0x88) (lit 0x100) (xgRetireBack t m (ok (ret (lit 0x2))));
+  let handle := fun (q pa tag rt : V) =>
+    let save := write64 u (lit 0x130) tag (write64 u slot batch (ret one));
+    let prepare := xgLeaseUnit t m rt (ok (xgRetireDrop d q pa tag (ok save)));
+    let publish := xgLeaseUnit t m rt (ok (read32 q (lit 0x1080) (fun (v : V) => eq v z issue no)));
+    let poll := fun (last : V) => read32 q (lit 0x1080) (fun (status : V) =>
+      read64 m batch (fun (head : V) =>
+        let accept := fun (n : V) => eq n z no (write64 u slot head (ret n));
+        xgRetireBack t m (ok (xgRetireResult phase last head status tag accept))));
+    let resume := read64 u slot (fun (last : V) => eq phase one (eq last batch publish no) (poll last));
+    let held := scUnitImage (plus q batch) (plus pa batch) tag (ok resume);
+    eq phase z prepare held;
+  read64 t (lit 0x30) (fun (q : V) => read64 t (lit 0x38) (fun (pa : V) =>
+    read64 t (lit 0x1c0) (fun (tag : V) => read64 t (lit 0x28) (handle q pa tag))))
+
+def Plan_xgRetire (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireClosed : V -> V -> V -> (V -> R) -> R)
+    (xgRetireMap : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetirePermit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (armed : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) : R :=
+  let one := lit 0x1;
+  let no := ret (lit 0x0);
+  let t := plus u (lit 0x400);
+  let slot := lit 0x128;
+  let fault := write64 u slot (lit 0xff) no;
+  let ok := fun (k : R) (v : V) => eq v one k fault;
+  let closed := fun (phase : V) => xgRetireClosed d u t (ok (armed d u t m phase serial now));
+  let mapped := fun (phase : V) => xgRetireMap d u t m epoch phase (ok (closed phase));
+  let ticket := fun (phase : V) => xgRetirePermit u t phase serial now (ok (mapped phase));
+  let gate := fun (phase : V) =>
+    let clock := xgLeaseClock u t epoch serial now (plus phase (lit 0x10)) (ok (ticket phase));
+    let mirror := read64 u (lit 0x120) (fun (v : V) => eq v (lit 0x9) clock fault);
+    let owner := read64 u (lit 0xa0) (fun (v : V) => eq v (lit 0x9) mirror fault);
+    lt (lit 0x9) phase fault (write64 u slot (lit 0xfe) owner);
+  let active := read64 u slot (fun (phase : V) => eq phase (lit 0xa) no (eq phase (lit 0xff) no (gate phase)));
+  let unit := read64 u (lit 0x80) (fun (v : V) => eq v (lit 0xa) active no);
+  dualUnitArgs d u m (fun (v : V) => eq v one unit no)
+
+def Plan_xgRetire_armed (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireClosed : V -> V -> V -> (V -> R) -> R)
+    (xgRetireMap : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetirePermit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (armed : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u t m phase serial now : V) : R :=
+  let z := lit 0x0;
+  let slot := lit 0x128;
+  let fault := write64 u slot (lit 0xff) (ret z);
+  let busy := fun (k : R) => read64 u slot (fun (v : V) => eq v (lit 0xfe) k fault);
+  let publish := fun (next : V) => write64 u (lit 0xa8) (plus serial (lit 0x1))
+    (write64 u (lit 0xb0) now (write64 u slot next (ret next)));
+  let accept := fun (next : V) =>
+    let commit := busy (publish next);
+    let done := lt phase (lit 0x2) fault commit;
+    let step := lt (lit 0x8) phase fault (eq next (plus phase (lit 0x1)) commit fault);
+    eq next z fault (eq next (lit 0xa) done step);
+  busy (xgRetireRun d u t m phase accept)
+
+# Shared word constants for the laws, independent of the procedure plans.
+def XrZero : W64 := 0x0
+def XrOne : W64 := 0x1
+def Xr128 : W64 := 0x80
+def Xr256 : W64 := 0x100
+
+# An edge may change the invariant. Hypotheses are about all continuations,
+# not just the rest of this driver. Reads and calls bind their actual replies.
+def XgRetireEdge (R : Type1) (P Q : R -> Prop) (guard : R -> R) : Prop :=
+  forall (k : R), Q k -> P (guard k)
+
+# Off, zero transport rights, previous serial, fresh cookie, class and time reserve.
+def XgRetireAuthority : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (u t phase serial now : V) (P A B C D : R -> Prop)
+    (Tagged : V -> R -> Prop) (Grant : V -> V -> R -> Prop),
+  let z := lit XrZero;
+  let one := lit XrOne;
+  let no := ret z;
+  let field := fun (off : W64) (want : V) (k : R) => read64 t (lit off) (fun (x : V) => eq x want k no);
+  let sample := fun (k : V -> R) => read64 t (lit 0x1c0) (fun (w : V) => eq w z no (lt (lit 0xffffffff) w no
+    (read64 t (lit 0x78) (fun (old : V) => eq old w no (k w)))));
+  let fresh := xgLeaseBlank (plus u (lit 0x130)) (lit 0x10) (fun (x : V) =>
+    eq x one (xgLeaseBlank (plus t (lit 0x1c8)) (lit 0x30) ret) no);
+  let reserve := lt (lit 0xff6) serial no (read64 t (lit 0x70) (fun (e : V) =>
+    lt (lit 0x9) (sat e now) fresh no));
+  let start := fun (f : V) => eq f (lit 0x100ff) reserve no;
+  let allow := fun (f : V) (n : W64) => eq f (lit n) (ret one) no;
+  let live := fun (w f : V) => read64 u (lit 0x130) (fun (x : V) => eq x w
+    (eq phase one (allow f 0x200ff) (allow f 0x400ff)) no);
+  XgRetireEdge R P A (field 0xa0 (lit 0x402)) ->
+  XgRetireEdge R A B (field 0xa8 (lit 0x402)) ->
+  XgRetireEdge R B C (field Xr256 z) ->
+  XgRetireEdge R C D (field 0x110 (sat serial one)) ->
+  (forall (k : V -> R), (forall (w : V), Tagged w (k w)) -> D (sample k)) ->
+  (forall (w : V) (k : V -> R), (forall (f : V), Grant w f (k f)) -> Tagged w (read64 t (lit 0x98) k)) ->
+  (forall (w f : V), Grant w f (eq phase z (start f) (live w f))) ->
+  P (Plan_xgRetirePermit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgLeaseBlank u t phase serial now)
+
+theorem xgRetireAuthority : XgRetireAuthority :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (u t phase serial now : V) (P A B C D : R -> Prop)
+    (Tagged : V -> R -> Prop) (Grant : V -> V -> R -> Prop) =>
+  let z := lit XrZero;
+  let one := lit XrOne;
+  let no := ret z;
+  let field := fun (off : W64) (want : V) (k : R) => read64 t (lit off) (fun (x : V) => eq x want k no);
+  let sample := fun (k : V -> R) => read64 t (lit 0x1c0) (fun (w : V) => eq w z no (lt (lit 0xffffffff) w no
+    (read64 t (lit 0x78) (fun (old : V) => eq old w no (k w)))));
+  let fresh := xgLeaseBlank (plus u (lit 0x130)) (lit 0x10) (fun (x : V) =>
+    eq x one (xgLeaseBlank (plus t (lit 0x1c8)) (lit 0x30) ret) no);
+  let reserve := lt (lit 0xff6) serial no (read64 t (lit 0x70) (fun (e : V) =>
+    lt (lit 0x9) (sat e now) fresh no));
+  let start := fun (f : V) => eq f (lit 0x100ff) reserve no;
+  let allow := fun (f : V) (n : W64) => eq f (lit n) (ret one) no;
+  let live := fun (w f : V) => read64 u (lit 0x130) (fun (x : V) => eq x w
+    (eq phase one (allow f 0x200ff) (allow f 0x400ff)) no);
+  fun (sc : XgRetireEdge R P A (field 0xa0 (lit 0x402)))
+    (xg : XgRetireEdge R A B (field 0xa8 (lit 0x402)))
+    (none : XgRetireEdge R B C (field Xr256 z))
+    (ack : XgRetireEdge R C D (field 0x110 (sat serial one)))
+    (tag : forall (k : V -> R), (forall (w : V), Tagged w (k w)) -> D (sample k))
+    (right : forall (w : V) (k : V -> R), (forall (f : V), Grant w f (k f)) -> Tagged w (read64 t (lit 0x98) k))
+    (classify : forall (w f : V), Grant w f (eq phase z (start f) (live w f))) =>
+    let permit := fun (w f : V) => eq phase z (start f) (live w f);
+    let flags := fun (w : V) => read64 t (lit 0x98) (permit w);
+    let clock := field 0x110 (sat serial one) (sample flags);
+    let idle := field Xr256 z clock;
+    let pair := field 0xa8 (lit 0x402) idle;
+    sc pair (xg idle (none clock (ack (sample flags)
+      (tag flags (fun (w : V) => right w (permit w) (classify w))))))
+
+# Publication is a new joint-page release and an exact pair of IQ/status spans.
+def XgRetireReclean : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (t : V) (P Root Visible : R -> Prop),
+  let no := ret (lit XrZero);
+  let word := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (y : V) => eq y x k no);
+  let joint := fun (k : R) => read64 t (lit 0xb0) (fun (base : V) =>
+    word 0x1c8 base (word 0x1d0 (lit 0x1000) k));
+  let batch := fun (k : R) => read64 t (lit 0x38) (fun (base : V) =>
+    word 0x1d8 (plus base (lit Xr128)) (word 0x1e0 (lit Xr128)
+      (word 0x1e8 (plus base (lit 0x1080)) (word 0x1f0 (lit 0x4) k))));
+  XgRetireEdge R P Root joint ->
+  XgRetireEdge R Root Visible batch ->
+  Visible (ret (lit XrOne)) ->
+  P (Plan_xgRetireVisible V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      t)
+
+theorem xgRetireReclean : XgRetireReclean :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (t : V) (P Root Visible : R -> Prop) =>
+  let no := ret (lit XrZero);
+  let word := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (y : V) => eq y x k no);
+  let joint := fun (k : R) => read64 t (lit 0xb0) (fun (base : V) =>
+    word 0x1c8 base (word 0x1d0 (lit 0x1000) k));
+  let batch := fun (k : R) => read64 t (lit 0x38) (fun (base : V) =>
+    word 0x1d8 (plus base (lit Xr128)) (word 0x1e0 (lit Xr128)
+      (word 0x1e8 (plus base (lit 0x1080)) (word 0x1f0 (lit 0x4) k))));
+  fun (clean : XgRetireEdge R P Root joint)
+    (publish : XgRetireEdge R Root Visible batch)
+    (finish : Visible (ret (lit XrOne))) =>
+    let k1 := batch (ret (lit XrOne));
+    clean k1 (publish (ret (lit XrOne)) finish)
+
+# The SC image scan starts at zero in the sealed private table, not the joint page.
+def XgRetireSource : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (d : V) (P : R -> Prop),
+  let first := fun (out root arg io : V) => radio d out root arg (plus (shr io (lit 0x12)) (lit 0x6000)) (lit XrZero);
+  let fetch := fun (k : V -> V -> V -> V -> R) => read64 d (lit 0xb0) (fun (out : V) =>
+    read64 d (lit 0xb8) (fun (root : V) => read64 d (lit 0xe8) (fun (pa : V) => read64 d (lit 0x248) (k out root pa))));
+  (forall (k : V -> V -> V -> V -> R), (forall (out root pa io : V), P (k out root pa io)) -> P (fetch k)) ->
+  (forall (out root pa io : V), P (first out root pa io)) ->
+  P (Plan_xgRetirePages V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDomainWord xgDomainWord radio disk d)
+
+theorem xgRetireSource : XgRetireSource :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (d : V) (P : R -> Prop) =>
+  let first := fun (out root arg io : V) => radio d out root arg (plus (shr io (lit 0x12)) (lit 0x6000)) (lit XrZero);
+  let fetch := fun (k : V -> V -> V -> V -> R) => read64 d (lit 0xb0) (fun (out : V) =>
+    read64 d (lit 0xb8) (fun (root : V) => read64 d (lit 0xe8) (fun (pa : V) => read64 d (lit 0x248) (k out root pa))));
+  fun (load : forall (k : V -> V -> V -> V -> R), (forall (out root pa io : V), P (k out root pa io)) -> P (fetch k))
+    (origin : forall (out root pa io : V), P (first out root pa io)) =>
+    load first origin
+
+# Check every Radio qword against its word oracle before advancing.
+def XgRetireRadio : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (d out root arg pd off : V) (P A : R -> Prop) (Match : V -> R -> Prop),
+  let z := lit XrZero;
+  let compare := fun (x : V) (k : R) => read64 (plus out off) z (fun (v : V) => eq v x k (ret z));
+  let step := plus off (lit 0x8);
+  let resume := radio d out root arg pd step;
+  let finish := read64 d (lit 0xc8) (fun (x : V) => read64 d (lit 0xd0) (fun (r : V) =>
+    read64 d (lit 0x110) (fun (s : V) => read64 s (lit 0x48) (fun (io : V) =>
+      disk x r s (plus (shr io (lit 0x12)) (lit 0x6000)) z))));
+  (forall (k : V -> R), (forall (x : V), Match x (k x)) -> P (scDomainWord off root arg pd k)) ->
+  (forall (x : V), XgRetireEdge R (Match x) A (compare x)) ->
+  A (lt step (lit 0x9000) resume finish) ->
+  P (Plan_xgRetirePages_radio V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDomainWord xgDomainWord radio disk d out root arg pd off)
+
+theorem xgRetireRadio : XgRetireRadio :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (d out root arg pd off : V) (P A : R -> Prop) (Match : V -> R -> Prop) =>
+  let z := lit XrZero;
+  let compare := fun (x : V) (k : R) => read64 (plus out off) z (fun (v : V) => eq v x k (ret z));
+  let step := plus off (lit 0x8);
+  let resume := radio d out root arg pd step;
+  let finish := read64 d (lit 0xc8) (fun (x : V) => read64 d (lit 0xd0) (fun (r : V) =>
+    read64 d (lit 0x110) (fun (s : V) => read64 s (lit 0x48) (fun (io : V) =>
+      disk x r s (plus (shr io (lit 0x12)) (lit 0x6000)) z))));
+  fun (oracle : forall (k : V -> R), (forall (x : V), Match x (k x)) -> P (scDomainWord off root arg pd k))
+    (check : forall (x : V), XgRetireEdge R (Match x) A (compare x))
+    (loop : A (lt step (lit 0x9000) resume finish)) =>
+    let branch := lt step (lit 0x9000) resume finish;
+    oracle (fun (x : V) => compare x branch) (fun (x : V) => check x branch loop)
+
+# Check every Disk qword against its word oracle before advancing.
+def XgRetireDisk : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (out root arg pd off : V) (P A : R -> Prop) (Match : V -> R -> Prop),
+  let z := lit XrZero;
+  let compare := fun (x : V) (k : R) => read64 (plus out off) z (fun (v : V) => eq v x k (ret z));
+  let step := plus off (lit 0x8);
+  let resume := disk out root arg pd step;
+  let finish := ret (lit XrOne);
+  (forall (k : V -> R), (forall (x : V), Match x (k x)) -> P (xgDomainWord off root arg pd k)) ->
+  (forall (x : V), XgRetireEdge R (Match x) A (compare x)) ->
+  A (lt step (lit 0x8000) resume finish) ->
+  P (Plan_xgRetirePages_disk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scDomainWord xgDomainWord radio disk out root arg pd off)
+
+theorem xgRetireDisk : XgRetireDisk :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (xgDomainWord : V -> V -> V -> V -> (V -> R) -> R)
+    (radio : V -> V -> V -> V -> V -> V -> R)
+    (disk : V -> V -> V -> V -> V -> R)
+    (out root arg pd off : V) (P A : R -> Prop) (Match : V -> R -> Prop) =>
+  let z := lit XrZero;
+  let compare := fun (x : V) (k : R) => read64 (plus out off) z (fun (v : V) => eq v x k (ret z));
+  let step := plus off (lit 0x8);
+  let resume := disk out root arg pd step;
+  let finish := ret (lit XrOne);
+  fun (oracle : forall (k : V -> R), (forall (x : V), Match x (k x)) -> P (xgDomainWord off root arg pd k))
+    (check : forall (x : V), XgRetireEdge R (Match x) A (compare x))
+    (loop : A (lt step (lit 0x8000) resume finish)) =>
+    let branch := lt step (lit 0x8000) resume finish;
+    oracle (fun (x : V) => compare x branch) (fun (x : V) => check x branch loop)
+
+# The only retained joint entry is the SC upper half. The suffix includes the removed bus-1 path.
+def XgRetireAbsent : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (d : V) (P : R -> Prop) (First Upper Tail : V -> R -> Prop),
+  let z := lit XrZero;
+  let no := ret z;
+  let absent := fun (j : V) (k : R) => read64 j z (fun (v : V) => eq v z k no);
+  let sc := fun (j : V) (k : R) => read64 d (lit 0xb8) (fun (pa : V) =>
+    read64 j (lit 0x8) (fun (v : V) => eq v (plus pa (lit 0x1001)) k no));
+  let suffix := fun (j : V) => xgLeaseBlank (plus j (lit 0x10)) (lit 0xff0) ret;
+  (forall (k : V -> R), (forall (j : V), First j (k j)) -> P (read64 d (lit 0x98) k)) ->
+  (forall (j : V), XgRetireEdge R (First j) (Upper j) (absent j)) ->
+  (forall (j : V), XgRetireEdge R (Upper j) (Tail j) (sc j)) ->
+  (forall (j : V), Tail j (suffix j)) ->
+  P (Plan_xgRetireOnlySc V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      xgLeaseBlank d)
+
+theorem xgRetireAbsent : XgRetireAbsent :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (xgLeaseBlank : V -> V -> (V -> R) -> R)
+    (d : V) (P : R -> Prop) (First Upper Tail : V -> R -> Prop) =>
+  let z := lit XrZero;
+  let no := ret z;
+  let absent := fun (j : V) (k : R) => read64 j z (fun (v : V) => eq v z k no);
+  let sc := fun (j : V) (k : R) => read64 d (lit 0xb8) (fun (pa : V) =>
+    read64 j (lit 0x8) (fun (v : V) => eq v (plus pa (lit 0x1001)) k no));
+  let suffix := fun (j : V) => xgLeaseBlank (plus j (lit 0x10)) (lit 0xff0) ret;
+  fun (joint : forall (k : V -> R), (forall (j : V), First j (k j)) -> P (read64 d (lit 0x98) k))
+    (lower : forall (j : V), XgRetireEdge R (First j) (Upper j) (absent j))
+    (keep : forall (j : V), XgRetireEdge R (Upper j) (Tail j) (sc j))
+    (rest : forall (j : V), Tail j (suffix j)) =>
+    let tail := fun (j : V) => sc j (suffix j);
+    joint (fun (j : V) => absent j (tail j)) (fun (j : V) =>
+      lower j (tail j) (keep j (suffix j) (rest j)))
+
+# Validate the descriptor and both immutable seals before following any ticket-supplied IQ address.
+def XgRetireBinding : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (xgRetirePages : V -> (V -> R) -> R)
+    (xgRetireVisible : V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> R)
+    (d u t m epoch phase : V) (P Sized Sealed Bounded Cold Matched Queue : R -> Prop),
+  let no := ret (lit XrZero);
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let header := fun (k : R) => dualRootHeader d epoch (require k);
+  let seal := fun (k : R) => dualRootSame (plus d (lit 0x800)) d (lit 0x440) (require k);
+  let spans := fun (k : R) => dualRootSpace d (require k);
+  let cold := fun (k : R) => read64 d (lit 0x110) (fun (s : V) =>
+    dualRootSame (plus d (lit 0xc40)) s (lit Xr256) (require k));
+  let word := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (y : V) => eq y x k no);
+  let args := fun (k : R) => word 0x8 d (word 0x10 u (word 0x18 m k));
+  let iq := fun (k : R) => read64 d (lit 0x170) (fun (q : V) => word 0x30 q
+    (read64 d (lit 0x178) (fun (pa : V) => word 0x38 pa (word 0x40 (lit 0x2000) k))));
+  XgRetireEdge R P Sized header ->
+  XgRetireEdge R Sized Sealed seal ->
+  XgRetireEdge R Sealed Bounded spans ->
+  XgRetireEdge R Bounded Cold cold ->
+  XgRetireEdge R Cold Matched args ->
+  XgRetireEdge R Matched Queue iq ->
+  Queue (held d t epoch phase) ->
+  P (Plan_xgRetireMap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootHeader dualRootRead dualRootSame dualRootSpace dualUnitRoute dualUnitTables
+      xgLeaseStopped xgRetireOnlySc xgRetirePages xgRetireVisible held d u t m epoch phase)
+
+theorem xgRetireBinding : XgRetireBinding :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (xgRetirePages : V -> (V -> R) -> R)
+    (xgRetireVisible : V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> R)
+    (d u t m epoch phase : V) (P Sized Sealed Bounded Cold Matched Queue : R -> Prop) =>
+  let no := ret (lit XrZero);
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let header := fun (k : R) => dualRootHeader d epoch (require k);
+  let seal := fun (k : R) => dualRootSame (plus d (lit 0x800)) d (lit 0x440) (require k);
+  let spans := fun (k : R) => dualRootSpace d (require k);
+  let cold := fun (k : R) => read64 d (lit 0x110) (fun (s : V) =>
+    dualRootSame (plus d (lit 0xc40)) s (lit Xr256) (require k));
+  let word := fun (off : W64) (x : V) (k : R) => read64 t (lit off) (fun (y : V) => eq y x k no);
+  let args := fun (k : R) => word 0x8 d (word 0x10 u (word 0x18 m k));
+  let iq := fun (k : R) => read64 d (lit 0x170) (fun (q : V) => word 0x30 q
+    (read64 d (lit 0x178) (fun (pa : V) => word 0x38 pa (word 0x40 (lit 0x2000) k))));
+  fun (layout : XgRetireEdge R P Sized header)
+    (original : XgRetireEdge R Sized Sealed seal)
+    (safe : XgRetireEdge R Sealed Bounded spans)
+    (immutable : XgRetireEdge R Bounded Cold cold)
+    (match : XgRetireEdge R Cold Matched args)
+    (queue : XgRetireEdge R Matched Queue iq)
+    (finish : Queue (held d t epoch phase)) =>
+    let k5 := iq (held d t epoch phase);
+    let k4 := args k5;
+    let k3 := cold k4;
+    let k2 := spans k3;
+    let k1 := seal k2;
+    layout k1 (original k2 (safe k3 (immutable k4 (match k5 (queue (held d t epoch phase) finish)))))
+
+# Both routes and holds precede the choice between the original and the externally released SC-only root.
+def XgRetireJoint : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (xgRetirePages : V -> (V -> R) -> R)
+    (xgRetireVisible : V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> R)
+    (d t epoch phase : V) (P Held Tables Routed Stopped Pages : R -> Prop),
+  let no := ret (lit XrZero);
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let word := fun (off : W64) (x : V) (k : R) => read64 d (lit off) (fun (y : V) => eq y x k no);
+  let heldRoot := fun (k : R) => read64 d (lit 0xa0) (fun (pa : V) =>
+    let rt := bor pa (lit 0x400);
+    let release := word 0x500 epoch (word 0x508 rt (word 0x510 (lit 0x12000) k));
+    read64 t (lit 0x28) (fun (x : V) => eq x rt (word 0x40 epoch (word 0x48 rt release)) no));
+  let tables := fun (k : R) => dualUnitTables d t (require k);
+  let route := fun (k : R) => dualUnitRoute d t (require k);
+  let stopped := fun (k : R) => xgLeaseStopped d epoch (require k);
+  let pages := fun (k : R) => xgRetirePages d (require k);
+  let ready := xgRetireOnlySc d (require (xgRetireVisible t ret));
+  let image := eq phase (lit XrZero) (dualRootRead d ret) ready;
+  XgRetireEdge R P Held heldRoot ->
+  XgRetireEdge R Held Tables tables ->
+  XgRetireEdge R Tables Routed route ->
+  XgRetireEdge R Routed Stopped stopped ->
+  XgRetireEdge R Stopped Pages pages ->
+  Pages image ->
+  P (Plan_xgRetireMap_held V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualRootHeader dualRootRead dualRootSame dualRootSpace dualUnitRoute dualUnitTables
+      xgLeaseStopped xgRetireOnlySc xgRetirePages xgRetireVisible held d t epoch phase)
+
+theorem xgRetireJoint : XgRetireJoint :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualRootHeader : V -> V -> (V -> R) -> R)
+    (dualRootRead : V -> (V -> R) -> R)
+    (dualRootSame : V -> V -> V -> (V -> R) -> R)
+    (dualRootSpace : V -> (V -> R) -> R)
+    (dualUnitRoute : V -> V -> (V -> R) -> R)
+    (dualUnitTables : V -> V -> (V -> R) -> R)
+    (xgLeaseStopped : V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (xgRetirePages : V -> (V -> R) -> R)
+    (xgRetireVisible : V -> (V -> R) -> R)
+    (held : V -> V -> V -> V -> R)
+    (d t epoch phase : V) (P Held Tables Routed Stopped Pages : R -> Prop) =>
+  let no := ret (lit XrZero);
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let word := fun (off : W64) (x : V) (k : R) => read64 d (lit off) (fun (y : V) => eq y x k no);
+  let heldRoot := fun (k : R) => read64 d (lit 0xa0) (fun (pa : V) =>
+    let rt := bor pa (lit 0x400);
+    let release := word 0x500 epoch (word 0x508 rt (word 0x510 (lit 0x12000) k));
+    read64 t (lit 0x28) (fun (x : V) => eq x rt (word 0x40 epoch (word 0x48 rt release)) no));
+  let tables := fun (k : R) => dualUnitTables d t (require k);
+  let route := fun (k : R) => dualUnitRoute d t (require k);
+  let stopped := fun (k : R) => xgLeaseStopped d epoch (require k);
+  let pages := fun (k : R) => xgRetirePages d (require k);
+  let ready := xgRetireOnlySc d (require (xgRetireVisible t ret));
+  let image := eq phase (lit XrZero) (dualRootRead d ret) ready;
+  fun (sealed : XgRetireEdge R P Held heldRoot)
+    (areas : XgRetireEdge R Held Tables tables)
+    (both : XgRetireEdge R Tables Routed route)
+    (quiet : XgRetireEdge R Routed Stopped stopped)
+    (verify : XgRetireEdge R Stopped Pages pages)
+    (finish : Pages image) =>
+    let k4 := pages image;
+    let k3 := stopped k4;
+    let k2 := route k3;
+    let k1 := tables k2;
+    sealed k1 (areas k2 (both k3 (quiet k4 (verify image finish))))
+
+# Require closed phase 13, zero receipt, full headers, no command capability and shutdown readback.
+def XgRetireShutdown : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgMediateFrame : V -> (V -> R) -> R)
+    (xgMediateRight : V -> V -> (V -> R) -> R)
+    (d u t : V) (P IQ Sealed Done Both Frame Quiet : R -> Prop),
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k (ret (lit XrZero));
+  let c := plus u (lit 0x1000);
+  let closed := lit 0x9;
+  let iq := fun (k : R) => dualUnitPublish t (lit 0xa) (require k);
+  let seal := fun (k : R) => xgLeaseSeal u c t closed (require k);
+  let receipt := fun (k : R) => xgLeaseReceipt u c t closed (require k);
+  let pair := fun (k : R) => xgLeaseHeaders d c t (require k);
+  let command := fun (k : R) => xgMediateFrame u (require k);
+  let none := fun (k : R) => xgMediateRight u closed (require k);
+  XgRetireEdge R P IQ iq ->
+  XgRetireEdge R IQ Sealed seal ->
+  XgRetireEdge R Sealed Done receipt ->
+  XgRetireEdge R Done Both pair ->
+  XgRetireEdge R Both Frame command ->
+  XgRetireEdge R Frame Quiet none ->
+  Quiet (xgLeaseBar c t closed ret) ->
+  P (Plan_xgRetireClosed V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualUnitPublish xgLeaseBar xgLeaseHeaders xgLeaseReceipt xgLeaseSeal xgMediateFrame
+      xgMediateRight d u t)
+
+theorem xgRetireShutdown : XgRetireShutdown :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitPublish : V -> V -> (V -> R) -> R)
+    (xgLeaseBar : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseHeaders : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseReceipt : V -> V -> V -> V -> (V -> R) -> R)
+    (xgLeaseSeal : V -> V -> V -> V -> (V -> R) -> R)
+    (xgMediateFrame : V -> (V -> R) -> R)
+    (xgMediateRight : V -> V -> (V -> R) -> R)
+    (d u t : V) (P IQ Sealed Done Both Frame Quiet : R -> Prop) =>
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k (ret (lit XrZero));
+  let c := plus u (lit 0x1000);
+  let closed := lit 0x9;
+  let iq := fun (k : R) => dualUnitPublish t (lit 0xa) (require k);
+  let seal := fun (k : R) => xgLeaseSeal u c t closed (require k);
+  let receipt := fun (k : R) => xgLeaseReceipt u c t closed (require k);
+  let pair := fun (k : R) => xgLeaseHeaders d c t (require k);
+  let command := fun (k : R) => xgMediateFrame u (require k);
+  let none := fun (k : R) => xgMediateRight u closed (require k);
+  fun (published : XgRetireEdge R P IQ iq)
+    (request : XgRetireEdge R IQ Sealed seal)
+    (empty : XgRetireEdge R Sealed Done receipt)
+    (headers : XgRetireEdge R Done Both pair)
+    (image : XgRetireEdge R Both Frame command)
+    (blank : XgRetireEdge R Frame Quiet none)
+    (finish : Quiet (xgLeaseBar c t closed ret)) =>
+    let k5 := none (xgLeaseBar c t closed ret);
+    let k4 := command k5;
+    let k3 := pair k4;
+    let k2 := receipt k3;
+    let k1 := seal k2;
+    published k1 (request k2 (empty k3 (headers k4 (image k5 (blank (xgLeaseBar c t closed ret) finish)))))
+
+# Only after batch validation: compare the joint bus-1 low half, clear it once and read it back.
+def XgRetireDisconnect : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitBuild : V -> V -> V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (d q pa tag : V) (P Built Image Empty : R -> Prop)
+    (Root Match Written Clear : V -> R -> Prop),
+  let z := lit XrZero;
+  let no := ret z;
+  let gate := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let build := fun (k : R) => scUnitBuild (plus q (lit Xr128)) (plus pa (lit Xr128)) tag (gate k);
+  let image := fun (k : R) => scUnitImage (plus q (lit Xr128)) (plus pa (lit Xr128)) tag (gate k);
+  let empty := fun (k : R) => read32 q (lit 0x1080) (fun (x : V) => eq x z k no);
+  let root := read64 d (lit 0x98);
+  let old := fun (j : V) (k : R) => read64 d (lit 0xd0) (fun (pa : V) =>
+    read64 j (lit 0x10) (fun (x : V) => eq x (plus pa (lit 0x1001)) k no));
+  let remove := fun (j : V) => write64 j (lit 0x10) z;
+  let observe := fun (j : V) (k : R) => read64 j (lit 0x10) (fun (x : V) => eq x z k no);
+  let final := xgRetireOnlySc d ret;
+  XgRetireEdge R P Built build ->
+  XgRetireEdge R Built Image image ->
+  XgRetireEdge R Image Empty empty ->
+  (forall (k : V -> R), (forall (j : V), Root j (k j)) -> Empty (root k)) ->
+  (forall (j : V), XgRetireEdge R (Root j) (Match j) (old j)) ->
+  (forall (j : V), XgRetireEdge R (Match j) (Written j) (remove j)) ->
+  (forall (j : V), XgRetireEdge R (Written j) (Clear j) (observe j)) ->
+  (forall (j : V), Clear j final) ->
+  P (Plan_xgRetireDrop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scUnitBuild scUnitImage xgRetireOnlySc d q pa tag)
+
+theorem xgRetireDisconnect : XgRetireDisconnect :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitBuild : V -> V -> V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (xgRetireOnlySc : V -> (V -> R) -> R)
+    (d q pa tag : V) (P Built Image Empty : R -> Prop)
+    (Root Match Written Clear : V -> R -> Prop) =>
+  let z := lit XrZero;
+  let no := ret z;
+  let gate := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let build := fun (k : R) => scUnitBuild (plus q (lit Xr128)) (plus pa (lit Xr128)) tag (gate k);
+  let image := fun (k : R) => scUnitImage (plus q (lit Xr128)) (plus pa (lit Xr128)) tag (gate k);
+  let empty := fun (k : R) => read32 q (lit 0x1080) (fun (x : V) => eq x z k no);
+  let root := read64 d (lit 0x98);
+  let old := fun (j : V) (k : R) => read64 d (lit 0xd0) (fun (pa : V) =>
+    read64 j (lit 0x10) (fun (x : V) => eq x (plus pa (lit 0x1001)) k no));
+  let remove := fun (j : V) => write64 j (lit 0x10) z;
+  let observe := fun (j : V) (k : R) => read64 j (lit 0x10) (fun (x : V) => eq x z k no);
+  let final := xgRetireOnlySc d ret;
+  fun (prepare : XgRetireEdge R P Built build)
+    (check : XgRetireEdge R Built Image image)
+    (zero : XgRetireEdge R Image Empty empty)
+    (joint : forall (k : V -> R), (forall (j : V), Root j (k j)) -> Empty (root k))
+    (disk : forall (j : V), XgRetireEdge R (Root j) (Match j) (old j))
+    (clear : forall (j : V), XgRetireEdge R (Match j) (Written j) (remove j))
+    (echo : forall (j : V), XgRetireEdge R (Written j) (Clear j) (observe j))
+    (onlySc : forall (j : V), Clear j final) =>
+    let after := fun (j : V) => observe j final;
+    let put := fun (j : V) => remove j (after j);
+    let before := fun (j : V) => old j (put j);
+    let detach := root before;
+    prepare (image (empty detach)) (check (empty detach) (zero detach (joint before (fun (j : V) =>
+      disk j (put j) (clear j (after j) (echo j final (onlySc j)))))))
+
+# Read back the posted tail, immutable profile and original completion, exact IQA, RTADDR, GSTS and health.
+def XgRetireHealth : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitHealth : V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (scUnitProfile : V -> V -> (V -> R) -> R)
+    (t m : V) (P Posted Unit Queue Root Enabled : R -> Prop),
+  let no := ret (lit XrZero);
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let reg := fun (off : W64) (x : V) (k : R) => read64 m (lit off) (fun (v : V) => eq v x k no);
+  let posted := reg 0x88 (lit Xr256);
+  let profile := fun (k : R) => scUnitProfile m (lit 0xa) (require k);
+  let batch := fun (k : R) => read64 t (lit 0x30) (fun (q : V) => read64 t (lit 0x38) (fun (pa : V) =>
+    read64 t (lit 0x78) (fun (tag : V) => scUnitImage q pa tag (require (read32 q (lit 0x1000)
+      (fun (v : V) => eq v tag (reg 0x90 (bor pa (lit 0x800)) k) no))))));
+  let root := fun (k : R) => read64 t (lit 0x28) (fun (rt : V) => reg 0x20 rt k);
+  let enabled := fun (k : R) => read32 m (lit 0x1c) (fun (v : V) => eq v (lit 0xc4000000) k no);
+  XgRetireEdge R P Posted posted ->
+  XgRetireEdge R Posted Unit profile ->
+  XgRetireEdge R Unit Queue batch ->
+  XgRetireEdge R Queue Root root ->
+  XgRetireEdge R Root Enabled enabled ->
+  Enabled (scUnitHealth m ret) ->
+  P (Plan_xgRetireBack V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scUnitHealth scUnitImage scUnitProfile t m)
+
+theorem xgRetireHealth : XgRetireHealth :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitHealth : V -> (V -> R) -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (scUnitProfile : V -> V -> (V -> R) -> R)
+    (t m : V) (P Posted Unit Queue Root Enabled : R -> Prop) =>
+  let no := ret (lit XrZero);
+  let require := fun (k : R) (x : V) => eq x (lit XrOne) k no;
+  let reg := fun (off : W64) (x : V) (k : R) => read64 m (lit off) (fun (v : V) => eq v x k no);
+  let posted := reg 0x88 (lit Xr256);
+  let profile := fun (k : R) => scUnitProfile m (lit 0xa) (require k);
+  let batch := fun (k : R) => read64 t (lit 0x30) (fun (q : V) => read64 t (lit 0x38) (fun (pa : V) =>
+    read64 t (lit 0x78) (fun (tag : V) => scUnitImage q pa tag (require (read32 q (lit 0x1000)
+      (fun (v : V) => eq v tag (reg 0x90 (bor pa (lit 0x800)) k) no))))));
+  let root := fun (k : R) => read64 t (lit 0x28) (fun (rt : V) => reg 0x20 rt k);
+  let enabled := fun (k : R) => read32 m (lit 0x1c) (fun (v : V) => eq v (lit 0xc4000000) k no);
+  fun (tail : XgRetireEdge R P Posted posted)
+    (fixed : XgRetireEdge R Posted Unit profile)
+    (original : XgRetireEdge R Unit Queue batch)
+    (joint : XgRetireEdge R Queue Root root)
+    (tes : XgRetireEdge R Root Enabled enabled)
+    (finish : Enabled (scUnitHealth m ret)) =>
+    let k4 := enabled (scUnitHealth m ret);
+    let k3 := root k4;
+    let k2 := batch k3;
+    let k1 := profile k2;
+    tail k1 (fixed k2 (original k3 (joint k4 (tes (scUnitHealth m ret) finish))))
+
+# A valid head alone cannot complete. Only the exact nonzero tag and tail reach 10.
+def XgRetireFence : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pending : V -> R)
+    (phase last head status tag : V) (P Range Ordered Pending Marked Stamped Full : R -> Prop),
+  let z := lit XrZero;
+  let no := ret z;
+  let stride := fun (h : V) (k : R) => eq (band h (lit 0x1f)) z k no;
+  let begin := fun (k : R) => lt last (lit Xr128) no (stride last k);
+  let monotone := fun (k : R) => lt head last no (lt (lit Xr256) head no (stride head k));
+  let credit := pending phase;
+  let exact := fun (k : R) => eq status tag k no;
+  let fetched := fun (k : R) => eq head (lit Xr256) k no;
+  let done := ret (lit 0xa);
+  XgRetireEdge R P Range begin ->
+  XgRetireEdge R Range Ordered monotone ->
+  (forall (a b : R), Pending a -> Marked b -> Ordered (eq status z a b)) ->
+  Pending credit ->
+  XgRetireEdge R Marked Stamped exact ->
+  XgRetireEdge R Stamped Full fetched ->
+  Full done ->
+  P (Plan_xgRetireResult V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      pending phase last head status tag)
+
+theorem xgRetireFence : XgRetireFence :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pending : V -> R)
+    (phase last head status tag : V) (P Range Ordered Pending Marked Stamped Full : R -> Prop) =>
+  let z := lit XrZero;
+  let no := ret z;
+  let stride := fun (h : V) (k : R) => eq (band h (lit 0x1f)) z k no;
+  let begin := fun (k : R) => lt last (lit Xr128) no (stride last k);
+  let monotone := fun (k : R) => lt head last no (lt (lit Xr256) head no (stride head k));
+  let credit := pending phase;
+  let exact := fun (k : R) => eq status tag k no;
+  let fetched := fun (k : R) => eq head (lit Xr256) k no;
+  let done := ret (lit 0xa);
+  fun (previous : XgRetireEdge R P Range begin)
+    (bounds : XgRetireEdge R Range Ordered monotone)
+    (sample : forall (a b : R), Pending a -> Marked b -> Ordered (eq status z a b))
+    (limit : Pending credit)
+    (cookie : XgRetireEdge R Marked Stamped exact)
+    (tail : XgRetireEdge R Stamped Full fetched)
+    (finish : Full done) =>
+    let observed := exact (fetched done);
+    let result := eq status z credit observed;
+    previous (monotone result) (bounds result (sample credit observed limit
+      (cookie (fetched done) (tail done finish))))
+
+# Compose a single arbitrary step only after proving its one-step law.
+# This keeps the implementation term out of the induction over the budget.
+def XgRetireEight (V R : Type1) (P : R -> Prop) (sample : (V -> R) -> V -> R) (start : V) : Prop :=
+  forall (more : V -> R),
+  P (sample (sample (sample (sample (sample (sample (sample (sample more))))))) start)
+
+def XgRetireIterate : Prop :=
+  forall (V R : Type1) (P : R -> Prop)
+    (sample : (V -> R) -> V -> R) (start : V) (succ : V -> V),
+    (forall (k : V -> R) (p : V), P (k (succ p)) -> P (sample k p)) ->
+    (forall (k : V -> R), P (sample k (succ (succ (succ (succ (succ (succ (succ start))))))))) ->
+    XgRetireEight V R P sample start
+
+theorem xgRetireIterate : XgRetireIterate :=
+  fun (V R : Type1) (P : R -> Prop) (sample : (V -> R) -> V -> R) (start : V) (succ : V -> V)
+    (step : forall (k : V -> R) (p : V), P (k (succ p)) -> P (sample k p))
+    (last : forall (k : V -> R), P (sample k (succ (succ (succ (succ (succ (succ (succ start)))))))))
+    (more : V -> R) =>
+    let p3 := succ start;
+    let p4 := succ p3;
+    let p5 := succ p4;
+    let p6 := succ p5;
+    let p7 := succ p6;
+    let p8 := succ p7;
+    let k9 := sample more;
+    let k8 := sample k9;
+    let k7 := sample k8;
+    let k6 := sample k7;
+    let k5 := sample k6;
+    let k4 := sample k5;
+    let k3 := sample k4;
+    let ending := step k8 p7 (step k9 p8 (last more));
+    let middle := step k5 p4 (step k6 p5 (step k7 p6 ending));
+    step k3 start (step k4 p3 middle)
+
+# Eight successive pending decisions absorb any further continuation.
+# Besides branch preservation require only zero equality and 8 < (2 + seven unit steps).
+def XgRetireBound : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (pending : V -> R) (P : R -> Prop),
+  let z := lit XrZero;
+  let fail := ret z;
+  let succ := fun (p : V) => plus p (lit XrOne);
+  let reply := fun (k : V -> R) (n : V) => eq n z fail (k n);
+  let miss := fun (k : V -> R) (p : V) =>
+    Plan_xgRetireResult_pending V R lit (reply k) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pending p;
+  let p2 := lit 0x2;
+  let p9 := succ (succ (succ (succ (succ (succ (succ p2))))));
+  P fail ->
+  (forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b)) ->
+  (forall (x y : V) (a b : R), P a -> P b -> P (lt x y a b)) ->
+  (forall (a b : R), P a -> P (eq z z a b)) ->
+  (forall (a b : R), P a -> P (lt (lit 0x8) p9 a b)) ->
+  XgRetireEight V R P miss p2
+
+theorem xgRetireBound : XgRetireBound :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) (pending : V -> R) (P : R -> Prop) =>
+  let z := lit XrZero;
+  let fail := ret z;
+  let succ := fun (p : V) => plus p (lit XrOne);
+  let reply := fun (k : V -> R) (n : V) => eq n z fail (k n);
+  let miss := fun (k : V -> R) (p : V) =>
+    Plan_xgRetireResult_pending V R lit (reply k) eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pending p;
+  let p2 := lit 0x2;
+  let p9 := succ (succ (succ (succ (succ (succ (succ p2))))));
+  fun (deny : P fail)
+    (equal : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (less : forall (x y : V) (a b : R), P a -> P b -> P (lt x y a b))
+    (zero : forall (a b : R), P a -> P (eq z z a b))
+    (out : forall (a b : R), P a -> P (lt (lit 0x8) p9 a b)) =>
+    let bad := fun (k : V -> R) => zero fail (k z) deny;
+    let step := fun (k : V -> R) (p : V) (advance : P (k (succ p))) =>
+      let gate := equal (succ p) z fail (k (succ p)) deny advance;
+      less (lit 0x8) p (reply k z) (reply k (succ p)) (bad k) gate;
+    let last := fun (k : V -> R) => out (reply k z) (reply k (succ p9)) (bad k);
+    xgRetireIterate V R P miss p2 succ step last
+
+# Only phase 1 posts. No replay on polls. Sample SW before IQH and recheck health before using either.
+def XgRetireDispatch : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (xgRetireBack : V -> V -> (V -> R) -> R)
+    (xgRetireDrop : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireResult : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (d u t m phase : V) (P Before Ready Issued Ack : R -> Prop)
+    (First Build Held Active : V -> V -> V -> V -> R -> Prop)
+    (Post Wait : V -> V -> V -> R -> Prop) (Checked : V -> V -> V -> V -> R -> Prop),
+  let z := lit XrZero;
+  let one := lit XrOne;
+  let no := ret z;
+  let pass := fun (k : R) (x : V) => eq x one k no;
+  let inputs := fun (k : V -> V -> V -> V -> R) => read64 t (lit 0x30) (fun (q : V) =>
+    read64 t (lit 0x38) (fun (pa : V) => read64 t (lit 0x1c0) (fun (tag : V) =>
+      read64 t (lit 0x28) (k q pa tag))));
+  let initial := fun (rt : V) (k : R) => xgLeaseUnit t m rt (pass k);
+  let prepare := fun (q pa tag : V) => xgRetireDrop d q pa tag (pass
+    (write64 u (lit 0x130) tag (write64 u (lit 0x138) (lit Xr128) (ret one))));
+  let image := fun (q pa tag : V) (k : R) =>
+    scUnitImage (plus q (lit Xr128)) (plus pa (lit Xr128)) tag (pass k);
+  let previous := read64 u (lit 0x138);
+  let idle := fun (last rt : V) (k : R) => eq last (lit Xr128) (initial rt k) no;
+  let clear := fun (q : V) (k : R) => read32 q (lit 0x1080) (fun (x : V) => eq x z k no);
+  let post := write64 m (lit 0x88) (lit Xr256);
+  let ack := fun (k : R) => xgRetireBack t m (pass k);
+  let posted := ret (lit 0x2);
+  let samples := fun (q : V) (k : V -> V -> R) => read32 q (lit 0x1080) (fun (sw : V) =>
+    read64 m (lit Xr128) (fun (h : V) => ack (k sw h)));
+  let decide := fun (last tag sw h : V) => xgRetireResult phase last h sw tag (fun (x : V) =>
+    eq x z no (write64 u (lit 0x138) h (ret x)));
+  (forall (k : V -> V -> V -> V -> R),
+     (forall (q pa tag rt : V), P (k q pa tag rt)) -> P (inputs k)) ->
+  (forall (q pa tag rt : V) (a b : R),
+     First q pa tag rt a -> Held q pa tag rt b -> P (eq phase z a b)) ->
+  (forall (q pa tag rt : V), XgRetireEdge R (First q pa tag rt) (Build q pa tag rt) (initial rt)) ->
+  (forall (q pa tag rt : V), Build q pa tag rt (prepare q pa tag)) ->
+  (forall (q pa tag rt : V), XgRetireEdge R (Held q pa tag rt) (Active q pa tag rt) (image q pa tag)) ->
+  (forall (q pa tag rt : V) (k : V -> R),
+     (forall (last : V), P (k last)) -> Active q pa tag rt (previous k)) ->
+  (forall (q rt tag last : V) (a b : R),
+     Post q rt last a -> Wait q tag last b -> P (eq phase one a b)) ->
+  (forall (q rt last : V), XgRetireEdge R (Post q rt last) Before (idle last rt)) ->
+  (forall (q : V), XgRetireEdge R Before Ready (clear q)) ->
+  XgRetireEdge R Ready Issued post ->
+  XgRetireEdge R Issued Ack ack ->
+  Ack posted ->
+  (forall (q tag last : V) (k : V -> V -> R),
+     (forall (sw h : V), Checked last tag sw h (k sw h)) -> Wait q tag last (samples q k)) ->
+  (forall (last tag sw h : V), Checked last tag sw h (decide last tag sw h)) ->
+  P (Plan_xgRetireRun V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scUnitImage xgLeaseUnit xgRetireBack xgRetireDrop xgRetireResult d u t m phase)
+
+theorem xgRetireDispatch : XgRetireDispatch :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scUnitImage : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseUnit : V -> V -> V -> (V -> R) -> R)
+    (xgRetireBack : V -> V -> (V -> R) -> R)
+    (xgRetireDrop : V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireResult : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (d u t m phase : V) (P Before Ready Issued Ack : R -> Prop)
+    (First Build Held Active : V -> V -> V -> V -> R -> Prop)
+    (Post Wait : V -> V -> V -> R -> Prop) (Checked : V -> V -> V -> V -> R -> Prop) =>
+  let z := lit XrZero;
+  let one := lit XrOne;
+  let no := ret z;
+  let pass := fun (k : R) (x : V) => eq x one k no;
+  let inputs := fun (k : V -> V -> V -> V -> R) => read64 t (lit 0x30) (fun (q : V) =>
+    read64 t (lit 0x38) (fun (pa : V) => read64 t (lit 0x1c0) (fun (tag : V) =>
+      read64 t (lit 0x28) (k q pa tag))));
+  let initial := fun (rt : V) (k : R) => xgLeaseUnit t m rt (pass k);
+  let prepare := fun (q pa tag : V) => xgRetireDrop d q pa tag (pass
+    (write64 u (lit 0x130) tag (write64 u (lit 0x138) (lit Xr128) (ret one))));
+  let image := fun (q pa tag : V) (k : R) =>
+    scUnitImage (plus q (lit Xr128)) (plus pa (lit Xr128)) tag (pass k);
+  let previous := read64 u (lit 0x138);
+  let idle := fun (last rt : V) (k : R) => eq last (lit Xr128) (initial rt k) no;
+  let clear := fun (q : V) (k : R) => read32 q (lit 0x1080) (fun (x : V) => eq x z k no);
+  let post := write64 m (lit 0x88) (lit Xr256);
+  let ack := fun (k : R) => xgRetireBack t m (pass k);
+  let posted := ret (lit 0x2);
+  let samples := fun (q : V) (k : V -> V -> R) => read32 q (lit 0x1080) (fun (sw : V) =>
+    read64 m (lit Xr128) (fun (h : V) => ack (k sw h)));
+  let decide := fun (last tag sw h : V) => xgRetireResult phase last h sw tag (fun (x : V) =>
+    eq x z no (write64 u (lit 0x138) h (ret x)));
+  fun (load : forall (k : V -> V -> V -> V -> R),
+     (forall (q pa tag rt : V), P (k q pa tag rt)) -> P (inputs k))
+    (choose : forall (q pa tag rt : V) (a b : R),
+     First q pa tag rt a -> Held q pa tag rt b -> P (eq phase z a b))
+    (start : forall (q pa tag rt : V), XgRetireEdge R (First q pa tag rt) (Build q pa tag rt) (initial rt))
+    (drop : forall (q pa tag rt : V), Build q pa tag rt (prepare q pa tag))
+    (verify : forall (q pa tag rt : V), XgRetireEdge R (Held q pa tag rt) (Active q pa tag rt) (image q pa tag))
+    (resume : forall (q pa tag rt : V) (k : V -> R),
+     (forall (last : V), P (k last)) -> Active q pa tag rt (previous k))
+    (select : forall (q rt tag last : V) (a b : R),
+     Post q rt last a -> Wait q tag last b -> P (eq phase one a b))
+    (cold : forall (q rt last : V), XgRetireEdge R (Post q rt last) Before (idle last rt))
+    (empty : forall (q : V), XgRetireEdge R Before Ready (clear q))
+    (issue : XgRetireEdge R Ready Issued post)
+    (back : XgRetireEdge R Issued Ack ack)
+    (done : Ack posted)
+    (sample : forall (q tag last : V) (k : V -> V -> R),
+     (forall (sw h : V), Checked last tag sw h (k sw h)) -> Wait q tag last (samples q k))
+    (accept : forall (last tag sw h : V), Checked last tag sw h (decide last tag sw h)) =>
+    let bell := post (ack posted);
+    let before := fun (q : V) => clear q bell;
+    let write := fun (q rt last : V) => idle last rt (before q);
+    let wait := fun (q tag last : V) => samples q (decide last tag);
+    let branch := fun (q tag rt last : V) => eq phase one (write q rt last) (wait q tag last);
+    let later := fun (q tag rt : V) => previous (branch q tag rt);
+    let first := fun (q pa tag rt : V) => initial rt (prepare q pa tag);
+    let held := fun (q pa tag rt : V) => image q pa tag (later q tag rt);
+    let pick := fun (q pa tag rt : V) => eq phase z (first q pa tag rt) (held q pa tag rt);
+    let ring := issue (ack posted) (back posted done);
+    let action := fun (q tag rt last : V) =>
+      let postNow := cold q rt last (before q) (empty q bell ring);
+      let check := sample q tag last (decide last tag) (accept last tag);
+      select q rt tag last (write q rt last) (wait q tag last) postNow check;
+    load pick (fun (q pa tag rt : V) =>
+      let remove := start q pa tag rt (prepare q pa tag) (drop q pa tag rt);
+      let next := resume q pa tag rt (branch q tag rt) (action q tag rt);
+      choose q pa tag rt (first q pa tag rt) (held q pa tag rt) remove
+        (verify q pa tag rt (later q tag rt) next))
+
+# An identified session reserves the slot before admission. A bad active check permanently poisons it.
+def XgRetireOwner : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireClosed : V -> V -> V -> (V -> R) -> R)
+    (xgRetireMap : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetirePermit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (armed : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) (P Unit : R -> Prop)
+    (Live Busy Closed Fresh Right Mapped Ready : V -> R -> Prop),
+  let one := lit XrOne;
+  let no := ret (lit XrZero);
+  let t := plus u (lit 0x400);
+  let slot := lit 0x128;
+  let poison := write64 u slot (lit 0xff) no;
+  let owner := fun (k : R) => dualUnitArgs d u m (fun (x : V) => eq x one
+    (read64 u (lit Xr128) (fun (y : V) => eq y (lit 0xa) k no)) no);
+  let live := fun (k : V -> R) => read64 u slot (fun (p : V) =>
+    eq p (lit 0xa) no (eq p (lit 0xff) no (lt (lit 0x9) p poison (k p))));
+  let reserve := write64 u slot (lit 0xfe);
+  let terminal := fun (off : W64) (k : R) => read64 u (lit off) (fun (x : V) => eq x (lit 0x9) k poison);
+  let pair := fun (k : R) => terminal 0xa0 (terminal 0x120 k);
+  let gate := fun (k : R) (x : V) => eq x one k poison;
+  let clock := fun (p : V) (k : R) => xgLeaseClock u t epoch serial now (plus p (lit 0x10)) (gate k);
+  let grant := fun (p : V) (k : R) => xgRetirePermit u t p serial now (gate k);
+  let map := fun (p : V) (k : R) => xgRetireMap d u t m epoch p (gate k);
+  let stop := fun (k : R) => xgRetireClosed d u t (gate k);
+  let action := fun (p : V) => armed d u t m p serial now;
+  XgRetireEdge R P Unit owner ->
+  (forall (k : V -> R), (forall (p : V), Live p (k p)) -> Unit (live k)) ->
+  (forall (p : V), XgRetireEdge R (Live p) (Busy p) reserve) ->
+  (forall (p : V), XgRetireEdge R (Busy p) (Closed p) pair) ->
+  (forall (p : V), XgRetireEdge R (Closed p) (Fresh p) (clock p)) ->
+  (forall (p : V), XgRetireEdge R (Fresh p) (Right p) (grant p)) ->
+  (forall (p : V), XgRetireEdge R (Right p) (Mapped p) (map p)) ->
+  (forall (p : V), XgRetireEdge R (Mapped p) (Ready p) stop) ->
+  (forall (p : V), Ready p (action p)) ->
+  P (Plan_xgRetire V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualUnitArgs xgLeaseClock xgRetireClosed xgRetireMap xgRetirePermit xgRetireRun armed d u m
+      epoch serial now)
+
+theorem xgRetireOwner : XgRetireOwner :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireClosed : V -> V -> V -> (V -> R) -> R)
+    (xgRetireMap : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetirePermit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (armed : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u m epoch serial now : V) (P Unit : R -> Prop)
+    (Live Busy Closed Fresh Right Mapped Ready : V -> R -> Prop) =>
+  let one := lit XrOne;
+  let no := ret (lit XrZero);
+  let t := plus u (lit 0x400);
+  let slot := lit 0x128;
+  let poison := write64 u slot (lit 0xff) no;
+  let owner := fun (k : R) => dualUnitArgs d u m (fun (x : V) => eq x one
+    (read64 u (lit Xr128) (fun (y : V) => eq y (lit 0xa) k no)) no);
+  let live := fun (k : V -> R) => read64 u slot (fun (p : V) =>
+    eq p (lit 0xa) no (eq p (lit 0xff) no (lt (lit 0x9) p poison (k p))));
+  let reserve := write64 u slot (lit 0xfe);
+  let terminal := fun (off : W64) (k : R) => read64 u (lit off) (fun (x : V) => eq x (lit 0x9) k poison);
+  let pair := fun (k : R) => terminal 0xa0 (terminal 0x120 k);
+  let gate := fun (k : R) (x : V) => eq x one k poison;
+  let clock := fun (p : V) (k : R) => xgLeaseClock u t epoch serial now (plus p (lit 0x10)) (gate k);
+  let grant := fun (p : V) (k : R) => xgRetirePermit u t p serial now (gate k);
+  let map := fun (p : V) (k : R) => xgRetireMap d u t m epoch p (gate k);
+  let stop := fun (k : R) => xgRetireClosed d u t (gate k);
+  let action := fun (p : V) => armed d u t m p serial now;
+  fun (unit : XgRetireEdge R P Unit owner)
+    (stage : forall (k : V -> R), (forall (p : V), Live p (k p)) -> Unit (live k))
+    (lock : forall (p : V), XgRetireEdge R (Live p) (Busy p) reserve)
+    (mirror : forall (p : V), XgRetireEdge R (Busy p) (Closed p) pair)
+    (time : forall (p : V), XgRetireEdge R (Closed p) (Fresh p) (clock p))
+    (cap : forall (p : V), XgRetireEdge R (Fresh p) (Right p) (grant p))
+    (joint : forall (p : V), XgRetireEdge R (Right p) (Mapped p) (map p))
+    (shutdown : forall (p : V), XgRetireEdge R (Mapped p) (Ready p) stop)
+    (run : forall (p : V), Ready p (action p)) =>
+    let final := fun (p : V) => stop (action p);
+    let bound := fun (p : V) => map p (final p);
+    let check := fun (p : V) => grant p (bound p);
+    let fresh := fun (p : V) => clock p (check p);
+    let closed := fun (p : V) => pair (fresh p);
+    let begin := fun (p : V) => reserve (closed p);
+    unit (live begin) (stage begin (fun (p : V) =>
+      let sealed := joint p (final p) (shutdown p (action p) (run p));
+      let issued := time p (check p) (cap p (bound p) sealed);
+      lock p (closed p) (mirror p (fresh p) issued)))
+
+# Busy before and after the actual run. Only a single advance or a poll completion can publish.
+def XgRetireQuarantine : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireClosed : V -> V -> V -> (V -> R) -> R)
+    (xgRetireMap : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetirePermit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (armed : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u t m phase serial now : V) (P Armed : R -> Prop)
+    (Reply Valid Done Step Owned Publish : V -> R -> Prop),
+  let z := lit XrZero;
+  let slot := lit 0x128;
+  let poison := write64 u slot (lit 0xff) (ret z);
+  let busy := fun (k : R) => read64 u slot (fun (x : V) => eq x (lit 0xfe) k poison);
+  let nonzero := fun (n : V) (k : R) => eq n z poison k;
+  let complete := fun (k : R) => lt phase (lit 0x2) poison k;
+  let onlyNext := fun (n : V) (k : R) => lt (lit 0x8) phase poison (eq n (plus phase (lit XrOne)) k poison);
+  let save := fun (n : V) => write64 u (lit 0xa8) (plus serial (lit XrOne))
+    (write64 u (lit 0xb0) now (write64 u slot n (ret n)));
+  XgRetireEdge R P Armed busy ->
+  (forall (k : V -> R), (forall (n : V), Reply n (k n)) -> Armed (xgRetireRun d u t m phase k)) ->
+  (forall (n : V), XgRetireEdge R (Reply n) (Valid n) (nonzero n)) ->
+  (forall (n : V) (a b : R), Done n a -> Step n b -> Valid n (eq n (lit 0xa) a b)) ->
+  (forall (n : V), XgRetireEdge R (Done n) (Owned n) complete) ->
+  (forall (n : V), XgRetireEdge R (Step n) (Owned n) (onlyNext n)) ->
+  (forall (n : V), XgRetireEdge R (Owned n) (Publish n) busy) ->
+  (forall (n : V), Publish n (save n)) ->
+  P (Plan_xgRetire_armed V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      dualUnitArgs xgLeaseClock xgRetireClosed xgRetireMap xgRetirePermit xgRetireRun armed d u t
+      m phase serial now)
+
+theorem xgRetireQuarantine : XgRetireQuarantine :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (dualUnitArgs : V -> V -> V -> (V -> R) -> R)
+    (xgLeaseClock : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireClosed : V -> V -> V -> (V -> R) -> R)
+    (xgRetireMap : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetirePermit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (xgRetireRun : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (armed : V -> V -> V -> V -> V -> V -> V -> R)
+    (d u t m phase serial now : V) (P Armed : R -> Prop)
+    (Reply Valid Done Step Owned Publish : V -> R -> Prop) =>
+  let z := lit XrZero;
+  let slot := lit 0x128;
+  let poison := write64 u slot (lit 0xff) (ret z);
+  let busy := fun (k : R) => read64 u slot (fun (x : V) => eq x (lit 0xfe) k poison);
+  let nonzero := fun (n : V) (k : R) => eq n z poison k;
+  let complete := fun (k : R) => lt phase (lit 0x2) poison k;
+  let onlyNext := fun (n : V) (k : R) => lt (lit 0x8) phase poison (eq n (plus phase (lit XrOne)) k poison);
+  let save := fun (n : V) => write64 u (lit 0xa8) (plus serial (lit XrOne))
+    (write64 u (lit 0xb0) now (write64 u slot n (ret n)));
+  fun (check : XgRetireEdge R P Armed busy)
+    (run : forall (k : V -> R), (forall (n : V), Reply n (k n)) -> Armed (xgRetireRun d u t m phase k))
+    (refuse : forall (n : V), XgRetireEdge R (Reply n) (Valid n) (nonzero n))
+    (select : forall (n : V) (a b : R), Done n a -> Step n b -> Valid n (eq n (lit 0xa) a b))
+    (poll : forall (n : V), XgRetireEdge R (Done n) (Owned n) complete)
+    (advance : forall (n : V), XgRetireEdge R (Step n) (Owned n) (onlyNext n))
+    (held : forall (n : V), XgRetireEdge R (Owned n) (Publish n) busy)
+    (commit : forall (n : V), Publish n (save n)) =>
+    let final := fun (n : V) => busy (save n);
+    let next := fun (n : V) => onlyNext n (final n);
+    let done := fun (n : V) => complete (final n);
+    let allowed := fun (n : V) => eq n (lit 0xa) (done n) (next n);
+    let checked := fun (n : V) => nonzero n (allowed n);
+    check (xgRetireRun d u t m phase checked) (run checked (fun (n : V) =>
+      let locked := held n (save n) (commit n);
+      refuse n (allowed n) (select n (done n) (next n) (poll n (final n) locked)
+        (advance n (final n) locked))))

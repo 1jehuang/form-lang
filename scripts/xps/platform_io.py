@@ -17,7 +17,7 @@ MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'HdaStream', 'HdaRings', 'WlanBuffer', 'NvmAdmin', 'NvmDoor',
            'PadRequest', 'PadMotion', 'CoreWake', 'IntelCopy', 'IntelQueue',
            'WlanRx', 'PadSession', 'IntelBand', 'CoreSuspend', 'WlanDeliver',
-           'Dmar', 'Vtd', 'PadContacts', 'PadSynaptics', 'WlanCard', 'WlanContext',
+           'Dmar', 'Vtd', 'PadContacts', 'PadConfirm', 'PadSynaptics', 'WlanCard', 'WlanContext',
            'WlanUcode', 'WlanRfh', 'WlanMld', 'WlanBoot', 'WlanPower', 'WlanDma',
            'WlanKick', 'WlanBind', 'WlanCommand', 'WlanPnvm', 'WlanNotify',
            'WlanIrq', 'WlanPhy', 'WlanDispatch', 'WlanNvm', 'WlanStop', 'WlanProbe',
@@ -27,13 +27,14 @@ MODULES = ('CoreMap', 'NvmIo', 'IntelBlt', 'PadHid', 'HdaPcm', 'WlanData',
            'WlanDomain', 'WlanUnit',
            'XgGrant', 'XgIdentify', 'XgControl', 'XgQueue',
            'XgDrive', 'XgDomain',
-           'DualRoot', 'DualUnit', 'XgLeaseMap', 'XgLease', 'XgMediation')
-PROFILE = '0973d80e56c0fc90204ed1f6fb9b29788869eb2b91bbefc7a95964d5c2d228a6'
-APPROVAL = '559d3aa7af15933e2212a823e6efc5fda237a153a66565b84ba263330b277192'
-WORK = '418f2ab8a21a3816b7f1a0408940a59aadfdd7f206142237ad6a0685e4937870'
-ROWS = 9976  # Ordered work, including control labels.
-LINKED = 9444  # Closed claims for the emitted procedure and statement rows.
-RX = '03747447065fdbd235b64a15bd9898775aae65dfbf1210e05f61376b01e0e38c'
+           'DualRoot', 'DualUnit', 'XgLeaseMap', 'XgLease', 'XgMediation',
+           'WlanAntenna', 'WlanRuntime', 'CoreIdle', 'SdwId', 'XgRetire')
+PROFILE = '9cbbcf32dee483b729af003d9713bcdb65063927bdb162e197bcea23adf499e4'
+APPROVAL = '45ddbaa17bfdf6d10c48dbcde473a6e31f0212e467980d772a55aba0b4107f58'
+WORK = '848d6362ddba7f224cc9932c5fac288c83960d209cf6c92dc6558ff16fa77493'
+ROWS = 11065  # Ordered work, including control labels.
+LINKED = 10533  # Closed claims for the emitted procedure and statement rows.
+RX = '4f09e4fa38f78004fc1a2a021d6b8b003713329cd518f2881d6ed2e218fc41f3'
 
 
 def _receipts(profile, log):
@@ -45,7 +46,7 @@ def _receipts(profile, log):
             if kind == 'cut':
                 claim += '_' + args[0]
             facts.append(f'checked Arch{claim} by term'.encode())
-    require(len(facts) == len(set(facts)) == 909 and all(log.count(row) == 1 for row in facts),
+    require(len(facts) == len(set(facts)) == 1035 and all(log.count(row) == 1 for row in facts),
             'missing hardware protocol receipt')
 
 

@@ -27,9 +27,9 @@ must agree. The pinned installed firmware is decompressed in memory, not
 executed or distributed. A different image or machine is not accepted.
 
 The reference input has 29 LMAC, 20 UMAC and 24 paging sections, 242
-command-version entries and eight embedded PNVM variants. The guest tries
-each variant in its own synthetic epoch. This is **not** identification of
-the physical board's calibration. CSR samples, elapsed waits, access rights,
+command-version entries and eight embedded PNVM variants. Each variant
+gets a synthetic probe and a separate runtime epoch. This does **not**
+identify the physical board's calibration. CSR samples, elapsed waits, access rights,
 interrupts, queue completions, antenna policy and the NVM v5 reply are test
 inputs, not observations of the card.
 
@@ -139,12 +139,25 @@ without an intervening synchronization call. Do not use this entry if that
 precondition cannot be met. It does not provide a barrier or flush posted
 writes. The ROM start bit must be clear before launch, not afterward.
 
+## Runtime prefix after NVM
+
+Complete the probe shutdown and keep that arena quarantined. Only after
+external quiescence, revocation and a new cold-load grant, prepare a fresh
+arena and epoch for the same board and firmware. Repeat `scWake`, `scBind`
+and `scService` steps 0..8. Then [scRuntime](../scripts/xps/WlanRuntime.md)
+steps 9..13 inherit the stopped probe's normalized NVM, constrain the new
+PHY, consume INIT_COMPLETE and issue and reclaim the
+[TX antenna command](../scripts/xps/WlanAntenna.md) instead of probing NVM
+again. The guest uses synthetic TX=A and RX=A|B, then closes the second
+load too. This is transport completion, not permission to transmit. BT
+coexistence, remaining firmware configuration and MCC are still open.
+
 ## What is checked
 
-The [normal build](../scripts/xps/platform_io.py) checks 311 flows, 262 cuts
-and 336 laws in 78 units and verifies the linked instructions. Both guest
+The [normal build](../scripts/xps/platform_io.py) checks 346 flows, 297 cuts
+and 392 laws in 84 units and verifies the linked instructions. Both guest
 callers require the exact checked code again in their final ELF. The tests
-challenge 78 repinned flows, 397 paired source/plan changes and 50
+challenge 84 repinned flows, 462 paired source/plan changes and 63
 linked-byte changes. The expected named check must fail, not just a hash.
 
 The [power tests](../scripts/xps/WlanWake.inc) exercise the last allowed
@@ -160,7 +173,8 @@ flows constrain the CPU operation sequence separately.
 The legacy VT-d port must refuse the SC VER/CAP/ECAP tuple in an otherwise
 admissible synthetic cold fixture without modifying its state or pages. The
 Synaptics descriptor passes through a simulated LPSS session. Input Mode 3
-is written, not read back. No live HID or radio transaction is involved.
+is written and [read back](../scripts/xps/PadConfirm.md) using a synthetic
+feature response. No live HID or radio transaction is involved.
 
 Linux, Form KVM and Form EFI in TCG matched the original 63 rows using the
 same executable. The complete 26-case virtual EFI comparison reported no

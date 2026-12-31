@@ -87,6 +87,10 @@ def reference(blob):
         item, = [(offset, size) for kind, offset, size in parts if kind == tag]
         return item
     iml, versions, pnvm = single(52), single(48), single(74)
+    pos, size = versions
+    pairs = [unpack_from('<HH', blob, off) for off in range(pos, pos+size, 4)]
+    require(size == 968 and [ver for key, ver in pairs if key == 0x198] == [1],
+            'need TX_ANT_CONFIGURATION_CMD v1, notification version zero')
     caps = [unpack_from('<II', blob, off) for kind, off, n in parts if kind == 30 and n == 8]
     words = [flags for index, flags in caps if index == 1]
     required = (1 << (57 - 32)) | 1
@@ -142,19 +146,24 @@ def replay(work):
             'pnvm_skus': 8, 'descriptor_bytes': len(pad), 'host_owner': 'iwlwifi',
             'synaptics': {'descriptor_sha256': HID, 'input_mode_write': 3,
                           'transport': 'private LPSS page, simulated IRQs and contacts',
-                          'mode_readback': False, 'physical_input': False},
+                          'mode_readback': True,
+                          'mode_readback_source': 'simulated GET_REPORT: 04 00 04 03',
+                          'physical_input': False},
             'legacy_vtd': {'cold_control': 'synthetic, no command grant',
                            'sc_snapshot_refused': True, 'translation_enabled': False},
-            'simulated_irqs_per_sku': 8, 'simulated_init_complete': True,
+            'loads_per_sku': 2, 'simulated_irqs_per_sku': 16, 'simulated_init_complete': True,
             'simulated_nvm_reply': 'v5, synthetic profiles only',
             'simulated_shutdown': 'FW reset, mask and sync, RFH idle, APM stop (synthetic)',
-            'neutral_antenna_and_filters': 'test assumption, not an NVM observation',
+            'neutral_antenna_and_filters': 'probe only, synthetic zero filters on both loads',
+            'runtime_antenna': {'command': 'TX_ANT_CONFIGURATION_CMD v1',
+                                'tx_mask': 1, 'rx_mask': 3, 'synthetic_nvm': True,
+                                'transport_reclaimed': True, 'radio_traffic': False},
             'guest_aperture': {'backing': 'private RAM, not BAR0', 'bytes': 16384,
-                               'identity_pairs_per_sku': 5, 'power_actions_per_sku': 20,
-                               'startup_batches_per_sku': 14, 'startup_gp_samples_per_sku': 14,
-                               'startup_irq_pairs_per_sku': 7, 'reset_steps_per_sku': 6,
-                               'mask_readbacks_per_sku': 2, 'rfh_status_reads_per_sku': 2,
-                               'apm_gp_reads_per_sku': 5, 'apm_gp_writes_per_sku': 3},
+                               'identity_pairs_per_sku': 10, 'power_actions_per_sku': 40,
+                               'startup_batches_per_sku': 28, 'startup_gp_samples_per_sku': 28,
+                               'startup_irq_pairs_per_sku': 14, 'reset_steps_per_sku': 12,
+                               'mask_readbacks_per_sku': 4, 'rfh_status_reads_per_sku': 4,
+                               'apm_gp_reads_per_sku': 10, 'apm_gp_writes_per_sku': 6},
             'live_mmio': False, 'live_dma': False, 'radio_started': False, 'physical_boot': False}
 
 

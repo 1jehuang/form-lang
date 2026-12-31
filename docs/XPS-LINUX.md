@@ -11,17 +11,20 @@ and the standalone [Form Native](XPS-NATIVE.md) kernel.
 
 The 26-case virtual EFI comparison found no incompatibilities in the
 tested cases. The [protocol tests](#hardware-protocol-code-in-the-comparison)
-produced the same original 63 rows on Linux, Form KVM and Form EFI under TCG.
-Separate runs of the 78- and 79-row protocol cases also matched across
-Linux EFI, Form KVM and Form EFI. For each case the observer bytes were
-identical across all three paths. Both passed diskless TCG runs too.
-The driver tests use private RAM, not physical devices.
+produced the same 85 ordered results on Linux EFI and Form EFI under TCG,
+and on Form KVM. All three ran the same observer ELF. Its 84 Form modules
+operate on private RAM, not physical devices. The separate UEFI checks
+covered 26 standalone handoff scenarios and five returns to firmware.
 The direct disk test **rejected** `rw` on a disposable virtual disk as
 expected. No test booted Form on the physical laptop or used the installed
 Arch root as a guest boot disk.
 
-Three separate checks answer different questions about daily use:
+Four separate checks answer different questions about daily use:
 
+* **Can I keep a Form project?** The [Btrfs session](XPS-STORAGE.md) saves a
+  file-backed guest volume on clean exit. A fresh VM reopened and checked a
+  guest-written proof. Killing a later session after guest sync preserved the
+  previous commit. This is not an installed root or physical NVMe access.
 * **Can Form drive the radio?** Not yet. [SC/WH replay](XPS-WIFI.md) used
   all eight calibration variants from the installed firmware, but guest RAM
   stood in for the registers and the test supplied interrupts and replies.
@@ -29,7 +32,9 @@ Three separate checks answer different questions about daily use:
   initialization and recovery, association and protected traffic.
 * **Can a guest reach the web?** In a [separate KVM job](XPS-HTTPS.md),
   guest curl verified TLS and received HTTP 200 from `example.com`. Linux
-  supplied DNS and TCP and kept control of Wi-Fi. The desktop stayed offline.
+  supplied DNS and TCP and kept control of Wi-Fi. The optional
+  [Niri import](NIRI-DESKTOP.md#optional-page-import-and-audio) queues the
+  result of a separate job without giving the desktop a TCP grant.
 * **Can I work in Jcode?** In [Foot on Niri](NIRI-DESKTOP.md#checks), the
   packaged Jcode used its Bash tool to build and run a probe. The guest
   replayed that session. Two other cold boots tested exporting a note,
@@ -78,25 +83,33 @@ writes the ordered records. It is a test, not part of the proof.
 | Units | Implemented boundary | What a physical caller still owes |
 | --- | --- | --- |
 | CoreMap, CorePark, CoreWake, CoreSuspend | Parse LAPIC and x2APIC IDs; coordinate up to 64 CPUs; arm, cancel or resume against a private ACPI wake record | Trusted ACPI tables, CPU topology, acknowledgements, device drain, actual sleep entry and wake |
+| CoreIdle | [S0 idle coordinator](../scripts/xps/CoreIdle.md) with LPS0 FADT admission, fresh quiescence evidence, park, cancellation and checked wake | Trusted snapshots, device isolation and restoration, real AP control, wake synchronization and interrupt delivery. No physical sleep or residency claim. |
 | NvmIdentify, NvmIo, NvmAdmin, NvmDoor | NVMe 1.4 Identify, feature and queue commands, 64-bit LBA and one/two-page data transfers, 64-entry SQ/CQ pairs, phase wrap and doorbell calculation | Exclusive ownership, controller enable and reset, coherent DMA, register access, ordering and fault recovery |
 | Dmar, Vtd | [Select a segment-zero DRHD and stage five pages of legacy VT-d tables](XPS-DMA.md) for seven exclusive NVMe buffer pages | Verified topology and ownership, device quiescence, installation, invalidation, fault handling and revocation. No live translation is enabled. |
 | PadBus, PadHid, PadReport, PadRequest, PadMotion, PadSession | [Session](../scripts/xps/PadSession.md) from descriptor request through reset, report layout, interrupt reads and cursor deltas on EFI or [LPSS](../scripts/xps/PadBus.md) | Slave and register discovery, bus ownership, transport, timing, IRQ, mode selection and a matching device |
-| PadSynaptics, PadContacts | Exact 853-byte `06CB:D01D` descriptor, mode command and parallel contact frames | Actual I²C transport, mode-switch completion and fresh input |
+| PadSynaptics, PadConfirm, PadContacts | Exact 853-byte `06CB:D01D` descriptor, [Input Mode 3 write and readback](../scripts/xps/PadConfirm.md) and parallel contact frames | Actual I²C transport, truthful current reply, physical switching and fresh input |
 | VtdPort | [Install a cold legacy VT-d root](../scripts/xps/VtdPort.md) with status checks and global invalidations | Exclusive quiescent handoff, coherent memory, ordering, fault monitoring and teardown. Not the SC unit. |
 | PadPort, PadLink | [LPSS register transport](../scripts/xps/PadBus.md) and [06CB:D01D activation](../scripts/xps/PadLink.md) through Input Mode 3, motion and button release | Qualified pin routing and timings, exclusive D0, ordered mapping, IRQ, real reports and recovery |
 | IntelBlt, IntelCopy, IntelQueue, IntelBand | Linear XRGB8888 clear or copy batch plus Xe execution and synchronization records | Certified engine and memory, queue, submission, fences and scanout |
 | WlanData, WlanBuffer, WlanRx, WlanDeliver | Data-frame conversion, UEFI network buffer accounting and an Intel AX210 receive path for one ordinary unicast frame | Firmware, transport, association, security, duplicate filtering and radio. Ethernet-like services alone do not imply Wi-Fi. |
-| Intel SC/WH radio | [Cold probe through NVM and stop](XPS-WIFI.md), including direct silicon identification and clock activation on the same supplied aperture | Exclusive D0 ownership, BAR mapping, DMA isolation, hardware synchronization, live firmware, RF policy and networking |
+| Intel SC/WH radio | [Probe NVM, stop, then load a fresh runtime](XPS-WIFI.md#runtime-prefix-after-nvm) through TX antenna command reclaim | Exclusive D0 ownership, BAR mapping, DMA isolation, hardware synchronization, live firmware, RF policy and networking |
 | WlanDomain, WlanUnit | [SC-only scalable root](../scripts/xps/WlanDomain.md) and [queued invalidation and activation](../scripts/xps/WlanUnit.md) for a handed-off cold unit | Exclusive dmar2 ownership including idle NVMe, verified cache visibility and physical invalidation. No bus-master grant. |
 | XgGrant through XgDrive, XgDomain | [Kioxia XG10](XPS-XG10.md) controller, queue and read protocol and a [storage-only root](../scripts/xps/XgDomain.md) | Caller-supplied cold-state evidence, DMA grants and completion. No physical read, unlock or write. |
 | DualRoot, DualUnit | [Shared scalable root](../scripts/xps/DualRoot.md) and [cold activation](../scripts/xps/DualUnit.md) for the two requesters on dmar2 | The entire unit must be handed off first. Both endpoints stay stopped with bus mastering disabled. |
 | XgLeaseMap, XgLease | [One authorized XG10 read](../scripts/xps/XgLease.md) after joint activation, explicit consumption, normal shutdown and confirmed revoke | Independent owner supplies fresh evidence and performs any PCI command change. SC stays stopped. The RAM fixture does not authorize hardware access or release. |
 | XgMediation | [Private owner](../scripts/xps/XgMediation.md) for the same lease, two command changes in a RAM header with exact readback | No PCI mapping or physical command. Separate grant and revoke rights, fresh confirmations, protected history and containment still required. |
+| XgRetire | [Detach the XG10 translation after a mediated stop](../scripts/xps/XgRetire.md), publish the change and require a fenced completion | Fresh owner evidence and physical drain. Nothing unpins memory or enables the radio. |
+| SdwId | [Identify the five SoundWire endpoints](../scripts/xps/SdwId.md) on links 0, 2 and 3 using ordered READ responses | A real Cadence adapter, stable device assignments, deadlines, routing and physical playback |
 | HdaRoute, HdaPcm, HdaRings, HdaStream | Direct analog codec verbs, command/response ring accounting, 48 kHz stereo PCM16 periods and the register sequence for one output stream | Qualified codec path, controller setup, DMA, register access, timing, interrupts and actual output |
 
 The following compositions run on memory supplied by the test caller:
 
-* **Suspend.** The ACPI 6.6 subset uses a 276-byte FADT and an idle
+* **S0 idle, not S3.** [CoreIdle](../scripts/xps/CoreIdle.md) consumes
+  one-shot owner tickets for RUN, PARK, IDLE and RELEASE. A pending wake or
+  changed event count cancels entry. After commit, even a failed wake cannot
+  use the abort path to bypass fresh topology. Only the complete AP and
+  device release barriers allow thaw. No firmware or live device is called.
+* **S3 suspend.** The ACPI 6.6 subset uses a 276-byte FADT and an idle
   version-3 FACS with 64-bit wake support. It excludes reduced hardware
   and Low Power S0 Idle. Extend the zeroed CorePark state to 80 bytes.
   Give `pcArm` five words: FADT pointer, **private** 64-byte FACS copy,
@@ -120,17 +133,17 @@ The following compositions run on memory supplied by the test caller:
   associated link and an immutable receive buffer with trailers removed.
   No firmware or radio was loaded or used.
 
-The 311 integer SysV procedures operate on borrowed, stable, backed buffers.
+The 346 integer SysV procedures operate on borrowed, stable, backed buffers.
 See the individual modules for the preconditions, encodings and failure
-results. The Form plans bind the implemented branches and effects. The 336
+results. The Form plans bind the implemented branches and effects. The 392
 laws cover specific observations, not arbitrary hardware behavior. The
-machine checker discharges 9,444 linked propositions over 144,194 bytes,
-separate from the 9,976 work rows. The caller verifies those bytes again
+machine checker discharges 10,533 linked propositions over 160,457 bytes,
+separate from the 11,065 work rows. The caller verifies those bytes again
 after the final link. For the negative tests run
-`python3 -B scripts/xps/test_platform_io.py`. These rebind one bad source per
-module while retaining approved plans, rewrite both source and plan to
-challenge independent laws, and alter linked bytes separately. Only the
-specific proof failures count.
+`python3 -B scripts/xps/test_platform_io.py`. The suite rejects 84 source
+changes against approved plans, 462 paired source and plan changes against
+independent laws, and 63 linked-byte changes. Only the expected declaration
+or machine proposition failing counts. A hash mismatch alone is not a pass.
 
 ## Desktop processes in both guests
 
@@ -278,6 +291,18 @@ include filesystem contexts and detached mounts, read-only bind remounts,
 netlink acknowledgement order, inotify events, descriptor limits and
 hierarchical task limits. The [syscall catalog](LINUX-SYSCALLS.md) lists
 routed selectors, **not** 317 fully implemented Linux system calls.
+
+The [runtime observer](../scripts/xps/RuntimeProbe.form) mounts an empty
+tmpfs at `/run` with `size=20%`. Linux and Form can report different usable
+RAM in the same 1,536 MiB VM. The same observer records usable 4 KiB pages
+from `sysinfo` and total blocks from `statfs` on each side. The
+[comparison](../scripts/xps/compare.py) checks `linux_tmpfs` against one
+fifth rounded **up** to a page, and `form_tmpfs` against one fifth rounded
+**down** to stay within Form's allocation budget. Neither side gets a
+one-page tolerance. The total must stay fixed. Free and available blocks
+must both start at that total, fall by two after writing 4,097 bytes and
+return to the total after truncation. This checks RAM accounting, not disk
+persistence.
 
 The route observer covers an owner-writable, non-executable initrd file
 at `/mnt-id` with a file from `/run`. This is a private RAM mount, not a
