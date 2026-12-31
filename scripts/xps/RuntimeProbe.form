@@ -188,8 +188,8 @@ return 0
 end
 
 # This headless pair has 1,536 MiB, but the kernels need not report the
-# same usable RAM. Require byte units, whole pages and the actual size=20%
-# quota, not an upper bound derived from an older, smaller VM.
+# same usable RAM. Require byte units and whole pages. Return the number
+# of complete pages in one fifth, retaining the sysinfo bytes in info.
 proc runQuota
 local buf r bytes v
 buf = addr info
@@ -204,6 +204,39 @@ if v != 0 goto bad
 v = bytes >> 12
 v = v / 5
 return v
+bad:
+return 0
+end
+
+string kpages "RUNFS pages="
+string kblocks "RUNFS blocks="
+
+# The same observer runs on both kernels. Form allocates whole pages
+# within the budget, Linux rounds a nonintegral tmpfs size up. Measure
+# both inputs so the caller enforces its own exact rule, never a slack
+# of one page. Use this single observed capacity on all later calls.
+proc runLimit
+local low high buf pages path blocks key r
+low = call runQuota
+if low < 2 goto bad
+buf = addr info
+pages = load64 buf 32
+pages = pages >> 12
+high = pages + 4
+high = high / 5
+path = addr runDir
+r = call raw 137 path buf 0 0
+if r != 0 goto bad
+blocks = load64 buf 16
+key = addr kpages
+r = call record key pages
+if r != 0 goto bad
+key = addr kblocks
+r = call record key blocks
+if r != 0 goto bad
+if blocks < low goto bad
+if high < blocks goto bad
+return blocks
 bad:
 return 0
 end
@@ -304,7 +337,7 @@ path = addr filePath
 cwd = 0 -% 100
 fd = call raw 257 cwd path 193 384
 if fd > 0x7fffffff goto refuse
-before = call runQuota
+before = call runLimit
 if before < 2 goto refuse
 r = call available before before
 if r != 1 goto refuse

@@ -242,6 +242,90 @@ theorem runtimeFifth : RuntimeFifth :=
     (unit check (fun (u : V) => one u bytes (ram capped (fun (b : V) =>
       size b (whole b) (fun (fit : Fit b) => align b (divided b) (fifth b fit)))))))
 
+def Plan_runLimit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R) (runQuota : (V -> R) -> R)
+    (info runDir kpages kblocks : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := fun (next : R) (v : V) => eq v z next bad;
+  let publish := fun (pages low high blocks : V) =>
+    let guarded := lt blocks low bad (lt high blocks bad (ret blocks));
+    record kpages pages (ok (record kblocks blocks (ok guarded)));
+  let observe := fun (pages low high : V) =>
+    raw (lit 0x89) runDir info z z (ok (read64 info (lit 0x10) (publish pages low high)));
+  runQuota (fun (low : V) => lt low (lit 0x2) bad
+    (read64 info (lit 0x20) (fun (bytes : V) =>
+      let pages := shr bytes (lit 0xc);
+      quot (plus pages (lit 0x4)) (lit 0x5) (observe pages low))))
+
+# For any interpretation of the reads and division, a success requires
+# the statfs block field itself to pass both bounds. Neither endpoint
+# may replace the measured total in the receipt or in the later checks.
+def RuntimeBounds : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R) (runQuota : (V -> R) -> R)
+    (info runDir kpages kblocks : V) (P : R -> Prop) (Within : V -> V -> V -> Prop),
+    let z := lit 0x0;
+    let bad := ret z;
+    let ok := fun (r : R) (s : V) => eq s z r bad;
+    (forall (k : V -> R), (forall (lo : V), P (k lo)) ->
+      P (runQuota (fun (lo : V) => lt lo (lit 0x2) bad (k lo)))) ->
+    (forall (k : V -> V -> R), (forall (p hi : V), P (k p hi)) ->
+      P (read64 info (lit 0x20) (fun (b : V) =>
+        let p := shr b (lit 0xc);
+        quot (plus p (lit 0x4)) (lit 0x5) (k p)))) ->
+    (forall (k : V -> R), (forall (n : V), P (k n)) ->
+      P (raw (lit 0x89) runDir info z z (ok (read64 info (lit 0x10) k)))) ->
+    (forall (p lo hi n : V) (r : R), (Within lo n hi -> P r) ->
+      P (record kpages p (ok (record kblocks n (ok (lt n lo bad (lt hi n bad r))))))) ->
+    (forall (lo n hi : V), Within lo n hi -> P (ret n)) ->
+    P (Plan_runLimit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw record runQuota
+      info runDir kpages kblocks)
+
+theorem runtimeBounds : RuntimeBounds :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (record : V -> V -> (V -> R) -> R) (runQuota : (V -> R) -> R)
+    (info runDir kpages kblocks : V) (P : R -> Prop) (Within : V -> V -> V -> Prop) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := fun (r : R) (s : V) => eq s z r bad;
+  fun (lower : forall (k : V -> R), (forall (lo : V), P (k lo)) ->
+      P (runQuota (fun (lo : V) => lt lo (lit 0x2) bad (k lo))))
+    (upper : forall (k : V -> V -> R), (forall (p hi : V), P (k p hi)) ->
+      P (read64 info (lit 0x20) (fun (b : V) =>
+        let p := shr b (lit 0xc);
+        quot (plus p (lit 0x4)) (lit 0x5) (k p))))
+    (stat : forall (k : V -> R), (forall (n : V), P (k n)) ->
+      P (raw (lit 0x89) runDir info z z (ok (read64 info (lit 0x10) k))))
+    (both : forall (p lo hi n : V) (r : R), (Within lo n hi -> P r) ->
+      P (record kpages p (ok (record kblocks n (ok (lt n lo bad (lt hi n bad r)))))))
+    (accept : forall (lo n hi : V), Within lo n hi -> P (ret n)) =>
+  let emit := fun (lo p hi n : V) =>
+    record kpages p (ok (record kblocks n (ok (lt n lo bad (lt hi n bad (ret n))))));
+  let read := fun (lo p hi : V) =>
+    raw (lit 0x89) runDir info z z (ok (read64 info (lit 0x10) (emit lo p hi)));
+  let cap := fun (lo : V) => read64 info (lit 0x20) (fun (b : V) =>
+    let p := shr b (lit 0xc);
+    quot (plus p (lit 0x4)) (lit 0x5) (read lo p));
+  lower cap (fun (lo : V) => upper (read lo) (fun (p hi : V) =>
+    stat (emit lo p hi) (fun (n : V) => both p lo hi n (ret n) (accept lo n hi))))
+
 def Plan_available (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -273,7 +357,7 @@ def Plan_observe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (mounted : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
     (record : V -> V -> (V -> R) -> R)
-    (runQuota : (V -> R) -> R)
+    (runLimit : (V -> R) -> R)
     (kpid kuid procDir procType kproc runDir tmpType options krun kuuid dataBuf cmd kcmdline types kfiletypes mounts target kmounts filePath kfs kcharge krelease lineBuf doneMsg delay : V) : R :=
     (raw (lit 0x27) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) (fun (pid : V) =>
     (eq pid (lit 0x1)
@@ -311,7 +395,7 @@ def Plan_observe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq h (lit 0x0)
     (raw (lit 0x101) (wrap (lit 0x0) (lit 0x64)) filePath (lit 0xc1) (lit 0x180) (fun (fd : V) =>
     (lt (lit 0x7fffffff) fd (ret (lit 0x1))
-    (runQuota (fun (baseline : V) =>
+    (runLimit (fun (baseline : V) =>
     (lt baseline (lit 0x2) (ret (lit 0x1))
     (available baseline baseline (fun (empty : V) =>
     (eq empty (lit 0x1)

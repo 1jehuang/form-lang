@@ -327,17 +327,54 @@ class Receipts(unittest.TestCase):
             self.assertIn(b'declaration groupNoticeGate failed type checking', res.stderr + res.stdout)
             self.assertFalse((stage / 'bad.s').exists())
 
+    def test_tmpfs_quota(self):
+        mounts = b'RUNTIME mounts=0000000000000001\r\n'
+        fs = b'RUNTIME fs=0000000000000001\r\n'
+        done = b'FORM CONTROL DONE\r\n'
+
+        def receipt(pages, blocks):
+            rows = f'RUNFS pages={pages:016x}\r\nRUNFS blocks={blocks:016x}\r\n'.encode()
+            return mounts + rows + fs + done
+
+        # The measured Linux fixtures span each possible remainder. Form's
+        # measured 1,536 MiB case is not divisible by five either.
+        for pages, floor, ceiling in ((370615, 74123, 74123), (370359, 74071, 74072),
+                                      (370103, 74020, 74021), (369847, 73969, 73970),
+                                      (369591, 73918, 73919), (376684, 75336, 75337)):
+            for linux, expected in ((False, floor), (True, ceiling)):
+                with self.subTest(pages=pages, linux=linux):
+                    self.assertEqual(compare.tmpfs_quota(receipt(pages, expected), linux=linux),
+                                     dict(pages=pages, blocks=expected))
+                    for wrong in (expected - 1, expected + 1):
+                        with self.assertRaises(ValueError):
+                            compare.tmpfs_quota(receipt(pages, wrong), linux=linux)
+        good = receipt(370615, 74123)
+        _, pages, blocks, _, _ = good.splitlines(keepends=True)
+        for bad in (mounts + fs + done, good.replace(blocks, b''), good.replace(pages, b''),
+                    good.replace(pages, pages * 2), good.replace(pages + blocks, blocks + pages),
+                    pages + blocks + mounts + fs + done, mounts + fs + pages + blocks + done,
+                    good + blocks, good.replace(blocks, b'') + blocks, good[:-2],
+                    receipt(9, 2), receipt(393217, 78644)):
+            with self.assertRaises(ValueError):
+                compare.tmpfs_quota(bad, linux=True)
+
     def test_runtime_quota_law(self):
-        # Changing the percentage in both the implementation and its flow
-        # must fail the independent quota law, not just a stale source pin.
+        # Paired changes must fail at the named independent law, not just
+        # at a stale source pin or a mismatched flow.
+        self._runtime_law('runtimeFifth', ('v = v / 5', 'v = v / 4'),
+                          ('quot (shr bytes (lit 0xc)) (lit 0x5) ret',
+                           'quot (shr bytes (lit 0xc)) (lit 0x4) ret'))
+        self._runtime_law('runtimeBounds', ('high = pages + 4', 'high = pages + 5'),
+                          ('quot (plus pages (lit 0x4))', 'quot (plus pages (lit 0x5))'))
+        self._runtime_law('runtimeBounds', ('r = call record key blocks', 'r = call record key low'),
+                          ('record kblocks blocks', 'record kblocks low'))
+
+    def _runtime_law(self, law, source, plan):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             stage = Path(tmp)
             efi._runtime_sources(stage)
             original = closure(stage, 'RuntimeProbe')
-            for name, old, new in (
-                    ('RuntimeProbe', 'v = v / 5', 'v = v / 4'),
-                    ('RuntimePlans', 'quot (shr bytes (lit 0xc)) (lit 0x5) ret',
-                     'quot (shr bytes (lit 0xc)) (lit 0x4) ret')):
+            for name, (old, new) in (('RuntimeProbe', source), ('RuntimePlans', plan)):
                 path = stage / (name + '.form')
                 data = path.read_text()
                 self.assertEqual(data.count(old), 1)
@@ -350,7 +387,7 @@ class Receipts(unittest.TestCase):
             res = subprocess.run([guest_build.ROOT / 'form', '--assembly', '--architecture', pin,
                                   'RuntimeProbe.form', 'bad.s'], cwd=tmp, capture_output=True, timeout=30)
             self.assertEqual(res.returncode, 1)
-            self.assertIn(b'declaration runtimeFifth failed type checking', res.stderr + res.stdout)
+            self.assertIn(f'declaration {law} failed type checking'.encode(), res.stderr + res.stdout)
             self.assertFalse((stage / 'bad.s').exists())
 
     def test_observer(self):

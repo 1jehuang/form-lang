@@ -273,6 +273,21 @@ def runtime(data):
     return _records(data, b'RUNTIME ', RUNTIME)
 
 
+def tmpfs_quota(data, *, linux):
+    # Identical observer, different usable RAM. Linux rounds size=20% up
+    # to a page. Form must never allocate a partial page beyond its budget.
+    counts = _records(data, b'RUNFS ', ('pages', 'blocks'))
+    ordered = [line.partition(b'=')[0] for line in normalize(data).splitlines()
+               if line.startswith((b'RUNFS ', b'RUNTIME mounts=', b'RUNTIME fs='))]
+    if ordered != [b'RUNTIME mounts', b'RUNFS pages', b'RUNFS blocks', b'RUNTIME fs']:
+        raise ValueError('misplaced /run quota')
+    pages = counts['pages']
+    expected = (pages + 4) // 5 if linux else pages // 5
+    if not 10 <= pages <= 1536 * 256 or counts['blocks'] != expected:
+        raise ValueError(f'unexpected /run quota: {counts}, expected {expected} blocks')
+    return counts
+
+
 def firmware(data):
     return _records(data, b'FW ', workbench.VECTORS)
 
@@ -663,7 +678,8 @@ def check(work, pkg):
         # Exact same bytes on both sides. These are always freshly made
         # fixtures, not an image scraped from the actual boot partition.
         initrd, archive = carrier(name, files, work)
-        want = parse(linux_control.boot(linux, initrd, work, expanded=archive))
+        reference = linux_control.boot(linux, initrd, work, expanded=archive)
+        want = parse(reference)
         if ((name == 'systemd' and not want) or
                 (name in PROBES and want != PROBES[name][3]) or
                 (name == 'arch' and (want['release'] != host or want['uid'] != 0))):
@@ -675,6 +691,13 @@ def check(work, pkg):
                       newc_sha256=efi_kernel.digest(archive), newc_bytes=len(archive),
                       linux=want, form_exit=status)
         results[name] = result
+        if name == 'runtime':
+            result['linux_tmpfs'] = tmpfs_quota(reference, linux=True)
+            if status == 0:
+                try:
+                    result['form_tmpfs'] = tmpfs_quota(out, linux=False)
+                except ValueError as exc:
+                    failures.append(f'runtime: {exc}')
         if name == 'systemd':
             # Unlike direct disk boots, archive jobs must still be metered.
             got = service(out + err)
