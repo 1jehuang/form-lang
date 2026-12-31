@@ -53,6 +53,16 @@ def viewport(ppm):
     return w, h, body
 
 
+def preflight(tape):
+    """Only a complete, unambiguous firmware line is a test result."""
+    if tape.count(b'Form check: ') != 1:
+        return None
+    for word, result in ((b'PASS', 'passed'), (b'FAIL', 'failed')):
+        if b'Form check: ' + word + b'. Key to return.' in tape:
+            return 'Preflight ' + result + '.'
+    return None
+
+
 def require_display():
     import gi
     gi.require_version('Gtk', '3.0')
@@ -117,17 +127,23 @@ def show(monitor):
     def refresh():
         nonlocal last, pixels, running
         tape = monitor.tape()
+        result = preflight(tape)
         if b'BdsDxe: failed to start' in tape:
             running = False
-            status.set_text('Firmware declined or cancelled the boot. Restart or close this window.')
+            if result:
+                status.set_text(result + ' Returned to firmware without starting Form.')
+            else:
+                status.set_text('Firmware declined or cancelled the boot. Restart or close this window.')
             return
         # Before GOP selection the emulated VGA may still be in text mode.
         if console.WARNING not in tape:
             return
-        if b'\x1b[2J' in tape.split(console.WARNING, 1)[1]:
+        if result:
+            status.set_text(result + ' Press any key to return.')
+        elif b'\x1b[2J' in tape.split(console.WARNING, 1)[1]:
             status.set_text('Form Kernel   |   Offline, RAM only. Closing this window discards all files.')
         else:
-            status.set_text('R then Enter to leave firmware. Esc cancels.   |   US keyboard, RAM only')
+            status.set_text('T to test and return. R then Enter to leave firmware. Esc cancels.')
         ppm = console.frame(monitor)
         if ppm != last:
             last = ppm

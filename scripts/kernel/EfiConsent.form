@@ -28,6 +28,7 @@ return 0
 end
 
 # NUL-terminated CHAR16: Form Arch RAM. No save. R then Enter to leave EFI. Esc cancels. CR LF
+# T: test and return. CR LF
 proc efiWarning p
 store64 p 0x6d0072006f0046
 store64 p 0x63007200410020 8
@@ -45,7 +46,57 @@ store64 p 0x450020002e0049 96
 store64 p 0x63002000630073 104
 store64 p 0x650063006e0061 112
 store64 p 0xd002e0073006c 120
-store64 p 0xa 128
+store64 p 0x20003a0054000a 128
+store64 p 0x74007300650074 136
+store64 p 0x64006e00610020 144
+store64 p 0x74006500720020 152
+store64 p 0x2e006e00720075 160
+store64 p 0xa000d 168
+return 0
+end
+
+# Boot->AllocatePages, FreePages and GetMemoryMap are non-null by efiLoad.
+# Use a *separate* map key and version/transport word in the unused first
+# page. Same efiScan as the actual embedded exit. No ExitBootServices,
+# AP startup, controller configuration or access to the reserved low page.
+proc efiTrial sys boot base
+local alloc free get slot scratch buffer vector result status
+alloc = load64 boot 40
+free = load64 boot 48
+get = load64 boot 56
+slot = base + 0x41000
+store64 slot 0x9ffff
+status = call efiInvoke alloc 1 2 1 slot 0
+if status != 0 goto bad
+vector = load64 slot
+scratch = base + 512
+store32 scratch 2 44
+buffer = base + 4096
+result = call efiScan get scratch buffer sys
+status = call efiInvoke free vector 1 0 0 0
+if status != 0 goto bad
+if result != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# CHAR16: Form check: PASS. Key to return. CR LF (or FAIL)
+proc efiResult p result
+store64 p 0x6d0072006f0046
+store64 p 0x65006800630020 8
+store64 p 0x20003a006b0063 16
+if result != 1 goto failed
+store64 p 0x53005300410050 24
+goto rest
+failed:
+store64 p 0x4c004900410046 24
+rest:
+store64 p 0x65004b0020002e 32
+store64 p 0x6f007400200079 40
+store64 p 0x74006500720020 48
+store64 p 0x2e006e00720075 56
+store64 p 0xa000d 64
 return 0
 end
 
@@ -71,6 +122,8 @@ call efiWarning line
 x = call efiInvoke put cout line 0 0 0
 if x != 0 goto bad
 x = call efiWaitKey cin readkey delay key
+if x == 84 goto test
+if x == 116 goto test
 if x == 82 goto ask
 if x != 114 goto bad
 ask:
@@ -83,6 +136,12 @@ if clear == 0 goto bad
 x = call efiInvoke clear cout 0 0 0 0
 if x != 0 goto bad
 return 1
+test:
+x = call efiTrial sys boot base
+call efiResult line x
+x = call efiInvoke put cout line 0 0 0
+if x != 0 goto bad
+call efiWaitKey cin readkey delay key
 bad:
 return 0
 end

@@ -12,6 +12,11 @@ else:
 
 
 _LOOP = 0x500000
+_LOOP_BYTES = 0x59
+# CPUID.1:EBX[31:24] and CPUID.1F:EDX on the reference DA14260. These
+# are physical APIC identities, not Linux processor numbers or affinities.
+XPS_IDS = (0, 8, 16, 24, 32, 34, 36, 38, 40, 42, 44, 46, 64, 66, 68, 70)
+XPS_LOW_MIB = 1632  # rounded Linux span from 1 MiB, not usable EFI memory
 _TAG = 0x4150544800000000
 _JOBS = 20
 _SUM = sum(i * (1 + 3072 * 32768) for i in range(1, _JOBS + 1))
@@ -35,7 +40,7 @@ def _layout(elf):
             raise ValueError('not a static W^X fixture')
         if tag == 1 and va < 0x480000 + _JOBS * 4096 and va + mem > 0x480000:
             raise ValueError('occupied AP test gap')
-        if tag == 1 and va == _LOOP and flags == 5 and size == mem == 0x46:
+        if tag == 1 and va == _LOOP and flags == 5 and size == mem == _LOOP_BYTES:
             loops += 1
     if loops != 1:
         raise ValueError('missing AP test loop')
@@ -60,10 +65,11 @@ def files(work: Path) -> dict[str, bytes]:
 
 def _mask(apic):
     ids = tuple(apic)
-    if (any(type(i) is not int or not 0 <= i < 16 for i in ids) or
+    if (len(ids) > 16 or any(type(i) is not int or not 0 <= i < 128 for i in ids) or
             len(ids) != len(set(ids)) or 0 not in ids):
-        raise ValueError('expected distinct APIC IDs 0..15 including the BSP')
-    return f'{sum(1 << i for i in ids):04x}'
+        raise ValueError('expected at most 16 distinct 7-bit APIC IDs including the BSP')
+    mask = sum(1 << i for i in ids)
+    return f'{mask:032x}' if mask > 0xffff else f'{mask:04x}'
 
 
 def command(apic):
@@ -71,14 +77,27 @@ def command(apic):
 
 
 def expected(apic):
-    return f'ap-threads ok apic={_mask(apic)} sum={_SUM:016x} tls fp trap tick pages'
+    mask = _mask(apic)
+    space = '\n' if len(mask) == 32 else ' '
+    return f'ap-threads ok apic={mask} sum={_SUM:016x}{space}tls fp trap tick pages'
 
 
 def mismatch(apic):
     """Request the wrong roster, but still a syntactically valid mask."""
     actual = _mask(apic)
     other = int(actual, 16) ^ 2
-    return f'ap-threads {other:04x}; echo status=$?', 'ap-threads FAIL apic=' + actual
+    return f'ap-threads {other:0{len(actual)}x}; echo status=$?', 'ap-threads FAIL apic=' + actual
+
+
+def check_indices(indices):
+    _mask(indices)
+    # With the sparse XPS slots QEMU also leaves gaps in CPU indices.
+    # Other runs use a dense set of indices even when APIC IDs are sparse.
+    xps = tuple(sorted(indices)) == XPS_IDS
+    if (any(type(i) is not int for i in indices.values()) or indices[0] != 0 or
+            (any(k != i for k, i in indices.items()) if xps else
+             set(indices.values()) != set(range(len(indices))))):
+        raise ValueError('incomplete AP CPU index map')
 
 
 def sample(m, indices):
@@ -87,10 +106,7 @@ def sample(m, indices):
     The caller owns stop/cont. Return only tagged CPL3 loop hits, never a
     count inferred from topology, guest affinity or a monitor idle state.
     """
-    _mask(indices)
-    if (any(type(i) is not int for i in indices.values()) or indices[0] != 0 or
-            set(indices.values()) != set(range(len(indices)))):
-        raise ValueError('incomplete AP CPU index map')
+    check_indices(indices)
     if m.cmd('query-status').get('running') is not False:
         raise ValueError('AP sample requires a stopped guest')
     hits = {}
@@ -102,7 +118,7 @@ def sample(m, indices):
                 re.findall(r'^CPU#([0-9]+)\r?$', text, re.M) != [str(index)]):
             raise ValueError('incomplete AP register report')
         job = regs['RDI'] - _TAG
-        if not (_LOOP <= regs['RIP'] < _LOOP + 0x46 and 0 <= job < _JOBS):
+        if not (_LOOP <= regs['RIP'] < _LOOP + _LOOP_BYTES and 0 <= job < _JOBS):
             continue
         if not (regs['RSI'] == job + 1 and regs['CPL'] == 3 and regs['HLT'] == 0 and
                 regs['RFL'] & 0x200 and 0x400000 <= regs['RSP'] < 1 << 47 and

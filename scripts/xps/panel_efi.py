@@ -10,8 +10,8 @@ else:
 
 
 HERE = Path(__file__).resolve().with_name('panel')
-_PROFILE = '2c689e5367b6ddd1a26af083a7e88f3380185b24de8c203987923d4fe8cfe239'
-_APPROVAL = '92f7ce7880b244b47137144baf273218562ad83543248aa11f37959be395f456'
+_PROFILE = 'e12bf6e912079a5ff4be9ab4983701ee84a98fea91744622d77885fb209b1324'
+_APPROVAL = 'b211220ed31bc684c82331477f6f35387b529fc60b31aa398a0b798e9ea42f1c'
 _ORIGINAL = b'3e62c0a7ed1c99af05e54f4425820bdfb83f2e60667ea4371dbaaa6415c3d3eb'
 _FIXTURE = b'3695dbf47d3b87ffd4e1285f10e5bf0481fd01478152989ae5eae5e92f3f0336'
 _MODULES = ('WallAttach', 'WallMode')
@@ -31,11 +31,11 @@ def _copy():
     k.DEPS += _PLANS
     # Appending the two providers crosses a page boundary. The checked
     # RIP-relative packageAddress displacement differs from production.
-    k.RX_SIZE, k.RX_FILE = 127544, 0x1f400
-    k.DATA_RVA, k.DATA_FILE = 0x21000, 0x1f800
-    k.ADAPTER = 'dc092c816bffc2dbe373e7ba3b8aa34b2c13e7e31467ab9a2cf5840ac1d61caf'
-    k.LINKED = 8322
-    k.WORK['EfiProfile'] = 'a332c2b0a82420c055b7a4479e0699964fdc120ae4a9b1b5cf187d0d3d8825b1'
+    k.RX_SIZE, k.RX_FILE = 129070, 0x1fa00
+    k.DATA_RVA, k.DATA_FILE = 0x21000, 0x1fe00
+    k.ADAPTER = 'b09e0d990e2bf5af1ff124ce6d77f8440bea90b17df003a5262d67280c146eab'
+    k.LINKED = 8417
+    k.WORK['EfiProfile'] = 'e1b215c9ab794f30441b5538a1fcd47fb82e0ec8dcbfe1dbd50b330422f20ea6'
     return k
 
 

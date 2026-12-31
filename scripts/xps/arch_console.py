@@ -78,14 +78,26 @@ def system(root, work):
     return linux_control.embedded(files)
 
 
-def bundle(console, archive):
+def bundle(console, archive, work):
     """Disjoint from the fixed-length guest transport. Bind both objects as staged."""
     efi.require(type(console) is bytes and len(console) == efi.LOW_BYTES, 'bad supervisor size')
     efi.require(type(archive) is bytes and 110 <= len(archive) <= linux_control.EMBEDDED_LIMIT and
                 archive.startswith(b'070701'), 'expected one plain system tree')
-    prefix = struct.pack('<QQ', len(archive), 16 + len(console) + 72 + len(archive))
-    return (prefix + console + sha256(archive).digest() + bytes(8) +
-            sha256(console).digest() + archive)
+    # The PE can coexist with a full firmware file buffer. Compress the
+    # immutable archive before allocating the supervisor's 1 GiB arena.
+    # zFrame's existing 64 MiB bound stays in force for each input/output.
+    frames = [struct.pack('<8sQ', b'FRMZCP01', len(archive)), sha256(archive).digest()]
+    for offset in range(0, len(archive), 32 << 20):
+        plain = archive[offset:offset + (32 << 20)]
+        frame = guest_build.run(work, 'zstd', '--single-thread', '--check', '-q', '-c', data=plain)
+        efi.require(frame.startswith(b'\x28\xb5\x2f\xfd') and 9 <= len(frame) <= 64 << 20,
+                    'bad embedded Zstd frame')
+        frames.extend((struct.pack('<I', len(frame)), frame))
+    wire = b''.join(frames)
+    efi.require(110 <= len(wire) <= linux_control.EMBEDDED_LIMIT, 'bad packed length')
+    prefix = struct.pack('<QQ', len(wire), 16 + len(console) + 72 + len(wire))
+    return (prefix + console + sha256(wire).digest() + bytes(8) +
+            sha256(console).digest() + wire)
 
 
 def application(pkg, work):
@@ -98,7 +110,7 @@ def application(pkg, work):
     original = efi.supervisor(pkg)
     text, asm = efi.loader(root, link)
     console = console_io.native(root, proof, link, original, text)
-    payload = bundle(console, system(root, work))
+    payload = bundle(console, system(root, work), work)
     pe = efi._coff(image, asm, payload)
     efi.check_pe(pe, text, payload)
     efi.require(efi._inputs(root) == inputs and efi.supervisor(pkg) == original,
@@ -106,16 +118,24 @@ def application(pkg, work):
     return pe
 
 
-def qemu(*, accelerated=False, keyboard=True, iommu=False, cores=16):
+def qemu(*, accelerated=False, keyboard=True, iommu=False, cores=16, xps=False):
     # Match the laptop by default. The acceptance suite also boots one
     # and two CPUs, an irregular topology and an over-capacity refusal.
     if type(cores) is not int or cores not in (1, 2, 6, 16, 17):
         raise ValueError('unsupported CPU topology')
     topology = '6,sockets=2,cores=3,threads=1' if cores == 6 else str(cores)
-    if any(type(x) is not bool for x in (accelerated, keyboard, iommu)):
+    if any(type(x) is not bool for x in (accelerated, keyboard, iommu, xps)):
         raise ValueError('unsupported machine')
+    if xps and (cores != 16 or not accelerated):
+        raise ValueError('the XPS layout needs 16 KVM processors')
+    board = 'q35' if keyboard else 'q35,i8042=off'
+    if xps:
+        # Only 16 populated slots, not 71 CPUs. Keep memory above the
+        # reference low-RAM ceiling out of reach of AllocateMaxAddress.
+        topology = '1,maxcpus=71,sockets=1,cores=71,threads=1'
+        board += f',max-ram-below-4g={ap_threads.XPS_LOW_MIB}M'
     argv = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
-            '-machine', 'q35' if keyboard else 'q35,i8042=off',
+            '-machine', board,
             '-accel', 'kvm' if accelerated else 'tcg,thread=single',
             '-cpu', 'host' if accelerated else 'max,tcg-cpuid=off',
             '-m', '2560', '-smp', topology, '-bios', firmware_boot.OVMF,
@@ -123,6 +143,9 @@ def qemu(*, accelerated=False, keyboard=True, iommu=False, cores=16):
             '-qmp', 'stdio', '-serial', 'file:boot.txt', '-debugcon', 'file:debug.bin',
             '-drive', 'file=probe.fat,format=raw,if=none,id=probe,readonly=on',
             '-device', 'virtio-blk-pci,drive=probe,bootindex=1']
+    if xps:
+        for aid in ap_threads.XPS_IDS[1:]:
+            argv.extend(['-device', f'host-x86_64-cpu,apic-id={aid}'])
     if not keyboard:
         argv.extend(['-device', 'qemu-xhci,id=usb', '-device', 'usb-kbd,bus=usb.0'])
     if iommu:
@@ -182,7 +205,7 @@ def interactive(work, image, show):
     # in-memory PE is reused. A restart never accepts a path or a cached ELF.
     while True:
         with tempfile.TemporaryDirectory(dir=work) as directory:
-            with guest(Path(directory) / 'live', image, accelerated=True, paused=True) as monitor:
+            with guest(Path(directory) / 'live', image, accelerated=True, xps=True, paused=True) as monitor:
                 if not show(monitor):
                     return
 

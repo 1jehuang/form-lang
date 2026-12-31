@@ -13,6 +13,22 @@ else:
 
 
 class LoaderGate(unittest.TestCase):
+    def test_xps_layout(self):
+        ids = dict(enumerate([0, 8, 16, 24, 32, 34, 36, 38, 40, 42, 44, 46, 64, 66, 68, 70]))
+        row = (7, 1 << 20, 1632*256+51, 0)
+        layout = h.guest_layout(ids, [row])
+        self.assertTrue(layout['low_span_matches_fixture'])
+        self.assertFalse(layout['efi_allocations_observed'])
+        self.assertEqual(layout['linux_low_span_mib'], 1632)
+        short = h.guest_layout(ids, [(7, 0, 1632*256-1, 0)])
+        self.assertFalse(short['low_span_matches_fixture'])
+        self.assertEqual(short['linux_low_span_mib'], 1630)
+        for rows in ([row, row], [], [(0, 1 << 20, 8192, 0)], [(7, 0, 256, 0)]):
+            with self.assertRaises(ValueError):
+                h.guest_layout(ids, rows)
+        with self.assertRaises(ValueError):
+            h.guest_layout({**ids, 15: 6}, [row])
+
     def test_entry_selectors(self):
         # A zero-subleaf vendor query would report the opposite answer.
         for top in (0x80000001, 0x80000007, 0x80000008, 0x80000021):

@@ -4,7 +4,7 @@ system implements EfiProfile
 # EfiEntry supplies exactly 0 or 1. efiLoad has already checked 0 < n <=
 # 512 MiB minus one page, keeping the digest bit length below 2^32.
 # The fixed header still requires both the complete TCG identity and
-# the original 64 MiB disk bound. Only plain embedded systems can grow.
+# the original 64 MiB disk bound. Only packed embedded systems can grow.
 proc efiCarrier tcg n extent
 local size
 if extent != 0x300058 goto inside
@@ -88,11 +88,70 @@ bad:
 return 0
 end
 
-# Embedded plain newc only. Validate BOTH staged ranges before asking for
-# confirmation or leaving EFI. The 32-byte digest following a zero expanded
-# length binds the exact console supervisor on this transport only.
+# No call to efiQuiet: it disables interrupts for the post-exit path.
+# Each independent frame needs exactly the existing 1 MiB scratch, not
+# live entropy state from its predecessor. Never touch the output here.
+proc efiFresh p
+local left
+left = 0x100000
+# cut zero p left
+zero:
+store64 p 0
+p = p + 8
+left = left - 8
+if left != 0 goto zero
+return 0
+end
+
+# Only after efiInside and rootMatch on the entire immutable wire image.
+# FRMZCP01: magic, expanded length, SHA-256 of plain newc, then a sequence
+# of u32 lengths and complete Zstd frames. One per 32 MiB of output,
+# except the final partial frame. No dictionary, cross-frame history,
+# ignored trailer or user-chosen output offset. All spans disjoint and
+# backed by the image or private 1 GiB allocation, below 4 GiB.
+proc efiInflate ctx src n dst
+local v want left remain p size take
+if n < 48 goto bad
+v = load64 src
+if v != 0x313050435a4d5246 goto bad
+want = load64 src 8
+if want < 110 goto bad
+if want > 0x1ffff000 goto bad
+remain = want
+p = src + 48
+left = n - 48
+# cut frame ctx p left dst remain want
+frame:
+if remain == 0 goto finish
+if left < 4 goto bad
+size = load32 p
+p = p + 4
+left = left - 4
+if size > left goto bad
+take = remain
+if remain < 0x2000000 goto decode
+take = 0x2000000
+# cut decode ctx p left dst remain want size take
+decode:
+call efiFresh ctx
+v = call zFrame ctx p size dst take
+if v != 1 goto bad
+p = p + size
+left = left - size
+dst = dst + take
+remain = remain - take
+goto frame
+finish:
+if left != 0 goto bad
+return want
+bad:
+return 0
+end
+
+# Check the supervisor, wire envelope and expanded archive independently.
+# The module limit is temporary until the last digest and magic succeed.
 proc efiDesk sys boot base bundle n
-local v ctx digest src dst
+local v ctx digest src dst want limit
 v = call efiInside base bundle n
 if v != 1 goto bad
 v = call efiSilent 0x1005b0
@@ -103,14 +162,20 @@ v = call rootMatch ctx 0x100000 0x300000 digest
 if v != 1 goto bad
 src = bundle + 0x300058
 dst = base + 0x111000
-call efiCopy dst src n
 digest = base + 128
-v = call rootMatch ctx dst n digest
+v = call rootMatch ctx src n digest
+if v != 1 goto bad
+want = call efiInflate ctx src n dst
+if want == 0 goto bad
+digest = src + 16
+v = call rootMatch ctx dst want digest
 if v != 1 goto bad
 v = load32 dst
 if v != 0x37303730 goto bad
 v = load16 dst 4
 if v != 0x3130 goto bad
+limit = dst + want
+store32 base limit 68
 # No attached volume, PCI configuration selector or mapped registers.
 store64 base 0 208
 store64 base 0 216

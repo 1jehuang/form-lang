@@ -36,9 +36,11 @@ class Monitor:
         rx[idle:idle+9] = bytes.fromhex('fb f4 fa 48 83 3f 01 75 f7')
         rx[-3:] = b'\xf4\xeb\xfd'
         self.pin = smp.efi.digest(rx)
-        self.image = bytearray(smp.efi.DATA_FILE+16)
+        payload = smp.efi.DATA_FILE + 8
+        self.image = bytearray(payload + 0x300058 + 512)
         self.image[1024:1024+len(rx)] = rx
-        struct.pack_into('<Q', self.image, smp.efi.DATA_FILE+8, 0x1eefff)
+        struct.pack_into('<QQ', self.image, payload, 512, 0x300058 + 512)
+        struct.pack_into('<8sQ', self.image, payload + 0x300058, b'FRMZCP01', 0x1eefff)
         self.low = bytearray(0x90000)
         self.low[-4096:-4096+len(rx)-0x378] = rx[0x378:]
         for off, value in ((0x28, 0x2e), (0x6a, 0x70), (0x12a, 0x108)):
@@ -157,7 +159,8 @@ class NativeAPs(unittest.TestCase):
                 self.assertLessEqual(m.stops, 16)
 
     def test_launch_mutations(self):
-        for part, offsets in [('image', [1024, smp.efi.DATA_FILE+8]),
+        for part, offsets in [('image', [1024, smp.efi.DATA_FILE+8, smp.efi.DATA_FILE+16,
+                                       smp.efi.DATA_FILE+0x300060, smp.efi.DATA_FILE+0x300068]),
                               ('low', [n-4096 for n in (0, 0x28, 0x6a, 0x12a, 0x130, 0x134, 0x138, 0x96f)]),
                               ('record', [0, 4, 4096, 4104, 4112, 4120, 4128, 4136, 4144, 4159, 4160,
                                           8192, 8256, 8264, 8272, 8319]),

@@ -71,8 +71,8 @@ class Monitor:
         require(p.stat().st_size <= 65536, 'excessive serial log')
         return p.read_bytes()
 
-    def wait(self, value):
-        end = min(self.limit, time.monotonic() + 16)
+    def wait(self, value, *, timeout=16):
+        end = min(self.limit, time.monotonic() + timeout)
         while value not in self.tape():
             if time.monotonic() >= end:
                 raise ValueError(f'missing boot message: {value!r}')

@@ -5,8 +5,9 @@ import struct
 import time
 
 if __package__:
-    from . import efi_kernel as efi
+    from . import ap_threads, efi_kernel as efi
 else:
+    import ap_threads
     import efi_kernel as efi
 
 require = efi.require
@@ -57,15 +58,23 @@ def _landing(low, image):
     return vector, base, text, edge, _HIGH + original.index(idle) + 2
 
 
-def _launch(m, image, count):
+def _launch(m, image, count, xps):
     require(type(count) is int and 1 <= count <= 16, 'invalid processor count')
     vector, base, text, edge, idle = _landing(_memory(m, 0x10000, 0x90000), image)
     record = _memory(m, base + 0x40000, 0x2400)
     roster = struct.unpack_from(f'<{count}I', record)
     expected = (0, 1, 2, 4, 5, 6) if count == 6 else tuple(range(count))
+    if xps:
+        expected = ap_threads.XPS_IDS
+        require(max(base + (1 << 30), edge) <= ap_threads.XPS_LOW_MIB << 20,
+                'XPS fixture escaped low memory')
     require(roster[0] == 0 and tuple(sorted(roster)) == expected, 'wrong AP identities')
-    length, = struct.unpack_from('<Q', image, efi.DATA_FILE+8)
-    require(110 <= length <= 0x1ffff000, 'invalid embedded archive length')
+    package = efi.DATA_FILE + 8
+    wire, extent = struct.unpack_from('<QQ', image, package)
+    require(110 <= wire <= 0x1ffff000 and extent == wire + 0x300058 and
+            package + extent <= len(image), 'invalid packed extent')
+    tag, length = struct.unpack_from('<8sQ', image, package + 0x300058)
+    require(tag == b'FRMZCP01' and 110 <= length <= 0x1ffff000, 'invalid expanded archive length')
     end = base + 0x111000 + length
     start = (end - base + 0xfffff) >> 20  # EfiSweep rounds relative to the arena
     header = struct.unpack_from('<9Q', record, 4096)
@@ -104,10 +113,10 @@ def _peers(m, boot):
     roster = boot['apic']
     count = len(roster)
     cpus = m.cmd('query-cpus-fast')
-    require(len(cpus) == count == len({row['thread-id'] for row in cpus}) and
-            {row['cpu-index'] for row in cpus} == set(range(count)), 'incomplete processor set')
+    require(len(cpus) == count == len({row['thread-id'] for row in cpus}), 'incomplete processor set')
     indices = {m.cmd('qom-get', path=c['qom-path'], property='apic-id'): c['cpu-index'] for c in cpus}
     require(set(indices) == set(roster) and indices[0] == 0, 'unexpected APIC topology')
+    ap_threads.check_indices(indices)
     # Twin.twinStart assigns lanes in MADT order, not QEMU or APIC order.
     pages = _memory(m, 0x2f9000, 8192*(count-1)) if count > 1 else b''
     counters = {}
@@ -133,7 +142,7 @@ def _peers(m, boot):
     return counters
 
 
-def _capture(m, *, image=None, count=None, boot=None):
+def _capture(m, *, image=None, count=None, boot=None, xps=False):
     # apEndAck increments +56 only after the vector-32 EOI. Require a fresh
     # interrupt on every AP, including at startup without an ap-threads run.
     before = boot['counters'] if boot is not None else None
@@ -144,7 +153,7 @@ def _capture(m, *, image=None, count=None, boot=None):
         try:
             require(m.cmd('query-status').get('running') is False, 'guest did not stop')
             if boot is None:
-                boot = _launch(m, image, count)
+                boot = _launch(m, image, count, xps)
             now = _peers(m, boot)
             if now is None:
                 continue
@@ -157,9 +166,9 @@ def _capture(m, *, image=None, count=None, boot=None):
     raise ValueError('missing joined AP idle snapshot or timer progress')
 
 
-def observe(m, image, count):
+def observe(m, image, count, *, xps=False):
     """Check the launch and each live AP monitor at the ready shell."""
-    return _capture(m, image=image, count=count)
+    return _capture(m, image=image, count=count, xps=xps)
 
 
 def activity(m, boot):

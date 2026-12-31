@@ -55,9 +55,26 @@ class GuestThreads(unittest.TestCase):
             self.assertEqual(ap.command(ids), 'ap-threads ' + mask)
             self.assertEqual(ap.expected(ids),
                              f'ap-threads ok apic={mask} sum=00000004ec0000d2 tls fp trap tick pages')
-        for ids in ([], [1], [False], [0, 0], [0, -1], [0, '1'], [0, 16]):
+        for ids in ([], [1], [False], [0, 0], [0, -1], [0, '1'], [0, 128], range(17)):
             with self.assertRaises(ValueError):
                 ap.command(ids)
+
+    def test_xps_mask(self):
+        expected = '00000000000000550000555501010101'
+        self.assertEqual(ap.command(ap.XPS_IDS), 'ap-threads ' + expected)
+        self.assertEqual(ap.expected(ap.XPS_IDS).splitlines(),
+                         ['ap-threads ok apic=' + expected + ' sum=00000004ec0000d2',
+                          'tls fp trap tick pages'])
+        self.assertEqual(ap.mismatch(ap.XPS_IDS),
+                         ('ap-threads ' + expected[:-1] + '3; echo status=$?',
+                          'ap-threads FAIL apic=' + expected))
+        self.assertNotEqual(ap.command((0, 64)), ap.command((0,)))
+        self.assertEqual(ap.command((0, 127)), 'ap-threads 8' + '0'*30 + '1')
+        slots = {i: i for i in ap.XPS_IDS}
+        ap.check_indices(slots)
+        for wrong in (dict(zip(ap.XPS_IDS, range(16))), {**slots, 64: 0}, {**slots, 66: 70, 70: 66}):
+            with self.assertRaises(ValueError):
+                ap.check_indices(wrong)
 
     def test_wrong_mask(self):
         for ids, wrong, actual in [([0], '0003', '0001'), ([0, 1], '0001', '0003'),
@@ -98,7 +115,7 @@ class GuestThreads(unittest.TestCase):
 
     def test_absence_is_not_concurrency(self):
         for live in [[{0: _regs(0)}, {1: _regs(1)}], [{0: _regs(0), 1: _regs(1, RDI=0)}],
-                     [{0: _regs(0), 1: _regs(1, RIP=0x500046)}]]:
+                     [{0: _regs(0), 1: _regs(1, RIP=0x500059)}]]:
             m = Monitor([0, 1], *live)
             with patch.object(ap.time, 'sleep'), self.assertRaisesRegex(ValueError, 'missing simultaneous'):
                 ap.observe(m, m.ids)

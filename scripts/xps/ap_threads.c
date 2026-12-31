@@ -5,6 +5,7 @@
 #include <asm/unistd.h>
 
 typedef unsigned long u64;
+typedef unsigned __int128 mask_t;
 typedef unsigned int u32;
 enum { JOBS = 20, BLOCKS = 3072, STEPS = 32768, STACK = 16384 };
 #define TAG 0x4150544800000000UL
@@ -13,7 +14,8 @@ enum { JOBS = 20, BLOCKS = 3072, STEPS = 32768, STACK = 16384 };
 
 struct job {
     u64 fs, gs;
-    u32 tid, delivered, mask;
+    u32 tid, delivered;
+    u64 low, high;
 } __attribute__((aligned(64)));
 static struct job jobs[JOBS];
 static unsigned char stacks[JOBS - 1][STACK] __attribute__((aligned(16)));
@@ -40,15 +42,20 @@ asm(".text\n"
  * doubles live across timer slices, gettid, #UD, #PF and both sigreturns.
  * The non-FP parts are compiled with -mgeneral-regs-only. RDI and RSI retain
  * the tag and job number independently of the current APIC ID. */
-extern u32 compute(u64 tag, u64 number, u32 blocks, u32 steps);
+/* The 16 XPS CPUs have IDs as high as 70. A register BTS alone would
+ * silently alias IDs 0 and 64. Return a SysV RDX:RAX pair, zero on any
+ * ID outside this fixture's 128-bit mask. No memory writes in the loop. */
+extern mask_t compute(u64 tag, u64 number, u32 blocks, u32 steps);
 asm(".pushsection .aploop,\"ax\",@progbits\n"
-    "compute: push %rbx; mov %edx,%r9d; mov %ecx,%r10d; xor %r8d,%r8d\n"
+    "compute: push %rbx; mov %edx,%r9d; mov %ecx,%r10d; xor %r8d,%r8d; xor %r11d,%r11d\n"
     " cvtsi2sdq %rsi,%xmm14; movapd %xmm14,%xmm15\n"
     "1: mov $1,%eax; xor %ecx,%ecx; cpuid; shr $24,%ebx\n"
-    " cmp $16,%ebx; jae 3f; bts %ebx,%r8d; mov %r10d,%ecx\n"
+    " cmp $64,%ebx; jb 4f; cmp $128,%ebx; jae 3f; bts %rbx,%r11; jmp 5f\n"
+    "4: bts %rbx,%r8\n"
+    "5: mov %r10d,%ecx\n"
     "2: addsd %xmm14,%xmm15; dec %ecx; jnz 2b; dec %r9d; jnz 1b\n"
-    " mov %r8d,%eax; pop %rbx; ret\n"
-    "3: mov $65536,%eax; pop %rbx; ret\n"
+    " mov %r8,%rax; mov %r11,%rdx; pop %rbx; ret\n"
+    "3: xor %eax,%eax; xor %edx,%edx; pop %rbx; ret\n"
     ".popsection\n");
 
 static long sys(long nr, u64 a, u64 b, u64 c, u64 d) {
@@ -171,9 +178,11 @@ static void exceptions(void) {
  * Do not credit these CPUID samples toward the final long-run mask. */
 static void bursts(u64 i) {
     for (u32 turn = 0; turn < 48; ++turn) {
-        u32 blocks = 32 + (turn + i) % 9;
-        u32 mask = compute(TAG + i, i + 1, blocks, STEPS);
-        CHECK(mask && mask <= 0xffff, "burst apic");
+        /* Stretch the tagged window across multiple timer slices so an
+         * observer under load can catch a real BSP+AP pair on sparse IDs. */
+        u32 blocks = 96 + (turn + i) % 9;
+        mask_t mask = compute(TAG + i, i + 1, blocks, STEPS);
+        CHECK(mask, "burst apic");
         CHECK(!sys(__NR_sched_yield, 0, 0, 0, 0), "burst yield");
         u64 sum;
         asm volatile("movq %%xmm15,%0" : "=r"(sum));
@@ -186,8 +195,8 @@ static void work(struct job *j) {
     CHECK(!sys(__NR_arch_prctl, 0x1001, (u64)&j->gs, 0, 0) && tls() == i, "gs");
     touch(i);
     bursts(i);
-    u32 mask = compute(TAG + i, i + 1, BLOCKS, STEPS);
-    CHECK(mask && mask <= 0xffff, "apic id");
+    mask_t mask = compute(TAG + i, i + 1, BLOCKS, STEPS);
+    CHECK(mask, "apic id");
     CHECK(sys(__NR_gettid, 0, 0, 0, 0) == LOAD(j->tid) && tls() == i, "tid");
     illegal();
     page(HOLE + 4096 * i);
@@ -198,7 +207,8 @@ static void work(struct job *j) {
     u64 value;
     asm volatile("cvttsd2siq %%xmm15,%0" : "=r"(value));
     __atomic_fetch_add(&total, value, __ATOMIC_RELAXED);
-    __atomic_store_n(&j->mask, mask, __ATOMIC_RELEASE);
+    __atomic_store_n(&j->low, (u64)mask, __ATOMIC_RELEASE);
+    __atomic_store_n(&j->high, (u64)(mask >> 64), __ATOMIC_RELEASE);
 }
 
 void child(struct job *j) {
@@ -208,28 +218,33 @@ void child(struct job *j) {
 }
 
 static const char digits[] = "0123456789abcdef";
-static u32 requested(const char *text) {
-    u32 mask = 0;
-    for (int i = 0; i < 4; ++i) {
+static mask_t requested(const char *text) {
+    mask_t mask = 0;
+    int i = 0;
+    for (; i < 32 && text[i]; ++i) {
         int n = 0;
         while (n < 16 && digits[n] != text[i]) ++n;
         CHECK(n < 16, "mask");
         mask = (mask << 4) | n;
     }
-    CHECK(!text[4] && (mask & 1), "mask");
+    CHECK(!text[i] && i == (mask > 0xffff ? 32 : 4) && (mask & 1), "mask");
     return mask;
 }
 
-static void hex(char *dst, u64 value, int n) {
+static void hex(char *dst, mask_t value, int n) {
     while (n) {
         dst[--n] = digits[value & 15];
         value >>= 4;
     }
 }
 
+static mask_t observed(struct job *j) {
+    return (mask_t)LOAD(j->high) << 64 | LOAD(j->low);
+}
+
 void run(u64 *entry) {
     CHECK(entry[0] == 2, "usage ap-threads mask");
-    u32 wanted = requested((const char *)entry[2]);
+    mask_t wanted = requested((const char *)entry[2]);
     exceptions();
     reserve();
     for (u64 i = 0; i < JOBS; ++i) {
@@ -247,12 +262,12 @@ void run(u64 *entry) {
     work(jobs);
     CHECK(sys(__NR_times, (u64)after, 0, 0, 0) >= 0 && after[0] > before[0], "tick");
     int left = 512;
-    u32 seen = LOAD(jobs[0].mask);
+    mask_t seen = observed(jobs);
     for (int i = 1; i < JOBS; ++i) {
         while (LOAD(jobs[i].tid)) {
             CHECK(left-- > 0 && !sys(__NR_sched_yield, 0, 0, 0, 0), "join");
         }
-        u32 mask = LOAD(jobs[i].mask);
+        mask_t mask = observed(&jobs[i]);
         CHECK(mask, "worker");
         seen |= mask;
     }
@@ -263,13 +278,22 @@ void run(u64 *entry) {
     }
     u64 sum = LOAD(total);
     CHECK(sum == answer(0) * JOBS * (JOBS + 1) / 2, "sum");
-    char line[] = "ap-threads ok apic=0000 sum=0000000000000000 tls fp trap tick pages\n";
-    if (seen != wanted) {
-        char failure[] = "ap-threads FAIL apic=0000\n";
-        hex(failure + sizeof("ap-threads FAIL apic=") - 1, seen, 4);
-        finish(failure, 1);
+    /* Keep each report line shorter than the 80-column console. */
+    char line[112];
+    char *p = line;
+    const char *s = seen == wanted ? "ap-threads ok apic=" : "ap-threads FAIL apic=";
+    while (*s) *p++ = *s++;
+    int width = seen > 0xffff ? 32 : 4;
+    hex(p, seen, width);
+    p += width;
+    if (seen == wanted) {
+        for (s = " sum="; *s;) *p++ = *s++;
+        hex(p, sum, 16);
+        p += 16;
+        *p++ = width == 32 ? '\n' : ' ';
+        for (s = "tls fp trap tick pages"; *s;) *p++ = *s++;
     }
-    hex(line + sizeof("ap-threads ok apic=") - 1, seen, 4);
-    hex(line + sizeof("ap-threads ok apic=0000 sum=") - 1, sum, 16);
-    finish(line, 0);
+    *p++ = '\n';
+    *p = 0;
+    finish(line, seen != wanted);
 }

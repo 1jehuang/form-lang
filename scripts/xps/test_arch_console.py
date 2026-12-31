@@ -106,7 +106,7 @@ def _threads(m, cpus):
     line = ap.command(ids) + ' && echo done'
     wayland._line(m, line)
     samples = ap.observe(m, ids, shadows=cpus['shadows'])
-    lines = (*_START, _LINE + line, ap.expected(ids), 'done')
+    lines = (*_START, _LINE + line, *ap.expected(ids).splitlines(), 'done')
     screen = _screen(m, *lines, _LINE)
     activity = smp_boot.activity(m, cpus)
     # Exercise the same executable again. Only a complete run with the
@@ -117,9 +117,9 @@ def _threads(m, cpus):
     return dict(screen=screen, samples=samples, activity=activity, refused_mask=denied)
 
 
-def _session(work, image, callback=None, *, iommu, cores=16):
-    with console.guest(work, image, accelerated=True, iommu=iommu, cores=cores) as m:
-        m.wait(console.WARNING)
+def _session(work, image, callback=None, *, iommu, cores=16, xps=False):
+    with console.guest(work, image, accelerated=True, iommu=iommu, cores=cores, xps=xps) as m:
+        m.wait(console.WARNING, timeout=60)
         before = console.native_boot.block_stats(m, ('probe',), 'none')
         _key(m, 'r')
         _key(m, 'ret')
@@ -127,7 +127,7 @@ def _session(work, image, callback=None, *, iommu, cores=16):
         tape = m.tape()
         require(tape.count(console.WARNING) == 1 and b'failed to start' not in tape,
                 'unexpected firmware retry')
-        cpus = smp_boot.observe(m, image, cores)
+        cpus = smp_boot.observe(m, image, cores, xps=xps)
         m.limit = time.monotonic() + 150
         report = _threads(m, cpus) if callback is None else callback(m)
         report['startup'] = cpus
@@ -141,13 +141,28 @@ _FAILURE = re.compile(rb'BdsDxe: failed to start (Boot[0-9a-fA-F]{4} "UEFI Non-B
                       rb'from [^\r\n]+): (Aborted|Unsupported)\r\n')
 
 
-def _refusal(work, image, keys=(), *, keyboard=True, unsupported=False, cores=1):
-    with console.guest(work, image, accelerated=True, keyboard=keyboard, cores=cores) as m:
-        if keys:
-            m.wait(console.WARNING)
+def _refusal(work, image, keys=(), *, keyboard=True, unsupported=False, cores=1,
+             xps=False, trial=None):
+    with console.guest(work, image, accelerated=True, keyboard=keyboard, cores=cores, xps=xps) as m:
+        if trial is not None:
+            m.wait(b'T: test and return.', timeout=60)
+            before = console.native_boot.block_stats(m, ('probe',), 'none')
+            if trial:
+                _key(m, 't')
+            else:
+                _key(m, 'shift', 't')
+            label = b'Form check: ' + (b'PASS' if trial else b'FAIL') + b'. Key to return.'
+            m.wait(label)
+            require(m.tape().count(b'Form check: ') == 1 and
+                    console.native_boot.block_stats(m, ('probe',), 'none') == before,
+                    'unexpected preflight or block access')
+            # A dismissal key, even Enter or R, can never leave boot services.
+            _key(m, *keys)
+        elif keys:
+            m.wait(console.WARNING, timeout=60)
             for code in keys:
                 _key(m, code)
-        end = time.monotonic() + 18
+        end = min(m.limit, time.monotonic() + (18 if keys else 60))
         while time.monotonic() < end:
             tape = m.tape()
             match = _FAILURE.search(tape)
@@ -156,6 +171,9 @@ def _refusal(work, image, keys=(), *, keyboard=True, unsupported=False, cores=1)
             time.sleep(.04)
         else:
             raise ValueError('missing firmware rejection: ' + work.name)
+        if trial is not None:
+            prompt = tape.index(console.WARNING)
+            require(b'\x1b[2J' not in tape[prompt:match.start()], 'preflight cleared the screen')
         # Firmware can start another fallback attempt. Require the failure of
         # this very boot, not a timeout, hang, menu, or unrelated device.
         first = tape[:match.start()]
@@ -166,7 +184,7 @@ def _refusal(work, image, keys=(), *, keyboard=True, unsupported=False, cores=1)
                 'different refusal: ' + work.name)
 
 
-def _damaged(image, fault):
+def _damaged(image, fault, work):
     # Corrupt one *data* field in a privately linked PE. Nothing in the RX
     # section changes. The user cannot submit arbitrary image or media paths.
     p = console.efi.DATA_FILE + 8
@@ -190,8 +208,28 @@ def _damaged(image, fault):
         offset = {'silent': 0x5b2, 'count': 0xacc, 'door': 0x712a9}[fault]
         data[supervisor+offset] ^= 1
         data[receipt+40:archive] = sha256(data[supervisor:receipt]).digest()
-    elif fault == 'format':
-        data[archive] ^= 1
+    elif fault in ('format', 'decoded', 'limit', 'short', 'trailer', 'block'):
+        # Rehash the entire wire envelope. Each change must reach an
+        # independent length, format, per-frame or plain receipt check.
+        if fault == 'format':
+            data[archive] ^= 1
+        elif fault == 'decoded':
+            data[archive+16] ^= 1
+        elif fault == 'limit':
+            struct.pack_into('<Q', data, archive+8, 0x20000000)
+        elif fault == 'short':
+            struct.pack_into('<I', data, archive+48, n-51)
+        elif fault == 'trailer':
+            # Supply both valid receipts for a single full chunk. Only
+            # exact exhaustion of the input rules out the remaining frames.
+            first, = struct.unpack_from('<I', data, archive+48)
+            require(0 < first < n-52, 'need a trailing frame')
+            plain = console.guest_build.run(work, 'zstd', '-qdc', data=data[archive+52:archive+52+first])
+            require(len(plain) == 32 << 20 and plain.startswith(b'070701'), 'bad first chunk')
+            struct.pack_into('<Q', data, archive+8, len(plain))
+            data[archive+16:archive+48] = sha256(plain).digest()
+        else:
+            data[archive+52] ^= 1
         data[receipt:receipt+32] = sha256(data[archive:archive+n]).digest()
     else:
         raise ValueError('unknown image fault')
@@ -208,6 +246,7 @@ def exercise(work, image):
 
     topology = [case(_session, f'cores{n}', image, iommu=False, cores=n)
                 for n in (1, 2, 6, 16)]
+    topology.append(case(_session, 'xps', image, iommu=True, xps=True))
     # Over-capacity is a pre-exit refusal, never a silent single-core fallback.
     case(_refusal, 'too-many', image, ('r', 'ret'), unsupported=True, cores=17)
     shell = case(_session, 'shell', image, _shell, iommu=True)
@@ -218,27 +257,62 @@ def exercise(work, image):
     for name, keys in controls.items():
         usb = name == 'no-8042'
         case(_refusal, name, image, keys, keyboard=not usb, unsupported=usb)
-    faults = ('external', 'length', 'archive', 'supervisor', 'silent', 'count', 'door', 'format')
+    case(_refusal, 'test', image, ('ret',), cores=16, xps=True, trial=True)
+    case(_refusal, 'test-17', image, ('r',), cores=17, trial=False)
+    case(_refusal, 'test-no-8042', image, ('ret',), keyboard=False, trial=False)
+    faults = ('external', 'length', 'archive', 'supervisor', 'silent', 'count', 'door', 'format',
+              'decoded', 'limit', 'short', 'trailer', 'block')
     for name in faults:
-        case(_refusal, name, _damaged(image, name), unsupported=name in ('external', 'length'))
+        case(_refusal, name, _damaged(image, name, work), unsupported=name in ('external', 'length'))
     return dict(guest='KVM/OVMF, not physical hardware', image_sha256=sha256(image).hexdigest(),
                 shell=shell, wayland=desk, niri=niri, block_operations_after_consent=0,
+                preflight={'returned': ['test', 'test-17', 'test-no-8042'], 'pass': ['test']},
                 topology=topology, refused=[*controls, *faults, 'too-many'])
 
 
 class Console(unittest.TestCase):
+    def test_return_result(self):
+        good = b'Form check: PASS. Key to return.'
+        bad = b'Form check: FAIL. Key to return.'
+        for label, outcome in [(good, 'passed'), (bad, 'failed')]:
+            for end in (b'', b'\r\nBdsDxe: failed to start'):
+                self.assertEqual(arch_window.preflight(console.WARNING + label + end),
+                                 f'Preflight {outcome}.')
+        for partial in (b'', good[:-1], bad[:-1], good + bad, good * 2):
+            self.assertIsNone(arch_window.preflight(console.WARNING + partial))
+
     def test_bundle(self):
         kernel = bytes(console.efi.LOW_BYTES)
         archive = console.linux_control.newc({'/init': b'fixture'})
-        actual = console.bundle(kernel, archive)
-        self.assertEqual(actual, struct.pack('<QQ', len(archive), len(actual)) + kernel +
-                         sha256(archive).digest() + bytes(8) + sha256(kernel).digest() + archive)
-        for wrong in (b'', b'070701', b'x'*200, bytearray(archive)):
-            with self.assertRaises(ValueError):
-                console.bundle(kernel, wrong)
-        for wrong in (b'', kernel[:-1], kernel + b'x', bytearray(kernel)):
-            with self.assertRaises(ValueError):
-                console.bundle(wrong, archive)
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            work = Path(tmp)
+            actual = console.bundle(kernel, archive, work)
+            frame = console.linux_control.zstd(work, archive)
+            wire = (struct.pack('<8sQ', b'FRMZCP01', len(archive)) + sha256(archive).digest()
+                    + struct.pack('<I', len(frame)) + frame)
+            self.assertEqual(actual, struct.pack('<QQ', len(wire), 0x300058 + len(wire)) + kernel +
+                             sha256(wire).digest() + bytes(8) + sha256(kernel).digest() + wire)
+            for wrong in (b'', b'070701', b'x'*200, bytearray(archive)):
+                with self.assertRaises(ValueError):
+                    console.bundle(kernel, wrong, work)
+            for wrong in (b'', kernel[:-1], kernel + b'x', bytearray(kernel)):
+                with self.assertRaises(ValueError):
+                    console.bundle(wrong, archive, work)
+            with patch.object(console.guest_build, 'run', return_value=b'wrong'):
+                with self.assertRaisesRegex(ValueError, 'bad embedded Zstd frame'):
+                    console.bundle(kernel, archive, work)
+            # One byte beyond the frame cut. Independent CLI decoding of
+            # each exact extent must reproduce the input with no residue.
+            archive = b'070701' + bytes((32 << 20) - 5)
+            wire = console.bundle(kernel, archive, work)[0x300058:]
+            at = 48
+            for plain in (archive[:-1], archive[-1:]):
+                n, = struct.unpack_from('<I', wire, at)
+                at += 4
+                decoded = console.guest_build.run(work, 'zstd', '-qdc', data=wire[at:at+n])
+                self.assertEqual(decoded, plain)
+                at += n
+            self.assertEqual(at, len(wire))
 
     def test_separate_carrier_bounds(self):
         enc = console.linux_control
@@ -271,6 +345,16 @@ class Console(unittest.TestCase):
             with self.assertRaises(ValueError):
                 console.qemu(**{arg: 'yes'})
 
+    def test_xps_layout(self):
+        args = console.qemu(accelerated=True, xps=True)
+        self.assertEqual(args[args.index('-machine')+1], 'q35,max-ram-below-4g=1632M')
+        self.assertEqual(args[args.index('-smp')+1], '1,maxcpus=71,sockets=1,cores=71,threads=1')
+        self.assertEqual([int(a.split('=')[-1]) for a in args if a.startswith('host-x86_64-cpu,')],
+                         [8, 16, 24, 32, 34, 36, 38, 40, 42, 44, 46, 64, 66, 68, 70])
+        for options in [dict(xps=True), dict(xps=1, accelerated=True), dict(xps=True, accelerated=True, cores=6)]:
+            with self.assertRaises(ValueError):
+                console.qemu(**options)
+
     def test_focus(self):
         m = Mock()
         keys = arch_window.Keys(m)
@@ -287,9 +371,9 @@ class Console(unittest.TestCase):
         ended = []
 
         @contextmanager
-        def run(directory, pe, *, accelerated, paused):
+        def run(directory, pe, *, accelerated, xps, paused):
             self.assertIs(pe, image)
-            self.assertTrue(accelerated and paused)
+            self.assertTrue(accelerated and xps and paused)
             self.assertFalse(any(path.exists() for path in ended))
             directory.mkdir()
             (directory / 'probe.fat').write_bytes(pe)

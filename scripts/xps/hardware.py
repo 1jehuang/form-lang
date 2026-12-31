@@ -13,9 +13,11 @@ import subprocess as sp
 import tempfile
 
 if __package__:
-    from .native import HERE, INVALID, U64, host, rejected_at, require
+    from .ap_threads import XPS_IDS, XPS_LOW_MIB
+    from .native import HERE, INVALID, U64, host, host_rows, rejected_at, require
 else:
-    from native import HERE, INVALID, U64, host, rejected_at, require
+    from ap_threads import XPS_IDS, XPS_LOW_MIB
+    from native import HERE, INVALID, U64, host, host_rows, rejected_at, require
 
 ROOT = HERE.parents[1]
 KERNEL = HERE.parent / 'kernel'
@@ -266,7 +268,7 @@ def exercise(d, lib):
             require(os.sched_getaffinity(0) == {cpu} and top >= 31 and
                     struct.pack('<III', b, d0, c0) == b'GenuineIntel' and
                     ext_top >= 0x80000008, 'unsupported CPUID profile')
-            sig, _, ecx, edx = leaf(1)
+            sig, identity, ecx, edx = leaf(1)
             ext = leaf(7)[1]
             xcr = read_state()
             widths = leaf(0x80000008)[0]
@@ -275,6 +277,7 @@ def exercise(d, lib):
                     'unexpected processor identity or address width')
             require(leaf(31)[1] and leaf(31)[2] >> 8 & 255 == 1, 'no thread topology level')
             apics[cpu] = leaf(31)[3]
+            require(identity >> 24 == apics[cpu], 'CPUID.1 and CPUID.1F disagree on this APIC ID')
             observation = efi_inputs(leaf, ecx)
             _, vendor, maximum, extended = observation
             require(maximum == ext_top, 'unstable extended features limit')
@@ -367,15 +370,31 @@ def attest(d, cores, apics, caches):
     return len(controls)
 
 
+def guest_layout(apics, rows):
+    # The physical APIC IDs must not be compacted to Linux CPU indices.
+    # Report just the rounded span containing the fixed 1 MiB load, not
+    # other memory addresses. Linux's map is NOT EFI allocation evidence.
+    require(tuple(apics[i] for i in range(16)) == XPS_IDS, 'different reference APIC IDs')
+    spans = [(start, pages) for kind, start, pages, _ in rows if kind == 7 and
+             start <= 1 << 20 < start + pages * 4096]
+    require(len(spans) == 1, 'missing or ambiguous low System RAM interval')
+    start, pages = spans[0]
+    mib = (start + pages * 4096 - (1 << 20)) >> 20
+    return dict(apic_ids=list(XPS_IDS), linux_low_span_mib=mib,
+                q35_low_mib=XPS_LOW_MIB, low_span_matches_fixture=mib == XPS_LOW_MIB,
+                efi_allocations_observed=False)
+
+
 def cpu_check(d, lib):
     machine = host()
     cores, apics, caches, calls, efi = exercise(d, lib)
     refused = attest(d, cores, apics, caches)
+    layout = guest_layout(apics, host_rows())
     require(host() == machine, 'machine changed during observation')
     return dict(logical_cpus=len(cores), physical_bits=46, linear_bits=48,
                 cpuid_cache_rows=sum(map(len, caches.values())), l2_groups=7,
                 feature_keys=128, vpaddq_calls=calls, efi_entry=efi,
-                form_attested=True, altered_reports_rejected=refused)
+                form_attested=True, altered_reports_rejected=refused, guest_layout=layout)
 
 
 def translation_check(lib):

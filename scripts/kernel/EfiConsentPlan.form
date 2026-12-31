@@ -35,12 +35,46 @@ def Plan_efiWarning (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (p : V) : R :=
   let put := fun (o v : W64) => write64 p (lit o) (lit v);
-  let lf := put 0x80 0xa (ret (lit 0x0));
+  let lf := put 0x80 0x20003a0054000a (put 0x88 0x74007300650074 (put 0x90 0x64006e00610020 (put 0x98 0x74006500720020 (put 0xa0 0x2e006e00720075 (put 0xa8 0xa000d (ret (lit 0x0)))))));
   let cancel := put 0x68 0x63002000630073 (put 0x70 0x650063006e0061 (put 0x78 0xd002e0073006c lf));
   let exit := put 0x50 0x7600610065006c (put 0x58 0x46004500200065 (put 0x60 0x450020002e0049 cancel));
   let enter := put 0x38 0x450020006e0065 (put 0x40 0x7200650074006e (put 0x48 0x20006f00740020 exit));
   let warn := put 0x20 0x6100730020006f (put 0x28 0x20002e00650076 (put 0x30 0x68007400200052 enter));
   put 0x0 0x6d0072006f0046 (put 0x8 0x63007200410020 (put 0x10 0x41005200200068 (put 0x18 0x4e0020002e004d warn)))
+
+def Plan_efiTrial (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> (V -> R) -> R)
+    (sys boot base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let slot := plus base (lit 0x41000);
+  let work := plus base (lit 0x200);
+  let ready := fun (alloc free get : V) =>
+    let release := fun (addr v : V) => invoke free addr one z z z (fun (s : V) =>
+      eq s z (eq v one (ret one) bad) bad);
+    let test := fun (addr : V) => write32 work (lit 0x2c) (lit 0x2)
+      (scan get work (plus base (lit 0x1000)) sys (release addr));
+    write64 slot z (lit 0x9ffff) (invoke alloc one (lit 0x2) one slot z (fun (s : V) =>
+      eq s z (read64 slot z test) bad));
+  read64 boot (lit 0x28) (fun (a : V) => read64 boot (lit 0x30) (fun (f : V) =>
+    read64 boot (lit 0x38) (ready a f)))
+
+def Plan_efiResult (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (p result : V) : R :=
+  let put := fun (o v : W64) => write64 p (lit o) (lit v);
+  let tail := put 0x20 0x65004b0020002e (put 0x28 0x6f007400200079 (put 0x30 0x74006500720020 (put 0x38 0x2e006e00720075 (put 0x40 0xa000d (ret (lit 0x0))))));
+  let status := eq result (lit 0x1) (put 0x18 0x53005300410050 tail) (put 0x18 0x4c004900410046 tail);
+  put 0x0 0x6d0072006f0046 (put 0x8 0x65006800630020 (put 0x10 0x20003a006b0063 (status)))
 
 def Plan_efiConsent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -48,6 +82,7 @@ def Plan_efiConsent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (result : V -> V -> (V -> R) -> R) (trial : V -> V -> V -> (V -> R) -> R)
     (wait : V -> V -> V -> V -> (V -> R) -> R)
     (warn : V -> (V -> R) -> R) (sys boot base : V) : R :=
   let z := lit 0x0;
@@ -59,7 +94,11 @@ def Plan_efiConsent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let clean := read64 output (lit 0x30) (fun (clear : V) => eq clear z bad
       (invoke clear output z z z z (fun (v : V) => eq v z (ret (lit 0x1)) bad)));
     let confirm := read (fun (c : V) => eq c (lit 0xd) clean bad);
-    let choose := read (fun (c : V) => eq c (lit 0x52) confirm (eq c (lit 0x72) confirm bad));
+    let pause := read (fun (ignored : V) => bad);
+    let show := invoke display output text z z z (fun (s : V) => eq s z pause bad);
+    let probe := trial sys boot base (fun (v : V) => result text v (fun (ignored : V) => show));
+    let start := fun (c : V) => eq c (lit 0x52) confirm (eq c (lit 0x72) confirm bad);
+    let choose := read (fun (c : V) => eq c (lit 0x54) probe (eq c (lit 0x74) probe (start c)));
     let prompt := warn text (fun (ignored : V) => invoke display output text z z z
       (fun (s : V) => eq s z choose bad));
     invoke fetch input key z z z (fun (s : V) => eq s (lit 0x8000000000000006) prompt bad);
@@ -77,6 +116,7 @@ def EfiConfirmLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (result : V -> V -> (V -> R) -> R) (trial : V -> V -> V -> (V -> R) -> R)
     (wait : V -> V -> V -> V -> (V -> R) -> R)
     (warn : V -> (V -> R) -> R) (sys boot base : V)
     (P : R -> Prop),
@@ -89,7 +129,11 @@ def EfiConfirmLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     let accept := fun (clear : V) => invoke clear o z z z z (fun (s : V) => eq s z yes no);
     let reset := read64 o (lit 0x30) (fun (p : V) => eq p z no (accept p));
     let cr := wait i f t buf (fun (b : V) => eq b (lit 0xd) reset no);
-    let first := wait i f t buf (fun (a : V) => eq a (lit 0x52) cr (eq a (lit 0x72) cr no));
+    let stop := wait i f t buf (fun (dismiss : V) => no);
+    let report := fun (ignored : V) => invoke g o msg z z z (fun (w : V) => eq w z stop no);
+    let test := trial sys boot base (fun (r : V) => result msg r report);
+    let first := wait i f t buf (fun (a : V) => eq a (lit 0x54) test (eq a (lit 0x74) test
+      (eq a (lit 0x52) cr (eq a (lit 0x72) cr no))));
     invoke f i buf z z z (fun (q : V) => eq q (lit 0x8000000000000006)
       (warn msg (fun (ignored : V) => invoke g o msg z z z (fun (w : V) => eq w z first no))) no);
   let endp := fun (i o f g : V) => read64 boot (lit 0xf8) (fun (t : V) => eq t z no (grant i o f g t));
@@ -99,7 +143,7 @@ def EfiConfirmLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read64 sys (lit 0x40) (fun (o : V) => eq o z no (prompt i o))))) ->
   P (Plan_efiConsent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    invoke wait warn sys boot base)
+    invoke result trial wait warn sys boot base)
 
 theorem efiConfirmChecked : EfiConfirmLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -108,8 +152,50 @@ theorem efiConfirmChecked : EfiConfirmLaw :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (result : V -> V -> (V -> R) -> R) (trial : V -> V -> V -> (V -> R) -> R)
     (wait : V -> V -> V -> V -> (V -> R) -> R)
     (warn : V -> (V -> R) -> R) (sys boot base : V)
     (P : R -> Prop) (h : P (Plan_efiConsent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      invoke wait warn sys boot base)) => h
+      invoke result trial wait warn sys boot base)) => h
+
+# Project the exact allocation, private map key, scan and matched release.
+# In particular the page returned by AllocatePages, not a reloaded pointer
+# or a constant, is freed even if firmware or the board refuses the scan.
+def EfiTrialRelease : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> (V -> R) -> R)
+    (sys boot base : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let single := lit 0x1;
+  let reject := ret z;
+  let ptr := plus base (lit 0x41000);
+  let record := plus base (lit 0x200);
+  let attempt := fun (a f g : V) =>
+    let clean := fun (address ok : V) => invoke f address single z z z (fun (status : V) =>
+      eq status z (eq ok single (ret single) reject) reject);
+    let claim := read64 ptr z (fun (page : V) => write32 record (lit 0x2c) (lit 0x2)
+      (scan g record (plus base (lit 0x1000)) sys (clean page)));
+    write64 ptr z (lit 0x9ffff) (invoke a single (lit 0x2) single ptr z
+      (fun (status : V) => eq status z claim reject));
+  P (read64 boot (lit 0x28) (fun (a : V) => read64 boot (lit 0x30) (fun (f : V) =>
+    read64 boot (lit 0x38) (attempt a f)))) ->
+  P (Plan_efiTrial V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    invoke scan sys boot base)
+
+theorem efiTrialRelease : EfiTrialRelease := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> (V -> R) -> R)
+    (sys boot base : V) (P : R -> Prop)
+    (h : P (Plan_efiTrial V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    invoke scan sys boot base)) => h

@@ -94,12 +94,235 @@ def Plan_efiSilent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (same 0x28 0xb0fac39090fc0000 halt));
   same 0x0 0x909001b0909003b0 (same 0x8 0x9090f8899090c031 (same 0x10 0xf889c39090f889c3 send))
 
+def Plan_efiFresh (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> R) (p : V) : R := zero p (lit 0x100000)
+
+def Plan_efiFresh_zero (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (zero : V -> V -> R) (p left : V) : R :=
+  let z := lit 0x0;
+  let next := sat left (lit 0x8);
+  write64 p z z (eq next z (ret z) (zero (plus p (lit 0x8)) next))
+
+def Plan_efiInflate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx src n dst : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let header := lit 0x30;
+  let open := fun (want : V) => lt want (lit 0x6e) bad (lt (lit 0x1ffff000) want bad
+    (frame ctx (plus src header) (sat n header) dst want want));
+  lt n header bad (read64 src z (fun (tag : V) => eq tag (lit 0x313050435a4d5246)
+    (read64 src (lit 0x8) open) bad))
+
+def Plan_efiInflate_frame (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx p left dst remain want : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let four := lit 0x4;
+  let cap := lit 0x2000000;
+  let step := fun (size : V) =>
+    let room := sat left four;
+    let start := decode ctx (plus p four) room dst remain want size;
+    lt room size bad (lt remain cap (start remain) (start cap));
+  eq remain z (eq left z (ret want) bad) (lt left four bad (read32 p z step))
+
+def Plan_efiInflate_decode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx p left dst remain want size take : V) : R :=
+  let again := frame ctx (plus p size) (sat left size) (plus dst take) (sat remain take) want;
+  fresh ctx (fun (ignored : V) => inflate ctx p size dst take
+    (fun (ok : V) => eq ok (lit 0x1) again (ret (lit 0x0))))
+
+# Any successful header must present its bounded plain length twice to
+# the first transition, with the full header removed from the input.
+def EfiInflateBound : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx src n dst : V) (P : R -> Prop) (GE : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (bound : forall (x y : V) (a b : R), P a -> (GE x y -> P b) -> P (lt x y a b))
+    (word : forall (a i : V) (k : V -> R), (forall (w : V), P (k w)) -> P (read64 a i k))
+    (deny : P (ret (lit 0x0)))
+    (enter : forall (w : V), GE n (lit 0x30) -> GE w (lit 0x6e) -> GE (lit 0x1ffff000) w ->
+      P (frame ctx (plus src (lit 0x30)) (sat n (lit 0x30)) dst w w)),
+  P (Plan_efiInflate V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    fresh inflate frame decode ctx src n dst)
+
+theorem efiInflateBound : EfiInflateBound := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx src n dst : V) (P : R -> Prop) (GE : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), P a -> P b -> P (eq x y a b))
+    (bound : forall (x y : V) (a b : R), P a -> (GE x y -> P b) -> P (lt x y a b))
+    (word : forall (a i : V) (k : V -> R), (forall (w : V), P (k w)) -> P (read64 a i k))
+    (deny : P (ret (lit 0x0)))
+    (enter : forall (w : V), GE n (lit 0x30) -> GE w (lit 0x6e) -> GE (lit 0x1ffff000) w ->
+      P (frame ctx (plus src (lit 0x30)) (sat n (lit 0x30)) dst w w)) =>
+  let z := lit 0x0;
+  let h := lit 0x30;
+  let cap := lit 0x1ffff000;
+  let min := lit 0x6e;
+  let magic := lit 0x313050435a4d5246;
+  let no := ret z;
+  let begin := fun (w : V) => frame ctx (plus src h) (sat n h) dst w w;
+  let ok := fun (w : V) => lt w min no (lt cap w no (begin w));
+  let length := read64 src (lit 0x8) ok;
+  let tag := fun (t : V) => eq t magic length no;
+  bound n h no (read64 src z tag) deny (fun (e : GE n h) =>
+    word src z tag (fun (t : V) => branch t magic length no
+      (word src (lit 0x8) ok (fun (w : V) => bound w min no (lt cap w no (begin w)) deny
+        (fun (a : GE w min) => bound cap w no (begin w) deny (enter w e a)))) deny))
+
+# No final success with input left, no length read with fewer than four
+# bytes, and decode consumes only an in-bounds input and min(remaining,32 MiB).
+def EfiFrameBound : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx p left dst remain want : V) (P : R -> Prop) (E N L GE : V -> V -> Prop)
+    (case : forall (x y : V) (a b : R), (E x y -> P a) -> (N x y -> P b) -> P (eq x y a b))
+    (cmp : forall (x y : V) (a b : R), (L x y -> P a) -> (GE x y -> P b) -> P (lt x y a b))
+    (load : forall (k : V -> R), GE left (lit 0x4) -> (forall (v : V), P (k v)) -> P (read32 p (lit 0x0) k))
+    (deny : P (ret (lit 0x0)))
+    (done : E remain (lit 0x0) -> E left (lit 0x0) -> P (ret want))
+    (part : forall (n : V), N remain (lit 0x0) -> GE (sat left (lit 0x4)) n -> L remain (lit 0x2000000) ->
+      P (decode ctx (plus p (lit 0x4)) (sat left (lit 0x4)) dst remain want n remain))
+    (full : forall (n : V), N remain (lit 0x0) -> GE (sat left (lit 0x4)) n -> GE remain (lit 0x2000000) ->
+      P (decode ctx (plus p (lit 0x4)) (sat left (lit 0x4)) dst remain want n (lit 0x2000000))),
+  P (Plan_efiInflate_frame V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    fresh inflate frame decode ctx p left dst remain want)
+
+theorem efiFrameBound : EfiFrameBound := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx p left dst remain want : V) (P : R -> Prop) (E N L GE : V -> V -> Prop)
+    (case : forall (x y : V) (a b : R), (E x y -> P a) -> (N x y -> P b) -> P (eq x y a b))
+    (cmp : forall (x y : V) (a b : R), (L x y -> P a) -> (GE x y -> P b) -> P (lt x y a b))
+    (load : forall (k : V -> R), GE left (lit 0x4) -> (forall (v : V), P (k v)) -> P (read32 p (lit 0x0) k))
+    (deny : P (ret (lit 0x0)))
+    (done : E remain (lit 0x0) -> E left (lit 0x0) -> P (ret want))
+    (part : forall (n : V), N remain (lit 0x0) -> GE (sat left (lit 0x4)) n -> L remain (lit 0x2000000) ->
+      P (decode ctx (plus p (lit 0x4)) (sat left (lit 0x4)) dst remain want n remain))
+    (full : forall (n : V), N remain (lit 0x0) -> GE (sat left (lit 0x4)) n -> GE remain (lit 0x2000000) ->
+      P (decode ctx (plus p (lit 0x4)) (sat left (lit 0x4)) dst remain want n (lit 0x2000000))) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let four := lit 0x4;
+  let chunk := lit 0x2000000;
+  let limit := sat left four;
+  let step := decode ctx (plus p four) limit dst remain want;
+  let issue := fun (n : V) => lt remain chunk (step n remain) (step n chunk);
+  let check := fun (n : V) => lt limit n no (issue n);
+  let read := read32 p z check;
+  case remain z (eq left z (ret want) no) (lt left four no read)
+    (fun (empty : E remain z) => case left z (ret want) no (done empty) (fun (a : N left z) => deny))
+    (fun (go : N remain z) => cmp left four no read (fun (a : L left four) => deny)
+      (fun (room : GE left four) => load check room (fun (n : V) =>
+        cmp limit n no (issue n) (fun (a : L limit n) => deny) (fun (ok : GE limit n) =>
+          cmp remain chunk (step n remain) (step n chunk) (part n go ok) (full n go ok)))))
+
+# The only continuation advances input by precisely the size passed to
+# zFrame and output by the required decoded count, preserving the total.
+def EfiAdvance : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx p left dst remain want size take : V) (P : R -> Prop)
+    (wipe : forall (k : V -> R), (forall (v : V), P (k v)) -> P (fresh ctx k))
+    (run : forall (k : V -> R), (forall (v : V), P (k v)) -> P (inflate ctx p size dst take k))
+    (accept : forall (v : V) (yes : R), P yes -> P (eq v (lit 0x1) yes (ret (lit 0x0))))
+    (advance : P (frame ctx (plus p size) (sat left size) (plus dst take) (sat remain take) want)),
+  P (Plan_efiInflate_decode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    fresh inflate frame decode ctx p left dst remain want size take)
+
+theorem efiAdvance : EfiAdvance := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fresh : V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame : V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (ctx p left dst remain want size take : V) (P : R -> Prop)
+    (wipe : forall (k : V -> R), (forall (v : V), P (k v)) -> P (fresh ctx k))
+    (run : forall (k : V -> R), (forall (v : V), P (k v)) -> P (inflate ctx p size dst take k))
+    (accept : forall (v : V) (yes : R), P yes -> P (eq v (lit 0x1) yes (ret (lit 0x0))))
+    (advance : P (frame ctx (plus p size) (sat left size) (plus dst take) (sat remain take) want)) =>
+  let step := frame ctx (plus p size) (sat left size) (plus dst take) (sat remain take) want;
+  let test := fun (v : V) => eq v (lit 0x1) step (ret (lit 0x0));
+  wipe (fun (ignored : V) => inflate ctx p size dst take test)
+    (fun (ignored : V) => run test (fun (v : V) => accept v step advance))
+
 def Plan_efiDesk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (confirm copy inside : V -> V -> V -> (V -> R) -> R)
+    (confirm : V -> V -> V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> V -> (V -> R) -> R)
     (silent : V -> (V -> R) -> R) (video : V -> V -> (V -> R) -> R)
     (match : V -> V -> V -> V -> (V -> R) -> R)
     (sys boot base bundle n : V) : R :=
@@ -113,10 +336,13 @@ def Plan_efiDesk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let detached := clear 0xd0 (clear 0xd8 (clear 0xe0 (clear 0xe8 screen)));
   let ctx := plus base (lit 0x11000);
   let dst := plus base (lit 0x111000);
-  let last := read16 dst (lit 0x4) (fun (v : V) => eq v (lit 0x3130) detached bad);
-  let newc := read32 dst z (fun (v : V) => eq v (lit 0x37303730) last bad);
-  let body := copy dst (plus bundle (lit 0x300058)) n (fun (ignored : V) =>
-    match ctx dst n (plus base (lit 0x80)) (pass newc));
+  let src := plus bundle (lit 0x300058);
+  let staged := fun (want : V) =>
+    let publish := write32 base (lit 0x44) (plus dst want) detached;
+    let last := read16 dst (lit 0x4) (fun (v : V) => eq v (lit 0x3130) publish bad);
+    let newc := read32 dst z (fun (v : V) => eq v (lit 0x37303730) last bad);
+    eq want z bad (match ctx dst want (plus src (lit 0x10)) (pass newc));
+  let body := match ctx src n (plus base (lit 0x80)) (pass (inflate ctx src n dst staged));
   let kernel := match ctx (lit 0x100000) (lit 0x300000) (plus base (lit 0xa8)) (pass body);
   inside base bundle n (pass (silent (lit 0x1005b0) (pass kernel)))
 
@@ -127,7 +353,9 @@ def EfiDetachedLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (confirm copy inside : V -> V -> V -> (V -> R) -> R)
+    (confirm : V -> V -> V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> V -> (V -> R) -> R)
     (silent : V -> (V -> R) -> R) (video : V -> V -> (V -> R) -> R)
     (match : V -> V -> V -> V -> (V -> R) -> R)
     (sys boot base bundle n : V)
@@ -142,27 +370,34 @@ def EfiDetachedLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R
   let publish := video boot base (fun (mode : V) => eq mode ok ask no);
   let noPci := write64 base (lit 0xe0) z (write64 base (lit 0xe8) z publish);
   let noVolume := write64 base (lit 0xd0) z (write64 base (lit 0xd8) z noPci);
-  let header := read32 data z (fun (lo : V) => eq lo (lit 0x37303730)
-    (read16 data (lit 0x4) (fun (hi : V) => eq hi (lit 0x3130) noVolume no)) no);
-  let staged := copy data (plus bundle (lit 0x300058)) n (fun (ignored : V) =>
-    match ctx data n (plus base (lit 0x80)) (fun (archive : V) => eq archive ok header no));
+  let packed := plus bundle (lit 0x300058);
+  let decoded := fun (length : V) =>
+    let end := write32 base (lit 0x44) (plus data length) noVolume;
+    let header := read32 data z (fun (lo : V) => eq lo (lit 0x37303730)
+      (read16 data (lit 0x4) (fun (hi : V) => eq hi (lit 0x3130) end no)) no);
+    eq length z no (match ctx data length (plus packed (lit 0x10))
+      (fun (plain : V) => eq plain ok header no));
+  let staged := match ctx packed n (plus base (lit 0x80)) (fun (wire : V) => eq wire ok
+    (inflate ctx packed n data decoded) no);
   let check := match ctx (lit 0x100000) (lit 0x300000) (plus base (lit 0xa8))
     (fun (core : V) => eq core ok staged no);
   P (inside base bundle n (fun (bounds : V) => eq bounds ok
     (silent (lit 0x1005b0) (fun (quiet : V) => eq quiet ok check no)) no)) ->
   P (Plan_efiDesk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    confirm copy inside silent video match sys boot base bundle n)
+    confirm inflate inside silent video match sys boot base bundle n)
 
 theorem efiDetachedChecked : EfiDetachedLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (confirm copy inside : V -> V -> V -> (V -> R) -> R)
+    (confirm : V -> V -> V -> (V -> R) -> R)
+    (inflate : V -> V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> V -> (V -> R) -> R)
     (silent : V -> (V -> R) -> R) (video : V -> V -> (V -> R) -> R)
     (match : V -> V -> V -> V -> (V -> R) -> R)
     (sys boot base bundle n : V)
     (P : R -> Prop) (h : P (Plan_efiDesk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-      confirm copy inside silent video match sys boot base bundle n)) => h
+      confirm inflate inside silent video match sys boot base bundle n)) => h
