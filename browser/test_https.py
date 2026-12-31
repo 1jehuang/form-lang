@@ -298,6 +298,18 @@ class HttpsTest(unittest.TestCase):
         # An empty status allows the chrome to show the search URL warning.
         self.assertEqual(self.browse(entry, 'tab')['status'], '')
 
+    def test_external_icons_are_image_only(self):
+        icon = '<svg viewBox="0 0 8 8"><path d="M0 0H8V8H0Z"/></svg>'
+        html = '<img alt="not an icon" src="icon.svg">'
+        for mime, body, allowed in [('Image/Svg+Xml; charset=utf-8', icon, True),
+                                    ('image/svg+xmlbad', icon, False), ('text/xml', icon, False),
+                                    ('image/svg+xml', icon + '<script/>', False)]:
+            doc = self.browse([('/', response(html)), ('/icon.svg', response(body, mime))])
+            self.assertEqual(any(r['kind'] == 3 for r in doc['draws']), allowed, mime)
+            self.assertEqual([r['text'] for r in doc['draws'] if r['text']],
+                             [] if allowed else ['not an icon'])
+        self.browse([('/icon.svg', response(icon, 'image/svg+xml'))], error='Unsupported')
+
     def test_only_potential_screen_sheets_are_requested(self):
         html = '''<link rel=stylesheet href="dark.css" media="(prefers-color-scheme:dark)">
             <link rel=stylesheet href="print.css" media=print>

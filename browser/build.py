@@ -99,7 +99,7 @@ def link(work, exe, extra=()):
     subprocess.run([os.getenv('CC', 'cc'), '-std=c11', '-D_GNU_SOURCE', '-O2',
                     '-Wall', '-Wextra', '-Werror', '-fstack-protector-strong',
                     '-Wl,-z,noexecstack,-z,relro,-z,now', '-I', work,
-                    *(HERE / (name + '.c') for name in PLATFORM), *sources, *extra, '-o', exe, *flags],
+                    *(HERE / (name + '.c') for name in PLATFORM), *sources, *extra, '-o', exe, *flags, '-lm'],
                    check=True, env=dict(os.environ, TMPDIR=str(work)))
 
 
