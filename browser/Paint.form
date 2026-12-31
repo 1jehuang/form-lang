@@ -54,17 +54,30 @@ straight:
 return 0
 end
 
-proc brBand d r y radius border dist
-local node edge fill x w skip side rem right
+# Project each endpoint independently into the visible interval before
+# subtracting. Clipping just the origin would invent a new border.
+proc bpEdge r cut offset
+local x visible
+x = load64 r Draw_x
+visible = load64 r Draw_w
+offset = offset - cut
+offset = call ovWidth 0 offset visible
+x = x + offset
+return x
+end
+
+proc brBand d r y radius dist crop
+local node border edge fill w cut x side rem right a b span
 node = load64 r Draw_node
+border = load64 node Node_border
 edge = load64 node Node_edge
 fill = load64 node Node_fill
-x = load64 r Draw_x
-w = load64 r Draw_w
-skip = call brInset radius dist
-x = x + skip
-w = w - skip
-w = w - skip
+w = crop >> 32
+cut = crop & 0xffffffff
+side = call brInset radius dist
+x = call bpEdge r cut side
+right = w - side
+right = call bpEdge r cut right
 if border == 0 goto middle
 if edge > 0xffffff goto middle
 if dist < border goto solid
@@ -72,27 +85,30 @@ rem = radius - border
 side = dist - border
 side = call brInset rem side
 side = side + border
-side = side - skip
-if side >= w goto solid
-call brFill d x y side 1 edge
-right = x + w
-right = right - side
-call brFill d right y side 1 edge
-x = x + side
-w = w - side
-w = w - side
+a = call bpEdge r cut side
+b = w - side
+b = call bpEdge r cut b
+if b <= a goto solid
+span = a - x
+call brFill d x y span 1 edge
+span = right - b
+call brFill d b y span 1 edge
+x = a
+right = b
 middle:
 if fill > 0xffffff goto done
-call brFill d x y w 1 fill
+span = right - x
+call brFill d x y span 1 fill
 done:
 return 0
 solid:
-call brFill d x y w 1 edge
+span = right - x
+call brFill d x y span 1 edge
 return 0
 end
 
 proc brBox d r
-local node x y w h radius border fill max pos dist bottom high endY
+local node x y w h radius border fill max pos dist bottom high endY crop
 node = load64 r Draw_node
 x = load64 r Draw_x
 y = load64 r Draw_y
@@ -107,6 +123,13 @@ if radius != 0 goto rounded
 call brFill d x y w h fill
 goto done
 rounded:
+# Only the solid fast path can use the cropped width directly. Resolve
+# the radius once against the original width, even for a one-pixel slice.
+crop = call ovCrop d r
+if crop != 0 goto bound
+crop = w << 32
+bound:
+w = crop >> 32
 if radius <= 64 goto horizontal
 radius = 64
 horizontal:
@@ -132,7 +155,7 @@ dist = dist - 1
 if dist < pos goto row
 dist = pos
 row:
-call brBand d r y radius border dist
+call brBand d r y radius dist crop
 y = y + 1
 pos = pos + 1
 goto loop
@@ -389,8 +412,10 @@ def boxPath (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
-    (fill bandRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
-    (rounded : V -> V -> V -> V -> V -> V -> V -> R)
+    (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (crop : Read V R)
+    (bandRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (rounded bound : V -> V -> V -> V -> V -> V -> R)
+    (horizontal : V -> V -> V -> V -> V -> V -> V -> R)
     (vertical clip : V -> V -> V -> V -> V -> V -> R)
     (loop : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R) (doc p : V) : R :=
   read64 p (n 0x8) (fun (node : V) =>
@@ -398,7 +423,7 @@ def boxPath (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V
       read64 p (n 0x20) (fun (w : V) => read64 p (n 0x28) (fun (h : V) =>
         read64 node (n 0x140) (fun (radius : V) => read64 node (n 0xe0) (fun (border : V) =>
           read64 node (n 0x58) (fun (rgb : V) =>
-            let bands := rounded doc p y w h radius border;
+            let bands := rounded doc p y w h radius;
             let solid := fill doc x y w h rgb (fun (unused : V) => done);
             eq border (n 0x0) (lt (n 0xffffff) rgb done
               (eq radius (n 0x0) solid bands)) bands))))))))
@@ -406,3 +431,101 @@ def boxPath (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V
 # law solidBox : Conforms ArchSig_brBox boxPath ArchBody_brBox
 theorem solidBox : Conforms ArchSig_brBox boxPath ArchBody_brBox :=
   renderRefl ArchSig_brBox boxPath
+
+# A zero crop uses the retained width. Otherwise the high word restores
+# the original width. The low word is a source offset, not a screen x.
+def originalBand (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (crop : Read V R)
+    (bandRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (rounded bound : V -> V -> V -> V -> V -> V -> R)
+    (horizontal : V -> V -> V -> V -> V -> V -> V -> R)
+    (vertical clip : V -> V -> V -> V -> V -> V -> R)
+    (loop : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R)
+    (doc p y visible h radius : V) : R :=
+  crop doc p (fun (packed : V) =>
+    let start := bound doc p y h radius;
+    eq packed (n 0x0) (start (shl visible (n 0x20))) (start packed))
+
+# law bandSource : Conforms ArchSig_brBox_rounded originalBand ArchBody_brBox_rounded
+theorem bandSource : Conforms ArchSig_brBox_rounded originalBand ArchBody_brBox_rounded :=
+  renderRefl ArchSig_brBox_rounded originalBand
+
+# The horizontal radius limit receives the full width, never the size of
+# a clipped sliver. Keep the independent 64px bound on inset work.
+def radiusInput (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R) (crop : Read V R)
+    (bandRow : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (rounded bound : V -> V -> V -> V -> V -> V -> R)
+    (horizontal : V -> V -> V -> V -> V -> V -> V -> R)
+    (vertical clip : V -> V -> V -> V -> V -> V -> R)
+    (loop : V -> V -> V -> V -> V -> V -> V -> V -> R) (done : R)
+    (doc p y h radius packed : V) : R :=
+  let start := horizontal doc p y (shr packed (n 0x20)) h;
+  let cap := n 0x40;
+  lt cap radius (start cap packed) (start radius packed)
+
+# law bandRadius : Conforms ArchSig_brBox_bound radiusInput ArchBody_brBox_bound
+theorem bandRadius : Conforms ArchSig_brBox_bound radiusInput ArchBody_brBox_bound :=
+  renderRefl ArchSig_brBox_bound radiusInput
+
+# Map a source endpoint to x + min(visible, max(0, offset - cut)).
+# overflowWidth checks the clamp with zero as the start of this interval.
+def projectEdge (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (clamp : V -> V -> V -> (V -> R) -> R) (p cut offset : V) : R :=
+  read64 p (n 0x10) (fun (x : V) => read64 p (n 0x20) (fun (visible : V) =>
+    clamp (n 0x0) (sat offset cut) visible (fun (delta : V) => ret (plus x delta))))
+
+# law bandEdge : Conforms ArchSig_bpEdge projectEdge ArchBody_bpEdge
+theorem bandEdge : Conforms ArchSig_bpEdge projectEdge ArchBody_bpEdge :=
+  renderRefl ArchSig_bpEdge projectEdge
+
+# The band reads the same node's border as boxPath. Use the original
+# left and right insets, not the visible width, for both symmetric pairs.
+def boxBand (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : Read V R) (project : V -> V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (middle : V -> V -> V -> V -> V -> R) (doc p y radius dist packed : V) : R :=
+  let side := project p (band packed (n 0xffffffff));
+  let pair := fun (i : V) (k : V -> V -> R) =>
+    side i (fun (a : V) => side (sat (shr packed (n 0x20)) i) (k a));
+  read64 p (n 0x8) (fun (node : V) => read64 node (n 0xe0) (fun (border : V) =>
+    read64 node (n 0xe8) (fun (ink : V) => read64 node (n 0x58) (fun (bg : V) =>
+      let paint := fun (a b : V) (next : R) =>
+        fill doc a y (sat b a) (n 0x1) ink (fun (unused : V) => next);
+      inset radius dist (fun (outer : V) => pair outer (fun (x endX : V) =>
+        let plain := middle doc y bg x endX;
+        let solid := paint x endX (ret (n 0x0));
+        let inner := fun (i : V) => pair (plus i border) (fun (a b : V) =>
+          lt a b (paint x a (paint b endX (middle doc y bg a b))) solid);
+        eq border (n 0x0) plain (lt (n 0xffffff) ink plain
+          (lt dist border solid (inset (sat radius border) (sat dist border) inner)))))))))
+
+# law bandBorders : Conforms ArchSig_brBand boxBand ArchBody_brBand
+theorem bandBorders : Conforms ArchSig_brBand boxBand ArchBody_brBand :=
+  renderRefl ArchSig_brBand boxBand
+
+def boxInterior (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : Read V R) (project : V -> V -> V -> (V -> R) -> R)
+    (fill : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (middle : V -> V -> V -> V -> V -> R) (doc y bg x endX : V) : R :=
+  let done := ret (n 0x0);
+  lt (n 0xffffff) bg done (fill doc x y (sat endX x) (n 0x1) bg (fun (unused : V) => done))
+
+# law bandInterior : Conforms ArchSig_brBand_middle boxInterior ArchBody_brBand_middle
+theorem bandInterior : Conforms ArchSig_brBand_middle boxInterior ArchBody_brBand_middle :=
+  renderRefl ArchSig_brBand_middle boxInterior

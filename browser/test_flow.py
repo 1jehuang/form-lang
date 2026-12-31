@@ -347,6 +347,11 @@ end
             ('Raster', 'cellEdges', 'right = right - left', 'right = right + left'),
             ('Raster', 'glyphAdvance', 'cursor = cursor + space', 'cursor = cursor + font'),
             ('Paint', 'paintVisibility', 'if h <= top goto skip', 'if h < top goto skip'),
+            ('Paint', 'bandSource', 'crop = w << 32', 'crop = w << 31'),
+            ('Paint', 'bandRadius', 'bound:\nw = crop >> 32', 'bound:\nw = crop >> 31'),
+            ('Paint', 'bandEdge', 'offset = offset - cut', 'offset = offset + cut'),
+            ('Paint', 'bandBorders', 'b = w - side', 'b = w + side'),
+            ('Paint', 'bandInterior', 'span 1 fill', 'span 2 fill'),
             ('Actions', 'hitBounds', 'if x >= w goto loop', 'if x > w goto loop'),
         ]
         for stem, law, original, broken in mutations:

@@ -147,6 +147,54 @@ class RenderModelTest(unittest.TestCase):
             self.assertEqual(run['box'], node['box'])
             self.assertEqual(run['box'][0], (900-width)//2)
 
+    def test_responsive_command_and_card_rows(self):
+        # Two independent exact-fit boundaries: three cards need 400px, the
+        # command and button need 427px. Include both sides after a resize.
+        Image.new('RGB', (8, 4), '#19ac73').save(self.root / 'card.webp', lossless=True)
+        text = '0123456789 ' * 3 + 'ABCDEFGHI'
+        cards = ''.join(f'<a id={k} href="#{k}"><img src="card.webp"></a>' for k in 'abc')
+        html = '''<!doctype html><html><head><style>
+            @layer base { :where(section,nav,main) {display:flex} }
+            * {box-sizing:border-box} :root {--pad:24px;--paper:#123456}
+            @media (max-width:480px) { :root {--pad:16px} }
+            body {margin:0} main {max-width:576px;margin:auto;padding:0 var(--pad);
+                flex-direction:column;align-items:center;gap:8px}
+            section {max-width:100%} pre {margin:0;padding:0;font:14.4px monospace;
+                line-height:32px;white-space:nowrap;overflow-x:auto}
+            button {width:64px;height:32px;margin:0;padding:0;border:0;flex:none}
+            nav {flex-wrap:wrap;gap:8px;width:100%;justify-content:center}
+            a {width:128px;height:32px;background:var(--paper)}
+            img {width:128px;height:32px;object-fit:contain}
+            </style></head><body><main><section><pre id=command>''' + text + '''</pre>
+            <button id=go>go</button></section><nav id=cards>''' + cards + '</nav></main></body></html>'
+        run = (len(text) * 864 + 50) // 100
+        for width in (360, 431, 432, 458, 459, 480, 481, 761):
+            with self.subTest(width=width):
+                outer, pad = min(width, 576), 16 if width <= 480 else 24
+                left, room = (width - outer) // 2 + pad, outer - 2 * pad
+                visible = min(run, room - 64)
+                x = left + (room - visible - 64) // 2
+                page, frame = render(self.root, html, 840, f'resize:{width}x{HEIGHT}',
+                                     f'pan-right:{x + 8},10')
+                nodes = {n['id']: n for n in page['nodes'] if n['id']}
+                command = nodes['command']
+                self.assertEqual(command['box'], [x, 0, visible, 32])
+                self.assertEqual(command.get('reach', 0), run - visible)
+                self.assertEqual(command.get('pan', 0), min(64, run - visible))
+                self.assertEqual(nodes['go']['box'], [x + visible, 0, 64, 32])
+                rows = ['abc'] if room >= 400 else ['ab', 'c']
+                self.assertEqual(nodes['cards']['box'], [left, 40, room, 40 * len(rows) - 8])
+                expected = Image.new('RGB', (width, HEIGHT - 40), 'white')
+                for row, keys in enumerate(rows):
+                    start = left + (room - (136 * len(keys) - 8)) // 2
+                    for col, key in enumerate(keys):
+                        x, y = start + 136 * col, row * 40
+                        self.assertEqual(nodes[key]['box'], [x, y + 40, 128, 32])
+                        expected.paste('#123456', (x, y, x + 128, y + 32))
+                        expected.paste('#19ac73', (x + 32, y, x + 96, y + 32))
+                actual = frame.crop((0, 40, width, HEIGHT))
+                self.assertIsNone(ImageChops.difference(actual, expected).getbbox())
+
     def test_auto_margins_are_independent(self):
         for left, right, x in [('0', '0', 0), ('0', 'auto', 0),
                                ('auto', '0', 191), ('auto', 'auto', 95)]:

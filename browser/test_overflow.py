@@ -114,6 +114,30 @@ class OverflowTest(unittest.TestCase):
         self.assertEqual(by_id(self.browse('tab', 'tab'))['row']['pan'], 76)
         self.assertEqual(by_id(self.browse('tab', 'tab', 'shift-tab'))['row']['pan'], 0)
 
+    def test_pan_crops_original_borders_and_corners(self):
+        # A clipped side is not a new border. Compare against the same
+        # uncropped cards, including a sliver narrower than two radii.
+        for style in ('border:3px solid #a13', 'border-radius:18px;background:#183',
+                      'border:5px solid #a13;border-radius:18px;background:#183'):
+            with self.subTest(style=style):
+                html = ('''<style>section {display:flex;gap:8px;background:#eee;margin-left:7px}
+                    div {box-sizing:border-box;flex:0 0 120px;height:48px;''' + style + '''}
+                    </style><section id=row style="width:248px;overflow-x:auto">
+                    <div></div><div></div></section>''')
+                self.start.write_text(html)
+                _, full = self.frame()
+                for width in (130, 172):
+                    self.start.write_text(html.replace('width:248px', f'width:{width}px'))
+                    for steps in (0, 1, 2):
+                        offset = min(64 * steps, 248 - width)
+                        page, frame = self.frame(*(['pan-right:14,15'] * steps))
+                        self.assertEqual(by_id(page)['row']['pan'], offset)
+                        expected = Image.new('RGB', (640, 48), 'white')
+                        expected.paste(full.crop((7 + offset, 0, 7 + offset + width, 48)), (7, 0))
+                        actual = frame.crop((0, 0, 640, 48))
+                        self.assertIsNone(ImageChops.difference(actual, expected).getbbox(),
+                                          (width, offset))
+
     def test_contain_both_axes_and_flex(self):
         for size, ink in [((5, 10), [15, 0, 10, 20]), ((5, 1), [0, 6, 40, 8]),
                           ((8, 4), [0, 0, 40, 20]), ((2, 3), [13, 0, 13, 20])]:
