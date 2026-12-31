@@ -70,8 +70,10 @@ to quit. Edit `notes.html` with Nano and run `lynx -dump notes.html` to
 check the text. Running `lynx` with no arguments opens the bundled help.
 The desktop has no external TCP grant or host browser profile.
 **Alt+J** and the **Jcode** button start ordinary Jcode, not a demo. It opens
-in the guest's temporary home. Updates and telemetry are disabled. The
-first-run welcome screen is expected. Use **Alt+Q** to close that window
+in the guest's temporary home. Updates and telemetry are disabled. Guest
+Foot sets `JCODE_THEME=dark` to match its black background. This avoids a
+startup color query whose late reply could appear as typed input and skip
+the first-run card. Use **Alt+Q** to close that window
 without attempting sign-in. Local commands such as `jcode --version` and
 `jcode memory stats` also work from the shell.
 
@@ -384,9 +386,10 @@ separately on loopback. These tests use neither public sites nor speakers.
 The Jcode tests use a new temporary home per boot and no network grant.
 The four launcher, navigation and tool boots have no volume. They calibrate
 text recognition with normal and bold glyphs in the original Foot.
-Two separate boots check the shortcut and Waybar click, the ordinary
-Jcode welcome screen in the right-hand tile,
-its active tab and the return to the original terminal after **Alt+Q**.
+Two separate boots check the shortcut and one Waybar click. The ordinary
+Jcode welcome screen must show its question and both choices in the
+right-hand tile, with an active tab beyond the original Foot underline.
+**Alt+Q** must remove that highlight and return to the original terminal.
 A third boot decodes the simulator's welcome, three-provider summary and
 selection cards from guest pixels. Nine screen checks require both directions
 of travel and both arrow reversals. A fourth boot drives the offline tool

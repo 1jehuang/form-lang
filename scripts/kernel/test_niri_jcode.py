@@ -123,9 +123,10 @@ def exercise(desktop, launcher=None, *, note=None, reopen=False, replay=False):
     clear = r'\e[2J\e[H'
     storage = '! -e /persist' if note is None else '$PWD == /persist && -x /usr/bin/save'
     shell(f'[[ $HOME == /tmp/home && {storage} && -t 0 && -t 1 && '
-          '$JCODE_NO_TELEMETRY == 1 && $JCODE_NO_UPDATE == 1 ]] && '
+          '$JCODE_NO_TELEMETRY == 1 && $JCODE_NO_UPDATE == 1 && $JCODE_THEME == dark ]] && '
           f"printf '{clear}{ATLAS}\\n\\e[1m{ATLAS}\\e[m\\n{marker(ready)}\\n'")
-    decode = decoder(wait('disposable offline shell and glyphs', lambda s: visible(s, ready)))
+    initial = wait('disposable offline shell and glyphs', lambda s: visible(s, ready))
+    decode = decoder(initial)
     if replay:
         # The existing /srv loopback fixture, not a model, requests one bash
         # tool call. It sends DONE only after seeing the compiler, executable
@@ -194,6 +195,14 @@ def exercise(desktop, launcher=None, *, note=None, reopen=False, replay=False):
         return
 
     if launcher:
+        # The centered Foot underline already covers x=950. Its exclusive
+        # right edge becomes the center of the second tab as the pair centers.
+        middle = live.WIDTH // 2
+        tab_x = next((x for x in range(middle, live.WIDTH)
+                      if initial.getpixel((x, 19)) != cyan), None)
+        if tab_x is None or tab_x == middle:
+            raise RuntimeError('missing initial Foot tab boundary')
+
         # These launch the ordinary application, not the onboarding simulator.
         # Do not type into its sign-in prompt. Only the compositor closes it.
         if launcher == 'waybar':
@@ -203,16 +212,36 @@ def exercise(desktop, launcher=None, *, note=None, reopen=False, replay=False):
         else:
             key(ALT, US['j'])
 
-        def launched(shot):
-            right = decode(shot.crop((900, 0, live.WIDTH, live.HEIGHT)))
-            return (visible(shot, ready) and shot.getpixel((950, 19)) == cyan
-                    and 'Welcome to jcode' in right and all(s in right for s in CARDS[1]))
+        body = (920, 44, 1775, 1090)
+        expected = ('Welcome to jcode', *CARDS[1])
+        observed = set()
 
-        wait(launcher + ': ordinary Jcode tab', launched)
+        def launched(shot):
+            right = decode(shot.crop((middle, 0, live.WIDTH, live.HEIGHT)))
+            # A late OSC 11 reply appeared in the composer. The colon is
+            # not in the calibration alphabet, so match either rendering.
+            if re.search(r'rgb[:?]0000/', right):
+                raise AssertionError('terminal background reply appeared as Jcode input')
+            shell_ready = visible(shot, ready)
+            tab = shot.getpixel((tab_x, 19)) == cyan
+            pane = shot.crop(body).getbbox() is not None
+            labels = tuple(s for s in expected if s in right)
+            # The generic suggestion screen can contain "No" in its banner.
+            # Require both choices on the same line of the active card.
+            buttons = re.search(r'\bYes\b.*\bNo\b', right) is not None
+            generic = 'Log in to get started' in right
+            observed.add(f'{shell_ready=}, {tab=}, {pane=}, {labels=}, {buttons=}, {generic=}')
+            return shell_ready and tab and pane and labels == expected and buttons
+
+        try:
+            wait(launcher + ': ordinary Jcode tab', launched)
+        except TimeoutError as error:
+            raise TimeoutError(f'{error}. Observed frames: {sorted(observed)}') from None
         key(ALT, US['q'])
         wait('original Foot focused', lambda s: visible(s, ready) and
-             s.getpixel((900, 19)) == s.getpixel((900, 300)) == cyan and
-             s.crop((920, 44, 1775, 1090)).getbbox() is None)
+             s.getpixel((middle, 19)) == s.getpixel((middle, 300)) == cyan and
+             s.getpixel((tab_x, 19)) != cyan and
+             s.crop(body).getbbox() is None)
         return
 
     # No script(1), replacement program, extra PTY, server fixture, or TUI log.

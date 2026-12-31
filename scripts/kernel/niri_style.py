@@ -42,7 +42,10 @@ binds {
 }
 '''
 
+# Foot has a fixed black background. Avoid a timed OSC 11 exchange on
+# startup: a late reply can reach Jcode as input before its first card.
 FOOT = '''#!/usr/bin/bash
+export JCODE_THEME=dark
 if [[ ${1-} == jcode ]]; then
     cd "$HOME" || exit 1
     export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8
