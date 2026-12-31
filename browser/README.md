@@ -354,8 +354,11 @@ requires both the digest of `Profile.form` and a separate contract key covering
 the reviewed laws, static data and plans in **every** module. `build.py` takes
 one private snapshot and uses `--assembly-set --architecture` once. Core has
 one owner. There are no trusted machine calls or substitute peer bodies in
-this graph. Form checks the full inventory before writing assembly. This
-check does not extend to the C platform adapter, assembler or native linker.
+this graph. Form checks the full inventory before writing assembly. Before
+publication, `native.py` independently walks the final loaded bytes from the
+same Form sources. This is a translation check, not a proof of processor or
+platform behavior. GNU ld must retain the static relocations. Do not strip
+the file before readback or replace the normal build with a test link.
 
 `flow.py` is an offline **proposal** tool only. It cannot approve a contract.
 Review the source, inventory, effects, flows and laws before changing any pin.

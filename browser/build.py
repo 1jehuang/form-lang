@@ -8,9 +8,16 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))  # Also when invoked with -I for guest staging.
+try:
+    from browser import native
+finally:
+    sys.path.pop(0)
+
 FORM = HERE.parent / 'form'
 OUT = HERE / 'out'
 BINARY = OUT / 'form-browser'
@@ -88,7 +95,7 @@ def link(work, exe, extra=()):
         ['pkg-config', '--cflags', '--libs', *LIBS], text=True))
     subprocess.run([os.getenv('CC', 'cc'), '-std=c11', '-D_GNU_SOURCE', '-O2',
                     '-Wall', '-Wextra', '-Werror', '-fstack-protector-strong',
-                    '-Wl,-z,noexecstack,-z,relro,-z,now', '-I', work,
+                    '-fPIE', '-pie', '-Wl,--emit-relocs,-z,noexecstack,-z,relro,-z,now', '-I', work,
                     *(HERE / (name + '.c') for name in PLATFORM), *sources, *extra, '-o', exe, *flags, '-lm'],
                    check=True, env=dict(os.environ, TMPDIR=str(work)))
 
@@ -98,7 +105,11 @@ def build(output=OUT):
     with tempfile.TemporaryDirectory(prefix='build-', dir=output) as tmp:
         work = Path(tmp)
         exe = work / BINARY.name
+        pin = (HERE / 'profile.pin').read_text()
         link(work, exe)
+        # Never publish a test link, or let a successful front-end proof
+        # stand in for readback of the actual mapped program.
+        native.check(exe.read_bytes(), work / 'form', pin)
         pages = output / 'pages'
         pages.mkdir(exist_ok=True)
         files = [(HERE / 'pages' / name, name) for name in PAGES]

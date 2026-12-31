@@ -34,6 +34,35 @@ document semantics, nor that every parser or layout loop terminates.
 two-color example compares every raw pixel on open, resize and repeated
 capture, bypassing PNG encoding. That comparison is empirical.
 
+## What actually linked?
+
+The publisher keeps static relocation records (`--emit-relocs`) and runs
+[native.py](native.py) on the final private PIE **before** replacing any
+executable or bundled pages. It reads back the same architecture pin,
+checks each source closure and independently parses the executable subset.
+The common [instruction reader](../scripts/kernel/linked.py) starts with
+no kernel prelude or assumed procedures. It walks every definition in source
+order through the end of `.text`, checking the x86-64 bytes, stack slots,
+immediates, arithmetic, memory accesses, branch destinations, direct call
+displacements and global addresses. Each public entry and its arity-tagged
+alias must coincide with that walk. The static call and data relocations
+must agree with both the source-derived sites and the relocated bytes.
+
+Section names alone are insufficient. The gate checks the corresponding
+load mappings, literal bytes and terminators, page-aligned zero-fill spans,
+program entry, non-executable stack, and loader relocation destinations.
+The retained platform-to-Form transfers are checked against the real entry
+addresses. `test_native.py` changes instructions, displacements, aliases,
+literals, permissions and relocation records without executing a changed
+image. A failed publication test preserves the prior binary and page tree.
+
+This is **not a formal x86 execution proof**. It relies on the independent
+Python decoder, the selected SysV templates, ELF loader behavior and file
+integrity after checking. It does not verify the platform code before the
+Form region, completeness of the host control flow, library behavior, or
+the meaning of arbitrary page bytes. The extra static relocation table is
+not a runtime dependency and is not part of a load segment.
+
 ## PNG input and snapshots
 
 The same architecture includes 12 codec laws. For example, `bitmapCapacity`
