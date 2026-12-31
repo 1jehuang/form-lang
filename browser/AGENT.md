@@ -111,6 +111,13 @@ are not returned. Failure to load the initial page ends the session at revision 
   `back`, `reload`, `open:URL`, `find:bird`, `scroll:120`, `resize:390x680`,
   `select-all` or `click:32,60` (viewport pixels). `selection` reads the current
   document selection into JSON without touching a system clipboard.
+* `pan-right:X,Y` or `pan-left:X,Y` moves the horizontal scroll area under
+  a **viewport** point by up to 64 CSS pixels. For example, `pan-right:80,40`
+  pans a row near the top of the current viewport. It does not change the
+  meaning of `scroll`, which is vertical. Use the new revision's refs even
+  at a scroll limit. A clipped text run can retain its full string, so use
+  `screenshot` to check which part is actually on screen. These are JSON
+  agent commands, not events for the phone's `start:` image stream.
 * `screenshot` returns `ok`, `revision`, `width`, `height`, `png_bytes` and
   the framed RGBA PNG of just the viewport. Observation, selection reads and
   capture do not change the revision. Never echo page text into the command

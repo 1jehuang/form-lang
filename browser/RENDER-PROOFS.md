@@ -1,12 +1,11 @@
 # Which rendering claims does Form check?
 
 The [render profile](Profile.form) and [cascade profile](cascade/Profile.form)
-contain **71 distinct named laws across 16 modules**. Both check the same
+contain **92 distinct named laws across 18 modules**. Both check the same
 `Core`, linked once after a byte comparison. Form checks each profile before
-producing its assembly. A law can constrain a
-single calculation, a call boundary or one step of a loop. This is not a
-claim that 64 CSS features, every input page or the final executable have
-been proved correct.
+producing its assembly. A law can constrain a single calculation, a call
+boundary or one step of a loop. This is not a
+proof of CSS conformance, of any particular page, or of the final executable.
 
 ## Example: a centered block
 
@@ -75,18 +74,71 @@ that the caller passed the right tag. Parser and mixed-sibling tests cover
 that connection experimentally. Neither a correct step nor a screenshot
 alone verifies a general CSS cascade.
 
+## Example: fixed-pitch text without accumulated rounding error
+
+At 14.4 px with a `0` glyph advance of 0.600 em, a string of 42 ASCII cells
+should advance 362.88 px before rounding. Rounding every cell to 9 px
+would instead give 378 px. Form represents the pitch `p` in hundredths of
+a pixel and uses the source position `i` within the text node:
+
+```text
+edge(i) = floor((i * p + 50) / 100)
+step(i) = edge(i + 1) - edge(i)
+```
+
+For `p = 864`, the first 42 steps total **363 px**. A resumed run uses
+the same edges, rather than starting a new grid at each break. In
+[Defaults.form](Defaults.form), `fixedPitch` checks the metric calculation
+with a one-pixel floor and `gridMeasure` checks the fractional `ch` bound.
+In [Raster.form](Raster.form), `cellChoice` checks when to request a cell
+instead of the native advance. `cellEdges` checks the actual `brCellStep`
+procedure against the difference above.
+
+`gridSum` goes further: it interprets **the reflected procedure itself**
+and proves by induction on a contiguous span that the pen ends on the
+specified edge. It assumes the biased numerator advances by `p` without
+overflow, subtraction cancels on nondecreasing edges, the initial pen is
+on its edge and the caller advances it by the returned step once per cell.
+It does not assume the final sum. The native tests check wrapping, literal
+spaces, tracking, measurement and panning. The theorem does not establish
+the FreeType input, glyph shapes, a caller's indexing, or shaping across
+nodes and fallback fonts.
+
+## Example: a cut through a rounded card
+
+Treating a partial draw as a new, narrower box invents a border at the
+scroll boundary. [Overflow.form](Overflow.form) retains the original width
+and the left cut separately from the visible draw. `cropStep` checks one
+ancestor adjustment. For an original horizontal endpoint `u`, a left cut
+`c` and a visible interval starting at `x` of width `v`, the mapping is:
+
+```text
+project(u) = x + min(v, max(0, u - c))
+```
+
+In [Paint.form](Paint.form), `bandSource` and `bandRadius` check the
+choice of source width and the input to the radius limit. `bandEdge` and
+`overflowWidth` check the projection. `bandBorders` checks the two pairs
+of symmetric endpoints and the side fill calls. `bandInterior` checks the
+remaining one-row fill or transparent skip. These contracts assume valid
+32-bit crop components, a stable node and correct inset and crop inputs.
+They do not prove the entire ancestor walk or the shape of every corner.
+`test_overflow.py` compares the native clipped rows to crops of the original
+cards, including a two-pixel sliver, a transparent middle and both ends of
+a pan. It separately checks scaled image sampling and pointer hits.
+
 ## Further checked rules
 
 | Source | Examples of constraints on the actual code |
 | --- | --- |
 | `Core`, `Html`, `Lines` | ASCII folding and the same five whitespace bytes in the HTML and line scanners |
-| `Css`, `Defaults`, `Style`, `Media`, `Layer` | Normal and reversed layer priority, alignment keywords, inheritance of line height, viewport axes, pixel rounding, inclusive thresholds, equal-rank cascade order and stylesheet budget charging |
-| `Layout`, `Tables`, `Flex` | Insets, percentage and maximum widths, nonnegative margin collapse, minimum height policy, column freezing and allocation steps, weighted growth and justification offsets |
+| `Css`, `Defaults`, `Style`, `Media`, `Layer`, `Vars` | Layer priority, winning matching branch of a selector list, variable priority, alignment keywords, line height inheritance, viewport axes, pixel rounding, clamp order, media thresholds and stylesheet budget charging |
+| `Layout`, `Tables`, `Flex` | Insets, percentage and maximum widths, nonnegative margin collapse, minimum height, contained image proportions, column allocation, flex basis and shrink limits, row fit, gaps, weighted growth and justification |
 | `Lines`, `Raster` | Exact-fit line breaks, whole-scalar cuts, line alignment, run positions and a shared advance for measuring and painting a glyph |
 | `Raster`, `Paint` | Framebuffer address, clipped spans and pixel steps, packed integer alpha blend, source sampling, canvas initialization, vertical culling, draw order and solid rectangle dispatch |
 | `Actions`, `Selection`, `Find` | Scroll clamping, back-to-front half-open hit tests, visible text, control exclusion and inline search boundaries |
 
-For the exact list, read the `law` lines in `Profile.form`. The equations
+For the exact list, read the `law` lines in both profiles. The equations
 are in their modules, not generated by `flow.py`. In particular, `Conforms`
 in `RenderModel.form` means every predicate on the model also holds on the
 reflected `ArchBody` of the same signature. `renderRefl` proves this only
@@ -103,28 +155,75 @@ not imply that an entire loop terminates or its caller meets every precondition.
 The checker, lowering to machine code, C adapter and external libraries are
 still trust boundaries. Matching a live browser screenshot is not a premise.
 
+## Observed page fidelity, not a theorem
+
+On December 31, 2026, the installed Linux browser loaded the public
+`jcode.sh` home page over HTTPS. Its initial content pixels matched a
+local capture of the page. The independent reference was Firefox 161.0.1
+at one device pixel per CSS pixel, with the same static page assets, web
+fonts enabled and scripts disabled. These are mean absolute differences
+per RGB channel (0–255) over each full **initial viewport**, excluding the
+browser chrome. Lower is closer to that reference. The original and
+`ad223bdd9` executable SHA-256 prefixes were `86e7dc1a9ec8` and
+`b3014ef75e5d`, respectively.
+
+| Viewport | Before | After |
+| --- | ---: | ---: |
+| 360 × 680 | 17.04 | 7.88 |
+| 1024 × 680 | 10.08 | 4.22 |
+| 1440 × 900 | 21.02 | 3.42 |
+
+At 1024 px the main box went from 908 to 860 px wide. The 360 px image
+matched Firefox at `(332, 60)`. At 360 px the command scrolled beside a
+stationary button and the five links wrapped 2+1+1+1. These observations
+do not cover the whole document: lower-page heights differed substantially,
+and local font rasters and an unsupported inline icon still differed in the
+first viewport. A visible button does not imply a working web script.
+
+There was a memory cost on this fixture. Across ten alternating trials
+per executable on the local capture at 1024 × 680, median idle process-tree
+PSS went from 21.45 to 30.18 MiB before the first `--agent` screenshot
+and from 21.57 to 30.24 MiB after it. Each sample summed Linux
+`smaps_rollup` PSS for the parent and renderer 250 ms after the initial
+observation or fully drained PNG. Shared-page accounting and host load
+can affect these numbers. They are not peaks or estimates for other pages.
+
+The live site can change. The reproducible regression below uses no website
+assets or network, and the engine does not select rules by hostname.
+
 ## Reproduce and review
 
 Run from the repository root:
 
 ```sh
 python3 -B browser/build.py
-./form --check --architecture "$(cat browser/profile.pin)" browser/Layout.form
+for root in Layout Raster Overflow Paint; do
+    ./form --check --architecture "$(cat browser/profile.pin)" "browser/$root.form"
+done
+awk '/^law / {print $2}' browser/Profile.form browser/cascade/Profile.form | sort -u | wc -l
 python3 -B -Werror browser/test_render_model.py -v
+python3 -B -Werror browser/test_overflow.py -v
 python3 -B -Werror browser/test_render_model.py --all-widths
 python3 -B -Werror browser/test_flow.py -v
 ```
 
-The short native suite also checks resize, one-sided auto margins, scrolled
-borders, exact-fit wrapping, all 256 alpha weights, clipped image scaling,
-and clicks immediately before and on a shared edge. The rejection tests
+`test_responsive_command_and_card_rows` exercises a layered sheet, inherited
+variables, a nested command row and three contained WebP cards. It checks
+both sides of the 400 px and 427 px content thresholds after resizing,
+including every pixel in the card area. Other native tests check one-sided
+auto margins, scrolled borders, exact-fit wrapping, all 256 alpha weights,
+clipped image scaling, and clicks immediately before and on a shared edge.
+The rejection tests
 change instructions in private source copies, propose new flows without
 the approval footer, and require the **specific theorem** to fail before any
 assembly is written. A stronger test changes the shared model and all four
 centering calculations to divide by three. They agree with one another,
-but `gutterBalance` still fails. A separate test removes a law and updates
-the byte digest while retaining the approved key. Form must reject the
-smaller job.
+but `gutterBalance` still fails. Another changes the half-pixel bias in both
+`brCellStep` and its local model. `gridSum` rejects the matching error.
+The band tests mutate the crop packing, radius input, projection, inner
+right edge and fill height individually. A separate test removes a law and
+updates the byte digest while retaining the approved key. Form must reject
+the smaller job.
 
 The production render and cascade stages each require `2:PROFILE_SHA:CONTRACT_KEY` plus the
 ordered module list. The first digest covers the complete `Profile.form`,

@@ -32,6 +32,13 @@ resize:320x640` to reflow the current DOM. For a selection, pass `--action
 select:X,Y --action extend:X,Y` or `--action select-all`. This exposes the
 text in JSON without accessing the system clipboard.
 
+To read a long line or a horizontal gallery, point at it and use the
+horizontal wheel or **Shift+wheel**. The CLI equivalents are `--action
+pan-right:X,Y` and `--action pan-left:X,Y`. Each moves up to 64 CSS pixels
+inside the scrollable area at that viewport point. In a dump, `pan` is
+the current offset and `reach` the maximum. Node boxes describe layout
+before horizontal panning, while the draw rectangles include clipping.
+
 On Start, open **Make a sighting card**. Type a sample bird, select a
 habitat and click the label **Seen in flight**. **Preview** updates the note
 in place. **Make card** submits a local GET form to a new document. Choose
@@ -67,6 +74,7 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 | Ctrl+Shift+J | Open a separate Jcode Vault review, if installed |
 | Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, zoom out, reset |
 | Page Up/Down, Home, End | Scroll the document |
+| Horizontal wheel, Shift+wheel | Pan the scrollable row under the pointer |
 
 ### Private form handoff (optional, Linux desktop)
 
@@ -122,6 +130,8 @@ offset, one space and one of `scroll`, `click:X,Y`, `resize:WxH`,
 no embedded control bytes. Wait for a complete reply before the next event.
 Malformed commands end the session, as do EOF and five idle minutes.
 A failed visit returns a status without discarding the previous tab.
+The phone viewer's `scroll` offset is vertical. The horizontal pan commands
+belong to the CLI and JSON agent protocol, not this viewer event list.
 
 Each reply is `FMB1`, then 11 big-endian unsigned 32-bit words: flags
 (1 back, 2 forward, 4 editing, 8 failed), viewport width and height,
@@ -138,10 +148,12 @@ The C adapter and transport are tested, not covered by the renderer proofs.
 ## What runs where
 
 * **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`,
-  `Media` and `Style` cascade inline styles and eligible stylesheets in
-  document order. Pages using `:hover` or `:focus` update their cascade on
-  pointer or focus changes. `Layout`, `Lines`, `Tables` and `Flex` produce a retained
-  display list. `Paint` and `Raster` rasterize boxes, glyph masks and images
+  `Media`, `Layer`, `Vars` and `Style` cascade inline styles and eligible
+  stylesheets in document order. Pages using `:hover` or `:focus` update
+  their cascade on pointer or focus changes. `Layout`, `Lines`, `Tables`
+  and `Flex` produce a retained display list. `Overflow` computes scroll
+  ranges and clips retained draws.
+  `Paint` and `Raster` rasterize boxes, glyph masks and images
   into packed XRGB. `Actions` handles focus, hit testing and edits. `Find`
   searches through styled and wrapped text within a block, folds ASCII case
   and counts non-overlapping matches. Find queries are limited to 128 UTF-8 bytes.
@@ -158,9 +170,10 @@ The C adapter and transport are tested, not covered by the renderer proofs.
 * **C host:** window controls and input routing, jobs, navigation commits,
   resource access, renderer process management and IPC. SDL handles window
   events. On Wayland, `presenter.c` submits shared-memory buffers and waits
-  for release before reuse. The renderer uses FreeType for glyph masks and
-  libpng/libjpeg/libwebp for decoding. The host uses libcurl for HTTPS. None of
-  these libraries implements the DOM, page layout or scripting.
+  for release before reuse. The renderer uses FreeType for local font metrics,
+  glyph masks and static path icons, and libpng/libjpeg/libwebp for bitmap
+  decoding. The host uses libcurl for HTTPS. None of these libraries
+  implements the DOM, page layout or scripting.
 * **Boundaries:** each new document gets a fresh renderer process. It loads
   fixed fonts, restricts syscalls, then receives bytes. Requests for CSS and
   images are resolved and checked by the parent. The renderer sends pixels
@@ -174,7 +187,8 @@ The C adapter and transport are tested, not covered by the renderer proofs.
 Local links start at the initial document's directory, not the host's `/`.
 The loader opens path components relative to that directory without following
 symlinks. Use a dedicated fixture directory. Local files are limited to HTML,
-CSS, PNG, JPEG and static WebP. The local examples and automated tests run offline.
+CSS, PNG, JPEG, static WebP and a small SVG icon subset for image requests
+only. The local examples and automated tests run offline.
 
 ## Reading public pages
 
@@ -226,8 +240,34 @@ authenticated browsing. Do not treat these policies as a complete security revie
   content-box and border-box sizing, minimum dimensions, and percentage
   width limits against the containing block. A `ch` max-width uses the
   measured zero glyph. The reader still constrains oversized boxes to the
-  available width. A normal-flow percentage
-  height needs a definite parent height or the initial containing block.
+  available width. A normal-flow percentage height needs a definite parent
+  height or the initial containing block.
+* **Custom properties:** supported declarations can use inherited,
+  case-sensitive `--name` values, `var()` aliases and nested fallbacks.
+  Names are unescaped and at most 128 bytes. The substitution buffers hold
+  511 bytes of text, with at most 16 levels of expansion. Cycles invalidate
+  the affected bindings. Substitution still uses the ordinary property
+  parser and charges the stylesheet work budget.
+* **Flex and overflow:** up to 32 items per container, including simple
+  anonymous text items. Supported cases include nested rows and columns,
+  gaps, centered wrapped rows and a single shrinkable scroll area next to
+  fixed peers. A nonshrinking row can pan inside `overflow-x:auto` or
+  `scroll`. `hidden` and `clip` cut off horizontal overflow. Unsupported
+  arrangements can fall back to ordinary flow. A flex basis can use
+  `min(75%, 220px)` in either order (whole percentages). Height and
+  minimum height accept `clamp(50px, 20vw, 110px)` with pixel or viewport
+  lengths. These are specific cases, not a general CSS expression parser.
+* **Text:** fractional monospace sizes and supported negative letter spacing
+  use the local fixed face's design advance. ASCII cell positions follow
+  rounded cumulative edges, including across line breaks within a text
+  node. Glyph masks still use integer sizes. Multibyte characters use the
+  platform glyph advance. No web fonts are fetched.
+* **Images:** `object-fit:contain` centers an aspect-preserving bitmap in
+  its box. Animated WebP is unsupported. External SVG icons must fit in
+  8 KiB and have an integer `viewBox="0 0 W H"` up to 128 by 128, an
+  optional plain title and one self-closing filled path. The parser accepts
+  lines, cubic curves and limited circular arcs, not inline SVG, transforms,
+  references, styles or scripts. Unsupported images use the normal fallback.
 * **Navigation:** simple lists in navigation landmarks wrap into rows by
   default. On HTTPS pages, `Menus` recognizes up to 64 explicit button/panel
   pairs inside `nav` or `role=navigation`. Click or focus and press Enter to
@@ -243,8 +283,9 @@ authenticated browsing. Do not treat these policies as a complete security revie
   the ASCII case-insensitive `i` flag. Structural tests include `:first-child`,
   `:last-child`, `:only-child`, `:empty`, `:first-of-type`, `:last-of-type`,
   `:only-of-type` and `:not()` around a single supported simple pseudo-class.
-  A whole `:where(...)` selector list has zero specificity. Top-level
-  `@layer` blocks and ordering statements support up to 63 flat layers,
+  A comma list shares one rule slot and uses the highest specificity among
+  matching branches only. A whole `:where(...)` list has zero specificity.
+  Top-level `@layer` blocks and ordering statements support up to 63 flat layers,
   with reversed precedence for important declarations. Nested rules,
   dotted layer names and `:where(...)` inside complex selectors are skipped.
   Also supported: `:link`, `:enabled`,
@@ -290,15 +331,16 @@ GET requests and resource loading, not the public IPv4 socket filter.
 KVM, cpio and bubblewrap. It compares the same Help navigation dump on an
 isolated Linux tree and the Form guest, with no Qt libraries in the tree.
 For the Linux-only set, use `python3 -B -Werror -m unittest discover -s browser
--p 'test_[abfhmrst]*.py' -v`. The last command in the block exercises the full
-Niri desktop, including the native browser's Start → Guide → Back pixels,
+-p 'test_[!g]*.py' -v` (excludes `test_guest.py`). The last command in the
+block exercises the full Niri desktop, including the native browser's
+Start → Guide → Back pixels,
 the scripted preview, the submitted card and its query disclosure.
 
 The Form compiler accepts at most 192 KiB per architecture. The browser has
 three complete architecture-v2 call graphs:
 
-* `profile.pin` and `Profile.form` cover HTML, layout, rasterization, editing,
-  selection and find.
+* `profile.pin` and `Profile.form` cover HTML, layout, horizontal clipping,
+  rasterization, editing, selection and find.
 * `cascade/profile.pin` and `cascade/Profile.form` cover stylesheets, media,
   matching and computed styles. Both this pin and the render pin require a
   contract key for the reviewed laws, static data and plans in every module.
@@ -342,9 +384,9 @@ C adapter, libraries or OS isolation. Pixel and guest comparisons are tests.
 ## Compatibility limits
 
 The parser, selectors, cascade, line breaking and tables are subsets. Flex
-supports bounded single-line rows and columns, not arbitrary wrapping or
-shrinking. There is no general grid or positioning implementation, complex
-text shaping, full JavaScript, general web API surface, media playback,
+does not implement arbitrary shrinking or wrapped columns. There is no
+general grid or positioning implementation, complex text shaping,
+full JavaScript, general web API surface, media playback,
 persistent site storage or production security assessment. The notebook's
 state lasts until reload or navigation. One public page rendering correctly
 is not a claim of compatibility with the wider web.
