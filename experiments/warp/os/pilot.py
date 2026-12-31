@@ -42,8 +42,7 @@ def handoff(work):
     )
 
 
-def prepare(work, installed):
-    data = image.snapshot(installed)
+def prepare(work, data):
     public = work / "guest"
     public.mkdir()
     limits = image.build(data, public)
@@ -60,7 +59,7 @@ def prepare(work, installed):
     return public
 
 
-def run(public, header, mode, width):
+def command(public, header, mode, width):
     # Same confinement as the Just Rust Warp lab. No host home, other device
     # nodes, network, compiler checkout, host caches, or executable input.
     node = Path("/dev/dri/renderD128")
@@ -107,7 +106,14 @@ def run(public, header, mode, width):
         (public, "/guest"),
         *[
             (HERE / name, "/opt/warp/os/" + name)
-            for name in ("device.py", "entry.py", "image.py", "timing.py")
+            for name in (
+                "device.py",
+                "entry.py",
+                "image.py",
+                "timing.py",
+                "compare.py",
+                "pairs.py",
+            )
         ],
     ]:
         cmd += ["--ro-bind", src, dest]
@@ -157,12 +163,15 @@ def run(public, header, mode, width):
         mode,
         str(width),
     ]
-    return sp.run(cmd, timeout=50, check=False).returncode
+    return cmd
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("mode", choices=("warp-verify", "warp-bench", "warp-batch", "smoke", "cubin"))
+    ap.add_argument(
+        "mode",
+        choices=("warp-verify", "warp-bench", "warp-batch", "warp-pairs", "smoke", "cubin"),
+    )
     ap.add_argument("width", nargs="?", type=int, default=1025)
     ap.add_argument("--images", type=Path, default=image.ROOT / ".lake/serverless")
     args = ap.parse_args()
@@ -170,10 +179,13 @@ def main():
         ap.error("invalid table size")
     if launch.FORM.resolve() != image.ROOT:
         ap.error("the compiler and OS must use the same Form checkout")
+    if args.mode == "warp-pairs" and args.images != image.ROOT / ".lake/serverless":
+        ap.error("KVM requires the checkout's own trusted publisher")
     with TemporaryDirectory(dir=os.environ.get("JCODE_SCRATCH_DIR")) as tmp:
         work = Path(tmp)
         header = launch.slice_rows(work)
-        public = prepare(work, args.images)
+        data = image.snapshot(args.images)
+        public = prepare(work, data)
         if args.mode == "cubin":
             import cubins
 
@@ -185,7 +197,13 @@ def main():
             except BlockingIOError:
                 return 75
             # Keep the original lab resource ceilings per isolated run.
-            # No individual boot, batch or comparison crosses a jail boundary.
+            # Only the pairs benchmark connects a separate KVM process to
+            # the device lab. Neither device node is shared with the other.
+            if args.mode == "warp-pairs":
+                import pairs
+
+                pairs.run(command(public, header, args.mode, 0), GPU, work, data)
+                return 0
             if args.mode == "warp-verify":
                 jobs = [
                     (mode, args.width)
@@ -201,7 +219,9 @@ def main():
             else:
                 jobs = [(args.mode, args.width)]
             for mode, value in jobs:
-                status = run(public, header, mode, value)
+                status = sp.run(
+                    command(public, header, mode, value), timeout=50, check=False
+                ).returncode
                 if status:
                     print(f"{mode} failed ({status})", file=sys.stderr)
                     return status

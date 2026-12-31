@@ -38,9 +38,7 @@ def fixture(example, jobs):
         [source]
         if jobs == 1
         else [
-            source.replace(b"color", f"c{i}".encode()).replace(
-                b"77 * r", f"{77 + i} * r".encode()
-            )
+            source.replace(b"color", f"c{i}".encode()).replace(b"77 * r", f"{77 + i} * r".encode())
             for i in range(jobs)
         ]
     )
@@ -75,14 +73,11 @@ def jail(binary, *, fixed=False):
     # fmt: on
 
 
-def kvm(images, binary, mode, work):
-    import image
-
-    data = image.snapshot(images)
+def kvm(data, binary, mode, work):
     options = ["--kvm", "--memory", "128", "--output-bytes", "26000000"]
     if mode == "adapter":
         # Only the trusted, locally published adapter, never a downloaded VM.
-        boot = [images / "form-os", *options, "linux"]
+        boot = [work / "form-os", *options, "linux"]
     else:
         # A warm service admits the release once, just like GPU setup. Launch
         # exactly those checked bytes, not paths re-opened in the live build.
@@ -162,9 +157,7 @@ def measure(cmd, example, mode, rounds):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("mode", choices=("jail", "fixed", "kvm", "reuse", "adapter"))
-    ap.add_argument(
-        "--gpu", type=Path, default=Path.home() / "justrust-clean-room/experiments/gpu"
-    )
+    ap.add_argument("--gpu", type=Path, default=Path.home() / "justrust-clean-room/experiments/gpu")
     ap.add_argument("--images", type=Path)
     ap.add_argument("--rounds", type=int, choices=range(1, 32), default=7)
     args = ap.parse_args()
@@ -177,8 +170,13 @@ def main():
         else:
             import image
 
-            images = args.images or image.ROOT / ".lake/serverless"
-            cmd = kvm(images.resolve(strict=True), binary, args.mode, Path(tmp))
+            images = (args.images or image.ROOT / ".lake/serverless").resolve(strict=True)
+            cmd = kvm(
+                image.snapshot(images),
+                binary,
+                args.mode,
+                images if args.mode == "adapter" else Path(tmp),
+            )
         measure(cmd, example, args.mode, args.rounds)
 
 

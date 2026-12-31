@@ -16,6 +16,7 @@ import numpy as np
 import pyopencl as cl
 
 sys.path.append("/opt/warp/os")
+import compare
 import image
 import timing
 
@@ -159,7 +160,8 @@ class Appliance:
         start = image.MODULE + len(page) + self.app.size
         base = slot * image.RAM
         check(
-            base + image.RAM <= ram.size and (slot + 1) * 1040 <= noise.size, "guest arena bounds"
+            base + image.RAM <= ram.size and (slot + 1) * 1040 <= noise.size,
+            "guest arena bounds",
         )
         cl.enqueue_fill_buffer(q, ram, np.uint32(0), base + image.MODULE, image.RAM - image.MODULE)
         cl.enqueue_copy(q, ram, self.kernel, dst_offset=base, byte_count=image.MODULE)
@@ -174,7 +176,11 @@ class Appliance:
         send(ram, base + image.MBI, header)
         send(ram, base + image.MODULE, page)
         cl.enqueue_copy(
-            q, ram, self.app, dst_offset=base + image.MODULE + len(page), byte_count=self.app.size
+            q,
+            ram,
+            self.app,
+            dst_offset=base + image.MODULE + len(page),
+            byte_count=self.app.size,
         )
         if raw:
             send(ram, base + start, raw)
@@ -405,6 +411,7 @@ class Appliance:
         return result
 
     def compile(self, batch, **options):
+        cpu = compare.cpu_ms()
         started = perf_counter_ns()
         result, _ = self.submit(["relay"], batch.request, batch, **options)
         check(
@@ -424,6 +431,7 @@ class Appliance:
         result["cpu_compile_us"] = batch.reference(4) / 1000
         result["check_us"] = (perf_counter_ns() - begin) / 1000
         result["checked_us"] = (perf_counter_ns() - started) / 1000
+        result["checked_cpu_us"] = (compare.cpu_ms() - cpu) * 1000
         return result
 
 
@@ -515,11 +523,11 @@ def verify_capacity(vm):
     vm.islands()
 
 
-def bench(vm, jobs):
+def workload(vm, jobs):
     check(jobs in (1, 256, 1024), "invalid benchmark workload")
     n = 262144 if jobs == 1 else 1024
     source = drive.palette()
-    batch = drive.Batch(
+    return drive.Batch(
         vm.engine,
         [source]
         if jobs == 1
@@ -529,9 +537,15 @@ def bench(vm, jobs):
         ],
         n,
     )
+
+
+def bench(vm, jobs):
+    batch = workload(vm, jobs)
+    n = batch.width
     samples = []
     for trial in range(4):
         result = vm.compile(batch, slices=128)
+        compare.verify(jobs, batch.objects)
         samples.append(result)
         print(jobs, n, "warmup" if trial == 0 else f"trial {trial}", result, flush=True)
     print(
@@ -553,6 +567,7 @@ def bench(vm, jobs):
                 "cpu_compile_us",
                 "check_us",
                 "checked_us",
+                "checked_cpu_us",
                 "release_us",
                 "submit_thread_us",
                 "process_us",
@@ -581,12 +596,17 @@ def main():
         verify_capacity(vm)
     elif mode == "warp-bench":
         bench(vm, width)
+    elif mode == "warp-pairs":
+        import pairs
+
+        pairs.device(lambda count: workload(vm, count))
     elif mode == "warp-batch":
         check(not sys.stdout.isatty(), "redirect the object output")
         raw = sys.stdin.buffer.read(1024 * 1025 + 1)
         sources = raw.removesuffix(b"\0").split(b"\0", 1024)
         check(
-            len(sources) <= 1024 and all(0 < len(x) <= 1024 for x in sources), "invalid Rust batch"
+            len(sources) <= 1024 and all(0 < len(x) <= 1024 for x in sources),
+            "invalid Rust batch",
         )
         batch = drive.Batch(vm.engine, sources, width)
         vm.compile(batch, slices=128)
