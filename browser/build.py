@@ -69,11 +69,11 @@ def component(source, contracts, assembly, *, require_contract=False):
     return {name: assembly / (name + '.s') for name in fields[1:]}
 
 
-def combine(render, runtime):
-    if (render.keys() & runtime.keys() != {'Core'} or
-            render['Core'].read_bytes() != runtime['Core'].read_bytes()):
+def combine(first, second):
+    if (first.keys() & second.keys() != {'Core'} or
+            first['Core'].read_bytes() != second['Core'].read_bytes()):
         raise SystemExit('browser: expected only a byte-identical shared Core')
-    return render | runtime
+    return first | second
 
 
 def assemble(directory):
@@ -85,8 +85,9 @@ def assemble(directory):
         if path.name != 'Profile.form':
             shutil.copyfile(path, source / path.name)
     render = component(source, HERE, directory / 'render', require_contract=True)
+    cascade = component(source, HERE / 'cascade', directory / 'cascade', require_contract=True)
     runtime = component(source, HERE / 'runtime', directory / 'runtime')
-    objects = combine(render, runtime)
+    objects = combine(combine(render, cascade), runtime)
     bridge(directory, objects, source)
     return list(objects.values())
 

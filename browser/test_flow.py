@@ -229,11 +229,11 @@ end
         self.assemble(modules, candidate(modules), 'queryHexDigit failed type checking')
 
     def test_reviewed_profiles(self):
-        for contracts in (build.HERE, build.HERE / 'runtime'):
+        for contracts in (build.HERE, build.HERE / 'cascade', build.HERE / 'runtime'):
             with self.subTest(component=contracts.name):
                 pin, *names = (contracts / 'profile.pin').read_text().split()
                 plan = candidate([build.HERE / (name + '.form') for name in names])
-                if contracts == build.HERE:
+                if contracts != build.HERE / 'runtime':
                     key = pin.split(':')[2]
                     self.assertRegex(key, r'^[0-9a-f]{64}$')
                     plan += f'contract {key}\n'
@@ -241,28 +241,33 @@ end
                 self.assertEqual(pin.split(':')[1], hashlib.sha256(plan.encode()).hexdigest())
 
     def test_render_key_rejects_missing_law_after_repin(self):
-        # Dropping just one proof requirement still leaves other valid laws
-        # in Layout. A new byte digest cannot authorize the smaller job.
-        pin, *names = (build.HERE / 'profile.pin').read_text().split()
-        profile = (build.HERE / 'Profile.form').read_text()
+        # A new byte digest cannot authorize a smaller mathematical job,
+        # even if the affected module still has other valid laws.
         for path in build.HERE.glob('*.form'):
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text())
-        law, = (line for line in profile.splitlines(True) if line.startswith('law blockPlacement '))
+        for owner, theorem in [(build.HERE, 'blockPlacement'), (build.HERE / 'cascade', 'cascadeWinner')]:
+            with self.subTest(theorem=theorem):
+                self.check_reduced_profile(owner, theorem)
+
+    def check_reduced_profile(self, owner, theorem):
+        pin, *names = (owner / 'profile.pin').read_text().split()
+        profile = (owner / 'Profile.form').read_text()
+        law, = (line for line in profile.splitlines(True) if line.startswith(f'law {theorem} '))
         reduced = profile.replace(law, '')
-        contracts = self.work / 'contracts'
+        contracts = self.work / theorem
         contracts.mkdir()
         (contracts / 'Profile.form').write_text(reduced)
         digest = hashlib.sha256(reduced.encode()).hexdigest()
         key = pin.split(':')[2]
         (contracts / 'profile.pin').write_text(f"2:{digest}:{key} {' '.join(names)}\n")
-        assembly = self.work / 'out'
+        assembly = contracts / 'out'
         with self.assertRaisesRegex(SystemExit, 'architecture contract differs'):
             build.component(self.work, contracts, assembly, require_contract=True)
         self.assertFalse(list(assembly.iterdir()))
 
-    def render_modules(self):
-        names = (build.HERE / 'profile.pin').read_text().split()[1:]
+    def render_modules(self, contracts=build.HERE):
+        names = (contracts / 'profile.pin').read_text().split()[1:]
         for path in build.HERE.glob('*.form'):
             if path.stem != 'Profile':
                 self.source(path.stem, path.read_text().replace('system implements Profile',
@@ -290,6 +295,7 @@ end
         # digests. Supply *new* flows and pins for each broken implementation.
         # It has to be the named theorem that fails, before any assembly.
         modules = self.render_modules()
+        cascade = self.render_modules(build.HERE / 'cascade')
         mutations = [
             ('Media', 'mediaBoundary', 'if scaled < limit goto no', 'if scaled <= limit goto no'),
             ('Defaults', 'cascadeWinner', 'if priority < previous', 'if priority <= previous'),
@@ -313,7 +319,8 @@ end
                 self.assertEqual(source.count(original), 1)
                 try:
                     path.write_text(source.replace(original, broken))
-                    self.assemble(modules, candidate(modules), f'{law} failed type checking')
+                    owner = cascade if path in cascade else modules
+                    self.assemble(owner, candidate(owner), f'{law} failed type checking')
                 finally:
                     path.write_text(source)
 

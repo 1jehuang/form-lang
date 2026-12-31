@@ -1,7 +1,9 @@
 # Which rendering claims does Form check?
 
-The [render profile](Profile.form) contains **64 named laws across 15
-modules**. Form checks them before producing assembly. A law can constrain a
+The [render profile](Profile.form) and [cascade profile](cascade/Profile.form)
+contain **64 distinct named laws across 15 modules**. Both check the same
+`Core`, linked once after a byte comparison. Form checks each profile before
+producing its assembly. A law can constrain a
 single calculation, a call boundary or one step of a loop. This is not a
 claim that 64 CSS features, every input page or the final executable have
 been proved correct.
@@ -107,7 +109,7 @@ but `gutterBalance` still fails. A separate test removes a law and updates
 the byte digest while retaining the approved key. Form must reject the
 smaller job.
 
-The production renderer requires `2:PROFILE_SHA:CONTRACT_KEY` plus the
+The production render and cascade stages each require `2:PROFILE_SHA:CONTRACT_KEY` plus the
 ordered module list. The first digest covers the complete `Profile.form`,
 including its footer. The second binds the mathematical job independently
 of the implementation source hashes. The runtime still uses `2:PROFILE_SHA`
