@@ -174,6 +174,7 @@ def main():
             "warp-verify",
             "warp-bench",
             "warp-restore",
+            "warp-cohort",
             "warp-batch",
             "warp-pairs",
             "smoke",
@@ -224,7 +225,7 @@ def main():
                         "verify-capacity",
                     )
                 ]
-            elif args.mode in ("warp-bench", "warp-restore"):
+            elif args.mode in ("warp-bench", "warp-restore", "warp-cohort"):
                 jobs = [(args.mode, count) for count in (1, 256, 1024)]
             else:
                 jobs = [(args.mode, args.width)]

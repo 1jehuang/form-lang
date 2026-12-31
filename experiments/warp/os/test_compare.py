@@ -37,7 +37,8 @@ class Controls(unittest.TestCase):
             self.assertFalse(pairs.matches(timed, changed))
 
     def test_order(self):
-        order = [mode for trial, mode in pairs.trials() if trial > 0]
+        order = [mode for trial, mode in pairs.trials() if trial > 0 and mode != "relay4"]
+        self.assertEqual([t for t, m in pairs.trials() if m == "relay4"], [0, 1, 2, 3])
         for position in range(3):
             self.assertCountEqual(order[position::3], ["inside", "direct", "relay"] * 3)
 

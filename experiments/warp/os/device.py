@@ -1,5 +1,6 @@
 """Only the fixed lab shell starts this module. No device fallback."""
 
+import json
 import os
 import sys
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ MF = cl.mem_flags
 GUEST = Path("/guest")
 LANES = drive.LANES
 SLICE = 32768
+STATE_SIZES = (1024, image.RAM, 1040, 1024)
 # cl_khr_throttle_hints, not exported by the pinned PyOpenCL binding.
 CL_QUEUE_THROTTLE_KHR = 0x1097
 CL_QUEUE_THROTTLE_LOW_KHR = 1 << 2
@@ -102,7 +104,7 @@ class CleanBoot:
 
 
 class Appliance:
-    def __init__(self):
+    def __init__(self, slots=1):
         e = self.engine = drive.Engine()
         self.ctx = e.ctx
         # The default Intel queue can spin for much of a boot even when the
@@ -137,10 +139,15 @@ class Appliance:
         self.code = resident(self.sites)
         self.kernel = resident((GUEST / "ram").read_bytes())
         self.app = resident((GUEST / "init").read_bytes())
-        self.vm = cl.Buffer(self.ctx, MF.READ_WRITE, 1024)
-        self.ram = cl.Buffer(self.ctx, MF.READ_WRITE, image.RAM)
-        self.noise = cl.Buffer(self.ctx, MF.READ_ONLY, 1040)
-        self.log = cl.Buffer(self.ctx, MF.READ_WRITE, 1024)
+        check(slots in (1, 4), "unexpected VM count")
+        self.vm, self.ram, self.noise, self.log = (
+            cl.Buffer(self.ctx, flags, slots * n)
+            for flags, n in zip(
+                (MF.READ_WRITE, MF.READ_WRITE, MF.READ_ONLY, MF.READ_WRITE),
+                STATE_SIZES,
+                strict=True,
+            )
+        )
         self.resident_bytes = sum(
             buf.size
             for buf in (
@@ -203,10 +210,7 @@ class Appliance:
         check(0 < size <= 1024 * 1036, "invalid clean boot length")
         t0 = perf_counter_ns()
         q = self.q
-        state = tuple(
-            cl.Buffer(self.ctx, MF.READ_WRITE, b.size)
-            for b in (self.vm, self.ram, self.noise, self.log)
-        )
+        state = tuple(cl.Buffer(self.ctx, MF.READ_WRITE, n) for n in STATE_SIZES)
         regs, ram, noise, log = state
         for buf in (regs, log):
             cl.enqueue_fill_buffer(q, buf, np.uint32(0), 0, buf.size)
@@ -318,34 +322,107 @@ class Appliance:
             )
         print(f"{n} concurrent Form guests, private RAM and guarded replies matched")
 
+    def reserve(self, batch):
+        cap = len(batch.request)
+        check(
+            1 <= batch.jobs <= 1024
+            and 1 <= batch.width <= 262144
+            and batch.width * batch.jobs <= 1048576
+            and cap == batch.jobs * 1036
+            and 0 < batch.quantum <= 1024,
+            "invalid request envelope",
+        )
+        check(
+            drive.TILE == 1024
+            and drive.PREFIX == 2048
+            and batch.tiles == (batch.width + 1023) // 1024
+            and batch.groups == batch.tiles * batch.jobs
+            and batch.reply.nbytes == 16 * batch.groups + batch.jobs * (2048 + 4 * batch.width),
+            "invalid compiler reply layout",
+        )
+        # Replace the standalone compiler upload buffer with the VM's
+        # guarded stdout. Neither candidate arena is shared across jobs.
+        batch.src = None
+        if not batch.dst.flags & MF.READ_WRITE:
+            batch.dst = cl.Buffer(self.ctx, MF.READ_WRITE, batch.reply.size)
+        cl.enqueue_fill_buffer(self.q, batch.dst, np.uint8(0xA5), 0, batch.reply.size)
+
+    def enqueue(self, batch, regs, ram, out, start):
+        q = self.q
+        admitted = self.admit(
+            q,
+            (LANES,),
+            (LANES,),
+            regs,
+            ram,
+            np.uint32(start),
+            np.uint32(batch.jobs),
+            out,
+        )
+        compiled = self.engine.compile(
+            q,
+            (LANES * batch.groups,),
+            (LANES,),
+            out,
+            np.uint32(batch.width),
+            np.uint32(drive.TILE),
+            batch.dst,
+        )
+        last = self.retire(
+            q,
+            (LANES,),
+            (LANES,),
+            regs,
+            batch.dst,
+            *map(
+                np.uint32,
+                (
+                    batch.groups,
+                    batch.width,
+                    batch.tiles,
+                    drive.TILE,
+                    batch.quantum,
+                    batch.reply.size // 4,
+                ),
+            ),
+        )
+        return admitted, compiled, last
+
+    def receive(self, batch, report):
+        event = cl.enqueue_copy(self.q, batch.reply, batch.dst, is_blocking=True)
+        batch.status = batch.reply[: 16 * batch.groups].view("<u4").reshape(-1, 4)
+        batch.objects = memoryview(batch.reply)[16 * batch.groups :]
+        if report["flags"] != 2:
+            check(not any(batch.objects), "failed batch retained object bytes")
+        return event
+
+    @staticmethod
+    def verify(batch, result):
+        check(
+            result["done"]
+            and not result["status"]
+            and not result["error"]
+            and result["flags"] == 2
+            and result["boots"] == 1
+            and result["schedule"] == 1
+            and result["written"] == len(batch.request),
+            f"uncommitted GPU batch: {result}",
+        )
+        batch.complete()
+        begin = perf_counter_ns()
+        # No reference data, job status or output from the device can select
+        # the expected result. Compare every ELF and table word, unconditionally.
+        result["cpu_compile_us"] = batch.reference(4) / 1000
+        result["check_us"] = (perf_counter_ns() - begin) / 1000
+
     def submit(self, args, raw, batch=None, *, slices=48, clean=None):
         q = self.q
         t0 = perf_counter_ns()
+        check(self.ram.size == image.RAM, "expected single guest")
         cap = len(batch.request) if batch is not None else max(32, len(raw))
         check(0 < cap <= 1024 * 1036 and 0 < slices <= 256, "invalid bounded launch")
         if batch is not None:
-            check(
-                1 <= batch.jobs <= 1024
-                and 1 <= batch.width <= 262144
-                and batch.width * batch.jobs <= 1048576
-                and cap == batch.jobs * 1036
-                and 0 < batch.quantum <= 1024,
-                "invalid request envelope",
-            )
-            check(
-                drive.TILE == 1024
-                and drive.PREFIX == 2048
-                and batch.tiles == (batch.width + 1023) // 1024
-                and batch.groups == batch.tiles * batch.jobs
-                and batch.reply.nbytes == 16 * batch.groups + batch.jobs * (2048 + 4 * batch.width),
-                "invalid compiler reply layout",
-            )
-            # Replace the standalone compiler upload buffer with the VM's
-            # guarded stdout. Neither candidate arena is shared across jobs.
-            batch.src = None
-            if not batch.dst.flags & MF.READ_WRITE:
-                batch.dst = cl.Buffer(self.ctx, MF.READ_WRITE, batch.reply.size)
-            cl.enqueue_fill_buffer(q, batch.dst, np.uint8(0xA5), 0, batch.reply.size)
+            self.reserve(batch)
         out = cl.Buffer(self.ctx, MF.READ_WRITE, cap + 64)
         cl.enqueue_fill_buffer(q, out, np.uint8(0xA5), 0, cap + 64)
         uploads, downloads, restores = [], [], []
@@ -389,43 +466,7 @@ class Appliance:
             if batch is not None:
                 # All stages queued before release. No host-side status read,
                 # conditional launch, reformatting or CPU retry in this chain.
-                admitted = self.admit(
-                    q,
-                    (LANES,),
-                    (LANES,),
-                    self.vm,
-                    self.ram,
-                    np.uint32(start),
-                    np.uint32(batch.jobs),
-                    out,
-                )
-                compiled = self.engine.compile(
-                    q,
-                    (LANES * batch.groups,),
-                    (LANES,),
-                    out,
-                    np.uint32(batch.width),
-                    np.uint32(drive.TILE),
-                    batch.dst,
-                )
-                last = self.retire(
-                    q,
-                    (LANES,),
-                    (LANES,),
-                    self.vm,
-                    batch.dst,
-                    *map(
-                        np.uint32,
-                        (
-                            batch.groups,
-                            batch.width,
-                            batch.tiles,
-                            drive.TILE,
-                            batch.quantum,
-                            batch.reply.size // 4,
-                        ),
-                    ),
-                )
+                admitted, compiled, last = self.enqueue(batch, self.vm, self.ram, out, start)
         except BaseException:
             release.set_status(-1)
             raise
@@ -465,11 +506,7 @@ class Appliance:
         downloads.append(cl.enqueue_copy(q, guard, out, src_offset=cap, is_blocking=True))
         check(np.all(guard == 0xA5), "output guard overwritten")
         if batch is not None:
-            downloads.append(cl.enqueue_copy(q, batch.reply, batch.dst, is_blocking=True))
-            batch.status = batch.reply[: 16 * batch.groups].view("<u4").reshape(-1, 4)
-            batch.objects = memoryview(batch.reply)[16 * batch.groups :]
-            if report["flags"] != 2:
-                check(not any(batch.objects), "failed batch retained object bytes")
+            downloads.append(self.receive(batch, report))
         report["download_us"] = sum(timing.durations(stamps(downloads))) / 1000
         report["wall_us"] = (perf_counter_ns() - t0) / 1000
         check(
@@ -504,22 +541,7 @@ class Appliance:
         cpu = compare.cpu_ms()
         started = perf_counter_ns()
         result, _ = self.submit(["relay"], batch.request, batch, **options)
-        check(
-            result["done"]
-            and not result["status"]
-            and not result["error"]
-            and result["flags"] == 2
-            and result["boots"] == 1
-            and result["schedule"] == 1
-            and result["written"] == len(batch.request),
-            f"uncommitted GPU batch: {result}",
-        )
-        batch.complete()
-        begin = perf_counter_ns()
-        # No reference data, job status or output from the device can select
-        # the expected result. Compare every ELF and table word, unconditionally.
-        result["cpu_compile_us"] = batch.reference(4) / 1000
-        result["check_us"] = (perf_counter_ns() - begin) / 1000
+        self.verify(batch, result)
         result["checked_us"] = (perf_counter_ns() - started) / 1000
         result["checked_cpu_us"] = (compare.cpu_ms() - cpu) * 1000
         return result
@@ -639,6 +661,130 @@ def workload(vm, jobs):
     )
 
 
+def cohort(vm, jobs):
+    # Four private restores of one public template. One workgroup runs
+    # the guests together. Compiler chains and CPU checks remain ordered.
+    n = 4
+    batches = [workload(vm, jobs) for _ in range(n)]
+    size = len(batches[0].request)
+    clean = vm.clean_boot(size)
+    state = vm.vm, vm.ram, vm.noise, vm.log
+    check(
+        all(dst.size == n * src.size for dst, src in zip(state, clean.state, strict=True)),
+        "wrong pool allocation",
+    )
+    # Boot expects cap+64 bytes per slot. Round the stride, never the
+    # admitted request length. Check the entire unused tail including padding.
+    stride = ((size + 64 + 1023) // 1024) * 1024
+    out = cl.Buffer(vm.ctx, MF.READ_WRITE, n * stride)
+    regions = [
+        tuple(
+            buf.get_sub_region(i * span, span)
+            for buf, span in ((vm.vm, 1024), (vm.ram, image.RAM), (out, stride))
+        )
+        for i in range(n)
+    ]
+    original = batches[0].request
+    bad = drive.Batch(
+        vm.engine, [cases.source(f"{batches[0].width - 2}-i")], batches[0].width
+    ).request
+    q = vm.q
+    for trial in range(-1, 4):
+        # Negative control outside timing: three distinct good requests and
+        # a fault in the middle VM. Subsequent timed inputs match CPU trials.
+        for slot, batch in enumerate(batches):
+            batch.request = original
+            if trial < 0:
+                batch.request = original.replace(b"29 * b", f"{29 + slot} * b".encode(), 1)
+                if slot == 1:
+                    batch.request = original[:-1036] + bad
+        cpu = compare.cpu_ms()
+        started = perf_counter_ns()
+        uploads = []
+        cl.enqueue_fill_buffer(q, out, np.uint8(0xA5), 0, out.size)
+        for i, batch in enumerate(batches):
+            vm.reserve(batch)
+            check(len(batch.request) == clean.size, "wrong cohort request length")
+            for dst, src in zip(state, clean.state, strict=True):
+                cl.enqueue_copy(q, dst, src, byte_count=src.size, dst_offset=i * src.size)
+            uploads.append(
+                cl.enqueue_copy(
+                    q,
+                    vm.ram,
+                    batch.request,
+                    dst_offset=i * image.RAM + clean.start,
+                    is_blocking=False,
+                )
+            )
+        release = cl.UserEvent(vm.ctx)
+        try:
+            for step in range(128):
+                vm.boot(
+                    q,
+                    (n,),
+                    (n,),
+                    vm.vm,
+                    vm.ram,
+                    vm.code,
+                    vm.map,
+                    vm.noise,
+                    out,
+                    np.uint32(stride - 64),
+                    vm.log,
+                    vm.app,
+                    np.uint32(SLICE),
+                    wait_for=[release] if not step else None,
+                )
+            for batch, (regs, ram, stream) in zip(batches, regions, strict=True):
+                _, _, last = vm.enqueue(batch, regs, ram, stream, clean.start)
+        except BaseException:
+            release.set_status(-1)
+            raise
+        q.flush()
+        release.set_status(cl.command_execution_status.COMPLETE)
+        q.flush()
+        last.wait()
+        reports = vm.read(vm.vm, vm.vm.size).view("<u4").reshape(n, -1)
+        for i, batch in enumerate(batches):
+            guard = np.empty(stride - size, np.uint8)
+            cl.enqueue_copy(q, guard, out, src_offset=i * stride + size, is_blocking=True)
+            check(np.all(guard == 0xA5), "cohort output overrun")
+            report = dict(zip(FIELDS, map(int, reports[i])))
+            vm.receive(batch, report)
+            if trial < 0 and i == 1:
+                check(
+                    report["flags"] == 1
+                    and batch.status[-1, 0] == 4
+                    and not np.any(batch.status[:-1, 0]),
+                    "wrong neighboring VM refusal",
+                )
+            else:
+                vm.verify(batch, report)
+        elapsed = (perf_counter_ns() - started) / 1e6
+        used = compare.cpu_ms() - cpu
+        if trial >= 0:
+            for batch in batches:
+                compare.verify(jobs, batch.objects)
+            buffers = (
+                vm.resident_bytes + sum(STATE_SIZES) + out.size + sum(b.dst.size for b in batches)
+            )
+            print(
+                json.dumps(
+                    {
+                        "jobs": jobs,
+                        "parallel": n,
+                        "trial": trial,
+                        "wall_ms": elapsed,
+                        "cpu_ms": used,
+                        "buffers": buffers,
+                    }
+                ),
+                flush=True,
+            )
+        else:
+            print("three independent verified streams and one erased neighbor", flush=True)
+
+
 def exercise_restore(vm, batch):
     original = batch.request
     full = vm.compile(batch, slices=128)
@@ -727,7 +873,7 @@ def bench(vm, jobs, *, restore=False):
 
 def main():
     mode, width = sys.argv[1], int(sys.argv[2])
-    vm = Appliance()
+    vm = Appliance(4 if mode == "warp-cohort" else 1)
     if mode == "smoke":
         print(vm.guest(["upper", "mask"], b"hello 12\n", b"HELLO ##\n"))
     elif mode == "verify-guests":
@@ -740,6 +886,8 @@ def main():
         verify_capacity(vm)
     elif mode in ("warp-bench", "warp-restore"):
         bench(vm, width, restore=mode == "warp-restore")
+    elif mode == "warp-cohort":
+        cohort(vm, width)
     elif mode == "warp-pairs":
         import pairs
 
