@@ -22,5 +22,4 @@ typedef struct {
 bool observe(const Doc *d, unsigned offset, const Match *match);
 bool form_hints(const Doc *d);
 bool print_form_plan(Page *p, unsigned revision);
-Draw *reference_draw(const Doc *d, unsigned node);
 void json_quote(FILE *f, Word p, Word len);

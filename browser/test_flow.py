@@ -236,7 +236,7 @@ end
     def test_render_key_rejects_missing_law_after_repin(self):
         # A refreshed source digest cannot authorize a smaller mathematical job.
         self.copy_sources()
-        for theorem in ('blockPlacement', 'cascadeWinner'):
+        for theorem in ('blockPlacement', 'cascadeWinner', 'frameCommit'):
             with self.subTest(theorem=theorem):
                 self.check_reduced_profile(theorem)
 
@@ -300,6 +300,21 @@ end
         # It has to be the named theorem that fails, before any assembly.
         modules = self.render_modules()
         mutations = [
+            ('Document', 'openPolicy', 'if limited == 0 goto bad', 'if limited != 0 goto bad'),
+            ('Document', 'viewportRange', 'if height > 3072', 'if height >= 3072'),
+            ('Document', 'documentStart', 'call brParse d p len', 'call brParse d len p'),
+            ('Document', 'localScriptsOnly', 'remaining = 32', 'remaining = 33'),
+            ('Pipeline', 'styleRollback', 'store64 d mark Doc_used', 'store64 d used Doc_used'),
+            ('Pipeline', 'styleRetry', 'if error != 3 goto fail', 'if error == 3 goto fail'),
+            ('Pipeline', 'retainedIndex', 'if i > n goto none', 'if i >= n goto none'),
+            ('Pipeline', 'stableGeometry', 'if pass >= 5 goto fail', 'if pass > 5 goto fail'),
+            ('Pipeline', 'stableGeometry', 'if after != before goto supply', 'if after == before goto supply'),
+            ('Interaction', 'actionableRun', 'call baIsLabel node', 'call baIsLabel r'),
+            ('Interaction', 'activationBits', 'bit = flags >> 1', 'bit = flags >> 2'),
+            ('Display', 'deferredPaint', 'store32 r 7 Notice_kind', 'store32 r 0 Notice_kind'),
+            ('Display', 'frameCommit', 'call brHighlight d a b', 'call brHighlight d b a'),
+            ('Display', 'frameCommit', 'call brMatch d start stop', 'call brMatch d stop start'),
+            ('Display', 'frameCommit', 'bytes = bytes * 4', 'bytes = bytes * 8'),
             ('Png', 'pngBigEndian', 'b = x >> 24', 'b = x >> 23'),
             ('PngOut', 'pngBitLimit', 'if n > limit goto fail', 'if n >= limit goto fail'),
             ('Inflate', 'deflateBitLimit', 'if next > limit goto bad', 'if next >= limit goto bad'),

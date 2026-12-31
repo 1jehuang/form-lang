@@ -127,7 +127,8 @@ class AgentTest(unittest.TestCase):
 
     def test_native_entry_counts_no_eager_raster_or_replay(self):
         binary = self.work / 'instrumented'
-        hooks = ['brParse', 'brLayout', 'brRun', 'brEdit', 'brActivate', 'brPaint', 'brSelected']
+        hooks = ['fk_3_brParse', 'fk_1_brLayout', 'fk_2_brRun', 'fk_4_brEdit',
+                 'fk_4_brActivate', 'fk_1_brPaint', 'fk_5_brSelected']
         build.link(self.work, binary, (build.HERE / 'tests/agent_counts.c',
                                       *('-Wl,--wrap=' + name for name in hooks)))
         with self.agent(BROWSER.parent / 'pages/workshop.html', binary=binary) as ask:

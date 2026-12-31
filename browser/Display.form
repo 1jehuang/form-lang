@@ -1,0 +1,313 @@
+import Types
+import FrameTypes
+import RenderModel
+system implements Profile
+
+# Copy at most cap-1 bytes, suppress ASCII control characters and always
+# terminate. The label is display data, never an address or action token.
+proc brLabel dst cap src
+local c
+if cap == 0 goto empty
+if src == 0 goto done
+loop:
+if cap <= 1 goto done
+c = load8 src
+if c == 0 goto done
+if c < 32 goto space
+if c != 127 goto put
+space:
+c = 32
+put:
+store8 dst c
+dst = dst + 1
+src = src + 1
+cap = cap - 1
+goto loop
+done:
+store8 dst 0
+empty:
+return dst
+end
+
+# At most 20 digits for the unsigned 64-bit input. Decimal status messages
+# use only the bounded count supplied by the find pass.
+proc rfDigits p x
+local t
+if x < 10 goto digit
+t = x / 10
+p = call rfDigits p t
+x = x % 10
+digit:
+x = x + 48
+store8 p x
+p = p + 1
+return p
+end
+
+string rfMiss "No match"
+string rfOf " of "
+string rfBasic "Stylesheet limit reached. Using basic layout."
+string rfMissing "HTTPS   /   Scripts off   /   Some styles unavailable"
+
+proc rfFindText f d
+local s q a t cursor reverse m work status
+s = load64 f Frame_bytes
+q = load64 f Frame_query
+a = load64 f Frame_a
+m = load64 f Frame_match
+t = load64 f Frame_b
+if t == 0 goto compare
+s = q
+compare:
+cursor = 0
+if a == 0 goto remember
+t = call brEq s q
+if t == 0 goto remember
+cursor = load64 m Match_start
+remember:
+if s == q goto search
+call brLabel q 129 s
+search:
+reverse = 0
+if a != 2 goto run
+reverse = 1
+run:
+work = load64 f Frame_findWork
+call brFind d s cursor reverse m work
+status = load64 f Frame_reply
+status = status + Status_data
+t = load64 m Match_start
+if t != 0 goto found
+t = load8 s
+if t == 0 goto done
+t = addr rfMiss
+call brLabel status 256 t
+goto done
+found:
+t = load64 m Match_current
+status = call rfDigits status t
+t = addr rfOf
+status = call jsCopy status t 4
+t = load64 m Match_count
+status = call rfDigits status t
+store8 status 0
+done:
+return 0
+end
+
+# Resolve all indices against the final layout, not the old draw list.
+proc rfStable f d
+local op a b pos t
+op = load64 f Frame_op
+if op == 14 goto pick
+if op == 16 goto all
+if op != 12 goto done
+call rfFindText f d
+goto done
+pick:
+a = load64 f Frame_a
+b = load64 f Frame_b
+pos = call brPick d a b
+store64 f pos Frame_anchor
+store64 f pos Frame_extent
+goto done
+all:
+store64 f 1 Frame_anchor
+store64 f 0xffffffffffffffff Frame_extent
+done:
+t = load64 d Doc_error
+if t != 0 goto bad
+t = call rfPresent f d
+return t
+bad:
+return 0
+end
+
+proc rfNotice f d r
+local t node cursor editing p
+t = load64 d Doc_scroll
+store32 r t Notice_top
+t = load64 d Doc_bottom
+store32 r t Notice_bottom
+t = load64 d Doc_count
+store32 r t Notice_nodes
+t = load64 d Doc_length
+store32 r t Notice_draws
+node = load64 d Doc_hover
+if node == 0 goto focus
+store32 r 1 Notice_hovering
+t = call brLink node
+if t == 0 goto focus
+cursor = call brEditable t
+cursor = cursor + 1
+store32 r cursor Notice_cursor
+focus:
+node = load64 d Doc_focus
+editing = call brEditable node
+store32 r editing Notice_editing
+if node == 0 goto title
+t = load64 node Node_display
+if t != 9 goto title
+store32 r 1 Notice_button
+title:
+p = r + Notice_size
+t = load64 d Doc_title
+call brLabel p 256 t
+p = r + Status_data
+t = load8 p
+if t != 0 goto done
+t = load64 d Doc_message
+call brLabel p 256 t
+t = load8 p
+if t != 0 goto done
+if editing != 0 goto done
+t = load64 f Frame_web
+if t == 0 goto done
+t = load64 f Frame_basic
+if t != 0 goto basic
+t = load64 f Frame_missing
+if t == 0 goto done
+t = addr rfMissing
+goto warn
+basic:
+t = addr rfBasic
+warn:
+call brLabel p 256 t
+done:
+return 0
+end
+
+proc rfPresent f d
+local r t
+r = load64 f Frame_reply
+call rfNotice f d r
+t = load64 f Frame_deferred
+if t != 0 goto state
+t = call rfRaster f d
+return t
+state:
+store32 r 7 Notice_kind
+return 1
+end
+
+proc rfOverlay d a b match
+local start stop
+if a == 0 goto find
+if b == 0 goto find
+call brHighlight d a b
+find:
+start = load64 match Match_start
+if start == 0 goto done
+stop = load64 match Match_stop
+call brMatch d start stop
+done:
+return 0
+end
+
+# The only framebuffer publication path, including deferred captures.
+# A failed paint never advertises any bytes. The host only transports
+# the span after Form commits it. width and height were admitted together.
+proc rfRaster f d
+local t a b match
+t = call brPaint d
+if t == 0 goto fail
+a = load64 f Frame_anchor
+b = load64 f Frame_extent
+match = load64 f Frame_match
+call rfOverlay d a b match
+t = call rfPublish f d
+return t
+fail:
+return 0
+end
+
+proc rfPublish f d
+local w h bytes pixels r
+w = load64 d Doc_width
+h = load64 d Doc_height
+bytes = w * h
+bytes = bytes * 4
+pixels = load64 d Doc_pixels
+r = load64 f Frame_reply
+store64 f pixels Frame_output
+store32 r bytes Notice_bytes
+return 1
+end
+
+# Metadata is available even when surface allocation and raster are deferred.
+def frameOrState (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (describe : V -> V -> V -> (V -> R) -> R) (paint : Read V R) (f d : V) : R :=
+  let zero := n 0x0;
+  read64 f (n 0x8) (fun (r : V) =>
+    let info := write32 r zero (n 0x7) (ret (n 0x1));
+    describe f d r (fun (unused : V) => read64 f (n 0x68) (fun (later : V) =>
+      eq later zero (paint f d ret) info)))
+
+# law deferredPaint : Conforms ArchSig_rfPresent frameOrState ArchBody_rfPresent
+theorem deferredPaint : Conforms ArchSig_rfPresent frameOrState ArchBody_rfPresent :=
+  renderRefl ArchSig_rfPresent frameOrState
+
+# An independent publication rule. All read/write, branch and return
+# interpretations are arbitrary. On an engine error, stop. Otherwise emit
+# metadata and either state alone or paint, selection, match and the exact
+# byte span, in that order. There is no assumption about any of the six
+# internal dispatch bodies: frameCommit substitutes the reflected terms.
+def frameResult (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq : Branch V R)
+    (mul : V -> V -> V) (read : Read V R) (put32 put64 : Write V R)
+    (describe : V -> V -> V -> (V -> R) -> R) (paint : V -> (V -> R) -> R)
+    (highlight mark : V -> V -> V -> (V -> R) -> R) (f d : V) : R :=
+  let zero := n 0x0;
+  let fail := ret zero;
+  let send := ret (n 0x1);
+  let reply := fun (k : V -> R) => read f (n 0x8) k;
+  let commit := read d (n 0x48) (fun (width : V) => read d (n 0x50) (fun (height : V) =>
+    let bytes := mul (mul width height) (n 0x4);
+    read d (n 0x90) (fun (surface : V) => reply (fun (r : V) =>
+      put64 f (n 0x48) surface (put32 r (n 0x1c) bytes send)))));
+  let overlay := read f (n 0x98) (fun (a : V) => read f (n 0xa0) (fun (b : V) =>
+    read f (n 0x28) (fun (m : V) =>
+      let search := read m zero (fun (first : V) => eq first zero commit
+        (read m (n 0x8) (fun (last : V) => mark d first last (fun (unused : V) => commit))));
+      eq a zero search (eq b zero search (highlight d a b (fun (unused : V) => search))))));
+  let raster := paint d (fun (ok : V) => eq ok zero fail overlay);
+  let ready := reply (fun (r : V) => describe f d r (fun (unused : V) =>
+    read f (n 0x68) (fun (defer : V) => eq defer zero raster (put32 r zero (n 0x7) send))));
+  read d (n 0x40) (fun (error : V) => eq error zero ready fail)
+
+def FrameCommit : Prop := forall (V R : Type1) (n : RenderWord -> V)
+    (ret : V -> R) (eq lt : Branch V R) (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 read : Read V R) (w8 w16 put32 put64 : Write V R)
+    (unusedCut : V -> V -> R) (find : Read V R)
+    (pick describe : V -> V -> V -> (V -> R) -> R)
+    (paint : V -> (V -> R) -> R) (highlight mark : V -> V -> V -> (V -> R) -> R)
+    (f d : V) (P : R -> Prop),
+  let publish := fun (s doc : V) (k : V -> R) => ArchBody_rfPublish V R n k eq lt
+    plus sat wrap mul band bor bxor shl shr quot rem r8 r16 r32 read w8 w16 put32 put64 s doc;
+  let overlays := fun (doc a b m : V) (k : V -> R) =>
+    let search := ArchBody_rfOverlay_find V R n k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem r8 r16 r32 read w8 w16 put32 put64 highlight mark unusedCut;
+    ArchBody_rfOverlay V R n k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem r8 r16 r32 read w8 w16 put32 put64 highlight mark search doc a b m;
+  let raster := fun (s doc : V) (k : V -> R) => ArchBody_rfRaster V R n k eq lt
+    plus sat wrap mul band bor bxor shl shr quot rem r8 r16 r32 read w8 w16 put32 put64
+    paint overlays publish s doc;
+  let present := fun (s doc : V) (k : V -> R) => ArchBody_rfPresent V R n k eq lt
+    plus sat wrap mul band bor bxor shl shr quot rem r8 r16 r32 read w8 w16 put32 put64
+    describe raster s doc;
+  P (frameResult V R n ret eq mul read put32 put64 describe paint highlight mark f d) ->
+  P (ArchBody_rfStable_done V R n ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 read w8 w16 put32 put64 find pick present unusedCut f d)
+
+# law frameCommit : FrameCommit
+theorem frameCommit : FrameCommit :=
+  fun (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+      (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+      (quot rem r8 r16 r32 read : Read V R) (w8 w16 put32 put64 : Write V R)
+      (unusedCut : V -> V -> R) (find : Read V R)
+      (pick describe : V -> V -> V -> (V -> R) -> R)
+      (paint : V -> (V -> R) -> R) (highlight mark : V -> V -> V -> (V -> R) -> R)
+      (f d : V) (P : R -> Prop)
+      (h : P (frameResult V R n ret eq mul read put32 put64 describe paint highlight mark f d)) => h

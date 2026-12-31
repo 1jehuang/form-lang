@@ -12,15 +12,6 @@ static Word owner(const Draw *r) {
     return link && !brEq(PTR(Node, link)->name, W("label")) ? link : 0;
 }
 
-Draw *reference_draw(const Doc *d, unsigned node) {
-    if (!node || node >= d->count) return NULL;
-    Word target = W(PTR(Node, d->nodes) + node);
-    Draw *list = PTR(Draw, d->draws);
-    for (Word i = 0; i < d->length; ++i)
-        if (owner(list + i) == target) return list + i;
-    return NULL;
-}
-
 static void field(Control *c, char *out, size_t cap, Word src, Word len) {
     if (!src) return;
     if (len >= cap) {

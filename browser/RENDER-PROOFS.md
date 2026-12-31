@@ -7,6 +7,33 @@ A law can constrain a single calculation, a call
 boundary or one step of a loop. This is not a
 proof of CSS conformance, of any particular page, or of the final executable.
 
+## From opening a document to committing a frame
+
+`Document.form` owns the per-navigation storage and validates the initial
+operation before reading page data. `openPolicy` checks the web isolation
+flag and distinguishes the optional local query. `localScriptsOnly` keeps
+the script scan off the web path. `Pipeline.form` checks the temporary
+allocation rollback and the single permitted stylesheet fallback.
+`stableGeometry` checks one complete layout attempt, including the five-pass
+guard, glyph request count, scroll clamp and retained-range recheck.
+
+`frameCommit` in `Display.form` checks the composition of `rfStable_done`,
+`rfPresent`, `rfRaster`, `rfOverlay`, `rfOverlay_find` and `rfPublish`. It
+substitutes all six reflected bodies into one equation. The specification
+distinguishes failure, deferred state and successful painting. Selection
+precedes the find mark. A frame advertises the document's pixel pointer and
+exactly `4 * width * height` bytes only after successful painting. The two
+overlay endpoints and the byte multiplier are independently mutated in
+`test_flow.py`. The test-only entry counters wrap the real arity-tagged
+calls, not the removed host-side decisions.
+
+The equation quantifies over the paint, highlight, match, metadata and
+memory handlers. It **does not** prove those handlers implement the full
+document semantics, nor that every parser or layout loop terminates.
+`test_frame.py` exercises the isolated process directly. Its independent
+two-color example compares every raw pixel on open, resize and repeated
+capture, bypassing PNG encoding. That comparison is empirical.
+
 ## PNG input and snapshots
 
 The same architecture includes 12 codec laws. For example, `bitmapCapacity`

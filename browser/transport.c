@@ -39,12 +39,7 @@ bool send_all(int fd, const void *data, size_t n) { return transfer(fd, (void *)
 bool receive(int fd, void *data, size_t n) { return transfer(fd, data, n, false); }
 
 void label(char *dst, size_t cap, const char *src) {
-    size_t n = 0;
-    for (; src && *src && n + 1 < cap; ++src) {
-        unsigned char c = *src;
-        dst[n++] = c < 32 || c == 127 ? ' ' : *src;
-    }
-    dst[n] = 0;
+    brLabel(W(dst), cap, W(src));
 }
 
 static bool spawn(Page *p) {

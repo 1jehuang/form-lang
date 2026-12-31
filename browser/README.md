@@ -147,7 +147,12 @@ The C adapter and transport are tested, not covered by the renderer proofs.
 
 ## What runs where
 
-* **Form:** `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`,
+* **Form:** `Document` owns the renderer arenas, validates commands and
+  schedules resources and local programs. `Pipeline` owns cascade rollback,
+  retained ranges and the layout retry limit. `Interaction` applies input
+  once, and `Display` prepares metadata, overlays and the final pixel span.
+  Deferred tabs only request a surface on explicit capture.
+  `Html` and `Core` construct the bounded DOM. `Defaults`, `Css`,
   `Media`, `Layer`, `Vars` and `Style` cascade inline styles and eligible
   stylesheets in document order. Pages using `:hover` or `:focus` update
   their cascade on pointer or focus changes. `Layout`, `Lines`, `Tables`
@@ -172,7 +177,9 @@ The C adapter and transport are tested, not covered by the renderer proofs.
   16-bit samples. The display transfer approximates gamma 2.2 with a fixed-point
   lookup table. There is no ICC profile engine or animation playback.
 * **C host:** window controls and input routing, jobs, navigation commits,
-  resource access, renderer process management and IPC. SDL handles window
+  resource access, renderer process management, IPC and inspection. The
+  blocking service pump in `render.c` allocates surfaces and services the
+  resource and glyph requests made by Form. SDL handles window
   events. On Wayland, `presenter.c` submits shared-memory buffers and waits
   for release before reuse. The renderer uses FreeType for local font metrics,
   glyph masks and static path icons, and libjpeg/libwebp for those bitmap

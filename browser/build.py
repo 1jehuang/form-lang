@@ -24,8 +24,11 @@ def bridge(directory, modules, source=HERE):
     """Project the shared, all-word layouts into the platform adapter's C ABI."""
     rows = ['#pragma once', '#include <stdint.h>', 'typedef uint64_t Word;',
             '_Static_assert(sizeof(void *) == sizeof(Word), "64-bit host");']
-    text = re.sub(r'#.*', '', (source / 'Types.form').read_text())
+    frame = (source / 'FrameTypes.form').read_text().split('layout Request where')[0]
+    text = re.sub(r'#.*', '', (source / 'Types.form').read_text() + '\n' + frame)
     for name, body in re.findall(r'^layout (\w+) where\b(.*?)(?=^\S|\Z)', text, re.M | re.S):
+        if name == 'Frame':
+            name = 'RendererState'
         entries = re.split(r'\s*;\s*', body.strip())
         fields = []
         for item in entries:

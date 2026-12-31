@@ -1,0 +1,277 @@
+import Types
+import FrameTypes
+import RenderModel
+system implements Profile
+
+# A reference is a node ordinal, not an address. It must still be present
+# in the live retained list, and labels are not separate action targets.
+proc rfOwner r
+local node t
+node = load64 r Draw_node
+node = call brLink node
+if node == 0 goto miss
+t = call baIsLabel node
+if t != 0 goto miss
+return node
+miss:
+return 0
+end
+
+proc rfReference d index
+local target list n t
+if index == 0 goto miss
+n = load64 d Doc_count
+if index >= n goto miss
+target = load64 d Doc_nodes
+t = index * Node_size
+target = target + t
+list = load64 d Doc_draws
+n = load64 d Doc_length
+loop:
+if n == 0 goto miss
+t = call rfOwner list
+if t == target goto hit
+list = list + Draw_size
+n = n - 1
+goto loop
+hit:
+return list
+miss:
+return 0
+end
+
+proc rfCopy f d field
+local text n a b r
+text = load64 f Frame_bytes
+n = 0
+if field != 0 goto edit
+a = load64 f Frame_anchor
+b = load64 f Frame_extent
+n = call brSelected d a b text 65536
+if n >= 65536 goto bad
+goto ready
+edit:
+a = load64 d Doc_focus
+b = call brEditable a
+if b == 0 goto ready
+text = load64 a Node_value
+n = call brLen text
+if n < 65536 goto ready
+n = 0
+ready:
+r = load64 f Frame_reply
+store32 r 6 Notice_kind
+store32 r n Notice_bytes
+store64 f text Frame_output
+return 1
+bad:
+return 0
+end
+
+proc rfActivate f d pointer
+local r web target flags bit
+r = load64 f Frame_reply
+web = load64 f Frame_web
+target = r + Target_data
+flags = call brActivate d pointer web target
+bit = flags >> 1
+bit = bit & 1
+store32 r bit Notice_submission
+bit = flags & 1
+return bit
+end
+
+# Return 0 for a potential paint-only change, 1 for a full cascade, 2
+# for an immediate state reply and 3 on an invalid request. Each edit or
+# activation executes at most once, independently of subsequent reflows.
+proc rfApply f d op a b
+local r s p t node n mode
+r = load64 f Frame_reply
+s = load64 f Frame_bytes
+if op == 2 goto scroll
+if op == 3 goto tab
+if op == 4 goto enter
+if op == 5 goto click
+if op == 6 goto hover
+if op == 7 goto fragment
+if op <= 10 goto edit
+if op == 12 goto find
+if op == 14 goto pick
+if op == 15 goto extend
+if op == 16 goto pick
+if op == 17 goto clear
+if op == 19 goto link
+if op == 26 goto pan
+if op == 27 goto pan
+if op < 22 goto bad
+if op > 24 goto bad
+t = load64 f Frame_deferred
+if t == 0 goto bad
+p = call rfReference d a
+if p == 0 goto refused
+node = call brFocusable p
+if node == 0 goto refused
+if op != 24 goto reveal
+t = call brEditable node
+if t == 0 goto refused
+reveal:
+call rfSelection f
+call brReveal d p
+store64 d node Doc_focus
+if op == 23 goto focus
+if op == 24 goto replace
+goto activate
+refused:
+store32 r 8 Notice_kind
+return 2
+bad:
+return 3
+scroll:
+call brScroll d a
+return 0
+tab:
+call rfSelection f
+call brTab d a
+node = load64 d Doc_focus
+focus:
+t = call brPanFocus node
+return t
+enter:
+t = call rfActivate f d 0
+return t
+click:
+call rfSelection f
+node = call brHit d a b
+store64 d node Doc_focus
+activate:
+t = call rfActivate f d 1
+return t
+hover:
+node = call brHover d a b
+t = load64 d Doc_hover
+if t == node goto unchanged
+store64 d node Doc_hover
+t = call brLink node
+t = call brHref t
+p = r + Status_data
+call brLabel p 256 t
+return 0
+unchanged:
+store32 r 5 Notice_kind
+return 2
+fragment:
+t = load8 s
+if t != 0 goto anchor
+call brScroll d 0
+return 0
+anchor:
+call brAnchor d s
+return 0
+edit:
+mode = op - 8
+goto write
+replace:
+mode = 2
+write:
+n = load64 f Frame_len
+t = call brEdit d s n mode
+return t
+pick:
+store64 d 0 Doc_focus
+find:
+store64 d 0 Doc_hover
+return 0
+extend:
+t = call brPick d a b
+if t == 0 goto done
+p = load64 f Frame_anchor
+if p == 0 goto done
+store64 f t Frame_extent
+done:
+return 0
+clear:
+call rfSelection f
+return 0
+link:
+node = call brHit d a b
+p = r + Target_data
+call brLinkRef d node p
+return 0
+pan:
+t = 27 - op
+t = call brPan d a b t
+return t
+end
+
+proc rfAction f d op
+local a b focus hover t
+a = load64 f Frame_a
+b = load64 f Frame_b
+if op == 11 goto dump
+if op == 18 goto copy
+if op == 20 goto private
+if op == 25 goto private
+focus = load64 d Doc_focus
+hover = load64 d Doc_hover
+t = call rfApply f d op a b
+if t == 1 goto layout
+if t == 2 goto send
+if t != 0 goto fail
+t = call brRestyle d focus hover
+if t != 0 goto style
+t = call rfStable f d
+return t
+style:
+t = call rfReflow f d 1
+return t
+layout:
+store64 d 0 Doc_hover
+t = call rfReflow f d 0
+return t
+send:
+return 1
+copy:
+t = call rfCopy f d a
+return t
+dump:
+return 5
+private:
+t = load64 f Frame_deferred
+if t == 0 goto fail
+if op == 20 goto observe
+return 7
+observe:
+return 6
+fail:
+return 0
+end
+
+# A label is not a separate agent target. Reject a missing link before reading it.
+def notLabel (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (link isLabel : V -> (V -> R) -> R) (run : V) : R :=
+  let zero := n 0x0;
+  let none := ret zero;
+  read64 run (n 0x8) (fun (node : V) => link node (fun (target : V) =>
+    eq target zero none (isLabel target (fun (yes : V) => eq yes zero (ret target) none))))
+
+# law actionableRun : Conforms ArchSig_rfOwner notLabel ArchBody_rfOwner
+theorem actionableRun : Conforms ArchSig_rfOwner notLabel ArchBody_rfOwner :=
+  renderRefl ArchSig_rfOwner notLabel
+
+# Submission and relayout are distinct bits in the one activation result.
+def splitAction (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (activate : V -> V -> V -> V -> (V -> R) -> R) (f d pointer : V) : R :=
+  let bit := fun (x : V) => band x (n 0x1);
+  read64 f (n 0x8) (fun (reply : V) => read64 f (n 0x50) (fun (web : V) =>
+    activate d pointer web (plus reply (n 0x12c)) (fun (flags : V) =>
+      write32 reply (n 0x20) (bit (shr flags (n 0x1))) (ret (bit flags)))))
+
+# law activationBits : Conforms ArchSig_rfActivate splitAction ArchBody_rfActivate
+theorem activationBits : Conforms ArchSig_rfActivate splitAction ArchBody_rfActivate :=
+  renderRefl ArchSig_rfActivate splitAction

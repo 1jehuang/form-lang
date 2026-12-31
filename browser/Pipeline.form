@@ -1,0 +1,299 @@
+import Types
+import FrameTypes
+import RenderModel
+system implements Profile
+
+# Storage is word-sized and aligned, including the four spare bytes after
+# the final status string. Do not walk backwards through a wrapping span.
+proc rfZero p bytes
+local stop
+stop = p + bytes
+next:
+if p >= stop goto done
+store64 p 0
+p = p + 8
+goto next
+done:
+return 0
+end
+
+proc rfReset f
+local r
+r = load64 f Frame_reply
+call rfZero r 4656
+store64 f 0 Frame_output
+return 0
+end
+
+# CSS rule strings can borrow the temporary tail of the document pool.
+# Reset the whole allocation epoch on success AND failure. Computed style
+# fields are values or DOM pointers. No partial cascade is presented.
+proc rfCascade d basic
+local mark arena bytes ok used
+mark = load64 d Doc_used
+arena = load64 d Doc_rules
+bytes = load64 d Doc_maxRules
+call rfZero arena bytes
+ok = call brStyle d basic
+used = load64 d Doc_used
+bytes = used - mark
+arena = load64 d Doc_pool
+arena = arena + mark
+call rfZero arena bytes
+store64 d mark Doc_used
+return ok
+end
+
+# Only exhaustion of the stylesheet budget on an online page may use
+# reader defaults. The second attempt cannot recurse or fetch resources.
+proc rfStyles f d web
+local basic ok error
+basic = load64 f Frame_basic
+ok = call rfCascade d basic
+if ok != 0 goto done
+if web == 0 goto fail
+if basic != 0 goto fail
+error = load64 d Doc_error
+if error != 3 goto fail
+store64 f 1 Frame_basic
+store64 d 0 Doc_error
+ok = call rfCascade d 1
+return ok
+done:
+return 1
+fail:
+return 0
+end
+
+# Retained positions refer to one-based display indices. Geometry can
+# change on hover, but the node, kind and data range must remain identical.
+proc rfSpan d pos
+local i n list
+i = pos >> 32
+if i == 0 goto none
+n = load64 d Doc_length
+if i > n goto none
+i = i - 1
+i = i * Draw_size
+list = load64 d Doc_draws
+list = list + i
+return list
+none:
+return 0
+end
+
+proc rfCheckSpan d pos saved compare
+local run node kind data len x
+node = 0
+kind = 0
+data = 0
+len = 0
+run = call rfSpan d pos
+if run == 0 goto ready
+node = load64 run Draw_node
+kind = load64 run Draw_kind
+data = load64 run Draw_data
+len = load64 run Draw_len
+ready:
+if compare == 2 goto check
+store64 saved node Saved_node
+store64 saved kind Saved_kind
+store64 saved data Saved_data
+store64 saved len Saved_len
+return 1
+check:
+x = load64 saved Saved_node
+if x != node goto miss
+x = load64 saved Saved_kind
+if x != kind goto miss
+x = load64 saved Saved_data
+if x != data goto miss
+x = load64 saved Saved_len
+if x != len goto miss
+return 1
+miss:
+return 0
+end
+
+proc rfSelection f
+store64 f 0 Frame_anchor
+store64 f 0 Frame_extent
+return 0
+end
+
+proc rfSpans f d phase
+local p m a b x y
+p = load64 f Frame_spans
+m = load64 f Frame_match
+if phase == 0 goto clear
+a = load64 f Frame_anchor
+b = load64 f Frame_extent
+x = call rfCheckSpan d a p phase
+p = p + Saved_size
+y = call rfCheckSpan d b p phase
+x = x & y
+if x != 0 goto find
+call rfSelection f
+find:
+p = p + Saved_size
+a = load64 m Match_start
+b = load64 m Match_stop
+x = call rfCheckSpan d a p phase
+p = p + Saved_size
+y = call rfCheckSpan d b p phase
+x = x & y
+if x != 0 goto done
+goto forget
+clear:
+call rfSelection f
+forget:
+call rfZero m Match_size
+done:
+return 0
+end
+
+proc rfReflow f d keep
+local web ok
+web = load64 f Frame_web
+ok = call rfStyles f d web
+if ok == 0 goto fail
+if web == 0 goto prepare
+call brMenus d
+prepare:
+store64 f keep Frame_keep
+store64 f 0 Frame_pass
+call rfSpans f d keep
+ok = call brLayoutPass f
+return ok
+fail:
+return 0
+end
+
+# The glyph atlas is append-only. Each service pause exposes the new keys
+# but no framebuffer. Resume only after the complete batch is supplied.
+# Five attempts maximum, including the required final stable pass.
+proc brLayoutPass f
+local d pass work atlas before after t
+d = load64 f Frame_doc
+pass = load64 f Frame_pass
+if pass >= 5 goto fail
+pass = pass + 1
+store64 f pass Frame_pass
+work = load64 d Doc_work
+call rfZero work 262144
+atlas = load64 d Doc_fonts
+before = load64 atlas Atlas_count
+t = call brLayout d
+if t == 0 goto fail
+after = load64 atlas Atlas_count
+if after != before goto supply
+t = load64 d Doc_scroll
+call brClamp d t
+t = load64 f Frame_keep
+if t == 0 goto ready
+call rfSpans f d 2
+ready:
+t = call rfStable f d
+return t
+supply:
+return 3
+fail:
+return 0
+end
+
+# Rewind to the exact saved mark on both outcomes, before returning the style result.
+def scratchLifetime (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (wipe style : Read V R) (doc basic : V) : R :=
+  let used := n 0x28;
+  read64 doc used (fun (mark : V) =>
+    let release := fun (ok : V) => read64 doc used (fun (end : V) =>
+      read64 doc (n 0x18) (fun (base : V) =>
+        wipe (plus base mark) (sat end mark) (fun (unused : V) => write64 doc used mark (ret ok))));
+    read64 doc (n 0xa0) (fun (table : V) => read64 doc (n 0xa8) (fun (len : V) =>
+      wipe table len (fun (unused : V) => style doc basic release))))
+
+# law styleRollback : Conforms ArchSig_rfCascade scratchLifetime ArchBody_rfCascade
+theorem styleRollback : Conforms ArchSig_rfCascade scratchLifetime ArchBody_rfCascade :=
+  renderRefl ArchSig_rfCascade scratchLifetime
+
+# Online style exhaustion alone may trigger a single pass using reader defaults.
+def fallbackPolicy (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (style : Read V R) (fail : R) (f doc web : V) : R :=
+  let zero := n 0x0;
+  let one := n 0x1;
+  let basic := n 0x58;
+  let error := n 0x40;
+  let retry := write64 f basic one (write64 doc error zero (style doc one ret));
+  let check := read64 doc error (fun (code : V) => eq code (n 0x3) retry fail);
+  read64 f basic (fun (mode : V) => style doc mode (fun (ok : V) =>
+    eq ok zero (eq web zero fail (eq mode zero check fail)) (ret one)))
+
+# law styleRetry : Conforms ArchSig_rfStyles fallbackPolicy ArchBody_rfStyles
+theorem styleRetry : Conforms ArchSig_rfStyles fallbackPolicy ArchBody_rfStyles :=
+  renderRefl ArchSig_rfStyles fallbackPolicy
+
+# Only one-based indices within the current draw list resolve to an address.
+def lookupPosition (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (doc position : V) : R :=
+  let index := shr position (n 0x20);
+  let miss := ret (n 0x0);
+  let offset := mul (sat index (n 0x1)) (n 0x40);
+  eq index (n 0x0) miss (read64 doc (n 0x68) (fun (length : V) =>
+    lt length index miss (read64 doc (n 0x58) (fun (base : V) => ret (plus base offset)))))
+
+# law retainedIndex : Conforms ArchSig_rfSpan lookupPosition ArchBody_rfSpan
+theorem retainedIndex : Conforms ArchSig_rfSpan lookupPosition ArchBody_rfSpan :=
+  renderRefl ArchSig_rfSpan lookupPosition
+
+# A successful web cascade updates disclosure state before starting geometry.
+def prepareGeometry (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (style : V -> V -> V -> (V -> R) -> R) (menus : V -> (V -> R) -> R)
+    (retain : V -> V -> V -> (V -> R) -> R) (layout : V -> (V -> R) -> R)
+    (begin : V -> V -> V -> R) (f doc keep : V) : R :=
+  let zero := n 0x0;
+  let next := begin f doc keep;
+  read64 f (n 0x50) (fun (web : V) => style f doc web (fun (ok : V) =>
+    eq ok zero (ret zero) (eq web zero next (menus doc (fun (unused : V) => next)))))
+
+# law styleBeforeLayout : Conforms ArchSig_rfReflow prepareGeometry ArchBody_rfReflow
+theorem styleBeforeLayout : Conforms ArchSig_rfReflow prepareGeometry ArchBody_rfReflow :=
+  renderRefl ArchSig_rfReflow prepareGeometry
+
+# Only a successful layout with no new keys can advance to the final geometry.
+def convergeGeometry (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (wipe : Read V R) (layout : V -> (V -> R) -> R) (clamp : Read V R)
+    (spans : V -> V -> V -> (V -> R) -> R) (ready : Read V R) (f : V) : R :=
+  let zero := n 0x0;
+  let fail := ret zero;
+  let pending := ret (n 0x3);
+  let passes := n 0xa8;
+  let count := n 0x18;
+  read64 f zero (fun (d : V) =>
+    let next := ready f d ret;
+    let check := read64 f (n 0xb0) (fun (keep : V) => eq keep zero next
+      (spans f d (n 0x2) (fun (unused : V) => next)));
+    let finish := read64 d (n 0x78) (fun (y : V) => clamp d y (fun (unused : V) => check));
+    let measure := read64 d (n 0x98) (fun (atlas : V) => read64 atlas count (fun (old : V) =>
+      layout d (fun (ok : V) => eq ok zero fail (read64 atlas count (fun (now : V) =>
+        eq now old finish pending)))));
+    let start := read64 d (n 0xb8) (fun (work : V) => wipe work (n 0x40000) (fun (unused : V) => measure));
+    read64 f passes (fun (i : V) => lt i (n 0x5) (write64 f passes (plus i (n 0x1)) start) fail))
+
+# law stableGeometry : Conforms ArchSig_brLayoutPass convergeGeometry ArchBody_brLayoutPass
+theorem stableGeometry : Conforms ArchSig_brLayoutPass convergeGeometry ArchBody_brLayoutPass :=
+  renderRefl ArchSig_brLayoutPass convergeGeometry

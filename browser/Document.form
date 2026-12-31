@@ -1,0 +1,465 @@
+import Types
+import FrameTypes
+import RenderModel
+system implements Profile
+
+# Per-process zero-fill, never mapped into the UI process as a live DOM.
+# No page can retain a pointer into the next navigation. Only scratch for
+# temporary CSS and layout is cleared between passes on this document.
+space rfState 256
+space rfDoc 320
+space rfNodes 8388608
+space rfSheets 131072
+space rfDraws 4194304
+space rfCrops 524288
+space rfPool 16777216
+space rfRules 1048576
+space rfLayout 262144
+space rfScript 262144
+space rfStyleBytes 1048576
+space rfInput 2097160
+space rfOutput 4656
+space rfSearch 4096
+space rfQuery 136
+space rfFind 2176
+space rfMatch 32
+space rfSavedSpans 128
+
+proc brFrameInit
+local f d p
+f = addr rfState
+d = addr rfDoc
+store64 f d Frame_doc
+p = addr rfNodes
+store64 d p Doc_nodes
+store64 d 16384 Doc_cap
+p = addr rfPool
+store64 d p Doc_pool
+store64 d 16777216 Doc_limit
+p = addr rfDraws
+store64 d p Doc_draws
+store64 d 65536 Doc_capacity
+p = addr rfRules
+store64 d p Doc_rules
+store64 d 1048576 Doc_maxRules
+p = addr rfSheets
+store64 d p Doc_sheet
+p = addr rfLayout
+store64 d p Doc_work
+p = addr rfScript
+store64 d p Doc_state
+p = addr rfCrops
+store64 d p Doc_crops
+p = addr rfOutput
+store64 f p Frame_reply
+p = addr rfInput
+store64 f p Frame_bytes
+p = addr rfSearch
+store64 f p Frame_search
+p = addr rfStyleBytes
+store64 f p Frame_css
+p = addr rfQuery
+store64 f p Frame_query
+p = addr rfSavedSpans
+store64 f p Frame_spans
+p = addr rfFind
+store64 f p Frame_findWork
+p = addr rfMatch
+store64 f p Frame_match
+store64 f 33554432 Frame_budget
+return f
+end
+
+# The service pump reads only a checked amount. Return 2 also requests the
+# separate fixed-size search buffer for local documents. A failed resource
+# limit may be admitted for the offline guest, never an HTTPS document.
+proc brCommand f cmd limited
+local op len a b t x
+op = load32 cmd Request_op
+len = load32 cmd Request_len
+a = load32 cmd Request_a
+b = load32 cmd Request_b
+store64 f a Frame_a
+store64 f b Frame_b
+store64 f len Frame_len
+t = load64 f Frame_opened
+if t != 0 goto action
+if len > 1048576 goto bad
+t = op >> 31
+store64 f t Frame_deferred
+op = op & 0x7fffffff
+store64 f 1 Frame_opened
+x = 2
+if op == 0 goto dims
+if op != 13 goto bad
+if limited == 0 goto bad
+store64 f 1 Frame_web
+x = 1
+goto dims
+action:
+if len >= 4096 goto bad
+if op == 0 goto bad
+if op == 13 goto bad
+if op > 27 goto bad
+x = 1
+if op != 1 goto ready
+dims:
+t = call rfViewport a b
+if t == 0 goto bad
+ready:
+store64 f op Frame_op
+return x
+bad:
+return 0
+end
+
+proc rfViewport width height
+if width < 160 goto bad
+if height < 96 goto bad
+if width > 4096 goto bad
+if height > 3072 goto bad
+return 1
+bad:
+return 0
+end
+
+# Service results: 0 abort, 1 publish, 2 fetch, 3 fill glyphs,
+# 4 allocate surface, 5 inspect, 6 observe, 7 public field hints.
+proc brDispatch f
+local d p op w h t
+d = load64 f Frame_doc
+p = load64 f Frame_bytes
+t = load64 f Frame_len
+p = p + t
+store8 p 0
+call rfReset f
+op = load64 f Frame_op
+if op == 0 goto resize
+if op == 13 goto resize
+if op == 1 goto resize
+if op != 21 goto act
+t = load64 f Frame_deferred
+if t == 0 goto bad
+return 4
+resize:
+w = load64 f Frame_a
+h = load64 f Frame_b
+store64 d w Doc_width
+store64 d h Doc_height
+store64 d 0 Doc_hover
+t = load64 f Frame_deferred
+if t == 0 goto alloc
+t = call brSurfaceReady f
+return t
+alloc:
+return 4
+act:
+t = call rfAction f d op
+return t
+bad:
+return 0
+end
+
+proc brSurfaceReady f
+local d op web p len x
+d = load64 f Frame_doc
+op = load64 f Frame_op
+if op == 21 goto capture
+if op == 1 goto resize
+web = load64 f Frame_web
+if web != 0 goto parse
+p = load64 f Frame_search
+x = load8 p 4095
+if x != 0 goto bad
+store64 d p Doc_search
+parse:
+p = load64 f Frame_bytes
+len = load64 f Frame_len
+x = call rfDocument f d p len
+return x
+capture:
+x = call rfRaster f d
+return x
+resize:
+x = call rfReflow f d 0
+return x
+bad:
+return 0
+end
+
+proc rfDocument f d p len
+local x
+x = call brParse d p len
+if x == 0 goto bad
+x = call brControls d
+if x == 0 goto bad
+x = call rfNextAsset f d 0
+return x
+bad:
+return 0
+end
+
+string rfImg "img"
+string rfSrc "src"
+string rfLink "link"
+string rfRel "rel"
+string rfSheet "stylesheet"
+string rfHref "href"
+
+# Resolve no URLs here. Only request two resource types, in tree order.
+# Origin enforcement stays on the other side of the process boundary.
+proc rfResource d node reply
+local name key t kind url
+name = load64 node Node_name
+key = addr rfImg
+t = call brEq name key
+if t != 0 goto image
+key = addr rfLink
+t = call brEq name key
+if t == 0 goto skip
+key = addr rfRel
+t = call brAttr node key
+key = addr rfSheet
+t = call brSame t key
+if t == 0 goto skip
+t = call brSheetMatches d node 1
+if t == 0 goto skip
+kind = 2
+key = addr rfHref
+goto get
+image:
+kind = 3
+key = addr rfSrc
+get:
+url = call brAttr node key
+if url == 0 goto skip
+t = load8 url
+if t == 0 goto skip
+store32 reply kind Notice_kind
+return url
+skip:
+return 0
+end
+
+proc rfNextAsset f d i
+local n nodes r node url t count p
+n = load64 d Doc_count
+nodes = load64 d Doc_nodes
+r = load64 f Frame_reply
+loop:
+if i >= n goto done
+node = i * Node_size
+node = nodes + node
+url = call rfResource d node r
+if url == 0 goto next
+count = load64 f Frame_requests
+if count >= 23 goto omit
+t = call brLen url
+if t >= 4096 goto omit
+count = count + 1
+store64 f count Frame_requests
+store64 f i Frame_index
+p = r + Target_data
+call jsCopy p url t
+return 2
+omit:
+t = load32 r Notice_kind
+if t != 2 goto next
+store64 f 1 Frame_missing
+next:
+i = i + 1
+goto loop
+done:
+call rfReset f
+t = call rfScripts f d
+if t == 0 goto bad
+t = call rfReflow f d 0
+return t
+bad:
+return 0
+end
+
+proc brAssetReady f len image
+local d i r t p used room src dst
+if len > 2097152 goto bad
+d = load64 f Frame_doc
+i = load64 f Frame_index
+r = load64 f Frame_reply
+t = load32 r Notice_kind
+if t == 3 goto bitmap
+if t != 2 goto bad
+if len == 0 goto missing
+used = load64 f Frame_sheetBytes
+room = 1048576 - used
+if len >= room goto missing
+dst = load64 f Frame_css
+dst = dst + used
+src = load64 f Frame_bytes
+call jsCopy dst src len
+p = load64 d Doc_sheet
+t = i * 8
+p = p + t
+store64 p dst
+used = used + len
+used = used + 1
+store64 f used Frame_sheetBytes
+goto next
+missing:
+store64 f 1 Frame_missing
+goto next
+bitmap:
+p = load64 d Doc_nodes
+t = i * Node_size
+p = p + t
+store64 p image Node_image
+next:
+i = i + 1
+call rfReset f
+t = call rfNextAsset f d i
+return t
+bad:
+return 0
+end
+
+string rfScriptLimit "Page script limit reached"
+
+proc rfScripts f d
+local node n t remaining
+t = load64 f Frame_web
+if t != 0 goto done
+node = load64 d Doc_nodes
+n = load64 d Doc_count
+remaining = 32
+loop:
+if n == 0 goto done
+t = call brProgram node
+if t == 0 goto next
+if remaining == 0 goto limit
+remaining = remaining - 1
+t = call brRun d t
+if t == 0 goto done
+next:
+node = node + Node_size
+n = n - 1
+goto loop
+limit:
+t = addr rfScriptLimit
+store64 d t Doc_message
+done:
+t = load64 d Doc_error
+if t != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# First construct the tree, then controls, then request assets from index zero.
+def documentStages (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (parse : V -> V -> V -> (V -> R) -> R) (controls : V -> (V -> R) -> R)
+    (resources : V -> V -> V -> (V -> R) -> R) (frame doc src len : V) : R :=
+  let zero := n 0x0;
+  let require := fun (next : R) (ok : V) => eq ok zero (ret zero) next;
+  let begin := resources frame doc zero ret;
+  parse doc src len (require (controls doc (require begin)))
+
+# law documentStart : Conforms ArchSig_rfDocument documentStages ArchBody_rfDocument
+theorem documentStart : Conforms ArchSig_rfDocument documentStages ArchBody_rfDocument :=
+  renderRefl ArchSig_rfDocument documentStages
+
+# The two-dimensional surface limit is inclusive on all four edges.
+def validDimensions (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (reject : R) (w h : V) : R :=
+  lt w (n 0xa0) reject (lt h (n 0x60) reject
+    (lt (n 0x1000) w reject (lt (n 0xc00) h reject (ret (n 0x1)))))
+
+# law viewportRange : Conforms ArchSig_rfViewport validDimensions ArchBody_rfViewport
+theorem viewportRange : Conforms ArchSig_rfViewport validDimensions ArchBody_rfViewport :=
+  renderRefl ArchSig_rfViewport validDimensions
+
+# A web document must skip the entire program loop, not just its first element.
+def scriptAdmission (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (program : V -> (V -> R) -> R) (run : Read V R)
+    (visit : V -> V -> V -> V -> R) (finish : V -> R) (limit frame doc : V) : R :=
+  let zero := n 0x0;
+  let scan := read64 doc zero (fun (first : V) => read64 doc (n 0x10) (fun (size : V) =>
+    visit doc first size (n 0x20)));
+  read64 frame (n 0x50) (fun (online : V) => eq online zero scan (finish doc))
+
+# law localScriptsOnly : Conforms ArchSig_rfScripts scriptAdmission ArchBody_rfScripts
+theorem localScriptsOnly : Conforms ArchSig_rfScripts scriptAdmission ArchBody_rfScripts :=
+  renderRefl ArchSig_rfScripts scriptAdmission
+
+# The limit flag is required for online opens. Only the initial operation may defer.
+def allowedOperation (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (view : Read V R) (size : V -> V -> V -> V -> V -> R) (reject : R)
+    (f cmd limited : V) : R :=
+  let zero := n 0x0;
+  let one := n 0x1;
+  let web := n 0xd;
+  read32 cmd zero (fun (raw : V) => read32 cmd (n 0xc) (fun (len : V) =>
+    read32 cmd (n 0x4) (fun (a : V) => read32 cmd (n 0x8) (fun (b : V) =>
+      let op := band raw (n 0x7fffffff);
+      let localOpen := size f op a b (n 0x2);
+      let remoteOpen := eq limited zero reject (write64 f (n 0x50) one (size f op a b one));
+      let open := lt (n 0x100000) len reject
+        (write64 f (n 0x68) (shr raw (n 0x1f)) (write64 f (n 0x70) one
+          (eq op zero localOpen (eq op web remoteOpen reject))));
+      let event := eq raw one (size f raw a b one) (write64 f (n 0xb8) raw (ret one));
+      let next := lt len (n 0x1000) (eq raw zero reject (eq raw web reject
+        (lt (n 0x1b) raw reject event))) reject;
+      write64 f (n 0xc0) a (write64 f (n 0xc8) b (write64 f (n 0xd0) len
+        (read64 f (n 0x70) (fun (started : V) => eq started zero open next))))))))
+
+# law openPolicy : Conforms ArchSig_brCommand allowedOperation ArchBody_brCommand
+theorem openPolicy : Conforms ArchSig_brCommand allowedOperation ArchBody_brCommand :=
+  renderRefl ArchSig_brCommand allowedOperation
+
+# The arenas reserve exactly 16384 node strides, 65536 draw strides and
+# four saved ranges. Require the actual layout sizes, including message
+# headers, rather than just trusting the numeric workspace declarations.
+def StorageSizes : Prop := forall (P : BrowserOffsetTy -> BrowserOffsetTy ->
+    BrowserOffsetTy -> BrowserOffsetTy -> BrowserOffsetTy -> BrowserOffsetTy ->
+    BrowserOffsetTy -> BrowserOffsetTy -> Prop),
+  P 512 64 32 32 272 216 16 44 ->
+  P Node_size Draw_size Match_size Saved_size Doc_size Frame_size Request_size Notice_size
+
+# law rendererStrides : StorageSizes
+theorem rendererStrides : StorageSizes :=
+  fun (P : BrowserOffsetTy -> BrowserOffsetTy -> BrowserOffsetTy -> BrowserOffsetTy ->
+           BrowserOffsetTy -> BrowserOffsetTy -> BrowserOffsetTy -> BrowserOffsetTy -> Prop)
+      (h : P 512 64 32 32 272 216 16 44) => h
+
+# Separate spans with their own capacities. The release checker must also
+# check the actual locations and zero-fill lengths of the supplied globals.
+def arenaInventory (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (f d tree heap runs rules sheets layout scripts crops reply input search css query saved work match : V) : R :=
+  let page := write64 f;
+  let doc := write64 d;
+  let memory := page (n 0x90) (n 0x2000000) (ret f);
+  let selection := page (n 0x30) query (page (n 0x38) saved
+    (page (n 0x40) work (page (n 0x28) match memory)));
+  let io := page (n 0x8) reply (page (n 0x10) input (page (n 0x18) search (page (n 0x20) css selection)));
+  let aux := doc (n 0xc0) sheets (doc (n 0xb8) layout (doc (n 0xd0) scripts (doc (n 0xe8) crops io)));
+  let table := doc (n 0xa0) rules (doc (n 0xa8) (n 0x100000) aux);
+  let display := doc (n 0x58) runs (doc (n 0x60) (n 0x10000) table);
+  let pool := doc (n 0x18) heap (doc (n 0x20) (n 0x1000000) display);
+  page (n 0x0) d (doc (n 0x0) tree (doc (n 0x8) (n 0x4000) pool))
+
+# law rendererArenas : Conforms ArchSig_brFrameInit arenaInventory ArchBody_brFrameInit
+theorem rendererArenas : Conforms ArchSig_brFrameInit arenaInventory ArchBody_brFrameInit :=
+  renderRefl ArchSig_brFrameInit arenaInventory
