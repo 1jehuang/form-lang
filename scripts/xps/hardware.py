@@ -37,8 +37,9 @@ ASSEMBLY = {
     'group/Device.s': '7e06b0cb030bf08138c66b3564c16a6a2771ab59601137f5cf0e22fa115ffb9a',
 }
 NATIVE = '498b95515dea43d9109bd10818b6bdd95499704ce4f080079a5e73723891da98'
-# Bind the comparison to the reviewed test loader, not the returning scanner.
-EFI_ENTRY = '5a7bdca2ad034fd74526c599bd5c7f2a7ce68e081f9d8ec61a8ea1177155bae7'
+# Bind the comparison to the whole reviewed test loader, including the
+# post-scrub AP monitor. Only the CPUID decision is exercised here.
+EFI_ENTRY = 'b6e08ac62a7853a9e17a5631d597af9cf953e25acf6987ad35d021df63e4b299'
 TCG = struct.unpack('<III', b'TCGTCGTCGTCG')
 
 
