@@ -122,9 +122,10 @@ class Appliance:
             ],
         )
         self.sites = (GUEST / "tape").read_bytes()
-        prog = cl.Program(self.ctx, (GUEST / "machine.cl").read_text()).build(
-            options=["-cl-std=CL1.2"]
-        )
+        code = (GUEST / "machine.cl").read_text()
+        if sys.argv[1] == "verify-guests":
+            code += (GUEST / "test_frames.cl").read_text()
+        prog = cl.Program(self.ctx, code).build(options=["-cl-std=CL1.2"])
         self.boot, self.admit, self.retire = (
             cl.Kernel(prog, n) for n in ("boot", "admit", "retire")
         )
@@ -525,6 +526,16 @@ class Appliance:
 
 
 def verify_guests(vm):
+    count = 4096 + 8 * 8 * 32 * 8
+    source = cl.Buffer(vm.ctx, MF.READ_ONLY | MF.COPY_HOST_PTR, hostbuf=bytes(range(256)) * 16)
+    arena = cl.Buffer(vm.ctx, MF.READ_WRITE, count * 2 * (4160 + 1024))
+    errors = cl.Buffer(vm.ctx, MF.READ_WRITE, count * 4)
+    for buf in (arena, errors):
+        cl.enqueue_fill_buffer(vm.q, buf, np.uint8(0xA5), 0, buf.size)
+    test = cl.Kernel(vm.boot.program, "check_frames")
+    test(vm.q, (count,), (64,), source, arena, errors)
+    check(not np.any(vm.read(errors, errors.size)), "native stdout differed from byte interpreter")
+    print(count, "frame copies and edge states matched", flush=True)
     pipeline = vm.guest(["upper", "mask"], b"hello 12\n", b"HELLO ##\n")
     print("guest", pipeline, flush=True)
     check(

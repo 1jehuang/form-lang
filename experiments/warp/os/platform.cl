@@ -36,6 +36,32 @@ static inline void output_byte(VM *s, global uchar *out, uint cap, global uchar 
     }
 }
 
+// One translated page inside one stdout frame. No header, trace, status
+// or possible partial write takes this fast path. Handoff.form returns the
+// excess and remaining lengths from the same pair of checked instructions.
+static inline void output_chunk(VM *s, global const uchar *ram, uint q, uint count,
+                                global uchar *out, uint cap, global uchar *logbuf) {
+    uint2 gap = handoff(count, s->left);
+    if (!s->exit_seen && s->tag == 1 && s->stage == 3 && !gap.x && s->written <= cap &&
+        count <= cap - s->written) {
+        uint dst = s->written, i = 0;
+        // cap + 64 is the stride for concurrent guests. The source and
+        // destination are disjoint buffers. Never round either span up.
+        if (!((q | dst | cap) & 7)) {
+            for (; i + 8 <= count; i += 8)
+                write_phys(out, dst + i, 8, read_phys(ram, q + i, 8));
+        }
+        for (; i < count; ++i)
+            out[dst + i] = ram[q + i];
+        s->written += count;
+        s->left = gap.y;
+        if (!s->left) s->stage = 0;
+    } else {
+        for (uint i = 0; i < count && !s->error; ++i)
+            output_byte(s, out, cap, logbuf, ram[q + i]);
+    }
+}
+
 // One bounded fragment per virtual REP. Split at every guest page boundary.
 // Count and pointers remain live in the VM across slices. No assumption that
 // consecutive guest pages are consecutive in device RAM.
@@ -60,8 +86,7 @@ static NOINLINE void repeat_vm(VMARGS, uint op, global uchar *out, uint cap, glo
     }
     if (op == HW_OUTSB) {
         if (r[DX] != 0xe9) DIE(BAD_PORT);
-        for (uint i = 0; i < count && !s->error; ++i)
-            output_byte(s, out, cap, logbuf, ram[q + i]);
+        output_chunk(s, ram, q, count, out, cap, logbuf);
     } else if (op == HW_SCASQ) {
         for (uint i = 0; i < count; ++i) {
             ulong v = read_phys(ram, p + 8 * i, 8);

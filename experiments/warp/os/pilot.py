@@ -194,6 +194,8 @@ def main():
         header = launch.slice_rows(work)
         data = image.snapshot(args.images)
         public = prepare(work, data)
+        if args.mode == "warp-verify":
+            (public / "test_frames.cl").write_bytes((HERE / "test_frames.cl").read_bytes())
         if args.mode == "cubin":
             import cubins
 
