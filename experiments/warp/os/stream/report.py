@@ -10,6 +10,10 @@ from statistics import median
 import group
 
 SAMPLES = Path(__file__).with_name("arc-2026-12-31.jsonl")
+KEY = ("jobs", "parallel", "posts", "trial", "path")
+COMMON = {*KEY, "wall_ms", "cpu_ms", "check_ms", "compiler_ms"}
+NATIVE = {"os_ms", "gates_ms", "turns", "syscalls", "ticks"}
+SESSION = {"open_ms", "post_ms", "close_ms", "collect_ms", "template_ms", "restore_ms"}
 
 
 def expected():
@@ -25,20 +29,43 @@ def check(ok, message):
         raise ValueError(message)
 
 
+def unique_fields(pairs):
+    row = dict(pairs)
+    check(len(pairs) == len(row), "duplicate JSON field")
+    return row
+
+
+def load(path):
+    with path.open() as f:
+        for line in f:
+            yield json.loads(line, object_pairs_hook=unique_fields)
+
+
 def validate(row, key):
     jobs, slots, posts, _, mode = key
+    fields = COMMON | ({"kvm_ms"} if mode == "kvm" else NATIVE)
+    if mode in ("stream", "reset"):
+        fields |= SESSION
+    check(isinstance(row, dict) and row.keys() == fields, f"wrong fields for {key}")
     check(
-        tuple(row[k] for k in ("jobs", "parallel", "posts", "trial", "path")) == key,
+        tuple(row[k] for k in KEY) == key,
         f"missing or reordered window: expected {key}",
     )
     for name, value in row.items():
-        if name.endswith("_ms"):
-            times = value if isinstance(value, list) else [value]
-            check(all(isfinite(t) and t >= 0 for t in times), f"invalid {name}")
-    check(
-        row["wall_ms"] > 0 and row["cpu_ms"] > 0 and row["check_ms"] > 0,
-        "missing checked timing",
-    )
+        if not name.endswith("_ms"):
+            if name != "path":
+                check(type(value) is int, f"invalid counter {name}")
+            continue
+        vector = name in ("compiler_ms", "os_ms")
+        check(isinstance(value, list) == vector, f"invalid timing shape {name}")
+        absent = mode == "stream" and name in ("template_ms", "restore_ms")
+        for t in value if vector else [value]:
+            check(
+                type(t) in (int, float)
+                and isfinite(t)
+                and (t == 0 if absent else t > 0),
+                f"invalid {name}",
+            )
     check(len(row["compiler_ms"]) == slots * posts, "missing Warp events")
     # Within-command durations only. Never subtract timestamps from different
     # kernels. All these phases are disjoint on the ordered worker queue.
@@ -65,10 +92,16 @@ def validate(row, key):
                 and row["collect_ms"] >= row["check_ms"],
                 "inconsistent stream timing",
             )
+            events = row["os_ms"]
+            opening = events[0] if mode == "stream" else row["restore_ms"]
+            posting = sum(events[int(mode == "stream") : -1]) + sum(row["compiler_ms"])
             check(
-                (row["template_ms"] > 0) == (mode == "reset")
-                and (row["restore_ms"] > 0) == (mode == "reset"),
-                "wrong reset control",
+                opening <= row["open_ms"] + 1e-6
+                and posting <= row["post_ms"] + 1e-6
+                and events[-1] <= row["close_ms"] + 1e-6
+                and posting + events[-1] + row["gates_ms"]
+                <= row["post_ms"] + row["close_ms"] + 1e-6,
+                "event outside phase",
             )
             used += row["restore_ms"] + row["collect_ms"] - row["check_ms"]
     check(used <= row["wall_ms"] + 1e-6, "event sum exceeds wall")
@@ -77,9 +110,18 @@ def validate(row, key):
 def audit(rows):
     groups = defaultdict(list)
     ticks = {}
+    templates = {}
     for row, key in zip(rows, expected(), strict=True):
-        validate(row, key)
+        try:
+            validate(row, key)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(f"{key}: {exc}") from exc
         jobs, slots, posts, trial, mode = key
+        if mode == "reset":
+            check(
+                templates.setdefault(key[:3], row["template_ms"]) == row["template_ms"],
+                "changed template within group",
+            )
         if mode != "kvm":
             check(
                 ticks.setdefault((jobs, posts), row["ticks"]) == row["ticks"],
@@ -92,8 +134,10 @@ def audit(rows):
 
 def summarize(groups):
     windows = batches = objects = size = 0
+    stream_wins = pairs = faster = configurations = 0
+    best_drop_one = 0
     print(
-        "jobs slots posts mode    wall_ms batches/s CPU_ms/batch OS_ms Warp_ms check_ms wins/KVM"
+        "jobs slots posts mode    wall_ms batches/s CPU_ms/batch OS_ms Warp_ms check_ms read+ms rate/KVM wins/KVM"
     )
     for (jobs, slots, posts, mode), samples in sorted(groups.items()):
         kvm = groups[jobs, slots, posts, "kvm"]
@@ -101,7 +145,19 @@ def summarize(groups):
             a["wall_ms"] < b["wall_ms"] for a, b in zip(samples, kvm, strict=True)
         )
         count = slots * posts * len(samples)
-        rate = 1000 * count / sum(s["wall_ms"] for s in samples)
+        elapsed = sum(s["wall_ms"] for s in samples)
+        rate = 1000 * count / elapsed
+        control = sum(s["wall_ms"] for s in kvm)
+        relative = control / elapsed
+        if mode == "stream":
+            stream_wins += wins
+            pairs += len(samples)
+            faster += relative > 1
+            configurations += 1
+            # Remove the same trial on both sides. Equal batch counts cancel.
+            for a, b in zip(samples, kvm, strict=True):
+                ratio = (control - b["wall_ms"]) / (elapsed - a["wall_ms"])
+                best_drop_one = max(best_drop_one, ratio)
         cpu = sum(s["cpu_ms"] for s in samples) / count
         wall = median(s["wall_ms"] for s in samples)
         os_ms = median(
@@ -109,15 +165,22 @@ def summarize(groups):
         )
         warp = median(sum(s["compiler_ms"]) for s in samples)
         verify = median(s["check_ms"] for s in samples)
+        read = "-"
+        if mode in ("stream", "reset"):
+            read = f"{median(s['collect_ms'] - s['check_ms'] for s in samples):.2f}"
         paired = "-" if mode == "kvm" else f"{wins}/{len(samples)}"
         print(
             f"{jobs:4} {slots:5} {posts:5} {mode:6} {wall:9.2f} {rate:9.2f} {cpu:12.2f} "
-            f"{os_ms:6.2f} {warp:7.2f} {verify:8.2f} {paired:>6}"
+            f"{os_ms:6.2f} {warp:7.2f} {verify:8.2f} {read:>7} {relative:8.2%} {paired:>8}"
         )
         windows += len(samples)
         batches += count
         objects += count * jobs
         size += count * jobs * (2048 + 4 * (262144 if jobs == 1 else 1024))
+    print(
+        f"Stream faster: {stream_wins}/{pairs} pairs, {faster}/{configurations} rates. "
+        f"Best stream/KVM rate after dropping one pair per case: {best_drop_one:.2%}"
+    )
     print(
         f"Measured: {windows} windows, {batches} batches, {objects} objects, {size} ELF bytes"
     )
@@ -126,5 +189,4 @@ def summarize(groups):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("samples", type=Path, nargs="?", default=SAMPLES)
-    with parser.parse_args().samples.open() as f:
-        summarize(audit(json.loads(line) for line in f))
+    summarize(audit(load(parser.parse_args().samples)))
