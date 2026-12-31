@@ -122,7 +122,8 @@ def run(work, mode, *, data=None, jobs=1):
             )
         shutil.copyfile(guest / "resident.bin", other / "resident.bin")
         guest = other
-    shutil.copyfile(HERE / "worker.py", guest / "worker.py")
+    for worker in ("worker.py", "group.py"):
+        shutil.copyfile(HERE / worker, guest / worker)
     cmd = pilot.command(guest, work / "slice.h", mode, jobs)
     require(cmd[-3] == "/opt/warp/os/device.py", "unexpected pilot jail")
     cmd[-3] = "/guest/worker.py"
@@ -131,7 +132,13 @@ def run(work, mode, *, data=None, jobs=1):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             sys.exit(75)
-        sp.run(cmd, stdin=sp.DEVNULL, timeout=50, check=True)
+        if mode in ("bench", "cohort"):
+            import group
+
+            slots = 4 if mode == "cohort" else 1
+            group.run(cmd, pilot.GPU, work / f"kvm-{jobs}-{slots}", data, jobs, slots)
+        else:
+            sp.run(cmd, stdin=sp.DEVNULL, timeout=50, check=True)
 
 
 def main():
@@ -169,9 +176,9 @@ def main():
             run(work, "differential", data=data)
             run(work, "peers")
         if args.mode in ("bench", "all"):
-            run(work, "bench")
             for jobs in (1, 256, 1024):
-                run(work, "cohort", jobs=jobs)
+                for mode in ("bench", "cohort"):
+                    run(work, mode, data=data, jobs=jobs)
 
 
 if __name__ == "__main__":

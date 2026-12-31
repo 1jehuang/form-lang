@@ -254,7 +254,10 @@ class Service(device.Appliance):
             batch.src,
             *map(np.uint32, (begin, self.seq, batch.jobs)),
         )
-        compiled = self.engine.compile(
+        return gate, self.compile_batch(batch)
+
+    def compile_batch(self, batch):
+        return self.engine.compile(
             self.q,
             (LANES * batch.groups,),
             (LANES,),
@@ -263,7 +266,6 @@ class Service(device.Appliance):
             np.uint32(drive.TILE),
             batch.dst,
         )
-        return gate, compiled
 
     def close(self, batches):
         check(
@@ -823,25 +825,56 @@ def peers(vm):
     )
 
 
-def series(vm, jobs, n):
-    template = vm.template(n * jobs * 1036)
-    modes = ["stream", "reset"]
-    if vm.slots == n == 1:
-        modes.append("direct")
-    for trial in range(4):
-        for mode in modes:
+def preloaded(vm, batches):
+    # KVM gets the whole group at boot, so let it queue every compile before
+    # waiting. Only the trusted parent has KVM. It clocks the entire exchange.
+    cpu = compare.cpu_ms()
+    print("ready", flush=True)
+    transfers, kernels = [], []
+    for b in batches:
+        raw = sys.stdin.buffer.read(len(b.request))
+        check(raw == b.request, "changed KVM payload")
+        cl.enqueue_fill_buffer(vm.q, b.dst, np.uint8(0xA5), 0, b.reply.size)
+        transfers.append(cl.enqueue_copy(vm.q, b.src, raw, is_blocking=False))
+        kernels.append(vm.compile_batch(b))
+    for b in batches:
+        transfers.append(cl.enqueue_copy(vm.q, b.reply, b.dst, is_blocking=False))
+    transfers[-1].wait()
+    reference = 0
+    for b in batches:
+        b.status = b.reply[: 16 * b.groups].view("<u4").reshape(-1, 4)
+        b.objects = memoryview(b.reply)[16 * b.groups :]
+        b.complete()
+        start = monotonic_ns()
+        b.reference(4)
+        reference += monotonic_ns() - start
+    return {
+        "cpu_ms": compare.cpu_ms() - cpu,
+        "check_ms": reference / 1e6,
+        "compiler_ms": [t / 1e6 for t in timing.durations(device.stamps(kernels))],
+    }
+
+
+def bench(vm):
+    sys.path.append(str(GUEST))
+    import group
+
+    jobs = int(sys.argv[2])
+    for n in group.SHAPES[jobs]:
+        template = vm.template(n * jobs * 1036)
+        for trial, mode in group.schedule(vm.slots, n):
             batches = [device.workload(vm, jobs) for _ in range(vm.slots * n)]
             for b in batches:
                 check(
                     image.digest(b.request) == compare.ANSWERS[jobs][0],
                     "fixture mismatch",
                 )
-            if mode == "direct":
+            if mode == "kvm":
+                row = preloaded(vm, batches)
+            elif mode == "direct":
                 row = direct(vm, batches[0])
             else:
                 row = stream(vm, batches, template if mode == "reset" else None)
-            for b in batches:
-                compare.verify(jobs, b.objects)
             print(
                 json.dumps(
                     {
@@ -855,15 +888,13 @@ def series(vm, jobs, n):
                 ),
                 flush=True,
             )
+            # Extra fixture check outside all timers, never in place of the
+            # live reference. Parent requires this ack before recording a row.
+            for b in batches:
+                compare.verify(jobs, b.objects)
+            print("verified", flush=True)
             del batches
-        modes = modes[1:] + modes[:1]
-
-
-def bench(vm):
-    for jobs in (int(sys.argv[2]),) if vm.slots == 4 else (1, 256, 1024):
-        extent = min(32, vm.maximum // (jobs * 1036))
-        for n in sorted({1, min(4, extent), extent}):
-            series(vm, jobs, n)
+        del template
 
 
 if __name__ == "__main__":
