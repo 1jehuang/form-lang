@@ -109,10 +109,21 @@ def compile_image(work, guest):
     )
 
 
-def run(work, mode):
+def run(work, mode, *, data=None, jobs=1):
     guest = work / "guest"
+    if mode == "differential":
+        control = work / "control"
+        control.mkdir()
+        other = pilot.prepare(control, data)
+        for name in ("init", "ram"):
+            require(
+                (other / name).read_bytes() == (guest / name).read_bytes(),
+                "different guest images",
+            )
+        shutil.copyfile(guest / "resident.bin", other / "resident.bin")
+        guest = other
     shutil.copyfile(HERE / "worker.py", guest / "worker.py")
-    cmd = pilot.command(guest, work / "slice.h", mode, 1)
+    cmd = pilot.command(guest, work / "slice.h", mode, jobs)
     require(cmd[-3] == "/opt/warp/os/device.py", "unexpected pilot jail")
     cmd[-3] = "/guest/worker.py"
     with (pilot.GPU / "run").open() as lock:
@@ -153,8 +164,14 @@ def main():
         compile_image(work, guest)
         # Each run retains the ordinary 25 CPU second, 45 wall second and
         # 4 GiB address space limits. No state crosses a device jail.
-        for mode in ("check", "bench") if args.mode == "all" else (args.mode,):
-            run(work, mode)
+        if args.mode in ("check", "all"):
+            run(work, "check")
+            run(work, "differential", data=data)
+            run(work, "peers")
+        if args.mode in ("bench", "all"):
+            run(work, "bench")
+            for jobs in (1, 256, 1024):
+                run(work, "cohort", jobs=jobs)
 
 
 if __name__ == "__main__":
