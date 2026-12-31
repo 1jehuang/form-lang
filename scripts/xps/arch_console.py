@@ -17,16 +17,16 @@ import tempfile
 import time
 
 if __package__:
-    from . import arch_userspace, console_io, efi_kernel as efi, firmware_boot, guest_build
-    from . import fb_foot, linux_control, native_boot, text_screen
+    from . import ap_threads, arch_userspace, console_io, efi_kernel as efi, firmware_boot, guest_build
+    from . import fb_foot, linux_control, local_web, native_boot, niri_fb, text_screen
 else:
-    import arch_userspace, console_io, efi_kernel as efi, firmware_boot, guest_build
-    import fb_foot, linux_control, native_boot, text_screen
+    import ap_threads, arch_userspace, console_io, efi_kernel as efi, firmware_boot, guest_build
+    import fb_foot, linux_control, local_web, native_boot, niri_fb, text_screen
 
 
 WARNING = b'Form Arch RAM. No save. R then Enter to leave EFI. Esc cancels.'
-BANNER = 'Form Kernel / Arch Linux   |   RAM only, no network or disk'
-HELP = 'Try desk, nano note, git init, form --check /demo.form or exit. RAM only.'
+BANNER = 'Form Kernel / Arch Linux   |   RAM only, no external network or disk'
+HELP = 'niri-desk (F12: text), desk, nano, git, preview, form --check /demo.form, exit'
 PROMPT = 'form> '
 INIT = br'''#!/usr/bin/bash
 export PATH=/usr/bin:/bin LC_ALL=C TERM=linux INPUTRC=/dev/null HOME=/tmp
@@ -64,7 +64,8 @@ def system(root, work):
     tools = ('bash script ls cat uname sleep mkdir id head tail wc date grep sed sort rm cp mv '
              'git diff touch find clear less sha256sum')
     files = arch_userspace._files(tuple('/usr/bin/' + name for name in tools.split()))
-    for additions in (arch_userspace.nano_tools(), fb_foot.files(work)):
+    for additions in (arch_userspace.nano_tools(), fb_foot.files(work), niri_fb.files(work),
+                      ap_threads.files(work), local_web.files()):
         efi.require(all(files[name] == additions[name] for name in files.keys() & additions.keys()),
                     'different versions of a shared userland dependency')
         files.update(additions)
@@ -74,13 +75,13 @@ def system(root, work):
                   '/sbin/init': INIT, '/demo.form': DEMO,
                   '/etc/gitconfig': GIT, '/etc/git-template': None,
                   '/etc/console.rc': ("PS1='" + PROMPT + "'\n").encode()})
-    return linux_control._member(files, console=False, direct=True)[0]
+    return linux_control.embedded(files)
 
 
 def bundle(console, archive):
     """Disjoint from the fixed-length guest transport. Bind both objects as staged."""
     efi.require(type(console) is bytes and len(console) == efi.LOW_BYTES, 'bad supervisor size')
-    efi.require(type(archive) is bytes and 110 <= len(archive) <= 64 << 20 and
+    efi.require(type(archive) is bytes and 110 <= len(archive) <= linux_control.EMBEDDED_LIMIT and
                 archive.startswith(b'070701'), 'expected one plain system tree')
     prefix = struct.pack('<QQ', len(archive), 16 + len(console) + 72 + len(archive))
     return (prefix + console + sha256(archive).digest() + bytes(8) +
@@ -95,8 +96,8 @@ def application(pkg, work):
     for d in (proof, link, image):
         d.mkdir()
     original = efi.supervisor(pkg)
-    console = console_io.bind(root, proof, original)
     text, asm = efi.loader(root, link)
+    console = console_io.native(root, proof, link, original, text)
     payload = bundle(console, system(root, work))
     pe = efi._coff(image, asm, payload)
     efi.check_pe(pe, text, payload)
@@ -105,14 +106,19 @@ def application(pkg, work):
     return pe
 
 
-def qemu(*, accelerated=False, keyboard=True, iommu=False):
+def qemu(*, accelerated=False, keyboard=True, iommu=False, cores=16):
+    # Match the laptop by default. The acceptance suite also boots one
+    # and two CPUs, an irregular topology and an over-capacity refusal.
+    if type(cores) is not int or cores not in (1, 2, 6, 16, 17):
+        raise ValueError('unsupported CPU topology')
+    topology = '6,sockets=2,cores=3,threads=1' if cores == 6 else str(cores)
     if any(type(x) is not bool for x in (accelerated, keyboard, iommu)):
         raise ValueError('unsupported machine')
     argv = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
             '-machine', 'q35' if keyboard else 'q35,i8042=off',
             '-accel', 'kvm' if accelerated else 'tcg,thread=single',
             '-cpu', 'host' if accelerated else 'max,tcg-cpuid=off',
-            '-m', '512', '-smp', '1', '-bios', firmware_boot.OVMF,
+            '-m', '2560', '-smp', topology, '-bios', firmware_boot.OVMF,
             '-nic', 'none', '-display', 'none', '-device', 'VGA',
             '-qmp', 'stdio', '-serial', 'file:boot.txt', '-debugcon', 'file:debug.bin',
             '-drive', 'file=probe.fat,format=raw,if=none,id=probe,readonly=on',

@@ -5,7 +5,7 @@ proc wallAttach 2 rw---/rwadm efiInvoke efiVideoRange wallPick
 flow wallAttach Plan_wallAttach
 cut wallAttach scan Plan_wallAttach_scan base w query buf n chosen
 law wallUniqueChecked : WallUnique
-module WallMode 72b29bf68c20abaa913960819a1b2bab2c3f20924c5124f08791e0612650527f
+module WallMode 937f5330d8ddd253c1a13a2cba0b78a79f8f38b63f5fc856891fe29001a163e5
 proc wallMode 2 -w---/rw--- efiPanel
 flow wallMode Plan_wallMode
 law wallExact : WallExact

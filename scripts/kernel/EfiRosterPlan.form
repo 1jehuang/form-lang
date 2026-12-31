@@ -1,0 +1,235 @@
+import Words
+
+# scan: current span, bsp, dst, next slot, BSP seen, number of pairs.
+# distinct: next span and same state, new APIC/UID/flags, row, rows left.
+def SmScan (V R : Type1) : Type1 := V -> V -> V -> V -> V -> V -> V -> R
+def SmDistinct (V R : Type1) : Type1 :=
+  V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R
+
+def Plan_smRoster (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : SmScan V R) (distinct : SmDistinct V R) (p len bsp dst : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let page := lit 0x1000;
+  let high := lit 0x800000000000;
+  let header := lit 0x2c;
+  let bad := ret z;
+  let start := scan (plus p header) (sat len header) bsp dst one z z;
+  let match := fun (off value : V) (next : R) => read32 p off (fun (v : V) => eq v value next bad);
+  let fixed := match (lit 0x24) (lit 0xfee00000) (match (lit 0x28) one start);
+  let version := read8 p (lit 0x8) (fun (rev : V) => eq rev z bad fixed);
+  let table := lt (lit 0xfe) bsp bad (match z (lit 0x43495041) (match (lit 0x4) len version));
+  let end := plus p len;
+  let apart := lt dst end (lt p (plus dst page) bad table) table;
+  let source := lt p page bad (lt p high (lt high end bad apart) bad);
+  let size := lt len header bad (lt (lit 0x10000) len bad source);
+  lt dst page bad (lt (lit 0x7ffffffff000) dst bad (eq (band dst (lit 0x3)) z size bad))
+
+def Plan_smRoster_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : SmScan V R) (distinct : SmDistinct V R) (ptr left bsp dst n boot total : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let three := lit 0x3;
+  let four := lit 0x4;
+  let eight := lit 0x8;
+  let bad := ret z;
+  let finish := eq boot one (write32 dst z bsp (ret n)) bad;
+  let entry := fun (size : V) =>
+    let p := plus ptr size;
+    let len := sat left size;
+    let skip := scan p len bsp dst n boot total;
+    let width := fun (want : V) (pass : R) => eq size want pass bad;
+    let irq := fun (f : V) => lt (lit 0xf) f bad (eq (band f three) two bad
+      (eq (band f (lit 0xc)) eight bad skip));
+    let nmi := read16 ptr two irq;
+    let xlint := width (lit 0xc) (read32 ptr eight (fun (v : V) => lt one v bad nmi));
+    let lint := width (lit 0x6) (read8 ptr (lit 0x5) (fun (v : V) => lt one v bad (read16 ptr three irq)));
+    let isa := width (lit 0xa) (read8 ptr two (fun (bus : V) => eq bus z (read16 ptr eight irq) bad));
+    let io := width (lit 0xc) (read8 ptr three (fun (r : V) => eq r z skip bad));
+    let cpu := fun (aid uid flags : V) =>
+      let check := distinct p len bsp dst n boot total aid uid flags (plus dst (lit 0x40)) total;
+      lt (lit 0xfe) aid bad (lt one flags bad (lt (lit 0xfe) total bad check));
+    let localcpu := width eight (read8 ptr three (fun (a : V) =>
+      read8 ptr two (fun (u : V) => read32 ptr four (cpu a u))));
+    let extended := read32 ptr four (fun (a : V) =>
+      read32 ptr (lit 0xc) (fun (u : V) => read32 ptr eight (cpu a u)));
+    let xcpu := width (lit 0x10) (read16 ptr two (fun (r : V) => eq r z extended bad));
+    let decode := fun (k : V) => eq k z localcpu (eq k (lit 0x9) xcpu (eq k one io
+      (eq k two isa (eq k three (width eight nmi) (eq k four lint (eq k (lit 0xa) xlint bad))))));
+    lt size two bad (lt left size bad (read8 ptr z decode));
+  eq left z finish (lt left two bad (read8 ptr one entry))
+
+def Plan_smRoster_distinct (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : SmScan V R) (distinct : SmDistinct V R)
+    (ptr left bsp dst n boot total aid uid flags row i : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let four := lit 0x4;
+  let bad := ret z;
+  let more := plus total one;
+  let next := scan ptr left bsp dst;
+  let slot := plus dst (mul n four);
+  let emit := lt (lit 0xf) n bad (write32 slot z aid (next (plus n one) boot more));
+  let choose := eq flags z (next n boot more) (eq aid bsp (next n one more) emit);
+  let save := write32 row z aid (write32 row four uid choose);
+  let step := distinct ptr left bsp dst n boot total aid uid flags (plus row (lit 0x8)) (sat i one);
+  let unique := read32 row z (fun (a : V) => eq a aid bad
+    (read32 row four (fun (u : V) => eq u uid bad step)));
+  eq i z save unique
+
+# Interpret the actual entry and cut plans as transitions over arbitrary
+# memory M. The laws expose the state at every return, scan and collision
+# check, not just a Boolean hit. Reads are stable, stores are sequential.
+# For the firmware instance use little-endian loads/stores, unsigned word
+# comparisons, and nonaliasing spans as required by smRoster.
+def smGet (V M R : Type1) (get : M -> V -> V -> V) (p off : V)
+    (k : V -> M -> R) (m : M) : R := k (get m p off) m
+def smPut (V M R : Type1) (put : M -> V -> V -> V -> M) (p off x : V)
+    (next : M -> R) (m : M) : R := next (put m p off x)
+def smIf (V M R : Type1) (test : V -> V -> R -> R -> R) (a b : V)
+    (yes no : M -> R) (m : M) : R := test a b (yes m) (no m)
+def SmSame (R : Type1) (x y : R) : Prop := forall (P : R -> Prop), P x -> P y
+theorem smSelf (R : Type1) (x : R) : SmSame R x x := fun (P : R -> Prop) (h : P x) => h
+
+# Every failed envelope, overlap or header decision returns zero with
+# the original memory. Successful entry reserves exactly the BSP slot.
+def SmAdmission : Prop := forall (V M R : Type1) (lit : W64 -> V) (ret : V -> M -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat band op : V -> V -> V)
+    (get8 get32 : M -> V -> V -> V)
+    (rd : V -> V -> (V -> M -> R) -> M -> R) (wr : V -> V -> V -> (M -> R) -> M -> R)
+    (scan : SmScan V (M -> R)) (distinct : SmDistinct V (M -> R))
+    (p len bsp dst : V) (m : M),
+  let z := lit 0x0;
+  let reject := ret z m;
+  let require := fun (a b : V) (k : R) => eq a b k reject;
+  let forbid := fun (a b : V) (k : R) => lt a b reject k;
+  let begin := scan (plus p (lit 0x2c)) (sat len (lit 0x2c)) bsp dst (lit 0x1) z z m;
+  let pic := require (get32 m p (lit 0x24)) (lit 0xfee00000)
+    (require (get32 m p (lit 0x28)) (lit 0x1) begin);
+  let madt := forbid (lit 0xfe) bsp (require (get32 m p z) (lit 0x43495041)
+    (require (get32 m p (lit 0x4)) len (eq (get8 m p (lit 0x8)) z reject pic)));
+  let stop := plus p len;
+  let disjoint := lt dst stop (forbid p (plus dst (lit 0x1000)) madt) madt;
+  let bounded := forbid p (lit 0x1000) (lt p (lit 0x800000000000)
+    (forbid (lit 0x800000000000) stop disjoint) reject);
+  let span := forbid len (lit 0x2c) (forbid (lit 0x10000) len bounded);
+  let result := forbid dst (lit 0x1000) (forbid (lit 0x7ffffffff000) dst
+    (require (band dst (lit 0x3)) z span));
+  SmSame R result (Plan_smRoster V (M -> R) lit ret (smIf V M R eq) (smIf V M R lt)
+    plus sat op op band op op op op rd rd (smGet V M R get8) rd (smGet V M R get32) rd wr wr wr wr
+    scan distinct p len bsp dst m)
+
+theorem smAdmission : SmAdmission :=
+  fun (V M R : Type1) (lit : W64 -> V) (ret : V -> M -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat band op : V -> V -> V)
+    (get8 get32 : M -> V -> V -> V)
+    (rd : V -> V -> (V -> M -> R) -> M -> R) (wr : V -> V -> V -> (M -> R) -> M -> R)
+    (scan : SmScan V (M -> R)) (distinct : SmDistinct V (M -> R))
+    (p len bsp dst : V) (m : M) =>
+  smSelf R (Plan_smRoster V (M -> R) lit ret (smIf V M R eq) (smIf V M R lt)
+    plus sat op op band op op op op rd rd (smGet V M R get8) rd (smGet V M R get32) rd wr wr wr wr
+    scan distinct p len bsp dst m)
+
+# End of input commits the BSP iff observed enabled. A framed CPU starts
+# a fresh identity check over all prior pairs, including disabled ones.
+# Every supported non-CPU record consumes its own length and no slots.
+def SmRecord : Prop := forall (V M R : Type1) (lit : W64 -> V) (ret : V -> M -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat band op : V -> V -> V)
+    (get8 get16 get32 : M -> V -> V -> V) (put32 : M -> V -> V -> V -> M)
+    (rd : V -> V -> (V -> M -> R) -> M -> R) (wr : V -> V -> V -> (M -> R) -> M -> R)
+    (scan : SmScan V (M -> R)) (distinct : SmDistinct V (M -> R))
+    (ptr left bsp dst n boot total : V) (m : M),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let fail := ret z m;
+  let end := eq boot one (ret n (put32 m dst z bsp)) fail;
+  let byte := get8 m ptr;
+  let word := get32 m ptr;
+  let size := byte one;
+  let kind := byte z;
+  let exact := fun (wanted : V) (k : R) => eq size wanted k fail;
+  let p := plus ptr size;
+  let len := sat left size;
+  let skip := scan p len bsp dst n boot total m;
+  let cpu := fun (id u f : V) => lt (lit 0xfe) id fail (lt one f fail
+    (lt (lit 0xfe) total fail (distinct p len bsp dst n boot total id u f (plus dst (lit 0x40)) total m)));
+  let lapic := exact (lit 0x8) (cpu (byte (lit 0x3)) (byte two) (word (lit 0x4)));
+  let x2 := exact (lit 0x10) (eq (get16 m ptr two) z
+    (cpu (word (lit 0x4)) (word (lit 0xc)) (word (lit 0x8))) fail);
+  let irq := fun (off : V) =>
+    let bits := get16 m ptr off;
+    lt (lit 0xf) bits fail (eq (band bits (lit 0x3)) two fail
+      (eq (band bits (lit 0xc)) (lit 0x8) fail skip));
+  let io := exact (lit 0xc) (eq (byte (lit 0x3)) z skip fail);
+  let isa := exact (lit 0xa) (eq (byte two) z (irq (lit 0x8)) fail);
+  let nmi := exact (lit 0x8) (irq two);
+  let local := exact (lit 0x6) (lt one (byte (lit 0x5)) fail (irq (lit 0x3)));
+  let wide := exact (lit 0xc) (lt one (word (lit 0x8)) fail (irq two));
+  let on := fun (k : V) => eq kind k;
+  let other := on one io (on two isa (on (lit 0x3) nmi (on (lit 0x4) local (on (lit 0xa) wide fail))));
+  let decode := on z lapic (on (lit 0x9) x2 other);
+  let framed := lt left two fail (lt size two fail (lt left size fail decode));
+  SmSame R (eq left z end framed) (Plan_smRoster_scan V (M -> R) lit ret (smIf V M R eq) (smIf V M R lt)
+    plus sat op op band op op op op rd rd (smGet V M R get8) (smGet V M R get16) (smGet V M R get32) rd
+    wr wr (smPut V M R put32) wr scan distinct ptr left bsp dst n boot total m)
+
+theorem smRecord : SmRecord :=
+  fun (V M R : Type1) (lit : W64 -> V) (ret : V -> M -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat band op : V -> V -> V)
+    (get8 get16 get32 : M -> V -> V -> V) (put32 : M -> V -> V -> V -> M)
+    (rd : V -> V -> (V -> M -> R) -> M -> R) (wr : V -> V -> V -> (M -> R) -> M -> R)
+    (scan : SmScan V (M -> R)) (distinct : SmDistinct V (M -> R))
+    (ptr left bsp dst n boot total : V) (m : M) =>
+  smSelf R (Plan_smRoster_scan V (M -> R) lit ret (smIf V M R eq) (smIf V M R lt)
+    plus sat op op band op op op op rd rd (smGet V M R get8) (smGet V M R get16) (smGet V M R get32) rd
+    wr wr (smPut V M R put32) wr scan distinct ptr left bsp dst n boot total m)
+
+# A nonempty comparison can recur only past two nonmatches, without
+# storing anything. At row zero remaining, remember both identities and
+# only append enabled non-BSP IDs, at index n guarded by n <= 15. The
+# scratch state, not the old state, reaches even the disabled transition.
+def SmAppend : Prop := forall (V M R : Type1) (lit : W64 -> V) (ret : V -> M -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat mul op : V -> V -> V)
+    (get32 : M -> V -> V -> V) (put32 : M -> V -> V -> V -> M)
+    (rd : V -> V -> (V -> M -> R) -> M -> R) (wr : V -> V -> V -> (M -> R) -> M -> R)
+    (scan : SmScan V (M -> R)) (distinct : SmDistinct V (M -> R))
+    (ptr left bsp dst n boot total aid uid flags row i : V) (m : M),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let reject := ret z m;
+  let next := distinct ptr left bsp dst n boot total aid uid flags (plus row (lit 0x8)) (sat i one) m;
+  let compare := eq (get32 m row z) aid reject (eq (get32 m row (lit 0x4)) uid reject next);
+  let pairs := put32 (put32 m row z aid) row (lit 0x4) uid;
+  let resume := fun (count seen : V) => scan ptr left bsp dst count seen (plus total one);
+  let updated := put32 pairs (plus dst (mul n (lit 0x4))) z aid;
+  let ap := lt (lit 0xf) n (ret z pairs) (resume (plus n one) boot updated);
+  let enabled := eq aid bsp (resume n one pairs) ap;
+  let append := eq flags z (resume n boot pairs) enabled;
+  SmSame R (eq i z append compare) (Plan_smRoster_distinct V (M -> R) lit ret (smIf V M R eq) (smIf V M R lt)
+    plus sat op mul op op op op op rd rd rd rd (smGet V M R get32) rd wr wr (smPut V M R put32) wr
+    scan distinct ptr left bsp dst n boot total aid uid flags row i m)
+
+theorem smAppend : SmAppend :=
+  fun (V M R : Type1) (lit : W64 -> V) (ret : V -> M -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus sat mul op : V -> V -> V)
+    (get32 : M -> V -> V -> V) (put32 : M -> V -> V -> V -> M)
+    (rd : V -> V -> (V -> M -> R) -> M -> R) (wr : V -> V -> V -> (M -> R) -> M -> R)
+    (scan : SmScan V (M -> R)) (distinct : SmDistinct V (M -> R))
+    (ptr left bsp dst n boot total aid uid flags row i : V) (m : M) =>
+  smSelf R (Plan_smRoster_distinct V (M -> R) lit ret (smIf V M R eq) (smIf V M R lt)
+    plus sat op mul op op op op op rd rd rd rd (smGet V M R get32) rd wr wr (smPut V M R put32) wr
+    scan distinct ptr left bsp dst n boot total aid uid flags row i m)

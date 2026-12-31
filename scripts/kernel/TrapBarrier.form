@@ -85,6 +85,70 @@ theorem TrapBarrierChecked : LTB := fun (V R : Type1) (lit : W64 -> V) (ret : V 
       (branch vector (lit 0x20) tick other (joined timer)
         (branch vector (lit 0x100) logging failed logged safe)) safe))
 
+# A deferred page fault resumes on the BSP without launching a peer,
+# changing the frame, or invoking the pager on a stale observation.
+# Interpret only the schedule result, saved vector and three comparisons.
+# In particular no postcondition is assumed for the exception cut.
+def LTRetry : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
+    (jexception : V -> V -> V -> V -> R)
+    (arena signals fatal frame : V)
+    (P : R -> Prop)
+    (selected : forall (k : V -> R), P (k (lit 0x1)) -> P (schedule frame k))
+    (saved : forall (k : V -> R), P (k (lit 0xe)) -> P (read64 frame (lit 0x78) k))
+    (deferred : forall (a b : R), P b -> P (eq (lit 0x1) (lit 0x0) a b))
+    (remote : forall (a b : R), P b -> P (eq (lit 0xe) (lit 0x100) a b))
+    (pageFault : forall (a b : R), P a -> P (eq (lit 0xe) (lit 0xe) a b))
+    (resume : P (ret (lit 0x0))),
+  P (JKTs2 V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    budget halt hex puts syscall page policy put cr2 dispatch signal finish schedule self trace
+    join start jtracing jcall jdone jswitch jready jexception arena signals fatal frame)
+
+theorem TrapRetryChecked : LTRetry := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
+    (jexception : V -> V -> V -> V -> R)
+    (arena signals fatal frame : V)
+    (P : R -> Prop)
+    (selected : forall (k : V -> R), P (k (lit 0x1)) -> P (schedule frame k))
+    (saved : forall (k : V -> R), P (k (lit 0xe)) -> P (read64 frame (lit 0x78) k))
+    (deferred : forall (a b : R), P b -> P (eq (lit 0x1) (lit 0x0) a b))
+    (remote : forall (a b : R), P b -> P (eq (lit 0xe) (lit 0x100) a b))
+    (pageFault : forall (a b : R), P a -> P (eq (lit 0xe) (lit 0xe) a b))
+    (resume : P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let syscallPath := read64 arena (lit 0x18) (jtracing frame);
+  let exception := fun (v : V) => read64 frame (lit 0x88) (fun (ip : V) => jexception frame v ip ip);
+  let retry := ret z;
+  let route := fun (v : V) => eq v (lit 0x100) syscallPath
+    (eq v (lit 0xe) retry (exception v));
+  let event := read64 frame (lit 0x78) route;
+  let other := exception (lit 0xe);
+  selected (fun (s : V) => eq s z (jready frame) event)
+    (deferred (jready frame) event (saved route
+      (remote syscallPath (eq (lit 0xe) (lit 0xe) retry other)
+        (pageFault retry other resume))))
+
 # Exact success and failure continuations, even for effectful dispatch.
 # TrapLaunchLaw
 def LTL : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)

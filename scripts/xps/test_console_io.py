@@ -100,6 +100,49 @@ class ConsoleBinding(unittest.TestCase):
         with patch.object(io, '_CONSOLE', io._CONSOLE[:-1]), self.assertRaisesRegex(ValueError, 'surrounding'):
             io.bind(self.root, self.work(), self.src)
 
+    def test_native_surroundings(self):
+        # Admit synthetic provider tapes only up to the frame gate. No
+        # provider, final supervisor hash or machine proof is inferred here.
+        bodies = {'Count': b'C'*96, 'Door': b'D'*249}
+        linked = io._install(self.dst, bodies)
+        with patch.object(io, '_providers', return_value=({}, bodies)):
+            for pos in (0, 0x5b2, 0xacb, 0xb2e, 0x40000, 0x712a8, 0x713c5,
+                        0x1f9000, len(linked)-1):
+                with self.subTest(pos=pos), patch.object(io, '_install', return_value=flip(linked, pos)):
+                    with self.assertRaisesRegex(ValueError, 'native binding changed surrounding image'):
+                        io.native(self.root, self.work(), self.d, self.src, b'')
+            for bad in (linked[:-1], linked + b'\0', bytearray(linked)):
+                with patch.object(io, '_install', return_value=bad):
+                    with self.assertRaisesRegex(ValueError, 'native binding changed surrounding image'):
+                        io.native(self.root, self.work(), self.d, self.src, b'')
+
+    def test_native_frame_proof(self):
+        # Independently challenge all three arbitrary outside tapes and
+        # both extents in the proof, not the check on Python byte slices.
+        work = shutil.copytree(self.proof, self.work() / 'twin')
+        for module in ('ConsoleTwin', 'ConsoleTwinCheck'):
+            shutil.copy(Path(io.__file__).with_name(module + '.form'), work)
+        bodies = {'Count': b'C'*96, 'Door': b'D'*249}
+        pcs = dict(arena=0x1cc000, twinPage=0x2f9000, cpuCount=0x100acc,
+                   kMemory=0x100b2e, twinDoor=0x1712a9, fdTransfer=0x1713c5)
+        quote = io._native_quote(pcs, bodies, self.dst, io._install(self.dst, bodies))
+        (work / 'ConsoleTwinBytes.form').write_bytes(quote)
+        path = work / 'ConsoleTwinCheck.form'
+        text = path.read_text()
+        cmd = (self.root / 'form', '--check', path.name)
+        self.assertIn(b'checked cnCheckedFrame by term', guest_build.run(work, *cmd))
+        for old, new, claim in (
+            ('l qCountDst', 'm qCountDst', 'Frame'),
+            ('qCountDst m', 'qCountDst r', 'Frame'),
+            ('qDoorDst r', 'qDoorDst l', 'Frame'),
+            ('CIExtent qCountSrc', 'CIExtent qDoorSrc', 'CountExtent'),
+            ('CIExtent qDoorSrc', 'CIExtent qCountSrc', 'DoorExtent'),
+        ):
+            self.assertEqual(text.count(old), 1)
+            path.write_text(text.replace(old, new))
+            with self.subTest(change=new), self.assertRaisesRegex(RuntimeError, 'cnChecked' + claim):
+                guest_build.run(work, *cmd)
+
     def test_stale_or_missing_proof(self):
         with self.assertRaisesRegex(ValueError, 'empty private'):
             io.bind(self.root, self.proof, self.src)

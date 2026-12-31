@@ -18,11 +18,10 @@ bound = console_io.bind(root, work, flat)
 `flat` must be the fresh immutable 3 MiB image based at `0x100000`, including
 zero BSS. The seal and linked-image checks are prerequisites, not properties
 inferred from an 81-byte match. [The binder](../scripts/xps/console_io.py)
-returns new bytes or fails. It never opens a supervisor file, edits a
-published artifact or certifies a new ELF under the original output proof.
-The firmware link and handoff must use the returned image, including the
-unchanged bytes outside `[0x5b0,0x601)`. Payload transport and launch checks
-are separate from this device proof.
+returns new bytes or fails. This first stage does not open a supervisor
+file, edit a published artifact or certify a new ELF under the original
+output proof. It must preserve all bytes outside `[0x5b0,0x601)`. The
+CPU transport below takes these returned bytes as its input.
 
 ## Exactly what changes
 
@@ -75,3 +74,38 @@ different original tape, a shifted cut, changed surrounding bytes, an incorrect
 ABI and missing evidence. To replay a completed private link, run
 `"$root/form" --check "$work/ConsoleIoCheck.form"` with the staged imports
 and generated `ConsoleIoBytes.form` still present.
+
+## Native CPU transport for the Arch RAM session
+
+The four substitutions above are only the first stage. The self-contained
+[launcher](../scripts/xps/arch_console.py) also obtains the checked default
+EFI link in a separate directory and calls
+`console_io.native(root, work, link, flat, text)`. The portable launcher,
+external root and panel fixture do not acquire this native CPU transport.
+The binder reads but never modifies the original ELFs.
+
+| Entry replaced | Half-open low-image offsets | Provider body | Trailing NOPs |
+| --- | --- | ---: | ---: |
+| `cpuCount` | `0xacc:0xb2e` | 96 | 2 |
+| `twinDoor` | `0x712a9:0x713c5` | 249 | 35 |
+
+[The providers](../scripts/kernel/EfiTwin.form) read the admitted count and
+exchange work on 8 KiB lanes starting at `0x2f9000`. On a live lane the BSP
+publishes 2 (ready) to 1 (request), the AP publishes 1 to 3 (done) only
+after parking, and the BSP joins by changing 3 back to 2. An unexpected
+state or exhausted wait is fatal. The caller must own an active slot with
+no concurrent producer. Address and stride checks alone cannot imply that.
+
+The reader checks both links' symbols, the entire quiet preimage, provider
+origins and neighbor boundaries. It checks the prefix, middle and suffix
+byte for byte, including zero BSS. [ConsoleTwinCheck](../scripts/xps/ConsoleTwinCheck.form)
+checks eleven facts about the quoted addresses, extents, installation,
+padding and frame for arbitrary surrounding tapes. A non-executable
+quotation of the actual resulting RX at its destination PCs must pass
+26 linked machine propositions. The reader pins the result, and firmware
+independently admits only that embedded supervisor digest. This is not an
+independent proof of the x86 startup trampoline or an in-place patch to
+the published kernel.
+
+Run `python3 -B -m unittest scripts.xps.test_console_io scripts.xps.test_efi_kernel`
+for byte, address, extent, proof and post-relocation controls.

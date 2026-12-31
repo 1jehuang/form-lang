@@ -187,7 +187,7 @@ def _qemu(*, virtio=False, withhold_identity=False, board=None):
         extra = ('-acpitable', 'sig=APIC,rev=3,oem_id=FORM,oem_table_id=CONTROL,data=second.dat')
     receipt = 'rejected' if withhold_identity else board
     return ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
-            '-machine', machine, '-accel', 'tcg,thread=single', '-cpu', cpu, '-m', '512',
+            '-machine', machine, '-accel', 'tcg,thread=single', '-cpu', cpu, '-m', '1536',
             '-smp', '1', '-bios', _OVMF, '-display', 'none', '-nic', 'none', '-monitor', 'none',
             '-serial', 'stdio' if negative else 'file:serial',
             '-debugcon', 'file:' + receipt if negative else 'file:wire',

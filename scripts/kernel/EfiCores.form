@@ -1,0 +1,129 @@
+import EfiCoresPlan
+system implements EfiProfile
+
+# ACPI 6.5A, UEFI 2.11. The firmware map, roots and arena are stable
+# through the corresponding exit call. efiSnapshot validated every row,
+# including alignment, nonzero count and a nonwrapping physical end.
+# Require one owned low RAM page. The local APIC aperture must never
+# alias memory or EFI runtime services, even on x2APIC systems.
+proc smOwner map bytes stride vector
+local page seen first limit x
+if vector < 0x10000 goto bad
+if vector >= 0xa0000 goto bad
+x = vector & 4095
+if x != 0 goto bad
+page = vector >> 12
+seen = 0
+# cut scan map bytes stride page seen
+scan:
+if bytes == 0 goto done
+first = load64 map 8
+first = first >> 12
+limit = load64 map 24
+limit = first + limit
+if 0xfee00 < first goto memory
+if limit <= 0xfee00 goto memory
+x = load32 map
+if x != 11 goto bad
+x = load64 map 32
+if x >= 0x8000000000000000 goto bad
+memory:
+if page < first goto next
+if page >= limit goto next
+if seen != 0 goto bad
+x = load32 map
+if x != 2 goto bad
+x = load64 map 32
+x = x & 0x8000000000023000
+if x != 0 goto bad
+seen = 1
+next:
+map = map + stride
+bytes = bytes - stride
+goto scan
+done:
+return seen
+bad:
+return 0
+end
+
+# Only after fwBoard. Its backed XSDT and unique MADT still correspond
+# to this key. Never use a CPU list retained from a rejected snapshot.
+proc smCollect system map bytes stride base
+local root n irq len cpu id count dst header
+root = call fwRoot system map bytes stride
+if root == 0 goto bad
+n = call fwSize map bytes stride root 0x54445358
+if n < 52 goto bad
+if n > 2084 goto bad
+len = n - 36
+len = len & 7
+if len != 0 goto bad
+irq = call fwSelect map bytes stride root n 0x43495041
+if irq == 0 goto bad
+len = call fwSize map bytes stride irq 0x43495041
+if len == 0 goto bad
+cpu = call smCpu
+if cpu == 0 goto bad
+id = cpu & 255
+dst = base + 0x40000
+count = call smRoster irq len id dst
+if count == 0 goto bad
+if count > 16 goto bad
+header = base + 0x41000
+store64 header cpu 8
+store64 header count 16
+return 1
+bad:
+return 0
+end
+
+# This wrapper is used on BOTH map keys. Do not access the smp area
+# on the external-media path: rootLoad owns the whole I/O context there.
+proc efiScan get work buffer system
+local status mode base bytes stride header vector ok
+status = call efiSnapshot get work buffer system
+if status != 1 goto out
+mode = load32 work 44
+if mode != 2 goto out
+base = buffer - 4096
+header = base + 0x41000
+vector = load64 header
+bytes = load64 work 16
+stride = load64 work 32
+ok = call smOwner buffer bytes stride vector
+if ok != 1 goto unsupported
+ok = call smCollect system buffer bytes stride base
+if ok != 1 goto unsupported
+ok = call smPrepare base header vector
+if ok != 1 goto unsupported
+out:
+return status
+unsupported:
+return 2
+end
+
+# AllocateMaxAddress, LoaderData. Reserve only after the user consents.
+# A returning efiEnd has NOT tried to leave boot services. Free only
+# the successful allocation, even on a refused alignment or board.
+proc efiExit handle work base get leave system
+local mode boot alloc free slot status vector result
+mode = load32 work 44
+if mode != 2 goto external
+boot = load64 system 96
+alloc = load64 boot 40
+free = load64 boot 48
+slot = base + 0x41000
+store64 slot 0x9ffff
+status = call efiInvoke alloc 1 2 1 slot 0
+if status != 0 goto unavailable
+vector = load64 slot
+result = call efiEnd handle work base get leave system
+call efiInvoke free vector 1 0 0 0
+return result
+external:
+result = call efiEnd handle work base get leave system
+return result
+unavailable:
+return 0
+end

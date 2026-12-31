@@ -1,0 +1,120 @@
+import EfiParkPlan
+system implements EfiProfile
+
+# Embedded BSP only: successful ExitBootServices, final smTables for these
+# same stable base and SIPI addresses, before smArm or any AP publication.
+# B+[0x50000,0xc0000) and B+[0x100000,0x10f000) are private, coherent,
+# identity-writable WB RAM. No concurrent access, alias writer or DMA.
+# smClear left B+[0x5d000,0xc0000) zero, smTables uses only pages 0..12
+# and root[511] is free. Park pages have NO such zeroing precondition.
+# Caller owns the leased vector and verified twinPage=0x2f9000. Publish
+# only after all writes, no writable alias of the active SIPI code.
+# Assume four-level IA-32e paging, MAXPHYADDR >= 32, NXE, WP, no stale
+# translations, default LAPIC aperture and PAT/MTRR selecting UC for 0x18.
+# No hardware access, root installation or shadow low-half population here.
+proc smParkTables base vector count mode
+local x rx t pd pt root entry j park ptr stop mail shadow rw
+if base < 0x400000 goto bad
+if 0x80000000 < base goto bad
+if vector < 0x10000 goto bad
+if vector >= 0xa0000 goto bad
+x = base | vector
+x = x & 4095
+if x != 0 goto bad
+if count < 1 goto bad
+if 16 < count goto bad
+if mode == 1 goto bridge
+if mode != 2 goto bad
+# H = 0xffffffff80000000: PML4[511], PDP[510], PD[0], PT[0].
+# The temporary sweep-root bridge contains just the RX transition page.
+# cut bridge base vector count mode
+bridge:
+rx = 0xfffff000 & vector
+rx = 1 | rx
+t = base + 0xb7000
+pd = base + 0xb8000
+pt = base + 0xb9000
+store64 pt rx
+entry = 0xfffff000 & pt
+entry = 3 | entry
+store64 pd entry
+entry = 0xfffff000 & pd
+entry = 3 | entry
+store64 t entry 4080
+root = base + 0x50000
+entry = 0xfffff000 & t
+entry = 3 | entry
+store64 root entry 4088
+j = 0
+# The BSP consumes one count but no private lane. For j=0..14 the
+# six-page groups end at +0xb7000, and park pages end at +0x10f000.
+# cut lane base rx count mode j
+lane:
+x = j + 1
+if x >= count goto done
+park = base + 0x100000
+x = j << 12
+park = park + x
+ptr = park
+stop = park + 4096
+# cut wipe base rx count mode j park ptr stop
+wipe:
+store64 ptr 0
+ptr = ptr + 8
+if ptr < stop goto wipe
+# cut high base rx count mode j park
+high:
+t = base + 0x5d000
+x = j * 0x6000
+t = t + x
+pd = t + 4096
+pt = t + 8192
+shadow = t + 0x3000
+x = j << 13
+mail = 0x2f9000 + x
+# Supervisor 4 KiB leaves only. In x2APIC mode PT[6] stays zero.
+if mode != 1 goto leaves
+store64 pt 0x80000000fee0001b 48
+leaves:
+store64 pt rx
+rw = 0x8000000000000003
+entry = 0xfffff000 & mail
+entry = rw | entry
+store64 pt entry 16
+x = mail + 4096
+entry = 0xfffff000 & x
+entry = rw | entry
+store64 pt entry 32
+# PT[7..9] are the empty-low shadow pages, PT[10] is this lane's
+# privileged PT window. Remap slot 11 and all guard slots stay absent.
+entry = 0xfffff000 & shadow
+entry = rw | entry
+store64 pt entry 56
+x = t + 0x4000
+entry = 0xfffff000 & x
+entry = rw | entry
+store64 pt entry 64
+x = t + 0x5000
+entry = 0xfffff000 & x
+entry = rw | entry
+store64 pt entry 72
+entry = 0xfffff000 & pt
+entry = rw | entry
+store64 pt entry 80
+entry = 0xfffff000 & pt
+entry = 3 | entry
+store64 pd entry
+entry = 0xfffff000 & pd
+entry = 3 | entry
+store64 t entry 4080
+entry = 0xfffff000 & t
+entry = 3 | entry
+store64 shadow entry 4088
+store64 park entry 4088
+j = j + 1
+goto lane
+done:
+return 1
+bad:
+return 0
+end

@@ -1,0 +1,304 @@
+import Words
+
+def Plan_smWave (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R)
+    (send : V -> V -> V -> V -> R)
+    (row n cpu command : V) : R :=
+  send row n cpu command
+
+def Plan_smWave_send (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R)
+    (send : V -> V -> V -> V -> R)
+    (row n cpu command : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let again := send (plus row (lit 0x4)) (sat n one) cpu command;
+  eq n z (ret one) (read32 row z (fun (id : V) =>
+    issue cpu id command (fun (ok : V) => eq ok one again (ret z))))
+
+def Plan_smStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (delay : V -> (V -> R) -> R)
+    (wave : V -> V -> V -> V -> (V -> R) -> R)
+    (row n cpu vector : V) : R :=
+  let one := lit 0x1;
+  let bad := ret (lit 0x0);
+  let need := fun (next : R) (ok : V) => eq ok one next bad;
+  let dest := wave row n cpu;
+  let page := shr vector (lit 0xc);
+  let boot := fun (next : R) => dest (bor page (lit 0x4600))
+    (need (delay (lit 0x1e8480) (need next)));
+  let twice := boot (boot (ret one));
+  let startup := eq (shr cpu (lit 0x8)) (lit 0x2) twice (dest (lit 0x8500) (need twice));
+  let init := dest (lit 0xc500) (need (delay (lit 0x5f5e100) (need startup)));
+  lt page (lit 0x10) bad (lt page (lit 0xa0) init bad)
+
+def Plan_smJoin (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> R)
+    (row slot n phase : V) : R :=
+  check row slot n phase
+
+def Plan_smJoin_check (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R)
+    (check : V -> V -> V -> V -> R)
+    (row slot n phase : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let more := check (plus row (lit 0x4)) (plus slot (lit 0x40)) (sat n one) phase;
+  let stripe := read64 slot (lit 0x10) (fun (s : V) => eq s z bad more);
+  let match := read32 row z (fun (id : V) => read64 slot (lit 0x8) (fun (actual : V) =>
+    eq id actual (eq phase (lit 0x3) stripe more) bad));
+  eq n z (ret one) (wait slot phase (fun (v : V) => eq v one match bad))
+
+def Plan_smReset (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> R)
+    (slot n : V) : R :=
+  eq n (lit 0x0) (ret (lit 0x0)) (clear slot n)
+
+def Plan_smReset_clear (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> V -> R)
+    (slot n : V) : R :=
+  let z := lit 0x0;
+  let word := fun (o : W64) => write64 slot (lit o) z;
+  let left := sat n (lit 0x1);
+  let next := eq left z (ret z) (clear (plus slot (lit 0x40)) left);
+  word 0x0 (word 0x8 (word 0x10 (word 0x18 (word 0x20 (word 0x28 (word 0x30 (word 0x38 next)))))))
+
+def Plan_smReady (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> R)
+    (row page n : V) : R :=
+  poll row page n
+
+def Plan_smReady_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> R)
+    (row page n : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let next := poll (plus row (lit 0x4)) (plus page (lit 0x2000)) (sat n one);
+  let tick := read64 page (lit 0x38) (fun (v : V) => eq v z bad next);
+  let identity := read32 row z (fun (id : V) =>
+    read64 page (lit 0x80) (fun (v : V) => eq v id tick bad));
+  eq n z (ret one) (wait page (lit 0x2) (fun (ok : V) => eq ok one identity bad))
+
+# Entering the next lane requires its own matching APIC ID and an
+# observed timer, not just the sweep's earlier completion record.
+
+def SmWakeProof : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> R)
+    (row page n : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (ok : S (ret (lit 0x1))) (no : S (ret (lit 0x0)))
+    (test : forall (x y : V) (p q : R), (E x y -> S p) -> (N x y -> S q) -> S (eq x y p q))
+    (sync : forall (k : V -> R), N n (lit 0x0) -> (forall (v : V), S (k v)) -> S (wait page (lit 0x2) k))
+    (roster : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read32 row (lit 0x0) k))
+    (reported : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 page (lit 0x80) k))
+    (receipt : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 page (lit 0x38) k))
+    (proceed : forall (s id v t : V), E s (lit 0x1) -> E v id -> N t (lit 0x0) ->
+      S (poll (plus row (lit 0x4)) (plus page (lit 0x2000)) (sat n (lit 0x1)))),
+  S (Plan_smReady_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 wait poll row page n)
+
+theorem smWakeProof : SmWakeProof :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R)
+    (poll : V -> V -> V -> R)
+    (row page n : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (ok : S (ret (lit 0x1))) (no : S (ret (lit 0x0)))
+    (test : forall (x y : V) (p q : R), (E x y -> S p) -> (N x y -> S q) -> S (eq x y p q))
+    (sync : forall (k : V -> R), N n (lit 0x0) -> (forall (v : V), S (k v)) -> S (wait page (lit 0x2) k))
+    (roster : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read32 row (lit 0x0) k))
+    (reported : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 page (lit 0x80) k))
+    (receipt : forall (k : V -> R), (forall (v : V), S (k v)) -> S (read64 page (lit 0x38) k))
+    (proceed : forall (s id v t : V), E s (lit 0x1) -> E v id -> N t (lit 0x0) ->
+      S (poll (plus row (lit 0x4)) (plus page (lit 0x2000)) (sat n (lit 0x1)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let next := poll (plus row (lit 0x4)) (plus page (lit 0x2000)) (sat n one);
+  let count := fun (t : V) => eq t z bad next;
+  let tick := read64 page (lit 0x38) count;
+  let match := fun (id v : V) => eq v id tick bad;
+  let get := fun (id : V) => read64 page (lit 0x80) (match id);
+  let pair := read32 row z get;
+  let check := fun (s : V) => eq s one pair bad;
+  test n z (ret one) (wait page (lit 0x2) check) (fun (e : E n z) => ok)
+    (fun (u : N n z) => sync check u (fun (s : V) => test s one pair bad
+      (fun (a : E s one) => roster get (fun (id : V) => reported (match id) (fun (v : V) =>
+        test v id tick bad (fun (b : E v id) => receipt count (fun (t : V) =>
+          test t z bad next (fun (e : E t z) => no) (proceed s id v t a b)))
+          (fun (e : N v id) => no)))) (fun (e : N s one) => no)))
+
+def Plan_smLaunch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R)
+    (arm : V -> V -> (V -> R) -> R)
+    (who : (V -> R) -> R)
+    (join : V -> V -> V -> V -> (V -> R) -> R)
+    (tables : V -> V -> V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> (V -> R) -> R)
+    (reset : V -> V -> (V -> R) -> R)
+    (start : V -> V -> V -> V -> (V -> R) -> R)
+    (worker : V -> V -> V -> (V -> R) -> R)
+    (base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let hdr := plus base (lit 0x41000);
+  let ids := plus base (lit 0x40000);
+  let slots := plus base (lit 0x42000);
+  let go := write64 hdr (lit 0x30);
+  let seal := write64 hdr (lit 0x38);
+  let need := fun (yes : R) (ok : V) => eq ok one yes bad;
+  let finish := fun (n : V) => join ids slots n (lit 0x3)
+    (need (ready (plus ids (lit 0x4)) (lit 0x2f9000) (sat n one)
+      (need (seal (lit 0x32504d534d524f46) (ret one)))));
+  let release := fun (n id : V) => write64 slots z one (fence (fun (x : V) =>
+    go one (worker base z id (need (finish n)))));
+  let peers := fun (vec cpu n : V) (run : R) =>
+    let row := plus ids (lit 0x4);
+    let count := sat n one;
+    let ready := join row (plus slots (lit 0x40)) count (lit 0x2) (need run);
+    eq n one run (start row count cpu vec (need ready));
+  let prepare := fun (vec cpu n id : V) => go z (seal z (reset slots n (fun (x : V) =>
+    arm base vec (fun (y : V) => peers vec cpu n (release n id)))));
+  let setup := fun (vec cpu n id : V) => tables base vec n (shr cpu (lit 0x8))
+    (need (read32 base (lit 0x44) (fun (end : V) =>
+      write64 hdr (lit 0x40) end (prepare vec cpu n id))));
+  let assigned := fun (vec cpu n : V) =>
+    let id := band cpu (lit 0xff);
+    read32 ids z (fun (v : V) => eq v id (setup vec cpu n id) bad);
+  let consider := fun (vec cpu n : V) => eq n z bad (lt (lit 0x10) n bad
+    (who (fun (v : V) => eq v z bad (eq v cpu (assigned vec cpu n) bad))));
+  read64 hdr z (fun (vec : V) => read64 hdr (lit 0x8) (fun (cpu : V) =>
+    read64 hdr (lit 0x10) (consider vec cpu)))
+
+# Only the APIC ID in this record is targeted. Do not skip a destination on failure.
+def SmIssue : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R) (send : V -> V -> V -> V -> R)
+    (row n cpu command : V) (P : R -> Prop) (Member : V -> Prop)
+    (more : forall (r : R), P r -> P (eq n (lit 0x0) (ret (lit 0x1)) r))
+    (id : forall (k : V -> R), (forall (x : V), Member x -> P (k x)) -> P (read32 row (lit 0x0) k))
+    (only : forall (x : V), Member x -> P (issue cpu x command (fun (status : V) =>
+      eq status (lit 0x1) (send (plus row (lit 0x4)) (sat n (lit 0x1)) cpu command) (ret (lit 0x0))))),
+  P (Plan_smWave_send V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 issue send row n cpu command)
+
+theorem smIssue : SmIssue :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R) (send : V -> V -> V -> V -> R)
+    (row n cpu command : V) (P : R -> Prop) (Member : V -> Prop)
+    (more : forall (r : R), P r -> P (eq n (lit 0x0) (ret (lit 0x1)) r))
+    (id : forall (k : V -> R), (forall (x : V), Member x -> P (k x)) -> P (read32 row (lit 0x0) k))
+    (only : forall (x : V), Member x -> P (issue cpu x command (fun (status : V) =>
+      eq status (lit 0x1) (send (plus row (lit 0x4)) (sat n (lit 0x1)) cpu command) (ret (lit 0x0))))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let next := send (plus row (lit 0x4)) (sat n one) cpu command;
+  let target := fun (x : V) => issue cpu x command (fun (s : V) => eq s one next (ret z));
+  more (read32 row z target) (id target only)
+
+# Acknowledgment of the requested phase and observed hardware identity precede each advance.
+def SmJoinIdentity : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R) (check : V -> V -> V -> V -> R)
+    (row slot n phase : V) (P : R -> Prop) (Ready Same : Prop) (no : P (ret (lit 0x0)))
+    (await : forall (pass : R), (Ready -> P pass) -> P (eq n (lit 0x0) (ret (lit 0x1))
+      (wait slot phase (fun (s : V) => eq s (lit 0x1) pass (ret (lit 0x0))))))
+    (id : forall (pass : R), Ready -> (Same -> P pass) -> P (read32 row (lit 0x0)
+      (fun (a : V) => read64 slot (lit 0x8) (fun (b : V) => eq a b pass (ret (lit 0x0))))))
+    (both : forall (yes r : R), P yes -> P r -> P (eq phase (lit 0x3) yes r))
+    (size : forall (yes : R), P yes -> P (read64 slot (lit 0x10)
+      (fun (v : V) => eq v (lit 0x0) (ret (lit 0x0)) yes)))
+    (advance : Ready -> Same -> P (check (plus row (lit 0x4)) (plus slot (lit 0x40))
+      (sat n (lit 0x1)) phase)),
+  P (Plan_smJoin_check V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 wait check row slot n phase)
+
+theorem smJoinIdentity : SmJoinIdentity :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wait : V -> V -> (V -> R) -> R) (check : V -> V -> V -> V -> R)
+    (row slot n phase : V) (P : R -> Prop) (Ready Same : Prop) (no : P (ret (lit 0x0)))
+    (await : forall (pass : R), (Ready -> P pass) -> P (eq n (lit 0x0) (ret (lit 0x1))
+      (wait slot phase (fun (s : V) => eq s (lit 0x1) pass (ret (lit 0x0))))))
+    (id : forall (pass : R), Ready -> (Same -> P pass) -> P (read32 row (lit 0x0)
+      (fun (a : V) => read64 slot (lit 0x8) (fun (b : V) => eq a b pass (ret (lit 0x0))))))
+    (both : forall (yes r : R), P yes -> P r -> P (eq phase (lit 0x3) yes r))
+    (size : forall (yes : R), P yes -> P (read64 slot (lit 0x10)
+      (fun (v : V) => eq v (lit 0x0) (ret (lit 0x0)) yes)))
+    (advance : Ready -> Same -> P (check (plus row (lit 0x4)) (plus slot (lit 0x40))
+      (sat n (lit 0x1)) phase)) =>
+  let z := lit 0x0;
+  let more := check (plus row (lit 0x4)) (plus slot (lit 0x40)) (sat n (lit 0x1)) phase;
+  let nonempty := read64 slot (lit 0x10) (fun (v : V) => eq v z (ret z) more);
+  let stripe := eq phase (lit 0x3) nonempty more;
+  let same := read32 row z (fun (a : V) => read64 slot (lit 0x8) (fun (b : V) => eq a b stripe (ret z)));
+  await same (fun (ready : Ready) => id stripe ready (fun (equal : Same) =>
+    let next := advance ready equal;
+    both nonempty more (size more next) next))

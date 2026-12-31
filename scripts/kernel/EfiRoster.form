@@ -1,0 +1,148 @@
+import EfiRosterPlan
+system implements EfiProfile
+
+# ACPI 6.5a 5.2.12. Caller supplies fwSize's stable, checksum-checked
+# MADT span, actual BSP ID and disjoint private 4096 writable bytes at
+# dword-aligned dst. Backing, identity mapping, no aliases/DMA and truthful
+# firmware are preconditions, not inferred from the address tests below.
+# The startup path uses physical 8-bit destinations even for type 9.
+# Zero discards all scratch and output. On success publish only the first
+# n u32s: BSP, then enabled APs in encounter order. Rebuild on every retry.
+proc smRoster p len bsp dst
+local v ptr left size kind aid uid flags n boot total row i slot
+if dst < 4096 goto bad
+if 0x7ffffffff000 < dst goto bad
+v = dst & 3
+if v != 0 goto bad
+if len < 44 goto bad
+if 65536 < len goto bad
+if p < 4096 goto bad
+if p >= 0x800000000000 goto bad
+v = p + len
+if 0x800000000000 < v goto bad
+if v <= dst goto header
+v = dst + 4096
+if p < v goto bad
+header:
+if 254 < bsp goto bad
+v = load32 p
+if v != 0x43495041 goto bad
+v = load32 p 4
+if v != len goto bad
+v = load8 p 8
+if v == 0 goto bad
+v = load32 p 36
+if v != 0xfee00000 goto bad
+v = load32 p 40
+if v != 1 goto bad
+ptr = p + 44
+left = len - 44
+n = 1
+boot = 0
+total = 0
+# Reserve slot zero without treating a missing or disabled BSP as present.
+scan:
+if left == 0 goto finish
+if left < 2 goto bad
+size = load8 ptr 1
+if size < 2 goto bad
+if left < size goto bad
+kind = load8 ptr
+if kind == 0 goto lapic
+if kind == 9 goto x2apic
+# Only standard I/O APIC, ISA override and NMI shapes may be skipped.
+# No address override (5), SAPIC, wake mailbox (16) or unknown methods.
+if kind == 1 goto ioapic
+if kind == 2 goto isa
+if kind == 3 goto nmi
+if kind == 4 goto lint
+if kind != 10 goto bad
+if size != 12 goto bad
+v = load32 ptr 8
+if 1 < v goto bad
+goto common
+ioapic:
+if size != 12 goto bad
+v = load8 ptr 3
+if v != 0 goto bad
+goto advance
+isa:
+if size != 10 goto bad
+v = load8 ptr 2
+if v != 0 goto bad
+flags = load16 ptr 8
+goto irq
+lint:
+if size != 6 goto bad
+v = load8 ptr 5
+if 1 < v goto bad
+flags = load16 ptr 3
+goto irq
+nmi:
+if size != 8 goto bad
+common:
+flags = load16 ptr 2
+irq:
+if 15 < flags goto bad
+v = flags & 3
+if v == 2 goto bad
+v = flags & 12
+if v == 8 goto bad
+advance:
+ptr = ptr + size
+left = left - size
+goto scan
+lapic:
+if size != 8 goto bad
+aid = load8 ptr 3
+uid = load8 ptr 2
+flags = load32 ptr 4
+goto cpu
+x2apic:
+if size != 16 goto bad
+v = load16 ptr 2
+if v != 0 goto bad
+aid = load32 ptr 4
+uid = load32 ptr 12
+flags = load32 ptr 8
+cpu:
+if 254 < aid goto bad
+if 1 < flags goto bad
+if 254 < total goto bad
+ptr = ptr + size
+left = left - size
+# Like CoreMap, check both identities even for disabled records. Keep
+# all 255 possible pairs at [64,2104), separate from the 16 output slots.
+row = dst + 64
+i = total
+distinct:
+if i == 0 goto append
+v = load32 row
+if v == aid goto bad
+v = load32 row 4
+if v == uid goto bad
+row = row + 8
+i = i - 1
+goto distinct
+append:
+store32 row aid
+store32 row uid 4
+total = total + 1
+if flags == 0 goto scan
+if aid == bsp goto found
+if 15 < n goto bad
+slot = n * 4
+slot = dst + slot
+store32 slot aid
+n = n + 1
+goto scan
+found:
+boot = 1
+goto scan
+finish:
+if boot != 1 goto bad
+store32 dst bsp
+return n
+bad:
+return 0
+end

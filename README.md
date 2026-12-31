@@ -344,8 +344,9 @@ python3 -B scripts/xps/arch_console.py --run
   `--volume`, type `save` to checkpoint files and Git history under
   `/persist`. The default session is temporary.
 * [EFI Arch console](docs/XPS-ARCH.md) starts from firmware. Click **Start
-  guest**, wait for the warning, then press **R** and **Enter**. Type `desk`
-  for Wayland Foot or `form --check /demo.form` to try the compiler. All
+  guest**, wait for the warning, then press **R** and **Enter**. Type `niri-desk`
+  for Niri and Foot (**Alt+Enter** opens a terminal, **F12** returns to text),
+  `desk` for a single terminal or `form --check /demo.form` for Form. All
   files here are temporary, including Git commits. **Esc** cancels at the
   firmware prompt.
 

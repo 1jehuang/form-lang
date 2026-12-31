@@ -10,8 +10,9 @@ import tempfile
 import unittest
 
 if __package__:
-    from . import efi_guest, efi_kernel as efi, guest_build, linux_control
+    from . import console_io, efi_guest, efi_kernel as efi, guest_build, linux_control
 else:
+    import console_io
     import efi_guest
     import efi_kernel as efi
     import guest_build
@@ -44,8 +45,308 @@ class Loader(unittest.TestCase):
         cls.k = cls.root / 'scripts/kernel'
         cls.loader = efi.loader(cls.root, cls.work)
 
+    def test_smp_vectors(self):
+        # Execute the identical unprivileged, memory-only bytes in a fresh
+        # process. Never run the EFI adapter or change page tables here.
+        cases = (('EfiRoster', 'roster', 'testRoster', 1808,
+                  'd3a6279cdcdc40132ff8b6099fb1dbc6319a5f94bf8eabb85a7178a8fbeaf64a'),
+                 ('EfiPark', 'park_tables', 'testParkTables', 1474,
+                  'd219ed10e28df49a49b65de4fa4a4c8e53a3db659bf58444e951750d333d8956'),
+                 ('EfiTables', 'ap_tables', 'testApTables', 1775,
+                  '0b14278b538a0539e70a173399ef74212afa767f1ab47d201406ba89beaf810b'))
+        for module, include, entry, size, digest in cases:
+            with self.subTest(module=module), tempfile.TemporaryDirectory(dir=self.work) as tmp:
+                d = Path(tmp)
+                xps = Path(__file__).resolve().parent
+                guest_build.run(d, 'clang', '-target', 'x86_64-linux-gnu', '-O2', '-Wall', '-Wextra',
+                                '-Werror', '-fno-pie', '-nostdlib', '-ffreestanding', '-fno-stack-protector',
+                                '-fno-builtin', '-mno-sse', '-mno-mmx', '-mno-red-zone', '-I', xps,
+                                '-x', 'c', '-c', '-', '-o', 'vectors.o', data=f'''
+#include "guest_vectors.h"
+#include "{include}.inc"
+__attribute__((force_align_arg_pointer, noreturn)) void runVectors(void) {{
+    int v = {entry}();
+    finish(row("FW SMP=", v) || v);
+}}
+'''.encode('ascii'))
+                guest_build.run(d, 'clang', '-target', 'x86_64-linux-gnu', '-c',
+                                self.work / 'checked' / (module + '.s'), '-o', 'unit.o')
+                guest_build.run(d, 'ld', '--fatal-warnings', '-z', 'noexecstack', '-e', 'runVectors',
+                                '-o', 'vectors.elf', 'unit.o', 'vectors.o')
+                rx = (d / 'vectors.elf').read_bytes()[4096:4096+size]
+                self.assertEqual(efi.digest(rx), digest)
+                self.assertEqual(self.loader[0].count(rx), 1)
+                self.assertEqual(guest_build.run(d, './vectors.elf'),
+                                 b'FW SMP=0000000000000000\nFORM CONTROL DONE\n')
+
+    def test_memory_envelope(self):
+        self.reject_flows((
+            ('EfiLoad', 'efiLoad', 'if len > 0x1ffff000', 'if len > 0x20000000'),
+            ('EfiStation', 'efiCarrier', 'if n > 0x4000000', 'if n > 0x4001000'),
+            ('RootDigest', 'rootMatch', 'if n > 0x1ffff000', 'if n > 0x20000000'),
+            ('EfiLoad', 'efiStage', 'endp = base + 0x40000000', 'endp = base + 0xc000000'),
+            ('EfiLoad', 'efiLoad', 'free base EfiPageCount', 'free base 49152'),
+            ('EfiMap', 'efiInventory', 'buffer + 0x4f000', 'buffer + 0x11000'),
+            ('EfiSweep', 'smPrepare', 'start + 0x1ffff000', 'start + 0x20000000'),
+            ('EfiSweep', 'smSweep', 'endp = base + 0x40000000', 'endp = base + 0xc000000'),
+        ))
+        self.coordinated('EfiStation', 'EfiStationPlan', (
+            ('efiCarrierChecked', ('if n > 0x4000000', 'if n > 0x8000000'),
+             ('external := lt (lit 0x4000000)', 'external := lt (lit 0x8000000)')),
+        ))
+        self.coordinated('EfiLoad', 'EfiPlan', (
+            ('efiWindowAdmission', ('EfiPageCount 262144', 'EfiPageCount 262143'),
+             ('let pages := lit 0x40000;', 'let pages := lit 0x3ffff;')),
+        ))
+
+    def test_smp_flows(self):
+        self.reject_flows((
+            ('EfiLoad', 'efiEnd', 'status = call smLaunch base', 'status = call smLaunch work'),
+            ('EfiLoad', 'efiEnd', 'status != 1 goto stop\nadmit:', 'status == 1 goto stop\nadmit:'),
+            ('EfiCores', 'efiScan', 'smOwner buffer bytes stride vector', 'smOwner buffer bytes stride base'),
+            ('EfiCores', 'efiScan', 'smCollect system buffer bytes stride base', 'smCollect system buffer bytes stride header'),
+            ('EfiCores', 'efiScan', 'smPrepare base header vector', 'smPrepare base header bytes'),
+            ('EfiCores', 'efiExit', 'alloc 1 2 1 slot', 'alloc 1 2 2 slot'),
+            ('EfiCores', 'efiExit', 'free vector 1', 'free slot 1'),
+            ('EfiCores', 'smCollect', 'cpu & 255', 'cpu & 15'),
+            ('EfiCores', 'smOwner_scan', '0xfee00 < first', '0xfee01 < first'),
+            ('EfiCores', 'smOwner_scan', 'if seen != 0', 'if seen == 0'),
+            ('EfiSweep', 'smPrepare', 'first = first + 0xfffff', 'first = first + 0xffff'),
+            ('EfiSweep', 'smWorker', 'if v != id goto bad', 'if v == id goto bad'),
+            ('EfiSweep', 'smWorker', 'store64 slot n 16', 'store64 slot n 8'),
+            ('EfiSweep', 'smWorker', 'call smSweep base first count index', 'call smSweep base first count 0'),
+            ('EfiSweep', 'smPages_page', 'load64 p 4088', 'load64 p 4080'),
+            ('EfiSweep', 'smSweep', 'step = count << 20', 'step = count << 19'),
+            ('EfiSweep', 'smSweep_block', 'call efiQuiet ptr', 'call efiQuiet step'),
+            ('EfiSweep', 'smAwait_poll', 'if value > expected goto bad', 'if value > expected goto ready'),
+            ('EfiLaunch', 'smWave_send', 'smSend cpu id command', 'smSend cpu n command'),
+            ('EfiLaunch', 'smStart', 'sipi | 0x4600', 'sipi | 0x4500'),
+            ('EfiLaunch', 'smJoin_check', 'if id != v', 'if id == v'),
+            ('EfiLaunch', 'smReset_clear', 'store64 slot 0 56', 'store64 slot 1 56'),
+            ('EfiLaunch', 'smLaunch', 'row = ids + 4', 'row = ids + 0'),
+            ('EfiLaunch', 'smLaunch', 'smJoin row first peers 2', 'smJoin row first peers 1'),
+            ('EfiLaunch', 'smLaunch', 'smJoin ids slots count 3', 'smJoin ids slots count 2'),
+        ))
+
+    def test_smp_laws(self):
+        self.coordinated('EfiCores', 'EfiCoresPlan', (
+            ('smLease', ('free vector 1', 'free vector 0'),
+             ('invoke free vector one z z z', 'invoke free vector z z z z')),
+        ))
+        self.coordinated('EfiSweep', 'EfiSweepPlan', (
+            ('smStripe', ('ptr = ptr + step', 'ptr = ptr + n'),
+             ('block (plus ptr step) step endp', 'block (plus ptr n) step endp')),
+        ))
+        self.coordinated('EfiLaunch', 'EfiLaunchPlan', (
+            ('smIssue', ('smSend cpu id command', 'smSend cpu n command'),
+             ('issue cpu id command', 'issue cpu n command')),
+            ('smJoinIdentity', ('v = load64 slot 8', 'v = load64 slot 16'),
+             ('read64 slot (lit 0x8) (fun (actual', 'read64 slot (lit 0x10) (fun (actual')),
+        ))
+
+    def test_native_flows(self):
+        self.reject_flows((
+            ('EfiLaunch', 'smLaunch', 'smParkTables base vector count v', 'smParkTables base vector id v'),
+            ('EfiLaunch', 'smLaunch', 'smReady row 0x2f9000 peers', 'smReady row 0x2f9000 count'),
+            ('EfiLaunch', 'smLaunch', 'store64 header v 64', 'store64 header v 56'),
+            ('EfiLaunch', 'smReady_poll', 'v = call smAwait page 2', 'v = call smAwait page 1'),
+            ('EfiLaunch', 'smReady_poll', 'v = load64 page 128', 'v = load64 page 120'),
+            ('EfiLaunch', 'smReady_poll', 'page = page + 8192', 'page = page + 4096'),
+            ('EfiTwin', 'smCount', 'p = load64 p 128', 'p = load64 p 120'),
+            ('EfiTwin', 'smCount', 'n > 16', 'n > 17'),
+            ('EfiTwin', 'smDoor', 'page < 0x2f9000', 'page < 0x2f8000'),
+            ('EfiTwin', 'smDoor', 'x != 4096', 'x != 0'),
+            ('EfiTwin', 'smDoor_wait', 'if x == 3 goto send', 'if x == 1 goto send'),
+            ('EfiTwin', 'smDoor_wait', 'left = left -% 1', 'left = left -% 2'),
+            ('EfiTwin', 'smDoor_wait', 'store64 page op', 'store64 page op 8'),
+        ))
+
+    def test_native_laws(self):
+        self.coordinated('EfiLaunch', 'EfiLaunchPlan', (
+            ('smWakeProof', ('v = load64 page 56', 'v = load64 page 48'),
+             ('let tick := read64 page (lit 0x38) (fun', 'let tick := read64 page (lit 0x30) (fun')),
+        ))
+        self.coordinated('EfiTwin', 'EfiTwinPlan', (
+            ('smNativeCount', ('n = load64 p 0x40c10', 'n = load64 p 0x40c18'),
+             ('read64 p (lit 0x40c10) (fun', 'read64 p (lit 0x40c18) (fun')),
+            ('smDoorBank', ('page >= 0x317000', 'page >= 0x319000'),
+             ('lt page (lit 0x317000) aligned bad', 'lt page (lit 0x319000) aligned bad')),
+            ('smDoorTransfer', ('if x != 2 goto bad', 'if x != 1 goto bad'),
+             ('eq x two send bad', 'eq x one send bad')),
+        ))
+
+    def test_roster_flows(self):
+        self.reject_flows((
+            ('EfiRoster', 'smRoster', 'v = dst & 3', 'v = dst & 1'),
+            ('EfiRoster', 'smRoster', 'v = dst + 4096', 'v = dst + 4092'),
+            ('EfiRoster', 'smRoster', 'if v <= dst', 'if v < dst'),
+            ('EfiRoster', 'smRoster', 'if v != len', 'if v == len'),
+            ('EfiRoster', 'smRoster', 'if v != 1 goto bad', 'if v != 0 goto bad'),
+            ('EfiRoster', 'smRoster', 'boot = 0', 'boot = 1'),
+            ('EfiRoster', 'smRoster_scan', 'if left < size', 'if left <= size'),
+            ('EfiRoster', 'smRoster_scan', 'if size != 16', 'if size != 12'),
+            ('EfiRoster', 'smRoster_scan', 'if kind == 1 goto ioapic', 'if kind == 5 goto ioapic'),
+            ('EfiRoster', 'smRoster_scan', 'uid = load32 ptr 12', 'uid = load32 ptr 8'),
+            ('EfiRoster', 'smRoster_scan', 'if 254 < total', 'if 255 < total'),
+            ('EfiRoster', 'smRoster_scan', 'row = dst + 64', 'row = dst + 60'),
+            ('EfiRoster', 'smRoster_scan', 'if boot != 1', 'if boot == 1'),
+            ('EfiRoster', 'smRoster_distinct', 'if v == aid', 'if v == uid'),
+            ('EfiRoster', 'smRoster_distinct', 'row = row + 8', 'row = row + 4'),
+            ('EfiRoster', 'smRoster_distinct', 'if flags == 0', 'if flags != 0'),
+            ('EfiRoster', 'smRoster_distinct', 'if aid == bsp', 'if uid == bsp'),
+            ('EfiRoster', 'smRoster_distinct', 'store32 slot aid', 'store32 slot uid'),
+        ))
+
+    def test_roster_laws(self):
+        self.coordinated('EfiRoster', 'EfiRosterPlan', (
+            ('smAdmission', ('if 0x7ffffffff000 < dst', 'if 0x7ffffffff004 < dst'),
+             ('lt (lit 0x7ffffffff000) dst bad', 'lt (lit 0x7ffffffff004) dst bad')),
+            ('smAdmission', ('if v != 0xfee00000', 'if v != 0xfee01000'),
+             ('match (lit 0x24) (lit 0xfee00000)', 'match (lit 0x24) (lit 0xfee01000)')),
+            ('smRecord', ('if 254 < aid', 'if 255 < aid'),
+             ('lt (lit 0xfe) aid bad', 'lt (lit 0xff) aid bad')),
+            ('smRecord', ('if 1 < flags', 'if 3 < flags'),
+             ('lt one flags bad', 'lt three flags bad')),
+            ('smRecord', ('if kind != 10', 'if kind != 16'),
+             ('eq k (lit 0xa) xlint bad', 'eq k (lit 0x10) xlint bad')),
+            ('smRecord', ('store32 dst bsp', 'store32 dst n'),
+             ('write32 dst z bsp', 'write32 dst z n')),
+            ('smAppend', ('if v == uid', 'if v == aid'),
+             ('eq u uid bad step', 'eq u aid bad step')),
+            ('smAppend', ('if 15 < n', 'if 16 < n'),
+             ('lt (lit 0xf) n bad', 'lt (lit 0x10) n bad')),
+            ('smAppend', ('slot = n * 4', 'slot = n * 1'),
+             ('mul n four', 'mul n one')),
+        ))
+
+    def test_park_table_flows(self):
+        self.reject_flows((
+            ('EfiPark', 'smParkTables', 'if 0x80000000 < base goto bad', 'if 0x80001000 < base goto bad'),
+            ('EfiPark', 'smParkTables', 'if vector >= 0xa0000 goto bad', 'if vector > 0xa0000 goto bad'),
+            ('EfiPark', 'smParkTables', 'if 16 < count goto bad', 'if 17 < count goto bad'),
+            ('EfiPark', 'smParkTables', 'if mode != 2 goto bad', 'if mode != 3 goto bad'),
+            ('EfiPark', 'smParkTables_bridge', 't = base + 0xb7000', 't = base + 0xb6000'),
+            ('EfiPark', 'smParkTables_bridge', 'store64 root entry 4088', 'store64 root entry 0'),
+            ('EfiPark', 'smParkTables_lane', 'if x >= count goto done', 'if x > count goto done'),
+            ('EfiPark', 'smParkTables_lane', 'x = j << 12', 'x = j << 13'),
+            ('EfiPark', 'smParkTables_wipe', 'store64 ptr 0', 'store64 ptr 1'),
+            ('EfiPark', 'smParkTables_high', 'x = j * 0x6000', 'x = j * 0x5000'),
+            ('EfiPark', 'smParkTables_high', 'store64 park entry 4088', 'store64 park entry 4080'),
+            ('EfiPark', 'smParkTables_high', 'store64 pt entry 32', 'store64 pt entry 24'),
+        ))
+
+    def test_park_table_laws(self):
+        self.coordinated('EfiPark', 'EfiParkPlan', (
+            ('parkCodeBits', ('rx = 1 | rx', 'rx = 3 | rx'),
+             ('def parkRx : W64 := 0x1', 'def parkRx : W64 := 0x3')),
+            ('parkDataBits', ('rw = 0x8000000000000003', 'rw = 0x8000000000000007'),
+             ('def parkRW : W64 := 0x8000000000000003', 'def parkRW : W64 := 0x8000000000000007')),
+            ('parkApicBits', ('0x80000000fee0001b 48', '0x80000000fee00003 48'),
+             ('def parkUC : W64 := 0x80000000fee0001b', 'def parkUC : W64 := 0x80000000fee00003')),
+            ('parkAdmission', ('if count < 1 goto bad', 'if count < 2 goto bad'),
+             ('let size := lt count (lit 0x1) fail', 'let size := lt count (lit 0x2) fail')),
+            ('parkAdmission', ('if mode != 2 goto bad', 'if mode != 3 goto bad'),
+             ('(eq mode (lit 0x2) start fail)', '(eq mode (lit 0x3) start fail)')),
+            ('parkBridge', ('store64 root entry 4088', 'store64 root entry 4080'),
+             ('let root := write64 (plus base (lit 0x50000)) (lit 0xff8)',
+              'let root := write64 (plus base (lit 0x50000)) (lit 0xff0)')),
+            ('parkLane', ('stop = park + 4096', 'stop = park + 4088'),
+             ('j park park (plus park (lit 0x1000))', 'j park park (plus park (lit 0xff8))')),
+            ('parkWipe', ('if ptr < stop goto wipe', 'if ptr <= stop goto wipe'),
+             ('(lt next stop again map)\n\ndef Plan_smParkTables_high',
+              '(lt stop next map again)\n\ndef Plan_smParkTables_high')),
+            ('parkHigh', ('mail = 0x2f9000 + x', 'mail = 0x2fa000 + x'),
+             ('let mail := plus (lit 0x2f9000) (shl j (lit 0xd));\n  let link',
+              'let mail := plus (lit 0x2fa000) (shl j (lit 0xd));\n  let link')),
+            ('parkHigh', ('if mode != 1 goto leaves', 'if mode != 2 goto leaves'),
+             ('eq mode (lit 0x1) (write (lit 0x30)', 'eq mode (lit 0x2) (write (lit 0x30)')),
+            ('parkHigh', ('store64 shadow entry 4088', 'store64 shadow entry'),
+             ('let user := write64 shadow (lit 0xff8)', 'let user := write64 shadow z')),
+            ('parkHigh', ('store64 pt entry 80', 'store64 pt entry 88'),
+             ('let window := write (lit 0x50) (rw pt)', 'let window := write (lit 0x58) (rw pt)')),
+        ))
+
+    def test_ap_table_flows(self):
+        self.reject_flows((
+            ('EfiTables', 'smClear', 'ptr + 0x70000', 'ptr + 0x6f000'),
+            ('EfiTables', 'smClear_wipe', 'store64 ptr 0', 'store64 ptr 1'),
+            ('EfiTables', 'smSpan_next', 'if stop < offset goto edge', 'if stop <= offset goto edge'),
+            ('EfiTables', 'smSpan_next', 'entry = 0x80 | entry', 'entry = 0x82 | entry'),
+            ('EfiTables', 'smSpan_edge', 'offset = origin + 512', 'offset = origin + 511'),
+            ('EfiTables', 'smSpan_put', 'entry = 0xfffff000 & page', 'entry = 0xffffe000 & page'),
+            ('EfiTables', 'smTables', 'if text < top goto bad', 'if text < top goto valid'),
+            ('EfiTables', 'smTables', 'call smSpan base text limit 1', 'call smSpan base text limit 3'),
+            ('EfiTables', 'smTables', 'if 0x80000000 < base goto bad', 'if 0x80001000 < base goto bad'),
+            ('EfiTables', 'smTables', 'if 0x20200000 < delta goto bad', 'if 0x20300000 < delta goto bad'),
+        ))
+
+    def test_ap_table_laws(self):
+        self.coordinated('EfiTables', 'EfiTablesPlan', (
+            ('smCodeBits',
+             ('call smSpan base vector stop 1\ncall smSpan base text limit 1',
+              'call smSpan base vector stop 3\ncall smSpan base text limit 3'),
+             ('def smRx : W64 := 0x1', 'def smRx : W64 := 0x3')),
+            ('smSchedule',
+             ('call smSpan base start first 0x8000000000000001',
+              'call smSpan base start first 0x8000000000000003'),
+             ('first (lit smRo) heap', 'first (lit smRw) heap')),
+            ('smTableAdmission',
+             ('if 0x40000 < x goto bad', 'if 0x41000 < x goto bad'),
+             ('let size := lt (lit 0x40000) (sat limit text) bad aligned;\n  let code',
+              'let size := lt (lit 0x41000) (sat limit text) bad aligned;\n  let code')),
+            ('smEdge', ('page = page + 4096', 'page = page + 8192'),
+             ('(next base (plus page (lit 0x1000)) stop mode)',
+              '(next base (plus page (lit 0x2000)) stop mode)')),
+            ('smEdge', ('slot = 3\ngoto put', 'slot = 2\ngoto put'),
+             ('(save (lit 0x3)) (save (lit 0x2));\n  let far := lt last b outer split',
+              '(save (lit 0x2)) (save (lit 0x2));\n  let far := lt last b outer split')),
+            ('smHugeArchiveBits', ('entry = 0x80 | entry', 'entry = 0x82 | entry'),
+             ('bor (lit 0x80) (band (lit 0xffe00000)', 'bor (lit 0x82) (band (lit 0xffe00000)')),
+            ('smProgress', ('offset = 0x1fffff & page', 'offset = 0xfffff & page'),
+             ('let align := eq (band (lit 0x1fffff) page)', 'let align := eq (band (lit 0xfffff) page)')),
+            ('smProgress', ('offset = page + 0x200000', 'offset = page + 0x400000'),
+             ('let end := plus page (lit 0x200000);\n  let huge := write64 dst z (smHugeEntry V lit band bor page mode)',
+              'let end := plus page (lit 0x400000);\n  let huge := write64 dst z (smHugeEntry V lit band bor page mode)')),
+            ('smWipe', ('ptr = ptr + 8', 'ptr = ptr + 16'),
+             ('let next := plus ptr (lit 0x8);\n  write64', 'let next := plus ptr (lit 0x10);\n  write64')),
+        ))
+
+    def test_native_sites(self):
+        # Exercise the relocation and exact post-link quotation with the
+        # two real providers. The surrounding test bytes are not a kernel.
+        # No synthetic input can satisfy native()'s production preimage pin.
+        io = console_io
+        before = bytes(range(256)) * (efi.LOW_BYTES // 256)
+        bodies = dict(Count=self.loader[0][-345:-249], Door=self.loader[0][-249:])
+        pcs = dict(arena=0x1cc000, twinPage=0x2f9000, cpuCount=0x100acc,
+                   kMemory=0x100b2e, twinDoor=0x1712a9, fdTransfer=0x1713c5)
+        after = io._install(before, bodies)
+        self.assertEqual(after, before[:0xacc] + bodies['Count'] + b'\x90'*2 +
+                         before[0xb2e:0x712a9] + bodies['Door'] + b'\x90'*35 + before[0x713c5:])
+        d = self.work / 'native-sites'
+        d.mkdir()
+        io._recheck(self.root, d, after)
+        for name in ('Octets', 'EntryImage', 'GatePC', 'BootImage'):
+            shutil.copy(self.k / 'machine' / (name + '.form'), d)
+        for name in ('ConsoleIo', 'ConsoleTwin', 'ConsoleTwinCheck'):
+            shutil.copy(Path(io.__file__).with_name(name + '.form'), d)
+
+        def check(addresses, dst):
+            (d / 'ConsoleTwinBytes.form').write_bytes(io._native_quote(addresses, bodies, before, dst))
+            return guest_build.run(d, self.root / 'form', '--check', 'ConsoleTwinCheck.form')
+
+        self.assertIn(b'checked cnCheckedFrame by term', check(pcs, after))
+        for name, tag in (('arena', 'Arena'), ('twinPage', 'Bank'), ('cpuCount', 'CountPC'),
+                          ('kMemory', 'CountEnd'), ('twinDoor', 'DoorPC'), ('fdTransfer', 'DoorEnd')):
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, 'cnChecked' + tag):
+                check({**pcs, name: pcs[name] + 1}, after)
+        for pos, tag in ((0xacc, 'Count'), (0xb2d, 'Count'), (0x712a9, 'Door'), (0x713c4, 'Door')):
+            changed = after[:pos] + bytes([after[pos] ^ 1]) + after[pos+1:]
+            with self.subTest(pos=pos), self.assertRaisesRegex(RuntimeError, 'cnChecked' + tag):
+                check(pcs, changed)
+
     def test_work(self):
-        self.assertEqual(len(efi.MODULES), 65)
+        self.assertEqual(len(efi.MODULES), 72)
         parts = [(self.work / 'checked' / (module + '.s')).read_bytes() for module in efi.MODULES]
         report = (self.work / 'boot.work').read_bytes()
         efi._work('EfiProfile', parts, report)
@@ -271,7 +572,7 @@ class Loader(unittest.TestCase):
             ('EfiVideo', 'efiVideoRange', 'p & mask', 'p & 0'),
             ('EfiVideo', 'efiVideoRange', 'stop < p', 'stop < 1'),
             ('EfiVideo', 'efiVideoRange', 'base < stop', 'base < p'),
-            ('EfiVideo', 'efiVideo', 'base > 0xb4000000', 'base > 0xb4001000'),
+            ('EfiVideo', 'efiVideo', 'base > 0x80000000', 'base > 0x80001000'),
             ('EfiVideo', 'efiVideo', 'base & 4095', 'base & 2047'),
             ('EfiVideo', 'efiVideo', 'base boot 328 7', 'base boot 328 3'),
             ('EfiVideo', 'efiVideo', 'load64 boot 320', 'load64 boot 312'),
@@ -300,7 +601,7 @@ class Loader(unittest.TestCase):
             ('EfiVideo', 'efiPanel', 'if bar >= 0x10000000000 goto bad', 'if bar > 0x10000000000 goto bad'),
             ('EfiVideo', 'efiPanel', 'x = bar & 4095', 'x = bar & 2047'),
             ('EfiVideo', 'efiPanel', 'x = bar & 4095\nif x != 0 goto bad', 'x = bar & 4095\nif x == 0 goto bad'),
-            ('EfiVideo', 'efiPanel', 'x = base + 0xc000000', 'x = base + 0xbfff000'),
+            ('EfiVideo', 'efiPanel', 'x = base + 0x40000000', 'x = base + 0x3ffff000'),
             ('EfiVideo', 'efiPanel', 'if bar < x goto bad', 'if bar <= x goto bad'),
             ('EfiVideo', 'efiPanel', 'size = load64 mode 32', 'size = load64 mode 24'),
             ('EfiVideo', 'efiPanel', 'if size > 0x4000000 goto bad', 'if size > 0x4000001 goto bad'),
@@ -335,8 +636,8 @@ class Loader(unittest.TestCase):
              'if status != 0 goto noVideo\ncall efiVideo boot base\nnoVideo:'),
             ('EfiLoad', 'efiLoad', 'call efiVideo boot base',
              'call efiVideo boot base\ncall efiVideo boot base'),
-            ('EfiLoad', 'efiLoad', 'call efiVideo boot base\nclose:\nok = call efiEnd handle work base get leave systemTable',
-             'close:\nok = call efiEnd handle work base get leave systemTable\ncall efiVideo boot base'),
+            ('EfiLoad', 'efiLoad', 'call efiVideo boot base\nclose:\nok = call efiExit handle work base get leave systemTable',
+             'close:\nok = call efiExit handle work base get leave systemTable\ncall efiVideo boot base'),
             ('EfiLoad', 'efiEnd', 'if ok == 0 goto before',
              'if ok == 0 goto before\ncall efiInvoke get 0 0 0 0 0'),
             ('EfiLoad', 'efiEnd', 'if ok == 0 goto stop',
@@ -521,16 +822,16 @@ class Loader(unittest.TestCase):
             ('EfiMap', 'efiBlock', 'limit 256 1024 ok', 'limit 256 1023 ok'),
             ('EfiMap', 'efiBlock', 'if low > 768 goto bad', 'if low > 769 goto bad'),
             ('EfiMap', 'efiBlock', 'marks = marks + 768', 'marks = marks + 767'),
-            ('EfiMap', 'efiBlock', 'top = base + 49152', 'top = base + 49151'),
-            ('EfiMap', 'efiErase', 'left = 49920', 'left = 49152'),
-            ('EfiMap', 'efiInventory', 'need = 49920', 'need = 49152'),
+            ('EfiMap', 'efiBlock', 'top = base + 262144', 'top = base + 262143'),
+            ('EfiMap', 'efiErase', 'left = 262912', 'left = 262144'),
+            ('EfiMap', 'efiInventory', 'need = 262912', 'need = 262144'),
             ('EfiMap', 'efiInventory_scan', 'need = need - used', 'need = used - need'),
             ('EfiCover', 'efiCover', 'if ok != 1', 'if ok != 0'),
             ('EfiCover', 'efiCover_loop', 'store8 ptr 1', 'store8 ptr 0'),
             ('EfiLoad', 'efiEnd', 'key = load64 work EfiWork_key', 'key = load64 work EfiWork_bytes'),
             ('EfiLoad', 'efiEnd', 'if status != 0 goto stop', 'if status != 0 goto enter'),
             ('EfiLoad', 'efiEnd', 'if status == 0 goto admit', 'if status != 0 goto admit'),
-            ('EfiLoad', 'efiLoad', 'if base > 0xb4000000', 'if base > 0xb4001000'),
+            ('EfiLoad', 'efiLoad', 'if base > 0x80000000', 'if base > 0x80001000'),
             ('EfiLoad', 'efiStage', 'module = base + 0x111000', 'module = base + 0x11000'),
             ('EfiLoad', 'efiSnapshot', 'get size buffer key width version',
              'get size buffer key version width'),
@@ -981,7 +1282,9 @@ class Loader(unittest.TestCase):
                                       path, 'test.s'], cwd=d, capture_output=True, timeout=60)
                 self.assertNotEqual(res.returncode, 0)
                 self.assertFalse((d / 'test.s').exists())
-                self.assertIn(('ArchFlow_' + claim + ' failed').encode(), res.stderr + res.stdout)
+                message = ('invalid, cyclic or excessive architecture flow' if claim is None else
+                           'ArchFlow_' + claim + ' failed')
+                self.assertIn(message.encode(), res.stderr + res.stdout)
 
     def test_transfer_flows(self):
         self.reject_flows((
@@ -1121,7 +1424,10 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiLoad', 'call efiCarrier ptr len extent', 'call efiCarrier 1 len extent'),
             ('EfiLoad', 'efiLoad', 'if mode != 2 goto external', 'if mode == 2 goto external'),
             ('EfiLoad', 'efiLoad', 'store32 work mode 44', 'store32 work mode 40'),
-            ('EfiLoad', 'efiEnd', 'if status == 2 goto admit', 'if status == 2 goto stop'),
+            ('EfiLoad', 'efiEnd', 'if status == 2 goto embedded', 'if status == 1 goto embedded'),
+            # Removing the sole edge into the AP startup block is refused
+            # before the flow checker, as an unreachable block.
+            ('EfiLoad', None, 'if status == 2 goto embedded', 'if status == 2 goto stop'),
             ('EfiStation', 'efiInside', 'if last < stop', 'if last <= stop'),
             ('EfiStation', 'efiInside', 'v = load8 base 1024', 'v = load8 base 1025'),
             ('EfiStation', 'efiSilent', '0x909001b0909003b0', '0x909001b0e9e603b0'),
@@ -1136,8 +1442,8 @@ class Loader(unittest.TestCase):
 
     def test_coordinated_embedded(self):
         self.coordinated('EfiLoad', 'EfiPlan', (
-            ('efiGuardKeys', ('if status == 2 goto admit', 'if status == 1 goto admit'),
-             ('eq mode (lit 0x2) transfer', 'eq mode (lit 0x1) transfer')),
+            ('efiGuardKeys', ('if status == 2 goto embedded', 'if status == 1 goto embedded'),
+             ('eq mode (lit 0x2) cpu', 'eq mode (lit 0x1) cpu')),
         ))
         self.coordinated('EfiStation', 'EfiStationPlan', (
             ('efiCarrierChecked', ('if tcg != 1 goto bad', 'if tcg != 0 goto bad'),
@@ -1231,10 +1537,10 @@ class Loader(unittest.TestCase):
              ('plus marks low', 'plus marks (lit 0x200)')),
             ('efiMapBands', ('low > 768', 'low > 512'),
              ('lt low x bad', 'lt (lit 0x200) x bad')),
-            ('efiZeroCount', ('left = 49920', 'left = 49664'),
-             ('jump marks (lit 0xc300)', 'jump marks (lit 0xc200)')),
-            ('efiZeroCount', ('need = 49920', 'need = 49664'),
-             ('marks high (lit 0xc300)', 'marks high (lit 0xc200)')),
+            ('efiZeroCount', ('left = 262912', 'left = 262656'),
+             ('jump marks (lit 0x40300)', 'jump marks (lit 0x40200)')),
+            ('efiZeroCount', ('need = 262912', 'need = 262656'),
+             ('marks high (lit 0x40300)', 'marks high (lit 0x40200)')),
             ('mapLeafChecked', ('edge = start + 512', 'edge = start + 4'),
              ('lt start limit (lt first (plus start (lit 0x200)) gate', 'lt start limit (lt first (plus start (lit 0x4)) gate')),
             ('efiBalance', ('if need != 0 goto bad', 'if need != 1 goto bad'),
@@ -1265,7 +1571,7 @@ class Loader(unittest.TestCase):
             ('EfiLoad', 'efiEnd', 'if ok != 1 goto unsupported', 'if ok == 1 goto unsupported'),
             ('EfiLoad', 'efiEnd', 'if ok != 1 goto stop', 'if ok == 1 goto stop'),
             ('EfiLoad', 'efiEnd', 'if ok != 1 goto stop', 'if ok != 1 goto unsupported'),
-            ('EfiLoad', 'efiEnd', 'if status != EfiBad goto stop\nok = call efiSnapshot get work buffer systemTable',
+            ('EfiLoad', 'efiEnd', 'if status != EfiBad goto stop\nok = call efiScan get work buffer systemTable',
              'if status != EfiBad goto stop\nok = 1'),
             ('EfiLoad', 'efiEnd', 'if ok != 1 goto stop\nkey = load64 work EfiWork_key',
              'if ok != 1 goto stop\nkey = load64 work EfiWork_bytes'),

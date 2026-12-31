@@ -1,0 +1,525 @@
+import Logic
+import Words
+
+# Architecture v2 checks each of the following five quotations against
+# the actual procedure. No reads, calls, arbitrary pointers or raw code.
+def parkRx : W64 := 0x1
+def parkLink : W64 := 0x3
+def parkRW : W64 := 0x8000000000000003
+def parkUC : W64 := 0x80000000fee0001b
+
+def parkEntry (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V) (bits : W64) (pa : V) : V :=
+  bor (lit bits) (band (lit 0xfffff000) pa)
+
+def Plan_smParkTables (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode : V) : R :=
+  let z := lit 0x0;
+  let fail := ret z;
+  let start := bridge base vector count mode;
+  let apic := eq mode (lit 0x1) start (eq mode (lit 0x2) start fail);
+  let size := lt count (lit 0x1) fail (lt (lit 0x10) count fail apic);
+  let good := eq (band (bor base vector) (lit 0xfff)) z size fail;
+  let low := lt vector (lit 0x10000) fail (lt vector (lit 0xa0000) good fail);
+  lt base (lit 0x400000) fail (lt (lit 0x80000000) base fail low)
+
+def Plan_smParkTables_bridge (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode : V) : R :=
+  let z := lit 0x0;
+  let rx := parkEntry V lit band bor parkRx vector;
+  let link := parkEntry V lit band bor parkLink;
+  let t := plus base (lit 0xb7000);
+  let pd := plus base (lit 0xb8000);
+  let pt := plus base (lit 0xb9000);
+  let enter := lane base rx count mode z;
+  let root := write64 (plus base (lit 0x50000)) (lit 0xff8) (link t) enter;
+  let top := write64 t (lit 0xff0) (link pd) root;
+  write64 pt z rx (write64 pd z (link pt) top)
+
+def Plan_smParkTables_lane (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base rx count mode j : V) : R :=
+  let park := plus (plus base (lit 0x100000)) (shl j (lit 0xc));
+  let first := wipe base rx count mode j park park (plus park (lit 0x1000));
+  lt (plus j (lit 0x1)) count first (ret (lit 0x1))
+
+def Plan_smParkTables_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base rx count mode j park ptr stop : V) : R :=
+  let next := plus ptr (lit 0x8);
+  let again := wipe base rx count mode j park next stop;
+  let map := high base rx count mode j park;
+  write64 ptr (lit 0x0) (lit 0x0) (lt next stop again map)
+
+def Plan_smParkTables_high (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base rx count mode j park : V) : R :=
+  let z := lit 0x0;
+  let t := plus (plus base (lit 0x5d000)) (mul j (lit 0x6000));
+  let pd := plus t (lit 0x1000);
+  let pt := plus t (lit 0x2000);
+  let shadow := plus t (lit 0x3000);
+  let mail := plus (lit 0x2f9000) (shl j (lit 0xd));
+  let link := parkEntry V lit band bor parkLink;
+  let rw := parkEntry V lit band bor parkRW;
+  let write := write64 pt;
+  let next := lane base rx count mode (plus j (lit 0x1));
+  let idle := write64 park (lit 0xff8) (link t) next;
+  let user := write64 shadow (lit 0xff8) (link t) idle;
+  let dir := write64 pd z (link pt) (write64 t (lit 0xff0) (link pd) user);
+  let window := write (lit 0x50) (rw pt) dir;
+  let lowPD := write (lit 0x48) (rw (plus t (lit 0x5000))) window;
+  let lowPDP := write (lit 0x40) (rw (plus t (lit 0x4000))) lowPD;
+  let pml := write (lit 0x38) (rw shadow) lowPDP;
+  let stack := write (lit 0x20) (rw (plus mail (lit 0x1000))) pml;
+  let common := write z rx (write (lit 0x10) (rw mail) stack);
+  eq mode (lit 0x1) (write (lit 0x30) (lit parkUC) common) common
+
+# Split every descriptor bit, including the reserved high address bits,
+# U/S, PS, global, PWT, PCD and XD. No alignment assumption is needed
+# for these mask laws. The allocation contract supplies aligned frames.
+def ParkFields (bits expected : W64) : Prop := forall (pa : W64),
+  let d := parkEntry W64 (fun (v : W64) => v) wAnd wOr bits pa;
+  And (WSame (wAnd 0xffffffff00000fff d) expected)
+      (WSame (wAnd 0xfffff000 d) (wAnd 0xfffff000 pa))
+
+theorem parkCodeBits : ParkFields parkRx 0x1 := fun (pa : W64) =>
+  let f := wAnd 0xfffff000 pa;
+  And_intro (WSame 0x1 0x1) (WSame f f) (wSelf 0x1) (wSelf f)
+
+theorem parkLinkBits : ParkFields parkLink 0x3 := fun (pa : W64) =>
+  let f := wAnd 0xfffff000 pa;
+  And_intro (WSame 0x3 0x3) (WSame f f) (wSelf 0x3) (wSelf f)
+
+theorem parkDataBits : ParkFields parkRW 0x8000000000000003 := fun (pa : W64) =>
+  let f := wAnd 0xfffff000 pa;
+  let b := 0x8000000000000003;
+  And_intro (WSame b b) (WSame f f) (wSelf b) (wSelf f)
+
+def ParkApicBits : Prop :=
+  And (WSame (wAnd 0xffffffff00000fff parkUC) 0x800000000000001b)
+      (WSame (wAnd 0xfffff000 parkUC) 0xfee00000)
+
+theorem parkApicBits : ParkApicBits :=
+  let b := 0x800000000000001b;
+  let f := 0xfee00000;
+  And_intro (WSame b b) (WSame f f) (wSelf b) (wSelf f)
+
+# A two-sided rule: one must justify even a refusal by a failed condition.
+# A proof that all successes have good inputs would also accept ret 0 on
+# every input. These rules prohibit that substitution and any extra store.
+def ParkSplit (R : Type1) (P : R -> Prop) (a : Prop) (test : R -> R -> R) : Prop :=
+  forall (l r : R), (a -> P l) -> (Not a -> P r) -> P (test l r)
+
+def ParkDecide (R : Type1) (P : R -> Prop) (yes no : R) (a : Prop) (tree : R) : Prop :=
+  (a -> P yes) -> (Not a -> P no) -> P tree
+
+def parkUnless (R : Type1) (P : R -> Prop) (a : Prop) (test : R -> R -> R)
+    (rule : ParkSplit R P a test) : ParkSplit R P (Not a) (fun (l r : R) => test r l) :=
+  fun (l r : R) (keep : Not a -> P l) (fail : Not (Not a) -> P r) =>
+    rule r l (fun (h : a) => fail (fun (n : Not a) => n h)) keep
+
+def parkRequire (R : Type1) (P : R -> Prop) (yes no : R) (a b : Prop)
+    (test : R -> R -> R) (next : R) (rule : ParkSplit R P a test)
+    (tail : ParkDecide R P yes no b next) : ParkDecide R P yes no (And a b) (test next no) :=
+  fun (keep : And a b -> P yes) (fail : Not (And a b) -> P no) =>
+    rule next no (fun (h : a) => tail (fun (k : b) => keep (And_intro a b h k))
+      (fun (n : Not b) => fail (fun (p : And a b) => n (And_right a b p))))
+      (fun (n : Not a) => fail (fun (p : And a b) => n (And_left a b p)))
+
+def parkEither (R : Type1) (P : R -> Prop) (yes no : R) (a b : Prop)
+    (first second : R -> R -> R) (one : ParkSplit R P a first) (two : ParkSplit R P b second) :
+    ParkDecide R P yes no (Or a b) (first yes (second yes no)) :=
+  fun (keep : Or a b -> P yes) (fail : Not (Or a b) -> P no) =>
+    one yes (second yes no) (fun (h : a) => keep (Or_inl a b h))
+      (fun (n : Not a) => two yes no (fun (k : b) => keep (Or_inr a b k))
+        (fun (m : Not b) => fail (fun (p : Or a b) => p False n m)))
+
+def ParkLegal (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V)
+    (E L : V -> V -> Prop) (base vector count mode : V) : Prop :=
+  And (Not (L base (lit 0x400000))) (And (Not (L (lit 0x80000000) base))
+  (And (Not (L vector (lit 0x10000))) (And (L vector (lit 0xa0000))
+  (And (E (band (bor base vector) (lit 0xfff)) (lit 0x0))
+  (And (Not (L count (lit 0x1))) (And (Not (L (lit 0x10) count))
+  (Or (E mode (lit 0x1)) (E mode (lit 0x2)))))))))
+
+def ParkAdmission : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (a b : V), ParkSplit R P (E a b) (eq a b))
+    (less : forall (a b : V), ParkSplit R P (L a b) (lt a b)),
+  ParkDecide R P (bridge base vector count mode) (ret (lit 0x0))
+    (ParkLegal V lit band bor E L base vector count mode)
+    (Plan_smParkTables V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bridge lane wipe high base vector count mode)
+
+theorem parkAdmission : ParkAdmission :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (a b : V), ParkSplit R P (E a b) (eq a b))
+    (less : forall (a b : V), ParkSplit R P (L a b) (lt a b)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let yes := bridge base vector count mode;
+  let no := ret z;
+  let require := parkRequire R P yes no;
+  let deny := fun (a b : V) (c : Prop) (next : R) =>
+    require (Not (L a b)) c (fun (l r : R) => lt a b r l) next
+      (parkUnless R P (L a b) (lt a b) (less a b));
+  let masks := band (bor base vector) (lit 0xfff);
+  let modes := Or (E mode one) (E mode two);
+  let x := eq mode one yes (eq mode two yes no);
+  let xm := parkEither R P yes no (E mode one) (E mode two) (eq mode one) (eq mode two)
+    (same mode one) (same mode two);
+  let limit := And (Not (L (lit 0x10) count)) modes;
+  let y := lt (lit 0x10) count no x;
+  let ym := deny (lit 0x10) count modes x xm;
+  let size := And (Not (L count one)) limit;
+  let n := lt count one no y;
+  let nm := deny count one limit y ym;
+  let aligned := And (E masks z) size;
+  let a := eq masks z n no;
+  let am := require (E masks z) size (eq masks z) n (same masks z) nm;
+  let below := And (L vector (lit 0xa0000)) aligned;
+  let b := lt vector (lit 0xa0000) a no;
+  let bm := require (L vector (lit 0xa0000)) aligned (lt vector (lit 0xa0000)) a (less vector (lit 0xa0000)) am;
+  let sipi := And (Not (L vector (lit 0x10000))) below;
+  let c := lt vector (lit 0x10000) no b;
+  let cm := deny vector (lit 0x10000) below b bm;
+  let arena := And (Not (L (lit 0x80000000) base)) sipi;
+  let d := lt (lit 0x80000000) base no c;
+  deny base (lit 0x400000) arena d (deny (lit 0x80000000) base sipi c cm)
+
+# Observer states are indexed by store ordinal. It is not enough that
+# every write be allowed: the stated successor is required at each step.
+# The observer chooses what to prove for each suffix. A slot demands both
+# the exact address calculation and a proof for all 64 descriptor bits.
+def ParkSlot (V R : Type1) (lit : W64 -> V) (band bor : V -> V -> V)
+    (write : V -> V -> V -> R -> R) (P : W64 -> R -> Prop)
+    (step next : W64) (page : V) (offset : W64) (pa : V) (rights : W64) : Prop :=
+  forall (f : W64) (r : R), ParkFields f rights -> P next r ->
+    P step (write page (lit offset) (bor (lit f) (band (lit 0xfffff000) pa)) r)
+
+# There is one bridge leaf, two private parent links and exactly one
+# insertion into the old sweep tables. The same RX descriptor, not a
+# second code page, is carried into lane zero even for count=1.
+def ParkBridgeRoles (V R : Type1) (lit : W64 -> V) (plus band bor : V -> V -> V)
+    (write : V -> V -> V -> R -> R) (lane : V -> V -> V -> V -> V -> R)
+    (base vector count mode : V) (P : W64 -> R -> Prop) : Prop :=
+  let at := fun (offset : W64) => plus base (lit offset);
+  let slot := ParkSlot V R lit band bor write P;
+  let rx := bor (lit 0x1) (band (lit 0xfffff000) vector);
+  forall (Q : Prop),
+    (slot 0x0 0x1 (at 0xb9000) 0x0 vector 0x1 ->
+     slot 0x1 0x2 (at 0xb8000) 0x0 (at 0xb9000) 0x3 ->
+     slot 0x2 0x3 (at 0xb7000) 0xff0 (at 0xb8000) 0x3 ->
+     slot 0x3 0x4 (at 0x50000) 0xff8 (at 0xb7000) 0x3 ->
+     P 0x4 (lane base rx count mode (lit 0x0)) -> Q) -> Q
+
+def ParkBridge : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode : V) (P : W64 -> R -> Prop)
+    (roles : ParkBridgeRoles V R lit plus band bor write64 lane base vector count mode P),
+  P 0x0 (Plan_smParkTables_bridge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bridge lane wipe high base vector count mode)
+
+theorem parkBridge : ParkBridge :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode : V) (P : W64 -> R -> Prop)
+    (roles : ParkBridgeRoles V R lit plus band bor write64 lane base vector count mode P) =>
+  let z := lit 0x0;
+  let rx := parkEntry V lit band bor parkRx vector;
+  let link := parkEntry V lit band bor parkLink;
+  let t := plus base (lit 0xb7000);
+  let pd := plus base (lit 0xb8000);
+  let pt := plus base (lit 0xb9000);
+  let root := plus base (lit 0x50000);
+  let a := lane base rx count mode z;
+  let b := write64 root (lit 0xff8) (link t) a;
+  let c := write64 t (lit 0xff0) (link pd) b;
+  let d := write64 pd z (link pt) c;
+  let slot := ParkSlot V R lit band bor write64 P;
+  roles (P 0x0 (write64 pt z rx d))
+    (fun (code : slot 0x0 0x1 pt 0x0 vector 0x1) (dir : slot 0x1 0x2 pd 0x0 pt 0x3)
+      (top : slot 0x2 0x3 t 0xff0 pd 0x3) (old : slot 0x3 0x4 root 0xff8 t 0x3) (first : P 0x4 a) =>
+    code parkRx d parkCodeBits (dir parkLink c parkLinkBits (top parkLink b parkLinkBits
+      (old parkLink a parkLinkBits first))))
+
+# The only success exit is at the end of the active prefix. Entry into
+# the wipe carries the exact park frame as both root and starting cursor.
+def ParkLane : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base rx count mode j : V) (P : R -> Prop) (L : V -> V -> Prop)
+    (less : forall (a b : V), ParkSplit R P (L a b) (lt a b))
+    (active : L (plus j (lit 0x1)) count ->
+      let p := plus (plus base (lit 0x100000)) (shl j (lit 0xc));
+      P (wipe base rx count mode j p p (plus p (lit 0x1000))))
+    (done : Not (L (plus j (lit 0x1)) count) -> P (ret (lit 0x1))),
+  P (Plan_smParkTables_lane V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bridge lane wipe high base rx count mode j)
+
+theorem parkLane : ParkLane :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base rx count mode j : V) (P : R -> Prop) (L : V -> V -> Prop)
+    (less : forall (a b : V), ParkSplit R P (L a b) (lt a b))
+    (active : L (plus j (lit 0x1)) count ->
+      let p := plus (plus base (lit 0x100000)) (shl j (lit 0xc));
+      P (wipe base rx count mode j p p (plus p (lit 0x1000))))
+    (done : Not (L (plus j (lit 0x1)) count) -> P (ret (lit 0x1))) =>
+  let p := plus (plus base (lit 0x100000)) (shl j (lit 0xc));
+  let begin := wipe base rx count mode j p p (plus p (lit 0x1000));
+  less (plus j (lit 0x1)) count begin (ret (lit 0x1)) active done
+
+# The loop invariant is a zero prefix [park,ptr). The current qword must
+# be cleared before testing its successor, including the final qword. The
+# frame, code, bounds and lane cannot drift between steps or into high.
+def ParkWipe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base rx count mode j park ptr stop : V) (P Q : R -> Prop) (L : V -> V -> Prop)
+    (less : forall (a b : V), ParkSplit R Q (L a b) (lt a b))
+    (zero : forall (r : R), Q r -> P (write64 ptr (lit 0x0) (lit 0x0) r))
+    (more : L (plus ptr (lit 0x8)) stop -> Q (wipe base rx count mode j park (plus ptr (lit 0x8)) stop))
+    (done : Not (L (plus ptr (lit 0x8)) stop) -> Q (high base rx count mode j park)),
+  P (Plan_smParkTables_wipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bridge lane wipe high base rx count mode j park ptr stop)
+
+theorem parkWipe : ParkWipe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base rx count mode j park ptr stop : V) (P Q : R -> Prop) (L : V -> V -> Prop)
+    (less : forall (a b : V), ParkSplit R Q (L a b) (lt a b))
+    (zero : forall (r : R), Q r -> P (write64 ptr (lit 0x0) (lit 0x0) r))
+    (more : L (plus ptr (lit 0x8)) stop -> Q (wipe base rx count mode j park (plus ptr (lit 0x8)) stop))
+    (done : Not (L (plus ptr (lit 0x8)) stop) -> Q (high base rx count mode j park)) =>
+  let next := plus ptr (lit 0x8);
+  let again := wipe base rx count mode j park next stop;
+  let map := high base rx count mode j park;
+  zero (lt next stop again map) (less next stop again map more done)
+
+# One independent grant list for both roots. The only optional step is
+# the UC device PTE. The two branches have to rejoin the very same RX,
+# mailbox, guarded stack, three shadow frames, PT window and high path.
+# Since the observer is arbitrary, it can distinguish omitted, duplicated
+# or additional stores, including a low link, a guard or a live remap.
+def ParkHighRoles (V R : Type1) (lit : W64 -> V) (plus mul band bor shl : V -> V -> V)
+    (write : V -> V -> V -> R -> R) (lane : V -> V -> V -> V -> V -> R)
+    (base vector count mode j : V) (P : W64 -> R -> Prop) (E : V -> V -> Prop) : Prop :=
+  let t := plus (plus base (lit 0x5d000)) (mul j (lit 0x6000));
+  let at := fun (offset : W64) => plus t (lit offset);
+  let pt := at 0x2000;
+  let p := plus (lit 0x2f9000) (shl j (lit 0xd));
+  let park := plus (plus base (lit 0x100000)) (shl j (lit 0xc));
+  let rx := bor (lit 0x1) (band (lit 0xfffff000) vector);
+  let slot := ParkSlot V R lit band bor write P;
+  let rw := 0x8000000000000003;
+  forall (Q : Prop),
+    ((forall (r : R), E mode (lit 0x1) -> ParkApicBits -> P 0x1 r ->
+      P 0x0 (write pt (lit 0x30) (lit 0x80000000fee0001b) r)) ->
+     (forall (r : R), E mode (lit 0x2) -> P 0x1 r -> P 0x0 r) ->
+     slot 0x1 0x2 pt 0x0 vector 0x1 ->
+     slot 0x2 0x3 pt 0x10 p rw ->
+     slot 0x3 0x4 pt 0x20 (plus p (lit 0x1000)) rw ->
+     slot 0x4 0x5 pt 0x38 (at 0x3000) rw ->
+     slot 0x5 0x6 pt 0x40 (at 0x4000) rw ->
+     slot 0x6 0x7 pt 0x48 (at 0x5000) rw ->
+     slot 0x7 0x8 pt 0x50 pt rw ->
+     slot 0x8 0x9 (at 0x1000) 0x0 pt 0x3 ->
+     slot 0x9 0xa t 0xff0 (at 0x1000) 0x3 ->
+     slot 0xa 0xb (at 0x3000) 0xff8 t 0x3 ->
+     slot 0xb 0xc park 0xff8 t 0x3 ->
+     P 0xc (lane base rx count mode (plus j (lit 0x1))) -> Q) -> Q
+
+def ParkHigh : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode j : V) (P : W64 -> R -> Prop) (E : V -> V -> Prop)
+    (same : forall (a b : V), ParkSplit R (P 0x0) (E a b) (eq a b))
+    (modes : Or (E mode (lit 0x1)) (E mode (lit 0x2)))
+    (roles : ParkHighRoles V R lit plus mul band bor shl write64 lane base vector count mode j P E),
+  P 0x0 (Plan_smParkTables_high V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 bridge lane wipe high
+    base (bor (lit 0x1) (band (lit 0xfffff000) vector)) count mode j
+    (plus (plus base (lit 0x100000)) (shl j (lit 0xc))))
+
+theorem parkHigh : ParkHigh :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bridge : V -> V -> V -> V -> R) (lane : V -> V -> V -> V -> V -> R)
+    (wipe : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (high : V -> V -> V -> V -> V -> V -> R)
+    (base vector count mode j : V) (P : W64 -> R -> Prop) (E : V -> V -> Prop)
+    (same : forall (a b : V), ParkSplit R (P 0x0) (E a b) (eq a b))
+    (modes : Or (E mode (lit 0x1)) (E mode (lit 0x2)))
+    (roles : ParkHighRoles V R lit plus mul band bor shl write64 lane base vector count mode j P E) =>
+  let z := lit 0x0;
+  let t := plus (plus base (lit 0x5d000)) (mul j (lit 0x6000));
+  let at := fun (offset : W64) => plus t (lit offset);
+  let pd := at 0x1000;
+  let pt := at 0x2000;
+  let shadow := at 0x3000;
+  let mail := plus (lit 0x2f9000) (shl j (lit 0xd));
+  let stack := plus mail (lit 0x1000);
+  let park := plus (plus base (lit 0x100000)) (shl j (lit 0xc));
+  let rx := parkEntry V lit band bor parkRx vector;
+  let link := parkEntry V lit band bor parkLink;
+  let data := parkEntry V lit band bor parkRW;
+  let rw := 0x8000000000000003;
+  let slot := ParkSlot V R lit band bor write64 P;
+  let end := lane base rx count mode (plus j (lit 0x1));
+  let idle := write64 park (lit 0xff8) (link t) end;
+  let run := write64 shadow (lit 0xff8) (link t) idle;
+  let parent := write64 t (lit 0xff0) (link pd) run;
+  let dir := write64 pd z (link pt) parent;
+  let win := write64 pt (lit 0x50) (data pt) dir;
+  let lowPD := write64 pt (lit 0x48) (data (at 0x5000)) win;
+  let lowPDP := write64 pt (lit 0x40) (data (at 0x4000)) lowPD;
+  let lowRoot := write64 pt (lit 0x38) (data shadow) lowPDP;
+  let sp := write64 pt (lit 0x20) (data stack) lowRoot;
+  let box := write64 pt (lit 0x10) (data mail) sp;
+  let code := write64 pt z rx box;
+  let apic := write64 pt (lit 0x30) (lit parkUC) code;
+  let x := E mode (lit 0x1);
+  let x2 := E mode (lit 0x2);
+  roles (P 0x0 (eq mode (lit 0x1) apic code))
+    (fun (mmio : forall (r : R), x -> ParkApicBits -> P 0x1 r ->
+       P 0x0 (write64 pt (lit 0x30) (lit parkUC) r))
+      (msr : forall (r : R), x2 -> P 0x1 r -> P 0x0 r)
+      (exec : slot 0x1 0x2 pt 0x0 vector 0x1)
+      (twin : slot 0x2 0x3 pt 0x10 mail rw)
+      (ring : slot 0x3 0x4 pt 0x20 stack rw)
+      (clone : slot 0x4 0x5 pt 0x38 shadow rw)
+      (pdp : slot 0x5 0x6 pt 0x40 (at 0x4000) rw)
+      (low : slot 0x6 0x7 pt 0x48 (at 0x5000) rw)
+      (window : slot 0x7 0x8 pt 0x50 pt rw)
+      (directory : slot 0x8 0x9 pd 0x0 pt 0x3)
+      (upper : slot 0x9 0xa t 0xff0 pd 0x3)
+      (user : slot 0xa 0xb shadow 0xff8 t 0x3)
+      (hold : slot 0xb 0xc park 0xff8 t 0x3)
+      (advance : P 0xc end) =>
+    let roots := user parkLink idle parkLinkBits (hold parkLink end parkLinkBits advance);
+    let tree := directory parkLink parent parkLinkBits (upper parkLink run parkLinkBits roots);
+    let remap := window parkRW dir parkDataBits tree;
+    let pages := clone parkRW lowPDP parkDataBits (pdp parkRW lowPD parkDataBits
+      (low parkRW win parkDataBits remap));
+    let private := twin parkRW sp parkDataBits (ring parkRW lowRoot parkDataBits pages);
+    let common := exec parkRx box parkCodeBits private;
+    same mode (lit 0x1) apic code (fun (h : x) => mmio code h parkApicBits common)
+      (fun (n : Not x) => msr code (modes x2 (fun (h : x) => False_elim x2 (n h))
+        (fun (h : x2) => h)) common))
+
+# Combine the hardware frame field with an arbitrary intra-page offset.
+# For the RX, private data and MMIO constructors checked above this is
+# precisely the intended physical byte. This does not assume VA == PA.
+def parkResolve (descriptor va : W64) : W64 :=
+  wOr (wAnd 0xfffff000 descriptor) (wAnd 0xfff va)
+
+def ParkResolution : Prop := forall (pa va : W64),
+  let entry := parkEntry W64 (fun (v : W64) => v) wAnd wOr;
+  let byte := wOr (wAnd 0xfffff000 pa) (wAnd 0xfff va);
+  And (WSame (parkResolve (entry parkRx pa) va) byte)
+    (And (WSame (parkResolve (entry parkRW pa) va) byte)
+      (WSame (parkResolve parkUC va) (wOr 0xfee00000 (wAnd 0xfff va))))
+
+theorem parkResolution : ParkResolution := fun (pa va : W64) =>
+  let off := wAnd 0xfff va;
+  let normal := wOr (wAnd 0xfffff000 pa) off;
+  let mmio := wOr 0xfee00000 off;
+  let ram := WSame normal normal;
+  let device := WSame mmio mmio;
+  And_intro ram (And ram device) (wSelf normal) (And_intro ram device (wSelf normal) (wSelf mmio))

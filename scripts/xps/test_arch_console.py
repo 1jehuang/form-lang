@@ -12,12 +12,14 @@ import unittest
 from unittest.mock import Mock, patch
 
 if __package__:
-    from . import arch_console as console, arch_window, test_fb_foot as wayland, text_screen
+    from . import arch_console as console, arch_window, test_fb_foot as wayland, test_niri_fb, text_screen, smp_boot
 else:
     import arch_console as console
     import arch_window
     import test_fb_foot as wayland
     import text_screen
+    import smp_boot
+    import test_niri_fb
 
 
 require = console.efi.require
@@ -95,8 +97,28 @@ def _shell(m):
     return dict(compiled=compiler, git_readback=history, nano_readback=saved, exit=ended)
 
 
-def _session(work, image, callback, *, iommu):
-    with console.guest(work, image, accelerated=True, iommu=iommu) as m:
+def _threads(m, cpus):
+    # The guest independently collects CPUID bits and checks all 20 jobs.
+    # Require a simultaneous BSP/user witness for each AP in a tagged loop
+    # under the installed private root, not just a boot cookie or a tick.
+    ap = console.ap_threads
+    ids = cpus['apic']
+    line = ap.command(ids) + ' && echo done'
+    wayland._line(m, line)
+    samples = ap.observe(m, ids, shadows=cpus['shadows'])
+    lines = (*_START, _LINE + line, ap.expected(ids), 'done')
+    screen = _screen(m, *lines, _LINE)
+    activity = smp_boot.activity(m, cpus)
+    # Exercise the same executable again. Only a complete run with the
+    # independently expected, observed mask and exact exit 1 is a refusal.
+    wrong, refusal = ap.mismatch(ids)
+    wayland._line(m, wrong)
+    denied = _screen(m, *lines, _LINE + wrong, refusal, 'status=1', _LINE)
+    return dict(screen=screen, samples=samples, activity=activity, refused_mask=denied)
+
+
+def _session(work, image, callback=None, *, iommu, cores=16):
+    with console.guest(work, image, accelerated=True, iommu=iommu, cores=cores) as m:
         m.wait(console.WARNING)
         before = console.native_boot.block_stats(m, ('probe',), 'none')
         _key(m, 'r')
@@ -105,7 +127,10 @@ def _session(work, image, callback, *, iommu):
         tape = m.tape()
         require(tape.count(console.WARNING) == 1 and b'failed to start' not in tape,
                 'unexpected firmware retry')
-        report = callback(m)
+        cpus = smp_boot.observe(m, image, cores)
+        m.limit = time.monotonic() + 150
+        report = _threads(m, cpus) if callback is None else callback(m)
+        report['startup'] = cpus
         require(m.tape() == tape, 'serial output after admission')
         require(console.native_boot.block_stats(m, ('probe',), 'none') == before,
                 'block access after confirmation')
@@ -116,8 +141,8 @@ _FAILURE = re.compile(rb'BdsDxe: failed to start (Boot[0-9a-fA-F]{4} "UEFI Non-B
                       rb'from [^\r\n]+): (Aborted|Unsupported)\r\n')
 
 
-def _refusal(work, image, keys=(), *, keyboard=True, unsupported=False):
-    with console.guest(work, image, accelerated=True, keyboard=keyboard) as m:
+def _refusal(work, image, keys=(), *, keyboard=True, unsupported=False, cores=1):
+    with console.guest(work, image, accelerated=True, keyboard=keyboard, cores=cores) as m:
         if keys:
             m.wait(console.WARNING)
             for code in keys:
@@ -159,8 +184,11 @@ def _damaged(image, fault):
         data[archive+n-1] ^= 1
     elif fault == 'supervisor':
         data[receipt-1] ^= 1
-    elif fault == 'silent':
-        data[supervisor+0x5b2] ^= 1
+    elif fault in ('silent', 'count', 'door'):
+        # Even a self-consistent data receipt cannot substitute a different
+        # supervisor or CPU transport for the EFI profile's approved one.
+        offset = {'silent': 0x5b2, 'count': 0xacc, 'door': 0x712a9}[fault]
+        data[supervisor+offset] ^= 1
         data[receipt+40:archive] = sha256(data[supervisor:receipt]).digest()
     elif fault == 'format':
         data[archive] ^= 1
@@ -172,19 +200,30 @@ def _damaged(image, fault):
 
 def exercise(work, image):
     """A status or text log alone cannot attest to a working shell or compositor."""
-    shell = _session(work / 'shell', image, _shell, iommu=True)
-    desk = _session(work / 'desk', image, wayland.exercise, iommu=False)
+    # Reuse the admitted in-memory PE, never the firmware state, monitor
+    # or medium. Reclaim each large private FAT before creating the next.
+    def case(run, name, pe, *args, **options):
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            return run(Path(tmp) / name, pe, *args, **options)
+
+    topology = [case(_session, f'cores{n}', image, iommu=False, cores=n)
+                for n in (1, 2, 6, 16)]
+    # Over-capacity is a pre-exit refusal, never a silent single-core fallback.
+    case(_refusal, 'too-many', image, ('r', 'ret'), unsupported=True, cores=17)
+    shell = case(_session, 'shell', image, _shell, iommu=True)
+    desk = case(_session, 'desk', image, wayland.exercise, iommu=False)
+    niri = case(_session, 'niri', image, test_niri_fb.exercise, iommu=True)
     controls = {'cancel': ('esc',), 'second': ('r', 'esc'), 'enter': ('ret',),
                 'no-8042': ('r', 'ret')}
     for name, keys in controls.items():
         usb = name == 'no-8042'
-        _refusal(work / name, image, keys, keyboard=not usb, unsupported=usb)
-    faults = ('external', 'length', 'archive', 'supervisor', 'silent', 'format')
+        case(_refusal, name, image, keys, keyboard=not usb, unsupported=usb)
+    faults = ('external', 'length', 'archive', 'supervisor', 'silent', 'count', 'door', 'format')
     for name in faults:
-        _refusal(work / name, _damaged(image, name), unsupported=name in ('external', 'length'))
+        case(_refusal, name, _damaged(image, name), unsupported=name in ('external', 'length'))
     return dict(guest='KVM/OVMF, not physical hardware', image_sha256=sha256(image).hexdigest(),
-                shell=shell, wayland=desk, block_operations_after_consent=0,
-                refused=[*controls, *faults])
+                shell=shell, wayland=desk, niri=niri, block_operations_after_consent=0,
+                topology=topology, refused=[*controls, *faults, 'too-many'])
 
 
 class Console(unittest.TestCase):
@@ -201,9 +240,28 @@ class Console(unittest.TestCase):
             with self.assertRaises(ValueError):
                 console.bundle(wrong, archive)
 
+    def test_separate_carrier_bounds(self):
+        enc = console.linux_control
+        self.assertEqual(enc.EMBEDDED_LIMIT, 0x1ffff000)
+        self.assertEqual(enc._LIMIT, 64 << 20)
+        files = {'/sbin/init': b'#!/bin/sh\n', '/bin/image': bytes(4096)}
+        expected = enc._member(files, console=False, direct=True)[0]
+        with patch.object(enc, '_LIMIT', 4096):
+            with self.assertRaisesRegex(ValueError, 'too large'):
+                enc._member(files, console=False, direct=True)
+            self.assertEqual(enc.embedded(files), expected)
+        with patch.object(enc, 'EMBEDDED_LIMIT', len(expected)-1):
+            with self.assertRaisesRegex(ValueError, 'too large'):
+                enc.embedded(files)
+
     def test_isolation(self):
         args = console.qemu(accelerated=True)
         self.assertEqual(args.count('-drive'), 1)
+        self.assertEqual(args[args.index('-smp')+1], '16')
+        self.assertEqual(args[args.index('-m')+1], '2560')
+        for value in (True, False, 0, 18, '2', '1,sockets=1', None):
+            with self.assertRaises(ValueError):
+                console.qemu(cores=value)
         for flag, value in (('-qmp', 'stdio'), ('-nic', 'none'), ('-display', 'none'),
                             ('-drive', 'file=probe.fat,format=raw,if=none,id=probe,readonly=on')):
             self.assertEqual(args[args.index(flag)+1], value)

@@ -26,11 +26,11 @@ EDITS = [
     ('possible alias through cursor', 0x110a, 0x78, 0xa8),
     ('intervening local overwrite', 0x112c, 0xd8, 0xf0),
     ('short branch bypasses definition', 0x152c, 0x2c, 0x0b),
-    ('old signal dispatch target', 0x17c5, 0x8e, 0xad),
-    ('old fault dispatch target', 0x1aed, 0x4d, 0x6c),
-    ('back edge into instruction', 0x17dc, 0x9a, 0x9b),
-    ('near back edge into instruction', 0x1867, 0x0c, 0x0d),
-    ('uninitialized reload after taskSchedule', 0x17e9, 0xf8, 0xf0),
+    ('old signal dispatch target', 0x1b42, 0x11, 0x30),
+    ('old fault dispatch target', 0x1a9c, 0x9e, 0xbd),
+    ('back edge into instruction', 0x17b4, 0xc2, 0xc3),
+    ('near back edge into instruction', 0x1b5a, 0x19, 0x1a),
+    ('uninitialized reload after taskSchedule', 0x1874, 0xf8, 0xf0),
     ('broken return', 0x1b66, 0xc3, 0xca),
 ]
 

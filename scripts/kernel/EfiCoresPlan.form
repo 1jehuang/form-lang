@@ -1,0 +1,203 @@
+import Words
+
+def Plan_smOwner (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (map bytes stride vector : V) : R :=
+  let bad := ret (lit 0x0);
+  let start := scan map bytes stride (shr vector (lit 0xc)) (lit 0x0);
+  lt vector (lit 0x10000) bad (lt vector (lit 0xa0000)
+    (eq (band vector (lit 0xfff)) (lit 0x0) start bad) bad)
+
+def Plan_smOwner_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (map bytes stride page seen : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let again := scan (plus map stride) (sat bytes stride) stride page;
+  let ram := eq seen z (read32 map z (fun (kind : V) => eq kind (lit 0x2)
+    (read64 map (lit 0x20) (fun (a : V) => eq (band a (lit 0x8000000000023000)) z
+      (again (lit 0x1)) bad)) bad)) bad;
+  let lapic := lit 0xfee00;
+  let io := fun (yes : R) => read32 map z (fun (kind : V) => eq kind (lit 0xb)
+    (read64 map (lit 0x20) (fun (a : V) => lt a (lit 0x8000000000000000) yes bad)) bad);
+  let row := fun (p q : V) =>
+    let skip := again seen;
+    let owned := lt page p skip (lt page q ram skip);
+    lt lapic p owned (lt lapic q (io owned) owned);
+  eq bytes z (ret seen) (read64 map (lit 0x8) (fun (a : V) =>
+    let p := shr a (lit 0xc);
+    read64 map (lit 0x18) (fun (n : V) => row p (plus p n))))
+
+def Plan_smCollect (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (root : V -> V -> V -> V -> (V -> R) -> R)
+    (find : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (size : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpu : (V -> R) -> R)
+    (roster : V -> V -> V -> V -> (V -> R) -> R)
+    (system map bytes stride base : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let hdr := plus base (lit 0x41000);
+  let publish := fun (c n : V) => eq n z bad (lt (lit 0x10) n bad
+    (write64 hdr (lit 0x8) c (write64 hdr (lit 0x10) n (ret (lit 0x1)))));
+  let gather := fun (table n : V) => eq n z bad (cpu (fun (c : V) => eq c z bad
+    (roster table n (band c (lit 0xff)) (plus base (lit 0x40000)) (publish c))));
+  let tag := lit 0x43495041;
+  let check := fun (t : V) => eq t z bad (size map bytes stride t tag (gather t));
+  let scan := fun (r n : V) => lt n (lit 0x34) bad (lt (lit 0x824) n bad
+    (eq (band (sat n (lit 0x24)) (lit 0x7)) z (find map bytes stride r n tag check) bad));
+  root system map bytes stride (fun (r : V) => eq r z bad
+    (size map bytes stride r (lit 0x54445358) (scan r)))
+
+def Plan_efiScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (snapshot : V -> V -> V -> V -> (V -> R) -> R)
+    (collect : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (owner : V -> V -> V -> V -> (V -> R) -> R)
+    (prepare : V -> V -> V -> (V -> R) -> R)
+    (get work buffer system : V) : R :=
+  let one := lit 0x1;
+  let no := ret (lit 0x2);
+  let base := sat buffer (lit 0x1000);
+  let hdr := plus base (lit 0x41000);
+  let need := fun (next : R) (v : V) => eq v one next no;
+  let valid := fun (t a n d : V) => owner buffer n d a (need
+    (collect system buffer n d base (need (prepare base hdr a (need (ret t))))));
+  let grant := fun (t : V) => read64 hdr (lit 0x0) (fun (a : V) =>
+    read64 work (lit 0x10) (fun (n : V) => read64 work (lit 0x20) (valid t a n)));
+  snapshot get work buffer system (fun (t : V) => eq t one
+    (read32 work (lit 0x2c) (fun (m : V) => eq m (lit 0x2) (grant t) (ret t))) (ret t))
+
+def Plan_efiExit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle work base get exit system : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let allocPage := lit 0x2;
+  let slot := plus base (lit 0x41000);
+  let final := leave handle work base get exit system;
+  let unwind := fun (free vector status : V) => invoke free vector one z z z
+    (fun (ignored : V) => ret status);
+  let own := fun (alloc free : V) => write64 slot z (lit 0x9ffff)
+    (invoke alloc one allocPage one slot z (fun (v : V) => eq v z
+      (read64 slot z (fun (vector : V) => final (unwind free vector))) (ret z)));
+  let setup := read64 system (lit 0x60) (fun (b : V) => read64 b (lit 0x28)
+    (fun (alloc : V) => read64 b (lit 0x30) (own alloc)));
+  read32 work (lit 0x2c) (fun (mode : V) => eq mode (lit 0x2) setup (final ret))
+
+# No map lookup at a noncanonical startup vector. Lo and Hi are the two bound facts.
+def SmPageGrant : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R) (map bytes stride vector : V)
+    (P : R -> Prop) (Lo Hi Aligned : Prop)
+    (no : P (ret (lit 0x0)))
+    (lower : forall (r s : R), P r -> (Lo -> P s) -> P (lt vector (lit 0x10000) r s))
+    (upper : forall (r s : R), (Hi -> P r) -> P s -> P (lt vector (lit 0xa0000) r s))
+    (align : forall (r s : R), (Aligned -> P r) -> P s ->
+      P (eq (band vector (lit 0xfff)) (lit 0x0) r s))
+    (check : Lo -> Hi -> Aligned ->
+      P (scan map bytes stride (shr vector (lit 0xc)) (lit 0x0))),
+  P (Plan_smOwner V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 scan map bytes stride vector)
+
+theorem smPageGrant : SmPageGrant :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> V -> R) (map bytes stride vector : V)
+    (P : R -> Prop) (Lo Hi Aligned : Prop)
+    (no : P (ret (lit 0x0)))
+    (lower : forall (r s : R), P r -> (Lo -> P s) -> P (lt vector (lit 0x10000) r s))
+    (upper : forall (r s : R), (Hi -> P r) -> P s -> P (lt vector (lit 0xa0000) r s))
+    (align : forall (r s : R), (Aligned -> P r) -> P s ->
+      P (eq (band vector (lit 0xfff)) (lit 0x0) r s))
+    (check : Lo -> Hi -> Aligned ->
+      P (scan map bytes stride (shr vector (lit 0xc)) (lit 0x0))) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let run := scan map bytes stride (shr vector (lit 0xc)) z;
+  let ok := eq (band vector (lit 0xfff)) z run bad;
+  lower bad (lt vector (lit 0xa0000) ok bad) no (fun (l : Lo) =>
+    upper ok bad (fun (h : Hi) => align run bad (check l h) no) no)
+
+# The lease is one LoaderData page. Every returning embedded exit frees exactly that page.
+def SmLease : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle work base get exit system : V) (P : R -> Prop)
+    (mode : forall (k : V -> R), (forall (m : V), P (k m)) -> P (read32 work (lit 0x2c) k))
+    (split : forall (m : V) (a : R), P a ->
+      P (eq m (lit 0x2) a (leave handle work base get exit system ret)))
+    (tables : forall (k : V -> V -> R), (forall (a f : V), P (k a f)) ->
+      P (read64 system (lit 0x60) (fun (b : V) => read64 b (lit 0x28)
+        (fun (a : V) => read64 b (lit 0x30) (k a)))))
+    (alloc : forall (a : V) (k : V -> R), (forall (p : V), P (k p)) ->
+      P (write64 (plus base (lit 0x41000)) (lit 0x0) (lit 0x9ffff)
+        (invoke a (lit 0x1) (lit 0x2) (lit 0x1) (plus base (lit 0x41000)) (lit 0x0)
+          (fun (v : V) => eq v (lit 0x0) (read64 (plus base (lit 0x41000)) (lit 0x0) k) (ret (lit 0x0))))))
+    (unwind : forall (f p : V), P (leave handle work base get exit system (fun (s : V) =>
+      invoke f p (lit 0x1) (lit 0x0) (lit 0x0) (lit 0x0) (fun (ignored : V) => ret s)))),
+  P (Plan_efiExit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 leave invoke handle work base get exit system)
+
+theorem smLease : SmLease :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (leave : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (handle work base get exit system : V) (P : R -> Prop)
+    (mode : forall (k : V -> R), (forall (m : V), P (k m)) -> P (read32 work (lit 0x2c) k))
+    (split : forall (m : V) (a : R), P a ->
+      P (eq m (lit 0x2) a (leave handle work base get exit system ret)))
+    (tables : forall (k : V -> V -> R), (forall (a f : V), P (k a f)) ->
+      P (read64 system (lit 0x60) (fun (b : V) => read64 b (lit 0x28)
+        (fun (a : V) => read64 b (lit 0x30) (k a)))))
+    (alloc : forall (a : V) (k : V -> R), (forall (p : V), P (k p)) ->
+      P (write64 (plus base (lit 0x41000)) (lit 0x0) (lit 0x9ffff)
+        (invoke a (lit 0x1) (lit 0x2) (lit 0x1) (plus base (lit 0x41000)) (lit 0x0)
+          (fun (v : V) => eq v (lit 0x0) (read64 (plus base (lit 0x41000)) (lit 0x0) k) (ret (lit 0x0))))))
+    (unwind : forall (f p : V), P (leave handle work base get exit system (fun (s : V) =>
+      invoke f p (lit 0x1) (lit 0x0) (lit 0x0) (lit 0x0) (fun (ignored : V) => ret s)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let slot := plus base (lit 0x41000);
+  let end := leave handle work base get exit system;
+  let free := fun (f p : V) => end (fun (s : V) => invoke f p one z z z (fun (ignored : V) => ret s));
+  let lease := fun (a f : V) => write64 slot z (lit 0x9ffff) (invoke a one (lit 0x2) one slot z
+    (fun (v : V) => eq v z (read64 slot z (free f)) (ret z)));
+  let acquire := read64 system (lit 0x60) (fun (b : V) => read64 b (lit 0x28)
+    (fun (a : V) => read64 b (lit 0x30) (lease a)));
+  let safe := tables lease (fun (a f : V) => alloc a (free f) (unwind f));
+  mode (fun (m : V) => eq m (lit 0x2) acquire (end ret)) (fun (m : V) => split m acquire safe)

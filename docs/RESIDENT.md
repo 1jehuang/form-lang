@@ -1099,7 +1099,16 @@ paid share. Each secondary stops on a system call, exception or interrupt.
 Its frame and fault address return through a private [8 KiB mailbox](../scripts/kernel/Peer.form).
 The first page holds the 104-byte TSS at `+0x400` and the 528-byte IDT at
 `+0x800`. The second page is a ring-0 stack ending at `+0x2000`.
-The main CPU handles pending calls and faults before that task resumes. See the
+The main CPU handles pending calls and exceptions after joining the peers.
+For a deferred page fault it retries the original instruction on the main
+CPU with that task's restored address space and no peer launch. A sibling
+may already have populated a lazily allocated page. Retrying avoids denying
+a legitimate write using the stale non-present error, while an actual
+violation traps again with fresh fault information.
+[TrapRetryChecked](../scripts/kernel/TrapBarrier.form) constrains that branch
+of the dispatch plan, not the processor's fault semantics. The
+[EFI RAM desktop](XPS-ARCH.md#how-processors-join) uses the same dispatch
+with a different secondary transport. See the
 [selection and join rules](../scripts/kernel/TwinLaw.form) and
 [worker handoff](../scripts/kernel/PeerReceipt.form). The [peer gate check](../scripts/kernel/PeerSites.form)
 also checks the linked entry and exit sites before sealing the image.

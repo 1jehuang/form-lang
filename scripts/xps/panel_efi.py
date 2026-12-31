@@ -10,10 +10,10 @@ else:
 
 
 HERE = Path(__file__).resolve().with_name('panel')
-_PROFILE = 'e1c0828915a6c32f53d6c570c26024aec2e03d69d3e5915be8ddd805da7fa155'
-_APPROVAL = '2144a4a7e7e2c6d26049baac36b74e0fa8bbbb3dd9425fd68e021b96a6e6fe9f'
-_ORIGINAL = b'e2e870df39fb38fd26264e1e8daf3c021ccaf5b7dcfe85b4bbe1b38af56e76db'
-_FIXTURE = b'e0ca1b4638d96c5745fdf8e0de012e72987d50f9a7df10d9e86794ebb4ef07eb'
+_PROFILE = '2c689e5367b6ddd1a26af083a7e88f3380185b24de8c203987923d4fe8cfe239'
+_APPROVAL = '92f7ce7880b244b47137144baf273218562ad83543248aa11f37959be395f456'
+_ORIGINAL = b'3e62c0a7ed1c99af05e54f4425820bdfb83f2e60667ea4371dbaaa6415c3d3eb'
+_FIXTURE = b'3695dbf47d3b87ffd4e1285f10e5bf0481fd01478152989ae5eae5e92f3f0336'
 _MODULES = ('WallAttach', 'WallMode')
 _PLANS = ('WallAttachPlan', 'WallModePlan')
 
@@ -29,12 +29,13 @@ def _copy():
     k.APPROVAL = _APPROVAL
     k.MODULES += _MODULES
     k.DEPS += _PLANS
-    # Both RX lengths now end on the same page. The ordinary adapter's
-    # RIP-relative load and the data RVA must match exactly.
-    k.RX_SIZE, k.RX_FILE = 113915, 0x1be00
-    k.DATA_FILE = 0x1c200
-    k.LINKED = 7627
-    k.WORK['EfiProfile'] = 'ed3f1b395ba36f676b1c1579fe39ba210e6ebac12a5d634574b6e3bcfd665d52'
+    # Appending the two providers crosses a page boundary. The checked
+    # RIP-relative packageAddress displacement differs from production.
+    k.RX_SIZE, k.RX_FILE = 127544, 0x1f400
+    k.DATA_RVA, k.DATA_FILE = 0x21000, 0x1f800
+    k.ADAPTER = 'dc092c816bffc2dbe373e7ba3b8aa34b2c13e7e31467ab9a2cf5840ac1d61caf'
+    k.LINKED = 8322
+    k.WORK['EfiProfile'] = 'a332c2b0a82420c055b7a4479e0699964fdc120ae4a9b1b5cf187d0d3d8825b1'
     return k
 
 

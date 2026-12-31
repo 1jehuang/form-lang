@@ -1,0 +1,166 @@
+import Words
+
+# These functions have no calls, raw instructions, globals or external
+# jumps. Both are verified in the EFI machine quotation, then bound at
+# the two driver PCs only for the sealed RAM console.
+def Plan_smCount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  read64 (lit 0x1cc000) (lit 0x80) (fun (p : V) => eq p z bad
+    (read64 p (lit 0x40c10) (fun (n : V) => lt (lit 0x10) n bad (ret n))))
+
+def Plan_smDoor (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (op page : V) : R :=
+  let bad := ret (lit 0x0);
+  let poll := again op page (lit 0x10000000);
+  let aligned := eq (band page (lit 0x1fff)) (lit 0x1000) poll bad;
+  lt page (lit 0x2f9000) bad (lt page (lit 0x317000) aligned bad)
+
+def Plan_smDoor_wait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (op page left : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let bad := ret z;
+  let send := write64 page z op (ret one);
+  let next := wrap left one;
+  let retry := eq next z bad (again op page next);
+  let join := fun (x : V) => eq x (lit 0x3) send (eq x one retry bad);
+  read64 page z (fun (x : V) =>
+    eq op one (eq x two send bad) (eq op two (join x) bad))
+
+# A nonzero result is the actual count, never a value supplied by userspace.
+
+def SmNativeCount : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : R -> Prop) (p n : V)
+    (source : forall (k : V -> R), S (k p) -> S (read64 (lit 0x1cc000) (lit 0x80) k))
+    (backed : forall (r : R), S r -> S (eq p (lit 0x0) (ret (lit 0x0)) r))
+    (count : forall (k : V -> R), S (k n) -> S (read64 p (lit 0x40c10) k))
+    (bounded : S (lt (lit 0x10) n (ret (lit 0x0)) (ret n))),
+  S (Plan_smCount V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64)
+
+theorem smNativeCount : SmNativeCount :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : R -> Prop) (p n : V)
+    (source : forall (k : V -> R), S (k p) -> S (read64 (lit 0x1cc000) (lit 0x80) k))
+    (backed : forall (r : R), S r -> S (eq p (lit 0x0) (ret (lit 0x0)) r))
+    (count : forall (k : V -> R), S (k n) -> S (read64 p (lit 0x40c10) k))
+    (bounded : S (lt (lit 0x10) n (ret (lit 0x0)) (ret n))) =>
+  let bad := ret (lit 0x0);
+  let accept := fun (m : V) => lt (lit 0x10) m bad (ret m);
+  source (fun (b : V) => eq b (lit 0x0) bad (read64 b (lit 0x40c10) accept))
+    (backed (read64 p (lit 0x40c10) accept) (count accept bounded))
+
+# Lower and upper guards and the relative alignment guard precede any load.
+
+def SmDoorBank : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (op page : V)
+    (S : R -> Prop) (lo hi stride : Prop)
+    (lower : forall (r : R), (lo -> S r) -> S (lt page (lit 0x2f9000) (ret (lit 0x0)) r))
+    (upper : forall (r : R), (hi -> S r) -> S (lt page (lit 0x317000) r (ret (lit 0x0))))
+    (aligned : forall (r : R), (stride -> S r) ->
+      S (eq (band page (lit 0x1fff)) (lit 0x1000) r (ret (lit 0x0))))
+    (start : lo -> hi -> stride -> S (again op page (lit 0x10000000))),
+  S (Plan_smDoor V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 again op page)
+
+theorem smDoorBank : SmDoorBank :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (op page : V)
+    (S : R -> Prop) (lo hi stride : Prop)
+    (lower : forall (r : R), (lo -> S r) -> S (lt page (lit 0x2f9000) (ret (lit 0x0)) r))
+    (upper : forall (r : R), (hi -> S r) -> S (lt page (lit 0x317000) r (ret (lit 0x0))))
+    (aligned : forall (r : R), (stride -> S r) ->
+      S (eq (band page (lit 0x1fff)) (lit 0x1000) r (ret (lit 0x0))))
+    (start : lo -> hi -> stride -> S (again op page (lit 0x10000000))) =>
+  let stop := ret (lit 0x0);
+  let poll := again op page (lit 0x10000000);
+  let check := eq (band page (lit 0x1fff)) (lit 0x1000) poll stop;
+  lower (lt page (lit 0x317000) check stop) (fun (l : lo) =>
+    upper check (fun (h : hi) => aligned poll (start l h)))
+
+# At each polling cut only the two stated ownership transfers can succeed.
+# An in-flight join must spend one credit before observing the slot again.
+
+def SmDoorTransfer : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (op page left : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (read : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 page (lit 0x0) k))
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (fail : S (ret (lit 0x0)))
+    (issue : forall (x : V), E op (lit 0x1) -> E x (lit 0x2) ->
+      S (write64 page (lit 0x0) op (ret (lit 0x1))))
+    (release : forall (x : V), E op (lit 0x2) -> E x (lit 0x3) ->
+      S (write64 page (lit 0x0) op (ret (lit 0x1))))
+    (poll : forall (x : V), E op (lit 0x2) -> E x (lit 0x1) ->
+      N (wrap left (lit 0x1)) (lit 0x0) -> S (again op page (wrap left (lit 0x1)))),
+  S (Plan_smDoor_wait V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 again op page left)
+
+theorem smDoorTransfer : SmDoorTransfer :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (op page left : V)
+    (S : R -> Prop) (E N : V -> V -> Prop)
+    (read : forall (k : V -> R), (forall (x : V), S (k x)) -> S (read64 page (lit 0x0) k))
+    (branch : forall (x y : V) (t f : R), (E x y -> S t) -> (N x y -> S f) -> S (eq x y t f))
+    (fail : S (ret (lit 0x0)))
+    (issue : forall (x : V), E op (lit 0x1) -> E x (lit 0x2) ->
+      S (write64 page (lit 0x0) op (ret (lit 0x1))))
+    (release : forall (x : V), E op (lit 0x2) -> E x (lit 0x3) ->
+      S (write64 page (lit 0x0) op (ret (lit 0x1))))
+    (poll : forall (x : V), E op (lit 0x2) -> E x (lit 0x1) ->
+      N (wrap left (lit 0x1)) (lit 0x0) -> S (again op page (wrap left (lit 0x1)))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let done := lit 0x3;
+  let stop := ret z;
+  let send := write64 page z op (ret one);
+  let n := wrap left one;
+  let more := again op page n;
+  let spend := eq n z stop more;
+  let waiting := fun (x : V) => eq x one spend stop;
+  let take := fun (x : V) => eq x done send (waiting x);
+  let launch := fun (x : V) => eq x two send stop;
+  read (fun (x : V) => eq op one (launch x) (eq op two (take x) stop))
+    (fun (x : V) => branch op one (launch x) (eq op two (take x) stop)
+      (fun (a : E op one) => branch x two send stop (issue x a) (fun (u : N x two) => fail))
+      (fun (u : N op one) => branch op two (take x) stop
+        (fun (b : E op two) => branch x done send (waiting x) (release x b)
+          (fun (v : N x done) => branch x one spend stop
+            (fun (c : E x one) => branch n z stop more (fun (t : E n z) => fail) (poll x b c))
+            (fun (t : N x one) => fail))) (fun (t : N op two) => fail)))

@@ -1,0 +1,51 @@
+import EfiTwinPlan
+system implements EfiProfile
+
+# Only the sealed, diskless EFI binding. The boot command pointer is
+# KDirect + B + 1024, checked by bootCommand before trapMode. Admission
+# includes the joined, successful launch before entry. Never use this
+# interface on the paired, monitor or external-media paths.
+proc smCount
+local p n
+p = 0x1cc000
+p = load64 p 128
+if p == 0 goto bad
+n = load64 p 0x40c10
+if n > 16 goto bad
+return n
+bad:
+return 0
+end
+
+# The native door is a single-producer, single-consumer handshake on
+# private WB RAM. State 2 is ready, 1 requested, 3 done.
+# twinStart owns one inactive lane until twinJoin.
+# Publish the request last, never overwrite it on a join. Only the AP
+# can replace 1 by 3, after restoring the high-only park root. A stale
+# completion cannot survive a successful join. Zero means fatal refusal.
+proc smDoor op page
+local x left
+if page < 0x2f9000 goto bad
+if page >= 0x317000 goto bad
+x = page & 8191
+if x != 4096 goto bad
+left = 0x10000000
+# cut wait op page left
+wait:
+x = load64 page
+if op == 1 goto check
+if op == 2 goto join
+bad:
+return 0
+join:
+if x == 3 goto send
+if x != 1 goto bad
+left = left -% 1
+if left != 0 goto wait
+goto bad
+check:
+if x != 2 goto bad
+send:
+store64 page op
+return 1
+end

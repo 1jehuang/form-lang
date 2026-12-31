@@ -1,0 +1,682 @@
+import Logic
+import Words
+
+# The ordinary descriptor is shared by 4 KiB leaves and all parent links.
+# PS descriptors instead retain just bits 31:21 (PAT and reserved bits zero).
+def smRx : W64 := 0x1
+def smRw : W64 := 0x8000000000000003
+def smRo : W64 := 0x8000000000000001
+def smLink : W64 := 0x3
+
+def smEntry (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V) (addr flags : V) : V :=
+  bor flags (band (lit 0xfffff000) addr)
+
+def smHugeEntry (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V) (addr flags : V) : V :=
+  bor flags (bor (lit 0x80) (band (lit 0xffe00000) addr))
+
+def smParity (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (x : V) : V := band (lit 0x1) x
+def smOuter (V : Type1) (lit : W64 -> V) (band bor : V -> V -> V) (x : V) : V :=
+  bor (lit 0x4) (smParity V lit band x)
+def smDir (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (x : V) : V := band (lit 0x3) x
+def smOffset (V : Type1) (lit : W64 -> V) (band : V -> V -> V) (x : V) : V := band (lit 0xff8) x
+
+def Plan_smClear (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> R) (ptr : V) : R :=
+  wipe ptr (plus ptr (lit 0x70000))
+
+def Plan_smClear_wipe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> R) (ptr endptr : V) : R :=
+  let z := lit 0x0;
+  let next := plus ptr (lit 0x8);
+  write64 ptr z z (lt next endptr (wipe next endptr) (ret z))
+
+def Plan_smSpan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop mode : V) : R :=
+  next base page stop mode
+
+def Plan_smSpan_next (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop mode : V) : R :=
+  let z := lit 0x0;
+  let i := smDir V lit band (shr page (lit 0x1e));
+  let pdpt := plus base (lit 0x51000);
+  let pd := plus (plus base (lit 0x52000)) (shl i (lit 0xc));
+  let dst := plus pd (smOffset V lit band (shr page (lit 0x12)));
+  let small := edge base page stop mode dst;
+  let end := plus page (lit 0x200000);
+  let huge := write64 dst z (smHugeEntry V lit band bor page mode) (next base end stop mode);
+  let size := lt stop end small huge;
+  let align := eq (band (lit 0x1fffff) page) z size small;
+  lt page stop (write64 (plus pdpt (shl i (lit 0x3))) z (smEntry V lit band bor pd (lit smLink))
+    (eq mode (lit smRx) small align)) (ret z)
+
+def Plan_smSpan_edge (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop mode dst : V) : R :=
+  let b := shr page (lit 0x15);
+  let a := shr base (lit 0x15);
+  let last := plus a (lit 0x200);
+  let save := put base page stop mode dst;
+  let outer := save (smOuter V lit band bor b);
+  let split := eq last b (save (lit 0x3)) (save (lit 0x2));
+  let far := lt last b outer split;
+  let near := lt (plus a (lit 0x1)) b far (save (smParity V lit band b));
+  eq b (lit 0x0) (save (lit 0x6)) (lt b a outer near)
+
+def Plan_smSpan_put (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop mode dst slot : V) : R :=
+  let z := lit 0x0;
+  let entry := smEntry V lit band bor;
+  let link := lit smLink;
+  let pt := plus (plus base (lit 0x56000)) (shl slot (lit 0xc));
+  let off := smOffset V lit band (shr page (lit 0x9));
+  write64 dst z (entry pt link)
+    (write64 (plus pt off) z (entry page mode) (next base (plus page (lit 0x1000)) stop mode))
+
+def smPopulate (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (plus band bor : V -> V -> V) (write64 : V -> V -> V -> R -> R)
+    (clear : V -> (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (base vector text limit first : V) : R :=
+  let at := plus base;
+  let root := at (lit 0x50000);
+  let top := at (lit 0x40000000);
+  let map := fun (lo hi mode : V) (tail : R) => span base lo hi mode (fun (ignored : V) => tail);
+  let heap := map first top (lit smRw) (ret root);
+  let archive := map (at (lit 0x111000)) first (lit smRo) heap;
+  let stacks := map (at (lit 0xc0000)) (at (lit 0x100000)) (lit smRw) archive;
+  let data := map (at (lit 0x40000)) root (lit smRw) stacks;
+  let code := map text limit (lit smRx) data;
+  let start := map vector (plus vector (lit 0x1000)) (lit smRx) code;
+  clear root (fun (ignored : V) => write64 root (lit 0x0)
+    (smEntry V lit band bor (at (lit 0x51000)) (lit smLink)) start)
+
+def smAdmit (V R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat band bor : V -> V -> V) (base vector text limit first : V) (ok bad : R) : R :=
+  let z := lit 0x0;
+  let gap := lt base limit (lt text (plus base (lit 0x40000000)) bad ok) ok;
+  let delta := sat first base;
+  let heap := lt delta (lit 0x200000) bad (lt (lit 0x20200000) delta bad
+    (eq (band delta (lit 0xfffff)) z gap bad));
+  let all := bor (bor (bor base vector) text) limit;
+  let aligned := eq (band all (lit 0xfff)) z heap bad;
+  let size := lt (lit 0x40000) (sat limit text) bad aligned;
+  let code := lt text (lit 0x400000) bad (lt text limit (lt limit (lit 0x100000000) size bad) bad);
+  let sipi := lt vector (lit 0x10000) bad (lt vector (lit 0xa0000) code bad);
+  lt base (lit 0x400000) bad (lt (lit 0x80000000) base bad sipi)
+
+def Plan_smTables (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (base vector text limit first : V) : R :=
+  smAdmit V R lit eq lt plus sat band bor base vector text limit first
+    (smPopulate V R lit ret plus band bor write64 clear span base vector text limit first) (ret (lit 0x0))
+
+# Word-level statements, not samples. Split all 64 observable bits of each
+# actual descriptor. Bits 31:12 are the input frame. Every other bit is
+# fixed, including P/RW/US/PS/XD and the reserved high address bits.
+def smWord (addr flags : W64) : W64 := smEntry W64 (fun (v : W64) => v) wAnd wOr addr flags
+
+def SmFields (mode required : W64) : Prop := forall (addr : W64),
+  And (WSame (wAnd 0xffffffff00000fff (smWord addr mode)) required)
+      (WSame (wAnd 0xfffff000 (smWord addr mode)) (wAnd 0xfffff000 addr))
+
+theorem smCodeBits : SmFields smRx 0x1 := fun (addr : W64) =>
+  let frame := wAnd 0xfffff000 addr;
+  And_intro (WSame 0x1 0x1) (WSame frame frame) (wSelf 0x1) (wSelf frame)
+
+theorem smDataBits : SmFields smRw 0x8000000000000003 := fun (addr : W64) =>
+  let frame := wAnd 0xfffff000 addr;
+  let mask := 0x8000000000000003;
+  And_intro (WSame mask mask) (WSame frame frame) (wSelf mask) (wSelf frame)
+
+theorem smArchiveBits : SmFields smRo 0x8000000000000001 := fun (addr : W64) =>
+  let frame := wAnd 0xfffff000 addr;
+  let mask := 0x8000000000000001;
+  And_intro (WSame mask mask) (WSame frame frame) (wSelf mask) (wSelf frame)
+
+theorem smLinkBits : SmFields smLink 0x3 := fun (addr : W64) =>
+  let frame := wAnd 0xfffff000 addr;
+  And_intro (WSame 0x3 0x3) (WSame frame frame) (wSelf 0x3) (wSelf frame)
+
+# Huge descriptors carry PS, but never PAT, global, user or a reserved
+# low address bit. The constructors in these predicates occur in the real
+# cuts. No examples or precomputed descriptor samples are used.
+def smHugeWord (addr flags : W64) : W64 := smHugeEntry W64 (fun (v : W64) => v) wAnd wOr addr flags
+
+def SmHugeFields (mode required : W64) : Prop := forall (addr : W64),
+  And (WSame (wAnd 0xffffffff001fffff (smHugeWord addr mode)) required)
+      (WSame (wAnd 0xffe00000 (smHugeWord addr mode)) (wAnd 0xffe00000 addr))
+
+theorem smHugeArchiveBits : SmHugeFields smRo 0x8000000000000081 := fun (addr : W64) =>
+  let frame := wAnd 0xffe00000 addr;
+  let mask := 0x8000000000000081;
+  And_intro (WSame mask mask) (WSame frame frame) (wSelf mask) (wSelf frame)
+
+theorem smHugeHeapBits : SmHugeFields smRw 0x8000000000000083 := fun (addr : W64) =>
+  let frame := wAnd 0xffe00000 addr;
+  let mask := 0x8000000000000083;
+  And_intro (WSame mask mask) (WSame frame frame) (wSelf mask) (wSelf frame)
+
+# For an arbitrary byte in a selected low-4-GiB leaf, combine the output
+# frame of the constructor at its aligned start with the intra-leaf offset.
+# The result is that byte's own address, not just the address at offset 0.
+def SmPageResolution : Prop := forall (va : W64),
+  let id := fun (mode : W64) => WSame
+    (wOr (wAnd 0xfffff000 (smWord (wAnd 0xfffff000 va) mode)) (wAnd 0xfff va)) (wAnd 0xffffffff va);
+  And (id smRx) (And (id smRo) (id smRw))
+
+theorem smPageResolution : SmPageResolution := fun (va : W64) =>
+  let addr := wAnd 0xffffffff va;
+  let id := WSame addr addr;
+  let same := wSelf addr;
+  And_intro id (And id id) same (And_intro id id same same)
+
+def SmHugeResolution : Prop := forall (va : W64),
+  let id := fun (mode : W64) => WSame
+    (wOr (wAnd 0xffe00000 (smHugeWord (wAnd 0xffe00000 va) mode)) (wAnd 0x1fffff va)) (wAnd 0xffffffff va);
+  And (id smRo) (id smRw)
+
+theorem smHugeResolution : SmHugeResolution := fun (va : W64) =>
+  let addr := wAnd 0xffffffff va;
+  let id := WSame addr addr;
+  And_intro id id (wSelf addr) (wSelf addr)
+
+# One parity bit, four PD choices, and aligned slots within 4096 bytes.
+def SmParityBound : Prop := forall (x : W64),
+  WSame (wAnd 0xfffffffffffffffe (smParity W64 (fun (v : W64) => v) wAnd x)) 0x0
+def SmDirectoryBound : Prop := forall (x : W64),
+  WSame (wAnd 0xfffffffffffffffc (smDir W64 (fun (v : W64) => v) wAnd x)) 0x0
+def SmOffsetBound : Prop := forall (x : W64),
+  WSame (wAnd 0xfffffffffffff007 (smOffset W64 (fun (v : W64) => v) wAnd x)) 0x0
+
+theorem smParityBound : SmParityBound := fun (x : W64) => wSelf 0x0
+theorem smDirectoryBound : SmDirectoryBound := fun (x : W64) => wSelf 0x0
+theorem smOffsetBound : SmOffsetBound := fun (x : W64) => wSelf 0x0
+
+# Number the events so that a model can require all six grants, not just
+# forbid extra ones. Compose both actual procedure entries: the first cut
+# is a wipe of the entire pool, then root[0], then exactly the six loops.
+# Each grant carries a proof of the mask of its own descriptor constructor.
+def SmSchedule : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> (V -> R) -> R) (loop : V -> V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> V -> R) (put : V -> V -> V -> V -> V -> V -> R)
+    (base vector text limit first : V)
+    (P : W64 -> R -> Prop)
+    (zero : forall (r : R), P 0x1 r -> P 0x0 (wipe (plus base (lit 0x50000))
+      (plus (plus base (lit 0x50000)) (lit 0x70000)) (fun (x : V) => r)))
+    (link : forall (f : W64) (r : R), SmFields f 0x3 -> P 0x2 r ->
+      P 0x1 (write64 (plus base (lit 0x50000)) (lit 0x0)
+        (smEntry V lit band bor (plus base (lit 0x51000)) (lit f)) r))
+    (sipi : forall (f : W64) (r : R), SmFields f 0x1 -> P 0x3 r ->
+      P 0x2 (loop base vector (plus vector (lit 0x1000)) (lit f) (fun (x : V) => r)))
+    (code : forall (f : W64) (r : R), SmFields f 0x1 -> P 0x4 r ->
+      P 0x3 (loop base text limit (lit f) (fun (x : V) => r)))
+    (data : forall (f : W64) (r : R), SmFields f 0x8000000000000003 -> P 0x5 r ->
+      P 0x4 (loop base (plus base (lit 0x40000)) (plus base (lit 0x50000)) (lit f) (fun (x : V) => r)))
+    (stacks : forall (f : W64) (r : R), SmFields f 0x8000000000000003 -> P 0x6 r ->
+      P 0x5 (loop base (plus base (lit 0xc0000)) (plus base (lit 0x100000)) (lit f) (fun (x : V) => r)))
+    (archive : forall (f : W64) (r : R), SmFields f 0x8000000000000001 ->
+      SmHugeFields f 0x8000000000000081 -> P 0x7 r ->
+      P 0x6 (loop base (plus base (lit 0x111000)) first (lit f) (fun (x : V) => r)))
+    (heap : forall (f : W64) (r : R), SmFields f 0x8000000000000003 ->
+      SmHugeFields f 0x8000000000000083 -> P 0x8 r ->
+      P 0x7 (loop base first (plus base (lit 0x40000000)) (lit f) (fun (x : V) => r)))
+    (done : P 0x8 (ret (plus base (lit 0x50000)))),
+  P 0x0 (smPopulate V R lit ret plus band bor write64
+    (fun (p : V) (k : V -> R) => Plan_smClear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (a b : V) => wipe a b k) p)
+    (fun (b p s m : V) (k : V -> R) => Plan_smSpan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      (fun (a u v f : V) => loop a u v f k) edge put b p s m) base vector text limit first)
+
+theorem smSchedule : SmSchedule :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> (V -> R) -> R) (loop : V -> V -> V -> V -> (V -> R) -> R)
+    (edge : V -> V -> V -> V -> V -> R) (put : V -> V -> V -> V -> V -> V -> R)
+    (base vector text limit first : V)
+    (P : W64 -> R -> Prop)
+    (zero : forall (r : R), P 0x1 r -> P 0x0 (wipe (plus base (lit 0x50000))
+      (plus (plus base (lit 0x50000)) (lit 0x70000)) (fun (x : V) => r)))
+    (link : forall (f : W64) (r : R), SmFields f 0x3 -> P 0x2 r ->
+      P 0x1 (write64 (plus base (lit 0x50000)) (lit 0x0)
+        (smEntry V lit band bor (plus base (lit 0x51000)) (lit f)) r))
+    (sipi : forall (f : W64) (r : R), SmFields f 0x1 -> P 0x3 r ->
+      P 0x2 (loop base vector (plus vector (lit 0x1000)) (lit f) (fun (x : V) => r)))
+    (code : forall (f : W64) (r : R), SmFields f 0x1 -> P 0x4 r ->
+      P 0x3 (loop base text limit (lit f) (fun (x : V) => r)))
+    (data : forall (f : W64) (r : R), SmFields f 0x8000000000000003 -> P 0x5 r ->
+      P 0x4 (loop base (plus base (lit 0x40000)) (plus base (lit 0x50000)) (lit f) (fun (x : V) => r)))
+    (stacks : forall (f : W64) (r : R), SmFields f 0x8000000000000003 -> P 0x6 r ->
+      P 0x5 (loop base (plus base (lit 0xc0000)) (plus base (lit 0x100000)) (lit f) (fun (x : V) => r)))
+    (archive : forall (f : W64) (r : R), SmFields f 0x8000000000000001 ->
+      SmHugeFields f 0x8000000000000081 -> P 0x7 r ->
+      P 0x6 (loop base (plus base (lit 0x111000)) first (lit f) (fun (x : V) => r)))
+    (heap : forall (f : W64) (r : R), SmFields f 0x8000000000000003 ->
+      SmHugeFields f 0x8000000000000083 -> P 0x8 r ->
+      P 0x7 (loop base first (plus base (lit 0x40000000)) (lit f) (fun (x : V) => r)))
+    (done : P 0x8 (ret (plus base (lit 0x50000)))) =>
+  let at := plus base;
+  let root := at (lit 0x50000);
+  let map := fun (lo hi : V) (f : W64) (r : R) => loop base lo hi (lit f) (fun (x : V) => r);
+  let a := ret root;
+  let b := map first (at (lit 0x40000000)) smRw a;
+  let c := map (at (lit 0x111000)) first smRo b;
+  let d := map (at (lit 0xc0000)) (at (lit 0x100000)) smRw c;
+  let e := map (at (lit 0x40000)) root smRw d;
+  let f := map text limit smRx e;
+  let g := map vector (plus vector (lit 0x1000)) smRx f;
+  let h := write64 root (lit 0x0) (smEntry V lit band bor (at (lit 0x51000)) (lit smLink)) g;
+  zero h (link smLink g smLinkBits (sipi smRx f smCodeBits (code smRx e smCodeBits
+    (data smRw d smDataBits (stacks smRw c smDataBits (archive smRo b smArchiveBits smHugeArchiveBits
+      (heap smRw a smDataBits smHugeHeapBits done)))))))
+
+# An interpretation of comparisons supplies facts on each selected edge.
+# The only continuation allowing a store must receive every bound, both
+# alignment tests and a witness of one of the two disjoint orders.
+def SmConditions (V : Type1) (lit : W64 -> V) (plus sat band bor : V -> V -> V)
+    (E L : V -> V -> Prop) (base vector text limit first : V) (goal : Prop) : Prop :=
+  Not (L base (lit 0x400000)) -> Not (L (lit 0x80000000) base) ->
+  Not (L vector (lit 0x10000)) -> L vector (lit 0xa0000) ->
+  Not (L text (lit 0x400000)) -> L text limit -> L limit (lit 0x100000000) ->
+  Not (L (lit 0x40000) (sat limit text)) ->
+  E (band (bor (bor (bor base vector) text) limit) (lit 0xfff)) (lit 0x0) ->
+  Not (L (sat first base) (lit 0x200000)) -> Not (L (lit 0x20200000) (sat first base)) ->
+  E (band (sat first base) (lit 0xfffff)) (lit 0x0) ->
+  Or (Not (L base limit)) (Not (L text (plus base (lit 0x40000000)))) -> goal
+
+# No input path may reach smPopulate earlier, regardless of how its
+# callees are interpreted. Refusal is exactly ret 0, with no memory effect.
+def SmTableAdmission : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (base vector text limit first : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> P a) -> (Not (L x y) -> P b) -> P (lt x y a b))
+    (refuse : P (ret (lit 0x0)))
+    (admit : SmConditions V lit plus sat band bor E L base vector text limit first
+      (P (smPopulate V R lit ret plus band bor write64 clear span base vector text limit first))),
+  P (Plan_smTables V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 clear span base vector text limit first)
+
+theorem smTableAdmission : SmTableAdmission :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (clear : V -> (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (base vector text limit first : V) (P : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> P a) -> P b -> P (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> P a) -> (Not (L x y) -> P b) -> P (lt x y a b))
+    (refuse : P (ret (lit 0x0)))
+    (admit : SmConditions V lit plus sat band bor E L base vector text limit first
+      (P (smPopulate V R lit ret plus band bor write64 clear span base vector text limit first))) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let ok := smPopulate V R lit ret plus band bor write64 clear span base vector text limit first;
+  let below := fun (x y : V) (r : R) (k : L x y -> P r) =>
+    less x y r bad k (fun (h : Not (L x y)) => refuse);
+  let atLeast := fun (x y : V) (r : R) (k : Not (L x y) -> P r) =>
+    less x y bad r (fun (h : L x y) => refuse) k;
+  let top := plus base (lit 0x40000000);
+  let order := lt text top bad ok;
+  let gap := lt base limit order ok;
+  let delta := sat first base;
+  let mb := band delta (lit 0xfffff);
+  let low := band (bor (bor (bor base vector) text) limit) (lit 0xfff);
+  let heap := eq mb z gap bad;
+  let upper := lt (lit 0x20200000) delta bad heap;
+  let lower := lt delta (lit 0x200000) bad upper;
+  let aligned := eq low z lower bad;
+  let size := lt (lit 0x40000) (sat limit text) bad aligned;
+  let high := lt limit (lit 0x100000000) size bad;
+  let range := lt text limit high bad;
+  let code := lt text (lit 0x400000) bad range;
+  let lowPage := lt vector (lit 0xa0000) code bad;
+  let sipi := lt vector (lit 0x10000) bad lowPage;
+  let owned := lt (lit 0x80000000) base bad sipi;
+  atLeast base (lit 0x400000) owned (fun (a : Not (L base (lit 0x400000))) =>
+    atLeast (lit 0x80000000) base sipi (fun (b : Not (L (lit 0x80000000) base)) =>
+    atLeast vector (lit 0x10000) lowPage (fun (c : Not (L vector (lit 0x10000))) =>
+    below vector (lit 0xa0000) code (fun (d : L vector (lit 0xa0000)) =>
+    atLeast text (lit 0x400000) range (fun (e : Not (L text (lit 0x400000))) =>
+    below text limit high (fun (f : L text limit) =>
+    below limit (lit 0x100000000) size (fun (g : L limit (lit 0x100000000)) =>
+    atLeast (lit 0x40000) (sat limit text) aligned (fun (h : Not (L (lit 0x40000) (sat limit text))) =>
+    same low z lower bad (fun (i : E low z) =>
+    atLeast delta (lit 0x200000) upper (fun (j : Not (L delta (lit 0x200000))) =>
+    atLeast (lit 0x20200000) delta heap (fun (k : Not (L (lit 0x20200000) delta)) =>
+    same mb z gap bad (fun (m : E mb z) =>
+      let pass := admit a b c d e f g h i j k m;
+      let left := Not (L base limit);
+      let right := Not (L text top);
+      less base limit order ok
+        (fun (x : L base limit) => atLeast text top ok (fun (y : right) => pass (Or_inr left right y)))
+        (fun (y : left) => pass (Or_inl left right y))) refuse))) refuse))))))))
+
+# Exact control witnesses for each role. A is the first intersecting arena
+# block. Every edge is keyed by its absolute block, even for adjoining text.
+def SmChoices (V : Type1) (lit : W64 -> V) (plus band bor shr : V -> V -> V)
+    (base page : V) (E L : V -> V -> Prop) (slotOK : V -> Prop) : Prop :=
+  let b := shr page (lit 0x15);
+  let a := shr base (lit 0x15);
+  let firstTwo := plus a (lit 0x1);
+  let last := plus a (lit 0x200);
+  let outer := bor (lit 0x4) (band (lit 0x1) b);
+  let zero := E b (lit 0x0);
+  forall (Q : Prop),
+    ((zero -> slotOK (lit 0x6)) ->
+     (Not zero -> L b a -> slotOK outer) ->
+     (Not zero -> Not (L b a) -> Not (L firstTwo b) -> slotOK (band (lit 0x1) b)) ->
+     (Not zero -> Not (L b a) -> L firstTwo b -> L last b -> slotOK outer) ->
+     (Not zero -> Not (L b a) -> L firstTwo b -> Not (L last b) -> E last b -> slotOK (lit 0x3)) ->
+     (Not zero -> Not (L b a) -> L firstTwo b -> Not (L last b) -> Not (E last b) -> slotOK (lit 0x2)) -> Q) -> Q
+
+# One instantiation of the invariant carried by smEdge and smProgress:
+# every slot is in 0..6. No arithmetic or comparison assumptions needed.
+def SmSlotFits (slot : W64) : Prop :=
+  let pair := wAnd 0xfffffffffffffffe slot;
+  Or (WSame pair 0x0) (Or (WSame pair 0x2) (Or (WSame pair 0x4) (WSame slot 0x6)))
+
+def SmChoiceBound : Prop := forall (plus shr : W64 -> W64 -> W64) (base page : W64)
+    (E L : W64 -> W64 -> Prop),
+  SmChoices W64 (fun (v : W64) => v) plus wAnd wOr shr base page E L SmSlotFits
+
+theorem smChoiceBound : SmChoiceBound :=
+  fun (plus shr : W64 -> W64 -> W64) (base page : W64) (E L : W64 -> W64 -> Prop) =>
+  let b := shr page 0x15;
+  let a := shr base 0x15;
+  let firstTwo := plus a 0x1;
+  let last := plus a 0x200;
+  let outer := wOr 0x4 (wAnd 0x1 b);
+  let zero := E b 0x0;
+  let fits := fun (x : W64) => WSame (wAnd 0xfffffffffffffffe x);
+  let upper := fun (x : W64) => Or (fits x 0x4) (WSame x 0x6);
+  let rest := fun (x : W64) => Or (fits x 0x2) (upper x);
+  let near := Or_inl (fits (wAnd 0x1 b) 0x0) (rest (wAnd 0x1 b)) (wSelf 0x0);
+  let middle := fun (x : W64) (h : fits x 0x2) =>
+    Or_inr (fits x 0x0) (rest x) (Or_inl (fits x 0x2) (upper x) h);
+  let high := fun (x : W64) (h : upper x) =>
+    Or_inr (fits x 0x0) (rest x) (Or_inr (fits x 0x2) (upper x) h);
+  let text := high outer (Or_inl (fits outer 0x4) (WSame outer 0x6) (wSelf 0x4));
+  let vector := high 0x6 (Or_inr (fits 0x6 0x4) (WSame 0x6 0x6) (wSelf 0x6));
+  fun (Q : Prop) (use :
+    (zero -> SmSlotFits 0x6) ->
+    (Not zero -> L b a -> SmSlotFits outer) ->
+    (Not zero -> Not (L b a) -> Not (L firstTwo b) -> SmSlotFits (wAnd 0x1 b)) ->
+    (Not zero -> Not (L b a) -> L firstTwo b -> L last b -> SmSlotFits outer) ->
+    (Not zero -> Not (L b a) -> L firstTwo b -> Not (L last b) -> E last b -> SmSlotFits 0x3) ->
+    (Not zero -> Not (L b a) -> L firstTwo b -> Not (L last b) -> Not (E last b) -> SmSlotFits 0x2) -> Q) =>
+  use (fun (h : zero) => vector)
+    (fun (h : Not zero) (l : L b a) => text)
+    (fun (h : Not zero) (l : Not (L b a)) (n : Not (L firstTwo b)) => near)
+    (fun (h : Not zero) (l : Not (L b a)) (n : L firstTwo b) (t : L last b) => text)
+    (fun (h : Not zero) (l : Not (L b a)) (n : L firstTwo b) (t : Not (L last b)) (e : E last b) =>
+      middle 0x3 (wSelf 0x2))
+    (fun (h : Not zero) (l : Not (L b a)) (n : L firstTwo b) (t : Not (L last b)) (e : Not (E last b)) =>
+      middle 0x2 (wSelf 0x2))
+
+def SmTest (V R : Type1) (test : V -> V -> R -> R -> R) (T : V -> V -> Prop) (P : R -> Prop) : Prop :=
+  forall (x y : V) (a b : R), (T x y -> P a) -> (Not (T x y) -> P b) -> P (test x y a b)
+
+def SmAdvance (V R : Type1) (lit : W64 -> V) (plus band bor shl shr : V -> V -> V)
+    (write64 : V -> V -> V -> R -> R) (next : V -> V -> V -> V -> R)
+    (base page stop dst : V) (mode rights : W64) (P : R -> Prop) (slotOK : V -> Prop) : Prop :=
+  let z := lit 0x0;
+  let entry := smEntry V lit band bor;
+  let again := next base (plus page (lit 0x1000)) stop (lit mode);
+  forall (slot : V), slotOK slot -> SmFields smLink 0x3 -> SmFields mode rights ->
+    let pt := plus (plus base (lit 0x56000)) (shl slot (lit 0xc));
+    P (write64 dst z (entry pt (lit smLink))
+      (write64 (plus pt (band (lit 0xff8) (shr page (lit 0x9)))) z (entry page (lit mode)) again))
+
+# Compose the edge and put cuts. The PT pointer and PTE are not arbitrary
+# postconditions: both stores and the 4 KiB continuation occur literally.
+def SmEdge : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop dst : V) (mode rights : W64) (grant : SmFields mode rights)
+    (P : R -> Prop) (E L : V -> V -> Prop) (slotOK : V -> Prop)
+    (same : SmTest V R eq E P) (less : SmTest V R lt L P)
+    (choices : SmChoices V lit plus band bor shr base page E L slotOK)
+    (advance : SmAdvance V R lit plus band bor shl shr write64 next base page stop dst mode rights P slotOK),
+  P (Plan_smSpan_edge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge
+    (Plan_smSpan_put V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge put)
+    base page stop (lit mode) dst)
+
+theorem smEdge : SmEdge :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop dst : V) (mode rights : W64) (grant : SmFields mode rights)
+    (P : R -> Prop) (E L : V -> V -> Prop) (slotOK : V -> Prop)
+    (same : SmTest V R eq E P) (less : SmTest V R lt L P)
+    (choices : SmChoices V lit plus band bor shr base page E L slotOK)
+    (advance : SmAdvance V R lit plus band bor shl shr write64 next base page stop dst mode rights P slotOK) =>
+  let z := lit 0x0;
+  let b := shr page (lit 0x15);
+  let a := shr base (lit 0x15);
+  let firstTwo := plus a (lit 0x1);
+  let last := plus a (lit 0x200);
+  let parity := band (lit 0x1) b;
+  let outer := bor (lit 0x4) parity;
+  let zero := E b z;
+  let save := Plan_smSpan_put V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge put base page stop (lit mode) dst;
+  let split := eq last b (save (lit 0x3)) (save (lit 0x2));
+  let far := lt last b (save outer) split;
+  let near := lt firstTwo b far (save parity);
+  let high := lt b a (save outer) near;
+  let store := fun (slot : V) (h : slotOK slot) => advance slot h smLinkBits grant;
+  choices (P (eq b z (save (lit 0x6)) high))
+    (fun (low : zero -> slotOK (lit 0x6))
+      (before : Not zero -> L b a -> slotOK outer)
+      (front : Not zero -> Not (L b a) -> Not (L firstTwo b) -> slotOK parity)
+      (after : Not zero -> Not (L b a) -> L firstTwo b -> L last b -> slotOK outer)
+      (tail : Not zero -> Not (L b a) -> L firstTwo b -> Not (L last b) -> E last b -> slotOK (lit 0x3))
+      (inside : Not zero -> Not (L b a) -> L firstTwo b -> Not (L last b) -> Not (E last b) -> slotOK (lit 0x2)) =>
+    same b z (save (lit 0x6)) high (fun (h : zero) => store (lit 0x6) (low h))
+      (fun (h : Not zero) => less b a (save outer) near
+        (fun (l : L b a) => store outer (before h l))
+        (fun (l : Not (L b a)) => less firstTwo b far (save parity)
+          (fun (n : L firstTwo b) => less last b (save outer) split
+            (fun (t : L last b) => store outer (after h l n t))
+            (fun (t : Not (L last b)) => same last b (save (lit 0x3)) (save (lit 0x2))
+              (fun (e : E last b) => store (lit 0x3) (tail h l n t e))
+              (fun (e : Not (E last b)) => store (lit 0x2) (inside h l n t e))))
+          (fun (n : Not (L firstTwo b)) => store parity (front h l n)))))
+
+# The specification spells the PDPT and PDE locations independently of
+# the implementation's index helpers. Q describes the state after the
+# common parent write. Both subtrees below have this same parent.
+def smPd (V : Type1) (lit : W64 -> V) (plus band shl shr : V -> V -> V) (base page : V) : V :=
+  plus (plus base (lit 0x52000)) (shl (band (lit 0x3) (shr page (lit 0x1e))) (lit 0xc))
+
+def smPde (V : Type1) (lit : W64 -> V) (plus band shl shr : V -> V -> V) (base page : V) : V :=
+  plus (smPd V lit plus band shl shr base page) (band (lit 0xff8) (shr page (lit 0x12)))
+
+def SmNeedsPT (V : Type1) (lit : W64 -> V) (plus band : V -> V -> V)
+    (page stop mode : V) (E L : V -> V -> Prop) : Prop :=
+  Or (E mode (lit 0x1)) (Or (Not (E (band (lit 0x1fffff) page) (lit 0x0)))
+    (L stop (plus page (lit 0x200000))))
+
+# Compose all three real cuts. A small step must have a reason. A huge
+# step must be aligned, non-RX and fit the grant in full. They issue
+# mutually exclusive PDEs and preserve the same grant up to its endpoint.
+def SmProgress : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop : V) (mode rights wide : W64) (grant : SmFields mode rights)
+    (P Q : R -> Prop) (E L : V -> V -> Prop) (slotOK : V -> Prop)
+    (large : Not (E (lit mode) (lit 0x1)) -> SmHugeFields mode wide)
+    (test : SmTest V R lt L P) (same : SmTest V R eq E Q) (less : SmTest V R lt L Q)
+    (choices : SmChoices V lit plus band bor shr base page E L slotOK)
+    (parent : forall (r : R), L page stop -> SmFields smLink 0x3 -> Q r ->
+      P (write64 (plus (plus base (lit 0x51000)) (shl (band (lit 0x3) (shr page (lit 0x1e))) (lit 0x3)))
+        (lit 0x0) (smEntry V lit band bor (smPd V lit plus band shl shr base page) (lit smLink)) r))
+    (advance : L page stop -> SmNeedsPT V lit plus band page stop (lit mode) E L ->
+      SmAdvance V R lit plus band bor shl shr write64 next base page stop
+        (smPde V lit plus band shl shr base page) mode rights Q slotOK)
+    (promote : L page stop -> Not (E (lit mode) (lit 0x1)) -> E (band (lit 0x1fffff) page) (lit 0x0) ->
+      Not (L stop (plus page (lit 0x200000))) -> SmHugeFields mode wide ->
+      Q (write64 (smPde V lit plus band shl shr base page) (lit 0x0) (smHugeEntry V lit band bor page (lit mode))
+        (next base (plus page (lit 0x200000)) stop (lit mode))))
+    (done : Not (L page stop) -> P (ret (lit 0x0))),
+  P (Plan_smSpan_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 next
+    (Plan_smSpan_edge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge
+      (Plan_smSpan_put V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge put))
+    put base page stop (lit mode))
+
+theorem smProgress : SmProgress :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (next : V -> V -> V -> V -> R) (edge : V -> V -> V -> V -> V -> R)
+    (put : V -> V -> V -> V -> V -> V -> R)
+    (base page stop : V) (mode rights wide : W64) (grant : SmFields mode rights)
+    (P Q : R -> Prop) (E L : V -> V -> Prop) (slotOK : V -> Prop)
+    (large : Not (E (lit mode) (lit 0x1)) -> SmHugeFields mode wide)
+    (test : SmTest V R lt L P) (same : SmTest V R eq E Q) (less : SmTest V R lt L Q)
+    (choices : SmChoices V lit plus band bor shr base page E L slotOK)
+    (parent : forall (r : R), L page stop -> SmFields smLink 0x3 -> Q r ->
+      P (write64 (plus (plus base (lit 0x51000)) (shl (band (lit 0x3) (shr page (lit 0x1e))) (lit 0x3)))
+        (lit 0x0) (smEntry V lit band bor (smPd V lit plus band shl shr base page) (lit smLink)) r))
+    (advance : L page stop -> SmNeedsPT V lit plus band page stop (lit mode) E L ->
+      SmAdvance V R lit plus band bor shl shr write64 next base page stop
+        (smPde V lit plus band shl shr base page) mode rights Q slotOK)
+    (promote : L page stop -> Not (E (lit mode) (lit 0x1)) -> E (band (lit 0x1fffff) page) (lit 0x0) ->
+      Not (L stop (plus page (lit 0x200000))) -> SmHugeFields mode wide ->
+      Q (write64 (smPde V lit plus band shl shr base page) (lit 0x0) (smHugeEntry V lit band bor page (lit mode))
+        (next base (plus page (lit 0x200000)) stop (lit mode))))
+    (done : Not (L page stop) -> P (ret (lit 0x0))) =>
+  let z := lit 0x0;
+  let i := band (lit 0x3) (shr page (lit 0x1e));
+  let pdpt := plus base (lit 0x51000);
+  let pd := smPd V lit plus band shl shr base page;
+  let dst := smPde V lit plus band shl shr base page;
+  let save := Plan_smSpan_put V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge put;
+  let small := Plan_smSpan_edge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge save base page stop (lit mode) dst;
+  let end := plus page (lit 0x200000);
+  let huge := write64 dst z (smHugeEntry V lit band bor page (lit mode)) (next base end stop (lit mode));
+  let low := band (lit 0x1fffff) page;
+  let size := lt stop end small huge;
+  let align := eq low z size small;
+  let guard := eq (lit mode) (lit 0x1) small align;
+  let putPD := write64 (plus pdpt (shl i (lit 0x3))) z (smEntry V lit band bor pd (lit smLink)) guard;
+  let rx := E (lit mode) (lit 0x1);
+  let unaligned := Not (E low z);
+  let short := L stop end;
+  test page stop putPD (ret z) (fun (live : L page stop) =>
+    let usePT := fun (reason : SmNeedsPT V lit plus band page stop (lit mode) E L) =>
+      smEdge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 next edge put
+        base page stop dst mode rights grant Q E L slotOK same less choices (advance live reason);
+    let partial := fun (h : Or unaligned short) => usePT (Or_inr rx (Or unaligned short) h);
+    parent guard live smLinkBits (same (lit mode) (lit 0x1) small align
+      (fun (h : rx) => usePT (Or_inl rx (Or unaligned short) h))
+      (fun (h : Not rx) => same low z size small
+        (fun (a : E low z) => less stop end small huge
+          (fun (s : short) => partial (Or_inr unaligned short s))
+          (fun (s : Not short) => promote live h a s (large h)))
+        (fun (a : unaligned) => partial (Or_inl unaligned short a))))) done
+
+# The first cut in smSchedule starts on a positive whole number of
+# qwords. Each cut writes the current qword before testing its successor.
+def SmWipe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> R) (ptr stop : V) (P : R -> Prop) (L : V -> V -> Prop)
+    (less : forall (x y : V) (a b : R), (L x y -> P a) -> (Not (L x y) -> P b) -> P (lt x y a b))
+    (store : forall (r : R), P r -> P (write64 ptr (lit 0x0) (lit 0x0) r))
+    (more : L (plus ptr (lit 0x8)) stop -> P (wipe (plus ptr (lit 0x8)) stop))
+    (done : Not (L (plus ptr (lit 0x8)) stop) -> P (ret (lit 0x0))),
+  P (Plan_smClear_wipe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 wipe ptr stop)
+
+theorem smWipe : SmWipe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> V -> R) (ptr stop : V) (P : R -> Prop) (L : V -> V -> Prop)
+    (less : forall (x y : V) (a b : R), (L x y -> P a) -> (Not (L x y) -> P b) -> P (lt x y a b))
+    (store : forall (r : R), P r -> P (write64 ptr (lit 0x0) (lit 0x0) r))
+    (more : L (plus ptr (lit 0x8)) stop -> P (wipe (plus ptr (lit 0x8)) stop))
+    (done : Not (L (plus ptr (lit 0x8)) stop) -> P (ret (lit 0x0))) =>
+  let next := plus ptr (lit 0x8);
+  let again := wipe next stop;
+  let end := ret (lit 0x0);
+  store (lt next stop again end) (less next stop again end more done)

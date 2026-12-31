@@ -65,17 +65,22 @@ class Aperture(unittest.TestCase):
                 patch.object(scanout.rgb_card, 'check', return_value={'pixels': 1}):
             errors.return_value.__enter__.return_value.read.return_value = b''
             spawn.return_value.__enter__.return_value.wait.return_value = 0
-            monitor.return_value.command.side_effect = [pci(HIGH), {}, {}]
-            for bad in ([], ['-m'], ['-m', '1G'], ['-m', '512', '-m', '512M']):
+            for bad in ([], ['-m'], ['-m', '1G'], ['-m', '512'], ['-m', '512M'],
+                        ['-m', '512', '-m', '512M'], ['-m', '1536', '-m', '1536M']):
                 with self.assertRaisesRegex(ValueError, 'invalid baseline VM memory'):
                     scanout.run(directory, bad, 1, linux=True, keys=keys, expected_bar=HIGH)
             spawn.assert_not_called()
-            baseline = ['-m', '512']
-            result = scanout.run(directory, baseline, 1, linux=True, keys=keys,
-                                 expected_bar=HIGH)
-            self.assertEqual(result, (0, dict(pixels=1, injected=challenge, bar=HIGH)))
-            self.assertEqual(baseline, ['-m', '512'])
-            self.assertEqual(spawn.call_args.args[0][:2], ['-m', '2560M'])
+            for memory, linux in (('1536', False), ('1536M', True), ('1536', True)):
+                for bar in (LOW, HIGH):
+                    with self.subTest(memory=memory, linux=linux, bar=bar):
+                        monitor.return_value.command.side_effect = [pci(bar), {}, {}]
+                        baseline = ['-m', memory]
+                        result = scanout.run(directory, baseline, 1, linux=linux, keys=keys,
+                                             expected_bar=bar)
+                        self.assertEqual(result, (0, dict(pixels=1, injected=challenge, bar=bar)))
+                        self.assertEqual(baseline, ['-m', memory])
+                        expected = '2560M' if bar == HIGH else memory
+                        self.assertEqual(spawn.call_args.args[0][:2], ['-m', expected])
 
 
 if __name__ == '__main__':

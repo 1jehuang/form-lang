@@ -10,13 +10,13 @@ if __package__:
 else:
     from guest_build import run
 
-# Match the checked EfiLoad low reservation. The separate 192 MiB high
+# Match the checked EfiLoad low reservation. The separate 1 GiB high
 # arena is not part of the firmware image and starts at or above 4 MiB.
 LOW_BASE = 0x100000
 LOW_BYTES = 768 * 4096
-PROFILE = '826d3c0259f0e8b175eb7ceee45f9176488622a939a5001e03f1f8b8525c7fd1'
+PROFILE = '6a87e81d4827defbc450a0bb91337b4ecb90f1e12f5407d74a2b817e6d33fb54'
 # Reviewed mathematical interface, not derived from the file being admitted.
-APPROVAL = 'a6fa28b2db3efed95926200f8894ef70bb2403dfab7826475e6904f78bba3fe2'
+APPROVAL = '99c8998678e01ea28a0d65899d45e14ad59f88f47a876d1aae2df01fe76ebd58'
 MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue', 'NvGrant', 'NvController', 'RootGpt', 'BtMap', 'BtCatalog', 'BtFile', 'RootDigest',
            'ZBits', 'ZFse', 'ZTables', 'ZTree', 'ZLiterals', 'ZEmit', 'ZSequences', 'ZContent', 'ZFrame',
            'BtFrame', 'BtChecks', 'BtZip', 'BtStripe', 'BtPair', 'EarlyFrame', 'RootBoot', 'EfiOptions', 'EfiText',
@@ -24,7 +24,8 @@ MODULES = ('EfiEntry', 'EfiLoad', 'EfiRamdisk', 'EfiMap', 'EfiCover', 'NvQueue',
            'DiskRoster', 'DiskTop', 'DiskTree', 'DiskBoot', 'EfiVideo', 'PciPlace', 'PciProbe', 'PciRoute',
            'DiskGaps', 'DiskPrealloc', 'DiskSparse',
            'BtWarm', 'BtPivot', 'BtPage', 'BtSeek', 'BtServe',
-           'HomeOption', 'HomePath', 'HomeView', 'BoardRange', 'BoardPorts', 'BoardRoot', 'Board', 'EfiStation', 'EfiConsent')
+           'HomeOption', 'HomePath', 'HomeView', 'BoardRange', 'BoardPorts', 'BoardRoot', 'Board', 'EfiStation', 'EfiConsent',
+           'EfiRoster', 'EfiTables', 'EfiCores', 'EfiSweep', 'EfiPark', 'EfiLaunch', 'EfiTwin')
 DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRamPlan',
         'EfiMapPlan', 'EfiCoverPlan', 'NvQueuePlan', 'NvGrantPlan', 'NvPlan', 'RootGptPlan',
         'BtBallot', 'BtMapFlow', 'BtAddPlan', 'BtLeafWidePlan', 'BtFindPlan', 'BtIndexPlan',
@@ -40,18 +41,21 @@ DEPS = ('Words', 'Frame', 'Virtual', 'EfiPlan', 'EfiWindow', 'EfiLayout', 'EfiRa
         'BtWarmPlan', 'BtPivotPlan', 'BtPagePlan', 'BtSeekPlan', 'BtServePlan',
         'HomeOptionPlan', 'HomePathPlan', 'HomePathLaw', 'HomeViewPlan',
         'BoardRangePlan', 'BoardPortsPlan', 'BoardRootPlan', 'BoardPlan',
-        'EfiStationPlan', 'EfiConsentPlan')
+        'EfiStationPlan', 'EfiConsentPlan',
+        'EfiRosterPlan', 'EfiTablesPlan', 'EfiCoresPlan', 'EfiSweepPlan', 'EfiParkPlan', 'EfiLaunchPlan', 'EfiTwinPlan')
 # After relocation, only the pointer at .rodata+0 must be fixed up by
-# firmware. The RIP-relative load at RVA 0x10ae targets RVA 0x1d000.
-# Trust the reviewed x64 firmware and bounded PCI port adapter, not the
-# instructions checked by Form. The full RX bytes must agree in ELF/PE.
-ADAPTER = '935195e750d8aed0681d02792db7bcfa095e1f6cbadc6d45f7bc3410b455379a'
-RAW_SIZE = 452
-RX_SIZE = 111057
-RX_FILE = 0x1b200
-DATA_RVA = 0x1d000
-DATA_FILE = 0x1b600
-LINKED = 7450
+# firmware. The RIP-relative load at RVA 0x10ae targets RVA 0x20000.
+# In addition to the x64 and PCI adapters, trust the APIC queries, IPI,
+# clock, startup-page relocation, mixed-mode trampoline, AP shadow
+# projection, user transitions and interrupts. Check all
+# emitted RX bytes, not just the part translated from procedures.
+ADAPTER = '7c91c3afc8c326c313b113ef9469ef572eae0a4ba18cd2180a44b7abb83e8ed7'
+RAW_SIZE = 3304
+RX_SIZE = 124686
+RX_FILE = 0x1e800
+DATA_RVA = 0x20000
+DATA_FILE = 0x1ec00
+LINKED = 8145
 # Hash the ordered assembly files and the complete operation/effect
 # report together, separated by NULs (none of the parts are binary).
 # The independently checked ELF, ABI relocation and PE links still apply.
@@ -60,7 +64,7 @@ DESK_APPROVAL = '71019b036a82921bff28b134db7e2710c044d559478cce964665b58fdbae1f0
 WORK = {
     'NativeBoot': '191cff3a5adf019053547ff0c087dd16d1592b64047959176a82fb81f0065a4e',
     'DeskFirmware': '5f07cc75a78d73229bbdef1d5220ac14f3d00e690931e69b37d1bb6b234257c3',
-    'EfiProfile': '983dd0a61578a80b36a0f58c1ce73523e6fa50c0598769796226ec81e4195777',
+    'EfiProfile': '7e80a7e688fe8abaf68e56e9e153ab7012fe49c2e9f802b4fb7d6472bba81710',
     'BootContract': 'dd9328b7ca5f6faf4d3a0489eb197fe090c53fb8b374e9bd147c15a88361304d',
     'MountContract': '0ead65524542cac98d798dd3bcbc71d964cf696e7ad36faaac632e200ffb6cf4',
     'SocketContract': '97cbe5b9357a47ddb68370b1de0dc7250101533152bd13762e93d602f0f90ee5',

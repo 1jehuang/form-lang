@@ -4,7 +4,7 @@ import re
 
 _BASE = (
     '/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults', '-no-reboot',
-    '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max', '-m', '512',
+    '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max', '-m', '1536',
     '-smp', '1', '-bios', Path('/usr/share/edk2/x64/OVMF.4m.fd'), '-display', 'none',
     '-nic', 'none', '-monitor', 'none', '-serial', 'file:serial', '-debugcon', 'file:wire',
     '-device', 'isa-debug-exit,iobase=0xf4,iosize=4',

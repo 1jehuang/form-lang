@@ -38,7 +38,7 @@ ASSEMBLY = {
 }
 NATIVE = '498b95515dea43d9109bd10818b6bdd95499704ce4f080079a5e73723891da98'
 # Bind the comparison to the reviewed test loader, not the returning scanner.
-EFI_ENTRY = '576322de54c194ca217ee3edfece8c92be23e8108de3587fea1795610049b5a9'
+EFI_ENTRY = '5a7bdca2ad034fd74526c599bd5c7f2a7ce68e081f9d8ec61a8ea1177155bae7'
 TCG = struct.unpack('<III', b'TCGTCGTCGTCG')
 
 

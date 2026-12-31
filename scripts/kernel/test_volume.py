@@ -385,7 +385,12 @@ class VolumeProofs(unittest.TestCase):
         self._check_flows('VolumeRead', [
             (b'vdHide', b'bar >= 0xc0000000', b'bar >= 0xb0000000'),
             (b'vdHide', b'bar & 0xffe00000', b'bar & 0xfffff000'),
-            (b'vdHide', b'x + 0xc000000', b'x + 0xbf00000'),
+            # Neither the old 192 MiB prefix nor the Multiboot upper
+            # adjustment is the end of the loader's full reservation.
+            (b'vdFrame', b't + 0x40000000', b't + 0xc000000'),
+            (b'vdHide', b'x + 0x40000000', b'x + 0xc000000'),
+            (b'vdHide', b'x + 0x40000000', b'x + 0xbf00000'),
+            (b'vdHide', b'x + 0x40000000', b'x + 0x3ff00000'),
             (b'vdHide', b'if frame >= x goto check', b'if frame <= x goto check'),
             (b'vdHide', b'frame + 0x200000', b'frame + 0x1000'),
             (b'vdHide', b'cr + 0xffff800000003020', b'cr + 0xffff800000003028'),
@@ -396,6 +401,8 @@ class VolumeProofs(unittest.TestCase):
             (b'vdHide', b'x & 0xffffffffffffff9f', b'x & 0xffffffffffffff1f'),
             (b'vdHide', b'frame | 0x8000000000000083', b'frame | 0x8000000000000003'),
             (b'vdHide', b'store64 p 0\ncall kFlush', b'store64 p 1\ncall kFlush'),
+            (b'vdMap', b'base > 0x80000000', b'base > 0xb4000000'),
+            (b'vdMap', b'base + 0x3ff00000', b'base + 0xbf00000'),
             (b'vdMap', b'if t != 1 goto bad', b'if t == 1 goto bad'),
         ])
 

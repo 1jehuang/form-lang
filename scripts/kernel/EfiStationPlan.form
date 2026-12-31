@@ -10,7 +10,7 @@ def Plan_efiCarrier (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (tcg n extent : V) : R :=
   let header := lit 0x300058;
   let bad := ret (lit 0x0);
-  let external := eq tcg (lit 0x1) (ret (lit 0x1)) bad;
+  let external := lt (lit 0x4000000) n bad (eq tcg (lit 0x1) (ret (lit 0x1)) bad);
   let appended := eq extent (plus n header) (ret (lit 0x2)) bad;
   eq extent header external (lt n (lit 0x6e) bad appended)
 
@@ -24,7 +24,7 @@ def EfiCarrierLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (test : forall (x y : V) (l r : R), (E x y -> P l) -> (N x y -> P r) -> P (eq x y l r))
     (bound : forall (x y : V) (l r : R), P l -> (GE x y -> P r) -> P (lt x y l r))
     (deny : P (ret (lit 0x0)))
-    (disk : E extent (lit 0x300058) -> E tcg (lit 0x1) -> P (ret (lit 0x1)))
+    (disk : E extent (lit 0x300058) -> GE (lit 0x4000000) n -> E tcg (lit 0x1) -> P (ret (lit 0x1)))
     (ram : N extent (lit 0x300058) -> GE n (lit 0x6e) -> E extent (plus n (lit 0x300058)) -> P (ret (lit 0x2))),
   P (Plan_efiCarrier V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 tcg n extent)
@@ -39,7 +39,7 @@ theorem efiCarrierChecked : EfiCarrierLaw := fun (V R : Type1) (lit : W64 -> V) 
     (test : forall (x y : V) (l r : R), (E x y -> P l) -> (N x y -> P r) -> P (eq x y l r))
     (bound : forall (x y : V) (l r : R), P l -> (GE x y -> P r) -> P (lt x y l r))
     (deny : P (ret (lit 0x0)))
-    (disk : E extent (lit 0x300058) -> E tcg (lit 0x1) -> P (ret (lit 0x1)))
+    (disk : E extent (lit 0x300058) -> GE (lit 0x4000000) n -> E tcg (lit 0x1) -> P (ret (lit 0x1)))
     (ram : N extent (lit 0x300058) -> GE n (lit 0x6e) -> E extent (plus n (lit 0x300058)) -> P (ret (lit 0x2))) =>
   let z := ret (lit 0x0);
   let one := lit 0x1;
@@ -48,8 +48,11 @@ theorem efiCarrierChecked : EfiCarrierLaw := fun (V R : Type1) (lit : W64 -> V) 
   let total := plus n fixed;
   let min := lit 0x6e;
   let payload := eq extent total (ret two) z;
-  test extent fixed (eq tcg one (ret one) z) (lt n min z payload)
-    (fun (h : E extent fixed) => test tcg one (ret one) z (disk h) (fun (u : N tcg one) => deny))
+  let cap := lit 0x4000000;
+  let host := eq tcg one (ret one) z;
+  test extent fixed (lt cap n z host) (lt n min z payload)
+    (fun (h : E extent fixed) => bound cap n z host deny (fun (fits : GE cap n) =>
+      test tcg one (ret one) z (disk h fits) (fun (u : N tcg one) => deny)))
     (fun (h : N extent fixed) => bound n min z payload deny (fun (k : GE n min) =>
       test extent total (ret two) z (ram h k) (fun (u : N extent total) => deny)))
 
@@ -63,7 +66,10 @@ def Plan_efiInside (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (base bundle n : V) : R :=
   let z := lit 0x0;
   let bad := ret z;
-  let plain := read64 base (lit 0xa0) (fun (v : V) => eq v z (ret (lit 0x1)) bad);
+  let same := fun (i word : W64) (k : R) => read64 base (lit i) (fun (v : V) => eq v (lit word) k bad);
+  let receipt := same 0xa8 0xb97e172c84095122 (same 0xb0 0x13eee388c19e510c
+    (same 0xb8 0x22ba2b64fcf114aa (same 0xc0 0x5cc5b5c77eae8e8c (ret (lit 0x1)))));
+  let plain := read64 base (lit 0xa0) (fun (v : V) => eq v z receipt bad);
   let end := plus (plus bundle (lit 0x300058)) n;
   let check := fun (p size : V) => let top := plus p size;
     lt top p bad (lt top end bad plain);

@@ -622,6 +622,124 @@ EFI_GLOBALS = {'.globl fk_6_efiInvoke', '.globl fk_3_efiCopy',
 EFI_GDT = '.quad 0,0x00cf9b000000ffff,0x00cf93000000ffff'
 # Only extend the operand vocabulary for this mixed-mode profile.
 EFI_EFFECTS = EFFECTS.copy()
+# Each startup operand is scoped to this exact EFI adapter. The copied
+# prefix contains three modes, including its two *immediate* far jumps.
+EFI_GLOBALS.update({'.globl fk_0_smCpu', '.globl fk_1_smBounds', '.globl fk_3_smSend',
+                    '.globl fk_1_smDelay', '.globl fk_2_smArm'})
+EFI_CONSTANTS = {EFI_GDT, EFI_GDT + ',0x00af9b000000ffff', '.word 31', '.long 0', '.quad 0'}
+add(16, 'K', '''cli
+movw %cs,%ax
+movw %ax,%ds
+movl %cr0,%eax
+movl %eax,%cr0''', EFI_EFFECTS)
+add(16, 'i', '''cld
+movzwl %ax,%ebp
+shll $4,%ebp
+andl $0x9ffffff3,%eax
+orl $0x10023,%eax''', EFI_EFFECTS)
+add(16, 'D', 'lgdtl (smGdtr-smBegin)', EFI_EFFECTS)
+add(16, 'J', 'ljmpl $8,$0', EFI_EFFECTS)
+add(32, 'J', 'ljmpl $24,$0', EFI_EFFECTS)
+add(32, '4', 'movl (smBase-smBegin)(%ebp),%edi', EFI_EFFECTS)
+add(32, 'i', '''movl $0x630,%eax
+orl $0x900,%eax
+orl $0x80000000,%eax''', EFI_EFFECTS)
+add(32, 'K', '''movl %eax,%cr4
+movl %eax,%cr3''', EFI_EFFECTS)
+add(32, 'e', 'leal 0x50000(%edi),%eax', EFI_EFFECTS)
+add(64, 'K', 'lfence', EFI_EFFECTS)
+add(64, 'm', 'lock cmpxchgq %rdx,0x42000(%rdi,%rcx)', EFI_EFFECTS)
+add(64, 'A', 'call *%rax', EFI_EFFECTS)
+add(64, 'N', 'leaq 0xc4000(%rdi,%rcx),%rsp', EFI_EFFECTS)
+add(64, '8', '''cmpq 0x41010(%rdi),%rsi
+movq smTarget(%rip),%rax''', EFI_EFFECTS)
+add(64, '4', '''movl 0x20(%r8),%eax
+testl $0x100,0xf0(%r8)
+testl $0x1000,0x300(%r8)
+cmpl 0x40000(%rdi,%rsi,4),%ebx''', EFI_EFFECTS)
+add(64, 'd', '''movl %esi,0x310(%r8)
+movl %edx,0x300(%r8)
+movl %r8d,(smBase-smBegin)(%r9)
+movl %eax,(smGdtr-smBegin+2)(%r9)
+movl %eax,(smFar-smBegin+2)(%r9)
+movl %eax,(smWide-smBegin+1)(%r9)''', EFI_EFFECTS)
+add(64, 'h', '''movq %rax,32(%rdi)
+movq %rax,40(%rdi)
+movq %rax,(smTarget-smBegin)(%r9)''', EFI_EFFECTS)
+add(64, 'e', '''leal 512(%rbx),%eax
+leal 256(%rbx),%eax
+leaq _start(%rip),%rax
+leaq packageAddress(%rip),%rax
+leaq smBegin(%rip),%rsi
+leal (smGdt-smBegin)(%r9),%eax
+leal (smFlat-smBegin)(%r9),%eax
+leal (smLong-smBegin)(%r9),%eax
+leaq fk_3_smWorker(%rip),%rax''', EFI_EFFECTS)
+add(64, 'j', '''jmp smBad
+jmp smFind
+jmp smPark''', EFI_EFFECTS)
+add(64, 'q', '''jne smCpuBad
+je smCpuBad
+jnz smCpuBad
+je smLegacy
+jae smBad
+je smBad
+je smMsr
+jne smBad
+jz smBad
+jz smIssue
+loop smBefore
+jz smGood
+loop smAfter
+jc smBad
+jae smGood
+loop smTick
+jae smPark
+je smTake
+jne smPark''', EFI_EFFECTS)
+add(64, 'i', '''andl $0x230,%edx
+cmpl $0x230,%edx
+shrl $24,%ebx
+cmpl $255,%ebx
+movl $0x1b,%ecx
+testl %edx,%edx
+cmpl $0xfee00900,%eax
+cmpl $0xfee00d00,%eax
+movl $0x802,%ecx
+cmpl %eax,%ebx
+cmpl $255,%esi
+movzbl %dil,%r9d
+cmpl %r9d,%esi
+shrl $8,%edi
+cmpl $2,%edi
+cmpl $1,%edi
+movl $0xfee00000,%r8d
+shrl $24,%eax
+cmpl %r9d,%eax
+movl $0x100000,%ecx
+shll $24,%esi
+movl %edx,%r8d
+movl $0x80f,%ecx
+testl $0x100,%eax
+movl $0x830,%ecx
+movl %esi,%edx
+movl %r8d,%eax
+movq %rax,%r8
+movl $0x4000000,%ecx
+subq %r8,%rax
+cmpq %rdi,%rax
+movq %rdi,%r8
+movq %rsi,%r9
+movq %rsi,%rdi
+movl %edi,%edi
+movl $1,%esi
+cmpl $16,%esi
+incl %esi
+movl %esi,%ecx
+shll $6,%ecx
+movl $1,%edx
+shll $8,%ecx
+movl %ebx,%edx''', EFI_EFFECTS)
 add(64, 'i', '''xorl %r9d,%r9d
 movl $1,%r9d
 shlq $32,%r9
@@ -702,6 +820,247 @@ jb efiUnsupported
 jne efiUnsupported
 jnz efiUnsupported
 jz efiUnsupported""", EFI_EFFECTS)
+
+# Diskless AP gate only. H-relative references are supervisor-only. The
+# sole writable remap entry admits a temporary RO/NX paging source.
+add(64, '1', '''movzbl 0x41009(%r13),%r14d''', EFI_EFFECTS)
+add(64, '4', '''movl 0x20(%rbx),%eax
+movl 0x320(%rbx),%eax''', EFI_EFFECTS)
+add(64, '8', '''movq 0x41040(%r13),%rbp
+cmpq $0,56(%rdi)
+cmpq $1,(%rdi)
+movq 8(%r12),%rax
+cmpq 112(%r12),%rax
+cmpq 120(%r12),%rax
+movq (%r8),%rax
+movq 104(%r12),%rax
+cmpq %rsi,392(%r12)
+cmpq %rsi,416(%r12)
+cmpq %rsi,80(%r12)
+cmpq %rsi,88(%r12)
+cmpq $35,400(%r12)
+cmpq $27,424(%r12)
+movq 408(%r12),%rbx
+movq 80(%r12),%rax
+movq 88(%r12),%rax
+cmpq $2,72(%rdi)
+movq 96(%rdi),%rax
+movq 376(%rdi),%rax''', EFI_EFFECTS)
+add(64, 'F', '''fxsave64 3072(%rdi)''', EFI_EFFECTS)
+add(64, 'G', '''fxrstor64 512(%r12)''', EFI_EFFECTS)
+add(64, 'J', '''jmp *%rax''', EFI_EFFECTS)
+add(64, 'K', '''movq %rbx,%cr3
+movw %ax,%ss
+movw %ax,%ds
+movw %ax,%es
+movw %ax,%fs
+movw %ax,%gs
+invlpg (%rsi)
+movw %bx,%ds
+movw %bx,%es
+movw %bx,%fs
+movw %bx,%gs
+movq %rax,%cr3
+movq %cr2,%r13''', EFI_EFFECTS)
+add(64, 'N', '''movq $-0x7fffb000,%rsp
+leaq 256(%r12),%rsp''', EFI_EFFECTS)
+add(64, 'P', '''pushq -0x7fffdfc0''', EFI_EFFECTS)
+add(64, 'S', '''addq $16,%rsp''', EFI_EFFECTS)
+add(64, 'T', '''lgdt 1216(%rdi)
+lidt 1232(%rdi)''', EFI_EFFECTS)
+add(64, 'b', '''movw $104,1126(%rdi)
+movw $55,1216(%rdi)
+movw $767,1232(%rdi)
+movw %ax,(%rbx)
+movw $0x8000,6(%rbx)
+movw %ax,2800(%rdi)
+movw $0x8000,2806(%rdi)''', EFI_EFFECTS)
+add(64, 'd', '''movl $-1,1200(%rdi)
+movl $0x8e000008,2(%rbx)
+movl $-1,8(%rbx)
+movl $0x8e000008,2802(%rdi)
+movl $-1,2808(%rdi)
+movl $0,0x80(%rbx)
+movl $0x12f,0xf0(%rbx)
+movl $3,0x3e0(%rbx)
+movl $0x20020,0x320(%rbx)
+movl $62500,0x380(%rbx)
+movl $0,0xb0(%rbx)''', EFI_EFFECTS)
+add(64, 'e', '''leal 0x100000(%r13,%rax),%ebx
+leal 0x60000(%r13,%rax),%eax
+leal 0x40000000(%r13),%eax
+leaq 1152(%rdi),%rax
+leaq apKernel(%rip),%rax
+leaq 2048(%rdi),%rbx
+leaq apVectors(%rip),%rax
+leaq apSpurious(%rip),%rax
+leaq apSys(%rip),%rax
+leaq 8199(%rax),%rdx
+leaq 4103(%rax),%rdx
+leaq 3072(%rdi),%rsi''', EFI_EFFECTS)
+add(64, 'h', '''movq %rbx,96(%rdi)
+movq %rbp,112(%rdi)
+movq %r14,72(%rdi)
+movq %r15,128(%rdi)
+movq %rax,104(%rdi)
+movq %rax,120(%rdi)
+movq %rsp,1028(%rdi)
+movq %rax,1160(%rdi)
+movq %rax,1168(%rdi)
+movq %rax,1176(%rdi)
+movq %rax,1184(%rdi)
+movq %rax,1192(%rdi)
+movq %rax,1218(%rdi)
+movq %rbx,1234(%rdi)
+movq $2,(%rdi)
+movq %rax,168(%r12)
+movq %rax,0x8058(%r12)
+movq $0,0x8058(%r12)
+movq $0,(%r8)
+movq $0,8(%r8)
+movq %rdx,-4096(%r8)
+movq %rdx,-8192(%r8)
+movq %rbx,408(%r12)
+movq %rsp,-0x7fffdfc0
+movq %r13,24(%rdi)
+movq %rax,80(%rdi)
+movq %rax,88(%rdi)
+movq $2,16(%rdi)
+movq $1,16(%rdi)
+movq $0,16(%rdi)
+movq $3,(%rdi)
+movq $4,(%rdi)''', EFI_EFFECTS)
+add(64, 'i', '''movl %edi,%r13d
+movl %esi,%r12d
+movl %ebx,%r15d
+cmpl $1,%eax
+decl %r12d
+movl %r12d,%eax
+shll $12,%eax
+movq $-0x80000000+(apHigh-smBegin),%rax
+movq $-0x7fffe000,%rdi
+imull $0x6000,%r12d,%eax
+movabsq $0x00af9b000000ffff,%rax
+movabsq $0x00cf93000000ffff,%rax
+movabsq $0x00cff3000000ffff,%rax
+movabsq $0x00affb000000ffff,%rax
+movabsq $0x8000890024000067,%rax
+movl $16,%eax
+movl $40,%eax
+movl $33,%ecx
+addq $16,%rbx
+addq $16,%rax
+movl $0x174,%ecx
+xorl %edx,%edx
+movl $0xc0000081,%ecx
+movl $0x130008,%edx
+incl %ecx
+movl $-1,%edx
+movl $0xc0000084,%ecx
+movl $-1,%eax
+movl $0xc0000080,%ecx
+orl $1,%eax
+cmpl $2,%r14d
+cmpl $0xfee00800,%eax
+movq $-0x7fffa000,%rbx
+cmpl %r15d,%eax
+cmpl $0x20020,%eax
+cmpl $0xfee00c00,%eax
+movl $0x808,%ecx
+movl $0x12f,%eax
+movl $0x83e,%ecx
+movl $3,%eax
+movl $0x832,%ecx
+movl $0x20020,%eax
+movl $0x838,%ecx
+movl $62500,%eax
+movq %rdi,%r12
+movq $-0x7fff9000,%r8
+movl $0x183000,%r9d
+movl $2048,%ecx
+testl $4095,%eax
+cmpq %r9,%rax
+movabsq $0x8000000000000001,%rdx
+movq $-0x7fff5000,%rsi
+movq %r8,%rdi
+cmpl $0x185000,%r9d
+movl %eax,%edx
+andl $0xf9f,%edx
+cmpl $7,%edx
+andq $-4096,%rax
+addl $4096,%r9d
+addq $4096,%r8
+movl $4096,%ecx
+movabsq $0x800000000000,%rsi
+andl $0x250dd5,%ebx
+orl $0x202,%ebx
+xorl %ebx,%ebx
+movl $0xc0000100,%ecx
+movq %rax,%rdx
+shrq $32,%rdx
+movl $0x80b,%ecx
+movq %rsp,%rsi
+addq $256,%rdi
+movl $176,%ecx
+movq %r12,%rdi
+addq $512,%rdi
+movl $416,%ecx
+cmpq $32,%rax
+cmpq $256,%rax
+movl $(apDead-smBegin+3),%ecx''', EFI_EFFECTS)
+add(64, 'j', '''jmp apWake
+jmp apIdle
+jmp apClone
+jmp apTrap
+jmp apEndAck
+jmp apDone
+jmp apDead''', EFI_EFFECTS)
+add(64, 'm', '''incq 40(%rdi)
+incq 56(%rdi)
+incq 144(%rdi)
+incq 136(%rdi)
+incq 152(%rdi)
+incq 48(%rdi)''', EFI_EFFECTS)
+add(64, 'o', '''popq %r15
+popq %r14
+popq %r13
+popq %r12
+popq %r11
+popq %r10
+popq %r9
+popq %r8
+popq %rbp
+popq %rdx
+popq %rcx
+popq %rax''', EFI_EFFECTS)
+add(64, 'p', '''pushq %r11
+pushq %rcx
+pushq %rdx
+pushq %rbp
+pushq %r8
+pushq %r9
+pushq %r10
+pushq %r12
+pushq %r13
+pushq %r14
+pushq %r15''', EFI_EFFECTS)
+add(64, 'q', '''loop apGates
+jnz apFatal
+je apX2
+jne apFatal
+je apWake
+jne apIdle
+je apMap
+jb apFatal
+jae apFatal
+je apRemove
+jne apUser
+je apEndMsr
+je apSlice
+je apService
+je apTake
+loop apWarm''', EFI_EFFECTS)
+add(64, 'r', '''cmpq $27,168(%rsp)''', EFI_EFFECTS)
 
 
 XPS_RAW = Path('scripts/kernel/XpsRaw.form')
@@ -866,7 +1225,7 @@ def quote(path, data):
     for line in data.decode('ascii').splitlines():
         if line in ('.text', '.data', '.bss'):
             section = line
-        elif line in ('.code32', '.code64') and section == '.text':
+        elif section == '.text' and (line in ('.code32', '.code64') or (efi and line == '.code16')):
             bits = int(line[-2:])
         elif Path(path) == BUILDER and section == '.text' and bits == 64 and line == '.globl fk_5_raw':
             continue
@@ -878,7 +1237,7 @@ def quote(path, data):
             continue
         elif Path(path) == DESK and section == '.text' and bits == 64 and line in DESK_GLOBALS:
             continue
-        elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line == EFI_GDT):
+        elif efi and section == '.text' and bits == 64 and (line in EFI_GLOBALS or line in EFI_CONSTANTS):
             continue
         elif keyboard and section == '.text' and bits == 64 and line in (
                 '.globl fk_0_kbdStatus', '.globl fk_0_kbdData'):
@@ -918,7 +1277,7 @@ def quote(path, data):
         raise ValueError(f'{path}: changed XPS raw assembly')
     if keyboard and digest != 'f41a4e4485050ff67839232396d920287082ab42b916026d2d8eb7aff5344dcd':
         raise ValueError(f'{path}: changed supervisor assembly')
-    if efi and digest != '9dbadd092a2376c41ea73e29fc215b8466260ec197aa1a36f988a9a55da08f51':
+    if efi and digest != '8a57afe95155736d43194e0623f147ae46e5bf009f360e76d3fd49e524155648':
         raise ValueError(f'{path}: changed EFI assembly')
     if Path(path) == MOUNT and digest != 'e327bc8bd301e48e41ece9ee830806f331bbf9154f31f3c604c7c050b14c314c':
         raise ValueError(f'{path}: changed mount probe assembly')

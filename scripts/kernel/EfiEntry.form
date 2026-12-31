@@ -199,3 +199,791 @@ machine movl %edi,%eax
 machine outb %al,$0xe9
 machine outb %al,$0xf4
 machine jmp fk_0_efiStop
+
+# Intel SDM Vol. 3A, Local APIC and MP Initialization. x86-64 xAPIC or
+# already-enabled x2APIC, default base, no remapping, unique CPUID.1 IDs
+# below 255. Do not change APIC mode, enable a masked source or use a
+# physical or logical broadcast. This probe does not issue an IPI.
+machine .globl fk_0_smCpu
+machine fk_0_smCpu:
+machine pushq %rbx
+machine movl $1,%eax
+machine cpuid
+machine andl $0x230,%edx
+machine cmpl $0x230,%edx
+machine jne smCpuBad
+machine shrl $24,%ebx
+machine cmpl $255,%ebx
+machine je smCpuBad
+machine movl $0x1b,%ecx
+machine rdmsr
+machine testl %edx,%edx
+machine jnz smCpuBad
+machine cmpl $0xfee00900,%eax
+machine je smLegacy
+machine cmpl $0xfee00d00,%eax
+machine jne smCpuBad
+machine movl $0x802,%ecx
+machine rdmsr
+machine cmpl %eax,%ebx
+machine jne smCpuBad
+machine leal 512(%rbx),%eax
+machine popq %rbx
+machine ret
+machine smLegacy:
+machine leal 256(%rbx),%eax
+machine popq %rbx
+machine ret
+machine smCpuBad:
+machine xorl %eax,%eax
+machine popq %rbx
+machine ret
+
+# Supply the actual RX span after relocation. No mapping of .rodata.
+machine .globl fk_1_smBounds
+machine fk_1_smBounds:
+machine leaq _start(%rip),%rax
+machine movq %rax,32(%rdi)
+machine leaq packageAddress(%rip),%rax
+machine movq %rax,40(%rdi)
+machine ret
+
+# Integrated local APIC. UC register access only for the default xAPIC
+# base. Check delivery status before the high write and after the low.
+# A dispatched command is NOT an acknowledgment that the AP started.
+machine .globl fk_3_smSend
+machine fk_3_smSend:
+machine cmpl $255,%esi
+machine jae smBad
+machine movzbl %dil,%r9d
+machine cmpl %r9d,%esi
+machine je smBad
+machine shrl $8,%edi
+machine cmpl $2,%edi
+machine je smMsr
+machine cmpl $1,%edi
+machine jne smBad
+machine movl $0xfee00000,%r8d
+machine movl 0x20(%r8),%eax
+machine shrl $24,%eax
+machine cmpl %r9d,%eax
+machine jne smBad
+machine testl $0x100,0xf0(%r8)
+machine jz smBad
+machine movl $0x100000,%ecx
+machine smBefore:
+machine testl $0x1000,0x300(%r8)
+machine jz smIssue
+machine pause
+machine loop smBefore
+machine jmp smBad
+machine smIssue:
+machine shll $24,%esi
+machine movl %esi,0x310(%r8)
+machine movl %edx,0x300(%r8)
+machine movl $0x100000,%ecx
+machine smAfter:
+machine testl $0x1000,0x300(%r8)
+machine jz smGood
+machine pause
+machine loop smAfter
+machine jmp smBad
+machine smMsr:
+machine movl %edx,%r8d
+machine movl $0x80f,%ecx
+machine rdmsr
+machine testl $0x100,%eax
+machine jz smBad
+machine movl $0x830,%ecx
+machine movl %esi,%edx
+machine movl %r8d,%eax
+machine mfence
+machine lfence
+machine wrmsr
+machine smGood:
+machine movl $1,%eax
+machine ret
+machine smBad:
+machine xorl %eax,%eax
+machine ret
+
+# Monotone TSC at most 10 GHz, no wrap over the wait. Poll cap is a
+# refusal, never a substitute for the minimum interval.
+machine .globl fk_1_smDelay
+machine fk_1_smDelay:
+machine lfence
+machine rdtsc
+machine shlq $32,%rdx
+machine orq %rdx,%rax
+machine movq %rax,%r8
+machine movl $0x4000000,%ecx
+machine smTick:
+machine pause
+machine lfence
+machine rdtsc
+machine shlq $32,%rdx
+machine orq %rdx,%rax
+machine subq %r8,%rax
+machine jc smBad
+machine cmpq %rdi,%rax
+machine jae smGood
+machine loop smTick
+machine jmp smBad
+
+# Post-exit. The allocated low page is writable via the firmware map.
+# Secondary maps expose it RX only. Copy a relocation-free page prefix
+# and fill just the private base, GDTR, transition offsets and landing PC.
+machine .globl fk_2_smArm
+machine fk_2_smArm:
+machine cli
+machine cld
+machine movq %rdi,%r8
+machine movq %rsi,%r9
+machine movq %rsi,%rdi
+machine leaq smBegin(%rip),%rsi
+# Include the three terminal bytes (f4 eb fd). A named end sentinel
+# would lie in the following translated procedure, not in this adapter.
+machine movl $(apDead-smBegin+3),%ecx
+machine rep movsb
+machine movl %r8d,(smBase-smBegin)(%r9)
+machine leal (smGdt-smBegin)(%r9),%eax
+machine movl %eax,(smGdtr-smBegin+2)(%r9)
+machine leal (smFlat-smBegin)(%r9),%eax
+machine movl %eax,(smFar-smBegin+2)(%r9)
+machine leal (smLong-smBegin)(%r9),%eax
+machine movl %eax,(smWide-smBegin+1)(%r9)
+machine leaq fk_3_smWorker(%rip),%rax
+machine movq %rax,(smTarget-smBegin)(%r9)
+machine mfence
+machine ret
+
+# INIT/SIPI entry: CS base is vector<<12. No stack, firmware services,
+# far absolute link relocations, interrupt entry or shared temporary.
+machine .balign 8
+machine .code16
+machine smBegin:
+machine cli
+machine cld
+machine movw %cs,%ax
+machine movw %ax,%ds
+machine movzwl %ax,%ebp
+machine shll $4,%ebp
+machine lgdtl (smGdtr-smBegin)
+machine movl %cr0,%eax
+machine andl $0x9ffffff3,%eax
+machine orl $0x10023,%eax
+machine movl %eax,%cr0
+machine smFar:
+machine ljmpl $8,$0
+machine .code32
+machine smFlat:
+machine movl $16,%eax
+machine movw %ax,%ds
+machine movw %ax,%es
+machine movw %ax,%ss
+machine movl (smBase-smBegin)(%ebp),%edi
+machine movl $0x630,%eax
+machine movl %eax,%cr4
+machine leal 0x50000(%edi),%eax
+machine movl %eax,%cr3
+machine movl $0xc0000080,%ecx
+machine rdmsr
+machine orl $0x900,%eax
+machine wrmsr
+machine movl %cr0,%eax
+machine orl $0x80000000,%eax
+machine movl %eax,%cr0
+machine smWide:
+machine ljmpl $24,$0
+machine .code64
+machine smLong:
+machine movl %edi,%edi
+machine movl $1,%eax
+machine cpuid
+machine shrl $24,%ebx
+machine movl $1,%esi
+machine smFind:
+machine cmpq 0x41010(%rdi),%rsi
+machine jae smPark
+machine cmpl $16,%esi
+machine jae smPark
+machine cmpl 0x40000(%rdi,%rsi,4),%ebx
+machine je smTake
+machine incl %esi
+machine jmp smFind
+machine smTake:
+machine movl %esi,%ecx
+machine shll $6,%ecx
+machine xorl %eax,%eax
+machine movl $1,%edx
+machine lock cmpxchgq %rdx,0x42000(%rdi,%rcx)
+machine jne smPark
+machine shll $8,%ecx
+machine leaq 0xc4000(%rdi,%rcx),%rsp
+machine movl %ebx,%edx
+# Preserve the immutable launch arguments across smWorker (SysV).
+machine movl %edi,%r13d
+machine movl %esi,%r12d
+machine movl %ebx,%r15d
+machine movq smTarget(%rip),%rax
+machine call *%rax
+machine cmpl $1,%eax
+machine jne smPark
+# After the scrub, never return to EFI text or switch the BSP's tables.
+machine decl %r12d
+machine movzbl 0x41009(%r13),%r14d
+machine movq 0x41040(%r13),%rbp
+machine movl %r12d,%eax
+machine shll $12,%eax
+machine leal 0x100000(%r13,%rax),%ebx
+machine movq $-0x80000000+(apHigh-smBegin),%rax
+machine jmp *%rax
+machine smPark:
+machine cli
+machine hlt
+machine jmp smPark
+machine .balign 8
+machine smGdt:
+machine .quad 0,0x00cf9b000000ffff,0x00cf93000000ffff,0x00af9b000000ffff
+machine smGdtr:
+machine .word 31
+machine .long 0
+machine .balign 8
+machine smBase:
+machine .long 0
+machine .long 0
+machine smTarget:
+machine .quad 0
+
+# AP-private monitor. The same physical RX page is visible in the
+# transition bridge and both new roots at H = ffffffff80000000. No
+# low address, shared stack or BSP instruction is needed from apHigh.
+# No NMI, SMI state changes, machine check or competing IRQ source.
+machine .balign 16
+machine apHigh:
+machine movq %rbx,%cr3
+machine movq $-0x7fffb000,%rsp
+machine movq $-0x7fffe000,%rdi
+machine movq %rbx,96(%rdi)
+machine movq %rbp,112(%rdi)
+machine movq %r14,72(%rdi)
+machine movq %r15,128(%rdi)
+machine imull $0x6000,%r12d,%eax
+machine leal 0x60000(%r13,%rax),%eax
+machine movq %rax,104(%rdi)
+machine leal 0x40000000(%r13),%eax
+machine movq %rax,120(%rdi)
+# Private GDT, 64-bit TSS at H+2400, no I/O map. All descriptor
+# storage is initially zero in the bound twinPage BSS.
+machine movq %rsp,1028(%rdi)
+machine movw $104,1126(%rdi)
+machine movabsq $0x00af9b000000ffff,%rax
+machine movq %rax,1160(%rdi)
+machine movabsq $0x00cf93000000ffff,%rax
+machine movq %rax,1168(%rdi)
+machine movabsq $0x00cff3000000ffff,%rax
+machine movq %rax,1176(%rdi)
+machine movabsq $0x00affb000000ffff,%rax
+machine movq %rax,1184(%rdi)
+machine movabsq $0x8000890024000067,%rax
+machine movq %rax,1192(%rdi)
+machine movl $-1,1200(%rdi)
+machine movw $55,1216(%rdi)
+machine leaq 1152(%rdi),%rax
+machine movq %rax,1218(%rdi)
+machine lgdt 1216(%rdi)
+machine pushq $8
+machine leaq apKernel(%rip),%rax
+machine pushq %rax
+machine lretq
+machine apKernel:
+machine movl $16,%eax
+machine movw %ax,%ss
+machine movw %ax,%ds
+machine movw %ax,%es
+machine xorl %eax,%eax
+machine movw %ax,%fs
+machine movw %ax,%gs
+machine movl $40,%eax
+machine ltr %ax
+# 33 fixed-stride gates. Vector 47 is the APIC spurious interrupt,
+# never an EOI. No other vector is routed to this CPU.
+machine movw $767,1232(%rdi)
+machine leaq 2048(%rdi),%rbx
+machine movq %rbx,1234(%rdi)
+machine leaq apVectors(%rip),%rax
+machine movl $33,%ecx
+machine apGates:
+machine movw %ax,(%rbx)
+machine movl $0x8e000008,2(%rbx)
+machine movw $0x8000,6(%rbx)
+machine movl $-1,8(%rbx)
+machine addq $16,%rbx
+machine addq $16,%rax
+machine loop apGates
+# Keep the BSP gate policy for INT3 on every scheduler lane.
+machine leaq apSpurious(%rip),%rax
+machine movw %ax,2800(%rdi)
+machine movl $0x8e000008,2802(%rdi)
+machine movw $0x8000,2806(%rdi)
+machine movl $-1,2808(%rdi)
+machine lidt 1232(%rdi)
+# No SYSCALL or SYSENTER target from inherited state. LSTAR names
+# only the high gate. Kernel code uses no FS/GS-relative access.
+machine movl $0x174,%ecx
+machine xorl %eax,%eax
+machine xorl %edx,%edx
+machine wrmsr
+machine movl $0xc0000081,%ecx
+machine movl $0x130008,%edx
+machine wrmsr
+machine incl %ecx
+machine leaq apSys(%rip),%rax
+machine movl $-1,%edx
+machine wrmsr
+machine movl $0xc0000084,%ecx
+machine movl $-1,%eax
+machine xorl %edx,%edx
+machine wrmsr
+machine movl $0xc0000080,%ecx
+machine rdmsr
+machine orl $1,%eax
+machine wrmsr
+# Integrated APIC, default base. Never change modes. INIT masks
+# other sources. Require exclusive routing and the UC PAT profile.
+machine movl $0x1b,%ecx
+machine rdmsr
+machine testl %edx,%edx
+machine jnz apFatal
+machine cmpl $2,%r14d
+machine je apX2
+machine cmpl $0xfee00800,%eax
+machine jne apFatal
+machine movq $-0x7fffa000,%rbx
+machine movl 0x20(%rbx),%eax
+machine shrl $24,%eax
+machine cmpl %r15d,%eax
+machine jne apFatal
+machine movl $0,0x80(%rbx)
+machine movl $0x12f,0xf0(%rbx)
+machine movl $3,0x3e0(%rbx)
+machine movl $0x20020,0x320(%rbx)
+machine movl $62500,0x380(%rbx)
+machine movl 0x320(%rbx),%eax
+machine cmpl $0x20020,%eax
+machine jne apFatal
+machine jmp apWake
+machine apX2:
+machine cmpl $0xfee00c00,%eax
+machine jne apFatal
+machine movl $0x802,%ecx
+machine rdmsr
+machine cmpl %r15d,%eax
+machine jne apFatal
+machine movl $0x808,%ecx
+machine xorl %eax,%eax
+machine xorl %edx,%edx
+machine wrmsr
+machine movl $0x80f,%ecx
+machine movl $0x12f,%eax
+machine wrmsr
+machine movl $0x83e,%ecx
+machine movl $3,%eax
+machine wrmsr
+machine movl $0x832,%ecx
+machine movl $0x20020,%eax
+machine wrmsr
+machine movl $0x838,%ecx
+machine movl $62500,%eax
+machine wrmsr
+machine apWake:
+machine sti
+machine hlt
+machine cli
+machine cmpq $0,56(%rdi)
+machine je apWake
+# Prove wakeup to the BSP only after a real delivered timer and EOI.
+machine mfence
+machine movq $2,(%rdi)
+machine jmp apIdle
+
+# While idle CR3 has no low mappings. The timer also bounds a peer
+# that never makes a syscall. A RAM write alone cannot wake HLT.
+machine apIdle:
+machine sti
+machine hlt
+machine cli
+machine apInspect:
+machine cmpq $1,(%rdi)
+machine jne apIdle
+machine apTake:
+machine lfence
+machine incq 40(%rdi)
+machine cld
+machine movq %rdi,%r12
+machine movq 8(%r12),%rax
+machine movq %rax,168(%r12)
+machine movq $-0x7fff9000,%r8
+machine movl $0x183000,%r9d
+machine movl $2048,%ecx
+# The source is a supervisor-owned, live task tree until all joins.
+# Project only PML4[0:256]. Rebuild the path to PD0 without its two
+# supervisor leaves. No source pointer chooses a writable destination.
+machine apClone:
+machine testl $4095,%eax
+machine jnz apFatal
+machine cmpq %r9,%rax
+machine je apMap
+machine cmpq 112(%r12),%rax
+machine jb apFatal
+machine cmpq 120(%r12),%rax
+machine jae apFatal
+machine apMap:
+machine movabsq $0x8000000000000001,%rdx
+machine orq %rdx,%rax
+machine movq %rax,0x8058(%r12)
+machine movq $-0x7fff5000,%rsi
+machine invlpg (%rsi)
+machine movq %r8,%rdi
+machine rep movsb
+machine cmpl $0x185000,%r9d
+machine je apRemove
+machine movq (%r8),%rax
+machine movl %eax,%edx
+machine andl $0xf9f,%edx
+machine cmpl $7,%edx
+machine jne apFatal
+machine andq $-4096,%rax
+machine addl $4096,%r9d
+machine addq $4096,%r8
+machine movl $4096,%ecx
+machine jmp apClone
+machine apRemove:
+# Invalidate the temporary RO/NX grant before publishing any user links.
+machine movq $0,0x8058(%r12)
+machine movq $-0x7fff5000,%rsi
+machine invlpg (%rsi)
+machine movq $0,(%r8)
+machine movq $0,8(%r8)
+machine movq 104(%r12),%rax
+machine leaq 8199(%rax),%rdx
+machine movq %rdx,-4096(%r8)
+machine leaq 4103(%rax),%rdx
+machine movq %rdx,-8192(%r8)
+# Check canonical lower addresses and user selectors. Discard every
+# inherited selector and restore only the saved x86-64 TLS bases.
+machine movabsq $0x800000000000,%rsi
+machine cmpq %rsi,392(%r12)
+machine jae apFatal
+machine cmpq %rsi,416(%r12)
+machine jae apFatal
+machine cmpq %rsi,80(%r12)
+machine jae apFatal
+machine cmpq %rsi,88(%r12)
+machine jae apFatal
+machine cmpq $35,400(%r12)
+machine jne apFatal
+machine cmpq $27,424(%r12)
+machine jne apFatal
+machine movq 408(%r12),%rbx
+machine andl $0x250dd5,%ebx
+machine orl $0x202,%ebx
+machine movq %rbx,408(%r12)
+machine xorl %ebx,%ebx
+machine movw %bx,%ds
+machine movw %bx,%es
+machine movw %bx,%fs
+machine movw %bx,%gs
+machine movl $0xc0000100,%ecx
+machine movq 80(%r12),%rax
+machine movq %rax,%rdx
+machine shrq $32,%rdx
+machine wrmsr
+machine incl %ecx
+machine movq 88(%r12),%rax
+machine movq %rax,%rdx
+machine shrq $32,%rdx
+machine wrmsr
+machine fxrstor64 512(%r12)
+machine movq 104(%r12),%rax
+machine movq %rax,%cr3
+machine leaq 256(%r12),%rsp
+machine popq %r15
+machine popq %r14
+machine popq %r13
+machine popq %r12
+machine popq %r11
+machine popq %r10
+machine popq %r9
+machine popq %r8
+machine popq %rbp
+machine popq %rdi
+machine popq %rsi
+machine popq %rdx
+machine popq %rcx
+machine popq %rbx
+machine popq %rax
+machine addq $16,%rsp
+machine iretq
+
+# 16-byte spacing, including hardware error-code exceptions. Only
+# IRQ32 has a CPL0 return path. The spurious vector has no EOI.
+machine .balign 16
+machine apVectors:
+machine pushq $0
+machine pushq $0
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $1
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $2
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $3
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $4
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $5
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $6
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $7
+machine jmp apTrap
+machine .balign 16
+machine pushq $8
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $9
+machine jmp apTrap
+machine .balign 16
+machine pushq $10
+machine jmp apTrap
+machine .balign 16
+machine pushq $11
+machine jmp apTrap
+machine .balign 16
+machine pushq $12
+machine jmp apTrap
+machine .balign 16
+machine pushq $13
+machine jmp apTrap
+machine .balign 16
+machine pushq $14
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $15
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $16
+machine jmp apTrap
+machine .balign 16
+machine pushq $17
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $18
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $19
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $20
+machine jmp apTrap
+machine .balign 16
+machine pushq $21
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $22
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $23
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $24
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $25
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $26
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $27
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $28
+machine jmp apTrap
+machine .balign 16
+machine pushq $29
+machine jmp apTrap
+machine .balign 16
+machine pushq $30
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $31
+machine jmp apTrap
+machine .balign 16
+machine pushq $0
+machine pushq $32
+machine jmp apTrap
+machine apSpurious:
+machine iretq
+machine apSys:
+# SYSCALL does not switch stacks. No push, dereference, GS-relative
+# access or use of caller flags until the trusted private stack is live.
+machine movq %rsp,-0x7fffdfc0
+machine movq $-0x7fffb000,%rsp
+machine pushq $27
+machine pushq -0x7fffdfc0
+machine pushq %r11
+machine pushq $35
+machine pushq %rcx
+machine pushq $0
+machine pushq $256
+machine apTrap:
+machine cld
+machine pushq %rax
+machine pushq %rbx
+machine pushq %rcx
+machine pushq %rdx
+machine pushq %rsi
+machine pushq %rdi
+machine pushq %rbp
+machine pushq %r8
+machine pushq %r9
+machine pushq %r10
+machine pushq %r11
+machine pushq %r12
+machine pushq %r13
+machine pushq %r14
+machine pushq %r15
+machine movq %cr2,%r13
+machine movq $-0x7fffe000,%rdi
+machine cmpq $32,120(%rsp)
+machine jne apUser
+machine cmpq $2,72(%rdi)
+machine je apEndMsr
+machine movq $-0x7fffa000,%rbx
+machine movl $0,0xb0(%rbx)
+machine jmp apEndAck
+machine apEndMsr:
+machine movl $0x80b,%ecx
+machine xorl %edx,%edx
+machine xorl %eax,%eax
+machine wrmsr
+machine apEndAck:
+machine incq 56(%rdi)
+machine cmpq $8,144(%rsp)
+machine jne apUser
+machine popq %r15
+machine popq %r14
+machine popq %r13
+machine popq %r12
+machine popq %r11
+machine popq %r10
+machine popq %r9
+machine popq %r8
+machine popq %rbp
+machine popq %rdi
+machine popq %rsi
+machine popq %rdx
+machine popq %rcx
+machine popq %rbx
+machine popq %rax
+machine addq $16,%rsp
+machine iretq
+machine apUser:
+machine cmpq $35,144(%rsp)
+machine jne apFatal
+machine cmpq $27,168(%rsp)
+machine jne apFatal
+# Never reclaim a root still visible to a peer, even after a fault.
+machine movq 96(%rdi),%rax
+machine movq %rax,%cr3
+machine movq %r13,24(%rdi)
+machine movq %rdi,%r12
+machine movq %rsp,%rsi
+machine addq $256,%rdi
+machine movl $176,%ecx
+machine rep movsb
+machine movq $-0x7fffb000,%rsp
+machine movq %r12,%rdi
+machine fxsave64 3072(%rdi)
+machine leaq 3072(%rdi),%rsi
+machine addq $512,%rdi
+machine movl $416,%ecx
+machine rep movsb
+machine movq %r12,%rdi
+machine movl $0xc0000100,%ecx
+machine rdmsr
+machine shlq $32,%rdx
+machine orq %rdx,%rax
+machine movq %rax,80(%rdi)
+machine incl %ecx
+machine rdmsr
+machine shlq $32,%rdx
+machine orq %rdx,%rax
+machine movq %rax,88(%rdi)
+machine movq 376(%rdi),%rax
+machine cmpq $32,%rax
+machine je apSlice
+machine cmpq $256,%rax
+machine je apService
+machine incq 144(%rdi)
+machine movq $2,16(%rdi)
+machine jmp apDone
+machine apService:
+machine incq 136(%rdi)
+machine movq $1,16(%rdi)
+machine jmp apDone
+machine apSlice:
+machine incq 152(%rdi)
+machine movq $0,16(%rdi)
+machine apDone:
+machine incq 48(%rdi)
+machine mfence
+machine movq $3,(%rdi)
+# A short bounded hot wait avoids a whole timer interval on back-to-back
+# calls. Interrupts are masked during the check and reenabled at HLT.
+machine movl $2048,%ecx
+machine apWarm:
+machine pause
+machine cmpq $1,(%rdi)
+machine je apTake
+machine loop apWarm
+machine jmp apIdle
+machine apFatal:
+machine cli
+machine movq $-0x7fffe000,%rdi
+machine movq 96(%rdi),%rax
+machine movq %rax,%cr3
+machine mfence
+machine movq $4,(%rdi)
+machine apDead:
+machine hlt
+machine jmp apDead

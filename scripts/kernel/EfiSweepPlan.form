@@ -1,0 +1,206 @@
+import Words
+
+def Plan_smPrepare (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (bounds : V -> (V -> R) -> R)
+    (tables : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (base header vector : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let accept := fun (r : V) => eq r (plus base (lit 0x50000)) (ret (lit 0x1)) bad;
+  let build := fun (first : V) => write64 header (lit 0x18) first
+    (bounds header (fun (ignored : V) => read64 header (lit 0x20) (fun (text : V) =>
+      read64 header (lit 0x28) (fun (limit : V) => tables base vector text limit first accept))));
+  let mib := lit 0x14;
+  let heap := fun (b : V) => plus base (shl (shr (plus (sat b base) (lit 0xfffff)) mib) mib);
+  read32 base (lit 0x40) (fun (a : V) => eq a (plus base (lit 0x111000))
+    (read32 base (lit 0x44) (fun (b : V) => lt a b
+      (lt (plus a (lit 0x1ffff000)) b bad (build (heap b))) bad)) bad)
+
+def Plan_smPages (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (loop : V -> V -> R)
+    (p : V) : R :=
+  loop p (lit 0x100)
+
+def Plan_smPages_page (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (loop : V -> V -> R)
+    (p left : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let n := sat left (lit 0x1);
+  let next := eq n z (ret (lit 0x1)) (loop (plus p (lit 0x1000)) n);
+  let zero := fun (pos : V) (ok : R) => read64 p pos (fun (x : V) => eq x z ok bad);
+  zero z (zero (lit 0xff8) next)
+
+def Plan_smSweep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> (V -> R) -> R)
+    (pages : V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> R)
+    (base first count index : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let offset := fun (i : V) => shl i (lit 0x14);
+  let start := block (plus first (offset index)) (offset count) (plus base (lit 0x40000000)) z;
+  let aligned := eq (band (sat first base) (lit 0xfffff)) z start bad;
+  let inside := lt first (plus base (lit 0x200000)) bad
+    (lt (plus base (lit 0x20200000)) first bad aligned);
+  eq count z bad (lt (lit 0x10) count bad (lt index count inside bad))
+
+def Plan_smSweep_block (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe : V -> (V -> R) -> R)
+    (pages : V -> (V -> R) -> R)
+    (block : V -> V -> V -> V -> R)
+    (ptr step endp n : V) : R :=
+  let one := lit 0x1;
+  let again := block (plus ptr step) step endp (plus n one);
+  lt ptr endp (wipe ptr (fun (ignored : V) => pages ptr (fun (ok : V) =>
+    eq ok one again (ret (lit 0x0))))) (ret n)
+
+def Plan_smAwait (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R)
+    (yield : (V -> R) -> R)
+    (poll : V -> V -> V -> R)
+    (word expected : V) : R :=
+  poll word expected (lit 0x4000000)
+
+def Plan_smAwait_poll (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R)
+    (yield : (V -> R) -> R)
+    (poll : V -> V -> V -> R)
+    (word expected left : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let n := sat left (lit 0x1);
+  let next := yield (fun (ignored : V) => poll word expected n);
+  let ready := fence (fun (ignored : V) => ret (lit 0x1));
+  read64 word z (fun (v : V) => eq v expected ready (lt expected v bad (eq n z bad next)))
+
+def Plan_smWorker (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence : (V -> R) -> R)
+    (wait : V -> V -> (V -> R) -> R)
+    (sweep : V -> V -> V -> V -> (V -> R) -> R)
+    (base index id : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let header := plus base (lit 0x41000);
+  let slot := plus (plus base (lit 0x42000)) (mul index (lit 0x40));
+  let source := plus (plus base (lit 0x40000)) (mul index (lit 0x4));
+  let state := write64 slot z;
+  let signal := fun (v : V) (next : R) => fence (fun (ignored : V) => state v next);
+  let fail := state (lit 0x4) bad;
+  let finish := fun (n : V) => eq n z fail
+    (write64 slot (lit 0x10) n (signal (lit 0x3) (ret one)));
+  let work := fun (count : V) => read64 header (lit 0x18) (fun (first : V) =>
+    sweep base first count index finish);
+  let join := fun (count : V) => wait (plus header (lit 0x30)) one
+    (fun (v : V) => eq v one (work count) fail);
+  let publish := fun (n : V) => write64 slot (lit 0x8) id (signal (lit 0x2) (join n));
+  let slotReady := fun (n : V) => read64 slot z (fun (v : V) => eq v one (publish n) bad);
+  let assigned := fun (n : V) => read32 source z (fun (v : V) => eq v id (slotReady n) bad);
+  read64 header (lit 0x10) (fun (n : V) => lt (lit 0x10) n bad (lt index n (assigned n) bad))
+
+# Each taken iteration erases and checks the same block, then advances by the unchanged stride.
+def SmStripe : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe pages : V -> (V -> R) -> R) (block : V -> V -> V -> V -> R)
+    (ptr step top n : V) (P : R -> Prop) (Inside : Prop)
+    (bound : forall (a : R), (Inside -> P a) -> P (lt ptr top a (ret n)))
+    (erase : forall (k : V -> R), Inside -> (forall (x : V), P (k x)) -> P (wipe ptr k))
+    (sample : forall (k : V -> R), (forall (v : V), P (k v)) -> P (pages ptr k))
+    (advance : forall (v : V), P (eq v (lit 0x1)
+      (block (plus ptr step) step top (plus n (lit 0x1))) (ret (lit 0x0)))),
+  P (Plan_smSweep_block V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 wipe pages block ptr step top n)
+
+theorem smStripe : SmStripe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (wipe pages : V -> (V -> R) -> R) (block : V -> V -> V -> V -> R)
+    (ptr step top n : V) (P : R -> Prop) (Inside : Prop)
+    (bound : forall (a : R), (Inside -> P a) -> P (lt ptr top a (ret n)))
+    (erase : forall (k : V -> R), Inside -> (forall (x : V), P (k x)) -> P (wipe ptr k))
+    (sample : forall (k : V -> R), (forall (v : V), P (k v)) -> P (pages ptr k))
+    (advance : forall (v : V), P (eq v (lit 0x1)
+      (block (plus ptr step) step top (plus n (lit 0x1))) (ret (lit 0x0)))) =>
+  let valid := fun (v : V) => eq v (lit 0x1)
+    (block (plus ptr step) step top (plus n (lit 0x1))) (ret (lit 0x0));
+  let readback := fun (x : V) => pages ptr valid;
+  bound (wipe ptr readback) (fun (yes : Inside) => erase readback yes
+    (fun (x : V) => sample valid advance))
+
+# A matching load precedes the completion fence. An overshoot or the last miss terminates.
+def SmPoll : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence yield : (V -> R) -> R) (poll : V -> V -> V -> R)
+    (word expected left : V) (P : R -> Prop) (Seen : V -> Prop)
+    (read : forall (k : V -> R), (forall (x : V), Seen x -> P (k x)) -> P (read64 word (lit 0x0) k))
+    (match : forall (x : V) (fail : R), Seen x -> P fail ->
+      P (eq x expected (fence (fun (y : V) => ret (lit 0x1))) fail))
+    (miss : forall (x : V), P (lt expected x (ret (lit 0x0))
+      (eq (sat left (lit 0x1)) (lit 0x0) (ret (lit 0x0))
+        (yield (fun (y : V) => poll word expected (sat left (lit 0x1))))))),
+  P (Plan_smAwait_poll V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 fence yield poll word expected left)
+
+theorem smPoll : SmPoll :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fence yield : (V -> R) -> R) (poll : V -> V -> V -> R)
+    (word expected left : V) (P : R -> Prop) (Seen : V -> Prop)
+    (read : forall (k : V -> R), (forall (x : V), Seen x -> P (k x)) -> P (read64 word (lit 0x0) k))
+    (match : forall (x : V) (fail : R), Seen x -> P fail ->
+      P (eq x expected (fence (fun (y : V) => ret (lit 0x1))) fail))
+    (miss : forall (x : V), P (lt expected x (ret (lit 0x0))
+      (eq (sat left (lit 0x1)) (lit 0x0) (ret (lit 0x0))
+        (yield (fun (y : V) => poll word expected (sat left (lit 0x1))))))) =>
+  let z := lit 0x0;
+  let n := sat left (lit 0x1);
+  let back := yield (fun (y : V) => poll word expected n);
+  let check := fun (x : V) => lt expected x (ret z) (eq n z (ret z) back);
+  let yes := fence (fun (y : V) => ret (lit 0x1));
+  read (fun (x : V) => eq x expected yes (check x))
+    (fun (x : V) (h : Seen x) => match x (check x) h (miss x))

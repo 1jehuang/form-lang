@@ -432,7 +432,7 @@ return 0
 end
 
 # The entry prefix reads only the BSP save frame and BSP-owned mode.
-# With two CPUs each route must join before touching any task, address
+# With peer CPUs each route must join before touching any task, address
 # space, user pointer, signal, clock, or file. Only the BSP runs services.
 proc kernelTrap frame
 local vector error ip fault ticks p log msg arg result cs t
@@ -471,28 +471,6 @@ if result == 0 goto complete
 switch:
 result = call taskSchedule frame
 if result != 0 goto deferred
-goto ready
-complete:
-p = addr sigState
-arg = load64 p 8
-if arg == 0 goto user
-result = call signalDispatch frame
-if result != 0 goto switch
-user:
-return 0
-# Task selection can surface an unfinished AP syscall or exception.
-# Never enter ring 3 from that state, and never substitute the BSP CR2.
-deferred:
-vector = load64 frame Frame_vector
-if vector != 256 goto remote
-p = addr arena
-log = load64 p 24
-goto tracing
-remote:
-ip = load64 frame Frame_ip
-t = call taskSelf
-fault = load64 t 440
-goto exception
 ready:
 result = call signalDispatch frame
 if result != 0 goto switch
@@ -515,6 +493,23 @@ ticks = load64 t Group_ticks
 ticks = ticks + 1
 store64 t ticks Group_ticks
 goto switch
+# A peer can report a not-present fault for a page already filled by
+# another thread by the time we select it. taskSchedule has installed
+# this thread's root and complete user frame on the BSP. Retry the same
+# instruction there with all peers still joined. A real miss or denial
+# traps synchronously with fresh CR2 and PTE status. Never advance IP or
+# replay the stale error against a new mapping. Other exceptions use IP.
+deferred:
+vector = load64 frame Frame_vector
+if vector != 256 goto remote
+p = addr arena
+log = load64 p 24
+goto tracing
+remote:
+if vector == 14 goto user
+ip = load64 frame Frame_ip
+fault = ip
+goto exception
 failed:
 call twinJoin
 error = load64 frame Frame_error
@@ -574,6 +569,14 @@ call kHex fault
 call putByte 10
 call kHalt 125
 return 0
+complete:
+p = addr sigState
+arg = load64 p 8
+if arg == 0 goto user
+result = call signalDispatch frame
+if result != 0 goto switch
+user:
+return 0
 end
 
 # info is the checked direct mapping of the Multiboot header. Only the
@@ -591,7 +594,7 @@ if flags != 4109 goto done
 region:
 base = info & 0xffffffff
 if base < 0x400000 goto bad
-if base > 0xb4000000 goto bad
+if base > 0x80000000 goto bad
 check = base & 4095
 if check != 0 goto bad
 check = base + 0x111000
@@ -605,7 +608,7 @@ if addr32 != check goto bad
 # The loader allocator must end below the framebuffer. fbAdmit also
 # limits the arena base. No device is opened before this scan succeeds.
 if flags == 13 goto text
-check = base + 0xbf00000
+check = base + 0x3ff00000
 check = check >> 10
 addr32 = load32 info Mbi_upper
 if addr32 != check goto bad

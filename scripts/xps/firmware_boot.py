@@ -53,7 +53,9 @@ def media(d, image):
     """Create only a fresh regular FAT file, never an ESP or NVRAM entry."""
     with (d / 'probe.fat').open('xb') as f:
         # Round up only for the self-contained Arch system with its userland.
-        f.truncate((32 if len(image) <= 30 << 20 else 80) << 20)
+        require(0 < len(image) <= 516 << 20, 'invalid firmware image size')
+        needed = (len(image) + (1 << 20) - 1) >> 20
+        f.truncate((32 if needed <= 30 else max(80, needed + 16)) << 20)
     run(d, 'mformat', '-i', 'probe.fat', '-v', 'FORMPROBE', '::')
     run(d, 'mmd', '-i', 'probe.fat', '::/EFI', '::/EFI/BOOT')
     fallback = '::/EFI/BOOT/BOOTX64.EFI'

@@ -38,12 +38,16 @@ class FramebufferFrames(unittest.TestCase):
             (b'fbAddress', b'stop > 0xe0000000', b'stop > 0xe0001000'),
             (b'fbAddress', b'bar >= 0x10000000000', b'bar >= 0x10000001000'),
             (b'fbAddress', b'stop > 0x10000000000', b'stop > 0x10000001000'),
+            (b'fbMap', b'base > 0x80000000', b'base > 0xb4000000'),
+            (b'fbMap', b'base + 0x40000000', b'base + 0xc000000'),
             (b'fbMap', b'load64 info 240', b'load64 info 232'),
             (b'fbMap', b't < 36', b't < 35'),
             (b'fbMap', b't > 52', b't > 53'),
             (b'fbMap', b'1 << t', b'1 << 52'),
             (b'fbMap', b'count = bar + size', b'count = bar + 1'),
             (b'fbMap', b'count > t goto bad', b'count >= t goto bad'),
+            (b'fbAdmit', b'base > 0x80000000', b'base > 0xb4000000'),
+            (b'fbAdmit', b'base + 0x40000000', b'base + 0xc000000'),
             (b'fbAdmit', b'call fbMap info bar size', b'call fbMap bar bar size'),
             (b'fbSlot', b'p = p + 24', b'p = p + 16'),
             (b'fbMap', b'size + 4095', b'size + 4094'),
@@ -86,7 +90,11 @@ class FramebufferFrames(unittest.TestCase):
         self._check_flows('Event', ((b'evCtl', b'kind == 26', b'kind == 25'),))
 
     def test_boot(self):
-        self._check_flows('Supervisor', ((b'bootCommand', b'call fbAdmit info', b'call fbAdmit base'),))
+        self._check_flows('Supervisor', (
+            (b'bootCommand', b'base > 0x80000000', b'base > 0xb4000000'),
+            (b'bootCommand', b'base + 0x3ff00000', b'base + 0xbf00000'),
+            (b'bootCommand', b'call fbAdmit info', b'call fbAdmit base'),
+        ))
 
     def test_poll(self):
         self._check_flows('Poll', ((b'fdReady', b'kind == 26', b'kind == 25'),))

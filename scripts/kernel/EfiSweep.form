@@ -1,0 +1,143 @@
+import EfiSweepPlan
+system implements EfiProfile
+
+# After efiDesk and the current board snapshot, but still before exit.
+# The sealed newc starts at +0x111000. Round its exclusive end up *relative*
+# to the page-aligned arena (whose base need not be MiB aligned).
+proc smPrepare base header vector
+local start stop first text limit root expect
+start = load32 base 64
+expect = base + 0x111000
+if start != expect goto bad
+stop = load32 base 68
+if stop <= start goto bad
+expect = start + 0x1ffff000
+if stop > expect goto bad
+first = stop - base
+first = first + 0xfffff
+first = first >> 20
+first = first << 20
+first = base + first
+store64 header first 24
+call smBounds header
+text = load64 header 32
+limit = load64 header 40
+root = call smTables base vector text limit first
+expect = base + 0x50000
+if root != expect goto bad
+return 1
+bad:
+return 0
+end
+
+# Post-exit, IF clear. Each processor owns complete MiB blocks with the
+# same residue mod count. efiQuiet writes exactly 1 MiB, no shared output.
+# Validate a word from each end of every newly scrubbed 4 KiB page.
+proc smPages p
+local left x
+left = 256
+# cut page p left
+page:
+x = load64 p
+if x != 0 goto bad
+x = load64 p 4088
+if x != 0 goto bad
+p = p + 4096
+left = left - 1
+if left != 0 goto page
+return 1
+bad:
+return 0
+end
+
+proc smSweep base first count index
+local n ptr step endp x
+if count == 0 goto bad
+if count > 16 goto bad
+if index >= count goto bad
+x = base + 0x200000
+if first < x goto bad
+x = base + 0x20200000
+if first > x goto bad
+x = first - base
+x = x & 0xfffff
+if x != 0 goto bad
+endp = base + 0x40000000
+step = count << 20
+ptr = index << 20
+ptr = first + ptr
+n = 0
+# cut block ptr step endp n
+block:
+if ptr >= endp goto done
+call efiQuiet ptr
+x = call smPages ptr
+if x != 1 goto bad
+n = n + 1
+ptr = ptr + step
+goto block
+done:
+return n
+bad:
+return 0
+end
+
+# Only the owner stores its aligned word. x86 WB coherent memory, no
+# aliasing writers or DMA. Terminal outcomes are never reused. The wait
+# budget bounds observations, not elapsed time or CPU performance.
+proc smAwait word expected
+local left value
+left = 0x4000000
+# cut poll word expected left
+poll:
+value = load64 word
+if value == expected goto ready
+if value > expected goto bad
+left = left - 1
+if left == 0 goto bad
+call nvYield
+goto poll
+ready:
+call nvFence
+return 1
+bad:
+return 0
+end
+
+# First long-mode Form function on an AP. A validated slot has a private
+# 16 KiB stack. The bootstrap CAS took that slot from 0 to 1. Publish the
+# hardware identity before readiness, and the verified count before done.
+proc smWorker base index id
+local header count slot p row v first n
+header = base + 0x41000
+count = load64 header 16
+if count > 16 goto bad
+if index >= count goto bad
+p = base + 0x40000
+row = index * 4
+p = p + row
+v = load32 p
+if v != id goto bad
+slot = base + 0x42000
+row = index * 64
+slot = slot + row
+v = load64 slot
+if v != 1 goto bad
+store64 slot id 8
+call nvFence
+store64 slot 2
+p = header + 48
+v = call smAwait p 1
+if v != 1 goto fail
+first = load64 header 24
+n = call smSweep base first count index
+if n == 0 goto fail
+store64 slot n 16
+call nvFence
+store64 slot 3
+return 1
+fail:
+store64 slot 4
+bad:
+return 0
+end

@@ -1,0 +1,149 @@
+import EfiTablesPlan
+system implements EfiProfile
+
+# Only smTables is an entry. Until it returns, no other CPU or DMA agent
+# may access this private pool. Never follow a pointer from its old contents.
+proc smClear ptr
+local endptr
+endptr = ptr + 0x70000
+wipe:
+store64 ptr 0
+ptr = ptr + 8
+if ptr < endptr goto wipe
+return 0
+end
+
+# [page,stop) is one admitted, page-aligned identity window. Pool pages:
+# 0 PML4, 1 PDPT, 2..5 PD, 6..12 PT, 13..111 unused. Even with shared
+# blocks, each upper link is always rewritten identically. No page walks
+# or allocation decisions depend on potentially stale pool contents.
+proc smSpan base page stop mode
+local block origin slot pdpt pd pt index offset dst entry
+next:
+if page >= stop goto done
+index = page >> 30
+index = 3 & index
+pdpt = base + 0x51000
+offset = index << 3
+dst = pdpt + offset
+pd = base + 0x52000
+offset = index << 12
+pd = pd + offset
+entry = 0xfffff000 & pd
+entry = 3 | entry
+store64 dst entry
+offset = page >> 18
+offset = 0xff8 & offset
+dst = pd + offset
+# PS is only for a whole aligned 2 MiB inside a single NX grant. Data
+# and stacks are shorter, leaving only the archive and heap eligible.
+if mode == 1 goto edge
+offset = 0x1fffff & page
+if offset != 0 goto edge
+offset = page + 0x200000
+if stop < offset goto edge
+entry = 0xffe00000 & page
+entry = 0x80 | entry
+entry = mode | entry
+store64 dst entry
+page = offset
+goto next
+edge:
+# Key by absolute block, not grant. Let A = floor(base/2 MiB). All data,
+# stacks and the archive start fit in A or A+1 (slots 0/1 by parity).
+# In A+2..A+511 the only possible partial block contains first (slot 2).
+# The trailing partial block is A+512 (slot 3). Text meeting either end
+# uses that same block's slot. Other text occupies at most two adjacent
+# blocks (slots 4/5 by parity). Block zero is only for the SIPI (slot 6).
+block = page >> 21
+if block == 0 goto low
+slot = 1 & block
+origin = base >> 21
+if block < origin goto outer
+offset = origin + 1
+if block <= offset goto put
+offset = origin + 512
+if offset < block goto outer
+if offset == block goto tail
+slot = 2
+goto put
+tail:
+slot = 3
+goto put
+outer:
+slot = 4 | slot
+goto put
+low:
+slot = 6
+put:
+pt = base + 0x56000
+offset = slot << 12
+pt = pt + offset
+entry = 0xfffff000 & pt
+entry = 3 | entry
+store64 dst entry
+offset = page >> 9
+offset = 0xff8 & offset
+dst = pt + offset
+entry = 0xfffff000 & page
+entry = mode | entry
+store64 dst entry
+page = page + 4096
+goto next
+done:
+return 0
+end
+
+# Preconditions: the caller owns [base,base+1 GiB), the SIPI page and
+# the exact firmware RX span. CPU addresses equal physical addresses,
+# backed by coherent, stable normal RAM. Publish the root only after all
+# stores are visible. AP uses IA-32e 4-level paging, 2 MiB
+# leaves, MAXPHYADDR >= 32, EFER.NXE=1, CR0.WP=1 and no stale translations.
+# No writable aliases or concurrent changes. This code does not load CR3.
+proc smTables base vector text limit first
+local x top delta root pdpt entry start stop
+if base < 0x400000 goto bad
+if 0x80000000 < base goto bad
+if vector < 0x10000 goto bad
+if vector >= 0xa0000 goto bad
+if text < 0x400000 goto bad
+if text >= limit goto bad
+if limit >= 0x100000000 goto bad
+x = limit - text
+if 0x40000 < x goto bad
+x = base | vector
+x = x | text
+x = x | limit
+x = x & 4095
+if x != 0 goto bad
+# first is relative to the arena, not necessarily MiB-aligned itself.
+delta = first - base
+if delta < 0x200000 goto bad
+if 0x20200000 < delta goto bad
+x = delta & 0xfffff
+if x != 0 goto bad
+top = base + 0x40000000
+if limit <= base goto valid
+if text < top goto bad
+valid:
+root = base + 0x50000
+call smClear root
+pdpt = base + 0x51000
+entry = 0xfffff000 & pdpt
+entry = 3 | entry
+store64 root entry
+stop = vector + 4096
+call smSpan base vector stop 1
+call smSpan base text limit 1
+start = base + 0x40000
+call smSpan base start root 0x8000000000000003
+start = base + 0xc0000
+stop = base + 0x100000
+call smSpan base start stop 0x8000000000000003
+start = base + 0x111000
+call smSpan base start first 0x8000000000000001
+call smSpan base first top 0x8000000000000003
+return root
+bad:
+return 0
+end

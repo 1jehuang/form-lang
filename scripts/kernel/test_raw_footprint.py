@@ -383,7 +383,44 @@ class RawFootprint(unittest.TestCase):
         row = quote(EFI, data)
         self.assertEqual(row['tape'], 'pppSiieiqKiqiKiqiiKiqiqiqiiKiqiiqiKiiiwiKiiq8iicjiSoootSwiiiASt'
                          'iiMtKHjKiiepCESpepkiKKKKiKiKiKiiJ'
-                         'KiiiQtiiiiVi3tiiiiViiii5tKtKtiUUj')
+                         'KiiiQtiiiiVi3tiiiiViiii5tKtKtiUUj'
+                         'piKiiqiiqiKiqiqiqiKiqeoteotiotehehtiqiiqiiqiqi4iiq4qi4qKqjiddi4qKqj'
+                         'iiKiqiiiKKKititKKiiiiKKKiiiqiqqjKiiiieiMdedededehKt'
+                         'KiKKiiDKiiKJiKKK4iKeKiKiKKiKJiiKii8qiq4qijiiiimqiNiiii8Aiqi18iieiJKHj'
+                         'KNihhhhiehehhbihihihihihdbehTpepkiKKKiKKiKbeheibdbdiiqebdbdTiiiKiiK'
+                         'ieiKiiiKiKiKiKiqiqiqi4iiqddddd4iqjiqiKiqiiiKiiKiiKiiKiiKKHK8qKhjKHK8'
+                         'qKmii8hiiiiqiq8q8qiihiKiMiq8iiiqiiiijhiKhh8ehehi8q8q8q8q8q8q8iihiKKK'
+                         'Ki8iiKi8iiKG8KNoooooooooooooooSLppjppjppjppjppjppjppjppjpjppjpjpjpjp'
+                         'jpjppjppjpjppjppjppjpjppjppjppjppjppjppjppjpjpjppjppjLhNpPpppppipppp'
+                         'pppppppppppKirq8qidjiiiKmrqoooooooooooooooSLrqrq8KhiiiiMNiFeiiMiiKii'
+                         'hiKiih8iqiqmhjmhjmhmKhiK8qqjKi8KKhHj')
+        self.assertEqual({k: v for k, v in row['exports'].items() if k.startswith('sm')},
+                         dict(smCpu=129, smBounds=159, smSend=164, smDelay=211, smArm=228))
+        self.assertEqual([row['labels'][name] for name in ('smBegin', 'smFlat', 'smLong', 'smPark')],
+                         [247, 259, 276, 313])
+        self.assertEqual([row['labels'][name] for name in ('apHigh', 'apClone', 'apVectors',
+                                                          'apSys', 'apTrap', 'apDone', 'apDead')],
+                         [316, 461, 551, 641, 650, 742, 757])
+        self.assertEqual(row['instructions'][757:], ['hlt', 'jmp apDead'])
+        self.assertEqual(row['instructions'][247:259], [
+            'cli', 'cld', 'movw %cs,%ax', 'movw %ax,%ds', 'movzwl %ax,%ebp', 'shll $4,%ebp',
+            'lgdtl (smGdtr-smBegin)', 'movl %cr0,%eax', 'andl $0x9ffffff3,%eax',
+            'orl $0x10023,%eax', 'movl %eax,%cr0', 'ljmpl $8,$0'])
+        for old, new in [(b'.code16', b'.code32'), (b'.code16', b'.code18'),
+                         (b'ljmpl $8,$0', b'ljmpl $24,$0'),
+                         (b'0x41010(%rdi)', b'0x41008(%rdi)'),
+                         (b'lock cmpxchgq', b'cmpxchgq'), (b'0x42000(%rdi', b'0x42008(%rdi'),
+                         (b'0x310(%r8)', b'0x300(%r8)'), (b'0x830,%ecx', b'0x832,%ecx'),
+                         (b'movq %rax,0x8058(%r12)', b'movq %rax,0x8060(%r12)'),
+                         (b'0x8000000000000001,%rdx', b'0x8000000000000007,%rdx'),
+                         (b'movq %rsp,-0x7fffdfc0', b'movq %rsp,-0x7fffdfc8'),
+                         (b'leaq apSys(%rip)', b'leaq apDead(%rip)'),
+                         (b'loop apGates', b'loop apGates\nmovb $0xee,2101(%rdi)'),
+                         (b'apDead-smBegin+3', b'apDead-smBegin+2'),
+                         (b'0xc4000(%rdi', b'0xc0000(%rdi'), (b'fk_3_smWorker', b'fk_3_efiTable')]:
+            self.assertEqual(data.count(old), 1)
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                quote(EFI, data.replace(old, new))
         self.assertEqual(row['exports']['efiInvoke'], 55)
         self.assertEqual(row['labels']['efiFeatures'], 26)
         self.assertEqual(row['instructions'][16:26], [
@@ -446,6 +483,13 @@ class RawFootprint(unittest.TestCase):
             digest = pin(original)
             self.assertEqual(template.count(digest), 1)
             for old, new, repin in [(b'andl $4,%eax', b'andl $0,%eax', False),
+                                    (b'ljmpl $24,$0', b'ljmpl $8,$0', True),
+                                    (b'lock cmpxchgq', b'cmpxchgq', True),
+                                    (b'fk_3_smWorker', b'fk_3_efiTable', True),
+                                    (b'leaq apSys(%rip)', b'leaq apDead(%rip)', True),
+                                    (b'movq $3,(%rdi)', b'movq $2,(%rdi)', True),
+                                    (b'0x8000000000000001,%rdx', b'0x8000000000000003,%rdx', True),
+                                    (b'0x50000(%edi)', b'0x51000(%edi)', True),
                                     (b'andl $4,%eax', b'andl $0,%eax', True),
                                     (b'movl $36,%r8d', b'movl $52,%r8d', True),
                                     (b'xorl %r9d,%r9d', b'movl $1,%r9d', True),

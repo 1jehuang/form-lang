@@ -219,7 +219,7 @@ def run(directory, command, timeout, *, linux, keys, expected_bar=0x80000000):
     # OVMF assigns the aperture beyond the supervisor's 3 GiB direct map.
     # Keep this choice identical on Linux and Form; corroborate via QMP.
     cmd = list(command)
-    if cmd.count('-m') != 1 or cmd[cmd.index('-m')+1:][:1] not in (['512'], ['512M']):
+    if cmd.count('-m') != 1 or cmd[cmd.index('-m')+1:][:1] not in (['1536'], ['1536M']):
         raise ValueError('invalid baseline VM memory')
     if expected_bar == 0xc0000000:
         cmd[cmd.index('-m') + 1] = '2560M'

@@ -41,6 +41,7 @@ class PanelAdmission(unittest.TestCase):
             ('WallAttach', 'ArchFlow_wallAttach_scan', 'chosen 2 512', 'chosen 2 1536'),
             ('WallAttach', 'ArchFlow_wallAttach_scan', 'x = x & 6', 'x = x & 2'),
             ('WallMode', 'ArchFlow_wallMode', '0x8000000000 24', '0x800000000 24'),
+            ('WallMode', 'ArchFlow_efiWall', 'if base > 0x80000000', 'if base > 0xb4000000'),
             ('WallMode', 'ArchFlow_efiWall', 'if x < 328', 'if x < 327'),
             ('WallMode', 'ArchFlow_efiWall', 'free mode 0 0 0 0', 'free base 0 0 0 0'),
             ('WallMode', 'wallExact', 'store32 info 3072 32', 'store32 info 2880 32'),

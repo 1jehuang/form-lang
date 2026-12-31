@@ -27,7 +27,7 @@ def Plan_efiStage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let imageBytes := lit 0x300000;
   let source := plus bundle (lit 0x10);
   let start := plus base (lit 0x111000);
-  let upper := shr (sat (plus base (lit 0xc000000)) oneMiB) (lit 0xa);
+  let upper := shr (sat (plus base (lit 0x40000000)) oneMiB) (lit 0xa);
   let table := plus base (lit 0x40);
   let info := write32 base;
   let mod := write32 table;
@@ -70,14 +70,16 @@ def Plan_efiEnd (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (fail : V -> (V -> R) -> R) (invoke : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (jump : V -> (V -> R) -> R) (snapshot : V -> V -> V -> V -> (V -> R) -> R)
-    (stop : (V -> R) -> R) (admit : V -> (V -> R) -> R) (handle work base get leave system : V) : R :=
+    (stop : (V -> R) -> R) (admit launch : V -> (V -> R) -> R)
+    (handle work base get leave system : V) : R :=
   let z := lit 0x0;
   let before := ret z;
   let late := stop (fun (ignored : V) => before);
   let transfer := jump base (fun (ignored : V) => late);
   let probe := admit base (fun (err : V) => eq err z transfer (fail err (fun (ignored : V) => late)));
+  let cpu := launch base (fun (ok : V) => eq ok (lit 0x1) transfer late);
   let enter := read32 work (lit 0x2c) (fun (mode : V) =>
-    eq mode (lit 0x2) transfer (eq mode (lit 0x1) probe late));
+    eq mode (lit 0x2) cpu (eq mode (lit 0x1) probe late));
   let acquire := snapshot get work (plus base (lit 0x1000)) system;
   let close := fun (next : V -> R) => read64 work (lit 0x18) (fun (key : V) =>
     invoke leave handle key z z z next);
@@ -110,7 +112,7 @@ def Plan_efiLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let exhausted := ret (lit 0x8000000000000009);
   let low := lit 0x100000;
   let lowPages := lit 0x300;
-  let pages := lit 0xc000;
+  let pages := lit 0x40000;
   let reserve := fun (len mode services alloc free get exit : V) =>
     let freeLow := fun (last : R) => read64 work z (fun (p : V) =>
       invoke free p lowPages z z z (fun (ignored : V) => last));
@@ -129,7 +131,7 @@ def Plan_efiLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       let boot := stage base bundle len (fun (ignored : V) =>
         read32 work (lit 0x28) (fun (bits : V) => write64 base (lit 0xf0) bits
           (options services handle base (fun (valid : V) => eq valid one (eq mode two memory fetch) release))));
-      lt base (lit 0x400000) release (lt (lit 0xb4000000) base release
+      lt base (lit 0x400000) release (lt (lit 0x80000000) base release
         (eq (band base (lit 0xfff)) z boot release));
     let high := write64 work (lit 0x8) (lit 0xbfffffff)
       (invoke alloc one two pages (plus work (lit 0x8)) z (fun (status : V) =>
@@ -150,4 +152,4 @@ def Plan_efiLoad (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq mode z (ret (lit 0x8000000000000003)) (write32 work (lit 0x2c) mode
         (lt last bundle bad (lt (lit 0x100000000) last bad (ready len mode))))));
   eq handle z bad (read64 bundle z (fun (len : V) => eq len z bad
-    (lt (lit 0x4000000) len bad (read64 bundle (lit 0x8) (bounds len)))))
+    (lt (lit 0x1ffff000) len bad (read64 bundle (lit 0x8) (bounds len)))))

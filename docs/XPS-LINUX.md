@@ -222,7 +222,7 @@ Linux ABI. Its device results do not grant the supervisor access to
 physical storage or audio.
 
 In the Linux/Form pairs each side gets fresh files and a single-vCPU Q35 VM per boot.
-The default is 512 MiB. A second display case uses 2,560 MiB to move the
+The default for the paired EFI initrd tests is 1,536 MiB. A second display case uses 2,560 MiB to move the
 video aperture. For the paired initrd cases, OVMF starts systemd-boot
 on a disposable emulated NVMe namespace. The FAT partition contains one Boot Loader Specification Type #1
 entry. The paths, options, boot manager and newly constructed RAM disk are
@@ -1004,10 +1004,10 @@ and byte limits for both proofs. No row or byte is omitted.
 Before exiting boot services, the loader checks both allocations against
 that attempt's UEFI 2.11 x64 memory map. The 3 MiB supervisor window
 [1 MiB, 4 MiB) includes zero-initialized storage, not just the ELF file
-contents. Its 768 pages and the separate 192 MiB arena's 49,152 pages
+contents. Its 768 pages and the separate 1 GiB arena's 262,144 pages
 must each appear exactly once as non-runtime loader data. The Form
 [map laws](../scripts/kernel/EfiMapPlan.form) check the disjoint ranges
-of marks, the erase length and the initial count of 49,920. Split or
+of marks, the erase length and the initial count of 262,912. Split or
 unordered descriptors are fine. A stale key requires a fresh map **and**
 a fresh coverage check. The Form
 loop rule requires no missing pages and no unconsumed map bytes on success.
@@ -1025,6 +1025,9 @@ local APIC or x2APIC entry. A failed board check before the first exit
 returns `EFI_UNSUPPORTED`. After an unsuccessful exit attempt, a failure
 on retry stops the handoff. The checks do not evaluate AML, route physical
 interrupts, park extra processors or establish that a device really works.
+Only the [self-contained Arch path](XPS-ARCH.md#how-processors-join) uses
+the new AP startup and parallel user execution transport. The larger
+embedded image limit does not increase the 64 MiB external carrier limit.
 
 On the external transport with the Linux EFI initrd vendor path present,
 the loader uses UEFI 2.11

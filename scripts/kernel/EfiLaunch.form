@@ -1,0 +1,178 @@
+import EfiLaunchPlan
+system implements EfiProfile
+
+# Intel SDM Vol. 3A, MP initialization protocol for integrated APICs.
+# Only targeted commands for the non-BSP entries of the admitted roster.
+# An APIC delivery receipt is necessary but not sufficient for admission.
+proc smWave row n cpu command
+local id ok
+# cut send row n cpu command
+send:
+if n == 0 goto done
+id = load32 row
+ok = call smSend cpu id command
+if ok != 1 goto bad
+row = row + 4
+n = n - 1
+goto send
+done:
+return 1
+bad:
+return 0
+end
+
+# 10 ms, 200 us and 200 us minimum for the admitted TSC bound.
+# Send no INIT deassert on x2APIC, where this message is unsupported.
+proc smStart row n cpu vector
+local v sipi mode
+sipi = vector >> 12
+if sipi < 16 goto bad
+if sipi >= 160 goto bad
+sipi = sipi | 0x4600
+v = call smWave row n cpu 0xc500
+if v != 1 goto bad
+v = call smDelay 100000000
+if v != 1 goto bad
+mode = cpu >> 8
+if mode == 2 goto start
+v = call smWave row n cpu 0x8500
+if v != 1 goto bad
+start:
+v = call smWave row n cpu sipi
+if v != 1 goto bad
+v = call smDelay 2000000
+if v != 1 goto bad
+v = call smWave row n cpu sipi
+if v != 1 goto bad
+v = call smDelay 2000000
+if v != 1 goto bad
+return 1
+bad:
+return 0
+end
+
+# Each AP must join both barriers under its own ID. Check a nonempty
+# stripe at completion. The distinct records cannot stand in for each other.
+proc smJoin row slot n phase
+local id v
+# cut check row slot n phase
+check:
+if n == 0 goto done
+v = call smAwait slot phase
+if v != 1 goto bad
+id = load32 row
+v = load64 slot 8
+if id != v goto bad
+if phase != 3 goto next
+v = load64 slot 16
+if v == 0 goto bad
+next:
+row = row + 4
+slot = slot + 64
+n = n - 1
+goto check
+done:
+return 1
+bad:
+return 0
+end
+
+# Clear all active slots in their entirety before publishing the low page.
+proc smReset slot n
+if n == 0 goto done
+# cut clear slot n
+clear:
+store64 slot 0
+store64 slot 0 8
+store64 slot 0 16
+store64 slot 0 24
+store64 slot 0 32
+store64 slot 0 40
+store64 slot 0 48
+store64 slot 0 56
+slot = slot + 64
+n = n - 1
+if n != 0 goto clear
+done:
+return 0
+end
+
+# Each private mailbox is zero BSS on this sealed supervisor. The AP
+# publishes state 2 only on its permanent high root after its first real
+# timer interrupt. No retired root, surrogate ID or silent fallback.
+proc smReady row page n
+local v id
+# cut poll row page n
+poll:
+if n == 0 goto done
+v = call smAwait page 2
+if v != 1 goto bad
+id = load32 row
+v = load64 page 128
+if v != id goto bad
+v = load64 page 56
+if v == 0 goto bad
+row = row + 4
+page = page + 8192
+n = n - 1
+goto poll
+done:
+return 1
+bad:
+return 0
+end
+
+# Embedded mode only, after a successful ExitBootServices. The BSP is
+# the sole writer of release. Exit failures quarantine the entire arena:
+# never return to EFI, boot the supervisor, or reuse a late AP's stack.
+proc smLaunch base
+local header vector cpu count v ids slots peers row first id
+header = base + 0x41000
+vector = load64 header
+cpu = load64 header 8
+count = load64 header 16
+if count == 0 goto bad
+if count > 16 goto bad
+v = call smCpu
+if v == 0 goto bad
+if v != cpu goto bad
+ids = base + 0x40000
+id = cpu & 255
+v = load32 ids
+if v != id goto bad
+v = cpu >> 8
+v = call smParkTables base vector count v
+if v != 1 goto bad
+# Exclusive lower bound on live RAM table storage is the archive end.
+v = load32 base 68
+store64 header v 64
+slots = base + 0x42000
+store64 header 0 48
+store64 header 0 56
+call smReset slots count
+call smArm base vector
+if count == 1 goto release
+peers = count - 1
+row = ids + 4
+first = slots + 64
+v = call smStart row peers cpu vector
+if v != 1 goto bad
+v = call smJoin row first peers 2
+if v != 1 goto bad
+release:
+store64 slots 1
+call nvFence
+store64 header 1 48
+v = call smWorker base 0 id
+if v != 1 goto bad
+v = call smJoin ids slots count 3
+if v != 1 goto bad
+row = ids + 4
+peers = count - 1
+v = call smReady row 0x2f9000 peers
+if v != 1 goto bad
+store64 header 0x32504d534d524f46 56
+return 1
+bad:
+return 0
+end

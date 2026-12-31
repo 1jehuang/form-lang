@@ -19,6 +19,9 @@ else:
     from boot_volume import CMDLINE as _CMDLINE, DISPLAY_CMDLINE, NVME, ROOT_OPTIONS, VIRTIO, _gpt, populate
 
 _LIMIT = 64 << 20
+# Exclusive to plain, in-image Arch systems. The low 32 bits of the
+# digest bit count must hold the entire payload, including final padding.
+EMBEDDED_LIMIT = (512 << 20) - 4096
 _KERNEL = Path('/usr/lib/modules') / os.uname().release / 'vmlinuz'
 _DONE = b'FORM CONTROL DONE'
 _TERMINAL = re.compile(rb'(?m)^' + re.escape(_DONE) + rb'\r*\n')
@@ -78,6 +81,17 @@ _DIRECT_NAMES = 8192
 
 
 def _member(files, *, console, direct=False, groups=(), projections=(), owners=(), observed_modes=()):
+    return _encode(files, console=console, direct=direct, groups=groups, projections=projections,
+                   owners=owners, observed_modes=observed_modes, capacity=_LIMIT)
+
+
+def embedded(files):
+    """One plain, directly booted RAM system. No volume or disk projections."""
+    return _encode(files, console=False, direct=True, groups=(), projections=(), owners=(),
+                   observed_modes=(), capacity=EMBEDDED_LIMIT)[0]
+
+
+def _encode(files, *, console, direct, groups, projections, owners, observed_modes, capacity):
     if type(groups) is not tuple or type(console) is not bool:
         raise ValueError('invalid hard-link groups or console setting')
     if type(direct) is not bool or (direct and console):
@@ -203,7 +217,7 @@ def _member(files, *, console, direct=False, groups=(), projections=(), owners=(
         uid, gid = ownership.get(path, (0, 0))
         fields = (number, mode, uid, gid, count, 0, len(data),
                   0, 0, major, minor, len(name), 0)
-        if len(out) + 110 + len(name) + len(data) + 6 > _LIMIT:
+        if len(out) + 110 + len(name) + len(data) + 6 > capacity:
             raise ValueError('initramfs too large')
         out.extend(('070701' + ''.join(f'{v:08x}' for v in fields)).encode())
         for chunk in (name, data):
@@ -227,6 +241,8 @@ def _member(files, *, console, direct=False, groups=(), projections=(), owners=(
     records = len(out)
     emit('/TRAILER!!!', 0)
     out.extend(b'\0' * (-len(out) % 512))
+    if len(out) > capacity:
+        raise ValueError('padded initramfs too large')
     return bytes(out), records
 
 
@@ -375,7 +391,7 @@ def _launch(kernel, work, initrd, tree, *, keys=None, expected_bar=0x80000000):
             tree.populate(Path(tmp), image)
         cmd = ['/usr/bin/qemu-system-x86_64', '-no-user-config', '-nodefaults',
                '-machine', 'q35', '-accel', 'tcg,thread=single', '-cpu', 'max',
-               '-smp', '1', '-m', '512M', '-nic', 'none', '-display', 'none',
+               '-smp', '1', '-m', '1536M', '-nic', 'none', '-display', 'none',
                '-monitor', 'none', '-serial', 'file:serial' if display else 'stdio', '-no-reboot',
                '-bios', _OVMF, *(NVME if tree is None or nvroot else VIRTIO)]
         if display:

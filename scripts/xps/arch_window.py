@@ -76,7 +76,7 @@ def show(monitor):
     window.add(box)
     bar = Gtk.Box(spacing=14, margin=10)
     start = Gtk.Button(label='Start guest')
-    status = Gtk.Label(label='Read-only boot image. Guest files are temporary. No network.')
+    status = Gtk.Label(label='Read-only boot image. Guest files are temporary. No external network.')
     bar.pack_start(start, False, False, 0)
     bar.pack_start(status, False, False, 0)
     box.pack_start(bar, False, False, 0)
