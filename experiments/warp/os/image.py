@@ -5,6 +5,7 @@ import struct
 import subprocess
 from hashlib import sha256
 from pathlib import Path
+from typing import NamedTuple
 
 from entry import veneer
 
@@ -151,7 +152,19 @@ def multiboot(length):
     )
 
 
-def lower(data, base, index, watch):
+class Site(NamedTuple):
+    address: int
+    body: bytes
+    op: str
+    arg: int
+    effect: str
+    frame: int
+    proc: str
+    row: int
+
+
+def linked(data, base):
+    """One entry per linked instruction. Targets are local to this image."""
     name = "form-kernel" if base == KERNEL else "form-fip"
     elf = data["form-kernel.elf" if base == KERNEL else name]
     lines = iter(data[name + ".model"].decode("ascii").splitlines())
@@ -170,7 +183,7 @@ def lower(data, base, index, watch):
     ips = {}
     cursor = base
     for number, line in enumerate(lines):
-        kind, i, at, op, _, arg, _, raw, proc, row = line.split()
+        kind, i, at, op, effect, arg, frame, raw, proc, row = line.split()
         addr, body = int(at, 16), bytes.fromhex(raw)
         require(
             kind == "site"
@@ -181,34 +194,43 @@ def lower(data, base, index, watch):
             "bad linked instruction",
         )
         require((proc == "@raw") == (addr < end), "raw profile boundary mismatch")
-        if row == "0" and op == "x":
-            watch[proc] = index + number
-        sites.append((addr, body, op, int(arg, 16)))
-        ips[addr] = index + number
+        sites.append(Site(addr, body, op, int(arg, 16), effect, int(frame), proc, int(row)))
+        ips[addr] = number
         cursor += len(body)
     require(len(sites) == int(count) and cursor == base + int(span), "incomplete linked model")
     # All direct transfers have to agree with the linked native target. For
     # generated instructions the existing Form model supplies operands, not
     # source-level names or a trace of this particular guest.
-    tape = bytearray()
-    lookup = bytearray(4 * len(text))
-    for pc, (addr, body, op, arg) in enumerate(sites):
-        struct.pack_into("<I", lookup, (addr - base) * 4, pc + index)
-        if addr < end:
-            code, arg = veneer(addr, body, op, ips)
-        else:
+    for addr, body, op, arg, *_ in sites:
+        if addr >= end:
             require(
                 len(op) == 1 and op in "01234ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuwxyz",
                 f"unhandled model operation {op!r}",
             )
-            code = ord(op)
             if op in "CHIJKLMN":
                 target = (
                     addr
                     + len(body)
                     + int.from_bytes(body[-1 if len(body) == 2 else -4 :], "little", signed=True)
                 )
-                require(ips.get(target) == index + arg, "model transfer mismatch")
+                require(ips.get(target) == arg, "model transfer mismatch")
+    return sites
+
+
+def lower(data, base, index, watch):
+    sites = linked(data, base)
+    ips = {site.address: index + i for i, site in enumerate(sites)}
+    tape = bytearray()
+    lookup = bytearray(4 * (sites[-1].address + len(sites[-1].body) - base))
+    for pc, (addr, body, op, arg, _, _, proc, row) in enumerate(sites):
+        struct.pack_into("<I", lookup, (addr - base) * 4, pc + index)
+        if proc == "@raw":
+            code, arg = veneer(addr, body, op, ips)
+        else:
+            if row == 0 and op == "x":
+                watch[proc] = index + pc
+            code = ord(op)
+            if op in "CHIJKLMN":
                 arg += index
         tape += struct.pack("<IIQ", code, addr, arg)
     return tape, lookup
