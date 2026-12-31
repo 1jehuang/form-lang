@@ -134,6 +134,40 @@ class HttpsTest(unittest.TestCase):
         self.assertEqual((failed['url'], failed['flags']), (page['url'], 8))
         self.assertEqual(failed['pixels'].tobytes(), page['pixels'].tobytes())
 
+    def test_agent_reports_http_failure_without_committing_or_disclosing_body(self):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(self.work / 'reader.test.crt', self.work / 'reader.test.key')
+        home = self.work / 'home.html'
+        home.write_text('<title>Keep</title>')
+        for initial, code in ((True, 403), (False, 404)):
+            client, server = socket.socketpair()
+            env = dict(os.environ, HTTPS_FIXTURE_FDS=str(client.fileno()),
+                       HTTPS_FIXTURE_CA=str(self.work / 'reader.test.crt'))
+            url = ORIGIN + '/unavailable'
+            cmd = [self.browser, '--agent', '--online', url if initial else home]
+            with client, server, subprocess.Popen(cmd, cwd=self.work, env=env, pass_fds=[client.fileno()],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
+                try:
+                    client.close()
+                    if not initial:
+                        p.stdin.write(('open:' + url + '\nback\n').encode())
+                        p.stdin.flush()
+                    body = response('not-visible-body').replace(b'200 OK', f'{code} not-visible-reason'.encode())
+                    self.serve(context, server, '/unavailable', body)
+                    out, _ = p.communicate(timeout=10)
+                finally:
+                    if p.poll() is None:
+                        p.kill()
+            self.assertEqual(p.returncode, int(initial))
+            self.assertNotIn(b'not-visible', out)
+            states = [json.loads(line) for line in out.splitlines()]
+            failed = states[0 if initial else 1]
+            self.assertEqual((failed['error'], failed['http_status']), ('navigation_failed', code))
+            self.assertEqual(failed['revision'], 0 if initial else 1)
+            if not initial:
+                self.assertEqual(failed['title'], 'Keep')
+                self.assertNotIn('http_status', states[2])
+
     def test_agent_one_shot_get_and_no_replay(self):
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(self.work / 'reader.test.crt', self.work / 'reader.test.key')

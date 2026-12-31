@@ -19,12 +19,15 @@ static const char *boolean(bool b) { return b ? "true" : "false"; }
  * terminated. Never forward a renderer-provided JSON fragment. */
 #define STRING(s) json_quote(stdout, W(s), strnlen((s), sizeof(s)))
 
-static bool error_reply(unsigned revision, const char *code, const char *message) {
+static void failure_details(const Driver *d) {
+    fputs(",\"message\":", stdout);
+    STRING(d->error);
+    if (d->http_failure) printf(",\"http_status\":%u", d->http_failure);
+}
+
+static bool error_reply(unsigned revision, const char *code, const Driver *failure) {
     printf("{\"ok\":false,\"revision\":%u,\"error\":\"%s\"", revision, code);
-    if (message && *message) {
-        fputs(",\"message\":", stdout);
-        json_quote(stdout, W(message), strlen(message));
-    }
+    if (failure) failure_details(failure);
     puts("}");
     return !ferror(stdout) && !fflush(stdout);
 }
@@ -76,8 +79,8 @@ static bool report(Agent *a, Driver *d, unsigned offset) {
     fputs(",\"title\":", stdout); STRING(p->info.title);
     fputs(",\"status\":", stdout); STRING(p->info.status);
     if (*d->error) {
-        fputs(",\"error\":\"navigation_failed\",\"message\":", stdout);
-        STRING(d->error);
+        fputs(",\"error\":\"navigation_failed\"", stdout);
+        failure_details(d);
     }
     printf(",\"back\":%s,\"forward\":%s,\"width\":%u,\"height\":%u,\"scroll\":%u,\"bottom\":%u,"
            "\"offset\":%u,\"next\":", boolean(brPeek(nav, BACK)), boolean(brPeek(nav, FORWARD)),
@@ -195,7 +198,7 @@ static bool valid_line(const char *line, size_t n) {
 int agent_session(Driver *d, const char *home) {
     Agent a = {.revision = 1};
     if (!visit(d, VISIT, home)) {
-        error_reply(0, "navigation_failed", d->error);
+        error_reply(0, "navigation_failed", d);
         return 1;
     }
     if (!report(&a, d, 0)) return 1;

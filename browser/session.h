@@ -19,7 +19,7 @@ typedef struct {
     Tab tab;
     int root;
     bool online, mobile, agent, bundled, acted, stopped;
-    unsigned w, h;
+    unsigned w, h, http_failure;
     char error[MAX_TITLE];
 } Driver;
 

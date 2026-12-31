@@ -76,6 +76,9 @@ An observation includes `ok`, `revision`, committed `url`, `title`, `status`,
 `text` and `controls`. A successful find adds `match` and `matches`. Inspect
 the resulting URL, values and status: `ok` means the command ran, **not** that
 validation passed, a form was sent or any real-world task was completed.
+`navigation_failed` includes a `message` and, for a rejected HTTP response
+to a document request, a numeric `http_status`. The rejected body and headers
+are not returned. Failure to load the initial page ends the session at revision 0.
 
 * `observe` or `observe 0` reads from the beginning. Pass `observe OFFSET`
   with the returned `next` until it is null. The offset is a retained draw

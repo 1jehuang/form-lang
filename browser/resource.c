@@ -186,7 +186,7 @@ static bool allowed_type(const char *type, unsigned kind) {
 }
 
 static const char *response(CURL *curl, unsigned kind, const char *url, char *next,
-                            bool same_origin) {
+                            bool same_origin, Access *access) {
     long status = 0;
     struct curl_header *header;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
@@ -197,7 +197,12 @@ static const char *response(CURL *curl, unsigned kind, const char *url, char *ne
             return "Invalid HTTPS redirect";
         if (same_origin && !brOrigin(W(url), W(next))) return "Cross-origin redirect blocked";
     } else {
-        if (status != 200) return "Unsuccessful HTTP response";
+        if (status != 200) {
+            /* Report only the document's code, never an asset failure or
+             * server-supplied reason, headers or error document. */
+            if (kind == OPEN && status >= 100 && status <= 599) access->http_failure = status;
+            return "Unsuccessful HTTP response";
+        }
         if (curl_easy_header(curl, "Content-Type", 0, CURLH_HEADER, -1, &header) != CURLHE_OK ||
             header->amount != 1 || !allowed_type(header->value, kind))
             return "Unsupported HTTP content type";
@@ -240,7 +245,8 @@ static const char *fetch(Download *d, char *url, unsigned kind) {
             if (!curl) return "Cannot initialize HTTPS";
             CURLcode rc = transfer(curl, current, d);
             if (current[strcspn(current, "?#")] == '?') same_origin = true;
-            error = rc == CURLE_OK ? response(curl, kind, current, next, same_origin) : curl_easy_strerror(rc);
+            error = rc == CURLE_OK ? response(curl, kind, current, next, same_origin, access)
+                                  : curl_easy_strerror(rc);
             curl_easy_cleanup(curl);
         }
         if (cancelled(access)) return "Request cancelled";

@@ -45,7 +45,7 @@ typedef struct {
     int root;
     bool online, bundled, deferred;
     atomic_bool *cancel;
-    unsigned requests;
+    unsigned requests, http_failure;
     size_t bytes;
 } Access;
 

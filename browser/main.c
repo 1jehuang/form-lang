@@ -59,6 +59,7 @@ bool pair(const char *s, unsigned *a, unsigned *b, char sep) {
 
 bool visit(Driver *d, unsigned action, const char *ref) {
     char url[URL_CAP];
+    d->http_failure = 0;
     if (!location(&d->tab, action, ref, url)) {
         label(d->error, sizeof d->error, "Invalid URL or history boundary");
         if (!d->mobile && !d->agent) fprintf(stderr, "%s\n", d->error);
@@ -69,6 +70,7 @@ bool visit(Driver *d, unsigned action, const char *ref) {
                      .deferred = d->agent};
     Page *next = load_page(&access, url, d->w, d->h, d->error);
     if (!next) {
+        d->http_failure = access.http_failure;
         if (!d->mobile && !d->agent) fprintf(stderr, "%s\n", d->error);
         return false;
     }
