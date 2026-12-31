@@ -172,31 +172,100 @@ def Plan_filetypes (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (contains buf n token (lit 0x7) (fun (tmpOk : V) =>
     (ret tmpOk)))))) (ret (lit 0x0))))))))
 
+def Plan_runQuota (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (info : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let pages := fun (bytes : V) =>
+    lt (lit 0x60000000) bytes bad
+      (eq (band bytes (lit 0xfff)) z (quot (shr bytes (lit 0xc)) (lit 0x5) ret) bad);
+  raw (lit 0x63) info z z z (fun (status : V) => eq status z
+    (read32 info (lit 0x68) (fun (unit : V) => eq unit (lit 0x1)
+      (read64 info (lit 0x20) pages) bad)) bad)
+
+# For any observation preserved by the syscall and field guards, the
+# non-refusal path divides whole pages by five. Fit and Aligned are the
+# evidence supplied by the two successful comparisons, not OS axioms.
+def RuntimeFifth : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (info : V) (P : R -> Prop) (Fit Aligned : V -> Prop),
+    (forall (k : V -> R), (forall (s : V), P (k s)) ->
+      P (raw (lit 0x63) info (lit 0x0) (lit 0x0) (lit 0x0) k)) ->
+    (forall (s : V) (r : R), P r -> P (eq s (lit 0x0) r (ret (lit 0x0)))) ->
+    (forall (k : V -> R), (forall (u : V), P (k u)) -> P (read32 info (lit 0x68) k)) ->
+    (forall (u : V) (r : R), P r -> P (eq u (lit 0x1) r (ret (lit 0x0)))) ->
+    (forall (k : V -> R), (forall (b : V), P (k b)) -> P (read64 info (lit 0x20) k)) ->
+    (forall (b : V) (r : R), (Fit b -> P r) -> P (lt (lit 0x60000000) b (ret (lit 0x0)) r)) ->
+    (forall (b : V) (r : R), (Aligned b -> P r) ->
+      P (eq (band b (lit 0xfff)) (lit 0x0) r (ret (lit 0x0)))) ->
+    (forall (b : V), Fit b -> Aligned b -> P (quot (shr b (lit 0xc)) (lit 0x5) ret)) ->
+    P (Plan_runQuota V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw info)
+
+theorem runtimeFifth : RuntimeFifth :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (info : V) (P : R -> Prop) (Fit Aligned : V -> Prop)
+    (sys : forall (k : V -> R), (forall (s : V), P (k s)) ->
+      P (raw (lit 0x63) info (lit 0x0) (lit 0x0) (lit 0x0) k))
+    (status : forall (s : V) (r : R), P r -> P (eq s (lit 0x0) r (ret (lit 0x0))))
+    (unit : forall (k : V -> R), (forall (u : V), P (k u)) -> P (read32 info (lit 0x68) k))
+    (one : forall (u : V) (r : R), P r -> P (eq u (lit 0x1) r (ret (lit 0x0))))
+    (ram : forall (k : V -> R), (forall (b : V), P (k b)) -> P (read64 info (lit 0x20) k))
+    (size : forall (b : V) (r : R), (Fit b -> P r) -> P (lt (lit 0x60000000) b (ret (lit 0x0)) r))
+    (align : forall (b : V) (r : R), (Aligned b -> P r) ->
+      P (eq (band b (lit 0xfff)) (lit 0x0) r (ret (lit 0x0))))
+    (fifth : forall (b : V), Fit b -> Aligned b -> P (quot (shr b (lit 0xc)) (lit 0x5) ret)) =>
+  let z := lit 0x0;
+  let no := ret z;
+  let divided := fun (b : V) => quot (shr b (lit 0xc)) (lit 0x5) ret;
+  let whole := fun (b : V) => eq (band b (lit 0xfff)) z (divided b) no;
+  let capped := fun (b : V) => lt (lit 0x60000000) b no (whole b);
+  let bytes := read64 info (lit 0x20) capped;
+  let check := fun (u : V) => eq u (lit 0x1) bytes no;
+  let measured := read32 info (lit 0x68) check;
+  sys (fun (s : V) => eq s z measured no) (fun (s : V) => status s measured
+    (unit check (fun (u : V) => one u bytes (ram capped (fun (b : V) =>
+      size b (whole b) (fun (fit : Fit b) => align b (divided b) (fifth b fit)))))))
+
 def Plan_available (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (runDir info : V) : R :=
-    (raw (lit 0x89) runDir info (lit 0x0) (lit 0x0) (fun (status : V) =>
-    (eq status (lit 0x0)
-    (read64 info (lit 0x0) (fun (magic : V) =>
-    (eq magic (lit 0x1021994)
-    (read64 (plus info (lit 0x8)) (lit 0x0) (fun (size : V) =>
-    (eq size (lit 0x1000)
-    (read64 (plus info (lit 0x10)) (lit 0x0) (fun (total : V) =>
-    (eq total (lit 0x0) (ret (lit 0x10000))
-    (lt (lit 0xffff) total (ret (lit 0x10000))
-    (read64 (plus info (lit 0x18)) (lit 0x0) (fun (free : V) =>
-    (ret free))))))) (ret (lit 0x10000))))) (ret (lit 0x10000))))) (ret (lit 0x10000)))))
+    (runDir info quota expected : V) : R :=
+  let z := lit 0x0;
+  let bad := ret z;
+  let field := fun (at value : V) (next : R) =>
+    read64 (plus info at) z (fun (v : V) => eq v value next bad);
+  let avail := field (lit 0x20) expected (ret (lit 0x1));
+  let free := field (lit 0x18) expected avail;
+  let total := field (lit 0x10) quota free;
+  let size := field (lit 0x8) (lit 0x1000) total;
+  raw (lit 0x89) runDir info z z (fun (status : V) => eq status z
+    (read64 info z (fun (magic : V) => eq magic (lit 0x1021994) size bad)) bad)
 
 def Plan_observe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (available : (V -> R) -> R)
+    (available : V -> V -> (V -> R) -> R)
     (contains : V -> V -> V -> V -> (V -> R) -> R)
     (fetch : V -> V -> V -> (V -> R) -> R)
     (filetypes : V -> V -> (V -> R) -> R)
@@ -204,6 +273,7 @@ def Plan_observe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (mounted : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
     (raw : V -> V -> V -> V -> V -> (V -> R) -> R)
     (record : V -> V -> (V -> R) -> R)
+    (runQuota : (V -> R) -> R)
     (kpid kuid procDir procType kproc runDir tmpType options krun kuuid dataBuf cmd kcmdline types kfiletypes mounts target kmounts filePath kfs kcharge krelease lineBuf doneMsg delay : V) : R :=
     (raw (lit 0x27) (lit 0x0) (lit 0x0) (lit 0x0) (lit 0x0) (fun (pid : V) =>
     (eq pid (lit 0x1)
@@ -241,23 +311,24 @@ def Plan_observe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq h (lit 0x0)
     (raw (lit 0x101) (wrap (lit 0x0) (lit 0x64)) filePath (lit 0xc1) (lit 0x180) (fun (fd : V) =>
     (lt (lit 0x7fffffff) fd (ret (lit 0x1))
-    (available (fun (baseline : V) =>
-    (lt (lit 0xffff) baseline (ret (lit 0x1))
+    (runQuota (fun (baseline : V) =>
     (lt baseline (lit 0x2) (ret (lit 0x1))
+    (available baseline baseline (fun (empty : V) =>
+    (eq empty (lit 0x1)
     (record kfs (lit 0x1) (fun (i : V) =>
     (eq i (lit 0x0)
     (write8 dataBuf (lit 0x0) (lit 0x41)
     (write8 (plus dataBuf (lit 0x1000)) (lit 0x0) (lit 0x42)
     (raw (lit 0x1) fd dataBuf (lit 0x1001) (lit 0x0) (fun (written : V) =>
     (eq written (lit 0x1001)
-    (available (fun (charged : V) =>
-    (eq charged (sat baseline (lit 0x2))
+    (available baseline (sat baseline (lit 0x2)) (fun (charged : V) =>
+    (eq charged (lit 0x1)
     (record kcharge (lit 0x2) (fun (j : V) =>
     (eq j (lit 0x0)
     (raw (lit 0x4d) fd (lit 0x0) (lit 0x0) (lit 0x0) (fun (truncated : V) =>
     (eq truncated (lit 0x0)
-    (available (fun (released : V) =>
-    (eq released baseline
+    (available baseline baseline (fun (released : V) =>
+    (eq released (lit 0x1)
     (raw (lit 0x3) fd (lit 0x0) (lit 0x0) (lit 0x0) (fun (closed : V) =>
     (eq closed (lit 0x0)
     (record krelease (lit 0x2) (fun (k : V) =>
@@ -270,4 +341,5 @@ def Plan_observe (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (write64 delay (lit 0x0) (lit 0x1)
     (write64 (plus delay (lit 0x8)) (lit 0x0) (lit 0x0)
     (raw (lit 0x23) delay (lit 0x0) (lit 0x0) (lit 0x0) (fun (sleep : V) =>
-    (ret (lit 0x0)))))) (ret (lit 0x1)))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))))) (ret (lit 0x1)))))))))))) (ret (lit 0x1))))) (ret (lit 0x1))))))) (ret (lit 0x1))))) (ret (lit 0x1))))))) (ret (lit 0x1)))))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1)))))
+    (ret (lit 0x0)))))) (ret (lit 0x1)))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))))) (ret (lit 0x1)))))
+    (ret (lit 0x1))))))))))) (ret (lit 0x1))))) (ret (lit 0x1))))))) (ret (lit 0x1))))) (ret (lit 0x1))))))) (ret (lit 0x1)))))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1))))) (ret (lit 0x1)))))

@@ -187,7 +187,30 @@ bad:
 return 0
 end
 
-proc available
+# This headless pair has 1,536 MiB, but the kernels need not report the
+# same usable RAM. Require byte units, whole pages and the actual size=20%
+# quota, not an upper bound derived from an older, smaller VM.
+proc runQuota
+local buf r bytes v
+buf = addr info
+r = call raw 99 buf 0 0 0
+if r != 0 goto bad
+v = load32 buf 104
+if v != 1 goto bad
+bytes = load64 buf 32
+if bytes > 0x60000000 goto bad
+v = bytes & 4095
+if v != 0 goto bad
+v = bytes >> 12
+v = v / 5
+return v
+bad:
+return 0
+end
+
+# The mount starts empty. All three observations must agree on the same
+# quota. Require both free counters, not just a relative change in one.
+proc available quota expected
 local path buf r p v
 path = addr runDir
 buf = addr info
@@ -200,13 +223,16 @@ v = load64 p
 if v != 4096 goto bad
 p = buf + 16
 v = load64 p
-if v == 0 goto bad
-if v > 65535 goto bad
+if v != quota goto bad
 p = buf + 24
 v = load64 p
-return v
+if v != expected goto bad
+p = buf + 32
+v = load64 p
+if v != expected goto bad
+return 1
 bad:
-return 65536
+return 0
 end
 string kpid "RUNTIME pid="
 string kuid "RUNTIME uid="
@@ -221,7 +247,7 @@ string kcharge "RUNTIME charge="
 string krelease "RUNTIME release="
 
 proc observe
-local cwd pid uid key r path kind opts v buf n t fd before after p base
+local cwd pid uid key r path kind opts v buf n t fd before p base
 pid = call raw 39 0 0 0 0
 if pid != 1 goto refuse
 uid = call raw 102 0 0 0 0
@@ -278,9 +304,10 @@ path = addr filePath
 cwd = 0 -% 100
 fd = call raw 257 cwd path 193 384
 if fd > 0x7fffffff goto refuse
-before = call available
-if before > 65535 goto refuse
+before = call runQuota
 if before < 2 goto refuse
+r = call available before before
+if r != 1 goto refuse
 key = addr kfs
 r = call record key 1
 if r != 0 goto refuse
@@ -290,16 +317,16 @@ p = buf + 4096
 store8 p 66
 r = call raw 1 fd buf 4097 0
 if r != 4097 goto refuse
-after = call available
 v = before - 2
-if after != v goto refuse
+r = call available before v
+if r != 1 goto refuse
 key = addr kcharge
 r = call record key 2
 if r != 0 goto refuse
 r = call raw 77 fd 0 0 0
 if r != 0 goto refuse
-after = call available
-if after != before goto refuse
+r = call available before before
+if r != 1 goto refuse
 r = call raw 3 fd 0 0 0
 if r != 0 goto refuse
 key = addr krelease

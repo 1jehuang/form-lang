@@ -74,7 +74,7 @@ WORK = {
     'NoticeContract': '3bbcdfaa04dc3d2e3b93315f52366661dc2f4da5a3d3ad8b280492ef7e902cb0',
     'RouteContract': '86a696126c7ba041ccd89a0cfa16f1ef3a701f12bf1d6c004d3d7da68a170bc3',
     'GroupContract': '2144a05d53c130e9faf83b0148f786efa089ce5a149fef6ffe98be9329c8e607',
-    'RuntimeContract': 'f0fa13a0af30ac0ee34acfeac40b1c5d1adf288d88d961d6c1d9a616ad8b671e',
+    'RuntimeContract': 'd5e370500492dd0e7d24cae54c7a627215c30256654cef54c30d9729052a434a',
 }
 DATA = b'''
 .section .rodata
@@ -327,10 +327,10 @@ def runtime_observer(root, work):
     sources = work / 'runtime'
     sources.mkdir()
     _runtime_sources(sources)
-    pin = 'cdc4e1d46b34450ad3a70c9917b8cf74cbdf03353d0f5339cf94a2703cf8d425'
+    pin = '26df9f0626c553832cda52fc06b749d0118399c9f6095082901421eb568bbb3e'
     elf, _ = _link(root, work, sources, 'RuntimeContract', pin,
-                   ('RuntimeEntry', 'RuntimeProbe'), ('XpsWords', 'SleepLayout', 'RuntimePlans'), 285)
-    require(digest(elf) == 'a856d1d2eb827c24e983c8aedfb680290ec3768e4df4e74c3537f1827496f1e6',
+                   ('RuntimeEntry', 'RuntimeProbe'), ('XpsWords', 'SleepLayout', 'RuntimePlans'), 305)
+    require(digest(elf) == '801b13e9560a97259137eabd9cd564580feb3eb56f7f12b8948830139fb54bb2',
             'unreviewed runtime probe ELF')
     return elf
 

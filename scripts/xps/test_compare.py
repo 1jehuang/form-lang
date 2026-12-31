@@ -327,6 +327,32 @@ class Receipts(unittest.TestCase):
             self.assertIn(b'declaration groupNoticeGate failed type checking', res.stderr + res.stdout)
             self.assertFalse((stage / 'bad.s').exists())
 
+    def test_runtime_quota_law(self):
+        # Changing the percentage in both the implementation and its flow
+        # must fail the independent quota law, not just a stale source pin.
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            stage = Path(tmp)
+            efi._runtime_sources(stage)
+            original = closure(stage, 'RuntimeProbe')
+            for name, old, new in (
+                    ('RuntimeProbe', 'v = v / 5', 'v = v / 4'),
+                    ('RuntimePlans', 'quot (shr bytes (lit 0xc)) (lit 0x5) ret',
+                     'quot (shr bytes (lit 0xc)) (lit 0x4) ret')):
+                path = stage / (name + '.form')
+                data = path.read_text()
+                self.assertEqual(data.count(old), 1)
+                path.write_text(data.replace(old, new))
+            profile = stage / 'RuntimeContract.form'
+            data = profile.read_text()
+            self.assertEqual(data.count(original), 1)
+            profile.write_text(data.replace(original, closure(stage, 'RuntimeProbe')))
+            pin = '2:' + efi.digest(profile.read_bytes()) + ' RuntimeEntry RuntimeProbe'
+            res = subprocess.run([guest_build.ROOT / 'form', '--assembly', '--architecture', pin,
+                                  'RuntimeProbe.form', 'bad.s'], cwd=tmp, capture_output=True, timeout=30)
+            self.assertEqual(res.returncode, 1)
+            self.assertIn(b'declaration runtimeFifth failed type checking', res.stderr + res.stdout)
+            self.assertFalse((stage / 'bad.s').exists())
+
     def test_observer(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             work = Path(tmp)
@@ -427,8 +453,17 @@ class Receipts(unittest.TestCase):
                 ('Runtime', 'RuntimeProbe', 'fetch path b 38', 'fetch path a 38', 'identity'),
                 ('Runtime', 'RuntimeProbe', 'b != 52', 'b != 53', 'canonical'),
                 ('Runtime', 'RuntimeProbe', 'b != 45', 'b != 46', 'canonical_checkByte'),
+                ('Runtime', 'RuntimeProbe', 'call raw 99 buf', 'call raw 98 buf', 'runQuota'),
+                ('Runtime', 'RuntimeProbe', 'load32 buf 104', 'load32 buf 100', 'runQuota'),
+                ('Runtime', 'RuntimeProbe', 'bytes > 0x60000000', 'bytes > 0x80000000', 'runQuota'),
+                ('Runtime', 'RuntimeProbe', 'bytes & 4095', 'bytes & 4094', 'runQuota'),
                 ('Runtime', 'RuntimeProbe', 'v != 4096', 'v != 4095', 'available'),
+                ('Runtime', 'RuntimeProbe', 'v != quota', 'v == quota', 'available'),
+                ('Runtime', 'RuntimeProbe', 'p = buf + 24', 'p = buf + 16', 'available'),
+                ('Runtime', 'RuntimeProbe', 'p = buf + 32', 'p = buf + 24', 'available'),
+                ('Runtime', 'RuntimeProbe', 'before < 2', 'before < 1', 'observe'),
                 ('Runtime', 'RuntimeProbe', 'before - 2', 'before - 1', 'observe'),
+                ('Runtime', 'RuntimeProbe', 'available before v', 'available before before', 'observe'),
             ]:
                 with self.subTest(old=old), tempfile.TemporaryDirectory(dir=tmp) as d:
                     stage = Path(d)
