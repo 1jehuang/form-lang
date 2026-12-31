@@ -392,11 +392,16 @@ class Appliance:
 
     def receive(self, batch, report):
         event = cl.enqueue_copy(self.q, batch.reply, batch.dst, is_blocking=True)
+        self.check_reply(batch, report["flags"])
+        return event
+
+    @staticmethod
+    def check_reply(batch, flags):
+        # Call only after the device-to-host copy has completed.
         batch.status = batch.reply[: 16 * batch.groups].view("<u4").reshape(-1, 4)
         batch.objects = memoryview(batch.reply)[16 * batch.groups :]
-        if report["flags"] != 2:
+        if flags != 2:
             check(not any(batch.objects), "failed batch retained object bytes")
-        return event
 
     @staticmethod
     def verify(batch, result):

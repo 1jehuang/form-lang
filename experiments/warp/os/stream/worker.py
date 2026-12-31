@@ -323,12 +323,29 @@ class Service(device.Appliance):
         return admit, receipts
 
     def collect(self, batches, receipts, *, erased_slot=None, underflow=None):
-        reference_ns = 0
+        # close() already fenced the last retire. Keep the transfer events
+        # alive through the final ordered read, rather than waiting twice per
+        # batch. Never start CPU verification from provisional device bytes.
+        verdicts = np.empty(len(batches), dtype="<u4")
+        offset = 4 * device.FIELDS.index("flags")
+        transfers = []
         for i, (batch, (record, _)) in enumerate(zip(batches, receipts, strict=True)):
-            flags = int(self.read(record, 4 * len(device.FIELDS)).view("<u4")[-1])
-            self.receive(
-                batch, {"flags": flags}
-            )  # Includes erasure on any failed gate.
+            transfers.append(
+                cl.enqueue_copy(
+                    self.q,
+                    verdicts[i : i + 1],
+                    record,
+                    src_offset=offset,
+                    is_blocking=False,
+                )
+            )
+            transfers.append(
+                cl.enqueue_copy(self.q, batch.reply, batch.dst, is_blocking=False)
+            )
+        transfers[-1].wait()
+        reference_ns = 0
+        for i, (batch, flags) in enumerate(zip(batches, verdicts, strict=True)):
+            self.check_reply(batch, flags)
             if i % self.slots == erased_slot:
                 check(flags == 0, "invalid stream released a candidate")
             elif i == underflow:
