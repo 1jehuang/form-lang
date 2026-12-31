@@ -96,9 +96,12 @@ class LiveDesktop(unittest.TestCase):
         save.chmod(0o700)
         args = [live.boot.KERNEL, '--kvm', '--report', '--cpus', '1', '--memory', '1024',
                 '--ticks', '4500', '--wall-ms', '45000', '--output-bytes', '65536',
+                '--file', '/usr/bin/preview', live.PREVIEW / 'serve.tcl',
+                '--file', '/usr/lib/tcl8.6/init.tcl', live.PREVIEW / 'init.tcl',
                 '--file', '/usr/bin/save', save, '--file', '/usr/bin/form',
                 Path(__file__).resolve().parents[2] / 'form']
         for name in ('bin/bash', 'bin/git', 'bin/sync', 'bin/cat',
+                     'bin/tclsh', 'bin/dd', 'bin/mv', 'bin/curl',
                      'share/git-core/templates/description', 'share/git-core/templates/info/exclude'):
             path = Path('/usr') / name
             public = path.resolve(strict=True)
@@ -152,20 +155,37 @@ git log -1 --format=%H
         image = store / 'form.volume'
         old = image.read_bytes()
         self.assertIn(base.encode(), old)
+        # No host listener or TCP grant. Only retry connection refusal during
+        # startup. Check status, peer and exact bytes (including final LF) on
+        # the host, without supplying either version to the cold boot.
+        preview = r'''preview desk.form >/tmp/preview &
+server=$!
+trap 'kill "$server"; wait "$server" || :' EXIT
+fetch() {
+    curl -q -s --noproxy '*' --max-time 3 --retry 2 --retry-connrefused \
+        -w '%{response_code} %{remote_ip}:%{remote_port}\n' "http://127.0.0.1:8080/$1"
+}
+fetch desk.form
+'''
+        ok = '200 127.0.0.1:8080\n'
+        missing = 'not found\n404 127.0.0.1:8080\n'
         # The progress note follows Git's last possible implicit sync. Only
         # save can publish it: a nonzero exit must discard the dirty draft.
         output = boot('cd project\n' + commit(edit, 'edited') + f'''printf temporary >/tmp/transient
 echo {tag} >/persist/progress
 save
-echo unsaved >/persist/progress
-printf '%s' '{broken}' >desk.form
+{preview}echo unsaved >/persist/progress
+printf '%s' '{broken}' >next.form
+fetch next.form
+mv next.form desk.form
+fetch desk.form
 echo unsaved >draft
 if failure=$(form --check desk.form 2>&1); then exit 41; else rc=$?; fi
 [[ -s draft && $(</persist/progress) == unsaved && $rc == 1 && $failure == 'theorem checkpoint failed' ]]
 exit 23
 ''', 23)
         saved = 'Saved /persist. Other directories and unsaved editor buffers are not included.\n'
-        second = re.fullmatch(checked + oid + re.escape(saved), output)
+        second = re.fullmatch(checked + oid + re.escape(saved + edit + ok + missing + broken + ok), output)
         self.assertIsNotNone(second, output)
         self.assertNotEqual(first[1], second[1])
         current = image.read_bytes()
@@ -187,10 +207,9 @@ git cat-file blob HEAD^:desk.form
 git cat-file blob HEAD:desk.form
 cat desk.form
 form --check desk.form
-exit 24
-'''
+''' + preview + 'exit 24\n'
         self.assertEqual(boot(cold, 24), f'{tag}\n{second[1]} edited\n{first[1]} initial\n'
-                         + base + edit + edit + checked)
+                         + base + edit + edit + checked + edit + ok)
         self.assertFalse(os.path.lexists(pending))
         self.assertEqual(image.read_bytes(), current)
         bad = work / 'corrupt'
@@ -312,6 +331,23 @@ exit 24
             enter('git cat-file blob HEAD:double.form >/tmp/committed && '
                   '[[ $(</tmp/committed) == "$(<double.form)" ]] && read -r tag rgb </tmp/committed && ' + paint)
             wait_for('cold reopen of the edited blob and working file', visible(saved))
+            # Serve the restored worktree, not a supplied answer or a copy
+            # from the first boot. A second Foot checks the exact Git blob.
+            enter('preview double.form')
+            keys('alt+2')
+            wait_for('preview workspace switch', lambda s: not visible(saved)(s))
+            keys('alt+Return')
+            wait_for('preview client terminal', terminal)
+            url = 'http://127.0.0.1:8080/double.form'
+            get = f"curl -q -fsS --noproxy '*' --max-time 3 {url}"
+            check('cold HTTP copy matches HEAD and checks in Form',
+                  get + ' -o /tmp/read.form && oid=$(git hash-object /tmp/read.form) && '
+                  '[[ $oid == $(git rev-parse HEAD:double.form) ]] && form --check /tmp/read.form')
+            keys('alt+1')
+            wait_for('back to preview server', visible(saved))
+            keys('ctrl+c')
+            check('stopped preview refuses connections',
+                  get + ' >/dev/null 2>&1; [[ $? == 7 ]]')
             checkpoint = secrets.token_hex(12)
             check('explicit workspace checkpoint',
                   f'echo {checkpoint} >progress && save && echo later >progress')
@@ -463,6 +499,15 @@ exit 24
             self.assertLess(image.stat().st_size, 1 << 30)
             root = image.parent / 'root'
             self.assertFalse((root / 'usr/bin/save').exists())
+            for name in ('tclsh', 'curl', 'dd'):
+                path = Path('usr/bin') / name
+                self.assertTrue((root / path).read_bytes() == live.session.public(Path('/') / path).read_bytes())
+            self.assertEqual((root / 'lib64').readlink(), Path('usr/lib'))
+            self.assertTrue((root / 'usr/lib/libtcl8.6.so').is_file())
+            for target, source, mode in [('usr/bin/preview', 'serve.tcl', 0o755),
+                                         ('usr/lib/tcl8.6/init.tcl', 'init.tcl', 0o644)]:
+                self.assertEqual((root / target).read_bytes(), (live.PREVIEW / source).read_bytes())
+                self.assertEqual((root / target).stat().st_mode & 0o777, mode)
             git = live.session.public(Path('/usr/bin/git'))
             lynx = live.session.public(Path('/usr/bin/lynx'))
             self.assertTrue((root / 'usr/bin/lynx').read_bytes() == lynx.read_bytes())

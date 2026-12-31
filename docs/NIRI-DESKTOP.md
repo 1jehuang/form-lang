@@ -216,6 +216,34 @@ In Foot, `git status --short` should be empty. Run `git log --oneline`,
 `git cat-file blob HEAD:double.form` and `form --check double.form` to
 inspect the history, committed edit and working file.
 
+## Preview a saved file in another terminal
+
+In the guest Foot window with the reopened project, run:
+
+```sh
+preview double.form
+```
+
+Press **Alt+2**, then **Alt+Enter** for another Foot. Fetch a temporary
+copy in that guest and check it:
+
+```sh
+curl -q -fsS --max-time 3 http://127.0.0.1:8080/double.form -o /tmp/read.form &&
+  form --check /tmp/read.form
+```
+
+Edit and write `double.form`, then repeat the fetch. Each GET reopens the
+file, so the response reflects the current workspace, **not necessarily
+the last checkpoint**. Use `save` to keep edits across boots. **Alt+1**
+returns to the server. **Ctrl+C** stops it. Nothing starts on boot.
+
+This is the [same guest-only preview](../scripts/xps/preview/serve.tcl) as
+in the [EFI RAM session](XPS-ARCH.md). It serves one regular file of at
+most 64 KiB from the current directory. Use a simple `.txt` or `.form`
+basename, not a path or symlink. Other guest processes can read the
+selected file. Use public test data only. There is no host listener,
+external network access or browser policy change.
+
 ## Boundary and dependencies
 
 This is an **untrusted user-space test tool**, not a verified display driver,
@@ -248,7 +276,8 @@ This uses the existing Jstack Niri test environment, including `/dev/kvm`,
 `form`, `.lake/serverless/{form-kernel,ToolService}`, GNU cpio, Xvfb, Niri,
 Waybar with `wlr/taskbar` and its Jstack helper, Foot with `[colors-dark]`
 support, Liberation fonts, Mesa software rendering,
-Nano, terminfo, Git, Lynx, `script` and `sync` for a persistent session.
+Nano, terminfo, Git, Lynx, Tcl 8.6, curl, `dd`, `script` and, for a persistent
+session, `sync`.
 The session stages `/usr/bin/git` with its shared
 libraries and only `description` and `info/exclude` from the public
 `/usr/share/git-core/templates` directory. The host also needs Python with
@@ -287,11 +316,16 @@ of `double.form`, inserts a random color comment in Nano, checks the modified
 status, renders the color from `git diff`, checks the program and commits the
 edit. A cold GUI boot must find both commits on `main`, the guest identity
 and a clean tree, check the working file, render the color from the committed
-blob without retyping it and return the typed exit status. It also saves a
-random checkpoint, changes the file again and deliberately exceeds 64 MiB.
+blob without retyping it and return the typed exit status. Another Foot
+fetches the working file over guest loopback, compares the exact blob ID
+with HEAD and checks the downloaded proof. Stopping the server must cause
+connection refusal. The guest also saves a random checkpoint, changes the
+file again and deliberately exceeds 64 MiB.
 The failed save must leave an incomplete stage, not a success message.
 After exit 23 a third guest must read the last acknowledged value and the
-monitor must clean up the stage. Rejection cases
+monitor must clean up the stage. A separate headless test serves a saved
+edit, refuses a different file, then serves a failing draft after a rename.
+Only the saved edit may be served after a cold restart. Rejection cases
 include a local Git transport attempt (`git ls-remote .`), unsafe volume
 paths, malformed and short input, invalid strip bounds and excess decompressed
 output. The second suite retains native/KVM screenshot parity and its negative

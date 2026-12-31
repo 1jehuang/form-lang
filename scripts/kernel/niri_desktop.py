@@ -23,6 +23,7 @@ STRIDE = WIDTH * 4
 STRIP = struct.Struct('<HHI')
 EVENT = struct.Struct('<BBHH')
 KDL = session.KDL + niri_style.LAYOUT
+PREVIEW = Path(__file__).resolve().parents[1] / 'xps/preview'
 TERMINAL = r'''set -eu
 export JCODE_NO_TELEMETRY=1 JCODE_NO_UPDATE=1 LANG=C.UTF-8 EDITOR=nano
 export LYNX_CFG=/etc/lynx.cfg LYNX_LSS=/etc/lynx.lss
@@ -39,7 +40,7 @@ else
     cd "$HOME"
     printf 'Temporary home. Try nano hello.txt or form --check /double.form.\n'
 fi
-printf 'Git: local main, %s <%s>. Local HTML: lynx page.html.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
+printf 'Git: local main, %s <%s>. Local: lynx page.html, preview note.txt.\n' "$GIT_AUTHOR_NAME" "$GIT_AUTHOR_EMAIL"
 printf '\033[92mAlt+\033[m Enter terminal   J Jcode   B help   W browser   1/2 workspace   F maximize   R resize   Space overview\n'
 printf 'Type exit 0 in the first shell to end the session.\n\n'
 exec /usr/bin/bash --noprofile --norc -i
@@ -91,7 +92,7 @@ kill "$bar"; wait "$bar" || :; bar=
 def stage(work, *, persistent=False):
     root = work / 'root'
     root.mkdir()
-    tools = 'nano git lynx script ls cp mv rm grep sed stty clear less head tail touch uname id find wc'.split()
+    tools = 'nano git lynx script ls cp mv rm grep sed stty clear less head tail touch uname id find wc tclsh curl dd'.split()
     if persistent:
         tools.append('sync')
     session.stage_session(root,
@@ -101,6 +102,17 @@ def stage(work, *, persistent=False):
                 '/usr/share/git-core/templates/description', '/usr/share/git-core/templates/info/exclude'))
     stage_browser(root)
     niri_style.stage(root, persistent)
+    # No startup listener or host Tcl packages. Both desktops use exactly
+    # the same guest-only command and curl can only reach guest loopback.
+    if not (root / 'usr/lib/libtcl8.6.so').is_file():
+        raise ValueError('expected Tcl 8.6 for the offline preview')
+    init = root / 'usr/lib/tcl8.6/init.tcl'
+    init.parent.mkdir()
+    init.write_bytes((PREVIEW / 'init.tcl').read_bytes())
+    init.chmod(0o644)
+    preview = root / 'usr/bin/preview'
+    preview.write_bytes((PREVIEW / 'serve.tcl').read_bytes())
+    preview.chmod(0o755)
     # Use a guest-only start page and config, never the host browser profile.
     (root / 'etc/lynx.cfg').write_text('STARTFILE:file://localhost/usr/share/form-help/index.html\n'
                                        'ACCEPT_ALL_COOKIES:FALSE\n')
