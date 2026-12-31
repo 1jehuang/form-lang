@@ -4,7 +4,7 @@ import LayoutTypes
 
 system implements Profile
 
-# A single flex line reuses the tail of the parent's layout frame. First
+# A bounded flex container reuses the tail of the parent's layout frame. First
 # measure every item and reserve gaps, margins and box insets. Nothing is
 # emitted or moved until the whole line is known to fit this subset.
 string fxBlank " "
@@ -130,24 +130,98 @@ bad:
 return 0
 end
 
+# Max-content width of a nested row. Descend only to children, never
+# through a table. Only the three text counters are borrowed from line.
+proc fxPacked flow line parent
+local n kind gap w t total count
+kind = load64 parent Node_direction
+if kind != 0 goto bad
+t = load64 flow BrFlow_width
+gap = load64 parent Node_columnGap
+gap = call lySize gap t 0
+n = load64 parent Node_first
+count = 0
+total = 0
+scan:
+if n == 0 goto done
+kind = call lyGridKind n
+if kind == 0 goto next
+if count >= 32 goto bad
+if count == 0 goto measure
+total = total + gap
+measure:
+w = call fxWidth flow line n 0
+if w == fxUnsupported goto bad
+t = load64 n Node_ml
+w = w + t
+t = load64 n Node_mr
+w = w + t
+total = total + w
+count = count + 1
+next:
+n = load64 n Node_next
+goto scan
+done:
+return total
+bad:
+return fxUnsupported
+end
+
+# Measuring a button may materialize its caption. Release just that local
+# scratch after measuring, not earlier items' retained records.
+proc fxObjectWidth flow n kind
+local doc work saved w
+doc = load64 flow BrFlow_doc
+work = load64 doc Doc_work
+saved = load64 work
+w = call lyObjectBox flow n kind 0
+store64 work saved
+return w
+end
+
 proc fxWidth flow line n column
-local request room t parent width inset doc
+local request room t parent width inset doc kind
 room = load64 flow BrFlow_width
+kind = load64 n Node_display
+if kind == 8 goto replaced
+if kind == 9 goto replaced
+if kind == 12 goto start
+if kind > 2 goto unsupported
+start:
 inset = call lyInset n
 request = load64 n Node_reqW
 if column != 0 goto cross
 t = load64 n Node_basis
 if t == 0 goto content
-request = t
+# A flex basis takes precedence over width, including an explicit zero.
 width = 0
-if request == 9000 goto box
-goto explicit
+if t == 9000 goto basis
+width = call lySize t room 0
+basis:
+t = load64 n Node_sizing
+if t != 0 goto bound
+width = width + inset
+bound:
+t = load64 n Node_maxW
+if t == 0 goto baseDone
+t = call lySize t room 0
+kind = load64 n Node_sizing
+if kind != 0 goto baseLimit
+t = t + inset
+baseLimit:
+if width <= t goto baseDone
+width = t
+baseDone:
+return width
+replaced:
+width = call fxObjectWidth flow n kind
+return width
 cross:
 if request != 0 goto explicit
 parent = load64 flow BrFlow_node
 t = load64 parent Node_items
 if t != 0 goto natural
-width = room - inset
+width = room
 t = load64 n Node_ml
 width = width - t
 t = load64 n Node_mr
@@ -156,41 +230,50 @@ goto box
 content:
 if request == 0 goto natural
 explicit:
-width = call lySize request room 0
+width = 0
 goto box
 natural:
-t = load64 n Node_display
-if t == 12 goto unsupported
+if kind == 12 goto nested
 store64 line 0 BrFlex_used
 store64 line 0 BrFlex_pending
 store64 line 0 BrFlex_widest
 doc = load64 flow BrFlow_doc
+t = load64 n Node_name
+if t != 0 goto named
+t = call fxText doc line n
+goto measured
+named:
 t = call fxMeasure doc line n
+measured:
 if t == 0 goto unsupported
 call fxBreak line
 width = load64 line BrFlex_widest
-box:
-t = load64 n Node_maxW
-if t == 0 goto border
-if width <= t goto border
-width = t
+goto border
+nested:
+width = call fxPacked flow line n
+if width == fxUnsupported goto unsupported
 border:
 width = width + inset
+box:
+width = call lyWidth n room width
 return width
 unsupported:
 return fxUnsupported
 end
 
-# Ignore hidden nodes and inter-element whitespace, never anonymous text,
-# replaced elements or list markers. The latter need ordinary layout. An
-# auto-height column stacks natural heights, without flexing its children.
+# Ignore hidden nodes and inter-element whitespace, never visible text.
+# An auto-height column stacks natural heights without flexing children.
 proc fxCollect flow parent line
 local column item count n kind w t flags room total grow autos gap
 column = load64 parent Node_direction
 if column > 1 goto fallback
 t = load64 parent Node_wrap
-if t != 0 goto fallback
+if t > 1 goto fallback
+if t == 0 goto begin
+if column != 0 goto fallback
+begin:
 item = line + BrFlex_size
+store64 line item BrFlex_head
 count = 0
 total = 0
 grow = 0
@@ -202,12 +285,6 @@ if n == 0 goto finish
 kind = call lyGridKind n
 if kind == 0 goto next
 if count >= 32 goto fallback
-if kind == 2 goto measure
-if kind == 12 goto measure
-if kind != 1 goto fallback
-t = load64 n Node_name
-if t == 0 goto fallback
-measure:
 w = call fxWidth flow line n column
 if w == fxUnsupported goto fallback
 store64 item n BrItem_node
@@ -255,8 +332,15 @@ if column != 0 goto columnGap
 t = count - 1
 t = t * gap
 total = total + t
-if total > room goto fallback
-goto ready
+if total <= room goto ready
+t = load64 parent Node_wrap
+if t == 0 goto fallback
+if grow != 0 goto fallback
+if autos != 0 goto fallback
+store64 flow gap BrFlow_gap
+store64 line count BrFlex_count
+store64 line 0 BrFlex_autos
+return 2
 columnGap:
 gap = load64 parent Node_rowGap
 t = load64 parent Node_reqH
@@ -348,7 +432,7 @@ end
 
 proc fxPosition flow parent line
 local item count index x column autos taken spare n t w left right flags mode dx
-item = line + BrFlex_size
+item = load64 line BrFlex_head
 count = load64 line BrFlex_count
 index = 0
 x = load64 flow BrFlow_left
@@ -406,11 +490,56 @@ fallback:
 return 0
 end
 
+# A flex image or button is one item, not another inline line box. Its
+# content record remains inside the same retained interval as its border.
+proc fxObject doc n x y w kind
+local bitmap label h t outer box draw
+bitmap = load64 n Node_image
+label = 0
+if bitmap != 0 goto measure
+label = call lyLabel doc n kind
+measure:
+h = call lyObjectHeight n bitmap w
+t = load64 n Node_border
+outer = t * 2
+t = load64 n Node_pt
+outer = outer + t
+t = load64 n Node_pb
+outer = outer + t
+outer = outer + h
+store64 n x Node_x
+store64 n y Node_y
+store64 n w Node_w
+store64 n outer Node_h
+box = call lyRecord doc n x y w outer
+t = load64 doc Doc_error
+if t != 0 goto done
+draw = call lyObjectInk doc box bitmap label h
+if draw == 0 goto done
+t = load64 n Node_border
+y = y + t
+t = load64 n Node_pt
+y = y + t
+store64 draw y Draw_y
+done:
+return box
+end
+
+# The anonymous text item has no box padding and no children. Feed the
+# text itself to the normal line builder, never an empty subtree.
+proc fxAnonymous doc n x y w
+local flow
+flow = call lyOpen doc n x y w
+call lyText flow n
+call lyFinish flow 0
+return 0
+end
+
 # Lay each item out once. Temporarily blockify named inline items so that
 # the bounds of their inner text do not overwrite the flex border box.
 proc fxPlace flow parent line
 local doc item count column y bottom n kind x top w t
-item = line + BrFlex_size
+item = load64 line BrFlex_head
 count = load64 line BrFlex_count
 column = load64 parent Node_direction
 doc = load64 flow BrFlow_doc
@@ -425,11 +554,22 @@ top = top + y
 t = call lyNext doc
 store64 item t BrItem_first
 kind = load64 n Node_display
+if kind == 8 goto object
+if kind == 9 goto object
 if kind != 1 goto block
+t = load64 n Node_name
+if t == 0 goto anonymous
 store64 n 2 Node_display
 block:
 t = call lyBlock doc n x top w 0
 store64 n kind Node_display
+goto saved
+object:
+t = call fxObject doc n x top w kind
+goto saved
+anonymous:
+t = call fxAnonymous doc n x top w
+saved:
 store64 item t BrItem_draw
 t = load64 doc Doc_error
 if t != 0 goto done
@@ -490,9 +630,28 @@ done:
 return 0
 end
 
+# Stretch only a control's outer rectangle. Center any emitted label in
+# the added space, including after the entire row is aligned in a column.
+proc fxCaption item n room
+local extra p stop y
+y = load64 n Node_h
+extra = room - y
+extra = extra >> 1
+if extra == 0 goto done
+p = load64 item BrItem_first
+p = p + Draw_size
+stop = load64 item BrItem_stop
+if p >= stop goto done
+y = load64 p Draw_y
+y = y + extra
+store64 p y Draw_y
+done:
+return 0
+end
+
 proc fxAlign flow parent line bottom
 local item count index top h spare column mode n room t dy
-item = line + BrFlex_size
+item = load64 line BrFlex_head
 count = load64 line BrFlex_count
 index = 0
 top = load64 flow BrFlow_y
@@ -518,6 +677,11 @@ mode = load64 parent Node_items
 if mode != 0 goto offset
 t = load64 n Node_reqH
 if t != 0 goto next
+t = load64 n Node_display
+if t == 8 goto next
+if t != 9 goto stretch
+call fxCaption item n room
+stretch:
 t = load64 item BrItem_draw
 call lyClose n t room
 goto next
@@ -534,11 +698,90 @@ if index < count goto scan
 return 0
 end
 
+# Return the next packed edge, or a sentinel when the next margin box
+# starts a new row. The first item never pays a leading gap.
+proc fxPack count used gap width room
+if count == 0 goto add
+used = used + gap
+add:
+used = used + width
+if used > room goto full
+return used
+full:
+return fxUnsupported
+end
+
+# Preflight every wrapped row before emitting any child. The first item's
+# unused draw slot holds its row count until placement overwrites it. Each
+# row gets its own remaining space and justification. This bounded subset
+# has no growth, auto margins, reverse direction or definite cross size.
+proc fxRows flow parent line
+local room gap rowGap count left item first n t w used bottom doc
+room = load64 flow BrFlow_width
+gap = load64 flow BrFlow_gap
+t = call lyMinimum parent
+if t != 0 goto fallback
+rowGap = load64 parent Node_rowGap
+rowGap = call lySize rowGap 0 0
+left = load64 line BrFlex_count
+item = load64 line BrFlex_head
+row:
+first = item
+count = 0
+used = 0
+scan:
+if left == 0 goto finish
+n = load64 item BrItem_node
+w = load64 item BrItem_width
+t = load64 n Node_ml
+w = w + t
+t = load64 n Node_mr
+w = w + t
+t = call fxPack count used gap w room
+if t == fxUnsupported goto finish
+used = t
+item = item + BrItem_size
+left = left - 1
+count = count + 1
+goto scan
+finish:
+if count == 0 goto fallback
+store64 line first BrFlex_head
+store64 line count BrFlex_count
+store64 first count BrItem_draw
+t = room - used
+store64 line t BrFlex_spare
+t = call fxPosition flow parent line
+if t == 0 goto fallback
+if left != 0 goto row
+doc = load64 flow BrFlow_doc
+first = line + BrFlex_size
+place:
+count = load64 first BrItem_draw
+store64 line first BrFlex_head
+store64 line count BrFlex_count
+bottom = call fxPlace flow parent line
+t = load64 doc Doc_error
+if t != 0 goto done
+call fxAlign flow parent line bottom
+t = count * BrItem_size
+first = first + t
+if first >= item goto done
+bottom = bottom + rowGap
+store64 flow bottom BrFlow_y
+goto place
+done:
+return 1
+fallback:
+return 0
+end
+
 proc lyFlex flow parent
 local line t bottom
 line = flow + BrFlow_size
 t = call fxCollect flow parent line
 if t == 0 goto fallback
+if t == 2 goto multiple
 t = call fxGrow line
 if t == 0 goto fallback
 t = call fxPosition flow parent line
@@ -550,9 +793,37 @@ if t != 0 goto done
 call fxAlign flow parent line bottom
 done:
 return 1
+multiple:
+t = call fxRows flow parent line
+return t
 fallback:
 return 0
 end
+
+# The packed margin edge is used + (first ? 0 : gap) + width. An exact
+# fit stays on this row; only a strict overflow produces the sentinel.
+def rowBoundary (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (add : V -> V -> V -> R) (count used gap width room : V) : R :=
+  eq count (n 0x0) (add used width room) (add (plus used gap) width room)
+
+# law rowGap : Conforms ArchSig_fxPack rowBoundary ArchBody_fxPack
+theorem rowGap : Conforms ArchSig_fxPack rowBoundary ArchBody_fxPack :=
+  renderRefl ArchSig_fxPack rowBoundary
+
+def packedEdge (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (add : V -> V -> V -> R) (start width room : V) : R :=
+  let edge := plus start width;
+  lt room edge (ret (n 0xffffffff)) (ret edge)
+
+# law rowFit : Conforms ArchSig_fxPack_add packedEdge ArchBody_fxPack_add
+theorem rowFit : Conforms ArchSig_fxPack_add packedEdge ArchBody_fxPack_add :=
+  renderRefl ArchSig_fxPack_add packedEdge
 
 # Zero-based item i of count m, 0 <= i < m <= 32. Justification adds an
 # offset to the packed position, without rounding each individual gap.

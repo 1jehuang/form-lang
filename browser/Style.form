@@ -1,6 +1,7 @@
 import Types
 import RenderModel
 import CssTypes
+import VarTypes
 system implements Profile
 
 # All scratch belongs to the document. Bound both storage and the product
@@ -163,7 +164,7 @@ end
 
 string csImportant "important"
 proc csDeclaration doc p stop
-local colon prop value bang word keyword same priority c
+local colon prop value bang word keyword same priority c run
 colon = call csStop p stop 58
 if colon >= stop goto done
 prop = call csTrim p colon
@@ -184,26 +185,42 @@ priority = call clPriority word priority
 value = call csTrim value bang
 c = load8 value
 if c == 0 goto done
-call csProperty doc prop value priority
+run = call cvRun doc prop value priority
+return run
 done:
 return 0
 end
 
 proc csDecls doc p stop
-local book semi list error
+local book semi list last run error
 book = load64 doc Doc_rules
 store64 book 0 CsBook_decl
 store64 book 0 CsBook_tail
+list = 0
+last = 0
 next:
-if p >= stop goto done
+if p >= stop goto flush
 semi = call csStop p stop 59
-call csDeclaration doc p semi
+run = call csDeclaration doc p semi
+p = semi + 1
+goto append
+flush:
+p = 0
+run = call cvRun doc 0 0 0
+append:
 error = load64 doc Doc_error
 if error != 0 goto done
-p = semi + 1
-goto next
+if run == 0 goto advance
+if last == 0 goto first
+store64 last run CvRun_next
+goto tail
+first:
+list = run
+tail:
+last = run
+advance:
+if p != 0 goto next
 done:
-list = load64 book CsBook_decl
 return list
 end
 
@@ -226,20 +243,31 @@ done:
 return p
 end
 
+# Consecutive selectors of one rule refer to the same declaration run.
+# Reserve every alternative, but count and apply the declaration group once.
 proc csAddRule doc test rank decl
-local n rule book last
+local n rule book last prev
 n = load64 doc Doc_ruleCount
-if n >= 512 goto full
 rule = call csReserve doc CsRule_size
 if rule == 0 goto done
 store64 rule 0 CsRule_next
 store64 rule test CsRule_test
 store64 rule rank CsRule_rank
 store64 rule decl CsRule_decl
-n = n + 1
-store64 doc n Doc_ruleCount
+store64 rule 0 CsRule_more
 book = load64 doc Doc_rules
 last = load64 book CsBook_last
+if last == 0 goto new
+prev = load64 last CsRule_decl
+if prev != decl goto new
+prev = load64 last CsRule_more
+store64 rule prev CsRule_more
+store64 last rule CsRule_more
+return 0
+new:
+if n >= 512 goto full
+n = n + 1
+store64 doc n Doc_ruleCount
 if last == 0 goto first
 store64 last rule CsRule_next
 goto append
@@ -568,8 +596,8 @@ done:
 return 0
 end
 
-proc csSource doc source node intrinsic
-local len p stop decl book mark
+proc csSource doc source node scope
+local len p stop decl
 len = call brLen source
 if len == 0 goto done
 p = call brCopy doc source len
@@ -577,13 +605,10 @@ if p == 0 goto done
 stop = p + len
 call csStrip p stop
 if node == 0 goto sheet
-# Inline declarations need no permanent rule or selector storage.
-book = load64 doc Doc_rules
-mark = load64 book CsBook_used
+# Inline definitions participate before any deferred value is expanded.
 decl = call csDecls doc p stop
-call csApply doc node decl 0x1000000 intrinsic
-store64 book mark CsBook_used
-return 0
+call cvCollect doc scope decl 0x1000000
+return decl
 sheet:
 call csRules doc p stop
 done:
@@ -981,8 +1006,36 @@ done:
 return 0
 end
 
-proc csElement doc node name
-local visible intrinsic book slot stop rule test matched decl rank key inline error
+# A grouped selector takes the strongest matching branch, not simply the
+# first matching branch or the strongest selector in the unfiltered list.
+proc csBest doc node rule
+local best rank score test ok
+best = 0
+rank = 0
+scan:
+test = load64 rule CsRule_test
+ok = call csMatches doc node test
+if ok == 0 goto next
+score = load64 rule CsRule_rank
+if score <= rank goto next
+best = rule
+rank = score
+next:
+ok = load64 doc Doc_error
+if ok != 0 goto done
+rule = load64 rule CsRule_more
+if rule != 0 goto scan
+done:
+return best
+end
+
+proc csElement doc node name frames
+local visible intrinsic book slot stop rule matched decl rank key inline error scope first endSlot localDecl
+scope = call cvEnter doc frames node
+if scope == 0 goto done
+first = CvScope_size * 65
+first = first + frames
+endSlot = first
 visible = call csDefaults node name
 intrinsic = load64 node Node_display
 book = load64 doc Doc_rules
@@ -995,12 +1048,13 @@ if slot < stop goto clear
 rule = load64 book CsBook_first
 rules:
 if rule == 0 goto localStyle
-test = load64 rule CsRule_test
-matched = call csMatches doc node test
+matched = call csBest doc node rule
 if matched == 0 goto next
-decl = load64 rule CsRule_decl
-rank = load64 rule CsRule_rank
-call csApply doc node decl rank intrinsic
+decl = load64 matched CsRule_decl
+rank = load64 matched CsRule_rank
+store64 endSlot matched
+endSlot = endSlot + 8
+call cvCollect doc scope decl rank
 next:
 error = load64 doc Doc_error
 if error != 0 goto done
@@ -1009,9 +1063,20 @@ goto rules
 localStyle:
 key = addr csStyleName
 inline = call brAttr node key
-if inline == 0 goto finish
-call csSource doc inline node intrinsic
-finish:
+localDecl = call csSource doc inline node scope
+call cvFreeze doc scope
+apply:
+error = load64 doc Doc_error
+if error != 0 goto done
+if first >= endSlot goto applyLocal
+rule = load64 first
+decl = load64 rule CsRule_decl
+rank = load64 rule CsRule_rank
+call cvApply doc scope node decl rank intrinsic
+first = first + 8
+goto apply
+applyLocal:
+call cvApply doc scope node localDecl 0x1000000 intrinsic
 call csFinish doc node
 if visible == 0 goto hide
 if intrinsic != 11 goto done
@@ -1028,7 +1093,7 @@ end
 # sheets exceed their limits. Inline declarations still have higher rank.
 string csReaderDefaults "body{margin:12px auto;padding:0 16px;max-width:48em;line-height:1.5}"
 proc brStyle doc basic
-local error book cap size slot node count stop parent name hidden ink
+local error book cap size slot node count stop parent name hidden ink frames
 if doc == 0 goto failed
 error = load64 doc Doc_error
 if error != 0 goto failed
@@ -1060,9 +1125,11 @@ stop = node + size
 if basic == 0 goto author
 name = addr csReaderDefaults
 call csSource doc name 0 0
-goto loop
+goto scopes
 author:
 call csCollect doc node stop
+scopes:
+frames = call cvFrames doc
 loop:
 error = load64 doc Doc_error
 if error != 0 goto failed
@@ -1072,7 +1139,7 @@ call csReset node parent
 name = load64 node Node_name
 if name == 0 goto simple
 if parent == 0 goto simple
-call csElement doc node name
+call csElement doc node name frames
 goto check
 simple:
 ink = load64 node Node_ink
@@ -1107,6 +1174,24 @@ def chargeCascade (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Br
 # law styleBudget : Conforms ArchSig_csSpend chargeCascade ArchBody_csSpend
 theorem styleBudget : Conforms ArchSig_csSpend chargeCascade ArchBody_csSpend :=
   renderRefl ArchSig_csSpend chargeCascade
+
+# Starting with a winner for the already visited alternatives, keep it
+# unless the current subject matches AND the alternative outranks it.
+def bestBranch (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (matches : V -> V -> V -> (V -> R) -> R)
+    (scan next : V -> V -> V -> V -> V -> R) (doc node rule winner rank : V) : R :=
+  let advance := next doc node rule;
+  let keep := advance winner rank;
+  read64 rule (n 0x8) (fun (test : V) => matches doc node test (fun (ok : V) =>
+    eq ok (n 0x0) keep (read64 rule (n 0x10) (fun (score : V) =>
+      lt rank score (advance rule score) keep))))
+
+# law groupWinner : Conforms ArchSig_csBest_scan bestBranch ArchBody_csBest_scan
+theorem groupWinner : Conforms ArchSig_csBest_scan bestBranch ArchBody_csBest_scan :=
+  renderRefl ArchSig_csBest_scan bestBranch
 
 # Charge before inspecting a sibling. With a tag filter, only an exact
 # name match stops the scan unless the document has reported an error.

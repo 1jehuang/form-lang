@@ -244,6 +244,16 @@ class SelectorTest(unittest.TestCase):
             self.render('<style>:first-of-type {color:red}</style><main>' + siblings + '</main>',
                         limited=limited)
 
+    def test_lists_share_a_rule_but_only_matches_contribute_rank(self):
+        page = ('<style>body{margin:0} div, #chosen, .weak {color:#123456}'
+                '.strong {color:#abcdef}'
+                '@media (max-width:440px) {' + 'div, section {height:23px}' * 260 + '}'
+                '</style><div id=chosen class=strong></div><div id=other class="weak strong"></div>')
+        nodes = self.render(page, 'resize:360x640')
+        self.assertEqual(nodes['chosen']['ink'], 0x123456)
+        self.assertEqual(nodes['other']['ink'], 0xabcdef)
+        self.assertEqual(nodes['other']['box'], [0, 23, 360, 23])
+
     def test_work_and_rule_limits(self):
         # Count failed substring attempts, repeated reads on an ancestor and
         # text siblings skipped per candidate, not only successful matches.

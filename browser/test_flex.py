@@ -79,10 +79,39 @@ class FlexTest(unittest.TestCase):
         self.assertEqual(boxes['b'], [170, 48, 50, 32])
         self.assertEqual([d['box'] for d in draws], [boxes['b']])
 
+    def test_anonymous_text_next_to_named_items(self):
+        boxes, draws = render('''<div style="display:flex;gap:7px;line-height:22px">
+            visible text<div id=a style="width:56px">one</div>
+            <div id=b style="width:55px">two</div></div>''')
+        text, = (d for d in draws if d['text'] == 'visible text')
+        self.assertEqual(boxes['a'], [text['box'][2] + 7, 0, 56, 22])
+        self.assertEqual(boxes['b'], [boxes['a'][0] + 63, 0, 55, 22])
+
+    def test_wrap_exact_fit_and_last_row_justification(self):
+        for width in (117, 118, 119):
+            with self.subTest(width=width):
+                boxes, draws = render(f'''<nav id=n style="display:flex;flex-wrap:wrap;
+                        justify-content:center;width:{width}px;gap:9px 7px;line-height:20px">
+                    <a id=a href="#a" style="width:56px">one</a>
+                    <a id=b href="#b" style="width:55px">two</a>
+                    <a id=c href="#c" style="width:90px">three</a></nav>
+                    <div id=after></div>''')
+                rows = 2 if width >= 118 else 3
+                left = (width - (118 if rows == 2 else 56)) // 2
+                self.assertEqual(boxes['a'], [left, 0, 56, 20])
+                self.assertEqual(boxes['b'], [left + 63, 0, 55, 20] if rows == 2
+                                 else [(width - 55) // 2, 29, 55, 20])
+                self.assertEqual(boxes['c'], [(width - 90) // 2, (rows-1)*29, 90, 20])
+                self.assertEqual(boxes['after'][1], (rows-1)*29 + 20)
+                self.assertEqual([d['box'] for d in draws if d['kind'] == 1],
+                                 [boxes[k] for k in ('a', 'b', 'c')])
+                self.assertEqual([d['text'] for d in draws if d['kind'] == 2],
+                                 ['one', 'two', 'three'])
+
     def test_unsupported_lines_keep_ordinary_flow(self):
         pair = '<div id=a style="width:56px">one</div><div id=b style="width:55px">two</div>'
-        for style, children in [('flex-wrap:wrap', pair), ('flex-flow:row-reverse', pair),
-                                ('width:100px', pair), ('', 'visible text' + pair),
+        for style, children in [('flex-wrap:wrap-reverse', pair), ('flex-flow:row-reverse', pair),
+                                ('width:100px', pair), ('flex-flow:column wrap', pair),
                                 ('', pair + '<input value=x>'), ('', '<div>x</div>' * 33)]:
             with self.subTest(style=style, children=children[:50]):
                 page = f'<div id=p style="display:MODE;gap:7px;{style}">{children}</div>'

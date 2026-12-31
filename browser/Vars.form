@@ -1,0 +1,386 @@
+import Types
+import RenderModel
+import CssTypes
+import VarTypes
+system implements Profile
+
+# Recognize var( as a whole function name, outside quoted strings. Only
+# read a word when all four bytes fit within the private stylesheet copy.
+proc cvNext p stop
+local c q
+loop:
+q = p + 4
+if q > stop goto done
+c = load8 p
+if c == 34 goto quoted
+if c == 39 goto quoted
+q = call csNameEnd p
+if q == p goto step
+c = load32 p
+c = c | 0x202020
+if c == 0x28726176 goto hit
+p = q
+goto loop
+quoted:
+p = call csQuoted p stop
+goto loop
+step:
+p = p + 1
+goto loop
+hit:
+return p
+done:
+return stop
+end
+
+# Keep existing parsed chains intact. Only a declaration that actually
+# references a variable needs to run the ordinary parser at computed time.
+proc cvRun doc prop value priority
+local book list name size stop q run c
+book = load64 doc Doc_rules
+list = load64 book CsBook_decl
+name = 0
+if prop == 0 goto tail
+size = call brLen value
+stop = value + size
+c = load8 prop
+if c != 45 goto ordinary
+c = load8 prop 1
+if c != 45 goto ordinary
+q = call csNameEnd prop
+c = load8 q
+if c != 0 goto skip
+q = q - prop
+if q <= 2 goto skip
+if q > 128 goto skip
+name = prop
+prop = 0
+if size <= 511 goto save
+# An unsupported value shadows the inherited binding, not its fallback.
+value = 0
+goto save
+ordinary:
+q = call cvNext value stop
+if q == stop goto parse
+if size > 511 goto skip
+c = call csKnown prop
+if c == 0 goto skip
+goto save
+parse:
+call csProperty doc prop value priority
+return 0
+tail:
+if list == 0 goto skip
+save:
+run = call csReserve doc CvRun_size
+if run == 0 goto skip
+store64 run 0 CvRun_next
+store64 run list CvRun_parsed
+store64 run name CvRun_define
+store64 run prop CvRun_prop
+store64 run value CvRun_value
+store64 run priority CvRun_priority
+store64 book 0 CsBook_decl
+store64 book 0 CsBook_tail
+return run
+skip:
+return 0
+end
+
+# A scope frame per element depth, plus a vector of matched rules reused
+# for every element. Html emits elements in preorder with depth <= 64.
+proc cvFrames doc
+local book n bytes frames mark
+book = load64 doc Doc_rules
+n = load64 doc Doc_ruleCount
+n = n * 8
+bytes = CvScope_size * 65
+bytes = bytes + n
+frames = call csReserve doc bytes
+if frames == 0 goto done
+mark = load64 book CsBook_used
+store64 frames mark CvScope_mark
+store64 frames 0 CvScope_head
+done:
+return frames
+end
+
+proc cvEnter doc frames node
+local depth scope outer head mark book
+depth = load64 node Node_depth
+if depth == 0 goto bad
+if depth > 64 goto bad
+depth = depth * CvScope_size
+scope = frames + depth
+outer = scope - CvScope_size
+head = load64 outer CvScope_head
+mark = load64 outer CvScope_mark
+book = load64 doc Doc_rules
+store64 book mark CsBook_used
+store64 scope mark CvScope_mark
+store64 scope head CvScope_head
+store64 scope head CvScope_outer
+store64 scope 0 CvScope_cycle
+return scope
+bad:
+store64 doc 3 Doc_error
+return 0
+end
+
+# Stop before the inherited tail when competing for a local name. For a
+# reference, search the entire chain. Custom property names never fold.
+proc cvFind doc head stop name
+local key same
+loop:
+if head == stop goto miss
+key = load64 head CvBinding_name
+same = call csValueMatch doc key name 61 0
+if same != 0 goto hit
+same = load64 doc Doc_error
+if same != 0 goto miss
+head = load64 head CvBinding_next
+goto loop
+hit:
+return head
+miss:
+return 0
+end
+
+proc cvCompete item run rank
+local previous priority score value
+previous = load64 item CvBinding_score
+priority = load64 run CvRun_priority
+score = priority + rank
+if score < previous goto done
+value = load64 run CvRun_value
+store64 item score CvBinding_score
+store64 item value CvBinding_value
+done:
+return 0
+end
+
+proc cvCollect doc scope run rank
+local ok name head outer item
+loop:
+if run == 0 goto done
+ok = call csSpend doc 1
+if ok == 0 goto done
+name = load64 run CvRun_define
+if name == 0 goto next
+head = load64 scope CvScope_head
+outer = load64 scope CvScope_outer
+item = call cvFind doc head outer name
+if item != 0 goto compete
+item = call csReserve doc CvBinding_size
+if item == 0 goto done
+store64 item head CvBinding_next
+store64 item name CvBinding_name
+store64 item 0 CvBinding_score
+store64 item 0 CvBinding_state
+store64 scope item CvScope_head
+compete:
+call cvCompete item run rank
+next:
+run = load64 run CvRun_next
+goto loop
+done:
+return 0
+end
+
+# Memoize only in the defining scope, including invalid results. On a
+# back edge invalidate every member of the cycle before trying fallbacks
+# in its callers. Neither an alias nor its inputs rebind in a descendant.
+string cvKeywords "initial inherit unset"
+proc cvCompute doc scope item depth
+local state value cycle names i outer name inherited
+if item == 0 goto invalid
+state = load64 item CvBinding_state
+if state == 1 goto circular
+value = load64 item CvBinding_value
+if state == 2 goto done
+store64 item 1 CvBinding_state
+if value == 0 goto save
+names = addr cvKeywords
+i = call csWord value names
+if i == 0 goto expand
+value = 0
+if i == 1 goto save
+outer = load64 scope CvScope_outer
+name = load64 item CvBinding_name
+inherited = call cvFind doc outer 0 name
+if inherited == 0 goto save
+value = load64 inherited CvBinding_value
+goto save
+expand:
+value = call cvExpand doc scope value depth
+cycle = load64 scope CvScope_cycle
+if cycle != item goto save
+store64 scope 0 CvScope_cycle
+save:
+store64 item value CvBinding_value
+store64 item 2 CvBinding_state
+done:
+return value
+circular:
+store64 scope item CvScope_cycle
+invalid:
+return 0
+end
+
+# Copy a span into a private, writable, bounded substitution buffer.
+proc cvCopy doc out limit p stop
+local len room c
+len = stop - p
+room = limit - out
+if len > room goto bad
+len = call csSpend doc len
+if len == 0 goto bad
+loop:
+if p >= stop goto done
+c = load8 p
+store8 out c
+out = out + 1
+p = p + 1
+goto loop
+done:
+return out
+bad:
+return 0
+end
+
+# A small substitution grammar: unescaped names and optional fallback,
+# including nested var(). Each invocation charges its bounded input and
+# output. Temporarily terminated spans belong to the private CSS copy.
+proc cvExpand doc scope p depth
+local len stop out limit start callAt name q close c head item text endText ok
+if depth >= 16 goto bad
+depth = depth + 1
+len = call brLen p
+ok = call csSpend doc len
+if ok == 0 goto bad
+stop = p + len
+callAt = call cvNext p stop
+if callAt == stop goto plain
+start = call csReserve doc 512
+if start == 0 goto bad
+out = start
+limit = start + 511
+loop:
+out = call cvCopy doc out limit p callAt
+if out == 0 goto bad
+if callAt == stop goto done
+p = callAt + 4
+close = call csStop p stop 41
+if close == stop goto bad
+name = call csSkip p
+q = call csNameEnd name
+len = q - name
+if len <= 2 goto bad
+if len > 128 goto bad
+c = load16 name
+if c != 0x2d2d goto bad
+p = call csSkip q
+if p == close goto lookup
+c = load8 p
+if c != 44 goto bad
+lookup:
+c = load8 q
+store8 q 0
+head = load64 scope CvScope_head
+item = call cvFind doc head 0 name
+store8 q c
+text = call cvCompute doc scope item depth
+if text != 0 goto insert
+c = load64 scope CvScope_cycle
+if c != 0 goto bad
+if p == close goto bad
+p = p + 1
+p = call csSkip p
+store8 close 0
+text = call cvExpand doc scope p depth
+insert:
+len = call brLen text
+store8 close 41
+if text == 0 goto bad
+endText = text + len
+out = call cvCopy doc out limit text endText
+if out == 0 goto bad
+p = close + 1
+callAt = call cvNext p stop
+goto loop
+done:
+store8 out 0
+out = call csTrim start out
+return out
+plain:
+return p
+bad:
+return 0
+end
+
+proc cvFreeze doc scope
+local head outer book mark error
+head = load64 scope CvScope_head
+outer = load64 scope CvScope_outer
+if head == outer goto done
+loop:
+call cvCompute doc scope head 0
+error = load64 doc Doc_error
+if error != 0 goto done
+head = load64 head CvBinding_next
+if head != outer goto loop
+book = load64 doc Doc_rules
+mark = load64 book CsBook_used
+store64 scope mark CvScope_mark
+done:
+return 0
+end
+
+# Replay at the original source position and rank. csProperty sees only a
+# writable expansion, csApply only scalar declarations. Reclaim both now.
+proc cvApply doc scope node run rank intrinsic
+local book decl prop value priority mark error
+book = load64 doc Doc_rules
+loop:
+if run == 0 goto done
+decl = load64 run CvRun_parsed
+call csApply doc node decl rank intrinsic
+prop = load64 run CvRun_prop
+if prop == 0 goto next
+mark = load64 book CsBook_used
+value = load64 run CvRun_value
+value = call cvExpand doc scope value 0
+if value == 0 goto release
+priority = load64 run CvRun_priority
+store64 book 0 CsBook_decl
+store64 book 0 CsBook_tail
+call csProperty doc prop value priority
+decl = load64 book CsBook_decl
+call csApply doc node decl rank intrinsic
+release:
+store64 book mark CsBook_used
+next:
+error = load64 doc Doc_error
+if error != 0 goto done
+run = load64 run CvRun_next
+goto loop
+done:
+return 0
+end
+
+# Among declarations of one local name, compare priority + selector rank.
+# A weaker candidate cannot replace the value. A later equal score wins.
+def competeForVariable (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (item run rank : V) : R :=
+  let done := ret (n 0x0);
+  read64 item (n 0x10) (fun (old : V) => read64 run (n 0x28) (fun (priority : V) =>
+    let score := plus priority rank;
+    lt score old done (read64 run (n 0x20) (fun (value : V) =>
+      write64 item (n 0x10) score (write64 item (n 0x18) value done)))))
+
+# law variableWinner : Conforms ArchSig_cvCompete competeForVariable ArchBody_cvCompete
+theorem variableWinner : Conforms ArchSig_cvCompete competeForVariable ArchBody_cvCompete :=
+  renderRefl ArchSig_cvCompete competeForVariable
