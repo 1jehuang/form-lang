@@ -554,7 +554,7 @@ class BrowserTest(unittest.TestCase):
           "$1" --size 650x360 "$2" & pid=$!
           trap 'kill "$pid" 2>/dev/null || :' EXIT
           for i in {1..100}; do
-            win=$(xdotool search --onlyvisible --pid "$pid" --name '^Public form [|]' | head -1)
+            win=$(xdotool search --all --onlyvisible --pid "$pid" --name '^Public form [|]' | head -1)
             test -n "$win" && break
             sleep .04
           done
