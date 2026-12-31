@@ -179,6 +179,21 @@ store64 work saved
 return w
 end
 
+# Packed min(percentage, px) uses the current container, not the viewport.
+proc fxBoundedBasis pair room
+local ratio cap width
+ratio = pair & 255
+cap = pair >> 8
+cap = cap & 0x7fff
+width = room * ratio
+width = width + 50
+width = width / 100
+if width <= cap goto done
+width = cap
+done:
+return width
+end
+
 proc fxWidth flow line n column
 local request room t parent width inset doc kind
 room = load64 flow BrFlow_width
@@ -196,6 +211,10 @@ if t == 0 goto content
 # A flex basis takes precedence over width, including an explicit zero.
 width = 0
 if t == 9000 goto basis
+if t < 0x800000 goto simple
+width = call fxBoundedBasis t room
+goto basis
+simple:
 width = call lySize t room 0
 basis:
 t = load64 n Node_sizing
@@ -259,6 +278,66 @@ width = call lyWidth n room width
 return width
 unsupported:
 return fxUnsupported
+end
+
+# Only the free part of a border box can be removed. A non-empty child
+# must retain a content pixel or the ordinary flow fallback takes over.
+proc fxRemainder width loss inset minimum
+local value
+value = width - loss
+if value <= inset goto no
+if value < minimum goto no
+return value
+no:
+return 0
+end
+
+# One scrollable auto-minimum item can absorb a deficit left by peers
+# frozen at their preferred width (e.g. a button next to an unbroken run).
+# A row of nonshrinking cards may itself overflow into a scroll port.
+proc fxDeficit parent line count room loss
+local item n t candidate width inset minimum fixed
+item = load64 line BrFlex_head
+candidate = 0
+fixed = 1
+scan:
+n = load64 item BrItem_node
+t = load64 n Node_shrink
+if t == 0 goto next
+fixed = 0
+if t < 100 goto bad
+t = load64 n Node_display
+if t == 8 goto next
+if t == 9 goto next
+t = load64 n Node_overflow
+if t < 2 goto bad
+if candidate != 0 goto bad
+candidate = item
+next:
+item = item + BrItem_size
+count = count - 1
+if count != 0 goto scan
+if candidate == 0 goto scroll
+n = load64 candidate BrItem_node
+inset = call lyInset n
+minimum = load64 n Node_minW
+minimum = call lySize minimum room 0
+t = load64 n Node_sizing
+if t != 0 goto fit
+minimum = minimum + inset
+fit:
+width = load64 candidate BrItem_width
+width = call fxRemainder width loss inset minimum
+if width == 0 goto bad
+store64 candidate width BrItem_width
+return 1
+scroll:
+if fixed == 0 goto bad
+t = load64 parent Node_overflow
+if t < 3 goto bad
+return 1
+bad:
+return 0
 end
 
 # Ignore hidden nodes and inter-element whitespace, never visible text.
@@ -334,7 +413,13 @@ t = t * gap
 total = total + t
 if total <= room goto ready
 t = load64 parent Node_wrap
+if t != 0 goto wrap
+t = total - room
+t = call fxDeficit parent line count room t
 if t == 0 goto fallback
+total = room
+goto ready
+wrap:
 if grow != 0 goto fallback
 if autos != 0 goto fallback
 store64 flow gap BrFlow_gap
@@ -516,6 +601,10 @@ t = load64 doc Doc_error
 if t != 0 goto done
 draw = call lyObjectInk doc box bitmap label h
 if draw == 0 goto done
+t = load64 draw Draw_h
+t = h - t
+t = t >> 1
+y = y + t
 t = load64 n Node_border
 y = y + t
 t = load64 n Node_pt
@@ -800,8 +889,36 @@ fallback:
 return 0
 end
 
-# The packed margin edge is used + (first ? 0 : gap) + width. An exact
-# fit stays on this row; only a strict overflow produces the sentinel.
+def limitedBasis (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (pair room : V) : R :=
+  let percent := band pair (n 0xff);
+  let cap := band (shr pair (n 0x8)) (n 0x7fff);
+  quot (plus (mul room percent) (n 0x32)) (n 0x64) (fun (w : V) =>
+    lt cap w (ret cap) (ret w))
+
+# law basisLimit : Conforms ArchSig_fxBoundedBasis limitedBasis ArchBody_fxBoundedBasis
+theorem basisLimit : Conforms ArchSig_fxBoundedBasis limitedBasis ArchBody_fxBoundedBasis :=
+  renderRefl ArchSig_fxBoundedBasis limitedBasis
+
+# The deficit cannot cut through the minimum or leave a nonempty
+# child with no inner space. Zero rejects this flex placement.
+def remainingItem (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (width loss sides minimum : V) : R :=
+  let reject := ret (n 0x0);
+  let fit := sat width loss;
+  lt sides fit (lt fit minimum reject (ret fit)) reject
+
+# law shrinkFloor : Conforms ArchSig_fxRemainder remainingItem ArchBody_fxRemainder
+theorem shrinkFloor : Conforms ArchSig_fxRemainder remainingItem ArchBody_fxRemainder :=
+  renderRefl ArchSig_fxRemainder remainingItem
+
+# Add only the inter-item gaps. A strict overflow starts a new row.
 def rowBoundary (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : Read V R)

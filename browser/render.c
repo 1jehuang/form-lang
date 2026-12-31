@@ -11,6 +11,7 @@ static struct {
     Node nodes[NODE_CAP];
     Word sheets[NODE_CAP];
     Draw draws[65536];
+    Word crops[65536];
     Word pool[2 * INPUT_CAP], rules[INPUT_CAP / 8];
     Word work[32768], state[32768];
     char css[INPUT_CAP];
@@ -251,6 +252,10 @@ static bool action(Doc *d, Command cmd) {
     case TAB:
         page.anchor = page.extent = 0;
         brTab(W(d), cmd.a);
+        layout = brPanFocus(d->focus);
+        break;
+    case PAN_LEFT: case PAN_RIGHT:
+        layout = brPan(W(d), cmd.a, cmd.b, cmd.op == PAN_LEFT);
         break;
     case SCROLL: brScroll(W(d), cmd.a); break;
     case FRAGMENT:
@@ -278,7 +283,7 @@ static bool action(Doc *d, Command cmd) {
         page.anchor = page.extent = 0;
         brReveal(W(d), W(draw));
         d->focus = node;
-        if (cmd.op == FOCUS_REF) break;
+        if (cmd.op == FOCUS_REF) { layout = brPanFocus(node); break; }
         if (cmd.op == FILL_REF) {
             layout = brEdit(W(d), W(s), cmd.len, 2);
             break;
@@ -328,7 +333,7 @@ int renderer(void) {
                .pool = W(page.pool), .limit = sizeof page.pool,
                .draws = W(page.draws), .capacity = sizeof page.draws / sizeof(Draw),
                .rules = W(page.rules), .maxRules = sizeof page.rules, .sheet = W(page.sheets),
-               .work = W(page.work), .state = W(page.state)};
+               .work = W(page.work), .state = W(page.state), .crops = W(page.crops)};
     page.fonts = open_fonts(d);
     if (!page.fonts) { fail("Install the Liberation Sans and Mono fonts"); return 1; }
     bool limited;

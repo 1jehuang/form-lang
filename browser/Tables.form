@@ -716,6 +716,46 @@ done:
 return 0
 end
 
+# Positive source dimensions come from the bounded bitmap decoders.
+# Round the scaled minor side to the nearest pixel. The containing
+# rectangle and its hit target keep their originally requested sizes.
+proc lyScaled span pixels units
+local bias out
+bias = units >> 1
+out = span * pixels
+out = out + bias
+out = out / units
+if out == 0 goto single
+return out
+single:
+return 1
+end
+
+proc lyContain draw bitmap w h
+local sw sh a b t x
+if w == 0 goto done
+if h == 0 goto done
+sw = load64 bitmap Bitmap_w
+sh = load64 bitmap Bitmap_h
+a = sw * h
+b = sh * w
+if a == b goto done
+if a > b goto wide
+t = call lyScaled h sw sh
+store64 draw t Draw_w
+x = load64 draw Draw_x
+w = w - t
+w = w >> 1
+x = x + w
+store64 draw x Draw_x
+return 0
+wide:
+t = call lyScaled w sh sw
+store64 draw t Draw_h
+done:
+return 0
+end
+
 # Both inline and flex placement use an identical outer rectangle and
 # content record. Inline baselines are finalized only by lyCommit.
 proc lyObjectInk doc box bitmap label h
@@ -733,6 +773,10 @@ if bitmap == 0 goto text
 draw = call lyRecord doc n x 0 room h
 store64 draw 3 Draw_kind
 store64 draw bitmap Draw_data
+t = load64 n Node_fit
+if t == 0 goto done
+call lyContain draw bitmap room h
+done:
 return draw
 text:
 draw = call lyLabelDraw doc n label x room h
@@ -803,6 +847,42 @@ local t
 t = call lyObjectBox flow n kind 1
 return t
 end
+
+# For a positive source measure, round to nearest and keep at least one pixel.
+def minorPixels (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (limit source extent : V) : R :=
+  quot (plus (mul limit source) (shr extent (n 0x1))) extent (fun (size : V) =>
+    eq size (n 0x0) (ret (n 0x1)) (ret size))
+
+# law containedSide : Conforms ArchSig_lyScaled minorPixels ArchBody_lyScaled
+theorem containedSide : Conforms ArchSig_lyScaled minorPixels ArchBody_lyScaled :=
+  renderRefl ArchSig_lyScaled minorPixels
+
+# Compare aspect ratios by cross products. Center a narrower image along x.
+# For wider images adjust height only; vertical alignment follows placement.
+def fitBitmap (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (scale : V -> V -> V -> (V -> R) -> R) (done : R)
+    (draw bitmap w h : V) : R :=
+  let zero := n 0x0;
+  let place := fun (width : V) => write64 draw (n 0x20) width
+    (read64 draw (n 0x10) (fun (x : V) => write64 draw (n 0x10)
+      (plus x (shr (sat w width) (n 0x1))) (ret zero)));
+  eq w zero done (eq h zero done (read64 bitmap (n 0x8) (fun (sw : V) =>
+    read64 bitmap (n 0x10) (fun (sh : V) =>
+      let a := mul sw h;
+      let b := mul sh w;
+      eq a b done (lt b a (scale w sh sw (fun (height : V) =>
+        write64 draw (n 0x28) height done)) (scale h sw sh place))))))
+
+# law containAspect : Conforms ArchSig_lyContain fitBitmap ArchBody_lyContain
+theorem containAspect : Conforms ArchSig_lyContain fitBitmap ArchBody_lyContain :=
+  renderRefl ArchSig_lyContain fitBitmap
 
 # At a refinement step freeze only automatic columns whose measured
 # preference fits the equal share, including exact fits.

@@ -28,7 +28,7 @@ static const char help[] =
     "  form-plan, selection, screenshot, quit. Use refs from the latest revision.\n"
     "  One event per line. Only screenshot returns PNG bytes after its JSON line.\n"
     "Headless events: tab, shift-tab, enter, back, forward, reload, erase,\n"
-    "  open:URL, click:X,Y, hover:X,Y, resize:WxH, scroll:Y, type:TEXT,\n"
+    "  open:URL, click:X,Y, hover:X,Y, resize:WxH, scroll:Y, pan-left:X,Y, pan-right:X,Y, type:TEXT,\n"
     "  replace:TEXT, find:TEXT, find-next, find-prev, select:X,Y, extend:X,Y, select-all,\n"
     "  clear-selection. Coordinates are in page viewport pixels.\n";
 
@@ -111,6 +111,9 @@ bool step(Driver *d, const char *text) {
         if (!pair(arg, &c.a, &c.b, ',')) return false;
     } else if (!strncmp(text, "click:", 6) || !strncmp(text, "hover:", 6)) {
         c.op = *text == 'c' ? CLICK : HOVER;
+        if (!pair(arg, &c.a, &c.b, ',')) return false;
+    } else if (!strncmp(text, "pan-left:", 9) || !strncmp(text, "pan-right:", 10)) {
+        c.op = text[4] == 'l' ? PAN_LEFT : PAN_RIGHT;
         if (!pair(arg, &c.a, &c.b, ',')) return false;
     } else if (!strncmp(text, "resize:", 7)) {
         if (!pair(arg, &c.a, &c.b, 'x')) return false;

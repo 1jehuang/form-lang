@@ -545,9 +545,17 @@ static void handle(Window *w, SDL_Event *e) {
             next.type != SDL_MOUSEMOTION) motion(w,e->motion.x,e->motion.y);
         break;
     }
-    case SDL_MOUSEWHEEL:
-        scroll_page(w,(int64_t)e->wheel.y * (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? 56 : -56));
+    case SDL_MOUSEWHEEL: {
+        int64_t dx = e->wheel.x, dy = e->wheel.y;
+        if (e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED) { dx = -dx; dy = -dy; }
+        if (!dx && (SDL_GetModState() & KMOD_SHIFT)) { dx = -dy; dy = 0; }
+        if (dx && llabs(dx) > llabs(dy)) {
+            Command at;
+            if (!w->menu && content_point(w,dx < 0 ? PAN_LEFT : PAN_RIGHT,w->mouse_x,w->mouse_y,&at))
+                issue(w,at,NULL);
+        } else if (dy) scroll_page(w,-56 * dy);
         break;
+    }
     }
 }
 

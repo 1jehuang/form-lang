@@ -1,0 +1,349 @@
+import Types
+import RenderModel
+system implements Profile
+
+# An item's own border is outside its overflow clip. Only ordinary block
+# and flex ancestors establish horizontal clipping contexts. Walk the
+# already validated parent chain, bounded by the parser's depth limit.
+proc ovParent node
+local t
+scan:
+node = load64 node Node_parent
+if node == 0 goto done
+t = load64 node Node_overflow
+if t == 0 goto scan
+t = load64 node Node_display
+if t == 2 goto done
+if t != 12 goto scan
+done:
+return node
+end
+
+proc ovRight n
+local x w t
+x = load64 n Node_x
+w = load64 n Node_w
+t = load64 n Node_border
+x = x + w
+x = x - t
+return x
+end
+
+# Account for the trailing padding even when all remaining text fits
+# inside it. A nested scroll port, not its contents, contributes to its
+# parent. This pass precedes all clipping and all scroll adjustments.
+proc ovRange node
+local n t endX right
+t = load64 node Node_w
+if t == 0 goto done
+n = call ovParent node
+if n == 0 goto done
+t = load64 n Node_overflow
+if t < 3 goto done
+endX = load64 node Node_x
+t = load64 node Node_w
+endX = endX + t
+t = load64 n Node_pr
+endX = endX + t
+right = call ovRight n
+endX = endX - right
+t = load64 n Node_reach
+if endX <= t goto done
+store64 n endX Node_reach
+done:
+return 0
+end
+
+# Limit a half-open span to the remaining room. Saturation also handles
+# empty intersections, including starts beyond the right clipping edge.
+proc ovWidth x width right
+local room
+room = right - x
+if room < width goto trim
+return width
+trim:
+return room
+end
+
+proc ovClip run slot
+local n x w raw skip cut pan left t right
+store64 slot 0
+n = load64 run Draw_node
+x = load64 run Draw_x
+w = load64 run Draw_w
+raw = w
+skip = 0
+scan:
+n = call ovParent n
+if n == 0 goto save
+pan = load64 n Node_pan
+left = load64 n Node_x
+t = load64 n Node_border
+left = left + t
+cut = left + pan
+cut = cut - x
+if cut <= w goto apply
+cut = w
+apply:
+skip = skip + cut
+w = w - cut
+x = x + cut
+x = x - pan
+right = call ovRight n
+w = call ovWidth x w right
+goto scan
+save:
+store64 run x Draw_x
+if raw == w goto done
+store64 run w Draw_w
+t = raw << 32
+t = t | skip
+store64 slot t
+done:
+return 0
+end
+
+# Doc.crops has Doc.capacity entries. A post-layout pass avoids clipping
+# before the last row stretch, line alignment or text run compaction.
+proc ovFinish d
+local p n head count t slot limit
+head = load64 d Doc_draws
+count = load64 d Doc_length
+slot = load64 d Doc_crops
+if slot == 0 goto done
+p = load64 d Doc_nodes
+n = load64 d Doc_count
+extent:
+if n == 0 goto nodes
+call ovRange p
+p = p + Node_size
+n = n - 1
+goto extent
+nodes:
+p = load64 d Doc_nodes
+n = load64 d Doc_count
+adjust:
+if n == 0 goto draws
+limit = load64 p Node_reach
+t = load64 p Node_pan
+if t <= limit goto next
+store64 p limit Node_pan
+next:
+p = p + Node_size
+n = n - 1
+goto adjust
+draws:
+if count == 0 goto done
+call ovClip head slot
+slot = slot + 8
+head = head + Draw_size
+count = count - 1
+goto draws
+done:
+return 0
+end
+
+# Only called for a live retained draw. No crop state in the window chrome.
+proc ovCrop d run
+local slot t
+slot = load64 d Doc_crops
+if slot == 0 goto none
+t = load64 d Doc_draws
+t = run - t
+t = t / Draw_size
+t = t * 8
+slot = slot + t
+t = load64 slot
+return t
+none:
+return 0
+end
+
+# Do not shorten the borrowed UTF-8 span: find and selection must still
+# see the entire command. Skip complete scalars only for this paint, then
+# subtract the residual bearing and clip each glyph at the visible edge.
+proc ovText d n p len run ink
+local crop edge skip stop t size
+crop = call ovCrop d run
+if crop == 0 goto paint
+edge = load64 run Draw_w
+if edge == 0 goto done
+t = load64 run Draw_x
+store64 d t Doc_inkStart
+edge = edge + t
+store64 d edge Doc_inkEnd
+skip = crop & 0xffffffff
+stop = p + len
+scan:
+if skip == 0 goto ready
+if p >= stop goto ready
+t = call brUtf p stop
+size = t >> 32
+t = call brMeasure d n p size
+if t > skip goto ready
+skip = skip - t
+p = p + size
+goto scan
+ready:
+len = stop - p
+store64 d skip Doc_inkSkip
+paint:
+call brText d n p len run ink
+store64 d 0 Doc_inkEnd
+store64 d 0 Doc_inkSkip
+store64 d 0 Doc_inkStart
+done:
+return 0
+end
+
+# A gap or transparent block has no retained ink. Fall back to its
+# unscrolled box only inside all ancestor clips, in reverse DOM order.
+proc ovAt d x y
+local count node t reach low high parent shift left right
+count = load64 d Doc_count
+node = load64 d Doc_nodes
+t = count * Node_size
+node = node + t
+t = load64 d Doc_scroll
+y = y + t
+scan:
+if count == 0 goto no
+node = node - Node_size
+count = count - 1
+reach = load64 node Node_reach
+if reach == 0 goto scan
+low = load64 node Node_y
+if y < low goto scan
+high = load64 node Node_h
+high = high + low
+if y >= high goto scan
+low = load64 node Node_x
+high = load64 node Node_w
+high = low + high
+parent = node
+clip:
+parent = call ovParent parent
+if parent == 0 goto inside
+shift = load64 parent Node_pan
+low = low - shift
+high = high - shift
+left = load64 parent Node_x
+t = load64 parent Node_border
+left = left + t
+right = call ovRight parent
+if low >= left goto endX
+low = left
+endX:
+if high <= right goto clip
+high = right
+goto clip
+inside:
+if x < low goto scan
+if x >= high goto scan
+return node
+no:
+return 0
+end
+
+# Move the innermost horizontally scrollable port under the pointer.
+proc brPan d x y back
+local n reach pan t
+t = load64 d Doc_width
+if x >= t goto no
+t = load64 d Doc_height
+if y >= t goto no
+n = call baPoint d x y
+scan:
+if n == 0 goto gap
+reach = load64 n Node_reach
+if reach != 0 goto step
+n = load64 n Node_parent
+goto scan
+gap:
+n = call ovAt d x y
+if n == 0 goto no
+reach = load64 n Node_reach
+step:
+pan = load64 n Node_pan
+if back != 0 goto previous
+t = pan + 64
+if t <= reach goto set
+t = reach
+goto set
+previous:
+t = pan - 64
+set:
+if t == pan goto no
+store64 n t Node_pan
+return 1
+no:
+return 0
+end
+
+# Tab and semantic focus can reach links beyond the initially visible
+# part of a row. Use unscrolled node boxes, not the cropped hit rectangle.
+proc brPanFocus node
+local n reach pan x w left right t
+if node == 0 goto no
+n = node
+scan:
+n = call ovParent n
+if n == 0 goto no
+reach = load64 n Node_reach
+if reach == 0 goto scan
+pan = load64 n Node_pan
+x = load64 node Node_x
+w = load64 node Node_w
+left = load64 n Node_x
+t = load64 n Node_border
+left = left + t
+right = call ovRight n
+t = left + pan
+if x < t goto start
+t = right - left
+if w > t goto start
+t = x + w
+t = t - right
+if t <= pan goto no
+goto set
+start:
+t = x - left
+set:
+if t <= reach goto save
+t = reach
+save:
+if t == pan goto no
+store64 n t Node_pan
+return 1
+no:
+return 0
+end
+
+def visibleWidth (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (x w right : V) : R :=
+  let room := sat right x;
+  lt room w (ret room) (ret w)
+
+# law overflowWidth : Conforms ArchSig_ovWidth visibleWidth ArchBody_ovWidth
+theorem overflowWidth : Conforms ArchSig_ovWidth visibleWidth ArchBody_ovWidth :=
+  renderRefl ArchSig_ovWidth visibleWidth
+
+def advanceCrop (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (parent right : V -> (V -> R) -> R)
+    (clip : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> R)
+    (apply : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (run slot node x w raw prior cut pan : V) : R :=
+  let start := sat (plus x cut) pan;
+  right node (fun (endX : V) => clip start (sat w cut) endX (fun (visible : V) =>
+    scan run slot node start visible raw (plus prior cut)))
+
+# law cropStep : Conforms ArchSig_ovClip_apply advanceCrop ArchBody_ovClip_apply
+theorem cropStep : Conforms ArchSig_ovClip_apply advanceCrop ArchBody_ovClip_apply :=
+  renderRefl ArchSig_ovClip_apply advanceCrop

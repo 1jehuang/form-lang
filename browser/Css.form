@@ -650,12 +650,145 @@ done:
 return 0
 end
 
+# Split a supported function only after recognizing its entire name and
+# closing delimiter. Each arm must itself be a simple length. csLength
+# consumes the whole trimmed token, so extra arguments cannot be ignored.
+proc csArguments p name
+local q a b endArg
+q = p
+prefix:
+a = load8 name
+if a == 0 goto args
+b = load8 q
+b = call brFold b
+if a != b goto no
+q = q + 1
+name = name + 1
+goto prefix
+args:
+a = call brLen q
+if a < 2 goto no
+endArg = q + a
+endArg = endArg - 1
+b = load8 endArg
+if b != 41 goto no
+store8 endArg 0
+return q
+no:
+return 0
+end
+
+# Min of a positive integer percentage and a bounded pixel length, in
+# either order. Untagged values survive csDimension on a flex-basis. Bit
+# 23 distinguishes the packed pair from all computed widths and factors.
+string csMinFn "min("
+proc csMinBasis p
+local key args stop sep a b u t
+key = addr csMinFn
+args = call csArguments p key
+if args == 0 goto bad
+stop = call brLen args
+stop = stop + args
+sep = call csStop args stop 44
+if sep == stop goto bad
+a = call csTrim args sep
+b = sep + 1
+b = call csTrim b stop
+a = call csLength a 1
+b = call csLength b 1
+u = a >> 24
+if u == 4 goto check
+t = b
+b = a
+a = t
+check:
+u = a >> 24
+if u != 4 goto bad
+u = b >> 24
+if u != 1 goto bad
+a = a & 0xffffff
+if a == 0 goto bad
+if a > 10000 goto bad
+t = a % 100
+if t != 0 goto bad
+a = a / 100
+b = b & 0xffffff
+b = b + 50
+b = b / 100
+if b == 0 goto bad
+if b > 8192 goto bad
+b = b << 8
+t = b | a
+t = t | 0x800000
+return t
+bad:
+return csInvalid
+end
+
+# Unit selection for these arms must not need an element or root font.
+proc csAbsolute doc p
+local length unit
+length = call csLength p 1
+unit = length >> 24
+if unit == 1 goto resolve
+if unit == 5 goto resolve
+if unit < 7 goto bad
+if unit > 9 goto bad
+resolve:
+length = call csPixels doc 0 Node_reqH length
+return length
+bad:
+return csInvalid
+end
+
+# clamp(lo, wanted, hi) = max(lo, min(wanted, hi)), even if lo > hi.
+proc csClamp lo wanted hi
+if wanted <= hi goto floor
+wanted = hi
+floor:
+if wanted < lo goto low
+return wanted
+low:
+return lo
+end
+
+string csClampFn "clamp("
+proc csClampHeight doc p
+local key head stop first middle second lo wanted hi t
+key = addr csClampFn
+head = call csArguments p key
+if head == 0 goto bad
+stop = call brLen head
+stop = head + stop
+first = call csStop head stop 44
+if first == stop goto bad
+middle = first + 1
+second = call csStop middle stop 44
+if second == stop goto bad
+lo = call csTrim head first
+wanted = call csTrim middle second
+hi = second + 1
+hi = call csTrim hi stop
+lo = call csAbsolute doc lo
+if lo == csInvalid goto bad
+wanted = call csAbsolute doc wanted
+if wanted == csInvalid goto bad
+hi = call csAbsolute doc hi
+if hi == csInvalid goto bad
+t = call csClamp lo wanted hi
+return t
+bad:
+return csInvalid
+end
+
 # The first vocabulary follows Node_display through Node_edge, in order.
 # Font-family uses an independent rank rather than replacing all face bits.
 string csNodeNames "display color background-color font-size font-family letter-spacing line-height white-space text-align width height margin-top margin-right margin-bottom margin-left padding-top padding-right padding-bottom padding-left border-width border-color"
 string csFaceNames "font-weight font-style font-family text-decoration"
-string csOtherNames "background border-radius max-width border-spacing text-decoration-line margin padding border font border-collapse box-sizing min-width min-height"
+string csOtherNames "background border-radius max-width border-spacing text-decoration-line margin padding border font border-collapse box-sizing min-width min-height overflow overflow-x object-fit"
 string csSizingNames "content-box border-box inherit"
+string csOverflowNames "visible clip hidden auto scroll"
+string csObjectNames "fill contain"
 string csCollapse "collapse"
 proc csProperty doc prop p priority
 local names i key v
@@ -674,6 +807,12 @@ i = i - 1
 key = i * 8
 value:
 v = call csValue key p
+if v != csInvalid goto emit
+if key == Node_reqH goto clamp
+if key != Node_minH goto done
+clamp:
+v = call csClampHeight doc p
+emit:
 call csEmit doc key v priority
 return 0
 other:
@@ -699,10 +838,23 @@ key = Node_minW
 if i == 12 goto value
 key = Node_minH
 if i == 13 goto value
+if i >= 14 goto object
 names = addr csCollapse
 v = call csWord p names
 if v == 0 goto done
 call csEmit doc Node_cellspacing 0 priority
+return 0
+object:
+key = Node_overflow
+names = addr csOverflowNames
+if i != 16 goto keyword
+key = Node_fit
+names = addr csObjectNames
+keyword:
+v = call csWord p names
+if v == 0 goto done
+v = v - 1
+call csEmit doc key v priority
 return 0
 sizing:
 names = addr csSizingNames
@@ -732,10 +884,10 @@ done:
 return 0
 end
 
-# Directions above 1 and wrapping request ordinary flow. Alignment values
+# Reverse directions and reverse wrapping request ordinary flow. Alignment values
 # 1 and 2 mean center and end on either axis. A start cross alignment (3)
 # differs from the initial stretch (0) even though both have zero offset.
-string csFlexKeys "row-gap column-gap flex-direction flex-wrap justify-content align-items flex-grow flex-basis gap flex flex-flow"
+string csFlexKeys "row-gap column-gap flex-direction flex-wrap justify-content align-items flex-grow flex-basis gap flex flex-flow flex-shrink"
 string csDirections "row column row-reverse column-reverse"
 string csWrapping "nowrap wrap wrap-reverse"
 string csJustify "normal center flex-end space-between space-around space-evenly flex-start start left end right"
@@ -802,6 +954,7 @@ i = call csWord p names
 if i == 1 goto inherit
 if key < Node_direction goto gap
 if key == Node_grow goto grow
+if key == Node_shrink goto grow
 if key != Node_basis goto keyword
 if i == 2 goto zero
 goto length
@@ -815,6 +968,10 @@ gap:
 if i == 3 goto zero
 length:
 v = call csLength p 1
+if v != csInvalid goto sized
+if key != Node_basis goto bad
+v = call csMinBasis p
+sized:
 return v
 keyword:
 v = call csFlexKeyword key p
@@ -828,20 +985,25 @@ return csInvalid
 end
 
 # A single number means grow with zero basis. Also accept grow [shrink]
-# [basis]. The shrink factor is syntax checked only: overfull lines fall
-# back before layout, so no negative free space is distributed here.
+# [basis]. Reset the omitted shrink factor as part of the shorthand.
 proc csFlexShorthand doc p priority
-local names i grow basis q v
+local names i grow shrink basis q v
+shrink = 100
 names = addr csFlexShort
 i = call csWord p names
 if i == 0 goto numeric
 grow = 0
 basis = 0
-if i < 3 goto emit
+if i == 1 goto emit
+if i == 2 goto none
 grow = 100
 if i == 3 goto emit
 grow = csInherit
+shrink = csInherit
 basis = csInherit
+goto emit
+none:
+shrink = 0
 goto emit
 numeric:
 q = call csNext p
@@ -855,6 +1017,7 @@ p = call csNext q
 v = call csFlexValue Node_grow q
 if v == csInvalid goto pair
 if v == csInherit goto done
+shrink = v
 v = load8 p
 if v == 0 goto emit
 goto length
@@ -873,6 +1036,7 @@ if basis == csInvalid goto done
 if basis == csInherit goto done
 emit:
 call csEmit doc Node_grow grow priority
+call csEmit doc Node_shrink shrink priority
 call csEmit doc Node_basis basis priority
 done:
 return 0
@@ -920,9 +1084,12 @@ if i == 0 goto done
 if i == 9 goto gap
 if i == 10 goto flex
 if i == 11 goto flow
+key = Node_shrink
+if i == 12 goto scalar
 i = i - 1
 key = i * 8
 key = key + Node_rowGap
+scalar:
 a = call csFlexValue key p
 call csEmit doc key a priority
 return 0
@@ -951,6 +1118,18 @@ call csEmit doc Node_columnGap b priority
 done:
 return 0
 end
+
+def boundedLength (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (lo preferred hi : V) : R :=
+  let floor := fun (value : V) => lt value lo (ret lo) (ret value);
+  lt hi preferred (floor hi) (floor preferred)
+
+# law clampOrder : Conforms ArchSig_csClamp boundedLength ArchBody_csClamp
+theorem clampOrder : Conforms ArchSig_csClamp boundedLength ArchBody_csClamp :=
+  renderRefl ArchSig_csClamp boundedLength
 
 # After keyword lookup, end is right, start and the justify fallback are
 # left. An unknown keyword must not override an earlier declaration.
