@@ -4,6 +4,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -229,6 +230,30 @@ theorem exactReturn (u : ArchWord) : Same (Expected u) (Expected u) :=
                     self.invoke(args, False, [])
                     root.write_text(alternate)
                     self.invoke(args, True, [])
+
+    def test_audit_system_profile_preserves_following_root(self):
+        # A large sibling profile spans the old audit inventory. The next
+        # failure must still name the exact second path. Stop before the
+        # ordinary proof library or the profile itself is reached as a root.
+        profile = self.work / 'VerticalBounds.form'
+        body, plan = ID
+        body += 'theorem identityLaw (P : Prop) (h : P) : P := h\n'
+        plan += 'law identityLaw : forall (P : Prop),' + ' ' * 400000 + 'P -> P\n'
+        self.seal(A=(body, plan))
+        self.invoke([compiler, '--check', self.source], True, [])
+        lib = self.work / 'FormLang'
+        lib.mkdir()
+        for path in (ROOT / 'FormLang').glob('*.form'):
+            shutil.copyfile(path, lib / path.name)
+        self.source.rename(lib / 'A.form')
+        profile.rename(lib / profile.name)
+        bad = 'AA' + 'B' * 248 + '.form'
+        (lib / bad).write_text('theorem wrong : forall (P : Prop), P := P\n')
+        result = subprocess.run([compiler, '--audit'], cwd=self.work, capture_output=True,
+                                timeout=45, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ['checking FormLang/A.form',
+                                                      'checking FormLang/' + bad])
 
     def test_raw(self):
         self.seal(Vertical=raw())
