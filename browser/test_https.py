@@ -254,6 +254,31 @@ class HttpsTest(unittest.TestCase):
         with Image.open(frame) as image:
             self.assertEqual(image.convert('RGB').getpixel((x + w // 2, y + h // 2)), (237, 96, 35))
 
+    def test_static_webp_and_image_fallback(self):
+        def webp(size, **options):
+            out = BytesIO()
+            Image.new('RGB', size, '#1973ca').save(out, 'WEBP', lossless=True, **options)
+            return out.getvalue()
+
+        size = (17, 11)
+        still = webp(size)
+        animated = webp(size, save_all=True, append_images=[Image.new('RGB', size)])
+        assets = [('/still', response(still, 'Image/WebP; version=1')),
+                  ('/mistyped.webp', response(still, 'image/webp-extra')),
+                  ('/broken', response(still[:25], 'image/webp')),
+                  ('/bare', response(still[12:], 'image/webp')),
+                  ('/wide', response(webp((4097, 1)), 'image/webp')),
+                  ('/animated', response(animated, 'image/webp'))]
+        page = ''.join(f'<img src="{path}" alt="{path}">' for path, _ in assets)
+        frame = self.work / 'webp.png'
+        doc = self.browse([('/', response(page)), *assets], png=frame)
+        self.assertEqual([d['text'] for d in doc['draws'] if d['text']],
+                         [path for path, _ in assets[1:]])
+        x, y, w, h = next(n['box'] for n in doc['nodes'] if n['tag'] == 'img')
+        self.assertEqual((w, h), size)
+        with Image.open(frame) as image:
+            self.assertEqual(image.convert('RGB').getpixel((x + w // 2, y + h // 2)), (25, 115, 202))
+
     def test_cross_origin_assets_and_asset_redirect(self):
         page = '''<link rel="stylesheet" href="https://other.test/style.css">
             <img src="https://other.test/direct.png" alt="direct">

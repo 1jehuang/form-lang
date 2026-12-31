@@ -4,8 +4,10 @@
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <jpeglib.h>
 #include <png.h>
+#include <webp/decode.h>
 
 static Bitmap *allocate(unsigned w, unsigned h, size_t available) {
     if (!w || !h || w > 4096 || h > 4096 || (size_t)w * h > available / 4) return NULL;
@@ -69,10 +71,25 @@ static Bitmap *jpeg(const unsigned char *bytes, size_t len, size_t cap) {
     return b;
 }
 
+static Bitmap *webp(const unsigned char *bytes, size_t len, size_t cap) {
+    WebPBitstreamFeatures info;
+    if (WebPGetFeatures(bytes, len, &info) != VP8_STATUS_OK || info.has_animation) return NULL;
+    Bitmap *b = allocate(info.width, info.height, cap);
+    if (b && !WebPDecodeBGRAInto(bytes, len, PTR(uint8_t, b->pixels),
+                                 b->w * b->h * 4, info.width * 4)) {
+        free(b);
+        return NULL;
+    }
+    return b;
+}
+
 Bitmap *decode_image(const unsigned char *bytes, size_t len, size_t *remaining) {
     Bitmap *b = NULL;
     if (len >= 8 && !png_sig_cmp(bytes, 0, 8)) b = png(bytes, len, *remaining);
     else if (len >= 2 && bytes[0] == 255 && bytes[1] == 216) b = jpeg(bytes, len, *remaining);
+    /* libwebp also accepts bare VP8 chunks. Require a WebP container. */
+    else if (len >= 12 && !memcmp(bytes, "RIFF", 4) && !memcmp(bytes + 8, "WEBP", 4))
+        b = webp(bytes, len, *remaining);
     if (b) *remaining -= b->w * b->h * 4;
     return b;
 }

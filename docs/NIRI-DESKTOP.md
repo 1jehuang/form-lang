@@ -326,7 +326,7 @@ libraries and only `description` and `info/exclude` from the public
 PyGObject GTK 3 and Cairo, C/C++ toolchains, X11/XTest/XDamage and zlib
 headers and libraries, pkg-config, Qt 6 Widgets and the Qt Wayland plugins.
 The native browser build needs SDL2, wayland-client, FreeType, libpng,
-libjpeg and libcurl development files. The guest remains offline.
+libjpeg, libwebp and libcurl development files. The guest remains offline.
 Nothing is installed. There is no external request unless you grant and
 trigger page import. The launcher builds the user-space probes
 inside a private temporary directory.

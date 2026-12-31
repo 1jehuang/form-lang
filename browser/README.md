@@ -8,7 +8,7 @@ It is not ready for accounts or untrusted daily browsing.
 
 On x86-64 Linux, start in the repository root with the checkout's `./form`,
 Python 3, a C11 compiler, `pkg-config` and Liberation Sans and Mono fonts.
-`pkg-config --exists sdl2 wayland-client freetype2 libpng libjpeg libcurl`
+`pkg-config --exists sdl2 wayland-client freetype2 libpng libjpeg libwebp libcurl`
 checks the development packages. No display is needed for inspection.
 
 ```sh
@@ -159,7 +159,7 @@ The C adapter and transport are tested, not covered by the renderer proofs.
   resource access, renderer process management and IPC. SDL handles window
   events. On Wayland, `presenter.c` submits shared-memory buffers and waits
   for release before reuse. The renderer uses FreeType for glyph masks and
-  libpng/libjpeg for decoding. The host uses libcurl for HTTPS. None of
+  libpng/libjpeg/libwebp for decoding. The host uses libcurl for HTTPS. None of
   these libraries implements the DOM, page layout or scripting.
 * **Boundaries:** each new document gets a fresh renderer process. It loads
   fixed fonts, restricts syscalls, then receives bytes. Requests for CSS and
@@ -174,7 +174,7 @@ The C adapter and transport are tested, not covered by the renderer proofs.
 Local links start at the initial document's directory, not the host's `/`.
 The loader opens path components relative to that directory without following
 symlinks. Use a dedicated fixture directory. Local files are limited to HTML,
-CSS, PNG and JPEG. The local examples and automated tests run offline.
+CSS, PNG, JPEG and static WebP. The local examples and automated tests run offline.
 
 ## Reading public pages
 
@@ -270,7 +270,7 @@ python3 -B -Werror -m unittest discover -s browser -v
 python3 -B -Werror scripts/kernel/test_niri_desktop.py -v
 ```
 
-The browser tests use Pillow. The clipboard and mouse check uses a private
+The browser tests use Pillow with WebP support. The clipboard and mouse check uses a private
 Xvfb and skips if xvfb-run, xauth or xdotool are not installed. The HTTPS
 tests require the openssl command. A test-only link fixture supplies a
 private CA, fixed host mappings and preconnected Unix socket pairs instead

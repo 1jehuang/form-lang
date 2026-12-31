@@ -45,7 +45,8 @@ static bool allowed_name(const char *name, unsigned kind) {
     if (!ext) return false;
     if (kind == OPEN) return !strcasecmp(ext, ".html") || !strcasecmp(ext, ".htm");
     if (kind == STYLESHEET) return !strcasecmp(ext, ".css");
-    return !strcasecmp(ext, ".png") || !strcasecmp(ext, ".jpeg") || !strcasecmp(ext, ".jpg");
+    return !strcasecmp(ext, ".png") || !strcasecmp(ext, ".jpeg") || !strcasecmp(ext, ".jpg") ||
+           !strcasecmp(ext, ".webp");
 }
 
 static const char *local_file(Download *d, const char *url, unsigned kind) {
@@ -182,7 +183,8 @@ static bool media_type(const char *value, const char *wanted) {
 static bool allowed_type(const char *type, unsigned kind) {
     if (kind == OPEN) return media_type(type, "text/html");
     if (kind == STYLESHEET) return media_type(type, "text/css");
-    return media_type(type, "image/png") || media_type(type, "image/jpeg");
+    return media_type(type, "image/png") || media_type(type, "image/jpeg") ||
+           media_type(type, "image/webp");
 }
 
 static const char *response(CURL *curl, unsigned kind, const char *url, char *next,
