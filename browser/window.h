@@ -34,6 +34,8 @@ typedef struct {
     char input[URL_CAP], query[129], marks[MARKS][URL_CAP];
     size_t caret;
     Slot *tabs[TABS];
+    pid_t vault_pid;
+    char vault[URL_CAP];
     Doc canvas;
     Fonts *fonts;
     uint32_t *frame;

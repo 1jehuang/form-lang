@@ -540,6 +540,45 @@ class BrowserTest(unittest.TestCase):
                                 capture_output=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    @unittest.skipUnless(all(shutil.which(tool) for tool in ('xvfb-run', 'xdotool', 'xauth')),
+                         'requires private Xvfb and xdotool')
+    def test_local_vault_gesture_does_not_forward_fields_or_files(self):
+        helper = self.work / '.local/bin/jcode-vault'
+        helper.parent.mkdir(parents=True)
+        helper.write_text('#!/bin/sh\nset -eu\ntest "$#" = 1 && test "$1" = --from-form || exit 1\n'
+                          'test -z "$(cat)" || exit 2\necho review >> "$HOME/visits"\n')
+        helper.chmod(0o700)
+        self.start.write_text('<title>Public form</title><input name=email value=private>')
+        script = r'''
+          set -eu
+          "$1" --size 650x360 "$2" & pid=$!
+          trap 'kill "$pid" 2>/dev/null || :' EXIT
+          for i in {1..100}; do
+            win=$(xdotool search --onlyvisible --pid "$pid" --name '^Public form [|]' | head -1)
+            test -n "$win" && break
+            sleep .04
+          done
+          test ! -e "$HOME/visits"
+          xdotool windowfocus "$win" key ctrl+l
+          xdotool type 'https://example.org/not-committed'
+          xdotool key ctrl+shift+j
+          for i in {1..50}; do test -e "$HOME/visits" && break; sleep .04; done
+          test -s "$HOME/visits"
+          xdotool key --delay 120 ctrl+b
+          xdotool mousemove --window "$win" 390 110 click 1
+          for i in {1..50}; do test "$(wc -l < "$HOME/visits")" = 2 && break; sleep .04; done
+          xdotool key ctrl+q
+          wait "$pid"
+          trap - EXIT
+        '''
+        env = dict(PATH=os.environ['PATH'], LC_ALL='C.UTF-8', TMPDIR=str(self.work),
+                   HOME=str(self.work), SDL_VIDEODRIVER='x11', SDL_RENDER_DRIVER='software')
+        result = subprocess.run(['xvfb-run', '-a', '-s', '-screen 0 1024x768x24 -nolisten tcp -extension GLX',
+                                 'bash', '-c', script, 'browser-test', BROWSER, self.start],
+                                cwd=self.work, env=env, capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.work / 'visits').read_text(), 'review\nreview\n')
+
     def test_get_form_focus_encoding_history_and_submitter(self):
         self.start.write_text('''<title>Search</title>
           <form method="GeT" action="notes/results.html?old=1#birds">

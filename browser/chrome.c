@@ -197,13 +197,20 @@ static void chrome(Window *w) {
     if (h) rect(w,w->width-8,y,6,h,3,w->drag >= 0 ? MUTED : 0xb9c3d0);
     if (w->menu) {
         int left = w->width-316, count = w->nmarks ? w->nmarks : 1;
-        int height = 87+count*30;
+        int extra = *w->vault ? 36 : 0;
+        int height = 87+count*30+extra;
         rect(w,left,BAR-3,306,height,10,RULE);
         rect(w,left+1,BAR-2,304,height-2,9,WHITE);
-        text(w,left+16,BAR+12,268,16,INK,true,"Saved this session");
-        if (!w->nmarks) text(w,left+16,BAR+45,271,14,MUTED,false,"Ctrl+D saves the current page.");
+        if (extra) {
+            if (over(w,left+6,BAR,294,36)) rect(w,left+6,BAR+2,294,32,6,PALE);
+            text(w,left+16,BAR+11,170,14,BLUE,true,"Review in Jcode Vault");
+            text(w,left+205,BAR+12,90,12,MUTED,false,"Ctrl+Shift+J");
+            rect(w,left+12,BAR+35,282,1,0,RULE);
+        }
+        text(w,left+16,BAR+extra+12,268,16,INK,true,"Saved this session");
+        if (!w->nmarks) text(w,left+16,BAR+extra+45,271,14,MUTED,false,"Ctrl+D saves the current page.");
         for (int i = 0; i < w->nmarks; ++i) {
-            int row = BAR+36+30*i;
+            int row = BAR+extra+36+30*i;
             if (over(w,left,row,305,30)) rect(w,left+6,row,292,30,6,PALE);
             text(w,left+16,row+7,271,14,BLUE,false,w->marks[i]);
         }

@@ -64,8 +64,25 @@ viewer](../docs/FORM-BROWSER.md). The guest is offline.
 | Ctrl+[, Ctrl+], Ctrl+R, Esc | Back, Forward, Reload, Stop |
 | Ctrl+F, F3, Shift+F3 | Find a phrase and step forward or backward through matches |
 | Ctrl+D, Ctrl+B | Toggle a bookmark, show session bookmarks |
+| Ctrl+Shift+J | Open a separate Jcode Vault review, if installed |
 | Ctrl++, Ctrl+-, Ctrl+0 | Zoom in, zoom out, reset |
 | Page Up/Down, Home, End | Scroll the document |
+
+### Private form handoff (optional, Linux desktop)
+
+Install the companion from `tools/form-vault` in the Jcode checkout, then
+restart Form. On a **public** HTTPS form press **Ctrl+Shift+J**, or open the
+bookmarks menu with **Ctrl+B** and choose **Review in Jcode Vault**. Check
+the proposed address in Vault before loading it. Avoid personalized links,
+including paths with identifiers. Local pages and addresses containing a
+query or fragment open the Vault home screen instead.
+
+Only the committed address can be proposed, never edits, field values,
+cookies or a screenshot. The shortcut starts `~/.local/bin/jcode-vault`
+directly, not via the shell or a page link. The companion checks the form
+again in its own private window. Choose and approve fields there, not in
+the public tab. The shortcut neither fills nor submits anything. The
+headless and mobile protocols cannot trigger it or see the review.
 
 ## Persistent headless tab
 

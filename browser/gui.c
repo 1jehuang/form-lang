@@ -2,9 +2,12 @@
  * navigation is a separate job. It cannot overwrite a newer one or switch
  * tabs, and cancellation never commits its renderer into the tab. */
 #include "window.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static int worker(void *data) {
     Job *j = data;
@@ -296,6 +299,43 @@ static void copy_page(Window *w, bool cut) {
     if (cut) insert(w, "");
 }
 
+/* A desktop gesture can offer the committed public address to a separate
+ * human-operated application. No reverse pipe, page input, command string,
+ * current edit buffer, local path, query, or automated interaction. */
+static void open_vault(Window *w) {
+    Slot *s = active(w);
+    Page *p = s->tab.page;
+    leave(w);
+    if (!*w->vault) {
+        label(s->note, MAX_TITLE, "Install Jcode Vault in ~/.local/bin to review forms.");
+        return;
+    }
+    if (w->vault_pid > 0 || s->job) {
+        label(s->note, MAX_TITLE, "Close the previous Vault review or finish loading first.");
+        return;
+    }
+    const char *url = p ? p->url : "";
+    if (strncmp(url, "https://", 8) || strpbrk(url, "?#@\r\n") || strlen(url) > 1024) url = "";
+    int channel[2];
+    if (pipe2(channel, O_CLOEXEC)) goto failed;
+    size_t size = strlen(url);
+    bool ready = write(channel[1], url, size) == (ssize_t)size;
+    close(channel[1]);
+    pid_t child = ready ? fork() : -1;
+    if (!child) {
+        int sink = open("/dev/null", O_WRONLY | O_CLOEXEC);
+        if (dup2(channel[0], 0) < 0 || dup2(sink, 1) < 0 || dup2(sink, 2) < 0 ||
+            close_range(3, ~0u, 0)) _exit(125);
+        char *args[] = {w->vault, "--from-form", NULL};
+        execv(w->vault, args);
+        _exit(126);
+    }
+    close(channel[0]);
+    if (child > 0) { w->vault_pid = child; s->note[0] = 0; return; }
+failed:
+    label(s->note, MAX_TITLE, "Could not open Jcode Vault.");
+}
+
 static void keypress(Window *w, SDL_Keysym sym) {
     SDL_Keycode k = sym.sym;
     bool ctrl = sym.mod & KMOD_CTRL, alt = sym.mod & KMOD_ALT, shift = sym.mod & KMOD_SHIFT;
@@ -313,6 +353,7 @@ static void keypress(Window *w, SDL_Keysym sym) {
     else if (ctrl && k >= SDLK_1 && k <= SDLK_8) select_tab(w,k-SDLK_1);
     else if (ctrl && k == SDLK_d) mark(w);
     else if (ctrl && k == SDLK_b) w->menu = !w->menu;
+    else if (ctrl && shift && k == SDLK_j) open_vault(w);
     else if ((ctrl && k == SDLK_l) || (alt && k == SDLK_d)) focus(w,ADDRESS_MODE);
     else if (ctrl && k == SDLK_f) focus(w,FIND_MODE);
     else if (k == SDLK_F3 && *w->query) issue(w,(Command){FIND,shift ? 2 : 1,0,0},w->query);
@@ -405,9 +446,12 @@ static void click(Window *w, int x, int y, int button) {
     }
     if (button != SDL_BUTTON_LEFT && button != SDL_BUTTON_MIDDLE) return;
     if (w->menu) {
+        if (*w->vault && button == SDL_BUTTON_LEFT && x >= w->width-310 && x < w->width-16 &&
+            y >= BAR && y < BAR+36) { open_vault(w); return; }
+        int first = BAR + 36 + (*w->vault ? 36 : 0);
         leave(w);
-        if (x >= w->width-316 && y >= BAR+36 && y < BAR+36+w->nmarks*30)
-            navigate(w,VISIT,w->marks[(y-BAR-36)/30],true);
+        if (x >= w->width-316 && y >= first && y < first+w->nmarks*30)
+            navigate(w,VISIT,w->marks[(y-first)/30],true);
         return;
     }
     leave(w);
@@ -514,6 +558,10 @@ int gui(const char *home, int root, bool online, unsigned width, unsigned height
     w->height = height < 240-BAR-STATUS ? 240 : (int)height+BAR+STATUS;
     if (w->height > (int)MAX_HEIGHT) w->height = MAX_HEIGHT;
     w->home = home; w->root = root; w->online = online; w->drag = -1;
+    const char *user = getenv("HOME");
+    if (!user || *user != '/' || snprintf(w->vault, sizeof w->vault,
+        "%s/.local/bin/jcode-vault", user) >= (int)sizeof w->vault || access(w->vault, X_OK))
+        w->vault[0] = 0;
     w->fonts = open_fonts(&w->canvas);
     if (!w->fonts) { fprintf(stderr,"Install Liberation Sans and Mono fonts\n"); free(w); return 1; }
     int rc = 1;
@@ -537,6 +585,8 @@ int gui(const char *home, int root, bool online, unsigned width, unsigned height
     if (!new_tab(w,home)) goto done;
     while (!w->quit) {
         SDL_Event e;
+        if (w->vault_pid > 0 && waitpid(w->vault_pid, NULL, WNOHANG) == w->vault_pid)
+            w->vault_pid = 0;
         ready(w);
         if (w->dirty) {
             if (!present_window(w)) goto done;
