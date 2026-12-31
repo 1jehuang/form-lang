@@ -36,6 +36,10 @@ tail:
 store64 p 0
 p = p + 8
 if p <= stop goto tail
+store64 node 0 Node_sizing
+store64 node 0 Node_minW
+store64 node 0 Node_minH
+store64 node 0 Node_maxCh
 store64 node 1 Node_display
 store64 node 0x1000000 Node_fill
 store64 node 0x1000001 Node_edge
@@ -465,12 +469,16 @@ if unit >= 7 goto viewport
 if unit == 2 goto font
 if unit == 6 goto font
 if key == Node_reqW goto percentWidth
+if key == Node_maxW goto percentWidth
+if key == Node_minW goto percentWidth
 if key == Node_basis goto percentWidth
 if key == Node_rowGap goto percentWidth
 if key == Node_columnGap goto percentWidth
 divisor = 10000
 if key <= Node_line goto font
+if key == Node_minH goto percentHeight
 if key != Node_reqH goto viewport
+percentHeight:
 # In normal flow a percentage height needs a definite containing height.
 # An auto-height parent leaves the child's height auto (zero here). Only
 # the document's initial containing block and vh use the viewport height.
@@ -543,6 +551,8 @@ goto save
 percent:
 if unit != 4 goto clip
 if key == Node_reqW goto save
+if key == Node_maxW goto save
+if key == Node_minW goto save
 if key == Node_basis goto save
 if key == Node_rowGap goto save
 if key == Node_columnGap goto save
@@ -563,6 +573,23 @@ flags = flags | 2
 done:
 store64 node flags Node_flags
 return 0
+end
+
+# Convert a definite border-box height to its content height after the
+# vertical sides are known. Do not turn an indefinite height into a size.
+proc csInnerHeight node value
+local sides t
+t = load64 node Node_sizing
+if t == 0 goto done
+sides = load64 node Node_border
+sides = sides * 2
+t = load64 node Node_pt
+sides = sides + t
+t = load64 node Node_pb
+sides = sides + t
+value = value - sides
+done:
+return value
 end
 
 string csHtmlTag "html"
@@ -597,7 +624,23 @@ if key < Node_border goto box
 call csDimension doc node Node_border 64
 call csDimension doc node Node_cellpadding 512
 call csDimension doc node Node_cellspacing 512
+value = load64 node Node_reqH
+value = call csInnerHeight node value
+store64 node value Node_reqH
+value = call csDimension doc node Node_minH 8192
+value = call csInnerHeight node value
+store64 node value Node_minH
+call csDimension doc node Node_minW 8192
+value = load64 node Node_maxW
+unit = value >> 24
+if unit != 10 goto maximum
+value = value & 0xffffff
+store64 node value Node_maxCh
+store64 node 0 Node_maxW
+goto radius
+maximum:
 call csDimension doc node Node_maxW 8192
+radius:
 call csDimension doc node Node_radius 4096
 call csDimension doc node Node_rowGap 8192
 call csDimension doc node Node_columnGap 8192
@@ -682,6 +725,22 @@ done:
 return 0
 end
 
+# CSS content height for the supported definite border-box case is the
+# nonnegative remainder after removing both borders and vertical padding.
+def innerHeight (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R) (node height : V) : R :=
+  read64 node (n 0x1a0) (fun (sizing : V) =>
+    eq sizing (n 0x0) (ret height) (read64 node (n 0xe0) (fun (border : V) =>
+      read64 node (n 0xc0) (fun (top : V) => read64 node (n 0xd0) (fun (bottom : V) =>
+        let sides := plus (plus (mul border (n 0x2)) top) bottom;
+        ret (sat height sides))))))
+
+# law innerBoxHeight : Conforms ArchSig_csInnerHeight innerHeight ArchBody_csInnerHeight
+theorem innerBoxHeight : Conforms ArchSig_csInnerHeight innerHeight ArchBody_csInnerHeight :=
+  renderRefl ArchSig_csInnerHeight innerHeight
+
 # Inherit unitless line height as a multiplier, excluding both auto-margin
 # bits. Otherwise use the computed line height in pixels.
 def inheritedLine (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
@@ -717,6 +776,7 @@ def viewportUnit (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Bra
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
+    (percentHeight : V -> V -> V -> V -> R)
     (viewport height : V -> V -> V -> R) (font : V -> V -> V -> V -> R)
     (scale : V -> V -> V -> R) (percent : V -> R)
     (doc unit value : V) : R :=
@@ -737,6 +797,7 @@ def nearestPixel (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Bra
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
+    (percentHeight : V -> V -> V -> V -> R)
     (viewport height : V -> V -> V -> R) (font : V -> V -> V -> V -> R)
     (scale : V -> V -> V -> R) (percent : V -> R)
     (value basis divisor : V) : R :=

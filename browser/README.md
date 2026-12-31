@@ -222,7 +222,11 @@ authenticated browsing. Do not treat these policies as a complete security revie
   `prefers-color-scheme: light`. Disabled, print-only and dark-only sheets
   are skipped. Size-dependent sheets can apply after resize. The light
   scheme selects the first of two supported plain colors in `light-dark()`.
-  `vw`, `vh`, `vmin` and `vmax` follow the viewport. A normal-flow percentage
+  `vw`, `vh`, `vmin` and `vmax` follow the viewport. Ordinary blocks honor
+  content-box and border-box sizing, minimum dimensions, and percentage
+  width limits against the containing block. A `ch` max-width uses the
+  measured zero glyph. The reader still constrains oversized boxes to the
+  available width. A normal-flow percentage
   height needs a definite parent height or the initial containing block.
 * **Navigation:** simple lists in navigation landmarks wrap into rows by
   default. On HTTPS pages, `Menus` recognizes up to 64 explicit button/panel
@@ -237,7 +241,9 @@ authenticated browsing. Do not treat these policies as a complete security revie
   `[image]` or `?` if space is tight.
 * **CSS selectors:** attribute presence, `=`, `~=`, `|=`, `^=`, `$=`, `*=` and
   the ASCII case-insensitive `i` flag. Structural tests include `:first-child`,
-  `:last-child`, `:only-child` and `:empty`. Also supported: `:link`, `:enabled`,
+  `:last-child`, `:only-child`, `:empty`, `:first-of-type`, `:last-of-type`,
+  `:only-of-type` and `:not()` around a single supported simple pseudo-class.
+  Also supported: `:link`, `:enabled`,
   `:disabled`, and live `:checked`. Disabled state checks the control's own
   attribute. `[checked]` matches the markup even after a control is toggled.
   A selector has at most 32 tests. Attribute literals are at most 128 bytes.

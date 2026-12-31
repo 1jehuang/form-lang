@@ -85,6 +85,57 @@ class SelectorTest(unittest.TestCase):
             self.assertEqual(nodes[key]['ink'], 0x555555 if key == 'single' else 0x444444, key)
             self.assertEqual(nodes[key]['fill'], 0x123123 if key in ('b', 'c') else 0xABCDEF, key)
 
+    def test_of_type_counts_hidden_but_not_text_or_other_tags(self):
+        nodes = self.render('''<style>
+            div {width:40px; height:12px; color:#444444; background:#123123}
+            section > :FIRST-OF-TYPE {width:75px}
+            section > div:last-of-type {height:24px}
+            section > :only-of-type {color:#555555}
+            div:NOT( :first-of-type ) {background:#abcdef}
+            </style>
+            <section>before <i></i><DIV id=a></DIV> between <div id=b></div>
+                <b></b><div id=c></div><i></i> after</section>
+            <section><div-extra></div-extra><div id=single></div><div-extra></div-extra></section>
+            <section><div hidden></div><div id=middle></div>
+                <div style="display:none"></div></section>''')
+        for key, size in {'a': [75, 12], 'b': [40, 12], 'c': [40, 24],
+                          'single': [75, 24], 'middle': [40, 12]}.items():
+            self.assertEqual(nodes[key]['box'][2:], size, key)
+            self.assertEqual(nodes[key]['ink'], 0x555555 if key == 'single' else 0x444444, key)
+            fill = 0x123123 if key in ('a', 'single') else 0xABCDEF
+            self.assertEqual(nodes[key]['fill'], fill, key)
+
+    def test_of_type_groups_descendant_retry_and_negation_rank(self):
+        nodes = self.render('''<style>
+            .item {width:40px; height:12px; color:#111111}
+            main > section:first-of-type .item:last-of-type,
+            aside:only-of-type > .item:first-of-type {width:91px}
+            .item:not(:first-of-type):not(:last-of-type) {height:25px}
+            .item:not(:last-of-type) {color:#123456}
+            .item:first-of-type {color:#2468ac}
+            </style><main><i></i><section><section>
+            <div class=item id=a></div><i></i><div class=item id=b></div>
+            <div class=item id=c></div><b></b></section></section>
+            <section><div class=item id=d></div></section>
+            <aside><b></b><div class=item id=e></div></aside></main>''')
+        for key, size, color in [('a', [40, 12], 0x2468AC), ('b', [40, 25], 0x123456),
+                                 ('c', [91, 12], 0x111111), ('d', [40, 12], 0x2468AC),
+                                 ('e', [91, 12], 0x2468AC)]:
+            self.assertEqual(nodes[key]['box'][2:], size, key)
+            self.assertEqual(nodes[key]['ink'], color, key)
+
+    def test_negated_dynamic_pseudos_still_watch_for_changes(self):
+        page = '''<style>
+            a {color:#123456; background:#111111}
+            a:not(:focus) {color:#234567}
+            a:not(:hover) {background:#222222}
+            </style><a id=link href='next.html'>Open</a>'''
+        link = self.render(page)['link']
+        self.assertEqual((link['ink'], link['fill']), (0x234567, 0x222222))
+        self.assertEqual(self.render(page, 'tab')['link']['ink'], 0x123456)
+        x, y, w, h = link['box']
+        self.assertEqual(self.render(page, f'hover:{x+w//2},{y+h//2}')['link']['fill'], 0x111111)
+
     def test_links_controls_and_dynamic_states(self):
         page = '''<style>
             * {color:#123456}
@@ -139,13 +190,26 @@ class SelectorTest(unittest.TestCase):
     def test_malformed_and_overlong_selectors_do_not_apply(self):
         bad = ['[]', '[=x]', '[a=]', '[a!=x]', '[a~ =x]', '[a=x ii]', '[a=x z]',
                '[a=x]extra', '[a=x', '[a=x, div', '[digit=1]', '[a="x" junk]', ':first-child(x)',
+               ':first-of-type(x)', ':nth-of-type(1)', ':not', ':not()', ':not(div)',
+               ':not(:unknown)', ':not(:not)', ':not(:not(:first-of-type))', ':not(:focus, div)',
+               ':not(:focus:hover)', ':not (:focus)', ':not(:focus)extra', ':not(:focus)' * 33,
                ':unknown', '[a]' * 33, '[long="' + 'x' * 129 + '"]']
         css = ''.join(selector + '{height:90px!important}' for selector in bad)
         css += '[a]' * 32 + '{height:25px}'
+        css += ':not(:focus)' * 32 + '{background:#123456}'
         css += '[ok="' + 'y' * 128 + '"]{width:109px}'
         node = self.render('<style>' + css + '</style><div id=target a=x digit=1 long="' + 'x' * 129 +
                            '" ok="' + 'y' * 128 + '"></div>')['target']
         self.assertEqual(node['box'][2:], [109, 25])
+        self.assertEqual(node['fill'], 0x123456)
+
+    def test_of_type_charges_common_tag_prefixes(self):
+        # The same 80,200 sibling visits. Only the longer names exceed 8 MiB.
+        for length, limited in [(90, False), (110, True)]:
+            prefix = 'x' * length
+            siblings = ''.join(f'<{prefix}{i}></{prefix}{i}>' for i in range(400))
+            self.render('<style>:first-of-type {color:red}</style><main>' + siblings + '</main>',
+                        limited=limited)
 
     def test_work_and_rule_limits(self):
         # Count failed substring attempts, repeated reads on an ancestor and

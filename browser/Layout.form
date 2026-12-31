@@ -26,6 +26,23 @@ bad:
 return 0
 end
 
+string lyZero "0"
+# Glyph keys are provisioned between layout passes. Re-evaluate ch from the
+# same zero advance as the text renderer, including on the final pass.
+proc lyCh doc n value
+local t
+t = addr lyZero
+t = call brMeasure doc n t 1
+value = value * t
+value = value + 50
+value = value / 100
+if value <= 8192 goto save
+value = 8192
+save:
+store64 n value Node_maxW
+return 0
+end
+
 proc lyClear doc
 local n count stop t p depth
 n = load64 doc Doc_nodes
@@ -42,6 +59,10 @@ store64 n 0 Node_x
 store64 n 0 Node_y
 store64 n 0 Node_w
 store64 n 0 Node_h
+t = load64 n Node_maxCh
+if t == 0 goto depthCheck
+call lyCh doc n t
+depthCheck:
 depth = load64 n Node_depth
 if depth > 64 goto bad
 p = load64 n Node_parent
@@ -156,13 +177,16 @@ auto:
 return natural
 end
 
-# The caller supplies a natural border width. Explicit block sizes refer
-# to content, table widths to the whole grid. Keep narrow views usable.
+# The caller supplies a natural border width. Explicit sizes and limits
+# include the sides for border-box and table grids, not for content-box.
 proc lyWidth n room natural
 local request limit extra w t
 extra = call lyInset n
 t = load64 n Node_display
-if t != 4 goto size
+if t == 4 goto outer
+t = load64 n Node_sizing
+if t == 0 goto size
+outer:
 extra = 0
 size:
 request = load64 n Node_reqW
@@ -171,10 +195,22 @@ if request == 0 goto clamp
 w = w + extra
 clamp:
 limit = load64 n Node_maxW
-if limit == 0 goto fit
+if limit == 0 goto floor
+limit = call lySize limit room 0
 limit = limit + extra
-if w <= limit goto fit
+if w <= limit goto floor
 w = limit
+floor:
+limit = load64 n Node_minW
+if limit == 0 goto edges
+limit = call lySize limit room 0
+limit = limit + extra
+if w >= limit goto edges
+w = limit
+edges:
+t = call lyInset n
+if w >= t goto fit
+w = t
 fit:
 if w <= room goto positive
 w = room
@@ -265,6 +301,16 @@ call lyStart flow
 return flow
 end
 
+proc lyMinimum n
+local h t
+h = load64 n Node_reqH
+t = load64 n Node_minH
+if h >= t goto done
+h = t
+done:
+return h
+end
+
 proc lyBlock doc n x y w ordinal
 local flow box kind top bottom h t
 box = call lyBox doc n x y w
@@ -295,7 +341,7 @@ t = call lyHeight n
 if h >= t goto minimum
 h = t
 minimum:
-t = load64 n Node_reqH
+t = call lyMinimum n
 if h >= t goto inset
 h = t
 inset:
@@ -553,18 +599,38 @@ def requestedSize (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Br
 theorem resolveWidth : Conforms ArchSig_lySize requestedSize ArchBody_lySize :=
   renderRefl ArchSig_lySize requestedSize
 
-# The four width equations cover entry through return. Only tables use
-# the whole grid as their specified width, so their extra inset is zero.
+# A ch resolves against the same measured zero as glyph layout. Round to
+# nearest, then cap the result like a physical length. The measure handler
+# supplies the font metrics, not the correctness of the font itself.
+def characterBound (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (measure : V -> V -> V -> V -> (V -> R) -> R) (zeroGlyph doc node units : V) : R :=
+  let cap := n 0x2000;
+  let set := fun (w : V) => write64 node (n 0x138) w (ret (n 0x0));
+  measure doc node zeroGlyph (n 0x1) (fun (advance : V) =>
+    quot (plus (mul units advance) (n 0x32)) (n 0x64) (fun (w : V) =>
+      lt cap w (set cap) (set w)))
+
+# law measuredCh : Conforms ArchSig_lyCh characterBound ArchBody_lyCh
+theorem measuredCh : Conforms ArchSig_lyCh characterBound ArchBody_lyCh :=
+  renderRefl ArchSig_lyCh characterBound
+
+# The six width equations cover entry through return. Only content-box
+# adds padding and borders to an explicit size or a width constraint.
 def contentOrGrid (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
     (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
-    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (size clamp floor : V -> V -> V -> V -> R) (edges : V -> V -> V -> R) (fit : V -> V -> R)
     (node room natural : V) : R :=
   let withInset := size node room natural;
   inset node (fun (sides : V) => read64 node (n 0x48) (fun (display : V) =>
-    eq display (n 0x4) (withInset (n 0x0)) (withInset sides)))
+    let outer := withInset (n 0x0);
+    eq display (n 0x4) outer (read64 node (n 0x1a0) (fun (sizing : V) =>
+      eq sizing (n 0x0) (withInset sides) outer))))
 
 # law sizingMode : Conforms ArchSig_lyWidth contentOrGrid ArchBody_lyWidth
 theorem sizingMode : Conforms ArchSig_lyWidth contentOrGrid ArchBody_lyWidth :=
@@ -576,7 +642,7 @@ def borderRequest (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Br
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
     (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
-    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (size clamp floor : V -> V -> V -> V -> R) (edges : V -> V -> V -> R) (fit : V -> V -> R)
     (node room natural extra : V) : R :=
   let bound := clamp node room extra;
   read64 node (n 0x90) (fun (request : V) =>
@@ -587,22 +653,56 @@ def borderRequest (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Br
 theorem borderWidth : Conforms ArchSig_lyWidth_size borderRequest ArchBody_lyWidth_size :=
   renderRefl ArchSig_lyWidth_size borderRequest
 
-# A nonzero max-width limits the content, not the outer box.
+# An explicit maximum is resolved against the containing block before
+# the chosen sizing mode is applied. The minimum has precedence over it.
 def maximumContent (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
     (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
-    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (size clamp floor : V -> V -> V -> V -> R) (edges : V -> V -> V -> R) (fit : V -> V -> R)
     (node room extra w : V) : R :=
-  let keep := fit room w;
+  let bound := floor node room extra;
+  let keep := bound w;
   read64 node (n 0x138) (fun (maximum : V) =>
-    let cap := plus maximum extra;
-    eq maximum (n 0x0) keep (lt cap w (fit room cap) keep))
+    eq maximum (n 0x0) keep (resolve maximum room (n 0x0) (fun (px : V) =>
+      let cap := plus px extra;
+      lt cap w (bound cap) keep)))
 
 # law maxWidth : Conforms ArchSig_lyWidth_clamp maximumContent ArchBody_lyWidth_clamp
 theorem maxWidth : Conforms ArchSig_lyWidth_clamp maximumContent ArchBody_lyWidth_clamp :=
   renderRefl ArchSig_lyWidth_clamp maximumContent
+
+def minimumWidth (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (size clamp floor : V -> V -> V -> V -> R) (edges : V -> V -> V -> R) (fit : V -> V -> R)
+    (node room extra w : V) : R :=
+  let bound := edges node room;
+  let keep := bound w;
+  read64 node (n 0x1a8) (fun (minimum : V) =>
+    eq minimum (n 0x0) keep (resolve minimum room (n 0x0) (fun (px : V) =>
+      let low := plus px extra;
+      lt w low (bound low) keep)))
+
+# law minWidth : Conforms ArchSig_lyWidth_floor minimumWidth ArchBody_lyWidth_floor
+theorem minWidth : Conforms ArchSig_lyWidth_floor minimumWidth ArchBody_lyWidth_floor :=
+  renderRefl ArchSig_lyWidth_floor minimumWidth
+
+def nonnegativeContent (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
+    (size clamp floor : V -> V -> V -> V -> R) (edges : V -> V -> V -> R) (fit : V -> V -> R)
+    (node room w : V) : R :=
+  inset node (fun (sides : V) => lt w sides (fit room sides) (fit room w))
+
+# law insetFloor : Conforms ArchSig_lyWidth_edges nonnegativeContent ArchBody_lyWidth_edges
+theorem insetFloor : Conforms ArchSig_lyWidth_edges nonnegativeContent ArchBody_lyWidth_edges :=
+  renderRefl ArchSig_lyWidth_edges nonnegativeContent
 
 # Form's narrow-view policy is max(1, min(available, requested)).
 def positiveWidth (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
@@ -610,7 +710,7 @@ def positiveWidth (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Br
     (quot rem read8 read16 read32 read64 : Read V R)
     (write8 write16 write32 write64 : Write V R)
     (inset : V -> (V -> R) -> R) (resolve : V -> V -> V -> (V -> R) -> R)
-    (size clamp : V -> V -> V -> V -> R) (fit : V -> V -> R)
+    (size clamp floor : V -> V -> V -> V -> R) (edges : V -> V -> V -> R) (fit : V -> V -> R)
     (room w : V) : R :=
   let positive := fun (v : V) => eq v (n 0x0) (ret (n 0x1)) (ret v);
   lt room w (positive room) (positive w)
@@ -749,7 +849,7 @@ def sharedRectangle (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : 
     (write8 write16 write32 write64 : Write V R)
     (box open : V -> V -> V -> V -> V -> (V -> R) -> R)
     (marker : V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
-    (flex table children finish : Read V R) (settle height : V -> (V -> R) -> R)
+    (flex table children finish : Read V R) (settle height lower : V -> (V -> R) -> R)
     (close : V -> V -> V -> (V -> R) -> R)
     (content normal done minimum inset : V -> V -> V -> V -> V -> V -> R)
     (commit : V -> V -> V -> R)
@@ -764,6 +864,17 @@ def sharedRectangle (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : 
 theorem openBlock : Conforms ArchSig_lyBlock sharedRectangle ArchBody_lyBlock :=
   renderRefl ArchSig_lyBlock sharedRectangle
 
+def requestedMinimum (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R) (node : V) : R :=
+  read64 node (n 0x98) (fun (h : V) => read64 node (n 0x1b0) (fun (minimum : V) =>
+    lt h minimum (ret minimum) (ret h)))
+
+# law heightFloor : Conforms ArchSig_lyMinimum requestedMinimum ArchBody_lyMinimum
+theorem heightFloor : Conforms ArchSig_lyMinimum requestedMinimum ArchBody_lyMinimum :=
+  renderRefl ArchSig_lyMinimum requestedMinimum
+
 # This renderer treats requested height as a lower bound on natural
 # content height, not as a general CSS overflow implementation.
 def minimumContent (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
@@ -772,14 +883,13 @@ def minimumContent (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : B
     (write8 write16 write32 write64 : Write V R)
     (box open : V -> V -> V -> V -> V -> (V -> R) -> R)
     (marker : V -> V -> V -> (V -> R) -> R) (start : V -> (V -> R) -> R)
-    (flex table children finish : Read V R) (settle height : V -> (V -> R) -> R)
+    (flex table children finish : Read V R) (settle height lower : V -> (V -> R) -> R)
     (close : V -> V -> V -> (V -> R) -> R)
     (content normal done minimum inset : V -> V -> V -> V -> V -> V -> R)
     (commit : V -> V -> V -> R)
     (node y draw kind top natural : V) : R :=
   let size := inset node y draw kind top;
-  read64 node (n 0x98) (fun (request : V) =>
-    lt natural request (size request) (size natural))
+  lower node (fun (request : V) => lt natural request (size request) (size natural))
 
 # law heightPolicy : Conforms ArchSig_lyBlock_minimum minimumContent ArchBody_lyBlock_minimum
 theorem heightPolicy : Conforms ArchSig_lyBlock_minimum minimumContent ArchBody_lyBlock_minimum :=

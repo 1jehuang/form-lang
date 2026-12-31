@@ -367,7 +367,7 @@ bad:
 return 0
 end
 
-string csPseudos "root focus hover first-child last-child only-child empty link disabled enabled checked"
+string csPseudos "root focus hover first-child last-child only-child empty link disabled enabled checked first-of-type last-of-type only-of-type not"
 
 # Only pages with matching dynamic selector types need style invalidation
 # on focus or hover changes. Keep the two bits, not borrowed CSS strings.
@@ -437,9 +437,29 @@ star:
 name = 0
 p = p + 1
 token:
+if kind == 33 goto pseudo
 if kind != 58 goto add
+pseudo:
 name = call csWatch doc name
 if name == 0 goto ignore
+if kind == 33 goto close
+if name != 15 goto add
+# :not takes exactly one simple pseudo. Reuse the single class rank and
+# test slot. Kind '!' requires ')' and cannot reenter this branch.
+c = load8 p
+if c != 40 goto ignore
+p = p + 1
+p = call csSkip p
+c = load8 p
+if c != 58 goto ignore
+kind = 33
+goto prefix
+close:
+if name == 15 goto ignore
+p = call csSkip p
+c = load8 p
+if c != 41 goto ignore
+p = p + 1
 add:
 test = call csReserve doc CsTest_size
 if test == 0 goto ignore
@@ -706,21 +726,29 @@ none:
 return 0
 end
 
-# Walk only to the first element, skipping text, including whitespace.
+# Walk to the first eligible element, including hidden siblings. HTML names
+# are already folded. Meter each visit and every compared byte separately.
 # For :empty even text counts, unless a script set it to the empty string.
-proc csChild doc child includeText
+proc csChild doc child includeText tag
 local ok p
 next:
 if child == 0 goto done
 ok = call csSpend doc 1
 if ok == 0 goto done
 p = load64 child Node_name
-if p != 0 goto done
+if p != 0 goto element
 if includeText == 0 goto skip
 p = load64 child Node_text
 if p == 0 goto skip
 p = load8 p
 if p != 0 goto done
+goto skip
+element:
+if tag == 0 goto done
+ok = call csValueMatch doc p tag 61 0
+if ok != 0 goto done
+ok = load64 doc Doc_error
+if ok != 0 goto done
 skip:
 child = load64 child Node_next
 goto next
@@ -740,13 +768,11 @@ if i == 1 goto root
 cur = load64 doc Doc_focus
 if i == 2 goto compare
 if i == 3 goto hover
-if i == 4 goto first
-if i == 5 goto last
-if i == 6 goto first
+if i <= 6 goto any
 if i == 7 goto empty
 if i == 8 goto link
 if i == 11 goto checked
-if i > 10 goto no
+if i > 11 goto typed
 key = addr csControlTags
 ok = call csWord tag key
 if ok == 0 goto no
@@ -771,17 +797,24 @@ if cur != 0 goto yes
 goto no
 empty:
 cur = load64 node Node_first
-cur = call csChild doc cur 1
+cur = call csChild doc cur 1 0
 goto absent
-first:
+any:
+tag = 0
+goto position
+typed:
+# Map first/last/only-of-type (12..14) onto their child tests (4..6).
+i = i - 8
+position:
+if i == 5 goto last
 cur = load64 node Node_parent
 cur = load64 cur Node_first
-cur = call csChild doc cur 0
+cur = call csChild doc cur 0 tag
 if cur != node goto no
 if i == 4 goto yes
 last:
 cur = load64 node Node_next
-cur = call csChild doc cur 0
+cur = call csChild doc cur 0 tag
 absent:
 if cur == 0 goto yes
 goto no
@@ -816,6 +849,7 @@ if kind == 42 goto yes
 if kind == 35 goto id
 if kind == 46 goto class
 if kind == 58 goto pseudo
+if kind == 33 goto negated
 if kind == 91 goto attribute
 text = load64 node Node_name
 result = call brSame text name
@@ -832,6 +866,10 @@ result = call csClass doc text name 0
 return result
 pseudo:
 result = call csPseudo doc node name
+return result
+negated:
+result = call csPseudo doc node name
+result = result ^ 1
 return result
 attribute:
 key = load64 name CsAttr_key
@@ -879,6 +917,9 @@ if ok != 0 goto no
 node = load64 node Node_parent
 goto chain
 yes:
+# A failed charge is not a match, even inside :not().
+ok = load64 doc Doc_error
+if ok != 0 goto no
 return 1
 no:
 return 0
@@ -1046,3 +1087,26 @@ def chargeCascade (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Br
 # law styleBudget : Conforms ArchSig_csSpend chargeCascade ArchBody_csSpend
 theorem styleBudget : Conforms ArchSig_csSpend chargeCascade ArchBody_csSpend :=
   renderRefl ArchSig_csSpend chargeCascade
+
+# Charge before inspecting a sibling. With a tag filter, only an exact
+# name match stops the scan unless the document has reported an error.
+def siblingStep (V R : Type1) (n : RenderWord -> V) (ret : V -> R) (eq lt : Branch V R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : Read V R)
+    (write8 write16 write32 write64 : Write V R)
+    (charge : Read V R) (compare : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (visit skip : V -> V -> V -> V -> R) (doc child text tag : V) : R :=
+  let zero := n 0x0;
+  let stop := ret child;
+  let next := skip doc child text tag;
+  let onText := eq text zero next (read64 child (n 0x30) (fun (p : V) =>
+    eq p zero next (read8 p zero (fun (c : V) => eq c zero next stop))));
+  let miss := read64 doc (n 0x40) (fun (err : V) => eq err zero next stop);
+  let element := fun (name : V) => eq tag zero stop
+    (compare doc name tag (n 0x3d) zero (fun (hit : V) => eq hit zero miss stop));
+  eq child zero stop (charge doc (n 0x1) (fun (ok : V) => eq ok zero stop
+    (read64 child zero (fun (name : V) => eq name zero onText (element name)))))
+
+# law siblingFilter : Conforms ArchSig_csChild_next siblingStep ArchBody_csChild_next
+theorem siblingFilter : Conforms ArchSig_csChild_next siblingStep ArchBody_csChild_next :=
+  renderRefl ArchSig_csChild_next siblingStep

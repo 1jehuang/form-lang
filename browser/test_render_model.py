@@ -72,6 +72,42 @@ class RenderModelTest(unittest.TestCase):
                 check_center(width)
                 check_center(width, 240 if width > 320 else 1024)
 
+    def test_responsive_padded_column(self):
+        # The website regression: applying a max to content rather than the
+        # border box makes a centered column too wide by exactly two insets.
+        html = '''<style>* {box-sizing:border-box}
+            main {max-width:860px;margin:auto;padding:0 24px;min-height:48px;background:#19ac73}
+            @media (max-width:600px) {main {padding:0 16px}}
+            </style><main id=box><div id=inside></div></main>'''
+        for width in (160, 360, 600, 601, 859, 860, 861, 908, 1024, 1440):
+            with self.subTest(width=width):
+                w, pad = min(width, 860), 16 if width <= 600 else 24
+                x = (width - w) // 2
+                expected = Image.new('RGB', (width, HEIGHT), 'white')
+                expected.paste('#19ac73', (x, 0, x + w, 48))
+                page, frame = render(self.root, html, 740, f'resize:{width}x{HEIGHT}')
+                check_box(page, frame, [x, 0, w, 48], expected)
+                inside, = (n for n in page['nodes'] if n['id'] == 'inside')
+                self.assertEqual(inside['box'], [x + pad, 0, w - 2 * pad, 0])
+
+    def test_box_limits_and_character_measure(self):
+        html = '''<style>main{width:300px}
+            div{padding:3px 8px;border:2px solid red;min-height:20px;max-width:50%}
+            #outer,#floor,#tiny{box-sizing:border-box}
+            #floor{min-width:180px;height:30px}
+            #tiny{width:2px;min-height:3px}
+            article{font-family:monospace;font-size:17px;max-width:12ch}
+            </style><main><div id=inner></div><div id=outer></div><div id=floor></div>
+            <div id=tiny></div><article id=measure>000000000000</article></main>'''
+        page, _ = render(self.root, html, 700)
+        boxes = {n['id']: n['box'][2:] for n in page['nodes'] if n['id']}
+        self.assertEqual(boxes['inner'], [170, 30])
+        self.assertEqual(boxes['outer'], [150, 20])
+        self.assertEqual(boxes['floor'], [180, 30])
+        self.assertEqual(boxes['tiny'], [20, 10])
+        run, = (d for d in page['draws'] if d['text'] == '000000000000')
+        self.assertEqual(boxes['measure'][0], run['box'][2])
+
     def test_auto_margins_are_independent(self):
         for left, right, x in [('0', '0', 0), ('0', 'auto', 0),
                                ('auto', '0', 191), ('auto', 'auto', 95)]:

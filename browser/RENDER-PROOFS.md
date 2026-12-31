@@ -1,7 +1,7 @@
 # Which rendering claims does Form check?
 
 The [render profile](Profile.form) and [cascade profile](cascade/Profile.form)
-contain **64 distinct named laws across 15 modules**. Both check the same
+contain **70 distinct named laws across 15 modules**. Both check the same
 `Core`, linked once after a byte comparison. Form checks each profile before
 producing its assembly. A law can constrain a
 single calculation, a call boundary or one step of a loop. This is not a
@@ -57,6 +57,23 @@ device pixel per CSS pixel, the same fixture produced identical images at
 319, 320, 360, 512 and 1024 px. At 321 and 511 px Firefox put the spare
 pixel on the left. Both satisfy `abs(left - right) <= 1`. Form additionally
 checks its own choice of side. No Firefox install is needed to run the tests.
+
+## Why a centered column could still render incorrectly
+
+A universal \* rule selecting border-box sizing means that 24 px of padding
+on each side is **inside** an 860 px maximum. Applying a content-box model
+instead produced a centered 908 px box. Equal gutters could not detect that
+mistake. The sizing mode now selects the inset policy before resolving the
+maximum and minimum. The width equations include both limits, a floor for
+insets and the reader's final fit-to-room step. A separate native test
+checks the two edges, inner width, retained draw and every pixel across a
+media breakpoint, a width cap, and a resize.
+
+The selector law `siblingFilter` checks one metered step, including the
+exact-name comparison used to find a sibling of the same type. It assumes
+that the caller passed the right tag. Parser and mixed-sibling tests cover
+that connection experimentally. Neither a correct step nor a screenshot
+alone verifies a general CSS cascade.
 
 ## Further checked rules
 
