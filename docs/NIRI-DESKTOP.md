@@ -19,7 +19,11 @@ The first shell opens on the left. **Alt+B** puts Help alongside it in a
 second column. The black, gapless desktop uses a fixed **1800×1125** software
 display, the logical size of a 2880×1800 XPS panel at 1.6×. It does not drive
 the physical panel or render at its full pixel density. Resize the host
-window to scale the view. The guest uses its own [profile](../scripts/kernel/niri_style.py)
+window to scale the view. GTK uses desktop OpenGL 3.2 on the **host**
+when available, updating only damaged rows after the initial upload.
+The title shows the renderer or the reason for falling back to Cairo.
+Host GL can itself be software. Niri and its applications still render
+in software inside Form. The guest uses its own [profile](../scripts/kernel/niri_style.py)
 and the staged Liberation Mono font, not a copy of a personal desktop.
 
 Waybar's 20px panel shows the guest UTC clock and Jstack workspace indicator
@@ -48,8 +52,9 @@ whether edits are saved.
 | Alt+Q | Close the focused guest window |
 
 The guest uses a US keyboard. Input is physical Linux keycodes, pointer motion,
-buttons and discrete wheel events inside the viewer. Host-reserved shortcuts
-may not reach it. There is no clipboard, IME, audio, GPU or device forwarding.
+buttons and wheel events inside the viewer. GTK touchpad deltas accumulate
+into vertical and horizontal wheel clicks. Host-reserved shortcuts may
+not reach it. There is no clipboard, IME, GPU or device forwarding.
 The [help viewer](FORM-BROWSER.md) browses bundled pages. For your own
 guest HTML, run `form-browser index.html` from the directory containing
 your site or use the packaged **Lynx** text browser. Try this in Foot:
@@ -63,7 +68,7 @@ lynx index.html
 Press **Enter** to follow the link, **Left** to go back and **Q**, **Y**
 to quit. Edit `notes.html` with Nano and run `lynx -dump notes.html` to
 check the text. Running `lynx` with no arguments opens the bundled help.
-There is no access to the external web or a host browser profile.
+The desktop has no external TCP grant or host browser profile.
 **Alt+J** and the **Jcode** button start ordinary Jcode, not a demo. It opens
 in the guest's temporary home. Updates and telemetry are disabled. The
 first-run welcome screen is expected. Use **Alt+Q** to close that window
@@ -76,6 +81,38 @@ Use **Tab** and **Shift+Tab** to move between the synthetic welcome cards.
 On the summary card the arrow keys move the highlight, not the page.
 This tests terminal interaction, not a model turn or a real sign-in.
 No model or credentials are supplied.
+
+## Optional page import and audio
+
+The normal command grants neither permission. These are separate **host**
+options, not commands in Foot:
+
+```sh
+python3 -B scripts/kernel/niri_desktop.py --https https://example.com/
+python3 -B scripts/kernel/niri_desktop.py --audio
+```
+
+* **Import:** once the desktop appears, press **Ctrl+Alt+H** in the host
+  window. Only this shortcut requests a fetch. It contacts the selected
+  public site through a [separate Form KVM job](XPS-HTTPS.md). Wait for
+  **Queued /tmp/web.html** in the title and try `lynx /tmp/web.html` in
+  Foot. Queued means sent to the input queue, not a confirmed file write.
+  Repeat the shortcut to refresh. Only the root URL is allowed, with
+  certificate verification, no redirects and at most 64 KiB. The guest
+  cannot choose another URL or request a connection. It receives untrusted
+  page bytes, never key events derived from the page. The receiver checks
+  length and CRC before replacing that one file. It never automatically
+  opens the page. Import requires a disposable desktop and cannot be used
+  with `--volume`. This is not general browsing or native Wi-Fi.
+* **Playback:** use `play clip.raw` on a regular guest file containing
+  headerless, signed 16-bit little-endian stereo PCM at 48 kHz, no more
+  than 60 seconds. Do not feed compressed formats or arbitrary files to
+  the player. This permits **any** guest program to send samples to the
+  host's default PipeWire output via `pw-cat`. The host limits peak sample
+  magnitude to 1/16 full scale before any downstream amplification and
+  drops whole packets on congestion. It does not change the mixer or
+  record audio. This is not a general application audio server or a
+  native SoundWire driver.
 
 ## Run and replay an offline Jcode tool call
 
@@ -142,7 +179,9 @@ staging file next to a valid commit does not replace it. On the next launch
 the monitor takes the exclusive lock, validates the committed file and
 discards the staging file. The viewer refuses a pending file on its own.
 A damaged commit fails closed. This is **not** the [Btrfs test volume](DESKTOP-STORAGE.md)
-and is not attached to the [EFI RAM session](XPS-ARCH.md).
+and is not attached to the [EFI RAM session](XPS-ARCH.md). For a separate
+file-backed Btrfs project with a guest proof checker, use
+[the storage session](XPS-STORAGE.md), not `--volume`.
 
 ## Bring a Jcode note across boots
 
@@ -262,18 +301,19 @@ presents its own XRGB frames using Wayland shared memory, without EGL.
 * The ordinary `.lake/serverless/form-kernel --kvm` launcher runs one vCPU
   with 3072 MiB, 360000 ticks and a one-hour wall limit. Earlier limits win.
 * `--input-bytes` grants 16 MiB rounded down to whole six-byte events on a
-  private nonblocking pipe. `127.0.0.2:1` is the [single-use guest input
+  private nonblocking pipe shared with any granted page imports.
+  `127.0.0.2:1` is the [single-use guest input
   ABI](RESIDENT.md#supplying-a-job), not a host listener. No `--allow-tcp`.
   Only the live fixture enables XTEST. The [guest probe](../scripts/kernel/niri_desktop_probe.c)
   validates records before injecting events into that private X server.
 * XDamage triggers readback. The probe sends an initial full screen, then
   zlib-compressed changed row spans on stdout. The [viewer](../scripts/kernel/niri_desktop.py)
   bounds strip dimensions and decompression against the fixed surface.
-  Combined stdout/stderr has a 512 MiB job limit. Software rendering and
+  Combined stdout/stderr, including playback, has a 512 MiB job limit. Software rendering and
   full-screen changes can be slow. There is no frame-rate guarantee.
 
 This uses the existing Jstack Niri test environment, including `/dev/kvm`,
-`form`, `.lake/serverless/{form-kernel,ToolService}`, GNU cpio, Xvfb, Niri,
+`form`, `.lake/serverless/{form-kernel,form-kernel.elf,ToolService}`, GNU cpio, Xvfb, Niri,
 Waybar with `wlr/taskbar` and its Jstack helper, Foot with `[colors-dark]`
 support, Liberation fonts, Mesa software rendering,
 Nano, terminfo, Git, Lynx, Tcl 8.6, curl, `dd`, `script` and, for a persistent
@@ -285,13 +325,19 @@ PyGObject GTK 3 and Cairo, C/C++ toolchains, X11/XTest/XDamage and zlib
 headers and libraries, pkg-config, Qt 6 Widgets and the Qt Wayland plugins.
 The native browser build needs SDL2, wayland-client, FreeType, libpng,
 libjpeg and libcurl development files. The guest remains offline.
-Nothing is installed or fetched by the tool. It builds the user-space probes
+Nothing is installed. There is no external request unless you grant and
+trigger page import. The launcher builds the user-space probes
 inside a private temporary directory.
 
 ## Checks
 
 ```sh
 python3 -B scripts/kernel/test_niri_desktop.py -v
+python3 -B scripts/kernel/test_niri_gl.py -v
+python3 -B scripts/kernel/test_niri_audio.py -v
+python3 -B scripts/kernel/test_niri_web.py -v
+python3 -B scripts/kernel/test_niri_grants.py -v
+python3 -B scripts/xps/test_https_guest.py -v
 python3 -B scripts/kernel/test_niri_session.py -v
 python3 -B scripts/kernel/test_niri_jcode.py -v
 python3 -B scripts/kernel/test_pty_edge.py --kernel .lake/serverless/form-kernel
@@ -328,8 +374,12 @@ edit, refuses a different file, then serves a failing draft after a rename.
 Only the saved edit may be served after a cold restart. Rejection cases
 include a local Git transport attempt (`git ls-remote .`), unsafe volume
 paths, malformed and short input, invalid strip bounds and excess decompressed
-output. The second suite retains native/KVM screenshot parity and its negative
-controls.
+output. The session suite retains native/KVM screenshot parity and its negative
+controls. Offscreen GL readback used the host Intel Arc B390. The private
+GTK checks cover software GL and Cairo fallback. The joined grant test
+uses the actual host shortcut, guest receiver, Foot and guest playback
+probe with a fixed binary response and an in-memory sink. TLS is tested
+separately on loopback. These tests use neither public sites nor speakers.
 
 The Jcode tests use a new temporary home per boot and no network grant.
 The four launcher, navigation and tool boots have no volume. They calibrate

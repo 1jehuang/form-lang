@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 
 KERNEL = Path(__file__).resolve().parents[2] / '.lake/serverless/form-kernel'
@@ -32,15 +33,36 @@ def hostname(url):
     raise Refused('expected https://public.dns.name/ with no port, path or credentials')
 
 
-def run(argv, timeout):
-    return subprocess.run(argv, cwd='/', env={'PATH': '/usr/bin:/bin', 'LANG': 'C'},
-                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL, timeout=timeout)
+def run(argv, timeout, *, cancel=None):
+    options = dict(cwd='/', env={'PATH': '/usr/bin:/bin', 'LANG': 'C'},
+                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    if cancel is None:
+        return subprocess.run(argv, timeout=timeout, **options)
+    # The viewer can close during lookup, route checks or the KVM job. Keep
+    # ownership in this worker: kill on cancellation/timeout, then reap on exit.
+    if cancel.is_set():
+        raise Refused('cancelled')
+    with subprocess.Popen(argv, **options) as child:
+        deadline = time.monotonic() + timeout
+        try:
+            while not cancel.is_set():
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                try:
+                    data, _ = child.communicate(timeout=min(.1, left))
+                except subprocess.TimeoutExpired:
+                    continue
+                return subprocess.CompletedProcess(argv, child.returncode, data)
+            raise Refused('cancelled')
+        finally:
+            if child.poll() is None:
+                child.kill()
 
 
-def resolve(host):
+def resolve(host, *, cancel=None):
     # Absolute name: no search suffixes. Resolve once, reject *all* mixed sets.
-    result = run(['/usr/bin/getent', 'ahostsv4', host + '.'], 6)
+    result = run(['/usr/bin/getent', 'ahostsv4', host + '.'], 6, cancel=cancel)
     if result.returncode or not result.stdout:
         raise Refused('host IPv4 lookup failed')
     addresses = []
@@ -53,10 +75,10 @@ def resolve(host):
     return addresses[0]
 
 
-def wlan_route(ip):
+def wlan_route(ip, *, cancel=None):
     # Reject local/on-link delivery even for a globally numbered address.
     result = run(['/usr/bin/ip', '-j', '-4', 'route', 'get', str(ip),
-                  'ipproto', 'tcp', 'dport', '443'], 2)
+                  'ipproto', 'tcp', 'dport', '443'], 2, cancel=cancel)
     if result.returncode:
         raise Refused('no route to public destination')
     route, = json.loads(result.stdout)
@@ -96,24 +118,29 @@ def display(body):
     return ''.join(chr(c) if c == 10 or 32 <= c <= 126 else f'\\x{c:02x}' for c in body)
 
 
+def fetch(url, *, cancel=None):
+    host = hostname(url)
+    ip = resolve(host, cancel=cancel)
+    before = wlan_route(ip, cancel=cancel)
+    result = run(command(host, ip), 20, cancel=cancel)
+    after = wlan_route(ip, cancel=cancel)
+    code, body = response(result, ip)
+    return code, body, before and after
+
+
 def main(args):
     if len(args) != 1 or args == ['--help']:
         print('usage: python3 -IS scripts/xps/https_guest.py https://example.com/', file=sys.stderr)
         return 0 if args == ['--help'] else 2
     try:
-        host = hostname(args[0])
-        ip = resolve(host)
-        before = wlan_route(ip)
-        result = run(command(host, ip), 20)
-        after = wlan_route(ip)
-        code, body = response(result, ip)
+        code, body, wlan = fetch(args[0])
     except Refused as error:
         print(error, file=sys.stderr)
         return 1
     except (OSError, ValueError, subprocess.TimeoutExpired):
         print('lookup, route check or KVM launch failed or timed out', file=sys.stderr)
         return 1
-    route = ', host route wlan0 before and after' if before and after else ''
+    route = ', host route wlan0 before and after' if wlan else ''
     print(f'Form guest curl: HTTP {code}, TLS verified, {len(body)} bytes{route}', file=sys.stderr)
     print(display(body))
     return 0

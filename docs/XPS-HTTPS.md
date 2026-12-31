@@ -6,6 +6,10 @@ and hostname checks, and HTTP GET. The host resolves one name and supplies
 outbound TCP through the [existing KVM grant](RESIDENT.md#job-limits-and-grants).
 The host still owns the network interface, radio, association and routing.
 This does not give the guest a Wi-Fi driver or enable networking on the desktop.
+The [optional Niri import](NIRI-DESKTOP.md#optional-page-import-and-audio)
+uses this same job outside the interactive VM. Only an explicit host
+shortcut starts it. The desktop receives the body over its input pipe,
+not a socket or TCP grant.
 
 ## Manual live check
 

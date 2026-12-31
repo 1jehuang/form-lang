@@ -1,6 +1,7 @@
 """Exercise the GTK window on its own private host Xvfb, never the user's display."""
 import argparse
 from contextlib import contextmanager
+import io
 import os
 from pathlib import Path
 import re
@@ -499,6 +500,7 @@ form --check desk.form
             self.assertLess(image.stat().st_size, 1 << 30)
             root = image.parent / 'root'
             self.assertFalse((root / 'usr/bin/save').exists())
+            self.assertFalse((root / 'usr/bin/play').exists())
             for name in ('tclsh', 'curl', 'dd'):
                 path = Path('usr/bin') / name
                 self.assertTrue((root / path).read_bytes() == live.session.public(Path('/') / path).read_bytes())
@@ -518,7 +520,8 @@ form --check desk.form
             templates = root / 'usr/share/git-core/templates'
             self.assertEqual({str(p.relative_to(templates)) for p in templates.rglob('*') if p.is_file()},
                              {'description', 'info/exclude'})
-            for data, expected in [(b'', 0), (live.EVENT.pack(3, 0, live.WIDTH, 4), 65), (b'\x01', 65)]:
+            for data, expected in [(b'', 0), (live.EVENT.pack(3, 0, live.WIDTH, 4), 65),
+                                   (live.niri_web._frame(b'ungranted'), 65), (b'\x01', 65)]:
                 with self.subTest(data=data), live.launch(image) as desktop:
                     desktop.writer.write(data)
                     desktop.writer.close()
@@ -531,6 +534,17 @@ form --check desk.form
                     self.assertGreater(desktop.screen.frames, 0)
                     self.assertIn(b'quitting as requested', desktop.log)
 
+    def test_smooth_scroll(self):
+        wheel = live.Wheel()
+        self.assertEqual(wheel.smooth(.5, -.25), ())
+        self.assertEqual(wheel.smooth(.75, -1), (4, 7))
+        self.assertEqual(wheel.smooth(-1.25, 2.25), (5, 5, 6))
+        self.assertEqual(wheel.smooth(.75, -.75), ())
+        self.assertEqual(wheel.smooth(0, 0), ())  # end of gesture
+        self.assertEqual(wheel.smooth(.5, -.5), ())
+        self.assertEqual(wheel.smooth(float('nan'), 1), ())
+        self.assertEqual(wheel.smooth(-1e20, 1e20), (5,) * 8 + (6,) * 8)
+
     def test_decoder(self):
         def strip(y, rows, payload):
             return live.STRIP.pack(y, rows, len(payload)) + payload
@@ -540,9 +554,18 @@ form --check desk.form
             screen.feed(strip(0, 1, zlib.compress(bytes(live.STRIDE))))
         initial = strip(0, live.HEIGHT, zlib.compress(bytes(live.HEIGHT * live.STRIDE)))
         change = strip(3, 1, zlib.compress(b'x' * live.STRIDE))
+        sound = strip(live.niri_audio.TAG, 0, b'\x01\x02\x03\x04')
         screen = live.Screen()
-        for chunk in [initial[:2], initial[2:-5], initial[-5:] + change]:
+        screen.feed(initial)
+        with self.assertRaisesRegex(ValueError, 'ungranted'):
+            screen.feed(sound)
+        sink = io.BytesIO()
+        screen = live.Screen(audio=sink)
+        damage = []
+        screen.on_damage = lambda *rect: damage.append(rect)
+        for chunk in [initial[:2], initial[2:-5], initial[-5:] + sound[:-1], sound[-1:] + change]:
             screen.feed(chunk)
+        self.assertEqual(sink.getvalue(), sound[-4:])
         self.assertEqual(screen.frames, 2)
         self.assertEqual(screen.pixels.count(b'x'), live.STRIDE)
         for bad in [strip(live.HEIGHT, 1, b'x'), strip(0, 0, b'x'), strip(0, 1, b'x' * 20000),
@@ -552,6 +575,7 @@ form --check desk.form
             screen.pending.clear()
             with self.assertRaises(ValueError):
                 screen.feed(bad)
+        self.assertEqual(damage, [(0, 0, live.WIDTH, live.HEIGHT), (0, 3, live.WIDTH, 1)])
 
 
 if __name__ == '__main__':
