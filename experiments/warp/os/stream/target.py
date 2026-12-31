@@ -37,20 +37,41 @@ trapMode twinJoin twinStart userOk vdSource vmDemand vmUsed vmView volumeMount v
 vrSelect wallEpoch wallInit wallNumber wallSample watchEvent
 """
 SUPERVISOR = frozenset(PROFILE.split())
+CLONES = {"elfObject_1", "spWalk_1", "spWalk_2", "spWalk_3"}
+
+# This exact generated loop is the only candidate for ClearBlock.form. The
+# first TICK has already executed. Seven more must fit without a fault.
+CLEAR_LOOP = """L1: TICK();
+if (v2 < 8UL) goto L7;
+ustore(d, v1 + 0UL, 8, 0UL); CHECK();
+v1 = v1 + 8UL;
+v2 = v2 >= 8UL ? v2 - 8UL : 0UL;
+goto L1;"""
 
 
 def proof(work):
-    """Check the real FIP cut, including a dropped-failure-bit mutant."""
+    """Check both actual FIP cuts and reject their semantic mutants."""
     work.mkdir()
-    for name in ("FpWord", "FpRunFlow", "FpSweep", "FpRound"):
+    for name in (
+        "FpWord",
+        "FpRunFlow",
+        "FpSweep",
+        "FpRound",
+        "FpStreamFlow",
+        "FpStreamLaw",
+    ):
         shutil.copyfile(
             image.ROOT / "scripts/kernel/fip" / (name + ".form"),
             work / (name + ".form"),
         )
-    src = (HERE / "ResumeSweep.form").read_text()
-    (work / "ResumeSweep.form").write_text(src)
-    mutant = src.replace("(load (save failed)))", "(load (save (lit 0x0))))", 1)
-    (work / "Bad.form").write_text(mutant)
+    changes = {
+        "ResumeSweep": ("(load (save failed)))", "(load (save (lit 0x0))))"),
+        "ClearBlock": ("write p z z (k", "write p z eight (k"),
+    }
+    for name, (old, new) in changes.items():
+        src = (HERE / f"{name}.form").read_text()
+        (work / f"{name}.form").write_text(src)
+        (work / f"Bad{name}.form").write_text(src.replace(old, new, 1))
     checker = pilot.launch.JAIL + [
         "--ro-bind",
         image.ROOT / "form",
@@ -66,18 +87,18 @@ def proof(work):
         "/form",
         "--check",
     ]
-    for name in ("FpRound", "ResumeSweep", "Bad"):
+    for name in ("FpRound", "FpStreamLaw", *changes, *("Bad" + key for key in changes)):
         p = sp.run(
             checker + ["/work/" + name + ".form"],
             check=False,
             capture_output=True,
             timeout=15,
         )
-        if name == "Bad":
+        if name.startswith("Bad"):
             require(
                 p.returncode == 1
-                and b"ResumeSweepChecked failed type checking" in p.stderr,
-                "missing refusal of a lost failure bit",
+                and f"{name[3:]}Checked failed type checking".encode() in p.stderr,
+                f"missing refusal of {name}",
             )
         else:
             require(p.returncode == 0, f"Form rejected {name}: {p.stderr[:180]!r}")
@@ -167,15 +188,16 @@ def once(text, old, new):
 
 
 def specialize(text, user):
-    """Change only whole-procedure availability and the verified sweep cut."""
+    """Fail closed outside the profile. Bind both cuts to the emitted work."""
     cut(user)
     found = set()
+    admitted = SUPERVISOR | CLONES | user.keys()
 
     def procedure(match):
         signature, name, body = match.groups()
         require(name not in found, "duplicate generated function")
         found.add(name)
-        if name.split("_")[0] not in SUPERVISOR | user.keys():
+        if name not in admitted:
             return signature + "\nreturn fault(d, BAD_TARGET);\n}"
         if name == "fpSchedule":
             body = once(
@@ -188,7 +210,13 @@ def specialize(text, user):
                 body, "L2: TICK();", "L2: if (suspend_sweep(d, v5)) return 0; TICK();"
             )
         if name == "fpClear":
-            body = once(body, "ustore(d, v1 + 0UL, 8, 0UL);", "clear_word(d, v1);")
+            header, rest = CLEAR_LOOP.split("\n", 1)
+            body = once(
+                body,
+                CLEAR_LOOP,
+                header + "\n"
+                "if (clear_block(d, v1, v2)) { v1 += 64; v2 -= 64; goto L1; }\n" + rest,
+            )
         return signature + body + "\n}"
 
     result = re.sub(
@@ -198,8 +226,7 @@ def specialize(text, user):
         flags=re.MULTILINE | re.DOTALL,
     )
     require(
-        SUPERVISOR | user.keys() <= found
-        and len(found) == text.count("static NOINLINE ulong F_"),
+        admitted <= found and len(found) == text.count("static NOINLINE ulong F_"),
         "incomplete native profile",
     )
     return result
@@ -224,12 +251,24 @@ def source(data, dest, header):
         "if (!copy || p + n <= q || q + n <= p) {\n"
         "    i = blocks(d->ram + p, d->ram + q, n, copy, (uchar)src);",
     )
-    # Inline the two aligned hardware loops. Do not coalesce their reads or
-    # writes across page boundaries or prefetch past the prefix mismatch.
-    layer = once(layer, "kload(d, p + 8*i, 8)", "load_mem(&d->vm, d->ram, p + 8*i, 8)")
-    layer = once(
-        layer, "kstore(d, p + 8*i, 8, x)", "store_mem(&d->vm, d->ram, p + 8*i, 8, x)"
-    )
+    # Keep the original checks and full word debit, including on mismatches.
+    charge = "d->bulk -= (uint)n * 8;"
+    for name, fill in [("kPrefix", 0), ("kSetWords", 1)]:
+        start = layer.index(f"static ulong F_{name}(")
+        fn = layer[start : layer.index("\n}", start)]
+        layer = once(
+            layer,
+            fn,
+            once(
+                fn,
+                charge,
+                charge
+                + f"""
+    if (!d->vm.user && p >= HIGH + RW_START && p - HIGH < MEM_BYTES &&
+        8*n <= MEM_BYTES - (p - HIGH))
+        return direct_words((global ulong *)(d->ram + (uint)p), (uint)n, x, {fill});""",
+            ),
+        )
     graph, gates = graph.split(entry)
     require(
         gates.strip() == (HERE.parent / "handoff.cl").read_text().strip(),

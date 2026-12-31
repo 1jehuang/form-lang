@@ -678,6 +678,7 @@ def primitives(vm):
     for name, count, stride in [
         ("check_frames", 20480, 2 * (4160 + 1024)),
         ("check_blocks", 2 * (4097 + 16 * 128), 4128),
+        ("check_words", 10 * 513, 4160),
     ]:
         src = cl.Buffer(
             vm.ctx, MF.READ_ONLY | MF.COPY_HOST_PTR, hostbuf=os.urandom(4096)
@@ -685,7 +686,8 @@ def primitives(vm):
         storage, errors = vm.buffer(count * stride), vm.buffer(count * 4)
         for buf in (storage, errors):
             cl.enqueue_fill_buffer(vm.q, buf, np.uint8(0xA5), 0, buf.size)
-        cl.Kernel(vm.program, name)(vm.q, (count,), None, src, storage, errors)
+        inputs = () if name == "check_words" else (src,)
+        cl.Kernel(vm.program, name)(vm.q, (count,), None, *inputs, storage, errors)
         check(not np.any(vm.read(errors, errors.size)), f"wrong {name} result")
         print(count, name, "matched", flush=True)
 

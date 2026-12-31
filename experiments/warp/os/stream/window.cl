@@ -23,16 +23,47 @@ typedef struct {
 static inline Cursor *state(Device *d) { return &((Stream *)d)->saved; }
 static inline uint resuming(Device *d) { return state(d)->phase == WAITING; }
 
-// fpClear still executes every Form loop header, branch and store. A hit
-// in the same VM's writable user translation cannot fault or cross a page.
-static inline void clear_word(Device *d, ulong p) {
+// ClearBlock.form: combine only eight consecutive aligned zero-word visits
+// with a single, already cached writable user translation. The first TICK
+// has already succeeded. Insufficient credit takes the original loop, so
+// a late refusal still occurs at exactly its original instruction frontier.
+static inline uint clear_block(Device *d, ulong p, ulong n) {
     VM *s = &d->vm;
-    if (s->user && !(p & 7) && !s->pending && (s->page_flags & 7) == 7 &&
-        (p & ~4095UL) == s->page) {
-        write_phys(d->ram, s->page_physical | ((uint)p & 4095), 8, 0);
-    } else {
-        ustore(d, p, 8, 0);
+    if (n < 64 || (p & 7) || (p & 4095) > 4032 || !s->user || s->pending ||
+        (s->page_flags & 7) != 7 || (p & ~4095UL) != s->page || d->limit - s->steps < 7)
+        return 0;
+    s->steps += 7;
+    uint dst = s->page_physical | ((uint)p & 4095);
+    vstore8((ulong8)0, 0, (global ulong *)(d->ram + dst));
+    return 1;
+}
+
+kernel void check_words(global uchar *storage, global uint *errors) {
+    uint id = get_global_id(0), test = id % 10, n = id / 10;
+    Device d = {0};
+    d.ram = storage + id * 4160;
+    d.limit = test == 1 ? 7 : 8;
+    d.vm.steps = 1;
+    d.vm.user = test != 2;
+    d.vm.pending = test == 3;
+    d.vm.page_flags = test == 4 ? 5 : 7;
+    d.vm.page = test == 5 ? 4096 : 0;
+    uint p = test == 6 ? 7 : test == 7 ? 4040 : test == 8 ? 4032 : 0;
+    uint want = (test == 0 || test >= 8) && n >= 64;
+    uint bad = clear_block(&d, p, n) != want || d.vm.steps != 1 + 7 * want;
+    for (uint j = 0; j < 4160; ++j)
+        bad |= d.ram[j] ^ (want && j >= p && j < p + 64 ? 0 : 0xa5);
+    global ulong *w = (global ulong *)d.ram;
+    ulong x = ((ulong)id << 32) | (id + 1);
+    bad |= direct_words(w, n, x, 1) != x || direct_words(w, n, x, 0) != n;
+    if (n) {
+        uint at = (test * (n - 1)) / 9;
+        w[at] ^= 1;
+        bad |= direct_words(w, n, x, 0) != at;
     }
+    for (uint j = n * 8; j < 4160; ++j)
+        bad |= d.ram[j] ^ (want && j >= p && j < p + 64 ? 0 : 0xa5);
+    errors[id] = bad;
 }
 
 // At the native read ABI, offer at most the published window, not the

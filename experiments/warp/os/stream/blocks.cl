@@ -17,6 +17,19 @@ static inline uint blocks(global uchar *dst, global const uchar *src,
     return i;
 }
 
+// Only for a fully bounded range in the supervisor's high direct map.
+// The base target already charged all words. Never skip a prefix mismatch.
+static inline ulong direct_words(global ulong *w, uint n, ulong x, uint fill) {
+    uint j = 0;
+    if (!fill) {
+        for (; j < n; ++j) if (w[j] != x) return j;
+        return n;
+    }
+    for (; j + 8 <= n; j += 8) vstore8((ulong8)x, 0, w + j);
+    for (; j < n; ++j) w[j] = x;
+    return x;
+}
+
 // One fragment per work item, including the leading/trailing red zones.
 // Exercise a page's worth of lengths and every source/destination residue.
 kernel void check_blocks(global const uchar *src, global uchar *storage, global uint *errors) {

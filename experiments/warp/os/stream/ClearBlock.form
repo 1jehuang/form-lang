@@ -1,0 +1,66 @@
+import FpStreamFlow
+
+# Each word consumes one loop visit. The target must independently establish
+# eight visits of credit and one translated writable span with no intervening
+# observer. This result is about the Form continuation, not the OpenCL ISA.
+def ClearEnough (V : Type1) (eight : V) (sat : V -> V -> V)
+    (word tail : V -> Prop) (n : V) : Prop :=
+  forall (Q : Prop), (word n -> tail (sat n eight) -> Q) -> Q
+
+def ClearStore (V R : Type1) (z eight : V) (plus sat : V -> V -> V)
+    (write : V -> V -> V -> R -> R) (k : V -> V -> R) (p n : V) : R :=
+  write p z z (k (plus p eight) (sat n eight))
+
+def ClearBlock : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (word : V -> Prop)
+    (wide : forall (n : V) (a b : R) (P : R -> Prop), word n -> P b -> P (lt n (lit 0x8) a b))
+    (resume : forall (p n : V) (P : R -> Prop),
+      P (Plan_fpClear_clear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 again p n) -> P (again p n)),
+  let fit := ClearEnough V (lit 0x8) sat word;
+  let store := ClearStore V R (lit 0x0) (lit 0x8) plus sat write64;
+  forall (p n : V) (P : R -> Prop),
+    fit (fit (fit (fit (fit (fit (fit (fit (fun (x : V) => forall (T : Prop), T -> T)))))))) n ->
+    P (store (store (store (store (store (store (store (store again))))))) p n) ->
+    P (again p n)
+
+theorem ClearBlockChecked : ClearBlock :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (word : V -> Prop)
+    (wide : forall (n : V) (a b : R) (P : R -> Prop), word n -> P b -> P (lt n (lit 0x8) a b))
+    (resume : forall (p n : V) (P : R -> Prop),
+      P (Plan_fpClear_clear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64 again p n) -> P (again p n)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let w := lit 0x8;
+  let fit := ClearEnough V w sat word;
+  let store := ClearStore V R z w plus sat write64;
+  let step := fun (k : V -> V -> R) (ok : V -> Prop)
+    (prev : forall (p n : V) (P : R -> Prop), ok n -> P (k p n) -> P (again p n))
+    (p n : V) (P : R -> Prop) (enough : fit ok n) (yes : P (store k p n)) =>
+    enough (P (again p n)) (fun (h : word n) (rest : ok (sat n w)) =>
+      resume p n P (wide n
+        (eq n z (ret z) (write8 p z z (again (plus p one) (sat n one))))
+        (store again p n) P h
+        (prev (plus p w) (sat n w) (fun (v : R) => P (write64 p z z v)) rest yes)));
+  fun (p n : V) (P : R -> Prop) =>
+    let ok := fun (x : V) => forall (T : Prop), T -> T;
+    let done := fun (x y : V) (Q : R -> Prop) (h : ok y) (v : Q (again x y)) => v;
+    let s1 := step again ok done;
+    let s2 := step (store again) (fit ok) s1;
+    let s3 := step (store (store again)) (fit (fit ok)) s2;
+    let s4 := step (store (store (store again))) (fit (fit (fit ok))) s3;
+    let s5 := step (store (store (store (store again)))) (fit (fit (fit (fit ok)))) s4;
+    let s6 := step (store (store (store (store (store again))))) (fit (fit (fit (fit (fit ok))))) s5;
+    let s7 := step (store (store (store (store (store (store again)))))) (fit (fit (fit (fit (fit (fit ok)))))) s6;
+    step (store (store (store (store (store (store (store again))))))) (fit (fit (fit (fit (fit (fit (fit ok))))))) s7 p n P

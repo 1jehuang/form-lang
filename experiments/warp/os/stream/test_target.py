@@ -5,7 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from target import SUPERVISOR, cut, image, native, once, specialize
+from target import CLEAR_LOOP, SUPERVISOR, cut, image, native, once, specialize
 
 
 class Continuation(unittest.TestCase):
@@ -55,6 +55,11 @@ class Continuation(unittest.TestCase):
             cut(self.change("fpAt", 1, call="fpSchedule"))
 
     def test_drift(self):
+        changed = once(
+            self.graph, CLEAR_LOOP, CLEAR_LOOP.replace("v1 + 8UL", "v1 + 1UL")
+        )
+        with self.assertRaisesRegex(ValueError, "boundary"):
+            specialize(changed, self.fip)
         for text in ("missing", "L2:L2:"):
             with self.assertRaisesRegex(ValueError, "boundary"):
                 once(text, "L2:", "yield")
