@@ -212,6 +212,7 @@ static bool action(Doc *d, Command cmd) {
     switch (cmd.op) {
     case DUMP: return inspect(d);
     case OBSERVE: return page.deferred && observe(d, cmd.a, &page.match);
+    case FORM_PLAN: return page.deferred && form_hints(d);
     case CAPTURE: {
         if (!page.deferred) return false;
         d->pixels = W(malloc(d->width * d->height * 4));

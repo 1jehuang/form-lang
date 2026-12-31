@@ -75,8 +75,10 @@ class HttpsTest(unittest.TestCase):
             if reply is not None:
                 raise
 
-    def browse(self, exchanges, *events, png=None, error=None, cert='reader.test', ca='reader.test'):
-        cmd = [self.browser, ORIGIN + exchanges[0][0], '--dump', '--size', '640x480']
+    def browse(self, exchanges, *events, png=None, error=None, cert='reader.test', ca='reader.test',
+               plan=False):
+        cmd = [self.browser, ORIGIN + exchanges[0][0]]
+        cmd.extend(['--form-plan'] if plan else ['--dump', '--size', '640x480'])
         for event in events:
             cmd.extend(['--action', event])
         if png:
@@ -100,13 +102,25 @@ class HttpsTest(unittest.TestCase):
                 finally:
                     if proc.poll() is None:
                         proc.kill()
-        if error:
+        if error is not None:
             self.assertEqual(proc.returncode, 1, err)
-            self.assertIn(error, err)
+            if error:
+                self.assertIn(error, err)
+            else:
+                self.assertFalse(err)
             self.assertFalse(out)
             return
         self.assertEqual(proc.returncode, 0, err)
         return json.loads(out)
+
+    def test_form_plan_only_visits_requested_document(self):
+        html = response('<title>private</title><form action="/send" method=post>'
+                        '<input name=email value=private required></form>')
+        plan = self.browse([('/contact', html)], plan=True)
+        self.assertNotIn('private', json.dumps(plan))
+        self.assertEqual(plan['fields'], [dict(input=0, kind='email', by='name', token='email',
+                                               post=True, required=True)])
+        self.browse([('/contact', redirect('/other')), ('/other', html)], plan=True, error='')
 
     def test_mobile_uses_isolated_web_renderer_and_public_url_checks(self):
         (self.work / 'pages').mkdir(exist_ok=True)

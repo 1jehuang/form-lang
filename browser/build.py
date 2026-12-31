@@ -16,7 +16,7 @@ OUT = HERE / 'out'
 BINARY = OUT / 'form-browser'
 LIBS = ('sdl2', 'wayland-client', 'freetype2', 'libpng', 'libjpeg', 'libcurl')
 PAGES = ('index.html', 'guide.html', 'workshop.html', 'sighting.html', 'card.html', 'reader.css')
-PLATFORM = ('main', 'mobile', 'agent', 'observe', 'session', 'transport', 'resource', 'isolate', 'font',
+PLATFORM = ('main', 'mobile', 'agent', 'observe', 'form_plan', 'session', 'transport', 'resource', 'isolate', 'font',
             'image', 'inspect', 'render', 'chrome', 'presenter', 'gui')
 
 

@@ -76,6 +76,11 @@ from the current revision. No viewport is painted until `screenshot` asks for
 a PNG of the **same** state. Unlike `--dump`, this is a bounded, paged view,
 not a DOM export. See [the agent protocol and runnable example](AGENT.md).
 
+For a **public** form, `browser/out/form-browser --form-plan URL` prints only
+standardized field hints, without a normal page dump. A live tab also accepts
+`form-plan`. See [the private handoff boundary](AGENT.md#suggesting-private-form-work).
+This is discovery only. Do not enter private data in the public tab.
+
 ## Jcode Mobile
 
 `browser/out/form-browser --mobile` drives **one** live laptop tab on

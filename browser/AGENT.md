@@ -116,6 +116,36 @@ are not returned. Failure to load the initial page ends the session at revision 
   capture do not change the revision. Never echo page text into the command
   channel without validating it and deciding the action independently.
 
+## Suggesting private form work
+
+For a public URL use `browser/out/form-browser --form-plan https://example.org/contact`.
+Unlike `--agent`, this one-shot mode emits **only** the plan, never the usual
+page observation. It accepts one explicit public address or disposable HTML
+fixture, no other actions, and rejects a different final address. On a live
+agent stream `form-plan` returns the same inventory for the current revision
+without issuing refs, changing the page, or invalidating existing refs. Other
+commands on that stream still return normal observations, including values.
+
+```json
+{"schema":"form.plan.v1","ok":true,"revision":1,"truncated":false,"fields":[{"input":0,"kind":"given-name","by":"autocomplete","token":"given-name","post":true,"required":true}]}
+```
+
+The sandbox projects only numeric facts and closed vocabulary indices. The
+host prints the vetted spelling, never raw labels, selectors, values, action
+URLs or page text. `input` is the zero-based ordinal among **all** input
+elements, not a ref. `kind` is a suggested HTML identity category. `by`
+identifies the attribute matched (`autocomplete`, `name` or `type`) and
+`token` the matching fixed token. `post` describes markup, **not** a verified
+destination or permission to POST. The inventory includes ordinary text and
+typed email, telephone and date hints, even where Form cannot edit them.
+It is deliberately incomplete. Do not act on `truncated:true` (over 64).
+
+These are hints, not authorization or a visibility guarantee. A separate
+user-controlled reviewer must re-check the actual HTTPS address, form,
+destination, fields, visibility and user selection at fill time. Never put
+Vault data in a Form command, URL, screenshot, selection or chat. The agent
+cannot unlock a profile, supply a field value by reference or submit a POST.
+
 ## What is deferred
 
 Parsing, fetching allowed assets, image decoding, style, layout and glyph

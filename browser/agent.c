@@ -135,6 +135,7 @@ static bool action(Agent *a, Driver *d, char *line) {
     d->acted = false;
     if (!strcmp(line, "screenshot")) return screenshot(p, rev);
     if (!strcmp(line, "selection")) return selection(p, rev);
+    if (!strcmp(line, "form-plan")) return print_form_plan(p, rev);
     if (!strcmp(line, "observe")) return report(a, d, 0);
     if (!strcmp(line, "observe viewport")) return report(a, d, VIEWPORT_START);
     if (!strncmp(line, "observe ", 8)) {

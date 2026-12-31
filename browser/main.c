@@ -1,4 +1,5 @@
 #include "session.h"
+#include "agent.h"
 #include <curl/curl.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -16,6 +17,7 @@ static const char help[] =
     "Usage: form-browser [--online] [--size WxH] [FILE.html | https://host/path]\n"
     "       [--action EVENT ...] [--dump] [--snapshot FILE.png]\n"
     "       form-browser --agent [--online] [--size WxH] [FILE.html | https://host/path]\n"
+    "       form-browser --form-plan FILE.html|https://host/path  (field hints only)\n"
     "       form-browser --mobile   (one private stdio session, bundled Start + public HTTPS)\n\n"
     "No arguments opens the bundled start page. Local links stay under the\n"
     "initial directory. --online permits public HTTPS without credentials.\n"
@@ -23,7 +25,7 @@ static const char help[] =
     "only for local pages. Use trusted fixtures, not personal data.\n\n"
     "--agent (or --headless): one live tab, JSON observations over stdio.\n"
     "  observe [OFFSET|viewport], click REF, focus REF, fill REF TEXT,\n"
-    "  selection, screenshot, quit. Use refs from the latest revision.\n"
+    "  form-plan, selection, screenshot, quit. Use refs from the latest revision.\n"
     "  One event per line. Only screenshot returns PNG bytes after its JSON line.\n"
     "Headless events: tab, shift-tab, enter, back, forward, reload, erase,\n"
     "  open:URL, click:X,Y, hover:X,Y, resize:WxH, scroll:Y, type:TEXT,\n"
@@ -141,13 +143,14 @@ int run_browser(int argc, char **argv) {
     Driver d = {.root = -1, .w = 1024, .h = 680};
     const char *start = NULL, *output = NULL, *actions[256];
     unsigned count = 0;
-    bool dump = false;
+    bool dump = false, plan = false;
     char bundle[PATH_MAX], home[URL_CAP];
     d.mobile = argc == 2 && !strcmp(argv[1], "--mobile");
     for (int i = 1; !d.mobile && i < argc; ++i) {
         const char *arg = argv[i];
         if (!strcmp(arg, "--help")) { fputs(help, stdout); return 0; }
         if (!strcmp(arg, "--online")) d.online = true;
+        else if (!strcmp(arg, "--form-plan")) plan = true;
         else if (!strcmp(arg, "--agent") || !strcmp(arg, "--headless")) d.agent = true;
         else if (!strcmp(arg, "--dump")) dump = true;
         else if (!strcmp(arg, "--snapshot") && i + 1 < argc) output = argv[++i];
@@ -157,6 +160,10 @@ int run_browser(int argc, char **argv) {
             actions[count++] = argv[++i];
         else if (*arg == '-' || start) goto usage;
         else start = arg;
+    }
+    if (plan) {
+        if (argc != 3 || !start) goto usage;
+        d.agent = true; /* defer painting and suppress page-controlled diagnostics */
     }
     if (d.agent && (dump || count || output)) goto usage;
     d.bundled = d.mobile || (d.agent && !start);
@@ -182,7 +189,12 @@ int run_browser(int argc, char **argv) {
         if (d.root < 0) { perror("Cannot open page directory"); return 1; }
     }
     int rc = 0;
-    if (d.mobile || d.agent) {
+    if (plan) {
+        /* No ordinary observation, even on error. Never plan for a redirect. */
+        if (!visit(&d, VISIT, home) || strcmp(d.tab.page->url, home) ||
+            !print_form_plan(d.tab.page, 1)) rc = 1;
+        close_page(d.tab.page);
+    } else if (d.mobile || d.agent) {
         rc = d.mobile ? mobile_session(&d, home) : agent_session(&d, home);
         close_page(d.tab.page);
     } else if (dump || count || output) {

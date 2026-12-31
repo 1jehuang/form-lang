@@ -79,6 +79,52 @@ class AgentTest(unittest.TestCase):
         with Image.open(png) as im:
             return im.convert('RGBA').tobytes()
 
+    def test_form_plan_is_a_fixed_vocabulary_not_an_observation(self):
+        self.start.write_text('''<title>canary-title</title><form method=POST action="/canary-path">
+          <input type=hidden name=email value=canary-hidden>
+          <input type=password name=email value=canary-password>
+          <label>canary-label<input name=First_Name value=canary-default required></label>
+          <input type=email name=canary-email><input type=tel name=canary-tel>
+          <input type=date name=canary-date autocomplete=bday>
+          <input name=canary-address autocomplete="shipping address-line1">
+          <input name=email autocomplete=off><input name=email autocomplete=one-time-code>
+          <input name=email autocomplete=cc-number><input name=email form=canary-owner>
+          <input name=email readonly><input name=email disabled><input name=ssn>
+          <div hidden><input type=email name=canary></div>
+          <fieldset disabled><input name=firstname></fieldset>
+          <input name=email style="display:none"><input type=file name=email>
+          </form><form><input name=zip></form><input name=phone>''')
+        out = subprocess.run([BROWSER, '--form-plan', self.start], capture_output=True,
+                             timeout=10, check=True)
+        self.assertEqual(out.stderr, b'')
+        self.assertNotIn(b'canary', out.stdout)
+        plan = json.loads(out.stdout)
+        self.assertEqual(set(plan), {'ok', 'schema', 'revision', 'fields', 'truncated'})
+        self.assertEqual(plan['schema'], 'form.plan.v1')
+        self.assertFalse(plan['truncated'])
+        self.assertEqual([f['kind'] for f in plan['fields']], [
+            'given-name', 'email', 'tel', 'bday', 'address-line1', 'postal-code'])
+        self.assertEqual(plan['fields'][0], dict(input=2, kind='given-name', by='name',
+                                                 token='first_name', required=True, post=True))
+        self.assertFalse(plan['fields'][-1]['post'])
+        with self.agent(self.start) as ask:
+            state = ask()
+            self.assertEqual(ask('form-plan'), plan)
+            self.assertEqual(ask('observe'), state)
+            changed = ask('fill ' + ref(state, 'canary-label') + ' canary-new')
+            self.assertEqual(ask('form-plan'), dict(plan, revision=changed['revision']))
+        for option in ('--dump', '--agent', '--online'):
+            bad = subprocess.run([BROWSER, '--form-plan', self.start, option],
+                                 capture_output=True, timeout=5)
+            self.assertEqual((bad.returncode, bad.stdout), (2, b''))
+
+    def test_form_plan_marks_overflow_instead_of_appearing_complete(self):
+        self.start.write_text('<form>' + '<input name=email>' * 65 + '</form>')
+        out = subprocess.check_output([BROWSER, '--form-plan', self.start], timeout=10)
+        plan = json.loads(out)
+        self.assertTrue(plan['truncated'])
+        self.assertEqual([f['input'] for f in plan['fields']], list(range(64)))
+
     def test_native_entry_counts_no_eager_raster_or_replay(self):
         binary = self.work / 'instrumented'
         hooks = ['brParse', 'brLayout', 'brRun', 'brEdit', 'brActivate', 'brPaint', 'brSelected']
