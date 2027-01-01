@@ -259,6 +259,18 @@ end
                 # proof is checked before the older single-segment equations.
                 self.assemble(modules, candidate(modules), goal + ' failed type checking')
 
+    def test_linked_publication(self):
+        self.repropose(self.render_modules(), [
+            ('Display', 'overlayTotal', 'if b == 0 goto find', 'if b != 0 goto find'),
+            ('Display', 'overlayTotal', 'start = load64 match Match_start', 'start = load64 match Match_stop'),
+            ('Display', 'rasterTotal', 'if t == 0 goto fail\na = load64 f Frame_anchor',
+             'if t != 0 goto fail\na = load64 f Frame_anchor'),
+            ('Display', 'rasterTotal', 't = call rfPublish f d', 't = call rfPublish d f'),
+            ('Display', 'rasterTotal', 't = call rfPublish f d\nreturn t', 't = call rfPublish f d\nreturn 0'),
+            ('Display', 'publishTotal', 'store64 f pixels Frame_output', 'store64 f pixels Frame_reply'),
+            ('Display', 'publishTotal', 'store32 r bytes Notice_bytes', 'store32 r bytes Notice_bottom'),
+        ])
+
     def test_independent_query_hex_contract(self):
         source = pathlib.Path(__file__).with_name('Percent.form').read_text()
         percent = self.source('Percent', source.replace('system implements Profile',
@@ -368,7 +380,7 @@ end
             ('Display', 'deferredPaint', 'store32 r 7 Notice_kind', 'store32 r 0 Notice_kind'),
             ('Display', 'frameCommit', 'call brHighlight d a b', 'call brHighlight d b a'),
             ('Display', 'frameCommit', 'call brMatch d start stop', 'call brMatch d stop start'),
-            ('Display', 'frameCommit', 'bytes = bytes * 4', 'bytes = bytes * 8'),
+            ('Display', 'publishTotal', 'bytes = bytes * 4', 'bytes = bytes * 8'),
             ('Png', 'pngBigEndian', 'b = x >> 24', 'b = x >> 23'),
             ('PngOut', 'pngBitLimit', 'if n > limit goto fail', 'if n >= limit goto fail'),
             ('Inflate', 'deflateBitLimit', 'if next > limit goto bad', 'if next >= limit goto bad'),

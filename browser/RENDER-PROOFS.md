@@ -74,6 +74,16 @@ document semantics, nor that every parser or layout loop terminates.
 two-color example compares every raw pixel on open, resize and repeated
 capture, bypassing PNG encoding. That comparison is empirical.
 
+For the supported solid class, `PublishModel.form` goes further:
+`RasterGoal ArchTotal_rfRaster` links the actual `brPaint`, `rfOverlay` and
+`rfPublish`. If either selection endpoint is zero and there is no find
+match, the two overlay calls are unreachable. After painting, a nonzero
+document error returns zero with **no publication writes**. Otherwise
+the result is one and the final state is exactly the painted state followed
+by a 64-bit store of `Doc.pixels` to `Frame.output` and a 32-bit store of
+`4 * width * height` to `Notice.bytes`. This assumes distinct zero and one,
+admitted dimensions, and stable, separate frame, reply and surface storage.
+
 ## What actually linked?
 
 The publisher keeps static relocation records (`--emit-relocs`) and runs
