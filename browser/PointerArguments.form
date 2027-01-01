@@ -1,0 +1,55 @@
+import PointerSites
+import LoadedSteps
+
+# brPixel occupies the first 58 ordinals. In the linked pair the three
+# brFill reloads at local sites 64..66 are immediately before CALL at 125.
+def paT64 : SxSite := sxOrd so_S ib08 ib70 (ic48 (ic8b (ic7d (icf8 nil))))
+def paT65 : SxSite := sxOrd so_V ib10 ib70 (ic48 (ic8b (ic75 (icf0 nil))))
+def paT66 : SxSite := sxOrd so_Y ib18 ib70 (ic48 (ic8b (ic55 (ice8 nil))))
+
+structure PaCode (code : SxCode) : Prop where
+  s64 : Eq SxSite (code ib7a) paT64;
+  s65 : Eq SxSite (code ib7b) paT65;
+  s66 : Eq SxSite (code ib7c) paT66
+
+# The MOVs have no address-dependent operands. Keep the full lookup map
+# abstract until transporting these sites across the pinned RAM read.
+theorem paPlaced (b : Nat) (d : SpMap) : PaCode (siCode (seResolve d bpImage b)) :=
+  PaCode_mk (siCode (seResolve d bpImage b))
+    (refl SxSite paT64) (refl SxSite paT65) (refl SxSite paT66)
+
+theorem paLoaded (m : SpMap) (b : Nat) (loaded : GbAt b bpText m) : PaCode (siCode (bpLoaded m b)) :=
+  symm SiImage (bpLoaded m b) (seLink b bpImage) (bpLoad m b loaded)
+    (fun (i : SiImage) => PaCode (siCode i)) (paPlaced b (seLookup b bpImage))
+
+# The incoming argument registers may be stale. All three MOVs read
+# directly from brFill's frame and leave the stack and base intact.
+def paFirst (r m : SpMap) : SpMap := upd r four (srLoad m (swSub (r eight) ib08) eight)
+def paSecond (r m : SpMap) : SpMap := upd (paFirst r m) three (srLoad m (swSub (r eight) ib10) eight)
+def paRegs (r m : SpMap) : SpMap := upd (paSecond r m) two (srLoad m (swSub (r eight) ib18) eight)
+
+theorem paDoc (r m : SpMap) : Eq Nat (paRegs r m four) (srLoad m (swSub (r eight) ib08) eight) :=
+  refl Nat (srLoad m (swSub (r eight) ib08) eight)
+theorem paX (r m : SpMap) : Eq Nat (paRegs r m three) (srLoad m (swSub (r eight) ib10) eight) :=
+  refl Nat (srLoad m (swSub (r eight) ib10) eight)
+theorem paY (r m : SpMap) : Eq Nat (paRegs r m two) (srLoad m (swSub (r eight) ib18) eight) :=
+  refl Nat (srLoad m (swSub (r eight) ib18) eight)
+theorem paRbp (r m : SpMap) : Eq Nat (paRegs r m eight) (r eight) := refl Nat (r eight)
+theorem paRsp (r m : SpMap) : Eq Nat (paRegs r m seven) (r seven) := refl Nat (r seven)
+
+# Stop on the CALL, before it writes a return address or changes chain.
+theorem paRun (code : SxCode) (sites : PaCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib7d (paRegs r m) m world))
+      three (blAtSite chain ib7a r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c1 := blAtSite chain ib7b (paFirst r m) m world;
+  let c2 := blAtSite chain ib7c (paSecond r m) m world;
+  let call := blAtSite chain ib7d (paRegs r m) m world;
+  let post := fun (c : SpConfig) => Eq SpConfig c call;
+  let doc := blPeek chain code ib7a r m world ip raw env paT64 c1 (PaCode_s64 code sites) (refl SpConfig c1);
+  let x := blPeek chain code ib7b (paFirst r m) m world ip raw env paT65 c2 (PaCode_s65 code sites) (refl SpConfig c2);
+  let y := blPeek chain code ib7c (paSecond r m) m world ip raw env paT66 call (PaCode_s66 code sites) (refl SpConfig call);
+  blStep step post two (blAtSite chain ib7a r m world) c1 doc
+    (blStep step post one c1 c2 x (blStep step post zero c2 call y (refl SpConfig call)))

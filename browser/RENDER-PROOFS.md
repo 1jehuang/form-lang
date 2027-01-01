@@ -398,6 +398,39 @@ relative to the **pre-overlay** RAM with the same private-byte exception.
 The overlay source job remains separately required. This history still
 does not execute `brPaint` or the preceding argument preparation.
 
+### The loaded brPixel call
+
+A required replay checks the adjacent 58-site `brPixel` and 113-site
+`brFill` bodies together. `pixelLoaded` starts at local site 64 of
+`brFill`, not with preloaded arguments or a supplied function result.
+The three MOVs reload the document, x and y from the caller's homes.
+The signed CALL at site 67 jumps to ordinal zero and saves byte address
+`b + 476` for ordinal 126 (local site 68). All three unsigned branches
+and both returns use the lookup table of this same image.
+
+`pvTotal` splits on the original bytes. `PuExec` checks the reflected
+source with concrete little-endian reads and unchanged source RAM.
+The following counts include the reloads, CALL, prologue and RET:
+
+| First applicable condition | RAX on resuming the caller | Steps |
+| --- | --- | ---: |
+| x at or beyond width | 0 | 20 |
+| y before scroll | 0 | 27 |
+| y minus scroll at or beyond height | 0 | 40 |
+| Otherwise | packed address with word arithmetic | 59 |
+
+With the exclusive allocation end below the word limit,
+`pixelLoadedAddress` proves the last result is the natural address
+`pixels + 4 * (x + width * (y - scroll))`. `PnStart` requires byte-valued
+RAM, word-sized RBP and RSP, enough stack space, and the four document
+fields clear of the private frame. `PdLive` preserves the physical return
+link, saved RBP and every byte outside the push and callee slots through
+the spills. The machine returns with the caller's RBP, RSP, world and
+continuation, not with a copy of the original RAM. Controls change the
+CALL, a reload, each guard target, stride, pixel field and zero result
+in matching assembly and RX bytes. Other controls reapprove a wrong
+source stride or change a saved address, home or returned RAM.
+
 ### The loaded rectangle, from the return of brPixel
 
 The same build must pass a separate semantic job. It copies the complete `brPixel` and `brFill` procedures from
@@ -444,8 +477,9 @@ identifies the return register, restored RBP and RSP, world and continuation.
 `FvStart` requires the initial unscaled homes, the supplied pointer, a
 bounded packed allocation and viewport, clipping inequalities, byte-valued
 RAM and physical stack separation. The color must fit RGB. These hypotheses
-are **not** a proof of the preceding machine clipping, the call to `brPixel`,
-or execution of `brPaint`. The tests reapprove incorrect source and flow
+are **not** a proof of the preceding machine clipping or of `brPaint`.
+The standalone pointer and rectangle runs meet at site 68 but these two
+proofs alone do not compose their RAM. The tests reapprove incorrect source and flow
 pairs, change matching assembly operands and RX bytes, shorten a protected
 span and substitute entry RAM for the final pixel observation.
 

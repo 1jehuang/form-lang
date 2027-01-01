@@ -1,0 +1,76 @@
+import PointerChoice
+import PointerArguments
+import PointerPlacement
+
+# Start at brFill site 64. The argument registers are unrestricted. All
+# three parameters come from this caller's RAM, before the CALL push.
+def pnHome (r m : SpMap) (off : Nat) : Nat := srLoad m (swSub (r eight) off) eight
+def pnDoc (r m : SpMap) : Nat := pnHome r m ib08
+def pnX (r m : SpMap) : Nat := pnHome r m ib10
+def pnY (r m : SpMap) : Nat := pnHome r m ib18
+
+structure PnStart (r m : SpMap) : Prop where
+  bytes : BlBytes m;
+  room : Le ib50 (r seven);
+  stack : Lt (r seven) swBase;
+  frame : Lt (r eight) swBase;
+  width : PdField r (swAdd (pnDoc r m) ib48);
+  scroll : PdField r (swAdd (pnDoc r m) ib78);
+  height : PdField r (swAdd (pnDoc r m) ib50);
+  pixels : PdField r (swAdd (pnDoc r m) ib90)
+
+theorem pnStart (r m : SpMap) (start : PnStart r m) : PdStart (paRegs r m) m :=
+  let bytes := PnStart_bytes r m start;
+  let word := fun (i : Nat) => blWords m bytes (swSub (r eight) i);
+  PdStart_mk (paRegs r m) m bytes (PnStart_room r m start) (PnStart_stack r m start) (PnStart_frame r m start)
+    (word ib08) (word ib10) (word ib18) (PnStart_width r m start) (PnStart_scroll r m start)
+    (PnStart_height r m start) (PnStart_pixels r m start)
+
+theorem pnRam (tail : NList) (r m world : SpMap) (link value : Nat) (c : SpConfig)
+    (post : PqPost tail r m world link value c) : PdLive r m link (gdRam c) :=
+  let P := fun (z : SpConfig) => PdLive r m link (gdRam z);
+  post (P c) (fun (a u : SpMap) (end : Eq SpConfig c (blAtSite tail ib7e a u world))
+      (result : Eq Nat (a zero) value) (sp : Eq Nat (a seven) (r seven)) (base : Eq Nat (a eight) (r eight))
+      (live : PdLive r m link u) => symm SpConfig c (blAtSite tail ib7e a u world) end P live)
+
+structure PnResult (tail : NList) (r m world : SpMap) (link value : Nat) (end : SpConfig) : Prop where
+  source : PuExec (pnDoc r m) (pnX r m) (pnY r m) m value;
+  machine : PqPost tail r m world link value end;
+  live : PdLive r m link (gdRam end)
+
+theorem pnRun (code : SxCode) (args : PaCode code) (call : Eq SxSite (code ib7d) pcCall) (sites : BpCode code)
+    (ip : SpMap) (fit : Lt (ip ib7e) swBase) (raw : SpEval) (env : SpEnv)
+    (tail : NList) (r m world : SpMap) (start : PnStart r m) (n value : Nat) (choice : PvChoice (paRegs r m) m n value) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (PnResult tail r m world (ip ib7e) value)
+      (add n ib0a) (blAtSite tail ib7a r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let link := ip ib7e;
+  let a := paRegs r m;
+  let at := blAtSite tail ib7a r m world;
+  let push := blAtSite tail ib7d a m world;
+  let end := shFinal (spRun step (add n ib0a) at);
+  let post := PqPost tail r m world link value;
+  let enter := paRun code args ip raw env tail r m world;
+  let path := PvChoice_path a m n value choice;
+  let run := plCalled code call sites ip fit raw env tail a m world (pnStart r m start) n value path;
+  let after := pkThen step post three (add n seven) at push enter run;
+  PnResult_mk tail r m world link value end (PvChoice_source a m n value choice) after
+    (pnRam tail r m world link value end after)
+
+def pnLink (b : Nat) : Nat := add b (add ibdb (succ encRadix))
+def pnExit (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap) (steps : Nat) : SpConfig :=
+  shFinal (spRun (blMachine b (bmRead ibab m b) raw env) steps (blAtSite tail ib7a r m world))
+
+theorem pnLoaded (b : Nat) (raw : SpEval) (env : SpEnv) (tail : NList) (r m world : SpMap)
+    (loaded : GbAt b bpText m) (fits : Lt (pnLink b) swBase) (start : PnStart r m)
+    (n value : Nat) (choice : PvChoice (paRegs r m) m n value) :
+    PnResult tail r m world (pnLink b) value (pnExit b raw env tail r m world (add n ib0a)) :=
+  let image := bpLoaded m b;
+  let ip := siIp b image;
+  let address := pcLoadedReturnIp m b loaded;
+  let fit := symm Nat (ip ib7e) (pnLink b) address (fun (p : Nat) => Lt p swBase) fits;
+  let small := puBound (add b ibdb) (pnLink b) (add_le_add_l ibdb (add ibdb (succ encRadix)) b
+    (le_add_r ibdb (succ encRadix))) fits;
+  let run := pnRun (siCode image) (paLoaded m b loaded) (pcLoadedCall m b loaded fits) (bgLoaded m b loaded small)
+    ip fit (siRaw raw) env tail r m world start n value choice;
+  address (fun (p : Nat) => PnResult tail r m world p value (pnExit b raw env tail r m world (add n ib0a))) run

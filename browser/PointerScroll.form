@@ -1,0 +1,100 @@
+import PointerSites
+import LoadedSteps
+import ByteRam
+
+# brPixel 13..19. Fetch scroll through d, spill it, then compare y with
+# the reloaded word. Preserve every update, including overwritten RAX.
+def psV (r : SpMap) (d y scroll : Nat) : SpMap :=
+  let field := upd (upd r zero d) zero scroll;
+  sxFlags (upd (upd field zero y) one scroll)
+def psU (r m : SpMap) (scroll : Nat) : SpMap :=
+  srStore m (swSub (r eight) ib30) eight scroll
+
+theorem psRbp (r : SpMap) (d y scroll : Nat) :
+    Eq Nat (psV r d y scroll eight) (r eight) := refl Nat (r eight)
+
+# JB observes CF, set by CMP to the negation of scroll <= y.
+def psNext (ge : Bit) : Nat := pick Nat (beq (pick Nat ge zero one) one) ib37 ib14
+
+theorem psRun (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d y scroll : Nat)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readScroll : Eq Nat (srLoad m (swAdd d ib78) eight) scroll)
+    (scrollFit : Lt scroll swBase)
+    (apart : BlApart (swSub (r eight) ib18) (swSub (r eight) ib30))
+    (ge : Bit) (test : Same (leb scroll y) ge) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain (psNext ge) (psV r d y scroll) (psU r m scroll) world))
+      ib07 (blAtSite chain ib0d r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let block := BpCode_scroll code sites;
+  let home := swSub (r eight) ib18;
+  let slot := swSub (r eight) ib30;
+  let data := psU r m scroll;
+  let r14 := upd r zero d;
+  let r15 := upd r14 zero scroll;
+  let r17 := upd r15 zero y;
+  let r18 := upd r17 one scroll;
+  let r19 := psV r d y scroll;
+  let c13 := at ib0d r m;
+  let c14 := at ib0e r14 m;
+  let c15 := at ib0f r15 m;
+  let c16 := at ib10 r15 data;
+  let c17 := at ib11 r17 data;
+  let c18 := at ib12 r18 data;
+  let c19 := at ib13 r19 data;
+  let end := at (psNext ge) r19 data;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e13 := edge ib0d r m bpT13 c14 (BpScroll_s13 code block)
+    (congr Nat SpConfig (fun (v : Nat) => at ib0e (upd r zero v) m)
+      (srLoad m (swSub (r eight) ib08) eight) d readD);
+  let e14 := edge ib0e r14 m bpT14 c15 (BpScroll_s14 code block)
+    (congr Nat SpConfig (fun (v : Nat) => at ib0f (upd r14 zero v) m)
+      (srLoad m (swAdd d ib78) eight) scroll readScroll);
+  let e15 := edge ib0f r15 m bpT15 c16 (BpScroll_s15 code block) (refl SpConfig c16);
+  let e16 := edge ib10 r15 data bpT16 c17 (BpScroll_s16 code block)
+    (congr Nat SpConfig (fun (v : Nat) => at ib11 (upd r15 zero v) data)
+      (srLoad data home eight) y (blMiss m home slot scroll y apart readY));
+  let e17 := edge ib11 r17 data bpT17 c18 (BpScroll_s17 code block)
+    (congr Nat SpConfig (fun (v : Nat) => at ib12 (upd r17 one v) data)
+      (srLoad data slot eight) scroll (brRead m slot scroll scrollFit));
+  let e18 := edge ib12 r18 data bpT18 c19 (BpScroll_s18 code block) (refl SpConfig c19);
+  let e19 := edge ib13 r19 data bpT19 end (BpScroll_s19 code block)
+    (congr Bit SpConfig (fun (b : Bit) => at (psNext b) r19 data) (leb scroll y) ge test);
+  blStep step post six c13 c14 e13
+    (blStep step post five c14 c15 e14
+    (blStep step post four c15 c16 e15
+    (blStep step post three c16 c17 e16
+    (blStep step post two c17 c18 e17
+    (blStep step post one c18 c19 e18 e19)))))
+
+theorem psInside (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d y scroll : Nat)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readScroll : Eq Nat (srLoad m (swAdd d ib78) eight) scroll)
+    (scrollFit : Lt scroll swBase)
+    (apart : BlApart (swSub (r eight) ib18) (swSub (r eight) ib30)) (test : Le scroll y) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib14 (psV r d y scroll) (psU r m scroll) world))
+      ib07 (blAtSite chain ib0d r m world) :=
+  psRun code sites ip raw env chain r m world d y scroll readD readY readScroll scrollFit apart yes test
+
+theorem psOutside (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d y scroll : Nat)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readScroll : Eq Nat (srLoad m (swAdd d ib78) eight) scroll)
+    (scrollFit : Lt scroll swBase)
+    (apart : BlApart (swSub (r eight) ib18) (swSub (r eight) ib30)) (test : Lt y scroll) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib37 (psV r d y scroll) (psU r m scroll) world))
+      ib07 (blAtSite chain ib0d r m world) :=
+  let ge := leb scroll y;
+  psRun code sites ip raw env chain r m world d y scroll readD readY readScroll scrollFit apart no
+    (bit_cases ge (Same ge no)
+      (fun (bad : Le scroll y) => not_lt_le y scroll test bad (Same ge no))
+      (fun (ok : Same ge no) => ok))

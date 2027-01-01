@@ -1,0 +1,75 @@
+import PointerIndex
+
+# brPixel spills the base read from d+144 and the computed pointer to
+# the same frame slot. Each spill is followed by a physical RAX reload.
+def pjMem (r m : SpMap) (scaled pixels : Nat) : SpMap :=
+  let slot := swSub (r eight) ib38;
+  srStore (srStore m slot eight pixels) slot eight (swAdd pixels scaled)
+
+def pjRegs (r : SpMap) (d scaled pixels : Nat) : SpMap :=
+  let base := upd (upd r zero d) zero pixels;
+  let args := upd (upd base zero pixels) one scaled;
+  let ptr := swAdd pixels scaled;
+  upd (upd args zero ptr) zero ptr
+
+theorem pjRbp (r : SpMap) (d scaled pixels : Nat) :
+    Eq Nat (pjRegs r d scaled pixels eight) (r eight) := refl Nat (r eight)
+theorem pjRax (r : SpMap) (d scaled pixels : Nat) :
+    Eq Nat (pjRegs r d scaled pixels zero) (swAdd pixels scaled) := refl Nat (swAdd pixels scaled)
+
+# The base must fit its spill. The sum already fits by word addition.
+# Only the scaled offset remains live across the first store.
+theorem pjRun (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d scaled pixels : Nat)
+    (hD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (hScaled : Eq Nat (srLoad m (swSub (r eight) ib10) eight) scaled)
+    (hPixels : Eq Nat (srLoad m (swAdd d ib90) eight) pixels)
+    (apart : BlApart (swSub (r eight) ib10) (swSub (r eight) ib38))
+    (fit : Lt pixels swBase) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib35 (pjRegs r d scaled pixels) (pjMem r m scaled pixels) world))
+      eight (blAtSite chain ib2d r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let block := BpCode_finish code sites;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let slot := swSub (r eight) ib38;
+  let offset := swSub (r eight) ib10;
+  let ptr := swAdd pixels scaled;
+  let m48 := srStore m slot eight pixels;
+  let m52 := pjMem r m scaled pixels;
+  let r46 := upd r zero d;
+  let r47 := upd r46 zero pixels;
+  let r49 := upd r47 zero pixels;
+  let r50 := upd r49 one scaled;
+  let r51 := upd r50 zero ptr;
+  let c45 := at ib2d r m;
+  let c46 := at ib2e r46 m;
+  let c47 := at ib2f r47 m;
+  let c48 := at ib30 r47 m48;
+  let c49 := at ib31 r49 m48;
+  let c50 := at ib32 r50 m48;
+  let c51 := at ib33 r51 m48;
+  let c52 := at ib34 r51 m52;
+  let end := at ib35 (pjRegs r d scaled pixels) m52;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e45 := edge ib2d r m bpT45 c46 (BpFinish_s45 code block)
+    (piLoad chain ib2e r m world zero (swSub (r eight) ib08) d hD);
+  let e46 := edge ib2e r46 m bpT46 c47 (BpFinish_s46 code block)
+    (piLoad chain ib2f r46 m world zero (swAdd d ib90) pixels hPixels);
+  let e47 := edge ib2f r47 m bpT47 c48 (BpFinish_s47 code block) (refl SpConfig c48);
+  let e48 := edge ib30 r47 m48 bpT48 c49 (BpFinish_s48 code block)
+    (piLoad chain ib31 r47 m48 world zero slot pixels (brRead m slot pixels fit));
+  let e49 := edge ib31 r49 m48 bpT49 c50 (BpFinish_s49 code block)
+    (piLoad chain ib32 r49 m48 world one offset scaled (blMiss m offset slot pixels scaled apart hScaled));
+  let e50 := edge ib32 r50 m48 bpT50 c51 (BpFinish_s50 code block) (refl SpConfig c51);
+  let e51 := edge ib33 r51 m48 bpT51 c52 (BpFinish_s51 code block) (refl SpConfig c52);
+  let e52 := edge ib34 r51 m52 bpT52 end (BpFinish_s52 code block)
+    (piLoad chain ib35 r51 m52 world zero slot ptr (brRead m48 slot ptr (piWord (add pixels scaled))));
+  blStep step post seven c45 c46 e45
+    (blStep step post six c46 c47 e46
+    (blStep step post five c47 c48 e47
+    (blStep step post four c48 c49 e48
+    (blStep step post three c49 c50 e49
+    (blStep step post two c50 c51 e50
+    (blStep step post one c51 c52 e51 e52))))))

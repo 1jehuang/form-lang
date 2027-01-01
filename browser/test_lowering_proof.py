@@ -58,7 +58,9 @@ class LoweringProofTest(unittest.TestCase):
         pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            if module == 'OverlayPublish':
+            if module.startswith('Pointer'):
+                self.check_pointer(source, pin, self.procs)
+            elif module == 'OverlayPublish':
                 profile, _ = self.stage_tail(source, pin, self.procs)
                 lowering_proof._idle_tail(self.proofs, source, profile)
             elif module.startswith('Overlay'):
@@ -118,6 +120,63 @@ class LoweringProofTest(unittest.TestCase):
     def test_raster_guard(self):
         self.check_changed_term('RasterGuard', 'rgBranch',
                                 'pick Nat (beq v zero) ib21 ib0c', 'pick Nat (beq v one) ib21 ib0c')
+
+    def check_pointer(self, source, pin, procs):
+        profile = lowering_proof._stage(self.proofs, source, pin)
+        lowering_proof._pointer(self.proofs, source, profile, procs)
+
+    def test_pointer_loaded_operands(self):
+        # One coherent mutant per branch, plus the real CALL, y home,
+        # pixel stride, base field and outside result.
+        for proc, j, old, new, goal in (
+                ('brFill', 67, 0xfffffe24, 0xfffffe25, 'pcCut'),
+                ('brFill', 66, 0xe8, 0xf0, 'paPlaced'),
+                ('brPixel', 12, 0xa1, 0xa8, 'bgLayout'),
+                ('brPixel', 19, 0x84, 0x8b, 'bgLayout'),
+                ('brPixel', 32, 0x56, 0x5d, 'bgLayout'),
+                ('brPixel', 42, 4, 8, 'bgLayout'),
+                ('brPixel', 46, 0x90, 0x98, 'bgLayout'),
+                ('brPixel', 55, 0, 1, 'bgLayout')):
+            with self.subTest(proc=proc, site=j):
+                wrong = self.changed_operand(proc, j, old, new)
+                machine.verify(lowering_proof._pointer_image(self.proofs, wrong))
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    self.check_pointer(self.source, self.pin, wrong)
+
+    def test_pointer_matching_wrong_stride(self):
+        source = self.work / 'pointer-stride'
+        shutil.copytree(self.source, source)
+        raster = source / 'Raster.form'
+        text = raster.read_bytes()
+        body, = re.findall(rb'(?ms)^proc brPixel .*?^end\n', text)
+        self.assertEqual(body.count(b'x = x * 4'), 1)
+        raster.write_bytes(text.replace(body, body.replace(b'x = x * 4', b'x = x * 8')))
+        profile = (source / 'Profile.form').read_bytes()
+        row, = re.findall(rb'(?m)^flow brPixel : .*$', profile)
+        self.assertEqual(row.count(b'(n 0x4)'), 1)
+        pin = self.repin(source, profile.replace(row, row.replace(b'(n 0x4)', b'(n 0x8)')), b'Raster')
+        with self.assertRaisesRegex(ValueError, 'declaration puBody failed type checking'):
+            self.check_pointer(source, pin, self.procs)
+
+    def test_pointer_return_ip(self):
+        self.check_changed_term('PointerCall', 'pcEnter',
+                                '(pcMem r u (ip ib7e)) world) :=', '(pcMem r u (ip ib7d)) world) :=')
+
+    def test_pointer_home(self):
+        self.check_changed_term('PointerFrame', 'pdX', 'ib10 (r three) :=', 'ib08 (r three) :=')
+
+    def test_pointer_return_ram(self):
+        self.check_changed_term('PointerLoaded', 'pnRam',
+                                'PdLive r m link (gdRam c) :=', 'PdLive r m link m :=')
+
+    def test_pointer_inventory(self):
+        with self.assertRaisesRegex(ValueError, 'missing or repeated brPixel'):
+            self.check_pointer(self.source, self.pin, [p for p in self.procs if p.name != 'brPixel'])
+        wrong = self.procs.copy()
+        i = next(i for i, p in enumerate(wrong) if p.name == 'brPixel')
+        wrong[i], wrong[i + 1] = wrong[i + 1], wrong[i]
+        with self.assertRaisesRegex(ValueError, 'changed brPixel . brFill placement'):
+            self.check_pointer(self.source, self.pin, wrong)
 
     def check_overlay(self, source, pin, procs):
         profile = lowering_proof._stage(self.proofs, source, pin)

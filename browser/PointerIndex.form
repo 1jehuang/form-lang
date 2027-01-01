@@ -1,0 +1,115 @@
+import PointerSites
+import LoadedSteps
+import ByteRam
+
+# brPixel reuses the row slot for row*width, then the x slot first for
+# the pixel index and finally for the byte offset. Both IMULs wrap.
+def piScaled (row width x : Nat) : Nat := swMul (swAdd x (swMul row width)) four
+
+def piMem (r m : SpMap) (row width x : Nat) : SpMap :=
+  let product := swMul row width;
+  let first := srStore m (swSub (r eight) ib18) eight product;
+  let next := srStore first (swSub (r eight) ib10) eight (swAdd x product);
+  srStore next (swSub (r eight) ib10) eight (piScaled row width x)
+
+def piRegs (r : SpMap) (row width x : Nat) : SpMap :=
+  let product := swMul row width;
+  let index := swAdd x product;
+  let mulRow := upd (upd (upd r zero row) one width) zero product;
+  let addX := upd (upd (upd mulRow zero x) one product) zero index;
+  upd (upd (upd addX zero index) one four) zero (piScaled row width x)
+
+theorem piRbp (r : SpMap) (row width x : Nat) :
+    Eq Nat (piRegs r row width x eight) (r eight) := refl Nat (r eight)
+
+# All the arithmetic spills fit the eight-byte reloads by clipping,
+# including when the corresponding natural products or sums overflow.
+theorem piWord (n : Nat) : Lt (swWord n) swBase :=
+  let a := swBits n;
+  blClip a (leb (nlen a) swWidth) (fun (h : LenOk swWidth a) => h)
+
+theorem piRead (r m : SpMap) (row width x : Nat) :
+    Eq Nat (srLoad (piMem r m row width x) (swSub (r eight) ib10) eight) (piScaled row width x) :=
+  let product := swMul row width;
+  let first := srStore m (swSub (r eight) ib18) eight product;
+  let next := srStore first (swSub (r eight) ib10) eight (swAdd x product);
+  brRead next (swSub (r eight) ib10) (piScaled row width x) (piWord (mul (swAdd x product) four))
+
+theorem piLoad (chain : NList) (pc : Nat) (r m world : SpMap) (dst addr value : Nat)
+    (read : Eq Nat (srLoad m addr eight) value) :
+    Eq SpConfig (blAtSite chain pc (upd r dst (srLoad m addr eight)) m world)
+      (blAtSite chain pc (upd r dst value) m world) :=
+  congr Nat SpConfig (fun (v : Nat) => blAtSite chain pc (upd r dst v) m world) (srLoad m addr eight) value read
+
+# Only x must survive the product spill. The other two loads following
+# stores are from the exact locations written by sites 36 and 40.
+theorem piRun (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (row width x : Nat)
+    (hRow : Eq Nat (srLoad m (swSub (r eight) ib18) eight) row)
+    (hWidth : Eq Nat (srLoad m (swSub (r eight) ib20) eight) width)
+    (hX : Eq Nat (srLoad m (swSub (r eight) ib10) eight) x)
+    (apart : BlApart (swSub (r eight) ib10) (swSub (r eight) ib18)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib2d (piRegs r row width x) (piMem r m row width x) world))
+      ib0c (blAtSite chain ib21 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let block := BpCode_index code sites;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let ySlot := swSub (r eight) ib18;
+  let xSlot := swSub (r eight) ib10;
+  let product := swMul row width;
+  let index := swAdd x product;
+  let m37 := srStore m ySlot eight product;
+  let m41 := srStore m37 xSlot eight index;
+  let r34 := upd r zero row;
+  let r35 := upd r34 one width;
+  let r36 := upd r35 zero product;
+  let r38 := upd r36 zero x;
+  let r39 := upd r38 one product;
+  let r40 := upd r39 zero index;
+  let r42 := upd r40 zero index;
+  let r43 := upd r42 one four;
+  let r44 := piRegs r row width x;
+  let c33 := at ib21 r m;
+  let c34 := at ib22 r34 m;
+  let c35 := at ib23 r35 m;
+  let c36 := at ib24 r36 m;
+  let c37 := at ib25 r36 m37;
+  let c38 := at ib26 r38 m37;
+  let c39 := at ib27 r39 m37;
+  let c40 := at ib28 r40 m37;
+  let c41 := at ib29 r40 m41;
+  let c42 := at ib2a r42 m41;
+  let c43 := at ib2b r43 m41;
+  let c44 := at ib2c r44 m41;
+  let end := at ib2d r44 (piMem r m row width x);
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e33 := edge ib21 r m bpT33 c34 (BpIndex_s33 code block)
+    (piLoad chain ib22 r m world zero ySlot row hRow);
+  let e34 := edge ib22 r34 m bpT34 c35 (BpIndex_s34 code block)
+    (piLoad chain ib23 r34 m world one (swSub (r eight) ib20) width hWidth);
+  let e35 := edge ib23 r35 m bpT35 c36 (BpIndex_s35 code block) (refl SpConfig c36);
+  let e36 := edge ib24 r36 m bpT36 c37 (BpIndex_s36 code block) (refl SpConfig c37);
+  let e37 := edge ib25 r36 m37 bpT37 c38 (BpIndex_s37 code block)
+    (piLoad chain ib26 r36 m37 world zero xSlot x (blMiss m xSlot ySlot product x apart hX));
+  let e38 := edge ib26 r38 m37 bpT38 c39 (BpIndex_s38 code block)
+    (piLoad chain ib27 r38 m37 world one ySlot product (brRead m ySlot product (piWord (mul row width))));
+  let e39 := edge ib27 r39 m37 bpT39 c40 (BpIndex_s39 code block) (refl SpConfig c40);
+  let e40 := edge ib28 r40 m37 bpT40 c41 (BpIndex_s40 code block) (refl SpConfig c41);
+  let e41 := edge ib29 r40 m41 bpT41 c42 (BpIndex_s41 code block)
+    (piLoad chain ib2a r40 m41 world zero xSlot index (brRead m37 xSlot index (piWord (add x product))));
+  let e42 := edge ib2a r42 m41 bpT42 c43 (BpIndex_s42 code block) (refl SpConfig c43);
+  let e43 := edge ib2b r43 m41 bpT43 c44 (BpIndex_s43 code block) (refl SpConfig c44);
+  let e44 := edge ib2c r44 m41 bpT44 end (BpIndex_s44 code block) (refl SpConfig end);
+  blStep step post ib0b c33 c34 e33
+    (blStep step post ib0a c34 c35 e34
+    (blStep step post ib09 c35 c36 e35
+    (blStep step post eight c36 c37 e36
+    (blStep step post seven c37 c38 e37
+    (blStep step post six c38 c39 e38
+    (blStep step post five c39 c40 e39
+    (blStep step post four c40 c41 e40
+    (blStep step post three c41 c42 e41
+    (blStep step post two c42 c43 e42
+    (blStep step post one c43 c44 e43 e44))))))))))

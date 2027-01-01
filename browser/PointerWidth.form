@@ -1,0 +1,94 @@
+import PointerSites
+import LoadedSteps
+import ByteRam
+
+# MOV through the descriptor reads its live width. The only write in the
+# guard is the spill at -32, before the reloads of x and width for CMP.
+def pwMem (r m : SpMap) (width : Nat) : SpMap := srStore m (swSub (r eight) ib20) eight width
+def pwRegs (r : SpMap) (d x width : Nat) : SpMap :=
+  let loaded := upd (upd r zero d) zero width;
+  sxFlags (upd (upd loaded zero x) one width)
+
+theorem pwRbp (r : SpMap) (d x width : Nat) : Eq Nat (pwRegs r d x width eight) (r eight) := refl Nat (r eight)
+
+# CMP encodes width <= x as a clear carry. JAE tests the negation of
+# that carry, so equality goes to the same outside target as x > width.
+def pwNext (ge : Bit) : Nat := pick Nat (notB (beq (pick Nat ge zero one) one)) ib37 ib0d
+
+theorem pwRun (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d x width : Nat)
+    (dHome : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (xHome : Eq Nat (srLoad m (swSub (r eight) ib10) eight) x)
+    (widthRead : Eq Nat (srLoad m (swAdd d ib48) eight) width) (widthWord : Lt width swBase)
+    (apart : BlApart (swSub (r eight) ib10) (swSub (r eight) ib20))
+    (ge : Bit) (cmp : Same (leb width x) ge) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain (pwNext ge) (pwRegs r d x width) (pwMem r m width) world))
+      seven (blAtSite chain ib06 r m world) :=
+  let start := BpCode_start code sites;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let load := fun (pc : Nat) (a u : SpMap) (dst addr v : Nat) =>
+    congr Nat SpConfig (fun (n : Nat) => at pc (upd a dst n) u) (srLoad u addr eight) v;
+  let spill := pwMem r m width;
+  let xSlot := swSub (r eight) ib10;
+  let widthSlot := swSub (r eight) ib20;
+  let reloadX := blMiss m xSlot widthSlot width x apart xHome;
+  let reloadWidth := brRead m widthSlot width widthWord;
+  let r7 := upd r zero d;
+  let r8 := upd r7 zero width;
+  let r10 := upd r8 zero x;
+  let r11 := upd r10 one width;
+  let r12 := pwRegs r d x width;
+  let c6 := at ib06 r m;
+  let c7 := at ib07 r7 m;
+  let c8 := at ib08 r8 m;
+  let c9 := at ib09 r8 spill;
+  let c10 := at ib0a r10 spill;
+  let c11 := at ib0b r11 spill;
+  let c12 := at ib0c r12 spill;
+  let end := at (pwNext ge) r12 spill;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e6 := edge ib06 r m bpT6 c7 (BpStart_s6 code start)
+    (load ib07 r m zero (swSub (r eight) ib08) d dHome);
+  let e7 := edge ib07 r7 m bpT7 c8 (BpStart_s7 code start)
+    (load ib08 r7 m zero (swAdd d ib48) width widthRead);
+  let e8 := edge ib08 r8 m bpT8 c9 (BpStart_s8 code start) (refl SpConfig c9);
+  let e9 := edge ib09 r8 spill bpT9 c10 (BpStart_s9 code start)
+    (load ib0a r8 spill zero xSlot x reloadX);
+  let e10 := edge ib0a r10 spill bpT10 c11 (BpStart_s10 code start)
+    (load ib0b r10 spill one widthSlot width reloadWidth);
+  let e11 := edge ib0b r11 spill bpT11 c12 (BpStart_s11 code start) (refl SpConfig c12);
+  let e12 := edge ib0c r12 spill bpT12 end (BpStart_s12 code start)
+    (congr Bit SpConfig (fun (b : Bit) => at (pwNext b) r12 spill) (leb width x) ge cmp);
+  blStep step post six c6 c7 e6
+    (blStep step post five c7 c8 e7
+    (blStep step post four c8 c9 e8
+    (blStep step post three c9 c10 e9
+    (blStep step post two c10 c11 e10
+    (blStep step post one c11 c12 e11 e12)))))
+
+theorem pwInside (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d x width : Nat)
+    (dHome : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (xHome : Eq Nat (srLoad m (swSub (r eight) ib10) eight) x)
+    (widthRead : Eq Nat (srLoad m (swAdd d ib48) eight) width) (widthWord : Lt width swBase)
+    (apart : BlApart (swSub (r eight) ib10) (swSub (r eight) ib20)) (guard : Lt x width) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib0d (pwRegs r d x width) (pwMem r m width) world))
+      seven (blAtSite chain ib06 r m world) :=
+  let below := Same (leb width x) no;
+  pwRun code sites ip raw env chain r m world d x width dHome xHome widthRead widthWord apart no
+    (bit_cases (leb width x) below (fun (ge : Le width x) => not_lt_le x width guard ge below) (fun (lt : below) => lt))
+
+theorem pwOutside (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d x width : Nat)
+    (dHome : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (xHome : Eq Nat (srLoad m (swSub (r eight) ib10) eight) x)
+    (widthRead : Eq Nat (srLoad m (swAdd d ib48) eight) width) (widthWord : Lt width swBase)
+    (apart : BlApart (swSub (r eight) ib10) (swSub (r eight) ib20)) (guard : Le width x) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib37 (pwRegs r d x width) (pwMem r m width) world))
+      seven (blAtSite chain ib06 r m world) :=
+  pwRun code sites ip raw env chain r m world d x width dHome xHome widthRead widthWord apart yes guard

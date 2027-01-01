@@ -5,7 +5,7 @@ Here the same build's .s files supply assembly operations and operands. The RX
 segment supplies only the independent byte list. Form assembles the former,
 checks the latter and instantiates Machine.form's RAM-decoding execution law.
 Required lowering jobs check rfRaster paths including the idle rfOverlay
-and rfPublish calls, and both brFill outcomes after brPixel returns.
+and rfPublish calls, the brPixel CALL, and both brFill continuations.
 The ELF reader, assembly quotation and placement in this adapter are trusted.
 There is no general proof of source lowering, the loader or a physical CPU.
 """

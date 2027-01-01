@@ -1,0 +1,160 @@
+import PointerSites
+import LoadedSteps
+import ByteRam
+import StackWords
+
+# On entry from the fallthrough of JB, SUB cannot borrow. Its wrapped
+# predecessor sequence is exact, and the following CMOVB keeps RAX.
+theorem phSub (y scroll : Nat) (lower : Le scroll y) (yFit : Lt y swBase) :
+    Eq Nat (swSub y scroll) (natSub y scroll) :=
+  sgExact y yFit scroll (natSub y scroll) (sub_add_le scroll y lower)
+
+def phV (r : SpMap) (d y scroll height : Nat) : SpMap :=
+  let row := natSub y scroll;
+  let args := upd (upd (upd r zero y) one scroll) two zero;
+  let diff := upd (sxFlags args) zero row;
+  let field := upd (upd diff zero d) zero height;
+  sxFlags (upd (upd field zero row) one height)
+def phU (r m : SpMap) (y scroll height : Nat) : SpMap :=
+  srStore (srStore m (swSub (r eight) ib18) eight (natSub y scroll)) (swSub (r eight) ib28) eight height
+
+theorem phRbp (r : SpMap) (d y scroll height : Nat) :
+    Eq Nat (phV r d y scroll height eight) (r eight) := refl Nat (r eight)
+
+theorem phSet (chain : NList) (pc : Nat) (r m world : SpMap) (dst x y : Nat) (value : Eq Nat x y) :
+    Eq SpConfig (blAtSite chain pc (upd r dst x) m world) (blAtSite chain pc (upd r dst y) m world) :=
+  congr Nat SpConfig (fun (v : Nat) => blAtSite chain pc (upd r dst v) m world) x y value
+
+# JAE jumps on clear CF, including the first excluded row, row = height.
+def phNext (ge : Bit) : Nat := pick Nat (notB (beq (pick Nat ge zero one) one)) ib37 ib21
+
+theorem phRun (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d y scroll height : Nat)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readScroll : Eq Nat (srLoad m (swSub (r eight) ib30) eight) scroll)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readHeight : Eq Nat (srLoad m (swAdd d ib50) eight) height)
+    (apartD : BlApart (swSub (r eight) ib08) (swSub (r eight) ib18))
+    (apartHeight : BlApart (swAdd d ib50) (swSub (r eight) ib18))
+    (apartRow : BlApart (swSub (r eight) ib18) (swSub (r eight) ib28))
+    (lower : Le scroll y) (yFit : Lt y swBase) (scrollFit : Lt scroll swBase) (heightFit : Lt height swBase)
+    (ge : Bit) (test : Same (leb height (natSub y scroll)) ge) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain (phNext ge) (phV r d y scroll height) (phU r m y scroll height) world))
+      ib0d (blAtSite chain ib14 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let block := BpCode_height code sites;
+  let home := swSub (r eight) ib08;
+  let rowSlot := swSub (r eight) ib18;
+  let slot := swSub (r eight) ib28;
+  let field := swAdd d ib50;
+  let row := natSub y scroll;
+  let exact := phSub y scroll lower yFit;
+  let rowFit := exact (fun (n : Nat) => Lt n swBase) (sgBound y scroll yFit);
+  let rows := srStore m rowSlot eight row;
+  let data := phU r m y scroll height;
+  let again := blMiss rows rowSlot slot height row apartRow (brRead m rowSlot row rowFit);
+  let r21 := upd r zero y;
+  let r22 := upd r21 one scroll;
+  let r23 := upd r22 two zero;
+  let r24 := upd (sxFlags r23) zero row;
+  let r27 := upd r24 zero d;
+  let r28 := upd r27 zero height;
+  let r30 := upd r28 zero row;
+  let r31 := upd r30 one height;
+  let r32 := phV r d y scroll height;
+  let c20 := at ib14 r m;
+  let c21 := at ib15 r21 m;
+  let c22 := at ib16 r22 m;
+  let c23 := at ib17 r23 m;
+  let c24 := at ib18 r24 m;
+  let c25 := at ib19 r24 m;
+  let c26 := at ib1a r24 rows;
+  let c27 := at ib1b r27 rows;
+  let c28 := at ib1c r28 rows;
+  let c29 := at ib1d r28 data;
+  let c30 := at ib1e r30 data;
+  let c31 := at ib1f r31 data;
+  let c32 := at ib20 r32 data;
+  let end := at (phNext ge) r32 data;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e20 := edge ib14 r m bpT20 c21 (BpHeight_s20 code block)
+    (phSet chain ib15 r m world zero (srLoad m rowSlot eight) y readY);
+  let e21 := edge ib15 r21 m bpT21 c22 (BpHeight_s21 code block)
+    (phSet chain ib16 r21 m world one (srLoad m (swSub (r eight) ib30) eight) scroll readScroll);
+  let e22 := edge ib16 r22 m bpT22 c23 (BpHeight_s22 code block) (refl SpConfig c23);
+  let e23 := edge ib17 r23 m bpT23 c24 (BpHeight_s23 code block)
+    (phSet chain ib18 (sxFlags r23) m world zero (swSub y scroll) row exact);
+  let e24 := edge ib18 r24 m bpT24 c25 (BpHeight_s24 code block)
+    (congr Bit SpConfig (fun (b : Bit) => at ib19
+      (pick SpMap (beq (pick Nat b zero one) one) (upd r24 zero zero) r24) m) (leb scroll y) yes lower);
+  let e25 := edge ib19 r24 m bpT25 c26 (BpHeight_s25 code block) (refl SpConfig c26);
+  let e26 := edge ib1a r24 rows bpT26 c27 (BpHeight_s26 code block)
+    (phSet chain ib1b r24 rows world zero (srLoad rows home eight) d (blMiss m home rowSlot row d apartD readD));
+  let e27 := edge ib1b r27 rows bpT27 c28 (BpHeight_s27 code block)
+    (phSet chain ib1c r27 rows world zero (srLoad rows field eight) height
+      (blMiss m field rowSlot row height apartHeight readHeight));
+  let e28 := edge ib1c r28 rows bpT28 c29 (BpHeight_s28 code block) (refl SpConfig c29);
+  let e29 := edge ib1d r28 data bpT29 c30 (BpHeight_s29 code block)
+    (phSet chain ib1e r28 data world zero (srLoad data rowSlot eight) row again);
+  let e30 := edge ib1e r30 data bpT30 c31 (BpHeight_s30 code block)
+    (phSet chain ib1f r30 data world one (srLoad data slot eight) height (brRead rows slot height heightFit));
+  let e31 := edge ib1f r31 data bpT31 c32 (BpHeight_s31 code block) (refl SpConfig c32);
+  let e32 := edge ib20 r32 data bpT32 end (BpHeight_s32 code block)
+    (congr Bit SpConfig (fun (b : Bit) => at (phNext b) r32 data) (leb height row) ge test);
+  blStep step post ib0c c20 c21 e20
+    (blStep step post ib0b c21 c22 e21
+    (blStep step post ib0a c22 c23 e22
+    (blStep step post ib09 c23 c24 e23
+    (blStep step post eight c24 c25 e24
+    (blStep step post seven c25 c26 e25
+    (blStep step post six c26 c27 e26
+    (blStep step post five c27 c28 e27
+    (blStep step post four c28 c29 e28
+    (blStep step post three c29 c30 e29
+    (blStep step post two c30 c31 e30
+    (blStep step post one c31 c32 e31 e32)))))))))))
+
+theorem phInside (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d y scroll height : Nat)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readScroll : Eq Nat (srLoad m (swSub (r eight) ib30) eight) scroll)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readHeight : Eq Nat (srLoad m (swAdd d ib50) eight) height)
+    (apartD : BlApart (swSub (r eight) ib08) (swSub (r eight) ib18))
+    (apartHeight : BlApart (swAdd d ib50) (swSub (r eight) ib18))
+    (apartRow : BlApart (swSub (r eight) ib18) (swSub (r eight) ib28))
+    (lower : Le scroll y) (yFit : Lt y swBase) (scrollFit : Lt scroll swBase) (heightFit : Lt height swBase)
+    (test : Lt (natSub y scroll) height) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib21 (phV r d y scroll height) (phU r m y scroll height) world))
+      ib0d (blAtSite chain ib14 r m world) :=
+  let row := natSub y scroll;
+  let ge := leb height row;
+  phRun code sites ip raw env chain r m world d y scroll height readY readScroll readD readHeight
+    apartD apartHeight apartRow lower yFit scrollFit heightFit no
+    (bit_cases ge (Same ge no)
+      (fun (bad : Le height row) => not_lt_le row height test bad (Same ge no))
+      (fun (ok : Same ge no) => ok))
+
+theorem phOutside (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d y scroll height : Nat)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readScroll : Eq Nat (srLoad m (swSub (r eight) ib30) eight) scroll)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readHeight : Eq Nat (srLoad m (swAdd d ib50) eight) height)
+    (apartD : BlApart (swSub (r eight) ib08) (swSub (r eight) ib18))
+    (apartHeight : BlApart (swAdd d ib50) (swSub (r eight) ib18))
+    (apartRow : BlApart (swSub (r eight) ib18) (swSub (r eight) ib28))
+    (lower : Le scroll y) (yFit : Lt y swBase) (scrollFit : Lt scroll swBase) (heightFit : Lt height swBase)
+    (test : Le height (natSub y scroll)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib37 (phV r d y scroll height) (phU r m y scroll height) world))
+      ib0d (blAtSite chain ib14 r m world) :=
+  phRun code sites ip raw env chain r m world d y scroll height readY readScroll readD readHeight
+    apartD apartHeight apartRow lower yFit scrollFit heightFit yes test

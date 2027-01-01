@@ -1,0 +1,143 @@
+import RenderModel
+import SurfaceModel
+import PixelMemory
+import PublishSpec
+import PixelRam
+import AccessRoom
+import SystemEncoding
+
+# All four fields are little-endian reads at word-valued addresses in
+# the same byte map. An early exit needs no premises about later reads.
+def puWidth (d : Nat) (m : SpMap) : Nat := srLoad m (swAdd d ib48) eight
+def puScroll (d : Nat) (m : SpMap) : Nat := srLoad m (swAdd d ib78) eight
+def puHeight (d : Nat) (m : SpMap) : Nat := srLoad m (swAdd d ib50) eight
+def puPixels (d : Nat) (m : SpMap) : Nat := srLoad m (swAdd d ib90) eight
+
+def puWord (pixels width x row : Nat) : Nat :=
+  swAdd pixels (swMul (swAdd x (swMul row width)) four)
+
+def PuResult (m : SpMap) (v : Nat) (out : SpMap) (r : Nat) : Prop :=
+  And (Eq Nat r v) (Eq SpMap out m)
+
+# Interpret the reflected entry, not its caller's continuation. Only
+# read64 is enabled. Every read observes the current state, and return
+# checks the entire final map, not just the loaded document fields.
+def PuExec (d x y : Nat) (m : SpMap) (v : Nat) : Prop :=
+  let ret := fun (r : Av) (s : PxMem) => PuResult m v (s Nat) (avN r);
+  let test := fun (cond : Av -> Av -> Prop) (a b : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond a b) (t s) (f s);
+  let reject := fun (a b : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => FFalse;
+  let read := fun (a b : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => k (pxSnapshot (s Nat) a b) s;
+  let forbid := fun (a b c : Av) (k : PxMem -> Prop) (s : PxMem) => FFalse;
+  ArchBody_brPixel Av (PxMem -> Prop) avLit ret (test (FEq Av)) (test pxLt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) reject reject reject reject reject read
+    forbid forbid forbid forbid (av d) (av x) (av y) (pxMem m)
+
+# Residual branch obligations after each successful guard. Conversion
+# against ArchBody_brPixel checks the offsets, operators and returns.
+def PuRow (d x y : Nat) (m : SpMap) (v : Nat) : Prop :=
+  let row := natSub y (puScroll d m);
+  let done := PuResult m v m;
+  FChoice (Lt row (puHeight d m)) (done (puWord (puPixels d m) (puWidth d m) x row)) (done zero)
+
+def PuTop (d x y : Nat) (m : SpMap) (v : Nat) : Prop :=
+  FChoice (Lt y (puScroll d m)) (PuResult m v m zero) (PuRow d x y m v)
+
+theorem puBody (d x y : Nat) (m : SpMap) (v : Nat)
+    (run : FChoice (Lt x (puWidth d m)) (PuTop d x y m v) (PuResult m v m zero)) :
+    PuExec d x y m v := run
+
+theorem puReturn (m : SpMap) (v : Nat) : PuResult m v m v :=
+  and_intro (eq_refl v) (eq_refl m)
+
+theorem puWide (d x y : Nat) (m : SpMap) (wide : Le (puWidth d m) x) : PuExec d x y m zero :=
+  let w := puWidth d m;
+  puBody d x y m zero (fNo (Lt x w) (PuTop d x y m zero) (PuResult m zero m zero)
+    (fun (lt : Lt x w) => not_lt_le x w lt wide) (puReturn m zero))
+
+theorem puAbove (d x y : Nat) (m : SpMap) (cx : Lt x (puWidth d m)) (above : Lt y (puScroll d m)) :
+    PuExec d x y m zero :=
+  let exit := PuResult m zero m zero;
+  puBody d x y m zero (fYes (Lt x (puWidth d m)) (PuTop d x y m zero) exit cx
+    (fYes (Lt y (puScroll d m)) exit (PuRow d x y m zero) above (puReturn m zero)))
+
+theorem puVisible (d x y : Nat) (m : SpMap) (v : Nat) (cx : Lt x (puWidth d m)) (top : Le (puScroll d m) y)
+    (next : PuRow d x y m v) : PuExec d x y m v :=
+  let s := puScroll d m;
+  let exit := PuResult m v m zero;
+  puBody d x y m v (fYes (Lt x (puWidth d m)) (PuTop d x y m v) exit cx
+    (fNo (Lt y s) exit (PuRow d x y m v) (fun (lt : Lt y s) => not_lt_le y s lt top) next))
+
+theorem puBelow (d x y : Nat) (m : SpMap) (cx : Lt x (puWidth d m)) (top : Le (puScroll d m) y)
+    (below : Le (puHeight d m) (natSub y (puScroll d m))) : PuExec d x y m zero :=
+  let row := natSub y (puScroll d m);
+  let h := puHeight d m;
+  let p := puWord (puPixels d m) (puWidth d m) x row;
+  puVisible d x y m zero cx top (fNo (Lt row h) (PuResult m zero m p) (PuResult m zero m zero)
+    (fun (lt : Lt row h) => not_lt_le row h lt below) (puReturn m zero))
+
+theorem puHit (d x y : Nat) (m : SpMap) (cx : Lt x (puWidth d m)) (top : Le (puScroll d m) y)
+    (cy : Lt (natSub y (puScroll d m)) (puHeight d m)) :
+    PuExec d x y m (puWord (puPixels d m) (puWidth d m) x (natSub y (puScroll d m))) :=
+  let row := natSub y (puScroll d m);
+  let p := puWord (puPixels d m) (puWidth d m) x row;
+  puVisible d x y m p cx top (fYes (Lt row (puHeight d m)) (PuResult m p m p) (PuResult m p m zero)
+    cy (puReturn m p))
+
+# The natural address uses the full surface pitch, with row already
+# relative to the scroll position. Bound the exclusive end of the cell
+# before discarding any of the four word reductions in puWord.
+def puNatural (pixels width x row : Nat) : Nat := add pixels (mul four (add x (mul width row)))
+
+theorem puMono (n a b : Nat) (le : Le a b) : Le (mul n a) (mul n b) :=
+  rw_le (mul a n) (mul b n) (mul n a) (mul n b) (mul_comm n a) (mul_comm n b) (mul_le_mul_r n a b le)
+
+theorem puCell (width height x row : Nat) (cx : Lt x width) (cy : Lt row height) :
+    Lt (add x (mul width row)) (mul width height) :=
+  let start := mul width row;
+  let next := mul width (succ row);
+  le_trans (succ (add x start)) next (mul width height)
+    (eq_subst (fun (i : Nat) => Lt i next) (add_comm start x) (add_le_add_l (succ x) width start cx))
+    (puMono width (succ row) height cy)
+
+theorem puBound (a b : Nat) (le : Le a b) (fit : Lt b swBase) : Lt a swBase :=
+  le_trans (succ a) (succ b) swBase le fit
+
+theorem puInside (pixels width height x row : Nat) (span : Lt (add pixels (mul four (mul width height))) swBase)
+    (cx : Lt x width) (cy : Lt row height) : Lt (add (puNatural pixels width x row) four) swBase :=
+  let i := add x (mul width row);
+  let cells := mul width height;
+  let inside := puMono four (succ i) cells (puCell width height x row cx cy);
+  puBound (add pixels (mul four (succ i))) (add pixels (mul four cells))
+    (add_le_add_l (mul four (succ i)) (mul four cells) pixels inside) span
+
+theorem puTimes (a b : Nat) (fit : Lt (mul b a) swBase) : Eq Nat (swMul a b) (mul b a) :=
+  trans Nat (swMul a b) (swWord (mul b a)) (mul b a)
+    (congr Nat Nat swWord (mul a b) (mul b a) (mul_comm b a)) (arWord (mul b a) fit)
+
+theorem puExact (pixels width height x row : Nat) (span : Lt (add pixels (mul four (mul width height))) swBase)
+    (cx : Lt x width) (cy : Lt row height) :
+    Eq Nat (puWord pixels width x row) (puNatural pixels width x row) :=
+  let start := mul width row;
+  let i := add x start;
+  let offset := mul four i;
+  let p := add pixels offset;
+  let fit := puBound p (add p four) (le_add_r p four) (puInside pixels width height x row span cx cy);
+  let bytes := puBound offset p (le_add_l pixels offset) fit;
+  let cell := puBound i offset (le_mul_succ three i) bytes;
+  let rows := puTimes row width (puBound start i (le_add_l x start) cell);
+  let raw := swAdd x (swMul row width);
+  let index := trans Nat raw (swAdd x start) i
+    (congr Nat Nat (swAdd x) (swMul row width) start rows) (arPlus x start cell);
+  let scaled := trans Nat (swMul raw four) (swMul i four) offset
+    (congr Nat Nat (fun (n : Nat) => swMul n four) raw i index) (puTimes i four bytes);
+  trans Nat (puWord pixels width x row) (swAdd pixels offset) p
+    (congr Nat Nat (swAdd pixels) (swMul raw four) offset scaled) (arPlus pixels offset fit)
+
+theorem puHitNat (d x y : Nat) (m : SpMap)
+    (span : Lt (add (puPixels d m) (mul four (mul (puWidth d m) (puHeight d m)))) swBase)
+    (cx : Lt x (puWidth d m)) (top : Le (puScroll d m) y) (cy : Lt (natSub y (puScroll d m)) (puHeight d m)) :
+    PuExec d x y m (puNatural (puPixels d m) (puWidth d m) x (natSub y (puScroll d m))) :=
+  puExact (puPixels d m) (puWidth d m) (puHeight d m) x (natSub y (puScroll d m)) span cx cy
+    (PuExec d x y m) (puHit d x y m cx top cy)

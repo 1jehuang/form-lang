@@ -1,0 +1,122 @@
+import PointerSites
+import LoadedSteps
+import ByteRam
+
+# LEAVE reads the saved RBP and points RSP at the physical return link.
+# Only a matching RET pops that link. Neither operation writes RAM.
+def prLeave (r m : SpMap) : SpMap :=
+  upd (upd r seven (swAdd (r eight) eight)) eight (srLoad m (r eight) eight)
+def prRegs (r m : SpMap) : SpMap := upd (prLeave r m) seven (swAdd (swAdd (r eight) eight) eight)
+
+theorem prRax (r m : SpMap) : Eq Nat (prRegs r m zero) (r zero) := refl Nat (r zero)
+theorem prRbp (r m : SpMap) : Eq Nat (prRegs r m eight) (srLoad m (r eight) eight) :=
+  refl Nat (srLoad m (r eight) eight)
+theorem prRsp (r m : SpMap) : Eq Nat (prRegs r m seven) (swAdd (swAdd (r eight) eight) eight) :=
+  refl Nat (swAdd (swAdd (r eight) eight) eight)
+
+def prEnd (pc next : Nat) (tail : NList) (r m world : SpMap) (ok : Bit) : SpConfig :=
+  pick SpConfig ok (blAtSite tail next (prRegs r m) m world)
+    (spconfig pc (cons next tail) (spstate (prLeave r m) m world) yes yes)
+
+# Both brPixel RETs use the same frame size 0x40. Expose just sxOn's
+# saved-IP test inside the physical step, keeping the fault PC intact.
+theorem prCheck (pc next : Nat) (tail : NList) (r m world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad m (swAdd (r eight) eight) eight)) ok) :
+    Eq SpConfig (blHead (cons next tail) pc (prLeave r m) m world ip raw env bpT54)
+      (prEnd pc next tail r m world ok) :=
+  let saved := srLoad m (swAdd (r eight) eight) eight;
+  let good := spresult (spstate (prRegs r m) m world) ib40 saved no no no;
+  let bad := spresult (spstate (prLeave r m) m world) ib40 zero no yes no;
+  let start := blAtSite (cons next tail) pc (prLeave r m) m world;
+  let fetch := sxFetch (fun (i : Nat) => bpT54);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  let end := prEnd pc next tail r m world;
+  trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
+    (congr Bit SpConfig run (beq (ip next) saved) ok test)
+    (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+# The two copies of LEAVE, RET have identical decoded sites, but each
+# helper instantiation still requires the lookups at its own ordinals.
+theorem prPair (code : SxCode) (pc : Nat) (leave : Eq SxSite (code pc) bpT53)
+    (ret : Eq SxSite (code (succ pc)) bpT54) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r m world : SpMap)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad m (swAdd (r eight) eight) eight)) ok) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (prEnd (succ pc) next tail r m world ok))
+      two (blAtSite (cons next tail) pc r m world) :=
+  let chain := cons next tail;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let end := prEnd (succ pc) next tail r m world ok;
+  let mid := blAtSite chain (succ pc) (prLeave r m) m world;
+  blStep step (fun (c : SpConfig) => Eq SpConfig c end) one (blAtSite chain pc r m world) mid
+    (blPeek chain code pc r m world ip raw env bpT53 mid leave (refl SpConfig mid))
+    (blPeek chain code (succ pc) (prLeave r m) m world ip raw env bpT54 end ret
+      (prCheck (succ pc) next tail r m world ip raw env ok test))
+
+theorem prHit (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r m world : SpMap)
+    (ok : Eq Nat (srLoad m (swAdd (r eight) eight) eight) (ip next)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite tail next (prRegs r m) m world))
+      two (blAtSite (cons next tail) ib35 r m world) :=
+  let finish := BpCode_finish code sites;
+  let saved := srLoad m (swAdd (r eight) eight) eight;
+  prPair code ib35 (BpFinish_s53 code finish) (BpFinish_s54 code finish) ip raw env next tail r m world yes
+    (beq_complete (ip next) saved (symm Nat saved (ip next) ok))
+
+# The outside branch first clears RAX. Its LEAVE reads from the very
+# same frame base, and its RET compares the same link as the hit path.
+theorem prNullRax (r m : SpMap) : Eq Nat (prRegs (upd r zero zero) m zero) zero :=
+  prRax (upd r zero zero) m
+theorem prNullRbp (r m : SpMap) : Eq Nat (prRegs (upd r zero zero) m eight) (srLoad m (r eight) eight) :=
+  prRbp (upd r zero zero) m
+theorem prNullRsp (r m : SpMap) : Eq Nat (prRegs (upd r zero zero) m seven) (swAdd (swAdd (r eight) eight) eight) :=
+  prRsp (upd r zero zero) m
+
+theorem prOutside (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r m world : SpMap)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad m (swAdd (r eight) eight) eight)) ok) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (prEnd ib39 next tail (upd r zero zero) m world ok))
+      three (blAtSite (cons next tail) ib37 r m world) :=
+  let finish := BpCode_finish code sites;
+  let chain := cons next tail;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let a := upd r zero zero;
+  let end := prEnd ib39 next tail a m world ok;
+  let mid := blAtSite chain ib38 a m world;
+  blStep step (fun (c : SpConfig) => Eq SpConfig c end) two (blAtSite chain ib37 r m world) mid
+    (blPeek chain code ib37 r m world ip raw env bpT55 mid (BpFinish_s55 code finish) (refl SpConfig mid))
+    (prPair code ib38 (BpFinish_s56 code finish) (BpFinish_s57 code finish) ip raw env next tail a m world ok test)
+
+theorem prMiss (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r m world : SpMap)
+    (ok : Eq Nat (srLoad m (swAdd (r eight) eight) eight) (ip next)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite tail next (prRegs (upd r zero zero) m) m world))
+      three (blAtSite (cons next tail) ib37 r m world) :=
+  let saved := srLoad m (swAdd (r eight) eight) eight;
+  prOutside code sites ip raw env next tail r m world yes
+    (beq_complete (ip next) saved (symm Nat saved (ip next) ok))
+
+# A bad saved IP leaves the caller on the logical stack and RSP on the
+# bad word, stopped and faulted at the actual RET, not at the caller.
+theorem prHitFault (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r m world : SpMap)
+    (wrong : Eq Bit (beq (ip next) (srLoad m (swAdd (r eight) eight) eight)) no) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (spconfig ib36 (cons next tail) (spstate (prLeave r m) m world) yes yes))
+      two (blAtSite (cons next tail) ib35 r m world) :=
+  let finish := BpCode_finish code sites;
+  prPair code ib35 (BpFinish_s53 code finish) (BpFinish_s54 code finish) ip raw env next tail r m world no wrong
+
+theorem prMissFault (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (next : Nat) (tail : NList) (r m world : SpMap)
+    (wrong : Eq Bit (beq (ip next) (srLoad m (swAdd (r eight) eight) eight)) no) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (spconfig ib39 (cons next tail) (spstate (prLeave (upd r zero zero) m) m world) yes yes))
+      three (blAtSite (cons next tail) ib37 r m world) :=
+  prOutside code sites ip raw env next tail r m world no wrong

@@ -1,0 +1,50 @@
+import PointerSites
+import LoadedSteps
+import ByteRam
+
+# PUSH saves the caller's RBP at the new stack pointer. The three homes
+# use that same frame base even after SUB allocates the rest of the frame.
+def peBase (r : SpMap) : Nat := swSub (r seven) eight
+def pePushed (r m : SpMap) : SpMap := srStore m (peBase r) eight (r eight)
+def peDHome (r m : SpMap) : SpMap := srStore (pePushed r m) (swSub (peBase r) ib08) eight (r four)
+def peXHome (r m : SpMap) : SpMap := srStore (peDHome r m) (swSub (peBase r) ib10) eight (r three)
+def peMem (r m : SpMap) : SpMap := srStore (peXHome r m) (swSub (peBase r) ib18) eight (r two)
+
+def peRegs (r : SpMap) : SpMap :=
+  let fp := peBase r;
+  upd (upd (upd r seven fp) eight fp) seven (swSub fp ib40)
+
+theorem peRbp (r : SpMap) : Eq Nat (peRegs r eight) (swSub (r seven) eight) := refl Nat (peBase r)
+
+# This is an exact store trace, so it needs no separation or word bounds.
+theorem peRun (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib06 (peRegs r) (peMem r m) world))
+      six (blAtSite chain ib00 r m world) :=
+  let start := BpCode_start code sites;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let push := upd r seven (peBase r);
+  let base := upd push eight (peBase r);
+  let stack := peRegs r;
+  let u := pePushed r m;
+  let c1 := blAtSite chain ib01 push u world;
+  let c2 := blAtSite chain ib02 base u world;
+  let c3 := blAtSite chain ib03 stack u world;
+  let c4 := blAtSite chain ib04 stack (peDHome r m) world;
+  let c5 := blAtSite chain ib05 stack (peXHome r m) world;
+  let c6 := blAtSite chain ib06 stack (peMem r m) world;
+  let post := fun (c : SpConfig) => Eq SpConfig c c6;
+  let s5 := blStep step post zero c5 c6
+    (blPeek chain code ib05 stack (peXHome r m) world ip raw env bpT5 c6 (BpStart_s5 code start) (refl SpConfig c6))
+    (refl SpConfig c6);
+  let s4 := blStep step post one c4 c5
+    (blPeek chain code ib04 stack (peDHome r m) world ip raw env bpT4 c5 (BpStart_s4 code start) (refl SpConfig c5)) s5;
+  let s3 := blStep step post two c3 c4
+    (blPeek chain code ib03 stack u world ip raw env bpT3 c4 (BpStart_s3 code start) (refl SpConfig c4)) s4;
+  let s2 := blStep step post three c2 c3
+    (blPeek chain code ib02 base u world ip raw env bpT2 c3 (BpStart_s2 code start) (refl SpConfig c3)) s3;
+  let s1 := blStep step post four c1 c2
+    (blPeek chain code ib01 push u world ip raw env bpT1 c2 (BpStart_s1 code start) (refl SpConfig c2)) s2;
+  blStep step post five (blAtSite chain ib00 r m world) c1
+    (blPeek chain code ib00 r m world ip raw env bpT0 c1 (BpStart_s0 code start) (refl SpConfig c1)) s1

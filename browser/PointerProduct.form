@@ -1,0 +1,100 @@
+import PointerResume
+import PointerAddress
+
+# Compose a concrete register/RAM cut with the remaining history.
+theorem pkThen (s : SpStep) (post : SpConfig -> Prop) (n k : Nat) (c d : SpConfig)
+    (first : BlAfter s (fun (z : SpConfig) => Eq SpConfig z d) n c) (last : BlAfter s post k d) :
+    BlAfter s post (add k n) c :=
+  rtJoin s n k c (fun (z : SpConfig) => Eq SpConfig z d) post first
+    (fun (z : SpConfig) (eq : Eq SpConfig z d) => symm SpConfig z d eq (BlAfter s post k) last)
+
+theorem pkRead (r v u : SpMap) (fp : Eq Nat (v eight) (pdFp r)) (i x : Nat) (word : PdWord r u i x) :
+    Eq Nat (srLoad u (swSub (v eight) i) eight) x :=
+  symm Nat (v eight) (pdFp r) fp (fun (p : Nat) => Eq Nat (srLoad u (swSub p i) eight) x) word
+
+theorem pkGap (r v : SpMap) (fp : Eq Nat (v eight) (pdFp r)) (layout : PdLayout r) (i j : Nat)
+    (gap : Le (add i eight) j) (hi : Le j ib38) : BlApart (swSub (v eight) i) (swSub (v eight) j) :=
+  symm Nat (v eight) (pdFp r) fp (fun (p : Nat) => BlApart (swSub p i) (swSub p j))
+    (PdLayout_apart r layout i j gap hi)
+
+theorem pkStore (r m v : SpMap) (link : Nat) (fp : Eq Nat (v eight) (pdFp r)) (layout : PdLayout r)
+    (u : SpMap) (i x : Nat) (lo : Le eight i) (hi : Le i ib38) (live : PdLive r m link u) :
+    PdLive r m link (srStore u (swSub (v eight) i) eight x) :=
+  symm Nat (v eight) (pdFp r) fp (fun (p : Nat) => PdLive r m link (srStore u (swSub p i) eight x))
+    (pdKeep r m link u layout live i x lo hi)
+
+theorem pkOther (r v : SpMap) (fp : Eq Nat (v eight) (pdFp r)) (layout : PdLayout r)
+    (u : SpMap) (i j x y : Nat) (gap : Le (add i eight) j) (hi : Le j ib38) (prior : PdWord r u i x) :
+    PdWord r (srStore u (swSub (v eight) j) eight y) i x :=
+  symm Nat (v eight) (pdFp r) fp (fun (p : Nat) => PdWord r (srStore u (swSub p j) eight y) i x)
+    (pdOther r u layout i j x y gap hi prior)
+
+theorem pkReload (r v u : SpMap) (fp : Eq Nat (v eight) (pdFp r)) (i x : Nat) (fit : Lt x swBase) :
+    PdWord r (srStore u (swSub (v eight) i) eight x) i x :=
+  symm Nat (v eight) (pdFp r) fp (fun (p : Nat) => PdWord r (srStore u (swSub p i) eight x) i x)
+    (brRead u (pdSlot r i) x fit)
+
+def pkRow (r m : SpMap) : Nat := natSub (r two) (puScroll (r four) m)
+def pkPtr (r m : SpMap) : Nat := puWord (puPixels (r four) m) (puWidth (r four) m) (r three) (pkRow r m)
+
+theorem pkAddress (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (tail : NList) (r m world v u : SpMap) (start : PdStart r m) (layout : PdLayout r)
+    (live : PdLive r m (ip ib7e) u) (fp : Eq Nat (v eight) (pdFp r)) (doc : PdWord r u ib08 (r four))
+    (offset : Eq Nat (srLoad u (swSub (v eight) ib10) eight) (piScaled (pkRow r m) (puWidth (r four) m) (r three))) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (PqPost tail r m world (ip ib7e) (pkPtr r m)) ib0a
+      (blAtSite (cons ib7e tail) ib2d v u world) :=
+  let link := ip ib7e;
+  let d := r four;
+  let pixels := puPixels d m;
+  let scaled := piScaled (pkRow r m) (puWidth d m) (r three);
+  let chain := cons ib7e tail;
+  let a := pjRegs v d scaled pixels;
+  let t := pjMem v u scaled pixels;
+  let field := swAdd d ib90;
+  let base := pdLoad r m link u live field (PdStart_pixels r m start);
+  let hit := pjRun code sites ip raw env chain v u world d scaled pixels
+    (pkRead r v u fp ib08 d doc) offset base (pkGap r v fp layout ib10 ib38 decide decide)
+    (blWords m (PdStart_bytes r m start) field);
+  let keep := pkStore r m v link fp layout;
+  let tmp := srStore u (swSub (v eight) ib38) eight pixels;
+  let last := keep tmp ib38 (swAdd pixels scaled) decide decide (keep u ib38 pixels decide decide live);
+  let back := pqHit code sites ip raw env tail r m world a t (pkPtr r m) layout last
+    (trans Nat (a eight) (v eight) (pdFp r) (pjRbp v d scaled pixels) fp) (pjRax v d scaled pixels);
+  pkThen (sxMachine code ip blPermit raw blQuiet env) (PqPost tail r m world link (pkPtr r m)) eight two
+    (blAtSite chain ib2d v u world) (blAtSite chain ib35 a t world) hit back
+
+# Sites 33..52 use the stored row, width and x, not a calculated address
+# passed as a premise. Three scratch writes precede the live pixel read.
+theorem pkProduct (code : SxCode) (sites : BpCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (tail : NList) (r m world v u : SpMap) (start : PdStart r m) (layout : PdLayout r)
+    (live : PdLive r m (ip ib7e) u) (fp : Eq Nat (v eight) (pdFp r)) (doc : PdWord r u ib08 (r four))
+    (col : PdWord r u ib10 (r three)) (line : PdWord r u ib18 (pkRow r m)) (wide : PdWord r u ib20 (puWidth (r four) m)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (PqPost tail r m world (ip ib7e) (pkPtr r m)) ib16
+      (blAtSite (cons ib7e tail) ib21 v u world) :=
+  let d := r four;
+  let x := r three;
+  let row := pkRow r m;
+  let width := puWidth d m;
+  let chain := cons ib7e tail;
+  let a := piRegs v row width x;
+  let t := piMem v u row width x;
+  let read := pkRead r v u fp;
+  let hit := piRun code sites ip raw env chain v u world row width x
+    (read ib18 row line) (read ib20 width wide) (read ib10 x col) (pkGap r v fp layout ib10 ib18 decide decide);
+  let keep := pkStore r m v (ip ib7e) fp layout;
+  let other := pkOther r v fp layout;
+  let product := swMul row width;
+  let index := swAdd x product;
+  let scaled := piScaled row width x;
+  let h := srStore u (swSub (v eight) ib18) eight product;
+  let k := srStore h (swSub (v eight) ib10) eight index;
+  let first := keep u ib18 product decide decide live;
+  let second := keep h ib10 index decide decide first;
+  let last := keep k ib10 scaled decide decide second;
+  let oneMore := other u ib08 ib18 d product decide decide doc;
+  let twoMore := other h ib08 ib10 d index decide decide oneMore;
+  let threeMore := other k ib08 ib10 d scaled decide decide twoMore;
+  let saved := trans Nat (a eight) (v eight) (pdFp r) (piRbp v row width x) fp;
+  let back := pkAddress code sites ip raw env tail r m world a t start layout last saved threeMore (piRead v u row width x);
+  pkThen (sxMachine code ip blPermit raw blQuiet env) (PqPost tail r m world (ip ib7e) (pkPtr r m)) ib0c ib0a
+    (blAtSite chain ib21 v u world) (blAtSite chain ib2d a t world) hit back

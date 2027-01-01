@@ -1,10 +1,11 @@
-"""Replay loaded rfRaster paths, idle overlay, publication and brFill post-call paths.
+"""Replay loaded rfRaster paths, idle overlay, publication, brPixel and brFill.
 
 Whole-component architecture and machine checks remain required. Each
 semantic job reflects verbatim procedures with their approved flows. The
 source slice, ELF placement and quotation are trusted adapters. Runs use
 immutable instruction fetch, permitted accesses and no interrupts. They
-are not loader or CPU theorems and do not execute the earlier brPixel call.
+are not loader or CPU theorems. The pointer and rectangle jobs meet at
+the return site of brPixel but do not yet prove one combined execution.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -29,8 +30,12 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
+          'PointerSites', 'PointerArguments', 'PointerCall', 'PointerEntry', 'PointerWidth', 'PointerPlacement',
+          'PointerScroll', 'PointerHeight', 'PointerIndex', 'PointerAddress', 'PointerReturn', 'PointerSource',
+          'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
+          'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '3cd88f3d87f6b866e540b8d51973ba204cdf009832a85021a5d597a5b0044653'
+PIN = 'e845144863ab7f669b150847ac5ecd82f2940c70436ef66512776b34b426dbcc'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -207,10 +212,14 @@ def _fill_image(work, procs):
     return machine.quote(work, 'Fill', candidates, prefix='fl_')
 
 
+def _raster_rows(source, profile):
+    return _slice(source, profile, 'Raster', [('brPixel', ()),
+                                              ('brFill', ('clipY', 'paint', 'line', 'fill', 'done'))])
+
+
 def _rectangle(work, source, profile, procs):
     _, image = _fill_image(work, procs)
-    rows = _slice(source, profile, 'Raster', [('brPixel', ()),
-                                               ('brFill', ('clipY', 'paint', 'line', 'fill', 'done'))])
+    rows = _raster_rows(source, profile)
     claims = (*image, 'fl_bytes_brFill_0', 'flReads', 'flBack', 'flDest', 'flLoadedCode',
               'fsStep', 'fsLt', 'fsLe', 'frSource', 'fmRun', 'fcPixel', 'fcOutside', 'fillLoadedRow',
               'fiLoadedCode', 'fiStep', 'fiReady', 'fnDest', 'fnLoadedCode', 'fnLt', 'fnLe',
@@ -221,6 +230,31 @@ def _rectangle(work, source, profile, procs):
               'fwDone', 'fwPaint', 'fwZero', 'fvSpace', 'fvSafe', 'fvRestore', 'fvEffect', 'fvFrame',
               'fvPixels', 'fvRun', 'fillLoadedPaint', 'fqRun', 'fillLoadedNull')
     _replay(work, 'Rectangle', 'FillNull', rows, claims)
+
+
+def _pointer_image(work, procs):
+    starts = [i for i, p in enumerate(procs) if p.name == 'brPixel']
+    require(len(starts) == 1, 'missing or repeated brPixel')
+    pair = procs[starts[0]:starts[0] + 2]
+    require([(p.name, len(p.code)) for p in pair] == [('brPixel', 58), ('brFill', 113)],
+            'changed brPixel + brFill placement')
+    calls = [i for i, s in enumerate(pair[1].code) if s.op == 'C' and s.target == 'fk_3_brPixel']
+    require(calls == [67], 'changed brPixel call ordinal')
+    return machine.quote(work, 'PixelFill', pair, prefix='pf_')
+
+
+def _pointer(work, source, profile, procs):
+    _, image = _pointer_image(work, procs)
+    claims = (*image, 'pf_bytes_brPixel_0', 'pf_bytes_brFill_0', 'bpReads', 'bpLoad', 'bgTarget', 'bgLayout',
+              'bgLoaded', 'paLoaded', 'paRun', 'paDoc', 'paX', 'paY', 'pcCut', 'pcTarget', 'pcLoadedCall',
+              'pcLoadedReturnIp', 'pcLoadedEnter', 'peRun', 'pwInside', 'pwOutside', 'psInside', 'psOutside',
+              'phSub', 'phInside', 'phOutside', 'piRun', 'piRead', 'pjRun', 'prHit', 'prMiss', 'prHitFault',
+              'prMissFault', 'puBody', 'puWide', 'puAbove', 'puBelow', 'puHit', 'puExact', 'puInside', 'puHitNat',
+              'pdLayout', 'pdLive', 'pdDoc', 'pdX', 'pdY', 'pdKeep', 'pdLoad', 'pqSaved', 'pqFinish', 'pqHit',
+              'pqMiss', 'pkAddress', 'pkProduct', 'plHeight', 'plScroll', 'plWidth', 'plCalled', 'pvWide',
+              'pvAbove', 'pvBelow', 'pvHit', 'pvTotal', 'pnStart', 'pnRam', 'pnRun', 'pnLoaded', 'pixelLoaded',
+              'pixelLoadedAddress')
+    _replay(work, 'Pointer', 'PointerResult', _raster_rows(source, profile), claims)
 
 
 def _overlay_image(work, procs):
@@ -269,3 +303,4 @@ def check(work, source, pin, procs):
     _rectangle(work, source, profile, procs)
     _overlay(work, source, profile, procs)
     _idle_tail(work, source, profile)
+    _pointer(work, source, profile, procs)
