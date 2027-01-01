@@ -478,10 +478,56 @@ identifies the return register, restored RBP and RSP, world and continuation.
 bounded packed allocation and viewport, clipping inequalities, byte-valued
 RAM and physical stack separation. The color must fit RGB. These hypotheses
 are **not** a proof of the preceding machine clipping or of `brPaint`.
-The standalone pointer and rectangle runs meet at site 68 but these two
-proofs alone do not compose their RAM. The tests reapprove incorrect source and flow
-pairs, change matching assembly operands and RX bytes, shorten a protected
-span and substitute entry RAM for the final pixel observation.
+The tests reapprove incorrect source and flow pairs, change matching
+assembly operands and RX bytes, shorten a protected span and substitute
+entry RAM for the final pixel observation.
+
+### One loaded history through both returns
+
+The build also requires `fillCalledPaint` and `fillCalledNull`. These do
+not concatenate two observations. `pmJoin` splits one `spRun` at the actual
+returned configuration. The byte decoder, instruction map and physical
+IP map are fixed by the site-64 RAM throughout. `pmSame` identifies the
+standalone image with the assembled suffix, including operand fields.
+`pmLoaded` resolves all three suffix jumps using the 171-site lookup.
+Only the instruction ordinals shift by 58, not the stack or an outer
+continuation. `FillStandalone.form` checks all zero-origin corollaries.
+
+* The nonempty path takes **75 + H × (18 + 11 × W)** instructions. The
+  initial document fields, clipped homes and geometry imply all three
+  successful guards. `pmStart` derives the pointer and every live home at
+  site 68. Both `PuExec` and `FwSource` use the same pre-CALL RAM, arguments
+  and computed address. `pmDeliver` proves BGR0 at every painted coordinate
+  in the returned `gdRam` and pointwise agreement with the original-RAM
+  fold outside the private stack writes. Every byte there outside the
+  row spans is unchanged, including padding.
+* The rejected paths take **28, 35 or 48** instructions. `PmOutside`
+  uses only comparisons of the initial inputs. The source returns zero
+  with unchanged RAM, and the machine preserves every byte outside the
+  private call frame and the row-pointer home. No RGB or allocation bound
+  is needed to reject an out-of-viewport coordinate.
+
+`PmStack` relates RSP to the 112-byte caller frame. `pmHome`, `pmRbp` and
+`pmIp` separate the caller homes, saved RBP and outer link from the callee.
+`pmOuter` transports the link from the original RAM. Neither path assumes
+that the callee returned correctly. Starts still require byte-valued RAM,
+stack bounds, separated document fields, the initial bottom relation and
+a correct saved IP for a nonempty continuation. The paint path also needs
+the unscaled count and stride, packed geometry, RGB and separation of the
+allocation from the live caller words. These runs start **after clipping**
+and do not execute `brPaint`.
+
+To fit the same serialized frame, [proof_slice.py](proof_slice.py) stages
+only the needed whole declarations from an already pinned machine library
+in a fresh directory. The input and resulting machine libraries have
+independent review hashes. All imports, complete live constructor families,
+`Machine.form`, both quotations, and every non-library proof stay intact.
+The projection supplies no proof receipts. Form rechecks both `BmVerified`
+jobs, including `BmRuns`, and the joined theorem with the current source
+and flow seal. The full machine, standalone rectangle and pointer gates
+remain mandatory. Tests check verbatim retained spans and reject mismatched
+quotations, a wrong relocated target, stack overlap, wrong step counts and
+observation of the input RAM instead of the returned bytes.
 
 ## Concrete documents, every pixel
 

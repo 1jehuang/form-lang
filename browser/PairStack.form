@@ -1,0 +1,59 @@
+import PointerState
+import StackWords
+
+# Registers just before brFill calls brPixel. These are geometry bounds,
+# not assumptions about the bytes read from the caller's frame.
+structure PmStack (r : SpMap) : Prop where
+  room : Le ib50 (r seven);
+  fit : Lt (r seven) swBase;
+  rsp : Eq Nat (r seven) (swSub (r eight) ib70);
+  floor : Le ib70 (r eight);
+  top : Lt (add (r eight) eight) swBase
+
+# Every callee word ends at or below the pre-CALL RSP. Track that upper
+# bound through CALL, PUSH and each slot, then separate individual bytes.
+theorem pmAbove (r : SpMap) (stack : PmStack r) (a : Nat) (high : Le (r seven) a) : PdField r a :=
+  let sp := r seven;
+  let base := pcBase r;
+  let fp := pdFp r;
+  let room := PmStack_room r stack;
+  let fit := PmStack_fit r stack;
+  let baseRoom := sgLower sp eight ib48 room fit;
+  let baseFit := sgBound sp eight fit;
+  let fpRoom := sgLower base eight ib40 baseRoom baseFit;
+  let fpFit := sgBound base eight baseFit;
+  let below := fun (u n : Nat) (lo : Le eight n) (hi : Le n u) (ok : Lt u swBase) (bound : Le u a) =>
+    let p := swSub u n;
+    le_trans (add p eight) u a (sgRestore u n hi ok (Le (add p eight)) (add_le_add_l eight n p lo)) bound;
+  let weaken := fun (p : Nat) (h : Le (add p eight) a) => le_trans p (add p eight) a (le_add_r p eight) h;
+  let call := below sp eight decide (le_trans eight ib50 sp decide room) fit high;
+  let push := below base eight decide (le_trans eight ib48 base decide baseRoom) baseFit (weaken base call);
+  let slot := fun (i : Nat) (lo : Le eight i) (hi : Le i ib38) =>
+    sgGap a (pdSlot r i) (below fp i lo (le_trans i ib40 fp (le_trans i ib38 ib40 hi decide) fpRoom) fpFit (weaken fp push));
+  fun (j : Nat) (hj : Lt j eight) (Q : Prop)
+      (k : SrOutside (add a j) base eight -> SrOutside (add a j) fp eight ->
+        (forall (i : Nat), Le eight i -> Le i ib38 -> SrOutside (add a j) (pdSlot r i) eight) -> Q) =>
+    k (sgGap a base call j hj) (sgGap a fp push j hj)
+      (fun (i : Nat) (lo : Le eight i) (hi : Le i ib38) => slot i lo hi j hj)
+
+theorem pmFrameFit (r : SpMap) (stack : PmStack r) : Lt (r eight) swBase :=
+  le_trans (succ (r eight)) (succ (add (r eight) eight)) swBase (le_add_r (r eight) eight) (PmStack_top r stack)
+
+theorem pmRestore (r : SpMap) (stack : PmStack r) : Eq Nat (add (r seven) ib70) (r eight) :=
+  symm Nat (r seven) (swSub (r eight) ib70) (PmStack_rsp r stack)
+    (fun (p : Nat) => Eq Nat (add p ib70) (r eight))
+    (sgRestore (r eight) ib70 (PmStack_floor r stack) (pmFrameFit r stack))
+
+theorem pmHome (r : SpMap) (stack : PmStack r) (off : Nat) (small : Le off ib60) : PdField r (swSub (r eight) off) :=
+  let enough := pmRestore r stack (Le (add (r seven) off))
+    (add_le_add_l off ib70 (r seven) (le_trans off ib60 ib70 small decide));
+  pmAbove r stack (swSub (r eight) off) (sgLower (r eight) off (r seven) enough (pmFrameFit r stack))
+
+theorem pmRbp (r : SpMap) (stack : PmStack r) : PdField r (r eight) :=
+  pmAbove r stack (r eight) (pmRestore r stack (Le (r seven)) (le_add_r (r seven) ib70))
+
+theorem pmIp (r : SpMap) (stack : PmStack r) : PdField r (swAdd (r eight) eight) :=
+  let p := add (r eight) eight;
+  let up := pmRestore r stack (Le (r seven)) (le_add_r (r seven) ib70);
+  symm Nat (swAdd (r eight) eight) p (arWord p (PmStack_top r stack)) (PdField r)
+    (pmAbove r stack p (le_trans (r seven) (r eight) p up (le_add_r (r eight) eight)))

@@ -4,15 +4,16 @@ Whole-component architecture and machine checks remain required. Each
 semantic job reflects verbatim procedures with their approved flows. The
 source slice, ELF placement and quotation are trusted adapters. Runs use
 immutable instruction fetch, permitted accesses and no interrupts. They
-are not loader or CPU theorems. The pointer and rectangle jobs meet at
-the return site of brPixel but do not yet prove one combined execution.
+are not loader or CPU theorems. The joined fill run starts at the first
+argument reload, after clipping, and continues through both returns.
 """
 from hashlib import sha256
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 
-from . import machine_proof as machine, proof_sources
+from . import machine_proof as machine, proof_slice, proof_sources
 
 require = machine.require
 # Additional proof closure. Machine.form and its imports are already pinned
@@ -27,6 +28,8 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'FillLoaded', 'FillLine', 'FillNext', 'FillGrid', 'FillReflect', 'FillObserve',
           'FillHomes', 'FillSequence', 'FillRectangle', 'FillExit', 'FillResult', 'FillReturn',
           'FillGeometry', 'FillScaleSites', 'FillScale', 'FillContinue', 'FillSurface', 'FillResume', 'FillNull',
+          'FillStandalone', 'PairStack', 'PairSuffix', 'PairCode', 'PairJoin', 'PairMemory', 'PairReady',
+          'PairResult', 'PairNull', 'PairPaint',
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
@@ -35,7 +38,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = 'e845144863ab7f669b150847ac5ecd82f2940c70436ef66512776b34b426dbcc'
+PIN = '1b79697590cd04b937253d8067beabf91d06aa4e2072da7b0d46ca8709fca52f'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -228,8 +231,9 @@ def _rectangle(work, source, profile, procs):
               'fzRead', 'fzLink', 'fzFinish', 'fzRun', 'fillLoadedRectangle',
               'fhAt', 'fhFit', 'fhByte', 'fhOutside', 'fkDest', 'fkLoadedCode', 'fuStep', 'fuState',
               'fwDone', 'fwPaint', 'fwZero', 'fvSpace', 'fvSafe', 'fvRestore', 'fvEffect', 'fvFrame',
-              'fvPixels', 'fvRun', 'fillLoadedPaint', 'fqRun', 'fillLoadedNull')
-    _replay(work, 'Rectangle', 'FillNull', rows, claims)
+              'fvPixels', 'fvRun', 'fillLoadedPaint', 'fqRun', 'fillLoadedNull',
+              'flAtZero', 'flLoadedLoop', 'fiLoadedStep', 'fnLoadedLt', 'fnLoadedLe')
+    _replay(work, 'Rectangle', 'FillStandalone', rows, claims)
 
 
 def _pointer_image(work, procs):
@@ -255,6 +259,24 @@ def _pointer(work, source, profile, procs):
               'pvAbove', 'pvBelow', 'pvHit', 'pvTotal', 'pnStart', 'pnRam', 'pnRun', 'pnLoaded', 'pixelLoaded',
               'pixelLoadedAddress')
     _replay(work, 'Pointer', 'PointerResult', _raster_rows(source, profile), claims)
+
+
+def _called_fill(work, source, profile):
+    # Reuse both exact quotations already checked by the required standalone
+    # jobs. Only the original paired image drives the single machine run.
+    rows = _raster_rows(source, profile)
+    claims = ('BmVerified', 'bmVerify', 'BmRuns', 'bmRuns', 'BmReads', 'bmReads',
+              'verifiedFill', 'verifiedPixelFill', 'fl_bytes_brFill_0', 'pf_bytes_brPixel_0', 'pf_bytes_brFill_0',
+              'bpReads', 'bpLoad', 'pmFields', 'pmSame', 'pmSkip', 'pmBeyond', 'pmLookup', 'pmLinked', 'pmLoaded',
+              'fkPack', 'fiPack', 'flPack', 'fnPack', 'fePack', 'pmPack', 'pmReturnFit', 'pmJoin',
+              'pmHome', 'pmRbp', 'pmIp', 'pmRead', 'pmLayout', 'pmSafe', 'pmOuter', 'pmReturned',
+              'pvWide', 'pvAbove', 'pvBelow', 'pixelLoadedAddress', 'pnLoaded', 'puBody', 'fwPaint', 'fwZero',
+              'fvRun', 'fqRun', 'pmMiss', 'pmReject', 'pmOutside', 'fillCalledNull', 'pmLine', 'pmSaved', 'pmStart',
+              'pmSource', 'pmDeliver', 'pmDuration', 'fillCalledPaint')
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        target = Path(tmp)
+        proof_slice.stage(work, 'PairPaint', target)
+        _replay(target, 'CalledFill', 'PairPaint', rows, claims)
 
 
 def _overlay_image(work, procs):
@@ -304,3 +326,4 @@ def check(work, source, pin, procs):
     _overlay(work, source, profile, procs)
     _idle_tail(work, source, profile)
     _pointer(work, source, profile, procs)
+    _called_fill(work, source, profile)

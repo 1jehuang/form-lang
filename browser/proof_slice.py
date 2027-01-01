@@ -1,0 +1,85 @@
+"""A smaller import closure for the additional joined execution replay.
+
+Only the pinned Machine imports contain candidates. No term, proof, import,
+quotation, system procedure or flow is synthesized here. Keep entire source
+spans and native constructor families. Both library digests are fixed, and
+the stock checker still has to prove the full job on this build's bytes.
+"""
+from hashlib import sha256
+import re
+
+from . import machine_proof as machine, proof_sources
+
+# Sorted sibling files, in the same format as machine.stage. Not a receipt.
+PIN = '0a70031a57e32b916e962e9f7cc43e55a4aab2ca31169de2da1d1371690e6d63'
+WHOLE = {'Machine', 'Native', 'Equality', 'TsoLogic'}
+DECL = re.compile(rb'^(?:def|theorem) (\w+)\b', re.M)
+
+
+def _digest(files):
+    digest = sha256()
+    for name, data in sorted(files.items()):
+        digest.update(name.encode('ascii') + b'.form\0' + data + b'\0')
+    return digest.hexdigest()
+
+
+def _words(data):
+    # Overapproximate: a local shadow or a name in a type may keep more.
+    return set(re.findall(rb'\w+', re.sub(rb'#[^\n]*', b'', data)))
+
+
+def _spans(data, uses):
+    """The reviewed plain dialect has one unindented header per declaration."""
+    parts = re.split(rb'(?m)(?=^(?:def|theorem) )', data)
+    head = parts[0]
+    blocks = []
+    family = None
+    for block in parts[1:]:
+        match = DECL.match(block)
+        if not match or match[1] in uses:
+            raise ValueError('invalid or duplicate library declaration')
+        name = match[1]
+        uses[name] = _words(block) - {name}
+        blocks.append((name, block))
+        if b'%type' in block:
+            family = name
+        elif b'%ctor' in block:
+            if family not in uses[name]:
+                raise ValueError('unexpected library constructor family')
+            uses[family].add(name)
+        else:
+            family = None
+    for line in data.splitlines():
+        if line and not line.startswith((b'#', b' ', b'\t')) and not DECL.match(line):
+            if not re.fullmatch(rb'import \w+', line) or line + b'\n' not in head:
+                raise ValueError('unsupported library declaration or late import')
+    return head, blocks
+
+
+def stage(work, entry, dest):
+    """Use fresh siblings, never modifying the complete staged gates."""
+    _, library = proof_sources.resolve(work, 'Machine')
+    machine.require(_digest(library) == machine.PIN, 'unreviewed input to joined replay')
+    files = {}
+    for root in ('Types', 'FrameTypes', entry):
+        files.update(proof_sources.resolve(work, root)[1])
+    machine.require(library.keys() <= files.keys(), 'missing machine proof in joined replay')
+    spans, uses, roots = {}, {}, set()
+    for module, data in files.items():
+        if module in library and module not in WHOLE:
+            spans[module] = _spans(data, uses)
+        else:
+            roots.update(_words(data))
+
+    live = roots & uses.keys()
+    pending = list(live)
+    while pending:
+        fresh = (uses[pending.pop()] & uses.keys()) - live
+        live.update(fresh)
+        pending.extend(fresh)
+    for module, (head, blocks) in spans.items():
+        files[module] = head + b''.join(block for name, block in blocks if name in live)
+    machine.require(_digest({name: files[name] for name in library}) == PIN,
+                    'joined machine projection differs from review')
+    for module, data in files.items():
+        (dest / f'{module}.form').write_bytes(data)

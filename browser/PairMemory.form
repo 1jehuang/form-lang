@@ -1,0 +1,42 @@
+import PairStack
+import PairJoin
+
+# Recover all caller homes, including bottom at fp - 0x40.
+# No assumption mentions a reload from the returned state u.
+theorem pmRead (r m u : SpMap) (link : Nat) (stack : PmStack r) (live : PdLive r m link u)
+    (i : Nat) (hi : Le i ib60) : Eq Nat (pnHome r u i) (pnHome r m i) :=
+  pdLoad r m link u live (ftSlot (r eight) i) (pmHome r stack i hi)
+
+theorem pmLayout (r : SpMap) (stack : PmStack r) : FtLayout (r eight) :=
+  fun (i j : Nat) (gap : Le (add i eight) j) (hi : Le j ib60) =>
+    sgApart (r eight) i j (le_trans j ib70 (r eight) (le_trans j ib60 ib70 hi decide)
+      (PmStack_floor r stack)) (pmFrameFit r stack) gap
+
+theorem pmSafe (r : SpMap) (stack : PmStack r) (i : Nat) (lo : Le ib18 i) (hi : Le i ib60) :
+    BlApart (r eight) (ftSlot (r eight) i) :=
+  sgZero (r eight) (pmFrameFit r stack) (fun (a : Nat) => BlApart a (ftSlot (r eight) i))
+    (pmLayout r stack zero i (le_trans eight ib18 i decide lo) hi)
+
+# Factor the two physical-link conditions over their distinct stack and
+# surface separations. A terminating chain does not read an outer link.
+def PmOuter (ip : SpMap) (fp : Nat) (m : SpMap) (safe : Prop) : NList -> Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) => forall (Q : Prop),
+      (safe -> Eq Nat (srLoad m (swAdd fp eight) eight) (ip next) -> Q) -> Q)
+
+theorem pmOuter (ip r m u : SpMap) (link : Nat) (stack : PmStack r) (live : PdLive r m link u)
+    (safe : Prop) : forall (chain : NList), PmOuter ip (r eight) m safe chain -> PmOuter ip (r eight) u safe chain :=
+  let fp := r eight;
+  let a := swAdd fp eight;
+  let same := pdLoad r m link u live a (pmIp r stack);
+  let P := fun (l : NList) => PmOuter ip fp m safe l -> PmOuter ip fp u safe l;
+  siListInd P (fun (ok : Truth) => ok)
+    (fun (next : Nat) (tail : NList) (ih : P tail) (ok : PmOuter ip fp m safe (cons next tail))
+        (Q : Prop) (give : safe -> Eq Nat (srLoad u a eight) (ip next) -> Q) =>
+      ok Q (fun (apart : safe) (saved : Eq Nat (srLoad m a eight) (ip next)) =>
+        give apart (eq_trans same saved)))
+
+theorem pmReturned (chain : NList) (r m u world : SpMap) (link : Nat) (stack : PmStack r)
+    (live : PdLive r m link u) (end : SpConfig) (ret : FzReturn ib3a chain world (r eight) u end) :
+    FzReturn ib3a chain world (r eight) m end :=
+  fvRestore ib3a chain world (r eight) m u end (pdLoad r m link u live (r eight) (pmRbp r stack)) ret

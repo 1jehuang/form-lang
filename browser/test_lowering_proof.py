@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 try:
-    from browser import build, lowering_proof, machine_proof as machine, native
+    from browser import build, lowering_proof, machine_proof as machine, native, proof_slice
 finally:
     sys.path.pop(0)
 
@@ -58,7 +58,10 @@ class LoweringProofTest(unittest.TestCase):
         pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            if module.startswith('Pointer'):
+            if module.startswith('Pair'):
+                profile = self.stage_pair(source, pin)
+                lowering_proof._called_fill(self.proofs, source, profile)
+            elif module.startswith('Pointer'):
                 self.check_pointer(source, pin, self.procs)
             elif module == 'OverlayPublish':
                 profile, _ = self.stage_tail(source, pin, self.procs)
@@ -120,6 +123,74 @@ class LoweringProofTest(unittest.TestCase):
     def test_raster_guard(self):
         self.check_changed_term('RasterGuard', 'rgBranch',
                                 'pick Nat (beq v zero) ib21 ib0c', 'pick Nat (beq v one) ib21 ib0c')
+
+    def stage_pair(self, source, pin):
+        profile = lowering_proof._stage(self.proofs, source, pin)
+        lowering_proof._fill_image(self.proofs, self.procs)
+        lowering_proof._pointer_image(self.proofs, self.procs)
+        return profile
+
+    def test_pair_projection(self):
+        self.stage_pair(self.source, self.pin)
+        work = self.proofs
+        original = build.proof_sources.resolve(work, 'PairPaint')[1]
+        library = build.proof_sources.resolve(work, 'Machine')[1]
+        with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+            dest = Path(tmp)
+            proof_slice.stage(work, 'PairPaint', dest)
+            projected = build.proof_sources.resolve(dest, 'PairPaint')[1]
+            self.assertEqual(original.keys(), projected.keys())
+            self.assertEqual(original, build.proof_sources.resolve(work, 'PairPaint')[1])
+            self.assertNotEqual(original, projected)
+            # Independently compare original declaration spans in order.
+            # Neither quotation, proof root nor Machine itself may change.
+            for name, text in original.items():
+                reduced = projected[name]
+                if name not in library or name in proof_slice.WHOLE:
+                    self.assertEqual(text, reduced, name)
+                    continue
+                before = re.split(rb'(?m)(?=^(?:def|theorem) )', text)
+                after = re.split(rb'(?m)(?=^(?:def|theorem) )', reduced)
+                self.assertEqual(before[0], after[0], name)
+                spans = iter(before[1:])
+                for block in after[1:]:
+                    self.assertIn(block, spans, name)
+                live = set(after[1:])
+                for block in before[1:]:
+                    if b'%type' in block:
+                        keep = block in live
+                    elif b'%ctor' in block:
+                        self.assertEqual(block in live, keep, name)
+            with patch.object(proof_slice, 'PIN', '0' * 64), \
+                    self.assertRaisesRegex(ValueError, 'projection differs'):
+                proof_slice.stage(work, 'PairPaint', dest)
+
+    def test_pair_disagrees_with_standalone(self):
+        profile = self.stage_pair(self.source, self.pin)
+        # This coherent alternative loop branch passes its own machine gate.
+        wrong = self.changed_operand('brFill', 109, 0x92, 0x96)
+        machine.verify(lowering_proof._pointer_image(self.proofs, wrong))
+        with self.assertRaisesRegex(ValueError, 'declaration pmFields failed type checking'):
+            lowering_proof._called_fill(self.proofs, self.source, profile)
+
+    def test_pair_relocated_target(self):
+        # Resolve the row backedge against the inner-loop cut instead.
+        self.check_changed_term('PairSuffix', 'pmLinked',
+                                'pmLookup b fnStart ib51', 'pmLookup b flStart ib57')
+
+    def test_pair_first_overlapping_byte(self):
+        # The byte at fp - 113 aliases the top byte of the CALL push.
+        self.check_changed_term('PairStack', 'pmHome', 'Le off ib60', 'Le off ib71')
+
+    def test_pair_reject_steps(self):
+        self.check_changed_term('PairNull', 'pmOutside', 'Le width x -> P ib1c', 'Le width x -> P ib1d')
+
+    def test_pair_paint_steps(self):
+        self.check_changed_term('PairPaint', 'pmDuration', '(ftSteps w) h) ib4b', '(ftSteps w) h) ib4a')
+
+    def test_pair_return_ram(self):
+        self.check_changed_term('PairResult', 'pmDeliver',
+                                'w h (pmInk r m) out ->', 'w h (pmInk r m) m ->')
 
     def check_pointer(self, source, pin, procs):
         profile = lowering_proof._stage(self.proofs, source, pin)

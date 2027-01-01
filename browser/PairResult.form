@@ -1,0 +1,79 @@
+import PairReady
+
+# Supply the paint cut with precisely the brPixel result produced by
+# the pointer proof. Both source executions start on the pre-CALL map.
+def pmGrid (r m : SpMap) (w h : Nat) : SpMap :=
+  fyGrid (pmInk r m) w (mul four (pmPitch r m)) h (pnAddress r m) m
+def PmSource (r m : SpMap) (w h : Nat) : Prop :=
+  FwSource (pnDoc r m) (pnX r m) (pnY r m) (pnAddress r m) w h (pmInk r m) (pmPitch r m) m (pmGrid r m w h)
+
+theorem pmSource (r m : SpMap) (n h : Nat)
+    (base : Lt zero (pmPixels r m)) (span : Lt (add (pmPixels r m) (fvSize (pmPitch r m) (pmHeight r m))) swBase)
+    (view : Lt (add (pmScroll r m) (pmHeight r m)) swBase) (top : Le (pmScroll r m) (pnY r m))
+    (cols : Le (add (pnX r m) (succ n)) (pmPitch r m)) (rows : Le (add (pnRow r m) (succ h)) (pmHeight r m)) :
+    PmSource r m (succ n) (succ h) :=
+  let pixels := pmPixels r m;
+  let width := pmPitch r m;
+  let height := pmHeight r m;
+  let scroll := pmScroll r m;
+  let row := pnRow r m;
+  let x := pnX r m;
+  let w := succ n;
+  let k := succ h;
+  let pitch := mul four width;
+  let live := le_trans one pixels (pnAddress r m) base (le_add_r pixels (mul four (add x (mul width row))));
+  let fit := fhFit pixels width height x row w k span cols rows;
+  let ok := fhPitch pixels width height row k span rows (le_zero h);
+  let bound := le_trans (succ (mul four w)) (succ pitch) swBase (fhStride width x w cols) ok;
+  let vertical := symm Nat (pnY r m) (add scroll row) (pmLine r m top) (fun (y : Nat) => Lt (add y k) swBase)
+    (fvVertical scroll height row k view rows);
+  fwPaint (pnDoc r m) x (pnY r m) (pnAddress r m) n h (pmInk r m) width m live vertical fit bound ok
+
+# Agreement with the natural source fold is pointwise, including bytes
+# in row padding. A pixel observation itself has no frame restriction.
+def PmEffect (r m : SpMap) (w h : Nat) (out : SpMap) : Prop :=
+  forall (q : Nat), PdOutside r q -> FvAway (r eight) q -> Eq Nat (out q) (pmGrid r m w h q)
+def PmFrame (r m : SpMap) (w h : Nat) (out : SpMap) : Prop :=
+  forall (q : Nat), PdOutside r q -> FvAway (r eight) q ->
+    (forall (j : Nat), Lt j h -> SrOutside q (fyRow (pnAddress r m) (mul four (pmPitch r m)) j) (mul four w)) ->
+    Eq Nat (out q) (m q)
+
+def PmPaint (chain : NList) (r m world : SpMap) (w h : Nat) (end : SpConfig) : Prop :=
+  let out := gdRam end;
+  forall (Q : Prop), (PuExec (pnDoc r m) (pnX r m) (pnY r m) m (pnAddress r m) -> PmSource r m w h ->
+    FzReturn ib3a chain world (r eight) m end -> BlBytes out ->
+    FvPixels (pmPixels r m) (pmPitch r m) (pnX r m) (pnRow r m) w h (pmInk r m) out ->
+    PmEffect r m w h out -> PmFrame r m w h out -> Q) -> Q
+
+theorem pmDeliver (chain : NList) (r m world a u : SpMap) (w h link : Nat) (stack : PmStack r)
+    (live : PdLive r m link u) (bp : Eq Nat (a eight) (r eight))
+    (pixel : PuExec (pnDoc r m) (pnX r m) (pnY r m) m (pnAddress r m)) (source : PmSource r m w h)
+    (end : SpConfig) (post : FvPost ib3a chain a u world (pmPixels r m) (pmPitch r m) (pnX r m) (pnRow r m)
+      (add (pmScroll r m) (pnRow r m)) w h (pmInk r m) end) : PmPaint chain r m world w h end :=
+  let fp := r eight;
+  let pixels := pmPixels r m;
+  let width := pmPitch r m;
+  let pitch := mul four width;
+  let row := pnRow r m;
+  let x := pnX r m;
+  let y := add (pmScroll r m) row;
+  let c := pmInk r m;
+  let p := pnAddress r m;
+  let out := gdRam end;
+  let grid := fyGrid c w pitch h p;
+  let ret := bp (fun (f : Nat) => FzReturn ib3a chain world f u end)
+    (FvPost_returned ib3a chain a u world pixels width x row y w h c end post);
+  let now := bp (fun (f : Nat) => FvEffect f out (grid u))
+    (FvPost_effect ib3a chain a u world pixels width x row y w h c end post);
+  let effect := fun (q : Nat) (old : PdOutside r q) (away : FvAway fp q) =>
+    trans Nat (out q) (grid u q) (grid m q) (now q away)
+      (fvPoint c w pitch q h p u m (PdLive_outside r m link u live q old));
+  let frame := fun (q : Nat) (old : PdOutside r q) (away : FvAway fp q)
+      (clear : forall (j : Nat), Lt j h -> SrOutside q (fyRow p pitch j) (mul four w)) =>
+    trans Nat (out q) (grid m q) (m q) (effect q old away) (fyOutside p pitch w h c q m clear);
+  fun (Q : Prop) (give : PuExec (pnDoc r m) x (pnY r m) m p -> PmSource r m w h ->
+      FzReturn ib3a chain world fp m end -> BlBytes out -> FvPixels pixels width x row w h c out ->
+      PmEffect r m w h out -> PmFrame r m w h out -> Q) =>
+    give pixel source (pmReturned chain r m u world link stack live end ret)
+      (FvPost_bytes ib3a chain a u world pixels width x row y w h c end post)
+      (FvPost_pixelsAt ib3a chain a u world pixels width x row y w h c end post) effect frame

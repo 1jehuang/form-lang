@@ -1,0 +1,99 @@
+import PairMemory
+
+# Relative to the original site-64 RAM only the pushed and spilled
+# brPixel words and the single row home may have changed on rejection.
+def PmMiss (chain : NList) (r m world : SpMap) (h : Nat) (end : SpConfig) : Prop :=
+  let doc := pnDoc r m;
+  let x := pnX r m;
+  let y := pnY r m;
+  forall (Q : Prop), (PuExec doc x y m zero ->
+    FwSource doc x y zero (pnHome r m ib20) (succ h) (pnHome r m ib30) (pnHome r m ib38) m m ->
+    FzReturn ib3a chain world (r eight) m end -> BlBytes (gdRam end) ->
+    (forall (q : Nat), PdOutside r q -> SrOutside q (fiRow r) eight -> Eq Nat (gdRam end q) (m q)) -> Q) -> Q
+
+theorem pmMiss (chain : NList) (r m world a u : SpMap) (h link : Nat) (stack : PmStack r)
+    (live : PdLive r m link u) (base : Eq Nat (a eight) (r eight))
+    (source : PuExec (pnDoc r m) (pnX r m) (pnY r m) m zero) (end : SpConfig)
+    (post : FqPost ib3a chain a u world h end) : PmMiss chain r m world h end :=
+  let doc := pnDoc r m;
+  let x := pnX r m;
+  let y := pnY r m;
+  let fp := r eight;
+  let out := gdRam end;
+  let ram := FqPost_ram ib3a chain a u world h end post;
+  let bytes := symm SpMap out (fuSpill a u zero) ram BlBytes
+    (blByteStore u (PdLive_bytes r m link u live) (fiRow a) eight zero);
+  let ret := base (fun (p : Nat) => FzReturn ib3a chain world p u end)
+    (FqPost_returned ib3a chain a u world h end post);
+  let now := base (fun (p : Nat) => forall (q : Nat), SrOutside q (ftSlot p ib50) eight -> Eq Nat (out q) (u q))
+    (FqPost_frame ib3a chain a u world h end post);
+  let frame := fun (q : Nat) (away : PdOutside r q) (clear : SrOutside q (fiRow r) eight) =>
+    trans Nat (out q) (u q) (m q) (now q clear) (PdLive_outside r m link u live q away);
+  fun (Q : Prop) (give : PuExec doc x y m zero ->
+      FwSource doc x y zero (pnHome r m ib20) (succ h) (pnHome r m ib30) (pnHome r m ib38) m m ->
+      FzReturn ib3a chain world fp m end -> BlBytes out ->
+      (forall (q : Nat), PdOutside r q -> SrOutside q (fiRow r) eight -> Eq Nat (out q) (m q)) -> Q) =>
+    give source (fwZero doc x y (pnHome r m ib20) h (pnHome r m ib30) (pnHome r m ib38) m)
+      (pmReturned chain r m u world link stack live end ret) bytes frame
+
+theorem pmReject (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (sites : PmSuffix (siCode (bpLoaded m b))) (stack : PmStack r) (h : Nat)
+    (limit : Eq Nat (pnHome r m ib40) (add (pnY r m) (succ h))) (outer : FqOuter (pmIpMap b m) r m chain) :
+    PmNext b raw env chain r m world zero eight (PmMiss chain r m world h) :=
+  let code := siCode (bpLoaded m b);
+  let ip := pmIpMap b m;
+  let fp := r eight;
+  let link := pnLink b;
+  fun (a u : SpMap) (null : Eq Nat (a zero) zero) (base : Eq Nat (a eight) fp) (live : PdLive r m link u)
+      (source : PuExec (pnDoc r m) (pnX r m) (pnY r m) m zero) =>
+    let read := pmRead r m u link stack live;
+    let last := fun (y : Nat) => add y (succ h);
+    let bound := trans Nat (pnHome r u ib40) (pnHome r m ib40) (last (pnY r u)) (read ib40 decide)
+      (symm Nat (pnY r u) (pnY r m) (read ib18 decide) (fun (y : Nat) => Eq Nat (pnHome r m ib40) (last y)) limit);
+    let safe := fun (p : Nat) => BlApart (swAdd p eight) (ftSlot p ib50);
+    let ready := pmOuter ip r m u link stack live (safe fp) chain outer;
+    let home := fun (p off : Nat) => srLoad u (ftSlot p off) eight;
+    let run := fqRun ib3a code (PmSuffix_scale code sites) (PmSuffix_exit code sites) ip (siRaw raw) env chain a u world h
+      (symm Nat (a eight) fp base (fun (p : Nat) => Eq Nat (home p ib40) (add (home p ib18) (succ h))) bound) null
+      (symm Nat (a eight) fp base (fun (p : Nat) => BlApart p (ftSlot p ib50)) (pmSafe r stack ib50 decide decide))
+      (symm Nat (a eight) fp base (fun (p : Nat) => PmOuter ip p u (safe p) chain) ready);
+    pmMiss chain r m world a u h link stack live base source
+      (shFinal (spRun (pmStep b m raw env) eight (blAtSite chain ib7e a u world))) run
+
+# Only comparisons of input bytes choose the rejected path. The index
+# counts the entire history, not just time inside brPixel.
+def PmOutside (r m : SpMap) (steps : Nat) : Prop :=
+  let width := puWidth (pnDoc r m) m;
+  let x := pnX r m;
+  let y := pnY r m;
+  let scroll := puScroll (pnDoc r m) m;
+  forall (P : Nat -> Prop), (Le width x -> P ib1c) -> (Lt x width -> Lt y scroll -> P ib23) ->
+    (Lt x width -> Le scroll y -> Le (puHeight (pnDoc r m) m) (pnRow r m) -> P ib30) -> P steps
+
+# Account for the ten fixed caller/prologue steps and eight after RET
+# independently of normalization of a concrete machine history.
+theorem pmOutside (r m : SpMap) (steps : Nat) (miss : PmOutside r m steps) (P : Nat -> Prop)
+    (run : forall (n : Nat), PvChoice (paRegs r m) m n zero -> P (add eight (add n ib0a))) : P steps :=
+  let a := paRegs r m;
+  let d := pnDoc r m;
+  let x := pnX r m;
+  let y := pnY r m;
+  let width := puWidth d m;
+  let scroll := puScroll d m;
+  miss P
+    (fun (wide : Le width x) => run ib0a (pvWide a m wide))
+    (fun (cx : Lt x width) (above : Lt y scroll) => run ib11 (pvAbove a m cx above))
+    (fun (cx : Lt x width) (top : Le scroll y) (below : Le (puHeight d m) (pnRow r m)) =>
+      run ib1e (pvBelow a m cx top below))
+
+theorem fillCalledNull (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (loaded : GbAt b bpText m) (fits : PmFits b) (start : PnStart r m) (stack : PmStack r)
+    (h steps : Nat) (limit : Eq Nat (pnHome r m ib40) (add (pnY r m) (succ h)))
+    (outer : FqOuter (pmIpMap b m) r m chain) (miss : PmOutside r m steps) :
+    PmMiss chain r m world h (pnExit b raw env chain r m world steps) :=
+  let sites := pmPack (siCode (bpLoaded m b)) (pmLoaded m b loaded fits);
+  let after := pmReject b raw env chain r m world sites stack h limit outer;
+  pmOutside r m steps miss (fun (k : Nat) => PmMiss chain r m world h (pnExit b raw env chain r m world k))
+    (fun (n : Nat) (choice : PvChoice (paRegs r m) m n zero) =>
+      pmJoin b raw env chain r m world zero (add n ib0a) eight (PmMiss chain r m world h)
+        (pnLoaded b raw env chain r m world loaded (pmReturnFit b fits) start n zero choice) after)

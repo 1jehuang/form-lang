@@ -47,24 +47,24 @@ theorem fvPixels (pixels width x row w h c : Nat) (u : SpMap)
 
 # Project both brPixel arguments that are not outputs of the line loop
 # from entry RAM. y is the document coordinate, row is viewport-relative.
-structure FvPost (chain : NList) (r m world : SpMap) (pixels width x row y w h c : Nat) (end : SpConfig) : Prop where
+structure FvPost (pos : Nat) (chain : NList) (r m world : SpMap) (pixels width x row y w h c : Nat) (end : SpConfig) : Prop where
   column : Eq Nat (fgHome r m ib10) x;
   source : FwSource (fgHome r m ib08) (fgHome r m ib10) y (fhBase pixels width x row) w h c width m
     (fyGrid c w (mul four width) h (fhBase pixels width x row) m);
-  returned : FzReturn chain world (r eight) m end;
+  returned : FzReturn pos chain world (r eight) m end;
   bytes : BlBytes (gdRam end);
   effect : FvEffect (r eight) (gdRam end) (fyGrid c w (mul four width) h (fhBase pixels width x row) m);
   pixelsAt : FvPixels pixels width x row w h c (gdRam end);
   frame : FvFrame (r eight) (fhBase pixels width x row) (mul four width) w h m (gdRam end)
 
-theorem fvResult (chain : NList) (r m world : SpMap) (pixels width height x row y n h c : Nat)
+theorem fvResult (pos : Nat) (chain : NList) (r m world : SpMap) (pixels width height x row y n h c : Nat)
     (column : Eq Nat (fgHome r m ib10) x) (live : Lt zero (fhBase pixels width x row)) (vertical : Lt (add y (succ h)) swBase)
     (fit : FyFit (fhBase pixels width x row) (succ n) (mul four width) (succ h))
     (wFit : Lt (mul four (succ n)) swBase) (widthFit : Lt (mul four width) swBase)
     (saved : FvSaved (r eight) pixels width height (r eight)) (end : SpConfig)
-    (run : FzPost chain world (r eight) y (fhBase pixels width x row) (succ n) (succ h) c (mul four width)
+    (run : FzPost pos chain world (r eight) y (fhBase pixels width x row) (succ n) (succ h) c (mul four width)
       (fuMem r m (fhBase pixels width x row) (succ n) width) end) :
-    FvPost chain r m world pixels width x row y (succ n) (succ h) c end :=
+    FvPost pos chain r m world pixels width x row y (succ n) (succ h) c end :=
   let fp := r eight;
   let p := fhBase pixels width x row;
   let w := succ n;
@@ -73,12 +73,12 @@ theorem fvResult (chain : NList) (r m world : SpMap) (pixels width height x row 
   let start := fuMem r m p w width;
   let u := gdRam end;
   let source := fwPaint (fgHome r m ib08) (fgHome r m ib10) y p n h c width m live vertical fit wFit widthFit;
-  let ret := FzPost_returned chain world fp y p w k c pitch start end run;
-  let back := fvRestore chain world fp m start end (fvRead r m pixels width height p w fp saved) ret;
-  let res := FzPost_result chain world fp y p w k c pitch start end run;
+  let ret := FzPost_returned pos chain world fp y p w k c pitch start end run;
+  let back := fvRestore pos chain world fp m start end (fvRead r m pixels width height p w fp saved) ret;
+  let res := FzPost_result pos chain world fp y p w k c pitch start end run;
   let effect := fvEffect r m u p w k c width (FzResult_effect fp y p w k c pitch start u res);
   let channels := FzResult_pixels fp y p w k c pitch start u res;
-  FvPost_mk chain r m world pixels width x row y w k c end column source back
+  FvPost_mk pos chain r m world pixels width x row y w k c end column source back
     (FzResult_bytes fp y p w k c pitch start u res) effect (fvPixels pixels width x row w k c u channels)
     (fvFrame fp p pitch w k c m u effect)
 
@@ -112,14 +112,14 @@ theorem fvVertical (scroll height row h : Nat) (viewport : Lt (add scroll height
 
 def fvSteps (w h : Nat) : Nat := add (fzSteps w h) ib0d
 
-theorem fvRun (code : SxCode) (scale : FkCode code) (line : FiCode code) (fill : FlCode code)
-    (jump : FnCode code) (exit : FeCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+theorem fvRun (pos : Nat) (code : SxCode) (scale : FkCode pos code) (line : FiCode pos code) (fill : FlCode pos code)
+    (jump : FnCode pos code) (exit : FeCode pos code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
     (chain : NList) (r m world : SpMap) (pixels width height scroll x row n h c : Nat)
     (rgb : PxRGB c) (start : FvStart r m pixels width height scroll x row (succ n) (succ h) c)
     (outer : FvOuter ip (r eight) pixels width height m chain) :
     BlAfter (sxMachine code ip blPermit raw blQuiet env)
-      (FvPost chain r m world pixels width x row (add scroll row) (succ n) (succ h) c)
-      (fvSteps (succ n) (succ h)) (blAtSite chain ib44 r m world) :=
+      (FvPost pos chain r m world pixels width x row (add scroll row) (succ n) (succ h) c)
+      (fvSteps (succ n) (succ h)) (blAtSite chain (add pos ib44) r m world) :=
   let fp := r eight;
   let y := add scroll row;
   let p := fhBase pixels width x row;
@@ -140,7 +140,7 @@ theorem fvRun (code : SxCode) (scale : FkCode code) (line : FiCode code) (fill :
   let layout := FvStart_layout r m pixels width height scroll x row w k c start;
   let space := fvSpace fp pixels width height x row w k cols rows (FvStart_space r m pixels width height scroll x row w k c start);
   let saved := FvStart_saved r m pixels width height scroll x row w k c start;
-  let head := fuStep code scale ip raw env chain r m world p w width
+  let head := fuStep pos code scale ip raw env chain r m world p w width
     (FvStart_pointer r m pixels width height scroll x row w k c start)
     (FvStart_count r m pixels width height scroll x row w k c start)
     (FvStart_stride r m pixels width height scroll x row w k c start) layout live pFit wFit widthFit;
@@ -151,27 +151,14 @@ theorem fvRun (code : SxCode) (scale : FkCode code) (line : FiCode code) (fill :
     (FvStart_limit r m pixels width height scroll x row w k c start) pFit wFit widthFit;
   let a := fuRegs r p w width;
   let u := fuMem r m p w width;
-  let mid := blAtSite chain ib51 a u world;
+  let mid := blAtSite chain (add pos ib51) a u world;
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let post := FvPost chain r m world pixels width x row y w k c;
-  let run := fzRun code line fill jump exit ip raw env chain a u world y p n h c pitch vertical fit layout space
+  let post := FvPost pos chain r m world pixels width x row y w k c;
+  let run := fzRun pos code line fill jump exit ip raw env chain a u world y p n h c pitch vertical fit layout space
     rgb stride ready
     (fvSafe fp pixels width height x row w k fp cols rows saved) (fvOuter ip r m pixels width height x row w k cols rows chain outer);
-  let tail := fvResult chain r m world pixels width height x row y n h c
+  let tail := fvResult pos chain r m world pixels width height x row y n h c
     (FvStart_column r m pixels width height scroll x row w k c start) live vertical fit wFit widthFit saved
     (shFinal (spRun step (fzSteps w k) mid)) run;
-  rtJoin step ib0d (fzSteps w k) (blAtSite chain ib44 r m world) (fun (d : SpConfig) => Eq SpConfig d mid) post head
+  rtJoin step ib0d (fzSteps w k) (blAtSite chain (add pos ib44) r m world) (fun (d : SpConfig) => Eq SpConfig d mid) post head
     (fun (d : SpConfig) (eq : Eq SpConfig d mid) => symm SpConfig d mid eq (BlAfter step post (fzSteps w k)) tail)
-
-theorem fillLoadedPaint (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
-    (loaded : GbAt b fl_text_brFill_0 m) (text : Lt (add b (siLength fl_text_brFill_0)) swBase)
-    (pixels width height scroll x row n h c : Nat)
-    (rgb : PxRGB c) (start : FvStart r m pixels width height scroll x row (succ n) (succ h) c)
-    (outer : FvOuter (siIp b (seLink b (bmRead ib71 m b))) (r eight) pixels width height m chain) :
-    FvPost chain r m world pixels width x row (add scroll row) (succ n) (succ h) c
-      (shFinal (spRun (blMachine b (bmRead ib71 m b) raw env) (fvSteps (succ n) (succ h))
-        (blAtSite chain ib44 r m world))) :=
-  let image := seLink b (bmRead ib71 m b);
-  fvRun (siCode image) (fkLoadedCode m b loaded text) (fiLoadedCode m b loaded) (flLoadedCode m b loaded text)
-    (fnLoadedCode m b loaded text) (feLoadedCode m b loaded) (siIp b image) (siRaw raw) env chain r m world
-    pixels width height scroll x row n h c rgb start outer

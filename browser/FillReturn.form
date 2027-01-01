@@ -30,58 +30,58 @@ theorem fzLink (ip : SpMap) (fp p pitch w h : Nat) (m u : SpMap) (frame : FzFram
 
 # This is equality by reducing the actual configuration projection for
 # each stack constructor. There is no extensional equality axiom.
-theorem fzRam (v u world : SpMap) : forall (chain : NList), Eq SpMap (gdRam (feEnd chain v u world)) u :=
-  let P := fun (l : NList) => Eq SpMap (gdRam (feEnd l v u world)) u;
+theorem fzRam (pos : Nat) (v u world : SpMap) : forall (chain : NList), Eq SpMap (gdRam (feEnd pos chain v u world)) u :=
+  let P := fun (l : NList) => Eq SpMap (gdRam (feEnd pos l v u world)) u;
   siListInd P (refl SpMap u) (fun (next : Nat) (tail : NList) (ih : P tail) => refl SpMap u)
 
-def FzReturn (chain : NList) (world : SpMap) (fp : Nat) (m : SpMap) (end : SpConfig) : Prop :=
-  forall (Q : Prop), (forall (v u : SpMap), Eq SpConfig end (feEnd chain v u world) ->
+def FzReturn (pos : Nat) (chain : NList) (world : SpMap) (fp : Nat) (m : SpMap) (end : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (v u : SpMap), Eq SpConfig end (feEnd pos chain v u world) ->
     Eq Nat (v zero) zero -> Eq Nat (v eight) (srLoad m fp eight) ->
     Eq Nat (v seven) (swAdd (swAdd fp eight) eight) -> Q) -> Q
 
-structure FzPost (chain : NList) (world : SpMap) (fp y p w h c pitch : Nat) (m : SpMap) (end : SpConfig) : Prop where
-  returned : FzReturn chain world fp m end;
+structure FzPost (pos : Nat) (chain : NList) (world : SpMap) (fp y p w h c pitch : Nat) (m : SpMap) (end : SpConfig) : Prop where
+  returned : FzReturn pos chain world fp m end;
   result : FzResult fp y p w h c pitch m (gdRam end)
 
-theorem fzFinish (chain : NList) (world : SpMap) (fp y p w h c pitch : Nat) (m r u : SpMap)
+theorem fzFinish (pos : Nat) (chain : NList) (world : SpMap) (fp y p w h c pitch : Nat) (m r u : SpMap)
     (base : Eq Nat (r eight) fp) (saved : FzSafe fp p pitch w h fp)
     (result : FzResult fp y p w h c pitch m u) :
-    FzPost chain world fp y p w h c pitch m (feEnd chain (feRegs r u) u world) :=
+    FzPost pos chain world fp y p w h c pitch m (feEnd pos chain (feRegs r u) u world) :=
   let v := feRegs r u;
-  let end := feEnd chain v u world;
+  let end := feEnd pos chain v u world;
   let savedRbp := fzRead fp p pitch w h fp m u (FzResult_frame fp y p w h c pitch m u result) saved;
   let old := srLoad m fp eight;
   let stack := fun (a : Nat) => swAdd (swAdd a eight) eight;
   let rbp := trans Nat (v eight) (srLoad u fp eight) old
     (congr Nat Nat (fun (a : Nat) => srLoad u a eight) (r eight) fp base) savedRbp;
   let rsp := congr Nat Nat stack (r eight) fp base;
-  let ret := fun (Q : Prop) (give : forall (a ram : SpMap), Eq SpConfig end (feEnd chain a ram world) ->
+  let ret := fun (Q : Prop) (give : forall (a ram : SpMap), Eq SpConfig end (feEnd pos chain a ram world) ->
       Eq Nat (a zero) zero -> Eq Nat (a eight) old -> Eq Nat (a seven) (stack fp) -> Q) =>
     give v u (refl SpConfig end) (feRax r u) rbp rsp;
-  FzPost_mk chain world fp y p w h c pitch m end ret
-    (symm SpMap (gdRam end) u (fzRam v u world chain) (FzResult fp y p w h c pitch m) result)
+  FzPost_mk pos chain world fp y p w h c pitch m end ret
+    (symm SpMap (gdRam end) u (fzRam pos v u world chain) (FzResult fp y p w h c pitch m) result)
 
 # Do not ask for a match between the live link and the logical stack:
 # the frame and the two original stack words give the return check.
-theorem fzExit (code : SxCode) (exit : FeCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+theorem fzExit (pos : Nat) (code : SxCode) (exit : FeCode pos code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
     (chain : NList) (world : SpMap) (fp y p w h c pitch : Nat) (m r u : SpMap)
     (base : Eq Nat (r eight) fp) (saved : FzSafe fp p pitch w h fp)
     (outer : FzOuter ip fp p pitch w h m chain) (result : FzResult fp y p w h c pitch m u) :
-    BlAfter (sxMachine code ip blPermit raw blQuiet env) (FzPost chain world fp y p w h c pitch m)
-      three (blAtSite chain ib6e r u world) :=
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (FzPost pos chain world fp y p w h c pitch m)
+      three (blAtSite chain (add pos ib6e) r u world) :=
   let frame := FzResult_frame fp y p w h c pitch m u result;
   let link := symm Nat (r eight) fp base (fun (a : Nat) => FeLink chain ip a u)
     (fzLink ip fp p pitch w h m u frame chain outer);
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let done := shFinal (spRun step three (blAtSite chain ib6e r u world));
-  symm SpConfig done (feEnd chain (feRegs r u) u world)
-    (feExit code exit ip raw env chain r u world link) (FzPost chain world fp y p w h c pitch m)
-    (fzFinish chain world fp y p w h c pitch m r u base saved result)
+  let done := shFinal (spRun step three (blAtSite chain (add pos ib6e) r u world));
+  symm SpConfig done (feEnd pos chain (feRegs r u) u world)
+    (feExit pos code exit ip raw env chain r u world link) (FzPost pos chain world fp y p w h c pitch m)
+    (fzFinish pos chain world fp y p w h c pitch m r u base saved result)
 
 def fzSteps (w h : Nat) : Nat := add three (mul (ftSteps w) h)
 
-theorem fzRun (code : SxCode) (line : FiCode code) (fill : FlCode code) (jump : FnCode code)
-    (exit : FeCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+theorem fzRun (pos : Nat) (code : SxCode) (line : FiCode pos code) (fill : FlCode pos code) (jump : FnCode pos code)
+    (exit : FeCode pos code) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
     (y p n h c pitch : Nat) (vertical : Lt (add y (succ h)) swBase) (fit : FyFit p (succ n) pitch (succ h))
     (layout : FtLayout (r eight)) (space : FtSpace (r eight) p (succ n) pitch (succ h))
     (rgb : PxRGB c) (stride : Le (mul four (succ n)) pitch)
@@ -89,8 +89,8 @@ theorem fzRun (code : SxCode) (line : FiCode code) (fill : FlCode code) (jump : 
     (saved : FzSafe (r eight) p pitch (succ n) (succ h) (r eight))
     (outer : FzOuter ip (r eight) p pitch (succ n) (succ h) m chain) :
     BlAfter (sxMachine code ip blPermit raw blQuiet env)
-      (FzPost chain world (r eight) y p (succ n) (succ h) c pitch m) (fzSteps (succ n) (succ h))
-      (blAtSite chain ib51 r m world) :=
+      (FzPost pos chain world (r eight) y p (succ n) (succ h) c pitch m) (fzSteps (succ n) (succ h))
+      (blAtSite chain (add pos ib51) r m world) :=
   let fp := r eight;
   let w := succ n;
   let k := succ h;
@@ -98,35 +98,17 @@ theorem fzRun (code : SxCode) (line : FiCode code) (fill : FlCode code) (jump : 
   let final := ftFinal p pitch h;
   let out := fyGrid c w pitch k p m;
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let post := FzPost chain world fp y p w k c pitch m;
+  let post := FzPost pos chain world fp y p w k c pitch m;
   let ret := BlAfter step post three;
-  let at := FtAt chain world (r seven) fp ib6e bottom final w c pitch bottom out;
-  let body := ftRun code line fill jump ip raw env chain world n c pitch h r m m y p vertical fit layout space state;
-  rtJoin step (mul (ftSteps w) k) three (blAtSite chain ib51 r m world) at post body
+  let at := FtAt chain world (r seven) fp (add pos ib6e) bottom final w c pitch bottom out;
+  let body := ftRun pos code line fill jump ip raw env chain world n c pitch h r m m y p vertical fit layout space state;
+  rtJoin step (mul (ftSteps w) k) three (blAtSite chain (add pos ib51) r m world) at post body
     (fun (d : SpConfig) (hit : at d) => hit (ret d)
-      (fun (v u : SpMap) (same : Eq SpConfig d (blAtSite chain ib6e v u world))
+      (fun (v u : SpMap) (same : Eq SpConfig d (blAtSite chain (add pos ib6e) v u world))
           (rsp : Eq Nat (v seven) (r seven)) (rbp : Eq Nat (v eight) fp)
           (live : FtState fp u out bottom final w c pitch bottom) =>
         let bytes := FtState_bytes fp u out bottom final w c pitch bottom live;
         let agree := FtState_agree fp u out bottom final w c pitch bottom live;
         let result := fzResult fp y p n h c pitch m u vertical fit space rgb stride bytes agree;
-        symm SpConfig d (blAtSite chain ib6e v u world) same ret
-          (fzExit code exit ip raw env chain world fp y p w k c pitch m v u rbp saved outer result)))
-
-# A single 113-instruction RAM decode. The code and ip proofs for both
-# backedges and the return all refer to this image, not individual blocks.
-theorem fillLoadedRectangle (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
-    (loaded : GbAt b fl_text_brFill_0 m) (text : Lt (add b (siLength fl_text_brFill_0)) swBase)
-    (y p n h c pitch : Nat) (vertical : Lt (add y (succ h)) swBase) (fit : FyFit p (succ n) pitch (succ h))
-    (layout : FtLayout (r eight)) (space : FtSpace (r eight) p (succ n) pitch (succ h))
-    (rgb : PxRGB c) (stride : Le (mul four (succ n)) pitch)
-    (state : FtState (r eight) m m y p (succ n) c pitch (add y (succ h)))
-    (saved : FzSafe (r eight) p pitch (succ n) (succ h) (r eight))
-    (outer : FzOuter (siIp b (seLink b (bmRead ib71 m b))) (r eight) p pitch (succ n) (succ h) m chain) :
-    FzPost chain world (r eight) y p (succ n) (succ h) c pitch m
-      (shFinal (spRun (blMachine b (bmRead ib71 m b) raw env) (fzSteps (succ n) (succ h))
-        (blAtSite chain ib51 r m world))) :=
-  let image := seLink b (bmRead ib71 m b);
-  fzRun (siCode image) (fiLoadedCode m b loaded) (flLoadedCode m b loaded text) (fnLoadedCode m b loaded text)
-    (feLoadedCode m b loaded) (siIp b image) (siRaw raw) env chain r m world y p n h c pitch
-    vertical fit layout space rgb stride state saved outer
+        symm SpConfig d (blAtSite chain (add pos ib6e) v u world) same ret
+          (fzExit pos code exit ip raw env chain world fp y p w k c pitch m v u rbp saved outer result)))

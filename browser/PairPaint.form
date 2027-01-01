@@ -1,0 +1,55 @@
+import PairNull
+import PairResult
+
+# 59 through brPixel, 13 to scale and test, 3 for the epilogue.
+def pmPaintSteps (w h : Nat) : Nat := add (mul (ftSteps w) h) ib4b
+
+theorem pmDuration (w h : Nat) : Eq Nat (add (fvSteps w h) ib3b) (pmPaintSteps w h) :=
+  let rows := mul (ftSteps w) h;
+  symm Nat (add three rows) (add rows three) (add_comm three rows)
+    (fun (t : Nat) => Eq Nat (add t ib48) (pmPaintSteps w h)) (eq_refl (pmPaintSteps w h))
+
+# One history from the first argument reload at brFill site 64 through
+# the CALL, every store on every line, LEAVE and the outer RET.
+theorem fillCalledPaint (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (loaded : GbAt b bpText m) (fits : PmFits b) (start : PnStart r m) (stack : PmStack r) (n h : Nat)
+    (base : Lt zero (pmPixels r m)) (span : Lt (add (pmPixels r m) (fvSize (pmPitch r m) (pmHeight r m))) swBase)
+    (view : Lt (add (pmScroll r m) (pmHeight r m)) swBase) (top : Le (pmScroll r m) (pnY r m))
+    (cols : Le (add (pnX r m) (succ n)) (pmPitch r m)) (rows : Le (add (pnRow r m) (succ h)) (pmHeight r m))
+    (space : FvSpace (r eight) (pmPixels r m) (pmPitch r m) (pmHeight r m)) (rgb : PxRGB (pmInk r m))
+    (count : Eq Nat (pnHome r m ib20) (succ n)) (stride : Eq Nat (pnHome r m ib38) (pmPitch r m))
+    (limit : Eq Nat (pnHome r m ib40) (add (pnY r m) (succ h)))
+    (outer : FvOuter (pmIpMap b m) (r eight) (pmPixels r m) (pmPitch r m) (pmHeight r m) m chain) :
+    PmPaint chain r m world (succ n) (succ h)
+      (pnExit b raw env chain r m world (pmPaintSteps (succ n) (succ h))) :=
+  let code := siCode (bpLoaded m b);
+  let ip := pmIpMap b m;
+  let link := pnLink b;
+  let fp := r eight;
+  let pixels := pmPixels r m;
+  let width := pmPitch r m;
+  let height := pmHeight r m;
+  let scroll := pmScroll r m;
+  let x := pnX r m;
+  let row := pnRow r m;
+  let w := succ n;
+  let k := succ h;
+  let p := pnAddress r m;
+  let steps := fvSteps w k;
+  let sites := pmPack code (pmLoaded m b loaded fits);
+  let first := pixelLoadedAddress b raw env chain r m world loaded (pmReturnFit b fits) start span
+    (fhClip x w width zero cols (le_zero n)) top (fhClip row k height zero rows (le_zero h));
+  let source := pmSource r m n h base span view top cols rows;
+  let run := pmJoin b raw env chain r m world p ib3b steps (PmPaint chain r m world w k) first
+    (fun (a u : SpMap) (value : Eq Nat (a zero) p) (bp : Eq Nat (a eight) fp) (live : PdLive r m link u)
+        (pixel : PuExec (pnDoc r m) x (pnY r m) m p) =>
+      let ready := pmStart r m a u link w k stack base span view top cols rows space count stride limit value bp live;
+      let safe := FvSaved fp pixels width height (swAdd fp eight);
+      let back := pmOuter ip r m u link stack live safe chain outer;
+      let run := fvRun ib3a code (PmSuffix_scale code sites) (PmSuffix_line code sites) (PmSuffix_fill code sites)
+        (PmSuffix_jump code sites) (PmSuffix_exit code sites) ip (siRaw raw) env chain a u world
+        pixels width height scroll x row n h (pmInk r m) rgb ready
+        (symm Nat (a eight) fp bp (fun (f : Nat) => FvOuter ip f pixels width height u chain) back);
+      pmDeliver chain r m world a u w k link stack live bp pixel source
+        (shFinal (spRun (pmStep b m raw env) steps (blAtSite chain ib7e a u world))) run);
+  pmDuration w k (fun (t : Nat) => PmPaint chain r m world w k (pnExit b raw env chain r m world t)) run
