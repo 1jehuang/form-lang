@@ -5,11 +5,11 @@ def rCaseDelta : RenderWord := 0x20
 # The same handlers as fState, except that a byte read also consults the
 # stable snapshot. In particular write64 is still forbidden, and a write32
 # would have to account for its effect on the state seen by the caller.
-def nameState (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def nameState (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
     (byte : V -> V -> V) (A : Type1) (body : (RenderWord -> V) -> FEffects V M A) : A :=
   let R := M -> Prop;
-  fState V M n plus sat mul lt load put A
+  fState V M n ops plus sat mul lt load put A
     (fun (word : RenderWord -> V) (eq less : Branch V R)
         (add sub wrap times band bor bxor shl shr : V -> V -> V)
         (quot rem read8 read16 read32 read64 : Read V R)
@@ -22,15 +22,15 @@ def NameRet (V M : Type1) : Type1 := (V -> M -> Prop) -> M -> Prop
 
 # ASCII folding changes only bytes in the inclusive A..Z range.
 def FoldGoal (t : ArchTotalSig_brFold) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (byte : V -> V -> V) (c : V) (k : V -> M -> Prop) (mem : M),
     FTestLt V lt -> (lt c (n rUpperA) -> k c mem) -> (lt (n rUpperZ) c -> k c mem) ->
     (FLe V lt (n rUpperA) c -> FLe V lt c (n rUpperZ) -> k (plus c (n rCaseDelta)) mem) ->
-    nameState V M n plus sat mul lt load put byte (V -> NameRet V M) (t V M) c k mem
+    nameState V M n ops plus sat mul lt load put byte (V -> NameRet V M) (t V M) c k mem
 
 theorem foldTotal : FoldGoal ArchTotal_brFold :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (byte : V -> V -> V) (c : V) (k : V -> M -> Prop) (mem : M) (dec : FTestLt V lt)
       (below : lt c (n rUpperA) -> k c mem) (above : lt (n rUpperZ) c -> k c mem)
@@ -71,15 +71,15 @@ def NameExact (V : Type1) (n : RenderWord -> V) (plus byte : V -> V -> V)
 # The mode here is exact comparison, the only mode used by brEq. The
 # different-byte branch tests the actual mode before either fold call.
 def CompareGoal (t : ArchTotalSig_brCompare) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (byte : V -> V -> V) (a b result : V) (k : V -> M -> Prop) (mem : M),
     FTestZero V (n rZero) -> NameExact V n plus byte a b result -> k result mem ->
-    nameState V M n plus sat mul lt load put byte (V -> V -> V -> NameRet V M) (t V M)
+    nameState V M n ops plus sat mul lt load put byte (V -> V -> V -> NameRet V M) (t V M)
       a b (n rZero) k mem
 
 theorem compareTotal : CompareGoal ArchTotal_brCompare :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (byte : V -> V -> V) (a b result : V) (k : V -> M -> Prop) (mem : M)
       (dec : FTestZero V (n rZero)) (evidence : NameExact V n plus byte a b result) (post : k result mem)
@@ -89,7 +89,7 @@ theorem compareTotal : CompareGoal ArchTotal_brCompare :=
     let head := fun (u : V) => byte u z;
     let step := fun (u : V) => plus u one;
     let eq := fun (u v : V) => FEq V (head u) (head v);
-    let fold := nameState V M n plus sat mul lt load put byte (V -> NameRet V M) (ArchTotal_brFold V M);
+    let fold := nameState V M n ops plus sat mul lt load put byte (V -> NameRet V M) (ArchTotal_brFold V M);
     let folded := fun (u v f : V) => fold (head u) (fun (x : V) => fold (head v)
       (fun (y : V) (m : M) => FChoice (FEq V x y) (same u v f x m) (no m)));
     let diff := fun (u v f : V) (m : M) => FChoice (FEq V f z) (no m) (folded u v f m);
@@ -130,10 +130,10 @@ theorem compareTotal : CompareGoal ArchTotal_brCompare :=
           (fNo right (no mem) (again a b) h (scan r bytes finish))) post
 
 def NameGoal (t : ArchTotalSig_brEq) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (byte : V -> V -> V) (a b result : V) (k : V -> M -> Prop) (mem : M),
     FTestZero V (n rZero) -> NameExact V n plus byte a b result -> k result mem ->
-    nameState V M n plus sat mul lt load put byte (V -> V -> NameRet V M) (t V M) a b k mem
+    nameState V M n ops plus sat mul lt load put byte (V -> V -> NameRet V M) (t V M) a b k mem
 
 theorem nameTotal : NameGoal ArchTotal_brEq := compareTotal

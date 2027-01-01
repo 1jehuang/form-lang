@@ -1,5 +1,3 @@
-def rFrameOutput : RenderWord := 0x48
-def rByteCount : RenderWord := 0x1c
 def rMatch : RenderWord := 0x28
 def rAnchor : RenderWord := 0x98
 def rExtent : RenderWord := 0xa0
@@ -10,22 +8,22 @@ def rExtent : RenderWord := 0xa0
 def NoSelection (V : Type1) (z a b : V) : Prop :=
   forall (P : Prop), (FEq V a z -> P) -> (FEq V b z -> P) -> P
 
-def overlayExec (t : ArchTotalSig_rfOverlay) (V M : Type1) (n : RenderWord -> V)
+def overlayExec (t : ArchTotalSig_rfOverlay) (V M : Type1) (n : RenderWord -> V) (ops : FBits V)
     (plus sat mul : V -> V -> V) (lt : V -> V -> Prop) (load : V -> V -> V)
     (put : V -> V -> M -> M) (d a b m : V) (k : V -> M -> Prop) (s : M) : Prop :=
   let three := SCall3 V M;
-  fState V M n plus sat mul lt load put (three -> three -> SCall4 V M) (t V M)
+  fState V M n ops plus sat mul lt load put (three -> three -> SCall4 V M) (t V M)
     (sReject3 V M) (sReject3 V M) d a b m k s
 
 def OverlayGoal (t : ArchTotalSig_rfOverlay) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (d a b m : V) (k : V -> M -> Prop) (s : M),
     FTestZero V (n rZero) -> NoSelection V (n rZero) a b -> FEq V (load m (n rZero)) (n rZero) ->
-    k (n rZero) s -> overlayExec t V M n plus sat mul lt load put d a b m k s
+    k (n rZero) s -> overlayExec t V M n ops plus sat mul lt load put d a b m k s
 
 theorem overlayTotal : OverlayGoal ArchTotal_rfOverlay :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (d a b m : V) (k : V -> M -> Prop) (s : M) =>
     let z := n rZero;
@@ -49,28 +47,21 @@ theorem overlayTotal : OverlayGoal ArchTotal_rfOverlay :=
 def wideStore (V M : Type1) (plus : V -> V -> V) (write : V -> V -> M -> M) : Write V (M -> Prop) :=
   fun (base off value : V) (next : M -> Prop) (s : M) => next (write (plus base off) value s)
 
-def published (V M : Type1) (n : RenderWord -> V) (plus mul load : V -> V -> V)
-    (put write : V -> V -> M -> M) (frame doc : V) (s : M) : M :=
-  let size := mul (mul (load doc (n rWidth)) (load doc (n rHeight))) (n rPixelBytes);
-  let reply := load frame (n rReply);
-  let pointer := write (plus frame (n rFrameOutput)) (load doc (n rPixels)) s;
-  put (plus reply (n rByteCount)) size pointer
-
-def publishExec (t : ArchTotalSig_rfPublish) (V M : Type1) (n : RenderWord -> V)
+def publishExec (t : ArchTotalSig_rfPublish) (V M : Type1) (n : RenderWord -> V) (ops : FBits V)
     (plus sat mul : V -> V -> V) (lt : V -> V -> Prop) (load : V -> V -> V)
     (put write : V -> V -> M -> M) (frame doc : V) (k : V -> M -> Prop) (s : M) : Prop :=
-  sState V M n plus sat mul lt load put plus (wideStore V M plus write)
+  sState V M n ops plus sat mul lt load put (wideStore V M plus write)
     (Read V (M -> Prop)) (t V M) frame doc k s
 
 def PublishGoal (t : ArchTotalSig_rfPublish) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put write : V -> V -> M -> M)
       (frame doc : V) (k : V -> M -> Prop) (s : M),
     k (n rOne) (published V M n plus mul load put write frame doc s) ->
-    publishExec t V M n plus sat mul lt load put write frame doc k s
+    publishExec t V M n ops plus sat mul lt load put write frame doc k s
 
 theorem publishTotal : PublishGoal ArchTotal_rfPublish :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put write : V -> V -> M -> M)
       (frame doc : V) (k : V -> M -> Prop) (s : M)
       (ok : k (n rOne) (published V M n plus mul load put write frame doc s)) => ok
@@ -78,12 +69,12 @@ theorem publishTotal : PublishGoal ArchTotal_rfPublish :=
 def RasterPorts (V M : Type1) : Type1 :=
   PaintPorts V M (SCall3 V M -> SCall3 V M -> Read V (M -> Prop))
 
-def rasterExec (t : ArchTotalSig_rfRaster) (V M : Type1) (n : RenderWord -> V)
+def rasterExec (t : ArchTotalSig_rfRaster) (V M : Type1) (n : RenderWord -> V) (ops : FBits V)
     (plus sat mul : V -> V -> V) (lt : V -> V -> Prop) (load : V -> V -> V)
-    (put write : V -> V -> M -> M) (band byte : V -> V -> V)
+    (put write : V -> V -> M -> M) (byte : V -> V -> V)
     (html body frame doc : V) (k : V -> M -> Prop) (s : M) : Prop :=
   let run := SCall3 V M -> SCall3 V M -> Read V (M -> Prop);
-  paintPorts V M run html body (paintState V M n plus sat mul lt load put band byte
+  paintPorts V M run html body (paintState V M n ops plus sat mul lt load put byte
     (wideStore V M plus write) (RasterPorts V M) (t V M))
     (sReject3 V M) (sReject3 V M) frame doc k s
 
@@ -97,27 +88,27 @@ def NoOverlay (V : Type1) (n : RenderWord -> V) (load : V -> V -> V) (frame : V)
 # Frame.output or Notice.bytes occurs after a failed paint. On success,
 # the same painted state continues through the two publication stores.
 def RasterGoal (t : ArchTotalSig_rfRaster) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put write : V -> V -> M -> M)
-      (band byte equal : V -> V -> V) (html body frame doc : V) (k : V -> M -> Prop) (s : M),
+      (byte equal : V -> V -> V) (html body frame doc : V) (k : V -> M -> Prop) (s : M),
     FillArithmetic V n plus sat mul lt -> FillSurface V n plus sat mul lt load doc ->
     FNot (FEq V (n rOne) (n rZero)) -> CanvasDecrease V n sat lt ->
-    CanvasNames V n plus load equal byte html body -> PaintReady V n plus sat lt load band doc ->
+    CanvasNames V n plus sat load equal byte html body doc -> PaintReady V n plus sat lt load (FBits_band V ops) doc ->
     NoOverlay V n load frame ->
     (forall (out : M), Painted V M n plus sat mul lt load put equal html body doc s out ->
       FEq V (load doc (n rDocError)) (n rZero) -> k (n rOne) (published V M n plus mul load put write frame doc out)) ->
     (forall (out : M), Painted V M n plus sat mul lt load put equal html body doc s out ->
       FNot (FEq V (load doc (n rDocError)) (n rZero)) -> k (n rZero) out) ->
-    rasterExec t V M n plus sat mul lt load put write band byte html body frame doc k s
+    rasterExec t V M n ops plus sat mul lt load put write byte html body frame doc k s
 
 theorem rasterTotal : RasterGoal ArchTotal_rfRaster :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put write : V -> V -> M -> M)
-      (band byte equal : V -> V -> V) (html body frame doc : V) (k : V -> M -> Prop) (s : M)
+      (byte equal : V -> V -> V) (html body frame doc : V) (k : V -> M -> Prop) (s : M)
       (arith : FillArithmetic V n plus sat mul lt) (surf : FillSurface V n plus sat mul lt load doc)
       (distinct : FNot (FEq V (n rOne) (n rZero))) (dec : CanvasDecrease V n sat lt)
-      (keys : CanvasNames V n plus load equal byte html body)
-      (ready : PaintReady V n plus sat lt load band doc) (off : NoOverlay V n load frame) =>
+      (keys : CanvasNames V n plus sat load equal byte html body doc)
+      (ready : PaintReady V n plus sat lt load (FBits_band V ops) doc) (off : NoOverlay V n load frame) =>
     let z := n rZero;
     let one := n rOne;
     let ok := FEq V (load doc (n rDocError)) z;
@@ -127,17 +118,17 @@ theorem rasterTotal : RasterGoal ArchTotal_rfRaster :=
     let a := load frame (n rAnchor);
     let b := load frame (n rExtent);
     let match := load frame (n rMatch);
-    let send := fun (unused : V) => publishExec ArchTotal_rfPublish V M n plus sat mul lt load put write frame doc k;
-    let overlay := overlayExec ArchTotal_rfOverlay V M n plus sat mul lt load put doc a b match send;
+    let send := fun (unused : V) => publishExec ArchTotal_rfPublish V M n ops plus sat mul lt load put write frame doc k;
+    let overlay := overlayExec ArchTotal_rfOverlay V M n ops plus sat mul lt load put doc a b match send;
     let finish := fun (result : V) (out : M) => FChoice (FEq V result z) (k z out) (overlay out);
     fun (success : forall (out : M), paint out -> ok -> k one (commit out))
         (failure : forall (out : M), paint out -> FNot ok -> k z out) =>
-      paintTotal V M n plus sat mul lt load put band byte equal (wideStore V M plus write)
+      paintTotal V M n ops plus sat mul lt load put byte equal (wideStore V M plus write)
         html body doc finish s arith surf dec keys ready
         (fun (out : M) (pixels : paint out) (good : ok) =>
           fNo (FEq V one z) (k z out) (overlay out) distinct
             (off (overlay out) (fun (no : NoSelection V z a b) (miss : FEq V (load match z) z) =>
-              overlayTotal V M n plus sat mul lt load put doc a b match send out test no miss
-                (publishTotal V M n plus sat mul lt load put write frame doc k out (success out pixels good)))))
+              overlayTotal V M n ops plus sat mul lt load put doc a b match send out test no miss
+                (publishTotal V M n ops plus sat mul lt load put write frame doc k out (success out pixels good)))))
         (fun (out : M) (pixels : paint out) (bad : FNot ok) =>
           fYes (FEq V z z) (k z out) (overlay out) (fRefl V z) (failure out pixels bad))

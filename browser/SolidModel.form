@@ -16,46 +16,46 @@ def sReject6 (V M : Type1) : SCall6 V M := fun (a b : V) => sReject4 V M
 # Use the same immutable record reads and state-threaded pixel stores as
 # brFill. The control mask needs bitwise and. The image path's write64 is
 # arbitrary so a caller can interpret its own wide stores independently.
-def sInterpret (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def sInterpret (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop)) (k : V -> M -> Prop)
+    (wide : Write V (M -> Prop)) (k : V -> M -> Prop)
     (A : Type1) (body : FHooks V M A) : A :=
   let R := M -> Prop;
-  fInterpret V M n plus sat mul lt load put k A
+  fInterpret V M n ops plus sat mul lt load put k A
     (fun (lit : RenderWord -> V) (ret : V -> R) (eq less : Branch V R)
-        (add sub wrap times mask bor bxor shl shr : V -> V -> V)
+        (add sub wrap times band bor bxor shl shr : V -> V -> V)
         (quot rem read8 read16 read32 read64 : Read V R) (write8 write16 write32 write64 : Write V R) =>
       body lit ret eq less add sub wrap times band bor bxor shl shr
         quot rem read8 read16 read32 read64 write8 write16 write32 wide)
 
 # Composed procedures take the return continuation after their arguments,
 # rather than between the literal and branch handlers as a single cut does.
-def sState (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def sState (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop))
+    (wide : Write V (M -> Prop))
     (A : Type1) (body : (RenderWord -> V) -> FEffects V M A) : A :=
-  sInterpret V M n plus sat mul lt load put band wide (fun (v : V) (m : M) => FFalse) A
+  sInterpret V M n ops plus sat mul lt load put wide (fun (v : V) (m : M) => FFalse) A
     (fun (lit : RenderWord -> V) (ret : V -> M -> Prop) => body lit)
 
-def sBoxExec (t : ArchTotalSig_brBox) (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def sBoxExec (t : ArchTotalSig_brBox) (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+    (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M) : Prop :=
   let call := Read V (M -> Prop);
-  sState V M n plus sat mul lt load put band wide (call -> SCall6 V M -> call) (t V M)
+  sState V M n ops plus sat mul lt load put wide (call -> SCall6 V M -> call) (t V M)
     (sReject2 V M) (sReject6 V M) doc draw k mem
 
-def sChoiceExec (t : ArchTotalSig_bpChoice) (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def sChoiceExec (t : ArchTotalSig_bpChoice) (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M) : Prop :=
-  sState V M n plus sat mul lt load put band wide (Read V (M -> Prop) -> SCall3 V M) (t V M)
+    (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+  sState V M n ops plus sat mul lt load put wide (Read V (M -> Prop) -> SCall3 V M) (t V M)
     (sReject2 V M) doc draw node k mem
 
-def solidExec (t : ArchTotalSig_brPaintRun) (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def solidExec (t : ArchTotalSig_brPaintRun) (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+    (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M) : Prop :=
   let call := Read V (M -> Prop);
   let open := call -> SCall6 V M -> SCall4 V M -> call -> call -> SCall6 V M -> call -> SCall3 V M -> call;
-  sState V M n plus sat mul lt load put band wide open (t V M)
+  sState V M n ops plus sat mul lt load put wide open (t V M)
     (sReject2 V M) (sReject6 V M) (sReject4 V M) (sReject2 V M) (sReject2 V M)
     (sReject6 V M) (sReject2 V M) (sReject3 V M) doc draw k mem
 
@@ -84,18 +84,18 @@ def SolidReady (V : Type1) (n : RenderWord -> V) (lt : V -> V -> Prop) (load ban
 # about the clipping or radius loops are assumed: construct the entry in
 # every family closed under the actual cuts, using only the done rule.
 def BoxGoal (t : ArchTotalSig_brBox) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M),
+    (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M),
     FillArithmetic V n plus sat mul lt -> FillSurface V n plus sat mul lt load doc ->
     SBoxReady V n lt load draw ->
     (forall (out : M), SolidPixels V M n plus sat mul lt load put doc draw mem out -> k (n rZero) out) ->
-    sBoxExec t V M n plus sat mul lt load put band wide doc draw k mem
+    sBoxExec t V M n ops plus sat mul lt load put wide doc draw k mem
 
 theorem boxTotal : BoxGoal ArchTotal_brBox :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-      (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M)
+      (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M)
       (arith : FillArithmetic V n plus sat mul lt) (surf : FillSurface V n plus sat mul lt load doc)
       (ready : SBoxReady V n lt load draw)
       (post : forall (out : M), SolidPixels V M n plus sat mul lt load put doc draw mem out -> k (n rZero) out)
@@ -104,9 +104,9 @@ theorem boxTotal : BoxGoal ArchTotal_brBox :=
     let R := M -> Prop;
     let links := fun (A : Type1) => SCall6 V M -> Read V R -> SCall6 V M ->
       FLine V M -> FLine V M -> FClip V M -> FLine V M -> FLine V M -> FFill V M -> R -> A;
-    let fill := fillExec V M n plus sat mul lt load put;
+    let fill := fillExec V M n ops plus sat mul lt load put;
     let run := fun (A : Type1) (body : FHooks V M (links A)) =>
-      sInterpret V M n plus sat mul lt load put band wide k (links A) body fill (sReject2 V M) (sReject6 V M)
+      sInterpret V M n ops plus sat mul lt load put wide k (links A) body fill (sReject2 V M) (sReject6 V M)
         rounded bound horizontal vertical clip loop done;
     fun (start : FClose6 V M (run (FLine V M) (ArchBody_brBox_rounded V R)) rounded)
         (limit : FClose6 V M (run (FLine V M) (ArchBody_brBox_bound V R)) bound)
@@ -135,7 +135,7 @@ theorem boxTotal : BoxGoal ArchTotal_brBox :=
         (fun (borderless : flat) (straight : square) (opaque : FNot clear) =>
           fYes flat plain slow borderless (fNo clear (done mem) solid opaque
             (fYes square paint slow straight
-              (fillTotal V M n plus sat mul lt load put doc x y w h rgb next mem arith surf
+              (fillTotal V M n ops plus sat mul lt load put doc x y w h rgb next mem arith surf
                 (fun (out : M) (trace : SolidPixels V M n plus sat mul lt load put doc draw mem out) =>
                   finish out (post out trace))))))
 
@@ -143,17 +143,17 @@ theorem boxTotal : BoxGoal ArchTotal_brBox :=
 # height divisions. This result holds on any state, in particular the one
 # produced by the preceding brBox, and does not need a valid fill surface.
 def ChoiceGoal (t : ArchTotalSig_bpChoice) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M),
-    FEq V (band (load node (n rChoice)) (n rOne)) (n rZero) -> k (n rZero) mem ->
-    sChoiceExec t V M n plus sat mul lt load put band wide doc draw node k mem
+    (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M),
+    FEq V (FBits_band V ops (load node (n rChoice)) (n rOne)) (n rZero) -> k (n rZero) mem ->
+    sChoiceExec t V M n ops plus sat mul lt load put wide doc draw node k mem
 
 theorem choiceTotal : ChoiceGoal ArchTotal_bpChoice :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-      (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M)
-      (off : FEq V (band (load node (n rChoice)) (n rOne)) (n rZero)) (post : k (n rZero) mem) =>
+      (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M)
+      (off : FEq V (FBits_band V ops (load node (n rChoice)) (n rOne)) (n rZero)) (post : k (n rZero) mem) =>
     let R := M -> Prop;
     let four := V -> V -> V -> V -> R;
     let five := V -> four;
@@ -161,8 +161,8 @@ theorem choiceTotal : ChoiceGoal ArchTotal_bpChoice :=
     let links := fun (A : Type1) => SCall6 V M -> Read V R -> five -> five -> FLine V M -> four -> R -> A;
     fun (tick dot : five) (inset : FLine V M) (small : four) (done : R) =>
       let run := fun (A : Type1) (body : FHooks V M (links A)) =>
-        sInterpret V M n plus sat mul lt load put band wide k (links A) body
-          (fillExec V M n plus sat mul lt load put) (sReject2 V M) tick dot inset small done;
+        sInterpret V M n ops plus sat mul lt load put wide k (links A) body
+          (fillExec V M n ops plus sat mul lt load put) (sReject2 V M) tick dot inset small done;
       fun (mark : close (run five (ArchBody_bpChoice_tick V R)) tick)
           (circle : close (run five (ArchBody_bpChoice_dot V R)) dot)
           (row : FClose6 V M (run (FLine V M) (ArchBody_bpChoice_inset V R)) inset)
@@ -172,26 +172,26 @@ theorem choiceTotal : ChoiceGoal ArchTotal_bpChoice :=
         let short := FChoice (lt (load draw (n rDrawH)) (n 0x4)) skip FFalse;
         let narrow := FChoice (lt (load draw (n rDrawW)) (n 0x4)) skip short;
         let markPath := FChoice (lt (n rRGB) (load node (n 0x50))) skip narrow;
-        fYes (FEq V (band (load node (n rChoice)) (n rOne)) (n rZero)) skip markPath off (finish mem post)
+        fYes (FEq V (FBits_band V ops (load node (n rChoice)) (n rOne)) (n rZero)) skip markPath off (finish mem post)
 
 # The display list caller needs no hypothesis about hover, focus or the
 # display type. brLink runs first, brBox threads its output into bpChoice,
 # then the null link bypasses the interactive outline in that same state.
 def SolidGoal (t : ArchTotalSig_brPaintRun) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-    (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M),
+    (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M),
     FillArithmetic V n plus sat mul lt -> FillSurface V n plus sat mul lt load doc ->
-    SolidReady V n lt load band draw ->
+    SolidReady V n lt load (FBits_band V ops) draw ->
     (forall (out : M), SolidPixels V M n plus sat mul lt load put doc draw mem out -> k (n rZero) out) ->
-    solidExec t V M n plus sat mul lt load put band wide doc draw k mem
+    solidExec t V M n ops plus sat mul lt load put wide doc draw k mem
 
 theorem solidTotal : SolidGoal ArchTotal_brPaintRun :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
-      (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M)
+      (wide : Write V (M -> Prop)) (doc draw : V) (k : V -> M -> Prop) (mem : M)
       (arith : FillArithmetic V n plus sat mul lt) (surf : FillSurface V n plus sat mul lt load doc)
-      (ready : SolidReady V n lt load band draw)
+      (ready : SolidReady V n lt load (FBits_band V ops) draw)
       (post : forall (out : M), SolidPixels V M n plus sat mul lt load put doc draw mem out -> k (n rZero) out)
       (text : FFill V M) (outline control : FLine V M) (active : V -> V -> V -> V -> M -> Prop) (done : M -> Prop) =>
     let R := M -> Prop;
@@ -200,11 +200,11 @@ theorem solidTotal : SolidGoal ArchTotal_brPaintRun :=
     let call := Read V R;
     let links := fun (A : Type1) => unary -> call -> SCall6 V M -> SCall4 V M -> call -> call -> call ->
       SCall3 V M -> SCall3 V M -> FFill V M -> FLine V M -> FLine V M -> four -> R -> A;
-    let lookup := fState V M n plus sat mul lt load put unary (ArchTotal_brLink V M);
-    let box := sBoxExec ArchTotal_brBox V M n plus sat mul lt load put band wide;
-    let choice := sChoiceExec ArchTotal_bpChoice V M n plus sat mul lt load put band wide;
+    let lookup := fState V M n ops plus sat mul lt load put unary (ArchTotal_brLink V M);
+    let box := sBoxExec ArchTotal_brBox V M n ops plus sat mul lt load put wide;
+    let choice := sChoiceExec ArchTotal_bpChoice V M n ops plus sat mul lt load put wide;
     let run := fun (A : Type1) (body : FHooks V M (links A)) =>
-      sInterpret V M n plus sat mul lt load put band wide k (links A) body lookup
+      sInterpret V M n ops plus sat mul lt load put wide k (links A) body lookup
         (sReject2 V M) (sReject6 V M) (sReject4 V M) (sReject2 V M) (sReject2 V M)
         box choice (sReject3 V M) text outline control active done;
     fun (glyph : FClose8 V M (run (FFill V M) (ArchBody_brPaintRun_text V R)) text)
@@ -239,18 +239,18 @@ theorem solidTotal : SolidGoal ArchTotal_brPaintRun :=
       let start := lookup hovered dispatch mem;
       ready (FChoice empty (done mem) start)
         (fun (live : FNot empty) (solid : isBox) (unlinked : plain)
-            (off : FEq V (band (load node (n rChoice)) one) z) (opaque : SBoxReady V n lt load draw) =>
+            (off : FEq V (FBits_band V ops (load node (n rChoice)) one) z) (opaque : SBoxReady V n lt load draw) =>
           let drawBox := fun (hover : V) =>
             fYes isBox (paint hover mem) (other hover mem) solid
-              (boxTotal V M n plus sat mul lt load put band wide doc draw (mark hover) mem arith surf opaque
+              (boxTotal V M n ops plus sat mul lt load put wide doc draw (mark hover) mem arith surf opaque
                 (fun (out : M) (trace : SolidPixels V M n plus sat mul lt load put doc draw mem out) =>
                   let ctl := control doc draw kind link hover focus out;
                   let interactive := FChoice button ctl (FChoice field ctl (active doc draw link focus out));
-                  choiceTotal V M n plus sat mul lt load put band wide doc draw node (after hover) out off
+                  choiceTotal V M n ops plus sat mul lt load put wide doc draw node (after hover) out off
                     (check doc draw kind link hover focus out
                       (fYes plain (done out) interactive unlinked (finish out (post out trace))))));
           fNo empty (done mem) start live
-            (linkTotal V M n plus sat mul lt load put hovered dispatch mem
+            (linkTotal V M n ops plus sat mul lt load put hovered dispatch mem
               (FArithmetic_test V z one plus sat mul lt arith)
               (fun (null : FEq V hovered z) => drawBox z)
               (fun (found : FNot (FEq V hovered z)) => drawBox (load hovered (n rNodeLink)))))

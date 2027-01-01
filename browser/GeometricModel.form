@@ -1,0 +1,93 @@
+# An empty draw has no vertical constraint. For unsigned modular addition,
+# positive height must strictly advance the start (no wrapped y + h).
+def DrawEnd (V : Type1) (n : RenderWord -> V) (plus : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (p : V) : Prop :=
+  let y := load p (n rDrawY);
+  let h := load p (n rDrawH);
+  FNot (FEq V h (n rZero)) -> lt y (plus y h)
+
+def DrawEnds (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (doc : V) : Prop :=
+  let next := fun (p : V) => plus p (n rDrawBytes);
+  let prev := fun (k : V) => sat k (n rOne);
+  let first := load doc (n rDraws);
+  let count := load doc (n rLength);
+  forall (p k : V), RecordAt V (n rZero) next prev first count p k -> FNot (FEq V k (n rZero)) ->
+    DrawEnd V n plus lt load p
+
+# The row bounds are precisely FPoint_top and FPoint_bottom. The culling
+# tests use the opposite operand order for both additions.
+theorem inDrawVisible (V : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (doc i j p : V)
+    (arith : FillArithmetic V n plus sat mul lt) (safe : DrawEnd V n plus lt load p)
+    (top : FLe V lt (load doc (n rScroll)) j)
+    (bottom : lt j (plus (load doc (n rHeight)) (load doc (n rScroll))))
+    (hit : inDraw V n sat lt load i j p) :
+    (let scroll := load doc (n rScroll);
+    DrawVisible V n plus lt load scroll (plus scroll (load doc (n rHeight))) p) :=
+  let z := n rZero;
+  let one := n rOne;
+  let ord := FArithmetic_order V z one plus sat mul lt arith;
+  let alg := FArithmetic_algebra V z one plus sat mul lt arith;
+  let before := FOrder_before V lt ord;
+  let comm := FAlgebra_comm V z one plus mul alg;
+  let scroll := load doc (n rScroll);
+  let height := load doc (n rHeight);
+  let x := load p (n rDrawX);
+  let y := load p (n rDrawY);
+  let w := load p (n rDrawW);
+  let h := load p (n rDrawH);
+  fun (Q : Prop) (use : lt y (plus scroll height) -> lt scroll (plus h y) -> Q) =>
+    hit Q (fun (left : FLe V lt x i) (dx : lt (sat i x) w) (above : FLe V lt y j) (dy : lt (sat j y) h) =>
+      let below := pointBeforeEnd V n plus sat mul lt arith y h j safe dy;
+      use (comm height scroll (lt y) (before y j (plus height scroll) above bottom))
+        (comm y h (lt scroll) (before scroll j (plus y h) top below)))
+
+# Only the original rectangles test coverage. A miss carries the incoming
+# color to the suffix, a hit passes the record's ink, and an empty suffix
+# returns its incoming color. The order and initial paper are unchanged.
+def GeometricPixel (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (doc i j paper final : V) : Prop :=
+  Layers V (n rZero) (fun (p : V) => plus p (n rDrawBytes)) (fun (k : V) => sat k (n rOne))
+    (inDraw V n sat lt load i j) (drawInk V n load) (load doc (n rDraws)) (load doc (n rLength)) paper final
+
+theorem geometricPixel (V : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (doc i j paper final : V)
+    (arith : FillArithmetic V n plus sat mul lt) (ends : DrawEnds V n plus sat lt load doc)
+    (top : FLe V lt (load doc (n rScroll)) j)
+    (bottom : lt j (plus (load doc (n rHeight)) (load doc (n rScroll))))
+    (pixel : LayerPixel V n plus sat lt load doc i j paper final) :
+    GeometricPixel V n plus sat lt load doc i j paper final :=
+  let z := n rZero;
+  let next := fun (p : V) => plus p (n rDrawBytes);
+  let prev := fun (k : V) => sat k (n rOne);
+  let first := load doc (n rDraws);
+  let count := load doc (n rLength);
+  let scroll := load doc (n rScroll);
+  let visible := DrawVisible V n plus lt load scroll (plus scroll (load doc (n rHeight)));
+  let inside := inDraw V n sat lt load i j;
+  let covers := CoversPoint V visible inside;
+  let ink := drawInk V n load;
+  let live := fun (k : V) => FNot (FEq V k z);
+  let at := RecordAt V z next prev first count;
+  let step := fun (P : V -> V -> Prop) => forall (p k : V), live k -> P p k -> P (next p) (prev k);
+  let advance := fun (p k : V) (more : live k) (here : at p k) (P : V -> V -> Prop)
+      (start : P first count) (inc : step P) => inc p k more (here P start inc);
+  fun (P : V -> V -> V -> V -> Prop)
+      (stop : forall (p k c : V), FEq V k z -> P p k c c)
+      (keep : forall (p k c u : V), live k -> FNot (inside p) -> P (next p) (prev k) c u -> P p k c u)
+      (replace : forall (p k c u : V), live k -> inside p -> P (next p) (prev k) (ink p) u -> P p k c u) =>
+    let result := fun (p k c u : V) => at p k -> P p k c u;
+    pixel result
+      (fun (p k c : V) (end : FEq V k z) (here : at p k) => stop p k c end)
+      (fun (p k c u : V) (more : live k) (miss : FNot (covers p))
+          (tail : result (next p) (prev k) c u) (here : at p k) =>
+        let outside := fun (box : inside p) =>
+          let shown := inDrawVisible V n plus sat mul lt load doc i j p arith (ends p k here more) top bottom box;
+          miss (fun (Q : Prop) (both : visible p -> inside p -> Q) => both shown box);
+        keep p k c u more outside (tail (advance p k more here)))
+      (fun (p k c u : V) (more : live k) (hit : covers p)
+          (tail : result (next p) (prev k) (ink p) u) (here : at p k) =>
+        replace p k c u more (hit (inside p) (fun (shown : visible p) (box : inside p) => box))
+          (tail (advance p k more here)))
+      (fun (R : V -> V -> Prop) (start : R first count) (inc : step R) => start)

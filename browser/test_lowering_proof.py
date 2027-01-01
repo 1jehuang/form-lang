@@ -37,6 +37,25 @@ class LoweringProofTest(unittest.TestCase):
     def test_checked_publication(self):
         lowering_proof.check(self.proofs, self.source, self.pin, self.procs)
 
+    def repin_display(self, source, text):
+        text = re.sub(rb'(?m)^module Display [0-9a-f]{64}$',
+                      b'module Display ' + lowering_proof._closure(source, 'Display'), text)
+        (source / 'Profile.form').write_bytes(text)
+        return '2:' + sha256(text).hexdigest() + ':' + self.pin.split(':', 2)[2]
+
+    def test_wrong_shared_output_slot(self):
+        # Keep both independent executions intact. Only the mathematical
+        # publication destination changes, with its source digest refreshed.
+        source = self.work / 'wrong-slot'
+        shutil.copytree(self.source, source)
+        spec = source / 'PublishSpec.form'
+        text = spec.read_bytes()
+        self.assertEqual(text.count(b'0x1c'), 1)
+        spec.write_bytes(text.replace(b'0x1c', b'0x18'))
+        pin = self.repin_display(source, (source / 'Profile.form').read_bytes())
+        with self.assertRaisesRegex(ValueError, 'declaration blEffect failed type checking'):
+            lowering_proof.check(self.proofs, source, pin, self.procs)
+
     def test_matching_source_and_flow_but_wrong_return(self):
         # Even an independently re-approved source and flow must give the
         # result of the same machine steps, not just agree with each other.
@@ -51,10 +70,7 @@ class LoweringProofTest(unittest.TestCase):
         flow, = re.findall(rb'(?m)^flow rfPublish : .*$', text)
         self.assertEqual(flow.count(b'ret (n 0x1)'), 1)
         text = text.replace(flow, flow.replace(b'ret (n 0x1)', b'ret (n 0x2)'))
-        text = re.sub(rb'(?m)^module Display [0-9a-f]{64}$',
-                      b'module Display ' + lowering_proof._closure(source, 'Display'), text)
-        profile.write_bytes(text)
-        pin = '2:' + sha256(text).hexdigest() + ':' + self.pin.split(':', 2)[2]
+        pin = self.repin_display(source, text)
         with self.assertRaisesRegex(ValueError, 'declaration blDone failed type checking'):
             lowering_proof.check(self.proofs, source, pin, self.procs)
 

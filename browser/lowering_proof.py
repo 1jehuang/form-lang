@@ -3,7 +3,8 @@
 The ordinary whole-component architecture and machine checks remain required.
 This extra Form root reflects the *verbatim* procedure against its original
 flow, not a regenerated plan. Form checks the proposed linked sites against
-machine_proof's encoding, and their spRun endpoint against ArchBody_rfPublish.
+machine_proof's encoding, and their spRun endpoint against ArchBody_rfPublish
+and the renderer's shared published memory transition.
 The source slice, ELF placement and quotation are trusted adapters. The theorem
 is for an isolated call with immutable instruction fetch, no interrupts and
 permitted accesses, not a loader or physical CPU theorem.
@@ -17,9 +18,11 @@ from . import machine_proof as machine
 
 require = machine.require
 # Additional proof closure. Machine.form and its imports are already pinned
-# in machine.stage. The layout declarations belong to the source closure.
+# in machine.stage. Shared declarations must come from the approved source
+# closure itself, not from a second copy of the ABI or memory transition.
+SHARED = ('Types', 'FrameTypes', 'RenderModel', 'SurfaceModel', 'PublishSpec')
 EXTRA = ('AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '816efd5e39d08a237dd8004ca2242d5fed351e5d344c88225749846e0c4d6daa'
+PIN = '647b7af073dc329330b90d6d8f329b9ef7c1476660fcef39fd4016c05796a752'
 
 
 def _libraries(source):
@@ -28,7 +31,7 @@ def _libraries(source):
             *(kernel / 'access' / f'{name}.form' for name in EXTRA)]
 
 
-def _closure(directory, root):
+def _closure(directory, root, required=()):
     """Same ordered import request batches as Form's architecture loader."""
     loaded, digest = {}, sha256()
 
@@ -48,6 +51,7 @@ def _closure(directory, root):
         count, seen = len(loaded), set()
         visit(root)
         if len(loaded) == count:
+            require(set(required) <= loaded.keys(), 'missing shared publication model')
             return digest.hexdigest().encode('ascii')
 
 
@@ -80,7 +84,7 @@ def check(work, source, pin, procs):
     require(pin.split()[0].startswith('2:' + sha256(profile).hexdigest() + ':') and
             'Display' in pin.split()[1:], 'unapproved lowering profile')
     modules = re.findall(rb'(?m)^module Display ([0-9a-f]{64})$', profile)
-    require(modules == [_closure(source, 'Display')], 'changed Display lowering source closure')
+    require(modules == [_closure(source, 'Display', SHARED)], 'changed Display lowering source closure')
     bodies = re.findall(rb'(?ms)^proc rfPublish [^\n]+\n.*?^end\n', (source / 'Display.form').read_bytes())
     flows = re.findall(rb'(?m)^proc rfPublish [^\n]+\nflow rfPublish : [^\n]+\n', profile)
     candidates = [p for p in procs if p.name == 'rfPublish']
@@ -92,8 +96,8 @@ def check(work, source, pin, procs):
         digest.update(path.name.encode('ascii') + b'\0' + data + b'\0')
         (work / path.name).write_bytes(data)
     require(digest.hexdigest() == PIN, 'lowering proof closure differs from review')
-    for name in ('Types.form', 'FrameTypes.form'):
-        (work / name).write_bytes((source / name).read_bytes())
+    for name in SHARED:
+        (work / f'{name}.form').write_bytes((source / f'{name}.form').read_bytes())
     _layout(work, candidates[0])
     root = work / 'Publish.form'
     root.write_bytes(b'import Types\nimport FrameTypes\nimport Lowering\nsystem implements LowerProfile\n' + bodies[0])
@@ -108,5 +112,5 @@ def check(work, source, pin, procs):
             'Form rejected rfPublish lowering:\n' + result.stdout[-700:])
     lines = result.stdout.splitlines()
     for name in ('ArchBody_rfPublish', 'ArchFlow_rfPublish', 'bytes_rfPublish_0', 'verifiedRF',
-                 'blLayout', 'blRun', 'blLinkedRun', 'publishLowered'):
+                 'blLayout', 'blRun', 'blLinkedRun', 'publishLowered', 'blEffect', 'publishEffect'):
         require(lines.count(f'checked {name} by term') == 1, f'missing or repeated lowering claim: {name}')

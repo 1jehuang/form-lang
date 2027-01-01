@@ -1,0 +1,135 @@
+# Reading back a pixel after publication also traverses the pointer write
+# (eight bytes) and the count write (four). Require the ordinary frame laws
+# of those stores and explicit separation, not a frame property of rfPublish.
+def rWideBytes : RenderWord := 0x8
+
+def WideApart (V : Type1) (n : RenderWord -> V) (plus : V -> V -> V) (lt : V -> V -> Prop)
+    (a p : V) : Prop :=
+  forall (i j : V), lt i (n rWideBytes) -> lt j (n rPixelBytes) -> FNot (FEq V (plus a i) (plus p j))
+
+def WideFrame (V M : Type1) (n : RenderWord -> V) (plus : V -> V -> V) (lt : V -> V -> Prop)
+    (write : V -> V -> M -> M) (read : V -> M -> V) (p : V) : Prop :=
+  forall (a value : V) (s : M), WideApart V n plus lt a p -> FEq V (read p (write a value s)) (read p s)
+
+# Keep the original result even when the document cannot establish safe
+# vertical endpoints. With nonwrap, no culling test remains in the rule.
+structure PixelRule (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
+    (lt : V -> V -> Prop) (load equal : V -> V -> V) (html body doc i j paper final : V) : Prop where
+  filtered : LayerPixel V n plus sat lt load doc i j paper final;
+  rectangles : DrawEnds V n plus sat lt load doc -> GeometricPixel V n plus sat lt load doc i j paper final;
+  unique : DrawEnds V n plus sat lt load doc -> PixelMatch V n plus sat lt load equal html body doc i j final
+
+def ViewColors (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put write : V -> V -> M -> M)
+    (equal : V -> V -> V) (html body frame doc paper : V) (out : M) : Prop :=
+  forall (read : V -> M -> V) (i j : V),
+    let p := fillAddress V n plus sat mul load doc i j;
+    FPoint V M n plus sat mul lt load put read doc i j ->
+    (forall (c : V), FLe V lt c (n rRGB) -> FColor V M put read p c) ->
+    WideFrame V M n plus lt write read p ->
+    WideApart V n plus lt (plus frame (n rFrameOutput)) p ->
+    FDisjoint V n plus lt (plus (load frame (n rReply)) (n rByteCount)) p ->
+    PixelRule V n plus sat lt load equal html body doc i j paper (read p out)
+
+# One canvas choice witnesses the entire surface. No postcondition on the
+# previous framebuffer, and no parameter for an expected framebuffer.
+def PublishedView (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put write : V -> V -> M -> M)
+    (equal : V -> V -> V) (html body frame doc ret : V) (out : M) : Prop :=
+  forall (Q : Prop), (forall (paper : V), FEq V ret (n rOne) ->
+    CanvasResult V n plus sat lt load equal html body doc paper ->
+    ViewColors V M n plus sat mul lt load put write equal html body frame doc paper out -> Q) -> Q
+
+theorem publishedColors (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put write : V -> V -> M -> M)
+    (band equal : V -> V -> V) (html body frame doc : V) (mem out : M)
+    (arith : FillArithmetic V n plus sat mul lt) (ready : PaintReady V n plus sat lt load band doc)
+    (trace : Painted V M n plus sat mul lt load put equal html body doc mem out) :
+    PublishedView V M n plus sat mul lt load put write equal html body frame doc (n rOne)
+      (published V M n plus mul load put write frame doc out) :=
+  let one := n rOne;
+  let order := FArithmetic_order V (n rZero) one plus sat mul lt arith;
+  let canvas := CanvasResult V n plus sat lt load equal html body doc;
+  let view := ViewColors V M n plus sat mul lt load put write equal html body frame doc;
+  let commit := published V M n plus mul load put write frame doc out;
+  let address := fillAddress V n plus sat mul load doc;
+  let slot := plus frame (n rFrameOutput);
+  let count := plus (load frame (n rReply)) (n rByteCount);
+  let start := load doc (n rPixels);
+  let bytes := mul (mul (load doc (n rWidth)) (load doc (n rHeight))) (n rPixelBytes);
+  let mid := write slot start out;
+  fun (Q : Prop) (give : forall (paper : V), FEq V one one -> canvas paper -> view paper commit -> Q) =>
+    trace Q (fun (paper : V) (clear : M) (source : canvas paper)
+        (screen : FillScreen V M n plus sat mul lt load put doc paper mem clear)
+        (list : PaintDraws V M n plus sat mul lt load put doc clear out) =>
+      let rgb := canvasRGB V n plus sat lt load equal html body doc paper order source;
+      give paper (fRefl V one) source
+        (fun (read : V -> M -> V) (i j : V) (point : FPoint V M n plus sat mul lt load put read doc i j)
+            (store : forall (c : V), FLe V lt c (n rRGB) -> FColor V M put read (address i j) c)
+            (law : WideFrame V M n plus lt write read (address i j))
+            (separate : WideApart V n plus lt slot (address i j))
+            (apart : FDisjoint V n plus lt count (address i j)) =>
+          let see := read (address i j);
+          let color := LayerPixel V n plus sat lt load doc i j paper;
+          let before := colorsAt V M n plus sat mul lt load put band doc paper mem clear out arith ready
+            rgb screen list read i j point store;
+          let word := FPoint_frame V M n plus sat mul lt load put read doc i j point;
+          let result := fSym V (see commit) (see mid) (word count bytes mid apart) color
+            (fSym V (see mid) (see out) (law slot start out separate) color before);
+          let exact := fun (ends : DrawEnds V n plus sat lt load doc) =>
+            geometricPixel V n plus sat mul lt load doc i j paper (see commit) arith ends
+              (FPoint_top V M n plus sat mul lt load put read doc i j point)
+              (FPoint_bottom V M n plus sat mul lt load put read doc i j point) result;
+          PixelRule_mk V n plus sat lt load equal html body doc i j paper (see commit) result exact
+            (fun (ends : DrawEnds V n plus sat lt load doc) =>
+              pixelMatch V n plus sat lt load equal html body doc i j paper (see commit) source (exact ends))))
+
+# Closed output goal for an immediate, non-error local layout completion.
+# In particular the postcondition is fixed, rather than assumed for some
+# caller-supplied continuation. Every result pixel has the specified color.
+def StableColors : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+      (byte equal : V -> V -> V) (disabled readonly missing basic html body frame doc : V) (s : M),
+    PlainOp V n (load frame (n rFrameOp)) -> FEq V (load doc (n rDocError)) (n rZero) ->
+    NoticeReady V n plus load byte frame doc (load frame (n rReply)) -> Eager V n load frame ->
+    FrameReady V n plus sat mul lt load (FBits_band V ops) byte equal html body frame doc ->
+    stableExec ArchTotal_rfStable V M n ops plus sat mul lt load put write put8 byte
+      disabled readonly missing basic html body frame doc
+      (PublishedView V M n plus sat mul lt load put write equal html body frame doc) s
+
+theorem stableColors : StableColors :=
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+      (byte equal : V -> V -> V) (disabled readonly missing basic html body frame doc : V) (s : M)
+      (plain : PlainOp V n (load frame (n rFrameOp))) (good : FEq V (load doc (n rDocError)) (n rZero))
+      (notice : NoticeReady V n plus load byte frame doc (load frame (n rReply))) (now : Eager V n load frame)
+      (valid : FrameReady V n plus sat mul lt load (FBits_band V ops) byte equal html body frame doc) =>
+    let z := n rZero;
+    let one := n rOne;
+    let reply := load frame (n rReply);
+    let k := PublishedView V M n plus sat mul lt load put write equal html body frame doc;
+    let prepared := noticeOut V M n plus load put put8 doc reply s;
+    let paint := Painted V M n plus sat mul lt load put equal html body doc prepared;
+    let commit := published V M n plus mul load put write frame doc;
+    let ok := FEq V (load doc (n rDocError)) z;
+    let eager := Eager V n load frame;
+    let deferred := k one (put (plus reply z) (n rStateKind) prepared);
+    let run := stableExec ArchTotal_rfStable V M n ops plus sat mul lt load put write put8 byte
+      disabled readonly missing basic html body frame doc k s;
+    valid run (fun (arith : FillArithmetic V n plus sat mul lt) (surf : FillSurface V n plus sat mul lt load doc)
+        (distinct : FNot (FEq V one z)) (dec : CanvasDecrease V n sat lt)
+        (keys : CanvasNames V n plus sat load equal byte html body doc)
+        (ready : PaintReady V n plus sat lt load (FBits_band V ops) doc) (off : NoOverlay V n load frame) =>
+      stableTotal V M n ops plus sat mul lt load put write put8 byte equal
+        disabled readonly missing basic html body frame doc k s (FArithmetic_test V z one plus sat mul lt arith)
+        plain (fun (h : ok) => notice) (fun (h : ok) (e : eager) => valid)
+        (fun (h : ok) (Q : Prop)
+            (give : (FNot eager -> deferred) -> (eager -> forall (out : M), paint out -> ok -> k one (commit out)) ->
+              (eager -> forall (out : M), paint out -> FNot ok -> k z out) -> Q) =>
+          give (fun (no : FNot eager) => no now deferred)
+            (fun (e : eager) (out : M) (trace : paint out) (g : ok) =>
+              publishedColors V M n plus sat mul lt load put write (FBits_band V ops) equal html body frame doc
+                prepared out arith ready trace)
+            (fun (e : eager) (out : M) (trace : paint out) (bad : FNot ok) => bad h (k z out)))
+        (fun (bad : FNot ok) => bad good (k z s)))

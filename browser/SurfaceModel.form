@@ -32,6 +32,12 @@ def FEq (V : Type1) (x y : V) : Prop := forall (P : V -> Prop), P x -> P y
 def FLe (V : Type1) (lt : V -> V -> Prop) (a b : V) : Prop := FNot (lt b a)
 def FDec (p : Prop) : Prop := forall (Q : Prop), (p -> Q) -> (FNot p -> Q) -> Q
 
+# Both the DOM scan and the display list need premises only for records
+# reachable by advancing over live entries of the admitted array.
+def RecordAt (V : Type1) (z : V) (next prev : V -> V) (first count p i : V) : Prop :=
+  forall (P : V -> V -> Prop), P first count ->
+    (forall (q j : V), FNot (FEq V j z) -> P q j -> P (next q) (prev j)) -> P p i
+
 theorem fRefl (V : Type1) (x : V) : FEq V x x := fun (P : V -> Prop) (h : P x) => h
 theorem fSym (V : Type1) (x y : V) (h : FEq V x y) : FEq V y x :=
   h (fun (t : V) => FEq V t x) (fRefl V x)
@@ -59,25 +65,31 @@ def FEffects (V M A : Type1) : Type1 :=
 def FHooks (V M A : Type1) : Type1 :=
   (RenderWord -> V) -> (V -> M -> Prop) -> FEffects V M A
 
+# Quantify over each remaining pure word operation independently. Even
+# an operation outside the current path must not silently project its
+# first operand if a future implementation starts using its result.
+structure FBits (V : Type1) : Type2 where
+  wrap band bor bxor shl shr : V -> V -> V
+
 # ArchTotal takes the return predicate after the arguments. ArchBody
 # receives it before the operators. Both run with the same semantics.
-def fState (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def fState (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
     (A : Type1) (body : (RenderWord -> V) -> FEffects V M A) : A :=
   let branch := fun (test : V -> V -> Prop) (a b : V) (yes no : M -> Prop) (m : M) =>
     FChoice (test a b) (yes m) (no m);
-  let unused := fun (a b : V) => a;
   let reject := fun (a b : V) (next : V -> M -> Prop) (m : M) => FFalse;
   let read := fun (a b : V) (next : V -> M -> Prop) => next (load a b);
   let forbid := fun (a b c : V) (next : M -> Prop) (m : M) => FFalse;
   let store := fun (p off color : V) (next : M -> Prop) (m : M) => next (put (plus p off) color m);
-  body n (branch (FEq V)) (branch lt) plus sat unused mul unused unused unused unused unused
+  body n (branch (FEq V)) (branch lt) plus sat (FBits_wrap V ops) mul
+    (FBits_band V ops) (FBits_bor V ops) (FBits_bxor V ops) (FBits_shl V ops) (FBits_shr V ops)
     reject reject reject reject reject read forbid forbid store forbid
 
-def fInterpret (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+def fInterpret (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
     (k : V -> M -> Prop) (A : Type1) (body : FHooks V M A) : A :=
-  fState V M n plus sat mul lt load put A (fun (word : RenderWord -> V) => body word k)
+  fState V M n ops plus sat mul lt load put A (fun (word : RenderWord -> V) => body word k)
 
 # Arithmetic interface. All laws below hold for unsigned words with
 # modular + and *, saturating -, and strict unsigned <. In particular we

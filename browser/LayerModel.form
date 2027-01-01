@@ -1,0 +1,130 @@
+# A one-coordinate semantics for a display list. It contains no memory,
+# addresses, pixel stores or clipping loops. A covering layer replaces
+# the incoming color; later layers, not earlier ones, have priority.
+def Layers (V : Type1) (z : V) (next prev : V -> V) (covers : V -> Prop)
+    (ink : V -> V) (first count paper final : V) : Prop :=
+  forall (P : V -> V -> V -> V -> Prop),
+    (forall (p i c : V), FEq V i z -> P p i c c) ->
+    (forall (p i c u : V), FNot (FEq V i z) -> FNot (covers p) ->
+      P (next p) (prev i) c u -> P p i c u) ->
+    (forall (p i c u : V), FNot (FEq V i z) -> covers p ->
+      P (next p) (prev i) (ink p) u -> P p i c u) -> P first count paper final
+
+def CoversPoint (V : Type1) (visible inside : V -> Prop) (p : V) : Prop :=
+  forall (Q : Prop), (visible p -> inside p -> Q) -> Q
+
+theorem layerColors (V M : Type1) (z : V) (next prev : V -> V)
+    (visible inside : V -> Prop) (ink : V -> V) (draw : V -> M -> M -> Prop) (read : M -> V)
+    (first count : V) (mem out : M)
+    (color : forall (p i : V) (s t : M), RecordAt V z next prev first count p i ->
+      FNot (FEq V i z) -> visible p -> draw p s t ->
+      FChoice (inside p) (FEq V (read t) (ink p)) (FEq V (read t) (read s)))
+    (list : DrawList V M z next prev visible draw first count mem out) :
+    Layers V z next prev (CoversPoint V visible inside) ink first count (read mem) (read out) :=
+  let live := fun (i : V) => FNot (FEq V i z);
+  let hit := CoversPoint V visible inside;
+  let at := RecordAt V z next prev first count;
+  let step := fun (P : V -> V -> Prop) => forall (p i : V), live i -> P p i -> P (next p) (prev i);
+  let advance := fun (p i : V) (h : live i) (a : at p i) (P : V -> V -> Prop)
+      (start : P first count) (inc : step P) => inc p i h (a P start inc);
+  fun (P : V -> V -> V -> V -> Prop)
+      (stop : forall (p i c : V), FEq V i z -> P p i c c)
+      (keep : forall (p i c u : V), live i -> FNot (hit p) -> P (next p) (prev i) c u -> P p i c u)
+      (replace : forall (p i c u : V), live i -> hit p -> P (next p) (prev i) (ink p) u -> P p i c u) =>
+    let result := fun (p i : V) (s t : M) => at p i -> P p i (read s) (read t);
+    list result
+      (fun (p i : V) (s : M) (end : FEq V i z) (a : at p i) => stop p i (read s) end)
+      (fun (p i : V) (s u : M) (more : live i) (culled : FNot (visible p))
+          (rest : result (next p) (prev i) s u) (here : at p i) =>
+        keep p i (read s) (read u) more (fun (h : hit p) =>
+          h FFalse (fun (v : visible p) (a : inside p) => culled v)) (rest (advance p i more here)))
+      (fun (p i : V) (s t u : M) (more : live i) (v : visible p) (writes : draw p s t)
+          (tail : result (next p) (prev i) t u) (here : at p i) =>
+        let rest := tail (advance p i more here);
+        let suffix := fun (c : V) => P (next p) (prev i) c (read u);
+        color p i s t here more v writes (P p i (read s) (read u))
+          (fun (a : inside p) (e : FEq V (read t) (ink p)) =>
+            replace p i (read s) (read u) more
+              (fun (Q : Prop) (both : visible p -> inside p -> Q) => both v a) (e suffix rest))
+          (fun (a : FNot (inside p)) (e : FEq V (read t) (read s)) =>
+            keep p i (read s) (read u) more (fun (h : hit p) =>
+              h FFalse (fun (shown : visible p) (inBox : inside p) => a inBox)) (e suffix rest)))
+      (fun (R : V -> V -> Prop) (start : R first count) (inc : step R) => start)
+
+# Canvas and box inks are valid 24-bit colors. It is not reasonable to
+# assume a 32-bit write can be read back as an arbitrary 64-bit word.
+theorem canvasRGB (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
+    (lt : V -> V -> Prop) (load equal : V -> V -> V) (html body doc c : V)
+    (order : FOrder V lt) (scan : CanvasResult V n plus sat lt load equal html body doc c) :
+    FLe V lt c (n rRGB) :=
+  let z := n rZero;
+  let white := n rRGB;
+  let valid := fun (color : V) => FLe V lt color white;
+  let good := CanvasEligible V n lt load equal html body;
+  scan (fun (p i value : V) => valid value)
+    (fun (p i : V) (end : FEq V i z) => FOrder_irrefl V lt order white)
+    (fun (p i : V) (live : FNot (FEq V i z)) (hit : good p) =>
+      let tag := load p z;
+      let ok := valid (load p (n rNodeFill));
+      let match := fun (key : V) => FNot (FEq V (equal tag key) z);
+      hit ok (fun (h : match html) (color : ok) => color) (fun (b : match body) (color : ok) => color))
+    (fun (p i value : V) (live : FNot (FEq V i z)) (skip : FNot (good p)) (tail : valid value) => tail)
+
+def drawInk (V : Type1) (n : RenderWord -> V) (load : V -> V -> V) (p : V) : V :=
+  load (load p (n rDrawNode)) (n rNodeFill)
+
+theorem solidRGB (V : Type1) (n : RenderWord -> V) (lt : V -> V -> Prop)
+    (load band : V -> V -> V) (p : V) (ready : SolidReady V n lt load band p) :
+    FLe V lt (drawInk V n load p) (n rRGB) :=
+  let z := n rZero;
+  let node := load p (n rDrawNode);
+  let ok := FLe V lt (drawInk V n load p) (n rRGB);
+  ready ok (fun (width : FNot (FEq V (load p (n rDrawW)) z)) (kind : FEq V (load p z) (n rOne))
+      (link : FEq V (load node (n rNodeLink)) z) (choice : FEq V (band (load node (n rChoice)) (n rOne)) z)
+      (box : SBoxReady V n lt load p) =>
+    box ok (fun (plain : FEq V (load node (n rBorder)) z)
+      (square : FEq V (load node (n rRadius)) z) (color : ok) => color))
+
+def inDraw (V : Type1) (n : RenderWord -> V) (sat : V -> V -> V) (lt : V -> V -> Prop)
+    (load : V -> V -> V) (i j p : V) : Prop :=
+  FInside V sat lt i j (load p (n rDrawX)) (load p (n rDrawY)) (load p (n rDrawW)) (load p (n rDrawH))
+
+def LayerPixel (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (doc i j paper final : V) : Prop :=
+  let top := load doc (n rScroll);
+  let visible := DrawVisible V n plus lt load top (plus top (load doc (n rHeight)));
+  let covers := CoversPoint V visible (inDraw V n sat lt load i j);
+  Layers V (n rZero) (fun (p : V) => plus p (n rDrawBytes)) (fun (k : V) => sat k (n rOne))
+    covers (drawInk V n load) (load doc (n rDraws)) (load doc (n rLength)) paper final
+
+theorem colorsAt (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (band : V -> V -> V) (doc paper : V) (mem clear out : M)
+    (arith : FillArithmetic V n plus sat mul lt) (ready : PaintReady V n plus sat lt load band doc)
+    (rgb : FLe V lt paper (n rRGB))
+    (screen : FillScreen V M n plus sat mul lt load put doc paper mem clear)
+    (list : PaintDraws V M n plus sat mul lt load put doc clear out)
+    (read : V -> M -> V) (i j : V) (point : FPoint V M n plus sat mul lt load put read doc i j)
+    (store : forall (c : V), FLe V lt c (n rRGB) -> FColor V M put read (fillAddress V n plus sat mul load doc i j) c) :
+    LayerPixel V n plus sat lt load doc i j paper (read (fillAddress V n plus sat mul load doc i j) out) :=
+  let z := n rZero;
+  let next := fun (p : V) => plus p (n rDrawBytes);
+  let prev := fun (k : V) => sat k (n rOne);
+  let top := load doc (n rScroll);
+  let visible := DrawVisible V n plus lt load top (plus top (load doc (n rHeight)));
+  let inside := inDraw V n sat lt load i j;
+  let ink := drawInk V n load;
+  let draw := SolidPixels V M n plus sat mul lt load put doc;
+  let first := load doc (n rDraws);
+  let count := load doc (n rLength);
+  let see := read (fillAddress V n plus sat mul load doc i j);
+  let step := fun (p k : V) (s t : M) (here : RecordAt V z next prev first count p k)
+      (live : FNot (FEq V k z)) (show : visible p) (trace : draw p s t) =>
+    let color := solidRGB V n lt load band p (ready p k here live show);
+    pointClipped V M n plus sat mul lt load put read doc i j arith point
+      (load p (n rDrawX)) (load p (n rDrawY)) (load p (n rDrawW)) (load p (n rDrawH))
+      (ink p) s t (store (ink p) color) trace;
+  let base := pointScreen V M n plus sat mul lt load put read doc i j arith point paper mem clear
+    (store paper rgb) screen;
+  base (fun (c : V) => LayerPixel V n plus sat lt load doc i j c (see out))
+    (layerColors V M z next prev visible inside ink draw see first count clear out step list)

@@ -22,7 +22,10 @@ return, not merely show that an invariant would still hold if a loop ended.
   finite `NameExact` evidence must justify the comparison value from the
   two byte sequences, not merely assert an answer for the callback.
 * `CanvasModel.form` follows the node list in order, taking the first
-  matching `html` or `body` with an RGB fill, or white on exhaustion.
+  matching `html` or `body` with an RGB fill, or white on exhaustion. The
+  byte evidence is indexed by a live node reachable from the document's
+  first node and count. Neither an empty list nor its one-past address
+  needs to name a string.
 * `FillModel.form` connects `brPixel` to both `brFill` loops. `FillClipped`
   specifies a fold over the geometric intersection in row-major order,
   with addresses computed independently of the implementation's advancing
@@ -44,8 +47,9 @@ stable record and string reads disjoint from the writes, correct literal
 addresses and the specified store semantics. The type of memory is arbitrary:
 it can record the image, the sequence of writes or both. This does not
 establish that a parser and layout run build these records from any particular
-document. The supported paths do not exercise the dummy pure operators in
-`fState`. They are not a model of general bitwise or shift arithmetic.
+document. `FBits` supplies independent operations for wrapping subtraction,
+bitwise AND, OR, XOR and both shifts. All linked calls share those operations.
+The result cannot rely on replacing an unused operation with its first input.
 
 ## From opening a document to committing a frame
 
@@ -93,6 +97,39 @@ deferred reply sets kind 7 without needing a surface. An immediate reply
 continues through the raster result on that exact state. The byte snapshot
 assumption is important: the only status re-read after writing it observes
 the same zero, and metadata must not overlap the document or its strings.
+
+## Which color does each coordinate receive?
+
+`stableColors` is a required law on the actual `ArchTotal_rfStable`. For
+the ordinary, successful, immediate case above, the return is one and a
+single canvas choice works for the whole published surface. The theorem
+does not ask for an expected image, a pre-cleared surface, or a caller
+continuation that assumes a correct final color.
+
+* `PointModel.form` proves that the two clipped loops reach a queried
+  document coordinate `(i, j)` if it lies in the request. Later writes
+  preserve it. A miss preserves the original color. The address is
+  `pixels + 4 * (i + (j - scroll) * width)`, not a loop pointer.
+* `LayerModel.form` describes one point without memory or stores. Start
+  with the canvas. Each covering draw replaces the current color with its
+  node's fill. Misses keep the current color. The empty suffix returns it.
+  Form derives the 24-bit bound from the canvas and solid-box guards.
+* `ColorModel.form` carries this rule through the pointer and byte-count
+  stores in `PublishSpec.form`. `PixelRule.filtered` includes the actual
+  vertical culling condition. If each live positive height satisfies
+  `y < y + height`, `GeometricModel.form` proves that no rectangle covering
+  a visible point could have been culled. The resulting rule tests only
+  `x <= i`, `i - x < width`, `y <= j` and `j - y < height`. It need not form
+  `x + width`.
+* `UniqueModel.form` proves determinism of the canvas and layer relations.
+  Under the same nonwrap condition, `PixelRule.unique` equates the observed
+  color with **every** answer independently derived from those records,
+  even when the second derivation chooses its own canvas witness.
+
+The observer requires a visible coordinate, disjoint four-byte footprints
+for distinct visible pixels, separation from the two publication fields,
+and the readback and disjointness laws of individual stores. This is not a
+proof of allocation, stable snapshots, or the parser and layout premises.
 
 ## What actually linked?
 
@@ -147,6 +184,11 @@ and compares the result with `ArchBody_rfPublish` interpreted over the same
 initial byte memory. The observations are termination, fault status, RAX
 and **every byte outside the temporary stack frame**. The two source stores
 use the modeled little-endian RAM in order, not an assumed final image.
+`publishEffect` instantiates the very same `published` function used by
+`stableColors` with modeled word arithmetic and RAM. A third control changes
+only the count field in that independent specification and refreshes its
+source pin. Form then rejects `blEffect` even though the source and machine
+still agree with one another.
 
 This is an isolated-entry theorem. `BlInputs` requires word bounds, separated
 stack slots, the four input fields clear of those slots and the first output

@@ -34,31 +34,37 @@ def CanvasDecrease (V : Type1) (n : RenderWord -> V) (sat : V -> V -> V)
     (lt : V -> V -> Prop) : Prop :=
   forall (i : V), FNot (FEq V i (n rZero)) -> lt (sat i (n rOne)) i
 
-def CanvasKey (V : Type1) (n : RenderWord -> V) (plus load equal byte : V -> V -> V)
-    (key : V) : Prop :=
-  forall (node : V),
+# A document need not name a string at every machine address. Count-zero
+# and the exhausted suffix impose no byte evidence at all.
+def CanvasKey (V : Type1) (n : RenderWord -> V) (plus sat load equal byte : V -> V -> V)
+    (doc key : V) : Prop :=
+  let z := n rZero;
+  let at := RecordAt V z (fun (p : V) => plus p (n rNodeBytes)) (fun (i : V) => sat i (n rOne))
+    (load doc z) (load doc (n rCount));
+  forall (node i : V), at node i -> FNot (FEq V i z) ->
     let tag := load node (n rZero);
     NameExact V n plus byte tag key (equal tag key)
 
-structure CanvasNames (V : Type1) (n : RenderWord -> V) (plus load equal byte : V -> V -> V)
-    (html body : V) : Prop where
-  htmlKey : CanvasKey V n plus load equal byte html; bodyKey : CanvasKey V n plus load equal byte body
+structure CanvasNames (V : Type1) (n : RenderWord -> V) (plus sat load equal byte : V -> V -> V)
+    (html body doc : V) : Prop where
+  htmlKey : CanvasKey V n plus sat load equal byte doc html;
+  bodyKey : CanvasKey V n plus sat load equal byte doc body
 
-def canvasExec (t : ArchTotalSig_brCanvas) (V M : Type1) (n : RenderWord -> V)
+def canvasExec (t : ArchTotalSig_brCanvas) (V M : Type1) (n : RenderWord -> V) (ops : FBits V)
     (plus sat mul : V -> V -> V) (lt : V -> V -> Prop) (load : V -> V -> V)
     (put : V -> V -> M -> M) (byte : V -> V -> V) (html body doc : V)
     (k : V -> M -> Prop) (mem : M) : Prop :=
-  nameState V M n plus sat mul lt load put byte (V -> V -> V -> NameRet V M) (t V M)
+  nameState V M n ops plus sat mul lt load put byte (V -> V -> V -> NameRet V M) (t V M)
     html body doc k mem
 
 def CanvasGoal (t : ArchTotalSig_brCanvas) : Prop :=
-  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  forall (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (equal byte : V -> V -> V) (html body doc : V) (k : V -> M -> Prop) (mem : M),
     FillArithmetic V n plus sat mul lt -> CanvasDecrease V n sat lt ->
-    CanvasNames V n plus load equal byte html body ->
+    CanvasNames V n plus sat load equal byte html body doc ->
     (forall (color : V), CanvasResult V n plus sat lt load equal html body doc color -> k color mem) ->
-    canvasExec t V M n plus sat mul lt load put byte html body doc k mem
+    canvasExec t V M n ops plus sat mul lt load put byte html body doc k mem
 
 # Induct on the remaining count, allowing an arbitrary new first pointer.
 # The postcondition for a shorter suffix prepends the rejected node. There
@@ -122,11 +128,11 @@ theorem canvasInspect (h b over test tail finish runBody : Prop)
 # The two closure premises below are the reflected loop and test cuts
 # reduced under nameState. All exits call k on the original memory.
 theorem canvasTotal : CanvasGoal ArchTotal_brCanvas :=
-  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+  fun (V M : Type1) (n : RenderWord -> V) (ops : FBits V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (equal byte : V -> V -> V) (html body doc : V) (k : V -> M -> Prop) (mem : M)
       (arith : FillArithmetic V n plus sat mul lt) (decrease : CanvasDecrease V n sat lt)
-      (names : CanvasNames V n plus load equal byte html body)
+      (names : CanvasNames V n plus sat load equal byte html body doc)
       (post : forall (color : V), CanvasResult V n plus sat lt load equal html body doc color -> k color mem)
       (loop test : V -> V -> M -> Prop) =>
     let z := n rZero;
@@ -142,7 +148,7 @@ theorem canvasTotal : CanvasGoal ArchTotal_brCanvas :=
     let h := fun (p : V) => equal (tag p) html;
     let b := fun (p : V) => equal (tag p) body;
     let tail := fun (p i : V) => loop (next p) (prev i);
-    let compare := nameState V M n plus sat mul lt load put byte (V -> V -> NameRet V M) (ArchTotal_brEq V M);
+    let compare := nameState V M n ops plus sat mul lt load put byte (V -> V -> NameRet V M) (ArchTotal_brEq V M);
     let afterBody := fun (p i r : V) (m : M) => FChoice (FEq V r z) (tail p i m) (test p i m);
     let runBody := fun (p i : V) => compare (tag p) body (afterBody p i);
     let afterHtml := fun (p i r : V) (m : M) => FChoice (FEq V r z) (runBody p i m) (test p i m);
@@ -151,22 +157,30 @@ theorem canvasTotal : CanvasGoal ArchTotal_brCanvas :=
           FChoice (FEq V i z) (k white m) (inspect p i m) -> loop p i m)
         (check : forall (p i : V) (m : M),
           FChoice (lt white (fill p)) (tail p i m) (k (fill p) m) -> test p i m) =>
-      let call := nameTotal V M n plus sat mul lt load put byte;
-      let htmlKey := CanvasNames_htmlKey V n plus load equal byte html body names;
-      let bodyKey := CanvasNames_bodyKey V n plus load equal byte html body names;
+      let call := nameTotal V M n ops plus sat mul lt load put byte;
+      let htmlKey := CanvasNames_htmlKey V n plus sat load equal byte html body doc names;
+      let bodyKey := CanvasNames_bodyKey V n plus sat load equal byte html body doc names;
+      let first := load doc z;
+      let count := load doc (n rCount);
+      let at := RecordAt V z next prev first count;
+      let stepAt := fun (P : V -> V -> Prop) =>
+        forall (p i : V), FNot (FEq V i z) -> P p i -> P (next p) (prev i);
       let step := fun (p i : V) (empty : FEq V i z -> k white mem)
           (found : FNot (FEq V i z) -> eligible p -> k (fill p) mem)
-          (skip : FNot (FEq V i z) -> FNot (eligible p) -> tail p i mem) =>
+          (skip : FNot (FEq V i z) -> FNot (eligible p) -> at (next p) (prev i) -> tail p i mem)
+          (here : at p i) =>
         let end := FEq V i z;
         visit p i mem (zero i (FChoice end (k white mem) (inspect p i mem))
           (fun (done : end) => fYes end (k white mem) (inspect p i mem) done (empty done))
           (fun (live : FNot end) => fNo end (k white mem) (inspect p i mem) live
-            (call (tag p) html (h p) (afterHtml p i) mem zero (htmlKey p)
+            (call (tag p) html (h p) (afterHtml p i) mem zero (htmlKey p i here live)
               (canvasInspect (FEq V (h p) z) (FEq V (b p) z) (lt white (fill p))
                 (test p i mem) (tail p i mem) (k (fill p) mem) (runBody p i mem)
                 (zero (h p)) (zero (b p)) (FOrder_dec V lt ord white (fill p))
-                (call (tag p) body (b p) (afterBody p i) mem zero (bodyKey p))
-                (check p i mem) (found live) (skip live)))));
+                (call (tag p) body (b p) (afterBody p i) mem zero (bodyKey p i here live))
+                (check p i mem) (found live) (fun (miss : FNot (eligible p)) => skip live miss
+                  (fun (P : V -> V -> Prop) (start : P first count) (inc : stepAt P) =>
+                    inc p i live (here P start inc)))))));
       canvasSearch V z white next prev fill eligible lt (FOrder_well V lt ord) decrease
-        (fun (p i : V) => loop p i mem) (fun (c : V) => k c mem) step
-        (load doc (n rCount)) (load doc z) post
+        (fun (p i : V) => at p i -> loop p i mem) (fun (c : V) => k c mem) step count first post
+        (fun (P : V -> V -> Prop) (start : P first count) (inc : stepAt P) => start)

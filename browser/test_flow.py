@@ -34,9 +34,11 @@ class FlowTest(unittest.TestCase):
         inventory = " ".join(path.stem for path in modules)
         pin = f"2:{hashlib.sha256(profile.encode()).hexdigest()} {inventory}"
         with tempfile.TemporaryDirectory(dir=self.work) as out:
+            # A mutation near the end of Display can require virtually
+            # the entire production proof. A timeout is never a rejection.
             result = subprocess.run(
                 [FORM, "--assembly-set", "--architecture", pin, modules[0], out],
-                cwd=self.work, capture_output=True, text=True, timeout=45,
+                cwd=self.work, capture_output=True, text=True, timeout=120 if len(modules) > 2 else 45,
             )
             files = {p.name for p in pathlib.Path(out).iterdir()}
             if reject:
@@ -246,6 +248,10 @@ end
         source = raster.read_text()
         for old, new, goal in [
                 ('store32 p rgb\np = p + 4', 'rgb = rgb + 1\nstore32 p rgb\np = p + 4', 'fRows'),
+                # Projections in place of the real pure operators would
+                # silently turn these color changes into identity functions.
+                ('store32 p rgb\np = p + 4', 'rgb = rgb ^ 1\nstore32 p rgb\np = p + 4', 'fRows'),
+                ('store32 p rgb\np = p + 4', 'rgb = rgb -% 1\nstore32 p rgb\np = p + 4', 'fRows'),
                 ('store32 p rgb\np = p + 4', 'store32 p rgb\nstore32 p rgb\np = p + 4', 'fRows'),
                 ('store32 p rgb\np = p + 4', 'store16 p rgb\np = p + 4', 'fRows'),
                 ('p = p + 4\nif p < stop', 'p = p + 0\nif p < stop', 'fRows'),
@@ -258,6 +264,37 @@ end
                 # Recompute the implementation and flow together. The total
                 # proof is checked before the older single-segment equations.
                 self.assemble(modules, candidate(modules), goal + ' failed type checking')
+
+    def test_point_readback(self):
+        # Recheck the postconditions independently of the approved source
+        # hash. The witness must work with the actual brFill and brPixel.
+        modules = self.pixel_modules()
+        raster = modules[-1]
+        raster.write_text(raster.read_text().replace('import FillModel\n',
+                                                     'import FillModel\nimport PointModel\n'))
+        self.source('PointModel', (build.HERE / 'PointModel.form').read_text())
+        self.repropose(modules, [
+            ('PointModel', 'pointClipped', 'i j x y w h) (FEq V (see out) rgb)',
+             'i j x y h w) (FEq V (see out) rgb)'),
+            ('PointModel', 'pointClipped', '(FEq V (see out) (see mem))) :=',
+             '(FEq V (see out) rgb)) :='),
+            ('PointModel', 'pointScreen',
+             'doc rgb mem out) :\n    FEq V (read (fillAddress V n plus sat mul load doc i j) out)',
+             'doc rgb mem out) :\n    FEq V (read (fillAddress V n plus sat mul load doc j i) out)'),
+        ], owner=raster)
+
+    def test_layer_readback(self):
+        modules = self.render_modules()
+        self.repropose(modules, [
+            ('LayerModel', 'layerColors', '(ink p) u -> P p i c u) -> P first count paper final',
+             'c u -> P p i c u) -> P first count paper final'),
+            ('LayerModel', 'solidRGB', 'load (load p (n rDrawNode)) (n rNodeFill)',
+             'load (load p (n rDrawNode)) (n rBorder)'),
+            ('GeometricModel', 'geometricPixel', 'keep p k c u more outside', 'keep p k (ink p) u more outside'),
+            ('UniqueModel', 'pixelMatch', 'paper expected -> FEq V final expected',
+             'paper expected -> FEq V final paper'),
+            ('ColorModel', 'publishedColors', 'FEq V ret (n rOne) ->', 'FEq V ret (n rZero) ->'),
+        ], owner=self.work / 'Display.form')
 
     def test_linked_publication(self):
         self.repropose(self.render_modules(), [
@@ -280,9 +317,9 @@ end
             ('Display', 'noticeTotal', 'call brLabel p 256 t\np = r + Status_data',
              'call brLabel p 256 t\np = r + Notice_size'),
             ('Display', 'presentTotal', 't = call rfRaster f d', 't = call rfRaster d f'),
-            ('Display', 'stableTotal', 'if t != 0 goto bad\nt = call rfPresent f d',
+            ('Display', 'stableDispatch', 'if t != 0 goto bad\nt = call rfPresent f d',
              'if t == 0 goto bad\nt = call rfPresent f d'),
-            ('Display', 'stableTotal', 'if op != 12 goto done', 'if op != 13 goto done'),
+            ('Display', 'stableDispatch', 'if op != 12 goto done', 'if op != 13 goto done'),
         ])
 
     def test_independent_query_hex_contract(self):
@@ -316,7 +353,7 @@ end
     def test_render_key_rejects_missing_law_after_repin(self):
         # A refreshed source digest cannot authorize a smaller mathematical job.
         self.copy_sources()
-        for theorem in ('blockPlacement', 'cascadeWinner', 'frameCommit'):
+        for theorem in ('blockPlacement', 'cascadeWinner', 'frameCommit', 'stableColors'):
             with self.subTest(theorem=theorem):
                 self.check_reduced_profile(theorem)
 
@@ -453,7 +490,7 @@ end
         ]
         self.repropose(modules, mutations)
 
-    def repropose(self, modules, mutations):
+    def repropose(self, modules, mutations, owner=None):
         for stem, law, original, broken in mutations:
             with self.subTest(law=law, change=broken):
                 path = self.work / (stem + '.form')
@@ -461,9 +498,11 @@ end
                 self.assertEqual(source.count(original), 1)
                 try:
                     path.write_text(source.replace(original, broken))
-                    # Check the changed module first. Keep every real peer.
-                    owner = [path, *(m for m in modules if m != path)]
-                    self.assemble(owner, candidate(owner), f'{law} failed type checking')
+                    # A proof-only dependency is checked in the module
+                    # that imports it. Keep every real peer in the proposal.
+                    root = owner or path
+                    ordered = [root, *(m for m in modules if m != root)]
+                    self.assemble(ordered, candidate(ordered), f'{law} failed type checking')
                 finally:
                     path.write_text(source)
 
