@@ -21,6 +21,7 @@ python3 -B scripts/test-form-head.py
 python3 -B scripts/test-form-diagnostics.py
 python3 -B scripts/test-program-bounds.py
 python3 -B scripts/test-architecture-invariant.py ./form
+python3 -B scripts/test-architecture-compose.py ./form
 python3 -B scripts/test-architecture-resources.py ./form
 python3 -B scripts/test-external-contracts.py ./form
 ./form --check examples/flow/owned/Owned.form >/dev/null

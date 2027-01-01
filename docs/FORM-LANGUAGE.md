@@ -758,6 +758,88 @@ correctness of the emitted x86.
 Delete `result f spec eqn` and the check fails even though `eqn` is still
 in the source. The profile must name the witness, and its type must match.
 
+### Composing procedures and proving return
+
+An `architecture 2` profile can require a result of executing a procedure,
+including calls across modules and an unbounded number of loop iterations.
+Try `./form --check examples/flow/linked/Stripe.form`. The two ordinary
+modules in [Model.form](../examples/flow/linked/Model.form) use these rows
+after their respective inline `flow` and `cut` groups:
+
+```text
+compose stripe Stripe stripeCorrect pixel
+compose pixel OnePixel pixelCorrect
+```
+
+`compose PROC GOAL PROOF [EDGE ...]` requires exactly one edge per direct
+callee, in `proc` order. Use one of:
+
+* `pixel` to link a **closed** composed procedure. The caller no longer
+  has a `pixel` parameter. Form applies the checked implementation at the
+  call's actual arguments, return continuation and current state.
+* `@scan` to link a composed procedure with **open** inputs. Its required
+  handlers and global addresses become parameters of the caller.
+* `-` to leave this call as an explicit handler parameter. Its behavior,
+  including return and effects, still needs justification in the chosen
+  interpretation. A raw entry or a `word` cannot be a linked edge.
+
+Compose once per selected procedure, after its last cut and before any
+invariant group. Require inline segments throughout the linked graph.
+They cannot mention `Arch` names. Forward references are fine, circular
+links are not. Use cuts for loops. This rule requires verified v2 peer
+checking, not `--unverified`. Existing `external` invariant rows do not
+silently acquire a stronger meaning.
+
+The compiler generates `ArchTotalSig_PROC` and `ArchTotal_PROC` before
+the source declarations. After them, `ArchTotalProof_PROC` checks
+`PROOF : GOAL ArchTotal_PROC`. The goal is a predicate on the generated
+function. Pin the profile and its contract key to keep someone from
+dropping the row or changing the predicate. The checker does not infer
+the intended meaning of a program from its code.
+
+**Calling convention.** Supply `V S : Type1` for values and state. Use
+the ordinary `ArchBody` handlers with `R = S -> Prop`, omitting `ret`:
+`n eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+read32 read64 write8 write16 write32 write64`. Then supply open inputs
+in call order (splice each `@` child's inputs at its edge), followed by
+the procedure's globals. Bind each distinct handler or global only at
+its first occurrence. Finally supply the procedure arguments,
+`k : V -> S -> Prop` and `m : S`. The result is a proposition. For
+example, the [store interpretation](../examples/flow/linked/Memory.form)
+passes `put p off color m` to the rest of the computation. A proof about
+unchanged memory cannot discard that argument.
+
+**Why this checks the callee.** Locally Form applies the actual `ArchBody`.
+In another module the same closed inline expression is rebound at the same
+signature, including every cut. The defining module must separately check
+`ArchFlow` against its actual implementation and prove its own `compose`
+goal in the same build. No foreign authored theorem name or assumption is
+copied into scope. A weaker peer guarantee cannot justify a stronger one:
+the caller must prove what it uses on the linked computation itself. A
+shared lemma about that computation can discharge a call without expanding
+the callee's loop reasoning in the caller.
+
+**Loops.** With cut handlers `j` on exactly the live values and the state,
+the generated proposition has this shape (one premise per label):
+
+```text
+forall j1 ... jN,
+  (forall slots m, step1 j1 ... jN slots m -> j1 slots m) ->
+  ... ->
+  (forall slots m, stepN j1 ... jN slots m -> jN slots m) ->
+  entry j1 ... jN args m
+```
+
+This is simultaneous inductive closure. For ordinary positive execution
+handlers that require the taken path and its continuation, a backedge
+cannot justify itself. [Stripe.form](../examples/flow/linked/Stripe.form)
+uses predecessor induction to prove a finite run from every initial count
+and invariant, for any state and store function. Its hypothesis is about
+the counter arithmetic, not the outcome of the loop. This does not certify
+the handlers as machine semantics, predetermine a valid input region, or
+prove an arbitrary `GOAL` asserts termination. Those are specification and
+refinement obligations, distinct from checking the proof.
+
 ### Architecture invariants
 
 A plan says which steps run. An invariant says what must still be true
@@ -854,6 +936,7 @@ violates the zero invariant even though the store is in bounds.
 ```sh
 ./form --check examples/flow/owned/Owned.form
 python3 -B scripts/test-architecture-invariant.py ./form
+python3 -B scripts/test-architecture-compose.py ./form
 python3 -B scripts/test-architecture-resources.py ./form
 ```
 

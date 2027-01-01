@@ -1,0 +1,53 @@
+import Memory
+system implements Model
+proc stripe p count color
+loop:
+if count == 0 goto done
+p = call pixel p color
+count = count - 1
+goto loop
+done:
+return p
+end
+
+# Induction on a counter, not an assumption about the procedure or its state.
+def Countdown (V : Type1) (z : V) (pred : V -> V) : Prop :=
+  forall (P : V -> Prop), P z ->
+    (forall (i : V), Different V i z -> P (pred i) -> P i) -> forall (i : V), P i
+
+# The client chooses an invariant in terms of the number of writes still
+# required. It must hold after the specified store at displacement zero,
+# not after an arbitrary transition by a trusted pixel callback.
+def Stripe (f : ArchTotalSig_stripe) : Prop :=
+  forall (V M : Type1) (n : Literal -> V) (add sub : V -> V -> V)
+    (put : V -> V -> V -> M -> M) (color : V) (I : V -> V -> M -> Prop),
+  Countdown V (n 0x0) (fun (i : V) => sub i (n 0x1)) ->
+  (forall (i p : V) (m : M), Different V i (n 0x0) -> I i p m ->
+     I (sub i (n 0x1)) (add p (n 0x4)) (put p (n 0x0) color m)) ->
+  forall (i p : V) (m : M), I i p m ->
+    run V M n add sub put (V -> V -> V -> (V -> M -> Prop) -> M -> Prop)
+      (f V M) p i color (I (n 0x0)) m
+
+theorem stripeCorrect : Stripe ArchTotal_stripe :=
+  fun (V M : Type1) (n : Literal -> V) (add sub : V -> V -> V)
+    (put : V -> V -> V -> M -> M) (color : V) (I : V -> V -> M -> Prop)
+    (ind : Countdown V (n 0x0) (fun (i : V) => sub i (n 0x1)))
+    (store : forall (i p : V) (m : M), Different V i (n 0x0) -> I i p m ->
+      I (sub i (n 0x1)) (add p (n 0x4)) (put p (n 0x0) color m))
+    (i p : V) (m : M) (init : I i p m)
+    (again : V -> V -> V -> M -> Prop)
+    (step : forall (a b c : V) (s : M),
+      Test V M b (n 0x0) (I (n 0x0) a)
+        (fun (t : M) => again (add a (n 0x4)) (sub b (n 0x1)) c (put a (n 0x0) c t)) s ->
+      again a b c s) =>
+    let z := n 0x0;
+    let P := fun (b : V) => forall (a : V) (s : M), I b a s -> again a b color s;
+    ind P (fun (a : V) (s : M) (h : I z a s) => step a z color s
+      (fun (Q : Prop) (yes : Same V z z -> I z a s -> Q)
+        (no : Different V z z -> again (add a (n 0x4)) (sub z (n 0x1)) color (put a z color s) -> Q) =>
+        yes (fun (B : V -> Prop) (r : B z) => r) h))
+      (fun (b : V) (live : Different V b z) (ih : P (sub b (n 0x1)))
+        (a : V) (s : M) (h : I b a s) => step a b color s
+          (fun (Q : Prop) (yes : Same V b z -> I z a s -> Q)
+            (no : Different V b z -> again (add a (n 0x4)) (sub b (n 0x1)) color (put a z color s) -> Q) =>
+            no live (ih (add a (n 0x4)) (put a z color s) (store b a s live h)))) i p m init

@@ -36,6 +36,10 @@
 # Flow +8..11: resource argument or zero, mode, width, past first role.
 # Trust +12..16 in the same shadow: five predicate spans in the sealed
 # profile. An @ before a predicate applies it to the actual arguments.
+# Compose +17..20: goal, proof, past first role, environment start.
+# +21..23: DFS parent (0 unseen, 1 done, 2 root), next edge and role.
+# After visiting children +22 becomes the environment end. Environments
+# grow upward from 16752, toward the shared downward role arena.
 # 16763 original profile size for byte-exact driver replays.
 # 16744 contract footer, or zero. 16745 start of each module's law slice.
 registers p q ch last start stop link node heap id part rec law edge hit pin root n i a token required
@@ -287,8 +291,11 @@ goto keyword
 not_result:
 id = 926
 if [p] == 102 goto keyword
+if [p] != 99 goto not_cut
+if [p + 1] == 111 goto compose
 id = 991
-if [p] == 99 goto keyword
+goto keyword
+not_cut:
 id = 847
 if [p] != 108 goto halt
 keyword:
@@ -353,6 +360,11 @@ if id == 397 goto resource_name
 if id == 383 goto resource_mode
 if id == 399 goto resource_callee
 if id == 388 goto resource_role
+if id == 400 goto compose_proc
+if id == 401 goto compose_ident
+if id == 402 goto compose_ident
+if id == 403 goto compose_peer
+if id == 404 goto compose_peer
 if id < 869 goto ordinary_ident
 if id <= 872 goto inv_field
 ordinary_ident:
@@ -390,6 +402,8 @@ p = p + 1
 [rec + 3500000] = 0
 [rec + 3500008] = 0
 [rec + 3500011] = 0
+[rec + 3500017] = 0
+[rec + 3500021] = 0
 if id != 845 goto mask
 # A trusted primitive remains fully effectful. Its conditional contract
 # is not authority to lower the actual instruction or caller effect mask.
@@ -607,6 +621,88 @@ resource_done:
 p = p + 1
 goto row
 
+# compose PROC GOAL PROOF (CALLEE | @CALLEE | -)*. Edge order comes from
+# proc, not from the proof. A dash keeps a handler parameter explicit.
+# A named edge will receive the child's actual finite interpretation.
+compose:
+[75] = 401
+if [16722] != 2 goto halt
+if [993] != 0 goto halt
+id = 400
+goto keyword
+compose_proc:
+a = [node + 3]
+if a == 0 goto halt
+if [a + 22] != part goto halt
+q = a + 3500000
+if [q] == 0 goto halt
+if [q + 17] != 0 goto halt
+# Only inline segments close before authored declarations. They must
+# not capture any generated symbol in a different module's scope.
+i = q
+compose_segment:
+link = [i]
+if [link] != 58 goto halt
+compose_scan:
+if link + 4 > [i + 1] goto compose_next
+if [link] != 65 goto compose_char
+if [link + 1] != 114 goto compose_char
+if [link + 2] != 99 goto compose_char
+if [link + 3] == 104 goto halt
+compose_char:
+link = link + 1
+goto compose_scan
+compose_next:
+if i == q goto compose_first_cut
+i = [i + 4]
+goto compose_cut
+compose_first_cut:
+i = [q + 5]
+compose_cut:
+if i != [q + 6] goto compose_segment
+id = 401
+goto space
+compose_ident:
+if p < start + 4 goto compose_name
+if [start] != 65 goto compose_name
+if [start + 1] != 114 goto compose_name
+if [start + 2] != 99 goto compose_name
+if [start + 3] == 104 goto halt
+compose_name:
+if id == 402 goto compose_proof
+[q + 17] = start
+id = 402
+goto space
+compose_proof:
+[q + 18] = start
+[q + 19] = [16756]
+i = [a + 14]
+compose_role:
+if i == [a + 15] goto compose_end
+if [p] != 32 goto halt
+if [16756] <= [16752] goto halt
+[16756] = [16756] - 1
+p = p + 1
+id = 403
+if [p] == 64 goto compose_open
+if [p] != 45 goto identifier
+p = p + 1
+[[16756]] = 0
+goto compose_more
+compose_open:
+p = p + 1
+id = 404
+goto identifier
+compose_peer:
+if node != [i] goto halt
+[[16756]] = id - 402
+compose_more:
+i = i + 2
+goto compose_role
+compose_end:
+if [p] != 10 goto halt
+goto resource_done
+
 # Invariant sections are deliberately last. One machine-checked step per
 # entry and per live cut, then the distinct nonlocal calls in edge order.
 # No author-supplied lists of reachable procedures or selected backedges.
@@ -738,6 +834,7 @@ if [a + 22] != part goto halt
 a = a + 3500000
 if [a] == 0 goto halt
 if [a + 8] != 0 goto resource_cut
+if [a + 17] != 0 goto compose_error
 if [a + 6] != [16716] goto halt
 id = 992
 p = p + 1
@@ -1439,6 +1536,111 @@ goto covered
 next_signature:
 rec = rec + 24
 goto complete
+
+# The normal verified driver checks the same profile against every
+# module. Replay only the inline plans needed by this proof job, once
+# each, in dependency order. A circular call cannot prove its own
+# return. Local CFG cycles instead use the simultaneous cut rule in 56.
+compose_local:
+[75] = 401
+p = [16701]
+compose_root:
+if p == [16702] goto success
+a = p + 3500000
+if [a + 17] == 0 goto compose_advance
+if [a + 21] == 1 goto compose_advance
+[a + 21] = 2
+compose_enter:
+rec = a - 3500000
+[a + 22] = [rec + 14]
+[a + 23] = [a + 19]
+compose_walk:
+rec = a - 3500000
+i = [a + 22]
+if i == [rec + 15] goto compose_environment
+[a + 22] = i + 2
+[a + 23] = [a + 23] - 1
+if [[a + 23]] == 0 goto compose_walk
+q = [[i] + 3] + 3500000
+if [q + 17] == 0 goto halt
+if [q + 21] == 1 goto compose_walk
+if [q + 21] != 0 goto halt
+[q + 21] = a
+a = q
+goto compose_enter
+
+# In call order splice each explicitly open child's parameters, then
+# append the local globals. Reuse the SAME variable for every occurrence
+# of a given global or assumed procedure, including diamond dependencies.
+# The two trie scratch fields are dead after profile and CFG admission.
+compose_environment:
+[a + 20] = [16752]
+i = [rec + 14]
+link = [a + 19]
+compose_input:
+if i == [rec + 15] goto compose_globals
+node = [i]
+i = i + 2
+link = link - 1
+id = [link]
+if id == 0 goto compose_assumption
+q = [node + 3] + 3500000
+if [q + 21] != 1 goto halt
+start = [q + 20]
+stop = [q + 22]
+if id == 2 goto compose_import
+if start != stop goto halt
+goto compose_input
+compose_import:
+if start == stop goto halt
+compose_port:
+if start == stop goto compose_input
+node = [start]
+ch = [start + 1]
+start = start + 2
+goto compose_bind
+compose_assumption:
+ch = 0
+goto compose_bind
+compose_globals:
+i = [a + 2]
+id = 3
+compose_global:
+if i == [a + 3] goto compose_emit
+node = [i]
+i = i + 2
+ch = 1
+compose_bind:
+if [node + 5 + ch] == a + 21 goto compose_bound
+[node + 5 + ch] = a + 21
+q = [16752]
+if q + 2 > [16756] goto halt
+[q] = node
+[q + 1] = ch
+[16752] = q + 2
+compose_bound:
+if id == 2 goto compose_port
+if id == 3 goto compose_global
+goto compose_input
+compose_emit:
+[a + 22] = [16752]
+[16710] = rec
+[16400] = 5
+[9999] = 56
+if [75] != 0 goto halt
+[75] = 401
+q = [a + 21]
+[a + 21] = 1
+if q == 2 goto compose_advance
+a = q
+goto compose_walk
+compose_advance:
+p = p + 24
+goto compose_root
+compose_error:
+[75] = 401
+goto halt
+
 # Only an exact expanded assembly with a complete event interpretation may
 # supply a verified machine boundary. In particular, replacing a source
 # and re-signing its architecture cannot give arbitrary text a free pass.
@@ -1446,7 +1648,7 @@ goto complete
 # export (name NUL, arity, 3-digit PC), NUL; direct imports (name NUL,
 # arity), NUL. See scripts/kernel/raw_footprint.py for independent replay.
 charged:
-if [16711] == 0 goto success
+if [16711] == 0 goto compose_local
 if [16722] != 2 goto success
 if [993] == 1 goto success
 [75] = 927
