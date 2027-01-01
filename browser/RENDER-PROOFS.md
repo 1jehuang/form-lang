@@ -1,11 +1,12 @@
 # Which rendering claims does Form check?
 
-The [joint profile](Profile.form) preserves the **92 named rendering laws
-across 18 modules** and checks the runtime in the same ordered closure.
-Form checks all modules, including a single `Core`, before producing assembly.
-A law can constrain a single calculation, a call
-boundary or one step of a loop. This is not a
-proof of CSS conformance, of any particular page, or of the final executable.
+The [joint profile](Profile.form) checks the renderer and runtime together,
+including a single `Core`, before producing assembly. A law can constrain
+a single calculation, a call boundary or one step of a loop. A `compose`
+claim can require total correctness through the actual dependencies and
+all backedges. Separately the publisher checks the private linked image and
+six complete document transactions. **These are different claims.** They
+do not imply that arbitrary HTML and CSS produce the right pixels.
 
 ## From opening a document to committing a frame
 
@@ -56,12 +57,49 @@ addresses. `test_native.py` changes instructions, displacements, aliases,
 literals, permissions and relocation records without executing a changed
 image. A failed publication test preserves the prior binary and page tree.
 
-This is **not a formal x86 execution proof**. It relies on the independent
-Python decoder, the selected SysV templates, ELF loader behavior and file
-integrity after checking. It does not verify the platform code before the
-Form region, completeness of the host control flow, library behavior, or
-the meaning of arbitrary page bytes. The extra static relocation table is
-not a runtime dependency and is not part of a load segment.
+After that readback, [machine_proof.py](machine_proof.py) quotes the actual
+assembly operations and operands separately from the contiguous RX bytes.
+[Machine.form](Machine.form) requires assembly to reproduce those bytes,
+and proves that re-decoding RAM on every step agrees with the corresponding
+modeled assembly machine for every finite history. The initial text must be
+loaded and protected against writes on the modeled bus, including interrupts
+and devices. The 512 procedures (42,033 sites, 174,771 bytes) are checked in
+21 contiguous jobs. Each theorem permits arbitrary surrounding `SeImage`
+code. A proof cut is not an artificial return. The gate checks the partition
+and pins the imported proof closure. It is **not** one theorem about an ELF
+entry point executing a document.
+
+The ELF reader, quotation, placement and partition remain trusted. The
+ordinary source-flow to machine lowering, loader, physical CPU, C adapter,
+libraries, and file integrity after checking are not established by this
+result. The extra static relocation table is not a runtime dependency.
+
+## Concrete documents, every pixel
+
+Before publication [document_proof.py](document_proof.py) starts the same
+private executable in `--renderer` mode. [DocumentSpec.form](DocumentSpec.form)
+defines a 131-byte HTML/CSS grammar with three independent decimal digits:
+`max-width:3M0px`, `height:1H0px`, `background:#19ac7C`. It checks every
+input byte, the centered width (odd spare pixel on the right), clipped height
+and all four BGR0 channels at every coordinate, including the background.
+The bridge checks the request and reply framing, quotes the raw input and
+losslessly encodes the returned surface. It re-expands and compares the bytes
+before asking Form to check `DocChecked`. No expected coordinates come from
+the renderer's reported boxes or display list.
+
+The six required opens cover 388,184 pixels, including narrow, exact-fit,
+odd-gutter, even-gutter and clipped cases. The proof is of these observed
+input/output relations, not all executions or parser/layout correctness.
+`document_proof.check_reply(source, request, response)` also returns a
+replayable Form proof for an externally supplied pair in this family, without
+attesting which program produced it. The process invocation, raw-byte bridge
+and quotation are trusted. The executable must still match the checked image
+after the last transaction. An error leaves the previous publication intact.
+
+```sh
+python3 -B browser/build.py
+python3 -B -Werror -m unittest browser.test_native browser.test_machine_proof browser.test_document_proof
+```
 
 ## PNG input and snapshots
 

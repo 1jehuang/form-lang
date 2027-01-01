@@ -1,0 +1,131 @@
+import DecodeDispatch
+import DecodeRun
+import PureFast
+import PureWhole
+import SystemDerivation
+
+# Per ordinary fragment, the decoder receives only memory, base and the
+# number of sites. In particular no register, field, instruction boundary,
+# frame charge, or control-flow target is read from the assembly witness.
+# No startup sites: dcReject is never consulted on the zero-port path.
+def bmRead (n : Nat) (m : SpMap) (b : Nat) : SeImage :=
+  vpRead dcReject dcPhysical m n zero zero b
+
+def BmReads (i : SeImage) (a : NList) (n : Nat) : Prop :=
+  forall (m : SpMap) (b : Nat), GbAt b a m -> Eq SeImage (bmRead n m b) i
+
+# Unlike an image with a raw startup prefix, the first site's charge can
+# be nonzero. The prologue inherits it from the decoded SUB RSP immediate.
+theorem bmReads (i : SeImage) (n k z : Nat)
+    (shape : VpPiece dcReject i n (vpMark zero zero k) (vpMark zero z zero))
+    (span : DcSpan dcDecode i) : BmReads i (seText i) n :=
+  let P := VpReads dcReject dcPhysical;
+  let piece := shape P (vpPort dcReject dcPhysical) (vpMain dcReject dcPhysical)
+    seEnd zero (vpEnd dcReject dcPhysical z);
+  let h := lcImageNil i (fun (u : SeImage) => P zero zero k u n)
+    (add_comm zero n (P zero zero k (seAppend i seEnd)) piece);
+  h (BmReads i (seText i) n) (fun (head : Eq Nat (vpHead i) k)
+    (read : DcSpan dcDecode i -> BmReads i (seText i) n) => read span)
+
+# Join before resolving relative addresses. The outer code is arbitrary,
+# not a return stub. Re-read the checked interval on *every* machine step.
+def bmFetch (l r : SeImage) (n : Nat) : DdFetch := fun (b : Nat) (c : SpConfig) =>
+  sgIn b l (bmRead n (gdRam c) (siCount b (seText l))) r
+
+def bmText (l r : SeImage) (a : NList) : NList := siJoin (seText l) (siJoin a (seText r))
+
+theorem bmLinked (l i r : SeImage) (b : Nat) :
+    Eq NList (siText (sgIn b l i r)) (bmText l r (seText i)) :=
+  let E := Eq NList (siText (sgIn b l i r));
+  seTextAppend i r (fun (a : NList) => E (siJoin (seText l) a))
+    (seTextAppend l (seAppend i r) E (seLinkedText b (seAppend l (seAppend i r))))
+
+theorem bmLoads (l i r : SeImage) (n : Nat) (read : BmReads i (seText i) n) :
+    DdLoads (bmFetch l r n) (seAppend l (seAppend i r)) :=
+  fun (b : Nat) (c : SpConfig) (init : GdLoaded b (sgIn b l i r) c) =>
+    let m := gdRam c;
+    let x := siCount b (seText l);
+    let a := seText i;
+    let y := seText r;
+    let all := bmLinked l i r b (fun (t : NList) => GbAt b t m) init;
+    let tail := @and_right (GbAt b (seText l) m) (GbAt x (siJoin a y) m)
+      (gbCut b (seText l) (siJoin a y) m all);
+    let here := @and_left (GbAt x a m) (GbAt (siCount x a) y m) (gbCut x a y m tail);
+    congr SeImage SiImage (fun (u : SeImage) => sgIn b l u r) (bmRead n m x) i (read m x here)
+
+# Complete finite histories, including faults, retries and interrupts.
+# The initial RAM contains the quoted bytes and both surrounding streams.
+# The access policy excludes writes to the whole text, including writes
+# from raw/device and interrupt handlers through the modeled bus.
+def BmRuns (i : SeImage) (p : LrOps) (a : NList) (n : Nat) : Prop :=
+  forall (l r : SeImage) (b : Nat) (q : SxPermit) (dev : GxDevice)
+      (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig),
+    let u := sgIn b l i r;
+    let t := lrActions (sgOps l p r);
+    (forall (j : Nat), Lt j (sySize u) -> GxOutside (add b j) q) ->
+    GbAt b (bmText l r a) (gdRam c) ->
+    DdSame (bmFetch l r n) (seAppend l (seAppend i r)) b t q (gxRaw q dev) irq (gxEnv q send) c
+
+theorem bmRuns (i : SeImage) (p : LrOps) (n : Nat) (ops : Eq LrOps (lrRead i) p)
+    (read : BmReads i (seText i) n) : BmRuns i p (seText i) n :=
+  fun (l r : SeImage) (b : Nat) (q : SxPermit) (dev : GxDevice)
+      (irq : SpConfig -> Bit) (send : GxInterrupt) (c : SpConfig)
+      (safe : forall (j : Nat), Lt j (sySize (sgIn b l i r)) -> GxOutside (add b j) q)
+      (loaded : GbAt b (bmText l r (seText i)) (gdRam c)) =>
+    let z := seAppend l (seAppend i r);
+    let tm := tmFrom z (sgOps l p r) (sgContext i p ops l r) b;
+    let init := symm NList (siText (sgIn b l i r)) (bmText l r (seText i)) (bmLinked l i r b)
+      (fun (x : NList) => GbAt b x (gdRam c)) loaded;
+    ddRun (bmFetch l r n) z (bmLoads l i r n read) b (lrActions (sgOps l p r)) tm
+      q dev irq send safe c init
+
+def bmImage (p : LrOps) (d : LcFields) : SeImage := lcAssemble lcIssue p d
+
+# A projection for constructing the frame-shape witness. A missing or
+# ill-formed site yields a nonordinary instruction, rejected by PureFast.
+def bmSite (o : SoOp) (a : LcArgs) : SeSite :=
+  seRec (fun (i : SeImage) => SeSite) dcFail
+    (fun (s : SeSite) (i : SeImage) (t : SeSite) => s) (lcIssue o a seEnd)
+
+# A procedure boundary is a proof cut only. Keep both adjacent charges so
+# joining the cuts cannot reset the decoder or restart address resolution.
+def BmPiece (i : SeImage) (p : LrOps) (a : NList) (n : Nat) (l r : VpMark) : Prop :=
+  forall (P : Prop), (SjPage i p a -> DcSpan dcDecode i -> VpPiece dcReject i n l r -> P) -> P
+
+theorem bmPiece (p : LrOps) (d : LcFields) (a : NList) (n : Nat) (l r : VpMark)
+    (ops : Eq LrOps (lrRead (bmImage p d)) p)
+    (bytes : Eq NList (seText (bmImage p d)) a)
+    (shape : VpPiece dcReject (bmImage p d) n l r) : BmPiece (bmImage p d) p a n l r :=
+  let i := bmImage p d;
+  fun (P : Prop) (f : SjPage i p a -> DcSpan dcDecode i -> VpPiece dcReject i n l r -> P) =>
+    f (sjPage i p a ops bytes) (ddPlan p d) shape
+
+theorem bmAppend (i j : SeImage) (x : DcSpan dcDecode i) (y : DcSpan dcDecode j) :
+    DcSpan dcDecode (seAppend i j) :=
+  x (fun (u : SeImage) => DcSpan dcDecode (seAppend u j)) y
+    (fun (s : SeSite) (t : SeImage) (ok : DcOne dcDecode s) (ih : DcSpan dcDecode (seAppend t j)) =>
+      dcPush dcDecode s (seAppend t j) ok ih)
+
+theorem bmJoin {i j : SeImage} {p q : LrOps} {a b : NList} {n m : Nat} {l u r : VpMark}
+    (x : BmPiece i p a n l u) (y : BmPiece j q b m u r) :
+    BmPiece (seAppend i j) (sjConcat p q) (siJoin a b) (add n m) l r :=
+  let v := seAppend i j;
+  fun (P : Prop) (f : SjPage v (sjConcat p q) (siJoin a b) -> DcSpan dcDecode v ->
+      VpPiece dcReject v (add n m) l r -> P) =>
+    x P (fun (s : SjPage i p a) (d : DcSpan dcDecode i) (g : VpPiece dcReject i n l u) =>
+      y P (fun (t : SjPage j q b) (e : DcSpan dcDecode j) (h : VpPiece dcReject j m u r) =>
+        f (sjJoin i j p q a b s t) (bmAppend i j d e) (vpPair g h)))
+
+def BmVerified (i : SeImage) (p : LrOps) (a : NList) (n : Nat) : Prop :=
+  And (SjPage i p a) (And (BmReads i a n) (BmRuns i p a n))
+
+theorem bmVerify {i : SeImage} {p : LrOps} {a : NList} {n k z : Nat}
+    (piece : BmPiece i p a n (vpMark zero zero k) (vpMark zero z zero)) :
+    BmVerified i p a n :=
+  piece (BmVerified i p a n) (fun (page : SjPage i p a) (span : DcSpan dcDecode i)
+      (shape : VpPiece dcReject i n (vpMark zero zero k) (vpMark zero z zero)) =>
+    let read := bmReads i n k z shape span;
+    let runs := bmRuns i p n (sjPlan i p a page) read;
+    let both := fun (x : NList) => And (BmReads i x n) (BmRuns i p x n);
+    @and_intro (SjPage i p a) (both a) page
+      (sjBytes i p a page both (@and_intro (BmReads i (seText i) n) (BmRuns i p (seText i) n) read runs)))

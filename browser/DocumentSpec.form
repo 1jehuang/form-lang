@@ -1,0 +1,197 @@
+# A deliberately small *document* specification, independent of the browser's
+# parsers, boxes, display list and raster code. The three decimal digits M,H,C
+# occur in both the syntax and the meaning of the document:
+# <style>body{margin:0;background:#193c55}div{max-width:3M0px;height:1H0px;margin:0 auto;background:#19ac7C}</style><body><div></div>
+#
+# document_proof.py quotes the input and the complete observed BGR0 surface.
+# A certificate proves their relation for that invocation, not execution of
+# an arbitrary binary or correctness of the parser on unobserved documents.
+
+def DocEq (A : Type{u}) (a b : A) : Prop := forall (P : A -> Prop), P a -> P b
+theorem docRefl (A : Type{u}) (a : A) : DocEq A a a := fun (P : A -> Prop) (h : P a) => h
+
+def DocN : Type2 := forall (X : Type1), (X -> X) -> X -> X
+def docAdd (a b : DocN) : DocN := fun (X : Type1) (f : X -> X) (z : X) => a X f (b X f z)
+def docNext (a : DocN) : DocN := docAdd 1 a
+def docTens (a : DocN) : DocN := fun (X : Type1) (f : X -> X) => a X (10 X f)
+
+# Only actual natural numbers may be used as slacks or lengths. The binary
+# construction keeps even large witnesses small without assuming induction
+# for arbitrary Church terms.
+def DocNatural (n : DocN) : Prop :=
+  forall (P : DocN -> Prop), P 0 -> (forall (k : DocN), P k -> P (docNext k)) -> P n
+theorem docZero : DocNatural 0 :=
+  fun (P : DocN -> Prop) (z : P 0) (s : forall (k : DocN), P k -> P (docNext k)) => z
+theorem docSucc (n : DocN) (hn : DocNatural n) : DocNatural (docNext n) :=
+  fun (P : DocN -> Prop) (z : P 0) (s : forall (k : DocN), P k -> P (docNext k)) => s n (hn P z s)
+theorem docDouble (n : DocN) (hn : DocNatural n) : DocNatural (docAdd n n) :=
+  hn (fun (k : DocN) => DocNatural (docAdd k n)) hn
+    (fun (k : DocN) (h : DocNatural (docAdd k n)) => docSucc (docAdd k n) h)
+
+inductive DocDigit : DocN -> Prop where
+  | d0 : DocDigit 0
+  | d1 : DocDigit 1
+  | d2 : DocDigit 2
+  | d3 : DocDigit 3
+  | d4 : DocDigit 4
+  | d5 : DocDigit 5
+  | d6 : DocDigit 6
+  | d7 : DocDigit 7
+  | d8 : DocDigit 8
+  | d9 : DocDigit 9
+
+# Exact ASCII bytes including the last '>'. No skipped space, trailing NUL,
+# elided style text or unverified digest stands for the input.
+def DocBytes : Type2 := forall (X : Type), (DocN -> X -> X) -> X -> X
+def docEnd : DocBytes := fun (X : Type) (put : DocN -> X -> X) (z : X) => z
+def docByte (a : DocN) (tail : DocBytes) : DocBytes :=
+  fun (X : Type) (put : DocN -> X -> X) (z : X) => put a (tail X put z)
+def doc8 (a b c d e f g h : DocN) (tail : DocBytes) : DocBytes :=
+  docByte a (docByte b (docByte c (docByte d (docByte e (docByte f (docByte g (docByte h tail)))))))
+def docAscii (d : DocN) : DocN := docAdd 48 d
+def docHtml (m h c : DocN) : DocBytes :=
+  doc8  60 115 116 121 108 101  62  98 (         # <style>b
+  doc8 111 100 121 123 109  97 114 103 (         # ody{marg
+  doc8 105 110  58  48  59  98  97  99 (         # in:0;bac
+  doc8 107 103 114 111 117 110 100  58 (         # kground:
+  doc8  35  49  57  51  99  53  53 125 (         # #193c55}
+  doc8 100 105 118 123 109  97 120  45 (         # div{max-
+  doc8 119 105 100 116 104  58  51 (docAscii m) ( # width:3M
+  doc8  48 112 120  59 104 101 105 103 (         # 0px;heig
+  doc8 104 116  58  49 (docAscii h)  48 112 120 ( # ht:1H0px
+  doc8  59 109  97 114 103 105 110  58 (         # ;margin:
+  doc8  48  32  97 117 116 111  59  98 (         # 0 auto;b
+  doc8  97  99 107 103 114 111 117 110 (         # ackgroun
+  doc8 100  58  35  49  57  97  99  55 (         # d:#19ac7
+  doc8 (docAscii c) 125  60  47 115 116 121 108 ( # C}</styl
+  doc8 101  62  60  98 111 100 121  62 (         # e><body>
+  doc8  60 100 105 118  62  60  47 100 (         # <div></d
+  docByte 105 (docByte 118 (docByte 62 docEnd)))))))))))))))))) # iv>
+
+# For viewport w and cap m the span [left,right) has width min(w,m).
+# Below the cap both margins vanish. Otherwise w = gap + m + gap (+1),
+# so floor((w-m)/2) is on the left and any odd pixel on the right.
+inductive DocCenter : DocN -> DocN -> DocN -> DocN -> Prop where
+  | narrow (w spare : DocN) (hw : DocNatural w) (hs : DocNatural spare) :
+      DocCenter w (docAdd w spare) 0 w
+  | even (gap cap : DocN) (hg : DocNatural gap) (hc : DocNatural cap) :
+      DocCenter (docAdd (docAdd gap cap) gap) cap gap (docAdd gap cap)
+  | odd (gap cap : DocN) (hg : DocNatural gap) (hc : DocNatural cap) :
+      DocCenter (docNext (docAdd (docAdd gap cap) gap)) cap gap (docAdd gap cap)
+
+# Likewise the visible bottom is min(view height, CSS height).
+inductive DocClip : DocN -> DocN -> DocN -> Prop where
+  | fits (size spare : DocN) (hn : DocNatural size) (hs : DocNatural spare) :
+      DocClip (docAdd size spare) size size
+  | cut (view extra : DocN) (hv : DocNatural view) (he : DocNatural extra) :
+      DocClip view (docAdd view extra) view
+
+# Pointwise semantics of a lossless frame encoding. Each run records a
+# horizontal half-open interval repeated over a band of identical rows.
+# The last constructor records the default bytes, including the high byte.
+def DocPixel : Type2 := forall (X : Type), (DocN -> DocN -> DocN -> DocN -> X) -> X
+def docBgr (b g r pad : DocN) : DocPixel :=
+  fun (X : Type) (pack : DocN -> DocN -> DocN -> DocN -> X) => pack b g r pad
+def DocFrame : Type3 := forall (A : Type2),
+  (DocN -> DocN -> DocN -> DocN -> DocPixel -> A -> A) -> (DocPixel -> A) -> A
+def docBase (p : DocPixel) : DocFrame :=
+  fun (A : Type2) (add : DocN -> DocN -> DocN -> DocN -> DocPixel -> A -> A)
+    (base : DocPixel -> A) => base p
+def docRun (top bottom left right : DocN) (p : DocPixel) (tail : DocFrame) : DocFrame :=
+  fun (A : Type2) (add : DocN -> DocN -> DocN -> DocN -> DocPixel -> A -> A)
+    (base : DocPixel -> A) => add top bottom left right p (tail A add base)
+
+# Compare an index to an exclusive end by walking the end down to zero.
+# The three equations below characterize < on all generated naturals.
+def DocIndex : Type1 := forall (X : Type), (X -> X) -> X -> X
+def docIndex (n : DocN) : DocIndex :=
+  fun (X : Type) (f : X -> X) (z : X) => n (Type -> X)
+    (fun (k : Type -> X) (A : Type) => f (k A)) (fun (A : Type) => z) Prop
+def docPrev (i : DocIndex) : DocIndex :=
+  fun (X : Type) (f : X -> X) (z : X) =>
+    i ((X -> X) -> X) (fun (k : (X -> X) -> X) (g : X -> X) => g (k f))
+      (fun (g : X -> X) => z) (fun (a : X) => a)
+def DocBit : Type1 := forall (X : Type), X -> X -> X
+def docTest (i : DocIndex) (n : DocN) : DocBit :=
+  fun (X : Type) (yes no : X) =>
+    n (DocIndex -> X)
+      (fun (rec : DocIndex -> X) (j : DocIndex) => j X (fun (skip : X) => rec (docPrev j)) yes)
+      (fun (j : DocIndex) => no) i
+def docBefore (i n : DocN) : DocBit := docTest (docIndex i) n
+
+theorem docBeforeZero (i : DocN) :
+    DocEq.{1} DocBit (docBefore i 0) (fun (X : Type) (yes no : X) => no) :=
+  docRefl.{1} DocBit (docBefore i 0)
+theorem docBeforeFirst (n : DocN) :
+    DocEq.{1} DocBit (docBefore 0 (docNext n)) (fun (X : Type) (yes no : X) => yes) :=
+  docRefl.{1} DocBit (docBefore 0 (docNext n))
+theorem docPrevNext (i : DocN) (hi : DocNatural i) :
+    DocEq.{1} DocIndex (docPrev (docIndex (docNext i))) (docIndex i) :=
+  hi (fun (j : DocN) => DocEq.{1} DocIndex (docPrev (docIndex (docNext j))) (docIndex j))
+    (docRefl.{1} DocIndex (docIndex 0))
+    (fun (j : DocN) (ih : DocEq.{1} DocIndex (docPrev (docIndex (docNext j))) (docIndex j)) =>
+      ih (fun (v : DocIndex) => DocEq.{1} DocIndex (docPrev (docIndex (docNext (docNext j))))
+          (fun (X : Type) (f : X -> X) (z : X) => f (v X f z)))
+        (docRefl.{1} DocIndex (docPrev (docIndex (docNext (docNext j))))))
+theorem docBeforeStep (i n : DocN) (hi : DocNatural i) :
+    DocEq.{1} DocBit (docBefore (docNext i) (docNext n)) (docBefore i n) :=
+  docPrevNext i hi
+    (fun (j : DocIndex) => DocEq.{1} DocBit (docBefore (docNext i) (docNext n)) (docTest j n))
+    (docRefl.{1} DocBit (docBefore (docNext i) (docNext n)))
+
+def docAnd (a b : DocBit) : DocBit := fun (X : Type) (yes no : X) => a X (b X yes no) no
+def docNot (a : DocBit) : DocBit := fun (X : Type) (yes no : X) => a X no yes
+def docInterval (lo x hi : DocN) : DocBit := docAnd (docNot (docBefore x lo)) (docBefore x hi)
+def docChoose (hit : DocBit) (fg bg : DocPixel) : DocPixel :=
+  fun (X : Type) (k : DocN -> DocN -> DocN -> DocN -> X) => hit X (fg X k) (bg X k)
+def docRead (frame : DocFrame) (x y : DocN) : DocPixel :=
+  frame DocPixel
+    (fun (t b l r : DocN) (p rest : DocPixel) =>
+      docChoose (docAnd (docInterval t y b) (docInterval l x r)) p rest)
+    (fun (p : DocPixel) => p)
+
+# #193c55 and #19ac7C interpreted as little-endian B,G,R,0 bytes.
+def docPaper : DocPixel := docBgr 85 60 25 0
+def docInk (c : DocN) : DocPixel := docBgr (docAdd 112 c) 172 25 0
+def docRectangle (l r b c : DocN) : DocFrame :=
+  docRun 0 b l r (docInk c) (docBase docPaper)
+
+# State the result independently of docInterval, docChoose and even docBgr.
+# The total read extends the viewport with paper. Only 0 <= x < w, 0 <= y < v
+# refer to measured bytes. Expose all four channels to every observation.
+def DocEveryPixel (l r b c : DocN) (frame : DocFrame) : Prop :=
+  forall (x y : DocN), DocEq.{2} DocPixel (docRead frame x y)
+    (fun (X : Type) (pack : DocN -> DocN -> DocN -> DocN -> X) =>
+      let paper := pack 85 60 25 0;
+      docBefore y b X
+        (docBefore x l X paper (docBefore x r X (pack (docAdd 112 c) 172 25 0) paper))
+        paper)
+
+theorem docPointwise (l r b c : DocN) (frame : DocFrame)
+    (observed : DocEq.{3} DocFrame (docRectangle l r b c) frame) :
+    DocEveryPixel l r b c frame :=
+  observed (DocEveryPixel l r b c)
+    (fun (x y : DocN) => docRefl.{2} DocPixel (docRead (docRectangle l r b c) x y))
+
+def DocSameBytes : DocBytes -> DocBytes -> Prop := DocEq.{2} DocBytes
+def DocSameFrame : DocFrame -> DocFrame -> Prop := DocEq.{3} DocFrame
+
+# The dimensions and the three CSS digits index the *same* judgment as
+# the measured payloads. No expected coordinates supplied by the browser.
+structure DocChecked (html : DocBytes) (w v m h c l r b : DocN) (image : DocFrame) : Prop where
+  capDigit : DocDigit m; heightDigit : DocDigit h; colorDigit : DocDigit c;
+  source : DocSameBytes (docHtml m h c) html;
+  center : DocCenter w (docAdd 300 (docTens m)) l r;
+  clip : DocClip v (docAdd 100 (docTens h)) b;
+  frame : DocSameFrame (docRectangle l r b c) image;
+  pixels : DocEveryPixel l r b c image
+
+theorem docCheck (html : DocBytes) (w v m h c l r b : DocN) (image : DocFrame)
+    (dm : DocDigit m) (dh : DocDigit h) (dc : DocDigit c)
+    (source : DocSameBytes (docHtml m h c) html)
+    (center : DocCenter w (docAdd 300 (docTens m)) l r)
+    (clip : DocClip v (docAdd 100 (docTens h)) b)
+    (frame : DocSameFrame (docRectangle l r b c) image) :
+    DocChecked html w v m h c l r b image :=
+  DocChecked_mk html w v m h c l r b image dm dh dc source center clip frame
+    (docPointwise l r b c image frame)

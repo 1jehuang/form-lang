@@ -356,8 +356,11 @@ one private snapshot and uses `--assembly-set --architecture` once. Core has
 one owner. There are no trusted machine calls or substitute peer bodies in
 this graph. Form checks the full inventory before writing assembly. Before
 publication, `native.py` independently walks the final loaded bytes from the
-same Form sources. This is a translation check, not a proof of processor or
-platform behavior. GNU ld must retain the static relocations. Do not strip
+same Form sources. Form then checks assembly against the RX bytes and modeled
+RAM execution, and checks every raw pixel in six document transactions from
+that candidate. See [the claims and assumptions](RENDER-PROOFS.md). These
+gates do not prove general CSS conformance or physical platform behavior.
+GNU ld must retain the static relocations. Do not strip
 the file before readback or replace the normal build with a test link.
 
 `flow.py` is an offline **proposal** tool only. It cannot approve a contract.

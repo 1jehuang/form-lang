@@ -14,7 +14,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # Also when invoked with -I for guest staging.
 try:
-    from browser import native
+    from browser import document_proof, machine_proof, native
 finally:
     sys.path.pop(0)
 
@@ -109,7 +109,11 @@ def build(output=OUT):
         link(work, exe)
         # Never publish a test link, or let a successful front-end proof
         # stand in for readback of the actual mapped program.
-        native.check(exe.read_bytes(), work / 'form', pin)
+        image = exe.read_bytes()
+        machine_proof.check(image, work / 'form', pin)
+        document_proof.check(exe, work / 'form')
+        if exe.read_bytes() != image:
+            raise ValueError('browser: candidate changed while checking document evidence')
         pages = output / 'pages'
         pages.mkdir(exist_ok=True)
         files = [(HERE / 'pages' / name, name) for name in PAGES]
