@@ -190,7 +190,7 @@ end
 
     def pixel_modules(self):
         here = pathlib.Path(__file__).resolve().parent
-        for name in ('Types', 'RenderModel', 'SurfaceModel', 'FillModel'):
+        for name in ('Types', 'RenderModel', 'SurfaceModel', 'NameModel', 'FillModel'):
             self.source(name, (here / (name + '.form')).read_text())
         return [self.source(name, (here / (name + '.form')).read_text().replace(
                 'system implements Profile', 'system implements Model')) for name in ('Core', 'Raster')]
@@ -206,6 +206,39 @@ end
         # Unlike stale-cut rejection this checks the independent theorem,
         # not the proposal tool: even a new flow now fails admission.
         self.assemble(modules, candidate(modules), 'fPixelInside failed type checking')
+
+    def test_composition_proposals(self):
+        source = self.source('Demo', 'system implements Model\nproc id x\nreturn x\nend\n')
+        text = source.read_text()
+        claim = '# compose id IdGoal idTotal\n'
+        self.assertNotIn('compose ', candidate([source]))
+        source.write_text(text + claim)
+        self.assertTrue(candidate([source]).endswith(claim[2:]))
+        for bad in [claim + claim, '# compose id IdGoal\n', '# compose missing IdGoal idTotal\n']:
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, 'composition'):
+                source.write_text(text + bad)
+                candidate([source])
+
+    def test_linked_paint(self):
+        self.repropose(self.render_modules(), [
+            ('Core', 'foldTotal', 'if c < 65 goto other', 'if c < 66 goto other'),
+            ('Core', 'compareTotal', 'y = load8 b\nif x == y', 'y = load8 a\nif x == y'),
+            ('Core', 'nameTotal', 'ok = call brCompare a b 0', 'ok = call brCompare a a 0'),
+            ('Actions', 'linkTotal', 'node = load64 node Node_link\nnone:',
+             'node = load64 node Node_name\nnone:'),
+            ('Paint', 'canvasTotal', 'if ok != 0 goto test', 'if ok == 0 goto test'),
+            ('Paint', 'canvasTotal', 'node = node + Node_size', 'node = node + 8'),
+            ('Paint', 'canvasTotal', 'if fill <= 0xffffff goto found', 'if fill < 0xffffff goto found'),
+            ('Paint', 'boxTotal', 'call brFill d x y w h fill', 'call brFill d x y w h border'),
+            ('Paint', 'choiceTotal', 't = type & 1', 't = type & 2'),
+            ('Paint', 'solidTotal', 'outline:\nif link == 0 goto done', 'outline:\nif link != 0 goto done'),
+            ('Paint', 'solidExec', '@brBox @bpChoice', '- @bpChoice'),
+            ('Paint', 'paintTotal', 'call brFill d 0 top width height color',
+             'call brFill d 0 top height width color'),
+            ('Paint', 'paintTotal', 'r = r + Draw_size', 'r = r + 8'),
+            ('Paint', 'paintTotal', 'n = n - 1\ngoto loop\ndone:', 'n = n - 0\ngoto loop\ndone:'),
+            ('Paint', 'paintTotal', 'if error != 0 goto fail', 'if error == 0 goto fail'),
+        ])
 
     def test_fill_progress_and_memory(self):
         modules = self.pixel_modules()
@@ -377,14 +410,14 @@ end
             ('Flex', 'rowFit', 'if used > room goto full', 'if used >= room goto full'),
             ('Flex', 'justifyContent', 't = spare / 2', 't = spare / 3'),
             ('Tables', 'freezeColumn', 'if w > share', 'if w >= share'),
-            ('Raster', 'fillStep', 'p = p + 4', 'p = p + 8'),
+            ('Raster', 'fRows', 'p = p + 4', 'p = p + 8'),
             ('Raster', 'coverageBlend', 'alpha = alpha + k', 'alpha = alpha - k'),
             ('Defaults', 'fixedPitch', 'cell = cell - tight', 'cell = cell + tight'),
             ('Defaults', 'gridMeasure', 'width = width + 5000', 'width = width + 500'),
             ('Raster', 'cellChoice', 'index = index - 1', 'index = index - 2'),
             ('Raster', 'cellEdges', 'right = right - left', 'right = right + left'),
             ('Raster', 'glyphAdvance', 'cursor = cursor + space', 'cursor = cursor + font'),
-            ('Paint', 'paintVisibility', 'if h <= top goto skip', 'if h < top goto skip'),
+            ('Paint', 'paintTotal', 'if h <= top goto skip', 'if h < top goto skip'),
             ('Paint', 'bandSource', 'crop = w << 32', 'crop = w << 31'),
             ('Paint', 'bandRadius', 'bound:\nw = crop >> 32', 'bound:\nw = crop >> 31'),
             ('Paint', 'bandEdge', 'offset = offset - cut', 'offset = offset + cut'),
@@ -392,8 +425,11 @@ end
             ('Paint', 'bandInterior', 'span 1 fill', 'span 2 fill'),
             ('Actions', 'hitBounds', 'if x >= w goto loop', 'if x > w goto loop'),
         ]
+        self.repropose(modules, mutations)
+
+    def repropose(self, modules, mutations):
         for stem, law, original, broken in mutations:
-            with self.subTest(law=law):
+            with self.subTest(law=law, change=broken):
                 path = self.work / (stem + '.form')
                 source = path.read_text()
                 self.assertEqual(source.count(original), 1)

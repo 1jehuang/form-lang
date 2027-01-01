@@ -8,6 +8,45 @@ all backedges. Separately the publisher checks the private linked image and
 six complete document transactions. **These are different claims.** They
 do not imply that arbitrary HTML and CSS produce the right pixels.
 
+## From retained records to a painted surface
+
+`PaintGoal ArchTotal_brPaint` is a finite execution claim, not just an
+equation for one iteration. Form generates `ArchTotal` from the actual
+control flow. For each group of loop cuts it quantifies over every predicate
+family closed under the actual steps. A proof must get from entry to a
+return, not merely show that an invariant would still hold if a loop ended.
+
+* `NameModel.form` checks the exact-comparison mode of `brCompare` called
+  by `brEq`, including both null cases, byte mismatch and termination. The
+  separate `brFold` proof checks ASCII upper-case conversion. The supplied
+  finite `NameExact` evidence must justify the comparison value from the
+  two byte sequences, not merely assert an answer for the callback.
+* `CanvasModel.form` follows the node list in order, taking the first
+  matching `html` or `body` with an RGB fill, or white on exhaustion.
+* `FillModel.form` connects `brPixel` to both `brFill` loops. `FillClipped`
+  specifies a fold over the geometric intersection in row-major order,
+  with addresses computed independently of the implementation's advancing
+  pointers. `fillFrame` lifts a single store's frame property to every byte
+  outside that intersection. `fillScreen` specializes the proof to clearing
+  the entire scrolled viewport.
+* `PaintModel.form` checks the actual canvas call, full clear and finite
+  traversal. Vertically culled records need no draw assumptions. Each visible
+  record must be a positive-width, borderless, square-cornered, opaque box
+  without a link or selected choice bit. `SolidModel.form` links `brPaintRun`
+  to `brLink`, `brBox`, `bpChoice` and `brFill`. The handlers for unsupported
+  calls return `FFalse`, so taking a text, image or decoration path cannot
+  establish this theorem. `DrawList` sequences each rectangle's complete
+  effect before the next. Both return values require the complete trace.
+
+The interpretation assumes unsigned arithmetic with the listed laws,
+strict decrease of a positive count, valid nonwrapping surface addresses,
+stable record and string reads disjoint from the writes, correct literal
+addresses and the specified store semantics. The type of memory is arbitrary:
+it can record the image, the sequence of writes or both. This does not
+establish that a parser and layout run build these records from any particular
+document. The supported paths do not exercise the dummy pure operators in
+`fState`. They are not a model of general bitwise or shift arithmetic.
+
 ## From opening a document to committing a frame
 
 `Document.form` owns the per-navigation storage and validates the initial
