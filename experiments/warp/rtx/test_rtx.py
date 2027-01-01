@@ -10,7 +10,7 @@ from struct import unpack_from
 from unittest.mock import patch
 
 from fixtures import expected, inputs, reference, verify
-from link import typed
+from link import digest, typed
 from rent import claim, guard, quote
 from window import LIMIT, METHODS, MODES, ROUNDS, WINDOWS, Window
 
@@ -118,10 +118,13 @@ class Contracts(unittest.TestCase):
                 self.assertEqual(unpack_from("<I", actual, pos + 12)[0], 0)
             # Force differences in state, receipt, erased output and final guard.
             with patch("fixtures.expected", return_value=(bytes(actual), counts)):
+                self.assertEqual(
+                    verify(cmd, w, raw, digest(actual))["outcomes"], counts
+                )
                 for offset in (0, 16 * w.tenants, w.header + 64, len(actual) - 1):
                     actual[offset] ^= 1
                     with self.assertRaises(ValueError):
-                        verify(cmd, w, raw, actual)
+                        verify(cmd, w, raw, digest(actual))
                     actual[offset] ^= 1
 
 

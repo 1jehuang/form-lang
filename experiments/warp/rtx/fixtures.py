@@ -204,15 +204,8 @@ def expected(w, raw, command):
 
 def verify(command, w, raw, actual):
     want, counts = expected(w, raw, command)
-    if actual != want:
-        offset = next(
-            (i for i, (a, b) in enumerate(zip(actual, want, strict=False)) if a != b),
-            min(len(actual), len(want)),
-        )
-        raise ValueError(
-            f"{w.name}: byte {offset} differs: {actual[offset : offset + 16].hex()} != {want[offset : offset + 16].hex()}"
-        )
-    return {"input": digest(raw), "output": digest(actual), "outcomes": counts}
+    require(actual == digest(want), f"{w.name}: complete image digest mismatch")
+    return {"input": digest(raw), "output": actual, "outcomes": counts}
 
 
 if __name__ == "__main__":

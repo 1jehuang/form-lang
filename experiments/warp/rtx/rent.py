@@ -38,7 +38,7 @@ def quote(rates):
         + 6 * price("mem_gib_hour_cost")
     )
     egress = price("egress_gib_cost")
-    # Includes 256 MiB of egress allowance, twice the expected output bytes.
+    # Conservative 256 MiB allowance even though only timings and digests return.
     require(sum(w.output for w in WINDOWS) <= 128 << 20, "unexpected return traffic")
     budget = hourly * (STARTUP + TIMEOUT + IDLE) / 3600 + egress / 4
     return {
@@ -81,6 +81,7 @@ def claim(root):
 
 def worker(code, packets):
     import sys
+    from hashlib import sha256
     from time import monotonic_ns
 
     start = monotonic_ns()
@@ -88,7 +89,11 @@ def worker(code, packets):
     from blackwell import run
 
     device, samples = run(code, packets)
-    return device, samples, monotonic_ns() - start
+    # The restricted worker cannot create provider blobs. Compact only after
+    # every timed graph and device comparison, never per tenant or per graph.
+    end = monotonic_ns()
+    replies = [(rows, sha256(image).hexdigest()) for rows, image in samples]
+    return device, replies, end - start, monotonic_ns() - end
 
 
 def job():
@@ -156,7 +161,7 @@ def main():
         with app.run(detach=False):
             (attempt / "app.id").write_text(app.app_id)
             print(f"attached {app.app_id}", file=sys.stderr, flush=True)
-            device, replies, worker_ns = fn.remote(code, packets)
+            device, replies, worker_ns, packaging_ns = fn.remote(code, packets)
         client_ns = monotonic_ns() - begin
         print(
             f"attached call ended in {client_ns / 1e9:.3f}s",
@@ -171,6 +176,7 @@ def main():
             "quote": plan,
             "build": build_info,
             "worker_ns": worker_ns,
+            "packaging_ns": packaging_ns,
             "client_ns": client_ns,
         }
         samples = [
@@ -178,9 +184,7 @@ def main():
             for w, (rows, _) in zip(WINDOWS, replies, strict=True)
             for row in rows
         ]
-        (attempt / "unverified.json").write_text(json.dumps([header, samples]))
-        for w, (_, actual) in zip(WINDOWS, replies, strict=True):
-            (attempt / (w.name + ".image")).write_bytes(actual)
+        (attempt / "unverified.json").write_text(json.dumps([header, replies]))
         header["verified"] = {
             w.name: verify(cmd, w, data, actual)
             for w, data, (_, actual) in zip(WINDOWS, packets, replies, strict=True)
