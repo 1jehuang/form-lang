@@ -1,0 +1,88 @@
+import PaintHandlers
+
+# All offsets are byte displacements. In particular Draw_kind uses word
+# addition even at displacement zero, and Node_link follows Draw_node.
+def rjWidth (m : SpMap) (p : Nat) : Nat := srLoad m (swAdd p ib20) eight
+def rjNode (m : SpMap) (p : Nat) : Nat := srLoad m (swAdd p eight) eight
+def rjKind (m : SpMap) (p : Nat) : Nat := srLoad m (swAdd p zero) eight
+def rjLink (m : SpMap) (p : Nat) : Nat := srLoad m (swAdd (rjNode m p) ib40) eight
+def rjHover (m : SpMap) (d : Nat) : Nat := srLoad m (swAdd d ib88) eight
+
+# The observer sees each base, displacement and map. Kind and link are
+# live past brLink, but neither feeds its argument. The observer cannot
+# choose the loaded word or the map passed to the next step.
+def RjReads (d p : Nat) (m : SpMap) (note : TqNote) (ret invoke : TqResume) : Prop :=
+  note p ib20 m
+    (FChoice (Eq Nat (rjWidth m p) zero) (ret zero m)
+      (note p eight m (note p zero m (note (rjNode m p) ib40 m (note d ib88 m (invoke (rjHover m d) m))))))
+
+def rjHoverField : RenderWord := 0x88
+def RjPlan (lit : RenderWord -> Nat) (load : SpMap -> Nat -> Nat -> Nat)
+    (d p : Nat) (m : SpMap) (note : TqNote) (ret invoke : TqResume) : Prop :=
+  let z := lit rZero;
+  let w := lit rDrawW;
+  let n := lit rDrawNode;
+  let h := lit rjHoverField;
+  note p w m (FChoice (Eq Nat (load m p w) z) (ret z m)
+    (note p n m (note p z m (note (load m p n) (lit rNodeLink) m (note d h m (invoke (load m d h) m))))))
+
+# Only the done cut can return. All other cuts, calls and stores reject.
+# The brLink observation is a stop at invocation, not a callee result:
+# its continuation is never run and no assumption is made about its body.
+def RjBody (lit : RenderWord -> Nat) (load : SpMap -> Nat -> Nat -> Nat)
+    (d p : Nat) (m : SpMap) (note : TqNote) (ret invoke : TqResume) : Prop :=
+  let word := fun (x : RenderWord) => av (lit x);
+  let reject := fun (s : PxMem) => FFalse;
+  let forbid := fun (a i : Av) (k : Av -> PxMem -> Prop) => reject;
+  let store := fun (a i v : Av) (k : PxMem -> Prop) => reject;
+  let other := fun (a : Av) (k : Av -> PxMem -> Prop) => reject;
+  let triple := fun (a b c : Av) (k : Av -> PxMem -> Prop) => reject;
+  let decorate := fun (a b c e : Av) (k : Av -> PxMem -> Prop) => reject;
+  let text := fun (a b c e f g : Av) (k : Av -> PxMem -> Prop) => reject;
+  let jText := fun (a b c e f g h i : Av) => reject;
+  let jOutline := fun (a b c e f g : Av) => reject;
+  let jActive := fun (a b c e : Av) => reject;
+  let test := fun (cond : Nat -> Nat -> Prop) (a b : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond (avN a) (avN b)) (t s) (f s);
+  let finish := fun (v : Av) (s : PxMem) => ret (avN v) (s Nat);
+  let done := ArchBody_brPaintRun_done Av (PxMem -> Prop) word finish (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) forbid forbid forbid forbid forbid forbid
+    store store store store other forbid text decorate forbid forbid forbid triple triple
+    jText jOutline jOutline jActive reject;
+  let read := fun (a i : Av) (k : Av -> PxMem -> Prop) (s : PxMem) =>
+    note (avN a) (avN i) (s Nat) (k (av (load (s Nat) (avN a) (avN i))) s);
+  let first := fun (a : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => invoke (avN a) (s Nat);
+  ArchBody_brPaintRun Av (PxMem -> Prop) word (fun (a : Av) => reject) (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) forbid forbid forbid forbid forbid read
+    store store store store first forbid text decorate forbid forbid forbid triple triple
+    jText jOutline jOutline jActive done (av d) (av p) (pxMem m)
+
+# Conversion checks both arms, including the edge to done, its actual
+# return and the first invocation. Quantification over P gives both ways.
+theorem rjBody (lit : RenderWord -> Nat) (load : SpMap -> Nat -> Nat -> Nat)
+    (d p : Nat) (m : SpMap) (note : TqNote) (ret invoke : TqResume)
+    (P : Prop -> Prop) (h : P (RjPlan lit load d p m note ret invoke)) :
+    P (RjBody lit load d p m note ret invoke) := h
+
+def rjLoad (m : SpMap) (a i : Nat) : Nat := srLoad m (swAdd a i) eight
+def RjObserved (d p : Nat) (m : SpMap) (note : TqNote) (ret invoke : TqResume) : Prop :=
+  RjBody alLit rjLoad d p m note ret invoke
+
+theorem rjPrefix (d p : Nat) (m : SpMap) (note : TqNote) (ret invoke : TqResume)
+    (P : Prop -> Prop) (h : P (RjReads d p m note ret invoke)) :
+    P (RjObserved d p m note ret invoke) := rjBody alLit rjLoad d p m note ret invoke P h
+
+def RjExec (d p : Nat) (m : SpMap) (ret invoke : TqResume) : Prop :=
+  RjObserved d p m tqSilent ret invoke
+
+theorem rjZero (d p : Nat) (m : SpMap) (ret invoke : TqResume)
+    (empty : Eq Nat (rjWidth m p) zero) (finish : ret zero m) : RjExec d p m ret invoke :=
+  rjPrefix d p m tqSilent ret invoke (fun (P : Prop) => P)
+    (fYes (Eq Nat (rjWidth m p) zero) (ret zero m) (invoke (rjHover m d) m) empty finish)
+
+theorem rjPositive (d p : Nat) (m : SpMap) (ret invoke : TqResume)
+    (wide : Not (Eq Nat (rjWidth m p) zero)) (call : invoke (rjHover m d) m) : RjExec d p m ret invoke :=
+  rjPrefix d p m tqSilent ret invoke (fun (P : Prop) => P)
+    (fNo (Eq Nat (rjWidth m p) zero) (ret zero m) (invoke (rjHover m d) m) wide call)

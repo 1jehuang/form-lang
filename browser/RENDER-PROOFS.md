@@ -618,13 +618,13 @@ semantic jobs and independent source contracts are still required.
   the cursor by 64 in word arithmetic and decrements the count.
 
 Let **j** be the number of skipped records and **h** the number among
-those that reach the height test. [tnDuration](PaintVisit.form) proves
+those that reach the height test. [tnDuration](PaintClock.form) proves
 these counts of machine instructions, not hardware cycles:
 
 | Outcome | Exact steps from site 33 | Observation |
 | --- | ---: | --- |
-| All skipped, including zero records | `14 + 22j + 11h` | [paintLoadedCulled](PaintLoop.form) reads, spills and reloads `Doc_error` and executes the selected LEAVE and RET. RAX is 1 exactly for zero error. |
-| First visible record | `24 + 22j + 11h` | [paintLoadedVisible](PaintFirst.form) reaches site 57 **before** the `brPaintRun` CALL. RDI and RSI match the reflected document and cursor. RBP, RSP and the remaining count are live. |
+| All skipped, including zero records | `14 + 22j + 11h` | [paintLoadedCulled](PaintDispatch.form) reads, spills and reloads `Doc_error` and executes the selected LEAVE and RET. RAX is 1 exactly for zero error. |
+| First visible record | `24 + 22j + 11h` | [paintLoadedVisible](PaintDispatch.form) reaches site 57 **before** the `brPaintRun` CALL. RDI and RSI match the reflected document and cursor. RBP, RSP and the remaining count are live. |
 
 The suffix needs resident bounded text, byte RAM, frame geometry and
 separation of the actual reads from five writable homes (cursor, count,
@@ -687,6 +687,38 @@ source/flow pairs, and change an intervening chunk's width, the physical
 link and the value passed to the continuation. Large operands are also
 checked as four octets before arithmetic. The tests require a specific
 type error, never a checker budget refusal.
+
+### First visible brPaintRun in the loaded display loop
+
+The three Draw jobs continue the hit case above. [drawLoadedEntry](DrawLoaded.form)
+checks the reflected body against the actual 156-site, 660-byte procedure.
+[drawPairResident](DrawResident.form) decodes the contiguous 238-site,
+979-byte `brPaintRun` / `brPaint` pair from RAM. In that image the
+[backward CALL](DrawLanding.form) displaces by -886 from the physical
+return address at base + 886. The placement proof also derives the IP
+at base + 107 just after the nested `brLink` CALL site.
+
+[paintCalledDraw](DrawFirst.form) works for every such [placement](DrawWindow.form).
+It starts at the site-33 count test, with a nonempty suffix after **j**
+culled records and a visible next record. It follows the reflected loop
+to the same first hit, executes site 57, pushes the return IP and runs
+[the callee](DrawBody.form) in the same machine. Neither the site-57
+state nor the callee inputs are hypotheses. With **h** as above:
+
+| Width of first hit | Instructions from site 33 | Last observation |
+| --- | ---: | --- |
+| Zero | `40 + 22j + 11h` | After 24 dispatch steps plus skips, one CALL and 15 callee steps, RET resumes paint site 58 with RAX zero and the caller's frame restored. |
+| Positive | `50 + 22j + 11h` | One CALL and 25 callee steps after dispatch, before the first `brLink` CALL. The hover argument and the node, kind and nested link reads agree with the original RAM. |
+
+[RsEntry and RsMore](DrawMemory.form) require bounded pointers, 112 bytes
+of stack headroom, and separation of live reads from earlier loop writes,
+the CALL push and the relevant callee stores. Only the positive path needs
+the nested reads. The source map stays unchanged while the machine writes
+private stack bytes. The proof does not execute `brLink`, paint a positive
+run, or advance past the returning draw. Tests alter matched RX and assembly,
+reapprove source changes, and check the displacement, CALL duration, return
+register, push alias and nested address. [rhDoneField](DrawPlacement.form)
+checks the terminal MOV independently so its mutation fails by type.
 
 ## Concrete documents, every pixel
 

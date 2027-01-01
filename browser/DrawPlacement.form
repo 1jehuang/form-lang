@@ -1,0 +1,226 @@
+import DrawSites
+import LoadedContext
+
+# The possible instruction windows come from the actual 156-site decode.
+theorem rhReads : BmReads rhImage rhText ib9c :=
+  let read := BmReads rhImage rhText ib9c;
+  let run := BmRuns rhImage vr_pp0_0 rhText ib9c;
+  @and_left read run (@and_right (SjPage rhImage vr_pp0_0 rhText) (And read run) verifiedRun)
+
+theorem rhLoad (m : SpMap) (b : Nat) (loaded : GbAt b rhText m) :
+    Eq SiImage (rhLoaded m b) (seLink b rhImage) :=
+  congr SeImage SiImage (seLink b) (bmRead ib9c m b) rhImage (rhReads m b loaded)
+
+# Keep the external CALL relative to its real post-IP and dispatch map.
+# Only the local JE needs a target inside this particular text.
+def rhCall (b : Nat) (d : SpMap) : Nat := d (encRel32 (add b ib6b) ib38 ib05 ib00 ib00)
+def rhLink (b : Nat) : Nat := rhCall b (seLookup b rhImage)
+def rhJump (b : Nat) : Nat := encRel32 (add b ib30) ib5b ib02 ib00 ib00
+def rhOff : Nat := encU32 ib8b ib02 ib00 ib00
+def RhFits (b : Nat) : Prop := Lt (add b (siLength rhText)) swBase
+
+# Two checked cuts, not an expansion of the intervening control flow.
+def rhBefore : SeImage := bmImage (rsTake vr_pp0_0 ib99) vr_dd0_0
+def rhFinish : SeImage :=
+  sePush (bmSite so_l (lcWord vr_bk0 ib00 ib00 ib00 ib00))
+    (sePush (bmSite so_O (lcBare vr_bk0)) (bmImage vr_pp0_155 vr_dd0_155))
+def rhFirst : SeImage := bmImage (rsTake vr_pp0_0 ib1a) vr_dd0_0
+def rhRest : SeImage := rsDrop (bmImage vr_pp0_25 vr_dd0_25)
+
+theorem rhFirstCut : Eq SeImage rhImage (seAppend rhFirst rhRest) := refl SeImage rhImage
+
+# Inspect the zero MOV as octets before comparing two whole images. A
+# changed low byte must fail without reducing the long common prefix.
+def rhDropField : LcFields -> LcFields := lcFieldsRec (fun (q : LcFields) => LcFields) lcEnd
+  (fun (a : LcArgs) (q r : LcFields) => q) (fun (a : NList) (q r : LcFields) => q)
+
+theorem rhDoneField : Eq LcFields (rhDropField (rhDropField (rhDropField vr_dd0_150)))
+    (lcData (lcWord vr_bk0 ib00 ib00 ib00 ib00) (lcData (lcBare vr_bk0) vr_dd0_155)) :=
+  refl LcFields (rhDropField (rhDropField (rhDropField vr_dd0_150)))
+
+theorem rhCut : Eq SeImage rhImage (seAppend rhBefore rhFinish) := refl SeImage rhImage
+theorem rhCount : Eq Nat (clCount rhBefore) ib99 := refl Nat ib99
+theorem rhWidth : Eq Nat (siLength (seText rhBefore)) rhOff := refl Nat rhOff
+theorem rhLive : Holds (clLive rhBefore) := decide
+
+theorem rhSplice (l m r : SeImage) (cut : Eq SeImage rhImage (seAppend l m)) :
+    Eq SeImage (seAppend rhImage r) (seAppend l (seAppend m r)) :=
+  symm SeImage rhImage (seAppend l m) cut
+    (fun (i : SeImage) => Eq SeImage (seAppend i r) (seAppend l (seAppend m r)))
+    (symm SeImage (seAppend l (seAppend m r)) (seAppend (seAppend l m) r) (lcImageAssoc m r l))
+
+theorem rhHeadView (b : Nat) (d : SpMap) (r : SeImage) :
+    Eq SiImage (seResolve d (seAppend rhFirst r) b)
+      (siAppend (rhHead (d (rhJump b)) (rhCall b d)) (seResolve d r (add b ib6b))) :=
+  refl SiImage (seResolve d (seAppend rhFirst r) b)
+
+theorem rhTailView (b : Nat) (d : SpMap) (r : SeImage) :
+    Eq SiImage (seResolve d (seAppend rhFinish r) b) (siAppend rhTail (seResolve d r (add b ib09))) :=
+  refl SiImage (seResolve d (seAppend rhFinish r) b)
+
+# Keep the high part and IP symbolic when converting rel32 to the natural
+# address. Proving the offset before applying swWord avoids evaluating its
+# binary conversion on hundreds of concrete successors.
+theorem rhForward (ip a c n : Nat) (offset : Eq Nat (add ip (encU32 a c ib00 ib00)) n)
+    (fits : Lt n swBase) : Eq Nat (encRel32 ip a c ib00 ib00) n :=
+  symm Nat (add ip (encU32 a c ib00 ib00)) n offset (fun (k : Nat) => Eq Nat (swWord k) n) (arWord n fits)
+
+# JE at offset 42 ends at 48. Its positive rel32 adds 603, landing
+# exactly 651 bytes into the run. The text bound rules out wrapping.
+theorem rhAddress (b : Nat) (fits : RhFits b) : Eq Nat (rhJump b) (add b rhOff) :=
+  rhForward (add b ib30) ib5b ib02 (add b rhOff) (refl Nat (add b rhOff))
+    (le_trans (succ (add b rhOff)) (succ (add b (siLength rhText))) swBase
+      (add_le_add_l rhOff (siLength rhText) b decide) fits)
+
+theorem rhLocal (b : Nat) (r : SeImage) : Eq Nat (seLookup b (seAppend rhImage r) (add b rhOff)) ib99 :=
+  let tail := seAppend rhFinish r;
+  let image := seAppend rhBefore tail;
+  let end := rhWidth (fun (n : Nat) => Eq Nat (clEnd rhBefore b) (add b n)) (clWidth rhBefore b);
+  symm SeImage (seAppend rhImage r) image (rhSplice rhBefore rhFinish r rhCut)
+    (fun (i : SeImage) => Eq Nat (seLookup b i (add b rhOff)) ib99)
+    (rhCount (fun (n : Nat) => Eq Nat (seLookup b image (add b rhOff)) n)
+      (end (fun (ip : Nat) => Eq Nat (seLookup b image ip) (clCount rhBefore))
+        (clLocate tail rhBefore b rhLive)))
+
+def rhMap (l r : SeImage) (b : Nat) : SpMap := seLookup b (seAppend l (seAppend rhImage r))
+
+theorem rhDispatch (l r : SeImage) (b : Nat) (fits : RhFits (clEnd l b)) :
+    Eq Nat (rhMap l r b (rhJump (clEnd l b))) (add (clCount l) ib99) :=
+  let p := clEnd l b;
+  let ip := add p rhOff;
+  let d := rhMap l r b;
+  let past := rsAfter (seAppend rhImage r) ip l b (add_le_add_l one rhOff p decide);
+  let hit := rhLocal p r (fun (j : Nat) => Eq Nat (d ip) (add j (clCount l))) past;
+  symm Nat (rhJump p) ip (rhAddress p fits) (fun (a : Nat) => Eq Nat (d a) (add (clCount l) ib99))
+    (add_comm ib99 (clCount l) (Eq Nat (d ip)) hit)
+
+# A bounded fetch from the front of an image ignores the suffix. This
+# applies to both the entry and the epilogue after the checked cut.
+theorem rhInside (r : SiImage) : forall (l : SiImage) (j : Nat), Lt j (siShift l zero) ->
+    Eq SxSite (siCode (siAppend l r) j) (siCode l j) :=
+  let P := fun (l : SiImage) (j : Nat) => Lt j (siShift l zero) ->
+    Eq SxSite (siCode (siAppend l r) j) (siCode l j);
+  siInd (fun (l : SiImage) => forall (j : Nat), P l j)
+    (fun (j : Nat) (h : Lt j zero) => holds_no h (Eq SxSite (siCode r j) siTerminal))
+    (fun (s : SxSite) (l : SiImage) (ih : forall (j : Nat), P l j) (j : Nat) =>
+      nat_cases j (P (siPush s l)) (fun (h : Lt zero (succ (siShift l zero))) => refl SxSite s) ih)
+
+theorem rhWithin (x l r : SiImage) (view : Eq SiImage x (siAppend l r)) (j : Nat) (h : Lt j (siShift l zero)) :
+    Eq SxSite (siCode x j) (siCode l j) :=
+  symm SiImage x (siAppend l r) view (fun (i : SiImage) => Eq SxSite (siCode i j) (siCode l j))
+    (rhInside r l j h)
+
+theorem rhFront (r : SeImage) (b : Nat) (d : SpMap) (j : Nat) (early : Holds (rhEarly j)) :
+    Eq SxSite (siCode (seResolve d (seAppend rhImage r) b) j)
+      (siCode (rhHead (d (rhJump b)) (rhCall b d)) j) :=
+  let t := seAppend rhRest r;
+  let h := rhHead (d (rhJump b)) (rhCall b d);
+  let x := seResolve d (seAppend rhFirst t) b;
+  symm SeImage (seAppend rhImage r) (seAppend rhFirst t) (rhSplice rhFirst rhRest r rhFirstCut)
+    (fun (i : SeImage) => Eq SxSite (siCode (seResolve d i b) j) (siCode h j))
+    (rhWithin x h (seResolve d t (add b ib6b)) (rhHeadView b d t) j early)
+
+theorem rhLast (r : SeImage) (b : Nat) (d : SpMap) (j : Nat) (late : Holds (rhLate j)) :
+    Eq SxSite (siCode (seResolve d (seAppend rhImage r) b) j) (siCode rhTail (natSub j ib99)) :=
+  let i := natSub j ib99;
+  let lo := land_l (leb ib99 j) (leb (succ i) three) late;
+  let hi := land_r (leb ib99 j) (leb (succ i) three) late;
+  let t := seAppend rhFinish r;
+  let p := clEnd rhBefore b;
+  let x := seResolve d t p;
+  let q := siCode (seResolve d (seAppend rhBefore t) b);
+  let here := fun (k : Nat) => Eq SxSite (q k) (siCode x i);
+  let skip := rhCount (fun (n : Nat) => here (add i n)) (clSkip t d i rhBefore b);
+  let site := rhWithin x rhTail (seResolve d r (add p ib09)) (rhTailView p d r) i hi;
+  symm SeImage (seAppend rhImage r) (seAppend rhBefore t) (rhSplice rhBefore rhFinish r rhCut)
+    (fun (u : SeImage) => Eq SxSite (siCode (seResolve d u b) j) (siCode rhTail i))
+    (trans SxSite (q j) (siCode x i) (siCode rhTail i) (sub_add_le ib99 j lo here skip) site)
+
+theorem rhSite (r : SeImage) (b : Nat) (d : SpMap) (j : Nat) :
+    Holds (pick Bit (rhEarly j) yes (rhLate j)) ->
+    Eq SxSite (siCode (seResolve d (seAppend rhImage r) b) j) (pick SxSite (rhEarly j)
+      (siCode (rhHead (d (rhJump b)) (rhCall b d)) j) (siCode rhTail (natSub j ib99))) :=
+  let head := siCode (rhHead (d (rhJump b)) (rhCall b d)) j;
+  let tail := siCode rhTail (natSub j ib99);
+  let site := Eq SxSite (siCode (seResolve d (seAppend rhImage r) b) j);
+  let P := fun (a : Bit) => (Holds a -> site head) -> Holds (pick Bit a yes (rhLate j)) ->
+    site (pick SxSite a head tail);
+  bitInd P (fun (hit : Holds yes -> site head) (h : Holds yes) => hit h)
+    (fun (miss : Holds no -> site head) => rhLast r b d j) (rhEarly j) (rhFront r b d j)
+
+# Both surrounding streams are arbitrary. Only the run text has to fit.
+# In particular the CALL always uses the lookup of this whole program.
+def rhLinkAt (l r : SeImage) (b : Nat) : Nat := rhCall (clEnd l b) (rhMap l r b)
+
+theorem rhPlacedAt (l r : SeImage) (b : Nat) (fits : RhFits (clEnd l b)) :
+    RhSites (clCount l) (siCode (sgIn b l rhImage r)) (rhLinkAt l r b) :=
+  let code := siCode (sgIn b l rhImage r);
+  let t := seAppend rhImage r;
+  let p := clEnd l b;
+  let d := rhMap l r b;
+  let base := clCount l;
+  fun (j : Nat) (h : Holds (pick Bit (rhEarly j) yes (rhLate j))) =>
+    let want := fun (done : Nat) => pick SxSite (rhEarly j)
+      (siCode (rhHead done (rhLinkAt l r b)) j) (siCode rhTail (natSub j ib99));
+    let here := siCode (seResolve d t p) j;
+    let local := rhDispatch l r b fits (fun (pc : Nat) => Eq SxSite here (want pc)) (rhSite r p d j h);
+    let goal := want (add base ib99);
+    add_comm j base (fun (k : Nat) => Eq SxSite (code k) goal)
+      (trans SxSite (code (add j base)) here goal (clSkip t d j l b) local)
+
+theorem rhResidentAt (l r : SeImage) (m : SpMap) (b : Nat) (loaded : GbAt (clEnd l b) rhText m)
+    (fits : RhFits (clEnd l b)) :
+    RhSites (clCount l) (siCode (sgIn b l (bmRead ib9c m (clEnd l b)) r)) (rhLinkAt l r b) :=
+  symm SeImage (bmRead ib9c m (clEnd l b)) rhImage (rhReads m (clEnd l b) loaded)
+    (fun (i : SeImage) => RhSites (clCount l) (siCode (sgIn b l i r)) (rhLinkAt l r b))
+    (rhPlacedAt l r b fits)
+
+theorem rhPlaced (b : Nat) (fits : RhFits b) : RhSites zero (siCode (seLink b rhImage)) (rhLink b) :=
+  lcImageNil rhImage (fun (i : SeImage) => RhSites zero (siCode (seLink b i)) (rhCall b (seLookup b i)))
+    (rhPlacedAt seEnd seEnd b fits)
+
+theorem rhResident (m : SpMap) (b : Nat) (loaded : GbAt b rhText m)
+    (fits : Lt (add b (siLength rhText)) swBase) :
+    RhSites zero (siCode (rhLoaded m b)) (rhLink b) :=
+  symm SiImage (rhLoaded m b) (seLink b rhImage) (rhLoad m b loaded)
+    (fun (i : SiImage) => RhSites zero (siCode i) (rhLink b)) (rhPlaced b fits)
+
+# Read the physical IP of ordinal 26 from the same resolved stream.
+# Use widths before placement, so no relative operand is evaluated.
+theorem rhStart (b : Nat) : forall (r : SiImage), Eq Nat (siIp b r zero) b :=
+  let P := fun (r : SiImage) => Eq Nat (siIp b r zero) b;
+  siInd P (refl Nat b) (fun (s : SxSite) (r : SiImage) (ih : P r) => refl Nat b)
+
+theorem rhLiftIp (t : SeImage) (d : SpMap) (j off : Nat)
+    (here : forall (p : Nat), Eq Nat (siIp p (seResolve d t p) j) (add p off)) :
+    forall (l : SeImage) (b : Nat),
+      Eq Nat (siIp b (seResolve d (seAppend l t) b) (add (clCount l) j)) (add (clEnd l b) off) :=
+  let P := fun (u : SeImage) (a : Nat) =>
+    Eq Nat (siIp a (seResolve d (seAppend u t) a) (add j (clCount u))) (add (clEnd u a) off);
+  let shifted := seInd (fun (u : SeImage) => forall (a : Nat), P u a) here
+    (fun (s : SeSite) (u : SeImage) (ih : forall (a : Nat), P u a) (a : Nat) =>
+      let p := siCount a (seBytes s);
+      let z := seResolve d (seAppend u t) p;
+      symm NList (siBytes (sePlace p d s)) (seBytes s) (sePlacedBytes p d s)
+        (fun (x : NList) => Eq Nat (siIp (siCount a x) z (add j (clCount u))) (add (clEnd u p) off)) (ih p));
+  fun (l : SeImage) (b : Nat) => add_comm j (clCount l)
+    (fun (k : Nat) => Eq Nat (siIp b (seResolve d (seAppend l t) b) k) (add (clEnd l b) off)) (shifted l b)
+
+theorem rhFirstCount : Eq Nat (clCount rhFirst) ib1a := refl Nat ib1a
+theorem rhFirstWidth : Eq Nat (siLength (seText rhFirst)) ib6b := refl Nat ib6b
+
+theorem rhAfterCall (r : SeImage) (d : SpMap) (b : Nat) :
+    Eq Nat (siIp b (seResolve d (seAppend rhImage r) b) ib1a) (add b ib6b) :=
+  let t := seAppend rhRest r;
+  let cut := seAppend rhFirst t;
+  let ip := siIp b (seResolve d cut b);
+  let end := rhFirstWidth (fun (n : Nat) => Eq Nat (clEnd rhFirst b) (add b n)) (clWidth rhFirst b);
+  let start := rhLiftIp t d zero zero (fun (p : Nat) => rhStart p (seResolve d t p)) rhFirst b;
+  symm SeImage (seAppend rhImage r) cut (rhSplice rhFirst rhRest r rhFirstCut)
+    (fun (i : SeImage) => Eq Nat (siIp b (seResolve d i b) ib1a) (add b ib6b))
+    (rhFirstCount (fun (j : Nat) => Eq Nat (ip j) (add b ib6b)) (end (Eq Nat (ip (clCount rhFirst))) start))
+
+theorem rhReturn (l r : SeImage) (b : Nat) :
+    Eq Nat (siIp b (sgIn b l rhImage r) (add (clCount l) ib1a)) (add (clEnd l b) ib6b) :=
+  let d := rhMap l r b;
+  rhLiftIp (seAppend rhImage r) d ib1a ib6b (rhAfterCall r d) l b

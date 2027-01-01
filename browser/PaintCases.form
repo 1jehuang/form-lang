@@ -1,0 +1,101 @@
+import PaintLoop
+import PaintFirst
+
+# A suffix after a hit is not read. Separation for height is needed only
+# on a passed first test. The error field and link are only used on exit.
+def TdSafe (fp : Nat) (m : SpMap) (top bottom : Nat) (end : Prop) : Nat -> Nat -> Prop :=
+  natRec (fun (n : Nat) => Nat -> Prop) (fun (p : Nat) => end)
+    (fun (n : Nat) (tail : Nat -> Prop) (p : Nat) => forall (Q : Prop),
+      (TmField fp (swAdd p ib18) -> (Lt (pwY m p) bottom -> TmField fp (swAdd p ib28)) ->
+       (PwHidden (pwY m p) (pwH m p) top bottom -> tail (pwNext p)) -> Q) -> Q)
+
+def TdSplit (fp : Nat) (m : SpMap) (top bottom : Nat) (end : Prop) (k p : Nat) : Prop :=
+  forall (Q : Prop), (PwCulled m top bottom k p -> TnClear fp m bottom k p -> end -> Q) ->
+    (forall (j n : Nat), Eq Nat k (add (succ n) j) -> PwCulled m top bottom j p ->
+      TnClear fp m bottom (succ j) p -> TsVisible m top bottom (tlTarget j p) -> Q) -> Q
+
+theorem tdTest (m : SpMap) (top bottom p : Nat) :
+    Or (PwHidden (pwY m p) (pwH m p) top bottom) (TsVisible m top bottom p) :=
+  let y := pwY m p;
+  let z := swAdd (pwH m p) y;
+  fun (Q : Prop) (miss : PwHidden y (pwH m p) top bottom -> Q) (hit : TsVisible m top bottom p -> Q) =>
+    lt_or_le y bottom Q
+      (fun (pass : Lt y bottom) => lt_or_le top z Q
+        (fun (yesHit : Lt top z) => hit (@and_intro (Lt y bottom) (Lt top z) pass yesHit))
+        (fun (low : Le z top) => miss (fun (P : Prop) (a : Le bottom y -> P)
+            (b : And (Lt y bottom) (Le z top) -> P) => b (@and_intro (Lt y bottom) (Le z top) pass low))))
+      (fun (high : Le bottom y) => miss (fun (P : Prop) (a : Le bottom y -> P)
+          (b : And (Lt y bottom) (Le z top) -> P) => a high))
+
+theorem tdSplit (fp : Nat) (m : SpMap) (top bottom : Nat) (end : Prop) : forall (k p : Nat),
+    TdSafe fp m top bottom end k p -> TdSplit fp m top bottom end k p :=
+  let safe := TdSafe fp m top bottom end;
+  let split := TdSplit fp m top bottom end;
+  let hidden := PwCulled m top bottom;
+  let clear := TnClear fp m bottom;
+  let I := fun (k : Nat) => forall (p : Nat), safe k p -> split k p;
+  natInd I
+    (fun (p : Nat) (exit : end) (Q : Prop) (done : Truth -> Truth -> end -> Q)
+        (call : forall (j n : Nat), Eq Nat zero (add (succ n) j) -> hidden j p ->
+          clear (succ j) p -> TsVisible m top bottom (tlTarget j p) -> Q) => done truth truth exit)
+    (fun (k : Nat) (ih : I k) (p : Nat) (fields : safe (succ k) p) (Q : Prop)
+        (done : hidden (succ k) p -> clear (succ k) p -> end -> Q)
+        (call : forall (j n : Nat), Eq Nat (succ k) (add (succ n) j) -> hidden j p ->
+          clear (succ j) p -> TsVisible m top bottom (tlTarget j p) -> Q) =>
+      let q := pwNext p;
+      let skip := PwHidden (pwY m p) (pwH m p) top bottom;
+      let Y := TmField fp (swAdd p ib18);
+      let H := Lt (pwY m p) bottom -> TmField fp (swAdd p ib28);
+      fields Q (fun (first : Y) (second : H) (more : skip -> safe k q) =>
+        let keep := fun (j : Nat) (rest : clear j q) (P : Prop) (give : Y -> H -> clear j q -> P) => give first second rest;
+        tdTest m top bottom p Q
+          (fun (miss : skip) =>
+            let extend := fun (j : Nat) (rest : hidden j q) => @and_intro skip (hidden j q) miss rest;
+            ih q (more miss) Q
+              (fun (tail : hidden k q) (ok : clear k q) => done (extend k tail) (keep k ok))
+              (fun (j n : Nat) (length : Eq Nat k (add (succ n) j)) (tail : hidden j q) (ok : clear (succ j) q)
+                  (hit : TsVisible m top bottom (tlTarget j q)) =>
+                call (succ j) n (congr Nat Nat succ k (add (succ n) j) length) (extend j tail) (keep (succ j) ok) hit))
+          (fun (hit : TsVisible m top bottom p) => call zero k (eq_refl (succ k)) truth (keep zero truth) hit)))
+
+def TdExit (chain : NList) (ip r m : SpMap) : Prop :=
+  And (PyLink chain ip (r eight) m) (TmField (r eight) (swAdd (tnDoc r m) ib40))
+
+def TdResult (base : Nat) (step : SpStep) (chain : NList) (r m world : SpMap) : Prop :=
+  let hidden := PwCulled m (tnTop r m) (tnBottom r m);
+  let p := tnCursor r m;
+  let k := tnCount r m;
+  forall (Q : Prop), (hidden k p -> TnResult base step chain r m world -> Q) ->
+    (forall (j n : Nat), Eq Nat k (add (succ n) j) -> hidden j p ->
+      TsVisible m (tnTop r m) (tnBottom r m) (tlTarget j p) -> TlResult base step chain r m world j n -> Q) -> Q
+
+# Resume at base + 33. Either return to the caller (or halt at a RET)
+# or stop on the first visible record at the CALL at base + 57. No
+# witness for the first hit, count case, or branch choice is required.
+theorem tsDispatch (base : Nat) (code : SxCode) (ca fi ru : Nat) (sites : PtShift base code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (bytes : BlBytes m) (layout : TmLayout (r eight))
+    (safe : TdSafe (r eight) m (tnTop r m) (tnBottom r m) (TdExit chain ip r m)
+      (tnCount r m) (tnCursor r m)) :
+    TdResult base (sxMachine code ip blPermit raw blQuiet env) chain r m world :=
+  let fp := r eight;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let p := tnCursor r m;
+  let k := tnCount r m;
+  let top := tnTop r m;
+  let bottom := tnBottom r m;
+  let hidden := PwCulled m top bottom;
+  let clear := TnClear fp m bottom;
+  let end := TdExit chain ip r m;
+  fun (Q : Prop) (done : hidden k p -> TnResult base step chain r m world -> Q)
+      (call : forall (j n : Nat), Eq Nat k (add (succ n) j) -> hidden j p ->
+        TsVisible m top bottom (tlTarget j p) -> TlResult base step chain r m world j n -> Q) =>
+    tdSplit fp m top bottom end k p safe Q
+      (fun (all : hidden k p) (ok : clear k p) (exit : end) =>
+        exit Q (fun (link : PyLink chain ip fp m) (error : TmField fp (swAdd (tnDoc r m) ib40)) =>
+          done all (tsCulled base code ca fi ru sites ip raw env chain r m world bytes layout
+            link error ok all)))
+      (fun (j n : Nat) (length : Eq Nat k (add (succ n) j)) (prior : hidden j p) (ok : clear (succ j) p)
+          (hit : TsVisible m top bottom (tlTarget j p)) =>
+        call j n length prior hit (tsVisible base code ca fi ru sites ip raw env chain r m world
+          bytes layout j n length ok prior hit))

@@ -1,0 +1,94 @@
+import PaintShift
+import DrawMemory
+import DrawEmpty
+
+# The clock starts at the initial count test, not on entering the callee.
+# The result records the machine frame as well as the unchanged source map.
+def RlDone (step : SpStep) (start : SpConfig) (cost : Nat) (chain : NList) (r u m world : SpMap) : TqResume :=
+  fun (value : Nat) (out : SpMap) => BlAfter step (fun (z : SpConfig) =>
+    And (RiEmpty zero chain r u world z) (PaintPost value m (riResult r u zero) out)) (add ib10 cost) start
+
+def RlHit (step : SpStep) (start : SpConfig) (cost : Nat) (code : SxCode) (link : Nat)
+    (chain : NList) (r u m world : SpMap) (p : Nat) : TqResume :=
+  fun (hover : Nat) (out : SpMap) => BlAfter step (fun (z : SpConfig) => forall (Q : Prop),
+    (RiLink zero code link chain r u world z -> Eq Nat (riLinkRegs r u four) hover -> Eq SpMap out m ->
+      Eq Nat (riNode r u) (rjNode m p) -> Eq Nat (riKind r u) (rjKind m p) ->
+      Eq Nat (riNodeLink r u) (rjLink m p) -> Q) -> Q) (add ib1a cost) start
+
+# Execute the instruction that pushes site 58. The logical stack and the
+# physical word share the same IP map used in the rest of the run.
+theorem rlJump (base : Nat) (code : SxCode) (fetch : Eq SxSite (code (add base ib39)) (ptT57 zero))
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (a v world : SpMap) :
+    Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) one
+      (blAtSite chain (add base ib39) a v world)))
+      (blAtSite (cons (add base ib3a) chain) zero (rsRegs a) (rsMem a v (ip (add base ib3a))) world) :=
+  let k := add base ib3a;
+  let dest := blAtSite (cons k chain) zero (rsRegs a) (rsMem a v (ip k)) world;
+  blPeek chain code (add base ib39) a v world ip raw env (ptT57 zero) dest fetch (refl SpConfig dest)
+
+theorem rlHistory (step : SpStep) (start at dest : SpConfig) (cost : Nat)
+    (prior : Eq SpConfig (shFinal (spRun step cost start)) at) (jump : Eq SpConfig (shFinal (spRun step one at)) dest)
+    (n : Nat) (post : SpConfig -> Prop) (tail : BlAfter step post n dest) :
+    BlAfter step post (add (succ n) cost) start :=
+  tmJoin step cost (succ n) start at post prior (blStep step post n at dest jump tail)
+
+def RlBody (base : Nat) (step : SpStep) (code : SxCode) (link : Nat) (ip : SpMap) (chain : NList)
+    (start : SpConfig) (cost d p : Nat) (m a v world : SpMap) : Prop :=
+  let k := add base ib3a;
+  let stack := cons k chain;
+  let r := rsRegs a;
+  let u := rsMem a v (ip k);
+  RjExec d p m (RlDone step start cost stack r u m world) (RlHit step start cost code link stack r u m world p)
+
+theorem rlBody (base : Nat) (code : SxCode) (fetch : Eq SxSite (code (add base ib39)) (ptT57 zero))
+    (link : Nat) (sites : RhSites zero code link) (ip : SpMap) (bound : Lt (ip (add base ib3a)) swBase)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (start : SpConfig) (cost fp sp d p : Nat) (m a v world : SpMap)
+    (prior : Eq SpConfig (shFinal (spRun (sxMachine code ip blPermit raw blQuiet env) cost start))
+      (blAtSite chain (add base ib39) a v world))
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (rsp : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) (extra : Lt zero (rjWidth m p) -> RsMore fp sp d p m) :
+    RlBody base (sxMachine code ip blPermit raw blQuiet env) code link ip chain start cost d p m a v world :=
+  let k := add base ib3a;
+  let ret := ip k;
+  let stack := cons k chain;
+  let r := rsRegs a;
+  let u := rsMem a v ret;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := blAtSite chain (add base ib39) a v world;
+  let dest := blAtSite stack zero r u world;
+  let jump := rlJump base code fetch ip raw env chain a v world;
+  let run := rlHistory step start at dest cost prior jump;
+  let done := RlDone step start cost stack r u m world;
+  let hit := RlHit step start cost code link stack r u m world p;
+  let entry := rsEntry fp sp d p m a v ret doc draw bp rsp live safe;
+  let width := rsWidthRead fp sp d p m a v ret doc draw bp rsp live safe;
+  let w := rjWidth m p;
+  lt_or_le zero w (RjExec d p m done hit)
+    (fun (positive : Lt zero w) =>
+      let valid := fun (bad : Eq Nat w zero) (P : Prop) => not_lt_le zero w positive (le_of_eq w zero bad) P;
+      let more := extra positive;
+      let wide := symm Nat (riWidth r u) w width (Lt zero) positive;
+      let fields := rsFields fp sp d p m a v ret doc draw bp rsp live safe more;
+      let call := riLink zero code link sites ip raw env stack r u world entry wide fields;
+      let post := RiLink zero code link stack r u world;
+      let z := shFinal (spRun step (add ib1a cost) start);
+      let reached := run ib19 post call;
+      let hover := rsHover fp sp d p m a v ret doc draw bp rsp live safe more;
+      let arg := trans Nat (riLinkRegs r u four) (riHover r u) (rjHover m d)
+        (RiLink_rdi zero code link stack r u world z reached) hover;
+      rjPositive d p m done hit valid (fun (Q : Prop) (give : post z -> Eq Nat (riLinkRegs r u four) (rjHover m d) ->
+          Eq SpMap m m -> Eq Nat (riNode r u) (rjNode m p) -> Eq Nat (riKind r u) (rjKind m p) ->
+          Eq Nat (riNodeLink r u) (rjLink m p) -> Q) =>
+        give reached arg (eq_refl m) (rsNode fp sp d p m a v ret doc draw bp rsp live safe more)
+          (rsKind fp sp d p m a v ret doc draw bp rsp live safe more) (rsLink fp sp d p m a v ret doc draw bp rsp live safe more)))
+    (fun (small : Le w zero) =>
+      let empty := le_antisymm w zero small (le_zero w);
+      let back := brRead v (swSub (a seven) eight) ret bound;
+      let zeroWidth := trans Nat (riWidth r u) w zero width empty;
+      let finish := riEmpty zero code link sites ip raw env stack r u world entry back zeroWidth;
+      let post := RiEmpty zero stack r u world;
+      let z := shFinal (spRun step (add ib10 cost) start);
+      let reached := run ib0f post finish;
+      let value := RiEmpty_rax zero stack r u world z reached;
+      rjZero d p m done hit empty (@and_intro (post z) (PaintPost zero m (riResult r u zero) m)
+        reached (and_intro value (eq_refl m))))

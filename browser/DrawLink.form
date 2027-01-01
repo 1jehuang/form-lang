@@ -1,0 +1,176 @@
+import DrawEntry
+
+# Positive Draw_w: the four fields come from the original entry map.
+# Node_link uses the pointer supplied by Draw_node, not the Draw pointer.
+def riNode (r m : SpMap) : Nat := srLoad m (swAdd (r three) ib08) eight
+def riKind (r m : SpMap) : Nat := srLoad m (swAdd (r three) zero) eight
+def riNodeLink (r m : SpMap) : Nat := srLoad m (swAdd (riNode r m) ib40) eight
+def riHover (r m : SpMap) : Nat := srLoad m (swAdd (r four) ib88) eight
+
+structure RiFields (r m : SpMap) : Prop where
+  node : RiSafe (riBase r) (swAdd (r three) ib08) ib58;
+  kind : RiSafe (riBase r) (swAdd (r three) zero) ib58;
+  link : RiSafe (riBase r) (swAdd (riNode r m) ib40) ib58;
+  hover : RiSafe (riBase r) (swAdd (r four) ib88) ib58
+
+def riM15 (r m : SpMap) : SpMap := riPut r (riMem r m) ib18 (riNode r m)
+def riM18 (r m : SpMap) : SpMap := riPut r (riM15 r m) ib20 (riKind r m)
+def riM21 (r m : SpMap) : SpMap := riPut r (riM18 r m) ib40 (riNodeLink r m)
+def riLinkMem (r m : SpMap) : SpMap := riPut r (riM21 r m) ib48 (riHover r m)
+
+def riR15 (r m : SpMap) : SpMap := riPair (riRegs r m) (r three) (riNode r m)
+def riR18 (r m : SpMap) : SpMap := riPair (riR15 r m) (r three) (riKind r m)
+def riR21 (r m : SpMap) : SpMap := riPair (riR18 r m) (riNode r m) (riNodeLink r m)
+def riR24 (r m : SpMap) : SpMap := riPair (riR21 r m) (r four) (riHover r m)
+def riLinkRegs (r m : SpMap) : SpMap := upd (riR24 r m) four (riHover r m)
+
+# The width is deeper than all four new homes. Reverse the separation
+# byte by byte to retain that spill too, even though CMP is behind us.
+theorem riFlip (a b : Nat) (miss : Same (beq a b) no) : Same (beq b a) no :=
+  bit_cases (beq b a) (Same (beq b a) no)
+    (fun (hit : Holds (beq b a)) => holds_no
+      (miss Holds (beq_complete a b (symm Nat b a (beq_sound b a hit)))) (Same (beq b a) no))
+    (fun (h : Same (beq b a) no) => h)
+
+theorem riKeepWidth (r m : SpMap) (entry : RiEntry r m) (u : SpMap) (i x : Nat) (gap : Le (add i eight) ib58)
+    (old : Eq Nat (riHome r u ib58) (riWidth r m)) : Eq Nat (riHome r (riPut r u i x) ib58) (riWidth r m) :=
+  let a := swSub (riBase r) i;
+  let b := swSub (riBase r) ib58;
+  let apart := riApart r m entry i ib58 gap decide;
+  blMiss u b a x (riWidth r m) (fun (j : Nat) (hj : Lt j eight) (k : Nat) (hk : Lt k eight) =>
+    riFlip (add a k) (add b j) (apart k hk j hj)) old
+
+structure RiHomes (r m : SpMap) : Prop where
+  doc : Eq Nat (riHome r (riLinkMem r m) ib08) (r four);
+  draw : Eq Nat (riHome r (riLinkMem r m) ib10) (r three);
+  node : Eq Nat (riHome r (riLinkMem r m) ib18) (riNode r m);
+  kind : Eq Nat (riHome r (riLinkMem r m) ib20) (riKind r m);
+  link : Eq Nat (riHome r (riLinkMem r m) ib40) (riNodeLink r m);
+  hover : Eq Nat (riHome r (riLinkMem r m) ib48) (riHover r m);
+  width : Eq Nat (riHome r (riLinkMem r m) ib58) (riWidth r m)
+
+# Each pair of equalities refers to that triple's own input map. The
+# reload at 24 uses the final hover home, after the store at 23.
+structure RiLoads (r m : SpMap) : Prop where
+  draw12 : Eq Nat (riHome r (riMem r m) ib10) (r three);
+  node13 : Eq Nat (srLoad (riMem r m) (swAdd (r three) ib08) eight) (riNode r m);
+  draw15 : Eq Nat (riHome r (riM15 r m) ib10) (r three);
+  kind16 : Eq Nat (srLoad (riM15 r m) (swAdd (r three) zero) eight) (riKind r m);
+  node18 : Eq Nat (riHome r (riM18 r m) ib18) (riNode r m);
+  link19 : Eq Nat (srLoad (riM18 r m) (swAdd (riNode r m) ib40) eight) (riNodeLink r m);
+  doc21 : Eq Nat (riHome r (riM21 r m) ib08) (r four);
+  hover22 : Eq Nat (srLoad (riM21 r m) (swAdd (r four) ib88) eight) (riHover r m);
+  homes : RiHomes r m;
+  live : RiLive r m (riLinkMem r m) ib58
+
+theorem riLoads (r m : SpMap) (entry : RiEntry r m) (safe : RiFields r m) : RiLoads r m :=
+  let reads := riReads r m entry;
+  let d := r four;
+  let p := r three;
+  let n := riNode r m;
+  let k := riKind r m;
+  let l := riNodeLink r m;
+  let h := riHover r m;
+  let u12 := riMem r m;
+  let u15 := riM15 r m;
+  let u18 := riM18 r m;
+  let u21 := riM21 r m;
+  let store := riStore r m entry;
+  let a12 := RiReads_live r m reads;
+  let a15 := store u12 ib58 a12 ib58 ib18 n decide decide decide decide;
+  let a18 := store u15 ib58 a15 ib58 ib20 k decide decide decide decide;
+  let a21 := store u18 ib58 a18 ib58 ib40 l decide decide decide decide;
+  let a24 := store u21 ib58 a21 ib58 ib48 h decide decide decide decide;
+  let keep := riKeep r m entry;
+  let k15 := keep u12 ib18 n;
+  let k18 := keep u15 ib20 k;
+  let k21 := keep u18 ib40 l;
+  let k24 := keep u21 ib48 h;
+  let d21 := k21 ib08 d decide decide (k18 ib08 d decide decide (k15 ib08 d decide decide (RiReads_doc r m reads)));
+  let p12 := RiReads_draw r m reads;
+  let p15 := k15 ib10 p decide decide p12;
+  let p21 := k21 ib10 p decide decide (k18 ib10 p decide decide p15);
+  let bound := blWords m (RiEntry_bytes r m entry);
+  let n15 := riNew r u12 ib18 n (bound (swAdd p ib08));
+  let n18 := k18 ib18 n decide decide n15;
+  let kind18 := riNew r u15 ib20 k (bound (swAdd p zero));
+  let l21 := riNew r u18 ib40 l (bound (swAdd n ib40));
+  let h24 := riNew r u21 ib48 h (bound (swAdd d ib88));
+  let width := riKeepWidth r m entry;
+  let w18 := width u15 ib20 k decide (width u12 ib18 n decide (RiReads_width r m reads));
+  let w24 := width u21 ib48 h decide (width u18 ib40 l decide w18);
+  let homes := RiHomes_mk r m (k24 ib08 d decide decide d21) (k24 ib10 p decide decide p21)
+    (k24 ib18 n decide decide (k21 ib18 n decide decide n18))
+    (k24 ib20 k decide decide (k21 ib20 k decide decide kind18))
+    (k24 ib40 l decide decide l21) h24 w24;
+  RiLoads_mk r m p12 (riRead r m u12 ib58 a12 (swAdd p ib08) (RiFields_node r m safe))
+    p15 (riRead r m u15 ib58 a15 (swAdd p zero) (RiFields_kind r m safe))
+    n18 (riRead r m u18 ib58 a18 (swAdd n ib40) (RiFields_link r m safe))
+    d21 (riRead r m u21 ib58 a21 (swAdd d ib88) (RiFields_hover r m safe)) homes a24
+
+# Sites 12..24 are four reload/read/spill triples and MOV RDI,[RBP-72].
+# This segment has no CALL and makes no assumption about a callee.
+theorem riToLink (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (loads : RiLoads r m) :
+    RiRun (sxMachine code ip blPermit raw blQuiet env) ib0d
+      (blAtSite chain (add base ib0c) (riRegs r m) (riMem r m) world)
+      (blAtSite chain (add base ib19) (riLinkRegs r m) (riLinkMem r m) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (j : Nat) (a u : SpMap) => blAtSite chain (add base j) a u world;
+  let triple := riTriple code ip raw env chain;
+  let u := riLinkMem r m;
+  let a := riR24 r m;
+  let c12 := at ib0c (riRegs r m) (riMem r m);
+  let c15 := at ib0f (riR15 r m) (riM15 r m);
+  let c18 := at ib12 (riR18 r m) (riM18 r m);
+  let c21 := at ib15 (riR21 r m) (riM21 r m);
+  let c24 := at ib18 a u;
+  let c25 := at ib19 (riLinkRegs r m) u;
+  let e12 := triple (riRegs r m) (riMem r m) world (add base ib0c) ib10 ib08 ib18
+    (siBytes rhT12) (siBytes rhT13) (siBytes rhT14) (sites ib0c decide) (sites ib0d decide) (sites ib0e decide)
+    (r three) (riNode r m) (RiLoads_draw12 r m loads) (RiLoads_node13 r m loads);
+  let e15 := triple (riR15 r m) (riM15 r m) world (add base ib0f) ib10 zero ib20
+    (siBytes rhT15) (siBytes rhT16) (siBytes rhT17) (sites ib0f decide) (sites ib10 decide) (sites ib11 decide)
+    (r three) (riKind r m) (RiLoads_draw15 r m loads) (RiLoads_kind16 r m loads);
+  let e18 := triple (riR18 r m) (riM18 r m) world (add base ib12) ib18 ib40 ib40
+    (siBytes rhT18) (siBytes rhT19) (siBytes rhT20) (sites ib12 decide) (sites ib13 decide) (sites ib14 decide)
+    (riNode r m) (riNodeLink r m) (RiLoads_node18 r m loads) (RiLoads_link19 r m loads);
+  let e21 := triple (riR21 r m) (riM21 r m) world (add base ib15) ib08 ib88 ib48
+    (siBytes rhT21) (siBytes rhT22) (siBytes rhT23) (sites ib15 decide) (sites ib16 decide) (sites ib17 decide)
+    (r four) (riHover r m) (RiLoads_doc21 r m loads) (RiLoads_hover22 r m loads);
+  let e24 := blPeek chain code (add base ib18) a u world ip raw env rhT24 c25 (sites ib18 decide)
+    (congr Nat SpConfig (fun (x : Nat) => at ib19 (upd a four x) u) (riHome r u ib48) (riHover r m)
+      (RiHomes_hover r m (RiLoads_homes r m loads)));
+  riJoin step six seven c12 c18 c25 (riJoin step three three c12 c15 c18 e12 e15)
+    (riJoin step six one c18 c24 c25 (riJoin step three three c18 c21 c24 e18 e21) e24)
+
+structure RiLink (base : Nat) (code : SxCode) (link : Nat) (chain : NList) (r m world : SpMap) (c : SpConfig) : Prop where
+  state : Eq SpConfig c (blAtSite chain (add base ib19) (riLinkRegs r m) (riLinkMem r m) world);
+  site : Eq SxSite (code (add base ib19)) (rhT25 link);
+  rdi : Eq Nat (riLinkRegs r m four) (riHover r m);
+  rbp : Eq Nat (riLinkRegs r m eight) (riBase r);
+  rsp : Eq Nat (riLinkRegs r m seven) (riSp r);
+  word : Eq Nat (srLoad (riLinkMem r m) (swAdd (riBase r) eight) eight) (srLoad m (r seven) eight);
+  homes : RiHomes r m;
+  live : RiLive r m (riLinkMem r m) ib58
+
+# The exact pre-brLink state after 25 steps, including the original
+# Doc_hover in RDI, the resolved site and all seven initialized homes.
+theorem riLink (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : RiEntry r m)
+    (positive : Lt zero (riWidth r m)) (safe : RiFields r m) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (RiLink base code link chain r m world)
+      ib19 (blAtSite chain (add base ib00) r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c0 := blAtSite chain (add base ib00) r m world;
+  let c12 := blAtSite chain (add base ib0c) (riRegs r m) (riMem r m) world;
+  let c25 := blAtSite chain (add base ib19) (riLinkRegs r m) (riLinkMem r m) world;
+  let c := shFinal (spRun step ib19 c0);
+  let loads := riLoads r m entry safe;
+  let live := RiLoads_live r m loads;
+  let first := riStart base code link sites ip raw env chain r m world entry no (sgMiss (riWidth r m) zero positive);
+  let tail := riToLink base code link sites ip raw env chain r m world loads;
+  let run := riJoin step ib0c ib0d c0 c12 c25 first tail;
+  RiLink_mk base code link chain r m world c run (sites ib19 decide)
+    (refl Nat (riHover r m)) (refl Nat (riBase r)) (refl Nat (riSp r))
+    (riWord r m entry (riLinkMem r m) live) (RiLoads_homes r m loads) live

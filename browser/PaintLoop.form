@@ -1,22 +1,24 @@
 import PaintVisit
-import PaintPlacement
+import PaintWalk
+import PaintStop
 
 # Induct over the remaining records, but quantify over the whole live
 # machine on each visit. Even a wrapped 64-byte cursor is the same word
 # in the source, the load address, and the next iteration's home.
-def TnHead (step : SpStep) (ip : SpMap) (chain : NList) (m world : SpMap) (d top bottom n p : Nat)
+def TnHead (base : Nat) (step : SpStep) (ip : SpMap) (chain : NList) (m world : SpMap) (d top bottom n p : Nat)
     (r u : SpMap) (fp : Nat) : Prop :=
   TmLayout fp -> PyLink chain ip fp m -> Eq Nat (tmHome fp m eight) d -> TmField fp (swAdd d ib40) ->
     Eq Nat (tmHome fp m ib30) top -> Eq Nat (tmHome fp m ib38) bottom -> TnClear fp m bottom n p ->
     TmLive fp m u -> Eq Nat (tmHome fp u ib10) p -> Eq Nat (tmHome fp u ib18) n ->
-    BlAfter step (TmReturned chain fp d m world) (tnSteps m bottom n p) (blAtSite chain ib21 r u world)
+    BlAfter step (TmReturned base chain fp d m world) (tnSteps m bottom n p) (blAtSite chain (add base ib21) r u world)
 
-theorem tnLoop (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (ip : SpMap) (raw : SpEval)
-    (env : SpEnv) (chain : NList) (m world : SpMap) (bytes : BlBytes m) (d top bottom : Nat) :
+theorem tnLoop (base : Nat) (code : SxCode) (ca fi ru : Nat) (sites : PtShift base code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (m world : SpMap)
+    (bytes : BlBytes m) (d top bottom : Nat) :
     forall (n p : Nat), PwCulled m top bottom n p -> forall (r u : SpMap),
-      TnHead (sxMachine code ip blPermit raw blQuiet env) ip chain m world d top bottom n p r u (r eight) :=
+      TnHead base (sxMachine code ip blPermit raw blQuiet env) ip chain m world d top bottom n p r u (r eight) :=
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let head := TnHead step ip chain m world d top bottom;
+  let head := TnHead base step ip chain m world d top bottom;
   let I := fun (n : Nat) => forall (p : Nat), PwCulled m top bottom n p -> forall (r u : SpMap), head n p r u (r eight);
   natInd I
     (fun (p : Nat) (empty : Truth) (r u : SpMap) (layout : TmLayout (r eight)) (link : PyLink chain ip (r eight) m)
@@ -24,7 +26,7 @@ theorem tnLoop (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (
         (high : Eq Nat (tmHome (r eight) m ib30) top) (low : Eq Nat (tmHome (r eight) m ib38) bottom)
         (clear : Truth) (live : TmLive (r eight) m u) (ptr : Eq Nat (tmHome (r eight) u ib10) p)
         (count : Eq Nat (tmHome (r eight) u ib18) zero) =>
-      tmZero code ca fi ru sites ip raw env chain r m u world layout bytes live link d doc safe count)
+      tmZero base code ca fi ru sites ip raw env chain r m u world layout bytes live link d doc safe count)
     (fun (n : Nat) (ih : I n) (p : Nat) (hidden : PwCulled m top bottom (succ n) p) (r u : SpMap)
         (layout : TmLayout (r eight)) (link : PyLink chain ip (r eight) m)
         (doc : Eq Nat (tmHome (r eight) m eight) d) (safe : TmField (r eight) (swAdd d ib40))
@@ -34,52 +36,47 @@ theorem tnLoop (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru) (
       let fp := r eight;
       let q := pwNext p;
       let k := tnSteps m bottom n q;
-      let post := TmReturned chain fp d m world;
-      let P := BlAfter step post (tnSteps m bottom (succ n) p) (blAtSite chain ib21 r u world);
+      let post := TmReturned base chain fp d m world;
+      let P := BlAfter step post (tnSteps m bottom (succ n) p) (blAtSite chain (add base ib21) r u world);
       hidden P (fun (skip : PwHidden (pwY m p) (pwH m p) top bottom) (tail : PwCulled m top bottom n q) =>
         clear P (fun (first : TmField fp (swAdd p ib18)) (second : Lt (pwY m p) bottom -> TmField fp (swAdd p ib28))
             (rest : TnClear fp m bottom n q) =>
-          tnVisit code ca fi ru sites ip raw env chain r m u world layout bytes live p n k top bottom post
+          tnVisit base code ca fi ru sites ip raw env chain r m u world layout bytes live p n k top bottom post
             ptr count high low first second skip
             (fun (a v : SpMap) (bp : Eq Nat (a eight) fp) (sp : Eq Nat (a seven) (r seven)) =>
               bp (head n q a v) (ih q tail a v) layout link doc safe high low rest))))
 
-def tnDoc (r m : SpMap) : Nat := tmHome (r eight) m ib08
-def tnCursor (r m : SpMap) : Nat := tmHome (r eight) m ib10
-def tnCount (r m : SpMap) : Nat := tmHome (r eight) m ib18
-def tnTop (r m : SpMap) : Nat := tmHome (r eight) m ib30
-def tnBottom (r m : SpMap) : Nat := tmHome (r eight) m ib38
-def tnStep (b : Nat) (m : SpMap) (raw : SpEval) (env : SpEnv) : SpStep := blMachine b (bmRead ib52 m b) raw env
-
-def TnResult (step : SpStep) (chain : NList) (r m world : SpMap) : Prop :=
+def TnResult (base : Nat) (step : SpStep) (chain : NList) (r m world : SpMap) : Prop :=
   let d := tnDoc r m;
   let p := tnCursor r m;
   let n := tnCount r m;
   let top := tnTop r m;
   let bottom := tnBottom r m;
   And (PwWalk d p n top bottom m (paintResult (paintError d m)))
-    (BlAfter step (TmReturned chain (r eight) d m world) (tnSteps m bottom n p) (blAtSite chain ib21 r m world))
+    (BlAfter step (TmReturned base chain (r eight) d m world) (tnSteps m bottom n p)
+      (blAtSite chain (add base ib21) r m world))
 
 # The first instruction is the count reload on resuming from brFill.
 # No assumption describes a machine or source return, or the live RAM
 # after any of the conditional stores or the final error spill.
-theorem paintLoadedCulled (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
-    (loaded : GbAt b ptText m) (fits : PtFits b) (bytes : BlBytes m) (layout : TmLayout (r eight))
-    (outer : PyLink chain (siIp b (ptLoaded m b)) (r eight) m)
+theorem tsCulled (base : Nat) (code : SxCode) (ca fi ru : Nat) (sites : PtShift base code ca fi ru)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (bytes : BlBytes m) (layout : TmLayout (r eight))
+    (outer : PyLink chain ip (r eight) m)
     (error : TmField (r eight) (swAdd (tnDoc r m) ib40))
     (clear : TnClear (r eight) m (tnBottom r m) (tnCount r m) (tnCursor r m))
     (hidden : PwCulled m (tnTop r m) (tnBottom r m) (tnCount r m) (tnCursor r m)) :
-    TnResult (tnStep b m raw env) chain r m world :=
-  let image := ptLoaded m b;
+    TnResult base (sxMachine code ip blPermit raw blQuiet env) chain r m world :=
   let d := tnDoc r m;
   let p := tnCursor r m;
   let n := tnCount r m;
   let top := tnTop r m;
   let bottom := tnBottom r m;
-  let run := tnLoop (siCode image) (ptCanvas b) (ptFill b) (ptRun b) (ptResident m b loaded fits) (siIp b image)
-    (siRaw raw) env chain m world bytes d top bottom n p hidden r m layout outer (eq_refl d) error
-    (eq_refl top) (eq_refl bottom) clear (tmInitial (r eight) m bytes) (eq_refl p) (eq_refl n);
+  let run := tnLoop base code ca fi ru sites ip raw env chain m world bytes d top bottom n p hidden
+    r m layout outer (eq_refl d) error (eq_refl top) (eq_refl bottom) clear
+    (tmInitial (r eight) m bytes) (eq_refl p) (eq_refl n);
   @and_intro (PwWalk d p n top bottom m (paintResult (paintError d m)))
-    (BlAfter (tnStep b m raw env) (TmReturned chain (r eight) d m world)
-      (tnSteps m bottom n p) (blAtSite chain ib21 r m world))
+    (BlAfter (sxMachine code ip blPermit raw blQuiet env) (TmReturned base chain (r eight) d m world)
+      (tnSteps m bottom n p)
+      (blAtSite chain (add base ib21) r m world))
     (pwWalk d p n top bottom m hidden) run

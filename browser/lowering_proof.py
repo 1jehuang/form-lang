@@ -8,7 +8,8 @@ are not loader or CPU theorems. The full fill job starts at the prologue,
 executes both clipping axes as needed and reaches the actual outer RET.
 Paint executes the real canvas CALL up to the first comparison or the
 white return and fill argument reloads. Its post-fill dispatch either
-reaches the first visible draw or returns after skipping the list.
+returns after skipping the list or reaches the first visible draw. The
+linked draw proof continues through its CALL to RET or the brLink site.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -46,6 +47,10 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'CanvasTag', 'CanvasReflect', 'CanvasLoaded', 'CanvasPrefix', 'CanvasReturnIp', 'CanvasLanding',
           'CanvasCaller', 'CanvasHomes', 'CanvasBridge', 'CanvasRun', 'CanvasReach', 'CanvasPaths', 'CanvasActive',
           'CanvasSpan', 'CanvasView', 'CanvasWidth', 'CanvasResident', 'CanvasCalled',
+          'PaintShift', 'PaintClock', 'PaintCases', 'PaintHandlers', 'PaintRecord',
+          'DrawTable', 'DrawSites', 'DrawEntry', 'DrawEmpty', 'DrawLink', 'DrawPlacement', 'DrawReflect',
+          'DrawLoaded', 'DrawCaller', 'DrawLanding', 'DrawWindow', 'DrawMemory', 'DrawBody', 'DrawFirst',
+          'DrawResident',
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
@@ -54,7 +59,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '5e0bb95f25d9035c821a9c8ddd5835eeb7938a58dafbc17793db469846ab9257'
+PIN = '32219a07389a15b3e7cef695be0390c428b30c4994eec949afbdffd560bd449f'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -375,15 +380,19 @@ PAINT_LOOP = ('paintBody', 'paintClear', 'paintFail', 'paintEmpty', 'pwTests', '
               'tlSeek', 'paintLoadedVisible', 'tdTest', 'tdSplit', 'paintLoadedDispatch')
 
 
+def _projected(work, job, entry, rows, claims):
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        target = Path(tmp)
+        proof_slice.stage(work, entry, target)
+        _replay(target, job, entry, rows, claims)
+
+
 def _paint(work, source, profile, procs):
     _, image = _paint_image(work, procs)
     rows = _paint_rows(source, profile)
     for job, entry, claims in (('PaintCalls', 'PaintAgreement', PAINT_ARGS),
                                ('PaintDraws', 'PaintDispatch', PAINT_LOOP)):
-        with tempfile.TemporaryDirectory(dir=work) as tmp:
-            target = Path(tmp)
-            proof_slice.stage(work, entry, target)
-            _replay(target, job, entry, rows, (*image, *PAINT_SITES, *claims))
+        _projected(work, job, entry, rows, (*image, *PAINT_SITES, *claims))
 
 
 # Always select an interval of the linked RX stream. Filtering the
@@ -442,12 +451,43 @@ def _canvas(work, source, profile, procs):
             ('CanvasEntry', 'CanvasLoaded', (*canvas, *CANVAS_SITES, 'canvasLoadedWhite', 'canvasLoadedTag')),
             ('CanvasCalls', 'CanvasActive', (*CANVAS_PATHS, 'tqPrefix', 'tqInvoke', 'tgLoop', 'tgArgs',
                                              'vyResume', 'vyFill', 'vyFront', 'vyConnect', 'paintCanvasAgreement'))):
-        with tempfile.TemporaryDirectory(dir=work) as tmp:
-            target = Path(tmp)
-            proof_slice.stage(work, entry, target)
-            _replay(target, job, entry, rows, (*CANVAS_SOURCE, *CANVAS_STEPS, *claims))
+        _projected(work, job, entry, rows, (*CANVAS_SOURCE, *CANVAS_STEPS, *claims))
     _linked(work, 'CanvasCalled', (*canvas, *span, *CANVAS_SITES, 'verifiedPaint', 'pt_bytes_brPaint_0',
                                    *CANVAS_STEPS, *CANVAS_PATHS, *CANVAS_LINK))
+
+
+def _draw_images(work, procs):
+    group = _interval(procs, ['brPaintRun', 'brPaint'])
+    run, paint = group
+    require((len(run.code), len(run.data), len(paint.code), len(paint.data)) == (156, 660, 82, 319),
+            'changed draw pair placement')
+    require(run.code[25].op == 'C' and run.code[25].target == 'fk_1_brLink', 'changed first draw call')
+    return (machine.quote(work, 'Run', [run], prefix='vr_'),
+            machine.quote(work, 'DrawPair', group, prefix='rs_'))
+
+
+DRAW_SITES = ('vr_bytes_brPaintRun_0', 'rhReads', 'rhLoad', 'rhFirstCut', 'rhDoneField', 'rhCut', 'rhCount',
+              'rhWidth',
+              'rhHeadView', 'rhTailView', 'rsAfter', 'rhForward', 'rhAddress', 'rhLocal', 'rhDispatch',
+              'rhFront', 'rhLast', 'rhSite', 'rhPlacedAt', 'rhResidentAt', 'rhResident', 'rhReturn')
+DRAW_STEPS = ('riPush', 'riStore', 'riWord', 'riReads', 'riEnter', 'riTriple', 'riStart', 'riCheck', 'riRet',
+              'riFinish', 'riEmpty', 'riLoads', 'riToLink', 'riLink', 'rjBody', 'rjPrefix', 'rjZero', 'rjPositive')
+DRAW_PATH = ('tsHere', 'tsLater', 'tnVisit', 'tlArgs', 'tlHere', 'tlSource', 'tlSeek', 'tsVisible', 'rsRead',
+             'rsEntry', 'rsWidthRead', 'rsNode', 'rsKind', 'rsHover', 'rsLink', 'rsFields', 'rlJump',
+             'rlHistory', 'rlBody', 'rlFirst', 'paintCalledDraw')
+DRAW_LINK = ('rsBoundary', 'rsPlaced', 'rsCaller', 'rsWidth', 'rsNext', 'rsMagnitude', 'rsTarget', 'rsShift',
+             'rmReads', 'rmLoad', 'rmPlaced', 'drawPairResident')
+
+
+def _draw(work, source, profile, procs):
+    (_, run), (_, pair) = _draw_images(work, procs)
+    rows = _paint_rows(source, profile)
+    _projected(work, 'DrawEntryRun', 'DrawLoaded', rows,
+               (*run, *DRAW_SITES, *DRAW_STEPS, 'riFault', 'rjInputs', 'rkRun', 'drawLoadedEntry'))
+    _projected(work, 'FirstDraw', 'DrawFirst', rows, (*DRAW_STEPS, *DRAW_PATH))
+    # drawPairResident supplies the shared RmSites premise of paintCalledDraw.
+    # The two quotations have one lookup, including the backward CALL.
+    _linked(work, 'DrawResident', (*run, *pair, *DRAW_SITES, 'verifiedPaint', 'pt_bytes_brPaint_0', *DRAW_LINK))
 
 
 def _overlay_image(work, procs):
@@ -505,3 +545,4 @@ def check(work, source, pin, procs):
     _entry_fill(work, source, profile)
     _paint(work, source, profile, procs)
     _canvas(work, source, profile, procs)
+    _draw(work, source, profile, procs)

@@ -1,0 +1,104 @@
+import DrawEntry
+
+# If a caller is present, its logical continuation must match the word
+# at the original RSP. Its survival is a conclusion, not an assumption.
+def RiReturn (chain : NList) (ip : SpMap) (top : Nat) (m : SpMap) : Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) => Eq Nat (srLoad m top eight) (ip next)) chain
+
+def riLeave (r u : SpMap) : SpMap :=
+  upd (upd r seven (swAdd (r eight) eight)) eight (srLoad u (r eight) eight)
+def riPop (r u : SpMap) : SpMap := upd (riLeave r u) seven (swAdd (swAdd (r eight) eight) eight)
+def riEnd (base : Nat) (chain : NList) (v u world : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig (add base ib9b) nil (spstate v u world) yes no)
+    (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next v u world) chain
+
+# Expose sxResume's actual comparison. Only the matching case pops
+# the physical and logical stacks. A bad word faults at the RET site.
+theorem riCheck (pc next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) ok) :
+    Eq SpConfig (blHead (cons next tail) pc (riLeave r u) u world ip raw env rhT155)
+      (pick SpConfig ok (blAtSite tail next (riPop r u) u world)
+        (spconfig pc (cons next tail) (spstate (riLeave r u) u world) yes yes)) :=
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  let good := spresult (spstate (riPop r u) u world) ib60 saved no no no;
+  let bad := spresult (spstate (riLeave r u) u world) ib60 zero no yes no;
+  let start := blAtSite (cons next tail) pc (riLeave r u) u world;
+  let fetch := sxFetch (fun (i : Nat) => rhT155);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  let end := fun (b : Bit) => pick SpConfig b (blAtSite tail next (riPop r u) u world)
+    (spconfig pc (cons next tail) (spstate (riLeave r u) u world) yes yes);
+  trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
+    (congr Bit SpConfig run (beq (ip next) saved) ok test)
+    (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+theorem riRet (base : Nat) (chain : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv) (top : Nat) (m : SpMap)
+    (word : Eq Nat (srLoad u (swAdd (r eight) eight) eight) (srLoad m top eight)) (ret : RiReturn chain ip top m) :
+    Eq SpConfig (blHead chain (add base ib9b) (riLeave r u) u world ip raw env rhT155)
+      (riEnd base chain (riPop r u) u world) :=
+  let pc := add base ib9b;
+  let end := fun (l : NList) => riEnd base l (riPop r u) u world;
+  let P := fun (l : NList) => RiReturn l ip top m ->
+    Eq SpConfig (blHead l pc (riLeave r u) u world ip raw env rhT155) (end l);
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  siListInd P (fun (h : Truth) => refl SpConfig (end nil))
+    (fun (next : Nat) (tail : NList) (ih : P tail) (h : Eq Nat (srLoad m top eight) (ip next)) =>
+      riCheck pc next tail r u world ip raw env yes
+        (beq_complete (ip next) saved (symm Nat saved (ip next) (trans Nat saved (srLoad m top eight) (ip next) word h))))
+    chain ret
+
+def riZero (r m : SpMap) : SpMap := upd (riRegs r m) zero zero
+def riResult (r m : SpMap) : SpMap := riPop (riZero r m) (riMem r m)
+
+# The last three machine steps are MOV RAX,0, LEAVE and RET. Keep the
+# RET outcome open here to share the prefix with the mismatch proof.
+theorem riFinish (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : RiEntry r m)
+    (empty : Eq Nat (riWidth r m) zero) (end : SpConfig)
+    (ret : Eq SpConfig (blHead chain (add base ib9b) (riLeave (riZero r m) (riMem r m)) (riMem r m) world ip raw env rhT155) end) :
+    RiRun (sxMachine code ip blPermit raw blQuiet env) ib0f (blAtSite chain (add base ib00) r m world) end :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let u := riMem r m;
+  let a := riRegs r m;
+  let v := riZero r m;
+  let l := riLeave v u;
+  let edge := fun (j : Nat) (x : SpMap) => blPeek chain code (add base j) x u world ip raw env;
+  let c153 := blAtSite chain (add base ib99) a u world;
+  let c154 := blAtSite chain (add base ib9a) v u world;
+  let c155 := blAtSite chain (add base ib9b) l u world;
+  let post := fun (z : SpConfig) => Eq SpConfig z end;
+  let first := riStart base code link sites ip raw env chain r m world entry yes
+    (beq_complete (riWidth r m) zero empty);
+  let e153 := edge ib99 a rhT153 c154 (sites ib99 decide) (refl SpConfig c154);
+  let e154 := edge ib9a v rhT154 c155 (sites ib9a decide) (refl SpConfig c155);
+  let e155 := edge ib9b l rhT155 end (sites ib9b decide) ret;
+  riJoin step ib0c three (blAtSite chain (add base ib00) r m world) c153 end first
+    (blStep step post two c153 c154 e153 (blStep step post one c154 c155 e154 e155))
+
+structure RiEmpty (base : Nat) (chain : NList) (r m world : SpMap) (c : SpConfig) : Prop where
+  state : Eq SpConfig c (riEnd base chain (riResult r m) (riMem r m) world);
+  rax : Eq Nat (riResult r m zero) zero;
+  rbp : Eq Nat (riResult r m eight) (r eight);
+  rsp : Eq Nat (riResult r m seven) (swAdd (r seven) eight);
+  link : Eq Nat (srLoad (riMem r m) (swAdd (riBase r) eight) eight) (srLoad m (r seven) eight);
+  live : RiLive r m (riMem r m) ib58
+
+# Exactly 15 steps from entry. RET either resumes the caller or stops
+# cleanly at base + 155 for an empty logical stack.
+theorem riEmpty (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : RiEntry r m)
+    (ret : RiReturn chain ip (r seven) m) (empty : Eq Nat (riWidth r m) zero) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (RiEmpty base chain r m world)
+      ib0f (blAtSite chain (add base ib00) r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c := shFinal (spRun step ib0f (blAtSite chain (add base ib00) r m world));
+  let u := riMem r m;
+  let live := RiReads_live r m (riReads r m entry);
+  let word := riWord r m entry u live;
+  let check := riRet base chain (riZero r m) u world ip raw env (r seven) m word ret;
+  let end := riEnd base chain (riResult r m) u world;
+  let run := riFinish base code link sites ip raw env chain r m world entry empty end check;
+  RiEmpty_mk base chain r m world c run (refl Nat zero) (RiLive_saved r m u ib58 live)
+    (congr Nat Nat (fun (x : Nat) => swAdd x eight) (swAdd (riBase r) eight) (r seven) (riTop r m entry)) word live

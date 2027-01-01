@@ -1,0 +1,241 @@
+import DrawTable
+import StackWords
+import ByteRam
+
+# brPaintRun receives Doc in RDI and Draw in RSI. The width comes from
+# entry RAM, not from the map after the prologue or the width spill.
+def riBase (r : SpMap) : Nat := swSub (r seven) eight
+def riSp (r : SpMap) : Nat := swSub (riBase r) ib60
+def riWidth (r m : SpMap) : Nat := srLoad m (swAdd (r three) ib20) eight
+
+def RiOutside (fp q last : Nat) : Prop := forall (i : Nat), Le i last -> SrOutside q (swSub fp i) eight
+def RiSafe (fp a last : Nat) : Prop := forall (i : Nat), Le i last -> BlApart a (swSub fp i)
+def RiFrame (fp last : Nat) (m u : SpMap) : Prop := forall (q : Nat), RiOutside fp q last -> Eq Nat (u q) (m q)
+
+# Only PUSH and the two argument homes precede the first field read.
+# No premise about the node, its link or the hover is needed on zero.
+structure RiEntry (r m : SpMap) : Prop where
+  room : Le ib68 (r seven);
+  rsp : Lt (r seven) swBase;
+  rbp : Lt (r eight) swBase;
+  doc : Lt (r four) swBase;
+  draw : Lt (r three) swBase;
+  bytes : BlBytes m;
+  width : RiSafe (riBase r) (swAdd (r three) ib20) ib10
+
+structure RiLive (r m u : SpMap) (last : Nat) : Prop where
+  bytes : BlBytes u;
+  saved : Eq Nat (srLoad u (riBase r) eight) (r eight);
+  frame : RiFrame (riBase r) last m u
+
+def riHome (r u : SpMap) (i : Nat) : Nat := srLoad u (swSub (riBase r) i) eight
+def riPut (r u : SpMap) (i x : Nat) : SpMap := srStore u (swSub (riBase r) i) eight x
+def riM1 (r m : SpMap) : SpMap := srStore m (riBase r) eight (r eight)
+def riM4 (r m : SpMap) : SpMap := riPut r (riM1 r m) ib08 (r four)
+def riM5 (r m : SpMap) : SpMap := riPut r (riM4 r m) ib10 (r three)
+def riMem (r m : SpMap) : SpMap := riPut r (riM5 r m) ib58 (riWidth r m)
+
+theorem riRoom (r m : SpMap) (entry : RiEntry r m) : Le ib60 (riBase r) :=
+  sgLower (r seven) eight ib60 (RiEntry_room r m entry) (RiEntry_rsp r m entry)
+
+theorem riFit (r m : SpMap) (entry : RiEntry r m) : Lt (riBase r) swBase :=
+  sgBound (r seven) eight (RiEntry_rsp r m entry)
+
+theorem riApart (r m : SpMap) (entry : RiEntry r m) (i j : Nat) (lo : Le (add i eight) j) (hi : Le j ib60) :
+    BlApart (swSub (riBase r) i) (swSub (riBase r) j) :=
+  sgApart (riBase r) i j (le_trans j ib60 (riBase r) hi (riRoom r m entry)) (riFit r m entry) lo
+
+theorem riPush (r m : SpMap) (entry : RiEntry r m) : RiLive r m (riM1 r m) zero :=
+  let fp := riBase r;
+  RiLive_mk r m (riM1 r m) zero (blByteStore m (RiEntry_bytes r m entry) fp eight (r eight))
+    (brRead m fp (r eight) (RiEntry_rbp r m entry))
+    (fun (q : Nat) (miss : RiOutside fp q zero) => srStore_outside m q eight fp (r eight)
+      (sgZero fp (riFit r m entry) (fun (a : Nat) => SrOutside q a eight) (miss zero decide)))
+
+# The deepest write is the early spill at RBP-88. Later stores can
+# raise their address, so bound both the old depth and the new slot.
+theorem riStore (r m : SpMap) (entry : RiEntry r m) (u : SpMap) (last : Nat) (live : RiLive r m u last)
+    (limit i x : Nat) (prior : Le last limit) (lo : Le eight i) (hi : Le i limit) (room : Le limit ib60) :
+    RiLive r m (riPut r u i x) limit :=
+  let fp := riBase r;
+  let a := swSub fp i;
+  let safe := sgZero fp (riFit r m entry) (fun (p : Nat) => BlApart p a)
+    (riApart r m entry zero i lo (le_trans i limit ib60 hi room));
+  RiLive_mk r m (riPut r u i x) limit (blByteStore u (RiLive_bytes r m u last live) a eight x)
+    (blMiss u fp a x (r eight) safe (RiLive_saved r m u last live))
+    (fun (q : Nat) (miss : RiOutside fp q limit) => trans Nat (riPut r u i x q) (u q) (m q)
+      (srStore_outside u q eight a x (miss i hi))
+      (RiLive_frame r m u last live q (fun (j : Nat) (h : Le j last) => miss j (le_trans j last limit h prior))))
+
+theorem riRead (r m u : SpMap) (last : Nat) (live : RiLive r m u last) (a : Nat)
+    (safe : RiSafe (riBase r) a last) : Eq Nat (srLoad u a eight) (srLoad m a eight) :=
+  bdLocal u m a eight (fun (j : Nat) (small : Lt j eight) => RiLive_frame r m u last live (add a j)
+    (fun (i : Nat) (hi : Le i last) => safe i hi j small))
+
+theorem riKeep (r m : SpMap) (entry : RiEntry r m) (u : SpMap) (j x i y : Nat)
+    (gap : Le (add i eight) j) (hi : Le j ib60) (prior : Eq Nat (riHome r u i) y) :
+    Eq Nat (riHome r (riPut r u j x) i) y :=
+  blMiss u (swSub (riBase r) i) (swSub (riBase r) j) x y (riApart r m entry i j gap hi) prior
+
+theorem riNew (r u : SpMap) (i x : Nat) (fit : Lt x swBase) : Eq Nat (riHome r (riPut r u i x) i) x :=
+  brRead u (swSub (riBase r) i) x fit
+
+theorem riTop (r m : SpMap) (entry : RiEntry r m) : Eq Nat (swAdd (riBase r) eight) (r seven) :=
+  sgPop (r seven) (le_trans eight ib68 (r seven) decide (RiEntry_room r m entry)) (RiEntry_rsp r m entry)
+
+# The physical return slot is above every store on either path.
+theorem riWord (r m : SpMap) (entry : RiEntry r m) (u : SpMap) (live : RiLive r m u ib58) :
+    Eq Nat (srLoad u (swAdd (riBase r) eight) eight) (srLoad m (r seven) eight) :=
+  let fp := riBase r;
+  let top := r seven;
+  let room := le_trans eight ib68 top decide (RiEntry_room r m entry);
+  let fit := RiEntry_rsp r m entry;
+  let back := sgRestore top eight room fit;
+  let upper := symm Nat (add fp eight) top back (fun (a : Nat) => Lt a swBase) fit;
+  let enough := le_trans ib58 ib60 fp decide (riRoom r m entry);
+  let safe := fun (i : Nat) (bound : Le i ib58) => back (fun (a : Nat) => BlApart a (swSub fp i))
+    (sgAbove fp i (le_trans i ib58 fp bound enough) upper);
+  symm Nat (swAdd fp eight) top (riTop r m entry)
+    (fun (a : Nat) => Eq Nat (srLoad u a eight) (srLoad m top eight)) (riRead r m u ib58 live top safe)
+
+structure RiReads (r m : SpMap) : Prop where
+  draw5 : Eq Nat (riHome r (riM5 r m) ib10) (r three);
+  field : Eq Nat (srLoad (riM5 r m) (swAdd (r three) ib20) eight) (riWidth r m);
+  width : Eq Nat (riHome r (riMem r m) ib58) (riWidth r m);
+  doc : Eq Nat (riHome r (riMem r m) ib08) (r four);
+  draw : Eq Nat (riHome r (riMem r m) ib10) (r three);
+  live : RiLive r m (riMem r m) ib58
+
+theorem riReads (r m : SpMap) (entry : RiEntry r m) : RiReads r m :=
+  let d := r four;
+  let p := r three;
+  let w := riWidth r m;
+  let m1 := riM1 r m;
+  let m4 := riM4 r m;
+  let m5 := riM5 r m;
+  let store := riStore r m entry;
+  let a4 := store m1 zero (riPush r m entry) ib08 ib08 d decide decide decide decide;
+  let a5 := store m4 ib08 a4 ib10 ib10 p decide decide decide decide;
+  let a8 := store m5 ib10 a5 ib58 ib58 w decide decide decide decide;
+  let d4 := riNew r m1 ib08 d (RiEntry_doc r m entry);
+  let d5 := riKeep r m entry m4 ib10 p ib08 d decide decide d4;
+  let p5 := riNew r m4 ib10 p (RiEntry_draw r m entry);
+  let keep := riKeep r m entry m5 ib58 w;
+  RiReads_mk r m p5 (riRead r m m5 ib10 a5 (swAdd p ib20) (RiEntry_width r m entry))
+    (riNew r m5 ib58 w (blWords m (RiEntry_bytes r m entry) (swAdd p ib20)))
+    (keep ib08 d decide decide d5) (keep ib10 p decide decide p5) a8
+
+def RiRun (step : SpStep) (n : Nat) (c d : SpConfig) : Prop :=
+  BlAfter step (fun (z : SpConfig) => Eq SpConfig z d) n c
+
+theorem riJoin (step : SpStep) (n k : Nat) (c d e : SpConfig) (first : RiRun step n c d)
+    (next : RiRun step k d e) : RiRun step (add k n) c e :=
+  rtJoin step n k c (fun (z : SpConfig) => Eq SpConfig z d) (fun (z : SpConfig) => Eq SpConfig z e) first
+    (fun (z : SpConfig) (eq : Eq SpConfig z d) => symm SpConfig z d eq (fun (v : SpConfig) => RiRun step k v e) next)
+
+def riStack (r : SpMap) : SpMap :=
+  let fp := riBase r;
+  upd (upd (upd r seven fp) eight fp) seven (riSp r)
+def riPair (r : SpMap) (d v : Nat) : SpMap := upd (upd r zero d) zero v
+def riR8 (r m : SpMap) : SpMap := riPair (riStack r) (r three) (riWidth r m)
+def riRegs (r m : SpMap) : SpMap := sxFlags (upd (upd (riR8 r m) zero (riWidth r m)) one zero)
+
+# Sites 0..4 save RBP, allocate 96 bytes and spill RDI and RSI.
+theorem riEnter (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    RiRun (sxMachine code ip blPermit raw blQuiet env) five (blAtSite chain (add base ib00) r m world)
+      (blAtSite chain (add base ib05) (riStack r) (riM5 r m) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (j : Nat) (a u : SpMap) => blAtSite chain (add base j) a u world;
+  let edge := fun (j : Nat) (a u : SpMap) => blPeek chain code (add base j) a u world ip raw env;
+  let m1 := riM1 r m;
+  let r1 := upd r seven (riBase r);
+  let r2 := upd r1 eight (riBase r);
+  let r3 := riStack r;
+  let c0 := at ib00 r m;
+  let c1 := at ib01 r1 m1;
+  let c2 := at ib02 r2 m1;
+  let c3 := at ib03 r3 m1;
+  let c4 := at ib04 r3 (riM4 r m);
+  let c5 := at ib05 r3 (riM5 r m);
+  let post := fun (c : SpConfig) => Eq SpConfig c c5;
+  let e0 := edge ib00 r m rhT0 c1 (sites ib00 decide) (refl SpConfig c1);
+  let e1 := edge ib01 r1 m1 rhT1 c2 (sites ib01 decide) (refl SpConfig c2);
+  let e2 := edge ib02 r2 m1 rhT2 c3 (sites ib02 decide) (refl SpConfig c3);
+  let e3 := edge ib03 r3 m1 rhT3 c4 (sites ib03 decide) (refl SpConfig c4);
+  let e4 := edge ib04 r3 (riM4 r m) rhT4 c5 (sites ib04 decide) (refl SpConfig c5);
+  blStep step post four c0 c1 e0 (blStep step post three c1 c2 e1
+    (blStep step post two c2 c3 e2 (blStep step post one c3 c4 e3 e4)))
+
+# Reload the base from its home, read the field, then spill the result.
+# Both reads are on the actual input map of this three-instruction run.
+theorem riTriple (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList)
+    (r m world : SpMap) (pc src off dst : Nat) (a b c : NList)
+    (get : Eq SxSite (code pc) (sxOrd so_k src ib60 a))
+    (load : Eq SxSite (code (succ pc)) (sxOrd so_q off ib60 b))
+    (store : Eq SxSite (code (succ (succ pc))) (sxOrd so_m dst ib60 c))
+    (d v : Nat) (home : Eq Nat (srLoad m (swSub (r eight) src) eight) d)
+    (field : Eq Nat (srLoad m (swAdd d off) eight) v) :
+    RiRun (sxMachine code ip blPermit raw blQuiet env) three (blAtSite chain pc r m world)
+      (blAtSite chain (succ (succ (succ pc))) (riPair r d v) (srStore m (swSub (r eight) dst) eight v) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let edge := fun (i : Nat) (x : SpMap) => blPeek chain code i x m world ip raw env;
+  let p1 := succ pc;
+  let p2 := succ p1;
+  let r1 := upd r zero d;
+  let r2 := riPair r d v;
+  let c0 := blAtSite chain pc r m world;
+  let c1 := blAtSite chain p1 r1 m world;
+  let c2 := blAtSite chain p2 r2 m world;
+  let c3 := blAtSite chain (succ p2) r2 (srStore m (swSub (r eight) dst) eight v) world;
+  let post := fun (z : SpConfig) => Eq SpConfig z c3;
+  let e0 := edge pc r (sxOrd so_k src ib60 a) c1 get
+    (congr Nat SpConfig (fun (n : Nat) => blAtSite chain p1 (upd r zero n) m world)
+      (srLoad m (swSub (r eight) src) eight) d home);
+  let e1 := edge p1 r1 (sxOrd so_q off ib60 b) c2 load
+    (congr Nat SpConfig (fun (n : Nat) => blAtSite chain p2 (upd r1 zero n) m world)
+      (srLoad m (swAdd d off) eight) v field);
+  let e2 := edge p2 r2 (sxOrd so_m dst ib60 c) c3 store (refl SpConfig c3);
+  blStep step post two c0 c1 e0 (blStep step post one c1 c2 e1 e2)
+
+# The RBP-88 reload, MOV RCX, CMP and JE select 153 or 12. Keep the
+# arbitrary ordinal base on both outcomes of the physical branch.
+theorem riStart (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : RiEntry r m)
+    (empty : Bit) (test : Eq Bit (beq (riWidth r m) zero) empty) :
+    RiRun (sxMachine code ip blPermit raw blQuiet env) ib0c (blAtSite chain (add base ib00) r m world)
+      (blAtSite chain (pick Nat empty (add base ib99) (add base ib0c)) (riRegs r m) (riMem r m) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let reads := riReads r m entry;
+  let u := riMem r m;
+  let w := riWidth r m;
+  let at := fun (pc : Nat) (a : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (j : Nat) (a : SpMap) => blPeek chain code (add base j) a u world ip raw env;
+  let r8 := riR8 r m;
+  let r9 := upd r8 zero w;
+  let r10 := upd r9 one zero;
+  let r11 := riRegs r m;
+  let c0 := blAtSite chain (add base ib00) r m world;
+  let c5 := blAtSite chain (add base ib05) (riStack r) (riM5 r m) world;
+  let c8 := at (add base ib08) r8;
+  let c9 := at (add base ib09) r9;
+  let c10 := at (add base ib0a) r10;
+  let c11 := at (add base ib0b) r11;
+  let target := fun (b : Bit) => pick Nat b (add base ib99) (add base ib0c);
+  let end := at (target empty) r11;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let first := riEnter base code link sites ip raw env chain r m world;
+  let field := riTriple code ip raw env chain (riStack r) (riM5 r m) world (add base ib05) ib10 ib20 ib58
+    (siBytes rhT5) (siBytes rhT6) (siBytes rhT7) (sites ib05 decide) (sites ib06 decide) (sites ib07 decide)
+    (r three) w (RiReads_draw5 r m reads) (RiReads_field r m reads);
+  let e8 := edge ib08 r8 rhT8 c9 (sites ib08 decide)
+    (congr Nat SpConfig (fun (x : Nat) => at (add base ib09) (upd r8 zero x)) (riHome r u ib58) w (RiReads_width r m reads));
+  let e9 := edge ib09 r9 rhT9 c10 (sites ib09 decide) (refl SpConfig c10);
+  let e10 := edge ib0a r10 rhT10 c11 (sites ib0a decide) (refl SpConfig c11);
+  let flag := fun (b : Bit) => beq (pick Nat b one zero) one;
+  let taken := trans Bit (flag (beq w zero)) (beq w zero) empty
+    (bitInd (fun (b : Bit) => Eq Bit (flag b) b) (refl Bit yes) (refl Bit no) (beq w zero)) test;
+  let e11 := edge ib0b r11 (rhT11 (add base ib99)) end (sites ib0b decide)
+    (congr Bit SpConfig (fun (b : Bit) => at (target b) r11) (flag (beq w zero)) empty taken);
+  riJoin step eight four c0 c8 end (riJoin step five three c0 c5 c8 first field)
+    (blStep step post three c8 c9 e8 (blStep step post two c9 c10 e9 (blStep step post one c10 c11 e10 e11)))

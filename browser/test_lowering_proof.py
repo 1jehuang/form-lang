@@ -65,13 +65,17 @@ class LoweringProofTest(unittest.TestCase):
                 lowering_proof._paint_image(self.proofs, self.procs)
                 lowering_proof._canvas_images(self.proofs, self.procs)
                 lowering_proof._linked(self.proofs, entry, ('paintCalledCanvas',))
-            elif entry == 'CanvasActive':
+            elif entry == 'DrawResident':
+                lowering_proof._stage(self.proofs, source, pin)
+                lowering_proof._paint_image(self.proofs, self.procs)
+                lowering_proof._draw_images(self.proofs, self.procs)
+                lowering_proof._linked(self.proofs, entry, ('drawPairResident',))
+            elif entry in ('CanvasActive', 'DrawFirst'):
                 profile = lowering_proof._stage(self.proofs, source, pin)
                 rows = lowering_proof._paint_rows(source, profile)
-                with tempfile.TemporaryDirectory(dir=self.work) as tmp:
-                    target = Path(tmp)
-                    proof_slice.stage(self.proofs, entry, target)
-                    lowering_proof._replay(target, 'CanvasCalls', entry, rows, ('paintCanvasAgreement',))
+                job, claim = (('FirstDraw', 'paintCalledDraw') if entry == 'DrawFirst'
+                              else ('CanvasCalls', 'paintCanvasAgreement'))
+                lowering_proof._projected(self.proofs, job, entry, rows, (claim,))
             elif module.startswith('Paint'):
                 profile = lowering_proof._stage(self.proofs, source, pin)
                 lowering_proof._paint(self.proofs, source, profile, self.procs)
@@ -319,6 +323,69 @@ class LoweringProofTest(unittest.TestCase):
     def test_canvas_continuation(self):
         self.check_changed_term('CanvasActive', 'vyResume', 'And (Eq SpMap out m) (k v out)',
                                 'And (Eq SpMap out m) (k (succ v) out)', entry='CanvasActive')
+
+    def test_draw_projection_and_interval(self):
+        lowering_proof._stage(self.proofs, self.source, self.pin)
+        lowering_proof._paint_image(self.proofs, self.procs)
+        lowering_proof._draw_images(self.proofs, self.procs)
+        self.check_projection('DrawLoaded', 'DRAW_PIN')
+        self.check_projection('DrawFirst', 'FIRST_PIN')
+        self.check_projection('DrawResident', 'DRAW_PAIR_PIN')
+        with self.assertRaisesRegex(ValueError, 'missing or repeated brPaintRun'):
+            lowering_proof._draw_images(self.proofs, [p for p in self.procs if p.name != 'brPaintRun'])
+
+    def test_draw_operands(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        rows = lowering_proof._paint_rows(self.source, profile)
+        # Draw_w, JE to LEAVE instead of MOV, Node_link, Doc_hover, brLink, done.
+        for j, old, new in ((6, 32, 40), (11, 0x25b, 0x262), (19, 64, 72),
+                            (22, 136, 128), (25, 0x538, 0x539), (153, 0, 1)):
+            with self.subTest(site=j):
+                wrong = self.changed_operand('brPaintRun', j, old, new)
+                draw, _ = lowering_proof._draw_images(self.proofs, wrong)
+                machine.verify(draw)
+                goal = 'rhDoneField' if j == 153 else 'rhHeadView'
+                with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                    lowering_proof._projected(self.proofs, 'DrawEntryRun', 'DrawLoaded', rows, draw[1])
+
+    def test_draw_matching_wrong_source(self):
+        flow = b'flow brPaintRun '
+        cases = (
+            (flow, b'if disp == 0 goto done', b'if disp == 1 goto done',
+             b'eq v0 (n 0x0) j5', b'eq v0 (n 0x1) j5'),
+            (flow, b'hover = call brLink hover', b'hover = call brLink node', b'c1 v5 ', b'c1 v2 '),
+            (b'cut brPaintRun done ', b'done:\nreturn 0', b'done:\nreturn 1', b'ret (n 0x0)', b'ret (n 0x1)'),
+            (flow, b'kind = load64 r Draw_kind\nlink = load64 node Node_link',
+             b'link = load64 node Node_link\nkind = load64 r Draw_kind',
+             b'read64 x2 (n 0x0) (fun(v3:V)=> read64 v2 (n 0x40) (fun(v4:V)=>',
+             b'read64 v2 (n 0x40) (fun(v4:V)=> read64 x2 (n 0x0) (fun(v3:V)=>'))
+        for i, changes in enumerate(cases):
+            with self.subTest(case=i):
+                source, approved = self.paint_variant('draw' + str(i), b'brPaintRun', *changes)
+                rows = lowering_proof._paint_rows(source, approved)
+                lowering_proof._replay(self.proofs, 'Control', 'PaintInvoke', rows, ('tqPrefix',))
+                with self.assertRaisesRegex(ValueError, 'declaration rjBody failed type checking'):
+                    lowering_proof._projected(self.proofs, 'FirstDraw', 'DrawFirst', rows, ('paintCalledDraw',))
+
+    def test_draw_push_overlap(self):
+        self.check_changed_term('DrawMemory', 'rsRead', 'push : BlApart addr (swSub sp eight)',
+                                'push : BlApart addr sp', entry='DrawFirst')
+
+    def test_draw_nested_address(self):
+        self.check_changed_term('DrawMemory', 'rsLink', 'link : RsField fp sp (swAdd (rjNode m p) ib40)',
+                                'link : RsField fp sp (swAdd p ib40)', entry='DrawFirst')
+
+    def test_draw_landing(self):
+        self.check_changed_term('DrawLanding', 'rsMagnitude', 'Eq Nat (encMagnitude ib8a ibfc',
+                                'Eq Nat (encMagnitude ib8b ibfc', entry='DrawResident')
+
+    def test_draw_call_duration(self):
+        self.check_changed_term('DrawBody', 'rlHistory', 'BlAfter step post (add (succ n) cost) start :=',
+                                'BlAfter step post (add n cost) start :=', entry='DrawFirst')
+
+    def test_draw_return_register(self):
+        self.check_changed_term('DrawEmpty', 'riEmpty', 'rax : Eq Nat (riResult r m zero) zero',
+                                'rax : Eq Nat (riResult r m zero) one', entry='DrawFirst')
 
     def test_paint_matching_wrong_source(self):
         # Each reapproved program still matches its own flow, but must no

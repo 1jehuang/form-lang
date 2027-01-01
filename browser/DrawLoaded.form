@@ -1,0 +1,78 @@
+import DrawReflect
+import DrawPlacement
+import DrawEmpty
+import DrawLink
+
+# A mismatching incoming return word on the empty path must fault.
+theorem riFault (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (next : Nat) (tail : NList) (r m world : SpMap) (entry : RiEntry r m)
+    (wrong : Eq Bit (beq (ip next) (srLoad m (r seven) eight)) no) (empty : Eq Nat (riWidth r m) zero) :
+    RiRun (sxMachine code ip blPermit raw blQuiet env) ib0f (blAtSite (cons next tail) (add base ib00) r m world)
+      (spconfig (add base ib9b) (cons next tail) (spstate (riLeave (riZero r m) (riMem r m)) (riMem r m) world) yes yes) :=
+  let chain := cons next tail;
+  let u := riMem r m;
+  let v := riZero r m;
+  let word := riWord r m entry u (RiReads_live r m (riReads r m entry));
+  let bad := symm Nat (srLoad u (swAdd (riBase r) eight) eight) (srLoad m (r seven) eight) word
+    (fun (x : Nat) => Eq Bit (beq (ip next) x) no) wrong;
+  let end := spconfig (add base ib9b) chain (spstate (riLeave v u) u world) yes yes;
+  riFinish base code link sites ip raw env chain r m world entry empty end
+    (riCheck (add base ib9b) next tail v u world ip raw env no bad)
+
+theorem rjInputs (d p : Nat) (m : SpMap) (ret invoke : TqResume) :
+    RjExec d p m ret invoke -> FChoice (Eq Nat (rjWidth m p) zero) (ret zero m) (invoke (rjHover m d) m) :=
+  let plan := RjReads d p m tqSilent ret invoke;
+  rjPrefix d p m tqSilent ret invoke (fun (P : Prop) => P -> plan) (fun (h : plan) => h)
+
+# The return continuation receives the machine RAX and the call handler
+# receives the machine RDI. Both observe the unmodified source RAM. The
+# machine's separate stack stores are accounted for in RiEmpty and RiLink.
+def RkDone (base : Nat) (step : SpStep) (chain : NList) (r m world : SpMap) : TqResume :=
+  fun (value : Nat) (out : SpMap) => BlAfter step (fun (c : SpConfig) =>
+    And (RiEmpty base chain r m world c) (PaintPost value m (riResult r m zero) out))
+    ib0f (blAtSite chain (add base ib00) r m world)
+
+def RkCall (base : Nat) (step : SpStep) (code : SxCode) (link : Nat) (chain : NList) (r m world : SpMap) : TqResume :=
+  fun (value : Nat) (out : SpMap) => BlAfter step (fun (c : SpConfig) =>
+    And (RiLink base code link chain r m world c) (PaintPost value m (riLinkRegs r m four) out))
+    ib19 (blAtSite chain (add base ib00) r m world)
+
+def RkRun (base : Nat) (step : SpStep) (code : SxCode) (link : Nat) (chain : NList) (r m world : SpMap) : Prop :=
+  RjExec (r four) (r three) m (RkDone base step chain r m world) (RkCall base step code link chain r m world)
+
+theorem rkRun (base : Nat) (code : SxCode) (link : Nat) (sites : RhSites base code link) (ip : SpMap)
+    (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : RiEntry r m)
+    (ret : Eq Nat (riWidth r m) zero -> RiReturn chain ip (r seven) m)
+    (fields : Lt zero (riWidth r m) -> RiFields r m) :
+    RkRun base (sxMachine code ip blPermit raw blQuiet env) code link chain r m world :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let start := blAtSite chain (add base ib00) r m world;
+  let final := fun (n : Nat) => shFinal (spRun step n start);
+  let done := RkDone base step chain r m world;
+  let call := RkCall base step code link chain r m world;
+  let w := riWidth r m;
+  lt_or_le zero w (RjExec (r four) (r three) m done call)
+    (fun (wide : Lt zero w) =>
+      let live := fun (bad : Eq Nat w zero) (P : Prop) => not_lt_le zero w wide (le_of_eq w zero bad) P;
+      let z := final ib19;
+      let run := riLink base code link sites ip raw env chain r m world entry wide (fields wide);
+      let arg := RiLink_rdi base code link chain r m world z run;
+      rjPositive (r four) (r three) m done call live
+        (@and_intro (RiLink base code link chain r m world z) (PaintPost (riHover r m) m (riLinkRegs r m four) m)
+          run (and_intro arg (eq_refl m))))
+    (fun (small : Le w zero) =>
+      let empty := le_antisymm w zero small (le_zero w);
+      let z := final ib0f;
+      let run := riEmpty base code link sites ip raw env chain r m world entry (ret empty) empty;
+      let value := RiEmpty_rax base chain r m world z run;
+      rjZero (r four) (r three) m done call empty
+        (@and_intro (RiEmpty base chain r m world z) (PaintPost zero m (riResult r m zero) m)
+          run (and_intro value (eq_refl m))))
+
+theorem drawLoadedEntry (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (loaded : GbAt b rhText m) (fits : RhFits b) (entry : RiEntry r m)
+    (ret : Eq Nat (riWidth r m) zero -> RiReturn chain (siIp b (rhLoaded m b)) (r seven) m)
+    (fields : Lt zero (riWidth r m) -> RiFields r m) :
+    RkRun zero (siMachine b (rhLoaded m b) blPermit raw blQuiet env) (siCode (rhLoaded m b)) (rhLink b) chain r m world :=
+  let i := rhLoaded m b;
+  rkRun zero (siCode i) (rhLink b) (rhResident m b loaded fits) (siIp b i) (siRaw raw) env chain r m world entry ret fields

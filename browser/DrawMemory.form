@@ -1,0 +1,114 @@
+import DrawLink
+import DrawReflect
+import PaintFrame
+
+# CALL at brPaint site 57 pushes the physical return word. The run's
+# frame pointer will be one more word below the resulting RSP.
+def rsRegs (a : SpMap) : SpMap := upd a seven (swSub (a seven) eight)
+def rsMem (a v : SpMap) (ret : Nat) : SpMap := srStore v (swSub (a seven) eight) eight ret
+
+structure RsField (fp sp addr last : Nat) : Prop where
+  loop : TmField fp addr;
+  push : BlApart addr (swSub sp eight);
+  callee : RiSafe (swSub (swSub sp eight) eight) addr last
+
+# The width is read before the deep spill, so its callee protection
+# stops at the two argument homes. No other object field is needed yet.
+structure RsEntry (fp sp d p : Nat) (m : SpMap) : Prop where
+  room : Le ib70 sp;
+  rsp : Lt sp swBase;
+  rbp : Lt fp swBase;
+  doc : Lt d swBase;
+  draw : Lt p swBase;
+  width : RsField fp sp (swAdd p ib20) ib10
+
+# Only the positive branch follows Draw_node. Locate the link on the
+# original map, before the loop or the return-address write.
+structure RsMore (fp sp d p : Nat) (m : SpMap) : Prop where
+  node : RsField fp sp (swAdd p eight) ib58;
+  kind : RsField fp sp (swAdd p zero) ib58;
+  link : RsField fp sp (swAdd (rjNode m p) ib40) ib58;
+  hover : RsField fp sp (swAdd d ib88) ib58
+
+# Move the callee protection to the actual RSP and field base. For the
+# nested read the latter equality will itself come from reading the node.
+theorem rsPrior (fp sp : Nat) (a : SpMap) (stack : Eq Nat (a seven) sp)
+    (x y off last : Nat) (base : Eq Nat x y) (field : RsField fp sp (swAdd y off) last) :
+    RiSafe (riBase (rsRegs a)) (swAdd x off) last :=
+  symm Nat x y base (fun (z : Nat) => RiSafe (riBase (rsRegs a)) (swAdd z off) last)
+    (symm Nat (a seven) sp stack (fun (s : Nat) => RiSafe (swSub (swSub s eight) eight) (swAdd y off) last)
+      (RsField_callee fp sp (swAdd y off) last field))
+
+# Use byte separation for the CALL, then recover the same word through
+# the loop frame. Neither step needs any bound on the return value.
+theorem rsRead (fp sp : Nat) (m a v : SpMap) (ret : Nat) (stack : Eq Nat (a seven) sp) (live : TmLive fp m v)
+    (x y off last : Nat) (base : Eq Nat x y) (field : RsField fp sp (swAdd y off) last) :
+    Eq Nat (srLoad (rsMem a v ret) (swAdd x off) eight) (srLoad m (swAdd y off) eight) :=
+  let addr := swAdd y off;
+  let miss := symm Nat (a seven) sp stack (fun (s : Nat) => BlApart addr (swSub s eight))
+    (RsField_push fp sp addr last field);
+  let prior := tmRead fp m v live addr (RsField_loop fp sp addr last field);
+  symm Nat x y base (fun (z : Nat) => Eq Nat (srLoad (rsMem a v ret) (swAdd z off) eight) (srLoad m addr eight))
+    (blMiss v addr (swSub (a seven) eight) ret (srLoad m addr eight) miss prior)
+
+theorem rsEntry (fp sp d p : Nat) (m a v : SpMap) (ret : Nat)
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (stack : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) : RiEntry (rsRegs a) (rsMem a v ret) :=
+  let fit := fun (x y : Nat) (e : Eq Nat x y) => symm Nat x y e (fun (z : Nat) => Lt z swBase);
+  let top := fit (a seven) sp stack (RsEntry_rsp fp sp d p m safe);
+  let room := symm Nat (a seven) sp stack (Le ib70) (RsEntry_room fp sp d p m safe);
+  let bytes := @and_left (BlBytes v) (TmFrame fp m v) live;
+  RiEntry_mk (rsRegs a) (rsMem a v ret) (sgLower (a seven) eight ib68 room top) (sgBound (a seven) eight top)
+    (fit (a eight) fp bp (RsEntry_rbp fp sp d p m safe))
+    (fit (a four) d doc (RsEntry_doc fp sp d p m safe))
+    (fit (a three) p draw (RsEntry_draw fp sp d p m safe))
+    (blByteStore v bytes (swSub (a seven) eight) eight ret)
+    (rsPrior fp sp a stack (a three) p ib20 ib10 draw (RsEntry_width fp sp d p m safe))
+
+theorem rsWidthRead (fp sp d p : Nat) (m a v : SpMap) (ret : Nat)
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (stack : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) :
+    Eq Nat (riWidth (rsRegs a) (rsMem a v ret)) (rjWidth m p) :=
+  rsRead fp sp m a v ret stack live (a three) p ib20 ib10 draw (RsEntry_width fp sp d p m safe)
+
+theorem rsNode (fp sp d p : Nat) (m a v : SpMap) (ret : Nat)
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (stack : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) (more : RsMore fp sp d p m) :
+    Eq Nat (riNode (rsRegs a) (rsMem a v ret)) (rjNode m p) :=
+  rsRead fp sp m a v ret stack live (a three) p eight ib58 draw (RsMore_node fp sp d p m more)
+
+theorem rsKind (fp sp d p : Nat) (m a v : SpMap) (ret : Nat)
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (stack : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) (more : RsMore fp sp d p m) :
+    Eq Nat (riKind (rsRegs a) (rsMem a v ret)) (rjKind m p) :=
+  rsRead fp sp m a v ret stack live (a three) p zero ib58 draw (RsMore_kind fp sp d p m more)
+
+theorem rsHover (fp sp d p : Nat) (m a v : SpMap) (ret : Nat)
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (stack : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) (more : RsMore fp sp d p m) :
+    Eq Nat (riHover (rsRegs a) (rsMem a v ret)) (rjHover m d) :=
+  rsRead fp sp m a v ret stack live (a four) d ib88 ib58 doc (RsMore_hover fp sp d p m more)
+
+# Both the link read and its callee safety follow the pointer recovered
+# from the actual pushed map. No extra pointer equality is assumed.
+theorem rsLink (fp sp d p : Nat) (m a v : SpMap) (ret : Nat)
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (stack : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) (more : RsMore fp sp d p m) :
+    Eq Nat (riNodeLink (rsRegs a) (rsMem a v ret)) (rjLink m p) :=
+  let node := rsNode fp sp d p m a v ret doc draw bp stack live safe more;
+  rsRead fp sp m a v ret stack live (riNode (rsRegs a) (rsMem a v ret)) (rjNode m p) ib40 ib58 node
+    (RsMore_link fp sp d p m more)
+
+theorem rsFields (fp sp d p : Nat) (m a v : SpMap) (ret : Nat)
+    (doc : Eq Nat (a four) d) (draw : Eq Nat (a three) p) (bp : Eq Nat (a eight) fp) (stack : Eq Nat (a seven) sp)
+    (live : TmLive fp m v) (safe : RsEntry fp sp d p m) (more : RsMore fp sp d p m) :
+    RiFields (rsRegs a) (rsMem a v ret) :=
+  let r := rsRegs a;
+  let u := rsMem a v ret;
+  let node := rsNode fp sp d p m a v ret doc draw bp stack live safe more;
+  let prior := rsPrior fp sp a stack;
+  RiFields_mk r u
+    (prior (a three) p eight ib58 draw (RsMore_node fp sp d p m more))
+    (prior (a three) p zero ib58 draw (RsMore_kind fp sp d p m more))
+    (prior (riNode r u) (rjNode m p) ib40 ib58 node (RsMore_link fp sp d p m more))
+    (prior (a four) d ib88 ib58 doc (RsMore_hover fp sp d p m more))
