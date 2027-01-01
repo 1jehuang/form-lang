@@ -25,10 +25,13 @@ NAME_PIN = '6b2371fbeaf1ff0b22770c4487ea266eaeaa10f15060511444dacb9435d5b25b'
 FILL_GAP_PIN = '7d743935f22c8e2d7c05c8a73d78f9058b621353072e45a93cab9473aefe91b4'
 NAME_GAP_PIN = 'a31715db51106382707c8ae61fd11969b82ea2918a6fa69129ff4003565b3a7c'
 LIFT_SITES_PIN = '8ff060ffd28a8d5d90978d75c44dee6b07eacb149aea0e7fccb344e06ea681b7'
-LIFT_PIN = '869e03eb71468b20e0d6c2e3505b1d0e7a22af3b30a93e358ebcb40507912037'
+LIFT_PIN = '5918e80fed1b6cc5cf0a8b7219be4397fed6d976ff2416214ae48febb347a7ea'
 WHITE_SITES_PIN = '553ad266bb54ccea94c648e47a20e73688e7efb70d99267dd6c1101799580363'
-WHITE_START_PIN = '0e31ec7230d6fc39f5c74f3429e89d0bf385c8ffbccb9a312a506dee651403e2'
+WHITE_START_PIN = '7fc81d5136d41d2f774af3bc26be279528339cdfecb01c6703799deccb955ed7'
 SEARCH_PIN = '5cfc9aa95b60d8c829984024cfa541dcba2c0390aee2995ddb354f0f29d70c4e'
+CLEAR_SOURCE_PIN = '8549ccc2f15ff5ae0b97ad7b91dd34efb86b6214026fe4725ef6f72f53ea1440'
+CLEAR_RUN_PIN = '06c75f2f424bd0043da02dc6eb6e01b1d54f381fa2ca283c038dfb787592a500'
+CLEAR_END_PIN = 'bb37603b2a0ace9d9e98b24667e594991fd7e6b07ecd3324fa39b4ac39f2561d'
 WHOLE = {'Machine', 'Native', 'Equality', 'TsoLogic'}
 DECL = re.compile(rb'^(?:def|theorem) (\w+)\b', re.M)
 
@@ -103,7 +106,8 @@ def stage(work, entry, dest):
                 'NameLoaded': NAME_PIN, 'LiftWidth': FILL_GAP_PIN, 'TagWidth': NAME_GAP_PIN,
                 'LiftResident': LIFT_SITES_PIN, 'LiftAgreement': LIFT_PIN,
                 'LiftLinked': WHITE_SITES_PIN, 'LiftBegin': WHITE_START_PIN, 'LiftFrom': LIFT_PIN,
-                'TagLoaded': SEARCH_PIN}.get(entry)
+                'TagLoaded': SEARCH_PIN, 'ClearHead': CLEAR_SOURCE_PIN, 'ClearWhite': WHITE_START_PIN,
+                'ClearFrom': CLEAR_RUN_PIN, 'ClearReturn': CLEAR_END_PIN}.get(entry)
     machine.require(reviewed is not None, 'unknown joined proof root')
     machine.require(_digest({name: files[name] for name in library}) == reviewed,
                     'joined machine projection differs from review')

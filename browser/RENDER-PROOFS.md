@@ -762,13 +762,65 @@ compose without supplying a register file at either CALL or RET:
 The inputs are the resident bounded code, [VrEntry](CanvasCaller.form),
 zero node count and [UeSafe](LiftSafe.form) on the original registers
 and document. They retain the address, stack and allocation exclusions.
-This history ends on return to Paint site 33. The Fill result still
-compares against the **site-32** pre-push map. The separately proved
-prefix frame describes how that map differs from Paint entry RAM.
+This history ends on return to Paint site 33. This intermediate result
+compares against the **site-32** pre-push map. The viewport jobs below
+use the prefix frame to recover the stronger entry-RAM guarantee.
 Neither the later display loop nor a nonempty Canvas is part of this
 composition. Negative tests challenge the Canvas byte address and
 ordinal, both the stored and reloaded return word, the RET fetch,
 a document field aliased to the color spill and the combined clock.
+
+### Viewport clear against Paint entry RAM
+
+The four viewport jobs strengthen the preceding result. For zero nodes,
+the physical history from Paint entry now yields **every cleared pixel,
+the preserved caller words and the actual count-reload state**. For a
+nonempty Canvas the reflected proof below already covers the full search.
+The loaded clear applies after any proved prefix with the required live
+arguments. A standalone search and a separate Fill run do not constitute
+such a prefix.
+
+* [paintClearSource](ClearHead.form) constructs the search from the two
+  resident keys, bounds and record exclusions. It executes the reflected
+  calls to Canvas and Fill and reaches a loop cut that checks all six
+  arguments: document, draw cursor, remaining count, scroll, word bottom
+  and the explicit grid on the original map. [uyWhite](ClearHead.form)
+  needs no key premises on the empty list. [uySource](ClearInvoke.form)
+  also accepts the same walk with any continuation proved on that grid.
+* [paintClearWhite](ClearWhite.form) derives both the 49-step cut and the
+  [live arguments](ClearPort.form) from the original inputs above. The
+  machine uses x = 0, y = scroll and the original width and height. The
+  [clipping proof](ClearSize.form) uses the nonwrapping viewport bottom
+  to recover those dimensions and the first row at offset zero.
+* [paintClearFrom](ClearFrom.form) runs the CALL, the entire Fill path and
+  the checked RET from that cut. [yhTime](ClearResult.form) selects the
+  zero-width duration first, the short duration for zero height with
+  positive width, and the full painted duration otherwise. Both empty
+  cases preserve the source map. No branch choice or post-map is an input.
+* [paintClearReturn](ClearReturn.form) combines that result with the live
+  facts and separation of the eight Paint homes from the allocation.
+  The machine is at site 33 with the same world and caller chain, RAX zero,
+  RBP at the Paint frame and RSP restored. [uzCopies](ClearHomes.form)
+  preserves each eight-byte word across the CALL slot, Fill and Pixel
+  frames and row writes. [yhGridAt](ClearOriginal.form) compares to the
+  packed grid **on Paint entry RAM**, not the private map at site 32.
+
+For each x < width and y < height, the bytes at
+`pixels + 4 × (x + width × y)` are B, G, R and zero on return. This pixel
+statement has **no stack exception**. General byte agreement with the grid
+uses [YhGuard](ClearView.form), which excludes the caller and callee stack
+writes using only entry RSP. Away from the row spans those bytes equal
+original RAM. The allocation base must be nonzero and its exclusive end
+and scroll + height must fit. No arbitrary aliasing or execution of a
+positive visible draw follows from this result.
+
+The placement replays still require the complete code quotations. Only
+the consumers of placement use the concrete packing proofs. Replayed
+execution terms use the same site equalities. Controls reapprove changed
+source and flow, lose the Canvas map, substitute the pre-clear map, swap
+the pitch, misplace homes, alter the duration and RET site, and claim
+pixels from the wrong RAM. A checker resource failure is never evidence
+for any of these controls.
 
 ### First visible brPaintRun in the loaded display loop
 

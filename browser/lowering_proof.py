@@ -8,7 +8,8 @@ are not loader or CPU theorems. The full fill job starts at the prologue,
 executes both clipping axes as needed and reaches the actual outer RET.
 The linked fill job starts one step earlier at the CALL in brPaint.
 Paint executes the real canvas CALL up to the first comparison or the
-white return and full Fill execution. Its post-fill dispatch either
+white return and full Fill execution, including viewport readback and
+original caller homes on return. Its post-fill dispatch either
 returns after skipping the list or reaches the first visible draw. The
 linked draw proof continues through its CALL to RET or the brLink site.
 Independent loaded jobs execute exact brEq and brCompare, and the
@@ -48,6 +49,10 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'CanvasColor', 'TagBranches', 'LiftMiddle', 'LiftWindow', 'LiftPrefix', 'LiftDistance', 'LiftCaller',
           'LiftContext', 'LiftLinked', 'LiftPort', 'LiftWhite', 'LiftReady', 'LiftFields', 'LiftWords',
           'LiftSafe', 'LiftStart', 'LiftBegin', 'LiftFrom',
+          'FillProduct', 'LiftFrame', 'ClearGeo', 'ClearGrid', 'ClearSource', 'ClearReflect', 'ClearInvoke',
+          'ClearHead', 'ClearShape', 'ClearSize', 'ClearCases', 'ClearFinal', 'ClearPainted', 'ClearDegenerate',
+          'ClearResult', 'ClearFrom', 'ClearCaller', 'ClearPort', 'ClearBegin', 'ClearWhite', 'ClearStack',
+          'ClearKeep', 'ClearHomes', 'ClearView', 'ClearOriginal', 'ClearReturn',
           'NameBits', 'TagShift', 'TagLanding', 'TagPlacement', 'TagSpan', 'TagWindow',
           'TagResident', 'TagFrame', 'TagPort', 'TagExit', 'TagHead', 'TagArgs',
           'TagPush', 'TagKeep', 'TagCall', 'TagRestore', 'TagBody', 'TagDecide',
@@ -79,7 +84,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = 'bcc39616936b5728d56abb2d9b705453f54b84670bad28b5b19f3e1b2a7b02c8'
+PIN = '41c4107c0e4916b1c636f4a915184fe9afe5dfc621ce2da962177b518d3d564f'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -653,6 +658,29 @@ def _lift(work, source, profile):
     _projected(work, 'WhiteFinish', 'LiftFrom', rows, WHITE_END)
 
 
+CLEAR_SOURCE = ('tqPrefix', 'tqResume', 'veEntry', 'wgsEmpty', 'wrSource', 'wrRGB', 'wxSafe', 'wqBound',
+                'cyZero', 'cyShort', 'cyPainted', 'fuFour', 'uxWidth', 'uxLine', 'uxBottom', 'uxOrigin',
+                'uxGridZero', 'uxSource', 'uyCanvas', 'uyPaint', 'uyContinue', 'uyWalk', 'uySource', 'uyWhite',
+                'paintClearSource')
+CLEAR_START = ('paintWhiteStart', 'yhShape', 'yhWhiteFrame', 'yhBegin', 'yhShapeAt', 'paintClearWhite')
+CLEAR_RUN = ('paintFillFrom', 'uxWidth', 'uxLine', 'uxBottom', 'uxOrigin', 'uxGridZero', 'yjSize', 'yjDims',
+             'yjZero', 'yjShort', 'yjBoth', 'yiEmpty', 'yiZero', 'yiShort', 'yiOrigin', 'yiPainted', 'yhAt',
+             'paintClearFrom')
+CLEAR_END = ('tuMove', 'uzAway', 'uzApart', 'uzKeep', 'uzCopies', 'fvPoint', 'yhGuard', 'yhGridAt', 'yhKept',
+             'yhResume', 'paintClearReturn')
+
+
+def _clear(work, source, profile):
+    # The source job needs the real 31-procedure Paint graph. The other
+    # three roots apply the same loaded prefix, execution and returned
+    # byte contracts as _lift, with no new clipping or branch premises.
+    _projected(work, 'ViewportSource', 'ClearHead', _paint_rows(source, profile), CLEAR_SOURCE)
+    rows = _raster_rows(source, profile)
+    _projected(work, 'ViewportStart', 'ClearWhite', rows, CLEAR_START)
+    _projected(work, 'ViewportRun', 'ClearFrom', rows, CLEAR_RUN)
+    _projected(work, 'ViewportReturn', 'ClearReturn', rows, CLEAR_END)
+
+
 def _overlay_image(work, procs):
     starts = [i for i, p in enumerate(procs) if p.name == 'rfOverlay']
     require(len(starts) == 1, 'missing or repeated rfOverlay')
@@ -713,3 +741,4 @@ def check(work, source, pin, procs):
     _intervals(work, procs)
     _search(work, source, profile)
     _lift(work, source, profile)
+    _clear(work, source, profile)

@@ -1,0 +1,63 @@
+import ClearPort
+import ClearOriginal
+import ClearHomes
+
+# A live caller home, unlike a painted byte, needs allocation separation.
+def YhSeparate (r m : SpMap) : Prop := forall (i : Nat), Le i seven ->
+  FvClear (yhPixels r m) (tuWidth r m) (tuHeight r m) (swSub (tzBase r) (mul i eight))
+
+def YhScreen (r m : SpMap) (c : Nat) (end : SpConfig) : Prop :=
+  FvPixels (yhPixels r m) (tuWidth r m) zero zero (tuWidth r m) (tuHeight r m) c (gdRam end)
+
+# Discharge RET's physical RSP increment and extract the actual maps.
+# Only the stack slot addresses are computed from the pre-CALL RSP.
+theorem yhResume (base : Nat) (chain : NList) (r m a world : SpMap) (last c : Nat) (end : SpConfig)
+    (bp : Eq Nat (a eight) (tzBase r)) (sp : Eq Nat (a seven) (tuSp r))
+    (room : Le ibd0 (a seven)) (fit : Lt (a seven) swBase)
+    (ret : CjReturn (cons (add base ib21) chain) (ucRegs a) world end)
+    (homes : TuHomes r m (gdRam end)) (bytes : BlBytes (gdRam end))
+    (grid : YhGrid r m (gdRam end) last c) (kept : YhKept r m (gdRam end) last) :
+    YhDisplay base chain r m world last c end :=
+  let next := add base ib21;
+  let fp := tzBase r;
+  let slot := ucRegs a seven;
+  let pop := sgPop (a seven) (le_trans eight ibd0 (a seven) decide room) fit;
+  let stack := trans Nat (swAdd slot eight) (a seven) (tuSp r) pop sp;
+  fun (Q : Prop) (give : forall (v out : SpMap), Eq SpConfig end (blAtSite chain next v out world) ->
+      Eq Nat (v zero) zero -> Eq Nat (v eight) fp -> Eq Nat (v seven) (tuSp r) ->
+      TuHomes r m out -> BlBytes out -> YhGrid r m out last c -> YhKept r m out last -> Q) =>
+    ret Q (fun (v out : SpMap) (state : Eq SpConfig end (blAtSite chain next v out world))
+        (result : Eq Nat (v zero) zero) (rbp : Eq Nat (v eight) (a eight)) (rsp : Eq Nat (v seven) (swAdd slot eight)) =>
+      give v out state result (trans Nat (v eight) (a eight) fp rbp bp)
+        (trans Nat (v seven) (swAdd slot eight) (tuSp r) rsp stack)
+        (state (fun (z : SpConfig) => TuHomes r m (gdRam z)) homes) (state (fun (z : SpConfig) => BlBytes (gdRam z)) bytes)
+        (state (fun (z : SpConfig) => YhGrid r m (gdRam z) last c) grid)
+        (state (fun (z : SpConfig) => YhKept r m (gdRam z) last) kept))
+
+# The pre-CALL map is internal. Pixels, preserved byte observations,
+# and the eight continuing words are stated against the entry document.
+theorem paintClearReturn (base : Nat) (chain : NList) (r m a u world : SpMap) (last c : Nat) (end : SpConfig)
+    (live : YhLive r m a u last c) (separate : YhSeparate r m)
+    (done : YhFinal (cons (add base ib21) chain) a u world (tuWidth r m) (tuHeight r m) (yhPixels r m) c end) :
+    And (YhScreen r m c end) (YhDisplay base chain r m world last c end) :=
+  let fp := tzBase r;
+  let w := tuWidth r m;
+  let h := tuHeight r m;
+  let p := yhPixels r m;
+  let s := tuScroll r m;
+  let out := gdRam end;
+  let pitch := mul four w;
+  let stack := cons (add base ib21) chain;
+  let goal := And (YhScreen r m c end) (YhDisplay base chain r m world last c end);
+  live goal (fun (layout : TuLayout fp) (homes : TuHomes r m u) (bp : Eq Nat (a eight) fp)
+      (sp : Eq Nat (a seven) (tuSp r)) (room : Le ibd0 (a seven)) (fit : Lt (a seven) swBase)
+      (old : YhFrame r m u last) (shape : YhShape a u w s h p c) (nonzero : Lt zero p)
+      (span : Lt (add p (fvSize w h)) swBase) (view : Lt (add s h) swBase) =>
+    done goal (fun (ret : CjReturn stack (ucRegs a) world end) (bytes : BlBytes out) (screen : YhScreen r m c end)
+        (draw : UdEffect a out (fyGrid c w pitch h p u)) (frame : UdFrame a u out p pitch w h) =>
+      let copies := uzCopies r a u out layout sp room fit p w h separate frame;
+      let after := tuMove r m u out layout homes copies;
+      let grid := yhGridAt r m a u out last c sp old draw;
+      let kept := yhKept r m a u out last sp old frame;
+      @and_intro (YhScreen r m c end) (YhDisplay base chain r m world last c end) screen
+        (yhResume base chain r m a world last c end bp sp room fit ret after bytes grid kept)))

@@ -1,0 +1,44 @@
+import ClearCases
+import ClearDegenerate
+import ClearPainted
+import LiftOriginal
+
+# Use the actual clipping clocks. The CALL instruction itself is counted
+# by the caller, and all cases below include the outer RET.
+def yhTime (r m : SpMap) (w h : Nat) : Nat :=
+  pick Nat (beq w zero) (cjZeroN r m) (pick Nat (beq h zero) (cjShortN r m) (cjPaintN r m w h))
+
+theorem yhAt (base : Nat) (ip : SpMap) (chain : NList) (a u world : SpMap) (w s h p c : Nat)
+    (shape : YhShape a u w s h p c) (after : Nat -> SpConfig) (run : UdAt base ip chain a u world after) :
+    YhFinal (cons (add base ib21) chain) a u world w h p c
+      (after (yhTime (ucRegs a) (ucMem a u (ip (add base ib21))) w h)) :=
+  let link := add base ib21;
+  let stack := cons link chain;
+  let r := ucRegs a;
+  let m := ucMem a u (ip link);
+  let size := yjSize a u w s h p c shape;
+  let time := yhTime r m;
+  let end := fun (x y : Nat) => after (time x y);
+  let post := fun (x y : Nat) => YhFinal stack a u world x y p c (end x y);
+  let cut := CjSource a u;
+  let done := UdDone stack a u world;
+  let draw := fun (x y : Nat) => UdWritten stack a u world x y (end x y);
+  let cols := cxW a u;
+  let top := cxY a u;
+  let bottom := cxBottom a u;
+  run (post w h)
+    (fun (none : Eq Nat cols zero) (src : cut u) (back : done (after (cjZeroN r m))) =>
+      symm Nat w zero (yjZero a u w s h p c size none) (fun (x : Nat) => post x h)
+        (yiZero stack a u world h p c (after (cjZeroN r m)) back))
+    (fun (live : Lt zero cols) (gone : Le bottom top) (src : cut u) (back : done (after (cjShortN r m))) =>
+      let pos := and_left (yjDims a u w s h p c size) (Lt zero) live;
+      let tick := pick_f Nat (beq w zero) (cjZeroN r m) (cjShortN r m) (sgMiss w zero pos);
+      let result := yiShort stack a u world w p c (after (cjShortN r m)) back;
+      let final := symm Nat (time w zero) (cjShortN r m) tick
+        (fun (t : Nat) => YhFinal stack a u world w zero p c (after t)) result;
+      symm Nat h zero (yjShort a u w s h p c size gone) (post w) final)
+    (fun (n k : Nat) (count : Eq Nat cols (succ n)) (limit : Eq Nat bottom (add top (succ k)))
+        (src : cut (cjGrid a u (succ n) (succ k))) (paint : draw (succ n) (succ k)) =>
+      let dims := yjBoth a u w s h p c size n k count limit;
+      let measured := and_left dims (fun (x : Nat) => draw x (succ k)) paint;
+      yiPainted stack a u world w s h p c (end w h) size (and_right dims (draw w) measured))

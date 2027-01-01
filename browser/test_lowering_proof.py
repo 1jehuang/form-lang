@@ -48,7 +48,8 @@ class LoweringProofTest(unittest.TestCase):
     def check_changed_term(self, module, goal, old, new, *, entry=None, occurrences=1):
         # Reapprove the altered proof fixture, so rejection must be a real
         # type error, not just a mismatching closure or missing receipt.
-        source = self.work / goal
+        # Different false claims can be rejected at the same theorem.
+        source = self.work / (self._testMethodName + '-' + goal)
         shutil.copytree(self.source, source)
         path = source / (module + '.form')
         text = path.read_text()
@@ -74,6 +75,16 @@ class LoweringProofTest(unittest.TestCase):
                        'LiftLinked': 'WhitePlacement', 'LiftBegin': 'WhiteStart', 'LiftFrom': 'WhiteFinish'}[entry]
                 rows = lowering_proof._raster_rows(source, profile)
                 lowering_proof._projected(self.proofs, job, entry, rows, ())
+            elif entry in ('ClearWhite', 'ClearFrom', 'ClearReturn'):
+                profile = self.stage_pair(source, pin)
+                lowering_proof._paint_image(self.proofs, self.procs)
+                rows = lowering_proof._raster_rows(source, profile)
+                lowering_proof._projected(self.proofs, 'Viewport', entry, rows, ())
+            elif entry == 'ClearHead':
+                profile = lowering_proof._stage(self.proofs, source, pin)
+                self.stage_search(source, self.procs)
+                rows = lowering_proof._paint_rows(source, profile)
+                lowering_proof._projected(self.proofs, 'ViewportSource', entry, rows, ())
             elif entry == 'TagLoaded':
                 profile = lowering_proof._stage(self.proofs, source, pin)
                 self.stage_search(source, self.procs)
@@ -579,6 +590,72 @@ class LoweringProofTest(unittest.TestCase):
 
     def test_paint_observes_returned_ram(self):
         self.check_changed_term('PaintStop', 'tmReturned', 'let out := gdRam z;\n  forall', 'let out := m;\n  forall')
+
+    def test_clear_projections(self):
+        self.stage_pair(self.source, self.pin)
+        self.stage_search(self.source, self.procs)
+        for entry, pin in (('ClearHead', 'CLEAR_SOURCE_PIN'), ('ClearWhite', 'WHITE_START_PIN'),
+                           ('ClearFrom', 'CLEAR_RUN_PIN'), ('ClearReturn', 'CLEAR_END_PIN')):
+            with self.subTest(entry=entry):
+                self.check_projection(entry, pin)
+
+    def test_clear_matching_wrong_source(self):
+        cases = (
+            (b'color = call brCanvas d', b'color = call brCanvas r', b'c1 x1 (fun(v6:V)', b'c1 v0 (fun(v6:V)'),
+            (b'height color', b'height width', b'v4 v2 v3 v6', b'v4 v2 v3 v2'),
+            (b'bottom = top + height', b'bottom = top + width', b'plus v4 v3', b'plus v4 v2'))
+        for i, changes in enumerate(cases):
+            with self.subTest(case=i):
+                source, approved = self.paint_variant('clear' + str(i), b'brPaint', b'flow brPaint ', *changes)
+                rows = lowering_proof._paint_rows(source, approved)
+                lowering_proof._replay(self.proofs, 'Control', 'PaintHandlers', rows, ('PaintPost',))
+                self.stage_search(source, self.procs)
+                with self.assertRaisesRegex(ValueError, 'declaration tqPrefix failed type checking'):
+                    lowering_proof._projected(self.proofs, 'ViewportSource', 'ClearHead', rows, ())
+
+    def test_clear_source_pitch(self):
+        self.check_changed_term('ClearInvoke', 'uySource', '(mul four (puWidth d m)) (puHeight d m) (puPixels d m) m)) :',
+                                '(mul four (puHeight d m)) (puHeight d m) (puPixels d m) m)) :', entry='ClearHead')
+
+    def test_clear_stale_source(self):
+        self.check_changed_term('ClearReflect', 'uyContinue', '(tqBottom d m) out) :',
+                                '(tqBottom d m) m) :', entry='ClearHead')
+
+    def test_clear_changed_canvas_map(self):
+        self.check_changed_term('ClearReflect', 'uyCanvas', '(resume : k c m)',
+                                '(resume : k c (upd m d c))', entry='ClearHead')
+
+    def test_clear_geometry(self):
+        self.check_changed_term('ClearBegin', 'yhShape', '(TuArgs_y r m v a args)',
+                                '(TuArgs_x r m v a args)', entry='ClearWhite')
+
+    def test_clear_prefix_frame(self):
+        self.check_changed_term('ClearBegin', 'yhWhiteFrame', 'YhOutside r ib18 q)',
+                                'YhOutside r ib10 q)', entry='ClearWhite')
+
+    def test_clear_degenerate(self):
+        self.check_changed_term('ClearDegenerate', 'yiShort', 'YhFinal stack a u world w zero p c end :=',
+                                'YhFinal stack a u world w one p c end :=', entry='ClearFrom')
+
+    def test_clear_duration(self):
+        self.check_changed_term('ClearFrom', 'paintClearFrom', 'blQuiet env) ticks start',
+                                'blQuiet env) (succ ticks) start', entry='ClearFrom')
+
+    def test_clear_pixels(self):
+        self.check_changed_term('ClearReturn', 'paintClearReturn', '(tuHeight r m) c (gdRam end)',
+                                '(tuHeight r m) c m', entry='ClearReturn')
+
+    def test_clear_original_ram(self):
+        self.check_changed_term('ClearOriginal', 'yhGridAt', 'fvPoint c w pitch q h p u m (old q before)',
+                                'fvPoint c w pitch q h p u u (refl Nat (u q))', entry='ClearReturn')
+
+    def test_clear_homes(self):
+        self.check_changed_term('ClearReturn', 'paintClearReturn', '(swSub (tzBase r) (mul i eight))',
+                                '(swSub (tzBase r) (mul i four))', entry='ClearReturn')
+
+    def test_clear_return_site(self):
+        self.check_changed_term('ClearReturn', 'yhResume', 'let next := add base ib21;',
+                                'let next := add base ib20;', entry='ClearReturn')
 
     def test_lift_projections(self):
         self.stage_pair(self.source, self.pin)
