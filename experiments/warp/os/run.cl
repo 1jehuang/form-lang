@@ -1,20 +1,3 @@
-// This fixed profile has one eagerly loaded, immutable executable. At user
-// entry and after every translation flush, require the *actual* CR3 mappings
-// to match its checked RX segment. This includes instructions split by a page.
-static NOINLINE void check_text(VMARGS, global const uchar *app) {
-    for (uint offset = 0; offset < U_BYTES; offset += 4096) {
-        uint p = walk(s, ram, U_START + offset, 0, 1);
-        if (s->error || s->pending || (s->page_flags & 2)) DIE(BAD_IMAGE);
-        uint n = min(4096u, U_BYTES - offset);
-        for (uint i = 0; i < n; i += 8) {
-            uint size = min(8u, n - i);
-            if (read_phys(ram, p + i, size) != read_phys(app, 4096 + offset + i, size))
-                DIE(BAD_IMAGE);
-        }
-    }
-    s->text_checked = 1;
-}
-
 // A bounded instruction interpreter over the linked Form work model. The
 // entire immutable supervisor and the one admitted FIP are present, not
 // only branches observed on a reference boot. Only the OS can invoke the

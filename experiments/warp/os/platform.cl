@@ -1,65 +1,52 @@
-// Entry.form's virtual platform: no host callbacks, clock polling, arbitrary
-// ports or device addresses. Entropy is a finite independent boot input.
-static inline void output_byte(VM *s, global uchar *out, uint cap, global uchar *logbuf,
-                               uint byte) {
-    byte &= 255;
-    if (s->exit_seen) DIE(BAD_REPLY);
-    switch (s->stage) {
-    case 0:
-        if (byte < 1 || byte > 4) DIE(BAD_PORT);
-        s->tag = byte;
-        s->stage = 1;
-        return;
-    case 1:
-        s->left = byte;
-        s->stage = 2;
-        return;
-    case 2:
-        s->left |= byte << 8;
-        if (!s->left || s->left > 16384 || (s->tag == 4 && s->left != 1)) DIE(BAD_SIZE);
-        s->stage = 3;
-        return;
-    case 3:
-        if (s->tag == 1) {
-            if (s->written >= cap) DIE(BAD_SIZE);
-            out[s->written++] = (uchar)byte;
-        } else if (s->tag == 4) {
-            s->status = byte;
-            s->exit_seen = 1;
-        } else {
-            if (s->trace >= TRACE_CAP) DIE(BAD_SIZE);
-            logbuf[s->trace++] = (uchar)byte;
-        }
-        if (!--s->left) s->stage = 0;
-        return;
-    default: DIE(BAD_PORT);
+typedef struct {
+    uint op, ip;
+    ulong arg;
+} Site;
+typedef char valid_site_size[sizeof(Site) == 16 ? 1 : -1];
+#define CODE global const Site *code, global const uint *map
+
+static inline void push_word(VMARGS, ulong x) {
+    store_mem(s, ram, s->r[SP] - 8, 8, x);
+    if (!s->pending && !s->error) s->r[SP] -= 8;
+}
+static inline void pop_word(VMARGS, uint dst) {
+    ulong x = load_mem(s, ram, s->r[SP], 8);
+    if (!s->pending && !s->error) {
+        s->r[SP] += 8;
+        s->r[dst] = x;
     }
 }
 
-// One translated page inside one stdout frame. No header, trace, status
-// or possible partial write takes this fast path. Handoff.form returns the
-// excess and remaining lengths from the same pair of checked instructions.
-static inline void output_chunk(VM *s, global const uchar *ram, uint q, uint count,
-                                global uchar *out, uint cap, global uchar *logbuf) {
-    uint2 gap = handoff(count, s->left);
-    if (!s->exit_seen && s->tag == 1 && s->stage == 3 && !gap.x && s->written <= cap &&
-        count <= cap - s->written) {
-        uint dst = s->written, i = 0;
-        // cap + 64 is the stride for concurrent guests. The source and
-        // destination are disjoint buffers. Never round either span up.
-        if (!((q | dst | cap) & 7)) {
-            for (; i + 8 <= count; i += 8)
-                write_phys(out, dst + i, 8, read_phys(ram, q + i, 8));
-        }
-        for (; i < count; ++i)
-            out[dst + i] = ram[q + i];
-        s->written += count;
-        s->left = gap.y;
-        if (!s->left) s->stage = 0;
-    } else {
-        for (uint i = 0; i < count && !s->error; ++i)
-            output_byte(s, out, cap, logbuf, ram[q + i]);
+static inline void jump_to(VM *s, CODE, ulong ip) {
+    ulong base = s->user ? U_START : K_START;
+    uint length = s->user ? U_BYTES : K_BYTES;
+    if (ip < base || ip - base >= length) DIE(BAD_IP);
+    uint pc = map[(s->user ? K_BYTES : 0) + (uint)(ip - base)];
+    if (pc >= SITE_COUNT || code[pc].ip != ip || (pc >= U_OFFSET) != s->user) DIE(BAD_IP);
+    s->pc = pc;
+}
+
+// Return through the actual supervisor exception stub. Only the fixed
+// integer guest may fault. Unsupported supervisor exceptions stop the VM.
+static NOINLINE void interrupt_vm(VMARGS, CODE, uint vector, uint err, uint ip) {
+    if (!s->user || !s->ksp || s->idt > MEM_BYTES - 528 || vector > 32) DIE(BAD_TRAP);
+    uint gate = (uint)s->idt + vector * 16;
+    uint target = (uint)read_phys(ram, gate, 2) | ((uint)read_phys(ram, gate + 6, 2) << 16);
+    if (read_phys(ram, gate + 2, 4) != 0x8e000008UL) DIE(BAD_TRAP);
+    s->user = 0;
+    s->pending = 0;
+    ulong sp = s->r[SP];
+    s->r[SP] = s->ksp;
+    push_word(s, ram, 27);
+    push_word(s, ram, sp);
+    push_word(s, ram, 0x202 | s->cf | (s->zf << 6));
+    push_word(s, ram, 35);
+    push_word(s, ram, ip);
+    if (vector == 14) {
+        ++s->faults;
+        push_word(s, ram, err);
     }
+    jump_to(s, code, map, target);
 }
 
 // One bounded fragment per virtual REP. Split at every guest page boundary.
