@@ -87,6 +87,36 @@ class Composition(unittest.TestCase):
             self.check(wrong, 'stripeCorrect failed type checking', mode)
         self.check(wrong, 'pixelCorrect failed type checking', root='Pixel')
 
+    def test_shared_obligation_frame(self):
+        # A large proof closure can have many more text bytes than name
+        # bytes. Its complete job, not a fixed split, must fit in 1 MiB.
+        pixel = (self.work / 'Pixel.form').read_text()
+        memory = (self.work / 'Memory.form').read_text()
+        row = self.module('Pixel', pixel)
+        var = 'v' * 215
+        pads = {}
+        for i in range(8):
+            name = f'Pad{i}'
+            pads[name] = ''.join(f'def extraProofAlias{i}_{j} : Prop -> Prop := fun ({var} : Prop) => {var}\n'
+                                 for j in range(259))
+            (self.work / f'{name}.form').write_text(pads[name])
+
+        def proposal(count, suffix=''):
+            imports = list(pads)[:count]
+            body = pixel.replace('import Memory\n', 'import Memory\n' +
+                                 ''.join(f'import {name}\n' for name in imports)) + suffix
+            (self.work / 'Pixel.form').write_text(body)
+            closure = f'Pixel\0{body}\0Memory\0{memory}\0' + ''.join(f'{name}\0{pads[name]}\0' for name in imports)
+            return self.profile.replace(row, f'module Pixel {digest(closure)}\n')
+
+        self.assertIn('checked ArchTotalProof_pixel by term', self.check(proposal(7), root='Pixel'))
+        self.check(proposal(7, 'theorem late : forall (P : Prop), P := fun (P : Prop) => P\n'),
+                   'late failed type checking', root='Pixel', mode='--assembly')
+        # Input sources fit. Copying all names into the frame a second time
+        # crosses the combined bound and must not replace the old assembly.
+        self.check(proposal(8), 'invalid or excessive architecture proof obligations',
+                   root='Pixel', mode='--assembly')
+
     def test_actual_forward_peer_required(self):
         # Caller still sees the approved plan. Peer must actually realize it.
         stale = self.change('Pixel', 'p = p + 4', 'p = p + 8')

@@ -516,7 +516,11 @@ import closure at most 1048576 source bytes. Each overflow has its own error
 (303 root, 304 module, 305 closure). Proof jobs, the module name trie, term
 tokens and the term name trie have their own caps (errors 306-309, see
 [closure capacity](FORM-KERNEL.md#closure-capacity)). The number of imports has no separate
-limit. `host.txt` itself may hold 49999 bytes, copied to RAM[300000,350000)
+limit. Architecture declarations and generated obligations share a 1 MiB
+serialized frame including names and delimiters. Text grows upward and
+names downward in scratch, so long proofs can use space formerly reserved
+for names. The total frame and per-declaration checking limits are unchanged.
+`host.txt` itself may hold 49999 bytes, copied to RAM[300000,350000)
 including the zero sentinel, below the contract digests at 350000. See `scripts/test-form-reader.py`.
 The [SIMD pass](../bootstrap/simd.form) finalizes rows and payload before
 checking. [Proof framing](../bootstrap/proofs.form) supplies the ISA words,
