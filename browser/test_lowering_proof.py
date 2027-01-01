@@ -72,6 +72,39 @@ class LoweringProofTest(unittest.TestCase):
         self.check_changed_term('PublishCaller', 'blResume',
                                 '(blAtSite tail next (upd r seven', '(blAtSite tail (succ next) (upd r seven')
 
+    def test_raster_loaded_slots(self):
+        # Keep the assembly operands and RX bytes in agreement. The
+        # resulting valid MOVs must fail placement in the semantic proof.
+        i = next(i for i, p in enumerate(self.procs) if p.name == 'rfRaster')
+        caller = self.procs[i]
+        for j, old, new in ((26, 0xf8, 0xe8), (27, 0xf0, 0xd8), (30, 0xe8, 0xd8)):
+            with self.subTest(site=j):
+                code, data = caller.code.copy(), bytearray(caller.data)
+                off = sum(s.size for s in code[:j + 1]) - 1
+                self.assertEqual((code[j].digits, data[off]), (bytes([old]), old))
+                code[j] = replace(code[j], digits=bytes([new]))
+                data[off] = new
+                wrong = self.procs.copy()
+                wrong[i] = replace(caller, code=code, data=bytes(data))
+                machine.verify(lowering_proof._pair(self.proofs, wrong))
+                with self.assertRaisesRegex(ValueError, f'declaration rsLoaded{j} failed type checking'):
+                    lowering_proof.check(self.proofs, self.source, self.pin, wrong)
+
+    def test_raster_saved_frame(self):
+        # Four bytes of separation cannot protect a saved word against
+        # the eight-byte write of Frame.output.
+        self.check_changed_term('RasterSaved', 'rsSafeLoad',
+                                'BlApart a (blXaf q m) ->', 'BlNarrow a (blXaf q m) ->')
+
+    def test_raster_outer_continuation(self):
+        self.check_changed_term('RasterEpilogue', 'reBack',
+                                '(blAtSite tail next (upd r seven', '(blAtSite tail (succ next) (upd r seven')
+
+    def test_raster_delivers_final_ram(self):
+        self.check_changed_term('RasterTail', 'rtDeliver',
+                                'post (gdRam end) (RtOutside r m)',
+                                'post m (RtOutside r m)')
+
     def test_call_target(self):
         # A displacement larger by one jumps past PUSH. Both a stale RX
         # byte and a coherent change to the assembly operand must fail.

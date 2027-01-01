@@ -1,0 +1,28 @@
+import RasterEpilogue
+import RasterPrepare
+
+# Each byte of a saved caller word misses the CALL push and rfPublish's
+# private frame. Both public destinations use the reloaded pre-CALL inputs.
+def RsSafe (r m : SpMap) (a : Nat) : Prop :=
+  let q := rsArgs r m;
+  forall (P : Prop), ((forall (i : Nat), Lt i eight -> ClOutside q (add a i)) ->
+    BlApart a (blXaf q m) -> BlNarrow a (blXab q m) -> P) -> P
+
+# Use ClPost only outside the private writes. Remove the four-byte count
+# and then the eight-byte pointer, without separating them from each other.
+theorem rsSafeLoad (r m u : SpMap) (a : Nat) (safe : RsSafe r m a)
+    (each : forall (p : Nat), ClOutside (rsArgs r m) p -> Eq Nat (u p) (blPublished (rsArgs r m) m p)) :
+    Eq Nat (srLoad u a eight) (srLoad m a eight) :=
+  let q := rsArgs r m;
+  let pub := blPublished q m;
+  let ptr := srStore m (blXaf q m) eight (blXpixels q m);
+  let saved := srLoad m a eight;
+  safe (Eq Nat (srLoad u a eight) saved)
+    (fun (outside : forall (i : Nat), Lt i eight -> ClOutside q (add a i))
+        (pointer : BlApart a (blXaf q m)) (count : BlNarrow a (blXab q m)) =>
+      trans Nat (srLoad u a eight) (srLoad pub a eight) saved
+        (bdLocal u pub a eight (fun (i : Nat) (h : Lt i eight) => each (add a i) (outside i h)))
+        (trans Nat (srLoad pub a eight) (srLoad ptr a eight) saved
+          (bdLocal pub ptr a eight (fun (i : Nat) (h : Lt i eight) =>
+            srStore_outside ptr (add a i) four (blXab q m) (blXcount q m) (count i h)))
+          (blMiss m a (blXaf q m) (blXpixels q m) saved pointer (eq_refl saved))))

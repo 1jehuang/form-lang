@@ -287,8 +287,38 @@ world, RSP, RBP and extension keys above the modeled registers and scratch
 flags are preserved. RAX is one. Every byte outside the temporary slots
 agrees with `published` on the **pre-CALL** memory. A disjoint pixel is
 unchanged across all 35 steps. The register model does not assign hardware
-identities to extension keys. This does not prove the preceding raster
-steps placed the correct arguments or execute the caller after the return.
+identities to extension keys.
+
+### From the argument homes through the caller's RET
+
+`rasterTail` checks one 41-step `spRun` from site 26 of the same loaded
+pair. There is no assumed return from a callee. The two loads, CALL, all
+34 instructions of `rfPublish`, spill, reload, LEAVE and RET contribute
+`2 + 1 + 34 + 4` steps. `RasterSites` checks the six additional sites.
+`RasterSaved` uses separation of the initial saved words from the private
+writes and both publication destinations to derive their preservation.
+The result spill must also miss each relevant saved word.
+
+The final RAX is one. RBP is the initial saved word at the caller's
+frame base and RSP points two words past that base. An empty logical
+stack terminates without a fault. With an outer continuation, the initial
+physical return address must name its head in the linked IP map. RET checks
+the surviving word and resumes at that ordinal with the remaining stack.
+Both cases preserve the world and extension keys.
+
+`rtEffect` observes `gdRam` of that final configuration, not a separate
+memory witness. Every byte outside the CALL push, callee frame and caller
+result spill agrees with `pxPublished` on the site-26 RAM. `rasterDelivered`
+applies the shared `PxConsumer` to this effect when the initial words at
+RBP-8 and RBP-16 contain the frame and document pointers. The source law
+supplies such a consumer for its particular paint state and canvas. The
+two checks **do not** show that the machine reached site 26 with that state
+or that it established those homes by executing the earlier renderer.
+
+The negative tests change each argument load and the result reload in both
+assembly and RX. These are valid encodings but fail the site proofs. Other
+controls shorten the pointer separation to four bytes, change the return
+ordinal, or try to deliver the entry RAM rather than the final RAM.
 
 Both entry proofs fetch from the initial text image, permit the accesses
 and exclude interrupts. Source slicing and quotation are trusted. Neither
