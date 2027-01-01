@@ -14,10 +14,24 @@ from fixtures import expected, inputs, reference, verify
 from link import digest, typed
 from rent import claim, guard, quote
 from report import audit
+from sequence import chain_inputs, chain_reference
 from window import LIMIT, METHODS, MODES, ROUNDS, WINDOWS, Window
 
 
 class Contracts(unittest.TestCase):
+    def test_chain(self):
+        with tempfile.TemporaryDirectory(dir=os.environ["JCODE_SCRATCH_DIR"]) as path:
+            result = chain_reference(reference(Path(path)), chain_inputs())
+        self.assertEqual(result["history"][5], {"0": 992, "6": 32})
+        self.assertEqual(result["history"][6], {"0": 1024})
+        self.assertEqual(result["history"][8], {"0": 992, "11": 32})
+        self.assertEqual(result["history"][9], {"0": 960, "11": 32, "7": 32})
+        self.assertEqual(result["history"][-1], {"0": 992, "11": 32})
+        self.assertEqual(
+            result["output"],
+            "53726653a8e3ab957160c7f2d31dcb20be88433aef62cd8b6b67a0180b936f7c",
+        )
+
     def test_matrix(self):
         data = Path(__file__).with_name("matrix.jsonl").read_bytes()
         self.assertEqual(

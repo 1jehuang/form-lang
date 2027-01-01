@@ -18,6 +18,7 @@ import modal
 
 from fixtures import ORACLE, inputs, reference, verify
 from link import HERE, build, digest, require
+from sequence import chain_inputs, chain_reference
 from window import WINDOWS
 
 GPU = "RTX-PRO-6000"
@@ -79,14 +80,17 @@ def claim(root):
     raise ValueError("four-attempt research cap reached")
 
 
-def worker(code, packets):
+def worker(code, packets, chain):
     import sys
     from hashlib import sha256
     from time import monotonic_ns
 
     start = monotonic_ns()
     sys.path.insert(0, "/opt/rtx")
-    from blackwell import run
+    if chain:
+        from chain import run
+    else:
+        from blackwell import run
 
     device, samples = run(code, packets)
     # The restricted worker cannot create provider blobs. Compact only after
@@ -96,12 +100,12 @@ def worker(code, packets):
     return device, replies, end - start, monotonic_ns() - end
 
 
-def job():
+def job(files):
     app = modal.App(APP, tags={"experiment": APP}, include_source=False)
     image = modal.Image.debian_slim(python_version="3.12").pip_install(
         "cuda-bindings==13.5.1"
     )
-    for name in FILES:
+    for name in files:
         image = image.add_local_file(HERE / name, "/opt/rtx/" + name)
     function = app.function(
         name="window",
@@ -130,6 +134,11 @@ def main():
     choice.add_argument("--quote", action="store_true")
     choice.add_argument("--run", type=Path, metavar="CAMPAIGN")
     parser.add_argument("--max-estimate-usd", type=Decimal)
+    parser.add_argument(
+        "--chain",
+        action="store_true",
+        help="run the sustained tenant-history comparison instead of the matrix",
+    )
     args = parser.parse_args()
     if bool(args.run) != (args.max_estimate_usd is not None):
         parser.error("paid mode requires both --run and --max-estimate-usd")
@@ -141,10 +150,11 @@ def main():
             return
         guard(plan, args.max_estimate_usd)
     code, build_info = build()
-    packets = [inputs(w) for w in WINDOWS]
-    sources = {n: digest((HERE / n).read_bytes()) for n in FILES}
+    packets = [chain_inputs()] if args.chain else [inputs(w) for w in WINDOWS]
+    files = (*FILES, "chain.py") if args.chain else FILES
+    sources = {n: digest((HERE / n).read_bytes()) for n in files}
     build_info.update(files=sources, reference=ORACLE)
-    app, fn = job()
+    app, fn = job(files)
     with tempfile.TemporaryDirectory(dir=os.environ["JCODE_SCRATCH_DIR"]) as path:
         cmd = reference(Path(path))
         if not args.run:
@@ -161,7 +171,9 @@ def main():
         with app.run(detach=False):
             (attempt / "app.id").write_text(app.app_id)
             print(f"attached {app.app_id}", file=sys.stderr, flush=True)
-            device, replies, worker_ns, packaging_ns = fn.remote(code, packets)
+            device, replies, worker_ns, packaging_ns = fn.remote(
+                code, packets, args.chain
+            )
         client_ns = monotonic_ns() - begin
         print(
             f"attached call ended in {client_ns / 1e9:.3f}s",
@@ -179,18 +191,24 @@ def main():
             "packaging_ns": packaging_ns,
             "client_ns": client_ns,
         }
-        samples = [
-            dict(name=w.name, **row)
-            for w, (rows, _) in zip(WINDOWS, replies, strict=True)
-            for row in rows
-        ]
         (attempt / "unverified.json").write_text(json.dumps([header, replies]))
-        header["verified"] = {
-            w.name: verify(cmd, w, data, actual)
-            for w, data, (_, actual) in zip(WINDOWS, packets, replies, strict=True)
-        }
+        if args.chain:
+            ((samples, actual),) = replies
+            recorded = chain_reference(cmd, packets[0])
+            require(recorded["output"] == actual, "full tenant history mismatch")
+            header["verified"] = {"chain": recorded}
+        else:
+            samples = [
+                dict(name=w.name, **row)
+                for w, (rows, _) in zip(WINDOWS, replies, strict=True)
+                for row in rows
+            ]
+            header["verified"] = {
+                w.name: verify(cmd, w, data, actual)
+                for w, data, (_, actual) in zip(WINDOWS, packets, replies, strict=True)
+            }
         require(
-            sources == {n: digest((HERE / n).read_bytes()) for n in FILES},
+            sources == {n: digest((HERE / n).read_bytes()) for n in files},
             "worker files changed",
         )
         with (attempt / "result.jsonl").open("x") as f:
