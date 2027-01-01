@@ -1,3 +1,7 @@
+def rChoice : RenderWord := 0x190
+def rBorder : RenderWord := 0xe0
+def rRadius : RenderWord := 0x140
+
 # The only open calls on the plain-box path are unreachable. In particular
 # they cannot discharge a continuation, even one that ignores its result.
 def SCall3 (V M : Type1) : Type1 := V -> Read V (M -> Prop)
@@ -60,20 +64,20 @@ def solidExec (t : ArchTotalSig_brPaintRun) (V M : Type1) (n : RenderWord -> V) 
 def SolidPixels (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
     (doc draw : V) (mem out : M) : Prop :=
-  let node := load draw (n 0x8);
-  FillClipped V M n plus sat mul lt load put doc (load draw (n 0x10)) (load draw (n 0x18))
-    (load draw (n 0x20)) (load draw (n 0x28)) (load node (n 0x58)) mem out
+  let node := load draw (n rDrawNode);
+  FillClipped V M n plus sat mul lt load put doc (load draw (n rDrawX)) (load draw (n rDrawY))
+    (load draw (n rDrawW)) (load draw (n rDrawH)) (load node (n rNodeFill)) mem out
 
 def SBoxReady (V : Type1) (n : RenderWord -> V) (lt : V -> V -> Prop) (load : V -> V -> V) (draw : V) : Prop :=
-  let node := load draw (n 0x8);
-  forall (Q : Prop), (FEq V (load node (n 0xe0)) (n rZero) -> FEq V (load node (n 0x140)) (n rZero) ->
-    FLe V lt (load node (n 0x58)) (n 0xffffff) -> Q) -> Q
+  let node := load draw (n rDrawNode);
+  forall (Q : Prop), (FEq V (load node (n rBorder)) (n rZero) -> FEq V (load node (n rRadius)) (n rZero) ->
+    FLe V lt (load node (n rNodeFill)) (n rRGB) -> Q) -> Q
 
 def SolidReady (V : Type1) (n : RenderWord -> V) (lt : V -> V -> Prop) (load band : V -> V -> V) (draw : V) : Prop :=
-  let node := load draw (n 0x8);
+  let node := load draw (n rDrawNode);
   let z := n rZero;
-  forall (Q : Prop), (FNot (FEq V (load draw (n 0x20)) z) -> FEq V (load draw z) (n rOne) ->
-    FEq V (load node (n 0x40)) z -> FEq V (band (load node (n 0x190)) (n rOne)) z ->
+  forall (Q : Prop), (FNot (FEq V (load draw (n rDrawW)) z) -> FEq V (load draw z) (n rOne) ->
+    FEq V (load node (n rNodeLink)) z -> FEq V (band (load node (n rChoice)) (n rOne)) z ->
     SBoxReady V n lt load draw -> Q) -> Q
 
 # The square, borderless path makes a single linked fill. No obligations
@@ -112,16 +116,16 @@ theorem boxTotal : BoxGoal ArchTotal_brBox :=
         (again : FClose8 V M (run (FFill V M) (ArchBody_brBox_loop V R)) loop)
         (finish : forall (m : M), k (n rZero) m -> done m) =>
       let z := n rZero;
-      let node := load draw (n 0x8);
-      let x := load draw (n 0x10);
-      let y := load draw (n 0x18);
-      let w := load draw (n 0x20);
-      let h := load draw (n 0x28);
-      let radius := load node (n 0x140);
-      let rgb := load node (n 0x58);
-      let flat := FEq V (load node (n 0xe0)) z;
+      let node := load draw (n rDrawNode);
+      let x := load draw (n rDrawX);
+      let y := load draw (n rDrawY);
+      let w := load draw (n rDrawW);
+      let h := load draw (n rDrawH);
+      let radius := load node (n rRadius);
+      let rgb := load node (n rNodeFill);
+      let flat := FEq V (load node (n rBorder)) z;
       let square := FEq V radius z;
-      let clear := lt (n 0xffffff) rgb;
+      let clear := lt (n rRGB) rgb;
       let slow := rounded doc draw y w h radius mem;
       let next := fun (v : V) => done;
       let paint := fill doc x y w h rgb next mem;
@@ -142,14 +146,14 @@ def ChoiceGoal (t : ArchTotalSig_bpChoice) : Prop :=
   forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
     (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M),
-    FEq V (band (load node (n 0x190)) (n rOne)) (n rZero) -> k (n rZero) mem ->
+    FEq V (band (load node (n rChoice)) (n rOne)) (n rZero) -> k (n rZero) mem ->
     sChoiceExec t V M n plus sat mul lt load put band wide doc draw node k mem
 
 theorem choiceTotal : ChoiceGoal ArchTotal_bpChoice :=
   fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
       (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
       (band : V -> V -> V) (wide : Write V (M -> Prop)) (doc draw node : V) (k : V -> M -> Prop) (mem : M)
-      (off : FEq V (band (load node (n 0x190)) (n rOne)) (n rZero)) (post : k (n rZero) mem) =>
+      (off : FEq V (band (load node (n rChoice)) (n rOne)) (n rZero)) (post : k (n rZero) mem) =>
     let R := M -> Prop;
     let four := V -> V -> V -> V -> R;
     let five := V -> four;
@@ -165,10 +169,10 @@ theorem choiceTotal : ChoiceGoal ArchTotal_bpChoice :=
           (tiny : forall (a b c d : V) (m : M), run four (ArchBody_bpChoice_small V R) a b c d m -> small a b c d m)
           (finish : forall (m : M), k (n rZero) m -> done m) =>
         let skip := done mem;
-        let short := FChoice (lt (load draw (n 0x28)) (n 0x4)) skip FFalse;
-        let narrow := FChoice (lt (load draw (n 0x20)) (n 0x4)) skip short;
-        let markPath := FChoice (lt (n 0xffffff) (load node (n 0x50))) skip narrow;
-        fYes (FEq V (band (load node (n 0x190)) (n rOne)) (n rZero)) skip markPath off (finish mem post)
+        let short := FChoice (lt (load draw (n rDrawH)) (n 0x4)) skip FFalse;
+        let narrow := FChoice (lt (load draw (n rDrawW)) (n 0x4)) skip short;
+        let markPath := FChoice (lt (n rRGB) (load node (n 0x50))) skip narrow;
+        fYes (FEq V (band (load node (n rChoice)) (n rOne)) (n rZero)) skip markPath off (finish mem post)
 
 # The display list caller needs no hypothesis about hover, focus or the
 # display type. brLink runs first, brBox threads its output into bpChoice,
@@ -210,15 +214,15 @@ theorem solidTotal : SolidGoal ArchTotal_brPaintRun :=
         (finish : forall (m : M), k (n rZero) m -> done m) =>
       let z := n rZero;
       let one := n rOne;
-      let node := load draw (n 0x8);
+      let node := load draw (n rDrawNode);
       let kind := load draw z;
-      let link := load node (n 0x40);
+      let link := load node (n rNodeLink);
       let hovered := load doc (n 0x88);
       let focus := load doc (n 0x80);
       let display := load link (n 0x48);
       let button := FEq V display (n 0x9);
       let field := FEq V display (n 0xa);
-      let empty := FEq V (load draw (n 0x20)) z;
+      let empty := FEq V (load draw (n rDrawW)) z;
       let isBox := FEq V kind one;
       let plain := FEq V link z;
       let after := fun (hover v : V) => outline doc draw kind link hover focus;
@@ -229,13 +233,13 @@ theorem solidTotal : SolidGoal ArchTotal_brPaintRun :=
         let emit := text doc draw node kind ink link hover focus m;
         let watch := FChoice button emit (FChoice field emit FFalse);
         let color := FChoice plain emit (FChoice (FEq V link hover) watch emit);
-        let visible := FChoice (lt (n 0xffffff) ink) (done m) color;
+        let visible := FChoice (lt (n rRGB) ink) (done m) color;
         FChoice (FEq V kind (n 0x3)) FFalse (FChoice (FEq V kind (n 0x2)) visible (done m));
       let dispatch := fun (hover : V) (m : M) => FChoice isBox (paint hover m) (other hover m);
       let start := lookup hovered dispatch mem;
       ready (FChoice empty (done mem) start)
         (fun (live : FNot empty) (solid : isBox) (unlinked : plain)
-            (off : FEq V (band (load node (n 0x190)) one) z) (opaque : SBoxReady V n lt load draw) =>
+            (off : FEq V (band (load node (n rChoice)) one) z) (opaque : SBoxReady V n lt load draw) =>
           let drawBox := fun (hover : V) =>
             fYes isBox (paint hover mem) (other hover mem) solid
               (boxTotal V M n plus sat mul lt load put band wide doc draw (mark hover) mem arith surf opaque
@@ -249,4 +253,4 @@ theorem solidTotal : SolidGoal ArchTotal_brPaintRun :=
             (linkTotal V M n plus sat mul lt load put hovered dispatch mem
               (FArithmetic_test V z one plus sat mul lt arith)
               (fun (null : FEq V hovered z) => drawBox z)
-              (fun (found : FNot (FEq V hovered z)) => drawBox (load hovered (n 0x40)))))
+              (fun (found : FNot (FEq V hovered z)) => drawBox (load hovered (n rNodeLink)))))

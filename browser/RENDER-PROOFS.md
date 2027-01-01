@@ -84,6 +84,16 @@ by a 64-bit store of `Doc.pixels` to `Frame.output` and a 32-bit store of
 `4 * width * height` to `Notice.bytes`. This assumes distinct zero and one,
 admitted dimensions, and stable, separate frame, reply and surface storage.
 
+`PresentModel.form` begins one step earlier, at `rfStable` after layout.
+On commands other than pick, select-all and find, a prior document error
+returns zero immediately. For a local, idle document with null title,
+message, hover and focus, and a clear status byte, `NoticeModel.form`
+links the actual label and editable checks to the metadata writes. A
+deferred reply sets kind 7 without needing a surface. An immediate reply
+continues through the raster result on that exact state. The byte snapshot
+assumption is important: the only status re-read after writing it observes
+the same zero, and metadata must not overlap the document or its strings.
+
 ## What actually linked?
 
 The publisher keeps static relocation records (`--emit-relocs`) and runs
@@ -144,6 +154,13 @@ replayable Form proof for an externally supplied pair in this family, without
 attesting which program produced it. The process invocation, raw-byte bridge
 and quotation are trusted. The executable must still match the checked image
 after the last transaction. An error leaves the previous publication intact.
+
+In a separate instrumented link, each of the six opens reached the ordinary
+immediate path with zero error, selection, search match, hover, focus and
+status. Every list consisted of a body box and a div box in that order.
+All twelve draws satisfied the visible solid guards. All six uninstrumented
+replies matched the instrumented ones byte for byte. This is an observation
+that the path is exercised, not a proof that layout establishes its premises.
 
 ```sh
 python3 -B browser/build.py

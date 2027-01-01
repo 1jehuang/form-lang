@@ -271,6 +271,20 @@ end
             ('Display', 'publishTotal', 'store32 r bytes Notice_bytes', 'store32 r bytes Notice_bottom'),
         ])
 
+    def test_linked_presentation(self):
+        self.repropose(self.render_modules(), [
+            ('Actions', 'editableTotal', 'if node == 0 goto no\ndisp = load64 node Node_display',
+             'if node != 0 goto no\ndisp = load64 node Node_display'),
+            ('Display', 'labelTotal', 'store8 dst 0\nempty:', 'store8 dst 1\nempty:'),
+            ('Display', 'noticeTotal', 'store32 r t Notice_draws', 'store32 r t Notice_nodes'),
+            ('Display', 'noticeTotal', 'call brLabel p 256 t\np = r + Status_data',
+             'call brLabel p 256 t\np = r + Notice_size'),
+            ('Display', 'presentTotal', 't = call rfRaster f d', 't = call rfRaster d f'),
+            ('Display', 'stableTotal', 'if t != 0 goto bad\nt = call rfPresent f d',
+             'if t == 0 goto bad\nt = call rfPresent f d'),
+            ('Display', 'stableTotal', 'if op != 12 goto done', 'if op != 13 goto done'),
+        ])
+
     def test_independent_query_hex_contract(self):
         source = pathlib.Path(__file__).with_name('Percent.form').read_text()
         percent = self.source('Percent', source.replace('system implements Profile',
@@ -377,7 +391,7 @@ end
             ('Pipeline', 'stableGeometry', 'if after != before goto supply', 'if after == before goto supply'),
             ('Interaction', 'actionableRun', 'call baIsLabel node', 'call baIsLabel r'),
             ('Interaction', 'activationBits', 'bit = flags >> 1', 'bit = flags >> 2'),
-            ('Display', 'deferredPaint', 'store32 r 7 Notice_kind', 'store32 r 0 Notice_kind'),
+            ('Display', 'presentTotal', 'store32 r 7 Notice_kind', 'store32 r 0 Notice_kind'),
             ('Display', 'frameCommit', 'call brHighlight d a b', 'call brHighlight d b a'),
             ('Display', 'frameCommit', 'call brMatch d start stop', 'call brMatch d stop start'),
             ('Display', 'publishTotal', 'bytes = bytes * 4', 'bytes = bytes * 8'),

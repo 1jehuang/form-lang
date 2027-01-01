@@ -7,16 +7,16 @@ def DrawAt (V : Type1) (z : V) (next prev : V -> V) (first count p i : V) : Prop
 
 def DrawVisible (V : Type1) (n : RenderWord -> V) (plus : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (top bottom p : V) : Prop :=
-  let y := load p (n 0x18);
-  forall (Q : Prop), (lt y bottom -> lt top (plus (load p (n 0x28)) y) -> Q) -> Q
+  let y := load p (n rDrawY);
+  forall (Q : Prop), (lt y bottom -> lt top (plus (load p (n rDrawH)) y) -> Q) -> Q
 
 def PaintReady (V : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
     (lt : V -> V -> Prop) (load band : V -> V -> V) (doc : V) : Prop :=
-  let first := load doc (n 0x58);
-  let count := load doc (n 0x68);
+  let first := load doc (n rDraws);
+  let count := load doc (n rLength);
   let top := load doc (n rScroll);
   let bottom := plus top (load doc (n rHeight));
-  let next := fun (p : V) => plus p (n 0x40);
+  let next := fun (p : V) => plus p (n rDrawBytes);
   let prev := fun (i : V) => sat i (n rOne);
   forall (p i : V), DrawAt V (n rZero) next prev first count p i -> FNot (FEq V i (n rZero)) ->
     DrawVisible V n plus lt load top bottom p -> SolidReady V n lt load band p
@@ -82,9 +82,9 @@ def PaintDraws (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M) (doc : V) : M -> M -> Prop :=
   let top := load doc (n rScroll);
   let bottom := plus top (load doc (n rHeight));
-  DrawList V M (n rZero) (fun (p : V) => plus p (n 0x40)) (fun (i : V) => sat i (n rOne))
+  DrawList V M (n rZero) (fun (p : V) => plus p (n rDrawBytes)) (fun (i : V) => sat i (n rOne))
     (DrawVisible V n plus lt load top bottom) (SolidPixels V M n plus sat mul lt load put doc)
-    (load doc (n 0x58)) (load doc (n 0x68))
+    (load doc (n rDraws)) (load doc (n rLength))
 
 def PaintVisit (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
@@ -92,18 +92,18 @@ def PaintVisit (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
     (loop skip : PassLabel V M) : Prop :=
   forall (d p i top bottom : V) (s : M),
     let tail := skip d p i top bottom;
-    let y := load p (n 0x18);
+    let y := load p (n rDrawY);
     let action := solidExec ArchTotal_brPaintRun V M n plus sat mul lt load put band wide d p
       (fun (unused : V) => tail) s;
     FChoice (FEq V i (n rZero))
-      (FChoice (FEq V (load d (n 0x40)) (n rZero)) (k (n rOne) s) (k (n rZero) s))
-      (FChoice (lt y bottom) (FChoice (lt top (plus (load p (n 0x28)) y)) action (tail s)) (tail s)) ->
+      (FChoice (FEq V (load d (n rDocError)) (n rZero)) (k (n rOne) s) (k (n rZero) s))
+      (FChoice (lt y bottom) (FChoice (lt top (plus (load p (n rDrawH)) y)) action (tail s)) (tail s)) ->
       loop d p i top bottom s
 
 def PaintAdvance (V M : Type1) (n : RenderWord -> V) (plus sat : V -> V -> V)
     (loop skip : PassLabel V M) : Prop :=
   forall (d p i top bottom : V) (s : M),
-    loop d (plus p (n 0x40)) (sat i (n rOne)) top bottom s -> skip d p i top bottom s
+    loop d (plus p (n rDrawBytes)) (sat i (n rOne)) top bottom s -> skip d p i top bottom s
 
 theorem paintList (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
     (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
@@ -113,16 +113,16 @@ theorem paintList (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> 
     (loop skip : PassLabel V M) (visit : PaintVisit V M n plus sat mul lt load put band wide k loop skip)
     (advance : PaintAdvance V M n plus sat loop skip) (mem : M)
     (post : forall (out : M), PaintDraws V M n plus sat mul lt load put doc mem out ->
-      FChoice (FEq V (load doc (n 0x40)) (n rZero)) (k (n rOne) out) (k (n rZero) out)) :
-    loop doc (load doc (n 0x58)) (load doc (n 0x68)) (load doc (n rScroll))
+      FChoice (FEq V (load doc (n rDocError)) (n rZero)) (k (n rOne) out) (k (n rZero) out)) :
+    loop doc (load doc (n rDraws)) (load doc (n rLength)) (load doc (n rScroll))
       (plus (load doc (n rScroll)) (load doc (n rHeight))) mem :=
   let z := n rZero;
   let one := n rOne;
   let top := load doc (n rScroll);
   let bottom := plus top (load doc (n rHeight));
-  let first := load doc (n 0x58);
-  let count := load doc (n 0x68);
-  let next := fun (p : V) => plus p (n 0x40);
+  let first := load doc (n rDraws);
+  let count := load doc (n rLength);
+  let next := fun (p : V) => plus p (n rDrawBytes);
   let prev := fun (i : V) => sat i one;
   let order := FArithmetic_order V z one plus sat mul lt arith;
   let test := FOrder_dec V lt order;
@@ -131,13 +131,13 @@ theorem paintList (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> 
   let visible := DrawVisible V n plus lt load top bottom;
   let draw := SolidPixels V M n plus sat mul lt load put doc;
   let again := fun (p i : V) => loop doc p i top bottom;
-  let finish := fun (s : M) => FChoice (FEq V (load doc (n 0x40)) z) (k one s) (k z s);
+  let finish := fun (s : M) => FChoice (FEq V (load doc (n rDocError)) z) (k one s) (k z s);
   let step := fun (p i : V) (s : M) (here : DrawAt V z next prev first count p i)
       (end : FEq V i z -> finish s)
       (out : live i -> FNot (visible p) -> again (next p) (prev i) s)
       (inside : live i -> visible p -> forall (t : M), draw p s t -> again (next p) (prev i) t) =>
-    let y := load p (n 0x18);
-    let h := load p (n 0x28);
+    let y := load p (n rDrawY);
+    let h := load p (n rDrawH);
     let firstTest := lt y bottom;
     let secondTest := lt top (plus h y);
     let tail := skip doc p i top bottom;
@@ -212,9 +212,9 @@ def PaintGoal (t : ArchTotalSig_brPaint) : Prop :=
     CanvasDecrease V n sat lt -> CanvasNames V n plus load equal byte html body ->
     PaintReady V n plus sat lt load band doc ->
     (forall (out : M), Painted V M n plus sat mul lt load put equal html body doc mem out ->
-      FEq V (load doc (n 0x40)) (n rZero) -> k (n rOne) out) ->
+      FEq V (load doc (n rDocError)) (n rZero) -> k (n rOne) out) ->
     (forall (out : M), Painted V M n plus sat mul lt load put equal html body doc mem out ->
-      FNot (FEq V (load doc (n 0x40)) (n rZero)) -> k (n rZero) out) ->
+      FNot (FEq V (load doc (n rDocError)) (n rZero)) -> k (n rZero) out) ->
     paintExec t V M n plus sat mul lt load put band byte wide html body doc k mem
 
 theorem paintTotal : PaintGoal ArchTotal_brPaint :=
@@ -227,7 +227,7 @@ theorem paintTotal : PaintGoal ArchTotal_brPaint :=
       (ready : PaintReady V n plus sat lt load band doc) =>
     let z := n rZero;
     let one := n rOne;
-    let error := load doc (n 0x40);
+    let error := load doc (n rDocError);
     let ok := FEq V error z;
     let painted := Painted V M n plus sat mul lt load put equal html body doc mem;
     let canvas := CanvasResult V n plus sat lt load equal html body doc;
@@ -241,7 +241,7 @@ theorem paintTotal : PaintGoal ArchTotal_brPaint :=
         (advance : PaintAdvance V M n plus sat loop skip) =>
       let top := load doc (n rScroll);
       let height := load doc (n rHeight);
-      let start := fun (unused : V) => loop doc (load doc (n 0x58)) (load doc (n 0x68)) top (plus top height);
+      let start := fun (unused : V) => loop doc (load doc (n rDraws)) (load doc (n rLength)) top (plus top height);
       let clear := fun (color : V) => fillExec V M n plus sat mul lt load put doc z top (load doc (n rWidth))
         height color start;
       canvasTotal V M n plus sat mul lt load put equal byte html body doc clear mem arith dec keys

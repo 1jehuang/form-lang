@@ -1,0 +1,173 @@
+def rDeferred : RenderWord := 0x68
+def rStateKind : RenderWord := 0x7
+
+# No focus/hover/title/message on this local-document path. NoticeReady
+# requires empty status and snapshot reads consistent with the two NUL
+# stores. The normal and deferred paths start at the very same notice.
+def presentState (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+    (band byte : V -> V -> V) (A : Type1) (run : (RenderWord -> V) -> FEffects V M A) : A :=
+  let R := M -> Prop;
+  noticeState V M n plus sat mul lt load put byte put8 (wideStore V M plus write) A
+    (fun (lit : RenderWord -> V) (eq less : Branch V R)
+        (add sub wrap times mask bor bxor shl shr : V -> V -> V)
+        (quot rem read8 read16 read32 read64 : Read V R) (write8 write16 write32 write64 : Write V R) =>
+      run lit eq less add sub wrap times band bor bxor shl shr
+        quot rem read8 read16 read32 read64 write8 write16 write32 write64)
+
+def PresentPorts (V M : Type1) : Type1 := Read V (M -> Prop) -> V -> V -> V -> V -> RasterPorts V M
+
+def framePorts (V M : Type1) (disabled readonly missing basic html body : V)
+    (run : PresentPorts V M) : Read V (M -> Prop) :=
+  let target := SCall3 V M -> SCall3 V M -> Read V (M -> Prop);
+  paintPorts V M target html body (run (noticeNoAttr V M) disabled readonly missing basic)
+    (sReject3 V M) (sReject3 V M)
+
+def presentExec (t : ArchTotalSig_rfPresent) (V M : Type1) (n : RenderWord -> V)
+    (plus sat mul : V -> V -> V) (lt : V -> V -> Prop) (load : V -> V -> V)
+    (put write put8 : V -> V -> M -> M) (band byte : V -> V -> V)
+    (disabled readonly missing basic html body frame doc : V) (k : V -> M -> Prop) (s : M) : Prop :=
+  framePorts V M disabled readonly missing basic html body
+    (presentState V M n plus sat mul lt load put write put8 band byte (PresentPorts V M) (t V M))
+    frame doc k s
+
+# A deferred reply need not even own a surface. Only an immediate render
+# needs the raster preconditions. No assumption here is about a callee.
+def FrameReady (V : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load band byte equal : V -> V -> V) (html body frame doc : V) : Prop :=
+  forall (Q : Prop), (FillArithmetic V n plus sat mul lt -> FillSurface V n plus sat mul lt load doc ->
+    FNot (FEq V (n rOne) (n rZero)) -> CanvasDecrease V n sat lt ->
+    CanvasNames V n plus load equal byte html body -> PaintReady V n plus sat lt load band doc ->
+    NoOverlay V n load frame -> Q) -> Q
+
+def Eager (V : Type1) (n : RenderWord -> V) (load : V -> V -> V) (frame : V) : Prop :=
+  FEq V (load frame (n rDeferred)) (n rZero)
+
+def FramePost (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+    (equal : V -> V -> V) (html body frame doc : V) (k : V -> M -> Prop) (s : M) : Prop :=
+  let reply := load frame (n rReply);
+  let prepared := noticeOut V M n plus load put put8 doc reply s;
+  let now := Eager V n load frame;
+  let paint := Painted V M n plus sat mul lt load put equal html body doc prepared;
+  let ok := FEq V (load doc (n rDocError)) (n rZero);
+  forall (Q : Prop),
+    ((FNot now -> k (n rOne) (put (plus reply (n rZero)) (n rStateKind) prepared)) ->
+     (now -> forall (out : M), paint out -> ok -> k (n rOne) (published V M n plus mul load put write frame doc out)) ->
+     (now -> forall (out : M), paint out -> FNot ok -> k (n rZero) out) -> Q) -> Q
+
+def PresentGoal (t : ArchTotalSig_rfPresent) : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+      (band byte equal : V -> V -> V) (disabled readonly missing basic html body frame doc : V)
+      (k : V -> M -> Prop) (s : M),
+    FTestZero V (n rZero) -> NoticeReady V n plus load byte frame doc (load frame (n rReply)) ->
+    (Eager V n load frame -> FrameReady V n plus sat mul lt load band byte equal html body frame doc) ->
+    FramePost V M n plus sat mul lt load put write put8 equal html body frame doc k s ->
+    presentExec t V M n plus sat mul lt load put write put8 band byte
+      disabled readonly missing basic html body frame doc k s
+
+theorem presentTotal : PresentGoal ArchTotal_rfPresent :=
+  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+      (band byte equal : V -> V -> V) (disabled readonly missing basic html body frame doc : V)
+      (k : V -> M -> Prop) (s : M) (test : FTestZero V (n rZero))
+      (notice : NoticeReady V n plus load byte frame doc (load frame (n rReply)))
+      (ready : Eager V n load frame -> FrameReady V n plus sat mul lt load band byte equal html body frame doc)
+      (post : FramePost V M n plus sat mul lt load put write put8 equal html body frame doc k s) =>
+    let z := n rZero;
+    let one := n rOne;
+    let reply := load frame (n rReply);
+    let prepared := noticeOut V M n plus load put put8 doc reply s;
+    let now := Eager V n load frame;
+    let ok := FEq V (load doc (n rDocError)) z;
+    let paint := Painted V M n plus sat mul lt load put equal html body doc prepared;
+    let commit := published V M n plus mul load put write frame doc;
+    let raster := rasterExec ArchTotal_rfRaster V M n plus sat mul lt load put write band byte html body frame doc k;
+    let state := fun (m : M) => k one (put (plus reply z) (n rStateKind) m);
+    let next := fun (unused : V) (m : M) => FChoice now (raster m) (state m);
+    noticeTotal V M n plus sat mul lt load put byte put8 (wideStore V M plus write)
+      disabled readonly missing basic frame doc reply next s notice
+      (post (next z prepared) (fun (defer : FNot now -> state prepared)
+          (success : now -> forall (out : M), paint out -> ok -> k one (commit out))
+          (failure : now -> forall (out : M), paint out -> FNot ok -> k z out) =>
+        test (load frame (n rDeferred)) (next z prepared)
+          (fun (eager : now) => fYes now (raster prepared) (state prepared) eager
+            (ready eager (raster prepared) (fun (arith : FillArithmetic V n plus sat mul lt)
+                (surf : FillSurface V n plus sat mul lt load doc) (distinct : FNot (FEq V one z))
+                (dec : CanvasDecrease V n sat lt) (keys : CanvasNames V n plus load equal byte html body)
+                (plain : PaintReady V n plus sat lt load band doc) (off : NoOverlay V n load frame) =>
+              rasterTotal V M n plus sat mul lt load put write band byte equal html body frame doc k prepared
+                arith surf distinct dec keys plain off (success eager) (failure eager))))
+          (fun (later : FNot now) => fNo now (raster prepared) (state prepared) later (defer later))))
+
+# An ordinary layout completion does not change selection, run find or
+# perform a pick. Those commands have separate semantics. An existing
+# document error stops before *any* metadata or surface store.
+def rFrameOp : RenderWord := 0xb8
+def rSelect : RenderWord := 0xe
+def rAll : RenderWord := 0x10
+def rFind : RenderWord := 0xc
+def rEnd : RenderWord := 0xffffffffffffffff
+
+def PlainOp (V : Type1) (n : RenderWord -> V) (op : V) : Prop :=
+  forall (Q : Prop), (FNot (FEq V op (n rSelect)) -> FNot (FEq V op (n rAll)) ->
+    FNot (FEq V op (n rFind)) -> Q) -> Q
+
+def stableExec (t : ArchTotalSig_rfStable) (V M : Type1) (n : RenderWord -> V)
+    (plus sat mul : V -> V -> V) (lt : V -> V -> Prop) (load : V -> V -> V)
+    (put write put8 : V -> V -> M -> M) (band byte : V -> V -> V)
+    (disabled readonly missing basic html body frame doc : V) (k : V -> M -> Prop) (s : M) : Prop :=
+  let ports := Read V (M -> Prop) -> SCall3 V M -> PresentPorts V M;
+  framePorts V M disabled readonly missing basic html body
+    (presentState V M n plus sat mul lt load put write put8 band byte ports (t V M)
+      (sReject2 V M) (sReject3 V M)) frame doc k s
+
+def StableGoal (t : ArchTotalSig_rfStable) : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+      (band byte equal : V -> V -> V) (disabled readonly missing basic html body frame doc : V)
+      (k : V -> M -> Prop) (s : M),
+    let ok := FEq V (load doc (n rDocError)) (n rZero);
+    FTestZero V (n rZero) -> PlainOp V n (load frame (n rFrameOp)) ->
+    (ok -> NoticeReady V n plus load byte frame doc (load frame (n rReply))) ->
+    (ok -> Eager V n load frame -> FrameReady V n plus sat mul lt load band byte equal html body frame doc) ->
+    (ok -> FramePost V M n plus sat mul lt load put write put8 equal html body frame doc k s) ->
+    (FNot ok -> k (n rZero) s) ->
+    stableExec t V M n plus sat mul lt load put write put8 band byte
+      disabled readonly missing basic html body frame doc k s
+
+theorem stableTotal : StableGoal ArchTotal_rfStable :=
+  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put write put8 : V -> V -> M -> M)
+      (band byte equal : V -> V -> V) (disabled readonly missing basic html body frame doc : V)
+      (k : V -> M -> Prop) (s : M) =>
+    let z := n rZero;
+    let op := load frame (n rFrameOp);
+    let error := fun (d : V) => load d (n rDocError);
+    let clear := fun (d : V) => FEq V (error d) z;
+    let ok := clear doc;
+    let present := fun (f d : V) => presentExec ArchTotal_rfPresent V M n plus sat mul lt load put write put8
+      band byte disabled readonly missing basic html body f d k;
+    fun (test : FTestZero V z) (plain : PlainOp V n op)
+        (notice : ok -> NoticeReady V n plus load byte frame doc (load frame (n rReply)))
+        (ready : ok -> Eager V n load frame -> FrameReady V n plus sat mul lt load band byte equal html body frame doc)
+        (post : ok -> FramePost V M n plus sat mul lt load put write put8 equal html body frame doc k s)
+        (bad : FNot ok -> k z s) (done : V -> V -> M -> Prop)
+        (step : forall (f d : V) (m : M), FChoice (clear d) (present f d m) (k z m) -> done f d m) =>
+      let next := done frame doc;
+      let choose := FEq V op (n rSelect);
+      let all := FEq V op (n rAll);
+      let find := FEq V op (n rFind);
+      let begin := write (plus frame (n rAnchor)) (n rOne) s;
+      let select := next (write (plus frame (n rExtent)) (n rEnd) begin);
+      let search := FChoice find FFalse (next s);
+      let rest := FChoice all select search;
+      let send := present frame doc s;
+      let end := step frame doc s (test (error doc) (FChoice ok send (k z s))
+        (fun (good : ok) => fYes ok send (k z s) good
+          (presentTotal V M n plus sat mul lt load put write put8 band byte equal
+            disabled readonly missing basic html body frame doc k s test (notice good) (ready good) (post good)))
+        (fun (failure : FNot ok) => fNo ok send (k z s) failure (bad failure)));
+      plain (FChoice choose FFalse rest) (fun (a : FNot choose) (b : FNot all) (c : FNot find) =>
+        fNo choose FFalse rest a (fNo all select search b (fNo find FFalse (next s) c end)))

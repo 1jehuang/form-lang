@@ -1,3 +1,9 @@
+def rFrameOutput : RenderWord := 0x48
+def rByteCount : RenderWord := 0x1c
+def rMatch : RenderWord := 0x28
+def rAnchor : RenderWord := 0x98
+def rExtent : RenderWord := 0xa0
+
 # The no-overlay case is not a callback assumption. Neither highlight
 # nor match can finish under these handlers. At least one selection
 # endpoint must be empty and there must be no live search match.
@@ -46,9 +52,9 @@ def wideStore (V M : Type1) (plus : V -> V -> V) (write : V -> V -> M -> M) : Wr
 def published (V M : Type1) (n : RenderWord -> V) (plus mul load : V -> V -> V)
     (put write : V -> V -> M -> M) (frame doc : V) (s : M) : M :=
   let size := mul (mul (load doc (n rWidth)) (load doc (n rHeight))) (n rPixelBytes);
-  let reply := load frame (n 0x8);
-  let pointer := write (plus frame (n 0x48)) (load doc (n rPixels)) s;
-  put (plus reply (n 0x1c)) size pointer
+  let reply := load frame (n rReply);
+  let pointer := write (plus frame (n rFrameOutput)) (load doc (n rPixels)) s;
+  put (plus reply (n rByteCount)) size pointer
 
 def publishExec (t : ArchTotalSig_rfPublish) (V M : Type1) (n : RenderWord -> V)
     (plus sat mul : V -> V -> V) (lt : V -> V -> Prop) (load : V -> V -> V)
@@ -83,8 +89,8 @@ def rasterExec (t : ArchTotalSig_rfRaster) (V M : Type1) (n : RenderWord -> V)
 
 def NoOverlay (V : Type1) (n : RenderWord -> V) (load : V -> V -> V) (frame : V) : Prop :=
   let z := n rZero;
-  let match := load frame (n 0x28);
-  forall (Q : Prop), (NoSelection V z (load frame (n 0x98)) (load frame (n 0xa0)) ->
+  let match := load frame (n rMatch);
+  forall (Q : Prop), (NoSelection V z (load frame (n rAnchor)) (load frame (n rExtent)) ->
     FEq V (load match z) z -> Q) -> Q
 
 # Both exits require the entire paint trace. In particular, no write to
@@ -99,9 +105,9 @@ def RasterGoal (t : ArchTotalSig_rfRaster) : Prop :=
     CanvasNames V n plus load equal byte html body -> PaintReady V n plus sat lt load band doc ->
     NoOverlay V n load frame ->
     (forall (out : M), Painted V M n plus sat mul lt load put equal html body doc s out ->
-      FEq V (load doc (n 0x40)) (n rZero) -> k (n rOne) (published V M n plus mul load put write frame doc out)) ->
+      FEq V (load doc (n rDocError)) (n rZero) -> k (n rOne) (published V M n plus mul load put write frame doc out)) ->
     (forall (out : M), Painted V M n plus sat mul lt load put equal html body doc s out ->
-      FNot (FEq V (load doc (n 0x40)) (n rZero)) -> k (n rZero) out) ->
+      FNot (FEq V (load doc (n rDocError)) (n rZero)) -> k (n rZero) out) ->
     rasterExec t V M n plus sat mul lt load put write band byte html body frame doc k s
 
 theorem rasterTotal : RasterGoal ArchTotal_rfRaster :=
@@ -114,13 +120,13 @@ theorem rasterTotal : RasterGoal ArchTotal_rfRaster :=
       (ready : PaintReady V n plus sat lt load band doc) (off : NoOverlay V n load frame) =>
     let z := n rZero;
     let one := n rOne;
-    let ok := FEq V (load doc (n 0x40)) z;
+    let ok := FEq V (load doc (n rDocError)) z;
     let paint := Painted V M n plus sat mul lt load put equal html body doc s;
     let commit := published V M n plus mul load put write frame doc;
     let test := FArithmetic_test V z one plus sat mul lt arith;
-    let a := load frame (n 0x98);
-    let b := load frame (n 0xa0);
-    let match := load frame (n 0x28);
+    let a := load frame (n rAnchor);
+    let b := load frame (n rExtent);
+    let match := load frame (n rMatch);
     let send := fun (unused : V) => publishExec ArchTotal_rfPublish V M n plus sat mul lt load put write frame doc k;
     let overlay := overlayExec ArchTotal_rfOverlay V M n plus sat mul lt load put doc a b match send;
     let finish := fun (result : V) (out : M) => FChoice (FEq V result z) (k z out) (overlay out);

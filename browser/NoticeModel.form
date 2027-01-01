@@ -1,0 +1,167 @@
+def rTitle : RenderWord := 0x38
+def rMessage : RenderWord := 0xd8
+def rHover : RenderWord := 0x88
+def rFocus : RenderWord := 0x80
+def rWeb : RenderWord := 0x50
+def rBasic : RenderWord := 0x58
+def rMissing : RenderWord := 0x60
+def rNoticeSize : RenderWord := 0x2c
+def rStatus : RenderWord := 0x112c
+def rLabelCap : RenderWord := 0x100
+def rEditing : RenderWord := 0x10
+def rCursor : RenderWord := 0xc
+def rHovering : RenderWord := 0x24
+def rButton : RenderWord := 0x28
+def rButtonKind : RenderWord := 0x9
+
+# The null-source path of brLabel is not the zero-capacity path. It must
+# reach the done cut, write one terminator, then return the original dst.
+def LabelCall (V M : Type1) : Type1 := V -> Read V (M -> Prop)
+
+def LabelGoal (t : ArchTotalSig_brLabel) : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+      (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+      (dst src : V) (k : V -> M -> Prop) (mem : M),
+    FZero V (n rZero) plus -> FNot (FEq V (n rLabelCap) (n rZero)) -> FEq V src (n rZero) ->
+    k dst (put8 dst (n rZero) mem) ->
+    noticeState V M n plus sat mul lt load put byte put8 wide (LabelCall V M) (t V M)
+      dst (n rLabelCap) src k mem
+
+theorem labelTotal : LabelGoal ArchTotal_brLabel :=
+  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+      (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+      (dst src : V) (k : V -> M -> Prop) (mem : M)
+      (zero : FZero V (n rZero) plus) (space : FNot (FEq V (n rLabelCap) (n rZero)))
+      (null : FEq V src (n rZero)) (post : k dst (put8 dst (n rZero) mem)) =>
+    let R := M -> Prop;
+    let three := V -> V -> V -> R;
+    let four := V -> three;
+    let cuts := fun (A : Type1) => three -> four -> (V -> R) -> A;
+    fun (loop : three) (write : four) (done : V -> R) =>
+      let run := fun (A : Type1) (body : FHooks V M (cuts A)) =>
+        noticeState V M n plus sat mul lt load put byte put8 wide (cuts A)
+          (fun (word : RenderWord -> V) => body word k) loop write done;
+      let z := n rZero;
+      let cap := n rLabelCap;
+      fun (scan : forall (p c s : V) (m : M), run three (ArchBody_brLabel_loop V R) p c s m -> loop p c s m)
+          (copy : forall (p c s b : V) (m : M), run four (ArchBody_brLabel_put V R) p c s b m -> write p c s b m)
+          (finish : forall (p : V) (m : M), k p (put8 (plus p z) z m) -> done p m) =>
+        let stop := done dst mem;
+        let more := loop dst cap src mem;
+        let empty := FEq V src z;
+        let store := fSym V (plus dst z) dst (zero dst) (fun (p : V) => k dst (put8 p z mem)) post;
+        fNo (FEq V cap z) (k dst mem) (FChoice empty stop more) space
+          (fYes empty stop more null (finish dst mem store))
+
+# Quiescent local document. Reads are from stable Frame and Doc fields.
+# Only the status byte is read again after a write to it, and the proof
+# below shows that the write preserves its initial zero.
+def NoticeReady (V : Type1) (n : RenderWord -> V) (plus load byte : V -> V -> V) (f d r : V) : Prop :=
+  let z := n rZero;
+  forall (Q : Prop), (FZero V z plus -> FNot (FEq V (n rLabelCap) z) ->
+    FEq V (load d (n rHover)) z -> FEq V (load d (n rFocus)) z ->
+    FEq V (load d (n rTitle)) z -> FEq V (load d (n rMessage)) z ->
+    FEq V (byte (plus r (n rStatus)) z) z -> FEq V (load f (n rWeb)) z -> Q) -> Q
+
+# Independent reply ABI: top, bottom, node count and draw count are
+# copied in that order. Only the editing flag and the two terminators
+# follow. Even equal values must produce distinct stores in the trace.
+def noticeHeader (V M : Type1) (n : RenderWord -> V) (plus load : V -> V -> V)
+    (put : V -> V -> M -> M) (d r : V) (mem : M) : M :=
+  let top := put (plus r (n 0x4)) (load d (n rScroll)) mem;
+  let bottom := put (plus r (n 0x8)) (load d (n 0x70)) top;
+  let nodes := put (plus r (n 0x14)) (load d (n 0x10)) bottom;
+  put (plus r (n 0x18)) (load d (n 0x68)) nodes
+
+def noticeOut (V M : Type1) (n : RenderWord -> V) (plus load : V -> V -> V)
+    (put put8 : V -> V -> M -> M) (d r : V) (mem : M) : M :=
+  let editing := put (plus r (n rEditing)) (n rZero) (noticeHeader V M n plus load put d r mem);
+  let title := put8 (plus r (n rNoticeSize)) (n rZero) editing;
+  put8 (plus r (n rStatus)) (n rZero) title
+
+def noticeExec (t : ArchTotalSig_rfNotice) (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+    (disabled readonly missing basic f d r : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+  let inputs := Read V (M -> Prop) -> V -> V -> V -> V -> LabelCall V M;
+  noticeState V M n plus sat mul lt load put byte put8 wide inputs (t V M)
+    (noticeNoAttr V M) disabled readonly missing basic f d r k mem
+
+def NoticeGoal (t : ArchTotalSig_rfNotice) : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+      (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+      (disabled readonly missing basic f d r : V) (k : V -> M -> Prop) (mem : M),
+    NoticeReady V n plus load byte f d r -> k (n rZero) (noticeOut V M n plus load put put8 d r mem) ->
+    noticeExec t V M n plus sat mul lt load put byte put8 wide disabled readonly missing basic f d r k mem
+
+theorem noticeTotal : NoticeGoal ArchTotal_rfNotice :=
+  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+      (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+      (disabled readonly missing basic f d r : V) (k : V -> M -> Prop) (mem : M)
+      (ready : NoticeReady V n plus load byte f d r)
+      (post : k (n rZero) (noticeOut V M n plus load put put8 d r mem))
+      (focus : V -> V -> V -> M -> Prop) (title : V -> V -> V -> V -> M -> Prop) (done : M -> Prop) =>
+    let z := n rZero;
+    let one := n rOne;
+    let cap := n rLabelCap;
+    let null := fun (x : V) => FEq V x z;
+    let run := noticeState V M n plus sat mul lt load put byte put8 wide;
+    let link := run (V -> (V -> M -> Prop) -> M -> Prop) (ArchTotal_brLink V M);
+    let edit := editableExec ArchTotal_brEditable V M n plus sat mul lt load put byte put8 wide disabled readonly;
+    let label := run (LabelCall V M) (ArchTotal_brLabel V M);
+    let node := fun (doc : V) => load doc (n rFocus);
+    let name := fun (doc : V) => load doc (n rTitle);
+    let message := fun (doc : V) => load doc (n rMessage);
+    let first := fun (reply : V) => plus reply (n rNoticeSize);
+    let status := fun (reply : V) => plus reply (n rStatus);
+    let empty := fun (p : V) => null (byte p z);
+    let local := fun (frame : V) => null (load frame (n rWeb));
+    let warn := fun (frame p : V) (m : M) =>
+      let send := fun (src : V) => label p cap src (fun (v : V) => done) m;
+      FChoice (null (load frame (n rBasic)))
+        (FChoice (null (load frame (n rMissing))) (done m) (send missing)) (send basic);
+    let web := fun (frame p : V) (m : M) => FChoice (local frame) (done m) (warn frame p m);
+    let afterMessage := fun (frame p editing v : V) (m : M) =>
+      FChoice (empty p) (FChoice (null editing) (web frame p m) (done m)) (done m);
+    let afterTitle := fun (frame doc p editing v : V) (m : M) =>
+      FChoice (empty p) (label p cap (message doc) (afterMessage frame p editing) m) (done m);
+    let button := fun (frame doc reply editing : V) (m : M) =>
+      let next := title frame doc reply editing;
+      FChoice (FEq V (load (node doc) (n rDisplay)) (n rButtonKind)) (next (put (plus reply (n rButton)) one m)) (next m);
+    let afterEdit := fun (frame doc reply editing : V) (m : M) =>
+      let out := put (plus reply (n rEditing)) editing m;
+      FChoice (null (node doc)) (title frame doc reply editing out) (button frame doc reply editing out);
+    fun (checkFocus : forall (a b c : V) (m : M), edit (node b) (afterEdit a b c) m -> focus a b c m)
+        (writeTitle : forall (a b c e : V) (m : M),
+          label (first c) cap (name b) (afterTitle a b (status c) e) m -> title a b c e m)
+        (finish : forall (m : M), k z m -> done m) =>
+      let header := noticeHeader V M n plus load put d r mem;
+      let flags := put (plus r (n rEditing)) z header;
+      let text := put8 (first r) z flags;
+      let p := status r;
+      let out := put8 p z text;
+      let hover := load d (n rHover);
+      let cursor := fun (v : V) (m : M) => focus f d r (put (plus r (n rCursor)) (plus v one) m);
+      let target := fun (v : V) (m : M) => FChoice (null v) (focus f d r m) (edit v cursor m);
+      let active := link hover target (put (plus r (n rHovering)) one header);
+      ready (FChoice (null hover) (focus f d r header) active)
+        (fun (zero : FZero V z plus) (space : FNot (null cap)) (still : null hover)
+            (blur : null (node d)) (untitled : null (name d)) (quiet : null (message d))
+            (clear : empty p) (offline : local f) =>
+          let return := fYes (local f) (done out) (warn f p out) offline (finish out post);
+          let idle := FChoice (null z) (web f p out) (done out);
+          let stop := fYes (empty p) idle (done out) clear
+            (fYes (null z) (web f p out) (done out) (fRefl V z) return);
+          let terminate := labelTotal V M n plus sat mul lt load put byte put8 wide;
+          let second := terminate p (message d) (afterMessage f p z) text zero space quiet stop;
+          let next := fYes (empty p) (label p cap (message d) (afterMessage f p z) text) (done text) clear second;
+          let labels := writeTitle f d r z flags
+            (terminate (first r) (name d) (afterTitle f d p z) flags zero space untitled next);
+          let fields := fYes (null (node d)) (title f d r z flags) (button f d r z flags) blur labels;
+          let inactive := editableTotal V M n plus sat mul lt load put byte put8 wide
+            disabled readonly (node d) (afterEdit f d r) header blur fields;
+          fYes (null hover) (focus f d r header) active still (checkFocus f d r header inactive))

@@ -1,0 +1,49 @@
+def rDisplay : RenderWord := 0x48
+def rInput : RenderWord := 0xa
+
+# Frame preparation shares the surface interpreter's branch, word-read
+# and 32-bit store handlers. Byte reads also use a stable snapshot. Byte
+# writes update the caller's state at the effective address. The caller
+# chooses the wide-store handler independently.
+def noticeState (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+    (A : Type1) (body : (RenderWord -> V) -> FEffects V M A) : A :=
+  let R := M -> Prop;
+  fState V M n plus sat mul lt load put A
+    (fun (word : RenderWord -> V) (eq less : Branch V R)
+        (add sub wrap times band bor bxor shl shr : V -> V -> V)
+        (quot rem read8 read16 read32 read64 : Read V R)
+        (write8 write16 write32 write64 : Write V R) =>
+      body word eq less add sub wrap times band bor bxor shl shr quot rem
+        (fun (p off : V) (next : V -> R) => next (byte p off)) read16 read32 read64
+        (fun (p off v : V) (next : R) (m : M) => next (put8 (plus p off) v m)) write16 write32 wide)
+
+# Attribute lookup cannot supply a return or justify any execution.
+def noticeNoAttr (V M : Type1) (node key : V) (k : V -> M -> Prop) (mem : M) : Prop := FFalse
+
+def editableExec (t : ArchTotalSig_brEditable) (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+    (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+    (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+    (disabled readonly node : V) (k : V -> M -> Prop) (mem : M) : Prop :=
+  let call := Read V (M -> Prop);
+  noticeState V M n plus sat mul lt load put byte put8 wide (call -> V -> call) (t V M)
+    (noticeNoAttr V M) disabled readonly node k mem
+
+def EditableGoal (t : ArchTotalSig_brEditable) : Prop :=
+  forall (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+      (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+      (disabled readonly node : V) (k : V -> M -> Prop) (mem : M),
+    FEq V node (n rZero) -> k (n rZero) mem ->
+    editableExec t V M n plus sat mul lt load put byte put8 wide disabled readonly node k mem
+
+theorem editableTotal : EditableGoal ArchTotal_brEditable :=
+  fun (V M : Type1) (n : RenderWord -> V) (plus sat mul : V -> V -> V)
+      (lt : V -> V -> Prop) (load : V -> V -> V) (put : V -> V -> M -> M)
+      (byte : V -> V -> V) (put8 : V -> V -> M -> M) (wide : Write V (M -> Prop))
+      (disabled readonly node : V) (k : V -> M -> Prop) (mem : M)
+      (null : FEq V node (n rZero)) (post : k (n rZero) mem)
+      (no : M -> Prop) (finish : forall (m : M), k (n rZero) m -> no m) =>
+    let field := FEq V (load node (n rDisplay)) (n rInput);
+    fYes (FEq V node (n rZero)) (no mem) (FChoice field FFalse (no mem)) null (finish mem post)
