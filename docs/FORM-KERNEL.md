@@ -335,6 +335,29 @@ no flipping mutant because smallness already rejects a type-valued field
 Trusted delta: parameter telescope check, family instance match, field
 smallness, shifted recursor synthesis, arity-shifted iota. No new axioms.
 
+#### Explicitly raised families (trusted-base change)
+
+One non-indexed shape can also return `Type1`: `Type -> Type1`. This is
+an explicit family, not a rule converting every `Type` to `Type1`. For
+example [ULift.form](../FormLang/ULift.form) wraps a small value, then
+uses the ordinary recursor to recover it. Lowering a wrapped value reduces
+by iota. Wrapping a lowered arbitrary value is proved to give the original
+by induction, **not** a new eta rule. A fixed-width carrier can therefore
+serve as the value domain of a `Type1` execution contract without assuming
+extensionality for a phantom function representation.
+
+The normalized family type must have exactly one uniform small parameter
+and no indices for this case. Empty, multi-constructor and recursive
+families still follow the parametric rules above. The existing constructor
+sort is already `Type1` for families with a parameter. Exact self-recursion
+is allowed. A closed external data field still has to be small. The third
+word of a tag-7 type node records the result sort level minus one, so
+`small_head` rejects a raised type even after full application, under an
+arrow or through an alias. This restriction concerns constructor fields,
+not index domains of other families. The pool layout, recursor synthesis,
+conversion, iota and axiom set are unchanged. `test-native-inductive.py`
+also checks mutants that omit this level, ignore it, or bypass positivity.
+
 ### Axioms
 
 **Trusted-base change.** The kernel has two axioms, `propext` and

@@ -65,6 +65,43 @@ PARAMETRIC_REJECT = {
     'recursor wrong minor': LIST + 'def r : forall (A : Type) (C : List A -> Type), C (nil A) -> (forall (x : A) (xs : List A), C (cons A x xs)) -> forall (l : List A), C l := %rec\n',
 }
 
+# Raised families have exactly one small parameter and no indices. The
+# library proves eta by induction, not by a kernel conversion rule.
+LIFT = (ROOT/'FormLang'/'ULift.form').read_text()
+LARGE = NAT + LIFT
+SMALL = LARGE + 'def Small : Type -> Type := %type\n'
+PARAMETRIC_ACCEPT.update({
+    'lift round trips': LARGE + '''def n : Nat := uLower Nat (uLift Nat zero)
+theorem beta (P : Nat -> Prop) (h : P n) : P zero := h
+''',
+    'lift large motive': LIFT + '''def liftHigh : forall (A : Type) (C : ULift A -> Type1),
+  (forall (x : A), C (uLift A x)) -> forall (r : ULift A), C r := %rec
+def echo (A : Type) : ULift A -> ULift A := liftHigh A (fun (r : ULift A) => ULift A) (uLift A)
+theorem beta (A : Type) (x : A) (P : ULift A -> Prop) (h : P (echo A (uLift A x))) : P (uLift A x) := h
+''',
+    'raised recursive iota': PARAMETRIC_ACCEPT['list length'].replace('List : Type -> Type :=',
+                                                                     'List : Type -> Type1 :='),
+})
+PARAMETRIC_REJECT.update({
+    'raised unparameterized': 'def U : Type1 := %type\n',
+    'raised higher': 'def U : Type -> Type2 := %type\n',
+    'raised many': 'def U : Type -> Type -> Type1 := %type\n',
+    'raised indexed': NAT + 'def U : Type -> Nat -> Type1 := %type\n',
+    'no implicit lift': LARGE + 'def bad : Type1 := Nat\n',
+    'no implicit lower': LARGE + 'def bad : Type := ULift Nat\n',
+    'raised field': SMALL + 'def bad : forall (A : Type), ULift Nat -> Small A := %ctor\n',
+    'raised alias': SMALL + 'def U : Type1 := ULift Nat\ndef bad : forall (A : Type), U -> Small A := %ctor\n',
+    'raised arrow': SMALL + 'def bad : forall (A : Type), (ULift Nat -> Nat) -> Small A := %ctor\n',
+    'raised negative alias': NAT + '''def F : Prop := forall (P : Prop), P
+def R : Type -> Type1 := %type
+def Neg : Prop := R Nat -> F
+def bad : forall (A : Type), Neg -> R A := %ctor
+''',
+    'raised late constructor': LIFT + 'def bad : forall (A : Type), ULift A := %ctor\n',
+    'raised wrong iota': LARGE + 'theorem bad (P : Nat -> Prop) (h : P (uLower Nat (uLift Nat zero))) : P (succ zero) := h\n',
+    'no implicit eta': LIFT + 'theorem bad (A : Type) (x : ULift A) (P : ULift A -> Prop) (h : P (uLift A (uLower A x))) : P x := h\n',
+})
+
 # Indexed families (docs/FORM-KERNEL.md#indexed-families): n <= 8 Type
 # parameters, then m <= 4 first-order indices. Stuck-major cases fix the
 # induction hypothesis's instantiated indices exactly.
@@ -210,6 +247,12 @@ def main(binary=ROOT/'form'):
          'p = sp - 2\ngoto force\nnative_ready:\n', REJECT['negative alias'], 0),
         ('no field smallness', 'if [9950] == 0 goto constructor_small\n',
          'goto constructor_small\n', PARAMETRIC_REJECT['large field'], 0),
+        ('lost family level', 'b = [p + 1] - 1\n[k] = 21\n', 'b = 0\n[k] = 21\n',
+         PARAMETRIC_REJECT['raised alias'], 0),
+        ('no level check', 'if [b + 2] != 0 goto reject\nb = [b + 1]\nif [b + 2] != cut goto reject\n',
+         'b = [b + 1]\nif [b + 2] != cut goto reject\n', PARAMETRIC_REJECT['raised arrow'], 0),
+        ('no lifted positivity', 'if p == node goto reject\nif p < node goto positive\n',
+         'if p <= node goto positive\n', PARAMETRIC_REJECT['raised negative alias'], 0),
         ('any parameter order', 'if [b + 1] != sub goto family_done\n', '',
          PARAMETRIC_REJECT['swapped parameters'], 0),
         ('iota misses recursive fields', 'cut = sub\nq = [p + 3]\ncut = cut + [q + 2]\n',
