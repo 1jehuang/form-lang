@@ -1,0 +1,167 @@
+import ClipSubtract
+import ByteRam
+
+# Both axes reload limit and amount for CMP. JAE (amount <= limit)
+# skips a second reload and the store back into the amount slot.
+def cuCmp (r : SpMap) (e o a : Nat) : SpMap :=
+  sxFlags (upd (upd (cuSat r e o) zero (natSub e o)) one a)
+
+def cuV (r : SpMap) (e o a : Nat) : SpMap :=
+  let v := cuCmp r e o a;
+  pick SpMap (leb a (natSub e o)) v (upd v zero (natSub e o))
+
+def cuU (r m : SpMap) (slot e o a : Nat) : SpMap :=
+  let u := cuSpill r m e o;
+  pick SpMap (leb a (natSub e o)) u (srStore u (swSub (r eight) slot) eight (natSub e o))
+
+def cuCount (e o a : Nat) : Nat := pick Nat (leb a (natSub e o)) ib0a ib0c
+
+theorem cuRbp (r : SpMap) (e o a : Nat) : Eq Nat (cuV r e o a eight) (r eight) :=
+  let v := cuCmp r e o a;
+  bitInd (fun (b : Bit) => Eq Nat (pick SpMap b v (upd v zero (natSub e o)) eight) (r eight))
+    (cuBase r e o) (cuBase r e o) (leb a (natSub e o))
+
+theorem cuRsp (r : SpMap) (e o a : Nat) : Eq Nat (cuV r e o a seven) (r seven) :=
+  let v := cuCmp r e o a;
+  bitInd (fun (b : Bit) => Eq Nat (pick SpMap b v (upd v zero (natSub e o)) seven) (r seven))
+    (cuStack r e o) (cuStack r e o) (leb a (natSub e o))
+
+# Lift any invariant through the precise choice of one or two stores.
+theorem cuKeep (r m : SpMap) (slot e o a : Nat) (P : SpMap -> Prop)
+    (kept : P (cuSpill r m e o))
+    (set : P (srStore (cuSpill r m e o) (swSub (r eight) slot) eight (natSub e o))) :
+    P (cuU r m slot e o a) :=
+  let u := cuSpill r m e o;
+  bitInd (fun (b : Bit) => P (pick SpMap b u (srStore u (swSub (r eight) slot) eight (natSub e o))))
+    kept set (leb a (natSub e o))
+
+theorem cuRead (r m : SpMap) (slot e o a : Nat)
+    (readA : Eq Nat (srLoad m (swSub (r eight) slot) eight) a) (fit : Lt e swBase)
+    (apart : BlApart (swSub (r eight) slot) (swSub (r eight) ib68)) :
+    Eq Nat (srLoad (cuU r m slot e o a) (swSub (r eight) slot) eight) (nmin a (natSub e o)) :=
+  let u := cuSpill r m e o;
+  let p := swSub (r eight) slot;
+  let x := natSub e o;
+  bitInd (fun (b : Bit) => Eq Nat (srLoad (pick SpMap b u (srStore u p eight x)) p eight) (pick Nat b a x))
+    (blMiss m p (swSub (r eight) ib68) x a apart readA) (brRead u p x (cuFit e o fit)) (leb a x)
+
+# Compose exact intermediate configurations without unfolding spRun.
+theorem cuThen (step : SpStep) (n k : Nat) (c d end : SpConfig)
+    (first : BlAfter step (fun (z : SpConfig) => Eq SpConfig z d) n c)
+    (last : BlAfter step (fun (z : SpConfig) => Eq SpConfig z end) k d) :
+    BlAfter step (fun (z : SpConfig) => Eq SpConfig z end) (add k n) c :=
+  let post := fun (z : SpConfig) => Eq SpConfig z end;
+  rtJoin step n k c (fun (z : SpConfig) => Eq SpConfig z d) post first
+    (fun (z : SpConfig) (eq : Eq SpConfig z d) => symm SpConfig z d eq (BlAfter step post k) last)
+
+# The carry bit is encoded as a word in the register map. JAE tests
+# the negation of CF, not ZF, so equality also takes the short path.
+def cuNext (pc : Nat) (ge : Bit) : Nat :=
+  pick Nat (notB (beq (pick Nat ge zero one) one)) (add pc ib0c) (add pc ib0a)
+
+theorem cuBranch (step : SpStep) (chain : NList) (pc : Nat) (c : SpConfig) (v u w t world : SpMap) (ge : Bit)
+    (head : BlAfter step (fun (z : SpConfig) => Eq SpConfig z (blAtSite chain (cuNext pc ge) v u world)) ib0a c)
+    (tail : BlAfter step (fun (z : SpConfig) => Eq SpConfig z (blAtSite chain (add pc ib0c) w t world))
+      two (blAtSite chain (add pc ib0a) v u world)) :
+    BlAfter step (fun (z : SpConfig) => Eq SpConfig z
+      (blAtSite chain (add pc ib0c) (pick SpMap ge v w) (pick SpMap ge u t) world)) (pick Nat ge ib0a ib0c) c :=
+  let cut := fun (b : Bit) => blAtSite chain (cuNext pc b) v u world;
+  let end := fun (b : Bit) => blAtSite chain (add pc ib0c) (pick SpMap b v w) (pick SpMap b u t) world;
+  let to := fun (z : SpConfig) (n : Nat) => BlAfter step (fun (d : SpConfig) => Eq SpConfig d z) n c;
+  bitInd (fun (b : Bit) => to (cut b) ib0a -> to (end b) (pick Nat b ib0a ib0c))
+    (fun (short : to (cut yes) ib0a) => short)
+    (fun (long : to (cut no) ib0a) => cuThen step ib0a two c (cut no) (end no) long tail) ge head
+
+# Single shared proof. Operand bytes are supplied by the axis-specific
+# CkCode lookups, while the opcodes and jump destination are fixed.
+theorem cuRun (code : SxCode) (pc i j slot : Nat) (bi bj ba bn bw : NList)
+    (s0 : Eq SxSite (code pc) (sxOrd so_k i ib70 bi))
+    (s1 : Eq SxSite (code (succ pc)) (sxOrd so_b j ib70 bj))
+    (s2 : Eq SxSite (code (add pc two)) ckT14)
+    (s3 : Eq SxSite (code (add pc three)) ckT15)
+    (s4 : Eq SxSite (code (add pc four)) ckT16)
+    (s5 : Eq SxSite (code (add pc five)) ckT17)
+    (s6 : Eq SxSite (code (add pc six)) ckT18)
+    (s7 : Eq SxSite (code (add pc seven)) (sxOrd so_b slot ib70 ba))
+    (s8 : Eq SxSite (code (add pc eight)) ckT20)
+    (s9 : Eq SxSite (code (add pc ib09)) (sxOrd so_N (add pc ib0c) ib70 bn))
+    (s10 : Eq SxSite (code (add pc ib0a)) ckT22)
+    (s11 : Eq SxSite (code (add pc ib0b)) (sxOrd so_m slot ib70 bw))
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (e o a : Nat)
+    (readE : Eq Nat (srLoad m (swSub (r eight) i) eight) e)
+    (readO : Eq Nat (srLoad m (swSub (r eight) j) eight) o)
+    (readA : Eq Nat (srLoad m (swSub (r eight) slot) eight) a) (fit : Lt e swBase)
+    (apart : BlApart (swSub (r eight) slot) (swSub (r eight) ib68)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain (add pc ib0c) (cuV r e o a) (cuU r m slot e o a) world))
+      (cuCount e o a) (blAtSite chain pc r m world) :=
+  let first := cuSubtract code pc i j bi bj s0 s1 s2 s3 s4 s5 ip raw env chain r m world e o readE readO fit;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let fp := r eight;
+  let base := cuBase r e o;
+  let x := natSub e o;
+  let ge := leb a x;
+  let u := cuSpill r m e o;
+  let t := srStore u (swSub fp slot) eight x;
+  let reload := brRead m (swSub fp ib68) x (cuFit e o fit);
+  let amount := blMiss m (swSub fp slot) (swSub fp ib68) x a apart readA;
+  let at := fun (k : Nat) (v : SpMap) => blAtSite chain (add pc k) v u world;
+  let edge := fun (k : Nat) (v : SpMap) => blPeek chain code (add pc k) v u world ip raw env;
+  let r6 := cuSat r e o;
+  let r7 := upd r6 zero x;
+  let r8 := upd r7 one a;
+  let r9 := cuCmp r e o a;
+  let r11 := upd r9 zero x;
+  let c0 := blAtSite chain pc r m world;
+  let c6 := at six r6;
+  let c7 := at seven r7;
+  let c8 := at eight r8;
+  let c9 := at ib09 r9;
+  let cut := blAtSite chain (cuNext pc ge) r9 u world;
+  let c10 := at ib0a r9;
+  let c11 := at ib0b r11;
+  let end := blAtSite chain (add pc ib0c) r11 t world;
+  let post := fun (c : SpConfig) => Eq SpConfig c cut;
+  let e6 := edge six r6 ckT18 c7 s6 (cuLoad chain (add pc seven) r6 u world fp ib68 zero x base reload);
+  let e7 := edge seven r7 (sxOrd so_b slot ib70 ba) c8 s7
+    (cuLoad chain (add pc eight) r7 u world fp slot one a base amount);
+  let e8 := edge eight r8 ckT20 c9 s8 (refl SpConfig c9);
+  let e9 := edge ib09 r9 (sxOrd so_N (add pc ib0c) ib70 bn) cut s9 (refl SpConfig cut);
+  let e10 := edge ib0a r9 ckT22 c11 s10 (cuLoad chain (add pc ib0b) r9 u world fp ib68 zero x base reload);
+  let e11 := edge ib0b r11 (sxOrd so_m slot ib70 bw) end s11
+    (cuStore chain (add pc ib0c) r11 u world fp slot x base (refl Nat x));
+  let middle := blStep step post three c6 c7 e6
+    (blStep step post two c7 c8 e7 (blStep step post one c8 c9 e8 e9));
+  let head := cuThen step six four c0 c6 cut first middle;
+  let tail := blStep step (fun (c : SpConfig) => Eq SpConfig c end) one c10 c11 e10 e11;
+  cuBranch step chain pc c0 r9 u r11 t world ge head tail
+
+theorem cuWidth (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (e o a : Nat)
+    (readE : Eq Nat (srLoad m (swSub (r eight) ib38) eight) e)
+    (readO : Eq Nat (srLoad m (swSub (r eight) ib10) eight) o)
+    (readA : Eq Nat (srLoad m (swSub (r eight) ib20) eight) a) (fit : Lt e swBase)
+    (apart : BlApart (swSub (r eight) ib20) (swSub (r eight) ib68)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib52 (cuV r e o a) (cuU r m ib20 e o a) world))
+      (cuCount e o a) (blAtSite chain ib46 r m world) :=
+  cuRun code ib46 ib38 ib10 ib20 (siBytes ckT12) (siBytes ckT13) (siBytes ckT19) (siBytes ckT21) (siBytes ckT23)
+    (sites ib0c decide) (sites ib0d decide) (sites ib0e decide) (sites ib0f decide)
+    (sites ib10 decide) (sites ib11 decide) (sites ib12 decide) (sites ib13 decide)
+    (sites ib14 decide) (sites ib15 decide) (sites ib16 decide) (sites ib17 decide)
+    ip raw env chain r m world e o a readE readO readA fit apart
+
+theorem cuHeight (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (e o a : Nat)
+    (readE : Eq Nat (srLoad m (swSub (r eight) ib40) eight) e)
+    (readO : Eq Nat (srLoad m (swSub (r eight) ib18) eight) o)
+    (readA : Eq Nat (srLoad m (swSub (r eight) ib28) eight) a) (fit : Lt e swBase)
+    (apart : BlApart (swSub (r eight) ib28) (swSub (r eight) ib68)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib6c (cuV r e o a) (cuU r m ib28 e o a) world))
+      (cuCount e o a) (blAtSite chain ib60 r m world) :=
+  cuRun code ib60 ib40 ib18 ib28 (siBytes ckT38) (siBytes ckT39) (siBytes ckT45) (siBytes ckT47) (siBytes ckT49)
+    (sites ib26 decide) (sites ib27 decide) (sites ib28 decide) (sites ib29 decide)
+    (sites ib2a decide) (sites ib2b decide) (sites ib2c decide) (sites ib2d decide)
+    (sites ib2e decide) (sites ib2f decide) (sites ib30 decide) (sites ib31 decide)
+    ip raw env chain r m world e o a readE readO readA fit apart

@@ -1,0 +1,94 @@
+import ClipRange
+import FillContinue
+import FillGeometry
+
+def cyDone (out : SpMap) (s : PxMem) : Prop := FwDone (s Nat) out
+
+# This interpretation can reach done only before a call. Return, jumps
+# to other cuts and every memory effect (including reads) are forbidden.
+def cySkip (m out : SpMap) : FwCut :=
+  fwPart FwCut (ArchBody_brFill_paint Av FwRun) (fun (v : Av) => fwReject)
+    (fun (a b c : Av) (k : Av -> FwRun) => fwReject)
+    (fun (a b c d e f : Av) => fwReject) (fun (flag : FwFlag) => FwDone m out)
+
+# The other arm joins the one-use call in FwSource to the real callee.
+# Its return and the resumed pointer must be the very same witness.
+def CyCall (d x y w c width bottom : Nat) (m out : SpMap) : Prop :=
+  forall (Q : Prop), (forall (k p : Nat), Eq Nat bottom (add y (succ k)) -> Lt zero w ->
+    PuExec d x y m p -> FwSource d x y p w (succ k) c width m out -> Q) -> Q
+
+def cyPaint (out : SpMap) (d x y w c width bottom : Av) (s : PxMem) : Prop :=
+  FChoice (pxLt y bottom)
+    (CyCall (avN d) (avN x) (avN y) (avN w) (avN c) (avN width) (avN bottom) (s Nat) out)
+    (cySkip (s Nat) out d x y w c width bottom fwBefore)
+
+def CySource (d x y w h rgb : Nat) (m out : SpMap) : Prop :=
+  CsExec d x y w h rgb m (cyPaint out) (cyDone out)
+
+theorem cyZero (d x y w h rgb : Nat) (m : SpMap) (empty : Eq Nat (csWidth (puWidth d m) x w) zero) :
+    CySource d x y w h rgb m m :=
+  let width := puWidth d m;
+  let c := csWidth width x w;
+  let scroll := puScroll d m;
+  let next := cyPaint m (av d) (av x) (av (csLine scroll y)) (av c) (av rgb) (av width)
+    (av (csBottom (puHeight d m) scroll y h)) (pxMem m);
+  csSource d x y w h rgb m (cyPaint m) (cyDone m) (fun (eq : Eq Nat c zero) => fwDone m)
+    (fun (pos : Lt zero c) => lt_irrefl zero next (empty (Lt zero) pos))
+
+theorem cyShort (d x y w h rgb : Nat) (m : SpMap) (pos : Lt zero (csWidth (puWidth d m) x w))
+    (gone : Le (csBottom (puHeight d m) (puScroll d m) y h) (csLine (puScroll d m) y)) :
+    CySource d x y w h rgb m m :=
+  let width := puWidth d m;
+  let c := csWidth width x w;
+  let i := csLine (puScroll d m) y;
+  let b := csBottom (puHeight d m) (puScroll d m) y h;
+  let miss := fun (lt : Lt i b) => not_lt_le i b lt gone;
+  let stop := cySkip m m (av d) (av x) (av i) (av c) (av rgb) (av width) (av b) fwBefore;
+  csSource d x y w h rgb m (cyPaint m) (cyDone m) (fun (eq : Eq Nat c zero) => fwDone m)
+    (fun (live : Lt zero c) => fNo (Lt i b) (CyCall d x i c rgb width b m m) stop miss
+      (fNo (Lt i b) FFalse (FwDone m m) miss (fwDone m)))
+
+theorem cyPainted (d x y w h rgb : Nat) (m : SpMap) (n k : Nat)
+    (base : Lt zero (puPixels d m))
+    (span : Lt (add (puPixels d m) (mul four (mul (puWidth d m) (puHeight d m)))) swBase)
+    (view : Lt (add (puScroll d m) (puHeight d m)) swBase)
+    (count : Eq Nat (csWidth (puWidth d m) x w) (succ n))
+    (limit : Eq Nat (csBottom (puHeight d m) (puScroll d m) y h) (add (csLine (puScroll d m) y) (succ k))) :
+    CySource d x y w h rgb m (fyGrid rgb (succ n) (mul four (puWidth d m)) (succ k)
+      (puNatural (puPixels d m) (puWidth d m) x (natSub (csLine (puScroll d m) y) (puScroll d m))) m) :=
+  let pixels := puPixels d m;
+  let width := puWidth d m;
+  let height := puHeight d m;
+  let scroll := puScroll d m;
+  let i := csLine scroll y;
+  let row := natSub i scroll;
+  let b := csBottom height scroll y h;
+  let c := csWidth width x w;
+  let z := succ n;
+  let t := succ k;
+  let p := puNatural pixels width x row;
+  let pitch := mul four width;
+  let out := fyGrid rgb z pitch t p m;
+  let pos := symm Nat c z count (Lt zero) (le_zero n);
+  let cols := count (fun (a : Nat) => Le (add x a) width) (crCols width x w pos);
+  let rows := crRows height scroll y h t view limit (le_zero k);
+  let top := crTop scroll y;
+  let hit := puHitNat d x i m span (fhClip x z width zero cols (le_zero n)) top
+    (fhClip row t height zero rows (le_zero k));
+  let end := add scroll (add row t);
+  let edge := puBound end (add scroll height) (add_le_add_l (add row t) height scroll rows) view;
+  let vertical := crRestore scroll i top (fun (a : Nat) => Lt (add a t) swBase)
+    (symm Nat (add (add scroll row) t) end (add_assoc scroll row t) (fun (a : Nat) => Lt a swBase) edge);
+  let fit := fhFit pixels width height x row z t span cols rows;
+  let wide := fhPitch pixels width height row t span rows (le_zero k);
+  let live := le_trans one pixels p base (le_add_r pixels (mul four (add x (mul width row))));
+  let paint := fwPaint d x i p n k rgb width m live vertical fit
+    (puBound (mul four z) pitch (fhStride width x z cols) wide) wide;
+  let run := symm Nat c z count (fun (a : Nat) => FwSource d x i p a t rgb width m out) paint;
+  let call := fun (Q : Prop) (give : forall (j q : Nat), Eq Nat b (add i (succ j)) -> Lt zero c ->
+      PuExec d x i m q -> FwSource d x i q c (succ j) rgb width m out -> Q) => give k p limit pos hit run;
+  let stop := cySkip m out (av d) (av x) (av i) (av c) (av rgb) (av width) (av b) fwBefore;
+  csSource d x y w h rgb m (cyPaint out) (cyDone out)
+    (fun (eq : Eq Nat c zero) => lt_irrefl zero (FwDone m out) (eq (Lt zero) pos))
+    (fun (ok : Lt zero c) => fYes (Lt i b) (CyCall d x i c rgb width b m out) stop
+      (symm Nat b (add i t) limit (Lt i) (le_add_r i k)) call)

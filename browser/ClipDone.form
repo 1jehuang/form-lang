@@ -1,0 +1,87 @@
+import ClipStack
+import ClipFinish
+import FillExit
+
+# RET must match the outer link, not the nested CALL. The terminal case
+# stays at the last instruction of this pair.
+def CjReturn (chain : NList) (r world : SpMap) (end : SpConfig) : Prop := forall (Q : Prop),
+  (forall (a u : SpMap), Eq SpConfig end (feEnd ib3a chain a u world) -> Eq Nat (a zero) zero ->
+    Eq Nat (a eight) (r eight) -> Eq Nat (a seven) (swAdd (r seven) eight) -> Q) -> Q
+
+def CjDone (chain : NList) (r m world : SpMap) (end : SpConfig) : Prop := forall (Q : Prop),
+  (CjReturn chain r world end -> BlBytes (gdRam end) -> CvFrame (ceBase r) m (gdRam end) -> Q) -> Q
+
+theorem cjLink (ip r m u : SpMap) (stack : PmStack (ceRegs r)) (live : CvLive (ceBase r) (r eight) m u) :
+    forall (chain : NList), FeLink chain ip (ceBase r) m -> FeLink chain ip (ceBase r) u :=
+  let f := ceBase r;
+  let a := swAdd f eight;
+  let P := fun (l : NList) => FeLink l ip f m -> FeLink l ip f u;
+  let same := cvField f (r eight) m u live a
+    (fun (j : Nat) (hi : Lt j eight) (i : Nat) (small : Le i ib68) => cjAbove r stack i small j hi);
+  siListInd P (fun (ok : Truth) => ok) (fun (next : Nat) (tail : NList) (ih : P tail)
+      (ok : Eq Nat (srLoad m a eight) (ip next)) => trans Nat (srLoad u a eight) (srLoad m a eight) (ip next) same ok)
+
+theorem cjResume (chain : NList) (r world a u : SpMap) (end : SpConfig)
+    (eq : Eq SpConfig end (feEnd ib3a chain a u world)) (rax : Eq Nat (a zero) zero)
+    (base : Eq Nat (a eight) (r eight)) (top : Eq Nat (a seven) (swAdd (swAdd (ceBase r) eight) eight))
+    (pop : CjPop r) : CjReturn chain r world end :=
+  fun (Q : Prop) (give : forall (v t : SpMap), Eq SpConfig end (feEnd ib3a chain v t world) -> Eq Nat (v zero) zero ->
+      Eq Nat (v eight) (r eight) -> Eq Nat (v seven) (swAdd (r seven) eight) -> Q) =>
+    give a u eq rax base (pop (fun (s : Nat) => Eq Nat (a seven) (swAdd s eight)) top)
+
+theorem cjEnd (chain : NList) (r m world a u : SpMap) (bp : Eq Nat (a eight) (ceBase r)) (pop : CjPop r)
+    (live : CvLive (ceBase r) (r eight) m u) : CjDone chain r m world (feEnd ib3a chain (feRegs a u) u world) :=
+  let fp := ceBase r;
+  let v := feRegs a u;
+  let end := feEnd ib3a chain v u world;
+  let saved := symm Nat (a eight) fp bp (fun (p : Nat) => Eq Nat (srLoad u p eight) (r eight))
+    (CvLive_base fp (r eight) m u live);
+  let top := bp (fun (p : Nat) => Eq Nat (v seven) (swAdd (swAdd p eight) eight)) (feRsp a u);
+  let same := siListInd (fun (l : NList) => Eq SpMap (gdRam (feEnd ib3a l v u world)) u)
+    (refl SpMap u) (fun (next : Nat) (tail : NList) (ih : Eq SpMap (gdRam (feEnd ib3a tail v u world)) u) =>
+      refl SpMap u) chain;
+  fun (Q : Prop) (give : CjReturn chain r world end -> BlBytes (gdRam end) -> CvFrame fp m (gdRam end) -> Q) =>
+    give (cjResume chain r world v u end (refl SpConfig end) (feRax a u) saved top pop)
+      (symm SpMap (gdRam end) u same BlBytes (CvLive_bytes fp (r eight) m u live))
+      (symm SpMap (gdRam end) u same (CvFrame fp m) (CvLive_frame fp (r eight) m u live))
+
+# The zero-width path reaches the same epilogue without reading scroll.
+theorem cxEmpty (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (empty : Eq Nat (cxW r m) zero)
+    (first : CxRun (sxMachine code ip blPermit raw blQuiet env) chain r m world (cxLowN r m) ib52 (CxLow r m)) :
+    CxRun (sxMachine code ip blPermit raw blQuiet env) chain r m world (add four (cxLowN r m)) iba8 (CxLow r m) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := CxAt chain r world iba8 (CxLow r m);
+  let w := cxW r m;
+  cxJoin step chain r m world (cxLowN r m) ib52 (CxLow r m) first four post
+    (fun (a u : SpMap) (bp : Eq Nat (a eight) (ceBase r)) (sp : Eq Nat (a seven) (cxSp r))
+        (ok : CxLow r m (a eight) u) =>
+      let fp := a eight;
+      let here := blAtSite chain ib52 a u world;
+      let P := BlAfter step post four here;
+      let word := CvWord fp u;
+      ok P (fun (live : CvLive fp (r eight) m u)
+          (args : CvArgs fp u (r four) (r three) (r two) w (r five) (r six) (cxWidth r m)) =>
+        args P (fun (D : word ib08 (r four)) (X : word ib10 (r three)) (Y : word ib18 (r two)) (W : word ib20 w)
+            (H : word ib28 (r five)) (C : word ib30 (r six)) (B : word ib38 (cxWidth r m)) =>
+          cxAt step chain r world here four iba8 (CxLow r m) (cbGuardV a w) u bp sp ok
+            (cbZero code sites ip raw env chain a u world w W empty))))
+
+theorem cjDone (code : SxCode) (sites : FeCode ib3a code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (stack : PmStack (ceRegs r)) (pop : CjPop r)
+    (outer : FeLink chain ip (ceBase r) m) (n : Nat) (P : CxState)
+    (first : CxRun (sxMachine code ip blPermit raw blQuiet env) chain r m world n iba8 P)
+    (frame : forall (f : Nat) (u : SpMap), P f u -> CvLive f (r eight) m u) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (CjDone chain r m world) (add three n)
+      (blAtSite chain ib3a r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let fp := ceBase r;
+  let post := CjDone chain r m world;
+  cxJoin step chain r m world n iba8 P first three post
+    (fun (a u : SpMap) (bp : Eq Nat (a eight) fp) (sp : Eq Nat (a seven) (cxSp r)) (ok : P (a eight) u) =>
+      let live := bp (fun (f : Nat) => CvLive f (r eight) m u) (frame (a eight) u ok);
+      let link := cjLink ip r m u stack live chain outer;
+      let run := feExit ib3a code sites ip raw env chain a u world
+        (symm Nat (a eight) fp bp (fun (f : Nat) => FeLink chain ip f u) link);
+      symm SpConfig (shFinal (spRun step three (blAtSite chain iba8 a u world))) (feEnd ib3a chain (feRegs a u) u world)
+        run post (cjEnd chain r m world a u bp pop live))

@@ -1,0 +1,50 @@
+import ClipSpills
+import ClipAmounts
+import ClipRange
+
+# These expressions use the original ABI arguments and document bytes.
+def cxWidth (r m : SpMap) : Nat := puWidth (r four) m
+def cxHeight (r m : SpMap) : Nat := puHeight (r four) m
+def cxScroll (r m : SpMap) : Nat := puScroll (r four) m
+def cxPixels (r m : SpMap) : Nat := puPixels (r four) m
+def cxW (r m : SpMap) : Nat := csWidth (cxWidth r m) (r three) (r one)
+def cxEndY (r m : SpMap) : Nat := swAdd (cxHeight r m) (cxScroll r m)
+def cxH (r m : SpMap) : Nat := nmin (r five) (natSub (cxEndY r m) (r two))
+def cxY (r m : SpMap) : Nat := csLine (cxScroll r m) (r two)
+def cxBottom (r m : SpMap) : Nat := csBottom (cxHeight r m) (cxScroll r m) (r two) (r five)
+def cxSp (r : SpMap) : Nat := swSub (ceBase r) ib70
+
+def CxState : Type := Nat -> SpMap -> Prop
+def CxHomes (r m : SpMap) (y w h fp : Nat) (u : SpMap) : Prop :=
+  CvKeep fp (r eight) m u (r four) (r three) y w h (r six) (cxWidth r m)
+
+def CxAt (chain : NList) (r world : SpMap) (pc : Nat) (P : CxState) (c : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (a u : SpMap), Eq SpConfig c (blAtSite chain pc a u world) ->
+    Eq Nat (a eight) (ceBase r) -> Eq Nat (a seven) (cxSp r) -> P (a eight) u -> Q) -> Q
+
+def CxRun (step : SpStep) (chain : NList) (r m world : SpMap) (n pc : Nat) (P : CxState) : Prop :=
+  BlAfter step (CxAt chain r world pc P) n (blAtSite chain ib3a r m world)
+
+# Convert just the final register projections, leaving all intermediate
+# register updates, flags and live byte stores in the checked history.
+theorem cxAt (step : SpStep) (chain : NList) (r world : SpMap) (start : SpConfig) (n pc : Nat)
+    (P : CxState) (a u : SpMap) (bp : Eq Nat (a eight) (ceBase r)) (sp : Eq Nat (a seven) (cxSp r))
+    (ok : P (a eight) u)
+    (run : BlAfter step (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain pc a u world)) n start) :
+    BlAfter step (CxAt chain r world pc P) n start :=
+  let end := shFinal (spRun step n start);
+  fun (Q : Prop) (give : forall (v t : SpMap), Eq SpConfig end (blAtSite chain pc v t world) ->
+       Eq Nat (v eight) (ceBase r) -> Eq Nat (v seven) (cxSp r) -> P (v eight) t -> Q) => give a u run bp sp ok
+
+theorem cxJoin (step : SpStep) (chain : NList) (r m world : SpMap) (n pc : Nat) (P : CxState)
+    (first : CxRun step chain r m world n pc P) (k : Nat) (post : SpConfig -> Prop)
+    (next : forall (a u : SpMap), Eq Nat (a eight) (ceBase r) -> Eq Nat (a seven) (cxSp r) ->
+      P (a eight) u -> BlAfter step post k (blAtSite chain pc a u world)) :
+    BlAfter step post (add k n) (blAtSite chain ib3a r m world) :=
+  let pre := CxAt chain r world pc P;
+  let then := BlAfter step post k;
+  rtJoin step n k (blAtSite chain ib3a r m world) pre post first
+    (fun (c : SpConfig) (at : pre c) => at (then c)
+      (fun (a u : SpMap) (eq : Eq SpConfig c (blAtSite chain pc a u world))
+          (bp : Eq Nat (a eight) (ceBase r)) (sp : Eq Nat (a seven) (cxSp r)) (ok : P (a eight) u) =>
+        symm SpConfig c (blAtSite chain pc a u world) eq then (next a u bp sp ok)))

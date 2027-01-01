@@ -1,0 +1,129 @@
+import ClipSites
+import LoadedSteps
+
+# brFill 50..59. The ADD wraps before the scroll comparison. Preserve
+# each concrete register update, including the reload on the longer path.
+def ctV (r : SpMap) (y h scroll : Nat) : SpMap :=
+  let sum := upd (upd (upd r zero y) one h) zero (swAdd y h);
+  sxFlags (upd (upd sum zero scroll) one y)
+def ctU (r m : SpMap) (y h : Nat) : SpMap :=
+  srStore m (swSub (r eight) ib40) eight (swAdd y h)
+def ctRaiseV (r : SpMap) (y h scroll : Nat) : SpMap := upd (ctV r y h scroll) zero scroll
+def ctRaiseU (r m : SpMap) (y h scroll : Nat) : SpMap :=
+  srStore (ctU r m y h) (swSub (r eight) ib18) eight scroll
+
+# CMP scroll,y sets CF on scroll < y and ZF on equality. JBE tests
+# their disjunction. Stripping a common successor preserves both bits.
+def ctJump (scroll y : Nat) : Bit :=
+  orB (beq (pick Nat (leb y scroll) zero one) one) (beq (pick Nat (beq scroll y) one zero) one)
+
+theorem ctJbe : forall (scroll y : Nat), Same (ctJump scroll y) (leb scroll y) :=
+  let P := fun (s a : Nat) => Same (ctJump s a) (leb s a);
+  natInd (fun (s : Nat) => forall (a : Nat), P s a)
+    (fun (a : Nat) => nat_cases a (P zero) (refl Bit yes) (fun (k : Nat) => refl Bit yes))
+    (fun (s : Nat) (ih : forall (a : Nat), P s a) (a : Nat) =>
+      nat_cases a (P (succ s)) (refl Bit no) ih)
+
+theorem ctRun (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (y h scroll : Nat)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readH : Eq Nat (srLoad m (swSub (r eight) ib28) eight) h)
+    (readScroll : Eq Nat (srLoad m (swSub (r eight) ib48) eight) scroll)
+    (apartY : BlApart (swSub (r eight) ib18) (swSub (r eight) ib40))
+    (apartScroll : BlApart (swSub (r eight) ib48) (swSub (r eight) ib40))
+    (keep : Bit) (test : Same (leb scroll y) keep) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain (pick Nat keep ib76 ib74) (ctV r y h scroll) (ctU r m y h) world))
+      eight (blAtSite chain ib6c r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let load := fun (pc : Nat) (a u : SpMap) (dst addr v : Nat) =>
+    congr Nat SpConfig (fun (n : Nat) => at pc (upd a dst n) u) (srLoad u addr eight) v;
+  let ySlot := swSub (r eight) ib18;
+  let bottomSlot := swSub (r eight) ib40;
+  let scrollSlot := swSub (r eight) ib48;
+  let bottom := swAdd y h;
+  let data := ctU r m y h;
+  let r51 := upd r zero y;
+  let r52 := upd r51 one h;
+  let r53 := upd r52 zero bottom;
+  let r55 := upd r53 zero scroll;
+  let r56 := upd r55 one y;
+  let r57 := ctV r y h scroll;
+  let c50 := at ib6c r m;
+  let c51 := at ib6d r51 m;
+  let c52 := at ib6e r52 m;
+  let c53 := at ib6f r53 m;
+  let c54 := at ib70 r53 data;
+  let c55 := at ib71 r55 data;
+  let c56 := at ib72 r56 data;
+  let c57 := at ib73 r57 data;
+  let end := at (pick Nat keep ib76 ib74) r57 data;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e50 := edge ib6c r m ckT50 c51 (sites ib32 decide) (load ib6d r m zero ySlot y readY);
+  let e51 := edge ib6d r51 m ckT51 c52 (sites ib33 decide)
+    (load ib6e r51 m one (swSub (r eight) ib28) h readH);
+  let e52 := edge ib6e r52 m ckT52 c53 (sites ib34 decide) (refl SpConfig c53);
+  let e53 := edge ib6f r53 m ckT53 c54 (sites ib35 decide) (refl SpConfig c54);
+  let e54 := edge ib70 r53 data ckT54 c55 (sites ib36 decide)
+    (load ib71 r53 data zero scrollSlot scroll (blMiss m scrollSlot bottomSlot bottom scroll apartScroll readScroll));
+  let e55 := edge ib71 r55 data ckT55 c56 (sites ib37 decide)
+    (load ib72 r55 data one ySlot y (blMiss m ySlot bottomSlot bottom y apartY readY));
+  let e56 := edge ib72 r56 data ckT56 c57 (sites ib38 decide) (refl SpConfig c57);
+  let e57 := edge ib73 r57 data ckT57 end (sites ib39 decide)
+    (congr Bit SpConfig (fun (b : Bit) => at (pick Nat b ib76 ib74) r57 data)
+      (ctJump scroll y) keep (trans Bit (ctJump scroll y) (leb scroll y) keep (ctJbe scroll y) test));
+  blStep step post seven c50 c51 e50
+    (blStep step post six c51 c52 e51
+    (blStep step post five c52 c53 e52
+    (blStep step post four c53 c54 e53
+    (blStep step post three c54 c55 e54
+    (blStep step post two c55 c56 e55
+    (blStep step post one c56 c57 e56 e57))))))
+
+theorem ctKeep (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (y h scroll : Nat)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readH : Eq Nat (srLoad m (swSub (r eight) ib28) eight) h)
+    (readScroll : Eq Nat (srLoad m (swSub (r eight) ib48) eight) scroll)
+    (apartY : BlApart (swSub (r eight) ib18) (swSub (r eight) ib40))
+    (apartScroll : BlApart (swSub (r eight) ib48) (swSub (r eight) ib40)) (guard : Le scroll y) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib76 (ctV r y h scroll) (ctU r m y h) world))
+      eight (blAtSite chain ib6c r m world) :=
+  ctRun code sites ip raw env chain r m world y h scroll readY readH readScroll apartY apartScroll yes guard
+
+theorem ctRaise (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (y h scroll : Nat)
+    (readY : Eq Nat (srLoad m (swSub (r eight) ib18) eight) y)
+    (readH : Eq Nat (srLoad m (swSub (r eight) ib28) eight) h)
+    (readScroll : Eq Nat (srLoad m (swSub (r eight) ib48) eight) scroll)
+    (apartY : BlApart (swSub (r eight) ib18) (swSub (r eight) ib40))
+    (apartScroll : BlApart (swSub (r eight) ib48) (swSub (r eight) ib40)) (guard : Lt y scroll) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib76 (ctRaiseV r y h scroll) (ctRaiseU r m y h scroll) world))
+      ib0a (blAtSite chain ib6c r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let skip := Same (leb scroll y) no;
+  let test := bit_cases (leb scroll y) skip
+    (fun (bad : Le scroll y) => not_lt_le y scroll guard bad skip) (fun (ok : skip) => ok);
+  let first := ctRun code sites ip raw env chain r m world y h scroll readY readH readScroll apartY apartScroll no test;
+  let data := ctU r m y h;
+  let slot := swSub (r eight) ib48;
+  let reload := blMiss m slot (swSub (r eight) ib40) (swAdd y h) scroll apartScroll readScroll;
+  let r58 := ctV r y h scroll;
+  let r59 := ctRaiseV r y h scroll;
+  let c58 := blAtSite chain ib74 r58 data world;
+  let c59 := blAtSite chain ib75 r59 data world;
+  let c60 := blAtSite chain ib76 r59 (ctRaiseU r m y h scroll) world;
+  let post := fun (c : SpConfig) => Eq SpConfig c c60;
+  let e58 := blPeek chain code ib74 r58 data world ip raw env ckT58 c59 (sites ib3a decide)
+    (congr Nat SpConfig (fun (v : Nat) => blAtSite chain ib75 (upd r58 zero v) data world)
+      (srLoad data slot eight) scroll reload);
+  let e59 := blPeek chain code ib75 r59 data world ip raw env ckT59 c60 (sites ib3b decide) (refl SpConfig c60);
+  rtJoin step eight two (blAtSite chain ib6c r m world) (fun (c : SpConfig) => Eq SpConfig c c58) post first
+    (fun (c : SpConfig) (eq : Eq SpConfig c c58) =>
+      symm SpConfig c c58 eq (BlAfter step post two) (blStep step post one c58 c59 e58 e59))

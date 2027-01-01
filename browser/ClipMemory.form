@@ -1,0 +1,50 @@
+import StackWords
+import ByteRam
+
+# RBP through RBP-104 includes the saved register and the lowest spill
+# (limit). The eight bytes of the caller's return IP are above this band.
+def CvOutside (fp q : Nat) : Prop := forall (i : Nat), Le i ib68 -> SrOutside q (swSub fp i) eight
+def CvField (fp a : Nat) : Prop := forall (i : Nat), Lt i eight -> CvOutside fp (add a i)
+def CvWord (fp : Nat) (u : SpMap) (i x : Nat) : Prop := Eq Nat (srLoad u (swSub fp i) eight) x
+def cvPut (fp : Nat) (u : SpMap) (i x : Nat) : SpMap := srStore u (swSub fp i) eight x
+
+structure CvLayout (fp : Nat) : Prop where
+  room : Le ib68 fp;
+  fit : Lt fp swBase
+
+def CvFrame (fp : Nat) (m u : SpMap) : Prop := forall (q : Nat), CvOutside fp q -> Eq Nat (u q) (m q)
+
+structure CvLive (fp saved : Nat) (m u : SpMap) : Prop where
+  bytes : BlBytes u;
+  base : Eq Nat (srLoad u fp eight) saved;
+  frame : CvFrame fp m u
+
+theorem cvGap (fp : Nat) (layout : CvLayout fp) (i j : Nat) (gap : Le (add i eight) j) (small : Le j ib68) :
+    BlApart (swSub fp i) (swSub fp j) :=
+  sgApart fp i j (le_trans j ib68 fp small (CvLayout_room fp layout)) (CvLayout_fit fp layout) gap
+
+theorem cvField (fp saved : Nat) (m u : SpMap) (live : CvLive fp saved m u) (a : Nat) (field : CvField fp a) :
+    Eq Nat (srLoad u a eight) (srLoad m a eight) :=
+  bdLocal u m a eight (fun (i : Nat) (hi : Lt i eight) => CvLive_frame fp saved m u live (add a i) (field i hi))
+
+theorem cvPush (fp saved : Nat) (m : SpMap) (layout : CvLayout fp) (bytes : BlBytes m) (word : Lt saved swBase) :
+    CvLive fp saved m (srStore m fp eight saved) :=
+  CvLive_mk fp saved m (srStore m fp eight saved) (blByteStore m bytes fp eight saved) (brRead m fp saved word)
+    (fun (q : Nat) (clear : CvOutside fp q) => srStore_outside m q eight fp saved
+      (sgZero fp (CvLayout_fit fp layout) (fun (a : Nat) => SrOutside q a eight) (clear zero decide)))
+
+theorem cvStore (fp saved : Nat) (m u : SpMap) (layout : CvLayout fp) (live : CvLive fp saved m u)
+    (i x : Nat) (lo : Le eight i) (hi : Le i ib68) : CvLive fp saved m (cvPut fp u i x) :=
+  let a := swSub fp i;
+  let keep := sgZero fp (CvLayout_fit fp layout) (fun (p : Nat) => BlApart p a) (cvGap fp layout zero i lo hi);
+  CvLive_mk fp saved m (cvPut fp u i x) (blByteStore u (CvLive_bytes fp saved m u live) a eight x)
+    (blMiss u fp a x saved keep (CvLive_base fp saved m u live))
+    (fun (q : Nat) (clear : CvOutside fp q) => trans Nat (cvPut fp u i x q) (u q) (m q)
+      (srStore_outside u q eight a x (clear i hi)) (CvLive_frame fp saved m u live q clear))
+
+theorem cvKeep (fp : Nat) (layout : CvLayout fp) (u : SpMap) (j x i y : Nat)
+    (gap : Le (add i eight) j) (hi : Le j ib68) (read : CvWord fp u i y) : CvWord fp (cvPut fp u j x) i y :=
+  blMiss u (swSub fp i) (swSub fp j) x y (cvGap fp layout i j gap hi) read
+
+theorem cvNew (fp : Nat) (u : SpMap) (i x : Nat) (word : Lt x swBase) : CvWord fp (cvPut fp u i x) i x :=
+  brRead u (swSub fp i) x word

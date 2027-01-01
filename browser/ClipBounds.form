@@ -1,0 +1,144 @@
+import ClipSites
+import LoadedSteps
+import ByteRam
+
+# Local 24..27: reload the clipped width and test it against zero. JE
+# observes only the ZF just established by CMP, not the incoming flags.
+def cbGuardV (r : SpMap) (w : Nat) : SpMap := sxFlags (upd (upd r zero w) one zero)
+def cbNext (eq : Bit) : Nat := pick Nat (beq (pick Nat eq one zero) one) iba8 ib56
+
+theorem cbGuard (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (w : Nat)
+    (readW : Eq Nat (srLoad m (swSub (r eight) ib20) eight) w)
+    (eq : Bit) (cmp : Same (beq w zero) eq) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain (cbNext eq) (cbGuardV r w) m world))
+      four (blAtSite chain ib52 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a : SpMap) => blAtSite chain pc a m world;
+  let edge := fun (pc : Nat) (a : SpMap) => blPeek chain code pc a m world ip raw env;
+  let r25 := upd r zero w;
+  let r26 := upd r25 one zero;
+  let r27 := cbGuardV r w;
+  let c24 := at ib52 r;
+  let c25 := at ib53 r25;
+  let c26 := at ib54 r26;
+  let c27 := at ib55 r27;
+  let end := at (cbNext eq) r27;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e24 := edge ib52 r ckT24 c25 (sites ib18 decide)
+    (congr Nat SpConfig (fun (v : Nat) => at ib53 (upd r zero v)) (srLoad m (swSub (r eight) ib20) eight) w readW);
+  let e25 := edge ib53 r25 ckT25 c26 (sites ib19 decide) (refl SpConfig c26);
+  let e26 := edge ib54 r26 ckT26 c27 (sites ib1a decide) (refl SpConfig c27);
+  let e27 := edge ib55 r27 ckT27 end (sites ib1b decide)
+    (congr Bit SpConfig (fun (b : Bit) => at (cbNext b) r27) (beq w zero) eq cmp);
+  blStep step post three c24 c25 e24
+    (blStep step post two c25 c26 e25
+    (blStep step post one c26 c27 e26 e27))
+
+theorem cbPositive (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (w : Nat)
+    (readW : Eq Nat (srLoad m (swSub (r eight) ib20) eight) w) (positive : Lt zero w) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib56 (cbGuardV r w) m world))
+      four (blAtSite chain ib52 r m world) :=
+  let miss := Same (beq w zero) no;
+  cbGuard code sites ip raw env chain r m world w readW no
+    (bit_cases (beq w zero) miss
+      (fun (hit : Holds (beq w zero)) => lt_irrefl zero miss (beq_sound w zero hit (Lt zero) positive))
+      (fun (ok : miss) => ok))
+
+theorem cbZero (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (w : Nat)
+    (readW : Eq Nat (srLoad m (swSub (r eight) ib20) eight) w) (empty : Eq Nat w zero) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain iba8 (cbGuardV r w) m world))
+      four (blAtSite chain ib52 r m world) :=
+  cbGuard code sites ip raw env chain r m world w readW yes
+    (congr Nat Bit (fun (v : Nat) => beq v zero) w zero empty)
+
+# Local 28..37: spill scroll, then height, then overwrite the height slot
+# with the wrapped sum. Retain the intermediate store in the final RAM.
+def cbV (r : SpMap) (d scroll height : Nat) : SpMap :=
+  let first := upd (upd r zero d) zero scroll;
+  let second := upd (upd first zero d) zero height;
+  let args := upd (upd second zero height) one scroll;
+  upd args zero (swAdd height scroll)
+
+def cbU (r m : SpMap) (scroll height : Nat) : SpMap :=
+  let slot := swSub (r eight) ib40;
+  let first := srStore m (swSub (r eight) ib48) eight scroll;
+  srStore (srStore first slot eight height) slot eight (swAdd height scroll)
+
+theorem cbRun (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d scroll height : Nat)
+    (readD : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (readScroll : Eq Nat (srLoad m (swAdd d ib78) eight) scroll)
+    (readHeight : Eq Nat (srLoad m (swAdd d ib50) eight) height)
+    (apartD : BlApart (swSub (r eight) ib08) (swSub (r eight) ib48))
+    (apartHeight : BlApart (swAdd d ib50) (swSub (r eight) ib48))
+    (apartScroll : BlApart (swSub (r eight) ib48) (swSub (r eight) ib40))
+    (scrollFit : Lt scroll swBase) (heightFit : Lt height swBase) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c
+        (blAtSite chain ib60 (cbV r d scroll height) (cbU r m scroll height) world))
+      ib0a (blAtSite chain ib56 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let load := fun (pc : Nat) (a u : SpMap) (dst addr v : Nat) =>
+    congr Nat SpConfig (fun (n : Nat) => at pc (upd a dst n) u) (srLoad u addr eight) v;
+  let home := swSub (r eight) ib08;
+  let field := swAdd d ib50;
+  let slotS := swSub (r eight) ib48;
+  let slotH := swSub (r eight) ib40;
+  let m31 := srStore m slotS eight scroll;
+  let m34 := srStore m31 slotH eight height;
+  let againD := blMiss m home slotS scroll d apartD readD;
+  let fieldH := blMiss m field slotS scroll height apartHeight readHeight;
+  let againH := brRead m31 slotH height heightFit;
+  let againS := blMiss m31 slotS slotH height scroll apartScroll (brRead m slotS scroll scrollFit);
+  let r29 := upd r zero d;
+  let r30 := upd r29 zero scroll;
+  let r32 := upd r30 zero d;
+  let r33 := upd r32 zero height;
+  let r35 := upd r33 zero height;
+  let r36 := upd r35 one scroll;
+  let r37 := cbV r d scroll height;
+  let c28 := at ib56 r m;
+  let c29 := at ib57 r29 m;
+  let c30 := at ib58 r30 m;
+  let c31 := at ib59 r30 m31;
+  let c32 := at ib5a r32 m31;
+  let c33 := at ib5b r33 m31;
+  let c34 := at ib5c r33 m34;
+  let c35 := at ib5d r35 m34;
+  let c36 := at ib5e r36 m34;
+  let c37 := at ib5f r37 m34;
+  let end := at ib60 r37 (cbU r m scroll height);
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e28 := edge ib56 r m ckT28 c29 (sites ib1c decide)
+    (load ib57 r m zero home d readD);
+  let e29 := edge ib57 r29 m ckT29 c30 (sites ib1d decide)
+    (load ib58 r29 m zero (swAdd d ib78) scroll readScroll);
+  let e30 := edge ib58 r30 m ckT30 c31 (sites ib1e decide) (refl SpConfig c31);
+  let e31 := edge ib59 r30 m31 ckT31 c32 (sites ib1f decide)
+    (load ib5a r30 m31 zero home d againD);
+  let e32 := edge ib5a r32 m31 ckT32 c33 (sites ib20 decide)
+    (load ib5b r32 m31 zero field height fieldH);
+  let e33 := edge ib5b r33 m31 ckT33 c34 (sites ib21 decide) (refl SpConfig c34);
+  let e34 := edge ib5c r33 m34 ckT34 c35 (sites ib22 decide)
+    (load ib5d r33 m34 zero slotH height againH);
+  let e35 := edge ib5d r35 m34 ckT35 c36 (sites ib23 decide)
+    (load ib5e r35 m34 one slotS scroll againS);
+  let e36 := edge ib5e r36 m34 ckT36 c37 (sites ib24 decide) (refl SpConfig c37);
+  let e37 := edge ib5f r37 m34 ckT37 end (sites ib25 decide) (refl SpConfig end);
+  blStep step post ib09 c28 c29 e28
+    (blStep step post eight c29 c30 e29
+    (blStep step post seven c30 c31 e30
+    (blStep step post six c31 c32 e31
+    (blStep step post five c32 c33 e32
+    (blStep step post four c33 c34 e33
+    (blStep step post three c34 c35 e34
+    (blStep step post two c35 c36 e35
+    (blStep step post one c36 c37 e36 e37))))))))

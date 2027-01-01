@@ -1,0 +1,65 @@
+import ClipSource
+
+# Saturating subtraction cancels only after the origin fits.
+theorem crRestore (x width : Nat) (inside : Le x width) : Eq Nat (add x (natSub width x)) width :=
+  eq_trans (add_comm x (natSub width x)) (sub_add_le x width inside)
+
+theorem crCols (width x w : Nat) (pos : Lt zero (csWidth width x w)) :
+    Le (add x (csWidth width x w)) width :=
+  let c := csWidth width x w;
+  let room := natSub width x;
+  let bound := nmin_le_r w room;
+  let inside := le_of_not_le width x (fun (off : Le width x) =>
+    not_lt_le zero c pos (sub_eq_zero x width off (Le c) bound));
+  crRestore x width inside (Le (add x c)) (add_le_add_l c room x bound)
+
+theorem crPositive (w : Nat) (pos : Lt zero w) (Q : Prop)
+    (give : forall (n : Nat), Eq Nat w (succ n) -> Q) : Q :=
+  give (pred w) (eq_symm (sub_add_le one w pos))
+
+theorem crLength (a b : Nat) (pos : Lt a b) (Q : Prop)
+    (give : forall (k : Nat), Eq Nat b (add a (succ k)) -> Q) : Q :=
+  let k := natSub b (succ a);
+  give k (add_comm k a (fun (n : Nat) => Eq Nat b (succ n)) (eq_symm (sub_add_le (succ a) b pos)))
+
+theorem crMax (scroll y : Nat) : And (Le scroll (csLine scroll y)) (Le y (csLine scroll y)) :=
+  let test := leb scroll y;
+  let both := fun (n : Nat) => And (Le scroll n) (Le y n);
+  bitInd (fun (b : Bit) => Same test b -> both (pick Nat b y scroll))
+    (fun (le : Le scroll y) => and_intro le (le_refl y))
+    (fun (miss : Same test no) => and_intro (le_refl scroll) (le_of_not_le scroll y (bit_no_not test miss)))
+    test (eq_refl test)
+
+theorem crTop (scroll y : Nat) : Le scroll (csLine scroll y) := and_left (crMax scroll y)
+
+# Narrowing can lose a high limb but never increases the bottom, even
+# when the original y lies outside the word range.
+theorem crWordLe (n : Nat) : Le (swWord n) n :=
+  let a := swBits n;
+  let lo := val (lowK swWidth a);
+  let hi := mul swBase (val (shrK swWidth a));
+  arBits n (Le (swWord n))
+    (bitInd (fun (b : Bit) => Le (val (pick (N -> N) b (fun (v : N) => v) (lowK swWidth) a)) (val a))
+      (le_refl (val a)) (symm Nat (val a) (add lo hi) (split_sound swWidth a) (Le lo) (le_add_r lo hi))
+      (leb (nlen a) swWidth))
+
+# The positive span above the selected top forces a positive saturated
+# cut at the original y. Apply the horizontal bound to that cut, then
+# cancel scroll from both sides of the exclusive end bound.
+theorem crRows (height scroll y h k : Nat) (view : Lt (add scroll height) swBase)
+    (end : Eq Nat (csBottom height scroll y h) (add (csLine scroll y) k)) (pos : Lt zero k) :
+    Le (add (natSub (csLine scroll y) scroll) k) height :=
+  let line := csLine scroll y;
+  let row := natSub line scroll;
+  let cap := swAdd height scroll;
+  let cut := csWidth cap y h;
+  let raw := add y cut;
+  let bound := end (fun (n : Nat) => Le n raw) (crWordLe raw);
+  let live := add_le_cancel_l one cut y (le_trans (add y one) (add line k) raw
+    (add_le_add y line one k (and_right (crMax scroll y)) pos) bound);
+  let exact := eq_trans (sw_add_comm height scroll) (arPlus scroll height view);
+  let fit := exact (Le (add line k)) (le_trans (add line k) raw cap bound (crCols cap y h live));
+  let restore := eq_symm (crRestore scroll line (crTop scroll y));
+  add_le_cancel_l (add row k) height scroll
+    (add_assoc scroll row k (fun (n : Nat) => Le n (add scroll height))
+      (restore (fun (n : Nat) => Le (add n k) (add scroll height)) fit))

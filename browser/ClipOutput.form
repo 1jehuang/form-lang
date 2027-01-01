@@ -1,0 +1,72 @@
+import ClipBridge
+import PairResult
+
+# Pixels do not have a frame exclusion. For equality at an arbitrary
+# address, exclude only the two private stack regions of this call.
+def CjEffect (r out src : SpMap) : Prop := forall (q : Nat), CjAway r q -> Eq Nat (out q) (src q)
+def CjFrame (r m out : SpMap) (p pitch w h : Nat) : Prop := forall (q : Nat), CjAway r q ->
+  (forall (j : Nat), Lt j h -> SrOutside q (fyRow p pitch j) (mul four w)) -> Eq Nat (out q) (m q)
+
+def CjPaint (chain : NList) (r m world : SpMap) (w h : Nat) (end : SpConfig)
+    (pixels width height scroll x y c : Nat) : Prop :=
+  let row := natSub y scroll;
+  let p := puNatural pixels width x row;
+  let pitch := mul four width;
+  let out := gdRam end;
+  forall (Q : Prop), (CjReturn chain r world end -> BlBytes out -> FvPixels pixels width x row w h c out ->
+    CjEffect r out (fyGrid c w pitch h p m) -> CjFrame r m out p pitch w h -> Q) -> Q
+
+theorem cjAway (fp q : Nat) (clear : CvOutside fp q) : FvAway fp q :=
+  let miss := fun (i : Nat) => SrOutside q (ftSlot fp i) eight;
+  fun (Q : Prop) (give : FtOutside fp q -> miss ib20 -> miss ib38 -> Q) =>
+    give (fun (P : Prop) (take : miss ib18 -> miss ib50 -> miss ib58 -> miss ib60 -> P) =>
+      take (clear ib18 decide) (clear ib50 decide) (clear ib58 decide) (clear ib60 decide))
+      (clear ib20 decide) (clear ib38 decide)
+
+theorem cjEffect (r m a u out : SpMap) (w h : Nat) (bp : Eq Nat (a eight) (ceBase r))
+    (sp : Eq Nat (a seven) (cxSp r)) (live : CvLive (ceBase r) (r eight) m u) (equal : PmEffect a u w h out) :
+    CjEffect r out (fyGrid (pmInk a u) w (mul four (pmPitch a u)) h (pnAddress a u) m) :=
+  let fp := ceBase r;
+  let c := pmInk a u;
+  let pitch := mul four (pmPitch a u);
+  let p := pnAddress a u;
+  let grid := fyGrid c w pitch h p;
+  fun (q : Nat) (away : CjAway r q) =>
+    let clear := @and_left (CvOutside fp q) (PdOutside (ceRegs r) q) away;
+    let safe := @and_right (CvOutside fp q) (PdOutside (ceRegs r) q) away;
+    let same := CvLive_frame fp (r eight) m u live q clear;
+    let caller := symm Nat (a eight) fp bp (fun (f : Nat) => FvAway f q) (cjAway fp q clear);
+    let callee := symm Nat (a seven) (cxSp r) sp (fun (s : Nat) => PdOutside (cjAt s) q) safe;
+    trans Nat (out q) (grid u q) (grid m q) (equal q callee caller) (fvPoint c w pitch q h p u m same)
+
+theorem cjBack (chain : NList) (r m u world : SpMap) (end : SpConfig) (pop : CjPop r)
+    (live : CvLive (ceBase r) (r eight) m u) (ret : FzReturn ib3a chain world (ceBase r) u end) :
+    CjReturn chain r world end :=
+  let fp := ceBase r;
+  let result := CjReturn chain r world end;
+  ret result (fun (v t : SpMap) (eq : Eq SpConfig end (feEnd ib3a chain v t world)) (rax : Eq Nat (v zero) zero)
+      (base : Eq Nat (v eight) (srLoad u fp eight)) (top : Eq Nat (v seven) (swAdd (swAdd fp eight) eight)) =>
+    cjResume chain r world v t end eq rax (trans Nat (v eight) (srLoad u fp eight) (r eight) base
+      (CvLive_base fp (r eight) m u live)) top pop)
+
+theorem cjPaint (chain : NList) (r m a u world : SpMap) (w h : Nat) (end : SpConfig)
+    (bp : Eq Nat (a eight) (ceBase r)) (sp : Eq Nat (a seven) (cxSp r)) (pop : CjPop r)
+    (live : CvLive (ceBase r) (r eight) m u) (paint : PmPaint chain a u world w h end) :
+    CjPaint chain r m world w h end (pmPixels a u) (pmPitch a u) (pmHeight a u) (pmScroll a u)
+      (pnX a u) (pnY a u) (pmInk a u) :=
+  let out := gdRam end;
+  let p := pnAddress a u;
+  let c := pmInk a u;
+  let pitch := mul four (pmPitch a u);
+  let src := fyGrid c w pitch h p m;
+  let pixels := FvPixels (pmPixels a u) (pmPitch a u) (pnX a u) (pnRow a u) w h c out;
+  let back := fun (fp : Nat) => FzReturn ib3a chain world fp u end;
+  fun (Q : Prop) (give : CjReturn chain r world end -> BlBytes out -> pixels -> CjEffect r out src ->
+      CjFrame r m out p pitch w h -> Q) =>
+    paint Q (fun (pixel : PuExec (pnDoc a u) (pnX a u) (pnY a u) u p) (source : PmSource a u w h)
+        (ret : back (a eight)) (bytes : BlBytes out) (written : pixels) (equal : PmEffect a u w h out)
+        (frame : PmFrame a u w h out) =>
+      let effect := cjEffect r m a u out w h bp sp live equal;
+      give (cjBack chain r m u world end pop live (bp back ret)) bytes written effect
+        (fun (q : Nat) (away : CjAway r q) (skip : forall (j : Nat), Lt j h -> SrOutside q (fyRow p pitch j) (mul four w)) =>
+          trans Nat (out q) (src q) (m q) (effect q away) (fyOutside p pitch w h c q m skip)))

@@ -12,31 +12,55 @@ def PdOutside (r : SpMap) (q : Nat) : Prop := forall (Q : Prop),
 
 def PdField (r : SpMap) (a : Nat) : Prop := forall (j : Nat), Lt j eight -> PdOutside r (add a j)
 
-structure PdStart (r m : SpMap) : Prop where
-  bytes : BlBytes m;
-  room : Le ib50 (r seven);
-  stack : Lt (r seven) swBase;
-  frame : Lt (r eight) swBase;
-  doc : Lt (r four) swBase;
-  x : Lt (r three) swBase;
-  y : Lt (r two) swBase;
-  width : PdField r (swAdd (r four) ib48);
-  scroll : PdField r (swAdd (r four) ib78);
-  height : PdField r (swAdd (r four) ib50);
-  pixels : PdField r (swAdd (r four) ib90)
+# The caller provides all eleven original premises together. Keep the
+# register bounds distinct from the four document-field separations.
+def PdFit (r : SpMap) (i : Nat) : Prop := Lt (r i) swBase
+def PdSafe (r : SpMap) (off : Nat) : Prop := PdField r (swAdd (r four) off)
+def PdInputs (r m : SpMap) (Q : Prop) : Prop :=
+  BlBytes m -> Le ib50 (r seven) -> PdFit r seven -> PdFit r eight ->
+  PdFit r four -> PdFit r three -> PdFit r two ->
+  PdSafe r ib48 -> PdSafe r ib78 -> PdSafe r ib50 -> PdSafe r ib90 -> Q
+def PdStart (r m : SpMap) : Prop := forall (Q : Prop), PdInputs r m Q -> Q
+
+# Share the two common cuts of the start evidence. Neither cut needs
+# a separate copy of the whole caller continuation for each projection.
+theorem pdArgs (r m : SpMap) (start : PdStart r m) (Q : Prop)
+    (give : PdFit r four -> PdFit r three -> PdFit r two -> Q) : Q :=
+  start Q (fun (initial : BlBytes m) (room : Le ib50 (r seven)) (stack : PdFit r seven) (frame : PdFit r eight)
+    (docFit : PdFit r four) (xFit : PdFit r three) (yFit : PdFit r two)
+    (widthSafe : PdSafe r ib48) (scrollSafe : PdSafe r ib78) (heightSafe : PdSafe r ib50) (pixelSafe : PdSafe r ib90) =>
+    give docFit xFit yFit)
+
+theorem pdChecks (r m : SpMap) (start : PdStart r m) (Q : Prop)
+    (give : BlBytes m -> PdFit r two -> PdSafe r ib48 -> PdSafe r ib78 -> PdSafe r ib50 -> PdSafe r ib90 -> Q) : Q :=
+  start Q (fun (initial : BlBytes m) (room : Le ib50 (r seven)) (stack : PdFit r seven) (frame : PdFit r eight)
+    (docFit : PdFit r four) (xFit : PdFit r three) (yFit : PdFit r two)
+    (widthSafe : PdSafe r ib48) (scrollSafe : PdSafe r ib78) (heightSafe : PdSafe r ib50) (pixelSafe : PdSafe r ib90) =>
+    give initial yFit widthSafe scrollSafe heightSafe pixelSafe)
 
 def PdGap (r : SpMap) : Prop := forall (i j : Nat), Le (add i eight) j -> Le j ib38 ->
   BlApart (pdSlot r i) (pdSlot r j)
 def PdFrame (r m u : SpMap) : Prop := forall (q : Nat), PdOutside r q -> Eq Nat (u q) (m q)
 
-structure PdLayout (r : SpMap) : Prop where
-  pop : Eq Nat (swAdd (pcBase r) eight) (r seven);
-  leave : Eq Nat (swAdd (pdFp r) eight) (pcBase r);
-  saved : PdApart r (pdFp r);
-  link : PdApart r (pcBase r);
-  push : BlApart (pcBase r) (pdFp r);
-  apart : PdGap r;
-  reverse : BlApart (pdSlot r ib20) (pdSlot r ib18)
+def PdPop (r : SpMap) : Prop := Eq Nat (swAdd (pcBase r) eight) (r seven)
+def PdLeave (r : SpMap) : Prop := Eq Nat (swAdd (pdFp r) eight) (pcBase r)
+def PdReverse (r : SpMap) : Prop := BlApart (pdSlot r ib20) (pdSlot r ib18)
+def PdLayoutInputs (r : SpMap) (Q : Prop) : Prop :=
+  PdPop r -> PdLeave r -> PdApart r (pdFp r) -> PdApart r (pcBase r) ->
+  BlApart (pcBase r) (pdFp r) -> PdGap r -> PdReverse r -> Q
+def PdLayout (r : SpMap) : Prop := forall (Q : Prop), PdLayoutInputs r Q -> Q
+
+# Ordinary spills use the forward slot gap. Updating the row under the
+# cached pitch needs the separate reverse separation from the same layout.
+theorem pdSlots (r : SpMap) (layout : PdLayout r) : And (PdGap r) (PdReverse r) :=
+  layout (And (PdGap r) (PdReverse r))
+    (fun (pop : PdPop r) (leave : PdLeave r) (saved : PdApart r (pdFp r)) (link : PdApart r (pcBase r))
+        (push : BlApart (pcBase r) (pdFp r)) (apart : PdGap r) (reverse : PdReverse r) =>
+      and_intro apart reverse)
+
+theorem PdLayout_apart (r : SpMap) (layout : PdLayout r) : PdGap r := and_left (pdSlots r layout)
+theorem PdLayout_reverse (r : SpMap) (layout : PdLayout r) : BlApart (pdSlot r ib20) (pdSlot r ib18) :=
+  and_right (pdSlots r layout)
 
 structure PdLive (r m : SpMap) (link : Nat) (u : SpMap) : Prop where
   saved : Eq Nat (srLoad u (pdFp r) eight) (r eight);

@@ -6,16 +6,17 @@ def feT110 : SxSite := sxOrd so_l ib00 ib70 (ic48 (icc7 (icc0 (ic00 (ic00 (ic00 
 def feT111 : SxSite := sxOrd so_O ib00 ib70 (icc9 nil)
 def feT112 : SxSite := sxOrd so_y ib00 ib70 (icc3 nil)
 
-structure FeCode (pos : Nat) (code : SxCode) : Prop where
-  s110 : FlAt code (add pos ib6e) feT110;
-  s111 : FlAt code (add pos ib6f) feT111;
-  s112 : FlAt code (add pos ib70) feT112
+def FeSites (pos : Nat) (code : SxCode) (Q : Prop) : Prop :=
+  let get := FlShift pos code;
+  get ib6e feT110 -> get ib6f feT111 -> get ib70 feT112 -> Q
+
+def FeCode (pos : Nat) (code : SxCode) : Prop := FlBlock (FeSites pos code)
 
 # Reuse the split at 87. None of the final three sites has a relative
 # target, so their resolution needs no assumption on the load address.
 theorem fePack (pos : Nat) (code : SxCode) (p : Nat) (d : SpMap)
     (at : forall (j : Nat), Eq SxSite (code (add pos (add j ib57))) (siCode (seResolve d flTail p) j)) : FeCode pos code :=
-  FeCode_mk pos code (at ib17) (at ib18) (at ib19)
+  fun (Q : Prop) (give : FeSites pos code Q) => give (at ib17) (at ib18) (at ib19)
 
 # LEAVE reads the saved RBP out of the current RAM. RET consumes the
 # adjacent word, checking its value only if a logical caller is known.
@@ -73,11 +74,14 @@ theorem feSteps (pos : Nat) (code : SxCode) (sites : FeCode pos code) (ip : SpMa
   let c110 := blAtSite chain (add pos ib6e) r u world;
   let c111 := blAtSite chain (add pos ib6f) a u world;
   let c112 := blAtSite chain (add pos ib70) (feLeave r u) u world;
-  let clear := blPeek chain code (add pos ib6e) r u world ip raw env feT110 c111 (FeCode_s110 pos code sites) (refl SpConfig c111);
-  let leave := blPeek chain code (add pos ib6f) a u world ip raw env feT111 c112 (FeCode_s111 pos code sites) (refl SpConfig c112);
+  let get := FlShift pos code;
+  sites (BlAfter step post three c110) (fun
+    (s110 : get ib6e feT110) (s111 : get ib6f feT111) (s112 : get ib70 feT112) =>
+  let clear := blPeek chain code (add pos ib6e) r u world ip raw env feT110 c111 s110 (refl SpConfig c111);
+  let leave := blPeek chain code (add pos ib6f) a u world ip raw env feT111 c112 s111 (refl SpConfig c112);
   blStep step post two c110 c111 clear
     (blStep step post one c111 c112 leave
-      (blPeek chain code (add pos ib70) (feLeave r u) u world ip raw env feT112 end (FeCode_s112 pos code sites) ret))
+      (blPeek chain code (add pos ib70) (feLeave r u) u world ip raw env feT112 end s112 ret)))
 
 theorem feExit (pos : Nat) (code : SxCode) (sites : FeCode pos code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
     (chain : NList) (r u world : SpMap) (link : FeLink chain ip (r eight) u) :

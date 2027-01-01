@@ -41,7 +41,9 @@ class LoweringProofTest(unittest.TestCase):
         # Isolate the real failing root in the negative tests. The normal
         # positive run above must always execute all semantic jobs.
         profile = lowering_proof._stage(self.proofs, source, pin)
-        lowering_proof._rectangle(self.proofs, source, profile, procs)
+        _, fill = lowering_proof._fill_image(self.proofs, procs)
+        lowering_proof._pointer_image(self.proofs, procs)
+        lowering_proof._rectangle(self.proofs, source, profile, fill)
 
     def check_changed_term(self, module, goal, old, new):
         # Reapprove the altered proof fixture, so rejection must be a real
@@ -58,7 +60,10 @@ class LoweringProofTest(unittest.TestCase):
         pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            if module.startswith('Pair'):
+            if module.startswith('Clip'):
+                profile = self.stage_pair(source, pin)
+                lowering_proof._entry_fill(self.proofs, source, profile)
+            elif module.startswith('Pair'):
                 profile = self.stage_pair(source, pin)
                 lowering_proof._called_fill(self.proofs, source, profile)
             elif module.startswith('Pointer'):
@@ -132,15 +137,20 @@ class LoweringProofTest(unittest.TestCase):
 
     def test_pair_projection(self):
         self.stage_pair(self.source, self.pin)
+        for entry, pin in (('PairBoth', 'PIN'), ('ClipFull', 'ENTRY_PIN')):
+            with self.subTest(entry=entry):
+                self.check_projection(entry, pin)
+
+    def check_projection(self, entry, pin):
         work = self.proofs
-        original = build.proof_sources.resolve(work, 'PairPaint')[1]
+        original = build.proof_sources.resolve(work, entry)[1]
         library = build.proof_sources.resolve(work, 'Machine')[1]
         with tempfile.TemporaryDirectory(dir=self.work) as tmp:
             dest = Path(tmp)
-            proof_slice.stage(work, 'PairPaint', dest)
-            projected = build.proof_sources.resolve(dest, 'PairPaint')[1]
+            proof_slice.stage(work, entry, dest)
+            projected = build.proof_sources.resolve(dest, entry)[1]
             self.assertEqual(original.keys(), projected.keys())
-            self.assertEqual(original, build.proof_sources.resolve(work, 'PairPaint')[1])
+            self.assertEqual(original, build.proof_sources.resolve(work, entry)[1])
             self.assertNotEqual(original, projected)
             # Independently compare original declaration spans in order.
             # Neither quotation, proof root nor Machine itself may change.
@@ -161,9 +171,55 @@ class LoweringProofTest(unittest.TestCase):
                         keep = block in live
                     elif b'%ctor' in block:
                         self.assertEqual(block in live, keep, name)
-            with patch.object(proof_slice, 'PIN', '0' * 64), \
+            with patch.object(proof_slice, pin, '0' * 64), \
                     self.assertRaisesRegex(ValueError, 'projection differs'):
-                proof_slice.stage(work, 'PairPaint', dest)
+                proof_slice.stage(work, entry, dest)
+
+    def test_clip_loaded_operands(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        # Each changed operand is reflected in both the assembly and RX.
+        # The two exits have different rel32 encodings but a common target.
+        for j, old, new in ((11, 0xc8, 0xc0), (21, 8, 4), (27, 0x143, 0x14a),
+                            (29, 0x78, 0x50), (47, 8, 4), (57, 8, 4), (63, 0xbd, 0xc4)):
+            with self.subTest(site=j):
+                wrong = self.changed_operand('brFill', j, old, new)
+                machine.verify(lowering_proof._pointer_image(self.proofs, wrong))
+                with self.assertRaisesRegex(ValueError, 'declaration ckLayout failed type checking'):
+                    lowering_proof._entry_fill(self.proofs, self.source, profile)
+
+    def test_clip_saturating_subtraction(self):
+        self.check_changed_term('ClipSubtract', 'cuValue', '(upd q zero zero) q', '(upd q zero one) q')
+
+    def test_clip_guard_equality(self):
+        self.check_changed_term('ClipGuard', 'cgJae', 'pick Nat ge zero one', 'pick Nat ge one zero')
+
+    def test_clip_restored_base(self):
+        self.check_changed_term('ClipDone', 'cjResume',
+                                'Eq Nat (a eight) (r eight) -> Eq Nat (a seven)',
+                                'Eq Nat (a eight) (r seven) -> Eq Nat (a seven)')
+
+    def test_clip_observes_returned_ram(self):
+        self.check_changed_term('ClipOutput', 'cjPaint',
+                                'FvPixels pixels width x row w h c out ->',
+                                'FvPixels pixels width x row w h c m ->')
+
+    def test_clip_source_bypass(self):
+        # A reapproved early return of the same value does not satisfy the
+        # reflected jump-to-done witness, even without any paint effects.
+        source = self.work / 'bypass'
+        shutil.copytree(self.source, source)
+        raster = source / 'Raster.form'
+        text = raster.read_bytes()
+        body, = re.findall(rb'(?ms)^proc brFill .*?^end\n', text)
+        self.assertEqual(body.count(b'if y >= bottom goto done'), 1)
+        changed = body.replace(b'if y >= bottom goto done', b'if y >= bottom goto wrong')
+        raster.write_bytes(text.replace(body, changed[:-4] + b'wrong:\nreturn 0\nend\n'))
+        profile = (source / 'Profile.form').read_bytes()
+        row, = re.findall(rb'(?m)^cut brFill paint .* j5$', profile)
+        pin = self.repin(source, profile.replace(row, row[:-2] + b'(ret (n 0x0))'), b'Raster')
+        approved = self.stage_pair(source, pin)
+        with self.assertRaisesRegex(ValueError, 'declaration cyShort failed type checking'):
+            lowering_proof._entry_fill(self.proofs, source, approved)
 
     def test_pair_disagrees_with_standalone(self):
         profile = self.stage_pair(self.source, self.pin)
@@ -194,7 +250,8 @@ class LoweringProofTest(unittest.TestCase):
 
     def check_pointer(self, source, pin, procs):
         profile = lowering_proof._stage(self.proofs, source, pin)
-        lowering_proof._pointer(self.proofs, source, profile, procs)
+        _, pair = lowering_proof._pointer_image(self.proofs, procs)
+        lowering_proof._pointer(self.proofs, source, profile, pair)
 
     def test_pointer_loaded_operands(self):
         # One coherent mutant per branch, plus the real CALL, y home,

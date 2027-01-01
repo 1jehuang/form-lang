@@ -1,0 +1,101 @@
+import PointerSource
+
+# The two reflected limits use sat, not wrap. Both additions are word
+# additions, and the bottom uses the original y even when the top moves.
+def csWidth (width x w : Nat) : Nat := nmin w (natSub width x)
+def csBottom (height scroll y h : Nat) : Nat :=
+  swAdd y (nmin h (natSub (swAdd height scroll) y))
+def csLine (scroll y : Nat) : Nat := pick Nat (leb scroll y) y scroll
+
+# Each cut permits only its forward jumps. Reads use the current byte map
+# and keep the entire state. No call, return or store can discharge a cut.
+def CsStart : Type1 := Av -> Av -> Av -> Av -> Av -> Av -> PxMem -> Prop
+def CsJump : Type1 := Av -> CsStart
+def CsLinks (A : Type1) : Type1 :=
+  (Av -> Av -> Av -> (Av -> PxMem -> Prop) -> PxMem -> Prop) ->
+    CsJump -> CsJump -> CsStart -> (Av -> CsJump) -> (PxMem -> Prop) -> A
+
+def csReject (s : PxMem) : Prop := FFalse
+def csSkip (a b c d e f g : Av) : PxMem -> Prop := csReject
+
+def csPart (clip paint : CsJump) (done : PxMem -> Prop) (A : Type1)
+    (body : FHooks Av PxMem (CsLinks A)) : A :=
+  let ret := fun (x : Av) => csReject;
+  let pixel := fun (x y z : Av) (k : Av -> PxMem -> Prop) => csReject;
+  let line := fun (a b c d e f : Av) => csReject;
+  let fill := fun (a b c d e f g h : Av) => csReject;
+  let test := fun (cond : Av -> Av -> Prop) (a b : Av) (t f : PxMem -> Prop) (s : PxMem) =>
+    FChoice (cond a b) (t s) (f s);
+  let reject := fun (a b : Av) (k : Av -> PxMem -> Prop) => csReject;
+  let read := fun (a b : Av) (k : Av -> PxMem -> Prop) (s : PxMem) => k (pxSnapshot (s Nat) a b) s;
+  let forbid := fun (a b c : Av) (k : PxMem -> Prop) => csReject;
+  body avLit ret (test (FEq Av)) (test pxLt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) reject reject reject reject reject read
+    forbid forbid forbid forbid pixel clip paint line fill done
+
+def csEnter (clip : CsJump) : CsStart :=
+  csPart clip csSkip csReject CsStart (ArchBody_brFill Av (PxMem -> Prop))
+def csVertical (paint : CsJump) (done : PxMem -> Prop) : CsJump :=
+  csPart csSkip paint done CsJump (ArchBody_brFill_clipY Av (PxMem -> Prop))
+
+def CsExec (d x y w h rgb : Nat) (m : SpMap) (paint : CsJump) (done : PxMem -> Prop) : Prop :=
+  csEnter (csVertical paint done) (av d) (av x) (av y) (av w) (av h) (av rgb) (pxMem m)
+
+# The reflected guard b < a is the complement of a <= b. Use the same
+# choice law for both minima and for the maximum (with operands swapped).
+theorem csSelect (a b keep change : Nat) (k : Nat -> Prop)
+    (run : k (pick Nat (leb a b) keep change)) : FChoice (Lt b a) (k change) (k keep) :=
+  let test := leb a b;
+  let goal := FChoice (Lt b a) (k change) (k keep);
+  bit_cases test goal
+    (fun (le : Same test yes) => fNo (Lt b a) (k change) (k keep)
+      (fun (lt : Lt b a) => not_lt_le b a lt le) (pick_t Nat test keep change le k run))
+    (fun (noLe : Same test no) => lt_or_le b a goal
+      (fun (lt : Lt b a) => fYes (Lt b a) (k change) (k keep) lt (pick_f Nat test keep change noLe k run))
+      (fun (le : Le a b) => bit_no_not test noLe le goal))
+
+theorem csZero (w : Nat) (stop go : Prop) (halt : Eq Nat w zero -> stop) (live : Lt zero w -> go) :
+    FChoice (FEq Av (av w) (av zero)) stop go :=
+  let test := FEq Av (av w) (av zero);
+  lt_or_le zero w (FChoice test stop go)
+    (fun (pos : Lt zero w) => fNo test stop go
+      (fun (eq : test) => lt_irrefl zero FFalse (eq (fun (v : Av) => Lt zero (avN v)) pos)) (live pos))
+    (fun (le : Le w zero) =>
+      let eq := le_antisymm w zero le (le_zero w);
+      fYes test stop go (pxEqAv w zero eq) (halt eq))
+
+theorem csEntry (d x y w h rgb : Nat) (m : SpMap) (clip : CsJump)
+    (next : clip (av d) (av x) (av y) (av (csWidth (puWidth d m) x w)) (av h) (av rgb)
+      (av (puWidth d m)) (pxMem m)) :
+    csEnter clip (av d) (av x) (av y) (av w) (av h) (av rgb) (pxMem m) :=
+  let width := puWidth d m;
+  let limit := natSub width x;
+  csSelect w limit w limit
+    (fun (c : Nat) => clip (av d) (av x) (av y) (av c) (av h) (av rgb) (av width) (pxMem m)) next
+
+theorem csClipY (d x y w h rgb width : Nat) (m : SpMap) (paint : CsJump) (done : PxMem -> Prop)
+    (halt : Eq Nat w zero -> done (pxMem m))
+    (live : Lt zero w -> paint (av d) (av x) (av (csLine (puScroll d m) y)) (av w) (av rgb)
+      (av width) (av (csBottom (puHeight d m) (puScroll d m) y h)) (pxMem m)) :
+    csVertical paint done (av d) (av x) (av y) (av w) (av h) (av rgb) (av width) (pxMem m) :=
+  let scroll := puScroll d m;
+  let limit := natSub (swAdd (puHeight d m) scroll) y;
+  let draw := fun (rows first : Nat) =>
+    paint (av d) (av x) (av first) (av w) (av rgb) (av width) (av (swAdd y rows)) (pxMem m);
+  let top := fun (rows : Nat) => FChoice (Lt y scroll) (draw rows scroll) (draw rows y);
+  csZero w (done (pxMem m)) (FChoice (Lt limit h) (top limit) (top h)) halt
+    (fun (pos : Lt zero w) => csSelect h limit h limit top
+      (csSelect scroll y y scroll (draw (nmin h limit)) (live pos)))
+
+# The caller supplies continuations, not decisions. The width test is
+# proved here, including when x is outside or the request has zero width.
+theorem csSource (d x y w h rgb : Nat) (m : SpMap) (paint : CsJump) (done : PxMem -> Prop)
+    (halt : Eq Nat (csWidth (puWidth d m) x w) zero -> done (pxMem m))
+    (live : Lt zero (csWidth (puWidth d m) x w) ->
+      paint (av d) (av x) (av (csLine (puScroll d m) y)) (av (csWidth (puWidth d m) x w))
+        (av rgb) (av (puWidth d m)) (av (csBottom (puHeight d m) (puScroll d m) y h)) (pxMem m)) :
+    CsExec d x y w h rgb m paint done :=
+  let width := puWidth d m;
+  csEntry d x y w h rgb m (csVertical paint done)
+    (csClipY d x y (csWidth width x w) h rgb width m paint done halt live)

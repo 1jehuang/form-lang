@@ -1,0 +1,101 @@
+import ClipSites
+import StackWords
+
+# XOR clears RDX. SUB writes the wrapped result into RAX and flags the
+# original comparison. CMOVB may add another update, so keep the exact
+# register map rather than assuming overwrites cancel extensionally.
+def cuRaw (r : SpMap) (e o : Nat) : SpMap :=
+  let args := upd (upd (upd r zero e) one o) two zero;
+  upd (sxFlags args) zero (swSub e o)
+
+def cuMove (q : SpMap) (ge : Bit) : SpMap :=
+  pick SpMap (beq (pick Nat ge zero one) one) (upd q zero zero) q
+
+def cuSat (r : SpMap) (e o : Nat) : SpMap := cuMove (cuRaw r e o) (leb o e)
+
+theorem cuValue (r : SpMap) (e o : Nat) (fit : Lt e swBase) :
+    Eq Nat (cuSat r e o zero) (natSub e o) :=
+  let ge := leb o e;
+  let P := fun (b : Bit) => Eq Nat (cuMove (cuRaw r e o) b zero) (natSub e o);
+  bit_cases ge (P ge)
+    (fun (h : Le o e) => symm Bit ge yes h P (sgExact e fit o (natSub e o) (sub_add_le o e h)))
+    (fun (h : Same ge no) => symm Bit ge no h P
+      (symm Nat (natSub e o) zero (sub_eq_zero o e (le_of_not_le o e (bit_no_not ge h)))))
+
+theorem cuBase (r : SpMap) (e o : Nat) : Eq Nat (cuSat r e o eight) (r eight) :=
+  bitInd (fun (b : Bit) => Eq Nat (cuMove (cuRaw r e o) b eight) (r eight))
+    (refl Nat (r eight)) (refl Nat (r eight)) (leb o e)
+
+theorem cuStack (r : SpMap) (e o : Nat) : Eq Nat (cuSat r e o seven) (r seven) :=
+  bitInd (fun (b : Bit) => Eq Nat (cuMove (cuRaw r e o) b seven) (r seven))
+    (refl Nat (r seven)) (refl Nat (r seven)) (leb o e)
+
+theorem cuFit (e o : Nat) (fit : Lt e swBase) : Lt (natSub e o) swBase :=
+  le_trans (succ (natSub e o)) (succ e) swBase (sub_le o e) fit
+
+def cuSpill (r m : SpMap) (e o : Nat) : SpMap :=
+  srStore m (swSub (r eight) ib68) eight (natSub e o)
+
+# Relate a frame operand to the initial base even after the conditional
+# register update. The store also needs the actual RAX value.
+theorem cuLoad (chain : NList) (pc : Nat) (v m world : SpMap) (fp slot dst x : Nat)
+    (base : Eq Nat (v eight) fp) (read : Eq Nat (srLoad m (swSub fp slot) eight) x) :
+    Eq SpConfig (blAtSite chain pc (upd v dst (srLoad m (swSub (v eight) slot) eight)) m world)
+      (blAtSite chain pc (upd v dst x) m world) :=
+  congr Nat SpConfig (fun (n : Nat) => blAtSite chain pc (upd v dst n) m world)
+    (srLoad m (swSub (v eight) slot) eight) x
+    (symm Nat (v eight) fp base (fun (p : Nat) => Eq Nat (srLoad m (swSub p slot) eight) x) read)
+
+theorem cuStore (chain : NList) (pc : Nat) (v m world : SpMap) (fp slot x : Nat)
+    (base : Eq Nat (v eight) fp) (value : Eq Nat (v zero) x) :
+    Eq SpConfig (blAtSite chain pc v (srStore m (swSub (v eight) slot) eight (v zero)) world)
+      (blAtSite chain pc v (srStore m (swSub fp slot) eight x) world) :=
+  let at := fun (p n : Nat) => blAtSite chain pc v (srStore m (swSub p slot) eight n) world;
+  symm Nat (v eight) fp base (fun (p : Nat) => Eq SpConfig (at p (v zero)) (at fp x))
+    (congr Nat SpConfig (at fp) (v zero) x value)
+
+# The extent and offset slots differ by axis. The remaining four sites
+# are identical in both blocks, including the destination of the spill.
+theorem cuSubtract (code : SxCode) (pc i j : Nat) (bi bj : NList)
+    (s0 : Eq SxSite (code pc) (sxOrd so_k i ib70 bi))
+    (s1 : Eq SxSite (code (succ pc)) (sxOrd so_b j ib70 bj))
+    (s2 : Eq SxSite (code (add pc two)) ckT14)
+    (s3 : Eq SxSite (code (add pc three)) ckT15)
+    (s4 : Eq SxSite (code (add pc four)) ckT16)
+    (s5 : Eq SxSite (code (add pc five)) ckT17)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (e o : Nat)
+    (readE : Eq Nat (srLoad m (swSub (r eight) i) eight) e)
+    (readO : Eq Nat (srLoad m (swSub (r eight) j) eight) o) (fit : Lt e swBase) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain (add pc six) (cuSat r e o) (cuSpill r m e o) world))
+      six (blAtSite chain pc r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (k : Nat) (v : SpMap) => blAtSite chain (add pc k) v m world;
+  let edge := fun (k : Nat) (v : SpMap) => blPeek chain code (add pc k) v m world ip raw env;
+  let r1 := upd r zero e;
+  let r2 := upd r1 one o;
+  let r3 := upd r2 two zero;
+  let r4 := cuRaw r e o;
+  let r5 := cuSat r e o;
+  let c0 := at zero r;
+  let c1 := at one r1;
+  let c2 := at two r2;
+  let c3 := at three r3;
+  let c4 := at four r4;
+  let c5 := at five r5;
+  let end := blAtSite chain (add pc six) r5 (cuSpill r m e o) world;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e0 := edge zero r (sxOrd so_k i ib70 bi) c1 s0
+    (cuLoad chain (succ pc) r m world (r eight) i zero e (refl Nat (r eight)) readE);
+  let e1 := edge one r1 (sxOrd so_b j ib70 bj) c2 s1
+    (cuLoad chain (add pc two) r1 m world (r eight) j one o (refl Nat (r eight)) readO);
+  let e2 := edge two r2 ckT14 c3 s2 (refl SpConfig c3);
+  let e3 := edge three r3 ckT15 c4 s3 (refl SpConfig c4);
+  let e4 := edge four r4 ckT16 c5 s4 (refl SpConfig c5);
+  let e5 := edge five r5 ckT17 end s5
+    (cuStore chain (add pc six) r5 m world (r eight) ib68 (natSub e o) (cuBase r e o) (cuValue r e o fit));
+  blStep step post five c0 c1 e0
+    (blStep step post four c1 c2 e1
+    (blStep step post three c2 c3 e2
+    (blStep step post two c3 c4 e3
+    (blStep step post one c4 c5 e4 e5))))

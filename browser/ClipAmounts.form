@@ -1,0 +1,81 @@
+import ClipArgs
+import ClipLimit
+
+# The second store is optional. The first always writes the limit at ib68.
+def cvBesides (r u : SpMap) (slot e o a : Nat) (layout : CvLayout (r eight))
+    (i v : Nat) (read : CvWord (r eight) u i v) (hi : Le (add i eight) ib68)
+    (apart : BlApart (swSub (r eight) i) (swSub (r eight) slot)) :
+    CvWord (r eight) (cuU r u slot e o a) i v :=
+  let fp := r eight;
+  let x := natSub e o;
+  let first := cvKeep fp layout u ib68 x i v hi decide read;
+  cuKeep r u slot e o a (fun (t : SpMap) => CvWord fp t i v) first
+    (blMiss (cuSpill r u e o) (swSub fp i) (swSub fp slot) x v apart first)
+
+# Reverse cvGap byte by byte, without importing the separate fill image.
+def cvBehind (fp : Nat) (layout : CvLayout fp) (slot i : Nat)
+    (gap : Le (add slot eight) i) (hi : Le i ib68) : BlApart (swSub fp i) (swSub fp slot) :=
+  fun (j : Nat) (hj : Lt j eight) (k : Nat) (hk : Lt k eight) =>
+    let a := add (swSub fp i) j;
+    let b := add (swSub fp slot) k;
+    syNe a b (fun (eq : Eq Nat a b) => bit_no_not (beq b a)
+      (cvGap fp layout slot i gap hi k hk j hj) (beq_complete b a (symm Nat a b eq)))
+
+def cvFinish (r : SpMap) (saved : Nat) (m u : SpMap) (slot e o a : Nat)
+    (layout : CvLayout (r eight)) (live : CvLive (r eight) saved m u) (lo : Le eight slot) (hi : Le slot ib68)
+    (d x y w h rgb width : Nat) :
+    (fun (p : Nat -> Nat -> Prop) => p ib08 d -> p ib10 x -> p ib18 y -> p ib20 w -> p ib28 h -> p ib30 rgb -> p ib38 width ->
+      CvKeep (r eight) saved m (cuU r u slot e o a) d x y w h rgb width) (CvWord (r eight) (cuU r u slot e o a)) :=
+  let fp := r eight;
+  let v := cuU r u slot e o a;
+  let word := CvWord fp v;
+  let first := cvStore fp saved m u layout live ib68 (natSub e o) decide decide;
+  let last := cvStore fp saved m (cuSpill r u e o) layout first slot (natSub e o) lo hi;
+  fun (D : word ib08 d) (X : word ib10 x) (Y : word ib18 y) (W : word ib20 w) (H : word ib28 h)
+      (C : word ib30 rgb) (B : word ib38 width) (Q : Prop)
+      (give : CvLive fp saved m v -> CvArgs fp v d x y w h rgb width -> Q) =>
+    give (cuKeep r u slot e o a (CvLive fp saved m) first last)
+      (fun (P : Prop) (k : word ib08 d -> word ib10 x -> word ib18 y -> word ib20 w ->
+        word ib28 h -> word ib30 rgb -> word ib38 width -> P) => k D X Y W H C B)
+
+theorem cvWidth (r : SpMap) (saved : Nat) (m u : SpMap) (d x y w h rgb width : Nat)
+    (layout : CvLayout (r eight)) (live : CvLive (r eight) saved m u) (args : CvArgs (r eight) u d x y w h rgb width)
+    (fit : Lt width swBase) : CvKeep (r eight) saved m (cuU r u ib20 width x w) d x y (nmin w (natSub width x)) h rgb width :=
+  let fp := r eight;
+  let word := CvWord fp u;
+  let keep := cvBesides r u ib20 width x w layout;
+  let gap := cvGap fp layout;
+  let back := cvBehind fp layout ib20;
+  args (CvKeep fp saved m (cuU r u ib20 width x w) d x y (nmin w (natSub width x)) h rgb width)
+    (fun (D : word ib08 d) (X : word ib10 x) (Y : word ib18 y) (W : word ib20 w) (H : word ib28 h)
+         (C : word ib30 rgb) (B : word ib38 width) =>
+      cvFinish r saved m u ib20 width x w layout live decide decide d x y (nmin w (natSub width x)) h rgb width
+        (keep ib08 d D decide (gap ib08 ib20 decide decide))
+        (keep ib10 x X decide (gap ib10 ib20 decide decide))
+        (keep ib18 y Y decide (gap ib18 ib20 decide decide))
+        (cuRead r u ib20 width x w W fit (gap ib20 ib68 decide decide))
+        (keep ib28 h H decide (back ib28 decide decide))
+        (keep ib30 rgb C decide (back ib30 decide decide))
+        (keep ib38 width B decide (back ib38 decide decide)))
+
+theorem cvHeight (r : SpMap) (saved : Nat) (m u : SpMap) (d x y w h rgb width : Nat)
+    (layout : CvLayout (r eight)) (live : CvLive (r eight) saved m u) (args : CvArgs (r eight) u d x y w h rgb width)
+    (e scroll : Nat) (fit : Lt e swBase) (sc : CvWord (r eight) u ib48 scroll) (Q : Prop)
+    (give : CvKeep (r eight) saved m (cuU r u ib28 e y h) d x y w (nmin h (natSub e y)) rgb width ->
+      CvWord (r eight) (cuU r u ib28 e y h) ib48 scroll -> Q) : Q :=
+  let fp := r eight;
+  let word := CvWord fp u;
+  let keep := cvBesides r u ib28 e y h layout;
+  let gap := cvGap fp layout;
+  let back := cvBehind fp layout ib28;
+  args Q (fun (D : word ib08 d) (X : word ib10 x) (Y : word ib18 y) (W : word ib20 w) (H : word ib28 h)
+         (C : word ib30 rgb) (B : word ib38 width) =>
+    give (cvFinish r saved m u ib28 e y h layout live decide decide d x y w (nmin h (natSub e y)) rgb width
+      (keep ib08 d D decide (gap ib08 ib28 decide decide))
+      (keep ib10 x X decide (gap ib10 ib28 decide decide))
+      (keep ib18 y Y decide (gap ib18 ib28 decide decide))
+      (keep ib20 w W decide (gap ib20 ib28 decide decide))
+      (cuRead r u ib28 e y h H fit (gap ib28 ib68 decide decide))
+      (keep ib30 rgb C decide (back ib30 decide decide))
+      (keep ib38 width B decide (back ib38 decide decide)))
+      (keep ib48 scroll sc decide (back ib48 decide decide)))

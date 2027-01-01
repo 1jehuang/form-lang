@@ -4,33 +4,36 @@ import PointerState
 # 0x40-byte frame. Neither decrement wraps, so the slots below RBP and
 # the two words above them occupy disjoint natural byte spans.
 theorem pdLayout (r m : SpMap) (start : PdStart r m) : PdLayout r :=
-  let room := PdStart_room r m start;
-  let stack := PdStart_stack r m start;
-  let base := pcBase r;
-  let fp := pdFp r;
-  let callRoom := le_trans eight ib50 (r seven) decide room;
-  let baseRoom := sgLower (r seven) eight ib48 room stack;
-  let baseFit := sgBound (r seven) eight stack;
-  let pushRoom := le_trans eight ib48 base decide baseRoom;
-  let frameRoom := sgLower base eight ib40 baseRoom baseFit;
-  let frameFit := sgBound base eight baseFit;
-  let enough := fun (i : Nat) (hi : Le i ib38) =>
-    le_trans i ib40 fp (le_trans i ib38 ib40 hi decide) frameRoom;
-  let restore := sgRestore base eight pushRoom baseFit;
-  let above := symm Nat (add fp eight) base restore (fun (a : Nat) => Lt a swBase) baseFit;
-  let apart := fun (i j : Nat) (gap : Le (add i eight) j) (hi : Le j ib38) =>
-    sgApart fp i j (enough j hi) frameFit gap;
-  let saved := fun (i : Nat) (lo : Le eight i) (hi : Le i ib38) =>
-    sgZero fp frameFit (fun (a : Nat) => BlApart a (pdSlot r i)) (apart zero i lo hi);
-  let link := fun (i : Nat) (lo : Le eight i) (hi : Le i ib38) =>
-    restore (fun (a : Nat) => BlApart a (pdSlot r i)) (sgAbove fp i (enough i hi) above);
-  let forward := apart ib18 ib20 decide decide;
-  let backward := fun (i : Nat) (hi : Lt i eight) (j : Nat) (hj : Lt j eight) =>
-    let x := add (pdSlot r ib20) i;
-    let y := add (pdSlot r ib18) j;
-    syNe x y (fun (e : Eq Nat x y) => holds_no (forward j hj i hi Holds (beq_complete y x (symm Nat x y e))));
-  PdLayout_mk r (sgPop (r seven) callRoom stack) (sgPop base pushRoom baseFit) saved link
-    (sgGap base fp (le_of_eq (add fp eight) base restore)) apart backward
+  start (PdLayout r)
+    (fun (initial : BlBytes m) (room : Le ib50 (r seven)) (stack : PdFit r seven) (frame : PdFit r eight)
+        (docFit : PdFit r four) (xFit : PdFit r three) (yFit : PdFit r two)
+        (widthSafe : PdSafe r ib48) (scrollSafe : PdSafe r ib78) (heightSafe : PdSafe r ib50) (pixelSafe : PdSafe r ib90) =>
+      let base := pcBase r;
+      let fp := pdFp r;
+      let callRoom := le_trans eight ib50 (r seven) decide room;
+      let baseRoom := sgLower (r seven) eight ib48 room stack;
+      let baseFit := sgBound (r seven) eight stack;
+      let pushRoom := le_trans eight ib48 base decide baseRoom;
+      let frameRoom := sgLower base eight ib40 baseRoom baseFit;
+      let frameFit := sgBound base eight baseFit;
+      let enough := fun (i : Nat) (hi : Le i ib38) =>
+        le_trans i ib40 fp (le_trans i ib38 ib40 hi decide) frameRoom;
+      let restore := sgRestore base eight pushRoom baseFit;
+      let above := symm Nat (add fp eight) base restore (fun (a : Nat) => Lt a swBase) baseFit;
+      let apart := fun (i j : Nat) (gap : Le (add i eight) j) (hi : Le j ib38) =>
+        sgApart fp i j (enough j hi) frameFit gap;
+      let saved := fun (i : Nat) (lo : Le eight i) (hi : Le i ib38) =>
+        sgZero fp frameFit (fun (a : Nat) => BlApart a (pdSlot r i)) (apart zero i lo hi);
+      let link := fun (i : Nat) (lo : Le eight i) (hi : Le i ib38) =>
+        restore (fun (a : Nat) => BlApart a (pdSlot r i)) (sgAbove fp i (enough i hi) above);
+      let forward := apart ib18 ib20 decide decide;
+      let backward := fun (i : Nat) (hi : Lt i eight) (j : Nat) (hj : Lt j eight) =>
+        let x := add (pdSlot r ib20) i;
+        let y := add (pdSlot r ib18) j;
+        syNe x y (fun (e : Eq Nat x y) => holds_no (forward j hj i hi Holds (beq_complete y x (symm Nat x y e))));
+      fun (Q : Prop) (give : PdLayoutInputs r Q) =>
+        give (sgPop (r seven) callRoom stack) (sgPop base pushRoom baseFit) saved link
+          (sgGap base fp (le_of_eq (add fp eight) base restore)) apart backward)
 
 # Follow the five actual stores, beginning with CALL. The return address
 # survives PUSH and both protected words survive all three argument homes.
@@ -50,46 +53,58 @@ theorem pdLive (r m : SpMap) (link : Nat) (start : PdStart r m) (layout : PdLayo
     blMiss xMem a y (r two) v (clear ib18 decide decide)
       (blMiss dMem a x (r three) v (clear ib10 decide decide)
         (blMiss push a doc (r four) v (clear ib08 decide decide) prior));
-  let saved := keep fp (r eight) (PdLayout_saved r layout) (brRead call fp (r eight) (PdStart_frame r m start));
-  let address := keep base link (PdLayout_link r layout)
-    (blMiss call base fp (r eight) link (PdLayout_push r layout) (brRead m base link fit));
-  let b0 := blByteStore m (PdStart_bytes r m start) base eight link;
-  let b1 := blByteStore call b0 fp eight (r eight);
-  let b2 := blByteStore push b1 doc eight (r four);
-  let b3 := blByteStore dMem b2 x eight (r three);
-  let bytes := blByteStore xMem b3 y eight (r two);
-  let outside := fun (q : Nat) (away : PdOutside r q) =>
-    away (Eq Nat (out q) (m q))
-      (fun (ret : SrOutside q base eight) (old : SrOutside q fp eight)
-          (slots : forall (i : Nat), Le eight i -> Le i ib38 -> SrOutside q (pdSlot r i) eight) =>
-        let step := fun (u : SpMap) (a v : Nat) (miss : SrOutside q a eight) (same : Eq Nat (u q) (m q)) =>
-          trans Nat (srStore u a eight v q) (u q) (m q) (srStore_outside u q eight a v miss) same;
-        let s0 := srStore_outside m q eight base link ret;
-        let s1 := step call fp (r eight) old s0;
-        let s2 := step push doc (r four) (slots ib08 decide decide) s1;
-        let s3 := step dMem x (r three) (slots ib10 decide decide) s2;
-        step xMem y (r two) (slots ib18 decide decide) s3);
-  PdLive_mk r m link out saved address bytes outside
+  start (PdLive r m link out)
+    (fun (initial : BlBytes m) (room : Le ib50 (r seven)) (stack : PdFit r seven) (frame : PdFit r eight)
+        (docFit : PdFit r four) (xFit : PdFit r three) (yFit : PdFit r two)
+        (widthSafe : PdSafe r ib48) (scrollSafe : PdSafe r ib78) (heightSafe : PdSafe r ib50) (pixelSafe : PdSafe r ib90) =>
+      let b0 := blByteStore m initial base eight link;
+      let b1 := blByteStore call b0 fp eight (r eight);
+      let b2 := blByteStore push b1 doc eight (r four);
+      let b3 := blByteStore dMem b2 x eight (r three);
+      let bytes := blByteStore xMem b3 y eight (r two);
+      let outside := fun (q : Nat) (away : PdOutside r q) =>
+        away (Eq Nat (out q) (m q))
+          (fun (ret : SrOutside q base eight) (old : SrOutside q fp eight)
+              (slots : forall (i : Nat), Le eight i -> Le i ib38 -> SrOutside q (pdSlot r i) eight) =>
+            let step := fun (u : SpMap) (a v : Nat) (miss : SrOutside q a eight) (same : Eq Nat (u q) (m q)) =>
+              trans Nat (srStore u a eight v q) (u q) (m q) (srStore_outside u q eight a v miss) same;
+            let s0 := srStore_outside m q eight base link ret;
+            let s1 := step call fp (r eight) old s0;
+            let s2 := step push doc (r four) (slots ib08 decide decide) s1;
+            let s3 := step dMem x (r three) (slots ib10 decide decide) s2;
+            step xMem y (r two) (slots ib18 decide decide) s3);
+      layout (PdLive r m link out)
+        (fun (pop : PdPop r) (leave : PdLeave r) (old : PdApart r fp) (ret : PdApart r base)
+            (clear : BlApart base fp) (apart : PdGap r) (reverse : PdReverse r) =>
+          let saved := keep fp (r eight) old (brRead call fp (r eight) frame);
+          let address := keep base link ret (blMiss call base fp (r eight) link clear (brRead m base link fit));
+          PdLive_mk r m link out saved address bytes outside))
 
 # At site 6 the document and X stores have respectively two and one
 # younger stores to cross. Y is the final home written by the prologue.
 theorem pdDoc (r m : SpMap) (link : Nat) (start : PdStart r m) (layout : PdLayout r) :
     PdWord r (pdMem r m link) ib08 (r four) :=
-  let call := pcMem r m link;
-  let doc := pdSlot r ib08;
-  let apart := PdLayout_apart r layout ib08;
-  blMiss (peXHome (pcReg r) call) doc (pdSlot r ib18) (r two) (r four) (apart ib18 decide decide)
-    (blMiss (peDHome (pcReg r) call) doc (pdSlot r ib10) (r three) (r four) (apart ib10 decide decide)
-      (brRead (pePushed (pcReg r) call) doc (r four) (PdStart_doc r m start)))
+  pdArgs r m start (PdWord r (pdMem r m link) ib08 (r four))
+    (fun (docFit : PdFit r four) (xFit : PdFit r three) (yFit : PdFit r two) =>
+      let call := pcMem r m link;
+      let doc := pdSlot r ib08;
+      let apart := PdLayout_apart r layout ib08;
+      blMiss (peXHome (pcReg r) call) doc (pdSlot r ib18) (r two) (r four) (apart ib18 decide decide)
+        (blMiss (peDHome (pcReg r) call) doc (pdSlot r ib10) (r three) (r four) (apart ib10 decide decide)
+          (brRead (pePushed (pcReg r) call) doc (r four) docFit)))
 
 theorem pdX (r m : SpMap) (link : Nat) (start : PdStart r m) (layout : PdLayout r) :
     PdWord r (pdMem r m link) ib10 (r three) :=
-  let call := pcMem r m link;
-  let x := pdSlot r ib10;
-  blMiss (peXHome (pcReg r) call) x (pdSlot r ib18) (r two) (r three)
-    (PdLayout_apart r layout ib10 ib18 decide decide)
-    (brRead (peDHome (pcReg r) call) x (r three) (PdStart_x r m start))
+  pdArgs r m start (PdWord r (pdMem r m link) ib10 (r three))
+    (fun (docFit : PdFit r four) (xFit : PdFit r three) (yFit : PdFit r two) =>
+      let call := pcMem r m link;
+      let x := pdSlot r ib10;
+      blMiss (peXHome (pcReg r) call) x (pdSlot r ib18) (r two) (r three)
+        (PdLayout_apart r layout ib10 ib18 decide decide)
+        (brRead (peDHome (pcReg r) call) x (r three) xFit))
 
 theorem pdY (r m : SpMap) (link : Nat) (start : PdStart r m) (layout : PdLayout r) :
     PdWord r (pdMem r m link) ib18 (r two) :=
-  brRead (peXHome (pcReg r) (pcMem r m link)) (pdSlot r ib18) (r two) (PdStart_y r m start)
+  pdArgs r m start (PdWord r (pdMem r m link) ib18 (r two))
+    (fun (docFit : PdFit r four) (xFit : PdFit r three) (yFit : PdFit r two) =>
+      brRead (peXHome (pcReg r) (pcMem r m link)) (pdSlot r ib18) (r two) yFit)

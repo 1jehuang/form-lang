@@ -1,0 +1,90 @@
+import ClipSites
+import LoadedSteps
+import ByteRam
+
+# PUSH saves the caller's RBP. Each argument store uses the post-PUSH
+# base, not the stack pointer after the 112-byte allocation.
+def ceBase (r : SpMap) : Nat := swSub (r seven) eight
+def ceRegs (r : SpMap) : SpMap :=
+  let fp := ceBase r;
+  upd (upd (upd r seven fp) eight fp) seven (swSub fp ib70)
+
+def cePushed (r m : SpMap) : SpMap := srStore m (ceBase r) eight (r eight)
+def ceDHome (r m : SpMap) : SpMap := srStore (cePushed r m) (swSub (ceBase r) ib08) eight (r four)
+def ceXHome (r m : SpMap) : SpMap := srStore (ceDHome r m) (swSub (ceBase r) ib10) eight (r three)
+def ceYHome (r m : SpMap) : SpMap := srStore (ceXHome r m) (swSub (ceBase r) ib18) eight (r two)
+def ceWHome (r m : SpMap) : SpMap := srStore (ceYHome r m) (swSub (ceBase r) ib20) eight (r one)
+def ceHHome (r m : SpMap) : SpMap := srStore (ceWHome r m) (swSub (ceBase r) ib28) eight (r five)
+def ceMem (r m : SpMap) : SpMap := srStore (ceHHome r m) (swSub (ceBase r) ib30) eight (r six)
+
+# Exact store order needs neither readback hypotheses nor separation.
+theorem ceRun (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib43 (ceRegs r) (ceMem r m) world))
+      ib09 (blAtSite chain ib3a r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let push := upd r seven (ceBase r);
+  let base := upd push eight (ceBase r);
+  let stack := ceRegs r;
+  let u := cePushed r m;
+  let c0 := at ib3a r m;
+  let c1 := at ib3b push u;
+  let c2 := at ib3c base u;
+  let c3 := at ib3d stack u;
+  let c4 := at ib3e stack (ceDHome r m);
+  let c5 := at ib3f stack (ceXHome r m);
+  let c6 := at ib40 stack (ceYHome r m);
+  let c7 := at ib41 stack (ceWHome r m);
+  let c8 := at ib42 stack (ceHHome r m);
+  let c9 := at ib43 stack (ceMem r m);
+  let post := fun (c : SpConfig) => Eq SpConfig c c9;
+  let e0 := edge ib3a r m ckT0 c1 (sites ib00 decide) (refl SpConfig c1);
+  let e1 := edge ib3b push u ckT1 c2 (sites ib01 decide) (refl SpConfig c2);
+  let e2 := edge ib3c base u ckT2 c3 (sites ib02 decide) (refl SpConfig c3);
+  let e3 := edge ib3d stack u ckT3 c4 (sites ib03 decide) (refl SpConfig c4);
+  let e4 := edge ib3e stack (ceDHome r m) ckT4 c5 (sites ib04 decide) (refl SpConfig c5);
+  let e5 := edge ib3f stack (ceXHome r m) ckT5 c6 (sites ib05 decide) (refl SpConfig c6);
+  let e6 := edge ib40 stack (ceYHome r m) ckT6 c7 (sites ib06 decide) (refl SpConfig c7);
+  let e7 := edge ib41 stack (ceWHome r m) ckT7 c8 (sites ib07 decide) (refl SpConfig c8);
+  let e8 := edge ib42 stack (ceHHome r m) ckT8 c9 (sites ib08 decide) (refl SpConfig c9);
+  blStep step post eight c0 c1 e0
+    (blStep step post seven c1 c2 e1
+    (blStep step post six c2 c3 e2
+    (blStep step post five c3 c4 e3
+    (blStep step post four c4 c5 e4
+    (blStep step post three c5 c6 e5
+    (blStep step post two c6 c7 e6
+    (blStep step post one c7 c8 e7 e8)))))))
+
+# Both reads use the same entry map. Only after dereferencing d+72 does
+# the machine spill the document width, separate from the requested w.
+def ceWidthRegs (r : SpMap) (d width : Nat) : SpMap := upd (upd r zero d) zero width
+def ceWidthMem (r m : SpMap) (width : Nat) : SpMap := srStore m (swSub (r eight) ib38) eight width
+
+theorem ceWidthRun (code : SxCode) (sites : CkCode code) (ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (chain : NList) (r m world : SpMap) (d width : Nat)
+    (dHome : Eq Nat (srLoad m (swSub (r eight) ib08) eight) d)
+    (widthRead : Eq Nat (srLoad m (swAdd d ib48) eight) width) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib46 (ceWidthRegs r d width) (ceWidthMem r m width) world))
+      three (blAtSite chain ib43 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let edge := fun (pc : Nat) (a : SpMap) => blPeek chain code pc a m world ip raw env;
+  let load := fun (pc : Nat) (a : SpMap) (addr v : Nat) =>
+    congr Nat SpConfig (fun (n : Nat) => blAtSite chain pc (upd a zero n) m world) (srLoad m addr eight) v;
+  let r10 := upd r zero d;
+  let r11 := ceWidthRegs r d width;
+  let c9 := blAtSite chain ib43 r m world;
+  let c10 := blAtSite chain ib44 r10 m world;
+  let c11 := blAtSite chain ib45 r11 m world;
+  let c12 := blAtSite chain ib46 r11 (ceWidthMem r m width) world;
+  let post := fun (c : SpConfig) => Eq SpConfig c c12;
+  let e9 := edge ib43 r ckT9 c10 (sites ib09 decide)
+    (load ib44 r (swSub (r eight) ib08) d dHome);
+  let e10 := edge ib44 r10 ckT10 c11 (sites ib0a decide)
+    (load ib45 r10 (swAdd d ib48) width widthRead);
+  let e11 := edge ib45 r11 ckT11 c12 (sites ib0b decide) (refl SpConfig c12);
+  blStep step post two c9 c10 e9 (blStep step post one c10 c11 e10 e11)

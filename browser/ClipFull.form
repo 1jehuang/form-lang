@@ -1,0 +1,64 @@
+import ClipPlacement
+import ClipPositive
+import ClipReflect
+
+# One reflected procedure and one loaded machine, both starting on m.
+def CjSource (r m : SpMap) : SpMap -> Prop := CySource (r four) (r three) (r two) (r one) (r five) (r six) m
+def cjGrid (r m : SpMap) (w h : Nat) : SpMap :=
+  let width := cxWidth r m;
+  let row := natSub (cxY r m) (cxScroll r m);
+  fyGrid (r six) w (mul four width) h (puNatural (cxPixels r m) width (r three) row) m
+
+def CjFull (step : SpStep) (chain : NList) (r m world : SpMap) : Prop :=
+  let final := cjFinal step chain r m world;
+  let stop := fun (n : Nat) => CjDone chain r m world (final n);
+  let source := CjSource r m;
+  forall (Q : Prop), (Eq Nat (cxW r m) zero -> source m -> stop (cjZeroN r m) -> Q) ->
+    (Lt zero (cxW r m) -> Le (cxBottom r m) (cxY r m) -> source m -> stop (cjShortN r m) -> Q) ->
+    (forall (n k : Nat), Eq Nat (cxW r m) (succ n) -> Eq Nat (cxBottom r m) (add (cxY r m) (succ k)) ->
+      source (cjGrid r m (succ n) (succ k)) -> CjWritten chain r m world (succ n) (succ k)
+        (final (cjPaintN r m (succ n) (succ k))) -> Q) -> Q
+
+# Only entry registers, bytes, the approved text and allocation geometry
+# are inputs. Neither the branch nor a readback or return is postulated.
+theorem fillLoadedEntry (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (loaded : GbAt b bpText m) (fits : PmFits b) (text : CjText b r) (bytes : BlBytes m) (words : CjWords r)
+    (room : Le ibc8 (r seven)) (width : CjField r ib48) (scroll : CjField r ib78) (height : CjField r ib50)
+    (pixels : CjField r ib90) (base : Lt zero (cxPixels r m))
+    (span : Lt (add (cxPixels r m) (fvSize (cxWidth r m) (cxHeight r m))) swBase)
+    (view : Lt (add (cxScroll r m) (cxHeight r m)) swBase) (rgb : PxRGB (r six))
+    (space : FvSpace (ceBase r) (cxPixels r m) (cxWidth r m) (cxHeight r m))
+    (clear : FvClear (cxPixels r m) (cxWidth r m) (cxHeight r m) (r seven))
+    (outer : FeLink chain (pmIpMap b m) (ceBase r) m) : CjFull (pmStep b m raw env) chain r m world :=
+  let step := pmStep b m raw env;
+  let code := siCode (bpLoaded m b);
+  let exit := PmSuffix_exit code (pmPack code (pmLoaded m b loaded fits));
+  let stack := cjStack r room words;
+  let pop := sgPop (r seven) (le_trans eight ibc8 (r seven) decide room) (words seven);
+  let safe := symm Nat (swAdd (ceBase r) eight) (r seven) pop (FvClear (cxPixels r m) (cxWidth r m) (cxHeight r m)) clear;
+  let run := cjRoute code (ckLoaded m b loaded fits) exit (pmIpMap b m) (siRaw raw) env chain r m world bytes words
+    stack pop outer width scroll height;
+  let final := cjFinal step chain r m world;
+  let stop := fun (i : Nat) => CjDone chain r m world (final i);
+  let w := cxW r m;
+  let end := cxBottom r m;
+  let y := cxY r m;
+  let src := CjSource r m;
+  let d := r four;
+  let x := r three;
+  let t := r two;
+  let a := r one;
+  let h := r five;
+  let c := r six;
+  fun (Q : Prop) (empty : Eq Nat w zero -> src m -> stop (cjZeroN r m) -> Q)
+      (short : Lt zero w -> Le end y -> src m -> stop (cjShortN r m) -> Q)
+      (paint : forall (n k : Nat), Eq Nat w (succ n) -> Eq Nat end (add y (succ k)) ->
+        src (cjGrid r m (succ n) (succ k)) -> CjWritten chain r m world (succ n) (succ k)
+          (final (cjPaintN r m (succ n) (succ k))) -> Q) =>
+    run Q (fun (off : Eq Nat w zero) => empty off (cyZero d x t a h c m off))
+      (fun (pos : Lt zero w) (gone : Le end y) => short pos gone (cyShort d x t a h c m pos gone))
+      (fun (n k : Nat) (count : Eq Nat w (succ n)) (limit : Eq Nat end (add y (succ k)))
+          (first : CxRun step chain r m world (cxN r m) ib7a (CxCut r m)) =>
+        paint n k count limit (cyPainted d x t a h c m n k base span view count limit)
+          (cjPositive b raw env chain r m world loaded fits text stack pop width scroll height pixels
+            base span view rgb space safe outer n k count limit first))

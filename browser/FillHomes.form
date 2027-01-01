@@ -20,15 +20,21 @@ def FtOutside (fp q : Nat) : Prop := forall (Q : Prop),
 def FtAgree (fp : Nat) (u src : SpMap) : Prop := forall (q : Nat), FtOutside fp q -> Eq Nat (u q) (src q)
 def ftWord (fp : Nat) (u : SpMap) (off v : Nat) : Prop := Eq Nat (srLoad u (ftSlot fp off) eight) v
 
-structure FtState (fp : Nat) (u src : SpMap) (y p w c pitch bottom : Nat) : Prop where
-  bytes : BlBytes u;
-  agree : FtAgree fp u src;
-  line : ftWord fp u ib18 y;
-  row : ftWord fp u ib50 p;
-  width : ftWord fp u ib20 (mul four w);
-  ink : ftWord fp u ib30 c;
-  stride : ftWord fp u ib38 pitch;
-  limit : ftWord fp u ib40 bottom
+# Open the byte bound, frame agreement and all six live homes together.
+def FtStateCase (fp : Nat) (u src : SpMap) (y p w c pitch bottom : Nat) (Q : Prop) : Prop :=
+  BlBytes u -> FtAgree fp u src -> ftWord fp u ib18 y -> ftWord fp u ib50 p ->
+    ftWord fp u ib20 (mul four w) -> ftWord fp u ib30 c -> ftWord fp u ib38 pitch -> ftWord fp u ib40 bottom -> Q
+
+def FtState (fp : Nat) (u src : SpMap) (y p w c pitch bottom : Nat) : Prop :=
+  forall (Q : Prop), FtStateCase fp u src y p w c pitch bottom Q -> Q
+
+theorem FtState_mk (fp : Nat) (u src : SpMap) (y p w c pitch bottom : Nat)
+    (bytes : BlBytes u) (agree : FtAgree fp u src) (line : ftWord fp u ib18 y) (row : ftWord fp u ib50 p)
+    (width : ftWord fp u ib20 (mul four w)) (ink : ftWord fp u ib30 c)
+    (stride : ftWord fp u ib38 pitch) (limit : ftWord fp u ib40 bottom) :
+    FtState fp u src y p w c pitch bottom :=
+  fun (Q : Prop) (give : FtStateCase fp u src y p w c pitch bottom Q) =>
+    give bytes agree line row width ink stride limit
 
 theorem ftSpace (fp p w pitch h : Nat) (space : FtSpace fp p w pitch (succ h)) :
     FtSpace fp (add p pitch) w pitch h :=
@@ -80,22 +86,21 @@ theorem ftAfterPixels (r m src u : SpMap) (y p w c pitch bottom : Nat)
   let fp := r eight;
   let bytes := mul four w;
   let ram := fiMem r m p bytes;
-  let same := FtState_agree fp m src y p w c pitch bottom state;
-  let agree := fun (q : Nat) (safe : FtOutside fp q) =>
-    let get := fun (a : Nat) => SrOutside q (ftSlot fp a) eight;
-    safe (Eq Nat (u q) (frFold c w p src q))
-      (fun (a : get ib18) (b : get ib50) (d : get ib58) (e : get ib60) =>
-        trans Nat (u q) (frFold c w p ram q) (frFold c w p src q) (loop q d)
-          (ftPoint c q w p ram src (trans Nat (ram q) (m q) (src q)
-            (fiOutside r m p bytes q d e) (same q safe))));
-  let home := ftHome r m u p w c layout space loop;
-  FtState_mk fp u (frFold c w p src) y p w c pitch bottom bounded agree
-    (home ib18 decide y (FtState_line fp m src y p w c pitch bottom state))
-    (home ib50 decide p (FtState_row fp m src y p w c pitch bottom state))
-    (home ib20 decide bytes (FtState_width fp m src y p w c pitch bottom state))
-    (home ib30 decide c (FtState_ink fp m src y p w c pitch bottom state))
-    (home ib38 decide pitch (FtState_stride fp m src y p w c pitch bottom state))
-    (home ib40 decide bottom (FtState_limit fp m src y p w c pitch bottom state))
+  let read := ftWord fp m;
+  state (FtState fp u (frFold c w p src) y p w c pitch bottom)
+    (fun (small : BlBytes m) (same : FtAgree fp m src) (line : read ib18 y) (row : read ib50 p)
+        (width : read ib20 bytes) (ink : read ib30 c) (stride : read ib38 pitch) (limit : read ib40 bottom) =>
+      let agree := fun (q : Nat) (safe : FtOutside fp q) =>
+        let get := fun (a : Nat) => SrOutside q (ftSlot fp a) eight;
+        safe (Eq Nat (u q) (frFold c w p src q))
+          (fun (a : get ib18) (b : get ib50) (d : get ib58) (e : get ib60) =>
+            trans Nat (u q) (frFold c w p ram q) (frFold c w p src q) (loop q d)
+              (ftPoint c q w p ram src (trans Nat (ram q) (m q) (src q)
+                (fiOutside r m p bytes q d e) (same q safe))));
+      let home := ftHome r m u p w c layout space loop;
+      FtState_mk fp u (frFold c w p src) y p w c pitch bottom bounded agree
+        (home ib18 decide y line) (home ib50 decide p row) (home ib20 decide bytes width)
+        (home ib30 decide c ink) (home ib38 decide pitch stride) (home ib40 decide bottom limit))
 
 # The last row addition may wrap. Non-final additions are proved exact
 # separately, from the next row's valid exclusive end (fyPitch).
@@ -105,24 +110,24 @@ theorem ftAfterJump (r u src : SpMap) (y p w c pitch bottom : Nat)
     FtState (r eight) (fnMem r u y p pitch) src (succ y) (swAdd p pitch) w c pitch bottom :=
   let fp := r eight;
   let out := fnMem r u y p pitch;
-  let bytes := FtState_bytes fp u src y p w c pitch bottom state;
-  let bounded := blByteStore (srStore u (fnY r) eight (succ y))
-    (blByteStore u bytes (fnY r) eight (succ y)) (fnRow r) eight (swAdd p pitch);
-  let same := FtState_agree fp u src y p w c pitch bottom state;
-  let agree := fun (q : Nat) (safe : FtOutside fp q) =>
-    let get := fun (a : Nat) => SrOutside q (ftSlot fp a) eight;
-    safe (Eq Nat (out q) (src q)) (fun (a : get ib18) (b : get ib50) (d : get ib58) (e : get ib60) =>
-      trans Nat (out q) (u q) (src q) (fnFrame r u y p pitch q a b) (same q safe));
+  let read := ftWord fp u;
   let keep := fun (off v : Nat) (lo : Le ib20 off) (hi : Le (add off eight) ib50) =>
     let a := ftSlot fp off;
     let small := le_trans off ib50 ib60 (le_trans off (add off eight) ib50 (le_add_r off eight) hi) decide;
     fnMiss r u y p pitch a v (fiReverse (fnY r) a (layout ib18 off lo small)) (layout off ib50 hi decide);
-  FtState_mk fp out src (succ y) (swAdd p pitch) w c pitch bottom bounded agree
-    (fnReadY r u y p pitch (layout ib18 ib50 decide decide) fit) (fnReadRow r u y p pitch)
-    (keep ib20 (mul four w) decide decide (FtState_width fp u src y p w c pitch bottom state))
-    (keep ib30 c decide decide (FtState_ink fp u src y p w c pitch bottom state))
-    (keep ib38 pitch decide decide (FtState_stride fp u src y p w c pitch bottom state))
-    (keep ib40 bottom decide decide (FtState_limit fp u src y p w c pitch bottom state))
+  state (FtState fp out src (succ y) (swAdd p pitch) w c pitch bottom)
+    (fun (bytes : BlBytes u) (same : FtAgree fp u src) (line : read ib18 y) (row : read ib50 p)
+        (width : read ib20 (mul four w)) (ink : read ib30 c) (stride : read ib38 pitch) (limit : read ib40 bottom) =>
+      let bounded := blByteStore (srStore u (fnY r) eight (succ y))
+        (blByteStore u bytes (fnY r) eight (succ y)) (fnRow r) eight (swAdd p pitch);
+      let agree := fun (q : Nat) (safe : FtOutside fp q) =>
+        let get := fun (a : Nat) => SrOutside q (ftSlot fp a) eight;
+        safe (Eq Nat (out q) (src q)) (fun (a : get ib18) (b : get ib50) (d : get ib58) (e : get ib60) =>
+          trans Nat (out q) (u q) (src q) (fnFrame r u y p pitch q a b) (same q safe));
+      FtState_mk fp out src (succ y) (swAdd p pitch) w c pitch bottom bounded agree
+        (fnReadY r u y p pitch (layout ib18 ib50 decide decide) fit) (fnReadRow r u y p pitch)
+        (keep ib20 (mul four w) decide decide width) (keep ib30 c decide decide ink)
+        (keep ib38 pitch decide decide stride) (keep ib40 bottom decide decide limit))
 
 # Convert the entry exclusion for a stack read to the converse exclusion
 # for a final pixel observation. Do not assume that the spill missed it.

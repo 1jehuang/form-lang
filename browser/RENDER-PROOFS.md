@@ -529,6 +529,67 @@ remain mandatory. Tests check verbatim retained spans and reject mismatched
 quotations, a wrong relocated target, stack overlap, wrong step counts and
 observation of the input RAM instead of the returned bytes.
 
+### From brFill procedure entry to the outer RET
+
+The required `EntryFill` replay checks [fillLoadedEntry](ClipFull.form).
+It starts at the PUSH, ordinal 58 in the real linked `brPixel` + `brFill`
+image. All six arguments come from entry registers. The source interpreter
+and instruction decoder start on the **same byte map**. `CjFull` gives three
+outcomes. No caller supplies the selected branch, clipped dimensions,
+callee result, or the memory at any intermediate instruction.
+
+Write `sat(a,b)` for natural subtraction truncated at zero. The horizontal
+count W is `min(w, sat(width,x))`. With positive W, the code computes
+`bottom = y + min(h, sat(height + scroll,y))` on the **original** y before
+selecting `top = max(y,scroll)`. The two additions in this expression have
+word semantics. `crCols` and `crRows` prove the natural bounds needed for
+the nonempty path. The reflected subtraction is `natSub`, not `swSub`.
+`cuValue` relates it to SUB and the actual conditional move on borrow.
+
+Each minimum takes 10 instructions if the request fits, 12 if it needs
+replacement. Let A and B be those counts for width and height. Let T be
+8 when y is at least scroll, 10 when y is raised. The following counts
+are instruction steps, not cycles. They include the outer return.
+
+| Outcome | Exact steps from entry | Source and returned bytes |
+| --- | ---: | --- |
+| W = 0 | `19 + A` | Skip the scroll read and all pixel calls. Source RAM unchanged. |
+| W > 0, bottom ≤ top | `33 + A + B + T` | Take the final JAE, including equality. Source RAM unchanged. |
+| W > 0, H = bottom − top > 0 | `30 + A + B + T + 75 + H × (18 + 11 × W)` | One real `brPixel` call and the complete row-major rectangle. |
+
+`ckLoaded` resolves all five prefix jumps. `cjRoute` executes the prologue,
+argument spills, clipping, and both early-return paths. `cjResident` and
+`cjSame` prove that decoding after those stores yields the entry image.
+`cjPositive` joins the successful case to the site-64 history. The final
+`spRun` uses only the entry machine, including its physical IP map.
+`cyZero`, `cyShort` and `cyPainted` check the actual reflected entry and
+cuts. The last uses `PuExec` and `FwSource` with the same source pointer.
+
+Every path returns zero, restores the incoming RBP, advances entry RSP
+by eight in word arithmetic and preserves the world. RET either terminates
+or resumes the named continuation. On early exits every byte outside
+`CvOutside`'s private stack region is unchanged. On success every painted
+coordinate has the requested BGR0 in the **returned** RAM, without a
+stack exception on that observation. Outside the two private frame regions
+(`CjAway`), the final bytes agree with the source grid on **entry** RAM.
+Every such byte outside the row spans is unchanged, including padding.
+
+The theorem assumes byte RAM, word registers, at least 200 bytes below
+entry RSP, resident bounded code, RGB, a nonzero packed allocation with
+bounded exclusive end, and a bounded viewport sum. It requires the explicit
+text, document and stack separations in `CjText`, `CjField`, `FvSpace` and
+`FvClear` and the physical return IP for a nonempty chain. Fetch remains
+immutable, accesses permitted and interrupts disabled. This does not yet
+execute `brPaint` or prove arbitrary live-memory safety.
+
+The original paired job still compares both quotations and checks both
+continuations. The entry job uses the linked quotation directly. Its
+separate projection pin covers the additional machine lemmas. Compact
+conjunctions pass every field to one eliminator, avoiding duplicated
+projection terms without dropping premises. Tests reapprove a bypass of
+`done`, alter matching instruction operands and RX bytes, and challenge
+saturation, equality, restored RBP and final pixel observations.
+
 ## Concrete documents, every pixel
 
 Before publication [document_proof.py](document_proof.py) starts the same

@@ -4,8 +4,8 @@ Whole-component architecture and machine checks remain required. Each
 semantic job reflects verbatim procedures with their approved flows. The
 source slice, ELF placement and quotation are trusted adapters. Runs use
 immutable instruction fetch, permitted accesses and no interrupts. They
-are not loader or CPU theorems. The joined fill run starts at the first
-argument reload, after clipping, and continues through both returns.
+are not loader or CPU theorems. The full fill job starts at the prologue,
+executes both clipping axes as needed and reaches the actual outer RET.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -29,7 +29,11 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'FillHomes', 'FillSequence', 'FillRectangle', 'FillExit', 'FillResult', 'FillReturn',
           'FillGeometry', 'FillScaleSites', 'FillScale', 'FillContinue', 'FillSurface', 'FillResume', 'FillNull',
           'FillStandalone', 'PairStack', 'PairSuffix', 'PairCode', 'PairJoin', 'PairMemory', 'PairReady',
-          'PairResult', 'PairNull', 'PairPaint',
+          'PairResult', 'PairNull', 'PairPaint', 'PairAgreement', 'PairBoth',
+          'ClipSites', 'ClipPlacement', 'ClipEntry', 'ClipLimit', 'ClipSubtract', 'ClipBounds', 'ClipTop',
+          'ClipGuard', 'ClipSource', 'ClipRange', 'ClipReflect', 'ClipMemory', 'ClipArgs', 'ClipSpills',
+          'ClipAmounts', 'ClipView', 'ClipRun', 'ClipWidth', 'ClipHeight', 'ClipFinish', 'ClipStack',
+          'ClipDone', 'ClipBridge', 'ClipOutput', 'ClipUse', 'ClipRoute', 'ClipPositive', 'ClipFull',
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
@@ -38,7 +42,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '1b79697590cd04b937253d8067beabf91d06aa4e2072da7b0d46ca8709fca52f'
+PIN = 'dc30be7bccd26959244cc046f17c0df7f993f64b2c5f56ae947eac3ed2034894'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -220,8 +224,7 @@ def _raster_rows(source, profile):
                                               ('brFill', ('clipY', 'paint', 'line', 'fill', 'done'))])
 
 
-def _rectangle(work, source, profile, procs):
-    _, image = _fill_image(work, procs)
+def _rectangle(work, source, profile, image):
     rows = _raster_rows(source, profile)
     claims = (*image, 'fl_bytes_brFill_0', 'flReads', 'flBack', 'flDest', 'flLoadedCode',
               'fsStep', 'fsLt', 'fsLe', 'frSource', 'fmRun', 'fcPixel', 'fcOutside', 'fillLoadedRow',
@@ -247,8 +250,7 @@ def _pointer_image(work, procs):
     return machine.quote(work, 'PixelFill', pair, prefix='pf_')
 
 
-def _pointer(work, source, profile, procs):
-    _, image = _pointer_image(work, procs)
+def _pointer(work, source, profile, image):
     claims = (*image, 'pf_bytes_brPixel_0', 'pf_bytes_brFill_0', 'bpReads', 'bpLoad', 'bgTarget', 'bgLayout',
               'bgLoaded', 'paLoaded', 'paRun', 'paDoc', 'paX', 'paY', 'pcCut', 'pcTarget', 'pcLoadedCall',
               'pcLoadedReturnIp', 'pcLoadedEnter', 'peRun', 'pwInside', 'pwOutside', 'psInside', 'psOutside',
@@ -275,8 +277,27 @@ def _called_fill(work, source, profile):
               'pmSource', 'pmDeliver', 'pmDuration', 'fillCalledPaint')
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         target = Path(tmp)
-        proof_slice.stage(work, 'PairPaint', target)
-        _replay(target, 'CalledFill', 'PairPaint', rows, claims)
+        proof_slice.stage(work, 'PairBoth', target)
+        _replay(target, 'CalledFill', 'PairBoth', rows, claims)
+
+
+def _entry_fill(work, source, profile):
+    # Placement through RET uses just the original 171-site linked quotation.
+    # PairBoth checks agreement to the standalone quotation independently.
+    claims = ('verifiedPixelFill', 'pf_bytes_brPixel_0', 'pf_bytes_brFill_0', 'bpReads', 'bpLoad',
+              'ckTo24', 'ckTo50', 'ckTo60', 'ckTo110', 'ckSkip', 'ckLayout', 'ckPlaced', 'ckLoaded',
+              'ceRun', 'ceWidthRun', 'cuValue', 'cuSubtract', 'cuRun', 'cuWidth', 'cuHeight',
+              'cbPositive', 'cbZero', 'cbRun', 'ctJbe', 'ctRun', 'ctKeep', 'ctRaise', 'cgJae', 'cgRun',
+              'cvPush', 'cvStore', 'cvField', 'cvSpills', 'cvWidth', 'cvHeight', 'cvBounds', 'cvStay', 'cvRaise',
+              'csEntry', 'csClipY', 'csSource', 'crCols', 'crTop', 'crRows', 'puHitNat', 'fwPaint',
+              'cyZero', 'cyShort', 'cyPainted', 'cxJoin', 'cxLow', 'cxWindow', 'cxHigh', 'cxTop', 'cxBranch',
+              'cjStack', 'cjLink', 'cxEmpty', 'cjDone', 'cjResident', 'cjSame', 'cjPointer', 'cjOuter', 'cjInputs',
+              'pmLoaded', 'pixelLoadedAddress', 'pmDuration', 'fillCalledPaint', 'cjBack', 'cjEffect', 'cjPaint',
+              'cjUse', 'cjCut', 'cjRoute', 'cjPositive', 'fillLoadedEntry')
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        target = Path(tmp)
+        proof_slice.stage(work, 'ClipFull', target)
+        _replay(target, 'EntryFill', 'ClipFull', _raster_rows(source, profile), claims)
 
 
 def _overlay_image(work, procs):
@@ -322,8 +343,13 @@ def check(work, source, pin, procs):
     work, source = Path(work), Path(source)
     profile = _stage(work, source, pin)
     _publication(work, source, profile, procs)
-    _rectangle(work, source, profile, procs)
+    # Quote each image once. Shared placement names the brFill part of
+    # the linked job, even at ordinal zero in the standalone proof.
+    _, fill = _fill_image(work, procs)
+    _, pair = _pointer_image(work, procs)
+    _rectangle(work, source, profile, fill)
     _overlay(work, source, profile, procs)
     _idle_tail(work, source, profile)
-    _pointer(work, source, profile, procs)
+    _pointer(work, source, profile, pair)
     _called_fill(work, source, profile)
+    _entry_fill(work, source, profile)

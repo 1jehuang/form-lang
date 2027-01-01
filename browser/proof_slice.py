@@ -12,6 +12,7 @@ from . import machine_proof as machine, proof_sources
 
 # Sorted sibling files, in the same format as machine.stage. Not a receipt.
 PIN = '0a70031a57e32b916e962e9f7cc43e55a4aab2ca31169de2da1d1371690e6d63'
+ENTRY_PIN = '0af982ceef31d8d929e603e9602a06bead3dde95591a7f9bed4c3cb710a0f7b9'
 WHOLE = {'Machine', 'Native', 'Equality', 'TsoLogic'}
 DECL = re.compile(rb'^(?:def|theorem) (\w+)\b', re.M)
 
@@ -79,7 +80,9 @@ def stage(work, entry, dest):
         pending.extend(fresh)
     for module, (head, blocks) in spans.items():
         files[module] = head + b''.join(block for name, block in blocks if name in live)
-    machine.require(_digest({name: files[name] for name in library}) == PIN,
+    machine.require(entry in ('PairBoth', 'ClipFull'), 'unknown joined proof root')
+    reviewed = ENTRY_PIN if entry == 'ClipFull' else PIN
+    machine.require(_digest({name: files[name] for name in library}) == reviewed,
                     'joined machine projection differs from review')
     for module, data in files.items():
         (dest / f'{module}.form').write_bytes(data)
