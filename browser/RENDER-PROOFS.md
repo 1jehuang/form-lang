@@ -639,6 +639,55 @@ the raster caller. Tests change assembly and RX together, reapprove wrong
 source and flow pairs, and challenge both durations, the visible cursor
 and the observation of RAM after RET.
 
+### The actual canvas CALL inside brPaint
+
+Three additional mandatory replays use the same build. They share the
+[branch proof](CanvasPaths.form) between the linked and reflected caller
+jobs. This is a proof by composition, not a single oversized source job.
+
+* [CanvasLoaded](CanvasLoaded.form) decodes all 61 sites (244 bytes) of
+  `brCanvas`. It checks the reflected entry and loop against 17 instructions
+  through the empty-list RET, or 21 to the first `brEq` CALL. The source
+  constant equals the signed MOV immediate by [veWhiteBytes](CanvasReflect.form).
+  A wrong incoming return word on the white path faults at RET, as
+  [vdFault](CanvasWhite.form) proves for the placed sites.
+* [paintCalledCanvas](CanvasCalled.form) starts with one contiguous
+  ten-procedure image from `brCanvas` through `brPaint`. Its 1,094 sites and
+  4,539 bytes include the 951 intervening instructions. [vxView](CanvasView.form)
+  identifies the two ends with the independent quotations. Form derives
+  the [4,220-byte prefix width](CanvasWidth.form), the [physical return
+  address](CanvasReturnIp.form) at base + 4,316, and the signed CALL
+  displacement of -4,316. The CALL pushes that address and enters site
+  zero in the same decoded image. Neither a returned register file nor a
+  preserved caller frame is supplied by the caller.
+* [paintCanvasAgreement](CanvasActive.form) checks both actual reflected
+  bodies against execution for **every** placement satisfying the two
+  site windows. It proves those same [VyPaths](CanvasPaths.form) from
+  the windows and also exposes `vyConnect` to consume them directly.
+  The linked job establishes the windows and paths on the actual bytes.
+  Both source jobs require all 154 body and flow receipts.
+
+| Document at entry | Instructions from paint entry | Last observation |
+| --- | ---: | --- |
+| Empty node list | 49 = 24 + 1 + 17 + 7 | The white return resumes site 25. The six registers at site 32 match the reflected fill arguments, including the returned `0xffffff`. |
+| Positive node count | 46 = 24 + 1 + 21 | Before the first `brEq` CALL, RDI is the original first node's name, RSI the RIP-relative `bpHtml` address, and the saved word still matches the caller's continuation. |
+
+[VrEntry](CanvasCaller.form) requires bounded ABI words, byte RAM, room
+for both frames (184 bytes) and separation of the actual document reads
+from earlier stores. [VuClear](CanvasReach.form) adds name-read separation
+only for a positive count. Source RAM is unchanged at these cuts. Machine
+RAM includes the private frame writes. The white path proves survival of
+eight caller words and equality to entry RAM outside the affected regions.
+The text bounds, immutable fetch, permitted accesses and quiet environment
+remain explicit. The proof does **not** execute the comparison or fill CALL,
+justify the literal contents, or establish the full nonempty search.
+
+The tests alter matching assembly and RX fields, reapprove incorrect
+source/flow pairs, and change an intervening chunk's width, the physical
+link and the value passed to the continuation. Large operands are also
+checked as four octets before arithmetic. The tests require a specific
+type error, never a checker budget refusal.
+
 ## Concrete documents, every pixel
 
 Before publication [document_proof.py](document_proof.py) starts the same

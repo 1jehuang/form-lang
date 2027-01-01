@@ -1,0 +1,65 @@
+import CanvasHomes
+import CanvasWhite
+import CanvasWord
+
+# CALL at caller site 24, target zero in the contiguous image. Use the
+# same physical IP map during the push, the callee and the return check.
+theorem vwCall (base : Nat) (code : SxCode) (site : Eq SxSite (code (add base ib18)) (ptT24 zero))
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    TuRun (sxMachine code ip blPermit raw blQuiet env) one
+      (blAtSite chain (add base ib18) (tuRegs r m) (tuMem r m) world)
+      (blAtSite (cons (add base ib19) chain) zero (vrRegs r m) (vrMem r m (ip (add base ib19))) world) :=
+  let k := add base ib19;
+  let dest := blAtSite (cons k chain) zero (vrRegs r m) (vrMem r m (ip k)) world;
+  blPeek chain code (add base ib18) (tuRegs r m) (tuMem r m) world ip raw env (ptT24 zero) dest site (refl SpConfig dest)
+
+theorem vwLink (r m ip : SpMap) (k : Nat) (chain : NList) (fit : Lt (ip k) swBase) :
+    VdLink (cons k chain) ip (vrRegs r m seven) (vrMem r m (ip k)) :=
+  brRead (tuMem r m) (swSub (tuSp r) eight) (ip k) fit
+
+# Only the physical caller/callee frame, return word and final color
+# spill can differ from the brPaint entry map at this cut.
+def VwFrame (r m out : SpMap) : Prop := forall (q : Nat), TuOutside (tzBase r) q ->
+  SrOutside q (swSub (tuSp r) eight) eight -> VdOutside (vdBase (vrRegs r m)) q ib18 ->
+  SrOutside q (swSub (tzBase r) ib50) eight -> Eq Nat (out q) (m q)
+
+theorem vwFrame (r m : SpMap) (ret : Nat) (a u : SpMap) (live : TuLive r m (tuMem r m))
+    (kept : VdLive (vrRegs r m) (vrMem r m ret) u ib18) (color : TuFillFrame r a u) :
+    VwFrame r m (tzFillMem a u) :=
+  fun (q : Nat) (outer : TuOutside (tzBase r) q) (call : SrOutside q (swSub (tuSp r) eight) eight)
+      (inner : VdOutside (vdBase (vrRegs r m)) q ib18) (spill : SrOutside q (swSub (tzBase r) ib50) eight) =>
+    let v := vrMem r m ret;
+    let back := trans Nat (v q) (tuMem r m q) (m q)
+      (srStore_outside (tuMem r m) q eight (swSub (tuSp r) eight) ret call) (TuLive_frame r m (tuMem r m) live q outer);
+    trans Nat (tzFillMem a u q) (u q) (m q) (color q spill)
+      (trans Nat (u q) (v q) (m q) (VdLive_frame (vrRegs r m) v u ib18 kept q inner) back)
+
+def VwReady (base : Nat) (code : SxCode) (fi : Nat) (chain : NList) (r m world : SpMap) (z : SpConfig) : Prop :=
+  forall (Q : Prop), (forall (a u : SpMap), TuFill base code fi chain r m a u world z ->
+    Eq Nat (a zero) vcWhite -> VwFrame r m (tzFillMem a u) -> Q) -> Q
+
+theorem vwFinish (base : Nat) (code : SxCode) (fi : Nat) (caller : PtWindow base code zero fi)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (entry : VrEntry r m) (live : TuLive r m (tuMem r m)) (homes : TuHomes r m (tuMem r m))
+    (c : SpConfig) (back : VdWhite (cons (add base ib19) chain) (vrRegs r m) (vrMem r m (ip (add base ib19))) world c) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VwReady base code fi chain r m world) seven c :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let next := add base ib19;
+  let stack := cons next chain;
+  let g := vrRegs r m;
+  let t := vrMem r m (ip next);
+  let a := vdResult g t vcWhite;
+  let u := vdMem g t;
+  let kept := VdWhite_live stack g t world c back;
+  let white := VdWhite_rax stack g t world c back;
+  let fit := symm Nat (a zero) vcWhite white (fun (n : Nat) => Lt n swBase) voWhite;
+  let resume := vrResume r m (ip next) entry live a u (VdWhite_rbp stack g t world c back)
+    (VdWhite_rsp stack g t world c back) fit kept;
+  let ready := tuFill base code zero fi caller ip raw env chain r m (tuMem r m) a u world
+    (tuLayout r m (VrEntry_paint r m entry)) homes resume;
+  let start := blAtSite chain next a u world;
+  let z := shFinal (spRun step seven start);
+  let frame := vwFrame r m (ip next) a u live kept (TuFill_frame base code fi chain r m a u world z ready);
+  symm SpConfig c start (VdWhite_state stack g t world c back) (BlAfter step (VwReady base code fi chain r m world) seven)
+    (fun (Q : Prop) (give : forall (v s : SpMap), TuFill base code fi chain r m v s world z ->
+        Eq Nat (v zero) vcWhite -> VwFrame r m (tzFillMem v s) -> Q) => give a u ready white frame)

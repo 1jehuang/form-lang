@@ -45,7 +45,7 @@ class LoweringProofTest(unittest.TestCase):
         lowering_proof._pointer_image(self.proofs, procs)
         lowering_proof._rectangle(self.proofs, source, profile, fill)
 
-    def check_changed_term(self, module, goal, old, new):
+    def check_changed_term(self, module, goal, old, new, *, entry=None):
         # Reapprove the altered proof fixture, so rejection must be a real
         # type error, not just a mismatching closure or missing receipt.
         source = self.work / goal
@@ -60,7 +60,19 @@ class LoweringProofTest(unittest.TestCase):
         pin = self.repin(source, (source / 'Profile.form').read_bytes())
         with patch.object(lowering_proof, 'PIN', digest.hexdigest()), \
                 self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
-            if module.startswith('Paint'):
+            if entry == 'CanvasCalled':
+                lowering_proof._stage(self.proofs, source, pin)
+                lowering_proof._paint_image(self.proofs, self.procs)
+                lowering_proof._canvas_images(self.proofs, self.procs)
+                lowering_proof._linked(self.proofs, entry, ('paintCalledCanvas',))
+            elif entry == 'CanvasActive':
+                profile = lowering_proof._stage(self.proofs, source, pin)
+                rows = lowering_proof._paint_rows(source, profile)
+                with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+                    target = Path(tmp)
+                    proof_slice.stage(self.proofs, entry, target)
+                    lowering_proof._replay(target, 'CanvasCalls', entry, rows, ('paintCanvasAgreement',))
+            elif module.startswith('Paint'):
                 profile = lowering_proof._stage(self.proofs, source, pin)
                 lowering_proof._paint(self.proofs, source, profile, self.procs)
             elif module.startswith('Clip'):
@@ -221,6 +233,93 @@ class LoweringProofTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'declaration ptLayout failed type checking'):
                     lowering_proof._paint(self.proofs, self.source, profile, wrong)
 
+    def paint_variant(self, label, proc, prefix, old, new, before, after):
+        source = self.work / label
+        shutil.copytree(self.source, source)
+        path = source / 'Paint.form'
+        text = path.read_bytes()
+        body, = re.findall(rb'(?ms)^proc ' + proc + rb' .*?^end\n', text)
+        self.assertEqual(body.count(old), 1)
+        path.write_bytes(text.replace(body, body.replace(old, new)))
+        profile = (source / 'Profile.form').read_bytes()
+        row, = [line for line in profile.splitlines() if line.startswith(prefix)]
+        self.assertEqual(row.count(before), 1)
+        pin = self.repin(source, profile.replace(row, row.replace(before, after)), b'Paint')
+        return source, lowering_proof._stage(self.proofs, source, pin)
+
+    def test_canvas_projection_and_interval(self):
+        lowering_proof._stage(self.proofs, self.source, self.pin)
+        lowering_proof._paint_image(self.proofs, self.procs)
+        lowering_proof._canvas_images(self.proofs, self.procs)
+        self.check_projection('CanvasLoaded', 'CANVAS_PIN')
+        self.check_projection('CanvasActive', 'ACTIVE_PIN')
+        self.check_projection('CanvasCalled', 'CALLED_PIN')
+        i = next(i for i, p in enumerate(self.procs) if p.name == 'brBand')
+        swapped = self.procs.copy()
+        swapped[i], swapped[i+1] = swapped[i+1], swapped[i]
+        for group in (swapped, self.procs[:i] + self.procs[i+1:], self.procs[:i] + self.procs[i-1:]):
+            with self.subTest(count=len(group)), self.assertRaisesRegex(ValueError, 'contiguous brCanvas'):
+                lowering_proof._canvas_images(self.proofs, group)
+
+    def test_canvas_operands(self):
+        profile = lowering_proof._stage(self.proofs, self.source, self.pin)
+        rows = lowering_proof._paint_rows(self.source, profile)
+        # Doc_count, JE to found instead of white, RIP-relative string,
+        # brEq, the signed loop edge, then the returned color itself.
+        for j, old, new, goal in ((8, 16, 72, 'vcLayout'), (13, 174, 183, 'vcLayout'),
+                                  (17, 0x24bba, 0x24bbb, 'vcHtmlField'), (21, 0xffff73a3, 0xffff73a4, 'vcEqField'),
+                                  (54, 0xffffff3e, 0xffffff42, 'vcLayout'), (55, 0xffffff, 0xfffffe, 'vcWhiteField')):
+            with self.subTest(site=j):
+                wrong = self.changed_operand('brCanvas', j, old, new)
+                canvas, _ = lowering_proof._canvas_images(self.proofs, wrong)
+                machine.verify(canvas)
+                with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+                    target = Path(tmp)
+                    proof_slice.stage(self.proofs, 'CanvasLoaded', target)
+                    with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                        lowering_proof._replay(target, 'CanvasEntry', 'CanvasLoaded', rows, canvas[1])
+
+    def test_canvas_caller_displacement(self):
+        lowering_proof._stage(self.proofs, self.source, self.pin)
+        wrong = self.changed_operand('brPaint', 24, 0xffffef24, 0xffffef25)
+        paint = lowering_proof._paint_image(self.proofs, wrong)
+        _, span = lowering_proof._canvas_images(self.proofs, wrong)
+        machine.verify(paint)
+        machine.verify(span)
+        with self.assertRaisesRegex(ValueError, 'declaration ptView failed type checking'):
+            lowering_proof._linked(self.proofs, 'CanvasCalled', ('paintCalledCanvas',))
+
+    def test_canvas_matching_wrong_source(self):
+        cases = (
+            ('veEntry', b'flow brCanvas ', b'n = load64 d Doc_count', b'n = load64 d Doc_width', b'0x10', b'0x48'),
+            ('veInspect', b'cut brCanvas loop ', b'return 0xffffff', b'return 0xfffffe', b'0xffffff', b'0xfffffe'),
+            ('veInspect', b'cut brCanvas loop ', b'node Node_name', b'node Node_fill',
+             b'read64 x1 (n 0x0)', b'read64 x1 (n 0x58)'),
+            ('veInspect', b'cut brCanvas loop ', b'bpHtml\nok = call brEq tag key', b'bpHtml\nok = call brEq key tag',
+             b'c1 v4 g1', b'c1 g1 v4'))
+        for i, (goal, *changes) in enumerate(cases):
+            with self.subTest(case=i):
+                source, approved = self.paint_variant('canvas' + str(i), b'brCanvas', *changes)
+                rows = lowering_proof._paint_rows(source, approved)
+                lowering_proof._replay(self.proofs, 'Control', 'PaintInvoke', rows, ('tqPrefix',))
+                with tempfile.TemporaryDirectory(dir=self.work) as tmp:
+                    target = Path(tmp)
+                    proof_slice.stage(self.proofs, 'CanvasActive', target)
+                    with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
+                        lowering_proof._replay(target, 'CanvasCalls', 'CanvasActive', rows, ('vyConnect',))
+
+    def test_canvas_intervening_width(self):
+        self.check_changed_term('CanvasWidth', 'vxW4', 'vxI4)) (encDigit ib20', 'vxI4)) (encDigit ib21',
+                                entry='CanvasCalled')
+
+    def test_canvas_physical_link(self):
+        self.check_changed_term('CanvasBridge', 'vwLink', 'VdLink (cons k chain)', 'VdLink (cons (succ k) chain)',
+                                entry='CanvasCalled')
+
+    def test_canvas_continuation(self):
+        self.check_changed_term('CanvasActive', 'vyResume', 'And (Eq SpMap out m) (k v out)',
+                                'And (Eq SpMap out m) (k (succ v) out)', entry='CanvasActive')
+
     def test_paint_matching_wrong_source(self):
         # Each reapproved program still matches its own flow, but must no
         # longer prove the original resumable entry, skip, call or return.
@@ -233,18 +332,7 @@ class LoweringProofTest(unittest.TestCase):
              b'(ret (n 0x0))', b'(ret (n 0x1))'))
         for goal, prefix, old, new, before, after in cases:
             with self.subTest(goal=goal):
-                source = self.work / goal
-                shutil.copytree(self.source, source)
-                path = source / 'Paint.form'
-                text = path.read_bytes()
-                body, = re.findall(rb'(?ms)^proc brPaint .*?^end\n', text)
-                self.assertEqual(body.count(old), 1)
-                path.write_bytes(text.replace(body, body.replace(old, new)))
-                profile = (source / 'Profile.form').read_bytes()
-                row, = [line for line in profile.splitlines() if line.startswith(prefix)]
-                self.assertEqual(row.count(before), 1)
-                pin = self.repin(source, profile.replace(row, row.replace(before, after)), b'Paint')
-                approved = lowering_proof._stage(self.proofs, source, pin)
+                source, approved = self.paint_variant(goal, b'brPaint', prefix, old, new, before, after)
                 with self.assertRaisesRegex(ValueError, f'declaration {goal} failed type checking'):
                     lowering_proof._paint(self.proofs, source, approved, self.procs)
 

@@ -1,0 +1,79 @@
+import CssTypes
+import PaintPlacement
+
+# The prefix may contain arbitrary other decoded procedures. Its byte width
+# fixes the physical paint entry, while clCount fixes the entry ordinal.
+def vgSpan : Nat := encU32 ib7c ib10 ib00 ib00
+def vgNext (b : Nat) : Nat := add (add b vgSpan) ib60
+
+theorem vgEnd (l : SeImage) (b : Nat) (width : Eq Nat (siLength (seText l)) vgSpan) :
+    Eq Nat (clEnd l b) (add b vgSpan) :=
+  width (fun (n : Nat) => Eq Nat (clEnd l b) (add b n)) (clWidth l b)
+
+# Resolve the suffix under the original whole-image lookup. Each placed
+# instruction still advances the cursor by its originally encoded bytes.
+theorem vgSkipIp (r : SeImage) (d : SpMap) (j : Nat) : forall (l : SeImage) (b : Nat),
+    Eq Nat (siIp b (seResolve d (seAppend l r) b) (add j (clCount l)))
+      (siIp (clEnd l b) (seResolve d r (clEnd l b)) j) :=
+  let next := fun (p : Nat) => siIp p (seResolve d r p) j;
+  let P := fun (l : SeImage) => forall (b : Nat),
+    Eq Nat (siIp b (seResolve d (seAppend l r) b) (add j (clCount l))) (next (clEnd l b));
+  seInd P (fun (b : Nat) => refl Nat (next b))
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) =>
+      let p := siCount b (seBytes s);
+      let z := seResolve d (seAppend l r) p;
+      symm NList (siBytes (sePlace p d s)) (seBytes s) (sePlacedBytes p d s)
+        (fun (x : NList) => Eq Nat (siIp (siCount b x) z (add j (clCount l))) (next (clEnd l p))) (ih p))
+
+# Use the actual paint quote with arbitrary global lookup, keeping the
+# signed displacements out of the byte-count computation.
+def vgBlock (p : Nat) (d : SpMap) : SiImage :=
+  ptBlock (ptRel ib24 ibef (add p ib60) d) (ptRel ibe8 ib8e (add p ib84) d)
+    (ptRel ib8a ibfc (add p ibe2) d) (d (swWord (add p ptDoneOff)))
+    (d (swWord (add p ibe2))) (d (ptBackIp p)) (d (swWord (add p ptFailOff)))
+
+theorem vgLayout (p : Nat) (d : SpMap) : Eq SiImage (seResolve d ptImage p) (vgBlock p d) :=
+  symm SeImage ptImage (ptCalls ptRel) ptView
+    (fun (i : SeImage) => Eq SiImage (seResolve d i p) (vgBlock p d)) (ptLayout p d ptRel)
+
+theorem vgIp (l : SeImage) (b p : Nat) (end : Eq Nat (clEnd l b) p)
+    (j k : Nat) (count : Eq Nat (add j (clCount l)) k) :
+    Eq Nat (siIp b (seLink b (seAppend l ptImage)) k)
+      (siIp p (vgBlock p (seLookup b (seAppend l ptImage))) j) :=
+  let d := seLookup b (seAppend l ptImage);
+  let ip := siIp b (seLink b (seAppend l ptImage));
+  let goal := fun (x : Nat) => Eq Nat (ip k) x;
+  vgLayout p d (fun (i : SiImage) => goal (siIp p i j))
+    (end (fun (q : Nat) => goal (siIp q (seResolve d ptImage q) j))
+      (count (fun (n : Nat) => Eq Nat (ip n) (siIp (clEnd l b) (seResolve d ptImage (clEnd l b)) j))
+        (vgSkipIp ptImage d j l b)))
+
+theorem vgFirst (l : SeImage) (b p : Nat) (end : Eq Nat (clEnd l b) p) :
+    Eq Nat (siIp b (seLink b (seAppend l ptImage)) (clCount l)) p :=
+  vgIp l b p end zero (clCount l) (zero_add (clCount l))
+
+theorem vgLocal (p ca fi ru done skip loop fail : Nat) :
+    Eq Nat (siIp p (ptBlock ca fi ru done skip loop fail) ib19) (add p ib60) :=
+  refl Nat (add p ib60)
+
+theorem vgAfter (p : Nat) (d : SpMap) : Eq Nat (siIp p (vgBlock p d) ib19) (add p ib60) :=
+  vgLocal p (ptRel ib24 ibef (add p ib60) d) (ptRel ibe8 ib8e (add p ib84) d)
+    (ptRel ib8a ibfc (add p ibe2) d) (d (swWord (add p ptDoneOff)))
+    (d (swWord (add p ibe2))) (d (ptBackIp p)) (d (swWord (add p ptFailOff)))
+
+theorem vgReturn (l : SeImage) (b p : Nat) (end : Eq Nat (clEnd l b) p) :
+    Eq Nat (siIp b (seLink b (seAppend l ptImage)) (add (clCount l) ib19)) (add p ib60) :=
+  let d := seLookup b (seAppend l ptImage);
+  let k := add (clCount l) ib19;
+  trans Nat (siIp b (seLink b (seAppend l ptImage)) k) (siIp p (vgBlock p d) ib19) (add p ib60)
+    (vgIp l b p end ib19 k (add_comm ib19 (clCount l))) (vgAfter p d)
+
+theorem vgEntryIp (l : SeImage) (b : Nat) (width : Eq Nat (siLength (seText l)) vgSpan) :
+    Eq Nat (siIp b (seLink b (seAppend l ptImage)) (clCount l)) (add b vgSpan) :=
+  vgFirst l b (add b vgSpan) (vgEnd l b width)
+
+# Site 25 follows the five-byte CALL at site 24. Read its physical IP from
+# the linked quote, independently of whether the relative operand fits.
+theorem vgNextIp (l : SeImage) (b : Nat) (width : Eq Nat (siLength (seText l)) vgSpan) :
+    Eq Nat (siIp b (seLink b (seAppend l ptImage)) (add (clCount l) ib19)) (vgNext b) :=
+  vgReturn l b (add b vgSpan) (vgEnd l b width)

@@ -1,0 +1,145 @@
+import PaintReflect
+import AccessRoom
+
+# These are machine addresses. Each snapshot comes from the current byte
+# map, including Node_name, which is reachable only for a live record.
+def veNodes (d : Nat) (m : SpMap) : Nat := srLoad m (swAdd d zero) eight
+def veCount (d : Nat) (m : SpMap) : Nat := srLoad m (swAdd d ib10) eight
+def veTag (p : Nat) (m : SpMap) : Nat := srLoad m (swAdd p zero) eight
+def veWhite : Nat := alLit rRGB
+
+# Appending FF below the high digits multiplies their successor by 256.
+# Together with the reflected RGB cutoff this identifies the actual signed
+# immediate without reducing either 24-bit value to a chain of successors.
+theorem veWhiteStep (n hi : Nat) (top : Eq Nat (succ hi) (pow2 n)) :
+    Eq Nat (succ (encDigit ibff hi)) (pow2 (add eight n)) :=
+  let times := mul encRadix;
+  @eq_trans Nat (times (succ hi)) (times (pow2 n)) (pow2 (add eight n))
+    (@eq_congr Nat Nat (succ hi) (pow2 n) times top)
+    (@eq_symm Nat (pow2 (add eight n)) (times (pow2 n)) (bpPowAdd eight n))
+
+theorem veSign (a b c : Nat) (fit : Lt (encU32 a b c ib00) swBase) :
+    Eq Nat (encS32 a b c ib00) (encU32 a b c ib00) :=
+  let v := encU32 a b c ib00;
+  @eq_trans Nat (swAdd zero v) (swAdd v zero) v (sw_add_comm zero v) (arWord v fit)
+
+theorem veWhiteBytes : Eq Nat veWhite (encS32 ibff ibff ibff ib00) :=
+  let b := encDigit ibff ib00;
+  let v := encU32 ibff ibff ibff ib00;
+  let s := encS32 ibff ibff ibff ib00;
+  let bits := mul eight three;
+  let high := pow2 bits;
+  let top := veWhiteStep ib10 (encDigit ibff b) (veWhiteStep eight b (veWhiteStep zero ib00 (eq_refl one)));
+  let same := succ_inj veWhite v (@eq_trans Nat (succ veWhite) high (succ v) pxRGBCutoff
+    (@eq_symm Nat (succ v) high top));
+  let small := le_trans (succ v) high swBase (le_of_eq (succ v) high top) (pow2_mono bits (mul eight five));
+  @eq_trans Nat veWhite v s same (@eq_symm Nat s v (veSign ibff ibff ibff small))
+
+def VePost : Type := Nat -> SpMap -> Prop
+def VeFront : Type := Nat -> Nat -> SpMap -> Prop
+def veNoReturn (v : Nat) (m : SpMap) : Prop := FFalse
+def veNoCall (a b : Nat) (m : SpMap) : Prop := FFalse
+def VeFirst (tag html : Nat) (m : SpMap) (a b : Nat) (out : SpMap) : Prop :=
+  And (Eq Nat a tag) (And (Eq Nat b html) (Eq SpMap out m))
+
+# Each cut starts with zero reads. Only the expected base and displacement
+# in sequence are allowed. A transfer must consume the exact read count.
+def VeState : Type1 := (Nat -> PxMem -> Prop) -> Prop
+def veState (n : Nat) (s : PxMem) : VeState := fun (k : Nat -> PxMem -> Prop) => k n s
+def VeRun : Type1 := VeState -> Prop
+def VeJump : Type1 := Av -> Av -> VeRun
+def VeLinks (A : Type1) : Type1 := Read Av VeRun -> VeJump -> VeJump -> Av -> Av -> A
+
+def veAfter (count : Nat) (next : SpMap -> Prop) (s : VeState) : Prop :=
+  s (fun (n : Nat) (ram : PxMem) => pick Prop (beq n count) (next (ram Nat)) FFalse)
+
+def VeAt (a i base offset : Nat) (next : Prop) : Prop :=
+  And (Eq Nat a base) (And (Eq Nat i offset) next)
+theorem veAt (a i : Nat) (next : Prop) (run : next) : VeAt a i a i next :=
+  and_intro (eq_refl a) (and_intro (eq_refl i) run)
+
+def veRead (base limit : Nat) (offset : Nat -> Nat) (a i : Av) (k : Av -> VeRun) (s : VeState) : Prop :=
+  s (fun (n : Nat) (ram : PxMem) => pick Prop (leb (succ n) limit)
+    (VeAt (avN a) (avN i) base (offset n)
+      (k (pxSnapshot (ram Nat) a i) (veState (succ n) ram))) FFalse)
+
+def veReject (s : VeState) : Prop := FFalse
+def veDeny (a b : Av) (k : Av -> VeRun) : VeRun := veReject
+def veBlock (a b : Av) : VeRun := veReject
+
+# No division, other reads, stores or jumps to test. The globals follow
+# the approved flow's first-use order bpHtml, bpBody, not string order.
+def vePart (lit : RenderWord -> Nat) (ret : Av -> VeRun) (read call : Read Av VeRun)
+    (loop : VeJump) (html body : Nat) (A : Type1) (part : FHooks Av VeState (VeLinks A)) : A :=
+  let test := fun (cond : Nat -> Nat -> Prop) (x y : Av) (t f : VeRun) (s : VeState) =>
+    FChoice (cond (avN x) (avN y)) (t s) (f s);
+  let forbid := fun (a i v : Av) (k : VeRun) => veReject;
+  part (fun (w : RenderWord) => av (lit w)) ret (test (Eq Nat)) (test Lt)
+    (avOp swAdd) (avOp natSub) (avOp swSub) (avOp swMul) (avOp swAnd) (avOp swOr)
+    (avOp swXor) (avOp swLeft) (avOp swRight) veDeny veDeny veDeny veDeny veDeny read
+    forbid forbid forbid forbid call loop veBlock (av html) (av body)
+
+# The entry must jump to loop with the two actual loads. Neither an early
+# return nor an early brEq can supply a successful entry.
+def VeEntry (d html body : Nat) (m : SpMap) (next : VeFront) : Prop :=
+  let read := veRead d two (fun (n : Nat) => pick Nat (isZero n) zero ib10);
+  let loop := fun (p n : Av) => veAfter two (next (avN p) (avN n));
+  vePart alLit (fun (x : Av) => veReject) read veDeny loop html body (Av -> VeRun)
+    (ArchBody_brCanvas Av VeRun) (av d) (veState zero (pxMem m))
+
+theorem veEntry (d html body : Nat) (m : SpMap) (next : VeFront)
+    (jump : next (veNodes d m) (veCount d m) m) : VeEntry d html body m next :=
+  let go := next (veNodes d m) (veCount d m) m;
+  veAt d zero (VeAt d ib10 d ib10 go) (veAt d ib10 go jump)
+
+# The live path stops at the first brEq, before any return value is
+# supplied. The white path returns without a tag load. No backedge is
+# allowed. Keep the literal decoder abstract when checking the loop so
+# the 0xffffff match is on RenderWord, never on a unary expansion.
+def VeLoop (lit : RenderWord -> Nat) (html body : Nat) (post : VePost) (front : VeFront)
+    (p n : Nat) (m : SpMap) : Prop :=
+  let ret := fun (v : Av) => veAfter zero (post (avN v));
+  let read := veRead p one (fun (i : Nat) => lit rZero);
+  let call := fun (a b : Av) (k : Av -> VeRun) => veAfter one (front (avN a) (avN b));
+  vePart lit ret read call veBlock html body VeJump (ArchBody_brCanvas_loop Av VeRun)
+    (av p) (av n) (veState zero (pxMem m))
+
+def VeExec (d html body : Nat) (m : SpMap) (post : VePost) (front : VeFront) : Prop :=
+  VeEntry d html body m (VeLoop alLit html body post front)
+
+theorem veInspect (lit : RenderWord -> Nat) (html body : Nat) (post : VePost) (front : VeFront)
+    (p n : Nat) (m : SpMap)
+    (run : FChoice (Eq Nat n (lit rZero)) (post (lit rRGB) m)
+      (front (srLoad m (swAdd p (lit rZero)) eight) html m)) :
+    VeLoop lit html body post front p n m :=
+  let z := lit rZero;
+  let test := Eq Nat n z;
+  let white := post (lit rRGB) m;
+  let hit := front (srLoad m (swAdd p z) eight) html m;
+  let read := VeAt p z p z hit;
+  run (FChoice test white read) (fYes test white read)
+    (fun (live : FNot test) (seen : hit) => fNo test white read live (veAt p z hit seen))
+
+theorem veSource (d html body : Nat) (m : SpMap) (post : VePost) (front : VeFront)
+    (run : FChoice (Eq Nat (veCount d m) zero) (post veWhite m)
+      (front (veTag (veNodes d m) m) html m)) : VeExec d html body m post front :=
+  veEntry d html body m (VeLoop alLit html body post front)
+    (veInspect alLit html body post front (veNodes d m) (veCount d m) m run)
+
+theorem veEmptyPost (d html body : Nat) (m : SpMap) (post : VePost)
+    (empty : Eq Nat (veCount d m) zero) (done : post veWhite m) :
+    VeExec d html body m post veNoCall :=
+  veSource d html body m post veNoCall
+    (fYes (Eq Nat (veCount d m) zero) (post veWhite m) FFalse empty done)
+
+theorem veEmpty (d html body : Nat) (m : SpMap) (empty : Eq Nat (veCount d m) zero) :
+    VeExec d html body m (PaintPost veWhite m) veNoCall :=
+  veEmptyPost d html body m (PaintPost veWhite m) empty (and_intro (eq_refl veWhite) (eq_refl m))
+
+theorem vePositive (d html body : Nat) (m : SpMap) (live : Not (Eq Nat (veCount d m) zero)) :
+    VeExec d html body m veNoReturn (VeFirst (veTag (veNodes d m) m) html m) :=
+  let tag := veTag (veNodes d m) m;
+  let first := VeFirst tag html m;
+  veSource d html body m veNoReturn first
+    (fNo (Eq Nat (veCount d m) zero) FFalse (first tag html m) live
+      (and_intro (eq_refl tag) (and_intro (eq_refl html) (eq_refl m))))

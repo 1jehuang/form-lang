@@ -1,0 +1,139 @@
+import CanvasStart
+
+# The logical continuation, when present, must agree with the incoming
+# word at RSP. No link is assumed of RAM after any machine instruction.
+def VdLink (chain : NList) (ip : SpMap) (top : Nat) (m : SpMap) : Prop :=
+  listRec (fun (l : NList) => Prop) Truth
+    (fun (next : Nat) (tail : NList) (unused : Prop) => Eq Nat (srLoad m top eight) (ip next)) chain
+
+theorem vdTop (r m : SpMap) (entry : VdEntry r m) : Eq Nat (swAdd (vdBase r) eight) (r seven) :=
+  sgPop (r seven) (le_trans eight ib48 (r seven) decide (VdEntry_room r m entry)) (VdEntry_rsp r m entry)
+
+# LEAVE restores the pre-PUSH stack address. All four stores through
+# site 9 are below its physical link, including the initial PUSH itself.
+theorem vdWord (r m : SpMap) (entry : VdEntry r m) (u : SpMap) (last : Nat) (hi : Le last ib40)
+    (live : VdLive r m u last) : Eq Nat (srLoad u (swAdd (vdBase r) eight) eight) (srLoad m (r seven) eight) :=
+  let fp := vdBase r;
+  let top := r seven;
+  let room := le_trans eight ib48 top decide (VdEntry_room r m entry);
+  let fit := VdEntry_rsp r m entry;
+  let back := sgRestore top eight room fit;
+  let upper := symm Nat (add fp eight) top back (fun (a : Nat) => Lt a swBase) fit;
+  let enough := le_trans last ib40 fp hi (vdRoom r m entry);
+  let safe := fun (i : Nat) (bound : Le i last) => back (fun (a : Nat) => BlApart a (swSub fp i))
+    (sgAbove fp i (le_trans i last fp bound enough) upper);
+  symm Nat (swAdd fp eight) top (vdTop r m entry)
+    (fun (a : Nat) => Eq Nat (srLoad u a eight) (srLoad m top eight)) (vdRead r m u last live top safe)
+
+def vdLeave (r u : SpMap) : SpMap :=
+  upd (upd r seven (swAdd (r eight) eight)) eight (srLoad u (r eight) eight)
+def vdPop (r u : SpMap) : SpMap := upd (vdLeave r u) seven (swAdd (swAdd (r eight) eight) eight)
+def vdEnd (chain : NList) (v u world : SpMap) : SpConfig :=
+  listRec (fun (l : NList) => SpConfig) (spconfig ib39 nil (spstate v u world) yes no)
+    (fun (next : Nat) (tail : NList) (unused : SpConfig) => blAtSite tail next v u world) chain
+
+# Expose exactly sxResume's comparison at the site-57 RET. On failure
+# the fault retains the logical chain and the physical return word.
+theorem vdCheck (next : Nat) (tail : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv)
+    (ok : Bit) (test : Eq Bit (beq (ip next) (srLoad u (swAdd (r eight) eight) eight)) ok) :
+    Eq SpConfig (blHead (cons next tail) ib39 (vdLeave r u) u world ip raw env vcT57)
+      (pick SpConfig ok (blAtSite tail next (vdPop r u) u world)
+        (spconfig ib39 (cons next tail) (spstate (vdLeave r u) u world) yes yes)) :=
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  let good := spresult (spstate (vdPop r u) u world) ib40 saved no no no;
+  let bad := spresult (spstate (vdLeave r u) u world) ib40 zero no yes no;
+  let start := blAtSite (cons next tail) ib39 (vdLeave r u) u world;
+  let fetch := sxFetch (fun (i : Nat) => vcT57);
+  let run := fun (b : Bit) =>
+    let eval := fun (c : SpConfig) (tag : MeTag) (bytes : NList) => pick SpResult b good bad;
+    shFinal (spRun (spMachine fetch eval blQuiet env) one start);
+  let end := fun (b : Bit) => pick SpConfig b (blAtSite tail next (vdPop r u) u world)
+    (spconfig ib39 (cons next tail) (spstate (vdLeave r u) u world) yes yes);
+  trans SpConfig (run (beq (ip next) saved)) (run ok) (end ok)
+    (congr Bit SpConfig run (beq (ip next) saved) ok test)
+    (bitInd (fun (b : Bit) => Eq SpConfig (run b) (end b)) (refl SpConfig (end yes)) (refl SpConfig (end no)) ok)
+
+theorem vdRet (chain : NList) (r u world ip : SpMap) (raw : SpEval) (env : SpEnv) (top : Nat) (m : SpMap)
+    (word : Eq Nat (srLoad u (swAdd (r eight) eight) eight) (srLoad m top eight)) (link : VdLink chain ip top m) :
+    Eq SpConfig (blHead chain ib39 (vdLeave r u) u world ip raw env vcT57) (vdEnd chain (vdPop r u) u world) :=
+  let end := fun (l : NList) => vdEnd l (vdPop r u) u world;
+  let P := fun (l : NList) => VdLink l ip top m ->
+    Eq SpConfig (blHead l ib39 (vdLeave r u) u world ip raw env vcT57) (end l);
+  let saved := srLoad u (swAdd (r eight) eight) eight;
+  siListInd P (fun (h : Truth) => refl SpConfig (end nil))
+    (fun (next : Nat) (tail : NList) (ih : P tail) (h : Eq Nat (srLoad m top eight) (ip next)) =>
+      vdCheck next tail r u world ip raw env yes
+        (beq_complete (ip next) saved (symm Nat saved (ip next) (trans Nat saved (srLoad m top eight) (ip next) word h))))
+    chain link
+
+# The immediate is a parameter until the last specialization. Its
+# decoded value is never expanded into a unary numeral to project a site.
+def vdColor (r m : SpMap) (rgb : Nat) : SpMap := upd (vdRegs r m) zero rgb
+def vdResult (r m : SpMap) (rgb : Nat) : SpMap := vdPop (vdColor r m rgb) (vdMem r m)
+
+theorem vdFinish (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VdEntry r m)
+    (empty : Eq Nat (vdCount r m) zero) (end : SpConfig)
+    (ret : Eq SpConfig (blHead chain ib39 (vdLeave (vdColor r m rgb) (vdMem r m)) (vdMem r m) world ip raw env vcT57) end) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib11 (blAtSite chain ib00 r m world) end :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let u := vdMem r m;
+  let a := vdRegs r m;
+  let v := vdColor r m rgb;
+  let l := vdLeave v u;
+  let edge := fun (pc : Nat) (x : SpMap) => blPeek chain code pc x u world ip raw env;
+  let c55 := blAtSite chain ib37 a u world;
+  let c56 := blAtSite chain ib38 v u world;
+  let c57 := blAtSite chain ib39 l u world;
+  let post := fun (z : SpConfig) => Eq SpConfig z end;
+  let first := vdStart code html body eq1 eq2 rgb stride sites ip raw env chain r m world entry yes
+    (beq_complete (vdCount r m) zero empty);
+  let e55 := edge ib37 a (vcMov rgb) c56 (sites ib37 decide) (refl SpConfig c56);
+  let e56 := edge ib38 v vcT56 c57 (sites ib38 decide) (refl SpConfig c57);
+  let e57 := edge ib39 l vcT57 end (sites ib39 decide) ret;
+  vdJoin step ib0e three (blAtSite chain ib00 r m world) c55 end first
+    (blStep step post two c55 c56 e55 (blStep step post one c56 c57 e56 e57))
+
+structure VdWhite (chain : NList) (r m world : SpMap) (c : SpConfig) : Prop where
+  state : Eq SpConfig c (vdEnd chain (vdResult r m vcWhite) (vdMem r m) world);
+  rax : Eq Nat (vdResult r m vcWhite zero) vcWhite;
+  rbp : Eq Nat (vdResult r m vcWhite eight) (r eight);
+  rsp : Eq Nat (vdResult r m vcWhite seven) (swAdd (r seven) eight);
+  link : Eq Nat (srLoad (vdMem r m) (swAdd (vdBase r) eight) eight) (srLoad m (r seven) eight);
+  live : VdLive r m (vdMem r m) ib18
+
+# Exactly 17 instructions from brCanvas entry. A caller resumes at its
+# logical continuation after the link check. With no caller the machine
+# stops without fault at the actual RET, not at the branch or MOV.
+theorem vdWhite (code : SxCode) (html body eq1 eq2 : Nat) (sites : VcCode code html body eq1 eq2)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VdEntry r m)
+    (link : VdLink chain ip (r seven) m) (empty : Eq Nat (vdCount r m) zero) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VdWhite chain r m world) ib11 (blAtSite chain ib00 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c := shFinal (spRun step ib11 (blAtSite chain ib00 r m world));
+  let u := vdMem r m;
+  let v := vdColor r m vcWhite;
+  let live := VdReads_live r m (vdReads r m entry);
+  let word := vdWord r m entry u ib18 decide live;
+  let ret := vdRet chain v u world ip raw env (r seven) m word link;
+  let end := vdEnd chain (vdResult r m vcWhite) u world;
+  let run := vdFinish code html body eq1 eq2 vcWhite vcStep sites ip raw env chain r m world entry empty end ret;
+  VdWhite_mk chain r m world c run (refl Nat vcWhite) (VdLive_saved r m u ib18 live)
+    (congr Nat Nat (fun (x : Nat) => swAdd x eight) (swAdd (vdBase r) eight) (r seven) (vdTop r m entry)) word live
+
+# The same prefix with a wrong incoming return word must fault at 57.
+# LEAVE has restored RBP, but RET has not popped either stack.
+theorem vdFault (code : SxCode) (html body eq1 eq2 : Nat) (sites : VcCode code html body eq1 eq2)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (next : Nat) (tail : NList) (r m world : SpMap) (entry : VdEntry r m)
+    (wrong : Eq Bit (beq (ip next) (srLoad m (r seven) eight)) no) (empty : Eq Nat (vdCount r m) zero) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib11 (blAtSite (cons next tail) ib00 r m world)
+      (spconfig ib39 (cons next tail) (spstate (vdLeave (vdColor r m vcWhite) (vdMem r m)) (vdMem r m) world) yes yes) :=
+  let chain := cons next tail;
+  let u := vdMem r m;
+  let v := vdColor r m vcWhite;
+  let word := vdWord r m entry u ib18 decide (VdReads_live r m (vdReads r m entry));
+  let bad := symm Nat (srLoad u (swAdd (vdBase r) eight) eight) (srLoad m (r seven) eight) word
+    (fun (x : Nat) => Eq Bit (beq (ip next) x) no) wrong;
+  let end := spconfig ib39 chain (spstate (vdLeave v u) u world) yes yes;
+  vdFinish code html body eq1 eq2 vcWhite vcStep sites ip raw env chain r m world entry empty end
+    (vdCheck next tail v u world ip raw env no bad)

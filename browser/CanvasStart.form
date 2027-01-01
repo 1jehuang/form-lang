@@ -1,0 +1,240 @@
+import CssTypes
+import CanvasTable
+import StackWords
+import ByteRam
+
+# brCanvas reads both fields of the incoming Doc before deciding whether
+# to dereference the node pointer. All three values below use entry RAM.
+def vdBase (r : SpMap) : Nat := swSub (r seven) eight
+def vdSp (r : SpMap) : Nat := swSub (vdBase r) ib40
+def vdNodes (r m : SpMap) : Nat := srLoad m (swAdd (r four) zero) eight
+def vdCount (r m : SpMap) : Nat := srLoad m (swAdd (r four) ib10) eight
+def vdName (r m : SpMap) : Nat := srLoad m (swAdd (vdNodes r m) zero) eight
+
+# last is the deepest spill already made. Do not require a valid node
+# or separation from the whole reserved stack just to test the count.
+def VdOutside (fp q last : Nat) : Prop := forall (i : Nat), Le i last -> SrOutside q (swSub fp i) eight
+def VdSafe (fp a last : Nat) : Prop := forall (i : Nat), Le i last -> BlApart a (swSub fp i)
+def VdFrame (fp last : Nat) (m u : SpMap) : Prop := forall (q : Nat), VdOutside fp q last -> Eq Nat (u q) (m q)
+
+structure VdEntry (r m : SpMap) : Prop where
+  room : Le ib48 (r seven);
+  rsp : Lt (r seven) swBase;
+  rbp : Lt (r eight) swBase;
+  doc : Lt (r four) swBase;
+  bytes : BlBytes m;
+  nodes : VdSafe (vdBase r) (swAdd (r four) zero) ib08;
+  count : VdSafe (vdBase r) (swAdd (r four) ib10) ib10
+
+structure VdLive (r m u : SpMap) (last : Nat) : Prop where
+  bytes : BlBytes u;
+  saved : Eq Nat (srLoad u (vdBase r) eight) (r eight);
+  frame : VdFrame (vdBase r) last m u
+
+def vdHome (r u : SpMap) (i : Nat) : Nat := srLoad u (swSub (vdBase r) i) eight
+def vdPut (r u : SpMap) (i x : Nat) : SpMap := srStore u (swSub (vdBase r) i) eight x
+def vdM1 (r m : SpMap) : SpMap := srStore m (vdBase r) eight (r eight)
+def vdM4 (r m : SpMap) : SpMap := srStore (vdM1 r m) (swSub (vdBase r) ib08) eight (r four)
+def vdM7 (r m : SpMap) : SpMap := vdPut r (vdM4 r m) ib10 (vdNodes r m)
+def vdMem (r m : SpMap) : SpMap := vdPut r (vdM7 r m) ib18 (vdCount r m)
+
+theorem vdRoom (r m : SpMap) (entry : VdEntry r m) : Le ib40 (vdBase r) :=
+  sgLower (r seven) eight ib40 (VdEntry_room r m entry) (VdEntry_rsp r m entry)
+
+theorem vdFit (r m : SpMap) (entry : VdEntry r m) : Lt (vdBase r) swBase :=
+  sgBound (r seven) eight (VdEntry_rsp r m entry)
+
+theorem vdApart (r m : SpMap) (entry : VdEntry r m) (i j : Nat) (lo : Le (add i eight) j) (hi : Le j ib40) :
+    BlApart (swSub (vdBase r) i) (swSub (vdBase r) j) :=
+  sgApart (vdBase r) i j (le_trans j ib40 (vdBase r) hi (vdRoom r m entry)) (vdFit r m entry) lo
+
+theorem vdPush (r m : SpMap) (entry : VdEntry r m) : VdLive r m (vdM1 r m) zero :=
+  let fp := vdBase r;
+  VdLive_mk r m (vdM1 r m) zero (blByteStore m (VdEntry_bytes r m entry) fp eight (r eight))
+    (brRead m fp (r eight) (VdEntry_rbp r m entry))
+    (fun (q : Nat) (miss : VdOutside fp q zero) => srStore_outside m q eight fp (r eight)
+      (sgZero fp (vdFit r m entry) (fun (a : Nat) => SrOutside q a eight) (miss zero decide)))
+
+theorem vdStore (r m : SpMap) (entry : VdEntry r m) (u : SpMap) (last : Nat) (live : VdLive r m u last)
+    (i x : Nat) (deep : Le last i) (lo : Le eight i) (hi : Le i ib40) : VdLive r m (vdPut r u i x) i :=
+  let fp := vdBase r;
+  let a := swSub fp i;
+  let safe := sgZero fp (vdFit r m entry) (fun (p : Nat) => BlApart p a) (vdApart r m entry zero i lo hi);
+  VdLive_mk r m (vdPut r u i x) i (blByteStore u (VdLive_bytes r m u last live) a eight x)
+    (blMiss u fp a x (r eight) safe (VdLive_saved r m u last live))
+    (fun (q : Nat) (miss : VdOutside fp q i) => trans Nat (vdPut r u i x q) (u q) (m q)
+      (srStore_outside u q eight a x (miss i (le_refl i)))
+      (VdLive_frame r m u last live q (fun (j : Nat) (h : Le j last) => miss j (le_trans j last i h deep))))
+
+theorem vdRead (r m u : SpMap) (last : Nat) (live : VdLive r m u last) (a : Nat)
+    (safe : VdSafe (vdBase r) a last) : Eq Nat (srLoad u a eight) (srLoad m a eight) :=
+  bdLocal u m a eight (fun (j : Nat) (small : Lt j eight) => VdLive_frame r m u last live (add a j)
+    (fun (i : Nat) (hi : Le i last) => safe i hi j small))
+
+theorem vdKeep (r m : SpMap) (entry : VdEntry r m) (u : SpMap) (j x i y : Nat)
+    (gap : Le (add i eight) j) (hi : Le j ib40) (prior : Eq Nat (vdHome r u i) y) :
+    Eq Nat (vdHome r (vdPut r u j x) i) y :=
+  blMiss u (swSub (vdBase r) i) (swSub (vdBase r) j) x y (vdApart r m entry i j gap hi) prior
+
+theorem vdNew (r u : SpMap) (i x : Nat) (fit : Lt x swBase) : Eq Nat (vdHome r (vdPut r u i x) i) x :=
+  brRead u (swSub (vdBase r) i) x fit
+
+# These are conclusions from entry geometry, not premises on intermediate
+# RAM. The count store preserves the pointer for the nonempty branch.
+structure VdReads (r m : SpMap) : Prop where
+  doc4 : Eq Nat (vdHome r (vdM4 r m) ib08) (r four);
+  nodes : Eq Nat (srLoad (vdM4 r m) (swAdd (r four) zero) eight) (vdNodes r m);
+  doc7 : Eq Nat (vdHome r (vdM7 r m) ib08) (r four);
+  count : Eq Nat (srLoad (vdM7 r m) (swAdd (r four) ib10) eight) (vdCount r m);
+  ptr : Eq Nat (vdHome r (vdMem r m) ib10) (vdNodes r m);
+  len : Eq Nat (vdHome r (vdMem r m) ib18) (vdCount r m);
+  live : VdLive r m (vdMem r m) ib18
+
+theorem vdReads (r m : SpMap) (entry : VdEntry r m) : VdReads r m :=
+  let d := r four;
+  let p := vdNodes r m;
+  let n := vdCount r m;
+  let m1 := vdM1 r m;
+  let m4 := vdM4 r m;
+  let m7 := vdM7 r m;
+  let store := vdStore r m entry;
+  let a4 := store m1 zero (vdPush r m entry) ib08 d decide decide decide;
+  let a7 := store m4 ib08 a4 ib10 p decide decide decide;
+  let a10 := store m7 ib10 a7 ib18 n decide decide decide;
+  let d4 := vdNew r m1 ib08 d (VdEntry_doc r m entry);
+  let d7 := vdKeep r m entry m4 ib10 p ib08 d decide decide d4;
+  let bound := blWords m (VdEntry_bytes r m entry);
+  let p7 := vdNew r m4 ib10 p (bound (swAdd d zero));
+  VdReads_mk r m d4 (vdRead r m m4 ib08 a4 (swAdd d zero) (VdEntry_nodes r m entry))
+    d7 (vdRead r m m7 ib10 a7 (swAdd d ib10) (VdEntry_count r m entry))
+    (vdKeep r m entry m7 ib18 n ib10 p decide decide p7)
+    (vdNew r m7 ib18 n (bound (swAdd d ib10))) a10
+
+# A finite prefix keeps the same machine, chain and external world.
+def VdRun (step : SpStep) (n : Nat) (c d : SpConfig) : Prop :=
+  BlAfter step (fun (z : SpConfig) => Eq SpConfig z d) n c
+
+theorem vdJoin (step : SpStep) (n k : Nat) (c d e : SpConfig) (first : VdRun step n c d)
+    (next : VdRun step k d e) : VdRun step (add k n) c e :=
+  rtJoin step n k c (fun (z : SpConfig) => Eq SpConfig z d) (fun (z : SpConfig) => Eq SpConfig z e) first
+    (fun (z : SpConfig) (eq : Eq SpConfig z d) => symm SpConfig z d eq (fun (v : SpConfig) => VdRun step k v e) next)
+
+def vdStack (r : SpMap) : SpMap :=
+  let fp := vdBase r;
+  upd (upd (upd r seven fp) eight fp) seven (swSub fp ib40)
+def vdR7 (r m : SpMap) : SpMap := upd (upd (vdStack r) zero (r four)) zero (vdNodes r m)
+def vdR10 (r m : SpMap) : SpMap := upd (upd (vdR7 r m) zero (r four)) zero (vdCount r m)
+def vdRegs (r m : SpMap) : SpMap := sxFlags (upd (upd (vdR10 r m) zero (vdCount r m)) one zero)
+
+# PUSH, frame allocation and the spill of the incoming Doc, sites 0..3.
+theorem vdEnter (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env)
+      (fun (c : SpConfig) => Eq SpConfig c (blAtSite chain ib04 (vdStack r) (vdM4 r m) world))
+      four (blAtSite chain ib00 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let m1 := vdM1 r m;
+  let r1 := upd r seven (vdBase r);
+  let r2 := upd r1 eight (vdBase r);
+  let r3 := vdStack r;
+  let c0 := at ib00 r m;
+  let c1 := at ib01 r1 m1;
+  let c2 := at ib02 r2 m1;
+  let c3 := at ib03 r3 m1;
+  let c4 := at ib04 r3 (vdM4 r m);
+  let post := fun (c : SpConfig) => Eq SpConfig c c4;
+  let e0 := edge ib00 r m vcT0 c1 (sites ib00 decide) (refl SpConfig c1);
+  let e1 := edge ib01 r1 m1 vcT1 c2 (sites ib01 decide) (refl SpConfig c2);
+  let e2 := edge ib02 r2 m1 vcT2 c3 (sites ib02 decide) (refl SpConfig c3);
+  let e3 := edge ib03 r3 m1 vcT3 c4 (sites ib03 decide) (refl SpConfig c4);
+  blStep step post three c0 c1 e0 (blStep step post two c1 c2 e1 (blStep step post one c2 c3 e2 e3))
+
+# Shared by both Doc reads and the first Node read. Neither of the two
+# loads can see the destination spill, which is the third instruction.
+theorem vdTriple (code : SxCode) (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList)
+    (r m world : SpMap) (pc src off dst : Nat) (a b c : NList)
+    (get : Eq SxSite (code pc) (sxOrd so_k src ib40 a))
+    (load : Eq SxSite (code (succ pc)) (sxOrd so_q off ib40 b))
+    (store : Eq SxSite (code (succ (succ pc))) (sxOrd so_m dst ib40 c))
+    (d v : Nat) (home : Eq Nat (srLoad m (swSub (r eight) src) eight) d)
+    (field : Eq Nat (srLoad m (swAdd d off) eight) v) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) three (blAtSite chain pc r m world)
+      (blAtSite chain (succ (succ (succ pc))) (upd (upd r zero d) zero v)
+        (srStore m (swSub (r eight) dst) eight v) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let edge := fun (i : Nat) (x : SpMap) => blPeek chain code i x m world ip raw env;
+  let p1 := succ pc;
+  let p2 := succ p1;
+  let r1 := upd r zero d;
+  let r2 := upd r1 zero v;
+  let c0 := blAtSite chain pc r m world;
+  let c1 := blAtSite chain p1 r1 m world;
+  let c2 := blAtSite chain p2 r2 m world;
+  let c3 := blAtSite chain (succ p2) r2 (srStore m (swSub (r eight) dst) eight v) world;
+  let post := fun (z : SpConfig) => Eq SpConfig z c3;
+  let e0 := edge pc r (sxOrd so_k src ib40 a) c1 get
+    (congr Nat SpConfig (fun (n : Nat) => blAtSite chain p1 (upd r zero n) m world)
+      (srLoad m (swSub (r eight) src) eight) d home);
+  let e1 := edge p1 r1 (sxOrd so_q off ib40 b) c2 load
+    (congr Nat SpConfig (fun (n : Nat) => blAtSite chain p2 (upd r1 zero n) m world)
+      (srLoad m (swAdd d off) eight) v field);
+  let e2 := edge p2 r2 (sxOrd so_m dst ib40 c) c3 store (refl SpConfig c3);
+  blStep step post two c0 c1 e0 (blStep step post one c1 c2 e1 e2)
+
+theorem vdInit (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (reads : VdReads r m) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0a (blAtSite chain ib00 r m world)
+      (blAtSite chain ib0a (vdR10 r m) (vdMem r m) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c0 := blAtSite chain ib00 r m world;
+  let c4 := blAtSite chain ib04 (vdStack r) (vdM4 r m) world;
+  let c7 := blAtSite chain ib07 (vdR7 r m) (vdM7 r m) world;
+  let c10 := blAtSite chain ib0a (vdR10 r m) (vdMem r m) world;
+  let e0 := vdEnter code html body eq1 eq2 rgb stride sites ip raw env chain r m world;
+  let e4 := vdTriple code ip raw env chain (vdStack r) (vdM4 r m) world ib04 ib08 zero ib10
+    (siBytes vcT4) (siBytes vcT5) (siBytes vcT6) (sites ib04 decide) (sites ib05 decide) (sites ib06 decide)
+    (r four) (vdNodes r m) (VdReads_doc4 r m reads) (VdReads_nodes r m reads);
+  let e7 := vdTriple code ip raw env chain (vdR7 r m) (vdM7 r m) world ib07 ib08 ib10 ib18
+    (siBytes vcT7) (siBytes vcT8) (siBytes vcT9) (sites ib07 decide) (sites ib08 decide) (sites ib09 decide)
+    (r four) (vdCount r m) (VdReads_doc7 r m reads) (VdReads_count r m reads);
+  vdJoin step four six c0 c4 c10 e0 (vdJoin step three three c4 c7 c10 e4 e7)
+
+# Reload the spilled count and set flags with the actual CMP. Its JE at
+# site 13 reaches 55 for zero and falls through to 14 otherwise.
+theorem vdStart (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VdEntry r m)
+    (empty : Bit) (test : Eq Bit (beq (vdCount r m) zero) empty) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) ib0e (blAtSite chain ib00 r m world)
+      (blAtSite chain (pick Nat empty ib37 ib0e) (vdRegs r m) (vdMem r m) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let reads := vdReads r m entry;
+  let u := vdMem r m;
+  let n := vdCount r m;
+  let at := fun (pc : Nat) (a : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a : SpMap) => blPeek chain code pc a u world ip raw env;
+  let r10 := vdR10 r m;
+  let r11 := upd r10 zero n;
+  let r12 := upd r11 one zero;
+  let r13 := vdRegs r m;
+  let c10 := at ib0a r10;
+  let c11 := at ib0b r11;
+  let c12 := at ib0c r12;
+  let c13 := at ib0d r13;
+  let end := at (pick Nat empty ib37 ib0e) r13;
+  let post := fun (c : SpConfig) => Eq SpConfig c end;
+  let e10 := edge ib0a r10 vcT10 c11 (sites ib0a decide)
+    (congr Nat SpConfig (fun (x : Nat) => at ib0b (upd r10 zero x)) (vdHome r u ib18) n (VdReads_len r m reads));
+  let e11 := edge ib0b r11 vcT11 c12 (sites ib0b decide) (refl SpConfig c12);
+  let e12 := edge ib0c r12 vcT12 c13 (sites ib0c decide) (refl SpConfig c13);
+  let flag := fun (b : Bit) => beq (pick Nat b one zero) one;
+  let taken := trans Bit (flag (beq n zero)) (beq n zero) empty
+    (bitInd (fun (b : Bit) => Eq Bit (flag b) b) (refl Bit yes) (refl Bit no) (beq n zero)) test;
+  let e13 := edge ib0d r13 (vcT13 ib37) end (sites ib0d decide)
+    (congr Bit SpConfig (fun (b : Bit) => at (pick Nat b ib37 ib0e) r13) (flag (beq n zero)) empty taken);
+  vdJoin step ib0a four (blAtSite chain ib00 r m world) c10 end
+    (vdInit code html body eq1 eq2 rgb stride sites ip raw env chain r m world reads)
+    (blStep step post three c10 c11 e10
+      (blStep step post two c11 c12 e11
+      (blStep step post one c12 c13 e12 e13)))

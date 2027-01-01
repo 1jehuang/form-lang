@@ -1,0 +1,221 @@
+import CanvasSites
+import CanvasWord
+import StackWords
+
+# Fetch the complete text from RAM. Only the site count is supplied to
+# bmRead. The boundaries, operands and displacements come from its decoder.
+theorem vcReads : BmReads vcImage vcText ib3d :=
+  let read := BmReads vcImage vcText ib3d;
+  let run := BmRuns vcImage vc_pp0_0 vcText ib3d;
+  @and_left read run (@and_right (SjPage vcImage vc_pp0_0 vcText) (And read run) verifiedCanvas)
+
+theorem vcLoad (m : SpMap) (b : Nat) (loaded : GbAt b vcText m) :
+    Eq SiImage (vcLoaded m b) (seLink b vcImage) :=
+  congr SeImage SiImage (seLink b) (bmRead ib3d m b) vcImage (vcReads m b loaded)
+
+# RIP-relative LEA returns the address. CALL instead returns the ordinal
+# obtained from the dispatch map. Neither strings nor callees are assumed
+# to be resident in this isolated brCanvas image.
+def vcRip (x y a ip : Nat) : Nat := encRel32 ip a x y ib00
+def vcCall (a ip : Nat) (d : SpMap) : Nat := d (encRel32 ip a ib73 ibff ibff)
+def vcHtml (b : Nat) : Nat := vcRip ib4b ib02 ibba (add b ib49)
+def vcBody (b : Nat) : Nat := vcRip ib4b ib02 ib89 (add b ib75)
+def vcEq1 (b : Nat) : Nat := vcCall iba3 (add b ib5a) (seLookup b vcImage)
+def vcEq2 (b : Nat) : Nat := vcCall ib77 (add b ib86) (seLookup b vcImage)
+def vcBackIp (b : Nat) : Nat := encRel32 (add b ibe5) ib3e ibff ibff ibff
+
+# Six sites carry large operands. Check the cut on the unmodified image,
+# then expose the operand functions while their high bytes are symbolic.
+# This avoids normalizing 0xffffff successors to count instruction bytes.
+def vcDrop2 (l : SeImage) : SeImage := rsDrop (rsDrop l)
+def vcDrop3 (l : SeImage) : SeImage := rsDrop (vcDrop2 l)
+def vcFront (pc : Nat) : SeImage := bmImage (rsTake vc_pp0_0 pc) vc_dd0_0
+
+# Cut at the opcode and field lists before assembly. A post-assembly drop
+# would still build the unwanted large immediates during resolution.
+def vcSkipOp : LrOps -> LrOps := lrOpsRec (fun (p : LrOps) => LrOps) lrNil
+  (fun (o : SoOp) (p r : LrOps) => p) (fun (t : MeTag) (p r : LrOps) => p)
+def vcSkipArg : LcFields -> LcFields := lcFieldsRec (fun (q : LcFields) => LcFields) lcEnd
+  (fun (a : LcArgs) (q r : LcFields) => q) (fun (a : NList) (q r : LcFields) => q)
+def vcSkip2 (p : LrOps) (q : LcFields) : SeImage :=
+  bmImage (vcSkipOp (vcSkipOp p)) (vcSkipArg (vcSkipArg q))
+def vcSkip3 (p : LrOps) (q : LcFields) : SeImage := vcSkip2 (vcSkipOp p) (vcSkipArg q)
+
+# Check all six exceptional fields as four octets before interpreting
+# them as integers. A wrong low byte should give an ordinary type error,
+# not force comparison of two expanded word-sized numerals in vcCut.
+def vcField : LcFields -> LcArgs := lcFieldsRec (fun (q : LcFields) => LcArgs) (lcBare zero)
+  (fun (a : LcArgs) (q : LcFields) (r : LcArgs) => a) (fun (a : NList) (q : LcFields) (r : LcArgs) => lcBare zero)
+def vcThird (q : LcFields) : LcArgs := vcField (vcSkipArg (vcSkipArg q))
+
+theorem vcHtmlField : Eq LcArgs (vcThird vc_dd0_15) (lcWord vc_bk0 ibba ib4b ib02 ib00) :=
+  refl LcArgs (vcThird vc_dd0_15)
+theorem vcEqField : Eq LcArgs (vcField (vcSkipArg vc_dd0_20)) (lcWord vc_bk0 iba3 ib73 ibff ibff) :=
+  refl LcArgs (vcField (vcSkipArg vc_dd0_20))
+theorem vcBodyField : Eq LcArgs (vcThird vc_dd0_25) (lcWord vc_bk0 ib89 ib4b ib02 ib00) :=
+  refl LcArgs (vcThird vc_dd0_25)
+theorem vcSecondField : Eq LcArgs (vcField (vcSkipArg vc_dd0_30)) (lcWord vc_bk0 ib77 ib73 ibff ibff) :=
+  refl LcArgs (vcField (vcSkipArg vc_dd0_30))
+theorem vcLimitField : Eq LcArgs (vcField (vcSkipArg vc_dd0_40)) (lcWord vc_bk0 ibff ibff ibff ib00) :=
+  refl LcArgs (vcField (vcSkipArg vc_dd0_40))
+theorem vcWhiteField : Eq LcArgs (vcField vc_dd0_55) (lcWord vc_bk0 ibff ibff ibff ib00) :=
+  refl LcArgs (vcField vc_dd0_55)
+
+def vcSections (html body eq1 eq2 cmp mov : SeSite) : SeImage :=
+  seAppend (vcFront ib11) (sePush html
+  (seAppend (vcSkip3 (rsTake vc_pp0_15 ib06) vc_dd0_15) (sePush eq1
+  (seAppend (vcSkip2 (rsTake vc_pp0_20 ib07) vc_dd0_20) (sePush body
+  (seAppend (vcSkip3 (rsTake vc_pp0_25 ib06) vc_dd0_25) (sePush eq2
+  (seAppend (vcSkip2 (rsTake vc_pp0_30 ib0b) vc_dd0_30) (sePush cmp
+  (seAppend (vcSkip2 (rsTake vc_pp0_40 ib0f) vc_dd0_40) (sePush mov
+    (bmImage (vcSkipOp vc_pp0_55) (vcSkipArg vc_dd0_55)))))))))))))
+
+def VcAssemble : Type := SeSite -> SeSite -> SeSite -> SeSite -> SeSite -> SeSite -> SeImage
+
+def vcInputs (k : VcAssemble) (h t f g x y w : Nat) : SeImage :=
+  k
+    (bmSite so_P (lcWord vc_bk0 h x y ib00)) (bmSite so_P (lcWord vc_bk0 t x y ib00))
+    (bmSite so_C (lcWord vc_bk0 f ib73 ibff ibff)) (bmSite so_C (lcWord vc_bk0 g ib73 ibff ibff))
+    (bmSite so_c (lcWord vc_bk0 w w w ib00)) (bmSite so_l (lcWord vc_bk0 w w w ib00))
+
+theorem vcCut : Eq SeImage vcImage (vcInputs vcSections ibba ib89 iba3 ib77 ib4b ib02 ibff) := refl SeImage vcImage
+
+def vcRelocs (k : VcAssemble) (h t f g x y w : Nat) (p : Nat -> Nat -> Nat)
+    (c : Nat -> Nat -> SpMap -> Nat) (rgb : Nat) : SeImage :=
+  let lea := fun (a : Nat) => seOrd so_P (fun (ip : Nat) (d : SpMap) => p a ip) ib40
+    (ic48 (ic8d (ic05 (cons a (cons x (cons y (ic00 nil)))))));
+  let call := fun (a : Nat) => seOrd so_C (c a) ib40 (ice8 (cons a (ic73 (icff (icff nil)))));
+  let color := cons w (cons w (cons w (ic00 nil)));
+  k (lea h) (lea t) (call f) (call g)
+    (seOrd so_c (seValue rgb) ib40 (ic48 (icc7 (icc1 color))))
+    (seOrd so_l (seValue rgb) ib40 (ic48 (icc7 (icc0 color))))
+
+theorem vcEncoded (k : VcAssemble) (h t f g x y w : Nat) : Eq SeImage (vcInputs k h t f g x y w)
+    (vcRelocs k h t f g x y w (vcRip x y) vcCall (encS32 w w w ib00)) := refl SeImage (vcInputs k h t f g x y w)
+
+def vcOperands (p : Nat -> Nat -> Nat) (c : Nat -> Nat -> SpMap -> Nat) (rgb : Nat) : SeImage :=
+  vcRelocs vcSections ibba ib89 iba3 ib77 ib4b ib02 ibff p c rgb
+
+theorem vcView : Eq SeImage vcImage (vcOperands (vcRip ib4b ib02) vcCall vcWhite) :=
+  trans SeImage vcImage (vcInputs vcSections ibba ib89 iba3 ib77 ib4b ib02 ibff)
+    (vcOperands (vcRip ib4b ib02) vcCall vcWhite)
+    vcCut (vcEncoded vcSections ibba ib89 iba3 ib77 ib4b ib02 ibff)
+
+# Forward displacements give 55+174=229, 110+44=154, 154+28=182 and
+# 182+56=238. Keep the signed near JMP at site 54 until proving it fits.
+theorem vcLayout (b : Nat) (d : SpMap) (p : Nat -> Nat -> Nat) (c : Nat -> Nat -> SpMap -> Nat) (rgb : Nat) :
+    Eq SiImage (seResolve d (vcOperands p c rgb) b)
+      (vcBlock (p ibba (add b ib49)) (p ib89 (add b ib75)) (c iba3 (add b ib5a) d) (c ib77 (add b ib86) d)
+        rgb vcStep (d (swWord (add b ibe5))) (d (swWord (add b ib9a))) (d (swWord (add b ibb6)))
+        (d (swWord (add b ibee))) (d (vcBackIp b))) :=
+  refl SiImage (seResolve d (vcOperands p c rgb) b)
+
+def vcLinked (b : Nat) (d : SpMap) : SiImage :=
+  vcBlock (vcHtml b) (vcBody b) (vcCall iba3 (add b ib5a) d) (vcCall ib77 (add b ib86) d) vcWhite vcStep
+    (d (swWord (add b ibe5))) (d (swWord (add b ib9a))) (d (swWord (add b ibb6)))
+    (d (swWord (add b ibee))) (d (vcBackIp b))
+
+theorem vcResolved (b : Nat) (d : SpMap) : Eq SiImage (seResolve d vcImage b) (vcLinked b d) :=
+  symm SeImage vcImage (vcOperands (vcRip ib4b ib02) vcCall vcWhite) vcView
+    (fun (l : SeImage) => Eq SiImage (seResolve d l b) (vcLinked b d))
+    (vcLayout b d (vcRip ib4b ib02) vcCall vcWhite)
+
+def VcFits (b : Nat) : Prop := Lt (add b (siLength vcText)) swBase
+
+theorem vcBound (b : Nat) (fits : VcFits b) (off : Nat) (within : Le off (siLength vcText)) :
+    Lt (add b off) swBase :=
+  le_trans (succ (add b off)) (succ (add b (siLength vcText))) swBase
+    (add_le_add_l off (siLength vcText) b within) fits
+
+# At post-IP b+229 the signed displacement 3e ff ff ff subtracts 194,
+# reaching b+35 without wrap, including when the base is zero.
+theorem vcSigned (ip : Nat) : Eq Nat (encRel32 ip ib3e ibff ibff ibff) (swSub ip ibc2) :=
+  congr Nat Nat (swSub ip) (encMagnitude ib3e ibff ibff ibff) ibc2 (refl Nat ibc2)
+
+theorem vcBack (b : Nat) (fits : VcFits b) : Eq Nat (vcBackIp b) (add b ib23) :=
+  let ip := add b ibe5;
+  trans Nat (vcBackIp b) (swSub ip ibc2) (add b ib23) (vcSigned ip)
+    (sgExact ip (vcBound b fits ibe5 decide) ibc2 (add b ib23) (refl Nat ip))
+
+# A checked cut gives both the target's byte offset and its ordinal in the
+# full dispatcher. Positive widths exclude all earlier candidate sites.
+theorem vcTarget (b ip off pc : Nat) (r : SeImage) (addr : Eq Nat ip (add b off))
+    (view : Eq SeImage vcImage (seAppend (vcFront pc) r))
+    (count : Eq Nat (clCount (vcFront pc)) pc) (width : Eq Nat (siLength (seText (vcFront pc))) off)
+    (live : Holds (clLive (vcFront pc))) : Eq Nat (seLookup b vcImage ip) pc :=
+  let l := vcFront pc;
+  let q := seAppend l r;
+  let end := width (fun (n : Nat) => Eq Nat (clEnd l b) (add b n)) (clWidth l b);
+  symm Nat ip (add b off) addr (fun (a : Nat) => Eq Nat (seLookup b vcImage a) pc)
+    (symm SeImage vcImage q view (fun (i : SeImage) => Eq Nat (seLookup b i (add b off)) pc)
+      (count (fun (k : Nat) => Eq Nat (seLookup b q (add b off)) k)
+        (end (fun (a : Nat) => Eq Nat (seLookup b q a) (clCount l)) (clLocate r l b live))))
+
+theorem vcTo55 (b : Nat) (fits : VcFits b) : Eq Nat (seLookup b vcImage (swWord (add b ibe5))) ib37 :=
+  vcTarget b (swWord (add b ibe5)) ibe5 ib37 (bmImage vc_pp0_55 vc_dd0_55)
+    (arWord (add b ibe5) (vcBound b fits ibe5 decide))
+    (refl SeImage vcImage) (refl Nat ib37) (refl Nat ibe5) decide
+
+theorem vcTo37 (b : Nat) (fits : VcFits b) : Eq Nat (seLookup b vcImage (swWord (add b ib9a))) ib25 :=
+  vcTarget b (swWord (add b ib9a)) ib9a ib25 (vcDrop2 (bmImage vc_pp0_35 vc_dd0_35))
+    (arWord (add b ib9a) (vcBound b fits ib9a decide))
+    (refl SeImage vcImage) (refl Nat ib25) (refl Nat ib9a) decide
+
+theorem vcTo44 (b : Nat) (fits : VcFits b) : Eq Nat (seLookup b vcImage (swWord (add b ibb6))) ib2c :=
+  vcTarget b (swWord (add b ibb6)) ibb6 ib2c (vcDrop2 (vcDrop2 (bmImage vc_pp0_40 vc_dd0_40)))
+    (arWord (add b ibb6) (vcBound b fits ibb6 decide))
+    (refl SeImage vcImage) (refl Nat ib2c) (refl Nat ibb6) decide
+
+theorem vcTo58 (b : Nat) (fits : VcFits b) : Eq Nat (seLookup b vcImage (swWord (add b ibee))) ib3a :=
+  vcTarget b (swWord (add b ibee)) ibee ib3a (vcDrop3 (bmImage vc_pp0_55 vc_dd0_55))
+    (arWord (add b ibee) (vcBound b fits ibee decide))
+    (refl SeImage vcImage) (refl Nat ib3a) (refl Nat ibee) decide
+
+theorem vcTo10 (b : Nat) (fits : VcFits b) : Eq Nat (seLookup b vcImage (vcBackIp b)) ib0a :=
+  vcTarget b (vcBackIp b) ib23 ib0a (bmImage vc_pp0_10 vc_dd0_10) (vcBack b fits)
+    (refl SeImage vcImage) (refl Nat ib0a) (refl Nat ib23) decide
+
+# A linked caller may extend the dispatch map. Only the five internal
+# destinations need to be preserved. Both external calls use the new map.
+theorem vcPlacedAt (b : Nat) (d : SpMap)
+    (to55 : Eq Nat (d (swWord (add b ibe5))) ib37)
+    (to37 : Eq Nat (d (swWord (add b ib9a))) ib25)
+    (to44 : Eq Nat (d (swWord (add b ibb6))) ib2c)
+    (to58 : Eq Nat (d (swWord (add b ibee))) ib3a)
+    (to10 : Eq Nat (d (vcBackIp b)) ib0a) :
+    Eq SiImage (seResolve d vcImage b)
+      (vcExpected (vcHtml b) (vcBody b) (vcCall iba3 (add b ib5a) d) (vcCall ib77 (add b ib86) d)) :=
+  let white := d (swWord (add b ibe5));
+  let test := d (swWord (add b ib9a));
+  let skip := d (swWord (add b ibb6));
+  let found := d (swWord (add b ibee));
+  let eq1 := vcCall iba3 (add b ib5a) d;
+  let eq2 := vcCall ib77 (add b ib86) d;
+  let laid := fun (v w x y z : Nat) => Eq SiImage (seResolve d vcImage b)
+    (vcBlock (vcHtml b) (vcBody b) eq1 eq2 vcWhite vcStep v w x y z);
+  let back := to10 (laid white test skip found) (vcResolved b d);
+  let hit := to58 (fun (k : Nat) => laid white test skip k ib0a) back;
+  let next := to44 (fun (k : Nat) => laid white test k ib3a ib0a) hit;
+  let tag := to37 (fun (k : Nat) => laid white k ib2c ib3a ib0a) next;
+  to55 (fun (k : Nat) => laid k ib25 ib2c ib3a ib0a) tag
+
+theorem vcPlaced (b : Nat) (fits : VcFits b) :
+    Eq SiImage (seLink b vcImage) (vcExpected (vcHtml b) (vcBody b) (vcEq1 b) (vcEq2 b)) :=
+  vcPlacedAt b (seLookup b vcImage) (vcTo55 b fits) (vcTo37 b fits)
+    (vcTo44 b fits) (vcTo58 b fits) (vcTo10 b fits)
+
+theorem vcCode (b : Nat) (fits : VcFits b) :
+    VcCode (siCode (seLink b vcImage)) (vcHtml b) (vcBody b) (vcEq1 b) (vcEq2 b) :=
+  fun (j : Nat) (within : Lt j ib3d) => congr SiImage SxSite (fun (i : SiImage) => siCode i j)
+    (seLink b vcImage) (vcExpected (vcHtml b) (vcBody b) (vcEq1 b) (vcEq2 b)) (vcPlaced b fits)
+
+theorem vcResident (m : SpMap) (b : Nat) (loaded : GbAt b vcText m)
+    (fits : Lt (add b (siLength vcText)) swBase) :
+    VcCode (siCode (vcLoaded m b)) (vcHtml b) (vcBody b) (vcEq1 b) (vcEq2 b) :=
+  symm SiImage (vcLoaded m b) (seLink b vcImage) (vcLoad m b loaded)
+    (fun (i : SiImage) => VcCode (siCode i) (vcHtml b) (vcBody b) (vcEq1 b) (vcEq2 b)) (vcCode b fits)
+
+# Resolve both globals from the checked RIP-relative operands. The first
+# key is an address, not a premise about the bytes or a name match.
+theorem voHtml (b : Nat) : Lt (vcHtml b) swBase :=
+  voPlus (add b ib49) ibba ib4b ib02

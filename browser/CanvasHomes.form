@@ -1,0 +1,61 @@
+import CanvasCaller
+
+# Natural ordering of the real, wrapping stack addresses follows from
+# the room and word bounds. The deepest caller home is at RBP - 56,
+# above the pre-CALL RSP at RBP - 96.
+theorem vrAbove (r : SpMap) (layout : TuLayout (tzBase r)) (i : Nat) (hi : Le i seven) :
+    Le (tuSp r) (swSub (tzBase r) (mul i eight)) :=
+  let fp := tzBase r;
+  let sp := tuSp r;
+  let fit := TuLayout_fit fp layout;
+  let off := mul i eight;
+  let small := le_trans off ib38 ib60 (mul_le_mul_r eight i seven hi) decide;
+  sgLower fp off sp (sgRestore fp ib60 (TuLayout_room fp layout) fit
+    (Le (add sp off)) (add_le_add_l off ib60 sp small)) fit
+
+theorem vrBelow (top i : Nat) (room : Le i top) (fit : Lt top swBase) : Le (swSub top i) top :=
+  sgRestore top i room fit (Le (swSub top i)) (le_add_r (swSub top i) i)
+
+# The callee frame is entirely below the return slot. The return slot
+# itself ends at the caller's pre-CALL RSP, so neither write can alias
+# even a byte of any caller home. First undo the callee writes with
+# vdRead, then the actual return-address store with blMiss.
+theorem vrCopies (r m : SpMap) (ret : Nat) (entry : VrEntry r m) (live : TuLive r m (tuMem r m))
+    (u : SpMap) (last : Nat) (bound : Le last ib40) (kept : VdLive (vrRegs r m) (vrMem r m ret) u last) :
+    TuCopies (tzBase r) (tuMem r m) u :=
+  let a := vrRegs r m;
+  let v := vrMem r m ret;
+  let callee := vrEntry r m ret entry live;
+  let sp := tuSp r;
+  let slot := a seven;
+  let fp := vdBase a;
+  let end := sgRestore sp eight (le_trans eight ib50 sp decide (vrRoom r m entry)) (vrFit r m entry);
+  let pushed := vrBelow slot eight (le_trans eight ib48 slot decide (VdEntry_room a v callee))
+    (VdEntry_rsp a v callee);
+  let room := le_trans last ib40 fp bound (vdRoom a v callee);
+  fun (i : Nat) (hi : Le i seven) =>
+    let home := swSub (tzBase r) (mul i eight);
+    let high := vrAbove r (tuLayout r m (VrEntry_paint r m entry)) i hi;
+    let gap := fun (p : Nat) (low : Le p slot) => sgGap home p
+      (le_trans (add p eight) (add slot eight) home (add_le_add_r p slot low eight)
+        (symm Nat (add slot eight) sp end (fun (x : Nat) => Le x home) high));
+    let safe := fun (j : Nat) (hj : Le j last) =>
+      gap (swSub fp j) (le_trans (swSub fp j) fp slot
+        (vrBelow fp j (le_trans j last fp hj room) (vdFit a v callee)) pushed);
+    let before := srLoad (tuMem r m) home eight;
+    trans Nat (srLoad u home eight) (srLoad v home eight) before
+      (vdRead a v u last kept home safe)
+      (blMiss (tuMem r m) home slot ret before (gap slot (le_refl slot)) (refl Nat before))
+
+# RET has restored RSP by one word. Cancel the actual CALL decrement,
+# rather than requiring an extra premise about the resumed RSP or RAM.
+theorem vrResume (r m : SpMap) (ret : Nat) (entry : VrEntry r m) (live : TuLive r m (tuMem r m))
+    (a u : SpMap) (bp : Eq Nat (a eight) (vrRegs r m eight))
+    (sp : Eq Nat (a seven) (swAdd (vrRegs r m seven) eight)) (color : Lt (a zero) swBase)
+    (kept : VdLive (vrRegs r m) (vrMem r m ret) u ib18) : TuResume r (tuMem r m) a u :=
+  let room := le_trans eight ib50 (tuSp r) decide (vrRoom r m entry);
+  TuResume_mk r (tuMem r m) a u bp
+    (trans Nat (a seven) (swAdd (vrRegs r m seven) eight) (tuSp r) sp
+      (sgPop (tuSp r) room (vrFit r m entry))) color
+    (VdLive_bytes (vrRegs r m) (vrMem r m ret) u ib18 kept)
+    (vrCopies r m ret entry live u ib18 decide kept)

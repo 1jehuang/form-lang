@@ -15,6 +15,9 @@ PIN = '0a70031a57e32b916e962e9f7cc43e55a4aab2ca31169de2da1d1371690e6d63'
 ENTRY_PIN = '0af982ceef31d8d929e603e9602a06bead3dde95591a7f9bed4c3cb710a0f7b9'
 ARGUMENT_PIN = '673cae29272b30ff8546ebc540b94ee59d20391deeff6a764c6f18f724ced0ca'
 DISPATCH_PIN = '5cba5e3ac763e42332472b824f47e709e76125c639822d7b662fe7f1215aadd3'
+CANVAS_PIN = '0773cb28f3bf3c012c8364fe866656992c0236b4b83acc66ff9cf2107787e13f'
+ACTIVE_PIN = 'dc4fe341fbaa966a2a3434f64b2550bf6a264ea2158141fbe839b04a91038412'
+CALLED_PIN = '2ea2865e44688fb342d9bfca7ec4d3cebe914e4ff20d5e64bcfdb71c0de0fd0d'
 WHOLE = {'Machine', 'Native', 'Equality', 'TsoLogic'}
 DECL = re.compile(rb'^(?:def|theorem) (\w+)\b', re.M)
 
@@ -83,7 +86,8 @@ def stage(work, entry, dest):
     for module, (head, blocks) in spans.items():
         files[module] = head + b''.join(block for name, block in blocks if name in live)
     reviewed = {'PairBoth': PIN, 'ClipFull': ENTRY_PIN, 'PaintAgreement': ARGUMENT_PIN,
-                'PaintDispatch': DISPATCH_PIN}.get(entry)
+                'PaintDispatch': DISPATCH_PIN, 'CanvasLoaded': CANVAS_PIN,
+                'CanvasActive': ACTIVE_PIN, 'CanvasCalled': CALLED_PIN}.get(entry)
     machine.require(reviewed is not None, 'unknown joined proof root')
     machine.require(_digest({name: files[name] for name in library}) == reviewed,
                     'joined machine projection differs from review')

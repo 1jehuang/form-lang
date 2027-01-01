@@ -1,6 +1,5 @@
 import CssTypes
 import PaintStart
-import PaintPlacement
 
 # Only the eight words actually established at site 24 must survive.
 # No equality of the rest of RAM, of Doc fields, or of scratch registers.
@@ -57,9 +56,9 @@ structure TuArgs (r m : SpMap) (color : Nat) (v : SpMap) : Prop where
 def TuFillFrame (r a u : SpMap) : Prop :=
   forall (q : Nat), SrOutside q (swSub (tzBase r) ib50) eight -> Eq Nat (tzFillMem a u q) (u q)
 
-structure TuFill (code : SxCode) (fi : Nat) (chain : NList) (r m a u world : SpMap) (c : SpConfig) : Prop where
-  state : Eq SpConfig c (blAtSite chain ib20 (tuFillRegs r m a) (tzFillMem a u) world);
-  site : Eq SxSite (code ib20) (ptT32 fi);
+structure TuFill (base : Nat) (code : SxCode) (fi : Nat) (chain : NList) (r m a u world : SpMap) (c : SpConfig) : Prop where
+  state : Eq SpConfig c (blAtSite chain (add base ib20) (tuFillRegs r m a) (tzFillMem a u) world);
+  site : Eq SxSite (code (add base ib20)) (ptT32 fi);
   args : TuArgs r m (a zero) (tuFillRegs r m a);
   homes : TuHomes r m (tzFillMem a u);
   color : Eq Nat (tuHome (tzBase r) (tzFillMem a u) ib50) (a zero);
@@ -68,13 +67,13 @@ structure TuFill (code : SxCode) (fi : Nat) (chain : NList) (r m a u world : SpM
 
 # Start with a supplied live site 25, not a claim that CALL has run.
 # Every argument read below is on v, after spilling this state's RAX.
-theorem tuFill (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+theorem tuFill (base : Nat) (code : SxCode) (ca fi : Nat) (sites : PtWindow base code ca fi)
     (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m before a u world : SpMap)
     (layout : TuLayout (tzBase r)) (homes : TuHomes r m before) (resume : TuResume r before a u) :
-    BlAfter (sxMachine code ip blPermit raw blQuiet env) (TuFill code fi chain r m a u world)
-      seven (blAtSite chain ib19 a u world) :=
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (TuFill base code fi chain r m a u world)
+      seven (blAtSite chain (add base ib19) a u world) :=
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let c := shFinal (spRun step seven (blAtSite chain ib19 a u world));
+  let c := shFinal (spRun step seven (blAtSite chain (add base ib19) a u world));
   let fp := tzBase r;
   let bp := TuResume_bp r before a u resume;
   let sp := TuResume_sp r before a u resume;
@@ -87,12 +86,12 @@ theorem tuFill (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
   let s := tuScroll r m;
   let w := tuWidth r m;
   let h := tuHeight r m;
-  let run := tzFill code ca fi ru sites ip raw env chain a u world d w h s (a zero)
+  let run := tzFill base code ca fi sites ip raw env chain a u world d w h s (a zero)
     (read ib08 d (TuHomes_doc r m v kept)) (read ib30 s (TuHomes_scroll r m v kept))
     (read ib20 w (TuHomes_width r m v kept)) (read ib28 h (TuHomes_height r m v kept)) color;
   let args := TuArgs_mk r m (a zero) (tuFillRegs r m a) bp sp (refl Nat d) (refl Nat zero)
     (refl Nat s) (refl Nat w) (refl Nat h) (refl Nat (a zero));
-  TuFill_mk code fi chain r m a u world c run (sites ib20) args kept
+  TuFill_mk base code fi chain r m a u world c run (sites ib20 decide) args kept
     (bp (fun (p : Nat) => Eq Nat (tuHome p v ib50) (a zero)) color)
     (blByteStore u (TuResume_bytes r before a u resume) (swSub (a eight) ib50) eight (a zero))
     (fun (q : Nat) (miss : SrOutside q (swSub fp ib50) eight) =>
@@ -101,37 +100,27 @@ theorem tuFill (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
 
 # The continuation refers to the RAM of the actual pre-CALL cut, not a
 # second, unconstrained witness for the geometry. The world may change.
-def TuContinuation (step : SpStep) (code : SxCode) (fi : Nat) (chain : NList) (r m before : SpMap) : Prop :=
+def TuContinuation (base : Nat) (step : SpStep) (code : SxCode) (fi : Nat) (chain : NList) (r m before : SpMap) : Prop :=
   forall (a u w : SpMap), TuResume r before a u ->
-    BlAfter step (TuFill code fi chain r m a u w) seven (blAtSite chain ib19 a u w)
+    BlAfter step (TuFill base code fi chain r m a u w) seven (blAtSite chain (add base ib19) a u w)
 
-structure TuReady (step : SpStep) (code : SxCode) (ca fi : Nat) (chain : NList)
+structure TuReady (base : Nat) (step : SpStep) (code : SxCode) (ca fi : Nat) (chain : NList)
     (r m world : SpMap) (c : SpConfig) : Prop where
-  canvas : TuCanvas code ca chain r m world c;
-  fill : TuContinuation step code fi chain r m (gdRam c)
+  canvas : TuCanvas base code ca chain r m world c;
+  fill : TuContinuation base step code fi chain r m (gdRam c)
 
-def TuPrologue (step : SpStep) (code : SxCode) (ca fi : Nat) (chain : NList) (r m world : SpMap) : Prop :=
-  BlAfter step (TuReady step code ca fi chain r m world) ib18 (blAtSite chain ib00 r m world)
+def TuPrologue (base : Nat) (step : SpStep) (code : SxCode) (ca fi : Nat) (chain : NList) (r m world : SpMap) : Prop :=
+  BlAfter step (TuReady base step code ca fi chain r m world) ib18 (blAtSite chain (add base ib00) r m world)
 
-theorem tuReady (code : SxCode) (ca fi ru : Nat) (sites : PtCode code ca fi ru)
+theorem tuReady (base : Nat) (code : SxCode) (ca fi : Nat) (sites : PtWindow base code ca fi)
     (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : TuEntry r m) :
-    TuPrologue (sxMachine code ip blPermit raw blQuiet env) code ca fi chain r m world :=
+    TuPrologue base (sxMachine code ip blPermit raw blQuiet env) code ca fi chain r m world :=
   let step := sxMachine code ip blPermit raw blQuiet env;
-  let c := shFinal (spRun step ib18 (blAtSite chain ib00 r m world));
-  let cut := tuCanvas code ca fi ru sites ip raw env chain r m world entry;
-  let state := TuCanvas_state code ca chain r m world c cut;
-  let homes := symm SpConfig c (blAtSite chain ib18 (tuRegs r m) (tuMem r m) world) state
-    (fun (z : SpConfig) => TuHomes r m (gdRam z)) (TuCanvas_homes code ca chain r m world c cut);
-  TuReady_mk step code ca fi chain r m world c cut
+  let c := shFinal (spRun step ib18 (blAtSite chain (add base ib00) r m world));
+  let cut := tuCanvas base code ca fi sites ip raw env chain r m world entry;
+  let state := TuCanvas_state base code ca chain r m world c cut;
+  let homes := symm SpConfig c (blAtSite chain (add base ib18) (tuRegs r m) (tuMem r m) world) state
+    (fun (z : SpConfig) => TuHomes r m (gdRam z)) (TuCanvas_homes base code ca chain r m world c cut);
+  TuReady_mk base step code ca fi chain r m world c cut
     (fun (a u w : SpMap) (resume : TuResume r (gdRam c) a u) =>
-      tuFill code ca fi ru sites ip raw env chain r m (gdRam c) a u w (tuLayout r m entry) homes resume)
-
-# Decode the isolated text from the entry RAM itself. Both histories use
-# this same decoded machine. Neither cut executes its CALL instruction.
-theorem tuLoaded (b : Nat) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
-    (loaded : GbAt b ptText m) (fits : PtFits b) (entry : TuEntry r m) :
-    TuPrologue (siMachine b (ptLoaded m b) blPermit raw blQuiet env) (siCode (ptLoaded m b))
-      (ptCanvas b) (ptFill b) chain r m world :=
-  let image := ptLoaded m b;
-  tuReady (siCode image) (ptCanvas b) (ptFill b) (ptRun b) (ptResident m b loaded fits)
-    (siIp b image) (siRaw raw) env chain r m world entry
+      tuFill base code ca fi sites ip raw env chain r m (gdRam c) a u w (tuLayout r m entry) homes resume)

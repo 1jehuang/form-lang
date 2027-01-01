@@ -1,0 +1,41 @@
+import LoadedPrefix
+
+# A miss on the head site leaves a strictly smaller ordinal in the tail.
+# A hit ignores even a completely different fallback.
+theorem vkMatch (x y n : Nat) (same : Lt x n -> Eq Nat y x) : forall (b ip : Nat),
+    Lt (seMatchIp (succ x) b ip) (succ n) ->
+    Eq Nat (seMatchIp (succ y) b ip) (seMatchIp (succ x) b ip) :=
+  let P := fun (b ip : Nat) => Lt (seMatchIp (succ x) b ip) (succ n) ->
+    Eq Nat (seMatchIp (succ y) b ip) (seMatchIp (succ x) b ip);
+  let miss := fun (h : Lt x n) => congr Nat Nat succ y x (same h);
+  natInd (fun (b : Nat) => forall (ip : Nat), P b ip)
+    (fun (ip : Nat) => nat_cases ip (P zero)
+      (fun (h : Lt zero (succ n)) => refl Nat zero) (fun (q : Nat) => miss))
+    (fun (b : Nat) (ih : forall (ip : Nat), P b ip) (ip : Nat) =>
+      nat_cases ip (P (succ b)) miss ih)
+
+# Exhaustion returns clCount, so a strictly smaller result certifies a
+# genuine first hit. Appending sites cannot change that hit, even if some
+# instruction widths are zero or the appended image has coincident starts.
+theorem vkLookup (r : SeImage) (ip : Nat) : forall (l : SeImage) (b : Nat),
+    Lt (seLookup b l ip) (clCount l) -> Eq Nat (seLookup b (seAppend l r) ip) (seLookup b l ip) :=
+  let P := fun (l : SeImage) => forall (b : Nat), Lt (seLookup b l ip) (clCount l) ->
+    Eq Nat (seLookup b (seAppend l r) ip) (seLookup b l ip);
+  seInd P (fun (b : Nat) (h : Lt zero zero) => holds_no h (Eq Nat (seLookup b r ip) zero))
+    (fun (s : SeSite) (l : SeImage) (ih : P l) (b : Nat) =>
+      let p := siCount b (seBytes s);
+      vkMatch (seLookup p l ip) (seLookup p (seAppend l r) ip) (clCount l) (ih p) b ip)
+
+# Resolve both images with the same dispatch map. This keeps calls free
+# to target the suffix and restricts the code equality to the prefix.
+theorem vkSites (r : SeImage) (d : SpMap) : forall (l : SeImage) (b j : Nat), Lt j (clCount l) ->
+    Eq SxSite (siCode (seResolve d (seAppend l r) b) j) (siCode (seResolve d l b) j) :=
+  let P := fun (l : SeImage) (b j : Nat) => Lt j (clCount l) ->
+    Eq SxSite (siCode (seResolve d (seAppend l r) b) j) (siCode (seResolve d l b) j);
+  let Q := fun (l : SeImage) => forall (b j : Nat), P l b j;
+  seInd Q (fun (b j : Nat) (h : Lt j zero) =>
+      holds_no h (Eq SxSite (siCode (seResolve d r b) j) siTerminal))
+    (fun (s : SeSite) (l : SeImage) (ih : Q l) (b j : Nat) =>
+      let p := siCount b (seBytes s);
+      nat_cases j (P (sePush s l) b)
+        (fun (h : Lt zero (succ (clCount l))) => refl SxSite (sePlace p d s)) (ih p))

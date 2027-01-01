@@ -6,8 +6,9 @@ source slice, ELF placement and quotation are trusted adapters. Runs use
 immutable instruction fetch, permitted accesses and no interrupts. They
 are not loader or CPU theorems. The full fill job starts at the prologue,
 executes both clipping axes as needed and reaches the actual outer RET.
-Paint stops at external CALLs. Its post-fill dispatch either reaches the
-first visible draw or returns after skipping the whole remaining list.
+Paint executes the real canvas CALL up to the first comparison or the
+white return and fill argument reloads. Its post-fill dispatch either
+reaches the first visible draw or returns after skipping the list.
 """
 from hashlib import sha256
 from pathlib import Path
@@ -40,6 +41,11 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PaintReflect', 'PaintInvoke', 'PaintAgreement', 'PaintWalk', 'PaintSeek', 'PaintCount', 'PaintExit',
           'PaintCull', 'PaintNext', 'PaintFrame', 'PaintStop', 'PaintAdvance', 'PaintVisit', 'PaintLoop',
           'PaintVisible', 'PaintFirst', 'PaintDispatch',
+          'PaintTable', 'PaintWindow', 'PaintMatch', 'LoadedContext',
+          'CanvasTable', 'CanvasSites', 'CanvasPlacement', 'CanvasWord', 'CanvasStart', 'CanvasWhite',
+          'CanvasTag', 'CanvasReflect', 'CanvasLoaded', 'CanvasPrefix', 'CanvasReturnIp', 'CanvasLanding',
+          'CanvasCaller', 'CanvasHomes', 'CanvasBridge', 'CanvasRun', 'CanvasReach', 'CanvasPaths', 'CanvasActive',
+          'CanvasSpan', 'CanvasView', 'CanvasWidth', 'CanvasResident', 'CanvasCalled',
           'OverlayImage', 'OverlayCall', 'OverlaySites', 'OverlayPlacement', 'OverlayEntry', 'OverlayFind',
           'OverlayFrame', 'StackWords', 'OverlayRun', 'OverlaySource', 'OverlayResult',
           'OverlayTailSites', 'OverlayTail', 'OverlayMemory', 'OverlayContinue', 'OverlayPublish',
@@ -48,7 +54,7 @@ PROOFS = ('LoadedPrefix', 'LoadedSteps', 'Lowering', *RAM, 'BlCode', 'CallLayout
           'PointerState', 'PointerFrame', 'PointerKeep', 'PointerResume', 'PointerProduct', 'PointerVertical',
           'PointerGuards', 'PointerChoice', 'PointerLoaded', 'PointerResult',
           'Words', 'AccessOps', 'AccessLiteral', 'AccessSize', 'AccessRound', 'AccessByteSpan', 'AccessRest')
-PIN = '1832a3325be044e024a00fe63d3d046bb402be617fdc84ace64b7bf4e800700e'
+PIN = '5e0bb95f25d9035c821a9c8ddd5835eeb7938a58dafbc17793db469846ab9257'
 
 
 # This is the transitive rfOverlay inventory in approved declaration order.
@@ -380,6 +386,70 @@ def _paint(work, source, profile, procs):
             _replay(target, job, entry, rows, (*image, *PAINT_SITES, *claims))
 
 
+# Always select an interval of the linked RX stream. Filtering the
+# procedures by membership would silently remove intervening bytes.
+def _interval(procs, names):
+    starts = [i for i, proc in enumerate(procs) if proc.name == names[0]]
+    require(len(starts) == 1, f'missing or repeated {names[0]}')
+    group = procs[starts[0]:starts[0] + len(names)]
+    require([p.name for p in group] == names and sum(p.name in names for p in procs) == len(names),
+            f'changed contiguous {names[0]} to {names[-1]} interval')
+    return group
+
+
+def _canvas_images(work, procs):
+    span = _interval(procs, [name for name, _ in PAINT['Paint']])
+    canvas = span[0]
+    require((len(canvas.code), len(canvas.data)) == (61, 244), 'changed brCanvas placement')
+    require([(j, s.target) for j, s in enumerate(canvas.code) if s.op == 'C'] ==
+            [(21, 'fk_2_brEq'), (31, 'fk_2_brEq')], 'changed brCanvas call inventory')
+    require((sum(len(p.code) for p in span), sum(len(p.data) for p in span)) == (1094, 4539),
+            'changed canvas span')
+    return (machine.quote(work, 'Canvas', [canvas], prefix='vc_'),
+            machine.quote(work, 'Span', span, prefix='vx_'))
+
+
+CANVAS_SOURCE = ('veWhiteBytes', 'veAt', 'veEntry', 'veInspect', 'veSource', 'veEmptyPost', 'veEmpty', 'vePositive')
+CANVAS_SITES = ('vc_bytes_brCanvas_0', 'vcReads', 'vcLoad', 'vcHtmlField', 'vcEqField', 'vcBodyField',
+                'vcSecondField', 'vcLimitField', 'vcWhiteField', 'vcCut', 'vcEncoded', 'vcView', 'vcLayout',
+                'vcResolved', 'vcSigned', 'vcBack', 'vcTo55', 'vcTo37', 'vcTo44', 'vcTo58', 'vcTo10',
+                'vcPlacedAt', 'vcPlaced', 'vcCode', 'vcResident', 'voHtml')
+CANVAS_STEPS = ('vdPush', 'vdReads', 'vdEnter', 'vdStart', 'vdWord', 'vdCheck', 'vdRet', 'vdFinish',
+                'vdWhite', 'vdFault', 'vdRdi', 'vdRsi', 'vdToCall', 'vdTag')
+CANVAS_PATHS = ('ptBlockPrefix', 'ptWindow', 'tuCanvas', 'tuFill', 'vrEntry', 'vrNodes', 'vrCount', 'vrCopies',
+                'vrResume', 'vwCall', 'vwLink', 'vwFrame', 'vwFinish', 'vwReturn', 'vwRun', 'vuRead', 'vuTag',
+                'vuRun', 'vyPaths')
+CANVAS_LINK = ('vkLookup', 'vkSites', 'vkPrefix', 'vgLayout', 'vgEntryIp', 'vgNextIp', 'vgSigned', 'vgTarget',
+               'vgCanvas', 'vgWindow', 'vxReads', 'vxBalance', 'vxCanvas', 'vxPaint', 'vxView', 'vxLoad',
+               'vxCallee', 'vxLinked', 'vxResident', 'vxWidth', 'vxRun', 'paintCalledCanvas')
+
+
+def _linked(work, entry, claims):
+    # No architecture declarations in this job. Both it and the sealed
+    # source replay import the very same path definitions and proofs.
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        target = Path(tmp)
+        proof_slice.stage(work, entry, target)
+        machine.verify((target / f'{entry}.form', claims))
+
+
+def _canvas(work, source, profile, procs):
+    # Paint's own quotation is already staged by _paint. vxView checks
+    # both endpoints against this build's entire ten-procedure image.
+    (_, canvas), (_, span) = _canvas_images(work, procs)
+    rows = _paint_rows(source, profile)
+    for job, entry, claims in (
+            ('CanvasEntry', 'CanvasLoaded', (*canvas, *CANVAS_SITES, 'canvasLoadedWhite', 'canvasLoadedTag')),
+            ('CanvasCalls', 'CanvasActive', (*CANVAS_PATHS, 'tqPrefix', 'tqInvoke', 'tgLoop', 'tgArgs',
+                                             'vyResume', 'vyFill', 'vyFront', 'vyConnect', 'paintCanvasAgreement'))):
+        with tempfile.TemporaryDirectory(dir=work) as tmp:
+            target = Path(tmp)
+            proof_slice.stage(work, entry, target)
+            _replay(target, job, entry, rows, (*CANVAS_SOURCE, *CANVAS_STEPS, *claims))
+    _linked(work, 'CanvasCalled', (*canvas, *span, *CANVAS_SITES, 'verifiedPaint', 'pt_bytes_brPaint_0',
+                                   *CANVAS_STEPS, *CANVAS_PATHS, *CANVAS_LINK))
+
+
 def _overlay_image(work, procs):
     starts = [i for i, p in enumerate(procs) if p.name == 'rfOverlay']
     require(len(starts) == 1, 'missing or repeated rfOverlay')
@@ -434,3 +504,4 @@ def check(work, source, pin, procs):
     _called_fill(work, source, profile)
     _entry_fill(work, source, profile)
     _paint(work, source, profile, procs)
+    _canvas(work, source, profile, procs)

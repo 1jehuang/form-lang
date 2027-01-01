@@ -1,0 +1,55 @@
+import PaintReady
+import CanvasStart
+
+# The caller's site 24 register file and RAM, with just the changes made
+# by CALL. Neither the value nor a bound on the return PC matters here.
+def vrRegs (r m : SpMap) : SpMap := upd (tuRegs r m) seven (swSub (tuSp r) eight)
+def vrMem (r m : SpMap) (ret : Nat) : SpMap := srStore (tuMem r m) (swSub (tuSp r) eight) eight ret
+
+# Each Doc word is disjoint from the earlier brPaint writes, the return
+# slot and just those brCanvas writes that precede its own read.
+structure VrField (r : SpMap) (off last : Nat) : Prop where
+  paint : TuField r off;
+  call : BlApart (swAdd (r four) off) (swSub (tuSp r) eight);
+  canvas : VdSafe (swSub (swSub (tuSp r) eight) eight) (swAdd (r four) off) last
+
+structure VrEntry (r m : SpMap) : Prop where
+  paint : TuEntry r m;
+  room : Le ibb8 (r seven);
+  nodes : VrField r zero ib08;
+  count : VrField r ib10 ib10
+
+# 184 bytes = saved RBP + 96 caller bytes + CALL + saved RBP + 64 callee bytes.
+theorem vrRoom (r m : SpMap) (entry : VrEntry r m) : Le ib50 (tuSp r) :=
+  let paint := VrEntry_paint r m entry;
+  sgLower (tzBase r) ib60 ib50
+    (sgLower (r seven) eight ibb0 (VrEntry_room r m entry) (TuEntry_rsp r m paint))
+    (TuLayout_fit (tzBase r) (tuLayout r m paint))
+
+theorem vrFit (r m : SpMap) (entry : VrEntry r m) : Lt (tuSp r) swBase :=
+  sgBound (tzBase r) ib60 (TuLayout_fit (tzBase r) (tuLayout r m (VrEntry_paint r m entry)))
+
+theorem vrEntry (r m : SpMap) (ret : Nat) (entry : VrEntry r m) (live : TuLive r m (tuMem r m)) :
+    VdEntry (vrRegs r m) (vrMem r m ret) :=
+  let paint := VrEntry_paint r m entry;
+  let fit := vrFit r m entry;
+  VdEntry_mk (vrRegs r m) (vrMem r m ret)
+    (sgLower (tuSp r) eight ib48 (vrRoom r m entry) fit) (sgBound (tuSp r) eight fit)
+    (TuLayout_fit (tzBase r) (tuLayout r m paint)) (TuEntry_doc r m paint)
+    (blByteStore (tuMem r m) (TuLive_bytes r m (tuMem r m) live) (swSub (tuSp r) eight) eight ret)
+    (VrField_canvas r zero ib08 (VrEntry_nodes r m entry))
+    (VrField_canvas r ib10 ib10 (VrEntry_count r m entry))
+
+theorem vrField (r m : SpMap) (ret : Nat) (live : TuLive r m (tuMem r m))
+    (off last : Nat) (safe : VrField r off last) :
+    Eq Nat (srLoad (vrMem r m ret) (swAdd (r four) off) eight) (tuDoc r m off) :=
+  blMiss (tuMem r m) (swAdd (r four) off) (swSub (tuSp r) eight) ret (tuDoc r m off)
+    (VrField_call r off last safe) (tuField r m (tuMem r m) live off (VrField_paint r off last safe))
+
+theorem vrNodes (r m : SpMap) (ret : Nat) (entry : VrEntry r m) (live : TuLive r m (tuMem r m)) :
+    Eq Nat (vdNodes (vrRegs r m) (vrMem r m ret)) (srLoad m (swAdd (r four) zero) eight) :=
+  vrField r m ret live zero ib08 (VrEntry_nodes r m entry)
+
+theorem vrCount (r m : SpMap) (ret : Nat) (entry : VrEntry r m) (live : TuLive r m (tuMem r m)) :
+    Eq Nat (vdCount (vrRegs r m) (vrMem r m ret)) (srLoad m (swAdd (r four) ib10) eight) :=
+  vrField r m ret live ib10 ib10 (VrEntry_count r m entry)

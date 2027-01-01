@@ -1,0 +1,92 @@
+import CanvasRun
+import CanvasTag
+
+# The first Node_name read is unreachable for an empty list. On a hit
+# it must survive the caller stores, CALL and first four callee stores.
+def vuNode (r m : SpMap) : Nat := srLoad m (swAdd (r four) zero) eight
+def vuAddress (r m : SpMap) : Nat := swAdd (vuNode r m) zero
+def vuName (r m : SpMap) : Nat := srLoad m (vuAddress r m) eight
+
+def VuClear (r m : SpMap) : Prop :=
+  let p := vuAddress r m;
+  forall (Q : Prop), ((forall (i : Nat), Le i ib38 -> BlApart p (swSub (tzBase r) i)) ->
+    BlApart p (swSub (tuSp r) eight) -> VdSafe (vdBase (vrRegs r m)) p ib18 -> Q) -> Q
+
+theorem vuRead (r m : SpMap) (ret : Nat) (entry : VrEntry r m) (live : TuLive r m (tuMem r m))
+    (clearHead : forall (i : Nat), Le i ib38 -> BlApart (vuAddress r m) (swSub (tzBase r) i))
+    (pushGap : BlApart (vuAddress r m) (swSub (tuSp r) eight)) :
+    Eq Nat (vdName (vrRegs r m) (vrMem r m ret)) (vuName r m) :=
+  let p := vuAddress r m;
+  let u := tuMem r m;
+  let v := vrMem r m ret;
+  let same := bdLocal u m p eight (fun (j : Nat) (hi : Lt j eight) => TuLive_frame r m u live (add p j)
+    (fun (i : Nat) (h : Le i ib38) => clearHead i h j hi));
+  let kept := blMiss u p (swSub (tuSp r) eight) ret (vuName r m) pushGap same;
+  symm Nat (vdNodes (vrRegs r m) v) (vuNode r m) (vrNodes r m ret entry live)
+    (fun (n : Nat) => Eq Nat (srLoad v (swAdd n zero) eight) (vuName r m)) kept
+
+# Both argument registers, the logical continuation and its actual
+# return word all refer to the same machine at the nested call site.
+def VuTag (base : Nat) (code : SxCode) (html eq1 : Nat) (ip : SpMap) (chain : NList) (r m world : SpMap)
+    (c : SpConfig) : Prop :=
+  let k := add base ib19;
+  let g := vrRegs r m;
+  let v := vrMem r m (ip k);
+  let a := vdTagRegs g v html;
+  forall (Q : Prop), (VdTag code html eq1 (cons k chain) g v world c ->
+    Eq Nat (a four) (vuName r m) -> Eq Nat (a three) html ->
+    Eq Nat (srLoad (vdTagMem g v html) (swAdd (vdBase g) eight) eight) (ip k) -> Q) -> Q
+
+theorem vuTag (base : Nat) (code : SxCode) (html body eq1 eq2 : Nat) (callee : VcCode code html body eq1 eq2)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (fit : Lt (ip (add base ib19)) swBase) (key : Lt html swBase) (entry : VrEntry r m)
+    (positive : Lt zero (vwCount r m)) (safe : VuClear r m) (live : TuLive r m (tuMem r m)) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VuTag base code html eq1 ip chain r m world)
+      ib15 (blAtSite (cons (add base ib19) chain) zero (vrRegs r m) (vrMem r m (ip (add base ib19))) world) :=
+  let k := add base ib19;
+  let stack := cons k chain;
+  let g := vrRegs r m;
+  let v := vrMem r m (ip k);
+  let a := vdTagRegs g v html;
+  let u := vdTagMem g v html;
+  let start := vrEntry r m (ip k) entry live;
+  let count := symm Nat (vdCount g v) (vwCount r m) (vrCount r m (ip k) entry live) (Lt zero) positive;
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let c := shFinal (spRun step ib15 (blAtSite stack zero g v world));
+  let p := vuAddress r m;
+  safe (VuTag base code html eq1 ip chain r m world c)
+    (fun (clearHead : forall (i : Nat), Le i ib38 -> BlApart p (swSub (tzBase r) i))
+        (pushGap : BlApart p (swSub (tuSp r) eight)) (inner : VdSafe (vdBase g) p ib18) =>
+      let clear := symm Nat (vdNodes g v) (vuNode r m) (vrNodes r m (ip k) entry live)
+        (fun (n : Nat) => VdSafe (vdBase g) (swAdd n zero) ib18) inner;
+      let run := vdTag code html body eq1 eq2 callee ip raw env stack g v world start count clear key;
+      let args := VdTag_args code html eq1 stack g v world c run;
+      let kept := vdWord g v start u ib28 decide (VdArgs_live g v html args);
+      let word := trans Nat (srLoad u (swAdd (vdBase g) eight) eight) (srLoad v (g seven) eight) (ip k)
+        kept (vwLink r m ip k chain fit);
+      let tag := vuRead r m (ip k) entry live clearHead pushGap;
+      fun (Q : Prop) (give : VdTag code html eq1 stack g v world c -> Eq Nat (a four) (vuName r m) ->
+          Eq Nat (a three) html -> Eq Nat (srLoad u (swAdd (vdBase g) eight) eight) (ip k) -> Q) =>
+        give run (trans Nat (a four) (vdName g v) (vuName r m) (vdRdi g v html) tag) (vdRsi g v html) word)
+
+theorem vuRun (base : Nat) (code : SxCode) (fi : Nat) (caller : PtWindow base code zero fi)
+    (html body eq1 eq2 : Nat) (callee : VcCode code html body eq1 eq2)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (fit : Lt (ip (add base ib19)) swBase) (key : Lt html swBase) (entry : VrEntry r m)
+    (positive : Lt zero (vwCount r m)) (safe : VuClear r m) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VuTag base code html eq1 ip chain r m world)
+      ib2e (blAtSite chain base r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let post := VuTag base code html eq1 ip chain r m world;
+  let at := blAtSite chain (add base ib18) (tuRegs r m) (tuMem r m) world;
+  let first := tuCanvas base code zero fi caller ip raw env chain r m world (VrEntry_paint r m entry);
+  rtJoin step ib18 ib16 (blAtSite chain base r m world) (TuCanvas base code zero chain r m world) post first
+    (fun (c : SpConfig) (cut : TuCanvas base code zero chain r m world c) =>
+      let site := TuCanvas_site base code zero chain r m world c cut;
+      let live := TuCanvas_live base code zero chain r m world c cut;
+      let call := vwCall base code site ip raw env chain r m world;
+      let tail := vuTag base code html body eq1 eq2 callee ip raw env chain r m world fit key entry positive safe live;
+      let next := cons (add base ib19) chain;
+      let dest := blAtSite next zero (vrRegs r m) (vrMem r m (ip (add base ib19))) world;
+      symm SpConfig c at (TuCanvas_state base code zero chain r m world c cut) (BlAfter step post ib16)
+        (blStep step post ib15 at dest call tail))

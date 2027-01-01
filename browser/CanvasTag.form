@@ -1,0 +1,114 @@
+import CanvasStart
+
+# Nonempty entry: read Node_name from the original first node, then
+# materialize bpHtml. Neither spill overwrites the loop pointer or count.
+def vdR17 (r m : SpMap) : SpMap := upd (upd (vdRegs r m) zero (vdNodes r m)) zero (vdName r m)
+def vdM17 (r m : SpMap) : SpMap := vdPut r (vdMem r m) ib20 (vdName r m)
+def vdTagMem (r m : SpMap) (html : Nat) : SpMap := vdPut r (vdM17 r m) ib28 html
+def vdTagRegs (r m : SpMap) (html : Nat) : SpMap :=
+  upd (upd (upd (vdR17 r m) zero html) four (vdName r m)) three html
+
+def VdLoopHomes (r m u : SpMap) : Prop :=
+  And (Eq Nat (vdHome r u ib10) (vdNodes r m)) (Eq Nat (vdHome r u ib18) (vdCount r m))
+
+structure VdArgs (r m : SpMap) (html : Nat) : Prop where
+  loop : VdLoopHomes r m (vdTagMem r m html);
+  first : Eq Nat (vdHome r (vdTagMem r m html) ib20) (vdName r m);
+  second : Eq Nat (vdHome r (vdTagMem r m html) ib28) html;
+  live : VdLive r m (vdTagMem r m html) ib28
+
+theorem vdArgs (r m : SpMap) (entry : VdEntry r m) (html : Nat) (fit : Lt html swBase) : VdArgs r m html :=
+  let reads := vdReads r m entry;
+  let p := vdNodes r m;
+  let n := vdCount r m;
+  let a := swAdd p zero;
+  let tag := vdName r m;
+  let m10 := vdMem r m;
+  let m17 := vdM17 r m;
+  let a10 := VdReads_live r m reads;
+  let a17 := vdStore r m entry m10 ib18 a10 ib20 tag decide decide decide;
+  let a19 := vdStore r m entry m17 ib20 a17 ib28 html decide decide decide;
+  let k17 := vdKeep r m entry m10 ib20 tag;
+  let k19 := vdKeep r m entry m17 ib28 html;
+  let t17 := vdNew r m10 ib20 tag (blWords m (VdEntry_bytes r m entry) a);
+  VdArgs_mk r m html
+    (and_intro (k19 ib10 p decide decide (k17 ib10 p decide decide (VdReads_ptr r m reads)))
+      (k19 ib18 n decide decide (k17 ib18 n decide decide (VdReads_len r m reads))))
+    (k19 ib20 tag decide decide t17) (vdNew r m17 ib28 html fit) a19
+
+# Sites 17..20 are LEA, spill, and both argument reloads. Both reloads
+# see the map after the LEA result was spilled, not entry RAM.
+theorem vdReload (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (args : VdArgs r m html) :
+    VdRun (sxMachine code ip blPermit raw blQuiet env) four (blAtSite chain ib11 (vdR17 r m) (vdM17 r m) world)
+      (blAtSite chain ib15 (vdTagRegs r m html) (vdTagMem r m html) world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let edge := fun (pc : Nat) (a u : SpMap) => blPeek chain code pc a u world ip raw env;
+  let r17 := vdR17 r m;
+  let r18 := upd r17 zero html;
+  let r20 := upd r18 four (vdName r m);
+  let m17 := vdM17 r m;
+  let u := vdTagMem r m html;
+  let c17 := at ib11 r17 m17;
+  let c18 := at ib12 r18 m17;
+  let c19 := at ib13 r18 u;
+  let c20 := at ib14 r20 u;
+  let c21 := at ib15 (vdTagRegs r m html) u;
+  let post := fun (c : SpConfig) => Eq SpConfig c c21;
+  let e17 := edge ib11 r17 m17 (vcT17 html) c18 (sites ib11 decide) (refl SpConfig c18);
+  let e18 := edge ib12 r18 m17 vcT18 c19 (sites ib12 decide) (refl SpConfig c19);
+  let e19 := edge ib13 r18 u vcT19 c20 (sites ib13 decide)
+    (congr Nat SpConfig (fun (x : Nat) => at ib14 (upd r18 four x) u) (vdHome r u ib20) (vdName r m)
+      (VdArgs_first r m html args));
+  let e20 := edge ib14 r20 u vcT20 c21 (sites ib14 decide)
+    (congr Nat SpConfig (fun (x : Nat) => at ib15 (upd r20 three x) u) (vdHome r u ib28) html
+      (VdArgs_second r m html args));
+  blStep step post three c17 c18 e17 (blStep step post two c18 c19 e18 (blStep step post one c19 c20 e19 e20))
+
+structure VdTag (code : SxCode) (html eq1 : Nat) (chain : NList) (r m world : SpMap) (c : SpConfig) : Prop where
+  state : Eq SpConfig c (blAtSite chain ib15 (vdTagRegs r m html) (vdTagMem r m html) world);
+  site : Eq SxSite (code ib15) (vcT21 eq1);
+  args : VdArgs r m html
+
+# These projections depend only on the exact register cut. Keep them
+# usable without reconstructing a run or a code-lookup proof.
+theorem vdRdi (r m : SpMap) (html : Nat) : Eq Nat (vdTagRegs r m html four) (vdName r m) := refl Nat (vdName r m)
+theorem vdRsi (r m : SpMap) (html : Nat) : Eq Nat (vdTagRegs r m html three) html := refl Nat html
+theorem vdRbp (r m : SpMap) (html : Nat) : Eq Nat (vdTagRegs r m html eight) (vdBase r) := refl Nat (vdBase r)
+theorem vdRsp (r m : SpMap) (html : Nat) : Eq Nat (vdTagRegs r m html seven) (vdSp r) := refl Nat (vdSp r)
+
+theorem vdToCall (code : SxCode) (html body eq1 eq2 rgb stride : Nat) (sites : VcTable code html body eq1 eq2 rgb stride)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VdEntry r m)
+    (positive : Lt zero (vdCount r m)) (safe : VdSafe (vdBase r) (swAdd (vdNodes r m) zero) ib18)
+    (args : VdArgs r m html) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VdTag code html eq1 chain r m world)
+      ib15 (blAtSite chain ib00 r m world) :=
+  let step := sxMachine code ip blPermit raw blQuiet env;
+  let at := fun (pc : Nat) (a u : SpMap) => blAtSite chain pc a u world;
+  let c0 := at ib00 r m;
+  let c14 := at ib0e (vdRegs r m) (vdMem r m);
+  let c17 := at ib11 (vdR17 r m) (vdM17 r m);
+  let c21 := at ib15 (vdTagRegs r m html) (vdTagMem r m html);
+  let c := shFinal (spRun step ib15 c0);
+  let e0 := vdStart code html body eq1 eq2 rgb stride sites ip raw env chain r m world entry no
+    (sgMiss (vdCount r m) zero positive);
+  let reads := vdReads r m entry;
+  let name := vdRead r m (vdMem r m) ib18 (VdReads_live r m reads) (swAdd (vdNodes r m) zero) safe;
+  let e14 := vdTriple code ip raw env chain (vdRegs r m) (vdMem r m) world ib0e ib10 zero ib20
+    (siBytes vcT14) (siBytes vcT15) (siBytes vcT16) (sites ib0e decide) (sites ib0f decide) (sites ib10 decide)
+    (vdNodes r m) (vdName r m) (VdReads_ptr r m reads) name;
+  let e17 := vdReload code html body eq1 eq2 rgb stride sites ip raw env chain r m world args;
+  let run := vdJoin step ib0e seven c0 c14 c21 e0 (vdJoin step three four c14 c17 c21 e14 e17);
+  VdTag_mk code html eq1 chain r m world c run (sites ib15 decide) args
+
+# The next real instruction is the first brEq CALL. No transition or
+# postcondition of the callee is assumed in this 21-instruction prefix.
+theorem vdTag (code : SxCode) (html body eq1 eq2 : Nat) (sites : VcCode code html body eq1 eq2)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap) (entry : VdEntry r m)
+    (positive : Lt zero (vdCount r m)) (safe : VdSafe (vdBase r) (swAdd (vdNodes r m) zero) ib18)
+    (fit : Lt html swBase) :
+    BlAfter (sxMachine code ip blPermit raw blQuiet env) (VdTag code html eq1 chain r m world)
+      ib15 (blAtSite chain ib00 r m world) :=
+  vdToCall code html body eq1 eq2 vcWhite vcStep sites ip raw env chain r m world entry positive safe
+    (vdArgs r m entry html fit)

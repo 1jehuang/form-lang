@@ -1,0 +1,101 @@
+import CanvasPaths
+import CanvasReflect
+import PaintMatch
+
+# Require preservation of the source map at the actual return, before
+# giving the returned value and that same map to the caller's continuation.
+def VyResume (m : SpMap) (k : TqResume) (v : Nat) (out : SpMap) : Prop :=
+  And (Eq SpMap out m) (k v out)
+
+theorem vyResume (m : SpMap) (k : TqResume) (v : Nat) (run : k v m) : VyResume m k v m :=
+  @and_intro (Eq SpMap m m) (k v m) (eq_refl m) run
+
+# Enter the reflected callee at the real source call. Its return feeds
+# the original brPaint continuation, not an arbitrary supplied result.
+def VyCanvas (html body : Nat) (front : VeFront) : TqCanvas :=
+  fun (d : Nat) (s : SpMap) (k : TqResume) => VeExec d html body s (VyResume s k) front
+
+# At either reflected stopping point the machine clock starts at entry,
+# not on the other side of the CALL. The source has not written RAM.
+def VyFill (base : Nat) (step : SpStep) (code : SxCode) (fi : Nat) (chain : NList) (r m world : SpMap) : TqFill :=
+  fun (d x y w h color : Nat) (s : SpMap) (k : TqResume) =>
+    BlAfter step (fun (z : SpConfig) => forall (Q : Prop),
+      (forall (a u : SpMap), Eq SpMap s m -> TuFill base code fi chain r m a u world z ->
+        Eq Nat (a zero) color -> TgArgs (tuFillRegs r m a) d x y w h color -> VwFrame r m (tzFillMem a u) ->
+        (forall (result : Nat) (out : SpMap), k result out) -> Q) -> Q)
+      ib31 (blAtSite chain base r m world)
+
+def VyFront (base : Nat) (step : SpStep) (code : SxCode) (html eq1 : Nat) (ip : SpMap)
+    (chain : NList) (r m world : SpMap) : VeFront :=
+  let g := vrRegs r m;
+  let v := vrMem r m (ip (add base ib19));
+  let a := vdTagRegs g v html;
+  fun (tag key : Nat) (s : SpMap) => BlAfter step (fun (z : SpConfig) => forall (Q : Prop),
+    (Eq SpMap s m -> VuTag base code html eq1 ip chain r m world z ->
+      Eq Nat (a four) tag -> Eq Nat (a three) key -> Q) -> Q) ib2e (blAtSite chain base r m world)
+
+theorem vyFill (base : Nat) (step : SpStep) (code : SxCode) (fi : Nat) (chain : NList) (r m world : SpMap)
+    (ready : BlAfter step (VwReady base code fi chain r m world) ib31 (blAtSite chain base r m world)) :
+    TqAfterCanvas (r four) m (VyFill base step code fi chain r m world) (TgLoop r m) veWhite m :=
+  let z := shFinal (spRun step ib31 (blAtSite chain base r m world));
+  let next := TqAfterFill (r four) m (TgLoop r m);
+  let regs := fun (a : SpMap) => TgArgs (tuFillRegs r m a) (r four) zero (tuScroll r m) (tuWidth r m) (tuHeight r m) veWhite;
+  fun (Q : Prop) (give : forall (a u : SpMap), Eq SpMap m m -> TuFill base code fi chain r m a u world z ->
+      Eq Nat (a zero) veWhite -> regs a -> VwFrame r m (tzFillMem a u) ->
+      (forall (result : Nat) (out : SpMap), next result out) -> Q) =>
+    ready Q (fun (a u : SpMap) (run : TuFill base code fi chain r m a u world z)
+        (white : Eq Nat (a zero) vcWhite) (kept : VwFrame r m (tzFillMem a u)) =>
+      let args := TuFill_args base code fi chain r m a u world z run;
+      let same := trans Nat (a zero) vcWhite veWhite white (symm Nat veWhite vcWhite veWhiteBytes);
+      give a u (eq_refl m) run same (tgArgs r m (tuFillRegs r m a) (a zero) veWhite same args) kept
+        (fun (result : Nat) => tgLoop r m))
+
+theorem vyFront (base : Nat) (step : SpStep) (code : SxCode) (html eq1 : Nat) (ip : SpMap)
+    (chain : NList) (r m world : SpMap)
+    (run : BlAfter step (VuTag base code html eq1 ip chain r m world) ib2e (blAtSite chain base r m world)) :
+    VyFront base step code html eq1 ip chain r m world (vuName r m) html m :=
+  let z := shFinal (spRun step ib2e (blAtSite chain base r m world));
+  let k := add base ib19;
+  let g := vrRegs r m;
+  let v := vrMem r m (ip k);
+  let a := vdTagRegs g v html;
+  let hit := VuTag base code html eq1 ip chain r m world z;
+  fun (Q : Prop) (give : Eq SpMap m m -> hit -> Eq Nat (a four) (vuName r m) -> Eq Nat (a three) html -> Q) =>
+    run Q (fun (call : VdTag code html eq1 (cons k chain) g v world z) (arg : Eq Nat (a four) (vuName r m))
+        (key : Eq Nat (a three) html) (word : Eq Nat (srLoad (vdTagMem g v html) (swAdd (vdBase g) eight) eight) (ip k)) =>
+      give (eq_refl m) run arg key)
+
+def VyActive (base : Nat) (step : SpStep) (code : SxCode) (fi html body eq1 : Nat) (ip : SpMap)
+    (chain : NList) (r m world : SpMap) : Prop :=
+  let front := VyFront base step code html eq1 ip chain r m world;
+  let fill := VyFill base step code fi chain r m world;
+  TqExec (r four) m (VyCanvas html body front) fill (TgLoop r m)
+
+theorem vyConnect (base : Nat) (step : SpStep) (code : SxCode) (fi html body eq1 : Nat) (ip : SpMap)
+    (chain : NList) (r m world : SpMap) (paths : VyPaths base step code fi html eq1 ip chain r m world) :
+    VyActive base step code fi html body eq1 ip chain r m world :=
+  let c := blAtSite chain base r m world;
+  let n := vwCount r m;
+  let test := Eq Nat n zero;
+  let front := VyFront base step code html eq1 ip chain r m world;
+  let fill := VyFill base step code fi chain r m world;
+  let next := TqAfterCanvas (r four) m fill (TgLoop r m);
+  let post := VyResume m next;
+  let white := post veWhite m;
+  let hit := front (vuName r m) html m;
+  tqInvoke (r four) m (VyCanvas html body front) fill (TgLoop r m)
+    (veSource (r four) html body m post front (paths (FChoice test white hit)
+      (fun (empty : test) (ready : BlAfter step (VwReady base code fi chain r m world) ib31 c) =>
+        fYes test white hit empty (vyResume m next veWhite (vyFill base step code fi chain r m world ready)))
+      (fun (positive : Lt zero n) (call : BlAfter step (VuTag base code html eq1 ip chain r m world) ib2e c) =>
+        let live := fun (bad : test) (P : Prop) => not_lt_le zero n positive (le_of_eq n zero bad) P;
+        fNo test white hit live (vyFront base step code html eq1 ip chain r m world call))))
+
+theorem paintCanvasAgreement (base : Nat) (code : SxCode) (fi : Nat) (caller : PtWindow base code zero fi)
+    (html body eq1 eq2 : Nat) (callee : VcCode code html body eq1 eq2)
+    (ip : SpMap) (raw : SpEval) (env : SpEnv) (chain : NList) (r m world : SpMap)
+    (bound : Lt (ip (add base ib19)) swBase) (key : Lt html swBase) (entry : VrEntry r m)
+    (safe : Lt zero (vwCount r m) -> VuClear r m) :
+    VyActive base (sxMachine code ip blPermit raw blQuiet env) code fi html body eq1 ip chain r m world :=
+  vyConnect base (sxMachine code ip blPermit raw blQuiet env) code fi html body eq1 ip chain r m world
+    (vyPaths base code fi caller html body eq1 eq2 callee ip raw env chain r m world bound key entry safe)

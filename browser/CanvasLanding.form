@@ -1,0 +1,63 @@
+import CanvasReturnIp
+import PaintWindow
+
+# The signed operand 24 ef ff ff has magnitude 0x10dc = 4220 + 96.
+# Only the low digit changes. Leave the radix-scaled high part abstract.
+theorem vgLow (hi : Nat) :
+    Eq Nat (succ (encDigit (encFlip ib24) hi)) (add (encDigit ib7c hi) ib60) :=
+  refl Nat (add (encDigit ib7c hi) ib60)
+
+theorem vgMagnitude : Eq Nat (encMagnitude ib24 ibef ibff ibff) (add vgSpan ib60) :=
+  vgLow ib10
+
+theorem vgSigned (ip : Nat) :
+    Eq Nat (encRel32 ip ib24 ibef ibff ibff) (swSub ip (add vgSpan ib60)) :=
+  congr Nat Nat (swSub ip) (encMagnitude ib24 ibef ibff ibff) (add vgSpan ib60) vgMagnitude
+
+# Exact modular subtraction has natural remainder b, even at b = 0.
+theorem vgTarget (b : Nat) (fit : Lt (vgNext b) swBase) :
+    Eq Nat (encRel32 (vgNext b) ib24 ibef ibff ibff) b :=
+  let ip := vgNext b;
+  let delta := add vgSpan ib60;
+  trans Nat (encRel32 ip ib24 ibef ibff ibff) (swSub ip delta) b (vgSigned ip)
+    (sgExact ip fit delta b (symm Nat ip (add b delta) (add_assoc b vgSpan ib60)))
+
+def vgFill (l : SeImage) (b : Nat) : Nat :=
+  ptRel ibe8 ib8e (add (add b vgSpan) ib84) (seLookup b (seAppend l ptImage))
+
+theorem vgCanvas (l : SeImage) (b : Nat) (fit : Lt (vgNext b) swBase) :
+    Eq Nat (ptRel ib24 ibef (vgNext b) (seLookup b (seAppend l ptImage))) zero :=
+  let q := seAppend l ptImage;
+  let d := seLookup b q;
+  let addr := encRel32 (vgNext b) ib24 ibef ibff ibff;
+  trans Nat (d addr) (d b) zero (congr Nat Nat d addr b (vgTarget b fit)) (clAtStart q b)
+
+# Ignore later branches but retain the actual whole-image lookup for both
+# CALLs. In particular there is no premise about the resolved fill target.
+theorem vgPrefix (p : Nat) (d : SpMap) (j : Nat) (hi : Lt j ib21) :
+    Eq SxSite (siCode (seResolve d ptImage p) j)
+      (siCode (ptExpected (ptRel ib24 ibef (add p ib60) d) (ptRel ibe8 ib8e (add p ib84) d) zero) j) :=
+  let ca := ptRel ib24 ibef (add p ib60) d;
+  let fi := ptRel ibe8 ib8e (add p ib84) d;
+  let want := siCode (ptExpected ca fi zero) j;
+  symm SiImage (seResolve d ptImage p) (vgBlock p d) (vgLayout p d)
+    (fun (i : SiImage) => Eq SxSite (siCode i j) want)
+    (ptBlockPrefix ca fi (ptRel ib8a ibfc (add p ibe2) d) (d (swWord (add p ptDoneOff)))
+      (d (swWord (add p ibe2))) (d (ptBackIp p)) (d (swWord (add p ptFailOff))) j hi)
+
+theorem vgWindow (l : SeImage) (b : Nat) (width : Eq Nat (siLength (seText l)) vgSpan)
+    (fit : Lt (vgNext b) swBase) :
+    PtWindow (clCount l) (siCode (seLink b (seAppend l ptImage))) zero (vgFill l b) :=
+  let d := seLookup b (seAppend l ptImage);
+  let code := siCode (seLink b (seAppend l ptImage));
+  let p := add b vgSpan;
+  let ca := ptRel ib24 ibef (vgNext b) d;
+  vgCanvas l b fit (fun (dest : Nat) => PtWindow (clCount l) code dest (vgFill l b))
+    (fun (j : Nat) (hi : Lt j ib21) =>
+      let site := fun (q : Nat) => siCode (seResolve d ptImage q) j;
+      let want := siCode (ptExpected ca (vgFill l b) zero) j;
+      let k := add j (clCount l);
+      add_comm j (clCount l) (fun (n : Nat) => Eq SxSite (code n) want)
+        (trans SxSite (code k) (site p) want
+          (vgEnd l b width (fun (q : Nat) => Eq SxSite (code k) (site q)) (clSkip ptImage d j l b))
+          (vgPrefix p d j hi)))
