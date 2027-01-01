@@ -1,0 +1,55 @@
+import GpuEmit
+
+# One address, scope and initialization requirement per cell, for ALL
+# operands, orders and continuations. Comparing the closures themselves
+# by conversion avoids either sampling register names or assuming funext.
+def GpuAtomicLaw (cell : GpuCell) (u : Bit) (address scope : GpuWriter) : Prop :=
+  forall (rd : GpuReadOrder) (wr : GpuWriteOrder) (o : GpuOrder) (x y : GpuReg),
+    And (Eq GcValue (gcLower (gpuLoad cell rd))
+      (gcValue u (fun (t : GpuText) => gcLoad (address (gcRead rd (scope t))))))
+    (And (Eq GpuWriter (gcAtomicStore cell wr x)
+      (fun (t : GpuText) => gcStore (address (gcR x (gcComma (gcWrite wr (scope (gcEnd t))))))))
+    (And (Eq GcValue (gcLower (gpuFetchAdd cell o x))
+      (gcValue u (fun (t : GpuText) => gcFetchAdd (address (gcR x (gcComma (gcOrder o (scope t))))))))
+    (And (Eq GcValue (gcLower (gpuExchange cell o x))
+      (gcValue u (fun (t : GpuText) => gcExchange (address (gcR x (gcComma (gcOrder o (scope t))))))))
+      (Eq GcValue (gcLower (gpuCas cell o x y)) (gcValue u (fun (t : GpuText) =>
+        gcExpected (gcR x (gcCAS (address (gcExpectedPtr (gcR y (gcComma
+          (gcOrder o (gcComma (gcRelaxed (scope (gcExpectedEnd t)))))))))))))))))
+
+theorem gpu_atomic (s : GpuCell) : GpuAtomicLaw s (gcIsLocal s) (gcAddress s) (gcScope s) :=
+  fun (rd : GpuReadOrder) (wr : GpuWriteOrder) (o : GpuOrder) (x y : GpuReg) =>
+    and_intro (eq_refl (gcLower (gpuLoad s rd)))
+      (and_intro (eq_refl (gcAtomicStore s wr x))
+      (and_intro (eq_refl (gcLower (gpuFetchAdd s o x)))
+      (and_intro (eq_refl (gcLower (gpuExchange s o x))) (eq_refl (gcLower (gpuCas s o x y))))))
+
+theorem gpu_group_scope : GpuAtomicLaw groupCell yes gcLocal gcGroupScope := gpu_atomic groupCell
+theorem gpu_device_scope : GpuAtomicLaw deviceCell no gcDevice gcDeviceScope := gpu_atomic deviceCell
+
+theorem gpu_read_relaxed : Eq GpuWriter (gcRead readRelaxed) gcRelaxed := eq_refl gcRelaxed
+theorem gpu_acquire : Eq GpuWriter (gcRead acquire) gcAcquire := eq_refl gcAcquire
+theorem gpu_write_relaxed : Eq GpuWriter (gcWrite writeRelaxed) gcRelaxed := eq_refl gcRelaxed
+theorem gpu_release : Eq GpuWriter (gcWrite release) gcRelease := eq_refl gcRelease
+theorem gpu_rmw_relaxed : Eq GpuWriter (gcOrder relaxed) gcRelaxed := eq_refl gcRelaxed
+theorem gpu_rmw_acquire : Eq GpuWriter (gcOrder rmwAcquire) gcAcquire := eq_refl gcAcquire
+theorem gpu_rmw_release : Eq GpuWriter (gcOrder rmwRelease) gcRelease := eq_refl gcRelease
+theorem gpu_acq_rel : Eq GpuWriter (gcOrder acqRel) gcAcqRel := eq_refl gcAcqRel
+
+# Subgroup source indices wrap at the actual current size. The two
+# reduction teams are not interchangeable even at a single group width.
+theorem gpu_sub_shuffle (x i : GpuReg) : Eq GcValue (gcLower (gpuSubShuffle x i))
+    (gcValue no (fun (t : GpuText) => gcSubShuffle (gcR x (gcComma (gcR i (gcSubWrap t)))))) :=
+  eq_refl (gcLower (gpuSubShuffle x i))
+def GpuTeamLaw (team : GpuTeam) (prefix : GpuWriter) : Prop := forall (x : GpuReg),
+  And (Eq GcValue (gcLower (gpuReduce team gpuSum x))
+      (gcValue no (fun (t : GpuText) => prefix (gcSum (gcR x (gcRightParen t))))))
+  (And (Eq GcValue (gcLower (gpuReduce team gpuMin x))
+      (gcValue no (fun (t : GpuText) => prefix (gcMin (gcR x (gcRightParen t))))))
+    (Eq GcValue (gcLower (gpuReduce team gpuMax x))
+      (gcValue no (fun (t : GpuText) => prefix (gcMax (gcR x (gcRightParen t)))))))
+theorem gpu_team (g : GpuTeam) : GpuTeamLaw g (gpuTeamRec (fun (t : GpuTeam) => GpuWriter) gcWork gcSub g) :=
+  fun (x : GpuReg) => and_intro (eq_refl (gcLower (gpuReduce g gpuSum x)))
+    (and_intro (eq_refl (gcLower (gpuReduce g gpuMin x))) (eq_refl (gcLower (gpuReduce g gpuMax x))))
+theorem gpu_work_reductions : GpuTeamLaw workgroup gcWork := gpu_team workgroup
+theorem gpu_sub_reductions : GpuTeamLaw subgroup gcSub := gpu_team subgroup
