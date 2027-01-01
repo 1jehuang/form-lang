@@ -1,4 +1,4 @@
-"""Preview a public Form or Form Kernel release, or deliver from the serialized workflow."""
+"""Preview or check a public Form release, or deliver from the serialized workflow."""
 import argparse
 import http.client
 import json
@@ -131,22 +131,34 @@ def mark(tag, rid, body, token):
         raise Stop('Could not verify marker. Inspect release before retrying.')
 
 
-def run(tag, send):
+def receipt_id(body, confirmed, receipt):
+    if PREFIX not in body.lower():
+        return None
+    match = re.search(re.escape(confirmed) + r'\s+' + re.escape(receipt) + f'({ID}) -->', body)
+    if body.lower().count(PREFIX) != 2 or not match:
+        raise Stop('Pending or inconsistent markers. Reconcile manually.')
+    return match[1]
+
+
+def run(tag, send, *, check_receipt=False):
     if not re.fullmatch(TAG, tag) or len(tag) > 64:
         raise Stop('Expected a stable vX.Y.Z or kernel-vX.Y.Z tag.')
     release = fetch(tag, trusted_event(tag) if send else None)
     body, rid = release['body'], release['id']
-    if not send:
+    if not send and not check_receipt:
         print(message(tag, body)['content'])
         return
     confirmed = f'<!-- {PREFIX}announced:{tag} -->'
     receipt = f'<!-- {PREFIX}message:{tag}:'
-    if PREFIX in body.lower():
-        if (body.lower().count(PREFIX) == 2 and
-                re.search(re.escape(confirmed) + r'\s+' + re.escape(receipt) + ID + r' -->', body)):
-            print('Already announced.')
-            return
-        raise Stop('Pending or inconsistent markers. Reconcile manually.')
+    mid = receipt_id(body, confirmed, receipt)
+    if check_receipt:
+        if not mid:
+            raise Stop('No Discord receipt recorded. Check the workflow and channel before retrying.')
+        print(f'{tag} Discord message ID: {mid}')
+        return
+    if mid:
+        print('Already announced.')
+        return
     payload = message(tag, body)
     hook = re.fullmatch(rf'https://discord\.com(/api/webhooks/{ID}/[A-Za-z0-9_-]{{40,128}})',
                         os.getenv('DISCORD_RELEASE_WEBHOOK', ''))
@@ -173,9 +185,10 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--send', action='store_true')
     mode.add_argument('--dry-run', action='store_true', help='preview only (default)')
+    mode.add_argument('--check-receipt', action='store_true', help='read the recorded Discord message ID without posting')
     args = parser.parse_args(argv)
     try:
-        run(args.tag, args.send)
+        run(args.tag, args.send, check_receipt=args.check_receipt)
     except Stop as exc:
         print(exc, file=sys.stderr)
         return 1

@@ -4,8 +4,17 @@ When a design discussion yields a concrete claim, delegate the smallest useful p
 
 ## Git: work on `master` by default
 
+- **Commit and push as you go.** After each coherent, tested change, stage only your work, commit it and push to `origin/master`. Verify the remote contains the commit. Do not wait for a separate request or save a pile of commits for the end of a session. If the remote moves, reconcile without force-pushing or disturbing another writer.
 - Work directly on `master`. Don't create a branch per feature, task or agent. For parallel work, use the file claims below and scratch directories. Never switch a shared checkout out from under another writer.
 - Use a separate branch only when explicitly requested or when isolation is necessary. Reconcile validated work with current `master` and verify it there before calling it done. If anything must stay off `master`, report where it is and why.
+
+## Regular releases and Discord announcements
+
+**Release tested, user-facing changes without waiting for a separate request.** Ship meaningful milestones promptly, at least weekly when releasable changes are accumulating. Check what has shipped before handing off. Skip empty, documentation-only and experiment-only releases. Respect explicit holds and coordinate with any release already in progress.
+
+1. Pick a tested commit on `origin/master`. Follow the [kit release guide](docs/FORM-HOST.md#language-version-and-release) from a clean checkout. Upload the matching Linux kit and `SHA256SUMS` to the draft before publishing `vX.Y.Z`. Use `kernel-vX.Y.Z` only for independent kernel source releases, never as the latest kit.
+2. Start the notes with short, public-facing [highlights](docs/DISCORD-RELEASE.md). Publish the stable GitHub release. That triggers **Announce Form updates on Discord** once per tag. A commit or tag push alone does not. Do not post a second message by hand.
+3. Check the Actions run, then verify delivery with `python3 scripts/post_discord_release.py --tag "$tag" --check-receipt` for the published tag. Report the tag, commit and Discord message ID. If delivery is unconfirmed, report it as pending and follow [recovery](docs/DISCORD-RELEASE.md#recovery) before retrying.
 
 ## Form end to end. Lean is frozen
 

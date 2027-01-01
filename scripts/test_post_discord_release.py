@@ -82,6 +82,31 @@ class Delivery(unittest.TestCase):
         self.assertIn('https://jcode.sh/form-lang/updates#v1.2.3', text)
         self.assertNotRegex(text, 'Third|Installation|ResultSum')
 
+    def test_read_only_receipt(self):
+        os.environ.clear()
+        for tag in (TAG, KERNEL):
+            self.event['inputs']['tag'] = tag
+            self.release.update(tag_name=tag, html_url=bot.release_url(tag))
+            confirmed = f'<!-- form-discord-announced:{tag} -->'
+            receipt = f'<!-- form-discord-message:{tag}:{MID} -->'
+            self.release['body'] = f'{BODY}\n\n{confirmed}\r\n{receipt}'
+            self.api.reset_mock()
+            self.assertEqual(self.cli('--check-receipt', status=0), f'{tag} Discord message ID: {MID}\n')
+            self.api.assert_called_once_with('api.github.com', 'GET', bot.BASE + '/tags/' + tag, token=None)
+
+    def test_missing_or_uncertain_receipt(self):
+        confirmed = f'<!-- form-discord-announced:{TAG} -->'
+        receipt = f'<!-- form-discord-message:{TAG}:{MID} -->'
+        self.assertIn('No Discord receipt', self.cli('--check-receipt'))
+        for markers in [confirmed, receipt, f'<!-- form-discord-pending:{TAG}:abc -->',
+                        confirmed + '\n' + receipt.replace(TAG, KERNEL),
+                        confirmed + '\n' + receipt.replace(MID, '0'),
+                        confirmed + '\n' + receipt + '\n' + receipt]:
+            with self.subTest(markers=markers):
+                self.release['body'] = BODY + '\n\n' + markers
+                self.assertIn('Reconcile', self.cli('--check-receipt'))
+        self.assertTrue(all(c.args[1] == 'GET' and c.kwargs['token'] is None for c in self.api.call_args_list))
+
     def test_component_highlights(self):
         changes = '- Form: inspect `--model`.\n- Form Kernel: boot from disk.\n- Library: new proofs.'
         for gap in ['\n', '\n\n', '\r\n\r\n']:

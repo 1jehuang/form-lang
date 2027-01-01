@@ -28,6 +28,16 @@ python3 scripts/post_discord_release.py --tag v0.7.0 --dry-run
 
 Preview is the default. It uses one anonymous GitHub API GET, needs no webhook or token, ignores delivery state and never writes. Check the wording before dispatch.
 
+## Verify delivery
+
+After the announcement run finishes, check the exact published tag:
+
+```sh
+python3 scripts/post_discord_release.py --tag "$tag" --check-receipt
+```
+
+This read-only check prints the Discord message ID recorded on the public GitHub release. It needs no credentials and never posts. A missing, pending or conflicting receipt exits nonzero. That does **not** prove the message was never delivered. Follow [recovery](#recovery) before dispatching again.
+
 ## Operator contract
 
 Only the public, nonfork `1jehuang/form-lang` repository with `master` as default branch is supported. Protect master and restrict workflow edits and publishing to trusted maintainers. The workflow checks out master, not code from the release tag. It tests before exposing the webhook to the sender. The only external secret is `DISCORD_RELEASE_WEBHOOK`, a dedicated HTTPS discord.com webhook URL without query or fragment. Never put it in a command, release, issue or log. The message overrides the webhook name with `Form`, keeps its avatar and disables mentions and automatic embeds. The workflow token needs contents write for release body markers.
