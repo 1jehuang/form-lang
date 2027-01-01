@@ -141,7 +141,7 @@ sum = x + y
 
 The second command writes one 32-byte Form ISA record, not a Linux or
 RV64 executable. Both commands check a registered proof against those exact
-bytes. Change `y` to `x` and the result is wrong. Repeat the assignment and
+bytes. Replace `x + y` with `x + x` and the result is wrong. Repeat the assignment and
 the result is right but the price is wrong. Both edits fail and a failed
 build leaves the previous output in place.
 
@@ -353,7 +353,7 @@ The [Jcode sandbox runbook](scripts/sandbox/README.md) describes a disabled sing
 
 The [Linux syscall policy](docs/LINUX-SYSCALLS.md) lists the supported x86-64 routes and important limits. Form Kernel is not a Linux replacement. The kernel checks the exact set and the refusal path. Running ordinary Linux binaries does not mean every flag, device or operating-system service is implemented. Unless denied by a per-thread syscall filter, unlisted numbers return `-ENOSYS`.
 
-The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
+The [fixed serial service](docs/RESIDENT.md#reproduce) and [paired demo](docs/SERVERLESS.md) are separate kernels. Run `./form --check --kind rows FormLang/KernelReset.form` to prove in Form that their [reset loop](docs/FORM-MATH.md#reset-a-range-of-words) clears exactly the requested words in `5 + 5n` Form instructions. Lean independently checks the [emitted Form instructions](docs/LEAN-REFERENCE.md#kernel-programs-and-their-proofs) against behavioral contracts, and each complete x86 object must match its reference. To check a [ported pair of systems proofs](docs/LEAN-REFERENCE.md#port-a-theorem-inventory) without Lean, run `./form --check FormLang/ResidentAgenda.form`.
 
 ### Try an interactive desktop or EFI boot
 

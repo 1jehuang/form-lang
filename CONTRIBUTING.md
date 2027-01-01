@@ -6,19 +6,23 @@ From the root of a trusted checkout on Linux x86-64, run:
 
 ```sh
 ./form --version
-./form --check examples/image.form
+./form --check examples/add.form
+./form --check --kind rows examples/image.form
 ```
 
-Open [image.form](examples/image.form). The `sum` theorem checks the result,
-while `exact_row` checks the instruction. Try swapping the operands in a copy
-and running `--check` on it. The sum still holds, but `exact_row` should fail.
+[add.form](examples/add.form) names a contract for the entire program.
+[image.form](examples/image.form) illustrates narrower component proofs.
+The `sum` theorem checks the result, while `exact_row` checks the instruction.
+Try swapping the operands in a copy of `image.form` and running `--check
+--kind rows` on it. The sum still holds, but `exact_row` should fail.
 See the [language guide](docs/FORM-LANGUAGE.md) for syntax and the
 [proof guide](docs/FORM-MATH.md) for more examples.
 
 ## Choose checks for your change
 
 - **Form source or documentation:** Run `./form --check` on the changed
-  examples and on programs that use any definitions you changed.
+  examples and on programs that use any definitions you changed. Use
+  `--check --kind rows` for intermediate component examples only.
 - **Compiler:** Follow the [host guide](docs/FORM-HOST.md) to rebuild
   the compiler. Test with the rebuilt compiler, not just the bundled `./form`.
   For a checker fix, include a valid input and a nearby invalid one. Check

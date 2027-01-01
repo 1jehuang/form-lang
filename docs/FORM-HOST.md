@@ -524,9 +524,10 @@ normalized program and RV64 payload from offset `0x5000`. The parser expands
 quotes into ordinary terms. Correct quotation, staging and output still
 matter: the term checker works on that snapshot. The separate translation
 checks above inspect pending bytes, not the file after installation.
-For `./form SOURCE OUTPUT`, the [ordinary command proof](M1-IO.md#ordinary-linux-command)
-links this snapshot, the actual mode-3 syscall history and the installed ELF.
-It spells out the mount, instruction-audit and local storage assumptions.
+The [ordinary command proof](M1-IO.md#ordinary-linux-command) links the
+frozen core's source snapshot, mode-3 syscall history and installed ELF.
+It does not cover the live driver's Form ISA admission or prove the host
+correct. See the [publication assumptions](FORM-PROCESS.md#file-publication-and-reboot).
 
 | Per check | Ordinary build, `--check`, audit root | Sealed toy proof |
 | --- | ---: | ---: |

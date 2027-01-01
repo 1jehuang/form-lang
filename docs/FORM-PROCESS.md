@@ -161,7 +161,7 @@ identity check. This does not prove real syscall delivery, packing, randomness,
 termination, power-loss safety or a transaction over multiple files.
 See [positive cases](../FormLang/FileClients.form) and [refusals](../FormLang/FileReject.form).
 
-For the ordinary ELF command, the [separate Lean result](M1-IO.md#io-and-execution)
+For the frozen core's ELF command, the [legacy result](M1-IO.md#ordinary-linux-command)
 replays the actual mode-3 syscall arguments, mapped bytes and raw returns.
 It links the read occurrences and the compiler's submitted bytes to the
 public name at every syscall cut. The local storage contract is explicit.
